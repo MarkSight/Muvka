@@ -965,7 +965,10 @@
 }
 
 .creation-timeline-meta {
-  color: rgb(var(--color-zinc-500));
+  /* D-014 / axe: zinc-500 (#71717a on the dark request card) is 3.65:1 at
+   * 12px/400 and fails WCAG AA; the theme-aware zinc-400 tokens clear 4.5:1 in
+   * both themes (dark #a1a1aa ≈ 6.9:1, light #6b6b76 ≈ 5.3:1). */
+  color: rgb(var(--color-zinc-400));
   font-size: 0.75rem;
 }
 
@@ -1099,10 +1102,17 @@
   color: rgb(var(--color-white));
 }
 
-/* Tablet: keep the complete ZCode/Codex-style session list persistent. */
+/* Tablet: keep the complete ZCode/Codex-style session list persistent.
+ *
+ * D-014: the centre column must fit the 768px tier. `minmax(560px, 1fr)` made
+ * the grid 232 + 560 = 792px wide inside a 768px viewport, so `.creation-shell`
+ * overflowed by 24px and clipped the composer card's right edge (the
+ * pre-migration baseline images show the same clipping). The centre column is
+ * fluid here instead; laptop (>=1024) keeps its 640px floor, so the desktop and
+ * laptop composer geometry is untouched. */
 @media (min-width: 768px) and (max-width: 1023.98px) {
   .creation-shell {
-    grid-template-columns: 232px minmax(560px, 1fr);
+    grid-template-columns: 232px minmax(0, 1fr);
   }
 
   .creation-center {

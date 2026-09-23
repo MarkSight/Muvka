@@ -27,6 +27,7 @@ import { CreateAssetDialog } from "@/components/assets/CreateAssetDialog";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
+import { projectSummariesQueryOptions } from "@/lib/client/projects";
 import {
   addManySelection,
   clearSelection,
@@ -81,11 +82,6 @@ interface DerivedAsset {
   generationState: string;
   generatedImagePath: string | null;
   tags: string[];
-}
-
-interface ProjectRow {
-  id: string;
-  name: string;
 }
 
 interface AssetPreviewItem {
@@ -706,10 +702,9 @@ function ImportRow({
   const [importNameFilter, setImportNameFilter] = useState("");
   const [selectedImportIds, setSelectedImportIds] = useState<Set<string>>(new Set());
 
-  const projects = useQuery({
-    queryKey: ["projects"],
-    queryFn: () => api<{ projects: ProjectRow[] }>("/api/projects"),
-  });
+  // D-007/D-016: the cross-project importer reads the shared project summaries
+  // owner — no page-local `["projects"]` key can drift from the home shelf.
+  const projects = useQuery(projectSummariesQueryOptions());
   const others = (projects.data?.projects ?? []).filter((p) => p.id !== projectId);
 
   const sourceAssets = useQuery({

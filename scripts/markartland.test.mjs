@@ -329,15 +329,18 @@ test("regression: Git checkout 中缺少构建新鲜度标记时不复用生产�
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
 });
 
-test("regression: 构建标记与当前 HEAD 匹配且工作区 clean 才复用（2026-09-13）", async () => {
+test("regression: 构建标记与当前 HEAD 匹配且源码未变才复用（2026-09-13）", async () => {
   const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-build-current-"));
   const buildDir = join(rootDir, "apps", "web", ".next");
   const runtimeBinDir = join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin");
+  const sourceFile = join(rootDir, "apps", "web", "src", "page.tsx");
   await mkdir(buildDir, { recursive: true });
   await mkdir(runtimeBinDir, { recursive: true });
+  await mkdir(join(rootDir, "apps", "web", "src"), { recursive: true });
   await writeFile(join(rootDir, "package.json"), '{"name":"runtime-build-test"}\n');
   await writeFile(join(rootDir, ".gitignore"), ".next/\nnode_modules/\n");
   await writeFile(join(rootDir, "page.tsx"), "export default function Page() { return null; }\n");
+  await writeFile(sourceFile, "export default function Page() { return null; }\n");
   await writeFile(join(buildDir, "BUILD_ID"), "current-build\n");
   await writeFile(join(runtimeBinDir, "next"), "#!/usr/bin/env node\n");
 
@@ -346,7 +349,7 @@ test("regression: 构建标记与当前 HEAD 匹配且工作区 clean 才复用�
   for (const args of [
     ["config", "user.name", "Runtime Build Test"],
     ["config", "user.email", "runtime-build@example.invalid"],
-    ["add", ".gitignore", "package.json", "page.tsx"],
+    ["add", ".gitignore", "package.json", "page.tsx", "apps/web/src/page.tsx"],
     ["commit", "-m", "base"],
   ]) {
     const result = spawnSync("git", args, { cwd: rootDir, encoding: "utf8" });
@@ -354,16 +357,26 @@ test("regression: 构建标记与当前 HEAD 匹配且工作区 clean 才复用�
   }
   const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: rootDir, encoding: "utf8" });
   assert.equal(head.status, 0, head.stderr);
+  const builtAt = new Date();
   await writeFile(
     join(buildDir, "markartland-build.json"),
-    `${JSON.stringify({ version: 1, gitHead: head.stdout.trim(), workingTree: "clean" })}\n`,
+    `${JSON.stringify({
+      version: 1,
+      gitHead: head.stdout.trim(),
+      workingTree: "clean",
+      builtAt: builtAt.toISOString(),
+    })}\n`,
   );
+  await touchAfter(sourceFile, builtAt, -60_000);
 
+  // HEAD matches the marker and the tree is clean: the build is reused as-is.
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), true);
-  await writeFile(
-    join(rootDir, "page.tsx"),
-    "export default function Page() { return <main />; }\n",
-  );
+  // A source edited after the build leaves HEAD untouched but the tree dirty, so
+  // freshness falls back to the recorded build time and the build must not be reused
+  // (99bcc95a: a dirty tree is judged by source mtimes rather than by HEAD, which keeps
+  // this protection while no longer rebuilding on every unrelated dirty file).
+  await writeFile(sourceFile, "export default function Page() { return <main />; }\n");
+  await touchAfter(sourceFile, builtAt, 60_000);
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
 });
 

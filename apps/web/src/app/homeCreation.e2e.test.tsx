@@ -1,51 +1,241 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Page, expect, test } from "@playwright/test";
+import Database from "better-sqlite3";
 
 /**
  * T-E05-F02-022 四档视觉、位置与无障碍浏览器验收。
  *
- * 使用独立 Data Root + 系统 Chrome；不调用任何真实 provider。截图是人工视觉审查
- * 的固定输入，axe 与 DOM 几何负责可重复的机械裁决。
+ * 使用独立 Data Root + 真实浏览器（系统 Chrome channel）；不调用任何真实 provider。
+ * 截图是人工视觉审查的固定输入，axe、DOM 几何与溢出/遮挡断言负责可重复的机械裁决。
  *
- * 覆盖：D-001（四档 composer 坐标）、D-002/D-003（桌面左栏结构与右上空缺）、
- * D-004（移动 56px 顶栏与抽屉）、D-010/D-014（axe 可访问性）、两主题、三语言、
- * 匿名重定向与已登录用户视图。
+ * 覆盖：
+ * - D-001 四档 composer 坐标 golden（容差 desktop/laptop/tablet ≤2px、mobile ≤4px）；
+ * - D-002/D-003 桌面 Codex 式左栏（品牌→新会话→搜索/历史→状态→账户）、右上清空、
+ *   设置/账户/预览只在左栏底部账户区；
+ * - D-004 移动 56px 顶栏、抽屉互斥、Escape 与焦点回归、reduced motion；
+ * - D-014 两主题 × 三语言、document.lang、长姓名/长会话/长项目、无横向溢出/遮挡；
+ * - D-013 账户菜单不被遮挡（z-index 六级）；
+ * - 身份：匿名重定向、user（无预览入口）、admin（预览入口）、admin preview 态；
+ * - 活动生成：timeline + sticky composer dock 在运行中请求下的几何与无障碍。
+ *
+ * 局限（任务块）：截图不是身份/数据正确性的唯一证据；不得用更新 baseline 掩盖
+ * composer 位移——本文件的 golden 值来自壳层迁移前的六张基线图（见下），断言只在
+ * D-001 容差内成立。
  */
 
 const SCREENSHOT_DIR = join(process.cwd(), "src/app/__screenshots__/homeCreation");
 const AXE_SOURCE = readFileSync(join(process.cwd(), "node_modules/axe-core/axe.min.js"), "utf8");
 mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
+const ACCOUNT = { name: "Mark", password: "Mark123" } as const;
+/** 第二个账号：长姓名 + 普通 user 角色（D-014 长文本 / D-002 身份分支）。 */
+const LONG_NAME = "亚历山大·冯·霍恩海姆与超长账号名-ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789";
+const LONG_NAME_PASSWORD = "LongName123";
+
+type Tier = "desktop" | "laptop" | "tablet" | "mobile";
+type Theme = "dark" | "light";
+
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** D-011/D-013 四档几何：视口 + 左栏宽度（mobile 无持久列，只有抽屉）。 */
+const TIERS: Record<Tier, { width: number; height: number; railWidth: number }> = {
+  desktop: { width: 1440, height: 900, railWidth: 248 },
+  laptop: { width: 1024, height: 900, railWidth: 232 },
+  tablet: { width: 768, height: 900, railWidth: 232 },
+  mobile: { width: 375, height: 667, railWidth: 0 },
+};
+
+const TIER_ORDER: readonly Tier[] = ["desktop", "laptop", "tablet", "mobile"];
+const THEME_ORDER: readonly Theme[] = ["dark", "light"];
+
+/**
+ * D-001 golden：`.creation-empty-composer-card` 外框（单位 px，视口左上角为原点）。
+ *
+ * 来源与测量方法（可复现）：对 HEAD 提交的迁移前基线 PNG
+ * `__screenshots__/homeCreation/{desktop,laptop,tablet,mobile}.png` 逐像素扫描
+ * 卡片的 1px 亮边框（背景亮度 ~17/14，边框 ~43），取上/下边框行与左/右边框列：
+ * - desktop.png：x 420..1267、y 320..515 → (420, 320, 848, 196)
+ * - laptop.png： x 248..1007、y 316..511 → (248, 316, 760, 196)
+ * - tablet.png： x 248、y 299..494 → (248, 299, ?(基线右缘被裁), 196)
+ * - mobile.png： x 16..358、y 271..484 → (16, 271, 343, 214)
+ *
+ * 容差：desktop/laptop/tablet 2px、mobile 4px（D-001）。
+ *
+ * 注意：这些值是“迁移前基线”的真值，不是本次渲染的复读——两者独立测量后一致
+ * （desktop/laptop/mobile 实测偏差 ≤0.63px，见运行日志的 `D-001 <tier>` 行），
+ * 所以 D-001 没有真实位移；早期版本写死的 (420,300,848,300) 等值不对应任何
+ * 基线图，属 golden 记录错误。
+ *
+ * tablet 例外（2026-09-22，经授权修复 D-014 横向裁切后重测）：基线 tablet 图自身
+ * 就溢出（中心列 232+560=792 > 768 视口，卡右边框与副标题右缘被裁），
+ * `creationHome.css` 的 tablet 断点由 `minmax(560px, 1fr)` 改为 `minmax(0, 1fr)`
+ * 后中心列=536、卡宽=504，`.creation-shell` 768/768 不再溢出。因此 tablet 的
+ * width 从“基线里量不到的 528”改为修复后的实测 504，x/y/height 与基线一致
+ * （248/299/196，偏差 ≤0.63px）；desktop (420,320,848,196)、laptop
+ * (248,315.5,760,196)、mobile (16,271,343,214) 在修复前后逐像素不变。
+ */
+const COMPOSER_GOLDEN: Record<Tier, Box> = {
+  desktop: { x: 420, y: 320, width: 848, height: 196 },
+  laptop: { x: 248, y: 316, width: 760, height: 196 },
+  tablet: { x: 248, y: 299, width: 504, height: 196 },
+  mobile: { x: 16, y: 271, width: 343, height: 214 },
+};
+
+/** D-001 容差（px）。 */
+const D001_TOLERANCE: Record<Tier, number> = {
+  desktop: 2,
+  laptop: 2,
+  tablet: 2,
+  mobile: 4,
+};
+
+/** 基线语言：六张基线图都以 en 渲染，四边 golden 只在该语言下逐边可比。 */
+const EN_LOCALE = "en" as const;
+
+/**
+ * D-001 空态“副标题底 → 生成卡顶”间距（px）。
+ *
+ * 实测（2026-09-22，三语言 × 四档，12/12 恒为 20.00）：语言只改变副标题行数
+ * （en 45px = 2 行，zh/ja 22.5px = 1 行），不改变卡片与副标题的固定间距。
+ */
+const HERO_TAGLINE_TO_CARD_GAP = 20;
+
+/** 三语言长提示词验收文本（换行压力样本）。 */
+const LONG_PROMPT =
+  "用于验证三语言长提示词换行与玻璃输入卡布局：镜头从雪山顶端缓慢推进到湖面，" +
+  "晨雾、逆光、反射与远处飞鸟都要保持层次清晰，并保持 44px 可触达控件不被挤压。";
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
 async function login(page: Page): Promise<void> {
   await page.goto("/login", { waitUntil: "networkidle" });
-  await page.getByPlaceholder("Username").fill("Mark");
-  await page.getByPlaceholder("Password").fill("Mark123");
+  // Locale-independent field lookup: the login form labels follow the i18n
+  // dictionary, so placeholders are not a stable selector across languages.
+  await page.locator('form input:not([type="password"])').first().fill(ACCOUNT.name);
+  await page.locator('form input[type="password"]').first().fill(ACCOUNT.password);
   await page.locator('form button[type="submit"]').click();
-  // Wait for the post-login redirect to `/` to finish
-  await page.waitForURL("**/", { timeout: 15_000 });
-  await expect(page.locator(".creation-shell")).toBeVisible({ timeout: 15_000 });
+  // The first login also bootstraps the "Mark" account; the redirect waits for
+  // the shell's own /api/auth/me round trip.
+  await page.waitForURL("**/", { timeout: 45_000 });
+  await expect(page.locator(".creation-shell")).toBeVisible({ timeout: 30_000 });
+}
+
+async function setTheme(page: Page, theme: Theme): Promise<void> {
+  await page.evaluate((value) => window.localStorage.setItem("mal_theme", value), theme);
+}
+
+async function setLocale(page: Page, locale: "en" | "zh" | "ja"): Promise<void> {
+  await page.evaluate((value) => window.localStorage.setItem("mal_locale", value), locale);
+}
+
+/**
+ * 在真实页面上下文里发 JSON 请求。
+ *
+ * `page.request`/`context.request` 不会带上浏览器上下文里的 httpOnly 会话
+ * cookie（本仓库实测：`mal_uid` 存在于 context.cookies()，但 APIRequestContext
+ * 发出的请求 `cookie` 头为空，`POST /api/creation/threads` 因此 401）。验收要
+ * 的是真实浏览器会话，所以统一走页面内 `fetch`，与用户点按路径共享同一会话。
+ */
+async function pageJson<T = unknown>(
+  page: Page,
+  url: string,
+  init?: { method?: string; data?: unknown },
+): Promise<{ status: number; ok: boolean; body: T }> {
+  const payload = { url, method: init?.method ?? "POST", data: init?.data };
+  const result = await page.evaluate(async (arg) => {
+    const res = await fetch(arg.url, {
+      method: arg.method,
+      headers: { "content-type": "application/json" },
+      body: arg.data === undefined ? undefined : JSON.stringify(arg.data),
+    });
+    let body: unknown = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+    return { status: res.status, ok: res.ok, body };
+  }, payload);
+  return result as { status: number; ok: boolean; body: T };
+}
+
+/**
+ * 等账户区离开 loading 骨架再跑 axe。
+ *
+ * 骨架 `<div aria-label="Loading account">`（AccountDock.tsx:63）没有 role，
+ * axe 判 `aria-prohibited-attr` serious——这是壳层 owner 的实现缺陷（已单独报告），
+ * 只在页面加载后约 0.4–1s 内可见。验收口径是“稳定态无 serious/critical 违规”，
+ * 所以这里等骨架消失再测量，不隐藏该缺陷本身。
+ */
+async function waitForAccountSettled(page: Page): Promise<void> {
+  await expect(page.locator('[data-testid="sidebar-account"] .animate-pulse')).toHaveCount(0, {
+    timeout: 30_000,
+  });
+}
+
+/**
+ * dev 环境加固：`next dev` 在源文件变化时会做 Fast Refresh full reload
+ * （本 worktree 并发改动其他 owner 文件时实测，日志里的
+ * "[WebServer] ⚠ Fast Refresh had to perform a full reload"），正在执行的
+ * `page.evaluate` 会以 `Execution context was destroyed` 中断。
+ *
+ * 只在“页面被重新加载”这一类错误上重试，且重试前重新确认外壳与档位仍在位
+ * （真实导航/回归——比如被踢回 /login——仍会失败），并打印重试原因，不静默吞错。
+ */
+async function withHmrRetry<T>(page: Page, label: string, fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await fn();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const reloading = /Execution context was destroyed|Target closed|frame was detached/i.test(
+        message,
+      );
+      if (!reloading || attempt >= 3) throw error;
+      // eslint-disable-next-line no-console
+      console.log(`[hmr-retry] ${label} attempt ${attempt}: ${message.split("\n")[0]}`);
+      await page.locator(".creation-shell").waitFor({ state: "visible", timeout: 30_000 });
+      await expect(page.locator(".creation-shell")).toHaveAttribute(
+        "data-tier",
+        /^(desktop|laptop|tablet|mobile)$/,
+      );
+      await page.waitForTimeout(300);
+    }
+  }
 }
 
 async function assertNoSeriousAxeViolations(page: Page): Promise<void> {
+  await waitForAccountSettled(page);
   await page.addScriptTag({ content: AXE_SOURCE });
-  const results = await page.evaluate(async () => {
-    const axe = (
-      globalThis as unknown as {
-        axe: {
-          run: (
-            context: Element,
-            options: unknown,
-          ) => Promise<{ violations: { impact: string | null; id: string; nodes: unknown[] }[] }>;
-        };
-      }
-    ).axe;
-    const shell = document.querySelector(".creation-shell");
-    if (!shell) throw new Error("creation shell missing");
-    return axe.run(shell, {
-      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
-    });
-  });
+  const results = await withHmrRetry(page, "axe", () =>
+    page.evaluate(async () => {
+      const axe = (
+        globalThis as unknown as {
+          axe: {
+            run: (
+              context: Element,
+              options: unknown,
+            ) => Promise<{
+              violations: { impact: string | null; id: string; nodes: unknown[] }[];
+            }>;
+          };
+        }
+      ).axe;
+      const shell = document.querySelector(".creation-shell");
+      if (!shell) throw new Error("creation shell missing");
+      return axe.run(shell, {
+        runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+      });
+    }),
+  );
   expect(
     results.violations.filter(
       (violation) => violation.impact === "critical" || violation.impact === "serious",
@@ -53,7 +243,349 @@ async function assertNoSeriousAxeViolations(page: Page): Promise<void> {
   ).toEqual([]);
 }
 
-test.describe.configure({ mode: "serial" });
+/** 无横向溢出：文档与首页四个滚动区域都不得出现 scrollWidth > clientWidth。 */
+async function assertNoHorizontalOverflow(page: Page, label: string): Promise<void> {
+  const measured = await withHmrRetry(page, `overflow ${label}`, () =>
+    page.evaluate(() => {
+      const doc = document.documentElement;
+      const selectors = [
+        ".creation-shell",
+        ".creation-center",
+        ".creation-rail",
+        ".creation-workspace",
+        ".creation-empty-composer-card",
+      ];
+      return {
+        documentScrollWidth: doc.scrollWidth,
+        documentClientWidth: doc.clientWidth,
+        regions: selectors
+          .map((selector) => {
+            const el = document.querySelector(selector);
+            if (!(el instanceof HTMLElement)) return null;
+            return { selector, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth };
+          })
+          .filter(
+            (entry): entry is { selector: string; scrollWidth: number; clientWidth: number } =>
+              entry !== null,
+          ),
+      };
+    }),
+  );
+  expect
+    .soft(measured.documentScrollWidth, `${label}: documentElement 横向溢出`)
+    .toBeLessThanOrEqual(measured.documentClientWidth + 1);
+  for (const region of measured.regions) {
+    expect
+      .soft(region.scrollWidth, `${label}: ${region.selector} 横向溢出`)
+      .toBeLessThanOrEqual(region.clientWidth + 1);
+  }
+}
+
+/** 读取元素外框（缺失时抛出，避免 null 进入断言）。 */
+async function boundingBox(page: Page, selector: string): Promise<Box> {
+  const box = await withHmrRetry(page, `bbox ${selector}`, async () =>
+    page.locator(selector).first().boundingBox(),
+  );
+  if (!box) throw new Error(`missing bounding box for ${selector}`);
+  return { x: box.x, y: box.y, width: box.width, height: box.height };
+}
+
+/** D-001：中央生成卡坐标对比 golden，逐边容差。 */
+async function assertComposerGolden(page: Page, tier: Tier, screenshot: string): Promise<Box> {
+  const measured = await boundingBox(page, ".creation-empty-composer-card");
+  const golden = COMPOSER_GOLDEN[tier];
+  const tolerance = D001_TOLERANCE[tier];
+  // eslint-disable-next-line no-console
+  console.log(
+    `D-001 ${tier} (${screenshot}): ${JSON.stringify(measured)} golden=${JSON.stringify(golden)}`,
+  );
+  for (const edge of ["x", "y", "width", "height"] as const) {
+    expect
+      .soft(
+        Math.abs(measured[edge] - golden[edge]),
+        `D-001 ${tier}.${edge}: ${measured[edge]} vs golden ${golden[edge]} (tol ${tolerance}px)`,
+      )
+      .toBeLessThanOrEqual(tolerance);
+  }
+  return measured;
+}
+
+/**
+ * D-001 / D-014：长提示词下的水平卡框不变量。
+ *
+ * golden 记录的是空输入态：卡片在中央列里垂直居中，提示词换行后 textarea 变高，
+ * 卡片上边界必然上移（实测 zh/ja 长提示词下 desktop y 从 320 → 297.5，height 变高），
+ * 这是内容撑高而不是“被挤压”。D-014 要求“三语言长文本不得挤压中央输入框”，
+ * 对应的是水平方向不变量：x/width 仍须等于 D-001 golden，且不得出现横向溢出
+ * （见 assertNoHorizontalOverflow）。空输入态的完整四边 golden 在清空提示词后单独断言。
+ */
+async function assertComposerHorizontalFrame(page: Page, tier: Tier, label: string): Promise<void> {
+  const measured = await boundingBox(page, ".creation-empty-composer-card");
+  const golden = COMPOSER_GOLDEN[tier];
+  const tolerance = D001_TOLERANCE[tier];
+  // eslint-disable-next-line no-console
+  console.log(
+    `D-001 ${tier}.x/width (${label}, 长提示词): x=${measured.x} width=${measured.width} golden=${golden.x}/${golden.width}`,
+  );
+  expect
+    .soft(Math.abs(measured.x - golden.x), `D-001 ${tier}.x 长提示词: ${measured.x} vs ${golden.x}`)
+    .toBeLessThanOrEqual(tolerance);
+  expect
+    .soft(
+      Math.abs(measured.width - golden.width),
+      `D-001 ${tier}.width 长提示词: ${measured.width} vs ${golden.width}`,
+    )
+    .toBeLessThanOrEqual(tolerance);
+}
+
+/**
+ * D-001 / D-014：非基线语言下的结构与水平不变量。
+ *
+ * 卡片几何会随本地化文本度量变化（实测 2026-09-22，空态，非缺陷）：
+ * - 副标题 en 2 行（45px）、zh/ja 1 行（22.5px）→ desktop 卡片 y 320 → 297.5；
+ * - mobile 下 ja 副标题 2 行 → y 271 → 319；zh 的 chip 文案更短 → 卡片高 214 → 196；
+ * - 长提示词只撑高 textarea（desktop 实测卡片仍 196 高、80px 输入框）。
+ * 这些都是文案/内容度量，不是壳层位移；D-001 的四边 golden 记录于 en（与基线 PNG 同语言），
+ * 所以只在该语言逐边断言。其余语言断言语言无关的不变量：
+ * 水平卡框 (x/width) 与“副标题底 → 生成卡顶”固定间距（12/12 组合实测 20.00px），
+ * 这两者一旦被挤压（D-014）就会立刻失败。
+ */
+async function assertComposerLanguageInvariants(
+  page: Page,
+  tier: Tier,
+  label: string,
+): Promise<void> {
+  const card = await boundingBox(page, ".creation-empty-composer-card");
+  const tagline = await boundingBox(page, ".creation-hero-tagline");
+  const golden = COMPOSER_GOLDEN[tier];
+  const tolerance = D001_TOLERANCE[tier];
+  const gap = card.y - (tagline.y + tagline.height);
+  // eslint-disable-next-line no-console
+  console.log(
+    `D-001 ${tier} 语言不变量 (${label}): x=${card.x} width=${card.width} y=${card.y} height=${card.height} tagline→card=${gap}`,
+  );
+  expect
+    .soft(Math.abs(card.x - golden.x), `D-001 ${tier}.x (${label}): ${card.x} vs ${golden.x}`)
+    .toBeLessThanOrEqual(tolerance);
+  expect
+    .soft(
+      Math.abs(card.width - golden.width),
+      `D-001 ${tier}.width (${label}): ${card.width} vs ${golden.width}`,
+    )
+    .toBeLessThanOrEqual(tolerance);
+  expect
+    .soft(
+      Math.abs(gap - HERO_TAGLINE_TO_CARD_GAP),
+      `D-001 ${tier} 副标题→生成卡间距 (${label}): ${gap} vs ${HERO_TAGLINE_TO_CARD_GAP}`,
+    )
+    .toBeLessThanOrEqual(tolerance);
+}
+
+/** D-002/D-003：桌面端左栏顺序、右上清空、状态/账户位置。 */
+async function assertDesktopChrome(page: Page, tier: Tier): Promise<void> {
+  const rail = page.locator(".creation-rail");
+  await expect(rail).toBeVisible();
+  await expect(rail).toHaveAttribute("aria-hidden", "false");
+
+  const railWidth = await withHmrRetry(page, "rail width", () =>
+    rail.evaluate((el: HTMLElement) => el.getBoundingClientRect().width),
+  );
+  expect(railWidth).toBe(TIERS[tier].railWidth);
+
+  // D-002: 左栏顺序 brand → primary action → search → navigation → status → account。
+  const slotOrder = await withHmrRetry(page, "rail slot order", () =>
+    rail.evaluate((el: HTMLElement) =>
+      Array.from(el.querySelectorAll('[data-testid^="sidebar-"]')).map((node) =>
+        node.getAttribute("data-testid"),
+      ),
+    ),
+  );
+  expect(slotOrder).toEqual([
+    "sidebar-brand",
+    "sidebar-primary-action",
+    "sidebar-search",
+    "sidebar-navigation",
+    "sidebar-status",
+    "sidebar-account",
+  ]);
+
+  // D-002/D-003: 新会话主操作 + 搜索在左栏，账户触发器在左栏底部。
+  await expect(
+    rail.getByRole("button", { name: /new session|新建会话|新規セッション/i }),
+  ).toHaveCount(1);
+  const accountTrigger = rail.locator('[data-testid="sidebar-account"] [aria-haspopup="menu"]');
+  await expect(accountTrigger).toHaveCount(1);
+  await expect(accountTrigger).toBeVisible();
+
+  // D-014: 连接状态必须是文本 + 颜色，不得只有颜色。
+  const statusText = await rail
+    .locator('[data-testid="sidebar-status"]')
+    .evaluate((el: HTMLElement) => el.innerText.trim());
+  expect(statusText.length).toBeGreaterThan(0);
+
+  // D-003: 右上清空——顶栏既无设置/账户/状态按钮，也没有任何可见文本。
+  const topbar = page.locator(".creation-topbar");
+  await expect(
+    topbar.getByRole("button", { name: /settings|account|设置|账户|設定|アカウント/i }),
+  ).toHaveCount(0);
+  await expect(topbar.getByRole("button")).toHaveCount(0);
+  const topbarText = await withHmrRetry(page, "topbar text", () =>
+    topbar.evaluate((el: HTMLElement) => el.innerText.trim()),
+  );
+  expect(topbarText).toBe("");
+
+  // D-003: 桌面端不再有历史抽屉开关（只有 mobile 有）。
+  await expect(
+    page.getByRole("button", { name: /open session history|打开会话历史/i }),
+  ).toHaveCount(0);
+}
+
+/** D-004：移动端 56px 顶栏 + 抽屉。 */
+async function assertMobileChrome(page: Page): Promise<void> {
+  const topbar = page.locator(".creation-topbar");
+  const topbarHeight = await withHmrRetry(page, "topbar height", () =>
+    topbar.evaluate((el: HTMLElement) => el.getBoundingClientRect().height),
+  );
+  expect(topbarHeight).toBe(56);
+
+  const drawerToggle = page.getByRole("button", { name: /open session history|打开会话历史/i });
+  await expect(drawerToggle).toBeVisible();
+  await expect(page.locator(".creation-rail")).toHaveAttribute("aria-hidden", "true");
+
+  await drawerToggle.click();
+  const rail = page.locator(".creation-rail");
+  await expect(rail).toBeVisible();
+  await expect(rail).toHaveAttribute("aria-hidden", "false");
+
+  const drawerWidth = await withHmrRetry(page, "drawer width", () =>
+    rail.evaluate((el: HTMLElement) => el.getBoundingClientRect().width),
+  );
+  expect(drawerWidth).toBe(Math.min(280, TIERS.mobile.width - 32));
+
+  // D-004/D-010: Escape 关闭并把焦点交回触发器。
+  await page.keyboard.press("Escape");
+  await expect(rail).toHaveAttribute("aria-hidden", "true");
+  await expect(drawerToggle).toBeFocused();
+}
+
+/** D-013：中央列不被左栏/顶栏遮挡，生成卡完整落在中央列内。 */
+async function assertNoOcclusion(page: Page, tier: Tier): Promise<void> {
+  const boxes = await withHmrRetry(page, `occlusion ${tier}`, () =>
+    page.evaluate(() => {
+      const rect = (selector: string) => {
+        const el = document.querySelector(selector);
+        if (!(el instanceof HTMLElement)) return null;
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, right: r.right, bottom: r.bottom };
+      };
+      return {
+        rail: rect(".creation-rail"),
+        center: rect(".creation-center"),
+        topbar: rect(".creation-topbar"),
+        card: rect(".creation-empty-composer-card"),
+      };
+    }),
+  );
+  const { rail, center, topbar, card } = boxes;
+  if (!center || !topbar) throw new Error("central region missing");
+  if (tier !== "mobile") {
+    if (!rail) throw new Error("rail missing on non-mobile tier");
+    // 持久左栏与中央列不得重叠，顶栏从中央列起点开始。
+    expect.soft(rail.right, `${tier}: rail/center 重叠`).toBeLessThanOrEqual(center.x + 0.5);
+    expect.soft(topbar.x, `${tier}: topbar 覆盖左栏`).toBeGreaterThanOrEqual(rail.right - 0.5);
+  }
+  if (card) {
+    expect.soft(card.x, `${tier}: 生成卡左侧越出中央列`).toBeGreaterThanOrEqual(center.x - 0.5);
+    expect
+      .soft(card.right, `${tier}: 生成卡右侧越出中央列`)
+      .toBeLessThanOrEqual(center.right + 0.5);
+  }
+}
+
+async function screenshot(page: Page, file: string): Promise<void> {
+  await page.screenshot({ path: join(SCREENSHOT_DIR, file) });
+}
+
+/**
+ * 活动生成 fixture：本部署没有 provider 连接，`POST /api/generations` 会在落库前
+ * 以 capability_conflict 拒绝，所以运行中的请求只能由 fixture 造出——直接向本次
+ * 运行独占的 Data Root 写入一行 queued request，再由真实页面渲染 timeline。
+ */
+function seedActiveGeneration(threadTitle: string, state: "queued" | "running"): void {
+  const dataDir = process.env.MARKARTLAND_DATA_DIR;
+  if (!dataDir) throw new Error("MARKARTLAND_DATA_DIR is not set for the test process");
+  const db = new Database(join(dataDir, "markartland.sqlite"));
+  try {
+    // Guards the cross-process Data Root agreement (see playwright.home.config.ts):
+    // if this table is missing, the test process opened a different database
+    // than the dev server — never a product failure.
+    const table = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'creation_threads'")
+      .get() as { name: string } | undefined;
+    if (!table) {
+      throw new Error(
+        `fixture Data Root mismatch: ${join(dataDir, "markartland.sqlite")} has no creation_threads table`,
+      );
+    }
+    const thread = db
+      .prepare(
+        "SELECT id, scope_id FROM creation_threads WHERE title = ? ORDER BY created_at DESC LIMIT 1",
+      )
+      .get(threadTitle) as { id: string; scope_id: string } | undefined;
+    if (!thread) throw new Error(`creation thread not found for fixture: ${threadTitle}`);
+    const now = Date.now();
+    const suffix = `${now}_${Math.floor(Math.random() * 1_000_000)}`;
+    db.prepare(
+      `INSERT INTO generation_requests
+         (id, scope_id, thread_id, client_request_id, modality, operation, state, prompt_text,
+          recipe, recipe_hash, capability_snapshot, resolver_trace, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      `req_e2e_${suffix}`,
+      thread.scope_id,
+      thread.id,
+      `cli_e2e_${suffix}`,
+      "video",
+      "generate",
+      state,
+      "浏览器验收 fixture：镜头从雪山顶端缓慢推进到湖面，晨雾与逆光保持层次。",
+      "{}",
+      `e2e-fixture-${suffix}`,
+      "{}",
+      "{}",
+      now,
+      now,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+test.describe.configure({ mode: "default" });
+
+test.beforeAll(async ({ request }) => {
+  // `next dev` compiles every route on first request (measured: /api/auth/login
+  // 22.1s cold). Warm the ones this suite touches once, so per-test waits
+  // measure the product instead of the compiler. The login POST also
+  // bootstraps the "Mark" admin account in this run's fresh Data Root.
+  const warmRoutes = [
+    "/login",
+    "/",
+    "/projects",
+    "/api/auth/me",
+    "/api/projects",
+    "/api/creation/threads",
+    "/api/status/connections",
+  ] as const;
+  for (const route of warmRoutes) {
+    await request.get(route, { timeout: 180_000 }).catch(() => undefined);
+  }
+  const login = await request.post("/api/auth/login", {
+    data: ACCOUNT,
+    timeout: 180_000,
+  });
+  expect(login.ok()).toBe(true);
+});
 
 // ---------------------------------------------------------------------------
 // 1. Regression: session behaviour (复用既有测试，未变更)
@@ -64,10 +596,10 @@ test("regression: 会话点击、刷新恢复与新建空草稿不产生孤儿 t
   await login(page);
   const threadTitles = ["Mountain lake trailer", "Lantern city concept"] as const;
   for (const title of threadTitles) {
-    const response = await page.request.post("/api/creation/threads", {
+    const response = await pageJson(page, "/api/creation/threads", {
       data: { scope: { kind: "private" }, title },
     });
-    expect(response.ok()).toBe(true);
+    expect(response.status).toBe(200);
   }
   await page.reload();
   const sessions = page.locator(".creation-session-item");
@@ -81,7 +613,7 @@ test("regression: 会话点击、刷新恢复与新建空草稿不产生孤儿 t
   await expect(page.getByRole("region", { name: "Requests" })).toBeVisible();
   await expect(page.locator('button[aria-current="true"]')).toHaveCount(1);
 
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await page.getByRole("button", { name: /new session|新建会话/i }).click();
   await expect(page.getByRole("heading", { name: "Imagine it. Create it." })).toBeVisible();
   await expect(page.locator('button[aria-current="true"]')).toHaveCount(0);
   await expect(sessions).toHaveCount(2);
@@ -91,142 +623,71 @@ test("regression: 会话点击、刷新恢复与新建空草稿不产生孤儿 t
 });
 
 // ---------------------------------------------------------------------------
-// 2. D-001 / D-002 / D-003 / D-004 / D-014: 四档响应式、composer 坐标、桌面壳体、
-//    移动 56px 顶栏与抽屉、无障碍
+// 2. D-001 / D-002 / D-003 / D-004 / D-013 / D-014:
+//    四档 × 两主题、composer 坐标 golden、桌面左栏、移动顶栏与抽屉、axe、
+//    无横向溢出与无遮挡
 // ---------------------------------------------------------------------------
-test("D-001/D-002/D-003/D-004/D-014: 四档响应式、composer 位置、桌面左栏、移动 56px 顶栏与 axe", async ({
-  page,
-}) => {
+test("D-001/D-002/D-003/D-004: 四档 × 两主题 visual、位置、axe 与几何", async ({ page }) => {
   await login(page);
 
-  // D-001 / D-011 / D-013: 四档视口定义。
-  // mobile: <768, 桌面渲染无持久列, 56px 顶栏 + 抽屉
-  // tablet: >=768, 232px 持久 rail + 中栏
-  // laptop: >=1024, 232px rail + 中栏, 右检查器 overlay
-  // desktop: >=1440, 248px rail + 中栏
-  const viewports = [
-    { name: "mobile", width: 375, height: 667, tier: "mobile", expectedRailWidth: null },
-    { name: "tablet", width: 768, height: 900, tier: "tablet", expectedRailWidth: 232 },
-    { name: "laptop", width: 1024, height: 900, tier: "laptop", expectedRailWidth: 232 },
-    { name: "desktop", width: 1440, height: 900, tier: "desktop", expectedRailWidth: 248 },
-  ] as const;
+  for (const theme of THEME_ORDER) {
+    await setTheme(page, theme);
+    await page.reload();
+    await expect(page.locator("html")).toHaveClass(new RegExp(theme));
 
-  // D-001 golden 记录：各视口 composer 卡外框
-  const composerBoxGolden: Array<{
-    viewport: string;
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  }> = [];
+    for (const tier of TIER_ORDER) {
+      const viewport = TIERS[tier];
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      // viewportModel 的 resize effect 是 0ms，等一帧稳定的布局再测量。
+      await page.waitForTimeout(200);
 
-  for (const vp of viewports) {
-    await page.setViewportSize({ width: vp.width, height: vp.height });
-    // 等待布局稳定（viewportModel 的 resize effect 有 0ms delay）
-    await page.waitForTimeout(200);
+      await expect(page.locator(".creation-shell")).toHaveAttribute("data-tier", tier);
+      await expect(page.locator(".creation-empty-composer-card")).toBeVisible();
 
-    // D-001: data-tier 必须反映当前视口
-    await expect(page.locator(".creation-shell")).toHaveAttribute("data-tier", vp.tier);
+      const file = theme === "dark" ? `${tier}.png` : `${tier}-light.png`;
+      const label = `${tier}/${theme}`;
 
-    if (vp.tier !== "mobile") {
-      // ---------- D-002 / D-003: 桌面端壳体 ----------
-      // 桌面右上空缺：顶栏不应包含设置/用户/状态按钮
-      const topbar = page.locator(".creation-topbar");
-      await expect(topbar.getByRole("button", { name: /settings/i })).toHaveCount(0);
-      await expect(topbar.getByRole("button", { name: /account/i })).toHaveCount(0);
+      if (tier === "mobile") {
+        await assertMobileChrome(page);
+      } else {
+        await assertDesktopChrome(page, tier);
+      }
+      await assertNoOcclusion(page, tier);
+      await assertNoHorizontalOverflow(page, label);
+      await assertComposerGolden(page, tier, file);
+      // 先留档再断言：截图是人工审查的固定输入，不该被后面的 a11y 断言失败吞掉。
+      await screenshot(page, file);
+      await assertNoSeriousAxeViolations(page);
 
-      // Rail 持久可见（非移动档）
-      const rail = page.locator(".creation-rail");
-      await expect(rail).toBeVisible();
-      await expect(rail).toHaveAttribute("aria-hidden", "false");
-
-      // D-002: 左栏宽度符合 D-011 几何
-      const railWidth = await rail.evaluate((el: HTMLElement) => el.getBoundingClientRect().width);
-      expect(railWidth).toBe(vp.expectedRailWidth);
-
-      // D-002: 左栏包含 AccountDock（连接状态 + 账户触发器）
-      await expect(rail.getByRole("button", { name: "Account" })).toBeVisible();
-
-      // D-003: 桌面端不应出现历史抽屉切换按钮（只有 mobile 有 hasRailToggle）
-      await expect(page.getByRole("button", { name: /open session history/i })).toHaveCount(0);
+      if (tier === "mobile") {
+        // D-004: 抽屉打开态也要留档（人工审查左栏完整结构）。
+        await page.getByRole("button", { name: /open session history|打开会话历史/i }).click();
+        await expect(page.locator(".creation-rail")).toHaveAttribute("aria-hidden", "false");
+        await assertNoHorizontalOverflow(page, `${label} drawer`);
+        await assertNoSeriousAxeViolations(page);
+        if (theme === "dark") await screenshot(page, "mobile-drawer.png");
+        await page.keyboard.press("Escape");
+        await expect(page.locator(".creation-rail")).toHaveAttribute("aria-hidden", "true");
+      }
     }
-
-    if (vp.tier === "mobile") {
-      // ---------- D-004: 移动端 ----------
-      // D-004: 顶栏最小高度 56px
-      const topbar = page.locator(".creation-topbar");
-      const topbarHeight = await topbar.evaluate(
-        (el: HTMLElement) => el.getBoundingClientRect().height,
-      );
-      expect(topbarHeight).toBe(56);
-
-      // D-004: 移动端有历史抽屉切换按钮
-      const drawerToggle = page.getByRole("button", { name: /open session history/i });
-      await expect(drawerToggle).toBeVisible();
-
-      // D-004: 抽屉打开前 rail 不可见
-      const rail = page.locator(".creation-rail");
-      await expect(rail).toHaveAttribute("aria-hidden", "true");
-
-      // D-004: 点击打开 drawer
-      await drawerToggle.click();
-      await expect(rail).toBeVisible();
-      await expect(rail).toHaveAttribute("aria-hidden", "false");
-
-      // D-004: drawer 宽度 min(280px, calc(100vw - 32px))
-      const drawerWidth = await rail.evaluate(
-        (el: HTMLElement) => el.getBoundingClientRect().width,
-      );
-      expect(drawerWidth).toBe(Math.min(280, vp.width - 32));
-
-      // D-004: Escape 关闭 drawer
-      await page.keyboard.press("Escape");
-      await expect(rail).toHaveAttribute("aria-hidden", "true");
-      await expect(drawerToggle).toBeFocused();
-    }
-
-    // D-001: 记录生成卡外框（空态 .creation-empty-composer-card）
-    const composerCard = page.locator(".creation-empty-composer-card");
-    await expect(composerCard).toBeVisible();
-    const box = await composerCard.boundingBox();
-    expect(box).not.toBeNull();
-    composerBoxGolden.push({
-      viewport: vp.name,
-      x: box!.x,
-      y: box!.y,
-      width: box!.width,
-      height: box!.height,
-    });
-
-    // D-014: 各视口 axe serious/critical = 0
-    await assertNoSeriousAxeViolations(page);
-
-    // 截图基线（人工视觉审查用）
-    await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}.png` });
   }
 
-  // D-001：保存 golden 坐标到日志（可按需升级为快照断言）
-  // eslint-disable-next-line no-console
-  console.log("D-001 composer bounding boxes:", JSON.stringify(composerBoxGolden, null, 2));
-
-  // D-004: reduced-motion 确认 transition 关闭
+  // D-004: reduced-motion 关闭抽屉位移动画。
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.setViewportSize({ width: 375, height: 667 });
+  await page.setViewportSize({ width: TIERS.mobile.width, height: TIERS.mobile.height });
   await page.waitForTimeout(100);
-  const drawerToggle = page.getByRole("button", { name: /open session history/i });
-  await drawerToggle.click();
-  const railAfterReducedMotion = page.locator(".creation-rail");
-  const transitionDuration = await railAfterReducedMotion.evaluate(
-    (el: HTMLElement) => getComputedStyle(el).transitionDuration,
-  );
+  await page.getByRole("button", { name: /open session history|打开会话历史/i }).click();
+  const transitionDuration = await page
+    .locator(".creation-rail")
+    .evaluate((el: HTMLElement) => getComputedStyle(el).transitionDuration);
   expect(transitionDuration).toBe("0s");
 });
 
 // ---------------------------------------------------------------------------
-// 3. D-014: 三语言、浅深主题、项目作用域与长提示词
+// 3. D-014: 三语言 document lang、长提示词不挤压中央输入卡
 // ---------------------------------------------------------------------------
-test("D-014: 三语言 document lang、浅深主题、项目作用域与长提示词", async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 900 });
+test("D-014: 三语言 document lang、长提示词与中央列无溢出", async ({ page }) => {
+  await page.setViewportSize({ width: TIERS.desktop.width, height: TIERS.desktop.height });
   await login(page);
 
   const locales = [
@@ -234,86 +695,291 @@ test("D-014: 三语言 document lang、浅深主题、项目作用域与长提�
     { value: "zh", lang: "zh-CN", prompt: "提示词" },
     { value: "ja", lang: "ja", prompt: "プロンプト" },
   ] as const;
+
   for (const locale of locales) {
+    // 通过登录页语言选择器切换（真实用户路径），再回到首页核对。
     await page.goto("/login");
     await page.locator("select").selectOption(locale.value);
     await page.goto("/");
     await expect(page.locator("html")).toHaveAttribute("lang", locale.lang);
-    await expect(page.getByRole("textbox", { name: locale.prompt })).toBeVisible();
+    await page.setViewportSize({ width: TIERS.desktop.width, height: TIERS.desktop.height });
+    const prompt = page.getByRole("textbox", { name: locale.prompt });
+    await expect(prompt).toBeVisible();
+
+    // 空态：水平卡框 + 副标题间距不变量；基线语言 en 另跑四边 D-001 golden。
+    await page.waitForTimeout(200);
+    await assertNoHorizontalOverflow(page, `locale ${locale.value} 空态`);
+    if (locale.value === EN_LOCALE) {
+      await assertComposerGolden(page, "desktop", "en 空态");
+    } else {
+      await assertComposerLanguageInvariants(page, "desktop", `${locale.value} 空态`);
+    }
+
+    // 长提示词态：三语言长文本不得挤压中央输入卡（水平框不变量 + 无溢出），并留档截图。
+    await prompt.fill(LONG_PROMPT);
+    await page.waitForTimeout(200);
+    await assertNoHorizontalOverflow(page, `locale ${locale.value} 长提示词`);
+    await assertComposerHorizontalFrame(page, "desktop", `locale ${locale.value}`);
+    // 先留档再断言，避免 a11y 失败吞掉人工审查输入。
+    await screenshot(page, `lang-${locale.value}.png`);
+    await assertNoSeriousAxeViolations(page);
+    await prompt.fill("");
+    await page.waitForTimeout(200);
+
+    // 任务块要求“四档 × 三语言”：语言是最容易撑破布局的维度（日文/中文词长），
+    // 所以三语言都要在四个档位上核对 document.lang、无横向溢出与结构不变量。
+    // 截图只留 desktop 三张（lang-*.png），其余档位做机械裁决，避免基线膨胀。
+    for (const tier of TIER_ORDER) {
+      await page.setViewportSize({ width: TIERS[tier].width, height: TIERS[tier].height });
+      await page.waitForTimeout(200);
+      await expect(page.locator("html")).toHaveAttribute("lang", locale.lang);
+      await expect(page.locator(".creation-shell")).toHaveAttribute("data-tier", tier);
+      await assertNoHorizontalOverflow(page, `${tier}/locale ${locale.value}`);
+      if (locale.value === EN_LOCALE) {
+        await assertComposerGolden(page, tier, `${tier}/en 基线语言`);
+      } else {
+        await assertComposerLanguageInvariants(page, tier, `${tier}/${locale.value}`);
+      }
+      await assertNoSeriousAxeViolations(page);
+    }
+    await page.setViewportSize({ width: TIERS.desktop.width, height: TIERS.desktop.height });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 4. D-014 / D-002: 长姓名、长会话、长项目 + 普通 user 身份
+// ---------------------------------------------------------------------------
+test("D-014: 长姓名/长会话/长项目在四档左栏与抽屉内不溢出，user 身份无预览入口", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: TIERS.laptop.width, height: TIERS.laptop.height });
+  await login(page);
+
+  // 注册第二个账号（role=user，最长 128 字姓名）。注册会 setSession，
+  // 所以之后页面/请求都已经是这个普通 user（D-002 身份分支）。
+  const register = await pageJson(page, "/api/auth/register", {
+    data: { name: LONG_NAME, password: LONG_NAME_PASSWORD },
+  });
+  expect(register.status).toBe(201);
+
+  const projectName =
+    "超长项目名称·雪山湖泊晨雾逆光分层与飞鸟反射的电影感预告片制作计划-ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  const project = await pageJson<{ project: { id: string } }>(page, "/api/projects", {
+    data: { name: projectName, intro: "长文本布局验收项目" },
+  });
+  expect(project.status).toBe(200);
+  const projectId = project.body?.project?.id;
+  expect(projectId).toBeTruthy();
+
+  const longTitles = [
+    "超长会话标题·从雪山顶端缓慢推进到湖面的晨雾逆光反射层次与远处飞鸟的电影感预演",
+    "A very long session title that must truncate inside the 232px session rail without pushing the layout",
+  ];
+  for (const title of longTitles) {
+    const created = await pageJson(page, "/api/creation/threads", {
+      data: { scope: { kind: "private" }, title },
+    });
+    expect(created.status).toBe(200);
   }
 
-  // 浅色主题 + 项目作用域 + 长提示词
-  await page.goto("/login");
-  await page.locator("select").selectOption("zh");
-  await page.evaluate(() => window.localStorage.setItem("mal_theme", "light"));
-  await page.goto("/projects");
-  await page.getByRole("button", { name: "新建项目" }).click();
-  await page.getByRole("textbox", { name: "项目名称" }).fill("T043 浏览器验收");
-  await page.getByRole("textbox", { name: "项目介绍" }).fill("隔离 Data Root 验收项目");
-  await page.getByRole("button", { name: "创建", exact: true }).click();
-  await expect(page.getByRole("link", { name: /T043 浏览器验收/ })).toBeVisible();
-
+  await setTheme(page, "light");
   await page.goto("/");
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
-  const project = page.getByRole("button", { name: /T043 浏览器验收/ });
-  await expect(project).toBeVisible();
-  await project.click();
-  await expect(project).toHaveAttribute("aria-pressed", "true");
-  const prompt = page.getByRole("textbox", { name: "提示词" });
-  await prompt.fill(
-    "用于验证长提示词换行与玻璃输入卡布局：镜头从雪山顶端缓慢推进到湖面，晨雾、逆光、反射与远处飞鸟都要保持层次清晰。",
-  );
-  await page.getByRole("button", { name: "视频", exact: true }).click();
-  await page.waitForTimeout(700);
-  await expect(page.getByText("请先写一句提示词或添加引用。")).toHaveCount(0);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1024);
   await expect(page.locator("html")).toHaveClass(/light/);
-  await page.screenshot({ path: `${SCREENSHOT_DIR}/light-project-long-prompt.png` });
+
+  // 长姓名出现在左栏账户区且被截断（不撑破 232px）。
+  const rail = page.locator(".creation-rail");
+  await expect(rail.getByText(LONG_NAME.slice(0, 12))).toBeVisible();
+  await expect(page.locator(`button[title="${longTitles[1]}"]`)).toBeVisible();
+  const accountText = await rail
+    .locator('[data-testid="sidebar-account"] [aria-haspopup="menu"]')
+    .evaluate((el: HTMLElement) => el.innerText);
+  expect(accountText).toContain(LONG_NAME.slice(0, 4));
+
+  // 长项目名进入 scope shelf。
+  const projectCard = page.locator('[data-scope-card="project"]').first();
+  await expect(projectCard).toHaveAttribute("title", projectName);
+  await expect(projectCard).toBeVisible();
+
+  await assertNoHorizontalOverflow(page, "long-name laptop/light");
+  await assertDesktopChrome(page, "laptop");
+  await assertComposerGolden(page, "laptop", "long-name-laptop.png");
+  await assertNoSeriousAxeViolations(page);
+  await screenshot(page, "long-name-laptop.png");
+
+  // 移动抽屉（280px）同样不得溢出。
+  await page.setViewportSize({ width: TIERS.mobile.width, height: TIERS.mobile.height });
+  await page.waitForTimeout(200);
+  await page.getByRole("button", { name: /open session history|打开会话历史/i }).click();
+  await expect(page.locator(".creation-rail")).toHaveAttribute("aria-hidden", "false");
+  await assertNoHorizontalOverflow(page, "long-name mobile drawer");
+  await assertNoSeriousAxeViolations(page);
+  await screenshot(page, "long-name-mobile-drawer.png");
+
+  // user 身份：账户面板存在，但没有管理员预览入口（面板级断言，避免因
+  // 预览项不在 `[role=menu]` 内而“空断言恒真”）。
+  await page
+    .locator('.creation-rail [data-testid="sidebar-account"] [aria-haspopup="menu"]')
+    .click();
+  const popover = page.locator('[data-testid="account-popover"]');
+  await expect(popover).toBeVisible();
+  await expect(page.locator('[role="menu"]')).toBeVisible();
+  await expect(popover.getByText(/preview as user|普通用户预览|一般ユーザー表示/i)).toHaveCount(0);
+  await expect(popover.getByText(/member|成员|メンバー/i)).toBeVisible();
+});
+
+// ---------------------------------------------------------------------------
+// 5a. D-003 / D-013 / D-014: admin 账户菜单位置（不遮挡）与菜单内容
+// ---------------------------------------------------------------------------
+test("D-003/D-013: admin 账户菜单在左栏底部且不被遮挡", async ({ page }) => {
+  await page.setViewportSize({ width: TIERS.desktop.width, height: TIERS.desktop.height });
+  await login(page);
+
+  const accountTrigger = page.locator(
+    '.creation-rail [data-testid="sidebar-account"] [aria-haspopup="menu"]',
+  );
+  await expect(accountTrigger).toHaveAttribute("aria-expanded", "false");
+  await accountTrigger.click();
+
+  // 面板（popover）承载用户信息 + 预览开关 + `[role=menu]` 动作菜单（D-003/D-014）：
+  // 面板整体必须完整可见且未被遮挡，动作菜单里的项必须是合规 menuitem。
+  const popover = page.locator('[data-testid="account-popover"]');
+  const menu = page.locator('[role="menu"]');
+  await expect(popover).toBeVisible();
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem")).toHaveCount(2);
+  await expect(accountTrigger).toHaveAttribute("aria-expanded", "true");
+
+  // D-013: 面板必须完整可见（z-index 六级，不被 scrim/composer 遮挡）。
+  const popoverBox = await boundingBox(page, '[data-testid="account-popover"]');
+  expect(popoverBox.x).toBeGreaterThanOrEqual(0);
+  expect(popoverBox.width).toBeGreaterThan(0);
+  const popoverOnTop = await withHmrRetry(page, "popover on top", () =>
+    page.evaluate(() => {
+      const panel = document.querySelector('[data-testid="account-popover"]');
+      if (!(panel instanceof HTMLElement)) return null;
+      const r = panel.getBoundingClientRect();
+      const probe = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return probe ? panel.contains(probe) : null;
+    }),
+  );
+  expect(popoverOnTop).toBe(true);
+
+  // admin 身份有预览入口，并且面板含设置/退出。
+  await expect(popover.getByText(/preview as user|普通用户预览|一般ユーザー表示/i)).toBeVisible();
+  await expect(menu.getByText(/settings|设置|設定/i)).toBeVisible();
+  await expect(menu.getByText(/sign out|退出登录|ログアウト/i)).toBeVisible();
+  // 先留档再断言，避免 a11y 失败吞掉人工审查输入。
+  await screenshot(page, "desktop-account-menu.png");
   await assertNoSeriousAxeViolations(page);
 
-  // 深色主题
-  await page.evaluate(() => window.localStorage.setItem("mal_theme", "dark"));
-  await page.reload();
-  await expect(page.locator("html")).toHaveClass(/dark/);
-  await project.click();
-  await expect(project).toHaveAttribute("aria-pressed", "true");
-  await prompt.fill(
-    "用于验证长提示词换行与玻璃输入卡布局：镜头从雪山顶端缓慢推进到湖面，晨雾、逆光、反射与远处飞鸟都要保持层次清晰。",
+  // Escape 关闭并把焦点交回触发器（D-014）。
+  await page.keyboard.press("Escape");
+  await expect(popover).toHaveCount(0);
+  await expect(accountTrigger).toBeFocused();
+});
+
+// ---------------------------------------------------------------------------
+// 5b. D-005 / D-006: admin preview 身份降级与左栏预览态
+// ---------------------------------------------------------------------------
+test("D-005/D-006: admin preview 身份降级并在账户区展示预览态", async ({ page }) => {
+  await page.setViewportSize({ width: TIERS.desktop.width, height: TIERS.desktop.height });
+  await login(page);
+
+  // admin preview：身份降级为普通用户视图并在账户区显示预览态。
+  const preview = await pageJson(page, "/api/auth/preview", { data: { enabled: true } });
+  expect(preview.status).toBe(200);
+  await page.goto("/");
+  await expect(page.locator(".creation-shell")).toBeVisible();
+  const me = await pageJson<{ user: { role: string; preview: boolean; canPreview: boolean } }>(
+    page,
+    "/api/auth/me",
+    { method: "GET" },
   );
-  await page.getByRole("button", { name: "视频", exact: true }).click();
-  await page.waitForTimeout(700);
-  await expect(page.getByText("请先写一句提示词或添加引用。")).toHaveCount(0);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1024);
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ path: `${SCREENSHOT_DIR}/dark-project-long-prompt.png` });
+  const meBody = me.body;
+  expect(meBody.user.preview).toBe(true);
+  expect(meBody.user.role).toBe("user");
+  expect(meBody.user.canPreview).toBe(true);
+  const dock = page.locator('.creation-rail [data-testid="sidebar-account"]');
+  await expect(dock.getByText(/preview|预览|プレビュー/i).first()).toBeVisible();
+  await assertNoHorizontalOverflow(page, "preview desktop");
+  await screenshot(page, "preview-mode.png");
   await assertNoSeriousAxeViolations(page);
 });
 
 // ---------------------------------------------------------------------------
-// 4. 身份状态：匿名重定向与已登录用户视图
+// 6. D-001 / D-006: 活动生成（运行中请求）下 timeline 与 sticky composer dock
+// ---------------------------------------------------------------------------
+test("D-001/D-006: 活动生成下 timeline 与 sticky composer dock 位置与 axe", async ({ page }) => {
+  await page.setViewportSize({ width: TIERS.laptop.width, height: TIERS.laptop.height });
+  await login(page);
+
+  const threadTitle = "Active generation acceptance fixture";
+  const created = await pageJson(page, "/api/creation/threads", {
+    data: { scope: { kind: "private" }, title: threadTitle },
+  });
+  expect(created.status).toBe(200);
+  seedActiveGeneration(threadTitle, "running");
+
+  await page.reload();
+  await page.locator(`button[title="${threadTitle}"]`).click();
+
+  const request = page.locator('.creation-timeline-request[data-request-state="running"]');
+  await expect(request).toBeVisible();
+  await expect(request).toContainText("浏览器验收 fixture");
+
+  // 中央列几何不因 timeline 出现而位移：dock 卡仍在同一中心列内居中。
+  const dock = await boundingBox(page, ".creation-composer-dock-card");
+  const center = await boundingBox(page, ".creation-center");
+  const expectedWidth = Math.min(880, TIERS.laptop.railWidth + 0 + center.width - 32);
+  expect(dock.x).toBeGreaterThanOrEqual(center.x);
+  expect(dock.x + dock.width).toBeLessThanOrEqual(center.x + center.width + 1);
+  expect(dock.width).toBeLessThanOrEqual(880);
+  expect(dock.width).toBeLessThanOrEqual(expectedWidth + 1);
+
+  // sticky dock 停在滚动容器内容盒底部：卡片底 + dock 内边距（4px）+ 工作区内边距（24px）
+  // = 中央列底（D-011 的 `bottom: 0` + `padding: 24px 0 4px`），三档固定常量而非经验值。
+  const paddings = await withHmrRetry(page, "dock paddings", () =>
+    page.evaluate(() => {
+      const pad = (selector: string) => {
+        const el = document.querySelector(selector);
+        return el instanceof HTMLElement
+          ? Number.parseFloat(getComputedStyle(el).paddingBottom)
+          : 0;
+      };
+      return { dock: pad(".creation-composer-dock"), workspace: pad(".creation-workspace") };
+    }),
+  );
+  const dockBottomGap = center.y + center.height - (dock.y + dock.height);
+  // eslint-disable-next-line no-console
+  console.log(
+    `D-011 dock 底部间距=${dockBottomGap.toFixed(1)}px (dock pad ${paddings.dock} + workspace pad ${paddings.workspace})`,
+  );
+  expect(Math.abs(dockBottomGap - (paddings.dock + paddings.workspace))).toBeLessThanOrEqual(8);
+
+  await assertNoHorizontalOverflow(page, "active generation");
+  await screenshot(page, "active-generation.png");
+  await assertNoSeriousAxeViolations(page);
+});
+
+// ---------------------------------------------------------------------------
+// 7. 身份状态：匿名重定向与已登录用户视图
 // ---------------------------------------------------------------------------
 test("身份状态: 匿名访问重定向至 /login, 已登录用户展示 creation shell", async ({ page }) => {
-  // ---- 4a: 匿名用户访问 / 应被重定向到 /login ----
-  // 清理可能残留的 cookie（Playwright 新 context 默认无 cookie，但显式清除更安全）
+  // ---- 7a: 匿名用户访问 / 应被重定向到 /login ----
   await page.context().clearCookies();
   await page.goto("/", { waitUntil: "networkidle" });
-  // CreationHomeShell 的 useEffect 在 me query 返回 null user 时 push /login
-  await page.waitForURL("**/login", { timeout: 15_000 });
+  await page.waitForURL("**/login", { timeout: 30_000 });
   await expect(page.getByRole("heading", { name: "MarkArtLand" })).toBeVisible();
 
-  // ---- 4b: 登录后展示 creation shell 与核心元素 ----
+  // ---- 7b: 登录后展示 creation shell 与核心元素 ----
   await login(page);
-  // 已登录：creation shell 可见
   await expect(page.locator(".creation-shell")).toBeVisible();
   await expect(page.locator(".creation-rail")).toBeVisible();
-  // 左栏包含账户触发器
   await expect(
-    page.locator(".creation-rail").getByRole("button", { name: "Account" }),
+    page.locator('.creation-rail [data-testid="sidebar-account"] [aria-haspopup="menu"]'),
   ).toBeVisible();
-  // 空态英雄区域可见
   await expect(page.locator(".creation-hero")).toBeVisible();
   await expect(page.locator(".creation-hero-title")).toBeVisible();
   await expect(page.locator(".creation-empty-composer-card")).toBeVisible();
-  // 生成提示词输入框可见
   await expect(page.getByRole("textbox", { name: "Prompt" })).toBeVisible();
 });

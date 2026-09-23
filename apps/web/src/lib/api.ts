@@ -1,5 +1,15 @@
 import { activityKindForRequest, beginActivity } from "./client/activity";
 
+/**
+ * JSON is the default body encoding, but a `FormData` body must keep the
+ * browser-generated multipart boundary: forcing our own Content-Type would
+ * strip it and make the upload unparseable server-side (D-011 scope-aware 上传).
+ */
+function bodyHeaders(body: BodyInit | null | undefined, headers: HeadersInit | undefined) {
+  if (body instanceof FormData) return { ...headers };
+  return { "Content-Type": "application/json", ...headers };
+}
+
 export async function api<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init ?? {};
   const method = rest.method ?? (json !== undefined ? "POST" : "GET");
@@ -11,7 +21,7 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
       res = await fetch(path, {
         ...rest,
         method,
-        headers: { "Content-Type": "application/json", ...rest.headers },
+        headers: bodyHeaders(rest.body, rest.headers),
         ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
       });
     } catch {
@@ -99,7 +109,7 @@ export async function requestJson<T, E = unknown>(
       res = await fetch(url, {
         ...rest,
         method,
-        headers: { "Content-Type": "application/json", ...rest.headers },
+        headers: bodyHeaders(rest.body, rest.headers),
         ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
       });
     } catch (err: unknown) {

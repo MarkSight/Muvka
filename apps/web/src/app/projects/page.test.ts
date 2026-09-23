@@ -45,4 +45,11 @@ describe("project creation i18n", () => {
       expect(dictionary.promoLocale_en).toBeTruthy();
     }
   });
+
+  it("defines the project-search labels (D-008 intent) in every dictionary", () => {
+    for (const dictionary of Object.values(DICTIONARIES)) {
+      expect(dictionary.projectsSearchPlaceholder).toBeTruthy();
+      expect(dictionary.projectsSearchEmpty).toBeTruthy();
+    }
+  });
 });

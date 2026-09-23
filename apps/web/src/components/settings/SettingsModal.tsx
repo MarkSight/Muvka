@@ -2,6 +2,7 @@
 
 import { useModalDialog } from "@/components/useModalDialog";
 import { api } from "@/lib/api";
+import { useCurrentUser } from "@/lib/client/currentUser";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { commerceText } from "@/lib/i18n/commerce";
 import { useI18n } from "@/lib/i18n/provider";
@@ -58,13 +59,6 @@ type Section =
   | "account"
   | "usage";
 
-interface CurrentUser {
-  id: string;
-  name: string;
-  locale: string;
-  role: string;
-}
-
 /**
  * Unified settings entry point, shown as a popup with internal left-side
  * section navigation. Project-bound comic-drama settings live under
@@ -88,11 +82,9 @@ export function SettingsModal({
   const { t, locale } = useI18n();
   const dialogRef = useModalDialog(open, onClose);
   const [section, setSection] = useState<Section>(projectId ? "project" : "connections");
-  const me = useQuery({
-    queryKey: ["me"],
-    queryFn: () => api<{ user: CurrentUser | null }>("/api/auth/me"),
-    enabled: open,
-  });
+  // D-005/D-016: admin gating reads the shared identity owner (full DTO) instead
+  // of a modal-local `["me"]` query typed as a narrow `{id,name,locale,role}`.
+  const me = useCurrentUser();
   if (!open) return null;
   const isAdmin = me.data?.user?.role === "admin";
 

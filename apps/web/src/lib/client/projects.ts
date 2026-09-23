@@ -93,6 +93,37 @@ export function projectListHref(options: {
   }
 }
 
+/**
+ * Intent parsed from a projects-page URL search string (D-008 consumer side).
+ *
+ * `mode` mirrors `ProjectListMode`; `query` is the normalized search term
+ * (trimmed, max 200 chars — the same normalization `projectListHref` applies,
+ * so `parseProjectListIntent(projectListHref(intent))` round-trips).
+ */
+export interface ProjectListIntent {
+  mode: ProjectListMode;
+  query: string;
+}
+
+/**
+ * Parse `/projects` intent from a URL search string.
+ *
+ * - `?create=1`  → `{ mode: "create" }` — open the create form
+ * - `?q=<text>`  → `{ mode: "search", query: <text> }` — filter + focus search
+ * - `?search=1`  → `{ mode: "search", query: "" }` — focus search only
+ * - anything else → `{ mode: "browse", query: "" }`
+ *
+ * Both `"?q=x"` and `"q=x"` are accepted. `create` wins when a link carries
+ * both intents; the query is still returned so the form and the filter agree.
+ */
+export function parseProjectListIntent(search: string): ProjectListIntent {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const query = (params.get("q") ?? "").trim().slice(0, 200);
+  if (params.get("create") === "1") return { mode: "create", query };
+  if (query.length > 0 || params.get("search") === "1") return { mode: "search", query };
+  return { mode: "browse", query: "" };
+}
+
 // ---------------------------------------------------------------------------
 // Scenario-based display name (D-016)
 // ---------------------------------------------------------------------------

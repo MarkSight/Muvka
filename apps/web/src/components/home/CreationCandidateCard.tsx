@@ -2,22 +2,20 @@
 
 /**
  * Creation candidate card (首页会话式生成与项目选择 D-006/D-025/D-013,
- * T-E06-F07-037).
- *
- * One candidate output of a generation request:
- *   - ready: a placeholder media frame — mediaKind icon + technical metadata
- *     plus the note that real media serving is wired by the project asset
- *     viewer owner. There is deliberately NO <video>/<img> element, so a list
- *     of results can never autoplay video (D-011).
+ * T-E06-F07-037). F-016/F-017 closure (2026-09-22):
+ *   - ready candidates render their stored media through the shared
+ *     `MediaPreview` owner (authorized `GET /api/media-versions/[id]` entry,
+ *     video `preload="metadata"`, paused by default, one playing video per
+ *     timeline through `playbackGroup`) instead of a card-local element;
+ *   - next-step actions never vanish silently: an action the capability gate
+ *     disables explains the gate, and an action this surface has no callback
+ *     for renders disabled with `creationTimelineActionUnavailable`.
  *   - failed/quarantined: the error reason is rendered instead (D-013 可解释).
  *   - lateResult / native-audio badges per D-025.
- *
- * Next-step actions render only when the parent provided the callback
- * (an absent capability is never a dead button) and are disabled with a
- * reason when the candidate's capability gate says so
- * (`creationTimelineModel.nextActionsForOutput`).
  */
 
+import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
+import { mediaVersionUrl } from "@/lib/client/creationHomeClient";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import {
@@ -38,7 +36,10 @@ import type {
   TimelineRequestView,
 } from "./creationTimelineModel";
 import { timelineCandidateStateKey } from "./creationTimelineModel";
-import { formatMediaExtent } from "./mediaVersionFormat";
+import { formatMediaExtent, mediaRatioForOutput } from "./mediaVersionFormat";
+
+/** Single-playback group: at most one candidate video plays in the timeline. */
+export const TIMELINE_PLAYBACK_GROUP = "creation-timeline-candidates";
 
 /** i18n lookup with raw-key fallback for unknown server states (D-013). */
 export function translateTimelineKey(t: Dict, key: string): string {
@@ -83,15 +84,6 @@ function KindIcon({ mediaKind }: { mediaKind: string }) {
   return <ImageIcon size={18} aria-hidden="true" />;
 }
 
-/**
- * Audio playback for a generated candidate. 生成候选没有可用字幕源（音乐/音效
- * 本身不含对白），a11y 字幕规则在此显式豁免；播放始终由用户主动触发。
- */
-function CandidateAudio({ src }: { src: string }) {
-  // biome-ignore lint/a11y/useMediaCaption: 生成候选无字幕源，用户主动播放。
-  return <audio src={src} preload="metadata" controls className="creation-candidate-media" />;
-}
-
 function ActionIcon({ kind }: { kind: TimelineActionKind }) {
   switch (kind) {
     case "download":
@@ -116,14 +108,17 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
   const failed =
     output.state === "failed" || output.state === "quarantined" || output.state === "deleted";
   const mediaKind = output.mediaKind ?? request.modality;
+  // Unknown/absent kinds degrade to the image frame instead of rendering
+  // nothing — the same fallback the picker applies to its role inference.
+  const previewKind: MediaKind =
+    mediaKind === "video" || mediaKind === "audio" ? mediaKind : "image";
   const hasMedia =
     ready && typeof output.mediaVersionId === "string" && output.mediaVersionId !== "";
   // The authorized media entry (owner-checked GET /api/media-versions/[id]) —
-  // the same serving owner the asset viewer uses, never a raw storage path.
+  // one URL owner shared with the shell's download command, never a raw
+  // storage path (D-011).
   const mediaUrl =
-    hasMedia && output.mediaVersionId
-      ? `/api/media-versions/${encodeURIComponent(output.mediaVersionId)}`
-      : null;
+    hasMedia && output.mediaVersionId ? mediaVersionUrl(output.mediaVersionId) : null;
   const extent = formatMediaExtent({
     mediaKind,
     durationMs: output.durationMs,
@@ -156,35 +151,29 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
         )}
       </span>
 
-      {/* D-011/D-009: ready candidates with a stored version render the real
-          media through the authorized entry (video/audio are muted + metadata
-          preload + playsInline so a result list can never autoplay); anything
-          else keeps the explainable placeholder frame. */}
+      {/* F-016: the shared MediaPreview owner renders every kind — authorized
+          entry, retry/failure handling, metadata-preload video that stays
+          paused until the user plays it, and single playback per timeline
+          (`playbackGroup`). Anything without a stored version keeps the
+          explainable placeholder frame. */}
       <span
         className="creation-candidate-frame"
         data-candidate-frame="true"
         data-candidate-has-media={hasMedia ? "true" : "false"}
       >
-        {hasMedia && mediaUrl && mediaKind === "image" && (
-          <img
+        {hasMedia && mediaUrl && (
+          <MediaPreview
+            authorizedSrc
+            videoMuted
+            playbackGroup={TIMELINE_PLAYBACK_GROUP}
             src={mediaUrl}
+            kind={previewKind}
+            ratio={mediaRatioForOutput(output)}
+            state="succeeded"
             alt={output.id}
-            loading="lazy"
-            decoding="async"
             className="creation-candidate-media"
           />
         )}
-        {hasMedia && mediaUrl && mediaKind === "video" && (
-          <video
-            src={mediaUrl}
-            preload="metadata"
-            muted
-            playsInline
-            controls
-            className="creation-candidate-media"
-          />
-        )}
-        {hasMedia && mediaUrl && mediaKind === "audio" && <CandidateAudio src={mediaUrl} />}
         {!hasMedia && (
           <>
             <KindIcon mediaKind={mediaKind} />
@@ -223,23 +212,29 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
           const callback = props[def.run] as
             | ((output: TimelineOutputView, request: TimelineRequestView) => void)
             | undefined;
-          if (!callback) return null;
           const action = actionsByKind.get(def.kind);
           if (!action) return null;
-          const reason = action.disabledReasonKey
-            ? translateTimelineKey(t, action.disabledReasonKey)
-            : null;
+          // F-017: an action this surface has no callback for stays visible and
+          // disabled with an explanation — never a silently missing button that
+          // hides unwired business behaviour.
+          const reason = !callback
+            ? t.creationTimelineActionUnavailable
+            : action.disabledReasonKey
+              ? translateTimelineKey(t, action.disabledReasonKey)
+              : null;
+          const enabled = Boolean(callback) && action.enabled;
           return (
             <button
               key={def.kind}
               type="button"
               className="creation-candidate-action"
               data-candidate-action={def.kind}
-              disabled={!action.enabled}
+              data-candidate-action-wired={callback ? "true" : "false"}
+              disabled={!enabled}
               title={reason ?? undefined}
-              aria-disabled={action.enabled ? undefined : "true"}
+              aria-disabled={enabled ? undefined : "true"}
               onClick={() => {
-                if (action.enabled) callback(output, request);
+                if (enabled && callback) callback(output, request);
               }}
             >
               <ActionIcon kind={def.kind} />

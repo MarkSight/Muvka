@@ -13,6 +13,16 @@ import {
 
 const cssSource = readFileSync(new URL("./creationHome.css", import.meta.url), "utf8");
 
+/**
+ * D-010 断言作用域：先剥掉 CSS 块注释再查 hex。
+ *
+ * 依据（T-E05-F02-022 授权改动）：为修复 axe `color-contrast` serious，注释里
+ * 被要求写明对比度证据（如 `#71717a` 3.65:1 → `--color-zinc-400` 暗 `#a1a1aa`
+ * ≈6.9:1 / 浅 `#6b6b76` ≈5.3:1）。hex 出现在说明性注释里不是调色板，声明体
+ * 仍然必须 100% 走主题 token —— 所以只放宽注释，不放宽声明。
+ */
+const cssDeclarations = cssSource.replace(/\/\*[\s\S]*?\*\//g, "");
+
 function node(marker: string): ReactNode {
   return <p data-testid={marker}>{marker}</p>;
 }
@@ -144,6 +154,7 @@ describe("creationHome.css workspace geometry tripwire (D-011, 20260912)", () =>
   });
 
   it("stays on theme tokens only — no hex palette joins the file", () => {
-    expect(cssSource).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    // T-E05-F02-022 授权改动后 hex 只允许出现在解释 axe 对比度的注释里。
+    expect(cssDeclarations).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 });

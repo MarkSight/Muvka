@@ -54,9 +54,12 @@ describe("CreationHomeShell default workspace wiring (T-E06-F02-032)", () => {
     expect(html).toContain("Generate");
     expect(html).toContain('aria-label="Prompt"');
     expect(html).toContain('aria-pressed="true" data-modality-tab="video"');
-    // 资产库面板移除：玻璃卡上的 upload/reference 快捷入口一并删除。
-    expect(html).not.toContain('aria-label="Upload asset"');
+    // F-015：玻璃卡上的上传入口重新接线（scope-aware），资产库抽屉与其
+    // “添加引用”快捷入口仍保持移除。
+    expect(html).toContain('data-composer-upload="true"');
+    expect(html).toContain('aria-label="Upload asset"');
     expect(html).not.toContain('aria-label="Add reference"');
+    expect(html).not.toContain("data-asset-picker");
   });
 
   it("lets children override the central slot (T031 slot contract)", () => {

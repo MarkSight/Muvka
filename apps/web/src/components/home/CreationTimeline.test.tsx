@@ -195,7 +195,7 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     expect(html).toContain("Native audio");
   });
 
-  it("renders a video element for ready candidates with a stored version (D-011)", () => {
+  it("renders video candidates through the shared MediaPreview, paused and metadata-only (F-016)", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline
         {...timelineProps({
@@ -203,12 +203,19 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
         })}
       />,
     );
-    // Ready + mediaVersionId → <video> element with safe defaults.
+    // Ready + mediaVersionId → the shared preview mounts a <video> with the
+    // safe defaults and its own play control (no native controls, no autoplay).
     expect(html).toContain("<video");
+    expect(html).toContain('src="/api/media-versions/mv_1"');
     expect(html).toContain('preload="metadata"');
-    expect(html).toContain("muted");
     expect(html).toContain("playsInline");
-    expect(html).toContain("controls");
+    expect(html).toContain("muted");
+    expect(html).not.toContain("autoplay");
+    expect(html).not.toContain("controls");
+    // MediaPreview's accessible play affordance is the only starting point.
+    expect(html).toContain('aria-label="Play"');
+    // The MediaPreview frame carries the candidate-media geometry class.
+    expect(html).toContain("creation-candidate-media");
     // No placeholder note when media is rendered.
     expect(html).not.toContain('data-media-pending-note="true"');
   });
@@ -229,6 +236,25 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     expect(html).toContain("<img");
     expect(html).toContain("loading=");
     expect(html).toContain("/api/media-versions/mv_1");
+    // F-016: the frame ratio comes from the version's own pixel size.
+    expect(html).toContain("aspect-ratio:1024 / 768");
+  });
+
+  it("falls back to the app-wide ratio when a candidate has no dimensions (F-016)", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [
+            request({
+              modality: "image",
+              outputs: [output("out_img", { mediaKind: "image", width: null, height: null })],
+            }),
+          ],
+        })}
+      />,
+    );
+    expect(html).toContain("<img");
+    expect(html).toContain("aspect-ratio:9 / 16");
   });
 
   it("renders an audio element for ready audio candidates (D-011)", () => {
@@ -283,7 +309,7 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     expect(html).not.toContain("<img");
   });
 
-  it("renders only the actions whose callbacks exist (no dead buttons)", () => {
+  it("keeps every declared action visible and marks the unwired ones disabled with an explanation (F-017)", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline
         {...timelineProps({
@@ -293,10 +319,26 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
         })}
       />,
     );
-    expect(html).toContain('data-candidate-action="use_reference"');
-    expect(html).toContain('data-candidate-action="archive"');
-    expect(html).not.toContain('data-candidate-action="download"');
-    expect(html).not.toContain('data-candidate-action="variant"');
+    // Wired + capability-allowed actions stay enabled.
+    expect(html).toContain(
+      'data-candidate-action="use_reference" data-candidate-action-wired="true"',
+    );
+    expect(html).toContain('data-candidate-action="archive" data-candidate-action-wired="true"');
+    // Unwired actions are no longer silently missing: they render disabled and
+    // explain that this surface does not offer them.
+    expect(html).toContain('data-candidate-action="download" data-candidate-action-wired="false"');
+    expect(html).toContain('data-candidate-action="variant" data-candidate-action-wired="false"');
+    expect(html).toContain("This action is not available on this surface.");
+  });
+
+  it("enables the download action once the parent wires it (F-017)", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline {...timelineProps({ requests: [request()], onDownload: vi.fn() })} />,
+    );
+    expect(html).toContain('data-candidate-action="download" data-candidate-action-wired="true"');
+    expect(html).not.toContain(
+      'data-candidate-action="download" data-candidate-action-wired="false"',
+    );
   });
 
   it("disables actions on failed candidates and states the reason", () => {
@@ -315,7 +357,7 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
         })}
       />,
     );
-    expect(html).toContain('data-candidate-action="download" disabled');
+    expect(html).toMatch(/data-candidate-action="download"[^>]* disabled/);
     expect(html).toContain('aria-disabled="true"');
     expect(html).toContain("Failed candidates have no actions.");
   });
@@ -331,6 +373,6 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
       />,
     );
     expect(html).toContain('data-candidate-action="download"');
-    expect(html).not.toContain('data-candidate-action="download" disabled');
+    expect(html).not.toMatch(/data-candidate-action="download"[^>]* disabled/);
   });
 });

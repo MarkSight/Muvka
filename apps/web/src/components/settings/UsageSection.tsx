@@ -2,6 +2,7 @@
 
 import { formatCost, formatTokens } from "@/components/agent/AgentChatPanel";
 import { api } from "@/lib/api";
+import { useCurrentUser } from "@/lib/client/currentUser";
 import { commerceText } from "@/lib/i18n/commerce";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
@@ -34,10 +35,9 @@ interface Summary {
  */
 export function UsageSection({ projectId }: { projectId: string }) {
   const { t } = useI18n();
-  const me = useQuery({
-    queryKey: ["me"],
-    queryFn: () => api<{ user: { role: string } | null }>("/api/auth/me"),
-  });
+  // D-005/D-016: role for the global-scope tab comes from the identity owner,
+  // never from a page-local `["me"]` query with a narrowed `{role}` DTO.
+  const me = useCurrentUser();
   const isAdmin = me.data?.user?.role === "admin";
   return (
     <div className="space-y-6">

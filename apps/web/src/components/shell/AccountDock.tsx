@@ -60,16 +60,25 @@ export function AccountDock({ projectId }: { projectId?: string }) {
   // Loading state
   if (isLoading) {
     return (
-      <div className="flex items-center gap-2 px-2 py-1.5" aria-label={t.accountLoading}>
+      // D-014 / axe: `<output>` carries the implicit `status` role, so the
+      // loading label is announced instead of tripping `aria-prohibited-attr`
+      // (serious) the way a role-less `<div aria-label>` did.
+      <output
+        className="flex items-center gap-2 px-2 py-1.5"
+        aria-busy="true"
+        aria-label={t.accountLoading}
+      >
         <div className="h-6 w-6 animate-pulse rounded-full bg-zinc-700" />
         <div className="h-3 w-20 animate-pulse rounded bg-zinc-700" />
-      </div>
+      </output>
     );
   }
 
   // Error state
   if (isError || !user) {
-    return <div className="px-2 text-xs text-zinc-500">{t.notSignedIn}</div>;
+    // D-006 / D-014: same contrast class as the menu role line — zinc-500 is
+    // 3.0:1 in the light theme and 3.65:1 in the dark one; zinc-400 clears AA.
+    return <div className="px-2 text-xs text-zinc-400">{t.notSignedIn}</div>;
   }
 
   const initials = user.name?.slice(0, 2) ?? "??";
@@ -98,18 +107,22 @@ export function AccountDock({ projectId }: { projectId?: string }) {
           )}
         </button>
 
-        {/* Dropdown menu */}
+        {/* Dropdown panel (D-013) */}
         {menuOpen && (
+          // The panel is the positioned popover; only the *actions* below are a
+          // real `role="menu"`. D-014/axe: `menu` may only own menuitem*/group
+          // children, so the user header and the preview toggle must not be
+          // direct menu content — a plain wrapper keeps them panel content.
           <div
             ref={menuRef}
+            data-testid="account-popover"
             className="popover absolute bottom-full left-0 mb-1 w-56"
-            role="menu"
-            aria-label={t.accountMenu}
           >
             {/* User info header */}
             <div className="border-b border-edge px-3 py-2">
               <p className="text-sm font-medium text-white">{user.name}</p>
-              <p className="text-xs text-zinc-500">
+              {/* D-014 / axe: 3.65:1 with zinc-500; zinc-400 clears 4.5:1 in both themes. */}
+              <p className="text-xs text-zinc-400">
                 {user.role === "admin" ? t.admin : t.member}
                 {user.preview ? ` (${t.previewMode})` : ""}
               </p>
@@ -117,28 +130,30 @@ export function AccountDock({ projectId }: { projectId?: string }) {
 
             <AdminPreview />
 
-            <button
-              type="button"
-              className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-sm text-zinc-400 hover:bg-zinc-800/60 hover:text-white"
-              role="menuitem"
-              onClick={() => {
-                setSettingsOpen(true);
-                setMenuOpen(false);
-              }}
-            >
-              <Settings size={15} aria-hidden="true" />
-              {t.settings}
-            </button>
+            <div role="menu" aria-label={t.accountMenu}>
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-sm text-zinc-400 hover:bg-zinc-800/60 hover:text-white"
+                role="menuitem"
+                onClick={() => {
+                  setSettingsOpen(true);
+                  setMenuOpen(false);
+                }}
+              >
+                <Settings size={15} aria-hidden="true" />
+                {t.settings}
+              </button>
 
-            <button
-              type="button"
-              className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-sm text-red-400 hover:bg-red-950/40 hover:text-red-300"
-              role="menuitem"
-              onClick={handleLogout}
-            >
-              <LogOut size={15} aria-hidden="true" />
-              {t.logout ?? "Log out"}
-            </button>
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-sm text-red-400 hover:bg-red-950/40 hover:text-red-300"
+                role="menuitem"
+                onClick={handleLogout}
+              >
+                <LogOut size={15} aria-hidden="true" />
+                {t.logout ?? "Log out"}
+              </button>
+            </div>
           </div>
         )}
       </div>

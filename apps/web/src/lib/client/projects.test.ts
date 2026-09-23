@@ -12,7 +12,9 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import {
+  type ProjectListIntent,
   invalidateProjectSummaries,
+  parseProjectListIntent,
   projectListHref,
   projectSummariesKey,
   projectSummariesQueryOptions,
@@ -84,6 +86,76 @@ describe("projectListHref", () => {
 
   it("returns /projects?create=1 for create mode", () => {
     expect(projectListHref({ mode: "create" })).toBe("/projects?create=1");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Cross-page navigation intent — consumer side (D-008/F-010)
+// ---------------------------------------------------------------------------
+
+/** The `/projects` page hands its `window.location.search` to the parser. */
+function parseHref(href: string): ProjectListIntent {
+  const index = href.indexOf("?");
+  return parseProjectListIntent(index === -1 ? "" : href.slice(index));
+}
+
+describe("parseProjectListIntent", () => {
+  it("round-trips every projectListHref intent", () => {
+    expect(parseHref(projectListHref({ mode: "browse" }))).toEqual({
+      mode: "browse",
+      query: "",
+    });
+    expect(parseHref(projectListHref({ mode: "search", query: "hello" }))).toEqual({
+      mode: "search",
+      query: "hello",
+    });
+    expect(parseHref(projectListHref({ mode: "search" }))).toEqual({
+      mode: "search",
+      query: "",
+    });
+    expect(parseHref(projectListHref({ mode: "create" }))).toEqual({
+      mode: "create",
+      query: "",
+    });
+  });
+
+  it("decodes the URL-encoded query produced by projectListHref", () => {
+    expect(parseHref(projectListHref({ mode: "search", query: "a&b c" }))).toEqual({
+      mode: "search",
+      query: "a&b c",
+    });
+  });
+
+  it("normalizes an over-long query the same way projectListHref truncates it", () => {
+    const longQuery = "b".repeat(250);
+    expect(parseHref(projectListHref({ mode: "search", query: longQuery }))).toEqual({
+      mode: "search",
+      query: "b".repeat(200),
+    });
+  });
+
+  it("accepts a search string with or without the leading '?'", () => {
+    expect(parseProjectListIntent("q=hello")).toEqual({ mode: "search", query: "hello" });
+    expect(parseProjectListIntent("?q=hello")).toEqual({ mode: "search", query: "hello" });
+    expect(parseProjectListIntent("")).toEqual({ mode: "browse", query: "" });
+  });
+
+  it("treats search=1 as 'focus search, no term' and ignores blank q values", () => {
+    expect(parseProjectListIntent("?search=1")).toEqual({ mode: "search", query: "" });
+    expect(parseProjectListIntent("?q=%20%20")).toEqual({ mode: "browse", query: "" });
+  });
+
+  it("falls back to browse for unrelated or malformed parameters", () => {
+    expect(parseProjectListIntent("?foo=bar")).toEqual({ mode: "browse", query: "" });
+    expect(parseProjectListIntent("?create=0&search=0")).toEqual({ mode: "browse", query: "" });
+    expect(parseProjectListIntent("?create=yes")).toEqual({ mode: "browse", query: "" });
+  });
+
+  it("lets create win when a link carries both intents, keeping the term", () => {
+    expect(parseProjectListIntent("?create=1&q=hello")).toEqual({
+      mode: "create",
+      query: "hello",
+    });
   });
 });
 

@@ -9,6 +9,8 @@
  * duration simply drop the corresponding fragment instead of rendering "null".
  */
 
+import { DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
+
 /** `12500 → "12.5s"`, `5000 → "5s"`; null/absent duration returns null. */
 export function formatDurationMs(durationMs: number | null | undefined): string | null {
   if (durationMs === null || durationMs === undefined || !Number.isFinite(durationMs)) return null;
@@ -68,4 +70,22 @@ export function formatMediaExtent(item: {
 }): string | null {
   if (item.mediaKind === "image") return formatDimensions(item.width, item.height);
   return formatDurationMs(item.durationMs) ?? formatDimensions(item.width, item.height);
+}
+
+/**
+ * Frame ratio for a candidate preview (F-016): the version's own pixel size as
+ * `w:h` when both sides are known, otherwise the app-wide video default so a
+ * media frame never collapses. Partial or non-positive sizes are ignored
+ * instead of producing a degenerate `0:h` ratio.
+ */
+export function mediaRatioForOutput(output: {
+  width: number | null;
+  height: number | null;
+}): string {
+  const { width, height } = output;
+  if (!width || !height || !Number.isFinite(width) || !Number.isFinite(height)) {
+    return DEFAULT_VIDEO_RATIO;
+  }
+  if (width <= 0 || height <= 0) return DEFAULT_VIDEO_RATIO;
+  return `${width}:${height}`;
 }

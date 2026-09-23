@@ -36,6 +36,7 @@ import "./creationHome.css";
  */
 
 import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
+import { ErrorPage } from "@/components/ErrorPage";
 import { GenerationComposer } from "@/components/generation/GenerationComposer";
 import {
   initialGenerationRecipe,
@@ -48,15 +49,21 @@ import { type StreamState, getGenerationStreamClient } from "@/lib/client/creati
 import {
   type CreationRequestSummaryRow,
   type GenerationValidateResult,
+  candidateDownloadFilename,
   createCreationThread,
   fetchCreationTimelineRequests,
+  isUploadedVersion,
   submitGeneration,
+  triggerMediaVersionDownload,
+  uploadCreationAssets,
   validateGenerationDraft,
 } from "@/lib/client/creationHomeClient";
 import { clearCurrentUserCache, currentUserQueryOptions } from "@/lib/client/currentUser";
 import { type DeriveOperation, createDerivation } from "@/lib/client/generationDeriveClient";
 import { projectSummariesQueryOptions, projectTypeDisplayName } from "@/lib/client/projects";
 import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
+import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type {
   CreationScopeSelection,
@@ -115,6 +122,22 @@ interface CreationThreadSummary {
 
 const THREADS_QUERY_KEY = "creationThreads";
 
+/**
+ * F-019/D-009: cross-region operation errors go to the shared Feedback owner
+ * (the same store the project pages publish to) instead of a page-local banner.
+ * `mergeKey` collapses a repeated failure of the same operation into one toast
+ * instead of stacking duplicates; field-level capability conflicts stay inside
+ * the composer (they are not routed through here). A blank message falls back to
+ * the merge key so the store's non-empty-message contract always holds.
+ */
+export function notifyHomeOperationError(message: string, mergeKey: string): void {
+  useFeedbackStore.getState().notify({
+    tone: "error",
+    message: message.trim() || mergeKey,
+    mergeKey,
+  });
+}
+
 export function CreationHomeShell({
   children,
   initialTier,
@@ -162,9 +185,10 @@ export function CreationHomeShell({
 
   // --- Asset library panel state removed (redesign pending) -----------------
   // The picker/inspector/archive state that used to live here fed the removed
-  // right-side asset drawer. Only the upload transport below is kept, because
-  // it is the composer's own contract.
-  const [operationMessage, setOperationMessage] = useState<string | null>(null);
+  // right-side asset drawer. The upload transport itself is wired again below
+  // (F-015) through the composer's `onUpload`, and operation feedback now goes
+  // to the shared Feedback owner (F-019) instead of a page-local banner.
+  const [uploadPending, setUploadPending] = useState(false);
   const [generationStreamState, setGenerationStreamState] = useState<StreamState>("disconnected");
 
   const me = useQuery(currentUserQueryOptions());
@@ -252,9 +276,6 @@ export function CreationHomeShell({
         })),
     [projectsQuery.data, t],
   );
-
-  // The scope-aware upload transport that fed the removed picker is gone with
-  // it. `/api/creation/assets/upload` still exists server-side.
 
   // --- C-003 request digests for the timeline (T-E06-F07-037) ---------------
   // Each row already carries its own `outputs` (joined server-side, 2026-09-13
@@ -416,7 +437,7 @@ export function CreationHomeShell({
         json: { title: input.title },
       }),
     onSuccess: invalidateThreads,
-    onError: (err) => setOperationMessage(taskSubmissionErrorMessage(err, t)),
+    onError: (err) => notifyHomeOperationError(taskSubmissionErrorMessage(err, t), "thread-rename"),
   });
 
   const favoriteThread = useMutation({
@@ -426,7 +447,8 @@ export function CreationHomeShell({
         json: { favorite: input.favorite },
       }),
     onSuccess: invalidateThreads,
-    onError: (err) => setOperationMessage(taskSubmissionErrorMessage(err, t)),
+    onError: (err) =>
+      notifyHomeOperationError(taskSubmissionErrorMessage(err, t), "thread-favorite"),
   });
 
   const deleteThread = useMutation({
@@ -450,7 +472,7 @@ export function CreationHomeShell({
     },
     onError: (err) => {
       setPendingDeleteId(null);
-      setOperationMessage(taskSubmissionErrorMessage(err, t));
+      notifyHomeOperationError(taskSubmissionErrorMessage(err, t), "thread-delete");
     },
   });
 
@@ -572,7 +594,8 @@ export function CreationHomeShell({
 
   // T-E04-F05-019: variant/extend/regenerate derive actions from a candidate
   // card — each creates a new generation request linked to the source via
-  // parentRequestId and sourceCandidateId (D-011 lineage).
+  // parentRequestId and sourceCandidateId (D-011 lineage). The outcome is
+  // reported through the Feedback owner (F-019), not a page banner.
   const handleDeriveAction = useCallback(
     async (
       output: TimelineOutputView,
@@ -594,12 +617,16 @@ export function CreationHomeShell({
         void queryClient.invalidateQueries({
           queryKey: ["creationTimeline", result.threadId],
         });
-        setOperationMessage(`Derive ${operation} created: ${result.requestId}`);
+        useFeedbackStore.getState().notify({
+          tone: "success",
+          message: t.creationTimelineDeriveCreated,
+          mergeKey: "creation-derive",
+        });
       } catch (err) {
-        setOperationMessage(err instanceof Error ? err.message : `derive_${operation}_failed`);
+        notifyHomeOperationError(taskSubmissionErrorMessage(err, t), "creation-derive");
       }
     },
-    [queryClient],
+    [queryClient, t],
   );
 
   const handleVariant = useCallback(
@@ -627,6 +654,72 @@ export function CreationHomeShell({
   // helpers (`previewMediaArchive` / `commitMediaArchive`) stay exported for
   // the redesigned surface.
 
+  /**
+   * F-015: the scope-aware upload entry. The composer reports the picked files;
+   * this handler posts them to `/api/creation/assets/upload` with the DRAFT's
+   * scope (the server re-resolves user + scope and rejects foreign projects), and
+   * every stored version is appended to the draft as a reference through the
+   * picker model's dedupe/renumber rules. Per-file rejections and whole-request
+   * failures are reported through the Feedback owner (D-009) — the draft and its
+   * existing references survive a failed upload untouched.
+   */
+  const handleUploadFiles = useCallback(
+    async (files: FileList | null) => {
+      const selected = files ? Array.from(files) : [];
+      if (selected.length === 0) return;
+      setUploadPending(true);
+      try {
+        const versions = await uploadCreationAssets({ scope: draftScope, files: selected });
+        const stored = versions.filter(isUploadedVersion);
+        if (stored.length > 0) {
+          setDraftRecipe((current) =>
+            withRecipeInputs(
+              current,
+              stored.reduce(
+                (inputs, version) =>
+                  appendPickerSelection(
+                    inputs,
+                    { id: version.id, mediaType: version.type },
+                    inferReferenceRole(version.mediaKind),
+                  ),
+                current.inputs,
+              ),
+            ),
+          );
+        }
+        for (const result of versions) {
+          if (isUploadedVersion(result)) continue;
+          useFeedbackStore.getState().notify({
+            tone: "error",
+            message: interpolateMessage(t.creationHomeUploadFileRejected, { name: result.name }),
+            mergeKey: "creation-upload",
+          });
+        }
+      } catch {
+        notifyHomeOperationError(t.creationHomeUploadFailed, "creation-upload");
+      } finally {
+        setUploadPending(false);
+      }
+    },
+    [draftScope, t],
+  );
+
+  /**
+   * F-017: download a candidate through the same authorized media entry the
+   * preview uses — the shared download command, never a raw storage path.
+   */
+  const handleDownload = useCallback((output: TimelineOutputView) => {
+    if (!output.mediaVersionId) return;
+    triggerMediaVersionDownload(
+      output.mediaVersionId,
+      candidateDownloadFilename({
+        mediaKind: output.mediaKind,
+        ordinal: output.ordinal,
+        mediaVersionId: output.mediaVersionId,
+      }),
+    );
+  }, []);
+
   // D-012: the central slot keeps accepting `children` (custom content wins
   // over the default workspace wiring below). The composer quick actions that
   // opened the asset drawer were removed with it; the composer keeps its own
@@ -646,6 +739,8 @@ export function CreationHomeShell({
             submitError={submitError}
             onValidateRequest={handleValidateRequest}
             onSubmit={submitDraft}
+            onUpload={handleUploadFiles}
+            uploadPending={uploadPending}
           />
         </div>
       }
@@ -671,6 +766,7 @@ export function CreationHomeShell({
           hasMore={timelineQuery.hasNextPage ?? false}
           loadMorePending={timelineQuery.isFetchingNextPage}
           onLoadMore={() => void timelineQuery.fetchNextPage().catch(() => {})}
+          onDownload={handleDownload}
           onUseAsReference={handleUseOutputAsReference}
           onVariant={handleVariant}
           onExtend={handleExtend}
@@ -711,19 +807,19 @@ export function CreationHomeShell({
   }
 
   if (me.isError) {
+    // F-019: an identity failure is a standard full-page state, not a
+    // home-local banner with hand-picked colors (D-014/D-010 tokens + a real
+    // retry), and no user-scoped request is allowed to keep running behind it.
     return (
-      <div className="creation-shell flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-red-400">{t.errNetwork ?? "Failed to load user."}</p>
-          <button
-            type="button"
-            className="mt-3 rounded px-4 py-2 text-sm text-white bg-indigo-600 hover:bg-indigo-500"
-            onClick={() => me.refetch()}
-          >
-            {t.retry ?? "Retry"}
-          </button>
-        </div>
-      </div>
+      <ErrorPage
+        title={t.error_title}
+        message={t.errNetwork}
+        onRetry={() => void me.refetch()}
+        retryLabel={t.error_retry}
+        goHomeLabel={t.error_go_home}
+        refreshLabel={t.error_refresh}
+        detailsLabel={t.error_details}
+      />
     );
   }
 
@@ -807,11 +903,6 @@ export function CreationHomeShell({
 
       {/* Grid row 2, column 2 (>=768): hero + composer / timeline. */}
       <main className="creation-center" inert={scrimVisible || undefined}>
-        {operationMessage && (
-          <div className="mx-4 mt-3 rounded-md border border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
-            {operationMessage}
-          </div>
-        )}
         <div className="creation-center-inner">{centralContent}</div>
       </main>
 

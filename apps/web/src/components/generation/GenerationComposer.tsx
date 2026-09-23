@@ -35,8 +35,8 @@ import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { GenerationCapabilityConflict, GenerationRecipe } from "@markartland/shared";
-import { ArrowUp, ChevronDown, SlidersHorizontal, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUp, ChevronDown, SlidersHorizontal, Upload, X } from "lucide-react";
+import { type ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ReferenceTray, referenceRoleLabel } from "./ReferenceTray";
 import {
   type AudioControlState,
@@ -88,6 +88,15 @@ export interface GenerationComposerProps {
   onValidateRequest?: (recipe: GenerationRecipe) => void;
   /** Parent performs the API submit; receives the client request id. */
   onSubmit: (recipe: GenerationRecipe, requestId: string) => void;
+  /**
+   * F-015: scope-aware upload transport, owned by the parent (the shell posts
+   * to `/api/creation/assets/upload` with the draft's scope). When absent the
+   * upload affordance is not rendered at all — an unavailable capability is
+   * hidden, never faked.
+   */
+  onUpload?: (files: FileList | null) => void;
+  /** Parent-owned upload in flight — disables the picker until it settles. */
+  uploadPending?: boolean;
 }
 
 /** i18n lookup for shared message keys (capability codes, draft issues). */
@@ -129,6 +138,54 @@ function ComposerChipSelect(props: ComposerChipSelectProps) {
       </select>
       <ChevronDown size={14} aria-hidden="true" />
     </label>
+  );
+}
+
+/**
+ * F-015 file picker chip: a real labelled button that opens the file dialog
+ * (D-010/D-014: accessible name, 44px chip geometry, visible focus) plus a
+ * hidden file input. The composer never fetches — the parent's `onUpload`
+ * performs the scope-aware POST. Clearing the input after every change keeps
+ * re-picking the same file working.
+ */
+function ComposerUpload({
+  onUpload,
+  pending,
+}: {
+  onUpload: (files: FileList | null) => void;
+  pending?: boolean;
+}) {
+  const { t } = useI18n();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  function handleChange(event: ChangeEvent<HTMLInputElement>) {
+    onUpload(event.target.files);
+    event.target.value = "";
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="generation-composer-select-trigger generation-composer-chip-upload"
+        data-composer-upload="true"
+        aria-label={t.creationHomeUploadAsset}
+        title={t.creationHomeUploadAsset}
+        disabled={pending === true}
+        onClick={() => inputRef.current?.click()}
+      >
+        <Upload size={15} aria-hidden="true" />
+        <span aria-hidden="true">{t.creationHomeUploadAsset}</span>
+      </button>
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        accept="image/*,video/*,audio/*"
+        className="sr-only"
+        tabIndex={-1}
+        aria-label={t.creationHomeUploadAsset}
+        onChange={handleChange}
+      />
+    </>
   );
 }
 
@@ -604,6 +661,14 @@ export function GenerationComposer(props: GenerationComposerProps) {
                 />
               </label>
             </>
+          )}
+
+          {/* F-015: scope-aware upload entry, appended after every spec field so
+              the D-014 spec order is untouched. The parent owns the transport
+              (draft scope + `/api/creation/assets/upload`); without it the
+              control is not rendered rather than shown as a dead affordance. */}
+          {props.onUpload && (
+            <ComposerUpload onUpload={props.onUpload} pending={props.uploadPending} />
           )}
         </div>
 

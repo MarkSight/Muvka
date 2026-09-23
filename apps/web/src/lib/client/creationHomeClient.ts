@@ -271,3 +271,86 @@ export async function commitMediaArchive(
   if (!result.data.commit) throw new Error("archive_commit_failed_200");
   return result.data.commit;
 }
+
+/* --- D-011 scope-aware upload + authorized media download ----------------- */
+
+/** One stored version of an upload response (`POST /api/creation/assets/upload`). */
+export interface CreationUploadedVersion {
+  id: string;
+  name: string;
+  size: number;
+  type: string;
+  mediaKind: string;
+  reused: boolean;
+}
+
+/** One rejected file of an upload response — reported per file, never thrown. */
+export interface CreationUploadFailure {
+  error: string;
+  name: string;
+}
+
+export type CreationUploadResult = CreationUploadedVersion | CreationUploadFailure;
+
+export function isUploadedVersion(result: CreationUploadResult): result is CreationUploadedVersion {
+  return typeof (result as CreationUploadedVersion).id === "string";
+}
+
+/**
+ * D-011: scope-aware upload for the creation home. The server resolves the
+ * user and the scope (`requireProject` for project scopes, private scope from
+ * the session), so the client sends only the scope choice + the files — never a
+ * userId. Multipart bodies go through `requestJson` with the Content-Type left
+ * to the browser (boundary) and the structured failure body preserved.
+ */
+export async function uploadCreationAssets(input: {
+  scope: CreationScopeSelection;
+  files: FileList | readonly File[] | null;
+}): Promise<CreationUploadResult[]> {
+  const files = input.files ? Array.from(input.files) : [];
+  if (files.length === 0) return [];
+  const form = new FormData();
+  form.set("scopeKind", input.scope.kind);
+  if (input.scope.kind === "project") form.set("projectId", input.scope.projectId);
+  for (const file of files) form.append("files", file);
+  const result = await requestJson<{ versions?: CreationUploadResult[] }>(
+    "/api/creation/assets/upload",
+    { method: "POST", body: form },
+  );
+  if (!result.ok) throw new Error(`upload_failed_${result.failure.status}`);
+  return result.data.versions ?? [];
+}
+
+/**
+ * The authorized media entry (`GET /api/media-versions/[id]`, owner or active
+ * membership checked) — one URL owner for preview AND download, so a candidate
+ * can never be fetched from a raw storage path (D-011).
+ */
+export function mediaVersionUrl(versionId: string): string {
+  return `/api/media-versions/${encodeURIComponent(versionId)}`;
+}
+
+/** Stable, extension-free download name for one candidate version. */
+export function candidateDownloadFilename(input: {
+  mediaKind: string | null;
+  ordinal: number;
+  mediaVersionId: string;
+}): string {
+  const kind = input.mediaKind?.trim() || "media";
+  return `${kind}-${input.ordinal + 1}-${input.mediaVersionId}`;
+}
+
+/**
+ * D-011 download: streams the authorized media entry through a programmatic
+ * anchor so a candidate button downloads instead of navigating. Same-origin
+ * `download` therefore stays on the authorized route — no new serving path.
+ */
+export function triggerMediaVersionDownload(versionId: string, filename?: string): void {
+  const anchor = document.createElement("a");
+  anchor.href = mediaVersionUrl(versionId);
+  anchor.download = filename ?? versionId;
+  anchor.rel = "noopener";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+}

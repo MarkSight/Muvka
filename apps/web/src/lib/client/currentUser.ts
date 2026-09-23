@@ -64,15 +64,37 @@ export function useCurrentUser() {
 }
 
 /**
- * Remove the cached `["me"]` entry and optionally invalidate dependent queries.
+ * Remove the cached `["me"]` entry without refetching it.
  *
  * Call this after:
  * - Logout (D-006): clears the stale user snapshot so the login page shows
  *   the anonymous state immediately.
- * - Preview toggle (D-002/AdminPreview): the user's role/permissions change.
  * - Password change: the session token is re-issued.
  * - ID token refresh: the user profile may have changed.
+ *
+ * For an in-place identity change that must also refresh dependent queries
+ * (the admin preview toggle), use `resetIdentityScopedCaches` instead.
  */
 export function clearCurrentUserCache(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: ["me"] });
+}
+
+/**
+ * Preview-toggle invalidation protocol (D-005/F-006).
+ *
+ * Switching the admin preview — and any other identity-wide change — re-projects
+ * the server-side user (role, preview) and therefore every user-scoped read
+ * model. Consumers must go through this owner instead of `queryClient.clear()`
+ * plus `window.location.reload()`:
+ *
+ * - the identity entry is RESET, so a stale role/preview can never be read and
+ *   the active identity observer refetches in place;
+ * - every other cached query is invalidated, so mounted user-scoped queries
+ *   (projects, sessions, usage, …) refetch with the new projection while
+ *   keeping their last data visible.
+ */
+export function resetIdentityScopedCaches(queryClient: QueryClient): Promise<void> {
+  const identity = queryClient.resetQueries({ queryKey: ["me"] });
+  const dependents = queryClient.invalidateQueries();
+  return Promise.all([identity, dependents]).then(() => undefined);
 }

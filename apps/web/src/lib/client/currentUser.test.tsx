@@ -11,6 +11,8 @@
  * - ID token refresh cache cleanup
  */
 
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -20,6 +22,7 @@ import {
   type CurrentUserResponse,
   clearCurrentUserCache,
   currentUserQueryOptions,
+  resetIdentityScopedCaches,
   useCurrentUser,
 } from "./currentUser";
 
@@ -253,5 +256,49 @@ describe("clearCurrentUserCache", () => {
     qc.setQueryData(["me"], { user: regularUser });
     clearCurrentUserCache(qc);
     expect(qc.getQueryData(["me"])).toBeUndefined();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/*  resetIdentityScopedCaches — preview-toggle protocol (F-006)        */
+/* ------------------------------------------------------------------ */
+
+describe("resetIdentityScopedCaches", () => {
+  it("resets the identity entry and invalidates dependent queries", async () => {
+    const resetQueries = vi.fn(() => Promise.resolve());
+    const invalidateQueries = vi.fn(() => Promise.resolve());
+    const queryClient = { resetQueries, invalidateQueries } as unknown as QueryClient;
+
+    await resetIdentityScopedCaches(queryClient);
+
+    expect(resetQueries).toHaveBeenCalledWith({ queryKey: ["me"] });
+    expect(invalidateQueries).toHaveBeenCalledTimes(1);
+    expect(invalidateQueries).toHaveBeenCalledWith();
+  });
+
+  it("drops the stale projection on a real QueryClient (preview toggle)", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(["me"], { user: adminUser });
+    qc.setQueryData(["projects"], { projects: [], trashedProjects: [] });
+
+    await resetIdentityScopedCaches(qc);
+
+    // The admin/preview projection cannot be read from a stale entry…
+    expect(qc.getQueryData(["me"])).toBeUndefined();
+    // …and the user-scoped project summaries were invalidated too.
+    expect(qc.getQueryCache().find({ queryKey: ["projects"] })?.state.isInvalidated).toBe(true);
+  });
+
+  it("is the protocol AdminPreview uses instead of clear() + reload", () => {
+    const source = readFileSync(
+      join(resolve(__dirname, "../.."), "components/AdminPreview.tsx"),
+      "utf8",
+    );
+    expect(source).toContain("resetIdentityScopedCaches");
+    expect(source).toContain('from "@/lib/client/currentUser"');
+    expect(source).not.toContain("client.clear()");
+    expect(source).not.toContain("window.location.reload");
+    // No second identity owner may be declared outside the owner module.
+    expect(source).not.toContain('queryKey: ["me"]');
   });
 });

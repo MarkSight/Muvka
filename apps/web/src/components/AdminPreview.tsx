@@ -1,29 +1,28 @@
 "use client";
 import { api } from "@/lib/api";
+import { resetIdentityScopedCaches, useCurrentUser } from "@/lib/client/currentUser";
 import { useI18n } from "@/lib/i18n/provider";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 /**
  * Admin's "preview as normal user" switch, embedded in the sidebar flow (D-002).
  * It renders as a regular sidebar row — never a floating overlay — so it cannot
  * cover the logout button or any other control, and it participates in the
  * sidebar's own scrolling.
+ *
+ * D-005/F-006: identity is read from the single `currentUser` owner, and a
+ * successful toggle goes through that owner's invalidation protocol
+ * (`resetIdentityScopedCaches`) instead of `queryClient.clear()` plus a full
+ * page reload — the new role/preview projection is refetched in place.
  */
 export function AdminPreview() {
   const { locale } = useI18n();
   const client = useQueryClient();
-  const me = useQuery({
-    queryKey: ["me"],
-    queryFn: () =>
-      api<{ user: { canPreview?: boolean; preview?: boolean } | null }>("/api/auth/me"),
-  });
+  const me = useCurrentUser();
   const toggle = useMutation({
     mutationFn: () =>
       api("/api/auth/preview", { method: "POST", json: { enabled: !me.data?.user?.preview } }),
-    onSuccess: () => {
-      client.clear();
-      window.location.reload();
-    },
+    onSuccess: () => resetIdentityScopedCaches(client),
   });
   if (!me.data?.user?.canPreview) return null;
   const labels = {

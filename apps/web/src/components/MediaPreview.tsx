@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Film, Image as ImageIcon, Music, Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { resolveMediaRenderMode, shouldRetryMediaLoad } from "./mediaFailureView";
+import { pauseOtherPlaybackMembers, registerPlaybackMember } from "./mediaPlaybackGroup";
 
 export type MediaKind = "image" | "video" | "audio";
 
@@ -52,6 +53,14 @@ function urlWithRetryToken(url: string, retryKey: number): string {
  * renders the failure notice and mounts no media element, so neither a stale
  * file from an earlier run nor a stand-in frame borrowed from a neighbouring
  * object can be mistaken for a result.
+ *
+ * F-016: two additive opt-ins exist for authorization-scoped callers (the
+ * creation timeline). `authorizedSrc` takes an already-authorized site URL
+ * verbatim (e.g. `/api/media-versions/[id]`) instead of resolving a project
+ * path, so private-scope candidates reuse this preview without a projectId.
+ * `playbackGroup` enforces single playback inside the group: starting one
+ * member pauses the others. Both default off — every existing caller keeps the
+ * project-path + independent-playback behaviour byte for byte.
  */
 export function MediaPreview({
   projectId,
@@ -64,8 +73,11 @@ export function MediaPreview({
   fit = "contain",
   onClick,
   onNaturalSize,
+  authorizedSrc = false,
+  videoMuted = false,
+  playbackGroup,
 }: {
-  projectId: string;
+  projectId?: string;
   src: string | null | undefined;
   kind: MediaKind;
   ratio: string;
@@ -87,11 +99,23 @@ export function MediaPreview({
    * and additive: omitting it is a strict no-op for every existing caller.
    */
   onNaturalSize?: (width: number, height: number) => void;
+  /**
+   * `src` is already an authorized site URL and must be used verbatim (the
+   * owner-checked media entry), not resolved as a project-relative path.
+   */
+  authorizedSrc?: boolean;
+  /** Render videos muted — result grids never surprise the user with sound. */
+  videoMuted?: boolean;
+  /**
+   * Opt-in single playback: while mounted, this preview joins the group and
+   * starting playback pauses every other member of the same group.
+   */
+  playbackGroup?: string;
 }) {
   const { t } = useI18n();
   const [failed, setFailed] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
-  const url = resolveSrc(projectId, src);
+  const url = authorizedSrc ? (src ?? null) : projectId ? resolveSrc(projectId, src) : null;
   const naturalSizeReportedForUrlRef = useRef<string | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset load failure when the resolved media URL changes
   useEffect(() => {
@@ -180,6 +204,8 @@ export function MediaPreview({
             onReady={handleLoad}
             onError={handleError}
             onNaturalSize={reportNaturalSize}
+            muted={videoMuted}
+            playbackGroup={playbackGroup}
           />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
@@ -240,6 +266,8 @@ function VideoPreview({
   onReady,
   onError,
   onNaturalSize,
+  muted,
+  playbackGroup,
 }: {
   src: string;
   fitClass: string;
@@ -247,11 +275,28 @@ function VideoPreview({
   onReady: () => void;
   onError: () => void;
   onNaturalSize?: (width: number, height: number) => void;
+  muted?: boolean;
+  playbackGroup?: string;
 }) {
   const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
+
+  // F-016 single playback: join the group while mounted. The registry only
+  // coordinates elements — pausing the siblings happens in `pauseSiblings`,
+  // called both from our own toggle and from a native/keyboard play event.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!playbackGroup || !video) return;
+    return registerPlaybackMember(playbackGroup, video);
+  }, [playbackGroup]);
+
+  const pauseSiblings = () => {
+    const video = videoRef.current;
+    if (!playbackGroup || !video) return;
+    pauseOtherPlaybackMembers(playbackGroup, video);
+  };
 
   const syncProgress = () => {
     const video = videoRef.current;
@@ -266,6 +311,7 @@ function VideoPreview({
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
+      pauseSiblings();
       void video
         .play()
         .then(() => setPlaying(true))
@@ -292,6 +338,7 @@ function VideoPreview({
         src={src}
         preload="metadata"
         playsInline
+        muted={muted}
         className={`h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : "cursor-pointer"}`}
         onError={onError}
         onClick={onClick ?? togglePlayback}
@@ -305,7 +352,12 @@ function VideoPreview({
         onCanPlay={onReady}
         onTimeUpdate={syncProgress}
         onPause={() => setPlaying(false)}
-        onPlay={() => setPlaying(true)}
+        onPlay={() => {
+          // Native controls / keyboard play bypass our toggle: still enforce
+          // the group's single-playback contract (F-016).
+          pauseSiblings();
+          setPlaying(true);
+        }}
         onEnded={() => setPlaying(false)}
       />
       <div className="absolute inset-x-1 bottom-1 flex items-center gap-1.5 rounded-full bg-black/45 px-1.5 py-1 backdrop-blur-sm">

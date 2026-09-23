@@ -4,6 +4,7 @@ import type {
   GenerationRecipe,
   GenerationRecipeInput,
 } from "@markartland/shared";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { GenerationComposer, type GenerationComposerProps } from "./GenerationComposer";
@@ -469,5 +470,67 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     );
     expect(html).toContain('max="4294967295"');
     expect(html).toContain('min="0"');
+  });
+});
+
+describe("GenerationComposer scope-aware upload entry (F-015)", () => {
+  it("hides the upload affordance when the parent provides no transport", () => {
+    const html = renderToStaticMarkup(<GenerationComposer {...composerProps()} />);
+    expect(html).not.toContain("data-composer-upload");
+    expect(html).not.toContain('aria-label="Upload asset"');
+  });
+
+  it("renders a labelled multi-file picker inside the spec chip row once wired", () => {
+    const html = renderToStaticMarkup(
+      <GenerationComposer {...composerProps({ onUpload: vi.fn() })} />,
+    );
+    expect(html).toContain('data-composer-upload="true"');
+    expect(html).toContain('aria-label="Upload asset"');
+    expect(html).toContain('title="Upload asset"');
+    expect(html).toContain('type="file"');
+    expect(html).toContain("multiple");
+    expect(html).toContain('accept="image/*,video/*,audio/*"');
+    // The entry lives in the spec chip row (after every spec field, so the
+    // D-014 field order is untouched), still inside the scroll container and
+    // before the advanced disclosure that is its sibling.
+    const chipIndex = html.indexOf('data-composer-chips="true"');
+    const uploadIndex = html.indexOf('data-composer-upload="true"');
+    const advancedIndex = html.indexOf('data-advanced="true"');
+    const submitIndex = html.indexOf('data-generation-submit="true"');
+    expect(chipIndex).toBeGreaterThanOrEqual(0);
+    expect(uploadIndex).toBeGreaterThan(chipIndex);
+    expect(uploadIndex).toBeGreaterThan(html.indexOf('data-chip="count"'));
+    expect(uploadIndex).toBeLessThan(advancedIndex);
+    expect(uploadIndex).toBeLessThan(submitIndex);
+  });
+
+  it("disables the picker while an upload is in flight", () => {
+    const html = renderToStaticMarkup(
+      <GenerationComposer {...composerProps({ onUpload: vi.fn(), uploadPending: true })} />,
+    );
+    expect(html).toMatch(/data-composer-upload="true"[^>]*disabled/);
+  });
+
+  it("opens the file dialog and reports the picked files to the transport", () => {
+    const onUpload = vi.fn();
+    const openSpy = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    const { container } = render(<GenerationComposer {...composerProps({ onUpload })} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Upload asset" }));
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    openSpy.mockRestore();
+
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) throw new Error("file input missing");
+    const file = new File([new Uint8Array([1])], "a.png", { type: "image/png" });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    expect(onUpload).toHaveBeenCalledTimes(1);
+    const reported = onUpload.mock.calls[0]?.[0] as FileList;
+    expect(reported).toHaveLength(1);
+    expect(reported[0]?.name).toBe("a.png");
+    // Cleared so re-picking the same file still fires a change event.
+    expect(input.value).toBe("");
+    cleanup();
   });
 });

@@ -1,12 +1,17 @@
 import { requestJson } from "@/lib/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  candidateDownloadFilename,
   commitMediaArchive,
   createCreationThread,
   fetchCreationTimelineRequests,
+  isUploadedVersion,
   listCreationAssets,
+  mediaVersionUrl,
   previewMediaArchive,
   submitGeneration,
+  triggerMediaVersionDownload,
+  uploadCreationAssets,
   validateGenerationDraft,
 } from "./creationHomeClient";
 
@@ -374,5 +379,129 @@ describe("commitMediaArchive", () => {
     });
 
     await expect(commitMediaArchive("mv_1", "pj_1")).rejects.toThrow("archive_commit_failed_409");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// uploadCreationAssets (F-015 scope-aware upload)
+// ---------------------------------------------------------------------------
+
+describe("uploadCreationAssets", () => {
+  function file(name: string, type = "image/png"): File {
+    return new File([new Uint8Array([1, 2, 3])], name, { type });
+  }
+
+  it("posts multipart to the scope-aware upload route with the private scope", async () => {
+    mockRequestJson.mockResolvedValue({ ok: true, data: { versions: [] } });
+
+    await uploadCreationAssets({ scope: { kind: "private" }, files: [file("a.png")] });
+
+    expect(mockRequestJson).toHaveBeenCalledTimes(1);
+    const [url, init] = mockRequestJson.mock.calls[0] ?? [];
+    expect(url).toBe("/api/creation/assets/upload");
+    expect(init?.method).toBe("POST");
+    const form = init?.body as FormData;
+    expect(form).toBeInstanceOf(FormData);
+    expect(form.get("scopeKind")).toBe("private");
+    expect(form.get("projectId")).toBeNull();
+    expect(form.getAll("files")).toHaveLength(1);
+  });
+
+  it("sends the project id for a project scope and every picked file", async () => {
+    mockRequestJson.mockResolvedValue({ ok: true, data: { versions: [] } });
+
+    const files = [file("a.png"), file("b.mp4", "video/mp4")];
+    await uploadCreationAssets({ scope: { kind: "project", projectId: "pj_9" }, files });
+
+    const form = mockRequestJson.mock.calls[0]?.[1]?.body as FormData;
+    expect(form.get("scopeKind")).toBe("project");
+    expect(form.get("projectId")).toBe("pj_9");
+    expect(form.getAll("files")).toHaveLength(2);
+  });
+
+  it("never calls the route for an empty selection", async () => {
+    const result = await uploadCreationAssets({ scope: { kind: "private" }, files: null });
+    expect(result).toEqual([]);
+    expect(mockRequestJson).not.toHaveBeenCalled();
+  });
+
+  it("returns the per-file results and surfaces HTTP failure", async () => {
+    const versions = [
+      { id: "mv_1", name: "a.png", size: 3, type: "image/png", mediaKind: "image", reused: false },
+      { error: "file_too_large", name: "b.mp4" },
+    ];
+    mockRequestJson.mockResolvedValue({ ok: true, data: { versions } });
+    await expect(
+      uploadCreationAssets({ scope: { kind: "private" }, files: [file("a.png")] }),
+    ).resolves.toEqual(versions);
+
+    mockRequestJson.mockResolvedValue({ ok: false, failure: { status: 413, body: null } });
+    await expect(
+      uploadCreationAssets({ scope: { kind: "private" }, files: [file("a.png")] }),
+    ).rejects.toThrow("upload_failed_413");
+  });
+
+  it("tells stored versions apart from per-file rejections", () => {
+    expect(
+      isUploadedVersion({
+        id: "mv_1",
+        name: "a.png",
+        size: 3,
+        type: "image/png",
+        mediaKind: "image",
+        reused: false,
+      }),
+    ).toBe(true);
+    expect(isUploadedVersion({ error: "unsupported_mime", name: "b.bin" })).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Authorized media URL + download command (F-016/F-017 共享下载 owner)
+// ---------------------------------------------------------------------------
+
+describe("mediaVersionUrl", () => {
+  it("encodes the id into the authorized media entry", () => {
+    expect(mediaVersionUrl("mv 1/2")).toBe("/api/media-versions/mv%201%2F2");
+  });
+});
+
+describe("candidateDownloadFilename", () => {
+  it("names the file by kind, ordinal and version, defaulting to media", () => {
+    expect(
+      candidateDownloadFilename({ mediaKind: "video", ordinal: 2, mediaVersionId: "mv_9" }),
+    ).toBe("video-3-mv_9");
+    expect(candidateDownloadFilename({ mediaKind: null, ordinal: 0, mediaVersionId: "mv_1" })).toBe(
+      "media-1-mv_1",
+    );
+  });
+});
+
+describe("triggerMediaVersionDownload", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("clicks a same-origin anchor and removes it again (no leftover node)", () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    triggerMediaVersionDownload("mv_1", "video-1-mv_1");
+
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("a")).toBeNull();
+    click.mockRestore();
+  });
+
+  it("points the anchor at the authorized entry with the requested filename", () => {
+    const seen: Array<{ href: string; download: string }> = [];
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function capture(this: HTMLAnchorElement) {
+        seen.push({ href: this.getAttribute("href") ?? "", download: this.download });
+      });
+
+    triggerMediaVersionDownload("mv_1");
+
+    expect(seen).toEqual([{ href: "/api/media-versions/mv_1", download: "mv_1" }]);
+    click.mockRestore();
   });
 });

@@ -3,6 +3,14 @@
 import { AccountDock } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
 import { api } from "@/lib/api";
+import { useCurrentUser } from "@/lib/client/currentUser";
+import {
+  type ProjectListIntent,
+  type ProjectSummaryDto,
+  invalidateProjectSummaries,
+  parseProjectListIntent,
+  projectSummariesQueryOptions,
+} from "@/lib/client/projects";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { useI18n } from "@/lib/i18n/provider";
 import {
@@ -37,20 +45,11 @@ import {
   useState,
 } from "react";
 
-interface Project {
-  id: string;
-  name: string;
-  intro: string;
-  projectType: string;
-  genre: string;
-  artStyle: string;
-  episodeCount: number;
-  episodeDurationSec: number;
-  videoRatio: string;
-  imageQuality: string;
-  deletedAt: number;
-  updatedAt: number;
-}
+/**
+ * D-007/D-016: the page renders the shared project summaries DTO — the narrow
+ * page-local `Project` copy was removed so `["projects"]` has one owner.
+ */
+type Project = ProjectSummaryDto;
 
 type MediaKind = "image" | "video" | "audio";
 
@@ -145,18 +144,38 @@ function ProjectsPage() {
   const [previewError, setPreviewError] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
-  const me = useQuery({
-    queryKey: ["me"],
-    queryFn: () => api<{ user: { id: string; name: string } | null }>("/api/auth/me"),
-  });
+  // D-008/F-010: the projects page is the intent CONSUMER. The home shelf only
+  // emits `projectListHref({mode})`; the intent itself is parsed by the shared
+  // projects owner so both sides agree on `?q=` / `?search=1` / `?create=1`.
+  const [intent, setIntent] = useState<ProjectListIntent>({ mode: "browse", query: "" });
+  const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // D-005/D-016: identity comes from the single current-user owner — the page
+  // no longer declares its own `["me"]` query with a narrowed user DTO.
+  const me = useCurrentUser();
 
   useEffect(() => {
     if (me.data && !me.data.user) router.push("/login");
   }, [me.data, router]);
 
+  // Applied on mount (not during render) so the first client render matches the
+  // server HTML — `/projects` has no Suspense boundary for useSearchParams.
+  useEffect(() => {
+    const parsed = parseProjectListIntent(window.location.search);
+    setIntent(parsed);
+    if (parsed.mode === "create") setShowCreate(true);
+    if (parsed.query) setSearchQuery(parsed.query);
+  }, []);
+
+  // `?search=1` / `?q=…` mean "the search field is the focus target".
+  useEffect(() => {
+    if (intent.mode === "search") searchInputRef.current?.focus();
+  }, [intent]);
+
+  // D-007/D-016: one cache entry for /api/projects, shared with the home shelf.
   const projects = useQuery({
-    queryKey: ["projects"],
-    queryFn: () => api<{ projects: Project[]; trashedProjects: Project[] }>("/api/projects"),
+    ...projectSummariesQueryOptions(),
     enabled: !!me.data?.user,
   });
 
@@ -212,6 +231,18 @@ function ProjectsPage() {
   );
   const briefRequired = selectedScenario ? scenarioSourceKind(selectedScenario) === "brief" : false;
 
+  /**
+   * D-008/F-010: the `?q=` intent filters the loaded list. This is a display
+   * filter over the shared `/api/projects` read model — it does not create a
+   * second query, and clearing the field restores the full list.
+   */
+  const visibleProjects = useMemo(() => {
+    const rows = projects.data?.projects ?? [];
+    const needle = searchQuery.trim().toLowerCase();
+    if (!needle) return rows;
+    return rows.filter((project) => project.name.toLowerCase().includes(needle));
+  }, [projects.data?.projects, searchQuery]);
+
   /** Landing stage for a project's scenario (deleted/custom types → novel). */
   const entryStageFor = (type: string): string =>
     scenarios.data?.scenarios.find((s) => s.id === type)?.entryStage ?? DEFAULT_ENTRY_STAGE_ID;
@@ -234,7 +265,7 @@ function ProjectsPage() {
         },
       }),
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void invalidateProjectSummaries(queryClient);
       setShowCreate(false);
       setProjectType(DEFAULT_SCENARIO_ID);
       setName("");
@@ -263,7 +294,7 @@ function ProjectsPage() {
         json: { mediaKinds: input.mediaKinds },
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void invalidateProjectSummaries(queryClient);
       closeDeleteDialog();
     },
     onError: (error) => {
@@ -280,7 +311,7 @@ function ProjectsPage() {
       }),
     onSuccess: (data) => {
       setReleasedBytes(data.releasedBytes);
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void invalidateProjectSummaries(queryClient);
       setDeleteProject(null);
       setDeletePreview(null);
       setSelectedMediaKinds([]);
@@ -296,7 +327,7 @@ function ProjectsPage() {
       api(`/api/projects/${projectId}/restore`, {
         method: "POST",
       }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
+    onSuccess: () => invalidateProjectSummaries(queryClient),
     onError: (error) => {
       const message = error instanceof Error ? error.message : t.failedToRestoreProject;
       useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "project-restore" });
@@ -408,9 +439,23 @@ function ProjectsPage() {
           </button>
         }
         search={
-          <Link href="/" className="btn-ghost min-h-9 w-full justify-start px-2 text-xs">
-            {t.creationHomeBackToCreate}
-          </Link>
+          <div className="space-y-2">
+            {/* D-008/F-010: the `search` slot hosts the project filter — this
+                is the focus target of the home shelf's `search` intent. */}
+            <input
+              ref={searchInputRef}
+              className="input min-h-9 w-full text-xs"
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder={t.projectsSearchPlaceholder}
+              aria-label={t.projectsSearchPlaceholder}
+              data-testid="projects-search"
+            />
+            <Link href="/" className="btn-ghost min-h-9 w-full justify-start px-2 text-xs">
+              {t.creationHomeBackToCreate}
+            </Link>
+          </div>
         }
         navigation={<p className="px-2 text-xs text-zinc-500">{t.projects}</p>}
         status={
@@ -749,7 +794,7 @@ function ProjectsPage() {
           )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {projects.data?.projects.map((project) => (
+            {visibleProjects.map((project) => (
               <div key={project.id} className="panel relative p-0 text-left hover:border-accent">
                 <Link
                   href={`/p/${project.id}/${entryStageFor(project.projectType)}`}
@@ -777,6 +822,13 @@ function ProjectsPage() {
             ))}
             {projects.data?.projects.length === 0 && (
               <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>
+            )}
+            {/* D-012: a filtered-empty list is NOT an empty account — the user
+                still has projects, the search term just matched none. */}
+            {(projects.data?.projects.length ?? 0) > 0 && visibleProjects.length === 0 && (
+              <p className="col-span-2 text-sm text-zinc-500" data-testid="projects-search-empty">
+                {t.projectsSearchEmpty}
+              </p>
             )}
           </div>
         </div>

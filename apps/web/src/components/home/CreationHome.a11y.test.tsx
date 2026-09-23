@@ -14,6 +14,16 @@ import type { TimelineRequestWithOutputs } from "./creationTimelineModel";
 
 const cssSource = readFileSync(new URL("./creationHome.css", import.meta.url), "utf8");
 
+/**
+ * D-010 断言作用域：先剥掉 CSS 块注释再查 hex。
+ *
+ * 依据（T-E05-F02-022 授权改动）：为修复 axe `color-contrast` serious，注释里
+ * 被要求写明对比度证据（如 `#71717a` 3.65:1 → `--color-zinc-400` 暗 `#a1a1aa`
+ * ≈6.9:1 / 浅 `#6b6b76` ≈5.3:1）。hex 出现在说明性注释里不是调色板，声明体
+ * 仍然必须 100% 走主题 token —— 所以只放宽注释，不放宽声明。
+ */
+const cssDeclarations = cssSource.replace(/\/\*[\s\S]*?\*\//g, "");
+
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("next/link", () => ({
   default: ({
@@ -168,6 +178,8 @@ describe("CreationHome a11y: creationHome.css contracts (D-010/D-011)", () => {
   });
 
   it("colors everything through theme tokens — no hex palette (D-010)", () => {
-    expect(cssSource).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    // T-E05-F02-022 授权修 D-014 裁切 + axe 对比度后：hex 只允许出现在解释
+    // 对比度的注释里；所有声明依旧是 rgb(var(--color-*)) token。
+    expect(cssDeclarations).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 });

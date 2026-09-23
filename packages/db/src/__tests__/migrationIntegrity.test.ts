@@ -13,8 +13,18 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { afterEach, describe, expect, it } from "vitest";
-import { createDb, ensureSecuritySchema, projects, runMigrations } from "../index.js";
-import { ensureOperationNodeSchema, ensureProductionRunSchema } from "../migrations.js";
+import {
+  type MarkArtLandDb,
+  createDb,
+  ensureSecuritySchema,
+  projects,
+  runMigrations,
+} from "../index.js";
+import {
+  ensureOperationNodeSchema,
+  ensurePersonalProviderSchema,
+  ensureProductionRunSchema,
+} from "../migrations.js";
 
 /**
  * 迁移完整性守护（20260706-schema压平与迁移基线化）。
@@ -60,6 +70,32 @@ afterEach(() => {
   }
 });
 
+/**
+ * Counts the SQLite indexes on `table` that are unique over exactly `columns`
+ * (ignoring column order). Inline UNIQUE constraints live as SQLite
+ * auto-indexes, so a reconciliation that adds a second named index over a key
+ * already covered by such a constraint shows up here as 2 instead of 1.
+ */
+function uniqueIndexCount(db: MarkArtLandDb, table: string, columns: readonly string[]): number {
+  const indexes = db.$client.prepare(`PRAGMA index_list("${table}")`).all() as Array<{
+    name: string;
+    unique: number;
+  }>;
+  return indexes.filter((index) => {
+    if (index.unique !== 1) return false;
+    const indexedColumns = db.$client.prepare(`PRAGMA index_info("${index.name}")`).all() as Array<{
+      name: string;
+      seqno: number;
+    }>;
+    return (
+      indexedColumns.length === columns.length &&
+      indexedColumns
+        .sort((left, right) => left.seqno - right.seqno)
+        .every((candidate, position) => candidate.name === columns[position])
+    );
+  }).length;
+}
+
 describe("migration integrity", () => {
   const journal = loadJournal();
   const sqlFiles = readdirSync(drizzleDir).filter((f) => f.endsWith(".sql"));
@@ -83,7 +119,7 @@ describe("migration integrity", () => {
     expect(new Set(prefixes).size).toBe(prefixes.length);
   });
 
-  it("压平后只有一个 baseline，并按序登记 promo、镜头控制、资产柜、continuity、用户绑定连接、召回/交付质量与走位迁移", () => {
+  it("压平后只有一个 baseline，并按序登记 promo、镜头控制、资产柜、continuity、用户绑定连接、召回/交付质量、走位与个人供应商定义迁移", () => {
     // 20260814-rescue-c17dd7d: 0002_delivery_quality（原孤儿分支的 idx 2，与 main
     // 当时的 0002_condemned_dakota_north 冲突）已重新以 drizzle-kit 增量生成的迁移
     // 落回主干序列尾部（在 0005_provider_user_scope 之后的 idx 6），不再抢占既有 idx。
@@ -99,10 +135,16 @@ describe("migration integrity", () => {
     // generation_requests/inputs/attempts/outputs/events 血缘五表。
     // tasks/media_candidates.scope_id 投影合并进 idx 10，避免同一未发布能力
     // 产生第二份九千行 schema snapshot（D-022，projectId 兼容列保留）。
+    // 20260922: idx 11 落地个人供应商定义存储（personal_provider_definitions，
+    // 2026-09-21 API 连接分类与个人供应商设计 D-006/D-010）。该迁移的语句一律写成
+    // IF NOT EXISTS 并与 ensurePersonalProviderSchema 兼容钩子共存，避免旧版本
+    // 兼容钩子先建表后迁移再跑一次时「表已存在」撞车（D-022，见下方 regression）。
     // 文件名由 drizzle-kit 随机生成，断言只锁数字前缀，不锁具体名字。
-    expect(sqlFiles).toHaveLength(11);
-    expect(journal.entries).toHaveLength(11);
-    expect(journal.entries.map((entry) => entry.idx)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(sqlFiles).toHaveLength(12);
+    expect(journal.entries).toHaveLength(12);
+    expect(journal.entries.map((entry) => entry.idx)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+    ]);
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       "0000_baseline",
       "0001_promo_pipeline",
@@ -115,6 +157,7 @@ describe("migration integrity", () => {
       journal.entries[8]!.tag,
       journal.entries[9]!.tag,
       journal.entries[10]!.tag,
+      journal.entries[11]!.tag,
     ]);
     expect(journal.entries[2]?.tag).toMatch(/^0002_/);
     expect(journal.entries[3]?.tag).toMatch(/^0003_/);
@@ -123,6 +166,7 @@ describe("migration integrity", () => {
     expect(journal.entries[8]?.tag).toMatch(/^0008_/);
     expect(journal.entries[9]?.tag).toMatch(/^0009_/);
     expect(journal.entries[10]?.tag).toMatch(/^0010_/);
+    expect(journal.entries[11]?.tag).toMatch(/^0011_/);
   });
 
   it("promo pipeline schema includes nullable fallback columns and one project-scoped batch table", () => {
@@ -276,26 +320,56 @@ describe("migration integrity", () => {
     // Inline UNIQUE constraints in old compatibility tables use SQLite
     // auto-indexes. Reconciliation must recognize those keys and must not add
     // a second named index over the same columns.
-    const uniqueIndexCount = (table: string, columns: readonly string[]): number => {
-      const indexes = db.$client.prepare(`PRAGMA index_list("${table}")`).all() as Array<{
-        name: string;
-        unique: number;
-      }>;
-      return indexes.filter((index) => {
-        if (index.unique !== 1) return false;
-        const indexedColumns = db.$client
-          .prepare(`PRAGMA index_info("${index.name}")`)
-          .all() as Array<{ name: string; seqno: number }>;
-        return (
-          indexedColumns.length === columns.length &&
-          indexedColumns
-            .sort((left, right) => left.seqno - right.seqno)
-            .every((candidate, position) => candidate.name === columns[position])
-        );
-      }).length;
-    };
-    expect(uniqueIndexCount("operation_command_receipts", ["project_id", "request_id"])).toBe(1);
-    expect(uniqueIndexCount("production_budget_events", ["event_key"])).toBe(1);
+    expect(uniqueIndexCount(db, "operation_command_receipts", ["project_id", "request_id"])).toBe(
+      1,
+    );
+    expect(uniqueIndexCount(db, "production_budget_events", ["event_key"])).toBe(1);
+    db.$client.close();
+  });
+
+  it("regression: 旧库先由兼容钩子建出 personal_provider_definitions 时补跑 0011 不重建表（2026-09-22）", () => {
+    // D-022 旧库回填撞车：装着 ensurePersonalProviderSchema 的旧版本先在自己的
+    // 库里建出该表，之后迁移目录才长出 0011。若 0011 的语句不带 IF NOT EXISTS，
+    // drizzle migrate() 会在这里抛「table personal_provider_definitions already
+    // exists」/「index ... already exists」，旧库启动直接 server_error。
+    const db = createDb(":memory:");
+    migrate(db, { migrationsFolder: migrationsBefore("_windy_old_lace") });
+    db.$client.exec(`
+      INSERT INTO users (id, name, password_hash, role, locale, created_at)
+      VALUES ('legacy-user', 'legacy', 'hash', 'user', 'zh-CN', 1);
+    `);
+    // 旧版本的启动路径：兼容钩子建表并建好与 0011 同名的两个索引。
+    ensurePersonalProviderSchema(db);
+    db.$client
+      .prepare(
+        `INSERT INTO personal_provider_definitions
+           (id, user_id, definition, capabilities, revision, request_id, created_at, updated_at)
+         VALUES ('legacy-personal', 'legacy-user', '{}', '["text"]', 3, 'legacy-request', 4, 4)`,
+      )
+      .run();
+
+    expect(() => runMigrations(db, drizzleDir)).not.toThrow();
+
+    // 0011 是被真正登记为已应用，而不是靠"表已存在"错误被吞掉后留下未记账的迁移。
+    const providerEntry = loadJournal().entries.find((entry) => entry.idx === 11)!;
+    const providerHash = createHash("sha256")
+      .update(readFileSync(join(drizzleDir, `${providerEntry.tag}.sql`), "utf8"))
+      .digest("hex");
+    expect(
+      db.$client.prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?").get(providerHash),
+    ).toBeDefined();
+    // 既有行未被重建/改写；幂等重放后仍只有一份唯一索引。
+    expect(
+      db.$client
+        .prepare(
+          "SELECT definition, capabilities, revision FROM personal_provider_definitions WHERE id = 'legacy-personal'",
+        )
+        .get(),
+    ).toEqual({ definition: "{}", capabilities: '["text"]', revision: 3 });
+    expect(uniqueIndexCount(db, "personal_provider_definitions", ["user_id", "request_id"])).toBe(
+      1,
+    );
+    expect(() => runMigrations(db, drizzleDir)).not.toThrow();
     db.$client.close();
   });
 

@@ -330,4 +330,40 @@ describe("requestJson", () => {
       }),
     );
   });
+
+  // ── multipart bodies keep the browser-generated boundary ─────────────
+
+  it("omits the JSON Content-Type for a FormData body (D-011 upload)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ versions: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const form = new FormData();
+    form.set("scopeKind", "private");
+    form.append("files", new File([new Uint8Array([1])], "a.png", { type: "image/png" }));
+
+    const result = await requestJson("/api/creation/assets/upload", {
+      method: "POST",
+      body: form,
+    });
+
+    expect(result.ok).toBe(true);
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.body).toBe(form);
+    const headers = (init.headers ?? {}) as Record<string, string>;
+    expect(headers["Content-Type"]).toBeUndefined();
+  });
+
+  it("still sends the JSON Content-Type for a string body", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await requestJson("/api/test", { method: "POST", body: "raw" });
+
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect((init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
+  });
 });
