@@ -15,6 +15,10 @@ import type {
   projectGenerationCapabilityForUi,
 } from "@markartland/shared";
 import { requestJson } from "../api";
+import type {
+  CreationModelCatalogEntry,
+  CreationModelCatalogResponse,
+} from "../creationModelCatalog";
 
 export type UiCapabilityProjection = ReturnType<typeof projectGenerationCapabilityForUi>;
 
@@ -49,6 +53,71 @@ export async function validateGenerationDraft(input: {
     json: input,
   });
   if (!result.ok) throw new Error(`validate_failed_${result.failure.status}`);
+  return result.data;
+}
+
+/**
+ * Model catalog for the composer (registry projections grouped into model
+ * families, with per-user availability and recommended defaults). The shell
+ * boots the draft from it so defaults always match a runnable model.
+ */
+export async function fetchCreationModelCatalog(): Promise<CreationModelCatalogEntry[]> {
+  const result = await requestJson<CreationModelCatalogResponse>("/api/generations/catalog");
+  if (!result.ok) throw new Error(`catalog_failed_${result.failure.status}`);
+  return Array.isArray(result.data?.models) ? result.data.models : [];
+}
+
+/** AI 润色 request body (`POST /api/creation/prompt-polish`). */
+export interface PromptPolishInput {
+  text: string;
+  familyId: string;
+  modality: "image" | "video";
+  mode: GenerationRecipe["mode"];
+  references: { image: number; video: number; audio: number };
+  durationSec?: number;
+  aspect?: string;
+  nativeAudio?: boolean;
+}
+
+export type PromptPolishResult =
+  | { ok: true; text: string }
+  | { ok: false; reason: "text_model_unavailable" | "failed" };
+
+export async function polishPromptText(input: PromptPolishInput): Promise<PromptPolishResult> {
+  const result = await requestJson<{ text: string }, { error?: string }>(
+    "/api/creation/prompt-polish",
+    { method: "POST", json: input },
+  );
+  if (result.ok && typeof result.data?.text === "string" && result.data.text.trim()) {
+    return { ok: true, text: result.data.text };
+  }
+  if (!result.ok && result.failure.status === 409) {
+    return { ok: false, reason: "text_model_unavailable" };
+  }
+  return { ok: false, reason: "failed" };
+}
+
+/** One row of 我的空间 · 记录 (`GET /api/creation/records`). */
+export type GenerationRecordRow = CreationRequestSummaryRow & {
+  threadId: string;
+  threadTitle: string;
+};
+
+export interface GenerationRecordPage {
+  items: GenerationRecordRow[];
+  nextCursor: string | null;
+}
+
+export async function fetchCreationRecords(input: {
+  status: "all" | "active" | "succeeded" | "failed";
+  query?: string;
+  cursor?: string | null;
+}): Promise<GenerationRecordPage> {
+  const params = new URLSearchParams({ status: input.status, limit: "30" });
+  if (input.query?.trim()) params.set("q", input.query.trim());
+  if (input.cursor) params.set("cursor", input.cursor);
+  const result = await requestJson<GenerationRecordPage>(`/api/creation/records?${params}`);
+  if (!result.ok) throw new Error(`records_failed_${result.failure.status}`);
   return result.data;
 }
 

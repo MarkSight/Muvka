@@ -30,6 +30,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useMemo } from "react";
+import { explainGenerationFailure } from "./creationFailureModel";
 import type {
   TimelineActionKind,
   TimelineOutputView,
@@ -126,6 +127,8 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
     height: output.height,
   });
 
+  const failure = explainGenerationFailure(output.errorReason);
+
   const actionsByKind = useMemo(
     () => new Map(output.actions.map((a) => [a.kind, a])),
     [output.actions],
@@ -187,13 +190,20 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
                 {t.creationTimelineMediaPendingNote}
               </span>
             )}
-            {failed && output.errorReason && (
+            {failed && (
               <span
-                className="creation-candidate-error break-words text-red-300"
+                className="creation-candidate-error break-words"
                 data-candidate-error="true"
+                data-failure-category={failure.category}
                 role="alert"
               >
-                {output.errorReason}
+                {translateTimelineKey(t, failure.messageKey)}
+                {output.errorReason && (
+                  <details className="creation-candidate-error-details">
+                    <summary>{t.creationFailureDetails}</summary>
+                    <code className="break-words">{output.errorReason}</code>
+                  </details>
+                )}
               </span>
             )}
           </>
@@ -238,7 +248,9 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
               }}
             >
               <ActionIcon kind={def.kind} />
-              {translateTimelineKey(t, def.labelKey)}
+              {failed && def.kind === "regenerate"
+                ? t.creationTimelineRetry
+                : translateTimelineKey(t, def.labelKey)}
             </button>
           );
         })}

@@ -203,6 +203,9 @@ import {
 } from "@/lib/client/projects";
 import { I18nProvider } from "@/lib/i18n/provider";
 
+// Desktop viewport: the unified sidebar auto-collapses below 1280px (sidebarCollapse.ts).
+window.innerWidth = 1440;
+
 // ===========================================================================
 // SECTION 1 — D-005 / D-007: Owner module verification
 //
@@ -543,15 +546,15 @@ const renderShell = (() => {
 describe("D-012 — Core home functions preserved (CreationHomeShell)", () => {
   it("renders the composer frame in the central workspace", () => {
     const html = renderShell();
-    expect(html).toContain("creation-composer-frame");
-    expect(html).toContain("creation-composer-actions");
-    expect(html).toContain('aria-label="Upload asset"');
-    expect(html).toContain('aria-label="Add reference"');
+    // 2026-09-24: the composer owns its toolbar and reference entry.
+    expect(html).toContain('class="gc-toolbar"');
+    // The text route has no reference entry; the AI polish symbol is wired.
+    expect(html).toContain('aria-label="AI polish"');
   });
 
   it("renders the hero title", () => {
     const html = renderShell();
-    expect(html).toContain("Imagine it. Create it.");
+    expect(html).toContain("Turn stories into moving pictures.");
   });
 
   it("renders the app name in the top bar", () => {

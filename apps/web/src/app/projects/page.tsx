@@ -2,6 +2,7 @@
 
 import { AccountDock } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
+import { CollapsibleSearch } from "@/components/shell/CollapsibleSearch";
 import { api } from "@/lib/api";
 import { useCurrentUser } from "@/lib/client/currentUser";
 import {
@@ -32,7 +33,7 @@ import {
   normalizeResolution,
 } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LogOut, RotateCcw, Trash2, X } from "lucide-react";
+import { Home, LogOut, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -432,32 +433,55 @@ function ProjectsPage() {
           grid-owned rails such as the creation home's .creation-rail. */}
       <AppSidebar
         ariaLabel={t.appName}
-        brand={<div className="px-2 text-sm font-semibold text-white">{t.appName}</div>}
+        brand={
+          <Link
+            href="/"
+            className="sidebar-item flex items-center gap-2 px-2 text-sm font-semibold text-white"
+            title={t.appName}
+            aria-label={t.appName}
+          >
+            <Home size={16} aria-hidden="true" />
+            <span data-rail-collapsible>{t.appName}</span>
+          </Link>
+        }
         primaryAction={
-          <button type="button" className="btn w-full" onClick={() => setShowCreate(true)}>
-            {t.newProject}
+          <button
+            type="button"
+            className="sidebar-item btn w-full gap-2"
+            onClick={() => setShowCreate(true)}
+            title={t.newProject}
+            aria-label={t.newProject}
+          >
+            <Plus size={15} aria-hidden="true" />
+            <span data-rail-collapsible>{t.newProject}</span>
           </button>
         }
         search={
-          <div className="space-y-2">
-            {/* D-008/F-010: the `search` slot hosts the project filter — this
+          <CollapsibleSearch label={t.projectsSearchPlaceholder}>
+            <div className="space-y-2">
+              {/* D-008/F-010: the `search` slot hosts the project filter — this
                 is the focus target of the home shelf's `search` intent. */}
-            <input
-              ref={searchInputRef}
-              className="input min-h-9 w-full text-xs"
-              type="search"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder={t.projectsSearchPlaceholder}
-              aria-label={t.projectsSearchPlaceholder}
-              data-testid="projects-search"
-            />
-            <Link href="/" className="btn-ghost min-h-9 w-full justify-start px-2 text-xs">
-              {t.creationHomeBackToCreate}
-            </Link>
-          </div>
+              <input
+                ref={searchInputRef}
+                className="input min-h-9 w-full text-xs"
+                type="search"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder={t.projectsSearchPlaceholder}
+                aria-label={t.projectsSearchPlaceholder}
+                data-testid="projects-search"
+              />
+              <Link href="/" className="btn-ghost min-h-9 w-full justify-start px-2 text-xs">
+                {t.creationHomeBackToCreate}
+              </Link>
+            </div>
+          </CollapsibleSearch>
         }
-        navigation={<p className="px-2 text-xs text-zinc-500">{t.projects}</p>}
+        navigation={
+          <p className="px-2 text-xs text-zinc-500" data-rail-collapsible>
+            {t.projects}
+          </p>
+        }
         status={
           me.isError ? (
             <div className="rounded-md border border-red-500/30 bg-red-500/10 px-2 py-2 text-xs text-red-200">

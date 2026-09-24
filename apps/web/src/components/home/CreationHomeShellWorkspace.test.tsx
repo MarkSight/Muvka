@@ -40,7 +40,7 @@ describe("CreationHomeShell default workspace wiring (T-E06-F02-032)", () => {
     expect(html).toContain('data-workspace-view="empty"');
     expect(html).toContain('class="creation-hero"');
     expect(html).toContain('class="creation-hero-title"');
-    expect(html).toContain("Imagine it. Create it.");
+    expect(html).toContain("Turn stories into moving pictures.");
     expect(html).toContain('data-composer="true"');
     expect(html).toContain('data-scope-card="private"');
     expect(html).toContain("Private creation");
@@ -54,11 +54,11 @@ describe("CreationHomeShell default workspace wiring (T-E06-F02-032)", () => {
     expect(html).toContain("Generate");
     expect(html).toContain('aria-label="Prompt"');
     expect(html).toContain('aria-pressed="true" data-modality-tab="video"');
-    // 20260912: the glass card frame carries the upload/reference quick actions.
-    expect(html).toContain('aria-label="Upload asset"');
-    expect(html).toContain('aria-label="Add reference"');
-    // F-015: the composer also gets its own inline scope-aware upload entry.
-    expect(html).toContain('data-composer-upload="true"');
+    // 2026-09-24: the text route has no reference entry; AI polish is wired.
+    expect(html).not.toContain('data-reference-tray="true"');
+    expect(html).toContain('aria-label="AI polish"');
+    // The model picker waits on the catalog before the first fetch lands.
+    expect(html).toContain("Loading models…");
   });
 
   it("lets children override the central slot (T031 slot contract)", () => {

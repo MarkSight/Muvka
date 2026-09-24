@@ -201,8 +201,9 @@ function deriveComposerFrame(tier: Tier): { x: number; width: number } {
 describe("D-001 / D-012 — frozen central composer & current-function checklist", () => {
   it("renders the composer frame in the central workspace", () => {
     const html = renderShell();
-    expect(html).toContain("creation-composer-frame");
-    expect(html).toContain("creation-composer-actions");
+    // 2026-09-24: the composer owns its toolbar and reference entry.
+    expect(html).toContain('class="gc-toolbar"');
+    expect(html).toContain('aria-label="AI polish"');
   });
 
   it("keeps the golden tolerance: 2px on desktop/laptop/tablet, 4px on mobile", () => {
@@ -258,8 +259,8 @@ describe("D-001 / D-012 — frozen central composer & current-function checklist
 
   it("renders the hero title", () => {
     const html = renderShell();
-    // creationHeroTitle = "Imagine it. Create it."
-    expect(html).toContain("Imagine it. Create it.");
+    // creationHeroTitle = "Turn stories into moving pictures."
+    expect(html).toContain("Turn stories into moving pictures.");
   });
 
   it("renders the app name in the top bar", () => {

@@ -25,7 +25,7 @@
  * D-010: real controls, i18n accessible names, 44px touch targets.
  */
 
-import { referenceRoleLabel } from "@/components/generation/ReferenceTray";
+import { mediaVersionUrl } from "@/lib/client/creationHomeClient";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
@@ -36,8 +36,7 @@ import {
   type AssetPickerItem,
   type AssetPickerTab,
   type PickerProject,
-  pickerSelectionKey,
-  roleOptionsForAsset,
+  inferReferenceRole,
 } from "./assetPickerModel";
 import { formatMediaExtent, formatVersionDate } from "./mediaVersionFormat";
 
@@ -143,24 +142,34 @@ export function AssetPicker(props: AssetPickerProps) {
       )}
 
       {props.tab === "project" && (
-        <label className="asset-picker-project-control">
+        <div className="asset-picker-project-control">
           <span className="generation-composer-field-label">{t.assetPickerProjectLabel}</span>
-          <select
-            aria-label={t.assetPickerProjectLabel}
-            value={props.selectedProjectId ?? ""}
-            onChange={(event) => props.onProjectChange(event.target.value || null)}
-          >
-            <option value="">{t.assetPickerProjectRequired}</option>
-            {props.availableProjects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-          {props.availableProjects.length === 0 && (
+          {props.availableProjects.length === 0 ? (
             <span className="asset-picker-note break-words">{t.assetPickerProjectEmpty}</span>
+          ) : (
+            // 2026-09-24: real project chips — the old <select> rendered its
+            // "pick a project" explanation as a selectable option.
+            <div
+              className="asset-picker-projects"
+              role="radiogroup"
+              aria-label={t.assetPickerProjectLabel}
+            >
+              {props.availableProjects.map((project) => (
+                <button
+                  key={project.id}
+                  type="button"
+                  // biome-ignore lint/a11y/useSemanticElements: project chips are buttons in a named radiogroup.
+                  role="radio"
+                  aria-checked={props.selectedProjectId === project.id}
+                  className="asset-picker-project"
+                  onClick={() => props.onProjectChange(project.id)}
+                >
+                  <span className="break-words">{project.name}</span>
+                </button>
+              ))}
+            </div>
           )}
-        </label>
+        </div>
       )}
 
       {tabUnavailable ? (
@@ -177,11 +186,13 @@ export function AssetPicker(props: AssetPickerProps) {
             /* D-011: two rows, then the tray scrolls horizontally in place. */
             <ul className="asset-picker-grid" data-asset-grid="true">
               {props.items.map((asset) => {
-                const roleOptions = roleOptionsForAsset(asset.mediaKind);
-                const inferredRole = roleOptions[0] ?? "reference_image";
+                // The composer's route decides the role (首帧 / 参考 …); the
+                // card only offers "add" — no technical role picker.
+                const inferredRole = inferReferenceRole(asset.mediaKind);
                 const extent = formatMediaExtent(asset);
-                const addedKey = pickerSelectionKey(asset.id, inferredRole);
-                const alreadyAdded = props.selectedKeys?.has(addedKey) === true;
+                const alreadyAdded = [...(props.selectedKeys ?? [])].some((key) =>
+                  key.startsWith(`${asset.id}:`),
+                );
                 return (
                   <li
                     key={asset.id}
@@ -190,8 +201,16 @@ export function AssetPicker(props: AssetPickerProps) {
                     data-asset-id={asset.id}
                   >
                     <span className="asset-picker-card-head">
-                      <KindIcon mediaKind={asset.mediaKind} />
-                      <span className="break-words text-xs">{asset.mediaType}</span>
+                      {asset.mediaKind === "image" ? (
+                        <img
+                          className="asset-picker-thumb"
+                          src={mediaVersionUrl(asset.id)}
+                          alt=""
+                          loading="lazy"
+                        />
+                      ) : (
+                        <KindIcon mediaKind={asset.mediaKind} />
+                      )}
                       {asset.hasAudioTrack && (
                         <span
                           className="asset-picker-badge"
@@ -204,43 +223,16 @@ export function AssetPicker(props: AssetPickerProps) {
                     </span>
                     <span className="asset-picker-card-meta break-words">
                       {extent ?? asset.mediaKind}
-                      {asset.sourceKind ? ` · ${asset.sourceKind}` : ""}
                       {formatVersionDate(asset.createdAt)
                         ? ` · ${formatVersionDate(asset.createdAt)}`
                         : ""}
                     </span>
-                    <label className="asset-picker-card-role">
-                      <span className="generation-composer-field-label">
-                        {t.assetPickerRoleLabel}
-                      </span>
-                      <select
-                        data-role-select={asset.id}
-                        aria-label={interpolateMessage(t.assetPickerRoleSelectAria, {
-                          id: asset.id,
-                        })}
-                        defaultValue={inferredRole}
-                      >
-                        {roleOptions.map((role) => (
-                          <option key={role} value={role}>
-                            {referenceRoleLabel(t, role)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
                     <button
                       type="button"
                       className="asset-picker-add"
                       data-add-reference={asset.id}
                       disabled={alreadyAdded}
-                      onClick={(event) => {
-                        const select =
-                          event.currentTarget.parentElement?.querySelector<HTMLSelectElement>(
-                            "select[data-role-select]",
-                          );
-                        const role =
-                          (select?.value as GenerationInputRole | undefined) ?? inferredRole;
-                        props.onAddToReferences(asset, role);
-                      }}
+                      onClick={() => props.onAddToReferences(asset, inferredRole)}
                     >
                       <Plus size={13} aria-hidden="true" />
                       {t.assetPickerAddReference}

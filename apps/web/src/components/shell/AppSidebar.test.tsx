@@ -15,6 +15,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { AppSidebar } from "./AppSidebar";
 
+// Desktop viewport: the unified sidebar auto-collapses below 1280px (sidebarCollapse.ts).
+window.innerWidth = 1440;
+
 afterEach(() => {
   cleanup();
 });

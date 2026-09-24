@@ -141,7 +141,17 @@ export function nextActionsForOutput(output: TimelineOutputRow): TimelineAction[
     },
     { kind: "variant", enabled: !failed && ready, disabledReasonKey: readyActionReason },
     { kind: "extend", enabled: !failed && ready, disabledReasonKey: readyActionReason },
-    { kind: "regenerate", enabled: !failed && ready, disabledReasonKey: readyActionReason },
+    // 2026-09-24: a failed candidate is retried by re-running its frozen
+    // recipe (the same regenerate lineage); the card labels it "重试".
+    {
+      kind: "regenerate",
+      enabled: failed ? output.state === "failed" : ready,
+      disabledReasonKey: failed
+        ? output.state === "failed"
+          ? null
+          : failReason
+        : readyActionReason,
+    },
     { kind: "archive", enabled: !failed && hasVersion, disabledReasonKey: versionActionReason },
   ];
 }

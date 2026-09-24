@@ -140,8 +140,17 @@ describe("creationTimelineModel.nextActionsForOutput", () => {
     expect(download?.enabled).toBe(true);
   });
 
-  it("disables every action for failed candidates with the same reason", () => {
-    for (const state of ["failed", "quarantined", "deleted"]) {
+  it("a failed candidate offers only retry; quarantined/deleted offer nothing", () => {
+    const failed = nextActionsForOutput(
+      output("o1", "r1", { state: "failed", errorReason: "boom" }),
+    );
+    expect(failed.filter((action) => action.enabled).map((action) => action.kind)).toEqual([
+      "regenerate",
+    ]);
+    for (const action of failed.filter((entry) => entry.kind !== "regenerate")) {
+      expect(action.disabledReasonKey).toBe("creationTimelineFailedNoActions");
+    }
+    for (const state of ["quarantined", "deleted"]) {
       const actions = nextActionsForOutput(output("o1", "r1", { state, errorReason: "boom" }));
       expect(actions.every((action) => !action.enabled)).toBe(true);
       expect(

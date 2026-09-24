@@ -1,16 +1,20 @@
+import { localCatalogFixture } from "@/lib/creationModelCatalog.fixture";
 import type {
   GenerationCapabilityConflict,
   GenerationInputRole,
   GenerationRecipe,
   GenerationRecipeInput,
 } from "@markartland/shared";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { GenerationComposer, type GenerationComposerProps } from "./GenerationComposer";
+import { capabilityForRecipe, recommendedRecipe } from "./creationCatalogModel";
 import type { UiCapabilityProjection } from "./creationComposerModel";
 
 /* D-009/D-016/D-017：capability 驱动渲染、音频三态、冲突与确认移除、防双击、真实控件。 */
+
+afterEach(() => cleanup());
 
 type VideoRecipe = Extract<GenerationRecipe, { modality: "video" }>;
 type ImageRecipe = Extract<GenerationRecipe, { modality: "image" }>;
@@ -135,21 +139,22 @@ describe("GenerationComposer core editor (D-002 #2/#3)", () => {
     expect(html).toContain('aria-pressed="false" data-modality-tab="video"');
   });
 
-  it("keeps the recipe value visible in the image count control", () => {
+  it("keeps the recipe value visible in the image count stepper", () => {
     const html = renderToStaticMarkup(<GenerationComposer {...composerProps()} />);
-    expect(html).toContain('type="number"');
-    expect(html).toContain('value="2"');
     expect(html).toContain('aria-label="Image count"');
+    expect(html).toContain("×2");
+    expect(html).toContain('aria-label="Image count −"');
+    expect(html).toContain('aria-label="Image count +"');
   });
 
   it("renders the expected-result summary line", () => {
     const html = renderToStaticMarkup(<GenerationComposer {...composerProps()} />);
     expect(html).toContain('data-generation-summary="true"');
-    expect(html).toContain("2 × 1:1 · 1024x1024");
-    expect(html).toContain("Auto");
+    expect(html).toContain("Text to image");
+    expect(html).toContain("2 images · 1:1 · 1024x1024");
   });
 
-  it("uses only real form controls for the whole flow", () => {
+  it("uses only real buttons, radios and a textarea for the whole flow", () => {
     const html = renderToStaticMarkup(
       <GenerationComposer
         {...composerProps({
@@ -158,10 +163,10 @@ describe("GenerationComposer core editor (D-002 #2/#3)", () => {
         })}
       />,
     );
-    expect((html.match(/<select /g) ?? []).length).toBeGreaterThanOrEqual(3);
     expect(html).toContain("<textarea");
-    expect(html).toContain("<button");
-    expect((html.match(/<input /g) ?? []).length).toBeGreaterThanOrEqual(1);
+    expect(html).toContain('role="radiogroup"');
+    expect((html.match(/role="radio"/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    expect((html.match(/aria-haspopup="dialog"/g) ?? []).length).toBeGreaterThanOrEqual(1);
   });
 });
 
@@ -176,12 +181,13 @@ describe("GenerationComposer reference tray (D-002 #2 / D-014)", () => {
     const html = renderToStaticMarkup(
       <GenerationComposer {...composerProps({ recipe, capability: VIDEO_PROJECTION })} />,
     );
-    expect(html).toContain("Reference image");
-    expect(html).toContain("#1");
-    expect(html).toContain("#2");
+    expect((html.match(/data-reference-role="reference_image"/g) ?? []).length).toBe(2);
+    expect(html).toContain('aria-label="Remove reference · Reference image #1"');
+    expect(html).toContain('aria-label="Remove reference · Reference image #2"');
     expect((html.match(/aria-label="Move reference up"/g) ?? []).length).toBe(2);
     expect((html.match(/aria-label="Move reference down"/g) ?? []).length).toBe(2);
-    expect((html.match(/aria-label="Remove reference"/g) ?? []).length).toBe(2);
+    // Without an upload transport the pool shows no fake "add" picker.
+    expect(html).not.toContain('aria-label="Add reference"');
     // The first card cannot move up, the last cannot move down.
     expect(html).toContain("disabled");
   });
@@ -329,9 +335,8 @@ describe("GenerationComposer audio semantics (D-009 L-006 / D-018)", () => {
     const html = renderToStaticMarkup(
       <GenerationComposer {...composerProps({ recipe, capability: VIDEO_PROJECTION })} />,
     );
-    expect(html).toContain('aria-label="Sound"');
-    expect(html).toContain('value="silent"');
-    expect(html).toContain('value="native"');
+    expect(html).toContain('aria-pressed="true" aria-label="Sound"');
+    expect(html).toContain("Native audio");
   });
 
   it("hides the sound control entirely when output audio is none", () => {
@@ -342,17 +347,8 @@ describe("GenerationComposer audio semantics (D-009 L-006 / D-018)", () => {
 });
 
 describe("GenerationComposer advanced layer (D-009 能力门控)", () => {
-  it("gates economy mode and frame rate on the capability projection", () => {
-    const videoText = renderToStaticMarkup(
-      <GenerationComposer
-        {...composerProps({ recipe: makeVideoRecipe(), capability: VIDEO_PROJECTION })}
-      />,
-    );
-    expect(videoText).toContain("Advanced options");
-    expect(videoText).not.toContain('aria-label="Economy mode"');
-    expect(videoText).not.toContain('aria-label="Frame rate"');
-
-    const videoReference = renderToStaticMarkup(
+  it("keeps technical knobs off the card (seed, frame rate, negative prompt, enhancement)", () => {
+    const html = renderToStaticMarkup(
       <GenerationComposer
         {...composerProps({
           recipe: makeVideoRecipe((recipe) => ({ ...recipe, mode: "reference" })),
@@ -360,27 +356,33 @@ describe("GenerationComposer advanced layer (D-009 能力门控)", () => {
         })}
       />,
     );
-    expect(videoReference).toContain('aria-label="Economy mode"');
-    expect(videoReference).toContain('aria-label="Frame rate"');
-    expect(videoReference).toContain("provider_native");
-    expect(videoReference).toContain("24fps");
+    for (const label of ["Seed", "Frame rate", "Negative prompt", "Prompt enhancement"]) {
+      expect(html).not.toContain(`aria-label="${label}"`);
+    }
+    expect(html).not.toContain('data-chip="advanced"');
   });
 
-  it("keeps seed and enhancement controls available", () => {
-    const html = renderToStaticMarkup(
+  it("offers off-peak generation only when the route supports it", () => {
+    const onRecipeChange = vi.fn();
+    render(
       <GenerationComposer
         {...composerProps({
-          recipe: makeImageRecipe((recipe) => ({
-            ...recipe,
-            controls: { promptEnhancement: true, seed: 42 },
-          })),
+          recipe: makeVideoRecipe((recipe) => ({ ...recipe, mode: "reference" })),
+          capability: VIDEO_PROJECTION,
+          onRecipeChange,
         })}
       />,
     );
-    expect(html).toContain('aria-label="Seed"');
-    expect(html).toContain('value="42"');
-    expect(html).toContain("checked");
-    expect(html).toContain("Prompt enhancement");
+    fireEvent.click(screen.getByRole("button", { name: "Economy mode" }));
+    const next = onRecipeChange.mock.calls.at(-1)?.[0] as GenerationRecipe;
+    expect(next.controls.economyMode).toBe(true);
+    cleanup();
+    const text = renderToStaticMarkup(
+      <GenerationComposer
+        {...composerProps({ recipe: makeVideoRecipe(), capability: VIDEO_PROJECTION })}
+      />,
+    );
+    expect(text).not.toContain('data-chip="economy"');
   });
 
   it("groups the compact chips separately from the pinned submit action", () => {
@@ -433,11 +435,11 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     expect(idempotent).toContain("already submitted");
   });
 
-  it("keeps an unsupported current mode visible in the mode select", () => {
+  it("keeps an unsupported current route visible in the route strip", () => {
     const stale = makeImageRecipe((recipe) => ({ ...recipe, mode: "first" as never }));
     const html = renderToStaticMarkup(<GenerationComposer {...composerProps({ recipe: stale })} />);
-    expect(html).toContain('value="first"');
-    expect(html).toContain('value="text"');
+    expect(html).toContain('aria-checked="true" class="gc-route" data-mode-route="first"');
+    expect(html).toContain('data-mode-route="text"');
     // A structurally invalid draft reports through the structural panel —
     // the shared capability validator only runs on parseable recipes.
     expect(html).toContain('data-draft-issue="generation_first_frame_required"');
@@ -448,8 +450,9 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
       <GenerationComposer {...composerProps({ capability: null })} />,
     );
     expect(html).toContain('data-composer="true"');
-    expect(html).toContain("disabled");
     expect(html).toContain('data-generation-submit="true"');
+    // No model picker without a wired catalog.
+    expect(html).not.toContain('data-chip="model"');
   });
 
   it("renders aspect and resolution chip selects for image modality", () => {
@@ -459,17 +462,10 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
         {...composerProps({ recipe: imageRecipe, capability: IMAGE_PROJECTION })}
       />,
     );
-    expect(html).toContain('aria-label="Aspect"');
-    expect(html).toContain('aria-label="Resolution"');
+    expect(html).toContain('aria-label="Aspect: 1:1"');
+    // A single legal tier renders as a static pill, not a fake picker.
+    expect(html).toContain('aria-label="Resolution: 1024x1024"');
     expect(html).toContain('aria-label="Image count"');
-  });
-
-  it("clamps seed input with max bounds 4294967295", () => {
-    const html = renderToStaticMarkup(
-      <GenerationComposer {...composerProps({ recipe: makeVideoRecipe() })} />,
-    );
-    expect(html).toContain('max="4294967295"');
-    expect(html).toContain('min="0"');
   });
 });
 
@@ -480,57 +476,198 @@ describe("GenerationComposer scope-aware upload entry (F-015)", () => {
     expect(html).not.toContain('aria-label="Upload asset"');
   });
 
-  it("renders a labelled multi-file picker inside the spec chip row once wired", () => {
-    const html = renderToStaticMarkup(
-      <GenerationComposer {...composerProps({ onUpload: vi.fn() })} />,
-    );
-    expect(html).toContain('data-composer-upload="true"');
-    expect(html).toContain('aria-label="Upload asset"');
-    expect(html).toContain('title="Upload asset"');
-    expect(html).toContain('type="file"');
-    expect(html).toContain("multiple");
-    expect(html).toContain('accept="image/*,video/*,audio/*"');
-    // The entry lives in the spec chip row (after every spec field, so the
-    // D-014 field order is untouched), still inside the scroll container and
-    // before the advanced disclosure that is its sibling.
-    const chipIndex = html.indexOf('data-composer-chips="true"');
-    const uploadIndex = html.indexOf('data-composer-upload="true"');
-    const advancedIndex = html.indexOf('data-advanced="true"');
-    const submitIndex = html.indexOf('data-generation-submit="true"');
-    expect(chipIndex).toBeGreaterThanOrEqual(0);
-    expect(uploadIndex).toBeGreaterThan(chipIndex);
-    expect(uploadIndex).toBeGreaterThan(html.indexOf('data-chip="count"'));
-    expect(uploadIndex).toBeLessThan(advancedIndex);
-    expect(uploadIndex).toBeLessThan(submitIndex);
+  const videoUpload = (overrides: Partial<GenerationComposerProps> = {}) =>
+    composerProps({ recipe: makeVideoRecipe(), capability: VIDEO_PROJECTION, ...overrides });
+  const firstRoute = composerProps({
+    recipe: makeVideoRecipe((recipe) => ({ ...recipe, mode: "first" })),
+    capability: {
+      ...VIDEO_PROJECTION,
+      modes: [
+        ...VIDEO_PROJECTION.modes,
+        {
+          ...(VIDEO_PROJECTION.modes[0] as UiCapabilityProjection["modes"][number]),
+          mode: "first",
+          inputRoles: [{ role: "first_frame", min: 1, max: 1 }],
+          maxMixedInputs: 1,
+        },
+      ],
+    },
   });
 
-  it("disables the picker while an upload is in flight", () => {
+  it("the text route offers no reference entry at all", () => {
     const html = renderToStaticMarkup(
-      <GenerationComposer {...composerProps({ onUpload: vi.fn(), uploadPending: true })} />,
+      <GenerationComposer {...videoUpload({ onUpload: vi.fn() })} />,
     );
-    expect(html).toMatch(/data-composer-upload="true"[^>]*disabled/);
+    expect(html).not.toContain('data-reference-tray="true"');
+    expect(html).not.toContain("Upload First frame");
   });
 
-  it("opens the file dialog and reports the picked files to the transport", () => {
+  it("disables the frame slot while an upload is in flight", () => {
+    const html = renderToStaticMarkup(
+      <GenerationComposer {...firstRoute} onUpload={vi.fn()} uploadPending />,
+    );
+    expect(html).toMatch(/aria-label="Upload First frame"[^>]*disabled/);
+  });
+
+  it("a frame slot opens the dialog and reports its role to the transport", async () => {
     const onUpload = vi.fn();
     const openSpy = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
-    const { container } = render(<GenerationComposer {...composerProps({ onUpload })} />);
+    const { container } = render(<GenerationComposer {...firstRoute} onUpload={onUpload} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Upload asset" }));
-    expect(openSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Upload First frame" }));
+    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
     openSpy.mockRestore();
 
     const input = container.querySelector<HTMLInputElement>('input[type="file"]');
     if (!input) throw new Error("file input missing");
+    expect(input.getAttribute("accept")).toBe("image/*");
     const file = new File([new Uint8Array([1])], "a.png", { type: "image/png" });
     fireEvent.change(input, { target: { files: [file] } });
 
     expect(onUpload).toHaveBeenCalledTimes(1);
-    const reported = onUpload.mock.calls[0]?.[0] as FileList;
-    expect(reported).toHaveLength(1);
-    expect(reported[0]?.name).toBe("a.png");
+    expect((onUpload.mock.calls[0]?.[0] as FileList)[0]?.name).toBe("a.png");
+    expect(onUpload.mock.calls[0]?.[1]).toBe("first_frame");
     // Cleared so re-picking the same file still fires a change event.
     expect(input.value).toBe("");
+  });
+});
+
+describe("GenerationComposer AI 润色 symbol", () => {
+  it("is a bare glyph beside the prompt, only when the parent wires polish", () => {
+    expect(renderToStaticMarkup(<GenerationComposer {...composerProps()} />)).not.toContain(
+      'aria-label="AI polish"',
+    );
+    const html = renderToStaticMarkup(
+      <GenerationComposer {...composerProps({ onPolish: vi.fn() })} />,
+    );
+    expect(html).toContain('class="gc-polish"');
+    expect(html).toContain('aria-label="AI polish"');
+  });
+
+  it("bursts, polishes with the family id and offers a one-tap undo", async () => {
+    const onRecipeChange = vi.fn();
+    const onPolish = vi.fn().mockResolvedValue("画面：雨夜霓虹街头……");
+    const { container, rerender } = render(
+      <GenerationComposer {...composerProps({ onPolish, onRecipeChange })} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "AI polish" }));
+    expect(container.querySelectorAll(".gc-spark").length).toBeGreaterThan(0);
+    await waitFor(() => expect(onRecipeChange).toHaveBeenCalled());
+    expect(onPolish.mock.calls[0]?.[0].prompt.text).toBe("a red umbrella");
+    const polished = onRecipeChange.mock.calls.at(-1)?.[0] as GenerationRecipe;
+    expect(polished.prompt.text).toBe("画面：雨夜霓虹街头……");
+
+    rerender(
+      <GenerationComposer {...composerProps({ onPolish, onRecipeChange, recipe: polished })} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Undo polish" }));
+    expect((onRecipeChange.mock.calls.at(-1)?.[0] as GenerationRecipe).prompt.text).toBe(
+      "a red umbrella",
+    );
+  });
+
+  it("asks for a few words instead of polishing an empty prompt", () => {
+    const onPolish = vi.fn();
+    render(
+      <GenerationComposer
+        {...composerProps({
+          onPolish,
+          recipe: makeImageRecipe((recipe) => ({ ...recipe, prompt: { text: "" } })),
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "AI polish" }));
+    expect(onPolish).not.toHaveBeenCalled();
+    expect(screen.getByText("Write a few words first, then polish.")).toBeTruthy();
+  });
+});
+
+/* 2026-09-24: the catalog-driven card against the REAL local registry. */
+describe("GenerationComposer with the model catalog", () => {
+  const catalog = localCatalogFixture();
+  const booted = recommendedRecipe(catalog, "video");
+
+  function catalogProps(
+    recipe: GenerationRecipe,
+    overrides: Partial<GenerationComposerProps> = {},
+  ): GenerationComposerProps {
+    return composerProps({
+      recipe,
+      catalog,
+      capability: capabilityForRecipe(catalog, recipe),
+      ...overrides,
+    });
+  }
+
+  it("shows the local MiniMax H3 family with its routes and legal defaults", () => {
+    const html = renderToStaticMarkup(<GenerationComposer {...catalogProps(booted)} />);
+    expect(html).toContain('aria-label="Model: MiniMax H3"');
+    expect(html).toContain('data-deployment="local"');
+    for (const mode of ["text", "first", "reference"]) {
+      expect(html).toContain(`data-mode-route="${mode}"`);
+    }
+    // Recommended comic-drama defaults, and nothing to repair.
+    expect(html).toContain('aria-label="Aspect: 9:16"');
+    expect(html).toContain('aria-label="Resolution: 768P"');
+    expect(html).toContain('aria-label="Duration (seconds): 5s"');
+    expect(html).not.toContain('data-composer-conflicts="true"');
+  });
+
+  it("switching to the multi-reference route pins the Ref2VA workflow", () => {
+    const onRecipeChange = vi.fn();
+    render(<GenerationComposer {...catalogProps(booted, { onRecipeChange })} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Multi-reference" }));
+    const next = onRecipeChange.mock.calls.at(-1)?.[0] as GenerationRecipe;
+    expect(next.mode).toBe("reference");
+    expect(next.selection.policy).toBe("pinned");
+    expect(next.selection.policy === "pinned" ? next.selection.modelName : "").toMatch(/ref2va/);
     cleanup();
+  });
+
+  it("the duration popover slides over exactly the legal seconds", () => {
+    const onRecipeChange = vi.fn();
+    render(<GenerationComposer {...catalogProps(booted, { onRecipeChange })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Duration (seconds): 5s" }));
+    const slider = screen.getByRole("slider", { name: "Duration (seconds)" }) as HTMLInputElement;
+    expect(slider.min).toBe("0");
+    expect(slider.max).toBe("11"); // 4..15 s
+    fireEvent.change(slider, { target: { value: "11" } });
+    const next = onRecipeChange.mock.calls.at(-1)?.[0] as GenerationRecipe;
+    expect(next.modality === "video" ? next.output.video.durationSec : 0).toBe(15);
+    cleanup();
+  });
+
+  it("a first-frame route renders a named frame slot", () => {
+    const first = { ...booted, mode: "first" } as GenerationRecipe;
+    const html = renderToStaticMarkup(
+      <GenerationComposer {...catalogProps(first, { onUpload: vi.fn() })} />,
+    );
+    expect(html).toContain('data-slot="first_frame"');
+    expect(html).toContain('aria-label="Upload First frame"');
+  });
+
+  it("image mode is honestly text-only on the local image workflow", () => {
+    const image = recommendedRecipe(catalog, "image");
+    const html = renderToStaticMarkup(
+      <GenerationComposer {...catalogProps(image, { onUpload: vi.fn() })} />,
+    );
+    expect(html).toContain('data-mode-route="text"');
+    expect(html).not.toContain('data-mode-route="first"');
+    expect(html).toContain("This image model generates from text only");
+    expect(html).toContain('aria-label="Model: ComfyUI Image"');
+  });
+
+  it("points at Settings when the family is not connected", () => {
+    const offline = localCatalogFixture("unavailable");
+    const html = renderToStaticMarkup(
+      <GenerationComposer
+        {...composerProps({
+          recipe: booted,
+          catalog: offline,
+          capability: capabilityForRecipe(offline, booted),
+        })}
+      />,
+    );
+    expect(html).toContain("Enable the connection in Settings → Model connections");
   });
 });

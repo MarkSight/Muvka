@@ -991,9 +991,19 @@ export const COMFYUI_LOCAL_WORKFLOW_IDS = {
   h3ConfigARef2va: "cwf_mty9pwrbd4tyepn9",
 } as const;
 
-/** Image modality has no duration axis — every mode still needs a structurally
- * valid (but functionally unused, see validateGenerationRecipeCapability) entry. */
-const COMFYUI_IMAGE_DUMMY_RESOLUTION_DURATIONS = [{ resolution: "auto", durationsSec: [1] }];
+/**
+ * Image modality has no duration axis — every resolution entry still carries a
+ * structurally valid (functionally unused) duration. The resolution tokens are
+ * short-edge tiers the dispatch turns into pixels (`resolutionShortEdge`:
+ * 1K = 1024, 2K = 1440) together with the fixed aspect — previously the
+ * profile declared `adaptive`/`auto`, which the compile step turned into the
+ * 9:16 × 720p default no matter what the composer showed.
+ */
+const COMFYUI_IMAGE_ASPECT_RATIOS = ["9:16", "16:9", "1:1", "3:4", "4:3", "21:9"] as const;
+const COMFYUI_IMAGE_RESOLUTION_DURATIONS = [
+  { resolution: "1K", durationsSec: [1] },
+  { resolution: "2K", durationsSec: [1] },
+];
 
 function comfyuiImageMode(
   mode: "text" | "first" | "last",
@@ -1009,8 +1019,8 @@ function comfyuiImageMode(
     endpoint: COMFYUI_LOCAL_ENDPOINT,
     inputs,
     maxMixedInputs: 1,
-    aspect: { kind: "adaptive", values: [] },
-    resolutionDurations: COMFYUI_IMAGE_DUMMY_RESOLUTION_DURATIONS,
+    aspect: { kind: "fixed", values: [...COMFYUI_IMAGE_ASPECT_RATIOS] },
+    resolutionDurations: COMFYUI_IMAGE_RESOLUTION_DURATIONS,
     audioOutput: "none",
     frameRatePolicies: ["provider_native"],
     economyMode: false,
@@ -1022,7 +1032,7 @@ export const COMFYUI_IMAGE_GENERATION_PROFILE: GenerationCapabilityProfile =
   GenerationCapabilityProfileSchema.parse({
     providerId: COMFYUI_GENERATION_PROVIDER_ID,
     modelName: `comfyui-image:${COMFYUI_LOCAL_WORKFLOW_IDS.image}`,
-    profileVersion: "2026-09-comfyui-image",
+    profileVersion: "2026-09-comfyui-image-v2",
     modality: "image",
     channel: COMFYUI_LOCAL_CHANNEL,
     responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
@@ -1030,7 +1040,16 @@ export const COMFYUI_IMAGE_GENERATION_PROFILE: GenerationCapabilityProfile =
   });
 
 const H3_CONFIG_A_DURATIONS_SEC = Array.from({ length: 12 }, (_, index) => index + 4); // 4..15
+// Local H3 renders at its trained pixel area (768×1344, see comfy.ts
+// H3_MAX_PIXELS; `fitDimensions` scales larger requests back down):
+// - 480P: a genuinely smaller render — the fast preview tier;
+// - 768P: the native tier;
+// - 2K: native render + ffmpeg upscale to a real 1440p short edge
+//   (apps/web creationHdUpscale.ts). A native 2K pass needs the
+//   Context-IR → 768P → Regenerate-2K pipeline, which is not deployed; the
+//   composer labels this tier "768P 生成 + 超分" so it is never mistaken for it.
 const H3_CONFIG_A_RESOLUTION_DURATIONS = [
+  { resolution: "480P", durationsSec: H3_CONFIG_A_DURATIONS_SEC },
   { resolution: "768P", durationsSec: H3_CONFIG_A_DURATIONS_SEC },
   { resolution: "2K", durationsSec: H3_CONFIG_A_DURATIONS_SEC },
 ];
@@ -1043,7 +1062,7 @@ export const COMFYUI_H3_CONFIG_A_I2V_GENERATION_PROFILE: GenerationCapabilityPro
   GenerationCapabilityProfileSchema.parse({
     providerId: COMFYUI_GENERATION_PROVIDER_ID,
     modelName: `comfyui-minimax-h3-configa-i2v:${COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAI2v}`,
-    profileVersion: "2026-09-comfyui-h3-configa-i2v",
+    profileVersion: "2026-09-comfyui-h3-configa-i2v-v2",
     modality: "video",
     channel: COMFYUI_LOCAL_CHANNEL,
     responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
@@ -1078,7 +1097,7 @@ export const COMFYUI_H3_CONFIG_A_REF2VA_GENERATION_PROFILE: GenerationCapability
   GenerationCapabilityProfileSchema.parse({
     providerId: COMFYUI_GENERATION_PROVIDER_ID,
     modelName: `comfyui-minimax-h3-configa-ref2va:${COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigARef2va}`,
-    profileVersion: "2026-09-comfyui-h3-configa-ref2va",
+    profileVersion: "2026-09-comfyui-h3-configa-ref2va-v2",
     modality: "video",
     channel: COMFYUI_LOCAL_CHANNEL,
     responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,

@@ -11,7 +11,14 @@ const extraDevOrigins = (process.env.MARKARTLAND_ALLOWED_HOSTS ?? "")
   .filter(Boolean)
   .map((host) => `${host}:${process.env.MARKARTLAND_PORT || "4520"}`);
 
+// A dev server can build into its own directory (MARKARTLAND_NEXT_DIST_DIR,
+// e.g. ".next-dev") so it never shares `.next` with `next build` / a running
+// `next start` — sharing it lets one wipe the other's manifests mid-request.
+const distDir = process.env.MARKARTLAND_NEXT_DIST_DIR?.trim() || ".next";
+const port = process.env.MARKARTLAND_PORT || "4520";
+
 const nextConfig: NextConfig = {
+  distDir,
   env: {
     NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT:
       process.env.MARKARTLAND_DEPLOYMENT === "local" ||
@@ -19,7 +26,7 @@ const nextConfig: NextConfig = {
         ? "local"
         : "server",
   },
-  allowedDevOrigins: ["127.0.0.1:4520", ...extraDevOrigins],
+  allowedDevOrigins: [`127.0.0.1:${port}`, `localhost:${port}`, ...extraDevOrigins],
   compress: true,
   poweredByHeader: false,
   async headers() {

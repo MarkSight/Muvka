@@ -1,12 +1,10 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import { CREATION_GENERATION_PROFILE_REGISTRY } from "@/lib/server/creationGenerationRegistry";
 import { getCreationThreadForUser } from "@/lib/server/dataObjects/creationThreadCommands";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
-import {
-  COMFYUI_LOCAL_GENERATION_PROFILES,
-  resolveGenerationProfile,
-} from "@markartland/providers";
+import { resolveGenerationProfile } from "@markartland/providers";
 import {
   CreationScopeSelectionSchema,
   type GenerationCapabilityConflict,
@@ -30,12 +28,9 @@ import { z } from "zod";
  * (D-009: 未经确认不静默降级), so `automaticAdjustments` is always empty.
  */
 
-// 2026-09-13: the composer connects ONLY to this deployment's local ComfyUI
-// (MiniMax H3 Config A, load-balanced across 3 GPUs) — the cloud vendor
-// profiles (hailuo-minimax/vidu/seedance) have no configured connection here
-// and are intentionally not offered; see COMFYUI_LOCAL_GENERATION_PROFILES.
+// Same registry as submit and the catalog (lib/server/creationGenerationRegistry).
 const GENERATION_PROFILE_REGISTRY: readonly GenerationCapabilityProfile[] =
-  COMFYUI_LOCAL_GENERATION_PROFILES;
+  CREATION_GENERATION_PROFILE_REGISTRY;
 
 const ValidateBodySchema = z
   .object({
@@ -147,12 +142,33 @@ export async function POST(req: Request) {
   );
 
   if (legalProfiles.length === 0) {
+    // The flat list explains the profiles the draft is actually aimed at: the
+    // pinned one, else those serving the draft's modality+mode. A sibling
+    // workflow that simply has no such mode (local H3 I2V vs Ref2VA) must not
+    // leak a "mode unsupported" complaint into the composer.
+    const selection = parsedRecipe.data.selection;
+    const pinned =
+      selection.policy === "pinned" && "providerId" in selection
+        ? perProfile.filter(
+            (entry) =>
+              entry.profile.providerId === selection.providerId &&
+              entry.profile.modelName === selection.modelName,
+          )
+        : [];
+    const aimed = perProfile.filter(
+      (entry) =>
+        !entry.conflicts.some(
+          (conflict) =>
+            conflict.code === "mode_unsupported" || conflict.code === "modality_unsupported",
+        ),
+    );
+    const explained = pinned.length > 0 ? pinned : aimed.length > 0 ? aimed : perProfile;
     return NextResponse.json({
       valid: false,
       normalizedRecipe: resolution.normalizedRecipe,
       // Flat field-level aggregation (deduped across profiles) plus the
       // per-profileRef detail the UI needs to explain each rejected model.
-      conflicts: dedupeConflicts(perProfile.flatMap((entry) => entry.conflicts)),
+      conflicts: dedupeConflicts(explained.flatMap((entry) => entry.conflicts)),
       profileConflicts: perProfile
         .filter((entry) => entry.conflicts.length > 0)
         .map((entry) => ({ profileRef: profileRef(entry.profile), conflicts: entry.conflicts })),

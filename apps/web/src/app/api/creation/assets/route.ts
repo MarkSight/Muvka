@@ -1,12 +1,17 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { resolveProjectCreationScopeForUser } from "@/lib/server/creationScopeGuard";
-import { getCreationThreadForUser } from "@/lib/server/dataObjects/creationThreadCommands";
+import {
+  getCreationThreadForUser,
+  resolveCreationScope,
+} from "@/lib/server/dataObjects/creationThreadCommands";
 import {
   listPrivateMediaVersions,
   listProjectMediaVersions,
   listThreadMediaVersions,
 } from "@/lib/server/dataObjects/mediaMembershipCommands";
+import { syncProjectProductionMedia } from "@/lib/server/dataObjects/projectProductionMedia";
+import type { MarkArtLandDb } from "@markartland/db";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -30,6 +35,13 @@ const AssetsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
   mediaKind: z.enum(["image", "video", "audio"]).optional(),
 });
+
+function ownsLiveProject(db: MarkArtLandDb, userId: string, projectId: string): boolean {
+  const row = db.$client
+    .prepare("SELECT user_id, deleted_at FROM projects WHERE id = ?")
+    .get(projectId) as { user_id: string; deleted_at: number } | undefined;
+  return !!row && row.deleted_at === 0 && row.user_id === userId;
+}
 
 export async function GET(req: Request) {
   const userId = await currentUserId();
@@ -57,8 +69,18 @@ export async function GET(req: Request) {
     if (!projectId) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
     // requireProject-equivalent: foreign, deleted and missing projects all read
     // as 404 before any membership row is touched (D-004, 统一 404).
-    const guard = resolveProjectCreationScopeForUser(db, userId, projectId);
+    let guard = resolveProjectCreationScopeForUser(db, userId, projectId);
+    if (!guard.ok && ownsLiveProject(db, userId, projectId)) {
+      // A project never used on the creation home has no scope row yet; its
+      // owner opening the tab creates it (instead of a permanent 404).
+      const created = resolveCreationScope(db, userId, { kind: "project", projectId });
+      if (created.ok) guard = resolveProjectCreationScopeForUser(db, userId, projectId);
+    }
     if (!guard.ok) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    // First page only: bring the project's production images into the tab.
+    if (!cursor) {
+      syncProjectProductionMedia(db, { projectId, scopeId: guard.scope.id, ownerUserId: userId });
+    }
     return NextResponse.json(listProjectMediaVersions(db, { projectId, cursor, limit, mediaKind }));
   }
 

@@ -1,52 +1,95 @@
 "use client";
 
 /**
- * Generation composer (首页会话式生成与项目选择 D-009/D-012/D-016/D-017, T-E06-F03-033;
- * 20260912 创作首页视觉重设计 — 玻璃生成卡 + 单行规格 chips).
+ * Generation composer (首页会话式生成与项目选择 D-009/D-012/D-016/D-017;
+ * 2026-09-24 生成卡重设计 — 模型目录驱动 + 创作路线 + 参考槽位).
  *
- * A controlled editor over the standard `GenerationRecipe` (D-016). Every
- * affordance derives from `props.capability` — the
- * `projectGenerationCapabilityForUi` projection — so this file contains zero
- * provider-name branching (D-012) and zero fetching:
+ * A controlled editor over the standard `GenerationRecipe` (D-016). The card
+ * reads top-down in the order a creator decides:
  *
- *   - immediate feedback: `creationComposerModel.localCapabilityConflicts`
- *     re-runs the shared capability validator locally against the projection;
- *   - remote feedback: the parent owns `POST /api/generations/validate` and is
- *     only asked for it through the debounced (300ms) `onValidateRequest`
- *     callback; its conflicts arrive via `props.remoteConflicts`;
- *   - submit: `onSubmit(recipe, requestId)` hands the draft plus a fresh
- *     `crypto.randomUUID()` request id to the parent, which performs the API
- *     calls (thread creation + `POST /api/generations`).
+ *   1. toolbar — modality (image/video), creation route (文生视频 / 首帧 /
+ *      多图参考 …: the union of the chosen model family's modes, localized)
+ *      and the model family picker with deployment + availability badges;
+ *   2. reference stage — named frame slots / thumbnail pool for the route;
+ *   3. prompt — route-aware placeholder, idea chips, Ctrl+Enter submit;
+ *   4. spec pills — aspect glyph tiles, resolution tiers, a duration slider
+ *      over the exact legal durations, audio policy, count, advanced panel;
+ *      and the submit button.
  *
- * D-009: invalid selections are never silently dropped — conflicts render a
- * compact inline hint with current/allowed values, the invalidated spec chip
- * is outlined via `data-conflict`, and reference removals only apply on
- * explicit user confirmation. The pristine empty draft (empty prompt, no
- * references) is the card's resting state and renders no error at all
- * (`visibleDraftIssues`).
+ * Every option comes from `props.capability` / `props.catalog` (zero
+ * provider-name branching, D-012) and every change goes through the pure
+ * catalog model, which keeps the draft a legal combination (defaults follow
+ * the family's recommendation). Without a catalog the composer degrades to
+ * the capability-only behaviour.
  *
- * D-010: every control is a real button/input/select/textarea with an i18n
- * accessible name and visible focus; long strings use break-words. The
- * unavailable submit state is expressed with `aria-disabled` (still focusable
- * and explainable), never a hard `disabled`.
+ * D-009: conflicts render as one compact inline hint; the invalidated pill is
+ * outlined via `data-conflict`; reference removals need explicit
+ * confirmation. D-010: real buttons/inputs with i18n names and visible focus;
+ * the unavailable submit state is `aria-disabled` (focusable, explainable).
  */
 
+import {
+  type CreationModelCatalogEntry,
+  type ResolutionTierNote,
+  catalogForModality,
+} from "@/lib/creationModelCatalog";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
-import type { GenerationCapabilityConflict, GenerationRecipe } from "@markartland/shared";
-import { ArrowUp, ChevronDown, SlidersHorizontal, Upload, X } from "lucide-react";
-import { type ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
-import { ReferenceTray, referenceRoleLabel } from "./ReferenceTray";
+import type {
+  CreationGenerationMode,
+  GenerationCapabilityConflict,
+  GenerationInputRole,
+  GenerationRecipe,
+} from "@markartland/shared";
 import {
-  type AudioControlState,
+  ArrowUp,
+  AudioLines,
+  Clapperboard,
+  Clock3,
+  Dices,
+  Film,
+  Image as ImageIcon,
+  ImagePlus,
+  Images,
+  Layers,
+  Loader2,
+  Minus,
+  MonitorPlay,
+  Moon,
+  Plus,
+  Scissors,
+  SlidersHorizontal,
+  Sparkles,
+  Timer,
+  VolumeX,
+  X,
+} from "lucide-react";
+import { type ChangeEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { ComposerPolish } from "./ComposerPolish";
+import { AspectGlyph, ComposerPopover, RadioChoices } from "./ComposerPopover";
+import { ComposerReferenceStage } from "./ComposerReferenceStage";
+import { referenceRoleLabel } from "./ReferenceTray";
+import {
+  type ModelFamily,
+  acceptForKinds,
+  applyFamily,
+  applyMode,
+  familyForRecipe,
+  modelFamilies,
+  modesForModality,
+  reconcileAfterRemoval,
+  referenceSlotPlan,
+  switchModality,
+  usableModesOf,
+} from "./creationCatalogModel";
+import {
   type ComposerConflictField,
   type UiCapabilityProjection,
   type UiModeCapability,
   VALIDATION_DEBOUNCE_MS,
   aspectOptionsFor,
   audioControlState,
-  buildGenerationSummary,
   conflictFieldKeys,
   conflictedReferenceKeys,
   conformToModeCapability,
@@ -55,7 +98,6 @@ import {
   mergeComposerConflicts,
   moveReferenceInput,
   newGenerationRequestId,
-  optionsWithCurrent,
   referenceInputKey,
   removeReferenceInputs,
   resolutionOptionsFor,
@@ -68,7 +110,6 @@ import {
   withRecipeControls,
   withRecipeInputs,
   withRecipeMode,
-  withRecipeSelection,
   withVideoOutput,
 } from "./creationComposerModel";
 
@@ -76,8 +117,13 @@ export interface GenerationComposerProps {
   /** Controlled standard recipe draft (D-016). */
   recipe: GenerationRecipe;
   onRecipeChange: (recipe: GenerationRecipe) => void;
-  /** UI capability projection; every availability decision comes from here. */
+  /** UI capability projection for the recipe; every option comes from here. */
   capability: UiCapabilityProjection | null;
+  /**
+   * Model catalog (`GET /api/generations/catalog`): `undefined` = not wired
+   * (capability-only mode), `null` = still loading, `[]` = nothing offered.
+   */
+  catalog?: readonly CreationModelCatalogEntry[] | null;
   /** Field-level conflicts returned by the parent-owned validate API call. */
   remoteConflicts?: GenerationCapabilityConflict[];
   /** Parent-owned submit in flight — marks the submit button unavailable. */
@@ -89,14 +135,23 @@ export interface GenerationComposerProps {
   /** Parent performs the API submit; receives the client request id. */
   onSubmit: (recipe: GenerationRecipe, requestId: string) => void;
   /**
-   * F-015: scope-aware upload transport, owned by the parent (the shell posts
-   * to `/api/creation/assets/upload` with the draft's scope). When absent the
-   * upload affordance is not rendered at all — an unavailable capability is
-   * hidden, never faked.
+   * F-015: scope-aware upload transport, owned by the parent. `slotRole` is
+   * the frame slot the user clicked (absent for the reference pool). When the
+   * prop is absent no upload affordance renders — never a dead control.
    */
-  onUpload?: (files: FileList | null) => void;
-  /** Parent-owned upload in flight — disables the picker until it settles. */
+  onUpload?: (files: FileList | null, slotRole?: GenerationInputRole) => void;
+  /** Parent-owned upload in flight — disables the pickers until it settles. */
   uploadPending?: boolean;
+  /** Opens the asset library drawer (reference picking from history). */
+  onOpenLibrary?: () => void;
+  /**
+   * AI 润色: the parent calls the text model with the family's skill and
+   * resolves the polished prompt, or `null` after reporting a failure itself.
+   * Absent → no polish symbol.
+   */
+  onPolish?: (recipe: GenerationRecipe, familyId: string) => Promise<string | null>;
+  /** The draft is autosaved (草稿系统) — shown quietly in the summary line. */
+  draftSaved?: boolean;
 }
 
 /** i18n lookup for shared message keys (capability codes, draft issues). */
@@ -104,102 +159,155 @@ function translateKey(t: Dict, key: string): string {
   return (t as unknown as Record<string, string | undefined>)[key] ?? key;
 }
 
-interface ComposerChipSelectProps {
-  ariaLabel: string;
-  chip: string;
-  conflict?: string;
-  value: string;
-  options: Array<{ value: string; label: string; disabled?: boolean }>;
-  onChange: (value: string) => void;
+const FAMILY_LABEL_KEYS: Record<string, keyof Dict> = {
+  "minimax-h3-local": "generationModelFamilyMinimaxH3Local",
+  "comfyui-image-local": "generationModelFamilyComfyImageLocal",
+  "minimax-h3-cloud": "generationModelFamilyMinimaxH3Cloud",
+  "minimax-h3-max-cloud": "generationModelFamilyMinimaxH3MaxCloud",
+  "seedance-2-5": "generationModelFamilySeedance25",
+  "seedance-2-0": "generationModelFamilySeedance20",
+};
+
+export function modelFamilyLabel(t: Dict, familyId: string): string {
+  const key = FAMILY_LABEL_KEYS[familyId];
+  return key ? String(t[key]) : (familyId.split(":")[1] ?? familyId);
 }
 
-/**
- * Compact spec selector (D-009/D-010, D4): native select styled as a pill chip.
- * Preserves real form control semantics, keyboard navigation and accessibility.
- */
-function ComposerChipSelect(props: ComposerChipSelectProps) {
-  return (
-    <label
-      className="generation-composer-chip generation-composer-chip-select"
-      data-chip={props.chip}
-      data-conflict={props.conflict}
-    >
-      <span className="sr-only">{props.ariaLabel}</span>
-      <select
-        aria-label={props.ariaLabel}
-        value={props.value}
-        onChange={(event) => props.onChange(event.target.value)}
-      >
-        {props.options.map((option) => (
-          <option key={option.value} value={option.value} disabled={option.disabled}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-      <ChevronDown size={14} aria-hidden="true" />
-    </label>
-  );
-}
-
-/**
- * F-015 file picker chip: a real labelled button that opens the file dialog
- * (D-010/D-014: accessible name, 44px chip geometry, visible focus) plus a
- * hidden file input. The composer never fetches — the parent's `onUpload`
- * performs the scope-aware POST. Clearing the input after every change keeps
- * re-picking the same file working.
- */
-function ComposerUpload({
-  onUpload,
-  pending,
-}: {
-  onUpload: (files: FileList | null) => void;
-  pending?: boolean;
-}) {
-  const { t } = useI18n();
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  function handleChange(event: ChangeEvent<HTMLInputElement>) {
-    onUpload(event.target.files);
-    event.target.value = "";
+export function modeLabel(
+  t: Dict,
+  mode: CreationGenerationMode,
+  modality: "image" | "video",
+): string {
+  switch (mode) {
+    case "text":
+      return modality === "image"
+        ? t.generationComposerModeImageText
+        : t.generationComposerModeVideoText;
+    case "first":
+      return t.generationComposerModeFirst;
+    case "last":
+      return t.generationComposerModeLast;
+    case "first_last":
+      return t.generationComposerModeFirstLast;
+    case "reference":
+      return t.generationComposerModeReference;
+    case "edit":
+      return t.generationComposerModeEdit;
+    default:
+      return t.generationComposerModeExtend;
   }
-  return (
-    <>
-      <button
-        type="button"
-        className="generation-composer-select-trigger generation-composer-chip-upload"
-        data-composer-upload="true"
-        aria-label={t.creationHomeUploadAsset}
-        title={t.creationHomeUploadAsset}
-        disabled={pending === true}
-        onClick={() => inputRef.current?.click()}
-      >
-        <Upload size={15} aria-hidden="true" />
-        <span aria-hidden="true">{t.creationHomeUploadAsset}</span>
-      </button>
-      <input
-        ref={inputRef}
-        type="file"
-        multiple
-        accept="image/*,video/*,audio/*"
-        className="sr-only"
-        tabIndex={-1}
-        aria-label={t.creationHomeUploadAsset}
-        onChange={handleChange}
-      />
-    </>
+}
+
+function modeHint(t: Dict, mode: CreationGenerationMode): string {
+  switch (mode) {
+    case "text":
+      return t.generationComposerModeTextHint;
+    case "first":
+      return t.generationComposerModeFirstHint;
+    case "last":
+      return t.generationComposerModeLastHint;
+    case "first_last":
+      return t.generationComposerModeFirstLastHint;
+    case "reference":
+      return t.generationComposerModeReferenceHint;
+    case "edit":
+      return t.generationComposerModeEditHint;
+    default:
+      return t.generationComposerModeExtendHint;
+  }
+}
+
+const ASPECT_PRIORITY = ["9:16", "16:9", "1:1", "3:4", "4:3", "21:9", "adaptive"];
+
+function aspectPriority(aspect: string): number {
+  const index = ASPECT_PRIORITY.indexOf(aspect);
+  return index < 0 ? ASPECT_PRIORITY.length - 1 : index;
+}
+
+function tierNoteLabel(t: Dict, note: ResolutionTierNote | undefined): string | undefined {
+  switch (note) {
+    case "draft":
+      return t.generationComposerTierDraft;
+    case "native":
+      return t.generationComposerTierNative;
+    case "hd":
+      return t.generationComposerTierHd;
+    case "upscaled":
+      return t.generationComposerTierUpscaled;
+    default:
+      return undefined;
+  }
+}
+
+const MODE_ICONS: Record<string, ReactNode> = {
+  text: <Sparkles size={14} aria-hidden="true" />,
+  first: <ImagePlus size={14} aria-hidden="true" />,
+  last: <ImagePlus size={14} aria-hidden="true" />,
+  first_last: <Film size={14} aria-hidden="true" />,
+  reference: <Images size={14} aria-hidden="true" />,
+  edit: <Scissors size={14} aria-hidden="true" />,
+  extend: <Layers size={14} aria-hidden="true" />,
+};
+
+function promptPlaceholder(t: Dict, recipe: GenerationRecipe): string {
+  if (recipe.modality === "image") return t.generationComposerPlaceholderImage;
+  if (recipe.mode === "reference") return t.generationComposerPlaceholderVideoReference;
+  if (recipe.mode === "text") return t.generationComposerPlaceholderVideoText;
+  return t.generationComposerPlaceholderVideoFrames;
+}
+
+/** Highlights shown under a family in the model picker, from its capability. */
+function familyHighlights(t: Dict, family: ModelFamily): string[] {
+  const modes = family.entries.flatMap((entry) => usableModesOf(entry.capability));
+  const bits: string[] = [];
+  const durations = modes.flatMap((mode) =>
+    mode.resolutionDurations.flatMap((row) => row.durationsSec),
   );
+  if (family.modality === "video" && durations.length > 0) {
+    bits.push(
+      interpolateMessage(t.generationComposerCapabilityDuration, {
+        min: String(Math.min(...durations)),
+        max: String(Math.max(...durations)),
+      }),
+    );
+  }
+  const resolutions = [
+    ...new Set(modes.flatMap((mode) => mode.resolutionDurations.map((row) => row.resolution))),
+  ];
+  if (resolutions.length > 0) bits.push(resolutions.join(" / "));
+  if (modes.some((mode) => mode.audioOutput !== "none") && family.modality === "video") {
+    bits.push(t.generationComposerCapabilityNativeAudio);
+  }
+  const maxRefs = Math.max(
+    0,
+    ...modes.filter((mode) => mode.mode === "reference").map((mode) => mode.maxMixedInputs),
+  );
+  if (maxRefs > 0) {
+    bits.push(
+      interpolateMessage(t.generationComposerCapabilityReferences, { count: String(maxRefs) }),
+    );
+  }
+  return bits;
+}
+
+function appendIdea(text: string, idea: string): string {
+  const trimmed = text.trimEnd();
+  if (trimmed === "") return idea;
+  if (/[，。,.!！?？；;、]$/.test(trimmed)) return `${trimmed}${idea}`;
+  return `${trimmed}${/[　-鿿]/.test(idea) ? "，" : ", "}${idea}`;
 }
 
 export function GenerationComposer(props: GenerationComposerProps) {
   const { t } = useI18n();
   const { recipe, capability } = props;
+  const catalog = props.catalog ?? null;
+  const catalogWired = props.catalog !== undefined;
   const modeCapability: UiModeCapability | null =
     capability?.modes.find((mode) => mode.mode === recipe.mode) ?? null;
 
   const issues = useMemo(() => visibleDraftIssues(recipe), [recipe]);
   const conflicts = useMemo(() => {
     const local = capability ? localCapabilityConflicts(recipe, capability) : [];
-    // 20260912 fix: the pristine empty draft never renders the validate API's
-    // `recipe_incomplete` complaint (空草稿无报错) — the placeholder implies it.
     return visibleComposerConflicts(
       recipe,
       mergeComposerConflicts(local, props.remoteConflicts ?? []),
@@ -217,11 +325,56 @@ export function GenerationComposer(props: GenerationComposerProps) {
     () => (capability ? suggestedRecipeFix(recipe, capability) : { recipe, changed: false }),
     [recipe, capability],
   );
-  const summary = useMemo(() => buildGenerationSummary(recipe), [recipe]);
 
-  // 20260912: the inline hint is dismissible. Dismissal is bound to the exact
-  // problem signature — editing the draft (or receiving a new conflict set)
-  // derives a fresh signature, so a stale dismissal never hides a new problem.
+  const families = useMemo(
+    () => (catalog ? modelFamilies(catalog, recipe.modality) : []),
+    [catalog, recipe.modality],
+  );
+  const family = useMemo(
+    () => (catalog ? familyForRecipe(catalog, recipe) : null),
+    [catalog, recipe],
+  );
+  const routes = useMemo<CreationGenerationMode[]>(() => {
+    const offered = family
+      ? family.modes
+      : catalog
+        ? modesForModality(catalog, recipe.modality)
+        : capability
+          ? usableModesOf(capability).map((mode) => mode.mode)
+          : [];
+    // D-009: an unsupported current route stays visible (and checked) next to
+    // its conflict instead of silently vanishing from the strip.
+    return offered.includes(recipe.mode) ? offered : [...offered, recipe.mode];
+  }, [family, catalog, capability, recipe.modality, recipe.mode]);
+  const plan = useMemo(() => referenceSlotPlan(modeCapability), [modeCapability]);
+
+  // AI 润色 state: a burst per press, the pre-polish text for one-tap undo.
+  const [polishPending, setPolishPending] = useState(false);
+  const [polishBurst, setPolishBurst] = useState(0);
+  const [polishUndo, setPolishUndo] = useState<string | null>(null);
+  const [polishHint, setPolishHint] = useState(false);
+  async function polish() {
+    setPolishBurst((count) => count + 1);
+    if (!props.onPolish) return;
+    if (recipe.prompt.text.trim() === "") {
+      setPolishHint(true);
+      return;
+    }
+    setPolishHint(false);
+    setPolishPending(true);
+    const before = recipe.prompt.text;
+    try {
+      const polished = await props.onPolish(recipe, family?.id ?? "");
+      if (polished && polished !== before) {
+        setPolishUndo(before);
+        change(withPromptText(recipe, polished));
+      }
+    } finally {
+      setPolishPending(false);
+    }
+  }
+
+  // The inline hint is dismissible per problem signature (a new problem re-shows it).
   const [dismissedSignature, setDismissedSignature] = useState<string | null>(null);
   const hintSignature = useMemo(
     () =>
@@ -233,9 +386,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
   );
   const hintsDismissed = dismissedSignature === hintSignature;
 
-  // 20260912: auto-grow prompt — the textarea is frameless inside the glass
-  // card and grows with its content up to the CSS max-height. Re-measured
-  // after every render so any draft change (and hydration) resizes it.
+  // Auto-grow prompt, re-measured after every render.
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
     const element = promptRef.current;
@@ -247,91 +398,397 @@ export function GenerationComposer(props: GenerationComposerProps) {
   const { onValidateRequest } = props;
   useEffect(() => {
     if (!onValidateRequest) return;
-    // D-002/D-009: one remote validate pass per 300ms of draft stability —
-    // the parent owns the actual API call (see header comment).
+    // D-002/D-009: one remote validate pass per 300ms of draft stability.
     const timer = setTimeout(() => onValidateRequest(recipe), VALIDATION_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [recipe, onValidateRequest]);
 
+  // One hidden file input serves every slot; the clicked slot is remembered.
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const pendingSlot = useRef<GenerationInputRole | undefined>(undefined);
+  const [accept, setAccept] = useState("image/*");
+  function pickFiles(role?: GenerationInputRole) {
+    pendingSlot.current = role;
+    setAccept(
+      role === "edit_target"
+        ? "video/*"
+        : role
+          ? "image/*"
+          : plan.pool.max > 0
+            ? acceptForKinds(plan.pool.kinds)
+            : "image/*",
+    );
+    // Let React commit the accept attribute before the dialog opens.
+    setTimeout(() => fileRef.current?.click(), 0);
+  }
+  function handleFiles(event: ChangeEvent<HTMLInputElement>) {
+    props.onUpload?.(event.target.files, pendingSlot.current);
+    event.target.value = "";
+  }
+
   const video = recipe.modality === "video" ? recipe.output.video : null;
-  const audio: AudioControlState | null = video
+  const audio = video
     ? audioControlState(
         modeCapability?.audioOutput ?? (capability ? "optional" : "none"),
         video.audioIntent,
       )
     : null;
 
-  /** Outlines the spec chip a conflict invalidates (D-009 field mapping). */
-  function chipConflict(field: ComposerConflictField): string | undefined {
-    return conflictFields.has(field) ? "true" : undefined;
+  function chipConflict(field: ComposerConflictField): boolean {
+    return conflictFields.has(field);
   }
 
-  function setPromptText(text: string) {
-    props.onRecipeChange(withPromptText(recipe, text));
+  function change(next: GenerationRecipe) {
+    props.onRecipeChange(next);
   }
 
-  function switchModality(modality: "image" | "video") {
-    if (modality !== recipe.modality) {
-      props.onRecipeChange(retargetRecipeModality(recipe, modality, capability));
+  function selectModality(modality: "image" | "video") {
+    if (modality === recipe.modality) return;
+    change(
+      catalog && catalog.length > 0
+        ? switchModality(catalog, recipe, modality)
+        : retargetRecipeModality(recipe, modality, capability),
+    );
+  }
+
+  function selectMode(mode: CreationGenerationMode) {
+    if (mode === recipe.mode) return;
+    if (catalog && catalog.length > 0) {
+      change(applyMode(catalog, recipe, mode));
+      return;
     }
+    const updated = withRecipeMode(recipe, mode);
+    const target = capability?.modes.find((entry) => entry.mode === mode);
+    change(target ? conformToModeCapability(updated, target, true).recipe : updated);
+  }
+
+  function removeReference(key: string) {
+    const next = withRecipeInputs(recipe, removeReferenceInputs(recipe.inputs, [key]));
+    change(catalog ? reconcileAfterRemoval(catalog, next) : next);
   }
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (props.submitPending) return;
+    if (submitUnavailable) {
+      // Re-surface a dismissed hint so the blocked submit explains itself.
+      setDismissedSignature(null);
+      return;
+    }
     props.onSubmit(recipe, newGenerationRequestId());
   }
 
+  const hintsVisible = (issues.length > 0 || conflicts.length > 0) && !hintsDismissed;
+  const submitUnavailable =
+    props.submitPending === true || issues.length > 0 || conflicts.length > 0;
+
+  // Most-used comic-drama ratios first; "adaptive" (follow the input) last.
+  const aspectChoices = modeCapability
+    ? [...aspectOptionsFor(modeCapability)].sort((a, b) => aspectPriority(a) - aspectPriority(b))
+    : [];
+  const resolutionChoices = modeCapability ? resolutionOptionsFor(modeCapability) : [];
+  const currentAspect = video
+    ? video.aspect
+    : recipe.modality === "image"
+      ? recipe.output.image.aspect
+      : "";
+  const currentResolution = video
+    ? video.resolution
+    : recipe.modality === "image"
+      ? recipe.output.image.resolution
+      : "";
+  const aspectText =
+    currentAspect === "adaptive" ? t.generationComposerAspectAdaptive : currentAspect;
+  const durations =
+    modeCapability && video ? durationOptionsFor(modeCapability, video.resolution) : [];
+  const durationIndex = video ? Math.max(0, durations.indexOf(video.durationSec)) : 0;
+  const durationPresets = [
+    ...new Set([durations[0], 5, 8, 10, durations[durations.length - 1]]),
+  ].filter((value): value is number => value !== undefined && durations.includes(value));
+
+  function setAspect(aspect: string) {
+    change(video ? withVideoOutput(recipe, { aspect }) : withImageOutput(recipe, { aspect }));
+  }
+  function setResolution(resolution: string) {
+    if (!video) {
+      change(withImageOutput(recipe, { resolution }));
+      return;
+    }
+    const next = modeCapability ? durationOptionsFor(modeCapability, resolution) : [];
+    const durationSec =
+      next.length > 0 && !next.includes(video.durationSec)
+        ? (next[0] as number)
+        : video.durationSec;
+    change(withVideoOutput(recipe, { resolution, durationSec }));
+  }
+
   const summaryBits = [
-    summary.outputSpec,
-    summary.audioIntent
-      ? summary.audioIntent === "native"
+    family ? modelFamilyLabel(t, family.id) : null,
+    modeLabel(t, recipe.mode, recipe.modality),
+    video
+      ? `${video.durationSec}s · ${aspectText} · ${video.resolution}`
+      : recipe.modality === "image"
+        ? `${interpolateMessage(t.generationComposerCountValue, { count: String(recipe.output.image.count) })} · ${aspectText} · ${recipe.output.image.resolution}`
+        : null,
+    video
+      ? video.audioIntent === "native"
         ? t.generationComposerAudioNative
         : t.generationComposerAudioSilent
       : null,
-    `${t.generationComposerReferencesLabel}: ${summary.referenceCount}`,
-    summary.pinnedModel ?? t.generationComposerModelPolicyAuto,
+    recipe.inputs.length > 0
+      ? `${t.generationComposerReferencesLabel} ${recipe.inputs.length}`
+      : null,
   ].filter((bit): bit is string => bit !== null);
 
-  const hintsVisible = (issues.length > 0 || conflicts.length > 0) && !hintsDismissed;
-  const submitUnavailable = props.submitPending || issues.length > 0 || conflicts.length > 0;
+  const ideas = (
+    recipe.modality === "video" ? t.generationComposerCameraMoves : t.generationComposerImageStyles
+  )
+    .split("|")
+    .filter(Boolean);
+
+  const showStage = plan.frames.length > 0 || plan.pool.max > 0 || recipe.inputs.length > 0;
+  const noModels =
+    catalogWired && catalog !== null && catalogForModality(catalog, recipe.modality).length === 0;
 
   return (
     <form
       className="generation-composer"
       data-composer="true"
       data-modality={recipe.modality}
+      data-mode={recipe.mode}
       onSubmit={handleSubmit}
     >
-      {/* D-002 #3: frameless auto-growing prompt editor (20260912 glass card). */}
-      <label className="generation-composer-prompt">
-        <span className="sr-only">{t.generationComposerPromptLabel}</span>
-        <textarea
-          ref={promptRef}
-          className="generation-composer-prompt-input break-words"
-          rows={3}
-          value={recipe.prompt.text}
-          placeholder={t.generationComposerPromptPlaceholder}
-          aria-label={t.generationComposerPromptLabel}
-          onChange={(event) => setPromptText(event.target.value)}
-        />
-      </label>
+      {/* 1 — toolbar: modality · creation route · model */}
+      <div className="gc-toolbar">
+        <fieldset
+          className="generation-composer-modality gc-modality"
+          data-active={recipe.modality}
+        >
+          <legend className="sr-only">{t.generationComposerModalityLabel}</legend>
+          <span className="gc-modality-thumb" aria-hidden="true" />
+          <button
+            type="button"
+            className="generation-composer-tab gc-modality-option"
+            aria-pressed={recipe.modality === "video"}
+            data-modality-tab="video"
+            onClick={() => selectModality("video")}
+          >
+            <MonitorPlay size={15} aria-hidden="true" />
+            <span>{t.generationComposerModalityVideo}</span>
+          </button>
+          <button
+            type="button"
+            className="generation-composer-tab gc-modality-option"
+            aria-pressed={recipe.modality === "image"}
+            data-modality-tab="image"
+            onClick={() => selectModality("image")}
+          >
+            <ImageIcon size={15} aria-hidden="true" />
+            <span>{t.generationComposerModalityImage}</span>
+          </button>
+        </fieldset>
 
-      {/* D-002 #2: reference tray — role + ordinal, reorder, explicit remove
-          (T-E06-F06-036: extracted to the ReferenceTray owner). */}
-      <ReferenceTray
-        inputs={recipe.inputs}
-        onMove={(ordinal, delta) =>
-          props.onRecipeChange(
-            withRecipeInputs(recipe, moveReferenceInput(recipe.inputs, ordinal, delta)),
-          )
-        }
-        onRemove={(key) =>
-          props.onRecipeChange(
-            withRecipeInputs(recipe, removeReferenceInputs(recipe.inputs, [key])),
-          )
-        }
-      />
+        {routes.length > 0 && (
+          <div
+            className="gc-routes"
+            role="radiogroup"
+            aria-label={t.generationComposerModeLabel}
+            data-conflict={chipConflict("mode") ? "true" : undefined}
+          >
+            {routes.map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={recipe.mode === mode}
+                className="gc-route"
+                data-mode-route={mode}
+                title={modeHint(t, mode)}
+                onClick={() => selectMode(mode)}
+              >
+                {MODE_ICONS[mode]}
+                <span>{modeLabel(t, mode, recipe.modality)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {catalogWired && (
+          <div className="gc-toolbar-end">
+            {catalog === null ? (
+              <span className="gc-pill gc-pill-static" data-chip="model">
+                <Loader2 size={14} className="gc-spin" aria-hidden="true" />
+                <span className="gc-pill-value">{t.generationComposerModelLoading}</span>
+              </span>
+            ) : families.length > 0 && family ? (
+              <ComposerPopover
+                label={t.generationComposerModelLabel}
+                chip="model"
+                align="end"
+                conflict={chipConflict("selection")}
+                valueText={modelFamilyLabel(t, family.id)}
+                panelClassName="gc-model-panel"
+                icon={
+                  <span
+                    className="gc-status-dot"
+                    data-availability={family.availability}
+                    aria-hidden="true"
+                  />
+                }
+                value={
+                  <>
+                    {modelFamilyLabel(t, family.id)}
+                    <span className="gc-badge" data-deployment={family.deployment}>
+                      {family.deployment === "local"
+                        ? t.generationComposerModelLocal
+                        : t.generationComposerModelCloud}
+                    </span>
+                  </>
+                }
+              >
+                {(close) => (
+                  <RadioChoices
+                    label={t.generationComposerModelLabel}
+                    layout="list"
+                    value={family.id}
+                    onChange={(familyId) => {
+                      change(applyFamily(catalog, recipe, familyId));
+                      close();
+                    }}
+                    choices={families.map((candidate) => ({
+                      value: candidate.id,
+                      ariaLabel: `${modelFamilyLabel(t, candidate.id)} · ${
+                        candidate.availability === "unavailable"
+                          ? t.generationComposerModelUnavailable
+                          : t.generationComposerModelConnected
+                      }`,
+                      disabled: candidate.availability === "unavailable",
+                      visual: (
+                        <span
+                          className="gc-status-dot"
+                          data-availability={candidate.availability}
+                          aria-hidden="true"
+                        />
+                      ),
+                      label: (
+                        <>
+                          <span className="gc-model-name">{modelFamilyLabel(t, candidate.id)}</span>
+                          <span className="gc-badge" data-deployment={candidate.deployment}>
+                            {candidate.deployment === "local"
+                              ? t.generationComposerModelLocal
+                              : t.generationComposerModelCloud}
+                          </span>
+                        </>
+                      ),
+                      hint:
+                        candidate.availability === "unavailable"
+                          ? t.generationComposerModelConnectHint
+                          : familyHighlights(t, candidate).join(" · "),
+                    }))}
+                  />
+                )}
+              </ComposerPopover>
+            ) : null}
+          </div>
+        )}
+      </div>
+
+      {noModels && (
+        <p className="gc-notice" role="status">
+          {t.generationComposerModelEmpty}
+        </p>
+      )}
+      {family && family.availability === "unavailable" && (
+        <p className="gc-notice" role="status">
+          {t.generationComposerModelConnectHint}
+        </p>
+      )}
+
+      {/* 2 — reference stage for the route */}
+      {showStage && (
+        <ComposerReferenceStage
+          inputs={recipe.inputs}
+          plan={plan}
+          conflictKeys={removalKeys}
+          uploadPending={props.uploadPending}
+          onPick={props.onUpload ? pickFiles : undefined}
+          onOpenLibrary={props.onOpenLibrary}
+          onRemove={removeReference}
+          onMove={(ordinal, delta) =>
+            change(withRecipeInputs(recipe, moveReferenceInput(recipe.inputs, ordinal, delta)))
+          }
+        />
+      )}
+
+      {/* 3 — prompt */}
+      <div className="gc-prompt-row">
+        <label className="generation-composer-prompt">
+          <span className="sr-only">{t.generationComposerPromptLabel}</span>
+          <textarea
+            ref={promptRef}
+            className="generation-composer-prompt-input break-words"
+            rows={2}
+            value={recipe.prompt.text}
+            placeholder={promptPlaceholder(t, recipe)}
+            aria-label={t.generationComposerPromptLabel}
+            data-conflict={chipConflict("prompt") ? "true" : undefined}
+            onChange={(event) => {
+              // Typing after a polish makes the text the user's own again.
+              if (polishUndo !== null) setPolishUndo(null);
+              change(withPromptText(recipe, event.target.value));
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+        </label>
+        {props.onPolish && (
+          <ComposerPolish
+            pending={polishPending}
+            burst={polishBurst}
+            canUndo={polishUndo !== null}
+            onPolish={() => void polish()}
+            onUndo={() => {
+              if (polishUndo === null) return;
+              change(withPromptText(recipe, polishUndo));
+              setPolishUndo(null);
+            }}
+          />
+        )}
+      </div>
+      {polishHint && recipe.prompt.text.trim() === "" && (
+        <p className="gc-footnote" role="status">
+          {t.generationComposerPolishEmpty}
+        </p>
+      )}
+
+      {ideas.length > 0 && (
+        <div className="gc-ideas" role="group" aria-label={t.generationComposerInspirationLabel}>
+          <span className="gc-ideas-label" aria-hidden="true">
+            <Sparkles size={12} />
+            {t.generationComposerInspirationLabel}
+          </span>
+          {ideas.map((idea) => (
+            <button
+              key={idea}
+              type="button"
+              className="gc-idea"
+              onClick={() => change(withPromptText(recipe, appendIdea(recipe.prompt.text, idea)))}
+            >
+              {idea}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {recipe.modality === "image" &&
+        props.onUpload &&
+        routes.length <= 1 &&
+        recipe.inputs.length === 0 && (
+          <p className="gc-footnote">{t.generationComposerImageTextOnly}</p>
+        )}
 
       {/* D-009: one compact inline hint — never a persistent error box. */}
       {hintsVisible && (
@@ -357,14 +814,14 @@ export function GenerationComposer(props: GenerationComposerProps) {
               >
                 <span className="break-words">{translateKey(t, conflict.messageKey)}</span>
                 {conflict.actual !== undefined && (
-                  <span className="ml-1.5 text-zinc-400">
+                  <span className="gc-conflict-detail">
                     {interpolateMessage(t.generationComposerConflictActual, {
                       value: String(conflict.actual),
                     })}
                   </span>
                 )}
                 {conflict.allowed && conflict.allowed.length > 0 && (
-                  <span className="ml-1.5 text-zinc-400">
+                  <span className="gc-conflict-detail">
                     {interpolateMessage(t.generationComposerConflictAllowed, {
                       values: conflict.allowed.join(", "),
                     })}
@@ -376,16 +833,16 @@ export function GenerationComposer(props: GenerationComposerProps) {
           {fix.changed && (
             <button
               type="button"
-              className="btn-ghost"
+              className="gc-fix"
               data-suggested-fix="true"
-              onClick={() => props.onRecipeChange(fix.recipe)}
+              onClick={() => change(fix.recipe)}
             >
               {t.generationComposerSuggestedFix}
             </button>
           )}
           <button
             type="button"
-            className="btn-icon"
+            className="gc-dismiss"
             data-dismiss-hints="true"
             aria-label={t.generationComposerDismissHint}
             onClick={() => setDismissedSignature(hintSignature)}
@@ -395,7 +852,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
         </div>
       )}
 
-      {/* D-009: confirmed removal flow for references the mode forbids. */}
+      {/* D-009: confirmed removal flow for references the route forbids. */}
       {removalKeys.size > 0 && (
         <div className="generation-composer-removals" data-pending-removals="true">
           <p className="generation-composer-field-label">
@@ -406,406 +863,296 @@ export function GenerationComposer(props: GenerationComposerProps) {
               .filter((input) => removalKeys.has(referenceInputKey(input)))
               .map((input) => (
                 <li key={referenceInputKey(input)}>
-                  {input.label ?? input.mediaVersionId} · {referenceRoleLabel(t, input.role)}
+                  #{input.ordinal + 1} · {referenceRoleLabel(t, input.role)}
                 </li>
               ))}
           </ul>
           <button
             type="button"
-            className="btn-ghost"
+            className="gc-fix"
             data-confirm-removal="true"
-            onClick={() =>
-              props.onRecipeChange(
-                withRecipeInputs(recipe, removeReferenceInputs(recipe.inputs, removalKeys)),
-              )
-            }
+            onClick={() => {
+              const next = withRecipeInputs(
+                recipe,
+                removeReferenceInputs(recipe.inputs, removalKeys),
+              );
+              change(catalog ? reconcileAfterRemoval(catalog, next) : next);
+            }}
           >
             {t.generationComposerConfirmRemoval}
           </button>
         </div>
       )}
 
-      {/*
-       * 20260912: the spec row — one line of compact pill chips, each showing
-       * its current value directly (D-009 values stay selectable even when
-       * illegal), ending with the round accent submit button.
-       */}
+      {/* 4 — spec pills + submit */}
       <div className="generation-composer-spec" data-composer-spec="true">
         <div className="generation-composer-chips" data-composer-chips="true">
-          {/* D-002 #1: modality segment — fieldset keeps the group named. */}
-          <fieldset className="generation-composer-modality segmented">
-            <legend className="sr-only">{t.generationComposerModalityLabel}</legend>
-            <button
-              type="button"
-              className="generation-composer-tab segmented-option"
-              aria-pressed={recipe.modality === "image"}
-              data-modality-tab="image"
-              onClick={() => switchModality("image")}
+          {aspectChoices.length > 0 && (
+            <ComposerPopover
+              panelClassName="gc-aspect-panel"
+              label={t.generationComposerAspectLabel}
+              chip="aspect"
+              conflict={chipConflict("aspect")}
+              static={aspectChoices.length === 1 && aspectChoices[0] === currentAspect}
+              valueText={aspectText}
+              icon={<AspectGlyph aspect={currentAspect} size={16} />}
+              value={aspectText}
             >
-              {t.generationComposerModalityImage}
-            </button>
-            <button
-              type="button"
-              className="generation-composer-tab segmented-option"
-              aria-pressed={recipe.modality === "video"}
-              data-modality-tab="video"
-              onClick={() => switchModality("video")}
-            >
-              {t.generationComposerModalityVideo}
-            </button>
-          </fieldset>
+              {(close) => (
+                <RadioChoices
+                  label={t.generationComposerAspectLabel}
+                  layout="strip"
+                  value={currentAspect}
+                  onChange={(aspect) => {
+                    setAspect(aspect);
+                    close();
+                  }}
+                  choices={aspectChoices.map((aspect) => ({
+                    value: aspect,
+                    label: aspect === "adaptive" ? t.generationComposerAspectAdaptive : aspect,
+                    visual: <AspectGlyph aspect={aspect} size={30} />,
+                  }))}
+                />
+              )}
+            </ComposerPopover>
+          )}
 
-          <ComposerChipSelect
-            ariaLabel={t.generationComposerModeLabel}
-            chip="mode"
-            conflict={chipConflict("mode")}
-            value={recipe.mode}
-            options={optionsWithCurrent(
-              capability?.modes.map((mode) => mode.mode) ?? [],
-              recipe.mode,
-            ).map((mode) => ({ value: mode, label: mode }))}
-            onChange={(mode) => {
-              const nextMode = mode as GenerationRecipe["mode"];
-              const updated = withRecipeMode(recipe, nextMode);
-              if (capability) {
-                const targetModeCap = capability.modes.find((m) => m.mode === nextMode);
-                if (targetModeCap) {
-                  const fixed = conformToModeCapability(updated, targetModeCap, true);
-                  props.onRecipeChange(fixed.recipe);
-                  return;
-                }
+          {resolutionChoices.length > 0 && (
+            <ComposerPopover
+              label={t.generationComposerResolutionLabel}
+              chip="resolution"
+              conflict={chipConflict("resolution")}
+              static={resolutionChoices.length === 1 && resolutionChoices[0] === currentResolution}
+              title={
+                resolutionChoices.length === 1
+                  ? t.generationComposerResolutionSingleNote
+                  : undefined
               }
-              props.onRecipeChange(updated);
-            }}
-          />
-
-          <ComposerChipSelect
-            ariaLabel={t.generationComposerModelPolicyLabel}
-            chip="model"
-            conflict={chipConflict("selection")}
-            value={recipe.selection.policy}
-            options={[
-              { value: "auto", label: t.generationComposerModelPolicyAuto },
-              {
-                value: "pinned",
-                label: t.generationComposerModelPolicyPinned,
-                disabled: !capability,
-              },
-            ]}
-            onChange={(policy) =>
-              props.onRecipeChange(
-                withRecipeSelection(
-                  recipe,
-                  policy === "pinned" && capability
-                    ? {
-                        policy: "pinned",
-                        providerId: capability.providerId,
-                        modelName: capability.modelName,
-                      }
-                    : { policy: "auto" },
-                ),
-              )
-            }
-          />
-          {recipe.selection.policy === "pinned" && (
-            <span className="generation-composer-pinned-model break-words" data-pinned-model="true">
-              {recipe.selection.providerId}:{recipe.selection.modelName}
-            </span>
+              valueText={currentResolution}
+              icon={<Clapperboard size={14} aria-hidden="true" />}
+              value={currentResolution}
+            >
+              {(close) => (
+                <RadioChoices
+                  label={t.generationComposerResolutionLabel}
+                  value={currentResolution}
+                  onChange={(resolution) => {
+                    setResolution(resolution);
+                    close();
+                  }}
+                  choices={resolutionChoices.map((resolution) => ({
+                    hint: tierNoteLabel(t, family?.tierNotes[resolution]),
+                    value: resolution,
+                    label: resolution,
+                  }))}
+                />
+              )}
+            </ComposerPopover>
           )}
 
-          {video && (
-            <>
-              <ComposerChipSelect
-                ariaLabel={t.generationComposerAspectLabel}
-                chip="aspect"
-                conflict={chipConflict("aspect")}
-                value={video.aspect}
-                options={optionsWithCurrent(
-                  modeCapability ? aspectOptionsFor(modeCapability) : [],
-                  video.aspect,
-                ).map((aspect) => ({
-                  value: aspect,
-                  label: aspect === "adaptive" ? t.generationComposerAspectAdaptive : aspect,
-                }))}
-                onChange={(aspect) => props.onRecipeChange(withVideoOutput(recipe, { aspect }))}
-              />
-              <ComposerChipSelect
-                ariaLabel={t.generationComposerDurationLabel}
-                chip="duration"
-                conflict={chipConflict("duration")}
-                value={String(video.durationSec)}
-                options={optionsWithCurrent(
-                  (modeCapability ? durationOptionsFor(modeCapability, video.resolution) : []).map(
-                    String,
-                  ),
-                  String(video.durationSec),
-                ).map((duration) => ({ value: duration, label: `${duration}s` }))}
-                onChange={(duration) =>
-                  props.onRecipeChange(withVideoOutput(recipe, { durationSec: Number(duration) }))
-                }
-              />
-              <ComposerChipSelect
-                ariaLabel={t.generationComposerResolutionLabel}
-                chip="resolution"
-                conflict={chipConflict("resolution")}
-                value={video.resolution}
-                options={optionsWithCurrent(
-                  modeCapability ? resolutionOptionsFor(modeCapability) : [],
-                  video.resolution,
-                ).map((resolution) => ({ value: resolution, label: resolution }))}
-                onChange={(resolution) => {
-                  const nextDurations = modeCapability
-                    ? durationOptionsFor(modeCapability, resolution)
-                    : [];
-                  const nextDuration =
-                    nextDurations.length > 0 && !nextDurations.includes(video.durationSec)
-                      ? nextDurations[0]
-                      : video.durationSec;
-                  props.onRecipeChange(
-                    withVideoOutput(recipe, { resolution, durationSec: nextDuration }),
-                  );
-                }}
-              />
-            </>
+          {video && durations.length > 0 && (
+            <ComposerPopover
+              label={t.generationComposerDurationLabel}
+              chip="duration"
+              conflict={chipConflict("duration")}
+              static={durations.length === 1 && durations[0] === video.durationSec}
+              valueText={`${video.durationSec}s`}
+              icon={<Timer size={14} aria-hidden="true" />}
+              value={`${video.durationSec}s`}
+              panelClassName="gc-duration-panel"
+            >
+              {() => (
+                <div className="gc-duration">
+                  <output className="gc-duration-value">
+                    {video.durationSec}
+                    <small>s</small>
+                  </output>
+                  <input
+                    type="range"
+                    className="gc-range"
+                    min={0}
+                    max={Math.max(0, durations.length - 1)}
+                    step={1}
+                    value={durationIndex}
+                    aria-label={t.generationComposerDurationLabel}
+                    aria-valuetext={`${video.durationSec}s`}
+                    style={{
+                      ["--gc-range-fill" as string]: `${durations.length > 1 ? (durationIndex / (durations.length - 1)) * 100 : 100}%`,
+                    }}
+                    onChange={(event) => {
+                      const durationSec = durations[Number(event.target.value)];
+                      if (durationSec !== undefined)
+                        change(withVideoOutput(recipe, { durationSec }));
+                    }}
+                  />
+                  <div className="gc-range-scale" aria-hidden="true">
+                    <span>{durations[0]}s</span>
+                    <span>{durations[durations.length - 1]}s</span>
+                  </div>
+                  <RadioChoices
+                    label={t.generationComposerDurationLabel}
+                    value={String(video.durationSec)}
+                    onChange={(value) =>
+                      change(withVideoOutput(recipe, { durationSec: Number(value) }))
+                    }
+                    choices={durationPresets.map((value) => ({
+                      value: String(value),
+                      label: `${value}s`,
+                    }))}
+                  />
+                </div>
+              )}
+            </ComposerPopover>
           )}
 
-          {/* D-009 L-006: sound control follows the mode's audio output policy. */}
+          {/* D-009 L-006: sound control follows the route's audio output policy. */}
           {audio && audio.kind === "choice" && (
-            <ComposerChipSelect
-              ariaLabel={t.generationComposerAudioLabel}
-              chip="audio"
-              conflict={chipConflict("audio")}
-              value={audio.intent}
-              options={[
-                { value: "silent", label: t.generationComposerAudioSilent },
-                { value: "native", label: t.generationComposerAudioNative },
-              ]}
-              onChange={(audioIntent) =>
-                props.onRecipeChange(
+            <button
+              type="button"
+              className="gc-pill"
+              data-chip="audio"
+              data-conflict={chipConflict("audio") ? "true" : undefined}
+              aria-pressed={audio.intent === "native"}
+              aria-label={t.generationComposerAudioLabel}
+              onClick={() =>
+                change(
                   withVideoOutput(recipe, {
-                    audioIntent: audioIntent as "silent" | "native",
+                    audioIntent: audio.intent === "native" ? "silent" : "native",
                   }),
                 )
               }
-            />
+            >
+              {audio.intent === "native" ? (
+                <AudioLines size={14} aria-hidden="true" />
+              ) : (
+                <VolumeX size={14} aria-hidden="true" />
+              )}
+              <span className="gc-pill-value">
+                {audio.intent === "native"
+                  ? t.generationComposerAudioNative
+                  : t.generationComposerAudioSilent}
+              </span>
+            </button>
           )}
           {audio && audio.kind === "locked-native" && (
             <div
-              className="generation-composer-chip-static"
+              className="gc-pill gc-pill-static gc-pill-glow"
               data-chip="audio"
+              data-conflict={chipConflict("audio") ? "true" : undefined}
               aria-label={`${t.generationComposerAudioNative}. ${t.generationComposerAudioAlwaysNote}`}
               title={t.generationComposerAudioAlwaysNote}
+              role="img"
             >
-              <span className="break-words">{t.generationComposerAudioNative}</span>
-              <span className="block break-words text-xs text-zinc-400" data-audio-note="always">
+              <AudioLines size={14} aria-hidden="true" />
+              <span className="gc-pill-value">{t.generationComposerAudioNative}</span>
+              <span className="sr-only" data-audio-note="always">
                 {t.generationComposerAudioAlwaysNote}
               </span>
             </div>
           )}
 
           {recipe.modality === "image" && (
-            <>
-              <ComposerChipSelect
-                ariaLabel={t.generationComposerAspectLabel}
-                chip="aspect"
-                conflict={chipConflict("aspect")}
-                value={recipe.output.image.aspect}
-                options={optionsWithCurrent(
-                  modeCapability
-                    ? aspectOptionsFor(modeCapability)
-                    : ["1:1", "16:9", "9:16", "4:3", "3:4"],
-                  recipe.output.image.aspect,
-                ).map((aspect) => ({
-                  value: aspect,
-                  label: aspect,
-                }))}
-                onChange={(aspect) => props.onRecipeChange(withImageOutput(recipe, { aspect }))}
-              />
-              <ComposerChipSelect
-                ariaLabel={t.generationComposerResolutionLabel}
-                chip="resolution"
-                conflict={chipConflict("resolution")}
-                value={recipe.output.image.resolution}
-                options={optionsWithCurrent(
-                  modeCapability
-                    ? resolutionOptionsFor(modeCapability)
-                    : ["1024x1024", "768x768", "1280x720", "720x1280"],
-                  recipe.output.image.resolution,
-                ).map((resolution) => ({ value: resolution, label: resolution }))}
-                onChange={(resolution) =>
-                  props.onRecipeChange(withImageOutput(recipe, { resolution }))
+            <div
+              className="gc-stepper"
+              data-chip="count"
+              data-conflict={chipConflict("count") ? "true" : undefined}
+              role="group"
+              aria-label={t.generationComposerCountLabel}
+            >
+              <button
+                type="button"
+                aria-label={`${t.generationComposerCountLabel} −`}
+                disabled={recipe.output.image.count <= 1}
+                onClick={() =>
+                  change(
+                    withImageOutput(recipe, { count: Math.max(1, recipe.output.image.count - 1) }),
+                  )
                 }
-              />
-              <label
-                className="generation-composer-chip generation-composer-chip-count"
-                data-chip="count"
-                data-conflict={chipConflict("count")}
               >
-                <span className="sr-only">{t.generationComposerCountLabel}</span>
-                <span className="generation-composer-chip-prefix" aria-hidden="true">
-                  ×
-                </span>
-                <input
-                  type="number"
-                  min={1}
-                  max={8}
-                  aria-label={t.generationComposerCountLabel}
-                  value={recipe.output.image.count}
-                  onChange={(event) => {
-                    const count = Number.parseInt(event.target.value, 10);
-                    if (!Number.isFinite(count)) return;
-                    props.onRecipeChange(
-                      withImageOutput(recipe, { count: Math.min(8, Math.max(1, count)) }),
-                    );
-                  }}
-                />
-              </label>
-            </>
+                <Minus size={13} aria-hidden="true" />
+              </button>
+              <output aria-live="polite">×{recipe.output.image.count}</output>
+              <button
+                type="button"
+                aria-label={`${t.generationComposerCountLabel} +`}
+                disabled={recipe.output.image.count >= 4}
+                onClick={() =>
+                  change(
+                    withImageOutput(recipe, { count: Math.min(4, recipe.output.image.count + 1) }),
+                  )
+                }
+              >
+                <Plus size={13} aria-hidden="true" />
+              </button>
+            </div>
           )}
 
-          {/* F-015: scope-aware upload entry, appended after every spec field so
-              the D-014 spec order is untouched. The parent owns the transport
-              (draft scope + `/api/creation/assets/upload`); without it the
-              control is not rendered rather than shown as a dead affordance. */}
-          {props.onUpload && (
-            <ComposerUpload onUpload={props.onUpload} pending={props.uploadPending} />
+          {/* 2026-09-24: technical knobs (seed, frame rate, negative prompt,
+              enhancement checkbox) are gone from the card — H3 has no negative
+              conditioning, AI 润色 replaces enhancement, and seed/frame-rate
+              keep their capability defaults. Only a user-facing cost choice
+              stays, and only when the model offers it. */}
+          {modeCapability?.economyMode && (
+            <button
+              type="button"
+              className="gc-pill"
+              data-chip="economy"
+              aria-pressed={recipe.controls.economyMode === true}
+              aria-label={t.generationComposerEconomyModeLabel}
+              title={t.generationComposerEconomyModeLabel}
+              onClick={() =>
+                change(
+                  withRecipeControls(recipe, {
+                    ...recipe.controls,
+                    economyMode: recipe.controls.economyMode !== true,
+                  }),
+                )
+              }
+            >
+              <Moon size={14} aria-hidden="true" />
+              <span className="gc-pill-value">{t.generationComposerEconomyShort}</span>
+            </button>
           )}
         </div>
-
-        {/* D-009 second layer: advanced disclosure, capability-gated. Kept as sibling to chips scroll container so the panel is never clipped. */}
-        <details className="generation-composer-advanced" data-advanced="true">
-          <summary className="generation-composer-chip generation-composer-advanced-toggle btn-ghost">
-            <SlidersHorizontal size={14} aria-hidden="true" />
-            <span>{t.generationComposerAdvancedLabel}</span>
-          </summary>
-          <div className="generation-composer-advanced-panel popover">
-            <label>
-              <span className="generation-composer-field-label">
-                {t.generationComposerSeedLabel}
-              </span>
-              <input
-                type="number"
-                className="input"
-                min={0}
-                max={4294967295}
-                aria-label={t.generationComposerSeedLabel}
-                placeholder={t.generationComposerSeedPlaceholder}
-                value={recipe.controls.seed ?? ""}
-                onChange={(event) => {
-                  const raw = event.target.value.trim();
-                  const parsed = raw === "" ? undefined : Number.parseInt(raw, 10);
-                  const seed =
-                    parsed !== undefined && Number.isFinite(parsed)
-                      ? Math.min(4294967295, Math.max(0, parsed))
-                      : undefined;
-                  props.onRecipeChange(
-                    withRecipeControls(recipe, {
-                      ...recipe.controls,
-                      seed,
-                    }),
-                  );
-                }}
-              />
-            </label>
-            <label className="generation-composer-check">
-              <input
-                type="checkbox"
-                aria-label={t.generationComposerPromptEnhancementLabel}
-                checked={recipe.controls.promptEnhancement}
-                onChange={(event) =>
-                  props.onRecipeChange(
-                    withRecipeControls(recipe, {
-                      ...recipe.controls,
-                      promptEnhancement: event.target.checked,
-                    }),
-                  )
-                }
-              />
-              <span>{t.generationComposerPromptEnhancementLabel}</span>
-            </label>
-            <label className="generation-composer-check">
-              <input
-                type="checkbox"
-                aria-label={t.generationComposerWatermarkLabel}
-                checked={recipe.controls.watermark ?? false}
-                onChange={(event) =>
-                  props.onRecipeChange(
-                    withRecipeControls(recipe, {
-                      ...recipe.controls,
-                      watermark: event.target.checked,
-                    }),
-                  )
-                }
-              />
-              <span>{t.generationComposerWatermarkLabel}</span>
-            </label>
-            {modeCapability?.economyMode && (
-              <label className="generation-composer-check">
-                <input
-                  type="checkbox"
-                  aria-label={t.generationComposerEconomyModeLabel}
-                  checked={recipe.controls.economyMode ?? false}
-                  onChange={(event) =>
-                    props.onRecipeChange(
-                      withRecipeControls(recipe, {
-                        ...recipe.controls,
-                        economyMode: event.target.checked,
-                      }),
-                    )
-                  }
-                />
-                <span>{t.generationComposerEconomyModeLabel}</span>
-              </label>
-            )}
-            {modeCapability && modeCapability.frameRatePolicies.length > 1 && (
-              <label>
-                <span className="generation-composer-field-label">
-                  {t.generationComposerFrameRateLabel}
-                </span>
-                <select
-                  aria-label={t.generationComposerFrameRateLabel}
-                  className="input"
-                  value={video?.frameRatePolicy ?? modeCapability.frameRatePolicies[0]}
-                  onChange={(event) =>
-                    props.onRecipeChange(
-                      withVideoOutput(recipe, {
-                        frameRatePolicy: event.target.value as "provider_native" | "24fps",
-                      }),
-                    )
-                  }
-                >
-                  {modeCapability.frameRatePolicies.map((policy) => (
-                    <option key={policy} value={policy}>
-                      {policy}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
-        </details>
 
         {/* D-010: unavailable state is aria-disabled — focusable + explainable. */}
         <button
           type="submit"
-          className="generation-composer-submit btn-icon"
+          className="generation-composer-submit"
           data-generation-submit="true"
+          data-pending={props.submitPending ? "true" : undefined}
           data-unavailable={submitUnavailable ? "true" : undefined}
           aria-disabled={submitUnavailable ? "true" : undefined}
           aria-label={
             props.submitPending ? t.generationComposerSubmitting : t.generationComposerSubmit
           }
+          title={t.generationComposerShortcutHint}
         >
-          <ArrowUp size={20} aria-hidden="true" />
+          <span className="gc-submit-glow" aria-hidden="true" />
+          {props.submitPending ? (
+            <Loader2 size={18} className="gc-spin" aria-hidden="true" />
+          ) : (
+            <ArrowUp size={18} aria-hidden="true" />
+          )}
+          <span className="gc-submit-label" aria-hidden="true">
+            {t.generationComposerGenerate}
+          </span>
         </button>
       </div>
 
       {/* D-002 #5: expected-result summary before submit. */}
       <p className="generation-composer-summary break-words" data-generation-summary="true">
-        {t.generationComposerSummaryLabel}: {summaryBits.join(" · ")}
+        <Clock3 size={12} aria-hidden="true" />
+        <span>
+          {t.generationComposerSummaryLabel}: {summaryBits.join(" · ")}
+        </span>
+        {props.draftSaved && (
+          <span className="gc-draft-saved" data-draft-saved="true">
+            {t.creationDraftSaved}
+          </span>
+        )}
       </p>
 
-      {/* D-009: submit outcomes render as compact inline alerts. */}
       {props.submitError === "failed" && (
         <p
           className="generation-composer-submit-error field-error"
@@ -823,6 +1170,20 @@ export function GenerationComposer(props: GenerationComposerProps) {
         >
           {t.generationComposerIdempotencyConflict}
         </p>
+      )}
+
+      {props.onUpload && (
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          accept={accept}
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          aria-label={t.creationHomeUploadAsset}
+          onChange={handleFiles}
+        />
       )}
     </form>
   );

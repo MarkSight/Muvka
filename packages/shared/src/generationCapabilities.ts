@@ -352,6 +352,35 @@ export function validateGenerationRecipeCapability(input: {
       );
     }
   }
+  if (recipe.modality === "image") {
+    // Image profiles declare their aspect/resolution tiers like video does;
+    // a legacy profile that still uses the adaptive/"auto" placeholder keeps
+    // accepting any value (it never constrained image output).
+    const output = recipe.output.image;
+    if (
+      (mode.aspect.kind === "fixed" && !mode.aspect.values.includes(output.aspect)) ||
+      (mode.aspect.kind === "adaptive_or_fixed" &&
+        output.aspect !== "adaptive" &&
+        !mode.aspect.values.includes(output.aspect))
+    ) {
+      conflicts.push(
+        conflict("aspect_unsupported", ["output", "image", "aspect"], {
+          actual: output.aspect,
+          allowed:
+            mode.aspect.kind === "fixed" ? mode.aspect.values : ["adaptive", ...mode.aspect.values],
+        }),
+      );
+    }
+    const resolutions = mode.resolutionDurations.map((entry) => entry.resolution);
+    if (!resolutions.includes("auto") && !resolutions.includes(output.resolution)) {
+      conflicts.push(
+        conflict("resolution_unsupported", ["output", "image", "resolution"], {
+          actual: output.resolution,
+          allowed: resolutions,
+        }),
+      );
+    }
+  }
   if (recipe.controls.economyMode && !mode.economyMode) {
     conflicts.push(conflict("economy_mode_unsupported", ["controls", "economyMode"]));
   }

@@ -128,6 +128,7 @@ import {
   type ContinuityVisionAnalyzer,
   createContinuityVisionAnalyzer,
 } from "./continuityQualityEvaluator";
+import { LOCAL_UPSCALED_TIERS, upscaleCreationVideo } from "./creationHdUpscale";
 import { runCreativeDocumentGeneration } from "./creativeDocumentTasks";
 import {
   createAsset,
@@ -4923,8 +4924,23 @@ export async function runCreationGeneration(
     allowedOrigins: string[],
     lateResult: boolean,
     hasNativeAudio: boolean,
+    upscaleTo?: string,
   ): Promise<void> => {
-    const storedRef = await storeRemoteAsset(db, remoteUrl, "videos", signal, allowedOrigins);
+    let storedRef = await storeRemoteAsset(db, remoteUrl, "videos", signal, allowedOrigins);
+    if (upscaleTo) {
+      // Local 2K 高清: native render + ffmpeg upscale (creationHdUpscale.ts).
+      // A failed upscale never discards the finished render — the native
+      // output is delivered and the reason is recorded for the timeline.
+      try {
+        storedRef = await upscaleCreationVideo(storedRef, upscaleTo);
+      } catch (error) {
+        appendGenerationEvent(db, request.id, "hd_upscale_failed", {
+          attemptId: attempt.id,
+          resolution: upscaleTo,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
     const bytes = await readFile(materializeForProvider(storedRef));
     const version = materializeMediaVersion(db, {
       ownerUserId,
@@ -5095,7 +5111,15 @@ export async function runCreationGeneration(
               : undefined,
           );
           if (recipe.modality === "video") {
-            await materializeOutput(resultPath, [], false, true);
+            await materializeOutput(
+              resultPath,
+              [],
+              false,
+              true,
+              LOCAL_UPSCALED_TIERS.has(recipe.output.video.resolution)
+                ? recipe.output.video.resolution
+                : undefined,
+            );
           } else {
             const bytes = await readFile(materializeForProvider(resultPath));
             const version = materializeMediaVersion(db, {

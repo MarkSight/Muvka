@@ -7,6 +7,8 @@ import test from "node:test";
 import {
   acquireRuntimeInstance,
   decideNavigation,
+  findReusableRuntime,
+  releaseRuntimeReservation,
   resolveRuntimeLayout,
   startRuntime,
   stopRuntime,
@@ -237,4 +239,114 @@ test("spawn ENOENT is reported and releases the reserved runtime lock", async ()
     /ENOENT/,
   );
   assert.equal(existsSync(layout.lockPath), false);
+});
+
+// 2026-09-24: opening twice is idempotent.
+function reuseLayout(prefix) {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  const dataRoot = join(root, "data");
+  mkdirSync(dataRoot);
+  return resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: dataRoot } });
+}
+
+const healthy =
+  (version = PACKAGE_VERSION, token = "trusted") =>
+  async () =>
+    new Response(JSON.stringify({ product: "markartland", version, token }), { status: 200 });
+
+test("regression: a second launch waits for a starting first launch, then reuses it（2026-09-24）", async () => {
+  const layout = reuseLayout("runtime-wait-");
+  writeFileSync(
+    layout.lockPath,
+    JSON.stringify({ product: "markartland", pid: process.pid, port: 0, token: "starting" }),
+  );
+  let waited = 0;
+  let announced = 0;
+  const instance = await acquireRuntimeInstance(layout, {
+    fetchImpl: healthy(),
+    onWait: () => {
+      announced += 1;
+    },
+    sleep: async () => {
+      waited += 1;
+      if (waited === 2) {
+        // The first launch becomes healthy and writes its owned lock.
+        writeFileSync(
+          layout.lockPath,
+          JSON.stringify({
+            product: "markartland",
+            pid: process.pid,
+            port: 4600,
+            token: "trusted",
+          }),
+        );
+      }
+    },
+  });
+  assert.equal(instance.kind, "reused");
+  assert.equal(instance.port, 4600);
+  assert.equal(announced, 1);
+});
+
+test("an older running version is reused and flagged stale instead of failing", async () => {
+  const layout = reuseLayout("runtime-stale-");
+  writeFileSync(
+    layout.lockPath,
+    JSON.stringify({ product: "markartland", pid: process.pid, port: 4567, token: "trusted" }),
+  );
+  const instance = await findReusableRuntime(layout, { fetchImpl: healthy("0.0.1") });
+  assert.equal(instance.kind, "reused");
+  assert.equal(instance.stale, true);
+});
+
+test("a slow first health answer is retried before reuse is refused", async () => {
+  const layout = reuseLayout("runtime-retry-");
+  writeFileSync(
+    layout.lockPath,
+    JSON.stringify({ product: "markartland", pid: process.pid, port: 4567, token: "trusted" }),
+  );
+  let calls = 0;
+  const instance = await findReusableRuntime(layout, {
+    sleep: async () => {},
+    fetchImpl: async (...args) => {
+      calls += 1;
+      if (calls === 1) throw new Error("ECONNRESET");
+      return healthy()(...args);
+    },
+  });
+  assert.equal(instance.kind, "reused");
+  assert.equal(calls, 2);
+});
+
+test("a lock left by a dead process is cleared and a new instance is reserved", async () => {
+  const layout = reuseLayout("runtime-dead-");
+  writeFileSync(
+    layout.lockPath,
+    JSON.stringify({ product: "markartland", pid: 2147483646, port: 4567, token: "trusted" }),
+  );
+  assert.equal(await findReusableRuntime(layout), null);
+  assert.equal(existsSync(layout.lockPath), false);
+  const instance = await acquireRuntimeInstance(layout);
+  assert.equal(instance.kind, "new");
+  releaseRuntimeReservation(layout, instance);
+  assert.equal(existsSync(layout.lockPath), false);
+});
+
+test("a startup that never finishes ends the wait with a clear message", async () => {
+  const layout = reuseLayout("runtime-timeout-");
+  writeFileSync(
+    layout.lockPath,
+    JSON.stringify({ product: "markartland", pid: process.pid, port: 0, token: "starting" }),
+  );
+  let clock = 0;
+  await assert.rejects(
+    findReusableRuntime(layout, {
+      waitMs: 1000,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    }),
+    /still starting/,
+  );
 });

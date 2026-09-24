@@ -1,20 +1,17 @@
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import {
+  CREATION_GENERATION_PROFILE_REGISTRY,
+  resolveCreationAvailability,
+} from "@/lib/server/creationGenerationRegistry";
 import { scheduleThreadTitleGeneration } from "@/lib/server/creationThreadTitle";
 import {
   type GenerationRequestFailure,
   createGenerationRequest,
   ensureCreationGenerationTask,
 } from "@/lib/server/dataObjects/generationRequestCommands";
-import { enabledProviderConfigsForOwner } from "@/lib/server/providerConfigResolution";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { creationGenerationTaskInput } from "@/lib/server/taskSubmission";
-import type { MarkArtLandDb } from "@markartland/db";
-import {
-  COMFYUI_LOCAL_GENERATION_PROFILES,
-  type GenerationProviderAvailabilityInput,
-} from "@markartland/providers";
-import type { GenerationCapabilityProfile } from "@markartland/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -34,37 +31,6 @@ import { z } from "zod";
  * the frozen request (`reused: true`), the same key with different content
  * reads as 409 — never a silent overwrite (D-024).
  */
-
-// 2026-09-13: the composer connects ONLY to this deployment's local ComfyUI
-// (MiniMax H3 Config A, load-balanced across 3 GPUs) — the cloud vendor
-// profiles (hailuo-minimax/vidu/seedance) have no configured connection here
-// and are intentionally not offered; see COMFYUI_LOCAL_GENERATION_PROFILES.
-const GENERATION_PROFILE_REGISTRY: readonly GenerationCapabilityProfile[] =
-  COMFYUI_LOCAL_GENERATION_PROFILES;
-
-/**
- * Real availability, scoped to the signed-in user's own tier (personal →
- * system fallback — same precedence as every other job dispatch, see
- * docs/designs/2026-08-20-用户绑定LLM连接隔离.md). A registry provider is
- * "connected" only when it actually has an enabled provider_configs row for
- * this user — replaces the old always-"connected" placeholder, which used to
- * let an unconfigured cloud profile outrank (and then fail behind) the real
- * local connection.
- */
-function resolveAvailability(
-  db: MarkArtLandDb,
-  userId: string,
-): GenerationProviderAvailabilityInput[] {
-  const enabled = new Set(
-    enabledProviderConfigsForOwner(db, userId).map((entry) => entry.config.providerId),
-  );
-  return [...new Set(GENERATION_PROFILE_REGISTRY.map((profile) => profile.providerId))].map(
-    (providerId) => ({
-      providerId,
-      state: enabled.has(providerId) ? ("connected" as const) : ("unavailable" as const),
-    }),
-  );
-}
 
 const SubmitBodySchema = z
   .object({
@@ -124,8 +90,8 @@ export async function POST(req: Request) {
     threadId: parsed.data.threadId,
     clientRequestId: parsed.data.requestId,
     recipe: parsed.data.recipe,
-    capabilityProfiles: GENERATION_PROFILE_REGISTRY,
-    availability: resolveAvailability(db, userId),
+    capabilityProfiles: CREATION_GENERATION_PROFILE_REGISTRY,
+    availability: resolveCreationAvailability(db, userId),
   });
   if (!outcome.ok) return failureResponse(outcome);
 

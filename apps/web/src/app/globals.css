@@ -78,6 +78,17 @@
   --color-edge: 42 42 53;
   --color-accent: 124 108 240;
   --color-accent-foreground: 255 255 255;
+  /* Creation-home art palette: warm/cool companions of the accent. */
+  --color-accent-warm: 244 114 182;
+  --color-accent-cool: 56 189 248;
+  --color-positive: 52 211 153;
+  /* Creation-home art palette (2026-09-24): 科技蓝炫彩 — electric blue → cyan →
+   * aqua, plus the ink used for text on the primary. */
+  --color-art-primary: 64 128 255;
+  --color-art-secondary: 0 210 255;
+  --color-art-tertiary: 64 240 206;
+  --color-art-ink: 255 255 255;
+  --color-warn: 251 176 64;
   --color-white: 255 255 255;
   --color-zinc-100: 244 244 245;
   --color-zinc-200: 228 228 231;
@@ -102,6 +113,14 @@
   --color-edge: 216 216 224;
   --color-accent: 109 92 224;
   --color-accent-foreground: 255 255 255;
+  --color-accent-warm: 219 39 119;
+  --color-accent-cool: 2 132 199;
+  --color-positive: 5 150 105;
+  --color-art-primary: 29 96 230;
+  --color-art-secondary: 0 140 200;
+  --color-art-tertiary: 0 150 130;
+  --color-art-ink: 255 255 255;
+  --color-warn: 196 110 0;
   --color-white: 24 24 27;
   --color-zinc-100: 39 39 42;
   --color-zinc-200: 63 63 70;
@@ -349,4 +368,367 @@ table.compact-table th {
 
 .validation-toast {
   animation: validation-toast-fade 5s ease-in forwards;
+}
+
+/*
+ * Unified sidebar collapse (2026-09-24, owner: components/shell/sidebarCollapse.ts).
+ * Collapsed, AppSidebar is a 64px icon column: every label a slot marks with
+ * `data-rail-collapsible` hides, and slot content renders its compact form.
+ */
+.app-sidebar {
+  transition: width 0.22s ease;
+}
+
+[data-sidebar-collapsed="true"] [data-rail-collapsible] {
+  display: none !important;
+}
+
+.app-sidebar-toggle {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: rgb(var(--color-zinc-500));
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.app-sidebar-toggle::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+
+.app-sidebar-toggle:hover {
+  background: rgb(var(--color-zinc-800) / 0.6);
+  color: rgb(var(--color-zinc-100));
+}
+
+.app-sidebar-toggle:focus-visible {
+  outline: 2px solid rgb(var(--color-accent));
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-sidebar {
+    transition: none;
+  }
+}
+
+/* Collapsed-rail building blocks shared by every AppSidebar host. */
+.rail-logo-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgb(var(--color-accent)), rgb(var(--color-accent) / 0.6));
+  color: rgb(var(--color-accent-foreground));
+  font-family: var(--font-content);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.rail-monogram {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid rgb(var(--color-edge));
+  border-radius: 11px;
+  background: rgb(var(--color-zinc-800) / 0.5);
+  color: rgb(var(--color-zinc-300));
+  font-size: 0.8125rem;
+  font-weight: 600;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, transform
+    0.15s ease;
+}
+
+.rail-monogram::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.rail-monogram:hover {
+  border-color: rgb(var(--color-accent) / 0.6);
+  color: rgb(var(--color-white));
+  transform: translateY(-1px);
+}
+
+.rail-monogram[aria-current="true"] {
+  border-color: rgb(var(--color-accent));
+  background: rgb(var(--color-accent) / 0.18);
+  color: rgb(var(--color-white));
+}
+
+.rail-monogram[data-favorite="true"]::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgb(var(--color-accent-warm, var(--color-accent)));
+}
+
+.rail-monogram[data-tone="warning"] {
+  border-color: rgb(245 158 11 / 0.5);
+  color: rgb(251 191 36);
+}
+
+.rail-monogram[data-tone="muted"] {
+  color: rgb(var(--color-zinc-500));
+}
+
+.rail-monogram:focus-visible {
+  outline: 2px solid rgb(var(--color-accent));
+  outline-offset: 2px;
+}
+
+[data-sidebar-collapsed="true"] .sidebar-item {
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* A session holding an unsent draft: a celadon underline (the ::after layer
+ * stays the 44px hit area). */
+.rail-monogram[data-draft="true"] {
+  box-shadow: inset 0 -2px 0 rgb(var(--color-accent-cool, var(--color-accent)));
+}
+
+/* --- Session rail (2026-09-24 visual pass) -------------------------------- */
+.rail-brand-name {
+  display: block;
+  overflow: hidden;
+  color: rgb(var(--color-white));
+  font-size: 0.9375rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rail-primary,
+.rail-secondary {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  border-radius: 10px;
+  font-size: 0.8125rem;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.rail-primary::after,
+.rail-secondary::after,
+.rail-icon::after,
+.rail-session-select::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  min-height: 44px;
+  transform: translateY(-50%);
+}
+
+/* New session: a light surface with a gradient hairline, not a heavy box. */
+.rail-primary {
+  border: 1px solid transparent;
+  background: linear-gradient(rgb(var(--color-panel)), rgb(var(--color-panel))) padding-box,
+    linear-gradient(
+      100deg,
+      rgb(var(--color-accent) / 0.8),
+      rgb(var(--color-accent-warm, var(--color-accent)) / 0.6)
+    )
+    border-box;
+  color: rgb(var(--color-white));
+  font-weight: 600;
+}
+
+.rail-primary:hover {
+  background: linear-gradient(rgb(var(--color-accent) / 0.14), rgb(var(--color-accent) / 0.14))
+    padding-box,
+    linear-gradient(
+      100deg,
+      rgb(var(--color-accent)),
+      rgb(var(--color-accent-warm, var(--color-accent)))
+    )
+    border-box;
+}
+
+.rail-secondary {
+  padding: 0 12px;
+  color: rgb(var(--color-zinc-400));
+}
+
+.rail-secondary:hover {
+  background: rgb(var(--color-zinc-800) / 0.6);
+  color: rgb(var(--color-white));
+}
+
+.rail-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgb(var(--color-edge) / 0.7);
+  border-radius: 10px;
+  background: rgb(var(--color-surface) / 0.6);
+}
+
+.rail-search:focus-within {
+  border-color: rgb(var(--color-accent));
+}
+
+.rail-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: rgb(var(--color-zinc-200));
+  font-size: 0.8125rem;
+}
+
+.rail-search input::placeholder {
+  color: rgb(var(--color-zinc-500));
+}
+
+/* One row per session; actions reveal on hover / keyboard focus. */
+.rail-session {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 34px;
+  padding-right: 4px;
+  border-radius: 9px;
+  transition: background-color 0.15s ease;
+}
+
+.rail-session:hover,
+.rail-session:focus-within {
+  background: rgb(var(--color-zinc-800) / 0.55);
+}
+
+.rail-session[data-active="true"] {
+  background: rgb(var(--color-accent) / 0.14);
+  box-shadow: inset 2px 0 0 rgb(var(--color-accent));
+}
+
+.rail-session-select {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 8px 0 10px;
+  text-align: left;
+}
+
+.rail-session-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: rgb(var(--color-zinc-200));
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-session[data-active="true"] .rail-session-title {
+  color: rgb(var(--color-white));
+  font-weight: 600;
+}
+
+.rail-session-marks {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: rgb(var(--color-zinc-500));
+  font-size: 0.6875rem;
+}
+
+.rail-session-actions {
+  display: none;
+  flex: none;
+  align-items: center;
+}
+
+.rail-session:hover .rail-session-actions,
+.rail-session:focus-within .rail-session-actions {
+  display: inline-flex;
+}
+
+.rail-session:hover .rail-session-marks,
+.rail-session:focus-within .rail-session-marks {
+  display: none;
+}
+
+@media (hover: none) {
+  .rail-session-actions {
+    display: inline-flex;
+  }
+}
+
+.rail-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: rgb(var(--color-zinc-400));
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.rail-icon::after {
+  right: auto;
+  left: 50%;
+  width: 34px;
+  transform: translate(-50%, -50%);
+}
+
+.rail-icon:hover {
+  background: rgb(var(--color-white) / 0.08);
+  color: rgb(var(--color-white));
+}
+
+.rail-icon[data-danger="true"]:hover {
+  color: rgb(252 165 165);
+}
+
+.rail-icon:disabled {
+  opacity: 0.5;
+}
+
+.rail-primary:focus-visible,
+.rail-secondary:focus-visible,
+.rail-session-select:focus-visible,
+.rail-icon:focus-visible {
+  outline: 2px solid rgb(var(--color-accent));
+  outline-offset: 1px;
 }

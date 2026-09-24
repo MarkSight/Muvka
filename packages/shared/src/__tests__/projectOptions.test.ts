@@ -6,6 +6,7 @@ import {
   calculateVideoDimensions,
   normalizeResolution,
   pickEditableProjectPatch,
+  resolutionShortEdge,
 } from "../projectOptions.js";
 
 describe("project production options", () => {
@@ -23,6 +24,17 @@ describe("project production options", () => {
     expect(calculateVideoDimensions("16:9", "720p")).toEqual({ width: 1280, height: 720 });
     expect(calculateVideoDimensions("1:1", "480p")).toEqual({ width: 480, height: 480 });
     expect(calculateVideoDimensions("4:3", "1080p")).toEqual({ width: 1440, height: 1080 });
+  });
+
+  it("honours capability-profile resolution tokens instead of collapsing them onto 720p", () => {
+    expect(resolutionShortEdge("768P")).toBe(768);
+    expect(resolutionShortEdge("2K")).toBe(1440);
+    expect(resolutionShortEdge("1k")).toBe(1024);
+    expect(resolutionShortEdge("1024x1536")).toBe(1024);
+    expect(resolutionShortEdge("auto")).toBe(720);
+    expect(resolutionShortEdge(null)).toBe(720);
+    expect(calculateVideoDimensions("9:16", "768P")).toEqual({ width: 768, height: 1365 });
+    expect(calculateVideoDimensions("1:1", "1K")).toEqual({ width: 1024, height: 1024 });
   });
 
   it("snaps both dimensions down to a provider multiple when requested", () => {

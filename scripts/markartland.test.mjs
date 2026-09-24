@@ -408,6 +408,10 @@ test("regression: 浏览器壳缺少生产构建时先构建再申请运行实�
       calls.push("layout");
       return { rootDir };
     },
+    findReusable: async () => {
+      calls.push("probe");
+      return null;
+    },
     acquireInstance: async () => {
       calls.push("acquire");
       return { kind: "new" };
@@ -416,19 +420,46 @@ test("regression: 浏览器壳缺少生产构建时先构建再申请运行实�
       calls.push("start");
       return { origin: "http://localhost:4520" };
     },
+    log: () => {},
   });
   assert.equal(runtime.origin, "http://localhost:4520");
-  assert.deepEqual(calls, ["build", "layout", "acquire", "start"]);
+  assert.deepEqual(calls, ["layout", "probe", "build", "acquire", "start"]);
 
   await assert.rejects(
     launchRuntime({
       ensureBuild: () => {
         throw new Error("build failed");
       },
-      resolveLayout: () => assert.fail("failed build must not reserve runtime"),
+      resolveLayout: () => ({ rootDir }),
+      findReusable: async () => null,
+      acquireInstance: async () => assert.fail("failed build must not reserve runtime"),
+      log: () => {},
     }),
     /build failed/,
   );
+});
+
+// 2026-09-24: opening twice must reuse the live service — never rebuild under it
+// (a rebuild wipes its `.next`) and never fail.
+test("regression: 二次打开复用运行中的服务，不重建、不报错（2026-09-24）", async () => {
+  const calls = [];
+  const logs = [];
+  const reused = { kind: "reused", pid: 1, port: 4567, token: "t", stale: true };
+  const runtime = await launchRuntime({
+    ensureBuild: () => assert.fail("a reused service must never be rebuilt under"),
+    resolveLayout: () => ({}),
+    findReusable: async () => reused,
+    acquireInstance: async () => assert.fail("nothing to reserve when reusing"),
+    start: (_layout, instance) => {
+      calls.push(instance.kind);
+      return { origin: `http://127.0.0.1:${instance.port}` };
+    },
+    log: (line) => logs.push(line),
+  });
+  assert.equal(runtime.origin, "http://127.0.0.1:4567");
+  assert.deepEqual(calls, ["reused"]);
+  assert.match(logs.join("\n"), /already running; reusing it/);
+  assert.match(logs.join("\n"), /older version/);
 });
 
 test("regression: 无 Git 的便携构建保留复用能力且拒绝未知 marker 版本（2026-09-13）", async () => {

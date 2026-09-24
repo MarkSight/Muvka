@@ -104,6 +104,7 @@ export function CreationWorkspace(props: CreationWorkspaceProps) {
       {/* 20260912 hero backdrop: pure CSS gradient light spots, no imagery. */}
       <div className="creation-hero" aria-hidden="true" />
       <div className="creation-workspace-empty-main">
+        <span className="creation-hero-eyebrow">{t.creationHeroEyebrow}</span>
         <h1 className="creation-hero-title">{t.creationHeroTitle}</h1>
         <p className="creation-hero-tagline break-words">{t.creationHeroTagline}</p>
         <div className="creation-empty-composer-card">{props.composer}</div>

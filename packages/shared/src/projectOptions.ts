@@ -75,6 +75,26 @@ export function assetSheetAspectForType(type: string | null | undefined): string
   return ASSET_SHEET_ASPECTS.scene;
 }
 
+/**
+ * Short-edge pixel count for a resolution token. Beyond the project tiers
+ * (480p/720p/1080p) this understands the tokens the generation capability
+ * profiles actually declare — `768P` (MiniMax H3), `1K`/`2K`/`4K` and explicit
+ * `WxH` sizes — so a chosen resolution is never silently collapsed onto the
+ * 720p default. Unknown tokens keep the historical normalizeResolution fallback.
+ */
+export function resolutionShortEdge(resolution: string | null | undefined): number {
+  const token = (resolution ?? "").trim();
+  const progressive = /^(\d{3,4})p$/i.exec(token);
+  if (progressive) return Number.parseInt(progressive[1] ?? "", 10);
+  const kilo = /^([124])k$/i.exec(token);
+  if (kilo) return { "1": 1024, "2": 1440, "4": 2160 }[kilo[1] as "1" | "2" | "4"];
+  const explicit = /^(\d{2,5})x(\d{2,5})$/i.exec(token);
+  if (explicit) {
+    return Math.min(Number.parseInt(explicit[1] ?? "", 10), Number.parseInt(explicit[2] ?? "", 10));
+  }
+  return Number.parseInt(normalizeResolution(resolution), 10);
+}
+
 export function calculateVideoDimensions(
   ratio: string | null | undefined,
   resolution: string | null | undefined,
@@ -85,7 +105,7 @@ export function calculateVideoDimensions(
   const rawHeight = parts[1] ?? 16;
   const ratioWidth = rawWidth > 0 ? rawWidth : 9;
   const ratioHeight = rawHeight > 0 ? rawHeight : 16;
-  const base = Number.parseInt(normalizeResolution(resolution), 10);
+  const base = resolutionShortEdge(resolution);
   const dimensionMultiple =
     Number.isFinite(multipleOf) && (multipleOf ?? 0) > 0 ? Math.floor(multipleOf ?? 0) : 0;
   const snap = (value: number) =>

@@ -70,9 +70,11 @@ describe("AssetPicker tabs (D-014)", () => {
     expect(html).not.toContain('data-asset-grid="true"');
   });
 
-  it("renders the project select with the available projects", () => {
+  it("renders the projects as chips — no explanation text posing as an option", () => {
     const html = renderTab("project", { selectedProjectId: "prj_2" });
-    expect(html).toContain('aria-label="Project"');
+    expect(html).toContain('role="radiogroup" aria-label="Project"');
+    expect(html).not.toContain("<option");
+    expect(html).toMatch(/aria-checked="true"[^>]*><span[^>]*>Drama/);
     expect(html).toContain("Game promo");
     expect(html).toContain("Drama");
   });
@@ -101,13 +103,14 @@ describe("AssetPicker upload tab (transport injected)", () => {
 });
 
 describe("AssetPicker cards (D-014 metadata)", () => {
-  it("shows image dimensions, source kind and version date", () => {
+  it("shows a real thumbnail, dimensions and date — no internal source codes", () => {
     const html = renderTab("private", { items: [item("mv_img")] });
     expect(html).toContain('data-asset-id="mv_img"');
-    expect(html).toContain("image/png");
+    expect(html).toContain('src="/api/media-versions/mv_img"');
     expect(html).toContain("1024x1024");
-    expect(html).toContain("generation_output");
     expect(html).toContain("2026-01-01");
+    expect(html).not.toContain("generation_output");
+    expect(html).not.toContain("image/png");
   });
 
   it("shows the duration for video assets", () => {
@@ -131,14 +134,15 @@ describe("AssetPicker cards (D-014 metadata)", () => {
     expect(html).toContain('aria-label="Has audio"');
   });
 
-  it("defaults the role select to the inferred role and offers all six", () => {
+  it("adds without a technical role picker — the composer route assigns the role", () => {
+    const onAddToReferences = vi.fn();
     const html = renderTab("private", {
       items: [item("mv_v", { mediaKind: "video", mediaType: "video/mp4" })],
+      onAddToReferences,
     });
-    expect(html).toContain('data-role-select="mv_v"');
-    // React renders the selected <option> for the inferred reference_video.
-    expect(html).toContain('value="reference_video" selected');
-    expect((html.match(/<option /g) ?? []).length).toBe(6);
+    expect(html).not.toContain("data-role-select");
+    expect(html).not.toContain("<option");
+    expect(html).toContain('data-add-reference="mv_v"');
   });
 
   it("disables the add button when the version is already a reference with that role", () => {

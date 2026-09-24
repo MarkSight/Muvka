@@ -621,11 +621,15 @@ test("regression: 会话点击、刷新恢复与新建空草稿不产生孤儿 t
   await expect(page.locator('button[aria-current="true"]')).toHaveCount(1);
 
   await page.getByRole("button", { name: /new session|新建会话/i }).click();
-  await expect(page.getByRole("heading", { name: "Imagine it. Create it." })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Turn stories into moving pictures." }),
+  ).toBeVisible();
   await expect(page.locator('button[aria-current="true"]')).toHaveCount(0);
   await expect(sessions).toHaveCount(2);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Imagine it. Create it." })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Turn stories into moving pictures." }),
+  ).toBeVisible();
   await expect(page.locator('button[aria-current="true"]')).toHaveCount(0);
 });
 

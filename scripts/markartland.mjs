@@ -28,6 +28,7 @@ import { runInstallProcess } from "./install-process.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
 import {
   acquireRuntimeInstance,
+  findReusableRuntime,
   resolveRuntimeLayout,
   startRuntime,
   stopRuntime,
@@ -841,7 +842,13 @@ async function startDesktop() {
   const executable = requirePreparedElectron();
   requireCommand("node", "Install Node.js 22.12 or newer.");
   ensureDependencies();
-  ensureRuntimeWebBuild();
+  // A service already running for this data root is reused by the desktop host;
+  // rebuilding here would wipe its live `.next` (open twice must be harmless).
+  const reusable = await findReusableRuntime(resolveRuntimeLayout({ root: ROOT_DIR }), {
+    onWait: () => console.log(WAITING_FOR_OTHER_LAUNCH),
+  });
+  if (reusable) reportReuse(reusable, console.log);
+  else ensureRuntimeWebBuild();
   const env = { ...process.env, MARKARTLAND_RUNTIME_NODE: process.execPath };
   Reflect.deleteProperty(env, "ELECTRON_RUN_AS_NODE");
   const child = spawn(executable, [join(ROOT_DIR, "scripts", "desktop-main.mjs")], {
@@ -895,17 +902,45 @@ async function startWebDesktop() {
   await new Promise((resolveDone) => runtime.child?.once("exit", resolveDone));
 }
 
+const WAITING_FOR_OTHER_LAUNCH = "Another MarkArtLand launch is starting; waiting to reuse it…";
+
+function reportReuse(instance, log) {
+  log(`MarkArtLand is already running; reusing it at http://127.0.0.1:${instance.port}.`);
+  if (instance.stale) {
+    log(
+      "The running service is an older version — stop it and launch again to pick up the update.",
+    );
+  }
+}
+
+/**
+ * Opening twice is idempotent: a live, healthy service for this data root is
+ * reused as-is — no rebuild (a rebuild wipes the live server's `.next`), no
+ * error. Only when a new service has to start is the build ensured, BEFORE the
+ * runtime lock is reserved, so a failed build never leaves a reservation.
+ */
 export async function launchRuntime({
   ensureBuild = ensureRuntimeWebBuild,
   resolveLayout = resolveRuntimeLayout,
+  findReusable = findReusableRuntime,
   acquireInstance = acquireRuntimeInstance,
   start = startRuntime,
+  log = console.log,
 } = {}) {
+  const layout = resolveLayout({ root: ROOT_DIR });
+  const reusable = await findReusable(layout, { onWait: () => log(WAITING_FOR_OTHER_LAUNCH) });
+  if (reusable) {
+    reportReuse(reusable, log);
+    return start(layout, reusable);
+  }
   // Browser-shell launches use Next's production server. Ensure its build exists
   // before reserving the runtime lock or asking Next to start.
   ensureBuild();
-  const layout = resolveLayout({ root: ROOT_DIR });
-  const instance = await acquireInstance(layout, { port: Number(DEFAULT_PORT) });
+  const instance = await acquireInstance(layout, {
+    port: Number(DEFAULT_PORT),
+    onWait: () => log(WAITING_FOR_OTHER_LAUNCH),
+  });
+  if (instance.kind === "reused") reportReuse(instance, log);
   return start(layout, instance);
 }
 

@@ -126,29 +126,40 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
           <div className="flex h-screen overflow-hidden">
             <AppSidebar
               brand={
-                <Link href="/" className="flex items-center gap-2 text-white">
+                <Link
+                  href="/"
+                  className="sidebar-item flex items-center gap-2 text-white"
+                  title={t.appName}
+                  aria-label={t.appName}
+                >
                   <Home size={16} />
-                  <span className="font-semibold">{t.appName}</span>
+                  <span className="font-semibold" data-rail-collapsible>
+                    {t.appName}
+                  </span>
                 </Link>
               }
               primaryAction={
                 <button
                   type="button"
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
+                  className="sidebar-item flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
                   onClick={() => setTodoOpen((open) => !open)}
+                  title={t.workflowTodoTitle}
+                  aria-label={t.workflowTodoTitle}
                 >
                   <ListChecks size={15} />
-                  <span>{t.workflowTodoTitle}</span>
+                  <span data-rail-collapsible>{t.workflowTodoTitle}</span>
                 </button>
               }
               search={
                 <button
                   type="button"
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
+                  className="sidebar-item flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
                   onClick={() => setPaletteOpen(true)}
+                  title={t.workflowCommandOpen}
+                  aria-label={t.workflowCommandOpen}
                 >
                   <Search size={15} />
-                  <span>{t.workflowCommandOpen}</span>
+                  <span data-rail-collapsible>{t.workflowCommandOpen}</span>
                 </button>
               }
               navigation={
@@ -159,14 +170,21 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
                       href={href}
                       onMouseEnter={() => prefetchStage(id)}
                       onFocus={() => prefetchStage(id)}
-                      className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${
+                      title={label}
+                      aria-label={label}
+                      className={`sidebar-item flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${
                         pathname.startsWith(href)
                           ? "bg-accent/20 text-white"
                           : "text-zinc-400 hover:text-zinc-200"
                       }`}
                     >
                       <Icon size={15} />
-                      <span className="truncate overflow-hidden whitespace-nowrap">{label}</span>
+                      <span
+                        className="truncate overflow-hidden whitespace-nowrap"
+                        data-rail-collapsible
+                      >
+                        {label}
+                      </span>
                     </Link>
                   ))}
                 </nav>

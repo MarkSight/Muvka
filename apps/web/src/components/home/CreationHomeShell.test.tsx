@@ -120,7 +120,7 @@ describe("CreationHomeShell tier-driven aria (D-011 原四档 + overlay 检查�
     expect(html).toContain('aria-label="Asset inspector" aria-hidden="true"');
   });
 
-  it("wires the composer quick actions (upload / reference) to the card, plus the F-015 inline upload entry", () => {
+  it("wires the catalog-driven toolbar and the AI polish symbol", () => {
     // children override the central slot, so render the default wiring here.
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const html = renderToStaticMarkup(
@@ -128,12 +128,11 @@ describe("CreationHomeShell tier-driven aria (D-011 原四档 + overlay 检查�
         <CreationHomeShell />
       </QueryClientProvider>,
     );
-    expect(html).toContain('aria-label="Upload asset"');
-    expect(html).toContain('aria-label="Add reference"');
-    expect(html).toContain('class="creation-composer-frame"');
-    // F-015: composer also gets its own inline upload entry (Shell owns the
-    // scope-aware POST); it coexists with the asset drawer's quick actions.
-    expect(html).toContain('data-composer-upload="true"');
+    // 2026-09-24: the composer owns its toolbar (modality · route · model) and
+    // the scope-aware upload entry; the shell owns the POST.
+    expect(html).toContain('class="gc-toolbar"');
+    expect(html).toContain('aria-label="AI polish"');
+    expect(html).toContain('data-chip="model"');
   });
 
   it("D-014 抽屉焦点：rail/inspector 面板可编程聚焦（tabindex=-1）", () => {
@@ -198,18 +197,24 @@ describe("creationHome.css breakpoint tripwire (D-011 layout table)", () => {
     expect(cssSource).toMatch(/\.creation-hero\s*{[^}]*background:\s*\n?\s*radial-gradient/s);
     expect(cssSource).not.toMatch(/url\(/);
     // Glass card: frosted panel token + blur + large radius + 880px cap.
-    expect(cssSource).toMatch(/backdrop-filter: blur\(24px\)/);
-    expect(cssSource).toContain("border-radius: 24px");
-    expect(cssSource).toContain("rgb(var(--color-panel) / 0.6)");
+    expect(cssSource).toMatch(/backdrop-filter: blur\(28px\)/);
+    expect(cssSource).toContain("border-radius: 26px");
+    expect(cssSource).toContain("rgb(var(--color-panel) / 0.62)");
+    // 2026-09-24: no purple under the home shell — the accent family is remapped.
+    expect(cssSource).toMatch(
+      /\.creation-shell\s*{[^}]*--color-accent: var\(--color-art-primary\);/s,
+    );
     expect(cssSource).toContain("max-width: 880px");
   });
 
-  it("keeps spec chips on one scrollable line with the 44px submit pinned at the end", () => {
+  it("wraps spec pills (popovers are never clipped) with the submit pinned at the end", () => {
+    // 2026-09-24: a scroll container would clip the spec popovers.
+    expect(cssSource).toMatch(/\.generation-composer-chips\s*{[^}]*flex-wrap: wrap;/s);
+    expect(cssSource).not.toMatch(/\.generation-composer-chips\s*{[^}]*overflow-x: auto;/s);
+    expect(cssSource).toMatch(/\.gc-pill\s*{[^}]*white-space: nowrap;/s);
     expect(cssSource).toMatch(
-      /\.generation-composer-chips\s*{[^}]*flex-wrap: nowrap;[^}]*overflow-x: auto;/s,
+      /\.generation-composer-submit\s*{[^}]*flex: none;[^}]*min-height: 38px;/s,
     );
-    expect(cssSource).toMatch(/\.generation-composer-chips > \*\s*{[^}]*white-space: nowrap;/s);
-    expect(cssSource).toMatch(/\.generation-composer-submit\s*{[^}]*flex: 0 0 44px;/s);
   });
 
   it("pins the rail to column 1 and moves the center to column 2 on two-column tiers", () => {

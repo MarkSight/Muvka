@@ -23,6 +23,9 @@ vi.mock("@/components/settings/SettingsModal", () => ({ SettingsModal: () => nul
 import { api } from "@/lib/api";
 import ProjectsPage from "./page";
 
+// Desktop viewport: the unified sidebar auto-collapses below 1280px (sidebarCollapse.ts).
+window.innerWidth = 1440;
+
 const apiMock = vi.mocked(api);
 const t = DICTIONARIES.en;
 

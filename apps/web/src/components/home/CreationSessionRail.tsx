@@ -12,6 +12,7 @@
  * 44px touch target (min-h-11), visible focus, i18n labels and aria state.
  */
 
+import { useSidebarSlot } from "@/components/shell/sidebarCollapse";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import { Check, Lock, Pencil, Plus, Search, Star, Trash2, X } from "lucide-react";
@@ -57,6 +58,8 @@ export interface CreationSessionRailProps {
   onRetryLoad?: () => void;
   /** Shared AppSidebar supplies these fixed slots when true. */
   hideHeader?: boolean;
+  /** Sessions holding an unsent draft (草稿系统) — marked in the list. */
+  draftThreadIds?: ReadonlySet<string>;
 }
 
 export function CreationSessionPrimaryAction(props: {
@@ -64,10 +67,11 @@ export function CreationSessionPrimaryAction(props: {
   pending: boolean;
 }) {
   const { t } = useI18n();
+  const { collapsed } = useSidebarSlot();
   return (
     <button
       type="button"
-      className="btn-ghost min-h-11 w-full justify-start gap-2 px-3"
+      className={`rail-primary ${collapsed ? "justify-center px-0" : "justify-start px-3"}`}
       onClick={props.onNewThread}
       disabled={props.pending}
       aria-label={t.creationHomeNewSession}
@@ -86,11 +90,27 @@ export function CreationSessionSearch(props: {
   onQueryChange: (query: string) => void;
 }) {
   const { t } = useI18n();
+  const { collapsed, expand } = useSidebarSlot();
+  const [focusOnExpand, setFocusOnExpand] = useState(false);
+  if (collapsed) {
+    // Compact form: an icon that opens the full sidebar with the field focused.
+    return (
+      <button
+        type="button"
+        className="btn-ghost min-h-11 w-full justify-center px-0"
+        aria-label={t.creationHomeRailSearchOpen}
+        title={t.creationHomeRailSearchOpen}
+        onClick={() => {
+          setFocusOnExpand(true);
+          expand();
+        }}
+      >
+        <Search size={16} aria-hidden="true" />
+      </button>
+    );
+  }
   return (
-    <div
-      className="flex min-h-11 items-center gap-1.5 rounded-md border border-edge bg-surface px-2.5 focus-within:border-accent"
-      data-rail-collapsible
-    >
+    <div className="rail-search">
       <Search size={14} aria-hidden="true" className="shrink-0 text-zinc-500" />
       <input
         type="search"
@@ -98,6 +118,9 @@ export function CreationSessionSearch(props: {
         value={props.query}
         placeholder={t.creationHomeSearchPlaceholder}
         aria-label={t.creationHomeSearchPlaceholder}
+        // biome-ignore lint/a11y/noAutofocus: only after the user pressed the collapsed search icon.
+        autoFocus={focusOnExpand}
+        onBlur={() => setFocusOnExpand(false)}
         onChange={(event) => props.onQueryChange(event.target.value)}
       />
     </div>
@@ -107,6 +130,68 @@ export function CreationSessionSearch(props: {
 export function CreationSessionRail(props: CreationSessionRailProps) {
   const { t } = useI18n();
   const [rename, setRename] = useState<RenameState>(IDLE_RENAME);
+  const { collapsed, expand } = useSidebarSlot();
+
+  if (collapsed) {
+    // Icon column: every session stays one click away as a monogram chip
+    // (title in the accessible name/tooltip); edit actions live in the full list.
+    return (
+      <ul className="flex list-none flex-col items-center gap-1.5 py-1" data-rail-compact="true">
+        {props.loadError && (
+          <li>
+            <button
+              type="button"
+              className="rail-monogram"
+              data-tone="warning"
+              aria-label={
+                props.items.length > 0 ? t.creationHomeRailStale : t.creationHomeRailUnavailable
+              }
+              title={
+                props.items.length > 0 ? t.creationHomeRailStale : t.creationHomeRailUnavailable
+              }
+              onClick={() => (props.onRetryLoad ? props.onRetryLoad() : expand())}
+            >
+              !
+            </button>
+          </li>
+        )}
+        {props.items.map((item) => {
+          const title = item.title.trim() || t.creationHomeUntitledSession;
+          return (
+            <li key={item.id}>
+              <button
+                type="button"
+                className="rail-monogram"
+                data-favorite={item.favorite ? "true" : undefined}
+                data-draft={props.draftThreadIds?.has(item.id) ? "true" : undefined}
+                aria-label={title}
+                title={title}
+                aria-current={props.activeThreadId === item.id ? "true" : undefined}
+                onClick={() => props.onSelectThread(item.id)}
+              >
+                {Array.from(title)[0] ?? "·"}
+              </button>
+            </li>
+          );
+        })}
+        {props.hasMore && (
+          <li>
+            <button
+              type="button"
+              className="rail-monogram"
+              data-tone="muted"
+              aria-label={t.creationHomeLoadMore}
+              title={t.creationHomeLoadMore}
+              disabled={props.loadMorePending}
+              onClick={props.onLoadMore}
+            >
+              …
+            </button>
+          </li>
+        )}
+      </ul>
+    );
+  }
 
   function commitEdit(item: SessionRailItem) {
     const { state, submission } = commitRename(rename, item.title);
@@ -191,30 +276,44 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
                   </RailIconButton>
                 </div>
               ) : (
-                <>
+                // One row per session (2026-09-24): title with its scope and draft
+                // markers inline; the edit actions reveal on hover / keyboard
+                // focus instead of taking a second line.
+                <div
+                  className="rail-session"
+                  data-active={props.activeThreadId === item.id ? "true" : undefined}
+                >
                   <button
                     type="button"
-                    className="block w-full min-h-11 rounded-md px-2.5 py-2 text-left hover:bg-zinc-800/60"
+                    className="rail-session-select"
                     onClick={() => props.onSelectThread(item.id)}
                     title={item.title}
                     aria-current={props.activeThreadId === item.id ? "true" : undefined}
                   >
                     {/* Auto-titling fills the title asynchronously; the placeholder covers the untitled window. */}
-                    <span className="block truncate text-sm text-zinc-200">
+                    <span className="rail-session-title">
                       {item.title.trim() || t.creationHomeUntitledSession}
                     </span>
-                    <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
+                    <span className="rail-session-marks">
+                      {props.draftThreadIds?.has(item.id) && (
+                        <span className="rail-draft-badge" data-rail-draft="true">
+                          {t.creationDraftBadge}
+                        </span>
+                      )}
                       <SessionScopeBadge item={item} />
                     </span>
                   </button>
-                  <div className="flex items-center gap-0.5 pb-1 pl-1">
+                  <div
+                    className="rail-session-actions"
+                    data-favorite={item.favorite ? "true" : undefined}
+                  >
                     <RailIconButton
                       label={item.favorite ? t.creationHomeUnfavorite : t.creationHomeFavorite}
                       pressed={item.favorite}
                       onClick={() => props.onToggleFavorite(item.id, !item.favorite)}
                     >
                       <Star
-                        size={14}
+                        size={13}
                         aria-hidden="true"
                         className={item.favorite ? "fill-current text-amber-400" : ""}
                       />
@@ -229,17 +328,17 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
                         )
                       }
                     >
-                      <Pencil size={14} aria-hidden="true" />
+                      <Pencil size={13} aria-hidden="true" />
                     </RailIconButton>
                     <RailIconButton
                       label={t.creationHomeDelete}
                       danger
                       onClick={() => props.onDeleteRequest(item.id)}
                     >
-                      <Trash2 size={14} aria-hidden="true" />
+                      <Trash2 size={13} aria-hidden="true" />
                     </RailIconButton>
                   </div>
-                </>
+                </div>
               )}
             </li>
           );
@@ -330,7 +429,8 @@ function RailIconButton({
   return (
     <button
       type="button"
-      className={`btn-icon ${danger ? "hover:text-red-300" : ""} disabled:opacity-50`}
+      className="rail-icon"
+      data-danger={danger ? "true" : undefined}
       onClick={onClick}
       disabled={disabled}
       aria-label={label}

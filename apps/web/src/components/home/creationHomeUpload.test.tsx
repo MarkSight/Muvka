@@ -14,6 +14,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
+import { localCatalogFixture } from "@/lib/creationModelCatalog.fixture";
 import { CreationHomeShell } from "./CreationHomeShell";
 
 vi.mock("next/navigation", () => ({
@@ -97,6 +98,9 @@ beforeEach(() => {
   apiMock.mockReset();
   requestJsonMock.mockReset();
   requestJsonMock.mockImplementation((url: string) => {
+    if (url === "/api/generations/catalog") {
+      return Promise.resolve({ ok: true, data: { models: localCatalogFixture() } });
+    }
     if (typeof url === "string" && url.includes("requests=1")) {
       return Promise.resolve({
         ok: true,
@@ -168,6 +172,10 @@ describe("CreationHomeShell scope-aware upload (F-015)", () => {
       },
     ]);
     const { container } = renderShell();
+    // The catalog boots the draft onto the local H3 family first.
+    await waitFor(() =>
+      expect(container.querySelector('[data-chip="model"] button')).not.toBeNull(),
+    );
 
     const input = container.querySelector<HTMLInputElement>('input[type="file"]');
     if (!input) throw new Error("upload input missing");
@@ -179,12 +187,14 @@ describe("CreationHomeShell scope-aware upload (F-015)", () => {
       scope: { kind: "private" },
       files: [file],
     });
-    // The stored version becomes a draft reference (picker dedupe/role rules).
+    // 2026-09-24: one image on the text route advances the draft to the
+    // first-frame route and fills that slot (no role conflict to repair).
     await waitFor(() =>
       expect(container.querySelector('[data-reference-tray="true"]')).not.toBeNull(),
     );
-    expect(container.textContent).toContain("image/png");
-    expect(container.querySelector('[data-reference-role="reference_image"]')).not.toBeNull();
+    expect(container.querySelector('[data-reference-role="first_frame"]')).not.toBeNull();
+    expect(container.querySelector('form[data-mode="first"]')).not.toBeNull();
+    expect(container.querySelector("[data-capability-conflict]")).toBeNull();
     // No error feedback for a clean upload.
     expect(useFeedbackStore.getState().visible).toHaveLength(0);
   });

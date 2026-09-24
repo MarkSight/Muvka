@@ -21,6 +21,12 @@ const LOOPBACK = "127.0.0.1";
 const DEFAULT_PORT = 4520;
 const START_TIMEOUT_MS = 30_000;
 const HEALTH_TIMEOUT_MS = 5_000;
+/** How long a second launch waits for a first one that is still starting (it may be building). */
+const STARTUP_WAIT_MS = 10 * 60_000;
+const STARTUP_POLL_MS = 500;
+const HEALTH_ATTEMPTS = 3;
+/** Placeholder token of a reserved-but-not-yet-healthy lock (see reserveRuntimeLock). */
+const STARTING_TOKEN = "starting";
 const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
 
 export function resolveRuntimeLayout({ root = ROOT, env = process.env, home = homedir() } = {}) {
@@ -98,6 +104,84 @@ async function requestHealth(port, token, fetchImpl = fetch) {
   }
 }
 
+/**
+ * Identity probe for reuse: the lock's process must answer as this product with
+ * the lock's token. A version difference does NOT block reuse — the running
+ * service is the user's live session; the caller reports it as stale instead
+ * of failing the launch. A slow first answer is retried before giving up.
+ */
+async function probeIdentity(port, token, fetchImpl, sleep) {
+  for (let attempt = 0; attempt < HEALTH_ATTEMPTS; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
+    try {
+      const response = await fetchImpl(`http://${LOOPBACK}:${port}/api/runtime/health`, {
+        headers: { "x-markartland-runtime-token": token },
+        signal: controller.signal,
+      });
+      if (response.ok) {
+        const body = await response.json();
+        if (body?.product === PRODUCT && body?.token === token) return body;
+      }
+    } catch {
+      // Not answering yet — retried below.
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (attempt < HEALTH_ATTEMPTS - 1) await sleep(STARTUP_POLL_MS);
+  }
+  return null;
+}
+
+const defaultSleep = (ms) => new Promise((resolveDone) => setTimeout(resolveDone, ms));
+
+/**
+ * Opening MarkArtLand twice must be idempotent: when a service already runs for
+ * this data root it is reused, never rebuilt under (a rebuild wipes the live
+ * server's `.next`) and never an error.
+ *   - healthy lock owner → `{ kind: "reused", stale }` (stale = older version);
+ *   - another launch still starting (placeholder lock, live launcher pid) →
+ *     wait for it (it may be building) and reuse the result;
+ *   - lock of a dead process → removed, `null` (start a new one);
+ *   - live process that cannot prove product identity → error (never adopt or
+ *     kill an unknown process).
+ */
+export async function findReusableRuntime(
+  layout,
+  {
+    fetchImpl = fetch,
+    sleep = defaultSleep,
+    waitMs = STARTUP_WAIT_MS,
+    now = Date.now,
+    onWait = () => {},
+  } = {},
+) {
+  const deadline = now() + waitMs;
+  let announced = false;
+  for (;;) {
+    const locked = readLock(layout);
+    if (!locked) return null;
+    if (!processExists(locked.pid)) {
+      rmSync(layout.lockPath, { force: true });
+      return null;
+    }
+    if (locked.token === STARTING_TOKEN) {
+      if (now() >= deadline) {
+        throw new Error("Another MarkArtLand launch is still starting; try again once it is ready");
+      }
+      if (!announced) {
+        announced = true;
+        onWait();
+      }
+      await sleep(STARTUP_POLL_MS);
+      continue;
+    }
+    const health = await probeIdentity(locked.port, locked.token, fetchImpl, sleep);
+    if (health) return { kind: "reused", ...locked, stale: health.version !== VERSION };
+    throw new Error("Runtime lock belongs to a live process that does not prove product identity");
+  }
+}
+
 async function isPortAvailable(port) {
   return new Promise((resolveAvailable) => {
     const server = createServer();
@@ -124,7 +208,7 @@ function reserveRuntimeLock(layout) {
   try {
     writeFileSync(
       fd,
-      JSON.stringify({ product: PRODUCT, pid: process.pid, port: 0, token: "starting" }),
+      JSON.stringify({ product: PRODUCT, pid: process.pid, port: 0, token: STARTING_TOKEN }),
       "utf8",
     );
   } finally {
@@ -136,28 +220,36 @@ function reserveRuntimeLock(layout) {
 
 export async function acquireRuntimeInstance(
   layout,
-  { port = DEFAULT_PORT, fetchImpl = fetch } = {},
+  { port = DEFAULT_PORT, fetchImpl = fetch, sleep = defaultSleep, waitMs, onWait } = {},
 ) {
   mkdirSync(layout.dataRoot, { recursive: true });
+  for (;;) {
+    const reusable = await findReusableRuntime(layout, { fetchImpl, sleep, waitMs, onWait });
+    if (reusable) return reusable;
+    try {
+      reserveRuntimeLock(layout);
+    } catch (error) {
+      // Another launch reserved between our check and our reservation: wait for
+      // it and reuse its service instead of failing.
+      if (error?.code === "EEXIST") continue;
+      throw error;
+    }
+    return {
+      kind: "new",
+      pid: null,
+      port: await choosePort(port),
+      token: randomBytes(24).toString("hex"),
+    };
+  }
+}
+
+/** Drops a reservation this process made but will not start (e.g. its build failed). */
+export function releaseRuntimeReservation(layout, instance) {
+  if (instance?.kind !== "new") return;
   const locked = readLock(layout);
-  if (locked && processExists(locked.pid)) {
-    if (await requestHealth(locked.port, locked.token, fetchImpl))
-      return { kind: "reused", ...locked };
-    throw new Error("Runtime lock belongs to a live process that does not prove product identity");
+  if (locked && locked.pid === process.pid && locked.token === STARTING_TOKEN) {
+    rmSync(layout.lockPath, { force: true });
   }
-  if (locked) rmSync(layout.lockPath, { force: true });
-  try {
-    reserveRuntimeLock(layout);
-  } catch (error) {
-    if (error?.code === "EEXIST") throw new Error("Runtime startup is already in progress");
-    throw error;
-  }
-  return {
-    kind: "new",
-    pid: null,
-    port: await choosePort(port),
-    token: randomBytes(24).toString("hex"),
-  };
 }
 
 function appendLog(layout, value) {

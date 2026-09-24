@@ -21,6 +21,11 @@
 
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
+import {
+  CREATION_GENERATION_PROFILE_REGISTRY,
+  conformLegacyCreationOutput,
+  resolveCreationAvailability,
+} from "@/lib/server/creationGenerationRegistry";
 import { scheduleThreadTitleGeneration } from "@/lib/server/creationThreadTitle";
 import {
   DeriveRecipeError,
@@ -29,7 +34,6 @@ import {
   createGenerationRequest,
   ensureCreationGenerationTask,
 } from "@/lib/server/dataObjects/generationRequestCommands";
-import { enabledProviderConfigsForOwner } from "@/lib/server/providerConfigResolution";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { creationGenerationTaskInput } from "@/lib/server/taskSubmission";
 import {
@@ -38,21 +42,10 @@ import {
   generationRequests,
   mediaAssetVersions,
 } from "@markartland/db";
-import {
-  COMFYUI_LOCAL_GENERATION_PROFILES,
-  type GenerationProviderAvailabilityInput,
-} from "@markartland/providers";
-import type { GenerationCapabilityProfile, GenerationRecipe } from "@markartland/shared";
+import type { GenerationRecipe } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-
-// 2026-09-13: the composer connects ONLY to this deployment's local ComfyUI
-// (MiniMax H3 Config A, load-balanced across 3 GPUs) — the cloud vendor
-// profiles (hailuo-minimax/vidu/seedance) have no configured connection here
-// and are intentionally not offered; see COMFYUI_LOCAL_GENERATION_PROFILES.
-const GENERATION_PROFILE_REGISTRY: readonly GenerationCapabilityProfile[] =
-  COMFYUI_LOCAL_GENERATION_PROFILES;
 
 const DeriveBodySchema = z
   .object({
@@ -65,25 +58,6 @@ const DeriveBodySchema = z
     clientRequestId: z.string().min(1).max(128).optional(),
   })
   .strict();
-
-/**
- * Real availability, scoped to the signed-in user's own tier (personal →
- * system fallback — same precedence as every other job dispatch).
- */
-function resolveAvailability(
-  db: MarkArtLandDb,
-  userId: string,
-): GenerationProviderAvailabilityInput[] {
-  const enabled = new Set(
-    enabledProviderConfigsForOwner(db, userId).map((entry) => entry.config.providerId),
-  );
-  return [...new Set(GENERATION_PROFILE_REGISTRY.map((profile) => profile.providerId))].map(
-    (providerId) => ({
-      providerId,
-      state: enabled.has(providerId) ? ("connected" as const) : ("unavailable" as const),
-    }),
-  );
-}
 
 function failureResponse(failure: GenerationRequestFailure): NextResponse {
   switch (failure.kind) {
@@ -232,9 +206,10 @@ export async function POST(req: Request) {
     userId,
     threadId: source.threadId,
     clientRequestId: clientRequestId ?? `derive:${source.outputId}:${operation}:${Date.now()}`,
-    recipe: derivedRecipe,
-    capabilityProfiles: GENERATION_PROFILE_REGISTRY,
-    availability: resolveAvailability(db, userId),
+    // History frozen before a profile correction stays derivable.
+    recipe: conformLegacyCreationOutput(derivedRecipe),
+    capabilityProfiles: CREATION_GENERATION_PROFILE_REGISTRY,
+    availability: resolveCreationAvailability(db, userId),
     lineage: {
       parentRequestId: source.requestId,
       sourceCandidateId: source.outputId,

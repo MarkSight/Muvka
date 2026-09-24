@@ -95,7 +95,10 @@ export function ConnectionStatusLight({ projectId, className }: ConnectionStatus
         return (
           <span key={key} className="flex items-center gap-1" title={title}>
             <ConnectionDot busy={busy} color={color} />
-            <span className="whitespace-nowrap text-[10px] text-zinc-400 truncate max-w-[100px]">
+            <span
+              className="whitespace-nowrap text-[10px] text-zinc-400 truncate max-w-[100px]"
+              data-rail-collapsible
+            >
               {label}
             </span>
           </span>

@@ -10,7 +10,7 @@ import {
 } from "@markartland/db";
 import type { QualityEvidence } from "@markartland/shared";
 import { canonicalJsonStringify, newId, now } from "@markartland/shared";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { ContinuityQualityEvaluation } from "../continuityQualityEvaluator";
 import {
   type DomainFailure,
@@ -499,7 +499,9 @@ export function listDeliveryGateResults(
       .where(
         and(eq(deliveryGateResults.projectId, projectId), eq(deliveryGateResults.gateRunId, runId)),
       )
-      .orderBy(asc(deliveryGateResults.createdAt), asc(deliveryGateResults.id))
+      // Ties within one millisecond keep insertion order (rowid): the random
+      // `id` used to shuffle checks written in the same evaluation.
+      .orderBy(asc(deliveryGateResults.createdAt), asc(sql`rowid`))
       .all(),
   );
 }

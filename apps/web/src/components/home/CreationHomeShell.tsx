@@ -37,23 +37,36 @@ import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
 import { ErrorPage } from "@/components/ErrorPage";
 import { GenerationComposer } from "@/components/generation/GenerationComposer";
 import {
+  addReferences,
+  capabilityForRecipe,
+  modesForModality,
+  recommendedRecipe,
+  reconcileWithCatalog,
+} from "@/components/generation/creationCatalogModel";
+import {
   initialGenerationRecipe,
+  isPristineDraft,
   withRecipeInputs,
 } from "@/components/generation/creationComposerModel";
 import { AccountDock } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
+import { useSidebarCollapse, useSidebarSlot } from "@/components/shell/sidebarCollapse";
 import { api } from "@/lib/api";
 import { type StreamState, getGenerationStreamClient } from "@/lib/client/creationGenerationStream";
 import {
   type CreationRequestSummaryRow,
+  type GenerationRecordRow,
   type GenerationValidateResult,
   type MediaArchivePreview,
   candidateDownloadFilename,
   commitMediaArchive,
   createCreationThread,
+  fetchCreationModelCatalog,
+  fetchCreationRecords,
   fetchCreationTimelineRequests,
   isUploadedVersion,
   listCreationAssets,
+  polishPromptText,
   previewMediaArchive,
   submitGeneration,
   triggerMediaVersionDownload,
@@ -74,10 +87,18 @@ import type {
   GenerationRecipe,
 } from "@markartland/shared";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AtSign, PanelLeft, PanelRight, Upload } from "lucide-react";
+import { FolderKanban, PanelLeft, PanelRight } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { AssetPicker } from "./AssetPicker";
 import { CreationAssetInspector } from "./CreationAssetInspector";
 import { CreationScopeShelf } from "./CreationScopeShelf";
@@ -86,6 +107,12 @@ import {
   CreationSessionRail,
   CreationSessionSearch,
 } from "./CreationSessionRail";
+import {
+  type CreationRecordFilter,
+  CreationSpace,
+  type CreationSpaceDraft,
+  type CreationSpaceTab,
+} from "./CreationSpace";
 import { CreationTimeline } from "./CreationTimeline";
 import { CreationWorkspace } from "./CreationWorkspace";
 import {
@@ -99,6 +126,14 @@ import {
   pickerSelectionsFromRecipe,
 } from "./assetPickerModel";
 import { findAssetVersionById } from "./creationAssetInspectorModel";
+import {
+  NEW_SESSION_DRAFT,
+  isMeaningfulDraft,
+  listDrafts,
+  readDraft,
+  removeDraft,
+  saveDraft,
+} from "./creationDraftStore";
 import type { ScopeShelfProject } from "./creationScopeShelfModel";
 import type { TimelineOutputView, TimelineRequestView } from "./creationTimelineModel";
 import {
@@ -152,6 +187,47 @@ export function notifyHomeOperationError(message: string, mergeKey: string): voi
     message: message.trim() || mergeKey,
     mergeKey,
   });
+}
+
+/** Rail brand: the product name, or its logo mark in the icon column. */
+function HomeRailBrand() {
+  const { t } = useI18n();
+  const { collapsed } = useSidebarSlot();
+  if (collapsed) {
+    return (
+      <Link href="/" className="rail-logo-mark" aria-label={t.appName} title={t.appName}>
+        M
+      </Link>
+    );
+  }
+  return (
+    <Link href="/" className="rail-brand-name">
+      {t.appName}
+    </Link>
+  );
+}
+
+/**
+ * Rail primary actions: new session first, the projects entry right below —
+ * outside the brand row, so the collapse toggle never squeezes it.
+ */
+function HomeRailActions({ onNewThread }: { onNewThread: () => void }) {
+  const { t } = useI18n();
+  const { collapsed } = useSidebarSlot();
+  return (
+    <div className="rail-actions">
+      <CreationSessionPrimaryAction onNewThread={onNewThread} pending={false} />
+      <Link
+        href="/projects"
+        className={`rail-secondary ${collapsed ? "justify-center px-0" : ""}`}
+        aria-label={t.projects}
+        title={t.projects}
+      >
+        <FolderKanban size={15} aria-hidden="true" />
+        <span data-rail-collapsible>{t.projects}</span>
+      </Link>
+    </div>
+  );
 }
 
 export function CreationHomeShell({
@@ -216,7 +292,25 @@ export function CreationHomeShell({
   const [uploadPending, setUploadPending] = useState(false);
   const [generationStreamState, setGenerationStreamState] = useState<StreamState>("disconnected");
 
+  // --- 我的空间 (private creation space) view state -------------------------
+  const [centerView, setCenterView] = useState<"workspace" | "space">("workspace");
+  const [spaceTab, setSpaceTab] = useState<CreationSpaceTab>("records");
+  const [recordFilter, setRecordFilter] = useState<CreationRecordFilter>("all");
+  const [recordQuery, setRecordQuery] = useState("");
+  const deferredRecordQuery = useDeferredValue(recordQuery);
+
   const me = useQuery(currentUserQueryOptions());
+
+  // Model catalog (2026-09-24): the composer's options AND its defaults come
+  // from the registry the submit API resolves over — see
+  // lib/server/creationGenerationRegistry.ts.
+  const catalogQuery = useQuery({
+    queryKey: ["creationModelCatalog"],
+    queryFn: fetchCreationModelCatalog,
+    enabled: !!me.data?.user,
+    staleTime: 60_000,
+  });
+  const catalog = catalogQuery.data ?? (catalogQuery.isError ? [] : null);
   /** Owner of the persisted last-opened-thread key (refresh restore, D-005). */
   const meUserId = me.data?.user?.id ?? null;
 
@@ -273,13 +367,32 @@ export function CreationHomeShell({
     if (typeof window === "undefined") return;
     const stored = readLastOpenedThreadId(window.localStorage, meUserId);
     const restorable = restorableThreadId(stored, threadItems);
-    if (restorable) setActiveThreadId(restorable);
+    if (restorable) {
+      setActiveThreadId(restorable);
+      loadDraftRef.current(restorable);
+    } else if (!bootDraftLoadedRef.current) {
+      // No session to restore: bring back the unsent new-session draft.
+      bootDraftLoadedRef.current = true;
+      loadDraftRef.current(null);
+    }
   }, [meUserId, threadsQuery.isPending, threadItems, activeThreadId]);
 
   useEffect(() => {
     if (!meUserId || !activeThreadId || typeof window === "undefined") return;
     writeLastOpenedThreadId(window.localStorage, meUserId, activeThreadId);
   }, [meUserId, activeThreadId]);
+
+  // Boot the pristine draft from the catalog's recommended, legal defaults —
+  // the user never has to re-pick a model or spec before the first send.
+  useEffect(() => {
+    if (!catalogQuery.data || catalogQuery.data.length === 0) return;
+    const models = catalogQuery.data;
+    setDraftRecipe((current) =>
+      isPristineDraft(current) && current.selection.policy === "auto"
+        ? recommendedRecipe(models, current.modality, current)
+        : reconcileWithCatalog(models, current),
+    );
+  }, [catalogQuery.data]);
 
   // D-003 shelf cards: recent projects; trashed rows never reach the shelf.
   const projectsQuery = useQuery({
@@ -340,7 +453,7 @@ export function CreationHomeShell({
   const pickerItems = useMemo<AssetPickerItem[]>(
     () =>
       (assetsQuery.data?.pages ?? []).reduce<AssetPickerItem[]>(
-        (merged, page) => mergeAssetPage(merged, page.items),
+        (merged, page) => mergeAssetPage(merged, page.items ?? []),
         [],
       ),
     [assetsQuery.data],
@@ -466,15 +579,93 @@ export function CreationHomeShell({
    * thread-selection event without intercepting it; internal state is
    * always updated regardless.
    */
+  /** A new draft starts from the catalog recommendation when it is loaded. */
+  const catalogModels = catalogQuery.data;
+  const freshDraft = useCallback(
+    (modality: GenerationRecipe["modality"] = "video", base?: GenerationRecipe) =>
+      catalogModels && catalogModels.length > 0
+        ? recommendedRecipe(catalogModels, modality, base)
+        : initialGenerationRecipe(modality),
+    [catalogModels],
+  );
+
+  // --- Draft system (草稿系统, creationDraftStore.ts) -------------------------
+  // The live draft is autosaved to its session slot; every context switch
+  // flushes the current slot first and then loads the target slot, so a
+  // prompt typed for one session never leaks into another and nothing is lost.
+  const [draftsVersion, setDraftsVersion] = useState(0);
+  const liveDraftRef = useRef({
+    threadId: activeThreadId,
+    recipe: draftRecipe,
+    scope: draftScope,
+  });
+  liveDraftRef.current = { threadId: activeThreadId, recipe: draftRecipe, scope: draftScope };
+  const draftStorage = typeof window === "undefined" ? undefined : window.localStorage;
+
+  const flushDraft = useCallback(() => {
+    if (!meUserId) return;
+    const live = liveDraftRef.current;
+    saveDraft(draftStorage, meUserId, live.threadId, live.recipe, live.scope);
+    setDraftsVersion((version) => version + 1);
+  }, [meUserId, draftStorage]);
+
+  const loadDraft = useCallback(
+    (threadId: string | null) => {
+      const stored = meUserId ? readDraft(draftStorage, meUserId, threadId) : null;
+      if (stored) {
+        setDraftRecipe(
+          catalogModels && catalogModels.length > 0
+            ? reconcileWithCatalog(catalogModels, stored.recipe)
+            : stored.recipe,
+        );
+        if (!threadId) setDraftScope(stored.scope);
+      } else {
+        setDraftRecipe(freshDraft(liveDraftRef.current.recipe.modality));
+        if (!threadId) setDraftScope({ kind: "private" });
+      }
+      setValidateResult(null);
+      setSubmitConflicts([]);
+      setSubmitError(null);
+    },
+    [meUserId, draftStorage, catalogModels, freshDraft],
+  );
+  const loadDraftRef = useRef(loadDraft);
+  loadDraftRef.current = loadDraft;
+  const bootDraftLoadedRef = useRef(false);
+
+  useEffect(() => {
+    if (!meUserId) return;
+    const timer = setTimeout(() => {
+      saveDraft(draftStorage, meUserId, activeThreadId, draftRecipe, draftScope);
+      setDraftsVersion((version) => version + 1);
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [meUserId, draftStorage, activeThreadId, draftRecipe, draftScope]);
+
+  // `draftsVersion` bumps after every save/removal, re-reading storage.
+  const drafts = useMemo(
+    () => (meUserId && draftsVersion >= 0 ? listDrafts(draftStorage, meUserId) : []),
+    [meUserId, draftStorage, draftsVersion],
+  );
+  const draftThreadIds = useMemo(
+    () => new Set(drafts.map((draft) => draft.slot).filter((slot) => slot !== NEW_SESSION_DRAFT)),
+    [drafts],
+  );
+
   const openThread = useCallback(
-    (threadId: string) => {
+    (threadId: string, options: { keepDraft?: boolean } = {}) => {
+      if (!options.keepDraft && threadId !== liveDraftRef.current.threadId) {
+        flushDraft();
+        loadDraft(threadId);
+      }
       setActiveThreadId(threadId);
+      setCenterView("workspace");
       onThreadSelect?.(threadId);
       setDrawers((current) =>
         current.historyOpen ? resolveExclusiveDrawer(current, "history", false) : current,
       );
     },
-    [onThreadSelect],
+    [onThreadSelect, flushDraft, loadDraft],
   );
 
   /**
@@ -484,12 +675,11 @@ export function CreationHomeShell({
    * the previous timeline visibly active.
    */
   const startNewDraft = useCallback(() => {
+    flushDraft();
     setActiveThreadId(null);
-    setDraftRecipe(initialGenerationRecipe());
-    setDraftScope({ kind: "private" });
-    setValidateResult(null);
-    setSubmitConflicts([]);
-    setSubmitError(null);
+    setCenterView("workspace");
+    // The unsent new-session draft (if any) comes back; else a fresh card.
+    loadDraft(null);
     setPendingDeleteId(null);
     setDrawers((current) =>
       current.historyOpen ? resolveExclusiveDrawer(current, "history", false) : current,
@@ -497,7 +687,7 @@ export function CreationHomeShell({
     if (meUserId && typeof window !== "undefined") {
       writeLastOpenedThreadId(window.localStorage, meUserId, null);
     }
-  }, [meUserId]);
+  }, [meUserId, flushDraft, loadDraft]);
 
   const renameThread = useMutation({
     mutationFn: (input: { id: string; title: string }) =>
@@ -526,10 +716,13 @@ export function CreationHomeShell({
     onSuccess: (_data, deletedThreadId) => {
       setPendingDeleteId(null);
       void invalidateThreads().catch(() => {});
+      if (meUserId) {
+        removeDraft(draftStorage, meUserId, deletedThreadId);
+        setDraftsVersion((version) => version + 1);
+      }
       if (activeThreadId === deletedThreadId) {
         setActiveThreadId(null);
-        setDraftRecipe(initialGenerationRecipe());
-        setDraftScope({ kind: "private" });
+        loadDraft(null);
       }
       // 刷新恢复的真相是服务端列表——被删除的会话不再可恢复。
       if (meUserId && typeof window !== "undefined") {
@@ -554,12 +747,16 @@ export function CreationHomeShell({
   const handleValidateRequest = useCallback(
     async (recipe: GenerationRecipe) => {
       try {
+        const result = await validateGenerationDraft({
+          scope: draftScope,
+          threadId: activeThreadId ?? undefined,
+          recipe,
+        });
+        // A malformed answer is "no remote answer", never a crash in the card.
         setValidateResult(
-          await validateGenerationDraft({
-            scope: draftScope,
-            threadId: activeThreadId ?? undefined,
-            recipe,
-          }),
+          result && typeof result.valid === "boolean" && Array.isArray(result.allCapabilities)
+            ? result
+            : null,
         );
       } catch {
         setValidateResult(null);
@@ -568,11 +765,19 @@ export function CreationHomeShell({
     [draftScope, activeThreadId],
   );
 
-  // D-017: the first legal profile from the validate precheck drives the UI.
-  // While the draft is illegal (e.g. the very first video draft), the spec bar
-  // still renders the real matrix for the draft's modality (D-009) so the
-  // user can steer into a legal combination instead of a degenerate fallback.
-  const composerCapability = useMemo(
+  // 2026-09-24: the catalog decides the capability the composer renders — the
+  // pinned family profile for the draft's route — so options are right before
+  // the first validate round-trip. Without a catalog (load failure) the
+  // D-017 validate-derived projection is the fallback: the first legal
+  // profile, or the real matrix of the draft's own modality while illegal.
+  const catalogCapability = useMemo(
+    () =>
+      catalogModels && catalogModels.length > 0
+        ? capabilityForRecipe(catalogModels, draftRecipe)
+        : null,
+    [catalogModels, draftRecipe],
+  );
+  const validateCapability = useMemo(
     () =>
       validateResult
         ? validateResult.valid
@@ -586,12 +791,31 @@ export function CreationHomeShell({
         : null,
     [validateResult],
   );
+  const composerCapability = catalogCapability ?? validateCapability;
 
   /**
    * D-002 #6 first-submission closure: create the thread for the chosen draft
    * scope (uncommitted sessions only), freeze the request via POST
    * /api/generations and switch to the timeline IN PLACE — never a navigation.
    */
+  const nextTurnDraft = useCallback(
+    (recipe: GenerationRecipe): GenerationRecipe => {
+      const { seed: _seed, ...controls } = recipe.controls;
+      const cleared = {
+        ...recipe,
+        prompt: { ...recipe.prompt, text: "" },
+        inputs: [],
+        controls,
+      } as GenerationRecipe;
+      if (!catalogModels || catalogModels.length === 0)
+        return initialGenerationRecipe(recipe.modality);
+      return recipe.mode === "text"
+        ? cleared
+        : recommendedRecipe(catalogModels, recipe.modality, cleared);
+    },
+    [catalogModels],
+  );
+
   const submitDraft = useCallback(
     async (recipe: GenerationRecipe, requestId: string) => {
       setSubmitPending(true);
@@ -617,18 +841,35 @@ export function CreationHomeShell({
         // send in the same thread reused the same query key and would
         // otherwise sit stale until the next poll tick or reload.
         void queryClient.invalidateQueries({ queryKey: ["creationTimeline", threadId] });
-        openThread(threadId);
+        // The sent draft is done: clear the slot it lived in ("new" for a
+        // first submission), then land on the session with the next-turn card.
+        if (meUserId) {
+          removeDraft(draftStorage, meUserId, activeThreadId);
+          setDraftsVersion((version) => version + 1);
+        }
+        openThread(threadId, { keepDraft: true });
         // Sent: clear the composer for the next turn, same as a chat input —
         // otherwise the prompt/references from the just-submitted request
         // linger and look like the send silently did nothing.
-        setDraftRecipe(initialGenerationRecipe(recipe.modality, composerCapability));
+        // The model, route-independent spec and negative prompt carry over
+        // (shots of one scene share them); prompt, references and seed reset.
+        setDraftRecipe(nextTurnDraft(recipe));
       } catch {
         setSubmitError("failed");
       } finally {
         setSubmitPending(false);
       }
     },
-    [activeThreadId, composerCapability, draftScope, invalidateThreads, openThread, queryClient],
+    [
+      activeThreadId,
+      draftScope,
+      draftStorage,
+      invalidateThreads,
+      meUserId,
+      nextTurnDraft,
+      openThread,
+      queryClient,
+    ],
   );
 
   const validateConflicts = validateResult && !validateResult.valid ? validateResult.conflicts : [];
@@ -637,29 +878,44 @@ export function CreationHomeShell({
   // The picker model dedupes (same version + same role) and renumbers; the
   // recipe's frozenHash stays a client placeholder that the submit API
   // overwrites from the version row (D-024 服务端裁决).
-  const handleAddToReferences = useCallback((asset: AssetPickerItem, role: GenerationInputRole) => {
-    setDraftRecipe((current) =>
-      withRecipeInputs(current, appendPickerSelection(current.inputs, asset, role)),
-    );
-  }, []);
+  // 2026-09-24: references go through the catalog model, which assigns the
+  // role the route needs and advances the route (text → first frame →
+  // multi-reference). A picker role other than the inferred pool role is an
+  // explicit user choice and is honoured as a slot.
+  const addDraftReferences = useCallback(
+    (items: { id: string; mediaType: string }[], role?: GenerationInputRole) => {
+      setDraftRecipe((current) => {
+        if (!catalogModels || catalogModels.length === 0) {
+          return withRecipeInputs(
+            current,
+            items.reduce(
+              (inputs, item) =>
+                appendPickerSelection(inputs, item, role ?? inferReferenceRole(item.mediaType)),
+              current.inputs,
+            ),
+          );
+        }
+        const slot = role && !role.startsWith("reference_") ? role : undefined;
+        return addReferences(catalogModels, current, items, slot);
+      });
+    },
+    [catalogModels],
+  );
+
+  const handleAddToReferences = useCallback(
+    (asset: AssetPickerItem, role: GenerationInputRole) => {
+      addDraftReferences([{ id: asset.id, mediaType: asset.mediaType }], role);
+    },
+    [addDraftReferences],
+  );
 
   const handleUseOutputAsReference = useCallback(
     (output: TimelineOutputView, request: TimelineRequestView) => {
       const versionId = output.mediaVersionId;
       if (!versionId) return;
-      const role = inferReferenceRole(output.mediaKind ?? request.modality);
-      setDraftRecipe((current) =>
-        withRecipeInputs(
-          current,
-          appendPickerSelection(
-            current.inputs,
-            { id: versionId, mediaType: output.mediaKind ?? request.modality },
-            role,
-          ),
-        ),
-      );
+      addDraftReferences([{ id: versionId, mediaType: output.mediaKind ?? request.modality }]);
     },
-    [],
+    [addDraftReferences],
   );
 
   // T037: "archive to project" from a candidate card lands the version in the
@@ -735,6 +991,49 @@ export function CreationHomeShell({
     [handleDeriveAction],
   );
 
+  /**
+   * AI 润色: one text-model call with the chosen family's skill injected
+   * server-side. Failures go to the Feedback owner; the draft is untouched.
+   */
+  const handlePolish = useCallback(
+    async (recipe: GenerationRecipe, familyId: string): Promise<string | null> => {
+      const kinds = { image: 0, video: 0, audio: 0 };
+      for (const input of recipe.inputs) {
+        if (input.role === "reference_video" || input.role === "edit_target") kinds.video += 1;
+        else if (input.role === "reference_audio") kinds.audio += 1;
+        else kinds.image += 1;
+      }
+      const video = recipe.modality === "video" ? recipe.output.video : null;
+      try {
+        const result = await polishPromptText({
+          text: recipe.prompt.text,
+          familyId,
+          modality: recipe.modality,
+          mode: recipe.mode,
+          references: kinds,
+          ...(video
+            ? {
+                durationSec: video.durationSec,
+                aspect: video.aspect,
+                nativeAudio: video.audioIntent === "native",
+              }
+            : { aspect: recipe.modality === "image" ? recipe.output.image.aspect : undefined }),
+        });
+        if (result.ok) return result.text;
+        notifyHomeOperationError(
+          result.reason === "text_model_unavailable"
+            ? t.generationComposerPolishNoModel
+            : t.generationComposerPolishFailed,
+          "creation-polish",
+        );
+      } catch {
+        notifyHomeOperationError(t.generationComposerPolishFailed, "creation-polish");
+      }
+      return null;
+    },
+    [t],
+  );
+
   // --- C-008 archive preview/commit (T-E06-F08-038) --------------------------
   const handleArchivePreview = useCallback(async (versionId: string, projectId: string) => {
     setArchivePending(true);
@@ -777,7 +1076,7 @@ export function CreationHomeShell({
    * existing references survive a failed upload untouched.
    */
   const handleUploadFiles = useCallback(
-    async (files: FileList | null) => {
+    async (files: FileList | null, slotRole?: GenerationInputRole) => {
       const selected = files ? Array.from(files) : [];
       if (selected.length === 0) return;
       setUploadPending(true);
@@ -785,19 +1084,9 @@ export function CreationHomeShell({
         const versions = await uploadCreationAssets({ scope: draftScope, files: selected });
         const stored = versions.filter(isUploadedVersion);
         if (stored.length > 0) {
-          setDraftRecipe((current) =>
-            withRecipeInputs(
-              current,
-              stored.reduce(
-                (inputs, version) =>
-                  appendPickerSelection(
-                    inputs,
-                    { id: version.id, mediaType: version.type },
-                    inferReferenceRole(version.mediaKind),
-                  ),
-                current.inputs,
-              ),
-            ),
+          addDraftReferences(
+            stored.map((version) => ({ id: version.id, mediaType: version.type })),
+            slotRole,
           );
         }
         for (const result of versions) {
@@ -814,7 +1103,7 @@ export function CreationHomeShell({
         setUploadPending(false);
       }
     },
-    [draftScope, t],
+    [addDraftReferences, draftScope, t],
   );
 
   /**
@@ -834,45 +1123,156 @@ export function CreationHomeShell({
   }, []);
 
   // D-012: the central slot keeps accepting `children` (custom content wins
-  // over the default workspace wiring below). The composer is framed with the
-  // card's square quick actions (upload / reference, 20260912) — they open the
-  // asset drawer on the matching tab; the composer keeps its props contract.
+  // over the default workspace wiring below). The composer owns its own
+  // reference slots now; "from library" opens the asset drawer.
   const openAssetsDrawer = useCallback((tab: AssetPickerTab) => {
     setPickerTab(tab);
     setArchivePreview(null);
     openDrawer("assets", true);
   }, []);
 
-  const centralContent = children ?? (
-    <CreationWorkspace
-      restorePhase="ready"
-      activeThreadId={activeThreadId}
-      composer={
-        <div className="creation-composer-frame">
-          <div className="creation-composer-actions">
-            <button
-              type="button"
-              className="creation-composer-action"
-              aria-label={t.creationHomeUploadAsset}
-              title={t.creationHomeUploadAsset}
-              onClick={() => openAssetsDrawer("upload")}
-            >
-              <Upload size={17} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="creation-composer-action"
-              aria-label={t.creationHomeAddReference}
-              title={t.creationHomeAddReference}
-              onClick={() => openAssetsDrawer("private")}
-            >
-              <AtSign size={17} aria-hidden="true" />
-            </button>
-          </div>
+  // --- 我的空间: records / private assets / drafts ----------------------------
+  const spaceVisible = centerView === "space" && !children;
+  const recordsQuery = useInfiniteQuery({
+    queryKey: ["creationRecords", recordFilter, deferredRecordQuery],
+    queryFn: ({ pageParam }) =>
+      fetchCreationRecords({
+        status: recordFilter,
+        query: deferredRecordQuery,
+        cursor: pageParam || null,
+      }),
+    initialPageParam: "",
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled: !!me.data?.user && spaceVisible && spaceTab === "records",
+  });
+  const records = useMemo(
+    () => (recordsQuery.data?.pages ?? []).flatMap((page) => page.items),
+    [recordsQuery.data],
+  );
+  const spaceAssetsQuery = useInfiniteQuery({
+    queryKey: ["creationSpaceAssets"],
+    queryFn: ({ pageParam }) => listCreationAssets({ tab: "private", cursor: pageParam || null }),
+    initialPageParam: "",
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled: !!me.data?.user && spaceVisible && spaceTab === "assets",
+  });
+  const spaceAssets = useMemo<AssetPickerItem[]>(
+    () =>
+      (spaceAssetsQuery.data?.pages ?? []).reduce<AssetPickerItem[]>(
+        (merged, page) => mergeAssetPage(merged, page.items ?? []),
+        [],
+      ),
+    [spaceAssetsQuery.data],
+  );
+  const spaceDrafts = useMemo<CreationSpaceDraft[]>(
+    () =>
+      drafts.map((draft) => ({
+        slot: draft.slot,
+        prompt: draft.recipe.prompt.text,
+        sessionTitle:
+          draft.slot === NEW_SESSION_DRAFT
+            ? null
+            : threadItems.find((item) => item.id === draft.slot)?.title.trim() ||
+              t.creationHomeUntitledSession,
+        modality: draft.recipe.modality,
+        referenceCount: draft.recipe.inputs.length,
+        updatedAt: draft.updatedAt,
+      })),
+    [drafts, threadItems, t],
+  );
+
+  const retryRecord = useCallback(
+    async (record: GenerationRecordRow) => {
+      const failed = record.outputs.find((output) => output.state === "failed");
+      if (!failed) return;
+      try {
+        const result = await createDerivation({
+          sourceCandidateId: failed.id,
+          operation: "regenerate",
+          clientRequestId: `retry-${crypto.randomUUID()}`,
+        });
+        void queryClient.invalidateQueries({ queryKey: ["creationRecords"] });
+        void queryClient.invalidateQueries({ queryKey: ["creationTimeline", result.threadId] });
+        useFeedbackStore.getState().notify({
+          tone: "success",
+          message: t.creationSpaceRetried,
+          mergeKey: "creation-retry",
+        });
+      } catch (err) {
+        notifyHomeOperationError(taskSubmissionErrorMessage(err, t), "creation-retry");
+      }
+    },
+    [queryClient, t],
+  );
+
+  const reuseInWorkspace = useCallback(
+    (items: { id: string; mediaType: string }[]) => {
+      addDraftReferences(items);
+      setCenterView("workspace");
+    },
+    [addDraftReferences],
+  );
+
+  const spaceContent = (
+    <CreationSpace
+      tab={spaceTab}
+      onTabChange={setSpaceTab}
+      records={records}
+      recordFilter={recordFilter}
+      onRecordFilterChange={setRecordFilter}
+      recordQuery={recordQuery}
+      onRecordQueryChange={setRecordQuery}
+      recordsLoading={recordsQuery.isPending}
+      recordsError={recordsQuery.isError}
+      onRecordsRetry={() => void recordsQuery.refetch()}
+      recordsHasMore={recordsQuery.hasNextPage ?? false}
+      onRecordsLoadMore={() => void recordsQuery.fetchNextPage().catch(() => {})}
+      onOpenSession={(threadId) => openThread(threadId)}
+      onRetryRecord={(record) => void retryRecord(record)}
+      onUseRecordOutput={(versionId, mediaKind) =>
+        reuseInWorkspace([{ id: versionId, mediaType: mediaKind }])
+      }
+      assets={spaceAssets}
+      assetsLoading={spaceAssetsQuery.isPending}
+      assetsError={spaceAssetsQuery.isError}
+      onAssetsRetry={() => void spaceAssetsQuery.refetch()}
+      assetsHasMore={spaceAssetsQuery.hasNextPage ?? false}
+      onAssetsLoadMore={() => void spaceAssetsQuery.fetchNextPage().catch(() => {})}
+      onUseAsset={(asset) => reuseInWorkspace([{ id: asset.id, mediaType: asset.mediaType }])}
+      onDownloadAsset={(asset) =>
+        triggerMediaVersionDownload(
+          asset.id,
+          candidateDownloadFilename({
+            mediaKind: asset.mediaKind,
+            ordinal: 0,
+            mediaVersionId: asset.id,
+          }),
+        )
+      }
+      drafts={spaceDrafts}
+      onContinueDraft={(slot) => (slot === NEW_SESSION_DRAFT ? startNewDraft() : openThread(slot))}
+      onDeleteDraft={(slot) => {
+        if (!meUserId) return;
+        removeDraft(draftStorage, meUserId, slot === NEW_SESSION_DRAFT ? null : slot);
+        setDraftsVersion((version) => version + 1);
+      }}
+    />
+  );
+
+  const centralContent =
+    children ??
+    (spaceVisible ? (
+      spaceContent
+    ) : (
+      <CreationWorkspace
+        restorePhase="ready"
+        activeThreadId={activeThreadId}
+        composer={
           <GenerationComposer
             recipe={draftRecipe}
             onRecipeChange={setDraftRecipe}
             capability={composerCapability}
+            catalog={catalog}
             remoteConflicts={[...validateConflicts, ...submitConflicts]}
             submitPending={submitPending}
             submitError={submitError}
@@ -880,41 +1280,49 @@ export function CreationHomeShell({
             onSubmit={submitDraft}
             onUpload={handleUploadFiles}
             uploadPending={uploadPending}
+            onOpenLibrary={() => openAssetsDrawer("private")}
+            onPolish={handlePolish}
+            draftSaved={isMeaningfulDraft(draftRecipe)}
           />
-        </div>
-      }
-      scopeShelf={
-        <CreationScopeShelf
-          committed={false}
-          selectedScope={draftScope}
-          projects={scopeProjects}
-          onScopeChange={setDraftScope}
-          onCreateProject={() => router.push("/projects")}
-        />
-      }
-      scopeChip={
-        activeScope ? (
-          <CreationScopeShelf committed selectedScope={activeScope} projects={scopeProjects} />
-        ) : undefined
-      }
-      timeline={
-        // T-E06-F07-037: real request digests; candidate outputs render from
-        // rows once the outputs read endpoint lands (aggregation ready).
-        <CreationTimeline
-          requests={timelineRequests}
-          hasMore={timelineQuery.hasNextPage ?? false}
-          loadMorePending={timelineQuery.isFetchingNextPage}
-          onLoadMore={() => void timelineQuery.fetchNextPage().catch(() => {})}
-          onDownload={handleDownload}
-          onUseAsReference={handleUseOutputAsReference}
-          onArchive={handleArchiveCandidate}
-          onVariant={handleVariant}
-          onExtend={handleExtend}
-          onRegenerate={handleRegenerate}
-        />
-      }
-    />
-  );
+        }
+        scopeShelf={
+          <CreationScopeShelf
+            committed={false}
+            selectedScope={draftScope}
+            projects={scopeProjects}
+            onScopeChange={setDraftScope}
+            onCreateProject={() => router.push("/projects")}
+          />
+        }
+        scopeChip={
+          activeScope ? (
+            <CreationScopeShelf committed selectedScope={activeScope} projects={scopeProjects} />
+          ) : undefined
+        }
+        timeline={
+          // T-E06-F07-037: real request digests; candidate outputs render from
+          // rows once the outputs read endpoint lands (aggregation ready).
+          <CreationTimeline
+            requests={timelineRequests}
+            hasMore={timelineQuery.hasNextPage ?? false}
+            loadMorePending={timelineQuery.isFetchingNextPage}
+            onLoadMore={() => void timelineQuery.fetchNextPage().catch(() => {})}
+            onDownload={handleDownload}
+            onUseAsReference={handleUseOutputAsReference}
+            onArchive={handleArchiveCandidate}
+            onVariant={handleVariant}
+            // Extend only where a model can do it (local H3 cannot) — otherwise
+            // the card explains the action is unavailable instead of a 422.
+            onExtend={
+              !catalogModels || modesForModality(catalogModels, "video").includes("extend")
+                ? handleExtend
+                : undefined
+            }
+            onRegenerate={handleRegenerate}
+          />
+        }
+      />
+    ));
 
   // T-E06-F08-038: when the page does not inject an inspector, the shell
   // composes the default inspector with the asset picker (D-012 tree).
@@ -962,6 +1370,7 @@ export function CreationHomeShell({
   // (drawer below 768); the asset inspector is an overlay slide-over at
   // every tier, so its visibility is purely drawer-driven.
   const railMode = resolveRailMode(tier);
+  const railCollapse = useSidebarCollapse();
   const railVisible = railMode === "persistent" || drawers.historyOpen;
   const inspectorVisible = drawers.assetsOpen;
   const scrimVisible =
@@ -1025,6 +1434,7 @@ export function CreationHomeShell({
     <div
       className="creation-shell"
       data-tier={tier}
+      data-rail-collapsed={railMode === "persistent" && railCollapse.collapsed ? "true" : "false"}
       data-rail-drawer={drawers.historyOpen ? "true" : "false"}
       data-inspector-open={drawers.assetsOpen ? "true" : "false"}
       onKeyDown={(event) => {
@@ -1047,6 +1457,30 @@ export function CreationHomeShell({
           </button>
         )}
         <span className="creation-topbar-title">{t.appName}</span>
+        {!children && (
+          <div className="creation-view-switch" role="tablist" aria-label={t.creationViewSpace}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={centerView === "workspace"}
+              className="creation-view-option"
+              onClick={() => setCenterView("workspace")}
+            >
+              {t.creationViewWorkspace}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={centerView === "space"}
+              className="creation-view-option"
+              data-view-option="space"
+              onClick={() => setCenterView("space")}
+            >
+              {t.creationViewSpace}
+              {drafts.length > 0 && <span className="creation-view-dot" aria-hidden="true" />}
+            </button>
+          </div>
+        )}
         <div className="ml-auto flex items-center gap-3">
           <button
             type="button"
@@ -1069,17 +1503,9 @@ export function CreationHomeShell({
         ariaHidden={!railVisible}
         inert={!railVisible}
         panelRef={railDrawerRef}
-        brand={
-          <div className="space-y-1">
-            <Link href="/" className="block truncate text-sm font-semibold text-white">
-              {t.appName}
-            </Link>
-            <Link href="/projects" className="btn-ghost min-h-9 w-full justify-start px-2 text-xs">
-              {t.projects}
-            </Link>
-          </div>
-        }
-        primaryAction={<CreationSessionPrimaryAction onNewThread={startNewDraft} pending={false} />}
+        collapsible={railMode === "persistent"}
+        brand={<HomeRailBrand />}
+        primaryAction={<HomeRailActions onNewThread={startNewDraft} />}
         search={<CreationSessionSearch query={searchQuery} onQueryChange={setSearchQuery} />}
         navigation={
           <CreationSessionRail
@@ -1105,6 +1531,7 @@ export function CreationHomeShell({
             onLoadMore={() => void threadsQuery.fetchNextPage().catch(() => {})}
             loadError={threadsQuery.isError}
             onRetryLoad={() => void threadsQuery.refetch()}
+            draftThreadIds={draftThreadIds}
           />
         }
         status={<ConnectionStatusLight />}

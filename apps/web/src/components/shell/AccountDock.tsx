@@ -97,12 +97,18 @@ export function AccountDock({ projectId }: { projectId?: string }) {
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-700 text-xs font-medium text-zinc-300">
             {initials}
           </span>
-          <span className="flex-1 truncate text-left">{user.name}</span>
+          <span className="flex-1 truncate text-left" data-rail-collapsible>
+            {user.name}
+          </span>
           {user.role && user.role !== "user" && (
-            <span className="text-[10px] uppercase text-zinc-400">{user.role}</span>
+            <span className="text-[10px] uppercase text-zinc-400" data-rail-collapsible>
+              {user.role}
+            </span>
           )}
           {user.preview && (
-            <span className="text-[10px] uppercase text-amber-400">{t.previewMode}</span>
+            <span className="text-[10px] uppercase text-amber-400" data-rail-collapsible>
+              {t.previewMode}
+            </span>
           )}
         </button>
 

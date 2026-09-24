@@ -213,7 +213,14 @@ describe("CreationHome a11y: state and live regions (D-010)", () => {
 describe("CreationHome a11y: creationHome.css contracts (D-010/D-011)", () => {
   it("declares 44px touch targets for the new controls", () => {
     const count = (cssSource.match(/min-height: 44px/g) ?? []).length;
-    expect(count).toBeGreaterThanOrEqual(15);
+    expect(count).toBeGreaterThanOrEqual(12);
+    // 2026-09-24 flat controls: the visible pill is 30–36px, an invisible
+    // pseudo layer keeps each composer target 44px tall.
+    const hitLayer = /(\.gc-pill::after[\s\S]*?)\{([^}]*)\}/.exec(cssSource);
+    expect(hitLayer?.[1]).toContain(".gc-route::after");
+    expect(hitLayer?.[1]).toContain(".gc-choice::after");
+    expect(hitLayer?.[1]).toContain(".generation-composer-submit::after");
+    expect(hitLayer?.[2]).toContain("min-height: 44px");
   });
 
   it("keeps the reduced-motion block for animated drawers", () => {

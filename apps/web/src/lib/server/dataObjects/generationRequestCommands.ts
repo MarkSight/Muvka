@@ -881,3 +881,95 @@ function getGenerationThreadAccess(
   if (project.user_id !== userId) return { ok: false, kind: "thread_not_found" };
   return { ok: true };
 }
+
+/* --- Private-space records (我的空间 · 记录, 2026-09-24) ---------------------- */
+
+export type GenerationRecordStatus = "all" | "active" | "succeeded" | "failed";
+
+const RECORD_STATES: Record<Exclude<GenerationRecordStatus, "all">, string[]> = {
+  active: ["draft", "accepted", "queued", "running"],
+  succeeded: ["succeeded", "partially_succeeded"],
+  failed: ["failed", "cancelled"],
+};
+
+export interface GenerationRecordDto extends GenerationRequestSummaryDto {
+  threadId: string;
+  threadTitle: string;
+}
+
+export interface GenerationRecordPage {
+  items: GenerationRecordDto[];
+  nextCursor: string | null;
+}
+
+/**
+ * Every generation of the caller's PRIVATE creation space across all of its
+ * live sessions, newest first — the records tab. Ownership comes from the
+ * private scope row (owner = caller); soft-deleted sessions are excluded.
+ * Same cursor format and output join as the per-thread timeline.
+ */
+export function listPrivateGenerationRecords(
+  db: MarkArtLandDb,
+  userId: string,
+  input: { status?: GenerationRecordStatus; query?: string; cursor?: string; limit?: number } = {},
+): { ok: true; page: GenerationRecordPage } | GenerationRequestFailure {
+  const limit = Math.min(Math.max(input.limit ?? 30, 1), 50);
+  const scope = db
+    .select({ id: creationScopes.id })
+    .from(creationScopes)
+    .where(and(eq(creationScopes.kind, "private"), eq(creationScopes.ownerUserId, userId)))
+    .get();
+  if (!scope) return { ok: true, page: { items: [], nextCursor: null } };
+  const conditions = [eq(generationRequests.scopeId, scope.id), eq(creationThreads.deletedAt, 0)];
+  const status = input.status ?? "all";
+  if (status !== "all") conditions.push(inArray(generationRequests.state, RECORD_STATES[status]));
+  const query = input.query?.trim();
+  if (query) {
+    // "!" escapes LIKE wildcards typed by the user (a raw backslash would
+    // reach SQLite doubled through the tagged template).
+    const like = `%${query.replace(/[!%_]/g, (char) => `!${char}`)}%`;
+    conditions.push(
+      sql`(${generationRequests.promptText} LIKE ${like} ESCAPE '!' OR ${creationThreads.title} LIKE ${like} ESCAPE '!')`,
+    );
+  }
+  if (input.cursor) {
+    const decoded = decodeRequestCursor(input.cursor);
+    if (!decoded) return { ok: false, kind: "invalid_recipe", message: "非法请求游标" };
+    conditions.push(
+      sql`(${generationRequests.createdAt} < ${decoded.createdAt} OR (${generationRequests.createdAt} = ${decoded.createdAt} AND ${generationRequests.id} < ${decoded.id}))`,
+    );
+  }
+  const rows = db
+    .select({
+      id: generationRequests.id,
+      state: generationRequests.state,
+      modality: generationRequests.modality,
+      promptText: generationRequests.promptText,
+      createdAt: generationRequests.createdAt,
+      parentRequestId: generationRequests.parentRequestId,
+      operation: generationRequests.operation,
+      threadId: generationRequests.threadId,
+      threadTitle: creationThreads.title,
+    })
+    .from(generationRequests)
+    .innerJoin(creationThreads, eq(creationThreads.id, generationRequests.threadId))
+    .where(and(...conditions))
+    .orderBy(sql`${generationRequests.createdAt} DESC, ${generationRequests.id} DESC`)
+    .limit(limit + 1)
+    .all();
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const outputs = outputsByRequestId(
+    db,
+    pageRows.map((row) => row.id),
+  );
+  const items: GenerationRecordDto[] = pageRows.map((row) => ({
+    ...row,
+    outputs: outputs.get(row.id) ?? [],
+  }));
+  const last = items[items.length - 1];
+  return {
+    ok: true,
+    page: { items, nextCursor: hasMore && last ? `${last.createdAt}:${last.id}` : null },
+  };
+}
