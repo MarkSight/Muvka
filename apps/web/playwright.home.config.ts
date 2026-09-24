@@ -54,7 +54,7 @@ export default defineConfig({
   webServer: {
     // Launch Next directly so Playwright owns the actual listening process;
     // scripts/next-serve.mjs uses spawnSync and can orphan the child on teardown.
-    command: `pnpm exec next dev -H 127.0.0.1 -p ${port}`,
+    command: `node node_modules/next/dist/bin/next dev -H 127.0.0.1 -p ${port}`,
     url: `http://127.0.0.1:${port}/login`,
     reuseExistingServer: false,
     timeout: 120_000,

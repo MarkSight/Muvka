@@ -7,9 +7,10 @@ import {
   videoTrackStoryboards,
   videoTracks,
 } from "@markartland/db";
-import type { VideoDesc } from "@markartland/shared";
+import type { StoryboardBlocking, VideoDesc } from "@markartland/shared";
 import { canonicalizeStoryboardReferences, newId } from "@markartland/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
+import { selectMediaCandidate } from "./mediaCandidates";
 
 /**
  * A whole line that is nothing but the delivery-only label run
@@ -35,6 +36,7 @@ export interface StoryboardSlotInput {
   trackId: string | null;
   visualPrompt: string;
   videoDesc: Partial<VideoDesc>;
+  blocking?: StoryboardBlocking;
   relatedAssetIds?: string[];
   subtitle: string;
   timestamp: number;
@@ -81,6 +83,7 @@ export function upsertStoryboardRowBySlot(
     // stale "authored" status once the agent overwrites the row's own draft.
     promptStatus: "unauthored" as const,
     videoDesc: input.videoDesc,
+    ...(input.blocking !== undefined ? { blocking: input.blocking } : {}),
     ...(input.relatedAssetIds ? { relatedAssetIds: input.relatedAssetIds } : {}),
     subtitle: input.subtitle,
     updatedAt: input.timestamp,
@@ -268,6 +271,39 @@ function reparentStoryboardMediaCandidates(db: MarkArtLandDb, from: string, to: 
       )[0];
     if (!selected?.filePath) continue;
 
+    // Legacy duplicate repair is not an authorization to preserve a selected
+    // visual candidate on a different storyboard. Re-parent the candidate,
+    // clear the old selection, then let the normal selection command enforce
+    // the visual gate (legacy rows may still be explicitly selected there).
+    if (mediaKind === "image") {
+      db.update(mediaCandidates)
+        .set({ selected: false, selectedAt: null })
+        .where(
+          and(
+            eq(mediaCandidates.projectId, projectId),
+            eq(mediaCandidates.targetKind, "storyboard"),
+            eq(mediaCandidates.targetId, to),
+            eq(mediaCandidates.mediaKind, "image"),
+          ),
+        )
+        .run();
+      const selection = selectMediaCandidate(db, {
+        projectId,
+        candidateId: selected.id,
+        expectedSelectedCandidateId: null,
+      });
+      if (!("candidate" in selection)) continue;
+      db.update(storyboards)
+        .set({
+          imagePath: selected.filePath,
+          needsImageGeneration: false,
+          updatedAt: selected.selectedAt ?? selected.createdAt,
+        })
+        .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, to)))
+        .run();
+      continue;
+    }
+
     db.update(mediaCandidates)
       .set({ selected: false })
       .where(
@@ -284,21 +320,10 @@ function reparentStoryboardMediaCandidates(db: MarkArtLandDb, from: string, to: 
       .where(eq(mediaCandidates.id, selected.id))
       .run();
 
-    if (mediaKind === "image") {
-      db.update(storyboards)
-        .set({
-          imagePath: selected.filePath,
-          needsImageGeneration: false,
-          updatedAt: selected.selectedAt ?? selected.createdAt,
-        })
-        .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, to)))
-        .run();
-    } else {
-      db.update(storyboards)
-        .set({ audioPath: selected.filePath, updatedAt: selected.selectedAt ?? selected.createdAt })
-        .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, to)))
-        .run();
-    }
+    db.update(storyboards)
+      .set({ audioPath: selected.filePath, updatedAt: selected.selectedAt ?? selected.createdAt })
+      .where(and(eq(storyboards.projectId, projectId), eq(storyboards.id, to)))
+      .run();
   }
 }
 

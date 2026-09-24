@@ -122,6 +122,17 @@ const textInput: PersonalProviderDefinitionInput = PersonalProviderDefinitionInp
   models: [{ kind: "text", modelName: "my-text" }],
 });
 
+/** Two declared text models, so a whitelist can name one and not the other. */
+const twoTextInput: PersonalProviderDefinitionInput = PersonalProviderDefinitionInputSchema.parse({
+  name: "My text service",
+  capabilities: ["text"],
+  transport: "openai_compatible",
+  models: [
+    { kind: "text", modelName: "my-text" },
+    { kind: "text", modelName: "my-text-2" },
+  ],
+});
+
 beforeEach(() => {
   state.db = createDb(":memory:");
   runMigrations(state.db, DRIZZLE_DIR);
@@ -214,6 +225,41 @@ describe("catalog includes the user's own definitions", () => {
     expect(video.models.some((m) => m.providerId === "personal_studio" && m.manual === true)).toBe(
       false,
     );
+  });
+
+  it("treats an empty whitelist as every declared model enabled (registry agreement)", async () => {
+    definePersonal(textInput, "personal_text", "uA");
+    // No per-model switch has been touched, so `enabledModels` is still empty —
+    // the state `ProviderRegistry.enabledModels` reads as "all models serve".
+    connect("personal_text", "https://text.example.test/v1");
+    state.fetchStatus = 401;
+    state.fetchBody = { error: "unauthorized" };
+
+    const body = await catalog("text");
+    // Discovery failed, yet the declared model is still selectable: the picker
+    // must agree with the generation path, which serves every declared model
+    // under an empty whitelist.
+    expect(
+      body.models.some(
+        (m) => m.providerId === "personal_text" && m.modelName === "my-text" && m.manual === true,
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps the picker in agreement with the whitelist on discovered listings", async () => {
+    definePersonal(twoTextInput, "personal_text", "uA");
+    // my-text was switched off: the whitelist names only my-text-2.
+    connect("personal_text", "https://text.example.test/v1", ["my-text-2"]);
+    state.fetchBody = { data: [{ id: "my-text" }, { id: "my-text-2" }] };
+
+    const body = await catalog("text");
+    const names = body.models
+      .filter((m) => m.providerId === "personal_text")
+      .map((m) => m.modelName);
+    // The remote listing must not offer a model the per-model switch took out
+    // of service — neither as a remote entry nor as a manual one.
+    expect(names).toContain("my-text-2");
+    expect(names).not.toContain("my-text");
   });
 
   it("does not leak one user's definitions into another user's catalog", async () => {

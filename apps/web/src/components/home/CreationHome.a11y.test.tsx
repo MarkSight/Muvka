@@ -4,9 +4,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { AssetPicker, type AssetPickerProps } from "./AssetPicker";
+import { CreationAssetInspector } from "./CreationAssetInspector";
 import { CreationHomeShell } from "./CreationHomeShell";
 import { CreationTimeline, type CreationTimelineProps } from "./CreationTimeline";
 import { CreationWorkspace } from "./CreationWorkspace";
+import type { AssetPickerItem } from "./assetPickerModel";
 import type { TimelineRequestWithOutputs } from "./creationTimelineModel";
 
 /* D-010 收尾（T-E06-F09-039）：可访问名、44px 触控目标、live region、
@@ -36,6 +39,23 @@ vi.mock("next/link", () => ({
     title?: string;
   }) => React.createElement("a", { href, title }, children),
 }));
+
+function asset(id: string, overrides: Partial<AssetPickerItem> = {}): AssetPickerItem {
+  return {
+    id,
+    mediaKind: "image",
+    mediaType: "image/png",
+    byteLength: 1024,
+    width: 512,
+    height: 512,
+    durationMs: null,
+    fps: null,
+    hasAudioTrack: false,
+    createdAt: 0,
+    sourceKind: "generation_output",
+    ...overrides,
+  };
+}
 
 function renderShell(): string {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -69,6 +89,28 @@ function assertFieldsLabeled(html: string, label: string) {
     expect(ariaLabel, `${label}: unlabeled control ${tag}`).not.toBe("");
   }
 }
+
+const pickerProps: AssetPickerProps = {
+  tab: "project",
+  onTabChange: () => {},
+  items: [
+    asset("mv_1"),
+    asset("mv_2", {
+      mediaKind: "video",
+      mediaType: "video/mp4",
+      width: null,
+      height: null,
+      durationMs: 4000,
+      hasAudioTrack: true,
+    }),
+  ],
+  threadId: "thr_1",
+  availableProjects: [{ id: "prj_1", name: "Game promo" }],
+  selectedProjectId: "prj_1",
+  onProjectChange: () => {},
+  onUpload: () => {},
+  onAddToReferences: () => {},
+};
 
 const timelineProps: CreationTimelineProps = {
   requests: [
@@ -109,9 +151,26 @@ const trayProps: ReferenceTrayProps = {
   onRemove: () => {},
 };
 
-// 资产库面板（AssetPicker / CreationAssetInspector）已移除，不再参与 a11y 扫描。
 const RENDERERS: readonly [string, () => string][] = [
+  ["AssetPicker", () => renderToStaticMarkup(<AssetPicker {...pickerProps} />)],
   ["CreationTimeline", () => renderToStaticMarkup(<CreationTimeline {...timelineProps} />)],
+  [
+    "CreationAssetInspector",
+    () =>
+      renderToStaticMarkup(
+        <CreationAssetInspector
+          version={asset("mv_1")}
+          availableProjects={[{ id: "prj_1", name: "Game promo" }]}
+          selectedProjectId="prj_1"
+          onProjectChange={() => {}}
+          preview={null}
+          onArchivePreview={() => {}}
+          onArchiveConfirm={() => {}}
+          onRemoveFromPrivate={() => {}}
+          picker={<div />}
+        />,
+      ),
+  ],
   ["ReferenceTray", () => renderToStaticMarkup(<ReferenceTray {...trayProps} />)],
   ["CreationHomeShell", renderShell],
 ];
@@ -127,15 +186,11 @@ describe("CreationHome a11y: accessible names (D-010)", () => {
 });
 
 describe("CreationHome a11y: state and live regions (D-010)", () => {
-  it("exposes expanded state on the history drawer toggle (mobile)", () => {
-    // 资产库切换按钮已移除；剩下的 aria-expanded 属主是移动端 history 抽屉开关。
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const shell = renderToStaticMarkup(
-      <QueryClientProvider client={queryClient}>
-        <CreationHomeShell initialTier="mobile" />
-      </QueryClientProvider>,
-    );
-    expect(shell).toContain('aria-expanded="false"');
+  it("exposes pressed/expanded state on toggles", () => {
+    const html = renderToStaticMarkup(<AssetPicker {...pickerProps} />);
+    expect(html).toContain('aria-pressed="true"');
+    const shell = renderShell();
+    expect(shell).toContain("aria-expanded=");
   });
 
   it("keeps a polite live region in the timeline and the shell workspace", () => {
@@ -166,9 +221,9 @@ describe("CreationHome a11y: creationHome.css contracts (D-010/D-011)", () => {
   });
 
   it("contains the horizontal overflow without page-level sideways scrolling", () => {
-    // The shell clips overflow; the composer chip row scrolls in its own container.
+    // The shell clips overflow; the picker tray scrolls inside its own grid.
     expect(cssSource).toMatch(/\.creation-shell\s*{[^}]*overflow: hidden;/s);
-    expect(cssSource).toMatch(/\.generation-composer-chips\s*{[^}]*overflow-x: auto;/s);
+    expect(cssSource).toMatch(/\.asset-picker-grid\s*{[^}]*overflow-x: auto;/s);
     expect(cssSource).toMatch(/min-width: 0/);
   });
 

@@ -36,7 +36,12 @@ import {
   pollVendorVideoJob,
 } from "@markartland/providers";
 import type { ProviderConfig } from "@markartland/shared";
-import { newId, now } from "@markartland/shared";
+import {
+  GenerationSnapshotSchema,
+  computeSnapshotCanonicalHash,
+  newId,
+  now,
+} from "@markartland/shared";
 import { desc, inArray, isNotNull, isNull } from "drizzle-orm";
 import { pollComfyJobResult } from "./comfyClient";
 import { settleRecoveredRequest } from "./commerce";
@@ -81,6 +86,8 @@ export function createVideoGenerationCandidate(
     trackId: string;
     taskId: string;
     durationSec: number;
+    generationSnapshotRef?: string | null;
+    inputFingerprint?: string | null;
     /** Idempotent billing reference this dispatch reserves under (D-008). */
     billingReference?: string;
     timestamp?: number;
@@ -94,6 +101,10 @@ export function createVideoGenerationCandidate(
       taskId: input.taskId,
       state: "generating",
       durationSec: input.durationSec,
+      ...(input.generationSnapshotRef !== undefined
+        ? { generationSnapshotRef: input.generationSnapshotRef }
+        : {}),
+      ...(input.inputFingerprint !== undefined ? { inputFingerprint: input.inputFingerprint } : {}),
       ...(input.billingReference ? { billingReference: input.billingReference } : {}),
       createdAt: input.timestamp ?? now(),
     })
@@ -164,6 +175,11 @@ export function videoTrackInputFingerprint(input: {
   referenceHashes?: readonly string[];
   /** Whether audio generation was requested. */
   generateAudio?: boolean;
+  /** Frozen carrier/profile identity; changes always require a new dispatch. */
+  mode?: string;
+  profileId?: string;
+  profileVersion?: number;
+  workflowHash?: string;
 }): string {
   return createHash("sha256")
     .update(
@@ -173,6 +189,10 @@ export function videoTrackInputFingerprint(input: {
         model: input.model ?? "",
         referenceHashes: input.referenceHashes?.length ? [...input.referenceHashes] : undefined,
         generateAudio: input.generateAudio === true ? true : undefined,
+        mode: input.mode || undefined,
+        profileId: input.profileId || undefined,
+        profileVersion: input.profileVersion,
+        workflowHash: input.workflowHash || undefined,
       }),
     )
     .digest("hex");
@@ -191,19 +211,56 @@ export function snapshotInputFingerprint(
 ): string | null {
   if (!snapshotJson) return null;
   try {
-    const snapshot = JSON.parse(snapshotJson);
-    const refHashes: string[] = (snapshot.references ?? []).map(
-      (ref: { contentHash: string }) => ref.contentHash,
-    );
+    const parsed = GenerationSnapshotSchema.safeParse(JSON.parse(snapshotJson));
+    if (!parsed.success) return null;
+    const snapshot = parsed.data;
+    if (computeSnapshotCanonicalHash(snapshot) !== snapshot.canonicalHash) return null;
+    const refHashes = [...snapshot.references]
+      .sort(
+        (left, right) =>
+          left.order - right.order || left.materialId.localeCompare(right.materialId),
+      )
+      .map((reference) => reference.contentHash);
     return videoTrackInputFingerprint({
       prompt: snapshot.prompt?.final ?? fallback.prompt,
-      durationSec: fallback.durationSec,
-      model: snapshot.parameters?.model ?? fallback.model,
+      durationSec: snapshot.parameters.providerDurationSec ?? fallback.durationSec,
+      model: fallback.model,
       referenceHashes: refHashes.length > 0 ? refHashes : undefined,
       generateAudio: snapshot.parameters?.generateAudio,
+      mode: snapshot.mode,
+      profileId: snapshot.profileRef.profileId,
+      profileVersion: snapshot.profileRef.profileVersion,
+      workflowHash: snapshot.workflowHash,
     });
   } catch {
     return null;
+  }
+}
+
+export type FrozenSnapshotVerification =
+  | { status: "verified"; canonicalHash: string; inputFingerprint: string }
+  | { status: "legacy_unverifiable" }
+  | { status: "snapshot_unverifiable" };
+
+/** Verify the frozen request without consulting mutable track or asset rows. */
+export function verifyFrozenVideoSnapshot(
+  snapshotJson: string | null | undefined,
+  fallback: { prompt: string; durationSec: number; model: string | null | undefined },
+): FrozenSnapshotVerification {
+  if (!snapshotJson) return { status: "legacy_unverifiable" };
+  try {
+    const parsed = GenerationSnapshotSchema.safeParse(JSON.parse(snapshotJson));
+    if (!parsed.success) return { status: "snapshot_unverifiable" };
+    const canonicalHash = computeSnapshotCanonicalHash(parsed.data);
+    if (canonicalHash !== parsed.data.canonicalHash) {
+      return { status: "snapshot_unverifiable" };
+    }
+    const inputFingerprint = snapshotInputFingerprint(snapshotJson, fallback);
+    return inputFingerprint
+      ? { status: "verified", canonicalHash, inputFingerprint }
+      : { status: "snapshot_unverifiable" };
+  } catch {
+    return { status: "snapshot_unverifiable" };
   }
 }
 
@@ -559,26 +616,33 @@ async function recoverOneVideoCandidate(
     )
     .get();
   if (!currentTrack || !currentCandidate) return "ignored";
+  // Cancellation can race an in-flight poll. Keep the remote result as an
+  // unselected candidate, but do not let it revive a track the user cancelled.
+  const taskWasCancelled = currentCandidate.state === "abandoned_pending";
 
-  // Compute the expected fingerprint from the frozen snapshot (if available),
-  // falling back to current track params for legacy candidates that lack one.
-  const expectedFingerprint =
-    snapshotInputFingerprint(candidate.generationSnapshotRef, {
-      prompt: currentTrack.prompt,
-      durationSec: currentTrack.durationSec,
-      model: currentTrack.model,
-    }) ?? candidate.inputFingerprint;
-  const staleInput =
-    !!candidate.inputFingerprint && candidate.inputFingerprint !== expectedFingerprint;
-  const mayAutoSelect =
-    !currentTrack.selectedCandidateId &&
-    currentCandidate.state !== "abandoned_pending" &&
-    !staleInput;
+  // Recovery identity belongs to the frozen request. Mutable track prompt,
+  // current asset locations and refreshed URL tokens are deliberately absent.
+  const frozen = verifyFrozenVideoSnapshot(candidate.generationSnapshotRef, {
+    prompt: "",
+    durationSec: candidate.durationSec,
+    model: candidate.remoteModel,
+  });
+  const fingerprintMismatch =
+    frozen.status === "verified" &&
+    (!candidate.inputFingerprint || candidate.inputFingerprint !== frozen.inputFingerprint);
 
   // Build error reason with audio validation info
   const recoveryNotes: string[] = [];
-  if (staleInput) {
-    recoveryNotes.push("Recovered from an older prompt or model.");
+  if (frozen.status === "legacy_unverifiable") {
+    recoveryNotes.push("legacy_unverifiable: recovered without a frozen generation snapshot.");
+  } else if (frozen.status === "snapshot_unverifiable") {
+    recoveryNotes.push(
+      "snapshot_unverifiable: frozen snapshot failed schema or canonical hash verification.",
+    );
+  } else if (fingerprintMismatch) {
+    recoveryNotes.push(
+      "snapshot_fingerprint_mismatch: candidate identity does not match its frozen snapshot.",
+    );
   }
   if (audioMissing) {
     recoveryNotes.push("Expected audio track is missing from native audio+video output.");
@@ -607,7 +671,14 @@ async function recoverOneVideoCandidate(
       console.warn("[video-remote-recovery] billing settle failed", error);
     }
   }
-  if (mayAutoSelect) {
+  // A recovered provider result is still an unassessed candidate. T030 owns
+  // selection after continuity quality evidence; recovery may only finish the
+  // track lifecycle while preserving any existing human/quality selection.
+  if (
+    !taskWasCancelled &&
+    !currentTrack.selectedCandidateId &&
+    currentTrack.state !== "succeeded"
+  ) {
     transitionTrackGeneration(
       db,
       {
@@ -618,7 +689,6 @@ async function recoverOneVideoCandidate(
       },
       track.id,
       "recover",
-      { selectedCandidateId: candidate.id },
     );
   }
   return "recovered";

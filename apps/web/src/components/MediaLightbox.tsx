@@ -2,8 +2,9 @@
 
 import { useI18n } from "@/lib/i18n/provider";
 import { X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { type MediaKind, MediaPreview, resolveMediaSrc } from "./MediaPreview";
+import { previewAspect } from "./mediaPreviewLayout";
 import { useModalDialog } from "./useModalDialog";
 
 /** The image has its own fixed viewport. Text can never compress either image
@@ -28,13 +29,21 @@ export function MediaLightbox({
   const { t } = useI18n();
   const ref = useModalDialog(true);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [naturalAspect, setNaturalAspect] = useState<number | null>(null);
   const url = resolveMediaSrc(projectId, src);
+  const displayAspect = naturalAspect ?? previewAspect(ratio);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new media URL resets the lightbox geometry
+  useEffect(() => {
+    setFailedSrc(null);
+    setNaturalAspect(null);
+  }, [url]);
   return (
     <dialog
       ref={ref}
       onCancel={onClose}
       aria-label={title || t.previewLabel}
-      className="panel result-surface result-structured m-auto max-h-[94dvh] w-[min(64rem,94vw)] max-w-none overflow-y-auto p-4 backdrop:bg-black/70"
+      className="panel result-surface result-structured m-auto max-h-[94dvh] max-w-none overflow-y-auto p-4 backdrop:bg-black/70"
+      style={{ width: `min(64rem, 94vw, max(22rem, ${displayAspect * 60}dvh))` }}
     >
       <header className="mb-3 flex items-center justify-between gap-3">
         <h2 className="min-w-0 truncate font-medium">{title || t.previewLabel}</h2>
@@ -50,6 +59,12 @@ export function MediaLightbox({
             src={url}
             alt={title || t.previewLabel}
             className="h-full w-full object-contain"
+            onLoad={(event) => {
+              const { naturalWidth, naturalHeight } = event.currentTarget;
+              if (naturalWidth > 0 && naturalHeight > 0) {
+                setNaturalAspect(naturalWidth / naturalHeight);
+              }
+            }}
             onError={() => setFailedSrc(url)}
           />
         ) : (
@@ -61,6 +76,7 @@ export function MediaLightbox({
             state="succeeded"
             fit="contain"
             className="h-full w-full"
+            onNaturalSize={(width, height) => setNaturalAspect(width / height)}
           />
         )}
       </div>

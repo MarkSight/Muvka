@@ -17,7 +17,13 @@ function sourceFiles(path: string): string[] {
   if (!existsSync(absolute)) return [];
   if (!statSync(absolute).isDirectory()) return [absolute];
   return readdirSync(absolute, { withFileTypes: true }).flatMap((entry) => {
-    if (entry.name === "node_modules" || entry.name.startsWith(".")) return [];
+    if (
+      entry.name === "node_modules" ||
+      entry.name === "__fixtures__" ||
+      entry.name.startsWith(".")
+    ) {
+      return [];
+    }
     return sourceFiles(`${path}/${entry.name}`);
   });
 }

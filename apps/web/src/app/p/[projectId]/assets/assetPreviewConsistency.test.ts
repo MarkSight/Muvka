@@ -62,18 +62,15 @@ describe("assets media preview consistency", () => {
     expect(modelSource).toContain("[derived.usageScenario, derived.prompt].filter(Boolean).join");
   });
 
-  it("keeps asset card media in a 16:9 aspect-ratio left preview rail", () => {
+  it("keeps asset card media in the shared bounded preview rail", () => {
     const card = source.slice(
       source.indexOf("function AssetCard"),
       source.indexOf("function StateChip"),
     );
 
-    expect(card).toContain("aspectRatio");
-    expect(card).toContain('className="asset-preview-rail');
-    expect(card).toContain("w-[42%]");
+    expect(card).toContain("<AdaptiveMediaRail");
     expect(card).toContain("items-stretch");
-    expect(card).toContain('className="h-auto w-full"');
-    expect(card.indexOf('className="asset-preview-rail')).toBeLessThan(
+    expect(card.indexOf("<AdaptiveMediaRail")).toBeLessThan(
       card.indexOf('<div className="min-w-0 flex-1 space-y-2">'),
     );
     expect(card).not.toContain('className="w-20 shrink-0"');
@@ -125,21 +122,10 @@ describe("assets media preview consistency", () => {
     expect(card).not.toContain('className="w-10 shrink-0"');
   });
 
-  it("uses one rail width contract across visual asset types", () => {
-    const helper = source.slice(
-      source.indexOf("function assetPreviewFrameStyle"),
-      source.indexOf("function assetLightboxPreview"),
-    );
-
-    expect(helper).toContain('width = "13.333rem"');
-    expect(helper).not.toContain("ratio.split");
-    expect(helper).not.toContain("--asset-preview-base-height");
-  });
-
   it("regression: visual asset previews no longer branch to character or prop ratios（2026-06-23）", () => {
     const helper = source.slice(
       source.indexOf("function assetPreviewRatio"),
-      source.indexOf("function assetPreviewFrameStyle"),
+      source.indexOf("function assetLightboxPreview"),
     );
 
     expect(helper).toContain("assetSheetAspectForType(asset.type)");

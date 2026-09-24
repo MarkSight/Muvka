@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { GenerationIntentSchema } from "../generationIntent.js";
 import {
   type GenerationSnapshot,
+  GenerationSnapshotSchema,
   type MaterialRef,
   checkModeMaterialCompatibility,
   computeSnapshotCanonicalHash,
@@ -168,6 +169,59 @@ describe("material manifest", () => {
     expect(audioVoice.ok).toBe(true);
   });
 
+  it("accepts prop image/video roles and rejects required material without a content hash", () => {
+    const props = validateMaterialManifest({
+      manifestId: "mfest_prop",
+      materials: [
+        material({ materialId: "prop_img", semanticRole: "prop", modality: "image", order: 0 }),
+        material({ materialId: "prop_vid", semanticRole: "prop", modality: "video", order: 1 }),
+      ],
+    });
+    expect(props.ok).toBe(true);
+    expect(
+      validateMaterialManifest({
+        manifestId: "mfest_missing_hash",
+        materials: [material({ contentHash: undefined, required: true })],
+      }),
+    ).toMatchObject({ ok: false, code: "reference_unavailable" });
+  });
+
+  it("unions subject bindings for entries backed by the same content hash", () => {
+    const result = validateMaterialManifest({
+      manifestId: "mfest_shared_body",
+      materials: [
+        material({
+          materialId: "mat_identity",
+          contentHash: "sha256_shared",
+          semanticRole: "identity",
+          subjectIds: ["char_lin"],
+          order: 0,
+        }),
+        material({
+          materialId: "mat_scene",
+          contentHash: "sha256_shared",
+          semanticRole: "scene",
+          subjectIds: ["scene_station", "char_qiao"],
+          order: 1,
+        }),
+      ],
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.materials).toHaveLength(2);
+      expect(result.value.materials[0]?.subjectIds).toEqual([
+        "char_lin",
+        "char_qiao",
+        "scene_station",
+      ]);
+      expect(result.value.materials[1]?.subjectIds).toEqual([
+        "char_lin",
+        "char_qiao",
+        "scene_station",
+      ]);
+    }
+  });
+
   it("covers audio, multi-reference, first/last and edit fixtures", () => {
     const audioFollow = validateMaterialManifest({
       manifestId: "mfest_7",
@@ -307,6 +361,77 @@ describe("mode/material compatibility", () => {
 // ---------------------------------------------------------------------------
 
 describe("generation snapshot canonical hash", () => {
+  it("retains both semantic and provider roles plus transported subject bindings", () => {
+    const parsed = GenerationSnapshotSchema.parse({
+      ...snapshot(),
+      references: [
+        {
+          materialId: "mat_prop",
+          contentHash: "sha256_prop",
+          semanticRole: "prop",
+          providerRole: "reference_image",
+          subjectIds: ["prop_key", "char_lin"],
+          order: 0,
+        },
+      ],
+    });
+    expect(parsed.references[0]).toMatchObject({
+      semanticRole: "prop",
+      providerRole: "reference_image",
+      subjectIds: ["prop_key", "char_lin"],
+    });
+  });
+
+  it("keeps carrier coverage inside the frozen hash and remains compatible with legacy snapshots", () => {
+    const legacy = snapshot();
+    expect(GenerationSnapshotSchema.parse(legacy).continuity).toBeUndefined();
+
+    const frozen = {
+      ...legacy,
+      references: [
+        {
+          materialId: "sb_keyframe",
+          contentHash: "sha256_frame",
+          semanticRole: "first_frame" as const,
+          providerRole: "first_frame",
+          subjectIds: ["char_hero", "scene_hall"],
+          order: 0,
+        },
+      ],
+      continuity: {
+        source: "carrier_plan" as const,
+        requiredSubjects: ["char_hero", "scene_hall"],
+        coverage: [
+          { subjectId: "char_hero", kind: "keyframe" as const, keyframeId: "sb_keyframe" },
+          { subjectId: "scene_hall", kind: "keyframe" as const, keyframeId: "sb_keyframe" },
+        ],
+        dischargedByKeyframe: ["mat_character", "mat_scene"],
+        keyframeCarrier: {
+          storyboardId: "sb_keyframe",
+          role: "first_frame" as const,
+          contentHash: "sha256_frame",
+          subjectIds: ["char_hero", "scene_hall"],
+        },
+        optionalReductions: [
+          { materialId: "mat_style", reason: "over_capacity", source: "carrier_plan" as const },
+        ],
+      },
+      canonicalHash: "",
+    };
+    frozen.canonicalHash = computeSnapshotCanonicalHash(frozen);
+    const parsed = GenerationSnapshotSchema.parse(frozen);
+    expect(parsed.continuity?.coverage).toHaveLength(2);
+    expect(computeSnapshotCanonicalHash(parsed)).toBe(parsed.canonicalHash);
+
+    const missingCarrierSubject = {
+      ...frozen,
+      references: [{ ...frozen.references[0]!, subjectIds: ["char_hero"] }],
+      canonicalHash: "",
+    };
+    missingCarrierSubject.canonicalHash = computeSnapshotCanonicalHash(missingCarrierSubject);
+    expect(GenerationSnapshotSchema.safeParse(missingCarrierSubject).success).toBe(false);
+  });
+
   it("is unchanged when reference array order differs", () => {
     const a = snapshot();
     const reordered = snapshot({

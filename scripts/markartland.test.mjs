@@ -5,16 +5,19 @@ import { mkdir, mkdtemp, readFile, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   commitPatchVersionBump,
   dropOwnVersionBumpCommit,
+  ensureRuntimeWebBuild,
   hasCurrentRuntimeWebBuild,
   hasRuntimeWebBuild,
   hasVersionBumpAhead,
   installShellExitCleanup,
   installSqlitePrebuild,
   isRegistryNetworkFailure,
+  launchRuntime,
   pnpmArgsWithInstallDefaults,
   pnpmSpawnOptions,
   pnpmWithRegistryFallback,
@@ -31,6 +34,14 @@ import {
 } from "./markartland.mjs";
 import { openSystemBrowser } from "./markartland.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
+
+// Fixlog: docs/fixlog/2026-09-23-一键启动导入错误.md
+test("regression: 一键入口无效导入不再阻断帮助命令（2026-09-23）", () => {
+  const script = fileURLToPath(new URL("./markartland.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [script, "--help"], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^Usage: node scripts\/markartland\.mjs/m);
+});
 
 test("uses pnpm.cmd on Windows when only the command shim is available", () => {
   const result = resolvePnpmCommand(["test"], {
@@ -332,15 +343,15 @@ test("regression: Git checkout 中缺少构建新鲜度标记时不复用生产�
 test("regression: 构建标记与当前 HEAD 匹配且源码未变才复用（2026-09-13）", async () => {
   const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-build-current-"));
   const buildDir = join(rootDir, "apps", "web", ".next");
+  const pagePath = join(rootDir, "apps", "web", "src", "page.tsx");
   const runtimeBinDir = join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin");
-  const sourceFile = join(rootDir, "apps", "web", "src", "page.tsx");
   await mkdir(buildDir, { recursive: true });
   await mkdir(runtimeBinDir, { recursive: true });
   await mkdir(join(rootDir, "apps", "web", "src"), { recursive: true });
   await writeFile(join(rootDir, "package.json"), '{"name":"runtime-build-test"}\n');
   await writeFile(join(rootDir, ".gitignore"), ".next/\nnode_modules/\n");
   await writeFile(join(rootDir, "page.tsx"), "export default function Page() { return null; }\n");
-  await writeFile(sourceFile, "export default function Page() { return null; }\n");
+  await writeFile(pagePath, "export default function Page() { return null; }\n");
   await writeFile(join(buildDir, "BUILD_ID"), "current-build\n");
   await writeFile(join(runtimeBinDir, "next"), "#!/usr/bin/env node\n");
 
@@ -367,7 +378,7 @@ test("regression: 构建标记与当前 HEAD 匹配且源码未变才复用（20
       builtAt: builtAt.toISOString(),
     })}\n`,
   );
-  await touchAfter(sourceFile, builtAt, -60_000);
+  await touchAfter(pagePath, builtAt, -60_000);
 
   // HEAD matches the marker and the tree is clean: the build is reused as-is.
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), true);
@@ -375,9 +386,49 @@ test("regression: 构建标记与当前 HEAD 匹配且源码未变才复用（20
   // freshness falls back to the recorded build time and the build must not be reused
   // (99bcc95a: a dirty tree is judged by source mtimes rather than by HEAD, which keeps
   // this protection while no longer rebuilding on every unrelated dirty file).
-  await writeFile(sourceFile, "export default function Page() { return <main />; }\n");
-  await touchAfter(sourceFile, builtAt, 60_000);
+  await writeFile(pagePath, "export default function Page() { return <main />; }\n");
+  await touchAfter(pagePath, builtAt, 60_000);
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
+});
+
+// Fixlog: docs/fixlog/2026-09-23-一键启动导入错误.md
+test("regression: 浏览器壳缺少生产构建时先构建再申请运行实例（2026-09-23）", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-launch-"));
+  const calls = [];
+  const runtime = await launchRuntime({
+    ensureBuild: () =>
+      ensureRuntimeWebBuild({
+        rootDir,
+        runBuild: (args) => {
+          assert.deepEqual(args, runtimeWebBuildArgs());
+          calls.push("build");
+        },
+      }),
+    resolveLayout: () => {
+      calls.push("layout");
+      return { rootDir };
+    },
+    acquireInstance: async () => {
+      calls.push("acquire");
+      return { kind: "new" };
+    },
+    start: () => {
+      calls.push("start");
+      return { origin: "http://localhost:4520" };
+    },
+  });
+  assert.equal(runtime.origin, "http://localhost:4520");
+  assert.deepEqual(calls, ["build", "layout", "acquire", "start"]);
+
+  await assert.rejects(
+    launchRuntime({
+      ensureBuild: () => {
+        throw new Error("build failed");
+      },
+      resolveLayout: () => assert.fail("failed build must not reserve runtime"),
+    }),
+    /build failed/,
+  );
 });
 
 test("regression: 无 Git 的便携构建保留复用能力且拒绝未知 marker 版本（2026-09-13）", async () => {

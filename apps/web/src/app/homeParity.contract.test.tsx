@@ -202,8 +202,7 @@ describe("D-001 / D-012 — frozen central composer & current-function checklist
   it("renders the composer frame in the central workspace", () => {
     const html = renderShell();
     expect(html).toContain("creation-composer-frame");
-    // 资产库面板移除后玻璃卡上的快捷入口区不再渲染。
-    expect(html).not.toContain("creation-composer-actions");
+    expect(html).toContain("creation-composer-actions");
   });
 
   it("keeps the golden tolerance: 2px on desktop/laptop/tablet, 4px on mobile", () => {

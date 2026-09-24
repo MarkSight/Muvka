@@ -18,6 +18,19 @@ const baseUrlInput = (placeholder: string) => ({
   placeholder,
 });
 
+/**
+ * The vendor's official endpoint ships with the definition (`endpoints.baseUrl`
+ * below is the single source of truth) — the settings UI never renders this
+ * input and `providerBaseUrl` always resolves it from the definition. Only for
+ * cloud vendors whose URL is truly fixed; local servers (LM Studio, ComfyUI,
+ * vLLM-Omni) and bring-your-own endpoints keep an editable field because their
+ * address depends on the user's machine or gateway.
+ */
+const officialBaseUrlInput = (baseUrl: string) => ({
+  ...baseUrlInput(baseUrl),
+  fixed: true,
+});
+
 /** Built-in provider definitions. All declarative — see ProviderRegistry. */
 export const BUILTIN_PROVIDERS = [
   {
@@ -99,7 +112,7 @@ export const BUILTIN_PROVIDERS = [
     name: "MiniMax",
     description: "MiniMax M-series language models through the official API",
     transport: "minimax",
-    inputs: [apiKeyInput, baseUrlInput("https://api.minimax.io/anthropic/v1")],
+    inputs: [apiKeyInput, officialBaseUrlInput("https://api.minimax.io/anthropic/v1")],
     endpoints: {
       baseUrl: "https://api.minimax.io/anthropic/v1",
       submitPath: "",
@@ -127,7 +140,7 @@ export const BUILTIN_PROVIDERS = [
     name: "DeepSeek",
     description: "DeepSeek chat and reasoner models",
     transport: "openai_compatible",
-    inputs: [apiKeyInput, baseUrlInput("https://api.deepseek.com/v1")],
+    inputs: [apiKeyInput, officialBaseUrlInput("https://api.deepseek.com/v1")],
     endpoints: {
       baseUrl: "https://api.deepseek.com/v1",
       submitPath: "",
@@ -164,7 +177,7 @@ export const BUILTIN_PROVIDERS = [
     name: "Kimi",
     description: "Moonshot Kimi models",
     transport: "openai_compatible",
-    inputs: [apiKeyInput, baseUrlInput("https://api.moonshot.cn/v1")],
+    inputs: [apiKeyInput, officialBaseUrlInput("https://api.moonshot.cn/v1")],
     endpoints: {
       baseUrl: "https://api.moonshot.cn/v1",
       submitPath: "",
@@ -192,7 +205,7 @@ export const BUILTIN_PROVIDERS = [
     name: "OpenRouter",
     description: "Aggregated routing across many models",
     transport: "openai_compatible",
-    inputs: [apiKeyInput, baseUrlInput("https://openrouter.ai/api/v1")],
+    inputs: [apiKeyInput, officialBaseUrlInput("https://openrouter.ai/api/v1")],
     endpoints: {
       baseUrl: "https://openrouter.ai/api/v1",
       submitPath: "",
@@ -581,7 +594,7 @@ export const BUILTIN_PROVIDERS = [
     name: "Seedance (Volcengine Ark)",
     description: "ByteDance Seedance video generation via Volcengine Ark (text/image-to-video).",
     transport: "seedance_ark",
-    inputs: [apiKeyInput, baseUrlInput("https://ark.cn-beijing.volces.com/api/v3")],
+    inputs: [apiKeyInput, officialBaseUrlInput("https://ark.cn-beijing.volces.com/api/v3")],
     endpoints: {
       baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
       submitPath: "",
@@ -643,7 +656,7 @@ export const BUILTIN_PROVIDERS = [
     name: "Hailuo (MiniMax)",
     description: "MiniMax Hailuo video generation (text/image-to-video, first-last frame).",
     transport: "minimax_video",
-    inputs: [apiKeyInput, baseUrlInput("https://api.minimaxi.com")],
+    inputs: [apiKeyInput, officialBaseUrlInput("https://api.minimaxi.com")],
     endpoints: {
       baseUrl: "https://api.minimaxi.com",
       submitPath: "",
@@ -700,7 +713,7 @@ export const BUILTIN_PROVIDERS = [
     name: "Vidu",
     description: "Vidu video generation (text/image-to-video, first-last frame, audio).",
     transport: "vidu_video",
-    inputs: [apiKeyInput, baseUrlInput("https://api.vidu.cn/ent/v2")],
+    inputs: [apiKeyInput, officialBaseUrlInput("https://api.vidu.cn/ent/v2")],
     endpoints: {
       baseUrl: "https://api.vidu.cn/ent/v2",
       submitPath: "",
@@ -752,7 +765,7 @@ export const BUILTIN_PROVIDERS = [
     name: "Wan 2.7 (Alibaba DashScope)",
     description: "Alibaba Wan 2.7 video generation via DashScope (text/image-to-video).",
     transport: "dashscope_video",
-    inputs: [apiKeyInput, baseUrlInput("https://dashscope.aliyuncs.com/api/v1")],
+    inputs: [apiKeyInput, officialBaseUrlInput("https://dashscope.aliyuncs.com/api/v1")],
     endpoints: {
       baseUrl: "https://dashscope.aliyuncs.com/api/v1",
       submitPath: "",

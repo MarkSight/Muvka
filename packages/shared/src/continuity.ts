@@ -22,7 +22,14 @@ export const ContinuityAuditStatus = z.enum([
 ]);
 export type ContinuityAuditStatus = z.infer<typeof ContinuityAuditStatus>;
 
-/** Stable rule codes returned by the deterministic audit read model. */
+/**
+ * Stable rule codes returned by the deterministic audit read model.
+ *
+ * The first block is the original relation/file-existence vocabulary. The
+ * second block is the visual-closure vocabulary (design 失败语义 table): those
+ * codes keep the design's exact names so page, Agent and batch entrypoints
+ * surface the same code without a translation layer.
+ */
 export const ContinuityAuditCode = z.enum([
   "continuity_missing_image",
   "continuity_cross_project_reference",
@@ -36,8 +43,29 @@ export const ContinuityAuditCode = z.enum([
   "continuity_clothing_unverifiable",
   "continuity_injury_unverifiable",
   "continuity_audit_unavailable",
+  "ambiguous_identity",
+  "reference_unavailable",
+  "reference_capacity_insufficient",
+  "continuity_state_conflict",
+  "continuity_stale",
+  "visual_gate_confirmation_required",
+  "candidate_visual_mismatch",
+  "unverifiable_legacy",
 ]);
 export type ContinuityAuditCode = z.infer<typeof ContinuityAuditCode>;
+
+/**
+ * Whether one finding is provable from normalized facts.
+ *
+ * `deterministic` findings are comparisons the audit can prove (content hashes,
+ * relation rows, shot state, the carrier of a frozen request); `unverifiable`
+ * findings are absence of trustworthy evidence (legacy rows, missing
+ * snapshot/spec/join, gate states that need a human). The two are never merged:
+ * an enforcement level may block on the deterministic set and must still
+ * surface the unverifiable set as a confirmation, never as a pass.
+ */
+export const ContinuityAuditDeterminism = z.enum(["deterministic", "unverifiable"]);
+export type ContinuityAuditDeterminism = z.infer<typeof ContinuityAuditDeterminism>;
 
 export const ContinuityObjectKind = z.enum([
   "episode",
@@ -65,6 +93,17 @@ export const ContinuityAuditItemSchema = z.object({
     .optional(),
   reason: z.string().min(1),
   remediation: z.string().min(1),
+  /**
+   * How the finding was derived. The audit always emits it; it stays optional
+   * on the wire so pre-existing items and external fixtures remain valid.
+   * A missing tag is treated as not-proven, never as a pass.
+   */
+  determinism: ContinuityAuditDeterminism.optional(),
+  /**
+   * Machine-readable facts for the UI/Agent: material ids, semantic roles,
+   * gate states, stale deltas. Never file paths, URLs, tokens or secrets.
+   */
+  details: z.record(z.unknown()).optional(),
 });
 export type ContinuityAuditItem = z.infer<typeof ContinuityAuditItemSchema>;
 

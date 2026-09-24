@@ -91,7 +91,6 @@ export function AccountDock({ projectId }: { projectId?: string }) {
           type="button"
           className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800/60 hover:text-white"
           onClick={() => setMenuOpen(!menuOpen)}
-          aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-label={t.account}
         >

@@ -15,7 +15,11 @@ export function providerBaseUrl(
   config: ProviderConfig | null | undefined,
   model?: Pick<ModelDef, "endpoints"> | null,
 ) {
-  const userBaseUrl = config?.inputValues.baseUrl;
+  // A `fixed` baseUrl input (the cloud vendors' official endpoint) is owned by
+  // the definition: a stale user-stored value from before the field was hidden
+  // must never win over it.
+  const fixedBaseUrl = def.inputs.some((input) => input.key === "baseUrl" && input.fixed);
+  const userBaseUrl = fixedBaseUrl ? undefined : config?.inputValues.baseUrl;
   const modelBaseUrl = model?.endpoints?.baseUrl;
   if (modelBaseUrl && userBaseUrl) {
     try {

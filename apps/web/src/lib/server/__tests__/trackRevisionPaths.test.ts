@@ -109,6 +109,13 @@ const canvasContext = {
   source: "canvas" as const,
   operationId: "op_track_revision",
 };
+// Candidate replacement belongs to the internal selection owner after it has
+// consumed continuity-gate evidence; canvas/API callers cannot select directly.
+const gatedSelectionContext = {
+  ...canvasContext,
+  actor: "worker" as const,
+  source: "task" as const,
+};
 
 describe("regression: 三条修改路径互不覆盖（2026-08-07）", () => {
   it("改提示词、换参考素材、改选候选后 videoCandidates 行数单调不减且旧候选保留", () => {
@@ -145,7 +152,9 @@ describe("regression: 三条修改路径互不覆盖（2026-08-07）", () => {
     );
 
     expect(
-      updateTrack(db, canvasContext, "track_1", { selectedCandidateId: "candidate_prompt" }),
+      updateTrack(db, gatedSelectionContext, "track_1", {
+        selectedCandidateId: "candidate_prompt",
+      }),
     ).toMatchObject({ ok: true });
     const afterSelection = candidatesFor(db);
     expect(afterSelection).toHaveLength(afterReference.length);
@@ -157,7 +166,9 @@ describe("regression: 三条修改路径互不覆盖（2026-08-07）", () => {
     });
 
     expect(
-      updateTrack(db, canvasContext, "track_1", { selectedCandidateId: "candidate_reference" }),
+      updateTrack(db, gatedSelectionContext, "track_1", {
+        selectedCandidateId: "candidate_reference",
+      }),
     ).toMatchObject({ ok: true });
     expect(candidatesFor(db)).toHaveLength(afterSelection.length);
     expect(db.select().from(videoTracks).where(eq(videoTracks.id, "track_1")).get()).toMatchObject({

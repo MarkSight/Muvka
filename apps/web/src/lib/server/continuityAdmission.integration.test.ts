@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
     scriptEpisodeId: string | null;
     legacyScriptEpisodeId: string | null;
   }>,
-  admitEpisodeContinuity: vi.fn(),
+  admitGenerationConsumer: vi.fn(),
   createOrReuseActive: vi.fn(),
 }));
 
@@ -26,9 +26,9 @@ vi.mock("@/lib/server/context", () => ({
     taskCenter: { createOrReuseActive: mocks.createOrReuseActive },
   }),
 }));
-vi.mock("@/lib/server/guard", () => ({ requireProject: async () => true }));
-vi.mock("@/lib/server/continuityAdmission", () => ({
-  admitEpisodeContinuity: mocks.admitEpisodeContinuity,
+vi.mock("@/lib/server/guard", () => ({ requireProject: async () => ({ userId: "usr_1" }) }));
+vi.mock("@/lib/server/continuityGenerationConsumers", () => ({
+  admitGenerationConsumer: mocks.admitGenerationConsumer,
 }));
 vi.mock("@/lib/server/defaultModels", () => ({ defaultModelRefForKind: () => "model_1" }));
 vi.mock("@/lib/server/taskCreationPolicy", () => ({
@@ -54,22 +54,22 @@ const context = { params: Promise.resolve({ projectId: "prj_1" }) };
 describe("continuity admission entrypoint runtime guards", () => {
   beforeEach(() => {
     mocks.rows = [];
-    mocks.admitEpisodeContinuity.mockReset().mockReturnValue({
+    mocks.admitGenerationConsumer.mockReset().mockImplementation((_db, input) => ({
       ok: true,
       value: {
-        decision: "ready",
+        decision: input.episodeId ? "ready" : "unavailable",
         requiresConfirmation: false,
-        errorCode: null,
+        errorCode: input.episodeId ? null : "continuity_unavailable",
         audit: { status: "pass", issues: [], remediation: [] },
       },
-    });
+    }));
     mocks.createOrReuseActive.mockReset().mockImplementation((input) => ({
       task: { id: `task_${input.relatedObject.id}`, state: "pending" },
       reused: false,
     }));
   });
 
-  it("audits one episode once and projects the result to every selected track", async () => {
+  it("admits every selected track before creating any task", async () => {
     mocks.rows = [
       {
         id: "track_1",
@@ -90,11 +90,14 @@ describe("continuity admission entrypoint runtime guards", () => {
     const response = await POST(request(["track_1", "track_2"]), context);
 
     expect(response.status).toBe(200);
-    expect(mocks.admitEpisodeContinuity).toHaveBeenCalledTimes(1);
-    expect(mocks.admitEpisodeContinuity).toHaveBeenCalledWith(expect.anything(), {
+    expect(mocks.admitGenerationConsumer).toHaveBeenCalledTimes(2);
+    expect(mocks.admitGenerationConsumer).toHaveBeenCalledWith(expect.anything(), {
       projectId: "prj_1",
+      target: { kind: "video_track", videoTrackId: "track_1" },
       episodeId: "episode_1",
       confirmed: false,
+      actor: undefined,
+      reason: undefined,
     });
     expect(mocks.createOrReuseActive).toHaveBeenCalledTimes(2);
   });
@@ -113,19 +116,26 @@ describe("continuity admission entrypoint runtime guards", () => {
     const response = await POST(request(["track_orphan"]), context);
     const body = await response.json();
 
-    expect(body.failures).toEqual([
+    expect(body.failures).toMatchObject([
       {
         trackId: "track_orphan",
         code: "continuity_unavailable",
         message: "continuity_unavailable",
+        admission: { decision: "unavailable", errorCode: "continuity_unavailable" },
       },
     ]);
-    expect(mocks.admitEpisodeContinuity).not.toHaveBeenCalled();
+    expect(mocks.admitGenerationConsumer).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        episodeId: null,
+        target: { kind: "video_track", videoTrackId: "track_orphan" },
+      }),
+    );
     expect(mocks.createOrReuseActive).not.toHaveBeenCalled();
   });
 
   it.each([
-    ["confirm", "continuity_confirmation_required", false],
+    ["requires_confirmation", "continuity_confirmation_required", false],
     ["blocked", "continuity_blocked", false],
     ["ready", null, true],
   ] as const)("投影 %s 决策且不绕过 admission", async (decision, code, queues) => {
@@ -138,11 +148,11 @@ describe("continuity admission entrypoint runtime guards", () => {
         legacyScriptEpisodeId: null,
       },
     ];
-    mocks.admitEpisodeContinuity.mockReturnValue({
+    mocks.admitGenerationConsumer.mockReturnValue({
       ok: true,
       value: {
         decision,
-        requiresConfirmation: decision === "confirm",
+        requiresConfirmation: decision === "requires_confirmation",
         errorCode: code,
         audit: { status: decision === "ready" ? "pass" : "fail", issues: [], remediation: [] },
       },
@@ -151,10 +161,13 @@ describe("continuity admission entrypoint runtime guards", () => {
     const response = await POST(request(["track_1"], true), context);
     const body = await response.json();
 
-    expect(mocks.admitEpisodeContinuity).toHaveBeenCalledWith(expect.anything(), {
+    expect(mocks.admitGenerationConsumer).toHaveBeenCalledWith(expect.anything(), {
       projectId: "prj_1",
+      target: { kind: "video_track", videoTrackId: "track_1" },
       episodeId: "episode_1",
       confirmed: true,
+      actor: "usr_1",
+      reason: "Confirmed from the video generation form.",
     });
     expect(mocks.createOrReuseActive).toHaveBeenCalledTimes(queues ? 1 : 0);
     expect(body.failures).toHaveLength(queues ? 0 : 1);

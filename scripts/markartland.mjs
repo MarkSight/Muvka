@@ -463,22 +463,22 @@ export function runtimeWebBuildArgs() {
   return ["--filter", "@markartland/web...", "build"];
 }
 
-function ensureRuntimeWebBuild() {
-  if (hasCurrentRuntimeWebBuild()) {
+export function ensureRuntimeWebBuild({ rootDir = ROOT_DIR, runBuild = pnpm } = {}) {
+  if (hasCurrentRuntimeWebBuild({ rootDir })) {
     console.log("Reusing the existing production Web build.");
     return;
   }
-  if (hasRuntimeWebBuildMarker() && !hasRuntimeWebDependency()) {
+  if (hasRuntimeWebBuildMarker({ rootDir }) && !hasRuntimeWebDependency({ rootDir })) {
     throw new Error(
       "Production Web build exists, but the Web runtime dependency is incomplete. Choose option 1 to repair dependencies.",
     );
   }
-  if (hasRuntimeWebBuildMarker()) {
+  if (hasRuntimeWebBuildMarker({ rootDir })) {
     console.log("Production Web build is stale; rebuilding it before startup.");
   } else {
     console.log("Production Web build is missing; building it once before startup.");
   }
-  pnpm(runtimeWebBuildArgs());
+  runBuild(runtimeWebBuildArgs());
 }
 
 export async function pnpmWithRegistryFallback(
@@ -895,10 +895,18 @@ async function startWebDesktop() {
   await new Promise((resolveDone) => runtime.child?.once("exit", resolveDone));
 }
 
-async function launchRuntime() {
-  const layout = resolveRuntimeLayout({ root: ROOT_DIR });
-  const instance = await acquireRuntimeInstance(layout, { port: Number(DEFAULT_PORT) });
-  return startRuntime(layout, instance);
+export async function launchRuntime({
+  ensureBuild = ensureRuntimeWebBuild,
+  resolveLayout = resolveRuntimeLayout,
+  acquireInstance = acquireRuntimeInstance,
+  start = startRuntime,
+} = {}) {
+  // Browser-shell launches use Next's production server. Ensure its build exists
+  // before reserving the runtime lock or asking Next to start.
+  ensureBuild();
+  const layout = resolveLayout({ root: ROOT_DIR });
+  const instance = await acquireInstance(layout, { port: Number(DEFAULT_PORT) });
+  return start(layout, instance);
 }
 
 export function openSystemBrowser(url, { platform = process.platform, spawnImpl = spawn } = {}) {

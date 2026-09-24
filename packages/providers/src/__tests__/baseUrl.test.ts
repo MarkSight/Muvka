@@ -47,4 +47,16 @@ describe("providerBaseUrl", () => {
     const cfg = config({ inputValues: {} });
     expect(providerBaseUrl(def, cfg, model)).toBe("http://192.0.2.10:8191");
   });
+
+  it("resolves a fixed (official-endpoint) input from the definition, ignoring stale stored values", () => {
+    const deepseekDef = BUILTIN_PROVIDERS.find((p) => p.id === "deepseek") as ProviderDef;
+    expect(deepseekDef.inputs.some((input) => input.key === "baseUrl" && input.fixed)).toBe(true);
+    // A value saved before the field was hidden must never win over the
+    // definition's official endpoint.
+    const cfg = config({
+      providerId: "deepseek",
+      inputValues: { baseUrl: "https://proxy.example.test/v1" },
+    });
+    expect(providerBaseUrl(deepseekDef, cfg)).toBe("https://api.deepseek.com/v1");
+  });
 });

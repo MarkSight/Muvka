@@ -4,9 +4,16 @@ import {
   type CapabilityProfile,
   CapabilityProfileSchema,
   type MaterialManifest,
+  type MaterialRef,
   type PlanSlice,
+  computeSnapshotCanonicalHash,
 } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
+import {
+  type ContinuityCarrierPlan,
+  type ContinuityKeyframeCandidate,
+  planContinuityCarriers,
+} from "../continuityCarrierPlanner.js";
 import { compileGenerationRequest, compileProductionRequest } from "../productionPromptCompiler.js";
 
 function skillResource(relativePath: string): string {
@@ -65,6 +72,48 @@ function image(materialId: string, order: number, overrides: Record<string, unkn
     required: false,
     order,
     contentHash: `sha-${materialId}`,
+    ...overrides,
+  };
+}
+
+/** One semantic image material with its role stated explicitly (D-008). */
+function semantic(
+  materialId: string,
+  order: number,
+  semanticRole: MaterialRef["semanticRole"],
+  subjectId: string,
+  required = true,
+): MaterialRef {
+  return {
+    materialId,
+    modality: "image",
+    semanticRole,
+    subjectIds: [subjectId],
+    required,
+    order,
+    contentHash: `sha-${materialId}`,
+  };
+}
+
+/** Vidu/H3-Max-like frame-only deployment: no reference carrier at all. */
+function frameOnlyProfile(overrides: Record<string, unknown> = {}): CapabilityProfile {
+  return profile({
+    profileId: "minimax_h3_v2:MiniMax-H3-Max",
+    modelId: "MiniMax-H3-Max",
+    modes: ["text", "first", "last", "first_last"],
+    exclusiveModePairs: [],
+    ...overrides,
+  });
+}
+
+function keyframe(
+  overrides: Partial<ContinuityKeyframeCandidate> = {},
+): ContinuityKeyframeCandidate {
+  return {
+    storyboardId: "sb-shot-1",
+    contentHash: "sha-keyframe-1",
+    subjectIds: ["lin"],
+    gatePassed: true,
     ...overrides,
   };
 }
@@ -316,5 +365,469 @@ describe("production prompt compiler", () => {
     expect(base).toContain("integrated_multimodal_description");
     expect(reference).toContain("subject_definitions");
     expect(reference).toContain("non_diegetic_music");
+  });
+
+  // -------------------------------------------------------------------------
+  // D-009 carrier consumption — mode and selection arrive as a decision
+  // -------------------------------------------------------------------------
+
+  describe("carrier plan consumption", () => {
+    it("consumes a planner-decided reference plan and keeps identity/scene/prop/style roles", () => {
+      const declared = manifest([
+        semantic("mat-noir", 1, "style", "style-noir", false),
+        semantic("mat-rooftop", 2, "scene", "scene-rooftop"),
+        image("mat-lin", 3, { subjectIds: ["char-lin"], required: true }),
+        semantic("mat-compass", 4, "prop", "prop-compass"),
+      ]);
+      const planned = planContinuityCarriers({ manifest: declared, profile: profile() });
+      expect(planned.ok).toBe(true);
+      if (!planned.ok) return;
+      const result = compileGenerationRequest({
+        planSlice: slice,
+        manifest: declared,
+        profile: profile(),
+        carrierPlan: planned.value,
+        targetDurationMs: 5000,
+        resolution: "768P",
+        aspectRatio: "16:9",
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.mode).toBe("reference");
+      expect(result.value.continuity.source).toBe("carrier_plan");
+      expect(result.value.continuity.keyframeCarrierUsed).toBe(false);
+      expect(
+        result.value.references.map((reference) => [
+          reference.materialId,
+          reference.semanticRole,
+          reference.providerRole,
+        ]),
+      ).toEqual([
+        ["mat-noir", "style", "reference_image"],
+        ["mat-rooftop", "scene", "reference_image"],
+        ["mat-lin", "identity", "reference_image"],
+        ["mat-compass", "prop", "reference_image"],
+      ]);
+      expect(result.value.continuity.coverage["prop-compass"]).toEqual({
+        subjectId: "prop-compass",
+        kind: "material",
+        materialId: "mat-compass",
+      });
+      expect(result.value.continuity.requiredSubjects).toEqual([
+        "char-lin",
+        "prop-compass",
+        "scene-rooftop",
+      ]);
+      expect(result.value.preservedConstraints).toEqual(
+        expect.arrayContaining([
+          "carrier mode reference and material selection came from the D-009 carrier plan, never from scanning the manifest for media",
+          "required subject prop-compass is carried by material mat-compass",
+        ]),
+      );
+      expect(result.value.snapshot.references).toEqual(result.value.references);
+    });
+
+    it("sends a validated keyframe as one carrier instead of fabricating per-subject references", () => {
+      const result = compileGenerationRequest({
+        planSlice: slice,
+        manifest: manifest([
+          image("mat-lin", 1, { subjectIds: ["char-lin"], required: true }),
+          semantic("mat-rooftop", 2, "scene", "scene-rooftop"),
+          semantic("mat-compass", 3, "prop", "prop-compass"),
+        ]),
+        profile: frameOnlyProfile(),
+        carrierPlanner: {
+          keyframe: keyframe({ subjectIds: ["char-lin", "scene-rooftop", "prop-compass"] }),
+        },
+        targetDurationMs: 5000,
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.mode).toBe("first");
+      expect(result.value.references).toEqual([
+        {
+          materialId: "sb-shot-1",
+          contentHash: "sha-keyframe-1",
+          semanticRole: "first_frame",
+          providerRole: "first_frame",
+          subjectIds: ["char-lin", "prop-compass", "scene-rooftop"],
+          order: 0,
+        },
+      ]);
+      expect(result.value.continuity.keyframeCarrierUsed).toBe(true);
+      expect(result.value.continuity.coverage["char-lin"]).toEqual({
+        subjectId: "char-lin",
+        kind: "keyframe",
+        keyframeId: "sb-shot-1",
+      });
+      expect(result.value.snapshot.continuity).toMatchObject({
+        requiredSubjects: ["char-lin", "prop-compass", "scene-rooftop"],
+        dischargedByKeyframe: ["mat-compass", "mat-lin", "mat-rooftop"],
+        coverage: expect.arrayContaining([
+          { subjectId: "char-lin", kind: "keyframe", keyframeId: "sb-shot-1" },
+          { subjectId: "prop-compass", kind: "keyframe", keyframeId: "sb-shot-1" },
+          { subjectId: "scene-rooftop", kind: "keyframe", keyframeId: "sb-shot-1" },
+        ]),
+        keyframeCarrier: {
+          storyboardId: "sb-shot-1",
+          role: "first_frame",
+          contentHash: "sha-keyframe-1",
+          subjectIds: ["char-lin", "prop-compass", "scene-rooftop"],
+        },
+      });
+      expect(result.value.snapshot.canonicalHash).toBe(
+        computeSnapshotCanonicalHash(result.value.snapshot),
+      );
+      expect(result.value.continuity.dischargedByKeyframe).toEqual([
+        "mat-lin",
+        "mat-rooftop",
+        "mat-compass",
+      ]);
+      expect(result.value.preservedConstraints).toContain(
+        "required subject char-lin is carried by validated keyframe sb-shot-1",
+      );
+      expect(result.value.body.content).toEqual([
+        expect.objectContaining({ type: "text" }),
+        expect.objectContaining({
+          type: "image_url",
+          material_id: "sb-shot-1",
+          role: "first_frame",
+        }),
+      ]);
+    });
+
+    it("carries a previous shot's last frame next to the keyframe as first_last", () => {
+      const result = compileGenerationRequest({
+        planSlice: slice,
+        manifest: manifest([
+          image("mat-lin", 1, { subjectIds: ["char-lin"], required: true }),
+          image("mat-prev-last", 2, { semanticRole: "last_frame", subjectIds: [], required: true }),
+        ]),
+        profile: frameOnlyProfile(),
+        carrierPlanner: { keyframe: keyframe({ subjectIds: ["char-lin"] }) },
+        targetDurationMs: 5000,
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.mode).toBe("first_last");
+      expect(result.value.references.map((reference) => reference.providerRole)).toEqual([
+        "first_frame",
+        "last_frame",
+      ]);
+      expect(result.value.references.map((reference) => reference.materialId)).toEqual([
+        "sb-shot-1",
+        "mat-prev-last",
+      ]);
+    });
+
+    it("takes the mode from the planner instead of inferring one from present media", () => {
+      const declared = manifest([semantic("mat-noir", 1, "style", "style-noir", false)]);
+      const planned = compileGenerationRequest({
+        planSlice: slice,
+        manifest: declared,
+        profile: frameOnlyProfile(),
+        carrierPlanner: {},
+        targetDurationMs: 5000,
+      });
+      expect(planned.ok).toBe(true);
+      if (!planned.ok) return;
+      expect(planned.value.mode).toBe("text");
+      expect(planned.value.references).toEqual([]);
+      expect(planned.value.continuity.source).toBe("carrier_plan");
+      expect(planned.value.optionalReductions).toEqual([
+        {
+          materialId: "mat-noir",
+          reason: "text_mode_carries_no_media",
+          message: "text mode carries no media references",
+          source: "carrier_plan",
+        },
+      ]);
+      expect(planned.value.preservedConstraints).toContain(
+        "optional material reduced with a stated reason: mat-noir (text_mode_carries_no_media)",
+      );
+      // The same manifest without a plan still rides the legacy media scan,
+      // which guesses `reference` — a mode this profile does not declare.
+      const legacy = compileGenerationRequest({
+        planSlice: slice,
+        manifest: declared,
+        profile: frameOnlyProfile(),
+        targetDurationMs: 5000,
+      });
+      expect(legacy).toMatchObject({ ok: false, code: "invalid_input" });
+    });
+
+    it("compiles a Seedance-style multi-reference plan with roles and order intact", () => {
+      const result = compileGenerationRequest({
+        planSlice: slice,
+        manifest: manifest([
+          semantic("mat-noir", 1, "style", "style-noir", false),
+          semantic("mat-rooftop", 2, "scene", "scene-rooftop"),
+          image("mat-lin", 3, { subjectIds: ["char-lin"], required: true }),
+          semantic("mat-compass", 4, "prop", "prop-compass"),
+        ]),
+        profile: profile({
+          profileId: "volcengine_ark:doubao-seedance-2-5-260628",
+          provider: "volcengine",
+          service: "volcengine_ark",
+          modelId: "doubao-seedance-2-5-260628",
+          modes: ["text", "first", "last", "first_last", "reference", "edit", "extend"],
+          exclusiveModePairs: [],
+          constraints: {
+            minDurationMs: 4000,
+            maxDurationMs: 30000,
+            maxImages: 30,
+            maxVideos: 10,
+            maxAudios: 10,
+            maxTotalReferences: 50,
+            audio: "optional",
+            resolutions: ["480p", "720p", "1080p"],
+            aspectRatios: ["16:9", "9:16"],
+          },
+        }),
+        carrierPlanner: {},
+        targetDurationMs: 8000,
+        resolution: "720p",
+        aspectRatio: "16:9",
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.mode).toBe("reference");
+      expect(result.value.body).toMatchObject({ omni_reference_task_type: "reference" });
+      expect(result.value.body.content).toEqual([
+        expect.objectContaining({ type: "text" }),
+        expect.objectContaining({ type: "image_url", material_id: "mat-noir" }),
+        expect.objectContaining({ type: "image_url", material_id: "mat-rooftop" }),
+        expect.objectContaining({ type: "image_url", material_id: "mat-lin" }),
+        expect.objectContaining({ type: "image_url", material_id: "mat-compass" }),
+      ]);
+    });
+
+    it("fails with the planner's stable code when no carrier can hold the required closure", () => {
+      const result = compileGenerationRequest({
+        planSlice: slice,
+        manifest: manifest([
+          image("mat-lin", 1, { subjectIds: ["char-lin"], required: true }),
+          semantic("mat-rooftop", 2, "scene", "scene-rooftop"),
+        ]),
+        profile: frameOnlyProfile({
+          profileId: "vidu_ent_v2:viduq3-pro",
+          provider: "vidu",
+          service: "vidu_ent_v2",
+          modelId: "viduq3-pro",
+        }),
+        carrierPlanner: { keyframe: keyframe({ subjectIds: ["char-lin"] }) },
+        targetDurationMs: 5000,
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        code: "reference_unavailable",
+        recoverable: false,
+      });
+      if (result.ok) return;
+      expect(result.details.carrierPlanCode).toBe("reference_capacity_insufficient");
+      expect(result.details.requiredSubjects).toEqual(["char-lin", "scene-rooftop"]);
+      expect(result.details.frameRejection).toBe("keyframe_does_not_cover_required_subjects");
+    });
+
+    it("rejects a carrier plan that leaves a required material without a carrier", () => {
+      const handMade: ContinuityCarrierPlan = {
+        mode: "reference",
+        keyframeCarrierUsed: false,
+        keyframeCarrier: null,
+        selectedMaterialIds: ["mat-lin"],
+        coverage: {
+          "char-lin": { subjectId: "char-lin", kind: "material", materialId: "mat-lin" },
+        },
+        optionalReductions: [],
+        dischargedByKeyframe: [],
+        preservedConstraints: ["hand-authored plan"],
+      };
+      const result = compileGenerationRequest({
+        planSlice: slice,
+        manifest: manifest([
+          image("mat-lin", 1, { subjectIds: ["char-lin"], required: true }),
+          semantic("mat-rooftop", 2, "scene", "scene-rooftop"),
+        ]),
+        profile: profile(),
+        carrierPlan: handMade,
+        targetDurationMs: 5000,
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        code: "reference_unavailable",
+        recoverable: false,
+      });
+      if (result.ok) return;
+      expect(result.details.materialIds).toEqual(["mat-rooftop"]);
+      expect(result.details.carrierPlanVerdict).toBe("required_material_not_carried");
+    });
+
+    it("rejects a declared mode that contradicts the plan and a plan passed twice over", () => {
+      const declared = manifest([
+        image("mat-lin", 1, { subjectIds: ["char-lin"], required: true }),
+      ]);
+      const contradiction = compileGenerationRequest({
+        planSlice: slice,
+        manifest: declared,
+        profile: profile(),
+        carrierPlanner: {},
+        mode: "first_last",
+        targetDurationMs: 5000,
+      });
+      expect(contradiction).toMatchObject({ ok: false, code: "invalid_input" });
+      if (contradiction.ok) return;
+      expect(contradiction.details).toMatchObject({
+        declaredMode: "first_last",
+        planMode: "reference",
+      });
+
+      const planned = planContinuityCarriers({ manifest: declared, profile: profile() });
+      expect(planned.ok).toBe(true);
+      if (!planned.ok) return;
+      const both = compileGenerationRequest({
+        planSlice: slice,
+        manifest: declared,
+        profile: profile(),
+        carrierPlan: planned.value,
+        carrierPlanner: {},
+        targetDurationMs: 5000,
+      });
+      expect(both).toMatchObject({ ok: false, code: "invalid_input" });
+    });
+
+    it("keeps the frozen hash stable and free of keyframe locations (D-013)", () => {
+      const build = (imagePath?: string) =>
+        compileGenerationRequest({
+          planSlice: slice,
+          manifest: manifest([image("mat-lin", 1, { subjectIds: ["char-lin"], required: true })]),
+          profile: frameOnlyProfile(),
+          carrierPlanner: {
+            keyframe: keyframe({
+              subjectIds: ["char-lin"],
+              ...(imagePath === undefined ? {} : { imagePath }),
+            }),
+          },
+          targetDurationMs: 5000,
+        });
+      const local = build("C:\\data-root\\storyboards\\shot-1.png");
+      const signed = build("https://cdn.example.com/keyframe.png?token=secret-value");
+      expect(local.ok && signed.ok).toBe(true);
+      if (!local.ok || !signed.ok) return;
+      expect(local.value.references).toEqual(signed.value.references);
+      expect(local.value.snapshot.canonicalHash).toBe(signed.value.snapshot.canonicalHash);
+      expect(local.value.continuity.keyframeCarrier?.imagePath).toBe(
+        "C:\\data-root\\storyboards\\shot-1.png",
+      );
+      expect(JSON.stringify(local.value.snapshot)).not.toContain("data-root");
+      expect(computeSnapshotCanonicalHash(local.value.snapshot)).toBe(
+        local.value.snapshot.canonicalHash,
+      );
+      const repeated = build("C:\\data-root\\storyboards\\shot-1.png");
+      if (!repeated.ok) return;
+      expect(repeated.value.snapshot.canonicalHash).toBe(local.value.snapshot.canonicalHash);
+    });
+
+    it("returns the declared H3 deployment binding modes ref2va and fl2va", () => {
+      const declared = manifest([
+        image("mat-lin", 1, { subjectIds: ["char-lin"], required: true }),
+      ]);
+      const ref2va = compileGenerationRequest({
+        planSlice: slice,
+        manifest: declared,
+        profile: profile({ modes: ["ref2va"], exclusiveModePairs: [], promptStage: "h3_rewrite" }),
+        carrierPlanner: {},
+        targetDurationMs: 5000,
+        resolution: "768P",
+        aspectRatio: "16:9",
+      });
+      expect(ref2va.ok).toBe(true);
+      if (!ref2va.ok) return;
+      expect(ref2va.value.mode).toBe("ref2va");
+      expect(ref2va.value.prompt).toContain("subject_definitions:");
+      expect(ref2va.value.references).toEqual([
+        {
+          materialId: "mat-lin",
+          contentHash: "sha-mat-lin",
+          semanticRole: "identity",
+          providerRole: "reference_image",
+          subjectIds: ["char-lin"],
+          order: 1,
+        },
+      ]);
+
+      const fl2va = compileGenerationRequest({
+        planSlice: slice,
+        manifest: declared,
+        profile: profile({ modes: ["fl2va"], exclusiveModePairs: [], promptStage: "h3_rewrite" }),
+        carrierPlanner: { keyframe: keyframe({ subjectIds: ["char-lin"] }) },
+        targetDurationMs: 5000,
+        resolution: "768P",
+        aspectRatio: "16:9",
+      });
+      expect(fl2va.ok).toBe(true);
+      if (!fl2va.ok) return;
+      expect(fl2va.value.mode).toBe("fl2va");
+      expect(fl2va.value.continuity.keyframeCarrierUsed).toBe(true);
+      expect(fl2va.value.prompt).toContain("integrated_multimodal_description:");
+      expect(fl2va.value.prompt).not.toContain("subject_definitions:");
+    });
+
+    it("marks the legacy path's carrier provenance when no plan is supplied", () => {
+      const result = compileProductionRequest({
+        planRef: { planId: "plan-1", revision: 3 },
+        groupId: "group-1",
+        slice,
+        manifest: manifest([image("mat-lin", 1, { subjectIds: ["char-lin"], required: true })]),
+        profile: profile(),
+        targetDurationMs: 5000,
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.mode).toBe("reference");
+      expect(result.value.continuity).toMatchObject({
+        source: "compiler_legacy",
+        mode: "reference",
+        keyframeCarrierUsed: false,
+        keyframeCarrier: null,
+        dischargedByKeyframe: [],
+      });
+      expect(result.value.continuity.coverage["char-lin"]).toEqual({
+        subjectId: "char-lin",
+        kind: "material",
+        materialId: "mat-lin",
+      });
+      expect(result.value.preservedConstraints).toContain(
+        "required subject char-lin is carried by material mat-lin",
+      );
+    });
+
+    it("accepts a decided plan and planner inputs through the port-shaped entry", () => {
+      const declared = manifest([
+        image("mat-lin", 1, { subjectIds: ["char-lin"], required: true }),
+      ]);
+      const planned = planContinuityCarriers({
+        manifest: declared,
+        profile: frameOnlyProfile(),
+        keyframe: keyframe({ subjectIds: ["char-lin"] }),
+      });
+      expect(planned.ok).toBe(true);
+      if (!planned.ok) return;
+      const result = compileProductionRequest({
+        planRef: { planId: "plan-1", revision: 3 },
+        groupId: "group-1",
+        slice,
+        manifest: declared,
+        profile: frameOnlyProfile(),
+        carrierPlan: planned.value,
+        targetDurationMs: 5000,
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.mode).toBe("first");
+      expect(result.value.references.map((reference) => reference.providerRole)).toEqual([
+        "first_frame",
+      ]);
+      expect(result.value.continuity.source).toBe("carrier_plan");
+    });
   });
 });

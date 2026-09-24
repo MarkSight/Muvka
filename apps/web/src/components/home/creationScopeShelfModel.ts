@@ -11,6 +11,12 @@ import type { CreationScopeSelection } from "@markartland/shared";
 export interface ScopeShelfProject {
   id: string;
   name: string;
+  /**
+   * Raw scenario id the card renders its scene label from and resolves its
+   * "enter project" route with (`projectEntryHref`). Kept raw so the shelf
+   * never duplicates the registry's entry-stage resolution.
+   */
+  projectType: string;
   sceneLabel: string;
   latestActivityAt: number;
   accessible: boolean;

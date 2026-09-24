@@ -236,8 +236,9 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     expect(html).toContain("<img");
     expect(html).toContain("loading=");
     expect(html).toContain("/api/media-versions/mv_1");
-    // F-016: the frame ratio comes from the version's own pixel size.
-    expect(html).toContain("aspect-ratio:1024 / 768");
+    // F-016: the frame ratio comes from the version's own pixel size
+    // (shared `previewAspect` renders it as a decimal, not a "w / h" string).
+    expect(html).toContain(`aspect-ratio:${1024 / 768}`);
   });
 
   it("falls back to the app-wide ratio when a candidate has no dimensions (F-016)", () => {
@@ -254,7 +255,7 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
       />,
     );
     expect(html).toContain("<img");
-    expect(html).toContain("aspect-ratio:9 / 16");
+    expect(html).toContain(`aspect-ratio:${9 / 16}`);
   });
 
   it("renders an audio element for ready audio candidates (D-011)", () => {

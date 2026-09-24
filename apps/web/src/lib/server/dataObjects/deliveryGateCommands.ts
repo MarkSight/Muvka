@@ -1,13 +1,17 @@
+import { createHash } from "node:crypto";
 import {
   type DbTransaction,
   type MarkArtLandDb,
   deliveryGateResults,
   deliveryGateRuns,
+  mediaCandidates,
   projects,
+  videoCandidates,
 } from "@markartland/db";
 import type { QualityEvidence } from "@markartland/shared";
-import { newId, now } from "@markartland/shared";
+import { canonicalJsonStringify, newId, now } from "@markartland/shared";
 import { and, asc, desc, eq } from "drizzle-orm";
+import type { ContinuityQualityEvaluation } from "../continuityQualityEvaluator";
 import {
   type DomainFailure,
   type DomainResult,
@@ -68,6 +72,16 @@ export interface ManualDeliveryGateDecisionInput {
   reviewerId: string;
   reason: string;
   checkId?: string;
+}
+
+export type ContinuityGateCandidateKind = "media_candidate" | "video_candidate";
+
+export interface RecordContinuityQualityEvaluationInput {
+  candidateKind: ContinuityGateCandidateKind;
+  candidateBodyHash: string;
+  snapshotCanonicalHash: string;
+  policyVersion: string;
+  evaluation: ContinuityQualityEvaluation;
 }
 
 export interface LegacyDeliveryGateEvidence {
@@ -587,6 +601,157 @@ export function resolveDeliveryGate(
       ? { applicability: "legacy_unchecked", status: "unchecked", legacyEvidence }
       : { applicability: "unchecked", status: "unchecked" },
   );
+}
+
+export function continuityGateSourceFingerprint(input: {
+  candidateBodyHash: string;
+  snapshotCanonicalHash: string;
+  policyVersion: string;
+  evidenceVersion: string;
+}): string {
+  return createHash("sha256")
+    .update(
+      canonicalJsonStringify({
+        candidateBodyHash: input.candidateBodyHash,
+        snapshotCanonicalHash: input.snapshotCanonicalHash,
+        policyVersion: input.policyVersion,
+        evidenceVersion: input.evidenceVersion,
+      }),
+      "utf8",
+    )
+    .digest("hex");
+}
+
+function candidateOwnedByProject(
+  db: MarkArtLandDb,
+  projectId: string,
+  kind: ContinuityGateCandidateKind,
+  candidateId: string,
+): boolean {
+  if (kind === "media_candidate") {
+    return Boolean(
+      db
+        .select({ id: mediaCandidates.id })
+        .from(mediaCandidates)
+        .where(and(eq(mediaCandidates.projectId, projectId), eq(mediaCandidates.id, candidateId)))
+        .get(),
+    );
+  }
+  return Boolean(
+    db
+      .select({ id: videoCandidates.id })
+      .from(videoCandidates)
+      .where(and(eq(videoCandidates.projectId, projectId), eq(videoCandidates.id, candidateId)))
+      .get(),
+  );
+}
+
+function continuityCheckStatus(status: "pass" | "warn" | "fail"): DeliveryGateCheckStatus {
+  return status === "warn" ? "unchecked" : status;
+}
+
+/**
+ * Persist T028 continuity evidence under namespaced visual checks. The source
+ * fingerprint binds immutable candidate bytes, frozen request snapshot and
+ * policy version; a new body/snapshot therefore creates a distinct run and can
+ * never reuse old evidence. Existing manual decisions remain authoritative.
+ */
+export function recordContinuityQualityEvaluation(
+  db: MarkArtLandDb,
+  context: OperationContext,
+  input: RecordContinuityQualityEvaluationInput,
+): DomainResult<{
+  run: DeliveryGateRun;
+  results: DeliveryGateResult[];
+  sourceFingerprint: string;
+}> {
+  const projectId = projectIdFrom(context);
+  if (isFailure(projectId)) return projectId;
+  const candidateBodyHash = requiredText(input.candidateBodyHash, "candidateBodyHash");
+  if (isFailure(candidateBodyHash)) return candidateBodyHash;
+  const snapshotCanonicalHash = requiredText(input.snapshotCanonicalHash, "snapshotCanonicalHash");
+  if (isFailure(snapshotCanonicalHash)) return snapshotCanonicalHash;
+  const policyVersion = requiredText(input.policyVersion, "policyVersion");
+  if (isFailure(policyVersion)) return policyVersion;
+  if (input.evaluation.candidateHash !== candidateBodyHash) {
+    return domainFailure(
+      "invalid_input",
+      "continuity evaluation candidate hash does not match the candidate body hash",
+    );
+  }
+  if (!candidateOwnedByProject(db, projectId, input.candidateKind, input.evaluation.candidateId)) {
+    return domainFailure("not_found", "Continuity candidate not found in project scope");
+  }
+  const sourceFingerprint = continuityGateSourceFingerprint({
+    candidateBodyHash,
+    snapshotCanonicalHash,
+    policyVersion,
+    evidenceVersion: input.evaluation.evidenceVersion,
+  });
+  const created = createOrReuseDeliveryGateRun(db, context, {
+    candidateKind: input.candidateKind,
+    candidateId: input.evaluation.candidateId,
+    policyVersion,
+    sourceFingerprint,
+  });
+  if (!created.ok) return created;
+  const run = created.value;
+
+  const checks =
+    input.evaluation.checks.length > 0
+      ? input.evaluation.checks.map((check) => ({
+          checkSource: "visual" as const,
+          checkId: `continuity:${check.checkId}`,
+          status: continuityCheckStatus(check.status),
+          ruleSource: input.evaluation.evidenceVersion,
+          expected: {
+            subjectId: check.subjectId,
+            subjectKind: check.subjectKind,
+            facet: check.facet,
+          },
+          actual: {
+            detailCode: check.detailCode,
+            frameTimestampMs: check.frameTimestampMs,
+            visionModelId: input.evaluation.visionModelId,
+            visionPromptVersion: input.evaluation.visionPromptVersion,
+          },
+          detail: check.detailCode,
+        }))
+      : [
+          {
+            checkSource: "visual" as const,
+            checkId: "continuity:availability",
+            status: "unchecked" as const,
+            ruleSource: input.evaluation.evidenceVersion,
+            expected: { status: "available" },
+            actual: { reasonCode: input.evaluation.reasonCode ?? "evidence_unavailable" },
+            detail: input.evaluation.reasonCode ?? "evidence_unavailable",
+          },
+        ];
+  for (const check of checks) {
+    const recorded = recordDeliveryGateResult(db, context, run.id, check);
+    if (!recorded.ok) return recorded;
+  }
+
+  // A human decision is provenance, not a placeholder for the evaluator. New
+  // automatic evidence can be attached idempotently but never changes it.
+  let finalRun = run;
+  if (!run.manualDecision && run.status !== "manual") {
+    const targetStatus: DeliveryGateRunStatus =
+      input.evaluation.status === "pass"
+        ? "pass"
+        : input.evaluation.status === "fail"
+          ? "fail"
+          : "unchecked";
+    const status = setDeliveryGateRunStatus(db, context, run.id, targetStatus);
+    if (!status.ok) return status;
+    finalRun = status.value;
+  }
+  const results = listDeliveryGateResults(db, context, run.id);
+  if (!results.ok) return results;
+  return domainSuccess({ run: finalRun, results: results.value, sourceFingerprint }, [], {
+    reused: created.reused === true,
+  });
 }
 
 // ---------------------------------------------------------------------------

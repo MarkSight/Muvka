@@ -154,6 +154,7 @@ export function MediaCandidateStrip({
                     src={candidate.filePath}
                     kind={kind}
                     ratio={ratio}
+                    viewport="square"
                     state={candidate.state}
                     className="w-full rounded-none border-0"
                     onClick={

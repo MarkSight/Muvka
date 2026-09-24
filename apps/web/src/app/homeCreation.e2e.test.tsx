@@ -24,7 +24,7 @@ import Database from "better-sqlite3";
  * D-001 容差内成立。
  */
 
-const SCREENSHOT_DIR = join(process.cwd(), "src/app/__screenshots__/homeCreation");
+const SCREENSHOT_DIR = join(process.cwd(), "test-results/homeCreation/screenshots");
 const AXE_SOURCE = readFileSync(join(process.cwd(), "node_modules/axe-core/axe.min.js"), "utf8");
 mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
@@ -237,9 +237,16 @@ async function assertNoSeriousAxeViolations(page: Page): Promise<void> {
     }),
   );
   expect(
-    results.violations.filter(
-      (violation) => violation.impact === "critical" || violation.impact === "serious",
-    ),
+    results.violations
+      .filter((violation) => violation.impact === "critical" || violation.impact === "serious")
+      .map(({ id, impact, nodes }) => ({
+        id,
+        impact,
+        nodes: nodes.map((node) => {
+          const detail = node as { target?: string[]; html?: string };
+          return { target: detail.target, html: detail.html?.slice(0, 160) };
+        }),
+      })),
   ).toEqual([]);
 }
 
@@ -982,4 +989,73 @@ test("身份状态: 匿名访问重定向至 /login, 已登录用户展示 creat
   await expect(page.locator(".creation-hero-title")).toBeVisible();
   await expect(page.locator(".creation-empty-composer-card")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Prompt" })).toBeVisible();
+});
+
+test("素材入口: 打开选择器并上传私有图片", async ({ page }) => {
+  await login(page);
+  await page.getByRole("button", { name: "Add reference" }).click();
+  await expect(page.getByRole("region", { name: "Asset picker" })).toBeVisible();
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
+  await page.getByRole("textbox", { name: "Prompt" }).waitFor();
+  await page.getByLabel("Choose files to upload").setInputFiles({
+    name: "one-pixel.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
+  await expect(page.getByText("Uploaded 1 file(s)")).toBeVisible();
+});
+
+test("身份矩阵: 管理员预览、失效会话与普通用户", async ({ page }) => {
+  await login(page);
+  await page.locator(".creation-rail").getByRole("button", { name: "Account" }).click();
+  const reloaded = page.waitForEvent("load");
+  await page.getByRole("button", { name: "Preview as user" }).click();
+  await reloaded;
+  await page.waitForLoadState("networkidle");
+  const previewIdentity = await page.evaluate(async () => {
+    const response = await fetch("/api/auth/me");
+    return (await response.json()) as { user: { preview?: boolean } | null };
+  });
+  expect(previewIdentity.user?.preview).toBe(true);
+  await expect(page.locator(".creation-shell")).toBeVisible();
+  await expect(page.locator(".creation-rail").getByText("PREVIEW")).toBeVisible();
+  await assertNoSeriousAxeViolations(page);
+  await page.screenshot({ path: `${SCREENSHOT_DIR}/admin-preview.png` });
+
+  await page.context().addCookies([
+    {
+      name: "mal_uid",
+      value: "invalid-session-token",
+      domain: "127.0.0.1",
+      path: "/",
+      httpOnly: true,
+      secure: true,
+      sameSite: "Lax",
+    },
+  ]);
+  const expiredIdentity = await page.evaluate(async () => {
+    const response = await fetch("/api/auth/me");
+    return (await response.json()) as { user: unknown | null };
+  });
+  expect(expiredIdentity.user).toBeNull();
+  await page.goto("/login");
+  await page.screenshot({ path: `${SCREENSHOT_DIR}/expired-session.png` });
+
+  const registration = await page.evaluate(async () => {
+    const response = await fetch("/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Browser User", password: "BrowserUser123" }),
+    });
+    return { status: response.status, body: await response.text() };
+  });
+  expect(registration.status, registration.body).toBe(201);
+  await page.goto("/");
+  await expect(page.locator(".creation-shell")).toBeVisible();
+  await expect(page.locator(".creation-rail").getByText("Browser User")).toBeVisible();
+  await assertNoSeriousAxeViolations(page);
+  await page.screenshot({ path: `${SCREENSHOT_DIR}/regular-user.png` });
 });

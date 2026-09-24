@@ -120,6 +120,11 @@ beforeEach(() => {
         },
       });
     }
+    // The shell's asset drawer query fires alongside upload wiring even when
+    // this suite never opens the drawer; give it a well-formed empty page.
+    if (typeof url === "string" && url.startsWith("/api/creation/assets?")) {
+      return Promise.resolve({ ok: true, data: { items: [], nextCursor: null } });
+    }
     return Promise.resolve({ ok: true, data: {} });
   });
   apiMock.mockImplementation((path: string) => {
@@ -243,7 +248,7 @@ describe("CreationHomeShell candidate download (F-017)", () => {
     expect(triggerMediaVersionDownload).toHaveBeenCalledWith("mv_1", "video-1-mv_1");
   });
 
-  it("keeps the unwired archive action visible, disabled and explained", async () => {
+  it("wires the archive action to open the asset inspector on that version", async () => {
     const { container } = renderShell("thr_1");
 
     await waitFor(() =>
@@ -251,8 +256,17 @@ describe("CreationHomeShell candidate download (F-017)", () => {
     );
     const archive = container.querySelector<HTMLButtonElement>('[data-candidate-action="archive"]');
     if (!archive) throw new Error("archive action missing");
-    expect(archive.disabled).toBe(true);
-    expect(archive).toHaveAttribute("data-candidate-action-wired", "false");
-    expect(archive).toHaveAttribute("title", "This action is not available on this surface.");
+    expect(archive.disabled).toBe(false);
+    expect(archive).toHaveAttribute("data-candidate-action-wired", "true");
+    fireEvent.click(archive);
+
+    // The candidate's own archive quick action lands in the restored asset
+    // inspector drawer, focused on this version (T037).
+    await waitFor(() =>
+      expect(container.querySelector('aside[aria-label="Asset inspector"]')).toHaveAttribute(
+        "aria-hidden",
+        "false",
+      ),
+    );
   });
 });

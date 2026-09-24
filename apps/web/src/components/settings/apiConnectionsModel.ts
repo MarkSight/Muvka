@@ -60,6 +60,8 @@ export interface ConnectionProviderDto {
     label?: string;
     placeholder?: string;
     required?: boolean;
+    /** Definition-owned value (the official endpoint) — never rendered for editing. */
+    fixed?: boolean;
   }[];
   /**
    * The GET route returns the full definition rows, so the protocol and the
@@ -160,6 +162,13 @@ export interface ConnectionCard {
   enabled: boolean;
   /** null = never tested. */
   testOk: boolean | null;
+  /**
+   * Bare-name whitelist of enabled models on this connection. An EMPTY list
+   * means every declared model is enabled — the legacy semantic
+   * `ProviderRegistry.enabledModels` serves generation with, so a per-model
+   * switch must derive its state from the same rule.
+   */
+  enabledModels: string[];
   /** Categories declared for this connection (drives "待添加模型"). */
   capabilities: ConnectionKind[];
   /** Provider-level protocol (the definition's transport). */
@@ -169,8 +178,6 @@ export interface ConnectionCard {
    * template — the definition's declared base URL, else its URL placeholder.
    */
   defaultBaseUrl: string;
-  /** Model count for the category currently being viewed. */
-  modelCountInCurrentKind: number;
   /** Ids of the models declared for the current category. */
   modelsInCurrentKind: string[];
   /**
@@ -197,8 +204,10 @@ export interface ConnectionCard {
   /**
    * Declared URL/key inputs — the manage panel renders exactly these fields,
    * so an undeclared key can never be submitted (the API rejects it).
+   * `fixed` inputs (a built-in vendor's official base URL) are omitted from
+   * the form and from every submission.
    */
-  inputs: { key: string; type: string; label?: string }[];
+  inputs: { key: string; type: string; label?: string; required: boolean; fixed: boolean }[];
   /** Masked saved values: URLs echo verbatim, password fields echo the mask. */
   inputValues: Record<string, string>;
 }
@@ -259,10 +268,10 @@ export function buildConnectionCards(
       configured: Boolean(config),
       enabled: config?.enabled ?? false,
       testOk: config?.lastTestOk ?? null,
+      enabledModels: config?.enabledModels ?? [],
       capabilities: categories,
       transport: def.transport,
       defaultBaseUrl: providerDefaultBaseUrl(provider),
-      modelCountInCurrentKind: modelsInCurrentKind.length,
       modelsInCurrentKind,
       declaredModels: declaredModelsOf(provider),
       endpoints: endpointOverridesOf(provider),
@@ -274,6 +283,8 @@ export function buildConnectionCards(
         key: input.key,
         type: input.type ?? "text",
         label: input.label,
+        required: input.required ?? true,
+        fixed: input.fixed ?? false,
       })),
       inputValues: config?.inputValues ?? {},
     });
@@ -418,6 +429,53 @@ export function withModelRemoved(
   modelName: string,
 ): DeclaredConnectionModel[] {
   return models.filter((model) => !(model.kind === kind && model.modelName === modelName));
+}
+
+/* ── per-model enable switch (config.enabledModels) ────────────────────── */
+
+/**
+ * Whether `modelName` is enabled on this connection. `enabledModels` keeps the
+ * legacy bare-name semantic `ProviderRegistry.enabledModels` serves generation
+ * with: an EMPTY list means every declared model is enabled, a non-empty list
+ * is the whitelist. The switch derives its state from the same rule, or it
+ * would show a model as off while generation still serves it.
+ */
+export function isModelEnabled(enabledModels: readonly string[], modelName: string): boolean {
+  return enabledModels.length === 0 || enabledModels.includes(modelName);
+}
+
+/**
+ * The next `enabledModels` whitelist after toggling `modelName`, or null when
+ * the toggle must not write anything: enabling a model that is already enabled
+ * (including under the empty-list "all enabled" state), and disabling the LAST
+ * enabled model — an empty whitelist means "all enabled", so "none" is
+ * inexpressible and the caller blocks that switch instead of writing a value
+ * that would flip its meaning back to "all enabled".
+ */
+export function nextEnabledModels(
+  enabledModels: readonly string[],
+  declaredModelNames: readonly string[],
+  modelName: string,
+  enabled: boolean,
+): string[] | null {
+  const onSet = enabledModels.length === 0 ? declaredModelNames : enabledModels;
+  if (enabled) {
+    if (enabledModels.length === 0 || enabledModels.includes(modelName)) return null;
+    return [...enabledModels, modelName];
+  }
+  if (!onSet.includes(modelName)) return null;
+  const next = onSet.filter((name) => name !== modelName);
+  return next.length > 0 ? next : null;
+}
+
+/** Whether `modelName` is the connection's only enabled model — it cannot go off. */
+export function isLastEnabledModel(
+  enabledModels: readonly string[],
+  declaredModelNames: readonly string[],
+  modelName: string,
+): boolean {
+  const onSet = enabledModels.length === 0 ? declaredModelNames : enabledModels;
+  return onSet.includes(modelName) && onSet.length === 1;
 }
 
 /**

@@ -16,6 +16,10 @@ import {
   domainFailure,
   domainSuccess,
 } from "./contracts";
+import {
+  applyEpisodeContinuityDefaults,
+  resolveEpisodeContinuityDefaults,
+} from "./scriptEpisodeCommands";
 
 interface SaveWorkspaceInput {
   kind: string;
@@ -177,6 +181,14 @@ export function saveScriptEpisode(
     return domainFailure("not_found", "Episode not found");
 
   if (!current) {
+    // D-016: a newly created episode inherits the continuity settings of the
+    // owning project's scenario instead of the raw schema default. The save
+    // input carries no continuity fields, so the scenario default always wins
+    // here; the update branch below never rewrites an existing row.
+    const continuity = applyEpisodeContinuityDefaults(
+      {},
+      resolveEpisodeContinuityDefaults(db, projectId),
+    );
     const row = {
       id: input.id ?? newId("sep"),
       projectId,
@@ -186,6 +198,8 @@ export function saveScriptEpisode(
       structured: input.structured ?? {},
       extractState: "idle",
       errorReason: null,
+      continuityPolicy: continuity.policy,
+      continuityEnforcement: continuity.enforcement,
       version: 0,
       createdAt: now(),
       updatedAt: now(),

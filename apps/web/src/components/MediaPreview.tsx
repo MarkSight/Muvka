@@ -8,6 +8,7 @@ import { AlertTriangle, Film, Image as ImageIcon, Music, Pause, Play } from "luc
 import { useEffect, useRef, useState } from "react";
 import { resolveMediaRenderMode, shouldRetryMediaLoad } from "./mediaFailureView";
 import { pauseOtherPlaybackMembers, registerPlaybackMember } from "./mediaPlaybackGroup";
+import { previewAspect } from "./mediaPreviewLayout";
 
 export type MediaKind = "image" | "video" | "audio";
 
@@ -25,8 +26,7 @@ export function useProjectRatio(projectId: string): string {
 }
 
 function aspectRatio(ratio: string): string {
-  const [w, h] = ratio.split(":").map(Number);
-  return w && h && w > 0 && h > 0 ? `${w} / ${h}` : DEFAULT_VIDEO_RATIO.replace(":", " / ");
+  return String(previewAspect(ratio, previewAspect(DEFAULT_VIDEO_RATIO)));
 }
 
 /** Remote/data/blob URLs load directly; local paths route through the media API. */
@@ -71,6 +71,7 @@ export function MediaPreview({
   alt,
   className = "",
   fit = "contain",
+  viewport = "ratio",
   onClick,
   onNaturalSize,
   authorizedSrc = false,
@@ -90,6 +91,8 @@ export function MediaPreview({
    * "contain" (default) shows the whole image letterboxed.
    */
   fit?: "contain" | "cover";
+  /** Use a compact square viewport for comparison strips and dense table rows. */
+  viewport?: "ratio" | "square";
   /** when set on an image, the thumbnail becomes clickable (e.g. open a lightbox) */
   onClick?: () => void;
   /**
@@ -193,7 +196,7 @@ export function MediaPreview({
   return (
     <div
       className={`relative overflow-hidden rounded-md border border-edge bg-surface ${className}`}
-      style={{ aspectRatio: aspectRatio(ratio) }}
+      style={{ aspectRatio: viewport === "square" ? "1" : aspectRatio(ratio) }}
     >
       {ok ? (
         kind === "video" ? (
@@ -360,31 +363,33 @@ function VideoPreview({
         }}
         onEnded={() => setPlaying(false)}
       />
-      <div className="absolute inset-x-1 bottom-1 flex items-center gap-1.5 rounded-full bg-black/45 px-1.5 py-1 backdrop-blur-sm">
-        <button
-          type="button"
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/90 text-zinc-950 hover:bg-white"
-          onClick={(e) => {
-            e.stopPropagation();
-            togglePlayback();
-          }}
-          aria-label={playing ? t.pauseVideo : t.playVideo}
-        >
-          {playing ? <Pause size={12} /> : <Play size={12} />}
-        </button>
-        <input
-          type="range"
-          min="0"
-          max="100"
-          step="0.1"
-          value={progress}
-          className="h-5 min-w-0 flex-1 cursor-pointer accent-white"
-          onClick={(e) => e.stopPropagation()}
-          onMouseDown={(e) => e.stopPropagation()}
-          onChange={(e) => seek(Number(e.currentTarget.value))}
-          aria-label={t.videoProgress}
-        />
-      </div>
+      {!onClick && (
+        <div className="absolute inset-x-1 bottom-1 flex items-center gap-1.5 rounded-full bg-black/45 px-1.5 py-1 backdrop-blur-sm">
+          <button
+            type="button"
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/90 text-zinc-950 hover:bg-white"
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePlayback();
+            }}
+            aria-label={playing ? t.pauseVideo : t.playVideo}
+          >
+            {playing ? <Pause size={12} /> : <Play size={12} />}
+          </button>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="0.1"
+            value={progress}
+            className="h-5 min-w-0 flex-1 cursor-pointer accent-white"
+            onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onChange={(e) => seek(Number(e.currentTarget.value))}
+            aria-label={t.videoProgress}
+          />
+        </div>
+      )}
     </>
   );
 }

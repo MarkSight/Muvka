@@ -1183,6 +1183,10 @@ export const mediaCandidates = sqliteTable(
     selected: integer("selected", { mode: "boolean" }).notNull().default(false),
     prompt: text("prompt"),
     model: text("model"),
+    /** Frozen GenerationSnapshot JSON captured from the exact image request. */
+    generationSnapshotRef: text("generation_snapshot_ref"),
+    /** Stable fingerprint of prompt/model/reference content used for staleness checks. */
+    inputFingerprint: text("input_fingerprint"),
     /** True when this video candidate contains native audio in its stream.
      * Native audio comes from combined audio+video models (H3 FL2VA/Ref2VA,
      * Seedance 2.5) and does NOT require a separate TTS or audio generation step.

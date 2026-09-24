@@ -148,6 +148,35 @@
   text-align: center;
 }
 
+/*
+ * Asset inspector (20260912): a 360px overlay slide-over at every tier,
+ * default collapsed — the top-bar toggle opens/closes it.
+ */
+.creation-inspector {
+  position: fixed;
+  top: 56px;
+  bottom: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  width: min(360px, calc(100vw - 32px));
+  background: rgb(var(--color-panel));
+  transform: translateX(105%);
+  transition: transform 0.2s ease;
+}
+
+.creation-shell[data-inspector-open="true"] .creation-inspector {
+  transform: none;
+  box-shadow: -12px 0 32px rgb(0 0 0 / 0.35);
+}
+
+@media (min-width: 768px) {
+  .creation-inspector {
+    width: 360px;
+  }
+}
+
 .creation-scrim {
   position: fixed;
   inset: 56px 0 0 0;
@@ -301,7 +330,7 @@
   gap: 10px;
 }
 
-/* Frameless auto-growing prompt. */
+/* Frameless auto-growing prompt; the shell's quick actions sit left of it. */
 .generation-composer-prompt {
   display: flex;
   flex-direction: column;
@@ -309,10 +338,11 @@
 }
 
 .generation-composer-prompt-input {
+  --creation-composer-actions-indent: 92px;
   width: 100%;
   min-height: 64px;
   max-height: 260px;
-  padding: 4px 8px;
+  padding: 4px 8px 4px var(--creation-composer-actions-indent);
   border: 0;
   border-radius: 12px;
   background: transparent;
@@ -334,6 +364,32 @@
 
 .creation-composer-frame {
   position: relative;
+}
+
+.creation-composer-actions {
+  position: absolute;
+  top: -6px;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+}
+
+.creation-composer-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid rgb(var(--color-edge));
+  border-radius: 10px;
+  background: rgb(var(--color-zinc-800) / 0.5);
+  color: rgb(var(--color-zinc-400));
+}
+
+.creation-composer-action:hover {
+  background: rgb(var(--color-zinc-800) / 0.9);
+  color: rgb(var(--color-zinc-100));
 }
 
 .generation-composer-field-label,
@@ -769,18 +825,49 @@
   background: rgb(var(--color-panel) / 0.7); /* 20260912 视觉打磨 */
 }
 
-.creation-scope-card[aria-pressed="true"] {
+/* The card is a container holding two real actions: the scope-selection
+   button (grows) and the "enter project" link (fixed right edge). */
+.creation-scope-card-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+}
+
+.creation-scope-card-selected {
   border-color: rgb(var(--color-accent));
   background: rgb(var(--color-accent) / 0.12);
   box-shadow: 0 0 0 1px rgb(var(--color-accent) / 0.6);
 }
 
-.creation-scope-card[aria-disabled="true"] {
+.creation-scope-card[data-accessible="false"] {
   opacity: 0.55;
 }
 
-.creation-scope-card[aria-disabled="true"]:hover {
-  border-color: rgb(var(--color-edge));
+.creation-scope-card-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  /* D-010 touch target: 44px tall hit area inside the 88px card. */
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: rgb(var(--color-zinc-400));
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.creation-scope-card-open:hover {
+  background: rgb(var(--color-zinc-800) / 0.6);
+  color: rgb(var(--color-zinc-100));
+}
+
+.creation-scope-card-open:focus-visible {
+  outline: 2px solid rgb(var(--color-accent));
+  outline-offset: 2px;
 }
 
 .creation-scope-empty {
@@ -835,10 +922,117 @@
   font-size: 0.8125rem;
 }
 
-/* The asset picker / inspector panel styles (T-E06-F06-036, T-E06-F08-038)
- * were removed with the panel. Only the shared badge/button rules the timeline
- * still uses are kept below. */
+/* --- Asset picker (T-E06-F06-036, D-014) ----------------------------------- */
 
+.asset-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.asset-picker-tabs {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.asset-picker-tab {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px; /* D-010 touch target. */
+  padding: 0 12px;
+  border-radius: 8px;
+  color: rgb(var(--color-zinc-400));
+  font-size: 0.8125rem;
+}
+
+.asset-picker-tab:hover {
+  background: rgb(var(--color-zinc-800) / 0.6);
+  color: rgb(var(--color-zinc-100));
+}
+
+.asset-picker-tab[aria-pressed="true"] {
+  background: rgb(var(--color-accent) / 0.18);
+  color: rgb(var(--color-accent));
+}
+
+.asset-picker-upload,
+.asset-picker-project-control {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.asset-picker-upload input,
+.asset-picker-project-control select,
+.asset-picker-card-role select {
+  min-height: 44px;
+  width: 100%;
+  padding: 0 10px;
+  border: 1px solid rgb(var(--color-edge));
+  border-radius: 8px;
+  background: rgb(var(--color-surface));
+  color: rgb(var(--color-zinc-100));
+  font-size: 0.8125rem;
+}
+
+.asset-picker-note,
+.asset-picker-empty {
+  color: rgb(var(--color-zinc-500));
+  font-size: 0.8125rem;
+}
+
+/*
+ * D-011: two rows, then the tray scrolls horizontally in place — the page
+ * itself never overflows (overflow-x is contained here, guarded by min-width:0
+ * up the tree).
+ */
+.asset-picker-grid {
+  display: grid;
+  grid-template-rows: repeat(2, minmax(0, auto));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(190px, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0 0 4px;
+  list-style: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.asset-picker-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid rgb(var(--color-edge));
+  border-radius: 10px;
+  background: rgb(var(--color-surface));
+}
+
+.asset-picker-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: rgb(var(--color-zinc-300));
+}
+
+.asset-picker-card-meta {
+  color: rgb(var(--color-zinc-500));
+  font-size: 0.75rem;
+}
+
+.asset-picker-card-role {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.asset-picker-badge,
 .creation-timeline-badge {
   display: inline-flex;
   align-items: center;
@@ -849,6 +1043,8 @@
   font-size: 0.6875rem;
 }
 
+.asset-picker-add,
+.asset-picker-load-more,
 .creation-timeline-load-more {
   display: inline-flex;
   align-items: center;
@@ -861,11 +1057,15 @@
   font-size: 0.8125rem;
 }
 
+.asset-picker-add:hover,
+.asset-picker-load-more:hover,
 .creation-timeline-load-more:hover {
   border-color: rgb(var(--color-accent));
   color: rgb(var(--color-white));
 }
 
+.asset-picker-add:disabled,
+.asset-picker-load-more:disabled,
 .creation-timeline-load-more:disabled,
 .creation-candidate-action:disabled {
   opacity: 0.4;
@@ -1102,6 +1302,148 @@
   color: rgb(var(--color-white));
 }
 
+/* --- Asset inspector (T-E06-F08-038, D-008/D-013) -------------------------- */
+
+.creation-inspector-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  height: 100%;
+  padding: 12px;
+  overflow-y: auto;
+}
+
+.creation-inspector-picker {
+  min-width: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgb(var(--color-edge));
+}
+
+.creation-inspector-empty {
+  color: rgb(var(--color-zinc-500));
+  font-size: 0.8125rem;
+}
+
+.creation-inspector-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.creation-inspector-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.creation-inspector-meta div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.creation-inspector-meta dt {
+  color: rgb(var(--color-zinc-500));
+  font-size: 0.75rem;
+}
+
+.creation-inspector-meta dd {
+  margin: 0;
+  color: rgb(var(--color-zinc-100));
+  font-size: 0.75rem;
+  text-align: right;
+}
+
+.creation-inspector-memberships {
+  margin: 0;
+  padding-left: 16px;
+  list-style: disc;
+  color: rgb(var(--color-zinc-300));
+  font-size: 0.75rem;
+}
+
+.creation-inspector-archive-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid rgb(var(--color-accent) / 0.4);
+  border-radius: 8px;
+  background: rgb(var(--color-accent) / 0.08);
+  color: rgb(var(--color-zinc-200));
+  font-size: 0.75rem;
+}
+
+.creation-inspector-archive-preview,
+.creation-inspector-archive-confirm,
+.creation-inspector-remove,
+.creation-inspector-remove-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 0.8125rem;
+}
+
+.creation-inspector-archive-preview {
+  border: 1px solid rgb(var(--color-edge));
+  color: rgb(var(--color-zinc-200));
+}
+
+.creation-inspector-archive-preview:hover:not(:disabled) {
+  border-color: rgb(var(--color-accent));
+  color: rgb(var(--color-white));
+}
+
+.creation-inspector-archive-confirm {
+  background: rgb(var(--color-accent));
+  color: rgb(var(--color-accent-foreground));
+  font-weight: 600;
+}
+
+.creation-inspector-archive-confirm:disabled,
+.creation-inspector-archive-preview:disabled {
+  opacity: 0.5;
+}
+
+.creation-inspector-danger {
+  padding-top: 8px;
+  border-top: 1px solid rgb(var(--color-edge));
+}
+
+.creation-inspector-remove {
+  border: 1px solid rgb(var(--color-edge));
+  color: rgb(var(--color-zinc-200));
+}
+
+.creation-inspector-remove:hover:not(:disabled) {
+  border-color: rgb(var(--color-zinc-300));
+  color: rgb(var(--color-white));
+}
+
+.creation-inspector-remove-cancel {
+  border: 1px solid transparent;
+  color: rgb(var(--color-zinc-400));
+}
+
+.creation-inspector-remove-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.creation-inspector-note {
+  color: rgb(var(--color-zinc-500));
+  font-size: 0.75rem;
+}
+
 /* Tablet: keep the complete ZCode/Codex-style session list persistent.
  *
  * D-014: the centre column must fit the 768px tier. `minmax(560px, 1fr)` made
@@ -1171,7 +1513,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .creation-rail {
+  .creation-rail,
+  .creation-inspector {
     transition: none;
   }
 

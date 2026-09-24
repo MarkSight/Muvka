@@ -67,6 +67,7 @@ const context = {
   source: "api" as const,
   operationId: "op_track",
 };
+const taskContext = { ...context, actor: "worker" as const, source: "task" as const };
 
 describe("track relation commands", () => {
   it("rejects a stale candidate before replacing the last-frame reference", () => {
@@ -208,7 +209,7 @@ describe("track relation commands", () => {
     });
   });
 
-  it("adopts or abandons a candidate through selectedCandidateId without deleting the row", () => {
+  it("rejects direct API candidate selection and preserves the candidate", () => {
     const db = fixture();
     db.insert(videoCandidates)
       .values({
@@ -222,15 +223,20 @@ describe("track relation commands", () => {
       .run();
 
     expect(updateTrack(db, context, "trk_1", { selectedCandidateId: "candidate_1" })).toMatchObject(
-      { ok: true },
+      {
+        ok: false,
+        code: "invalid_transition",
+      },
     );
-    expect(db.select().from(videoTracks).get()?.selectedCandidateId).toBe("candidate_1");
+    expect(db.select().from(videoTracks).get()?.selectedCandidateId).toBeNull();
     expect(db.select().from(videoCandidates).all()).toHaveLength(1);
 
-    expect(updateTrack(db, context, "trk_1", { selectedCandidateId: null })).toMatchObject({
+    expect(
+      updateTrack(db, taskContext, "trk_1", { selectedCandidateId: "candidate_1" }),
+    ).toMatchObject({
       ok: true,
     });
-    expect(db.select().from(videoTracks).get()?.selectedCandidateId).toBeNull();
+    expect(db.select().from(videoTracks).get()?.selectedCandidateId).toBe("candidate_1");
     expect(db.select().from(videoCandidates).all()).toHaveLength(1);
   });
 
@@ -251,7 +257,7 @@ describe("track relation commands", () => {
       .run();
 
     expect(
-      updateTrack(db, context, "trk_1", { selectedCandidateId: "candidate_recovery" }),
+      updateTrack(db, taskContext, "trk_1", { selectedCandidateId: "candidate_recovery" }),
     ).toMatchObject({
       ok: true,
       value: {
