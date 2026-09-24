@@ -16,8 +16,15 @@ const def: ProviderDef = {
   description: "",
   transport: "openai_compatible",
   inputs: [
-    { key: "apiKey", label: "API key", type: "password", required: true, placeholder: "" },
-    { key: "baseUrl", label: "URL", type: "url", required: true, placeholder: "" },
+    {
+      key: "apiKey",
+      label: "API key",
+      type: "password",
+      required: true,
+      placeholder: "",
+      fixed: false,
+    },
+    { key: "baseUrl", label: "URL", type: "url", required: true, placeholder: "", fixed: false },
   ],
   endpoints: {
     baseUrl: "",

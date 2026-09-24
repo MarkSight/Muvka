@@ -12,7 +12,10 @@ import {
   extraInputsOf,
   filterConnectionCards,
   findDuplicateModel,
+  isLastEnabledModel,
   isModelDeclared,
+  isModelEnabled,
+  nextEnabledModels,
   parseModelLines,
   personalDefinitionUpdate,
   providerDefaultBaseUrl,
@@ -114,7 +117,7 @@ describe("category classification (D-002)", () => {
     expect(data.definitions).toHaveLength(1);
   });
 
-  it("marks a declared-but-modelless category as a draft and counts models per category", () => {
+  it("lists only the current category's models and flags a modelless one as a draft", () => {
     const data = response({
       providers: [{ id: "personal_multi", name: "Studio", description: "" }],
       definitions: [
@@ -128,11 +131,11 @@ describe("category classification (D-002)", () => {
     });
     const text = buildConnectionCards(data, "text")[0]!;
     expect(text.isDraftForCurrentKind).toBe(false);
-    expect(text.modelCountInCurrentKind).toBe(2);
+    expect(text.modelsInCurrentKind).toEqual(["t1", "t2"]);
 
     const video = buildConnectionCards(data, "video")[0]!;
     expect(video.isDraftForCurrentKind).toBe(true);
-    expect(video.modelCountInCurrentKind).toBe(0);
+    expect(video.modelsInCurrentKind).toEqual([]);
   });
 });
 
@@ -262,8 +265,8 @@ describe("search and status filter (D-001 / D-009)", () => {
       testOk: true,
       capabilities: ["text"],
       transport: "openai_compatible",
+      enabledModels: [],
       defaultBaseUrl: "https://a.example.test/v1",
-      modelCountInCurrentKind: 1,
       modelsInCurrentKind: ["alpha-model"],
       declaredModels: [{ kind: "text", modelName: "alpha-model", name: "Alpha" }],
       endpoints: {
@@ -277,8 +280,8 @@ describe("search and status filter (D-001 / D-009)", () => {
       isDraftForCurrentKind: false,
       hostLabel: "a.example.test",
       inputs: [
-        { key: "baseUrl", type: "url" },
-        { key: "apiKey", type: "password" },
+        { key: "baseUrl", type: "url", required: true, fixed: false },
+        { key: "apiKey", type: "password", required: true, fixed: false },
       ],
       inputValues: { baseUrl: "https://a.example.test/v1", apiKey: "•••" },
     },
@@ -292,8 +295,8 @@ describe("search and status filter (D-001 / D-009)", () => {
       testOk: null,
       capabilities: ["video"],
       transport: "generic_async_job",
+      enabledModels: [],
       defaultBaseUrl: "",
-      modelCountInCurrentKind: 1,
       modelsInCurrentKind: ["beta-model"],
       declaredModels: [{ kind: "video", modelName: "beta-model", name: "Beta" }],
       endpoints: {
@@ -307,8 +310,8 @@ describe("search and status filter (D-001 / D-009)", () => {
       isDraftForCurrentKind: false,
       hostLabel: "",
       inputs: [
-        { key: "baseUrl", type: "url" },
-        { key: "apiKey", type: "password" },
+        { key: "baseUrl", type: "url", required: true, fixed: false },
+        { key: "apiKey", type: "password", required: true, fixed: false },
       ],
       inputValues: {},
     },
@@ -714,5 +717,37 @@ describe("personal models are edited as DECLARED models, never pulled (D-003)", 
         ],
       }),
     ).toEqual([{ kind: "text", modelName: "m1", name: "m1" }]);
+  });
+});
+
+describe("per-model enable switch (config.enabledModels)", () => {
+  it("reads state with the registry's empty-list semantic: empty means every model on", () => {
+    expect(isModelEnabled([], "m1")).toBe(true);
+    expect(isModelEnabled(["m1", "m2"], "m1")).toBe(true);
+    expect(isModelEnabled(["m1", "m2"], "m3")).toBe(false);
+  });
+
+  it("enabling writes the whitelist only when it changes something", () => {
+    // Under the empty-list "all enabled" state there is nothing to enable.
+    expect(nextEnabledModels([], ["m1", "m2"], "m1", true)).toBeNull();
+    expect(nextEnabledModels(["m1"], ["m1", "m2"], "m1", true)).toBeNull();
+    expect(nextEnabledModels(["m1"], ["m1", "m2"], "m2", true)).toEqual(["m1", "m2"]);
+  });
+
+  it("disabling writes the whitelist minus the model, and never an empty list", () => {
+    // An empty whitelist would flip the meaning back to "all enabled", so the
+    // last enabled model's switch must not write.
+    expect(nextEnabledModels([], ["m1"], "m1", false)).toBeNull();
+    expect(nextEnabledModels(["m1"], ["m1"], "m1", false)).toBeNull();
+    expect(nextEnabledModels(["m1", "m2"], ["m1", "m2"], "m1", false)).toEqual(["m2"]);
+    // Disabling a model that is already off (whitelist without it) is a no-op.
+    expect(nextEnabledModels(["m1"], ["m1", "m2"], "m2", false)).toBeNull();
+  });
+
+  it("flags the connection's last enabled model so its switch can be blocked", () => {
+    expect(isLastEnabledModel([], ["m1"], "m1")).toBe(true);
+    expect(isLastEnabledModel(["m1"], ["m1", "m2"], "m1")).toBe(true);
+    expect(isLastEnabledModel(["m1", "m2"], ["m1", "m2"], "m1")).toBe(false);
+    expect(isLastEnabledModel(["m1"], ["m1", "m2"], "m2")).toBe(false);
   });
 });

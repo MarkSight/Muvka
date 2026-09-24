@@ -86,12 +86,10 @@ vi.mock("@/lib/i18n/provider", () => ({
   useI18n: () => ({
     locale: "zh",
     setLocale: vi.fn(),
-    // Key-echoing `t` proves the RIGHT key is requested. The two interpolation
-    // templates the component substitutes into keep their placeholders so the
-    // rendered result still shows the real count/category values.
+    // Key-echoing `t` proves the RIGHT key is requested, while the validation
+    // message below keeps its real literal so a failure reads as text.
     t: new Proxy(
       {
-        connectionsModelCount: "{count} 个{kind}模型",
         connectionsDraftReason_name_required: "请填写显示名称。",
       },
       {
@@ -238,22 +236,21 @@ describe("card state is rendered as three separate textual labels (D-001)", () =
     expect(screen.getAllByText("t:connectionsUntested").length).toBeGreaterThan(0);
   });
 
-  it("shows only the credential-free host, never a key", () => {
+  it("renders neither the host nor the key on the row", () => {
     render(<ClassifiedConnections />);
-    expect(screen.getByText("a.example.test")).toBeVisible();
+    // The row dropped the credential-free host label too: the name plus the
+    // three state labels is all the row carries now.
+    expect(screen.queryByText("a.example.test")).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain("alice-secret-key");
   });
 
-  it("marks a declared-but-modelless connection as a draft instead of a model count", () => {
+  it("no longer renders a declared-model count or draft badge on the row", () => {
     render(<ClassifiedConnections />);
-    expect(screen.getByText("t:connectionsDraftBadge")).toBeVisible();
-  });
-
-  it("counts the current category on a configured card", () => {
-    render(<ClassifiedConnections />);
-    // The component interpolates {count}/{kind} itself, so the rendered text
-    // carries the real values rather than the raw template.
-    expect(screen.getByText("1 个t:connectionKind_text模型")).toBeVisible();
+    // The per-row model count ("1 个文本模型") and the "待添加模型" badge were
+    // removed: the expanded panel already lists the declared models, so the
+    // row ends at the three state labels.
+    expect(screen.queryByText("t:connectionsDraftBadge")).not.toBeInTheDocument();
+    expect(screen.queryByText(/个t:connectionKind_text模型/)).not.toBeInTheDocument();
   });
 });
 
@@ -267,7 +264,7 @@ describe("search and status filter (D-001/D-009)", () => {
     expect(screen.queryByText("我的视频服务")).not.toBeInTheDocument();
     expect(screen.getByText("t:connectionsSearchEmpty")).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: /t:connectionsSearchClear/ }));
+    fireEvent.change(search, { target: { value: "" } });
     expect(screen.getByText("我的文本服务")).toBeVisible();
     expect(screen.getByText("草稿连接")).toBeVisible();
   });
@@ -315,7 +312,8 @@ describe("expand, edit and delete (D-003/D-006)", () => {
 
     // Deleting removes the stored key, so the first click only opens the
     // confirm dialog — no DELETE may fire before the user accepts it.
-    fireEvent.click(screen.getByRole("button", { name: "t:connectionsDelete" }));
+    // [0] is the first row's trash icon.
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsDelete" })[0]!);
     expect(screen.getByText("t:connectionsDeleteConfirm")).toBeVisible();
     expect(mocks.requestJson).not.toHaveBeenCalled();
 
@@ -352,8 +350,10 @@ describe("expand, edit and delete (D-003/D-006)", () => {
     // (the onError dispatch below still runs for real through the mock).
     mocks.mutationState.isError = true;
     render(<ClassifiedConnections />);
-    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
-    fireEvent.click(screen.getByRole("button", { name: "t:connectionsDelete" }));
+    // Deleted from the COLLAPSED row's trash icon: when the 409 lands, the
+    // row opens itself so the reference summary carried by the panel becomes
+    // visible instead of the failure staying silent.
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsDelete" })[0]!);
     fireEvent.click(await screen.findByRole("button", { name: "t:confirmAction" }));
 
     await waitFor(() => {
@@ -368,7 +368,9 @@ describe("expand, edit and delete (D-003/D-006)", () => {
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
 
-    const toggle = screen.getByRole("checkbox");
+    // Every card row now carries its own enable checkbox in the row header;
+    // [0] is the first (configured) card's.
+    const toggle = screen.getAllByRole("checkbox")[0]!;
     fireEvent.click(toggle);
 
     await waitFor(() => {
@@ -381,8 +383,8 @@ describe("expand, edit and delete (D-003/D-006)", () => {
   });
 });
 
-describe("add drawer (D-003, ZCode-style two-step flow)", () => {
-  it("opens on the template picker, reaches the form via the custom card, and saves a legal draft as DISABLED", async () => {
+describe("add drawer (D-003, direct custom-endpoint form)", () => {
+  it("opens the custom-endpoint form directly and saves a legal draft as DISABLED", async () => {
     const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
     render(<ClassifiedConnections />);
     // Open from the VIDEO category — the drawer must inherit that context.
@@ -390,16 +392,10 @@ describe("add drawer (D-003, ZCode-style two-step flow)", () => {
     fireEvent.click(screen.getByRole("button", { name: "t:connectionsAdd" }));
 
     const drawer = screen.getByRole("dialog", { name: "t:connectionsDrawerTitle" });
-    // Step one is the template picker: no personal template exists, so only
-    // the custom-endpoint card is offered.
-    expect(
-      within(drawer).getByRole("button", { name: /t:connectionsTemplateCustom/ }),
-    ).toBeVisible();
 
-    fireEvent.click(within(drawer).getByRole("button", { name: /t:connectionsTemplateCustom/ }));
-
-    // Step two is the form. The protocol list is filtered by the video
-    // category and shows LOCALIZED protocol labels, never raw transport ids.
+    // The drawer opens straight onto the form — no template-picker step. The
+    // protocol list is filtered by the video category and shows LOCALIZED
+    // protocol labels, never raw transport ids.
     const protocol = within(drawer).getByRole("combobox");
     expect(
       within(protocol).queryByRole("option", { name: "t:connectionsTransport_openai_compatible" }),
@@ -408,9 +404,10 @@ describe("add drawer (D-003, ZCode-style two-step flow)", () => {
       within(protocol).getByRole("option", { name: "t:connectionsTransport_comfyui" }),
     ).toBeInTheDocument();
 
-    // Save stays disabled until the draft is legal, with no silent inertness.
+    // Save is always clickable — an incomplete draft is answered by the
+    // bottom-right validation toast, not by a silently inert button.
     const save = within(drawer).getByRole("button", { name: "t:connectionsSave" });
-    expect(save).toBeDisabled();
+    expect(save).toBeEnabled();
 
     // Target each field by its own label — a positional selector will happily
     // fill the wrong box and still leave a "valid" draft.
@@ -423,12 +420,17 @@ describe("add drawer (D-003, ZCode-style two-step flow)", () => {
     fireEvent.change(within(drawer).getByLabelText("t:connectionsApiKey"), {
       target: { value: "new-secret" },
     });
-    // The model list is a textarea, one model id per line.
-    fireEvent.change(within(drawer).getByLabelText("t:connectionsStepModels"), {
-      target: { value: "  v1 \nv1\nv2" },
-    });
+    // The model list is one single-line input per model: the first row is
+    // prefilled by the drawer, 添加模型 appends another row. Whitespace is
+    // trimmed and duplicates dropped on save.
+    const modelRow = (index: number) =>
+      within(drawer).getAllByLabelText("t:connectionsManualModel")[index]!;
+    fireEvent.change(modelRow(0), { target: { value: "  v1 " } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "t:connectionsAddModel" }));
+    fireEvent.change(modelRow(1), { target: { value: "v1" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "t:connectionsAddModel" }));
+    fireEvent.change(modelRow(2), { target: { value: "v2" } });
 
-    await waitFor(() => expect(save).not.toBeDisabled());
     fireEvent.click(save);
 
     await waitFor(() => {
@@ -469,89 +471,50 @@ describe("add drawer (D-003, ZCode-style two-step flow)", () => {
     expect(body.requestId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it("prefills the form from a chosen template and returns to the picker on back", async () => {
+  it("pops a bottom-right red toast naming the missing fields when saving an incomplete draft", () => {
     const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
-    const withTemplate = response({
-      providers: [
-        {
-          id: "deepseek",
-          name: "DeepSeek",
-          description: "DeepSeek chat and reasoner models",
-          transport: "openai_compatible",
-          endpoints: { baseUrl: "https://api.deepseek.test/v1" },
-          inputs: [{ key: "apiKey", type: "password", label: "API Key" }],
-        },
-        { id: "personal_a", name: "我的文本服务", description: "" },
-        { id: "personal_draft", name: "草稿连接", description: "" },
-      ],
-      definitions: [
-        definition({
-          id: "deepseek",
-          name: "DeepSeek",
-          description: "DeepSeek chat and reasoner models",
-          transport: "openai_compatible",
-          origin: "builtin",
-          modelsByKind: { text: ["deepseek-v4-flash", "deepseek-v4-pro"] },
-        }),
-        TEXT_DEF,
-        DRAFT_DEF,
-      ],
-      configs: [],
-    });
-    mocks.api.mockResolvedValue(withTemplate);
-    mocks.queryState.data = withTemplate;
-
+    apiMock.mockClear();
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getByRole("button", { name: "t:connectionsAdd" }));
 
     const drawer = screen.getByRole("dialog", { name: "t:connectionsDrawerTitle" });
-    // The picker lists the category's built-in presets as templates.
-    expect(within(drawer).getByText("DeepSeek chat and reasoner models")).toBeVisible();
-
-    fireEvent.click(within(drawer).getByRole("button", { name: /DeepSeek/ }));
-
-    // The form is prefilled: name, official endpoint and declared models.
-    expect(
-      (within(drawer).getByLabelText("t:connectionsDisplayName") as HTMLInputElement).value,
-    ).toBe("DeepSeek");
-    expect((within(drawer).getByLabelText("t:connectionsBaseUrl") as HTMLInputElement).value).toBe(
-      "https://api.deepseek.test/v1",
-    );
-    expect(within(drawer).getByLabelText("t:connectionsStepModels")).toHaveValue(
-      "deepseek-v4-flash\ndeepseek-v4-pro",
-    );
-
-    // Back returns to the picker without losing the form state.
-    fireEvent.click(within(drawer).getByRole("button", { name: /t:connectionsTemplateBack/ }));
-    expect(
-      within(drawer).getByRole("button", { name: /t:connectionsTemplateCustom/ }),
-    ).toBeVisible();
-    fireEvent.click(within(drawer).getByRole("button", { name: /DeepSeek/ }));
-
+    // Everything empty → all four requirements are named in one toast.
     fireEvent.click(within(drawer).getByRole("button", { name: "t:connectionsSave" }));
-    await waitFor(() => {
+
+    const toast = screen.getByRole("alert");
+    // The i18n stand-in keeps this one real literal (see the provider mock);
+    // the rest arrive as echoed keys.
+    expect(toast.textContent).toContain("请填写显示名称。");
+    expect(toast.textContent).toContain("t:connectionsDraftReason_base_url_required");
+    expect(toast.textContent).toContain("t:connectionsDraftReason_api_key_required");
+    expect(toast.textContent).toContain("t:connectionsDraftReason_model_required");
+    // The toast is the fade-out validation popup, not a failed-save notice.
+    expect(toast).toHaveClass("validation-toast");
+    // An invalid draft never reaches the API.
+    expect(apiMock).not.toHaveBeenCalledWith("/api/me/providers", expect.anything());
+
+    // Filling everything in and saving again dismisses the toast by sending.
+    fireEvent.change(within(drawer).getByLabelText("t:connectionsDisplayName"), {
+      target: { value: "连接" },
+    });
+    fireEvent.change(within(drawer).getByLabelText("t:connectionsBaseUrl"), {
+      target: { value: "https://new.example.test/v1" },
+    });
+    fireEvent.change(within(drawer).getByLabelText("t:connectionsApiKey"), {
+      target: { value: "new-secret" },
+    });
+    fireEvent.change(within(drawer).getAllByLabelText("t:connectionsManualModel")[0]!, {
+      target: { value: "m1" },
+    });
+    fireEvent.click(within(drawer).getByRole("button", { name: "t:connectionsSave" }));
+
+    return waitFor(() => {
       expect(apiMock).toHaveBeenCalledWith(
         "/api/me/providers",
         expect.objectContaining({ method: "POST" }),
       );
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
-    const postCall = apiMock.mock.calls.find(
-      ([path, init]) =>
-        path === "/api/me/providers" &&
-        (init as { method?: string } | undefined)?.method === "POST",
-    );
-    const body = (
-      postCall?.[1] as {
-        json: { definition: { transport: string; models: { modelName: string }[] } };
-      }
-    ).json;
-    // A template save creates a PERSONAL copy over the template's protocol —
-    // it never edits the preset row.
-    expect(body.definition.transport).toBe("openai_compatible");
-    expect(body.definition.models.map((model) => model.modelName)).toEqual([
-      "deepseek-v4-flash",
-      "deepseek-v4-pro",
-    ]);
   });
 
   it("closes the drawer on cancel without sending anything", () => {
@@ -639,6 +602,53 @@ describe("manage panel credentials (URL/key form)", () => {
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
     expect(screen.queryByText("t:connectionsClearedBuiltin")).not.toBeInTheDocument();
+  });
+
+  it("hides a fixed (official-endpoint) base URL and never submits it", async () => {
+    // A cloud preset whose official endpoint ships with the definition: only
+    // the API key is user-facing, so the URL field must not render and the
+    // submission must not carry a stale or empty baseUrl.
+    const fixture = response({
+      providers: [
+        {
+          id: "deepseek",
+          name: "DeepSeek",
+          description: "",
+          inputs: [
+            { key: "baseUrl", type: "url", label: "Base URL", required: false, fixed: true },
+            { key: "apiKey", type: "password", label: "API Key" },
+          ],
+          endpoints: { baseUrl: "https://api.deepseek.com/v1" },
+        },
+      ],
+      definitions: [definition({ id: "deepseek", name: "DeepSeek", origin: "builtin" })],
+      configs: [
+        {
+          providerId: "deepseek",
+          enabled: true,
+          setKeys: ["apiKey"],
+          inputValues: { apiKey: "•••" },
+          lastTestOk: null,
+          enabledModels: [],
+        },
+      ],
+    });
+    mocks.api.mockResolvedValue(fixture);
+    mocks.queryState.data = fixture;
+
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+
+    expect(screen.queryByLabelText("t:connectionsBaseUrl")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("t:connectionsApiKey")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsSave" }));
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith("/api/me/providers/deepseek", {
+        method: "PUT",
+        json: { inputValues: { apiKey: "•••" } },
+      });
+    });
   });
 });
 
@@ -738,8 +748,12 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
 
     expect(screen.getByRole("button", { name: "t:connectionsTest" })).toBeVisible();
     expect(screen.getByRole("button", { name: "t:connectionsAddModel" })).toBeVisible();
-    // The declared model is listed from the definition, not from a pull.
-    expect(document.body.textContent).toContain("Doubao Seed");
+    // The declared model is listed from the definition, not from a pull —
+    // the row shows the model id, exactly the string the endpoint expects.
+    expect(document.body.textContent).toContain("doubao-seed-1-6");
+    // The manual add form lives behind the 添加模型 button.
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsAddModel" }));
+    expect(screen.getByLabelText("t:connectionsManualModel")).toBeVisible();
     expect(screen.queryByRole("button", { name: /拉取模型/ })).not.toBeInTheDocument();
   });
 
@@ -752,6 +766,9 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
 
     expect(screen.getByRole("button", { name: /拉取模型/ })).toBeVisible();
+    // A built-in row never grows the trash icon: on this tab's fixture only
+    // the one personal draft row carries one.
+    expect(screen.getAllByRole("button", { name: "t:connectionsDelete" })).toHaveLength(1);
   });
 
   it("probes the SAVED connection through the test route and renders the verdict", async () => {
@@ -802,17 +819,19 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
 
+    // The manual add form opens from the 添加模型 button in the 模型列表 header.
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsAddModel" }));
     const idInput = screen.getByLabelText("t:connectionsManualModel") as HTMLInputElement;
-    const addButton = screen.getByRole("button", { name: "t:connectionsAddModel" });
-    // Nothing to add yet — the button says so by being disabled, not by
-    // silently writing an empty model.
-    expect(addButton).toBeDisabled();
+    const confirmButton = screen.getByRole("button", { name: "t:connectionsModelConfirmAdd" });
+    // Nothing to add yet — the confirm button says so by being disabled, not
+    // by silently writing an empty model.
+    expect(confirmButton).toBeDisabled();
 
     fireEvent.change(idInput, { target: { value: "  doubao-seed-1-6-flash  " } });
     fireEvent.change(screen.getByLabelText("t:connectionsManualModelName"), {
       target: { value: "Doubao Flash" },
     });
-    fireEvent.click(addButton);
+    fireEvent.click(confirmButton);
 
     await waitFor(() => {
       expect(apiMock).toHaveBeenCalledWith(
@@ -856,10 +875,11 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
 
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsAddModel" }));
     fireEvent.change(screen.getByLabelText("t:connectionsManualModel"), {
       target: { value: "doubao-seed-1-6" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "t:connectionsAddModel" }));
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsModelConfirmAdd" }));
 
     expect(screen.getByText("t:connectionsModelAlreadyAdded")).toBeVisible();
     expect(mocks.api).not.toHaveBeenCalledWith(
@@ -894,6 +914,165 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     expect(
       (putCall?.[1] as { json: { definition: { models: unknown[] } } }).json.definition.models,
     ).toEqual([]);
+  });
+
+  it("blocks the switch of a connection's only enabled model", () => {
+    const fixture = personalFixture();
+    mocks.api.mockResolvedValue(fixture);
+    mocks.queryState.data = fixture;
+
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+
+    // An empty whitelist means "all enabled", and with one declared model the
+    // switch cannot go off — an empty list would flip the meaning back.
+    expect(
+      screen.getByRole("switch", { name: "t:connectionsModelDisable doubao-seed-1-6" }),
+    ).toBeDisabled();
+  });
+
+  it("toggles a model's enabled state through a config-only PUT", async () => {
+    const fixture = response({
+      providers: [
+        {
+          id: "personal_a",
+          name: "火山 自定义接口",
+          description: "",
+          transport: "openai_compatible",
+          inputs: [
+            { key: "baseUrl", type: "url", label: "Base URL", required: true },
+            { key: "apiKey", type: "password", label: "API Key", required: false },
+          ],
+          endpoints: {
+            submitPath: "",
+            pollPath: "",
+            authHeader: "Authorization",
+            authPrefix: "Bearer ",
+          },
+          models: [
+            { kind: "text", modelName: "doubao-seed-1-6", name: "Doubao Seed" },
+            { kind: "text", modelName: "doubao-seed-1-6-flash", name: "Doubao Flash" },
+          ],
+        },
+        { id: "personal_video", name: "我的视频服务", description: "" },
+        { id: "personal_draft", name: "草稿连接", description: "" },
+      ],
+      definitions: [
+        definition({
+          id: "personal_a",
+          name: "火山 自定义接口",
+          transport: "openai_compatible",
+          modelsByKind: { text: ["doubao-seed-1-6", "doubao-seed-1-6-flash"] },
+        }),
+        VIDEO_DEF,
+        DRAFT_DEF,
+      ],
+      configs: [
+        {
+          providerId: "personal_a",
+          enabled: true,
+          setKeys: ["apiKey"],
+          inputValues: { baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3" },
+          lastTestOk: null,
+          enabledModels: ["doubao-seed-1-6"],
+        },
+      ],
+    });
+    const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
+    apiMock.mockResolvedValue(fixture);
+    mocks.queryState.data = fixture;
+
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+
+    // The whitelisted model is the only one enabled, so ITS switch is blocked…
+    expect(
+      screen.getByRole("switch", { name: "t:connectionsModelDisable doubao-seed-1-6" }),
+    ).toBeDisabled();
+    // …and the unlisted model's switch turns it on by writing the whitelist.
+    fireEvent.click(
+      screen.getByRole("switch", { name: "t:connectionsModelEnable doubao-seed-1-6-flash" }),
+    );
+
+    await waitFor(() => {
+      expect(apiMock).toHaveBeenCalledWith(
+        "/api/me/providers/personal_a",
+        expect.objectContaining({ method: "PUT" }),
+      );
+    });
+    const putCall = apiMock.mock.calls.find(
+      ([path, init]) =>
+        path === "/api/me/providers/personal_a" &&
+        (init as { method?: string } | undefined)?.method === "PUT",
+    );
+    // No definition rides along — a pure connection change needs no revision.
+    expect(putCall?.[1] as { json: unknown }).toMatchObject({
+      json: { enabledModels: ["doubao-seed-1-6", "doubao-seed-1-6-flash"] },
+    });
+  });
+
+  it("renames a declared model through the edit form's definition PUT", async () => {
+    const fixture = personalFixture();
+    const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
+    apiMock.mockResolvedValue(fixture);
+    mocks.queryState.data = fixture;
+
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsModelEdit doubao-seed-1-6" }));
+
+    fireEvent.change(screen.getByLabelText("t:connectionsManualModel"), {
+      target: { value: "doubao-seed-2-0" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsModelSave" }));
+
+    await waitFor(() => {
+      expect(apiMock).toHaveBeenCalledWith(
+        "/api/me/providers/personal_a",
+        expect.objectContaining({ method: "PUT" }),
+      );
+    });
+    const putCall = apiMock.mock.calls.find(
+      ([path, init]) =>
+        path === "/api/me/providers/personal_a" &&
+        (init as { method?: string } | undefined)?.method === "PUT",
+    );
+    const body = (
+      putCall?.[1] as {
+        json: { expectedRevision: number; definition: { models: unknown[] } };
+      }
+    ).json;
+    expect(body.expectedRevision).toBe(1);
+    // The rename keeps the display name and stays inside the full definition.
+    expect(body.definition.models).toEqual([
+      { kind: "text", modelName: "doubao-seed-2-0", name: "Doubao Seed" },
+    ]);
+  });
+
+  it("runs a per-model link test and renders the verdict on the row", async () => {
+    const fixture = personalFixture();
+    const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
+    apiMock.mockImplementation((path: string) =>
+      typeof path === "string" && path.includes("/models?")
+        ? Promise.resolve({ models: [{ modelName: "doubao-seed-1-6" }] })
+        : Promise.resolve(fixture),
+    );
+    mocks.queryState.data = fixture;
+
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+    fireEvent.click(
+      screen.getByRole("button", { name: "t:connectionsModelLinkTest doubao-seed-1-6" }),
+    );
+
+    await waitFor(() => {
+      expect(apiMock).toHaveBeenCalledWith(
+        "/api/me/providers/personal_a/models?kind=text&refresh=1",
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByText("t:connectionsModelTestOk")).toBeVisible();
+    });
   });
 });
 

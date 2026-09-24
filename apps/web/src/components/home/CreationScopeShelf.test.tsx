@@ -4,10 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 import { CreationScopeShelf, type CreationScopeShelfProps } from "./CreationScopeShelf";
 
 // Plain react-dom/server rendering has no Next.js app router context; mirror
-// the static <a> stub used by the shell tests.
+// the static <a> stub used by the shell tests. All props are forwarded so
+// className / aria-label assertions observe what the real Link renders.
 vi.mock("next/link", () => ({
-  default: ({ href, children }: { href: string; children: React.ReactNode }) =>
-    React.createElement("a", { href }, children),
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) =>
+    React.createElement("a", { href, ...rest }, children),
 }));
 
 /* D-003/D-004/D-013：私人恒第一、4 卡、88px、禁用原因、次操作、只读锁定 chip。 */
@@ -19,6 +20,7 @@ function projects() {
     {
       id: "prj_alpha",
       name: "Alpha Project",
+      projectType: "game_promo",
       sceneLabel: "game_promo",
       latestActivityAt: RECENT,
       accessible: true,
@@ -26,6 +28,7 @@ function projects() {
     {
       id: "prj_beta",
       name: "Beta Project",
+      projectType: "comic_drama",
       sceneLabel: "comic_drama",
       latestActivityAt: RECENT - 1000,
       accessible: true,
@@ -33,6 +36,7 @@ function projects() {
     {
       id: "prj_locked",
       name: "Locked Project",
+      projectType: "game_promo",
       sceneLabel: "game_promo",
       latestActivityAt: RECENT - 2000,
       accessible: false,
@@ -75,7 +79,53 @@ describe("CreationScopeShelf uncommitted state (D-003)", () => {
       />,
     );
     expect(projectSelected).toContain("Beta Project");
-    expect(projectSelected).toContain('aria-pressed="true"');
+    // Only the Beta card (the selected project) may report aria-pressed="true".
+    expect((projectSelected.match(/aria-pressed="true"/g) ?? []).length).toBe(1);
+    expect(projectSelected).toContain("prj_beta");
+  });
+
+  /* 「第二次点击没法进入项目」回归：卡片必须始终暴露一个进入项目的入口，
+     且该入口与「选作用域」是两个独立动作（不得嵌套在同一个 button 里）。 */
+  it("gives every accessible project card an entry link to its project route", () => {
+    const html = renderToStaticMarkup(<CreationScopeShelf {...shelfProps()} />);
+    expect(html).toContain("Open project");
+    // Entry stage comes from the scenario registry (single owner):
+    // game_promo -> script, comic_drama -> novel.
+    expect(html).toContain('href="/p/prj_alpha/script"');
+    expect(html).toContain('href="/p/prj_beta/novel"');
+    expect(html).toContain('aria-label="Open project Alpha Project"');
+  });
+
+  it("never renders an entry link for an inaccessible project", () => {
+    const html = renderToStaticMarkup(<CreationScopeShelf {...shelfProps()} />);
+    expect(html).not.toContain("prj_locked/");
+    // Exactly the two accessible cards carry an entry link.
+    expect((html.match(/class="creation-scope-card-open"/g) ?? []).length).toBe(2);
+  });
+
+  it("keeps the entry link reachable once the card is already selected", () => {
+    // The reported bug: re-clicking a selected card only re-set the same
+    // scope, so nothing visible happened. The entry link must survive the
+    // selected state instead of disappearing behind it.
+    const html = renderToStaticMarkup(
+      <CreationScopeShelf
+        {...shelfProps({ selectedScope: { kind: "project", projectId: "prj_alpha" } })}
+      />,
+    );
+    expect(html).toContain('href="/p/prj_alpha/script"');
+    expect(html).toContain("Open project");
+  });
+
+  it("keeps selection and entry as two separate controls in one card", () => {
+    const html = renderToStaticMarkup(<CreationScopeShelf {...shelfProps()} />);
+    // A <button> may not nest an <a>: the card is a container holding both.
+    // Checked per button block (a greedy whole-document regex would span
+    // sibling cards and report a false positive).
+    for (const block of html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? []) {
+      expect(block).not.toContain('href="/p/');
+    }
+    expect(html).toContain("creation-scope-card-select");
+    expect(html).toContain("creation-scope-card-open");
   });
 
   it("disables inaccessible cards with an aria-disabled state and a reason", () => {
@@ -90,6 +140,7 @@ describe("CreationScopeShelf uncommitted state (D-003)", () => {
     const many = [1, 2, 3, 4, 5].map((index) => ({
       id: `prj_${index}`,
       name: `Project ${index}`,
+      projectType: "game_promo",
       sceneLabel: "game_promo",
       latestActivityAt: RECENT - index * 1000,
       accessible: true,

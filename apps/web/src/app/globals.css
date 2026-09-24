@@ -335,3 +335,18 @@ table.compact-table th {
 [hidden] {
   display: none !important;
 }
+
+/* ── Add-provider validation toast ───────── 5s lifecycle: hold ~3.5s, fade out */
+@keyframes validation-toast-fade {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.validation-toast {
+  animation: validation-toast-fade 5s ease-in forwards;
+}

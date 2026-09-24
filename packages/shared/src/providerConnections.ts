@@ -435,14 +435,30 @@ export function personalProviderInputs(
   input: Pick<PersonalProviderDefinitionInput, "inputs">,
 ): ProviderDef["inputs"] {
   const declared: ProviderDef["inputs"] = [
-    { key: "baseUrl", label: "Base URL", type: "url", required: true, placeholder: "" },
-    { key: "apiKey", label: "API Key", type: "password", required: false, placeholder: "" },
+    {
+      key: "baseUrl",
+      label: "Base URL",
+      type: "url",
+      required: true,
+      placeholder: "",
+      fixed: false,
+    },
+    {
+      key: "apiKey",
+      label: "API Key",
+      type: "password",
+      required: false,
+      placeholder: "",
+      fixed: false,
+    },
   ];
   const taken = new Set(declared.map((entry) => entry.key));
   for (const extra of input.inputs) {
     if (taken.has(extra.key)) continue;
     taken.add(extra.key);
-    declared.push({ ...extra });
+    // A personal definition always owns its inputs — `fixed` is never accepted
+    // from a user submission.
+    declared.push({ ...extra, fixed: false });
   }
   return declared;
 }

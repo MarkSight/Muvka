@@ -14,8 +14,8 @@ import {
   transportsForKinds,
 } from "@markartland/shared";
 import { useIsFetching, useMutation, useQueryClient } from "@tanstack/react-query";
-import { PlugZap, RefreshCw, Search, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { PlugZap, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ConnectionModels } from "./ConnectionModels";
 import { PersonalConnectionModels } from "./PersonalConnectionModels";
 import {
@@ -57,10 +57,6 @@ export function ClassifiedConnections() {
 
   const counts = useMemo(() => (data ? connectionCountsByKind(data) : null), [data]);
   const cards = useMemo(() => (data ? buildConnectionCards(data, kind) : []), [data, kind]);
-  // Add-templates: the category's built-in presets, regardless of whether they
-  // are configured — picking one prefills the add form (ZCode's provider
-  // catalog), it never edits the preset row itself.
-  const templates = useMemo(() => cards.filter((card) => card.origin === "builtin"), [cards]);
   const visible = useMemo(
     () => filterConnectionCards(cards, { kind, search, status }),
     [cards, kind, search, status],
@@ -136,19 +132,6 @@ export function ClassifiedConnections() {
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
-          {filtered && (
-            <button
-              type="button"
-              className="btn-ghost h-6 px-1 text-[10px]"
-              onClick={() => {
-                setSearch("");
-                setStatus("all");
-              }}
-            >
-              <X size={11} aria-hidden="true" />
-              {t.connectionsSearchClear}
-            </button>
-          )}
         </label>
         <select
           className="input h-8 w-28"
@@ -173,9 +156,6 @@ export function ClassifiedConnections() {
 
       {mine.length > 0 && (
         <section className="space-y-2">
-          <h3 className="text-xs font-medium uppercase tracking-wide text-zinc-500">
-            {t.connectionsMine}
-          </h3>
           {mine.map((card) => (
             <ConnectionCardRow
               key={card.id}
@@ -183,6 +163,7 @@ export function ClassifiedConnections() {
               kind={kind}
               expanded={editing === card.id}
               onToggle={() => setEditing(editing === card.id ? null : card.id)}
+              onExpand={() => setEditing(card.id)}
               onDeleted={() => setEditing(null)}
             />
           ))}
@@ -198,6 +179,7 @@ export function ClassifiedConnections() {
               kind={kind}
               expanded={editing === card.id}
               onToggle={() => setEditing(editing === card.id ? null : card.id)}
+              onExpand={() => setEditing(card.id)}
               onDeleted={() => setEditing(null)}
             />
           ))}
@@ -207,7 +189,6 @@ export function ClassifiedConnections() {
       {adding && (
         <AddConnectionDrawer
           kind={kind}
-          templates={templates}
           onClose={() => setAdding(false)}
           onSaved={() => setAdding(false)}
         />
@@ -239,12 +220,15 @@ function ConnectionCardRow({
   kind,
   expanded,
   onToggle,
+  onExpand,
   onDeleted,
 }: {
   card: ConnectionCard;
   kind: ConnectionKind;
   expanded: boolean;
   onToggle: () => void;
+  /** Opens the panel without toggling — used when a blocked delete needs to show its references. */
+  onExpand: () => void;
   onDeleted: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -312,14 +296,38 @@ function ConnectionCardRow({
     },
     onError: (error) => {
       setBlockedBy(error instanceof DeleteBlockedError ? error.references : []);
+      // The reference summary renders inside the expanded panel; a delete
+      // started from the collapsed row's trash icon would otherwise fail
+      // silently, so open the panel to show why.
+      onExpand();
     },
   });
 
-  const kindLabel = t[`connectionKind_${kind}`];
+  // Only the row's trash icon starts a delete — deleting removes the stored
+  // key irreversibly, so confirm first.
+  const handleDelete = async () => {
+    if (!(await confirm({ message: t.connectionsDeleteConfirm, destructive: true }))) {
+      return;
+    }
+    setBlockedBy([]);
+    remove.mutate();
+  };
 
   return (
     <div className="rounded-md border border-edge">
       <div className="flex w-full items-center gap-3 px-3 py-2">
+        {/* The enable switch is a property of the connection — it lives in the
+            row header before the name and saves immediately on toggle. The
+            已启用/未启用 chip on the right stays the textual state, and the
+            aria-label keeps the bare checkbox named for screen readers. */}
+        <input
+          type="checkbox"
+          className="shrink-0"
+          aria-label={t.connectionsEnable}
+          checked={card.enabled}
+          disabled={save.isPending}
+          onChange={(event) => save.mutate({ enabled: event.target.checked })}
+        />
         <button
           type="button"
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
@@ -327,16 +335,29 @@ function ConnectionCardRow({
           aria-expanded={expanded}
         >
           <span className="truncate text-sm font-medium text-white">{card.name}</span>
-          <span className="chip shrink-0 bg-zinc-800 text-zinc-400">
-            {card.origin === "personal" ? t.connectionsMethodCustom : t.connectionsMethodPreset}
-          </span>
-          {card.hostLabel && (
-            <span className="min-w-0 truncate text-xs text-zinc-500">{card.hostLabel}</span>
-          )}
         </button>
 
+        {/* A personal connection can be deleted straight from the row; a
+            built-in one never shows the icon (only its config is clearable). */}
+        {card.origin === "personal" && (
+          <button
+            type="button"
+            className="btn-ghost h-7 shrink-0 px-1.5 text-red-400 hover:text-red-300"
+            title={t.connectionsDelete}
+            aria-label={t.connectionsDelete}
+            disabled={remove.isPending}
+            onClick={handleDelete}
+          >
+            <Trash2 size={13} aria-hidden="true" />
+          </button>
+        )}
+
         {/* Three independent state labels, always textual. */}
-        <span className="chip shrink-0 bg-zinc-800 text-zinc-400">
+        <span
+          className={`chip shrink-0 ${
+            card.configured ? "bg-emerald-900 text-emerald-300" : "bg-zinc-800 text-zinc-400"
+          }`}
+        >
           {card.configured ? t.connectionsStatusConfigured : t.connectionsStatusNotConfigured}
         </span>
         <span
@@ -346,182 +367,178 @@ function ConnectionCardRow({
         >
           {card.enabled ? t.enabled : t.notEnabledLabel}
         </span>
-        <span className="chip shrink-0 bg-zinc-800 text-zinc-400">
+        <span
+          className={`chip shrink-0 ${
+            card.testOk === null
+              ? "bg-zinc-800 text-zinc-400"
+              : card.testOk
+                ? "bg-emerald-900 text-emerald-300"
+                : "bg-red-900 text-red-300"
+          }`}
+        >
           {card.testOk === null
             ? t.connectionsUntested
             : card.testOk
               ? t.connectionsTestOk
-              : t.connectionsTestFailed}
+              : t.connectionsNotConnected}
         </span>
 
-        {card.isDraftForCurrentKind ? (
-          <span className="chip shrink-0 bg-amber-950 text-amber-300">
-            {t.connectionsDraftBadge}
-          </span>
-        ) : (
-          <span className="shrink-0 text-xs text-zinc-500">
-            {t.connectionsModelCount
-              .replace("{count}", String(card.modelCountInCurrentKind))
-              .replace("{kind}", kindLabel)}
-          </span>
-        )}
-
+        {/* The declared-model count used to sit here ("2 个文本模型" / "待添加模型").
+            It duplicated information the expanded panel already shows as a real
+            model list, so the row now ends at the three state labels. */}
         <button type="button" className="btn-ghost h-7 px-2 text-xs" onClick={onToggle}>
           {t.connectionsManage}
         </button>
       </div>
 
       {expanded && (
-        <div className="space-y-3 border-t border-edge bg-surface/40 px-3 py-3">
-          {/* The provider-wide switch is labelled as such (D-003). */}
-          <label className="flex items-center gap-2 text-xs text-zinc-400">
-            <input
-              type="checkbox"
-              checked={card.enabled}
-              disabled={save.isPending}
-              onChange={(event) => save.mutate({ enabled: event.target.checked })}
-            />
-            {t.connectionsEnable}
-          </label>
+        <div className="bg-surface/40 px-4 py-4">
+          {/* The panel is capped rather than filling the 860px modal: at full
+              width every input row carried 300-400px of dead space, which read
+              as a stretched form instead of a dense one. */}
+          <div className="max-w-xl space-y-4">
+            {card.inputs.length > 0 && (
+              <ConnectionCredentialsForm
+                card={card}
+                onDirtyChange={setCredentialsDirty}
+                trailing={
+                  // Model DISCOVERY stays a built-in affordance: a preset
+                  // ships with a real vendor endpoint that lists models,
+                  // while a personal connection's models are the ones its
+                  // owner declares by hand (see PersonalConnectionModels).
+                  <>
+                    {card.configured && (
+                      <button
+                        type="button"
+                        className="btn-ghost h-8 px-2.5 text-xs"
+                        disabled={test.isPending || credentialsDirty}
+                        title={credentialsDirty ? t.connectionsSaveFirst : undefined}
+                        onClick={() => test.mutate()}
+                      >
+                        <PlugZap
+                          size={12}
+                          aria-hidden="true"
+                          className={test.isPending ? "animate-pulse" : ""}
+                        />
+                        {test.isPending ? t.connectionsTestRunning : t.connectionsTest}
+                      </button>
+                    )}
+                    {card.configured && card.origin === "builtin" ? (
+                      <button
+                        type="button"
+                        className="btn-ghost h-8 px-2.5 text-xs"
+                        title={commerceText(locale, "discoverModels")}
+                        disabled={pullingModels || !card.capabilities.includes(kind)}
+                        onClick={() => setAutoFetchKey((key) => key + 1)}
+                      >
+                        <RefreshCw size={12} className={pullingModels ? "animate-spin" : ""} />
+                        {commerceText(locale, "discoverModels")}
+                      </button>
+                    ) : null}
+                  </>
+                }
+              />
+            )}
 
-          {card.inputs.length > 0 && (
-            <ConnectionCredentialsForm
-              card={card}
-              onDirtyChange={setCredentialsDirty}
-              trailing={
-                // Model DISCOVERY stays a built-in affordance: a preset ships
-                // with a real vendor endpoint that lists models, while a
-                // personal connection's models are the ones its owner declares
-                // by hand (see PersonalConnectionModels).
-                card.configured && card.origin === "builtin" ? (
-                  <button
-                    type="button"
-                    className="btn-ghost h-7 px-2 text-xs"
-                    title={commerceText(locale, "discoverModels")}
-                    disabled={pullingModels || !card.capabilities.includes(kind)}
-                    onClick={() => setAutoFetchKey((key) => key + 1)}
-                  >
-                    <RefreshCw size={12} className={pullingModels ? "animate-spin" : ""} />
-                    {commerceText(locale, "discoverModels")}
-                  </button>
-                ) : null
-              }
-            />
-          )}
-
-          {card.configured && (
-            <div className="flex flex-wrap items-center gap-2">
-              {/* 测试连接 answers "can this connection be reached at all?" for
+            {/* 测试连接 answers "can this connection be reached at all?" for
                   BOTH origins — it is the only thing that can move the card
                   off 未测试. It probes the SAVED version, so unsaved edits
                   block it with a reason rather than a stale verdict. */}
-              <button
-                type="button"
-                className="btn-ghost h-7 px-2 text-xs"
-                disabled={test.isPending || credentialsDirty}
-                onClick={() => test.mutate()}
-              >
-                <PlugZap
-                  size={12}
-                  aria-hidden="true"
-                  className={test.isPending ? "animate-pulse" : ""}
-                />
-                {test.isPending ? t.connectionsTestRunning : t.connectionsTest}
-              </button>
-              {credentialsDirty && (
-                <span className="text-xs text-amber-300">{t.connectionsSaveFirst}</span>
-              )}
-            </div>
-          )}
+            {!card.configured && card.inputs.length === 0 && card.origin === "personal" && (
+              <p className="rounded-md border border-dashed border-edge px-3 py-2 text-xs text-zinc-500">
+                {t.connectionsStatusNotConfigured}
+              </p>
+            )}
+            {credentialsDirty && <p className="text-xs text-amber-300">{t.connectionsSaveFirst}</p>}
 
-          {test.data && (
-            <p
-              className={`text-xs ${
-                test.data.status.state === "connected"
-                  ? "text-emerald-300"
+            {test.data && (
+              <p
+                className={`rounded-md border px-2.5 py-1.5 text-xs ${
+                  test.data.status.state === "connected"
+                    ? "border-emerald-900 bg-emerald-950/40 text-emerald-300"
+                    : test.data.status.state === "disconnected"
+                      ? "border-red-900 bg-red-950/40 text-red-400"
+                      : "border-edge text-zinc-500"
+                }`}
+              >
+                {test.data.status.state === "connected"
+                  ? t.connectionsTestOk
                   : test.data.status.state === "disconnected"
-                    ? "text-red-400"
-                    : "text-zinc-500"
-              }`}
-            >
-              {test.data.status.state === "connected"
-                ? t.connectionsTestOk
-                : test.data.status.state === "disconnected"
-                  ? t.connectionsTestFailed
-                  : t.connectionsTestUnknown}
-              {test.data.status.detail ? ` · ${test.data.status.detail}` : ""}
-            </p>
-          )}
-          {test.isError && (
-            <p className="text-xs text-red-400">
-              {t.connectionsTestFailed}
-              {test.error instanceof Error && test.error.message ? ` · ${test.error.message}` : ""}
-            </p>
-          )}
+                    ? t.connectionsNotConnected
+                    : t.connectionsTestUnknown}
+                {test.data.status.detail ? ` · ${test.data.status.detail}` : ""}
+              </p>
+            )}
+            {test.isError && (
+              <p className="rounded-md border border-red-900 bg-red-950/40 px-2.5 py-1.5 text-xs text-red-400">
+                {t.connectionsTestFailed}
+                {test.error instanceof Error && test.error.message
+                  ? ` · ${test.error.message}`
+                  : ""}
+              </p>
+            )}
 
-          {card.capabilities.length > 1 && (
-            <p className="text-xs text-zinc-500">
-              {t.connectionsCapabilities}:{" "}
-              {card.capabilities.map((entry) => t[`connectionKind_${entry}`]).join("、")}
-            </p>
-          )}
+            {card.capabilities.length > 1 && (
+              <p className="text-xs text-zinc-500">
+                {t.connectionsCapabilities}:{" "}
+                {card.capabilities.map((entry) => t[`connectionKind_${entry}`]).join("、")}
+              </p>
+            )}
 
-          {card.configured &&
-            (card.origin === "personal" ? (
-              <PersonalConnectionModels card={card} kind={kind} />
-            ) : (
-              <ConnectionModels
-                providerId={card.id}
-                supportedKinds={card.capabilities}
-                kind={kind}
-                autoFetchKey={autoFetchKey}
-              />
-            ))}
+            {card.configured && (
+              <section className="space-y-2">
+                {/* The personal panel carries its own 模型列表 header with the
+                    add action on the right; the built-in discovery list keeps
+                    the plain heading. */}
+                {card.origin === "personal" ? (
+                  <PersonalConnectionModels card={card} kind={kind} />
+                ) : (
+                  <>
+                    <h4 className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+                      {t.connectionsStepModels}
+                    </h4>
+                    <ConnectionModels
+                      providerId={card.id}
+                      supportedKinds={card.capabilities}
+                      kind={kind}
+                      autoFetchKey={autoFetchKey}
+                    />
+                  </>
+                )}
+              </section>
+            )}
 
-          {save.isError && <p className="text-xs text-red-400">{t.connectionsSaveKeepDraft}</p>}
-
-          {card.origin === "personal" && (
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                className="btn-ghost text-xs text-red-300"
-                disabled={remove.isPending}
-                onClick={async () => {
-                  // Deleting removes the stored key irreversibly — confirm first.
-                  if (
-                    !(await confirm({
-                      message: t.connectionsDeleteConfirm,
-                      destructive: true,
-                    }))
-                  ) {
-                    return;
-                  }
-                  setBlockedBy([]);
-                  remove.mutate();
-                }}
-              >
-                {t.connectionsDelete}
-              </button>
-              {remove.isError && (
-                <div className="space-y-1 text-xs text-amber-300">
-                  <span>{t.connectionsDeleteBlocked}</span>
-                  {blockedBy.length > 0 && (
-                    <ul className="list-disc space-y-0.5 pl-4 text-zinc-400">
-                      {blockedBy.map((ref) => (
-                        <li key={`${ref.kind}-${ref.id}`}>
-                          {t[`connectionRef_${ref.kind}`]}
-                          {ref.label ? `：${ref.label}` : ""}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-          {dialog}
+            {/* Deletion lives on the row's trash icon only; this footer just
+                reports failures — a blocked delete (409) opened the panel to
+                show WHY via the reference summary below. */}
+            {(save.isError || remove.isError) && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-edge pt-3">
+                {save.isError && (
+                  <p className="text-xs text-red-400">{t.connectionsSaveKeepDraft}</p>
+                )}
+                {remove.isError && (
+                  <div className="space-y-1 text-xs text-amber-300">
+                    <span>{t.connectionsDeleteBlocked}</span>
+                    {blockedBy.length > 0 && (
+                      <ul className="list-disc space-y-0.5 pl-4 text-zinc-400">
+                        {blockedBy.map((ref) => (
+                          <li key={`${ref.kind}-${ref.id}`}>
+                            {t[`connectionRef_${ref.kind}`]}
+                            {ref.label ? `：${ref.label}` : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
+      {/* Rendered outside the expanded panel so the confirm dialog also works
+          when the delete was started from the collapsed row's trash icon. */}
+      {dialog}
     </div>
   );
 }
@@ -529,6 +546,9 @@ function ConnectionCardRow({
 /**
  * The URL/key editor inside the manage panel. Only the definition's DECLARED
  * inputs render, so a submission can never carry a key the API would reject.
+ * Inputs marked `fixed` (a built-in vendor's official base URL) are owned by
+ * the definition — they never render and never ride along on a submission;
+ * runtime resolves them from the definition itself.
  * The saved API key echoes back as the server's mask; submitting the mask (or
  * an empty field) means "keep the stored secret" on the server, so an untouched
  * key is never overwritten.
@@ -551,12 +571,17 @@ function ConnectionCredentialsForm({
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const apiBase = "/api/me/providers";
+  const editableInputs = card.inputs.filter((input) => !input.fixed);
   const savedValues = () =>
-    Object.fromEntries(card.inputs.map((input) => [input.key, card.inputValues[input.key] ?? ""]));
+    Object.fromEntries(
+      editableInputs.map((input) => [input.key, card.inputValues[input.key] ?? ""]),
+    );
   const [values, setValues] = useState<Record<string, string>>(savedValues);
 
   const saved = savedValues();
-  const dirty = card.inputs.some((input) => (values[input.key] ?? "") !== (saved[input.key] ?? ""));
+  const dirty = editableInputs.some(
+    (input) => (values[input.key] ?? "") !== (saved[input.key] ?? ""),
+  );
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
@@ -579,33 +604,53 @@ function ConnectionCredentialsForm({
         : (fallback ?? key);
 
   return (
-    <div className="space-y-2">
-      {card.inputs.map((input) => (
-        <label key={input.key} className="block space-y-1">
-          <span className="text-xs text-zinc-500">{inputLabel(input.key, input.label)}</span>
-          <input
-            className="input w-full"
-            type={input.type === "password" ? "password" : "text"}
-            placeholder={input.type === "password" ? t.connectionsSecretKeep : ""}
-            value={values[input.key] ?? ""}
-            onChange={(event) =>
-              setValues((current) => ({ ...current, [input.key]: event.target.value }))
-            }
-            {...providerInputAttributes(card.id, input)}
-          />
-        </label>
-      ))}
-      <div className="flex items-center gap-2">
+    <div className="space-y-3">
+      {/* Fields on a two-column grid so the panel reads top-down instead of
+          stacking five full-bleed rows; a long URL keeps a row of its own. */}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {editableInputs.map((input) => {
+          const wide = input.type === "url" || input.key === "baseUrl";
+          return (
+            <label key={input.key} className={`block space-y-1 ${wide ? "sm:col-span-2" : ""}`}>
+              <span className="text-xs font-medium text-zinc-400">
+                {inputLabel(input.key, input.label)}
+              </span>
+              <input
+                className="input w-full"
+                type={input.type === "password" ? "password" : "text"}
+                placeholder={input.type === "password" ? t.connectionsSecretKeep : ""}
+                value={values[input.key] ?? ""}
+                onChange={(event) =>
+                  setValues((current) => ({ ...current, [input.key]: event.target.value }))
+                }
+                {...providerInputAttributes(card.id, input)}
+              />
+            </label>
+          );
+        })}
+      </div>
+
+      {/* Primary action row: 保存连接 carries the weight, 测试连接 / 拉取模型
+          sit beside it as secondary, and the verdict rides along on the right. */}
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          className="btn-ghost h-7 px-2 text-xs"
+          className="btn"
           disabled={save.isPending}
-          onClick={() => save.mutate(values)}
+          onClick={() =>
+            save.mutate(
+              Object.fromEntries(
+                editableInputs.map((input) => [input.key, values[input.key] ?? ""]),
+              ),
+            )
+          }
         >
           {save.isPending ? t.connectionsSaving : t.connectionsSave}
         </button>
         {trailing}
-        {save.isSuccess && <span className="text-xs text-emerald-300">{t.connectionsSaved}</span>}
+        {save.isSuccess && (
+          <output className="text-xs text-emerald-300">{t.connectionsSaved}</output>
+        )}
         {save.isError && (
           <span className="text-xs text-red-400">{t.connectionsCredentialsFailed}</span>
         )}
@@ -615,37 +660,62 @@ function ConnectionCredentialsForm({
 }
 
 /**
- * The add flow (D-003), modeled on ZCode's provider catalog: step one is a
- * TEMPLATE PICKER — the category's built-in presets plus a trailing
- * "custom endpoint" card, with its own search — and step two is the form the
- * template prefills (display name, protocol, base URL, API key, and the model
- * list as a textarea, one model id per line). A template only PREFILLS: saving
- * always creates a new personal definition, never edits the preset row.
+ * The add flow (D-003): a single custom-endpoint form opened directly —
+ * display name, protocol, base URL, API key, and the model list as one
+ * single-line input per model with an 添加模型 button that appends an empty
+ * row. Saving always creates a new personal definition, never edits a preset
+ * row.
  *
  * The capability stays FIXED to the category tab the drawer was opened from;
  * the protocol list only offers transports that can serve it. The save button
- * is enabled as soon as the draft is legal; an incomplete draft explains what
- * is missing instead of being silently inert. A new connection is saved
- * DISABLED (no auto-test, no auto-billing, no silent default change).
+ * stays clickable on an incomplete draft — clicking it pops a red validation
+ * toast in the bottom-right corner that fades away over 5s, naming what is
+ * missing (name / base URL / API key / at least one model). A new connection
+ * is saved DISABLED (no auto-test, no auto-billing, no silent default change).
  */
+
+/** How long the validation toast lives before it is unmounted (fades 3.5s→5s). */
+const VALIDATION_TOAST_MS = 5000;
+
 function AddConnectionDrawer({
   kind,
-  templates,
   onClose,
   onSaved,
 }: {
   kind: ConnectionKind;
-  templates: readonly ConnectionCard[];
   onClose: () => void;
   onSaved: () => void;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
-  const [step, setStep] = useState<"template" | "form">("template");
-  const [templateSearch, setTemplateSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
   const firstTransport = transportsForKinds([kind])[0] ?? "";
   const [draft, setDraft] = useState(() => emptyDraft(kind, firstTransport));
+  // One single-line input per model; empty rows are dropped on save. Starts
+  // with exactly one empty row; 添加模型 appends another. Rows are keyed by a
+  // stable id, not their index.
+  const [modelRows, setModelRows] = useState<{ id: number; value: string }[]>([
+    { id: 0, value: "" },
+  ]);
+  const nextRowId = useRef(1);
+  // Bottom-right validation toast: `key` remounts the node so a repeat click
+  // restarts the fade animation.
+  const [toast, setToast] = useState<{ key: number; message: string } | null>(null);
+  const toastKey = useRef(0);
+  const toastTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    },
+    [],
+  );
+
+  const showValidationToast = (message: string) => {
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    toastKey.current += 1;
+    setToast({ key: toastKey.current, message });
+    toastTimer.current = window.setTimeout(() => setToast(null), VALIDATION_TOAST_MS);
+  };
 
   const save = useMutation({
     mutationFn: (body: unknown) => api("/api/me/providers", { method: "POST", json: body }),
@@ -670,24 +740,7 @@ function AddConnectionDrawer({
 
   const label = (key: string) => (t as Record<string, string>)[key] ?? key;
 
-  // Picking a template starts a PREFILLED personal draft; the custom card
-  // starts the same form blank. Either way the category stays fixed.
-  const chooseTemplate = (template: ConnectionCard | null) => {
-    setError(null);
-    setDraft({
-      ...emptyDraft(kind, template?.transport || firstTransport),
-      ...(template
-        ? {
-            name: template.name,
-            baseUrl: template.defaultBaseUrl,
-            manualModels: template.modelsInCurrentKind.map((modelName) => ({ kind, modelName })),
-          }
-        : {}),
-    });
-    setStep("form");
-  };
-
-  const buildBody = () => {
+  const buildBody = (models: { kind: ConnectionKind; modelName: string }[]) => {
     const input = PersonalProviderDefinitionInputSchema.safeParse({
       name: draft.name,
       description: "",
@@ -695,7 +748,7 @@ function AddConnectionDrawer({
       transport: draft.transport,
       endpoints: {},
       inputs: [],
-      models: draft.manualModels,
+      models,
     });
     if (!input.success) return null;
     buildPersonalProviderDefinition(input.data, "personal_draft");
@@ -713,16 +766,6 @@ function AddConnectionDrawer({
   };
 
   const declaredInputs = personalProviderInputs({ inputs: [] });
-  const term = templateSearch.trim().toLowerCase();
-  const visibleTemplates = term
-    ? templates.filter(
-        (card) =>
-          card.name.toLowerCase().includes(term) ||
-          card.description.toLowerCase().includes(term) ||
-          transportLabel(card.transport, label).toLowerCase().includes(term) ||
-          card.modelsInCurrentKind.some((model) => model.toLowerCase().includes(term)),
-      )
-    : templates;
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
@@ -747,177 +790,152 @@ function AddConnectionDrawer({
           onClose();
         }}
       >
-        {step === "template" ? (
-          <>
-            <h3 className="mb-1 text-sm font-semibold text-white">{t.connectionsDrawerTitle}</h3>
-            <p className="mb-3 text-xs text-zinc-500">{t.connectionsMethodPresetHint}</p>
+        <h3 className="mb-3 text-sm font-semibold text-white">{t.connectionsDrawerTitle}</h3>
 
-            <label className="mb-3 flex items-center gap-2 rounded-md border border-edge bg-surface/40 px-2">
-              <Search size={13} className="shrink-0 text-zinc-500" aria-hidden="true" />
+        <div className="space-y-3">
+          <label className="block space-y-1">
+            <span className="text-xs text-zinc-500">{t.connectionsDisplayName}</span>
+            <input
+              className="input w-full"
+              autoComplete="off"
+              value={draft.name}
+              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-xs text-zinc-500">{t.connectionsProtocol}</span>
+            <select
+              className="input w-full"
+              value={draft.transport}
+              onChange={(event) => setDraft({ ...draft, transport: event.target.value })}
+            >
+              {[...new Set(transportsForKinds([kind]))].map((transport) => (
+                <option key={transport} value={transport}>
+                  {transportLabel(transport, label)}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* No prefilled values and no browser autofill: a new connection
+              starts blank — the URL and key are typed fresh (and validated). */}
+          {declaredInputs.map((input) => (
+            <label key={input.key} className="block space-y-1">
+              <span className="text-xs text-zinc-500">
+                {input.key === "baseUrl" ? t.connectionsBaseUrl : t.connectionsApiKey}
+              </span>
               <input
-                className="w-full bg-transparent py-1.5 text-sm text-zinc-200 outline-none"
-                aria-label={t.connectionsTemplateSearch}
-                placeholder={t.connectionsTemplateSearch}
-                value={templateSearch}
-                onChange={(event) => setTemplateSearch(event.target.value)}
+                className="input w-full"
+                type={input.type === "password" ? "password" : "text"}
+                autoComplete={input.type === "password" ? "new-password" : "off"}
+                value={input.key === "baseUrl" ? draft.baseUrl : draft.apiKey}
+                onChange={(event) =>
+                  setDraft(
+                    input.key === "baseUrl"
+                      ? { ...draft, baseUrl: event.target.value }
+                      : { ...draft, apiKey: event.target.value },
+                  )
+                }
               />
             </label>
+          ))}
 
-            <div className="mb-3 space-y-2">
-              {visibleTemplates.map((card) => (
-                <button
-                  key={card.id}
-                  type="button"
-                  className="w-full rounded-md border border-edge px-3 py-2 text-left transition-colors hover:bg-surface/60"
-                  onClick={() => chooseTemplate(card)}
-                >
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-medium text-white">{card.name}</span>
-                    <span className="chip shrink-0 bg-zinc-800 text-zinc-400">
-                      {transportLabel(card.transport, label)}
-                    </span>
-                  </span>
-                  {card.description && (
-                    <span className="mt-0.5 block truncate text-xs text-zinc-500">
-                      {card.description}
-                    </span>
-                  )}
-                  {card.modelsInCurrentKind.length > 0 && (
-                    <span className="mt-1 block truncate text-[11px] text-zinc-600">
-                      {card.modelsInCurrentKind.join(" · ")}
-                    </span>
-                  )}
-                </button>
-              ))}
-
-              {/* The custom card survives any search so a blank form is always
-                  one click away (ZCode's "Custom endpoint"). */}
+          {/* One single-line input per model, 添加模型 at the section's top
+              right appends an empty row; empty rows are dropped on save. */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-zinc-500">{t.connectionsStepModels}</span>
               <button
                 type="button"
-                className="w-full rounded-md border border-dashed border-edge px-3 py-2 text-left transition-colors hover:bg-surface/60"
-                onClick={() => chooseTemplate(null)}
+                className="btn-ghost h-7 px-2 text-xs"
+                onClick={() =>
+                  setModelRows((rows) => [...rows, { id: nextRowId.current++, value: "" }])
+                }
               >
-                <span className="block text-sm font-medium text-white">
-                  {t.connectionsTemplateCustom}
-                </span>
-                <span className="mt-0.5 block text-xs text-zinc-500">
-                  {t.connectionsTemplateCustomDesc}
-                </span>
+                <Plus size={12} aria-hidden="true" />
+                {t.connectionsAddModel}
               </button>
             </div>
+            {modelRows.map((row) => (
+              <input
+                key={row.id}
+                className="input w-full font-mono text-xs"
+                aria-label={t.connectionsManualModel}
+                placeholder={t.connectionsModelInputPlaceholder}
+                autoComplete="off"
+                value={row.value}
+                onChange={(event) =>
+                  setModelRows((rows) =>
+                    rows.map((entry) =>
+                      entry.id === row.id ? { ...entry, value: event.target.value } : entry,
+                    ),
+                  )
+                }
+              />
+            ))}
+          </div>
 
-            <div className="flex items-center justify-end border-t border-edge pt-3">
-              <button type="button" className="btn-ghost" onClick={onClose}>
-                {t.connectionsCancel}
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
+          {error && <p className="text-xs text-red-400">{error}</p>}
+
+          <div className="flex items-center justify-end gap-2 border-t border-edge pt-3">
+            <button type="button" className="btn-ghost" onClick={onClose}>
+              {t.connectionsCancel}
+            </button>
             <button
               type="button"
-              className="btn-ghost mb-2 -ml-1 h-6 px-1 text-xs text-zinc-400"
-              onClick={() => setStep("template")}
+              className="btn"
+              disabled={save.isPending}
+              onClick={() => {
+                setError(null);
+                const models = parseModelLines(modelRows.map((row) => row.value).join("\n"), kind);
+                // Every required field is checked on click; whatever is
+                // missing is named in one bottom-right toast (5s fade).
+                const missing: string[] = [];
+                if (draft.name.trim().length === 0) {
+                  missing.push(t.connectionsDraftReason_name_required);
+                }
+                if (draft.baseUrl.trim().length === 0) {
+                  missing.push(t.connectionsDraftReason_base_url_required);
+                }
+                if (draft.apiKey.trim().length === 0) {
+                  missing.push(t.connectionsDraftReason_api_key_required);
+                }
+                if (models.length === 0) {
+                  missing.push(t.connectionsDraftReason_model_required);
+                }
+                if (missing.length > 0) {
+                  showValidationToast(missing.join(" "));
+                  return;
+                }
+                const body = buildBody(models);
+                if (!body) {
+                  setError(t.connectionsDraftReason_capabilities_required);
+                  return;
+                }
+                save.mutate(body);
+              }}
             >
-              ← {t.connectionsTemplateBack}
+              {save.isPending ? t.connectionsSaving : t.connectionsSave}
             </button>
-            <h3 className="mb-3 truncate text-sm font-semibold text-white">
-              {draft.name || t.connectionsTemplateCustom}
-            </h3>
-
-            <div className="space-y-3">
-              <label className="block space-y-1">
-                <span className="text-xs text-zinc-500">{t.connectionsDisplayName}</span>
-                <input
-                  className="input w-full"
-                  value={draft.name}
-                  onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs text-zinc-500">{t.connectionsProtocol}</span>
-                <select
-                  className="input w-full"
-                  value={draft.transport}
-                  onChange={(event) => setDraft({ ...draft, transport: event.target.value })}
-                >
-                  {[...new Set(transportsForKinds([kind]))].map((transport) => (
-                    <option key={transport} value={transport}>
-                      {transportLabel(transport, label)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {declaredInputs.map((input) => (
-                <label key={input.key} className="block space-y-1">
-                  <span className="text-xs text-zinc-500">
-                    {input.key === "baseUrl" ? t.connectionsBaseUrl : t.connectionsApiKey}
-                  </span>
-                  <input
-                    className="input w-full"
-                    type={input.type === "password" ? "password" : "text"}
-                    placeholder={input.type === "password" ? t.connectionsSecretKeep : ""}
-                    value={input.key === "baseUrl" ? draft.baseUrl : draft.apiKey}
-                    onChange={(event) =>
-                      setDraft(
-                        input.key === "baseUrl"
-                          ? { ...draft, baseUrl: event.target.value }
-                          : { ...draft, apiKey: event.target.value },
-                      )
-                    }
-                  />
-                </label>
-              ))}
-
-              <label className="block space-y-1">
-                <span className="text-xs text-zinc-500">{t.connectionsStepModels}</span>
-                <textarea
-                  className="input min-h-24 w-full font-mono text-xs"
-                  placeholder={t.connectionsModelsPlaceholder}
-                  value={draft.manualModels.map((model) => model.modelName).join("\n")}
-                  onChange={(event) =>
-                    setDraft({ ...draft, manualModels: parseModelLines(event.target.value, kind) })
-                  }
-                />
-              </label>
-              <p className="text-xs text-zinc-600">
-                {draft.transport === "openai_compatible"
-                  ? t.connectionsModelsHint
-                  : t.connectionsDiscoverUnsupported}
-              </p>
-              {draft.manualModels.length === 0 && (
-                <p className="text-xs text-amber-300">{t.connectionsModelReminder}</p>
-              )}
-
-              {error && <p className="text-xs text-red-400">{error}</p>}
-
-              <div className="flex items-center justify-end gap-2 border-t border-edge pt-3">
-                <button type="button" className="btn-ghost" onClick={onClose}>
-                  {t.connectionsCancel}
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={save.isPending || draft.name.trim().length === 0}
-                  onClick={() => {
-                    setError(null);
-                    const body = buildBody();
-                    if (!body) {
-                      setError(t.connectionsDraftReason_capabilities_required);
-                      return;
-                    }
-                    save.mutate(body);
-                  }}
-                >
-                  {save.isPending ? t.connectionsSaving : t.connectionsSave}
-                </button>
-              </div>
-            </div>
-          </>
-        )}
+          </div>
+        </div>
       </dialog>
+
+      {/* Red validation toast pinned to the viewport's bottom-right, above the
+          drawer overlay; the CSS animation holds it ~3.5s then fades it out
+          so it is gone within 5s. */}
+      {toast && (
+        <div className="pointer-events-none fixed right-4 bottom-4 z-[70]">
+          <p
+            key={toast.key}
+            role="alert"
+            className="validation-toast max-w-sm rounded-md border border-red-400/70 bg-red-600/95 px-4 py-3 text-sm text-white shadow-2xl"
+          >
+            {toast.message}
+          </p>
+        </div>
+      )}
     </div>
   );
 }

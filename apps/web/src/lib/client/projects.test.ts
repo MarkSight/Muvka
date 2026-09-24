@@ -13,6 +13,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import {
   invalidateProjectSummaries,
+  projectEntryHref,
   projectListHref,
   projectSummariesKey,
   projectSummariesQueryOptions,
@@ -118,6 +119,31 @@ describe("projectTypeDisplayName", () => {
     const fakeT: Record<string, string | undefined> = {};
     const name = projectTypeDisplayName("comic_drama", fakeT);
     expect(name).toBe("Comic drama");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Project entry route — single owner for "enter a project"
+// ---------------------------------------------------------------------------
+
+describe("projectEntryHref", () => {
+  it("routes to the scenario's entry stage", () => {
+    // comic_drama lands on novel; game_promo lands on script. The stage always
+    // comes from the registry, never from a literal in the caller.
+    expect(projectEntryHref("prj_1", "comic_drama")).toBe("/p/prj_1/novel");
+    expect(projectEntryHref("prj_1", "game_promo")).toBe("/p/prj_1/script");
+  });
+
+  it("falls back to the default entry stage for unknown scenario types", () => {
+    expect(projectEntryHref("prj_1", "deleted_scenario")).toBe("/p/prj_1/novel");
+  });
+
+  it("URL-encodes both path segments", () => {
+    expect(projectEntryHref("prj/1", "a b")).toBe("/p/prj%2F1/novel");
+  });
+
+  it("always returns a /p/<projectId>/<stage> shape", () => {
+    expect(projectEntryHref("prj_9", "comic_drama")).toMatch(/^\/p\/[^/]+\/[^/]+$/);
   });
 });
 

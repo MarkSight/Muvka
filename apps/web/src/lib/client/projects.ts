@@ -14,7 +14,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
 import { scenarioDisplayName } from "@/lib/scenarios/display";
-import { getScenario } from "@/lib/scenarios/registry";
+import { DEFAULT_ENTRY_STAGE_ID, getScenario } from "@/lib/scenarios/registry";
 
 // ---------------------------------------------------------------------------
 // DTO — aligns with the /api/projects GET response items
@@ -117,6 +117,31 @@ export function projectTypeDisplayName(
     return scenarioDisplayName(scenario, t);
   }
   return scenario.name;
+}
+
+// ---------------------------------------------------------------------------
+// Project entry route (single owner)
+// ---------------------------------------------------------------------------
+
+/**
+ * Resolve the landing route for a project: `/p/<projectId>/<entryStage>`.
+ *
+ * The entry stage comes from the scenario registry (`entryStageId`), falling
+ * back to `DEFAULT_ENTRY_STAGE_ID` for deleted/unknown scenario types — the
+ * same resolution the `/projects` listing uses. This is the single owner for
+ * "enter a project" hrefs so the home scope shelf, the projects page card and
+ * the create-project redirect can never disagree about where a project opens.
+ *
+ * Both path segments are URL-encoded: a project id or scenario id containing
+ * reserved characters must not be able to break out of its segment.
+ */
+export function projectEntryHref(projectId: string, projectType: string): string {
+  const scenario = getScenario(projectType);
+  const stage =
+    scenario.entryStageId && scenario.entryStageId.trim() !== ""
+      ? scenario.entryStageId
+      : DEFAULT_ENTRY_STAGE_ID;
+  return `/p/${encodeURIComponent(projectId)}/${encodeURIComponent(stage)}`;
 }
 
 // ---------------------------------------------------------------------------

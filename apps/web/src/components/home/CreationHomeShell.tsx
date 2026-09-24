@@ -268,6 +268,9 @@ export function CreationHomeShell({
         .map((row) => ({
           id: row.id,
           name: row.name,
+          // Raw scenario id: the card localizes the scene label AND resolves
+          // its "enter project" route from it (single registry owner).
+          projectType: row.projectType,
           // Localized scene labels belong to T-E06-F09-039; pass the raw type.
           sceneLabel: projectTypeDisplayName(row.projectType, t),
           latestActivityAt: row.updatedAt,

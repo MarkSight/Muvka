@@ -33,6 +33,15 @@ describe("providerInputValuesSchema", () => {
     expect(parsed.success).toBe(true);
   });
 
+  it("treats a blank URL value as not provided, like an absent key", () => {
+    // Forms submit every rendered field, so an untouched base URL arrives as
+    // "" — that means "fall back to the definition's endpoint", not a 400.
+    for (const values of [{ apiKey: "sk-test", baseUrl: "" }, { apiKey: "sk-test" }]) {
+      const parsed = providerInputValuesSchema(providerDef).safeParse(values);
+      expect(parsed.success).toBe(true);
+    }
+  });
+
   it("rejects undeclared input keys (D-003)", () => {
     const parsed = providerInputValuesSchema(providerDef).safeParse({
       apiKey: "sk-test",

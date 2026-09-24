@@ -79,12 +79,15 @@ export async function GET(req: Request) {
     const def = findVisibleProviderDefinition(db, userId, config.providerId);
     if (!def) continue;
     const hydrated = { ...hydrateProviderConfig(config), lastTestAt: null, lastTestOk: null };
+    // null = no whitelist = every declared model is in service (the registry's
+    // empty-list semantic).
+    const whitelist = config.enabledModels.length > 0 ? new Set(config.enabledModels) : null;
     for (const kind of kinds) {
       // Only probe kinds the provider declares a capability for — a remote
       // /models listing has no modality metadata, so an undeclared kind would
       // mislabel foreign models.
       if (!def.models.some((model) => model.kind === kind)) continue;
-      const manual = manualCatalogModels(def, config.enabledModels, kind, tier);
+      const manual = manualCatalogModels(def, config.enabledModels, kind, tier, tier === "user");
       if (manual.length > 0) models.push(...manual);
       try {
         const discovered = await cachedModelDiscovery(
@@ -101,10 +104,23 @@ export async function GET(req: Request) {
           ),
           () => discoverProviderModels(def, hydrated, kind, providerPolicyFetch),
         );
-        const discoveredNames = new Set(discovered.map((model) => model.modelName));
+        // Registry agreement: a non-empty `enabledModels` whitelist is exactly
+        // the set of models this connection serves (the same rule
+        // `ProviderRegistry.enabledModels` applies before generation) — the
+        // picker must not offer a model the per-model switch took out of
+        // service. Discovery's static fallbacks never see the whitelist, so
+        // the filter is applied to the listing here.
+        const inService = (modelName: string) => whitelist === null || whitelist.has(modelName);
+        const discoveredNames = new Set(
+          discovered.filter((model) => inService(model.modelName)).map((model) => model.modelName),
+        );
         models.push(
           ...discovered
-            .filter((model) => !manual.some((entry) => entry.modelName === model.modelName))
+            .filter(
+              (model) =>
+                inService(model.modelName) &&
+                !manual.some((entry) => entry.modelName === model.modelName),
+            )
             .map((model) => catalogModel(def, model, tier, tariffFor)),
         );
         // A remote listing that omits a hand-registered model must not hide it:
@@ -137,23 +153,35 @@ export async function GET(req: Request) {
  * Models the user registered by hand on this connection. `enabledModels` keeps
  * its legacy bare-name semantics (no kind column), so a name is attributed to
  * the kind the definition actually declares it under — never guessed.
+ *
+ * `fallbackToDeclared` (user-tier connections) treats an EMPTY whitelist as
+ * "every declared model is enabled" — the same semantic
+ * `ProviderRegistry.enabledModels` serves generation with — so a
+ * hand-registered model reaches the picker without the user having to touch
+ * the per-model switches first. System-tier rows keep the strict reading: an
+ * admin-managed catalog must not gain static entries shadowing priced remote
+ * listings.
  */
 function manualCatalogModels(
   def: ProviderDef,
   enabledModels: readonly string[],
   kind: ModelKind,
   tier: ProviderConfigTier,
+  fallbackToDeclared = false,
 ): CatalogModel[] {
-  if (enabledModels.length === 0) return [];
-  const declared = new Set(
-    def.models.filter((model) => model.kind === kind).map((model) => model.modelName),
-  );
+  const declaredModels = def.models.filter((model) => model.kind === kind);
+  const listed =
+    enabledModels.length > 0
+      ? enabledModels
+      : fallbackToDeclared
+        ? declaredModels.map((model) => model.modelName)
+        : [];
+  if (listed.length === 0) return [];
+  const declared = new Set(declaredModels.map((model) => model.modelName));
   const out: CatalogModel[] = [];
-  for (const modelName of enabledModels) {
+  for (const modelName of listed) {
     if (!declared.has(modelName)) continue;
-    const model = def.models.find(
-      (candidate) => candidate.kind === kind && candidate.modelName === modelName,
-    );
+    const model = declaredModels.find((candidate) => candidate.modelName === modelName);
     out.push({
       providerId: def.id,
       providerName: def.name,

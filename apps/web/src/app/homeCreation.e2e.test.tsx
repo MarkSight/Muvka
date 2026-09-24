@@ -324,6 +324,12 @@ test("D-014: 三语言 document lang、浅深主题、项目作用域与长提�
   await page.screenshot({ path: `${SCREENSHOT_DIR}/light-project-long-prompt.png` });
   await assertNoSeriousAxeViolations(page);
 
+  // 再次点击同一张已选中的卡片仍然可用，并且卡片上始终有「进入项目」入口
+  // （回归：第二次点击此前只重设了相同 scope，页面毫无反应且无法进入项目）。
+  await project.click();
+  await expect(project).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("link", { name: /进入项目.*T043 浏览器验收/ })).toBeVisible();
+
   // 深色主题
   await page.evaluate(() => window.localStorage.setItem("mal_theme", "dark"));
   await page.reload();

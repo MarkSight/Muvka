@@ -17,6 +17,7 @@ const DAY = 24 * 60 * 60 * 1000;
 function project(overrides: Partial<ScopeShelfProject> & { id: string }): ScopeShelfProject {
   return {
     name: `Project ${overrides.id}`,
+    projectType: "game_promo",
     sceneLabel: "game_promo",
     latestActivityAt: 0,
     accessible: true,

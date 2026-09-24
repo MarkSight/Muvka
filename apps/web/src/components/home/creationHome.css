@@ -825,18 +825,49 @@
   background: rgb(var(--color-panel) / 0.7); /* 20260912 视觉打磨 */
 }
 
-.creation-scope-card[aria-pressed="true"] {
+/* The card is a container holding two real actions: the scope-selection
+   button (grows) and the "enter project" link (fixed right edge). */
+.creation-scope-card-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+}
+
+.creation-scope-card-selected {
   border-color: rgb(var(--color-accent));
   background: rgb(var(--color-accent) / 0.12);
   box-shadow: 0 0 0 1px rgb(var(--color-accent) / 0.6);
 }
 
-.creation-scope-card[aria-disabled="true"] {
+.creation-scope-card[data-accessible="false"] {
   opacity: 0.55;
 }
 
-.creation-scope-card[aria-disabled="true"]:hover {
-  border-color: rgb(var(--color-edge));
+.creation-scope-card-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  /* D-010 touch target: 44px tall hit area inside the 88px card. */
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: rgb(var(--color-zinc-400));
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.creation-scope-card-open:hover {
+  background: rgb(var(--color-zinc-800) / 0.6);
+  color: rgb(var(--color-zinc-100));
+}
+
+.creation-scope-card-open:focus-visible {
+  outline: 2px solid rgb(var(--color-accent));
+  outline-offset: 2px;
 }
 
 .creation-scope-empty {

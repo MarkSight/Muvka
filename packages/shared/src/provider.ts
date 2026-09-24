@@ -156,6 +156,13 @@ export const ProviderDefSchema = z.object({
         type: z.enum(["text", "password", "url"]),
         required: z.boolean().default(true),
         placeholder: z.string().default(""),
+        /**
+         * The value is owned by the definition (the vendor's official
+         * endpoint), not the user: the settings UI never renders the field and
+         * `providerBaseUrl` resolves it from `endpoints.baseUrl` even when a
+         * stale stored value exists.
+         */
+        fixed: z.boolean().default(false),
       }),
     )
     .default([]),
@@ -218,7 +225,10 @@ export function providerInputValuesSchema(def: { inputs: ProviderInputDef[] }) {
     }
     for (const key of urlKeys) {
       const value = values[key];
-      if (value === undefined) continue;
+      // An absent key or an empty string means "not provided" — the runtime
+      // falls back to the definition's endpoint. Parsing "" as a URL would
+      // otherwise reject every form submission that leaves the field blank.
+      if (value === undefined || value === "") continue;
       let url: URL;
       try {
         url = new URL(value);
