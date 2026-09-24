@@ -286,7 +286,7 @@ describe("vendor video body builders", () => {
       id: "cfg_vidu",
       providerId: "vidu",
       enabled: true,
-      inputValues: { apiKey: "key", baseUrl: "https://video.test" },
+      inputValues: { apiKey: "key", baseUrl: "https://api.vidu.cn/ent/v2" },
       enabledModels: ["vidu-q1"],
       concurrency: null,
       rateLimitPerMin: null,
@@ -296,11 +296,11 @@ describe("vendor video body builders", () => {
 
     const fetchImpl = async (input: string | URL | Request) => {
       const url = String(input);
-      if (url === "https://video.test/text2video") {
+      if (url === "https://api.vidu.cn/ent/v2/text2video") {
         events.push("submit");
         return Response.json({ task_id: "remote-1" });
       }
-      if (url === "https://video.test/tasks/remote-1/creations") {
+      if (url === "https://api.vidu.cn/ent/v2/tasks/remote-1/creations") {
         events.push("poll");
         return Response.json({
           state: "success",
@@ -391,6 +391,48 @@ describe("vendor video body builders", () => {
       },
     });
     expect(observerFailure).toEqual({ state: "accepted", jobId: "ark-accepted" });
+  });
+
+  it("ignores a stale user baseUrl for a fixed-endpoint provider", async () => {
+    // seedance-volcengine declares its baseUrl input as `fixed` (the official
+    // Ark endpoint), so settings never render or submit it. A row saved before
+    // that field was hidden can still carry a stale host — the Ark Coding Plan
+    // path `/api/coding` instead of `/api/v3`, which 404s on submit. The vendor
+    // request must follow the definition, not that stale value.
+    const def = BUILTIN_PROVIDERS.find((provider) => provider.id === "seedance-volcengine");
+    if (!def) throw new Error("missing Seedance provider fixture");
+    expect(def.inputs.find((input) => input.key === "baseUrl")?.fixed).toBe(true);
+
+    const seen: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      seen.push(String(url));
+      return Response.json({ id: "ark-accepted" });
+    }) as unknown as typeof fetch;
+
+    await submitVendorVideoJob(
+      "seedance_ark",
+      def,
+      {
+        id: "cfg",
+        providerId: def.id,
+        enabled: true,
+        inputValues: {
+          apiKey: "key",
+          baseUrl: "https://ark.cn-beijing.volces.com/api/coding",
+        },
+        enabledModels: ["doubao-seedance-2-5-260628"],
+        concurrency: null,
+        rateLimitPerMin: null,
+        lastTestAt: null,
+        lastTestOk: null,
+      },
+      { ...base, modelName: "doubao-seedance-2-5-260628" },
+      { fetchImpl },
+    );
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBe("https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks");
+    expect(seen[0]).not.toContain("/api/coding");
   });
 
   it("rejects a known wrong service/model combination before sending", async () => {

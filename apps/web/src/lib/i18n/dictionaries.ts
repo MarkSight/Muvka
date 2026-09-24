@@ -1810,7 +1810,8 @@ const en = {
   generationComposerModalityImage: "Image",
   generationComposerModalityVideo: "Video",
   generationComposerPromptLabel: "Prompt",
-  generationComposerPromptPlaceholder: "Describe what to generate…",
+  generationComposerPromptPlaceholder:
+    "Describe what to generate… upload images or videos as references, or use @ to combine materials.",
   generationComposerReferencesLabel: "References",
   generationComposerReferenceMoveUp: "Move reference up",
   generationComposerReferenceMoveDown: "Move reference down",
@@ -4321,7 +4322,8 @@ const zh: Dict = {
   generationComposerModalityImage: "图片",
   generationComposerModalityVideo: "视频",
   generationComposerPromptLabel: "提示词",
-  generationComposerPromptPlaceholder: "描述要生成的内容…",
+  generationComposerPromptPlaceholder:
+    "描述想生成的内容…可上传图片或视频作参考，或用 @ 引用素材自由组合。",
   generationComposerReferencesLabel: "引用",
   generationComposerReferenceMoveUp: "上移引用",
   generationComposerReferenceMoveDown: "下移引用",
@@ -6574,7 +6576,8 @@ const ja: Dict = {
   generationComposerModalityImage: "图片",
   generationComposerModalityVideo: "视频",
   generationComposerPromptLabel: "プロンプト",
-  generationComposerPromptPlaceholder: "生成したい内容を記述してください…",
+  generationComposerPromptPlaceholder:
+    "生成したい内容を記述してください…画像や動画をアップロードして参考にしたり、@ で素材を組み合わせられます。",
   generationComposerReferencesLabel: "引用",
   generationComposerReferenceMoveUp: "参照を上へ移動",
   generationComposerReferenceMoveDown: "参照を下へ移動",

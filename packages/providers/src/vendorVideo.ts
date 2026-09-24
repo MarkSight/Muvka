@@ -5,6 +5,7 @@ import type {
   ProviderDef,
   SnapshotReference,
 } from "@markartland/shared";
+import { providerBaseUrl } from "./baseUrl.js";
 import type { CompiledRequest } from "./productionPromptCompiler.js";
 
 /**
@@ -173,7 +174,13 @@ interface Resolved {
 }
 
 function resolve(def: ProviderDef, config: ProviderConfig, deps: VendorJobDeps): Resolved {
-  const baseUrl = (config.inputValues.baseUrl || def.endpoints.baseUrl).replace(/\/+$/, "");
+  // Routed through `providerBaseUrl` so a `fixed` baseUrl input keeps its
+  // definition-owned value: the cloud vendors' official endpoints hide the
+  // field in settings, so a stale user-stored host (e.g. an Ark `/api/coding`
+  // value saved before the field was hidden) must never win here. Reading
+  // `config.inputValues.baseUrl` directly made submission and polling target a
+  // URL the user could neither see nor edit.
+  const baseUrl = providerBaseUrl(def, config);
   if (!baseUrl) throw new Error(`Provider ${def.id} requires a base URL`);
   return {
     baseUrl,

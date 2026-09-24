@@ -72,6 +72,10 @@ function providerConfig(id: string, baseUrl: string): ProviderConfig {
 const HAILUO_DEF = providerDef(HAILUO_PROVIDER_ID);
 const VIDU_DEF = providerDef(VIDU_PROVIDER_ID);
 const SEEDANCE_DEF = providerDef(SEEDANCE_PROVIDER_ID);
+// The stored baseUrls below are stale user values from before the official
+// endpoint fields became fixed/hidden: providerBaseUrl must ignore them and
+// target the definition-owned hosts (api.minimaxi.com / api.vidu.cn / ark.cn-
+// beijing.volces.com) — every URL expectation below pins that rule.
 const HAILUO_CONFIG = providerConfig(HAILUO_PROVIDER_ID, "https://video.test");
 const VIDU_CONFIG = providerConfig(VIDU_PROVIDER_ID, "https://vidu.test/ent/v2");
 const SEEDANCE_CONFIG = providerConfig(SEEDANCE_PROVIDER_ID, "https://ark.test/api/v3");
@@ -270,10 +274,13 @@ describe("矩阵 MiniMax H3 V2（D-018）", () => {
     const successCalls: RecordedCall[] = [];
     const submitBody = goldenHailuoV2TextBody();
     const successFetch = fakeFetch(({ method, url }) => {
-      if (method === "POST" && url === "https://video.test/v2/video_generation") {
+      if (method === "POST" && url === "https://api.minimaxi.com/v2/video_generation") {
         return json({ task_id: "task-h3-1", base_resp: { status_code: 0, status_msg: "success" } });
       }
-      if (method === "GET" && url === "https://video.test/v2/query/video_generation/task-h3-1") {
+      if (
+        method === "GET" &&
+        url === "https://api.minimaxi.com/v2/query/video_generation/task-h3-1"
+      ) {
         return json({
           task: {
             task_id: "task-h3-1",
@@ -304,7 +311,9 @@ describe("矩阵 MiniMax H3 V2（D-018）", () => {
     expect(polled.hasNativeAudio).toBe(true);
     // golden submit body 原样上线；查询走 path-based 端点；V1 file 流从未出现。
     expect(successCalls[0]?.body).toEqual(submitBody);
-    expect(successCalls[1]?.url).toBe("https://video.test/v2/query/video_generation/task-h3-1");
+    expect(successCalls[1]?.url).toBe(
+      "https://api.minimaxi.com/v2/query/video_generation/task-h3-1",
+    );
     expect(successCalls[1]?.auth).toBe("Bearer test-key");
     expect(successCalls.some((call) => call.url.includes("/v1/files/retrieve"))).toBe(false);
 
@@ -350,7 +359,7 @@ describe("矩阵 MiniMax H3 V2（D-018）", () => {
       hailuoParams({ durationSec: 4 }),
       {
         fetchImpl: fakeFetch(({ method, url }) => {
-          if (method === "POST" && url === "https://video.test/v2/video_generation") {
+          if (method === "POST" && url === "https://api.minimaxi.com/v2/video_generation") {
             return json({ base_resp: { status_code: 0 } });
           }
           throw new Error(`unexpected fetch: ${url}`);
@@ -366,7 +375,7 @@ describe("矩阵 MiniMax H3 V2（D-018）", () => {
       hailuoParams({ durationSec: 4 }),
       {
         fetchImpl: fakeFetch(({ method, url }) => {
-          if (method === "POST" && url === "https://video.test/v2/video_generation") {
+          if (method === "POST" && url === "https://api.minimaxi.com/v2/video_generation") {
             return json({ base_resp: { status_code: 1004, status_msg: "invalid params" } });
           }
           throw new Error(`unexpected fetch: ${url}`);
@@ -465,7 +474,7 @@ describe("矩阵 Vidu Q3（D-019）", () => {
     const calls: RecordedCall[] = [];
     const succeeded = await pollVendorVideoJob("vidu_video", VIDU_DEF, VIDU_CONFIG, "task-v-1", {
       fetchImpl: fakeFetch(({ method, url }) => {
-        if (method === "GET" && url === "https://vidu.test/ent/v2/tasks/task-v-1/creations") {
+        if (method === "GET" && url === "https://api.vidu.cn/ent/v2/tasks/task-v-1/creations") {
           return json({ state: "success", creations: [{ url: "https://cdn.test/vidu.mp4" }] });
         }
         throw new Error(`unexpected fetch: ${method} ${url}`);
@@ -602,7 +611,7 @@ describe("矩阵 Seedance 2.0/2.5（D-020）", () => {
         fetchImpl: fakeFetch(({ method, url }) => {
           if (
             method === "GET" &&
-            url === "https://ark.test/api/v3/contents/generations/tasks/task-sd-1"
+            url === "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks/task-sd-1"
           ) {
             return json({
               status: "failed",

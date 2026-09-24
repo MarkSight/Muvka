@@ -16,6 +16,9 @@ function config(): ProviderConfig {
     id: "cfg-1",
     providerId: def!.id,
     enabled: true,
+    // The stored baseUrl is a stale value from before the official endpoint
+    // field became fixed/hidden: providerBaseUrl must ignore it and target the
+    // definition-owned https://api.minimaxi.com host below.
     inputValues: { apiKey: "key", baseUrl: "https://video.test" },
     enabledModels: ["MiniMax-H3"],
     concurrency: null,
@@ -50,13 +53,13 @@ describe("MiniMax V2 query and recovery (T013, D-018)", () => {
   it("reads the final URL from task.content.url via the path-based V2 query", async () => {
     const calls: string[] = [];
     const fetchImpl = fetchRoutes((url) => {
-      if (url === "https://video.test/v2/video_generation") {
+      if (url === "https://api.minimaxi.com/v2/video_generation") {
         return Response.json({
           task_id: "task-1",
           base_resp: { status_code: 0, status_msg: "success" },
         });
       }
-      if (url === "https://video.test/v2/query/video_generation/task-1") {
+      if (url === "https://api.minimaxi.com/v2/query/video_generation/task-1") {
         return Response.json({
           task: {
             task_id: "task-1",
@@ -76,8 +79,8 @@ describe("MiniMax V2 query and recovery (T013, D-018)", () => {
       }),
     ).resolves.toBe("https://cdn.test/h3.mp4");
     expect(calls).toEqual([
-      "https://video.test/v2/video_generation",
-      "https://video.test/v2/query/video_generation/task-1",
+      "https://api.minimaxi.com/v2/video_generation",
+      "https://api.minimaxi.com/v2/query/video_generation/task-1",
     ]);
     // The V1 file retrieve flow must never be reached for H3.
     expect(calls.some((url) => url.includes("/v1/files/retrieve"))).toBe(false);
@@ -86,7 +89,7 @@ describe("MiniMax V2 query and recovery (T013, D-018)", () => {
   it("polls a submitted job without re-submitting and maps native audio", async () => {
     const calls: string[] = [];
     const fetchImpl = fetchRoutes((url) => {
-      if (url === "https://video.test/v2/query/video_generation/task-9") {
+      if (url === "https://api.minimaxi.com/v2/query/video_generation/task-9") {
         return Response.json({
           task: {
             task_id: "task-9",
@@ -143,7 +146,7 @@ describe("MiniMax V2 query and recovery (T013, D-018)", () => {
 
   it("surfaces a 2xx response without a receipt as submission_unknown", async () => {
     const fetchImpl = fetchRoutes((url) => {
-      if (url === "https://video.test/v2/video_generation") {
+      if (url === "https://api.minimaxi.com/v2/video_generation") {
         return Response.json({ base_resp: { status_code: 0 } });
       }
       throw new Error(`unexpected fetch: ${url}`);
@@ -156,7 +159,7 @@ describe("MiniMax V2 query and recovery (T013, D-018)", () => {
 
   it("reports provider rejection as failed without an accepted id", async () => {
     const fetchImpl = fetchRoutes((url) => {
-      if (url === "https://video.test/v2/video_generation") {
+      if (url === "https://api.minimaxi.com/v2/video_generation") {
         return Response.json({
           base_resp: { status_code: 1004, status_msg: "invalid params" },
         });
@@ -172,7 +175,7 @@ describe("MiniMax V2 query and recovery (T013, D-018)", () => {
   it("honours cancellation during polling instead of silently continuing", async () => {
     const controller = new AbortController();
     const fetchImpl = fetchRoutes((url) => {
-      if (url === "https://video.test/v2/video_generation") {
+      if (url === "https://api.minimaxi.com/v2/video_generation") {
         return Response.json({
           task_id: "task-abort",
           base_resp: { status_code: 0, status_msg: "success" },
