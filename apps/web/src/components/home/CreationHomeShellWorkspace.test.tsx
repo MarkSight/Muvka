@@ -20,8 +20,8 @@ vi.mock("next/link", () => ({
 }));
 
 /* T-E06-F02-032 集成：Shell 默认中央接线 CreationWorkspace + Composer + Shelf；
- * children 覆盖语义保持（T031 兼容）。20260912 重设计后断言新 DOM：
- * Hero 标题 + 玻璃卡 composer（快捷按钮）；作用域货架结构不变。 */
+ * children 覆盖语义保持（T031 兼容）。20260912 重设计后断言新 DOM：Hero 标题 +
+ * 玻璃卡 composer（20260925 起无卡片快捷按钮）；20260925 货架重设计为"已有项目"。 */
 
 function renderShell(children?: React.ReactNode): string {
   const queryClient = new QueryClient({
@@ -42,10 +42,12 @@ describe("CreationHomeShell default workspace wiring (T-E06-F02-032)", () => {
     expect(html).toContain('class="creation-hero-title"');
     expect(html).toContain("Turn stories into moving pictures.");
     expect(html).toContain('data-composer="true"');
-    expect(html).toContain('data-scope-card="private"');
-    expect(html).toContain("Private creation");
-    // D-003: the draft-kept declaration ships with the shelf.
-    expect(html).toContain("Your draft and references will carry into the new session.");
+    // 20260925 shelf redesign: existing-project cards only — no private card,
+    // no draft-kept notice.
+    expect(html).toContain("Existing projects");
+    expect(html).not.toContain('data-scope-card="private"');
+    expect(html).not.toContain("Private creation");
+    expect(html).not.toContain("Your draft and references will carry into the new session.");
   });
 
   it("keeps the GenerationComposer submit affordance wired", () => {
@@ -53,12 +55,13 @@ describe("CreationHomeShell default workspace wiring (T-E06-F02-032)", () => {
     expect(html).toContain('data-generation-submit="true"');
     expect(html).toContain("Generate");
     expect(html).toContain('aria-label="Prompt"');
-    expect(html).toContain('aria-pressed="true" data-modality-tab="video"');
-    // 2026-09-24: the text route has no reference entry; AI polish is wired.
-    expect(html).not.toContain('data-reference-tray="true"');
-    expect(html).toContain('aria-label="AI polish"');
-    // The model picker waits on the catalog before the first fetch lands.
-    expect(html).toContain("Loading models…");
+// 20260925 工具栏重设计: 图片/视频 is one dropdown trigger (default video).
+    expect(html).toContain('data-composer-trigger="modality"');
+    expect(html).toContain("Video generation");
+    // 20260925: the card's square quick actions are removed; the composer keeps
+    // its own inline scope-aware upload entry (F-015).
+    expect(html).not.toContain("creation-composer-action");
+    expect(html).toContain('data-composer-upload="true"');
   });
 
   it("lets children override the central slot (T031 slot contract)", () => {

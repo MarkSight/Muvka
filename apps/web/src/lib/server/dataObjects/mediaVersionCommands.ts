@@ -32,6 +32,8 @@ export interface MaterializeMediaVersionInput {
   byteLength: number;
   mediaKind: "image" | "video" | "audio";
   mediaType: string;
+  /** Original upload file name (20260925 反馈: the @ menu shows the name). */
+  displayName?: string | null;
   width?: number | null;
   height?: number | null;
   durationMs?: number | null;
@@ -50,6 +52,7 @@ export interface MediaVersionRow {
   byteLength: number;
   mediaKind: string;
   mediaType: string;
+  displayName: string | null;
   reused: boolean;
 }
 
@@ -82,6 +85,7 @@ export function materializeMediaVersion(
       byteLength: existing.byteLength,
       mediaKind: existing.mediaKind,
       mediaType: existing.mediaType,
+      displayName: existing.displayName,
       reused: true,
     };
   }
@@ -95,6 +99,7 @@ export function materializeMediaVersion(
       byteLength: input.byteLength,
       mediaKind: input.mediaKind,
       mediaType: input.mediaType,
+      displayName: input.displayName ?? null,
       width: input.width ?? null,
       height: input.height ?? null,
       durationMs: input.durationMs ?? null,
@@ -113,6 +118,7 @@ export function materializeMediaVersion(
     byteLength: input.byteLength,
     mediaKind: input.mediaKind,
     mediaType: input.mediaType,
+    displayName: input.displayName ?? null,
     reused: false,
   };
 }

@@ -951,6 +951,50 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
         .run(imageSnapshotHash, imageSnapshotEntry.when);
     }
   }
+
+  // 2026-09-25 (20260925 反馈: @ 参考菜单显示图片名与缩略图): idx 12 adds the
+  // nullable media_asset_versions.display_name column. A database that already
+  // carries the column (e.g. a rebuilt fixture whose migration history was
+  // reset) must not have drizzle's migrator re-attempt the ALTER TABLE
+  // statement. Same predecessor-gated idempotent replay as idx 11.
+  const displayNameEntry = journal.entries.find((entry) => entry.idx === 12);
+  const displayNamePredecessor = journal.entries
+    .filter((entry) => entry.idx < 12)
+    .sort((left, right) => right.idx - left.idx)[0];
+  const displayNamePredecessorApplied = displayNamePredecessor
+    ? Boolean(
+        client
+          .prepare("SELECT 1 FROM __drizzle_migrations WHERE created_at >= ? LIMIT 1")
+          .get(displayNamePredecessor.when),
+      )
+    : true;
+  const displayNameColumnStarted =
+    tableExists(db, "media_asset_versions") &&
+    columnExists(db, "media_asset_versions", "display_name");
+  if (displayNameEntry && displayNamePredecessorApplied && displayNameColumnStarted) {
+    const displayNameSqlPath = join(folder, `${displayNameEntry.tag}.sql`);
+    const displayNameSql = readFileSync(displayNameSqlPath, "utf8");
+    db.$client.transaction(() => {
+      for (const statement of displayNameSql.split(/--> statement-breakpoint/)) {
+        const sql = statement.trim();
+        if (!sql) continue;
+        const column = sql.match(
+          /^ALTER TABLE [`"]?media_asset_versions[`"]? ADD [`"]?(display_name)[`"]?\s/i,
+        )?.[1];
+        if (column && columnExists(db, "media_asset_versions", column)) continue;
+        client.exec(sql);
+      }
+    })();
+    const displayNameHash = createHash("sha256").update(displayNameSql).digest("hex");
+    const displayNameAlreadyApplied = client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(displayNameHash) as { hash: string } | undefined;
+    if (!displayNameAlreadyApplied) {
+      client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(displayNameHash, displayNameEntry.when);
+    }
+  }
 }
 
 /**

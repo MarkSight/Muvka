@@ -84,6 +84,11 @@ describe("POST /api/creation/assets/upload", () => {
     expect(body.versions.map((item) => item.mediaKind)).toEqual(["image", "video", "audio"]);
     expect(mocks.materializeMediaVersion).toHaveBeenCalledTimes(3);
     expect(mocks.ensureScopeMembership).toHaveBeenCalledTimes(3);
+    // 20260925 反馈: the @ reference menu shows the original file name, so the
+    // upload must persist it as the version's displayName.
+    expect(mocks.materializeMediaVersion.mock.calls[0]?.[1]).toMatchObject({
+      displayName: "photo.png",
+    });
   });
 
   it("regression: chunked multipart stops at the total budget (2026-09-21)", async () => {

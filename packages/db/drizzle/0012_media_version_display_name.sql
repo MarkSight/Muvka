@@ -1,0 +1,1 @@
+ALTER TABLE `media_asset_versions` ADD `display_name` text;

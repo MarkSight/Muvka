@@ -11,7 +11,7 @@ vi.mock("next/link", () => ({
     React.createElement("a", { href, ...rest }, children),
 }));
 
-/* D-003/D-004/D-013：私人恒第一、4 卡、88px、禁用原因、次操作、只读锁定 chip。 */
+/* D-003/D-004/D-013：已有项目卡片区（仅项目卡 + 空状态）、88px、禁用原因、次操作已移除、只读锁定 chip。 */
 
 const RECENT = Date.UTC(2026, 8, 12);
 
@@ -50,29 +50,34 @@ function shelfProps(overrides: Partial<CreationScopeShelfProps> = {}): CreationS
     selectedScope: { kind: "private" },
     projects: projects(),
     onScopeChange: vi.fn(),
-    onCreateProject: vi.fn(),
-    createProjectPending: false,
     ...overrides,
   };
 }
 
-describe("CreationScopeShelf uncommitted state (D-003)", () => {
-  it("renders the private card first, then recent project cards", () => {
+describe("CreationScopeShelf uncommitted state (D-003 已有项目)", () => {
+  it("renders the recent project cards under the 'Existing projects' heading", () => {
     const html = renderToStaticMarkup(<CreationScopeShelf {...shelfProps()} />);
-    expect(html).toContain('data-scope-card="private"');
-    expect(html).toContain("Private creation");
-    expect(html.indexOf("Private creation")).toBeLessThan(html.indexOf("Alpha Project"));
+    expect(html).toContain("Existing projects");
     expect(html).toContain("Alpha Project");
     expect(html).toContain("Beta Project");
     expect(html).toContain("Locked Project");
   });
 
-  it("marks the selected scope card with aria-pressed", () => {
-    const privateSelected = renderToStaticMarkup(
-      <CreationScopeShelf {...shelfProps({ selectedScope: { kind: "private" } })} />,
-    );
-    expect(privateSelected).toContain('data-scope-card="private" aria-pressed="true"');
+  it("renders only project cards — no private card and no secondary actions", () => {
+    const html = renderToStaticMarkup(<CreationScopeShelf {...shelfProps()} />);
+    // The private card, search / all-projects / new-project and the draft-kept
+    // notice were removed: this region is purely an existing-project picker.
+    expect(html).not.toContain('data-scope-card="private"');
+    expect(html).not.toContain("Private creation");
+    expect(html).not.toContain('href="/projects?search=1"');
+    expect(html).not.toContain("Search projects");
+    expect(html).not.toContain("All projects");
+    expect(html).not.toContain("New project");
+    expect(html).not.toContain("creation-scope-secondary");
+    expect(html).not.toContain("creation-scope-notice");
+  });
 
+  it("marks the selected project card with aria-pressed", () => {
     const projectSelected = renderToStaticMarkup(
       <CreationScopeShelf
         {...shelfProps({ selectedScope: { kind: "project", projectId: "prj_beta" } })}
@@ -133,7 +138,10 @@ describe("CreationScopeShelf uncommitted state (D-003)", () => {
     expect(html).toContain('data-accessible="false"');
     expect(html).toContain('aria-disabled="true"');
     expect(html).toContain("No access");
-    expect(html).toContain("Selectable");
+    // 可选/已选 status labels were removed by request (20260925): accessible
+    // cards carry no status text; the selection state lives on the card
+    // highlight and aria-pressed only.
+    expect(html).not.toContain("Selectable");
   });
 
   it("truncates the card list to four recent projects", () => {
@@ -159,19 +167,11 @@ describe("CreationScopeShelf uncommitted state (D-003)", () => {
     expect(html).toContain("truncate");
   });
 
-  it("offers the secondary actions and the draft-kept notice", () => {
-    const html = renderToStaticMarkup(<CreationScopeShelf {...shelfProps()} />);
-    expect(html).toContain('href="/projects?search=1"');
-    expect(html).toContain('href="/projects"');
-    expect(html).toContain("Search projects");
-    expect(html).toContain("All projects");
-    expect(html).toContain("New project");
-    expect(html).toContain("Your draft and references will carry into the new session.");
-  });
-
   it("renders an empty hint when no recent projects exist", () => {
     const html = renderToStaticMarkup(<CreationScopeShelf {...shelfProps({ projects: [] })} />);
     expect(html).toContain("No recent projects yet.");
+    expect(html).toContain("Existing projects");
+    expect((html.match(/data-scope-card="project"/g) ?? []).length).toBe(0);
   });
 });
 

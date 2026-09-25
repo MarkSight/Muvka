@@ -142,11 +142,14 @@ describe("migration integrity", () => {
     // IF NOT EXISTS 并与 ensurePersonalProviderSchema 兼容钩子共存，避免旧版本
     // 兼容钩子先建表后迁移再跑一次时「表已存在」撞车（D-022，见下方 regression）。
     // 同时为 media_candidates 增加 nullable 冻结输入快照与 fingerprint；不回填内容、不选择候选。
+    // 20260925: idx 12 为 media_asset_versions 增加 nullable display_name（上传
+    // 原始文件名，@ 参考菜单显示图片名与缩略图）；reconcile 里按列存在性幂等
+    // 重放并登记，见 migrate.ts 的 idx 12 块。
     // 文件名由 drizzle-kit 随机生成，断言只锁数字前缀，不锁具体名字。
-    expect(sqlFiles).toHaveLength(12);
-    expect(journal.entries).toHaveLength(12);
+    expect(sqlFiles).toHaveLength(13);
+    expect(journal.entries).toHaveLength(13);
     expect(journal.entries.map((entry) => entry.idx)).toEqual([
-      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
     ]);
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       "0000_baseline",
@@ -161,6 +164,7 @@ describe("migration integrity", () => {
       journal.entries[9]!.tag,
       journal.entries[10]!.tag,
       journal.entries[11]!.tag,
+      journal.entries[12]!.tag,
     ]);
     expect(journal.entries[2]?.tag).toMatch(/^0002_/);
     expect(journal.entries[3]?.tag).toMatch(/^0003_/);
@@ -170,6 +174,7 @@ describe("migration integrity", () => {
     expect(journal.entries[9]?.tag).toMatch(/^0009_/);
     expect(journal.entries[10]?.tag).toMatch(/^0010_/);
     expect(journal.entries[11]?.tag).toMatch(/^0011_/);
+    expect(journal.entries[12]?.tag).toMatch(/^0012_/);
   });
 
   it("adds nullable image candidate snapshot fields without rewriting legacy rows", () => {

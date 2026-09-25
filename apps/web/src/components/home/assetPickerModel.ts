@@ -10,8 +10,12 @@
 
 import type { GenerationInputRole } from "@markartland/shared";
 
-/** The four D-014 tabs. "upload" is transport-injected (no upload API here). */
-export type AssetPickerTab = "upload" | "session" | "private" | "project";
+/**
+ * The picker tabs (20260925: 上传/本会话 removed — upload lives in the
+ * composer chips, session outputs live in the timeline; only the two asset
+ * listings remain).
+ */
+export type AssetPickerTab = "private" | "project";
 
 /** Fields the picker needs from the `GET /api/creation/assets` DTO (C-007). */
 export interface AssetPickerItem {
@@ -26,6 +30,8 @@ export interface AssetPickerItem {
   hasAudioTrack: boolean;
   createdAt: number;
   sourceKind: string | null;
+  /** Original upload file name; null for generated outputs. */
+  displayName: string | null;
 }
 
 /** Fields the project tab needs from a project row (D-014 先选有权项目). */
@@ -39,26 +45,21 @@ export const ASSET_PICKER_PAGE_SIZE = 40;
 
 /**
  * Builds the `GET /api/creation/assets` URL. Returns null when the tab's
- * required parameter is missing (session needs threadId, project needs
- * projectId) so callers never fire a request that can only 400.
+ * required parameter is missing (project needs projectId) so callers never
+ * fire a request that can only 400.
  */
 export function pickerAssetsUrl(
   tab: AssetPickerTab,
   options: {
-    threadId?: string | null;
     projectId?: string | null;
     cursor?: string | null;
     limit?: number;
   } = {},
 ): string | null {
-  if (tab === "upload") return null;
-  const threadId = options.threadId?.trim();
   const projectId = options.projectId?.trim();
-  if (tab === "session" && !threadId) return null;
   if (tab === "project" && !projectId) return null;
   const params = new URLSearchParams();
   params.set("tab", tab);
-  if (tab === "session" && threadId) params.set("threadId", threadId);
   if (tab === "project" && projectId) params.set("projectId", projectId);
   params.set("limit", String(options.limit ?? ASSET_PICKER_PAGE_SIZE));
   if (options.cursor) params.set("cursor", options.cursor);
@@ -134,7 +135,7 @@ function renumber(selections: readonly PickerSelection[]): PickerSelection[] {
  */
 export function appendPickerSelection(
   selections: readonly PickerSelection[],
-  asset: Pick<AssetPickerItem, "id" | "mediaType">,
+  asset: Pick<AssetPickerItem, "id" | "mediaType"> & { label?: string },
   role: GenerationInputRole,
 ): PickerSelection[] {
   const key = pickerSelectionKey(asset.id, role);
@@ -145,13 +146,17 @@ export function appendPickerSelection(
   ) {
     return renumber([...selections]);
   }
+  // Uploads pass the picked file name as the label (20260925: the reference
+  // thumbnails and @-mentions show it); the recipe schema caps labels at 160.
+  const fallbackLabel = asset.mediaType;
+  const trimmed = asset.label?.trim() ? asset.label.trim() : "";
   return renumber([
     ...selections,
     {
       mediaVersionId: asset.id,
       role,
       ordinal: selections.length,
-      label: asset.mediaType,
+      label: trimmed ? trimmed.slice(0, 160) : fallbackLabel,
       frozenHash: `client-pending:${asset.id}`,
     },
   ]);

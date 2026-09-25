@@ -153,6 +153,10 @@ export const mediaAssetVersions = sqliteTable(
     byteLength: integer("byte_length").notNull(),
     mediaKind: text("media_kind").notNull(),
     mediaType: text("media_type").notNull(),
+    // Original upload file name (20260925 反馈: the @ reference menu shows the
+    // image name + thumbnail). Null for generated outputs; dedupe keeps the
+    // first upload's name.
+    displayName: text("display_name"),
     width: integer("width"),
     height: integer("height"),
     durationMs: integer("duration_ms"),

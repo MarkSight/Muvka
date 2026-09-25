@@ -90,18 +90,23 @@ function topbarMarkup(html: string): string {
 // 本文件跑在 jsdom（`renderToStaticMarkup`，无 layout），所以这里锁的是
 // “四档视口 + `creationHome.css` 几何 owner → golden 外框”的推导契约：把 golden
 // 数值与 CSS 里实际声明的 rail 轨道宽度、`.creation-workspace-empty-main` 的
-// 880px 上限与 16px 水平内边距对账。任一几何 owner 被改动（例如 tablet 断点
+// 1040px 上限与 16px 水平内边距对账。任一几何 owner 被改动（例如 tablet 断点
 // 回到 `minmax(560px, 1fr)`、rail 从 248 变 232）都会在这里红，无需浏览器。
+//
+// 20260925 修订：卡片上限 880→1040（desktop x 420→340、width 848→1008，由
+// `deriveComposerFrame` 同一公式重推）；高度是内容驱动——提示词输入框
+// 有效高度 80（rows=3 的 scrollHeight）→ 140（min-height 140，rows=5）后
+// 四档各 +60px（196→256、214→274），msedge 实测逐档吻合。
 // ---------------------------------------------------------------------------
 
 type ComposerBox = { x: number; y: number; width: number; height: number };
 
 /** D-001 golden：`.creation-empty-composer-card` 外框（px，视口左上角为原点）。 */
 const COMPOSER_GOLDEN: Record<Tier, ComposerBox> = {
-  desktop: { x: 420, y: 320, width: 848, height: 196 },
-  laptop: { x: 248, y: 315.5, width: 760, height: 196 },
-  tablet: { x: 248, y: 299.4, width: 504, height: 196 },
-  mobile: { x: 16, y: 271, width: 343, height: 214 },
+  desktop: { x: 340, y: 320, width: 1008, height: 256 },
+  laptop: { x: 248, y: 315.5, width: 760, height: 256 },
+  tablet: { x: 248, y: 299.4, width: 504, height: 256 },
+  mobile: { x: 16, y: 271, width: 343, height: 274 },
 };
 
 /** D-001 容差（px）：桌面三档 2px、mobile 4px。 */
@@ -201,9 +206,9 @@ function deriveComposerFrame(tier: Tier): { x: number; width: number } {
 describe("D-001 / D-012 — frozen central composer & current-function checklist", () => {
   it("renders the composer frame in the central workspace", () => {
     const html = renderShell();
-    // 2026-09-24: the composer owns its toolbar and reference entry.
-    expect(html).toContain('class="gc-toolbar"');
-    expect(html).toContain('aria-label="AI polish"');
+// 20260925: 输入卡重设计 — composer frame + no quick actions.
+    expect(html).toContain("creation-composer-frame");
+    expect(html).not.toContain("creation-composer-action");
   });
 
   it("keeps the golden tolerance: 2px on desktop/laptop/tablet, 4px on mobile", () => {
@@ -227,7 +232,7 @@ describe("D-001 / D-012 — frozen central composer & current-function checklist
   });
 
   it("derives the golden composer x/width from the CSS geometry owners", () => {
-    // creationHome.css：empty-main = min(880, centre)，水平内边距 16px；
+    // creationHome.css：empty-main = min(1040, centre)，水平内边距 16px；
     // x = rail + (centre - empty-main)/2 + gutter，width = empty-main − 2·gutter。
     for (const tier of TIER_ORDER) {
       const derived = deriveComposerFrame(tier);
@@ -248,10 +253,11 @@ describe("D-001 / D-012 — frozen central composer & current-function checklist
     }
   });
 
-  it("keeps the card height content-driven: 196px on all persistent-rail tiers, taller on mobile", () => {
-    // T022 实测：D-014 的 tablet 修复只改宽度（528→504），高度在三档常驻 rail
-    // 下恒为 196px；375px 下 composer 折行才变成 214px。
-    expect(COMPOSER_GOLDEN.desktop.height).toBe(196);
+  it("keeps the card height content-driven: 256px on all persistent-rail tiers, taller on mobile", () => {
+    // T022 实测：D-014 的 tablet 修复只改宽度，高度在三档常驻 rail 下恒等；
+    // 375px 下 composer 折行才更高。20260925：输入框有效高度 80→140 后
+    // 内容高度 196→256（mobile 214→274，msedge 实测）。
+    expect(COMPOSER_GOLDEN.desktop.height).toBe(256);
     expect(COMPOSER_GOLDEN.laptop.height).toBe(COMPOSER_GOLDEN.desktop.height);
     expect(COMPOSER_GOLDEN.tablet.height).toBe(COMPOSER_GOLDEN.desktop.height);
     expect(COMPOSER_GOLDEN.mobile.height).toBeGreaterThan(COMPOSER_GOLDEN.desktop.height);
@@ -277,15 +283,16 @@ describe("D-001 / D-012 — frozen central composer & current-function checklist
 
   it("renders the scope shelf with its heading", () => {
     const html = renderShell();
-    // creationScopeShelfHeading = "Where should this creation live?"
-    expect(html).toContain("Where should this creation live?");
+    // creationScopeShelfHeading = "Existing projects"
+    expect(html).toContain("Existing projects");
   });
 
-  it("renders the private scope card", () => {
+  it("renders only existing project cards in the scope shelf", () => {
     const html = renderShell();
-    expect(html).toContain('data-scope-card="private"');
-    // creationScopePrivateCard = "Private creation"
-    expect(html).toContain("Private creation");
+    // The private card and the secondary actions were removed from the shelf;
+    // the shell's fixture projects are what remain.
+    expect(html).not.toContain('data-scope-card="private"');
+    expect(html).not.toContain("creation-scope-secondary");
   });
 
   it("renders the generation composer in the empty-state card", () => {

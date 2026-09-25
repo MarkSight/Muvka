@@ -155,6 +155,7 @@ export async function POST(request: Request) {
         byteLength: bytes.byteLength,
         mediaKind,
         mediaType: file.type,
+        displayName: file.name,
       });
       materialized = true;
       if (version.reused) {

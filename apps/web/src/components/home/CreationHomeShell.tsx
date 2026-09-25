@@ -427,25 +427,19 @@ export function CreationHomeShell({
   );
 
   // --- C-007 asset pages for the picker (T-E06-F06-036) ---------------------
-  // "upload" never fetches (transport is injected, no upload API here);
-  // "session"/"project" fetch only once their required scope param exists.
-  const assetTab = pickerTab === "upload" ? null : pickerTab;
-  const pickerUrl = pickerAssetsUrl(pickerTab, {
-    threadId: activeThreadId,
-    projectId: pickerProjectId,
-  });
-  const canFetchAssets = !!me.data?.user && assetTab !== null && pickerUrl !== null;
+  // 20260925: the drawer picker lists only 私人资产/项目资产 — the upload and
+  // this-session tabs are gone (upload lives in the composer chips, session
+  // outputs live in the timeline); "project" fetches once its scope param exists.
+  const pickerUrl = pickerAssetsUrl(pickerTab, { projectId: pickerProjectId });
+  const canFetchAssets = !!me.data?.user && pickerUrl !== null;
   const assetsQuery = useInfiniteQuery({
-    queryKey: ["creationAssets", pickerTab, pickerProjectId, activeThreadId],
-    queryFn: ({ pageParam }) => {
-      if (!assetTab) throw new Error("assetTab should not be null when enabled");
-      return listCreationAssets({
-        tab: assetTab,
-        threadId: activeThreadId,
+    queryKey: ["creationAssets", pickerTab, pickerProjectId],
+    queryFn: ({ pageParam }) =>
+      listCreationAssets({
+        tab: pickerTab,
         projectId: pickerProjectId,
         cursor: pageParam || null,
-      });
-    },
+      }),
     initialPageParam: "",
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: canFetchAssets,
@@ -895,7 +889,7 @@ export function CreationHomeShell({
   // multi-reference). A picker role other than the inferred pool role is an
   // explicit user choice and is honoured as a slot.
   const addDraftReferences = useCallback(
-    (items: { id: string; mediaType: string }[], role?: GenerationInputRole) => {
+    (items: { id: string; mediaType: string; label?: string }[], role?: GenerationInputRole) => {
       setDraftRecipe((current) => {
         if (!catalogModels || catalogModels.length === 0) {
           return withRecipeInputs(
@@ -931,12 +925,12 @@ export function CreationHomeShell({
   );
 
   // T037: "archive to project" from a candidate card lands the version in the
-  // inspector — the session tab lists the thread's outputs as versions.
+  // inspector (20260925: the session tab is gone, so the drawer keeps whatever
+  // picker tab is already active).
   const handleArchiveCandidate = useCallback((output: TimelineOutputView) => {
     const versionId = output.mediaVersionId;
     if (!versionId) return;
     setInspectorVersionId(versionId);
-    setPickerTab("session");
     // A new inspection target restarts the archive flow from scratch.
     setArchiveProjectId(null);
     setArchivePreview(null);
@@ -1097,7 +1091,7 @@ export function CreationHomeShell({
         const stored = versions.filter(isUploadedVersion);
         if (stored.length > 0) {
           addDraftReferences(
-            stored.map((version) => ({ id: version.id, mediaType: version.type })),
+            stored.map((version) => ({ id: version.id, mediaType: version.type, label: version.name })),
             slotRole,
           );
         }
@@ -1363,7 +1357,6 @@ export function CreationHomeShell({
           hasMore={assetsQuery.hasNextPage ?? false}
           loadMorePending={assetsQuery.isFetchingNextPage}
           onLoadMore={() => void assetsQuery.fetchNextPage().catch(() => {})}
-          threadId={activeThreadId}
           availableProjects={pickerProjects}
           selectedProjectId={pickerProjectId}
           onProjectChange={(projectId) => {
@@ -1372,8 +1365,6 @@ export function CreationHomeShell({
           }}
           selectedKeys={pickerSelectedKeys}
           onAddToReferences={handleAddToReferences}
-          onUpload={handleUploadFiles}
-          uploadPending={uploadPending}
         />
       }
     />

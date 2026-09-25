@@ -53,6 +53,7 @@ function asset(id: string, overrides: Partial<AssetPickerItem> = {}): AssetPicke
     hasAudioTrack: false,
     createdAt: 0,
     sourceKind: "generation_output",
+    displayName: null,
     ...overrides,
   };
 }
@@ -104,11 +105,9 @@ const pickerProps: AssetPickerProps = {
       hasAudioTrack: true,
     }),
   ],
-  threadId: "thr_1",
   availableProjects: [{ id: "prj_1", name: "Game promo" }],
   selectedProjectId: "prj_1",
   onProjectChange: () => {},
-  onUpload: () => {},
   onAddToReferences: () => {},
 };
 
@@ -147,7 +146,6 @@ const trayProps: ReferenceTrayProps = {
     { mediaVersionId: "mv_a", role: "reference_image", ordinal: 0, frozenHash: "h_a" },
     { mediaVersionId: "mv_b", role: "reference_video", ordinal: 1, frozenHash: "h_b" },
   ],
-  onMove: () => {},
   onRemove: () => {},
 };
 

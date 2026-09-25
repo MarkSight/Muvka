@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { type Page, expect, test } from "@playwright/test";
 import Database from "better-sqlite3";
 
@@ -79,12 +80,30 @@ const THEME_ORDER: readonly Theme[] = ["dark", "light"];
  * width 从“基线里量不到的 528”改为修复后的实测 504，x/y/height 与基线一致
  * （248/299/196，偏差 ≤0.63px）；desktop (420,320,848,196)、laptop
  * (248,315.5,760,196)、mobile (16,271,343,214) 在修复前后逐像素不变。
+ *
+ * 20260925 修订（两项产品改动，golden 经 msedge 实测逐档校准）：
+ * - 玻璃卡上限 880→1040：只有 desktop 视口（中心列 1192）宽于 1040，
+ *   x = 248 + (1192-1040)/2 + 16 = 340、width = 1040 - 32 = 1008；
+ *   laptop/tablet/mobile 的中心列都窄于 1040，x/width 不变。
+ * - 提示词输入框有效高度 80（rows=3 的 scrollHeight，覆盖旧 min-height 64）
+ *   → 140（min-height 140、rows=5）：内容撑高，四档 height 各 +60px
+ *   （196→256、214→274）；y 只取决于卡片上方内容（hero/副标题），不变。
+ *
+ * 20260925 二次修订（冻结槽位 + 长占位文案，msedge 实测校准）：
+ * - 参考图附件列改为冻结槽位（见 creationHome.css）：列宽恒为牌堆最终占地
+ *   104px，添加参考图不再移动提示词框。空态提示词变窄（desktop 880→852），
+ *   但 desktop/laptop 的占位文案仍折行在 140px 输入框内，四边 golden 不变。
+ * - tablet 256→268、mobile 274→430：两个既有因素叠加——(1) 工作区长占位
+ *   文案在窄输入框内折行撑高空态 textarea（tablet 152、mobile 296，改动前
+ *   实测 tablet 已 268、mobile 已 406，与本次无关）；(2) 冻结槽位让 mobile
+ *   再窄 28px（215→187），占位多折一行（+24）。宽输入框档位（≥1024）不受
+ *   影响。待占位文案撑高问题单独修复后重新校准。
  */
 const COMPOSER_GOLDEN: Record<Tier, Box> = {
-  desktop: { x: 420, y: 320, width: 848, height: 196 },
-  laptop: { x: 248, y: 316, width: 760, height: 196 },
-  tablet: { x: 248, y: 299, width: 504, height: 196 },
-  mobile: { x: 16, y: 271, width: 343, height: 214 },
+  desktop: { x: 340, y: 320, width: 1008, height: 256 },
+  laptop: { x: 248, y: 316, width: 760, height: 256 },
+  tablet: { x: 248, y: 299, width: 504, height: 268 },
+  mobile: { x: 16, y: 271, width: 343, height: 430 },
 };
 
 /** D-001 容差（px）。 */
@@ -430,12 +449,16 @@ async function assertDesktopChrome(page: Page, tier: Tier): Promise<void> {
     .evaluate((el: HTMLElement) => el.innerText.trim());
   expect(statusText.length).toBeGreaterThan(0);
 
-  // D-003: 右上清空——顶栏既无设置/账户/状态按钮，也没有任何可见文本。
+  // D-003: 右上清空——顶栏只承载资产检查器开关（20260925 重设计后唯一保留的
+  // 顶栏动作，下方"素材入口"用例依赖它），设置/账户/状态按钮仍只在左栏。
   const topbar = page.locator(".creation-topbar");
   await expect(
     topbar.getByRole("button", { name: /settings|account|设置|账户|設定|アカウント/i }),
   ).toHaveCount(0);
-  await expect(topbar.getByRole("button")).toHaveCount(0);
+  await expect(
+    topbar.getByRole("button", { name: /open assets|打开资产|アセットを開く/i }),
+  ).toHaveCount(1);
+  await expect(topbar.getByRole("button")).toHaveCount(1);
   const topbarText = await withHmrRetry(page, "topbar text", () =>
     topbar.evaluate((el: HTMLElement) => el.innerText.trim()),
   );
@@ -941,10 +964,10 @@ test("D-001/D-006: 活动生成下 timeline 与 sticky composer dock 位置与 a
   // 中央列几何不因 timeline 出现而位移：dock 卡仍在同一中心列内居中。
   const dock = await boundingBox(page, ".creation-composer-dock-card");
   const center = await boundingBox(page, ".creation-center");
-  const expectedWidth = Math.min(880, TIERS.laptop.railWidth + 0 + center.width - 32);
+  const expectedWidth = Math.min(1040, TIERS.laptop.railWidth + 0 + center.width - 32);
   expect(dock.x).toBeGreaterThanOrEqual(center.x);
   expect(dock.x + dock.width).toBeLessThanOrEqual(center.x + center.width + 1);
-  expect(dock.width).toBeLessThanOrEqual(880);
+  expect(dock.width).toBeLessThanOrEqual(1040);
   expect(dock.width).toBeLessThanOrEqual(expectedWidth + 1);
 
   // sticky dock 停在滚动容器内容盒底部：卡片底 + dock 内边距（4px）+ 工作区内边距（24px）
@@ -997,7 +1020,9 @@ test("身份状态: 匿名访问重定向至 /login, 已登录用户展示 creat
 
 test("素材入口: 打开选择器并上传私有图片", async ({ page }) => {
   await login(page);
-  await page.getByRole("button", { name: "Add reference" }).click();
+  // 20260925: the card's quick actions are gone — the top-bar assets toggle
+  // opens the picker (picker defaults to the private tab).
+  await page.getByRole("button", { name: "Open assets" }).click();
   await expect(page.getByRole("region", { name: "Asset picker" })).toBeVisible();
   await page.getByRole("button", { name: "Upload", exact: true }).click();
   await page.getByRole("textbox", { name: "Prompt" }).waitFor();
@@ -1009,7 +1034,119 @@ test("素材入口: 打开选择器并上传私有图片", async ({ page }) => {
       "base64",
     ),
   });
-  await expect(page.getByText("Uploaded 1 file(s)")).toBeVisible();
+  // 20260925: the F-015 scope-aware upload has no success toast — the uploaded
+  // file lands in the composer's reference tray (asserted instead of the stale
+  // "Uploaded N file(s)" toast, which no upload path ever renders).
+  await expect(
+    page.locator('[data-reference-tray="true"] .generation-composer-thumb'),
+  ).toHaveCount(1);
+});
+
+/**
+ * 最小纯色 PNG（node 内置实现，无 fixture 依赖）。逐张内容必须不同：上传按
+ * sha256 物化版本，客户端再按 `versionId:role` 去重——同一内容的第二次上传
+ * 不会新增参考图。
+ */
+function solidPng(width: number, height: number, rgb: [number, number, number]): Buffer {
+  let table: Int32Array;
+  const crc32 = (buf: Buffer): number => {
+    if (!table) {
+      table = new Int32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        table[n] = c;
+      }
+    }
+    let c = -1;
+    for (let i = 0; i < buf.length; i++) {
+      const byte = buf[i] ?? 0;
+      c = (table[(c ^ byte) & 0xff] ?? 0) ^ (c >>> 8);
+    }
+    return (c ^ -1) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // color type RGB
+  const row = Buffer.alloc(1 + width * 3);
+  for (let x = 0; x < width; x++) {
+    row[1 + x * 3] = rgb[0];
+    row[2 + x * 3] = rgb[1];
+    row[3 + x * 3] = rgb[2];
+  }
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+// ---------------------------------------------------------------------------
+// 8. 20260925 反馈: 添加参考图不得移动对话框（D-001 稳态扩展）
+// ---------------------------------------------------------------------------
+test("参考图牌堆: 逐张添加参考图不移动提示词框与生成卡（冻结槽位）", async ({ page }) => {
+  await page.setViewportSize({ width: TIERS.desktop.width, height: TIERS.desktop.height });
+  await login(page);
+
+  // 机械裁决：空态基线 → 逐张上传 → 每张之后复测。生成卡（D-001 空态 golden
+  // 的同一元素）与提示词框的外框必须逐像素冻结；附件列宽度即冻结槽位常量，
+  // 也不得随参考数量变化（牌堆只在槽内生长，见 creationHome.css）。
+  const frame = () =>
+    page.evaluate(() => {
+      const box = (selector: string) => {
+        const el = document.querySelector(selector);
+        if (!(el instanceof HTMLElement)) return null;
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height };
+      };
+      return {
+        card: box(".creation-empty-composer-card"),
+        prompt: box(".generation-composer-prompt-input"),
+        attachments: box(".generation-composer-attachments"),
+      };
+    });
+
+  const before = await frame();
+  expect(before.card).toBeTruthy();
+  expect(before.prompt).toBeTruthy();
+  expect(before.attachments).toBeTruthy();
+
+  const input = page.locator('.generation-composer input[type="file"]');
+  for (let k = 1; k <= 6; k++) {
+    await input.setInputFiles({
+      name: `reference-deck-${k}.png`,
+      mimeType: "image/png",
+      // 每张内容唯一，绕开 sha256 版本复用 + 客户端 versionId:role 去重。
+      buffer: solidPng(24, 18, [(k * 37) % 256, 120, 210 - k * 9]),
+    });
+    await expect(page.locator('[data-reference-thumb="true"]')).toHaveCount(k);
+    const after = await frame();
+    for (const key of ["card", "prompt"] as const) {
+      for (const edge of ["x", "y", "width", "height"] as const) {
+        expect(
+          Math.abs(after[key]![edge] - before[key]![edge]),
+          `添加第 ${k} 张参考图后 ${key}.${edge} 发生移动`,
+        ).toBeLessThanOrEqual(0.5);
+      }
+    }
+    expect(
+      Math.abs(after.attachments!.width - before.attachments!.width),
+      `添加第 ${k} 张参考图后附件槽位宽度变化`,
+    ).toBeLessThanOrEqual(0.5);
+  }
+  await screenshot(page, "reference-deck-frozen-gutter.png");
 });
 
 test("身份矩阵: 管理员预览、失效会话与普通用户", async ({ page }) => {

@@ -3,10 +3,15 @@
 /**
  * Creation scope shelf (首页会话式生成与项目选择 D-003/D-004/D-013, T-E06-F04-034).
  *
- * Uncommitted sessions render the shelf 20px below the input card: the fixed
- * "私人创作" card first, then up to 4 recent project cards (88px tall) showing
- * name, scene, last activity and permission state. Search / all-projects are
- * `/projects` links and "new project" is a callback — all secondary actions.
+ * Uncommitted sessions render the shelf 20px below the input card. The shelf
+ * now shows ONLY the existing project cards (up to 4 recent projects, 88px
+ * tall, showing name, scene and last activity) under the
+ * "已有项目" heading — the private card, the search / all-projects / new-project
+ * secondary actions, the draft-kept notice and the 可选/已选 status label were
+ * removed by request, so this region is purely a project picker.
+ *
+ * The default private scope is unchanged (D-002): the draft still starts in
+ * `kind: "private"`; the shelf simply no longer offers a card to switch back.
  *
  * Each project card carries TWO independent actions (20260924 修复「第二次点击
  * 没法进入项目」): selecting it as the draft's save scope, and entering the
@@ -18,17 +23,17 @@
  * Committed sessions collapse the shelf into a read-only lock chip above the
  * composer. This component NEVER offers a way to rewrite a committed thread's
  * scope (D-004): `onScopeChange` only reports a selection for uncommitted
- * sessions and the parent owns the fork semantics ("草稿与引用将带入新会话").
+ * sessions and the parent owns the fork semantics.
  *
  * D-010: real buttons/links, 44px touch targets, visible focus, i18n labels,
  * long names truncate with a title fallback and break-words copy everywhere.
  */
 
-import { projectEntryHref, projectListHref } from "@/lib/client/projects";
+import { projectEntryHref } from "@/lib/client/projects";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { CreationScopeSelection } from "@markartland/shared";
-import { ArrowRight, Lock, Plus, Search } from "lucide-react";
+import { ArrowRight, Lock } from "lucide-react";
 import Link from "next/link";
 import {
   type ScopeShelfProject,
@@ -46,9 +51,6 @@ export interface CreationScopeShelfProps {
   projects: ScopeShelfProject[];
   /** Reports a scope selection; the parent decides the fork semantics. */
   onScopeChange?: (selection: CreationScopeSelection) => void;
-  /** "New project" secondary action callback. */
-  onCreateProject?: () => void;
-  createProjectPending?: boolean;
 }
 
 export function CreationScopeShelf(props: CreationScopeShelfProps) {
@@ -68,40 +70,11 @@ export function CreationScopeShelf(props: CreationScopeShelfProps) {
   }
 
   const cards = scopeShelfCards(props.projects);
-  const selectedKind = props.selectedScope.kind;
 
   return (
     <section className="creation-scope-shelf" aria-label={t.creationScopeShelfHeading}>
       <p className="creation-scope-field-label">{t.creationScopeShelfHeading}</p>
       <div className="creation-scope-cards">
-        {/* D-003: the private card is always first. */}
-        <button
-          type="button"
-          className="creation-scope-card h-[88px]"
-          data-scope-card="private"
-          aria-pressed={selectedKind === "private"}
-          onClick={() => props.onScopeChange?.({ kind: "private" })}
-        >
-          <span className="min-w-0 flex-1">
-            <span
-              className="block truncate text-sm text-zinc-100"
-              title={t.creationScopePrivateCard}
-            >
-              {t.creationScopePrivateCard}
-            </span>
-            <span className="block truncate text-xs text-zinc-500">
-              {t.creationScopePrivateCardHint}
-            </span>
-          </span>
-          <span
-            className={`text-xs transition-colors ${
-              selectedKind === "private" ? "font-medium text-accent" : "text-zinc-400"
-            }`}
-          >
-            {selectedKind === "private" ? t.creationScopeSelected : t.creationScopeAccessible}
-          </span>
-        </button>
-
         {cards.map((project) => {
           const selected =
             props.selectedScope.kind === "project" && props.selectedScope.projectId === project.id;
@@ -145,17 +118,12 @@ export function CreationScopeShelf(props: CreationScopeShelfProps) {
                   </span>
                   <span className="block truncate text-xs text-zinc-500">{label}</span>
                 </span>
-                <span
-                  className={`text-xs transition-colors ${
-                    selected ? "font-medium text-accent" : "text-zinc-400"
-                  }`}
-                >
-                  {selected
-                    ? t.creationScopeSelected
-                    : project.accessible
-                      ? t.creationScopeAccessible
-                      : t.creationScopeInaccessible}
-                </span>
+                {/* 可选/已选 status label removed by request (20260925): the
+                    selected state is already shown by the card highlight +
+                    aria-pressed; only inaccessible cards keep a status label. */}
+                {!project.accessible && (
+                  <span className="text-xs text-zinc-400">{t.creationScopeInaccessible}</span>
+                )}
               </button>
               {project.accessible && (
                 <Link
@@ -177,28 +145,6 @@ export function CreationScopeShelf(props: CreationScopeShelfProps) {
           <p className="creation-scope-empty">{t.creationScopeEmptyProjects}</p>
         )}
       </div>
-
-      {/* D-003: search / all projects / new project are secondary actions. */}
-      <div className="creation-scope-secondary">
-        <Link href={projectListHref({ mode: "search" })} className="creation-scope-secondary-link">
-          <Search size={13} aria-hidden="true" />
-          {t.creationScopeSearchProjects}
-        </Link>
-        <Link href={projectListHref({ mode: "browse" })} className="creation-scope-secondary-link">
-          {t.creationScopeAllProjects}
-        </Link>
-        <button
-          type="button"
-          className="creation-scope-secondary-link"
-          onClick={props.onCreateProject}
-          disabled={props.createProjectPending}
-        >
-          <Plus size={13} aria-hidden="true" />
-          {t.creationScopeNewProject}
-        </button>
-      </div>
-
-      <p className="creation-scope-notice break-words">{t.creationScopeDraftKeptNotice}</p>
     </section>
   );
 }

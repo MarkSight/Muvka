@@ -546,10 +546,9 @@ const renderShell = (() => {
 describe("D-012 — Core home functions preserved (CreationHomeShell)", () => {
   it("renders the composer frame in the central workspace", () => {
     const html = renderShell();
-    // 2026-09-24: the composer owns its toolbar and reference entry.
-    expect(html).toContain('class="gc-toolbar"');
-    // The text route has no reference entry; the AI polish symbol is wired.
-    expect(html).toContain('aria-label="AI polish"');
+// 20260925: 输入卡重设计 — composer frame + no quick actions.
+    expect(html).toContain("creation-composer-frame");
+    expect(html).not.toContain("creation-composer-action");
   });
 
   it("renders the hero title", () => {
@@ -569,13 +568,16 @@ describe("D-012 — Core home functions preserved (CreationHomeShell)", () => {
 
   it("renders the scope shelf with its heading", () => {
     const html = renderShell();
-    expect(html).toContain("Where should this creation live?");
+    expect(html).toContain("Existing projects");
   });
 
-  it("renders the private scope card", () => {
+  it("renders the shelf as an existing-project picker only", () => {
     const html = renderShell();
-    expect(html).toContain('data-scope-card="private"');
-    expect(html).toContain("Private creation");
+    // The private card and the secondary actions are gone: the empty fixture
+    // therefore renders the empty hint and no card at all.
+    expect(html).not.toContain('data-scope-card="private"');
+    expect(html).not.toContain("Private creation");
+    expect(html).toContain("creation-scope-empty");
   });
 
   it("renders the generation composer in the empty-state card", () => {
@@ -2005,17 +2007,19 @@ describe("D-008 — the home project entries carry the shared intent", () => {
       </I18nProvider>,
     );
 
-  it("sends 'search projects' through the shared search intent", () => {
-    expect(shelfHtml()).toContain('href="/projects?search=1"');
-  });
-
-  it("sends 'all projects' through the shared browse intent", () => {
-    expect(shelfHtml()).toContain('href="/projects"');
-  });
-
-  it("keeps project creation as an intent callback — no second create form on /", () => {
+  it("lists existing projects as the shelf's only affordance", () => {
     const html = shelfHtml();
-    expect(html).toContain("New project");
+    expect(html).toContain("First");
+    expect(html).toContain('data-scope-card="project"');
+  });
+
+  it("keeps every project entry a real link with no second create form on /", () => {
+    const html = shelfHtml();
+    // Entry stage comes from the scenario registry: comic_drama -> novel.
+    expect(html).toContain('href="/p/prj_1/novel"');
+    // The search / all-projects / new-project secondary actions were removed;
+    // no create form may be reintroduced here either.
+    expect(html).not.toContain('href="/projects');
     expect(html).not.toContain("<form");
     expect(html).not.toContain("<input");
   });

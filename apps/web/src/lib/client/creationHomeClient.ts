@@ -216,6 +216,8 @@ export interface CreationAssetItem {
   hasAudioTrack: boolean;
   createdAt: number;
   sourceKind: string | null;
+  /** Original upload file name; null for generated outputs. */
+  displayName: string | null;
 }
 
 export interface CreationAssetPage {

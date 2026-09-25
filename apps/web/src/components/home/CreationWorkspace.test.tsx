@@ -49,7 +49,8 @@ describe("CreationWorkspace empty state (D-001/D-011)", () => {
     expect(html).toContain("composer-stub");
     expect(html).toContain("scope-shelf-stub");
     expect(html.indexOf("composer-stub")).toBeLessThan(html.indexOf("scope-shelf-stub"));
-    // 20260912 geometry: full-bleed hero, 880px glass card, no lead spacer.
+    // 20260912 geometry: full-bleed hero, glass card (1040px cap since 20260925),
+    // no lead spacer.
     expect(html).toContain('class="creation-empty-composer-card"');
     expect(html).not.toContain("creation-workspace-empty-lead");
   });

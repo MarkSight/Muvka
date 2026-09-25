@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AssetPicker, type AssetPickerProps } from "./AssetPicker";
 import { type AssetPickerItem, type AssetPickerTab, pickerSelectionKey } from "./assetPickerModel";
 
-/* D-014：四标签、项目门控、卡片 metadata/音轨徽标、role 推断下拉、加入引用、上传注入。 */
+/* D-014：双标签（私人/项目）、项目门控、卡片 metadata/音轨徽标、role 推断下拉、加入引用。 */
 
 function item(id: string, overrides: Partial<AssetPickerItem> = {}): AssetPickerItem {
   return {
@@ -18,6 +18,7 @@ function item(id: string, overrides: Partial<AssetPickerItem> = {}): AssetPicker
     hasAudioTrack: false,
     createdAt: Date.UTC(2026, 0, 1),
     sourceKind: "generation_output",
+    displayName: null,
     ...overrides,
   };
 }
@@ -27,7 +28,6 @@ function pickerProps(overrides: Partial<AssetPickerProps> = {}): AssetPickerProp
     tab: "private",
     onTabChange: vi.fn(),
     items: [],
-    threadId: null,
     availableProjects: [
       { id: "prj_1", name: "Game promo" },
       { id: "prj_2", name: "Drama" },
@@ -44,23 +44,17 @@ function renderTab(tab: AssetPickerTab, overrides: Partial<AssetPickerProps> = {
 }
 
 describe("AssetPicker tabs (D-014)", () => {
-  it("renders the four tabs with aria-pressed on the active one", () => {
+  it("renders the two tabs with aria-pressed on the active one", () => {
     const html = renderTab("private");
-    for (const tab of ["upload", "session", "private", "project"]) {
+    for (const tab of ["private", "project"]) {
       expect(html).toContain(`data-asset-tab="${tab}"`);
     }
+    // 20260925: the upload and this-session tabs are gone.
+    expect(html).not.toContain('data-asset-tab="upload"');
+    expect(html).not.toContain('data-asset-tab="session"');
     expect(html).toContain('data-asset-tab="private" aria-pressed="true"');
-    expect((html.match(/data-asset-tab="[a-z]+" aria-pressed="false"/g) ?? []).length).toBe(3);
-    expect(html).toContain("Upload");
+    expect((html.match(/data-asset-tab="[a-z]+" aria-pressed="false"/g) ?? []).length).toBe(1);
     expect(html).toContain("Private assets");
-  });
-
-  it("locks the session tab without a thread and explains why", () => {
-    const html = renderTab("session", { threadId: null, items: [item("mv_1")] });
-    expect(html).toContain('data-picker-locked="true"');
-    expect(html).toContain("Submit a generation first");
-    // The locked tab must not leak a grid of items it cannot fetch.
-    expect(html).not.toContain('data-asset-grid="true"');
   });
 
   it("locks the project tab until an authorized project is picked", () => {
@@ -82,23 +76,6 @@ describe("AssetPicker tabs (D-014)", () => {
   it("hints when no accessible project exists", () => {
     const html = renderTab("project", { availableProjects: [] });
     expect(html).toContain("No accessible projects.");
-  });
-});
-
-describe("AssetPicker upload tab (transport injected)", () => {
-  it("offers a working file input when the parent provides a transport", () => {
-    const html = renderTab("upload", { onUpload: vi.fn() });
-    expect(html).toContain('data-upload-panel="true"');
-    expect(html).toContain('type="file"');
-    expect(html).not.toContain("disabled");
-    expect(html).toContain("Files are transferred by the session");
-  });
-
-  it("disables the input with an explanation when no transport exists", () => {
-    const html = renderTab("upload");
-    expect(html).toContain('type="file"');
-    expect(html).toContain("disabled");
-    expect(html).toContain("Upload transport is not wired yet");
   });
 });
 

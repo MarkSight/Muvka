@@ -95,6 +95,9 @@ export function AccountDock({ projectId }: { projectId?: string }) {
           className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800/60 hover:text-white"
           onClick={() => setMenuOpen(!menuOpen)}
           aria-expanded={menuOpen}
+          // D-013: the trigger opens the account menu popover — advertise it so
+          // assistive tech (and the home e2e's trigger locator) sees a menu.
+          aria-haspopup="menu"
           aria-label={t.account}
         >
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-700 text-xs font-medium text-zinc-300">

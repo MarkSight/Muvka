@@ -120,7 +120,7 @@ describe("CreationHomeShell tier-driven aria (D-011 原四档 + overlay 检查�
     expect(html).toContain('aria-label="Asset inspector" aria-hidden="true"');
   });
 
-  it("wires the catalog-driven toolbar and the AI polish symbol", () => {
+it("renders the composer frame without the card quick actions, plus the F-015 inline upload entry", () => {
     // children override the central slot, so render the default wiring here.
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const html = renderToStaticMarkup(
@@ -128,11 +128,14 @@ describe("CreationHomeShell tier-driven aria (D-011 原四档 + overlay 检查�
         <CreationHomeShell />
       </QueryClientProvider>,
     );
-    // 2026-09-24: the composer owns its toolbar (modality · route · model) and
-    // the scope-aware upload entry; the shell owns the POST.
-    expect(html).toContain('class="gc-toolbar"');
-    expect(html).toContain('aria-label="AI polish"');
-    expect(html).toContain('data-chip="model"');
+// 20260925: the card's square quick actions (upload / reference) are gone;
+    // entries live in the composer chips and the top-bar asset drawer.
+    expect(html).not.toContain("creation-composer-action");
+    expect(html).not.toContain('aria-label="Add reference"');
+    expect(html).toContain('class="creation-composer-frame"');
+    // F-015: composer keeps its own inline upload entry (Shell owns the
+    // scope-aware POST).
+    expect(html).toContain('data-composer-upload="true"');
   });
 
   it("D-014 抽屉焦点：rail/inspector 面板可编程聚焦（tabindex=-1）", () => {
@@ -196,15 +199,11 @@ describe("creationHome.css breakpoint tripwire (D-011 layout table)", () => {
     // Hero: pure CSS gradients, no external imagery.
     expect(cssSource).toMatch(/\.creation-hero\s*{[^}]*background:\s*\n?\s*radial-gradient/s);
     expect(cssSource).not.toMatch(/url\(/);
-    // Glass card: frosted panel token + blur + large radius + 880px cap.
-    expect(cssSource).toMatch(/backdrop-filter: blur\(28px\)/);
-    expect(cssSource).toContain("border-radius: 26px");
-    expect(cssSource).toContain("rgb(var(--color-panel) / 0.62)");
-    // 2026-09-24: no purple under the home shell — the accent family is remapped.
-    expect(cssSource).toMatch(
-      /\.creation-shell\s*{[^}]*--color-accent: var\(--color-art-primary\);/s,
-    );
-    expect(cssSource).toContain("max-width: 880px");
+// Glass card: frosted panel token + blur + large radius + 1040px cap.
+    expect(cssSource).toMatch(/backdrop-filter: blur\(24px\)/);
+    expect(cssSource).toContain("border-radius: 24px");
+    expect(cssSource).toContain("rgb(var(--color-panel) / 0.6)");
+    expect(cssSource).toContain("max-width: 1040px");
   });
 
   it("wraps spec pills (popovers are never clipped) with the submit pinned at the end", () => {

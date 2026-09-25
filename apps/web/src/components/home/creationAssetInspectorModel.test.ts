@@ -24,6 +24,7 @@ function version(id: string): AssetPickerItem {
     hasAudioTrack: false,
     createdAt: 0,
     sourceKind: "generation_output",
+    displayName: null,
   };
 }
 

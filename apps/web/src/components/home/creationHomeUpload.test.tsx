@@ -187,14 +187,16 @@ describe("CreationHomeShell scope-aware upload (F-015)", () => {
       scope: { kind: "private" },
       files: [file],
     });
-    // 2026-09-24: one image on the text route advances the draft to the
-    // first-frame route and fills that slot (no role conflict to repair).
+// The stored version becomes a draft reference (picker dedupe/role rules);
+    // 20260925: the picked file name is the asset label — the reference
+    // thumbnail carries it in its alt/title, the mention menu in its option.
     await waitFor(() =>
       expect(container.querySelector('[data-reference-tray="true"]')).not.toBeNull(),
     );
-    expect(container.querySelector('[data-reference-role="first_frame"]')).not.toBeNull();
-    expect(container.querySelector('form[data-mode="first"]')).not.toBeNull();
-    expect(container.querySelector("[data-capability-conflict]")).toBeNull();
+    const thumb = container.querySelector('[data-reference-thumb="true"] img');
+    expect(thumb).not.toBeNull();
+    expect(thumb?.getAttribute("alt")).toContain("poster.png");
+    expect(container.querySelector('[data-reference-role="reference_image"]')).not.toBeNull();
     // No error feedback for a clean upload.
     expect(useFeedbackStore.getState().visible).toHaveLength(0);
   });

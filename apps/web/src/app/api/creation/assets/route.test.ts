@@ -184,6 +184,7 @@ const DTO_KEYS = [
   "hasAudioTrack",
   "createdAt",
   "sourceKind",
+  "displayName",
 ].sort();
 
 beforeEach(() => {

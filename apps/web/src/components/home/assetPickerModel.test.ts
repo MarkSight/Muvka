@@ -28,6 +28,7 @@ function asset(id: string, overrides: Partial<AssetPickerItem> = {}): AssetPicke
     hasAudioTrack: false,
     createdAt: 0,
     sourceKind: null,
+    displayName: null,
     ...overrides,
   };
 }
@@ -56,15 +57,6 @@ describe("assetPickerModel.roleOptionsForAsset", () => {
 });
 
 describe("assetPickerModel.pickerAssetsUrl", () => {
-  it("returns null for the upload tab (transport injected, no listing)", () => {
-    expect(pickerAssetsUrl("upload")).toBeNull();
-  });
-
-  it("returns null when the session tab lacks its thread", () => {
-    expect(pickerAssetsUrl("session", { threadId: null })).toBeNull();
-    expect(pickerAssetsUrl("session", { threadId: "  " })).toBeNull();
-  });
-
   it("returns null when the project tab lacks its project", () => {
     expect(pickerAssetsUrl("project", { projectId: null })).toBeNull();
   });
@@ -76,15 +68,13 @@ describe("assetPickerModel.pickerAssetsUrl", () => {
     expect(ASSET_PICKER_PAGE_SIZE).toBe(40);
   });
 
-  it("carries thread/project scope params and the cursor", () => {
-    const session = pickerAssetsUrl("session", { threadId: "thr_1", cursor: "c1" }) ?? "";
-    expect(session).toContain("tab=session");
-    expect(session).toContain("threadId=thr_1");
-    expect(session).toContain("cursor=c1");
-    const project = pickerAssetsUrl("project", { projectId: "prj_1", limit: 10 }) ?? "";
+  it("carries the project scope param and the cursor", () => {
+    const project =
+      pickerAssetsUrl("project", { projectId: "prj_1", limit: 10, cursor: "c1" }) ?? "";
     expect(project).toContain("tab=project");
     expect(project).toContain("projectId=prj_1");
     expect(project).toContain("limit=10");
+    expect(project).toContain("cursor=c1");
   });
 });
 
@@ -102,6 +92,23 @@ describe("assetPickerModel.appendPickerSelection", () => {
     const second = appendPickerSelection(first, asset("mv_b"), "reference_video");
     expect(second[1]?.ordinal).toBe(1);
     expect(second[1]?.frozenHash).toBe("client-pending:mv_b");
+  });
+
+  it("prefers the picked file name as the label when the caller provides one", () => {
+    // 20260925: uploads pass the file name so the reference thumbnails and
+    // the prompt's @-mentions show it.
+    const withLabel = appendPickerSelection(
+      [],
+      { id: "mv_up", mediaType: "image/png", label: " poster.png " },
+      "reference_image",
+    );
+    expect(withLabel[0]?.label).toBe("poster.png");
+    const fallback = appendPickerSelection(
+      [],
+      { id: "mv_p", mediaType: "image/png" },
+      "reference_image",
+    );
+    expect(fallback[0]?.label).toBe("image/png");
   });
 
   it("dedupes the same version under the same role", () => {

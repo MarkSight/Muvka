@@ -34,6 +34,8 @@ export interface MediaVersionSummaryDto {
   hasAudioTrack: boolean;
   createdAt: number;
   sourceKind: string | null;
+  /** Original upload file name; null for generated outputs (shown as fallback). */
+  displayName: string | null;
 }
 
 export interface MediaVersionPage {
@@ -57,6 +59,7 @@ export function toMediaVersionSummaryDto(
     hasAudioTrack: version.audioCodec !== null || version.audioSampleRateHz !== null,
     createdAt: version.createdAt,
     sourceKind,
+    displayName: version.displayName,
   };
 }
 

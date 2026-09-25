@@ -19,6 +19,7 @@ function version(overrides: Partial<AssetPickerItem> = {}): AssetPickerItem {
     hasAudioTrack: true,
     createdAt: Date.UTC(2026, 0, 1),
     sourceKind: "generation_output",
+    displayName: null,
     ...overrides,
   };
 }

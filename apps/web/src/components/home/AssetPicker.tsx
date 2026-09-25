@@ -3,22 +3,19 @@
 /**
  * Asset picker (首页会话式生成与项目选择 D-008/D-014/C-007, T-E06-F06-036).
  *
- * The four D-014 tabs — upload / this session / private assets / project
- * assets — over one props-driven card grid. The component never fetches and
- * never owns selection state (D-012): items, active tab, the project-tab
- * target and the already-added reference keys all arrive via props, and
- * "add as reference" only reports `(asset, role)` to the parent.
+ * Two D-014 tabs — private assets / project assets — over one props-driven
+ * card grid (20260925: the upload and this-session tabs are gone; upload
+ * lives in the composer chips and session outputs live in the timeline).
+ * The component never fetches and never owns selection state (D-012): items,
+ * active tab, the project-tab target and the already-added reference keys
+ * all arrive via props, and "add as reference" only reports `(asset, role)`
+ * to the parent.
  *
  * D-014: the project tab requires an authorized project picked first (the
  * select disables with a hint otherwise); cards show kind / duration-or-
  * dimensions / audio-track badge / version date / source; the role dropdown
  * defaults to the inferred role (image→reference_image, video→reference_video,
  * audio→reference_audio) and offers all six roles.
- *
- * Upload is transport-injected: the file input reports `FileList` through
- * `onUpload` — there is deliberately no upload API here. When the parent
- * provides no transport the input renders disabled with an explanation
- * instead of pretending to work.
  *
  * D-011: the grid keeps two rows and scrolls horizontally inside its own
  * overflow-x container — the page itself never overflows.
@@ -30,8 +27,7 @@ import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { GenerationInputRole } from "@markartland/shared";
-import { Film, Image as ImageIcon, Music, Plus, Upload } from "lucide-react";
-import type { ChangeEvent } from "react";
+import { Film, Image as ImageIcon, Music, Plus } from "lucide-react";
 import {
   type AssetPickerItem,
   type AssetPickerTab,
@@ -40,14 +36,10 @@ import {
 } from "./assetPickerModel";
 import { formatMediaExtent, formatVersionDate } from "./mediaVersionFormat";
 
-const ASSET_TABS: readonly AssetPickerTab[] = ["upload", "session", "private", "project"];
+const ASSET_TABS: readonly AssetPickerTab[] = ["private", "project"];
 
 function tabLabel(t: Dict, tab: AssetPickerTab): string {
   switch (tab) {
-    case "upload":
-      return t.assetPickerTabUpload;
-    case "session":
-      return t.assetPickerTabSession;
     case "private":
       return t.assetPickerTabPrivate;
     case "project":
@@ -71,18 +63,10 @@ export interface AssetPickerProps {
   hasMore?: boolean;
   loadMorePending?: boolean;
   onLoadMore?: () => void;
-  /** Session tab requirement: outputs of the active thread. */
-  threadId: string | null;
   /** Authorized projects for the project tab (D-014 先选有权项目). */
   availableProjects: PickerProject[];
   selectedProjectId: string | null;
   onProjectChange: (projectId: string | null) => void;
-  /**
-   * Upload transport, injected by the host (no upload API in this owner).
-   * Absent → the file input renders disabled with an explanation.
-   */
-  onUpload?: (files: FileList | null) => void;
-  uploadPending?: boolean;
   /** Identity keys of the references already added to the draft. */
   selectedKeys?: ReadonlySet<string>;
   /** Reports the picked asset + role; the parent performs the dedupe-append. */
@@ -92,19 +76,10 @@ export interface AssetPickerProps {
 export function AssetPicker(props: AssetPickerProps) {
   const { t } = useI18n();
   const projectTabLocked = props.tab === "project" && !props.selectedProjectId;
-  const sessionTabLocked = props.tab === "session" && !props.threadId;
-  const tabUnavailable = projectTabLocked || sessionTabLocked;
-  const uploadAvailable = typeof props.onUpload === "function";
-
-  function handleUpload(event: ChangeEvent<HTMLInputElement>) {
-    props.onUpload?.(event.target.files);
-    // Allow re-picking the same file after a handled (or cleared) selection.
-    event.target.value = "";
-  }
 
   return (
     <section className="asset-picker" aria-label={t.assetPickerHeading} data-asset-picker="true">
-      {/* D-014: the four tabs — real buttons with pressed state (a11y). */}
+      {/* D-014: the two tabs — real buttons with pressed state (a11y). */}
       <fieldset className="asset-picker-tabs">
         <legend className="sr-only">{t.assetPickerHeading}</legend>
         <div className="flex gap-1">
@@ -122,24 +97,6 @@ export function AssetPicker(props: AssetPickerProps) {
           ))}
         </div>
       </fieldset>
-
-      {props.tab === "upload" && (
-        <div className="asset-picker-upload" data-upload-panel="true">
-          <label className="asset-picker-upload-control">
-            <span className="generation-composer-field-label">{t.assetPickerUploadLabel}</span>
-            <input
-              type="file"
-              multiple
-              aria-label={t.assetPickerUploadLabel}
-              disabled={!uploadAvailable || props.uploadPending === true}
-              onChange={handleUpload}
-            />
-          </label>
-          <p className="asset-picker-note break-words">
-            {uploadAvailable ? t.assetPickerUploadHint : t.assetPickerUploadUnavailable}
-          </p>
-        </div>
-      )}
 
       {props.tab === "project" && (
         <div className="asset-picker-project-control">
@@ -172,11 +129,11 @@ export function AssetPicker(props: AssetPickerProps) {
         </div>
       )}
 
-      {tabUnavailable ? (
+      {projectTabLocked ? (
         <p className="asset-picker-note break-words" data-picker-locked="true">
-          {projectTabLocked ? t.assetPickerProjectRequired : t.assetPickerSessionRequired}
+          {t.assetPickerProjectRequired}
         </p>
-      ) : props.tab !== "upload" ? (
+      ) : (
         <>
           {props.items.length === 0 ? (
             <p className="asset-picker-empty" data-picker-empty="true">
@@ -254,7 +211,7 @@ export function AssetPicker(props: AssetPickerProps) {
             </button>
           )}
         </>
-      ) : null}
+      )}
     </section>
   );
 }

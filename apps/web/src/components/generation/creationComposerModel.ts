@@ -720,3 +720,158 @@ export function withImageOutput(
   if (recipe.modality !== "image") return recipe;
   return { ...recipe, output: { image: { ...recipe.output.image, ...patch } } };
 }
+
+/* --- 20260925 输入卡重设计：@ 提及（引用已上传资产） ---------------------- */
+
+/**
+ * Resolves the @-mention trigger from the prompt text and the caret position.
+ * A trailing "@" (at the caret, or at the end of the value when the caret is
+ * unavailable — jsdom/tests) opens the mention menu; anything else closes it.
+ * Returns the "@" index and the insertion caret, or null when closed.
+ */
+export function resolveMentionCaret(
+  value: string,
+  selectionStart: number | null | undefined,
+): { trigger: number; caret: number } | null {
+  const caret =
+    typeof selectionStart === "number" && selectionStart > 0 ? selectionStart : value.length;
+  if (caret > 0 && value[caret - 1] === "@") return { trigger: caret - 1, caret };
+  if (value.endsWith("@")) return { trigger: value.length - 1, caret: value.length };
+  return null;
+}
+
+/**
+ * Replaces the triggering "@" with an `@{label} ` mention token. The mention
+ * stays plain prompt text — the referenced media itself rides separately as a
+ * recipe input, mirroring the reference screenshot's "@图片1 模仿 @视频1" copy.
+ */
+export function insertMentionText(
+  value: string,
+  mention: { trigger: number; caret: number },
+  label: string,
+): string {
+  return `${value.slice(0, mention.trigger)}@${label} ${value.slice(mention.caret)}`;
+}
+
+/* --- 20260925 工具栏重设计：模型目录与 @ 资产选项 --------------------------- */
+
+/**
+ * One entry of the parent-owned `GET /api/me/catalog` model catalog (D-012:
+ * the composer never fetches). `tier: "user"` rows are the connections the
+ * user configured themselves; `tier: "system"` rows are the official presets
+ * (none shipped yet — the menu shows 暂无模型 until something is listed).
+ */
+export interface ComposerModelOption {
+  providerId: string;
+  providerName: string;
+  modelName: string;
+  name: string;
+  kind: string;
+  tier: string;
+}
+
+/**
+ * One library asset the toolbar's @ menu can add as a draft reference. The
+ * minimal projection of the parent-owned `GET /api/creation/assets` page —
+ * the composer renders the row and reports the pick; role inference and the
+ * recipe append stay with the shell (D-012).
+ */
+export interface ComposerReferenceOption {
+  id: string;
+  mediaKind: string;
+  mediaType: string;
+  byteLength: number;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  fps: number | null;
+  hasAudioTrack: boolean;
+  createdAt: number;
+  sourceKind: string | null;
+  /** Original upload file name; null for generated outputs. */
+  displayName: string | null;
+}
+
+/** Catalog entries that serve the draft's modality, provider order preserved. */
+export function modelOptionsForModality(
+  options: readonly ComposerModelOption[],
+  modality: GenerationModality,
+): ComposerModelOption[] {
+  return options.filter((option) => option.kind === modality);
+}
+
+/** Groups modality-scoped catalog options by provider (order-stable). */
+export function modelOptionsByProvider(
+  options: readonly ComposerModelOption[],
+): Array<{ providerId: string; providerName: string; models: ComposerModelOption[] }> {
+  const groups: Array<{ providerId: string; providerName: string; models: ComposerModelOption[] }> =
+    [];
+  const byId = new Map<
+    string,
+    { providerId: string; providerName: string; models: ComposerModelOption[] }
+  >();
+  for (const option of options) {
+    const existing = byId.get(option.providerId);
+    if (existing) {
+      existing.models.push(option);
+      continue;
+    }
+    const group = {
+      providerId: option.providerId,
+      providerName: option.providerName,
+      models: [option],
+    };
+    groups.push(group);
+    byId.set(option.providerId, group);
+  }
+  return groups;
+}
+
+/**
+ * The catalog entry the draft's pinned selection points at, or null when the
+ * selection is auto (or the pinned row vanished from the catalog — the stale
+ * pin stays visible through the recipe; the capability conflicts explain it).
+ */
+export function selectedModelOption(
+  recipe: GenerationRecipe,
+  options: readonly ComposerModelOption[],
+): ComposerModelOption | null {
+  const selection = recipe.selection;
+  if (selection.policy !== "pinned") return null;
+  const { providerId, modelName } = selection;
+  return (
+    options.find((option) => option.providerId === providerId && option.modelName === modelName) ??
+    null
+  );
+}
+
+/**
+ * Toolbar spec trigger text: `16:9 · 1024x1024 · ×2` (image) or
+ * `16:9 · 768P · 6s` (video) — the one-line summary image 3's trigger shows.
+ */
+export function composerSpecTriggerLabel(recipe: GenerationRecipe, adaptiveLabel: string): string {
+  if (recipe.modality === "image") {
+    const image = recipe.output.image;
+    const aspect = image.aspect === "adaptive" ? adaptiveLabel : image.aspect;
+    return `${aspect} · ${image.resolution} · ×${image.count}`;
+  }
+  const video = recipe.output.video;
+  const aspect = video.aspect === "adaptive" ? adaptiveLabel : video.aspect;
+  return `${aspect} · ${video.resolution} · ${video.durationSec}s`;
+}
+
+/** Image count buttons (1–4 per the spec popover); out-of-range counts stay listed. */
+export function countChoicesFor(current: number): number[] {
+  const base = [1, 2, 3, 4];
+  return base.includes(current) ? base : [...base, current].sort((a, b) => a - b);
+}
+
+/** `1024x1024 → {width: 1024, height: 1024}`; named sizes (768P, auto, 2K) return null. */
+export function parseResolutionSize(resolution: string): { width: number; height: number } | null {
+  const match = /^(\d{2,5})x(\d{2,5})$/.exec(resolution.trim());
+  if (!match) return null;
+  const width = Number.parseInt(match[1] ?? "", 10);
+  const height = Number.parseInt(match[2] ?? "", 10);
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
+  return { width, height };
+}
