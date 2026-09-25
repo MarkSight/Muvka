@@ -29,7 +29,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           nonce={nonce}
           suppressHydrationWarning
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('mal_theme');if(t!=='light'&&t!=='dark')t='dark';var r=document.documentElement;r.classList.toggle('dark',t==='dark');r.classList.toggle('light',t==='light');r.style.colorScheme=t;}catch(e){}})();`,
+            __html: `(function(){try{var m=localStorage.getItem('mal_theme');if(m!=='system'&&m!=='light'&&m!=='dark')m='dark';var t=m;if(m==='system'){var mq=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)');t=mq&&mq.matches?'dark':'light';}var r=document.documentElement;r.classList.toggle('dark',t==='dark');r.classList.toggle('light',t==='light');r.setAttribute('data-theme',t==='dark'?'mal-dark':'mal-light');r.style.colorScheme=t;}catch(e){}})();`,
           }}
         />
       </head>

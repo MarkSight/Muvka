@@ -47,15 +47,24 @@ vi.mock("@/lib/i18n/provider", () => ({
       theme: "Theme",
       themeLight: "Light",
       themeDark: "Dark",
+      themeSystem: "System",
       language: "Language",
     },
     setLocale: mockSetLocale,
   }),
 }));
 
-const mockToggleTheme = vi.hoisted(() => vi.fn());
+const mockSetMode = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/theme/provider", () => ({
-  useTheme: () => ({ theme: "dark", setTheme: vi.fn(), toggleTheme: mockToggleTheme }),
+  useTheme: () => ({
+    mode: "dark",
+    resolved: "dark",
+    themeId: "mal-dark",
+    setMode: mockSetMode,
+    theme: "dark",
+    setTheme: vi.fn(),
+    toggleTheme: vi.fn(),
+  }),
 }));
 
 vi.mock("@/components/AdminPreview", () => ({
@@ -238,8 +247,31 @@ describe("AccountDock", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /account/i }));
 
-      expect(screen.getByRole("menuitem", { name: /theme/i })).toBeInTheDocument();
       expect(screen.getByRole("combobox", { name: /language/i })).toBeInTheDocument();
+      expect(screen.getByRole("radiogroup", { name: /theme/i })).toBeInTheDocument();
+    });
+
+    it("offers a three-way system/dark/light theme control with the active mode checked (T-E01-F03-003)", () => {
+      mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
+      render(<AccountDock />);
+
+      fireEvent.click(screen.getByRole("button", { name: /account/i }));
+
+      const radios = screen.getAllByRole("radio");
+      expect(radios).toHaveLength(3);
+
+      const system = screen.getByRole("radio", { name: "System" });
+      const dark = screen.getByRole("radio", { name: "Dark" });
+      const light = screen.getByRole("radio", { name: "Light" });
+      expect(system).toHaveAttribute("aria-checked", "false");
+      expect(dark).toHaveAttribute("aria-checked", "true");
+      expect(light).toHaveAttribute("aria-checked", "false");
+
+      fireEvent.click(light);
+      expect(mockSetMode).toHaveBeenCalledWith("light");
+
+      fireEvent.click(system);
+      expect(mockSetMode).toHaveBeenCalledWith("system");
     });
 
     it("closes menu on second trigger click", () => {

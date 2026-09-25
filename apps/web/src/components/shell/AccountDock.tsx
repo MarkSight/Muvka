@@ -6,16 +6,25 @@ import { clearCurrentUserCache, useCurrentUser } from "@/lib/client/currentUser"
 import { LOCALES, type Locale } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { useTheme } from "@/lib/theme/provider";
+import type { ThemeMode } from "@/lib/theme/themes";
 import { useQueryClient } from "@tanstack/react-query";
-import { LogOut, Moon, Settings, Sun } from "lucide-react";
+import { LogOut, Monitor, Moon, Settings, Sun } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+
+type ThemeModeLabelKey = "themeSystem" | "themeDark" | "themeLight";
+
+const THEME_MODE_OPTIONS: { mode: ThemeMode; icon: typeof Sun; labelKey: ThemeModeLabelKey }[] = [
+  { mode: "system", icon: Monitor, labelKey: "themeSystem" },
+  { mode: "dark", icon: Moon, labelKey: "themeDark" },
+  { mode: "light", icon: Sun, labelKey: "themeLight" },
+];
 
 export function AccountDock({ projectId }: { projectId?: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { t, locale, setLocale } = useI18n();
-  const { theme, toggleTheme } = useTheme();
+  const { mode, setMode } = useTheme();
   const { data: userData, isLoading, isError } = useCurrentUser();
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -138,11 +147,12 @@ export function AccountDock({ projectId }: { projectId?: string }) {
 
             <AdminPreview />
 
-            {/* 2026-09-25: restored — language switch + light/dark theme,
+            {/* 2026-09-25: restored — language switch + theme mode,
                 the same standalone row this dock always had, at the same
-                level as Settings/Logout. A native <select> isn't valid
-                `menuitem` content, so it stays outside the `role="menu"`
-                block below (D-014/axe), same treatment as AdminPreview. */}
+                level as Settings/Logout. A native <select> and the theme
+                radiogroup aren't valid `menuitem` content, so they stay
+                outside the `role="menu"` block below (D-014/axe), same
+                treatment as AdminPreview. */}
             <div className="border-b border-edge px-2 py-1.5">
               <label className="flex items-center gap-2 px-1 text-sm text-zinc-400">
                 <span>{t.language}</span>
@@ -161,26 +171,38 @@ export function AccountDock({ projectId }: { projectId?: string }) {
               </label>
             </div>
 
-            <div role="menu" aria-label={t.accountMenu}>
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-sm text-zinc-400 hover:bg-zinc-800/60 hover:text-white"
-                role="menuitem"
-                onClick={() => {
-                  toggleTheme();
-                }}
-              >
-                {theme === "dark" ? (
-                  <Moon size={15} aria-hidden="true" />
-                ) : (
-                  <Sun size={15} aria-hidden="true" />
-                )}
-                {t.theme}
-                <span className="ml-auto text-[10px] text-zinc-500">
-                  {theme === "dark" ? t.themeDark : t.themeLight}
-                </span>
-              </button>
+            {/* Theme mode: 系统/深色/浅色 three-way segmented control (T-E01-F03-003). */}
+            <div className="border-b border-edge px-2 py-1.5">
+              <div className="flex items-center gap-2 px-1 text-sm text-zinc-400">
+                <span>{t.theme}</span>
+                <div
+                  role="radiogroup"
+                  aria-label={t.theme}
+                  className="ml-auto flex items-center gap-0.5 rounded-full bg-zinc-800/60 p-0.5"
+                >
+                  {THEME_MODE_OPTIONS.map(({ mode: optionMode, icon: Icon, labelKey }) => (
+                    <button
+                      key={optionMode}
+                      type="button"
+                      role="radio"
+                      aria-checked={mode === optionMode}
+                      aria-label={t[labelKey]}
+                      title={t[labelKey]}
+                      className={`flex h-6 w-6 items-center justify-center rounded-full ${
+                        mode === optionMode
+                          ? "bg-zinc-700 text-white"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                      onClick={() => setMode(optionMode)}
+                    >
+                      <Icon size={13} aria-hidden="true" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
 
+            <div role="menu" aria-label={t.accountMenu}>
               <button
                 type="button"
                 className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-sm text-zinc-400 hover:bg-zinc-800/60 hover:text-white"

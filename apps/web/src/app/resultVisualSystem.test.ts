@@ -62,7 +62,15 @@ describe("system-generated result visual system", () => {
   it("does not add font files or asynchronous runtime styling", () => {
     const fontFaces = css.match(/@font-face/g) ?? [];
     expect(fontFaces).toHaveLength(5);
-    expect(css).not.toContain("@import");
+    // T-E01-F01-001 (2026-09-25 视觉一致性改造): globals.css now
+    // `@import`s the local tokens.css token file — the single numeric
+    // source of truth per docs/designs/2026-09-25-视觉规范.md §11.2. That is
+    // a same-origin, build-time-inlined import, not the async/cross-origin
+    // stylesheet import (e.g. a remote Google Fonts @import) this assertion
+    // originally guarded against, so only that one form is allowed.
+    expect(css).toMatch(/^@import "\.\/tokens\.css";/m);
+    const otherImports = css.match(/@import(?! "\.\/tokens\.css")/g) ?? [];
+    expect(otherImports).toHaveLength(0);
   });
 });
 

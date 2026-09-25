@@ -26,6 +26,10 @@
       "types": "./dist/projectOptions.d.ts",
       "default": "./dist/projectOptions.js"
     },
+    "./mediaFormat": {
+      "types": "./dist/mediaFormat.d.ts",
+      "default": "./dist/mediaFormat.js"
+    },
     "./scenario": {
       "types": "./dist/scenario.d.ts",
       "default": "./dist/scenario.js"
