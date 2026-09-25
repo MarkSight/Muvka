@@ -77,7 +77,7 @@ function fixture(count: number, scopeKind: "private" | "project" = "private") {
       mode: "text",
       prompt: { text: "Clouds" },
       inputs: [],
-      output: { image: { count, aspect: "9:16", resolution: "1K", format: "png" } },
+      output: { image: { count, aspect: "9:16", resolution: "768P", format: "png" } },
       controls: { promptEnhancement: false },
       selection: { policy: "auto" },
     },

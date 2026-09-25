@@ -1,8 +1,11 @@
+import { readFileSync } from "node:fs";
+import { COMFYUI_LOCAL_WORKFLOW_FILES, COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
 import { describe, expect, it } from "vitest";
 import {
   CREATION_GENERATION_PROFILE_REGISTRY,
   conformLegacyCreationOutput,
 } from "./creationGenerationRegistry";
+import { comfyWorkflowStableId } from "./dataObjects/systemConfigCommands";
 
 function imageRecipe(aspect: string, resolution: string) {
   return {
@@ -37,6 +40,23 @@ function videoRecipe(resolution: string, durationSec: number) {
   };
 }
 
+describe("canonical ComfyUI workflows", () => {
+  it("each committed workflow file hashes to exactly the id the profiles pin", () => {
+    for (const workflow of COMFYUI_LOCAL_WORKFLOW_FILES) {
+      const json = readFileSync(
+        new URL(
+          `../../../../../packages/providers/comfy-workflows/${workflow.file}`,
+          import.meta.url,
+        ),
+        "utf8",
+      );
+      expect(comfyWorkflowStableId(workflow.kind, workflow.name, json)).toBe(
+        COMFYUI_LOCAL_WORKFLOW_IDS[workflow.key],
+      );
+    }
+  });
+});
+
 describe("creation generation registry", () => {
   it("connects the local ComfyUI profiles this round (cloud stays an extension point)", () => {
     expect(new Set(CREATION_GENERATION_PROFILE_REGISTRY.map((p) => p.providerId))).toEqual(
@@ -45,7 +65,7 @@ describe("creation generation registry", () => {
   });
 
   it("keeps a recipe that is already legal untouched", () => {
-    const recipe = imageRecipe("9:16", "1K");
+    const recipe = imageRecipe("9:16", "768P");
     expect(conformLegacyCreationOutput(recipe)).toBe(recipe);
   });
 
@@ -53,11 +73,11 @@ describe("creation generation registry", () => {
     const upgraded = conformLegacyCreationOutput(
       imageRecipe("adaptive", "1024x1024"),
     ) as ReturnType<typeof imageRecipe>;
-    expect(upgraded.output.image).toMatchObject({ aspect: "9:16", resolution: "1K" });
+    expect(upgraded.output.image).toMatchObject({ aspect: "9:16", resolution: "768P" });
     const large = conformLegacyCreationOutput(imageRecipe("1:1", "2048x2048")) as ReturnType<
       typeof imageRecipe
     >;
-    expect(large.output.image).toMatchObject({ aspect: "1:1", resolution: "2K" });
+    expect(large.output.image).toMatchObject({ aspect: "1:1", resolution: "768P" });
   });
 
   it("snaps an undeclared legacy tier to the nearest local tier and clamps the duration", () => {

@@ -44,9 +44,18 @@ vi.mock("@/lib/i18n/provider", () => ({
       admin: "Admin",
       member: "Member",
       previewMode: "preview",
+      theme: "Theme",
+      themeLight: "Light",
+      themeDark: "Dark",
+      language: "Language",
     },
     setLocale: mockSetLocale,
   }),
+}));
+
+const mockToggleTheme = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/theme/provider", () => ({
+  useTheme: () => ({ theme: "dark", setTheme: vi.fn(), toggleTheme: mockToggleTheme }),
 }));
 
 vi.mock("@/components/AdminPreview", () => ({
@@ -223,14 +232,14 @@ describe("AccountDock", () => {
       expect(screen.getByText("Settings")).toBeInTheDocument();
     });
 
-    it("does NOT offer theme or language controls (they live in Settings → General)", () => {
+    it("offers theme and language controls as their own row, same level as Settings (2026-09-25)", () => {
       mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
       render(<AccountDock />);
 
       fireEvent.click(screen.getByRole("button", { name: /account/i }));
 
-      expect(screen.queryByRole("button", { name: /theme/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole("combobox", { name: /language/i })).not.toBeInTheDocument();
+      expect(screen.getByRole("menuitem", { name: /theme/i })).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: /language/i })).toBeInTheDocument();
     });
 
     it("closes menu on second trigger click", () => {

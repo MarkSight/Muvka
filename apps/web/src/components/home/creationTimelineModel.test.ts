@@ -109,6 +109,7 @@ describe("creationTimelineModel.nextActionsForOutput", () => {
     "extend",
     "regenerate",
     "archive",
+    "delete",
   ] as const;
 
   it("enables everything for a ready candidate with a stored version", () => {
@@ -135,27 +136,48 @@ describe("creationTimelineModel.nextActionsForOutput", () => {
     );
     const variant = actions.find((action) => action.kind === "variant");
     const download = actions.find((action) => action.kind === "download");
+    const del = actions.find((action) => action.kind === "delete");
     expect(variant?.enabled).toBe(false);
     expect(variant?.disabledReasonKey).toBe("creationTimelineNotReady");
     expect(download?.enabled).toBe(true);
+    // 2026-09-25: nothing to delete yet while still generating.
+    expect(del?.enabled).toBe(false);
+    expect(del?.disabledReasonKey).toBe("creationTimelineNotReady");
   });
 
-  it("a failed candidate offers only retry; quarantined/deleted offer nothing", () => {
+  it("a failed candidate offers retry and delete; quarantined offers only delete", () => {
     const failed = nextActionsForOutput(
       output("o1", "r1", { state: "failed", errorReason: "boom" }),
     );
+    // 2026-09-25: delete is available for any settled outcome, unlike every
+    // other action a failed candidate loses.
     expect(failed.filter((action) => action.enabled).map((action) => action.kind)).toEqual([
       "regenerate",
+      "delete",
     ]);
-    for (const action of failed.filter((entry) => entry.kind !== "regenerate")) {
+    for (const action of failed.filter(
+      (entry) => entry.kind !== "regenerate" && entry.kind !== "delete",
+    )) {
       expect(action.disabledReasonKey).toBe("creationTimelineFailedNoActions");
     }
-    for (const state of ["quarantined", "deleted"]) {
-      const actions = nextActionsForOutput(output("o1", "r1", { state, errorReason: "boom" }));
-      expect(actions.every((action) => !action.enabled)).toBe(true);
-      expect(
-        actions.every((action) => action.disabledReasonKey === "creationTimelineFailedNoActions"),
-      ).toBe(true);
+
+    const quarantined = nextActionsForOutput(
+      output("o1", "r1", { state: "quarantined", errorReason: "boom" }),
+    );
+    expect(quarantined.filter((action) => action.enabled).map((action) => action.kind)).toEqual([
+      "delete",
+    ]);
+  });
+
+  it("an already-deleted candidate offers nothing, including delete itself", () => {
+    const actions = nextActionsForOutput(
+      output("o1", "r1", { state: "deleted", errorReason: "boom" }),
+    );
+    expect(actions.every((action) => !action.enabled)).toBe(true);
+    const del = actions.find((action) => action.kind === "delete");
+    expect(del?.disabledReasonKey).toBe("creationTimelineAlreadyDeleted");
+    for (const action of actions.filter((entry) => entry.kind !== "delete")) {
+      expect(action.disabledReasonKey).toBe("creationTimelineFailedNoActions");
     }
   });
 });

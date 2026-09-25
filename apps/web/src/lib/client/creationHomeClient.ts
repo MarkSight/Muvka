@@ -423,3 +423,15 @@ export function triggerMediaVersionDownload(versionId: string, filename?: string
   anchor.click();
   anchor.remove();
 }
+
+/**
+ * Permanent single-candidate delete (2026-09-25): the corner delete button on
+ * a generated result card. No soft state, no restore path in the UI.
+ */
+export async function deleteGenerationOutput(outputId: string): Promise<void> {
+  const result = await requestJson<{ deleted: true }>(
+    `/api/generations/outputs/${encodeURIComponent(outputId)}`,
+    { method: "DELETE" },
+  );
+  if (!result.ok) throw new Error(`delete_failed_${result.failure.status}`);
+}

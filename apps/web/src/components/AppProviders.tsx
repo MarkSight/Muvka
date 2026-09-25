@@ -2,6 +2,7 @@
 
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { I18nProvider } from "@/lib/i18n/provider";
+import { MediaSoundProvider } from "@/lib/mediaSound/provider";
 import { ThemeProvider } from "@/lib/theme/provider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
@@ -57,7 +58,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       <ErrorBoundary>
         <ThemeProvider>
           <I18nProvider>
-            <FeedbackProvider>{children}</FeedbackProvider>
+            <MediaSoundProvider>
+              <FeedbackProvider>{children}</FeedbackProvider>
+            </MediaSoundProvider>
           </I18nProvider>
         </ThemeProvider>
       </ErrorBoundary>

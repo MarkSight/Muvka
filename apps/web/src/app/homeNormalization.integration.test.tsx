@@ -1927,9 +1927,12 @@ describe("D-011/D-012 — candidate media renders through the authorized route",
       onRegenerate: vi.fn(),
     });
     expect(html).toContain('data-candidate-action="download"');
-    expect(html).toContain('data-candidate-action="variant"');
-    expect(html).toContain('data-candidate-action="extend"');
-    expect(html).toContain('data-candidate-action="regenerate"');
+    // 2026-09-24: only download/use_reference/archive are buttons on this
+    // surface now — variant/extend/regenerate stay real server actions
+    // (creationTimelineModel still computes them) but no longer render here.
+    expect(html).not.toContain('data-candidate-action="variant"');
+    expect(html).not.toContain('data-candidate-action="extend"');
+    expect(html).not.toContain('data-candidate-action="regenerate"');
     // D-013: a gated action explains itself instead of disappearing silently.
     expect(html).toContain('aria-disabled="true"');
     expect(html).toContain("Download needs a stored media version.");

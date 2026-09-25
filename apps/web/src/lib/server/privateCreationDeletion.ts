@@ -253,6 +253,64 @@ export function purgeCreationThread(
   };
 }
 
+export type DeleteGenerationOutputResult =
+  | { ok: true }
+  | { ok: false; kind: "not_found" | "already_deleted" | "not_deletable" };
+
+/**
+ * Permanent single-candidate delete (2026-09-25): the corner delete button on
+ * a candidate card, distinct from thread-level purge above. Marks one output
+ * `deleted` — the same terminal state `purgeCreationThread` already uses —
+ * so there is no undelete path in the UI; the underlying bytes are reclaimed
+ * later by the GC owner once nothing else references the version, same as
+ * every other route to that state (D-015: never delete bytes synchronously
+ * from a request handler).
+ */
+export function deleteGenerationOutput(
+  db: MarkArtLandDb,
+  userId: string,
+  outputId: string,
+): DeleteGenerationOutputResult {
+  const output = db
+    .select({
+      id: generationRequestOutputs.id,
+      requestId: generationRequestOutputs.requestId,
+      state: generationRequestOutputs.state,
+    })
+    .from(generationRequestOutputs)
+    .where(eq(generationRequestOutputs.id, outputId))
+    .get();
+  if (!output) return { ok: false, kind: "not_found" };
+
+  const request = db
+    .select({ threadId: generationRequests.threadId })
+    .from(generationRequests)
+    .where(eq(generationRequests.id, output.requestId))
+    .get();
+  if (!request) return { ok: false, kind: "not_found" };
+
+  // Ownership flows through the thread's scope, same visibility rule as every
+  // other creation-home read (private scope owner, or the project's owner).
+  const thread = getCreationThreadForUser(db, userId, request.threadId);
+  if (!thread.ok) return { ok: false, kind: "not_found" };
+
+  if (output.state === "deleted") return { ok: false, kind: "already_deleted" };
+  // A candidate still being generated has no result to delete yet — cancel is
+  // a different, unbuilt concern; this route only removes finished output.
+  if (output.state === "placeholder" || output.state === "materializing") {
+    return { ok: false, kind: "not_deletable" };
+  }
+
+  db.transaction((tx) => {
+    tx.update(generationRequestOutputs)
+      .set({ state: "deleted", updatedAt: now() })
+      .where(eq(generationRequestOutputs.id, outputId))
+      .run();
+    appendGenerationEvent(tx, output.requestId, "output_deleted", { outputId });
+  });
+  return { ok: true };
+}
+
 /** Convenience wrapper: soft delete + token in one step for the API route. */
 export function requestCreationThreadDeletion(
   db: MarkArtLandDb,

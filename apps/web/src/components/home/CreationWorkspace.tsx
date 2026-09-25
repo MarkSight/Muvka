@@ -9,8 +9,10 @@
  *     gradient light spots, no external imagery) with the localized headline
  *     and the glass input card centered below it, the scope pills 20px under
  *     the card;
- *   - active state: the request timeline with the composer docked sticky at
- *     the bottom in the same glass card style (pure dark backdrop, no hero);
+ *   - active state: the composer stays docked at the top of the scrollable
+ *     column (glass card style, pure dark backdrop, no hero) and the request
+ *     timeline flows below it — the dock scrolls with the page, it does not
+ *     pin over the results (2026-09-24 D-011 revision);
  *   - restore loading/failed states are props-driven (D-002 #7).
  *
  * The workspace never fetches and never owns draft state: the composer,
@@ -88,12 +90,12 @@ export function CreationWorkspace(props: CreationWorkspaceProps) {
   if (view === "timeline") {
     return (
       <div className="creation-workspace" data-workspace-view="timeline">
-        <div className="creation-workspace-timeline">
-          {props.timeline ?? <CreationTimelineSlot />}
-        </div>
         <div className="creation-composer-dock">
           {props.scopeChip}
           <div className="creation-composer-dock-card">{props.composer}</div>
+        </div>
+        <div className="creation-workspace-timeline">
+          {props.timeline ?? <CreationTimelineSlot />}
         </div>
       </div>
     );

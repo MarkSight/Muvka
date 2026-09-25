@@ -61,7 +61,8 @@ export type TimelineActionKind =
   | "variant"
   | "extend"
   | "regenerate"
-  | "archive";
+  | "archive"
+  | "delete";
 
 export interface TimelineAction {
   kind: TimelineActionKind;
@@ -121,6 +122,12 @@ export function nextActionsForOutput(output: TimelineOutputRow): TimelineAction[
   const failReason = "creationTimelineFailedNoActions";
   const needsVersion = "creationTimelineDownloadUnavailable";
   const needsReady = "creationTimelineNotReady";
+  // 2026-09-25: delete is available for anything with a settled outcome
+  // (ready, failed, quarantined) — only an in-flight candidate (nothing to
+  // delete yet) or an already-deleted one gate it off, unlike every other
+  // action above which a failed/quarantined candidate loses entirely.
+  const inProgress = output.state === "placeholder" || output.state === "materializing";
+  const alreadyDeleted = output.state === "deleted";
   // download/archive need a stored version; the recipe-building actions need a
   // ready candidate; a failed candidate offers nothing and explains why.
   const versionActionReason = failed ? failReason : hasVersion ? null : needsVersion;
@@ -153,6 +160,15 @@ export function nextActionsForOutput(output: TimelineOutputRow): TimelineAction[
         : readyActionReason,
     },
     { kind: "archive", enabled: !failed && hasVersion, disabledReasonKey: versionActionReason },
+    {
+      kind: "delete",
+      enabled: !inProgress && !alreadyDeleted,
+      disabledReasonKey: alreadyDeleted
+        ? "creationTimelineAlreadyDeleted"
+        : inProgress
+          ? needsReady
+          : null,
+    },
   ];
 }
 

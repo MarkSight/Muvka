@@ -41,7 +41,8 @@ interface VideoRecipeOverrides {
   resolution?: string;
 }
 
-const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-i2v:cwf_mty9pwrasxnp71d1";
+// Text-only H3 drafts run on the dedicated Config A text-to-video workflow.
+const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-t2v:cwf_cb93f437dc5fd310";
 
 /**
  * 768P is the local ComfyUI MiniMax H3 Config A deployment's resolution, and
@@ -137,7 +138,7 @@ describe("POST /api/generations/validate", () => {
     expect(body.conflicts.map((conflict) => conflict.code)).toContain("audio_output_unsupported");
     // Every registry profile is rejected (1 image + 2 video), and the flat
     // list is deduped.
-    expect(body.profileConflicts).toHaveLength(3);
+    expect(body.profileConflicts).toHaveLength(4);
     const h3 = body.profileConflicts.find((entry) =>
       entry.profileRef.startsWith(`comfyui:${COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME}:`),
     );

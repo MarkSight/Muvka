@@ -65,7 +65,7 @@ function record(userId: string, threadId: string, prompt: string, state?: string
       inputs: [],
       controls: { promptEnhancement: false },
       selection: { policy: "auto" },
-      output: { image: { count: 1, aspect: "9:16", resolution: "1K", format: "png" } },
+      output: { image: { count: 1, aspect: "9:16", resolution: "768P", format: "png" } },
     },
     capabilityProfiles: COMFYUI_LOCAL_GENERATION_PROFILES,
     availability: [{ providerId: "comfyui", state: "connected" }],

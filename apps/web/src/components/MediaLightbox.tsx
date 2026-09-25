@@ -16,21 +16,24 @@ export function MediaLightbox({
   ratio,
   title,
   prompt,
+  authorizedSrc = false,
   onClose,
 }: {
-  projectId: string;
+  projectId?: string;
   src: string | null | undefined;
   kind: MediaKind;
   ratio: string;
   title?: string;
   prompt?: string | null;
+  /** `src` is already an authorized site URL (e.g. `/api/media-versions/[id]`) and must be used verbatim, not resolved as a project-relative path. */
+  authorizedSrc?: boolean;
   onClose: () => void;
 }) {
   const { t } = useI18n();
   const ref = useModalDialog(true);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [naturalAspect, setNaturalAspect] = useState<number | null>(null);
-  const url = resolveMediaSrc(projectId, src);
+  const url = authorizedSrc ? (src ?? null) : projectId ? resolveMediaSrc(projectId, src) : null;
   const displayAspect = naturalAspect ?? previewAspect(ratio);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new media URL resets the lightbox geometry
   useEffect(() => {
@@ -70,6 +73,7 @@ export function MediaLightbox({
         ) : (
           <MediaPreview
             projectId={projectId}
+            authorizedSrc={authorizedSrc}
             src={src}
             kind={kind}
             ratio={ratio}

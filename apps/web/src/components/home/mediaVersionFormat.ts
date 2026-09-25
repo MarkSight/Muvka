@@ -89,3 +89,28 @@ export function mediaRatioForOutput(output: {
   if (width <= 0 || height <= 0) return DEFAULT_VIDEO_RATIO;
   return `${width}:${height}`;
 }
+
+/**
+ * Candidate frame box ratio (2026-09-24 letterbox fix): the timeline grid
+ * always crops to one of two fixed boxes — 4:3 landscape or 3:4 portrait —
+ * instead of the media's exact pixel ratio, so every card in the grid reads
+ * as one of two predictable shapes rather than a black-bar-padded odd size.
+ * Falls back to portrait (this app's default video ratio is 9:16) until the
+ * real orientation is known.
+ */
+export function frameOrientationRatio(
+  width: number | null | undefined,
+  height: number | null | undefined,
+): "4:3" | "3:4" {
+  if (
+    width &&
+    height &&
+    Number.isFinite(width) &&
+    Number.isFinite(height) &&
+    width > 0 &&
+    height > 0
+  ) {
+    return width >= height ? "4:3" : "3:4";
+  }
+  return "3:4";
+}

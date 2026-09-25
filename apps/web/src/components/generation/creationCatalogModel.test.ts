@@ -34,10 +34,10 @@ function legalOnPinned(recipe: GenerationRecipe): boolean {
 }
 
 describe("model families", () => {
-  it("groups the two local H3 workflows into ONE family with the union of routes", () => {
+  it("groups the three local H3 workflows (t2v, i2v, ref2va) into ONE family", () => {
     const video = modelFamilies(catalog, "video");
     expect(video.map((family) => family.id)).toEqual(["minimax-h3-local"]);
-    expect(video[0]?.entries).toHaveLength(2);
+    expect(video[0]?.entries).toHaveLength(3);
     expect(video[0]?.modes).toEqual(["text", "first", "reference"]);
   });
 
@@ -60,11 +60,11 @@ describe("recommended defaults", () => {
     expect(legalOnPinned(recipe)).toBe(true);
   });
 
-  it("boots a legal image draft on the declared 1K tier", () => {
+  it("boots a legal image draft on the native 768P tier", () => {
     const recipe = withPromptText(recommendedRecipe(catalog, "image"), "角色设定");
     expect(recipe.modality === "image" && recipe.output.image).toMatchObject({
       aspect: "9:16",
-      resolution: "1K",
+      resolution: "768P",
     });
     expect(legalOnPinned(recipe)).toBe(true);
   });

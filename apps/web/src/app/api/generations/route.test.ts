@@ -43,7 +43,8 @@ const { createCreationThread, patchCreationThread, resolveCreationScope } = awai
   "@/lib/server/dataObjects/creationThreadCommands"
 );
 
-const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-i2v:cwf_mty9pwrasxnp71d1";
+// Text-only H3 drafts run on the dedicated Config A text-to-video workflow.
+const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-t2v:cwf_cb93f437dc5fd310";
 
 runMigrations(db);
 db.insert(users)
@@ -76,6 +77,7 @@ db.insert((await import("@markartland/db")).comfyApiFiles)
       [
         ["image", COMFYUI_LOCAL_WORKFLOW_IDS.image],
         ["video", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAI2v],
+        ["video", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAT2v],
         ["video", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigARef2va],
       ] as const
     ).map(([kind, id], index) => ({
@@ -288,7 +290,7 @@ describe("POST /api/generations", () => {
     // over the full frozen (local-only) registry, all three profiles rejected
     // (1 image + 2 video).
     expect(body.conflicts.ok).toBe(false);
-    expect(body.conflicts.conflicts).toHaveLength(3);
+    expect(body.conflicts.conflicts).toHaveLength(4);
     const codes = body.conflicts.conflicts.flatMap((entry) =>
       entry.conflicts.map((conflict) => conflict.code),
     );

@@ -50,7 +50,13 @@ export async function POST(req: Request) {
       );
     }
     return NextResponse.json({ text: outcome.text });
-  } catch {
+  } catch (err) {
+    // The text call itself (as opposed to resolving which model/credentials to
+    // use) can fail for reasons `polishCreationPrompt` doesn't turn into a
+    // typed `PolishOutcome` — provider auth/quota errors, network faults, etc.
+    // Logging here is the only place that failure reason survives; the client
+    // only ever needs to know polish didn't work, never the provider detail.
+    console.error("[prompt-polish] text call failed", err);
     return NextResponse.json({ error: "polish_failed" }, { status: 502 });
   }
 }

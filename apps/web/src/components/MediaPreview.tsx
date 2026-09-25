@@ -2,12 +2,26 @@
 
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
+import { useMediaSound } from "@/lib/mediaSound/provider";
 import { DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Film, Image as ImageIcon, Music, Pause, Play } from "lucide-react";
+import {
+  AlertTriangle,
+  Film,
+  Image as ImageIcon,
+  Music,
+  Pause,
+  Play,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { resolveMediaRenderMode, shouldRetryMediaLoad } from "./mediaFailureView";
-import { pauseOtherPlaybackMembers, registerPlaybackMember } from "./mediaPlaybackGroup";
+import {
+  GLOBAL_VIDEO_PLAYBACK_GROUP,
+  pauseOtherPlaybackMembers,
+  registerPlaybackMember,
+} from "./mediaPlaybackGroup";
 import { previewAspect } from "./mediaPreviewLayout";
 
 export type MediaKind = "image" | "video" | "audio";
@@ -59,8 +73,9 @@ function urlWithRetryToken(url: string, retryKey: number): string {
  * verbatim (e.g. `/api/media-versions/[id]`) instead of resolving a project
  * path, so private-scope candidates reuse this preview without a projectId.
  * `playbackGroup` enforces single playback inside the group: starting one
- * member pauses the others. Both default off — every existing caller keeps the
- * project-path + independent-playback behaviour byte for byte.
+ * member pauses the others. It defaults to the site-wide group (2026-09-24:
+ * at most one video plays anywhere on the site at a time) — pass a narrower
+ * group id to scope coordination to just one surface.
  */
 export function MediaPreview({
   projectId,
@@ -75,8 +90,7 @@ export function MediaPreview({
   onClick,
   onNaturalSize,
   authorizedSrc = false,
-  videoMuted = false,
-  playbackGroup,
+  playbackGroup = GLOBAL_VIDEO_PLAYBACK_GROUP,
 }: {
   projectId?: string;
   src: string | null | undefined;
@@ -107,11 +121,10 @@ export function MediaPreview({
    * owner-checked media entry), not resolved as a project-relative path.
    */
   authorizedSrc?: boolean;
-  /** Render videos muted — result grids never surprise the user with sound. */
-  videoMuted?: boolean;
   /**
-   * Opt-in single playback: while mounted, this preview joins the group and
-   * starting playback pauses every other member of the same group.
+   * Single-playback group: while mounted, this preview joins the group and
+   * starting playback pauses every other member of the same group. Defaults
+   * to the site-wide group; pass a narrower id to scope coordination.
    */
   playbackGroup?: string;
 }) {
@@ -207,7 +220,6 @@ export function MediaPreview({
             onReady={handleLoad}
             onError={handleError}
             onNaturalSize={reportNaturalSize}
-            muted={videoMuted}
             playbackGroup={playbackGroup}
           />
         ) : (
@@ -269,7 +281,6 @@ function VideoPreview({
   onReady,
   onError,
   onNaturalSize,
-  muted,
   playbackGroup,
 }: {
   src: string;
@@ -278,13 +289,16 @@ function VideoPreview({
   onReady: () => void;
   onError: () => void;
   onNaturalSize?: (width: number, height: number) => void;
-  muted?: boolean;
   playbackGroup?: string;
 }) {
   const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
+  // 2026-09-25: mute is one site-wide switch (`useMediaSound`), not a
+  // per-player flag — unmuting any video unmutes every video, current and
+  // future, instead of leaving the others silently muted.
+  const { muted, setMuted } = useMediaSound();
 
   // F-016 single playback: join the group while mounted. The registry only
   // coordinates elements — pausing the siblings happens in `pauseSiblings`,
@@ -375,6 +389,19 @@ function VideoPreview({
             aria-label={playing ? t.pauseVideo : t.playVideo}
           >
             {playing ? <Pause size={12} /> : <Play size={12} />}
+          </button>
+          {/* Right of play, not the trailing edge — the frame's own expand
+              button (CreationCandidateCard) sits over the bottom-right corner. */}
+          <button
+            type="button"
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/90 text-zinc-950 hover:bg-white"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMuted(!muted);
+            }}
+            aria-label={muted ? t.unmuteVideo : t.muteVideo}
+          >
+            {muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
           </button>
           <input
             type="range"

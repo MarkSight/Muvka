@@ -29,7 +29,9 @@ import { runWithLocalEndpointLease } from "./schedulerPolicy";
 const POLL_INTERVAL_FAST_MS = 1500;
 const POLL_INTERVAL_SLOW_MS = 3000;
 const POLL_FAST_ROUNDS = 10;
-const POLL_TIMEOUT_MS = 10 * 60_000;
+// Remote H3 over Tailscale: a cold start alone is ~5 min before generation,
+// so the default budget is 20 min (deploy guidance: >= 15 min); overridable.
+const POLL_TIMEOUT_MS = Number(process.env.MARKARTLAND_COMFY_POLL_TIMEOUT_MS ?? 20 * 60_000);
 /** Per-request ceiling: a submit/upload/poll request that gets no response in
  * this long is treated as a stuck connection and aborted — so a dead keep-alive
  * socket can never hang the (concurrency-1) ComfyUI pool forever. */

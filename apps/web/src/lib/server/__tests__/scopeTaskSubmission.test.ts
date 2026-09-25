@@ -657,14 +657,18 @@ describe("D-005 显式生成参数实际执行（fake Comfy 捕获 graph）", ()
     seedUsersAndProject(db);
     seedProviderConfig(db, "comfyui", "http://workflow.test");
     db.insert(comfyApiFiles)
-      .values({
-        id: COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAI2v,
-        name: "video-graph",
-        kind: "video",
-        json: COMFY_VIDEO_GRAPH,
-        status: "ready",
-        createdAt: 1,
-      })
+      .values(
+        [COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAI2v, COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAT2v].map(
+          (id, index) => ({
+            id,
+            name: `video-graph-${index}`,
+            kind: "video",
+            json: COMFY_VIDEO_GRAPH,
+            status: "ready",
+            createdAt: index + 1,
+          }),
+        ),
+      )
       .run();
     const scope = resolveCreationScope(db, "usr_1", { kind: "private" });
     if (!scope.ok) throw new Error("private scope setup failed");

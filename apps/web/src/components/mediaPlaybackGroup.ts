@@ -17,6 +17,13 @@ export interface PlaybackMember {
   pause: () => void;
 }
 
+/**
+ * Default group every `MediaPreview` video joins unless a caller opts into a
+ * narrower one (2026-09-24): at most one video plays anywhere on the site at
+ * a time, not just within one grid.
+ */
+export const GLOBAL_VIDEO_PLAYBACK_GROUP = "site-video-playback";
+
 const groups = new Map<string, Set<PlaybackMember>>();
 
 /**

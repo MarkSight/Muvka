@@ -460,19 +460,17 @@
 }
 
 /*
- * D-011: composer stays pinned at the bottom while the timeline scrolls.
- * A soft surface fade masks the scroll content behind the glass card.
+ * 2026-09-24 D-011 revision: the composer scrolls with the page instead of
+ * pinning over the results — it sits in normal flow above the timeline, so
+ * nothing needs the sticky offset or the scroll-mask gradient a pinned card
+ * required.
  */
 .creation-composer-dock {
-  position: sticky;
-  bottom: 0;
-  z-index: 10;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 24px 0 4px;
-  background: linear-gradient(to top, rgb(var(--color-surface)) 62%, rgb(var(--color-surface) / 0));
+  padding: 4px 0 20px;
 }
 
 /* --- Generation composer (2026-09-24 重设计: toolbar · stage · prompt · pills) --- */
@@ -1564,6 +1562,7 @@ button.gc-pill:active {
 .gc-stepper button::after,
 .gc-library::after,
 .gc-polish::after,
+.creation-candidate-action::after,
 .generation-composer-submit::after {
   content: "";
   position: absolute;
@@ -2657,6 +2656,7 @@ button.gc-pill:active {
    media version show <img>/<video>/<audio> inside a solid-border container.
    Other states keep the dashed placeholder with an icon + explanation. */
 .creation-candidate-frame {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 72px;
@@ -2674,26 +2674,273 @@ button.gc-pill:active {
   color: rgb(var(--color-zinc-400));
 }
 
-/* Media element inside the candidate frame. */
+/*
+ * In-progress candidate frame (2026-09-24): layered accent/warm/cool wave
+ * bands drifting at different speeds and directions over the hero's aurora
+ * palette. Pure CSS/SVG transforms so a grid of concurrent generations stays
+ * cheap; under prefers-reduced-motion it freezes on the layered static frame.
+ */
+.generation-wave-loader {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(90% 70% at 18% 8%, rgb(var(--color-accent) / 0.2), transparent 70%),
+    radial-gradient(70% 60% at 88% 16%, rgb(var(--color-accent-warm) / 0.12), transparent 72%),
+    rgb(var(--color-panel));
+}
+
+.generation-wave-loader::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    75% 60% at 50% 100%,
+    rgb(var(--color-accent-cool) / 0.24),
+    transparent 72%
+  );
+  animation: generation-wave-glow 4.8s ease-in-out infinite alternate;
+}
+
+.generation-wave-loader::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    transparent 30%,
+    rgb(var(--color-accent-cool) / 0.14) 48%,
+    rgb(var(--color-accent) / 0.1) 54%,
+    transparent 70%
+  );
+  transform: translateX(-100%);
+  animation: generation-wave-sheen 3.6s ease-in-out infinite;
+}
+
+.generation-wave-loader-svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.generation-wave-gradient[data-tone="accent"],
+.generation-wave-band[data-tone="accent"] {
+  --wave-tone: var(--color-accent);
+}
+
+.generation-wave-gradient[data-tone="warm"],
+.generation-wave-band[data-tone="warm"] {
+  --wave-tone: var(--color-accent-warm);
+}
+
+.generation-wave-gradient[data-tone="cool"],
+.generation-wave-band[data-tone="cool"] {
+  --wave-tone: var(--color-accent-cool);
+}
+
+.generation-wave-stop[data-stop="crest"] {
+  stop-color: rgb(var(--wave-tone));
+  stop-opacity: 0.46;
+}
+
+.generation-wave-stop[data-stop="base"] {
+  stop-color: rgb(var(--wave-tone));
+  stop-opacity: 0.03;
+}
+
+/* The scene is stretched non-uniformly (preserveAspectRatio="none"), so the
+ * crest highlight opts out of that scaling to stay a crisp hairline at any
+ * frame size instead of smearing thick on one axis. */
+.generation-wave-crest {
+  fill: none;
+  stroke: rgb(var(--wave-tone) / 0.75);
+  stroke-width: 1.25;
+  vector-effect: non-scaling-stroke;
+}
+
+.generation-wave-band {
+  animation: generation-wave-swell var(--wave-swell-duration) ease-in-out infinite alternate;
+  animation-delay: var(--wave-swell-delay);
+}
+
+.generation-wave-drift {
+  animation: generation-wave-drift var(--wave-drift-duration) linear infinite;
+  animation-delay: var(--wave-drift-delay);
+}
+
+.generation-wave-band[data-band="1"] {
+  --wave-swell: 5px;
+  --wave-swell-duration: 7s;
+  --wave-swell-delay: -2s;
+  --wave-drift-duration: 14s;
+  --wave-drift-delay: -3s;
+}
+
+.generation-wave-band[data-band="2"] {
+  --wave-swell: -4px;
+  --wave-swell-duration: 5.4s;
+  --wave-swell-delay: -1s;
+  --wave-drift-duration: 9s;
+  --wave-drift-delay: -6s;
+}
+
+.generation-wave-band[data-band="2"] .generation-wave-drift {
+  animation-direction: reverse;
+}
+
+.generation-wave-band[data-band="3"] {
+  --wave-swell: 4px;
+  --wave-swell-duration: 6.2s;
+  --wave-swell-delay: -4s;
+  --wave-drift-duration: 11s;
+  --wave-drift-delay: -1.5s;
+}
+
+.generation-wave-band[data-band="4"] {
+  --wave-swell: -3px;
+  --wave-swell-duration: 4.6s;
+  --wave-swell-delay: -0.5s;
+  --wave-drift-duration: 6.5s;
+  --wave-drift-delay: -2.5s;
+}
+
+.generation-wave-band[data-band="4"] .generation-wave-drift {
+  animation-direction: reverse;
+}
+
+/* SVG transforms resolve in viewBox user units: 100px is one full viewport
+ * width regardless of the rendered frame size, which keeps the loop seamless.
+ * (2026-09-25: tried switching this to `transform-box: fill-box` + a -50%
+ * translate, on the theory that raw px on an SVG transform is spec-ambiguous
+ * across engines. Confirmed by direct measurement that combination silently
+ * freezes the animation in this repo's own Chromium — getComputedStyle kept
+ * reporting a live "running" animation-play-state with an unchanging matrix()
+ * output. Reverted; px stays the working, if less spec-pure, choice.) */
+@keyframes generation-wave-drift {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-100px);
+  }
+}
+
+@keyframes generation-wave-swell {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(var(--wave-swell));
+  }
+}
+
+/* Reduced-motion fallback for .generation-wave-band — opacity only, no
+ * transform, so it stays legible even if a host's SVG transform handling
+ * ever disagrees with this file's assumptions. */
+@keyframes generation-wave-breathe {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes generation-wave-glow {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes generation-wave-sheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  70%,
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/*
+ * Media element inside the candidate frame (2026-09-24 letterbox fix): the
+ * frame's aspect-ratio box (4:3 / 3:4, set inline by MediaPreview from
+ * `frameOrientationRatio`) and its `fit="cover"` crop now own sizing —
+ * `max-height` + `object-fit: contain` here used to fight that box and
+ * produce mismatched black bars, so neither is needed any more.
+ */
 .creation-candidate-media {
   display: block;
   width: 100%;
-  max-height: 320px;
-  object-fit: contain;
 }
-.creation-candidate-media video {
-  display: block;
-  width: 100%;
-  max-height: 320px;
+
+/* Expand-to-full-view affordance, bottom-right of the cropped frame. */
+.creation-candidate-expand {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 0.45);
+  color: rgb(255 255 255);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  transition: background-color 0.15s ease, transform 0.15s ease;
 }
-.creation-candidate-media img {
-  display: block;
-  width: 100%;
-  max-height: 320px;
+
+.creation-candidate-expand:hover {
+  background: rgb(0 0 0 / 0.65);
+  transform: scale(1.06);
 }
-.creation-candidate-media audio {
-  display: block;
-  width: 100%;
+
+/* Permanent-delete affordance stays in the frame corner, separate from the
+ * three everyday actions below the candidate. */
+.creation-candidate-delete {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgb(127 29 29 / 0.8);
+  color: rgb(255 255 255);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.creation-candidate-delete:hover:not(:disabled) {
+  background: rgb(153 27 27 / 0.95);
+  transform: scale(1.06);
+}
+
+.creation-candidate-delete:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.creation-candidate-delete-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgb(239 68 68 / 0.35);
+  border-radius: 8px;
+  background: rgb(127 29 29 / 0.18);
+  color: rgb(254 226 226);
 }
 
 /* Metadata row below the media element in the frame. */
@@ -2713,11 +2960,14 @@ button.gc-pill:active {
   gap: 4px;
 }
 
+/* Compact visible pill (D-010: the 44px touch target moves to an invisible
+ * ::after layer alongside gc-pill/gc-route/etc., not the pill's own height). */
 .creation-candidate-action {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 44px;
+  min-height: 30px;
   padding: 0 10px;
   border: 1px solid rgb(var(--color-edge));
   border-radius: 8px;
@@ -2983,7 +3233,26 @@ button.gc-pill:active {
   .gc-pop-panel,
   .gc-ref,
   .gc-spin,
-  .generation-composer-submit[data-pending="true"] .gc-submit-glow {
+  .generation-composer-submit[data-pending="true"] .gc-submit-glow,
+  .generation-wave-loader::before {
+    animation: none;
+  }
+
+  .generation-wave-loader::after {
+    animation: none;
+    opacity: 0;
+  }
+
+  /* A loading indicator is functional, not decorative — reduced motion still
+   * needs to show "this is alive," just without the sweeping drift/swell.
+   * A slow, small opacity breathe is well under the threshold reduced-motion
+   * guidelines target (large/parallax/vestibular-triggering movement). */
+  .generation-wave-band {
+    animation: generation-wave-breathe 3.2s ease-in-out infinite;
+    animation-delay: var(--wave-swell-delay);
+  }
+
+  .generation-wave-drift {
     animation: none;
   }
 

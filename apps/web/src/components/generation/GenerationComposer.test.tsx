@@ -654,7 +654,7 @@ describe("GenerationComposer with the model catalog", () => {
     expect(html).toContain('data-mode-route="text"');
     expect(html).not.toContain('data-mode-route="first"');
     expect(html).toContain("This image model generates from text only");
-    expect(html).toContain('aria-label="Model: ComfyUI Image"');
+    expect(html).toContain('aria-label="Model: MiniMax H3 Image"');
   });
 
   it("points at Settings when the family is not connected", () => {

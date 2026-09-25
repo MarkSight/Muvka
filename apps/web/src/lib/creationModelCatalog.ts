@@ -78,8 +78,8 @@ const FAMILY_DECLARATIONS: readonly FamilyDeclaration[] = [
     id: "comfyui-image-local",
     deployment: "local",
     rank: 10,
-    recommended: { aspect: "9:16", resolution: "1K" },
-    tierNotes: { "1K": "native", "2K": "hd" },
+    recommended: { aspect: "9:16", resolution: "768P" },
+    tierNotes: { "480P": "draft", "768P": "native" },
     matches: (providerId, modelName) =>
       providerId === "comfyui" && modelName.startsWith("comfyui-image"),
   },
@@ -143,7 +143,7 @@ export function creationModelFamilyFor(
     recommended:
       capability.modality === "video"
         ? { aspect: "9:16", resolution: "720p", durationSec: 5 }
-        : { aspect: "9:16", resolution: "1K" },
+        : { aspect: "9:16", resolution: "768P" },
   };
 }
 

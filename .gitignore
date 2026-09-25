@@ -32,7 +32,7 @@ apps/desktop/
 
 # Local data
 .markartland/
-outputs/
+/outputs/
 
 .pptx-workspace/
 .tmp/

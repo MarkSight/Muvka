@@ -1,0 +1,214 @@
+{
+  "105:10": {
+    "inputs": {
+      "samples": [
+        "105:14",
+        0
+      ],
+      "vae": [
+        "105:11",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "105:104": {
+    "inputs": {
+      "prompt": "Replace with the generated prompt. Reference the images as <Picture 1>, <Picture 2> ...",
+      "width": [
+        "115",
+        0
+      ],
+      "height": [
+        "115",
+        1
+      ],
+      "length": 5,
+      "clip": [
+        "105:13",
+        0
+      ],
+      "vae": [
+        "105:11",
+        0
+      ]
+    },
+    "class_type": "MiniMaxH3ImageToVideo",
+    "_meta": {
+      "title": "MiniMax H3 Image to Video"
+    }
+  },
+  "105:11": {
+    "inputs": {
+      "vae_name": "minimax_h3_video_vae_fp16.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE"
+    }
+  },
+  "105:13": {
+    "inputs": {
+      "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "type": "minimax",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load CLIP"
+    }
+  },
+  "105:14": {
+    "inputs": {
+      "noise": [
+        "105:15",
+        0
+      ],
+      "guider": [
+        "105:16",
+        0
+      ],
+      "sampler": [
+        "105:17",
+        0
+      ],
+      "sigmas": [
+        "105:9",
+        0
+      ],
+      "latent_image": [
+        "105:104",
+        1
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced"
+    }
+  },
+  "105:15": {
+    "inputs": {
+      "noise_seed": 20260911
+    },
+    "class_type": "RandomNoise",
+    "_meta": {
+      "title": "RandomNoise"
+    }
+  },
+  "105:16": {
+    "inputs": {
+      "model": [
+        "hy3",
+        0
+      ],
+      "conditioning": [
+        "105:104",
+        0
+      ]
+    },
+    "class_type": "BasicGuider",
+    "_meta": {
+      "title": "Basic Guider"
+    }
+  },
+  "105:17": {
+    "inputs": {
+      "sampler_name": "euler"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "KSamplerSelect"
+    }
+  },
+  "105:9": {
+    "inputs": {
+      "scheduler": "beta",
+      "steps": 10,
+      "denoise": 1.0,
+      "model": [
+        "hy3",
+        0
+      ]
+    },
+    "class_type": "BasicScheduler",
+    "_meta": {
+      "title": "BasicScheduler"
+    }
+  },
+  "115": {
+    "inputs": {
+      "aspect_ratio": "1:1 (Square)",
+      "megapixels": 1.0,
+      "multiple": 32
+    },
+    "class_type": "ResolutionSelector",
+    "_meta": {
+      "title": "Resolution Selector"
+    }
+  },
+  "120": {
+    "class_type": "ImageFromBatch",
+    "inputs": {
+      "image": [
+        "105:10",
+        0
+      ],
+      "batch_index": 0,
+      "length": 1
+    }
+  },
+  "121": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "120",
+        0
+      ],
+      "filename_prefix": "markartland/h3-configA-t2i"
+    }
+  },
+  "hy1": {
+    "inputs": {
+      "base_model": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+      "overlay_model": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+      "overlay_preset": "block_range_adaln",
+      "block_range_start": 25,
+      "block_range_end": 49
+    },
+    "class_type": "MiniMaxH3HybridLoader",
+    "_meta": {
+      "title": "MiniMax H3 Hybrid Loader (b25-49)"
+    }
+  },
+  "hy2": {
+    "inputs": {
+      "lora_name": "minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors",
+      "strength_model": 1.0,
+      "model": [
+        "hy1",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderModelOnly",
+    "_meta": {
+      "title": "Load LoRA (turbo v4 step600)"
+    }
+  },
+  "hy3": {
+    "inputs": {
+      "model": [
+        "hy2",
+        0
+      ],
+      "shift_video": 12.0,
+      "shift_audio": 3.0
+    },
+    "class_type": "MiniMaxH3SigmaShift",
+    "_meta": {
+      "title": "MiniMax H3 Sigma Shift"
+    }
+  }
+}

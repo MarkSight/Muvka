@@ -151,7 +151,6 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     expect(html).toContain('data-candidate-has-media="false"');
     expect(html).toContain('data-media-pending-note="true"');
     expect(html).toContain("Media serving is wired by the project asset viewer owner.");
-    expect(html).toContain("#3");
   });
 
   it("shows the error reason for failed candidates instead of a media frame note", () => {
@@ -236,12 +235,15 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     expect(html).toContain("<img");
     expect(html).toContain("loading=");
     expect(html).toContain("/api/media-versions/mv_1");
-    // F-016: the frame ratio comes from the version's own pixel size
-    // (shared `previewAspect` renders it as a decimal, not a "w / h" string).
-    expect(html).toContain(`aspect-ratio:${1024 / 768}`);
+    // 2026-09-24: the frame crops into one of two fixed boxes (4:3 landscape /
+    // 3:4 portrait) from the version's orientation, not its exact pixel ratio
+    // — 1024x768 is landscape, so it buckets to 4:3 (which happens to equal
+    // its own ratio here; `frameOrientationRatio` is covered directly in
+    // mediaVersionFormat.test.ts for the non-4:3/3:4 cases).
+    expect(html).toContain(`aspect-ratio:${4 / 3}`);
   });
 
-  it("falls back to the app-wide ratio when a candidate has no dimensions (F-016)", () => {
+  it("falls back to the portrait box when a candidate has no dimensions (F-016)", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline
         {...timelineProps({
@@ -255,7 +257,9 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
       />,
     );
     expect(html).toContain("<img");
-    expect(html).toContain(`aspect-ratio:${9 / 16}`);
+    // frameOrientationRatio defaults to 3:4 portrait until the client-observed
+    // natural size (onNaturalSize) reports the real orientation.
+    expect(html).toContain(`aspect-ratio:${3 / 4}`);
   });
 
   it("renders an audio element for ready audio candidates (D-011)", () => {
@@ -291,9 +295,10 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     expect(html).toContain('data-candidate-frame="true"');
     expect(html).not.toContain("<video");
     expect(html).not.toContain("<img");
+    expect(html).not.toContain("data-generation-wave-loader");
   });
 
-  it("shows a placeholder frame with the kind icon for materializing candidates", () => {
+  it("shows a placeholder frame with the generation wave loader for materializing candidates", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline
         {...timelineProps({
@@ -306,6 +311,9 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
       />,
     );
     expect(html).toContain('data-candidate-has-media="false"');
+    expect(html).toContain('data-generation-wave-loader="true"');
+    expect(html).toContain('preserveAspectRatio="none"');
+    expect(html).not.toContain("animate-spin");
     expect(html).not.toContain("<video");
     expect(html).not.toContain("<img");
   });
@@ -328,8 +336,29 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     // Unwired actions are no longer silently missing: they render disabled and
     // explain that this surface does not offer them.
     expect(html).toContain('data-candidate-action="download" data-candidate-action-wired="false"');
-    expect(html).toContain('data-candidate-action="variant" data-candidate-action-wired="false"');
     expect(html).toContain("This action is not available on this surface.");
+  });
+
+  it("never renders variant/extend/regenerate — only download/use_reference/archive stay buttons (2026-09-24)", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        {...timelineProps({
+          requests: [request()],
+          onDownload: vi.fn(),
+          onUseAsReference: vi.fn(),
+          onArchive: vi.fn(),
+          onVariant: vi.fn(),
+          onExtend: vi.fn(),
+          onRegenerate: vi.fn(),
+        })}
+      />,
+    );
+    expect(html).toContain('data-candidate-action="download"');
+    expect(html).toContain('data-candidate-action="use_reference"');
+    expect(html).toContain('data-candidate-action="archive"');
+    expect(html).not.toContain('data-candidate-action="variant"');
+    expect(html).not.toContain('data-candidate-action="extend"');
+    expect(html).not.toContain('data-candidate-action="regenerate"');
   });
 
   it("enables the download action once the parent wires it (F-017)", () => {

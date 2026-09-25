@@ -984,25 +984,60 @@ const COMFYUI_LOCAL_CHANNEL = "local_comfyui_workflow";
 const COMFYUI_LOCAL_ENDPOINT = "local://comfyui/workflow";
 const COMFYUI_LOCAL_RESPONSE_CONTRACT = "comfyui_local_dispatch";
 
-/** Registered `comfy_api_files` ids this deployment currently pins to. */
+/**
+ * The deployment's canonical ComfyUI workflows (2026-09-24, Config A on the
+ * Tailscale H3 server — see packages/providers/comfy-workflows/README.md).
+ * The files are committed byte-for-byte as validated on the server; a
+ * workflow's id is content-addressed (comfyWorkflowStableId(kind, name, json)),
+ * so registering these exact files under these exact names on any
+ * MarkArtLand instance yields exactly the ids pinned below.
+ */
+export const COMFYUI_LOCAL_WORKFLOW_FILES = [
+  {
+    key: "image",
+    kind: "image",
+    name: "MiniMax H3 Config A · 文生图",
+    file: "h3-configA-t2i-api.json",
+  },
+  {
+    key: "h3ConfigAT2v",
+    kind: "video",
+    name: "MiniMax H3 Config A · 文生视频",
+    file: "h3-configA-t2v-api.json",
+  },
+  {
+    key: "h3ConfigAI2v",
+    kind: "video",
+    name: "MiniMax H3 Config A · 图生视频",
+    file: "h3-configA-i2v-api.json",
+  },
+  {
+    key: "h3ConfigARef2va",
+    kind: "video",
+    name: "MiniMax H3 Config A · 多参考",
+    file: "h3-configA-ref2va-api.json",
+  },
+] as const;
+
+/** Registered `comfy_api_files` ids this deployment pins to (see the manifest above). */
 export const COMFYUI_LOCAL_WORKFLOW_IDS = {
-  image: "cwf_1a73ca980d0b8ad2d6d0",
-  h3ConfigAI2v: "cwf_mty9pwrasxnp71d1",
-  h3ConfigARef2va: "cwf_mty9pwrbd4tyepn9",
+  image: "cwf_7ed06cf3086680aa",
+  h3ConfigAT2v: "cwf_cb93f437dc5fd310",
+  h3ConfigAI2v: "cwf_61e670c152f48eb7",
+  h3ConfigARef2va: "cwf_375068fe7e36461e",
 } as const;
 
 /**
  * Image modality has no duration axis — every resolution entry still carries a
- * structurally valid (functionally unused) duration. The resolution tokens are
- * short-edge tiers the dispatch turns into pixels (`resolutionShortEdge`:
- * 1K = 1024, 2K = 1440) together with the fixed aspect — previously the
- * profile declared `adaptive`/`auto`, which the compile step turned into the
- * 9:16 × 720p default no matter what the composer showed.
+ * structurally valid (functionally unused) duration. Images come from the H3
+ * Config A text-to-image graph (5 frames rendered, frame 0 kept), so the tiers
+ * are H3's own: 480P fast preview, 768P native (the ~1 MP trained area caps
+ * anything larger — a "2K" image tier would silently render at 768P).
  */
 const COMFYUI_IMAGE_ASPECT_RATIOS = ["9:16", "16:9", "1:1", "3:4", "4:3", "21:9"] as const;
 const COMFYUI_IMAGE_RESOLUTION_DURATIONS = [
-  { resolution: "1K", durationsSec: [1] },
-  { resolution: "2K", durationsSec: [1] },
+  { resolution: "480P", durationsSec: [1] },
+  { resolution: "768P", durationsSec: [1] },
 ];
 
 function comfyuiImageMode(
@@ -1032,7 +1067,7 @@ export const COMFYUI_IMAGE_GENERATION_PROFILE: GenerationCapabilityProfile =
   GenerationCapabilityProfileSchema.parse({
     providerId: COMFYUI_GENERATION_PROVIDER_ID,
     modelName: `comfyui-image:${COMFYUI_LOCAL_WORKFLOW_IDS.image}`,
-    profileVersion: "2026-09-comfyui-image-v2",
+    profileVersion: "2026-09-comfyui-image-h3t2i",
     modality: "image",
     channel: COMFYUI_LOCAL_CHANNEL,
     responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
@@ -1057,12 +1092,12 @@ const H3_CONFIG_A_RESOLUTION_DURATIONS = [
 // see comfyAdapt.ts `isNativeAudioVideoOperation`.
 const H3_CONFIG_A_AUDIO_OUTPUT = "always" as const;
 
-/** MiniMax H3 Config A, image-to-video: text or a single first-frame reference. */
-export const COMFYUI_H3_CONFIG_A_I2V_GENERATION_PROFILE: GenerationCapabilityProfile =
+/** MiniMax H3 Config A, text-to-video (its own graph — no first-frame input). */
+export const COMFYUI_H3_CONFIG_A_T2V_GENERATION_PROFILE: GenerationCapabilityProfile =
   GenerationCapabilityProfileSchema.parse({
     providerId: COMFYUI_GENERATION_PROVIDER_ID,
-    modelName: `comfyui-minimax-h3-configa-i2v:${COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAI2v}`,
-    profileVersion: "2026-09-comfyui-h3-configa-i2v-v2",
+    modelName: `comfyui-minimax-h3-configa-t2v:${COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAT2v}`,
+    profileVersion: "2026-09-comfyui-h3-configa-t2v",
     modality: "video",
     channel: COMFYUI_LOCAL_CHANNEL,
     responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
@@ -1078,6 +1113,22 @@ export const COMFYUI_H3_CONFIG_A_I2V_GENERATION_PROFILE: GenerationCapabilityPro
         frameRatePolicies: ["provider_native", "24fps"],
         economyMode: false,
       },
+    ],
+  });
+
+/**
+ * MiniMax H3 Config A, image-to-video from one first frame. Text-only drafts
+ * route to the dedicated t2v graph above: this graph's LoadImage needs a frame.
+ */
+export const COMFYUI_H3_CONFIG_A_I2V_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: COMFYUI_GENERATION_PROVIDER_ID,
+    modelName: `comfyui-minimax-h3-configa-i2v:${COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAI2v}`,
+    profileVersion: "2026-09-comfyui-h3-configa-i2v-v3",
+    modality: "video",
+    channel: COMFYUI_LOCAL_CHANNEL,
+    responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
+    modes: [
       {
         mode: "first",
         endpoint: COMFYUI_LOCAL_ENDPOINT,
@@ -1097,7 +1148,7 @@ export const COMFYUI_H3_CONFIG_A_REF2VA_GENERATION_PROFILE: GenerationCapability
   GenerationCapabilityProfileSchema.parse({
     providerId: COMFYUI_GENERATION_PROVIDER_ID,
     modelName: `comfyui-minimax-h3-configa-ref2va:${COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigARef2va}`,
-    profileVersion: "2026-09-comfyui-h3-configa-ref2va-v2",
+    profileVersion: "2026-09-comfyui-h3-configa-ref2va-v3",
     modality: "video",
     channel: COMFYUI_LOCAL_CHANNEL,
     responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
@@ -1119,6 +1170,7 @@ export const COMFYUI_H3_CONFIG_A_REF2VA_GENERATION_PROFILE: GenerationCapability
 /** All local-ComfyUI generation profiles for the creation-home resolver registry. */
 export const COMFYUI_LOCAL_GENERATION_PROFILES: readonly GenerationCapabilityProfile[] = [
   COMFYUI_IMAGE_GENERATION_PROFILE,
+  COMFYUI_H3_CONFIG_A_T2V_GENERATION_PROFILE,
   COMFYUI_H3_CONFIG_A_I2V_GENERATION_PROFILE,
   COMFYUI_H3_CONFIG_A_REF2VA_GENERATION_PROFILE,
 ];

@@ -94,6 +94,7 @@ db.insert(comfyApiFiles)
       [
         ["image", "image", COMFYUI_LOCAL_WORKFLOW_IDS.image],
         ["video", "h3-i2v", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAI2v],
+        ["video", "h3-t2v", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAT2v],
         ["video", "h3-ref2va", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigARef2va],
       ] as const
     ).map(([kind, name, id], index) => ({
@@ -110,7 +111,8 @@ db.insert(comfyApiFiles)
   )
   .run();
 
-const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-i2v:cwf_mty9pwrasxnp71d1";
+// Text-only H3 drafts run on the dedicated Config A text-to-video workflow.
+const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-t2v:cwf_cb93f437dc5fd310";
 
 const THREADS_URL = "http://localhost/api/creation/threads";
 const GENERATIONS_URL = "http://localhost/api/generations";

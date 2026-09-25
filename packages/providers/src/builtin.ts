@@ -339,6 +339,18 @@ export const BUILTIN_PROVIDERS = [
         endpoints: { baseUrl: "http://192.0.2.10:8191" },
       },
       {
+        // Config A, text-to-video graph (no first-frame input) — same backend.
+        kind: "video",
+        name: "ComfyUI MiniMax H3 Config A (text-to-video)",
+        modelName: "comfyui-minimax-h3-configa-t2v",
+        promptFormat: "first_frame",
+        maxReferenceImages: 0,
+        supportsAudio: true,
+        durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        resolutions: ["480P", "768P", "2K"],
+        endpoints: { baseUrl: "http://192.0.2.10:8191" },
+      },
+      {
         // Config A, reference-conditioned variant — see the i2v entry above
         // for the full rationale. Same two-GPU load-balanced backend.
         kind: "video",

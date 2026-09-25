@@ -4,6 +4,7 @@ import type { CreationGenerationMode, GenerationModality } from "@markartland/sh
 import {
   type ResolvedText,
   buildRecordingLlmClient,
+  defaultTextModelNameForOwner,
   encodeModelRef,
   resolveTextLlmForOwner,
 } from "./llm";
@@ -18,9 +19,11 @@ import { readSkillResource, skillSource } from "./skills";
  * resource) is injected into the system prompt, so improving that skill
  * improves polish without touching this module.
  *
- * Uses the caller's own text connection (personal → system), uncharged like
- * thread titling ("" projectId), and follows the unified LLM contract: declared
- * purpose, per-call output cap, timeout and an AbortSignal.
+ * Uses the caller's own configured default text model (global default binding
+ * → first enabled provider, personal connection → system fallback for
+ * credentials — same resolution every other text call in the app follows),
+ * uncharged like thread titling ("" projectId), and follows the unified LLM
+ * contract: declared purpose, per-call output cap, timeout and an AbortSignal.
  */
 
 export const POLISH_MAX_INPUT_CHARS = 4_000;
@@ -137,7 +140,11 @@ export async function polishCreationPrompt(
   } else {
     let resolved: ResolvedText;
     try {
-      resolved = resolveTextLlmForOwner(db, userId, null);
+      // Route through the same global default binding + personal→system
+      // credential tiering every other text call uses (D-004). Passing no
+      // ref here used to silently skip the user's configured default and
+      // grab whichever enabled provider happened to sort first instead.
+      resolved = resolveTextLlmForOwner(db, userId, defaultTextModelNameForOwner(db, userId));
     } catch {
       return { ok: false, reason: "text_model_unavailable" };
     }

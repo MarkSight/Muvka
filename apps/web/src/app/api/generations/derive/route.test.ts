@@ -127,6 +127,14 @@ db.insert(comfyApiFiles)
       createdAt: 2,
     },
     {
+      id: COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAT2v,
+      name: "h3-t2v",
+      kind: "video",
+      json: VIDEO_WORKFLOW_JSON,
+      status: "ready",
+      createdAt: 4,
+    },
+    {
       id: COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigARef2va,
       name: "h3-ref2va",
       kind: "video",
@@ -183,7 +191,7 @@ function imageRecipe() {
     mode: "text",
     prompt: { text: "A scenic landscape" },
     inputs: [],
-    output: { image: { count: 1, aspect: "16:9", resolution: "1K", format: "png" } },
+    output: { image: { count: 1, aspect: "16:9", resolution: "768P", format: "png" } },
     controls: { promptEnhancement: false },
     selection: { policy: "auto" },
   };

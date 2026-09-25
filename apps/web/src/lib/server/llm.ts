@@ -237,7 +237,22 @@ export function resolveTextLlmForOwner(
  * global/unowned by any one user.
  */
 export function defaultTextModelName(db: MarkArtLandDb, projectId: string): string | undefined {
-  const ownerId = resolveOwnerIdForProject(db, projectId);
+  return defaultTextModelNameForOwner(db, resolveOwnerIdForProject(db, projectId));
+}
+
+/**
+ * Owner-scoped variant of {@link defaultTextModelName} for callers that know
+ * the owning user directly instead of through a project (e.g. private
+ * creation threads — see {@link resolveTextLlmForOwner}). Every caller that
+ * wants "the user's actual configured default text model" — not just
+ * whichever enabled provider happens to sort first — must resolve a ref
+ * through here before calling {@link resolveTextLlmForOwner}; passing no ref
+ * silently drops the global default binding (D-004).
+ */
+export function defaultTextModelNameForOwner(
+  db: MarkArtLandDb,
+  ownerId: string | null,
+): string | undefined {
   // The user's explicit default wins and is returned AS-IS: if its connection
   // went away, the call below must fail with connection_unavailable rather
   // than silently draining a paid official source (D-004).

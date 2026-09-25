@@ -14,7 +14,10 @@
  *   - lateResult / native-audio badges per D-025.
  */
 
+import { MediaLightbox } from "@/components/MediaLightbox";
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
+import { GLOBAL_VIDEO_PLAYBACK_GROUP } from "@/components/mediaPlaybackGroup";
+import { previewAspect } from "@/components/mediaPreviewLayout";
 import { mediaVersionUrl } from "@/lib/client/creationHomeClient";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
@@ -24,12 +27,15 @@ import {
   Download,
   Film,
   Image as ImageIcon,
+  Maximize2,
   Music,
   RefreshCw,
   Scissors,
   Sparkles,
+  Trash2,
 } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { GenerationWaveLoader } from "./GenerationWaveLoader";
 import { explainGenerationFailure } from "./creationFailureModel";
 import type {
   TimelineActionKind,
@@ -37,10 +43,15 @@ import type {
   TimelineRequestView,
 } from "./creationTimelineModel";
 import { timelineCandidateStateKey } from "./creationTimelineModel";
-import { formatMediaExtent, mediaRatioForOutput } from "./mediaVersionFormat";
+import { frameOrientationRatio, mediaRatioForOutput } from "./mediaVersionFormat";
 
-/** Single-playback group: at most one candidate video plays in the timeline. */
-export const TIMELINE_PLAYBACK_GROUP = "creation-timeline-candidates";
+/**
+ * Single-playback group: at most one candidate video plays at a time. This is
+ * `MediaPreview`'s own site-wide default group (2026-09-24) — re-exported
+ * under this name so existing imports keep working — not a timeline-scoped
+ * one, so a candidate and, say, an expanded lightbox video never play at once.
+ */
+export const TIMELINE_PLAYBACK_GROUP = GLOBAL_VIDEO_PLAYBACK_GROUP;
 
 /** i18n lookup with raw-key fallback for unknown server states (D-013). */
 export function translateTimelineKey(t: Dict, key: string): string {
@@ -54,6 +65,7 @@ export interface TimelineActionCallbacks {
   onExtend?: (output: TimelineOutputView, request: TimelineRequestView) => void;
   onRegenerate?: (output: TimelineOutputView, request: TimelineRequestView) => void;
   onArchive?: (output: TimelineOutputView, request: TimelineRequestView) => void;
+  onDelete?: (output: TimelineOutputView, request: TimelineRequestView) => void;
 }
 
 export interface CreationCandidateCardProps extends TimelineActionCallbacks {
@@ -66,6 +78,10 @@ interface ActionDef {
   labelKey: string;
 }
 
+// 2026-09-24: the action strip keeps the three actions that belong there —
+// download, use as reference, and save to project. Delete has its own corner
+// control; variant/extend/regenerate stay real server actions but do not render
+// on this surface.
 const ACTION_DEFS: readonly (ActionDef & { run: keyof TimelineActionCallbacks })[] = [
   { kind: "download", labelKey: "creationTimelineActionDownload", run: "onDownload" },
   {
@@ -73,9 +89,6 @@ const ACTION_DEFS: readonly (ActionDef & { run: keyof TimelineActionCallbacks })
     labelKey: "creationTimelineActionUseReference",
     run: "onUseAsReference",
   },
-  { kind: "variant", labelKey: "creationTimelineActionVariant", run: "onVariant" },
-  { kind: "extend", labelKey: "creationTimelineActionExtend", run: "onExtend" },
-  { kind: "regenerate", labelKey: "creationTimelineActionRegenerate", run: "onRegenerate" },
   { kind: "archive", labelKey: "creationTimelineActionArchive", run: "onArchive" },
 ];
 
@@ -99,15 +112,23 @@ function ActionIcon({ kind }: { kind: TimelineActionKind }) {
       return <RefreshCw size={13} aria-hidden="true" />;
     case "archive":
       return <Archive size={13} aria-hidden="true" />;
+    case "delete":
+      return <Trash2 size={13} aria-hidden="true" />;
   }
 }
 
 export function CreationCandidateCard(props: CreationCandidateCardProps) {
   const { t } = useI18n();
   const { output, request } = props;
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [deletePending, setDeletePending] = useState(false);
   const ready = output.state === "ready";
   const failed =
     output.state === "failed" || output.state === "quarantined" || output.state === "deleted";
+  // Actively being worked on right now (as opposed to a terminal state) —
+  // drives the wave loader in the placeholder frame below.
+  const inProgress = output.state === "placeholder" || output.state === "materializing";
   const mediaKind = output.mediaKind ?? request.modality;
   // Unknown/absent kinds degrade to the image frame instead of rendering
   // nothing — the same fallback the picker applies to its role inference.
@@ -120,12 +141,19 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
   // storage path (D-011).
   const mediaUrl =
     hasMedia && output.mediaVersionId ? mediaVersionUrl(output.mediaVersionId) : null;
-  const extent = formatMediaExtent({
-    mediaKind,
-    durationMs: output.durationMs,
-    width: output.width,
-    height: output.height,
-  });
+  // 2026-09-24: the timeline grid crops every candidate into one of two fixed
+  // boxes (4:3 landscape / 3:4 portrait) instead of letterboxing at its exact
+  // pixel ratio. Stored metadata is frequently absent for local ComfyUI
+  // outputs, so the client-observed natural size (reported once the media
+  // itself loads) fills the gap.
+  const frameRatio = frameOrientationRatio(
+    output.width ?? naturalSize?.width,
+    output.height ?? naturalSize?.height,
+  );
+  const lightboxRatio =
+    naturalSize && naturalSize.width > 0 && naturalSize.height > 0
+      ? `${naturalSize.width}:${naturalSize.height}`
+      : mediaRatioForOutput(output);
 
   const failure = explainGenerationFailure(output.errorReason);
 
@@ -133,6 +161,8 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
     () => new Map(output.actions.map((a) => [a.kind, a])),
     [output.actions],
   );
+  const deleteAction = actionsByKind.get("delete");
+  const canDelete = Boolean(props.onDelete) && deleteAction?.enabled === true;
 
   return (
     <li
@@ -163,28 +193,63 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
         className="creation-candidate-frame"
         data-candidate-frame="true"
         data-candidate-has-media={hasMedia ? "true" : "false"}
+        // Pin the placeholder to the same box the eventual media will take
+        // (4:3/3:4, via frameOrientationRatio) once generation starts, so the
+        // wave loader actually fills a real frame and the card doesn't jump
+        // in height when the result arrives.
+        style={inProgress ? { aspectRatio: previewAspect(frameRatio) } : undefined}
       >
         {hasMedia && mediaUrl && (
           <MediaPreview
             authorizedSrc
-            videoMuted
+            fit="cover"
             playbackGroup={TIMELINE_PLAYBACK_GROUP}
             src={mediaUrl}
             kind={previewKind}
-            ratio={mediaRatioForOutput(output)}
+            ratio={frameRatio}
             state="succeeded"
             alt={output.id}
             className="creation-candidate-media"
+            onNaturalSize={(width, height) => setNaturalSize({ width, height })}
           />
+        )}
+        {hasMedia && mediaUrl && previewKind !== "audio" && (
+          <button
+            type="button"
+            className="creation-candidate-expand"
+            aria-label={t.previewLabel}
+            title={t.previewLabel}
+            onClick={() => setExpanded(true)}
+          >
+            <Maximize2 size={14} aria-hidden="true" />
+          </button>
+        )}
+        {deleteAction && (
+          <button
+            type="button"
+            className="creation-candidate-delete"
+            data-candidate-action="delete"
+            data-candidate-action-wired={props.onDelete ? "true" : "false"}
+            disabled={!canDelete}
+            aria-label={t.creationTimelineActionDelete}
+            title={
+              !props.onDelete
+                ? t.creationTimelineActionUnavailable
+                : deleteAction.disabledReasonKey
+                  ? translateTimelineKey(t, deleteAction.disabledReasonKey)
+                  : t.creationTimelineActionDelete
+            }
+            onClick={() => setDeletePending(true)}
+          >
+            <Trash2 size={14} aria-hidden="true" />
+          </button>
         )}
         {!hasMedia && (
           <>
-            <KindIcon mediaKind={mediaKind} />
-            <span className="break-words text-xs">
-              {mediaKind}
-              {extent ? ` · ${extent}` : ""}
-              {` · #${output.ordinal + 1}`}
-            </span>
+            {/* 2026-09-24: an animated wave fill while a candidate is actually
+                being worked on — the static icon only communicates "no media
+                yet", not "this is in progress right now". */}
+            {inProgress ? <GenerationWaveLoader /> : <KindIcon mediaKind={mediaKind} />}
             {ready && (
               <span className="creation-timeline-note break-words" data-media-pending-note="true">
                 {t.creationTimelineMediaPendingNote}
@@ -208,14 +273,33 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
             )}
           </>
         )}
-        {hasMedia && (
-          <span className="break-words text-xs">
-            {mediaKind}
-            {extent ? ` · ${extent}` : ""}
-            {` · #${output.ordinal + 1}`}
-          </span>
-        )}
       </span>
+
+      {deletePending && (
+        <div className="creation-candidate-delete-confirm">
+          <span className="min-w-0 flex-1 text-xs">{t.creationTimelineDeleteConfirm}</span>
+          <button
+            type="button"
+            className="creation-candidate-action"
+            data-candidate-action="delete-confirm"
+            disabled={!canDelete}
+            onClick={() => {
+              if (canDelete) props.onDelete?.(output, request);
+              setDeletePending(false);
+            }}
+          >
+            {t.creationTimelineDeleteConfirmAction}
+          </button>
+          <button
+            type="button"
+            className="creation-candidate-action"
+            data-candidate-action="delete-cancel"
+            onClick={() => setDeletePending(false)}
+          >
+            {t.cancel}
+          </button>
+        </div>
+      )}
 
       <span className="creation-candidate-actions">
         {ACTION_DEFS.map((def) => {
@@ -244,7 +328,8 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
               title={reason ?? undefined}
               aria-disabled={enabled ? undefined : "true"}
               onClick={() => {
-                if (enabled && callback) callback(output, request);
+                if (!enabled || !callback) return;
+                callback(output, request);
               }}
             >
               <ActionIcon kind={def.kind} />
@@ -255,6 +340,17 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
           );
         })}
       </span>
+      {expanded && hasMedia && mediaUrl && previewKind !== "audio" && (
+        <MediaLightbox
+          authorizedSrc
+          src={mediaUrl}
+          kind={previewKind}
+          ratio={lightboxRatio}
+          title={request.promptText}
+          prompt={request.promptText}
+          onClose={() => setExpanded(false)}
+        />
+      )}
     </li>
   );
 }

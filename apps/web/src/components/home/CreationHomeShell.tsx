@@ -61,6 +61,7 @@ import {
   candidateDownloadFilename,
   commitMediaArchive,
   createCreationThread,
+  deleteGenerationOutput,
   fetchCreationModelCatalog,
   fetchCreationRecords,
   fetchCreationTimelineRequests,
@@ -495,6 +496,17 @@ export function CreationHomeShell({
         ? 2500
         : false;
     },
+  });
+
+  const deleteOutput = useMutation({
+    mutationFn: deleteGenerationOutput,
+    onSuccess: () => {
+      if (activeThreadId) {
+        void queryClient.invalidateQueries({ queryKey: ["creationTimeline", activeThreadId] });
+      }
+    },
+    onError: (err) =>
+      notifyHomeOperationError(taskSubmissionErrorMessage(err, t), "candidate-delete"),
   });
 
   const timelineRows = useMemo<CreationRequestSummaryRow[]>(
@@ -1308,6 +1320,7 @@ export function CreationHomeShell({
             loadMorePending={timelineQuery.isFetchingNextPage}
             onLoadMore={() => void timelineQuery.fetchNextPage().catch(() => {})}
             onDownload={handleDownload}
+            onDelete={(output) => deleteOutput.mutate(output.id)}
             onUseAsReference={handleUseOutputAsReference}
             onArchive={handleArchiveCandidate}
             onVariant={handleVariant}

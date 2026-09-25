@@ -146,10 +146,12 @@ describe("creationHome.css workspace geometry tripwire (D-011, 20260912)", () =>
     );
   });
 
-  it("keeps the active composer sticky at the bottom of the shared scrollport", () => {
+  it("scrolls the active composer with the page instead of pinning it over results (2026-09-24)", () => {
     expect(cssSource).toContain(".creation-composer-dock");
-    expect(cssSource).toContain("position: sticky");
-    expect(cssSource).toContain("bottom: 0");
+    expect(cssSource).toMatch(/\.creation-composer-dock\s*{[^}]*}/s);
+    const dockRule = cssSource.match(/\.creation-composer-dock\s*{([^}]*)}/s)?.[1] ?? "";
+    expect(dockRule).not.toContain("position: sticky");
+    expect(dockRule).not.toContain("position: fixed");
     expect(cssSource).toContain(".creation-timeline-slot");
   });
 
