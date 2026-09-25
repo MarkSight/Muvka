@@ -60,13 +60,10 @@ export function BranchIntegrityPanel({ graph }: { graph: BranchGraphData }) {
       {graph.nodes.length === 0 ? (
         <div className="text-12 text-fg-subtle">—</div>
       ) : passed ? (
-        <div
-          role="status"
-          className="flex items-center gap-2 rounded-lg border border-status-success-border bg-status-success-soft px-3 py-2 text-12 text-status-success-fg"
-        >
+        <output className="flex items-center gap-2 rounded-lg border border-status-success-border bg-status-success-soft px-3 py-2 text-12 text-status-success-fg">
           <CheckCircle2 className="h-3.5 w-3.5" />
           {t.branchIntegrityPass}
-        </div>
+        </output>
       ) : (
         <div
           role="alert"

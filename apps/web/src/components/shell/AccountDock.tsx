@@ -184,6 +184,7 @@ export function AccountDock({ projectId }: { projectId?: string }) {
                     <button
                       key={optionMode}
                       type="button"
+                      // biome-ignore lint/a11y/useSemanticElements: icon-only pills in an ARIA radiogroup inside the account menu; native radio inputs cannot render this way.
                       role="radio"
                       aria-checked={mode === optionMode}
                       aria-label={t[labelKey]}

@@ -215,6 +215,8 @@
   --motion-ease-move: cubic-bezier(0.4, 0, 0.2, 1);
   --motion-spinner-cycle: 1000ms;
   --motion-breathe-cycle: 1600ms;
+  /* One-shot validation toast lifetime (fade included), not an interaction tier. */
+  --motion-toast-life: 5000ms;
 
   /* Tier-3 §3.2 text sizes (unitless line-heights live in tailwind.config.ts) */
   --text-10: 10px;

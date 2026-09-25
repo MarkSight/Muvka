@@ -146,6 +146,7 @@ export function CanvasToolbar({
       data-testid="canvas-toolbar"
       className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-2 py-1.5"
     >
+      {/* biome-ignore lint/a11y/useSemanticElements: a pill segmented track of view toggles; a <fieldset> would impose form semantics on non-form buttons. */}
       <div className="flex items-center gap-1 rounded-full bg-chip p-0.5" role="group">
         <button
           type="button"

@@ -1460,7 +1460,7 @@ button.gc-pill:active {
   background-size: 200% 100%;
   color: rgb(var(--color-accent-foreground));
   font-size: var(--text-14);
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.04em;
   box-shadow: inset 0 1px 0 rgb(var(--mal-media-overlay-fg) / 0.28), 0 10px 30px
     rgb(var(--color-accent) / 0.4);
@@ -1943,7 +1943,7 @@ button.gc-pill:active {
   background: rgb(var(--color-accent-warm));
   color: rgb(var(--color-art-ink));
   font-size: var(--text-11);
-  font-weight: 700;
+  font-weight: 600;
   text-align: center;
 }
 

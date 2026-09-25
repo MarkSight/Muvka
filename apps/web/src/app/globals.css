@@ -513,7 +513,7 @@ body {
 }
 
 .validation-toast {
-  animation: validation-toast-fade 5s var(--motion-ease-in) forwards;
+  animation: validation-toast-fade var(--motion-toast-life) var(--motion-ease-in) forwards;
 }
 
 /*
@@ -580,7 +580,7 @@ body {
   color: rgb(var(--color-accent-foreground));
   font-family: var(--font-content);
   font-size: var(--text-16);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .rail-monogram {
@@ -661,7 +661,7 @@ body {
   overflow: hidden;
   color: rgb(var(--color-white));
   font-size: var(--text-15);
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.01em;
   text-overflow: ellipsis;
   white-space: nowrap;

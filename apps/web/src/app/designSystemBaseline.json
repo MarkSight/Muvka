@@ -1,15 +1,7 @@
 {
   "app/globals.css": {
-    "font-weight": 2,
     "gradient": 5,
-    "motion": 1,
     "shadow": 4
-  },
-  "app/p/[projectId]/production/page.tsx": {
-    "shadow": 1
-  },
-  "components/home/creationHome.css": {
-    "font-weight": 2
   },
   "components/home/mediaVersionFormat.ts": {
     "radius": 4

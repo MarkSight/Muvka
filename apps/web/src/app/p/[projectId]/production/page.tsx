@@ -253,12 +253,13 @@ function ProductionPageBody() {
       if (el) {
         window.clearInterval(interval);
         el.scrollIntoView({ behavior: "smooth", block: "center" });
-        // §2.3 focus ring: the locator flash consumes the registered focus-ring token
-        // instead of a raw hex literal, so it tracks the theme.
-        el.style.boxShadow = "0 0 0 2px var(--mal-focus-ring)";
-        el.style.transition = "box-shadow var(--motion-enter) var(--motion-ease-out)";
+        // §10 focus ring: the locator flash is an outline (never a shadow) that
+        // consumes the registered focus-ring token, so it tracks the theme.
+        el.style.outline = "2px solid var(--mal-focus-ring)";
+        el.style.outlineOffset = "2px";
         window.setTimeout(() => {
-          el.style.boxShadow = "";
+          el.style.outline = "";
+          el.style.outlineOffset = "";
         }, 2600);
         return;
       }

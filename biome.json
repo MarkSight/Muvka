@@ -79,20 +79,6 @@
           }
         }
       }
-    },
-    {
-      "include": [
-        "apps/web/src/components/branch/BranchIntegrityPanel.tsx",
-        "apps/web/src/components/canvas/CanvasToolbar.tsx",
-        "apps/web/src/components/shell/AccountDock.tsx"
-      ],
-      "linter": {
-        "rules": {
-          "a11y": {
-            "useSemanticElements": "off"
-          }
-        }
-      }
     }
   ]
 }
