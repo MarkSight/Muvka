@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { StateChip } from "@/components/StateChip";
 import { TaskFailureDetails, TaskMetadata } from "@/components/TaskMetadata";

@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useConfirm } from "@/components/ConfirmDialog";
 import { LoadingPanel } from "@/components/StageLoadingShell";
@@ -89,7 +89,7 @@ export default function TasksPage() {
     [tasks.data?.tasks],
   );
   // Failed-task selection lives here (not inside FailedBatchActions) so the
-  // checkboxes can sit on the table rows they actually select â€” the batch bar
+  // checkboxes can sit on the table rows they actually select — the batch bar
   // only shows the select-all + retry action.
   const failedSelection = useSelection(failedTasks.map((task) => task.id));
 
@@ -201,7 +201,7 @@ export default function TasksPage() {
                     <td className="truncate whitespace-nowrap px-3 py-2">
                       <StateChip state={task.state} />
                       {task.retryCount > 0 && (
-                        <span className="ml-1 text-fg-subtle">Ã—{task.retryCount + 1}</span>
+                        <span className="ml-1 text-fg-subtle">×{task.retryCount + 1}</span>
                       )}
                     </td>
                     <td className="truncate whitespace-nowrap px-3 py-2 text-fg-subtle">
@@ -290,7 +290,7 @@ function FailedBatchActions({
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
-  // A cost/duration quote is type-specific â€” derive it from the SELECTED tasks
+  // A cost/duration quote is type-specific — derive it from the SELECTED tasks
   // (not from the first failed row), and report count only when the selection
   // mixes types, so the confirm message never misdescribes the batch.
   const selectedTasks = tasks.filter((task) => selection.selected.has(task.id));

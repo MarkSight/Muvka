@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { AccountDock } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
@@ -47,7 +47,7 @@ import {
 } from "react";
 
 /**
- * D-007/D-016: the page renders the shared project summaries DTO â€” the narrow
+ * D-007/D-016: the page renders the shared project summaries DTO — the narrow
  * page-local `Project` copy was removed so `["projects"]` has one owner.
  */
 type Project = ProjectSummaryDto;
@@ -152,7 +152,7 @@ function ProjectsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // D-005/D-016: identity comes from the single current-user owner â€” the page
+  // D-005/D-016: identity comes from the single current-user owner — the page
   // no longer declares its own `["me"]` query with a narrowed user DTO.
   const me = useCurrentUser();
 
@@ -161,7 +161,7 @@ function ProjectsPage() {
   }, [me.data, router]);
 
   // Applied on mount (not during render) so the first client render matches the
-  // server HTML â€” `/projects` has no Suspense boundary for useSearchParams.
+  // server HTML — `/projects` has no Suspense boundary for useSearchParams.
   useEffect(() => {
     const parsed = parseProjectListIntent(window.location.search);
     setIntent(parsed);
@@ -169,7 +169,7 @@ function ProjectsPage() {
     if (parsed.query) setSearchQuery(parsed.query);
   }, []);
 
-  // `?search=1` / `?q=â€¦` mean "the search field is the focus target".
+  // `?search=1` / `?q=…` mean "the search field is the focus target".
   useEffect(() => {
     if (intent.mode === "search") searchInputRef.current?.focus();
   }, [intent]);
@@ -201,7 +201,7 @@ function ProjectsPage() {
   );
 
   // Keep the selection valid as the list loads/changes: prefer comic_drama,
-  // otherwise the first selectable scenario (D12: none â†’ create stays blocked).
+  // otherwise the first selectable scenario (D12: none → create stays blocked).
   useEffect(() => {
     if (!scenarios.data) return;
     if (selectable.some((s) => s.id === projectType)) return;
@@ -234,7 +234,7 @@ function ProjectsPage() {
 
   /**
    * D-008/F-010: the `?q=` intent filters the loaded list. This is a display
-   * filter over the shared `/api/projects` read model â€” it does not create a
+   * filter over the shared `/api/projects` read model — it does not create a
    * second query, and clearing the field restores the full list.
    */
   const visibleProjects = useMemo(() => {
@@ -244,7 +244,7 @@ function ProjectsPage() {
     return rows.filter((project) => project.name.toLowerCase().includes(needle));
   }, [projects.data?.projects, searchQuery]);
 
-  /** Landing stage for a project's scenario (deleted/custom types â†’ novel). */
+  /** Landing stage for a project's scenario (deleted/custom types → novel). */
   const entryStageFor = (type: string): string =>
     scenarios.data?.scenarios.find((s) => s.id === type)?.entryStage ?? DEFAULT_ENTRY_STAGE_ID;
 
@@ -356,7 +356,7 @@ function ProjectsPage() {
     setPreviewLoading(true);
     // D-011: every dialog open owns a request identity. A slow response for a
     // project whose dialog was closed or replaced can never fill another
-    // project's dialog â€” stale responses are dropped, and a failed preview
+    // project's dialog — stale responses are dropped, and a failed preview
     // shows a retry instead of an eternal loading state.
     const requestId = ++previewRequestRef.current;
     try {
@@ -428,7 +428,7 @@ function ProjectsPage() {
     <div className="flex h-screen overflow-hidden">
       {/* Viewport sizing, not "container": this shell is a flex row (like
           /p/[projectId]/layout.tsx), and container sizing is `w-full
-          shrink-0` â€” in a flex row that makes the rail consume the whole
+          shrink-0` — in a flex row that makes the rail consume the whole
           viewport and pushes <main> off-screen. Container sizing is only for
           grid-owned rails such as the creation home's .creation-rail. */}
       <AppSidebar
@@ -459,7 +459,7 @@ function ProjectsPage() {
         search={
           <CollapsibleSearch label={t.projectsSearchPlaceholder}>
             <div className="space-y-2">
-              {/* D-008/F-010: the `search` slot hosts the project filter â€” this
+              {/* D-008/F-010: the `search` slot hosts the project filter — this
                 is the focus target of the home shelf's `search` intent. */}
               <input
                 ref={searchInputRef}
@@ -576,7 +576,7 @@ function ProjectsPage() {
                             <span className="mt-0.5 block text-11 text-zinc-500">
                               {(t as Record<string, string | undefined>).scenarioTemplateLocked ??
                                 t.scenarioTemplateLocked}{" "}
-                              Â· {scenario.objectGraph.objects.length} objects Â·{" "}
+                              · {scenario.objectGraph.objects.length} objects ·{" "}
                               {scenario.stageGraph.nodes.length} nodes
                             </span>
                           </button>
@@ -799,7 +799,7 @@ function ProjectsPage() {
           )}
 
           {projects.isError && (
-            // D-012: a failed list read is NOT an empty list â€” show the error
+            // D-012: a failed list read is NOT an empty list — show the error
             // with retry instead of "no projects".
             <div
               className="rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-sm text-status-danger-fg"
@@ -826,7 +826,7 @@ function ProjectsPage() {
                 >
                   <h2 className="font-medium text-white">{project.name}</h2>
                   <p className="mt-1 text-sm text-zinc-400">
-                    {project.genre || "â€”"} Â· {project.episodeCount} {t.episodes} Â·{" "}
+                    {project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
                     {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
                   </p>
                 </Link>
@@ -847,7 +847,7 @@ function ProjectsPage() {
             {projects.data?.projects.length === 0 && (
               <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>
             )}
-            {/* D-012: a filtered-empty list is NOT an empty account â€” the user
+            {/* D-012: a filtered-empty list is NOT an empty account — the user
                 still has projects, the search term just matched none. */}
             {(projects.data?.projects.length ?? 0) > 0 && visibleProjects.length === 0 && (
               <p className="col-span-2 text-sm text-zinc-500" data-testid="projects-search-empty">
@@ -944,7 +944,7 @@ function ProjectsPage() {
                       className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-sm text-zinc-300"
                     >
                       <span>
-                        {mediaKindLabel(t, kind)} Â· {summary.count} Â· {formatBytes(summary.bytes)}
+                        {mediaKindLabel(t, kind)} · {summary.count} · {formatBytes(summary.bytes)}
                       </span>
                       <input
                         type="checkbox"

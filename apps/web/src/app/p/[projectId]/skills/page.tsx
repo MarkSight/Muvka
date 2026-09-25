@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
@@ -492,7 +492,7 @@ function SkillTree({
                   aria-expanded={expanded}
                   onClick={() => onToggleExpanded(node.id)}
                 >
-                  {expanded ? "âŒ„" : "â€º"}
+                  {expanded ? "⌄" : "›"}
                 </button>
               ) : (
                 <span className="h-3 w-3 shrink-0" aria-hidden="true" />
