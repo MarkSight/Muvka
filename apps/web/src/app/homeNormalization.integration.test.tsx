@@ -736,7 +736,7 @@ describe("D-003 improvement — rail AccountDock and topbar minimality", () => {
     // The aside element has the `creation-rail` class among others
     expect(html).toContain("creation-rail");
     // AccountDock sits inside a shrink-0 container with a top border
-    expect(html).toContain("shrink-0 border-t border-edge");
+    expect(html).toContain("shrink-0 border-t border-line");
   });
 
   it("the topbar keeps only the asset inspector toggle", () => {

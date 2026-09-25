@@ -39,7 +39,7 @@ export function CanvasCandidateDetails({
   const historical = candidate ? candidatePrompt(candidate) : null;
   return (
     <div className="space-y-2">
-      <label className="block space-y-1 text-xs">
+      <label className="block space-y-1 text-12">
         <span>{t.canvasCandidateDetails}</span>
         <select
           className="input w-full"
@@ -57,7 +57,7 @@ export function CanvasCandidateDetails({
       </label>
       {candidate && (
         <>
-          <p className="break-all text-[10px] text-zinc-400">
+          <p className="break-all text-10 text-fg-muted">
             {candidate.model ??
               ([candidate.remoteProviderId, candidate.remoteModel].filter(Boolean).join("::") ||
                 t.canvasUnknownModel)}
@@ -74,7 +74,7 @@ export function CanvasCandidateDetails({
               onDiscard={() => setCandidateId("")}
             />
           ) : (
-            <p className="text-xs text-zinc-500">{t.canvasNoPromptSnapshot}</p>
+            <p className="text-12 text-fg-subtle">{t.canvasNoPromptSnapshot}</p>
           )}
         </>
       )}

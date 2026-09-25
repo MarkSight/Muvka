@@ -119,10 +119,10 @@ export function AssetDerivedRows({
   };
 
   return (
-    <div className="border-t border-edge pt-2">
+    <div className="border-t border-line pt-2">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.derived}</span>
-        <span className="text-[11px] text-zinc-600">{derived.length}</span>
+        <span className="text-11 uppercase tracking-wide text-fg-subtle">{t.derived}</span>
+        <span className="text-11 text-fg-subtle">{derived.length}</span>
         {templateStates && (
           <div className="ml-auto flex flex-wrap items-center gap-1">
             {templateStates.map((entry) => {
@@ -133,7 +133,7 @@ export function AssetDerivedRows({
                 <button
                   key={entry.kind}
                   type="button"
-                  className="btn-ghost px-2 py-1 text-[11px]"
+                  className="btn-ghost px-2 py-1 text-11"
                   disabled={entry.disabled || derivePendingKind != null}
                   title={reason}
                   onClick={() => onDeriveTemplate?.(entry.kind)}
@@ -148,7 +148,7 @@ export function AssetDerivedRows({
       {baseAsset &&
         threeViewReferenceHint({ sheetKind: baseAsset.sheetKind, poseCount }) ===
           "three_view_sheet_reference_warning" && (
-          <p className="mb-2 text-[11px] text-amber-300">{t.threeViewVideoReferenceWarning}</p>
+          <p className="mb-2 text-11 text-status-warning-fg">{t.threeViewVideoReferenceWarning}</p>
         )}
       <div className="space-y-2">
         {derived.map((d) => {
@@ -157,11 +157,11 @@ export function AssetDerivedRows({
           return (
             <div
               key={d.id}
-              className="asset-derived-card rounded-md border border-edge bg-zinc-950/20 p-2 text-xs text-zinc-300"
+              className="asset-derived-card rounded-lg border border-line bg-panel p-2 text-xs text-fg-muted"
             >
               <div className="flex min-w-0 items-start gap-2">
                 <div
-                  className="asset-derived-preview-frame shrink-0 overflow-hidden rounded-md border border-edge"
+                  className="asset-derived-preview-frame shrink-0 overflow-hidden rounded-lg border border-line"
                   style={assetPreviewFrameStyle()}
                 >
                   <MediaPreview
@@ -184,14 +184,14 @@ export function AssetDerivedRows({
                 </div>
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="chip shrink-0 bg-zinc-800 text-zinc-400">{d.kind}</span>
-                    <span className="truncate font-medium text-zinc-200">{d.name}</span>
+                    <span className="chip shrink-0 bg-chip text-fg-muted">{d.kind}</span>
+                    <span className="truncate font-medium text-fg">{d.name}</span>
                     <span className="ml-auto shrink-0">
                       <StateChip state={d.generationState} />
                     </span>
                   </div>
                   {derivedAssetPromptText(d) && (
-                    <p className="line-clamp-2 whitespace-pre-wrap font-mono text-[11px] leading-4 text-zinc-500">
+                    <p className="line-clamp-2 whitespace-pre-wrap font-mono text-11 leading-4 text-fg-subtle">
                       {derivedAssetPromptText(d)}
                     </p>
                   )}
@@ -223,16 +223,16 @@ export function AssetDerivedRows({
 function StateChip({ state }: { state: string }) {
   const { t } = useI18n();
   const colors: Record<string, string> = {
-    idle: "bg-zinc-700 text-zinc-300",
-    queued: "bg-amber-900 text-amber-300",
-    generating: "bg-blue-900 text-blue-300",
-    succeeded: "bg-emerald-900 text-emerald-300",
-    failed: "bg-red-900 text-red-300",
-    cancelled: "bg-zinc-800 text-zinc-500",
-    remote_pending: "bg-cyan-950 text-cyan-300",
-    abandoned_pending: "bg-violet-950 text-violet-300",
-    expired: "bg-zinc-800 text-zinc-400",
-    ignored: "bg-zinc-800 text-zinc-400",
+    idle: "bg-chip text-fg-subtle",
+    queued: "bg-chip text-fg-subtle",
+    generating: "bg-status-running-soft text-status-running-fg",
+    succeeded: "bg-status-success-soft text-status-success-fg",
+    failed: "bg-status-danger-soft text-status-danger-fg",
+    cancelled: "bg-chip text-fg-subtle",
+    remote_pending: "bg-status-running-soft text-status-running-fg",
+    abandoned_pending: "bg-chip text-fg-subtle",
+    expired: "bg-chip text-fg-subtle",
+    ignored: "bg-chip text-fg-subtle",
   };
   const label = (t as Record<string, string>)[`state_${state}`] ?? state;
   return <span className={`chip ${colors[state] ?? colors.idle}`}>{label}</span>;

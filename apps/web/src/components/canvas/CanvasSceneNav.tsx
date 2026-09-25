@@ -30,7 +30,7 @@ export function CanvasSceneNav({ items, activeKey, onJump }: CanvasSceneNavProps
     <nav
       data-testid="canvas-scene-nav"
       aria-label={t.canvasQuickJump}
-      className="flex max-h-full flex-col gap-0.5 overflow-y-auto border-r border-edge bg-panel p-1.5 text-xs"
+      className="flex max-h-full flex-col gap-0.5 overflow-y-auto border-r border-line bg-panel p-1.5 text-12"
     >
       {items.map((item) => (
         <button
@@ -40,13 +40,15 @@ export function CanvasSceneNav({ items, activeKey, onJump }: CanvasSceneNavProps
           data-active={item.key === activeKey}
           aria-current={item.key === activeKey ? "true" : undefined}
           title={`${item.label} (${item.count})`}
-          className={`flex items-center justify-between gap-2 rounded px-2 py-1 text-left ${
-            item.key === activeKey ? "bg-accent/20 text-accent" : "text-zinc-300 hover:bg-surface"
+          className={`flex items-center justify-between gap-2 rounded-full px-2 py-1 text-left ${
+            item.key === activeKey
+              ? "bg-accent-soft text-accent-fg"
+              : "text-fg-muted hover:bg-hover"
           }`}
           onClick={() => onJump(item.key)}
         >
           <span className="truncate">{item.label}</span>
-          <span className="shrink-0 text-[10px] text-zinc-500">{item.count}</span>
+          <span className="shrink-0 text-10 text-fg-subtle">{item.count}</span>
         </button>
       ))}
     </nav>

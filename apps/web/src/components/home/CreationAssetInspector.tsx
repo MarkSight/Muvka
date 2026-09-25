@@ -223,7 +223,7 @@ export function CreationAssetInspector(props: CreationAssetInspectorProps) {
 
             {props.archiveError && (
               <p
-                className="creation-inspector-archive-error break-words text-red-300"
+                className="creation-inspector-archive-error break-words text-status-danger-fg"
                 role="alert"
                 data-archive-error="true"
               >

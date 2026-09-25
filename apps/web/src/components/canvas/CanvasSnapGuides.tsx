@@ -26,7 +26,7 @@ export function CanvasSnapGuides({ guides }: { guides: SnapGuide[] }) {
             <text
               x={(guide.from.x + guide.to.x) / 2}
               y={(guide.from.y + guide.to.y) / 2}
-              className="fill-current text-[10px] text-accent"
+              className="fill-current text-10 text-accent"
               textAnchor="middle"
             >
               {guide.label}

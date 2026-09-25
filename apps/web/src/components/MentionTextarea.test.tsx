@@ -43,7 +43,7 @@ describe("D-013 MentionTextarea 高亮渲染", () => {
     // 命中 → accent 背景
     expect(html).toContain("bg-accent/25");
     // 未命中 → 红色背景
-    expect(html).toContain("bg-red-500/20");
+    expect(html).toContain("bg-status-danger-soft");
   });
 
   it("裸 @词 → amber 疑似遗漏高亮，且不误标结构化区间", () => {
@@ -55,7 +55,7 @@ describe("D-013 MentionTextarea 高亮渲染", () => {
         catalog={CATALOG}
       />,
     );
-    expect(html).toContain("bg-amber-400/15");
+    expect(html).toContain("bg-status-warning-soft");
     // 结构化区间命中只出现一次 accent（街道），不因内部的@被二次误标
     expect(html.match(/bg-accent\/25/g)?.length).toBe(1);
   });
@@ -73,7 +73,7 @@ describe("D-013 MentionTextarea 高亮渲染", () => {
     expect(html).toContain("unrecognized");
     // 疑似遗漏是按钮（可一键转引用）
     expect(html).toContain('type="button"');
-    expect(html).toContain("bg-amber-400/10");
+    expect(html).toContain("bg-status-warning-soft");
   });
 
   it("全部解析成功 → 无反馈行（无 chip、无按钮）", () => {
@@ -86,7 +86,7 @@ describe("D-013 MentionTextarea 高亮渲染", () => {
       />,
     );
     expect(html).not.toContain("unrecognized");
-    expect(html).not.toContain("bg-amber-400/10");
+    expect(html).not.toContain("bg-status-warning-soft");
   });
 });
 
@@ -101,6 +101,6 @@ describe("D-013 catalog 缺省时解析反馈不渲染", () => {
     );
     expect(html).not.toContain("unrecognized");
     // 无 catalog 时所有结构化引用视为未解析 → 红色高亮仍显示
-    expect(html).toContain("bg-red-500/20");
+    expect(html).toContain("bg-status-danger-soft");
   });
 });

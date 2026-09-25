@@ -49,10 +49,10 @@ export function AssetTagPanel({
 
   if (mode === "edit" && tags.length === 0) {
     return (
-      <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">
+      <div className="flex flex-wrap items-center gap-1.5 text-12 text-fg-subtle">
         <span className="shrink-0 whitespace-nowrap">{t.noTags}</span>
         <input
-          className="input h-6 w-20 min-w-0 px-1.5 py-0.5 text-xs transition-all focus:w-28"
+          className="input h-6 w-20 min-w-0 rounded-full px-1.5 text-12 transition-colors duration-fast focus:w-28"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -67,7 +67,7 @@ export function AssetTagPanel({
         />
         <button
           type="button"
-          className="btn-ghost h-6 shrink-0 px-1.5 text-xs"
+          className="btn-ghost btn-xs shrink-0"
           disabled={!draft.trim()}
           onClick={submitDraft}
         >
@@ -84,8 +84,8 @@ export function AssetTagPanel({
         return (
           <span
             key={tag}
-            className={`inline-flex max-w-[12rem] items-center gap-1 truncate rounded-full border px-2 py-0.5 text-xs ${
-              active ? "border-accent bg-accent/15 text-accent" : "border-edge text-zinc-300"
+            className={`chip inline-flex max-w-[12rem] items-center gap-1 truncate border ${
+              active ? "border-accent bg-accent-soft text-accent-fg" : "border-line text-fg-muted"
             }`}
           >
             {mode === "filter" ? (
@@ -98,7 +98,7 @@ export function AssetTagPanel({
             {mode === "edit" && onRemove && (
               <button
                 type="button"
-                className="text-zinc-400 hover:text-white"
+                className="text-fg-subtle hover:text-fg-heading"
                 onClick={() => onRemove(tag)}
                 aria-label={`${t.delete} ${tag}`}
               >
@@ -111,7 +111,7 @@ export function AssetTagPanel({
       {mode === "edit" && onAdd && (
         <>
           <input
-            className="input h-6 w-20 min-w-0 px-1.5 py-0.5 text-xs transition-all focus:w-28"
+            className="input h-6 w-20 min-w-0 rounded-full px-1.5 text-12 transition-colors duration-fast focus:w-28"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -126,7 +126,7 @@ export function AssetTagPanel({
           />
           <button
             type="button"
-            className="btn-ghost h-6 shrink-0 px-1.5 text-xs"
+            className="btn-ghost btn-xs shrink-0"
             disabled={!draft.trim()}
             onClick={submitDraft}
           >
@@ -135,7 +135,7 @@ export function AssetTagPanel({
         </>
       )}
       {mode === "filter" && onClear && selectedSet.size > 0 && (
-        <button type="button" className="btn-ghost h-6 px-2 text-xs" onClick={onClear}>
+        <button type="button" className="btn-ghost btn-xs" onClick={onClear}>
           {t.clearFilter}
         </button>
       )}

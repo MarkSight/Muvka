@@ -26,7 +26,7 @@ export function LipsyncEntry({
     return null;
   return (
     <section className="space-y-2" data-testid="lipsync-entry">
-      <h3 className="text-xs font-medium text-zinc-300">{t.lipsync}</h3>
+      <h3 className="text-xs font-medium text-fg-muted">{t.lipsync}</h3>
       <div className="flex gap-2">
         <select
           className="input min-w-0 flex-1"
@@ -42,7 +42,7 @@ export function LipsyncEntry({
         </select>
         <button
           type="button"
-          className="btn px-2 py-1 text-xs"
+          className="btn btn-sm"
           disabled={pending || !audioAssetId || !selectedCandidateId}
           onClick={() => audioAssetId && onSubmit(audioAssetId, selectedCandidateId)}
         >

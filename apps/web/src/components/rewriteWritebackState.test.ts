@@ -117,7 +117,10 @@ describe("rewrite writeback state and presentation contracts", () => {
         onDiscard: vi.fn(),
       }),
     );
-    expect(html).toContain("bg-amber-300/25");
+    // §2.4 登记语义色：改写差异高亮从裸 amber 迁到 warning 语义 token
+    // （原断言 bg-amber-300/25）。行为断言（Accept/Store only/Discard/Edit/History）不变。
+    expect(html).toContain("bg-status-warning-soft");
+    expect(html).toContain("text-status-warning-fg");
     expect(html).toContain("Accept");
     expect(html).toContain("Store only");
     expect(html).toContain("Discard");

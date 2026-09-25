@@ -469,6 +469,65 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
   });
 });
 
+/* §7.2 / §7.10：比例值前必须有比例示意框，且选项顺序按 §7.1 目录。 */
+describe("GenerationComposer aspect glyph and §7.1 ordering (D-013)", () => {
+  const glyphCount = (html: string) =>
+    (html.match(/aria-hidden="true"[^>]*data-aspect-glyph/g) ?? []).length;
+
+  it("shows an AspectGlyph before the ratio value on the aspect chip (§7.10 「[AspectGlyph] 值」)", () => {
+    const html = renderToStaticMarkup(
+      <GenerationComposer
+        {...composerProps({ recipe: makeVideoRecipe(), capability: VIDEO_PROJECTION })}
+      />,
+    );
+    // The static single-value chip still carries the glyph beside "16:9".
+    expect(html).toContain('data-chip="aspect"');
+    expect(html).toContain('data-aspect-glyph="16:9"');
+    // The glyph itself is decorative; the ratio text stays the accessible name.
+    expect(html).toContain('aria-label="Aspect: 16:9"');
+  });
+
+  it("puts an AspectGlyph on every aspect menu tile inside the popover", () => {
+    render(
+      <GenerationComposer
+        {...composerProps({
+          recipe: makeVideoRecipe((recipe) => ({ ...recipe, mode: "reference" })),
+          capability: VIDEO_PROJECTION,
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Aspect/ }));
+    const panel = document.querySelector(".gc-aspect-panel");
+    expect(panel).not.toBeNull();
+    const glyphs = panel?.querySelectorAll("[data-aspect-glyph]") ?? [];
+    // adaptive + the fixed 16:9 tile both carry a glyph.
+    expect(glyphs.length).toBe(2);
+    cleanup();
+  });
+
+  it("orders the aspect tiles by §7.1 with adaptive first, not by a local priority list", () => {
+    const multi: UiCapabilityProjection = {
+      ...VIDEO_PROJECTION,
+      modes: [
+        {
+          ...(VIDEO_PROJECTION.modes[0] as UiCapabilityProjection["modes"][number]),
+          aspect: { kind: "adaptive_or_fixed", values: ["4:3", "21:9", "1:1", "16:9", "9:16"] },
+        },
+      ],
+    };
+    render(
+      <GenerationComposer {...composerProps({ recipe: makeVideoRecipe(), capability: multi })} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Aspect/ }));
+    const panel = document.querySelector(".gc-aspect-panel");
+    const values = [...(panel?.querySelectorAll("[data-aspect-glyph]") ?? [])].map((node) =>
+      node.getAttribute("data-aspect-glyph"),
+    );
+    expect(values).toEqual(["adaptive", "9:16", "16:9", "1:1", "4:3", "21:9"]);
+    cleanup();
+  });
+});
+
 describe("GenerationComposer scope-aware upload entry (F-015)", () => {
   it("hides the upload affordance when the parent provides no transport", () => {
     const html = renderToStaticMarkup(<GenerationComposer {...composerProps()} />);

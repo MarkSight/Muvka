@@ -525,7 +525,9 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
       const chip = container.querySelector(`[data-gate-chip="${status}"]`);
       expect(chip).not.toBeNull();
       expect(chip?.className).toContain("chip");
-      expect(chip?.className.includes("emerald")).toBe(status === "pass");
+      // §2.4 / D-006: the status colour is now the registered success token, so
+      // "green" means the success triple — no raw emerald palette class remains.
+      expect(chip?.className.includes("status-success")).toBe(status === "pass");
       expect(chip?.getAttribute("aria-label")).toContain(label("gateHeading"));
     },
   );
@@ -585,7 +587,7 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     expect(card.getAttribute("data-legacy")).toBe("true");
     expect(card.querySelector("[data-legacy-note='true']")).not.toBeNull();
     const chip = card.querySelector("[data-gate-chip='legacy_unverifiable']");
-    expect(chip?.className.includes("emerald")).toBe(false);
+    expect(chip?.className.includes("status-success")).toBe(false);
     const repair = screen.getByRole("button", { name: label("repairLegacy") });
     expect(repair).toBeEnabled();
   });
@@ -621,8 +623,11 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     );
     const preserve = screen.getByRole("button", { name: label("preserveIdentity") });
     const replace = screen.getByRole("button", { name: label("replaceIdentity") });
-    expect(preserve.className).not.toContain("red");
-    expect(replace.className).toContain("red");
+    // §5.2: destructive actions now use the registered `.btn-danger` variant
+    // (it replaced the raw `bg-red-600` literal), so "danger-coloured" means the
+    // danger variant rather than an `red` palette class.
+    expect(preserve.className).not.toContain("btn-danger");
+    expect(replace.className).toContain("btn-danger");
     fireEvent.click(preserve);
     expect(preserveIdentity).toHaveBeenCalledTimes(1);
     expect(replaceIdentity).not.toHaveBeenCalled();
@@ -636,7 +641,9 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     fireEvent.click(screen.getByRole("button", { name: label("replaceIdentity") }));
     expect(replaceIdentity).not.toHaveBeenCalled();
     const confirmButton = confirmDialogAccept();
-    expect(confirmButton.className).toContain("red");
+    // §5.2: the destructive confirm uses the registered `.btn-danger` variant
+    // (it replaced the raw `bg-red-600` literal in T-E03-F02-009).
+    expect(confirmButton.className).toContain("btn-danger");
 
     fireEvent.click(confirmDialogCancel());
     expect(replaceIdentity).not.toHaveBeenCalled();

@@ -114,9 +114,7 @@ function ConsoleRail({
     <aside className="w-72 shrink-0 space-y-4 overflow-y-auto">
       <div className="panel space-y-2 p-3">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-[10px] uppercase tracking-wide text-zinc-500">
-            {t.conversationHistory}
-          </p>
+          <p className="text-10 uppercase tracking-wide text-zinc-500">{t.conversationHistory}</p>
           <button
             type="button"
             className="btn-ghost p-1.5"
@@ -137,16 +135,16 @@ function ConsoleRail({
               <div key={conversation.id} className="flex items-center gap-1">
                 <button
                   type="button"
-                  className={`min-w-0 flex-1 rounded-md px-2 py-1.5 text-left text-xs ${
+                  className={`min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
                     selected
-                      ? "bg-accent/20 text-white"
-                      : "text-zinc-400 hover:bg-surface/60 hover:text-zinc-200"
+                      ? "bg-accent-soft text-accent-fg"
+                      : "text-zinc-400 hover:bg-hover-panel hover:text-zinc-200"
                   }`}
                   title={conversation.title}
                   onClick={() => selectSession(conversation.id)}
                 >
                   <span className="block truncate">{conversation.title}</span>
-                  <span className="block text-[10px] text-zinc-500">
+                  <span className="block text-10 text-zinc-500">
                     {formatRecordTime(
                       conversation.lastMessageAt || conversation.updatedAt,
                       locale,
@@ -156,7 +154,7 @@ function ConsoleRail({
                 </button>
                 <button
                   type="button"
-                  className="btn-ghost p-1 text-zinc-500 hover:text-red-300"
+                  className="btn-ghost p-1 text-zinc-500 hover:text-status-danger-fg"
                   title={t.deleteConversation}
                   aria-label={t.deleteConversation}
                   disabled={deleteConversation.isPending}
@@ -190,8 +188,8 @@ function ConsoleRail({
       </div>
 
       <div className="panel space-y-1 p-3">
-        <span className="text-[10px] uppercase tracking-wide text-zinc-500">{t.scenarioLabel}</span>
-        <p className="text-sm font-semibold text-white">
+        <span className="text-10 uppercase tracking-wide text-zinc-500">{t.scenarioLabel}</span>
+        <p className="text-sm font-medium text-white">
           {scenarioDisplayName(scenario, t as Record<string, string>)}
         </p>
         <p className="text-xs text-zinc-400">
@@ -200,7 +198,7 @@ function ConsoleRail({
       </div>
 
       <div className="panel space-y-2 p-3">
-        <p className="text-[10px] uppercase tracking-wide text-zinc-500">{t.roadmap}</p>
+        <p className="text-10 uppercase tracking-wide text-zinc-500">{t.roadmap}</p>
         <div className="space-y-0.5">
           {scenario.stages
             .filter((stage) => stage.id !== "agent" && stage.id !== "skills")
@@ -211,17 +209,21 @@ function ConsoleRail({
                 <Link
                   key={stage.id}
                   href={`${base}/${stage.id}`}
-                  className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:bg-surface/60 hover:text-zinc-200"
+                  className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-zinc-400 transition-colors hover:bg-hover-panel hover:text-zinc-200"
                 >
                   <span
                     className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      started === null ? "bg-zinc-700" : started ? "bg-emerald-500" : "bg-zinc-600"
+                      started === null
+                        ? "bg-zinc-700"
+                        : started
+                          ? "bg-status-success"
+                          : "bg-zinc-600"
                     }`}
                   />
                   <Icon size={14} />
                   <span className="flex-1 truncate">{t[stage.labelKey as keyof typeof t]}</span>
                   {stage.countKey && counts ? (
-                    <span className="text-[10px] text-zinc-500">{counts[stage.countKey]}</span>
+                    <span className="text-10 text-zinc-500">{counts[stage.countKey]}</span>
                   ) : null}
                 </Link>
               );
@@ -230,7 +232,7 @@ function ConsoleRail({
       </div>
 
       <div className="panel space-y-2 p-3">
-        <p className="text-[10px] uppercase tracking-wide text-zinc-500">{t.quickActions}</p>
+        <p className="text-10 uppercase tracking-wide text-zinc-500">{t.quickActions}</p>
         <div className="space-y-1.5">
           {quickActions.map((action) => (
             <button

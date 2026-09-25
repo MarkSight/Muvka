@@ -170,18 +170,18 @@ export function ProductionRunWorkspace(props: {
   });
 
   if (runs.isLoading || (selectedRunId && run.isLoading)) {
-    return <p className="text-sm text-zinc-400">{t.loading}</p>;
+    return <p className="text-sm text-fg-muted">{t.loading}</p>;
   }
   if (error || run.error || plan.error) {
     return (
-      <p className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+      <p className="rounded-lg border border-status-danger-border bg-status-danger-soft p-3 text-sm text-status-danger-fg">
         {error ?? (run.error as Error | null)?.message ?? (plan.error as Error | null)?.message}
       </p>
     );
   }
-  if (!runView && plan.isLoading) return <p className="text-sm text-zinc-400">{t.loading}</p>;
+  if (!runView && plan.isLoading) return <p className="text-sm text-fg-muted">{t.loading}</p>;
   if (!runView && !planData)
-    return <p className="text-sm text-zinc-400">{t.production_plan_missing}</p>;
+    return <p className="text-sm text-fg-muted">{t.production_plan_missing}</p>;
 
   return (
     <div className="space-y-4" data-testid="production-run-workspace">
@@ -226,8 +226,8 @@ function PlanHeader(props: {
     <section className="panel space-y-2 p-4" aria-label={planTitle}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-medium text-white">{planTitle}</h2>
-          <p className="text-xs text-zinc-500">
+          <h2 className="font-medium text-fg-heading">{planTitle}</h2>
+          <p className="text-xs text-fg-subtle">
             {props.planId} · {t.production_plan_revision} {props.plan.revision}
           </p>
         </div>
@@ -240,12 +240,12 @@ function PlanHeader(props: {
           {props.startPending ? t.production_start_pending : t.production_start}
         </button>
       </div>
-      <p className="text-sm text-zinc-400">
+      <p className="text-sm text-fg-muted">
         {t.production_plan_counts}: {props.plan.counts.scenes} / {props.plan.counts.shots} /{" "}
         {props.plan.counts.deliverables}
       </p>
       {props.plan.gaps.length > 0 ? (
-        <p className="text-sm text-amber-300">{t.production_plan_gaps}</p>
+        <p className="text-sm text-status-warning-fg">{t.production_plan_gaps}</p>
       ) : null}
       {/* Show operation kind summary for 视听创作方案 */}
       {planKind === "creative_plan" &&
@@ -258,10 +258,7 @@ function PlanHeader(props: {
             const count = operationKinds[opKind] ?? 0;
             if (count === 0) return null;
             return (
-              <span
-                key={opKind}
-                className="chip bg-fuchsia-900/50 px-1.5 py-0 text-[10px] text-fuchsia-300"
-              >
+              <span key={opKind} className="chip bg-chip px-1.5 py-0 text-10 text-fg-muted">
                 {opKind}: {count}
               </span>
             );

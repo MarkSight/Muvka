@@ -18,7 +18,7 @@ export function GeneralSection() {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-base font-semibold text-white">{t.generalSection}</h2>
+      <h2 className="text-base font-medium text-white">{t.generalSection}</h2>
       <div className="space-y-3">
         <div className="flex items-center gap-3">
           <span className="w-28 shrink-0 text-xs text-zinc-400">{t.theme}</span>
@@ -26,10 +26,10 @@ export function GeneralSection() {
             <button
               type="button"
               aria-pressed={theme === "light"}
-              className={`flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs ${
+              className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs ${
                 theme === "light"
-                  ? "border-accent bg-accent/20 text-white"
-                  : "border-edge text-zinc-400 hover:text-zinc-200"
+                  ? "border-accent bg-accent-soft text-white"
+                  : "border-line text-fg-muted hover:text-fg"
               }`}
               onClick={() => setTheme("light")}
             >
@@ -39,10 +39,10 @@ export function GeneralSection() {
             <button
               type="button"
               aria-pressed={theme === "dark"}
-              className={`flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs ${
+              className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs ${
                 theme === "dark"
-                  ? "border-accent bg-accent/20 text-white"
-                  : "border-edge text-zinc-400 hover:text-zinc-200"
+                  ? "border-accent bg-accent-soft text-white"
+                  : "border-line text-fg-muted hover:text-fg"
               }`}
               onClick={() => setTheme("dark")}
             >

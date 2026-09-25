@@ -6,7 +6,7 @@
  * - Scrollable navigation area (overflow-y-auto)
  * - Status and account slots are at the bottom with top borders
  * - Responsive width classes (w-52, lg:w-60)
- * - Low-contrast panel styling (bg-panel, border-edge)
+ * - Low-contrast panel styling (bg-panel, border-line)
  * - className override
  */
 
@@ -136,12 +136,12 @@ describe("AppSidebar", () => {
     expect(aside.className).toContain("lg:w-60");
   });
 
-  it("applies low-contrast panel styling (bg-panel, border-edge)", () => {
+  it("applies low-contrast panel styling (bg-panel, border-line)", () => {
     renderSidebar();
 
     const aside = screen.getByTestId("app-sidebar");
     expect(aside.className).toContain("bg-panel");
-    expect(aside.className).toContain("border-edge");
+    expect(aside.className).toContain("border-line");
   });
 
   it("renders full viewport height (h-screen)", () => {

@@ -117,7 +117,11 @@ export function sortAspects(values: readonly string[]): string[] {
   known.sort((a, b) => (a.order !== b.order ? a.order - b.order : a.index - b.index));
   unknown.sort((a, b) => a.index - b.index);
 
-  return [...adaptive, ...known.map((entry) => entry.value), ...unknown.map((entry) => entry.value)];
+  return [
+    ...adaptive,
+    ...known.map((entry) => entry.value),
+    ...unknown.map((entry) => entry.value),
+  ];
 }
 
 /**
@@ -125,7 +129,10 @@ export function sortAspects(values: readonly string[]): string[] {
  * §7.1 table. Unknown aspect or vendor-native tier (e.g. "768P", "2K") ->
  * null; the caller only displays the tier name in that case.
  */
-export function aspectPixels(aspect: string, tier: string): { width: number; height: number } | null {
+export function aspectPixels(
+  aspect: string,
+  tier: string,
+): { width: number; height: number } | null {
   const entry = MEDIA_ASPECT_CATALOG.find((candidate) => candidate.value === aspect);
   if (!entry) return null;
   if (tier !== "480p" && tier !== "720p" && tier !== "1080p") return null;

@@ -35,29 +35,21 @@ export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
   }
 
   if (graph.nodes.length === 0) {
-    return <div className="text-sm text-zinc-600">{t.branchAddDecision}</div>;
+    return <div className="text-14 text-fg-subtle">{t.branchAddDecision}</div>;
   }
 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <span className="text-sm font-medium text-zinc-300">{t.branchSimulator}</span>
+        <span className="text-14 font-medium text-fg">{t.branchSimulator}</span>
         <div className="flex gap-2">
           {!currentNodeId ? (
-            <button
-              type="button"
-              onClick={startSimulation}
-              className="flex items-center gap-1 rounded-md bg-green-600/20 px-2.5 py-1.5 text-xs text-green-300 hover:bg-green-600/30"
-            >
+            <button type="button" onClick={startSimulation} className="btn btn-secondary btn-sm">
               <Play className="h-3 w-3" />
               {t.branchSimulatePlay}
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={reset}
-              className="flex items-center gap-1 rounded-md bg-zinc-600/20 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-600/30"
-            >
+            <button type="button" onClick={reset} className="btn btn-secondary btn-sm">
               <RotateCcw className="h-3 w-3" />
               Reset
             </button>
@@ -67,14 +59,16 @@ export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
 
       {/* Path history */}
       {history.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1 text-xs text-zinc-500">
+        <div className="flex flex-wrap items-center gap-1 text-12 text-fg-subtle">
           {history.map((nodeId, i) => {
             const node = graph.nodes.find((n) => n.id === nodeId);
             return (
               <span key={nodeId} className="flex items-center gap-1">
-                {i > 0 && <ChevronRight className="h-3 w-3 text-zinc-600" />}
+                {i > 0 && <ChevronRight className="h-3 w-3 text-fg-disabled" />}
                 <span
-                  className={nodeId === currentNodeId ? "font-medium text-white" : "text-zinc-400"}
+                  className={
+                    nodeId === currentNodeId ? "font-medium text-fg-heading" : "text-fg-muted"
+                  }
                 >
                   {node?.label ?? nodeId}
                 </span>
@@ -86,18 +80,18 @@ export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
 
       {/* Current node state */}
       {currentNode && (
-        <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
-          <div className="mb-2 text-sm font-medium text-zinc-200">{currentNode.label}</div>
+        <div className="rounded-xl border border-line bg-panel p-4">
+          <div className="mb-2 text-14 font-medium text-fg">{currentNode.label}</div>
 
           {currentNode.type === "decision" && currentNode.choices && (
             <div className="space-y-2">
-              <div className="text-xs text-zinc-500">{t.branchChoosePath}</div>
+              <div className="text-12 text-fg-subtle">{t.branchChoosePath}</div>
               {currentNode.choices.map((choice) => (
                 <button
                   key={choice.id}
                   type="button"
                   onClick={() => selectChoice(choice.targetNodeId)}
-                  className="block w-full rounded-md border border-amber-600/30 bg-amber-600/10 px-3 py-2 text-left text-xs text-amber-200 transition-colors hover:bg-amber-600/20"
+                  className="block w-full rounded-lg border border-status-warning-border bg-status-warning-soft px-3 py-2 text-left text-12 text-status-warning-fg transition-colors hover:border-status-warning"
                 >
                   {choice.label}
                 </button>
@@ -106,7 +100,7 @@ export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
           )}
 
           {currentNode.type === "segment" && (
-            <div className="text-xs text-zinc-400">
+            <div className="text-12 text-fg-muted">
               Video segment · {(currentNode.episodeIds ?? []).length} episode(s)
               {/* Find outgoing edges */}
               {graph.edges
@@ -118,7 +112,7 @@ export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
                       key={edge.to}
                       type="button"
                       onClick={() => selectChoice(edge.to)}
-                      className="mt-2 flex items-center gap-1 text-blue-300 hover:text-blue-200"
+                      className="mt-2 flex items-center gap-1 text-accent-fg hover:text-accent"
                     >
                       <ChevronRight className="h-3 w-3" />
                       {t.branchContinueTo} {next.label}
@@ -129,7 +123,7 @@ export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
           )}
 
           {currentNode.type === "ending" && (
-            <div className="rounded-md bg-purple-600/10 px-3 py-2 text-xs text-purple-300">
+            <div className="rounded-lg border border-status-awaiting-border bg-status-awaiting-soft px-3 py-2 text-12 text-status-awaiting-fg">
               {t.branchEnding} — {currentNode.label}
             </div>
           )}

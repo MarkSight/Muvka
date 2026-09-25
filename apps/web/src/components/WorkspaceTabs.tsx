@@ -85,12 +85,12 @@ export function WorkspaceTabs({
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-1 border-b border-edge">
+      <div className="flex items-center gap-1 border-b border-line">
         {tabs.map((tab) => (
           <button
             type="button"
             key={tab.kind}
-            className={`tab ${active === tab.kind ? "tab-active" : ""}`}
+            className={`tab rounded-full ${active === tab.kind ? "tab-active" : ""}`}
             onClick={() => setActive(tab.kind)}
           >
             {tab.label}
@@ -107,10 +107,10 @@ export function WorkspaceTabs({
             data-testid="workspace-load-error"
             role="alert"
           >
-            <p className="text-sm text-amber-300">{t.failedToLoadWorkspace}</p>
+            <p className="text-sm text-status-warning-fg">{t.failedToLoadWorkspace}</p>
             <button
               type="button"
-              className="btn-ghost px-3 py-1.5 text-xs"
+              className="btn-ghost btn-sm"
               onClick={() => void workspace.refetch()}
             >
               {t.retry}

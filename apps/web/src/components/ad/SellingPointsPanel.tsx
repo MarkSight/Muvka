@@ -57,7 +57,7 @@ export function SellingPointsPanel({ projectId }: { projectId: string }) {
           {items.map((point, index) => (
             <div key={point.id} className="panel result-surface result-structured p-3">
               <div className="flex items-start gap-3">
-                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent/20 text-xs font-medium text-accent">
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent-soft text-xs font-medium text-accent-fg">
                   {index + 1}
                 </span>
                 <div className="min-w-0 flex-1 space-y-1">

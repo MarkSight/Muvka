@@ -19,20 +19,31 @@ export function AgentProposalDiffCard({
   if (dismissed) return null;
   return (
     <section
-      className="space-y-2 rounded border border-edge bg-panel p-3"
+      className="space-y-2 rounded-xl border border-edge bg-panel p-3"
       aria-label={t.agentProposalAccept}
     >
-      <div className="whitespace-pre-wrap text-xs text-zinc-500 line-through">{before}</div>
-      <div className="whitespace-pre-wrap rounded bg-emerald-400/10 p-2 text-sm text-emerald-100">
+      {/* §2.4 diff singleton: `--mal-diff-*` has no Tailwind semantic name in
+          tailwind.config.ts, and §2.7 forbids hex/rgb literals, so the two
+          sides consume the registered token directly via inline style. */}
+      <div
+        className="whitespace-pre-wrap rounded-lg p-2 text-12 line-through"
+        style={{ backgroundColor: "var(--mal-diff-del-bg)", color: "var(--mal-diff-del-fg)" }}
+      >
+        {before}
+      </div>
+      <div
+        className="whitespace-pre-wrap rounded-lg p-2 text-14"
+        style={{ backgroundColor: "var(--mal-diff-add-bg)", color: "var(--mal-diff-add-fg)" }}
+      >
         {after}
       </div>
       <div className="flex gap-1">
-        <button type="button" className="btn text-xs" onClick={onAccept}>
+        <button type="button" className="btn btn-sm" onClick={onAccept}>
           {t.agentProposalAccept}
         </button>
         <button
           type="button"
-          className="btn-ghost text-xs"
+          className="btn-ghost btn-sm"
           onClick={() => {
             onReject();
             setDismissed(true);

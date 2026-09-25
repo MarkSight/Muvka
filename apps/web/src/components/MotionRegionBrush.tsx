@@ -29,7 +29,7 @@ export function MotionRegionBrush({
         <h3 className="text-xs font-medium text-zinc-300">{t.motionRegions}</h3>
         <button
           type="button"
-          className="btn-ghost px-2 py-1 text-[11px]"
+          className="btn-ghost px-2 py-1 text-11"
           disabled={regions.length >= maxRegions}
           onClick={add}
         >
@@ -37,7 +37,7 @@ export function MotionRegionBrush({
         </button>
       </div>
       {regions.map((region, index) => (
-        <div key={region.id} className="rounded border border-edge p-2">
+        <div key={region.id} className="rounded-xl border border-line p-2">
           <div className="flex gap-2">
             <input
               className="input min-w-0 flex-1"
@@ -53,7 +53,7 @@ export function MotionRegionBrush({
             />
             <button
               type="button"
-              className="btn-ghost px-2 py-1 text-[11px]"
+              className="btn-ghost px-2 py-1 text-11"
               onClick={() => onChange(regions.filter((_, itemIndex) => itemIndex !== index))}
             >
               {t.removeMotionRegion}
@@ -61,7 +61,7 @@ export function MotionRegionBrush({
           </div>
           <div className="mt-2 grid grid-cols-3 gap-2">
             {(["horizontal", "vertical", "proximity"] as const).map((axis) => (
-              <label className="text-[11px] text-zinc-500" key={axis}>
+              <label className="text-11 text-zinc-500" key={axis}>
                 {t[axis]}
                 <select
                   className="input mt-1 w-full"

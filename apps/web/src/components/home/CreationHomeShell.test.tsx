@@ -199,7 +199,9 @@ describe("creationHome.css breakpoint tripwire (D-011 layout table)", () => {
     // Glass card: frosted panel token + blur + large radius + 880px cap.
     expect(cssSource).toMatch(/backdrop-filter: blur\(28px\)/);
     expect(cssSource).toContain("border-radius: 26px");
-    expect(cssSource).toContain("rgb(var(--color-panel) / 0.62)");
+    // T-E04-F09-018：玻璃卡的层面色由 Tier-2 alias 归一为 Tier-1 slot
+    // （`--color-panel` → `--mal-panel`，同值），§12 玻璃外观三要素不变。
+    expect(cssSource).toContain("rgb(var(--mal-panel) / 0.62)");
     // 2026-09-24: no purple under the home shell — the accent family is remapped.
     expect(cssSource).toMatch(
       /\.creation-shell\s*{[^}]*--color-accent: var\(--color-art-primary\);/s,

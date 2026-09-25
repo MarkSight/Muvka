@@ -199,10 +199,10 @@ export function ModelPicker({
       : (level2[0]?.value ?? "");
 
   const providerClassName = compact
-    ? "input h-9 !w-24 shrink-0 rounded-md px-2 !py-0 text-[10px] leading-none text-zinc-400"
+    ? "input h-9 !w-24 shrink-0 px-2 !py-0 text-10 leading-none text-fg-muted"
     : "input !w-36 shrink-0";
   const modelClassName = compact
-    ? "input h-9 min-w-0 flex-1 rounded-md px-2 !py-0 text-[10px] leading-none text-zinc-400"
+    ? "input h-9 min-w-0 flex-1 px-2 !py-0 text-10 leading-none text-fg-muted"
     : "input min-w-0 flex-1";
   const refreshClassName = compact
     ? "btn-ghost h-9 w-9 justify-center px-0 text-zinc-500"

@@ -167,311 +167,311 @@ body {
  * Size modifiers: .btn-xs 24 / .btn-sm 28 / default 32 / .btn-lg 36 (§4.2).
  */
 @layer components {
-/*
+  /*
  * Primitives below consume tokens only (docs/designs/2026-09-25-视觉规范.md
  * §5, three-tier radius §5.1: pill 9999px / container 12px / inner 8px).
  * T-E03-F01-008 (2026-09-25 视觉一致性改造).
  */
-.panel {
-  @apply rounded-xl border border-line bg-panel;
-}
+  .panel {
+    @apply rounded-xl border border-line bg-panel;
+  }
 
-.panel-popover {
-  @apply rounded-xl border border-line bg-raised shadow-menu;
-  font-family: var(--font-ui);
-}
+  .panel-popover {
+    @apply rounded-xl border border-line bg-raised shadow-menu;
+    font-family: var(--font-ui);
+  }
 
-/* ── Input (§5.3): pill single-line, 32 tall. textarea/.textarea below get the
+  /* ── Input (§5.3): pill single-line, 32 tall. textarea/.textarea below get the
    inner-8 override — a pill textarea is forbidden by spec. select.input keeps
    the pill shape (its content is single-line like a text input). */
-.input {
-  @apply w-full rounded-full border border-line bg-panel text-13 text-fg outline-none transition-colors;
-  height: 2rem;
-  padding: 0 var(--control-padding-x);
-  font-family: var(--font-ui);
-  transition-duration: var(--motion-fast);
-}
+  .input {
+    @apply w-full rounded-full border border-line bg-panel text-13 text-fg outline-none transition-colors;
+    height: 2rem;
+    padding: 0 var(--control-padding-x);
+    font-family: var(--font-ui);
+    transition-duration: var(--motion-fast);
+  }
 
-.input:hover {
-  @apply border-line-strong;
-}
+  .input:hover {
+    @apply border-line-strong;
+  }
 
-.input:focus {
-  @apply border-accent;
-}
+  .input:focus {
+    @apply border-accent;
+  }
 
-.input:focus-visible {
-  outline: 2px solid var(--mal-focus-ring);
-  outline-offset: 2px;
-}
+  .input:focus-visible {
+    outline: 2px solid var(--mal-focus-ring);
+    outline-offset: 2px;
+  }
 
-.input::placeholder {
-  @apply text-fg-placeholder;
-}
+  .input::placeholder {
+    @apply text-fg-placeholder;
+  }
 
-.input:disabled,
-.input[aria-disabled="true"] {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
+  .input:disabled,
+  .input[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
 
-textarea.input,
-.textarea {
-  @apply rounded-lg;
-  height: auto;
-  padding: var(--control-padding-y) var(--control-padding-x);
-  line-height: 1.45;
-}
+  textarea.input,
+  .textarea {
+    @apply rounded-lg;
+    height: auto;
+    padding: var(--control-padding-y) var(--control-padding-x);
+    line-height: 1.45;
+  }
 
-/* ── Buttons (§5.2): primary is the inverse-neutral CTA; every other variant
+  /* ── Buttons (§5.2): primary is the inverse-neutral CTA; every other variant
    is a modifier meant to be combined with `.btn` (e.g. `btn btn-danger`). */
-.btn {
-  @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-cta text-13 font-medium text-cta-fg transition-colors;
-  height: 2rem;
-  padding: 0 1rem;
-  font-family: var(--font-ui);
-  transition-duration: var(--motion-fast);
-}
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-cta text-13 font-medium text-cta-fg transition-colors;
+    height: 2rem;
+    padding: 0 1rem;
+    font-family: var(--font-ui);
+    transition-duration: var(--motion-fast);
+  }
 
-.btn:hover {
-  background-color: rgb(var(--mal-cta-hover));
-}
+  .btn:hover {
+    background-color: rgb(var(--mal-cta-hover));
+  }
 
-.btn:active {
-  background-color: rgb(var(--mal-cta-pressed));
-}
+  .btn:active {
+    background-color: rgb(var(--mal-cta-pressed));
+  }
 
-.btn:disabled,
-.btn[aria-disabled="true"] {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
 
-.btn-secondary {
-  @apply bg-chip text-fg;
-}
+  .btn-secondary {
+    @apply bg-chip text-fg;
+  }
 
-.btn-secondary:hover {
-  @apply bg-hover-panel;
-}
+  .btn-secondary:hover {
+    @apply bg-hover-panel;
+  }
 
-.btn-secondary:active {
-  @apply bg-line;
-}
+  .btn-secondary:active {
+    @apply bg-line;
+  }
 
-.btn-outline {
-  @apply border border-line bg-transparent text-fg;
-}
+  .btn-outline {
+    @apply border border-line bg-transparent text-fg;
+  }
 
-.btn-outline:hover,
-.btn-outline:active {
-  @apply bg-hover;
-}
+  .btn-outline:hover,
+  .btn-outline:active {
+    @apply bg-hover;
+  }
 
-.btn-danger {
-  @apply text-white;
-  background-color: rgb(var(--mal-status-destructive));
-}
+  .btn-danger {
+    @apply text-white;
+    background-color: rgb(var(--mal-status-destructive));
+  }
 
-.btn-danger:hover {
-  background-color: rgb(var(--mal-status-destructive-hover));
-}
+  .btn-danger:hover {
+    background-color: rgb(var(--mal-status-destructive-hover));
+  }
 
-.btn-xs {
-  height: 1.5rem; /* 24: row-inline actions */
-  padding: 0 0.625rem; /* 10 */
-  @apply text-12;
-}
+  .btn-xs {
+    height: 1.5rem; /* 24: row-inline actions */
+    padding: 0 0.625rem; /* 10 */
+    @apply text-12;
+  }
 
-.btn-sm {
-  height: 1.75rem; /* 28 */
-  padding: 0 0.75rem; /* 12 */
-}
+  .btn-sm {
+    height: 1.75rem; /* 28 */
+    padding: 0 0.75rem; /* 12 */
+  }
 
-.btn-lg {
-  height: 2.25rem; /* 36 */
-  padding: 0 1.25rem; /* 20 */
-}
+  .btn-lg {
+    height: 2.25rem; /* 36 */
+    padding: 0 1.25rem; /* 20 */
+  }
 
-/* Ghost keeps a transparent 1px border (not just `border: none`) so a call
+  /* Ghost keeps a transparent 1px border (not just `border: none`) so a call
    site that swaps `.btn-ghost` for another `.btn` variant doesn't reflow. */
-.btn-ghost {
-  @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent bg-transparent text-13 text-fg-muted transition-colors;
-  height: 2rem;
-  padding: 0 1rem;
-  font-family: var(--font-ui);
-  transition-duration: var(--motion-fast);
-}
+  .btn-ghost {
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent bg-transparent text-13 text-fg-muted transition-colors;
+    height: 2rem;
+    padding: 0 1rem;
+    font-family: var(--font-ui);
+    transition-duration: var(--motion-fast);
+  }
 
-.btn-ghost:hover {
-  @apply bg-hover text-fg;
-}
+  .btn-ghost:hover {
+    @apply bg-hover text-fg;
+  }
 
-.btn-ghost.btn-xs {
-  height: 1.5rem;
-  padding: 0 0.5rem;
-}
+  .btn-ghost.btn-xs {
+    height: 1.5rem;
+    padding: 0 0.5rem;
+  }
 
-.btn-ghost.btn-sm {
-  height: 1.75rem;
-  padding: 0 0.625rem;
-}
+  .btn-ghost.btn-sm {
+    height: 1.75rem;
+    padding: 0 0.625rem;
+  }
 
-/* ── Tabs (§5.5): pill tab, active = chip fill, no underline. */
-.tab {
-  @apply rounded-full border border-transparent px-3 py-1.5 text-13 text-fg-muted transition-colors;
-  transition-duration: var(--motion-fast);
-}
+  /* ── Tabs (§5.5): pill tab, active = chip fill, no underline. */
+  .tab {
+    @apply rounded-full border border-transparent px-3 py-1.5 text-13 text-fg-muted transition-colors;
+    transition-duration: var(--motion-fast);
+  }
 
-.tab:hover {
-  @apply text-fg;
-}
+  .tab:hover {
+    @apply text-fg;
+  }
 
-.tab-active {
-  @apply bg-chip text-fg-heading;
-}
+  .tab-active {
+    @apply bg-chip text-fg-heading;
+  }
 
-.chip {
-  @apply inline-block rounded-full px-2 py-0.5 text-11 font-medium;
-}
+  .chip {
+    @apply inline-block rounded-full px-2 py-0.5 text-11 font-medium;
+  }
 
-.font-content,
-.markdown-view {
-  font-family: var(--font-content);
-}
+  .font-content,
+  .markdown-view {
+    font-family: var(--font-content);
+  }
 
-.markdown-view code,
-.markdown-view pre,
-.markdown-view table,
-.compact-table {
-  font-family: var(--font-ui);
-}
+  .markdown-view code,
+  .markdown-view pre,
+  .markdown-view table,
+  .compact-table {
+    font-family: var(--font-ui);
+  }
 
-table.compact-table {
-  font-variant-numeric: tabular-nums;
-}
+  table.compact-table {
+    font-variant-numeric: tabular-nums;
+  }
 
-table.compact-table th,
-table.compact-table td {
-  padding: var(--table-cell-padding-y) var(--table-cell-padding-x);
-}
+  table.compact-table th,
+  table.compact-table td {
+    padding: var(--table-cell-padding-y) var(--table-cell-padding-x);
+  }
 
-table.compact-table th {
-  font-weight: 500;
-}
+  table.compact-table th {
+    font-weight: 500;
+  }
 
-.result-surface {
-  border-color: rgb(var(--result-edge));
-  background: rgb(var(--color-panel) / var(--result-panel-opacity));
-}
+  .result-surface {
+    border-color: rgb(var(--result-edge));
+    background: rgb(var(--color-panel) / var(--result-panel-opacity));
+  }
 
-.result-content {
-  color: rgb(var(--result-text));
-  font-family: var(--font-content);
-}
+  .result-content {
+    color: rgb(var(--result-text));
+    font-family: var(--font-content);
+  }
 
-.result-content :is(h1, h2, h3, h4, strong) {
-  color: rgb(var(--result-heading));
-}
+  .result-content :is(h1, h2, h3, h4, strong) {
+    color: rgb(var(--result-heading));
+  }
 
-.result-content :is(blockquote, figcaption) {
-  color: rgb(var(--result-muted));
-}
+  .result-content :is(blockquote, figcaption) {
+    color: rgb(var(--result-muted));
+  }
 
-.result-structured {
-  color: rgb(var(--result-text));
-  font-family: var(--font-ui);
-}
+  .result-structured {
+    color: rgb(var(--result-text));
+    font-family: var(--font-ui);
+  }
 
-/* ── Icon button ──────────────────────────────────────── D-010 touch target 44×44 */
-.btn-icon {
-  @apply inline-flex items-center justify-center rounded-full border border-transparent text-fg-muted transition-colors;
-  min-width: 44px;
-  min-height: 44px;
-  font-family: var(--font-ui);
-  transition-duration: var(--motion-fast);
-}
+  /* ── Icon button ──────────────────────────────────────── D-010 touch target 44×44 */
+  .btn-icon {
+    @apply inline-flex items-center justify-center rounded-full border border-transparent text-fg-muted transition-colors;
+    min-width: 44px;
+    min-height: 44px;
+    font-family: var(--font-ui);
+    transition-duration: var(--motion-fast);
+  }
 
-.btn-icon:hover {
-  @apply border-line text-fg;
-}
+  .btn-icon:hover {
+    @apply border-line text-fg;
+  }
 
-.btn-icon:focus-visible {
-  outline: 2px solid var(--mal-focus-ring);
-  outline-offset: 2px;
-}
+  .btn-icon:focus-visible {
+    outline: 2px solid var(--mal-focus-ring);
+    outline-offset: 2px;
+  }
 
-/* ── Segmented control (§5.5) ─────────────────────────── track is a chip-fill
+  /* ── Segmented control (§5.5) ─────────────────────────── track is a chip-fill
    pill with 2px padding; the selected option is a raised plate. */
-.segmented {
-  @apply inline-flex items-center gap-0.5 rounded-full bg-chip p-0.5;
-}
+  .segmented {
+    @apply inline-flex items-center gap-0.5 rounded-full bg-chip p-0.5;
+  }
 
-.segmented-option {
-  @apply inline-flex items-center justify-center rounded-full px-3 text-13 text-fg-muted transition-colors;
-  min-height: 28px;
-  font-family: var(--font-ui);
-  transition-duration: var(--motion-base);
-  transition-timing-function: var(--motion-ease-move);
-}
+  .segmented-option {
+    @apply inline-flex items-center justify-center rounded-full px-3 text-13 text-fg-muted transition-colors;
+    min-height: 28px;
+    font-family: var(--font-ui);
+    transition-duration: var(--motion-base);
+    transition-timing-function: var(--motion-ease-move);
+  }
 
-.segmented-option:hover {
-  @apply text-fg;
-}
+  .segmented-option:hover {
+    @apply text-fg;
+  }
 
-.segmented-option[aria-selected="true"] {
-  @apply border border-line bg-raised text-fg-heading font-medium;
-}
+  .segmented-option[aria-selected="true"] {
+    @apply border border-line bg-raised text-fg-heading font-medium;
+  }
 
-/* ── Popover / dropdown panel (§5.4) ──────────────────── */
-.popover {
-  @apply rounded-xl border border-line bg-raised shadow-menu p-1.5;
-  font-family: var(--font-ui);
-}
+  /* ── Popover / dropdown panel (§5.4) ──────────────────── */
+  .popover {
+    @apply rounded-xl border border-line bg-raised shadow-menu p-1.5;
+    font-family: var(--font-ui);
+  }
 
-/* ── Inline field error ───────────────────────────────── */
-.field-error {
-  @apply mt-1 text-12 text-status-danger-fg;
-}
+  /* ── Inline field error ───────────────────────────────── */
+  .field-error {
+    @apply mt-1 text-12 text-status-danger-fg;
+  }
 
-/* ── Empty state (§5.8) ───────────────────────────────── */
-.empty-state {
-  @apply flex flex-col items-center justify-center gap-2 py-12 text-center;
-}
+  /* ── Empty state (§5.8) ───────────────────────────────── */
+  .empty-state {
+    @apply flex flex-col items-center justify-center gap-2 py-12 text-center;
+  }
 
-.empty-state-icon {
-  @apply text-fg-subtle;
-  width: 24px;
-  height: 24px;
-}
+  .empty-state-icon {
+    @apply text-fg-subtle;
+    width: 24px;
+    height: 24px;
+  }
 
-.empty-state-title {
-  @apply text-14 font-medium text-fg;
-}
+  .empty-state-title {
+    @apply text-14 font-medium text-fg;
+  }
 
-.empty-state-text {
-  @apply text-12 text-fg-muted;
-}
+  .empty-state-text {
+    @apply text-12 text-fg-muted;
+  }
 
-/* ── Loading skeleton (§5.8): static chip-color blocks, no shimmer. ────── */
-.skeleton {
-  @apply rounded-lg;
-  background-color: rgb(var(--mal-chip));
-}
+  /* ── Loading skeleton (§5.8): static chip-color blocks, no shimmer. ────── */
+  .skeleton {
+    @apply rounded-lg;
+    background-color: rgb(var(--mal-chip));
+  }
 
-.skeleton-text {
-  @apply skeleton;
-  height: 1rem;
-  width: 6rem;
-}
+  .skeleton-text {
+    @apply skeleton;
+    height: 1rem;
+    width: 6rem;
+  }
 
-.skeleton-block {
-  @apply skeleton;
-  height: 5rem;
-  width: 100%;
-}
+  .skeleton-block {
+    @apply skeleton;
+    height: 5rem;
+    width: 100%;
+  }
 
-/* ── z-index tokens ───────────────────────────────────── D-013 unified */
+  /* ── z-index tokens ───────────────────────────────────── D-013 unified */
 }
 
 .z-content {
@@ -596,8 +596,8 @@ table.compact-table th {
   color: rgb(var(--color-zinc-300));
   font-size: var(--text-13);
   font-weight: 600;
-  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease,
-    color var(--motion-fast) ease, transform var(--motion-fast) ease;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, color
+    var(--motion-fast) ease, transform var(--motion-fast) ease;
 }
 
 .rail-monogram::after {
@@ -683,8 +683,8 @@ table.compact-table th {
   min-height: 36px;
   border-radius: 12px;
   font-size: var(--text-13);
-  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease,
-    border-color var(--motion-fast) ease;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, border-color
+    var(--motion-fast) ease;
 }
 
 .rail-primary::after,

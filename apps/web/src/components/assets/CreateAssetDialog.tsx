@@ -1,6 +1,7 @@
 "use client";
 
 import { MentionTextarea } from "@/components/MentionTextarea";
+import { useModalDialog } from "@/components/useModalDialog";
 import { api } from "@/lib/api";
 import {
   type AssetQualityPrecheckResult,
@@ -26,6 +27,10 @@ export function CreateAssetDialog({
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
+  // §5.6: form dialog. The modal shell is the shared `useModalDialog` owner
+  // (native <dialog> → focus trap / Esc / focus restore); the `close` event is
+  // bridged back to `onClose` so Esc and the cancel button share one path.
+  const dialogRef = useModalDialog(true, onClose);
   const simpleType =
     defaultType === "character" || defaultType === "scene" || defaultType === "prop"
       ? defaultType
@@ -98,132 +103,133 @@ export function CreateAssetDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
-      <button
-        type="button"
-        className="absolute inset-0 h-full w-full bg-black/70"
-        onClick={onClose}
-        aria-label={t.close}
-      />
-      <div className="panel relative z-10 w-full max-w-lg space-y-4 p-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold text-white">{t.newAsset}</h2>
-            <p className="text-xs text-zinc-500">{t.assetNameRequired}</p>
-          </div>
-          <button
-            type="button"
-            className="text-zinc-400 hover:text-white"
-            onClick={onClose}
-            aria-label={t.close}
-          >
-            <X size={16} />
-          </button>
+    <dialog
+      ref={dialogRef}
+      onCancel={onClose}
+      aria-label={t.newAsset}
+      className="relative z-10 m-auto max-h-[85dvh] w-full space-y-4 overflow-y-auto rounded-xl border border-line bg-raised p-5 shadow-modal backdrop:bg-[var(--mal-overlay-modal)]"
+      style={{ maxWidth: "min(480px, calc(100vw - 32px))" }}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-18 font-medium text-fg-heading">{t.newAsset}</h2>
+          <p className="text-14 text-fg-muted">{t.assetNameRequired}</p>
         </div>
-
-        <div className="grid gap-2 sm:grid-cols-2">
-          <label className="space-y-1 text-xs text-zinc-400">
-            {t.assetType}
-            <select
-              className="input min-h-8 w-full py-1 text-sm"
-              value={type}
-              onChange={(event) => setType(event.target.value as "character" | "scene" | "prop")}
-            >
-              <option value="character">{t.characters}</option>
-              <option value="scene">{t.scenes}</option>
-              <option value="prop">{t.props}</option>
-            </select>
-          </label>
-          <label className="space-y-1 text-xs text-zinc-400">
-            {t.assetName} <span className="text-red-400">*</span>
-            <input
-              className="input min-h-8 w-full text-sm"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder={t.assetName}
-            />
-          </label>
-        </div>
-
-        <label className="block space-y-1 text-xs text-zinc-400">
-          <span className="flex items-center gap-1.5">
-            {t.referenceImageOptional}
-            <span className="chip bg-zinc-800 text-zinc-500">{t.referenceImage} · 1</span>
-          </span>
-          <span
-            className="flex min-h-12 cursor-pointer items-center justify-center rounded-md border border-dashed border-edge px-3 py-2 text-center text-xs text-zinc-500 hover:border-accent"
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={(event) => {
-              event.preventDefault();
-              selectReferenceFile(event.dataTransfer.files?.[0] ?? null);
-            }}
-          >
-            <input
-              className="sr-only"
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              onChange={(event) => selectReferenceFile(event.target.files?.[0] ?? null)}
-            />
-            {referenceFile ? referenceFile.name : t.dropReferenceImage}
-          </span>
-          {precheck && (
-            <span className="block pt-1 text-xs">
-              {precheck.overall === "pass" && (
-                <span className="text-emerald-400">{t.precheckPassed}</span>
-              )}
-              {precheck.overall === "warn" && (
-                <span className="text-amber-300">
-                  {precheckWarningKeys(precheck).map((key) => (
-                    <span
-                      key={key}
-                      className={key === "precheckUndetected" ? "block text-zinc-500" : "block"}
-                    >
-                      {t[key]}
-                    </span>
-                  ))}
-                </span>
-              )}
-              {precheck.overall === "undetected" && (
-                <span className="text-zinc-500">{t.precheckUndetected}</span>
-              )}
-            </span>
-          )}
-        </label>
-
         <button
           type="button"
-          className="flex w-full items-center justify-between text-xs text-zinc-400 hover:text-white"
-          onClick={() => setAdvancedOpen((open) => !open)}
+          className="btn-ghost btn-xs shrink-0 text-fg-muted"
+          onClick={onClose}
+          aria-label={t.close}
         >
-          <span>{t.advanced}</span>
-          <span>{advancedOpen ? "▾" : "▸"}</span>
+          <X size={16} />
         </button>
-        {advancedOpen && (
-          <MentionTextarea
-            projectId={projectId}
-            className="input min-h-32 w-full resize-y text-sm"
-            placeholder={t.prompt}
-            value={prompt}
-            onChange={setPrompt}
-          />
-        )}
-
-        {error && (
-          <p className="rounded-md border border-red-500/40 bg-red-950/30 p-2 text-xs text-red-200">
-            {error}
-          </p>
-        )}
-
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn-ghost" onClick={onClose}>
-            {t.cancel}
-          </button>
-          <button type="button" className="btn" disabled={!name.trim() || busy} onClick={submit}>
-            {busy && <Loader2 size={12} className="animate-spin" />}
-            {t.save}
-          </button>
-        </div>
       </div>
-    </div>
+
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="space-y-1 text-13 text-fg-muted">
+          {t.assetType}
+          <select
+            className="input w-full"
+            value={type}
+            onChange={(event) => setType(event.target.value as "character" | "scene" | "prop")}
+          >
+            <option value="character">{t.characters}</option>
+            <option value="scene">{t.scenes}</option>
+            <option value="prop">{t.props}</option>
+          </select>
+        </label>
+        <label className="space-y-1 text-13 text-fg-muted">
+          {t.assetName} <span className="text-status-danger-fg">*</span>
+          <input
+            className="input w-full"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder={t.assetName}
+          />
+        </label>
+      </div>
+
+      <label className="block space-y-1 text-13 text-fg-muted">
+        <span className="flex items-center gap-1.5">
+          {t.referenceImageOptional}
+          <span className="chip bg-chip text-fg-subtle">{t.referenceImage} · 1</span>
+        </span>
+        <span
+          className="flex min-h-12 cursor-pointer items-center justify-center rounded-lg border border-dashed border-line px-3 py-2 text-center text-13 text-fg-subtle transition-colors hover:border-accent"
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault();
+            selectReferenceFile(event.dataTransfer.files?.[0] ?? null);
+          }}
+        >
+          <input
+            className="sr-only"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(event) => selectReferenceFile(event.target.files?.[0] ?? null)}
+          />
+          {referenceFile ? referenceFile.name : t.dropReferenceImage}
+        </span>
+        {precheck && (
+          <span className="block pt-1 text-12">
+            {precheck.overall === "pass" && (
+              <span className="text-status-success-fg">{t.precheckPassed}</span>
+            )}
+            {precheck.overall === "warn" && (
+              <span className="text-status-warning-fg">
+                {precheckWarningKeys(precheck).map((key) => (
+                  <span
+                    key={key}
+                    className={key === "precheckUndetected" ? "block text-fg-subtle" : "block"}
+                  >
+                    {t[key]}
+                  </span>
+                ))}
+              </span>
+            )}
+            {precheck.overall === "undetected" && (
+              <span className="text-fg-subtle">{t.precheckUndetected}</span>
+            )}
+          </span>
+        )}
+      </label>
+
+      <button
+        type="button"
+        className="btn-ghost flex w-full items-center justify-between"
+        onClick={() => setAdvancedOpen((open) => !open)}
+      >
+        <span>{t.advanced}</span>
+        <span>{advancedOpen ? "▾" : "▸"}</span>
+      </button>
+      {advancedOpen && (
+        <MentionTextarea
+          projectId={projectId}
+          className="input min-h-32 w-full resize-y text-14"
+          placeholder={t.prompt}
+          value={prompt}
+          onChange={setPrompt}
+        />
+      )}
+
+      {error && (
+        <p
+          role="alert"
+          className="rounded-lg border border-status-danger-border bg-status-danger-soft p-2 text-12 text-status-danger-fg"
+        >
+          {error}
+        </p>
+      )}
+
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn btn-outline" onClick={onClose}>
+          {t.cancel}
+        </button>
+        <button type="button" className="btn" disabled={!name.trim() || busy} onClick={submit}>
+          {busy && <Loader2 size={12} className="animate-spin" />}
+          {t.save}
+        </button>
+      </div>
+    </dialog>
   );
 }

@@ -44,12 +44,12 @@ export function BranchIntegrityPanel({ graph }: { graph: BranchGraphData }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <span className="text-sm font-medium text-zinc-300">{t.branchIntegrity}</span>
+        <span className="text-14 font-medium text-fg">{t.branchIntegrity}</span>
         <button
           type="button"
           onClick={exportJson}
           disabled={graph.nodes.length === 0}
-          className="flex items-center gap-1 rounded-md bg-zinc-600/20 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-600/30 disabled:opacity-40"
+          className="btn btn-secondary btn-sm"
         >
           <Download className="h-3 w-3" />
           {t.branchExport}
@@ -58,38 +58,50 @@ export function BranchIntegrityPanel({ graph }: { graph: BranchGraphData }) {
 
       {/* Status */}
       {graph.nodes.length === 0 ? (
-        <div className="text-xs text-zinc-600">—</div>
+        <div className="text-12 text-fg-subtle">—</div>
       ) : passed ? (
-        <div className="flex items-center gap-2 rounded-md bg-green-600/10 px-3 py-2 text-xs text-green-300">
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-lg border border-status-success-border bg-status-success-soft px-3 py-2 text-12 text-status-success-fg"
+        >
           <CheckCircle2 className="h-3.5 w-3.5" />
           {t.branchIntegrityPass}
         </div>
       ) : (
-        <div className="flex items-center gap-2 rounded-md bg-red-600/10 px-3 py-2 text-xs text-red-300">
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-12 text-status-danger-fg"
+        >
           <AlertTriangle className="h-3.5 w-3.5" />
           {t.branchIntegrityFail}
         </div>
       )}
 
       {/* Checklist */}
-      <ul className="space-y-1.5 text-xs">
+      <ul className="space-y-1.5 text-12">
         <li
           className={
-            errors.some((e) => e.message.includes("dead")) ? "text-red-400" : "text-green-400"
+            errors.some((e) => e.message.includes("dead"))
+              ? "text-status-danger-fg"
+              : "text-status-success-fg"
           }
         >
           {errors.some((e) => e.message.includes("dead")) ? "✗" : "✓"} {t.branchNoDeadEnds}
         </li>
         <li
           className={
-            errors.some((e) => e.message.includes("orphan")) ? "text-red-400" : "text-green-400"
+            errors.some((e) => e.message.includes("orphan"))
+              ? "text-status-danger-fg"
+              : "text-status-success-fg"
           }
         >
           {errors.some((e) => e.message.includes("orphan")) ? "✗" : "✓"} {t.branchNoOrphans}
         </li>
         <li
           className={
-            errors.some((e) => e.message.includes("ending")) ? "text-red-400" : "text-green-400"
+            errors.some((e) => e.message.includes("ending"))
+              ? "text-status-danger-fg"
+              : "text-status-success-fg"
           }
         >
           {errors.some((e) => e.message.includes("ending")) ? "✗" : "✓"} {t.branchAllEndings}
@@ -100,7 +112,7 @@ export function BranchIntegrityPanel({ graph }: { graph: BranchGraphData }) {
       {warnings.length > 0 && (
         <div className="space-y-1">
           {warnings.map((w) => (
-            <div key={`${w.nodeId ?? ""}:${w.message}`} className="text-xs text-amber-400">
+            <div key={`${w.nodeId ?? ""}:${w.message}`} className="text-12 text-status-warning-fg">
               ⚠ {w.message}
             </div>
           ))}

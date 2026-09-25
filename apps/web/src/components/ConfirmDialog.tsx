@@ -76,26 +76,29 @@ export function ConfirmDialog({
   const { t } = useI18n();
   const actionLabel = confirmLabel ?? t.confirmAction;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
+    <div className="fixed inset-0 z-modal flex items-center justify-center p-6">
       <button
         type="button"
-        className="absolute inset-0 h-full w-full bg-black/70"
+        className="absolute inset-0 h-full w-full bg-[var(--mal-overlay-modal)]"
         onClick={onCancel}
         disabled={pending}
         aria-label={t.cancel}
       />
-      <div className="panel relative z-10 w-full max-w-sm space-y-4 p-4">
-        <div className="space-y-2">
-          {title && <h2 className="text-sm font-semibold text-white">{title}</h2>}
-          <p className="whitespace-pre-wrap text-sm text-zinc-200">{message}</p>
+      <div
+        className="relative z-10 w-full space-y-5 rounded-xl border border-line bg-raised p-5 shadow-modal"
+        style={{ maxWidth: "min(400px, calc(100vw - 32px))" }}
+      >
+        <div className="space-y-3">
+          {title && <h2 className="text-18 font-medium text-fg-heading">{title}</h2>}
+          <p className="whitespace-pre-wrap text-14 text-fg-muted">{message}</p>
         </div>
         <div className="flex justify-end gap-2">
-          <button type="button" className="btn-ghost" disabled={pending} onClick={onCancel}>
+          <button type="button" className="btn btn-outline" disabled={pending} onClick={onCancel}>
             {t.cancel}
           </button>
           <button
             type="button"
-            className={destructive ? "btn bg-red-600 text-white hover:bg-red-500" : "btn"}
+            className={destructive ? "btn btn-danger" : "btn"}
             disabled={pending}
             onClick={onConfirm}
           >

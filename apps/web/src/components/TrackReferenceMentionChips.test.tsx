@@ -30,8 +30,10 @@ describe("TrackReferenceMentionChips", () => {
     );
 
     expect(html).toContain("<mark");
-    expect(html).toContain("bg-sky-500/15");
-    expect(html).toContain("text-sky-300");
+    // §2.4 / §11.1: the mention highlight is the informational accent pair,
+    // not the retired raw `sky` palette (bg-sky-500/15 + text-sky-300).
+    expect(html).toContain("bg-accent-soft");
+    expect(html).toContain("text-accent-fg");
     expect(html).toContain("@李明");
     expect(html).not.toContain("internal-asset-id-42");
   });
@@ -92,5 +94,49 @@ describe("TrackReferenceMentionChips", () => {
     );
 
     expect(html).toContain("参考为三视图，画面可能出现并排三人");
+  });
+
+  /*
+   * F0 微缩略（docs/designs/2026-09-25-视觉规范.md §5.1 登记形状 +
+   * §7.3 档位表）：引用 token / @提及 chip 内的媒体微缩略图（≤40px）圆角固定
+   * 4px，由登记形状承载；不得落到三档普通控件（pill/container/inner），也不得
+   * 保留被禁止的 `rounded-md`。
+   *
+   * 本文件持有的是 chip 容器本身：chip 里嵌的是 F0 微缩略（而非独立卡片），
+   * 因此容器圆角必须是登记形状 4px 而不是 pill/container。`AssetMentionText`
+   * 内部的 `<mark>` 圆角归 T-E04-F06-015（A–L 根组件）持有，此处只对
+   * TrackReferenceMentionChips 自己产出的类名做断言。
+   */
+  it("F0 微缩略：引用 chip 容器用登记形状圆角 4（§5.1 media-thumb-micro）", () => {
+    const html = renderToStaticMarkup(
+      <TrackReferenceMentionChips
+        refs={[
+          {
+            videoTrackId: "track-1",
+            sourceKind: "asset",
+            sourceId: "micro-thumb-id",
+            role: "reference",
+            order: 0,
+          },
+        ]}
+        catalog={[
+          {
+            assetId: "micro-thumb-id",
+            assetKind: "asset",
+            name: "李明",
+            type: "character",
+          },
+        ]}
+        t={DICTIONARIES.zh}
+      />,
+    );
+
+    // chip 容器：登记形状 4px（`rounded-keycap`，与 media-thumb-micro 同为 4）。
+    expect(html).toContain('class="chip rounded-keycap');
+    // 不得是三档普通控件圆角，也不得是被禁止的 rounded-md。
+    expect(html).not.toContain('class="chip rounded-full');
+    expect(html).not.toContain('class="chip rounded-lg');
+    expect(html).not.toContain('class="chip rounded-xl');
+    expect(html).not.toContain("rounded-md");
   });
 });

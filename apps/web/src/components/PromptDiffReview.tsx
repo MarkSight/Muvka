@@ -77,7 +77,7 @@ export function PromptDiffReview({
 
   if (status === "generating") {
     return (
-      <div className="rounded-md border border-edge bg-panel p-3">
+      <div className="rounded-xl border border-line bg-panel p-3">
         <div className="flex items-center gap-2 text-xs text-zinc-400">
           <span className="h-3 w-3 animate-spin rounded-full border border-zinc-600 border-t-zinc-300" />
           <span>{t.genBarEnhanceLabel}…</span>
@@ -95,7 +95,7 @@ export function PromptDiffReview({
   const finalText = mergePromptDiff(effective);
 
   return (
-    <div className="rounded-md border border-edge bg-panel p-3">
+    <div className="rounded-xl border border-line bg-panel p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
         <p className="text-xs uppercase tracking-wide text-zinc-500">{t.genBarEnhanceLabel}</p>
         <div className="flex items-center gap-1">
@@ -136,7 +136,7 @@ export function PromptDiffReview({
 
       <button
         type="button"
-        className="mt-3 w-full rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
+        className="mt-3 w-full rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
         onClick={() => onAccept(finalText)}
       >
         {t.reviewAccept}
@@ -163,7 +163,7 @@ function SegmentRow({
   onKeep: () => void;
 }) {
   return (
-    <div className="rounded border border-edge bg-black/20 p-2">
+    <div className="rounded-lg border border-line bg-black/20 p-2">
       <div className="mb-1 flex items-center gap-3">
         <button
           type="button"

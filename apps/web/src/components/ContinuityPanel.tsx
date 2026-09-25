@@ -37,11 +37,11 @@ type AuditItem = {
 type Audit = { status: AuditStatus; items: AuditItem[] };
 
 const STATUS_CLASS: Record<AuditStatus, string> = {
-  pass: "bg-emerald-900 text-emerald-300",
-  warning: "bg-amber-900 text-amber-300",
-  unverifiable: "bg-violet-950 text-violet-300",
-  blocked: "bg-red-900 text-red-300",
-  unavailable: "bg-zinc-700 text-zinc-300",
+  pass: "bg-status-success-soft text-status-success-fg",
+  warning: "bg-status-warning-soft text-status-warning-fg",
+  unverifiable: "bg-status-awaiting-soft text-status-awaiting-fg",
+  blocked: "bg-status-danger-soft text-status-danger-fg",
+  unavailable: "bg-chip text-fg-muted",
 };
 
 const STATUS_LABEL: Record<AuditStatus, keyof Dict> = {
@@ -130,7 +130,7 @@ export function ContinuityPanel({
   if (continuity.isLoading || audit.isLoading)
     return <div className="panel p-3 text-sm text-zinc-500">{t.continuityLoading}</div>;
   if (continuity.isError || audit.isError) {
-    return <div className="panel p-3 text-sm text-red-300">{t.continuityUnavailable}</div>;
+    return <div className="panel p-3 text-sm text-status-danger-fg">{t.continuityUnavailable}</div>;
   }
 
   const data = continuity.data?.continuity;
@@ -141,7 +141,7 @@ export function ContinuityPanel({
   return (
     <section className="panel space-y-4 p-3" aria-label={t.continuityPanelAria}>
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto text-sm font-medium text-white">{t.continuityTitle}</h2>
+        <h2 className="mr-auto text-sm font-medium text-fg-heading">{t.continuityTitle}</h2>
         <span className={`chip ${STATUS_CLASS[result.status]}`}>
           {t[STATUS_LABEL[result.status]]}
         </span>
@@ -155,12 +155,12 @@ export function ContinuityPanel({
       </div>
 
       {(saveSettings.isError || createBinding.isError || deleteBinding.isError) && (
-        <p role="alert" className="text-sm text-red-300">
+        <p role="alert" className="text-sm text-status-danger-fg">
           {t.operationFailed}
         </p>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-xs text-zinc-400">
+        <label className="space-y-1 text-xs text-fg-muted">
           {t.continuityEpisodePolicy}
           <select
             className="input w-full"
@@ -177,7 +177,7 @@ export function ContinuityPanel({
             </option>
           </select>
         </label>
-        <label className="space-y-1 text-xs text-zinc-400">
+        <label className="space-y-1 text-xs text-fg-muted">
           {t.continuityAuditEnforcement}
           <select
             className="input w-full"
@@ -202,22 +202,22 @@ export function ContinuityPanel({
         {t.continuitySavePolicy}
       </button>
 
-      <div className="space-y-2 border-t border-edge pt-3">
-        <h3 className="text-sm font-medium text-zinc-200">{t.continuityCharacterBindings}</h3>
+      <div className="space-y-2 border-t border-line pt-3">
+        <h3 className="text-sm font-medium text-fg-heading">{t.continuityCharacterBindings}</h3>
         {data.bindings.length === 0 ? (
-          <p className="text-xs text-zinc-500">{t.continuityNoCharacterBindings}</p>
+          <p className="text-xs text-fg-subtle">{t.continuityNoCharacterBindings}</p>
         ) : (
           data.bindings.map((binding) => (
             <div
               key={binding.characterAssetId}
-              className="flex items-center gap-2 text-xs text-zinc-300"
+              className="flex items-center gap-2 text-xs text-fg-muted"
             >
               <span className="truncate">
                 {binding.characterAssetId} → {binding.boundAssetKind}:{binding.boundAssetId}
               </span>
               <button
                 type="button"
-                className="btn-ghost ml-auto text-red-300"
+                className="btn-ghost ml-auto text-status-danger-fg"
                 disabled={deleteBinding.isPending}
                 onClick={async () => {
                   if (
@@ -268,24 +268,24 @@ export function ContinuityPanel({
         </button>
       </div>
 
-      <div className="space-y-2 border-t border-edge pt-3">
-        <h3 className="text-sm font-medium text-zinc-200">{t.continuityAuditFindings}</h3>
+      <div className="space-y-2 border-t border-line pt-3">
+        <h3 className="text-sm font-medium text-fg-heading">{t.continuityAuditFindings}</h3>
         {result.status === "pass" ? (
-          <p className="text-xs text-emerald-300">{t.continuityAllChecksPassed}</p>
+          <p className="text-xs text-status-success-fg">{t.continuityAllChecksPassed}</p>
         ) : (
           groupContinuityFindings(result.items).map(({ key, item, items }) => (
-            <div key={key} className="rounded border border-edge p-2 text-xs">
+            <div key={key} className="rounded-lg border border-line p-2 text-xs">
               <div className="flex items-center gap-2">
                 <span className={`chip ${STATUS_CLASS[item.status]}`}>
                   {t[STATUS_LABEL[item.status]]}
                 </span>
-                <span className="text-zinc-400">
+                <span className="text-fg-muted">
                   {t.uiContinuityObjects}: {items.length}
                 </span>
               </div>
-              <p className="mt-1 text-zinc-200">{continuityFindingLabel(t, item.code)}</p>
+              <p className="mt-1 text-fg">{continuityFindingLabel(t, item.code)}</p>
               <details className="mt-2">
-                <summary className="cursor-pointer text-zinc-400">{t.uiTechnicalDetails}</summary>
+                <summary className="cursor-pointer text-fg-muted">{t.uiTechnicalDetails}</summary>
                 <ul className="mt-2 max-h-48 space-y-2 overflow-y-auto break-words">
                   {items.map((finding, index) => (
                     <li key={`${finding.shotId ?? ""}:${finding.trackId ?? ""}:${index}`}>

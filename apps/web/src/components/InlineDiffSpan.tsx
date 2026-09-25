@@ -23,8 +23,10 @@ export function InlineDiffSpan({ before, after, onAccept, onReject, labels }: In
 
   return (
     <span className="inline-flex items-baseline gap-1" aria-live="polite">
-      <del className="text-red-300/80">{before}</del>
-      <mark className="rounded bg-emerald-400/20 px-0.5 text-emerald-200">{after}</mark>
+      <del className="text-[rgb(var(--mal-diff-del-fg))]/80">{before}</del>
+      <mark className="rounded-mark bg-[rgb(var(--mal-diff-add-bg))] px-0.5 text-[rgb(var(--mal-diff-add-fg))]">
+        {after}
+      </mark>
       <span className="ml-1 inline-flex gap-1">
         <button
           type="button"

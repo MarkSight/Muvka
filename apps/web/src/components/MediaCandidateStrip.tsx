@@ -77,10 +77,10 @@ export function MediaCandidateStrip({
   const failureNotice = failedCount > 0 && (
     <div
       data-testid="candidate-failure-summary"
-      className="flex items-center gap-1.5 rounded-md border border-red-500/40 bg-red-950/25 px-2 py-1 text-[11px] text-red-300"
+      className="flex items-center gap-1.5 rounded-lg border border-status-danger-border bg-status-danger-soft px-2 py-1 text-11 text-status-danger-fg"
       title={failureReason ?? undefined}
     >
-      <AlertTriangle size={12} />
+      <AlertTriangle size={12} aria-hidden="true" />
       {`${failedCount} ${t.candidatesFailed}`}
     </div>
   );
@@ -88,12 +88,12 @@ export function MediaCandidateStrip({
   return (
     <div className={`space-y-1.5 ${className}`}>
       <div className="flex items-center gap-2">
-        <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.candidates}</span>
-        <span className="text-[11px] text-zinc-600">{visible.length}</span>
+        <span className="text-11 uppercase tracking-wide text-fg-subtle">{t.candidates}</span>
+        <span className="text-11 tabular-nums text-fg-subtle">{visible.length}</span>
         {onBackfillEntry && (
           <button
             type="button"
-            className="btn-ghost ml-auto px-2 py-0.5 text-[11px]"
+            className="btn-ghost ml-auto px-2 py-0.5 text-11"
             onClick={onBackfillEntry}
           >
             {t.backfillCandidate}
@@ -117,15 +117,15 @@ export function MediaCandidateStrip({
                   className="min-w-0 flex-1"
                 />
                 {candidate.selected ? (
-                  <span className="chip shrink-0 bg-emerald-900 text-emerald-300">
-                    <Check size={11} />
+                  <span className="chip shrink-0 bg-status-success-soft text-status-success-fg">
+                    <Check size={11} aria-hidden="true" />
                     {t.selected}
                   </span>
                 ) : (
                   selectable && (
                     <button
                       type="button"
-                      className="btn-ghost shrink-0 px-2 py-0.5 text-xs"
+                      className="btn-ghost shrink-0 px-2 py-0.5 text-13"
                       onClick={() => onSelect(candidate.id)}
                     >
                       {t.useCandidate}
@@ -142,11 +142,11 @@ export function MediaCandidateStrip({
             const selectable = candidate.state === "succeeded" && !!candidate.filePath;
             return (
               <div key={candidate.id} className="shrink-0" style={{ width: SIZES[size] }}>
+                {/* §7.3 F1: a 1:1 comparison viewport with the inner radius,
+                    wrapped in the selection ring (§5.7). */}
                 <div
-                  className={`relative overflow-hidden rounded-md border ${
-                    candidate.selected
-                      ? "border-emerald-500/80 ring-1 ring-emerald-500/40"
-                      : "border-edge"
+                  className={`relative overflow-hidden rounded-lg border-2 ${
+                    candidate.selected ? "border-accent" : "border-transparent"
                   }`}
                 >
                   <MediaPreview
@@ -155,7 +155,9 @@ export function MediaCandidateStrip({
                     kind={kind}
                     ratio={ratio}
                     viewport="square"
+                    frame="compact"
                     state={candidate.state}
+                    selected={candidate.selected}
                     className="w-full rounded-none border-0"
                     onClick={
                       candidate.filePath && onPreview ? () => onPreview(candidate) : undefined
@@ -164,16 +166,11 @@ export function MediaCandidateStrip({
                   <span className="absolute left-1 top-1">
                     <StateDot state={candidate.state} />
                   </span>
-                  {candidate.selected && (
-                    <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-white">
-                      <Check size={11} />
-                    </span>
-                  )}
                 </div>
                 {selectable && !candidate.selected && (
                   <button
                     type="button"
-                    className="btn-ghost mt-1 w-full justify-center px-1 py-0.5 text-[11px]"
+                    className="btn-ghost mt-1 w-full justify-center px-1 py-0.5 text-11"
                     onClick={() => onSelect(candidate.id)}
                   >
                     {t.useCandidate}
@@ -188,22 +185,32 @@ export function MediaCandidateStrip({
   );
 }
 
+/**
+ * §2.4/D-006 status dot: five states plus the two neutral ones (`cancelled`,
+ * `stale`) and the registry's own transient states. Colour alone never carries
+ * the meaning — the label next to it (or the candidate's own status text)
+ * does — but the token choice is pinned here so no raw palette class survives.
+ */
+const STATE_DOT_CLASS: Record<string, string> = {
+  idle: "bg-fg-subtle",
+  queued: "bg-fg-subtle",
+  generating: "bg-status-running",
+  remote_pending: "bg-status-running",
+  abandoned_pending: "bg-status-running",
+  succeeded: "bg-status-success",
+  failed: "bg-status-danger",
+  cancelled: "bg-fg-subtle",
+  expired: "bg-fg-subtle",
+  stale: "bg-fg-subtle",
+  ignored: "bg-fg-subtle",
+};
+
 function StateDot({ state }: { state: string }) {
-  const colors: Record<string, string> = {
-    idle: "bg-zinc-500",
-    queued: "bg-amber-400",
-    generating: "bg-blue-400",
-    succeeded: "bg-emerald-400",
-    failed: "bg-red-400",
-    cancelled: "bg-zinc-600",
-    remote_pending: "bg-cyan-400",
-    abandoned_pending: "bg-violet-400",
-    expired: "bg-zinc-500",
-    ignored: "bg-zinc-500",
-  };
   return (
     <span
-      className={`block h-2 w-2 shrink-0 rounded-full ring-1 ring-black/40 ${colors[state] ?? colors.idle}`}
+      className={`block h-2 w-2 shrink-0 rounded-full ring-1 ring-media-scrim ${
+        STATE_DOT_CLASS[state] ?? STATE_DOT_CLASS.idle
+      }`}
     />
   );
 }

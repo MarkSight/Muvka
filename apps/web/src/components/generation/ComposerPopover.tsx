@@ -10,8 +10,31 @@
  * keyboard and screen-reader contract stays native-button simple.
  */
 
+import { AspectGlyph } from "@/components/media/AspectGlyph";
 import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+
+/**
+ * §7.2/§7.10: the aspect glyph shown before a ratio value on the composer's
+ * spec pill and its aspect menu tiles is the shared, spec-exact geometry
+ * (outer 14×14 box, dashed square for `adaptive`/illegal values) — not a
+ * locally reimplemented proportional box.
+ */
+export { AspectGlyph };
+
+/**
+ * §7.10 「[AspectGlyph] 值」: wraps the shared `AspectGlyph` with the ratio it
+ * depicts so the chip and the menu tiles can be asserted/queried by aspect.
+ * Purely presentational — the ratio text beside it stays the accessible name
+ * and `AspectGlyph` itself remains `aria-hidden`.
+ */
+export function AspectGlyphMark({ aspect, size }: { aspect: string; size?: number }) {
+  return (
+    <span data-aspect-glyph={aspect}>
+      <AspectGlyph aspect={aspect} size={size} />
+    </span>
+  );
+}
 
 export interface ComposerPopoverProps {
   /** Accessible name of the setting ("Aspect ratio"). */
@@ -162,23 +185,5 @@ export function RadioChoices(props: {
         </button>
       ))}
     </div>
-  );
-}
-
-/** Proportional aspect-ratio glyph for the aspect tiles and the pill icon. */
-export function AspectGlyph({ aspect, size = 22 }: { aspect: string; size?: number }) {
-  const [w, h] = aspect.split(":").map(Number);
-  const adaptive = !w || !h;
-  const ratio = adaptive ? 1 : (w as number) / (h as number);
-  const width = ratio >= 1 ? size : Math.max(6, Math.round(size * ratio));
-  const height = ratio >= 1 ? Math.max(6, Math.round(size / ratio)) : size;
-  return (
-    <span className="gc-aspect-box" style={{ width: size, height: size }} aria-hidden="true">
-      <span
-        className="gc-aspect-glyph"
-        data-adaptive={adaptive ? "true" : undefined}
-        style={{ width, height }}
-      />
-    </span>
   );
 }

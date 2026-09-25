@@ -22,7 +22,7 @@ export function AssetMentionText({
         return part.type === "mention" ? (
           <mark
             key={`${part.assetKind}:${part.assetId}:${partOffset}`}
-            className="rounded bg-sky-500/15 px-1 py-0.5 text-sky-300"
+            className="rounded-mark bg-accent-soft px-1 py-0.5 text-accent-fg"
             title={`@${part.text}`}
           >
             @{part.text}

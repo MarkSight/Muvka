@@ -73,38 +73,40 @@ export function ReviewAnnotations(props: {
   const annotations = query.data?.annotations ?? [];
 
   return (
-    <div className="border-t border-edge/70 pt-2 text-xs">
+    <div className="border-t border-line/70 pt-2 text-xs">
       <button
         type="button"
-        className="btn-ghost px-2 py-1 text-xs"
+        className="btn-ghost btn-xs"
         aria-expanded={expanded}
         onClick={() => setExpanded((value) => !value)}
       >
         <MessageSquare size={12} /> {labels.title}
       </button>
       {expanded && (
-        <div className="mt-2 space-y-2 rounded border border-edge/70 bg-surface/50 p-2">
+        <div className="mt-2 space-y-2 rounded-lg border border-line/70 bg-surface/50 p-2">
           {query.isLoading ? (
-            <p className="flex items-center gap-1 text-zinc-500">
+            <p className="flex items-center gap-1 text-fg-subtle">
               <Loader2 size={12} className="animate-spin" /> {labels.loading}
             </p>
           ) : query.isError ? (
-            <button type="button" className="text-red-400" onClick={() => query.refetch()}>
+            <button type="button" className="text-status-danger-fg" onClick={() => query.refetch()}>
               {labels.loadFailed}
             </button>
           ) : annotations.length === 0 ? (
-            <p className="text-zinc-500">{labels.empty}</p>
+            <p className="text-fg-subtle">{labels.empty}</p>
           ) : (
             <ul className="space-y-1.5">
               {annotations.map((annotation) => (
                 <li
                   key={annotation.id}
-                  className={`rounded border border-edge/60 p-2 ${
-                    annotation.status === "resolved" ? "text-zinc-500" : "text-zinc-200"
+                  className={`rounded-lg border p-2 ${
+                    annotation.status === "resolved"
+                      ? "border-line/60 bg-chip/60 text-fg-subtle"
+                      : "border-status-awaiting-border bg-status-awaiting-soft text-fg"
                   }`}
                 >
                   <p className="whitespace-pre-wrap break-words">{annotation.body}</p>
-                  <div className="mt-1 flex items-center gap-2 text-[11px] text-zinc-500">
+                  <div className="mt-1 flex items-center gap-2 text-11 text-fg-subtle">
                     <span>{annotation.actor}</span>
                     <time dateTime={new Date(annotation.createdAt).toISOString()}>
                       {new Date(annotation.createdAt).toLocaleString()}
@@ -114,7 +116,7 @@ export function ReviewAnnotations(props: {
                     )}
                     <button
                       type="button"
-                      className="btn-ghost ml-auto px-2 py-1 text-[11px]"
+                      className="btn-ghost btn-xs ml-auto"
                       disabled={changeStatus.isPending}
                       onClick={() =>
                         changeStatus.mutate({
@@ -147,12 +149,12 @@ export function ReviewAnnotations(props: {
               onChange={(event) => setBody(event.target.value)}
             />
             <div className="flex items-center justify-between gap-2">
-              <span className={error ? "text-red-400" : "text-zinc-600"}>
+              <span className={error ? "text-status-danger-fg" : "text-fg-subtle"}>
                 {error ?? `${body.length}/10000`}
               </span>
               <button
                 type="submit"
-                className="btn px-2 py-1 text-xs"
+                className="btn btn-xs"
                 disabled={!body.trim() || create.isPending}
               >
                 {create.isPending && <Loader2 size={12} className="animate-spin" />} {labels.add}

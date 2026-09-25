@@ -134,7 +134,7 @@ export function AssetCardProcessing({
         <div className="space-y-1">
           <MentionTextarea
             projectId={projectId}
-            className="input min-h-16 w-full resize-y font-mono text-[11px]"
+            className="input min-h-16 w-full resize-y font-mono text-11"
             value={draft}
             onChange={setDraft}
             placeholder={t.prompt}
@@ -174,7 +174,9 @@ export function AssetCardProcessing({
         )
       )}
 
-      {asset.errorReason && <p className="break-words text-xs text-red-400">{asset.errorReason}</p>}
+      {asset.errorReason && (
+        <p className="break-words text-xs text-status-danger-fg">{asset.errorReason}</p>
+      )}
     </>
   );
 }

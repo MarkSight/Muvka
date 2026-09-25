@@ -29,7 +29,7 @@ interface ConnectionStatus {
  */
 function ConnectionDot({ busy, color }: { busy: boolean; color: string }) {
   return busy ? (
-    <span className="inline-block h-2.5 w-2.5 shrink-0 animate-spin rounded-full border-2 border-emerald-500/30 border-t-emerald-400" />
+    <span className="inline-block h-2.5 w-2.5 shrink-0 animate-spin rounded-full border-2 border-status-success/30 border-t-status-success" />
   ) : (
     <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${color}`} />
   );
@@ -77,12 +77,12 @@ export function ConnectionStatusLight({ projectId, className }: ConnectionStatus
         const busy = busyKinds.has(key) || isActivityBusy(key);
         const color =
           conn?.state === "connected"
-            ? "bg-emerald-500"
+            ? "bg-status-success"
             : conn?.state === "disconnected"
-              ? "bg-red-500"
+              ? "bg-status-danger"
               : conn?.state === "unknown"
-                ? "bg-amber-500"
-                : "bg-zinc-700";
+                ? "bg-status-warning"
+                : "bg-fg-subtle";
         const title = conn
           ? `${label}: ${conn.providerName} — ${
               conn.state === "connected"
@@ -96,7 +96,7 @@ export function ConnectionStatusLight({ projectId, className }: ConnectionStatus
           <span key={key} className="flex items-center gap-1" title={title}>
             <ConnectionDot busy={busy} color={color} />
             <span
-              className="whitespace-nowrap text-[10px] text-zinc-400 truncate max-w-[100px]"
+              className="whitespace-nowrap text-10 text-fg-muted truncate max-w-[100px]"
               data-rail-collapsible
             >
               {label}

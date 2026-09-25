@@ -2,11 +2,11 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import {
-  parseThemeMode,
   type ResolvedTheme,
+  type ThemeMode,
+  parseThemeMode,
   resolveThemeMode,
   themeIdFor,
-  type ThemeMode,
 } from "./themes";
 
 /** @deprecated kept for existing call sites; equals the resolved palette. */

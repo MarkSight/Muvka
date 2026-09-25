@@ -115,7 +115,11 @@ function renderHighlighted(value: string, catalog: Map<string, boolean>): ReactN
   for (const part of parts) {
     if (part.type === "mention") {
       nodes.push(
-        <mark key={`m${key++}`} className="rounded bg-accent/25 text-accent" style={{ padding: 0 }}>
+        <mark
+          key={`m${key++}`}
+          className="rounded-mark bg-accent/25 text-accent"
+          style={{ padding: 0 }}
+        >
           <span className="opacity-40">@[asset:</span>
           {part.text.slice(8, -1)}
           <span className="opacity-40">]</span>
@@ -125,7 +129,7 @@ function renderHighlighted(value: string, catalog: Map<string, boolean>): ReactN
       nodes.push(
         <mark
           key={`u${key++}`}
-          className="rounded bg-red-500/20 text-red-300"
+          className="rounded-mark bg-status-danger-soft text-status-danger-fg"
           style={{ padding: 0 }}
         >
           {part.text}
@@ -135,7 +139,7 @@ function renderHighlighted(value: string, catalog: Map<string, boolean>): ReactN
       nodes.push(
         <mark
           key={`b${key++}`}
-          className="rounded bg-amber-400/15 text-amber-300"
+          className="rounded-mark bg-status-warning-soft text-status-warning-fg"
           style={{ padding: 0 }}
         >
           {part.text}
@@ -258,10 +262,8 @@ export function MentionTextarea({
   return (
     <div className="relative">
       {matches.length > 0 && (
-        <div className="absolute bottom-full left-0 right-0 z-30 mb-1 overflow-hidden rounded-md border border-edge bg-panel shadow-lg">
-          <p className="px-2 pt-1 text-[10px] uppercase tracking-wide text-zinc-600">
-            {t.mentionHint}
-          </p>
+        <div className="absolute bottom-full left-0 right-0 z-30 mb-1 overflow-hidden rounded-xl border border-line bg-raised shadow-menu">
+          <p className="px-2 pt-1 text-10 uppercase tracking-wide text-zinc-600">{t.mentionHint}</p>
           {matches.map((asset) => (
             <button
               key={asset.id}
@@ -300,7 +302,7 @@ export function MentionTextarea({
           {feedback.recognized.map((mention) => (
             <span
               key={`${mention.start}:${mention.end}`}
-              className="chip bg-emerald-400/10 text-emerald-200"
+              className="chip bg-status-success-soft text-status-success-fg"
             >
               {t.mentionResolved}: {mention.label}
             </span>
@@ -308,7 +310,7 @@ export function MentionTextarea({
           {feedback.unrecognized.map((mention) => (
             <span
               key={`${mention.start}:${mention.end}`}
-              className="chip bg-amber-400/10 text-amber-200"
+              className="chip bg-status-warning-soft text-status-warning-fg"
             >
               {t.mentionUnresolved}: {mention.text}
             </span>

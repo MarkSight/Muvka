@@ -24,7 +24,7 @@ export function PinnedContextCards({
   };
   return (
     <section className="space-y-1" aria-label={t.pinnedContext}>
-      <h3 className="text-xs font-semibold text-zinc-400">{t.pinnedContext}</h3>
+      <h3 className="text-xs font-medium text-zinc-400">{t.pinnedContext}</h3>
       {onSearchAndPin && (
         <div className="flex gap-1">
           <input
@@ -55,7 +55,7 @@ export function PinnedContextCards({
         cards.map((card) => (
           <div
             key={card.id}
-            className="flex items-center gap-2 rounded border border-edge px-2 py-1 text-xs"
+            className="flex items-center gap-2 rounded-lg border border-line px-2 py-1 text-xs"
           >
             <span className="min-w-0 flex-1 truncate">{card.label}</span>
             {onRemove && (

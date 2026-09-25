@@ -42,14 +42,14 @@ export function ErrorPage({
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-surface/90 p-4">
-      <div className="w-full max-w-md rounded-lg border border-edge bg-panel p-6 shadow-xl">
+      <div className="w-full max-w-md rounded-xl border border-line bg-panel p-6">
         <div className="mb-4 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-red-500/10">
-            <AlertTriangle className="h-5 w-5 text-red-400" />
+          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-status-danger-soft">
+            <AlertTriangle className="h-5 w-5 text-status-danger-fg" />
           </div>
-          <h1 className="text-lg font-semibold text-white">{title}</h1>
+          <h1 className="text-18 font-medium text-fg-heading">{title}</h1>
         </div>
-        <p className="mb-6 text-sm text-zinc-400">{message}</p>
+        <p className="mb-6 text-14 text-fg-muted">{message}</p>
 
         {/* Collapsible error details */}
         {error && (
@@ -57,7 +57,7 @@ export function ErrorPage({
             <button
               type="button"
               onClick={() => setShowDetails((v) => !v)}
-              className="mb-4 flex w-full items-center gap-2 rounded-md bg-panel/20 px-3 py-2 text-left text-xs text-zinc-500 hover:text-zinc-300"
+              className="mb-4 flex w-full items-center gap-2 rounded-lg bg-chip px-3 py-2 text-left text-12 text-fg-muted hover:text-fg"
               aria-expanded={showDetails}
               aria-controls="error-details-panel"
             >
@@ -71,22 +71,22 @@ export function ErrorPage({
             {showDetails && (
               <div
                 id="error-details-panel"
-                className="mb-4 max-h-48 overflow-auto rounded-md bg-panel/30 p-3 font-mono text-xs"
+                className="mb-4 max-h-48 overflow-auto rounded-lg bg-chip p-3 font-mono text-12"
               >
                 {error.message && (
                   <div className="mb-2">
-                    <span className="text-zinc-500">message: </span>
-                    <span className="text-red-300">{error.message}</span>
+                    <span className="text-fg-muted">message: </span>
+                    <span className="text-status-danger-fg">{error.message}</span>
                   </div>
                 )}
                 {error.digest && (
                   <div className="mb-2">
-                    <span className="text-zinc-500">digest: </span>
-                    <span className="text-zinc-300">{error.digest}</span>
+                    <span className="text-fg-muted">digest: </span>
+                    <span className="text-fg">{error.digest}</span>
                   </div>
                 )}
                 {error.stack && (
-                  <pre className="whitespace-pre-wrap break-all text-zinc-400">{error.stack}</pre>
+                  <pre className="whitespace-pre-wrap break-all text-fg-muted">{error.stack}</pre>
                 )}
               </div>
             )}
@@ -104,14 +104,14 @@ export function ErrorPage({
               {retryLabel}
             </button>
           )}
-          <Link href="/" className="btn-ghost inline-flex items-center gap-1.5">
+          <Link href="/" className="btn btn-outline inline-flex items-center gap-1.5">
             <Home className="h-4 w-4" />
             {goHomeLabel}
           </Link>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="btn-ghost inline-flex items-center gap-1.5"
+            className="btn btn-outline inline-flex items-center gap-1.5"
           >
             <RefreshCw className="h-4 w-4" />
             {refreshLabel}

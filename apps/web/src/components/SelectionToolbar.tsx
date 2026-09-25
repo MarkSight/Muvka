@@ -20,8 +20,11 @@ export function SelectionToolbar({
         ? t.rewriteScopeSentence
         : t.rewriteScopeParagraph;
   return (
-    <div className="flex items-center gap-1 rounded border border-edge bg-panel p-1" role="toolbar">
-      <span className="px-1 text-[10px] text-zinc-500">{label}</span>
+    <div
+      className="flex items-center gap-1 rounded-full border border-line bg-panel p-1"
+      role="toolbar"
+    >
+      <span className="px-1 text-10 text-zinc-500">{label}</span>
       <button
         type="button"
         className="btn-ghost px-2 py-1 text-xs"

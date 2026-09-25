@@ -74,19 +74,19 @@ function MultiSelectFilter<T extends string | number>({
     <div className="relative">
       <button
         type="button"
-        className="btn-ghost bg-panel px-2 py-1.5 text-xs"
+        className="btn-ghost btn-sm bg-panel"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
       >
         {label}
-        {activeCount > 0 && <span className="text-accent">({activeCount})</span>}
+        {activeCount > 0 && <span className="text-accent-fg">({activeCount})</span>}
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-30 mt-1 w-48 space-y-1 rounded-md border border-edge bg-panel p-2 shadow-lg">
+        <div className="absolute left-0 top-full z-30 mt-1 w-48 space-y-1 rounded-xl border border-line bg-raised p-2 shadow-menu">
           {options.map((option) => (
             <label
               key={String(option.value)}
-              className="flex items-center gap-2 rounded px-1 py-1 text-xs text-zinc-200 hover:bg-surface"
+              className="flex items-center gap-2 rounded-lg px-1 py-1 text-12 text-fg hover:bg-hover-on-panel"
             >
               <input
                 type="checkbox"
@@ -99,7 +99,7 @@ function MultiSelectFilter<T extends string | number>({
           {activeCount > 0 && (
             <button
               type="button"
-              className="btn-ghost w-full justify-center px-1 py-1 text-[11px]"
+              className="btn-ghost btn-xs w-full justify-center"
               onClick={onClear}
             >
               ×
@@ -144,14 +144,14 @@ export function CanvasToolbar({
   return (
     <div
       data-testid="canvas-toolbar"
-      className="flex flex-wrap items-center gap-2 border-b border-edge bg-panel px-2 py-1.5"
+      className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-2 py-1.5"
     >
-      <div className="flex items-center gap-1 rounded-md bg-surface p-0.5">
+      <div className="flex items-center gap-1 rounded-full bg-chip p-0.5" role="group">
         <button
           type="button"
           data-testid="canvas-view-waterfall"
           aria-pressed={viewMode === "waterfall"}
-          className={`px-2 py-1 text-xs ${viewMode === "waterfall" ? "btn" : "btn-ghost"}`}
+          className={`rounded-full px-2 py-1 text-12 ${viewMode === "waterfall" ? "btn" : "btn-ghost"}`}
           onClick={() => onViewModeChange("waterfall")}
         >
           {t.canvasViewWaterfall}
@@ -160,7 +160,7 @@ export function CanvasToolbar({
           type="button"
           data-testid="canvas-view-graph"
           aria-pressed={viewMode === "graph"}
-          className={`px-2 py-1 text-xs ${viewMode === "graph" ? "btn" : "btn-ghost"}`}
+          className={`rounded-full px-2 py-1 text-12 ${viewMode === "graph" ? "btn" : "btn-ghost"}`}
           onClick={() => onViewModeChange("graph")}
         >
           {t.canvasViewGraph}
@@ -189,11 +189,11 @@ export function CanvasToolbar({
       <div className="relative">
         <Search
           size={12}
-          className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-zinc-500"
+          className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-fg-subtle"
         />
         <input
           data-testid="canvas-search-input"
-          className="input py-1 pl-6 text-xs"
+          className="input py-1 pl-6 text-12"
           placeholder={t.canvasSearchPlaceholder}
           value={keyword}
           onChange={(event) => onKeywordChange(event.target.value)}
@@ -201,7 +201,7 @@ export function CanvasToolbar({
       </div>
 
       <div
-        className="flex items-center gap-1 rounded-md bg-surface p-0.5"
+        className="flex items-center gap-1 rounded-full bg-chip p-0.5"
         title={t.canvasDensityLabel}
       >
         {(["compact", "comfortable", "spacious"] as const).map((tier) => (
@@ -209,7 +209,7 @@ export function CanvasToolbar({
             key={tier}
             type="button"
             aria-pressed={density === tier}
-            className={`px-2 py-1 text-xs ${density === tier ? "btn" : "btn-ghost"}`}
+            className={`rounded-full px-2 py-1 text-12 ${density === tier ? "btn" : "btn-ghost"}`}
             onClick={() => onDensityChange(tier)}
           >
             {tier === "compact"
@@ -223,17 +223,20 @@ export function CanvasToolbar({
 
       <button
         type="button"
-        className="btn-ghost bg-surface px-2 py-1.5 text-xs"
+        className="btn-ghost btn-sm"
         title={tidyLabel}
+        aria-label={tidyLabel}
         onClick={onTidyLayout}
       >
         <LayoutGrid size={14} />
         {tidyLabel}
       </button>
+      {/* §5.2 图标按钮：本地化 aria-label + 可见 tooltip（下一步会发生什么） */}
       <button
         type="button"
-        className="btn-ghost bg-surface px-2 py-1.5 text-xs"
+        className="btn-ghost btn-sm"
         title={fitLabel}
+        aria-label={fitLabel}
         onClick={onFitView}
       >
         <Maximize size={14} />

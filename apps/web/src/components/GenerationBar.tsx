@@ -178,12 +178,12 @@ export function GenerationBar({
   }
 
   return (
-    <div className="space-y-2 rounded-md border border-edge bg-panel p-3 text-xs">
+    <div className="space-y-2 rounded-xl border border-line bg-panel p-3 text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1">
-          <span className="text-zinc-500">{t.genBarAspect}</span>
+          <span className="text-fg-subtle">{t.genBarAspect}</span>
           <select
-            className="rounded border border-edge bg-black/20 px-2 py-1 text-zinc-200"
+            className="input w-auto"
             value={aspect}
             onChange={(event) => setAspect(event.target.value)}
           >
@@ -195,9 +195,9 @@ export function GenerationBar({
           </select>
         </label>
         <label className="flex items-center gap-1">
-          <span className="text-zinc-500">{t.genBarDuration}</span>
+          <span className="text-fg-subtle">{t.genBarDuration}</span>
           <select
-            className="rounded border border-edge bg-black/20 px-2 py-1 text-zinc-200"
+            className="input w-auto"
             value={durationOrCount}
             onChange={(event) => setDurationOrCount(Number(event.target.value))}
           >
@@ -209,9 +209,9 @@ export function GenerationBar({
           </select>
         </label>
         <label className="flex items-center gap-1">
-          <span className="text-zinc-500">{t.genBarModel}</span>
+          <span className="text-fg-subtle">{t.genBarModel}</span>
           <select
-            className="rounded border border-edge bg-black/20 px-2 py-1 text-zinc-200"
+            className="input w-auto"
             value={modelRef}
             onChange={(event) => setModelRef(event.target.value)}
           >
@@ -223,25 +223,23 @@ export function GenerationBar({
           </select>
         </label>
         <label className="flex items-center gap-1">
-          <span className="text-zinc-500">{t.genBarCandidates}</span>
+          <span className="text-fg-subtle">{t.genBarCandidates}</span>
           <input
             type="number"
             min={1}
             max={16}
-            className="w-16 rounded border border-edge bg-black/20 px-2 py-1 text-zinc-200"
+            className="input w-16"
             value={candidateCount}
             onChange={(event) => setCandidateCount(clampCount(event.target.value))}
           />
         </label>
-        <div className="flex items-center gap-0.5 rounded border border-edge">
+        <div className="flex items-center gap-0.5 rounded-full border border-line p-0.5">
           {ENHANCE_MODES.map((mode) => (
             <button
               key={mode}
               type="button"
-              className={`px-2 py-1 ${
-                enhanceMode === mode
-                  ? "bg-accent/25 text-accent"
-                  : "text-zinc-500 hover:bg-zinc-800"
+              className={`rounded-full px-2 py-1 transition-colors ${
+                enhanceMode === mode ? "bg-chip text-fg-heading" : "text-fg-muted hover:text-fg"
               }`}
               onClick={() => setEnhanceMode(mode)}
             >
@@ -250,23 +248,15 @@ export function GenerationBar({
           ))}
         </div>
         <div className="ml-auto flex items-center gap-1">
-          <button
-            type="button"
-            className="chip bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
-            onClick={replayLast}
-          >
+          <button type="button" className="btn btn-secondary btn-xs" onClick={replayLast}>
             {t.genBarReplayLast}
           </button>
-          <button
-            type="button"
-            className="chip bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
-            onClick={restoreDefault}
-          >
+          <button type="button" className="btn btn-secondary btn-xs" onClick={restoreDefault}>
             {t.genBarRestoreDefault}
           </button>
           <button
             type="button"
-            className="chip bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+            className="btn btn-secondary btn-xs"
             onClick={() => setMoreOpen((open) => !open)}
           >
             {t.genBarMore}
@@ -275,10 +265,10 @@ export function GenerationBar({
       </div>
 
       {moreOpen && (
-        <div className="space-y-3 border-t border-edge pt-2">
+        <div className="space-y-3 border-t border-line pt-2">
           {activeCapabilities?.supportsNegativePrompt && (
             <label className="block space-y-1">
-              <span className="flex items-center gap-2 text-zinc-500">
+              <span className="flex items-center gap-2 text-fg-subtle">
                 <input
                   type="checkbox"
                   checked={negativePromptEnabled}
@@ -288,7 +278,7 @@ export function GenerationBar({
               </span>
               {negativePromptEnabled && (
                 <textarea
-                  className="w-full rounded border border-edge bg-black/20 px-2 py-1 text-zinc-200"
+                  className="input w-full resize-y"
                   rows={2}
                   value={negativePrompt}
                   onChange={(event) => setNegativePrompt(event.target.value)}
@@ -298,9 +288,9 @@ export function GenerationBar({
           )}
           {activeCapabilities?.referenceStrengthSupported && (
             <label className="flex items-center gap-2">
-              <span className="text-zinc-500">{t.slotStyle}</span>
+              <span className="text-fg-subtle">{t.slotStyle}</span>
               <select
-                className="rounded border border-edge bg-black/20 px-2 py-1 text-zinc-200"
+                className="input w-auto"
                 value={referenceStrength}
                 onChange={(event) => setReferenceStrength(event.target.value as ReferenceStrength)}
               >
@@ -315,14 +305,14 @@ export function GenerationBar({
           {activeCapabilities && activeCapabilities.promptLanguage !== "auto" && (
             <button
               type="button"
-              className="chip bg-accent/20 text-accent hover:bg-accent/30"
+              className="btn btn-secondary btn-xs"
               onClick={() => submit(true, activeCapabilities.promptLanguage === "zh" ? "zh" : "en")}
             >
               {t.genBarTranslationPreview}
             </button>
           )}
           <div>
-            <p className="mb-1 text-zinc-500">{t.genBarSplitSlots}</p>
+            <p className="mb-1 text-fg-subtle">{t.genBarSplitSlots}</p>
             <PromptSlotEditor text={value} onApply={onApplyText} />
           </div>
           <PromptPresetPanel
@@ -336,7 +326,7 @@ export function GenerationBar({
 
       <button
         type="button"
-        className="w-full rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
+        className="btn w-full"
         onClick={() =>
           submit(shouldProduceCandidate(enhanceMode, value.length, autoThreshold), null)
         }

@@ -61,15 +61,15 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
   return (
     <aside
       aria-label={t.queueTitle}
-      className="panel border-accent/40 bg-accent/10 p-3 text-sm shadow-lg"
+      className="panel border-accent bg-accent-soft p-3 text-sm shadow-menu"
     >
       <div className="flex items-start justify-between gap-3">
-        <p className="font-medium text-white">
+        <p className="font-medium text-fg-heading">
           {interpolate(t.resumeRecapMessage, { count: recap.items.length + recap.overflow })}
         </p>
         <button
           type="button"
-          className="-m-1 shrink-0 rounded p-1 text-lg leading-none text-zinc-400 hover:bg-accent/20 hover:text-white"
+          className="-m-1 shrink-0 rounded-full p-1 text-lg leading-none text-fg-muted hover:bg-accent-soft hover:text-fg-heading"
           aria-label={t.resumeRecapDismiss}
           title={t.resumeRecapDismiss}
           onClick={dismiss}
@@ -83,27 +83,27 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
           <li key={task.id}>
             <Link
               href={resolveTaskHref(projectId, task.relatedObject, task.payload)}
-              className="flex items-center gap-2 rounded-md px-2 py-1.5 text-zinc-300 hover:bg-accent/20 hover:text-white"
+              className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-fg hover:bg-accent-soft hover:text-fg-heading"
             >
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-medium text-zinc-200">
+                <span className="block truncate text-xs font-medium text-fg">
                   {taskDescription(t, task) ||
                     (t as Record<string, string>)[`taskType_${task.type}`] ||
                     task.type}
                 </span>
-                <span className="block truncate font-mono text-[10px] text-zinc-500">
+                <span className="block truncate font-mono text-10 text-fg-subtle">
                   {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
                 </span>
               </span>
               <StateChip state={task.state} error={task.failureReason} />
-              <span className="shrink-0 text-xs text-accent">{t.resumeRecapView}</span>
+              <span className="shrink-0 text-xs text-accent-fg">{t.resumeRecapView}</span>
             </Link>
           </li>
         ))}
       </ul>
 
       {recap.overflow > 0 && (
-        <p className="mt-2 text-xs text-zinc-400">
+        <p className="mt-2 text-xs text-fg-muted">
           {interpolate(t.resumeRecapOverflow, { count: recap.overflow })}
         </p>
       )}

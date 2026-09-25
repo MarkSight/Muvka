@@ -1,5 +1,6 @@
 "use client";
 
+import { MediaPreview } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import type { Dict } from "@/lib/i18n/dictionaries";
@@ -216,12 +217,12 @@ export default function DeliveryPage() {
     <div className="space-y-6">
       <header>
         <p className="text-xs uppercase tracking-wide text-accent">delivery</p>
-        <h1 className="text-lg font-semibold text-white">{t.delivery}</h1>
-        <p className="mt-1 text-sm text-zinc-500">{t.deliveryPageHint}</p>
+        <h1 className="text-lg font-medium text-fg-heading">{t.delivery}</h1>
+        <p className="mt-1 text-sm text-fg-subtle">{t.deliveryPageHint}</p>
       </header>
 
       {candidateSelection.error && (
-        <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
+        <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-sm text-status-danger-fg">
           {t.deliverySelectFailed}
         </div>
       )}
@@ -234,10 +235,10 @@ export default function DeliveryPage() {
 
       <section className="space-y-3" aria-labelledby="delivery-grid-heading">
         <div className="flex items-center justify-between gap-3">
-          <h2 id="delivery-grid-heading" className="text-base font-semibold text-white">
+          <h2 id="delivery-grid-heading" className="text-base font-medium text-fg-heading">
             {t.deliveryGridTitle}
           </h2>
-          <span className="text-xs text-zinc-500">
+          <span className="text-xs text-fg-subtle tabular-nums">
             {interpolateMessage(t.deliveryGridCount, {
               shown: visibleGroups.length,
               total: groups.length,
@@ -245,7 +246,7 @@ export default function DeliveryPage() {
           </span>
         </div>
         {visibleGroups.length === 0 ? (
-          <div className="panel p-5 text-sm text-zinc-400" data-testid="delivery-filter-empty">
+          <div className="panel p-5 text-sm text-fg-muted" data-testid="delivery-filter-empty">
             {t.deliveryFilterEmpty}
           </div>
         ) : (
@@ -506,7 +507,7 @@ function FilterSelect({
 }) {
   const { t } = useI18n();
   return (
-    <label className="space-y-1 text-xs text-zinc-400">
+    <label className="space-y-1 text-xs text-fg-muted">
       <span>{label}</span>
       <select
         aria-label={label}
@@ -548,11 +549,11 @@ function DeliveryEpisodeGroup({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="text-sm font-semibold text-zinc-200">
+          <h3 className="text-sm font-medium text-fg">
             {group.episode.name ||
               interpolateMessage(t.deliveryEpisodeFallbackName, { episode: group.episode.episode })}
           </h3>
-          <p className="mt-1 text-xs text-zinc-500">
+          <p className="mt-1 text-xs text-fg-subtle">
             {localizeOption(group.narrativeStyle)} · {localizeOption(group.stylePack)} ·{" "}
             {group.duration || t.deliveryDurationUnlabeled}
             {group.characters.length > 0 ? ` · ${group.characters.join("、")}` : ""}
@@ -587,17 +588,24 @@ function DeliveryCellView({
   selectionPending: boolean;
 }) {
   const { t } = useI18n();
+  // Same route param the page itself reads. Read here rather than threaded
+  // through a new prop so the migration stays className-only (P1).
+  const { projectId } = useParams<{ projectId: string }>();
   return (
     <div
-      className={`overflow-hidden rounded border bg-surface ${
-        cell.missing ? "border-dashed border-edge" : "border-edge"
+      className={`overflow-hidden rounded-xl border bg-surface ${
+        cell.missing ? "border-dashed border-line" : "border-line"
       }`}
       data-testid={`delivery-cell-${cell.aspect}`}
       data-delivery-cell-status={cell.missing ? "missing" : "selected"}
     >
       <div className="flex items-center justify-between gap-2 p-3">
-        <span className="text-sm font-semibold text-zinc-200">{aspectLabel(cell.aspect, t)}</span>
-        <span className={`text-xs ${cell.missing ? "text-amber-300" : "text-emerald-300"}`}>
+        <span className="text-sm font-medium text-fg">{aspectLabel(cell.aspect, t)}</span>
+        <span
+          className={`text-xs ${
+            cell.missing ? "text-status-warning-fg" : "text-status-success-fg"
+          }`}
+        >
           {cell.missing
             ? required
               ? cell.aspect === "9:16"
@@ -608,27 +616,25 @@ function DeliveryCellView({
         </span>
       </div>
       {cell.candidate?.filePath ? (
-        <video
-          className="aspect-video w-full bg-black object-contain"
-          controls
-          preload="metadata"
+        /* §7.3 F3 stage: MediaPreview is the single frame owner, so the delivery
+           preview no longer wraps raw media in its own `aspect-video` box
+           (2026-09-22 contract: pages must not re-apply aspect-ratio). */
+        <MediaPreview
+          projectId={projectId}
           src={cell.candidate.filePath}
-        >
-          <track
-            kind="captions"
-            srcLang="zh"
-            label={t.captionsTrackLabel}
-            src="data:text/vtt,WEBVTT"
-          />
-        </video>
+          kind="video"
+          ratio={cell.aspect}
+          frame="stage"
+          authorizedSrc
+        />
       ) : (
-        <div className="flex aspect-video items-center justify-center bg-black px-4 text-center text-sm text-zinc-500">
+        <div className="flex aspect-video items-center justify-center bg-letterbox px-4 text-center text-sm text-fg-subtle">
           {cell.candidate ? t.deliveryMediaPending : t.deliveryNoCandidate}
         </div>
       )}
       {cell.candidates.length > 0 && cell.track && (
-        <div className="space-y-2 border-t border-edge p-3" data-testid="delivery-candidates">
-          <p className="text-xs uppercase tracking-wide text-zinc-500">
+        <div className="space-y-2 border-t border-line p-3" data-testid="delivery-candidates">
+          <p className="text-xs uppercase tracking-wide text-fg-subtle">
             {t.deliveryCandidateVersions}
           </p>
           {cell.candidates.map((candidate) => {
@@ -637,16 +643,16 @@ function DeliveryCellView({
             return (
               <div
                 key={candidate.id}
-                className="flex items-center justify-between gap-2 rounded border border-edge/70 px-2 py-1.5"
+                className="flex items-center justify-between gap-2 rounded-lg border border-line/70 px-2 py-1.5"
                 data-testid={`delivery-candidate-${candidate.id}`}
               >
-                <span className="min-w-0 truncate text-xs text-zinc-400" title={candidate.id}>
+                <span className="min-w-0 truncate text-xs text-fg-muted" title={candidate.id}>
                   {candidate.id}
                 </span>
                 {selected ? (
                   <button
                     type="button"
-                    className="btn-ghost shrink-0 px-2 py-0.5 text-xs"
+                    className="btn-ghost btn-xs shrink-0"
                     disabled={selectionPending}
                     onClick={() => onSelectCandidate(cell.track?.id ?? "", null)}
                   >
@@ -656,7 +662,7 @@ function DeliveryCellView({
                   selectable && (
                     <button
                       type="button"
-                      className="btn-ghost shrink-0 px-2 py-0.5 text-xs"
+                      className="btn-ghost btn-xs shrink-0"
                       disabled={selectionPending}
                       onClick={() => onSelectCandidate(cell.track?.id ?? "", candidate.id)}
                     >
@@ -681,11 +687,16 @@ function DeliveryStatusBadge({ status }: { status: DeliveryStatus }) {
     processing: t.deliveryStatus_processing,
     blocked: t.deliveryStatus_blocked,
   };
+  // §2.4 / D-006 five states: complete→success, processing→running, blocked→danger,
+  // missing→neutral (not generated yet, no colour).
+  const tone: Record<DeliveryStatus, string> = {
+    complete: "border-status-success-border bg-status-success-soft text-status-success-fg",
+    processing: "border-status-running-border bg-status-running-soft text-status-running-fg",
+    blocked: "border-status-danger-border bg-status-danger-soft text-status-danger-fg",
+    missing: "border-line bg-chip text-fg-muted",
+  };
   return (
-    <span
-      className="rounded border border-edge px-2 py-1 text-xs text-zinc-300"
-      data-testid="delivery-status"
-    >
+    <span className={`chip border ${tone[status]}`} data-testid="delivery-status">
       {labels[status]}
     </span>
   );
@@ -711,11 +722,11 @@ function DeliveryQualityWall({
   return (
     <section className="space-y-4" aria-labelledby="delivery-quality-heading">
       <div>
-        <p className="text-xs uppercase tracking-wide text-accent">quality lifecycle</p>
-        <h2 id="delivery-quality-heading" className="mt-1 text-base font-semibold text-white">
+        <p className="text-xs uppercase tracking-wide text-accent-fg">quality lifecycle</p>
+        <h2 id="delivery-quality-heading" className="mt-1 text-base font-medium text-fg-heading">
           {t.deliveryQualityTitle}
         </h2>
-        <p className="mt-1 text-sm text-zinc-500">{t.deliveryQualityHint}</p>
+        <p className="mt-1 text-sm text-fg-subtle">{t.deliveryQualityHint}</p>
       </div>
       <DeliveryTimelinePanel timelines={timelines} projectId={projectId} />
       <div className="grid gap-4 xl:grid-cols-2">
@@ -789,12 +800,12 @@ function DeliveryTimelinePanel({
     <section className="panel space-y-3 p-4" aria-labelledby="delivery-timeline-heading">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h3 id="delivery-timeline-heading" className="text-sm font-semibold text-zinc-200">
+          <h3 id="delivery-timeline-heading" className="text-sm font-medium text-fg">
             {t.deliveryTimelineTitle}
           </h3>
-          <p className="mt-1 text-xs text-zinc-500">{t.deliveryTimelineHint}</p>
+          <p className="mt-1 text-xs text-fg-subtle">{t.deliveryTimelineHint}</p>
         </div>
-        <span className="text-xs text-zinc-500">
+        <span className="text-xs text-fg-subtle tabular-nums">
           {interpolateMessage(t.deliveryTimelineCount, { count: timelines.length })}
         </span>
       </div>
@@ -807,14 +818,14 @@ function DeliveryTimelinePanel({
             return (
               <article
                 key={timeline.id}
-                className="rounded border border-edge/70 p-3"
+                className="rounded-lg border border-line/70 p-3"
                 data-testid={`delivery-timeline-${timeline.id}`}
                 data-timeline-status={status}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="text-sm text-zinc-200">{timeline.timelineKey}</p>
-                    <p className="mt-1 text-xs text-zinc-500">
+                    <p className="text-sm text-fg">{timeline.timelineKey}</p>
+                    <p className="mt-1 text-xs text-fg-subtle">
                       {timeline.aspectRatio} · {timeline.locale} ·{" "}
                       {interpolateMessage(t.deliveryTimelineItems, {
                         count: timeline.items?.length ?? 0,
@@ -829,7 +840,7 @@ function DeliveryTimelinePanel({
                   <QualityBadge status={status} />
                 </div>
                 {(timeline.staleReason || timeline.errorCode) && (
-                  <p className="mt-2 text-xs text-amber-200">
+                  <p className="mt-2 text-xs text-status-warning-fg">
                     {timeline.staleReason
                       ? interpolateMessage(t.deliveryTimelineStaleReason, {
                           reason: timeline.staleReason,
@@ -857,7 +868,7 @@ function DeliveryTimelinePanel({
                     </button>
                     {outcomes[timeline.id]?.ok &&
                       (outcomes[timeline.id]?.unmapped?.length ?? 0) > 0 && (
-                        <p className="text-xs text-amber-300">
+                        <p className="text-xs text-status-warning-fg">
                           {t.deliveryEditingProjectExportUnmapped.replace(
                             "{fields}",
                             (outcomes[timeline.id]?.unmapped ?? [])
@@ -867,7 +878,7 @@ function DeliveryTimelinePanel({
                         </p>
                       )}
                     {outcomes[timeline.id]?.ok === false && (
-                      <p className="text-xs text-red-400">
+                      <p className="text-xs text-status-danger-fg">
                         {t.deliveryEditingProjectExportMissing.replace(
                           "{items}",
                           (outcomes[timeline.id]?.missing ?? [])
@@ -892,10 +903,10 @@ function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
   return (
     <section className="panel space-y-3 p-4" aria-labelledby="delivery-gate-heading">
       <div>
-        <h3 id="delivery-gate-heading" className="text-sm font-semibold text-zinc-200">
+        <h3 id="delivery-gate-heading" className="text-sm font-medium text-fg">
           {t.deliveryGateTitle}
         </h3>
-        <p className="mt-1 text-xs text-zinc-500">{t.deliveryGateHint}</p>
+        <p className="mt-1 text-xs text-fg-subtle">{t.deliveryGateHint}</p>
       </div>
       {gates.length === 0 ? (
         <QualityEmpty label={t.deliveryGateEmpty} />
@@ -904,16 +915,16 @@ function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
           {gates.map((gate) => (
             <article
               key={gate.id}
-              className="rounded border border-edge/70 p-3"
+              className="rounded-lg border border-line/70 p-3"
               data-testid={`delivery-gate-${gate.id}`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="min-w-0 truncate text-xs text-zinc-400" title={gate.candidateId}>
+                <p className="min-w-0 truncate text-xs text-fg-muted" title={gate.candidateId}>
                   {gate.candidateId}
                 </p>
                 <QualityBadge status={gate.applicability === "stale" ? "stale" : gate.status} />
               </div>
-              <p className="mt-1 text-xs text-zinc-500">
+              <p className="mt-1 text-xs text-fg-subtle">
                 {gate.applicability === "current"
                   ? t.deliveryGateCurrent
                   : gate.applicability === "stale"
@@ -923,7 +934,7 @@ function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
                       : t.deliveryGateUnchecked}
               </p>
               {gate.manualDecision && (
-                <p className="mt-2 text-xs text-zinc-300">
+                <p className="mt-2 text-xs text-fg">
                   {interpolateMessage(t.deliveryGateManualDecision, {
                     reviewer: gate.manualDecision.reviewer || t.deliveryGateNoReviewer,
                     reason: gate.manualDecision.reason || t.deliveryGateNoReason,
@@ -931,7 +942,7 @@ function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
                 </p>
               )}
               {gate.checks && gate.checks.length > 0 && (
-                <ul className="mt-2 space-y-1 text-xs text-zinc-500">
+                <ul className="mt-2 space-y-1 text-xs text-fg-subtle">
                   {gate.checks.map((check) => (
                     <li key={check.id}>
                       {check.source}/{check.id}：{qualityStatusLabel(check.status, t)}
@@ -953,10 +964,10 @@ function DeliveryProfilePanel({ profiles }: { profiles: DeliveryProfileView[] })
   return (
     <section className="panel space-y-3 p-4" aria-labelledby="delivery-profile-heading">
       <div>
-        <h3 id="delivery-profile-heading" className="text-sm font-semibold text-zinc-200">
+        <h3 id="delivery-profile-heading" className="text-sm font-medium text-fg">
           {t.deliveryProfileTitle}
         </h3>
-        <p className="mt-1 text-xs text-zinc-500">{t.deliveryProfileHint}</p>
+        <p className="mt-1 text-xs text-fg-subtle">{t.deliveryProfileHint}</p>
       </div>
       {profiles.length === 0 ? (
         <QualityEmpty label={t.deliveryProfileEmpty} />
@@ -965,20 +976,20 @@ function DeliveryProfilePanel({ profiles }: { profiles: DeliveryProfileView[] })
           {profiles.map((profile) => (
             <article
               key={profile.id}
-              className="rounded border border-edge/70 p-3"
+              className="rounded-lg border border-line/70 p-3"
               data-testid={`delivery-profile-${profile.id}`}
             >
-              <p className="text-sm text-zinc-200">{profile.id}</p>
-              <p className="mt-1 text-xs text-zinc-500">
+              <p className="text-sm text-fg">{profile.id}</p>
+              <p className="mt-1 text-xs text-fg-subtle tabular-nums">
                 {profile.aspectRatio} · {profile.resolution.width}×{profile.resolution.height}
               </p>
-              <p className="mt-1 text-xs text-zinc-400">
+              <p className="mt-1 text-xs text-fg-muted">
                 {profile.mode === "master_reframe"
                   ? t.deliveryProfileMasterReframe
                   : t.deliveryProfileNative}
               </p>
               {profile.safeArea && (
-                <p className="mt-1 text-xs text-zinc-500">
+                <p className="mt-1 text-xs text-fg-subtle">
                   {interpolateMessage(t.deliveryProfileSafeArea, {
                     left: Math.round(profile.safeArea.left * 100),
                     top: Math.round(profile.safeArea.top * 100),
@@ -999,10 +1010,10 @@ function DeliveryVariantPanel({ variants }: { variants: DeliveryVariantGroupView
   return (
     <section className="panel space-y-3 p-4" aria-labelledby="delivery-variant-heading">
       <div>
-        <h3 id="delivery-variant-heading" className="text-sm font-semibold text-zinc-200">
+        <h3 id="delivery-variant-heading" className="text-sm font-medium text-fg">
           {t.deliveryVariantTitle}
         </h3>
-        <p className="mt-1 text-xs text-zinc-500">{t.deliveryVariantHint}</p>
+        <p className="mt-1 text-xs text-fg-subtle">{t.deliveryVariantHint}</p>
       </div>
       {variants.length === 0 ? (
         <QualityEmpty label={t.deliveryVariantEmpty} />
@@ -1011,21 +1022,21 @@ function DeliveryVariantPanel({ variants }: { variants: DeliveryVariantGroupView
           {variants.map((variant) => (
             <article
               key={variant.id}
-              className="rounded border border-edge/70 p-3"
+              className="rounded-lg border border-line/70 p-3"
               data-testid={`delivery-variant-${variant.id}`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-sm text-zinc-200">{variant.groupKey}</p>
-                  <p className="mt-1 text-xs text-zinc-500">
+                  <p className="text-sm text-fg">{variant.groupKey}</p>
+                  <p className="mt-1 text-xs text-fg-subtle">
                     {interpolateMessage(t.deliveryVariantAxis, { axis: variant.axis })}
                   </p>
                 </div>
                 <QualityBadge status={variant.status} />
               </div>
               <div className="mt-3 overflow-x-auto">
-                <table className="w-full min-w-[620px] text-left text-xs text-zinc-400">
-                  <thead className="text-zinc-500">
+                <table className="w-full min-w-[620px] text-left text-xs text-fg-muted tabular-nums">
+                  <thead className="text-fg-subtle">
                     <tr>
                       <th className="pb-2 pr-3">{t.deliveryVariantColMember}</th>
                       <th className="pb-2 pr-3">{t.deliveryVariantColCandidate}</th>
@@ -1037,7 +1048,7 @@ function DeliveryVariantPanel({ variants }: { variants: DeliveryVariantGroupView
                   </thead>
                   <tbody>
                     {(variant.members ?? []).map((member) => (
-                      <tr key={member.id} className="border-t border-edge/50">
+                      <tr key={member.id} className="border-t border-line/50">
                         <td className="py-2 pr-3">
                           {member.isWinner
                             ? t.deliveryVariantPromoted
@@ -1067,14 +1078,14 @@ function DeliveryVariantPanel({ variants }: { variants: DeliveryVariantGroupView
                 </table>
               </div>
               {variant.winnerMemberId ? (
-                <p className="mt-2 text-xs text-emerald-200">
+                <p className="mt-2 text-xs text-status-success-fg">
                   {interpolateMessage(t.deliveryVariantWinner, {
                     reviewer: variant.winnerReviewer || t.deliveryGateNoReviewer,
                     reason: variant.winnerReason || t.deliveryGateNoReason,
                   })}
                 </p>
               ) : (
-                <p className="mt-2 text-xs text-zinc-500">{t.deliveryVariantNoWinner}</p>
+                <p className="mt-2 text-xs text-fg-subtle">{t.deliveryVariantNoWinner}</p>
               )}
             </article>
           ))}
@@ -1086,15 +1097,30 @@ function DeliveryVariantPanel({ variants }: { variants: DeliveryVariantGroupView
 
 function QualityEmpty({ label }: { label: string }) {
   return (
-    <p className="rounded border border-dashed border-edge p-3 text-xs text-zinc-500">{label}</p>
+    <p className="rounded-lg border border-dashed border-line p-3 text-xs text-fg-subtle">
+      {label}
+    </p>
   );
 }
 
 function QualityBadge({ status }: { status: string }) {
   const { t } = useI18n();
+  // §2.4 / D-006: the delivery gate/variant status is one of the five registered
+  // states, so the badge takes the matching status triple rather than a neutral
+  // chip. Unknown codes fall back to the neutral queued treatment.
+  const tone: Record<string, string> = {
+    succeeded: "border-status-success-border bg-status-success-soft text-status-success-fg",
+    passed: "border-status-success-border bg-status-success-soft text-status-success-fg",
+    running: "border-status-running-border bg-status-running-soft text-status-running-fg",
+    pending: "border-status-running-border bg-status-running-soft text-status-running-fg",
+    awaiting: "border-status-awaiting-border bg-status-awaiting-soft text-status-awaiting-fg",
+    stale: "border-status-awaiting-border bg-status-awaiting-soft text-status-awaiting-fg",
+    failed: "border-status-danger-border bg-status-danger-soft text-status-danger-fg",
+    blocked: "border-status-danger-border bg-status-danger-soft text-status-danger-fg",
+  };
   return (
     <span
-      className="rounded border border-edge px-2 py-1 text-xs text-zinc-300"
+      className={`chip border ${tone[status] ?? "border-line bg-chip text-fg-muted"}`}
       data-quality-status={status}
     >
       {qualityStatusLabel(status, t)}
@@ -1180,10 +1206,10 @@ function DeliveryStatePanel({
 }) {
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold text-white">{title}</h1>
+      <h1 className="text-lg font-medium text-fg-heading">{title}</h1>
       <div className="panel space-y-3 p-5" data-testid="delivery-state">
         {children}
-        {message && <p className="text-sm text-zinc-400">{message}</p>}
+        {message && <p className="text-sm text-fg-muted">{message}</p>}
         {action}
       </div>
     </div>

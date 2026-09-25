@@ -27,7 +27,7 @@ export function FeedbackStack() {
   return (
     <div
       data-feedback-stack
-      className="pointer-events-none fixed bottom-16 right-4 z-40 max-w-[calc(100vw-2rem)] flex flex-col gap-2"
+      className="pointer-events-none fixed bottom-16 right-4 z-menu max-w-[min(480px,calc(100vw-2rem))] flex flex-col gap-2"
       aria-label={t.feedbackLabel}
     >
       {visible.map((entry) => (

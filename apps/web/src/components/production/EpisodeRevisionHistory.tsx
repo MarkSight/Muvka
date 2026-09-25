@@ -98,11 +98,11 @@ export function EpisodeRevisionHistory({
     : 0;
 
   return (
-    <section className="space-y-3 rounded-lg border border-neutral-800 bg-neutral-950 p-4">
+    <section className="space-y-3 rounded-xl border border-line bg-panel p-4">
       <header>
-        <h2 className="text-sm font-semibold text-neutral-100">{labels.title}</h2>
+        <h2 className="text-sm font-medium text-fg-heading">{labels.title}</h2>
         {history.data ? (
-          <p className="text-xs text-neutral-400">
+          <p className="text-xs text-fg-muted">
             {labels.retention(history.data.retention.automaticLimit)}
           </p>
         ) : null}
@@ -110,14 +110,14 @@ export function EpisodeRevisionHistory({
       <div className="flex gap-2">
         <input
           aria-label={labels.savePointName}
-          className="min-w-0 flex-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-sm"
+          className="input min-w-0 flex-1"
           maxLength={200}
           onChange={(event) => setNote(event.target.value)}
           placeholder={labels.savePointName}
           value={note}
         />
         <button
-          className="rounded bg-blue-600 px-3 py-1 text-sm disabled:opacity-50"
+          className="btn"
           disabled={!note.trim() || save.isPending}
           onClick={() => save.mutate()}
           type="button"
@@ -125,14 +125,14 @@ export function EpisodeRevisionHistory({
           {labels.createSavePoint}
         </button>
       </div>
-      {history.isLoading ? <p className="text-sm text-neutral-400">{labels.loading}</p> : null}
-      {history.error ? <p className="text-sm text-red-400">{labels.loadFailed}</p> : null}
+      {history.isLoading ? <p className="text-sm text-fg-muted">{labels.loading}</p> : null}
+      {history.error ? <p className="text-sm text-status-danger-fg">{labels.loadFailed}</p> : null}
       <ol className="space-y-2">
         {history.data?.revisions.map((row) => (
-          <li className="rounded border border-neutral-800 p-2" key={row.id}>
+          <li className="rounded-lg border border-line p-2" key={row.id}>
             <div className="flex items-center justify-between gap-2">
               <button
-                className="text-left text-sm text-neutral-200"
+                className="text-left text-sm text-fg"
                 onClick={() => setSelected(row.id)}
                 type="button"
               >
@@ -140,7 +140,7 @@ export function EpisodeRevisionHistory({
                 {new Date(row.createdAt).toLocaleString()}
               </button>
               <button
-                className="rounded border border-amber-700 px-2 py-1 text-xs text-amber-300 disabled:opacity-50"
+                className="btn-outline btn-xs text-status-warning-fg"
                 disabled={restore.isPending}
                 onClick={async () => {
                   if (await onConfirmRestore(row)) restore.mutate(row.id);
@@ -155,6 +155,7 @@ export function EpisodeRevisionHistory({
       </ol>
       <div className="flex justify-between">
         <button
+          className="btn-outline btn-xs"
           disabled={previous.length === 0}
           onClick={() => {
             const stack = previous.slice();
@@ -167,6 +168,7 @@ export function EpisodeRevisionHistory({
           {labels.previousPage}
         </button>
         <button
+          className="btn-outline btn-xs"
           disabled={!history.data?.nextCursor}
           onClick={() => {
             setSelected(null);
@@ -179,11 +181,11 @@ export function EpisodeRevisionHistory({
         </button>
       </div>
       {selected && diff ? (
-        <p className="text-xs text-neutral-400">
-          {labels.diffSummary(changed, diff.opaque.length)}
-        </p>
+        <p className="text-xs text-fg-muted">{labels.diffSummary(changed, diff.opaque.length)}</p>
       ) : null}
-      {restore.error ? <p className="text-sm text-red-400">{labels.restoreFailed}</p> : null}
+      {restore.error ? (
+        <p className="text-sm text-status-danger-fg">{labels.restoreFailed}</p>
+      ) : null}
     </section>
   );
 }

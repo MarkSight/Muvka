@@ -8,7 +8,7 @@ export default function CanvasLoading() {
   return (
     <div className="flex h-[calc(100vh-3rem)] flex-col gap-3">
       <div className="flex items-center gap-3">
-        <h1 className="shrink-0 text-lg font-semibold text-white">{t.canvas}</h1>
+        <h1 className="shrink-0 text-18 font-medium text-fg-heading">{t.canvas}</h1>
         <div className="input h-9 min-w-56 max-w-96 flex-1 opacity-60" />
       </div>
       <LoadingPanel label={t.loading} className="min-h-0 flex-1" />

@@ -80,8 +80,8 @@ export function AccountDock({ projectId }: { projectId?: string }) {
         aria-busy="true"
         aria-label={t.accountLoading}
       >
-        <div className="h-6 w-6 animate-pulse rounded-full bg-zinc-700" />
-        <div className="h-3 w-20 animate-pulse rounded bg-zinc-700" />
+        <div className="h-6 w-6 animate-pulse rounded-full bg-chip" />
+        <div className="h-3 w-20 animate-pulse rounded-full bg-chip" />
       </output>
     );
   }
@@ -90,7 +90,7 @@ export function AccountDock({ projectId }: { projectId?: string }) {
   if (isError || !user) {
     // D-006 / D-014: same contrast class as the menu role line — zinc-500 is
     // 3.0:1 in the light theme and 3.65:1 in the dark one; zinc-400 clears AA.
-    return <div className="px-2 text-xs text-zinc-400">{t.notSignedIn}</div>;
+    return <div className="px-2 text-xs text-fg-muted">{t.notSignedIn}</div>;
   }
 
   const initials = user.name?.slice(0, 2) ?? "??";
@@ -101,24 +101,24 @@ export function AccountDock({ projectId }: { projectId?: string }) {
         <button
           ref={triggerRef}
           type="button"
-          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800/60 hover:text-white"
+          className="flex w-full items-center gap-2 rounded-full px-2 py-1.5 text-sm text-fg-muted hover:bg-hover-on-panel hover:text-fg-heading"
           onClick={() => setMenuOpen(!menuOpen)}
           aria-expanded={menuOpen}
           aria-label={t.account}
         >
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-700 text-xs font-medium text-zinc-300">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-chip text-xs font-medium text-fg-muted">
             {initials}
           </span>
           <span className="flex-1 truncate text-left" data-rail-collapsible>
             {user.name}
           </span>
           {user.role && user.role !== "user" && (
-            <span className="text-[10px] uppercase text-zinc-400" data-rail-collapsible>
+            <span className="text-10 uppercase text-fg-muted" data-rail-collapsible>
               {user.role}
             </span>
           )}
           {user.preview && (
-            <span className="text-[10px] uppercase text-amber-400" data-rail-collapsible>
+            <span className="text-10 uppercase text-status-warning-fg" data-rail-collapsible>
               {t.previewMode}
             </span>
           )}
@@ -136,10 +136,10 @@ export function AccountDock({ projectId }: { projectId?: string }) {
             className="popover absolute bottom-full left-0 mb-1 w-56"
           >
             {/* User info header */}
-            <div className="border-b border-edge px-3 py-2">
-              <p className="text-sm font-medium text-white">{user.name}</p>
+            <div className="border-b border-line px-3 py-2">
+              <p className="text-sm font-medium text-fg-heading">{user.name}</p>
               {/* D-014 / axe: 3.65:1 with zinc-500; zinc-400 clears 4.5:1 in both themes. */}
-              <p className="text-xs text-zinc-400">
+              <p className="text-xs text-fg-muted">
                 {user.role === "admin" ? t.admin : t.member}
                 {user.preview ? ` (${t.previewMode})` : ""}
               </p>
@@ -153,8 +153,8 @@ export function AccountDock({ projectId }: { projectId?: string }) {
                 radiogroup aren't valid `menuitem` content, so they stay
                 outside the `role="menu"` block below (D-014/axe), same
                 treatment as AdminPreview. */}
-            <div className="border-b border-edge px-2 py-1.5">
-              <label className="flex items-center gap-2 px-1 text-sm text-zinc-400">
+            <div className="border-b border-line px-2 py-1.5">
+              <label className="flex items-center gap-2 px-1 text-sm text-fg-muted">
                 <span>{t.language}</span>
                 <select
                   className="input ml-auto py-0.5 text-xs"
@@ -172,13 +172,13 @@ export function AccountDock({ projectId }: { projectId?: string }) {
             </div>
 
             {/* Theme mode: 系统/深色/浅色 three-way segmented control (T-E01-F03-003). */}
-            <div className="border-b border-edge px-2 py-1.5">
-              <div className="flex items-center gap-2 px-1 text-sm text-zinc-400">
+            <div className="border-b border-line px-2 py-1.5">
+              <div className="flex items-center gap-2 px-1 text-sm text-fg-muted">
                 <span>{t.theme}</span>
                 <div
                   role="radiogroup"
                   aria-label={t.theme}
-                  className="ml-auto flex items-center gap-0.5 rounded-full bg-zinc-800/60 p-0.5"
+                  className="ml-auto flex items-center gap-0.5 rounded-full bg-chip p-0.5"
                 >
                   {THEME_MODE_OPTIONS.map(({ mode: optionMode, icon: Icon, labelKey }) => (
                     <button
@@ -190,8 +190,8 @@ export function AccountDock({ projectId }: { projectId?: string }) {
                       title={t[labelKey]}
                       className={`flex h-6 w-6 items-center justify-center rounded-full ${
                         mode === optionMode
-                          ? "bg-zinc-700 text-white"
-                          : "text-zinc-400 hover:text-zinc-200"
+                          ? "bg-raised text-fg-heading"
+                          : "text-fg-muted hover:text-fg"
                       }`}
                       onClick={() => setMode(optionMode)}
                     >
@@ -205,7 +205,7 @@ export function AccountDock({ projectId }: { projectId?: string }) {
             <div role="menu" aria-label={t.accountMenu}>
               <button
                 type="button"
-                className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-sm text-zinc-400 hover:bg-zinc-800/60 hover:text-white"
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-fg-muted hover:bg-hover-on-panel hover:text-fg-heading"
                 role="menuitem"
                 onClick={() => {
                   setSettingsOpen(true);
@@ -218,7 +218,7 @@ export function AccountDock({ projectId }: { projectId?: string }) {
 
               <button
                 type="button"
-                className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-sm text-red-400 hover:bg-red-950/40 hover:text-red-300"
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-status-danger-fg hover:bg-status-danger-soft"
                 role="menuitem"
                 onClick={handleLogout}
               >

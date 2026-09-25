@@ -45,7 +45,10 @@ describe("mediaGridMinColumn (B4, §7.4)", () => {
   it("falls back to the 1:1 row for unknown or illegal ratios", () => {
     expect(mediaGridMinColumn("adaptive", "desktop")).toEqual({ minPx: 200, singleColumn: false });
     expect(mediaGridMinColumn("0:0", "desktop")).toEqual({ minPx: 200, singleColumn: false });
-    expect(mediaGridMinColumn("not-a-ratio", "mobile")).toEqual({ minPx: 156, singleColumn: false });
+    expect(mediaGridMinColumn("not-a-ratio", "mobile")).toEqual({
+      minPx: 156,
+      singleColumn: false,
+    });
   });
 
   it("maps a non-catalog ratio to the nearest catalog aspect by aspect value", () => {
@@ -60,12 +63,18 @@ describe("stageFrameSize (§7.5)", () => {
   it("constrains a portrait aspect by the box height", () => {
     // aspect 9/16 = 0.5625; width = min(400, 0.5625*800) = 450 -> clamped to 400 by box width;
     // so width stays 400 and height = 400/0.5625 = 711.11 -> 711.
-    expect(stageFrameSize(9 / 16, { width: 400, height: 800 })).toEqual({ width: 400, height: 711 });
+    expect(stageFrameSize(9 / 16, { width: 400, height: 800 })).toEqual({
+      width: 400,
+      height: 711,
+    });
   });
 
   it("constrains a landscape aspect by the box width", () => {
     // aspect 16/9 = 1.778; width = min(800, 1.778*300) = min(800, 533.3) = 533 -> height = 533/1.778 = 300.
-    expect(stageFrameSize(16 / 9, { width: 800, height: 300 })).toEqual({ width: 533, height: 300 });
+    expect(stageFrameSize(16 / 9, { width: 800, height: 300 })).toEqual({
+      width: 533,
+      height: 300,
+    });
   });
 
   it("treats non-finite or non-positive aspect as 16:9", () => {

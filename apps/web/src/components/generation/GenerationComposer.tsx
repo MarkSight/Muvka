@@ -67,7 +67,7 @@ import {
 } from "lucide-react";
 import { type ChangeEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ComposerPolish } from "./ComposerPolish";
-import { AspectGlyph, ComposerPopover, RadioChoices } from "./ComposerPopover";
+import { AspectGlyphMark, ComposerPopover, RadioChoices } from "./ComposerPopover";
 import { ComposerReferenceStage } from "./ComposerReferenceStage";
 import { referenceRoleLabel } from "./ReferenceTray";
 import {
@@ -217,12 +217,13 @@ function modeHint(t: Dict, mode: CreationGenerationMode): string {
   }
 }
 
-const ASPECT_PRIORITY = ["9:16", "16:9", "1:1", "3:4", "4:3", "21:9", "adaptive"];
-
-function aspectPriority(aspect: string): number {
-  const index = ASPECT_PRIORITY.indexOf(aspect);
-  return index < 0 ? ASPECT_PRIORITY.length - 1 : index;
-}
+/*
+ * §7.1: the aspect picker order is owned by `sortAspects` (catalog order, with
+ * `adaptive` always first) and reaches this component already sorted through
+ * `aspectOptionsFor`. The local "most-used ratios first, adaptive last"
+ * priority list was removed here — it re-sorted that catalog result and put
+ * `adaptive` last, contradicting B2.
+ */
 
 function tierNoteLabel(t: Dict, note: ResolutionTierNote | undefined): string | undefined {
   switch (note) {
@@ -481,10 +482,9 @@ export function GenerationComposer(props: GenerationComposerProps) {
   const submitUnavailable =
     props.submitPending === true || issues.length > 0 || conflicts.length > 0;
 
-  // Most-used comic-drama ratios first; "adaptive" (follow the input) last.
-  const aspectChoices = modeCapability
-    ? [...aspectOptionsFor(modeCapability)].sort((a, b) => aspectPriority(a) - aspectPriority(b))
-    : [];
+  // §7.1/B2: `aspectOptionsFor` already returns the catalog order with
+  // `adaptive` first — never re-sort here.
+  const aspectChoices = modeCapability ? aspectOptionsFor(modeCapability) : [];
   const resolutionChoices = modeCapability ? resolutionOptionsFor(modeCapability) : [];
   const currentAspect = video
     ? video.aspect
@@ -895,7 +895,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
               conflict={chipConflict("aspect")}
               static={aspectChoices.length === 1 && aspectChoices[0] === currentAspect}
               valueText={aspectText}
-              icon={<AspectGlyph aspect={currentAspect} size={16} />}
+              icon={<AspectGlyphMark aspect={currentAspect} size={16} />}
               value={aspectText}
             >
               {(close) => (
@@ -910,7 +910,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
                   choices={aspectChoices.map((aspect) => ({
                     value: aspect,
                     label: aspect === "adaptive" ? t.generationComposerAspectAdaptive : aspect,
-                    visual: <AspectGlyph aspect={aspect} size={30} />,
+                    visual: <AspectGlyphMark aspect={aspect} size={30} />,
                   }))}
                 />
               )}

@@ -35,24 +35,26 @@ export function AdminPreview() {
     <div className="space-y-1">
       <button
         type="button"
-        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
-          previewing ? "bg-amber-500/10 text-amber-300" : "text-zinc-400 hover:text-zinc-200"
+        className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm ${
+          previewing
+            ? "bg-status-warning-soft text-status-warning-fg"
+            : "text-fg-muted hover:text-fg"
         } disabled:opacity-50`}
         disabled={toggle.isPending}
         onClick={() => toggle.mutate()}
       >
-        <span className={previewing ? "text-amber-300" : "text-zinc-500"}>
+        <span className={previewing ? "text-status-warning-fg" : "text-fg-subtle"}>
           {previewing ? "👁" : "👤"}
         </span>
         {labels[locale][previewing ? 1 : 0]}
         {previewing && (
-          <span className="ml-auto text-[10px] uppercase tracking-wide text-amber-400/70">
+          <span className="ml-auto text-10 uppercase tracking-wide text-status-warning-fg/70">
             preview
           </span>
         )}
       </button>
       {toggle.error && (
-        <p role="alert" className="px-2 text-[10px] text-red-400">
+        <p role="alert" className="px-2 text-10 text-status-danger-fg">
           {toggle.error.message}
         </p>
       )}

@@ -95,12 +95,12 @@ export function ProductionWorkspace(props: {
                 key={stage.kind}
                 className={`production-stage-chip ${
                   stage.status === "completed"
-                    ? "text-emerald-400"
+                    ? "text-status-success-fg"
                     : stage.status === "running"
-                      ? "text-blue-400"
+                      ? "text-status-running-fg"
                       : stage.status === "failed"
-                        ? "text-red-400"
-                        : "text-zinc-500"
+                        ? "text-status-danger-fg"
+                        : "text-fg-subtle"
                 }`}
                 data-stage-kind={stage.kind}
                 data-stage-status={stage.status}

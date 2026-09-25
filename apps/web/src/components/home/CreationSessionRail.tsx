@@ -214,13 +214,13 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
       <ul className="flex min-h-0 flex-1 list-none flex-col gap-0.5 overflow-y-auto p-2 pt-0">
         {props.loadError && props.items.length > 0 && (
           <li className="px-2 py-2" data-rail-cached-stale="true">
-            <div className="rounded-md border border-amber-900/50 bg-amber-950/20 px-2 py-1.5 text-[11px] text-amber-300">
+            <div className="rounded-lg border border-status-warning-border bg-status-warning-soft px-2 py-1.5 text-11 text-status-warning-fg">
               {t.creationHomeRailStale}
             </div>
             {props.onRetryLoad && (
               <button
                 type="button"
-                className="mt-1 w-full rounded-md px-2 py-1 text-left text-[11px] text-amber-300 hover:bg-amber-950/30"
+                className="mt-1 w-full rounded-lg px-2 py-1 text-left text-11 text-status-warning-fg hover:bg-status-warning-soft"
                 onClick={props.onRetryLoad}
               >
                 {t.retry}
@@ -259,8 +259,8 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
                   </RailIconButton>
                 </form>
               ) : deleting ? (
-                <div className="flex min-h-11 flex-wrap items-center gap-1 rounded-md border border-red-500/30 bg-red-500/10 px-2 py-1">
-                  <span className="min-w-0 flex-1 text-xs text-red-100">
+                <div className="flex min-h-11 flex-wrap items-center gap-1 rounded-lg border border-status-danger-border bg-status-danger-soft px-2 py-1">
+                  <span className="min-w-0 flex-1 text-xs text-status-danger-fg">
                     {t.creationHomeDeleteConfirm}
                   </span>
                   <RailIconButton
@@ -315,7 +315,7 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
                       <Star
                         size={13}
                         aria-hidden="true"
-                        className={item.favorite ? "fill-current text-amber-400" : ""}
+                        className={item.favorite ? "fill-current text-status-warning-fg" : ""}
                       />
                     </RailIconButton>
                     <RailIconButton
@@ -345,13 +345,13 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
         })}
         {props.items.length === 0 && props.loadError && (
           <li className="px-2 py-3" data-rail-load-error="true">
-            <div className="rounded-md border border-amber-900/50 bg-amber-950/20 px-2 py-2 text-xs text-amber-300">
+            <div className="rounded-lg border border-status-warning-border bg-status-warning-soft px-2 py-2 text-xs text-status-warning-fg">
               {t.creationHomeRailUnavailable}
             </div>
             {props.onRetryLoad && (
               <button
                 type="button"
-                className="mt-1 w-full rounded-md border border-edge px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-900"
+                className="mt-1 w-full rounded-lg border border-line px-2 py-1 text-xs text-fg hover:bg-hover-on-panel"
                 onClick={props.onRetryLoad}
               >
                 {t.retry}

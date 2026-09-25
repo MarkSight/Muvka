@@ -57,7 +57,7 @@ export function PromptPresetPanel({
     <div className="space-y-3 text-xs">
       <div className="flex items-center gap-2">
         <input
-          className="input min-w-0 flex-1 rounded border border-edge bg-black/20 px-2 py-1 text-zinc-200"
+          className="input min-w-0 flex-1 rounded-full border border-line bg-black/20 px-2 py-1 text-zinc-200"
           placeholder={t.genBarPresetName}
           value={presetName}
           onChange={(event) => setPresetName(event.target.value)}
@@ -82,7 +82,7 @@ export function PromptPresetPanel({
               <li key={preset.name} className="flex items-center gap-2">
                 <button
                   type="button"
-                  className="flex-1 truncate rounded border border-edge bg-black/20 px-2 py-1 text-left text-zinc-300 hover:bg-accent/10"
+                  className="flex-1 truncate rounded-full border border-line bg-black/20 px-2 py-1 text-left text-zinc-300 hover:bg-accent/10"
                   title={preset.text}
                   onClick={() => onUseText(preset.text)}
                 >
@@ -90,7 +90,7 @@ export function PromptPresetPanel({
                 </button>
                 <button
                   type="button"
-                  className="text-zinc-600 hover:text-red-300"
+                  className="text-zinc-600 hover:text-status-danger-fg"
                   onClick={() => {
                     deletePreset(projectId, preset.name);
                     reload();
@@ -114,7 +114,7 @@ export function PromptPresetPanel({
               <li key={`${index}-${entry.slice(0, 8)}`}>
                 <button
                   type="button"
-                  className="w-full truncate rounded border border-edge bg-black/20 px-2 py-1 text-left text-zinc-300 hover:bg-accent/10"
+                  className="w-full truncate rounded-full border border-line bg-black/20 px-2 py-1 text-left text-zinc-300 hover:bg-accent/10"
                   title={entry}
                   onClick={() => onUseText(entry)}
                 >

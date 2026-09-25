@@ -144,3 +144,53 @@ describe("WorkspaceTabs unsaved draft protection (D-008)", () => {
     expect(screen.queryByTestId("workspace-load-error")).toBeNull();
   });
 });
+
+/*
+ * §5.5 Tab 与分段控件：页面级 tab（WorkspaceTabs）是 pill tab —— 激活态用
+ * `.tab-active`（底 `--mal-chip` + `--mal-text-heading`），未激活透明
+ * `--mal-text-secondary`，且**不用底边下划线**（存量下划线样式已迁移）。
+ * §5.1：pill 圆角为 `rounded-full`，不得退回被禁止的 `rounded-md`。
+ */
+describe("WorkspaceTabs pill tab（§5.5 / §5.1）", () => {
+  beforeEach(() => {
+    apiMock.mockReset();
+    apiMock.mockResolvedValue({ workspace: null });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  function tabElements(): HTMLElement[] {
+    return TABS.map((tab) => screen.getByRole("button", { name: tab.label }));
+  }
+
+  it("激活 tab 用 .tab-active，其余 tab 不激活，且都是 pill 形状", async () => {
+    renderTabs();
+    await screen.findByRole("button", { name: "Edit" });
+
+    const [skeleton, strategy] = tabElements() as [HTMLElement, HTMLElement];
+    // 首个 tab 默认激活。
+    expect(skeleton.className).toContain("tab-active");
+    expect(strategy.className).not.toContain("tab-active");
+    // 两个 tab 都是 pill（§5.1 pill 档）。
+    expect(skeleton.className).toContain("rounded-full");
+    expect(strategy.className).toContain("rounded-full");
+    // 不得使用禁止的 rounded-md / 下划线激活语言。
+    expect(skeleton.className).not.toContain("rounded-md");
+    expect(strategy.className).not.toContain("rounded-md");
+  });
+
+  it("切换 tab 后激活态转移，且不使用底边下划线表达激活", async () => {
+    renderTabs();
+    await screen.findByRole("button", { name: "Edit" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Strategy" }));
+    const [skeleton, strategy] = tabElements() as [HTMLElement, HTMLElement];
+    expect(strategy.className).toContain("tab-active");
+    expect(skeleton.className).not.toContain("tab-active");
+    // §5.5：不用底边下划线（border-b / underline）表达激活。
+    expect(strategy.className).not.toContain("border-b");
+    expect(strategy.className).not.toContain("underline");
+  });
+});

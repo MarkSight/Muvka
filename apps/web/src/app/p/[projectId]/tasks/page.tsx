@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useConfirm } from "@/components/ConfirmDialog";
 import { LoadingPanel } from "@/components/StageLoadingShell";
@@ -89,18 +89,18 @@ export default function TasksPage() {
     [tasks.data?.tasks],
   );
   // Failed-task selection lives here (not inside FailedBatchActions) so the
-  // checkboxes can sit on the table rows they actually select — the batch bar
+  // checkboxes can sit on the table rows they actually select â€” the batch bar
   // only shows the select-all + retry action.
   const failedSelection = useSelection(failedTasks.map((task) => task.id));
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-lg font-semibold text-white">{t.tasks}</h1>
+        <h1 className="text-20 font-medium text-fg-heading">{t.tasks}</h1>
         {hasUnfinished && (
           <button
             type="button"
-            className="btn-ghost inline-flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1 text-xs"
+            className="btn-ghost btn-sm inline-flex items-center gap-1.5 whitespace-nowrap"
             disabled={cancelAll.isPending}
             onClick={() => cancelAll.mutate()}
           >
@@ -125,7 +125,7 @@ export default function TasksPage() {
             key={value}
             type="button"
             aria-pressed={filter === value}
-            className={filter === value ? "btn text-xs" : "btn-ghost text-xs"}
+            className={filter === value ? "btn btn-sm" : "btn-ghost btn-sm"}
             onClick={() => setFilter(value ?? "all")}
           >
             {label}
@@ -133,14 +133,14 @@ export default function TasksPage() {
         ))}
       </div>
       {(tasks.isError || retry.isError || cancelTask.isError || cancelAll.isError) && (
-        <p role="alert" className="text-sm text-red-300">
+        <p role="alert" className="text-sm text-status-danger-fg">
           {t.operationFailed}
         </p>
       )}
       <div className="panel overflow-x-auto">
         <FailedBatchActions projectId={projectId} tasks={failedTasks} selection={failedSelection} />
         <table className="w-full min-w-[800px] text-left text-xs">
-          <thead className="text-zinc-500">
+          <thead className="text-fg-subtle">
             <tr>
               <th className="w-8 px-3 py-2" />
               <th className="truncate overflow-hidden min-w-[110px] whitespace-nowrap px-3 py-2 font-medium">
@@ -159,7 +159,7 @@ export default function TasksPage() {
               <th className="w-28 px-3 py-2 font-medium" />
             </tr>
           </thead>
-          <tbody className="divide-y divide-edge">
+          <tbody className="divide-y divide-line">
             {tasks.isLoading && (
               <tr>
                 <td colSpan={7} className="p-0">
@@ -186,14 +186,14 @@ export default function TasksPage() {
                         />
                       )}
                     </td>
-                    <td className="truncate min-w-[110px] whitespace-nowrap px-3 py-2 text-zinc-400">
+                    <td className="truncate min-w-[110px] whitespace-nowrap px-3 py-2 text-fg-muted">
                       {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
                     </td>
-                    <td className="px-3 py-2 text-zinc-200">
+                    <td className="px-3 py-2 text-fg">
                       {taskDescription(t, task)}
                       {task.failureReason && <TaskFailureDetails reason={task.failureReason} />}
                     </td>
-                    <td className="max-w-40 px-3 py-2 text-zinc-400">
+                    <td className="max-w-40 px-3 py-2 text-fg-muted">
                       <span className="block truncate" title={task.model ?? undefined}>
                         {formatTaskModel(task.model)}
                       </span>
@@ -201,17 +201,17 @@ export default function TasksPage() {
                     <td className="truncate whitespace-nowrap px-3 py-2">
                       <StateChip state={task.state} />
                       {task.retryCount > 0 && (
-                        <span className="ml-1 text-zinc-500">×{task.retryCount + 1}</span>
+                        <span className="ml-1 text-fg-subtle">Ã—{task.retryCount + 1}</span>
                       )}
                     </td>
-                    <td className="truncate whitespace-nowrap px-3 py-2 text-zinc-500">
+                    <td className="truncate whitespace-nowrap px-3 py-2 text-fg-subtle">
                       <TaskMetadata task={task} />
                     </td>
                     <td className="w-28 px-3 py-2 text-right">
                       {isUnfinished(task) && (
                         <button
                           type="button"
-                          className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 text-xs"
+                          className="btn-ghost btn-xs inline-flex items-center gap-1 whitespace-nowrap"
                           disabled={cancelTask.isPending}
                           onClick={() => cancelTask.mutate(task.id)}
                         >
@@ -226,7 +226,7 @@ export default function TasksPage() {
                       {task.state === "failed" && (
                         <button
                           type="button"
-                          className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 text-xs"
+                          className="btn-ghost btn-xs inline-flex items-center gap-1 whitespace-nowrap"
                           disabled={retry.isPending}
                           onClick={() => retry.mutate(task.id)}
                         >
@@ -249,7 +249,7 @@ export default function TasksPage() {
                   (filter === "active" ? isUnfinished(task) : task.state === filter),
               ) && (
                 <tr>
-                  <td colSpan={7} className="p-6 text-center text-zinc-500">
+                  <td colSpan={7} className="p-6 text-center text-fg-subtle">
                     {t.uiNoMatchingTasks}
                   </td>
                 </tr>
@@ -290,7 +290,7 @@ function FailedBatchActions({
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
-  // A cost/duration quote is type-specific — derive it from the SELECTED tasks
+  // A cost/duration quote is type-specific â€” derive it from the SELECTED tasks
   // (not from the first failed row), and report count only when the selection
   // mixes types, so the confirm message never misdescribes the batch.
   const selectedTasks = tasks.filter((task) => selection.selected.has(task.id));
@@ -332,8 +332,8 @@ function FailedBatchActions({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-3 border-b border-edge px-3 py-2 text-xs">
-      <label className="inline-flex items-center gap-2 text-zinc-300">
+    <div className="flex flex-wrap items-center gap-3 border-b border-line px-3 py-2 text-xs">
+      <label className="inline-flex items-center gap-2 text-fg-muted">
         <input
           type="checkbox"
           aria-label={t.selectAllRows}
@@ -348,15 +348,15 @@ function FailedBatchActions({
       </label>
       <button
         type="button"
-        className="btn-ghost px-2 py-1"
+        className="btn-ghost btn-xs"
         disabled={busy || selectedIds.length === 0}
         onClick={() => void retrySelected()}
       >
         {t.queueRetrySelected}
       </button>
-      <span className="text-zinc-500">{summary.loading ? t.loading : ""}</span>
+      <span className="text-fg-subtle">{summary.loading ? t.loading : ""}</span>
       {failed && (
-        <p role="alert" className="text-red-300">
+        <p role="alert" className="text-status-danger-fg">
           {t.operationFailed}
         </p>
       )}
@@ -376,7 +376,7 @@ function TaskLiveStream({ projectId, task }: { projectId: string; task: TaskRow 
   return (
     <tr>
       <td colSpan={7} className="px-3 pb-3">
-        <div className="max-h-48 overflow-y-auto rounded border border-edge bg-surface p-2">
+        <div className="max-h-48 overflow-y-auto rounded-lg border border-line bg-surface p-2">
           {stream.items.length > 0 ? (
             <StreamingItemList
               items={stream.items}
@@ -399,8 +399,8 @@ function TaskStreamItem({ item }: { item: unknown }) {
   }
   return (
     <span>
-      <span className="text-zinc-200">{formatted.primary}</span>
-      {formatted.secondary && <span className="text-zinc-500"> - {formatted.secondary}</span>}
+      <span className="text-fg">{formatted.primary}</span>
+      {formatted.secondary && <span className="text-fg-subtle"> - {formatted.secondary}</span>}
     </span>
   );
 }

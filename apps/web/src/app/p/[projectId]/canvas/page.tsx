@@ -92,7 +92,7 @@ function LegacyCanvasPage({ projectId }: { projectId: string }) {
   return (
     <div className="flex h-[calc(100vh-3rem)] flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="shrink-0 text-lg font-semibold text-white">{t.canvas}</h1>
+        <h1 className="shrink-0 text-18 font-medium text-fg-heading">{t.canvas}</h1>
         {rows.length > 0 && (
           <EpisodeSelect
             value={episodeId ?? ""}
@@ -106,7 +106,7 @@ function LegacyCanvasPage({ projectId }: { projectId: string }) {
       {episodes.isLoading ? (
         <LoadingPanel label={t.loading} className="min-h-0 flex-1" />
       ) : rows.length === 0 ? (
-        <div className="panel p-4 text-sm text-zinc-500">{t.noEpisodes}</div>
+        <div className="panel p-4 text-14 text-fg-subtle">{t.noEpisodes}</div>
       ) : !episodeId ? null : (
         <div className="min-h-0 flex-1">
           <InfiniteCanvas
@@ -159,11 +159,11 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
   const text = t as unknown as Record<string, string>;
   return (
     <div className="flex h-[calc(100vh-3rem)] min-h-0 flex-col gap-3">
-      <h1 className="shrink-0 text-lg font-semibold text-white">{t.canvas}</h1>
+      <h1 className="shrink-0 text-18 font-medium text-fg-heading">{t.canvas}</h1>
       {episodes.isLoading ? (
         <LoadingPanel label={t.loading} className="min-h-0 flex-1" />
       ) : rows.length === 0 ? (
-        <div className="panel p-4 text-sm text-zinc-500">{t.noEpisodes}</div>
+        <div className="panel p-4 text-14 text-fg-subtle">{t.noEpisodes}</div>
       ) : (
         <div className="flex min-h-0 flex-1 gap-3">
           <aside
@@ -171,7 +171,7 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
             className="panel w-64 shrink-0 overflow-y-auto p-2"
             aria-label={t.canvas}
           >
-            <div className="mb-2 px-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">
+            <div className="mb-2 px-2 text-12 font-medium uppercase tracking-wide text-fg-subtle">
               {t.canvas}
             </div>
             <div className="space-y-1">
@@ -184,13 +184,14 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
                     key={clip.id}
                     type="button"
                     data-testid="promo-clip-selector-item"
-                    className={`flex w-full items-center gap-2 rounded-md p-2 text-left transition ${episodeId === clip.id ? "bg-accent/15 ring-1 ring-accent" : "hover:bg-surface"}`}
+                    className={`flex w-full items-center gap-2 rounded-xl p-2 text-left transition-colors ${episodeId === clip.id ? "bg-accent-soft ring-1 ring-accent" : "hover:bg-hover"}`}
                     aria-pressed={episodeId === clip.id}
                     onClick={() => setEpisodeId(clip.id)}
                   >
                     <div
                       data-testid="promo-clip-thumbnail"
-                      className="h-12 w-16 shrink-0 overflow-hidden rounded border border-edge bg-surface"
+                      /* §7.3 F0 微缩略：48×64 的列表首帧，用登记形状 4px。 */
+                      className="h-12 w-16 shrink-0 overflow-hidden rounded-keycap border border-line bg-surface"
                     >
                       {thumbnail ? (
                         <MediaPreview
@@ -203,23 +204,27 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
                           className="h-full w-full"
                         />
                       ) : (
-                        <div className="flex h-full items-center justify-center text-[10px] text-zinc-600">
+                        <div className="flex h-full items-center justify-center text-10 text-fg-disabled">
                           {t.canvasThumbnailPlaceholder}
                         </div>
                       )}
                     </div>
-                    <span className="min-w-0 flex-1 truncate text-xs text-zinc-200">
+                    <span className="min-w-0 flex-1 truncate text-12 text-fg">
                       {clip.name ||
                         interpolateMessage(t.canvasClipFallbackName, { episode: clip.episode })}
                     </span>
                     <span
                       data-testid="clip-completion-badge"
-                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
+                      /* §2.4 D-006 状态五态：blocked → danger，done → success，
+                          其余沿用中性（processing 由 clipCompletionLabel 承担文案）。 */
+                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-10 ${
                         state === "blocked"
-                          ? "bg-red-950 text-red-300"
+                          ? "bg-status-danger-soft text-status-danger-fg"
                           : state === "done"
-                            ? "bg-emerald-950 text-emerald-300"
-                            : "bg-surface text-zinc-400"
+                            ? "bg-status-success-soft text-status-success-fg"
+                            : state === "processing"
+                              ? "bg-status-running-soft text-status-running-fg"
+                              : "bg-chip text-fg-muted"
                       }`}
                     >
                       {clipCompletionLabel(t, state)}

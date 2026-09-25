@@ -50,13 +50,13 @@ export function PromptSlotEditor({
   const preview = slotsToText(slots);
 
   return (
-    <div className="space-y-2 rounded-md border border-edge bg-panel p-3">
+    <div className="space-y-2 rounded-xl border border-line bg-panel p-3">
       <div className="grid grid-cols-2 gap-2">
         {PROMPT_SLOT_KEYS.map((key) => (
           <label key={key} className="flex flex-col gap-1 text-xs">
             <span className="text-zinc-500">{t[SLOT_LABEL_KEY[key]]}</span>
             <input
-              className="input w-full rounded border border-edge bg-black/20 px-2 py-1 text-zinc-200"
+              className="input w-full rounded-full border border-line bg-black/20 px-2 py-1 text-zinc-200"
               value={slots[key] ?? ""}
               onChange={(event) => setSlots((prev) => ({ ...prev, [key]: event.target.value }))}
             />
@@ -71,7 +71,7 @@ export function PromptSlotEditor({
       </div>
       <button
         type="button"
-        className="w-full rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
+        className="w-full rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
         onClick={() => onApply(preview)}
       >
         {t.genBarApplySlots}

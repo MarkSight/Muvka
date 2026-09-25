@@ -20,7 +20,9 @@ describe("CanvasAssetConnectionLabel", () => {
 
     expect(html).toContain("角色 ");
     expect(html).toContain("@王自如");
-    expect(html).toContain("text-sky-300");
+    // §2.4 / §11.1: 资产名高亮是信息蓝语义对，不是退役的 sky 原色。
+    expect(html).toContain("text-accent-fg");
+    expect(html).not.toContain("text-sky-300");
     expect(html).toContain('title="@王自如"');
     expect(html).not.toContain("internal-asset-id-42");
   });

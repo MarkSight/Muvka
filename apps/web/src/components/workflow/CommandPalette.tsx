@@ -168,7 +168,7 @@ export function CommandPalette({
   let flatIndex = 0;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-6 pt-[12vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--mal-overlay-modal)] p-6 pt-[12vh]"
       role="presentation"
     >
       <button
@@ -179,32 +179,32 @@ export function CommandPalette({
       />
       <dialog
         open
-        className="panel relative z-10 w-full max-w-2xl overflow-hidden border border-zinc-700 shadow-2xl"
+        className="panel relative z-10 w-full max-w-2xl overflow-hidden border border-line shadow-modal"
         aria-label={text("workflowCommandOpen", "Command palette")}
       >
-        <div className="flex items-center gap-3 border-b border-zinc-800 px-4 py-3">
-          <Search className="h-4 w-4 text-zinc-500" aria-hidden="true" />
+        <div className="flex items-center gap-3 border-b border-line px-4 py-3">
+          <Search className="h-4 w-4 text-fg-subtle" aria-hidden="true" />
           <input
             ref={inputRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={text("workflowSearchPlaceholder", "Search this project")}
-            className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-zinc-600"
+            className="min-w-0 flex-1 bg-transparent text-sm text-fg-heading outline-none placeholder:text-fg-placeholder"
             aria-label={text("workflowSearchPlaceholder", "Search this project")}
           />
-          <kbd className="hidden items-center gap-1 rounded border border-zinc-700 px-1.5 py-0.5 text-[10px] text-zinc-500 sm:flex">
+          <kbd className="hidden items-center gap-1 rounded-keycap border border-line px-1.5 py-0.5 text-10 text-fg-subtle sm:flex">
             <Command className="h-3 w-3" aria-hidden="true" />K
           </kbd>
         </div>
 
         <div className="max-h-[55vh] overflow-y-auto p-2">
           {failed ? (
-            <p className="px-3 py-8 text-center text-sm text-amber-300">
+            <p className="px-3 py-8 text-center text-sm text-status-warning-fg">
               {text("workflowGuideCommandPaletteUnavailable", "Search is temporarily unavailable.")}
             </p>
           ) : query.trim().length < MIN_QUERY_LENGTH ? (
             <>
-              <p className="px-3 pb-2 pt-1 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+              <p className="px-3 pb-2 pt-1 text-11 font-medium uppercase tracking-wider text-fg-subtle">
                 {recentItems.length
                   ? text("workflowGuideCommandPaletteRecent", "Recent")
                   : text("workflowGuideCommandPaletteQuickNav", "Quick Navigation")}
@@ -220,7 +220,7 @@ export function CommandPalette({
                   />
                 ))
               ) : (
-                <p className="px-3 py-8 text-center text-sm text-zinc-500">
+                <p className="px-3 py-8 text-center text-sm text-fg-subtle">
                   {text(
                     "workflowGuideCommandPaletteNoQuery",
                     "Start typing to search this project.",
@@ -229,13 +229,13 @@ export function CommandPalette({
               )}
             </>
           ) : !items.length ? (
-            <p className="px-3 py-8 text-center text-sm text-zinc-500">
+            <p className="px-3 py-8 text-center text-sm text-fg-subtle">
               {text("workflowGuideCommandPaletteEmpty", "No results. Try another search term.")}
             </p>
           ) : (
             groups.map((group) => (
               <section key={group.kind} className="mb-2 last:mb-0">
-                <h2 className="px-3 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                <h2 className="px-3 pb-1 pt-2 text-11 font-medium uppercase tracking-wider text-fg-subtle">
                   {text(groupLabelKey(group.kind), group.kind)}
                   {group.truncated ? " · …" : ""}
                 </h2>
@@ -255,7 +255,7 @@ export function CommandPalette({
             ))
           )}
         </div>
-        <div className="flex items-center gap-3 border-t border-zinc-800 px-4 py-2 text-[10px] text-zinc-600">
+        <div className="flex items-center gap-3 border-t border-line px-4 py-2 text-10 text-fg-subtle">
           <span className="inline-flex items-center gap-1">
             <ArrowUp className="h-3 w-3" />
             <ArrowDown className="h-3 w-3" /> {t.confirmAction}
@@ -294,15 +294,15 @@ function SearchResultButton({
   return (
     <button
       type="button"
-      className={`flex w-full items-start gap-3 rounded px-3 py-2 text-left ${selected ? "bg-zinc-800" : "hover:bg-zinc-900"}`}
+      className={`flex w-full items-start gap-3 rounded-lg px-3 py-2 text-left ${selected ? "bg-hover-on-panel" : "hover:bg-hover"}`}
       onClick={onClick}
       onMouseEnter={onMouseEnter}
     >
-      <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400" aria-hidden="true" />
+      <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
       <span className="min-w-0">
-        <span className="block truncate text-sm text-zinc-100">{item.title}</span>
+        <span className="block truncate text-sm text-fg-heading">{item.title}</span>
         {item.subtitle ? (
-          <span className="block truncate text-xs text-zinc-500">{item.subtitle}</span>
+          <span className="block truncate text-xs text-fg-subtle">{item.subtitle}</span>
         ) : null}
       </span>
     </button>

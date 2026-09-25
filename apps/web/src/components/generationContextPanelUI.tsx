@@ -35,7 +35,7 @@ export function GenerationContextPanel({
   const toggleButton = (key: keyof typeof included) => (
     <button
       type="button"
-      className="btn-ghost px-1 text-[10px]"
+      className="btn-ghost px-1 text-10"
       onClick={() => toggle(key)}
       aria-pressed={included[key]}
     >
@@ -44,11 +44,11 @@ export function GenerationContextPanel({
   );
   return (
     <section
-      className="space-y-3 rounded border border-edge bg-panel p-3"
+      className="space-y-3 rounded-xl border border-line bg-panel p-3"
       aria-label={t.pinnedContext}
     >
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold">{t.pinnedContext}</h2>
+        <h2 className="text-sm font-medium">{t.pinnedContext}</h2>
         {onVisibleChange && (
           <button
             type="button"
@@ -59,7 +59,7 @@ export function GenerationContextPanel({
           </button>
         )}
       </div>
-      <div className="rounded border border-edge p-2">
+      <div className="rounded-lg border border-line p-2">
         <div className="flex items-center justify-between text-xs text-zinc-500">
           <span>{memLabel}</span>
           {toggleButton("mem")}
@@ -74,7 +74,7 @@ export function GenerationContextPanel({
           </ul>
         )}
       </div>
-      <div className="rounded border border-edge p-2">
+      <div className="rounded-lg border border-line p-2">
         <div className="flex items-center justify-between">
           <span className="text-xs text-zinc-500">{t.pinnedContext}</span>
           {toggleButton("pinned")}

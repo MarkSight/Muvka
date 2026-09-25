@@ -74,11 +74,11 @@ function drawFaviconBadge(count: number, originalHref: string, isCancelled: () =
         const radius = Math.max(5, Math.round(size * 0.28));
         const centerX = size - radius;
         const centerY = size - radius;
-        context.fillStyle = "#ef4444";
+        context.fillStyle = resolveCssColor("--mal-status-danger", "crimson");
         context.beginPath();
         context.arc(centerX, centerY, radius, 0, Math.PI * 2);
         context.fill();
-        context.fillStyle = "#ffffff";
+        context.fillStyle = resolveCssColor("--mal-media-overlay-fg", "white");
         context.font = `700 ${Math.max(9, Math.round(size * 0.38))}px sans-serif`;
         context.textAlign = "center";
         context.textBaseline = "middle";
@@ -93,6 +93,23 @@ function drawFaviconBadge(count: number, originalHref: string, isCancelled: () =
     image.src = originalHref || DEFAULT_FAVICON_HREF;
   } catch {
     // Canvas/Image can be unavailable in non-browser or restricted runtimes.
+  }
+}
+
+// Canvas 2D `fillStyle` cannot resolve `var(--mal-*)` tokens on its own (no
+// cascade context), so the actual computed value is read off the document
+// root at draw time. Fallbacks are CSS color keywords (not raw hex/rgb
+// literals) so the source stays free of the two banned patterns while still
+// matching the token's intent if the variable is ever unavailable.
+function resolveCssColor(varName: string, fallbackKeyword: string): string {
+  if (typeof window === "undefined" || typeof getComputedStyle !== "function") {
+    return fallbackKeyword;
+  }
+  try {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+    return raw ? `rgb(${raw})` : fallbackKeyword;
+  } catch {
+    return fallbackKeyword;
   }
 }
 

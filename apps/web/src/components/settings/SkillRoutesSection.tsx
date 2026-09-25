@@ -82,7 +82,7 @@ export function SkillRoutesSection() {
   });
 
   if (!data.data) {
-    return <div className="p-4 text-sm text-neutral-400">{t.loading}</div>;
+    return <div className="p-4 text-sm text-fg-muted">{t.loading}</div>;
   }
   const slots = Object.values(data.data.slots);
   const routes = data.data.routes;
@@ -92,10 +92,10 @@ export function SkillRoutesSection() {
     const dimensionSet = new Set(declaration.ladder.flat());
     return (
       <div className="space-y-3 p-1" data-testid="skill-route-editor">
-        <h3 className="text-sm font-semibold">
+        <h3 className="text-sm font-medium">
           {editing.id ? t.skillRouteEdit : t.skillRouteNew} · {slotLabel(t, editing.slot)}
         </h3>
-        <p className="text-xs text-neutral-400">
+        <p className="text-xs text-fg-muted">
           {t.skillRouteLadder}：
           {declaration.ladder.map((level) => `[${level.join(" + ")}]`).join(" → ")}
         </p>
@@ -103,9 +103,9 @@ export function SkillRoutesSection() {
           {SKILL_ROUTE_DIMENSIONS.filter((dimension) => dimensionSet.has(dimension)).map(
             (dimension) => (
               <label key={dimension} className="text-xs">
-                <span className="mb-1 block text-neutral-400">{dimensionLabel(t, dimension)}</span>
+                <span className="mb-1 block text-fg-muted">{dimensionLabel(t, dimension)}</span>
                 <input
-                  className="w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-sm"
+                  className="input"
                   value={editing[dimension] ?? ""}
                   onChange={(event) =>
                     setEditing({ ...editing, [dimension]: event.target.value || null })
@@ -115,9 +115,9 @@ export function SkillRoutesSection() {
             ),
           )}
           <label className="text-xs">
-            <span className="mb-1 block text-neutral-400">{t.skillRouteSkill}</span>
+            <span className="mb-1 block text-fg-muted">{t.skillRouteSkill}</span>
             <input
-              className="w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-sm"
+              className="input"
               list="skill-route-skill-names"
               value={editing.skillName}
               onChange={(event) => setEditing({ ...editing, skillName: event.target.value })}
@@ -129,10 +129,10 @@ export function SkillRoutesSection() {
             </datalist>
           </label>
           <label className="text-xs">
-            <span className="mb-1 block text-neutral-400">{t.skillRoutePriority}</span>
+            <span className="mb-1 block text-fg-muted">{t.skillRoutePriority}</span>
             <input
               type="number"
-              className="w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-sm"
+              className="input"
               value={editing.priority}
               onChange={(event) =>
                 setEditing({ ...editing, priority: Number(event.target.value) || 0 })
@@ -149,14 +149,14 @@ export function SkillRoutesSection() {
           </label>
         </div>
         {saveError && (
-          <p className="text-xs text-red-400" data-testid="skill-route-save-error">
+          <p className="text-xs text-status-danger-fg" data-testid="skill-route-save-error">
             {saveError}
           </p>
         )}
         <div className="flex gap-2">
           <button
             type="button"
-            className="rounded bg-blue-600 px-3 py-1 text-sm text-white disabled:opacity-50"
+            className="btn btn-sm"
             disabled={!editing.skillName.trim() || save.isPending}
             onClick={() => save.mutate(editing)}
           >
@@ -164,7 +164,7 @@ export function SkillRoutesSection() {
           </button>
           <button
             type="button"
-            className="rounded border border-neutral-600 px-3 py-1 text-sm"
+            className="btn btn-outline btn-sm"
             onClick={() => {
               setEditing(null);
               setSaveError(null);
@@ -179,22 +179,22 @@ export function SkillRoutesSection() {
 
   return (
     <div className="space-y-5 p-1" data-testid="skill-routes-section">
-      <p className="text-xs text-neutral-400">{t.skillRoutesIntro}</p>
+      <p className="text-xs text-fg-muted">{t.skillRoutesIntro}</p>
       {slots.map((declaration) => {
         const slotRoutes = routes.filter((item) => item.row.slot === declaration.slot);
         return (
           <section key={declaration.slot} className="space-y-2">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-semibold">{slotLabel(t, declaration.slot)}</h3>
-                <p className="text-[11px] text-neutral-500">
+                <h3 className="text-sm font-medium">{slotLabel(t, declaration.slot)}</h3>
+                <p className="text-11 text-fg-subtle">
                   {t.skillRouteLadder}：
                   {declaration.ladder.map((level) => `[${level.join(" + ")}]`).join(" → ")}
                 </p>
               </div>
               <button
                 type="button"
-                className="flex items-center gap-1 rounded border border-neutral-600 px-2 py-1 text-xs"
+                className="btn btn-outline btn-xs"
                 onClick={() => {
                   setSaveError(null);
                   setEditing({
@@ -216,7 +216,7 @@ export function SkillRoutesSection() {
               </button>
             </div>
             <table className="w-full text-left text-xs">
-              <thead className="text-neutral-500">
+              <thead className="text-fg-subtle">
                 <tr>
                   <th className="py-1 pr-2">{t.skillRouteConditions}</th>
                   <th className="py-1 pr-2">{t.skillRouteSkill}</th>
@@ -227,43 +227,43 @@ export function SkillRoutesSection() {
               </thead>
               <tbody>
                 {slotRoutes.map(({ row, builtin, overridden }) => (
-                  <tr key={row.id} className="border-t border-neutral-800">
+                  <tr key={row.id} className="border-t border-line">
                     <td className="py-1 pr-2">
                       {SKILL_ROUTE_DIMENSIONS.filter((dimension) => row[dimension]).map(
                         (dimension) => (
                           <span
                             key={dimension}
-                            className="mr-1 rounded bg-neutral-800 px-1.5 py-0.5"
+                            className="mr-1 inline-block rounded-full bg-chip px-1.5 py-0.5"
                           >
                             {dimensionLabel(t, dimension)}={row[dimension]}
                           </span>
                         ),
                       )}
                       {SKILL_ROUTE_DIMENSIONS.every((dimension) => !row[dimension]) && (
-                        <span className="text-neutral-500">—</span>
+                        <span className="text-fg-subtle">—</span>
                       )}
                     </td>
                     <td className="py-1 pr-2 font-mono">{row.skillName}</td>
-                    <td className="py-1 pr-2">{row.priority}</td>
+                    <td className="py-1 pr-2 tabular-nums">{row.priority}</td>
                     <td className="py-1 pr-2">
                       {!row.enabled && (
-                        <span className="text-neutral-500">{t.skillRouteDisabled}</span>
+                        <span className="text-fg-subtle">{t.skillRouteDisabled}</span>
                       )}
                       {row.enabled && builtin && !overridden && (
-                        <span className="text-neutral-400">{t.scenarioBuiltin}</span>
+                        <span className="text-fg-muted">{t.scenarioBuiltin}</span>
                       )}
                       {row.enabled && overridden && (
-                        <span className="text-amber-400">{t.scenarioOverridden}</span>
+                        <span className="text-status-warning-fg">{t.scenarioOverridden}</span>
                       )}
                       {row.enabled && !builtin && (
-                        <span className="text-blue-400">{t.skillRouteCustom}</span>
+                        <span className="text-accent-fg">{t.skillRouteCustom}</span>
                       )}
                     </td>
                     <td className="py-1 text-right">
                       <button
                         type="button"
                         aria-label={t.skillRouteEdit}
-                        className="mr-2 text-neutral-400 hover:text-white"
+                        className="btn-ghost btn-xs mr-2"
                         onClick={() => {
                           setSaveError(null);
                           setEditing({
@@ -287,7 +287,7 @@ export function SkillRoutesSection() {
                         <button
                           type="button"
                           aria-label={builtin ? t.skillRouteReset : t.delete}
-                          className="text-neutral-400 hover:text-red-400"
+                          className="btn-ghost btn-xs text-status-danger-fg"
                           onClick={async () => {
                             if (
                               await confirm(builtin ? t.skillRouteResetConfirm : t.deleteConfirm)

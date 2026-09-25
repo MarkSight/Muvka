@@ -112,7 +112,7 @@ export default function LoginPage() {
           />
         )}
 
-        {error && <p className="text-xs text-red-400">{error}</p>}
+        {error && <p className="text-xs text-status-danger-fg">{error}</p>}
 
         <button type="submit" className="btn w-full justify-center" disabled={busy}>
           {tab === "login" ? t.login : t.register}

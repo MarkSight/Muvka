@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
@@ -237,12 +237,12 @@ export default function SkillsPage() {
         saveResource.isError ||
         deleteResource.isError ||
         create.isError) && (
-        <p role="alert" className="text-sm text-red-300">
+        <p role="alert" className="text-sm text-status-danger-fg">
           {t.operationFailed}
         </p>
       )}
       <div className="flex items-center justify-between gap-3">
-        <h1 className="shrink-0 text-lg font-semibold text-white">{t.skills}</h1>
+        <h1 className="shrink-0 text-20 font-medium text-fg-heading">{t.skills}</h1>
         <div className="flex min-w-0 flex-1 justify-end gap-2">
           <input
             className="input min-w-0 max-w-72 flex-1"
@@ -257,14 +257,14 @@ export default function SkillsPage() {
       </div>
 
       {diagnostics.length > 0 && (
-        <div className="panel px-4 py-3 text-xs text-zinc-300">
+        <div className="panel px-4 py-3 text-xs text-fg-muted">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-white">{t.skillDiagnostics}</span>
-            <span className="chip bg-amber-950/50 text-amber-300">
+            <span className="font-medium text-fg-heading">{t.skillDiagnostics}</span>
+            <span className="chip bg-status-warning-soft text-status-warning-fg">
               {diagnostics.filter((diagnostic) => diagnostic.severity === "warning").length}{" "}
               {t.warningsCount}
             </span>
-            <span className="chip bg-red-950/50 text-red-300">
+            <span className="chip bg-status-danger-soft text-status-danger-fg">
               {diagnostics.filter((diagnostic) => diagnostic.severity === "error").length}{" "}
               {t.errorsCount}
             </span>
@@ -275,7 +275,7 @@ export default function SkillsPage() {
       {creating && (
         <div className="panel space-y-2 p-3">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-white">{t.newSkill}</span>
+            <span className="text-sm font-medium text-fg-heading">{t.newSkill}</span>
             <div className="flex gap-2">
               <button
                 type="button"
@@ -307,7 +307,7 @@ export default function SkillsPage() {
 
       <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
         <div className="panel p-2">
-          <div className="px-2 pb-2 text-xs font-medium text-zinc-400">{t.skillPackages}</div>
+          <div className="px-2 pb-2 text-xs font-medium text-fg-muted">{t.skillPackages}</div>
           {visibleTree.length > 0 ? (
             <SkillTree
               nodes={visibleTree}
@@ -329,7 +329,7 @@ export default function SkillsPage() {
               togglePending={toggle.isPending}
             />
           ) : (
-            <p className="px-2 py-6 text-sm text-zinc-500">{t.empty}</p>
+            <p className="px-2 py-6 text-sm text-fg-subtle">{t.empty}</p>
           )}
         </div>
 
@@ -339,19 +339,19 @@ export default function SkillsPage() {
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-sm font-medium text-white">
+                    <span className="truncate text-sm font-medium text-fg-heading">
                       {selectedSkill.name}
                     </span>
-                    <span className="chip bg-zinc-800 text-zinc-400">
+                    <span className="chip bg-chip text-fg-muted">
                       {selectedSkill.isOverview
                         ? "overview"
                         : skillExecutionLabel(selectedSkill.execution, locale)}
                     </span>
-                    <span className="chip bg-zinc-800 text-zinc-400">
+                    <span className="chip bg-chip text-fg-muted">
                       {selectedSkill.builtin ? t.builtin : t.custom}
                     </span>
                   </div>
-                  <p className="mt-1 truncate text-xs text-zinc-500">
+                  <p className="mt-1 truncate text-xs text-fg-subtle">
                     {skillDescription(selectedSkill.name, locale, selectedSkill.description)}
                   </p>
                 </div>
@@ -367,7 +367,7 @@ export default function SkillsPage() {
                 </div>
               </div>
               <details>
-                <summary className="cursor-pointer text-xs text-zinc-400">
+                <summary className="cursor-pointer text-xs text-fg-muted">
                   {t.uiTechnicalDetails}
                 </summary>
                 <SkillMetadata skill={selectedSkill} diagnostics={selectedDiagnostics} />
@@ -394,11 +394,11 @@ export default function SkillsPage() {
             </div>
           ) : selectedFilePath ? (
             <div className="space-y-2 text-sm">
-              <h2 className="font-medium text-white">{selectedFilePath}</h2>
-              <p className="text-xs text-zinc-500">{t.skillsFileTreeHint}</p>
+              <h2 className="font-medium text-fg-heading">{selectedFilePath}</h2>
+              <p className="text-xs text-fg-subtle">{t.skillsFileTreeHint}</p>
             </div>
           ) : (
-            <p className="px-2 py-6 text-sm text-zinc-500">{t.skillsFileTreeSelectPackage}</p>
+            <p className="px-2 py-6 text-sm text-fg-subtle">{t.skillsFileTreeSelectPackage}</p>
           )}
         </div>
       </div>
@@ -475,24 +475,24 @@ function SkillTree({
           <div key={node.id}>
             <div
               data-skill-tree-row="true"
-              className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs ${
+              className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs ${
                 selected
-                  ? "bg-accent/20 text-accent"
-                  : "text-zinc-400 hover:bg-zinc-900 hover:text-white"
+                  ? "bg-accent-soft text-accent-fg"
+                  : "text-fg-muted hover:bg-hover-on-panel hover:text-fg-heading"
               }`}
               style={{ paddingLeft: 8 + depth * 14 }}
             >
               {hasChildren ? (
                 <button
                   type="button"
-                  className="flex h-3 w-3 shrink-0 items-center justify-center p-0 text-zinc-600 hover:text-white"
+                  className="flex h-3 w-3 shrink-0 items-center justify-center p-0 text-fg-subtle hover:text-fg-heading"
                   aria-label={
                     expanded ? `${t.collapseNode} ${node.label}` : `${t.expandNode} ${node.label}`
                   }
                   aria-expanded={expanded}
                   onClick={() => onToggleExpanded(node.id)}
                 >
-                  {expanded ? "⌄" : "›"}
+                  {expanded ? "âŒ„" : "â€º"}
                 </button>
               ) : (
                 <span className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -505,9 +505,7 @@ function SkillTree({
                 {node.skillName ? (
                   <>
                     <span className="truncate">{skillItemTitle(node.skillName, locale)}</span>
-                    <span className="shrink-0 text-[10px] text-zinc-500 font-mono">
-                      {node.label}
-                    </span>
+                    <span className="shrink-0 text-10 text-fg-subtle font-mono">{node.label}</span>
                   </>
                 ) : (
                   <span>{skillPackageLabel(node.label, locale)}</span>
@@ -565,32 +563,36 @@ function SkillMetadata({
 }) {
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap gap-2 text-xs text-zinc-400">
+      <div className="flex flex-wrap gap-2 text-xs text-fg-muted">
         {skill.disableModelInvocation && (
-          <span className="chip bg-zinc-800 text-zinc-400">model invocation disabled</span>
+          <span className="chip bg-chip text-fg-muted">model invocation disabled</span>
         )}
         {skill.userInvocable === false && (
-          <span className="chip bg-zinc-800 text-zinc-400">not user invocable</span>
+          <span className="chip bg-chip text-fg-muted">not user invocable</span>
         )}
-        {skill.model && <span className="chip bg-zinc-800 text-zinc-400">model {skill.model}</span>}
-        {skill.effort && (
-          <span className="chip bg-zinc-800 text-zinc-400">effort {skill.effort}</span>
-        )}
-        {skill.shell && <span className="chip bg-zinc-800 text-zinc-400">shell {skill.shell}</span>}
+        {skill.model && <span className="chip bg-chip text-fg-muted">model {skill.model}</span>}
+        {skill.effort && <span className="chip bg-chip text-fg-muted">effort {skill.effort}</span>}
+        {skill.shell && <span className="chip bg-chip text-fg-muted">shell {skill.shell}</span>}
         {skill.paths?.map((path) => (
-          <span key={path} className="chip bg-zinc-800 text-zinc-400">
+          <span key={path} className="chip bg-chip text-fg-muted">
             {path}
           </span>
         ))}
       </div>
       {diagnostics.length > 0 && (
-        <div className="space-y-1 rounded border border-edge bg-zinc-950/50 p-2 text-xs">
+        <div className="space-y-1 rounded-lg border border-line bg-surface p-2 text-xs">
           {diagnostics.map((diagnostic) => (
-            <div key={`${diagnostic.code}:${diagnostic.path}`} className="text-zinc-300">
-              <span className={diagnostic.severity === "error" ? "text-red-300" : "text-amber-300"}>
+            <div key={`${diagnostic.code}:${diagnostic.path}`} className="text-fg-muted">
+              <span
+                className={
+                  diagnostic.severity === "error"
+                    ? "text-status-danger-fg"
+                    : "text-status-warning-fg"
+                }
+              >
                 {diagnostic.severity}
               </span>{" "}
-              <span className="text-zinc-500">{diagnostic.code}</span> {diagnostic.message}
+              <span className="text-fg-subtle">{diagnostic.code}</span> {diagnostic.message}
             </div>
           ))}
         </div>
@@ -628,30 +630,30 @@ function SkillResourcesPanel({
 }) {
   const { t } = useI18n();
   return (
-    <div className="grid gap-3 rounded border border-edge bg-zinc-950/40 p-3 lg:grid-cols-[minmax(0,260px)_1fr]">
+    <div className="grid gap-3 rounded-xl border border-line bg-surface p-3 lg:grid-cols-[minmax(0,260px)_1fr]">
       <div className="space-y-2">
         <div className="flex items-center justify-between text-xs">
-          <span className="font-medium text-white">{t.bundledResources}</span>
-          {loading && <span className="text-zinc-500">{t.loading}</span>}
+          <span className="font-medium text-fg-heading">{t.bundledResources}</span>
+          {loading && <span className="text-fg-subtle">{t.loading}</span>}
         </div>
         <div className="max-h-52 space-y-1 overflow-auto">
           {resources.map((resource) => (
             <div key={resource.path} className="flex items-center gap-2">
               <button
                 type="button"
-                className={`min-w-0 flex-1 truncate rounded px-2 py-1 text-left text-xs ${
+                className={`min-w-0 flex-1 truncate rounded-lg px-2 py-1 text-left text-xs ${
                   selectedPath === resource.path
-                    ? "bg-accent/20 text-accent"
-                    : "text-zinc-400 hover:bg-zinc-900 hover:text-white"
+                    ? "bg-accent-soft text-accent-fg"
+                    : "text-fg-muted hover:bg-hover-on-panel hover:text-fg-heading"
                 }`}
                 onClick={() => onOpen(resource.path)}
               >
                 {resource.path}
               </button>
-              <span className="shrink-0 text-[11px] text-zinc-600">{resource.size} B</span>
+              <span className="shrink-0 text-11 text-fg-subtle">{resource.size} B</span>
               <button
                 type="button"
-                className="btn-ghost shrink-0 px-2 py-1 text-[11px]"
+                className="btn-ghost btn-xs shrink-0"
                 disabled={deleting}
                 onClick={() => onDelete(resource.path)}
               >
@@ -659,7 +661,7 @@ function SkillResourcesPanel({
               </button>
             </div>
           ))}
-          {resources.length === 0 && <p className="text-xs text-zinc-500">{t.noResourcesYet}</p>}
+          {resources.length === 0 && <p className="text-xs text-fg-subtle">{t.noResourcesYet}</p>}
         </div>
       </div>
       <div className="space-y-2">

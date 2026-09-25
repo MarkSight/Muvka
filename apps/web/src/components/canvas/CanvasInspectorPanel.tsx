@@ -78,7 +78,7 @@ export function CanvasInspectorPanel({
     <div
       ref={panelRef}
       data-testid="canvas-inspector-panel"
-      className="absolute z-30 flex max-h-[calc(100%-1.5rem)] max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl border border-edge bg-panel shadow-2xl"
+      className="absolute z-30 flex max-h-[calc(100%-1.5rem)] max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl border border-line bg-raised shadow-drawer"
       style={{
         width,
         left: position
@@ -93,7 +93,7 @@ export function CanvasInspectorPanel({
     >
       <button
         type="button"
-        className="flex shrink-0 cursor-move touch-none items-center justify-center border-b border-edge py-1 text-zinc-500"
+        className="flex shrink-0 cursor-move touch-none items-center justify-center border-b border-line py-1 text-fg-subtle"
         aria-label={t.canvasMovePanel}
         onPointerDown={(event) => begin(event, false)}
       >
@@ -109,7 +109,7 @@ export function CanvasInspectorPanel({
         aria-valuemin={MIN_WIDTH}
         aria-valuemax={MAX_WIDTH}
         tabIndex={0}
-        className="absolute right-0 top-6 z-10 h-[calc(100%-1.5rem)] w-1.5 cursor-col-resize touch-none hover:bg-accent/40"
+        className="absolute right-0 top-6 z-10 h-[calc(100%-1.5rem)] w-1.5 cursor-col-resize touch-none hover:bg-accent-soft"
         onPointerDown={(event) => begin(event, true)}
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft" || event.key === "ArrowRight") {

@@ -74,7 +74,7 @@ export function AppSidebar(props: AppSidebarProps) {
     <aside
       ref={panelRef}
       tabIndex={-1}
-      className={`app-sidebar flex ${sizing} shrink-0 flex-col ${collapsed ? "overflow-visible" : "overflow-hidden"} border-r border-edge bg-panel ${className ?? ""}`}
+      className={`app-sidebar flex ${sizing} shrink-0 flex-col ${collapsed ? "overflow-visible" : "overflow-hidden"} border-r border-line bg-panel ${className ?? ""}`}
       data-testid="app-sidebar"
       data-sidebar-collapsed={collapsed ? "true" : "false"}
       aria-label={ariaLabel}
@@ -122,12 +122,12 @@ export function AppSidebar(props: AppSidebarProps) {
         </div>
 
         {/* Status (connection light, etc.) */}
-        <div className={`shrink-0 border-t border-edge ${pad} py-2`} data-testid="sidebar-status">
+        <div className={`shrink-0 border-t border-line ${pad} py-2`} data-testid="sidebar-status">
           {status}
         </div>
 
         {/* Account trigger */}
-        <div className={`shrink-0 border-t border-edge ${pad} py-2`} data-testid="sidebar-account">
+        <div className={`shrink-0 border-t border-line ${pad} py-2`} data-testid="sidebar-account">
           {account}
         </div>
       </SidebarCollapseContext.Provider>

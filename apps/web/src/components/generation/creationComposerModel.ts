@@ -28,6 +28,9 @@ import {
   type GenerationRecipeInput,
   GenerationRecipeSchema,
   type projectGenerationCapabilityForUi,
+  sortAspects,
+  sortDurations,
+  sortResolutions,
   validateGenerationRecipeCapability,
 } from "@markartland/shared";
 
@@ -338,16 +341,20 @@ export function conformToModeCapability(
   return changed ? { recipe: candidate, changed } : { recipe, changed: false };
 }
 
-/** Select options for the aspect control per the mode's aspect policy. */
+/**
+ * Select options for the aspect control per the mode's aspect policy. Fixed
+ * values (and the fixed side of `adaptive_or_fixed`) are ordered by the
+ * §7.1 catalog (`sortAspects`); `adaptive`, when present, always sorts first.
+ */
 export function aspectOptionsFor(modeCapability: UiModeCapability): string[] {
   switch (modeCapability.aspect.kind) {
     case "fixed":
-      return [...modeCapability.aspect.values];
+      return sortAspects(modeCapability.aspect.values);
     case "adaptive":
     case "input_derived":
       return ["adaptive"];
     case "adaptive_or_fixed":
-      return ["adaptive", ...modeCapability.aspect.values];
+      return sortAspects(["adaptive", ...modeCapability.aspect.values]);
   }
 }
 
@@ -451,16 +458,20 @@ export function optionsWithCurrent(options: readonly string[], current: string):
   return options.includes(current) ? [...options] : [...options, current];
 }
 
+/** §7.1 resolution tier order (`sortResolutions`); unknown tiers keep their relative order after. */
 export function resolutionOptionsFor(modeCapability: UiModeCapability): string[] {
-  return modeCapability.resolutionDurations.map((entry) => entry.resolution);
+  return sortResolutions(modeCapability.resolutionDurations.map((entry) => entry.resolution));
 }
 
-/** Allowed durations for a resolution; falls back to the first listed resolution. */
+/**
+ * Allowed durations for a resolution ordered per §7.1 (`sortDurations`);
+ * falls back to the first listed resolution.
+ */
 export function durationOptionsFor(modeCapability: UiModeCapability, resolution: string): number[] {
   const entry =
     modeCapability.resolutionDurations.find((candidate) => candidate.resolution === resolution) ??
     modeCapability.resolutionDurations[0];
-  return entry ? [...entry.durationsSec] : [];
+  return entry ? sortDurations(entry.durationsSec) : [];
 }
 
 export interface GenerationSummary {

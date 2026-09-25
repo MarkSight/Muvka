@@ -241,9 +241,9 @@ export default function NovelPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-lg font-semibold text-white">{t.novel}</h1>
+      <h1 className="text-20 font-medium text-fg-heading">{t.novel}</h1>
 
-      <div className="flex items-center gap-1 border-b border-edge">
+      <div className="flex items-center gap-1 border-b border-line">
         {tabs.map((tb) => (
           <button
             key={tb.id}
@@ -315,7 +315,7 @@ export default function NovelPage() {
   );
 }
 
-/* 鈹€鈹€ Setup sheet 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
+/* éˆ¹â‚¬éˆ¹â‚¬ Setup sheet éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬ */
 
 function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: () => void }) {
   const { t } = useI18n();
@@ -408,7 +408,7 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
             onChange={(e) => setIdea(e.target.value)}
           />
           <div className="grid grid-cols-2 gap-3">
-            <label className="text-xs text-zinc-400">
+            <label className="text-xs text-fg-muted">
               {t.novelTone}
               <input
                 className="input mt-1"
@@ -416,7 +416,7 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
                 onChange={(e) => setTone(e.target.value)}
               />
             </label>
-            <label className="text-xs text-zinc-400">
+            <label className="text-xs text-fg-muted">
               {t.wordsPerChapter}
               <input
                 type="number"
@@ -425,7 +425,7 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
                 onChange={(e) => setWords(Number(e.target.value))}
               />
             </label>
-            <label className="text-xs text-zinc-400">
+            <label className="text-xs text-fg-muted">
               {t.totalChapters}
               <input
                 type="number"
@@ -508,7 +508,7 @@ function AutoGrowTextarea({
     <textarea
       {...props}
       rows={estimateTextareaRows(value, { minRows, charsPerLine })}
-      className={`input overflow-hidden resize-none whitespace-pre-wrap text-zinc-100 ${className}`}
+      className={`input overflow-hidden resize-none whitespace-pre-wrap text-fg ${className}`}
       value={value}
     />
   );
@@ -595,10 +595,10 @@ function BibleSheet({
       submitting: regen.isPending,
     });
     return (
-      <div className="panel space-y-3 p-6 text-center text-sm text-zinc-500">
+      <div className="panel space-y-3 p-6 text-center text-sm text-fg-subtle">
         <p>{t.noBibleYet}</p>
         {operationMessage && (
-          <div className="rounded-md border border-red-500/40 bg-red-950/30 p-2 text-red-200">
+          <div className="rounded-lg border border-status-danger-border bg-status-danger-soft p-2 text-status-danger-fg">
             {operationMessage}
           </div>
         )}
@@ -666,7 +666,7 @@ function BibleSheet({
           disabled={regenerateState.disabled}
           onClick={async () => {
             // A bible already exists here, so regenerating overwrites the
-            // current (possibly hand-edited) one — confirm first.
+            // current (possibly hand-edited) one â€” confirm first.
             if (!(await confirm(t.regenerateConfirm))) return;
             regen.mutate();
           }}
@@ -695,7 +695,7 @@ function BibleSheet({
       </div>
 
       {operationMessage && (
-        <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
+        <div className="panel border-status-danger-border bg-status-danger-soft p-3 text-sm text-status-danger-fg">
           {operationMessage}
         </div>
       )}
@@ -710,7 +710,7 @@ function BibleSheet({
             <label
               key={key}
               htmlFor={`bible-${key}`}
-              className={`flex h-full flex-col text-xs text-zinc-400 ${wide ? "sm:col-span-2" : ""}`}
+              className={`flex h-full flex-col text-xs text-fg-muted ${wide ? "sm:col-span-2" : ""}`}
             >
               {t[labelKey as keyof typeof t]}
               <AutoGrowTextarea
@@ -727,10 +727,10 @@ function BibleSheet({
             <label
               key={key}
               htmlFor={`bible-${key}`}
-              className="flex h-full flex-col text-xs text-zinc-400 sm:col-span-2"
+              className="flex h-full flex-col text-xs text-fg-muted sm:col-span-2"
             >
               {t[labelKey as keyof typeof t]}{" "}
-              <span className="text-zinc-600">({t.biblePerLine})</span>
+              <span className="text-fg-subtle">({t.biblePerLine})</span>
               <AutoGrowTextarea
                 id={`bible-${key}`}
                 minRows={2}
@@ -741,7 +741,7 @@ function BibleSheet({
               />
             </label>
           ))}
-          <div className="text-xs text-zinc-400 sm:col-span-2">
+          <div className="text-xs text-fg-muted sm:col-span-2">
             <div className="mb-1 flex items-center justify-between">
               <span>{t.bibleCharacters}</span>
               <button type="button" className="btn-ghost" onClick={addChar}>
@@ -749,10 +749,10 @@ function BibleSheet({
               </button>
             </div>
             <div className="space-y-2">
-              {characters.length === 0 && <p className="text-zinc-600">-</p>}
+              {characters.length === 0 && <p className="text-fg-subtle">-</p>}
               {characters.map((c, i) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: in-place editor, rows only added/removed at the end
-                <div key={i} className="space-y-2 rounded border border-edge p-2">
+                <div key={i} className="space-y-2 rounded-lg border border-line p-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       className="input min-w-0 flex-1"
@@ -797,7 +797,7 @@ function BibleSheet({
   );
 }
 
-/* 鈹€鈹€ Chapters sheet 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
+/* éˆ¹â‚¬éˆ¹â‚¬ Chapters sheet éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬ */
 
 function ChaptersSheet({
   projectId,
@@ -938,10 +938,10 @@ function ChaptersSheet({
       submitting: outline.isPending,
     });
     return (
-      <div className="panel space-y-3 p-6 text-center text-sm text-zinc-500">
+      <div className="panel space-y-3 p-6 text-center text-sm text-fg-subtle">
         <p>{canWrite ? t.noOutlineYet : t.empty}</p>
         {operationMessage && (
-          <div className="rounded-md border border-red-500/40 bg-red-950/30 p-2 text-red-200">
+          <div className="rounded-lg border border-status-danger-border bg-status-danger-soft p-2 text-status-danger-fg">
             {operationMessage}
           </div>
         )}
@@ -1016,7 +1016,7 @@ function ChaptersSheet({
           </button>
         )}
         {canWrite && (
-          <div className="flex items-center gap-1.5 text-xs text-zinc-400">
+          <div className="flex items-center gap-1.5 text-xs text-fg-muted">
             <span>{t.uiExtendChaptersCount}</span>
             <input
               type="number"
@@ -1055,7 +1055,7 @@ function ChaptersSheet({
       </div>
 
       {operationMessage && (
-        <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
+        <div className="panel border-status-danger-border bg-status-danger-soft p-3 text-sm text-status-danger-fg">
           {operationMessage}
         </div>
       )}
@@ -1075,8 +1075,8 @@ function ChaptersSheet({
               const row = item as { title?: string; outline?: string };
               return (
                 <div>
-                  <span className="text-zinc-200">{row.title}</span>
-                  {row.outline && <span className="text-zinc-500"> — {row.outline}</span>}
+                  <span className="text-fg">{row.title}</span>
+                  {row.outline && <span className="text-fg-subtle"> â€” {row.outline}</span>}
                 </div>
               );
             }}
@@ -1107,7 +1107,7 @@ function ChaptersSheet({
         />
         <div className="panel min-w-0 overflow-x-auto">
           <div className="min-w-[660px] divide-y divide-edge">
-            <div className="flex items-center gap-3 bg-surface px-4 py-2 text-xs text-zinc-400">
+            <div className="flex items-center gap-3 bg-surface px-4 py-2 text-xs text-fg-muted">
               <span className="w-4" aria-label={t.selectAllRows} />
               <span className="w-10">#</span>
               <span className="min-w-0 flex-1">{t.uiChapterTitle}</span>
@@ -1151,10 +1151,10 @@ function ChaptersSheet({
                         )
                       }
                     />
-                    <span className="w-10 text-zinc-500">#{c.index + 1}</span>
+                    <span className="w-10 text-fg-subtle">#{c.index + 1}</span>
                     <button
                       type="button"
-                      className="min-w-0 flex-1 truncate text-left text-zinc-200 hover:text-white"
+                      className="min-w-0 flex-1 truncate text-left text-fg hover:text-fg-heading"
                       onClick={() => {
                         setAnchor({ stageId: "novel", objectKind: "chapter", objectId: c.id });
                         setOpen(open === c.id ? null : c.id);
@@ -1162,7 +1162,7 @@ function ChaptersSheet({
                     >
                       {c.title}
                     </button>
-                    <span className="w-12 shrink-0 text-right text-xs text-zinc-500">
+                    <span className="w-12 shrink-0 text-right text-xs text-fg-subtle">
                       {c.wordCount ?? 0}
                     </span>
                     {canWrite && (
@@ -1223,10 +1223,10 @@ function ChaptersSheet({
                     </div>
                   )}
                   {open === c.id && (
-                    <div className="result-surface mt-2 space-y-2 rounded p-3">
+                    <div className="result-surface mt-2 space-y-2 rounded-xl p-3">
                       {c.outline && (
                         <p className="result-content text-xs">
-                          <span className="text-zinc-500">{t.chapterOutline}: </span>
+                          <span className="text-fg-subtle">{t.chapterOutline}: </span>
                           {c.outline}
                         </p>
                       )}
@@ -1261,9 +1261,9 @@ function ChapterEventsStream({ chapterId }: { chapterId: string }) {
         const row = item as { coreEvent?: string; characters?: string[] };
         return (
           <div>
-            <span className="text-zinc-200">{row.coreEvent}</span>
+            <span className="text-fg">{row.coreEvent}</span>
             {row.characters && row.characters.length > 0 && (
-              <span className="text-zinc-500"> （{row.characters.join("、")}）</span>
+              <span className="text-fg-subtle"> ï¼ˆ{row.characters.join("ã€")}ï¼‰</span>
             )}
           </div>
         );
@@ -1306,7 +1306,11 @@ function ChapterContent({
   }
   return (
     <p ref={contentRef} className="result-content whitespace-pre-wrap text-sm">
-      {content ? renderSourceFocus(content, sourceFocus) : <span className="text-zinc-600">-</span>}
+      {content ? (
+        renderSourceFocus(content, sourceFocus)
+      ) : (
+        <span className="text-fg-subtle">-</span>
+      )}
     </p>
   );
 }
@@ -1318,7 +1322,10 @@ function renderSourceFocus(content: string, focus: SourceFocus | null) {
   return (
     <>
       {content.slice(0, start)}
-      <mark className="rounded bg-amber-300/30 text-amber-100" data-source-highlight>
+      <mark
+        className="rounded-mark bg-status-warning-soft text-status-warning-fg"
+        data-source-highlight
+      >
         {content.slice(start, end)}
       </mark>
       {content.slice(end)}
@@ -1333,7 +1340,7 @@ function MemoryPanel({ projectId }: { projectId: string }) {
     queryFn: () => api<{ memory: MemoryRow | null }>(`/api/projects/${projectId}/novel/memory`),
   });
   const m = memory.data?.memory;
-  if (!m) return <div className="panel p-3 text-xs text-zinc-500">-</div>;
+  if (!m) return <div className="panel p-3 text-xs text-fg-subtle">-</div>;
   const kf = (m.keyFacts ?? {}) as {
     characters?: Record<string, string>;
     openThreads?: string[];
@@ -1351,16 +1358,16 @@ function MemoryPanel({ projectId }: { projectId: string }) {
   return (
     <div className="panel result-surface result-content space-y-3 p-3 text-xs">
       <div>
-        <div className="mb-1 text-zinc-500">{t.memorySynopsis}</div>
-        <p className="whitespace-pre-wrap break-words text-zinc-300">{m.rollingSynopsis || "-"}</p>
+        <div className="mb-1 text-fg-subtle">{t.memorySynopsis}</div>
+        <p className="whitespace-pre-wrap break-words text-fg-muted">{m.rollingSynopsis || "-"}</p>
       </div>
       {charLines.length > 0 && (
         <div>
-          <div className="mb-1 text-zinc-500">{t.memoryCharacters}</div>
-          <ul className="space-y-0.5 text-zinc-300">
+          <div className="mb-1 text-fg-subtle">{t.memoryCharacters}</div>
+          <ul className="space-y-0.5 text-fg-muted">
             {charLines.map(([name, state]) => (
               <li key={name} className="break-words">
-                <span className="text-zinc-400">{name}: </span>
+                <span className="text-fg-muted">{name}: </span>
                 {String(state)}
               </li>
             ))}
@@ -1371,8 +1378,8 @@ function MemoryPanel({ projectId }: { projectId: string }) {
         ([label, items]) =>
           items.length > 0 && (
             <div key={label}>
-              <div className="mb-1 text-zinc-500">{label}</div>
-              <ul className="list-disc space-y-0.5 pl-4 text-zinc-300">
+              <div className="mb-1 text-fg-subtle">{label}</div>
+              <ul className="list-disc space-y-0.5 pl-4 text-fg-muted">
                 {items.map((it) => (
                   <li key={it} className="break-words">
                     {it}
@@ -1386,7 +1393,7 @@ function MemoryPanel({ projectId }: { projectId: string }) {
   );
 }
 
-/* 鈹€鈹€ Events sheet 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
+/* éˆ¹â‚¬éˆ¹â‚¬ Events sheet éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬ */
 
 function EventsSheet({
   projectId,
@@ -1495,7 +1502,7 @@ function EventsSheet({
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3">
         {pendingIds.length > 0 ? (
-          <label className="flex items-center gap-2 text-xs text-zinc-400">
+          <label className="flex items-center gap-2 text-xs text-fg-muted">
             <input type="checkbox" checked={allPendingSelected} onChange={toggleSelectAll} />
             <span>
               {t.eventSelectAll} ({selectedPendingIds.length}/{pendingIds.length})
@@ -1518,10 +1525,10 @@ function EventsSheet({
           </button>
         </div>
       </div>
-      {message && <output className="text-xs text-zinc-500">{message}</output>}
+      {message && <output className="text-xs text-fg-subtle">{message}</output>}
       <div className="panel result-surface result-structured overflow-x-auto">
         <table className="compact-table w-full text-left text-xs">
-          <thead className="text-zinc-500">
+          <thead className="text-fg-subtle">
             <tr>
               <th className="px-3 py-2 font-medium" aria-label={t.eventSelectAll} />
               {[
@@ -1559,11 +1566,11 @@ function EventsSheet({
                   {event.chapterIndex !== undefined ? `#${event.chapterIndex + 1} ` : ""}
                   {event.chapterTitle}
                 </td>
-                <td className="px-3 py-2 text-zinc-500">
+                <td className="px-3 py-2 text-fg-subtle">
                   {event.eventIndex !== undefined ? event.eventIndex + 1 : ""}
                 </td>
                 <td className="px-3 py-2">{event.characters.join(", ")}</td>
-                <td className="px-3 py-2 text-zinc-200">
+                <td className="px-3 py-2 text-fg">
                   {editingEventId === event.id ? (
                     <input
                       className="input min-w-48 px-2 py-1 text-xs"
@@ -1584,7 +1591,7 @@ function EventsSheet({
                     {event.confirmState === "pending" && (
                       <button
                         type="button"
-                        className="btn-ghost px-1 text-[11px]"
+                        className="btn-ghost btn-xs"
                         onClick={() => void updateEvent(event.id, "confirm")}
                       >
                         {t.eventConfirm}
@@ -1594,7 +1601,7 @@ function EventsSheet({
                       <>
                         <button
                           type="button"
-                          className="btn-ghost px-1 text-[11px]"
+                          className="btn-ghost btn-xs"
                           onClick={() =>
                             void updateEvent(event.id, "edit", {
                               coreEvent: editedCoreEvent.trim(),
@@ -1606,7 +1613,7 @@ function EventsSheet({
                         </button>
                         <button
                           type="button"
-                          className="btn-ghost px-1 text-[11px]"
+                          className="btn-ghost btn-xs"
                           onClick={() => setEditingEventId(null)}
                         >
                           {t.cancel}
@@ -1615,7 +1622,7 @@ function EventsSheet({
                     ) : (
                       <button
                         type="button"
-                        className="btn-ghost px-1 text-[11px]"
+                        className="btn-ghost btn-xs"
                         onClick={() => {
                           setEditingEventId(event.id);
                           setEditedCoreEvent(event.coreEvent);
@@ -1627,7 +1634,7 @@ function EventsSheet({
                     {event.confirmState !== "rejected" && (
                       <button
                         type="button"
-                        className="btn-ghost px-1 text-[11px]"
+                        className="btn-ghost btn-xs"
                         onClick={() => void updateEvent(event.id, "reject")}
                       >
                         {t.eventReject}
@@ -1636,7 +1643,7 @@ function EventsSheet({
                     {event.confirmState === "rejected" && (
                       <button
                         type="button"
-                        className="btn-ghost px-1 text-[11px]"
+                        className="btn-ghost btn-xs"
                         onClick={() => void updateEvent(event.id, "unreject")}
                       >
                         {t.eventConfirm}
@@ -1644,7 +1651,7 @@ function EventsSheet({
                     )}
                     <button
                       type="button"
-                      className="btn-ghost px-1 text-[11px]"
+                      className="btn-ghost btn-xs"
                       disabled={event.sourceStart === null || event.sourceEnd === null}
                       onClick={() => showSource(event)}
                     >
@@ -1656,7 +1663,7 @@ function EventsSheet({
             ))}
             {events.length === 0 && (
               <tr>
-                <td colSpan={11} className="px-3 py-6 text-center text-zinc-500">
+                <td colSpan={11} className="px-3 py-6 text-center text-fg-subtle">
                   {t.empty}
                 </td>
               </tr>
@@ -1668,13 +1675,13 @@ function EventsSheet({
   );
 }
 
-/* 鈹€鈹€ shared bits 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
+/* éˆ¹â‚¬éˆ¹â‚¬ shared bits éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬éˆ¹â‚¬ */
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex gap-3">
-      <span className="w-28 shrink-0 text-zinc-500">{label}</span>
-      <span className="text-zinc-200">{children}</span>
+      <span className="w-28 shrink-0 text-fg-subtle">{label}</span>
+      <span className="text-fg">{children}</span>
     </div>
   );
 }
