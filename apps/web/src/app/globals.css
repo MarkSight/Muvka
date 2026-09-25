@@ -161,46 +161,178 @@ body {
   background: transparent;
 }
 
+/*
+ * Primitives live in `@layer components` so Tailwind utilities at a call site
+ * (e.g. `btn h-7`, `input text-12`) still win, exactly as Tailwind intends.
+ * Size modifiers: .btn-xs 24 / .btn-sm 28 / default 32 / .btn-lg 36 (§4.2).
+ */
+@layer components {
+/*
+ * Primitives below consume tokens only (docs/designs/2026-09-25-视觉规范.md
+ * §5, three-tier radius §5.1: pill 9999px / container 12px / inner 8px).
+ * T-E03-F01-008 (2026-09-25 视觉一致性改造).
+ */
 .panel {
-  @apply rounded-lg border border-edge bg-panel;
+  @apply rounded-xl border border-line bg-panel;
 }
 
 .panel-popover {
-  @apply rounded-md border border-edge bg-panel shadow-2xl;
+  @apply rounded-xl border border-line bg-raised shadow-menu;
   font-family: var(--font-ui);
 }
 
+/* ── Input (§5.3): pill single-line, 32 tall. textarea/.textarea below get the
+   inner-8 override — a pill textarea is forbidden by spec. select.input keeps
+   the pill shape (its content is single-line like a text input). */
 .input {
-  @apply w-full rounded-md border border-edge bg-surface text-sm outline-none focus:border-accent;
-  padding: var(--control-padding-y) var(--control-padding-x);
+  @apply w-full rounded-full border border-line bg-panel text-13 text-fg outline-none transition-colors;
+  height: 2rem;
+  padding: 0 var(--control-padding-x);
   font-family: var(--font-ui);
+  transition-duration: var(--motion-fast);
 }
 
+.input:hover {
+  @apply border-line-strong;
+}
+
+.input:focus {
+  @apply border-accent;
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--mal-focus-ring);
+  outline-offset: 2px;
+}
+
+.input::placeholder {
+  @apply text-fg-placeholder;
+}
+
+.input:disabled,
+.input[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+textarea.input,
+.textarea {
+  @apply rounded-lg;
+  height: auto;
+  padding: var(--control-padding-y) var(--control-padding-x);
+  line-height: 1.45;
+}
+
+/* ── Buttons (§5.2): primary is the inverse-neutral CTA; every other variant
+   is a modifier meant to be combined with `.btn` (e.g. `btn btn-danger`). */
 .btn {
-  @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-accent text-sm font-medium hover:opacity-90 disabled:opacity-50;
-  color: rgb(var(--color-accent-foreground));
-  padding: var(--control-padding-y) var(--control-padding-x);
+  @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-cta text-13 font-medium text-cta-fg transition-colors;
+  height: 2rem;
+  padding: 0 1rem;
   font-family: var(--font-ui);
-  line-height: 1.1;
+  transition-duration: var(--motion-fast);
 }
 
+.btn:hover {
+  background-color: rgb(var(--mal-cta-hover));
+}
+
+.btn:active {
+  background-color: rgb(var(--mal-cta-pressed));
+}
+
+.btn:disabled,
+.btn[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  @apply bg-chip text-fg;
+}
+
+.btn-secondary:hover {
+  @apply bg-hover-panel;
+}
+
+.btn-secondary:active {
+  @apply bg-line;
+}
+
+.btn-outline {
+  @apply border border-line bg-transparent text-fg;
+}
+
+.btn-outline:hover,
+.btn-outline:active {
+  @apply bg-hover;
+}
+
+.btn-danger {
+  @apply text-white;
+  background-color: rgb(var(--mal-status-destructive));
+}
+
+.btn-danger:hover {
+  background-color: rgb(var(--mal-status-destructive-hover));
+}
+
+.btn-xs {
+  height: 1.5rem; /* 24: row-inline actions */
+  padding: 0 0.625rem; /* 10 */
+  @apply text-12;
+}
+
+.btn-sm {
+  height: 1.75rem; /* 28 */
+  padding: 0 0.75rem; /* 12 */
+}
+
+.btn-lg {
+  height: 2.25rem; /* 36 */
+  padding: 0 1.25rem; /* 20 */
+}
+
+/* Ghost keeps a transparent 1px border (not just `border: none`) so a call
+   site that swaps `.btn-ghost` for another `.btn` variant doesn't reflow. */
 .btn-ghost {
-  @apply inline-flex items-center gap-1.5 rounded-md border border-edge text-sm text-zinc-300 hover:border-accent hover:text-white;
-  padding: var(--control-padding-y) var(--control-padding-x);
+  @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent bg-transparent text-13 text-fg-muted transition-colors;
+  height: 2rem;
+  padding: 0 1rem;
   font-family: var(--font-ui);
-  line-height: 1.1;
+  transition-duration: var(--motion-fast);
 }
 
+.btn-ghost:hover {
+  @apply bg-hover text-fg;
+}
+
+.btn-ghost.btn-xs {
+  height: 1.5rem;
+  padding: 0 0.5rem;
+}
+
+.btn-ghost.btn-sm {
+  height: 1.75rem;
+  padding: 0 0.625rem;
+}
+
+/* ── Tabs (§5.5): pill tab, active = chip fill, no underline. */
 .tab {
-  @apply rounded-t-md border-b-2 border-transparent px-3 py-2 text-sm text-zinc-400 hover:text-zinc-200;
+  @apply rounded-full border border-transparent px-3 py-1.5 text-13 text-fg-muted transition-colors;
+  transition-duration: var(--motion-fast);
+}
+
+.tab:hover {
+  @apply text-fg;
 }
 
 .tab-active {
-  @apply border-accent text-white;
+  @apply bg-chip text-fg-heading;
 }
 
 .chip {
-  @apply inline-block rounded-full px-2 py-0.5 text-xs;
+  @apply inline-block rounded-full px-2 py-0.5 text-11 font-medium;
 }
 
 .font-content,
@@ -253,70 +385,95 @@ table.compact-table th {
 
 /* ── Icon button ──────────────────────────────────────── D-010 touch target 44×44 */
 .btn-icon {
-  @apply inline-flex items-center justify-center rounded-md border border-transparent text-zinc-400 hover:text-zinc-200 hover:border-edge;
+  @apply inline-flex items-center justify-center rounded-full border border-transparent text-fg-muted transition-colors;
   min-width: 44px;
   min-height: 44px;
   font-family: var(--font-ui);
+  transition-duration: var(--motion-fast);
+}
+
+.btn-icon:hover {
+  @apply border-line text-fg;
 }
 
 .btn-icon:focus-visible {
-  @apply outline-2 outline-accent outline;
+  outline: 2px solid var(--mal-focus-ring);
   outline-offset: 2px;
 }
 
-/* ── Segmented control ────────────────────────────────── horizontal button group */
+/* ── Segmented control (§5.5) ─────────────────────────── track is a chip-fill
+   pill with 2px padding; the selected option is a raised plate. */
 .segmented {
-  @apply inline-flex items-center rounded-md border border-edge bg-surface overflow-hidden;
+  @apply inline-flex items-center gap-0.5 rounded-full bg-chip p-0.5;
 }
 
 .segmented-option {
-  @apply inline-flex items-center justify-center px-3 py-1.5 text-sm text-zinc-400 hover:text-zinc-200 transition-colors;
-  min-height: 36px;
+  @apply inline-flex items-center justify-center rounded-full px-3 text-13 text-fg-muted transition-colors;
+  min-height: 28px;
   font-family: var(--font-ui);
+  transition-duration: var(--motion-base);
+  transition-timing-function: var(--motion-ease-move);
+}
+
+.segmented-option:hover {
+  @apply text-fg;
 }
 
 .segmented-option[aria-selected="true"] {
-  @apply bg-accent/20 text-white;
+  @apply border border-line bg-raised text-fg-heading font-medium;
 }
 
-/* ── Popover / dropdown panel ─────────────────────────── */
+/* ── Popover / dropdown panel (§5.4) ──────────────────── */
 .popover {
-  @apply rounded-md border border-edge bg-panel shadow-2xl p-1;
+  @apply rounded-xl border border-line bg-raised shadow-menu p-1.5;
   font-family: var(--font-ui);
 }
 
 /* ── Inline field error ───────────────────────────────── */
 .field-error {
-  @apply mt-1 text-xs text-red-400;
+  @apply mt-1 text-12 text-status-danger-fg;
 }
 
-/* ── Empty state ──────────────────────────────────────── */
+/* ── Empty state (§5.8) ───────────────────────────────── */
 .empty-state {
-  @apply flex flex-col items-center justify-center py-12 text-center;
+  @apply flex flex-col items-center justify-center gap-2 py-12 text-center;
 }
 
 .empty-state-icon {
-  @apply text-zinc-600 mb-2;
+  @apply text-fg-subtle;
+  width: 24px;
+  height: 24px;
+}
+
+.empty-state-title {
+  @apply text-14 font-medium text-fg;
 }
 
 .empty-state-text {
-  @apply text-sm text-zinc-500;
+  @apply text-12 text-fg-muted;
 }
 
-/* ── Loading skeleton ─────────────────────────────────── */
+/* ── Loading skeleton (§5.8): static chip-color blocks, no shimmer. ────── */
 .skeleton {
-  @apply animate-pulse rounded bg-zinc-800/60;
+  @apply rounded-lg;
+  background-color: rgb(var(--mal-chip));
 }
 
 .skeleton-text {
-  @apply skeleton h-4 w-24;
+  @apply skeleton;
+  height: 1rem;
+  width: 6rem;
 }
 
 .skeleton-block {
-  @apply skeleton h-20 w-full;
+  @apply skeleton;
+  height: 5rem;
+  width: 100%;
 }
 
 /* ── z-index tokens ───────────────────────────────────── D-013 unified */
+}
+
 .z-content {
   z-index: 10;
 }
@@ -356,7 +513,7 @@ table.compact-table th {
 }
 
 .validation-toast {
-  animation: validation-toast-fade 5s ease-in forwards;
+  animation: validation-toast-fade 5s var(--motion-ease-in) forwards;
 }
 
 /*
@@ -365,7 +522,7 @@ table.compact-table th {
  * `data-rail-collapsible` hides, and slot content renders its compact form.
  */
 .app-sidebar {
-  transition: width 0.22s ease;
+  transition: width var(--motion-base) ease;
 }
 
 [data-sidebar-collapsed="true"] [data-rail-collapsible] {
@@ -382,7 +539,7 @@ table.compact-table th {
   height: 30px;
   border-radius: 8px;
   color: rgb(var(--color-zinc-500));
-  transition: color 0.15s ease, background-color 0.15s ease;
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
 
 .app-sidebar-toggle::after {
@@ -405,6 +562,10 @@ table.compact-table th {
   .app-sidebar {
     transition: none;
   }
+
+  .validation-toast {
+    animation: none;
+  }
 }
 
 /* Collapsed-rail building blocks shared by every AppSidebar host. */
@@ -414,11 +575,11 @@ table.compact-table th {
   justify-content: center;
   width: 32px;
   height: 32px;
-  border-radius: 10px;
+  border-radius: 12px;
   background: linear-gradient(135deg, rgb(var(--color-accent)), rgb(var(--color-accent) / 0.6));
   color: rgb(var(--color-accent-foreground));
   font-family: var(--font-content);
-  font-size: 1rem;
+  font-size: var(--text-16);
   font-weight: 700;
 }
 
@@ -430,13 +591,13 @@ table.compact-table th {
   width: 36px;
   height: 36px;
   border: 1px solid rgb(var(--color-edge));
-  border-radius: 11px;
+  border-radius: 12px;
   background: rgb(var(--color-zinc-800) / 0.5);
   color: rgb(var(--color-zinc-300));
-  font-size: 0.8125rem;
+  font-size: var(--text-13);
   font-weight: 600;
-  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, transform
-    0.15s ease;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease,
+    color var(--motion-fast) ease, transform var(--motion-fast) ease;
 }
 
 .rail-monogram::after {
@@ -469,8 +630,8 @@ table.compact-table th {
 }
 
 .rail-monogram[data-tone="warning"] {
-  border-color: rgb(245 158 11 / 0.5);
-  color: rgb(251 191 36);
+  border-color: var(--mal-status-warning-border);
+  color: rgb(var(--mal-status-warning-fg));
 }
 
 .rail-monogram[data-tone="muted"] {
@@ -499,7 +660,7 @@ table.compact-table th {
   display: block;
   overflow: hidden;
   color: rgb(var(--color-white));
-  font-size: 0.9375rem;
+  font-size: var(--text-15);
   font-weight: 700;
   letter-spacing: 0.01em;
   text-overflow: ellipsis;
@@ -520,9 +681,10 @@ table.compact-table th {
   gap: 8px;
   width: 100%;
   min-height: 36px;
-  border-radius: 10px;
-  font-size: 0.8125rem;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  border-radius: 12px;
+  font-size: var(--text-13);
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease;
 }
 
 .rail-primary::after,
@@ -580,7 +742,7 @@ table.compact-table th {
   min-height: 34px;
   padding: 0 10px;
   border: 1px solid rgb(var(--color-edge) / 0.7);
-  border-radius: 10px;
+  border-radius: 12px;
   background: rgb(var(--color-surface) / 0.6);
 }
 
@@ -595,7 +757,7 @@ table.compact-table th {
   outline: none;
   background: transparent;
   color: rgb(var(--color-zinc-200));
-  font-size: 0.8125rem;
+  font-size: var(--text-13);
 }
 
 .rail-search input::placeholder {
@@ -610,8 +772,8 @@ table.compact-table th {
   gap: 2px;
   min-height: 34px;
   padding-right: 4px;
-  border-radius: 9px;
-  transition: background-color 0.15s ease;
+  border-radius: 8px;
+  transition: background-color var(--motion-fast) ease;
 }
 
 .rail-session:hover,
@@ -641,7 +803,7 @@ table.compact-table th {
   min-width: 0;
   overflow: hidden;
   color: rgb(var(--color-zinc-200));
-  font-size: 0.8125rem;
+  font-size: var(--text-13);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -657,7 +819,7 @@ table.compact-table th {
   align-items: center;
   gap: 4px;
   color: rgb(var(--color-zinc-500));
-  font-size: 0.6875rem;
+  font-size: var(--text-11);
 }
 
 .rail-session-actions {
@@ -689,9 +851,9 @@ table.compact-table th {
   justify-content: center;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: 8px;
   color: rgb(var(--color-zinc-400));
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
 .rail-icon::after {
@@ -707,7 +869,7 @@ table.compact-table th {
 }
 
 .rail-icon[data-danger="true"]:hover {
-  color: rgb(252 165 165);
+  color: rgb(var(--mal-status-danger-fg));
 }
 
 .rail-icon:disabled {
