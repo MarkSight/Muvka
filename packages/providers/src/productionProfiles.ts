@@ -1021,10 +1021,10 @@ export const COMFYUI_LOCAL_WORKFLOW_FILES = [
 
 /** Registered `comfy_api_files` ids this deployment pins to (see the manifest above). */
 export const COMFYUI_LOCAL_WORKFLOW_IDS = {
-  image: "cwf_7ed06cf3086680aa",
-  h3ConfigAT2v: "cwf_cb93f437dc5fd310",
-  h3ConfigAI2v: "cwf_61e670c152f48eb7",
-  h3ConfigARef2va: "cwf_375068fe7e36461e",
+  image: "cwf_9f4be9f18d185bba",
+  h3ConfigAT2v: "cwf_9dd4d011930123fe",
+  h3ConfigAI2v: "cwf_ac71479c7b68ba6c",
+  h3ConfigARef2va: "cwf_bedf35b0276603a7",
 } as const;
 
 /**

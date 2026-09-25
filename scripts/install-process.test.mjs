@@ -30,6 +30,7 @@ test("cancellation kills descendants, returns control and removes signal handler
   const controller = new AbortController();
   const before = process.listenerCount("SIGINT");
   let descendant;
+  let pending = "";
   const result = await runInstallProcess(
     process.execPath,
     [
@@ -45,8 +46,13 @@ test("cancellation kills descendants, returns control and removes signal handler
       signal: controller.signal,
       timeoutMs: 5000,
       stdout: {
+        // A pipe may split "<pid>\r\n" across chunks; only a complete line is the pid.
         write: (chunk) => {
-          descendant = Number(String(chunk).trim());
+          if (descendant !== undefined) return;
+          pending += String(chunk);
+          const newline = pending.indexOf("\n");
+          if (newline === -1) return;
+          descendant = Number(pending.slice(0, newline).trim());
           controller.abort();
         },
       },

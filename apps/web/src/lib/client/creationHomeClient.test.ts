@@ -8,6 +8,7 @@ import {
   isUploadedVersion,
   listCreationAssets,
   mediaVersionUrl,
+  polishPromptText,
   previewMediaArchive,
   submitGeneration,
   triggerMediaVersionDownload,
@@ -503,5 +504,85 @@ describe("triggerMediaVersionDownload", () => {
 
     expect(seen).toEqual([{ href: "/api/media-versions/mv_1", download: "mv_1" }]);
     click.mockRestore();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// polishPromptText (2026-09-25: retries a transient network failure —
+// `status: 0` — since that means the request never reached the server;
+// caught live via the network inspector as a real `net::ERR_CONNECTION_
+// REFUSED` immediately followed by an identical, successful retry against
+// this app's local dev/desktop backend.)
+// ---------------------------------------------------------------------------
+
+describe("polishPromptText", () => {
+  const input = {
+    text: "a girl in the rain",
+    familyId: "minimax-h3",
+    modality: "video" as const,
+    mode: "text" as const,
+    references: { image: 0, video: 0, audio: 0 },
+  };
+
+  it("returns the polished text on a plain success — no retry", async () => {
+    mockRequestJson.mockResolvedValue({ ok: true, data: { text: "polished" } });
+
+    const result = await polishPromptText(input);
+
+    expect(result).toEqual({ ok: true, text: "polished" });
+    expect(mockRequestJson).toHaveBeenCalledTimes(1);
+  });
+
+  it("maps 409 to text_model_unavailable without retrying — a real server answer, not a dropped request", async () => {
+    mockRequestJson.mockResolvedValue({ ok: false, failure: { status: 409, body: null } });
+
+    const result = await polishPromptText(input);
+
+    expect(result).toEqual({ ok: false, reason: "text_model_unavailable" });
+    expect(mockRequestJson).toHaveBeenCalledTimes(1);
+  });
+
+  it("maps a real server error (502) to 'failed' without retrying", async () => {
+    mockRequestJson.mockResolvedValue({ ok: false, failure: { status: 502, body: null } });
+
+    const result = await polishPromptText(input);
+
+    expect(result).toEqual({ ok: false, reason: "failed" });
+    expect(mockRequestJson).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a network failure (status 0) and succeeds once the server answers", async () => {
+    vi.useFakeTimers();
+    try {
+      mockRequestJson
+        .mockResolvedValueOnce({ ok: false, failure: { status: 0, body: null } })
+        .mockResolvedValueOnce({ ok: true, data: { text: "polished after retry" } });
+
+      const pending = polishPromptText(input);
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      expect(result).toEqual({ ok: true, text: "polished after retry" });
+      expect(mockRequestJson).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives up as 'failed' once every retry also hits status 0", async () => {
+    vi.useFakeTimers();
+    try {
+      mockRequestJson.mockResolvedValue({ ok: false, failure: { status: 0, body: null } });
+
+      const pending = polishPromptText(input);
+      await vi.runAllTimersAsync();
+      const result = await pending;
+
+      // Initial attempt + one retry per configured delay.
+      expect(result).toEqual({ ok: false, reason: "failed" });
+      expect(mockRequestJson).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
