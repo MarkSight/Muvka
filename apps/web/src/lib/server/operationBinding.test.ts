@@ -6,9 +6,7 @@ import {
   type ResolveExecutionBindingOptions,
 } from "./operationBinding";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+// ── 辅助函数 ───────────────────────────────────────────────────────────────────
 
 function makeBinding(overrides: Partial<DeploymentBinding> = {}): DeploymentBinding {
   const base: DeploymentBinding = {
@@ -47,9 +45,7 @@ function makeOptions(
   return { ...base, ...overrides };
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+// ── 用例 ─────────────────────────────────────────────────────────────────────
 
 describe("BindingResolver", () => {
   describe("resolveExecutionBinding", () => {
@@ -243,16 +239,16 @@ describe("BindingResolver", () => {
 
       const frozen = resolver.freezeBindingSnapshot(binding);
 
-      // Freezing does not create a new deployment revision
+      // 冻结不会推进部署修订号。
       expect(frozen.revision).toBe(3);
 
-      // Has frozenAtMs timestamp
+      // 带上冻结时间戳。
       expect(frozen.capabilitySnapshot.frozenAtMs).toBeGreaterThan(0);
 
-      // Object is frozen
+      // 返回对象本身被冻结。
       expect(Object.isFrozen(frozen)).toBe(true);
 
-      // Original is not mutated
+      // 原对象不被修改。
       expect(binding.revision).toBe(3);
     });
 

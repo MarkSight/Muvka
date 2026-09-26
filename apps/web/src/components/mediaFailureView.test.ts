@@ -3,10 +3,14 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { resolveMediaRenderMode, shouldRetryMediaLoad } from "./mediaFailureView";
 
-/*
- * Branch table rows 1-5 of docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md,
- * driven through the pure decision function MediaPreview calls, plus source
- * tripwires (explicitly labelled as such) for the parts that only exist as JSX.
+/**
+ * 失败媒体的呈现决策（设计 docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md 分支表 1–5 行）。
+ *
+ * 决策本身是纯函数，直接调用即可覆盖；「失败模式不挂载任何媒体元素」「图片与音频两条分支
+ * 都要渲染失败提示」只存在于 `MediaPreview.tsx` 的 JSX 里，SSR 需要外部媒体数据不好构造，
+ * 所以读源码文本守：必须 import 两个决策函数、唯一的 `resolveMediaRenderMode` 判定位、
+ * 失败提示 testid 恰好两处、`renderMode === "failure"` 直接分支。
+ * 对被扫描文件的要求：`MediaPreview.tsx` 的注释不得改变这些调用形态。
  */
 
 const previewSource = readFileSync(
@@ -70,8 +74,7 @@ describe("MediaPreview wiring (source tripwire)", () => {
   });
 
   it("mounts no media element in failure mode, for pictures and for audio", () => {
-    // Both branches must render the notice; if either one fell back to the
-    // media element a failed generation would show a frame again.
+    // 两个分支都必须渲染失败提示；任何一支退回媒体元素，生成失败的结果就会重新露出画面。
     expect(previewSource.match(/data-testid="media-failure-notice"/g)?.length).toBe(2);
     expect(previewSource).toContain('renderMode === "failure"');
     expect(previewSource).toContain("{failureLabel}");

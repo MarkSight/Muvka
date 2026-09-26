@@ -1,32 +1,28 @@
 /**
- * Parsing for XML-tagged skill outputs. Skills instruct the model to wrap
- * durable creative documents in tags — `<storySkeleton>`, `<adaptationStrategy>`,
- * `<scriptItem name="…">`, `<scriptPlan>` — inside normal assistant text. The
- * runtime parses these into structured durable state so saving never depends on
- * the model remembering to call a state-writing tool.
- *
- * Storyboard rows are NOT captured here: as of the structured-output migration
- * (Phase 3) shots are written exclusively via the schema-validated
- * `write_storyboard_rows` tool, and the legacy `<storyboardTable>` /
- * `<storyboardItem>` capture path has been retired.
+ * 从聊天文本提取故事骨架、改编策略、分集剧本和剧本计划标签，供运行时写入持久状态。
+ * 分镜行只由通过 schema 校验的 `write_storyboard_rows` 工具写入，不再从 Markdown 表格或旧标签捕获。
  */
 
+/** 一个已捕获标签块的名称、属性与正文。 */
 export interface TaggedBlock {
+  /** 标签名，由调用方传入；运行时实际捕获的集合见 `CAPTURED_TAGS`。 */
   tag: string;
   attrs: Record<string, string>;
+  /** 已清理边界 Markdown 符号与交接提问的正文。 */
   content: string;
 }
 
-/** All known workspace/document tags the runtime captures from chat text. */
+/** 运行时从聊天文本捕获的全部工作区文档标签。 */
 export const CAPTURED_TAGS = [
   "storySkeleton",
   "adaptationStrategy",
   "scriptItem",
   "scriptPlan",
 ] as const;
+/** 可持久化捕获的标签名联合类型。 */
 export type CapturedTag = (typeof CAPTURED_TAGS)[number];
 
-/** Extract every `<tag …>…</tag>` block (non-greedy, multi-occurrence). */
+/** 提取文本中所有同名标签块；非贪婪匹配并支持重复出现。 */
 export function extractTaggedBlocks(text: string, tag: string): TaggedBlock[] {
   const blocks: TaggedBlock[] = [];
   const pattern = new RegExp(`<${tag}(\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "g");
@@ -40,6 +36,7 @@ export function extractTaggedBlocks(text: string, tag: string): TaggedBlock[] {
   return blocks;
 }
 
+/** 清除标签边界残留的 Markdown 符号与空行，不改动正文内部内容。 */
 function cleanCapturedContent(content: string, tag: string): string {
   let cleaned = content.trim();
   const opening = new RegExp(`^[\\s\`*_：:，,\\-–—#>]*<${tag}(\\s[^>]*)?>\\s*`);
@@ -53,6 +50,7 @@ function cleanCapturedContent(content: string, tag: string): string {
   return stripBoundaryNoiseLines(cleaned);
 }
 
+/** 移除正文两端仅含格式符号的行，再检查尾部是否有交接提问。 */
 function stripBoundaryNoiseLines(content: string): string {
   const lines = content.trim().split("\n");
   while (lines.length > 0 && isBoundaryNoiseLine(lines[0] ?? "")) lines.shift();
@@ -60,22 +58,17 @@ function stripBoundaryNoiseLines(content: string): string {
   return stripTrailingHandoff(lines.join("\n").trim());
 }
 
+/** 判断一行是否只有标签边界附近的 Markdown 装饰符。 */
 function isBoundaryNoiseLine(line: string): boolean {
   return /^[\s`*_：:，,\-–—#>]+$/.test(line);
 }
 
-/** A user-directed question the model appends after a document ("请问您想继续推进哪个环节？"). */
+/** 只匹配以问号结尾的行；是否属于交接提问还需通过 HANDOFF_HINT 判断。 */
 const HANDOFF_QUESTION = /[?？]\s*$/;
 const HANDOFF_HINT =
   /(请问|请选择|接下来|下一步|想(?:推进|继续|了解)|要不要|需要我|是否(?:需要|继续|要)|哪个环节|继续推进|您想|你想|还需要|可以(?:继续|开始)吗)/;
 
-/**
- * Trim a trailing conversational handoff from a captured document. The markdown
- * heading fallback slices to end-of-message, so a closing line like "请问您想
- * 继续推进哪个环节？" gets swallowed into the stored story skeleton. We only drop
- * trailing lines that are clearly user-directed questions (end with ？/? AND
- * carry a handoff phrase), so real document content is never eaten.
- */
+/** 只删除同时以问号结尾且含交接语的尾行，避免 Markdown 标题回退把模型的追问存进文档。 */
 function stripTrailingHandoff(content: string): string {
   const lines = content.split("\n");
   while (lines.length > 0) {
@@ -93,6 +86,7 @@ function stripTrailingHandoff(content: string): string {
   return lines.join("\n").trim();
 }
 
+/** 解析标签开始部分的双引号、单引号或未加引号属性值。 */
 function parseAttrs(raw: string): Record<string, string> {
   const attrs: Record<string, string> = {};
   for (const match of raw.matchAll(/([a-zA-Z][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
@@ -105,15 +99,16 @@ function parseAttrs(raw: string): Record<string, string> {
   return attrs;
 }
 
+/** 从单个剧本标签解析出的候选分集信息。 */
 export interface ParsedScriptItem {
-  /** value of the name attribute, falling back to the first heading line */
+  /** 标签名属性；缺省时使用正文第一条非空行。 */
   name: string;
-  /** episode number parsed from the name ("EP07" / "第7集"), if present */
+  /** 从名称中解析到的集数；无有效正整数时为 null。 */
   episode: number | null;
   content: string;
 }
 
-/** Parse `<scriptItem name="…">…</scriptItem>` blocks into episode candidates. */
+/** 将所有 `<scriptItem>` 标签块解析为分集候选项。 */
 export function parseScriptItems(text: string): ParsedScriptItem[] {
   return extractTaggedBlocks(text, "scriptItem").map((block) => {
     const name = block.attrs.name?.trim() || firstHeading(block.content);
@@ -121,7 +116,7 @@ export function parseScriptItems(text: string): ParsedScriptItem[] {
   });
 }
 
-/** Pull an episode number out of a script title, e.g. "作品 EP07：标题" → 7. */
+/** 从剧本标题中提取 EP 编号或中文集数，无法识别时返回 null。 */
 export function parseEpisodeNumber(name: string): number | null {
   const match = name.match(/EP\s*(\d{1,4})/i) ?? name.match(/第\s*(\d{1,4})\s*[集话話]/);
   if (!match?.[1]) return null;
@@ -129,6 +124,10 @@ export function parseEpisodeNumber(name: string): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/**
+ * 取正文第一条非空行作为标题回退，并移除其开头的 Markdown 标题符号。
+ * 只要求非空，不要求该行必须是标题行；因此普通段落也会被整行当作标题。
+ */
 function firstHeading(content: string): string {
   for (const line of content.split("\n")) {
     const trimmed = line.trim();
@@ -138,15 +137,19 @@ function firstHeading(content: string): string {
   return "";
 }
 
+/** 一条聊天消息中可捕获的文档与分集输出。 */
 export interface TaggedOutputs {
+  /** 故事骨架正文；null 表示标签与 Markdown 标题都没有命中。 */
   storySkeleton: string | null;
+  /** 改编策略正文；null 表示没有命中。 */
   adaptationStrategy: string | null;
+  /** 解析出的分集候选；空数组表示消息里没有分集内容。 */
   scriptItems: ParsedScriptItem[];
-  /** episode-scoped: target EP comes from the tag's episode/name attrs if present */
+  /** 分集范围的计划块；目标集数由标签的 episode 或 name 属性提供。 */
   scriptPlan: TaggedBlock | null;
 }
 
-/** One-pass extraction of every captured tag from one assistant message. */
+/** 提取单条 assistant 消息中的标签输出，并在缺少标签时回退到 Markdown 标题。 */
 export function parseTaggedOutputs(text: string): TaggedOutputs {
   const tagged = {
     storySkeleton: lastContent(extractTaggedBlocks(text, "storySkeleton")),
@@ -155,6 +158,8 @@ export function parseTaggedOutputs(text: string): TaggedOutputs {
     scriptPlan: extractTaggedBlocks(text, "scriptPlan").at(-1) ?? null,
   };
   const markdown = parseMarkdownPlanningDocuments(text);
+  // 全部未命中时直接返回空结果，避免把无关消息也记成「捕获成功」；
+  // 只要有一项命中，标签优先、Markdown 兜底合并。
   if (
     !tagged.storySkeleton &&
     !tagged.adaptationStrategy &&
@@ -178,10 +183,12 @@ export function parseTaggedOutputs(text: string): TaggedOutputs {
   };
 }
 
+/** 返回最后一个标签块的正文；没有匹配块时返回 null。 */
 function lastContent(blocks: TaggedBlock[]): string | null {
   return blocks.at(-1)?.content ?? null;
 }
 
+/** 从 Markdown 规划标题切分故事骨架和改编策略，标签输出优先级更高。 */
 function parseMarkdownPlanningDocuments(text: string): {
   storySkeleton: string | null;
   adaptationStrategy: string | null;
@@ -195,8 +202,7 @@ function parseMarkdownPlanningDocuments(text: string): {
   };
   for (const [index, marker] of markers.entries()) {
     const next = markers[index + 1]?.offset ?? text.length;
-    // The last heading's block runs to end-of-message, so trim any trailing
-    // conversational handoff the model appended after the document.
+    // 最后一个标题块延伸到消息末尾，因此要清除文档之后附带的交接提问。
     const content = stripTrailingHandoff(text.slice(marker.offset, next).trim());
     if (!content) continue;
     if (marker.kind === "storySkeleton") docs.storySkeleton = content;
@@ -205,6 +211,7 @@ function parseMarkdownPlanningDocuments(text: string): {
   return docs;
 }
 
+/** 按文档出现顺序定位规划标题，后续切片据此确定各文档边界。 */
 function findPlanningHeadings(
   text: string,
 ): { kind: "storySkeleton" | "adaptationStrategy"; offset: number }[] {
@@ -222,6 +229,7 @@ function findPlanningHeadings(
   return markers;
 }
 
+/** 识别简体中文、英文或日文的故事骨架标题。 */
 function isStorySkeletonHeading(heading: string): boolean {
   const lower = heading.toLowerCase();
   return (
@@ -231,6 +239,7 @@ function isStorySkeletonHeading(heading: string): boolean {
   );
 }
 
+/** 识别简体中文、英文或日文的改编策略标题。 */
 function isAdaptationStrategyHeading(heading: string): boolean {
   const lower = heading.toLowerCase();
   return (

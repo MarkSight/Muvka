@@ -1,3 +1,17 @@
+/**
+ * 工具注册表与核心工具集：注册工具、按可见性策略序列化给模型、执行前依次做参数校验、
+ * 审批校验和上下文裁剪。
+ *
+ * 设计取舍：核心工具刻意少。漫画短剧的能力都挂在 `invoke_skill` 后面的技能里，序列化出去
+ * 的工具表是缓存前缀的一部分，越少越稳定（新增核心工具 = 让所有会话的前缀失效）。
+ *
+ * 执行次序（`ToolRegistry.execute`）：未知工具 → zod 参数校验 → 审批 → `contextSchema`
+ * 裁剪 → 执行。任一步失败都返回 `{ error }` 结果给模型，模型据此修正后重试；但运行时的
+ * abort 会继续抛出，交给会话取消整轮，不当作可重试的工具错误。
+ *
+ * 安全边界：审批凭证是 HMAC 签名的，绑定 project/session/turn/toolCall/工具名/参数 hash/
+ * 策略版本/过期时间，逐项核对后用常量时间比较——任何一项不符都拒绝执行。
+ */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   StoryboardRowInputSchema,
@@ -22,26 +36,32 @@ import type {
 import { assertWorkflowSideEffect } from "./workflowPolicy.js";
 
 /**
- * Minimal core toolset. Tool count is deliberately small: comic-drama
- * capabilities live in skills behind the invoke_skill meta-tool, so the
- * serialized tool schemas — part of the cached prefix — stay tiny and stable.
+ * 极简核心工具集。工具数量刻意压小：漫画短剧的能力都在 `invoke_skill` 后面的技能里，
+ * 序列化出去的工具 schema 是缓存前缀的一部分，越小越稳定。
  */
 export class ToolRegistry {
   private tools = new Map<string, ToolDef<any>>();
 
+  /** 注册一个工具；同名重复注册直接抛错，避免两个模块悄悄互相覆盖。 */
   register(tool: ToolDef<any>): void {
     if (this.tools.has(tool.name)) throw new Error(`Duplicate tool: ${tool.name}`);
     this.tools.set(tool.name, tool);
   }
 
+  /** 按名字取工具定义；未注册返回 `undefined`。 */
   get(name: string): ToolDef<any> | undefined {
     return this.tools.get(name);
   }
 
+  /** 按注册顺序列出全部工具。 */
   list(): ToolDef<any>[] {
     return [...this.tools.values()];
   }
 
+  /**
+   * 生成工具目录：把 zod 参数转成 JSON Schema（`$refStrategy: "none"`，定义内联展开，
+   * 模型侧不需要解引用），并标出可执行性。技能渲染工具清单和序列化给模型都走这里。
+   */
   catalog(): ToolCatalogEntry[] {
     return this.list().map((tool) => ({
       name: tool.name,
@@ -54,6 +74,11 @@ export class ToolRegistry {
     }));
   }
 
+  /**
+   * 校验一份工具可见性策略：工具名都得在注册表里，且不能同时出现在允许集合和
+   * `disallowed` 里。技能声明的工具名打错字会在这里被抓住，而不是等到运行时报
+   * `unknown_tool`。
+   */
   validatePolicy(policy?: ToolVisibilityPolicy): ToolPolicyValidation {
     if (!policy) return { valid: true, unknown: [], conflicts: [] };
     const names = new Set(this.tools.keys());
@@ -69,7 +94,13 @@ export class ToolRegistry {
     };
   }
 
-  /** Stable serialization — same input always yields the same JSON (cache!). */
+  /**
+   * 序列化成发给模型的工具表。顺序 = 注册顺序，输出必须稳定：同一输入永远得到同一 JSON，
+   * 这是缓存命中的前提。
+   *
+   * 过滤规则：`ALWAYS_AVAILABLE_TOOLS` 恒在；技能专属重工具只在该策略显式允许时出现；
+   * `executable` 字段剥掉，模型不需要知道。
+   */
   serialize(policy?: ToolVisibilityPolicy): SerializedTool[] {
     return this.catalog()
       .filter(
@@ -80,6 +111,14 @@ export class ToolRegistry {
       .map(({ executable: _executable, ...tool }) => tool);
   }
 
+  /**
+   * 执行一次工具调用，把失败统一转成 `{ error }` 结果返回（不抛给循环）。
+   *
+   * 失败码：`unknown_tool`（没注册）、`invalid_tool_arguments`（参数不合 schema，附带期望
+   * schema 与重试提示）、`invalid_tool_context`（工具声明的上下文 schema 不满足）、
+   * 以及审批相关的 `approval_*`。工具自身抛错时取其 message 作为错误文本。
+   * 运行时 abort 例外：继续向上抛，让会话取消而不是进入模型的重试循环。
+   */
   async execute(
     name: string,
     args: Record<string, unknown>,
@@ -111,6 +150,11 @@ export class ToolRegistry {
   }
 }
 
+/**
+ * 审批失败的稳定错误码。前五个对应凭证状态与绑定不符，`signatureMismatch` 同时表示
+ * 「参数被改过」和「签名伪造」——对模型来说处理方式一样：重新发起审批。
+ * `required` 也用于「凭证没到、但审批请求已发出」的第一次调用。
+ */
 const APPROVAL_ERROR_CODES = {
   required: "approval_required",
   denied: "approval_denied",
@@ -120,10 +164,18 @@ const APPROVAL_ERROR_CODES = {
   signatureMismatch: "approval_signature_mismatch",
 } as const;
 
+/**
+ * 工具参数的指纹：稳定序列化（键序无关）后取 sha256 hex。
+ * 审批凭证把它和具体参数绑在一起，参数改一个字符指纹就变，旧凭证作废。
+ */
 export function toolApprovalArgsHash(args: unknown): string {
   return createHash("sha256").update(stableStringify(args)).digest("hex");
 }
 
+/**
+ * 给审批凭证补上 HMAC-SHA256 签名（hex）。签名覆盖除 `signature` 外的所有字段，
+ * 因此宿主只能签自己构造的凭证；客户端伪造 binding 字段会验签失败。
+ */
 export function createToolApprovalCredential(
   input: Omit<ToolApprovalCredential, "signature">,
   hmacSecret: string,
@@ -134,6 +186,20 @@ export function createToolApprovalCredential(
   };
 }
 
+/**
+ * 工具执行前的审批判定。返回 `undefined` 表示放行，否则返回给模型的 `{ error }` 结果。
+ *
+ * 判定顺序：
+ *   1. 工具不需要审批（或按参数判断不需要）→ 放行；
+ *   2. 缺凭证、密钥、toolCallId 或 turnId → 走审批流程：有 `request` 钩子就发起审批，
+ *      把审批事件一并返回给界面；没有就只报 `approval_required`；
+ *   3. 凭证状态 denied/expired/invalidated 拒绝；其余非 approved 状态按待审批处理；
+ *   4. 绑定字段（project/session/turn/toolCall/工具名/策略版本）任一不符 →
+ *      `approval_replay`：这张凭证不是给这次调用的；
+ *   5. 参数 hash 不符 → `approval_signature_mismatch`；
+ *   6. 过期时刻缺失或已过 → `approval_expired`（时钟从 `ctx.approval.now` 取，便于测试）；
+ *   7. 重算 HMAC 并常量时间比较签名，不符 → `approval_signature_mismatch`。
+ */
 async function validateApprovalBeforeExecute(
   tool: ToolDef<any>,
   parsedArgs: unknown,
@@ -216,6 +282,7 @@ async function validateApprovalBeforeExecute(
   return undefined;
 }
 
+/** 统一构造审批错误结果：只暴露错误码和工具名，不回显凭证细节。 */
 function approvalError(
   code: (typeof APPROVAL_ERROR_CODES)[keyof typeof APPROVAL_ERROR_CODES],
   tool: string,
@@ -223,6 +290,7 @@ function approvalError(
   return { error: { code, tool } };
 }
 
+/** 对除 `signature` 外的凭证字段做 HMAC-SHA256；键序由 `stableStringify` 固定。 */
 function signToolApprovalCredential(
   input: Omit<ToolApprovalCredential, "signature">,
   hmacSecret: string,
@@ -230,12 +298,21 @@ function signToolApprovalCredential(
   return createHmac("sha256", hmacSecret).update(stableStringify(input)).digest("hex");
 }
 
+/**
+ * 常量时间比较两个 hex 签名，避免用比较耗时侧信道猜签名。
+ * 先比长度：`timingSafeEqual` 长度不等会抛，而且长度本身不是秘密。
+ */
 function constantTimeEqual(a: string, b: string): boolean {
   const left = Buffer.from(a, "utf8");
   const right = Buffer.from(b, "utf8");
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
+/**
+ * 参数不合 schema 时的结果。除了逐条 issue 的路径与消息，还带上期望 schema 和一段
+ * 针对该工具的重试示例，让模型能照抄改参。`received` 一并回显，便于排查是模型编造
+ * 字段还是 schema 变了。
+ */
 function invalidToolArgumentsResult(
   name: string,
   received: Record<string, unknown>,
@@ -259,10 +336,10 @@ function invalidToolArgumentsResult(
 }
 
 /**
- * If the tool declares a `contextSchema`, validate `ctx` against it and return
- * only the declared top-level fields. Missing required fields or schema
- * violations fail fast with `invalid_tool_context` — the tool never executes.
- * Tools without `contextSchema` receive the full `ToolContext` (legacy path).
+ * 工具声明了 `contextSchema` 时，按它校验 `ctx` 并只回传声明过的顶层字段：工具拿不到
+ * 未声明的上下文（如 `approval`、`runSubagent`），减少误用面。校验失败快速失败并回
+ * `invalid_tool_context`，工具不执行；没声明 `contextSchema` 的工具拿到完整
+ * `ToolContext`（兼容老路径）。
  */
 function minimizeToolContext(
   tool: ToolDef<any>,
@@ -297,6 +374,11 @@ function minimizeToolContext(
   return { ctx: minimized as unknown as ToolContext };
 }
 
+/**
+ * `instanceof z.ZodObject` 不成立时的兜底：按有没有 `shape` 属性判断是不是对象 schema。
+ * 跨 zod 副本加载的 schema 过不了 `instanceof`，只靠它会把所有字段都当成声明过的传下去。
+ * 两种判断都拿不到 shape 时，退回「整份校验后的 ctx 原样传给工具」。
+ */
 function isZodObjectLike(schema: unknown): schema is { shape: Record<string, unknown> } {
   return (
     !!schema &&
@@ -306,6 +388,11 @@ function isZodObjectLike(schema: unknown): schema is { shape: Record<string, unk
   );
 }
 
+/**
+ * 给几个高频工具的重试提示，内容是可照抄的 JSON 示例。写死的字符串是为了让模型一眼
+ * 看出参数结构；`create_generation_task` 那条专门强调派生图任务类型不叫 `"image"`，
+ * 因为 `TaskType` 枚举里没有这个值（只有 `derived_asset_generation` 等全名）。
+ */
 function toolArgumentRetryHint(name: string): string {
   if (name === "read_project_state") {
     return 'Retry with a JSON object like {"kind":"script_workspace","query":{"kind":"strategy"}} or {"kind":"assets"}. The "kind" field is required.';
@@ -326,29 +413,35 @@ function toolArgumentRetryHint(name: string): string {
 }
 
 /**
- * Tools that stay visible no matter what an active skill's tool policy allows.
- * Pausing to ask the user (request_user_feedback) is a cross-cutting capability:
- * a skill restricting tools to e.g. [invoke_skill] must not strip the agent's
- * ability to ask a question, or the model — told to use it — calls a tool that
- * isn't in the serialized set and the whole turn dies with "unavailable tool".
+ * 不受技能工具策略限制、始终可见的工具。
+ *
+ * 向用户提问（`request_user_feedback`）是跨能力的动作：技能把工具限定成 `[invoke_skill]`
+ * 时，如果不放行它，而提示词又要求模型「给选项就调这个工具」，模型就会调用一个不在
+ * 序列化集合里的工具，整轮以「工具不可用」失败。
  */
 const ALWAYS_AVAILABLE_TOOLS = new Set(["request_user_feedback"]);
 
 /**
- * Heavy, schema-rich structured-write tools that must NOT bloat the frozen base
- * tool prefix (the cached prompt). They are surfaced only when a skill's tool
- * policy explicitly allows them — i.e. while that production stage is active.
- * Phase 2 of the structured-output migration introduces `write_storyboard_rows`.
+ * 结构复杂、schema 很大的结构化写入工具，不能塞进冻结的基础工具前缀（缓存前缀）。
+ * 只有在技能的可见性策略显式允许时才露面，也就是对应生产阶段正在跑的时候。
+ * `write_storyboard_rows` 是结构化输出迁移时引入的重工具。
  */
 const SKILL_SCOPED_TOOLS = new Set(["write_storyboard_rows"]);
 
-/** A skill-scoped tool is hidden unless the active policy explicitly allows it. */
+/** 技能专属工具除非策略显式允许，否则一律隐藏。 */
 function isSkillScopedHidden(name: string, policy: ToolVisibilityPolicy | undefined): boolean {
   if (!SKILL_SCOPED_TOOLS.has(name)) return false;
   const allowed = new Set([...(policy?.allowed ?? []), ...(policy?.always ?? [])]);
   return !allowed.has(name);
 }
 
+/**
+ * 判断某工具在给定策略下是否可见。无策略时全可见；有策略时允许集合 = `allowed` ∪
+ * `always`，允许集合为空表示不做白名单过滤，`disallowed` 始终优先拒绝。
+ *
+ * 与 `skills.ts` 里的同名私有函数是同一套判据的两份实现：一处改必须两处同改，否则
+ * 技能看到的工具清单和实际序列化出去的工具会不一致。
+ */
 function isToolVisible(name: string, policy: ToolVisibilityPolicy | undefined): boolean {
   if (!policy) return true;
   const allowed = new Set([...(policy.allowed ?? []), ...(policy.always ?? [])]);
@@ -357,12 +450,17 @@ function isToolVisible(name: string, policy: ToolVisibilityPolicy | undefined): 
   return !disallowed.has(name);
 }
 
+/**
+ * 识别「运行时中止」类错误：DOMException 的 AbortError，或名字/消息里带 abort、timed out
+ * 的错误。这类错误不能转成工具结果交给模型重试——它代表整轮已被取消或调用方超时，
+ * 必须继续向上抛。
+ */
 function isRuntimeAbort(err: unknown): boolean {
   if (err instanceof DOMException && err.name === "AbortError") return true;
   return err instanceof Error && /abort|timed out/i.test(`${err.name} ${err.message}`);
 }
 
-/** The state kinds readable/writable through project-state tools. */
+/** 项目状态工具能读写的 kind 全集；超出这个枚举的 kind 一律拒绝。 */
 const StateKind = z.enum([
   "novels",
   "story_bible",
@@ -370,8 +468,8 @@ const StateKind = z.enum([
   "script_workspace",
   "script_episode",
   "script_episodes",
-  // alias of episode_production_workspace — kept for older skill text;
-  // both require a scriptEpisodeId
+  // `production_workspace` 是 `episode_production_workspace` 的别名，为旧技能文本保留；
+  // 两者都要求传 scriptEpisodeId。
   "production_workspace",
   "episode_production_workspace",
   "script_episode_assets",
@@ -401,6 +499,10 @@ const StateKind = z.enum([
   "tasks",
 ]);
 
+/**
+ * `write_project_state` 支持的动作；缺省 `upsert`（老行为）。`replace`/`delete`/`unlink`
+ * 会覆盖或移除既有内容，因此单独要求用户审批。
+ */
 const StateAction = z.enum([
   "upsert",
   "create",
@@ -412,6 +514,13 @@ const StateAction = z.enum([
   "reorder",
 ]);
 
+/**
+ * 构造核心工具集。数组顺序 = 序列化顺序，改动顺序会让缓存前缀重排。
+ *
+ * 工具的分工：状态读写（`read_project_state`/`write_project_state`/`write_storyboard_rows`）、
+ * 记忆与归档检索、提示词生成委托（`generate_object_prompt`）、异步任务（创建/取消/原生 AV）、
+ * todo 与用户提问。创作交付物一律不在这里生成——由技能负责，见 `invoke_skill`。
+ */
 export function buildCoreTools(): ToolDef<any>[] {
   return [
     {
@@ -439,6 +548,7 @@ export function buildCoreTools(): ToolDef<any>[] {
       approval: {
         required: (args) => {
           const action = (args as { action?: unknown }).action;
+          // 只有破坏性动作要审批；upsert/create/update/link/reorder 是可恢复的增量写入。
           return action === "replace" || action === "delete" || action === "unlink";
         },
         policyVersion: "security-dangerous-v1",
@@ -467,9 +577,8 @@ export function buildCoreTools(): ToolDef<any>[] {
               {
                 scriptEpisodeId: args.scriptEpisodeId,
                 storyboardSchemaVersion: 1,
-                // Preserve the complete validated schema across the tool/host
-                // boundary. The DB host owns the sole projection into its
-                // loose write shape and all transactional relation checks.
+                // 把校验后的完整 schema 原样带过工具/宿主边界。投影成宿主那份宽松写入形状、
+                // 以及所有事务性关联检查，都由 DB 宿主独占负责。
                 rows: args.rows,
               },
               "replace",
@@ -491,6 +600,7 @@ export function buildCoreTools(): ToolDef<any>[] {
       parameters: z.object({
         query: z.string().trim().min(1).max(256),
         offset: z.number().int().nonnegative().default(0),
+        // 单次最多 50 条：结果要进对话上下文，得留得住预算。
         limit: z.number().int().min(1).max(50).default(20),
       }),
       execute: (args, ctx) => ctx.state.read("agent_archive_search", args),
@@ -502,6 +612,7 @@ export function buildCoreTools(): ToolDef<any>[] {
       parameters: z.object({
         sessionId: z.string().min(1),
         chunkIndex: z.number().int().nonnegative(),
+        /** 单次读取上限 24,000 字符；不传由宿主决定，截断与否则由宿主实现。 */
         maxChars: z.number().int().positive().max(24_000).optional(),
       }),
       execute: (args, ctx) => ctx.state.read("agent_archive_read", args),
@@ -521,6 +632,8 @@ export function buildCoreTools(): ToolDef<any>[] {
       }),
       execute: async (args, ctx) => {
         if (ctx.workflowRoute) {
+          // 目标类型映射到 workflow 阶段：分镜提示词属于 storyboard 阶段，视频轨属于 video，
+          // 资产与派生资产都算 asset。分镜还必须已经选定分集，故带 scriptEpisodeId 凭证。
           const routePolicy = assertWorkflowSideEffect(ctx.workflowRoute, {
             kind: "object_prompt",
             targetStage:
@@ -561,6 +674,7 @@ export function buildCoreTools(): ToolDef<any>[] {
         }
         const policy = assertTaskCreatable({ type: args.type, entrypoint: "agent_tool" });
         if (!policy.ok) return { error: policy.error };
+        // 工具只做「类型能不能由 agent 创建」的初筛；配额、归属与去重由宿主的 createTask 兜底。
         return ctx.state.createTask(args);
       },
     },
@@ -602,6 +716,8 @@ export function buildCoreTools(): ToolDef<any>[] {
           });
           if (!routePolicy.ok) return { error: routePolicy.error };
         }
+        // 这里不比 `assertTaskCreatable`：`native_av_generation` 当前在能力表里是 disabled，
+        // 宿主的 createTask 会统一拒绝并回 `disabled_task_type`。
         return ctx.state.createTask({
           type: "native_av_generation",
           relatedObject: { kind: "production_operation", id: args.operationId },
@@ -627,6 +743,7 @@ export function buildCoreTools(): ToolDef<any>[] {
         items: z.array(z.string()).default([]),
       }),
       execute: async (args, ctx) =>
+        // todo 挂在创作记忆的 `todo` kind 下，与会话历史分开，重开会话仍然看得到。
         ctx.state.write("creative_memory", {
           kind: "todo",
           action: args.action,
@@ -648,6 +765,7 @@ export function buildCoreTools(): ToolDef<any>[] {
           )
           .default([]),
       }),
+      // 不落库：把问题原样交给宿主，由界面接住用户的回答；调用方不把它当作工具失败。
       execute: async (args) => ({
         pendingUserQuestion: {
           question: args.question,
@@ -658,6 +776,11 @@ export function buildCoreTools(): ToolDef<any>[] {
   ];
 }
 
+/**
+ * 状态写入的统一入口：先过 workflow route 校验，通过才真正落库。
+ * `satisfies` 是本次写入能自证满足的前置条件（如参数里带了 `scriptEpisodeId`），
+ * 未列入的前置条件仍按缺失处理。
+ */
 async function executeGuardedStateWrite(
   ctx: ToolContext,
   write: () => Promise<unknown>,
@@ -670,12 +793,19 @@ async function executeGuardedStateWrite(
   return await write();
 }
 
+/** 写入数据里带了非空 `scriptEpisodeId` 时，视作满足了 `scriptEpisodeId` 前置条件。 */
 function stateWriteSatisfiedPrerequisites(data: Record<string, unknown>): string[] {
   return typeof data.scriptEpisodeId === "string" && data.scriptEpisodeId
     ? ["scriptEpisodeId"]
     : [];
 }
 
+/**
+ * 从任务创建的参数推断它满足了哪些前置条件，供 workflow 策略扣减。
+ *
+ * `storyboard` 也算 `audio_binding`：配音任务是挂在分镜上的。`payload.scriptEpisodeId`
+ * 只有非空字符串才算数，避免空串蒙过校验。
+ */
 function taskSatisfiedPrerequisites(
   relatedObject: { kind: string; id: string } | null,
   payload: Record<string, unknown>,
@@ -697,6 +827,13 @@ function taskSatisfiedPrerequisites(
   return satisfied;
 }
 
+/**
+ * 组装 agent 用的注册表：先注册核心工具，技能源里有启用技能时再补上
+ * `invoke_skill` 与 `read_skill_resource`。
+ *
+ * `buildInvokeSkillTool` 需要注册表本身，用来校验技能声明的工具名。没有启用技能时
+ * 这两把工具不注册——否则模型能调用一个永远拿不到技能的空入口。
+ */
 export function buildAgentToolRegistry(skills?: SkillSource): ToolRegistry {
   const registry = new ToolRegistry();
   for (const tool of buildCoreTools()) registry.register(tool);

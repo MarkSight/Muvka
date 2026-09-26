@@ -1,11 +1,26 @@
+/**
+ * 旧库结构补齐：把压平 baseline 之前建库的数据库收敛到当前读取方要求的最小结构。
+ *
+ * 与 `migrate.ts` 的 `runMigrations()` 一起在启动时调用；全部语句幂等，中断后重跑安全。
+ * 这里只加表、加列，不改写既有行；结构真相在 `schema.ts`，冻结的 `drizzle/**` 不碰。
+ */
 import type { MarkArtLandDb } from "./client.js";
 
+/** 一条「旧库缺失、当前读取方却需要」的列定义。 */
 interface RequiredColumn {
   table: string;
   name: string;
+  /** `ALTER TABLE ... ADD COLUMN` 用的 SQL 类型与默认值，必须与 `schema.ts` 一致。 */
   definition: string;
 }
 
+/**
+ * 压平 baseline 之前建库的数据库缺少、但当前代码会读的列。
+ *
+ * 分三组：`projects` 的回收站列、`scenario_configs` 的对象化配置列、`video_candidates` 的
+ * 远端任务恢复列。默认值就是老行补列后的取值（例如 `purge_media_kinds` 补成 `[]`），
+ * 所以这里的 SQL 定义要与 `schema.ts` 逐字对齐，改一边必须改另一边。
+ */
 const REQUIRED_LEGACY_COLUMNS: readonly RequiredColumn[] = [
   { table: "projects", name: "deleted_at", definition: "INTEGER NOT NULL DEFAULT 0" },
   {
@@ -65,11 +80,12 @@ const REQUIRED_LEGACY_COLUMNS: readonly RequiredColumn[] = [
 ];
 
 /**
- * Converge databases created before the squashed baseline onto the minimum
- * schema required by current readers. The old migration journal can only tell
- * Drizzle to skip the baseline; it cannot add structures that the old database
- * never received. Keep this repair idempotent so partially upgraded databases
- * can safely resume after interruption.
+ * 把压平 baseline 之前建库的数据库收敛到当前读取方要求的最小结构。
+ *
+ * 旧迁移记录只能让 drizzle 跳过 baseline，补不出老库从未有过的结构；这个钩子负责补齐。
+ * 全部语句幂等（`IF NOT EXISTS` / 先查列再补），中断后重跑安全。
+ * `repairPromoPurpose`：仅在 0001 promo 迁移确实登记为已应用时才补 `projects.promo_purpose`，
+ * 否则老库会缺列；判据由 `migrate.ts` 计算后传入。
  */
 export function ensureLegacySchemaCompatibility(
   db: MarkArtLandDb,
@@ -192,14 +208,15 @@ export function ensureLegacySchemaCompatibility(
         updated_at INTEGER NOT NULL
       );
     `);
+    // 上面 4 张表与 approval_events 的 CHECK 都按 schema.ts 的形状建：老库补出来的是同一契约，
+    // 不需要（也不允许）改 baseline 里的冻结 SQL。
 
     for (const column of REQUIRED_LEGACY_COLUMNS) {
       if (!tableExists(db, column.table) || columnExists(db, column.table, column.name)) continue;
       client.exec(`ALTER TABLE "${column.table}" ADD COLUMN "${column.name}" ${column.definition}`);
     }
-    // Older databases may have the promo tables but not the project column
-    // when the migration was recorded as applied. Repair the actual shape,
-    // rather than using table presence as a proxy for column presence.
+    // 老库可能建过 promo 表但缺项目列（迁移被记成已应用时就会这样）。
+    // 这里按列是否存在判断，而不是拿表存在当代理。
     if (
       repairPromoPurpose &&
       tableExists(db, "projects") &&
@@ -212,12 +229,14 @@ export function ensureLegacySchemaCompatibility(
   })();
 }
 
+/** sqlite_master 里是否有该表；用于跳过不存在的最小测试库。 */
 function tableExists(db: MarkArtLandDb, table: string): boolean {
   return Boolean(
     db.$client.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table),
   );
 }
 
+/** 表上是否有该列（表不存在时返回 false，由调用方先判断表）。 */
 function columnExists(db: MarkArtLandDb, table: string, column: string): boolean {
   const columns = db.$client.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[];
   return columns.some((candidate) => candidate.name === column);

@@ -4,6 +4,12 @@ import { useI18n } from "@/lib/i18n/provider";
 import React from "react";
 import type { SlashCommand } from "./agentComposerAssist";
 
+/**
+ * 斜杠命令候选菜单。
+ *
+ * 只负责列出候选并回传选中的命令；命令文本怎么插入输入框（替换当前行）由 `ChatInput` 决定，
+ * 匹配规则在 `agentComposerAssist`。候选为空时渲染 null，不占位。
+ */
 export function SlashCommandMenu({
   commands,
   onSelect,

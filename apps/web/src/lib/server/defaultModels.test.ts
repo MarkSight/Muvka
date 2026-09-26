@@ -1,3 +1,11 @@
+/**
+ * 模型解析的契约测试：任何 kind 的默认模型只有一层来源——全局默认绑定，其次第一个启用的 provider。
+ *
+ * 回归守卫：
+ *   1. 项目级模型层曾遮蔽全局默认，切换模型服务不生效、会话中途换 provider，
+ *      见 docs/fixlog/20260622-模型解析折叠为单一全局默认.md；
+ *   2. 2026-06-22 图片/视频解析返回 null，生成 route 以 409 `model_not_configured` 卡死发送。
+ */
 import { join } from "node:path";
 import {
   createDb,
@@ -93,8 +101,7 @@ const enabledConfigs: ProviderConfig[] = defs.map((def) => ({
 }));
 
 describe("resolveDefaultModelRef", () => {
-  // Single global source of truth: there is no project-level model tier. The
-  // global default binding wins, then a first-enabled-provider fallback.
+  // 全局只有一份真源：不存在项目级模型层。先取全局默认绑定，再回退到第一个启用的 provider。
   it("encodes the global default binding for the requested kind", () => {
     expect(
       resolveDefaultModelRef({
@@ -175,10 +182,8 @@ describe("repairInvalidDefaultModelBindings", () => {
 
 describe("defaultModelRefForKind — single global source of truth", () => {
   it("resolves the text model from the global binding only, ignoring any project", () => {
-    // Regression: a per-project model used to silently shadow the global
-    // default, so switching Model Services had no effect and conversations
-    // flipped provider mid-stream. The project tier — including its schema
-    // columns (default_*_model) — is gone entirely.
+    // 回归：项目级模型曾悄悄盖住全局默认，导致切换模型服务不生效、会话中途换 provider。
+    // 项目层连同它的 schema 列（default_*_model）已整体删除。
     const db = makeDb();
     db.insert(users).values({ id: "usr_1", name: "t", passwordHash: "x", createdAt: 0 }).run();
     db.insert(projects)
@@ -216,7 +221,7 @@ describe("defaultModelRefForKind — single global source of truth", () => {
         },
       ])
       .run();
-    // Global default text binding points at DeepSeek.
+    // 全局默认文本绑定指向 DeepSeek。
     db.insert(modelBindings)
       .values({
         id: "bnd_text",

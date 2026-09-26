@@ -1,3 +1,15 @@
+/**
+ * `AgentConversation` 消息部件的契约：审批卡与动态工具步骤的映射、渲染接线，以及三语字典键齐备。
+ *
+ * 三种断言方式各管一块：纯函数（`toUIMessages`、`formatDurationMs`、`truncateForUi`）直接调用；组件接线
+ * （审批按钮、`StepsBlock` 的 state 分支、用量条、effort 选择器）读源码文本——这些是 JSX 形状与状态字段名，
+ * 渲染整条 `useChat` 链路成本太高；i18n 逐 locale 取键，防止只补一种语言。
+ * 守护的契约：`approval` 转写部件映射为 `data-approval`；遗留 `tool-invocation` 不生成审批卡；审批卡的按钮在
+ * 请求中与本地已决状态下禁用；错误码、耗时、用量、缓存命中、数据同步、重连、已选答案各有对应 data part 与
+ * 文案键。
+ * 被扫描文件：`AgentConversation.tsx`，其文件头登记了注释禁区。
+ * 来源：`docs/reference/regression-test-audit-2026-07-07.md` 第 144 条。
+ */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
@@ -362,7 +374,7 @@ describe("AgentConversation terminal approval rendering (C3, 2026-09-05 治理)"
       "utf8",
     );
 
-    // 消息不折叠:终态审批卡直接展示详情,不再有展开/收起开关。
+    // 消息不折叠：终态审批卡直接展示详情，没有展开/收起开关。
     expect(source).toContain("approvalTerminalLabel");
     expect(source).toContain("isTerminal");
     expect(source).toContain("data-approval-status-chip");

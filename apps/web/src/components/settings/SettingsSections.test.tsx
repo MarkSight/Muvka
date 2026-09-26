@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({ api: mocks.api }));
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
-  // Data is handed out per query key: only the "me" query gets the user row.
+  // 按 query key 分发数据：只有 `me` 查询拿到用户行，其余查询都当没数据。
   useQuery: (options: Record<string, unknown> & { queryKey: unknown[] }) => ({
     data: options.queryKey[0] === "me" ? mocks.queryState.data : undefined,
     isLoading: false,
@@ -34,6 +34,7 @@ vi.mock("@/lib/i18n/provider", () => ({
 import { GeneralSection } from "./GeneralSection";
 import { SettingsModal } from "./SettingsModal";
 
+/** 以指定角色渲染设置弹窗的静态标记；渲染前必须先给 `me` 查询塞好用户行。 */
 function renderSettings(role: "user" | "admin"): string {
   mocks.queryState.data = {
     user: { id: "usr_1", name: "U", locale: "zh", role, preview: false },
@@ -62,8 +63,7 @@ describe("settings section gating and commerce i18n (D-003)", () => {
     expect(html).not.toContain(DICTIONARIES.zh.scenariosSection);
     expect(html).not.toContain(DICTIONARIES.zh.skillRoutesSection);
     expect(html).not.toContain(DICTIONARIES.zh.storage);
-    // There is no scope switch anywhere: the label would imply a choice that
-    // no longer exists.
+    // 任何地方都不该出现范围切换：「管理范围」这个标签会暗示还存在一个已经取消的选择。
     expect(html).not.toContain("管理范围");
   });
 
@@ -90,7 +90,7 @@ describe("settings section gating and commerce i18n (D-003)", () => {
     expect(html).toContain(DICTIONARIES.zh.themeLight);
     expect(html).toContain(DICTIONARIES.zh.themeDark);
     expect(html).toContain(DICTIONARIES.zh.language);
-    // The language selector lists every supported locale.
+    // 语言选择器列出所有受支持的 locale。
     expect(html).toContain("English");
     expect(html).toContain("中文");
     expect(html).toContain("日本語");

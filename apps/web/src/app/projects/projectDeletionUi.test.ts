@@ -1,3 +1,14 @@
+/**
+ * 项目删除 UI 的契约测试：源码形状 tripwire + 对话框身份绑定的行为套件。
+ *
+ * 为什么保留源码断言：删除按钮在卡片内且不触发跳转、预览请求带 requestId 丢弃迟到
+ * 响应，这两条是接线形态，渲染很难稳定复现；它们同时是旁路护栏，所以留着并在文件头
+ * 说明意图。
+ * 行为套件（D-011）证明删除对话框的预览绑定对话框自己的项目身份：慢响应或陈旧响应
+ * 绝不会填进另一个项目的对话框；预览失败给出重试而不是一直转圈；关闭后迟到的响应
+ * 不污染任何状态；提交使用对话框的身份（trash 失败就不删除）。
+ */
+
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -5,15 +16,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProjectsPage from "./page";
-
-/*
- * Project deletion UI contract: the source-shape tripwires below stay as a
- * bypass guard, and the D-011 behavior suite proves the delete dialog's
- * preview is bound to the dialog's project identity — a slow/stale response
- * can never fill another project's dialog, a failed preview shows a retry
- * instead of eternal loading, a late response after close pollutes nothing,
- * and the submit uses the dialog's identity (a failed trash never deletes).
- */
 
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -24,7 +26,7 @@ vi.mock("@/components/settings/SettingsModal", () => ({
 
 import { api } from "@/lib/api";
 const apiMock = vi.mocked(api);
-// The mock handler is deliberately loosely typed (deferred/never responses).
+// mock 处理函数故意放宽类型（要支持 deferred / 永不返回的响应）。
 const mockApi = (implementation: unknown) =>
   apiMock.mockImplementation(implementation as Parameters<typeof apiMock.mockImplementation>[0]);
 
@@ -51,7 +53,7 @@ function preview() {
   return { media: {} } as never;
 }
 
-/** Deferred promise factory for controlled response ordering. */
+/** 可控响应顺序用的 deferred promise 工厂。 */
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -117,9 +119,8 @@ afterEach(() => {
   cleanup();
 });
 
-// AccountDock's useCurrentUser reads /api/auth/me with the global fetch (not
-// the `api` wrapper) and shares the ["me"] query key with the page — stub the
-// global fetch so the shared query resolves in jsdom.
+// AccountDock 的 useCurrentUser 用全局 fetch（不是 `api` 包装器）读 /api/auth/me，
+// 并和页面共用 ["me"] 这个 query key —— 这里桩掉全局 fetch，让共享查询在 jsdom 里能解析。
 beforeEach(() => {
   vi.stubGlobal(
     "fetch",
@@ -186,7 +187,7 @@ describe("delete dialog behavior (D-011)", () => {
     );
     renderPage();
 
-    // Open A's dialog (preview pending), close it, then open B.
+    // 先打开 A 的对话框（预览仍挂起），关掉，再开 B。
     await openDeleteDialogFor(0);
     fireEvent.click(screen.getAllByRole("button", { name: "Cancel" }).at(-1)!);
     await waitFor(() => expect(screen.queryByTestId("delete-submit")).toBeNull());
@@ -194,8 +195,7 @@ describe("delete dialog behavior (D-011)", () => {
     await openDeleteDialogFor(1);
     await screen.findByText("Project B");
 
-    // A's response arrives LATE — B's preview must stay pending (the submit
-    // stays disabled because B has no preview yet).
+    // A 的响应迟到了 —— B 的预览必须保持挂起状态（B 还没有预览，所以提交按钮保持禁用）。
     previewA.resolve(preview());
     await waitFor(() => {
       const submit = screen.getByTestId("delete-submit") as HTMLButtonElement;
@@ -203,7 +203,7 @@ describe("delete dialog behavior (D-011)", () => {
     });
     // A 的迟到数据不得渲染：对话框确认行仍是 B 的名字。
 
-    // B's response fills B's dialog.
+    // B 的响应填充 B 自己的对话框。
     previewB.resolve(preview());
     await waitFor(async () => expect(await submitEnabled()).toBe(true));
   });

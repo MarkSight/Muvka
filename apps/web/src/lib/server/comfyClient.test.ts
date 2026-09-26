@@ -1,3 +1,13 @@
+/**
+ * ComfyUI 客户端（`comfyClient.ts`）的契约回归：像素上限与 dtype 白名单、执行错误信息，
+ * 以及 `runComfyJob` 的取消、超时重试与 H3 显存释放。
+ *
+ * 跨层：`runComfyJob` → 真实工作流 graph 与 `GenerationIntentSchema` 校验 → 被替换的 `fetch`
+ * （模拟 ComfyUI 的 `/upload/image`、`/prompt`、`/history`、`/free` 四个端点）。
+ * 真实依赖：Data Root 指向临时目录（`MARKARTLAND_DATA_DIR`），参考图从磁盘真实读入。
+ * 替身：ComfyUI 本身；内存不足、连接失败这些真实故障用假响应与抛错构造，因此不打真实服务。
+ * 时间控制：不 sleep，重试与取消都由假响应加一次性抛错驱动。
+ */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +16,7 @@ import { GenerationIntentSchema } from "@markartland/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { comfyExecutionFailure, h3PixelCeiling, h3WeightDType, runComfyJob } from "./comfyClient";
 
+/** 基础文生视频工作流：`LoadImage` + `CLIPTextEncode` + `SaveVideo`，节点 id 用于断言提交内容。 */
 const videoGraph: ComfyGraph = {
   "10": {
     class_type: "LoadImage",
@@ -24,6 +35,10 @@ const videoGraph: ComfyGraph = {
   },
 };
 
+/**
+ * H3 图生视频工作流：视频从节点 92 出，负责生成的是 `MiniMaxH3ImageToVideo`（131）。
+ * 这里的 width/height/length 是工作流自带的默认值，提交时会被项目画幅与时长覆盖。
+ */
 const h3VideoGraph: ComfyGraph = {
   "92": { class_type: "SaveVideo", inputs: { video: ["130", 0] } },
   "130": { class_type: "CreateVideo", inputs: { images: ["122", 0], audio: ["121", 0] } },
@@ -143,17 +158,14 @@ describe("runComfyJob", () => {
       rmSync(dir, { recursive: true, force: true });
     }
 
-    // The multipart upload carries a TIMEOUT-only signal, never the job
-    // controller: aborting the job must not abort the upload mid-stream
-    // (that corrupts the body — regression 1c1ec45). Job cancellation is
-    // enforced by throwIfAborted checkpoints around the upload instead.
+    // 多部分上传只带「超时」信号，绝不挂任务 controller：中断任务不能把上传从中间掐断
+    // （会截坏请求体——回归 1c1ec45）。任务取消靠上传前后的 throwIfAborted 检查点兜住。
     expect(uploadSignal).toBeInstanceOf(AbortSignal);
     expect(uploadSignal).not.toBe(controller.signal);
     controller.abort();
     expect((uploadSignal as AbortSignal).aborted).toBe(false);
-    // /prompt and /history are wrapped with a per-request timeout+retry signal,
-    // so the request carries an AbortSignal (still cancellable / time-bounded),
-    // just no longer the raw job controller identity.
+    // /prompt 与 /history 走「单次请求超时 + 重试」包装，所以信号仍存在（可取消、有超时上限），
+    // 只是不再是任务 controller 本身。
     expect(promptSignal).toBeInstanceOf(AbortSignal);
     expect(historySignal).toBeInstanceOf(AbortSignal);
   });
@@ -266,7 +278,7 @@ describe("runComfyJob", () => {
       rmSync(dir, { recursive: true, force: true });
     }
 
-    // 9:16 @720p → 720×1280; 4s @16fps → 65 frames (4n+1).
+    // 9:16 @720p → 720×1280；4s @16fps 得 64，向上取到满足 4n+1 的 65 帧。
     expect(submitted?.["5"]?.inputs.width).toBe(720);
     expect(submitted?.["5"]?.inputs.height).toBe(1280);
     expect(submitted?.["5"]?.inputs.length).toBe(65);
@@ -375,9 +387,8 @@ describe("runComfyJob", () => {
     });
   });
 
-  // ── Robustness: a healthy ComfyUI must never look "offline" over a flaky
-  // packet, and a truly unreachable one must fail FAST with a clear message —
-  // never spin. Regression for 图片视频生成 转半天发不出去/发送失败（2026-06-23）.
+  // ── 稳健性：网络抖动不能把健康的 ComfyUI 判成离线；真连不上要快速失败并给清楚信息 ────────────────
+  // 回归来源：图片视频生成「转半天发不出去/发送失败」（2026-06-23）。
   it("retries a transient 'fetch failed' on submit and still sends the job", async () => {
     const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
     const imagePath = join(dir, "ref.png");
@@ -391,7 +402,7 @@ describe("runComfyJob", () => {
         if (url.endsWith("/upload/image")) return Response.json({ name: "ref.png" });
         if (url.endsWith("/prompt")) {
           promptAttempts += 1;
-          // First attempt: undici-style transient connection failure.
+          // 第一次：undici 风格的瞬时连接失败。
           if (promptAttempts === 1) throw new TypeError("fetch failed");
           return Response.json({ prompt_id: "prompt-1" });
         }
@@ -424,15 +435,14 @@ describe("runComfyJob", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-    // It retried the submit rather than failing the whole job on one blip.
+    // 它在一次抖动后重试了提交，而不是把整个任务判失败。
     expect(promptAttempts).toBe(2);
   });
 
   it("fails fast with a clear error when a reference image can't be fetched, instead of hanging before /prompt", async () => {
-    // Regression for 单条生成请求点击发送后数分钟远端没有收到任何请求（2026-06-23）:
-    // the worker was blocking on an un-timed-out reference-image download, so it
-    // sat "running" forever and ComfyUI never received the upload/prompt. A bad
-    // reference must surface a clear error fast — never hang the worker/pool.
+    // 回归来源：单条生成请求点击发送后数分钟远端没有收到任何请求（2026-06-23）：
+    // worker 卡在无超时的参考图下载上，一直显示 running，ComfyUI 始终收不到上传与提交。
+    // 坏参考图必须尽快给出明确错误，绝不挂住 worker 与并发池。
     const seen: string[] = [];
     vi.stubGlobal(
       "fetch",
@@ -440,7 +450,7 @@ describe("runComfyJob", () => {
         const url = String(input);
         if (url.startsWith("http://ref.test/")) {
           seen.push("ref-fetch");
-          throw new TypeError("fetch failed"); // remote ref unreachable
+          throw new TypeError("fetch failed"); // 远端参考图不可达
         }
         seen.push(url.replace("http://workflow.test", ""));
         throw new Error(`unexpected fetch: ${url}`);
@@ -458,7 +468,7 @@ describe("runComfyJob", () => {
         }),
       ),
     ).rejects.toThrow(/参考图下载失败/);
-    // It died on the reference fetch and never proceeded to queue the prompt.
+    // 死在参考图下载上，从未走到提交 prompt。
     expect(seen).toContain("ref-fetch");
     expect(seen).not.toContain("/prompt");
   });

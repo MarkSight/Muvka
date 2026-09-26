@@ -1,17 +1,28 @@
-// regression: 界面操作状态边界（2026-09-07）
-// 复盘：docs/fixlog/2026-09-07-ui-operation-review.md
-// PLAYWRIGHT_MODULE_PATH 指向已安装的 playwright 包；CHROME_PATH 可指定浏览器。
+/**
+ * regression: 界面操作状态边界（2026-09-07）
+ *
+ * 在真实 Chromium 里挂载生产组件，守住操作状态边界：搜索的迟到响应与跨项目响应、IME 组合期间的
+ * 按键、确认框的重复请求与卸载取消、pending 遮罩不可关闭、章节提取的确认流程。
+ * 复盘与原始失败：docs/fixlog/20260907-ui-operation-review.md（回退修复时 failures=15）。
+ *
+ * 进程角色：手工运行的回归脚本，不接 CI。`PLAYWRIGHT_MODULE_PATH` 指向已安装的 playwright 包；
+ * `CHROME_PATH` 可指定浏览器，缺省用 channel: chrome。退出码：有用例失败为 1，并在 stdout 打印
+ * `UI_OPERATION_REGRESSION failures=<n>`。
+ */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+// 经 web 包再经 vitest/vite 解析 esbuild：脚本本身不声明这些依赖，版本与仓库保持一份。
 const requireWeb = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const requireVitest = createRequire(requireWeb.resolve("vitest/package.json"));
 const requireVite = createRequire(requireVitest.resolve("vite/package.json"));
 const { build } = requireVite("esbuild");
 const { chromium } = requireWeb(process.env.PLAYWRIGHT_MODULE_PATH || "playwright");
+// 用 esbuild 现打一个 IIFE 测试 bundle：入口字符串把组件挂到 window.mount，
+// 只在内存里输出（write: false），不落盘、不改仓库源码。
 const bundle = await build({
   stdin: {
     contents: `
@@ -60,10 +71,13 @@ const bundle = await build({
     {
       name: "ui-boundaries",
       setup(builder) {
+        // novel/page.tsx 里的 ChaptersSheet 没有导出；只在测试 bundle 中给源码补一行 export，
+        // 仓库源文件不动。
         builder.onLoad({ filter: /novel[\\/]page\.tsx$/ }, (args) => ({
           contents: `${readFileSync(args.path, "utf8")}\nexport {ChaptersSheet};`,
           loader: "tsx",
         }));
+        // query 与流式 hook 换成固定返回值的桩：这里验证的是操作状态，不验证取数。
         builder.onResolve(
           {
             filter:
@@ -82,6 +96,9 @@ const bundle = await build({
                 : "export const useGenerationStream = () => null; export const isStreaming = () => false;",
           loader: "js",
         }));
+        // 网络层与 router 换成受控边界：api 只把请求压进 window.requests 等用例手动 resolve，
+        // 所以「迟到响应」「旧响应」能在测试里被精确制造；i18n 用真实 dictionaries.ts，
+        // 以覆盖多语言的按键处理分支。
         builder.onResolve(
           { filter: /^(@\/lib\/(api|i18n\/provider)|next\/navigation)$/ },
           (args) => ({
@@ -111,6 +128,12 @@ const browser = await chromium.launch({
     : { channel: "chrome" }),
 });
 let failed = 0;
+/**
+ * 跑一个用例：每条用例一个全新 page，注入 bundle 后执行 `run`。
+ *
+ * 用例失败只累加计数并打印 `FAIL`，不中断后面的用例——一次运行能看到全部回归。
+ * `pageerror` 单独打到 stderr，用于区分「页面抛异常」与「断言失败」。
+ */
 async function check(name, run) {
   const page = await browser.newPage();
   page.on("pageerror", (error) => console.error(error.message));
@@ -129,6 +152,11 @@ async function check(name, run) {
 const mount = (page, kind, options) =>
   page.evaluate(({ kind, options }) => window.mount(kind, options), { kind, options });
 const events = (page) => page.evaluate(() => window.events);
+/**
+ * 应答第 `index` 个挂起的搜索请求，并等到结果文案渲染出来。
+ *
+ * `index` 按发起顺序数：用例靠它分别应答旧查询与新查询，制造迟到/乱序响应场景。
+ */
 async function answer(page, title, index = 0) {
   await page.waitForFunction((index) => window.requests.length > index, index);
   await page.evaluate(
@@ -206,6 +234,7 @@ try {
     await page.locator("input").fill("retry");
     await answer(page, "Retry", 3);
   });
+  // 三种语言都跑：IME 与选词判定跟输入法实现和本地化文案都相关，只测一种会漏分支。
   for (const locale of ["en", "zh", "ja"]) {
     await check(`${locale} 搜索选词不导航，选词后回车正常`, async (page) => {
       await page.evaluate((locale) => {
@@ -229,6 +258,7 @@ try {
         ["open", false],
       ]);
     });
+    // 空标签与已有标签两种草稿状态：追加到已有标签时更容易把草稿清掉，两条都要守。
     for (const tags of [[], ["Existing"]]) {
       await check(`${locale} 标签选词保留草稿 tags=${tags.length}`, async (page) => {
         await page.evaluate((locale) => {
@@ -290,5 +320,6 @@ try {
 } finally {
   await browser.close();
 }
+// 汇总行给人工与调用方读；退出码只反映有用例失败。
 console.log(`UI_OPERATION_REGRESSION failures=${failed}`);
 process.exitCode = failed ? 1 : 0;

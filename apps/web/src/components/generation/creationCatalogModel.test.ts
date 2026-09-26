@@ -22,7 +22,9 @@ import { removeReferenceInputs, withPromptText, withRecipeInputs } from "./creat
 const catalog = localCatalogFixture();
 const image = (id: string) => ({ id, mediaType: "image/png" });
 
-/** The draft is legal for the profile it pins (what submit will resolve). */
+/**
+ * 草稿在它 pin 住的 profile 上是否合法——提交时解析的就是这个 profile，所以这里比对的是同一条路径。
+ */
 function legalOnPinned(recipe: GenerationRecipe): boolean {
   if (recipe.selection.policy !== "pinned") return false;
   const { providerId, modelName } = recipe.selection;
@@ -142,6 +144,7 @@ describe("routes and references", () => {
       pool: { kinds: [], max: 0 },
     });
     const refCap = capabilityForRecipe(catalog, applyMode(catalog, base, "reference"));
+    // `max: 9` 来自本地 Ref2VA profile 的 `reference_image` 上限（`productionProfiles.ts`），改 profile 要同步。
     expect(referenceSlotPlan(refCap?.modes.find((m) => m.mode === "reference") ?? null)).toEqual({
       frames: [],
       pool: { kinds: ["image"], max: 9 },

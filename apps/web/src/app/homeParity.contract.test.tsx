@@ -1,24 +1,29 @@
 /**
  * T-E01-F01-001 先锁首页规范与中央 geometry；T-E05-F03-023 按落地现状收口。
  *
- * DOM contract parity test for the creation home page.
+ * 首页 DOM 契约对账测试：把已落地的首页结构与几何契约钉住。
  *
- * Design document: docs/designs/2026-09-13-首页规范与owner回归.md
+ * 设计文档：docs/designs/2026-09-13-首页规范与owner回归.md
  *
- * Purpose:
+ * 用途：
  *   D-001…D-016 已全部实施（T001–T022 的 owner 测试 + T-E05-F02-022 的四档浏览器
  *   矩阵），本文件因此**不再是失败基线**：每条断言都描述已落地的契约，红灯代表
- *   回归而不是“待实施”。历史遗留的 `[KNOWN-FAILURE]` / “will FAIL until D-003”
+ *   回归而不是「待实施」。历史遗留的 `[KNOWN-FAILURE]` / `will FAIL until D-003`
  *   标题与落地现状脱节，已按实测行为改写（F-020 收口，2026-09-22）。
  *
- * D-001: Central composer position frozen (bbox deviation ≤ 2px desktop/laptop/tablet,
- *        ≤ 4px mobile) — golden 见下方 `COMPOSER_GOLDEN`（T022 实测）。
- * D-002: Codex-style left sidebar: brand → new session → search → history → status → account.
- * D-003: No global controls (settings/user/status) in desktop right-top.
- * D-012: Current functionality must be preserved.
- * D-015: Failing parity tests lock the known divergence before implementation.
+ * D-001：中央 composer 位置冻结（逐边偏差 desktop/laptop/tablet ≤ 2px、mobile ≤ 4px），
+ *        golden 见下方 `COMPOSER_GOLDEN`（T022 实测）。
+ * D-002：Codex 式左栏：brand → new session → search → history → status → account。
+ * D-003：桌面端右上角不放全局控件（设置/用户/状态）。
+ * D-012：当前功能必须保持。
+ * D-015：验收与视觉比较（历史上用失败基线锁已知分歧，现按落地现状改写为正向契约）。
  *
- * 4-tier composer bbox fixture: desktop ≥1440 / laptop ≥1024 / tablet ≥768 / mobile <768.
+ * 为什么读源码而不量运行时外框：jsdom 没有 layout 引擎，`renderToStaticMarkup` 之后
+ * 拿不到真实几何，所以本文件用 `readFileSync` 读 `creationHome.css`，把 golden 数值与
+ * CSS 声明的 rail 轨道宽度、`.creation-workspace-empty-main` 的宽度上限和水平内边距
+ * 对账；任一几何 owner 被改动都会在这里红，不需要浏览器。
+ *
+ * 四档 composer bbox fixture：desktop ≥1440 / laptop ≥1024 / tablet ≥768 / mobile <768。
  */
 
 import { readFileSync } from "node:fs";
@@ -34,7 +39,7 @@ type Tier = "desktop" | "laptop" | "tablet" | "mobile";
 const TIER_ORDER: readonly Tier[] = ["desktop", "laptop", "tablet", "mobile"];
 
 // ---------------------------------------------------------------------------
-// Mock Next.js modules that depend on a running Next.js server.
+// 顶替依赖 Next.js 服务端才能跑的 Next.js 模块。
 // ---------------------------------------------------------------------------
 
 vi.mock("next/navigation", () => ({
@@ -54,9 +59,9 @@ vi.mock("next/link", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Render helper: wraps CreationHomeShell in the providers it needs for
-// static rendering. No fetch actually fires – react-query stays pending
-// during renderToStaticMarkup, which is enough for DOM structure checks.
+// 渲染辅助：把 CreationHomeShell 包进静态渲染所需的 provider。
+// 这里不会真的发 fetch —— `renderToStaticMarkup` 期间 react-query 保持
+// pending，这对 DOM 结构断言已经足够。
 // ---------------------------------------------------------------------------
 
 function renderShell(tier: Tier = "desktop"): string {
@@ -206,8 +211,7 @@ function deriveComposerFrame(tier: Tier): { x: number; width: number } {
 describe("D-001 / D-012 — frozen central composer & current-function checklist", () => {
   it("renders the composer frame in the central workspace", () => {
     const html = renderShell();
-    // 20260925: 输入卡重设计 — composer 坐进 Hero 玻璃卡（旧 frame 类已移除）
-    // + no quick actions.
+    // 2026-09-25：输入卡重设计——composer 坐进 Hero 玻璃卡（旧 frame 类已移除），也没有快捷动作。
     expect(html).toContain("creation-empty-composer-card");
     expect(html).toContain('class="generation-composer"');
     expect(html).not.toContain("creation-composer-action");
@@ -267,39 +271,38 @@ describe("D-001 / D-012 — frozen central composer & current-function checklist
 
   it("renders the hero title", () => {
     const html = renderShell();
-    // creationHeroTitle = "Turn stories into moving pictures."
+    // 断言的是 i18n key `creationHeroTitle` 在默认语言下的文案。
     expect(html).toContain("Turn stories into moving pictures.");
   });
 
   it("renders the app name in the top bar", () => {
     const html = renderShell();
-    // appName = "MarkArtLand"
+    // 断言的是 i18n key `appName` 在默认语言下的文案。
     expect(html).toContain("MarkArtLand");
   });
 
   it("renders the session rail aside with aria label", () => {
     const html = renderShell();
-    // creationHomeSessionRail = "Creation sessions"
+    // 断言的是 i18n key `creationHomeSessionRail` 在默认语言下的文案。
     expect(html).toContain('aria-label="Creation sessions"');
   });
 
   it("renders the scope shelf with its heading", () => {
     const html = renderShell();
-    // creationScopeShelfHeading = "Existing projects"
+    // 断言的是 i18n key `creationScopeShelfHeading` 在默认语言下的文案（2026-09-25 起是 "Existing projects"）。
     expect(html).toContain("Existing projects");
   });
 
   it("renders only existing project cards in the scope shelf", () => {
     const html = renderShell();
-    // The private card and the secondary actions were removed from the shelf;
-    // the shell's fixture projects are what remain.
+    // 项目架移除了私有卡片与次级动作，只剩外壳夹具里的那些项目。
     expect(html).not.toContain('data-scope-card="private"');
     expect(html).not.toContain("creation-scope-secondary");
   });
 
   it("renders the generation composer in the empty-state card", () => {
     const html = renderShell();
-    // The composer is inside .creation-empty-composer-card in the empty view
+    // composer 位于空状态视图的 .creation-empty-composer-card 内
     expect(html).toContain("creation-empty-composer-card");
   });
 
@@ -310,7 +313,7 @@ describe("D-001 / D-012 — frozen central composer & current-function checklist
 });
 
 // ---------------------------------------------------------------------------
-// D-002: Codex-style left sidebar ordering.
+// D-002：Codex 式左栏顺序。
 //
 // 已落地（F-020 收口，2026-09-22）：`AppSidebar` 在 `<aside class="creation-rail">`
 // 内按 brand → primary action → search → navigation → status → account 顺序渲染，
@@ -326,13 +329,13 @@ describe("D-002 — left sidebar order", () => {
 
   it("renders the new-session button inside the rail", () => {
     const html = renderShell();
-    // creationHomeNewSession = "New session"
+    // 断言的是 i18n key `creationHomeNewSession` 在默认语言下的文案。
     expect(html).toContain("New session");
   });
 
   it("renders the search input inside the rail", () => {
     const html = renderShell();
-    // creationHomeSearchPlaceholder = "Search sessions"
+    // 断言的是 i18n key `creationHomeSearchPlaceholder` 在默认语言下的文案。
     expect(html).toContain('placeholder="Search sessions"');
   });
 
@@ -369,7 +372,7 @@ describe("D-002 — left sidebar order", () => {
 });
 
 // ---------------------------------------------------------------------------
-// D-003: No global controls in desktop right-top.
+// D-003：桌面端右上角不放全局控件。
 //
 // 已落地（F-020 收口，2026-09-22）：desktop 的 `header.creation-topbar` 只剩
 // 应用名 `.creation-topbar-title`；Settings 触发器在左栏账户面板（AccountDock）、
@@ -416,8 +419,8 @@ describe("D-003 — no global controls in desktop right-top", () => {
 });
 
 // ---------------------------------------------------------------------------
-// D-003 on mobile: mobile is allowed a minimal top-bar (history toggle + title),
-// and it must not carry the full global control set.
+// 移动端的 D-003：mobile 允许一个最小顶栏（历史开关 + 标题），
+// 但不得携带完整的全局控件集。
 // ---------------------------------------------------------------------------
 
 describe("D-003/D-004 — mobile top-bar contract", () => {

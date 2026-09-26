@@ -1,22 +1,13 @@
 /**
- * Generation derive API (D-011, T-E04-F05-019; D-002 closure 2026-09-21).
+ * 生成派生 API：从一条已有候选输出派生新的生成请求。
  *
- * Creates a new generation request derived from a source candidate output.
- * Supports variant, extend, and regenerate operations. Reuses the source
- * request's scope, capability resolver, and thread — the new request is
- * linked via parentRequestId and sourceCandidateId for lineage tracking.
- *
- * This route does NOT replace old results; it always creates a fresh
- * request/attempt pair so the original candidate is preserved (D-011).
- *
- * D-002 (2026-09-21): a derivation is a REAL submission. The derived recipe
- * is built by the shared owner from the source request's frozen recipe, and
- * exactly one `creation_generation` task is enqueued through the same durable
- * handoff owner ordinary submissions use — a successful response means the
- * work is queued, not just recorded. `clientRequestId` (optional body field)
- * is the idempotency key: the same key with the same content replays the same
- * request and task; a lost task (request frozen, enqueue interrupted) heals
- * on replay; the same key with different content is a 409.
+ * 支持 `variant` / `extend` / `regenerate` 三种操作，复用源请求的 scope、能力解析器与线程；
+ * 新请求用 `parentRequestId` 与 `sourceCandidateId` 记谱系（D-011）。
+ * 边界：本路由不替换旧结果，永远新建一对请求/尝试，原候选保持可选（D-011）。
+ * 副作用：派生配方由共享 owner 从源请求的冻结配方构造，并通过与普通提交同一个落库交接 owner
+ * 排入恰好一个 `creation_generation` 任务——返回成功表示任务已入队，不只是记录下来了。
+ * 幂等：`clientRequestId`（可选）是去重键，同键同内容重放同一条请求与任务；冻结后入队中断的
+ * 那次会在重放时补齐；同键不同内容返回 409。
  */
 
 import { currentUserId } from "@/lib/server/auth";
@@ -52,13 +43,13 @@ const DeriveBodySchema = z
     sourceCandidateId: z.string().min(1).max(128),
     operation: z.enum(["variant", "extend", "regenerate"]),
     recipeOverrides: z.record(z.unknown()).optional().default({}),
-    // Optional idempotency key: the same key replays the same request/task
-    // (network retry, or a replay after a crash between freeze and enqueue).
-    // Absent → every call is a fresh submission (legacy client behavior).
+    // 可选去重键：同键重放同一条请求与任务（网络重试，或冻结与入队之间崩溃后的重放）。
+    // 不传时每次调用都是全新提交（旧客户端行为）。
     clientRequestId: z.string().min(1).max(128).optional(),
   })
   .strict();
 
+/** 把命令层失败 kind 映射成稳定错误码与状态：不可见 404，能力与输入问题 422，幂等冲突 409。 */
 function failureResponse(failure: GenerationRequestFailure): NextResponse {
   switch (failure.kind) {
     case "thread_not_found":
@@ -79,8 +70,7 @@ function failureResponse(failure: GenerationRequestFailure): NextResponse {
         { status: 422 },
       );
     case "workflow_missing":
-      // D-004: the profile's pinned workflow row is gone — re-register or
-      // re-select instead of silently dispatching another workflow.
+      // D-004：profile 钉住的 workflow 行没了——让用户重新登记或重选，不静默换一个 workflow 派发。
       return NextResponse.json(
         { error: "workflow_missing", modelName: failure.modelName },
         { status: 422 },
@@ -95,13 +85,19 @@ interface SourceCandidateData {
   requestId: string;
   threadId: string;
   recipe: Record<string, unknown>;
-  /** The stored version backing this candidate, when it has been materialized. */
+  /** 候选背后已物化的媒体版本；还没物化时为 null。 */
   sourceVersion: { id: string; sha256: string; mediaKind: string } | null;
 }
 
+/**
+ * 按 id 找源候选，返回派生所需的线程、冻结配方与已物化版本。
+ *
+ * 候选 id 可能来自两种情况：`generation_request_outputs.id`，或前端只暴露的媒体版本 id——
+ * 先按输出行 id 找，找不到再按 `mediaVersionId` 反查。任一层（输出、请求）缺失都返回 `null`，
+ * 调用方按 404 处理；`sourceVersion` 只在候选已物化时非空，`extend` 依赖它。
+ */
 function lookupSourceCandidate(db: MarkArtLandDb, candidateId: string): SourceCandidateData | null {
-  // The candidate could be a generation_request_outputs.id or a media version id.
-  // First, try as a generation request output.
+  // 候选可能是 generation_request_outputs.id，也可能是媒体版本 id：先按前者试。
   const output = db
     .select({
       id: generationRequestOutputs.id,
@@ -158,6 +154,17 @@ function lookupSourceCandidate(db: MarkArtLandDb, candidateId: string): SourceCa
   };
 }
 
+/**
+ * 从源候选派生一次新的生成提交。
+ *
+ * 鉴权与隔离：当前用户；源候选不可见或不存在返回 404 `source_not_found`。
+ * 输入：body 为 `DeriveBodySchema`（strict）；`sourceCandidateId` 既接受输出行 id 也接受媒体版本 id。
+ * 输出：`{ requestId, attemptId, threadId, operation, taskId, reused }`。
+ * 错误：非法输入 400 `invalid_input`；线程不可见 404 `not_found`；配方不可执行 422
+ * `invalid_recipe`/`capability_conflict`/`input_version_missing`/`input_version_forbidden`/
+ * `workflow_missing`；同键不同内容 409 `idempotency_conflict`。
+ * 副作用：写请求行与首条 attempt、按需补线程自动标题、排入一个 `creation_generation` 任务。
+ */
 export async function POST(req: Request) {
   const userId = await currentUserId();
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -172,17 +179,15 @@ export async function POST(req: Request) {
   const { sourceCandidateId, operation, recipeOverrides, clientRequestId } = parsed.data;
   const { db, taskCenter } = serverContext();
 
-  // Look up the source candidate to find the thread, recipe and stored media.
+  // 找源候选，以取得线程、配方与已物化媒体。
   const source = lookupSourceCandidate(db, sourceCandidateId);
   if (!source) {
     return NextResponse.json({ error: "source_not_found" }, { status: 404 });
   }
 
-  // Build the derived recipe with real operation semantics (D-002): variant /
-  // regenerate re-sample the frozen recipe with a fresh seed, extend wires the
-  // source candidate as the edit target. Capability resolution below is the
-  // single gate — an operation the deployed profiles cannot execute comes back
-  // as an explanatory 422 with no rows, never as a disguised plain generation.
+  // 按真实操作语义构造派生配方（D-002）：`variant`/`regenerate` 用新随机种子重采冻结配方，
+  // `extend` 把源候选挂成编辑目标。下面的能力解析是唯一闸门——部署里的 profile 执行不了的
+  // 操作会得到带解释的 422 且不写任何行，绝不伪装成一次普通生成。
   let derivedRecipe: Record<string, unknown>;
   try {
     derivedRecipe = buildDerivedRecipe({
@@ -198,15 +203,13 @@ export async function POST(req: Request) {
     throw error;
   }
 
-  // Create the new generation request using the same thread, scoped to
-  // the current user. The idempotency key is (threadId, clientRequestId):
-  // caller-supplied when the client wants replay protection, otherwise a
-  // unique value per call so repeated clicks stay fresh submissions.
+  // 用同一个线程、按当前用户建新请求。去重键是 (threadId, clientRequestId)：
+  // 客户端要重放保护就自己传；不传时每次调用给一个唯一值，让重复点击仍是全新提交。
   const outcome = createGenerationRequest(db, {
     userId,
     threadId: source.threadId,
     clientRequestId: clientRequestId ?? `derive:${source.outputId}:${operation}:${Date.now()}`,
-    // History frozen before a profile correction stays derivable.
+    // profile 修正之前冻结的历史配方仍要可派生。
     recipe: conformLegacyCreationOutput(derivedRecipe),
     capabilityProfiles: CREATION_GENERATION_PROFILE_REGISTRY,
     availability: resolveCreationAvailability(db, userId),
@@ -218,15 +221,14 @@ export async function POST(req: Request) {
   });
   if (!outcome.ok) return failureResponse(outcome);
 
-  // Same auto-title fill as the submit route: harmless no-op once the thread
-  // carries a heuristic or user title. Fire-and-forget — see creationThreadTitle.ts.
+  // 与提交路由同一套自动标题补齐：线程已有启发式或用户标题时是无副作用的空操作。
+  // 发后不管——细节见 creationThreadTitle.ts。
   scheduleThreadTitleGeneration(db, outcome.threadId, {
     promptText: outcome.normalizedRecipe.prompt.text,
   });
 
-  // D-002: the durable handoff — exactly one creation_generation task per
-  // frozen request, through the shared submission owner. A replay after a
-  // crash between freeze and enqueue heals here instead of re-executing.
+  // D-002 的落库交接：每条冻结请求恰好一个 `creation_generation` 任务，走共享提交 owner。
+  // 冻结与入队之间崩溃后的重放在这里补齐，而不是重新执行。
   const task = ensureCreationGenerationTask(
     db,
     taskCenter,

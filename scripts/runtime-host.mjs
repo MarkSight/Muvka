@@ -1,4 +1,28 @@
 #!/usr/bin/env node
+/**
+ * 本地运行时宿主：起一个 `next start` 子进程、把 Data Root 与锁管起来，并保证重复打开是幂等的。
+ *
+ * 进程角色：宿主（runtime host）。两条调用路径——命令行 `node scripts/runtime-host.mjs start [port]`
+ * 与 `stop`；桌面壳与便携启动器 import 本模块，用 `resolveRuntimeLayout` + `acquireRuntimeInstance`
+ * + `startRuntime` 复用同一套布局与锁，不各自起服务。
+ *
+ * 数据通道（D-026）：Data Root 优先级 `MARKARTLAND_DATA_DIR` > bootstrap 配置的 `dataRoot` >
+ * `~/.markartland`；锁与日志都写在 Data Root 下（`runtime-host.json`、`logs/runtime-host.log`），
+ * 所以同一个 Data Root 才共享同一份运行状态。
+ *
+ * 不变量：
+ *   1. 同一 Data Root 同时只有一个服务：靠锁文件的原子创建（`wx`）做跨进程预留；
+ *   2. 复用前必须证明对方是本产品且 token 一致，绝不接管或杀掉说不清身份的活动进程；
+ *   3. 健康探测与对外 origin 固定 `127.0.0.1`，只有子进程的绑定地址跟随 `MARKARTLAND_HOST`
+ *      （远端部署用），探测永远打在本机。
+ *
+ * 平台差异：Windows 用 `taskkill /T /F` 停进程树（Node 的 SIGTERM 杀不掉 `next start` 派生的子进程），
+ * 其他平台发 SIGTERM；`windowsHide` 只管 Windows 是否弹控制台窗口。两边分别处理过。
+ *
+ * 被 `scripts/runtime-host.test.mjs` 与 `scripts/security-policy.test.mjs` 按源码文本扫描：
+ * 必须保留 `LOOPBACK = "127.0.0.1"` 与 `MARKARTLAND_RUNTIME_TOKEN` 字面量；`scripts/runtime-dependency-policy.test.mjs`
+ * 还要求本文件不引入桌面壳专用的运行时依赖（宿主服务不得自带桌面壳）。
+ */
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -21,14 +45,22 @@ const LOOPBACK = "127.0.0.1";
 const DEFAULT_PORT = 4520;
 const START_TIMEOUT_MS = 30_000;
 const HEALTH_TIMEOUT_MS = 5_000;
-/** How long a second launch waits for a first one that is still starting (it may be building). */
+/** 第二次启动最多等先启动那次多久（对方可能还在构建）。 */
 const STARTUP_WAIT_MS = 10 * 60_000;
 const STARTUP_POLL_MS = 500;
 const HEALTH_ATTEMPTS = 3;
-/** Placeholder token of a reserved-but-not-yet-healthy lock (see reserveRuntimeLock). */
+/** 已预留但还没健康的锁用这个占位 token（见 `reserveRuntimeLock`）。 */
 const STARTING_TOKEN = "starting";
 const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
 
+/**
+ * 解析运行布局：Data Root、web 目录、node 可执行文件、next 入口与锁/日志路径。
+ *
+ * Data Root 优先级：`MARKARTLAND_DATA_DIR` > bootstrap 配置文件的 `dataRoot` > `~/.markartland`。
+ * bootstrap 文件路径可用 `MARKARTLAND_BOOTSTRAP_CONFIG` 覆盖；文件缺失、JSON 坏了或 `dataRoot` 不是
+ * 非空字符串都按「没配置」处理，不阻断启动。`webDir`/`node` 也允许环境变量覆盖（便携包用它们
+ * 指向 `app/apps/web` 与包内自带的 node）。路径都是宿主文件系统路径。
+ */
 export function resolveRuntimeLayout({ root = ROOT, env = process.env, home = homedir() } = {}) {
   const bootstrap = env.MARKARTLAND_BOOTSTRAP_CONFIG || join(home, ".markartland-bootstrap.json");
   let configuredDataRoot = null;
@@ -52,6 +84,12 @@ export function resolveRuntimeLayout({ root = ROOT, env = process.env, home = ho
   };
 }
 
+/**
+ * 桌面壳的导航策略：同 origin 的地址留在应用内，常见外链协议交给系统浏览器，其余拒绝。
+ *
+ * 返回 `"app"` / `"external"` / `"deny"`。`localhost:4520` 与 `127.0.0.1:4520` 是两个 origin，
+ * 所以地址栏里换写法也会被判为外部；解析失败一律 `deny`，不给未知协议放行。
+ */
 export function decideNavigation(url, origin) {
   try {
     const parsed = new URL(url);
@@ -62,6 +100,11 @@ export function decideNavigation(url, origin) {
   }
 }
 
+/**
+ * 读锁文件；字段不完整、产品名不符或文件损坏都返回 `null`（当作没有锁）。
+ *
+ * 判据只看 `product`/`pid`/`port` 三个字段的类型，token 由后续探测核对。
+ */
 function readLock(layout) {
   try {
     const parsed = JSON.parse(readFileSync(layout.lockPath, "utf8"));
@@ -75,6 +118,7 @@ function readLock(layout) {
   }
 }
 
+/** 用 signal 0 探测进程是否还在；`ESRCH` 之外的错误（如权限）也按不在处理。 */
 function processExists(pid) {
   try {
     process.kill(pid, 0);
@@ -84,6 +128,12 @@ function processExists(pid) {
   }
 }
 
+/**
+ * 探测一次健康接口，确认是本产品、版本一致且 token 一致；任何不满足返回 `null`。
+ *
+ * 5 秒超时，`next start` 刚起时可能还没监听，所以返回 `null` 是「还没好」而不是「失败」。
+ * 这是新建实例等待自己服务就绪时用的严格判定（版本必须相等）。
+ */
 async function requestHealth(port, token, fetchImpl = fetch) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
@@ -105,10 +155,10 @@ async function requestHealth(port, token, fetchImpl = fetch) {
 }
 
 /**
- * Identity probe for reuse: the lock's process must answer as this product with
- * the lock's token. A version difference does NOT block reuse — the running
- * service is the user's live session; the caller reports it as stale instead
- * of failing the launch. A slow first answer is retried before giving up.
+ * 复用前的身份探测：锁里的进程必须以本产品身份回应，且 token 与锁一致。
+ *
+ * 版本不同不阻止复用——跑着的是用户正在用的会话（可能刚构建过旧版本），调用方只把它标记
+ * 为 stale 交给上层提示，不因此启动失败。首次答复可能慢，最多重试 `HEALTH_ATTEMPTS` 次。
  */
 async function probeIdentity(port, token, fetchImpl, sleep) {
   for (let attempt = 0; attempt < HEALTH_ATTEMPTS; attempt += 1) {
@@ -124,7 +174,7 @@ async function probeIdentity(port, token, fetchImpl, sleep) {
         if (body?.product === PRODUCT && body?.token === token) return body;
       }
     } catch {
-      // Not answering yet — retried below.
+      // 还没答复，下面会重试。
     } finally {
       clearTimeout(timeout);
     }
@@ -136,15 +186,16 @@ async function probeIdentity(port, token, fetchImpl, sleep) {
 const defaultSleep = (ms) => new Promise((resolveDone) => setTimeout(resolveDone, ms));
 
 /**
- * Opening MarkArtLand twice must be idempotent: when a service already runs for
- * this data root it is reused, never rebuilt under (a rebuild wipes the live
- * server's `.next`) and never an error.
- *   - healthy lock owner → `{ kind: "reused", stale }` (stale = older version);
- *   - another launch still starting (placeholder lock, live launcher pid) →
- *     wait for it (it may be building) and reuse the result;
- *   - lock of a dead process → removed, `null` (start a new one);
- *   - live process that cannot prove product identity → error (never adopt or
- *     kill an unknown process).
+ * 找出这个 Data Root 下可以复用的服务；打开两次必须幂等：已有服务就复用，既不重建
+ * （重建会覆盖活服务的 `.next`）也不报错。
+ *   - 锁属主健康 → `{ kind: "reused", stale }`（`stale` 表示它在跑旧版本）；
+ *   - 另一个启动还在进行中（占位锁，锁里的 pid 是活着的启动进程）→ 等它完成
+ *     （可能正在构建）再复用结果；
+ *   - 锁属主已死 → 删锁并返回 `null`（让调用方新建）；
+ *   - 活进程但证明不了产品身份 → 抛错（绝不接管或杀掉说不清身份的进程）。
+ *
+ * `waitMs` 只在等「另一个启动」时生效；超时抛错让用户稍后重试，不静默新建第二个服务。
+ * `onWait` 在第一次真正开始等待时回调一次，供界面提示。
  */
 export async function findReusableRuntime(
   layout,
@@ -182,6 +233,7 @@ export async function findReusableRuntime(
   }
 }
 
+/** 试占一下端口就能判断是否空闲：绑定成功立即关闭，不碰别人的监听。 */
 async function isPortAvailable(port) {
   return new Promise((resolveAvailable) => {
     const server = createServer();
@@ -190,6 +242,11 @@ async function isPortAvailable(port) {
   });
 }
 
+/**
+ * 优先用调用方给的端口；被占用时向系统要一个空闲端口（`port: 0`）。
+ *
+ * 只探测/绑定回环地址：服务本身可能绑到 `MARKARTLAND_HOST`，但端口冲突判断只关心本机。
+ */
 async function choosePort(preferredPort) {
   if (await isPortAvailable(preferredPort)) return preferredPort;
   return new Promise((resolvePort, reject) => {
@@ -203,6 +260,12 @@ async function choosePort(preferredPort) {
   });
 }
 
+/**
+ * 用 `wx` 原子创建一个「正在启动」的占位锁，占住这个 Data Root。
+ *
+ * 锁已存在时 `openSync` 抛 `EEXIST`，由调用方决定是等待还是失败；写进 pid 是为了让后来者能
+ * 判断预留者是否还活着。写占位内容用文件描述符而不是路径，避免中间态被别的进程读到半截。
+ */
 function reserveRuntimeLock(layout) {
   const fd = openSync(layout.lockPath, "wx");
   try {
@@ -212,12 +275,18 @@ function reserveRuntimeLock(layout) {
       "utf8",
     );
   } finally {
-    // The descriptor is intentionally closed before the child is spawned; the
-    // file itself is the cross-process reservation.
+    // 描述符在 spawn 子进程前就关掉；跨进程的预约凭证是文件本身，不是打开的描述符。
     closeSync(fd);
   }
 }
 
+/**
+ * 取得一个可用的运行实例：先尝试复用，否则预留锁并给出新实例描述（还没起进程）。
+ *
+ * 返回的 `kind` 是 `reused`（已有服务）或 `new`（`pid` 为 null，端口与 token 已定）。
+ * 检查与预留之间可能被别的启动抢先（`EEXIST`），此时回到循环开头等待并复用对方的结果。
+ * 调用方拿到 `new` 后若决定不启动（构建失败等），必须调用 `releaseRuntimeReservation` 释放。
+ */
 export async function acquireRuntimeInstance(
   layout,
   { port = DEFAULT_PORT, fetchImpl = fetch, sleep = defaultSleep, waitMs, onWait } = {},
@@ -229,8 +298,7 @@ export async function acquireRuntimeInstance(
     try {
       reserveRuntimeLock(layout);
     } catch (error) {
-      // Another launch reserved between our check and our reservation: wait for
-      // it and reuse its service instead of failing.
+      // 检查与预留之间被别的启动抢了：等它起完并复用它的服务，而不是直接失败。
       if (error?.code === "EEXIST") continue;
       throw error;
     }
@@ -243,7 +311,12 @@ export async function acquireRuntimeInstance(
   }
 }
 
-/** Drops a reservation this process made but will not start (e.g. its build failed). */
+/**
+ * 释放本进程预留但不会启动的锁（例如构建失败）。
+ *
+ * 只在自己还是那个占位锁的属主时删除，避免误删已经被 `startRuntime` 换成正式锁的文件；
+ * 复用实例（`kind !== "new"`）不碰锁。
+ */
 export function releaseRuntimeReservation(layout, instance) {
   if (instance?.kind !== "new") return;
   const locked = readLock(layout);
@@ -252,6 +325,7 @@ export function releaseRuntimeReservation(layout, instance) {
   }
 }
 
+/** 往 Data Root 的宿主日志追加一行，带 ISO 时间戳；目录不存在时先建。 */
 function appendLog(layout, value) {
   mkdirSync(dirname(layout.logPath), { recursive: true });
   writeFileSync(layout.logPath, `${new Date().toISOString()} ${value}\n`, {
@@ -260,6 +334,17 @@ function appendLog(layout, value) {
   });
 }
 
+/**
+ * 启动服务并等它健康，成功返回带 `origin` 与子进程句柄的运行实例。
+ *
+ * 复用实例直接返回（`child: null`，不新起进程）。新实例：spawn `node <next 入口> start -H <绑定地址>
+ * -p <端口>`，把 Data Root、token 与版本通过环境变量传下去，stdout/stderr 落宿主日志；
+ * stderr 另留最后 4000 字符，健康超时时拼进错误信息。健康后锁从占位换成 owned 记录
+ * （含 pid/token/createdAt），此后别的启动才能复用。
+ *
+ * 失败语义：起不来、早退、超时都会先 `stopRuntime("startup_failed")` 再抛错，不留占用中的锁；
+ * 但调用方若拿到 `new` 实例后根本没调用本函数，仍需自己走 `releaseRuntimeReservation`。
+ */
 export async function startRuntime(
   layout,
   instance,
@@ -270,10 +355,8 @@ export async function startRuntime(
   let child;
   try {
     if (!existsSync(layout.nextBin)) throw new Error(`Runtime resource missing: ${layout.nextBin}`);
-    // Bind host is operator-configurable via MARKARTLAND_HOST for remote
-    // deployments (matches scripts/next-serve.mjs); health checks, the probed
-    // origin, and the port-availability probe below all stay on LOOPBACK since
-    // those always run on the same machine regardless of the bind address.
+    // 绑定地址可由运维用 MARKARTLAND_HOST 指向远端部署（与 `scripts/next-serve.mjs` 一致）；
+    // 健康探测、对外 origin 与上面的端口探测都固定在回环地址，因为它们总是在同一台机器上跑。
     const bindHost = process.env.MARKARTLAND_HOST || LOOPBACK;
     child = spawnImpl(
       layout.node,
@@ -298,9 +381,11 @@ export async function startRuntime(
     let stderr = "";
     child.stdout?.on("data", (chunk) => appendLog(layout, String(chunk).trim()));
     child.stderr?.on("data", (chunk) => {
+      // 只留尾部 4000 字符：报错信息要短，日志文件里保留全量。
       stderr = `${stderr}${String(chunk)}`.slice(-4000);
       appendLog(layout, String(chunk).trim());
     });
+    // 每 250ms 探一次健康；期间子进程早退或 spawn 出错立即失败。
     const started = Date.now();
     while (Date.now() - started < timeoutMs) {
       if (spawnError) throw spawnError;
@@ -327,6 +412,7 @@ export async function startRuntime(
       }
       await new Promise((resolveDone) => setTimeout(resolveDone, 250));
     }
+    // 超时信息的 stderr 片段可能带 query 里的 token，先脱敏再抛。
     throw new Error(
       `Runtime health timed out; log: ${layout.logPath}; stderr: ${stderr.replaceAll(/token=[^\s]+/g, "token=[redacted]")}`,
     );
@@ -339,10 +425,19 @@ export async function startRuntime(
   }
 }
 
+/** `ESRCH` = 目标进程已不存在，属于停止流程的正常情况，不应报错。 */
 function isMissingProcessError(error) {
   return error && typeof error === "object" && "code" in error && error.code === "ESRCH";
 }
 
+/**
+ * 停掉运行实例，并在确认停掉后删掉锁文件；返回传入的 `reason`（供调用方分类）。
+ *
+ * 复用实例直接返回：别的启动/桌面壳的服务不是本进程的服务，不能顺手杀掉。
+ * Windows 用 `taskkill /T /F` 连带子进程树（`next start` 会再派生进程），其他平台发 SIGTERM；
+ * 杀不掉（taskkill 非 0 且进程仍在）时抛错并**保留锁**，让下一次启动能看到真实状态。
+ * `platform`/`spawnSyncImpl`/`killImpl` 可注入，测试用来验证各平台分支。
+ */
 export async function stopRuntime(
   instance,
   reason = "shutdown",
@@ -372,6 +467,13 @@ export async function stopRuntime(
   return reason;
 }
 
+/**
+ * CLI 入口：`start [port]` 起服务并守着，`stop` 停掉锁里记录的那个服务。
+ *
+ * `stop` 找不到锁直接返回；锁属主还在但证明不了身份时抛错，不杀说不清身份的进程；
+ * 属主已死就删锁收尾。`start` 成功后再注册 crash/信号处理器（import 本模块不注册任何
+ * 进程级处理器，测试守住这条），信号停服带 10 秒强制退出兜底，避免卡住不退。
+ */
 async function main() {
   const layout = resolveRuntimeLayout();
   if (process.argv[2] === "stop") {

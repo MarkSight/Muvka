@@ -1,3 +1,27 @@
+/**
+ * 生产页视觉一致性面板的只读投影（读模型）：把几个 owner 已经算好的事实拼成一屏可渲染的视图。
+ *
+ * 数据通道：`compileContinuityMaterials`（当前有效材料闭包）、候选行上的冻结 `GenerationSnapshot`
+ * （真正发出去的东西，逐条引用含 provider 角色）、`resolveMediaCandidateGateEvidence`（视觉 gate）、
+ * `resolveContinuityStaleness`（哈希失效与最小重生成起点）→ 本模块拼装 →
+ * `GET /api/projects/[projectId]/visual-continuity` → `VisualContinuityPanel`。
+ *
+ * 边界：这是视图，不是事实来源。本模块不重算哈希、相似度、容量或 gate 结论，也不写任何表；它只做
+ * join、把 owner 产出的稳定码排序去重，并且不为机器状态自己编文案（界面优先查
+ * `visualContinuityCode_<code>` 等字典 key，缺 key 时原样显示稳定 token）。判定规则要改就改 owner。
+ *
+ * null / 缺失的语义（界面据此区分「没有」「读不出」和「不存在」）：
+ *   - `sent === null`：候选没有可读的冻结快照（旧数据或正文坏了），不是「一条引用都没发」；
+ *   - `sent === []` 才是「发过请求，但没有引用」；
+ *   - `contentHash === null`：材料读不出正文哈希，失效比较按不可验证处理；
+ *   - `closure.status === "unavailable"`：闭包没编译出来，此时没有材料列表；
+ *   - `effectiveCandidateId === null`：这个目标一条候选都没有；
+ *   - `stale === null`：这次没做失效比较（目标连候选行都没有时才会出现）。
+ *
+ * 不变量：`targets` 的顺序原样保留；行不存在的目标直接跳过，不报错——过期的页面 id 只表现为少一张卡。
+ * 已知限制：资产 / 派生资产目标的候选没有上游材料闭包，失效比较恒为 `unverifiable`
+ * （`closure_unavailable`），与设计文档「已核实的实现限制」一致。
+ */
 import {
   type MarkArtLandDb,
   assets,
@@ -34,19 +58,10 @@ import {
 } from "./mediaCandidates";
 
 /**
- * Read-only projection behind the production page's visual-consistency panel
- * (T-E06-F03-036). It composes the owners that already decided every fact —
- * `compileContinuityMaterials` (required/optional subjects and their semantic
- * roles), the frozen `GenerationSnapshot` carried by a candidate (what was
- * ACTUALLY sent, per reference, including the provider-facing role),
- * `resolveMediaCandidateGateEvidence` (the visual gate state) and
- * `resolveContinuityStaleness` (hash-based staleness and the minimal
- * regeneration frontier). This module never re-derives a hash, a similarity, a
- * capacity or a gate verdict; it only joins the owner outputs and reports the
- * stable codes those owners produced.
+ * 所有生成入口共享的七个稳定设计码，取自设计文档「失败语义」表与 D-017（页面 / Agent / 批量同码同据）。
+ * 路由、Agent 与批处理返回同一批码；界面按 `visualContinuityCode_<code>` 查本地化文案，缺 key 时
+ * 原样显示码本身。
  */
-
-/** The seven stable codes every generation entrypoint shares (design D-017/D-016). */
 export const VISUAL_CONTINUITY_DESIGN_CODES = [
   "reference_unavailable",
   "ambiguous_identity",
@@ -56,48 +71,49 @@ export const VISUAL_CONTINUITY_DESIGN_CODES = [
   "candidate_visual_mismatch",
   "unverifiable_legacy",
 ] as const;
+/** 设计码；取值域即上方数组，与 `VisualContinuityReadCode` 一起构成 `VisualContinuityCode`。 */
 export type VisualContinuityDesignCode = (typeof VISUAL_CONTINUITY_DESIGN_CODES)[number];
 
 /**
- * Read-model codes that describe a presentation fact rather than a generation
- * block. They are stable strings too, so the page never invents prose of its
- * own for a machine state.
+ * 读模型自己的展示码：描述「呈现事实」而不是生成阻断。它们同样是稳定字符串，
+ * 界面不会为机器状态自己编文案。
  */
 export const VISUAL_CONTINUITY_READ_CODES = [
-  /**
-   * A required material is absent from the frozen request and no frame carrier
-   * could have discharged it.
-   */
+  /** 必填材料不在冻结请求里，也没有帧载体能顶上。 */
   "sent_carrier_missing",
-  /** An optional material was left out of the frozen request. */
+  /** 可选材料被排除在冻结请求之外。 */
   "optional_material_reduced",
-  /** The frozen request dropped an optional material without a recorded reason. */
+  /** 排除了可选材料却没有记录原因。 */
   "reduction_reason_unrecorded",
-  /** The gate evidence exists but no longer matches the candidate body/snapshot. */
+  /** gate 证据还在，但已与候选正文 / 快照对不上。 */
   "visual_gate_stale",
-  /** The candidate carries no usable gate evidence. */
+  /** 候选没有可用的 gate 证据。 */
   "visual_gate_unavailable",
-  /** No frozen request is readable, so the sent carriers cannot be verified. */
+  /** 读不出冻结请求，实发载体无法核对。 */
   "no_visual_evidence",
-  /** A closure material was added upstream after the request was frozen. */
+  /** 闭包里有材料是冻结之后才加进来的。 */
   "material_added_since_freeze",
-  /** The effective closure could not be compiled by its owner. */
+  /** 有效闭包没能编译出来。 */
   "closure_unavailable",
-  /** Legacy row: the page offers an explicit repair/upgrade entry instead of a pass. */
+  /** 旧数据：界面给显式的修复 / 升级入口，而不是当通过。 */
   "repair_available",
 ] as const;
+/** 读模型码；取值域即上方数组，表示「呈现事实」而不是生成阻断。 */
 export type VisualContinuityReadCode = (typeof VISUAL_CONTINUITY_READ_CODES)[number];
-
+/** 设计码与读模型码的并集，即 `codes` 数组里允许出现的取值。 */
 export type VisualContinuityCode = VisualContinuityDesignCode | VisualContinuityReadCode;
 
 const DESIGN_CODE_SET: ReadonlySet<string> = new Set<string>(VISUAL_CONTINUITY_DESIGN_CODES);
 
+/** 判断一个码是否属于设计码集合：用于只透传 owner 产出的设计码，未知码一律丢弃。 */
 export function isVisualContinuityDesignCode(code: string): code is VisualContinuityDesignCode {
   return DESIGN_CODE_SET.has(code);
 }
 
+/** 面板支持的目标种类，也是 route 的 `kind` 查询参数的取值域。 */
 export type VisualContinuityTargetKind = "asset" | "derived_asset" | "storyboard" | "video_track";
 
+/** 目标种类清单；route 用它回报 `expectedKind`，顺序即界面顺序。 */
 export const VISUAL_CONTINUITY_TARGET_KINDS: readonly VisualContinuityTargetKind[] = [
   "asset",
   "derived_asset",
@@ -105,15 +121,14 @@ export const VISUAL_CONTINUITY_TARGET_KINDS: readonly VisualContinuityTargetKind
   "video_track",
 ];
 
+/** 把 route 的 query 参数收窄成目标种类；不合法时 route 直接返回 400。 */
 export function isVisualContinuityTargetKind(value: string): value is VisualContinuityTargetKind {
   return (VISUAL_CONTINUITY_TARGET_KINDS as readonly string[]).includes(value);
 }
 
 /**
- * How one closure material reached the provider. `keyframe_discharge_unverified`
- * is the honest legacy state: a required material has no reference of its own,
- * but an old frozen request carried a frame-role carrier without persisting the
- * coverage proof.
+ * 一个闭包材料是怎么到 provider 的。`keyframe_discharge_unverified` 是诚实的旧状态：
+ * 必填材料自己没有引用，但旧的冻结请求带过帧角色的载体，只是没留下覆盖证明。
  */
 export type VisualContinuityCarrierKind =
   | "reference"
@@ -123,48 +138,61 @@ export type VisualContinuityCarrierKind =
   | "not_carried"
   | "unverifiable";
 
+/** gate 状态，比 owner 的状态多一个 `none`：目标没有生效候选，没有证据可谈。 */
 export type VisualContinuityGateStatus = MediaCandidateGateStatus | "none";
 
-/** What a candidate's gate permits. Mirrors the selection owner's rules exactly. */
+/** 选中动作的许可；规则与选择 owner 逐条对齐，见 `selectionForCandidate`。 */
 export type VisualContinuitySelection =
   | "allowed"
   | "confirmation_required"
   | "blocked"
   | "already_selected";
 
+/** 冻结快照里一条真正发出去的引用，字段口径与快照正文一致。 */
 export interface VisualContinuitySentFact {
   materialId: string;
   semanticRole: string;
+  /** 发给 provider 的角色；null 表示快照没记这个字段。 */
   providerRole: string | null;
   contentHash: string;
-  /** Subjects recorded for this exact transported body. */
+  /** 这次传输的正文上记过的 subjectIds；快照没记时为 undefined。 */
   subjectIds?: string[];
+  /** 快照内顺序，从 0 开始。 */
   order: number;
 }
 
+/** 当前有效闭包里的一个材料（owner 的 manifest 投影）。 */
 export interface VisualContinuityMaterialFact {
   materialId: string;
   semanticRole: MaterialSemanticRole;
   modality: MaterialModality;
+  /** 这个材料负责的主体资产 id；必填材料没有载体时，这些主体进 `uncheckedRequiredSubjectIds`。 */
   subjectIds: string[];
   required: boolean;
+  /** 正文哈希；null 表示读不出。 */
   contentHash: string | null;
+  /** 闭包内顺序，从 0 开始。 */
   order: number;
 }
 
+/** 一条可选材料降级记录；`reasonCode` 为 null 表示快照那侧没记原因。 */
 export interface VisualContinuityReductionFact {
   materialId: string;
   reasonCode: string | null;
 }
 
+/** 失效事实的视图投影，内容与 `ContinuityStalenessComparison` 的比较部分一一对应。 */
 export interface VisualContinuityStaleFact {
   status: ContinuityStalenessStatus;
   reasons: ContinuityStalenessReasonCode[];
+  /** 冻结请求是否还在飞；为 true 时界面只提示，不给重生成动作。 */
   frozen: boolean;
   changedMaterialIds: string[];
   removedMaterialIds: string[];
   addedMaterialIds: string[];
+  /** 当前闭包里读不出哈希的材料 id。 */
   unverifiableMaterialIds: string[];
+  /** 重生成起点，已按最上游优先排好序。 */
   frontier: {
     kind: ContinuityStalenessNode["kind"];
     id: string;
@@ -174,36 +202,42 @@ export interface VisualContinuityStaleFact {
   }[];
 }
 
+/** 一个候选的原始事实：gate 证据 + 从冻结快照读出的事实 + 降级记录。 */
 export interface VisualContinuityCandidateFact {
   candidateId: string;
   state: string;
   selected: boolean;
+  /** 创建时间，epoch 毫秒；视图按它倒序排候选。 */
   createdAt: number;
   gate: MediaCandidateGateEvidence;
-  /** Ordered references the frozen request actually sent; null when unreadable. */
+  /** 冻结请求真正发过的引用，按快照数组原顺序；null 表示读不出（不是「没发」）。 */
   sent: VisualContinuitySentFact[] | null;
-  /** The mode the frozen request used, when readable. */
+  /** 冻结请求用的 mode；读不出时为 null。 */
   mode: string | null;
-  /** D-009 carrier proof, absent only on legacy snapshots. */
+  /** 载体规划证明，只有旧快照缺这个字段；null 表示没有。 */
   continuity?: SnapshotContinuity | null;
   reductions: VisualContinuityReductionFact[];
-  /** Present only for the candidate the item answers for (bounded read cost). */
+  /** 只给该目标生效的那个候选填（限制单个目标的读取成本），其余为 null。 */
   stale: VisualContinuityStaleFact | null;
 }
 
+/** 一个目标进投影前的全部事实。 */
 export interface VisualContinuityItemFacts {
   targetKind: VisualContinuityTargetKind;
   targetId: string;
+  /** 界面标题：资产名、`场号-镜序` 或 `#轨序`。 */
   label: string;
+  /** 目标当前有效材料闭包；`unavailable` 时带 owner 给的 code 与 message。 */
   closure:
     | { status: "available"; materials: VisualContinuityMaterialFact[] }
     | { status: "unavailable"; code: string; message: string };
-  /** Newest first. */
+  /** 候选，最新创建的在前。 */
   candidates: VisualContinuityCandidateFact[];
-  /** A server-reported block (capacity, missing reference, confirmation…) for the last attempt. */
+  /** 该目标上一次尝试被服务端拒绝的稳定 code（容量、缺引用、需确认等）；没有则为 null。 */
   blocked: { code: string; detail: string } | null;
 }
 
+/** 一个材料最终怎么被带到 provider：载体种类 + 实际发送的引用 + 降级 / 新增标记。 */
 export interface VisualContinuityCarrierView {
   materialId: string;
   semanticRole: MaterialSemanticRole;
@@ -212,55 +246,75 @@ export interface VisualContinuityCarrierView {
   required: boolean;
   contentHash: string | null;
   carrier: VisualContinuityCarrierKind;
-  /** The actual carrier identity the frozen request sent, when it was sent. */
+  /** 实际发出去的引用身份；`carrier` 为 `not_carried` / `unverifiable` 时为 null。 */
   sent: VisualContinuitySentFact | null;
   reduced: boolean;
+  /** 降级原因；没记原因时为 null。 */
   reductionReason: string | null;
+  /** 该材料是冻结之后才加进闭包的（属失效，不算降级）。 */
   addedSinceFreeze: boolean;
 }
 
+/** 候选的界面视图：gate、失效标记、指纹与选中许可。 */
 export interface VisualContinuityCandidateView {
   candidateId: string;
   state: string;
   selected: boolean;
   createdAt: number;
   gateStatus: MediaCandidateGateStatus;
+  /** 证据是否已与候选正文或快照对不上（gate 的 `stale` 原样透传）。 */
   stale: boolean;
+  /** 产出这份证据的 delivery gate 运行 id；没有证据时为 null。 */
   runId: string | null;
+  /** 证据应当匹配的指纹（候选正文 + 快照哈希）；没有证据时为 null。 */
   expectedFingerprint: string | null;
+  /** 产出这份证据的选择策略版本（`CONTINUITY_SELECTION_POLICY_VERSION`）。 */
   policyVersion: string;
+  /** 人工审批来源；没有人工介入时为 null。 */
   manual: MediaCandidateManualProvenance | null;
-  /** The mode the frozen request used, when it is readable. */
+  /** 快照里的 mode；读不出时为 null。 */
   mode: string | null;
+  /** 这个候选现在能不能选，规则见 `selectionForCandidate`。 */
   selection: VisualContinuitySelection;
+  /** 实际发出的引用条数；快照读不出时为 null。 */
   sentCarrierCount: number | null;
   codes: VisualContinuityCode[];
 }
 
+/** 一个目标卡片要渲染的全部内容。 */
 export interface VisualContinuityItemView {
   targetKind: VisualContinuityTargetKind;
   targetId: string;
   label: string;
+  /** 生效候选的 gate 状态；没有候选时为 `none`。 */
   gateStatus: VisualContinuityGateStatus;
+  /** 生效候选：选中优先，否则最新创建的一条；没有候选时为 null。 */
   effectiveCandidateId: string | null;
   candidates: VisualContinuityCandidateView[];
+  /** 当前闭包材料逐个的载体视图。 */
   carriers: VisualContinuityCarrierView[];
   reductions: { materialId: string; semanticRole: MaterialSemanticRole; reason: string | null }[];
-  /** Required subjects the frozen request provably did not carry. */
+  /** 必填材料的主体里，冻结请求可证明没有携带的那些。 */
   uncheckedRequiredSubjectIds: string[];
+  /** 生效候选的失效事实；没做比较时为 null。 */
   stale: VisualContinuityStaleFact | null;
+  /** 旧数据：gate 标 legacy 或快照读不出且不可比。 */
   legacy: boolean;
+  /** 修复入口：`available` 时界面给显式 backfill，而不是当通过。 */
   repair: { available: boolean; kind: "legacy_backfill" | null };
   blocked: { code: string; detail: string } | null;
+  /** 去重后的全部 code，界面按顺序展示。 */
   codes: VisualContinuityCode[];
-  /** The owner code when the effective closure could not be compiled. */
+  /** 闭包编译失败时 owner 给的 code；闭包可用时为 null。 */
   closureCode: string | null;
-  /** Minimal regeneration entry points (D-015) — never triggered automatically. */
+  /** 最小重生成入口（D-015）——只展示，永不自动触发。 */
   regeneration: VisualContinuityStaleFact["frontier"];
 }
 
+/** 判断快照记录的 provider / 语义角色是不是帧角色（`first_frame`、`last_frame` 等）。 */
 const FRAME_ROLE_PATTERN = /frame/i;
 
+/** 一个材料的载体种类：文字材料算 `text`，其余按角色名里有没有 frame 分帧载体与引用图。 */
 function carrierKindFor(
   material: VisualContinuityMaterialFact,
   sent: VisualContinuitySentFact,
@@ -271,11 +325,9 @@ function carrierKindFor(
 }
 
 /**
- * Mirrors `gateAllowsSelection` in the selection owner: a stale or failed
- * candidate is never selectable, warn/unavailable needs a strict confirmation,
- * and an already-current candidate is an idempotent repeat. Staleness and a
- * failed gate are reported before "already selected" so a canonical that lost
- * its evidence shows up as needing attention instead of as a settled choice.
+ * 与选择 owner 的 `gateAllowsSelection` 对齐：失效或 gate 失败的候选永远不可选；warn / unavailable
+ * 需要严格确认；已是当前选中则算幂等重复。失效与失败 gate 排在 `already_selected` 之前判断，
+ * 这样丢了证据的成片会显示「需要处理」而不是「已定稿」。
  */
 export function selectionForCandidate(
   fact: Pick<VisualContinuityCandidateFact, "state" | "selected" | "gate">,
@@ -290,6 +342,10 @@ export function selectionForCandidate(
   return "allowed";
 }
 
+/**
+ * 一个候选命中的码：gate 失败 / 警告 / 不可用 / 不可验证、证据过期，以及快照读不出（`no_visual_evidence`）。
+ * 这些码按固定顺序追加，供界面稳定展示。
+ */
 function candidateCodes(fact: VisualContinuityCandidateFact): VisualContinuityCode[] {
   const codes: VisualContinuityCode[] = [];
   if (fact.gate.status === "fail") codes.push("candidate_visual_mismatch");
@@ -304,17 +360,33 @@ function candidateCodes(fact: VisualContinuityCandidateFact): VisualContinuityCo
 }
 
 /**
- * The pure projection: owner facts in, panel view out. Everything the page
- * shows is decided here from facts some owner already produced.
+ * 纯投影：owner 事实进、面板视图出；界面显示的每个判定都来自 owner 已经产出的事实。
+ *
+ * 载体分支的顺序是有意的，不要重排：
+ *   1. 快照读不出 → `unverifiable`（不猜）；
+ *   2. 材料在快照里有对应引用 → 按角色分 `text` / `keyframe` / `reference`；
+ *   3. 该材料是冻结之后新增的 → `not_carried`，属失效不算降级；
+ *   4. 可选材料没发 → `not_carried` + 降级；快照没记原因时补 `reduction_reason_unrecorded`；
+ *   5. 必填材料没有自己的引用时看这次请求是否带了帧载体：旧快照（没有 `continuity`）算
+ *      `keyframe_discharge_unverified`；新快照查 `continuity.coverage` 覆盖它的全部 subject 才算数，
+ *      覆盖不全才报 `sent_carrier_missing`；
+ *   6. 其余必填材料缺失 → `sent_carrier_missing`。
+ *
+ * 必填且 `not_carried` 的材料，其 subject 汇总进 `uncheckedRequiredSubjectIds`（输出前去重）。
+ * `legacy` 的判定：没有候选、gate 标 legacy、或快照读不出且失效比较不可信；置 true 时同时给出
+ * `repair_available`，让界面走显式修复而不是当通过。
  */
 export function projectVisualContinuityItem(
   facts: VisualContinuityItemFacts,
 ): VisualContinuityItemView {
+  // 候选统一按创建时间倒序，后面的「生效候选」和界面顺序都依赖它。
   const candidates = [...facts.candidates].sort((a, b) => b.createdAt - a.createdAt);
+  // 生效候选：选中优先，没有选中就取最新创建的一条；一条候选都没有时为 null。
   const effective = candidates.find((candidate) => candidate.selected) ?? candidates[0] ?? null;
   const sent = effective?.sent ?? null;
   const sentByMaterial = new Map<string, VisualContinuitySentFact>();
   for (const reference of sent ?? []) sentByMaterial.set(reference.materialId, reference);
+  // 这次请求里有没有帧角色引用，决定没带自己引用的必填材料能否靠关键帧顶。
   const frameCarrierSent = (sent ?? []).some(
     (reference) =>
       FRAME_ROLE_PATTERN.test(reference.providerRole ?? "") ||
@@ -341,7 +413,7 @@ export function projectVisualContinuityItem(
     } else if (reference) {
       carrier = carrierKindFor(material, reference);
     } else if (addedSinceFreeze.has(material.materialId)) {
-      // Added upstream after the freeze: that is staleness, not a reduction.
+      // 冻结之后上游才加进来的材料：这是失效，不是降级。
       carrier = "not_carried";
     } else if (!material.required) {
       carrier = "not_carried";
@@ -351,6 +423,7 @@ export function projectVisualContinuityItem(
     } else if (frameCarrierSent && effective !== null && !effective.continuity) {
       carrier = "keyframe_discharge_unverified";
     } else if (frameCarrierSent && effective?.continuity) {
+      // 覆盖证明要求这个材料的每个 subject 都有条目；缺一个就不能算被帧载体携带。
       const covered = material.subjectIds.map((subjectId) =>
         effective.continuity?.coverage.find((entry) => entry.subjectId === subjectId),
       );
@@ -392,15 +465,18 @@ export function projectVisualContinuityItem(
   }
 
   const stale = effective?.stale ?? null;
+  // 三种情况都按旧数据处理：没有候选、gate 自己标了 legacy、快照读不出且失效比较不可信。
   const legacy =
     effective === null
       ? true
       : effective.gate.status === "legacy_unverifiable" ||
         (effective.sent === null && stale?.status === "unverifiable");
   if (legacy) codes.push("unverifiable_legacy");
+  // 材料失效也共用这条码：对界面都是「证据不再对得上」。
   if (stale?.status === "stale") codes.push("visual_gate_stale");
   if (facts.closure.status === "unavailable") {
     codes.push("closure_unavailable");
+    // 只透传认识的设计码，未知码不猜。
     if (isVisualContinuityDesignCode(facts.closure.code)) codes.push(facts.closure.code);
   }
   if (facts.blocked && isVisualContinuityDesignCode(facts.blocked.code)) {
@@ -409,6 +485,7 @@ export function projectVisualContinuityItem(
   if (legacy) codes.push("repair_available");
   if (effective) codes.push(...candidateCodes(effective));
 
+  // 去重但保留首次出现的顺序，界面按这个顺序排码。
   const uniqueCodes = [...new Set(codes)];
 
   return {
@@ -446,14 +523,15 @@ export function projectVisualContinuityItem(
   };
 }
 
-/* ── fact loading (DB reads + owner calls only) ──────────────────────────── */
+// ── 事实装载：只做数据库读与 owner 调用 ─────────────────────────────────
 
+/** 快照身份字段白名单，与 `continuityStaleness` 用的是同一份键集合。 */
 const SNAPSHOT_KEYS: ReadonlySet<string> = new Set(GENERATION_SNAPSHOT_KEYS);
 
 /**
- * Frozen image snapshots may carry extra keys (e.g. `projectionDiagnostics`) the
- * strict schema rejects; only schema-known keys are identity, so unknown keys are
- * dropped before parsing — the same projection `continuityStaleness` applies.
+ * 解析候选行里的冻结快照正文：先丢掉 schema 不认识的键（例如 `projectionDiagnostics`），再做严格校验。
+ * 未知键既不属于身份、又会被严格 schema 拒绝，所以先净化再解析；解析不出、不是对象或校验失败都返回
+ * null，调用方按「读不出」处理而不是当空快照。
  */
 function readFrozenSnapshot(raw: string | null): GenerationSnapshot | null {
   const value = raw?.trim();
@@ -472,6 +550,7 @@ function readFrozenSnapshot(raw: string | null): GenerationSnapshot | null {
   }
 }
 
+/** 把快照投影成「实发引用 + mode + 载体规划证明」；没有快照时三者都是 null。 */
 function sentReferences(snapshot: GenerationSnapshot | null): {
   sent: VisualContinuitySentFact[] | null;
   mode: string | null;
@@ -492,6 +571,7 @@ function sentReferences(snapshot: GenerationSnapshot | null): {
   };
 }
 
+/** 把失效比较结果复制成视图形状；数组都另拷一份，视图改不到 owner 的冻结对象。 */
 function staleFacts(
   comparison: ReturnType<typeof resolveContinuityStaleness>,
 ): VisualContinuityStaleFact {
@@ -513,7 +593,12 @@ function staleFacts(
   };
 }
 
-/** The latest failed generation task for one target, when it reported a stable code. */
+/**
+ * 找该目标最近一次失败的生成任务，取 `failureReason` 里 `:` 之前的稳定 code。
+ *
+ * 先把本项目所有失败任务按创建时间倒序读进内存，再按类型 + 关联对象过滤：读放大随项目历史增长，
+ * 面板每个目标都会调一次。没有失败记录、没有关联对象或不带 code 时返回 null。
+ */
 function blockedForTarget(
   db: MarkArtLandDb,
   projectId: string,
@@ -546,6 +631,13 @@ function blockedForTarget(
   return { code, detail: failureReason };
 }
 
+/**
+ * 取资产 / 派生资产当前选中的图片候选及其内容哈希。
+ *
+ * 哈希从 `mediaAssetVersions.sha256` 按 `dataRef`（Data Root 相对路径）反查，查询不带 projectId——
+ * `dataRef` 本身就是全局路径。同一路径存在多个不同哈希时返回 null，交给比较侧按不可验证处理，
+ * 而不是任选一个；没有选中候选或候选没有落盘文件时返回 null，表示「没有 canonical 图」。
+ */
 function selectedImageCandidate(
   db: MarkArtLandDb,
   projectId: string,
@@ -583,6 +675,10 @@ function selectedImageCandidate(
   };
 }
 
+/**
+ * 资产 / 派生资产的闭包事实：按 projectId 取行后交给 `planAssetClosure`。
+ * 派生资产的类型与结构化字段取自它的 base 资产（base 行缺失时按空值处理）；目标行不存在返回 null。
+ */
 function assetClosureFacts(
   db: MarkArtLandDb,
   projectId: string,
@@ -623,6 +719,11 @@ function assetClosureFacts(
   });
 }
 
+/**
+ * 按资产类型规划闭包：只有 character / scene / prop 三类有视觉闭包，其余类型返回
+ * `reference_unavailable` 且 message 说明原因；支持的类型交给 `planAssetGeneration`，
+ * 它的失败 code 与 message 原样透传，本函数不另造码。
+ */
 function planAssetClosure(
   db: MarkArtLandDb,
   projectId: string,
@@ -673,6 +774,7 @@ function planAssetClosure(
   };
 }
 
+/** 用编译器算分镜 / 视频轨的当前材料闭包；失败时把 owner 的 code 与 message 原样放进 `closure`。 */
 function closureFactsFromCompiler(
   db: MarkArtLandDb,
   projectId: string,
@@ -696,6 +798,12 @@ function closureFactsFromCompiler(
   };
 }
 
+/**
+ * 读一个资产 / 派生资产 / 分镜目标的全部图片候选，最新创建的在前。
+ *
+ * gate 证据与快照逐行取；`reductions` 与 `stale` 留空：降级原因在快照的 `continuity.optionalReductions`
+ * 里（装载侧目前没有投影进来），失效比较只对上层的生效候选做，避免每个候选都读一次闭包。
+ */
 function mediaCandidateFacts(
   db: MarkArtLandDb,
   input: {
@@ -744,6 +852,12 @@ function mediaCandidateFacts(
   });
 }
 
+/**
+ * 读一条视频轨的全部候选，最新创建的在前。
+ *
+ * 轨道表只存 `selectedCandidateId`，候选行没有 `selected` 列，所以这里一律记 false，
+ * 由 `loadOneItem` 按轨道行的选中 id 回填；`state` 原样透传，仅把 `succeeded` 显式映射一遍。
+ */
 function videoCandidateFacts(
   db: MarkArtLandDb,
   input: { projectId: string; trackId: string },
@@ -786,15 +900,18 @@ function videoCandidateFacts(
   });
 }
 
+/** 装载输入：项目隔离边界 + 页面当前显示的目标。 */
 export interface LoadVisualContinuityInput {
   projectId: string;
-  /** Target rows the page is currently displaying; order is preserved. */
+  /** 页面当前显示的目标行，顺序原样保留；本模块不去重（route 已用 Set 去过重）。 */
   targets: ReadonlyArray<{ kind: VisualContinuityTargetKind; id: string }>;
 }
 
 /**
- * Build the panel views for the requested targets. Absent rows are skipped, so
- * a stale page id simply yields no card instead of an error.
+ * 为请求的目标逐条拼面板视图。
+ *
+ * 行不存在（已被删）的目标直接跳过，过期的页面 id 只表现为少一张卡，不报错——一次请求里有少量
+ * 失效 id 是正常的，为它让整页失败得不偿失。
  */
 export function loadVisualContinuityItems(
   db: MarkArtLandDb,
@@ -808,6 +925,13 @@ export function loadVisualContinuityItems(
   return items;
 }
 
+/**
+ * 装载单个目标：取事实（闭包 + 候选 + 上次失败码）→ 给生效候选补一次失效比较 → 交给纯投影。
+ *
+ * 三种目标的差异集中在这里：资产 / 派生资产走 `planAssetGeneration` 的闭包，分镜与视频轨走编译器闭包；
+ * 视频轨的选中状态来自轨道行（候选行没有 `selected` 列）；失效比较每个目标只做一次。
+ * 目标行不存在时返回 null，由 `loadVisualContinuityItems` 跳过。
+ */
 function loadOneItem(
   db: MarkArtLandDb,
   projectId: string,
@@ -823,6 +947,7 @@ function loadOneItem(
     });
     const effective = candidates.find((candidate) => candidate.selected) ?? candidates[0] ?? null;
     if (effective) {
+      // 资产类候选没有上游材料闭包，比较结果会报 closure_unavailable（设计文档记录的限制）。
       effective.stale = staleFacts(
         resolveContinuityStaleness(db, {
           projectId,
@@ -855,6 +980,7 @@ function loadOneItem(
       targetId: target.id,
     });
     const effective = candidates.find((candidate) => candidate.selected) ?? candidates[0] ?? null;
+    // 一条候选都没有时改用分镜自身的 id 比较：这样至少能报出「没有快照」而不是空白。
     const staleTarget = effective
       ? ({ kind: "media_candidate", candidateId: effective.candidateId } as const)
       : ({ kind: "storyboard", storyboardId: target.id } as const);
@@ -879,10 +1005,12 @@ function loadOneItem(
     .get();
   if (!track) return null;
   const candidates = videoCandidateFacts(db, { projectId, trackId: target.id });
+  // 候选行没有 selected 列，选中状态只能按轨道行的 selectedCandidateId 回填。
   for (const candidate of candidates) {
     if (candidate.candidateId === track.selectedCandidateId) candidate.selected = true;
   }
   const effective = candidates.find((candidate) => candidate.selected) ?? candidates[0] ?? null;
+  // 没有候选时退回轨道自身的 id：至少能报出轨道行的快照与在飞状态。
   const staleTarget = effective
     ? ({ kind: "video_candidate", candidateId: effective.candidateId } as const)
     : ({ kind: "video_track", videoTrackId: target.id } as const);

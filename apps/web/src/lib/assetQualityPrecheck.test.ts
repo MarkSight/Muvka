@@ -14,8 +14,8 @@ import {
 
 const en = DICTIONARIES.en;
 
-/** vitest runs in the node environment, so ImageData is not a global. The
- * heuristics only read `data`/`width`/`height`, so a plain object suffices. */
+/** vitest 跑在 node 环境，没有全局 ImageData；启发式只读 `data`/`width`/`height`，
+ * 所以普通对象就够用。 */
 function imageData(width: number, height: number, fill: (i: number) => number): ImageData {
   const data = new Uint8ClampedArray(width * height * 4);
   for (let i = 0; i < data.length; i += 4) {
@@ -28,7 +28,7 @@ function imageData(width: number, height: number, fill: (i: number) => number): 
 }
 
 const solid = (w: number, h: number, luminance: number) => imageData(w, h, () => luminance);
-/** Full-contrast checkerboard: the highest-variance pattern possible. */
+/** 全对比棋盘格：方差最大的图案，用来验证阈值上限。 */
 const checkerboard = (w: number, h: number) =>
   imageData(w, h, (i) => ((i / 4) % 2 === 0 ? 255 : 0));
 
@@ -49,7 +49,7 @@ describe("assetQualityPrecheck (D-022)", () => {
 
   it("full-contrast pattern → background complexity warns", () => {
     const result = analyzeBackgroundComplexity(checkerboard(512, 512));
-    // max possible normalized variance is 0.25; the 0.15 threshold must catch it
+    // 归一化方差最大为 0.25，0.15 这个阈值必须能抓到它（阈值见 PRECHECK_BACKGROUND_COMPLEXITY_THRESHOLD）。
     expect(result.estimatedComplexity).toBeGreaterThan(PRECHECK_BACKGROUND_COMPLEXITY_THRESHOLD);
     expect(result.level).toBe("warn");
   });

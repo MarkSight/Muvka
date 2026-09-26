@@ -1,7 +1,20 @@
+/**
+ * 媒体展示的几何计算：比例解析、卡片栏宽度、网格最小列宽、舞台画框尺寸。
+ *
+ * 只算展示几何；生成用的比例归媒体域所有，本模块不改它。
+ * 各表数值来自 `docs/designs/2026-09-25-视觉规范.md` §7.4（网格列宽）与 §7.5（舞台尺寸），
+ * 页面不写死这些数字；几何 golden 与对照测试见 `mediaPreviewLayout.test.ts`。
+ * 纯函数模块：无 React 状态、无 DOM 测量、无副作用。
+ */
 import type { CSSProperties } from "react";
 import type { ViewportTier } from "./home/viewportModel";
 
-/** Display geometry only. Generation aspect remains owned by the media domain. */
+/**
+ * 把 `"W:H"` 解析成宽高比（宽 / 高）。
+ *
+ * 段数不对、非有限数、非正数，以及比值超出 `[0.1, 10]` 的极端值都返回 `fallback`（默认 16:9）——
+ * 极端比会让卡片高度失控，宁可退回默认也不按它排版。
+ */
 export function previewAspect(ratio: string, fallback = 16 / 9): number {
   const parts = ratio.split(":");
   if (parts.length !== 2) return fallback;
@@ -14,26 +27,36 @@ export function previewAspect(ratio: string, fallback = 16 / 9): number {
   return aspect >= 0.1 && aspect <= 10 ? aspect : fallback;
 }
 
-/** A portrait clip may be narrow, but its card rail may never grow taller than 18rem. */
+/**
+ * 卡片左侧预览栏的宽度：竖幅可以窄，但栏高不得超过 18rem。
+ *
+ * 取可用宽度的 42% 与「比例 × 18rem」中的较小值：竖幅由比例项决定宽度（高度封顶 18rem），
+ * 横幅由 42% 决定宽度。
+ */
 export function assetPreviewRailStyle(ratio: string): CSSProperties {
   return { width: `min(42%, ${previewAspect(ratio) * 18}rem)` };
 }
 
 /**
- * B4 / §7.4: minimum card-grid column width per collection aspect and
- * viewport tier. `desktop`/`laptop`/`tablet` all read the desktop column;
- * `mobile` reads its own column and, for the two widest aspects, also flags
- * that the grid should collapse to a single column there instead of relying
- * on a minmax() width (100% in the spec table).
+ * B4 / §7.4：按集合比例与视口档位给出网格最小列宽。
+ *
+ * `desktop`/`laptop`/`tablet` 都读 desktop 列宽；只有 `mobile` 读自己的列宽，并在最宽的两种比例上
+ * 直接标记单列（规范表里写的是 100%），而不是靠 `minmax()` 自动收敛。
  */
 interface MediaGridRow {
+  /** 规范表里的比例字符串，精确匹配时直接用这一行。 */
   readonly ratio: string;
+  /** 比例的数值形式，用于给非规范比例找最接近的一行。 */
   readonly aspect: number;
+  /** desktop/laptop/tablet 的最小列宽，单位 px。 */
   readonly desktopMinPx: number;
+  /** mobile 的最小列宽，单位 px。 */
   readonly mobileMinPx: number;
+  /** mobile 上是否强制单列（此时的 `mobileMinPx` 等于 desktop 值，仅作兜底）。 */
   readonly singleColumnMobile: boolean;
 }
 
+/** §7.4 的六行 golden：9:16 / 3:4 / 1:1 / 4:3 / 16:9 / 21:9。 */
 const MEDIA_GRID_TABLE: readonly MediaGridRow[] = [
   { ratio: "9:16", aspect: 9 / 16, desktopMinPx: 168, mobileMinPx: 140, singleColumnMobile: false },
   { ratio: "3:4", aspect: 3 / 4, desktopMinPx: 184, mobileMinPx: 150, singleColumnMobile: false },
@@ -43,6 +66,10 @@ const MEDIA_GRID_TABLE: readonly MediaGridRow[] = [
   { ratio: "21:9", aspect: 21 / 9, desktopMinPx: 320, mobileMinPx: 320, singleColumnMobile: true },
 ];
 
+/**
+ * 兜底行固定取 1:1；表被改动到找不到 1:1 时直接在模块加载期抛错，而不是悄悄用别的行。
+ * 模块级立即执行，保证错误在启动时就暴露。
+ */
 const MEDIA_GRID_FALLBACK_ROW: MediaGridRow = (() => {
   const row = MEDIA_GRID_TABLE.find((candidate) => candidate.ratio === "1:1");
   if (!row) {
@@ -51,7 +78,7 @@ const MEDIA_GRID_FALLBACK_ROW: MediaGridRow = (() => {
   return row;
 })();
 
-/** Parses "W:H" into a positive finite aspect value, or `null` if illegal. */
+/** 把 `"W:H"` 解析成正的有限比值；段数不对或非法返回 `null`（与 `previewAspect` 的上下限不同，这里不夹取）。 */
 function parseLegalAspect(ratio: string): number | null {
   const parts = ratio.split(":");
   if (parts.length !== 2) return null;
@@ -64,10 +91,8 @@ function parseLegalAspect(ratio: string): number | null {
 }
 
 /**
- * Resolves a ratio to its §7.4 table row: an exact catalog match is used
- * directly; a legal but non-catalog ratio (e.g. "2:3") maps to the catalog
- * row whose aspect value is numerically closest; an illegal/unknown ratio
- * falls back to the 1:1 row.
+ * 把比例映射到 §7.4 的一行：与表中字符串完全相同就直接用；合法但不在表里的比例（如 `2:3`）
+ * 取数值上最接近的一行；不合法或无法解析的退回 1:1 行。
  */
 function resolveMediaGridRow(ratio: string): MediaGridRow {
   const exact = MEDIA_GRID_TABLE.find((row) => row.ratio === ratio);
@@ -88,6 +113,12 @@ function resolveMediaGridRow(ratio: string): MediaGridRow {
   return nearest;
 }
 
+/**
+ * 卡片网格的最小列宽与是否单列。
+ *
+ * `tier` 为 `mobile` 时读 mobile 列宽并带上单列标记；其余档位（含 `tablet`）走 desktop 列宽，
+ * `singleColumn` 恒为 false。调用方拿到的 `minPx` 直接进 `minmax(<minPx>px, 1fr)`。
+ */
 export function mediaGridMinColumn(
   ratio: string,
   tier: ViewportTier,
@@ -100,12 +131,11 @@ export function mediaGridMinColumn(
 }
 
 /**
- * §7.5 stage frame formula: the frame width is bounded by both the available
- * box width and the aspect-scaled box height, whichever is smaller; height
- * follows from the aspect. A non-finite or non-positive aspect falls back to
- * 16:9 (the same default as `previewAspect`). Non-positive box dimensions
- * produce a zero-size frame (nothing to lay out yet). Result is rounded to
- * whole pixels.
+ * §7.5 舞台画框尺寸：宽取「可用盒宽」与「比例 × 可用盒高」中的较小值，高由宽按比例推回。
+ *
+ * 比例非有限或非正时按 16:9 处理（与 `previewAspect` 同一默认）。盒子的宽或高非正时返回 0×0——
+ * 布局还没测出来，没有可算的尺寸。结果取整到整像素，避免亚像素抖动。
+ * 返回单位是 px（调用方直接写进 style）。
  */
 export function stageFrameSize(
   aspect: number,

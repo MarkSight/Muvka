@@ -1,5 +1,19 @@
 "use client";
 
+/**
+ * 单张资产卡的提示词编辑与「生成 / 重新生成」动作条。
+ *
+ * 数据通道：PATCH `/api/projects/{projectId}/assets/{assetId}` 保存手改提示词、POST
+ * `/api/projects/{projectId}/assets/generate` 派发任务（都在 `assetCardProcessingAction` 里）；
+ * 成功后失效 `assets`、`episode-assets`、`tasks` 三个查询键——这三个键的 owner 是资产页与生产页，
+ * 本组件只按约定触发失效，不改它们的取数方式。
+ * 边界：卡片外壳与画框归资产页（`AdaptiveMediaRail`），任务进度与失败原因由页面轮询后经 props 传入。
+ * 状态集合：查看态 / 编辑态（`editing`）、mutation 提交中（按钮转圈并禁用）、失败时显示
+ * `asset.errorReason`；没有自有 loading 骨架与空态。
+ * 响应式：头部动作条 `flex-wrap`，窄屏换行不裁切。动画：仅按钮内的旋转图标（HTML 元素的
+ * `animate-spin`）。
+ */
+
 import { MentionTextarea } from "@/components/MentionTextarea";
 import {
   type AssetProcessingInput,
@@ -17,9 +31,22 @@ interface ProcessableAsset {
   id: string;
   prompt: string;
   description?: string;
+  /** `null` 或缺失表示这张资产没失败过；非空时显示为红色原因行，由页面轮询任务得出。 */
   errorReason?: string | null;
 }
 
+/**
+ * 资产卡的处理条：编辑提示词、按需要重新生成，或直接用现有提示词出图。
+ *
+ * 编辑草稿由本组件自己持有（`draft` 是内部 state，父组件不需要传受控值）：打开编辑时从 `asset.prompt`
+ * 取初值，保存时点「保存并重新生成」一次提交——先 PATCH 手改的提示词，再派发生成
+ * （`promptMode: "reuse"`，不重写用户刚输入的文本）。
+ * 失败不回滚也不丢草稿：mutation 失败时保持编辑态，错误由全局 mutation `onError` 上报；只有成功才
+ * 退出编辑态。非编辑态下 `asset.prompt` 变化（例如任务写回了新提示词）会回填草稿，编辑中不回填，
+ * 避免覆盖用户正在输入的内容。
+ * 并发生效于同一张卡：`active`（页面传入的任务在跑）或提交中都会禁用按钮，`taskButtonState` 统一
+ * 给出标签与禁用态，因此同一资产同时只有一个处理动作在途。
+ */
 export function AssetCardProcessing({
   projectId,
   asset,
@@ -39,9 +66,11 @@ export function AssetCardProcessing({
   const [draft, setDraft] = useState(asset.prompt);
 
   useEffect(() => {
+    // 只在非编辑态跟进外部提示词；编辑中不覆盖草稿。
     if (!editing) setDraft(asset.prompt);
   }, [asset.prompt, editing]);
 
+  // 三个键分别对应资产页、剧集资产面板与任务列表；生成任务会同时改动它们。
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["assets", projectId] });
     queryClient.invalidateQueries({ queryKey: ["episode-assets", projectId] });

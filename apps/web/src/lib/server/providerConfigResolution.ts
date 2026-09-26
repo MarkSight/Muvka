@@ -1,3 +1,12 @@
+/**
+ * 「个人连接覆盖系统默认」的 provider 配置分层 owner
+ * （docs/designs/2026-08-20-用户绑定LLM连接隔离.md）。
+ *
+ * 所有要拿 provider 凭证的调用点都经过本文件，不得各自再实现一层 tier 查找。
+ * 数据通道：`provider_configs` 行（`userId` 为 null 是系统行，否则是个人行）→ 本模块按 owner 折叠
+ * → `llm.ts` / `defaultModels.ts` / 设置页路由。
+ * 不变量：同一个 providerId 只有一个生效行，个人行压过系统行；停用的行一律不可见。
+ */
 import {
   type MarkArtLandDb,
   and,
@@ -8,26 +17,18 @@ import {
   providerConfigs,
 } from "@markartland/db";
 
+/** 配置行所属层：`user` 是个人连接，`system` 是共享的系统连接。 */
 export type ProviderConfigTier = "user" | "system";
 
+/** 一个 providerId 的生效配置行及其所属层。 */
 export interface TieredProviderConfig {
   config: typeof providerConfigs.$inferSelect;
   tier: ProviderConfigTier;
 }
 
 /**
- * Owner of the "user override → system default" provider-config decision
- * pipeline (docs/designs/2026-08-20-用户绑定LLM连接隔离.md). Every call site
- * that resolves a provider credential goes through this file rather than
- * re-implementing the tier lookup.
- */
-
-/**
- * Which user owns a project's async work. Returns null when the project row
- * is gone (hard delete / bad id) — callers fall back to system-tier-only
- * resolution rather than guessing an owner, which is a safer default than
- * throwing deep inside a shared resolver that many call sites expect to
- * return null on a miss.
+ * 项目异步工作的归属用户。项目行已删除或 id 非法时返回 null——调用方按「只看系统层」解析，
+ * 这比在一个被许多调用方期望「查不到就返回 null」的共享解析器里深处抛错更安全。
  */
 export function resolveOwnerIdForProject(db: MarkArtLandDb, projectId: string): string | null {
   const row = db
@@ -39,8 +40,10 @@ export function resolveOwnerIdForProject(db: MarkArtLandDb, projectId: string): 
 }
 
 /**
- * Every enabled provider_configs row visible to ownerId, one per providerId:
- * the personal row wins over the system row for the same provider.
+ * ownerId 可见的全部已启用配置行，每个 providerId 只留一条：同一 provider 的个人行压过系统行。
+ *
+ * ownerId 为 null 时只看系统行。返回顺序取决于查询返回的行序（无显式排序），调用方不要依赖它；
+ * 需要稳定优先级时应显式排序（例如 `defaultModels` 用定义顺序）。
  */
 export function enabledProviderConfigsForOwner(
   db: MarkArtLandDb,
@@ -69,7 +72,7 @@ export function enabledProviderConfigsForOwner(
   return [...byProvider.values()];
 }
 
-/** Resolve a single providerId's winning ENABLED config row for ownerId. */
+/** 取单个 providerId 对 ownerId 生效的已启用配置行；没有可用行返回 null。 */
 export function resolveProviderConfigForOwner(
   db: MarkArtLandDb,
   providerId: string,
@@ -83,11 +86,11 @@ export function resolveProviderConfigForOwner(
 }
 
 /**
- * The exact row a given owner scope manages for providerId — regardless of
- * `enabled`, unlike the two functions above. Used by the settings-page
- * write/test/discover routes (both `/api/providers/*` with `scope=null` and
- * `/api/me/providers/*` with `scope=userId`), which must operate on that
- * specific tier's row even before it's enabled.
+ * 某个 owner 层为 providerId 持有的精确那一行——不看 `enabled`，与上面两个函数相反。
+ *
+ * 设置页的写入/测试/发现路由用它（`/api/providers/*` 的 `scope=null` 与 `/api/me/providers/*` 的
+ * `scope=userId`）：这些操作必须在连接启用之前就能作用到对应层的那一行。
+ * `scope` 为 null 表示系统层。
  */
 export function configRowForScope(
   db: MarkArtLandDb,

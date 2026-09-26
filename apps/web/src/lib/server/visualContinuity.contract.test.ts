@@ -1,3 +1,13 @@
+/**
+ * 小说到连续剧的视觉一致性红合同：真实解析链（连续性编译 → 载体规划 → 编译请求 → 厂商 body）
+ * 的端到端断言。
+ *
+ * 守护的契约：分镜带的场景/人物/道具引用必须到达图片与视频请求；只有通用引用的轨道走 reference 载体、
+ * 保留语义职责且不占帧槽；有合格关键帧时只占首帧槽、不带参考图（H3 的帧与参考图互斥）；关键帧资格只从
+ * `deliveryGateRuns` 的门结果读。fixture 形状（两集六镜头两人物两场景两道具）由最后一个用例锁定。
+ * fixture 说明：厂商传输与存储都被 mock，`runVendorVideoJob` 捕获实际发出的 body。
+ * 来源：docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-008、D-009、D-011、D-013）。
+ */
 import {
   type MarkArtLandDb,
   deliveryGateRuns,
@@ -67,17 +77,15 @@ import {
 } from "./promptInjectionPolicy";
 import { type ResolvedJobProvider, dispatchJob, resolveJobProvider } from "./workers";
 
-/** The three episode-1 shots every track in this contract is cut from. */
+/** 本合同里每条轨道都取自这三个第 1 集镜头。 */
 const TRACK_STORYBOARD_IDS = VISUAL_CONTINUITY_FIXTURE.storyboardIds.slice(0, 3);
-/** A second track over the same shots, without any explicit frame link. */
+/** 第二条轨道，用同样的镜头，但没有任何显式帧链接。 */
 const REFERENCE_ONLY_TRACK_ID = "track_ep1_reference_only";
 
 /**
- * The owner's Hailuo connection exactly as `provider_configs` stores it:
- * `baseUrl` and `apiKey` live in `inputValues`, which is where the vendor
- * transport reads them (`packages/providers/src/vendorVideo.ts` `resolve`) and
- * where `providerBaseUrl` looks them up. Nothing here is hand-assembled: the
- * connection is resolved by the production resolver below.
+ * owner 的 Hailuo 连接，字段形状与 `provider_configs` 里存的一致：`baseUrl` 与 `apiKey` 放在
+ * `inputValues`，厂商传输层就从这里读（`packages/providers/src/vendorVideo.ts` 的 `resolve`），
+ * `providerBaseUrl` 也在这里查。连接不是手搭的，由下面的生产 resolver 解析。
  */
 function addHailuoConnection(db: MarkArtLandDb): void {
   db.insert(providerConfigs)
@@ -97,12 +105,10 @@ function resolvedHailuoVideo(db: MarkArtLandDb): ResolvedJobProvider {
 }
 
 /**
- * The H3 cloud contract the design enforces (production admission resolver,
- * `packages/providers/src/productionProfiles.ts`): FL2VA first/last frames and
- * Ref2VA references are both declared, and `exclusiveModePairs` makes them
- * mutually exclusive — at most 9 images. `workers.ts`'s own
- * `videoCapabilityProfile` is module-private, so the contract is admitted here
- * through the production profile resolver instead of being hand-built.
+ * 设计要求的 H3 云端契约（生产准入 resolver，`packages/providers/src/productionProfiles.ts`）：
+ * FL2VA 的首/尾帧与 Ref2VA 的参考图都声明了，`exclusiveModePairs` 让两者互斥——最多 9 张图。
+ * `workers.ts` 自己的 `videoCapabilityProfile` 是模块私有的，所以这里走生产 profile resolver 取契约，
+ * 不手写一份。
  */
 function h3Profile(): CapabilityProfile {
   const admitted = resolveCapabilityProfile({
@@ -123,10 +129,8 @@ function h3Profile(): CapabilityProfile {
 }
 
 /**
- * A track over the same three shots with no `video_track_references` frame
- * link: its manifest carries the generic required references only
- * (scene + characters + prop, no first/last-frame material), so the carrier
- * planner must ride the reference carrier.
+ * 用同样三个镜头、但没有 `video_track_references` 帧链接的轨道：它的 manifest 只带通用必需引用
+ * （场景 + 人物 + 道具，没有首/尾帧素材），因此载体规划必须走 reference 载体。
  */
 function addReferenceOnlyTrack(db: MarkArtLandDb): void {
   db.insert(videoTracks)
@@ -155,7 +159,7 @@ function addReferenceOnlyTrack(db: MarkArtLandDb): void {
     .run();
 }
 
-/** The selected, gate-passed storyboard candidate a frame carrier needs. */
+/** 帧载体所需的、已选中且通过视觉门的分镜候选。 */
 function addPassedKeyframeGate(db: MarkArtLandDb, storyboardId: string): void {
   db.insert(mediaCandidates)
     .values({
@@ -197,12 +201,9 @@ function compileTrackContinuity(db: MarkArtLandDb, trackId: string): CompiledCon
 }
 
 /**
- * The caller-side keyframe qualification production performs before the
- * planner sees a carrier (`workers.ts` `qualifiedTrackKeyframe`): the manifest's
- * first-frame material, the track's explicit first-frame storyboard link, that
- * storyboard's selected succeeded candidate and its pass gate. The verdict is
- * READ from the gate run, so a fixture without real gate evidence cannot reach
- * the frame carrier at all.
+ * 载体规划之前，调用方要做的关键帧资格审查（`workers.ts` 的 `qualifiedTrackKeyframe`）：
+ * manifest 里有首帧素材、轨道有显式的首帧分镜链接、该分镜有选中且成功的候选、并且有通过的视觉门。
+ * 结论从 gate run 读，因此没有真实门证据的 fixture 根本到不了帧载体。
  */
 function qualifiedKeyframe(
   db: MarkArtLandDb,
@@ -275,12 +276,9 @@ interface CompiledTrackRequest {
 }
 
 /**
- * The production composition for one track shot: compile the continuity
- * materials, plan the carrier against the admitted profile and the qualified
- * keyframe, then compile the frozen request (D-009/D-011/D-013). The fixture
- * track declares neither resolution nor aspect ratio, so the profile's first
- * resolution and the H3 profile's 16:9 apply, exactly as `runVideoGeneration`
- * derives them.
+ * 一条轨道镜头的生产组合：编译连续性素材、按准入的 profile 与合格关键帧规划载体、再编译冻结请求
+ * （D-009、D-011、D-013）。fixture 轨道既没声明分辨率也没声明画幅，因此取 profile 的第一个分辨率与
+ * H3 profile 的 16:9，与 `runVideoGeneration` 的推导一致。
  */
 function compileTrackRequest(
   db: MarkArtLandDb,
@@ -322,10 +320,8 @@ function compileTrackRequest(
 }
 
 /**
- * The intent production passes beside the compiled request
- * (`workers.ts` `selectedVideoIntent`). On the compiled branch `dispatchJob`
- * derives the vendor body only from the compiled input, so this argument is the
- * same projection production builds — never the source of the asserted body.
+ * 生产在编译请求旁边一起传的 intent（`workers.ts` 的 `selectedVideoIntent`）。走编译分支时
+ * `dispatchJob` 只从编译输入推导厂商 body，因此这个参数与生产构造的投影一致，不是被断言 body 的来源。
  */
 function projectedIntent(request: CompiledTrackRequest): GenerationIntent {
   const material = request.compiled.references.flatMap(
@@ -367,7 +363,7 @@ function dispatchCompiledTrack(
   });
 }
 
-/** The video params the vendor transport actually received. */
+/** 厂商传输层实际收到的视频参数。 */
 function capturedVendorParams(): VideoJobParams {
   if (vendorCapture.params === null) {
     throw new Error("the vendor transport received no video params");
@@ -375,7 +371,7 @@ function capturedVendorParams(): VideoJobParams {
   return vendorCapture.params;
 }
 
-/** The image slots of the serialized H3 body, in wire order. */
+/** 序列化后 H3 body 里的图片槽位，按线上顺序。 */
 function imageSlots(body: Record<string, unknown>): { url: string; role: string }[] {
   const content = Array.isArray(body.content) ? body.content : [];
   return content.flatMap((entry) => {
@@ -391,11 +387,8 @@ describe("小说到连续剧视觉一致性红合同", () => {
   });
 
   /**
-   * The scene and prop references a fully linked storyboard carries must reach
-   * the storyboard image request, through both the canonical projection and the
-   * legacy `IntentMaterial` boundary. The canonical resolution keeps
-   * `scene`/`prop`; the legacy projection reports that it maps them onto
-   * `identity_ref` instead of dropping them.
+   * 完整链接的分镜带有的场景与道具引用，必须同时经规范投影和遗留的 `IntentMaterial` 边界到达分镜图片
+   * 请求。规范解析保留 `scene`/`prop`；遗留投影会报告把它们映射成 `identity_ref`，而不是丢掉。
    */
   it("保留分镜中的场景、有效人物变体和道具引用", () => {
     const db = createVisualContinuityNovelFixture({ withMediaHashes: true });
@@ -427,10 +420,8 @@ describe("小说到连续剧视觉一致性红合同", () => {
     });
     expect(intent.material.map((item) => item.value)).toEqual(material.map((item) => item.value));
 
-    // The canonical path is the one that resolved: the manifest keeps scene and
-    // prop as their own semantic roles, and every required image body carries
-    // its immutable content hash (an unhashed fixture body fails closed as
-    // `reference_unavailable` instead).
+    // 命中解析的是规范路径：manifest 保留场景与道具各自的语义角色，每个必需图片素材都带不可变
+    // content hash（没有 hash 的 fixture 素材会以 `reference_unavailable` 失败关闭）。
     const request = compileImageGenerationRequest(db, {
       projectId: VISUAL_CONTINUITY_FIXTURE.projectId,
       targetKind: "storyboard",
@@ -450,12 +441,9 @@ describe("小说到连续剧视觉一致性红合同", () => {
   });
 
   /**
-   * The reference carrier (D-008/D-009). A track whose closure is generic
-   * references only sends every required subject as a reference image in
-   * manifest order (scene → characters → prop) with its semantic duty
-   * preserved, and rides no frame slot at all. The legacy dispatch instead put
-   * the last material into `lastFrame`; `lastFrame` staying undefined while
-   * every required body rides a reference slot is the point of this case.
+   * reference 载体（D-008、D-009）。闭包只有通用引用的轨道，会把每个必需主体按 manifest 顺序
+   * （场景 → 人物 → 道具）作为参考图发出并保留语义职责，完全不占帧槽位。遗留派发会把最后一个素材塞进
+   * `lastFrame`；本用例要验的就是「每个必需素材都走参考槽、`lastFrame` 保持 undefined」。
    */
   it("把身份、场景和道具作为 referenceImages 实发而不是伪装成尾帧", async () => {
     const db = createVisualContinuityNovelFixture({ withMediaHashes: true });
@@ -470,7 +458,7 @@ describe("小说到连续剧视觉一致性红合同", () => {
       keyframe: qualifiedKeyframe(db, REFERENCE_ONLY_TRACK_ID, continuity),
     });
 
-    // The premise of the case: this closure carries no frame material at all.
+    // 用例前提：这个闭包完全不含帧素材。
     expect(
       request.manifest.materials.every(
         (material) =>
@@ -497,23 +485,21 @@ describe("小说到连续剧视觉一致性红合同", () => {
     const params = capturedVendorParams();
     expect(params.mode).toBe("reference");
     expect(params.referenceImages).toEqual(expectedReferences);
-    // Every required reference body really rode a reference slot.
+    // 每个必需的引用素材确实都走了参考槽。
     expect(params.referenceImages?.map((reference) => reference.url).sort()).toEqual(
       [...requiredLocations].sort(),
     );
     expect(params.firstFrame).toBeUndefined();
-    // A generic reference is never disguised as the tail frame.
+    // 通用引用不会被伪装成尾帧。
     expect(params.lastFrame).toBeUndefined();
-    // The serialized H3 body carries the same slots with the same duties.
+    // 序列化后的 H3 body 带同样的槽位与职责。
     expect(imageSlots(buildHailuoV2Body(params))).toEqual(expectedReferences);
   });
 
   /**
-   * The frame carrier (D-009 FL2VA / MiniMax H3). When a gate-passed storyboard
-   * keyframe covers every required subject, the request rides the frame slot
-   * alone: mode `first`, the storyboard body in the first frame and no generic
-   * reference media, so the mutual exclusion holds in this direction too — the
-   * H3 transport rejects frame inputs combined with reference images.
+   * 帧载体（D-009 FL2VA / MiniMax H3）。当通过视觉门的分镜关键帧覆盖全部必需主体时，请求只占帧槽位：
+   * 模式 `first`、首帧放分镜图、不带任何通用参考图，互斥在这个方向也成立——H3 传输层拒绝帧输入与
+   * 参考图同时出现。
    */
   it("合格关键帧载体只占首帧槽，不再附带 generic referenceImages", async () => {
     const db = createVisualContinuityNovelFixture({ withMediaHashes: true });
@@ -558,7 +544,7 @@ describe("小说到连续剧视觉一致性红合同", () => {
     expect(params.mode).toBe("first");
     expect(params.firstFrame).toBe(VISUAL_CONTINUITY_FIXTURE.images.shotEp1_01);
     expect(params.lastFrame).toBeUndefined();
-    // No generic reference rides beside the frame slot.
+    // 帧槽旁边不带任何通用参考图。
     expect(params.referenceImages).toBeUndefined();
     expect(imageSlots(buildHailuoV2Body(params))).toEqual([
       { url: VISUAL_CONTINUITY_FIXTURE.images.shotEp1_01, role: "first_frame" },

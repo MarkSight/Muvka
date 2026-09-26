@@ -1,3 +1,16 @@
+/**
+ * 分镜行输入（`StoryboardRowInput`）的 schema、结构化资产引用投影与写行转换守护。
+ *
+ * 守护的契约：旧字段名 `associateAssetsIds` 继续可读，新旧同时给出时以 `associatedAssetsIds`
+ * 为准；行里显式声明的 `associatedAssetsIds` 必须与结构化字段推出的结果完全一致（顺序为
+ * scene → characters → props，重复 id 取首个位置），不一致就报「conflicts with the structured
+ * references」并附上期望数组；`characterBindings[].characterAssetId` 与 `propAssetIds` 的重复项
+ * 直接拒收、不做静默去重，issue path 精确到元素（agent host 据此按字段报修复提示）；有派生
+ * 资产时 join 引用派生 id，不用基础身份；`blocking` 与 `continuityState` 复用共享 schema
+ * （空对象是合法的「不可用」值，有内容则必须带 version）；写行转换只带真正存在的结构化字段，
+ * 缺省时保持旧行形状，且 `continuityState` 要活过旧的 normalize 改写。
+ * fixture 的 `char_lin`、`scene_station_day` 等 id 是固定字面量，无时钟与随机依赖。
+ */
 import { describe, expect, it } from "vitest";
 import { normalizeStoryboardInput } from "../storyboardInput.js";
 import {
@@ -98,10 +111,10 @@ describe("storyboardRowInputToWriteRow", () => {
     const writeRow = storyboardRowInputToWriteRow(input);
     const normalized = normalizeStoryboardInput(writeRow, 0);
 
-    // medium_close must NOT be re-classified to close_up by the string normalizer.
+    // medium_close 不得被字符串归一化改成 close_up。
     expect(normalized.videoDesc.shotSize).toBe("medium_close");
     expect(normalized.videoDesc.cameraMovement).toBe("static");
-    // videoDescription maps to videoDesc.visual (the motion text), distinct from visualPrompt.
+    // videoDescription 落到 videoDesc.visual（运动描述），与 visualPrompt 是两回事。
     expect(normalized.videoDesc.visual).toBe("视频运动描述");
     expect(normalized.visualPrompt).toBe("图像提示词");
     expect(normalized.videoDesc.scene).toBe("大殿");
@@ -137,7 +150,7 @@ describe("storyboardRowInputToWriteRow", () => {
   });
 });
 
-/** The ids the visual-continuity fixture links to one shot, in join order. */
+/** 视觉连续性 fixture 挂到一个镜头上的 id，按 join 顺序。 */
 const PROJECTED_IDS = [
   "scene_station_day",
   "drv_lin_raincoat",
@@ -171,7 +184,7 @@ const continuityState = {
   allowedChanges: [{ field: "characters.char_lin.heldPropAssetIds", reason: "林砚拾起黄铜钥匙" }],
 };
 
-/** A complete structured row: scene + derived character binding + prop + state. */
+/** 一条完整的结构化行：场景 + 派生角色绑定 + 道具 + 连续性状态。 */
 const structuredRow = {
   sceneNo: 1,
   order: 0,
@@ -230,7 +243,7 @@ describe("StoryboardRowInputSchema structured asset references", () => {
     const first = StoryboardRowInputSchema.parse(structuredRow).associatedAssetsIds;
     const second = StoryboardRowInputSchema.parse(structuredRow).associatedAssetsIds;
     expect(second).toEqual(first);
-    // The exported helper is the single projection rule the write path reuses.
+    // 导出的 helper 是写路径复用的唯一投影规则。
     expect(
       projectStoryboardRowAssociatedAssetIds({
         sceneAssetId: "b_scene",
@@ -269,13 +282,13 @@ describe("StoryboardRowInputSchema structured asset references", () => {
 
   it("rejects an explicit associatedAssetsIds that conflicts with the projection", () => {
     const cases: string[][] = [
-      // reordered
+      // 顺序被打乱
       ["char_qiao", "scene_station_day", "drv_lin_raincoat", "prop_brass_key"],
-      // missing the projected prop
+      // 少了投影出来的道具
       ["scene_station_day", "drv_lin_raincoat", "char_qiao"],
-      // extra id the structured fields do not justify
+      // 多了一个结构化字段解释不了的 id
       [...PROJECTED_IDS, "ast_extra"],
-      // claims no assets while naming a scene
+      // 声明了场景却声称没有任何资产
       [],
     ];
     for (const associatedAssetsIds of cases) {
@@ -308,7 +321,7 @@ describe("StoryboardRowInputSchema structured asset references", () => {
         candidate.message.startsWith("duplicate characterBindings[].characterAssetId"),
       );
       expect(issue?.message).toContain("char_lin");
-      // The issue path is the repair hint the agent host reports per field.
+      // issue path 就是 agent host 按字段报出的修复提示。
       expect(issue?.path).toEqual(["characterBindings", 2, "characterAssetId"]);
     }
   });
@@ -342,7 +355,7 @@ describe("StoryboardRowInputSchema structured asset references", () => {
         },
       ],
     });
-    // The derived variant is what the joins reference — never the base identity.
+    // join 引用的是派生版本，绝不是基础身份。
     expect(derivedOnly.associatedAssetsIds).toEqual(["drv_lin_raincoat"]);
 
     const baseBecauseIdAbsent = StoryboardRowInputSchema.parse({
@@ -412,7 +425,7 @@ describe("StoryboardRowInputSchema structured asset references", () => {
       ...baseRow,
       associateAssetsIds: ["old_a1", "old_a1"],
     });
-    // No structured references: the legacy list is passed through verbatim.
+    // 没有结构化引用：旧列表原样透传。
     expect(withLegacyList.associatedAssetsIds).toEqual(["old_a1", "old_a1"]);
   });
 });
@@ -435,7 +448,7 @@ describe("StoryboardRowInputSchema blocking", () => {
     });
     expect(duplicateActors.success).toBe(false);
     if (!duplicateActors.success) {
-      // The shared union schema reports the failure (either branch's issues).
+      // 失败由共享的联合 schema 报出（两个分支的 issues 都算）。
       expect(duplicateActors.error.issues.some((issue) => issue.path[0] === "blocking")).toBe(true);
     }
 
@@ -464,7 +477,7 @@ describe("StoryboardRowInputSchema continuityState", () => {
     expect(
       StoryboardRowInputSchema.parse({ ...baseRow, continuityState: {} }).continuityState,
     ).toEqual({});
-    // A populated state must declare its version (the shared schema owns this).
+    // 有内容的 state 必须声明 version（这条规则由共享 schema 负责）。
     expect(
       StoryboardRowInputSchema.safeParse({ ...baseRow, continuityState: { timeOfDay: "day" } })
         .success,
@@ -508,7 +521,7 @@ describe("storyboardRowInputToWriteRow structured refs", () => {
       continuityState,
     );
 
-    // continuityState must survive the legacy normalize step that rewrites videoDesc.
+    // continuityState 必须活过会重写 videoDesc 的旧 normalize 步骤。
     const normalized = normalizeStoryboardInput(writeRow, 0);
     expect(normalized.videoDesc.continuityState).toEqual(continuityState);
     expect(normalized.videoDesc.scene).toBe("旧火车站·白昼");

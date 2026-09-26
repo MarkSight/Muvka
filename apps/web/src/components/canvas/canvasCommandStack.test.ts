@@ -1,23 +1,20 @@
+/**
+ * 画布历史栈的回归守卫：克隆函数不得以方法形式调用，否则真实浏览器里抛 `TypeError: Illegal invocation`。
+ *
+ * 原始失败（2026-08-31）：画布挂载时 `history.reset(...)` 触发该错误，瀑布与关系图两个视图整棵子树崩溃成
+ * 空白页；见 `docs/fixlog/20260831-画布页浏览器崩溃structuredClone接收者.md`。
+ * 为什么必须造假克隆：默认克隆是全局 `structuredClone`，它是 WebIDL 操作，拒绝除全局对象以外的任何接收者；
+ * Node 实现不做这层检查，所以旧单测全绿而浏览器崩。`browserLikeClone` 复刻浏览器的接收者检查，不要换成直接
+ * 调用 `structuredClone`。
+ * 为什么还要源码断言：运行时用例只能证明此刻不抛；最后一条盯住 `this.clone(` 不再出现、克隆改成箭头函数属性，
+ * 防止改回方法调用。
+ */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { CanvasCheckpointSaver, CanvasCommandStack } from "./canvasCommandStack";
 
-/*
- * Regression: the canvas page threw `TypeError: Illegal invocation` on mount
- * (InfiniteCanvas's mount effect calls `history.reset(...)`), so the whole
- * canvas - both the waterfall and the relation-graph view - rendered as a
- * crashed tree in a real browser.
- *
- * Cause: the clone function was held as an instance property and invoked as
- * `this.clone(state)`. Its default is the global `structuredClone`, a WebIDL
- * operation that rejects any receiver other than the global object. Node's
- * implementation has no receiver check, which is exactly why every existing
- * unit test passed while the browser crashed - so the guard below has to
- * emulate the browser's check rather than call `structuredClone` directly.
- */
-
-/** Stands in for a WebIDL operation: refuses to run as somebody's method. */
+/** 顶替 WebIDL 操作：被当作某个对象的方法调用就拒绝执行。 */
 function browserLikeClone<T>(this: unknown, state: T): T {
   if (this !== undefined && this !== globalThis) {
     throw new TypeError("Illegal invocation");

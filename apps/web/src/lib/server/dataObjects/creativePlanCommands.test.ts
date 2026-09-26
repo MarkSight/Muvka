@@ -162,7 +162,7 @@ describe("creative plan commands", () => {
     expect(preview.ok).toBe(true);
     if (preview.ok) {
       expect(preview.value.stale).toBe(false);
-      // remove + upsert both target shot_1
+      // remove 与 upsert 都指向 shot_1，所以受影响 id 出现两次。
       expect(preview.value.affectedIds.shots).toEqual(["shot_1", "shot_1"]);
     }
 
@@ -227,7 +227,7 @@ describe("creative plan commands", () => {
       expect(commit.value.plan.shots.some((shot) => shot.id === "shot_2")).toBe(true);
     }
 
-    // a replay of the same commit requestId is idempotent
+    // 同一个 requestId 重放提交：幂等返回，不再推进修订号。
     const replay = commitPlanPatch(db, userCtx("prj_1", 1), {
       patch: {
         patchId: "patch_ok",
@@ -357,7 +357,7 @@ describe("creative plan commands", () => {
     const read = readCreativePlan(db, "prj_1");
     expect(read.ok).toBe(true);
     if (read.ok) {
-      // the approved snapshot reference survives later revisions
+      // 通过审批的版本引用要跨后续修订保留下来。
       expect(read.value.snapshotRefs).toContain("ver_approved_1");
       expect(read.value.revision).toBe(plan.revision + 1);
     }
@@ -374,7 +374,7 @@ describe("creative plan commands", () => {
     });
     expect(patched.revision).toBe(plan.revision + 1);
     expect(patched.groups).toEqual([]);
-    // the original plan is untouched
+    // 原计划对象不被修改，补丁只返回新副本。
     expect(plan.groups).toHaveLength(1);
   });
 });

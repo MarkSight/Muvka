@@ -27,7 +27,9 @@ const drizzleDir = fileURLToPath(
   new URL("../../../../../../../packages/db/drizzle", import.meta.url),
 );
 
+/** 固定基准时间（2023-11-14T22:13:20Z），`now` 一律传它，回收判定不随系统时钟变。 */
 const T0 = 1_700_000_000_000;
+/** 一天的毫秒数，用来把 7 天保留窗口写成可读的边界。 */
 const DAY = 24 * 60 * 60 * 1000;
 
 function makeDb(): MarkArtLandDb {
@@ -362,7 +364,7 @@ describe("mediaVersionGc", () => {
     expect(membershipRows("v-ready")).toHaveLength(1);
     expect(versionRow("v-deleted")).toBeUndefined();
     expect(membershipRows("v-deleted")).toHaveLength(0);
-    // The deleted output survives as an audit row with its dangling pointer cleared.
+    // 已删除的输出槽作为审计行保留，但悬空的版本指针被清空。
     const deletedOutput = db
       .select()
       .from(generationRequestOutputs)
@@ -432,6 +434,7 @@ describe("mediaVersionGc", () => {
     expect(discard).toHaveBeenCalledTimes(2);
   });
 
+  // 从未挂过归属的上传：`createdAt` 超出保留窗口才回收；8 天与 1 天分别卡在窗口两侧。
   it("collects never-referenced uploads once createdAt passes retention", async () => {
     insertUser();
     insertVersion({ id: "v-orphan", createdAt: T0 - 8 * DAY });

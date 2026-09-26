@@ -7,11 +7,13 @@ import {
 import { type GenerateImagePlanInput, generateImagePlan } from "./productionImagePlan.js";
 
 /**
- * F-03 — Image plan generation tests.
+ * `productionImagePlan` 的用例：按能力档案与计划锚点生成图片计划（F-03）。
  *
- * Covers capability-based image plan generation, style isolation (cartoon
- * styles don't inherit photorealistic materials), and different art styles
- * (2D, 3D, realistic).
+ * 覆盖三块：能力范围决定分组计划里的画幅与分辨率；风格隔离（卡通风格不得继承写实素材，
+ * 写实风格才带上 photorealistic）；2D / 3D / 写实三种画风的识别。
+ * 夹具取自 `packages/shared` 的 `creativePlanFixtures`：`comicDramaPlan` 默认给 16:9、
+ * 1920x1080 和 `grp_1`，后三个用例改用 `gamePromoPlan` / `adSeriesPlan` 换画风输入。
+ * 能力档案是本地造的 `profile_test_1`（同时给 16:9 与 9:16），所以断言里出现这两种画幅都算合法取值。
  */
 
 function makeCapabilityProfile() {

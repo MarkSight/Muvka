@@ -54,7 +54,7 @@ function fakeClient(behavior: FakeBehavior) {
 }
 
 function ledgerKinds(db: ReturnType<typeof createDb>) {
-  // rowid = insertion order (created_at ties within the same millisecond).
+  // 用 rowid 当插入顺序（同一毫秒内 `created_at` 会打平）。
   return db.$client.prepare("SELECT kind, delta FROM credit_ledger ORDER BY rowid").all() as {
     kind: string;
     delta: number;
@@ -70,7 +70,7 @@ function makeDb() {
   db.insert(projects)
     .values({ id: "prj_1", userId: "usr_a", name: "P", createdAt: 1, updatedAt: 1 })
     .run();
-  // Official (system-tier) connection with a configured tariff.
+  // 系统层官方连接，配了费率。
   db.insert(providerConfigs)
     .values({
       id: "pcf_official",
@@ -135,10 +135,10 @@ describe("official text credit wiring (D-007/D-008)", () => {
     expect(rows.map((row) => row.kind)).toEqual(["admin_adjustment", "reserve", "settle"]);
     const reserved = -rows[1]!.delta;
     const settledBack = rows[2]!.delta;
-    // actual usage 15 tokens at rate 1 → only the difference is refunded.
+    // 实际用量 15 token、费率 1，只退回预扣与实收的差额。
     expect(before - balance(db, "usr_a")).toBe(15);
     expect(reserved - settledBack).toBe(15);
-    expect(reserved).toBeGreaterThan(15); // the quote was an authorization cap
+    expect(reserved).toBeGreaterThan(15); // 预扣只是授权上限，会大于实际用量
   });
 
   it("does not charge credits on a personal connection", async () => {
@@ -188,7 +188,7 @@ describe("official text credit wiring (D-007/D-008)", () => {
     expect(response.text).toBe("ok");
     expect(calls.call).toBe(1);
     const rows = ledgerKinds(db);
-    // No settle row — an unknown-usage success must never bill as zero.
+    // 没有 settle 行：用量未知的成功不能按 0 计费。
     expect(rows.map((row) => row.kind)).toEqual(["admin_adjustment", "reserve", "uncertain"]);
     expect(balance(db, "usr_a")).toBe(5_000_000 - -rows[1]!.delta);
   });
@@ -223,7 +223,7 @@ describe("official text credit wiring (D-007/D-008)", () => {
 
     expect(calls.call).toBe(1);
     const rows = ledgerKinds(db);
-    // Confirmed rejection → release settles the failed reservation, balance restored.
+    // 明确被拒 → 用 release 结掉失败的预扣，余额恢复。
     expect(rows.map((row) => row.kind)).toEqual(["admin_adjustment", "reserve", "release"]);
     expect(balance(db, "usr_a")).toBe(5_000_000);
   });

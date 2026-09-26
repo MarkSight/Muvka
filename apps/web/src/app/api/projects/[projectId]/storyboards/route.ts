@@ -1,3 +1,14 @@
+/**
+ * 分镜行集合入口：按分集读取分镜（含资产链接与媒体候选），或新增一行分镜。
+ *
+ * 数据通道：分镜表页 → 本路由 → `dataObjects/storyboardCommands.createStoryboard` 落行，然后由
+ * `buildEpisodeTracks` 把新镜投到视频轨；读取侧直接查分镜、资产链接与候选三张表。
+ * 边界：本层不做素材与生成状态修复，也没有任何维护性写库调用。
+ * 不变量：新建分镜必须挂在本项目某个剧本分集上；轨投影在行落库后立刻跑一次，没有手动建轨步骤。
+ * 鉴权与隔离：`requireProject`，三个查询都带 `projectId`。
+ * 被 `apps/web/src/lib/server/dataObjects/maintenanceAdapters.test.ts` 按源码文本扫描：本文件不得出现
+ * 维护适配器的调用（那些修复入口不属于普通项目路由）。
+ */
 import { serverContext } from "@/lib/server/context";
 import { createStoryboard } from "@/lib/server/dataObjects/storyboardCommands";
 import { requireProject } from "@/lib/server/guard";
@@ -10,8 +21,14 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 /**
- * Storyboard rows, optionally scoped to one script episode via
- * ?scriptEpisodeId=…. Each row's ordered asset references ride along.
+ * 读分镜行。
+ *
+ * 输入：query `scriptEpisodeId` 限定某一分集（不给则返回项目全部）；`view=summary` 只返回分镜行本身，
+ * 跳过资产链接与媒体候选两个附加查询——无限画布页用它取每个镜头的缩略图路径，不需要附加表。
+ * 输出：`{storyboards, storyboardAssets, mediaCandidates}`；summary 模式下后两个是空数组，不是省略字段。
+ * 排序：分镜按 `episode`、`sceneNo`、`order` 升序；资产链接按自身 `order` 升序，媒体候选没有显式排序。
+ * 错误：404 `not_found`。
+ * 副作用：无。
  */
 export async function GET(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
@@ -77,6 +94,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   });
 }
 
+/** 新建分镜体；`durationSec` 单位秒，缺省 3，`sceneNo` 缺省沿用同集最后一行的场号。 */
 const CreateBody = z.object({
   scriptEpisodeId: z.string(),
   visualPrompt: z.string().default(""),
@@ -84,7 +102,19 @@ const CreateBody = z.object({
   sceneNo: z.number().int().nonnegative().optional(),
 });
 
-/** Create a storyboard row for an episode, appended after the existing rows. */
+/**
+ * 在某个分集末尾追加一行分镜。
+ *
+ * 鉴权与隔离：`requireProject`，并确认 `scriptEpisodeId` 属于本项目；分集不存在或跨项目返回 404
+ * `episode_not_found`。
+ * 输入：body 为上方 `CreateBody`（`durationSec` 单位秒）。
+ * 输出：`{storyboard}`，新插入的整行。
+ * 错误：404 `not_found`（项目不可见）、404 `episode_not_found`、400 `invalid_input`、400 `createStoryboard`
+ * 的领域错误码。
+ * 副作用：插入分镜行；随后立刻跑一次 `buildEpisodeTracks` 把新镜投影成视频轨（该调用可能同时建轨行），
+ * 所以响应回来时轨道已是可用状态。
+ * 幂等：没有幂等键，重复提交会各加一行——顺序取「当前同集最大 order 加一」。
+ */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
@@ -133,7 +163,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     },
   );
   if (!created.ok) return NextResponse.json({ error: created.code }, { status: 400 });
-  // Project the new shot into a video track immediately (no manual build step).
+  // 新镜头立刻投影成视频轨，没有手动的「建轨」步骤。
   buildEpisodeTracks(db, projectId, scriptEpisodeId);
   return NextResponse.json({ storyboard: created.value });
 }

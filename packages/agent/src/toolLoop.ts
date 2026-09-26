@@ -1,3 +1,18 @@
+/**
+ * 技能隔离子会话的工具循环：反复让模型调用工具，直到它给出最终文本或触发退出条件。
+ *
+ * 与主会话循环的差别：这里不处理用户交互、历史压缩和流式增量。每次 LLM 调用都通过
+ * `call` 回调交给宿主执行——purpose 固定为 `isolated_skill`，超时、调用次数与输出
+ * token 预算、`AbortSignal` 全在回调里施加（见 `session.ts` 的 `runSkillSubagent`），
+ * 本模块只管轮次上限和「必需工具」完成条件。
+ *
+ * 退出路径：
+ *   1. 模型不再调工具：返回它的文本；缺必需工具时先追加一句提醒再给一轮，提醒用完即返回。
+ *   2. `completion === "tool_commit"` 且必需工具全部成功：直接返回固定完成语，不再问模型。
+ *   3. 本轮工具调用与上一轮「名字 + 参数 + 结果」完全一致：还缺必需工具则抛 `stalled`；
+ *      否则跳出循环，走第 4 条收尾。
+ *   4. 轮次用尽：缺必需工具抛 `tool_round_limit`；否则去掉工具再问一次，逼模型用已有信息收尾。
+ */
 import { stableStringify } from "@markartland/shared";
 import { REQUIRED_TOOL_NUDGE } from "./continuation.js";
 import { LlmExecutionError } from "./llmExecution.js";
@@ -12,24 +27,51 @@ import type {
   ToolVisibilityPolicy,
 } from "./types.js";
 
-/** Maximum number of times the required-tool nudge may be injected per sub-loop. */
+/**
+ * 必需工具提醒的注入上限（每个子循环）。
+ *
+ * 数字没查到来历，效果是：提醒用完后即使仍缺必需工具也按正常完成返回，不再追加提醒，
+ * 避免模型反复忽略提醒时无限续轮。
+ */
 const MAX_REQUIRED_TOOL_NUDGES = 2;
 
+/** `runToolLoop` 的输入。除轮次上限外，LLM 调用的预算与超时都由 `call` 的提供方负责。 */
 export interface ToolLoopOptions {
+  /** 隔离子会话的 system prompt，整轮不变（技能包渲染结果，不是主会话 prompt）。 */
   system: string;
+  /** 初始消息：调用方的 turn 上下文 + 任务文本；函数内部复制一份再追加，不改调用方数组。 */
   messages: AgentMessage[];
   registry: ToolRegistry;
   context: ToolContext;
+  /** 技能声明的工具可见性策略；为空时全部核心工具可见。 */
   policy?: ToolVisibilityPolicy;
+  /** 技能激活选项指定的模型；实际 provider/model 由 `call` 的提供方解析（技能模型 → 子 agent 模型 → 会话模型）。 */
   model?: string;
+  /** 技能激活选项指定的推理档位，未指定时由宿主的默认档位决定。 */
   effort?: string;
+  /** `tool_commit` 时技能一提交必需工具就结束，不再等模型自己收尾。 */
   completion?: SkillActivationOptions["completion"];
+  /** 必须成功执行过才算完成的工具名；去重后逐一比对。 */
   requiredTools?: string[];
+  /** 轮次上限，会话传 `maxToolRounds`；超限的收尾行为见 `runToolLoop`。 */
   maxRounds: number;
+  /** 错误信息里的定位串，例如 `isolated-skill`。 */
   scope: string;
+  /** 发起一次 LLM 调用：提供方负责 purpose、超时、预算检查与 `AbortSignal`。 */
   call: (input: LlmCallInput) => Promise<LlmResponse>;
 }
 
+/**
+ * 跑一遍隔离子会话的工具循环，返回最终文本和追加后的完整消息历史。
+ *
+ * 契约：`call` 每次返回一次 LLM 响应；本函数把助手消息与工具结果依次追加进内部消息数组，
+ * 最后返回它（调用方据此落库/统计）。`purpose` 由调用方在 `call` 里设成 `isolated_skill`，
+ * 每次调用的输出上限、超时与总预算也由调用方的执行策略决定，本模块不设这些值。
+ *
+ * 失败语义：`stalled`（重复同样的工具调用且毫无进展，且仍缺必需工具）和
+ * `tool_round_limit:<scope>:<maxRounds>`（轮次用尽仍缺必需工具）都以抛错结束，不返回半成品；
+ * 轮次用尽但必需工具齐全时会额外做一次无工具调用，取出最终文本。
+ */
 export async function runToolLoop(
   options: ToolLoopOptions,
 ): Promise<{ text: string; messages: AgentMessage[] }> {
@@ -69,7 +111,7 @@ export async function runToolLoop(
           });
           continue;
         }
-        // Nudge budget exhausted — fall through to normal completion.
+        // 提醒额度用完，按正常完成返回，不再续轮。
       }
       return { text: response.text, messages };
     }
@@ -105,6 +147,9 @@ export async function runToolLoop(
         result,
       })),
     );
+    // 停滞检测：比对「工具名 + 参数 + 结果」的稳定序列化。指纹相同说明这一轮什么也没推进
+    // （模型在原地重试同样的调用），此时缺必需工具宁可报 stalled，也不要让它继续空转烧预算。
+    // 注意这段判断排在下面的 tool_commit 捷径之前：重复轮次不会走 tool_commit 返回，而是直接收尾。
     if (toolRoundFingerprint === lastToolRoundFingerprint) {
       const missingRequiredTools = requiredTools.filter(
         (toolName) => !successfulTools.has(toolName),
@@ -123,6 +168,7 @@ export async function runToolLoop(
       requiredTools.length > 0 &&
       requiredTools.every((toolName) => successfulTools.has(toolName))
     ) {
+      // tool_commit 的语义：必需工具都成功 = 交付完成，收尾文本不依赖模型再输出什么。
       const confirmation = "已完成并保存。";
       messages.push({ role: "assistant", content: confirmation });
       return { text: confirmation, messages };
@@ -134,10 +180,9 @@ export async function runToolLoop(
     throw new Error(`tool_round_limit:${options.scope}:${options.maxRounds}`);
   }
 
-  // Round budget exhausted. An arbitrary round cap must never turn into a hard
-  // failure that discards everything the subagent produced. Ask once more
-  // WITHOUT tools so the model is forced to return a final text answer using
-  // what it has gathered so far.
+  // 轮次预算用尽。轮次上限是防跑飞的护栏，不该变成硬失败把子 agent 已经做出来的东西全丢掉。
+  // 这里去掉工具再问一次，逼模型用已收集到的信息给出最终文本；这次调用也让调用方计费，
+  // 所以宿主的调用次数预算要为收尾留头寸（`session.ts` 把 `maxCalls` 抬到 `maxToolRounds + 2`）。
   const finalResponse = await options.call({
     system: options.system,
     messages,
@@ -155,6 +200,7 @@ export async function runToolLoop(
   return { text: finalResponse.text, messages };
 }
 
+/** 把 `undefined` 结果归一成 `null`，让落进消息和指纹的内容可稳定序列化。 */
 function normalizeToolResult(result: unknown): unknown {
   return result === undefined ? null : result;
 }

@@ -1,3 +1,13 @@
+/**
+ * 制作页「批量下载」的 ZIP 打包出口：把选中/整集的已完成视频镜头按拍摄顺序流式打成一个压缩包。
+ *
+ * 数据通道：`videoTracks` + `videoCandidates` 行 → `planTrackArchive` 选片并命名 → 本模块逐条过
+ * `resolveLocalMedia` 校验 → `createZipStream` 流式响应，不落临时文件。
+ * 与 `trackArchiveSelection.ts` 同一口径：选片规则（选中候选优先、唯一成功候选回退、多候选不猜）都在
+ * 那边，本模块只做筛选、校验与响应。
+ * 被 `apps/web/src/lib/server/trackArchiveSelection.test.ts` 按源码文本扫描：项目/分集/轨 id 的过滤顺序、
+ * `resolveLocalMedia` 调用形态与 `"Content-Type": "application/zip"` 响应必须保持。
+ */
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { resolveLocalMedia } from "@/lib/server/localMediaResolve";
@@ -9,17 +19,19 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
 /**
- * D-011: batch download of a project's finished video takes as one ZIP.
+ * 下载一个项目里已完成的视频镜头，打成一个 ZIP。
  *
- * A plain GET so the browser streams it straight to disk instead of buffering
- * a blob in the page. Scope is `?scriptEpisodeId=` and/or `?trackIds=a,b,c`;
- * both are intersected with the project, so an id from another project simply
- * drops out rather than leaking anything.
- *
- * Every candidate path goes through the same realpath + allowed-root +
- * project-ref check the media route uses. A candidate that fails it (a remote
- * URL a provider left behind, a file the user deleted) is skipped, not fatal -
- * one missing clip must not cost the user the other twenty.
+ * 鉴权与隔离：`requireProject`。范围由 `?scriptEpisodeId=` 和/或 `?trackIds=a,b,c` 圈定，两个条件都与
+ * 项目取交集，别家项目的 id 会被自然排除，不泄露存在性。
+ * 输入：query 参数，无 schema。
+ * 输出：200 的 ZIP 流。`X-Archive-Entry-Count` 是真正打包的文件数，`X-Archive-Skipped` 是跳过数
+ * （没选出候选的轨 + 路径校验失败的候选之和）；条目名形如 `EP03-01.mp4`，无分集时前缀是 `video`。
+ * 错误：项目不可见 404 `not_found`；筛选后没有轨、或所有路径都校验失败时 404 `no_media`。
+ * 单个候选路径校验不过（provider 留下的远端 URL、用户删掉的文件）只跳过，不让整单失败——少一个
+ * 镜头不该让另外二十个也拿不到。
+ * 副作用：无，只读数据库与本地文件，不建任务。
+ * 用 GET 而不是 POST：浏览器把响应直接流到磁盘，不在页面里缓存 blob。
+ * @see docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md（D-011）
  */
 export async function GET(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;

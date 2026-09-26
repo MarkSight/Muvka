@@ -1,5 +1,17 @@
 "use client";
 
+/**
+ * 任务队列面板：右下角气泡展开成队列面板，也支持嵌进页面；可过滤、批量重试、单任务取消 / 重试 / 删除。
+ *
+ * 数据通道：`useTaskQueue`（每 30 秒轮询一次任务列表）提供任务与 `byFilter`；四个写动作各打 tasks 路由，
+ * 成功后统一 `invalidateTasksQuery` 让列表重取。
+ * 状态：面板自身没有 loading 态，列表空时按当前过滤器给空态文案；批量重试成功反馈「重试 N 条 / 跳过
+ * M 条」，单任务失败与批量失败都写一行 `operationFailed`——`feedback` 是这些反馈的唯一出口。
+ * 边界：只展示与发命令，不解释任务类型；状态呈现交给 `QueueTaskCard` 的 chip。
+ * 分页：客户端分页，起始一页 30 条，「加载更多」每次追加一页；切换过滤器时重置回第一页。
+ * 布局：`embedded` 为真时按内嵌渲染（不定位、不显示收起按钮），否则固定右下角；无断点分叉。
+ */
+
 import { useConfirm } from "@/components/ConfirmDialog";
 import { useBatchActionSummary } from "@/components/queue/BatchActionSummary";
 import {
@@ -18,24 +30,35 @@ import { ChevronDown, ListTodo, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 
+/** 客户端每页条数，也是「加载更多」每次追加的条数。 */
 export const QUEUE_PANEL_PAGE_SIZE = 30;
 
+/** `embedded` 为真时按内嵌布局渲染，不显示收起按钮也不用浮层定位。 */
 type GlobalQueueWidgetProps = {
   projectId: string;
   embedded?: boolean;
 };
 
+/** 批量重试的返回：服务端把任务分成真的重试了的与被跳过的两类。 */
 type BatchRetryResponse = {
   retried: QueueTask[];
   skipped: { id: string; reason: string }[];
 };
 
+/** 面板暴露的三个过滤器；进行中的任务只在「全部」里看。 */
 const FILTERS: readonly TaskQueueFilter[] = ["all", "succeeded", "failed"];
 
+/** 把 `{key}` 占位符换成数字；缺值时保留原占位符，方便发现漏传。 */
 function interpolate(template: string, values: Record<string, number>): string {
   return template.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? `{${key}}`));
 }
 
+/**
+ * 渲染队列面板：气泡态只显示活动任务数，展开后是过滤器、批量区与任务列表。
+ *
+ * 失败集合变化时用 `replaceAll` 重置勾选（用 ref 记住已初始化的 key，避免每次渲染都覆盖用户选择）；
+ * 只有选中单一任务类型时才有批量重试入口，混合类型在这里整块不渲染。
+ */
 export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWidgetProps) {
   const { t } = useI18n();
   const router = useRouter();
@@ -52,24 +75,25 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
   const selectionInitializedFor = useRef<string | null>(null);
   const { selected, toggle, replaceAll, clear } = useSelection(failedIds);
 
+  // 只有失败集合真的变了才重置勾选：集合不变时保留用户的逐个勾选
   useEffect(() => {
     if (selectionInitializedFor.current === failedIdsKey) return;
     selectionInitializedFor.current = failedIdsKey;
     replaceAll(failedIds);
   }, [failedIds, failedIdsKey, replaceAll]);
 
+  // 客户端分页：只渲染已加载的部分，其余靠「加载更多」追加
   const visibleTasks = queue.byFilter(filter).slice(0, visibleCount) as QueueTask[];
   const hasMore = visibleCount < queue.byFilter(filter).length;
   const selectedTasks = failedTasks.filter((task) => selected.has(task.id));
-  // A cost/duration quote is type-specific: only report one when the selection
-  // is a single type, otherwise the confirm message would describe the batch
-  // with the first task's type regardless of what is actually selected.
+  // 报价是按任务类型算的：只有选中单一类型才报，否则会拿第一条的类型描述整批
   const selectedTypes = new Set(selectedTasks.map((task) => task.type));
   const selectedTaskType: QueueTask["type"] | null =
     selectedTasks.length > 0 && selectedTypes.size === 1 ? (selectedTasks[0]?.type ?? null) : null;
   const allFailedSelected = failedTasks.length > 0 && selected.size === failedTasks.length;
 
   const cancelTask = useMutation({
+    /** 取消单条任务；成功后失效任务列表，失败写一行反馈。 */
     mutationFn: (taskId: string) =>
       api(
         `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/cancel`,
@@ -82,6 +106,7 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
   });
 
   const retryTask = useMutation({
+    /** 重试单条失败任务；只有 failed 会被重排，重排后变 pending，紧接着重复点就是空操作。 */
     mutationFn: (taskId: string) =>
       api(
         `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/retry`,
@@ -94,6 +119,7 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
   });
 
   const deleteTask = useMutation({
+    /** 删除单条失败任务的记录；文件与业务行不动，未结束的任务服务端会拒绝。 */
     mutationFn: (taskId: string) =>
       api(
         `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/delete`,
@@ -106,6 +132,11 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
   });
 
   const retryBatch = useMutation({
+    /**
+     * 批量重试选中的失败任务；不是事务性的，服务端逐条重排。
+     *
+     * 返回里被跳过的条目逐条带原因（找不到，或提交时已经不是失败态），所以成功数与跳过数都要报给用户。
+     */
     mutationFn: (taskIds: string[]) =>
       api<BatchRetryResponse>(`/api/projects/${encodeURIComponent(projectId)}/tasks`, {
         method: "POST",
@@ -124,10 +155,12 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
   });
 
   const navigateToTask = (task: QueueTask) => {
+    // 只有已知目标类型才有跳转路径；没有就留在当前页
     const path = getTaskNavigationPath(task);
     if (path) router.push(path);
   };
 
+  // 过滤器的页签与空态文案各一套，键都是过滤器本身
   const labels: Record<TaskQueueFilter, string> = {
     all: t.queueTabAll,
     succeeded: t.queueTabCompleted,
@@ -228,6 +261,7 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
                   </span>
                 </label>
                 {selectedTasks.length > 0 && selectedTaskType && (
+                  // 只在选中单一类型时出现：混合类型在这里没有批量重试入口
                   <BatchRetryButton
                     projectId={projectId}
                     taskType={selectedTaskType}
@@ -251,6 +285,7 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
             <div className="max-h-[min(28rem,60vh)] space-y-2 overflow-y-auto">
               {visibleTasks.map((task) => (
                 <div key={task.id} className="space-y-1">
+                  {/* pendingAction 只认当前任务自己的 mutation，其他卡片不受影响 */}
                   {filter === "failed" && (
                     <label className="flex items-center gap-2 px-1 text-xs text-fg-subtle">
                       <input
@@ -312,6 +347,11 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
   );
 }
 
+/**
+ * 批量重试按钮：按选中的任务类型与条数取报价 / 等待估计，把拼好的确认消息交给 `onConfirm`。
+ *
+ * 本组件只负责取数、拼消息与禁用态；弹确认、发请求都在调用方。
+ */
 function BatchRetryButton({
   projectId,
   taskType,
@@ -327,6 +367,7 @@ function BatchRetryButton({
 }) {
   const { t } = useI18n();
   const { message } = useBatchActionSummary(projectId, taskType, count);
+  // 按钮自己不弹窗：把 costQuote / duration 拼好的消息交给调用方，由它确认后再提交
   return (
     <button
       type="button"

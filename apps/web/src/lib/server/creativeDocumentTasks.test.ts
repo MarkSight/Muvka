@@ -1,3 +1,13 @@
+/**
+ * 创作文档任务（`creativeDocumentTasks`）的契约回归：语义计划边界、任务入队与写守卫、
+ * FlowGuard 契约，以及后台技能的目标工作区。
+ *
+ * 跨层：任务入队与执行 → `dataObjects/creativePlanCommands` 的 envelope →
+ * `flowGuardConfig` 的规则 → `@markartland/tasks` 的 TaskCenter → 真实 sqlite（跑真实迁移）。
+ * 真实依赖：真实表与真实 TaskCenter；计划 fixture 取 `packages/shared` 的 `comicDramaPlan`。
+ * 替身：只有技能 runner 由用例注入（`vi.fn`），provider 与 LLM 都不参与。
+ * 时间控制：行时间戳固定为 1 或集号；等待与中断语义用显式 promise 与 AbortSignal 表达，不 sleep。
+ */
 import { join } from "node:path";
 import {
   assets,
@@ -189,9 +199,8 @@ describe("production_v1 semantic plan boundary", () => {
     expect(first.ok).toBe(true);
     const workspace = db.select().from(scriptWorkspaces).get();
     expect(workspace?.kind).toBe("clip_plan");
-    // No Markdown double write: content carries only the stable envelope-format
-    // marker (which keeps version snapshots of prior envelopes working), never
-    // a serialized copy of the plan.
+    // 不做 Markdown 双写：content 只放稳定的 envelope 格式标记（让旧 envelope 的版本快照仍然可用），
+    // 绝不放序列化后的计划副本。
     expect(workspace?.content).toBe(PLAN_ENVELOPE_FORMAT);
     expect(workspace?.structured).toMatchObject({
       format: "creative_plan_v1",

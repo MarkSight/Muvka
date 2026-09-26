@@ -1,3 +1,16 @@
+/**
+ * 制作页连贯性闭环的验收：运行时渲染 + 页面接线 tripwire 两半。
+ *
+ * 前半用 `renderToStaticMarkup` 真渲染 `ContinuityPanel`：五种审计状态（pass /
+ * warning / unverifiable / blocked / unavailable）都要出状态名、服务端原因与修复
+ * 入口，三语字典文案都要落地。后半读 `production/page.tsx` 源码断言接线存在
+ * （panel、actions 模块、失效调用）——页面是超大客户端组件，渲染它要备齐整套
+ * 查询与 SSE，接线这类结构事实用源码文本断言更直接。
+ * 守护的契约：策略/binding 渲染与 mutation 成功后的查询失效口径；确认后只重试
+ * `continuity_confirmation_required` 的失败轨；生成成功同时失效 tasks、
+ * episode-tracks 与 continuity-audit 三个 key。
+ */
+
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import React from "react";

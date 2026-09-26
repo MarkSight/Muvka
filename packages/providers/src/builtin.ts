@@ -1,7 +1,33 @@
+/**
+ * 内置 provider 目录：逐条声明 provider 的输入项、端点、传输方式与模型清单。
+ *
+ * 全是声明式数据，没有可执行代码：`transport` 只能从枚举里选，请求逻辑留在本包的适配器里。
+ * 读它的地方有 `/api/providers` 系列路由、默认模型解析（`defaultModels.ts`）与任务 worker 的
+ * provider 解析；`endpoints.submitPath`/`pollPath` 为空串表示该 provider 不走通用的
+ * HTTP 提交/轮询路径。
+ *
+ * 模型能力字段（`supportsAudio`、`maxReferenceImages`、`durations`、`resolutions`、
+ * `supportsNegativePrompt` 等）都有契约测试逐条核对，改之前先看：
+ *   - `packages/providers/src/__tests__/generationContractMatrix.test.ts`
+ *   - `packages/providers/src/__tests__/negativePromptCapability.test.ts`
+ *   - `packages/providers/src/__tests__/builtinPromoModels.test.ts`
+ *   - `packages/providers/src/__tests__/videoCapabilities.test.ts`
+ * 没有测试或 profile 佐证的能力不要在注释里断言。
+ *
+ * 被 `apps/web/src/lib/server/promoLiteralBoundaries.test.ts` 按源码文本扫描（D-013）：
+ * 注释里不得出现「ASCII 引号包住中文再接等值比较运算符」的片段；同一测试还按
+ * `BUILTIN_PROVIDERS` 断言 LTX 条目的 `kind`/`promptFormat`/`supportsAudio`。
+ *
+ * 合法的 mode×分辨率×时长组合以 `productionProfiles.ts` 为准；这里的扁平 `durations`/`resolutions`
+ * 只服务于旧目录引用（Vidu Q3、LTX 两条已注明）。本地服务（LM Studio、ComfyUI、vLLM-Omni）
+ * 的地址随机器变，保留可编辑输入；只有云厂商的官方端点才标记 `fixed`。
+ */
 import { type ProviderDef, TEXT_GENERATION_TOKEN_LIMIT } from "@markartland/shared";
 
+/** 本地模型的上下文/输出上限，单位 token。远端发现接口只返回模型 id，拿不到真实值，取 128k 兜底。 */
 const LOCAL_TEXT_MODEL_TOKEN_LIMIT = 128 * 1024;
 
+/** 「API Key」输入项，密码框、必填。 */
 const apiKeyInput = {
   key: "apiKey",
   label: "API Key",
@@ -10,6 +36,7 @@ const apiKeyInput = {
   placeholder: "",
 };
 
+/** baseUrl 输入项：默认非必填，`placeholder` 是未填写时的提示地址。 */
 const baseUrlInput = (placeholder: string) => ({
   key: "baseUrl",
   label: "Base URL",
@@ -19,19 +46,17 @@ const baseUrlInput = (placeholder: string) => ({
 });
 
 /**
- * The vendor's official endpoint ships with the definition (`endpoints.baseUrl`
- * below is the single source of truth) — the settings UI never renders this
- * input and `providerBaseUrl` always resolves it from the definition. Only for
- * cloud vendors whose URL is truly fixed; local servers (LM Studio, ComfyUI,
- * vLLM-Omni) and bring-your-own endpoints keep an editable field because their
- * address depends on the user's machine or gateway.
+ * 云厂商官方端点用的输入项：地址随定义发布（下面的 `endpoints.baseUrl` 是唯一事实来源），
+ * 设置界面不渲染这个输入，`providerBaseUrl` 只从定义里取值。仅用于地址真正固定的云厂商；
+ * 本地服务（LM Studio、ComfyUI、vLLM-Omni）与自带端点的服务保留可编辑字段，因为地址取决于
+ * 用户的机器或网关。
  */
 const officialBaseUrlInput = (baseUrl: string) => ({
   ...baseUrlInput(baseUrl),
   fixed: true,
 });
 
-/** Built-in provider definitions. All declarative — see ProviderRegistry. */
+/** 内置 provider 定义列表，全部是声明式数据。 */
 export const BUILTIN_PROVIDERS = [
   {
     id: "openai-compatible",
@@ -103,8 +128,8 @@ export const BUILTIN_PROVIDERS = [
     ],
   },
   {
-    // Official MiniMax M-series text API via @ai-sdk/minimax. This is a
-    // separate text provider from the existing Hailuo video adapter below.
+    // 官方 MiniMax M 系列文本 API，走 @ai-sdk/minimax；与下面的 Hailuo 视频适配器是两个
+    // 不同的文本/视频 provider，别合并。
     id: "minimax",
     version: "1.0",
     defaultConcurrency: 4,
@@ -250,10 +275,8 @@ export const BUILTIN_PROVIDERS = [
         name: "Loaded local model",
         modelName: "local-model",
         supportsThinking: false,
-        // Remote discovery only returns the loaded model id, so these values
-        // are the host-side fallback capability for dynamically loaded models.
-        // Keep enough output room for long storyboard/tool payloads; the
-        // execution layer still applies purpose and total-call budgets.
+        // 远端发现只回已加载模型的 id，取不到真实上下文长度，这两个值就是动态加载模型的本机兜底能力。
+        // 输出额度要留够长分镜/工具调用载荷；实际调用还会叠加 purpose 与总调用预算。
         contextWindow: LOCAL_TEXT_MODEL_TOKEN_LIMIT,
         maxOutputTokens: LOCAL_TEXT_MODEL_TOKEN_LIMIT,
         supportsPromptCache: false,
@@ -308,26 +331,22 @@ export const BUILTIN_PROVIDERS = [
         kind: "video",
         name: "ComfyUI LTX-2.3 workflow",
         modelName: "comfyui-video-ltx",
-        // frameStep=8, dimensionMultiple=32 — documented here for reference; the
-        // ComfyUI workflow JSON is the runtime owner of these values.
+        // frameStep=8、dimensionMultiple=32——这两个值只作说明；运行时以 ComfyUI workflow JSON 为准。
         promptFormat: "ltx_paragraph",
-        // Conservative fallback; uploaded workflow analysis is the runtime owner.
+        // 保守兜底值；实际容量由上传的 workflow 分析结果决定。
         maxReferenceImages: 1,
         supportsAudio: true,
         durations: [5, 10, 15],
       },
       {
-        // "Config A": hybrid fl2va+ref2va merge (block_range_adaln, layers
-        // 25-49) + turbo v4-step600 LoRA + SageAttention2 + SigmaShift
-        // (video 12.0 / audio 3.0), euler/beta/10 steps. Chosen 2026-09-11
-        // after a head-to-head against the old per-checkpoint fl2va/ref2va
-        // split and against a Sol-H3-attention variant (Config C) — Config A
-        // won on speed, stability and audio quality; see
-        // docs/deploy/2026-09-12-h3-inference-acceleration-research.md.
-        // Runs on two dedicated GPUs (not GPU0's production fl2va instance)
-        // behind comfy_gateway.py, a least-busy load-balancing reverse proxy
-        // in front of both — hence the distinct baseUrl. GPU0 stays
-        // untouched until Config A proves stable in production.
+        // 「配置 A」：hybrid fl2va+ref2va 合并（block_range_adaln，25–49 层）+ turbo
+        // v4-step600 LoRA + SageAttention2 + SigmaShift（video 12.0 / audio 3.0）、
+        // euler/beta 10 步。2026-09-11 与旧的按 checkpoint 拆分 fl2va/ref2va 的方案、
+        // 以及 Sol-H3-attention 变体（配置 C）对比后选中：胜在速度、稳定性和音质；
+        // 见 docs/deploy/2026-09-12-h3-inference-acceleration-research.md。
+        // 跑在两张专用 GPU 上（不是 GPU0 的生产 fl2va 实例），前面是 comfy_gateway.py
+        // 这个按最闲转发的反向代理——所以 baseUrl 与 provider 默认值不同。
+        // 配置 A 在生产验证稳定之前，GPU0 保持不动。
         kind: "video",
         name: "ComfyUI MiniMax H3 Config A (image-to-video)",
         modelName: "comfyui-minimax-h3-configa-i2v",
@@ -339,7 +358,7 @@ export const BUILTIN_PROVIDERS = [
         endpoints: { baseUrl: "http://192.0.2.10:8191" },
       },
       {
-        // Config A, text-to-video graph (no first-frame input) — same backend.
+        // 配置 A 的文生视频图（没有首帧输入），后端同上。
         kind: "video",
         name: "ComfyUI MiniMax H3 Config A (text-to-video)",
         modelName: "comfyui-minimax-h3-configa-t2v",
@@ -351,8 +370,7 @@ export const BUILTIN_PROVIDERS = [
         endpoints: { baseUrl: "http://192.0.2.10:8191" },
       },
       {
-        // Config A, reference-conditioned variant — see the i2v entry above
-        // for the full rationale. Same two-GPU load-balanced backend.
+        // 配置 A 的参考图条件变体——完整取舍见上面的 i2v 条目，后端同为那两台 GPU 的负载均衡入口。
         kind: "video",
         name: "ComfyUI MiniMax H3 Config A (reference)",
         modelName: "comfyui-minimax-h3-configa-ref2va",
@@ -495,15 +513,12 @@ export const BUILTIN_PROVIDERS = [
     ],
   },
   {
-    // Self-hosted Qwen3-TTS-12Hz-1.7B-CustomVoice, served via vLLM-Omni's
-    // OpenAI-compatible /v1/audio/speech endpoint (generic_tts transport).
-    // Unlike the -Base variant (voice cloning via ref_audio/ref_text, not
-    // representable in TtsModelDefSchema), CustomVoice takes a fixed preset
-    // `voice` id — a direct match for the existing {voice} contract, no
-    // transport changes needed. No API key: local, unauthenticated server.
-    // Single self-hosted GPU process (like "comfyui"), not a scalable cloud
-    // API — this id is only ever the one local deployment, so it gets the
-    // same serial default rather than the generic-tts template's 3.
+    // 自建 Qwen3-TTS-12Hz-1.7B-CustomVoice，由 vLLM-Omni 的 OpenAI 兼容
+    // /v1/audio/speech 提供（走 generic_tts 传输）。它只认固定的预设 `voice` id，与既有的
+    // {voice} 契约直接吻合，不用改传输层；-Base 变体靠 ref_audio/ref_text 克隆音色，
+    // TtsModelDefSchema 表达不了，故未登记。本地服务无鉴权，不需要 API key。
+    // 单进程自建（与 `comfyui` 同理），不是可横向扩展的云 API：这个 id 只对应这一处本地部署，
+    // 所以并发取 1，而不是 generic-tts 模板的 3。
     id: "qwen3-tts-customvoice-local",
     version: "1.0",
     defaultConcurrency: 1,
@@ -525,9 +540,8 @@ export const BUILTIN_PROVIDERS = [
         kind: "tts",
         name: "Qwen3-TTS CustomVoice 1.7B",
         modelName: "Qwen3-TTS-12Hz-1.7B-CustomVoice",
-        // The 9 premium preset speakers documented for this checkpoint.
-        // Native-language hint per Qwen's model card; each can speak any
-        // supported language, native language just gives best quality.
+        // 这个 checkpoint 公布的 9 个 premium 预设音色。括号里是 Qwen 模型卡给的母语提示：
+        // 每个音色都能说所有支持的语言，用母语只是质量最好。
         voices: [
           {
             title: "Vivian",
@@ -597,8 +611,8 @@ export const BUILTIN_PROVIDERS = [
     ],
   },
   {
-    // Seedance (ByteDance) on Volcengine Ark — Bearer auth, submit+poll, native
-    // audio. Transport = first-party seedance_ark adapter.
+    // Seedance（ByteDance）走火山方舟 Volcengine Ark——Bearer 鉴权、提交+轮询、原生音频，
+    // 传输层是第一方的 seedance_ark 适配器。
     id: "seedance-volcengine",
     version: "1.0",
     defaultConcurrency: 2,
@@ -620,12 +634,11 @@ export const BUILTIN_PROVIDERS = [
         name: "Seedance 2.5",
         modelName: "doubao-seedance-2-5-260628",
         promptFormat: "seedance_2",
-        // Official Seedance 2.5 reference caps: 30 images / 10 videos /
-        // 10 audios / 50 total (design §18). The ark transport maps them per
-        // request; the catalog only declares the contract.
+        // 官方 Seedance 2.5 的参考素材上限：图 30 / 视频 10 / 音频 10 / 合计 50（设计 §18）。
+        // ark 传输层按请求逐个映射，这里只声明契约。
         maxReferenceImages: 30,
         supportsAudio: true,
-        // Seedance 2.5 accepts negative_prompt via Ark (seedance_ark transport forwards it).
+        // Seedance 2.5 经 Ark 接受 negative_prompt（seedance_ark 传输层会转发）。
         supportsNegativePrompt: true,
         durations: [
           4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
@@ -640,7 +653,7 @@ export const BUILTIN_PROVIDERS = [
         promptFormat: "seedance_2",
         maxReferenceImages: 1,
         supportsAudio: true,
-        // D-016: Seedance 2.0 accepts negative_prompt via Ark (seedance_ark transport forwards it).
+        // D-016：Seedance 2.0 经 Ark 接受 negative_prompt（seedance_ark 传输层会转发）。
         supportsNegativePrompt: true,
         durations: [4, 5, 6, 7, 8, 9, 10, 11, 12],
         resolutions: ["480p", "720p"],
@@ -652,7 +665,7 @@ export const BUILTIN_PROVIDERS = [
         promptFormat: "first_frame",
         maxReferenceImages: 1,
         supportsAudio: true,
-        // D-016: Seedance 1.5 Pro accepts negative_prompt via Ark (seedance_ark transport forwards it).
+        // D-016：Seedance 1.5 Pro 经 Ark 接受 negative_prompt（seedance_ark 传输层会转发）。
         supportsNegativePrompt: true,
         durations: [4, 5, 6, 7, 8, 9, 10, 11, 12],
         resolutions: ["480p", "720p", "1080p"],
@@ -660,7 +673,7 @@ export const BUILTIN_PROVIDERS = [
     ],
   },
   {
-    // Hailuo (MiniMax) — Bearer auth; submit → query → files/retrieve for URL.
+    // Hailuo（MiniMax）——Bearer 鉴权；提交 → 查询 → files/retrieve 取结果 URL。
     id: "hailuo-minimax",
     version: "1.0",
     defaultConcurrency: 2,
@@ -698,12 +711,10 @@ export const BUILTIN_PROVIDERS = [
         resolutions: ["512P", "768P", "1080P"],
       },
       {
-        // MiniMax cloud H3 on the v2 endpoint family (/v2/video_generation,
-        // multimodal content array, task_id query). Official contract as of
-        // 2026-09-06: 4–15 s, 768P/2K, multi-reference with first/last-frame
-        // role exclusivity. H3 Max is NOT an equivalent multi-ref fallback and
-        // is deliberately not declared. The legacy v1 Hailuo 2.3/02 entries
-        // above stay untouched.
+        // MiniMax 云端 H3 走 v2 端点族（/v2/video_generation、multimodal content 数组、
+        // 用 task_id 查询）。2026-09-06 的官方契约：4–15 s、768P/2K、多参考图，
+        // 首帧与尾帧角色互斥。H3 Max 不是等价的多参考兜底，故意不登记。
+        // 上面两条 v1 的 Hailuo 2.3/02 保持原样。
         kind: "video",
         name: "MiniMax H3",
         modelName: "MiniMax-H3",
@@ -717,7 +728,7 @@ export const BUILTIN_PROVIDERS = [
     ],
   },
   {
-    // Vidu — auth header is "Token {key}"; per-mode submit paths, poll creations.
+    // Vidu——鉴权头是 `Token {key}`；按 mode 分提交路径，轮询 creations。
     id: "vidu",
     version: "1.0",
     defaultConcurrency: 2,
@@ -746,7 +757,7 @@ export const BUILTIN_PROVIDERS = [
         promptFormat: "first_frame",
         maxReferenceImages: 2,
         supportsAudio: true,
-        // D-016: Vidu API accepts negative_prompt (vidu_video transport forwards it).
+        // D-016：Vidu API 接受 negative_prompt（vidu_video 传输层会转发）。
         supportsNegativePrompt: true,
         durations: [2, 4, 5, 6, 8, 10],
         resolutions: ["540p", "720p", "1080p"],
@@ -759,7 +770,7 @@ export const BUILTIN_PROVIDERS = [
         promptFormat: "first_frame",
         maxReferenceImages: 2,
         supportsAudio: true,
-        // D-016: Vidu API accepts negative_prompt (vidu_video transport forwards it).
+        // D-016：Vidu API 接受 negative_prompt（vidu_video 传输层会转发）。
         supportsNegativePrompt: true,
         durations: [2, 4, 5, 6, 8, 10],
         resolutions: ["540p", "720p", "1080p"],
@@ -767,9 +778,9 @@ export const BUILTIN_PROVIDERS = [
     ],
   },
   {
-    // Wan (Alibaba DashScope) — Bearer auth + X-DashScope-Async header; nested
-    // input/parameters body; poll /tasks/{id}. NOTE: exact model ids and
-    // resolution tokens should be confirmed against your Model Studio account.
+    // Wan（阿里 DashScope）——Bearer 鉴权 + X-DashScope-Async 头；请求体是嵌套的
+    // input/parameters；轮询 /tasks/{id}。注意：确切的 model id 与分辨率取值需要用
+    // 你的 Model Studio 账号再核对一遍。
     id: "wan-dashscope",
     version: "1.0",
     defaultConcurrency: 2,
@@ -793,7 +804,7 @@ export const BUILTIN_PROVIDERS = [
         promptFormat: "first_frame",
         maxReferenceImages: 2,
         supportsAudio: false,
-        // D-016: Wan 2.x DashScope accepts negative_prompt (dashscope_video transport forwards it).
+        // D-016：Wan 2.x DashScope 接受 negative_prompt（dashscope_video 传输层会转发）。
         supportsNegativePrompt: true,
         durations: [5],
         resolutions: ["480P", "720P", "1080P"],
@@ -805,7 +816,7 @@ export const BUILTIN_PROVIDERS = [
         promptFormat: "multi_reference",
         maxReferenceImages: 0,
         supportsAudio: false,
-        // D-016: Wan 2.x DashScope accepts negative_prompt (dashscope_video transport forwards it).
+        // D-016：Wan 2.x DashScope 接受 negative_prompt（dashscope_video 传输层会转发）。
         supportsNegativePrompt: true,
         durations: [5],
         resolutions: ["480P", "720P", "1080P"],

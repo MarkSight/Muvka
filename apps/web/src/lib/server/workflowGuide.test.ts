@@ -26,6 +26,14 @@ import {
 
 const PROJECT_ID = "workflow-project";
 
+/**
+ * 铺一个固定形状的项目库，供上层契约用例共用。
+ *
+ * 21 章、21 集是有意超过 20 条样例/分组上限的：待办计数因此是 20（缺事件）与 19（缺分镜），
+ * 搜索结果因此是 20 条加 `truncated`，上限本身也被测到。另有 1 条缺图分镜、1 条失败分镜、
+ * 1 条缺候选轨道、1 条失败轨道、1 个资产、1 个任务，覆盖六类待办各至少一条。
+ * 时间字段用同一个 `now`，只在需要稳定排序的地方加索引偏移，不引入真实时钟。
+ */
 function fixture() {
   const db = createDb(":memory:");
   runMigrations(db);
@@ -235,7 +243,9 @@ describe("workflow guide server contracts", () => {
 
   it("searches existing project columns, groups by kind, and caps each group at twenty", () => {
     const db = fixture();
+    // 单字查询不足 2 字符，直接返回空，不扫表。
     expect(searchWorkflowObjects(db, PROJECT_ID, "N")).toEqual([]);
+    // 21 章标题都含 Need，分组被截到 20 条并置 `truncated`。
     const groups = searchWorkflowObjects(db, PROJECT_ID, "Need");
     const chaptersGroup = groups.find((group) => group.kind === "chapter");
     expect(chaptersGroup?.items).toHaveLength(20);
@@ -261,11 +271,11 @@ describe("workflow guide server contracts", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// D-007 起步引导阶段：空项目不误报全部完成，六类场景落入正确阶段
-// ---------------------------------------------------------------------------
+// ── 起步引导阶段：空项目不误报全部完成，六类场景落入正确阶段 ───────────────
+// 设计来源：docs/designs/2026-09-21-product-review.md（D-007 修正新项目起步引导）。
 
 describe("D-007 workflow guide stages", () => {
+  /** 只有用户、项目和一部 novel 的空项目；调用方按用例需要再插章节、剧本和轨道。 */
   function emptyProjectFixture() {
     const db = createDb(":memory:");
     runMigrations(db);
@@ -282,13 +292,14 @@ describe("D-007 workflow guide stages", () => {
         updatedAt: now,
       })
       .run();
-    // A novel row alone does not make content — chapters/episodes/tracks do.
+    // 只建 novel 行不算有内容——章节、剧本、轨道才算，所以这里不推进阶段。
     db.insert(novels)
       .values({ id: "novel-1", projectId: PROJECT_ID, title: "Novel", createdAt: now })
       .run();
     return { db, now };
   }
 
+  /** 插一章；`withEvent=true` 时补一条章节事件，用来把「缺事件」这类待办消掉。 */
   function insertChapter(
     db: ReturnType<typeof emptyProjectFixture>["db"],
     id: string,
@@ -319,6 +330,7 @@ describe("D-007 workflow guide stages", () => {
     }
   }
 
+  /** 插一集剧本；`withStoryboard=true` 时补一条已成功出图的分镜，表示该集不缺分镜。 */
   function insertEpisode(
     db: ReturnType<typeof emptyProjectFixture>["db"],
     now: number,
@@ -355,6 +367,7 @@ describe("D-007 workflow guide stages", () => {
     }
   }
 
+  /** 插一条视频轨；`withCandidate=true` 表示已有选中候选，用来区分「缺候选」与「已就绪」。 */
   function insertTrack(
     db: ReturnType<typeof emptyProjectFixture>["db"],
     now: number,

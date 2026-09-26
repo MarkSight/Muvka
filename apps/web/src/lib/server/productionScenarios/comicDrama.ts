@@ -1,3 +1,21 @@
+/**
+ * 场景模块 J-01：漫画短剧（`comic_drama`）的专业语义校验与生产需求声明。
+ *
+ * 原创（`idea`）计划直接进入故事/角色/场景结构，没有原著前置；改编计划保留 `sourceRef`，
+ * 且不得编造原著没有的引文。创作设定是状态为 `creative_setting` 的事实（见
+ * `packages/shared/src/creativePlan.ts`），与有出处的客观事实明确区分。
+ *
+ * 声明的三个阶段步骤（`ScenarioProductionModule` 的三个纯计算入口，契约见
+ * `docs/backlogs/2026-09-06-unified-creation/contracts.md` §ScenarioProductionModule）：
+ *   - `validate`：来源 → 故事结构 → 改编完整性，逐条短路，返回第一条失败；
+ *   - `planRequirements`：把每个分组翻译成生产建议（identity 分组缺图像能力时给替代路径、reference 无锚点提示确认）；
+ *   - `qualityRequirements`：输出四条质量需求（形象一致、台词逐字、说话人对齐、跨镜头连续性）。
+ *
+ * 边界：只做纯计算；不起任务、不碰存储、不发网络请求。与 `comicSeriesModule` 组合后由
+ * `productionScenarioRegistry` 注册到 `comic_drama` 场景。
+ * 数据通道：生产投影器 / worker → 注册表 → 本模块 → `PlanValidation` 或需求列表。
+ * 来源：J-01，`docs/backlogs/2026-09-06-unified-creation/J-backlog.md`。
+ */
 import {
   type CreativePlan,
   type PlanValidation,
@@ -10,24 +28,19 @@ import {
   productionOk,
 } from "@markartland/shared";
 
-/**
- * J-01 — comic drama professional module (contracts.md §ScenarioProductionModule).
- *
- * Original ("idea") plans go straight to story/character/scene structure with
- * no novel prerequisite; novel adaptations keep their sourceRef and must not
- * invent quotations that the source does not carry. Creative settings are
- * facts with status creative_setting — clearly distinct from objective,
- * sourced facts. The module never starts runs and never touches storage.
- */
-
+/** 把一条或多条错误包成 `PlanValidation`；没有错误即通过，`warnings` 恒为空。 */
 function validationErrors(...errors: PlanValidationIssue[]): PlanValidation {
   return { valid: errors.length === 0, errors, warnings: [] };
 }
 
+/**
+ * 校验来源：原创计划不需要、也不得隐含任何原著对象；改编计划引用的原著必须在本项目内。
+ * 原著缺失返回 `reference_unavailable`（引用不可用，重试无益）。
+ */
 function validateSources(plan: CreativePlan, sources: SourceCatalog): PlanValidation {
   const source = plan.brief.source;
   if (source.kind === "idea") {
-    // Original creation: no novel object is required and none may be implied.
+    // 原创：不需要原著对象，也不得隐含一个
     return validationErrors();
   }
   if (!sources.novelIds.includes(source.novelId)) {
@@ -40,6 +53,10 @@ function validateSources(plan: CreativePlan, sources: SourceCatalog): PlanValida
   return validationErrors();
 }
 
+/**
+ * 校验故事结构：场景数组非空、每场有摘要、台词文本非空且台词 id 全场唯一。
+ * 计划场景不是 `comic_drama` 时直接按 `invalid_input` 失败——不静默放过错场景的计划。
+ */
 function validateStory(plan: CreativePlan): PlanValidation {
   const errors: PlanValidationIssue[] = [];
   if (plan.scenario !== "comic_drama") {
@@ -82,10 +99,13 @@ function validateStory(plan: CreativePlan): PlanValidation {
   return { valid: errors.length === 0, errors, warnings: [] };
 }
 
+/**
+ * 改编完整性：非原创计划里，状态为 `verified` 的事实必须带出处——改编只能引用原著已有的内容，
+ * 不能凭空造出「原文」。原创计划不做这项检查（创作设定本身就是它的来源）。
+ */
 function validateDialogueSources(plan: CreativePlan): PlanValidation {
-  // Adaptation integrity: a novel-sourced plan may only cite lines that exist
-  // in the plan as its own structured dialogue; it never fabricates "original
-  // text" quotations. Facts carrying a novel citation must have a source.
+  // 改编完整性：小说来源的计划只能引用计划自身已有的结构化台词，绝不编造「原文」引文；
+  // 带小说引用的事实必须有出处。
   const errors: PlanValidationIssue[] = [];
   if (plan.brief.source.kind !== "idea") {
     for (const fact of plan.facts) {
@@ -101,9 +121,14 @@ function validateDialogueSources(plan: CreativePlan): PlanValidation {
   return { valid: errors.length === 0, errors, warnings: [] };
 }
 
+/**
+ * 漫画短剧（`comic_drama`）的基础模块。`validate` 按「来源 → 故事 → 改编完整性」短路，
+ * 前一阶段失败就不再检查后面的；三个入口对非 `comic_drama` 计划一律按 `invalid_input` 拒绝。
+ */
 export const comicDramaModule: ScenarioProductionModule = {
   scenario: "comic_drama",
   validate(plan, sources) {
+    // 顺序即优先级：来源不可用时继续检查故事结构没有意义
     for (const step of [
       validateSources(plan, sources),
       validateStory(plan),
@@ -119,6 +144,7 @@ export const comicDramaModule: ScenarioProductionModule = {
       return productionErrorLike("non comic_drama plan");
     }
     const groups = plan.groups.map((group) => {
+      // 只保留计划里真实存在的锚点 id，引用不到的 id 不进入需求
       const anchorIds = group.anchorIds.filter((anchorId) =>
         plan.anchors.some((anchor) => anchor.id === anchorId),
       );
@@ -153,6 +179,7 @@ export const comicDramaModule: ScenarioProductionModule = {
     if (plan.scenario !== "comic_drama") {
       return productionErrorLike("non comic_drama plan");
     }
+    // requirementId 稳定；注册表按 id 与 comicSeriesModule 的需求合并
     const identityAnchorIds = plan.anchors
       .filter((anchor) => anchor.kind === "identity")
       .map((a) => a.id);
@@ -196,6 +223,10 @@ export const comicDramaModule: ScenarioProductionModule = {
   },
 };
 
+/**
+ * 形状检查失败的统一出口：`invalid_input` + `recoverable: true`。
+ * 注意这是入参形状错误，重试不会变好——调用方不要只看 `recoverable` 决定重试。
+ */
 function productionErrorLike(message: string): ProductionResult<never> {
   return { ok: false, code: "invalid_input", message, recoverable: true, details: {} };
 }

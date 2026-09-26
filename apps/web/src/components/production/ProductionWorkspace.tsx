@@ -1,5 +1,18 @@
 "use client";
 
+/**
+ * 制作首页的主体：四个常驻区块——当前作品、决策、系统进度、修订/交付控制。
+ *
+ * 数据通道：进度只来自传入的 `RunView`（计划 + 作品 + 事件），不读聊天文本、不编造百分比；本组件不发
+ * 请求，决策与控制都通过回调交给 owner。
+ * 状态（`data-phase`）：empty（`view` 为 null，不是 `runPhase` 的取值）；其余 queued、waiting_user、
+ * error、partial、complete、history_unverified 都出自 `runPhase`。没有任何事需要用户处理时不出现主操作
+ * 按钮，已有专家视图仍可达。
+ * 兼容：`workflowStages` 不在共享的 `RunView` schema 里（视听创作方案后加的字段），旧 view 没这个字段
+ * 就整块不渲染；阶段名经 `CREATIVE_PLAN_STAGES` 映射到字典 key，缺 key 时回退显示 kind 原文。
+ * 布局：单列，断点行为全在 CSS 类里，组件不做档位分叉。
+ */
+
 import { useI18n } from "@/lib/i18n/provider";
 import type { RunView } from "@markartland/shared";
 import {
@@ -9,19 +22,7 @@ import {
 } from "./ProductionDecisionCard";
 import { type ProductionArtifact, ProductionResult } from "./ProductionResult";
 
-/**
- * I-01 — the single production home page body. Four persistent blocks:
- * current work, decisions, system progress, and revision/delivery controls.
- * Progress comes from the RunView only (plan + artifacts + events) — never
- * from chat text, never a fabricated percentage. When nothing needs the user
- * there is NO primary action button; existing expert views stay reachable.
- *
- * Updated for 视听创作方案 (Audio-Visual Creative Plan) — the new plan type
- * replaces "导演计划" (shooting plan) terminology. Backward-compatible with
- * existing shooting_plan kind data.
- */
-
-/** Operation kinds used in the 视听创作方案 workflow. */
+/** 视听创作方案的六个操作类别，顺序即流程顺序，与 plan 投影里 `operationKinds` 的取值域一致。 */
 export const CREATIVE_PLAN_OPERATION_KINDS = [
   "prepare",
   "generate",
@@ -30,9 +31,10 @@ export const CREATIVE_PLAN_OPERATION_KINDS = [
   "compose",
   "deliver",
 ] as const;
+/** 视听创作方案的操作类别取值；是 `CREATIVE_PLAN_OPERATION_KINDS` 的元素类型。 */
 export type CreativePlanOperationKind = (typeof CREATIVE_PLAN_OPERATION_KINDS)[number];
 
-/** Stage labels mapped from operation kind to a human-readable workflow stage. */
+/** 操作类别 → 字典 key；值是 key 不是文案，界面用 `t[...]` 取本地化阶段名。 */
 export const CREATIVE_PLAN_STAGES: Record<CreativePlanOperationKind, string> = {
   prepare: "creativePlanStagePrepare",
   generate: "creativePlanStageGenerate",
@@ -42,6 +44,12 @@ export const CREATIVE_PLAN_STAGES: Record<CreativePlanOperationKind, string> = {
   deliver: "creativePlanStageDeliver",
 };
 
+/**
+ * 渲染制作首页主体。
+ *
+ * `view` 为 null 时只给空态与提示（`data-phase="empty"`）；有 view 时按 `runPhase` 定阶段，一次只渲染
+ * 一条待决决策（`decisions` 里第一个命中 `pendingDecisions` 的），并把控制按钮按当前 status 收窄。
+ */
 export function ProductionWorkspace(props: {
   view: RunView | null;
   artifact: ProductionArtifact | null;
@@ -79,13 +87,14 @@ export function ProductionWorkspace(props: {
         ) : null}
       </div>
 
-      {/* 视听创作方案 workflow stages (T-E06-F01-037) */}
+      {/* 视听创作方案的工作流阶段（T-E06-F01-037）；用 in 判断后再断言读取，旧 view 没有该字段 */}
       {"workflowStages" in view &&
       Array.isArray(view.workflowStages) &&
       view.workflowStages.length > 0 ? (
         <section className="production-stages" aria-label={t.creativePlanStagesTitle}>
           <h2>{t.creativePlanStagesTitle}</h2>
           <div className="production-stages-grid">
+            {/* 阶段颜色按状态取 status token：completed→success、running→running、failed→danger，其余中性 */}
             {(
               view as RunView & {
                 workflowStages: { kind: string; status: string; progress?: string }[];
@@ -134,6 +143,7 @@ export function ProductionWorkspace(props: {
 
       <section className="production-controls" aria-label={t.production_controls_title}>
         <h2>{t.production_controls_title}</h2>
+        {/* 按 status 收窄按钮：running 给暂停+取消，paused 给继续+取消，终态不给；提交中全部禁用 */}
         <div className="production-controls-actions">
           {view.status === "running" ? (
             <button type="button" disabled={controlPending} onClick={() => onControl("pause")}>

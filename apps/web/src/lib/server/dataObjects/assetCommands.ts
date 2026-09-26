@@ -1,3 +1,19 @@
+/**
+ * 资产与衍生资产的命令口：`assets`、`derivedAssets`、剧集-资产关联与角色配音绑定。
+ *
+ * 隔离：每个命令先取 `context.projectId`，缺失返回 `invalid_input`；所有读写都带
+ * `projectId` 条件，基础资产、剧集、角色等父行也逐个按项目校验，再允许建立关联。
+ * 幂等：先按业务键（项目+类型+名字，或显式 id）查一次，命中即返回既有行且不落库，
+ * 调用方可以安全重放。写入成功时返回 `changes` 供版本投影消费。
+ * 事务：{@link enrichAssetVisualSpec} 与 {@link replaceEpisodeAssets} 的多步写入在同一个
+ * SQLite 事务内，中途失败整体回滚，不留半成品。
+ * 不变量：本文件是上述四张表的写 owner 之一（见 `dataObjects/ownership.ts`）。被
+ * `apps/web/src/lib/server/mediaMutationArchitecture.test.ts` 按源码文本扫描，要求文件里
+ * 出现 `deleteAssetRows` 与 `deleteDerivedAssetRows`；被
+ * `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 扫描时，注释里不得出现
+ * 调用形态的表写入。
+ */
+
 import {
   type MarkArtLandDb,
   assets,
@@ -39,25 +55,31 @@ import {
   domainSuccess,
 } from "./contracts";
 
+/** 新建资产入参：`assets` 的列都可覆盖，`type`/`name` 必填。 */
 type AssetInput = Partial<typeof assets.$inferInsert> & {
   type: string;
   name: string;
-  /** Validated version-1 visual specification; written under `structured.visualSpec`. */
+  /** 已校验的 version-1 视觉规格，落库到 `structured.visualSpec`。 */
   visualSpec?: AssetVisualSpec;
 };
+/** 新建衍生资产入参：必须挂在一个基础资产上。 */
 type DerivedInput = Partial<typeof derivedAssets.$inferInsert> & {
   baseAssetId: string;
   kind: string;
   name: string;
 };
+/** 命令用到的 db 能力子集，事务句柄（`tx`）也能满足，因此同一套函数在事务内外都能用。 */
 type AssetWriteDb = Pick<MarkArtLandDb, "select" | "insert" | "update" | "delete">;
 
+/** 取上下文里的项目 id；缺失或空白返回 null，由各命令转成 `invalid_input`。 */
 function projectIdFrom(context: OperationContext) {
   return context.projectId?.trim() || null;
 }
 
-/** Normalize a tag array (D-016): keep non-empty trimmed strings, drop junk,
- *  dedupe. Callers never persist dirty values and never throw on them. */
+/**
+ * 归一化标签数组（`docs/designs/2026-08-12-资产柜与引用反查.md` D-016）：只留非空字符串，
+ * 去重保序。脏值一律丢掉，不抛错也不静默写入，调用方拿到的结果可直接落库。
+ */
 function cleanTags(input: unknown): string[] {
   if (!Array.isArray(input)) return [];
   const seen = new Set<string>();
@@ -72,6 +94,16 @@ function cleanTags(input: unknown): string[] {
   return out;
 }
 
+/**
+ * 新建一行资产，或复用已有的同名同类资产。
+ *
+ * 幂等键分两级：显式 `input.id` 先命中——若该 id 已被别的项目占用返回 `not_found`
+ * （不暴露它的项目归属）；否则按 `项目 + type + name` 查重，命中即 `reused: true`。
+ * `visualSpec` 会先过 schema，再要求 `kind` 与 `type` 一致：两者错配会让后续的身份
+ * 解析和引用读取拿到错误类型的事实，因此直接拒绝。
+ * `structured` 由 {@link withAssetProvenance} 补记来源：有生成图记 `synthesized`，否则
+ * `imported`。副作用：写一行 `assets`。
+ */
 export function createAsset(db: MarkArtLandDb, context: OperationContext, input: AssetInput) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
@@ -80,8 +112,8 @@ export function createAsset(db: MarkArtLandDb, context: OperationContext, input:
     : null;
   if (parsedVisualSpec && !parsedVisualSpec.success)
     return domainFailure("invalid_input", "visualSpec is not a valid version-1 specification");
-  // A visual spec is entity-type specific; a mismatch would make every later
-  // identity or reference decision read the wrong kind of facts (D-002).
+  // 视觉规格是按实体类型定义的；kind 与资产类型错配会让后续的身份判定和引用读取
+  // 拿到另一种类型的事实。
   if (parsedVisualSpec?.success && parsedVisualSpec.data.kind !== input.type)
     return domainFailure("invalid_input", "visualSpec.kind must match the asset type");
   const idOwner = input.id
@@ -138,6 +170,13 @@ export function createAsset(db: MarkArtLandDb, context: OperationContext, input:
   return domainSuccess(row, [projectChange("assets", { projectId, objectId: row.id })]);
 }
 
+/**
+ * 局部更新一行资产。
+ *
+ * `id`/`projectId`/`createdAt` 从 patch 里剔除，改不掉行的身份与归属。patch 与现值完全
+ * 相同时 `reused: true` 且不写库。更新后重新读一次，读不到按 `operation_failed` 报错
+ * （并发删除），而不是返回过期快照。
+ */
 export function updateAsset(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -154,12 +193,11 @@ export function updateAsset(
   if (!current) return domainFailure("not_found", "Asset not found");
   const { id: _id, projectId: _project, createdAt: _created, ...values } = patch;
   if (values.tags !== undefined) values.tags = cleanTags(values.tags);
-  // Any write to `prompt` that doesn't also explicitly set `promptStatus`
-  // bypassed the standard authoring service (agent draft, manual PATCH,
-  // extraction worker) — reset the status so the UI/dispatch layer never
-  // mistakes it for a validated, standard-authored prompt. Only
-  // `promptGeneration.ts::authorObjectPrompt`'s own write passes `promptStatus`
-  // explicitly, so this can't clobber a real authoring result.
+  // 凡是写 `prompt` 又没显式带 `promptStatus` 的调用，都绕过了标准的提示词生成服务
+  // （agent 草稿、手工 PATCH、抽取 worker），所以把状态重置为 `unauthored`，
+  // 避免 UI 和调度层把它当成已校验的标准提示词。只有
+  // `promptGeneration.ts::authorObjectPrompt` 自己会显式传 `promptStatus`，
+  // 因此这里不会覆盖真正的授权结果。
   if (values.prompt !== undefined && values.promptStatus === undefined) {
     values.promptStatus = "unauthored";
   }
@@ -177,6 +215,12 @@ export function updateAsset(
   return domainSuccess(value, [projectChange("assets", { projectId, objectId: id })]);
 }
 
+/**
+ * 把一个资产行复制成当前项目的新资产（用于跨项目导入）。
+ *
+ * 复制时换新 id、清空 `relatedScriptIds`/`relatedStoryboardIds`（旧项目的关联在新项目
+ * 里无意义），来源标记改写为 `imported`。不做去重：每次调用都新建一行。
+ */
 export function importAsset(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -199,6 +243,13 @@ export function importAsset(
   return domainSuccess(row, [projectChange("assets", { projectId, objectId: row.id })]);
 }
 
+/**
+ * 在基础资产下创建或复用一行衍生资产。
+ *
+ * 基础资产必须属于当前项目，否则 `invalid_relation`。幂等键：给 `input.id` 时按 id 查；
+ * 否则按 `项目 + baseAssetId + kind + name` 查，命中即复用。新建行时 `prompt` 与
+ * `referenceImagePath` 缺省回落到基础资产的值（提示词留空则沿用基础资产的）。
+ */
 export function deriveAsset(db: AssetWriteDb, context: OperationContext, input: DerivedInput) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
@@ -247,7 +298,15 @@ export function deriveAsset(db: AssetWriteDb, context: OperationContext, input: 
   return domainSuccess(row, [projectChange("derived_assets", { projectId, objectId: row.id })]);
 }
 
-/** Create or overwrite the three canonical pose rows for a character sheet. */
+/**
+ * 为角色三视图创建（或覆盖）三行固定姿势衍生资产。
+ *
+ * 前置条件：基础资产是当前项目的 `character` 且 `sheetKind === "three_view"`，并且已有
+ * 参考图；任一不满足分别返回 `invalid_relation` / `invalid_transition`。
+ * 已存在的姿势行会被重置：参考图指向基础资产当前参考图，生成图清空、状态回 `idle`、
+ * 错误清空——即重新生成三视图必须显式重置旧结果，不能沿用上一次的产物。
+ * 只有全部姿势行都已存在时 `reused` 才为 `true`。
+ */
 export function deriveThreeViewPoses(
   db: AssetWriteDb,
   context: OperationContext,
@@ -336,16 +395,27 @@ export function deriveThreeViewPoses(
   });
 }
 
-/** Fixed row name for the one-click expression-grid template (D-015 L5). */
+/**
+ * 一键表情网格模板的固定行名；查重与复用都靠它，不能改。
+ * @see docs/designs/2026-08-12-资产柜与引用反查.md（D-015、L5）
+ */
 export const EXPRESSION_GRID_NAME = "表情网格";
-/** Fixed row name for the one-click costume/prop sheet template (D-015 L5). */
+/**
+ * 一键服装道具表模板的固定行名；同上，改名会让已存在的模板行被当成新行重复创建。
+ * @see docs/designs/2026-08-12-资产柜与引用反查.md（D-015、L5）
+ */
 export const COSTUME_PROP_SHEET_NAME = "服装道具表";
 
+/** 一键模板的两条衍生行类型，与 `derivedAssets.kind` 的取值对应。 */
 type TemplateKind = "expression_grid" | "costume_prop_sheet";
 
-/** Create-or-reuse a single derived template row. Precondition (D-012): the
- *  base asset must have a reference or generated image to work from. The real
- *  prompt is produced later by the unified generation service. */
+/**
+ * 创建或复用一行固定模板衍生资产（表情网格 / 服装道具表）。
+ *
+ * 前置条件：基础资产属于当前项目，且 `referenceImagePath` 与 `generatedImagePath` 至少有
+ * 一个，否则 `invalid_transition`。已存在的行会被重置（参考图更新、生成图清空、状态回
+ * `idle`、错误清空）。行内的 `prompt` 只是种子，真实提示词由统一生成服务按行生成。
+ */
 function deriveSingleTemplate(
   db: AssetWriteDb,
   context: OperationContext,
@@ -420,6 +490,7 @@ function deriveSingleTemplate(
   );
 }
 
+/** 一键生成角色表情网格衍生行（`kind = expression_grid`，行名见 {@link EXPRESSION_GRID_NAME}）。 */
 export function deriveExpressionGrid(
   db: AssetWriteDb,
   context: OperationContext,
@@ -428,6 +499,7 @@ export function deriveExpressionGrid(
   return deriveSingleTemplate(db, context, baseAssetId, "expression_grid", EXPRESSION_GRID_NAME);
 }
 
+/** 一键生成角色服装道具表衍生行（`kind = costume_prop_sheet`）。 */
 export function deriveCostumePropSheet(
   db: AssetWriteDb,
   context: OperationContext,
@@ -442,6 +514,12 @@ export function deriveCostumePropSheet(
   );
 }
 
+/**
+ * 局部更新一行衍生资产。身份字段（`id`/`projectId`/`baseAssetId`/`createdAt`）改不掉。
+ * patch 与现值相同时 `reused: true` 且不写库；更新后重新读一次，读不到按
+ * `operation_failed` 报错（并发删除）。注意与 {@link updateAsset} 的差别：衍生行不加
+ * `updatedAt`，因为这张表没有该列。
+ */
 export function updateDerivedAsset(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -464,9 +542,8 @@ export function updateDerivedAsset(
     ...values
   } = patch;
   if (values.tags !== undefined) values.tags = cleanTags(values.tags);
-  // See updateAsset's identical rule: a prompt write that doesn't explicitly
-  // carry promptStatus bypassed standard authoring and must not keep a stale
-  // "authored" status.
+  // 与 updateAsset 同一条规则：写 `prompt` 又没显式带 `promptStatus` 的调用
+  // 绕过了标准提示词生成，不能让它继续挂着旧的「已生成」状态。
   if (values.prompt !== undefined && values.promptStatus === undefined) {
     values.promptStatus = "unauthored";
   }
@@ -484,6 +561,12 @@ export function updateDerivedAsset(
   return domainSuccess(value, [projectChange("derived_assets", { projectId, objectId: id })]);
 }
 
+/**
+ * 把衍生资产的生成图提升为基础资产的当前生成图。
+ *
+ * 衍生行没有生成图时 `invalid_transition`。复用 {@link updateAsset} 落基础资产，
+ * 因此同图重复提升是幂等的；基础资产不存在或更新后读不到时会原样返回它的失败。
+ */
 export function promoteDerivedAsset(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -512,6 +595,12 @@ export function promoteDerivedAsset(
   );
 }
 
+/**
+ * 建立剧集与资产（或衍生资产）的关联行。
+ *
+ * 剧集和资产都必须属于当前项目，否则 `invalid_relation`；`assetKind` 决定查哪张表。
+ * 幂等键 `剧集 + 资产 + 种类`：已存在直接复用。副作用：写一行 `scriptEpisodeAssets`。
+ */
 export function linkEpisodeAsset(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -553,6 +642,12 @@ export function linkEpisodeAsset(
   ]);
 }
 
+/**
+ * 解除剧集下的资产关联。
+ *
+ * `refs` 省略或为空数组时清空该剧集的全部关联，否则只删给出的这几条（按资产+种类逐个删）。
+ * 返回实际删除的行数；没有任何行被删也算成功。剧集必须属于当前项目（`invalid_relation`）。
+ */
 export function unlinkEpisodeAssets(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -594,6 +689,13 @@ export function unlinkEpisodeAssets(
   return domainSuccess({ count }, [projectChange("assets", { projectId, scriptEpisodeId })]);
 }
 
+/**
+ * 用给定的引用集合整体替换一个剧集的资产关联。
+ *
+ * 先逐个校验引用都指向本项目的资产（任一不合法就整体拒绝，`invalid_relation`），
+ * 再在同一个事务里先删光该剧集的关联、再按 `refs` 顺序逐条插入。删除必须在前：
+ * 中途失败会回滚，不会留下「旧的没了、新的没写全」的中间态。
+ */
 export function replaceEpisodeAssets(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -643,6 +745,12 @@ export function replaceEpisodeAssets(
   return domainSuccess(result, [projectChange("assets", { projectId, scriptEpisodeId })]);
 }
 
+/**
+ * 批量删除资产及其从属数据；UI、画布与 agent 的删除都走这里
+ * （见 `mediaMutationArchitecture.test.ts` 的断言）。
+ * 具体规则在 {@link deleteAssetRows}（`mediaMutations.ts`）：级联清理派生行、关联行与
+ * 活动任务都由它负责，这里只补项目边界并回报删除行数。
+ */
 export function deleteAssets(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -654,6 +762,8 @@ export function deleteAssets(
   const count = deleteAssetRows(db, projectId, ids, taskCenter);
   return domainSuccess({ count }, [projectChange("assets", { projectId })]);
 }
+
+/** 批量删除衍生资产；规则同 {@link deleteAssets}，由 `deleteDerivedAssetRows` 落地。 */
 export function deleteDerivedAssets(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -666,6 +776,12 @@ export function deleteDerivedAssets(
   return domainSuccess({ count }, [projectChange("derived_assets", { projectId })]);
 }
 
+/**
+ * 建立角色与音频资产的配音绑定。
+ *
+ * 两个资产都要在当前项目下：角色行必须存在，音频行还要求 `type === "audio"`，
+ * 否则 `invalid_relation`。不做去重（绑定表没有业务唯一键），每次调用新增一行。
+ */
 export function createAudioBinding(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -700,76 +816,75 @@ export function createAudioBinding(
   ]);
 }
 
-// ---------------------------------------------------------------------------
-// Lock-aware visual enrichment (D-001 / D-002 / D-004)
-// ---------------------------------------------------------------------------
+// ── 锁感知的视觉信息富化 ─────────────────────────────────────────────────────────────
 
 /**
- * One deterministic extraction payload for a single asset identity.
+ * 一次确定性抽取的载荷：只带某个资产身份的视觉事实。
  *
- * Media paths are deliberately absent from this surface: enrichment cannot
- * overwrite a selected/canonical image or a candidate selection pointer, and
- * cannot repoint `filePath`. The same holds for `name`, `sheetKind` and
- * `audio*` — they are not part of a visual-fact merge.
+ * 媒体路径刻意不在这个结构里：富化不能覆盖已选定的图或候选选择指针，也不能改
+ * `filePath`；`name`、`sheetKind`、`audio*` 同理，它们不属于「视觉事实合并」的范围。
  */
 export interface AssetVisualSpecEnrichmentInput {
-  /** Asset type; must equal `visualSpec.kind`. */
+  /** 资产类型；必须等于 `visualSpec.kind`。 */
   type: VisualAssetType;
-  /** Validated version-1 specification carrying the facts to merge. */
+  /** 已校验的 version-1 规格，携带要合并的事实。 */
   visualSpec: AssetVisualSpec;
   /**
-   * Extraction provenance for this payload; every `contentHash` is an applied-
-   * hash ledger entry. May be omitted only when `visualSpec.sourceRefs` carries
-   * the same evidence.
+   * 本次载荷的抽取来源；每个 `contentHash` 都会记进已应用哈希台账。
+   * 只有在 `visualSpec.sourceRefs` 自身带着同样证据时才可省略。
    */
   sourceRefs?: AssetVisualSourceRef[];
-  /** Direct target. Omit to let the exact/alias resolver pick or create one. */
+  /** 直接指定目标资产；省略则交给精确/别名解析决定用哪个或新建。 */
   assetId?: string;
-  /** Only fills an empty description. */
+  /** 只填写为空的描述。 */
   description?: string;
-  /** Only fills an empty prompt; an authored prompt is never overwritten. */
+  /** 只填写为空的提示词；已有提示词绝不覆盖。 */
   prompt?: string;
-  /** Episode joins to ensure for this asset (project-scoped, idempotent). */
+  /** 需要为该资产补齐的剧集关联（项目内、幂等）。 */
   scriptEpisodeIds?: string[];
 }
 
+/** 富化结果：哪些字段被写入、哪些因锁定或已有内容被跳过。 */
 export interface AssetVisualSpecEnrichment {
   assetId: string;
   asset: typeof assets.$inferSelect;
-  /** A new asset row was inserted by this call. */
+  /** 本次调用新建了资产行。 */
   created: boolean;
-  /** The asset row was rewritten by this call. */
+  /** 本次调用改写了资产行。 */
   changed: boolean;
-  /** Content hashes recorded by this call; a replayed payload yields none. */
+  /** 本次新记录的内容哈希；重放同一载荷时为空数组。 */
   appliedSourceHashes: string[];
-  /** Spec field paths this payload filled or extended. */
+  /** 本次填充或扩展的规格字段路径。 */
   appliedFields: string[];
-  /** Spec field paths kept as-is because they are locked or already authored. */
+  /** 因锁定或已有内容而保持原样的字段路径。 */
   skippedFields: string[];
-  /** Episode joins ensured by this call (already-present joins are reused). */
+  /** 本次确保存在的剧集关联（本来就在的不重复计）。 */
   linkedEpisodeIds: string[];
 }
 
 /**
- * DomainErrorCode cannot express the D-004 identity contract (`ambiguous_identity`
- * and the canonical-identity conflict are admission codes of their own), so this
- * command returns an additive union the route/agent layer can branch on.
+ * `DomainErrorCode` 表达不了身份契约里的这两个准入错误（模糊身份、与既有规范身份冲突），
+ * 所以这个命令额外扩了两个 code，由路由/agent 层分支处理。
  */
 export type AssetEnrichmentFailureCode =
   | DomainErrorCode
   | "ambiguous_identity"
   | "identity_conflict";
 
+/** 富化失败：`code` 换成上面那个更宽的联合。 */
 export type AssetEnrichmentFailure = Omit<DomainFailure, "code"> & {
   code: AssetEnrichmentFailureCode;
 };
 
+/** 富化结果：成功带 {@link AssetVisualSpecEnrichment}，失败带扩宽后的 code。 */
 export type AssetEnrichmentResult =
   | DomainSuccess<AssetVisualSpecEnrichment>
   | AssetEnrichmentFailure;
 
+/** 所有实体类型共有的事实字段：标量只填空，列表做并集。 */
 const COMMON_SCALAR_FIELDS = ["canonicalName"];
 const COMMON_LIST_FIELDS = ["aliases", "negativeTraits"];
+/** 每种实体类型自己的可合并事实字段；字段名必须与 version-1 规格一致。 */
 const VISUAL_SPEC_FACT_FIELDS: Record<VisualAssetType, { scalars: string[]; lists: string[] }> = {
   character: {
     scalars: ["silhouette", "face", "bodyProportions"],
@@ -785,21 +900,24 @@ const VISUAL_SPEC_FACT_FIELDS: Record<VisualAssetType, { scalars: string[]; list
   },
 };
 
-/** Code-point order so merged lists never depend on the host locale. */
+/** 按码位比较（不是 locale 比较），保证合并后的列表顺序与宿主语言环境无关。 */
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+/** 只接受字符串并去空白，其他类型一律当空值；避免 `undefined`/数字混进事实字段。 */
 function textOrEmpty(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** 从未知值里取出字符串数组，非字符串元素丢弃；不回落到「整个值不是数组就报错」。 */
 function stringList(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
     : [];
 }
 
+/** 去空白、去重、按码位升序；结果稳定，可作为落库前的规范化。 */
 function sortedStrings(values: readonly string[]): string[] {
   const unique = new Set<string>();
   for (const value of values) {
@@ -809,7 +927,7 @@ function sortedStrings(values: readonly string[]): string[] {
   return [...unique].sort(compareText);
 }
 
-/** Append pre-sorted `extra` after `base`, dropping empties and repeats. */
+/** 把已排序的 `extra` 追加到 `base` 之后，丢掉空串与重复项；`base` 的顺序保持不变。 */
 function appendUnique(base: string[], extra: string[]): string[] {
   const seen = new Set(base);
   const merged = [...base];
@@ -821,11 +939,15 @@ function appendUnique(base: string[], extra: string[]): string[] {
   return merged;
 }
 
-/** Stable identity of one extraction reference; mirrors the shared dedupe key. */
+/**
+ * 一条抽取来源的稳定去重键：四个字段用 NUL 连接，与共享层的去重口径一致。
+ * `episodeNumber` 缺省当空串，因此「无集号」和「集号为空串」视为同一条。
+ */
 function sourceRefKey(ref: AssetVisualSourceRef): string {
   return [ref.sourceType, ref.sourceId, ref.contentHash, ref.episodeNumber ?? ""].join("\u0000");
 }
 
+/** 按 {@link sourceRefKey} 去重后按键升序排序，保证同一批来源每次写入顺序一致。 */
 function sortedSourceRefs(refs: readonly AssetVisualSourceRef[]): AssetVisualSourceRef[] {
   const unique = new Map<string, AssetVisualSourceRef>();
   for (const ref of refs) {
@@ -837,7 +959,7 @@ function sortedSourceRefs(refs: readonly AssetVisualSourceRef[]): AssetVisualSou
   );
 }
 
-/** Baseline for an asset that has no readable spec yet: no facts, no locks. */
+/** 还没有可读规格时的基线：没有任何事实、也没有任何锁定字段。 */
 function emptyVisualSpecBaseline(kind: VisualAssetType): AssetVisualSpec {
   const common = {
     version: 1 as const,
@@ -861,10 +983,11 @@ function emptyVisualSpecBaseline(kind: VisualAssetType): AssetVisualSpec {
 }
 
 /**
- * Merge extraction facts into an existing specification without replacing a
- * lock, an already-authored value, or recorded provenance. Lists are unioned in
- * a deterministic order; scalars only fill blanks. Requires
- * `existing.kind === incoming.kind` (the command validates it).
+ * 把抽取到的事实并进已有规格：不覆盖锁定字段、不覆盖已有内容、不丢已记录的来源。
+ * 列表做并集（`base` 顺序在前，追加部分已排序），标量只填空。
+ * 前置条件 `existing.kind === incoming.kind`，由 {@link enrichAssetVisualSpec} 先校验。
+ * 返回的三个数组用于回报「写了什么、跳过了什么、记下了哪些哈希」，字段名是规格里的路径。
+ * 结果会再过一次 `AssetVisualSpecSchema`，因此合并出来的 draft 必须仍是合法规格。
  */
 export function mergeAssetVisualSpec(
   existing: AssetVisualSpec,
@@ -906,7 +1029,7 @@ export function mergeAssetVisualSpec(
     draft[field] = merged;
     appliedFields.push(field);
   }
-  // Locks are user intent, so a payload may introduce them only from scratch.
+  // 锁定字段是用户意图，因此只允许从「一个都没锁」开始引入，且不覆盖已有锁定。
   if (existing.lockedFields.length === 0 && incoming.lockedFields.length > 0) {
     draft.lockedFields = sortedStrings(incoming.lockedFields);
     appliedFields.push("lockedFields");
@@ -934,8 +1057,8 @@ export function mergeAssetVisualSpec(
 }
 
 /**
- * Thrown inside the enrichment transaction so a conflict discovered mid-flight
- * rolls back everything the call already wrote — including a brand-new asset row.
+ * 富化事务内部的回滚信号：中途发现身份冲突时抛它，把这次调用已经写下的东西
+ * （包括刚新建的资产行）一起回滚。`enrichAssetVisualSpec` 在事务外把它还原成失败结果。
  */
 class EnrichmentSignal extends Error {
   constructor(public readonly failure: AssetEnrichmentFailure) {
@@ -944,6 +1067,7 @@ class EnrichmentSignal extends Error {
   }
 }
 
+/** 造一个富化失败结果；`retryable` 缺省 false，只有调用方明确要求才可重试。 */
 function enrichmentFailure(
   code: AssetEnrichmentFailureCode,
   message: string,
@@ -958,6 +1082,7 @@ function enrichmentFailure(
   };
 }
 
+/** 失败结果的抛出版本，只能在富化事务内部使用；`details` 原样带给调用方。 */
 function enrichmentSignal(
   code: AssetEnrichmentFailureCode,
   message: string,
@@ -969,9 +1094,13 @@ function enrichmentSignal(
 }
 
 /**
- * Decide which existing asset an enrichment payload belongs to, or that it must
- * create one. Every ambiguous or conflicting identity throws a rollback signal,
- * so an unidentified payload never silently lands on the wrong asset (D-004).
+ * 判定一份富化载荷落到哪个已有资产上，或需要新建一个。
+ *
+ * 三类身份问题都抛回滚信号，绝不把认不出身份的载荷悄悄写到别的资产上：
+ * `ambiguous_identity`（名字命中多个）、`identity_conflict`（显式 id 与载荷自称的规范身份
+ * 不一致，或载荷声称的名字已属于另一个资产）、`not_found`（显式 id 或解析结果不在本项目）。
+ * 只在该项目、该类型（`incoming.kind`）的资产里检索，不会把跨项目或跨类型的同名资产
+ * 拿来做身份判定。
  */
 function locateEnrichmentTarget(
   db: AssetWriteDb,
@@ -1038,8 +1167,7 @@ function locateEnrichmentTarget(
     if (!row) throw enrichmentSignal("not_found", "Resolved asset is no longer available");
   }
 
-  // A name this payload claims must not identify another asset of the same
-  // type: merging it would create an unresolved alias collision (D-004).
+  // 载荷声称的名字不能命中同类型的另一个资产：合并过去会造成无法消解的别名冲突。
   const otherCandidates = candidates.filter((candidate) => candidate.id !== row?.id);
   for (const name of [incoming.canonicalName, ...incoming.aliases]) {
     const claim = resolveAssetIdentity({ type: incoming.kind, name, candidates: otherCandidates });
@@ -1058,15 +1186,15 @@ function locateEnrichmentTarget(
 }
 
 /**
- * Idempotent, lock-aware visual enrichment (D-001/D-002/D-004, T-E02-F03-009).
+ * 幂等、尊重锁定字段的视觉信息富化。
  *
- * One call = one SQLite transaction: resolve the identity (or create the asset),
- * merge only unlocked and still-empty spec fields, union aliases/sourceRefs
- * deterministically, record the applied source hashes inside
- * `structured.visualSpec.sourceRefs`, and ensure the requested episode joins.
- * Replaying the same source hash changes nothing: no duplicate asset, no
- * duplicated join, no `updatedAt` churn. Conflicts fail with a stable code and
- * leave no partial write behind.
+ * 一次调用 = 一个 SQLite 事务：先定位身份（必要时新建资产），只合并未锁定且仍为空的
+ * 规格字段，按确定顺序求别名与 `sourceRefs` 的并集，把本次用到的来源哈希记进
+ * `structured.visualSpec.sourceRefs`，最后补齐请求里的剧集关联。
+ * 重放同一个来源哈希不产生任何变化：不新建资产、不重复关联、不动 `updatedAt`。
+ * 冲突以稳定 code 失败，且事务回滚，不留部分写入。
+ * 前置条件：`visualSpec` 必须合 version-1 规格、`kind` 与 `type` 一致，且至少带一条
+ * 来源引用（幂等靠它定位）。
  */
 export function enrichAssetVisualSpec(
   db: MarkArtLandDb,
@@ -1108,6 +1236,8 @@ export function enrichAssetVisualSpec(
       const writeDb = tx as unknown as MarkArtLandDb;
       const located = locateEnrichmentTarget(writeDb, projectId, input.assetId, incomingSpec);
       const read = readAssetVisualSpec(located.create ? undefined : located.row.structured);
+      // 已有规格存在但读不出来（版本不符、结构损坏）时直接失败：此时合并会以空规格为底，
+      // 等于把用户手上那份规格整体覆盖。
       if (!located.create && read.status === "unavailable" && read.reason !== "missing")
         throw enrichmentSignal(
           "invalid_transition",
@@ -1142,8 +1272,7 @@ export function enrichAssetVisualSpec(
         )
           patch.structured = structured;
         if (!existing.description.trim() && nextDescription) patch.description = nextDescription;
-        // A non-empty prompt is authored (manual lock or standard authoring);
-        // enrichment only ever fills a blank one.
+        // 非空提示词视为已授权（人工锁定或标准生成）；富化只填空的。
         if (!existing.prompt.trim() && nextPrompt) patch.prompt = nextPrompt;
         if (Object.keys(patch).length === 0) {
           asset = existing;

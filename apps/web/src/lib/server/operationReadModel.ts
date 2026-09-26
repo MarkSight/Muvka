@@ -1,25 +1,19 @@
 /**
- * ORM — unified read model for workflow / operation views (D-010, D-008,
- * T-E04-F01-022).
+ * 操作图的统一读模型：把工作流定义与当前运行状态、节点明细、尝试历史、可用动作拼成视图。
  *
- * This module provides read-only projections that combine workflow definitions
- * with current run state, node details, attempt history, and available actions.
- * All functions are pure queries — they never perform writes or start new
- * operations.
- *
- * Updated for 原生音画节点制作重塑 (T-E06-F01-039):
- * - Added support for 视听创作方案 node types: resource, operation
- *   (prepare/generate/assess/repair/compose/deliver), gate, group, note
- * - Added native audio+video operation read model (H3 FL2VA/Ref2VA,
- *   Seedance 2.5 text/reference/edit/extend)
- * - Legacy node types (tts_generation, video_lipsync, voice_binding) marked
- *   as legacyOnly — new graphs must not create them
- *
- * Performance targets (D-013):
- * - 1000 resources + 500 operations + 2000 edges
- * - Viewport only loads visible summary (paginated)
- * - Graph validation O(V+E), not O(V*E)
- * - Uses ProjectChange event system for cache invalidation
+ * 数据通道：`workflowDefinitions`/`operationNodeRevisions`/`operationEdges`（图定义）、
+ * `productionRuns`/`productionOperations`/`productionEvents`（运行事实）→ 本模块 → 画布与
+ * 工作流页面。
+ * 边界：全部是只读查询，不写库、不发起新操作。节点状态由 `operationRuns` 的纯函数从运行
+ * 事实现算，本模块不另存一份状态，避免出现「副本与事实不一致」。
+ * 隔离：每个查询都带 `projectId`，跨项目的数据取不到；`workflowId`/`operationId` 只作为
+ * 项目内的定位键。
+ * 性能（D-013）：目标规模 1000 资源 + 500 操作 + 2000 边；图校验 O(V+E)；视口只加载分页
+ * 摘要，不把历史尝试全读进内存；缓存失效走 ProjectChange 事件。
+ * 同构：节点类别/种类与 `packages/shared/operationNode` 同口径，改动时同步。
+ * 历史：为「原生音画节点制作重塑」（T-E06-F01-039）扩展——加入视听创作方案的节点类别
+ * （resource/operation/gate/group/note）与原生音画操作读模型；遗留节点类型
+ * （tts_generation、video_lipsync、voice_binding）标为 legacyOnly，新图不得再创建。
  *
  * @see docs/designs/2026-09-07-模型工作流节点架构设计.md
  * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
@@ -63,34 +57,41 @@ import {
   workflowNodeOperationKey,
 } from "./operationRuns";
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
+// ── 常量 ─────────────────────────────────────────────────────────────────────
 
-/** Maximum items returned per paginated page. */
+/** 单页最多返回的条数，schema 的 `limit` 上限也用它。 */
 const MAX_PAGE_SIZE = 100;
+
+/**
+ * 按节点 id 过滤 `productionOperations`：节点键形如
+ * `wf_node::<runId>::<nodeId>::<attempt>`，这里用 LIKE 匹配中间的 nodeId 段。
+ * `nodeId` 里的 `!`、`%`、`_` 先转义并配 `ESCAPE '!'`，否则节点 id 中的通配符会把别的
+ * 节点也捞进来。
+ */
 function nodeKeyFilter(nodeId: string) {
   const escaped = nodeId.replace(/[!%_]/g, (c) => `!${c}`);
   return sql`${productionOperations.operationKey} LIKE ${`wf!_node::%::${escaped}::%`} ESCAPE '!'`;
 }
 
-/** Default page size when not specified. */
+/** 请求未指定 `limit` 时的默认页大小。 */
 const DEFAULT_PAGE_SIZE = 20;
 
-// ---------------------------------------------------------------------------
-// Input / output schemas
-// ---------------------------------------------------------------------------
+// ── 输入与输出 schema ───────────────────────────────────────────────────────────
 
+/** 取工作流视图的输入；`projectId` 是隔离边界，`workflowId` 只在项目内定位。 */
 export const GetWorkflowViewInputSchema = z
   .object({
     workflowId: PlanIdSchema,
     projectId: PlanIdSchema,
+    /** 是否加载图拓扑；关掉可以省掉节点与边的查询。 */
     includeGraph: z.boolean().default(true),
+    /** 是否加载当前/最近一次运行状态；关掉可以省掉运行与事件查询。 */
     includeRunState: z.boolean().default(true),
   })
   .strict();
 export type GetWorkflowViewInput = z.infer<typeof GetWorkflowViewInputSchema>;
 
+/** 取单个操作（节点）视图的输入；`projectId` 是隔离边界。 */
 export const GetOperationViewInputSchema = z
   .object({
     operationId: PlanIdSchema,
@@ -99,6 +100,7 @@ export const GetOperationViewInputSchema = z
   .strict();
 export type GetOperationViewInput = z.infer<typeof GetOperationViewInputSchema>;
 
+/** 按操作记录 id 取单次尝试的输入；`projectId` 是隔离边界。 */
 export const GetOperationAttemptInputSchema = z
   .object({
     attemptId: PlanIdSchema,
@@ -107,41 +109,41 @@ export const GetOperationAttemptInputSchema = z
   .strict();
 export type GetOperationAttemptInput = z.infer<typeof GetOperationAttemptInputSchema>;
 
+/** 分页列出某节点尝试记录的输入。 */
 export const ListOperationAttemptsInputSchema = z
   .object({
     operationId: PlanIdSchema,
     projectId: PlanIdSchema,
+    /** 上一页返回的 `nextCursor`；`null` 表示从第一页开始。 */
     cursor: z.string().max(256).nullable().default(null),
+    /** 本页条数，1～{@link MAX_PAGE_SIZE}，缺省 20。 */
     limit: z.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
   })
   .strict();
 export type ListOperationAttemptsInput = z.infer<typeof ListOperationAttemptsInputSchema>;
 
-// ---------------------------------------------------------------------------
-// 视听创作方案 node type categories (T-E06-F01-039)
-// ---------------------------------------------------------------------------
+// ── 视听创作方案节点类别（T-E06-F01-039） ──────────────────────────────────────────────
 
 /**
- * Node category for the 视听创作方案 (Audio-Visual Creative Plan) operation graph.
+ * 视听创作方案操作图的节点类别。
  *
- * These extend the existing OperationNode kind system with the new node types
- * defined in the native audio+video node production redesign.
+ * 在既有节点种类体系上扩展出重塑后的新节点类型：
  *
- * | category   | sub-types                                                         |
+ * | 类别       | 子类型                                                            |
  * |------------|-------------------------------------------------------------------|
- * | resource   | reference_image, reference_video, reference_audio, plan_slice     |
- * | operation  | prepare, generate, assess, repair, compose, deliver               |
- * | gate       | material, model, review, quality                                  |
- * | group      | narrative_unit, batch                                             |
- * | note       | annotation, manual_mark                                           |
+ * | resource   | reference_image、reference_video、reference_audio、plan_slice     |
+ * | operation  | prepare、generate、assess、repair、compose、deliver               |
+ * | gate       | material、model、review、quality                                   |
+ * | group      | narrative_unit、batch                                             |
+ * | note       | annotation、manual_mark                                           |
  *
- * Legacy-only types (tts_generation, video_lipsync, voice_binding) retain
- * their existing kind values but are marked legacyOnly in new graph schemas.
+ * 遗留专用类型（tts_generation、video_lipsync、voice_binding）沿用既有 kind 取值，但在新图
+ * schema 里标记为 legacyOnly。
  */
 export const CREATIVE_PLAN_CATEGORIES = ["resource", "operation", "gate", "group", "note"] as const;
 export type CreativePlanCategory = (typeof CREATIVE_PLAN_CATEGORIES)[number];
 
-/** Operation sub-kinds for "operation" category nodes. */
+/** `operation` 类节点下的操作子种类。 */
 export const OPERATION_KINDS = [
   "prepare",
   "generate",
@@ -152,11 +154,11 @@ export const OPERATION_KINDS = [
 ] as const;
 export type OperationKind = (typeof OPERATION_KINDS)[number];
 
-/** Gate sub-kinds for "gate" category nodes. */
+/** `gate` 类节点下的门子种类。 */
 export const GATE_KINDS = ["material", "model", "review", "quality"] as const;
 export type GateKind = (typeof GATE_KINDS)[number];
 
-/** Native audio+video generation modes. */
+/** 原生音画生成的模式取值，覆盖 H3 与 Seedance 两条线的文本/参考/编辑/延长。 */
 export type NativeAvMode =
   | "h3_fl2va"
   | "h3_ref2va"
@@ -166,27 +168,25 @@ export type NativeAvMode =
   | "seedance_extend";
 
 /**
- * Native audio+video operation snapshot — frozen at invocation time.
- * Mirrors the design doc's requirement that each operation has
- * model/mode/deployment snapshot (D-008).
+ * 原生音画操作快照，在调用时冻结。对应设计文档 D-008 要求每个操作都带模型/模式/部署快照，
+ * 保证事后能还原「当时用的是哪套」。
  */
 export interface NativeAvOperationSnapshot {
-  /** Deployment binding id (e.g. "h3.local.comfy.fl2va"). */
+  /** 部署绑定 id，例如 `h3.local.comfy.fl2va`。 */
   deploymentId: string;
-  /** Generation mode for this operation. */
+  /** 本次操作的生成模式。 */
   mode: NativeAvMode;
-  /** Model reference at time of invocation. */
+  /** 调用时点的模型名。 */
   modelName: string;
-  /** Whether native audio output is expected (always true for H3/Seedance). */
+  /** 是否期望原生音频输出；H3/Seedance 恒为 `true`。 */
   hasNativeAudio: true;
-  /** Provider id (e.g. "comfyui", "hailuo-minimax", "seedance-volcengine"). */
+  /** provider id，例如 `comfyui`、`hailuo-minimax`、`seedance-volcengine`。 */
   providerId: string;
 }
 
-// ---------------------------------------------------------------------------
-// Output types
-// ---------------------------------------------------------------------------
+// ── 输出类型 ───────────────────────────────────────────────────────────────────
 
+/** 工作流当前状态下允许用户触发的动作。 */
 export type WorkflowAction =
   | "start"
   | "pause"
@@ -197,29 +197,31 @@ export type WorkflowAction =
   | "view_history";
 
 /**
- * The combined view of a workflow definition plus its current (or latest) run.
+ * 工作流定义 + 当前（或最近一次）运行的合并视图。
  *
- * Performance note: Graph edges and node definitions are loaded at most once;
- * node run states are paginated summaries — never all historical attempts.
+ * 性能：图边与节点定义最多各加载一次；节点运行状态是分页摘要，绝不加载全部历史尝试。
  */
 export interface WorkflowView {
-  /** The workflow definition reference. */
+  /** 工作流定义 id。 */
   workflowId: string;
+  /** 隔离边界；与请求里的 `projectId` 一致。 */
   projectId: string;
+  /** 工作流定义修订号。 */
   revision: number;
   label: string;
 
-  /** Graph topology (loaded when includeGraph is true). */
+  /** 图拓扑；`includeGraph` 为 false 或没有可用快照时为 `null`。 */
   graph: {
     nodeIds: string[];
     edges: OperationEdge[];
     validation: GraphValidationResult;
   } | null;
 
-  /** Current or latest run state (loaded when includeRunState is true). */
+  /** 当前或最近一次运行状态；`includeRunState` 为 false 或无运行时为 `null`。 */
   currentRun: {
     runId: string;
     status: RunStatus;
+    /** 由节点状态聚合出的工作流级结论，与 `status` 不是同一维度。 */
     workflowStatus: "succeeded" | "partial_failed" | "failed" | "cancelled" | "waiting";
     revision: number;
     nodeStates: { nodeId: string; state: NodeRunState }[];
@@ -231,42 +233,45 @@ export interface WorkflowView {
       runningNodes: number;
       blockedNodes: number;
     };
+    /** 运行创建时间戳，毫秒。 */
     createdAtMs: number;
+    /** 运行最后更新时间戳，毫秒。 */
     updatedAtMs: number;
   } | null;
 
-  /** Actions available for the current user given the workflow state. */
+  /** 按当前状态算出的可执行动作；不校验用户权限，权限由调用方叠加。 */
   availableActions: WorkflowAction[];
 }
 
 /**
- * Detailed view of a single operation (node) in a workflow, including its
- * current attempt state, recent attempts, and results.
+ * 单个操作（节点）的明细视图，含当前尝试状态、最近尝试与结果。
  */
 export interface OperationView {
   operationId: string;
+  /** 图里的节点 id；与 `operationId` 同值。 */
   nodeId: string;
   workflowId: string;
   projectId: string;
 
-  /** Current state of this node in the workflow run. */
+  /** 该节点在当前运行里的状态。 */
   state: NodeRunState;
+  /** 已产生的尝试数，取自最新尝试记录的 `attempt`。 */
   attemptCount: number;
 
-  /** The latest attempt (full detail). */
+  /** 最新一次尝试的完整明细；没有任何尝试时为 `null`。 */
   latestAttempt: OperationAttemptView | null;
 
-  /** Recent attempts count (for summary). */
+  /** 命中的尝试记录条数，用于摘要展示。 */
   recentAttemptCount: number;
 
-  /** Compilation status and prompt revision info. */
+  /** 编译状态：以最新尝试有没有快照引用判定。 */
   compilation: {
     status: "compiled" | "pending" | "stale" | "failed";
     promptRevisionId: string | null;
     errorMessage: string | null;
   };
 
-  /** Execution errors from the latest failed attempt. */
+  /** 最新失败尝试上的错误；没有失败事件时两个字段都是 `null`。 */
   lastError: {
     code: string | null;
     message: string | null;
@@ -274,24 +279,30 @@ export interface OperationView {
 }
 
 /**
- * Full detail of a single operation attempt.
+ * 单次操作尝试的完整明细。
  */
 export interface OperationAttemptView {
   attemptId: string;
+  /** 第几次尝试，从 1 开始。 */
   attempt: number;
+  /** 生产操作的原始状态字符串，未映射成 `NodeRunState`。 */
   state: string;
   operationKey: string;
+  /** 冻结输入；当前读模型恒返回空对象，字段尚未落到这张表。 */
   frozenInput: Record<string, unknown>;
   outputRefs: string[];
   errorCode: string | null;
   errorMessage: string | null;
+  /** 关联的后台任务 id；未建任务时为 `null`。 */
   taskId: string | null;
+  /** 远端 provider 的句柄；未提交或未拿到时为 `null`。 */
   remoteHandle: string | null;
+  /** 记录最后更新时间戳，毫秒。 */
   updatedAtMs: number;
 }
 
 /**
- * Summary view for a non-latest attempt in a paginated list.
+ * 分页列表里非最新尝试的摘要视图（省掉 frozenInput、outputRefs 等大字段）。
  */
 export interface OperationAttemptSummary {
   attemptId: string;
@@ -301,20 +312,22 @@ export interface OperationAttemptSummary {
   updatedAtMs: number;
 }
 
+/** 一页尝试记录。 */
 export interface PaginatedAttempts {
+  /** 本页条目；只有页内 try 号最大的那条是完整明细，其余是摘要。 */
   items: (OperationAttemptView | OperationAttemptSummary)[];
+  /** 下一页游标；没有更多时为 `null`。 */
   nextCursor: string | null;
+  /** 命中过滤条件的总条数（单独 COUNT，不受分页影响）。 */
   totalCount: number;
 }
 
-// ---------------------------------------------------------------------------
-// Action availability logic
-// ---------------------------------------------------------------------------
+// ── 动作可用性判定 ────────────────────────────────────────────────────────────────
 
 /**
- * Determine which actions a user can perform on a workflow given its current
- * state. This is a pure function — it does not check user permissions, only
- * state-based eligibility.
+ * 根据运行状态判断工作流当前能执行哪些动作。
+ * 纯状态判定，不查用户权限；`workflowStatus` 为 `partial_failed` 时额外给出重试入口。
+ * `runStatus` 为 `null` 表示还没有运行，此时只能开始或看图。
  */
 export function getAvailableWorkflowActions(
   runStatus: RunStatus | null,
@@ -322,11 +335,11 @@ export function getAvailableWorkflowActions(
 ): WorkflowAction[] {
   const actionSet = new Set<WorkflowAction>();
 
-  // The graph is always viewable
+  // 图任何时候都能看
   actionSet.add("view_graph");
 
   if (!runStatus) {
-    // No run exists yet — can start
+    // 还没有运行：只能开始，直接返回
     actionSet.add("start");
     return [...actionSet];
   }
@@ -344,17 +357,17 @@ export function getAvailableWorkflowActions(
       actionSet.add("cancel");
       break;
     case "completed":
-      // Completed runs — no further control actions
+      // 已完成的运行不再提供控制类动作
       break;
     case "cancelled":
-      // No control actions for already cancelled
+      // 已取消同理
       break;
     case "blocked":
       actionSet.add("cancel");
       break;
   }
 
-  // retry_failed is available whenever the workflow has partial failures
+  // 有部分失败时给出重试入口（重试谁由调用方逻辑决定）
   if (workflowStatus === "partial_failed") {
     actionSet.add("retry_failed");
   }
@@ -362,12 +375,11 @@ export function getAvailableWorkflowActions(
   return [...actionSet];
 }
 
-// ---------------------------------------------------------------------------
-// Read helpers
-// ---------------------------------------------------------------------------
+// ── 读取辅助 ───────────────────────────────────────────────────────────────────
 
 /**
- * Convert an event payload's stored edges to OperationEdge array.
+ * 取事件载荷里的边数组；载荷不是对象或 `edges` 不是数组时返回空数组，
+ * 即「图快照缺边」而不是抛错。
  */
 function parseEdgesFromPayload(payload: Record<string, unknown>): OperationEdge[] {
   const rawEdges = payload.edges;
@@ -376,14 +388,16 @@ function parseEdgesFromPayload(payload: Record<string, unknown>): OperationEdge[
 }
 
 /**
- * Read graph snapshot from the latest run_started event for a workflow.
+ * 从工作流最近一次运行的 `run_started` 事件里读出图快照。
+ * 先按 `projectId` + `planId` 找最近一行运行（隔离边界），再取该运行的 `run_started` 事件；
+ * 没有运行、没有事件、或快照里节点为空时返回 `null`，由调用方决定降级展示。
  */
 function readLatestGraphSnapshot(
   db: MarkArtLandDb,
   workflowId: string,
   projectId: string,
 ): { nodeIds: string[]; edges: OperationEdge[] } | null {
-  // Find production runs that match this workflow
+  // 找属于该工作流的运行：projectId 保证不跨项目，planId 存的是工作流修订 id
   const runs = db
     .select()
     .from(productionRuns)
@@ -409,16 +423,18 @@ function readLatestGraphSnapshot(
   return { nodeIds, edges };
 }
 
-// ---------------------------------------------------------------------------
-// View functions (read-only)
-// ---------------------------------------------------------------------------
+// ── 视图函数（只读） ───────────────────────────────────────────────────────────────
 
 /**
- * Get the unified workflow view including definition, graph, and current run
- * state with paginated node summaries.
+ * 取统一工作流视图：定义 + 图 + 当前运行状态（节点状态为分页摘要）。
  *
- * This is the primary read model for both the canvas and the traditional
- * workflow page (D-010). It never performs writes.
+ * 画布与传统工作流页面共用这个读模型（D-010），全程不写库。
+ * 图的来源分两种：有运行时用最近一次 `run_started` 事件里的快照；只有定义没有运行时，改用
+ * `operationNodeRevisions` 的最新修订（已归档节点剔除）与 `operationEdges` 现算，并跑
+ * O(V+E) 的 `validateOperationGraph`。
+ * 失败语义：定义与运行都不存在时返回 `reference_unavailable`；历史运行缺冻结节点定义时
+ * `graph.validation` 给出 `definition_snapshot_unavailable`（图仍返回，只是校验不可用）。
+ * 隔离：所有查询都带 `projectId`。
  */
 export function getWorkflowView(db: MarkArtLandDb, input: unknown): ProductionResult<WorkflowView> {
   const parsed = GetWorkflowViewInputSchema.safeParse(input);
@@ -429,7 +445,7 @@ export function getWorkflowView(db: MarkArtLandDb, input: unknown): ProductionRe
   }
   const cmd = parsed.data;
 
-  // Find the latest run for this workflow
+  // 最近一次运行：按创建时间倒序取一行
   const runs = db
     .select()
     .from(productionRuns)
@@ -454,14 +470,14 @@ export function getWorkflowView(db: MarkArtLandDb, input: unknown): ProductionRe
   if (!definition && !latestRun)
     return productionError("reference_unavailable", "workflow not found");
 
-  // Load graph from the run_started event of the latest run
+  // 从最近运行的 run_started 事件读图
   let graph: WorkflowView["graph"] = null;
   if (cmd.includeGraph && latestRun) {
     const snapshot = readLatestGraphSnapshot(db, cmd.workflowId, cmd.projectId);
     if (snapshot) {
-      // Validate the graph (O(V+E) — performance target D-013)
+      // 校验图（O(V+E)，性能目标 D-013）
       const nodeMap = new Map<string, OperationNode>();
-      // We don't have full node definitions stored, so validation is limited
+      // 事件快照里只存了节点 id，没有完整节点定义，所以校验只能给出「不可用」
       const validation: GraphValidationResult = {
         valid: false,
         issues: [
@@ -481,6 +497,7 @@ export function getWorkflowView(db: MarkArtLandDb, input: unknown): ProductionRe
   }
 
   if (cmd.includeGraph && definition && !latestRun) {
+    // 没有运行时按定义现算图：每个 operationId 取修订号最大的一行
     const rows = db
       .select()
       .from(operationNodeRevisions)
@@ -495,6 +512,7 @@ export function getWorkflowView(db: MarkArtLandDb, input: unknown): ProductionRe
     const latest = new Map<string, (typeof rows)[number]>();
     for (const row of rows) if (!latest.has(row.operationId)) latest.set(row.operationId, row);
     const nodes = new Map<string, OperationNode>();
+    // 已归档节点不进图；解析用 schema 兜底，坏数据在这里就会暴露成异常而不是脏图
     for (const row of latest.values())
       if (row.state !== "archived")
         nodes.set(
@@ -546,20 +564,21 @@ export function getWorkflowView(db: MarkArtLandDb, input: unknown): ProductionRe
     };
   }
 
-  // Build current run state
+  // 组装当前运行状态
   let currentRun: WorkflowView["currentRun"] = null;
   if (cmd.includeRunState && latestRun) {
     const snapshot = readLatestGraphSnapshot(db, cmd.workflowId, cmd.projectId);
     if (snapshot) {
       const { nodeIds, edges } = snapshot;
 
-      // Load operation states
+      // 载入该运行下的全部操作记录
       const ops = db
         .select()
         .from(productionOperations)
         .where(eq(productionOperations.runId, latestRun.id))
         .all();
 
+      // 每个节点只取 attempt 最大的一条作为当前状态
       const operationStates = new Map<string, { state: string; attempt: number } | null>();
       for (const nodeId of nodeIds) {
         const nodeOps = ops
@@ -574,11 +593,12 @@ export function getWorkflowView(db: MarkArtLandDb, input: unknown): ProductionRe
         );
       }
 
+      // 节点状态由运行事实现算，不读另一份状态表
       const computedStates = evaluateDagReadiness(nodeIds, edges, operationStates);
       const leafIds = findLeafNodes(nodeIds, edges);
       const workflowStatus = computeWorkflowStatus(computedStates, leafIds);
 
-      // Count nodes by state
+      // 按状态计数；`exhausted`/`cancelled` 归入 failed，`ready` 归入 waiting
       let succeededNodes = 0;
       let failedNodes = 0;
       let waitingNodes = 0;
@@ -631,7 +651,7 @@ export function getWorkflowView(db: MarkArtLandDb, input: unknown): ProductionRe
     }
   }
 
-  // Determine available actions
+  // 动作由状态推导；这里的 workflowStatus 是聚合结论而不是运行记录里的 status
   const availableActions = getAvailableWorkflowActions(
     currentRun?.status ?? null,
     currentRun?.workflowStatus ?? null,
@@ -640,6 +660,7 @@ export function getWorkflowView(db: MarkArtLandDb, input: unknown): ProductionRe
   return productionOk({
     workflowId: cmd.workflowId,
     projectId: cmd.projectId,
+    // 没有定义时退回运行记录的 planRevision；两者都没有才用 0
     revision: definition?.revision ?? latestRun?.planRevision ?? 0,
     label: definition?.label ?? "",
     graph,
@@ -649,11 +670,14 @@ export function getWorkflowView(db: MarkArtLandDb, input: unknown): ProductionRe
 }
 
 /**
- * Get the detailed view of a single operation (node) within a workflow run.
+ * 取单个操作（节点）在其工作流运行里的明细视图。
  *
- * Returns the node's current state, latest attempt details, compilation status,
- * and execution errors. Does not load all historical attempts — for that, use
- * listOperationAttempts.
+ * 返回节点当前状态、最新一次尝试的明细、编译状态与执行错误；不加载全部历史尝试，需要历史时
+ * 用 {@link listOperationAttempts}。
+ * 定位方式：`operationId` 就是图里的 nodeId，用 {@link nodeKeyFilter} 在操作键里匹配。
+ * 失败语义：项目内没有任何匹配尝试返回 `reference_unavailable`；尝试在但所属运行查不到
+ * （例如运行被清理）也返回同一个 code。
+ * 隔离：操作与运行查询都带 `projectId`。
  */
 export function getOperationView(
   db: MarkArtLandDb,
@@ -667,18 +691,18 @@ export function getOperationView(
   }
   const cmd = parsed.data;
 
-  // Find production operations with this operationId in the operation key
-  // The operationId is the nodeId in the workflow graph
+  // operationId 就是图里的 nodeId；用 LIKE 匹配含该节点段的操作键
   const ops = db
     .select()
     .from(productionOperations)
     .where(
       and(
         eq(productionOperations.projectId, cmd.projectId),
-        // Use LIKE to match workflow node operation keys containing this nodeId
+        // 用 LIKE 匹配操作键里含该 nodeId 的段
         nodeKeyFilter(cmd.operationId),
       ),
     )
+    // 查询按更新时间、尝试号、id 依次倒序，保证同一节点多条记录的顺序稳定
     .orderBy(
       desc(productionOperations.updatedAt),
       desc(productionOperations.attempt),
@@ -692,7 +716,7 @@ export function getOperationView(
     });
   }
 
-  // Find the latest attempt
+  // 最新一条就是当前尝试
   const latestOp = ops[0];
   if (!latestOp) return productionError("reference_unavailable", "operation not found");
   const latestRun = db
@@ -702,10 +726,10 @@ export function getOperationView(
     .get();
   if (!latestRun) return productionError("reference_unavailable", "workflow run not found");
 
-  // Map production operation state to NodeRunState
+  // 把操作状态映射成 DAG 节点状态
   const nodeRunState = mapOperationStateToNodeRunState(latestOp.state);
 
-  // Build the latest attempt view
+  // 组装最新尝试视图；`frozenInput` 恒为空对象（输入快照存在编译载荷里，不在这张表）
   const latestAttempt: OperationAttemptView = {
     attemptId: latestOp.id,
     attempt: latestOp.attempt,
@@ -720,7 +744,7 @@ export function getOperationView(
     updatedAtMs: latestOp.updatedAt,
   };
 
-  // Check for error events
+  // 只取最近一次 operation_failed 事件里的错误；事件缺失就保持 null
   const errorEvents = db
     .select()
     .from(productionEvents)
@@ -750,6 +774,7 @@ export function getOperationView(
     attemptCount: latestOp.attempt,
     latestAttempt,
     recentAttemptCount: ops.length,
+    // 只有「有」和「没有」两态：有快照引用记 compiled，否则 pending（不在这里判失效）
     compilation: {
       status: latestOp.snapshotRef ? "compiled" : "pending",
       promptRevisionId: latestOp.snapshotRef,
@@ -763,7 +788,10 @@ export function getOperationView(
 }
 
 /**
- * Map a production operation state string to a NodeRunState.
+ * 把生产操作的状态字符串映射成 DAG 节点状态。
+ * 只有 `running`/`succeeded`/`failed`/`exhausted` 有直接对应；`registered`/`queued` 视为
+ * `ready`（已注册但还没开始跑）；其余未知状态一律按 `waiting_dependencies` 处理，
+ * 宁可显示「等在依赖上」也不误报成可执行。
  */
 function mapOperationStateToNodeRunState(opState: string): NodeRunState {
   switch (opState) {
@@ -784,7 +812,13 @@ function mapOperationStateToNodeRunState(opState: string): NodeRunState {
 }
 
 /**
- * Get the full detail of a single operation attempt by its record ID.
+ * 按操作记录 id 取单次尝试的完整明细。
+ *
+ * 除了行本身，还会带出该尝试上最近的 `operation_failed` / `operation_succeeded` 事件
+ * （最多查 5 条），用失败事件回填 `errorCode`/`errorMessage`。
+ * 失败语义：记录不存在、或操作键不是工作流节点格式时都返回 `reference_unavailable`，
+ * 两种情况不区分——跨项目查询同样落在这条路径上，等同不存在。
+ * 隔离：主查询与事件查询都带 `projectId`。
  */
 export function getOperationAttempt(
   db: MarkArtLandDb,
@@ -809,13 +843,14 @@ export function getOperationAttempt(
     )
     .get();
 
+  // 操作键必须能解析成工作流节点格式，否则不是这里要展示的东西
   if (!op || !parseWorkflowNodeOperationKey(op.operationKey)) {
     return productionError("reference_unavailable", "operation attempt not found", {
       details: { attemptId: cmd.attemptId },
     });
   }
 
-  // Load associated error events
+  // 带出该尝试的终态事件，最多 5 条；错误详情优先取 operation_failed 那条
   const errorEvents = db
     .select()
     .from(productionEvents)
@@ -853,15 +888,14 @@ export function getOperationAttempt(
 }
 
 /**
- * List operation attempts with cursor-based pagination.
+ * 游标分页列出某节点的尝试记录。
  *
- * Returns full detail only for the latest attempt; all other returned items
- * are summaries. The cursor is the `updatedAt` timestamp of the last returned
- * record (with the record `id` as tiebreaker).
- *
- * Performance (D-013):
- * - Returns at most `limit` items (default 20, max 100)
- * - Never loads all historical attempts into memory
+ * 只有本页里 attempt 号最大的那条返回完整明细，其余返回摘要。游标格式是
+ * `<updatedAtMs>_<recordId>`：先比更新时间，同一毫秒内用记录 id 兜底，保证翻页不重不漏。
+ * 性能（D-013）：每页最多 `limit` 条（缺省 20、上限 100）；多取 1 条判断是否还有下一页；
+ * 绝不把全部历史尝试读进内存。`totalCount` 是单跑的 COUNT，不受分页影响。
+ * 失败语义：输入不合法或游标格式不对返回 `invalid_input`。
+ * 隔离：列表查询与计数查询都带 `projectId`。
  */
 export function listOperationAttempts(
   db: MarkArtLandDb,
@@ -876,11 +910,13 @@ export function listOperationAttempts(
   const cmd = parsed.data;
 
   const limit = cmd.limit;
+  // 隔离边界 + 节点过滤；后续所有分页条件都追加在这个数组上
   const filters = [
     eq(productionOperations.projectId, cmd.projectId),
     nodeKeyFilter(cmd.operationId),
   ];
   if (cmd.cursor) {
+    // 游标左半是更新时间戳（毫秒），右半是记录 id；解析失败即判输入非法
     const match = /^(\d+)_(.+)$/.exec(cmd.cursor);
     if (!match || !match[2] || !Number.isSafeInteger(Number(match[1])))
       return productionError("invalid_input", "invalid attempt cursor");
@@ -900,17 +936,16 @@ export function listOperationAttempts(
 
   const ops = query
     .orderBy(desc(productionOperations.updatedAt), desc(productionOperations.id))
-    .limit(limit + 1) // Fetch one extra to determine if there are more
+    .limit(limit + 1) // 多取一条用来判断还有没有下一页
     .all();
 
-  // Determine if there's a next page
   const hasMore = ops.length > limit;
   const items = ops.slice(0, limit);
 
-  // Find the latest attempt overall (highest attempt number)
+  // 页内尝试号最大的一条：只有它返回完整明细
   const latestAttemptNum = items.reduce((max, op) => Math.max(max, op.attempt), 0);
 
-  // Build response items: full detail for latest, summary for others
+  // 组装条目：最新一条给完整视图，其余给摘要
   const resultItems: (OperationAttemptView | OperationAttemptSummary)[] = items.map((op) => {
     if (op.attempt === latestAttemptNum) {
       return {
@@ -936,14 +971,14 @@ export function listOperationAttempts(
     } satisfies OperationAttemptSummary;
   });
 
-  // Compute next cursor from the last item
+  // 用本页最后一条拼下一页游标；没有下一页就返回 null
   let nextCursor: string | null = null;
   const lastItem = items[items.length - 1];
   if (hasMore && lastItem) {
     nextCursor = `${lastItem.updatedAt}_${lastItem.id}`;
   }
 
-  // Get total count (capped for performance)
+  // 总数单独 COUNT，避免为计数把记录全读出来
   const totalCountResult = db
     .select({ count: sql<number>`COUNT(*)` })
     .from(productionOperations)
@@ -958,11 +993,10 @@ export function listOperationAttempts(
 }
 
 /**
- * Cache invalidation helper — returns the set of ProjectChange events that
- * should trigger a workflow view cache invalidation.
+ * 缓存失效辅助：返回应触发工作流视图缓存失效的 `ProjectChange` 事件列表。
  *
- * This is a pure projection function. It does not emit events or perform
- * mutations.
+ * 纯投影函数，不发事件、不写状态；调用方拿到后自行派发。项目的任务域有任何变化都会命中
+ * 工作流视图，因此这里只按工作流 id 给出粒度。
  */
 export function getWorkflowViewInvalidationChanges(
   workflowId: string,

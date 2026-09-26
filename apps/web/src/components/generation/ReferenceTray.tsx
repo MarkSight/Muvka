@@ -1,27 +1,20 @@
 "use client";
 
 /**
- * Reference tray (首页会话式生成与项目选择 D-002 #2/D-014, T-E06-F06-036;
- * 20260925 输入卡重设计：行式列表改为缩略图条; 20260925 反馈 图2/图3:
- * 缩略图条改为重叠牌堆).
+ * 参考缩略图条：把参考渲染成输入框旁的缩略图牌堆（首页会话式生成与项目选择 D-002 #2/D-014）。
  *
- * Per the reference screenshots the upload spot itself becomes the compressed
- * previews: each reference renders as a small thumbnail tile beside the upload
- * box instead of a text row. Image inputs show the stored media through the
- * authorized media entry (`/api/media-versions/[id]`, browser-scaled); video
- * and audio inputs render a kind tile. The role label and one-based ordinal
- * stay available as the tile's accessible text; drag-and-drop reordering is
- * deliberately not offered — the composer keeps its reference state
- * (`recipe.inputs`) and the tray only renders it and reports `onRemove(key)`.
- *
- * 图2/图3 deck behaviour: the tiles overlap as a card deck (top card fully
- * visible, later cards peeking a sliver to the right) instead of stacking as a
- * column. Hovering or focusing the deck fans it into a row, and hovering one
- * tile lifts a non-interactive detail preview with the role tag above it.
- * 20260925 反馈: the deck displays at most five cards — references beyond the
- * fifth stay hidden (CSS `visibility`), so neither the deck nor its hover fan
- * ever grows with the reference count. The deck geometry itself lives in
- * creationHome.css via the `--ref-*` custom properties set here.
+ * 2026-09-25 输入卡重设计：行式列表改为缩略图条，随后按图2/图3 反馈改为重叠牌堆。
+ * 数据通道：`props.inputs`（composer 持有的 `recipe.inputs`）→ 本组件；只把 `onRemove(key)` 报告给
+ * 父级，父级重算 recipe。
+ * 边界：不重排、不去重、不改 recipe——序号与身份键规则在 `creationComposerModel`；刻意不提供拖拽排序，
+ * 排序状态只存在于 composer 的 `recipe.inputs`。生成卡当前渲染的图形化参考舞台是
+ * `ComposerReferenceStage`，两边共用下面的 `referenceRoleLabel`。
+ * 渲染：图片走授权媒体入口（`/api/media-versions/[id]`，浏览器缩放）显示已存媒体；视频与音频渲染种类
+ * 磁贴；角色标签与从 1 开始的序号是磁贴的可访问文本。
+ * 牌堆（图2/图3）：磁贴叠成牌堆（顶张完整可见、后面的向右露一条边），悬停或聚焦时展开成一行，
+ * 悬停单张时在角色标签上方浮出不可交互的详情预览。牌堆最多五张，第 6 张起由 CSS 用 `visibility`
+ * 隐藏，所以牌堆与展开行都不随参考数量增长；几何参数（`--ref-*`）在本文件设置、在 `creationHome.css` 消费。
+ * 状态集合：空列表返回 null，不渲染空容器。响应式：由外层容器控制。动画：无。
  */
 
 import { mediaVersionUrl } from "@/lib/client/creationHomeClient";
@@ -32,7 +25,7 @@ import { Film, Music, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import { referenceInputKey } from "./creationComposerModel";
 
-/** i18n label for a reference role (shared with the asset picker cards). */
+/** 参考角色的 i18n 名称（与资产选择卡共用同一套文案）。 */
 export function referenceRoleLabel(t: Dict, role: GenerationInputRole): string {
   switch (role) {
     case "first_frame":
@@ -50,14 +43,15 @@ export function referenceRoleLabel(t: Dict, role: GenerationInputRole): string {
   }
 }
 
+/** 列表的渲染入参；全是报告型回调，组件不持有参考状态。 */
 export interface ReferenceTrayProps {
-  /** The draft's reference inputs (composer-owned state, D-016). */
+  /** 草稿的参考输入（状态由 composer 持有，D-016）。 */
   inputs: readonly GenerationRecipeInput[];
-  /** Remove request by identity key (`versionId:role`); the parent recomputes. */
+  /** 按身份键（`versionId:role`）移除；父级重算。 */
   onRemove: (key: string) => void;
 }
 
-/** Display kind of a tile, derived from the reference role. */
+/** 磁贴的展示种类，由参考角色推出。 */
 function inputMediaKind(role: GenerationInputRole): "image" | "video" | "audio" {
   if (role === "reference_video") return "video";
   if (role === "reference_audio") return "audio";
@@ -65,22 +59,23 @@ function inputMediaKind(role: GenerationInputRole): "image" | "video" | "audio" 
 }
 
 /*
- * 图2/图3 deck geometry, shared with the composer: the attachments column and
- * the tray root both carry these custom properties so the upload chip (a tray
- * sibling) can ride the fan-out via CSS.
+ * 图2/图3 的牌堆几何，与 composer 共用：附件列与参考条根节点都带这些自定义属性，
+ * 上传 chip（参考条的同级元素）才能靠 CSS 跟着展开。
  *
- * 20260925 反馈: the deck shows at most FIVE cards — the CSS hides the sixth
- * and later tiles outright (`.generation-composer-thumb:nth-child(n + 6)`), so
- * the cascade cap of 4 below is both the layout cap and the visibility cap,
- * and `--ref-last` (the chip's fan-ride anchor) is capped to the same 4: the
- * chip rides to the 5th card, never past it. Because only five cards ever
- * fan out, the fan gap is a constant 72px (the old 640/count shrink only
- * existed to keep unbounded rows on the card).
+ * 20260925 反馈：牌堆最多显示五张——第 6 张起由 CSS 直接隐藏
+ * （`.generation-composer-thumb:nth-child(n + 6)`），所以下面 cascade 的上限 4 同时是布局上限与
+ * 可见性上限，`--ref-last`（chip 跟展开的锚点）也封顶到同一个 4：chip 最多跟到第 5 张。
+ * 因为只有五张会展开，展开间距是常量 72px（旧的 640/count 收缩只是为了在卡上容纳不定长的一行）。
  *
- * The cascade cap of 4 must also stay in sync with the CSS gutter that
- * reserves the deck's final 104px footprint (`--ref-sliver-max` on
- * `.generation-composer-body`) — growing `--ref-cascade`/`--ref-last` beyond
- * it would move the prompt again.
+ * cascade 上限 4 还必须与 CSS 里为牌堆预留 104px 足迹的间距（`.generation-composer-body` 上的
+ * `--ref-sliver-max`）保持同步——把 `--ref-cascade`/`--ref-last` 调大就会顶到提示词输入框。
+ */
+/**
+ * 参考牌堆的几何自定义属性：`--ref-cascade` 是可见牌的重叠层数，`--ref-last` 是上传 chip 跟随的锚点，
+ * `--ref-fan` 是展开间距。附件列（`GenerationComposer` 的 `.generation-composer-attachments`）与参考条
+ * 根节点都带这套变量，上传 chip 才能靠 CSS 跟着牌堆展开；逐张的 `--ref-i` 由每个磁贴自己设置。
+ * cascade 上限 4 同时是布局上限与可见性上限（CSS 隐藏第 6 张起的牌），所以展开间距是常量 72px；
+ * 调大它就会顶到提示词输入框（与 CSS 的 `--ref-sliver-max` 保持同步）。
  */
 export function referenceDeckStyle(inputs: readonly GenerationRecipeInput[]): CSSProperties {
   const count = inputs.length;
@@ -91,7 +86,11 @@ export function referenceDeckStyle(inputs: readonly GenerationRecipeInput[]): CS
     "--ref-fan": "72px",
   } as CSSProperties;
 }
-
+/**
+ * 渲染参考牌堆：缩略图按 `ordinal` 排序，顶张完整可见、后面的向右露一条边；悬停或聚焦时展开成一行，
+ * 悬停单张时在角色标签上方浮出不可交互的详情预览。空列表返回 null，不渲染空容器。
+ * 移除只把身份键报告给父级，重排与去重都不在组件里做。
+ */
 export function ReferenceTray(props: ReferenceTrayProps) {
   const { t } = useI18n();
   const ordered = [...props.inputs].sort((a, b) => a.ordinal - b.ordinal);
@@ -128,8 +127,7 @@ export function ReferenceTray(props: ReferenceTrayProps) {
                   {kind === "video" ? <Film size={20} /> : <Music size={20} />}
                 </span>
               )}
-              {/* 图3: non-interactive detail preview floating above the card
-                  while it is hovered or keyboard-focused. */}
+              {/* 图3：牌被悬停或键盘聚焦时，在卡片上方浮出的不可交互详情预览。 */}
               <span
                 className="generation-composer-thumb-zoom"
                 data-reference-zoom="true"

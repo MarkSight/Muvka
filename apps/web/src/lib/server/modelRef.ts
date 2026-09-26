@@ -1,11 +1,20 @@
-/** Leaf owner of the `providerId::modelName` model reference encoding — no
- * server-module imports, so resolution owners can share it without cycles. */
+/**
+ * `providerId::modelName` 模型引用的叶节点实现：不 import 任何 server 模块，解析类模块（如
+ * `llm.ts`、`personalModels.ts`）可以共用它而不产生循环依赖。
+ */
 export const MODEL_REF_SEPARATOR = "::";
 
+/** 拼出模型引用；`providerId` 与 `modelName` 都按原样拼。 */
 export function encodeModelRef(providerId: string, modelName: string): string {
   return `${providerId}${MODEL_REF_SEPARATOR}${modelName}`;
 }
 
+/**
+ * 拆开模型引用。
+ *
+ * 没有分隔符时整串当模型名（遗留数据只存模型名）；分隔符某一侧为空则该侧为 null，
+ * 调用方必须把 null 当「未指定」而不是空串。
+ */
 export function parseModelRef(modelRef?: string | null): {
   providerId: string | null;
   modelName: string | null;

@@ -1,13 +1,10 @@
 /**
- * AppSidebar — shared Codex-style left sidebar.
+ * AppSidebar 契约：共享的 Codex 式左侧栏，六个插槽按固定顺序竖向排列。
  *
- * Verifies:
- * - All 6 slots render content in the correct order (D-002 vertical structure)
- * - Scrollable navigation area (overflow-y-auto)
- * - Status and account slots are at the bottom with top borders
- * - Responsive width classes (w-52, lg:w-60)
- * - Low-contrast panel styling (bg-panel, border-line)
- * - className override
+ * 守护的点：6 个插槽的顺序（D-002 竖向结构）、导航区可滚动（`overflow-y-auto`、`flex-1`）、
+ * 状态与账户插槽贴底且带顶部分隔线（`shrink-0`）、响应式宽度（`w-52`、`lg:w-60`）、
+ * 低对比面板样式（`bg-panel`、`border-line`）、`className` 覆盖，以及嵌入壳的容器尺寸与
+ * 无障碍状态（`layout="container"`、`aria-label`、`aria-hidden`、`inert`）。
  */
 
 import { cleanup, render, screen } from "@testing-library/react";
@@ -15,7 +12,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { AppSidebar } from "./AppSidebar";
 
-// Desktop viewport: the unified sidebar auto-collapses below 1280px (sidebarCollapse.ts).
+// 桌面视口：统一侧栏在 1280px 以下会自动收起（见 sidebarCollapse.ts），
+// 所以这里固定成 1440 来测展开态。
 window.innerWidth = 1440;
 
 afterEach(() => {
@@ -23,7 +21,7 @@ afterEach(() => {
 });
 
 describe("AppSidebar", () => {
-  /** Render the sidebar with simple text content for every slot. */
+  /** 用最简文本内容渲染侧栏的每个插槽；`overrides` 用于测布局与无障碍属性。 */
   function renderSidebar(overrides?: Partial<React.ComponentProps<typeof AppSidebar>>) {
     return render(
       <AppSidebar
@@ -42,9 +40,7 @@ describe("AppSidebar", () => {
     );
   }
 
-  // -------------------------------------------------------------------------
-  // 6-slot order
-  // -------------------------------------------------------------------------
+  // ── 六个插槽的顺序 ────────────────────────────────────────────────────────────────
 
   it("renders all 6 slots in the correct DOM order", () => {
     renderSidebar();
@@ -81,9 +77,7 @@ describe("AppSidebar", () => {
     expect(input).toHaveAttribute("placeholder", "Search...");
   });
 
-  // -------------------------------------------------------------------------
-  // Scrollable navigation
-  // -------------------------------------------------------------------------
+  // ── 导航区可滚动 ─────────────────────────────────────────────────────────────────
 
   it("makes the navigation area scrollable (overflow-y-auto)", () => {
     renderSidebar();
@@ -99,9 +93,7 @@ describe("AppSidebar", () => {
     expect(navSlot.className).toContain("flex-1");
   });
 
-  // -------------------------------------------------------------------------
-  // Bottom slots — status and account
-  // -------------------------------------------------------------------------
+  // ── 底部插槽：状态与账户 ─────────────────────────────────────────────────────────────
 
   it("renders the status slot with a top border separator", () => {
     renderSidebar();
@@ -124,9 +116,7 @@ describe("AppSidebar", () => {
     expect(screen.getByTestId("sidebar-account").className).toContain("shrink-0");
   });
 
-  // -------------------------------------------------------------------------
-  // Responsive width & panel styling
-  // -------------------------------------------------------------------------
+  // ── 响应式宽度与面板样式 ─────────────────────────────────────────────────────────────
 
   it("applies responsive width classes (w-52, lg:w-60)", () => {
     renderSidebar();
@@ -151,9 +141,7 @@ describe("AppSidebar", () => {
     expect(aside.className).toContain("h-screen");
   });
 
-  // -------------------------------------------------------------------------
-  // className override
-  // -------------------------------------------------------------------------
+  // ── className 覆盖 ───────────────────────────────────────────────────────────
 
   it("accepts a custom className override", () => {
     renderSidebar({ className: "custom-sidebar-test" });
@@ -185,9 +173,7 @@ describe("AppSidebar", () => {
     }).not.toThrow();
   });
 
-  // -------------------------------------------------------------------------
-  // Slot content with complex React nodes
-  // -------------------------------------------------------------------------
+  // ── 复杂 React 节点的插槽内容 ───────────────────────────────────────────────────────
 
   it("renders complex React nodes in every slot without error", () => {
     expect(() => {
@@ -222,9 +208,7 @@ describe("AppSidebar", () => {
     expect(screen.getByTestId("sidebar-account")).toHaveTextContent("Admin");
   });
 
-  // -------------------------------------------------------------------------
-  // Aside semantic element
-  // -------------------------------------------------------------------------
+  // ── aside 语义元素 ─────────────────────────────────────────────────────────────
 
   it("renders a semantic <aside> element", () => {
     renderSidebar();

@@ -1,3 +1,11 @@
+/**
+ * `productionQualityService` 的用例：媒体技术探测与质量评估的判定边界。
+ *
+ * 夹具：`writeMinimalValidMedia` 手写 PNG / WAV / MP4 的最小字节结构，让存在性与扩展名检查
+ * 有真实文件可读；`beforeEach` 必须清 `deliveryMediaProbeCache`，否则同一个临时路径的探测结果
+ * 会串到下一个用例。探测走真实 `ffprobe`，所以只断言「不是 pass」，不锁 uncertain 与 fail 的分界。
+ */
+
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,9 +19,7 @@ import {
 } from "./productionQualityService";
 import type { GenerationCandidate } from "./productionQualityService";
 
-// ---------------------------------------------------------------------------
-// Fixture helpers
-// ---------------------------------------------------------------------------
+// ── 夹具辅助 ─────────────────────────────────────────────────────────────────
 
 let tmpDir: string;
 
@@ -94,17 +100,17 @@ function makePlan(overrides?: Partial<CreativePlan>): CreativePlan {
   } as unknown as CreativePlan;
 }
 
-// We'll create a small valid MP4-like file for probe tests
+// 造一个字节结构最小、只够通过存在性与扩展名检查的媒体文件
 function writeMinimalValidMedia(kind: "video" | "image" | "audio", filename: string): string {
   const filePath = join(tmpDir, filename);
 
   if (kind === "image") {
-    // Minimal valid PNG (1x1 pixel)
+    // 最小合法 PNG（1x1 像素）
     const pngBuffer = Buffer.from([
       0x89,
       0x50,
       0x4e,
-      0x47, // PNG signature
+      0x47, // PNG 签名
       0x0d,
       0x0a,
       0x1a,
@@ -112,7 +118,7 @@ function writeMinimalValidMedia(kind: "video" | "image" | "audio", filename: str
       0x00,
       0x00,
       0x00,
-      0x0d, // IHDR chunk
+      0x0d, // IHDR 块
       0x49,
       0x48,
       0x44,
@@ -120,11 +126,11 @@ function writeMinimalValidMedia(kind: "video" | "image" | "audio", filename: str
       0x00,
       0x00,
       0x00,
-      0x01, // width=1
+      0x01, // 宽 = 1
       0x00,
       0x00,
       0x00,
-      0x01, // height=1
+      0x01, // 高 = 1
       0x08,
       0x02,
       0x00,
@@ -137,7 +143,7 @@ function writeMinimalValidMedia(kind: "video" | "image" | "audio", filename: str
       0x00,
       0x00,
       0x00,
-      0x0c, // IDAT chunk
+      0x0c, // IDAT 块
       0x49,
       0x44,
       0x41,
@@ -159,7 +165,7 @@ function writeMinimalValidMedia(kind: "video" | "image" | "audio", filename: str
       0x00,
       0x00,
       0x00,
-      0x00, // IEND chunk
+      0x00, // IEND 块
       0x49,
       0x45,
       0x4e,
@@ -171,49 +177,49 @@ function writeMinimalValidMedia(kind: "video" | "image" | "audio", filename: str
     ]);
     writeFileSync(filePath, pngBuffer);
   } else if (kind === "audio") {
-    // Minimal WAV header (silence)
+    // 最小 WAV 头（内容是静音）
     const sampleRate = 8000;
-    const numSamples = sampleRate; // 1 second
-    const dataSize = numSamples * 2; // 16-bit mono
+    const numSamples = sampleRate; // 1 秒
+    const dataSize = numSamples * 2; // 16 位单声道
     const header = Buffer.alloc(44);
     header.write("RIFF", 0);
     header.writeUInt32LE(36 + dataSize, 4);
     header.write("WAVE", 8);
     header.write("fmt ", 12);
-    header.writeUInt32LE(16, 16); // chunk size
+    header.writeUInt32LE(16, 16); // 块长度
     header.writeUInt16LE(1, 20); // PCM
-    header.writeUInt16LE(1, 22); // mono
+    header.writeUInt16LE(1, 22); // 单声道
     header.writeUInt32LE(sampleRate, 24);
-    header.writeUInt32LE(sampleRate * 2, 28); // byte rate
-    header.writeUInt16LE(2, 32); // block align
-    header.writeUInt16LE(16, 34); // bits per sample
+    header.writeUInt32LE(sampleRate * 2, 28); // 字节率
+    header.writeUInt16LE(2, 32); // 块对齐
+    header.writeUInt16LE(16, 34); // 每样本位数
     header.write("data", 36);
     header.writeUInt32LE(dataSize, 40);
-    const audioData = Buffer.alloc(dataSize, 0); // silence
+    const audioData = Buffer.alloc(dataSize, 0); // 全 0 静音
     writeFileSync(filePath, Buffer.concat([header, audioData]));
   } else {
-    // Minimal MP4-like (just a stub that ffprobe will likely reject, but file exists)
+    // 最小 MP4 骨架：`ffprobe` 大概率认不出来，只保证文件存在
     const mp4Buffer = Buffer.from([
       0x00,
       0x00,
       0x00,
-      0x14, // ftyp box size
+      0x14, // ftyp box 长度
       0x66,
       0x74,
       0x79,
-      0x70, // "ftyp"
+      0x70, // `ftyp`
       0x69,
       0x73,
       0x6f,
-      0x6d, // "isom"
+      0x6d, // `isom`
       0x00,
       0x00,
       0x00,
-      0x01, // minor version
+      0x01, // 次版本号
       0x69,
       0x73,
       0x6f,
-      0x6d, // "isom"
+      0x6d, // `isom`
     ]);
     writeFileSync(filePath, mp4Buffer);
   }
@@ -227,9 +233,7 @@ function writeEmptyFile(filename: string): string {
   return filePath;
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+// ── 测试 ─────────────────────────────────────────────────────────────────────
 
 describe("evaluateMediaTechnicalProbe", () => {
   it("should return exists=false for a missing file", async () => {
@@ -321,8 +325,8 @@ describe("assessMediaQuality", () => {
   });
 
   it("should return uncertain and never pass when ffprobe is unavailable (injected)", async () => {
-    // By not injecting ffprobe, but pointing at a real file that has no valid media,
-    // the probe may return unavailable. Let's use an empty file.
+    // 不注入 ffprobe，指向一个没有有效媒体结构的真实文件：探测拿不到结果，
+    // 这里用空文件触发
     const path = writeEmptyFile("empty_video.mp4");
     const snapshot = makeSnapshot();
     const candidate = makeCandidate({
@@ -332,10 +336,10 @@ describe("assessMediaQuality", () => {
     const result = await assessMediaQuality(snapshot, candidate, plan);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      // There should be no "pass" verdict for any check if the probe failed
+      // 探测失败时任何检查都不得给出 pass
       const passes = result.value.filter((e) => e.verdict === "pass");
-      // Some checks may still pass (like audio not required when not probed)
-      // But at minimum, uncertain or fail verdicts exist
+      // 个别检查仍可能 pass（例如没探测时音频本就不作要求）
+      // 但至少要有 uncertain 或 fail
       const uncertains = result.value.filter((e) => e.verdict === "uncertain");
       const fails = result.value.filter((e) => e.verdict === "fail");
       expect(uncertains.length + fails.length).toBeGreaterThanOrEqual(1);
@@ -365,7 +369,7 @@ describe("assessMediaQuality", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.length).toBeGreaterThanOrEqual(1);
-      // Should have at least format check and resolution check
+      // 检查器集合里必须有格式检查（`format_check`）；分辨率检查不在本用例断言
       const checkers = new Set(result.value.map((e) => e.checker.checkerId));
       expect(checkers.has("format_check")).toBe(true);
     }
@@ -383,7 +387,7 @@ describe("assessMediaQuality", () => {
     const result = await assessMediaQuality(snapshot, candidate, plan);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      // The duration check should be present
+      // 时长检查（`duration_check`）必须出现在证据里
       const durationEvidence = result.value.find((e) => e.checker.checkerId === "duration_check");
       expect(durationEvidence).toBeDefined();
     }
@@ -404,7 +408,7 @@ describe("assessMediaQuality", () => {
   });
 
   it("should flag missing audio track when generateAudio is true", async () => {
-    // Use an image as media with no audio track (images never have audio)
+    // 用图片当媒体（图片永远没有音轨），同时声明 `generateAudio: true`，逼出音频检查
     const path = writeMinimalValidMedia("image", "silent_img.png");
     const snapshot = makeSnapshot({
       parameters: {
@@ -421,12 +425,12 @@ describe("assessMediaQuality", () => {
     const result = await assessMediaQuality(snapshot, candidate, plan);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      // The audio presence check should fail or be uncertain
+      // 音频存在性检查只能是 fail 或 uncertain
       const audioEvidence = result.value.find(
         (e) => e.checker.checkerId === "audio_presence_check",
       );
       if (audioEvidence) {
-        // Can be fail or uncertain, but never pass
+        // 允许 fail 或 uncertain，绝不允许 pass
         expect(audioEvidence.verdict).not.toBe("pass");
       }
     }

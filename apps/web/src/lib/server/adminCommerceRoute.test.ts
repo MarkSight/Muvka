@@ -1,3 +1,12 @@
+/**
+ * 管理端用户与商务路由的行为回归：鉴权边界、账号调整幂等、配置发布版本冲突。
+ *
+ * 跨层：Next route handler（`app/api/admin/*`）→ `commerce` 账本与配置读写 → 真实 sqlite。
+ * 替身：`@/lib/server/context` 与 `@/lib/server/adminGuard` 被 mock——route handler 正常跑在
+ * 请求上下文里，这里直接把内存库和控制鉴权结果的 `routeState.actorRole` 注入进去，
+ * 好在不启动 Next 服务的情况下覆盖 401/403/409 这些分支。数据库用真实迁移建表。
+ * `vi.mock` 会被提升到 import 之前，所以路由模块拿到的是替身。
+ */
 import { join } from "node:path";
 import { createDb, runMigrations, users } from "@markartland/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,6 +43,7 @@ import { POST as adjustAccountRoute, PUT as saveConfigRoute } from "@/app/api/ad
 import { POST as createUser, GET as listUsers } from "@/app/api/admin/users/route";
 import { DEFAULT_COMMERCE_CONFIG, adjustAccount, balance } from "@/lib/server/commerce";
 
+/** 每个用例一个内存库；`beforeEach` 里重建并复位鉴权角色。 */
 function makeDb() {
   const db = createDb(":memory:");
   runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
@@ -50,6 +60,7 @@ function makeDb() {
   return db;
 }
 
+/** 构造带 JSON 请求体的 `Request`，route handler 直接接收 Next 原生请求对象。 */
 function json(url: string, method: string, body: unknown): Request {
   return new Request(url, { method, body: JSON.stringify(body) });
 }
@@ -121,7 +132,7 @@ describe("admin users & commerce routes (D-005/D-006)", () => {
     expect(replay.status).toBe(200);
     expect(balance(routeState.db, "usr_admin")).toBe(2000);
 
-    // Same requestId with DIFFERENT content is a conflict, not a silent grant.
+    // 同一个 requestId 换了内容算冲突，不能静默再发一次。
     const conflict = await adjustAccountRoute(
       json("http://x/api/admin/commerce", "POST", { ...payload, targetBalance: 9999 }),
     );
@@ -130,6 +141,7 @@ describe("admin users & commerce routes (D-005/D-006)", () => {
   });
 
   it("keeps an expiry date that is re-submitted unchanged instead of clearing it", async () => {
+    // 到期时间取当前时间 +30 天；断言比的是同一个变量，所以不需要假时钟。
     const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
     await adjustAccountRoute(
       json("http://x/api/admin/commerce", "POST", {
@@ -169,7 +181,7 @@ describe("admin users & commerce routes (D-005/D-006)", () => {
     );
     expect(first.status).toBe(200);
 
-    // Publishing the SAME version again is a conflict — the draft must stay.
+    // 再发布同一个版本是冲突——客户端的草稿必须留着，不能被旧版本静默盖掉。
     const stale = await saveConfigRoute(
       json("http://x/api/admin/commerce", "PUT", {
         ...config,

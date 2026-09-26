@@ -1,27 +1,20 @@
 "use client";
 
 /**
- * Asset inspector (首页会话式生成与项目选择 D-008/D-011/D-013/D-015,
- * T-E06-F08-038).
+ * 右栏资产检查器（首页会话式生成与项目选择 D-008/D-011/D-013/D-015, T-E06-F08-038）：
+ * 展示选中版本的元数据，并提供显式归档到项目与「从私有资产移除」两个操作。
  *
- * Right-column asset detail, purely props-driven (D-012 — the inspector owns
- * no fetch and no archive business logic):
- *   - metadata of the selected version (MediaVersionSummaryDto fields),
- *     sourceKind, audio-track and the membership scopes it lives in;
- *   - archive-to-project flow: pick a target project → request the C-008
- *     preview through `onArchivePreview` → the plan arrives via `props.preview`
- *     (new membership / no-byte-copy declaration / lineage count) → the
- *     confirm button calls `onArchiveConfirm(versionId, projectId)`. A plan
- *     with `newMembership: false` reads "已是项目资产" instead of offering a
- *     second commit;
- *   - the dangerous "remove from private assets" action is a two-step button
- *     (移除… → 确认移除？). It renders only when the parent passed the
- *     callback — no fake affordances;
- *   - the AssetPicker is injected as a slot by the Shell (D-012 tree).
+ * 数据通道：父级（Shell）已加载的资产页 DTO 与 C-008 预览计划经 props 传入；组件自己不发请求、
+ * 不持有业务状态，归档预览/提交与归属移除都由父级回调完成（D-012）。
  *
- * Persistence (wide column vs overlay/drawer) belongs to the Shell + CSS.
- * The DTO carries no physical paths or provider secrets, and this component
- * additionally never renders any.
+ * 边界：本组件不做持久化形态决策——宽屏常驻还是 overlay/drawer 归 Shell 与 `creationHome.css`；
+ * AssetPicker 由 Shell 作为 `picker` 槽位注入。DTO 里没有物理路径与 provider 凭据，本组件也不渲染任何路径。
+ *
+ * 状态集合：`version` 为 `null` 时只有空态一条；有版本时渲染元数据、归属列表与归档区，
+ * `previewPending`/`commitPending` 只改按钮的可用性与文案，`archiveError` 走 `role="alert"` 一行错误；
+ * 「移除」区仅在父级传入 `onRemoveFromPrivate` 时出现，没有回调就不给假按钮。
+ *
+ * 响应式：组件本身没有断点分支，宽度与呈现方式全部由 `creationHome.css` 的档位规则决定。
  */
 
 import { interpolateMessage } from "@/lib/i18n/interpolate";
@@ -45,34 +38,41 @@ import {
   formatVersionDate,
 } from "./mediaVersionFormat";
 
+/** 检查器的全部输入；除 `version` 外都可省，缺哪个就少渲染哪一块。 */
 export interface CreationAssetInspectorProps {
-  /** Selected version DTO; `null` renders the empty state. */
+  /** 选中的版本 DTO；`null` 渲染空态。 */
   version: AssetPickerItem | null;
-  /** Scopes the version currently lives in (membership 归属). */
+  /** 该版本当前所在的 scope（membership 归属）。 */
   memberships?: InspectorMembership[];
-  /** Authorized archive targets (D-008 显式归档到项目). */
+  /** 有权限归档到的项目（D-008 显式归档到项目）。 */
   availableProjects: PickerProject[];
-  /** Controlled archive target; the parent owns it (D-012) and the plan. */
+  /** 受控的归档目标；状态归父级所有（D-012），预览计划也由父级请求。 */
   selectedProjectId: string | null;
   onProjectChange: (projectId: string | null) => void;
-  /** Parent-fetched C-008 preview plan for the current version+target. */
+  /** 父级按「当前版本 + 当前目标」取回的 C-008 预览计划。 */
   preview: ArchivePreviewState | null;
   previewPending?: boolean;
   commitPending?: boolean;
-  /** Parent reported a failed preview/commit call (renders an honest error). */
+  /** 父级报告预览或提交失败（组件照实显示错误，不假装成功）。 */
   archiveError?: boolean;
   onArchivePreview?: (versionId: string, projectId: string) => void;
   onArchiveConfirm?: (versionId: string, projectId: string) => void;
   /**
-   * Two-step dangerous action; the parent owns the actual membership removal.
-   * Absent → the section does not render at all.
+   * 两步危险操作；真正的归属移除由父级执行。
+   * 不传时整个「移除」区不渲染。
    */
   onRemoveFromPrivate?: (versionId: string) => void;
   removePending?: boolean;
-  /** Asset picker slot composed by the Shell (D-012). */
+  /** 由 Shell 组装的资产选择器槽位（D-012）。 */
   picker?: ReactNode;
 }
 
+/**
+ * 渲染检查器面板；纯展示，所有写操作经 props 回调交还父级。
+ *
+ * 预览计划只在「计划里的版本与目标」都和当前选择一致时才显示：父级换了版本或目标后，
+ * 旧计划还留在 props 里，这里必须自己失效，否则会把上一次的归档结论显示给新选择。
+ */
 export function CreationAssetInspector(props: CreationAssetInspectorProps) {
   const { t } = useI18n();
   const version = props.version;
@@ -111,7 +111,7 @@ export function CreationAssetInspector(props: CreationAssetInspectorProps) {
         </p>
       ) : (
         <>
-          {/* Metadata (D-013: 来源可见) — technical fields only. */}
+          {/* 元数据（D-013 来源可见）——只列技术字段，不显示路径。 */}
           <div className="creation-inspector-section" data-inspector-metadata="true">
             <p className="generation-composer-field-label">{t.creationInspectorMetadataHeading}</p>
             <dl className="creation-inspector-meta">
@@ -184,7 +184,7 @@ export function CreationAssetInspector(props: CreationAssetInspectorProps) {
             </div>
           )}
 
-          {/* D-008 explicit archive flow with the C-008 preview step. */}
+          {/* D-008 显式归档流程，中间夹一步 C-008 预览。 */}
           <div className="creation-inspector-section" data-inspector-archive="true">
             <p className="generation-composer-field-label">{t.creationInspectorArchiveHeading}</p>
             <label className="asset-picker-project-control">
@@ -271,8 +271,8 @@ export function CreationAssetInspector(props: CreationAssetInspectorProps) {
             )}
           </div>
 
-          {/* D-015/D-008 dangerous action: two-step confirm, callback-gated.
-              Keyed by the version id so arming resets on a new inspection. */}
+          {/* D-015/D-008 危险操作：两步确认，且必须由父级传入回调才渲染。
+              按版本 id 做 key，换一个版本查看时上膛状态自动重置。 */}
           {props.onRemoveFromPrivate && version && (
             <InspectorDangerSection
               key={version.id}
@@ -287,6 +287,12 @@ export function CreationAssetInspector(props: CreationAssetInspectorProps) {
   );
 }
 
+/**
+ * 检查器底部的危险操作区：上膛状态是本组件的局部状态，确认与取消都在这里消费。
+ *
+ * 确认键按下时先复位再调用 `onRemove`：真正的移除由父级执行，等待结果期间按钮由
+ * `removePending` 置灰，不保持在「已确认」的样子上。
+ */
 function InspectorDangerSection({
   versionId,
   removePending,

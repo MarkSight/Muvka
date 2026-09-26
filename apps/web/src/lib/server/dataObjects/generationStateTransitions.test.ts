@@ -1,3 +1,11 @@
+/**
+ * 资产与视频轨道的生成状态机，以及轨道生成快照的契约测试。
+ *
+ * 回归守卫（2026-09-22 修复）：冻结快照里值为 `undefined` 的可选键曾被写成显式键，
+ * canonical 投影会渲染成字面量而 `JSON.stringify` 丢弃该键，导致未被篡改的快照报 `snapshot_unverifiable`。
+ * 见 `.markgate/backlogs/2026-09-21-小说到连续剧视觉一致性闭环/epic-04-runtime-payload.md`。
+ */
+
 import { join } from "node:path";
 import { assets, createDb, eq, projects, runMigrations, users, videoTracks } from "@markartland/db";
 import { type GenerationSnapshot, computeSnapshotCanonicalHash } from "@markartland/shared";
@@ -162,7 +170,7 @@ describe("video track generation transitions", () => {
 
   it("recovery reads generationSnapshotRef rather than current track params", () => {
     const db = trackFixture();
-    // Freeze snapshot with original prompt "hero runs"
+    // 用原始提示词「hero runs」冻结快照。
     const frozen = freezeTrackGenerationSnapshot({
       snapshotId: "snap_rec_1",
       mode: "reference" as const,
@@ -185,12 +193,12 @@ describe("video track generation transitions", () => {
     transitionTrackGeneration(db, context, "trk_1", "start", {
       generationSnapshotRef: frozen,
     });
-    // Track prompt changes after submission (user edited it)
+    // 提交后用户改了轨道提示词。
     db.update(videoTracks)
       .set({ prompt: "villain walks slowly" })
       .where(eq(videoTracks.id, "trk_1"))
       .run();
-    // Recovery reads the track — the generationSnapshotRef still holds "hero runs"
+    // 恢复读的是轨道行，但 `generationSnapshotRef` 里仍是「hero runs」。
     const track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
     const snapshotFromRef = JSON.parse(track?.generationSnapshotRef ?? "{}") as GenerationSnapshot;
     expect(snapshotFromRef.prompt.final).toBe("hero runs");
@@ -199,7 +207,7 @@ describe("video track generation transitions", () => {
 
   it("cancel does not overwrite selectedCandidateId", () => {
     const db = trackFixture();
-    // Transition to succeeded with a selection
+    // 先走到成功并选中一个候选。
     transitionTrackGeneration(db, context, "trk_1", "start");
     transitionTrackGeneration(db, context, "trk_1", "succeed", {
       selectedCandidateId: "cnd_best",
@@ -207,12 +215,12 @@ describe("video track generation transitions", () => {
     let track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
     expect(track?.state).toBe("succeeded");
     expect(track?.selectedCandidateId).toBe("cnd_best");
-    // Queue and cancel a new generation
+    // 再排一次生成再取消。
     transitionTrackGeneration(db, context, "trk_1", "queue");
     transitionTrackGeneration(db, context, "trk_1", "start");
     transitionTrackGeneration(db, context, "trk_1", "cancel");
     track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
-    // Track goes back to idle (was generating → idle), but selection is preserved
+    // 轨道回到 idle（generating → idle），已选候选保留。
     expect(track?.state).toBe("idle");
     expect(track?.selectedCandidateId).toBe("cnd_best");
   });
@@ -295,7 +303,7 @@ describe("freezeTrackGenerationSnapshot", () => {
     expect(parsed.references[0]?.materialId).toBe("mat_1");
     expect(parsed.references[0]?.subjectIds).toEqual(["char_1"]);
     expect(parsed.continuity).toEqual(continuity);
-    // canonicalHash must be computed and stable
+    // 冻结时必须算好 canonicalHash，且同样内容哈希稳定。
     expect(parsed.canonicalHash).toBeTruthy();
     expect(typeof parsed.canonicalHash).toBe("string");
     expect(parsed.canonicalHash.length).toBeGreaterThan(0);
@@ -328,12 +336,10 @@ describe("freezeTrackGenerationSnapshot", () => {
   });
 
   /**
-   * Manifest-built requests routinely carry neither a negative prompt nor a
-   * compiled provider role. Writing those absent optionals as `undefined`
-   * keys made the stored `canonicalHash` a hash of a body that JSON cannot
-   * serialize, so `verifyFrozenVideoSnapshot` reported `snapshot_unverifiable`
-   * for a snapshot that was never tampered with (D-013: retry the same
-   * fingerprint recovers).
+   * 清单构建的请求通常既没有负向提示词也没有编译出的 provider 角色。把这些缺失的可选键按
+   * `undefined` 写进快照后，canonicalHash 的投影里带着 JSON 序列化不出来的键，
+   * `verifyFrozenVideoSnapshot` 会对一个从未被篡改的快照报 `snapshot_unverifiable`
+   * （D-013：同指纹应当可恢复）。
    */
   it("round-trips a manifest-built snapshot without providerRole/negative through verification", () => {
     const fallback = {
@@ -376,8 +382,7 @@ describe("freezeTrackGenerationSnapshot", () => {
       },
     });
 
-    // The absent optional keys are omitted, not written with an undefined value:
-    // the canonical projection and the serialized body must agree.
+    // 缺失的可选键直接省略，不写成 undefined 值：canonical 投影与序列化体必须一致。
     const body = JSON.parse(json) as GenerationSnapshot;
     expect(Object.hasOwn(body.prompt, "negative")).toBe(false);
     expect(Object.hasOwn(body.references[0]!, "providerRole")).toBe(false);
@@ -386,9 +391,8 @@ describe("freezeTrackGenerationSnapshot", () => {
 
     expect(verifyFrozenVideoSnapshot(json, fallback)).toMatchObject({ status: "verified" });
 
-    // Backward compatibility: a tampered body is rejected, and a body stored by
-    // the old writer — whose hash was computed over a projection that still
-    // carried the absent optional key — keeps reporting unverifiable.
+    // 兼容旧数据：被篡改的体报 unverifiable；旧写入器存下的体（哈希算在仍带缺失
+    // 可选键的投影上）也继续报 unverifiable。
     const tampered = JSON.parse(json) as GenerationSnapshot;
     tampered.references[0] = { ...tampered.references[0]!, contentHash: "sha256-other" };
     expect(verifyFrozenVideoSnapshot(JSON.stringify(tampered), fallback)).toEqual({

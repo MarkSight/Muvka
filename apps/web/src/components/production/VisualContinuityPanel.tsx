@@ -1,5 +1,21 @@
 "use client";
 
+/**
+ * 制作页的视觉一致性面板（T-E06-F03-036）：每个目标一张卡，展示连续性 owner 已经算好的判定。
+ *
+ * 数据通道：`GET /api/projects/:projectId/visual-continuity?kind=&id=`（读模型见
+ * `@/lib/server/visualContinuityView`，本组件只透传它的字段）→ 本面板渲染；写动作各自打所属 owner 的
+ * 路由（资产生成、分镜生成、轨道生成、候选选择）。
+ * 边界：不自己算哈希、相似度、容量或 gate 结论，也不自动重生成；只把 owner 的结论摆出来。
+ * null 语义按读模型：`sent` 为 null 表示候选没有可读快照（不是「没发引用」），空数组才是发过请求但没引用；
+ * `contentHash` 为 null 表示读不出正文哈希；`stale` 为 null 表示这次没做失效比较；`effectiveCandidateId`
+ * 为 null 表示这个目标一条候选都没有。
+ * 不变量：失败的候选照样显示，不会因为选了别的候选被藏起来；被
+ * `apps/web/src/components/production/productionSurface.tokens.test.ts` 按源码文本扫描——不得出现
+ * Tailwind 原色类、hex/rgb 颜色字面量、任意值字号、非法圆角档、禁用字重与未登记阴影，替换按钮的
+ * `btn btn-danger btn-xs` 组合原样保留。
+ */
+
 import { useConfirm } from "@/components/ConfirmDialog";
 import { api, requestJson } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
@@ -24,42 +40,43 @@ import {
   visualContinuityText,
 } from "./visualContinuityPresentation";
 
-/**
- * Visual-consistency panel for the production page (T-E06-F03-036).
- *
- * It shows, per item, what the continuity owners already decided: the required
- * and optional subjects of the effective closure, the carrier each subject was
- * actually sent as (frozen snapshot), optional materials that were reduced, the
- * visual gate state, hash-based staleness with its minimal regeneration
- * frontier, and the repair entry for rows that cannot be verified. It computes
- * nothing itself — no hash, no similarity, no capacity — never regenerates
- * automatically, and never hides a failed candidate.
- */
-
+/** 一个写动作的结果；不抛异常，失败时带稳定码交给卡片展示。 */
 export interface VisualContinuityActionOutcome {
   ok: boolean;
-  /** Stable server code when the action failed (409 bodies carry it). */
+  /** 失败时的稳定服务端码（409 的响应体会带）；成功时没有。 */
   code?: string;
   message?: string;
 }
 
+/** 卡片能发的四个写动作；具体打到哪个 owner 路由由 `actionsFor` 决定。 */
 export interface VisualContinuityActions {
+  /** 保持身份重生成（只对资产 / 派生资产）。 */
   preserveIdentity(): Promise<VisualContinuityActionOutcome>;
+  /** 换身份重生成；必须带上用户看到的那个生效候选 id，服务端据此拒绝对已过期页面的操作。 */
   replaceIdentity(expectedSelectedCandidateId: string): Promise<VisualContinuityActionOutcome>;
+  /** 按目标类型重生成（资产 / 分镜 / 轨道）。 */
   regenerate(): Promise<VisualContinuityActionOutcome>;
+  /** 选候选；`confirmed` 为真表示用户已确认视觉 gate 的告警。 */
   selectCandidate(
     candidateId: string,
     options: { confirmed: boolean },
   ): Promise<VisualContinuityActionOutcome>;
 }
 
+/** 动作会因「身份」分叉的两种目标；分镜与轨道只有重生成。 */
 const ASSET_KINDS: ReadonlySet<VisualContinuityTargetKind> = new Set(["asset", "derived_asset"]);
 
-/** Stable kind tokens double as the card's kind chip. */
+/** 稳定 kind token 直接当卡片上的种类 chip：原文展示，不翻译。 */
 function kindToken(kind: VisualContinuityTargetKind): string {
   return kind;
 }
 
+/**
+ * 一条材料载体行：材料身份与角色、负责的主体、真正发出去的引用与降级原因。
+ *
+ * `sent` 为 null 时不渲染发送信息；`reduced` 且快照没记原因时退回稳定码
+ * `reduction_reason_unrecorded`，不编文案。
+ */
 function CarrierRow({ carrier }: { carrier: VisualContinuityCarrierView }) {
   const { t } = useI18n();
   const sent = carrier.sent;
@@ -98,6 +115,12 @@ function CarrierRow({ carrier }: { carrier: VisualContinuityCarrierView }) {
   );
 }
 
+/**
+ * 一条候选行：gate 状态、状态与选中许可、指纹、系统给的码，以及不可选时的原因。
+ *
+ * 不可选只禁用按钮并把原因显示在行下方，候选本身照常留在列表里；`confirmation_required` 不算不可选，
+ * 走确认后再选中。
+ */
 function CandidateRow({
   candidate,
   disabled,
@@ -111,6 +134,7 @@ function CandidateRow({
 }) {
   const { t } = useI18n();
   const blocked = candidate.selection === "blocked" || candidate.selection === "already_selected";
+  // blocked 只用来禁用按钮与说明原因；confirmation_required 先确认，不算 blocked
   return (
     <li
       className="flex flex-wrap items-center gap-x-2 gap-y-1 break-words border-t border-line py-1 text-xs text-fg first:border-t-0"
@@ -166,7 +190,7 @@ function CandidateRow({
   );
 }
 
-/** One product item: an asset, a derived asset, a storyboard row or a video track. */
+/** 一个目标卡片：资产、派生资产、分镜行或视频轨。 */
 export function VisualContinuityItemCard({
   item,
   actions,
@@ -181,6 +205,7 @@ export function VisualContinuityItemCard({
   const headingId = `visual-continuity-${item.targetKind}-${item.targetId}`;
 
   const run = async (tag: string, action: () => Promise<VisualContinuityActionOutcome>) => {
+    // 同一时刻只跑一个动作：pending 非空时按钮全禁用；无论成败都清掉 pending
     setPending(tag);
     setOutcome(null);
     try {
@@ -197,6 +222,7 @@ export function VisualContinuityItemCard({
   const onReplace = async () => {
     const expected = item.effectiveCandidateId;
     if (!expected) return;
+    // 换身份是破坏性动作（服务端也要求 confirmed）：必须确认，并把生效候选 id 一并做过期校验
     const accepted = await confirm({
       title: visualContinuityText(t, "replaceConfirmTitle"),
       message: `${visualContinuityText(t, "replaceConfirmMessage")}\n${item.label} · ${expected}`,
@@ -209,6 +235,7 @@ export function VisualContinuityItemCard({
   const onRepair = () => run("repair", () => actions.regenerate());
   const onSelect = (candidate: VisualContinuityCandidateView) => {
     if (candidate.selection === "confirmation_required") {
+      // 需要用户确认的 gate：确认后才带 confirmed=true 提交，取消则什么都不发
       void (async () => {
         const accepted = await confirm({
           title: visualContinuityText(t, "gateHeading"),
@@ -317,6 +344,7 @@ export function VisualContinuityItemCard({
         )}
       </div>
 
+      {/* 必填材料没有可证明载体的主体：这是需要人工确认的缺口，不是失败结论 */}
       {item.uncheckedRequiredSubjectIds.length > 0 && (
         <p className="text-xs text-status-danger-fg" data-unchecked-subjects="true">
           {visualContinuityText(t, "uncheckedSubjects")}:{" "}
@@ -345,6 +373,7 @@ export function VisualContinuityItemCard({
         )}
       </div>
 
+      {/* 只有 stale 默认展开；unverifiable 折叠着，避免把「读不出」当成告警推给用户 */}
       {item.stale && (
         <details
           className="rounded-lg border border-line p-2 text-xs"
@@ -433,6 +462,7 @@ export function VisualContinuityItemCard({
       </details>
 
       <div className="flex flex-wrap items-center gap-2" data-actions="true">
+        {/* 资产 / 派生资产给保持与换身份；分镜、轨道只给重生成；旧数据另给修复入口（同为重生成） */}
         {isAsset && (
           <>
             <button
@@ -477,6 +507,7 @@ export function VisualContinuityItemCard({
         )}
       </div>
 
+      {/* 只在失败时给反馈；成功不弹提示，靠失效后重新取到的卡片反映结果 */}
       {outcome && !outcome.ok && (
         <p
           className="text-xs text-status-danger-fg"
@@ -495,8 +526,13 @@ export function VisualContinuityItemCard({
   );
 }
 
-/* ── data + actions container ────────────────────────────────────────────── */
+/* ── 数据与动作容器 ─────────────────────────────────────────────────────────── */
 
+/**
+ * 发一个写动作，把失败压成 `{ ok: false, code }`：不抛异常，调用方统一走卡片上的错误提示。
+ *
+ * `code` 依次取响应体的 `code`、`error`，都没有时用 `request_failed_<status>` 兜底。
+ */
 async function submit(
   path: string,
   body: Record<string, unknown>,
@@ -516,9 +552,11 @@ async function submit(
 }
 
 /**
- * Episode-scoped panel: reads the page's current rows and renders one card per
- * item. The query key is the row projection, so switching tabs (or the rows
- * themselves) refetches exactly what is displayed.
+ * 剧集范围的面板：读页面当前的行投影，一个目标一张卡。query key 里带 `targetIds` 拼成的串，所以切标签页
+ * （或行本身变化）都会按当前显示的内容重新取数。
+ *
+ * `targetIds` 为空时整块不渲染；读失败只显示一行「不可用」文案，不冒充空态。写动作成功后按固定前缀
+ * 失效相关查询（本面板、资产、分镜表、轨道、任务），让页面其他区块跟上。
  */
 export function VisualContinuityPanel({
   projectId,
@@ -534,6 +572,7 @@ export function VisualContinuityPanel({
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const idsKey = [...targetIds].join(",");
+  // 行投影进 query key：内容或顺序变了就重新取，面板不会显示上一次的行
   const query = useQuery({
     queryKey: ["visual-continuity", projectId, kind, idsKey],
     enabled: targetIds.length > 0,
@@ -545,6 +584,7 @@ export function VisualContinuityPanel({
   });
 
   const invalidate = () => {
+    // 动作会改动资产 / 分镜 / 轨道与任务，统一按前缀失效，顺序无关
     queryClient.invalidateQueries({ queryKey: ["visual-continuity", projectId] });
     queryClient.invalidateQueries({ queryKey: ["episode-assets", projectId] });
     queryClient.invalidateQueries({ queryKey: ["assets", projectId] });
@@ -554,6 +594,7 @@ export function VisualContinuityPanel({
   };
 
   const actionsFor = (item: VisualContinuityItemView): VisualContinuityActions => {
+    // 资产 / 派生资产走 assets/generate；分镜与轨道各自有生成路由
     const assetIds = item.targetKind === "asset" ? { assetIds: [item.targetId] } : {};
     const derivedAssetIds =
       item.targetKind === "derived_asset" ? { derivedAssetIds: [item.targetId] } : {};
@@ -598,6 +639,7 @@ export function VisualContinuityPanel({
         return outcome;
       },
       selectCandidate: async (candidateId, options) => {
+        // 需要确认的 gate：走 select 路由并带上确认来源，服务端据此记录人工介入
         const outcome = options.confirmed
           ? await submit(`/api/projects/${projectId}/media-candidates/${candidateId}/select`, {
               confirmed: true,
@@ -611,6 +653,7 @@ export function VisualContinuityPanel({
     };
   };
 
+  // 没有目标就不渲染：面板不把「页面没有行」当成加载或失败状态
   if (targetIds.length === 0) return null;
   if (query.isLoading) {
     return (

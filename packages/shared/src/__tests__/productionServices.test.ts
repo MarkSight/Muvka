@@ -20,10 +20,12 @@ import {
 import { adSeriesPlan, comicDramaPlan, gamePromoPlan } from "./fixtures/creativePlanFixtures.js";
 
 /**
- * C1 contract baseline (A-05): every production contract (CP / MP / RUN / QE /
- * PORTS) must round-trip through plain JSON without losing validation, accept
- * its documented fixtures and reject drift. Downstream groups build against
- * exactly these exports — copying types or patching with `any` is a C1 defect.
+ * C1 契约基线（A-05）：CP / MP / RUN / QE / PORTS 五组生产契约都要能过一遍纯 JSON 序列化
+ * 而不丢校验——接受文档里的正例 fixture，拒绝格式漂移。下游各域直接消费这些导出，
+ * 复制类型或用 `any` 打补丁都算 C1 缺陷。
+ *
+ * 与 `productionRun.test.ts`、`productionMedia.test.ts` 的分工：这里只钉「JSON 往返后校验与
+ * 快照哈希仍成立」，具体业务规则由那两个文件覆盖。fixture 的 id 与哈希都是固定字面量。
  */
 
 describe("C1 baseline: creative plans serialize per scenario", () => {

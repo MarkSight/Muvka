@@ -1,6 +1,6 @@
+/** 共享领域枚举与其 Zod schema，供任务、资产和生产流程复用。 */
 import { z } from "zod";
-
-/** Generation lifecycle shared by assets, images, storyboards, videos, audio. */
+/** 资产、图片、分镜、视频和音频共用的生成生命周期。 */
 export const GenerationState = z.enum([
   "idle",
   "queued",
@@ -15,17 +15,21 @@ export const ACTIVE_GENERATION_STATES = [
   "queued",
   "generating",
 ] as const satisfies readonly GenerationState[];
+/** 仍会占用活动生成队列的状态，供轮询和并发控制统一判断。 */
 export type ActiveGenerationState = (typeof ACTIVE_GENERATION_STATES)[number];
 
 const ACTIVE_GENERATION_STATE_SET: ReadonlySet<unknown> = new Set(ACTIVE_GENERATION_STATES);
 
+/** 判断未知状态是否属于仍在执行或排队的生成状态。 */
 export function isActiveGenerationState(state: unknown): state is ActiveGenerationState {
   return ACTIVE_GENERATION_STATE_SET.has(state);
 }
 
+/** 后台任务队列自身的状态；不与具体生成对象的生命周期混用。 */
 export const TaskState = z.enum(["pending", "running", "succeeded", "failed", "cancelled"]);
 export type TaskState = z.infer<typeof TaskState>;
 
+/** worker 可处理的任务类型；新类型需对应已注册的消费者。 */
 export const TaskType = z.enum([
   "creative_document_generation",
   "story_bible_generation",
@@ -41,11 +45,8 @@ export const TaskType = z.enum([
   "image_flow_generation",
   "video_prompt_generation",
   "video_generation",
-  // Creation-home generation (首页会话式生成与项目选择 D-007/D-022): one task
-  // type drives both modalities from the frozen generation request/attempt —
-  // private and project scopes share this queue with the legacy project path.
-  // Created server-side by the generations API (worker_internal), never by a
-  // page route or agent tool.
+  // 首页生成与项目选择共用同一种任务类型；私有与项目范围沿用同一队列。
+  // 任务由 generations API 在服务端创建，页面路由和 agent 工具不能直接创建。
   "creation_generation",
   "native_av_generation",
   "video_lipsync",
@@ -54,33 +55,33 @@ export const TaskType = z.enum([
   "voice_binding",
   "tts_generation",
   "export",
-  // --- Scenario-specific task types (Phase 1.2) ---
-  // video_course scenario
+  // 各场景专用的任务类型。
+  // video_course 场景。
   "lesson_plan_generation",
   "slide_generation",
   "avatar_generation",
-  // ad_series scenario
+  // ad_series 场景。
   "concept_generation",
   "variant_generation",
-  // game_video scenario
+  // game_video 场景。
   "level_generation",
   "gameplay_capture",
   "branch_design_generation",
   "branch_assembly",
-  // unified production runs: one enqueued unit of a ProductionRun operation
-  // (contracts.md RUN). Entrypoint opens when the production run worker is
-  // actually registered (E-06), never before.
+  // 统一生产流程中，一个已入队的 ProductionRun 操作单元。
+  // 只有生产运行 worker 注册后才开放入口，避免任务无人消费。
   "production_operation",
 ]);
 export type TaskType = z.infer<typeof TaskType>;
 
+/** 项目资产的语义类别，扩展类别按对应场景使用。 */
 export const AssetType = z.enum([
   "character",
   "scene",
   "prop",
   "clip",
   "audio",
-  // Phase 4.3: extended asset types for game/ad scenarios
+  // 游戏与广告场景扩展的资产类型。
   "environment",
   "weapon",
   "vehicle",
@@ -93,7 +94,7 @@ export const AssetType = z.enum([
 ]);
 export type AssetType = z.infer<typeof AssetType>;
 
-/** Derived-asset variation categories (outfit change, injured state, day/night …). */
+/** 衍生资产表达的变化维度，例如服装、伤势或昼夜状态。 */
 export const DerivationKind = z.enum([
   "outfit",
   "expression",
@@ -106,17 +107,11 @@ export const DerivationKind = z.enum([
 ]);
 export type DerivationKind = z.infer<typeof DerivationKind>;
 
-/**
- * Project-level script planning workspaces. Generated episode scripts are NOT
- * a workspace kind — they live as script_episodes rows (Project 1:N).
- */
+/** 项目级剧本规划工作区；生成后的集数剧本存于 script_episodes 行，不属于工作区类型。 */
 export const ScriptWorkspaceKind = z.enum(["skeleton", "strategy", "clip_plan"]);
 export type ScriptWorkspaceKind = z.infer<typeof ScriptWorkspaceKind>;
 
-/**
- * The five production workspaces. Each is scoped to one script episode
- * (ScriptEpisode 1:N workspace kinds), not to the project.
- */
+/** 五种制作工作区均绑定单个剧本集数，不能按项目级工作区解释。 */
 export const ProductionWorkspaceKind = z.enum([
   "shooting_plan",
   "asset_list",
@@ -126,7 +121,7 @@ export const ProductionWorkspaceKind = z.enum([
 ]);
 export type ProductionWorkspaceKind = z.infer<typeof ProductionWorkspaceKind>;
 
-/** Source kinds a video track reference can point at. */
+/** 视频轨道引用可指向的素材来源类别。 */
 export const VideoTrackReferenceKind = z.enum([
   "asset",
   "derived_asset",
@@ -135,10 +130,11 @@ export const VideoTrackReferenceKind = z.enum([
 ]);
 export type VideoTrackReferenceKind = z.infer<typeof VideoTrackReferenceKind>;
 
+/** 统一生成请求支持的模型模态。 */
 export const ModelKind = z.enum(["text", "image", "video", "tts"]);
 export type ModelKind = z.infer<typeof ModelKind>;
 
-/** Video prompt formats supported by the prompt builders. */
+/** 提示词构造器支持的视频输入格式。 */
 export const VideoPromptFormat = z.enum([
   "multi_reference",
   "first_frame",
@@ -150,6 +146,7 @@ export const VideoPromptFormat = z.enum([
 ]);
 export type VideoPromptFormat = z.infer<typeof VideoPromptFormat>;
 
+/** 分镜景别枚举，供规划与镜头描述共享。 */
 export const ShotSize = z.enum([
   "extreme_wide",
   "wide",
@@ -161,6 +158,7 @@ export const ShotSize = z.enum([
 ]);
 export type ShotSize = z.infer<typeof ShotSize>;
 
+/** 摄影机运动枚举，避免各消费方自行拼写运动名称。 */
 export const CameraMovement = z.enum([
   "static",
   "pan_left",
@@ -178,5 +176,6 @@ export const CameraMovement = z.enum([
 ]);
 export type CameraMovement = z.infer<typeof CameraMovement>;
 
+/** 当前界面支持的语言标识。 */
 export const Locale = z.enum(["en", "zh", "ja"]);
 export type Locale = z.infer<typeof Locale>;

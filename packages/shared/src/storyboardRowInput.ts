@@ -1,76 +1,40 @@
+/**
+ * 定义模型通过 `write_storyboard_rows` 写入单条分镜时使用的结构化契约。
+ * 结构化字段会在服务端组装成 `videoDesc`，再进入与旧捕获路径相同的归一化、素材解析和写入流程。
+ *
+ * 资产引用按场景、角色绑定、道具的顺序投影到 `associatedAssetsIds`，并按首次出现去重；旧拼写只在入口兼容。
+ * 本 schema 不查数据库，项目归属、资产类型和派生关系由写入路径校验。
+ */
 import { z } from "zod";
 import { CameraMovement, ShotSize } from "./enums.js";
 import { ShotContinuityStateSchema, StoryboardBlockingSchema } from "./storyboard.js";
 
-/**
- * The structured input contract for ONE storyboard shot the model writes via the
- * `write_storyboard_rows` tool — Phase 2 of the structured-output migration.
- *
- * This is the schema the provider constrains the model against (replacing the
- * Markdown-table / `<storyboardItem>` capture path). It is deliberately a clean,
- * typed surface: `shotSize`/`cameraMovement` are enums (no more fuzzy 景别/运镜
- * strings), identity fields are required, and lighting/colour are intentionally
- * absent (those come from the referenced scene asset, never the shot).
- *
- * `videoDesc` sub-structure is assembled server-side from these flat fields via
- * {@link storyboardRowInputToWriteRow}; the row then flows through the same
- * normalize + asset-resolve + upsert pipeline as the legacy capture path.
- *
- * ## Strongly typed asset references (D-006)
- *
- * A row describes its references structurally instead of listing opaque ids:
- * `sceneAssetId` (the location asset), `characterBindings` (which concrete asset
- * plays each character, see {@link StoryboardCharacterBindingSchema}),
- * `propAssetIds` (props that physically appear), `blocking` (the spatial layout,
- * reusing {@link StoryboardBlockingSchema}) and `continuityState` (durable
- * continuity facts, reusing {@link ShotContinuityStateSchema}).
- *
- * `associatedAssetsIds` is therefore CANONICAL-PROJECTED, never authored:
- * {@link projectStoryboardRowAssociatedAssetIds} derives it deterministically as
- * scene → characters (binding order) → props (list order), deduped by first
- * occurrence. An explicit `associatedAssetsIds` is still accepted — legacy rows
- * keep working — but when the row also carries structured references it must be
- * exactly the projected list (same ids, same order); anything else is a
- * deterministic Zod issue rather than a silently ignored duplicate.
- *
- * The schema never queries the database: it can prove structure (duplicate
- * character/prop ids, derived-vs-base contradictions, projection agreement) but
- * NOT project ownership — project scope, asset type and the real derived/base
- * relation are validated by the write path (T-E03-F02-015).
- *
- * Backward-compatible field: accepts the old misspelling `associateAssetsIds`
- * and normalises it to `associatedAssetsIds` (the canonical name). Both are
- * accepted at parse time; the output always uses `associatedAssetsIds`.
- */
-
-/** A referenced asset id: non-empty, trimmed, bounded (the DB validates existence). */
+/** 资产 ID 必须去空白且长度受限；是否存在由数据库写入路径校验。 */
 const StoryboardRowAssetIdSchema = z.string().trim().min(1).max(200);
 
 /**
- * One character's cast binding for a single shot: the character it plays
- * (`characterAssetId`) and the concrete asset used for it in this shot
- * (`effectiveAssetId`). An absent `effectiveAssetId` means the character's own
- * base asset plays it, so `effectiveAssetKind` must then be `"asset"`; a
- * `"derived_asset"` binding (costume/expression variant) must name the derived
- * id explicitly. Whether that derived asset really belongs to this character is
- * a write-path (database) check.
+ * 单个镜头中的角色与实际出镜资产绑定。未提供 `effectiveAssetId` 时使用角色基础资产，类型必须为 `asset`；
+ * 派生资产必须显式提供 ID，且其归属由写入路径查询数据库确认。
  */
 export const StoryboardCharacterBindingSchema = z
   .object({
     characterAssetId: StoryboardRowAssetIdSchema,
+    /** 本镜头实际使用的资产；省略时回落到 `characterAssetId` 基础资产。 */
     effectiveAssetId: StoryboardRowAssetIdSchema.optional(),
+    /** `effectiveAssetId` 的资产类型；回落到基础资产时必须为 `asset`。 */
     effectiveAssetKind: z.enum(["asset", "derived_asset"], {
       required_error:
         'effectiveAssetKind is required on every characterBinding ("asset" for the base asset, "derived_asset" for a variant)',
       invalid_type_error: 'effectiveAssetKind must be "asset" or "derived_asset"',
     }),
-    /** free-text state of this character in this shot (costume/injury/held item note) */
+    /** 当前镜头中的服装、伤情或持物说明。 */
     stateNote: z.string().trim().max(1_000).default(""),
   })
   .strict();
+/** 通过 schema 校验的单角色出镜绑定。 */
 export type StoryboardCharacterBinding = z.infer<typeof StoryboardCharacterBindingSchema>;
 
-/** The structured reference fields {@link projectStoryboardRowAssociatedAssetIds} projects. */
+/** `projectStoryboardRowAssociatedAssetIds` 用于生成规范资产顺序的输入字段。 */
 export interface StoryboardRowStructuredAssetRefs {
   sceneAssetId?: string | undefined;
   characterBindings?: readonly StoryboardCharacterBinding[] | undefined;
@@ -78,12 +42,8 @@ export interface StoryboardRowStructuredAssetRefs {
 }
 
 /**
- * The canonical projected id order for a row's structured references:
- * `sceneAssetId` → each binding's EFFECTIVE id (`effectiveAssetId`, falling back
- * to `characterAssetId`) in binding order → `propAssetIds` in list order.
- *
- * Deduped by first occurrence, so the same asset named twice yields exactly one
- * entry at its earliest position. Pure and deterministic — no DB, no sorting.
+ * 按场景资产、角色有效资产（绑定顺序）、道具列表顺序生成关联 ID。
+ * 首次出现时保留并去重；不查询数据库，也不重排输入。
  */
 export function projectStoryboardRowAssociatedAssetIds(
   row: StoryboardRowStructuredAssetRefs,
@@ -103,82 +63,74 @@ export function projectStoryboardRowAssociatedAssetIds(
   return ids;
 }
 
+/** 比较两个资产 ID 列表是否逐项同序相等。 */
 function sameAssetIdList(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
+/** 分镜写入主体契约；结构化资产引用与旧版显式 ID 列表必须一致。 */
 const StoryboardRowInputSchemaBase = z
   .object({
-    /** scene number this shot belongs to */
+    /** 所属场次编号。 */
     sceneNo: z.number().int().nonnegative(),
-    /** zero-based shot order within the scene */
+    /** 场次内从 0 开始的镜头顺序。 */
     order: z.number().int().nonnegative(),
+    /** 镜头时长，单位秒。 */
     durationSec: z.number().positive().default(3),
-    /** which video track this shot groups into; null = ungrouped */
+    /** 所属视频轨；null 表示不分组。 */
     trackId: z.string().nullable().default(null),
     /**
-     * The keyframe image-generation prompt. May be "" in text-only modes where no
-     * still is produced; distinct from `videoDescription` (the motion text).
+     * 关键帧图像生成提示词。纯文本模式可为空；它与描述运动的 `videoDescription` 分开保存。
      */
     visualPrompt: z.string().default(""),
     /**
-     * The video motion/action description fed to video generation (maps to
-     * `videoDesc.visual`). Physical, no lighting/colour words.
+     * 提供给视频生成的运动与动作描述，写入 `videoDesc.visual`；只写可见动作，不写光线或颜色。
      */
     videoDescription: z.string().default(""),
-    /** spoken/subtitle line shown over the shot, "" if none */
+    /** 镜头上的对白或字幕；空字符串表示没有文案。 */
     subtitle: z.string().default(""),
     shotSize: ShotSize.optional(),
     cameraMovement: CameraMovement.optional(),
-    /** scene / location name */
+    /** 场景或地点名称。 */
     scene: z.string().default(""),
-    /** continuous physical action chain for the shot */
+    /** 镜头中连续发生的可见角色动作。 */
     characterAction: z.string().default(""),
-    /** concrete diegetic sounds (environment + action); no music */
+    /** 环境与动作产生的画内音效，不包含配乐。 */
     soundEffects: z.array(z.string()).default([]),
     emotion: z.string().default(""),
-    /**
-     * Structured dialogue lines. Optional: when omitted the line is derived from
-     * `subtitle`. Provide it to attribute a speaker or a character asset.
-     */
+    /** 可选的结构化台词；省略时由 `subtitle` 推导，提供后可绑定说话人与角色资产。 */
     dialogue: z
       .array(
         z.object({
           characterAssetId: z.string().nullable().default(null),
           speaker: z.string().default(""),
           line: z.string(),
-          /** dialogue | narration | inner_voice */
+          /** 对白、旁白或内心独白类型。 */
           kind: z.string().default("dialogue"),
         }),
       )
       .optional(),
     /**
-     * Canonical list of asset ids referenced in this shot. Projected from the
-     * structured fields below (see the file header); an explicit value is only
-     * accepted when it equals that projection, or when the row carries no
-     * structured references at all (legacy rows).
+     * 本镜头引用资产的规范 ID 列表。存在结构化引用时必须与投影结果完全同序；
+     * Legacy: 只有旧行没有结构化引用时才沿用这份列表，新写入一律由结构化字段重建。
      */
     associatedAssetsIds: z.array(z.string()).optional(),
-    /** the scene/location asset this shot plays in */
+    /** 镜头发生地点对应的场景资产。 */
     sceneAssetId: StoryboardRowAssetIdSchema.optional(),
-    /** which concrete asset plays each character, in cast order */
+    /** 按出场顺序记录每个角色实际使用的资产。 */
     characterBindings: z.array(StoryboardCharacterBindingSchema).max(32).default([]),
-    /** prop assets that physically appear in this shot, in appearance order */
+    /** 按出现顺序列出镜头中实际出现的道具资产。 */
     propAssetIds: z.array(StoryboardRowAssetIdSchema).max(32).default([]),
     /**
-     * Spatial blocking layout. Reuses the storyboard-blocking contract verbatim;
-     * `{}` is the legal "no blocking data" value. Actor→asset correspondence is
-     * validated by the write path, not here.
+     * 空间调度沿用分镜布局契约；空对象表示未提供调度。角色与资产的对应关系由写入路径验证。
      */
     blocking: StoryboardBlockingSchema.optional(),
     /**
-     * Durable continuity facts for this shot (time/weather, per-character
-     * costume/injury/held props, predecessor shot, allowed changes). Reuses the
-     * versioned {@link ShotContinuityStateSchema}; `{}` means "unavailable"
-     * (legacy rows), never a pass.
+     * 当前镜头的持续性事实，包括时段、天气、角色状态、前镜头与获准变化。空对象表示旧数据不可用，不代表通过。
      */
     continuityState: ShotContinuityStateSchema.optional(),
   })
+  // 不允许只含元数据的空镜头行写入，避免生成链路得到没有画面信息的记录。
   .superRefine((row, ctx) => {
     const hasShotContent = [
       row.visualPrompt,
@@ -195,6 +147,7 @@ const StoryboardRowInputSchemaBase = z
       });
     }
   })
+  // 先检查重复引用，再检查投影列表，错误路径能指向具体绑定或道具项。
   .superRefine((row, ctx) => {
     const seenCharacters = new Set<string>();
     row.characterBindings.forEach((binding, index) => {
@@ -250,8 +203,7 @@ const StoryboardRowInputSchemaBase = z
     }
   })
   .transform((row) => {
-    // Canonical projection: structured references win and are deduped; a row
-    // without structured references keeps its own (legacy) list untouched.
+    // 有结构化引用时重建规范顺序；没有引用时保留旧行自带的 ID 列表。
     const projectedIds = projectStoryboardRowAssociatedAssetIds(row);
     return {
       ...row,
@@ -259,12 +211,7 @@ const StoryboardRowInputSchemaBase = z
     };
   });
 
-/**
- * Pre-process step that normalises the old misspelled field name
- * `associateAssetsIds` to the canonical `associatedAssetsIds` so the base
- * schema only needs to know about the canonical name. Renaming here also means a
- * legacy-spelled list takes part in the structured-reference agreement check.
- */
+/** 将遗留拼写改为规范字段名，使旧 ID 列表也参与结构化引用一致性校验。 */
 export const StoryboardRowInputSchema = z.preprocess((input) => {
   if (typeof input === "object" && input !== null) {
     const { associateAssetsIds, ...data } = input as Record<string, unknown>;
@@ -276,22 +223,13 @@ export const StoryboardRowInputSchema = z.preprocess((input) => {
   return input;
 }, StoryboardRowInputSchemaBase);
 
+/** 通过预处理与主体 schema 校验后的分镜写入数据。 */
 export type StoryboardRowInput = z.infer<typeof StoryboardRowInputSchemaBase>;
 
 /**
- * Convert a validated structured row into the loose shape the storyboards write
- * pipeline (`normalizeStoryboardInput`) consumes. Enum fields (`shotSize`,
- * `cameraMovement`) and `soundEffects`/`emotion` are placed INSIDE `videoDesc`
- * so the lossy Chinese/English string normalizers are bypassed — a validated
- * `medium_close` must survive intact, not be re-classified to `close_up`.
- *
- * `continuityState` likewise travels inside `videoDesc` (where
- * `VideoDescSchema` owns it, and where `normalizeStoryboardInput` preserves
- * unknown sub-keys). `sceneAssetId` / `characterBindings` / `propAssetIds` /
- * `blocking` stay top-level for the write path to validate and persist;
- * `associatedAssetsIds` is already the canonical projection, in join order.
- * Absent / empty structured fields are omitted so a legacy row stays
- * distinguishable from a structured row with nothing to project.
+ * 将校验后的结构化行转换为分镜写入管线接受的宽松对象。
+ * 枚举和连续性数据放进 `videoDesc`，绕过可能有损的中英文文本归一化；资产绑定和空间调度保留在顶层交由写入路径验证。
+ * 空结构字段省略，以便下游区分旧行与没有引用的结构化行。
  */
 export function storyboardRowInputToWriteRow(row: StoryboardRowInput): Record<string, unknown> {
   return {

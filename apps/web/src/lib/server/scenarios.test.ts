@@ -10,12 +10,14 @@ import {
   saveScenarioConfig,
 } from "./scenarios";
 
+/** 每个用例一套空的 :memory: 库，跑完迁移即可用。 */
 function makeDb() {
   const db = createDb(":memory:");
   runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
   return db;
 }
 
+/** 自定义场景 fixture：阶段、对象图、评审门都自成一系，用来验证「数据库行优先于内置」。 */
 const CUSTOM: ScenarioConfig = {
   id: "teaching_video",
   name: "Teaching video",
@@ -94,7 +96,7 @@ describe("resolveProjectScenario", () => {
     expect(scenario.stageGraph.nodes.map((node) => node.id)).toEqual(["lesson_video"]);
     expect(scenario.capabilityBindings[0]?.providerKinds).toEqual(["video"]);
     expect(scenario.reviewGates[0]?.objectIds).toEqual(["lesson", "slide", "video_track"]);
-    // Custom scenarios show plain text, not i18n keys.
+    // 自定义场景显示原文，不用 i18n key。
     expect(scenario.nameKey).toBeUndefined();
   });
 
@@ -110,7 +112,7 @@ describe("resolveProjectScenario", () => {
     const scenario = resolveProjectScenario(db, "comic_drama");
     expect(scenario.name).toBe("Comic override");
     expect(scenario.stages.map((s) => s.id)).toEqual(["novel"]);
-    // Overridden builtins display the admin text, not the i18n default.
+    // 被覆盖的内置场景显示后台配置的文案，不显示 i18n 默认文案。
     expect(scenario.nameKey).toBeUndefined();
   });
 
@@ -125,7 +127,7 @@ describe("resolveProjectScenario", () => {
 
   it("D4: a row whose composed stages are empty falls back to comic_drama entirely", () => {
     const db = makeDb();
-    // Bypass save validation to simulate catalog evolution stranding a row.
+    // 绕过保存校验，模拟目录演进后遗留的孤儿行。
     db.insert(scenarioConfigs)
       .values({
         id: "stranded",
@@ -180,13 +182,12 @@ describe("resolveCreatableScenario (D6)", () => {
   it("allows published+available scenarios and blocks unpublished ones", () => {
     const db = makeDb();
     expect(resolveCreatableScenario(db, "comic_drama")?.id).toBe("comic_drama");
-    // The brief-sourced templates ship published — they run the same entity
-    // chain as comic_drama and are creatable.
+    // 随仓库发布的模板场景默认就是 published，跑的是与 comic_drama 同一套实体链，可以创建。
     expect(resolveCreatableScenario(db, "video_course")?.id).toBe("video_course");
     expect(resolveCreatableScenario(db, "ad_series")?.id).toBe("ad_series");
     expect(resolveCreatableScenario(db, "game_video")).toBeNull();
     expect(resolveCreatableScenario(db, "game_promo")?.id).toBe("game_promo");
-    // Unpublishing a builtin still closes its creation entry.
+    // 把内置场景下架后，创建入口同样关闭。
     saveScenarioConfig(db, {
       ...(listScenarioSummaries(db).find((s) => s.config.id === "video_course")
         ?.config as ScenarioConfig),
@@ -332,7 +333,7 @@ describe("deleteScenarioConfig (D9 reset/delete)", () => {
     expect(deleteScenarioConfig(db, "comic_drama")).toBe(false);
     saveScenarioConfig(db, { ...CUSTOM, id: "comic_drama" });
     expect(deleteScenarioConfig(db, "comic_drama")).toBe(true);
-    // Reset restores the builtin default composition.
+    // 重置后回到内置的默认组合；8 是内置 comic_drama 的阶段数，定义见 scenarios/registry.ts。
     const scenario = resolveProjectScenario(db, "comic_drama");
     expect(scenario.stages.length).toBe(8);
     expect(scenario.nameKey).toBe("scenario_comic_drama");

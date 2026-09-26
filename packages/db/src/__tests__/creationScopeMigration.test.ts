@@ -1,3 +1,20 @@
+/**
+ * 创建作用域（`creation_scopes`）加列迁移与回填的回归守卫。
+ *
+ * 为何这么测：旧库要能就地升级，就必须先按上一版迁移建好、灌入旧形状数据，再用当前迁移升级；
+ * 只在当前 schema 上插数据测不出这条路径。fixture 会按 `packages/db/drizzle/meta/_journal.json`
+ * 里 `idx <= 9` 的条目拼出一个上一版的迁移目录，让 SQLite 从旧形状升上来，并断言旧列一个不少
+ * （drizzle 目录是冻结文件，这里只读不写）。
+ * 守护的契约（设计 `docs/designs/2026-09-11-首页会话式生成与项目选择.md` D-022）：
+ *   1. 新库零回填债：`creation_scopes` 为空，回填报告各项计数为 0，不凭空造 private 作用域。
+ *   2. 旧库升级：每个项目建一条 `project` 作用域（id 形如 `scs-proj-<projectId>`），并给
+ *      tasks/media_candidates 投影 `scope_id`；旧列全部保留。
+ *   3. 回填幂等且自愈：作用域行被删掉后重跑，用同一确定性 id 重建，不产生重复或猜测。
+ *   4. 解析不到项目的遗留 `projectId` 只记 `tasksUnknownProject`/`candidatesUnknownProject`
+ *      并在 missingScope 里体现，绝不造 private 作用域顶替。
+ * fixture 说明：旧库数据用一条 SQL 插入，id 取 `t1`/`c1` 这类固定值，时间戳取 20、30 等固定值；
+ * 临时迁移目录用 `mkdtempSync` 建，`afterEach` 逐个删除。
+ */
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,11 +34,15 @@ interface Journal {
   entries: { idx: number; tag: string }[];
 }
 
+/** 读 drizzle 的迁移清单（冻结文件），拿 `entries` 列表用。 */
 function journal(): Journal {
   return JSON.parse(readFileSync(join(drizzleDir, "meta", "_journal.json"), "utf8")) as Journal;
 }
 
-/** Migrations folder as of the previous release (before creation home, idx <= 9). */
+/**
+ * 拼一个上一版发布时的迁移目录：只复制 `idx <= 9` 的 SQL 与其清单。
+ * 目录交给 `runMigrations` 使用，调用方负责在 `afterEach` 里清理。
+ */
 function previousReleaseMigrations(): string {
   const folder = mkdtempSync(join(tmpdir(), "markartland-scope-legacy-"));
   temporaryFolders.push(folder);
@@ -37,6 +58,7 @@ function previousReleaseMigrations(): string {
   return folder;
 }
 
+/** 绕过 drizzle 直接查真实表结构，断言的是升级后库里的列，不是 ORM 定义。 */
 function columnNames(db: MarkArtLandDb, table: string): string[] {
   return (db.$client.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
     (column) => column.name,
@@ -44,6 +66,7 @@ function columnNames(db: MarkArtLandDb, table: string): string[] {
 }
 
 describe("creation scope additive migration and backfill", () => {
+  /** 临时目录用完就删；用例失败也不留残留。 */
   afterEach(() => {
     while (temporaryFolders.length)
       rmSync(temporaryFolders.pop()!, { recursive: true, force: true });
@@ -71,7 +94,7 @@ describe("creation scope additive migration and backfill", () => {
 
   it("backfills project scopes and scope projections from a real legacy schema with two users", () => {
     const db = createDb(":memory:");
-    // Build the database exactly as the previous release shipped it.
+    // 完全按上一版发布的样子建库：旧迁移目录 + 旧形状数据。
     runMigrations(db, previousReleaseMigrations());
     db.$client.exec(`
       INSERT INTO users (id, name, password_hash, role, locale, created_at) VALUES
@@ -87,7 +110,7 @@ describe("creation scope additive migration and backfill", () => {
         ('c1', 'p1', 'asset', 'a1', 'image', 'idle', 30),
         ('c2', 'p2', 'storyboard', 'sb1', 'video', 'idle', 31);
     `);
-    // Legacy columns carry no scope projection yet.
+    // 旧列里还没有作用域投影。
     expect(columnNames(db, "tasks")).not.toContain("scope_id");
     expect(columnNames(db, "media_candidates")).not.toContain("scope_id");
 
@@ -116,7 +139,7 @@ describe("creation scope additive migration and backfill", () => {
     expect(taskScope("t2")).toBe("scs-proj-p2");
     expect(candidateScope("c1")).toBe("scs-proj-p1");
     expect(candidateScope("c2")).toBe("scs-proj-p2");
-    // Additive migration keeps every legacy column intact.
+    // 加列迁移不动任何旧列。
     for (const column of ["project_id", "retry_count", "max_retries", "payload"]) {
       expect(columnNames(db, "tasks")).toContain(column);
     }
@@ -134,8 +157,7 @@ describe("creation scope additive migration and backfill", () => {
       INSERT INTO projects (id, user_id, name, created_at, updated_at) VALUES ('p1', 'u1', 'Drama A', 10, 10);
       INSERT INTO tasks (id, project_id, type, state, payload, created_at) VALUES ('t1', 'p1', 'video_generation', 'pending', '{}', 20);
     `);
-    // runMigrations (current release) performs the backfill inline; the
-    // explicit hook is a no-op once the projection is consistent.
+    // `runMigrations`（当前版本）会就地完成回填；投影一致时，显式调用的回填钩子是空操作。
     runMigrations(db, drizzleDir);
     const settled = ensureCreationScopeBackfill(db);
     expect(settled).toEqual({
@@ -148,9 +170,8 @@ describe("creation scope additive migration and backfill", () => {
       candidatesMissingScope: 0,
     });
 
-    // Simulate a pre-migration crash artifact: scope row gone. A rerun must
-    // rebuild it under the same deterministic id, which revalidates the
-    // existing projection — without duplicates or guesses.
+    // 模拟迁移中途崩溃留下的残骸：作用域行没了。重跑必须用同一确定性 id 重建，
+    // 并顺带复核已有投影——既不重复也不猜测。
     db.$client.exec("DELETE FROM creation_scopes WHERE id = 'scs-proj-p1'");
     const healed = ensureCreationScopeBackfill(db);
     expect(healed.projectScopesCreated).toBe(1);
@@ -184,7 +205,7 @@ describe("creation scope additive migration and backfill", () => {
     expect(report.tasksBackfilled).toBe(1);
     expect(report.tasksUnknownProject).toBe(1);
     expect(report.tasksMissingScope).toBe(1);
-    // No private scope was fabricated for the dangling row.
+    // 悬空行没有对应项目，不造 private 作用域顶替。
     const privateScopes = db.$client
       .prepare("SELECT COUNT(*) AS count FROM creation_scopes WHERE kind = 'private'")
       .get() as { count: number };

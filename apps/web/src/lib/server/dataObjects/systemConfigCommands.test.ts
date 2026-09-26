@@ -158,11 +158,11 @@ describe("system config commands", () => {
       .from(providerConfigs)
       .where(eq(providerConfigs.providerId, provider.id))
       .all();
-    // Three independent rows — one per tier/owner — not one row overwritten by the next call.
+    // 三行互相独立（系统一份 + 每个用户一份），后一次保存不会覆盖前一次。
     expect(rows).toHaveLength(3);
     expect(new Set(rows.map((r) => r.userId))).toEqual(new Set([null, "usr_a", "usr_b"]));
 
-    // D5: admin's system-tier view (isNull(userId)) never surfaces a personal row.
+    // D5：管理端的系统层视图（`isNull(userId)`）不出现个人行。
     const systemRows = db
       .select()
       .from(providerConfigs)
@@ -171,7 +171,7 @@ describe("system config commands", () => {
     expect(systemRows).toHaveLength(1);
     expect(systemRows[0]?.userId).toBeNull();
 
-    // D7: deleting one user's personal row never touches another user's or the system's.
+    // D7：删掉某个用户的个人行，不影响其他用户和系统行。
     deleteProviderConfig(db, provider.id, "usr_a");
     const remaining = db
       .select()
@@ -180,7 +180,7 @@ describe("system config commands", () => {
       .all();
     expect(remaining.map((r) => r.userId).sort()).toEqual([null, "usr_b"].sort());
 
-    // Deleting again (already gone) is a no-op, not an error.
+    // 再删一次（已经不存在）是无操作，不报错。
     expect(() => deleteProviderConfig(db, provider.id, "usr_a")).not.toThrow();
   });
 
@@ -195,8 +195,7 @@ describe("system config commands", () => {
     ).toThrow(MissingRequiredProviderInputs);
     expect(db.select().from(providerConfigs).all()).toHaveLength(0);
 
-    // A complete save lands, and re-saving just the base URL passes because the
-    // stored key is merged back in before the required check.
+    // 完整保存能落库；只重存 baseUrl 也能通过，因为必填校验前会把已存的 key 合回来。
     upsertProviderConfig(db, provider, {
       inputValues: { apiKey: "k", baseUrl: "https://a.test/v1" },
     });
@@ -222,15 +221,15 @@ describe("system config commands", () => {
       .where(eq(providerConfigs.id, row().id))
       .run();
 
-    // Unrelated save (model list) must not void the verdict.
+    // 改模型列表这类无关保存不得作废测试结论。
     upsertProviderConfig(db, provider, { enabledModels: ["m1"] });
     expect(row().lastTestOk).toBe(true);
 
-    // Re-saving the same values must not void it either.
+    // 原样重存同一组值也不作废。
     upsertProviderConfig(db, provider, { inputValues: { apiKey: "k1" } });
     expect(row().lastTestOk).toBe(true);
 
-    // A credential change does — even though the stored ref shape is identical.
+    // 凭证变了就作废，即使存下来的引用形状完全一样。
     upsertProviderConfig(db, provider, { inputValues: { apiKey: "k2" } });
     expect(row().lastTestAt).toBeNull();
     expect(row().lastTestOk).toBeNull();
@@ -242,7 +241,7 @@ describe("system config commands", () => {
     upsertProviderConfig(db, provider, {
       inputValues: { apiKey: "k1", baseUrl: "https://a.test/v1" },
     });
-    // Clearing the key while a stale draft still carries the masked marker.
+    // 前端草稿还带着掩码标记时清空 key。
     upsertProviderConfig(db, provider, {
       inputValues: { apiKey: "•••" },
       clearKeys: ["apiKey"],
@@ -405,7 +404,7 @@ describe("D-004 冻结工作流身份绑定", () => {
       const center = new TaskCenter(db, {
         onTaskChange: ({ task }) => applyTaskTerminalEffects(db, task),
       });
-      // scope id comes from the thread's scope; resolve it for the projection.
+      // scope id 取自线程的 scope，任务投影需要它。
       const threadScopeId = db.select().from(creationScopes).all().at(-1)!.id;
       return center.create(
         creationGenerationTaskInput(
@@ -418,8 +417,7 @@ describe("D-004 冻结工作流身份绑定", () => {
       );
     }
 
-    /** Simulate the recovery re-dispatch of the same attempt after a crash:
-     * request back to accepted, attempt back to created, slot to placeholder. */
+    /** 模拟崩溃后恢复重派同一个 attempt：请求回到 accepted、尝试回到 created、槽位回到 placeholder。 */
     function resetForRedispatch(requestId: string, attemptId: string) {
       db.update(generationRequests)
         .set({ state: "accepted" })

@@ -1,37 +1,40 @@
 "use client";
 
-import "./creationHome.css";
-
 /**
- * Creation home shell (首页会话式生成与项目选择 D-001/D-010/D-011/D-012,
- * T-E06-F01-031) + left creation session rail wiring (D-005, T-E06-F05-035)
- * + central workspace wiring (D-001/D-002/D-003, T-E06-F02-032/033/034)
- * + timeline / asset picker / asset inspector wiring (T-E06-F07-037/038).
+ * 创作首页（`/`）的外壳：四档响应式布局、两个互斥抽屉，以及会话列表与中央工作区的取数接线。
  *
- * 20260912 创作首页视觉重设计（修正版）: the session rail keeps its D-011
- * persistent geometry (248px/232px columns, 72px icon rail on tablet, drawer
- * below 768 — only visual polish); the asset inspector is a 360px overlay
- * slide-over at every tier, default collapsed, toggled from the top bar. The
- * composer renders inside the new glass card frame with upload/reference
- * quick actions.
+ * UI owner：本文件是首页外壳的 owner，管布局骨架、抽屉互斥、react-query 数据与生成流订阅。
+ * 中央工作区、左栏会话列表、右侧资产检查器分别归 `CreationWorkspace`、`CreationSessionRail`、
+ * `CreationAssetInspector`，这里只按 D-012 的组件树传 props；`children` 与 `inspector` 两个插槽
+ * 留给调用方覆盖默认组合。
  *
- * The shell owns exactly three things:
- *   1. the four-tier responsive layout — geometry lives in creationHome.css,
- *      tier decisions in viewportModel.ts (no `window.innerWidth` branching
- *      anywhere else);
- *   2. drawer mutual exclusion — history and assets never open together;
- *   3. session list + workspace data — react-query owns `GET
- *      /api/creation/threads`, `GET /api/projects`, the C-003 request
- *      digests and the C-007 asset pages; the validate/submit/archive fetch
- *      implementations live in lib/client/creationHomeClient.ts and are
- *      orchestrated here, so CreationWorkspace / GenerationComposer /
- *      CreationTimeline / AssetPicker / CreationAssetInspector stay
- *      props-driven (D-012).
+ * 数据通道：query key 的 owner 在这里——`creationThreads`、`creationModelCatalog`、
+ * `creationTimeline`、`creationAssets`、`creationRecords`、`creationSpaceAssets`，外加共享的
+ * 当前用户（`currentUserQueryOptions`）与项目摘要（`projectSummariesQueryOptions`）。会话列表与
+ * 改名/收藏/删除直接走 `lib/api` 的 `api()`（拉列表的地址由 `sessionRailModel` 拼），其余取数实现
+ * 都在 `lib/client/creationHomeClient.ts`。进行中的请求另外开流：`getGenerationStreamClient` 按
+ * request id 订阅 `/api/generations/[requestId]/stream`，事件到达即失效时间线缓存；流没连上时用
+ * 2500ms 轮询兜底（只在存在 `accepted`/`queued`/`running` 请求时开）。
  *
- * The central slot keeps accepting `children` (custom content wins over the
- * default workspace); the asset inspector slot (`inspector`) falls back to
- * the default CreationAssetInspector + AssetPicker composition when absent.
+ * 状态：身份取数失败渲染整页 `ErrorPage`；未登录跳 `/login`，不渲染首页。会话、记录、资产列表的
+ * loading / empty / error 由各子组件显示；提交、上传、归档、流连接各有 pending 标记。没有单独的
+ * 权限拒绝状态——项目权限由服务端按请求判定，无权项目在架子上显示为禁用卡片。
+ *
+ * 响应式：档位只有一个来源 `viewportModel`（desktop ≥1440 / laptop ≥1024 / tablet ≥768 /
+ * mobile <768，断点值与 `creationHome.css` 的媒体查询逐字一致，别处不得再读 `window.innerWidth`）。
+ * 左栏除 mobile 外常驻，mobile 变抽屉并在顶栏多出历史切换按钮；资产检查器各档都是覆盖式滑出。
+ * 触控专有分支只有 mobile 那套抽屉 + 遮罩：打开时焦点移入面板、背景 inert、关闭后焦点回触发点。
+ *
+ * 动画：本文件不定义动画；常驻过渡与 `prefers-reduced-motion` 降级都在 `creationHome.css`。
+ *
+ * 不变量：被 `apps/web/src/components/home/CreationHomeShell.test.tsx` 按源码文本扫描——它要求
+ * 源码里保留反馈发布（`useFeedbackStore.getState().notify`、`notifyHomeOperationError`）、
+ * `<ErrorPage` 与焦点管理那几处接线，并断言上一版页面级错误横幅的三个字面量（横幅变量名、旧按钮
+ * 配色类名、旧英文提示）不得再出现；改注释时不要把这些字面量带回来。
+ * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-001、D-002、D-005、D-010～D-012）
  */
+
+import "./creationHome.css";
 
 import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
 import { ErrorPage } from "@/components/ErrorPage";
@@ -161,26 +164,35 @@ import {
   useViewportTier,
 } from "./viewportModel";
 
-/** Fields the rail needs from the `GET /api/creation/threads` DTO (T026). */
+/**
+ * `GET /api/creation/threads` DTO 里左栏用到的那几个字段（T026）。
+ *
+ * 与 `sessionRailModel` 的 `SessionRailItem` 同口径，两处改动要同步。
+ */
 interface CreationThreadSummary {
+  /** 会话 id；与 `lastSubmittedAt` 一起构成 D-005 的稳定排序键。 */
   id: string;
+  /** 展示标题；用户改过名之后不再被自动标题覆盖。 */
   title: string;
+  /** 会话作用域；首次提交落库后不可变（D-004）。 */
   scopeKind: "private" | "project";
+  /** 项目会话的项目 id；私人会话为 null。 */
   projectId: string | null;
+  /** 最近一次有效提交时间，epoch 毫秒；排序主键。 */
   lastSubmittedAt: number;
+  /** 软删时间，epoch 毫秒；0 表示未删，软删行由 `visibleSessions` 在展示层丢掉（D-015）。 */
   deletedAt: number;
+  /** 是否收藏；只影响左栏行的书签状态。 */
   favorite: boolean;
 }
 
+/** 会话列表的 query key 前缀；失效整族列表（含各搜索词）时只用它。 */
 const THREADS_QUERY_KEY = "creationThreads";
 
 /**
- * F-019/D-009: cross-region operation errors go to the shared Feedback owner
- * (the same store the project pages publish to) instead of a page-local banner.
- * `mergeKey` collapses a repeated failure of the same operation into one toast
- * instead of stacking duplicates; field-level capability conflicts stay inside
- * the composer (they are not routed through here). A blank message falls back to
- * the merge key so the store's non-empty-message contract always holds.
+ * F-019/D-009：跨区操作错误发到共享的 Feedback owner（项目页用的是同一个 store），不用页面局部
+ * 横幅。`mergeKey` 让同一种操作的重复失败合成一条提示，而不是叠一摞；字段级能力冲突留在 composer
+ * 里显示，不走这里。消息为空时退回 `mergeKey`，维持 store 对「消息非空」的要求。
  */
 export function notifyHomeOperationError(message: string, mergeKey: string): void {
   useFeedbackStore.getState().notify({
@@ -190,7 +202,7 @@ export function notifyHomeOperationError(message: string, mergeKey: string): voi
   });
 }
 
-/** Rail brand: the product name, or its logo mark in the icon column. */
+/** 左栏品牌位：展开时显示产品名，收成图标列时显示 logo 字符。 */
 function HomeRailBrand() {
   const { t } = useI18n();
   const { collapsed } = useSidebarSlot();
@@ -209,8 +221,7 @@ function HomeRailBrand() {
 }
 
 /**
- * Rail primary actions: new session first, the projects entry right below —
- * outside the brand row, so the collapse toggle never squeezes it.
+ * 左栏的主操作：新建会话在前，项目入口紧随其后——都放在品牌行之外，折叠开关挤不到它。
  */
 function HomeRailActions({ onNewThread }: { onNewThread: () => void }) {
   const { t } = useI18n();
@@ -231,6 +242,13 @@ function HomeRailActions({ onNewThread }: { onNewThread: () => void }) {
   );
 }
 
+/**
+ * 首页外壳：渲染顶栏、左栏会话列表、中央工作区与右侧检查器，并持有它们的共享状态。
+ *
+ * 由 `app/page.tsx` 挂在 `/` 上。首帧的档位与活动会话可用 `initialTier` / `initialActiveThreadId`
+ * 注入，供 SSR 与静态渲染复现；挂载后组件是唯一状态所有者，列表与时间线内容始终以服务端为准。
+ * `children` 与 `inspector` 是中央槽与检查器槽，传了就覆盖默认组合。
+ */
 export function CreationHomeShell({
   children,
   inspector,
@@ -238,23 +256,20 @@ export function CreationHomeShell({
   initialActiveThreadId,
   onThreadSelect,
 }: {
-  /** Central workspace slot (CreationWorkspace owner, T-E06-F02-032). */
+  /** 中央工作区插槽（`CreationWorkspace` 的 owner，T-E06-F02-032）；传了就覆盖默认接线。 */
   children?: ReactNode;
-  /** Right asset inspector slot (CreationAssetInspector owner, T-E06-F07-037). */
+  /** 右侧资产检查器插槽（`CreationAssetInspector` 的 owner，T-E06-F07-037）；缺省时下面按 D-012 组合默认检查器与资产选择器。 */
   inspector?: ReactNode;
-  /** Tier rendered before the viewport is measured (SSR / static tests). */
+  /** 测量视口之前先渲染的档位（SSR / 静态测试用）；缺省 desktop。 */
   initialTier?: ViewportTier;
   /**
-   * Active thread id (SSR / static tests). Follows the same pattern as
-   * `initialTier`: when provided it seeds the internal state so the first
-   * render reflects the correct workspace view without requiring a click /
-   * restore effect. The component remains the single state owner after mount.
+   * 活动会话 id（SSR / 静态测试用）。与 `initialTier` 同一约定：给了就用它做内部状态的初值，
+   * 首屏即是对应的工作区视图，不必等点击或恢复 effect 生效；挂载后组件仍是唯一状态所有者。
    */
   initialActiveThreadId?: string | null;
   /**
-   * Callback fired when a thread is selected via the rail or after a
-   * successful submission. The shell always updates its internal state
-   * regardless of whether this callback is provided.
+   * 从左栏选中会话或提交成功后的回调。不管有没有传，外壳都会更新自己的内部状态——
+   * 回调只让父级旁观选中事件，不接管状态。
    */
   onThreadSelect?: (threadId: string) => void;
 }) {
@@ -270,59 +285,77 @@ export function CreationHomeShell({
     initialActiveThreadId !== undefined ? initialActiveThreadId : null,
   );
 
-  // --- Central workspace draft state (T-E06-F02-032 / T-E06-F03-033) -------
-  // D-002 #1: the empty-state draft defaults to private scope, image modality.
+  // ── 中央工作区草稿状态（T-E06-F02-032 / T-E06-F03-033）──────────────────────
+  // D-002 第 1 条：空态草稿默认私人作用域、视频模态；目录到手后 `freshDraft` 会换成推荐值。
+  /** 当前草稿配方；composer 完全受控于它，提交后由 `nextTurnDraft` 算出下一轮。 */
   const [draftRecipe, setDraftRecipe] = useState<GenerationRecipe>(() => initialGenerationRecipe());
+  /** 草稿的保存作用域；未提交会话里可改，首次提交后由服务端锁定（D-004）。 */
   const [draftScope, setDraftScope] = useState<CreationScopeSelection>({ kind: "private" });
+  /** 最近一次远端校验结果；null = 还没答（含请求失败），不是「校验通过」。 */
   const [validateResult, setValidateResult] = useState<GenerationValidateResult | null>(null);
+  /** 服务端返回的字段级能力冲突；与本地校验结果一起交给 composer 高亮。 */
   const [submitConflicts, setSubmitConflicts] = useState<GenerationCapabilityConflict[]>([]);
+  /** 提交请求在飞；composer 据此禁用提交。 */
   const [submitPending, setSubmitPending] = useState(false);
+  /** 提交失败分类；null = 没有失败，`idempotency` 表示这次提交被判为重复。 */
   const [submitError, setSubmitError] = useState<"failed" | "idempotency" | null>(null);
 
-  // --- Asset picker / inspector state (T-E06-F06-036 / T-E06-F08-038) -------
+  // ── 资产选择器 / 检查器状态（T-E06-F06-036 / T-E06-F08-038）─────────────────
+  /** 选择器当前标签；项目标签要等目标项目选定后才开始取数（见 `canFetchAssets`）。 */
   const [pickerTab, setPickerTab] = useState<AssetPickerTab>("private");
+  /** 选择器/归档的目标项目；null = 还没选，项目标签下不发请求。 */
   const [pickerProjectId, setPickerProjectId] = useState<string | null>(null);
+  /** 检查器正在看的媒体版本 id；null = 没选中，检查器显示空态。 */
   const [inspectorVersionId, setInspectorVersionId] = useState<string | null>(null);
+  /** 归档预览/提交的目标项目 id；换检查目标时清空，归档流程从头开始。 */
   const [archiveProjectId, setArchiveProjectId] = useState<string | null>(null);
+  /** C-008 归档计划；null = 还没预览或已提交完。 */
   const [archivePreview, setArchivePreview] = useState<MediaArchivePreview | null>(null);
+  /** 归档预览或提交在飞；两者共用一个标记，检查器据此禁用按钮。 */
   const [archivePending, setArchivePending] = useState(false);
+  /** 归档失败标记；true 时检查器显示失败，重试会先清掉它。 */
   const [archiveError, setArchiveError] = useState(false);
-  // F-015/F-019: upload transport state shared by the composer's inline
-  // upload chip and the asset drawer's upload tab; failures report through
-  // the shared Feedback owner instead of a page-local banner.
+  // F-015/F-019：上传的传输状态，composer 的内联上传入口与资产抽屉共用；失败经共享的
+  // Feedback owner 上报，不用页面局部横幅。
   const [uploadPending, setUploadPending] = useState(false);
+  /** 生成流客户端的聚合连接状态；只在订阅生效期间有意义（没订阅时恒为 `disconnected`）。 */
   const [generationStreamState, setGenerationStreamState] = useState<StreamState>("disconnected");
 
-  // --- 我的空间 (private creation space) view state -------------------------
+  // ── 我的空间（私人创作区）的视图状态 ────────────────────────────────────────
+  /** 中央区显示工作区还是我的空间；调用方塞了 `children` 时我的空间不可达（见 `spaceVisible`）。 */
   const [centerView, setCenterView] = useState<"workspace" | "space">("workspace");
+  /** 我的空间里的标签：记录 / 私人资产 / 草稿；各标签的查询只在选中时启用。 */
   const [spaceTab, setSpaceTab] = useState<CreationSpaceTab>("records");
+  /** 记录的状态过滤；与关键词一起进 query key，换过滤器就换一份缓存。 */
   const [recordFilter, setRecordFilter] = useState<CreationRecordFilter>("all");
+  /** 记录搜索框的即时值；请求用的是下面的延迟值，打字不阻塞渲染。 */
   const [recordQuery, setRecordQuery] = useState("");
   const deferredRecordQuery = useDeferredValue(recordQuery);
 
+  /** 当前用户；`user` 为空即未登录，取数失败走渲染分支里的整页错误状态。 */
   const me = useQuery(currentUserQueryOptions());
 
-  // Model catalog (2026-09-24): the composer's options AND its defaults come
-  // from the registry the submit API resolves over — see
-  // lib/server/creationGenerationRegistry.ts.
+  // 模型目录（2026-09-24）：composer 的选项和默认值都来自提交 API 实际解析用的那份注册表，
+  // 见 lib/server/creationGenerationRegistry.ts。
   const catalogQuery = useQuery({
     queryKey: ["creationModelCatalog"],
     queryFn: fetchCreationModelCatalog,
     enabled: !!me.data?.user,
     staleTime: 60_000,
   });
+  // 目录取失败时用空数组表示「一个可用模型都没有」，尚未取到时是 null；各处读的是下面的 `catalogModels`。
   const catalog = catalogQuery.data ?? (catalogQuery.isError ? [] : null);
-  /** Owner of the persisted last-opened-thread key (refresh restore, D-005). */
+  /** 「上次打开的会话」持久化键所属的用户（刷新恢复，D-005）；未登录时为 null，恢复逻辑整体跳过。 */
   const meUserId = me.data?.user?.id ?? null;
 
-  // Same entry contract as the previous `/` page: anonymous visitors land on
-  // the login screen instead of staring at permanently failing queries.
+  // 与旧的 `/` 入口同一约定：未登录的访客直接去登录页，而不是盯着一堆注定失败的查询。
   useEffect(() => {
     if (me.data && !me.data.user) {
       router.push("/login");
     }
   }, [me.data, router]);
 
+  // 会话列表按搜索词分页；搜到一半的词也进 query key，每个搜索词各有一份缓存。
   const threadsQuery = useInfiniteQuery({
     queryKey: [THREADS_QUERY_KEY, searchQuery],
     queryFn: ({ pageParam }) =>
@@ -334,6 +367,7 @@ export function CreationHomeShell({
     enabled: !!me.data?.user,
   });
 
+  /** 已加载的会话按页合并；`appendSessionPage` 按 id 去重，重复或过期的分页响应不会渲染出两行。 */
   const threadItems = useMemo(
     () =>
       (threadsQuery.data?.pages ?? []).reduce<CreationThreadSummary[]>(
@@ -343,25 +377,20 @@ export function CreationHomeShell({
     [threadsQuery.data],
   );
 
+  /** 左栏实际渲染的行：软删行不显示，搜索按标题做大小写不敏感匹配，顺序固定为 `lastSubmittedAt,id` 降序。 */
   const railItems = useMemo(
     () => visibleSessions(threadItems, searchQuery),
     [threadItems, searchQuery],
   );
 
-  // --- Refresh restore (D-002/D-005, 20260912 浏览器实测修复) ---------------
-  // The last opened thread id is persisted per user; on boot the stored id is
-  // restored once the session list has loaded and still shows it.
-  // The server list is the restore truth — only the thread id comes from
-  // storage, request content is always re-fetched from the API.
+  // ── 刷新恢复（D-002/D-005，2026-09-12 浏览器实测修复）───────────────────────
+  // 上次打开的会话 id 按用户持久化；启动时会话列表加载完、且列表里确实还有这条会话，才恢复。
+  // 恢复的真相是服务端列表——storage 里只有 thread id，请求内容永远重新从 API 取。
   //
-  // Note: this effect does NOT use a one-shot `restoreAttemptedRef` guard.
-  // The earlier guard (`restoreAttemptedRef.current = true` before the
-  // restore succeeded) caused a permanent skip when threadItems hadn't
-  // loaded the target thread yet — e.g. on SSR hydration where the first
-  // data set doesn't include the thread, or when the thread is on a later
-  // cursor page.  Without the ref, the effect retries naturally on every
-  // dependency change until restore succeeds (the `if (activeThreadId)`
-  // guard below prevents overwriting a session once it is restored).
+  // 这里刻意不用一次性的 `restoreAttemptedRef` 守卫：早先的守卫在恢复成功之前就把标志置真，
+  // 遇到 `threadItems` 还没加载出目标会话时会永久跳过——例如 SSR hydration 的首批数据里没有
+  // 该会话，或它落在后面的游标页。去掉守卫后，effect 会在依赖变化时自然重试，直到恢复成功；
+  // 下面的 `if (activeThreadId)` 守卫保证恢复过的会话不会被覆盖。
   useEffect(() => {
     if (!meUserId || threadsQuery.isPending) return; // 列表尚未可见，不猜。
     if (activeThreadId) return; // 已经在某个会话里（如刚提交），不打断。
@@ -372,19 +401,21 @@ export function CreationHomeShell({
       setActiveThreadId(restorable);
       loadDraftRef.current(restorable);
     } else if (!bootDraftLoadedRef.current) {
-      // No session to restore: bring back the unsent new-session draft.
+      // 没有会话可恢复：把没发出去的新会话草稿带回来。
       bootDraftLoadedRef.current = true;
       loadDraftRef.current(null);
     }
   }, [meUserId, threadsQuery.isPending, threadItems, activeThreadId]);
 
+  // 换会话就记一次；写入失败静默（隐私模式、配额），恢复只是尽力而为。
   useEffect(() => {
     if (!meUserId || !activeThreadId || typeof window === "undefined") return;
     writeLastOpenedThreadId(window.localStorage, meUserId, activeThreadId);
   }, [meUserId, activeThreadId]);
 
-  // Boot the pristine draft from the catalog's recommended, legal defaults —
-  // the user never has to re-pick a model or spec before the first send.
+  // 用目录里的推荐合法默认值启动空草稿——用户第一次发送之前不必自己挑模型和规格。
+  // 只有「没被碰过且策略是 auto」的草稿才整体换成推荐值；其余只与目录对齐（去掉目录里已经没有的
+  // 选项），不覆盖用户选过的东西。
   useEffect(() => {
     if (!catalogQuery.data || catalogQuery.data.length === 0) return;
     const models = catalogQuery.data;
@@ -395,12 +426,13 @@ export function CreationHomeShell({
     );
   }, [catalogQuery.data]);
 
-  // D-003 shelf cards: recent projects; trashed rows never reach the shelf.
+  // D-003 货架卡片：最近项目；回收站里的行既不进架子，也不进检查器的项目下拉。
   const projectsQuery = useQuery({
     ...projectSummariesQueryOptions(),
     enabled: !!me.data?.user,
   });
 
+  /** 货架与检查器共用的项目行：剔掉回收站（`deletedAt !== 0`），再把字段换成卡片形状。 */
   const scopeProjects = useMemo<ScopeShelfProject[]>(
     () =>
       (projectsQuery.data?.projects ?? [])
@@ -408,28 +440,27 @@ export function CreationHomeShell({
         .map((row) => ({
           id: row.id,
           name: row.name,
-          // Raw scenario id: the card localizes the scene label AND resolves
-          // its "enter project" route from it (single registry owner).
+          // 原始场景 id：卡片用它本地化场景名，也用它解析「进入项目」路由（注册表是唯一 owner）。
           projectType: row.projectType,
-          // Localized scene labels belong to T-E06-F09-039; pass the raw type.
+          // 本地化场景名归 T-E06-F09-039；这里传原始类型。
           sceneLabel: projectTypeDisplayName(row.projectType, t),
+          // 最近活动时间沿用项目行的 `updatedAt`，epoch 毫秒；卡片只显示日期部分。
           latestActivityAt: row.updatedAt,
+          // 摘要里列出的项目一律标可访问；真正的权限判定在服务端每次取资产时做（D-004 统一 404）。
           accessible: true,
         })),
     [projectsQuery.data, t],
   );
 
-  // T036: the picker/inspector only need id+name; authorization happens
-  // server-side on every assets fetch (D-004 统一 404).
+  // T036：选择器/检查器只要 id + 名字，权限同样在服务端判。
   const pickerProjects = useMemo<PickerProject[]>(
     () => scopeProjects.map((project) => ({ id: project.id, name: project.name })),
     [scopeProjects],
   );
 
-  // --- C-007 asset pages for the picker (T-E06-F06-036) ---------------------
-  // 20260925: the drawer picker lists only 私人资产/项目资产 — the upload and
-  // this-session tabs are gone (upload lives in the composer chips, session
-  // outputs live in the timeline); "project" fetches once its scope param exists.
+  // ── 选择器用的 C-007 资产页（T-E06-F06-036）────────────────────────────────
+  // 2026-09-25：抽屉选择器只列私人资产/项目资产——上传标签与本会话标签都去掉了（上传在 composer
+  // 的入口里，本会话产物流在时间线上）；项目标签要等作用域参数齐了才取数。
   const pickerUrl = pickerAssetsUrl(pickerTab, { projectId: pickerProjectId });
   const canFetchAssets = !!me.data?.user && pickerUrl !== null;
   const assetsQuery = useInfiniteQuery({
@@ -445,6 +476,7 @@ export function CreationHomeShell({
     enabled: canFetchAssets,
   });
 
+  /** 已加载的资产页合并成选择器条目；`mergeAssetPage` 按版本去重。 */
   const pickerItems = useMemo<AssetPickerItem[]>(
     () =>
       (assetsQuery.data?.pages ?? []).reduce<AssetPickerItem[]>(
@@ -454,25 +486,22 @@ export function CreationHomeShell({
     [assetsQuery.data],
   );
 
-  // The inspector inspects whichever version the picker or the timeline
-  // selected; it resolves through the loaded asset pages.
+  /** 检查器正在看的那个版本，从已加载的资产页里解析；落在页外时返回 null（尚未加载，不是出错）。 */
   const inspectorVersion = useMemo(
     () => findAssetVersionById(pickerItems, inspectorVersionId),
     [pickerItems, inspectorVersionId],
   );
 
+  /** 草稿引用对应的选择器选中键，用来在选择器里回显「已加入」。 */
   const pickerSelectedKeys = useMemo(
     () => pickerSelectionsFromRecipe(draftRecipe.inputs),
     [draftRecipe],
   );
 
-  // --- C-003 request digests for the timeline (T-E06-F07-037) ---------------
-  // Each row already carries its own `outputs` (joined server-side, 2026-09-13
-  // — local ComfyUI generation wiring), so the view models are built directly
-  // from the fetched rows. There is no live-push yet (the SSE stream route
-  // exists but nothing here subscribes to it), so a request that's still
-  // dispatching/polling is picked up by a fast poll instead of going stale
-  // until the next full page load.
+  // ── 时间线用的 C-003 请求摘要（T-E06-F07-037）───────────────────────────────
+  // 每一行都已经带好自己的 `outputs`（服务端 join，2026-09-13 接本地 ComfyUI 时改的），所以视图模型
+  // 直接从取回的行构建。进行中的请求不会一直停在旧数据上：下面的 SSE 订阅按 request id 失效时间线，
+  // 流没连上时用 2500ms 轮询兜底（见 `refetchInterval`）——两者都只负责「有变化就重取」，正文以数据库为准。
   const timelineQuery = useInfiniteQuery({
     queryKey: ["creationTimeline", activeThreadId],
     queryFn: ({ pageParam }) => {
@@ -492,6 +521,7 @@ export function CreationHomeShell({
     },
   });
 
+  /** 删候选：只去掉当前 membership，不删文件（D-015）；成功后失效该会话的时间线。 */
   const deleteOutput = useMutation({
     mutationFn: deleteGenerationOutput,
     onSuccess: () => {
@@ -503,6 +533,7 @@ export function CreationHomeShell({
       notifyHomeOperationError(taskSubmissionErrorMessage(err, t), "candidate-delete"),
   });
 
+  /** 分页合并后的请求摘要行，视图模型直接从它构建。 */
   const timelineRows = useMemo<CreationRequestSummaryRow[]>(
     () =>
       (timelineQuery.data?.pages ?? []).reduce<CreationRequestSummaryRow[]>(
@@ -513,6 +544,10 @@ export function CreationHomeShell({
   );
 
   const timelineRequests = useMemo(() => timelineRequestViewModels(timelineRows), [timelineRows]);
+  /**
+   * 还在推进的请求 id（`accepted`/`queued`/`running`），排序后用 `\0` 拼成一个字符串当订阅
+   * effect 的依赖——顺序不同的同一批 id 不会触发重复订阅与退订。
+   */
   const activeGenerationRequestKey = useMemo(
     () =>
       timelineRequests
@@ -523,6 +558,8 @@ export function CreationHomeShell({
     [timelineRequests],
   );
 
+  // 只订阅还在推进的请求；没有活动请求就全部退订，聚合状态回 `disconnected`，时间线的轮询也随之停。
+  // 身份过期事件在这里收口：清掉缓存并回登录页，不让旧账号的数据留在界面上。
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
     const activeIds = activeGenerationRequestKey ? activeGenerationRequestKey.split("\0") : [];
@@ -546,46 +583,25 @@ export function CreationHomeShell({
     };
   }, [activeGenerationRequestKey, queryClient, router]);
 
-  // D-004: the committed session's immutable scope, derived from the thread
-  // list DTO for the read-only chip.
+  // D-004：已提交会话不可变的作用域，从会话列表 DTO 推导，供只读 chip 用。
   const activeThread = useMemo(
     () => threadItems.find((item) => item.id === activeThreadId) ?? null,
     [threadItems, activeThreadId],
   );
+  /** 活动会话的作用域；列表里还没有这条会话时为 null。项目会话缺 `projectId` 按私人处理（畸形数据不渲染成空 chip）。 */
   const activeScope: CreationScopeSelection | null = activeThread
     ? activeThread.scopeKind === "project" && activeThread.projectId
       ? { kind: "project", projectId: activeThread.projectId }
       : { kind: "private" }
     : null;
 
+  /** 失效整个会话列表族（含各搜索词）；改名、收藏、删除、提交后都走它。 */
   const invalidateThreads = useCallback(
     () => queryClient.invalidateQueries({ queryKey: [THREADS_QUERY_KEY] }),
     [queryClient],
   );
 
-  /**
-   * 20260912 浏览器实测修复: THE one switch-to-session path — the rail's
-   * session click and the first submission both go through `openThread`, so
-   * "open an existing session" and "land on the timeline after submit" can
-   * never drift apart (D-005). Opening a session also retracts the history
-   * drawer (tablet/mobile tap-select).
-   *
-   * Root cause / wiring chain (20260912):
-   * 1. CreationSessionRail renders items; clicking a session calls
-   *    props.onSelectThread(item.id)
-   * 2. Shell passes onSelectThread={openThread} to the rail
-   * 3. openThread(threadId) calls setActiveThreadId(threadId) and closes
-   *    any open drawer
-   * 4. The workspace component (CreationWorkspace) receives the new
-   *    activeThreadId via props and calls resolveWorkspaceView("ready",
-   *    activeThreadId) which returns "timeline" when activeThreadId is
-   *    truthy, causing the timeline view (not the hero) to render.
-   *
-   * The onThreadSelect callback lets parent components observe the
-   * thread-selection event without intercepting it; internal state is
-   * always updated regardless.
-   */
-  /** A new draft starts from the catalog recommendation when it is loaded. */
+  /** 新草稿的初值取目录推荐；目录还没到手时退回内置默认配方。 */
   const catalogModels = catalogQuery.data;
   const freshDraft = useCallback(
     (modality: GenerationRecipe["modality"] = "video", base?: GenerationRecipe) =>
@@ -595,19 +611,21 @@ export function CreationHomeShell({
     [catalogModels],
   );
 
-  // --- Draft system (草稿系统, creationDraftStore.ts) -------------------------
-  // The live draft is autosaved to its session slot; every context switch
-  // flushes the current slot first and then loads the target slot, so a
-  // prompt typed for one session never leaks into another and nothing is lost.
+  // ── 草稿系统（creationDraftStore.ts）────────────────────────────────────────
+  // 当前草稿自动存进它所属的槽位；每次切上下文都先 flush 当前槽位、再载入目标槽位，
+  // 这样一个会话里敲的 prompt 不会漏进另一个会话，也不会丢东西。
   const [draftsVersion, setDraftsVersion] = useState(0);
   const liveDraftRef = useRef({
     threadId: activeThreadId,
     recipe: draftRecipe,
     scope: draftScope,
   });
+  // 每次渲染都同步一次：flushDraft / loadDraft 经 ref 读到最新三元组，不必把回调绑死在旧闭包上。
   liveDraftRef.current = { threadId: activeThreadId, recipe: draftRecipe, scope: draftScope };
+  /** SSR 与首帧没有 `window`，此时为 undefined，草稿读写整体降级成「不落盘」。 */
   const draftStorage = typeof window === "undefined" ? undefined : window.localStorage;
 
+  /** 立刻把当前草稿写回它的槽位（切会话、提交、新建会话之前调用）；未登录时不动。 */
   const flushDraft = useCallback(() => {
     if (!meUserId) return;
     const live = liveDraftRef.current;
@@ -615,6 +633,13 @@ export function CreationHomeShell({
     setDraftsVersion((version) => version + 1);
   }, [meUserId, draftStorage]);
 
+  /**
+   * 载入目标槽位的草稿；`threadId` 为 null 表示未提交的新会话槽位。
+   *
+   * 有存稿就用存稿（先与目录对齐，目录没到手时原样使用），没有就退回当前模态的推荐初值。
+   * 只有新会话槽位会连作用域一起恢复——已提交会话的作用域不可变（D-004），不拿草稿覆盖它。
+   * 每次载入都清掉校验结果、能力冲突与提交错误，免得上一个会话的报错串到新会话。
+   */
   const loadDraft = useCallback(
     (threadId: string | null) => {
       const stored = meUserId ? readDraft(draftStorage, meUserId, threadId) : null;
@@ -635,10 +660,13 @@ export function CreationHomeShell({
     },
     [meUserId, draftStorage, catalogModels, freshDraft],
   );
+  /** 让 effect 里的恢复逻辑总能调到最新的 `loadDraft`，不必把它的依赖全塞进 effect。 */
   const loadDraftRef = useRef(loadDraft);
   loadDraftRef.current = loadDraft;
+  /** 新会话草稿只在启动时回填一次，之后不再顶掉用户正在写的内容。 */
   const bootDraftLoadedRef = useRef(false);
 
+  // 自动保存：停止输入 400ms 后落盘。切会话与提交走 `flushDraft` 立即补写，不等这个窗口。
   useEffect(() => {
     if (!meUserId) return;
     const timer = setTimeout(() => {
@@ -648,16 +676,33 @@ export function CreationHomeShell({
     return () => clearTimeout(timer);
   }, [meUserId, draftStorage, activeThreadId, draftRecipe, draftScope]);
 
-  // `draftsVersion` bumps after every save/removal, re-reading storage.
+  // 每次保存/删除都自增 `draftsVersion`，靠它重读 storage；`>= 0` 只是让这个 memo 依赖上该计数
+  //（storage 变化本身不触发渲染）。
   const drafts = useMemo(
     () => (meUserId && draftsVersion >= 0 ? listDrafts(draftStorage, meUserId) : []),
     [meUserId, draftStorage, draftsVersion],
   );
+  /** 有草稿的真实会话 id 集合：左栏据此标出草稿；未提交的新会话槽位不算。 */
   const draftThreadIds = useMemo(
     () => new Set(drafts.map((draft) => draft.slot).filter((slot) => slot !== NEW_SESSION_DRAFT)),
     [drafts],
   );
 
+  /**
+   * 2026-09-12 浏览器实测修复：这里是唯一的「切到某个会话」入口——左栏点击会话与首次提交都走
+   * `openThread`，所以「打开已有会话」与「提交后落在时间线上」不会各自漂移（D-005）。打开会话也会
+   * 收起历史抽屉（平板/手机档点选后要收）。
+   *
+   * 根因与接线链（2026-09-12）：
+   * 1. `CreationSessionRail` 渲染出行，点击会话调用 `props.onSelectThread(item.id)`；
+   * 2. 外壳把 `onSelectThread={openThread}` 传给左栏；
+   * 3. `openThread(threadId)` 设置 `activeThreadId` 并收起已打开的抽屉；
+   * 4. `CreationWorkspace` 经 props 拿到新的 `activeThreadId`，调用
+   *    `resolveWorkspaceView("ready", activeThreadId)`，值为真时返回 `timeline`，
+   *    于是渲染时间线视图而不是 hero 空态。
+   *
+   * `onThreadSelect` 回调让父级旁观选中事件而不拦截它；内部状态无论如何都会更新。
+   */
   const openThread = useCallback(
     (threadId: string, options: { keepDraft?: boolean } = {}) => {
       if (!options.keepDraft && threadId !== liveDraftRef.current.threadId) {
@@ -675,16 +720,14 @@ export function CreationHomeShell({
   );
 
   /**
-   * D-002/D-005: "New session" starts a local draft. The authoritative thread
-   * is created by the first successful submit with the chosen scope; creating
-   * it here would leave an orphan row on every abandoned draft and would keep
-   * the previous timeline visibly active.
+   * D-002/D-005：「新建会话」只起一个本地草稿。权威 thread 由第一次成功提交按当时选的作用域创建；
+   * 在这里建会在每次放弃草稿时留下孤儿行，还会让上一个时间线一直显示成活动状态。
    */
   const startNewDraft = useCallback(() => {
     flushDraft();
     setActiveThreadId(null);
     setCenterView("workspace");
-    // The unsent new-session draft (if any) comes back; else a fresh card.
+    // 没发出去的新会话草稿（如果有）会带回来；没有就摆一张全新的卡。
     loadDraft(null);
     setPendingDeleteId(null);
     setDrawers((current) =>
@@ -695,6 +738,7 @@ export function CreationHomeShell({
     }
   }, [meUserId, flushDraft, loadDraft]);
 
+  /** 会话改名（PATCH `/api/creation/threads/[id]`）；成功后失效会话列表，失败发反馈。 */
   const renameThread = useMutation({
     mutationFn: (input: { id: string; title: string }) =>
       api(`/api/creation/threads/${input.id}`, {
@@ -705,6 +749,7 @@ export function CreationHomeShell({
     onError: (err) => notifyHomeOperationError(taskSubmissionErrorMessage(err, t), "thread-rename"),
   });
 
+  /** 收藏/取消收藏，复用同一个 PATCH 端点；不做乐观更新，等列表重取。 */
   const favoriteThread = useMutation({
     mutationFn: (input: { id: string; favorite: boolean }) =>
       api(`/api/creation/threads/${input.id}`, {
@@ -716,6 +761,7 @@ export function CreationHomeShell({
       notifyHomeOperationError(taskSubmissionErrorMessage(err, t), "thread-favorite"),
   });
 
+  /** 软删会话（D-015）；成功后顺手清掉它的草稿与「上次打开」记录，删的是当前会话时退回新会话空态。 */
   const deleteThread = useMutation({
     mutationFn: (threadId: string) =>
       api(`/api/creation/threads/${threadId}`, { method: "DELETE" }),
@@ -745,10 +791,8 @@ export function CreationHomeShell({
   });
 
   /**
-   * Remote validate pass for the composer (C-004): the composer debounces the
-   * request itself (300ms) and only asks; the shell owns the fetch. A failed
-   * precheck degrades to "no remote answer" — local capability feedback and
-   * the next debounced attempt cover recovery.
+   * composer 的远端校验通道（C-004）：防抖在 composer 侧（`VALIDATION_DEBOUNCE_MS`，300ms），它只发问，
+   * 真正取数的是外壳。预检失败降级成「没有远端答案」——本地能力反馈加上下一次防抖重试足以恢复。
    */
   const handleValidateRequest = useCallback(
     async (recipe: GenerationRecipe) => {
@@ -758,7 +802,7 @@ export function CreationHomeShell({
           threadId: activeThreadId ?? undefined,
           recipe,
         });
-        // A malformed answer is "no remote answer", never a crash in the card.
+        // 响应体畸形按「没有远端答案」处理，绝不让卡片崩。
         setValidateResult(
           result && typeof result.valid === "boolean" && Array.isArray(result.allCapabilities)
             ? result
@@ -771,11 +815,9 @@ export function CreationHomeShell({
     [draftScope, activeThreadId],
   );
 
-  // 2026-09-24: the catalog decides the capability the composer renders — the
-  // pinned family profile for the draft's route — so options are right before
-  // the first validate round-trip. Without a catalog (load failure) the
-  // D-017 validate-derived projection is the fallback: the first legal
-  // profile, or the real matrix of the draft's own modality while illegal.
+  // 2026-09-24：由目录决定 composer 渲染哪套能力——草稿路由对应的固定 family profile——这样第一轮校验
+  // 往返之前选项就是对的。没有目录（取失败）时退回 D-017 的校验投影：第一个合法 profile；
+  // 草稿本身非法时只渲染它自己模态的真实矩阵。
   const catalogCapability = useMemo(
     () =>
       catalogModels && catalogModels.length > 0
@@ -788,9 +830,8 @@ export function CreationHomeShell({
       validateResult
         ? validateResult.valid
           ? (validateResult.capabilities[0] ?? null)
-          : // Illegal draft: render the real matrix for the draft's OWN modality
-            // only. Cross-modality fallbacks (a video profile on an image draft)
-            // manufacture a nonsense modality conflict and disable submit.
+          : // 非法草稿：只渲染它自己模态的真实矩阵。跨模态兜底（给图片草稿配视频 profile）会造出
+            // 无意义的模态冲突，还会把提交按钮禁掉。
             (validateResult.allCapabilities.find(
               (entry) => entry.modality === validateResult.normalizedRecipe?.modality,
             ) ?? null)
@@ -800,9 +841,9 @@ export function CreationHomeShell({
   const composerCapability = catalogCapability ?? validateCapability;
 
   /**
-   * D-002 #6 first-submission closure: create the thread for the chosen draft
-   * scope (uncommitted sessions only), freeze the request via POST
-   * /api/generations and switch to the timeline IN PLACE — never a navigation.
+   * 算下一轮发送的草稿：清掉 prompt 正文、引用与 seed，保留模型选择、输出规格和负向提示
+   *（同一场景的多个镜头共用它们）。目录还没到手时退回该模态的内置默认；纯文本模式不经过目录，
+   * 直接用清理后的草稿。
    */
   const nextTurnDraft = useCallback(
     (recipe: GenerationRecipe): GenerationRecipe => {
@@ -822,6 +863,13 @@ export function CreationHomeShell({
     [catalogModels],
   );
 
+  /**
+   * D-002 第 6 条的首提交闭环：按草稿作用域创建会话（只限未提交会话），用 POST `/api/generations`
+   * 冻结这次请求，然后原地切到时间线——不跳页。
+   *
+   * 失败只分类不抛：能力冲突进 `submitConflicts`（在字段旁显示），幂等冲突记 `idempotency`，
+   * 其余记 `failed`。
+   */
   const submitDraft = useCallback(
     async (recipe: GenerationRecipe, requestId: string) => {
       setSubmitPending(true);
@@ -842,23 +890,20 @@ export function CreationHomeShell({
           return;
         }
         void invalidateThreads().catch(() => {});
-        // The submit only changes `activeThreadId` (and therefore refetches
-        // the timeline) on the FIRST submission of a session — every later
-        // send in the same thread reused the same query key and would
-        // otherwise sit stale until the next poll tick or reload.
+        // 只有会话的第一次提交会改变 `activeThreadId`（因而触发时间线重取）；同一会话里后续每次发送
+        // 都复用同一个 query key，不主动失效就会一直停在旧数据上，直到下一次轮询或刷新。
         void queryClient.invalidateQueries({ queryKey: ["creationTimeline", threadId] });
-        // The sent draft is done: clear the slot it lived in ("new" for a
-        // first submission), then land on the session with the next-turn card.
+        // 发出去的草稿使命结束：先清掉它所在的槽位（首提交清的是新会话槽位），再落到会话上，
+        // 带出下一轮的卡。
         if (meUserId) {
           removeDraft(draftStorage, meUserId, activeThreadId);
           setDraftsVersion((version) => version + 1);
         }
         openThread(threadId, { keepDraft: true });
-        // Sent: clear the composer for the next turn, same as a chat input —
-        // otherwise the prompt/references from the just-submitted request
-        // linger and look like the send silently did nothing.
-        // The model, route-independent spec and negative prompt carry over
-        // (shots of one scene share them); prompt, references and seed reset.
+        // 已发送：像聊天输入框一样把 composer 清空——否则刚提交的 prompt 与引用还挂着，
+        // 看起来像「点了发送但什么都没发生」。
+        // 模型、与路由无关的规格和负向提示继续沿用（同一场景的多个镜头共用它们）；
+        // prompt、引用与 seed 重置。
         setDraftRecipe(nextTurnDraft(recipe));
       } catch {
         setSubmitError("failed");
@@ -878,16 +923,19 @@ export function CreationHomeShell({
     ],
   );
 
+  /** 远端校验报出的冲突；校验通过或还没答时是空数组（空数组 = 没有冲突，不等于「没校验过」）。 */
   const validateConflicts = validateResult && !validateResult.valid ? validateResult.conflicts : [];
 
-  // --- Picker/timeline → composer reference wiring (T036/T037) ---------------
-  // The picker model dedupes (same version + same role) and renumbers; the
-  // recipe's frozenHash stays a client placeholder that the submit API
-  // overwrites from the version row (D-024 服务端裁决).
-  // 2026-09-24: references go through the catalog model, which assigns the
-  // role the route needs and advances the route (text → first frame →
-  // multi-reference). A picker role other than the inferred pool role is an
-  // explicit user choice and is honoured as a slot.
+  // ── 选择器/时间线 → composer 的引用接线（T036/T037）────────────────────────
+  // picker 模型负责去重（同版本 + 同角色）与序号重排；recipe 里的 frozenHash 只是客户端占位，
+  // 提交 API 会用版本行的值覆盖（D-024 服务端裁决）。
+  // 2026-09-24：引用统一走目录模型——由它按路由需要分配角色并推进路由（文本 → 首帧 → 多参考）。
+  // 用户在选择器里点出的角色是显式选择，按槽位尊重，不被推断结果顶掉。
+  /**
+   * 把若干媒体版本加进草稿引用。有目录时交给目录模型按路由分配角色；目录缺失时退回 picker 模型的
+   * 去重与序号规则。`role` 只在不是 `reference_*` 时当显式槽位；`reference_*` 与未传时都按媒体类型
+   * 推断池角色，由模型决定挂到哪个参考位。
+   */
   const addDraftReferences = useCallback(
     (items: { id: string; mediaType: string; label?: string }[], role?: GenerationInputRole) => {
       setDraftRecipe((current) => {
@@ -908,6 +956,7 @@ export function CreationHomeShell({
     [catalogModels],
   );
 
+  /** 选择器里点「加入引用」：单条资产 + 用户选的角色。 */
   const handleAddToReferences = useCallback(
     (asset: AssetPickerItem, role: GenerationInputRole) => {
       addDraftReferences([{ id: asset.id, mediaType: asset.mediaType }], role);
@@ -915,6 +964,10 @@ export function CreationHomeShell({
     [addDraftReferences],
   );
 
+  /**
+   * 把时间线里的一个输出当下一轮引用。还没落成媒体版本的输出（拿不到版本号）直接不动作；
+   * 角色交给引用模型按媒体类型推断。
+   */
   const handleUseOutputAsReference = useCallback(
     (output: TimelineOutputView, request: TimelineRequestView) => {
       const versionId = output.mediaVersionId;
@@ -924,25 +977,23 @@ export function CreationHomeShell({
     [addDraftReferences],
   );
 
-  // T037: "archive to project" from a candidate card lands the version in the
-  // inspector (20260925: the session tab is gone, so the drawer keeps whatever
-  // picker tab is already active).
+  // T037：候选卡上的「归档到项目」把那个版本送进检查器（2026-09-25：本会话标签已去掉，
+  // 抽屉保持当前选择器标签不变）。
   const handleArchiveCandidate = useCallback((output: TimelineOutputView) => {
     const versionId = output.mediaVersionId;
     if (!versionId) return;
     setInspectorVersionId(versionId);
-    // A new inspection target restarts the archive flow from scratch.
+    // 换了检查目标就从零开始归档流程（清掉目标项目、预览与错误）。
     setArchiveProjectId(null);
     setArchivePreview(null);
     setArchiveError(false);
-    // 20260912: the inspector is an overlay drawer at every tier now.
+    // 2026-09-12：检查器各档都是覆盖式抽屉。
     openDrawer("assets", true);
   }, []);
 
-  // T-E04-F05-019: variant/extend/regenerate derive actions from a candidate
-  // card — each creates a new generation request linked to the source via
-  // parentRequestId and sourceCandidateId (D-011 lineage). The outcome is
-  // reported through the Feedback owner (F-019), not a page banner.
+  // T-E04-F05-019：候选卡上的变体/延长/重制——每个都建一条新的生成请求，用 `parentRequestId` 与
+  // `sourceCandidateId` 挂到来源上（D-011 血缘）。结果经 Feedback owner 上报（F-019），不用页面横幅。
+  /** 三个派生动作共用的实现；`operation` 决定是变体、延长还是重制，失败不抛给卡片。 */
   const handleDeriveAction = useCallback(
     async (
       output: TimelineOutputView,
@@ -952,15 +1003,14 @@ export function CreationHomeShell({
       const candidateId = output.mediaVersionId ?? output.id;
       if (!candidateId) return;
       try {
-        // One fresh idempotency key per user action: a retried POST replays
-        // the same request/task instead of executing twice (D-002).
+        // 一次用户动作一个新幂等键：同键重放的 POST 只会重放原请求/任务，不会执行两次（D-002）。
         const clientRequestId = `derive-${operation}-${crypto.randomUUID()}`;
         const result = await createDerivation({
           sourceCandidateId: candidateId,
           operation,
           clientRequestId,
         });
-        // Refresh the timeline to show the new derived request.
+        // 刷新时间线，让新的派生请求出现。
         void queryClient.invalidateQueries({
           queryKey: ["creationTimeline", result.threadId],
         });
@@ -976,6 +1026,7 @@ export function CreationHomeShell({
     [queryClient, t],
   );
 
+  /** 三个派生动作只是 `operation` 不同，这里按卡片上的按钮分别暴露。 */
   const handleVariant = useCallback(
     (output: TimelineOutputView, request: TimelineRequestView) => {
       void handleDeriveAction(output, request, "variant");
@@ -998,17 +1049,19 @@ export function CreationHomeShell({
   );
 
   /**
-   * AI 润色: one text-model call with the chosen family's skill injected
-   * server-side. Failures go to the Feedback owner; the draft is untouched.
+   * AI 润色：一次文本模型调用，技能由服务端按所选模型族注入。失败经 Feedback owner 上报，
+   * 草稿保持原样——返回 null，让调用方继续用原文。
    */
   const handlePolish = useCallback(
     async (recipe: GenerationRecipe, familyId: string): Promise<string | null> => {
+      // 引用按角色折算成润色接口要的三个计数：`edit_target` 与参考视频算视频，参考音频算音频，其余算图片。
       const kinds = { image: 0, video: 0, audio: 0 };
       for (const input of recipe.inputs) {
         if (input.role === "reference_video" || input.role === "edit_target") kinds.video += 1;
         else if (input.role === "reference_audio") kinds.audio += 1;
         else kinds.image += 1;
       }
+      // 视频草稿带上时长/画幅/原生音频；图片草稿只带画幅（其余参数对图片无意义）。
       const video = recipe.modality === "video" ? recipe.output.video : null;
       try {
         const result = await polishPromptText({
@@ -1040,7 +1093,8 @@ export function CreationHomeShell({
     [t],
   );
 
-  // --- C-008 archive preview/commit (T-E06-F08-038) --------------------------
+  // ── C-008 归档预览/提交（T-E06-F08-038）────────────────────────────────────
+  /** 第一步：读一次「版本 → 项目」的归档计划，只读；失败置 `archiveError`，不抛给卡片。 */
   const handleArchivePreview = useCallback(async (versionId: string, projectId: string) => {
     setArchivePending(true);
     setArchiveError(false);
@@ -1054,6 +1108,7 @@ export function CreationHomeShell({
     }
   }, []);
 
+  /** 第二步：幂等提交归档（重放由服务端识别）；成功后失效资产页，让 membership 变化可见。 */
   const handleArchiveConfirm = useCallback(
     async (versionId: string, projectId: string) => {
       setArchivePending(true);
@@ -1061,7 +1116,7 @@ export function CreationHomeShell({
       try {
         await commitMediaArchive(versionId, projectId);
         setArchivePreview(null);
-        // The version's memberships changed — refresh the loaded asset pages.
+        // 版本的 membership 变了——刷新已加载的资产页。
         queryClient.invalidateQueries({ queryKey: ["creationAssets"] });
       } catch {
         setArchiveError(true);
@@ -1073,13 +1128,10 @@ export function CreationHomeShell({
   );
 
   /**
-   * F-015: the scope-aware upload entry. The composer reports the picked files;
-   * this handler posts them to `/api/creation/assets/upload` with the DRAFT's
-   * scope (the server re-resolves user + scope and rejects foreign projects), and
-   * every stored version is appended to the draft as a reference through the
-   * picker model's dedupe/renumber rules. Per-file rejections and whole-request
-   * failures are reported through the Feedback owner (D-009) — the draft and its
-   * existing references survive a failed upload untouched.
+   * F-015：作用域感知的上传入口。composer 报告选中的文件，这里按草稿的作用域 POST 到
+   * `/api/creation/assets/upload`（服务端重新解析用户与作用域，外部项目会被拒），每个存下来的版本
+   * 都经 picker 模型的去重/重编号规则追加成草稿引用。单文件被拒与整批失败都经 Feedback owner 上报
+   *（D-009）——上传失败不会动草稿里已有的引用。
    */
   const handleUploadFiles = useCallback(
     async (files: FileList | null, slotRole?: GenerationInputRole) => {
@@ -1099,6 +1151,7 @@ export function CreationHomeShell({
             slotRole,
           );
         }
+        // 被拒的文件逐个报一条；同一个 mergeKey 会把连续几条合成一个提示。
         for (const result of versions) {
           if (isUploadedVersion(result)) continue;
           useFeedbackStore.getState().notify({
@@ -1117,8 +1170,7 @@ export function CreationHomeShell({
   );
 
   /**
-   * F-017: download a candidate through the same authorized media entry the
-   * preview uses — the shared download command, never a raw storage path.
+   * F-017：经预览用的同一个授权媒体入口下载候选——走共享的下载命令，绝不用裸存储路径。
    */
   const handleDownload = useCallback((output: TimelineOutputView) => {
     if (!output.mediaVersionId) return;
@@ -1132,17 +1184,19 @@ export function CreationHomeShell({
     );
   }, []);
 
-  // D-012: the central slot keeps accepting `children` (custom content wins
-  // over the default workspace wiring below). The composer owns its own
-  // reference slots now; "from library" opens the asset drawer.
+  // D-012：中央槽继续接受 `children`（自定义内容优先于下面的默认工作区接线）。composer 现在自己持有
+  // 引用槽位；「从资产库选」打开资产抽屉。
+  /** 打开资产抽屉并切到指定标签；顺带清掉上一次的归档预览，免得串到新目标。 */
   const openAssetsDrawer = useCallback((tab: AssetPickerTab) => {
     setPickerTab(tab);
     setArchivePreview(null);
     openDrawer("assets", true);
   }, []);
 
-  // --- 我的空间: records / private assets / drafts ----------------------------
+  // ── 我的空间：记录 / 私人资产 / 草稿 ────────────────────────────────────────
+  /** 我的空间只在中央区选中它、且调用方没塞 `children` 时可见（children 优先）。 */
   const spaceVisible = centerView === "space" && !children;
+  // 记录列表：按状态过滤 + 关键词搜索分页；关键词进 query key，因此用延迟值，打字不打断渲染。
   const recordsQuery = useInfiniteQuery({
     queryKey: ["creationRecords", recordFilter, deferredRecordQuery],
     queryFn: ({ pageParam }) =>
@@ -1155,10 +1209,12 @@ export function CreationHomeShell({
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: !!me.data?.user && spaceVisible && spaceTab === "records",
   });
+  /** 记录行；排序由服务端决定，这里只把分页拼起来。 */
   const records = useMemo(
     () => (recordsQuery.data?.pages ?? []).flatMap((page) => page.items),
     [recordsQuery.data],
   );
+  // 我的空间的私人资产页：只取 `private` 标签，与选择器的私人标签同源但缓存分开。
   const spaceAssetsQuery = useInfiniteQuery({
     queryKey: ["creationSpaceAssets"],
     queryFn: ({ pageParam }) => listCreationAssets({ tab: "private", cursor: pageParam || null }),
@@ -1166,6 +1222,7 @@ export function CreationHomeShell({
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: !!me.data?.user && spaceVisible && spaceTab === "assets",
   });
+  /** 私人资产合并成选择器条目，可以直接复用为引用。 */
   const spaceAssets = useMemo<AssetPickerItem[]>(
     () =>
       (spaceAssetsQuery.data?.pages ?? []).reduce<AssetPickerItem[]>(
@@ -1174,6 +1231,10 @@ export function CreationHomeShell({
       ),
     [spaceAssetsQuery.data],
   );
+  /**
+   * 把本地草稿映射成我的空间的列表行。标题优先取会话标题，取不到时给「未命名会话」；
+   * 新会话草稿没有对应会话，标题固定为 null，由列表按「新会话」渲染。
+   */
   const spaceDrafts = useMemo<CreationSpaceDraft[]>(
     () =>
       drafts.map((draft) => ({
@@ -1191,6 +1252,10 @@ export function CreationHomeShell({
     [drafts, threadItems, t],
   );
 
+  /**
+   * 记录里的「重试」：拿该记录中第一个失败的输出做 `regenerate` 派生，建一条新请求。
+   * 没有失败输出时不动作；结果经 Feedback owner 上报。
+   */
   const retryRecord = useCallback(
     async (record: GenerationRecordRow) => {
       const failed = record.outputs.find((output) => output.state === "failed");
@@ -1215,6 +1280,7 @@ export function CreationHomeShell({
     [queryClient, t],
   );
 
+  /** 从我的空间复用版本：把版本加进草稿引用，再切回工作区。 */
   const reuseInWorkspace = useCallback(
     (items: { id: string; mediaType: string }[]) => {
       addDraftReferences(items);
@@ -1223,6 +1289,7 @@ export function CreationHomeShell({
     [addDraftReferences],
   );
 
+  /** 我的空间视图：分页、错误与重试状态原样交给 `CreationSpace` 显示。 */
   const spaceContent = (
     <CreationSpace
       tab={spaceTab}
@@ -1269,12 +1336,15 @@ export function CreationHomeShell({
     />
   );
 
+  /** 中央区内容：`children` 优先；否则按 `centerView` 在我的空间与工作区之间切。 */
   const centralContent =
     children ??
     (spaceVisible ? (
       spaceContent
     ) : (
       <CreationWorkspace
+        // 外壳没有渐进恢复流程（数据都在 react-query 里），固定传 ready；工作区的恢复中/恢复失败态
+        // 在这里不会被触发。
         restorePhase="ready"
         activeThreadId={activeThreadId}
         composer={
@@ -1292,6 +1362,7 @@ export function CreationHomeShell({
           />
         }
         scopeShelf={
+          // 草稿架只服务未提交会话，所以 committed 固定 false；已提交会话用下面的只读 chip 槽位。
           <CreationScopeShelf
             committed={false}
             selectedScope={draftScope}
@@ -1305,8 +1376,7 @@ export function CreationHomeShell({
           ) : undefined
         }
         timeline={
-          // T-E06-F07-037: real request digests; candidate outputs render from
-          // rows once the outputs read endpoint lands (aggregation ready).
+          // T-E06-F07-037：真实请求摘要；每行自带 `outputs`（服务端 join），候选直接由行渲染。
           <CreationTimeline
             requests={timelineRequests}
             hasMore={timelineQuery.hasNextPage ?? false}
@@ -1317,8 +1387,8 @@ export function CreationHomeShell({
             onUseAsReference={handleUseOutputAsReference}
             onArchive={handleArchiveCandidate}
             onVariant={handleVariant}
-            // Extend only where a model can do it (local H3 cannot) — otherwise
-            // the card explains the action is unavailable instead of a 422.
+            // 只在该模型支持时才给「延长」（本地 H3 不支持）——否则卡片会直接说明动作不可用，
+            // 而不是等提交后吃一个 422。
             onExtend={
               !catalogModels || modesForModality(catalogModels, "video").includes("extend")
                 ? handleExtend
@@ -1330,8 +1400,7 @@ export function CreationHomeShell({
       />
     ));
 
-  // T-E06-F08-038: when the page does not inject an inspector, the shell
-  // composes the default inspector with the asset picker (D-012 tree).
+  // T-E06-F08-038：页面没有注入检查器时，外壳按 D-012 的组件树把默认检查器与资产选择器组合起来。
   const inspectorContent = inspector ?? (
     <CreationAssetInspector
       version={inspectorVersion}
@@ -1369,20 +1438,19 @@ export function CreationHomeShell({
     />
   );
 
-  // 20260912 修正: the session rail keeps the D-011 persistent geometry
-  // (drawer below 768); the asset inspector is an overlay slide-over at
-  // every tier, so its visibility is purely drawer-driven.
+  // 2026-09-12 修正：左栏保留 D-011 的常驻几何（<768 变抽屉）；资产检查器各档都是覆盖式滑出，
+  // 所以它的可见性只看抽屉状态。
   const railMode = resolveRailMode(tier);
   const railCollapse = useSidebarCollapse();
   const railVisible = railMode === "persistent" || drawers.historyOpen;
   const inspectorVisible = drawers.assetsOpen;
+  // 遮罩只在 tablet/mobile 出现：桌面上滑出的检查器不铺背景遮罩、不禁用主区域，可以边看边改；
+  // 窄档位必须挡住背景，否则抽屉会盖住操作目标。
   const scrimVisible =
     (tier === "tablet" || tier === "mobile") && (drawers.historyOpen || drawers.assetsOpen);
 
-  // D-014 (UI-06): in scrim (drawer) mode the open panel receives focus, the
-  // background becomes inert (Tab is thereby circled by the browser), and
-  // closing restores focus to the trigger. Desktop persistent panels never
-  // take focus or block the main area.
+  // D-014（UI-06）：遮罩（抽屉）模式下打开的面板接收焦点、背景变 inert（Tab 因此被浏览器圈在面板里），
+  // 关闭时把焦点还给触发元素。桌面常驻面板从不抢焦点，也不挡主区域。
   const railDrawerRef = useRef<HTMLElement | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
   const lastDrawerTriggerRef = useRef<HTMLElement | null>(null);
@@ -1390,6 +1458,7 @@ export function CreationHomeShell({
   useEffect(() => {
     if (scrimVisible && !prevScrimVisibleRef.current) {
       lastDrawerTriggerRef.current = document.activeElement as HTMLElement | null;
+      // 打开的是历史抽屉、且左栏本身是抽屉形态时才聚焦左栏，否则聚焦检查器。
       const target =
         drawers.historyOpen && railMode === "drawer" ? railDrawerRef.current : inspectorRef.current;
       target?.focus();
@@ -1401,25 +1470,24 @@ export function CreationHomeShell({
     prevScrimVisibleRef.current = scrimVisible;
   }, [scrimVisible, drawers.historyOpen, railMode]);
 
-  /** D-011 drawer mutual exclusion lives in the model; the shell owns state. */
+  /** D-011 的抽屉互斥在模型里算，外壳只负责持有状态。 */
   function openDrawer(drawer: DrawerId, open: boolean) {
     setDrawers((current) => resolveExclusiveDrawer(current, drawer, open));
   }
 
   function toggleInspector() {
-    // The inspector is overlay-only now — the top-bar toggle just opens or
-    // closes the slide-over drawer.
+    // 检查器现在只有覆盖式一种形态——顶栏这个按钮就是开/关滑出抽屉。
     openDrawer("assets", !drawers.assetsOpen);
   }
 
+  /** 检查器开关键的无障碍标签：打开时显示「关闭资产」，关闭时显示「打开资产」。 */
   const inspectorToggleLabel = drawers.assetsOpen
     ? t.creationHomeCloseAssets
     : t.creationHomeOpenAssets;
 
   if (me.isError) {
-    // F-019: an identity failure is a standard full-page state, not a
-    // home-local banner with hand-picked colors (D-014/D-010 tokens + a real
-    // retry), and no user-scoped request is allowed to keep running behind it.
+    // F-019：身份失败是标准的整页状态，不是首页自带一套配色的局部横幅（D-014/D-010 走 token + 真重试）；
+    // 而且到这里就返回，后面不会再有用户维度的请求继续跑。
     return (
       <ErrorPage
         title={t.error_title}
@@ -1441,7 +1509,7 @@ export function CreationHomeShell({
       data-rail-drawer={drawers.historyOpen ? "true" : "false"}
       data-inspector-open={drawers.assetsOpen ? "true" : "false"}
       onKeyDown={(event) => {
-        // D-010: Escape closes whichever drawer is open (keyboard journey).
+        // D-010：Escape 关掉当前打开的抽屉（键盘路径）。
         if (event.key === "Escape") setDrawers({ historyOpen: false, assetsOpen: false });
       }}
     >
@@ -1497,8 +1565,7 @@ export function CreationHomeShell({
         </div>
       </header>
 
-      {/* Grid row 2, column 1: the persistent session rail must precede the
-          center main — auto-placement fills columns in DOM order (D-011). */}
+      {/* 网格第 2 行第 1 列：常驻会话栏必须排在中央 main 之前——自动放置按 DOM 顺序填列（D-011）。 */}
       <AppSidebar
         layout="container"
         className="creation-rail"
@@ -1541,7 +1608,7 @@ export function CreationHomeShell({
         account={<AccountDock />}
       />
 
-      {/* Grid row 2, column 2 (>=768): hero + composer / timeline. */}
+      {/* 网格第 2 行第 2 列（≥768）：hero + composer / 时间线。 */}
       <main className="creation-center" inert={scrimVisible || undefined}>
         <div className="creation-center-inner">{centralContent}</div>
       </main>

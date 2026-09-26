@@ -1,25 +1,44 @@
+/**
+ * 统一用量记账：智能体对话、任务 worker、图片/视频/TTS 作业的每次可计费调用都落一行 `usage_records`，
+ * 项目级与全局看板因此读同一个事实来源。
+ *
+ * 单位与口径：token 字段是整数计数，`promptTokens` 已含 cache-read（不再重复相加），
+ * `cacheWriteTokens` 是额外部分；`units` 按 `serviceKind` 计（image 张、video 秒、tts 字符）；
+ * `costUsd` 单位 USD，由 `@markartland/providers` 的价目表估算，查不到价目表时 `costSource` 记
+ * `unknown`、`costUsd` 记 0——展示层必须按「未知」而不是「$0」处理，`unknownCosts` 就是给它的计数。
+ * 边界：正常路径只追加，不改不删；项目被彻底清除时该项目的用量行随项目一起删（见 `projectDeletion.ts`），
+ * `projectId` 为 null 的行不受影响。`createdAt` 单位 ms。
+ * @see docs/designs/2026-09-11-api-billing-roles.md
+ */
+
 import { type MarkArtLandDb, projects, usageRecords } from "@markartland/db";
 import { estimateTextCost, estimateUnitCost } from "@markartland/providers";
 import { newId, now } from "@markartland/shared";
 import { and, eq, gte, inArray } from "drizzle-orm";
 
 /**
- * Unified usage accounting. Every billable call — agent chat turns, task
- * workers, image/video/TTS jobs — lands here as one row, so project-level and
- * global dashboards read from a single source of truth.
+ * 一次文本调用要记账的输入。
+ *
+ * 不在这里的字段：金额与 `costSource` 由价目表估算后填；`cacheHit` 由 cache-read 是否大于 0 推出。
  */
-
 export interface TextUsageInput {
+  /** 归属项目；null 表示私域/系统级调用，不计入项目口径。 */
   projectId?: string | null;
-  /** what triggered the call: agent_chat | task:<type> | … */
+  /** 触发调用的来源：agent_chat | task:<type> | … */
   source: string;
   providerId: string;
   model: string;
+  /** 用途备注；缺省写空串。 */
   purpose?: string;
+  /** 单次输出上限，单位 token；缺省 0 表示未限制。 */
   maxOutputTokens?: number;
+  /** 本次调用超时，单位 ms；缺省 0。 */
   timeoutMs?: number;
+  /** provider 返回的结束原因；null = 没有值。 */
   finishReason?: string | null;
+  /** 失败时的错误 code；null = 成功或未知。 */
   errorCode?: string | null;
+  /** token 计数口径见 `@markartland/providers` 的 `TextUsage`。 */
   usage: {
     promptTokens: number;
     completionTokens: number;
@@ -28,6 +47,11 @@ export interface TextUsageInput {
   };
 }
 
+/**
+ * 记一条文本调用：token 与 USD 成本交给 `estimateTextCost`，价目表没有该模型时写
+ * `costSource: "unknown"` 与 `costUsd: 0`（未知不是免费）。`units` 固定 0——文本按 token 计。
+ * 所有计数先四舍五入成整数再落库。
+ */
 export function recordTextUsage(db: MarkArtLandDb, input: TextUsageInput): void {
   const { costUsd, costSource } = estimateTextCost(input.model, input.usage);
   const cacheRead = input.usage.cacheReadTokens ?? 0;
@@ -57,6 +81,10 @@ export function recordTextUsage(db: MarkArtLandDb, input: TextUsageInput): void 
     .run();
 }
 
+/**
+ * 记一条按单位计费的调用（图片/视频/TTS）：成本交给 `estimateUnitCost`，查不到价目表时同样是
+ * `unknown` + 0。`units` 单位由 `serviceKind` 决定（张/秒/字符），token 列固定 0。
+ */
 export function recordUnitUsage(
   db: MarkArtLandDb,
   input: {
@@ -90,31 +118,38 @@ export function recordUnitUsage(
     .run();
 }
 
+/** 一组用量合计；token 是整数计数，`costUsd` 单位 USD。 */
 export interface UsageTotals {
+  /** 行数，一行代表一次调用。 */
   requests: number;
   cacheHits: number;
   promptTokens: number;
   completionTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** prompt + completion + cacheWrite；prompt 已含 cacheRead，不重复相加。 */
   totalTokens: number;
+  /** 估算金额合计（USD）；未估出的行按 0 计入，另见 `unknownCosts`。 */
   costUsd: number;
-  /** Rows whose USD cost could not be estimated — must surface as UNKNOWN,
-   * never as a determined $0 (D-007). */
+  /** 未估出成本的行数——必须展示为 UNKNOWN，不能当成确定的 $0（D-007）。 */
   unknownCosts: number;
 }
 
+/** 看板用的聚合结果。 */
 export interface UsageSummary {
   totals: UsageTotals;
-  /** one bucket per UTC day, oldest first — feeds the dot-matrix viz */
+  /** 每个 UTC 日一个桶，旧到新；`day` 是 `YYYY-MM-DD`，喂点阵图。 */
   daily: { day: string; requests: number; totalTokens: number; costUsd: number }[];
+  /** 每个服务一个桶；`unit` 是该服务的展示单位，`units` 是各服务自己单位的合计。 */
   byService: (UsageTotals & { serviceKind: string; unit: string | null; units: number })[];
+  /** 每个 `serviceKind/providerId/model` 一个桶。 */
   byModel: (UsageTotals & { serviceKind: string; providerId: string; model: string })[];
 }
 
+/** 一天的毫秒数；按 UTC 日切桶与 `days` 换算都用它。 */
 const DAY_MS = 86_400_000;
 
-/** Platform display unit per service modality (D-007 unified rate scale). */
+/** 每个服务模态的展示单位，与 `commerce.ts` 的 `SERVICE_UNITS` 同口径（D-007 统一费率标尺）。 */
 const SERVICE_DISPLAY_UNITS: Record<string, string> = {
   text: "token",
   image: "image",
@@ -122,6 +157,7 @@ const SERVICE_DISPLAY_UNITS: Record<string, string> = {
   tts: "character",
 };
 
+/** 全零的合计骨架，避免各处漏初始化字段。 */
 function emptyTotals(): UsageTotals {
   return {
     requests: 0,
@@ -136,6 +172,10 @@ function emptyTotals(): UsageTotals {
   };
 }
 
+/**
+ * 把一行累加进合计：`requests` 每行加一，`totalTokens` 按 prompt + completion + cacheWrite 累加，
+ * `unknownCosts` 只对 `costSource === "unknown"` 的行加一。
+ */
 function accumulate(t: UsageTotals, row: typeof usageRecords.$inferSelect): void {
   t.requests += 1;
   t.cacheHits += row.cacheHit ? 1 : 0;
@@ -149,10 +189,13 @@ function accumulate(t: UsageTotals, row: typeof usageRecords.$inferSelect): void
 }
 
 /**
- * Aggregate usage rows. Scope is exactly one of:
- * - `projectId` — one specific project (owner verified by the caller);
- * - `ownerId` — every project owned by that user;
- * - neither — global/system-wide (admin-only, caller enforces).
+ * 聚合用量行；作用域三选一：
+ * - `projectId`：单个项目（归属由调用方校验，如 `requireProject`）；
+ * - `ownerId`：该用户名下所有未删除项目（`deletedAt = 0`），项目删除后不再计入；
+ * - 都不传：全局，仅管理员路由这样调用（调用方自己保证权限）。
+ *
+ * `days` 默认 90，起点是 `now() - days * DAY_MS`；usage 路由会把参数夹在 1..365。
+ * `daily` 按 UTC 日切桶并升序，`byService`/`byModel` 按成本倒序。
  */
 export function usageSummary(
   db: MarkArtLandDb,

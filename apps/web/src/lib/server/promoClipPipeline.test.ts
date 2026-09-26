@@ -1,3 +1,17 @@
+/**
+ * `promoClipPipeline` 的状态机与并发边界守卫：状态推进跑运行时断言，并发原语用源码文本断言。
+ *
+ * 为何用源码断言：「批次不得绕过池自行开并发」这条约束一旦违反，状态机用例照样能跑绿，
+ * 只有扫源码才能发现私开的 `Promise.all`、自建 Worker 池或引入 `p-limit` 这类并发原语。
+ * 被扫描文件（改它的注释前先读本文件）：`./promoClipPipeline.ts`，注释里也不要写出被否定
+ * 断言的文本形态。
+ * 守护的契约：同一媒体目标同时只有一个活动任务，serial key 由 `schedulerPolicy` 生成、形如
+ * `media:video:<projectId>:promo_clip_target:<episodeId>:<aspect>:<rowId>`；每个阶段只推进一个
+ * 已注册任务；连续性检查在 start 与 video 阶段前各做一次，取不到连续性就
+ * `blocked: continuity_unavailable`，不得建 video 任务。
+ * 来源：`docs/designs/2026-08-06-游戏宣发视频制作流程设计.md`（批次不得绕过池自行开并发）。
+ */
+
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createDb, projects, runMigrations, scriptEpisodes, users } from "@markartland/db";

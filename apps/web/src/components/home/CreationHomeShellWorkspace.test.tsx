@@ -4,8 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { CreationHomeShell } from "./CreationHomeShell";
 
-// Plain react-dom/server rendering has no Next.js app router context; mirror
-// the static <a>/<router> stubs used by the app-router page tests.
+// 纯 `react-dom/server` 渲染没有 Next.js app router 上下文，
+// 照抄 app-router 页面测试用的 `<a>`/`<router>` 静态存根。
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("next/link", () => ({
   default: ({
@@ -20,9 +20,11 @@ vi.mock("next/link", () => ({
 }));
 
 /* T-E06-F02-032 集成：Shell 默认中央接线 CreationWorkspace + Composer + Shelf；
- * children 覆盖语义保持（T031 兼容）。20260912 重设计后断言新 DOM：Hero 标题 +
- * 玻璃卡 composer（20260925 起无卡片快捷按钮）；20260925 货架重设计为"已有项目"。 */
+ * children 覆盖语义保持（T031 兼容）。2026-09-12 重设计后断言新 DOM：Hero 标题 +
+ * 玻璃卡 composer（2026-09-25 起无卡片快捷按钮）；2026-09-25 货架重设计为「已有项目」。 */
 
+// 每次渲染新建 QueryClient 并关掉重试：用例之间不共享缓存，静态渲染稳定落在
+// 「身份未返回、列表为空」的初始态，不必等异步取数。
 function renderShell(children?: React.ReactNode): string {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -42,8 +44,7 @@ describe("CreationHomeShell default workspace wiring (T-E06-F02-032)", () => {
     expect(html).toContain('class="creation-hero-title"');
     expect(html).toContain("Turn stories into moving pictures.");
     expect(html).toContain('data-composer="true"');
-    // 20260925 shelf redesign: existing-project cards only — no private card,
-    // no draft-kept notice.
+    // 2026-09-25 货架重设计：只剩已有项目卡片，没有私人卡，也没有草稿保留提示。
     expect(html).toContain("Existing projects");
     expect(html).not.toContain('data-scope-card="private"');
     expect(html).not.toContain("Private creation");
@@ -58,8 +59,7 @@ describe("CreationHomeShell default workspace wiring (T-E06-F02-032)", () => {
     // 20260925 工具栏重设计: 图片/视频 is one dropdown trigger (default video).
     expect(html).toContain('data-composer-trigger="modality"');
     expect(html).toContain("Video generation");
-    // 20260925: the card's square quick actions are removed; the composer keeps
-    // its own inline scope-aware upload entry (F-015).
+    // 2026-09-25：卡片上的方形快捷按钮已移除，composer 保留自己的作用域感知上传入口（F-015）。
     expect(html).not.toContain("creation-composer-action");
     expect(html).toContain('data-composer-upload="true"');
   });

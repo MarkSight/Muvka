@@ -1,3 +1,12 @@
+/**
+ * 资产反向引用查询的契约回归：聚合函数 `resolveAssetReferences` 与它的 GET 路由。
+ *
+ * 跨层：`assetReverseLookup` 聚合（按剧集分组，识别悬空、脱链、跨项目等状态）→
+ * `asset-references` route handler → 真实 sqlite（跑真实迁移）。
+ * 替身：路由部分 mock 掉 `@/lib/server/guard` 与 `@/lib/server/context`，用来注入内存库并
+ * 控制 `requireProject` 的结果；聚合函数部分不替身化数据库，脏数据（悬空 join 行）靠直接
+ * 改库构造。这样取舍是为了让「found 与空结果必须可区分」这条契约两侧都能覆盖。
+ */
 import { join } from "node:path";
 import {
   assets,
@@ -19,6 +28,7 @@ import { resolveAssetReferences } from "./assetReverseLookup";
 import { deleteScriptEpisodes } from "./dataObjects/scriptEpisodeCommands";
 import { expectInvalidInputDto } from "./invalidInputDto";
 
+/** 两个项目（`prj_1` 是查询目标，`prj_2` 供跨项目用例）+ 三个剧集；时间戳固定为 1。 */
 function makeDb() {
   const db = createDb(":memory:");
   runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
@@ -43,24 +53,28 @@ function makeDb() {
   return db;
 }
 
+/** 插一行角色资产，默认落在 `prj_1`。 */
 function insertAsset(db: ReturnType<typeof makeDb>, id: string, name: string, projectId = "prj_1") {
   db.insert(assets)
     .values({ id, projectId, type: "character", name, createdAt: 1, updatedAt: 1 })
     .run();
 }
 
+/** 在 `prj_1` 的指定剧集下插一行分镜。 */
 function insertStoryboard(db: ReturnType<typeof makeDb>, id: string, scriptEpisodeId: string) {
   db.insert(storyboards)
     .values({ id, projectId: "prj_1", scriptEpisodeId, order: 1, createdAt: 1, updatedAt: 1 })
     .run();
 }
 
+/** 在 `prj_1` 的指定剧集下插一行视频轨。 */
 function insertTrack(db: ReturnType<typeof makeDb>, id: string, scriptEpisodeId: string) {
   db.insert(videoTracks)
     .values({ id, projectId: "prj_1", scriptEpisodeId, order: 1, createdAt: 1, updatedAt: 1 })
     .run();
 }
 
+/** 数据对象命令上下文：api 来源、固定 operationId，项目 id 可换。 */
 const ctx = (projectId = "prj_1") => ({
   projectId,
   actor: "user" as const,
@@ -151,9 +165,8 @@ describe("resolveAssetReferences pure function", () => {
   it("dangling: storyboardAssets row survives while the storyboard row is gone", () => {
     const db = makeDb();
     insertAsset(db, "A3", "Prop");
-    // Construct a valid join, then delete the storyboard row directly from the
-    // DB (simulating dirty data) so the join row dangles. FK enforcement is
-    // toggled off because a normal delete would be blocked by the join row.
+    // 先造一条合法 join，再从库里直接删掉分镜行（模拟脏数据）让 join 悬空。
+    // 必须临时关外键约束，否则正常删除会被 join 行挡住。
     insertStoryboard(db, "SB_GONE", "sep_e1");
     db.insert(storyboardAssets)
       .values({
@@ -218,7 +231,7 @@ describe("resolveAssetReferences pure function", () => {
 
   it("cross_project: join row's projectId differs from the target asset's projectId", () => {
     const db = makeDb();
-    // A5 lives in prj_1, but a storyboardAssets row in prj_2 references it.
+    // A5 属于 prj_1，但 prj_2 里的一行 storyboardAssets 引用了它。
     insertAsset(db, "A5", "Cross");
     db.insert(storyboards)
       .values({
@@ -341,6 +354,10 @@ describe("resolveAssetReferences pure function", () => {
   });
 });
 
+/**
+ * mock 工厂会被提升到 import 之前，直接引用外部变量会报错，所以先用 `vi.hoisted` 建出来。
+ * `serverContext` 返回 `{ db: {} }` 只是占位，路由用例里再换成真实内存库。
+ */
 const mocks = vi.hoisted(() => ({
   requireProject: vi.fn(async (): Promise<{ id: string } | null> => ({ id: "prj_1" })),
   serverContext: vi.fn(() => ({ db: {} })),
@@ -349,8 +366,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/server/guard", () => ({ requireProject: mocks.requireProject }));
 vi.mock("@/lib/server/context", () => ({ serverContext: mocks.serverContext }));
 
+// 路由 import 必须放在 `vi.mock` 之后，才能拿到替身版本。
 import { GET } from "../../app/api/projects/[projectId]/asset-references/route";
 
+/** 构造 GET 请求；路由只读 query 参数，body 为空。 */
 function getRequest(url: string) {
   return new Request(`http://localhost${url}`, { method: "GET" });
 }
@@ -383,8 +402,7 @@ describe("asset-references route contract", () => {
         params: Promise.resolve({ projectId: "prj_1" }),
       });
       expect(response.status).toBe(400);
-      // D-015: object-shaped query parse failures name the offending field(s)
-      // in the canonical fields DTO.
+      // D-015：对象形 query 解析失败要在标准的 fields DTO 里点名出错的字段。
       expectInvalidInputDto(await response.json(), [diagnostic]);
     }
   });

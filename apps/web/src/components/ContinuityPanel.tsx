@@ -1,5 +1,19 @@
 "use client";
 
+/**
+ * 剧集连续性面板：策略/强制档位的编辑、角色视觉绑定的增删，以及审计结果的展示。
+ *
+ * 数据通道：两个查询键（`continuity` 与 `continuity-audit`，都按 projectId + episodeId 作用域）；
+ * 写操作走同一路由的 PATCH（策略）/ POST（新增绑定）/ DELETE（删除绑定），成功后失效这两个键。
+ * 审计判定与 finding 文案全在服务端，本组件只负责分组展示，不自己推导结论。
+ * 边界：绑定目标（资产/衍生资产）目前是手工输入 id，没有选择器；审计的判定规则归服务端 owner。
+ * 状态集合：任一查询 loading → 加载文案；任一查询 error → 不可用文案；两者都有数据后，按审计 status
+ * 分「全部通过」与分组列表两种；绑定为空显示空态。
+ * 响应式：策略两列、绑定三列从 `sm` 断点起生效，窄屏堆叠。动画：无。
+ * 不变量：保存策略必须带 `expectedVersion`（读到的 `continuity.version`，服务端按它做 compare-and-set），
+ * 版本不一致时服务端返回 409，界面提示操作失败并保留用户当前选择，由用户重试。
+ */
+
 import { useConfirm } from "@/components/ConfirmDialog";
 import { api } from "@/lib/api";
 import type { Dict } from "@/lib/i18n/dictionaries";
@@ -8,16 +22,21 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { continuityFindingLabel, groupContinuityFindings } from "./continuityPresentation";
 
+/** 剧集级连续性策略：手工维护 / 不检查 / 继承上一镜的输出。 */
 type Policy = "manual" | "none" | "inherit_previous_output";
+/** 审计结果的强制档位：关闭 / 只警告 / 确定性检查直接阻断。 */
 type Enforcement = "off" | "warn" | "block_deterministic";
+/** 审计状态；`pass` 只出现在整体结果上，单条发现不会是 pass。 */
 type AuditStatus = "pass" | "warning" | "unverifiable" | "blocked" | "unavailable";
 
+/** 一条角色视觉绑定：角色资产 → 资产或衍生资产。 */
 type Binding = {
   characterAssetId: string;
   boundAssetKind: "asset" | "derived_asset";
   boundAssetId: string;
 };
 
+/** 服务端读回的连续性视图；`version` 是剧集行的乐观并发版本号，保存时要原样带回。 */
 type Continuity = {
   policy: Policy;
   enforcement: Enforcement;
@@ -25,6 +44,7 @@ type Continuity = {
   bindings: Binding[];
 };
 
+/** 一条审计发现；`status` 不会是 `pass`（pass 只在整体状态上出现）。 */
 type AuditItem = {
   code: string;
   status: Exclude<AuditStatus, "pass">;
@@ -34,8 +54,10 @@ type AuditItem = {
   remediation: string;
 };
 
+/** 一次审计的整体结果与明细。 */
 type Audit = { status: AuditStatus; items: AuditItem[] };
 
+/** 状态到配色的映射；key 必须覆盖 `AuditStatus`，新增状态两处都要补。 */
 const STATUS_CLASS: Record<AuditStatus, string> = {
   pass: "bg-status-success-soft text-status-success-fg",
   warning: "bg-status-warning-soft text-status-warning-fg",
@@ -44,6 +66,7 @@ const STATUS_CLASS: Record<AuditStatus, string> = {
   unavailable: "bg-chip text-fg-muted",
 };
 
+/** 状态到字典键的映射；与 `STATUS_CLASS` 同一组 key，漏一个会有类型错误。 */
 const STATUS_LABEL: Record<AuditStatus, keyof Dict> = {
   pass: "continuityStatusPass",
   warning: "continuityStatusWarning",
@@ -53,8 +76,11 @@ const STATUS_LABEL: Record<AuditStatus, keyof Dict> = {
 };
 
 /**
- * Episode continuity controls deliberately consume the server read/write owners.
- * This component presents their results only; it does not derive audit findings.
+ * 剧集连续性面板本体，挂在制作页里。
+ *
+ * 读写都交回服务端的 owner（读投影、写命令），本组件只呈现结果；local state 仅是编辑草稿（策略、
+ * 档位、绑定输入框），不是数据的第二份来源。
+ * 查询成功后把策略/档位回填到本地草稿，但编辑中（`isEditing`）不回填，避免把用户正在改的选择冲掉。
  */
 export function ContinuityPanel({
   projectId,
@@ -86,6 +112,7 @@ export function ContinuityPanel({
   });
 
   useEffect(() => {
+    // 编辑中不回填：用户的草稿优先，等保存成功（或重新挂载）再以服务端为准。
     if (!continuity.data || isEditing) return;
     setPolicy(continuity.data.continuity.policy);
     setEnforcement(continuity.data.continuity.enforcement);
@@ -96,6 +123,8 @@ export function ContinuityPanel({
     queryClient.invalidateQueries({ queryKey: auditKey });
   };
   const saveSettings = useMutation({
+    // expectedVersion 用当前读到的版本号，服务端按它做 compare-and-set；没读到数据时给 0，与库里
+    // 版本不一致就返回 409，不会静默覆盖别的会话刚写入的内容。
     mutationFn: () =>
       api(`/api/projects/${projectId}/episodes/${episodeId}/continuity`, {
         method: "PATCH",
@@ -107,6 +136,7 @@ export function ContinuityPanel({
     },
   });
   const createBinding = useMutation({
+    // 绑定写入是 upsert（同「剧集 + 角色」一行），所以重复提交不会产生第二行；成功后清空输入框。
     mutationFn: () =>
       api(`/api/projects/${projectId}/episodes/${episodeId}/continuity`, {
         method: "POST",
@@ -119,6 +149,7 @@ export function ContinuityPanel({
     },
   });
   const deleteBinding = useMutation({
+    // request 方法 DELETE 也带 JSON body（路由按 DeleteBindingBody 解析）；删不存在的绑定算成功。
     mutationFn: (id: string) =>
       api(`/api/projects/${projectId}/episodes/${episodeId}/continuity`, {
         method: "DELETE",
@@ -127,6 +158,7 @@ export function ContinuityPanel({
     onSuccess: refresh,
   });
 
+  // 先判 loading 再判 error：两个查询都就绪前不渲染半个面板。
   if (continuity.isLoading || audit.isLoading)
     return <div className="panel p-3 text-sm text-zinc-500">{t.continuityLoading}</div>;
   if (continuity.isError || audit.isError) {
@@ -136,6 +168,7 @@ export function ContinuityPanel({
   const data = continuity.data?.continuity;
   const result = audit.data?.audit;
   if (!data || !result) return null;
+  // 与读到的值比较：没改动时保存按钮禁用，避免无意义写入（服务端对「两个字段都没变」也只是回读）。
   const isDirty = policy !== data.policy || enforcement !== data.enforcement;
 
   return (
@@ -220,6 +253,7 @@ export function ContinuityPanel({
                 className="btn-ghost ml-auto text-status-danger-fg"
                 disabled={deleteBinding.isPending}
                 onClick={async () => {
+                  // 删绑定是破坏性动作：确认后才发请求，取消则什么都不做。
                   if (
                     await confirm({
                       title: t.continuityRemoveBindingTitle,
@@ -273,6 +307,7 @@ export function ContinuityPanel({
         {result.status === "pass" ? (
           <p className="text-xs text-status-success-fg">{t.continuityAllChecksPassed}</p>
         ) : (
+          // 同 code + 同 status 的发现合成一组，只显示组标题与影响对象数，明细在展开区里。
           groupContinuityFindings(result.items).map(({ key, item, items }) => (
             <div key={key} className="rounded-lg border border-line p-2 text-xs">
               <div className="flex items-center gap-2">

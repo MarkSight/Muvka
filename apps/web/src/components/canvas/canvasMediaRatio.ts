@@ -1,17 +1,17 @@
-/*
- * Media intrinsic-ratio learning, anti-jitter threshold, and capacity pruning
- * for the waterfall view. Pure judgments only (D-028): no React, no DOM
- * listeners, no batching scheduler — that lives in CanvasWaterfallView.tsx.
+/**
+ * 媒体真实比例的学习、防抖门槛与容量裁剪，供瀑布视图使用。
+ *
+ * 边界（D-028）：只做纯判断——不含 React、不挂 DOM 监听、不排队节流；批处理与监听在
+ *   `CanvasWaterfallView.tsx`。这样比例算法可以脱离 DOM 单测。
  */
-
 import { RATIO_REFLOW_THRESHOLD } from "./canvasViewModel";
 
 export { RATIO_REFLOW_THRESHOLD };
 
 /**
- * Normalizes a learned width/height pair into a height/width ratio, rounded
- * to 4 decimal places. Returns null for any non-positive, NaN, or infinite
- * input (never throws).
+ * 把学到的 width/height 归一成 height/width 比例，保留 4 位小数。
+ *
+ * 非正数、NaN、Infinity 一律返回 null（不抛错）；调用方拿到 null 表示这次学习作废。
  */
 export function normalizeRatio(width: number, height: number): number | null {
   if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
@@ -22,9 +22,9 @@ export function normalizeRatio(width: number, height: number): number | null {
 }
 
 /**
- * Anti-jitter gate: a newly learned ratio is only adopted (triggering a
- * reflow) when it differs from the ratio currently in use by at least
- * RATIO_REFLOW_THRESHOLD (relative difference).
+ * 防抖门槛：新学到的比例与在用比例的相对差达到 `RATIO_REFLOW_THRESHOLD` 才采纳（触发回流）。
+ *
+ * 低于门槛就忽略——图片尺寸的亚像素抖动不该让整列重新排版。
  */
 export function shouldAdoptRatio(current: number, learned: number): boolean {
   if (!Number.isFinite(current) || !Number.isFinite(learned)) return false;
@@ -34,9 +34,9 @@ export function shouldAdoptRatio(current: number, learned: number): boolean {
 }
 
 /**
- * Keeps the persisted ratio table bounded to the node set currently in use,
- * so its size converges with the episode's real data instead of growing
- * without bound across sessions.
+ * 把持久化的比例表裁剪到当前在用的节点集合，避免它随会话累积无限增长。
+ *
+ * 只保留 `liveKeys` 里存在的键；该函数在每次写布局前调用（见 `canvasLayoutPersistence.ts`）。
  */
 export function pruneRatios(
   stored: Record<string, number>,
@@ -51,8 +51,9 @@ export function pruneRatios(
 }
 
 /**
- * Builds the `ratioOf` resolver layoutWaterfall needs: prefer an already
- * learned ratio, falling back to the item's placeholder ratio.
+ * 构造布局函数要的 `ratioOf` 解析器：优先用已学到的比例，缺失或非法时退回占位比例。
+ *
+ * 返回的函数对任何 itemId 都给出一个正数，调用方不必再判空。
  */
 export function ratioResolver(
   stored: Record<string, number>,

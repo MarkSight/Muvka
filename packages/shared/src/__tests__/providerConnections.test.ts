@@ -20,10 +20,14 @@ import {
 } from "../providerConnections.js";
 
 /**
- * T-E01-F01-001 — shared classification and form contract (D-002, D-008).
- * Every case here is behaviour the form and the server both consume, so a
- * drift in either direction shows up as a red test rather than a stored
- * surprise.
+ * 个人供应商的分类与表单契约（T-E01-F01-001，D-002 / D-008）。
+ *
+ * 这里的每条用例都是表单与服务端共用的行为：任一侧漂移都要变成红测试，而不是等值存进库
+ * 才发现对不上。
+ * 守护的契约：四个稳定类别键 text / image / video / tts 与 `ModelKind` 保持同步；协议必须
+ * 真能服务该类别（「自定义接口」不等于「任意协议」）；类别由已声明模型与模型级 transport
+ * 推出，不看品牌名；类别只存在 `definition` 里，顶层再放一份就拒收。
+ * fixture 的 `My text service`、`personal_abc` 等都是固定占位值，不触网。
  */
 
 const textOnly = {
@@ -44,12 +48,12 @@ describe("connection category contract", () => {
 
   it("only allows protocols that a category can actually be served by", () => {
     expect(transportAllowsKind("openai_compatible", "text")).toBe(true);
-    // A text protocol can never serve video, and an image-only protocol can
-    // never serve TTS — "custom interface" is not "any protocol".
+    // 文本协议不可能服务视频，只出图的协议也不可能服务 TTS——
+    // 「自定义接口」不等于「任意协议」。
     expect(transportAllowsKind("openai_compatible", "video")).toBe(false);
     expect(transportAllowsKind("openai_image", "tts")).toBe(false);
     expect(transportAllowsKind("generic_tts", "text")).toBe(false);
-    // ComfyUI serves image AND video off one connection (D-002).
+    // ComfyUI 一条连接同时服务 image 与 video（D-002）。
     expect(transportAllowsKind("comfyui", "image")).toBe(true);
     expect(transportAllowsKind("comfyui", "video")).toBe(true);
     expect(transportAllowsKind("comfyui", "text")).toBe(false);
@@ -67,12 +71,12 @@ describe("connection category contract", () => {
         models: [{ kind: "text" }, { kind: "video", transport: "vidu_video" }],
       }),
     ).toEqual(["text", "video"]);
-    // A declared model whose effective protocol cannot serve its category is
-    // not advertised — the category is a capability claim, not a wish.
+    // 已声明的模型如果实际协议服务不了它所属类别，就不对外宣称——
+    // 类别是能力声明，不是愿望。
     expect(
       connectionKindsForDefinition({ transport: "openai_image", models: [{ kind: "tts" }] }),
     ).toEqual([]);
-    // ComfyUI's two model families produce both categories off one connection.
+    // ComfyUI 的两个模型族共用一条连接，产生两个类别。
     expect(
       connectionKindsForDefinition({
         transport: "comfyui",
@@ -96,7 +100,7 @@ describe("PersonalProviderDefinitionInputSchema (D-008 value domains)", () => {
       ],
     });
     expect(parsed.success).toBe(true);
-    // Capabilities normalise into stable display order regardless of input order.
+    // capabilities 归一化成固定的展示顺序，与输入顺序无关。
     expect(parsed.success && parsed.data.capabilities).toEqual(["text", "image", "video", "tts"]);
   });
 
@@ -153,8 +157,8 @@ describe("validatePersonalProviderDefinition (D-002 category/protocol rules)", (
   });
 
   it("refuses a declared capability that NOTHING can serve", () => {
-    // openai_compatible serves text but not tts, and no model declares a tts
-    // route — so the connection would advertise a category it can never serve.
+    // openai_compatible 能服务 text 但不能服务 tts，且没有模型声明 tts 路由——
+    // 这条连接会宣称一个自己永远服务不了的类别。
     const input = PersonalProviderDefinitionInputSchema.parse({
       ...textOnly,
       capabilities: ["text", "tts"],
@@ -166,9 +170,8 @@ describe("validatePersonalProviderDefinition (D-002 category/protocol rules)", (
   });
 
   it("allows a multimodal connection whose provider transport serves only SOME categories", () => {
-    // A vendor offering text on one API and image/video on another over a
-    // single credential set is exactly what per-model transport overrides
-    // exist for; the provider-level protocol need not serve every category.
+    // 同一套凭证下文本走一个 API、图像/视频走另一个，正是模型级 transport 覆盖的用途；
+    // provider 级协议不必覆盖所有类别。
     const input = PersonalProviderDefinitionInputSchema.parse({
       name: "My studio",
       capabilities: ["text", "image", "video"],
@@ -212,7 +215,7 @@ describe("validatePersonalProviderDefinition (D-002 category/protocol rules)", (
     const input = PersonalProviderDefinitionInputSchema.parse({
       name: "Mixed",
       capabilities: ["text", "video"],
-      // generic_async_job legally serves video but not text
+      // generic_async_job 能合法服务 video，但服务不了 text
       transport: "generic_async_job",
       models: [{ kind: "text", modelName: "t" }],
     });
@@ -338,14 +341,13 @@ describe("create/update body schemas (D-006 / D-008)", () => {
     expect(
       UpdatePersonalProviderBodySchema.safeParse({ expectedRevision: 0, definition }).success,
     ).toBe(false);
-    // A pure connection toggle (enable, save a key) carries no declaration
-    // change, so it must not be blocked on a revision the page may not hold.
+    // 纯粹的连接开关操作（启用、保存 key）不改变声明，
+    // 不应被页面可能并不持有的 revision 拦住。
     expect(
       UpdatePersonalProviderBodySchema.safeParse({ enabled: true, inputValues: { apiKey: "k" } })
         .success,
     ).toBe(true);
-    // Categories live inside `definition`; a separate top-level field would be
-    // a second source of truth, so it is rejected outright.
+    // 类别放在 `definition` 里；顶层再放一个字段就是第二份真源，直接拒收。
     expect(UpdatePersonalProviderBodySchema.safeParse({ capabilities: ["text"] }).success).toBe(
       false,
     );

@@ -1,3 +1,15 @@
+/**
+ * 内置 provider 的促销与视频模型声明守护（MiniMax/Hailuo、Seedance、ComfyUI 本地模型）。
+ *
+ * 守护的契约：`BUILTIN_PROVIDERS` 里这些条目的 `modelName`、时长集、分辨率集、
+ * 参考图上限、音频与负面提示词开关改动即报红；`hailuo-minimax` 与 `comfyui` 的前两条
+ * 声明按整对象 JSON 比对；H3 走官方 2026-09-06 的 v2 契约（4..15 整秒、768P/2K），
+ * H3-Max 不作为多参考图回退项声明。
+ *
+ * 为何用整对象 JSON 比对而不是字段级断言：这些声明是发布出去的能力契约，多一个字段
+ * 都会改变可选项与提交参数，整对象比对能把新增字段一并纳入守护。
+ * 来源：D-020；`packages/providers/src/builtin.ts`。
+ */
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 
@@ -51,8 +63,8 @@ describe("promo video provider declarations", () => {
   });
 
   it("declares cloud MiniMax-H3 on the v2 contract boundary (4-15s, 768P/2K)", () => {
-    // Replaces the fictional [6,10,15]/1080P H3 assertion with the official
-    // 2026-09-06 v2 contract: integer seconds 4..15, resolutions 768P/2K.
+    // 2026-09-06 按官方 v2 契约替换原先与官方不符的 [6,10,15]/1080P 断言：
+    // 时长是 4..15 的整秒，分辨率只有 768P/2K。
     const models = provider("hailuo-minimax").models;
     expect(models).toContainEqual({
       kind: "video",
@@ -65,7 +77,7 @@ describe("promo video provider declarations", () => {
       resolutions: ["768P", "2K"],
       aspectRatios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
     });
-    // H3 Max is not an equivalent multi-ref fallback — never declare it as one.
+    // H3 Max 不是等价的多参考图回退项，不得作为回退声明进来。
     expect(models.some((model) => model.modelName.includes("H3-Max"))).toBe(false);
   });
 
@@ -82,7 +94,7 @@ describe("promo video provider declarations", () => {
       durations: Array.from({ length: 27 }, (_, index) => index + 4),
       resolutions: ["480p", "720p", "1080p"],
     });
-    // 2.0 keeps its own model id — services are never cross-assembled.
+    // 2.0 保留自己的 model id：不同服务的模型参数不互相拼装。
     expect(models).toContainEqual(
       expect.objectContaining({ modelName: "doubao-seedance-2-0-260128" }),
     );

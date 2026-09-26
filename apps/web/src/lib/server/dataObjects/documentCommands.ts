@@ -1,3 +1,18 @@
+/**
+ * 文档类工作区与脚本剧集的命令入口：保存当前的正文与结构化内容，以及删除工作区。
+ *
+ * 数据通道：workspaces / episodes / canvas 路由与 agent 工具 → 本模块 → `scriptWorkspaces`、
+ * `scriptEpisodes`、`episodeProductionWorkspaces`；覆盖写之前把旧内容追加进 `versionSnapshots`。
+ * 边界：本模块不做鉴权，也不校验当前登录用户；调用方必须先把已授权项目写进 `context.projectId`。
+ * 不变量：
+ *   1. 保存已存在的文档必须带 `expectedVersion`，与库中版本不一致就失败，不做隐式覆盖；
+ *   2. `version` 只在内容真正变化时 +1，内容与 `structured` 都没变时按幂等复用返回，不写快照；
+ *   3. 版本快照记录被覆盖的那一版（旧 `version`），旧内容为空的行不写快照。
+ * 同构：单集修订头由 `episodeRevisionCommands` 维护，本模块只存工作区与剧集正文的当前值。
+ * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：
+ * 本文件是 `scriptWorkspaces` / `scriptEpisodes` / `episodeProductionWorkspaces` / `versionSnapshots`
+ * 的命令 owner，注释里不得出现调用形态的表写入。
+ */
 import {
   type DbTransaction,
   type MarkArtLandDb,
@@ -21,31 +36,43 @@ import {
   resolveEpisodeContinuityDefaults,
 } from "./scriptEpisodeCommands";
 
+/** 保存工作区的输入。 */
 interface SaveWorkspaceInput {
+  /** 工作区类型；在同一个项目（或同一剧集）内与归属键一起唯一。 */
   kind: string;
   content: string;
+  /** 结构化内容；`undefined` 表示不覆盖库中已有值。 */
   structured?: Record<string, unknown>;
+  /** 写入版本快照的备注，空串存入。 */
   note?: string;
 }
 
+/** 保存脚本剧集的输入。 */
 interface SaveScriptEpisodeInput {
+  /** 已有剧集 id；缺省表示新建。新建时也允许指定 id，供导入/恢复路径沿用原 id。 */
   id?: string;
+  /** 剧集序号，从 1 开始的整数。 */
   episode: number;
   name: string;
   content: string;
+  /** 结构化内容；`undefined` 表示不覆盖库中已有值。 */
   structured?: Record<string, unknown>;
+  /** 写入版本快照的备注，空串存入。 */
   note?: string;
 }
 
+/** 单集制作工作区的保存输入：在通用工作区输入上补一个所属剧集 id。 */
 interface SaveEpisodeWorkspaceInput extends SaveWorkspaceInput {
   scriptEpisodeId: string;
 }
 
+/** 取 `context.projectId`；空白时返回 `invalid_input` 失败（不是 null，调用方可直接透传）。 */
 function projectIdFrom(context: OperationContext): string | DomainFailure {
   const projectId = context.projectId?.trim();
   return projectId || domainFailure("invalid_input", "projectId is required", { retryable: false });
 }
 
+/** 版本冲突失败；`retryable: true`，`details.currentVersion` 是库中当前版本，供调用方刷新后重试。 */
 function versionConflict(currentVersion: number): DomainFailure {
   return domainFailure("version_conflict", "The document changed after it was loaded", {
     retryable: true,
@@ -53,6 +80,7 @@ function versionConflict(currentVersion: number): DomainFailure {
   });
 }
 
+/** 校验已存在文档的 `expectedVersion`：缺失按 `invalid_input`，不一致按 `version_conflict`；返回 null 表示放行。 */
 function invalidExistingVersion(
   context: OperationContext,
   currentVersion: number,
@@ -66,6 +94,7 @@ function invalidExistingVersion(
   return context.expectedVersion === currentVersion ? null : versionConflict(currentVersion);
 }
 
+/** `next` 为 `undefined` 视为不改动，直接算一致；否则按 JSON 序列化比较（键序敏感）。 */
 function sameStructured(
   current: Record<string, unknown>,
   next: Record<string, unknown> | undefined,
@@ -73,12 +102,21 @@ function sameStructured(
   return next === undefined || JSON.stringify(current) === JSON.stringify(next);
 }
 
+/** 项目是否存在；不存在时命令层返回 `not_found`，避免往已删除项目里写文档。 */
 function projectExists(db: MarkArtLandDb | DbTransaction, projectId: string): boolean {
   return Boolean(
     db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get(),
   );
 }
 
+/**
+ * 保存项目级脚本工作区（按 `kind` 唯一）。
+ *
+ * 首次保存插入 `version = 0` 的行；已存在时要求 `expectedVersion` 与库中版本一致，否则 `version_conflict`。
+ * 内容与 `structured` 都没变化时按幂等复用返回，不递增版本也不写快照。
+ * 更新在事务内用「id + 旧 version」做 compare-and-set，并在覆盖前把旧内容追加进 `versionSnapshots`；
+ * 并发改同一行时只有一个成功，另一个拿到 `version_conflict`。
+ */
 export function saveScriptWorkspace(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -163,6 +201,14 @@ export function saveScriptWorkspace(
   });
 }
 
+/**
+ * 保存脚本剧集；`input.id` 缺省表示新建（显式给 id 时沿用该 id，供导入/恢复路径使用）。
+ *
+ * 新建行按项目场景（`projectType`）的连续性默认值初始化，而不是 schema 默认值（见
+ * {@link resolveEpisodeContinuityDefaults}）；更新分支不碰这两个字段，既有行的连续性设置不会被这里改写。
+ * 已存在的剧集保存规则与 {@link saveScriptWorkspace} 相同：必须带 `expectedVersion`、未变化则幂等复用、
+ * 覆盖前写 `versionSnapshots`。`input.id` 指向的行若不属于本项目，返回 `not_found`。
+ */
 export function saveScriptEpisode(
   db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
@@ -181,10 +227,8 @@ export function saveScriptEpisode(
     return domainFailure("not_found", "Episode not found");
 
   if (!current) {
-    // D-016: a newly created episode inherits the continuity settings of the
-    // owning project's scenario instead of the raw schema default. The save
-    // input carries no continuity fields, so the scenario default always wins
-    // here; the update branch below never rewrites an existing row.
+    // 新建剧集继承所属项目场景（`projectType`）的连续性设置，而不是 schema 默认值。
+    // 保存输入不带连续性字段，所以这里总是场景默认值生效；下面的更新分支不会改写既有行。
     const continuity = applyEpisodeContinuityDefaults(
       {},
       resolveEpisodeContinuityDefaults(db, projectId),
@@ -268,6 +312,12 @@ export function saveScriptEpisode(
   });
 }
 
+/**
+ * 保存单集制作工作区（按「剧集 + `kind`」唯一）。
+ *
+ * 版本与快照规则同 {@link saveScriptWorkspace}；写之前先确认剧集属于本项目，
+ * 剧集不在当前项目时返回 `not_found`，避免跨项目写工作区。
+ */
 export function saveEpisodeWorkspace(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -379,6 +429,7 @@ export function saveEpisodeWorkspace(
   });
 }
 
+/** 删除项目下的脚本工作区；给了 `kind` 只删该类型。返回删除行数，不做版本校验也不写快照。 */
 export function deleteScriptWorkspaces(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -394,6 +445,7 @@ export function deleteScriptWorkspaces(
   ]);
 }
 
+/** 删除某剧集下的制作工作区；给了 `kind` 只删该类型。返回删除行数，不做版本校验也不写快照。 */
 export function deleteEpisodeWorkspaces(
   db: MarkArtLandDb,
   context: OperationContext,

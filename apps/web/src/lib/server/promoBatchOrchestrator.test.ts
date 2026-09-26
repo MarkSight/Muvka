@@ -1,3 +1,13 @@
+/**
+ * `promoBatchOrchestrator` 的运行时编排用例：批次任务变更后如何补下游任务。
+ *
+ * 两条路径：老批次（`params` 里没有 `pipelineVersion`）在配方提交后要建分集剧本任务，复合产物
+ * 成功后建 `delivery_gate_check`；新批次（`params.pipelineVersion = "2.0"` 且带 `productionRunId`）
+ * 改走 production run，配方提交只建剧本任务，复合成功后不建 delivery gate，批次状态保持 `pending`。
+ * 夹具：内存库 + 真 `TaskCenter`；批次、`clip_plan` / `skeleton` / `strategy` 工作区与配方任务按
+ * 最小字段预置，媒体候选按用例需要再补。
+ */
+
 import { join } from "node:path";
 import {
   createDb,
@@ -147,7 +157,7 @@ describe("promo batch runtime orchestration", () => {
 
     observePromoBatchTaskChange(db, taskCenter, { type: "updated", task });
 
-    // Legacy batch should still create an episode script task
+    // 老批次也要建分集剧本任务
     const episode = db.select().from(scriptEpisodes).get();
     expect(episode).toBeDefined();
     const next = db
@@ -169,7 +179,7 @@ describe("promo batch runtime orchestration", () => {
     const db = makeDb();
     makeNewStyleBatch(db);
     const taskCenter = new TaskCenter(db);
-    // Seed a media candidate so composite→delivery gate handoff finds it
+    // 预置媒体候选，否则复合→交付门的交接取不到素材
     const candidateId = newId("cand");
     db.insert(mediaCandidates)
       .values({
@@ -188,7 +198,7 @@ describe("promo batch runtime orchestration", () => {
         createdAt: 1,
       })
       .run();
-    // Add a synthetic composite-succeeded task for the new batch
+    // 给新批次造一条已成功的复合任务
     db.insert(tasks)
       .values({
         id: "tsk_new_composite",
@@ -217,16 +227,16 @@ describe("promo batch runtime orchestration", () => {
       })
       .run();
 
-    // Trigger the composite→delivery gate handoff
+    // 触发复合→交付门的交接
     const compositeTask = db.select().from(tasks).where(eq(tasks.id, "tsk_new_composite")).get();
     if (!compositeTask) throw new Error("composite task missing");
     observePromoBatchTaskChange(db, taskCenter, { type: "updated", task: compositeTask });
 
-    // For new-style batch, no delivery_gate_check task should be created
+    // 新批次不建 `delivery_gate_check` 任务
     const gateTasks = taskCenter.list("p").filter((t) => t.type === "delivery_gate_check");
     expect(gateTasks).toHaveLength(0);
 
-    // Batch state should remain unchanged (not finalized by fake pass)
+    // 批次状态保持 `pending`，不被占位的假成功收尾
     const batch = db
       .select()
       .from(promoBatchRuns)
@@ -238,7 +248,7 @@ describe("promo batch runtime orchestration", () => {
   it("legacy batch creates delivery gate check task after composite succeeds", () => {
     const db = makeDb();
     const taskCenter = new TaskCenter(db);
-    // Add a composite-succeeded task for the legacy batch
+    // 给老批次造一条已成功的复合任务
     db.insert(tasks)
       .values({
         id: "tsk_composite_legacy",
@@ -267,13 +277,12 @@ describe("promo batch runtime orchestration", () => {
       })
       .run();
 
-    // Trigger the composite→delivery gate handoff
+    // 触发复合→交付门的交接
     const compositeTask = db.select().from(tasks).where(eq(tasks.id, "tsk_composite_legacy")).get();
     if (!compositeTask) throw new Error("composite task missing");
 
-    // observePromoBatchTaskChange will try to queue delivery_gate, but it
-    // will fail because there's no media candidate. We just verify no crash.
-    // The legacy path should be reachable without throwing.
+    // `observePromoBatchTaskChange` 会尝试入队 delivery_gate，但这里没有媒体候选，必然失败；
+    // 本用例只验证老路径可达且不抛异常
     expect(() => {
       observePromoBatchTaskChange(db, taskCenter, { type: "updated", task: compositeTask });
     }).not.toThrow();

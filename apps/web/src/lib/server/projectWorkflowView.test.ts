@@ -1,3 +1,20 @@
+/**
+ * `projectWorkflowView` 的契约守卫：聚合逻辑用运行时断言，两处接线用源码文本断言。
+ *
+ * 为何保留源码断言：`read_project_workflow_view` 路由的鉴权（`requireProject`）与响应形状需要
+ * Next 的请求上下文，单测不启 Next 运行时；视图模块用哪个 scenario 解析器、暴露哪些字段是评审
+ * 锁定的接线，源码断言最直接。聚合分支其余全部跑真实内存库。
+ * 被扫描文件（改它们注释前先读本文件）：`src/lib/server/projectWorkflowView.ts` 与
+ * `src/app/api/projects/[projectId]/workflow/route.ts`，断言要求出现 `resolveProjectScenario`、
+ * `scenario.objectGraph.objects`、`workflowNodeId`、`requireProject(projectId)`、
+ * `readProjectWorkflowView` 和 `NextResponse.json({ workflow:` 片段。
+ * 守护的契约：对象实例按 `relatedObject.kind` 聚合、节点按 `workflowNodeId` 分组并统计状态分布；
+ * `unboundTasks` 只收 objectGraph 内、但 `workflowNodeId` 缺失或指向不存在节点的任务；未知
+ * `projectType` 回落 `comic_drama`。
+ * 来源：`docs/fixlog/20260708-最近三天提交测试覆盖审查与补全.md`（原测试全是字符串存在性检查，
+ * 核心分支无运行时覆盖；修复后保留 2 条字符串契约加 7 条运行时用例）。
+ */
+
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -178,25 +195,25 @@ describe("readProjectWorkflowView runtime", () => {
 
   it("lists unboundTasks: tasks with relatedObject in objectGraph but no valid workflowNodeId", () => {
     const db = makeDb();
-    // bound task → not in unboundTasks
+    // 有 workflowNodeId 的绑定任务，不应出现在 unboundTasks
     insertTask(db, {
       id: "tsk_bound",
       relatedObject: { kind: "novel", id: "nov_1" },
       payload: { workflowNodeId: "novel_input" },
     });
-    // unbound task: novel in objectGraph, no workflowNodeId → in unboundTasks
+    // novel 在 objectGraph 内但没有 workflowNodeId，应进 unboundTasks
     insertTask(db, {
       id: "tsk_unbound",
       relatedObject: { kind: "novel", id: "nov_2" },
       payload: {},
     });
-    // unknown object kind → not in unboundTasks (objectIds.has check fails)
+    // 对象 kind 不在 objectGraph 里，不归 unboundTasks 管（objectIds.has 直接不通过）
     insertTask(db, {
       id: "tsk_unknown_obj",
       relatedObject: { kind: "nonexistent_object", id: "x" },
       payload: {},
     });
-    // workflowNodeId pointing to nonexistent node → in unboundTasks if relatedObject.kind is in objectGraph
+    // kind 在 objectGraph 内但 workflowNodeId 指向不存在的节点，属于悬挂绑定，也要进 unboundTasks
     insertTask(db, {
       id: "tsk_stale_node",
       relatedObject: { kind: "asset", id: "ast_1" },

@@ -1,17 +1,12 @@
 /**
- * The storyboard shot-table column manifest — the single source of truth for
- * what columns the human-readable storyboard Markdown table has, what header
- * text each one uses, and how a free-form header cell maps back to a canonical
- * column.
+ * 维护分镜 Markdown 表格的人类可读列清单与表头归类规则。
  *
- * Structured shot rows are now written via the schema-validated
- * `write_storyboard_rows` tool (Phase 2/3 of the structured-output migration);
- * the server-side Markdown parser that this manifest once fed has been retired.
- * What remains is the human-readable `storyboard_table` workspace doc the skill
- * still renders — a test pins the skill's documented headers against
- * {@link classifyStoryboardHeader} so the prose and this manifest stay in sync.
+ * 结构化镜头行由 `write_storyboard_rows` 写入；这里仅供 `storyboard_table` 技能渲染文档时使用。
+ * 列名与匹配规则是唯一的清单 owner：技能文档里的表头必须能被这里的规则认出来，
+ * `packages/skills/src/__tests__/storyboardColumns.test.ts` 会在技能改了表头却认不出时失败。
  */
 
+/** 分镜表格支持的规范列标识。 */
 export type StoryboardColumnKey =
   | "order"
   | "visual"
@@ -28,23 +23,20 @@ export type StoryboardColumnKey =
   | "soundEffects"
   | "assetIds";
 
+/** 列标识、技能输出表头和自由表头匹配规则。 */
 export interface StoryboardColumnSpec {
   key: StoryboardColumnKey;
-  /** Canonical header text the storyboard-table skill should emit. */
+  /** storyboard-table 技能应输出的规范表头。 */
   header: string;
   /**
-   * Whether a normalized header cell belongs to this column. Operates on `h`:
-   * the header lowercased with all whitespace stripped (see
-   * {@link classifyStoryboardHeader}).
+   * 判断归一化表头是否属于该列。`h` 已转小写并移除全部空白，归一化由 `classifyStoryboardHeader` 执行。
    */
   match: (h: string) => boolean;
 }
 
 /**
- * Ordered most-specific-first: a header is classified by the first spec whose
- * `match` returns true. Order is load-bearing — e.g. "关联资产ID" must hit
- * `assetIds` before the broader `assetNames` "资产" check, and "序号" only
- * reaches `order` because no earlier column claims it.
+ * 按匹配范围从具体到宽泛排列，首次命中即确定列。
+ * 顺序不可互换：资产 ID 必须先于宽泛的资产名称匹配，序号则由末尾规则接收。
  */
 export const STORYBOARD_COLUMNS: StoryboardColumnSpec[] = [
   {
@@ -138,13 +130,11 @@ export const STORYBOARD_COLUMNS: StoryboardColumnSpec[] = [
   },
 ];
 
-/** Canonical header row, in the manifest's declared order. */
+/** 按清单顺序生成的规范表头行。 */
 export const STORYBOARD_TABLE_HEADERS: string[] = STORYBOARD_COLUMNS.map((col) => col.header);
 
 /**
- * Map a free-form header cell to its canonical column, or null when none match.
- * Normalizes (lowercase + strip whitespace) before testing, so callers pass the
- * raw header text.
+ * 将自由表头归类为规范列；未命中时返回 null。调用方传原始表头，本函数统一转小写并去除空白。
  */
 export function classifyStoryboardHeader(raw: string): StoryboardColumnKey | null {
   const h = raw.toLowerCase().replace(/\s+/g, "");

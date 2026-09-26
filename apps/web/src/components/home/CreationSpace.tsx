@@ -1,18 +1,18 @@
 "use client";
 
 /**
- * 我的空间 — the private creation space (2026-09-24).
+ * 我的空间 —— 私有创作空间（2026-09-24），会话工作区之外的归档视图。
  *
- * One place for everything the creator made privately, beside the session
- * workspace:
- *   - 记录: every generation across private sessions (status filter + search),
- *     each reopenable, retryable when it failed, and reusable as a reference;
- *   - 素材: the private media library (generated + uploaded) as a thumbnail
- *     grid — reuse as a reference or download;
- *   - 草稿: unsent composer drafts per session — continue or discard.
- *
- * Props-driven like every home region (D-012): the shell owns the queries and
- * the actions; this file renders and reports.
+ * owner：记录 / 素材 / 草稿三个页签的 UI owner；取数、动作与草稿状态都归
+ * `CreationHomeShell`（D-012），本文件只渲染并上报。
+ * 数据来源：`records` 来自 `GET /api/creation/records`（shell 按状态筛选与搜索词分页拉取）、
+ * `assets` 来自私有资产分页、`drafts` 由 shell 从 localStorage 的草稿槽位投影；缩略图与下载都
+ * 走 `mediaVersionUrl` 的授权媒体入口，不拼存储路径。
+ * 状态集合：三个列表都有 loading（首次且为空时给 spinner）/ error（错误 + 重试）/ empty；
+ * 记录行显示失败原因，失败候选可「重试」，成功候选可「用作参考」，所有记录都能「打开会话」。
+ * 响应式档位：单列列表 + 自适应缩略图网格，断点与几何在 creationHome.css；组件不判定档位。
+ * 动画：只有 `gc-spin` 加载指示；没有常驻位移动画，也没有视频自动播放——视频缩略图
+ * `preload="metadata"`、`muted`、`playsInline`。
  */
 
 import { mediaVersionUrl } from "@/lib/client/creationHomeClient";
@@ -37,18 +37,26 @@ import { explainGenerationFailure } from "./creationFailureModel";
 import { timelineStateKey } from "./creationTimelineModel";
 import { formatMediaExtent, formatVersionDate } from "./mediaVersionFormat";
 
+/** 我的空间的三个页签。 */
 export type CreationSpaceTab = "records" | "assets" | "drafts";
+/** 记录筛选项：全部 / 进行中 / 成功 / 失败，直接作为服务端查询参数。 */
 export type CreationRecordFilter = "all" | "active" | "succeeded" | "failed";
 
+/** 草稿页签的一行：由 shell 从草稿槽位投影而来。 */
 export interface CreationSpaceDraft {
+  /** 草稿槽位，thread id 或新会话草稿的 `new`。 */
   slot: string;
   prompt: string;
+  /** 会话标题；新会话草稿为 null。 */
   sessionTitle: string | null;
   modality: "image" | "video";
+  /** 草稿引用数量，为 0 时只显示 prompt 或「仅引用」文案。 */
   referenceCount: number;
+  /** 最后修改时间，Unix 毫秒；用于相对时间展示。 */
   updatedAt: number;
 }
 
+/** 我的空间 props：三个列表的数据、三态开关与全部动作回调。 */
 export interface CreationSpaceProps {
   tab: CreationSpaceTab;
   onTabChange: (tab: CreationSpaceTab) => void;
@@ -81,10 +89,15 @@ export interface CreationSpaceProps {
   onDeleteDraft: (slot: string) => void;
 }
 
+/**
+ * 按 key 取文案；字典缺这个 key 时回退成 key 本身，界面不会渲染空白。
+ * 用于按 i18n key 变量取值的场景（`timelineStateKey`/失败原因的 key）。
+ */
 function lookup(t: Dict, key: string): string {
   return (t as unknown as Record<string, string | undefined>)[key] ?? key;
 }
 
+/** 相对时间：<1 分钟「刚刚」，<60 分钟按分钟，<24 小时按小时，再久用 UTC 日期。 */
 function relativeTime(t: Dict, at: number): string {
   const minutes = Math.round((Date.now() - at) / 60_000);
   if (minutes < 1) return t.creationSpaceJustNow;
@@ -107,6 +120,11 @@ const FILTERS: ReadonlyArray<{ id: CreationRecordFilter; key: keyof Dict }> = [
   { id: "failed", key: "creationSpaceFilterFailed" },
 ];
 
+/**
+ * 记录缩略图：优先取第一个 ready 且已落库的输出。
+ * 视频静音、不自动播放（`preload="metadata"` + `playsInline`），音频或还没有输出时给占位图标；
+ * 图与视频都是装饰性的（`alt=""` / `aria-hidden`），信息由行内文字承载。
+ */
 function RecordThumb({ record }: { record: GenerationRecordRow }) {
   const ready = record.outputs.find((output) => output.state === "ready" && output.mediaVersionId);
   if (ready?.mediaVersionId) {
@@ -140,6 +158,10 @@ function RecordThumb({ record }: { record: GenerationRecordRow }) {
   );
 }
 
+/**
+ * 列表的统一三态提示，优先级：错误（附重试）→ 首次加载中（spinner）→ 空文案；
+ * 有数据时什么都不渲染，提示区不会占位。
+ */
 function ListStatus(props: {
   loading: boolean;
   error: boolean;
@@ -169,6 +191,10 @@ function ListStatus(props: {
   return null;
 }
 
+/**
+ * 渲染我的空间的页签与当前面板（记录 / 素材 / 草稿）。
+ * 三份数据、三态开关与全部动作都由 props 传入；本组件不取数、不改草稿。
+ */
 export function CreationSpace(props: CreationSpaceProps) {
   const { t } = useI18n();
   return (

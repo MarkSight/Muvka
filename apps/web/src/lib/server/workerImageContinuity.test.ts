@@ -1,3 +1,12 @@
+/**
+ * 图片 worker 的连续性清单与生成后视觉门选片测试。
+ *
+ * 守护的契约：提交前按编译出的载体清单发送角色/场景/道具参考图，并把同一组 ref 冻结进候选快照；缺 hash、
+ * 超出参考图容量都在提交前失败（provider 收不到请求）；视觉门没过只落未选中的候选并保留原选中，门通过才
+ * 替换规范图；视觉能力不可用时首图保持未选中，等人工确认再提升。
+ * fixture 说明：provider 传输层由 `fakeFetch` 记录请求并返回固定图片字节，不发真实请求；Data Root 指向
+ * 临时目录，`afterAll` 清理；`CHARACTER_VISUAL_SPEC` 等是视觉门输入的最小样例。
+ */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -331,7 +340,7 @@ describe("image worker continuity manifest", () => {
   });
 });
 
-/* ── post-generation visual gate selection (T-E05-F03-030) ─────────────── */
+// ── 生成后的视觉门选片（T-E05-F03-030） ───────────────────────────────────────
 
 const CHARACTER_VISUAL_SPEC = {
   version: 1,
@@ -456,7 +465,7 @@ describe("image worker visual gate selection", () => {
     expect(
       db.select().from(storyboards).where(eq(storyboards.id, "shot_gate")).get()?.imagePath,
     ).toBe(generated.filePath);
-    // The replaced canonical row and its snapshot survive.
+    // 被替换的规范行与它的快照都保留。
     expect(candidates.find((row) => row.id === "mcd_previous")).toMatchObject({
       selected: false,
       filePath: PREVIOUS_IMAGE,
@@ -476,7 +485,7 @@ describe("image worker visual gate selection", () => {
     const board = db.select().from(storyboards).where(eq(storyboards.id, "shot_gate")).get()!;
     const generated = db.select().from(mediaCandidates).get()!;
     expect(generated.selected).toBe(false);
-    // The object stays usable while its first image waits for confirmation.
+    // 首图等待确认期间，对象仍可正常使用。
     expect(board.imagePath).toBe(generated.filePath);
     expect(
       db.select().from(deliveryGateRuns).where(eq(deliveryGateRuns.candidateId, generated.id)).get()

@@ -1,3 +1,15 @@
+/**
+ * MiniMax H3 / H3-Max 生成能力 profile 的声明守护。
+ *
+ * 守护的契约：H3 声明 768P/2K、4..15 整秒（无重复时长）、原生音频恒开
+ * （`audioOutput: "always"`，所以 `silent` 一律按 `audio_output_unsupported` 拒绝，
+ * 也不提供音频开关）、帧输入与参考图结构互斥、参考组合按官方矩阵 9 图 + 3 视频 + 3 音频
+ * 且混合总数不超过 12（用例用 9+3 通过、9+3+1 越界来卡这条边界）；
+ * H3-Max 严格更弱：没有 reference mode、只有 480P/768P、5s 起。
+ * 期望值来自官方 H3 v2 矩阵，已固化在 `packages/providers/src/productionProfiles.ts`，
+ * 不是采样观测。
+ * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-018 MiniMax H3 优先合同）
+ */
 import { type GenerationRecipe, normalizeGenerationRecipe } from "@markartland/shared";
 import {
   type GenerationCapabilityProfile,
@@ -169,7 +181,7 @@ describe("MiniMax H3 generation capability profile (D-018)", () => {
       }).map((conflict) => conflict.code),
     ).toContain("mixed_input_limit_exceeded");
 
-    // Exactly at the official boundary: 9 + 3 = 12 passes.
+    // 官方上限的正好边界：9 图 + 3 视频 = 12，通过。
     const atBoundary = videoRecipe({
       mode: "reference",
       resolution: "768P",

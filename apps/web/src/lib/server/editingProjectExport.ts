@@ -1,38 +1,59 @@
+/**
+ * 把交付时间线快照投影成 FCPXML 1.9 剪辑工程文件，供专业剪辑软件导入。
+ *
+ * 数据流：`deliveryTimeline` 的快照 + 注入的 `MediaResolver` → 本模块 → 路由写文件。
+ * 边界：纯投影，不碰文件系统（媒体是否可读由注入的 resolver 决定）；不写盘，
+ * 写盘前提由 `assertEditingProjectWritable` 守。
+ * 失败语义：`missing` 非空即没有产出 XML，调用方不得写文件；这条错误只在这里表达，
+ * 不用 null 或异常同时表示。
+ * 单位：时间入口是 ms（`inMs`/`outMs`/`durationMs`），XML 里一律换成有理数秒。
+ */
+
 import { type MarkArtLandDb, materializeForProvider, mediaCandidates } from "@markartland/db";
 import { eq } from "drizzle-orm";
 import type { DeliveryTimelineItem, DeliveryTimelineSnapshot } from "./deliveryTimeline";
 import { isMissingLocalFile } from "./storage";
 
 /**
- * Single supported editing-project format (FCPXML 1.9 — broadly importable
- * by professional NLEs). Not made configurable: multi-format support is
- * YAGNI until a second target format has a real consumer (D-014).
+ * 唯一支持的剪辑工程格式（FCPXML 1.9，专业剪辑软件普遍可导入）。
+ * 不做成配置项：在第二个目标格式有真实消费方之前，多格式支持属于多余设计。
  */
 export const EDITING_PROJECT_FORMAT_VERSION = "fcpxml-1.9" as const;
 
+/** 序列帧率固定 29.97 非整数帧率，写成 FCPXML 的有理数形式。 */
 const EDITING_PROJECT_FRAME_RATE = "30000/1001s";
+/** 转场时长缺省值，单位 ms；条目没写 `durationMs` 或值不合法时用它。 */
 const EDITING_PROJECT_TRANSITION_DEFAULT_DURATION_MS = 1000;
 
+/** 一条无法解析到本地文件的条目；`reason` 是稳定原因 code（如 `media_file_missing`）。 */
 export interface EditingProjectMissingEntry {
   itemId: string;
   reason: string;
 }
 
+/** 一种未能映射进 FCPXML 的时间线条目属性；目前只有 `overlay`。 */
 export interface EditingProjectUnmappedEntry {
   itemId: string;
   field: string;
 }
 
+/** 投影结果：XML 与两类问题列表，成功失败看 `missing` 是否为空。 */
 export interface EditingProjectResult {
+  /** 只有 `missing` 为空时才有内容。 */
   xml: string;
+  /** 非空即表示没有产出 XML，调用方不得写文件。 */
   missing: EditingProjectMissingEntry[];
+  /** 仅作提示，不影响是否写出文件。 */
   unmapped: EditingProjectUnmappedEntry[];
 }
 
+/** 媒体解析结果：成功给宿主文件系统路径，失败给稳定原因字符串。 */
 export type MediaResolution = { ok: true; filePath: string } | { ok: false; reason: string };
 
+/** 由调用方注入的媒体解析器，把时间线条目映射到本地可读文件。 */
 export type MediaResolver = (item: DeliveryTimelineItem) => MediaResolution;
 
+/** 转义 XML 文本节点与属性值里的五个预定义实体。 */
 function escapeXmlText(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -42,27 +63,28 @@ function escapeXmlText(value: string): string {
     .replace(/'/g, "&apos;");
 }
 
+/** 毫秒转 FCPXML 的有理数秒，负数钳到 0，小数四舍五入。 */
 function msToRationalSeconds(ms: number): string {
   return `${Math.max(0, Math.round(ms))}/1000s`;
 }
 
 /**
- * Convention for the freeform `subtitle` JSON blob (schema is
- * `Record<string, unknown>` — no fixed shape exists upstream yet): a
- * string `text` field is the caption text. Anything else present but
- * lacking a usable `text` string still produces a caption (from its JSON
- * form) rather than silently dropping the non-empty subtitle intent.
+ * 自由格式 `subtitle` JSON 的读取约定（上游 schema 是 `Record<string, unknown>`，没有固定形状）：
+ * `text` 是字符串时就是字幕文本；有内容但没有可用 `text` 字符串时，退而用整个 JSON 当字幕，
+ * 而不是把这条非空的字幕意图悄悄丢掉。
  */
 function subtitleCaptionText(subtitle: Record<string, unknown>): string {
   const text = subtitle.text;
   return typeof text === "string" ? text : JSON.stringify(subtitle);
 }
 
+/** 转场名取 `kind`；缺失或空白时用 `cross_dissolve`，不写空名字属性。 */
 function transitionName(transition: Record<string, unknown>): string {
   const kind = transition.kind;
   return typeof kind === "string" && kind.trim() ? kind : "cross_dissolve";
 }
 
+/** 转场时长取 `durationMs`（单位 ms）；缺失、非有限或非正数时用默认 1000。 */
 function transitionDurationMs(transition: Record<string, unknown>): number {
   const durationMs = transition.durationMs;
   return typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs > 0
@@ -70,13 +92,20 @@ function transitionDurationMs(transition: Record<string, unknown>): number {
     : EDITING_PROJECT_TRANSITION_DEFAULT_DURATION_MS;
 }
 
+/** 已解析到本地文件的条目，外加按顺序算好的时间位置。 */
 interface ResolvedClip {
   item: DeliveryTimelineItem;
   filePath: string;
+  /** 该片段在序列里的起点，单位 ms，从 0 累加得到。 */
   offsetMs: number;
+  /** 片段时长，单位 ms，等于 `outMs - inMs`。 */
   durationMs: number;
 }
 
+/**
+ * 生成 spine 片段：`transition` 非空才写转场节点，空对象即硬切（C-D4）；
+ * 字幕非空时挂 caption（C-D5）；overlay 非空只记进 `unmapped`，刻意不映射（C-D6）。
+ */
 function buildSpineXml(clips: ResolvedClip[], unmapped: EditingProjectUnmappedEntry[]): string {
   const parts: string[] = [];
   for (const clip of clips) {
@@ -107,6 +136,10 @@ function buildSpineXml(clips: ResolvedClip[], unmapped: EditingProjectUnmappedEn
   return parts.join("\n");
 }
 
+/**
+ * 生成 resources 段：一个固定 1080p 的 format 节点，加每个片段一条 asset。
+ * `src` 写的是宿主文件系统路径，导入端按它找素材，因此这里不做 URL 编码，只做 XML 转义。
+ */
 function buildResourcesXml(clips: ResolvedClip[]): string {
   const assets = clips
     .map(
@@ -118,18 +151,17 @@ function buildResourcesXml(clips: ResolvedClip[]): string {
 }
 
 /**
- * C-1: pure projection from a delivery timeline snapshot into a standard
- * editing-project XML file. Media resolution is injected via
- * `mediaResolver` — this function never touches the file system.
+ * C-1：把交付时间线快照投影成剪辑工程 XML 的纯函数。媒体解析由注入的 `mediaResolver` 完成，
+ * 本函数不碰文件系统。
  *
- * Success/failure is signaled by `missing.length`, never `null` or a thrown
- * error: a non-empty `missing` means no `xml` was produced (C-D2/C-D3) and
- * the caller must not write any file.
+ * 成功与失败只靠 `missing.length` 表达：非空表示没有产出 `xml`（C-D2/C-D3），
+ * 调用方不得写任何文件；不用 null，也不靠抛错。
  */
 export function buildEditingProject(
   timelineSnapshot: DeliveryTimelineSnapshot,
   mediaResolver: MediaResolver,
 ): EditingProjectResult {
+  // 时间线未完成时直接拒绝导出（C-D3），不产出半截文件。
   if (timelineSnapshot.effectiveStatus !== "succeeded") {
     return {
       xml: "",
@@ -140,6 +172,7 @@ export function buildEditingProject(
 
   const orderedItems = [...timelineSnapshot.items].sort((a, b) => a.order - b.order);
 
+  // 逐条解析，全部成功才继续；缺媒体时整份拒绝（C-D2），不列半份素材。
   const missing: EditingProjectMissingEntry[] = [];
   const resolved: { item: DeliveryTimelineItem; filePath: string }[] = [];
   for (const item of orderedItems) {
@@ -155,6 +188,7 @@ export function buildEditingProject(
     return { xml: "", missing, unmapped: [] };
   }
 
+  // 片段在序列里首尾相接：每个片段的起点等于前面所有片段时长之和。
   let cursorMs = 0;
   const clips: ResolvedClip[] = resolved.map(({ item, filePath }) => {
     const durationMs = Math.max(0, item.outMs - item.inMs);
@@ -191,10 +225,9 @@ ${spineXml}
 }
 
 /**
- * C-D2: real `MediaResolver` backed by `media_candidates` + the local object
- * store's self-heal state. A candidate row that's missing, unselected, or
- * whose `filePath` the store's self-heal already flagged as gone (C-D2)
- * resolves to `ok: false` — callers must not write a file in that case.
+ * C-D2：真实 `MediaResolver`，以 `media_candidates` 与本地对象存储的自愈状态为准。
+ * 候选行不存在、未被选中，或 `filePath` 已被自愈标记为文件缺失（C-D2）都返回 `ok: false`，
+ * 此时调用方不得写文件。成功时返回宿主文件系统路径，供写入 XML 的 `src` 属性。
  */
 export function createLocalMediaResolver(db: MarkArtLandDb): MediaResolver {
   return (item: DeliveryTimelineItem): MediaResolution => {
@@ -214,10 +247,8 @@ export function createLocalMediaResolver(db: MarkArtLandDb): MediaResolver {
 }
 
 /**
- * Guard the write side of C-D2: callers must reject writing an editing
- * project file whenever `missing` is non-empty. Throwing here (rather than
- * letting the caller silently proceed) is the assertion helper required by
- * D-015 — it turns "forgot to check `missing`" into an immediate failure.
+ * 守写盘侧的 C-D2：`missing` 非空时调用方必须拒绝写剪辑工程文件。
+ * 这里抛错而不是返回布尔值，把「忘了检查 missing」变成立刻可见的失败。
  */
 export function assertEditingProjectWritable(result: EditingProjectResult): void {
   if (result.missing.length > 0) {

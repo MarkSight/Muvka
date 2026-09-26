@@ -1,15 +1,15 @@
 /**
- * §5.6 对话框契约 (docs/designs/2026-09-25-视觉规范.md): confirm dialogs are
- * `min(400px, 100vw - 32px)` wide, container 12 (`rounded-xl`) on `--mal-raised`
- * with `--mal-shadow-modal` and 20px padding; the button row is
- * secondary-then-primary, the cancel button is `btn-outline`, and a destructive
- * confirm is `btn-danger` (the registered destructive button, never a raw
- * `bg-red-600`).
+ * ConfirmDialog 的 §5.6 对话框契约（`docs/designs/2026-09-25-视觉规范.md`）：确认框宽
+ * `min(400px, 100vw - 32px)`，容器 container 12（`rounded-xl`）、底 `--mal-raised`、
+ * `--mal-shadow-modal`、内边距 20；按钮行顺序「次要 → 主要」，取消是 `btn-outline`，破坏性确认是
+ * `btn-danger`（登记的破坏性按钮，不得用裸 `bg-red-600`）。
+ * token 单一来源：`apps/web/src/app/tokens.css`；遮罩取 `--mal-overlay-modal`。
  */
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConfirmDialog } from "./ConfirmDialog";
 
+/** 渲染一个带默认标题/正文的确认框，并把两个回调 spy 一并回传。 */
 function renderDialog(props: Partial<React.ComponentProps<typeof ConfirmDialog>> = {}) {
   const onCancel = vi.fn();
   const onConfirm = vi.fn();
@@ -30,10 +30,9 @@ describe("ConfirmDialog §5.6 contract", () => {
     const { container } = renderDialog();
     const surface = container.querySelector<HTMLElement>("div.rounded-xl");
     expect(surface).not.toBeNull();
-    // jsdom normalizes the `calc()` term inside `min()` when it round-trips
-    // the inline style, so assert on the normalized form jsdom actually
-    // produces for `min(400px, calc(100vw - 32px))` rather than the source
-    // spelling. The `400px` cap and the `100vw - 32px` gutter are both pinned.
+    // jsdom 回写内联样式时会规范化 `min()` 里的 `calc()` 项，所以断言 jsdom 对
+    // `min(400px, calc(100vw - 32px))` 实际产生的规范化写法，而不是源码拼写；
+    // `400px` 上限与 `100vw - 32px` 的留边两项都钉住。
     expect(surface?.style.maxWidth).toBe("min(400px, -32px + 100vw)");
   });
 
@@ -58,6 +57,7 @@ describe("ConfirmDialog §5.6 contract", () => {
 
   it("renders the cancel button as btn-outline and the confirm as reverse CTA", () => {
     const { container } = renderDialog();
+    // 遮罩本身是个带 aria-label 的 `button`，滤掉它剩下的才是取消/确认两个按钮。
     const buttons = Array.from(container.querySelectorAll("button")).filter(
       (b) => b.getAttribute("aria-label") === null,
     );

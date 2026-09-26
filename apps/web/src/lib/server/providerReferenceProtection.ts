@@ -1,3 +1,14 @@
+/**
+ * 删除一条 provider 连接前查引用：还有东西指着这条定义或凭证时不允许删。
+ *
+ * 数据通道：`DELETE /api/me/providers/[providerId]` 与系统层 provider 路由 → 本模块汇总引用 →
+ * 有引用就返回 409 和可跳转的引用摘要，没有才继续删除。
+ * 四类被保护的引用：所有者保存的默认模型、项目模型绑定、还可能跑的生成任务、只有该凭证才能寻址的
+ * 外部文件引用。被删时各自留下静默故障——任务永远卡住、默认模型解析不到、已上传文件取不回来。
+ * 边界：本模块只读不写，不级联删任务，也不改默认模型指向；清引用要去引用自己的 owner 那里做。
+ * 隔离：`ownerId` 为 null 表示系统层凭证，只统计 `userId IS NULL` 的配置行（D-024）。
+ * @see docs/designs/2026-09-21-api-connections-design.md（D-006）
+ */
 import {
   type MarkArtLandDb,
   modelBindings,
@@ -9,65 +20,51 @@ import {
 import { ACTIVE_GENERATION_STATES } from "@markartland/shared";
 import { and, eq, isNull } from "drizzle-orm";
 
-/**
- * Reference protection for deleting a provider connection (D-006).
- *
- * A definition may not be removed while anything still points at it: the
- * owner's saved default model, a project model binding, a live/recoverable
- * generation task, or an external provider file reference that only that
- * credential can address. Deleting under those references would leave silent
- * breakage — a task stuck forever, a default that resolves to nothing, or an
- * unreachable uploaded file.
- *
- * Nothing here cascades. The route answers 409 with this summary so the user
- * can go clear the reference in the place that owns it, and default models are
- * never silently reassigned.
- */
-
+/** 被保护的引用类别：默认模型 / 项目或全局绑定 / 活动任务 / 外部文件。 */
 export type ProviderReferenceKind =
   | "default_model"
   | "project_binding"
   | "active_task"
   | "external_file";
 
+/** 一条挡着删除的引用：类别、可读标签、跳转位置与稳定 id。 */
 export interface ProviderReference {
   kind: ProviderReferenceKind;
-  /** Human-facing label (project name, task type, file name…) — never a credential. */
+  /** 给人看的标签（项目名、任务类型、文件名……），绝不放凭证。 */
   label: string;
-  /** Where the user goes to clear it. */
+  /** 用户去清这条引用的位置；null = 没有可跳转的页面（外部文件）。 */
   href: string | null;
-  /** Stable machine id (project id, task id, binding slot…). */
+  /** 稳定机器 id（项目 id、任务 id、绑定槽位、默认模型的 kind）。 */
   id: string;
+  /** 引用落在哪一层：`user` = 该用户的连接/项目，`system` = 系统层凭证。 */
   scope: "user" | "system";
 }
 
+/** 某条连接的全部引用；`references` 为空才允许删除。 */
 export interface ProviderReferenceSummary {
   providerId: string;
   references: ProviderReference[];
 }
 
 /**
- * A task that could still RUN against the connection. Only dispatchable
- * states count: the scheduler picks up "pending" rows and restart recovery
- * leaves running work cancelled — a "failed" row is terminal and never
- * resumes on its own. The only way a failed task runs again is the user
- * clicking 重试, and a text-kind retry re-resolves the CURRENT default model
- * (`retryTaskWithCurrentModel`) rather than the frozen reference, so counting
- * failed rows here would block deletion forever on a tombstone the user
- * cannot otherwise clear (there is no task delete).
+ * 哪些任务状态算「还可能跑」：只有分发得动的状态才计入。scheduler 会捡 `pending` 行，重启恢复会把
+ * 还在跑的活儿取消掉；`failed` 是终态，不会自己恢复。失败任务唯一的重跑途径是用户点重试，而文本类
+ * 重试按当前默认模型重新解析（`retryTaskWithCurrentModel`），不再用那个冻结引用；所以把 `failed`
+ * 算进来会因一个用户清不掉的墓碑永远挡住删除（没有删除任务的入口）。
  */
 const REFERENCING_TASK_STATES = new Set<string>([...ACTIVE_GENERATION_STATES, "pending", "paused"]);
 
+/** 原生 SQL 读 `settings` 回来的一行；`value` 是 JSON 文本。 */
 interface SettingsRow {
   key: string;
   value: string;
 }
 
 /**
- * Personal default models are stored per user in `settings` as
- * `personal_model_defaults:<userId>` JSON. Reading them raw keeps this owner
- * independent of `personalModels.ts`'s write path while still seeing every
- * saved default (including one for a kind the caller is not deleting).
+ * 读用户保存的默认模型行：`settings` 里 key 为 `personal_model_defaults:<userId>` 的 JSON。
+ *
+ * 直接读库是为了不依赖 `personalModels.ts` 的写入路径，同时看到全部 kind 的默认值——包括本次要删的
+ * 不是的那个 kind。没有这一行返回 `undefined`。
  */
 function readPersonalDefaults(db: MarkArtLandDb, userId: string): SettingsRow | undefined {
   return db.$client
@@ -75,6 +72,12 @@ function readPersonalDefaults(db: MarkArtLandDb, userId: string): SettingsRow | 
     .get(`personal_model_defaults:${userId}`) as SettingsRow | undefined;
 }
 
+/**
+ * 汇总某个 owner 对 `providerId` 的全部引用，供删除前判断。
+ *
+ * `ownerId` 为 null 时按系统层统计；个人默认模型与任务两段只在 ownerId 非 null 时查。
+ * 只读，不抛业务错误：任务/绑定/文件三类各自按 providerId 与 owner 归属匹配，返回空数组表示可以删。
+ */
 export function providerReferencesForConnection(
   db: MarkArtLandDb,
   input: { ownerId: string | null; providerId: string },
@@ -82,7 +85,7 @@ export function providerReferencesForConnection(
   const references: ProviderReference[] = [];
   const { ownerId, providerId } = input;
 
-  // 1. The owner's saved default model for any kind.
+  // 1. 该 owner 存过的默认模型。任何 kind 命中都算引用：用户保存过就说明还指望它解析。
   if (ownerId) {
     const row = readPersonalDefaults(db, ownerId);
     if (row) {
@@ -99,13 +102,13 @@ export function providerReferencesForConnection(
           });
         }
       } catch {
-        // A corrupt defaults blob references nothing we can name; the write
-        // path repairs it on the next save.
+        // 默认值 JSON 坏了就当作没有引用：写入路径下次保存时会重写成合法 JSON。
       }
     }
   }
 
-  // 2. Global (and any legacy project-scoped) model bindings.
+  // 2. 全局绑定，以及老库遗留的项目级绑定。绑定的 href 指回项目页或设置页。
+  //    隔离：绑定表没有 owner 列，本段只按 providerId 过滤，`projectId` 非空的历史行同样计入。
   const bindings = db
     .select({
       id: modelBindings.id,
@@ -127,9 +130,9 @@ export function providerReferencesForConnection(
     });
   }
 
-  // 3. Live or resumable tasks whose frozen model reference pins this provider.
-  //    A task's model is `provider::model`, but a bare model name is also
-  //    possible, so both shapes are matched by prefix rather than equality.
+  // 3. 冻结模型引用指到这个 provider 的活动/可恢复任务。
+  //    任务的 model 是 `provider::model`，也存在裸模型名，所以按前缀匹配而不是等值。
+  //    隔离：本段扫全部任务行，没有按项目归属过滤——内置 providerId 会把他人项目的任务一并计入。
   if (ownerId) {
     const rows = db
       .select({
@@ -154,7 +157,8 @@ export function providerReferencesForConnection(
     }
   }
 
-  // 4. External file references uploaded under this connection's credential.
+  // 4. 用这份凭证上传过的外部文件。先定位 owner 自己的 provider_configs 行，再只看 ready 的引用——
+  //    上传中/失败/中断的行没有可寻址的远端文件，不算引用。
   const configId = db
     .select({ id: providerConfigs.id })
     .from(providerConfigs)
@@ -190,7 +194,7 @@ export function providerReferencesForConnection(
   return { providerId, references };
 }
 
-/** `provider::model`, `provider:workflow` and a bare name all count. */
+/** 三种写法都算引用：`provider::model`、`provider:workflow`（ComfyUI）与裸的 provider 名。 */
 function taskReferencesProvider(model: string | null, providerId: string): boolean {
   if (!model) return false;
   if (model === providerId) return true;
@@ -198,9 +202,8 @@ function taskReferencesProvider(model: string | null, providerId: string): boole
 }
 
 /**
- * True when this provider id names a personal definition at all — used by the
- * delete route to decide between "clear my personal connection to a built-in"
- * and "remove my own definition".
+ * 这个 id 是不是用户自建定义。删除路由用它区分两种动作：清掉内置 provider 的个人连接，还是删掉
+ * 自己建的定义。只按 id 查，不校验归属——调用方已经限定在自己的 scope 内。
  */
 export function isPersonalProviderId(db: MarkArtLandDb, providerId: string): boolean {
   return Boolean(

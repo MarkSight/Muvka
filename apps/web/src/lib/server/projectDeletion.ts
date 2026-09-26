@@ -1,3 +1,14 @@
+/**
+ * 项目回收站与彻底清除：软删除（打 `deletedAt`、取消生产运行与任务）、恢复、purge（删业务行 + 删本地媒体文件）。
+ *
+ * 数据通道：路由与 `dataObjects/projectCommands.ts`（那里校验归属）→ 本模块 → `projects` 等业务表 + 本地文件。
+ * 隔离：本模块只收 `projectId`，不做归属校验；调用方必须先确认项目属于当前用户。
+ * 顺序：purge 在同一个事务里先取消并清生产运行，再按子表→父表删业务行；删文件放在事务之后，
+ * 逐条记录失败（行已删，文件可能残留）并回给调用方。
+ * 不变量：软删除不动字节；只有位于 `allowedMediaRoots` 内的本地文件会删，远端 URL 一律跳过。
+ * 单位：字节。
+ */
+
 import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { extname, sep } from "node:path";
 import {
@@ -51,35 +62,52 @@ import {
 } from "./dataObjects/productionRunCommands";
 import { allowedMediaRoots } from "./storage";
 
+/** 媒体种类；也是 purge 时可选的处理范围。 */
 export type ProjectMediaKind = "image" | "video" | "audio";
+/** `trash` = 已进回收站、数据还在（可恢复）；`purge` = 待彻底清除或已清除。 */
 export type DeleteMode = "trash" | "purge";
 type DbTransaction = Parameters<Parameters<MarkArtLandDb["transaction"]>[0]>[0];
 type ProjectDeletionDb = MarkArtLandDb | DbTransaction;
 
+/** 删除预览：模式、软删除时间与三类媒体的统计。 */
 export interface ProjectDeletionPreview {
   projectId: string;
+  /** 由当前 `deletedAt` 推断，不代表将要执行哪种操作。 */
   mode: DeleteMode;
+  /** 0 = 不在回收站；否则是软删除时间（ms）。 */
   deletedAt: number;
+  /** 每种媒体的引用数、存在文件的总字节数、缺失文件数。 */
   media: Record<ProjectMediaKind, { count: number; bytes: number; missingCount: number }>;
 }
 
+/** purge 结果：释放字节数、删除文件数与删除失败清单。 */
 export interface ProjectPurgeResult {
   ok: true;
+  /** 真正删掉的本地文件字节数；远端 URL 与不存在的文件不计入。 */
   releasedBytes: number;
   deletedFiles: number;
+  /** 删除失败的条目及原因；业务行此时已删，失败只影响磁盘残留。 */
   failedFiles: { path: string; reason: string }[];
 }
 
 interface MediaRef {
   kind: ProjectMediaKind;
+  /** 本地路径、data-root 相对路径或远端 URL；远端 URL 在删除阶段被跳过。 */
   path: string;
 }
 
+/** assets.type 未知或 mediaKind 缺失时按扩展名兜底推断（大小写不敏感）。 */
 const LOCAL_IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"]);
 const LOCAL_VIDEO_EXTENSIONS = new Set([".mp4", ".webm", ".mov"]);
 const LOCAL_AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".m4a", ".ogg"]);
+/** 固定顺序，保证预览与筛选输出稳定。 */
 const MEDIA_KINDS: ProjectMediaKind[] = ["image", "video", "audio"];
 
+/**
+ * 预览删除影响：统计项目引用的媒体数量、存在文件的字节数与缺失数。
+ *
+ * 项目行不存在时返回 mode `purge`、`deletedAt` 0、全 0 的媒体统计（调用方通常已先做过归属校验）。
+ */
 export function previewProjectDeletion(
   db: MarkArtLandDb,
   projectId: string,
@@ -101,6 +129,12 @@ export function previewProjectDeletion(
   };
 }
 
+/**
+ * 软删除：事务内取消未完结的生产运行并把 `deletedAt` 置为 now，提交后才取消该项目在 TaskCenter 里的任务。
+ *
+ * 已在回收站的项目不会被重复改动（更新条件带 `deletedAt = 0`）。`purgeMediaKinds` 记录删除时选择的
+ * 「以后要清哪几类媒体」，purge 不带参数时按它执行。返回删除后的预览。
+ */
 export function moveProjectToTrash(
   db: MarkArtLandDb,
   taskCenter: TaskCenter,
@@ -124,6 +158,7 @@ export function moveProjectToTrash(
   return previewProjectDeletion(db, projectId);
 }
 
+/** 恢复：清掉 `deletedAt` 与记录的 `purgeMediaKinds`；不校验归属，也不恢复已删的文件。 */
 export function restoreProject(db: MarkArtLandDb, projectId: string): { ok: true } {
   db.update(projects)
     .set({ deletedAt: 0, purgeMediaKinds: [], updatedAt: now() })
@@ -133,6 +168,13 @@ export function restoreProject(db: MarkArtLandDb, projectId: string): { ok: true
   return { ok: true };
 }
 
+/**
+ * 彻底清除：取消任务、在事务里清生产运行并删业务行，然后删除选中的本地媒体文件。
+ *
+ * `selectedMediaKinds` 缺省时用软删除时记录的 `purgeMediaKinds`；两者都为空表示不删任何媒体文件，
+ * 只清数据库行。返回文件删除统计与失败清单；文件删除失败不会回滚已删的业务行。
+ * 重复调用是空操作（行与文件都不在），仍返回 `ok: true`。
+ */
 export function purgeProject(
   db: MarkArtLandDb,
   taskCenter: TaskCenter,
@@ -166,6 +208,10 @@ export function purgeProject(
   return { ok: true, ...fileResult };
 }
 
+/**
+ * 汇总项目内全部媒体引用（assets、derivedAssets、imageFlows、storyboards、videoTracks、
+ * videoCandidates、mediaCandidates），按 `kind:path` 去重；不判断文件是否存在。
+ */
 export function collectProjectMediaRefs(db: MarkArtLandDb, projectId: string): MediaRef[] {
   const refs: MediaRef[] = [];
   for (const row of db.select().from(assets).where(eq(assets.projectId, projectId)).all()) {
@@ -220,6 +266,7 @@ export function collectProjectMediaRefs(db: MarkArtLandDb, projectId: string): M
   return dedupeRefs(refs);
 }
 
+/** Agent 会话的 chunk 文件：不在业务表的路径列里，但存在磁盘上，purge 时要一起删。 */
 function collectProjectAuxiliaryFileRefs(db: MarkArtLandDb, projectId: string): string[] {
   return [
     ...db
@@ -231,6 +278,12 @@ function collectProjectAuxiliaryFileRefs(db: MarkArtLandDb, projectId: string): 
   ];
 }
 
+/**
+ * 删除项目的全部业务行，必须在同一个事务里调用。
+ *
+ * 顺序：先删关联与子表（画布 join、候选、成员关系），再删主数据，然后删 tasks、usage 与 projects 行；
+ * 反过来会留下悬挂引用。`settings` 里只删该项目的活动会话键，不动全局配置。
+ */
 function deleteProjectRows(db: ProjectDeletionDb, projectId: string): void {
   db.delete(videoTrackReferences).where(eq(videoTrackReferences.projectId, projectId)).run();
   db.delete(videoTrackStoryboards).where(eq(videoTrackStoryboards.projectId, projectId)).run();
@@ -276,6 +329,11 @@ function deleteProjectRows(db: ProjectDeletionDb, projectId: string): void {
   db.delete(projects).where(eq(projects.id, projectId)).run();
 }
 
+/**
+ * 删除本地文件，返回释放的字节数、删除个数与失败清单（`outside_data_root` 或系统错误信息）。
+ *
+ * 远端 URL 与不存在的路径跳过；逐个文件独立容错，一个失败不影响其余文件。
+ */
 function deleteLocalFiles(
   db: MarkArtLandDb,
   paths: string[],
@@ -305,6 +363,11 @@ function deleteLocalFiles(
   return { releasedBytes, deletedFiles, failedFiles };
 }
 
+/**
+ * 判定一个路径指向的本地文件：`remote` 表示 http/data/blob 前缀（永不删）；`safe` 表示 realpath
+ * 解析后落在 `allowedMediaRoots` 内，防符号链接逃逸出 Data Root；`bytes` 单位字节。
+ * 路径解析失败按「不存在」处理——`exists: false` 让调用方直接跳过，`safe` 在这种情况不会被用到。
+ */
 function inspectLocalFile(
   db: MarkArtLandDb,
   path: string,
@@ -331,10 +394,12 @@ function inspectLocalFile(
   }
 }
 
+/** 去重并固定为 image/video/audio 顺序，丢掉未知值；用于稳定预览与筛选输出。 */
 function normalizeMediaKinds(values: ProjectMediaKind[]): ProjectMediaKind[] {
   return MEDIA_KINDS.filter((kind) => values.includes(kind));
 }
 
+/** 兼容 `purgeMediaKinds` 列的两种存法：数组（内存与新库）与 JSON 字符串（旧库列默认 `[]`）；坏数据返回空。 */
 function parseStoredMediaKinds(value: ProjectMediaKind[] | string | undefined): ProjectMediaKind[] {
   if (Array.isArray(value)) return value.filter(isMediaKind);
   if (!value) return [];
@@ -347,6 +412,7 @@ function parseStoredMediaKinds(value: ProjectMediaKind[] | string | undefined): 
   }
 }
 
+/** 空预览骨架：三类媒体都是 0，用于项目不存在或还没有引用时。 */
 function emptySummary(): ProjectDeletionPreview["media"] {
   return {
     image: { count: 0, bytes: 0, missingCount: 0 },
@@ -355,10 +421,12 @@ function emptySummary(): ProjectDeletionPreview["media"] {
   };
 }
 
+/** 只接受非空路径并 trim；`null`/`undefined`/纯空白忽略。 */
 function addRef(refs: MediaRef[], kind: ProjectMediaKind, path: string | null | undefined): void {
   if (path?.trim()) refs.push({ kind, path: path.trim() });
 }
 
+/** 按 `kind:path` 去重，保留首次出现的顺序。 */
 function dedupeRefs(refs: MediaRef[]): MediaRef[] {
   const seen = new Set<string>();
   return refs.filter((ref) => {
@@ -369,14 +437,17 @@ function dedupeRefs(refs: MediaRef[]): MediaRef[] {
   });
 }
 
+/** 去重并丢掉纯空白项，保持首次出现的顺序。 */
 function uniqueStrings(values: string[]): string[] {
   return [...new Set(values.filter((value) => value.trim()))];
 }
 
+/** 类型守卫：值是不是三种媒体之一。 */
 function isMediaKind(value: string): value is ProjectMediaKind {
   return value === "image" || value === "video" || value === "audio";
 }
 
+/** 按扩展名兜底推断媒体种类；未知扩展名返回 `null`，调用方按 image 处理。 */
 function inferKindFromPath(path: string | null): ProjectMediaKind | null {
   if (!path) return null;
   const ext = extname(path).toLowerCase();

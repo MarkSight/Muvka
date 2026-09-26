@@ -1,3 +1,14 @@
+/**
+ * 用户显式选定的「每类模型的默认来源」唯一 owner（D-004）：选哪个模型、来自哪个 provider、
+ * 按哪一层解析（个人连接还是共享的官方系统连接）。
+ *
+ * 数据通道：设置页写入 → `settings` 表的一行（key 为 `personal_model_defaults:<userId>`）
+ * → 本模块的 `ownerDefaultModelSource` → 生成、重试、后台恢复与侧栏状态灯共用的解析链
+ * （`llm.ts` / `defaultModels.ts`）。
+ * 不变量：显式默认一旦存在就优先于全局链，且它的连接失效时必须报 `connection_unavailable`，
+ *   不得静默回退到付费的官方源。`unavailable` 为 true 的条目调用方必须失败。
+ * 边界：只存选择，不存凭证；凭证在 provider 配置行里，由 `providerConfigResolution` 分层。
+ */
 import { type MarkArtLandDb, settings } from "@markartland/db";
 import {
   type ModelKind,
@@ -11,20 +22,11 @@ import { encodeModelRef, parseModelRef } from "./modelRef";
 import { type ProviderConfigTier, configRowForScope } from "./providerConfigResolution";
 import { findVisibleProviderDefinition } from "./providerDefinitions";
 
-/**
- * Owner of a user's explicit per-kind default model selection (D-004):
- * which model, from which provider, resolved against which scope (the user's
- * personal connection or the shared official system connection). The resolver
- * in this file is the single source every consumer shares — generation,
- * retry, background recovery and the sidebar status lights all read it, and
- * an explicit default whose connection went away must surface
- * "connection_unavailable" instead of silently falling back to a paid
- * official source.
- */
-
+/** 默认来源的作用域层：`user` 是用户自己的连接，`system` 是共享的官方连接。 */
 export const PersonalModelScope = z.enum(["user", "system"]);
 export type PersonalModelScope = z.infer<typeof PersonalModelScope>;
 
+/** 一条显式默认：哪个 provider 的哪个模型、属于哪一层；`strict` 拒绝多余字段。 */
 const PersonalModelDefault = z
   .object({
     providerId: z.string().min(1).max(128),
@@ -32,8 +34,10 @@ const PersonalModelDefault = z
     scope: PersonalModelScope,
   })
   .strict();
+/** 一条显式默认：哪个 provider 的哪个模型、属于哪一层。 */
 export type PersonalModelDefault = z.infer<typeof PersonalModelDefault>;
 
+/** 一个用户的四条默认（按 kind）；`strict` 拒绝多余字段，避免把脏数据写回。 */
 const DefaultsByKind = z
   .object({
     text: PersonalModelDefault.optional(),
@@ -46,10 +50,17 @@ const DefaultsByKind = z
 const SETTINGS_PREFIX = "personal_model_defaults:";
 const KINDS = ["text", "image", "video", "tts"] as const;
 
+/** 一个用户的默认选择整行存一条 settings：投影到该用户的专属 key。 */
 function settingsKey(userId: string): string {
   return `${SETTINGS_PREFIX}${userId}`;
 }
 
+/**
+ * 读一个用户的全部默认选择。
+ *
+ * 行不存在返回空对象；行内容不满足 schema（被改坏、旧版本残留）也返回空对象，按「没有显式默认」
+ * 处理并走全局链——调用方不要把它当成「用户清空过」。
+ */
 function readDefaults(
   db: MarkArtLandDb,
   userId: string,
@@ -67,6 +78,7 @@ function readDefaults(
   }
 }
 
+/** 覆盖写一个用户的默认选择整行（`settings.key` 是主键）。 */
 function writeDefaults(
   db: MarkArtLandDb,
   userId: string,
@@ -79,6 +91,7 @@ function writeDefaults(
     .run();
 }
 
+/** 读一个用户某类模型的显式默认；没存过返回 null（调用方继续走全局链）。 */
 export function personalDefaultForKind(
   db: MarkArtLandDb,
   userId: string,
@@ -87,14 +100,16 @@ export function personalDefaultForKind(
   return readDefaults(db, userId)[kind] ?? null;
 }
 
-/** Kinds under which a (possibly manually registered) model name is declared. */
+/** 一个（可能是手工登记的）模型名在定义里声明了哪些 kind。 */
 function declaredKindsFor(def: ProviderDef, modelName: string): Set<ModelKind> {
   return new Set(
     def.models.filter((model) => model.modelName === modelName).map((model) => model.kind),
   );
 }
 
+/** 保存默认选择时的失败原因；`code` 稳定，调用方据此选 HTTP 状态与提示文案。 */
 export class OwnerModelSourceError extends Error {
+  /** 不传 `message` 时用 code 当消息；code 稳定，调用方据此选错误响应。 */
   constructor(
     readonly code:
       | "unknown_provider"
@@ -108,10 +123,11 @@ export class OwnerModelSourceError extends Error {
 }
 
 /**
- * Save (or replace) the user's default model for one kind. The chosen source
- * must be an enabled connection in the chosen scope, the model must be legal
- * there (declared by the provider or present in the connection's enabled
- * models), and its capability must match the kind.
+ * 保存（或替换）用户某类模型的默认选择。
+ *
+ * 校验三件事：目标定义对这个用户可见；选定的层里该连接已启用；模型在这条连接上合法——
+ * 定义声明过，或出现在连接的 `enabledModels` 里且定义把它声明为该 kind。
+ * 通过后整行改写：只动这一个 kind，其余 kind 的原值保留。
  */
 export function setPersonalModelDefault(
   db: MarkArtLandDb,
@@ -127,14 +143,12 @@ export function setPersonalModelDefault(
     ? (input.kind as ModelKind)
     : null;
   if (!kind) throw new OwnerModelSourceError("invalid_kind");
-  // The chosen source must be a definition VISIBLE to this user — a built-in
-  // one, or the user's own personal definition (D-005). Another user's personal
-  // definition is never visible, so it resolves to unknown_provider here.
+  // 选定来源必须是这个用户可见的定义——内置的，或用户自己的个人定义（D-005）。别人的个人定义
+  // 永远不可见，所以在这里落成 unknown_provider。
   const def = findVisibleProviderDefinition(db, userId, input.providerId);
   if (!def) throw new OwnerModelSourceError("unknown_provider");
-  // A personal definition only ever exists in the PERSONAL tier. Accepting
-  // scope=system for one would record a default that resolves to a system row
-  // which can never exist, so the selection would silently become unavailable.
+  // 个人定义只存在于个人层。若接受 scope=system，会记下一个永远解析不到系统行、必定不可用的默认，
+  // 所以直接拒绝。
   if (input.scope === "system" && isPersonalProviderId(input.providerId)) {
     throw new OwnerModelSourceError("unknown_provider");
   }
@@ -143,9 +157,8 @@ export function setPersonalModelDefault(
   const row = configRowForScope(db, input.providerId, scopeOwner);
   if (!row || !row.enabled) throw new OwnerModelSourceError("connection_not_enabled");
   const config = ProviderConfigSchema.parse(row);
-  // `enabledModels` is a bare modelName list with no kind column (D-002 keeps
-  // that legacy semantic), so a manually registered model satisfies the check
-  // for whichever kind its definition declares it under.
+  // `enabledModels` 只是一串 modelName，没有 kind 列（D-002 保留这个遗留语义），所以手工登记的
+  // 模型只要定义把它声明在目标 kind 下就算合法。
   const modelLegal =
     def.models.some((model) => model.kind === kind && model.modelName === input.modelName) ||
     (config.enabledModels.includes(input.modelName) &&
@@ -161,6 +174,7 @@ export function setPersonalModelDefault(
   writeDefaults(db, userId, defaults);
 }
 
+/** 清掉某类模型的显式默认，之后这一类回到全局解析链；其余 kind 不动。 */
 export function clearPersonalModelDefault(
   db: MarkArtLandDb,
   userId: string,
@@ -171,18 +185,19 @@ export function clearPersonalModelDefault(
   writeDefaults(db, userId, defaults);
 }
 
+/** 显式默认的解析结果：模型引用、原始选择、凭证层与来源可用性。 */
 export interface OwnerModelSource {
+  /** `providerId::modelName` 形态的模型引用。 */
   ref: string;
   default: PersonalModelDefault;
   tier: ProviderConfigTier;
-  /** The chosen connection is currently disabled or deleted — callers must fail. */
+  /** 选定的连接已被停用或删除——调用方必须失败，不得回退到官方源。 */
   unavailable: boolean;
 }
 
 /**
- * The user's explicit default for a kind, with live availability of its
- * source. Returns null when no explicit default is saved (callers keep the
- * existing global resolution chain).
+ * 用户的显式默认及其来源的当前可用性。没有存过显式默认返回 null，调用方沿用既有的全局解析链。
+ * `unavailable` 只表示连接当前不可用，不代表这条默认被清除。
  */
 export function ownerDefaultModelSource(
   db: MarkArtLandDb,
@@ -204,10 +219,10 @@ export function ownerDefaultModelSource(
 }
 
 /**
- * True when `modelRef` is exactly the owner's explicit default for `kind` and
- * its source connection is currently unavailable. Call-time consumers use this
- * to fail with a stable error rather than silently running on the official
- * connection.
+ * 判断 `modelRef` 是否正好是 owner 该类模型的显式默认、且来源连接当前不可用。
+ *
+ * 调用时用它来决定「失败并给出稳定错误」还是「继续用官方连接」——只比对 providerId，
+ * 所以换一个同 provider 的模型仍按显式默认处理。
  */
 export function ownerDefaultUnavailable(
   db: MarkArtLandDb,

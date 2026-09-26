@@ -1,3 +1,17 @@
+/**
+ * 任务页布局与批量栏的 tripwire：操作列宽度、勾选框归属和批量报价口径。
+ *
+ * 为什么读源码而不是渲染：任务页是超大客户端组件，渲染要备齐查询、SSE 与字典；
+ * 这里防的是「谁在做这一行」这类结构回归（勾选框挂在批量栏还是表格行、报价取
+ * 全部失败任务还是所选任务），源码文本断言更直接。
+ * 切片用函数名当锚点（`function FailedBatchActions` → `function TaskLiveStream`）。
+ * 守护的契约：操作按钮同排且操作列够宽；失败任务勾选框必须落在表格行上（带任务描述
+ * aria-label），批量栏只留全选与重试；批量报价只按所选任务的共享类型；流式行优先渲染
+ * 结构化条目，最后才回退原始文本。带日期的回归见
+ * docs/fixlog/20260702-任务页流式预览幂等隔离.md（用例名里引用的英文文件名与实际
+ * 文件不符，见 findings）。
+ */
+
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -16,9 +30,9 @@ describe("tasks page layout", () => {
 
     expect(source).toContain('className="w-28 px-3 py-2 font-medium"');
     expect(source).toContain('className="w-28 px-3 py-2 text-right"');
-    // T-E04-F08-017: the ad-hoc `px-2 py-0.5 text-xs` overrides moved to the
-    // shared `.btn-ghost.btn-xs` size primitive (§5.2); `whitespace-nowrap` —
-    // the actual "one line" guarantee this case locks — is unchanged.
+    // T-E04-F08-017：临时拼的 `px-2 py-0.5 text-xs` 覆盖已换成共享尺寸原语
+    // `.btn-ghost.btn-xs`（§5.2）；`whitespace-nowrap` 才是本条锁的「同排」保证，
+    // 它没有变。
     expect(source).toContain(
       'className="btn-ghost btn-xs inline-flex items-center gap-1 whitespace-nowrap"',
     );

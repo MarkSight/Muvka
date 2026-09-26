@@ -1,3 +1,10 @@
+/**
+ * styleManual 解析器的真实文本用例：按类型抽资产手册、剥掉 agent 脚手架、解析视频风格标签与质量锁锚点。
+ *
+ * fixture 说明：`PACK` 是手写的最小风格包样本，标题格式与内置 `style-*` 包一致
+ * （`<风格> - <资产类型>生成 · 约束手册`），用来钉住分节边界；real-people 与 90s 动画的 golden 字符串
+ * 取自 `packages/skills/library/art-skills/<风格包>/SKILL.md` 的标签表原文，改包文案时这里会失败。
+ */
 import { join } from "node:path";
 import { type MarkArtLandDb, createDb, projects, runMigrations, users } from "@markartland/db";
 import { FileSkillSource, builtinLibraryDir } from "@markartland/skills";
@@ -100,18 +107,12 @@ describe("extractArtManualSection", () => {
   });
 
   it("regression: realpeople-modern-city's shared prelude no longer leaks scene/prop/roadmap content into character generation（2026-09-05）", () => {
-    // The pack's README-style prelude (kept for every object type via
-    // extractArtManualSection's "prelude + matching section" contract) used to
-    // dump a full authoring-only catalog ahead of the actual character
-    // section: a 关键视觉元素 overview covering SCENE spaces (写字楼/办公室,
-    // 城市街头 …), PROP categories, and a six-way shot-size (景别) table,
-    // followed by an internal project roadmap/usage-notes/changelog block.
-    // None of that is a generation instruction, but every character/prop/scene
-    // prompt call received it as system-prompt context — diluting the
-    // character section's own explicit "neutral seamless backdrop only" rule
-    // with unrelated office/street/home/restaurant scene prose and six
-    // competing shot-size options, which is the concrete mechanism behind a
-    // character image coming back with a busy background or extra "views".
+    // 这个包的 README 式前言（按 extractArtManualSection 的「前言 + 匹配分节」契约，对每种对象类型都会保留）
+    // 以前会在真正的角色分节之前塞进整份只给作者看的目录：一份覆盖场景空间（写字楼/办公室、城市街头…）的
+    // 关键视觉元素总览、道具分类、六向景别表，后面还跟着内部项目阶段规划、使用说明与版本记录。
+    // 这些都不是生成指令，但每次角色/道具/场景提示词调用都把它当 system prompt 上下文收下，用无关的
+    // 办公室/街头/家居/餐厅场景文字和六个互相竞争的景别选项稀释了角色分节自己那句「只允许中灰无缝背景」，
+    // 于是角色图会带回杂乱背景或额外视图。
     const source = new FileSkillSource([builtinLibraryDir()]);
     const pack = source.find("style-realpeople-modern-city")?.instructions ?? "";
     expect(pack).not.toBe("");
@@ -123,8 +124,7 @@ describe("extractArtManualSection", () => {
     expect(characterSection).not.toContain("项目阶段规划");
     expect(characterSection).not.toContain("版本记录");
     expect(characterSection).not.toContain("目标受众");
-    // The legitimate global constraint and the character-specific "clean
-    // backdrop only" rule must both survive the trim.
+    // 正当的全局约束与角色专属的「只允许干净背景」规则都必须在裁剪后保留。
     expect(characterSection).toContain("严禁内容");
     expect(characterSection).toContain("中灰无缝背景纸");
   });
@@ -162,7 +162,7 @@ shared rules`;
 
   it("is applied before section extraction (no scaffolding leaks into the manual)", () => {
     const manual = extractArtManualSection(withScaffolding, "character", false);
-    // No character section here → falls back to the whole (stripped) pack.
+    // 这里没有角色分节 → 回退到整份（已剥离脚手架的）包。
     expect(manual).not.toContain("Tool Mapping");
   });
 });
@@ -211,7 +211,7 @@ describe("artStyleAnchors", () => {
     expect(anchors.negative).toContain("no 3D render");
     expect(anchors.negative).toContain("no 2D cartoon");
     expect(anchors.negative).toContain("no anime");
-    // The negative line must not bleed into the positive quality-lock line.
+    // 负向行不得混进正向质量锁行。
     expect(anchors.positive).not.toContain("no 3D render");
   });
 

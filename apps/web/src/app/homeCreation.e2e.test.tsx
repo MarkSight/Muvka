@@ -44,7 +44,11 @@ interface Box {
   height: number;
 }
 
-/** D-011/D-013 四档几何：视口 + 左栏宽度（mobile 无持久列，只有抽屉）。 */
+/**
+ * D-011/D-013 四档几何：视口 + 左栏宽度（mobile 无持久列，只有抽屉）。
+ * 视口取设计文档「精确页面编排」表的各档代表值：desktop 1440（`>=1440` 档下界）、laptop 1024、
+ * tablet 768（均为区间下界），mobile 375；`railWidth` 来自同表逐档的左栏声明。
+ */
 const TIERS: Record<Tier, { width: number; height: number; railWidth: number }> = {
   desktop: { width: 1440, height: 900, railWidth: 248 },
   laptop: { width: 1024, height: 900, railWidth: 232 },
@@ -130,19 +134,15 @@ const LONG_PROMPT =
   "用于验证三语言长提示词换行与玻璃输入卡布局：镜头从雪山顶端缓慢推进到湖面，" +
   "晨雾、逆光、反射与远处飞鸟都要保持层次清晰，并保持 44px 可触达控件不被挤压。";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+// ── 辅助函数 ───────────────────────────────────────────────────────────────────
 
 async function login(page: Page): Promise<void> {
   await page.goto("/login", { waitUntil: "networkidle" });
-  // Locale-independent field lookup: the login form labels follow the i18n
-  // dictionary, so placeholders are not a stable selector across languages.
+  // 用与语言无关的选择器定位：登录表单的标签走 i18n 字典，placeholder 不是跨语言的稳定选择器。
   await page.locator('form input:not([type="password"])').first().fill(ACCOUNT.name);
   await page.locator('form input[type="password"]').first().fill(ACCOUNT.password);
   await page.locator('form button[type="submit"]').click();
-  // The first login also bootstraps the "Mark" account; the redirect waits for
-  // the shell's own /api/auth/me round trip.
+  // 首次登录会顺带建出 Mark 账号；跳转要等壳层自己那趟 /api/auth/me 回来。
   await page.waitForURL("**/", { timeout: 45_000 });
   await expect(page.locator(".creation-shell")).toBeVisible({ timeout: 30_000 });
 }
@@ -546,9 +546,8 @@ function seedActiveGeneration(threadTitle: string, state: "queued" | "running"):
   if (!dataDir) throw new Error("MARKARTLAND_DATA_DIR is not set for the test process");
   const db = new Database(join(dataDir, "markartland.sqlite"));
   try {
-    // Guards the cross-process Data Root agreement (see playwright.home.config.ts):
-    // if this table is missing, the test process opened a different database
-    // than the dev server — never a product failure.
+    // 守住两个进程对同一 Data Root 的约定（见 playwright.home.config.ts）：这张表不在，
+    // 说明测试进程打开的库与 dev server 不是同一个，绝不是产品故障。
     const table = db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'creation_threads'")
       .get() as { name: string } | undefined;
@@ -594,10 +593,9 @@ function seedActiveGeneration(threadTitle: string, state: "queued" | "running"):
 test.describe.configure({ mode: "default" });
 
 test.beforeAll(async ({ request }) => {
-  // `next dev` compiles every route on first request (measured: /api/auth/login
-  // 22.1s cold). Warm the ones this suite touches once, so per-test waits
-  // measure the product instead of the compiler. The login POST also
-  // bootstraps the "Mark" admin account in this run's fresh Data Root.
+  // `next dev` 首次请求某个路由时才编译（实测 /api/auth/login 冷启动 22.1s）。
+  // 先把本套用例会用到的路由各预热一次，后面每个用例的等待才是在量产品而不是量编译器。
+  // 这次登录 POST 同时会在本次全新的 Data Root 里建出 Mark 管理员账号。
   const warmRoutes = [
     "/login",
     "/",
@@ -617,9 +615,7 @@ test.beforeAll(async ({ request }) => {
   expect(login.ok()).toBe(true);
 });
 
-// ---------------------------------------------------------------------------
-// 1. Regression: session behaviour (复用既有测试，未变更)
-// ---------------------------------------------------------------------------
+// ── 1. 回归：会话行为（复用既有测试，未变更） ─────────────────────────────────────────────────
 test("regression: 会话点击、刷新恢复与新建空草稿不产生孤儿 thread（2026-09-12）", async ({
   page,
 }) => {
@@ -656,11 +652,9 @@ test("regression: 会话点击、刷新恢复与新建空草稿不产生孤儿 t
   await expect(page.locator('button[aria-current="true"]')).toHaveCount(0);
 });
 
-// ---------------------------------------------------------------------------
-// 2. D-001 / D-002 / D-003 / D-004 / D-013 / D-014:
-//    四档 × 两主题、composer 坐标 golden、桌面左栏、移动顶栏与抽屉、axe、
-//    无横向溢出与无遮挡
-// ---------------------------------------------------------------------------
+// ── 2. 四档 × 两主题的视觉、位置、axe 与几何 ──────────────────────────────────────────────
+// 覆盖 D-001 / D-002 / D-003 / D-004 / D-013 / D-014：composer 坐标 golden、桌面左栏、
+// 移动顶栏与抽屉、axe、无横向溢出与无遮挡。
 test("D-001/D-002/D-003/D-004: 四档 × 两主题 visual、位置、axe 与几何", async ({ page }) => {
   await login(page);
 
@@ -717,9 +711,8 @@ test("D-001/D-002/D-003/D-004: 四档 × 两主题 visual、位置、axe 与几�
   expect(transitionDuration).toBe("0s");
 });
 
-// ---------------------------------------------------------------------------
-// 3. D-014: 三语言 document lang、长提示词不挤压中央输入卡
-// ---------------------------------------------------------------------------
+// ── 3. 三语言 document lang 与长提示词布局 ───────────────────────────────────────────
+// D-014：三语言 document lang 正确，长提示词不挤压中央输入卡。
 test("D-014: 三语言 document lang、长提示词与中央列无溢出", async ({ page }) => {
   await page.setViewportSize({ width: TIERS.desktop.width, height: TIERS.desktop.height });
   await login(page);
@@ -780,9 +773,8 @@ test("D-014: 三语言 document lang、长提示词与中央列无溢出", async
   }
 });
 
-// ---------------------------------------------------------------------------
-// 4. D-014 / D-002: 长姓名、长会话、长项目 + 普通 user 身份
-// ---------------------------------------------------------------------------
+// ── 4. 长姓名、长会话、长项目与普通 user 身份 ──────────────────────────────────────────────
+// D-014 / D-002：长文本不破版，且普通 user 看不到 admin 专属入口。
 test("D-014: 长姓名/长会话/长项目在四档左栏与抽屉内不溢出，user 身份无预览入口", async ({
   page,
 }) => {
@@ -861,9 +853,8 @@ test("D-014: 长姓名/长会话/长项目在四档左栏与抽屉内不溢出�
   await expect(popover.getByText(/member|成员|メンバー/i)).toBeVisible();
 });
 
-// ---------------------------------------------------------------------------
-// 5a. D-003 / D-013 / D-014: admin 账户菜单位置（不遮挡）与菜单内容
-// ---------------------------------------------------------------------------
+// ── 5a. admin 账户菜单位置与菜单内容 ──────────────────────────────────────────────────
+// D-003 / D-013 / D-014：菜单不被遮挡，内容与焦点行为正确。
 test("D-003/D-013: admin 账户菜单在左栏底部且不被遮挡", async ({ page }) => {
   await page.setViewportSize({ width: TIERS.desktop.width, height: TIERS.desktop.height });
   await login(page);
@@ -912,9 +903,8 @@ test("D-003/D-013: admin 账户菜单在左栏底部且不被遮挡", async ({ p
   await expect(accountTrigger).toBeFocused();
 });
 
-// ---------------------------------------------------------------------------
-// 5b. D-005 / D-006: admin preview 身份降级与左栏预览态
-// ---------------------------------------------------------------------------
+// ── 5b. admin preview 身份降级与预览态 ─────────────────────────────────────────────
+// D-005 / D-006：进入 preview 后按普通用户视图渲染，账户区显示预览态。
 test("D-005/D-006: admin preview 身份降级并在账户区展示预览态", async ({ page }) => {
   await page.setViewportSize({ width: TIERS.desktop.width, height: TIERS.desktop.height });
   await login(page);
@@ -940,9 +930,8 @@ test("D-005/D-006: admin preview 身份降级并在账户区展示预览态", as
   await assertNoSeriousAxeViolations(page);
 });
 
-// ---------------------------------------------------------------------------
-// 6. D-001 / D-006: 活动生成（运行中请求）下 timeline 与 sticky composer dock
-// ---------------------------------------------------------------------------
+// ── 6. 活动生成下的 timeline 与 sticky composer dock ──────────────────────────────
+// D-001 / D-006：有运行中请求时，timeline 与吸底输入卡的几何与无障碍。
 test("D-001/D-006: 活动生成下 timeline 与 sticky composer dock 位置与 axe", async ({ page }) => {
   await page.setViewportSize({ width: TIERS.laptop.width, height: TIERS.laptop.height });
   await login(page);
@@ -995,9 +984,7 @@ test("D-001/D-006: 活动生成下 timeline 与 sticky composer dock 位置与 a
   await assertNoSeriousAxeViolations(page);
 });
 
-// ---------------------------------------------------------------------------
-// 7. 身份状态：匿名重定向与已登录用户视图
-// ---------------------------------------------------------------------------
+// ── 7. 身份状态：匿名重定向与已登录用户视图 ──────────────────────────────────────────────────
 test("身份状态: 匿名访问重定向至 /login, 已登录用户展示 creation shell", async ({ page }) => {
   // ---- 7a: 匿名用户访问 / 应被重定向到 /login ----
   await page.context().clearCookies();
@@ -1020,8 +1007,8 @@ test("身份状态: 匿名访问重定向至 /login, 已登录用户展示 creat
 
 test("素材入口: 打开选择器并上传私有图片", async ({ page }) => {
   await login(page);
-  // 20260925: the card's quick actions are gone — the top-bar assets toggle
-  // opens the picker (picker defaults to the private tab).
+  // 20260925：卡片上的快捷动作已移除，改由顶栏的资产开关打开选择器
+  // （选择器默认停在私有 tab）。
   await page.getByRole("button", { name: "Open assets" }).click();
   await expect(page.getByRole("region", { name: "Asset picker" })).toBeVisible();
   await page.getByRole("button", { name: "Upload", exact: true }).click();
@@ -1034,9 +1021,8 @@ test("素材入口: 打开选择器并上传私有图片", async ({ page }) => {
       "base64",
     ),
   });
-  // 20260925: the F-015 scope-aware upload has no success toast — the uploaded
-  // file lands in the composer's reference tray (asserted instead of the stale
-  // "Uploaded N file(s)" toast, which no upload path ever renders).
+  // 20260925：F-015 的带 scope 上传不再弹成功提示——文件直接落进 composer 的参考图
+  // 托盘；所以这里断言托盘，而不是那句早已无人渲染的「Uploaded N file(s)」老提示。
   await expect(page.locator('[data-reference-tray="true"] .generation-composer-thumb')).toHaveCount(
     1,
   );
@@ -1076,8 +1062,8 @@ function solidPng(width: number, height: number, rgb: [number, number, number]):
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 2; // color type RGB
+  ihdr[8] = 8; // IHDR 位深字段：8 位/通道
+  ihdr[9] = 2; // IHDR 颜色类型：2 表示真彩色 RGB
   const row = Buffer.alloc(1 + width * 3);
   for (let x = 0; x < width; x++) {
     row[1 + x * 3] = rgb[0];

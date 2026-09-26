@@ -1,3 +1,11 @@
+/**
+ * 画布布局 `view` 段的行为契约：旧 blob 逐字段回落、合并保旧，以及防抖写入器的 409 重试。
+ *
+ * fixture：写入器用假 `read`/`write` 记录调用，`delayMs: 600` 配合假定时器推进；不碰真网络。
+ * golden：`inspectorWidth` 的 280 / 640 是 `INSPECTOR_WIDTH_RANGE` 的上下界，320 是
+ * `DEFAULT_INSPECTOR_WIDTH`，都取自 `canvasViewModel.ts`，改界会连带改这几条断言。
+ * 来源：`docs/designs/2026-08-12-无限画布瀑布视图.md` 的 L1（旧 blob 回落）与 D-021（布局持久化）。
+ */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayoutWriteOutcome } from "./canvasLayoutPersistence";
 import { createLayoutWriter } from "./canvasLayoutPersistence";
@@ -122,7 +130,7 @@ describe("createLayoutWriter — debounce, merge-before-write, 409 retry (L9)", 
     await vi.advanceTimersByTimeAsync(600);
     expect(writeCalls).toHaveLength(2);
     expect(readCalls.length).toBeGreaterThanOrEqual(1);
-    // The retry's base blob must still carry the untouched positions field.
+    // 重试时的底稿仍要带着没被动过的 positions 字段。
     expect(writeCalls[1]?.positions).toEqual({ "sb:1": { x: 1, y: 1 } });
   });
 

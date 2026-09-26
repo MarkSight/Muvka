@@ -1,10 +1,13 @@
 /**
- * F-015 shell wiring (DOM): the composer's upload entry really posts through the
- * scope-aware client command and lands the stored version as a draft reference.
+ * F-015 的 Shell 接线（DOM 级）：composer 的上传入口真的走带 scope 的客户端命令，
+ * 并把物化后的媒体版本落成草稿参考图。
  *
- * The shell owns the transport (`uploadCreationAssets` → `POST
- * /api/creation/assets/upload` with the draft scope); the composer only reports
- * the picked files. Both halves are observed here through a real mount.
+ * 传输由 Shell 负责（`uploadCreationAssets` 带草稿 scope POST 到
+ * `/api/creation/assets/upload`）；composer 只上报用户选中的文件。两半都在这里
+ * 用真实挂载观察。
+ *
+ * 用真实挂载而非静态渲染：断言要看上传完成后的参考图 DOM 与 Feedback 记录，
+ * 需要事件通路，所以走 `@testing-library/react` 的 `render`。
  */
 
 import { FeedbackProvider } from "@/components/feedback/FeedbackProvider";
@@ -124,8 +127,8 @@ beforeEach(() => {
         },
       });
     }
-    // The shell's asset drawer query fires alongside upload wiring even when
-    // this suite never opens the drawer; give it a well-formed empty page.
+    // 即便本套用例从不打开资产抽屉，Shell 的抽屉查询也会随上传接线一起发出；
+    // 给它一个形状完整的空页，避免查询报错。
     if (typeof url === "string" && url.startsWith("/api/creation/assets?")) {
       return Promise.resolve({ ok: true, data: { items: [], nextCursor: null } });
     }
@@ -136,8 +139,8 @@ beforeEach(() => {
       return Promise.resolve({ items: [THREAD], nextCursor: null });
     }
     if (path === "/api/projects") return Promise.resolve({ projects: [] });
-    // ConnectionStatusLight lives in the shell's status slot; a missing
-    // `connections` map would crash the tree instead of testing uploads.
+    // ConnectionStatusLight 挂在 shell 的状态槽里；缺 `connections` 映射会让整棵树
+    // 崩掉，量到的就不是上传行为了。
     if (typeof path === "string" && path.startsWith("/api/status/connections")) {
       return Promise.resolve({ connections: {} });
     }
@@ -172,9 +175,11 @@ describe("CreationHomeShell scope-aware upload (F-015)", () => {
       },
     ]);
     const { container } = renderShell();
-    // The catalog boots the draft onto the local H3 family first.
+    // 目录先把草稿模型落到本地 H3 家族；等模型触发器读出目录（不再是空态占位）再选文件。
     await waitFor(() =>
-      expect(container.querySelector('[data-chip="model"] button')).not.toBeNull(),
+      expect(
+        container.querySelector('[data-composer-trigger="model"]')?.textContent ?? "",
+      ).not.toContain("No models yet"),
     );
 
     const input = container.querySelector<HTMLInputElement>('input[type="file"]');
@@ -187,17 +192,19 @@ describe("CreationHomeShell scope-aware upload (F-015)", () => {
       scope: { kind: "private" },
       files: [file],
     });
-    // The stored version becomes a draft reference (picker dedupe/role rules);
-    // 20260925: the picked file name is the asset label — the reference
-    // thumbnail carries it in its alt/title, the mention menu in its option.
+    // 物化后的版本成为草稿参考图（去重与角色由 picker 规则决定）；
+    // 20260925：选中文件的文件名就是素材标签——参考图缩略图把它放进 alt/title，
+    // @ 提及菜单放进选项文案。
     await waitFor(() =>
       expect(container.querySelector('[data-reference-tray="true"]')).not.toBeNull(),
     );
     const thumb = container.querySelector('[data-reference-thumb="true"] img');
     expect(thumb).not.toBeNull();
     expect(thumb?.getAttribute("alt")).toContain("poster.png");
-    expect(container.querySelector('[data-reference-role="reference_image"]')).not.toBeNull();
-    // No error feedback for a clean upload.
+    // 文生路线加一张图会自动切到首帧路线（规则由 `creationCatalogModel.test.ts` 守着），
+    // 所以这里的角色是 `first_frame`，不是参考池的 `reference_image`。
+    expect(container.querySelector('[data-reference-role="first_frame"]')).not.toBeNull();
+    // 上传顺利时不产生错误反馈。
     expect(useFeedbackStore.getState().visible).toHaveLength(0);
   });
 
@@ -239,8 +246,8 @@ describe("CreationHomeShell scope-aware upload (F-015)", () => {
 });
 
 /**
- * F-017: the home surface wires the shared download command and lets the
- * candidate card explain the actions it does not wire (archive).
+ * F-017：首页接上共享的下载命令；卡片里没有实际接线的动作（归档）由候选卡
+ * 自己说明去处。
  */
 describe("CreationHomeShell candidate download (F-017)", () => {
   it("downloads a ready candidate through the authorized media entry", async () => {
@@ -272,8 +279,7 @@ describe("CreationHomeShell candidate download (F-017)", () => {
     expect(archive).toHaveAttribute("data-candidate-action-wired", "true");
     fireEvent.click(archive);
 
-    // The candidate's own archive quick action lands in the restored asset
-    // inspector drawer, focused on this version (T037).
+    // 候选卡自己的归档快捷动作会打开资产检查器抽屉，并聚焦到这个版本（T037）。
     await waitFor(() =>
       expect(container.querySelector('aside[aria-label="Asset inspector"]')).toHaveAttribute(
         "aria-hidden",

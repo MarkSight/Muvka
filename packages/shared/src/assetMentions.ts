@@ -1,23 +1,33 @@
+/**
+ * 在旧分镜字段和新资产标记之间解析、规范化资产引用。
+ * 保留未解析项供调用方提示数据问题，并统一去重后的引用顺序。
+ */
+/** 资产引用支持的持久化类别。 */
 export type AssetKind = "asset" | "derived_asset";
 
+/** 以 id 和类别共同标识资产；同 id 的基础资产与变体仍是不同引用。 */
 export interface AssetMention {
   assetId: string;
   assetKind: AssetKind;
 }
 
+/** 分镜中带有原始顺序的资产引用。 */
 export interface StoryboardAssetRef extends AssetMention {
   order: number;
 }
 
+/** 解析引用时用于 id 和名称匹配的目录项。 */
 export interface AssetMentionCatalogItem extends AssetMention {
   name: string;
   type: string;
 }
 
+/** 展示层可渲染的普通文本片段或资产链接片段。 */
 export type AssetMentionDisplayPart =
   | { type: "text"; text: string }
   | { type: "mention"; text: string; assetId: string; assetKind: AssetKind };
 
+/** refs 按首次出现去重排列；unresolved 保留首次遇到的目录外 token。 */
 export interface AssetMentionParseResult {
   refs: AssetMention[];
   unresolved: string[];
@@ -26,6 +36,7 @@ export interface AssetMentionParseResult {
 const ASSET_MENTION_RE = /@\[asset:([^\]]+)\]/g;
 const LEADING_IMAGE_LABEL_RE = /^(?:\s*@图\d+\s*为[^,@，\n]+(?:\s+|[,，]\s*))*[,，]?\s*/;
 
+/** 解析文本中的规范资产 token；同一引用只返回一次，未知 token 按首次出现顺序保留。 */
 export function parseAssetMentions(
   text: string,
   catalog: AssetMentionCatalogItem[] = [],
@@ -45,6 +56,7 @@ export function parseAssetMentions(
   return { refs, unresolved };
 }
 
+/** 先扫描分镜的兼容引用数组，再扫描提示词文本；按首次命中顺序去重并编号。 */
 export function resolveStoryboardAssetRefs(
   row: Record<string, unknown>,
   catalog: AssetMentionCatalogItem[] = [],
@@ -82,11 +94,8 @@ export function resolveStoryboardAssetRefs(
 }
 
 /**
- * A storyboard reference as the authoring layer knows it: the LLM-facing
- * positional token (`@图1`) plus every plain-text name that should resolve to
- * the same linked asset — the asset's own catalog name AND, for a derived
- * variant, its base identity name (so a script that writes the character name
- * "王大锤" binds to its linked derived "背包版").
+ * 编写层用于关联分镜引用的数据：模型看到的位置 token（如 `@图1`）及可映射到同一资产的名称。
+ * 变体同时带上自身名称和基础资产名称，使剧本中的角色名仍能关联到已选变体。
  */
 export interface StoryboardReferenceAlias {
   token: string;
@@ -97,13 +106,9 @@ export interface StoryboardReferenceAlias {
 const POSITIONAL_TOKEN_RE = /@图\d+/g;
 
 /**
- * Rewrite a storyboard prompt fragment into the ONE canonical reference format
- * (`@[asset:ID]`) used everywhere else in the product. Deterministic, never
- * LLM-dependent: positional `@图N` tokens map by exact token; plain-text asset
- * names (and derived base names) map by longest-first replacement so a
- * character mentioned by name becomes a real, highlightable reference. Idempotent
- * — text already in `@[asset:ID]` form is left untouched (the ID carries no
- * asset name, so the name pass cannot re-hit it).
+ * 将分镜提示词转换为产品统一使用的 `@[asset:ID]` 引用格式，不依赖模型输出。
+ * 位置 token 按完整 token 匹配；名称按最长优先替换，避免短名称截断较长名称。
+ * 已规范化的 token 不含资产名称，因此重复调用不会再次命中名称替换。
  */
 export function canonicalizeStoryboardReferences(
   text: string,
@@ -124,6 +129,7 @@ export function canonicalizeStoryboardReferences(
   return result;
 }
 
+/** 为图片生成恢复模型可读的位置标签，并返回与标签顺序一致的资产名称。 */
 export function compileStoryboardImagePrompt({
   prompt,
   refs,
@@ -160,6 +166,7 @@ export function compileStoryboardImagePrompt({
   };
 }
 
+/** 把文本中的资产 token 转成展示片段；未知 token 保留为普通文本。 */
 export function renderAssetMentionParts(
   text: string,
   catalog: AssetMentionCatalogItem[] = [],
@@ -187,6 +194,7 @@ export function renderAssetMentionParts(
   return parts;
 }
 
+/** 按优先类别解析 id 或名称；优先匹配指定类别，失败后再兼容查找。 */
 export function resolveAssetLabel(
   token: string,
   assetKind: string | undefined,
@@ -200,6 +208,7 @@ export function resolveAssetLabel(
   );
 }
 
+/** 解析旧字段中的引用数组，并收集无法匹配的非空字符串。 */
 function resolveRefList(
   value: unknown,
   catalog: AssetMentionCatalogItem[],
@@ -215,6 +224,7 @@ function resolveRefList(
   return { refs, unresolved };
 }
 
+/** 兼容字符串与对象两种旧数据形态；目录缺项时对象仍可提供资产 id。 */
 function refFromEntry(entry: unknown, catalog: AssetMentionCatalogItem[]): AssetMention | null {
   if (typeof entry === "string") {
     const item = findCatalogItem(entry, catalog);
@@ -230,6 +240,7 @@ function refFromEntry(entry: unknown, catalog: AssetMentionCatalogItem[]): Asset
   return { assetId: token, assetKind };
 }
 
+/** 目录匹配同时接受稳定 id 和可读名称。 */
 function findCatalogItem(
   token: string,
   catalog: AssetMentionCatalogItem[],
@@ -237,12 +248,14 @@ function findCatalogItem(
   return catalog.find((item) => item.assetId === token || item.name === token);
 }
 
+/** 按 id 与类别共同去重，避免同 id 的资产和变体被混为一项。 */
 function pushUnique(refs: AssetMention[], ref: AssetMention): void {
   if (!refs.some((r) => r.assetId === ref.assetId && r.assetKind === ref.assetKind)) {
     refs.push(ref);
   }
 }
 
+/** 合并相邻普通文本片段，避免展示树被无意义地切碎。 */
 function pushTextPart(parts: AssetMentionDisplayPart[], text: string): void {
   if (!text) return;
   const previous = parts.at(-1);
@@ -250,6 +263,7 @@ function pushTextPart(parts: AssetMentionDisplayPart[], text: string): void {
   else parts.push({ type: "text", text });
 }
 
+/** 将目录中的资产类型映射为提示词中的简短中文类别。 */
 function assetTypeLabel(type: string): string {
   switch (type) {
     case "character":

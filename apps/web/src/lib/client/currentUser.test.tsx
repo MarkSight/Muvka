@@ -1,14 +1,14 @@
 /**
- * T-E01-F02-002: currentUser owner tests (D-005/D-006/D-016).
+ * T-E01-F02-002：`currentUser` owner 的测试（D-005 / D-006 / D-016）。
  *
- * Covers:
- * - Query options factory (queryKey, queryFn with mocked fetch)
- * - Loading states via useCurrentUser hook (user, admin, preview)
- * - Null / anonymous (401) case
- * - Logout cache cleanup
- * - Preview toggle cache cleanup
- * - Password change cache cleanup
- * - ID token refresh cache cleanup
+ * 覆盖：查询选项工厂（queryKey、带 mock fetch 的 queryFn）；`useCurrentUser` 的普通用户、
+ * admin、预览态三种身份；null 与匿名（401）；退出登录、预览切换、改密码、ID token 刷新
+ * 四种场景的缓存清理。
+ *
+ * 最后一个用例用源码断言而不是运行时断言：它守的是跨文件接线——`AdminPreview` 必须调用
+ * `resetIdentityScopedCaches`，不得用 `client.clear()` 或 `window.location.reload`，
+ * 也不得在 owner 模块之外再声明 `queryKey: ["me"]`；这些「不存在」的事实运行时观察不到。
+ * 契约来源：F-006 的身份缓存重置协议。
  */
 
 import { readFileSync } from "node:fs";
@@ -26,11 +26,9 @@ import {
   useCurrentUser,
 } from "./currentUser";
 
-/* ------------------------------------------------------------------ */
-/*  Helpers                                                            */
-/* ------------------------------------------------------------------ */
+// ── 测试 helper ──────────────────────────────────────────────────────────────
 
-/** A fully populated admin user. */
+/** 字段齐全的 admin 用户 fixture。 */
 const adminUser: CurrentUserDto = {
   id: "u_admin_1",
   name: "Admin",
@@ -40,7 +38,7 @@ const adminUser: CurrentUserDto = {
   preview: false,
 };
 
-/** A regular user (no preview capability). */
+/** 普通用户（没有预览能力）。 */
 const regularUser: CurrentUserDto = {
   id: "u_user_1",
   name: "User",
@@ -50,7 +48,7 @@ const regularUser: CurrentUserDto = {
   preview: false,
 };
 
-/** An admin who has activated preview mode. */
+/** 已打开预览模式的 admin。 */
 const previewUser: CurrentUserDto = {
   id: "u_admin_1",
   name: "Admin (previewing)",
@@ -85,9 +83,7 @@ function renderCurrentUserHook() {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/*  currentUserQueryOptions                                            */
-/* ------------------------------------------------------------------ */
+// ── currentUserQueryOptions 用例 ─────────────────────────────────────────────
 
 describe("currentUserQueryOptions", () => {
   beforeEach(() => {
@@ -127,9 +123,7 @@ describe("currentUserQueryOptions", () => {
   });
 });
 
-/* ------------------------------------------------------------------ */
-/*  useCurrentUser hook                                                */
-/* ------------------------------------------------------------------ */
+// ── useCurrentUser hook 用例 ─────────────────────────────────────────────────
 
 describe("useCurrentUser hook", () => {
   beforeEach(() => {
@@ -183,9 +177,7 @@ describe("useCurrentUser hook", () => {
   });
 });
 
-/* ------------------------------------------------------------------ */
-/*  clearCurrentUserCache                                              */
-/* ------------------------------------------------------------------ */
+// ── clearCurrentUserCache 用例 ───────────────────────────────────────────────
 
 describe("clearCurrentUserCache", () => {
   it("removes the ['me'] query when called (logout)", () => {
@@ -199,7 +191,7 @@ describe("clearCurrentUserCache", () => {
     clearCurrentUserCache(queryClient);
 
     expect(removeQueries).toHaveBeenCalledWith({ queryKey: ["me"] });
-    // Only removeQueries is called — not invalidate
+    // 只调用 removeQueries，不调用 invalidate。
     expect(invalidateQueries).not.toHaveBeenCalled();
   });
 
@@ -219,16 +211,16 @@ describe("clearCurrentUserCache", () => {
 
   it("handles a real QueryClient instance (integration smoke test)", () => {
     const qc = new QueryClient();
-    // Populate the cache
+    // 先放进缓存
     qc.setQueryData(["me"], { user: adminUser });
     expect(qc.getQueryData(["me"])).toEqual({ user: adminUser });
 
-    // Clear it
+    // 再清掉
     clearCurrentUserCache(qc);
     expect(qc.getQueryData(["me"])).toBeUndefined();
   });
 
-  /* --- Usage scenarios from D-006 --- */
+  // ── D-006 里的使用场景 ───────────────────────────────────────────────────────────
 
   it("clears cache after logout", () => {
     const qc = new QueryClient();
@@ -259,9 +251,7 @@ describe("clearCurrentUserCache", () => {
   });
 });
 
-/* ------------------------------------------------------------------ */
-/*  resetIdentityScopedCaches — preview-toggle protocol (F-006)        */
-/* ------------------------------------------------------------------ */
+// ── resetIdentityScopedCaches：预览切换协议（F-006） ────────────────────────────────
 
 describe("resetIdentityScopedCaches", () => {
   it("resets the identity entry and invalidates dependent queries", async () => {
@@ -283,9 +273,9 @@ describe("resetIdentityScopedCaches", () => {
 
     await resetIdentityScopedCaches(qc);
 
-    // The admin/preview projection cannot be read from a stale entry…
+    // admin/预览态的投影不能从过期条目里读出来……
     expect(qc.getQueryData(["me"])).toBeUndefined();
-    // …and the user-scoped project summaries were invalidated too.
+    // ……用户范围的项目摘要也一起失效了。
     expect(qc.getQueryCache().find({ queryKey: ["projects"] })?.state.isInvalidated).toBe(true);
   });
 
@@ -298,7 +288,7 @@ describe("resetIdentityScopedCaches", () => {
     expect(source).toContain('from "@/lib/client/currentUser"');
     expect(source).not.toContain("client.clear()");
     expect(source).not.toContain("window.location.reload");
-    // No second identity owner may be declared outside the owner module.
+    // owner 模块之外不得再声明第二份身份缓存 key。
     expect(source).not.toContain('queryKey: ["me"]');
   });
 });

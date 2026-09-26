@@ -1,3 +1,17 @@
+/**
+ * 分镜表技能的源码断言：技能文档里的表头、结构化字段与 JSON 示例不得与共享契约脱节。
+ *
+ * 用源码文本断言的原因：技能是模型运行时读的 Markdown（storyboard-table/SKILL.md），
+ * 没有可直接调用的运行时接口，只能在文本层锁定。前半段要求表头都能被
+ * `classifyStoryboardHeader` 归类且覆盖 `STORYBOARD_COLUMNS` 全部列；后半段把技能自带的
+ * JSON 示例喂给真实的 `StoryboardRowInputSchema` 解析，示例字段漂移会先在这里失败。
+ * 后半段同时锁这些结构化输出义务：先读项目状态、`sceneAssetId`/`characterBindings`/
+ * `propAssetIds`/`blocking`/`continuityState` 必须填真实资产 id、状态变更由 `allowedChanges`
+ * 加 `predecessorStoryboardId` 规则声明、缺资产报 gap 而不编造、不得自行生成
+ * `associatedAssetsIds`（该字段由共享投影产生）。
+ * 边界：只保证契约文本不退化，不校验模型是否照做。来源：C-03，
+ * 见 docs/backlogs/2026-09-06-unified-creation/test-migration.md。
+ */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -8,33 +22,25 @@ import {
 } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 
-/**
- * Drift guard: the storyboard-table skill authors a human-readable Markdown
- * table whose headers are defined by the shared STORYBOARD_COLUMNS manifest. The
- * structured shot rows now flow through the `write_storyboard_rows` tool, but the
- * Markdown doc the skill still renders must keep using manifest-recognized
- * headers; if a skill author renames one to something unknown, this test fails
- * first instead of silently producing an inconsistent table.
- *
- * The second half of this file is the structured-output tripwire (D-006 / D-017):
- * the skill must read project state first, fill `sceneAssetId` /
- * `characterBindings` / `propAssetIds` / `blocking` / `continuityState` with real
- * asset ids, declare legal state changes via `allowedChanges` plus a
- * `predecessorStoryboardId` rule, report missing assets as a gap instead of
- * inventing them, and never author the canonical-projected
- * `associatedAssetsIds` list. Its shipped JSON example is parsed through the
- * real shared row schema, so the documented shape cannot drift from the contract.
- */
+/** 被扫描的技能文件；本测试只读，不改技能库（D-011）。 */
 const SKILL_PATH = new URL("../../library/execution/storyboard-table/SKILL.md", import.meta.url);
 
+/** 读技能全文；断言之间共享同一份文本，故不缓存。 */
 function skillSource(): string {
   return readFileSync(fileURLToPath(SKILL_PATH), "utf8");
 }
 
+/** 取 `---` 之间的 frontmatter 段；没有闭合分隔符时返回空串。 */
 function skillFrontmatter(source: string): string {
   return source.split("---")[1] ?? "";
 }
 
+/**
+ * 解析技能文档里的镜头表表头单元格。
+ *
+ * 以含「画面描述」的那一行定位表头（技能里还有别的表格），找不到就抛错——表头行被删
+ * 属于契约破坏，不能静默跳过。
+ */
 function skillHeaderCells(): string[] {
   const headerLine = skillSource()
     .split("\n")
@@ -48,7 +54,7 @@ function skillHeaderCells(): string[] {
     .map((cell) => cell.trim());
 }
 
-/** The ordered `### 执行流程` section — the steps the model actually follows. */
+/** `### 执行流程` 一节按顺序的正文，也就是模型实际照着走的步骤。 */
 function executionFlow(source: string): string {
   const start = source.indexOf("### 执行流程");
   expect(start, "skill must document its execution flow").toBeGreaterThan(-1);
@@ -56,7 +62,7 @@ function executionFlow(source: string): string {
   return source.slice(start, end > start ? end : undefined);
 }
 
-/** Fenced ```json blocks, in document order. */
+/** 按文档顺序取出围栏 ```json 块。 */
 function jsonBlocks(source: string): string[] {
   const blocks: string[] = [];
   const pattern = /```json\r?\n([\s\S]*?)```/g;
@@ -106,14 +112,14 @@ describe("storyboard-table skill structured-output obligations", () => {
     const flow = executionFlow(source);
     const readFirst = flow.indexOf("先读取项目状态");
     expect(readFirst, "the flow must open with the read-state step").toBeGreaterThan(-1);
-    // Authoring guidance (structured reference fields) comes after the read step.
+    // 结构化字段的写法要求排在读状态之后，先读后填的次序不能反。
     expect(flow.indexOf("sceneAssetId")).toBeGreaterThan(readFirst);
 
     const readStep = flow.slice(readFirst);
     for (const kind of ["script_episode", "assets", "derived_assets", "storyboards"]) {
       expect(readStep, `read step must cover kind ${kind}`).toContain(`kind: "${kind}"`);
     }
-    // Real ids/types/aliases and the effective episode binding are the read's purpose.
+    // 读状态一步要交代真实 id、类型、别名和生效分集绑定；别名只是提示，不能当 ID 用。
     expect(readStep).toMatch(/aliases/);
     expect(readStep).toMatch(/effective 分集绑定/);
     expect(readStep).toMatch(/不得作为 ID 使用/);
@@ -170,7 +176,7 @@ describe("storyboard-table skill structured-output obligations", () => {
     expect(block, "skill must ship a JSON row example").toBeDefined();
     const example = block as string;
 
-    // The projected list is the skill's to receive, never to author.
+    // 投影列表是发给技能的输入，技能不得自己写。
     expect(example).not.toContain("associatedAssetsIds");
     expect(example).not.toContain("associateAssetsIds");
     for (const key of [
@@ -200,11 +206,11 @@ describe("storyboard-table skill structured-output obligations", () => {
     expect(row.continuityState).toBeDefined();
     expect(row.characterBindings.length).toBeGreaterThanOrEqual(2);
     expect(row.characterBindings.every((binding) => binding.effectiveAssetKind)).toBe(true);
-    // Both binding kinds must be demonstrated: base asset and derived variant.
+    // 两种绑定都要示范：基础资产与衍生变体。
     expect(
       [...new Set(row.characterBindings.map((binding) => binding.effectiveAssetKind))].sort(),
     ).toEqual(["asset", "derived_asset"]);
-    // The parsed row carries the canonical projection, so the example's ids are complete.
+    // 解析后的行带共享投影结果，据此反查示例里的 id 是否给全。
     expect(row.associatedAssetsIds).toEqual(
       projectStoryboardRowAssociatedAssetIds({
         sceneAssetId: row.sceneAssetId,

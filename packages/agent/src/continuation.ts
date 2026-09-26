@@ -1,20 +1,16 @@
 /**
- * Truncation / "announce-then-stop" guard.
+ * 截断守卫：识别「先宣告、后停住」的回复。
  *
- * A recurring real failure: mid-workflow the model emits a forward-looking
- * sentence such as "现在写EP2剧本（…）。" or "Now I'll write the storyboard:" and
- * then returns with NO tool call. The main agent loop treats any tool-call-free
- * response as "turn complete", so the turn ends with the announced work never
- * done — the user sees the agent stop right after promising the next step.
+ * 这不是假想问题：工作流走到一半，模型会输出一句前瞻性的话（如「现在写EP2剧本（…）。」或
+ * 英文的 "Now I'll write the storyboard:"），然后不带任何工具调用就返回。主 Agent 循环把
+ * 「没有工具调用」一律当成本轮完成，于是宣告的动作从未执行，用户看到 Agent 刚承诺下一步就停了。
  *
- * This module isolates the detection so it is unit-testable and so the loop
- * change in `session.ts` stays a two-line wiring. When a stall is detected the
- * loop injects ONE synthetic continuation (see CONTINUATION_NUDGE) and lets the
- * model take another round; it is bounded to once per turn so a model that
- * keeps stalling still terminates instead of looping forever.
+ * 检测逻辑单独放这里，便于单测；`session.ts` 里的接线只有两行。命中停滞时注入一次
+ * `CONTINUATION_NUDGE`，让模型再走一轮；每轮最多一次，所以一直停滞的模型仍会正常结束，
+ * 不会无休止地循环下去。
  */
 
-/** Injected once when a stall is detected, framed as a system instruction. */
+/** 检测到停滞时注入一次，正文按 system 指令的口吻措辞。 */
 export const CONTINUATION_NUDGE =
   "[SYSTEM] 你上一条消息宣告了下一步动作，但没有调用任何工具去执行它。" +
   "如果确有待执行的动作，请立即调用相应工具完成它，不要只用文字描述。" +
@@ -23,48 +19,54 @@ export const CONTINUATION_NUDGE =
   "If there is pending work, call the tool to perform it now instead of only describing it. " +
   "If there is genuinely nothing more to do, give a final summary or ask via request_user_feedback.";
 
+/**
+ * 技能要求结构化写入工具、但本轮还没成功调用它时注入。
+ *
+ * `session.ts`（主循环）和 `toolLoop.ts`（隔离子循环）各有一份注入计数，上限都是 2 次；
+ * 用满后不再注入，改为按普通完成处理。
+ */
 export const REQUIRED_TOOL_NUDGE =
   "[SYSTEM] 当前激活的技能要求通过结构化工具完成写入，但本轮还没有成功调用必需工具。" +
   "不要用文字声称已经完成；请立即调用缺失的结构化写入工具，或用 request_user_feedback 说明阻塞原因。\n" +
   "[SYSTEM] The active skill requires a structured write tool before completion. " +
   "Do not claim completion in text; call the missing write tool now, or ask via request_user_feedback if blocked.";
 
+/** 以问号收尾属于把决定权交回用户，是合法结束。 */
 const ENDS_WITH_QUESTION = /[?？]\s*$/;
+/** 悬空冒号（「现在写入EP1剧本：」）是最典型的「宣告完就停」。 */
 const ENDS_WITH_COLON = /[:：]\s*$/;
 
-// The announcement, when present, lives in the FINAL sentence/clause. Splitting
-// first avoids matching a forward-looking verb that was already satisfied
-// earlier in the same message (e.g. "我写了EP1。现在总结如下").
+// 宣告动作的句子在最后一句/最后一个分句里。先切句再匹配，可以避开同一段里已经兑现过的
+// 前瞻动词（例如「我写了EP1。现在总结如下」——前半句的「写了」不该触发）。
 const SENTENCE_SPLIT = /[。！!？?\n]+/;
 
-// First-person imminent action in Chinese: a lead-in adverb followed (within a
-// short window) by an action verb. "现在写EP2" / "接下来我来生成分镜" etc.
+// 中文的第一人称即时动作：引导副词 + 短窗口内的动作动词。
+// 命中「现在写EP2」「接下来我来生成分镜」这类句子。
 const CN_ANNOUNCE =
   /(现在|接下来|下面|然后|马上|稍后|继续|先)[\s\S]{0,12}?(写|生成|创建|制作|调用|执行|读取|进入|开始|补充|撰写|编写)/;
 
-// First-person imminent action in English.
+// 英文的第一人称即时动作。
 const EN_ANNOUNCE = /\b(I['’]?ll|I will|I'm going to|let me|now I(?:'?ll| will)?|next,? I)\b/i;
 
-// Directed at the USER ("you can / next you should") — a legitimate hand-off,
-// not a stalled self-promise. Suppresses false positives.
+// 指向用户（「你可以…」「接下来你…」）是正常的交接，不是模型对自己的承诺。
+// 这条否掉一部分误报。
 const DIRECTED_AT_USER =
   /(你(可以|需要|来|自己|想)|请你|由你|您(可以|需要)|you (can|could|should|may))/i;
 
 /**
- * True when `text` ends a turn by promising an action it did not perform.
+ * `text` 是否以「承诺了动作但没做」的方式结束本轮。
  *
- * @param text             the assistant's final (tool-call-free) message
- * @param toolCallsThisTurn how many tool calls already ran this turn; a stall is
- *                          only meaningful mid-workflow, so a plain greeting or a
- *                          first-message answer (0 prior tool calls) never counts.
+ * @param text             助手本轮最后一条无工具调用的消息
+ * @param toolCallsThisTurn 本轮已执行的工具调用次数；停滞只在工作流中途有意义，
+ *                          所以纯打招呼或首条回答（此前 0 次工具调用）一律不算。
  */
 export function isStalledAnnouncement(text: string, toolCallsThisTurn: number): boolean {
   if (toolCallsThisTurn < 1) return false;
   const trimmed = text.trim();
   if (!trimmed) return false;
-  // Ending by asking the user is a legitimate stop.
+  // 以提问收尾是合法停止。
   if (ENDS_WITH_QUESTION.test(trimmed)) return false;
-  // A dangling colon ("现在写入EP1剧本：") is the classic announce-then-stop.
+  // 悬空冒号（「现在写入EP1剧本：」）是经典的「宣告完就停」。
   if (ENDS_WITH_COLON.test(trimmed)) return true;
 
   const sentences = trimmed

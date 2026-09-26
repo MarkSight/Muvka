@@ -28,22 +28,17 @@ import {
 } from "./__fixtures__/visualContinuityNovel";
 
 /**
- * D-018 acceptance — 小说到连续剧视觉一致性闭环, two-episode fake-provider run.
+ * D-018 验收：小说到连续剧的视觉一致性闭环，用双集 fixture 与假 provider 跑通全链。
  *
- * Every assertion below reads a real implementation: the extraction source
- * assembler (T007), the identity resolver and lock-aware enrichment
- * (T008/T009), the effective binding owner (T011), the normalized joins and
- * the shot state machine (T015/T018), the continuity resolver / material
- * compiler / carrier planner / production compiler (T019–T022), the image and
- * video workers (T024/T026), the frozen-snapshot recovery chain (T027), the
- * vision evaluator + delivery gate + selection owner (T028–T030), the
- * hash-based staleness read model (T031), the deterministic audit + admission
- * (T032) and the page/Agent/batch entrypoints (D-017).
+ * 下面每条断言都读真实实现：抽取源装配（T007）、身份解析与锁感知补全（T008/T009）、生效绑定 owner
+ * （T011）、规范化 join 与镜头状态机（T015/T018）、连续性 resolver / 素材编译器 / 载体规划 / 生产编译器
+ * （T019–T022）、图片与视频 worker（T024/T026）、冻结快照恢复链（T027）、视觉评测 + 交付门 + 选片 owner
+ * （T028–T030）、按 hash 的陈旧读模型（T031）、确定性审计与准入（T032），以及页面/Agent/批量入口
+ * （D-017）。
  *
- * The provider is fake in exactly one way: the vendor transport, the outbound
- * HTTP policy and remote asset storage are mocked, so the process never opens
- * a socket and never bills a real account. The request bodies asserted here are
- * the ones the production mappers built for that fake transport.
+ * provider 只在三处是假的：厂商传输、出站 HTTP 策略与远端素材存储被 mock，因此进程不开 socket、不对真实
+ * 账号计费。这里断言的请求体都是生产映射器为这个假传输构造的。
+ * 来源：docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-014～D-018）。
  */
 
 const state = vi.hoisted(() => ({
@@ -175,12 +170,12 @@ const REFERENCE_TRACK_ID = "track_ep1_reference_only";
 const FIXED_MS = 1_700_000_000_000;
 const CONTEXT = { projectId: PROJECT_ID, actor: "worker", source: "task" } as const;
 
-/** 64-hex provenance hashes (`AssetVisualSourceRef.contentHash` contract). */
+/** 64 位十六进制的溯源 hash（`AssetVisualSourceRef.contentHash` 契约）。 */
 function hex(label: string): string {
   return createHash("sha256").update(label, "utf8").digest("hex");
 }
 
-/** Deterministic analyzer: every facet of every subject reports one verdict. */
+/** 确定性分析器：每个主体的每个侧面都返回同一个判定。 */
 function analyzerReporting(facet: "match" | "mismatch"): ContinuityVisionAnalyzer {
   return async (frame) =>
     frame.subjects.map(
@@ -219,7 +214,7 @@ function addConnection(
     .run();
 }
 
-/** The three fake provider connections; nothing here reaches a real account. */
+/** 三条假 provider 连接；这里的东西都不会打到真实账号。 */
 function addConnections(db: MarkArtLandDb): void {
   addConnection(db, {
     id: "pcf_e2e_hailuo",
@@ -238,7 +233,7 @@ function addConnections(db: MarkArtLandDb): void {
   });
 }
 
-/** A track over episode 1's three shots with no explicit frame link. */
+/** 一条覆盖第 1 集三个镜头、但没有显式帧链接的轨道。 */
 function addReferenceOnlyTrack(db: MarkArtLandDb, model = "MiniMax-H3"): void {
   db.insert(videoTracks)
     .values({
@@ -267,11 +262,8 @@ function addReferenceOnlyTrack(db: MarkArtLandDb, model = "MiniMax-H3"): void {
 }
 
 /**
- * The real keyframe qualification the video worker performs
- * (`workers.ts` `qualifiedTrackKeyframe`): a selected, succeeded storyboard
- * image candidate plus its `pass` gate run. The candidate is registered
- * through the production write path so the delivery-gate fingerprint of the
- * evidence cannot be hand-assembled.
+ * 视频 worker 真正执行的关键帧资格审查（`workers.ts` 的 `qualifiedTrackKeyframe`）：分镜有选中且成功的
+ * 图片候选，并且有 `pass` 的门记录。候选经生产写入路径登记，所以门证据的指纹不是手拼出来的。
  */
 function addQualifiedKeyframe(db: MarkArtLandDb, storyboardId: string): string {
   const candidateId = `cnd_keyframe_${storyboardId}`;
@@ -344,7 +336,7 @@ function h3Profile(): CapabilityProfile {
   ]);
 }
 
-/** Frame-only v1 Hailuo contract: no reference mode, two image slots. */
+/** 只支持帧的 Hailuo v1 契约：没有 reference 模式，只有两个图片槽。 */
 function frameOnlyProfile(): CapabilityProfile {
   return admittedProfile("minimax_video_v1", "MiniMax-Hailuo-02", [
     "text",
@@ -386,17 +378,13 @@ function trackMaterials(db: MarkArtLandDb, trackId: string) {
 }
 
 /**
- * The caller-side keyframe qualification production performs
- * (`workers.ts` `qualifiedTrackKeyframe`): the manifest's first-frame material,
- * the track's explicit first-frame storyboard link, that storyboard's selected
- * succeeded candidate and its `pass` gate run. The verdict is READ from the
- * gate run, so a fixture without real gate evidence cannot reach the frame
- * carrier at all.
+ * 调用方在生产中做的关键帧资格审查（`workers.ts` 的 `qualifiedTrackKeyframe`）：manifest 里有首帧素材、
+ * 轨道有显式的首帧分镜链接、该分镜有选中且成功的候选、并且有 `pass` 的门记录。结论从门记录读，所以没有
+ * 真实门证据的 fixture 根本到不了帧载体。
  *
- * The worker keeps the resulting `CompiledContinuity` in memory only — the
- * frozen snapshot stores material identity, not per-subject coverage — so the
- * frame-carrier bookkeeping below is re-derived here and cross-checked against
- * the captured body. See the reported limitation on snapshot coverage.
+ * worker 只把 `CompiledContinuity` 留在内存里——冻结快照存的是素材身份，不是逐主体覆盖——所以下面的帧载体
+ * 记账在这里重新推导，并与捕获到的 body 交叉核对。旧快照缺 coverage 元数据时按不可验证处理，口径见
+ * docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md。
  */
 function qualifiedKeyframe(
   db: MarkArtLandDb,
@@ -459,7 +447,7 @@ function qualifiedKeyframe(
   };
 }
 
-/** The production planner decision for one track, mirroring `runVideoGeneration`. */
+/** 一条轨道的生产规划决策，口径与 `runVideoGeneration` 一致。 */
 function trackCarrierPlan(
   db: MarkArtLandDb,
   trackId: string,
@@ -547,18 +535,16 @@ function bodySlots(params: Record<string, unknown>): Array<{ url: string; role: 
 }
 
 /**
- * Required-material drop count, computed from the captured vendor body and the
- * frozen snapshot — never from a call count or a prompt string. A required
- * material is carried when its body rides the provider slot its frozen
- * provider role names, or when a frame-slot carrier proves it by subject
- * coverage (the validated keyframe case). Anything else is a silent drop.
+ * 必需素材的丢失计数，从捕获到的厂商 body 与冻结快照算，不看调用次数也不看提示词字符串。判定为「带到了」
+ * 的条件是：素材出现在它冻结的 providerRole 所指的槽位上，或由帧槽载体按主体覆盖证明（合格关键帧的情形）。
+ * 其余一律算静默丢失。
  */
 function requiredDropped(input: {
   manifest: MaterialManifest;
   locations: Record<string, string>;
   params: Record<string, unknown>;
   snapshot: FrozenCandidate["snapshot"];
-  /** Only for a frame carrier: the planner's discharge bookkeeping. */
+  /** 只对帧载体有意义：规划器对被载体核销掉的清单记账。 */
   plan?: ContinuityCarrierPlan;
 }): string[] {
   const carried = carriedUrls(input.params);
@@ -634,15 +620,13 @@ function useFixture(options: { withConnections?: boolean } = {}): MarkArtLandDb 
   return db;
 }
 
-/* ══ extraction → assets → bindings → joins → shot state machine ══════════ */
+// ── 抽取 → 资产 → 绑定 → join → 镜头状态机 ──────────────────────────────────
 
 describe("D-018 两集小说一致性闭环：上游事实链", () => {
   /**
-   * T007/T008/T009: the extraction sources are assembled with provenance, and
-   * two model rows that both mean 林砚 (原文别名 阿砚 and 拼音 Lin Yan) must
-   * enrich the SAME asset. The fixture's user locks (face / signatureMarks /
-   * topology / anchors) are never overwritten, and a replayed payload is a
-   * no-op, so the same source hash can never create a duplicate.
+   * T007/T008/T009：抽取源带溯源信息装配；两行都指 林砚 的模型结果（原文别名 阿砚 与拼音 Lin Yan）
+   * 必须补全到同一个资产。fixture 里用户加的锁（face / signatureMarks / topology / anchors）永不被覆盖，
+   * 重放同一 payload 是空操作，因此同一源 hash 不会造成重复。
    */
   it("从 extraction chunks 到别名去重与 locked 零覆盖", () => {
     const db = useFixture();
@@ -696,7 +680,7 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
       ],
     });
 
-    // Every declared source family is present and no source tail was dropped.
+    // 声明的每一类来源都在，也没有丢来源尾部。
     expect(assembly.diagnostics.missingSourceTypes).toEqual([]);
     expect(assembly.diagnostics.episodeNumbers).toEqual([1, 2]);
     expect(assembly.diagnostics.sourceCounts).toMatchObject({
@@ -728,7 +712,7 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
       .where(and(eq(assets.projectId, PROJECT_ID), eq(assets.type, "character")))
       .all();
 
-    // Model row 1: canonical name is the script's alias 阿砚, plus the pinyin.
+    // 模型结果第 1 行：规范名是剧本里的别名 阿砚，另带拼音。
     const rowOne: Parameters<typeof enrichAssetVisualSpec>[2] = {
       type: "character",
       visualSpec: {
@@ -753,12 +737,12 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
     if (!first.ok) throw new Error(first.message);
     expect(first.value.assetId).toBe("char_lin");
     expect(first.value.created).toBe(false);
-    // The user's locks survive an extraction payload that tries to relock.
+    // 抽取 payload 想重新加锁时，用户原来的锁仍然保留。
     expect(first.value.skippedFields).toContain("lockedFields");
     expect(first.value.appliedFields).toContain("immutableTraits");
     expect(first.value.appliedSourceHashes).toEqual([episodeOneScript.sourceRef.contentHash]);
 
-    // Model row 2: the same person under the pinyin name only.
+    // 模型结果第 2 行：同一个人，只有拼音名。
     const second = enrichAssetVisualSpec(
       db,
       { ...CONTEXT, operationId: "e2e-extract-2" },
@@ -786,8 +770,7 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
     expect(second.value.assetId).toBe("char_lin");
     expect(second.value.created).toBe(false);
 
-    // Replaying row 1 verbatim is a no-op: no duplicate asset, no duplicate
-    // join, no rewritten field — the same source hash is idempotent.
+    // 原样重放第 1 行是空操作：不产生重复资产、不产生重复 join、不改写字段——同一源 hash 幂等。
     const replay = enrichAssetVisualSpec(db, { ...CONTEXT, operationId: "e2e-extract-1" }, rowOne);
     expect(replay.ok).toBe(true);
     if (!replay.ok) throw new Error(replay.message);
@@ -824,7 +807,7 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
       }
     ).visualSpec;
     expect(spec.canonicalName).toBe("林砚");
-    // Aliases are unioned in first-occurrence order; the user's locks are kept.
+    // 别名按首次出现顺序取并集；用户的锁保留。
     expect(spec.aliases).toEqual(["阿砚", "Lin Yan", "林砚"]);
     expect(spec.lockedFields).toEqual(["face", "signatureMarks"]);
     expect(spec.face).toBe("窄脸、右眼下泪痣");
@@ -832,7 +815,7 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
     expect(spec.immutableTraits).toEqual(["右眼下泪痣", "窄脸", "说话时会摸耳骨夹", "银色耳骨夹"]);
     expect(spec.defaultCostume).toEqual(["深蓝常服"]);
 
-    // Alias resolution is type-scoped and covers scenes too.
+    // 别名解析按类型限定范围，场景也一样覆盖。
     const sceneResolution = resolveAssetIdentity({
       type: "scene",
       name: "旧站台",
@@ -855,10 +838,8 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
   });
 
   /**
-   * T011/T015: the effective binding is the episode derived override, a
-   * storyboard's own derived join outranks it, and each of the six shots
-   * resolves a complete scene → characters → prop closure. The joins are
-   * re-written through the atomic replace path and read back identically.
+   * T011/T015：生效绑定是分集派生的覆盖行，分镜自己的派生 join 优先级更高；六个镜头各自解析出完整的
+   * 场景 → 人物 → 道具闭包。join 经原子替换路径重写后再读出来完全一致。
    */
   it("分集覆盖与六镜头 joins 完整且原子", () => {
     const db = useFixture();
@@ -898,7 +879,7 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
       value: { effectiveAssetKind: "asset", effectiveAssetId: "char_lin", source: "base_asset" },
     });
 
-    // A shot that carries its own derived join outranks the episode binding.
+    // 自带派生 join 的镜头优先于分集绑定。
     db.insert(derivedAssets)
       .values({
         id: "drv_lin_night",
@@ -932,7 +913,7 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
     expect(replaceProjectedStoryboardAssets(db, PROJECT_ID, "shot_ep2_03", overrideJoins)).toBe(
       true,
     );
-    // Re-applying the identical join set is a no-op, never a duplicate row.
+    // 重复应用同一组 join 是空操作，不会产生重复行。
     expect(replaceProjectedStoryboardAssets(db, PROJECT_ID, "shot_ep2_03", overrideJoins)).toBe(
       false,
     );
@@ -947,7 +928,7 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
       value: { effectiveAssetId: "drv_lin_night", source: "storyboard_override" },
     });
 
-    // All six shots close over scene → effective characters → prop.
+    // 六个镜头都闭包到 场景 → 生效人物 → 道具。
     for (const storyboardId of VISUAL_CONTINUITY_FIXTURE.storyboardIds) {
       const resolution = compileContinuityMaterials(db, {
         projectId: PROJECT_ID,
@@ -972,7 +953,7 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
       target: { kind: "storyboard", id: "shot_ep1_01" },
     });
     if (!episodeOneClosure.ok) throw new Error(episodeOneClosure.message);
-    // The episode's derived costume override is the effective identity fact.
+    // 分集派生的服装覆盖就是生效的身份事实。
     expect(episodeOneClosure.value.manifest.materials.map((material) => material.assetId)).toEqual([
       "scene_station_day",
       VISUAL_CONTINUITY_FIXTURE.derivedCostumeId,
@@ -985,10 +966,9 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
   });
 
   /**
-   * T018/D-007: the fixture seeds one illegal transition — episode 1's third
-   * shot changes weather from rain to clear with no `allowedChanges` reason —
-   * next to a declared costume change that must NOT be reported. The
-   * deterministic audit and the admission owner therefore block it.
+   * T018/D-007：fixture 里种了一个非法跳变——第 1 集第 3 个镜头把天气从雨改成晴，却没有
+   * `allowedChanges` 理由——旁边还有一处已声明的服装变更，后者不得被报出来。确定性审计与准入 owner
+   * 因此挡住这一条。
    */
   it("非法跳变被审计与准入阻断，声明过的变化不误报", () => {
     const db = useFixture();
@@ -1028,7 +1008,7 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
     });
     expect(audit.status).toBe("blocked");
 
-    // warn enforcement: confirmable, but never reported as ready.
+    // warn 级：可以确认，但永远不算 ready。
     const warned = admitEpisodeContinuity(db, {
       projectId: PROJECT_ID,
       episodeId: EP1,
@@ -1045,7 +1025,7 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
     });
     expect(confirmed).toMatchObject({ ok: true, value: { decision: "ready" } });
 
-    // block_deterministic: the same finding may not be confirmed away.
+    // block_deterministic：同一条发现不能靠确认消掉。
     db.update(scriptEpisodes)
       .set({ continuityEnforcement: "block_deterministic" })
       .where(and(eq(scriptEpisodes.projectId, PROJECT_ID), eq(scriptEpisodes.id, EP1)))
@@ -1066,12 +1046,11 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
   });
 });
 
-/* ══ the real dispatch carrier per fake provider profile ═════════════════ */
+// ── 各假 provider profile 的实际派发载体 ─────────────────────────────────────
 
 describe("D-018 两集小说一致性闭环：三种 provider 画像的实发载荷", () => {
   /**
-   * (a) reference-capable: every required subject rides its own reference
-   * image with its semantic duty preserved, and no frame slot is filled.
+   * (a) 支持 reference：每个必需主体各占一个参考图槽并保留语义职责，不填任何帧槽。
    */
   it("reference-capable：required 主体全部作为 referenceImages 实发", async () => {
     const db = useFixture();
@@ -1120,7 +1099,7 @@ describe("D-018 两集小说一致性闭环：三种 provider 画像的实发载
         snapshot: candidate.snapshot,
       }),
     ).toEqual([]);
-    // Generation success is not selection: the visual gate could not run.
+    // 生成成功不等于选中：视觉门这次跑不了。
     expect(
       db.select().from(videoTracks).where(eq(videoTracks.id, REFERENCE_TRACK_ID)).get()
         ?.selectedCandidateId,
@@ -1135,9 +1114,8 @@ describe("D-018 两集小说一致性闭环：三种 provider 画像的实发载
   });
 
   /**
-   * (b) frame-only: the validated keyframe is the first frame and no generic
-   * reference rides beside it; the required subjects are provably covered by
-   * that keyframe (subjectIds ⊇ required subjects).
+   * (b) 只支持帧：合格关键帧作为首帧，旁边不带任何通用参考图；必需主体可证明被该关键帧覆盖
+   * （subjectIds ⊇ 必需主体）。
    */
   it("frame-only：合格关键帧占首帧槽且覆盖全部 required 主体", async () => {
     const db = useFixture();
@@ -1198,10 +1176,8 @@ describe("D-018 两集小说一致性闭环：三种 provider 画像的实发载
   });
 
   /**
-   * (c) insufficient capacity: the frame-only profile has no reference mode
-   * and no validated keyframe exists, so the required closure has no carrier.
-   * The worker fails closed on the planner's stable code before any candidate,
-   * billing row or remote submission.
+   * (c) 容量不足：只支持帧的 profile 没有 reference 模式，也没有合格关键帧，必需闭包无处承载。worker 在
+   * 产生候选、写计费行、提交远端之前，就按规划器的稳定 code 失败关闭。
    */
   it("insufficient-capacity：带稳定 code fail-closed 且零副作用", () => {
     const db = useFixture();
@@ -1216,7 +1192,7 @@ describe("D-018 两集小说一致性闭环：三种 provider 画像的实发载
     return expect(runVideoGeneration(db, taskForTrack(TRACK_ID, model)))
       .rejects.toThrow("reference_capacity_insufficient")
       .then(() => {
-        // Nothing was sent, nothing was queued, nothing was charged.
+        // 没发请求、没入队、没计费。
         expect(state.vendorParams).toHaveLength(0);
         expect(state.genericBodies).toHaveLength(0);
         expect(db.select().from(videoCandidates).all()).toHaveLength(0);
@@ -1228,9 +1204,8 @@ describe("D-018 两集小说一致性闭环：三种 provider 画像的实发载
   });
 
   /**
-   * The same three profiles, side by side: the required closure of every
-   * dispatched body is complete (0 dropped) and the refused profile dispatches
-   * no body at all — the only two legal outcomes of D-009.
+   * 同样三个 profile 并排看：每个实际派发的 body 其必需闭包都完整（丢失 0），被拒绝的 profile 一个 body
+   * 都不发——这是 D-009 仅有的两种合法结果。
    */
   it("三种画像的 required dropped 计数：0 / 0 / 未实发（fail-closed）", async () => {
     const referenceDb = useFixture();
@@ -1280,15 +1255,14 @@ describe("D-018 两集小说一致性闭环：三种 provider 画像的实发载
       frameDropped: [],
     });
     expect(capacityCode).toContain("reference_capacity_insufficient");
-    // A refused plan emits no request, so no required material can be dropped
-    // silently; the three captured bodies above are the only dispatches.
+    // 被拒绝的方案不发任何请求，因此不存在必需素材被静默丢掉的情况；上面捕获的三个 body 就是全部派发。
     expect(state.vendorParams).toHaveLength(2);
     expect(state.genericBodies).toHaveLength(0);
     expect(capacityDb.select().from(videoCandidates).all()).toHaveLength(0);
   });
 });
 
-/* ══ post-generation visual evidence (D-014) ═════════════════════════════ */
+// ── 生成后的视觉证据（D-014） ──────────────────────────────────────────────
 
 describe("D-018 两集小说一致性闭环：生成后视觉证据", () => {
   const imageModel = encodeModelRef("generic-image", "default");
@@ -1381,7 +1355,7 @@ describe("D-018 两集小说一致性闭环：生成后视觉证据", () => {
         .where(eq(deliveryGateRuns.candidateId, generated.id))
         .get(),
     ).toMatchObject({ status: "fail" });
-    // The mismatching candidate may not be promoted, not even by hand.
+    // 判定不匹配的候选不得提升，手工也不行。
     expect(
       selectMediaCandidate(db, { projectId: PROJECT_ID, candidateId: generated.id }),
     ).toMatchObject({ error: "candidate_visual_mismatch" });
@@ -1389,7 +1363,7 @@ describe("D-018 两集小说一致性闭环：生成后视觉证据", () => {
 
   it("vision unavailable 要求人工确认且永不算 pass", async () => {
     const db = useFixture();
-    // No analyzer at all is the production "no vision model" path.
+    // 完全没有分析器，对应生产里「没有视觉模型」的路径。
     await runImageGeneration(db, taskForStoryboard("shot_ep1_03", imageModel), "storyboard");
 
     const candidate = db.select().from(mediaCandidates).all().at(-1)!;
@@ -1424,13 +1398,12 @@ describe("D-018 两集小说一致性闭环：生成后视觉证据", () => {
   });
 });
 
-/* ══ frozen snapshot, remote recovery, staleness, legacy ═════════════════ */
+// ── 冻结快照、远端恢复、陈旧判定与遗留路径 ────────────────────────────────────
 
 describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy", () => {
   /**
-   * The frozen request survives a remote interruption: the recovery loop
-   * settles the SAME snapshot and fingerprint. A changed upstream body then
-   * produces a NEW attempt with its own receipt instead of reusing the old one.
+   * 远端中断后冻结请求仍在：恢复循环结算的还是同一份快照与指纹。上游素材变了则产生新 attempt 并带自己的
+   * receipt，而不是复用旧的。
    */
   it("远端中断后同一快照恢复，上游换图后强制新 attempt", async () => {
     const db = useFixture();
@@ -1446,7 +1419,7 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
       verifyFrozenVideoSnapshot(frozenBefore, { prompt: "", durationSec: 6, model }),
     ).toMatchObject({ status: "verified" });
 
-    // The transport dies after submission: the same frozen attempt is polled.
+    // 提交后传输断掉：仍然轮询同一个冻结 attempt。
     markVideoRemoteAwaitingRecovery(db, {
       candidateId: first.id,
       state: "remote_pending",
@@ -1468,7 +1441,7 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
     expect(settled.generationSnapshotRef).toBe(frozenBefore);
     expect(settled.inputFingerprint).toBe(first.inputFingerprint);
 
-    // The scene body changes upstream.
+    // 上游的场景素材变了。
     const changedScene = "https://assets.test/station-day-v2.png";
     db.update(assets)
       .set({ generatedImagePath: changedScene })
@@ -1487,8 +1460,7 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
       })
       .run();
 
-    // A regeneration is queued first, exactly as the page route does before it
-    // creates the next video_generation task.
+    // 先排一次重生成，与页面路由在创建下一个 video_generation 任务前的顺序一致。
     const requeued = transitionTrackGeneration(
       db,
       { ...CONTEXT, actor: "user", source: "api", operationId: "e2e-requeue" },
@@ -1517,7 +1489,7 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
     expect(secondSnapshot.references.map((reference) => reference.contentHash)).toContain(
       "sha256-station-v2",
     );
-    // The recovered attempt is not rewritten by the newer one.
+    // 恢复回来的 attempt 不会被更新的那次改写。
     expect(
       db.select().from(videoCandidates).where(eq(videoCandidates.id, first.id)).get(),
     ).toMatchObject({
@@ -1529,9 +1501,8 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
   });
 
   /**
-   * D-015: the upstream swap is reported by hash comparison, on both the
-   * storyboard image candidate and the video track, with the changed material
-   * ids and the asset node as the minimal regeneration frontier.
+   * D-015：上游替换由 hash 比对报出，分镜图片候选与视频轨都报；结果是变更的素材 id 与作为最小重生成前沿的
+   * 资产节点。
    */
   it("上游换图使分镜与轨道 stale，并给出 asset frontier", async () => {
     const db = useFixture();
@@ -1630,8 +1601,7 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
       expect(comparison.reasons).toContain("material_changed");
       expect(comparison.changedMaterialIds).toEqual([frozenSceneMaterialId]);
       expect(comparison.removedMaterialIds).toEqual([]);
-      // The frontier names the ASSET whose body changed — the minimal upstream
-      // regeneration node, never the storyboard or the track that consumes it.
+      // 前沿指向素材体发生变化的那个资产——最小上游重生成节点，绝不是消费它的分镜或轨道。
       expect(comparison.regenerationFrontier).toEqual([
         {
           kind: "asset",
@@ -1657,7 +1627,7 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
     expect(storyboardAfter.target).toEqual({ kind: "storyboard", id: "shot_ep1_01" });
     expect(trackAfter.target).toEqual({ kind: "video_track", id: REFERENCE_TRACK_ID });
 
-    // Pure read model: the same comparison is stable when called again.
+    // 纯读模型：再次调用同一比对结果稳定。
     expect(
       compareContinuitySnapshot({
         snapshot: JSON.parse(videoCandidate.generationSnapshotRef ?? "{}"),
@@ -1668,9 +1638,8 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
   });
 
   /**
-   * D-016: a row without a frozen snapshot is legacy-unverifiable — the gate
-   * never reports a pass and staleness never reports fresh, through both the
-   * selection owner and the episode audit.
+   * D-016：没有冻结快照的行属于遗留不可验证——门不报 pass，陈旧判定也不报最新；选片 owner 与分集审计
+   * 两条路径都一样。
    */
   it("缺 snapshot 的 candidate/track 一律 unverifiable，绝不 fresh/pass", () => {
     const db = useFixture();
@@ -1723,9 +1692,8 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
       determinism: "unverifiable",
       details: { gateStatus: "legacy_unverifiable", candidateKind: "media_candidate" },
     });
-    // The audit keeps ONE item per candidate (its seen-set dedupes gate evidence
-    // and staleness by candidate id), so the staleness detail is asserted through
-    // the read model above instead of a second audit item.
+    // 审计每个候选只保留一条（seen 集合按候选 id 去重门证据与陈旧判定），所以陈旧细节通过上面的读模型断言，
+    // 而不是再要一条审计项。
     expect(
       audit.items
         .filter((item) => item.shotId === "shot_ep2_01")
@@ -1735,13 +1703,12 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
   });
 });
 
-/* ══ pre-generation admission of the same fixture (T034/D-017) ═══════════ */
+// ── 同一 fixture 的生成前准入（T034、D-017） ─────────────────────────────────
 
 describe("D-018 两集小说一致性闭环：预生成准入", () => {
   /**
-   * Give the five shots without a canonical image one, so the only blocked
-   * audit finding left is the seeded illegal transition. `shot_ep1_01` keeps
-   * the fixture's own image, which is also the qualified keyframe body.
+   * 给五个没有规范图的镜头各补一张，这样唯一剩下的阻塞性审计发现就只有种下去的那个非法跳变。
+   * `shot_ep1_01` 保留 fixture 自带的图，它同时也是合格关键帧的图。
    */
   function seedShotImages(db: MarkArtLandDb): void {
     VISUAL_CONTINUITY_FIXTURE.storyboardIds.forEach((storyboardId, index) => {
@@ -1797,15 +1764,14 @@ describe("D-018 两集小说一致性闭环：预生成准入", () => {
         dominantAuditItem: { code: "continuity_state_conflict", status: "blocked" },
       },
     });
-    // The carrier was proven against the admitted profile: the frame-only
-    // profile carries the closure on the validated keyframe.
+    // 载体已按准入 profile 证明：只支持帧的 profile 用合格关键帧承载整个闭包。
     expect(refused.value.carrierPlan).toMatchObject({ mode: "first", keyframeCarrierUsed: true });
     expect(refused.value.profile).toMatchObject({
       profileId: "minimax_video_v1:MiniMax-Hailuo-02",
       modes: ["text", "first", "last", "first_last"],
     });
 
-    // A string is not a confirmation, and neither is a bare boolean.
+    // 字符串不算确认，光给个布尔值也不算。
     const loosened = admitContinuityGeneration(db, {
       projectId: PROJECT_ID,
       target: { kind: "video_track", videoTrackId: TRACK_ID },
@@ -1854,7 +1820,7 @@ describe("D-018 两集小说一致性闭环：预生成准入", () => {
       code: "reference_capacity_insufficient",
       requiresConfirmation: false,
     });
-    // A hard block is not confirmable away.
+    // 硬阻塞不能靠确认消掉。
     const confirmed = admitContinuityGeneration(db, {
       projectId: PROJECT_ID,
       target: { kind: "video_track", videoTrackId: TRACK_ID },
@@ -1869,7 +1835,7 @@ describe("D-018 两集小说一致性闭环：预生成准入", () => {
   });
 });
 
-/* ══ three-entry parity (D-017) ══════════════════════════════════════════ */
+// ── 三个入口的一致性（D-017） ──────────────────────────────────────────────
 
 describe("D-018 两集小说一致性闭环：页面 / Agent / 批处理同码同据", () => {
   interface EntryOutcome {
@@ -1957,7 +1923,7 @@ describe("D-018 两集小说一致性闭环：页面 / Agent / 批处理同码�
     expect(blocked[1]?.auditItems).toEqual(blocked[0]?.auditItems);
     expect(blocked[2]?.auditItems).toEqual(blocked[0]?.auditItems);
 
-    // A hard block queues nothing at all.
+    // 硬阻塞什么都不入队。
     expect(db.$client.prepare("SELECT COUNT(*) AS count FROM tasks").get()).toEqual({ count: 0 });
   });
 

@@ -1,16 +1,17 @@
+/**
+ * 生产技能语义的源码断言：构建产物 `dist/library` 里的技能要能加载、元数据齐全、
+ * 规则不自相矛盾，且专有场景（漫画剧/游戏推广/商品推广）的关键约束仍在文本里。
+ *
+ * 断言对象是 `packages/skills/dist/library`（`pnpm build` 中 copy-skill-library 的产物），
+ * 先构建再跑，否则读到的是上一次构建的旧文本。
+ * 来源：C-03（docs/backlogs/2026-09-06-unified-creation/integration-state.md）。
+ */
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FileSkillSource, builtinLibraryDir } from "../index.js";
 
-/**
- * C-03 — production skill semantics validation.
- *
- * Every active production skill must have a valid schema and a real execution
- * consumer. Conflicting rules are rejected. Unmatched scenario resources are
- * not injected. Source text is not an extra runtime instruction.
- */
 describe("production skill semantics", () => {
-  // Runtime model-facing semantics are checked against the filtered build.
+  // 模型侧看到的是过滤掉 source-only 之后的构建产物，所以这里断言 dist 而不是源码库。
   const source = new FileSkillSource([resolve(builtinLibraryDir(), "..", "dist", "library")]);
 
   it("loads all skills without errors", () => {
@@ -28,17 +29,17 @@ describe("production skill semantics", () => {
   });
 
   it("comic_drama skills never require novel source for idea mode", () => {
-    // Skills that should handle idea mode: story-skeleton, script-content
+    // 点两个负责创意模式的技能：story-skeleton、script-content。
     const storySkeleton = source.find("story-skeleton");
     expect(storySkeleton).toBeDefined();
     expect(storySkeleton!.instructions).not.toMatch(/必须.*小说|先有.{0,20}章节/i);
 
     const scriptContent = source.find("script-content");
     expect(scriptContent).toBeDefined();
-    // Script content should not require novel for idea-origin plans
+    // 创意起源的计划不得把小说当成前置条件。
     if (scriptContent) {
       const lower = scriptContent.instructions.toLowerCase();
-      // It's OK to reference novel for novel mode, but not as hard prereq
+      // 小说模式下可以提小说，但不能写成硬性前置。
       const hasHardNovelPrereq = /require.*novel|must.*chapter|必须先.*小说/i.test(lower);
       expect(hasHardNovelPrereq).toBe(false);
     }
@@ -53,7 +54,7 @@ describe("production skill semantics", () => {
 
     for (const skill of [gameBlueprint, promoClipScript].filter(Boolean)) {
       const instructions = skill!.instructions;
-      // Should mention gameplay proof / proven / trusted capture
+      // 要提到实机证据/已证实/可信录制，中英文任一写法都算。
       const mentionsProof =
         /gameplay.{0,30}proof|proven|实机.{0,4}证据|trusted.{0,10}capture|玩法.{0,4}实录/i.test(
           instructions,
@@ -71,7 +72,7 @@ describe("production skill semantics", () => {
 
     for (const skill of [adBlueprint, adSpotScript].filter(Boolean)) {
       const instructions = skill!.instructions;
-      // Should mention fact/source/evidence requirement for claims
+      // 关于断言要有来源/证据的要求，中英文任一写法都算。
       const mentionsSourcing = /source|来源|fact|事实|evidence|证据|verify|验证|claim|声明/i.test(
         instructions,
       );
@@ -81,40 +82,36 @@ describe("production skill semantics", () => {
 
   it("no skill may contain a conflicting ruleset that blocks all scenarios", () => {
     for (const skill of source.all()) {
-      if (skill.disableModelInvocation) continue; // reference skills are exempt
+      if (skill.disableModelInvocation) continue; // 参考类技能不参与
       const instructions = skill.instructions;
-      // A skill should not simultaneously require and forbid the same thing
-      // Check for common contradictory patterns
+      // 要求与禁止同时出现未必是矛盾，这里只做软检查。
       const hasRequire = /必须|must|require|shall|需要/.test(instructions);
       const hasForbid = /禁止|不得|must not|shall not|never|严禁/.test(instructions);
-      // This is a soft check — having both isn't always a conflict
       if (hasRequire && hasForbid) {
-        // At least ensure there's some context separation
+        // 真矛盾通常写得很短；有上下文展开就算通过。
         expect(instructions.length).toBeGreaterThan(100);
       }
     }
   });
 
   it("structured output is written to storage, not required as LLM markdown rerun", () => {
-    // The director-plan skill should not require the model to write markdown
-    // *and* separately write structured data
+    // director-plan 不能既要求模型写 Markdown，又要求它另存结构化数据。
     const directorPlan = source.find("director-plan");
     expect(directorPlan).toBeDefined();
     if (directorPlan) {
       const inst = directorPlan.instructions;
-      // If it mentions tool_commit it should not ALSO require manual markdown
-      // as the only completion signal
+      // 提到 tool_commit 时，不得再把手工 Markdown 当成唯一完成信号。
       const mentionsToolCommit = /tool_commit|写入状态/.test(inst);
       const requiresManualMd = /手动.*markdown|另存.*文档|单独.*保存/.test(inst);
       if (mentionsToolCommit && requiresManualMd) {
-        // This is a potential conflict — flag it
+        // 存在冲突的可能，按此模式判定。
         expect(inst).not.toMatch(/tool_commit[\s\S]{0,200}手动.*markdown/i);
       }
     }
   });
 
   it("resolver routes production_workspace correctly", () => {
-    // Check that the skill routing config references are consistent
+    // 只确认两个被路由的技能还在；路由表本身不在这里校验。
     const agentProductionSupervision = source.find("agent-production-supervision");
     expect(agentProductionSupervision).toBeDefined();
 

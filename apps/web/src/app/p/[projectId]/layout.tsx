@@ -1,5 +1,25 @@
 "use client";
 
+/**
+ * 项目工作区的布局壳：侧栏导航、工作流待办入口、命令面板、Agent 侧面板挂载点，以及首屏预热。
+ *
+ * 数据通道：`project` 查询（项目 + 服务端解析好的场景）决定导航项；服务端没带场景时按
+ * `projectType` 取内置组合，未知类型回落到 comic_drama。下游数据的实时性各有 owner：长文本流由
+ * `GenerationStreamProvider` 开一条项目级 SSE，任务轮询归 `ConnectionStatusLight`，本文件只
+ * 承接它们，不自己订阅任务或开流。
+ * 状态集合：不渲染加载骨架与空态——页面内容由子段负责；`WorkspaceSupport` 带 `key={projectId}`，
+ * 切项目时它的子树（含工作流待办面板）整体重建，不复用上一个项目的内部状态。
+ * 响应式：桌面外壳固定 `h-screen`，主区留白 `p-3 pb-20 sm:p-6 sm:pb-20`（底部留白给反馈条让位）；
+ * 侧栏折叠态是 64px 图标列，折叠状态与宽度归 `components/shell/sidebarCollapse.ts` 与
+ * `AppSidebar`，本文件只把 `data-rail-collapsible` 这类标记交给插槽。
+ * 动画：本文件不含动画；侧栏宽度过渡写在 `globals.css`，那里同时尊重 `prefers-reduced-motion`。
+ * 不变量：被 `layout.integration.test.tsx`、`progressiveLoading.test.ts`、
+ * `projectLayoutWorkflow.test.tsx`、`resultVisualSystem.test.ts` 按源码文本扫描——不得出现事件源
+ * 的构造调用（开流归 `GenerationStreamProvider`）、不得订阅活动任务键（归
+ * `ConnectionStatusLight`），也不得使用结果层语义类（界面外壳保持中性）。预热节奏由
+ * `progressiveLoading.test.ts` 锁定。
+ */
+
 import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
 import { AgentChatPanel } from "@/components/agent/AgentChatPanel";
 import { AgentSurfaceProvider } from "@/components/agent/AgentSurfaceContext";
@@ -22,6 +42,12 @@ import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
+/**
+ * 项目工作区布局：`/p/<projectId>` 下所有页面的外壳。
+ *
+ * 承载项目级 provider（Agent 表面、生成流、变更订阅）、工作流待办与命令面板，并把侧栏导航按
+ * 场景的 stage 列表渲染出来；Agent 侧面板只在当前 stage 声明了 `panel` 时挂载。
+ */
 export default function ProjectLayout({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
   const params = useParams<{ projectId: string }>();
@@ -35,6 +61,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   useDocumentBadge(params.projectId);
 
   useEffect(() => {
+    // Cmd/Ctrl+K 打开命令面板；监听挂在 window 上，卸载时移除
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -45,17 +72,15 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // Warm the destination page's primary query on hover/focus. prefetchQuery
-  // respects staleTime, so a fresh cache is left untouched.
+  // 悬停/聚焦导航项时预热目标页的主查询。`prefetchQuery` 会遵守 staleTime，缓存还新鲜就不发请求。
   const prefetchStage = (stageId: string) => {
     const entry = projectStagePrimaryWarmupTarget(params.projectId, stageId);
     if (!entry) return;
     queryClient.prefetchQuery({ queryKey: entry.queryKey, queryFn: () => api(entry.url) });
   };
 
-  // The project's scenario drives the workflow stages. The server resolves it
-  // (admin override → builtin) and ships it with the project; while loading we
-  // fall back to the builtin comic_drama composition (original fixed nav).
+  // 项目的场景决定工作流 stage 列表。服务端已解析好（admin 覆盖 → 内置）随项目下发；
+  // 还没到或缺失时回落到内置 comic_drama 组合（即最早的固定导航）。
   const project = useQuery({
     queryKey: ["project", params.projectId],
     queryFn: () =>
@@ -74,9 +99,13 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   );
 
   useEffect(() => {
+    // 项目数据到了才开始预热（时间点从这一刻算）。
     if (!project.data) return;
     const apiTargets = warmupTargets.filter((target) => target.type === "api");
     const routeTargets = warmupTargets.filter((target) => target.type === "route");
+    // 顺序是有意的：先 600ms 起把各 stage 的主查询依次预热（每条错开 250ms），首屏才用得上；
+    // 路由预热等到 6s 之后（每条错开 1s），不和首屏抢带宽。staleTime 与 AppProviders 的默认值
+    // 一致，否则刚预热完就被判过期。
     const timers = [
       ...apiTargets.map((target, index) =>
         window.setTimeout(
@@ -94,18 +123,21 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
         window.setTimeout(
           () => {
             router.prefetch(target.url);
+            // 再发一次真实请求，让服务端把该路由的渲染结果也暖上；预热失败不算错误，忽略。
             void fetch(target.url, { credentials: "same-origin" }).catch(() => undefined);
           },
           6_000 + index * 1_000,
         ),
       ),
     ];
+    // 依赖变化或卸载时清掉还没触发的定时器，避免给上一个项目继续预热
     return () => {
       for (const timer of timers) window.clearTimeout(timer);
     };
   }, [project.data, queryClient, router, warmupTargets]);
 
   const nav = scenario.stages.map((stage) => ({
+    // 路由段就是 stage id；label 走字典，图标经 stageIcon 映射
     id: stage.id,
     href: `${base}/${stage.id}`,
     label: t[stage.labelKey as keyof typeof t],
@@ -196,6 +228,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
               {children}
             </main>
             {scenario.stages
+              // 只有声明了 `panel` 的 stage 才挂 Agent 侧面板，避免每条路由都开一个会话面板
               .filter((stage) => stage.panel)
               .some((stage) => pathname.startsWith(`${base}/${stage.id}`)) && (
               <AgentChatPanel projectId={params.projectId} />

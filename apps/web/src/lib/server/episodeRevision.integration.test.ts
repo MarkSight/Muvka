@@ -1,3 +1,9 @@
+/**
+ * 分集修订的集成测试：保存点/回滚点、恢复时的关系替换原子性、恢复任务与用量记账在真实 SQLite 上的表现。
+ *
+ * 回归守卫（2026-08-12）：恢复某一步失败时，修订头、恢复前快照与聚合必须整体回滚，只留旧关系与旧投影，
+ * 不得出现半套引用（见 docs/fixlog/20260812-全库逻辑鲁棒性与安全审计.md）。
+ */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -568,8 +574,7 @@ describe("episode revision integration", () => {
     const invalid = {
       ...baseline,
       episode: { ...baseline.episode, content: "must not commit" },
-      // Stable ids and links pass the command's envelope validation, but the
-      // storyboard restore owner must reject this duplicate inside the transaction.
+      // 稳定 id 与关联能过命令的信封校验，但重复的分镜行必须由分镜恢复 owner 在事务内拒绝。
       storyboards: [baseline.storyboards[0]!, { ...baseline.storyboards[0]! }],
     };
     db.insert(versionSnapshots)

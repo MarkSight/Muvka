@@ -1,11 +1,15 @@
 "use client";
 
 /**
- * D-014/D-015: prompt presets and per-targetKind history, backed by
- * `genBarHistory.ts` (localStorage only - no server table). Presets are
- * user-named and overwrite on the same name; history is a rolling window
- * written only after a successful generation/accept. This panel only reads and
- * offers the entries back through `onUseText` - it never edits the prompt itself.
+ * 提示词预设与按 `targetKind` 分桶的历史记录面板。
+ *
+ * 数据通道：全部走 `lib/client/genBarHistory.ts` 的 localStorage（键 `mal:preset:<projectId>`、
+ * `mal:prompthistory:<projectId>:<targetKind>`），没有服务端表；预设同名覆盖，历史是最近 20 条滚动窗口，
+ * 相邻重复只留一条，且只在生成/接受成功后写入。
+ * UI owner：列表展示与「用这条」的回传；本组件不改提示词本身，落库由调用方的 `onUseText` 决定。
+ * 渲染状态：预设与历史各自为空时显示 `t.genBarHistoryEmpty`；没有 `currentText` 时保存按钮不可用。
+ * 响应式：纵向堆叠，长文本靠 `truncate` 收窄，无断点分支；无动画。
+ * 契约见 `docs/designs/2026-08-12-提示词可控编辑与增强.md` 的 D-014。
  */
 
 import {
@@ -19,6 +23,12 @@ import { useI18n } from "@/lib/i18n/provider";
 import type { PromptTargetKind } from "@markartland/shared";
 import { useEffect, useState } from "react";
 
+/**
+ * 渲染预设与历史两个列表。
+ *
+ * 列表状态不是事实来源：每次改动后都从 localStorage 重新读一遍（`reload`），
+ * 所以这里不需要维护局部增删逻辑，也不会与 storage 里的内容分叉。
+ */
 export function PromptPresetPanel({
   projectId,
   targetKind,
@@ -40,12 +50,13 @@ export function PromptPresetPanel({
     setHistory(listHistory(projectId, targetKind));
   }, [projectId, targetKind]);
 
-  // Mutations write localStorage directly, then re-read into state here.
+  // 变更直接写 localStorage，之后重读而不是在内存里维护两份列表。
   function reload() {
     setPresets(listPresets(projectId));
     setHistory(listHistory(projectId, targetKind));
   }
 
+  /** 保存当前文本为同名预设（同名即覆盖）；没有文本或名字为空时不提交。 */
   function handleSave() {
     if (!currentText) return;
     savePreset(projectId, presetName, currentText);
@@ -111,6 +122,7 @@ export function PromptPresetPanel({
         ) : (
           <ul className="space-y-1">
             {history.map((entry, index) => (
+              // 历史去重只挡相邻重复，同一段文本可能再次出现，key 里带下标才不会撞。
               <li key={`${index}-${entry.slice(0, 8)}`}>
                 <button
                   type="button"

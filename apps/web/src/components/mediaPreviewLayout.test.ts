@@ -1,3 +1,11 @@
+/**
+ * `mediaPreviewLayout` 的几何 golden 对照测试：比例解析、卡片栏宽度、网格最小列宽与舞台画框尺寸。
+ *
+ * golden 来源：`docs/designs/2026-09-25-视觉规范.md` §7.4（各比例网格最小列宽表）与 §7.5
+ * （舞台画框公式），数值同时落在 `mediaPreviewLayout.ts` 的 `MEDIA_GRID_TABLE` 里；本文件是那张表
+ * 的对照断言，改数值要先改规范。只测纯函数的输入输出，不测 DOM 尺寸；真实渲染见
+ * `MediaPreviewFrame.test.tsx`。
+ */
 import { describe, expect, it } from "vitest";
 import {
   assetPreviewRailStyle,
@@ -52,17 +60,17 @@ describe("mediaGridMinColumn (B4, §7.4)", () => {
   });
 
   it("maps a non-catalog ratio to the nearest catalog aspect by aspect value", () => {
-    // 2:3 = 0.667, distance to 3:4 (0.75) is 0.083 vs 9:16 (0.5625) is 0.104 -> nearest is 3:4.
+    // 2:3 = 0.667，与 3:4（0.75）差 0.083，与 9:16（0.5625）差 0.104，取更近的 3:4。
     expect(mediaGridMinColumn("2:3", "desktop")).toEqual({ minPx: 184, singleColumn: false });
-    // 8:5 = 1.6, distance to 16:9 (1.778) is 0.178 vs 4:3 (1.333) is 0.267 -> nearest is 16:9.
+    // 8:5 = 1.6，与 16:9（1.778）差 0.178，与 4:3（1.333）差 0.267，取更近的 16:9。
     expect(mediaGridMinColumn("8:5", "desktop")).toEqual({ minPx: 264, singleColumn: false });
   });
 });
 
 describe("stageFrameSize (§7.5)", () => {
   it("constrains a portrait aspect by the box height", () => {
-    // aspect 9/16 = 0.5625; width = min(400, 0.5625*800) = 450 -> clamped to 400 by box width;
-    // so width stays 400 and height = 400/0.5625 = 711.11 -> 711.
+    // 比例 9/16 = 0.5625；宽 = min(400, 0.5625×800) = 450，被盒宽 400 夹住，宽保持 400；
+    // 高 = 400 / 0.5625 ≈ 711.11，四舍五入成 711。
     expect(stageFrameSize(9 / 16, { width: 400, height: 800 })).toEqual({
       width: 400,
       height: 711,
@@ -70,7 +78,7 @@ describe("stageFrameSize (§7.5)", () => {
   });
 
   it("constrains a landscape aspect by the box width", () => {
-    // aspect 16/9 = 1.778; width = min(800, 1.778*300) = min(800, 533.3) = 533 -> height = 533/1.778 = 300.
+    // 比例 16/9 = 1.778；宽 = min(800, 1.778×300) = min(800, 533.3) = 533；高 = 533 / 1.778 = 300。
     expect(stageFrameSize(16 / 9, { width: 800, height: 300 })).toEqual({
       width: 533,
       height: 300,

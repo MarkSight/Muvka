@@ -1,3 +1,4 @@
+/** 共享包公共入口；集中转出跨应用复用的领域 schema、类型与纯函数。 */
 export * from "./enums.js";
 export * from "./canonicalJson.js";
 export * from "./project.js";

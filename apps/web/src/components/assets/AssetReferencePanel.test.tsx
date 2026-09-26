@@ -1,3 +1,11 @@
+/**
+ * 资产引用面板的五个互斥渲染分支：loading、失败可重试、资产不存在、零引用、正常分组列表。
+ *
+ * fixture：`useI18n` 被替换成 `DICTIONARIES.en`，断言拿 `en.*` 常量而不是硬编码英文；query / mutation 用
+ * 假返回顶替真请求，`renderToStaticMarkup` 出静态 HTML，不必起交互渲染。
+ * 守护的契约：`found: false`（资产查不到）与「有资产但零引用」必须是两条不同的提示，失败面板必须给重试；
+ * `cross_project` 只有带目标项目 id 才渲染提示；`active` 与 `unlinked_episode` 给跳转按钮。
+ */
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -121,7 +129,7 @@ describe("AssetReferencePanel", () => {
     expect(html).toContain(en.assetRefStatusCrossProject);
     expect(html).toContain(en.assetRefStatusDangling);
     expect(html).toContain(en.assetRefStatusUnlinked);
-    // active and unlinked items offer jump buttons; cross_project shows the hint.
+    // active 与 unlinked 的条目给跳转按钮；cross_project 改显示提示文案。
     expect(html).toContain(en.assetRefJumpToProduction);
     expect(html).toContain(en.assetRefJumpToOrphan);
     expect(html).toContain(en.assetRefCrossProjectHint.replace("{project}", "prj_2"));

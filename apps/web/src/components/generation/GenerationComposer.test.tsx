@@ -14,7 +14,9 @@ import type {
   UiCapabilityProjection,
 } from "./creationComposerModel";
 
-/* D-009/D-016/D-017：capability 驱动渲染、音频三态、冲突与确认移除、防双击、真实控件。 */
+/* D-009/D-016/D-017：capability 驱动渲染、音频三态、冲突与确认移除、防双击、真实控件。
+   fixture 是两张最小能力投影与配套 recipe：投影里的画幅/分辨率/时长/张数由本文件构造，不代表任何
+   provider 的真实能力；断言只针对渲染结果与回调参数。 */
 
 afterEach(() => cleanup());
 
@@ -136,8 +138,7 @@ describe("GenerationComposer core editor (D-002 #2/#3)", () => {
     expect(html).toContain('data-modality="image"');
     expect(html).toContain('aria-label="Prompt"');
     expect(html).toContain("a red umbrella");
-    // 20260925 工具栏重设计: the modality segment became one dropdown trigger
-    // showing the current 图片生成/视频生成 choice (参考图2).
+    // 20260925 工具栏重设计：模态分段改成一个下拉触发器，显示当前的图片生成/视频生成选择（参考图2）。
     expect(html).toContain('data-composer-trigger="modality"');
     expect(html).toContain("Image generation");
     expect(html).not.toContain("data-modality-tab");
@@ -162,8 +163,10 @@ describe("GenerationComposer core editor (D-002 #2/#3)", () => {
   it("renders the expected-result summary line", () => {
     const html = renderToStaticMarkup(<GenerationComposer {...composerProps()} />);
     expect(html).toContain('data-generation-summary="true"');
-    expect(html).toContain("Text to image");
-    expect(html).toContain("2 images · 1:1 · 1024x1024");
+    // 20260925 输入卡重设计：摘要行不再重复模态/模式文案（模态已由工具栏触发器承担），改为
+    // 「输出规格 · 参考数 · 模型策略」。
+    expect(html).toContain("Expected result");
+    expect(html).toContain("2 × 1:1 · 1024x1024 · References: 0 · Auto");
   });
 
   it("uses only real buttons, radios and a textarea for the whole flow", () => {
@@ -175,8 +178,7 @@ describe("GenerationComposer core editor (D-002 #2/#3)", () => {
         })}
       />,
     );
-    // 20260925 工具栏重设计: the dropdowns are real buttons + popovers; the
-    // mode (and, when optional, sound) stay native selects.
+    // 20260925 工具栏重设计：下拉都是真实 button + 弹层；模式（音频可选时还有声音）仍是原生 select。
     expect((html.match(/<select /g) ?? []).length).toBeGreaterThanOrEqual(1);
     expect(html).toContain("<textarea");
     expect((html.match(/<button/g) ?? []).length).toBeGreaterThanOrEqual(4);
@@ -203,7 +205,7 @@ describe("GenerationComposer reference thumbnails (D-002 #2 / D-014)", () => {
     expect(html).toContain('src="/api/media-versions/mv_a"');
     expect(html).toContain("sunset.png");
     expect((html.match(/aria-label="Remove reference"/g) ?? []).length).toBe(2);
-    // The 20260925 redesign drops the row reorder buttons.
+    // 20260925 重设计去掉了行内的上移/下移按钮。
     expect(html).not.toContain("Move reference up");
   });
 
@@ -218,9 +220,8 @@ describe("GenerationComposer reference thumbnails (D-002 #2 / D-014)", () => {
         {...composerProps({ recipe: withAudio, capability: VIDEO_PROJECTION })}
       />,
     );
-    // 20260925 反馈（红框内容不能出现）: the thumbnails render, but the former
-    // conflict box and the pending-removal panel are gone for good — forbidden
-    // references are removed through each thumbnail's own X button.
+    // 20260925 反馈（红框内容不能出现）：缩略图照常渲染，但原先的冲突框与待移除面板永久下线——
+    // 不可用角色的参考由各自缩略图上的 X 按钮移除。
     expect((html.match(/data-reference-thumb="true"/g) ?? []).length).toBe(2);
     expect(html).not.toContain('data-composer-conflicts="true"');
     expect(html).not.toContain('data-capability-conflict="input_role_unsupported"');
@@ -239,8 +240,8 @@ describe("GenerationComposer conflict signalling (D-009; 20260925 红框不渲�
     const html = renderToStaticMarkup(
       <GenerationComposer {...composerProps({ recipe: broken, capability: VIDEO_PROJECTION })} />,
     );
-    // 20260925 反馈: no inline conflict box, no current/allowed copy, no fix
-    // action — the outlined spec chip and the gated submit carry the signal.
+    // 20260925 反馈：没有行内冲突框、没有「当前值/允许值」文案、也没有修复按钮——信号只有描边的规格
+    // chip 与被挡住的提交。
     expect(html).not.toContain('data-composer-conflicts="true"');
     expect(html).not.toContain('data-capability-conflict="aspect_unsupported"');
     expect(html).not.toContain("Current: 9:16");
@@ -250,8 +251,7 @@ describe("GenerationComposer conflict signalling (D-009; 20260925 红框不渲�
   });
 
   it("renders structural draft problems from the recipe schema", () => {
-    // 20260912: the pristine empty draft is the card's resting state — its
-    // implied "prompt required" complaint renders no error at all (空草稿无报错).
+    // 20260912：原始空草稿是卡片的静止态——它隐含的「需要提示词」抱怨不渲染任何错误（空草稿无报错）。
     const empty = makeImageRecipe((recipe) => ({ ...recipe, prompt: { text: "" } }));
     const pristine = renderToStaticMarkup(
       <GenerationComposer {...composerProps({ recipe: empty })} />,
@@ -259,8 +259,7 @@ describe("GenerationComposer conflict signalling (D-009; 20260925 红框不渲�
     expect(pristine).not.toContain('data-composer-conflicts="true"');
     expect(pristine).not.toContain('data-draft-issue="generation_prompt_or_input_required"');
 
-    // A non-pristine structural problem stays invisible too (20260925 反馈):
-    // no diagnostics box may reappear for it.
+    // 非 pristine 的结构问题同样不显示（20260925 反馈）：不能有任何诊断框重新出现。
     const staleMode = makeImageRecipe((recipe) => ({
       ...recipe,
       prompt: { text: "" },
@@ -282,10 +281,9 @@ describe("GenerationComposer conflict signalling (D-009; 20260925 红框不渲�
     const html = renderToStaticMarkup(
       <GenerationComposer {...composerProps({ recipe: broken, capability: VIDEO_PROJECTION })} />,
     );
-    // The aspect/resolution/duration/count fields collapsed into one popover —
-    // its trigger carries the outline, mapped to the first conflicting field.
+    // 画幅/分辨率/时长/张数收进了同一个弹层——描边落在它的触发器上，映射到第一个冲突字段。
     expect(html).toContain('data-composer-trigger="spec" data-chip="spec" data-conflict="true"');
-    // Unrelated triggers stay unhighlighted.
+    // 无关的触发器保持不描边。
     expect(html).not.toContain('data-composer-trigger="model" data-conflict="true"');
     expect(html).not.toContain('data-chip="mode" data-conflict="true"');
   });
@@ -306,19 +304,17 @@ describe("GenerationComposer conflict signalling (D-009; 20260925 红框不渲�
     );
     expect(html).not.toContain('data-capability-conflict="mode_unsupported"');
     expect(html).not.toContain('data-composer-conflicts="true"');
-    // The conflict still makes the submit unavailable (focusable, explainable).
+    // 冲突仍然让提交不可用（可聚焦、可解释）。
     expect(html).toContain('aria-disabled="true"');
     expect(html).toContain('data-unavailable="true"');
   });
 
   it("never renders the validate API's recipe_incomplete complaint, in any draft state", () => {
-    // 20260912 fix: the empty draft's validate answer (recipe_incomplete) is
-    // implied by the placeholder and is never user-actionable, so it renders no
-    // error at all. The parent keeps the last validate answer until a new one
-    // lands, so this complaint is still in the props when the user types the
-    // first character — it must not pop up mid-typing either (打字时不弹任何文字).
-    // Wire-only code: emitted by the validate API for the empty draft, not a
-    // shared capability code — cast to the conflict type for the props.
+    // 20260912 修复：空草稿的校验答复（`recipe_incomplete`）由 placeholder 隐含、用户也无从处理，所以不
+    // 渲染任何错误。父级会保留上一次答复直到新结果到达，用户敲下第一个字符时这条抱怨仍在 props 里——
+    // 打字过程中同样不许弹出来（打字时不弹任何文字）。
+    // 只在 wire 上存在的 code：validate API 针对空草稿发出，不属于共享的能力 code 联合——这里为传
+    // props 转换类型。
     const remote = {
       code: "recipe_incomplete",
       path: [],
@@ -331,7 +327,7 @@ describe("GenerationComposer conflict signalling (D-009; 20260925 红框不渲�
     expect(pristine).not.toContain('data-composer-conflicts="true"');
     expect(pristine).not.toContain("generation.capability.recipe_incomplete");
 
-    // Typing must not reveal the stale empty-draft complaint (regression).
+    // 打字不能暴露出过期的空草稿抱怨（回归）。
     const typed = renderToStaticMarkup(
       <GenerationComposer
         {...composerProps({ recipe: makeImageRecipe(), remoteConflicts: [remote] })}
@@ -359,11 +355,19 @@ describe("GenerationComposer audio semantics (D-009 L-006 / D-018)", () => {
 
   it("optional audio renders the silent/native choice", () => {
     const recipe = makeVideoRecipe((recipe) => ({ ...recipe, mode: "reference" }));
-    const html = renderToStaticMarkup(
+    const { container } = render(
       <GenerationComposer {...composerProps({ recipe, capability: VIDEO_PROJECTION })} />,
     );
-    expect(html).toContain('aria-pressed="true" aria-label="Sound"');
-    expect(html).toContain("Native audio");
+    // 20260925 输入卡重设计：声音从分段按钮改成原生 select（裸 chip）——两个选项都在，
+    // 草稿的 native 是当前选中项。
+    const sound = container.querySelector<HTMLSelectElement>('select[aria-label="Sound"]');
+    expect(sound).not.toBeNull();
+    expect(Array.from(sound?.options ?? []).map((option) => option.textContent)).toEqual([
+      "Silent",
+      "Native audio",
+    ]);
+    expect(sound?.value).toBe("native");
+    cleanup();
   });
 
   it("hides the sound control entirely when output audio is none", () => {
@@ -383,9 +387,15 @@ describe("GenerationComposer advanced layer (D-009 能力门控)", () => {
         })}
       />,
     );
-    for (const label of ["Seed", "Frame rate", "Negative prompt", "Prompt enhancement"]) {
-      expect(html).not.toContain(`aria-label="${label}"`);
+    // 20260925 输入卡重设计：技术项收进默认折叠的高级区（`data-advanced` 的 details 面板），卡面上
+    // 只留「Advanced options」触发器；负向提示词没有渲染方。
+    const advancedIndex = html.indexOf('data-advanced="true"');
+    expect(advancedIndex).toBeGreaterThanOrEqual(0);
+    for (const label of ["Seed", "Frame rate", "Prompt enhancement"]) {
+      expect(html.slice(0, advancedIndex)).not.toContain(`aria-label="${label}"`);
+      expect(html.slice(advancedIndex)).toContain(`aria-label="${label}"`);
     }
+    expect(html).not.toContain('aria-label="Negative prompt"');
     expect(html).not.toContain('data-chip="advanced"');
   });
 
@@ -400,7 +410,8 @@ describe("GenerationComposer advanced layer (D-009 能力门控)", () => {
         })}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Economy mode" }));
+    // 20260925 输入卡重设计：经济模式从工具条 chip 改成高级区里的 checkbox。
+    fireEvent.click(screen.getByRole("checkbox", { name: "Economy mode" }));
     const next = onRecipeChange.mock.calls.at(-1)?.[0] as GenerationRecipe;
     expect(next.controls.economyMode).toBe(true);
     cleanup();
@@ -409,7 +420,8 @@ describe("GenerationComposer advanced layer (D-009 能力门控)", () => {
         {...composerProps({ recipe: makeVideoRecipe(), capability: VIDEO_PROJECTION })}
       />,
     );
-    expect(text).not.toContain('data-chip="economy"');
+    // 文生视频模式的投影声明 `economyMode: false`——开关整块不渲染。
+    expect(text).not.toContain('aria-label="Economy mode"');
   });
 
   it("groups the compact chips separately from the pinned submit action", () => {
@@ -427,7 +439,7 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
       <GenerationComposer {...composerProps({ submitPending: true })} />,
     );
     expect(html).toContain('data-generation-submit="true"');
-    // 20260912: aria-disabled (focusable + explainable) instead of disabled.
+    // 20260912：用 `aria-disabled`（可聚焦、可解释）而不是 `disabled`。
     expect(html).toContain('aria-disabled="true"');
     expect(html).toContain("Generating…");
     expect(html).not.toContain(">Generate</button>");
@@ -441,10 +453,10 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     const html = renderToStaticMarkup(
       <GenerationComposer {...composerProps({ recipe: broken, capability: VIDEO_PROJECTION })} />,
     );
-    // Invalid draft → unavailable state without losing focusability.
+    // 草稿非法 → 进入不可用状态，但不失去可聚焦性。
     expect(html).toContain('aria-disabled="true"');
     expect(html).toContain('data-unavailable="true"');
-    // Never a hard disabled attribute (aria-disabled carries the semantics).
+    // 绝不加硬的 `disabled` 属性（语义由 `aria-disabled` 承担）。
     expect(html).not.toContain('disabled=""');
   });
 
@@ -467,8 +479,7 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     const html = renderToStaticMarkup(<GenerationComposer {...composerProps({ recipe: stale })} />);
     expect(html).toContain('value="first"');
     expect(html).toContain('value="text"');
-    // A structurally invalid draft no longer renders the diagnostics box
-    // (20260925 反馈) — the gated submit is the only signal.
+    // 结构非法的草稿也不再渲染诊断框（20260925 反馈）——唯一信号是被挡住的提交。
     expect(html).not.toContain('data-draft-issue="generation_first_frame_required"');
     expect(html).toContain('data-unavailable="true"');
   });
@@ -479,12 +490,15 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     );
     expect(html).toContain('data-composer="true"');
     expect(html).toContain('data-composer="true"');
-    // 20260925 工具栏重设计: no catalog + auto policy → the model trigger reads
-    // 暂无模型 (nothing is fabricated), and the submit affordance stays wired.
+    // 20260925 工具栏重设计：没有目录且策略是 auto 时，模型触发器显示
+    // `t.generationComposerModelEmpty`（不虚构任何选项），提交入口照常接线。
     expect(html).toContain("No models yet");
     expect(html).toContain('data-generation-submit="true"');
-    // No model picker without a wired catalog.
-    expect(html).not.toContain('data-chip="model"');
+    // 20260925 工具栏重设计：模型触发器总会渲染，没有目录时读作空态占位（不虚构任何模型行）——
+    // 旧断言「没有目录就没有模型选择器」已过期，「不虚构」的契约由占位符与零候选行承担。
+    expect(html).toContain('data-composer-trigger="model"');
+    expect(html).toContain("generation-composer-trigger-placeholder");
+    expect(html).not.toContain('data-composer-option="true"');
   });
 
   it("renders the ratio popover choices for image modality", () => {
@@ -495,7 +509,7 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     expect(menu?.textContent).toContain("Select aspect");
     expect(menu?.textContent).toContain("Select resolution");
     expect(menu?.textContent).toContain("Select count");
-    // 1:1 is the draft's aspect — pressed; 16:9 comes from the projection.
+    // 1:1 是草稿的画幅——按下；16:9 来自投影。
     expect(document.querySelector('[data-spec-choice="1:1"]')?.getAttribute("aria-pressed")).toBe(
       "true",
     );
@@ -523,8 +537,7 @@ describe("GenerationComposer scope-aware upload entry (F-015)", () => {
     expect(html).toContain('type="file"');
     expect(html).toContain("multiple");
     expect(html).toContain('accept="image/*,video/*,audio/*"');
-    // 20260925 输入卡重设计: the upload box lives in the attachments column
-    // left of the prompt, ahead of the spec chip row / advanced / submit.
+    // 20260925 输入卡重设计：上传框在提示词左侧的附件列里，排在规格 chip 行/高级区/提交之前。
     const uploadIndex = html.indexOf('data-composer-upload="true"');
     const promptIndex = html.indexOf('aria-label="Prompt"');
     const chipsIndex = html.indexOf('data-composer-chips="true"');
@@ -551,16 +564,14 @@ describe("GenerationComposer scope-aware upload entry (F-015)", () => {
         })}
       />,
     );
-    // 图2: the reference tray is the body's first element, the upload affordance
-    // follows it, and the prompt sits right of the attachments column.
+    // 图2：参考条是卡身的第一个元素，上传入口跟在它后面，提示词在附件列右侧。
     const trayIndex = html.indexOf('data-reference-tray="true"');
     const uploadIndex = html.indexOf('data-composer-upload="true"');
     const promptIndex = html.indexOf('aria-label="Prompt"');
     expect(trayIndex).toBeGreaterThanOrEqual(0);
     expect(trayIndex).toBeLessThan(uploadIndex);
     expect(uploadIndex).toBeLessThan(promptIndex);
-    // With references present the big tilted box collapses to the compact chip
-    // (no caption); the accessible upload name stays.
+    // 有参考时倾斜大框缩成紧凑 chip（没有说明文字）；上传的可访问名仍在。
     expect(html).toContain("generation-composer-upload-chip");
     expect(html).not.toContain("generation-composer-upload-box");
     expect(html).not.toContain("generation-composer-upload-caption");
@@ -641,7 +652,7 @@ describe("GenerationComposer toolbar dropdowns (20260925 工具栏重设计)", (
       '[data-composer-menu="modality"] [data-composer-option="true"]',
     );
     expect(options.length).toBe(2);
-    // The active row carries the checkmark; picking the other retargets.
+    // 当前行带勾；选另一行会重定模态。
     expect(options[0]?.getAttribute("aria-selected")).toBe("true");
     fireEvent.click(options[1]!);
     expect(onRecipeChange).toHaveBeenCalledTimes(1);
@@ -660,13 +671,13 @@ describe("GenerationComposer toolbar dropdowns (20260925 工具栏重设计)", (
     expect(menu?.textContent).toContain("Auto");
     expect(menu?.textContent).toContain("ComfyUI");
     expect(menu?.textContent).toContain("Local image workflow");
-    // The video-only preset is filtered out of the image draft's menu.
+    // 只服务视频的预设被过滤出图片草稿的菜单。
     expect(menu?.textContent).not.toContain("Seedance 2.5");
 
     const modelOptions = document.querySelectorAll<HTMLButtonElement>(
       '[data-composer-menu="model"] [data-composer-option="true"]',
     );
-    // Option 0 is Auto; option 1 is the first configured model (ComfyUI group).
+    // 选项 0 是 Auto；选项 1 是第一个已配置模型（ComfyUI 分组）。
     fireEvent.click(modelOptions[1]!);
     expect(onRecipeChange).toHaveBeenCalledTimes(1);
     const updated = onRecipeChange.mock.calls[0]?.[0] as GenerationRecipe;
@@ -718,7 +729,7 @@ describe("GenerationComposer toolbar dropdowns (20260925 工具栏重设计)", (
       container.querySelector<HTMLButtonElement>('[data-composer-trigger="mention"]')!,
     );
     const menu = document.querySelector('[data-composer-menu="mention"]');
-    // 20260925 反馈: rows show the file name + thumbnail, not the bare mime type.
+    // 20260925 反馈：行里显示文件名 + 缩略图，不再只显示 mime 类型。
     expect(menu?.textContent).toContain("合影.png");
     expect(menu?.querySelector(".generation-composer-asset-thumb")).not.toBeNull();
     expect(menu?.querySelector(".generation-composer-asset-thumb")?.getAttribute("src")).toBe(
@@ -762,8 +773,7 @@ describe("GenerationComposer @ mention (20260925 输入卡重设计)", () => {
   function recipeWithInputs(): GenerationRecipe {
     return makeVideoRecipe((recipe) => ({
       ...recipe,
-      // Empty prompt: the mention trigger/caret indices refer to the DOM
-      // value the user just typed, and the controlled recipe must match.
+      // 提示词留空：提及的触发点与插入下标都相对于用户刚输入的 DOM 值，受控 recipe 必须与之匹配。
       prompt: { text: "" },
       mode: "reference",
       inputs: [
@@ -817,7 +827,7 @@ describe("GenerationComposer @ mention (20260925 输入卡重设计)", () => {
     type(textarea, "@");
     const options = container.querySelectorAll<HTMLButtonElement>('[data-mention-option="true"]');
     fireEvent.click(options[0]!);
-    // Call #1 is the keystroke itself (controlled editor); #2 rewrites the @.
+    // 第 1 次调用是按键本身（受控编辑器）；第 2 次改写「@」。
     expect(onRecipeChange).toHaveBeenCalledTimes(2);
     const updated = onRecipeChange.mock.calls[1]?.[0] as GenerationRecipe;
     expect(updated.prompt.text).toBe("@sunset.png ");
@@ -832,18 +842,17 @@ describe("GenerationComposer @ mention (20260925 输入卡重设计)", () => {
     type(textarea, "@");
     fireEvent.keyDown(textarea, { key: "ArrowDown" });
     fireEvent.keyDown(textarea, { key: "Enter" });
-    // Call #1 is the keystroke itself (controlled editor); #2 rewrites the @.
+    // 第 1 次调用是按键本身（受控编辑器）；第 2 次改写「@」。
     expect(onRecipeChange).toHaveBeenCalledTimes(2);
     const updated = onRecipeChange.mock.calls[1]?.[0] as GenerationRecipe;
     expect(updated.prompt.text).toBe("@wave.mp4 ");
 
-    // Reopen, then Escape closes without selecting (and stops at the menu —
-    // it must not bubble to the shell's drawer handling).
+    // 重新打开后 Escape 关闭且不选中（按键停在菜单里——不能冒泡到 shell 的抽屉处理）。
     type(textarea, "@");
     expect(container.querySelector('[data-mention-menu="true"]')).not.toBeNull();
     fireEvent.keyDown(textarea, { key: "Escape" });
     expect(container.querySelector('[data-mention-menu="true"]')).toBeNull();
-    // Two keystrokes + one selection; Escape itself rewrites nothing.
+    // 两次按键 + 一次选中；Escape 本身不改写任何内容。
     expect(onRecipeChange).toHaveBeenCalledTimes(3);
     cleanup();
   });

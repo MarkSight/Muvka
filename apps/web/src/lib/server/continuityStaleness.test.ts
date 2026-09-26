@@ -1,3 +1,14 @@
+/**
+ * 连续性新鲜度（staleness）读取模型的契约回归：冻结快照与当前闭包比对、最小重生成前沿、
+ * 以及各种「不可判定」状态。
+ *
+ * 跨层：`resolveContinuityStaleness` 与 `compareContinuitySnapshot` → `continuityMaterialCompiler`
+ * 的素材派生 → `dataObjects/generationStateTransitions` 的冻结写入器 → 真实 sqlite。
+ * 真实依赖：真实迁移与真实表；场景 fixture 来自 `__fixtures__/visualContinuityNovel`（两集小说）。
+ * 替身：无 mock；「旧写入器写坏的快照行」用手工拼出的 JSON body 复现，不依赖历史数据。
+ * 时间控制：行时间戳固定为 1/2/3/5，另有专门用例证明只有内容哈希变化才算 stale，
+ * 只改别名、文案或 `updatedAt` 不算。
+ */
 import {
   type MarkArtLandDb,
   assets,
@@ -51,7 +62,7 @@ function registerFixtureMedia(db: MarkArtLandDb): void {
     .run();
 }
 
-/** Replace an asset body with a new, hashed image without touching `updatedAt`. */
+/** 换掉资产图片与哈希，但不动 `updatedAt`：用来证明新鲜度只看内容哈希，不看时间戳。 */
 function replaceAssetImage(
   db: MarkArtLandDb,
   target: { kind: "asset" | "derived_asset"; id: string },
@@ -80,7 +91,7 @@ function replaceAssetImage(
     .run();
 }
 
-/** Freeze the exact request identity the image compiler would have sent. */
+/** 冻结图片编译器当时会发出的那份请求身份（手写 snapshot，字段与生产写入器一致）。 */
 function freezeStoryboardSnapshot(db: MarkArtLandDb, storyboardId: string): GenerationSnapshot {
   const compiled = compileContinuityMaterials(db, {
     projectId: PROJECT_ID,
@@ -119,7 +130,7 @@ function freezeStoryboardSnapshot(db: MarkArtLandDb, storyboardId: string): Gene
   return snapshot;
 }
 
-/** Freeze a track snapshot through the production freeze helper. */
+/** 用生产用的 freeze 助手冻结轨道快照，避免手写字段与真实写入器漂移。 */
 function freezeTrackSnapshot(db: MarkArtLandDb, trackId: string): string {
   const compiled = compileContinuityMaterials(db, {
     projectId: PROJECT_ID,
@@ -138,10 +149,9 @@ function freezeTrackSnapshot(db: MarkArtLandDb, trackId: string): string {
     workflowHash: "workflow:video:v1",
     track: {
       prompt: "林砚与乔在旧站台寻找黄铜钥匙",
-      // Optional fields are passed explicitly: `freezeTrackGenerationSnapshot`
-      // writes undefined-valued keys into the snapshot body, and
-      // `canonicalSnapshotJson` renders those as the literal `undefined` while a
-      // JSON round trip drops them — see the dedicated regression test below.
+      // 可选字段显式传进来：`freezeTrackGenerationSnapshot` 会把值为 undefined 的键写进快照体，
+      // 而 `canonicalSnapshotJson` 把它们渲染成字面量 `undefined`，JSON 往返又会丢掉——
+      // 见下方专门的回归用例。
       negativePrompt: "文字水印, 变形",
       durationSec: 6,
       model: "MiniMax-H3",
@@ -187,8 +197,7 @@ function storeStoryboardCandidate(
       selected: input.selected ?? true,
       prompt: "旧提示词：林砚在站台寻找钥匙",
       model: "test-image-model",
-      // Mirrors the image worker: the frozen body carries projection diagnostics
-      // that the strict snapshot schema does not know about.
+      // 对齐图片 worker 的写法：冻结体里带着投影诊断字段，而严格的 snapshot schema 不认识它们。
       generationSnapshotRef:
         input.snapshot === null
           ? null
@@ -243,7 +252,7 @@ function storyboardResult(db: MarkArtLandDb, storyboardId = SHOT_ID) {
   });
 }
 
-/** Current closure materials mapped straight from the compiler's own manifest. */
+/** 当前闭包素材，直接取自编译器自己的 manifest，保证与生产派生同一口径。 */
 function compilerClosure(db: MarkArtLandDb, storyboardId: string): ContinuityCurrentMaterial[] {
   const compiled = compileContinuityMaterials(db, {
     projectId: PROJECT_ID,
@@ -261,7 +270,7 @@ function compilerClosure(db: MarkArtLandDb, storyboardId: string): ContinuityCur
   }));
 }
 
-/** Storyboard image replacement through the storyboard row (frame source). */
+/** 经分镜行换图（分镜图是首帧来源）；同时补一行媒体版本记录。 */
 function replaceAssetImagePath(db: MarkArtLandDb, dataRef: string, sha256: string): void {
   db.update(storyboards)
     .set({ imagePath: dataRef })
@@ -326,7 +335,7 @@ describe("continuity staleness read model", () => {
     });
     expect(delta.snapshotMaterialId).not.toBe(delta.currentMaterialId);
     expect(delta.snapshotContentHash).not.toBe(delta.currentContentHash);
-    // Minimal frontier: the changed asset candidate, never the consuming storyboard.
+    // 最小重生成前沿：只到发生变更的素材候选，绝不带上消费它的分镜。
     expect(result.regenerationFrontier).toEqual([
       {
         kind: "derived_asset",
@@ -338,7 +347,7 @@ describe("continuity staleness read model", () => {
     ]);
     expect(result.regenerationFrontier.some((node) => node.kind === "storyboard")).toBe(false);
 
-    // The current-side id is the compiler's own id, i.e. the derivation matches.
+    // 当前侧的 id 就是编译器自己算出的 id，说明两侧派生口径一致。
     const compiled = compileContinuityMaterials(db, {
       projectId: PROJECT_ID,
       target: { kind: "storyboard", id: SHOT_ID },
@@ -600,8 +609,7 @@ describe("continuity staleness read model", () => {
     expect(after.status).toBe("stale");
     expect(after.frozen).toBe(true);
     expect(after.snapshotIntegrity).toBe("verified");
-    // The compared (frozen) side is unchanged by the mutation: only the current
-    // closure moved, and the stored snapshot was never rewritten.
+    // 冻结侧不受本次改动影响：变的只有当前闭包，已存快照从未被改写。
     expect(after.comparedReferenceHashes).toEqual(before.comparedReferenceHashes);
     expect(after.currentReferenceHashes).not.toEqual(before.currentReferenceHashes);
     expect(
@@ -876,14 +884,11 @@ describe("continuity staleness read model", () => {
   });
 
   it("reports a stored snapshot whose hash does not survive its own JSON body as unverifiable", () => {
-    // Regression pin for already-stored legacy rows. The old freeze writer
-    // wrote absent optionals as `undefined`-valued keys, `canonicalSnapshotJson`
-    // rendered them as the literal `undefined`, and a JSON round trip dropped
-    // them — so the stored hash could never match its own serialized content.
-    // The writer now omits absent optionals (see the round-trip test in
-    // `dataObjects/generationStateTransitions.test.ts`), so the legacy body is
-    // built by hand here: rows already written that way must keep reporting
-    // unverifiable, never fresh.
+    // 已落库行的回归钉：旧冻结写入器把缺失的可选字段写成值为 undefined 的键，
+    // `canonicalSnapshotJson` 渲染成字面量 `undefined`，JSON 往返又把它丢掉，
+    // 于是存下来的哈希永远对不上自己序列化后的内容。写入器现在会省略缺失的可选字段
+    // （见 `dataObjects/generationStateTransitions.test.ts` 的往返用例），所以这里手工拼出
+    // 旧形状：已经这样写进库的行必须继续报 unverifiable，绝不能被当成 fresh。
     const { db } = setup({ candidateId: null });
     const compiled = compileContinuityMaterials(db, {
       projectId: PROJECT_ID,

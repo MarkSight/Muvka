@@ -31,7 +31,7 @@ const migrationsDirectory = join(
   "drizzle",
 );
 
-/** Fake provider HTTP surface shared by every test in this file. */
+/** 本文件所有用例共用的假 provider HTTP 面。 */
 const fakeProvider = {
   requests: [] as { url: string; method: string }[],
   submitStatus: 200,
@@ -160,7 +160,7 @@ function seedBalance(db: ReturnType<typeof makeDb>, target: number) {
 }
 
 function ledger(db: ReturnType<typeof makeDb>) {
-  // rowid = insertion order (created_at ties within the same millisecond).
+  // 用 rowid 当插入顺序（同一毫秒内 `created_at` 会打平）。
   return db.$client
     .prepare("SELECT kind, delta, reference FROM credit_ledger ORDER BY rowid")
     .all() as { kind: string; delta: number; reference: string }[];
@@ -265,8 +265,7 @@ describe("media credit wiring over real workers and a fake provider (D-007/D-008
       model: null,
     });
 
-    // The multi-shot composite tail needs ffmpeg, which this environment has
-    // not — the per-shot billing below completes before that step.
+    // 多镜头合成的收尾要 ffmpeg，本环境没有；下面的逐镜头计费在那一步之前就已完成。
     await expect(runVideoGeneration(db, task)).rejects.toThrow(/ffmpeg|last_frame/);
 
     const rows = ledger(db).filter((r) => r.kind === "reserve");
@@ -274,7 +273,7 @@ describe("media credit wiring over real workers and a fake provider (D-007/D-008
       "video:task_vid:shot:0:reserve",
       "video:task_vid:shot:1:reserve",
     ]);
-    // 4s + 6s at 1 credit/second, billed per the duration actually sent.
+    // 4s + 6s，按 1 积分/秒、以实际发送的时长计费。
     expect(1000 - balance(db, "usr_a")).toBe(10);
   });
 
@@ -293,8 +292,7 @@ describe("media credit wiring over real workers and a fake provider (D-007/D-008
         updatedAt: 1,
       })
       .run();
-    // Simulate a dispatch that reserved and then lost its outcome (server
-    // restart): pending reservation `video:task_r:shot:0` for 5 seconds.
+    // 模拟派发后丢失结果（服务重启）：`video:task_r:shot:0` 还挂着 5 秒的待结算预扣。
     const reservation = reserveCredits(db, {
       projectId: "prj_1",
       providerId: "generic-video",
@@ -329,10 +327,9 @@ describe("media credit wiring over real workers and a fake provider (D-007/D-008
     expect(outcome.recovered).toBe(1);
     const rows = ledger(db).filter((r) => r.reference.startsWith("video:task_r:shot:0"));
     expect(rows.map((r) => r.kind)).toEqual(["reserve", "settle"]);
-    // Original quote = 5 seconds at the original rate; balance already
-    // reflected the reservation, so the settle refunds nothing.
+    // 原报价 = 5 秒 × 原费率；余额早已扣掉预扣，所以结算不再退。
     expect(balance(db, "usr_a")).toBe(995);
-    // Running recovery again must NOT charge twice.
+    // 再跑一次恢复不得重复扣费。
     await recoverVideoRemoteResults(db);
     expect(ledger(db).filter((r) => r.kind === "reserve")).toHaveLength(1);
   });
@@ -362,7 +359,7 @@ describe("media credit wiring over real workers and a fake provider (D-007/D-008
     const board = db.select().from(storyboards).get()! as typeof storyboards.$inferSelect;
     expect(board.audioState).toBe("succeeded");
     expect(fakeProvider.requests.some((r) => r.url.endsWith("/v1/audio/speech"))).toBe(true);
-    // Four characters at 1 credit/character.
+    // 四个字，按 1 积分/字。
     expect(1000 - balance(db, "usr_a")).toBe(4);
     const rows = ledger(db);
     expect(rows.map((r) => r.kind)).toEqual(["admin_adjustment", "reserve", "settle"]);

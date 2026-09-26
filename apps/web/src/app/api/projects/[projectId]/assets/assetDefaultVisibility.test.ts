@@ -1,3 +1,12 @@
+/**
+ * 项目级默认可见集合的契约测试：资产集合查询的并集语义与 UI 分组切分。
+ *
+ * 两个 describe 一个验路由（真实 SQLite + 真实 route，只打桩项目守卫），一个验纯函数
+ * `splitEpisodeAssetIds`。设计来源 docs/designs/2026-08-12-资产柜与引用反查.md 的 D-019/D-020。
+ * 契约要点：不给 `scriptEpisodeId` 时返回全部项目资产、不受默认可见影响；给了就只回显式挂载，
+ * 只有带 `projectLibrary=1` 才并上 `projectDefaultVisible=true` 的资产；`links` 始终只装显式挂载，
+ * 界面据此分组；同一资产既挂载又默认可见时去重且归「已用于本集」。
+ */
 import { join } from "node:path";
 import {
   assets,
@@ -12,8 +21,10 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { splitEpisodeAssetIds } from "../../../../p/[projectId]/assets/assetDefaultVisibilityModel";
 
+/** 建内存库并跑到最新迁移，再铺一个项目与一集剧本；每个用例各建一份，互不干扰。 */
 function makeDb() {
   const db = createDb(":memory:");
+  // 往上八层到仓库根：本文件在 apps/web/src/app/api/projects/[projectId]/assets 下。
   runMigrations(
     db,
     join(__dirname, "..", "..", "..", "..", "..", "..", "..", "..", "packages", "db", "drizzle"),
@@ -37,6 +48,7 @@ function makeDb() {
   return db;
 }
 
+/** 插一条资产行；`defaultVisible` 缺省为 true（等于用户没有主动关闭默认可见）。 */
 function insertAsset(
   db: ReturnType<typeof makeDb>,
   id: string,
@@ -55,12 +67,14 @@ function insertAsset(
     .run();
 }
 
+/** 插一条衍生资产行；`baseAssetId` 决定它随哪个基础资产进入并集。 */
 function insertDerived(db: ReturnType<typeof makeDb>, id: string, baseAssetId: string) {
   db.insert(derivedAssets)
     .values({ id, projectId: "prj_1", baseAssetId, kind: "costume", name: id, createdAt: 1 })
     .run();
 }
 
+/** 插一条「本集显式挂载」行；`assetKind` 区分挂的是基础资产还是衍生资产。 */
 function insertLink(
   db: ReturnType<typeof makeDb>,
   id: string,
@@ -89,6 +103,7 @@ vi.mock("@/lib/server/context", () => ({ serverContext: mocks.serverContext }));
 
 import { GET } from "./route";
 
+/** 造一个 GET 请求；`query` 含前导 `?`，由调用方写。 */
 function getRequest(query: string) {
   return new Request(`http://localhost/api/projects/prj_1/assets${query}`, { method: "GET" });
 }
@@ -127,7 +142,7 @@ describe("E06 route union query (D-020)", () => {
     mocks.serverContext.mockReturnValue({ db });
     const response = await GET(getRequest("?scriptEpisodeId=sep_e1"), params);
     const body = await response.json();
-    // A2 is default-visible but not explicitly linked → excluded without projectLibrary.
+    // A2 虽然默认可见，但没有显式挂载：不带 `projectLibrary` 时不属于本集，必须排除。
     expect(body.assets.map((a: { id: string }) => a.id)).toEqual(["A1"]);
   });
 
@@ -141,7 +156,7 @@ describe("E06 route union query (D-020)", () => {
     const response = await GET(getRequest("?scriptEpisodeId=sep_e1&projectLibrary=1"), params);
     const body = await response.json();
     expect(body.assets.map((a: { id: string }) => a.id).sort()).toEqual(["A1", "A2"]);
-    // links still carries only the explicit mounts so the UI can group.
+    // `links` 里只装显式挂载，界面才能把「已用于本集」与「项目库」分开渲染。
     expect(body.links.map((l: { assetId: string }) => l.assetId)).toEqual(["A1"]);
   });
 
@@ -176,7 +191,7 @@ describe("E06 route union query (D-020)", () => {
     mocks.serverContext.mockReturnValue({ db });
     const response = await GET(getRequest("?scriptEpisodeId=sep_e1&projectLibrary=1"), params);
     const body = await response.json();
-    // D1/D2 ride along via union base A1; D3 rides along via its explicit link.
+    // D1/D2 随并集里的基础资产 A1 一起进来；D3 则靠自己的显式挂载进来（它的基础资产 A2 不可见）。
     expect(body.derivedAssets.map((d: { id: string }) => d.id).sort()).toEqual(["D1", "D2", "D3"]);
   });
 });

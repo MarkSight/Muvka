@@ -1,3 +1,12 @@
+/**
+ * 游戏推广三片段流水线的端到端回归：真实数据库与批次命令，provider 用受控替身。
+ *
+ * 跨层：`promoBatchCommands`（批次落库、legacy 与 production run 两种形态的判定）→
+ * `promoClipPipeline` 的 phase1/phase2 编排 → 文本与视频 provider。
+ * 替身：provider 是本地对象，第二片段第一次调用抛 502、第三片段永远抛
+ * `model_not_configured`，这样固定输入就能复现「瞬时失败重试一次」与「配置缺失直接 blocked」
+ * 两条分支；真实依赖是内存 sqlite 上的真实迁移与批次命令，所以能同时断言库里的 params 形状。
+ */
 import { join } from "node:path";
 import { createDb, eq, projects, promoBatchRuns, runMigrations, users } from "@markartland/db";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -8,6 +17,7 @@ import {
 } from "../dataObjects/promoBatchCommands";
 import { type PromoBatchPipelineResult, createPromoBatchPipeline } from "../promoClipPipeline";
 
+/** 每个用例一个独立内存库，避免 `promoBatchRuns` 的批次状态互相串。 */
 function makeTestDb() {
   const db = createDb(":memory:");
   runMigrations(
@@ -60,6 +70,8 @@ type HarnessResult = Omit<PromoBatchPipelineResult, "clips"> & {
 
 type MockVideoCall = { clipId: string; aspect: PromoTrack["aspect"] };
 
+// fixture 全在内存里，不落库：项目描述重复 3 次凑出长文本，三条 recipe 分别覆盖
+// 双画幅轨道（16:9 + 9:16）、瞬时 502、模型未配置三种情况。
 const fixture: PromoFixture = {
   project: {
     id: "game-promo-e2e",
@@ -96,6 +108,13 @@ const fixture: PromoFixture = {
   ],
 };
 
+/**
+ * 跑完整条流水线并回收调用记录。
+ *
+ * `runTask` 是流水线依赖的注入点：文本类任务只计数（creative document 与 prompt 两个阶段），
+ * `ai_video` 阶段按 recipe 的每个画幅各调一次视频 provider。`maxRetries: 2` 是上限，
+ * clip-2 第一次 502 后重试即成功，所以断言里 `retryCount` 停在 1。
+ */
 function runHarness(): Promise<{
   result: HarnessResult;
   videoCalls: MockVideoCall[];
@@ -159,7 +178,7 @@ describe("E-05 legacy vs new batch flow", () => {
       source: "api" as const,
       operationId: "op-legacy",
     };
-    // Use confirmed so continuity doesn't block
+    // 必须显式确认，否则会被连续性检查拦下。
     const result = createPromoBatchRun(db, context, {
       id: "e2e_legacy_batch",
       params: { mode: "generate", count: 3 },
@@ -178,6 +197,7 @@ describe("E-05 legacy vs new batch flow", () => {
   });
 
   it("creates a production-run batch with pipelineVersion and productionRunId", () => {
+    // 带 pipelineVersion + productionRunId 就是 production run 批次，与上一组的 legacy 批次互斥。
     const db = makeTestDb();
     const context = {
       projectId: "p_e2e",

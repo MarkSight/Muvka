@@ -1,32 +1,46 @@
 "use client";
 
+/**
+ * 共用的整页错误卡片：各段 `error.tsx` 与 `global-error.tsx` 都用它。
+ *
+ * 数据通道：无请求、无查询；标题、说明与错误对象由宿主（Next.js 的 error 边界）传入。
+ * 边界：只负责展示与三个出口（重试 / 回首页 / 刷新），错误上报与 reset 语义归宿主；文案全由 props
+ * 提供，默认英文，因为 `global-error.tsx` 在 i18n provider 之外。
+ * 状态集合：详情区展开/收起（本地 state）；`error` 未传时不渲染详情入口。没有 loading 与空态。
+ * 响应式：卡片 `max-w-md` 居中，按钮行 `flex-wrap`。动画：无（箭头图标仅表示展开方向）。
+ * 已知限制：详情面板 id 固定为 `error-details-panel`，同一页同时出现两个 ErrorPage 时 id 会重复，目前
+ * 每页最多一个。
+ */
+
 import { AlertTriangle, ChevronDown, ChevronRight, Home, RefreshCw, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
+/** 整页错误卡的入参：文案由调用方给全（默认英文），`error` 与 `onRetry` 可选。 */
 export interface ErrorPageProps {
-  /** Translated error title (e.g. "Something went wrong") */
+  /** 已翻译的错误标题。 */
   title: string;
-  /** Translated error description */
+  /** 已翻译的错误说明。 */
   message: string;
-  /** Optional error object for expandable technical details */
+  /** 可选错误对象，用于可展开的技术详情；`digest` 是服务端摘要，便于对齐服务端日志。 */
   error?: { digest?: string; message?: string; stack?: string };
-  /** Called when the user clicks the retry/try-again button */
+  /** 点重试时调用；不传则不渲染重试按钮。 */
   onRetry?: () => void;
-  /** Label for the retry button. Defaults to "Try again" */
+  /** 重试按钮文案；默认英文「Try again」。 */
   retryLabel?: string;
-  /** Label for the "Go to Home" link. Defaults to "Go to Home" */
+  /** 回首页链接文案；默认英文「Go to Home」。 */
   goHomeLabel?: string;
-  /** Label for the "Refresh page" button. Defaults to "Refresh page" */
+  /** 刷新页面按钮文案；默认英文「Refresh page」。 */
   refreshLabel?: string;
-  /** Label for the expandable error details section. Defaults to "Error details" */
+  /** 错误详情折叠区文案；默认英文「Error details」。 */
   detailsLabel?: string;
 }
 
 /**
- * Shared error page UI component used by route-level error.tsx files and
- * GlobalErrorBoundary. Renders a centred card with title, message, optional
- * expandable error details, retry / go-home / refresh actions.
+ * 渲染整页错误卡：标题、说明、可折叠详情与三个出口。
+ *
+ * 刷新按钮走整页重载，不依赖 Next.js 的段级 reset；回首页是站内链接；重试按钮只在 `onRetry` 存在时出现，
+ * 由宿主决定它是段级 reset 还是整树重建。
  */
 export function ErrorPage({
   title,
@@ -51,7 +65,7 @@ export function ErrorPage({
         </div>
         <p className="mb-6 text-14 text-fg-muted">{message}</p>
 
-        {/* Collapsible error details */}
+        {/* 可折叠的错误详情：按钮用 aria-expanded/aria-controls 关联面板，面板 id 见文件头的已知限制。 */}
         {error && (
           <>
             <button

@@ -1,3 +1,14 @@
+/**
+ * OpenAI 兼容 provider 的 reasoning 透传守护（主 turn、隔离 skill turn、wire 解析三条路径）。
+ *
+ * 守护的契约：带 `providerOptions.openaiCompatible.reasoning_content` 的历史 assistant
+ * 消息必须原样进请求体（SDK 不认识的字段也要透传，否则多轮推理上下文会丢）；响应里的
+ * `reasoning_content` 要落到 `result.reasoningText`；消息没有 reasoning 时不得凭空补字段。
+ *
+ * 用注入 `fetch` 截获请求体做断言，不触网；response 是手写的最小 wire body。
+ * @see docs/designs/2026-07-04-ai-sdk-7-chat能力优化专用设计.md（B3）
+ * @see packages/agent/src/aiSdkClient.ts（`reasoningPartsForMessage` / `openAICompatibleReasoningContent`）
+ */
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { generateText, streamText } from "ai";
 import { describe, expect, it } from "vitest";
@@ -138,7 +149,7 @@ describe("openai-compatible reasoning metadata", () => {
     });
 
     for await (const _part of result.stream) {
-      // consume the stream so the request fires
+      // 把流消费掉，请求才会真正发出
     }
 
     expect(captured.body).toMatchObject({

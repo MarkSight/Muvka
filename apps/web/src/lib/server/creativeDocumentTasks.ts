@@ -1,3 +1,22 @@
+/**
+ * 创作文档类后台任务的入队与执行：骨架、改编策略、片段配方、分集剧本、导演计划、
+ * 视听方案、分镜表、衍生资产八类目标共用 `creative_document_generation` 一个 TaskType。
+ *
+ * 数据通道：页面路由 / agent → 本模块的 `enqueue*` → `TaskCenter.createOrReuseActive` →
+ * workers 的 `runCreativeDocumentGeneration` → `runBackgroundAgentSkill`（写入受
+ * `creativeDocumentWriteGuard` 约束）。
+ * 边界：模型调用、提示词与技能实现不在本模块；这里只管目标解析、前置校验、判重入队与完成校验。
+ * 不变量：
+ *   1. 每次新建任务前先过 `assertTaskEntrypoint`，判重交给 `createOrReuseActive`（键 = type + model
+ *      + relatedObject + payload 的稳定序列化，只在同项目 pending/running 里找）；
+ *   2. 所有目标都是首次生成语义——目标已有内容时入队 409 `content_exists`，写入被写守卫拒绝；
+ *   3. 写守卫只放行属于该目标的（`kind` + `data.kind` + `scriptEpisodeId`）写入，其余一律
+ *      `background_generation_write_out_of_scope`。
+ * 被 `apps/web/src/lib/server/promoLiteralBoundaries.test.ts` 按源码文本扫描：不得出现
+ * 「引号包中文 + 等号比较」的形态；被 `taskCreationPolicy.test.ts` 扫描：必须保留
+ * `createOrReuseActive`、`assertTaskEntrypoint`、`resolveProjectTaskBinding`、`workflowBinding`。
+ * 提交边界：编排技能只产出候选 JSON，持久化一律经本文的提交函数；校验失败不得留下半份计划。
+ */
 import {
   type MarkArtLandDb,
   and,
@@ -40,6 +59,10 @@ import { SkillRouteError, resolveSkillRoute } from "./skillRouting";
 import { skillSource } from "./skills";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "./taskCreationPolicy";
 
+/**
+ * 八类创作文档目标。每个目标对应一段技能路由（slot `workflow_skill`）、一种前置材料组合
+ * 和一套写入白名单；目标值写进任务 payload 的 `target` 字段，worker 据此重建上下文。
+ */
 export const CreativeDocumentTarget = z.enum([
   "skeleton",
   "strategy",
@@ -52,27 +75,44 @@ export const CreativeDocumentTarget = z.enum([
 ]);
 export type CreativeDocumentTarget = z.infer<typeof CreativeDocumentTarget>;
 
+/** 创作文档入队输入。 */
 export interface EnqueueCreativeDocumentInput {
   target: CreativeDocumentTarget;
+  /** 分集相关目标的目标集；`episode_script` 缺省时自动挑集，其余分集目标缺省则报 404。 */
   episodeId?: string;
+  /** 原样并入任务 payload 的上游标签，本模块不解释其含义。 */
   metadata?: CreativeDocumentTaskMetadata;
 }
 
+/** 上游编排写进任务 payload 的标签字段；worker 与编排回读它们，本模块只透传。 */
 export interface CreativeDocumentTaskMetadata {
+  /** 固定管线标记；目前只用于片段配方批处理。 */
   pipeline?: "game_promo_clip";
+  /** 一次批处理的 id，同一批的任务共享。 */
   batchId?: string;
+  /** 批次内单个片段的 id。 */
   clipId?: string;
+  /** 目标分集剧本 id。 */
   scriptEpisodeId?: string;
+  /** 目标分镜行 id。 */
   storyboardId?: string;
+  /** 目标视频轨 id。 */
   trackId?: string;
+  /** 两阶段编排的阶段号。 */
   phase?: "phase1" | "phase2";
+  /** 阶段内的子步骤名。 */
   phaseStage?: string;
+  /** 编排步骤名。 */
   stage?: string;
 }
 
+/** 片段配方追加入队输入。 */
 export interface ClipPlanGenerationInput {
+  /** 本次追加的配方条数，必须是 `[PROMO_CLIP_PLAN_MIN_COUNT, PROMO_CLIP_PLAN_MAX_COUNT]` 内的整数。 */
   count: number;
+  /** 用户补充要求，拼进给技能的指令文本。 */
   hint?: string;
+  /** 批次 id，透传给编排。 */
   batchId?: string;
 }
 
@@ -83,7 +123,9 @@ export interface ClipPlanGenerationInput {
  */
 export const DERIVED_ASSETS_NONE_DECLARATION = "无需衍生资产";
 
+/** 创作文档入队的稳定错误：`code` 给客户端，`status` 是对应的 HTTP 状态码。 */
 export class CreativeDocumentTaskError extends Error {
+  /** 记录稳定错误 code 与 HTTP 状态；`message` 与 `code` 相同，便于日志直接看。 */
   constructor(
     readonly code: string,
     readonly status: number,
@@ -94,23 +136,27 @@ export class CreativeDocumentTaskError extends Error {
 }
 
 /**
- * D-02 production_v1 proposal boundary.
+ * D-02 production_v1 的提案提交边界。
  *
- * The planning skill (C) may return a JSON candidate, but it does not own
- * persistence.  These functions are the single D boundary that parses the
- * candidate, checks project-owned source/media references, and commits the
- * complete candidate in one workspace transaction.  The legacy document
- * targets below deliberately keep their existing novel/document prerequisites.
+ * 规划技能可以返回一个 JSON 候选，但它不负责持久化。本文件里的这几个函数是唯一的
+ * 提交边界：解析候选、校验项目内的来源与媒体引用，然后在一个工作区事务里提交完整候选。
+ * 下文的 legacy 文档目标有意保留各自的小说/文档前置条件。
  */
 export interface ProductionPlanValidation {
   plan: CreativePlan;
+  /** 计划的来源类型，取自 `plan.brief.source.kind`。 */
   source: CreativePlan["brief"]["source"]["kind"];
+  /** 计划引用到的锚点 id（素材引用的逻辑锚）。 */
   anchorIds: string[];
+  /** 来源小说 id；只有 novel / mixed 来源才有。 */
   sourceNovelId?: string;
+  /** 来源章节 id；来源不含章节时为空数组。 */
   sourceChapterIds: string[];
+  /** game_promo 场景里被标为真实试玩证明的资产 id，下游据此当可信素材用。 */
   trustedProofAssetIds: string[];
 }
 
+/** 技能可能把计划包在 `{ plan: … }` 里，这里只剥一层包装，不猜其他形状。 */
 function planFromProposal(input: unknown): unknown {
   if (input && typeof input === "object" && !Array.isArray(input) && "plan" in input) {
     return (input as { plan?: unknown }).plan;
@@ -118,7 +164,10 @@ function planFromProposal(input: unknown): unknown {
   return input;
 }
 
-/** Parse the model proposal without reading or changing project state. */
+/**
+ * 只解析模型给的候选，不读也不改项目状态。
+ * 校验失败返回 `invalid_input` 且 `retryable: false`——模型输出本身不合法，重试同一输入没有意义。
+ */
 export function parseProductionPlanProposal(input: unknown): DomainResult<CreativePlan> {
   const parsed = validateCreativePlan(planFromProposal(input));
   if (!parsed.ok) {
@@ -130,6 +179,7 @@ export function parseProductionPlanProposal(input: unknown): DomainResult<Creati
   return domainSuccess(parsed.value);
 }
 
+/** 按项目归属判断某 id 是基础素材还是衍生资产；都不在返回 `null`（视为不可用）。 */
 function planAssetKind(
   db: MarkArtLandDb,
   projectId: string,
@@ -156,6 +206,13 @@ function planAssetKind(
   return null;
 }
 
+/**
+ * 把候选里的引用逐个对回当前项目：项目必须存在且与计划的 `projectId` 一致；novel / mixed
+ * 来源的小说与章节必须属于本项目；每个锚点资产必须存在，带 `candidateId` 时该候选必须已
+ * 成功产出且有文件；game_promo 的真实试玩证明资产也必须存在。
+ *
+ * 只读校验，缺引用返回 `invalid_relation`，不会顺手创建任何文档或工作区。
+ */
 function validatePlanReferences(
   db: MarkArtLandDb,
   projectId: string,
@@ -219,6 +276,7 @@ function validatePlanReferences(
         details: { anchorId: anchor.id, assetId: anchor.assetId },
       });
     }
+    // 锚点指定了候选时，候选必须是同一目标、已成功且有文件——空壳候选不能作为来源。
     if (anchor.candidateId) {
       const candidate = db
         .select({
@@ -276,9 +334,8 @@ function validatePlanReferences(
 }
 
 /**
- * Validate a production_v1 candidate against the current project's owned
- * references.  This remains a read-only operation; no legacy document is
- * created as a side effect of validation.
+ * 校验 production_v1 候选是否只引用当前项目自有、可用的来源与素材。
+ * 只读：校验本身不会顺手创建任何文档。
  */
 export function validateProductionPlanProposal(
   db: MarkArtLandDb,
@@ -291,14 +348,22 @@ export function validateProductionPlanProposal(
   return validatePlanReferences(db, projectId, parsed.value);
 }
 
+/** 提交一份计划候选所需的输入。 */
 export interface CommitProductionPlanProposalInput {
+  /** 模型原始输出，可带 `{ plan }` 包装。 */
   proposal: unknown;
+  /** 幂等键，透传给 `saveCreativePlan` 记账。 */
   requestId: string;
+  /** 批次 id，可选。 */
   batchId?: string;
+  /** 计划快照引用的素材 id，可选。 */
   snapshotRefs?: string[];
 }
 
-/** Commit one validated proposal as a complete plan candidate, atomically. */
+/**
+ * 校验后一次性提交整份计划；`requestId` 必填并作为幂等键。
+ * 校验全部发生在工作区写入之前，因此非法输出既不会提交半份计划，也不会出现只有 Markdown 的成功。
+ */
 export function commitProductionPlanProposal(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -317,9 +382,10 @@ export function commitProductionPlanProposal(
   });
 }
 
-/** Batch alias used by C's bounded model-output runner.  All validation occurs
- * before the workspace write, so malformed output cannot publish a partial
- * plan or a Markdown-only success. */
+/**
+ * 批处理入口的别名：强制要求 `batchId` 后走同一个提交函数。
+ * 校验都在工作区写入之前，所以模型输出有问题时不会发布半份计划，也不会出现只有 Markdown 的成功。
+ */
 export function commitProductionPlanBatch(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -332,26 +398,36 @@ export function commitProductionPlanBatch(
 }
 
 /**
- * Locale-neutral description handle resolved by the client dictionary
- * (`taskDesc_${key}`); the plain `description` stays the English baseline.
+ * 给客户端词典的本地化描述句柄：`key` 对应 `taskDesc_${key}`，`params` 是插值参数；
+ * 纯 `description` 仍是英文基线。
  */
 interface TaskDescriptionSpec {
   key: string;
   params?: Record<string, string | number>;
 }
 
+/** 入队/恢复共用的目标解析结果；`relatedObject` 是 `createOrReuseActive` 判重键的一部分。 */
 interface ResolvedCreativeDocumentTarget {
   target: CreativeDocumentTarget;
+  /** 项目级目标（骨架/策略/片段配方）没有集 id。 */
   episodeId?: string;
+  /** 集号，用于展示文案与 payload；分集目标至少 episodeId 与它有一个能定位到集。 */
   episodeNumber?: number;
   relatedObject: { kind: string; id: string };
+  /** 技能路由解析出的技能名。 */
   skill: string;
+  /** 给技能的指令文本（中文），随 payload 持久化。 */
   task: string;
+  /** 英文基线描述。 */
   description: string;
+  /** 本地化描述句柄；老任务行可能没有。 */
   desc?: TaskDescriptionSpec;
 }
 
-/** Old rows predate payload.desc: rebuild it from the target when params survive. */
+/**
+ * 老任务行没有 `payload.desc` 时按目标重建描述句柄：目标与集号能还原出 key 与参数就还原，
+ * 参数已丢就返回 `undefined`，UI 退回英文 `description`。
+ */
 function legacyDescForTarget(
   target: CreativeDocumentTarget,
   episodeNumber: number | undefined,
@@ -384,6 +460,19 @@ function legacyDescForTarget(
   }
 }
 
+/**
+ * 为某个创作文档目标入队一次生成。
+ *
+ * 幂等性：先校验前置材料与目标是否已有内容，再交给 `createOrReuseActive` 判重
+ * （键 = type + model + relatedObject + payload 稳定序列化，只在同项目 pending/running 里找）。
+ * 分集剧本额外先按目标集判重：episodeId（或老任务的 episodeNumber）命中活动任务就直接复用，
+ * 所以同一集不会有两个剧本任务。复用分支只返回已有任务、不再过入口门禁，因为没有新建行。
+ *
+ * 失败语义：目标已有内容抛 409 `content_exists`；前置材料缺失按 `assertCreativeDocumentPrerequisites`
+ * 的 code 抛错（409/404）；技能路由失败抛 409。
+ * `maxRetries: 0`：首次生成失败不自动重排，重跑会撞上「已有内容」。
+ * 副作用：写入一行任务；把场景解析出的 `workflowNodeId` / `workflowReviewGateId` 一并写进 payload。
+ */
 export function enqueueCreativeDocumentGeneration(
   db: MarkArtLandDb,
   taskCenter: TaskCenter,
@@ -395,6 +484,8 @@ export function enqueueCreativeDocumentGeneration(
   if (!isCreativeDocumentEmpty(db, projectId, resolved)) {
     throw new CreativeDocumentTaskError("content_exists", 409);
   }
+  // 分集剧本的判重键按「目标集」而不是 relatedObject.id：老任务行没有 episodeId、
+  // 只有 episodeNumber，这里两种都兼容，避免同一集被入队两次。
   const activeEpisodeTask =
     resolved.target === "episode_script"
       ? taskCenter
@@ -437,6 +528,15 @@ export function enqueueCreativeDocumentGeneration(
   });
 }
 
+/**
+ * 追加片段配方行；不覆盖已有配方。
+ *
+ * 输入校验：`count` 必须是 `[PROMO_CLIP_PLAN_MIN_COUNT, PROMO_CLIP_PLAN_MAX_COUNT]` 内的整数，
+ * 否则 400；没有骨架工作区抛 409 `world_bible_required`。
+ * 幂等性：先按 payload `target === "clip_plan"` 找活动任务直接复用；新建时的判重键把已有行
+ * id 与条数也写进 payload，所以配方集合变了以后再次点击会新建任务而不是误复用。
+ * `maxRetries: 0`：追加语义不允许自动重跑，避免重复追加。
+ */
 export function enqueueClipPlanGeneration(
   db: MarkArtLandDb,
   taskCenter: TaskCenter,
@@ -484,6 +584,8 @@ export function enqueueClipPlanGeneration(
       desc: { key: "clip_plan_append", params: { count: input.count } },
       target: "clip_plan",
       skill: "promo-clip-plan",
+      // 指令文本是给后台 agent 的硬约束：只追加不覆盖、最多读三次状态、读完立即写回；
+      // 已有配方标题一并给出，避免新行重名。
       task: [
         `追加生成 ${input.count} 条片段配方，不得删除或覆盖已有配方。`,
         `已有配方标题：${existingRows.map((row) => row.title).join("、") || "无"}。`,
@@ -504,6 +606,18 @@ export function enqueueClipPlanGeneration(
   });
 }
 
+/**
+ * 创作文档 worker 的执行入口（由 `workers.ts` 注册为 `creative_document_generation` 的 worker）。
+ *
+ * 幂等性：目标已有内容时（`clip_plan` 除外）直接返回，不重复生成；`clip_plan` 以
+ * 「写入后的行数 > 入队时记录的 `existingRowCount`」作为完成依据。
+ * 写入约束：所有写入都经 `creativeDocumentWriteGuard`，越界写入返回
+ * `background_generation_write_out_of_scope` 并拒绝落库。
+ * 失败语义：完成校验不通过抛 500 `generated_content_missing`；前置材料在执行前再校验一次，
+ * 给的是入队后材料被删掉的场景兜底。本函数不自己重试，错误交给任务中心
+ *（入队时 `maxRetries: 0`，因此通常直接进 failed）。
+ * 取消：`signal` 来自任务中心，技能应在长等待里传递它并及时退出。副作用：写技能产出的业务行。
+ */
 export async function runCreativeDocumentGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
@@ -564,6 +678,7 @@ export async function runCreativeDocumentGeneration(
   }
 }
 
+/** 从任务 payload 解析目标；缺失或非法返回 `undefined`（展示层判断用，不抛错）。 */
 export function creativeDocumentTargetFromTask(task: TaskRow): CreativeDocumentTarget | undefined {
   const parsed = CreativeDocumentTarget.safeParse(task.payload?.target);
   return parsed.success ? parsed.data : undefined;
@@ -601,6 +716,13 @@ function workflowSkillFor(
   throw new CreativeDocumentTaskError("skill_route_miss", 409);
 }
 
+/**
+ * 把入队输入解析成任务要素：目标对象、技能名、指令文本与描述句柄。
+ *
+ * 分集剧本（`episode_script`）自己挑集：优先入参指定的集（不存在抛 404），否则挑第一个
+ * 内容为空的集，都没有就用下一个可用集号——不会覆盖已写好的剧本。其余分集目标必须给
+ * `episodeId`，找不到抛 404 `episode_not_found`。技能名一律经 `workflowSkillFor` 路由。
+ */
 function resolveCreativeDocumentTarget(
   db: MarkArtLandDb,
   projectId: string,
@@ -649,6 +771,7 @@ function resolveCreativeDocumentTarget(
     if (input.episodeId && !requested) {
       throw new CreativeDocumentTaskError("episode_not_found", 404);
     }
+    // 指定了集就用它；否则选第一个空剧本的集，都填满了才用下一个新集号。
     const empty = requested ?? episodes.find((episode) => episode.content.trim().length === 0);
     const episodeNumber =
       empty?.episode ?? nextAvailableEpisode(episodes.map((episode) => episode.episode));
@@ -730,10 +853,14 @@ function resolveCreativeDocumentTarget(
   };
 }
 
+/**
+ * 重试/恢复路径从持久化的任务行重建目标解析结果：`payload.desc` 按原样读回，
+ * 老任务行没有 `desc` 时按目标与集号重建。
+ * 关键字段缺失或 payload 形状不对时抛 400 `invalid_creative_document_task`（行损坏，不猜）。
+ */
 function resolvedTargetFromTask(task: TaskRow): ResolvedCreativeDocumentTarget {
   const target = CreativeDocumentTarget.safeParse(task.payload?.target);
-  // Retry/resume paths rebuild the resolved target from the persisted row; the
-  // stored desc handle rides in the payload exactly as it was created.
+  // 重试/恢复要复用创建时存的 desc 句柄，保证任务中心展示的文案不变。
   const desc = (() => {
     const raw = task.payload?.desc;
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
@@ -777,14 +904,11 @@ function resolvedTargetFromTask(task: TaskRow): ResolvedCreativeDocumentTarget {
 }
 
 /**
- * The seed the project-level planning documents are generated from.
+ * 项目级规划文档的原料来源判据。
  *
- * A novel-sourced scenario (comic_drama) must have chapter events before the
- * skeleton can be written — that is the material being adapted. A brief-sourced
- * scenario has no novel at all, so demanding chapter events would make its
- * first document permanently un-generatable; its seed is the project brief
- * (`projects.intro`), which the per-turn project context already carries into
- * the model.
+ * 小说来源场景（comic_drama）必须先有章节事件才能写骨架——那才是被改编的素材；
+ * brief 来源的场景根本没有小说，若也要求章节事件，它的第一份文档就永远生成不了；
+ * brief 来源的原料是项目简介（`projects.intro`），每轮的项目上下文本来就带着它。
  */
 function assertSourceMaterial(db: MarkArtLandDb, projectId: string): void {
   const project = db
@@ -810,6 +934,12 @@ function assertSourceMaterial(db: MarkArtLandDb, projectId: string): void {
   }
 }
 
+/**
+ * 入队与执行共用的前置材料校验：按目标逐级要求骨架 → 改编策略 → 分集剧本 →
+ * 导演计划（视听方案可替代）/本集基础资产 → 分镜表。
+ * 缺什么抛对应的 409 code；分集行不存在抛 404 `episode_not_found`。
+ * 入队时挡住幽灵任务，执行前再跑一次兜底「入队后材料被删」。
+ */
 function assertCreativeDocumentPrerequisites(
   db: MarkArtLandDb,
   projectId: string,
@@ -900,6 +1030,11 @@ function assertCreativeDocumentPrerequisites(
   }
 }
 
+/**
+ * 目标是否还没有内容（空 = 允许首次生成）。`clip_plan` 例外：永远返回 false，
+ * 它按追加语义处理，空工作区也能再追加。内容类判断都 trim 后比较（纯空白视为没有内容），
+ * 计数类只看行数。
+ */
 function isCreativeDocumentEmpty(
   db: MarkArtLandDb,
   projectId: string,
@@ -924,6 +1059,10 @@ function isCreativeDocumentEmpty(
   }
 }
 
+/**
+ * 目标是否已经产出结果。除衍生资产外，「不再为空」即完成；分镜表还要求表文档存在
+ * （有分镜行但没表文档不算完成）。衍生资产走三分支契约，见下面的注释。
+ */
 function isCreativeDocumentComplete(
   db: MarkArtLandDb,
   projectId: string,
@@ -948,6 +1087,12 @@ function isCreativeDocumentComplete(
   );
 }
 
+/**
+ * 后台技能写入的唯一闸门：返回 `null` 放行，否则返回拒绝 code 字符串。
+ * 放行条件都是「写入类型与目标匹配」且（分集目标）`scriptEpisodeId` / `episode` 指向目标集；
+ * 首次生成目标在已有内容时返回 `content_exists`（技能重跑不会覆盖旧文档）；
+ * 其余一律 `background_generation_write_out_of_scope`。
+ */
 function creativeDocumentWriteGuard(
   db: MarkArtLandDb,
   projectId: string,
@@ -1022,6 +1167,10 @@ function creativeDocumentWriteGuard(
   return "background_generation_write_out_of_scope";
 }
 
+/**
+ * 项目级工作区某类正文（trim 后）；没有行或内容为空白都返回空串，
+ * 调用方只用空串表示「没有内容」。
+ */
 function workspaceContent(db: MarkArtLandDb, projectId: string, kind: string): string {
   return (
     db
@@ -1033,6 +1182,10 @@ function workspaceContent(db: MarkArtLandDb, projectId: string, kind: string): s
   );
 }
 
+/**
+ * 分集正文（trim 后）：优先用 `episodeId` 定位；老任务行没有 id 时回落到集号。
+ * 两者都取不到返回空串。
+ */
 function episodeContent(
   db: MarkArtLandDb,
   projectId: string,
@@ -1057,6 +1210,7 @@ function episodeContent(
   return row?.content.trim() ?? "";
 }
 
+/** 某集某类制作工作区正文（trim 后）；没有集 id 视为没有内容，返回空串。 */
 function episodeWorkspaceContent(
   db: MarkArtLandDb,
   projectId: string,
@@ -1100,6 +1254,7 @@ function episodeDerivedAssetLinkCount(
     .all().length;
 }
 
+/** 本集分镜行数；没有集 id 返回 0（空集视为可生成）。 */
 function storyboardCount(
   db: MarkArtLandDb,
   projectId: string,
@@ -1114,10 +1269,9 @@ function storyboardCount(
 }
 
 /**
- * Background creative tasks already know the object they are producing. Pass
- * that object to workflow routing explicitly; otherwise an episode id alone
- * is interpreted as the script-episode target, which routes production skills
- * back to the clip-script stage in scenario-aware workflows.
+ * 后台创作任务已经知道自己要产出什么对象，所以显式把对象传给工作流路由；
+ * 否则技能只拿到一个 episodeId，会被当成 `script_episode` 目标，在按场景编排的工作流里
+ * 把生产类技能路由回剧本阶段。
  */
 function workflowTargetForBackgroundSkill(
   target: ResolvedCreativeDocumentTarget,

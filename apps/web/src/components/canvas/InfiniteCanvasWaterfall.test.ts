@@ -1,3 +1,16 @@
+/**
+ * 瀑布视图的装配聚合测试：视图切换行为，以及设计文档里 B1–B10 的十条回归不变量。
+ *
+ * 为什么驱动纯模块而不是直接挂 `InfiniteCanvas`：挂它要 `QueryClientProvider`、i18n 与 `useChat` 几套上下文，
+ * 还得把五个查询与一堆 mutation 全 mock 掉。这里改用两条路：
+ *  - 能纯函数化的行为（视图模式、归组排序、关系高亮、窗口化）直接驱动 `InfiniteCanvas.tsx` 调用的那几个
+ *    模块，fixture 照设计文档验收走查的形状搭：两个场景、一对基础/衍生资产、一个跨场景复用的资产、一个
+ *    未分配资产、若干分镜与轨道；
+ *  - 没有纯函数等价物的交互（框选、键盘删除、双击灯箱、批量按钮、Agent 命令条、promoMode 列、既有的
+ *    positions/viewport 保存器）按源码 tripwire 验证，用例名里已标出。
+ * 注意：`infiniteCanvasSource` 在模块加载时读一次整份文本。
+ * 来源：`docs/designs/2026-08-12-无限画布瀑布视图.md`。
+ */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -8,22 +21,6 @@ import { projectWaterfallItems } from "./canvasViewModel";
 import { mergeLayoutBlob, parseViewPrefs } from "./canvasViewPreferences";
 import { groupWaterfallItems } from "./canvasWaterfallGrouping";
 import { layoutWaterfall, sliceVisibleEdges } from "./canvasWaterfallLayout";
-
-/*
- * E05 assembly aggregation: view-switch behavior + the ten B1–B10 regression
- * invariants (D-020). This repo has no @testing-library/react or jsdom
- * environment (see the other component test files for the same convention),
- * so InfiniteCanvas.tsx itself cannot be mounted here. Instead:
- *  - view-mode / grouping / highlight / windowing behavior is verified by
- *    driving the exact pure modules InfiniteCanvas.tsx calls, using a
- *    fixture shaped like the charter's acceptance walkthrough (2 scenes, a
- *    base+derived asset pair, an asset reused across scenes, an unassigned
- *    asset, several storyboards/tracks).
- *  - interactions with no pure-function equivalent (marquee, keyboard
- *    delete, lightbox double-click, batch buttons, Agent bar, promoMode
- *    columns, the existing positions/viewport saver) are verified as source
- *    tripwires against InfiniteCanvas.tsx, explicitly labeled as such.
- */
 
 const infiniteCanvasSource = readFileSync(
   fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
@@ -47,7 +44,7 @@ function fixture(): { items: WaterfallItemInput[]; edges: WaterfallEdgeInput[] }
       createdAt: 150,
       name: "Hero (hurt)",
     },
-    { id: "as:prop", kind: "asset" as const, createdAt: 50, name: "Prop" }, // referenced in both scenes
+    { id: "as:prop", kind: "asset" as const, createdAt: 50, name: "Prop" }, // 两个场景都引用它
     { id: "as:orphan", kind: "asset" as const, createdAt: 10, name: "Unused concept art" },
     { id: "tr:1", kind: "track" as const, order: 0, createdAt: 0 },
   ];

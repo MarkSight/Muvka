@@ -1,3 +1,23 @@
+/**
+ * 系统级配置的写入口：provider 连接行、用户自定义 provider 定义、全局模型绑定与
+ * ComfyUI workflow 文件行。
+ *
+ * 数据通道：`/api/providers/*`（admin）与 `/api/me/providers/*`（普通用户）→ 本模块 →
+ * `providerConfigs`、`personalProviderDefinitions`、`modelBindings`、`comfyApiFiles`；
+ * 读取由 `connectionStatus`、`providerDefinitions`、`comfyAdapt` 负责。
+ * 隔离（D-024）：admin 路径只触达 `userId IS NULL` 的系统行，没有管理员旁路；
+ * 个人行必须带 `userId`。没有任何一次写入允许跨用户改别人的行 —— 别人的 id 与不存在的 id
+ * 都按同一种「找不到」返回。
+ * 幂等：provider 连接按 `(providerId, userId)` 一条；模型绑定按 `(kind, slot)` 一条；
+ * ComfyUI workflow 行按内容寻址的稳定 id 复用；删除不存在的行是空操作。
+ * 并发：个人定义的更新用 `revision` 做乐观锁，读后写不一致就抛 `PersonalProviderRevisionConflict`。
+ * 不变量：本文件同时是 `providerConfigs`、`personalProviderDefinitions`、`comfyApiFiles` 的
+ * 写 owner（见 `dataObjects/ownership.ts`），`modelBindings` 见 providers 聚合。被
+ * `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：注释里不得
+ * 出现调用形态的表写入；被 `scripts/security-policy.test.mjs` 扫描，要求文件里出现
+ * `sealProviderInputValues`（凭证写入必须经过它）。
+ */
+
 import { createHash } from "node:crypto";
 import {
   type MarkArtLandDb,
@@ -25,10 +45,8 @@ import {
 } from "../secrets";
 
 /**
- * Content-addressed identity for a ComfyUI workflow row: the same
- * (kind, name, json) re-imported into a clean database deterministically
- * lands on the same id, so re-registration never orphans frozen workflow
- * references (D-004). Rows created before this scheme keep their ids.
+ * 行内容的稳定 id：同样的 `(kind, name, json)` 重复导入到干净库时会落在同一个 id 上，
+ * 重新注册不会让已冻结的 workflow 引用变成孤儿（D-004）。这个方案之前建的行保留原 id。
  */
 export function comfyWorkflowStableId(kind: string, name: string, json: string): string {
   return `cwf_${createHash("sha256")
@@ -37,7 +55,7 @@ export function comfyWorkflowStableId(kind: string, name: string, json: string):
     .slice(0, 16)}`;
 }
 
-/** Saving connection inputs whose merged values still miss a required input. */
+/** 合并后的连接值仍缺必填项时抛出；`keys` 是缺的输入键，路由据此提示要补哪些字段。 */
 export class MissingRequiredProviderInputs extends Error {
   constructor(readonly keys: string[]) {
     super("missing_required_inputs");
@@ -45,31 +63,32 @@ export class MissingRequiredProviderInputs extends Error {
 }
 
 /**
- * `ownerId=null` writes the system-tier row (admin's shared connection,
- * unchanged behavior). A non-null `ownerId` writes that user's personal
- * override row — `/api/me/providers/*` is the only caller that passes one.
- * Both `/api/providers/*` (admin) and `/api/me/providers/*` call this same
- * function so there is exactly one write owner for provider_configs.
+ * 按 `(providerId, userId)` upsert 一条 provider 连接。
  *
- * `def` is typed as the generic `ProviderDef` (not the built-in literal union)
- * because a personal definition built from a user's own submission is a
- * first-class provider here — it flows through the same sealing, masking and
- * required-input checks as a built-in one.
+ * `ownerId = null` 写系统行（admin 的共享连接，行为不变）；非 null 写该用户的个人覆盖行 ——
+ * 只有 `/api/me/providers/*` 会传。admin 与个人两条路由都走这个函数，`provider_configs`
+ * 因此只有一个写 owner（D-024）。
+ *
+ * `def` 声明为通用的 `ProviderDef`（而不是内置字面量联合）：用户自己提交生成的个人定义在这里
+ * 与内置定义同级，走同一套封存、掩码与必填检查。
  */
 export function upsertProviderConfig(
   db: MarkArtLandDb,
   def: ProviderDef,
   patch: {
     enabled?: boolean;
+    /** 提交的连接值；没列出的键保留已存值，密钥经 `sealProviderInputValues` 封存。 */
     inputValues?: Record<string, string>;
-    /** Explicit clear of declared input keys (e.g. a saved password). */
+    /** 显式清空已声明的输入键（例如用户删掉了保存的密码）。 */
     clearKeys?: readonly string[];
     enabledModels?: string[];
+    /** 并发覆盖；null 表示回退 provider 定义里的默认值。 */
     concurrency?: number | null;
+    /** 每分钟请求上限覆盖；null 表示回退定义默认。 */
     rateLimitPerMin?: number | null;
   },
   ownerId: string | null = null,
-  /** Pre-generated config id, so the caller can seal secrets inside its own transaction. */
+  /** 预生成的 config id，让调用方能在自己的事务里先封存密钥。 */
   configId?: string,
 ) {
   const ownerClause = ownerId
@@ -82,9 +101,8 @@ export function upsertProviderConfig(
     .get();
   const savingValues = patch.inputValues !== undefined || patch.clearKeys !== undefined;
   if (existing) {
-    // Stored rows keep secrets as refs, so credential changes are only visible
-    // on hydrated values. Snapshot BEFORE the new secret is written under the
-    // same ref, then compare after.
+    // 库里存的是密钥引用，只有 hydrate 之后才看得出凭证变没变：先在新密钥写入同一个引用之前
+    // 取一次指纹，写完再比。
     const beforeFingerprint = providerInputValuesFingerprint(
       hydrateProviderConfig({ inputValues: existing.inputValues }).inputValues,
     );
@@ -98,9 +116,8 @@ export function upsertProviderConfig(
         })
       : undefined;
     if (inputValues !== undefined) assertRequiredInputs(def, inputValues, patch.clearKeys);
-    // A credential change voids the stored connection-test verdict — the old
-    // result must not keep validating the new values. An enable toggle does
-    // the same: the verdict predates a state change the user just made.
+    // 凭证变了、或调用方动了启用开关，都要作废已存的连通性测试结论：旧结论不能继续给
+    // 新值或新状态背书。
     const credentialsChanged =
       (inputValues !== undefined &&
         providerInputValuesFingerprint(hydrateProviderConfig({ inputValues }).inputValues) !==
@@ -141,16 +158,13 @@ export function upsertProviderConfig(
       })
       .run();
   }
-  // The global default binding only needs to stay valid against the system
-  // tier (every user's fallback) — a personal-tier write must not perturb it.
+  // 全局默认绑定只需要对系统层（所有用户共用的回退）成立，个人层的写入不能牵动它。
   if (!ownerId) repairInvalidDefaultModelBindings(db);
 }
 
 /**
- * Required inputs are checked against the MERGED values (submitted ∪ saved),
- * so re-saving just the base URL keeps an already-stored API key valid. Keys
- * explicitly cleared in the same call are exempt — the removal is intentional
- * and must not be silently kept.
+ * 必填项按合并后的值检查（提交值 ∪ 已存值），所以只改 base URL 的重存不会把已存的 API key
+ * 判成缺失。同一次调用里被显式清掉的键例外 —— 清空是用户的本意，不能又被静默保留。
  */
 function assertRequiredInputs(
   def: ProviderDef,
@@ -164,13 +178,20 @@ function assertRequiredInputs(
   if (missing.length > 0) throw new MissingRequiredProviderInputs(missing);
 }
 
-/** Idempotent: deleting a row that doesn't exist (already gone, or never existed) is a no-op. */
+/**
+ * 删除一条个人 provider 连接。幂等：行不存在（已经删过或从没建过）是空操作。
+ * 只按 `(providerId, ownerId)` 删，不动系统行。
+ */
 export function deleteProviderConfig(db: MarkArtLandDb, providerId: string, ownerId: string): void {
   db.delete(providerConfigs)
     .where(and(eq(providerConfigs.providerId, providerId), eq(providerConfigs.userId, ownerId)))
     .run();
 }
 
+/**
+ * 写全局默认模型绑定：`(projectId IS NULL, kind, slot)` 上一条。
+ * 已存在就改 provider/模型，不存在就按 `bnd` 前缀新生成 id；两种情况的调用方都不用先查。
+ */
 export function upsertGlobalModelBinding(
   db: MarkArtLandDb,
   input: {
@@ -202,13 +223,19 @@ export function upsertGlobalModelBinding(
       .run();
 }
 
+/**
+ * 登记一个导入的 ComfyUI workflow 文件行，状态从 `adapting` 开始。
+ *
+ * 幂等：id 由内容寻址得到（见 {@link comfyWorkflowStableId}），同一 `(kind, name, json)`
+ * 重复导入复用既有行，只把状态重置回 `adapting` 并清掉上次的失败原因 —— 否则每次重新导入都
+ * 会造出新 id，让已冻结的请求引用变成孤儿（D-004）。
+ */
 export function createComfyWorkflowFile(
   db: MarkArtLandDb,
   input: { name: string; kind: "image" | "video" | "audio"; json: string },
 ) {
-  // Content-addressed identity: re-importing the same workflow (same kind,
-  // name and json) reuses the row instead of minting a second id that would
-  // silently orphan every frozen request pinned to the original (D-004).
+  // 内容寻址：同一个 workflow（kind、name、json 都相同）重复导入复用既有行，
+  // 不另铸 id —— 新 id 会让钉在原行上的冻结请求静默变成孤儿（D-004）。
   const id = comfyWorkflowStableId(input.kind, input.name, input.json);
   const existing = db.select().from(comfyApiFiles).where(eq(comfyApiFiles.id, id)).get();
   if (existing) {
@@ -222,22 +249,25 @@ export function createComfyWorkflowFile(
   db.insert(comfyApiFiles).values(row).run();
   return row;
 }
+
+/** 把 workflow 行标成适配失败并记下原因；供适配流程在解析或试跑失败时调用。 */
 export function failComfyWorkflowFile(db: MarkArtLandDb, id: string, reason: string) {
   db.update(comfyApiFiles)
     .set({ status: "failed", errorReason: reason })
     .where(eq(comfyApiFiles.id, id))
     .run();
 }
+
+/** 删除 workflow 行，返回实际删除的行数（0 表示行本来就不在）。 */
 export function deleteComfyWorkflowFile(db: MarkArtLandDb, id: string) {
   return db.delete(comfyApiFiles).where(eq(comfyApiFiles.id, id)).run().changes;
 }
 
-/* ── personal provider definitions (D-006) ─────────────────────────────── */
+/* ── 个人 provider 定义（D-006） ───────────────────────────────────────── */
 
 /**
- * A submitted create whose `requestId` is already stored. When the stored body
- * matches the new one this is a retry (idempotent success); when it differs it
- * is a genuine conflict — the client reused a retry key for a different form.
+ * 提交的创建请求里 `requestId` 已经存过。存的那份内容与新的一致就是重试（幂等成功），
+ * 不一致则是真冲突 —— 客户端拿同一个重试键提交了另一份表单。
  */
 export class PersonalProviderRequestConflict extends Error {
   constructor(readonly providerId: string) {
@@ -245,18 +275,25 @@ export class PersonalProviderRequestConflict extends Error {
   }
 }
 
-/** A submitted update whose `expectedRevision` no longer matches the row. */
+/** 提交的更新里 `expectedRevision` 与行上的 `revision` 对不上（乐观锁失败），路由回 409。 */
 export class PersonalProviderRevisionConflict extends Error {
+  /**
+   * 冲突时把库里的真实版本带出事务回调，路由据此回 409 并让客户端刷新后重试。
+   */
   constructor(
     readonly providerId: string,
+    /** 库里当前版本，供客户端刷新后重试。 */
     readonly currentRevision: number,
   ) {
     super("revision_conflict");
   }
 }
 
-/** A submitted create whose model id collides with another of the user's definitions. */
+/** 提交的创建里某个模型 id 与该用户另一个定义里的重了（D-002 的裸模型名歧义）。 */
 export class PersonalProviderModelConflict extends Error {
+  /**
+   * 带上冲突另一方的定义 id 与占用它的 `(kind, modelName)`，路由据此告诉用户该改哪个模型。
+   */
   constructor(
     readonly providerId: string,
     readonly kind: string,
@@ -266,7 +303,7 @@ export class PersonalProviderModelConflict extends Error {
   }
 }
 
-/** A write aimed at a personal definition that this user does not own. */
+/** 写一个不属于当前用户的个人定义；按「找不到」上报，不确认别人的 id 是否存在。 */
 export class PersonalProviderNotFound extends Error {
   constructor(readonly providerId: string) {
     super("unknown_provider");
@@ -283,9 +320,9 @@ export interface PersonalProviderDefinitionInput {
 }
 
 /**
- * True when a stored row's definition is byte-identical to the candidate, so a
- * resubmitted form is recognised as the same submission rather than a new one.
- * Comparisons use a stable key order rather than object identity.
+ * 存量行的定义与候选是否逐字节相同（用于把重新提交的表单认成同一次提交而不是新的）。
+ * 比较用稳定的键序，不看对象身份；`id` 两侧都排除，因为存量行的 payload 在写入时被换成了
+ * 当时铸出的 id。
  */
 function sameDefinitionIgnoringId(stored: unknown, candidate: ProviderDef): boolean {
   const { id: _storedId, ...rest } = (stored ?? {}) as Record<string, unknown>;
@@ -293,6 +330,7 @@ function sameDefinitionIgnoringId(stored: unknown, candidate: ProviderDef): bool
   return stableJson(rest) === stableJson(candidateRest);
 }
 
+/** 按递归排好键序（数组保持顺序）序列化，供上面的等价比较使用。 */
 function stableJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
@@ -303,16 +341,14 @@ function stableJson(value: unknown): string {
 }
 
 /**
- * Create a personal definition AND its disabled connection row in ONE
- * transaction (D-006). Either both land or neither does: a half-written
- * definition would advertise a provider whose credential row is missing, and
- * the user's retry could then mint a duplicate.
+ * 在同一个事务里创建个人定义和它那条默认 `disabled` 的连接行（D-006）。要么都成，要么都不成：
+ * 只写了一半的定义会对外宣称一个没有凭证行的 provider，用户重试还会再铸一个重复行。
  *
- * The same `(userId, requestId)` with the same body returns the original row
- * (a form retry after a lost response); with a different body it throws
- * {@link PersonalProviderRequestConflict}. The requestId is NEVER the provider
- * id — the id is minted here with the `personal_` prefix so a personal
- * definition can never shadow a built-in one.
+ * 幂等：`(userId, requestId)` 相同且内容相同就返回原行（丢了响应的表单重试）；内容不同抛
+ * {@link PersonalProviderRequestConflict}。
+ * 约束：`requestId` 永远不当 provider id —— id 在这里用 `personal_` 前缀铸出，个人定义因此
+ * 不可能顶掉内置定义。模型 id 与该用户其他定义冲突时抛
+ * {@link PersonalProviderModelConflict}，内置定义不参与（它们不属于任何用户，也改不了）。
  */
 export function createPersonalProviderDefinition(
   db: MarkArtLandDb,
@@ -321,7 +357,7 @@ export function createPersonalProviderDefinition(
     requestId: string;
     definition: ProviderDef;
     capabilities: readonly string[];
-    /** Connection values; secrets are sealed into the existing secret store. */
+    /** 连接值；密钥经 `sealProviderInputValues` 封存进既有密钥存储，行里只留引用。 */
     inputValues?: Record<string, string>;
     enabled?: boolean;
   },
@@ -337,9 +373,8 @@ export function createPersonalProviderDefinition(
     )
     .get();
   if (existing) {
-    // The stored payload was re-keyed to the minted id, so the comparison
-    // ignores `id` — a retry of the same form must be recognised as the same
-    // submission, not a conflicting one.
+    // 存量 payload 写入时已被换成铸出的 id，比较要忽略 `id`：同一份表单的重试必须认成同一次
+    // 提交，而不是冲突。
     if (!sameDefinitionIgnoringId(existing.definition, input.definition)) {
       throw new PersonalProviderRequestConflict(existing.id);
     }
@@ -361,17 +396,13 @@ export function createPersonalProviderDefinition(
   const providerId = newId(PERSONAL_PROVIDER_ID_PREFIX.slice(0, -1));
   const configId = newId("pcf");
   const timestamp = now();
-  // The caller builds the runtime definition before the id exists, so the
-  // placeholder id is replaced here with the one actually minted. Both the
-  // stored payload and the credential row must carry it: the resolver rejects
-  // a row whose payload id and row id disagree, and a mismatched credential row
-  // would leave the connection permanently "not configured".
+  // 调用方在建 id 之前就组装了运行时定义，这里把占位 id 换成真正铸出的那个：存量 payload 与
+  // 凭证行都要带上它 —— 解析器会拒绝 payload id 与行 id 不一致的行，凭证行对不上则会让连接
+  // 永远停在「未配置」。
   const definition: ProviderDef = { ...input.definition, id: providerId };
 
-  // D-002: a model id may not be claimed by two of this user's definitions
-  // under two different categories — a bare `modelName` reference (the legacy
-  // `enabledModels` semantic) would otherwise be ambiguous. Built-in
-  // definitions are out of scope: they belong to no user and cannot be edited.
+  // D-002：同一个模型 id 不能挂在同一用户的两个分类下 —— 裸 `modelName` 引用（旧
+  // `enabledModels` 的语义）否则就分不清指谁。内置定义不在范围内：它们不属于任何用户，也不能编辑。
   const siblings: ExistingPersonalModelRef[] = [];
   for (const row of db
     .select({
@@ -429,12 +460,10 @@ export function createPersonalProviderDefinition(
 }
 
 /**
- * Optimistic-lock update of a personal definition. `expectedRevision` must
- * match the stored row or nothing is written and the caller answers 409 — two
- * open editors cannot silently overwrite each other.
+ * 个人定义的乐观锁更新。`expectedRevision` 与存量行不一致就什么都不写，由调用方回 409 ——
+ * 两个打开的编辑器不能互相静默覆盖。
  *
- * Only this definition's own row changes; the credential row keeps its id, so
- * a model edit never invalidates the user's saved API key.
+ * 只改定义自己的行，凭证行保持原 id：改模型不会让用户已保存的 API key 失效。
  */
 export function updatePersonalProviderDefinition(
   db: MarkArtLandDb,
@@ -452,8 +481,7 @@ export function updatePersonalProviderDefinition(
     .where(eq(personalProviderDefinitions.id, input.providerId))
     .get();
   if (!existing || existing.userId !== input.userId) {
-    // A row owned by someone else is reported exactly like a missing one, so
-    // the endpoint never confirms that another user's id exists.
+    // 别人的行与不存在的行报同一种错：接口不确认另一个用户的 id 存在。
     throw new PersonalProviderNotFound(input.providerId);
   }
   if (existing.revision !== input.expectedRevision) {
@@ -479,6 +507,8 @@ export function updatePersonalProviderDefinition(
     )
     .run().changes;
   if (changes !== 1) {
+    // 上面读过版本，这里仍把版本写进条件：并发更新会在这一步落空，再读一次当前版本回报冲突，
+    // 而不是把别人的新版本盖掉。
     const current = db
       .select({ revision: personalProviderDefinitions.revision })
       .from(personalProviderDefinitions)
@@ -490,13 +520,13 @@ export function updatePersonalProviderDefinition(
 }
 
 /**
- * Remove a personal definition, its credential row and its discovery cache
- * entries atomically. Deleting an object that is already gone is a no-op (the
- * route answers 204); another user's id is reported as unknown.
+ * 在一个事务里删掉个人定义、它的凭证行与发现缓存项。
  *
- * Reference protection (bound defaults, project bindings, live tasks, external
- * files) is checked by the route BEFORE calling this, so a definition that is
- * still in use never reaches here.
+ * 幂等：对象已经不存在时返回 `{ deleted: false }`（路由回 204）；别人的 id 抛
+ * `PersonalProviderNotFound`，与不存在的 id 同一种上报。
+ * 引用保护（已绑定的默认值、项目绑定、在跑的任务、外部文件）由路由在调用之前检查，
+ * 所以还在被使用的定义不会走到这里。
+ * 事务内顺序固定：先删凭证行、再删定义行，最后清发现缓存并写墓碑。
  */
 export function deletePersonalProviderDefinition(
   db: MarkArtLandDb,
@@ -528,15 +558,12 @@ export function deletePersonalProviderDefinition(
         ),
       )
       .run();
-    // Discovery listings are keyed by providerId: a deleted definition must not
-    // leave a cached listing behind for a future row that reuses the name.
+    // 发现缓存按 providerId 存：删掉的定义不能留下缓存，否则将来同名的行会读到旧列表。
     db.$client
       .prepare("DELETE FROM settings WHERE key LIKE ?")
       .run(`model_discovery:${input.providerId}:%`);
-    // Tombstone owned by this user. It is what makes a REPEAT delete of your
-    // own already-removed connection an idempotent 204 while another user's id
-    // still answers 404 — the two cases are otherwise indistinguishable once
-    // the row is gone. It carries no definition and no credential.
+    // 属于本人的墓碑。它让「重复删除自己已经删掉的连接」保持幂等 204，而别人的 id 仍然 404 ——
+    // 行没了之后这两种情况本来无法区分。墓碑里不带定义也不带凭证。
     db.$client
       .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")
       .run(deletedDefinitionSettingsKey(input.userId, input.providerId), String(now()));
@@ -544,12 +571,12 @@ export function deletePersonalProviderDefinition(
   return { deleted: true };
 }
 
-/** Settings key that records "this user already deleted this definition". */
+/** `settings` 里记「该用户已删掉这个定义」的键。 */
 export function deletedDefinitionSettingsKey(userId: string, providerId: string): string {
   return `deleted_provider_definition:${userId}:${providerId}`;
 }
 
-/** True when this user previously deleted this definition (repeat-delete → 204). */
+/** 该用户此前是否删过这个定义（是则重复删除回 204）。非个人 id 直接 false。 */
 export function definitionWasDeletedBy(
   db: MarkArtLandDb,
   providerId: string,
@@ -563,7 +590,7 @@ export function definitionWasDeletedBy(
   );
 }
 
-/** Ownership check used by the route before any cross-user decision. */
+/** 路由在任何跨用户判断之前用它确认归属；非个人 id 一律 false。 */
 export function definitionIsOwnedBy(
   db: MarkArtLandDb,
   providerId: string,

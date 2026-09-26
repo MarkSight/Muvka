@@ -1,3 +1,19 @@
+/**
+ * 场景模块 K-01：游戏推广片（`game_promo`）的专业语义校验与生产需求声明。
+ *
+ * 三条产品规则（K-01 设计口径；本模块只实现后两条的校验）：
+ *   - 一条片子只有一个主卖点；
+ *   - 真实玩法证明镜头必须绑定可信采集素材，概念镜头不得携带玩法证明素材；
+ *   - 状态为 `unknown` 的事实不得出现在发售/预约类表述里（不知道就保持不知道），
+ *     世界观设定（world-bible）是可选用上下文，不是硬前置。
+ *
+ * 声明的三个阶段步骤：`validate`（场景 → 场景级素材规则 → 事实规则，逐条短路）、
+ * `planRequirements`（proof 分组改为从采集素材直接合成）、`qualityRequirements`（四条质量需求）。
+ *
+ * 边界：纯计算，不起任务、不写计划。与 `gamePromoVariantsModule` 组合后由
+ * `productionScenarioRegistry` 注册到 `game_promo` 场景。
+ * 来源：K-01，`docs/backlogs/2026-09-06-unified-creation/K-backlog.md`。
+ */
 import {
   type CreativePlan,
   type PlanValidation,
@@ -9,20 +25,15 @@ import {
   productionOk,
 } from "@markartland/shared";
 
-/**
- * K-01 — game promo professional module.
- *
- * One film has ONE primary selling point. Real gameplay proof scenes must be
- * backed by trusted captures and are composed, never re-generated; concept
- * scenes may be AI-generated but must never masquerade as gameplay. Unknown
- * dates/links stay unknown — the module refuses to dress them as facts.
- * The world-bible is optional context, never a hard prerequisite.
- */
-
+/** 把错误列表包成失败的 `PlanValidation`；`warnings` 恒为空。 */
 function fail(errors: PlanValidationIssue[]): PlanValidation {
   return { valid: false, errors, warnings: [] };
 }
 
+/**
+ * 游戏推广片场景模块。场景必须是 `game_promo`，其余场景一律 `invalid_input`。
+ * `planRequirements` 里 proof 分组被强制改成 `mode: "text"`——它走合成而不是生成。
+ */
 export const gamePromoModule: ScenarioProductionModule = {
   scenario: "game_promo",
   validate(plan, sources) {
@@ -30,6 +41,7 @@ export const gamePromoModule: ScenarioProductionModule = {
       return productionOk(fail([{ code: "invalid_input", message: "non game_promo plan" }]));
     }
     const errors: PlanValidationIssue[] = [];
+    // trustedAssetIds 的键即可信素材 id 集合；值是该素材的内容 hash
     const trusted = new Set(Object.keys(sources.trustedAssetIds));
 
     for (const scene of plan.story.scenes) {
@@ -53,7 +65,7 @@ export const gamePromoModule: ScenarioProductionModule = {
       }
     }
 
-    // Unknown launch dates/links must stay unknown, never rendered as facts.
+    // 未确定的上线日期/链接必须保持 unknown，绝不当作事实渲染
     for (const fact of plan.facts) {
       if (fact.status === "unknown") {
         const claimsLaunch = /上线|发售|预约|release|launch|pre-?register/i.test(
@@ -99,6 +111,7 @@ export const gamePromoModule: ScenarioProductionModule = {
         groupId: group.id,
         mode: isProof ? ("text" as const) : group.mode,
         requiresTrustedMedia: isProof,
+        // 只保留计划里真实存在的锚点 id
         requiredAnchorIds: group.anchorIds.filter((anchorId) =>
           plan.anchors.some((anchor) => anchor.id === anchorId),
         ),
@@ -123,6 +136,7 @@ export const gamePromoModule: ScenarioProductionModule = {
         details: {},
       };
     }
+    // 按「分组镜头落在哪些场景」把分组分成 proof 与 concept 两类，分别挂不同的质量需求
     const proofSceneIds = plan.story.scenes
       .filter((scene) => scene.kind === "real_gameplay_proof")
       .map((scene) => scene.id);

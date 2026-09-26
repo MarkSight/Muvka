@@ -1,12 +1,8 @@
 /**
- * Tests for the single authoritative projects client owner (T-E01-F03-003).
+ * 项目列表客户端 owner（唯一权威）的测试（T-E01-F03-003）。
  *
- * Coverage:
- * - Two consumers sharing the same cache key
- * - Three intent modes round-trip (browse/search/create href generation)
- * - Long query normalization (max 200 chars)
- * - projectType NOT displayed as raw text
- * - Mutation cache invalidation
+ * 覆盖：两个消费方共用同一个 cache key；三种 intent 模式往返（browse/search/create 的 href 生成）；
+ * 长查询归一化（上限 200 字符）；`projectType` 不作为原始文本显示；mutation 后失效缓存。
  */
 
 import { QueryClient } from "@tanstack/react-query";
@@ -22,9 +18,7 @@ import {
   projectTypeDisplayName,
 } from "./projects";
 
-// ---------------------------------------------------------------------------
-// Cache key — single authoritative identity
-// ---------------------------------------------------------------------------
+// ── cache key：唯一权威标识 ───────────────────────────────────────────────────────
 
 describe("projectSummariesKey", () => {
   it("is the single authoritative cache key for /api/projects", () => {
@@ -44,9 +38,7 @@ describe("projectSummariesQueryOptions", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Cross-page navigation intent (D-008)
-// ---------------------------------------------------------------------------
+// ── 跨页导航 intent（D-008） ─────────────────────────────────────────────────────
 
 describe("projectListHref", () => {
   it("returns /projects for browse mode", () => {
@@ -90,11 +82,9 @@ describe("projectListHref", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Cross-page navigation intent — consumer side (D-008/F-010)
-// ---------------------------------------------------------------------------
+// ── 跨页导航 intent：消费方（D-008/F-010） ───────────────────────────────────────────
 
-/** The `/projects` page hands its `window.location.search` to the parser. */
+/** `/projects` 页面把自己的 `window.location.search` 交给解析函数。 */
 function parseHref(href: string): ProjectListIntent {
   const index = href.indexOf("?");
   return parseProjectListIntent(index === -1 ? "" : href.slice(index));
@@ -160,9 +150,7 @@ describe("parseProjectListIntent", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Scenario-based display name (D-016)
-// ---------------------------------------------------------------------------
+// ── 按场景取显示名（D-016） ─────────────────────────────────────────────────────────
 
 describe("projectTypeDisplayName", () => {
   it("returns a scenario display name for known projectTypes", () => {
@@ -171,7 +159,7 @@ describe("projectTypeDisplayName", () => {
   });
 
   it("returns a fallback name for unknown projectTypes", () => {
-    // Unknown ids fall back to builtin comic_drama
+    // 未知 id 回退到内置的 comic_drama
     const name = projectTypeDisplayName("nonexistent_scenario");
     expect(name).toBe("Comic drama");
   });
@@ -194,14 +182,12 @@ describe("projectTypeDisplayName", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Project entry route — single owner for "enter a project"
-// ---------------------------------------------------------------------------
+// ── 项目入口路由：「进入项目」的唯一 owner ─────────────────────────────────────────────────
 
 describe("projectEntryHref", () => {
   it("routes to the scenario's entry stage", () => {
-    // comic_drama lands on novel; game_promo lands on script. The stage always
-    // comes from the registry, never from a literal in the caller.
+    // comic_drama 落到 novel，game_promo 落到 script：入口阶段始终来自注册表，
+    // 不得由调用方写死字面量。
     expect(projectEntryHref("prj_1", "comic_drama")).toBe("/p/prj_1/novel");
     expect(projectEntryHref("prj_1", "game_promo")).toBe("/p/prj_1/script");
   });
@@ -219,9 +205,7 @@ describe("projectEntryHref", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Mutation cache invalidation
-// ---------------------------------------------------------------------------
+// ── mutation 后的缓存失效 ────────────────────────────────────────────────────────
 
 describe("invalidateProjectSummaries", () => {
   it("invalidates the shared query key", async () => {

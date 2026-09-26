@@ -1,5 +1,22 @@
 "use client";
 
+/**
+ * 资产库页的 owner：类型标签、筛选栏、批量生成、资产卡片网格、放大预览、跨项目导入。
+ *
+ * 数据通道：资产查询（key 由项目 id 与当前剧集过滤拼接）是网格的唯一来源，资产、派生资产、
+ * 候选与剧集挂接一次取回，有活动任务时按 `activeOnlyQueryRefetchInterval(4000)` 轮询；剧集、
+ * 项目、任务三个查询各查各的，任务查询只在有活动任务时按 1.5s 轮询。写操作全走 mutation：
+ * POST `assets/generate`、PATCH 候选选中、三个派生模板端点、PATCH 资产与派生资产的标签。
+ * 本页不消费 SSE，进度靠上面的轮询。
+ * 状态集合：loading（首次加载铺 `LoadingPanel`）、empty（筛选后为空时给 EmptyState）、
+ * error（mutation 失败显示在顶部 `role="alert"` 条里；查询失败交给路由级 `error.tsx`）；
+ * 没有 permission_denied 分支。
+ * 响应式：网格最小列宽只由 `mediaGridMinColumn(ratio, viewportTier)` 决定——desktop/laptop/tablet
+ * 三档读桌面列宽，mobile 读自己的列宽且 16:9、21:9 收成单列；断点来源是
+ * `components/home/viewportModel.ts`（768/1024/1440）与 Tailwind 默认 `md`（768，仅用于导入面板）。
+ * 动画：`Loader2` 的 `animate-spin` 与 `transition-colors`，都是 HTML 元素上的变换，无常驻动画。
+ */
+
 import { AdaptiveMediaRail } from "@/components/AdaptiveMediaRail";
 import { MediaLightbox as SharedMediaLightbox } from "@/components/MediaLightbox";
 
@@ -61,26 +78,38 @@ import { type EpisodeAssetLink, splitEpisodeAssetIds } from "./assetDefaultVisib
 
 interface Asset {
   id: string;
+  /** 资产类型，取值见 `TYPES`。 */
   type: string;
   name: string;
   description: string;
   prompt: string;
+  /** 生成状态名，`StateChip` 与 `isActiveGenerationState` 都消费它。 */
   generationState: string;
+  /** `null` 表示没失败过；非空时由 `AssetCardProcessing` 展示失败原因。 */
   errorReason: string | null;
+  /** 生成图路径，`null` = 还没生成出图。存储路径不是 URL，由 `MediaPreview` 解析。 */
   generatedImagePath: string | null;
+  /** 参考图路径，`null` = 这张资产没用参考图。 */
   referenceImagePath: string | null;
+  /** 结果媒体（视频/音频）路径，图片资产为 `null`。 */
   filePath: string | null;
+  /** 设定图种类；不是套图时为 `null`。 */
   sheetKind: string | null;
+  /** 用户标签，筛选栏与标签面板共用。 */
   tags: string[];
+  /** 项目资源库默认可见；与「本集显式挂载」相对，见 `assetDefaultVisibilityModel`。 */
   projectDefaultVisible: boolean;
 }
 
 interface DerivedAsset {
   id: string;
+  /** 所属 base 资产 id。 */
   baseAssetId: string;
+  /** 派生模板种类，决定卡片里渲染哪一行。 */
   kind: string;
   name: string;
   prompt: string;
+  /** 用途说明，展示在派生资产行上。 */
   usageScenario: string;
   generationState: string;
   generatedImagePath: string | null;
@@ -94,7 +123,7 @@ interface AssetPreviewItem {
   ratio: string;
 }
 
-/** Which media field/kind an asset type previews with. */
+/** 资产类型决定预览读哪个媒体字段：片段类用结果文件当视频，音频用结果文件，其余用生成图或参考图。 */
 function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
   if (asset.type === "clip" || asset.type === "gameplay_clip") {
     return { kind: "video", src: asset.filePath };
@@ -103,11 +132,13 @@ function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
   return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
 }
 
+/** 预览画幅：片段类跟随项目画幅，其余用资产设定图自己的画幅（由类型决定）。 */
 function assetPreviewRatio(asset: Pick<Asset, "type">, projectRatio: string): string {
   if (asset.type === "clip" || asset.type === "gameplay_clip") return projectRatio;
   return assetSheetAspectForType(asset.type);
 }
 
+/** 资产的放大预览项：媒体、画幅与提示词一起交给共享 lightbox。 */
 function assetLightboxPreview(asset: Asset, projectRatio: string): AssetPreviewItem {
   return {
     name: asset.name,
@@ -117,6 +148,12 @@ function assetLightboxPreview(asset: Asset, projectRatio: string): AssetPreviewI
   };
 }
 
+/**
+ * 候选素材的放大预览项。
+ *
+ * 候选没有自己的提示词，`prompt` 传空串；`name` 与 `ratio` 由调用方给（资产名或派生资产标题、
+ * 该卡片用的画幅），保证图下的说明与卡片上一致。
+ */
 function candidateLightboxPreview(
   candidate: MediaCandidate,
   name: string,
@@ -131,11 +168,12 @@ function candidateLightboxPreview(
   };
 }
 
-/** An asset still needs generating when it has no generated/result media yet. */
+/** 未生成判定：既没有生成图也没有结果文件，两个字段都为 `null` 才算。 */
 function isUngenerated(asset: Asset): boolean {
   return asset.generatedImagePath == null && asset.filePath == null;
 }
 
+/** 把派生资产行给出的预览项换成页面内部的预览结构，字段一一对应。 */
 function fromDerivedPreviewItem(item: DerivedAssetPreviewItem): AssetPreviewItem {
   return {
     name: item.title,
@@ -145,6 +183,14 @@ function fromDerivedPreviewItem(item: DerivedAssetPreviewItem): AssetPreviewItem
   };
 }
 
+/**
+ * 该资产是否已有一个等效的资产图生成任务在跑。
+ *
+ * 判重只看任务类型与 `relatedObject`（`asset_image_generation` + 资产 id），比的是活动态
+ * （pending/running）；不做 model 与 payload 的比较（客户端拿到的任务列表字段有限）。
+ * 服务端的 `createOrReuseActive` 是最后一道闸门，这里提前剔除是为了让按钮计数、全选与卡片状态
+ * 一致，不做服务端判重的替代。
+ */
 function isAssetImageTaskActive(tasks: TaskLike[], assetId: string): boolean {
   return isEquivalentTaskActive(tasks, {
     type: "asset_image_generation",
@@ -152,6 +198,11 @@ function isAssetImageTaskActive(tasks: TaskLike[], assetId: string): boolean {
   });
 }
 
+/**
+ * 资产类型全集，顺序就是标签条顺序。
+ *
+ * 后三个（实机片段、卡面、界面截图）只有 `game_promo` 项目才出现，见 `visibleTypes`。
+ */
 const TYPES = [
   "character",
   "scene",
@@ -164,16 +215,20 @@ const TYPES = [
 ] as const;
 type AssetType = (typeof TYPES)[number];
 
+/**
+ * 资产库页：标签条决定 `typeFilter`，筛选栏决定剧集、关键字与标签，网格按剧集分组渲染。
+ *
+ * 勾选集合与生成按钮的关系：只有「未生成且没有活动任务」的资产能被选中或计入批量生成
+ * （`readyIds` 会再过一遍），所以按钮上的计数与 `selected` 大小可能不同。
+ */
 export default function AssetsPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
   const ratio = useProjectRatio(projectId);
-  // §7.4: the grid's minimum column width is derived per collection ratio and
-  // viewport tier by `mediaGridMinColumn` (the single numeric owner) — the page
-  // never hardcodes the §7.4 table. The project ratio is the collection ratio
-  // here because every card in the grid already previews at that ratio
-  // (`assetPreviewRatio`), which is §7.3's "one viewport ratio per collection".
+  // §7.4：网格最小列宽按集合画幅与视口档位由 `mediaGridMinColumn` 解析（唯一数值 owner），
+  // 页面不写死 §7.4 的函数表。这里集合画幅就是项目画幅，因为卡片已经按它预览
+  // （`assetPreviewRatio`），符合 §7.3「一个集合一个视口画幅」。
   const viewportTier = useViewportTier();
   const gridColumn = mediaGridMinColumn(ratio, viewportTier);
   const [typeFilter, setTypeFilter] = useState<AssetType>("character");
@@ -189,6 +244,7 @@ export default function AssetsPage() {
     queryFn: () => api<{ project: { projectType: string } }>(`/api/projects/${projectId}`),
   });
   const projectType = project.data?.project.projectType ?? "comic_drama";
+  // 标签条按项目类型裁剪：只有 game_promo 才显示实机片段、卡面与界面截图
   const visibleTypes = useMemo(() => {
     if (projectType === "game_promo") {
       return TYPES;
@@ -205,6 +261,7 @@ export default function AssetsPage() {
     queryFn: () => api<{ episodes: EpisodeSummary[] }>(`/api/projects/${projectId}/episodes`),
   });
   const data = useQuery({
+    // key 的第三段是剧集过滤值；未选剧集时带上 projectLibrary=1 取整个项目库
     queryKey: ["assets", projectId, episodeFilter ?? "all"],
     queryFn: () =>
       api<{
@@ -217,15 +274,18 @@ export default function AssetsPage() {
           ? `/api/projects/${projectId}/assets?scriptEpisodeId=${episodeFilter}&projectLibrary=1`
           : `/api/projects/${projectId}/assets`,
       ),
+    // 4000ms 轮询只在返回体里还有 pending/queued/running/generating 时生效，都完成就停
     refetchInterval: activeOnlyQueryRefetchInterval(4000),
   });
   const tasks = useQuery({
     queryKey: ["tasks", projectId],
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
+    // 有活动任务时 1.5s 一次，用来及时切换卡片的生成态与按钮状态
     refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
 
   const generate = useMutation({
+    // 服务端按 assetIds 批量建任务；失败明细通过 summarizeTaskSubmission 逐条显示
     mutationFn: (assetIds: string[]) =>
       api<TaskSubmissionResponse>(`/api/projects/${projectId}/assets/generate`, {
         method: "POST",
@@ -242,6 +302,7 @@ export default function AssetsPage() {
   });
 
   const selectCandidate = useMutation({
+    // 选中候选由媒体候选接口落库，返回后只失效资产查询，缓存重建由查询自己负责
     mutationFn: (input: { candidateId: string; assetId: string }) =>
       api(`/api/projects/${projectId}/media-candidates/${input.candidateId}`, { method: "PATCH" }),
     onSuccess: () => {
@@ -252,6 +313,7 @@ export default function AssetsPage() {
   });
 
   const deriveTemplate = useMutation({
+    // 三种派生模板各有一个端点，种类到端点的映射就写在这里，别处不再判断
     mutationFn: async ({
       assetId,
       kind,
@@ -333,6 +395,9 @@ export default function AssetsPage() {
   const requestedKind = searchParams.get("objectKind");
   const appliedTarget = useRef<string | null>(null);
   const scrolledTarget = useRef<string | null>(null);
+  // 深链：从画布或任务带 `objectId` 进来时，先把它所属的类型标签切过去，再清掉剧集、关键字与
+  // 标签筛选——否则目标资产会被筛掉看不见。同一个目标只应用一次（`appliedTarget` 去重），
+  // 之后的用户操作不再被覆盖。派生资产要换成它的 base 资产再找类型。
   useEffect(() => {
     if (!requestedId || !data.data || appliedTarget.current === `${requestedKind}:${requestedId}`)
       return;
@@ -349,6 +414,8 @@ export default function AssetsPage() {
     setKeyword("");
     setTagFilter([]);
   }, [requestedId, requestedKind, data.data]);
+  // 滚动同样只做一次（`scrolledTarget`）：必须等数据到达、并且类型标签已经切到目标所属类型
+  // （上一个副作用的产物）再滚，否则元素还没渲染出来。
   useEffect(() => {
     const target = `${requestedKind}:${requestedId}`;
     if (!requestedId || scrolledTarget.current === target) return;
@@ -375,9 +442,8 @@ export default function AssetsPage() {
     [data.data?.mediaCandidates],
   );
 
-  /** Episode-scoped view: split the project-library union into the
-   *  "used in this episode" (explicit mounts) and "project library"
-   *  (default-visible) groups. No episode selected → single undivided grid. */
+  /** 按剧集看图：把项目库的并集拆成「本集已用」（显式挂载）与「项目资源库」（默认可见）两段。
+   *  没选剧集时只有一段不分区。空段不渲染标题，两段都空时交给下面的 EmptyState。 */
   const gridSections = useMemo(() => {
     if (!episodeFilter) {
       return [{ key: "all", label: null as string | null, assets: filtered }];
@@ -402,6 +468,7 @@ export default function AssetsPage() {
   function toggle(id: string) {
     setSelected((prev) => toggleSelection(prev, id));
   }
+  /** 全选当前筛选结果里「未生成且没有活动任务」的资产，已有任务的不会被选中。 */
   function selectAllUngenerated() {
     setSelected((prev) =>
       addManySelection(
@@ -412,6 +479,7 @@ export default function AssetsPage() {
       ),
     );
   }
+  /** 提交批量生成；`readyIds` 再过一遍活动任务，全部被剔掉时直接返回，不发空请求。提交后清空勾选。 */
   function generateSelected() {
     const ids = readyIds(
       filtered,
@@ -476,7 +544,7 @@ export default function AssetsPage() {
         <ImportRow projectId={projectId} ratio={ratio} onClose={() => setShowImport(false)} />
       )}
 
-      {/* Unified filter & batch actions toolbar */}
+      {/* 筛选与批量操作合成一条工具栏：左侧是剧集、关键字、标签，右侧是全选与生成 */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <select
@@ -656,6 +724,12 @@ export default function AssetsPage() {
   );
 }
 
+/**
+ * 候选素材按 `${targetKind}:${targetId}:${mediaKind}` 分组。
+ *
+ * 三个字段缺一个的候选直接跳过（历史行可能没有目标信息）；返回值同时喂给资产卡的图片候选条与
+ * 派生资产行（后者用 `derived_asset:<id>:<kind>` 取自己的那组）。
+ */
 function groupMediaCandidates(candidates: MediaCandidate[]) {
   const map = new Map<string, MediaCandidate[]>();
   for (const candidate of candidates) {
@@ -666,7 +740,10 @@ function groupMediaCandidates(candidates: MediaCandidate[]) {
   return map;
 }
 
-/** Enlarged preview overlay: the full image/video with its prompt below. */
+/**
+ * 放大预览浮层：整张图或视频，下方跟提示词。只把页面内部的预览结构适配成共享 `MediaLightbox`
+ * 的 props，媒体展示与失败兜底都归那个组件。
+ */
 function AssetLightbox({
   projectId,
   preview,
@@ -685,6 +762,9 @@ function AssetLightbox({
   );
 }
 
+/**
+ * 跨项目导入面板的源资产过滤：类型支持 `all`，名称匹配先做 trim 与小写化，与其它筛选器同口径。
+ */
 function filterCrossProjectAssets(
   assets: Asset[],
   typeFilter: AssetType | "all",
@@ -698,7 +778,12 @@ function filterCrossProjectAssets(
   );
 }
 
-/** Cross-project importer: filter source assets, select thumbnails, then reuse assets/import. */
+/**
+ * 跨项目导入面板：挑源项目、筛源资产、勾选缩略图，然后逐条调 `assets/import` 复用过去。
+ *
+ * 导入是每条一个 POST（`Promise.all`），没有部分成功的汇总提示；全部成功后才清空勾选并失效
+ * 本项目的资产查询。当前项目永远不出现在源项目下拉里（自己导自己没有意义）。
+ */
 function ImportRow({
   projectId,
   ratio,
@@ -715,8 +800,8 @@ function ImportRow({
   const [importNameFilter, setImportNameFilter] = useState("");
   const [selectedImportIds, setSelectedImportIds] = useState<Set<string>>(new Set());
 
-  // D-007/D-016: the cross-project importer reads the shared project summaries
-  // owner — no page-local `["projects"]` key can drift from the home shelf.
+  // D-007/D-016：跨项目导入读共享的项目摘要 owner，页面不留一份自己的 projects key，
+  // 免得与首页项目架出现两份口径。
   const projects = useQuery(projectSummariesQueryOptions());
   const others = (projects.data?.projects ?? []).filter((p) => p.id !== projectId);
 
@@ -881,6 +966,11 @@ function ImportRow({
   );
 }
 
+/**
+ * 单张资产卡片：左列媒体轨、右侧处理面板、标签、图片候选条与派生资产行。
+ *
+ * 音频资产不渲染左侧媒体轨，改用卡片内的音频播放器；所有写操作都由父级传进来，卡片自己不发请求。
+ */
 function AssetCard({
   projectId,
   asset,
@@ -920,11 +1010,13 @@ function AssetCard({
 }) {
   const { t } = useI18n();
   const media = assetMedia(asset);
-  // Base asset and its derived assets share the visual asset image aspect.
+  // base 资产与它的派生资产共用资产本体的画幅（派生行不另算比例）
   const ratio = assetPreviewRatio(asset, projectRatio);
 
+  // `active` 由父级的任务表判定，再叠加资产自身的状态：任务刚开始但状态字段还没更新时也算在跑
   const taskActive = active || isActiveGenerationState(asset.generationState);
   const referenceQuery = useAssetReferenceResult(projectId, asset.id, "asset");
+  // 参考面板的计数是各剧集分组里的条目总数；查询未命中时按 0 处理，徽标就不显示
   const referenceCount = referenceQuery.data?.found
     ? referenceQuery.data.byEpisode.reduce((n, group) => n + group.items.length, 0)
     : 0;

@@ -1,3 +1,15 @@
+/**
+ * 生成配方的无副作用预检：作曲器在提交前问「这份配方行不行」。
+ *
+ * 鉴权与隔离：当前用户；项目 scope 先过 `requireProject`，给了 `threadId` 再按
+ * `getCreationThreadForUser` 校验可见性，不可见一律 404。
+ * 边界：绝不写库、传文件或创建生成请求——所有答案只从能力注册表推导。`availability` 刻意传空，
+ * 让账号与连接健康状态影响不到预检；也不返回选定的 profile，选型归提交时的解析器
+ * （T-E05-F03-028）。
+ * 取舍：非法控件以字段级冲突返回，不做静默修正（D-009「未经确认不静默降级」），
+ * 所以 `automaticAdjustments` 恒为空数组。
+ */
+
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { CREATION_GENERATION_PROFILE_REGISTRY } from "@/lib/server/creationGenerationRegistry";
@@ -16,43 +28,34 @@ import {
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-/**
- * Side-effect-free generation recipe validation (D-009/D-017/D-021, T027).
- *
- * This is a pure precheck for the composer: it NEVER writes the database,
- * uploads files or creates a generation request — every answer is derived from
- * the capability registry alone. `availability` is deliberately empty so
- * account/health state cannot influence the precheck, and no chosen profile is
- * returned: selection belongs to the resolver at submit time (T-E05-F03-028).
- * Invalid controls surface as field-level conflicts instead of silent fixes
- * (D-009: 未经确认不静默降级), so `automaticAdjustments` is always empty.
- */
-
-// Same registry as submit and the catalog (lib/server/creationGenerationRegistry).
+// 与提交、目录同一份注册表（lib/server/creationGenerationRegistry）。
 const GENERATION_PROFILE_REGISTRY: readonly GenerationCapabilityProfile[] =
   CREATION_GENERATION_PROFILE_REGISTRY;
 
 const ValidateBodySchema = z
   .object({
     scope: CreationScopeSelectionSchema,
-    // Only used to read the thread's scope for future extensions (e.g.
-    // project-scoped model overrides). This phase only checks visibility —
-    // scope/thread consistency is enforced by the submit API (T-E05-F03-028).
+    // 目前只用来读线程的 scope，给后续扩展留口（例如项目级模型覆盖）；
+    // 这一步只查可见性，scope 与线程是否一致由提交 API 把关（T-E05-F03-028）。
     threadId: z.string().min(1).max(128).optional(),
     recipe: z.unknown(),
   })
   .strict();
 
+/** 与 `projectGenerationCapabilityForUi().profileRef` 同一形状，供冲突按 profile 归组。 */
 function profileRef(profile: GenerationCapabilityProfile): string {
-  // Same shape as projectGenerationCapabilityForUi().profileRef.
   return `${profile.providerId}:${profile.modelName}:${profile.profileVersion}`;
 }
 
+/**
+ * 把冲突摊平成字段级聚合：同一 (code, path) 只留一条。
+ *
+ * 被折叠掉的按 profileRef 细节保留在 `profileConflicts` 里，所以聚合不会丢信息。
+ */
 function dedupeConflicts(
   conflicts: readonly GenerationCapabilityConflict[],
 ): GenerationCapabilityConflict[] {
-  // Field-level aggregation: one entry per (code, path) — the per-profileRef
-  // detail in `profileConflicts` preserves everything the flat list collapses.
+  // 按 (code, path) 去重；被折叠的 profileRef 明细在 profileConflicts 里完整保留。
   const seen = new Set<string>();
   const unique: GenerationCapabilityConflict[] = [];
   for (const conflict of conflicts) {
@@ -64,6 +67,17 @@ function dedupeConflicts(
   return unique;
 }
 
+/**
+ * 预检一份生成配方：给出合法 profile、归一化配方与整张能力矩阵。
+ *
+ * 鉴权与隔离：当前用户；项目 scope 过 `requireProject`，给了线程再查线程可见性，
+ * 不可见一律 404 `not_found`。输入：body 为 `ValidateBodySchema`（strict）。
+ * 输出与错误：非法输入 400 `invalid_input`；非对象的 recipe 400 `invalid_recipe`；
+ * 结构不完整的草稿对象（未填写的空状态草稿）是正常 UI 状态，返回 200 且 `valid: false` 加
+ * `recipe_incomplete` 冲突与 `allCapabilities`；配方合法性与 capability 全部不合法都返回 200，
+ * 不出现 422——「校验没过」是对配方的有效回答，不是畸形请求。
+ * 无副作用：不写库、不建任务、不选 profile。
+ */
 export async function POST(req: Request) {
   const userId = await currentUserId();
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -74,8 +88,7 @@ export async function POST(req: Request) {
       { status: 400 },
     );
 
-  // Authorization first: foreign/missing projects and invisible threads all
-  // read as 404, exactly like every other scoped route.
+  // 先授权：他人的、不存在的项目与不可见线程一律 404，与其它带作用域的路由同一口径。
   const { scope, threadId } = parsedBody.data;
   if (scope.kind === "project") {
     const project = await requireProject(scope.projectId);
@@ -89,10 +102,8 @@ export async function POST(req: Request) {
 
   const parsedRecipe = GenerationRecipeSchema.safeParse(parsedBody.data.recipe);
   if (!parsedRecipe.success) {
-    // D-009: a structurally incomplete DRAFT OBJECT (e.g. the untouched
-    // empty-state draft) is a normal UI state, not a malformed request —
-    // answer 200 with the capability matrix so the spec bar can bootstrap.
-    // A non-object recipe is genuine garbage and stays a 400.
+    // D-009：结构不完整的草稿对象（例如未填写的空状态草稿）是正常 UI 状态，不是畸形请求——
+    // 回 200 加能力矩阵，让规格栏先能启动。非对象才是真垃圾输入，仍按 400。
     if (typeof parsedBody.data.recipe !== "object" || parsedBody.data.recipe === null) {
       return NextResponse.json({ error: "invalid_recipe" }, { status: 400 });
     }
@@ -111,8 +122,7 @@ export async function POST(req: Request) {
     });
   }
 
-  // Precheck is 200 even when nothing is legal — a failed validation is a
-  // valid answer about the recipe, not a malformed request (no 422 here).
+  // 预检即使全不合法也回 200——「校验没过」是对配方的有效回答，不是畸形请求（这里没有 422）。
   const perProfile = GENERATION_PROFILE_REGISTRY.map((profile) => ({
     profile,
     conflicts: validateGenerationRecipeCapability({
@@ -124,28 +134,24 @@ export async function POST(req: Request) {
     .filter((entry) => entry.conflicts.length === 0)
     .map((entry) => entry.profile);
 
-  // Resolver pass over the same registry: keeps the normalized recipe shape
-  // identical to what submit-time resolution will produce (pure capability
-  // comparison — see the file comment for the empty availability contract).
+  // 对同一份注册表再跑一次解析器：让归一化配方的形状与提交时解析产出的完全一致
+  // （纯能力比较——availability 传空的契约见文件头注释）。
   const resolution = resolveGenerationProfile({
     recipe: parsedRecipe.data,
     profiles: GENERATION_PROFILE_REGISTRY,
     availability: [],
   });
 
-  // D-017 shared UI projection over EVERY offered profile: the spec bar must
-  // render the real capability matrix even while the current draft is illegal
-  // (D-009 "非法控件不隐藏问题") — otherwise an out-of-matrix default could
-  // never bootstrap into a legal combination.
+  // D-017 的共享 UI 投影覆盖每一个可选 profile：当前草稿不合法时，规格栏也要能渲染真实能力
+  // 矩阵（D-009「非法控件不隐藏问题」），否则一个矩阵外的默认值永远无法启动成合法组合。
   const allCapabilities = GENERATION_PROFILE_REGISTRY.map((profile) =>
     projectGenerationCapabilityForUi(profile),
   );
 
   if (legalProfiles.length === 0) {
-    // The flat list explains the profiles the draft is actually aimed at: the
-    // pinned one, else those serving the draft's modality+mode. A sibling
-    // workflow that simply has no such mode (local H3 I2V vs Ref2VA) must not
-    // leak a "mode unsupported" complaint into the composer.
+    // 摊平后的冲突列表要解释草稿真正瞄准的那些 profile：先看钉住的，再看支持草稿
+    // modality+mode 的；只是没有这个 mode 的同类 workflow（本地 H3 I2V 与 Ref2VA）
+    // 不该把「mode 不支持」的抱怨漏进作曲器。
     const selection = parsedRecipe.data.selection;
     const pinned =
       selection.policy === "pinned" && "providerId" in selection
@@ -166,8 +172,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       valid: false,
       normalizedRecipe: resolution.normalizedRecipe,
-      // Flat field-level aggregation (deduped across profiles) plus the
-      // per-profileRef detail the UI needs to explain each rejected model.
+      // 摊平后的字段级聚合（跨 profile 去重）＋按 profileRef 的明细，界面据此解释每个被拒的模型。
       conflicts: dedupeConflicts(explained.flatMap((entry) => entry.conflicts)),
       profileConflicts: perProfile
         .filter((entry) => entry.conflicts.length > 0)

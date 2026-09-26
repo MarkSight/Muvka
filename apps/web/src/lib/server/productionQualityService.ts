@@ -1,3 +1,14 @@
+/**
+ * 生成质量检查服务：对已经落盘的候选媒体做确定性探测，产出结构化质量证据。
+ *
+ * 数据通道：生产任务的 `assessQuality` 端口 → 本模块 → `QualityEvidence[]`，由上层 gate 汇总判定。
+ * 事实来源：媒体文件本身（经 `deliveryMediaProbe` 调 ffprobe）以及调用方传入的生成快照和计划；
+ * 不读提示词文本，也不调用视觉模型。
+ * 单位：本模块对外统一用 ms、Hz、px；探测层给的是秒，进来就换算。
+ * 边界：探测服务不可用时返回 `uncertain`，绝不伪造成 pass；只判断事实，不改媒体、不写库。
+ * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：注释里不得出现
+ * 表写入的调用形态。
+ */
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { extname } from "node:path";
@@ -15,74 +26,74 @@ import { clearDeliveryMediaProbeCache, probeDeliveryMedia } from "./deliveryMedi
 
 export { clearDeliveryMediaProbeCache };
 
+// ── 类型 ─────────────────────────────────────────────────────────────────────
+
 /**
- * G-02 — Real quality assessment service.
- *
- * Reads generated media and anchor references, performs deterministic probes,
- * and returns structured quality evidence. Uncertain is returned when services
- * are unavailable — never faked as pass.
+ * 技术探测结果的扁平投影。字段缺省一律表示「没探到」，调用方必须当作不确定证据，不能当通过。
  */
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
 export interface TechnicalProbeResult {
+  /** 文件在磁盘上存在；false 时其他字段都没有意义。 */
   exists: boolean;
+  /** 容器时长，单位 ms；没探到为 undefined。 */
   durationMs?: number;
   hasAudioTrack?: boolean;
-  /** Sample rate in Hz of the audio stream (null if no audio or not probed). */
+  /** 音频采样率，单位 Hz；无音轨或没探到为 null。 */
   audioSampleRateHz?: number | null;
-  /** Number of audio channels (null if no audio or not probed). */
+  /** 音频声道数；无音轨或没探到为 null。 */
   audioChannels?: number | null;
-  /** Audio stream duration in ms, probed per-stream for native AV containers.
-   *  When the container carries both video and audio, the audio stream may be
-   *  shorter than the overall container duration (e.g., 5 s of audio in a 10 s
-   *  video). Falls back to undefined when per-stream probing is unavailable. */
+  /** 音频流时长，单位 ms，按流探测（原生音画同容器）。
+   *  容器同时装视频和音频时，音频可能短于容器时长（例如 10 秒视频里只有 5 秒音频）。
+   *  拿不到按流数据时为 undefined，此时调用方回落到容器时长。 */
   audioDurationMs?: number;
+  /** 视频分辨率，单位 px。 */
   resolution?: { width: number; height: number };
+  /** 探测到的容器格式（如 `mov,mp4,m4a` 取第一项）；没探到为 undefined。 */
   format?: string;
 }
 
-/** Audio track info probed from generated media. */
+/** 从生成媒体里探到的音轨信息。 */
 export interface AudioTrackInfo {
+  /** 音频时长，单位 ms。 */
   durationMs: number;
+  /** 采样率，单位 Hz；没探到为 null。 */
   sampleRate: number | null;
+  /** 声道数；没探到为 null。 */
   channels: number | null;
 }
 
 /**
- * A light alias for the user-facing candidate type; the E layer passes
- * GeneratedMedia shapes through the assessQuality port.
+ * 面向调用方的候选媒体轻量视图；E 层把 `GeneratedMedia` 形状直接喂给 `assessQuality` 端口，
+ * 所以字段是后者的子集。
  */
 export interface GenerationCandidate {
   candidateId: string;
   mediaType: "video" | "image" | "audio";
   contentHash: string;
   location: { kind: "local_path" | "remote_url"; value: string };
+  /** 候选时长，单位 ms；没记录为 null。 */
   durationMs?: number | null;
+  /** 宽度，单位 px；没记录为 null。 */
   widthPx?: number | null;
+  /** 高度，单位 px；没记录为 null。 */
   heightPx?: number | null;
   hasAudio?: boolean;
-  /** True when the generated media carries a native audio track embedded in the
-   * same file (e.g. H3 video+audio VAE decode). When true, the audio data
-   * does not need a separate audio file or TTS fallback. */
+  /** true 表示生成媒体自带原生音轨（与视频同文件，例如 H3 音画同 VAE 解码）。
+   *  为 true 时不需要单独的音轨文件或 TTS 兜底。 */
   nativeAudio?: boolean;
-  /** Detailed audio track information probed from the generated media.
-   * Populated when nativeAudio is true or when hasAudio is confirmed by probe. */
+  /** 探测到的音轨详情；`nativeAudio` 为 true 或探测确认有音频时填充。 */
   audioTrackInfo?: AudioTrackInfo | null;
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+// ── 内部助手 ─────────────────────────────────────────────────────────────────
 
+/** 各类型媒体允许的扩展名。文件后缀与类型不符按 `invalid_unit` 拒绝，避免拿错类型的探测口径。 */
 const SUPPORTED_VIDEO_FORMATS = new Set([".mp4", ".mov", ".webm", ".avi", ".mkv", ".m4v"]);
 
 const SUPPORTED_IMAGE_FORMATS = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"]);
 
 const SUPPORTED_AUDIO_FORMATS = new Set([".wav", ".mp3", ".aac", ".ogg", ".flac", ".m4a"]);
 
+/** 按媒体类型取扩展名白名单；`kind` 是闭合联合，三分支已穷尽，因此不需要 default 分支。 */
 function formatSet(kind: "video" | "image" | "audio"): Set<string> {
   switch (kind) {
     case "video":
@@ -94,6 +105,10 @@ function formatSet(kind: "video" | "image" | "audio"): Set<string> {
   }
 }
 
+/**
+ * 把探测层的秒制结果换成 ms 制投影。探测不可用时返回 `{ exists: false }`——这不等于文件不存在，
+ * 调用方以 `exists` 为首要判据；`mediaPath` 形参当前没有被使用。
+ */
 function probeResultToTechnical(
   mediaPath: string,
   kind: "video" | "image" | "audio",
@@ -104,6 +119,7 @@ function probeResultToTechnical(
   }
 
   const facts: DeliveryMediaFacts = probe.facts;
+  // 容器时长是浮点秒，四舍五入到 ms；探不到为 undefined。
   const durationMs = facts.durationSec !== null ? Math.round(facts.durationSec * 1000) : undefined;
 
   const result: TechnicalProbeResult = {
@@ -143,21 +159,27 @@ function probeResultToTechnical(
   return result;
 }
 
+/** 当前时间戳（ms）；证据的 `capturedAtMs` 与 id 都用它。 */
 function nowMs(): number {
   return Date.now();
 }
 
+/**
+ * 生成证据 id，形如 `ev_<毫秒时间戳>_<8 位随机>`。只在一次评估内唯一，不保证跨进程不重复；
+ * 随机后缀是为了同一毫秒内产生的多条证据不撞 id。
+ */
 function makeEvidenceId(): string {
   return `ev_${nowMs()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
+// ── 对外 API ─────────────────────────────────────────────────────────────────
 
 /**
- * Probe a media file for basic technical properties.
- * Returns uncertain when ffprobe is unavailable or the file cannot be read.
+ * 探测媒体文件的基础技术属性，供质量检查与音画检查共用。
+ * 路径为空按 `invalid_input` 拒绝；http(s) 地址按 `reference_unavailable` 拒绝并要求先落盘
+ * （探测只认本地文件）。文件不存在或不是普通文件时返回 `exists: false` 而不是错误——「没有文件」
+ * 是检查结论的一部分。后缀与 `kind` 不符按 `invalid_unit` 拒绝。ffprobe 不可用或读不出容器时
+ * 仍返回成功，只保证 `exists: true`，其余字段缺省，调用方按不确定证据处理。
  */
 export async function evaluateMediaTechnicalProbe(
   mediaPath: string,
@@ -176,7 +198,7 @@ export async function evaluateMediaTechnicalProbe(
     );
   }
 
-  // Check file existence first
+  // 先 stat 确认存在：文件被删是常见情况，返回结论而不是错误。
   try {
     const stats = await stat(trimmedPath);
     if (!stats.isFile()) {
@@ -186,7 +208,7 @@ export async function evaluateMediaTechnicalProbe(
     return productionOk({ exists: false });
   }
 
-  // Validate extension matches expected kind
+  // 后缀必须与期望类型一致，否则 ffprobe 的字段含义不可比。
   const ext = extname(trimmedPath).toLowerCase();
   const allowed = formatSet(kind);
   if (!allowed.has(ext)) {
@@ -196,14 +218,12 @@ export async function evaluateMediaTechnicalProbe(
     });
   }
 
-  // Run ffprobe
+  // 交给 ffprobe 探测；探测层的缓存与超时语义由 deliveryMediaProbe 决定。
   const probe = await probeDeliveryMedia({ mediaPath: trimmedPath });
 
   if (probe.status !== "available") {
-    // The file exists (verified above) but its technical facts could not be
-    // read — ffprobe missing, unreadable container, or timeout.  Existence is
-    // known; the technical details stay undefined and callers treat every
-    // missing field as uncertain evidence, never as a pass.
+    // 文件确认存在（上面 stat 过），但技术事实读不出来：ffprobe 缺失、容器损坏或超时。
+    // 只保证存在性，其余字段留空，调用方按不确定证据处理，不能当成通过。
     return productionOk({ exists: true });
   }
 
@@ -211,15 +231,10 @@ export async function evaluateMediaTechnicalProbe(
 }
 
 /**
- * Assess the quality of an audio track embedded in a video candidate.
- *
- * This is a dedicated audio_track_quality check that goes beyond the simple
- * hasAudio boolean in assessMediaQuality. It verifies:
- * 1. Audio stream is present in the media file
- * 2. Audio duration is at least 80% of the video duration
- * 3. Sample rate >= 22050 Hz (minimum for intelligible speech/music)
- *
- * Returns uncertain when ffprobe is unavailable.
+ * 检查视频候选里原生音轨的质量，比 `assessMediaQuality` 里的 hasAudio 布尔判断更细。
+ * 三条判据：音轨存在、音频时长不小于视频时长的 80%、采样率不低于 22050 Hz（44.1 kHz 的一半）。
+ * 非视频候选直接返回空数组——图片和音频候选不走这条检查。
+ * 探测失败返回 `uncertain` 而不是失败：拿不到事实时不下结论。
  */
 export async function assessAudioTrackQuality(
   candidate: GenerationCandidate,
@@ -236,12 +251,12 @@ export async function assessAudioTrackQuality(
   const evidences: QualityEvidence[] = [];
   const capturedAtMs = nowMs();
 
-  // Only video candidates carry native audio tracks
+  // 只有视频候选可能带原生音轨。
   if (candidate.mediaType !== "video") {
     return productionOk([]);
   }
 
-  // Probe the media file for audio details
+  // 复用技术探测拿音频字段；探测失败降级为一条 uncertain 证据。
   const probeResult = await evaluateMediaTechnicalProbe(mediaPath, "video");
   if (!probeResult.ok) {
     return productionOk([
@@ -265,7 +280,7 @@ export async function assessAudioTrackQuality(
 
   const tech = probeResult.value;
 
-  // Check 1: Audio stream presence
+  // 判据 1：音轨必须存在；缺音轨直接定为 fail 并返回，不再看后面两条。
   if (!tech.hasAudioTrack) {
     evidences.push({
       evidenceId: makeEvidenceId(),
@@ -285,9 +300,8 @@ export async function assessAudioTrackQuality(
     return productionOk(evidences);
   }
 
-  // Check 2: Duration match (audio duration >= 80% of video duration)
-  // Uses per-stream audio duration when available (native AV containers);
-  // falls back to container duration for backward compatibility.
+  // 判据 2：音频时长至少要有视频时长的 80%。优先用按流探测到的音频时长（原生音画同容器），
+  // 拿不到才回落到容器时长与候选字段，保证旧数据行为不变。
   const videoDurationMs = tech.durationMs ?? candidate.durationMs ?? 0;
   const audioDurationMs = tech.audioDurationMs ?? tech.durationMs ?? candidate.durationMs ?? 0;
   if (videoDurationMs > 0 && audioDurationMs < videoDurationMs * 0.8) {
@@ -308,7 +322,7 @@ export async function assessAudioTrackQuality(
     });
   }
 
-  // Check 3: Sample rate >= 22050 Hz
+  // 判据 3：采样率不低于 22050 Hz（44.1 kHz 的一半，低于此判为不达标）。
   if (tech.audioSampleRateHz !== undefined && tech.audioSampleRateHz !== null) {
     if (tech.audioSampleRateHz < 22050) {
       evidences.push({
@@ -328,7 +342,7 @@ export async function assessAudioTrackQuality(
       });
     }
   } else {
-    // Sample rate not probed — uncertain but not failing
+    // 采样率没探到：给 uncertain，不算失败，也不能算通过。
     evidences.push({
       evidenceId: makeEvidenceId(),
       candidateId: candidate.candidateId,
@@ -346,7 +360,7 @@ export async function assessAudioTrackQuality(
     });
   }
 
-  // If no fail/uncertain evidence was added, add a pass
+  // 前面没产出 fail/uncertain 才补一条 pass，避免同一 checker 同时给通过和失败。
   if (!evidences.some((e) => e.verdict === "fail" || e.verdict === "uncertain")) {
     evidences.push({
       evidenceId: makeEvidenceId(),
@@ -369,15 +383,11 @@ export async function assessAudioTrackQuality(
 }
 
 /**
- * Assess the quality of generated media against the creative plan.
+ * 对照生成快照对候选媒体做一轮确定性检查，返回多条证据（技术探测、格式、时长、音轨、分辨率）。
  *
- * Performs deterministic checks:
- * - Technical probe (exists, format, duration, resolution)
- * - Format compatibility with plan expectations
- * - Basic integrity (non-empty, valid container)
- *
- * Returns uncertain when services (ffprobe, vision models) are unavailable.
- * Never fabricates a pass.
+ * 检查口径来自快照的 `parameters`（目标时长、分辨率、是否要音频），`plan` 只用于填 `planRef`，
+ * 不参与判定。每条判据各自产出一条证据，空数组表示没有可判的项。
+ * 探测服务不可用时返回 `uncertain`，绝不伪造 pass。
  */
 export async function assessMediaQuality(
   snapshot: GenerationSnapshot,
@@ -395,10 +405,10 @@ export async function assessMediaQuality(
   const evidences: QualityEvidence[] = [];
   const capturedAtMs = nowMs();
 
-  // --- 1. Technical probe check ---
+  // ── 1. 技术探测 ──
   const probeResult = await evaluateMediaTechnicalProbe(mediaPath, kind);
   if (!probeResult.ok) {
-    // If probing itself failed with an error (not just "file not found"), return uncertain
+    // 探测本身出错（不是「文件不存在」）时只给 uncertain，后面几项判据没有事实基础，不继续。
     return productionOk([
       {
         evidenceId: makeEvidenceId(),
@@ -420,7 +430,7 @@ export async function assessMediaQuality(
 
   const tech = probeResult.value;
 
-  // Technical pass/fail
+  // 文件不存在是硬失败，直接返回，不再做后面的判据。
   if (!tech.exists) {
     evidences.push({
       evidenceId: makeEvidenceId(),
@@ -441,7 +451,8 @@ export async function assessMediaQuality(
     return productionOk(evidences);
   }
 
-  // Check format compatibility
+  // 格式比对用容器名而不是文件后缀：后缀在探测前已按类型白名单校验过。
+  // 探到格式但不在白名单里判 fail；完全没探到格式判 uncertain（expectedFormat 只用于失败文案）。
   const expectedFormat = kind === "video" ? "mp4" : kind === "image" ? "png" : "aac";
   const actualFormat = tech.format?.toLowerCase();
   const formatMatches = actualFormat
@@ -487,12 +498,13 @@ export async function assessMediaQuality(
     });
   }
 
-  // --- 2. Duration check ---
+  // ── 2. 时长检查 ──
   if (kind === "video" || kind === "audio") {
-    // Compare actual duration against snapshot's target duration
+    // 实际时长与快照目标时长比；快照没给目标时长（<= 0）时不判。
     const targetMs = snapshot.parameters.targetDurationMs;
     if (tech.durationMs !== undefined && targetMs > 0) {
       const ratio = tech.durationMs / targetMs;
+      // 不足目标时长一半判 fail，达到一半就算可接受。
       if (ratio < 0.5) {
         evidences.push({
           evidenceId: makeEvidenceId(),
@@ -527,6 +539,7 @@ export async function assessMediaQuality(
         });
       }
     } else {
+      // 两种不确定：时长没探到，或快照没给目标时长（<= 0）。
       evidences.push({
         evidenceId: makeEvidenceId(),
         candidateId: candidate.candidateId,
@@ -545,7 +558,9 @@ export async function assessMediaQuality(
     }
   }
 
-  // --- 3. Audio track check (for video) ---
+  // ── 3. 音轨检查（仅视频） ──
+  // 分支顺序：没探到音轨信息 → uncertain；快照要求音频但没有音轨 → fail；
+  // 有音轨且候选声明是原生音轨 → 查采样率与音频时长；其余（有音轨未声明原生，或本就不要求音频）→ pass。
   if (kind === "video") {
     if (tech.hasAudioTrack !== undefined) {
       if (snapshot.parameters.generateAudio && !tech.hasAudioTrack) {
@@ -565,14 +580,13 @@ export async function assessMediaQuality(
           capturedAtMs,
         });
       } else if (tech.hasAudioTrack && candidate.nativeAudio) {
-        // Enhanced native audio quality check: verify sample rate and duration
-        // Uses per-stream audio duration when available (native AV containers);
-        // falls back to container/candidate duration when per-stream info is absent.
+        // 原生音轨的加强检查：采样率与音频时长都要达标。
+        // 音频时长优先按流探测，拿不到才回落容器/候选时长；视频时长反过来优先候选字段。
         const audioDurationMs =
           tech.audioDurationMs ?? tech.durationMs ?? candidate.durationMs ?? 0;
         const videoDurationMs = candidate.durationMs ?? tech.durationMs ?? 0;
 
-        // Sample rate check
+        // 采样率判据同 `assessAudioTrackQuality`：低于 22050 Hz 判 fail，没探到判 uncertain。
         if (tech.audioSampleRateHz !== undefined && tech.audioSampleRateHz !== null) {
           if (tech.audioSampleRateHz < 22050) {
             evidences.push({
@@ -625,7 +639,7 @@ export async function assessMediaQuality(
           });
         }
 
-        // Duration match check (audio >= 80% of video)
+        // 音频时长至少视频时长的 80%，与 `assessAudioTrackQuality` 同一口径。
         if (videoDurationMs > 0 && audioDurationMs < videoDurationMs * 0.8) {
           evidences.push({
             evidenceId: makeEvidenceId(),
@@ -644,7 +658,7 @@ export async function assessMediaQuality(
           });
         }
 
-        // Combined verdict: pass if no failures above
+        // 汇总判定：只有上面两条 audio_track_quality 都没 fail 才补一条 pass，避免同一检查既过又不过。
         const hasFailure = evidences.some(
           (e) => e.checker.checkerId === "audio_track_quality" && e.verdict === "fail",
         );
@@ -675,6 +689,7 @@ export async function assessMediaQuality(
           checker: { checkerId: "audio_presence_check", checkerVersion: 1 },
           kind: "audio",
           timeRanges: [],
+          // 有音轨但没声明原生（或本就不要求音频）：按已有事实给 pass。
           verdict: "pass",
           reason: tech.hasAudioTrack ? "audio_track_present" : "audio_not_required",
           referenceHashes: [candidate.contentHash],
@@ -683,6 +698,7 @@ export async function assessMediaQuality(
         });
       }
     } else {
+      // 探测结果里没有音轨字段：无法判断，给 uncertain。
       evidences.push({
         evidenceId: makeEvidenceId(),
         candidateId: candidate.candidateId,
@@ -701,7 +717,8 @@ export async function assessMediaQuality(
     }
   }
 
-  // --- 4. Resolution check (video/image) ---
+  // ── 4. 分辨率检查（视频/图片） ──
+  // 目标分辨率写成 `<宽>x<高>`；解析不出数字就整条跳过，不产出证据。
   if (kind === "video" || kind === "image") {
     if (tech.resolution) {
       const targetRes = snapshot.parameters.resolution;
@@ -710,6 +727,7 @@ export async function assessMediaQuality(
         if (targetW && targetH) {
           const widthRatio = tech.resolution.width / targetW;
           const heightRatio = tech.resolution.height / targetH;
+          // 允许约 ±20% 浮动：任一边小于目标的 80% 或大于 125% 都判不匹配。
           if (widthRatio < 0.8 || heightRatio < 0.8 || widthRatio > 1.25 || heightRatio > 1.25) {
             evidences.push({
               evidenceId: makeEvidenceId(),
@@ -746,6 +764,7 @@ export async function assessMediaQuality(
         }
       }
     } else {
+      // 探测没拿到分辨率：uncertain，不能按不匹配处理。
       evidences.push({
         evidenceId: makeEvidenceId(),
         candidateId: candidate.candidateId,

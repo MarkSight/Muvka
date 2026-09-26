@@ -282,9 +282,9 @@ describe("operationAdmission", () => {
       };
 
       const result = checkOperationAdmission(input);
-      // depends_on edges are always connectable between operations
+      // `depends_on` 边在算子之间恒可连接。
       expect(result.connectivity.connectable).toBe(true);
-      // but user with no execute permission cannot call
+      // 但调用者没有 execute 权限，调用仍不可用。
       expect(result.callability.callable).toBe(false);
     });
   });
@@ -431,7 +431,7 @@ describe("operationAdmission", () => {
       const result = checkBudgetAvailability(input);
       expect(result.ok).toBe(true);
       if (result.ok) {
-        // committed = 1000 + 500 = 1500; remaining = 50000 - 1500 - 500 = 48000
+        // 已承诺 = 1000 + 500 = 1500；可用余额 = 50000 - 1500 - 500 = 48000。
         expect(result.value.remainingBudget).toBe(48000);
       }
     });

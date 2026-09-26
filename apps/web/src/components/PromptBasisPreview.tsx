@@ -1,20 +1,32 @@
+/**
+ * 提示词依赖清单的只读预览面板：每个依赖节点一张卡，展示强度、证据与可读描述。
+ *
+ * UI owner：依赖清单的呈现；清单数据与回执由服务端 `promptGeneration` 产出，经生产页的查询下发。
+ * 数据通道：`manifest` props（`PromptDependencyManifest`）+ 调用方拼好的 `labels`，本组件不发请求、不改数据。
+ * 渲染状态：`nodes` 为空显示 `labels.empty`（面板本身仍显示）。
+ * 响应式：≥768px（`md`）起卡片排两列，窄屏单列；无动画。
+ * 依赖节点与消费回执的契约见 `docs/designs/2026-06-22-unified-prompt-authoring-design.md`。
+ */
 import type { PromptDependencyManifest, PromptDependencyRequirement } from "@markartland/shared";
 
+/** 面板文案由调用方传入（生产页从 `t.promptBasisPreview*` 取），组件内不查 i18n。 */
 export interface PromptBasisPreviewLabels {
   title: string;
   close: string;
   empty: string;
   rawToggle: string;
+  /** 依赖强度档位文案，键与 `PromptDependencyRequirement` 一一对应。 */
   requirement: Record<PromptDependencyRequirement, string>;
 }
 
 /**
- * D-025: read-only rendering of a `PromptBasisPreview.manifest` — one card per
- * dependency node, evidence text as the heading, `detail` (a human-readable
- * fact rendering, when the node provides one) shown as the primary body.
- * Nodes without `detail` fall back to a collapsed disclosure around `summary`
- * (a truncated JSON audit snippet) rather than surfacing it as primary
- * content, per the no-raw-JSON-in-UI convention.
+ * 提示词依赖清单的只读预览：每个依赖节点一张卡，回执证据作标题，`detail` 作正文。
+ *
+ * 节点没有 `detail` 时把 `summary`（截断的 JSON 审计片段）收进折叠区，不当作正文展示——
+ * 界面不直接铺原始 JSON。节点与回执按 `nodeId` 对齐，缺回执时退回节点自己的 `source`。
+ * 纯展示组件：不发请求、不改数据，`onClose` 只通知调用方收起面板。
+ * 依赖节点与消费回执的契约见 `docs/designs/2026-06-22-unified-prompt-authoring-design.md`。
+ * 响应式：≥768px（`md`）起卡片排两列，窄屏单列；无动画。
  */
 export function PromptBasisPreviewPanel({
   manifest,
@@ -25,6 +37,7 @@ export function PromptBasisPreviewPanel({
   labels: PromptBasisPreviewLabels;
   onClose: () => void;
 }) {
+  // 回执按 nodeId 建索引；节点数不多，映射一次比每张卡再扫一遍 receipts 便宜。
   const receiptByNode = new Map(manifest.receipts.map((receipt) => [receipt.nodeId, receipt]));
   return (
     <div className="mx-auto w-full max-w-5xl space-y-2 overflow-hidden rounded-xl border border-line bg-surface/60 p-3">

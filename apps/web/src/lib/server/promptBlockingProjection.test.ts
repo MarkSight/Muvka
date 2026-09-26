@@ -2,6 +2,7 @@ import type { StoryboardBlocking } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { mergeCameraDirectives, projectBlockingToPromptText } from "./promptBlockingProjection";
 
+/** 相机夹具：舞台坐标单位为米（原点在舞台中心），`facingDeg` 单位为度。 */
 const camera = {
   x: 0,
   y: 0,
@@ -31,7 +32,8 @@ describe("projectBlockingToPromptText (A-2)", () => {
   });
 
   it("D-007: an actor referencing a deleted asset degrades to its plain-text label without throwing", () => {
-    const resolveAssetLabel = () => undefined; // simulates a deleted asset
+    // 模拟素材已被删除：解析器返回 undefined
+    const resolveAssetLabel = () => undefined;
     expect(() =>
       projectBlockingToPromptText(populated, "static", "medium", { resolveAssetLabel }),
     ).not.toThrow();

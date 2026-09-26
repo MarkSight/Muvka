@@ -1,3 +1,18 @@
+/**
+ * 资产上传入口，两种契约并存：单文件（`file` 字段，走 promo 类型白名单）与批量参考图
+ * （`files` 字段，最多 100 张）。
+ *
+ * 数据通道：资产库与推广素材面板 → 本路由 → `storage.storeBytes` 落盘 + `assetCommands.createAsset`
+ * 写行。
+ * 隔离：`requireProject`；落盘目录与建行都带 `projectId`。
+ * 不变量：
+ *   1. 先落盘再建行；建行失败或命中复用都要 `discardStoredFile` 删掉刚写的文件，不留孤儿文件；
+ *   2. 批量路径逐文件判定，单个文件不合格只进 `rejected`，不影响同批其他文件；
+ *   3. 单文件路径先判，`files` 存在时走批量路径，两条路径的字段名与校验都不同。
+ * 被 `apps/web/src/lib/server/promoLiteralBoundaries.test.ts` 按源码文本扫描：上传上限必须用
+ * 具名常量 `PROMO_IMAGE_MAX_BYTES` 与 `PROMO_IMAGE_MAX_FILES`，不得退回字面量。
+ */
+
 import { serverContext } from "@/lib/server/context";
 import { createAsset } from "@/lib/server/dataObjects/assetCommands";
 import { requireProject } from "@/lib/server/guard";
@@ -15,20 +30,39 @@ import { discardStoredFile, storeBytes } from "@/lib/server/storage";
 import { newId } from "@markartland/shared";
 import { NextResponse } from "next/server";
 
+/** 批量参考图允许的资产类型：只给角色、场景、道具挂参考图。 */
 const PROMO_IMAGE_TYPES = new Set(["character", "scene", "prop"]);
+/** 批量参考图允许的 MIME 白名单。 */
 const PROMO_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+/** 单张参考图大小上限，单位字节（20 MiB）；超过进 `rejected` 而不是整批失败。 */
 const PROMO_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+/** 单次批量上传的文件数上限。 */
 const PROMO_IMAGE_MAX_FILES = 100;
 
+/** 用文件名去掉扩展名当资产名；文件名只剩空白时退回固定名。 */
 function defaultAssetName(file: File): string {
   const withoutExtension = file.name.replace(/\.[^/.]+$/, "").trim();
   return withoutExtension || "promo asset";
 }
 
+/** 批量路径里被拒文件的回报形状：`reason` 是稳定错误码，前端按它提示。 */
 function rejectedFile(file: File, reason: string) {
   return { name: file.name, reason };
 }
 
+/**
+ * 上传资产文件（单文件或批量参考图）。
+ *
+ * 鉴权与隔离：`requireProject`。
+ * 输入：multipart，上限 `API_MUTATION_MAX_BYTES`；单文件路径读 `file` + `type`，批量路径读
+ * `files` + `type` + `sheetKind`。
+ * 成功：单文件 `{asset}`（新建 201、命中复用 200）；批量 `{created, rejected}`（200，逐文件结果）。
+ * 错误：体超限 413 `payload_too_large`；不是合法 multipart 400 `invalid_multipart`；没有文件或混入
+ * 非文件项 400 `files_required`；超过 100 张 400 `too_many_files`；类型不在白名单 400
+ * `invalid_type`；`sheetKind` 不是 `single`/`three_view` 400 `invalid_sheet_kind`；单文件路径的校验
+ * 失败按 `validatePromoAssetUpload` 的 code（超限 413，其余 400）。
+ * 副作用与幂等：落盘加写一行 `assets`；落盘文件在失败或命中复用时删除；批量路径不做整体回滚。
+ */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
@@ -49,8 +83,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const rawFiles = form.getAll("files");
   const files = rawFiles.filter((value): value is File => value instanceof File);
 
-  // Preserve the existing single-file gameplay/card/ui upload contract while
-  // adding the game_promo reference-image batch contract below.
+  // 保留原有的单文件（gameplay/card/ui）上传契约，同时加上下面 game_promo 参考图的批量契约。
   if (rawFiles.length === 0 && legacyFile instanceof File) {
     const type = typeValue as PromoUploadAssetType;
     const validation = validatePromoAssetUpload({

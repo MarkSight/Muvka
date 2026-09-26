@@ -1,3 +1,10 @@
+/**
+ * 分镜表写入（`storyboardWrite.ts`）的整表刷新、定点编辑与资产链接重写测试。
+ *
+ * 守护的契约：`replace: true` 是整表覆盖，更短的抽取结果不得留下多余行；引用了不存在素材的整集刷新
+ * 直接报错并保留原有内容（回归见 docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md）；定点编辑只动
+ * 目标行与它的关联资产，越界或无效的走位返回 `invalid_blocking` 而不是清空既有值，`{}` 才表示显式清除。
+ */
 import { join } from "node:path";
 import {
   assets,
@@ -43,6 +50,7 @@ function makeDb() {
 
 const EP = { id: "sep_1", episode: 1 };
 
+/** 造一批镜头行；`prefix` 进视觉提示词，便于断言是哪一轮抽取留下的。 */
 function shotRows(prefix: string, count: number) {
   return Array.from({ length: count }, (_, i) => ({
     sceneNo: i + 1,
@@ -74,7 +82,7 @@ describe("writeEpisodeStoryboardRows (full refresh)", () => {
     writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("v1", 5), { replace: true });
     expect(episodeRowCount(db)).toBe(5);
 
-    // Second extraction produces fewer shots — the old extras must be gone.
+    // 第二次抽取只产出更少的镜头——旧的多余行必须被清掉。
     writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("v2", 2), { replace: true });
     expect(episodeRowCount(db)).toBe(2);
     const prompts = db
@@ -182,7 +190,7 @@ describe("applyStoryboardEdit (single in-place edit)", () => {
     expect(vd.visual).toBe("motion text");
     expect(vd.shotSize).toBe("close_up"); // overridden
     expect(vd.soundEffects).toEqual(["雨声"]);
-    // sibling untouched
+    // 相邻行不受影响
     expect(episodeRowCount(db)).toBe(2);
   });
 
@@ -312,11 +320,11 @@ describe("applyStoryboardEdit (single in-place edit)", () => {
     const before = db.select().from(storyboards).where(eq(storyboards.id, target.id)).get();
 
     const result = applyStoryboardEdit(db, "prj_1", target.id, {
-      blocking: { version: 1, stage: { widthM: 999 } }, // out of bounds + missing camera
+      blocking: { version: 1, stage: { widthM: 999 } }, // 越界且缺 camera
     });
     expect(result).toEqual({ error: "invalid_blocking" });
     const after = db.select().from(storyboards).where(eq(storyboards.id, target.id)).get();
-    expect(after?.blocking).toEqual(before?.blocking); // untouched, not silently emptied
+    expect(after?.blocking).toEqual(before?.blocking); // 保持原样，不被悄悄清空
   });
 
   it("D-009 空对象清除走位: writing {} clears a previously-set blocking layout", () => {

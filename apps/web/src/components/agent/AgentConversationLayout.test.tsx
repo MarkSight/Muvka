@@ -1,3 +1,16 @@
+/**
+ * 对话输入区的两条契约：composer 操作区可换行但不能挤掉发送按钮；输入法组合期间按回车不提交。
+ *
+ * 为什么用源码断言：两条守的都是 JSX 形状——`ChatInput` 段内的 flex 类名、用量条与模型选择器的先后顺序，
+ * 以及组合判断与提交调用的相对位置。渲染断言要先把整条 `useChat` 链路跑起来，成本远高于收益。
+ * 切片锚点：`<ChatInput` → `</>` 取调用处，`function ChatInput` 之后取定义段；锚点是
+ * `AgentConversation.tsx` 的原文，改标记会连带改断言。
+ * 守护的契约：用量条与模型选择器以 props 传进 `ChatInput`，调用处不再单独渲染 `UsageStrip`；操作区用
+ * `flex-nowrap items-center gap-2 overflow-hidden`，发送按钮保持 `min-w-16 shrink-0 whitespace-nowrap`；
+ * 顺序为用量条 → 模型选择器 → 发送态；回车提交前必须过 `!nativeEvent.isComposing` 与
+ * `keyCode !== 229` 两道组合输入判断。
+ * 被扫描文件：`AgentConversation.tsx`，其文件头登记了注释禁区。
+ */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";

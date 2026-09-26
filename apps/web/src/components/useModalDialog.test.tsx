@@ -6,14 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useModalDialog } from "./useModalDialog";
 
 /*
- * D-010 (UI-01): the hook is the single owner of showModal/close. React never
- * renders the `open` attribute, close events bridge to onClose, and an
- * unstable onClose identity never re-runs the open/close effect (async data
- * refreshes must not reset input focus).
+ * D-010（UI-01）：这个 hook 是 showModal/close 的唯一 owner。React 从不渲染 `open` 属性，
+ * 原生 close 事件桥接到 onClose；onClose 引用不稳定时不会重跑开关效果
+ * （异步数据刷新不得重置输入焦点）。
  *
- * jsdom implements the dialog element but not showModal/close semantics, so
- * the tests install a minimal shim that records the calls and keeps `open` in
- * sync like a real browser would.
+ * jsdom 实现了 dialog 元素，但没有 showModal/close 的语义，所以测试装了一层最小 shim：
+ * 记录调用次数，并像真实浏览器那样同步 `open`。
  */
 
 interface DialogShimState {
@@ -87,9 +85,8 @@ afterEach(() => {
 });
 
 /**
- * Outer component holds the open state so tests can toggle it; the inner one
- * mounts the hook. `rerenderWithNewOnClose` re-renders the SAME tree with a
- * fresh onClose identity — simulating an async data refresh.
+ * 外层组件持有 open 状态以便用例切换，内层组件挂载 hook。
+ * `rerenderWithNewOnClose` 用新的 onClose 引用重渲染同一棵树，模拟异步数据刷新。
  */
 function mountHarness(initialOnClose?: () => void): {
   dialog: HTMLDialogElement;
@@ -130,7 +127,7 @@ describe("useModalDialog (D-010)", () => {
     expect(harness.state.showModalCalls).toBe(1);
     expect(harness.dialog.open).toBe(true);
     harness.setOpen(true);
-    expect(harness.state.showModalCalls).toBe(1); // already open → no double showModal
+    expect(harness.state.showModalCalls).toBe(1); // 已经打开 → 不重复 showModal
   });
 
   it("open=false closes through the hook exactly once (parent-initiated close)", () => {
@@ -138,9 +135,8 @@ describe("useModalDialog (D-010)", () => {
     const harness = mountHarness(onClose);
     expect(harness.state.closeCalls).toBe(0);
     harness.setOpen(false);
-    // The parent already knows it closed (it flipped open) — the hook closes
-    // the native dialog exactly once; the close-event bridge is for
-    // parent-uninitiated closes (Escape/backdrop), asserted separately.
+    // 父组件自己把 open 翻成 false，本来就知道要关了：hook 只关原生对话框一次；
+    // close 事件桥接是给父组件没发起的关闭（Escape、点遮罩）用的，另有用例断言。
     expect(harness.state.closeCalls).toBe(1);
     expect(harness.dialog.open).toBe(false);
   });
@@ -158,8 +154,8 @@ describe("useModalDialog (D-010)", () => {
     const closeBefore = harness.state.closeCalls;
     harness.rerenderWithNewOnClose();
     harness.rerenderWithNewOnClose();
-    // Async-refresh re-renders must not churn showModal/close (which would
-    // reset input focus mid-editing).
+    // 异步刷新引起的重渲染不得反复调用 showModal/close：
+    // 那会在编辑过程中重置输入焦点。
     expect(harness.state.showModalCalls).toBe(showModalBefore);
     expect(harness.state.closeCalls).toBe(closeBefore);
   });

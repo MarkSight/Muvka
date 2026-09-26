@@ -1,20 +1,18 @@
 /**
- * Generation composer model (首页会话式生成与项目选择 D-009/D-016/D-017, T-E06-F03-033).
+ * 生成 composer 的纯逻辑层：入参是标准 `GenerationRecipe` 加 UI 能力投影，产出各控件要显示的选项、
+ * 要显示的冲突与建议修法。
  *
- * Pure logic only. Everything the composer shows or enables derives from the
- * standard `GenerationRecipe` plus the UI capability projection
- * (`projectGenerationCapabilityForUi` output) — the component never branches
- * on provider names and never fetches:
- *   - immediate feedback is computed locally by rebuilding the
- *     `GenerationCapabilityProfile` shape from the projection and running the
- *     shared `validateGenerationRecipeCapability` (the single validation
- *     owner, D-017);
- *   - the remote `POST /api/generations/validate` call is owned by the parent
- *     (Shell) and only triggered through the debounced `onValidateRequest`
- *     callback; its conflicts flow back in via props.
- *
- * D-009: invalid selections are never silently dropped — the model only
- * *proposes* fixes; applying them is a user action in the component.
+ * 数据通道：`projectGenerationCapabilityForUi`（服务端）→ `props.capability` → 本模块 →
+ * `GenerationComposer`；远端 `POST /api/generations/validate` 由父级（Shell）发起，冲突经
+ * `props.remoteConflicts` 回流。
+ * 边界：不发请求、不读 provider 名、不改 recipe——这里只算候选值，落到草稿上的是用户动作。
+ * 不变量：
+ *   1. 即时反馈用投影重建 `GenerationCapabilityProfile`，再交给共享的
+ *      `validateGenerationRecipeCapability`，与 validate API、提交解析器同一个校验 owner（D-017）；
+ *   2. 非法选择不静默丢弃：只提出修法，应用与否由用户点按钮决定（D-009）；
+ *   3. `null` 投影表示能力数据还没到（首次校验往返前），走 `FALLBACK_*` 兜底值；投影的 `modes`
+ *      为空按同一路径处理；投影的 modality 与入参不一致时整块忽略。
+ * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-009 / D-016 / D-017）
  */
 
 import {
@@ -34,21 +32,26 @@ import {
   validateGenerationRecipeCapability,
 } from "@markartland/shared";
 
-/** UI capability projection consumed by the composer (D-017 / T-E05-F02-027). */
+/**
+ * composer 消费的 UI 能力投影（D-017 / T-E05-F02-027）。字段是能力 profile 的展示子集：
+ * `profileRef` 形如 `<provider>:<model>:<version>`，`modes[].inputRoles` 带每个角色的 min/max。
+ */
 export type UiCapabilityProjection = ReturnType<typeof projectGenerationCapabilityForUi>;
+/** 投影里的单个创作模式（一种输入组合）；选项、上限与音频策略都按它取。 */
 export type UiModeCapability = UiCapabilityProjection["modes"][number];
 
-/** Modality-narrowed recipe shapes (the shared recipe is a discriminated union). */
+/** 按画幅收窄的 recipe 形态（共享 recipe 是可辨识联合，展开会丢掉辨识字段）。 */
 export type ImageGenerationRecipe = Extract<GenerationRecipe, { modality: "image" }>;
+/** 视频侧的收窄形态，用途同上。 */
 export type VideoGenerationRecipe = Extract<GenerationRecipe, { modality: "video" }>;
 
 /**
- * D-002/D-009: the composer requests a remote validate pass 300ms after the
- * draft stops changing. The component uses `setTimeout(VALIDATION_DEBOUNCE_MS)`;
- * this predicate keeps the threshold itself unit-testable.
+ * 草稿停止变动后多久请求一次远端校验，单位 ms（D-002/D-009）。组件用
+ * `setTimeout(VALIDATION_DEBOUNCE_MS)`；这个常量与下面的判定函数让阈值本身可以被单测。
  */
 export const VALIDATION_DEBOUNCE_MS = 300;
 
+/** 距离上次改动已过 `delayMs` 即可发校验请求（默认阈值 300ms）。 */
 export function isValidationDebounceElapsed(
   elapsedMs: number,
   delayMs: number = VALIDATION_DEBOUNCE_MS,
@@ -57,11 +60,9 @@ export function isValidationDebounceElapsed(
 }
 
 /**
- * Rebuilds the shared `GenerationCapabilityProfile` from the UI projection so
- * the local precheck runs the exact same validation owner as the validate API
- * and the submit resolver. `endpoint`/`channel`/`responseContract` never
- * participate in capability decisions — they are filled with a marker value
- * so the strict schema accepts the shape.
+ * 用 UI 投影重建共享的 `GenerationCapabilityProfile`，让本地预检与 validate API、提交解析器用的是
+ * 同一个校验实现。`endpoint` / `channel` / `responseContract` 不参与能力判定，这里填标记值只为让
+ * 严格 schema 接受这个形状。
  */
 export function capabilityProjectionToValidationProfile(
   projection: UiCapabilityProjection,
@@ -95,10 +96,8 @@ export function capabilityProjectionToValidationProfile(
 }
 
 /**
- * Local, instant capability feedback (D-009 first layer). Structural problems
- * of the *draft* are reported separately by `draftIssues` — the shared
- * validator throws on structurally invalid recipes, so those are swallowed
- * here and surfaced through the structural list instead.
+ * 本地即时能力反馈（D-009 第一层）。草稿本身的结构问题由 `draftIssues` 单独报告——共享校验器遇到
+ * 结构非法的 recipe 会抛错，这里吞掉它并返回空数组，避免把「结构错误」误报成「能力冲突」。
  */
 export function localCapabilityConflicts(
   recipe: GenerationRecipe,
@@ -114,16 +113,15 @@ export function localCapabilityConflicts(
   }
 }
 
+/** 草稿的一处结构问题；`path` 直接来自 zod，`messageKey` 是共享文案键，由组件翻译。 */
 export interface ComposerDraftIssue {
   path: readonly (string | number)[];
   messageKey: string;
 }
 
 /**
- * Structurally invalid *draft* states (e.g. prompt cleared with no references,
- * mode switched to `first` without a first-frame input). Returns the zod issue
- * paths plus the shared message keys so the composer can render field-level
- * problems before the recipe would be rejected at submit time.
+ * 结构上非法的草稿（例如清空 prompt 又没有任何参考、模式切到 `first` 却缺首帧输入）。返回 zod 的
+ * issue 路径与共享文案键，让 composer 在提交被拒之前就能在字段旁显示问题。
  */
 export function draftIssues(recipe: GenerationRecipe): ComposerDraftIssue[] {
   const parsed = GenerationRecipeSchema.safeParse(recipe);
@@ -134,7 +132,7 @@ export function draftIssues(recipe: GenerationRecipe): ComposerDraftIssue[] {
   }));
 }
 
-/** Dedupes local + remote conflicts by (code, path); local wins on ties. */
+/** 按 (code, path) 合并本地与远端冲突；重复时保留先到的本地结果。 */
 export function mergeComposerConflicts(
   local: readonly GenerationCapabilityConflict[],
   remote: readonly GenerationCapabilityConflict[],
@@ -151,16 +149,18 @@ export function mergeComposerConflicts(
 }
 
 /**
- * D-009 L-006 audio semantics. `none` hides the control entirely (the recipe
- * keeps whatever the user chose — the conflict panel explains the problem);
- * `always` locks native output with the "原生音画" note; `optional` offers
- * the silent/native choice. The recipe is only ever changed by user action.
+ * D-009 L-006 的音频语义。`none` 整块隐藏控件（recipe 保留用户原先的选择，由冲突面板解释问题）；
+ * `always` 锁死原生音画并给出「原生音画」说明；`optional` 提供静音/原生二选一。recipe 只由用户动作改变。
  */
 export type AudioControlState =
   | { kind: "hidden"; intent: "silent" }
   | { kind: "choice"; intent: "silent" | "native" }
   | { kind: "locked-native"; intent: "native" };
 
+/**
+ * 按模式的音频输出策略算出控件形态与应显示的 intent。`hidden` 与 `locked-native` 都返回固定的 intent，
+ * 只有 `choice` 沿用传入的 `current`。
+ */
 export function audioControlState(
   policy: GenerationAudioOutputPolicy,
   current: "silent" | "native",
@@ -170,14 +170,14 @@ export function audioControlState(
   return { kind: "choice", intent: current === "native" ? "native" : "silent" };
 }
 
-/** Stable identity of a reference: same version under the same role is one input. */
+/** 参考项的身份：同一版本 ID 配同一角色算同一个输入。 */
 export function referenceInputKey(
   input: Pick<GenerationRecipeInput, "mediaVersionId" | "role">,
 ): string {
   return `${input.mediaVersionId}:${input.role}`;
 }
 
-/** Reindexes ordinals to 0..n-1 preserving the given (display) order. */
+/** 按当前（展示）顺序把 ordinal 重排成 0..n-1；已经是目标值的对象不重建。 */
 export function renumberReferenceInputs(
   inputs: readonly GenerationRecipeInput[],
 ): GenerationRecipeInput[] {
@@ -187,9 +187,8 @@ export function renumberReferenceInputs(
 }
 
 /**
- * D-014/D-002 #2: moves the reference at `ordinal` one slot up (-1) or down
- * (+1) among ordinal-sorted peers. Edge moves return the renormalized list
- * unchanged so the tray can always round-trip through onRecipeChange.
+ * D-014/D-002 #2：把序号为 `ordinal` 的参考与相邻项交换（-1 上移、+1 下移）。越界或找不到该序号时
+ * 返回重排后的原列表而不是 null，调用方（`onRecipeChange`）不必为边界写分支。
  */
 export function moveReferenceInput(
   inputs: readonly GenerationRecipeInput[],
@@ -209,7 +208,7 @@ export function moveReferenceInput(
   return renumberReferenceInputs(moved);
 }
 
-/** Removes references by identity key and renumbers the survivors. */
+/** 按身份键删除参考并重排序号；找不到的键忽略，传 Set 与数组都接受。 */
 export function removeReferenceInputs(
   inputs: readonly GenerationRecipeInput[],
   keys: readonly string[] | ReadonlySet<string>,
@@ -222,10 +221,8 @@ export function removeReferenceInputs(
 }
 
 /**
- * D-009: references whose *role* is not allowed by the resolved mode are the
- * ones a confirmed removal may drop (paths look like ["inputs", ordinal,
- * "role"]). Quantity/duration conflicts stay visible without proposing
- * removals — the user decides which reference to drop by hand.
+ * D-009：只有「角色不被当前模式接受」（`input_role_unsupported`）的参考才是确认移除流程的候选
+ * （path 形如 `["inputs", ordinal, "role"]`）。数量/时长类冲突不给移除建议——由用户自己决定丢哪个。
  */
 export function conflictedReferenceKeys(
   recipe: GenerationRecipe,
@@ -246,17 +243,20 @@ export function conflictedReferenceKeys(
 }
 
 /**
- * D-009 suggested fix: conforms output controls (aspect/resolution/duration/
- * frame rate/audio intent/economy) to the first allowed values — and switches
- * to the first supported mode when the current mode is gone. Returns the
- * candidate unchanged (changed=false) when nothing needs repair; applying it
- * is always an explicit user action.
+ * D-009 建议修法：把输出控件（画幅/分辨率/时长/帧率/音频意图/经济模式）改到首个允许值；当前模式
+ * 已不存在时连同模式一起切到首个可用模式。不需要修时返回原对象且 `changed=false`（对象引用不变，
+ * 便于用相等性判断）；是否应用始终由用户点按钮决定。
  */
 export interface SuggestedRecipeFix {
   recipe: GenerationRecipe;
+  /** 候选是否与入参不同；false 时 `recipe` 就是入参本身。 */
   changed: boolean;
 }
 
+/**
+ * 按投影给出可应用的修法：当前模式还在投影里就只收敛输出块，不在就切到首个可用模式；
+ * 投影一个模式都没有时原样返回。
+ */
 export function suggestedRecipeFix(
   recipe: GenerationRecipe,
   projection: UiCapabilityProjection,
@@ -270,6 +270,11 @@ export function suggestedRecipeFix(
   return conformToModeCapability(recipe, modeCapability, false);
 }
 
+/**
+ * 把输出块收敛到给定模式能力：每项取「当前值仍在允许集里 ? 当前值 : 首个允许值」，时长为空时不改；
+ * 经济模式在模式不支持时关掉（`false`，不是 `undefined`）。`modeChanged` 由调用方传入，用于把
+ * 「模式被换掉」也算成一次变更。
+ */
 export function conformToModeCapability(
   recipe: GenerationRecipe,
   modeCapability: UiModeCapability,
@@ -337,14 +342,14 @@ export function conformToModeCapability(
     frameRatePolicy !== video.frameRatePolicy ||
     audio.intent !== video.audioIntent ||
     economyMode !== recipe.controls.economyMode;
-  // Nothing to repair: hand back the untouched original object.
+  // 无需修复时把入参原样交回（引用不变，调用方可用相等性快速判断）。
   return changed ? { recipe: candidate, changed } : { recipe, changed: false };
 }
 
 /**
- * Select options for the aspect control per the mode's aspect policy. Fixed
- * values (and the fixed side of `adaptive_or_fixed`) are ordered by the
- * §7.1 catalog (`sortAspects`); `adaptive`, when present, always sorts first.
+ * 画幅控件的候选值，按模式的画幅策略取：`fixed` 用 §7.1 目录序（`sortAspects`）；
+ * `adaptive` / `input_derived` 只有 `adaptive` 一个值；`adaptive_or_fixed` 把 `adaptive` 排在最前。
+ * @see docs/designs/2026-09-25-视觉规范.md（§7.1）
  */
 export function aspectOptionsFor(modeCapability: UiModeCapability): string[] {
   switch (modeCapability.aspect.kind) {
@@ -358,27 +363,22 @@ export function aspectOptionsFor(modeCapability: UiModeCapability): string[] {
   }
 }
 
-/**
- * 20260912 重设计：spec chips inline-hint helpers (D-009 presentation layer).
- * Pure mappings so the composer stays a props-driven renderer: which draft
- * problems are visible where, and which spec chip a conflict points at.
+/*
+ * 20260912 重设计：规格 chip 的行内提示辅助（D-009 的展示层）。都是纯映射，让 composer 保持
+ * 「只按 props 渲染」：哪些草稿问题显示在哪里、一条冲突指向哪个 chip。
  */
 
 /**
- * The untouched "nothing entered yet" draft: empty prompt and no references.
- * The pristine state is the resting state of the card — its implied
- * "prompt required" complaint is carried by the placeholder, never rendered
- * as an error box (空草稿无报错).
+ * 还没录入任何内容的草稿：prompt 为空且没有参考。这个状态是卡片的静止态，「需要 prompt」由
+ * placeholder 表达，不渲染成错误框（空草稿无报错）。
  */
 export function isPristineDraft(recipe: GenerationRecipe): boolean {
   return recipe.prompt.text.trim() === "" && recipe.inputs.length === 0;
 }
 
 /**
- * Structural draft problems that render in the inline hint. Identical to
- * `draftIssues` except that the pristine empty draft hides the
- * `generation_prompt_or_input_required` complaint; every other structural
- * problem (e.g. a stale mode) stays visible in any state.
+ * 行内提示要显示的结构问题。与 `draftIssues` 相同，只在 pristine 空草稿上隐藏
+ * `generation_prompt_or_input_required`；其他结构问题（如过期的模式）在任何状态下都显示。
  */
 export function visibleDraftIssues(recipe: GenerationRecipe): ComposerDraftIssue[] {
   const issues = draftIssues(recipe);
@@ -386,7 +386,7 @@ export function visibleDraftIssues(recipe: GenerationRecipe): ComposerDraftIssue
   return issues.filter((issue) => issue.messageKey !== "generation_prompt_or_input_required");
 }
 
-/** Field keys a conflict can highlight on the spec chip row. */
+/** 一条冲突能高亮的字段键（对应规格 chip 行上的某个 chip）。 */
 export type ComposerConflictField =
   | "mode"
   | "selection"
@@ -399,34 +399,28 @@ export type ComposerConflictField =
   | "inputs";
 
 /**
- * Capability conflicts that render in the inline hint. `recipe_incomplete` is
- * the validate API's statement about the EMPTY draft only (wire contract in
- * app/api/generations/validate); it is implied by the placeholder and is never
- * user-actionable, so it never renders — in any state (空草稿无报错).
+ * 行内提示要显示的能力冲突。`recipe_incomplete` 是 validate API 对「空草稿」的说法（wire 契约见
+ * `app/api/generations/validate`），它由 placeholder 隐含、用户也无法处理，所以任何状态下都不渲染
+ * （空草稿无报错）。
  *
- * 20260912 fix: the complaint used to be filtered only while the draft was
- * still pristine. Because the parent keeps the last validate answer until a
- * new one lands, the empty draft's `recipe_incomplete` was still in
- * `props.remoteConflicts` when the user typed the first character; the draft
- * then stopped being pristine and the stale complaint popped up as an error
- * box mid-typing. Dropping it unconditionally closes that window.
+ * 20260912 修复：原先只在 pristine 草稿上过滤。父级会保留上一次 validate 的结果直到新结果到达，因此
+ * 用户敲下第一个字符时，空草稿的 `recipe_incomplete` 还在 `props.remoteConflicts` 里；此时草稿已不是
+ * pristine，这条过期抱怨就变成打字过程中的错误框。改成无条件过滤，堵住这个窗口。
  *
- * Every other conflict (local or remote) stays visible in any state.
+ * 其他冲突（本地或远端）在任何状态下都显示。
  */
 export function visibleComposerConflicts(
   recipe: GenerationRecipe,
   conflicts: readonly GenerationCapabilityConflict[],
 ): GenerationCapabilityConflict[] {
   void recipe;
-  // `recipe_incomplete` is not part of the shared capability-code union, so
-  // compare on the wire string.
+  // `recipe_incomplete` 不在共享的能力 code 联合里，只能按 wire 字符串比较。
   return conflicts.filter((conflict) => (conflict.code as string) !== "recipe_incomplete");
 }
 
 /**
- * Maps a conflict's zod-style path onto the spec chip it invalidates, so the
- * row can outline the exact chip instead of boxing the whole card. Unknown
- * paths map to nothing (never a wrong chip).
+ * 把冲突的 zod 风格 path 映射到被它指出的规格 chip，让提示只描边那一个 chip，而不是把整张卡框起来。
+ * 未知 path 映射为空（宁可不标，也不标错）。
  */
 export function conflictFieldKeys(
   conflicts: readonly GenerationCapabilityConflict[],
@@ -450,22 +444,21 @@ export function conflictFieldKeys(
 }
 
 /**
- * D-009 "非法控件不隐藏问题": the currently selected value always stays
- * selectable in a `<select>` (appended when disallowed) so the invalid choice
- * remains visible next to its field-level conflict.
+ * D-009「非法控件不隐藏问题」：当前选中的值即使不合法也要留在 `<select>` 的可选集里（追加在末尾），
+ * 这样非法选择与它的字段级冲突能一起被看到。
  */
 export function optionsWithCurrent(options: readonly string[], current: string): string[] {
   return options.includes(current) ? [...options] : [...options, current];
 }
 
-/** §7.1 resolution tier order (`sortResolutions`); unknown tiers keep their relative order after. */
+/** 分辨率候选值按 §7.1 档位序（`sortResolutions`）；未知档位保持原相对顺序排在后面。 */
 export function resolutionOptionsFor(modeCapability: UiModeCapability): string[] {
   return sortResolutions(modeCapability.resolutionDurations.map((entry) => entry.resolution));
 }
 
 /**
- * Allowed durations for a resolution ordered per §7.1 (`sortDurations`);
- * falls back to the first listed resolution.
+ * 某个分辨率允许的时长，按 §7.1 排序（`sortDurations`）；该分辨率没有条目时退回投影里
+ * 第一条分辨率，避免返回空集。
  */
 export function durationOptionsFor(modeCapability: UiModeCapability, resolution: string): number[] {
   const entry =
@@ -474,17 +467,21 @@ export function durationOptionsFor(modeCapability: UiModeCapability, resolution:
   return entry ? sortDurations(entry.durationsSec) : [];
 }
 
+/** 提交前「预期结果」摘要的字段；`outputSpec` 是人读的规格串，`pinnedModel` 仅 pinned 时有值。 */
 export interface GenerationSummary {
   modality: GenerationModality;
   mode: string;
   selectionPolicy: "auto" | "pinned";
+  /** `provider:model`；`auto` 时为 null（提交时由服务端解析）。 */
   pinnedModel: string | null;
+  /** 人读规格串：图片是「张数 × 画幅 · 分辨率」，视频是「秒数 · 画幅 · 分辨率」。 */
   outputSpec: string;
+  /** 视频的音频意图；图片恒为 null。 */
   audioIntent: "silent" | "native" | null;
   referenceCount: number;
 }
 
-/** D-002 #5: the pre-submit "expected result" summary, derived from the recipe. */
+/** D-002 #5：提交前从 recipe 推出的「预期结果」摘要。 */
 export function buildGenerationSummary(recipe: GenerationRecipe): GenerationSummary {
   const outputSpec =
     recipe.modality === "image"
@@ -505,18 +502,17 @@ export function buildGenerationSummary(recipe: GenerationRecipe): GenerationSumm
 }
 
 /**
- * Client request id for `POST /api/generations` (C-005 idempotency key).
- * Injectable for deterministic tests; production uses `crypto.randomUUID()`.
+ * `POST /api/generations` 的客户端请求 id（C-005 幂等键）。`random` 可注入以便测试确定化，
+ * 生产用 `crypto.randomUUID()`。
  */
 export function newGenerationRequestId(random: () => string = () => crypto.randomUUID()): string {
   return random();
 }
 
 /*
- * Generic, provider-agnostic fallbacks used only when no capability projection
- * exists yet (e.g. the very first draft before the first validate round-trip).
- * They describe formats, not provider capabilities — every real constraint
- * comes from props.capability (D-017, "不复制 capability 常量").
+ * 还没有能力投影时（例如首轮 validate 往返之前的第一份草稿）才用的通用兜底值。它们描述格式，
+ * 不是某家 provider 或模型的能力；真实约束一律来自 `props.capability`（D-017「不复制 capability 常量」）。
+ * 这里的取值不构成能力断言。
  */
 const FALLBACK_IMAGE_ASPECT = "1:1";
 const FALLBACK_IMAGE_RESOLUTION = "1024x1024";
@@ -524,6 +520,7 @@ const FALLBACK_VIDEO_ASPECT = "16:9";
 const FALLBACK_VIDEO_RESOLUTION = "768P";
 const FALLBACK_VIDEO_DURATION_SEC = 5;
 
+/** 投影的 modality 与目标不一致时按无投影处理，避免拿图片能力去建视频草稿。 */
 function projectionForModality(
   projection: UiCapabilityProjection | null,
   modality: GenerationModality,
@@ -531,12 +528,17 @@ function projectionForModality(
   return projection && projection.modality === modality ? projection : null;
 }
 
+/** 优先用偏好模式（`text`）；投影里没有就退到第一个可用模式，再没有才是 `text`。 */
 function defaultModeFor(projection: UiCapabilityProjection | null, preferred: string): string {
   if (projection?.modes.some((mode) => mode.mode === preferred)) return preferred;
   return projection?.modes[0]?.mode ?? "text";
 }
 
-/** Builds the output block for a modality from the capability (or fallbacks). */
+/**
+ * 从能力（或兜底值）建某个模态的输出块。投影里第一个模式给出候选集：画幅与分辨率优先用兜底值（只要它在
+ * 候选集里），否则取候选集第一个；时长单位为秒（`durationSec`），兜底 5s 不被该分辨率接受时取它的第一个
+ * 合法档（D-019）。
+ */
 export function outputForModality(
   modality: "image",
   projection: UiCapabilityProjection | null,
@@ -601,7 +603,10 @@ export function outputForModality(
   };
 }
 
-/** D-002 #1: the empty-state draft defaults to video/text with MiniMax-matching defaults. */
+/**
+ * D-002 #1：空态草稿的初始值。默认视频 + 文生路线，输出块取投影（没投影时取兜底格式）；
+ * 图片草稿的 `controls` 只有 `promptEnhancement`，视频同理，选择策略是 `auto`（提交时由服务端解析模型）。
+ */
 export function initialGenerationRecipe(
   modality: GenerationModality = "video",
   projection: UiCapabilityProjection | null = null,
@@ -631,10 +636,8 @@ export function initialGenerationRecipe(
 }
 
 /**
- * Modality tab switch: prompt, controls, selection and references carry over;
- * the output block is rebuilt for the new modality and the mode falls back to
- * the first supported one. References that the new modality forbids surface
- * as conflicts (with a confirmed-removal flow) — they are never dropped here.
+ * 模态切换：prompt、controls、selection 与参考都保留；输出块按新模态重建，模式退回该模态首个受支持的。
+ * 新模态不接受的参考会变成冲突（走确认移除流程），不在这里删（D-009）。
  */
 export function retargetRecipeModality(
   recipe: GenerationRecipe,
@@ -666,16 +669,15 @@ export function retargetRecipeModality(
   };
 }
 
-/* --- Controlled-update helpers ------------------------------------------- */
+// ── 受控更新辅助 ─────────────────────────────────────────────────────────────────
 
-/**
- * The shared `GenerationRecipe` is a discriminated union; spreading it raw in
- * the component would collapse the union into a non-discriminatable object.
- * These helpers narrow on the modality so every controlled update returns a
- * proper `GenerationRecipe`.
+/*
+ * 共享的 `GenerationRecipe` 是可辨识联合，组件里直接展开会把联合塌成无法辨识的对象；这些函数按
+ * modality 收窄，保证每次受控更新返回的仍是合法的 `GenerationRecipe`。下面几个「两边一样」的分支
+ * 是收窄所必需的，不是重复代码。
  */
 
-/** Replaces the reference list (already renumbered by the tray helpers). */
+/** 替换参考列表（序号已由 tray 辅助重排过）。 */
 export function withRecipeInputs(
   recipe: GenerationRecipe,
   inputs: GenerationRecipeInput[],
@@ -684,12 +686,13 @@ export function withRecipeInputs(
   return { ...recipe, inputs };
 }
 
-/** Replaces the prompt text, preserving the (optional) negative prompt. */
+/** 替换 prompt 正文，保留可选的负向提示等其他 prompt 字段。 */
 export function withPromptText(recipe: GenerationRecipe, text: string): GenerationRecipe {
   if (recipe.modality === "image") return { ...recipe, prompt: { ...recipe.prompt, text } };
   return { ...recipe, prompt: { ...recipe.prompt, text } };
 }
 
+/** 替换创作模式（不重映射参考；参考的角色由 catalog 模型负责）。 */
 export function withRecipeMode(
   recipe: GenerationRecipe,
   mode: CreationGenerationMode,
@@ -698,6 +701,7 @@ export function withRecipeMode(
   return { ...recipe, mode };
 }
 
+/** 替换 controls 整块（调用方负责传入完整的 controls）。 */
 export function withRecipeControls(
   recipe: GenerationRecipe,
   controls: GenerationRecipe["controls"],
@@ -706,6 +710,7 @@ export function withRecipeControls(
   return { ...recipe, controls };
 }
 
+/** 替换 selection（`auto` 或 pinned 的 provider/model）。 */
 export function withRecipeSelection(
   recipe: GenerationRecipe,
   selection: GenerationRecipe["selection"],
@@ -714,7 +719,7 @@ export function withRecipeSelection(
   return { ...recipe, selection };
 }
 
-/** Patches the video output block; image recipes pass through untouched. */
+/** 局部修改视频输出块；图片 recipe 原样返回。 */
 export function withVideoOutput(
   recipe: GenerationRecipe,
   patch: Partial<VideoGenerationRecipe["output"]["video"]>,
@@ -723,7 +728,7 @@ export function withVideoOutput(
   return { ...recipe, output: { video: { ...recipe.output.video, ...patch } } };
 }
 
-/** Patches the image output block; video recipes pass through untouched. */
+/** 局部修改图片输出块；视频 recipe 原样返回。 */
 export function withImageOutput(
   recipe: GenerationRecipe,
   patch: Partial<ImageGenerationRecipe["output"]["image"]>,
@@ -735,10 +740,8 @@ export function withImageOutput(
 /* --- 20260925 输入卡重设计：@ 提及（引用已上传资产） ---------------------- */
 
 /**
- * Resolves the @-mention trigger from the prompt text and the caret position.
- * A trailing "@" (at the caret, or at the end of the value when the caret is
- * unavailable — jsdom/tests) opens the mention menu; anything else closes it.
- * Returns the "@" index and the insertion caret, or null when closed.
+ * 从提示词正文与光标位置解析 @ 提及的触发点。光标前一位是「@」（光标不可用时——jsdom 和测试里——
+ * 看值末尾）就打开提及菜单，否则关闭。返回「@」的下标与插入位置；关闭时返回 null。
  */
 export function resolveMentionCaret(
   value: string,
@@ -752,9 +755,8 @@ export function resolveMentionCaret(
 }
 
 /**
- * Replaces the triggering "@" with an `@{label} ` mention token. The mention
- * stays plain prompt text — the referenced media itself rides separately as a
- * recipe input, mirroring the reference screenshot's "@图片1 模仿 @视频1" copy.
+ * 把触发用的「@」替换成 `@{label} ` 记号。提及仍只是提示词正文——被引用的媒体本身另走 recipe input
+ *（对应参考截图里的「@图片1 模仿 @视频1」写法）。
  */
 export function insertMentionText(
   value: string,
@@ -767,43 +769,55 @@ export function insertMentionText(
 /* --- 20260925 工具栏重设计：模型目录与 @ 资产选项 --------------------------- */
 
 /**
- * One entry of the parent-owned `GET /api/me/catalog` model catalog (D-012:
- * the composer never fetches). `tier: "user"` rows are the connections the
- * user configured themselves; `tier: "system"` rows are the official presets
- * (none shipped yet — the menu shows 暂无模型 until something is listed).
+ * 父级持有的 `GET /api/me/catalog` 模型目录里的一行（D-012：composer 不取数）。`tier` 为 `user` 的行
+ * 是用户自己配置的连接，`tier` 为 `system` 的行是官方预设（暂未随发行提供——在列出来之前菜单显示
+ * `t.generationComposerModelEmpty`）。
  */
 export interface ComposerModelOption {
   providerId: string;
   providerName: string;
+  /** provider 侧的模型名，也是 pin 到 recipe 里的标识。 */
   modelName: string;
+  /** 展示名；可能是空串，界面退回 `modelName`。 */
   name: string;
+  /** 该模型服务的模态（`image` / `video`），按草稿模态过滤用。 */
   kind: string;
+  /** `user` 为用户配置的连接，`system` 为官方预设（行上带 `t.generationComposerModelPreset` 标签）。 */
   tier: string;
 }
 
 /**
- * One library asset the toolbar's @ menu can add as a draft reference. The
- * minimal projection of the parent-owned `GET /api/creation/assets` page —
- * the composer renders the row and reports the pick; role inference and the
- * recipe append stay with the shell (D-012).
+ * 工具条 @ 菜单可选为草稿参考的一条库素材，字段是 `CreationAssetItem`
+ *（`lib/client/creationHomeClient.ts`，`GET /api/creation/assets` 分页）的镜像——composer 只渲染行并
+ * 上报选中项；角色推断与写回 recipe 都留在 shell（D-012）。
  */
 export interface ComposerReferenceOption {
+  /** 媒体版本 id，授权媒体入口 `mediaVersionUrl` 用它拼 URL。 */
   id: string;
+  /** `image` / `video` / `audio`，决定行里渲染缩略图还是种类图标。 */
   mediaKind: string;
+  /** MIME 类型；没有 `displayName` 时当行的显示名。 */
   mediaType: string;
+  /** 文件大小，单位 bytes。 */
   byteLength: number;
+  /** 像素宽；非图片或未知时为 null。 */
   width: number | null;
+  /** 像素高；非图片或未知时为 null。 */
   height: number | null;
+  /** 时长，单位 ms；非视频/音频或未知时为 null。 */
   durationMs: number | null;
+  /** 帧率；null 表示未知。 */
   fps: number | null;
   hasAudioTrack: boolean;
+  /** 创建时间，epoch ms。 */
   createdAt: number;
+  /** 来源类型；null 表示未记录（旧版本数据）；上传得到的是 `upload`。 */
   sourceKind: string | null;
-  /** Original upload file name; null for generated outputs. */
+  /** 原始上传文件名；生成产物没有文件名，为 null。 */
   displayName: string | null;
 }
 
-/** Catalog entries that serve the draft's modality, provider order preserved. */
+/** 过滤出服务该草稿模态的目录行，保持 provider 顺序。 */
 export function modelOptionsForModality(
   options: readonly ComposerModelOption[],
   modality: GenerationModality,
@@ -811,7 +825,7 @@ export function modelOptionsForModality(
   return options.filter((option) => option.kind === modality);
 }
 
-/** Groups modality-scoped catalog options by provider (order-stable). */
+/** 按 provider 给目录行分组，组内与组间都保持首次出现的顺序。 */
 export function modelOptionsByProvider(
   options: readonly ComposerModelOption[],
 ): Array<{ providerId: string; providerName: string; models: ComposerModelOption[] }> {
@@ -839,9 +853,8 @@ export function modelOptionsByProvider(
 }
 
 /**
- * The catalog entry the draft's pinned selection points at, or null when the
- * selection is auto (or the pinned row vanished from the catalog — the stale
- * pin stays visible through the recipe; the capability conflicts explain it).
+ * 草稿的 pinned 选择指向的目录行；`auto` 时返回 null。pinned 的行从目录里消失时同样返回 null——
+ * 过期的 pin 仍留在 recipe 里可见，由能力冲突解释。
  */
 export function selectedModelOption(
   recipe: GenerationRecipe,
@@ -857,8 +870,8 @@ export function selectedModelOption(
 }
 
 /**
- * Toolbar spec trigger text: `16:9 · 1024x1024 · ×2` (image) or
- * `16:9 · 768P · 6s` (video) — the one-line summary image 3's trigger shows.
+ * 工具条规格触发器的文案：图片是 `16:9 · 1024x1024 · ×2`，视频是 `16:9 · 768P · 6s`。
+ * `adaptive` 画幅换成调用方给的本地化文案（`t.generationComposerAspectAdaptive`）。
  */
 export function composerSpecTriggerLabel(recipe: GenerationRecipe, adaptiveLabel: string): string {
   if (recipe.modality === "image") {
@@ -871,13 +884,13 @@ export function composerSpecTriggerLabel(recipe: GenerationRecipe, adaptiveLabel
   return `${aspect} · ${video.resolution} · ${video.durationSec}s`;
 }
 
-/** Image count buttons (1–4 per the spec popover); out-of-range counts stay listed. */
+/** 图片张数按钮：1–4 四档；当前值超出范围时也列出来（D-009：非法值保持可见）。 */
 export function countChoicesFor(current: number): number[] {
   const base = [1, 2, 3, 4];
   return base.includes(current) ? base : [...base, current].sort((a, b) => a - b);
 }
 
-/** `1024x1024 → {width: 1024, height: 1024}`; named sizes (768P, auto, 2K) return null. */
+/** `1024x1024` → `{width: 1024, height: 1024}`；`768P`、`auto`、`2K` 这类命名档返回 null。 */
 export function parseResolutionSize(resolution: string): { width: number; height: number } | null {
   const match = /^(\d{2,5})x(\d{2,5})$/.exec(resolution.trim());
   if (!match) return null;

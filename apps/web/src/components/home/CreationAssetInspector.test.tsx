@@ -4,7 +4,15 @@ import { CreationAssetInspector, type CreationAssetInspectorProps } from "./Crea
 import type { AssetPickerItem } from "./assetPickerModel";
 import type { ArchivePreviewState, InspectorMembership } from "./creationAssetInspectorModel";
 
-/* D-008/D-013/D-015：metadata、来源、membership、归档预览、重复归档、危险动作两步确认、无 secret。 */
+/**
+ * 资产检查器（`CreationAssetInspector`）的静态 DOM 契约（设计 D-008/D-013/D-015）：
+ * metadata 与来源、membership 列表、归档预览三态、危险动作两步确认、不泄露路径与 secret。
+ *
+ * 断言基于 `renderToStaticMarkup` 的 HTML 字符串；组件内只在「解除」动作上有一个确认态 state，
+ * 状态迁移由 `creationAssetInspectorModel` 的模型测试锁定，这里只覆盖两种静态形态。
+ * fixture：`byteLength` 取 1_258_291 是为了让展示层落到 `1.2 MB` 这条格式化分支；
+ * `createdAt` 固定 2026-01-01、`durationMs` 5000 分别渲染 `2026-01-01` 与 `5s`。
+ */
 
 function version(overrides: Partial<AssetPickerItem> = {}): AssetPickerItem {
   return {
@@ -103,7 +111,7 @@ describe("CreationAssetInspector metadata (D-013 来源可见)", () => {
       />,
     );
     expect(silent).toContain("None");
-    // Null-safe: absent dimensions/duration/fps render no dead rows.
+    // 空值安全：缺尺寸/时长/fps 时不渲染空行（例如不出现帧率行）。
     expect(silent).not.toContain("Frame rate");
   });
 
@@ -209,7 +217,7 @@ describe("CreationAssetInspector dangerous action (D-015)", () => {
     expect(html).toContain('data-remove-step="arm"');
     expect(html).toContain("Remove from private assets");
     expect(html).toContain("Removing only ends the private membership");
-    // The armed copy appears only after arming (model tests cover the transition).
+    // 初始只渲染「解除」这一步；确认文案要等用户点过才出现（迁移由模型测试锁定）。
     expect(html).not.toContain('data-remove-step="confirm"');
   });
 
@@ -235,7 +243,7 @@ describe("CreationAssetInspector persistence safety (D-023)", () => {
       />,
     );
     expect(html).not.toMatch(/dataRef|sha256|\/data\//i);
-    // No provider URLs in the rendered output (svg xmlns namespaces excluded).
+    // 渲染结果里不得出现 provider URL（`xmlns` 命名空间先剥掉再匹配）。
     const withoutXmlns = html.replace(/xmlns="[^"]*"/g, "");
     expect(withoutXmlns).not.toMatch(/https?:\/\//);
   });

@@ -1,3 +1,23 @@
+/**
+ * 生成血缘 schema 的回归守卫：结构断言（列、索引、CHECK、外键）加真实库上的行为约束。
+ *
+ * 为何既测结构又测行为：结构断言挡的是「索引/CHECK 被顺手删掉或改名」——这类改动编译通过、
+ * 现有读写也不报错，只在并发或脏数据下出事；行为约束挡的是「约束还在但已不生效」，
+ * 两者互补。结构部分用 `getTableConfig` 读 drizzle 定义，不连库；行为部分建内存库跑真实迁移后
+ * 靠插入/更新触发约束。
+ * 守护的契约（设计 `docs/designs/2026-09-11-首页会话式生成与项目选择.md` D-022/D-024）：
+ *   1. `generation_requests` 冻结 recipe / recipe_hash / capability_snapshot / resolver_trace，
+ *      幂等键是 `(thread_id, client_request_id)`；三张表的 CHECK 与唯一索引不得减少。
+ *   2. `generation_request_inputs` 的槽位唯一：同 request 内 ordinal 不得重复，
+ *      `version + role` 不得重复；输入冻结指向不可变媒体版本。
+ *   3. `generation_attempts` 的 attempt ordinal 唯一，remoteJobId 与 billingReference 跨 attempt
+ *      不得复用；终态 attempt 必须带完成信息。
+ *   4. `generation_request_outputs` 用复合外键 `(attempt_id, request_id)` 绑死同请求，
+ *      ready 必须有媒体版本，failed/quarantined 必须有原因。
+ *   5. `generation_events` 在同一 request 内 `seq` 唯一，事件只追加。
+ * fixture 说明：seed 用 `u1`/`sc1`/`th1`/`gr1` 这类固定 id，时间戳统一为 1；
+ * 每个用例重建内存库，避免约束用例互相污染。
+ */
 import { fileURLToPath } from "node:url";
 import { eq } from "drizzle-orm";
 import { getTableConfig } from "drizzle-orm/sqlite-core";
@@ -17,6 +37,7 @@ import {
 
 const drizzleDir = fileURLToPath(new URL("../../drizzle", import.meta.url));
 
+/** 读 drizzle 表定义（列、索引、CHECK、外键），不连数据库。 */
 function config(table: Parameters<typeof getTableConfig>[0]) {
   return getTableConfig(table);
 }
@@ -48,9 +69,8 @@ describe("generation lineage schema", () => {
         (entry) => entry.config.name === "generation_requests_thread_client_unique",
       )?.config.unique,
     ).toBe(true);
-    // Lineage: self-referencing parent request (fork/variant/extend graph) plus
-    // scope/thread owners — cross-request attempt/output wiring is proven by the
-    // behavioral constraints below.
+    // 血缘：自引用的父请求（fork/variant/extend 图）加 scope/thread 两个 owner，共 3 个外键；
+    // 跨请求的 attempt/output 连线由下面的行为用例证明。
     expect(request.foreignKeys.length).toBe(3);
   });
 
@@ -88,9 +108,8 @@ describe("generation lineage schema", () => {
 
   it("binds outputs to their own request via a composite foreign key", () => {
     const output = config(generationRequestOutputs);
-    // Composite (attempt_id, request_id) → attempts(id, request_id) plus the
-    // inline media version reference; the cross-request rejection itself is
-    // proven behaviorally below.
+    // 复合外键 `(attempt_id, request_id)` → `attempts(id, request_id)`，外加指向媒体版本的一条；
+    // 跨请求挂接被拒由下面的行为用例证明。
     expect(output.foreignKeys).toHaveLength(2);
     expect(output.columns.find((column) => column.name === "request_id")?.notNull).toBe(true);
     expect(output.checks.map((entry) => entry.name)).toEqual(
@@ -110,6 +129,10 @@ describe("generation lineage schema", () => {
     ).toBe(true);
   });
 
+  /**
+   * 行为约束用例：每个用例一条全新内存库并跑真实迁移，靠真实 INSERT/UPDATE 触发约束，
+   * 避免结构断言与运行行为脱节。
+   */
   describe("behavioral constraints on a migrated database", () => {
     let db: MarkArtLandDb;
 
@@ -122,6 +145,10 @@ describe("generation lineage schema", () => {
       db.$client.close();
     });
 
+    /**
+     * 铺最小前置数据：一个 private scope、一个会话线程、一个媒体版本。
+     * 只建一条，后面的用例都复用它；冲突用例各自插新行。
+     */
     function seedThread() {
       db.insert(users)
         .values({
@@ -153,6 +180,7 @@ describe("generation lineage schema", () => {
         .run();
     }
 
+    /** 造一条 generation_requests 行；`clientRequestId` 由 id 推出，同 id 即同幂等键。 */
     function seedRequest(id = "gr1") {
       db.insert(generationRequests)
         .values({
@@ -171,6 +199,7 @@ describe("generation lineage schema", () => {
         .run();
     }
 
+    /** 造一条 attempt；provider/profile 取固定值，只 ordinal 与归属 request 变化。 */
     function seedAttempt(id: string, requestId: string, ordinal: number) {
       db.insert(generationAttempts)
         .values({
@@ -286,7 +315,7 @@ describe("generation lineage schema", () => {
           .where(eq(generationAttempts.id, "at2"))
           .run(),
       ).toThrow();
-      // A different remote job id is fine.
+      // 换一个没用过的 remote job id 就能通过。
       db.update(generationAttempts)
         .set({ remoteJobId: "job-2" })
         .where(eq(generationAttempts.id, "at2"))

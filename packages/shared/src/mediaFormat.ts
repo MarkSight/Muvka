@@ -1,25 +1,35 @@
 /**
- * Media aspect / resolution / duration catalog and formatting helpers.
+ * 媒体画幅、分辨率档位与时长档位的目录，以及排序和时长格式化工具。
  *
- * Single value source for §7.1 of docs/designs/2026-09-25-视觉规范.md (D-010, D-013):
- * pure functions, no IO. Every aspect/resolution/duration picker, spec chip,
- * project setting, and delivery tier reads from this module instead of
- * hand-rolled orderings.
+ * §7.1 的唯一数值源（docs/designs/2026-09-25-视觉规范.md，D-010、D-013）：纯函数，无 IO；
+ * 比例选择器、规格 chip、项目设置、交付档位都从这里取顺序与像素，不各自手写。
+ *
+ * 边界：只管展示层的顺序与像素，不决定生成比例——资产比例归 `assetSheetAspectForType`，
+ * 视频比例归项目/轨道比例。
+ * 不变量：目录六个画幅的像素宽高都是偶数（编码要求，`mediaFormat.test.ts` 逐值断言）。
  */
 
+/** 目录内的六个固定画幅，形如 `"16:9"`（宽:高）。`adaptive` 不在其中：它是模型能力标记，由 `sortAspects` 单独置顶。 */
 export type MediaAspect = "9:16" | "16:9" | "1:1" | "3:4" | "4:3" | "21:9";
+/** 像素表覆盖的三档分辨率；`RESOLUTION_ORDER` 里的厂商原生档（`768P`、`2K`、`4K`）不在此列。 */
 export type MediaResolutionTier = "480p" | "720p" | "1080p";
 
+/** 目录的一行：目录既是展示顺序表（`order`）也是像素表，调用方按 `value` 查。 */
 export interface MediaAspectCatalogEntry {
+  /** 与模型能力声明里的比例字符串按字面比较；同一值在目录内唯一。 */
   readonly value: MediaAspect;
+  /** 展示序号，1 起且与数组下标无关，`sortAspects` 按它排序。 */
   readonly order: number;
+  /** 画幅名的 i18n key，规则是 `mediaAspect_` + 比例里的冒号换成下划线（如 `mediaAspect_9_16`）。 */
   readonly labelKey: string;
+  /** 单位 px；三档齐全（480p/720p/1080p），调用方在目录内不必回退。 */
   readonly pixels: Readonly<Record<MediaResolutionTier, { width: number; height: number }>>;
 }
 
 /**
- * §7.1 table: six catalog aspects in "常用 → 不常用" order. `adaptive` is
- * handled separately by `sortAspects` (it is not a fixed-pixel aspect).
+ * §7.1 表：六个目录画幅，按「常用 → 不常用」排列，`order` 即展示序号。
+ *
+ * `adaptive` 不在这里——它不是固定像素比例，由 `sortAspects` 单独处理。
  */
 export const MEDIA_ASPECT_CATALOG: readonly MediaAspectCatalogEntry[] = [
   {
@@ -91,10 +101,8 @@ const ASPECT_ORDER_BY_VALUE: ReadonlyMap<string, number> = new Map(
 const ADAPTIVE_ASPECT = "adaptive";
 
 /**
- * B2: known aspects sorted by catalog order; unknown aspects (outside the
- * catalog, e.g. "2:3") are kept, placed after all known aspects, in their
- * original relative order. `adaptive`, if present, is always first. Does not
- * dedupe beyond preserving the input (duplicates are kept).
+ * B2：按目录序排列画幅。目录外的画幅（如 `"2:3"`）保留，排在已知画幅之后并保持输入中的相对先后；
+ * `adaptive` 若存在恒在首位。只排序，不去重，重复值原样保留。
  */
 export function sortAspects(values: readonly string[]): string[] {
   const adaptive: string[] = [];
@@ -125,9 +133,9 @@ export function sortAspects(values: readonly string[]): string[] {
 }
 
 /**
- * B3: (known aspect, known tier 480p/720p/1080p) -> pixel dimensions from the
- * §7.1 table. Unknown aspect or vendor-native tier (e.g. "768P", "2K") ->
- * null; the caller only displays the tier name in that case.
+ * B3：(已知画幅, 像素表档位 480p/720p/1080p) → §7.1 表的像素尺寸。
+ *
+ * 目录外画幅与厂商原生档（如 `"768P"`、`"2K"`）返回 `null`——调用方此时只显示档名，不推算像素。
  */
 export function aspectPixels(
   aspect: string,
@@ -140,8 +148,8 @@ export function aspectPixels(
 }
 
 /**
- * §7.1: resolution tier display order — 720p (default) -> 1080p -> 768P
- * (vendor-native tier, shown verbatim) -> 480p -> 2K -> 4K.
+ * §7.1：分辨率档位的展示顺序——720p（默认）→ 1080p → 768P（厂商原生档，按厂商原文显示）
+ * → 480p → 2K → 4K。
  */
 export const RESOLUTION_ORDER = ["720p", "1080p", "768P", "480p", "2K", "4K"] as const;
 
@@ -150,9 +158,9 @@ const RESOLUTION_ORDER_BY_LOWER: ReadonlyMap<string, number> = new Map(
 );
 
 /**
- * Known resolutions sorted by RESOLUTION_ORDER (matched case-insensitively);
- * unknown resolutions are kept after known ones, in their original relative
- * order. Output preserves each value's original casing.
+ * 按 `RESOLUTION_ORDER` 排列分辨率；匹配忽略大小写，输出保留各值的原始写法。
+ *
+ * 未知分辨率排在已知的之后，保持输入中的相对先后。
  */
 export function sortResolutions(values: readonly string[]): string[] {
   const known: { value: string; order: number; index: number }[] = [];
@@ -173,7 +181,7 @@ export function sortResolutions(values: readonly string[]): string[] {
   return [...known.map((entry) => entry.value), ...unknown.map((entry) => entry.value)];
 }
 
-/** §7.1: duration chip display order — 5s -> 10s -> 8s -> 6s -> 4s -> other (ascending). */
+/** §7.1：时长 chip 的展示顺序，单位秒——5 → 10 → 8 → 6 → 4，其余按时长升序排在其后。 */
 export const DURATION_ORDER = [5, 10, 8, 6, 4] as const;
 
 const DURATION_ORDER_BY_VALUE: ReadonlyMap<number, number> = new Map(
@@ -181,8 +189,7 @@ const DURATION_ORDER_BY_VALUE: ReadonlyMap<number, number> = new Map(
 );
 
 /**
- * Known durations sorted by DURATION_ORDER; unknown durations are appended
- * after, sorted ascending.
+ * 按 `DURATION_ORDER` 排列时长（单位秒）；未知时长按时长升序排在已知的之后。
  */
 export function sortDurations(values: readonly number[]): number[] {
   const known: { value: number; order: number; index: number }[] = [];
@@ -208,8 +215,9 @@ function pad2(value: number): string {
 }
 
 /**
- * B8: < 3600s -> "m:ss"; >= 3600s -> "h:mm:ss"; non-finite or negative ->
- * "—". Fractional seconds are rounded down.
+ * B8：把秒数格式化成 `m:ss`（不足 3600s）或 `h:mm:ss`。
+ *
+ * 小数秒向下取整；非有限值或负数返回 `"—"`，同一个占位不区分原因。
  */
 export function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "—";

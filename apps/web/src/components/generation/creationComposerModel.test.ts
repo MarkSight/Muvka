@@ -1,3 +1,10 @@
+/**
+ * 生成卡模型层的纯函数契约：能力校验、结构问题、音频三态、引用排序与确认移除、选项排序与摘要、冲突→chip 映射。
+ *
+ * fixture：`VIDEO_PROJECTION` / `IMAGE_PROJECTION` 是最小的能力投影样本；选项顺序的期望值来自
+ * `docs/designs/2026-09-25-视觉规范.md` §7.1 的目录顺序（画幅、分辨率档、时长 chip），能力投影与配方的
+ * D-009/D-016/D-017 出处见 `docs/designs/2026-09-11-首页会话式生成与项目选择.md`。
+ */
 import type {
   GenerationCapabilityConflict,
   GenerationInputRole,
@@ -38,13 +45,13 @@ import {
 type VideoRecipe = Extract<GenerationRecipe, { modality: "video" }>;
 type ImageRecipe = Extract<GenerationRecipe, { modality: "image" }>;
 
-/** Narrows the union so tests can read the video output block safely. */
+/** 收窄联合类型，让用例能安全读到视频输出块。 */
 function videoOutputOf(recipe: GenerationRecipe) {
   if (recipe.modality !== "video") throw new Error("expected a video recipe");
   return recipe.output.video;
 }
 
-/** Narrows the union so tests can read the image output block safely. */
+/** 收窄联合类型，让用例能安全读到图片输出块。 */
 function imageOutputOf(recipe: GenerationRecipe) {
   if (recipe.modality !== "image") throw new Error("expected an image recipe");
   return recipe.output.image;
@@ -448,9 +455,8 @@ describe("select option helpers (invalid values stay visible)", () => {
 
   it("resolves durations per resolution with a first-entry fallback, sorted per §7.1", () => {
     expect(durationOptionsFor(textMode, "1080p")).toEqual([6]);
-    // Falls back to the first listed resolution's durations ([4, 6, 8]),
-    // which sortDurations reorders to the catalog order 5,10,8,6,4 (5/10
-    // absent here, so 8,6,4).
+    // 回落到列在第一个的分辨率时长 `[4, 6, 8]`；`sortDurations` 再按目录顺序 5、10、8、6、4 重排
+    // （这里没有 5 和 10，所以是 8、6、4）。
     expect(durationOptionsFor(textMode, "9:16-missing")).toEqual([8, 6, 4]);
   });
 
@@ -491,7 +497,7 @@ describe("select option helpers (invalid values stay visible)", () => {
     expect(durationOptionsFor(mode, "768p")).toEqual([5, 10, 8, 6, 4, 12]);
   });
 
-  /* B2 full branch coverage (规范 §7.1 / 「逻辑分支」B2). */
+  /* B2 全分支覆盖（视觉规范 §7.1 的目录顺序 / 逻辑分支 B2）。 */
 
   it("B2 known aspects follow the §7.1 catalog order (9:16 → 16:9 → 1:1 → 3:4 → 4:3 → 21:9)", () => {
     const mode: UiModeCapability = {
@@ -502,8 +508,7 @@ describe("select option helpers (invalid values stay visible)", () => {
   });
 
   it("B2 unknown aspects are kept after the known ones in their original relative order", () => {
-    // "2:3" is outside the catalog: known values sort to the front, the
-    // unknown ones keep the relative order they were given in.
+    // `2:3` 不在目录里：已知值排前面，未知值保持传入时的相对顺序。
     const mode: UiModeCapability = {
       ...textMode,
       aspect: { kind: "fixed", values: ["2:3", "16:9", "8:5", "9:16", "5:4"] },
@@ -514,7 +519,7 @@ describe("select option helpers (invalid values stay visible)", () => {
   it("B2 adaptive is always first when it is present (adaptive_or_fixed keeps its recommendation)", () => {
     const fixed = { ...textMode, aspect: { kind: "adaptive_or_fixed" as const, values: ["21:9"] } };
     expect(aspectOptionsFor(fixed)).toEqual(["adaptive", "21:9"]);
-    // The adaptive branches themselves resolve to a single adaptive option.
+    // adaptive 类分支本身只解析出一个 adaptive 选项。
     expect(aspectOptionsFor({ ...textMode, aspect: { kind: "adaptive", values: [] } })).toEqual([
       "adaptive",
     ]);
@@ -619,10 +624,8 @@ describe("initialGenerationRecipe / retargetRecipeModality", () => {
   });
 
   it("seeds video defaults from the capability projection", () => {
-    // §7.1 resolution order ranks 1080p ahead of 768p, so the fallback
-    // resolution (the mode doesn't offer the "768P" constant this file
-    // falls back to) is now the first sorted entry, 1080p, whose only
-    // duration is 6s.
+    // §7.1 的分辨率排序把 1080p 排在 768p 之前，所以回落分辨率（该模式不提供本文件回落的 `768P`
+    // 常量）取排序后的第一个 1080p，它只有 6 秒一档。
     const recipe = initialGenerationRecipe("video", VIDEO_PROJECTION);
     expect(recipe.mode).toBe("text");
     expect(videoOutputOf(recipe)).toEqual({
@@ -661,7 +664,7 @@ describe("initialGenerationRecipe / retargetRecipeModality", () => {
   });
 });
 
-/* 20260912 重设计：空草稿判定、可见结构问题与冲突→chip 字段映射。 */
+/* 2026-09-12 重设计：空草稿判定、可见结构问题与冲突 → chip 字段映射。 */
 
 describe("isPristineDraft (空草稿无报错的判定基础)", () => {
   it("reads the untouched empty draft as pristine", () => {
@@ -709,19 +712,17 @@ describe("visibleDraftIssues (pristine 草稿隐藏 prompt-required，其余照�
   });
 
   it("returns the full issue list once the draft is non-pristine", () => {
-    // Typed prompt but a mode whose required reference is missing: nothing is
-    // pristine here, so every structural problem renders exactly as
-    // draftIssues reports it.
+    // 提示词已填，但该模式要求的引用缺失：这已经不算全新草稿，所有结构问题按 `draftIssues` 原样渲染。
     const stale = makeImageRecipe((recipe) => ({ ...recipe, mode: "first" as never }));
     expect(visibleDraftIssues(stale)).toEqual(draftIssues(stale));
-    // A valid non-empty draft simply has no issues.
+    // 合法非空草稿没有任何问题。
     expect(visibleDraftIssues(makeImageRecipe())).toEqual([]);
   });
 });
 
 describe("conflictFieldKeys (冲突 path → 规格 chip 字段)", () => {
   function conflict(path: (string | number)[]): GenerationCapabilityConflict {
-    // The mapping only reads the path; any legal code carries it.
+    // 映射只读 `path`，任何合法 code 都带它。
     return {
       code: "aspect_unsupported",
       path,
@@ -762,8 +763,7 @@ describe("conflictFieldKeys (冲突 path → 规格 chip 字段)", () => {
 });
 
 describe("visibleComposerConflicts (始终过滤远端 recipe_incomplete)", () => {
-  // Wire-only code: the validate API emits `recipe_incomplete` for the empty
-  // draft; it is not part of the shared capability-code union.
+  // 只走线上通道的 code：校验 API 针对空草稿发出 `recipe_incomplete`，它不在共享能力码联合里。
   const recipeIncomplete = {
     code: "recipe_incomplete",
     path: [],
@@ -781,9 +781,8 @@ describe("visibleComposerConflicts (始终过滤远端 recipe_incomplete)", () =
   });
 
   it("also drops it once the draft is non-pristine (打字时不再弹出空草稿报错)", () => {
-    // The parent keeps the last validate answer until a new one lands, so the
-    // empty draft's `recipe_incomplete` is still in the props when the first
-    // character is typed. It must never render mid-typing.
+    // 父组件保留上一次校验答复直到新答复到达，所以用户敲下第一个字符时，空草稿的 `recipe_incomplete`
+    // 还在 props 里；打字过程中同样不得渲染。
     expect(visibleComposerConflicts(makeImageRecipe(), [recipeIncomplete])).toEqual([]);
     const typed = makeImageRecipe((recipe) => ({ ...recipe, prompt: { text: "雪山顶端" } }));
     expect(visibleComposerConflicts(typed, [recipeIncomplete])).toEqual([]);

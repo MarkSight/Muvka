@@ -1,5 +1,17 @@
 "use client";
 
+/**
+ * 设置 → 技能路由页签的 owner：技能路由矩阵的配置面。
+ *
+ * 数据来源：`GET /api/settings/skill-routes`（一次下发 slot 声明与全部生效行）与技能名查询（输入补全）。
+ * 保存、删除后只失效路由矩阵查询。
+ * 不变量：每个 slot 的条件层级直接渲染服务端下发的访问顺序声明（UI 可见层数 == 实际查找层数），
+ * 前端不重算梯级；编辑器只渲染该 slot 声明里出现过的维度（`dimensionSet`）。
+ * 内置行编辑 = 写覆盖行，重置 = 删覆盖行；同键同优先级保存被服务端以 409 `skill_route_conflict` 拒绝，
+ * 界面把路由返回的 `message` 原样显示。
+ * 边界：这里只做 CRUD，不解释某次生成最终选中了哪条路由；那属于查找层（`lib/server/skillRouting`）。
+ */
+
 import { useConfirm } from "@/components/ConfirmDialog";
 import { api } from "@/lib/api";
 import { invalidateQuery } from "@/lib/client/queryInvalidation";
@@ -17,14 +29,19 @@ import { useState } from "react";
 
 interface SkillRouteSummaryDto {
   row: SkillRouteRow;
+  /** 代码里兜底的内置行；被覆盖时 `overridden` 为真。 */
   builtin: boolean;
+  /** 存在覆盖行；「重置」就是把这行删掉，露出内置默认值。 */
   overridden: boolean;
 }
 
 interface SlotDeclarationDto {
   slot: SkillRouteSlot;
+  /** 未命中任何层级时：true 抛 `skill_route_miss`，false 表示该 slot 可以省略。 */
   required: boolean;
+  /** 访问顺序声明：外层是级，内层是同级的维度集合，逐级 first-hit。 */
   ladder: SkillRouteDimension[][];
+  /** 该 slot 的消费方，排障时用来定位「谁会用到这条路由」。 */
   consumers: string[];
 }
 
@@ -36,9 +53,7 @@ interface SkillRoutesDto {
 type Draft = SkillRouteUpsert & { id: string | null };
 
 /**
- * 设置 → 技能路由：技能路由矩阵的配置面。行按 slot 分组展示；每个 slot 的
- * 条件层级直接渲染服务端下发的访问顺序声明（UI 可见层数 == 实际查找层数）。
- * 内置行编辑 = 写 shadow 覆盖行，重置 = 删除覆盖行；同键同优先级保存被 409 拒绝。
+ * 技能路由矩阵：行按 slot 分组展示，`editing` 非空时整页换成编辑器（`id` 为 null 表示新建）。
  */
 export function SkillRoutesSection() {
   const { t } = useI18n();
@@ -312,6 +327,7 @@ export function SkillRoutesSection() {
   );
 }
 
+/** slot 的界面文案；字典缺项时回落成 slot id（新增 slot 至少还能看见名字）。 */
 function slotLabel(t: Record<string, string>, slot: SkillRouteSlot): string {
   const labels: Record<SkillRouteSlot, string> = {
     style_pack: t.skillRouteSlotStylePack ?? slot,
@@ -326,6 +342,7 @@ function slotLabel(t: Record<string, string>, slot: SkillRouteSlot): string {
   return labels[slot];
 }
 
+/** 条件维度的界面文案；字典缺项时回落成维度名。 */
 function dimensionLabel(t: Record<string, string>, dimension: SkillRouteDimension): string {
   const labels: Record<SkillRouteDimension, string> = {
     projectType: t.skillRouteDimProjectType ?? dimension,

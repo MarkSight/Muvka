@@ -1,9 +1,24 @@
+/*
+ * 全局样式表：字体、Tier-2 变量别名、UI 基元类（panel / input / btn / tab / …）、滚动条与
+ * 会话侧栏 rail 的外观。
+ *
+ * 作用域：根布局 `app/layout.tsx` 之下所有页面。组件自己的外观写在各组件的 css（如
+ * `components/home/creationHome.css`），这里只放跨页共用的部分。
+ * token 来源：Tier-1（`--mal-*`）只在 `tokens.css` 定义，本表首行把它引进来后只做别名与消费。
+ * 本表里直接写字面量的只有艺术色与结果层透明度这几处登记例外，改色值先改 `tokens.css`。
+ * 不变量：`resultVisualSystem.test.ts`、`scrollbarStyle.test.ts`、`typographyStyle.test.ts`
+ * 按源码文本扫描本文件，锁定别名、字体族、滚动条几何与 `.result-*` 基元的只上色约定；
+ * `designSystemDiscipline.test.ts` 剥掉注释后按规则计数比对 `designSystemBaseline.json`。
+ * 注释里不写颜色值：有几处检查是按剥注释后的声明体断言的，注释里的色值会误导后来者。
+ */
 @import "./tokens.css";
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+/* 本地字体五份：正文/UI 的 Inter、内容排版的 EB Garamond 与思源宋体、代码的 JetBrains Mono。
+   字体族名与文件路径由 `typographyStyle.test.ts` 锁定，份数由 `resultVisualSystem.test.ts` 锁定。 */
 @font-face {
   font-family: "MAL Inter";
   font-style: normal;
@@ -12,6 +27,8 @@
   src: url("/fonts/inter-regular.woff2") format("woff2");
 }
 
+/* Inter 的扩展字面（带音标的拉丁、希腊、西里尔）：只覆盖这些码位，浏览器按需下载，
+   正文仍走上面那份。 */
 @font-face {
   font-family: "MAL Inter";
   font-style: normal;
@@ -46,20 +63,15 @@
 }
 
 /*
- * Tier-2 compatibility aliases (docs/designs/2026-09-25-视觉规范.md §11.1).
- * The historical variable names every component already consumes are kept
- * here so nothing else has to change; their *values* are now `var(--mal-*)`
- * references into apps/web/src/app/tokens.css (imported above), so they track
- * whichever Tier-1 theme block (mal-dark / mal-light) is active instead of
- * carrying their own literals. Declared once on :root (not per theme) because
- * the Tier-1 slots they point at already vary by theme.
+ * Tier-2 兼容别名（docs/designs/2026-09-25-视觉规范.md §11.1）。组件一直在用的历史变量名
+ * 全部保留，值改成指向 `apps/web/src/app/tokens.css`（首行引入）里的 `var(--mal-*)`，
+ * 于是它们跟着当前生效的 Tier-1 主题块（`mal-dark` / `mal-light`）走，不再自带字面量。
  *
- * The zinc scale keeps the role split it always had: shades 100–600 are text
- * roles, 700–950 are background roles — see the mapping in
- * .markgate/backlogs/2026-09-25-视觉一致性改造/epic-01-tokens-theme-guard.md
- * (T-E01-F01-001). --color-zinc-300 has no Tier-1 slot of its own (spec only
- * pins its dark literal, #bdbdbd) so it is defined directly in tokens.css's
- * per-theme blocks instead of aliased here.
+ * 只在 `:root` 声明一次、不按主题重复：它们指向的 Tier-1 槽位本身就分主题。
+ * zinc 的角分保持原样：100–600 是文字角色，700–950 是背景角色，映射表见
+ * `.markgate/backlogs/2026-09-25-视觉一致性改造/epic-01-tokens-theme-guard.md`（T-E01-F01-001）。
+ * `--color-zinc-300` 没有对应的 Tier-1 槽位（规范只钉了它暗色下的字面量），所以直接写在
+ * `tokens.css` 的分主题块里，不在这里别名。
  */
 :root {
   --font-ui: "MAL Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
@@ -82,17 +94,15 @@
   --color-panel: var(--mal-panel);
   --color-edge: var(--mal-border);
   --color-accent: var(--mal-accent);
-  /* Text-on-accent-button color: D-005 retires --color-accent as a CTA fill
-   * (main buttons go neutral in T008), so this keeps its pre-existing
-   * literal (white in both themes) instead of pointing at a Tier-1 slot that
-   * no longer models "text on a colored button". */
+  /* 彩色按钮上的文字色：D-005 起 `--color-accent` 不再作 CTA 填充（主按钮改中性），
+     所以这里保留原有字面量（两个主题下都是白）——Tier-1 已没有「彩色按钮上的文字」这个槽位。 */
   --color-accent-foreground: 255 255 255;
-  /* Creation-home art palette: warm/cool companions of the accent (unchanged). */
+  /* 创作首页配色：强调色的暖/冷搭配（本轮未改动）。 */
   --color-accent-warm: 244 114 182;
   --color-accent-cool: 56 189 248;
   --color-positive: var(--mal-status-success);
-  /* Creation-home art palette (2026-09-24): 科技蓝炫彩 — electric blue → cyan →
-   * aqua, plus the ink used for text on the primary (unchanged). */
+  /* 创作首页配色（2026-09-24）：科技蓝炫彩——电光蓝到青再到水绿，`ink` 是主色上的文字色
+     （本轮未改动）。 */
   --color-art-primary: 64 128 255;
   --color-art-secondary: 0 210 255;
   --color-art-tertiary: 64 240 206;
@@ -101,7 +111,7 @@
   --color-white: var(--mal-text-heading);
   --color-zinc-100: var(--mal-text-heading);
   --color-zinc-200: var(--mal-text-primary);
-  /* --color-zinc-300 is defined in tokens.css (no Tier-1 slot maps to it). */
+  /* `--color-zinc-300` 在 tokens.css 里（没有 Tier-1 槽位映射到它）。 */
   --color-zinc-400: var(--mal-text-secondary);
   --color-zinc-500: var(--mal-text-tertiary);
   --color-zinc-600: var(--mal-text-placeholder);
@@ -121,6 +131,8 @@
   --scrollbar-thumb-hover: var(--mal-text-tertiary);
 }
 
+/* 亮色主题只覆盖与 `:root` 不同的部分：Tier-1 槽位自己随主题变，这里补结果层透明度与艺术色
+   在浅底上需要的更暗取值。 */
 .light {
   color-scheme: light;
   --result-accent-opacity: 0.055;
@@ -139,6 +151,8 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* 全局细滚动条。Firefox 认 `scrollbar-width/color`；Chromium 走 `::-webkit-scrollbar`。
+   几何（12px 轨、4px 透明边框、999px 圆角、inset 阴影填色）由 `scrollbarStyle.test.ts` 锁定。 */
 * {
   scrollbar-width: thin;
   scrollbar-color: rgb(var(--scrollbar-thumb) / 0.5) transparent;
@@ -155,6 +169,8 @@ body {
 
 *::-webkit-scrollbar-thumb {
   min-height: 36px;
+  /* 4px 透明边框把滑块视觉宽度收窄到 4px；用超大 inset 阴影填色，这样边框处仍保持透明。
+     拖拽命中区仍是完整的 12px 轨宽。 */
   border: 4px solid transparent;
   border-radius: 999px;
   background: transparent;
@@ -170,15 +186,15 @@ body {
 }
 
 /*
- * Primitives live in `@layer components` so Tailwind utilities at a call site
- * (e.g. `btn h-7`, `input text-12`) still win, exactly as Tailwind intends.
- * Size modifiers: .btn-xs 24 / .btn-sm 28 / default 32 / .btn-lg 36 (§4.2).
+ * 基元类放在 `@layer components` 里：这一层的输出落在 `@tailwind components` 的位置，调用处写的
+ * Tailwind utility（如 `btn h-7`、`input text-12`）来自后面的 utilities 输出，按源码顺序获胜——
+ * 这是 Tailwind 预期的用法。
+ * 尺寸档：`.btn-xs` 1.5rem / `.btn-sm` 1.75rem / 默认 2rem / `.btn-lg` 2.25rem（§4.2）。
  */
 @layer components {
   /*
- * Primitives below consume tokens only (docs/designs/2026-09-25-视觉规范.md
- * §5, three-tier radius §5.1: pill 9999px / container 12px / inner 8px).
- * T-E03-F01-008 (2026-09-25 视觉一致性改造).
+ * 下面的基元类只消费 token（docs/designs/2026-09-25-视觉规范.md §5；三级圆角 §5.1：
+ * 胶囊 9999px / 容器 12px / 内层 8px）。T-E03-F01-008（2026-09-25 视觉一致性改造）。
  */
   .panel {
     @apply rounded-xl border border-line bg-panel;
@@ -189,9 +205,8 @@ body {
     font-family: var(--font-ui);
   }
 
-  /* ── Input (§5.3): pill single-line, 32 tall. textarea/.textarea below get the
-   inner-8 override — a pill textarea is forbidden by spec. select.input keeps
-   the pill shape (its content is single-line like a text input). */
+  /* ── 输入框（§5.3）：单行用胶囊形，高 2rem。下面 `textarea.input` 与 `.textarea` 换成内层
+   8px 圆角——规范不允许胶囊形多行框；`select.input` 内容是单行，保持胶囊形。 */
   .input {
     @apply w-full rounded-full border border-line bg-panel text-13 text-fg outline-none transition-colors;
     height: 2rem;
@@ -231,8 +246,8 @@ body {
     line-height: 1.45;
   }
 
-  /* ── Buttons (§5.2): primary is the inverse-neutral CTA; every other variant
-   is a modifier meant to be combined with `.btn` (e.g. `btn btn-danger`). */
+  /* ── 按钮（§5.2）：`.btn` 是反相中性 CTA；其它变体都是修饰类，要和 `.btn` 一起用
+   （如 `btn btn-danger`）。 */
   .btn {
     @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-cta text-13 font-medium text-cta-fg transition-colors;
     height: 2rem;
@@ -286,23 +301,23 @@ body {
   }
 
   .btn-xs {
-    height: 1.5rem; /* 24: row-inline actions */
-    padding: 0 0.625rem; /* 10 */
+    height: 1.5rem; /* 1.5rem = 24px 高，表格行内操作用 */
+    padding: 0 0.625rem; /* 左右各 0.625rem = 10px */
     @apply text-12;
   }
 
   .btn-sm {
-    height: 1.75rem; /* 28 */
-    padding: 0 0.75rem; /* 12 */
+    height: 1.75rem; /* 1.75rem = 28px 高 */
+    padding: 0 0.75rem; /* 左右各 0.75rem = 12px */
   }
 
   .btn-lg {
-    height: 2.25rem; /* 36 */
-    padding: 0 1.25rem; /* 20 */
+    height: 2.25rem; /* 2.25rem = 36px 高 */
+    padding: 0 1.25rem; /* 左右各 1.25rem = 20px */
   }
 
-  /* Ghost keeps a transparent 1px border (not just `border: none`) so a call
-   site that swaps `.btn-ghost` for another `.btn` variant doesn't reflow. */
+  /* Ghost 保留 1px 透明边框（不是 `border: none`）：调用处把 `.btn-ghost` 换成别的 `.btn`
+     变体时，行高不会因为多出 2px 边框而重排。 */
   .btn-ghost {
     @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent bg-transparent text-13 text-fg-muted transition-colors;
     height: 2rem;
@@ -325,7 +340,7 @@ body {
     padding: 0 0.625rem;
   }
 
-  /* ── Tabs (§5.5): pill tab, active = chip fill, no underline. */
+  /* ── 标签页（§5.5）：胶囊形，选中态用 chip 填充，不用下划线。 */
   .tab {
     @apply rounded-full border border-transparent px-3 py-1.5 text-13 text-fg-muted transition-colors;
     transition-duration: var(--motion-fast);
@@ -368,6 +383,9 @@ body {
     font-weight: 500;
   }
 
+  /* 系统生成结果的三个语义基元：只上色与字体，不含内边距、尺寸、定位等排版声明——
+   `resultVisualSystem.test.ts` 正是按这一点断言的，往这三个规则里加布局属性会让它失败。
+   内容排版与间距仍由调用处的 utility 决定。 */
   .result-surface {
     border-color: rgb(var(--result-edge));
     background: rgb(var(--color-panel) / var(--result-panel-opacity));
@@ -391,7 +409,7 @@ body {
     font-family: var(--font-ui);
   }
 
-  /* ── Icon button ──────────────────────────────────────── D-010 touch target 44×44 */
+  /* ── 图标按钮：最小 44×44 触控目标（D-010）。视觉尺寸比这小的调用处靠它撑住命中区。 */
   .btn-icon {
     @apply inline-flex items-center justify-center rounded-full border border-transparent text-fg-muted transition-colors;
     min-width: 44px;
@@ -409,8 +427,7 @@ body {
     outline-offset: 2px;
   }
 
-  /* ── Segmented control (§5.5) ─────────────────────────── track is a chip-fill
-   pill with 2px padding; the selected option is a raised plate. */
+  /* ── 分段控件（§5.5）── 轨道是 chip 填充的胶囊、内边距 2px，选中项抬起成一块底板。 */
   .segmented {
     @apply inline-flex items-center gap-0.5 rounded-full bg-chip p-0.5;
   }
@@ -431,18 +448,18 @@ body {
     @apply border border-line bg-raised text-fg-heading font-medium;
   }
 
-  /* ── Popover / dropdown panel (§5.4) ──────────────────── */
+  /* ── 浮层 / 下拉面板（§5.4）─────────────────────────────── */
   .popover {
     @apply rounded-xl border border-line bg-raised shadow-menu p-1.5;
     font-family: var(--font-ui);
   }
 
-  /* ── Inline field error ───────────────────────────────── */
+  /* ── 表单行内错误提示 ─────────────────────────────────── */
   .field-error {
     @apply mt-1 text-12 text-status-danger-fg;
   }
 
-  /* ── Empty state (§5.8) ───────────────────────────────── */
+  /* ── 空态（§5.8）─────────────────────────────────────── */
   .empty-state {
     @apply flex flex-col items-center justify-center gap-2 py-12 text-center;
   }
@@ -461,7 +478,8 @@ body {
     @apply text-12 text-fg-muted;
   }
 
-  /* ── Loading skeleton (§5.8): static chip-color blocks, no shimmer. ────── */
+  /* ── 加载骨架（§5.8）：静态色块，不做 shimmer——常驻动画只在有明确信息意义时才用，
+   骨架闪烁只是装饰，而且 `prefers-reduced-motion` 下还要额外关掉。 */
   .skeleton {
     @apply rounded-lg;
     background-color: rgb(var(--mal-chip));
@@ -479,7 +497,9 @@ body {
     width: 100%;
   }
 
-  /* ── z-index tokens ───────────────────────────────────── D-013 unified */
+  /* ── z-index 统一梯级（视觉规范 D-013）：内容 10 / 吸顶 20 / 浮层 30 / 抽屉 40 / 菜单 50 /
+  模态 60。这一组刻意写在 `@layer components` 之外，让它排在 utilities 之后：调用处再写
+  Tailwind 的 `z-*` 时，这里的梯级仍然生效，不至于出现两个层级抢同一个值。 */
 }
 
 .z-content {
@@ -501,15 +521,18 @@ body {
   z-index: 60;
 }
 
-/* The assistant owns secondary content without occupying the editing surface. */
+/* 助手已经产出内容时，隐藏紧跟其后的空态提示（:not(:empty) 判断有内容，+ 选相邻兄弟）。 */
 .support-continuity-slot:not(:empty) + .support-continuity-empty {
   display: none;
 }
+
+/* `hidden` 属性必须压过调用处的 display utility（`flex`、`inline-flex` 等作者样式本来就
+  会盖掉浏览器默认的 `display: none`），所以这里要 `!important`。 */
 [hidden] {
   display: none !important;
 }
 
-/* ── Add-provider validation toast ───────── 5s lifecycle: hold ~3.5s, fade out */
+/* ── 添加 provider 的校验提示 ──────────── 5s 生命周期：前 ~3.5s 保持可见，末段淡出 */
 @keyframes validation-toast-fade {
   0%,
   70% {
@@ -525,18 +548,20 @@ body {
 }
 
 /*
- * Unified sidebar collapse (2026-09-24, owner: components/shell/sidebarCollapse.ts).
- * Collapsed, AppSidebar is a 64px icon column: every label a slot marks with
- * `data-rail-collapsible` hides, and slot content renders its compact form.
+ * 统一的侧栏折叠（2026-09-24，状态 owner：`components/shell/sidebarCollapse.ts`，
+ * `data-sidebar-collapsed` 由 `AppSidebar` 写在 aside 上）。折叠后侧栏是 64px 图标列：
+ * 插槽用 `data-rail-collapsible` 标记的标签全部隐藏，插槽内容自己渲染紧凑形态。
  */
 .app-sidebar {
   transition: width var(--motion-base) ease;
 }
 
+/* 这里的 `!important` 是必需的：被隐藏的元素自带 `inline-flex` 之类的 utility，普通声明压不住。 */
 [data-sidebar-collapsed="true"] [data-rail-collapsible] {
   display: none !important;
 }
 
+/* 折叠按钮：视觉 30×30，`::after` 用负 inset 把命中区撑到 44px（触控目标 D-010）。 */
 .app-sidebar-toggle {
   position: relative;
   display: inline-flex;
@@ -566,6 +591,8 @@ body {
   outline-offset: 2px;
 }
 
+/* 尊重系统的减少动态偏好：侧栏宽度过渡与校验提示动画都关掉。提示关掉动画后停在首帧（不透明
+   可见），移除由 `ClassifiedConnections.tsx` 里 5s 的定时器负责，不靠 `forwards` 停在末帧。 */
 @media (prefers-reduced-motion: reduce) {
   .app-sidebar {
     transition: none;
@@ -576,7 +603,7 @@ body {
   }
 }
 
-/* Collapsed-rail building blocks shared by every AppSidebar host. */
+/* 折叠态侧栏的共用构件：所有挂 AppSidebar 的页面都用这几个类。 */
 .rail-logo-mark {
   display: inline-flex;
   align-items: center;
@@ -591,6 +618,8 @@ body {
   font-weight: 600;
 }
 
+/* 项目字母块：视觉 36×36，`::after` 外扩 4px 到 44px 命中区；hover 上移 1px 只是一次过渡，
+   不是常驻动画。选中态走 `aria-current`，收藏与状态点走 `data-*`（不改 DOM 结构就能换皮）。 */
 .rail-monogram {
   position: relative;
   display: inline-flex;
@@ -651,19 +680,20 @@ body {
   outline-offset: 2px;
 }
 
+/* 折叠后侧栏项居中并去掉左右内边距（标签已被上面的规则隐藏，留白只会挤图标）。 */
 [data-sidebar-collapsed="true"] .sidebar-item {
   justify-content: center;
   padding-left: 0;
   padding-right: 0;
 }
 
-/* A session holding an unsent draft: a celadon underline (the ::after layer
- * stays the 44px hit area). */
+/* 有未发送草稿的会话：下沿加 2px 线（`::after` 已经被 44px 命中区占用，所以用内阴影而不是
+   再开一个伪元素）。 */
 .rail-monogram[data-draft="true"] {
   box-shadow: inset 0 -2px 0 rgb(var(--color-accent-cool, var(--color-accent)));
 }
 
-/* --- Session rail (2026-09-24 visual pass) -------------------------------- */
+/* ── 会话侧栏（2026-09-24 视觉走查）─────────────────────────────────────── */
 .rail-brand-name {
   display: block;
   overflow: hidden;
@@ -695,6 +725,9 @@ body {
     var(--motion-fast) ease;
 }
 
+/* 这四个控件视觉高度只有 26–36px，用同一条 `::after` 规则把命中区统一撑到 44px；
+   `.rail-icon` 在下面把左右边界改成 34px 宽的居中列（覆盖这里写死的 `left/right`，靠源码
+   顺序获胜，不是在别处重复一遍 `min-height`）。 */
 .rail-primary::after,
 .rail-secondary::after,
 .rail-icon::after,
@@ -708,7 +741,9 @@ body {
   transform: translateY(-50%);
 }
 
-/* New session: a light surface with a gradient hairline, not a heavy box. */
+/* 新建会话：浅底 + 1px 渐变描边，不用实心块。双层 background 的实现技巧——第一层
+   `padding-box` 铺底，第二层 `border-box` 只从透明边框里透出来，于是得到一圈渐变细线，
+   不必额外加伪元素或 `border-image`。 */
 .rail-primary {
   border: 1px solid transparent;
   background: linear-gradient(rgb(var(--color-panel)), rgb(var(--color-panel))) padding-box,
@@ -772,7 +807,7 @@ body {
   color: rgb(var(--color-zinc-500));
 }
 
-/* One row per session; actions reveal on hover / keyboard focus. */
+/* 一行一个会话；行内操作按钮在 hover 或键盘聚焦时才出现，平时让位给标题与标记。 */
 .rail-session {
   position: relative;
   display: flex;
@@ -846,6 +881,7 @@ body {
   display: none;
 }
 
+/* 触屏没有 hover，若沿用「悬停才显示」这些操作永远点不到，所以在无悬停能力的设备上直接常显。 */
 @media (hover: none) {
   .rail-session-actions {
     display: inline-flex;
@@ -865,6 +901,7 @@ body {
 }
 
 .rail-icon::after {
+  /* 覆盖上面共用规则里的 `left/right: 0`，把命中区收成 34px 宽的居中列 */
   right: auto;
   left: 50%;
   width: 34px;
@@ -884,6 +921,8 @@ body {
   opacity: 0.5;
 }
 
+/* 键盘可达性：侧栏四个控件共用一条 2px 焦点环，命中区是 44px，视觉按钮更小，所以 offset 取
+   1px 免得环贴到相邻行。 */
 .rail-primary:focus-visible,
 .rail-secondary:focus-visible,
 .rail-session-select:focus-visible,

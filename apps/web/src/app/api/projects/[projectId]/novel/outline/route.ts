@@ -1,3 +1,9 @@
+/**
+ * 章节大纲生成入口：给本项目的小说排一次大纲生成任务（首次生成或续写追加）。
+ *
+ * 边界：本层只校验输入与前置条件，入队委托 `lib/server/novelTasks.ts`；大纲内容、章节行写入都在 worker 里。
+ * 鉴权与隔离：`requireProject`，小说与故事圣经都按 `projectId` 取，别家项目的 id 一律 404。
+ */
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { enqueueChapterOutlineGenerationResult } from "@/lib/server/novelTasks";
@@ -10,17 +16,25 @@ import { z } from "zod";
 
 const Body = z
   .object({
-    /** false/absent → fresh outline (pre-writing); true → append more chapters. */
+    /** 缺省或 false 为首次生成（写前状态）；true 表示在已有大纲后追加章节。 */
     append: z.boolean().optional(),
-    /** how many chapters to (re)generate; defaults to the novel's target. */
+    /** 本次要生成的章节数；缺省时 worker 回退到项目设置的章节数、再回退到 12。 */
     count: z.number().int().positive().max(200).optional(),
   })
   .default({});
 
 /**
- * Queue chapter-outline generation for the project's novel. Works for any
- * novel (authored or imported); appending requires a story bible. The body
- * decides fresh-vs-extend.
+ * 入队章节大纲生成任务。
+ *
+ * 鉴权与隔离：`requireProject`；项目和它的小说、故事圣经都按同一个 `projectId` 取。
+ * 输入：body 为上方 `Body`（可整块省略）；`append`/`count` 同时进任务 payload，因此首次生成与
+ * 追加生成各自可以有一个活动任务。
+ * 输出：标准任务提交结构加 `taskId`。
+ * 错误：404 `not_found`（项目不可见）、404 `no_novel`（项目还没有小说行）、409
+ * `story_bible_not_ready`（故事圣经缺失、未成功或结构为空——首次生成也同样要求）、400 `invalid_input`。
+ * 副作用：新建或复用一条 `chapter_outline_generation` 任务行；不直接写章节。
+ * 幂等：去重键由 `TaskCenter.createOrReuseActive` 判定（type、model、关联小说与 payload 全等），
+ * 命中的已有任务原样返回；该任务 `maxRetries: 0`，失败后只走手动重试。
  */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;

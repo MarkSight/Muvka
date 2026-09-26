@@ -1,3 +1,25 @@
+/**
+ * 任务中心：所有异步工作都落成 `tasks` 表里的一行，由本模块负责调度、状态迁移与重试。
+ *
+ * 状态机：`pending → running → succeeded | failed | cancelled`；`retry` 把 failed 拉回
+ * pending，`cancel` 可从 pending/running 落到 cancelled。worker 只执行、不写状态——
+ * 迁移全部由本模块做，因此状态列只有一个写者。终态副作用不在这里做：宿主通过
+ * `onTaskChange` 观察（生产环境见 `apps/web/src/lib/server/context.ts` 注册的
+ * task-cancellation / task-failure observer）。
+ *
+ * 调度：每个 provider 池有并发、每分钟速率与健康三个闸门，另有跨池的全局上限；
+ * 同一 tick 内按「优先级 → 项目公平 → 创建时间」挑任务，策略每次调度现读，改限额只影响
+ * 新派发，不动已在跑的任务。`serialKey` 相同的任务不得同时运行。
+ *
+ * 租约：派发时写 `workerOwner` 与 `workerHeartbeatAt`，worker 每 10 秒续租；超过 30 秒
+ * 没续上的 running 行才会被判为孤儿并取消——进程重启本身不是回收依据（可能还有另一实例
+ * 持有活动任务）。重启时 pending 任务保留（可继续跑），只有失主的 running 行被回收。
+ *
+ * 重试：错误对象带 `retry: { retry: false }` 时不重试，最多重试 `maxRetries` 次；不带
+ * `retry` 字段的普通异常一律按可重试处理，所以鉴权、预算、非法输入这类不该重试的错误必须由
+ * worker 显式标注。`retryCount` 计的是本行的重试次数，业务侧的「重试 = 新 attempt 新任务」不走这里。
+ */
+
 import { type MarkArtLandDb, and, eq, inArray, isNull, tasks } from "@markartland/db";
 import {
   type TaskState,
@@ -7,142 +29,166 @@ import {
   now,
 } from "@markartland/shared";
 
+/** `tasks` 表的一行（drizzle 推导），调用方拿到的任务对象就是它。 */
 export type TaskRow = typeof tasks.$inferSelect;
 
+/** 建任务行的输入；除 `projectId` 与 `type` 外都有默认值。 */
 export interface CreateTaskInput {
+  /** 项目归属，项目级查询与公平调度的分组键；私有创建域用 "" 占位（见 `scopeId`）。 */
   projectId: string;
   /**
-   * Scope truth projection (首页会话式生成与项目选择 D-022): the owning creation scope id. Legacy
-   * projectId stays the NOT NULL compatibility column; the query truth for
-   * creation-home is scopeId. Private-scope tasks pass "".
+   * 所属创建域 ID（首页会话式生成与项目选择 D-022）：创建域才是归属的唯一事实；
+   * `projectId` 只是 NOT NULL 的兼容列，由创建域派生。私有创建域没有项目，`tasks.project_id`
+   * 又是 NOT NULL，因此沿用空串哨兵。不传则写 null（老调用方保持原状）。
    */
   scopeId?: string;
   type: TaskType;
+  /** 任务关联的业务对象（类型 + id），参与去重判定与界面展示。 */
   relatedObject?: { kind: string; id: string } | null;
+  /** 指定的模型名；与 type、关联对象、payload 一起决定是否算「同一件事」。 */
   model?: string | null;
   description?: string;
+  /** 任务负载，原样入库；去重时按排序后的 JSON 比较。 */
   payload?: Record<string, unknown>;
+  /** 该行允许的重试次数，默认 2。业务上「重试=新任务」的链路显式传 0。 */
   maxRetries?: number;
 }
 
+/** 建任务的结果；`reused=true` 表示命中已有活动任务、没有新建行。 */
 export interface CreateTaskResult {
   task: TaskRow;
   reused: boolean;
 }
 
+/** 生产过程操作的任务输入：操作身份进 payload，用于跨终态的幂等去重。 */
 export interface CreateOperationTaskInput extends CreateTaskInput {
-  /** Stable production operation identity, persisted in the task payload. */
+  /** 稳定的操作身份，写进 payload 的 `operationKey`。 */
   operationKey: string;
-  /** Attempt is part of task identity; a recovered retry gets a new task row. */
+  /** attempt 属于任务身份的一部分：一次恢复重试就是一条新任务行。 */
   attempt: number;
 }
 
-/**
- * A worker executes one task type. It receives the row and an AbortSignal for
- * cooperative cancellation (long polls/HTTP should pass it through and bail when
- * aborted). Workers report success or throw; the center owns all state
- * transitions, retries, and cancellation.
- */
+/** 交给 worker 的控制句柄。 */
 export interface TaskWorkerControls {
   /**
-   * Release provider/global submission capacity while the worker continues
-   * tracking an already-accepted remote job. The task remains in flight for
-   * cancellation and serial-key protection until the worker settles.
+   * 远端任务已被接受、worker 还在跟踪它时，提前交还 provider/全局提交额度。
+   * 任务本身仍算在跑，直到 worker 结束——取消与 serial key 保护都还生效。
    */
   releaseSchedulingSlot(): void;
 }
 
+/**
+ * 一类任务的执行函数，接收任务行与协作取消用的 AbortSignal（长轮询与 HTTP 请求要把
+ * signal 透传下去，被取消时尽快退出）。worker 只回报成功或抛错，状态迁移、重试与取消
+ * 全由任务中心负责。
+ */
 export type TaskWorker = (
   task: TaskRow,
   signal: AbortSignal,
   controls: TaskWorkerControls,
 ) => Promise<void>;
 
+/** 任务变更事件类型：新建或状态/字段更新。 */
 export type TaskChangeEventType = "created" | "updated";
 
+/** 一次任务变更；`task` 是变更后的行，观察者据此决定业务副作用。 */
 export interface TaskChangeEvent {
   type: TaskChangeEventType;
   task: TaskRow;
 }
 
 /**
- * Scheduling policy the host app injects so the (pure, db-only) center can make
- * provider-pool decisions without importing the provider registry. Every method
- * is read live each scheduling pass — so concurrency/rate/health changes take
- * effect on the next tick, without a restart and without touching running jobs.
+ * 宿主注入的调度策略，让这个只管数据库的中心不必 import provider registry。
+ * 每个方法在每次调度时现读，所以并发、速率、健康状态的变化下一 tick 就生效，
+ * 不用重启，也不影响正在跑的任务。
  */
 export interface PoolPolicy {
-  /** which provider pool a task draws from; null → the shared local pool */
+  /** 任务从哪个 provider 池取额度；null → 共享的本地池。 */
   poolKey(task: TaskRow): string | null;
-  /** live concurrency limit for a pool */
+  /** 池的实时并发上限。 */
   concurrency(poolKey: string): number;
-  /** live requests/min for a pool; 0 = unlimited */
+  /** 池的实时每分钟请求数；0 = 不限。 */
   rateLimitPerMin(poolKey: string): number;
-  /** health gate; false → hold this pool's jobs (provider down / disabled) */
+  /** 健康闸门；false 时该池的任务先压住（provider 不可用或被停用）。 */
   healthy(poolKey: string): boolean;
-  /** scheduling priority; lower dispatches sooner */
+  /** 调度优先级，值越小越先派发。 */
   priority(task: TaskRow): number;
-  /** tasks sharing a serial key cannot run at the same time; null = no serialization */
+  /** 相同 serial key 的任务不能并行；null = 不串行。 */
   serialKey(task: TaskRow): string | null;
 }
 
+/** 任务中心的构造选项。 */
 export interface TaskCenterOptions {
+  /** 兜底轮询间隔，单位 ms，默认 1000；正常派发由 `requestTick` 微任务驱动。 */
   pollMs?: number;
-  /** legacy single-pool size; seeds maxConcurrency + local pool when unset */
+  /** 旧版单池容量；未显式给 maxConcurrency/localConcurrency 时由它派生。 */
   concurrency?: number;
-  /** overall safety cap across all pools */
+  /** 所有池合计的并发安全上限，默认 16。 */
   maxConcurrency?: number;
-  /** concurrency for the shared local pool (tasks whose poolKey is null) */
+  /** 共享本地池（poolKey 为 null 的任务）的并发，默认取 concurrency/maxConcurrency。 */
   localConcurrency?: number;
+  /** 部分覆盖默认调度策略；未给的项落到单池默认行为。 */
   policy?: Partial<PoolPolicy>;
+  /** 任务变更观察者；抛错只记日志，不影响状态迁移。 */
   onTaskChange?: (event: TaskChangeEvent) => void;
 }
 
-/** Internal pool id for tasks with no provider pool (export, unresolved, …). */
+/** 没有 provider 池的任务（导出、模型未解析等）使用的内部池 id。 */
 const LOCAL_POOL = "__local__";
+/** 速率窗口，单位 ms：按最近 60 秒的派发次数限流。 */
 const RATE_WINDOW_MS = 60_000;
+/** 执行租约有效期，单位 ms：心跳早于 `now - 30s` 的 running 行视为失主。 */
 const TASK_LEASE_TTL_MS = 30_000;
+/** worker 心跳间隔，单位 ms；必须明显小于租约有效期。 */
 const TASK_HEARTBEAT_MS = 10_000;
 
+/** 一个正在跑的任务在本进程内的记账。 */
 interface InFlight {
   pool: string;
+  /** 该任务所属项目，用于项目间公平调度。 */
   project: string;
   serialKey: string | null;
   controller: AbortController;
+  /** 是否已提前交还调度额度（worker 报告远端已受理）；交还后不再占池并发。 */
   slotReleased: boolean;
+  /** 心跳定时器；在 `run` 的 finally 里清掉，避免泄漏。 */
   leaseTimer?: ReturnType<typeof setInterval>;
 }
 
 /**
- * Unified task center + centralized scheduler. Every async job is a row here.
- * Each provider is a managed execution pool (concurrency, rate limit, health);
- * the scheduler decides — every tick — which pending jobs may dispatch, honoring
- * per-pool limits, fairness across projects, and task priority. Config is read
- * live, so limit changes apply to NEW dispatches without disturbing running work.
+ * 统一任务中心与调度器：每份异步工作都是 `tasks` 里的一行，每个 provider 是一个受管执行池
+ * （并发、速率、健康）。每 tick 贪心地选出可派发的 pending 任务，同时满足池内限额、项目间
+ * 公平与任务优先级。限额现读现用，改限额只作用于新派发，不打扰正在跑的任务。
  */
 export class TaskCenter {
   private workers = new Map<string, TaskWorker>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private tickScheduled = false;
   private inFlight = new Map<string, InFlight>();
-  /** sliding window of dispatch timestamps per pool, for rate limiting */
+  /** 每个池的派发时间戳滑动窗口，用于限流。 */
   private dispatchLog = new Map<string, number[]>();
   private readonly maxConcurrency: number;
   private readonly localConcurrency: number;
   private readonly policy: PoolPolicy;
+  /** 本实例的 worker 身份，写进 `workerOwner`；与心跳一起判定租约归属。 */
   private readonly workerOwner = newId("worker");
-  /** When false and no in-flight work, ticks skip the pending-task query. */
+  /** 为 false 且没有在跑的任务时，tick 跳过 pending 查询；本进程的状态变更都会置真。 */
   private dirty = true;
+  /** 下一次租约回收的时间点（epoch ms）；避免每 tick 都全表扫 running 行。 */
   private nextLeaseSweepAt = 0;
 
+  /**
+   * 建中心；不启动定时器（要显式 `start()`）。`policy` 未给的部分落到单池默认：
+   * 所有任务同池、并发取 localConcurrency、不限速、一律健康、无优先级、不串行，
+   * 保持加调度器之前的行为。
+   */
   constructor(
     private readonly db: MarkArtLandDb,
     private readonly options: TaskCenterOptions = {},
   ) {
     this.maxConcurrency = options.maxConcurrency ?? options.concurrency ?? 16;
     this.localConcurrency = options.localConcurrency ?? options.concurrency ?? this.maxConcurrency;
-    // Defaults make the center behave as one shared local pool when no policy
-    // is supplied (preserving the pre-scheduler single-concurrency semantics).
+    // 默认策略让中心在所有任务上退化成一个共享本地池，保住加调度器之前的单池语义。
     this.policy = {
       poolKey: () => null,
       concurrency: () => this.localConcurrency,
@@ -154,10 +200,18 @@ export class TaskCenter {
     };
   }
 
+  /**
+   * 登记一类任务的执行函数；后登记的覆盖先前的。必须在 `start()` 之前完成，
+   * 否则对应类型的任务会一直停在 pending（调度时找不到 worker 就跳过）。
+   */
   registerWorker(type: TaskType, worker: TaskWorker): void {
     this.workers.set(type, worker);
   }
 
+  /**
+   * 直接建一行任务，不做去重；需要防重复提交的入口用 {@link createOrReuseActive}。
+   * 返回落库后重新读出的行（含默认值），并立刻触发一次派发与 created 事件。
+   */
   create(input: CreateTaskInput): TaskRow {
     const row = this.newTaskRow(input);
     this.db.insert(tasks).values(row).run();
@@ -168,13 +222,14 @@ export class TaskCenter {
   }
 
   /**
-   * Create a task unless the same unit of work is already pending/running.
-   * This is the global duplicate-submission gate shared by every UI surface.
+   * 建任务，除非同一件事已经有 pending/running 的行。所有界面入口共用的重复提交闸门。
+   *
+   * 「同一件事」= type、model、关联对象、payload 排序 JSON 全等（见 {@link equivalentTask}）。
+   * 已终止的任务不算，会新建一行；命中时原样返回既有行，`reused` 为 true。
    */
   createOrReuseActive(input: CreateTaskInput): CreateTaskResult {
-    // The read and insert must share SQLite's write transaction. A plain
-    // SELECT-then-INSERT lets two web requests both observe no active task
-    // and enqueue the same provider side effect.
+    // 读和写必须落在同一个 SQLite 写事务里：先 SELECT 再 INSERT 会让两个并发请求
+    // 都读到「没有活动任务」，从而对同一个 provider 操作重复下单。
     const result = this.db.transaction((tx) => {
       const existing = tx
         .select()
@@ -200,11 +255,12 @@ export class TaskCenter {
   }
 
   /**
-   * Transactional outbox bridge for production operations. Unlike the UI
-   * convenience gate above, this searches every task state: a delivered
-   * outbox intent must never create a second task after the first task already
-   * reached a terminal state. A new attempt gets a new operation key and is
-   * therefore a distinct task by construction.
+   * 生产过程操作的事务性 outbox 闸门。与上面那个界面用的便捷闸门不同，这里查所有状态：
+   * 一条已经投递的 outbox 意图不能因为首个任务已到终态就再建一个任务。新的 attempt 会带新的
+   * `operationKey`，按构造就是另一条任务。
+   *
+   * 去重按 `projectId` + `type` + payload 里的 `operationKey`/`attempt`，不看状态；
+   * 空 `operationKey` 或非正整数的 `attempt` 直接抛错，不建行。
    */
   createOrReuseByOperation(input: CreateOperationTaskInput): CreateTaskResult {
     if (!input.operationKey.trim()) throw new Error("operationKey must not be blank");
@@ -245,6 +301,10 @@ export class TaskCenter {
     return result;
   }
 
+  /**
+   * 拼一行新任务（未落库）。新行一律 `pending`，重试计数归零，`maxRetries` 默认 2；
+   * `type` 过一遍 `TaskType` schema，非法类型在入库前就抛错。
+   */
   private newTaskRow(input: CreateTaskInput): typeof tasks.$inferInsert {
     return {
       id: newId("tsk"),
@@ -267,10 +327,12 @@ export class TaskCenter {
     };
   }
 
+  /** 按 id 读一行；不存在返回 `undefined`。 */
   get(id: string): TaskRow | undefined {
     return this.db.select().from(tasks).where(eq(tasks.id, id)).get();
   }
 
+  /** 列出某项目的任务；给了 `states` 就按状态过滤，否则返回全部历史。 */
   list(projectId: string, states?: TaskState[]): TaskRow[] {
     const where = states
       ? and(eq(tasks.projectId, projectId), inArray(tasks.state, states))
@@ -278,15 +340,18 @@ export class TaskCenter {
     return this.db.select().from(tasks).where(where).all();
   }
 
-  /** Re-queue a failed task (the retry entry in the task center UI). */
+  /**
+   * 把 failed 的任务重新排进队列（任务中心界面上的重试入口）。非 failed 状态原样返回，
+   * 不改动。`retryCount` 加一，计入 `maxRetries`。
+   * 只按 id 操作，项目归属由调用方校验（route 层先查 `task.projectId`）。
+   */
   retry(id: string): TaskRow | undefined {
     const task = this.get(id);
     if (!task || task.state !== "failed") return task;
     this.db
       .update(tasks)
-      // startTime/endTime describe the ATTEMPT, not the row: leaving the failed
-      // attempt's endTime in place gives the re-queued task an endTime that
-      // precedes the startTime run() is about to write.
+      // startTime/endTime 描述的是「这一次尝试」而不是整行：留着上次失败的 endTime，
+      // 会让重新排队的任务出现 endTime 早于 run() 即将写入的 startTime。
       .set({
         state: "pending",
         failureReason: null,
@@ -305,8 +370,10 @@ export class TaskCenter {
   }
 
   /**
-   * Cancel a task. Queued → cancelled immediately (never dispatched). Running →
-   * its worker's AbortSignal fires; the pool slot frees when the worker returns.
+   * 取消任务。排队中的直接落 cancelled（永远不会再派发）；运行中的先写 cancelled，
+   * 再对 worker 的 AbortSignal 发中止信号——池额度等 worker 真正返回时才释放。
+   * 已 succeeded/cancelled 的任务不动，重复调用没有副作用。
+   * 只按 id 操作，项目归属由调用方校验（route 层先查 `task.projectId`）。
    */
   cancel(id: string): void {
     const task = this.get(id);
@@ -323,7 +390,10 @@ export class TaskCenter {
     this.releaseSchedulingSlot(id);
   }
 
-  /** Cancel every unfinished task in one project (pending + running only). */
+  /**
+   * 取消一个项目里所有未完成的（pending + running）任务；返回取消条数。
+   * 终态任务不受影响。
+   */
   cancelAll(projectId: string): { cancelled: number } {
     const unfinished = this.list(projectId, ["pending", "running"]);
     for (const task of unfinished) this.cancel(task.id);
@@ -331,9 +401,9 @@ export class TaskCenter {
   }
 
   /**
-   * Remove a settled task row from the queue history (the queue delete entry).
-   * Never deletes a pending/running task: its result (or its failure record) is
-   * still owned by a worker. Returns whether a row was deleted.
+   * 从队列历史里删掉一条已到终态的任务行（界面上的删除入口）。
+   * pending/running 一律不删：它的结果或失败记录还归 worker 所有。返回是否真删了。
+   * 项目不匹配也返回 false，避免跨项目误删。
    */
   remove(id: string, projectId: string): boolean {
     const task = this.get(id);
@@ -343,21 +413,34 @@ export class TaskCenter {
     return true;
   }
 
+  /**
+   * 启动兜底定时器并立刻触发一次派发；已有定时器时重复调用无效果。
+   * 启动前先回收失主租约：进程重启不足以证明别的 worker 已经死了，可能有第二个实例
+   * 还持有活动任务，所以只回收心跳缺失或早于租约上限的 running 行。
+   */
   start(): void {
     if (this.timer) return;
-    // A process restart is not enough evidence that another worker died: a
-    // second app instance may still own a live task. Reclaim only leases whose
-    // heartbeat is absent or older than the bounded execution lease.
+    // 进程重启不足以证明别的 worker 已经死了：第二个应用实例可能还持有活动任务。
+    // 只回收心跳缺失或早于执行租约上限的那些。
     this.cancelPersistedUnfinished();
     this.timer = setInterval(() => this.safeTick(), this.options.pollMs ?? 1000);
     this.requestTick();
   }
 
+  /** 停掉定时器（不中止在跑的任务）；`stop` 后 `requestTick` 不再派发。 */
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
 
+  /**
+   * 回收失主的租约：把本进程没有在跑、且心跳缺失或超时的 running 行改成 cancelled。
+   * 排队中的任务不动——它是持久工作，重启后可以继续跑；只有 running 行代表一次可能
+   * 已经丢失 owner 的执行（远端 provider 任务也许还在进行）。
+   *
+   * 写回时按读到的 owner 与心跳值做条件更新：别的 worker 可能在这中间续租或抢占，
+   * 只有与观察到的一模一样的租约才允许被回收。
+   */
   private cancelPersistedUnfinished(): void {
     const timestamp = Date.now();
     const staleBefore = timestamp - TASK_LEASE_TTL_MS;
@@ -368,9 +451,8 @@ export class TaskCenter {
         workerHeartbeatAt: tasks.workerHeartbeatAt,
       })
       .from(tasks)
-      // Queued work is durable and safe to resume after a process restart.
-      // Only a running row represents an execution that may have lost its
-      // owner while an external provider job was still in flight.
+      // 排队中的任务是持久的，进程重启后可以安全继续。
+      // 只有 running 行代表一次可能已经丢了 owner 的执行——远端 provider 任务也许还在跑。
       .where(eq(tasks.state, "running"))
       .all()
       .filter(
@@ -382,8 +464,8 @@ export class TaskCenter {
       const updated = this.db
         .update(tasks)
         .set({ state: "cancelled", endTime: now(), workerOwner: null, workerHeartbeatAt: null })
-        // A competing worker can renew or claim this row after the read.
-        // Only the exact observed lease may be reclaimed.
+        // 读完之后可能有别的 worker 续租或抢占这一行，
+        // 因此只回收与刚才观察到的一模一样的租约。
         .where(
           and(
             eq(tasks.id, task.id),
@@ -406,19 +488,27 @@ export class TaskCenter {
     this.nextLeaseSweepAt = timestamp + TASK_HEARTBEAT_MS;
   }
 
+  /** 任务所属池；策略不给池就是本地池。 */
   private poolOf(task: TaskRow): string {
     return this.policy.poolKey(task) ?? LOCAL_POOL;
   }
+  /** 池的并发上限；本地池用构造参数，其它池现读策略。 */
   private limitFor(pool: string): number {
     return pool === LOCAL_POOL ? this.localConcurrency : this.policy.concurrency(pool);
   }
+  /** 池的每分钟限额；本地池固定 0，即不限速、不走策略。 */
   private rpmFor(pool: string): number {
     return pool === LOCAL_POOL ? 0 : this.policy.rateLimitPerMin(pool);
   }
+  /** 池的健康闸门；本地池恒为健康，不走策略。 */
   private healthyFor(pool: string): boolean {
     return pool === LOCAL_POOL ? true : this.policy.healthy(pool);
   }
 
+  /**
+   * 请求一次尽快的调度：标记 dirty，并把一次 tick 排进微任务。
+   * 未 `start()` 时只标记不派发；同一轮里多次请求合并成一次 tick（`tickScheduled` 去重）。
+   */
   private requestTick(): void {
     this.dirty = true;
     if (!this.timer || this.tickScheduled) return;
@@ -430,10 +520,9 @@ export class TaskCenter {
   }
 
   /**
-   * Fire-and-forget scheduling pass. tick() is async and is invoked from
-   * timers/microtasks with no awaiter, so a rejection (e.g. a transient DB
-   * error while reading pending tasks) would otherwise surface as an unhandled
-   * rejection and crash the process (Node >= 15). Log and retry next poll.
+   * 只管发起的调度轮：tick 是异步的，而调用点（定时器、微任务）没有 await 它，
+   * 一旦 reject（例如读 pending 任务时数据库瞬时出错）就会变成 unhandled rejection 并
+   * 让进程退出（Node >= 15）。这里吞掉异常记日志，下一轮轮询再试。
    */
   private safeTick(): void {
     this.tick().catch((error) => {
@@ -441,6 +530,10 @@ export class TaskCenter {
     });
   }
 
+  /**
+   * 提前交还某任务的调度额度：worker 报告远端任务已受理后调用一次，重复调用无效果。
+   * 只是让出并发名额（并触发一次派发），任务仍在 `inFlight` 里，取消与 serial key 保护不变。
+   */
   private releaseSchedulingSlot(id: string): void {
     const running = this.inFlight.get(id);
     if (!running || running.slotReleased) return;
@@ -448,7 +541,7 @@ export class TaskCenter {
     this.requestTick();
   }
 
-  /** Dispatches in this pool within the trailing rate window (prunes as it reads). */
+  /** 该池在最近一个速率窗口内的派发次数；读取时顺手过掉窗口外的旧时间戳。 */
   private recentDispatchCount(pool: string): number {
     const cutoff = Date.now() - RATE_WINDOW_MS;
     const log = (this.dispatchLog.get(pool) ?? []).filter((ts) => ts >= cutoff);
@@ -457,16 +550,18 @@ export class TaskCenter {
   }
 
   /**
-   * One scheduling pass. Greedily selects dispatchable pending tasks honoring,
-   * per pool: concurrency, rate limit, health; and across the system: a global
-   * cap, task priority, and fairness (a project already using a pool's workers
-   * yields to one that isn't, so no project monopolizes a provider).
+   * 一次调度轮：贪心地挑出可派发的 pending 任务。
+   *
+   * 池内看并发、速率、健康；系统级看全局上限、任务优先级与项目公平（已经在用某池额度的项目
+   * 让位给还没用的，避免单个项目独占 provider）。挑完统一 `Promise.all` 派发。
+   * 未注册 worker 的类型会被跳过（永远不跑），它们不阻塞其他任务。
+   * 本方法是 public 的：测试与宿主可以主动触发一轮。
    */
   async tick(): Promise<void> {
-    // Fresh leases survive a quick restart, but must still expire while this
-    // instance is idle or its submission slots are full.
+    // 新鲜的租约要能扛过一次快速重启，但在本实例空闲或提交额度满时也得照常过期，
+    // 否则失主任务会一直挂在 running。
     if (Date.now() >= this.nextLeaseSweepAt) this.cancelPersistedUnfinished();
-    // Fast path: nothing changed since last tick and no in-flight work.
+    // 快路径：上次 tick 之后什么都没变，也没有在跑的任务，不必查库。
     if (!this.dirty && this.inFlight.size === 0) return;
 
     let freeGlobal =
@@ -474,7 +569,7 @@ export class TaskCenter {
       [...this.inFlight.values()].filter((running) => !running.slotReleased).length;
     if (freeGlobal <= 0) return;
 
-    // Live active counts, per pool and per (pool, project).
+    // 现算的活动计数：按池、按（池，项目）两级，另收集占用的 serial key。
     const active = new Map<string, number>();
     const activePP = new Map<string, number>();
     const activeSerial = new Set<string>();
@@ -494,12 +589,11 @@ export class TaskCenter {
       .all()
       .filter((t) => !this.inFlight.has(t.id) && this.workers.has(t.type));
     if (candidates.length === 0) {
-      this.dirty = false; // no pending work — safe to skip future timer ticks
+      this.dirty = false; // 没有待办，后续定时 tick 可以安全跳过查询
       return;
     }
 
-    // Projected counters include picks made earlier in THIS tick, so fairness
-    // and limits hold within a single pass (not just across passes).
+    // 预估值把本轮已挑中的任务也算进去，让公平与限额在单次 pass 内就成立（而非跨 pass 才收敛）。
     const dispatchedThisTick = new Map<string, number>();
     const serialThisTick = new Set<string>();
     const toRun: TaskRow[] = [];
@@ -514,6 +608,7 @@ export class TaskCenter {
         if (!this.healthyFor(pool)) continue;
         if ((active.get(pool) ?? 0) >= this.limitFor(pool)) continue;
         const serialKey = this.policy.serialKey(task);
+        // 已在跑的与本轮已挑中的 serial key 都要让开：同一媒体目标只允许一个写者。
         if (serialKey && (activeSerial.has(serialKey) || serialThisTick.has(serialKey))) continue;
         const rpm = this.rpmFor(pool);
         if (
@@ -522,6 +617,7 @@ export class TaskCenter {
         ) {
           continue;
         }
+        // 排序键：优先级 → 该（池，项目）已占额度 → 创建时间。
         const fairness = activePP.get(`${pool}\0${task.projectId}`) ?? 0;
         const rank: [number, number, number] = [
           this.policy.priority(task),
@@ -534,7 +630,7 @@ export class TaskCenter {
         }
       }
 
-      if (!best) break; // nothing dispatchable right now (limits/health/rate)
+      if (!best) break; // 眼下没有可派发的（限额、健康或速率挡着）
       remaining.delete(best);
       const pool = this.poolOf(best);
       const serialKey = this.policy.serialKey(best);
@@ -549,6 +645,7 @@ export class TaskCenter {
     await Promise.all(toRun.map((t) => this.run(t)));
   }
 
+  /** 记一次派发时间戳用于限流；本地池不限速，不记。 */
   private recordDispatch(pool: string): void {
     if (pool === LOCAL_POOL) return;
     const log = this.dispatchLog.get(pool) ?? [];
@@ -556,6 +653,14 @@ export class TaskCenter {
     this.dispatchLog.set(pool, log);
   }
 
+  /**
+   * 跑一个任务：先原子抢占 pending 行，再执行 worker，最后按结果落到终态。
+   *
+   * 抢占失败（`changes !== 1`）说明别的进程抢先认领了这一行，本进程绝不能执行对应副作用，
+   * 直接退出并把名额还回去。抢占成功才写心跳、通知 updated。执行结束后：signal 被中止
+   * 记取消；否则若行还在 running（worker 可能自己改过状态）记 succeeded；抛错则走
+   * {@link failOrRetry}。finally 里清心跳定时器、移出 `inFlight` 并再触发一次派发。
+   */
   private async run(task: TaskRow): Promise<void> {
     const worker = this.workers.get(task.type);
     if (!worker) return;
@@ -577,9 +682,8 @@ export class TaskCenter {
         workerOwner: this.workerOwner,
         workerHeartbeatAt: now(),
       })
-      // A second process may have selected the same pending row before this
-      // worker reached the database. The state predicate makes the claim
-      // atomic; a lost claim must never execute the provider side effect.
+      // 在本 worker 到达数据库之前，另一个进程可能也选中了同一行 pending。
+      // 状态条件让抢占变成原子操作；抢不到绝不能执行 provider 副作用。
       .where(and(eq(tasks.id, task.id), eq(tasks.state, "pending")))
       .run();
     if (claim.changes !== 1) {
@@ -604,7 +708,7 @@ export class TaskCenter {
       if (controller.signal.aborted) {
         this.markCancelled(task.id);
       } else if (this.get(task.id)?.state === "running") {
-        // Worker may have cancelled/failed the task itself; only finish if still running.
+        // worker 可能自己把任务取消或置失败了；只有行还在 running 才记成功。
         this.db
           .update(tasks)
           .set({ state: "succeeded", endTime: now(), workerOwner: null, workerHeartbeatAt: null })
@@ -627,6 +731,11 @@ export class TaskCenter {
     }
   }
 
+  /**
+   * 心跳续租：把 `workerHeartbeatAt` 推到当前时间，只有「行仍是 running 且 owner 是自己」
+   * 才写得动。续租失败（行被别的实例接管，或数据库瞬时故障）时中止 worker——
+   * 既不能让 interval 回调抛成未捕获异常，也不能让它无租约地继续跑。
+   */
   private refreshTaskLease(id: string, controller: AbortController): void {
     try {
       const updated = this.db
@@ -642,14 +751,18 @@ export class TaskCenter {
         .run();
       if (updated.changes === 1) return;
     } catch {
-      // A transient DB failure must stop the worker rather than letting an
-      // interval callback become an unhandled exception or run ownerless.
+      // 数据库瞬时故障必须让 worker 停下来，不能把 interval 回调变成未捕获异常，
+      // 也不能让它继续无主地跑。
     }
     if (!controller.signal.aborted) {
       controller.abort(new DOMException("Task execution lease lost", "AbortError"));
     }
   }
 
+  /**
+   * 把中止后仍在跑的任务落到 cancelled。已 succeeded 的跳过（worker 可能在被中止前
+   * 已经写完了结果），条件里带 owner 校验，防止覆盖别的实例的行。
+   */
   private markCancelled(id: string): void {
     const current = this.get(id);
     if (!current || current.state === "succeeded") return;
@@ -662,9 +775,15 @@ export class TaskCenter {
     if (updated) this.notifyTaskChange("updated", updated);
   }
 
+  /**
+   * 失败处理：可重试且还没用完次数就退回 pending（`retryCount` 加一，清掉本次尝试的
+   * start/endTime 与租约），否则落 failed 并写 `failureReason`。
+   *
+   * 已被取消的任务不动——取消是终态。重试判定只看错误对象，不看错误类型。
+   */
   private failOrRetry(id: string, error: unknown): void {
     const current = this.get(id);
-    if (current?.state === "cancelled") return; // cancelled mid-run; leave it
+    if (current?.state === "cancelled") return; // 运行中被取消，保持取消状态
     const retryCount = current?.retryCount ?? 0;
     const maxRetries = current?.maxRetries ?? 0;
     const retryAllowed = taskErrorAllowsRetry(error);
@@ -702,28 +821,41 @@ export class TaskCenter {
     }
   }
 
+  /**
+   * 通知观察者一次变更。观察者是旁路：它抛错不能回滚已经落库的状态迁移，
+   * 也不能拦住其他观察者，所以这里吞掉异常只记日志。
+   */
   private notifyTaskChange(type: TaskChangeEventType, task: TaskRow): void {
     try {
       this.options.onTaskChange?.({ type, task });
     } catch (error) {
-      // Persistence and scheduling must not be rolled back by a UI/reconcile
-      // observer. The next durable wake-up will deliver the same row again.
+      // 界面/对账观察者不得回滚持久化与调度；下一次持久化唤醒还会带来同一行。
       console.error("[tasks] task-change observer failed:", error);
     }
   }
 }
 
+/** 带重试元信息的错误对象形状：worker 用它表达「这个错能不能重试」。 */
 interface RetryAwareTaskError {
   code?: unknown;
   message?: unknown;
   retry?: { retry?: unknown; maxRetries?: unknown; nextAction?: unknown };
 }
 
+/**
+ * 判定一次失败能否重试：错误对象上带 `retry.retry === true` 才重试，
+ * 没带 `retry` 字段的错误一律视为可重试（普通异常按瞬时故障处理）。
+ */
 function taskErrorAllowsRetry(error: unknown): boolean {
   if (!error || typeof error !== "object" || !("retry" in error)) return true;
   return (error as RetryAwareTaskError).retry?.retry === true;
 }
 
+/**
+ * 拼写入 `failureReason` 的文本。带 `retry` 元信息的错误会补上 code、重试说明与建议的下一步
+ * 动作（`retry.nextAction`）：会继续重试时写下一次的序号 `will retry (retryCount+1/max)`，
+ * 不再重试时写 `will not retry (retryCount/max)`。普通错误只留 message。
+ */
 function taskFailureReason(
   error: unknown,
   retryAllowed: boolean,
@@ -749,7 +881,7 @@ function taskFailureReason(
   return `[${code}] ${message}; ${retryText}${nextAction}`;
 }
 
-/** Lexicographic compare of two equal-length numeric rank tuples. */
+/** 按字典序比较两个等长的排序键（优先级、公平计数、创建时间）。 */
 function lessThan(a: readonly number[], b: readonly number[]): boolean {
   for (let i = 0; i < a.length; i += 1) {
     if (a[i] !== b[i]) return (a[i] ?? 0) < (b[i] ?? 0);
@@ -757,10 +889,16 @@ function lessThan(a: readonly number[], b: readonly number[]): boolean {
   return false;
 }
 
+/** 取某个（池，项目）当前的活动数并加一，用于本轮已挑中任务的预估值。 */
 function fairnessNext(map: Map<string, number>, pool: string, project: string): number {
   return (map.get(`${pool}\0${project}`) ?? 0) + 1;
 }
 
+/**
+ * 去重判定：type、model、关联对象与 payload 排序 JSON 全等才算「同一件事」。
+ * `projectId`/`scopeId` 不参与——调用方查询时已按 projectId 限定范围。
+ * 只比这四个字段，所以给同类型任务加新字段不会意外改变去重结果。
+ */
 function equivalentTask(task: TaskRow, input: CreateTaskInput): boolean {
   return (
     task.type === input.type &&
@@ -770,14 +908,17 @@ function equivalentTask(task: TaskRow, input: CreateTaskInput): boolean {
   );
 }
 
+/** 关联对象规范化成 `kind:id`；null 与 undefined 都归一成空串。 */
 function relatedObjectKey(value: { kind: string; id: string } | null | undefined): string {
   return value ? `${value.kind}:${value.id}` : "";
 }
 
+/** 键序无关的 JSON 序列化，供 payload 比较使用。 */
 function stableJson(value: unknown): string {
   return JSON.stringify(sortJson(value));
 }
 
+/** 递归按键名排序对象键（数组保持原序），让相同内容得到相同序列化结果。 */
 function sortJson(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortJson);
   if (!value || typeof value !== "object") return value;

@@ -1,15 +1,28 @@
+/** 把历史表格字段和松散工具输入归一为分镜写入管线使用的形状。 */
 import type { VideoDesc } from "./storyboard.js";
 
+/** 归一化后的基础镜头字段；`durationSec` 单位为秒，`trackId: null` 表示未分轨。 */
 export interface NormalizedStoryboardInput {
+  /** 场次编号，从 0 开始；解析不到时为 0。 */
   sceneNo: number;
+  /** 镜头顺序，从 0 开始；解析不到时用调用方给的 `fallbackOrder`。 */
   order: number;
   durationSec: number;
   trackId: string | null;
+  /** 关键帧提示词；由多个旧字段名回退得到。 */
   visualPrompt: string;
+  /** 只保证归一化会写的字段；其余字段沿用输入里已有的 `videoDesc`。 */
   videoDesc: Partial<VideoDesc>;
   subtitle: string;
 }
 
+/**
+ * 合并显式字段、旧别名和既有 `videoDesc`；已有结构化值优先保留。
+ *
+ * `fallbackOrder` 是工具输入没有顺序信息时用的序号（通常是调用方分配的追加位置）。
+ * 本函数是宽松归一，不校验 schema：未识别的枚举文本保持 `undefined`，由调用方或
+ * `videoDesc` 里的旧值兜底。
+ */
 export function normalizeStoryboardInput(
   row: Record<string, unknown>,
   fallbackOrder: number,
@@ -33,6 +46,7 @@ export function normalizeStoryboardInput(
   return {
     sceneNo: numberValue(row.sceneNo) ?? parsedShot.sceneNo ?? parseSceneNo(sceneText) ?? 0,
     order: numberValue(row.order) ?? parsedShot.order ?? fallbackOrder,
+    // 缺省 3 秒，与 `StoryboardSchema.durationSec` 的默认值一致
     durationSec: numberValue(row.durationSec ?? row.duration) ?? 3,
     trackId: row.trackId !== undefined && row.trackId !== null ? String(row.trackId) : null,
     visualPrompt: visual,
@@ -54,6 +68,7 @@ export function normalizeStoryboardInput(
   };
 }
 
+/** 将输入转成去空白字符串；nullish 输入归为空串。 */
 function stringValue(value: unknown): string {
   return typeof value === "string"
     ? value.trim()
@@ -62,6 +77,7 @@ function stringValue(value: unknown): string {
       : String(value);
 }
 
+/** 从字符串或常见描述对象中取第一项可用的视觉文本。 */
 function textValue(value: unknown): string {
   if (typeof value === "string") return value.trim();
   if (value === undefined || value === null) return "";
@@ -77,12 +93,14 @@ function textValue(value: unknown): string {
   );
 }
 
+/** 接受有限数值或可转数值的输入，无法解析时留给调用方使用回退值。 */
 function numberValue(value: unknown): number | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   const number = Number(value);
   return Number.isFinite(number) ? number : undefined;
 }
 
+/** 从 S场次-镜号格式提取场次与零起始镜头序号。 */
 function parseShot(value: string): { sceneNo?: number; order?: number } {
   const match = value.match(/S\s*(\d+)\s*[-_.]\s*(\d+)/i);
   if (!match?.[1]) return {};
@@ -94,6 +112,7 @@ function parseShot(value: string): { sceneNo?: number; order?: number } {
   };
 }
 
+/** 从场景名称中的 Sc 或中文「场」标记读取场次。 */
 function parseSceneNo(value: string): number | undefined {
   const match = value.match(/Sc\s*(\d+)/i) ?? value.match(/场\s*(\d+)/);
   if (!match?.[1]) return undefined;
@@ -101,6 +120,7 @@ function parseSceneNo(value: string): number | undefined {
   return Number.isFinite(sceneNo) ? sceneNo : undefined;
 }
 
+/** 将单行字幕解析为对话；无法识别说话人时保留整行作为台词。 */
 function parseDialogue(value: string): VideoDesc["dialogue"] {
   if (!value) return [];
   const normalized = value.replace(/^台词[:：]\s*/, "");
@@ -117,10 +137,11 @@ function parseDialogue(value: string): VideoDesc["dialogue"] {
   ];
 }
 
+/** 将中英文景别别名映射到规范枚举；更具体的描述必须先匹配。 */
 function normalizeShotSize(value: unknown): VideoDesc["shotSize"] | undefined {
   const text = stringValue(value).toLowerCase();
   if (!text) return undefined;
-  // Order matters: 大特写 contains 特写, 中近 contains 近, etc.
+  // 先匹配更具体的景别，避免「大特写」「中近景」被较短关键词截走。
   if (text.includes("大特写") || text.includes("特大") || text.includes("extreme close"))
     return "extreme_close_up";
   if (text.includes("中近") || text.includes("medium close")) return "medium_close";
@@ -134,10 +155,11 @@ function normalizeShotSize(value: unknown): VideoDesc["shotSize"] | undefined {
   return undefined;
 }
 
+/** 将中英文运镜描述映射到规范枚举；未识别时不覆盖已有结构化值。 */
 function normalizeCameraMovement(value: unknown): VideoDesc["cameraMovement"] | undefined {
   const text = stringValue(value).toLowerCase();
   if (!text) return undefined;
-  // Tilt is a kind of 摇, so check it before the generic 摇 → pan fallback.
+  // 上下摇属于倾斜运镜，必须先于「摇」的平移回退匹配。
   if (text.includes("上摇") || text.includes("tilt up")) return "tilt_up";
   if (text.includes("下摇") || text.includes("tilt down")) return "tilt_down";
   if (text.includes("推") || text.includes("push") || text.includes("zoom in")) return "push_in";
@@ -145,7 +167,7 @@ function normalizeCameraMovement(value: unknown): VideoDesc["cameraMovement"] | 
   if (text.includes("手持") || text.includes("handheld")) return "handheld";
   if (text.includes("跟") || text.includes("track")) return "tracking";
   if (text.includes("摇") || text.includes("pan")) return "pan_right";
-  // 静止 / 静 / 固定 / 定镜 → no camera movement.
+  // 静止、固定机位等描述统一映射为无运镜。
   if (
     text.includes("静") ||
     text.includes("固定") ||

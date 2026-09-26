@@ -8,11 +8,15 @@ import { type MarkArtLandDb, createDb, runMigrations } from "../index.js";
 import { ensurePersonalProviderSchema } from "../migrations.js";
 
 /**
- * T-E01-F01-002 — personal provider definition storage and additive migration
- * (D-006 / D-010). Verifies the capability the definition resolver, the
- * classified view and the edit-conflict check all depend on: per-user rows,
- * an idempotent additive upgrade of a real OLD database, requestId dedupe, and
- * an optimistic-lock revision — with no half-written row on abort.
+ * 个人供应商定义存储与增量迁移的守护测试（D-006 / D-010，T-E01-F01-002）。
+ *
+ * 守住定义解析、分类视图与编辑冲突检查共同依赖的能力：行按用户隔离、
+ * 对真实旧库做幂等的增量升级、`requestId` 去重、revision 乐观锁，
+ * 以及事务中止时不留半写行。
+ *
+ * fixture 来源：`preFeatureReleaseMigrations` 只拷贝 idx ≤ 9 的迁移文件，拼出
+ * 「本功能发布前」的库形状——`runMigrations` 自身要跑兼容钩子，用它建库看不出
+ * 旧库能否收敛。读到的 `packages/db/drizzle/**` 是冻结文件（D-011），只读不改。
  */
 
 const drizzleDir = fileURLToPath(new URL("../../drizzle", import.meta.url));
@@ -26,7 +30,7 @@ function journal(): Journal {
   return JSON.parse(readFileSync(join(drizzleDir, "meta", "_journal.json"), "utf8")) as Journal;
 }
 
-/** The migrations folder as of the release BEFORE this feature (idx <= 9). */
+/** 拼出「本功能发布前」那个版本的迁移目录（只留 idx ≤ 9 的条目）。 */
 function preFeatureReleaseMigrations(): string {
   const folder = mkdtempSync(join(tmpdir(), "markartland-personal-provider-legacy-"));
   temporaryFolders.push(folder);
@@ -92,9 +96,8 @@ function countDefinitions(db: MarkArtLandDb): number {
 }
 
 /**
- * Build a database shaped like the previous RELEASE: only the bundled SQL
- * migrations, without this release's additive compatibility pass. That is the
- * fixture D-010 asks for ("用真实旧表 fixture 升级并重复启动验证").
+ * 把库建成上一个发布版本的形状：只跑随包发布的 SQL 迁移，不带本次的兼容钩子。
+ * 即 D-010 要求的 fixture（「用真实旧表 fixture 升级并重复启动验证」）。
  */
 function runMigrationsToLegacyShape(db: MarkArtLandDb, folder: string): void {
   migrate(db, { migrationsFolder: folder });
@@ -125,14 +128,12 @@ describe("personal provider definition schema and migration", () => {
   });
 
   it("upgrades a REAL legacy database twice without touching existing connections or secrets", () => {
-    // `runMigrations` also runs the additive compatibility pass (that is what
-    // makes a legacy database converge), so an honest "before this feature
-    // existed" fixture has to be built from the bunled SQL migrations alone.
+    // `runMigrations` 自己会跑增量兼容钩子（旧库正是靠它收敛），所以要造一个
+    // 诚实的「本功能发布前」的库，只能单独跑随包发布的 SQL 迁移。
     const db = createDb(":memory:");
     runMigrationsToLegacyShape(db, preFeatureReleaseMigrations());
-    // A legacy installation: an admin system connection plus one user's own
-    // connection, with the credential stored inline exactly as the old release
-    // wrote it. These rows are the contract that must survive.
+    // 旧安装现场：一条 admin 系统连接加一条用户自己的连接，凭证按旧版本的写法
+    // 内联存着。这些行就是升级后必须原样保留的契约。
     db.$client.exec(`
       INSERT INTO users (id, name, password_hash, role, locale, created_at) VALUES
         ('u1', 'alice', 'h', 'user', 'en', 1),
@@ -147,14 +148,14 @@ describe("personal provider definition schema and migration", () => {
     `);
     expect(tableExists(db, "personal_provider_definitions")).toBe(false);
 
-    // Upgrade, then start again — the second run must be a no-op.
+    // 升级后再启动一次，第二次必须是空操作。
     runMigrations(db, drizzleDir);
     expect(tableExists(db, "personal_provider_definitions")).toBe(true);
     ensurePersonalProviderSchema(db);
     const again = () => ensurePersonalProviderSchema(db);
     expect(again).not.toThrow();
 
-    // Legacy connections, their credential refs and the global binding are intact.
+    // 旧连接、它们的凭证引用以及全局绑定都保持原样。
     const configs = db.$client
       .prepare(
         "SELECT id, provider_id, user_id, enabled, input_values, enabled_models, last_test_ok FROM provider_configs ORDER BY id",
@@ -177,7 +178,7 @@ describe("personal provider definition schema and migration", () => {
       .prepare("SELECT provider_id, model_name FROM model_bindings WHERE id = 'bnd1'")
       .get() as { provider_id: string; model_name: string };
     expect(binding).toEqual({ provider_id: "deepseek", model_name: "deepseek-chat" });
-    // No fabricated personal definitions for legacy users.
+    // 不给旧用户凭空造个人定义行。
     expect(countDefinitions(db)).toBe(0);
     db.$client.close();
   });
@@ -191,10 +192,10 @@ describe("personal provider definition schema and migration", () => {
         ('u2', 'bob', 'h', 'user', 'en', 1);
     `);
     insertDefinition(db, { id: "personal_a", userId: "u1", requestId: "req-1" });
-    // The SAME requestId under a different user is a different submission —
-    // the unique key is (user_id, request_id), not request_id alone.
+    // 同一个 `requestId` 换到另一个用户就是另一次提交——唯一键是
+    // (user_id, request_id)，不是 request_id 单列。
     insertDefinition(db, { id: "personal_b", userId: "u2", requestId: "req-1" });
-    // Two different users may even reuse the same display/name/id space freely.
+    // 不同用户的显示名与 id 空间互不干扰，可以重名。
     insertDefinition(db, { id: "personal_c", userId: "u2", requestId: "req-2" });
     expect(countDefinitions(db)).toBe(3);
 
@@ -203,8 +204,8 @@ describe("personal provider definition schema and migration", () => {
       .all() as { id: string }[];
     expect(alice.map((row) => row.id)).toEqual(["personal_a"]);
 
-    // Same user + same requestId is the retry key: a second insert must fail
-    // loudly rather than minting a duplicate connection.
+    // 同一用户加同一 `requestId` 就是重试键：第二次插入必须直接报错，
+    // 而不是又造出一条重复连接。
     expect(() =>
       insertDefinition(db, { id: "personal_a2", userId: "u1", requestId: "req-1" }),
     ).toThrow();
@@ -237,7 +238,7 @@ describe("personal provider definition schema and migration", () => {
         "SELECT definition, capabilities, revision FROM personal_provider_definitions WHERE id = 'personal_draft'",
       )
       .get() as { definition: string; capabilities: string; revision: number };
-    // A zero-model draft is legal: the definition JSON simply declares no models.
+    // 零模型的草稿是合法的：definition JSON 里就是不声明任何模型。
     expect(JSON.parse(row.definition)).toEqual({ id: "personal_draft", name: "personal_draft" });
     expect(JSON.parse(row.capabilities)).toEqual(["text"]);
     expect(row.revision).toBe(1);
@@ -251,14 +252,13 @@ describe("personal provider definition schema and migration", () => {
       "INSERT INTO users (id, name, password_hash, role, locale, created_at) VALUES ('u1','alice','h','user','en',1)",
     );
 
-    // The real create path writes the definition AND its disabled
-    // provider_configs row in ONE transaction (D-006). Force the second write
-    // to fail and assert the first one rolled back with it.
+    // 真实的创建路径在同一个事务里写定义行和它那条 disabled 的
+    // provider_configs 行（D-006）。这里让第二次写入落空，断言第一次跟着回滚。
     const writePair = (definitionId: string, configId: string) =>
       db.$client.transaction(() => {
         insertDefinition(db, { id: definitionId, userId: "u1", requestId: `req-${definitionId}` });
-        // A definition id that was never inserted violates provider_configs'
-        // foreign key, which is exactly the failure a half-write would leave.
+        // `missing_definition` 从未插入，`WHERE EXISTS` 让这条 insert 一行都不写，
+        // 随后的计数检查抛错——半写留下的正是这种「第二笔没落地」的局面。
         db.$client.exec(
           `INSERT INTO provider_configs (id, provider_id, user_id, enabled, input_values, enabled_models)
              SELECT '${configId}', 'missing_definition', 'u1', 0, '{}', '[]'
@@ -280,8 +280,7 @@ describe("personal provider definition schema and migration", () => {
     };
     expect(configs.count).toBe(0);
 
-    // After the abort the same requestId is still usable — the retry key was
-    // not burned by the failed attempt.
+    // 中止之后同一个 `requestId` 还能用：失败的尝试没有烧掉重试键。
     insertDefinition(db, { id: "personal_atomic", userId: "u1", requestId: "req-atomic" });
     expect(countDefinitions(db)).toBe(1);
     db.$client.close();
@@ -305,10 +304,10 @@ describe("personal provider definition schema and migration", () => {
         .run(JSON.stringify({ id: "personal_a", name }), next, 200, "personal_a", "u1", expected)
         .changes;
 
-    // First editor wins and bumps the revision.
+    // 先写者胜出并抬高 revision。
     expect(updateAtRevision(1, 2, "renamed")).toBe(1);
-    // A second editor holding the stale revision changes nothing (0 rows) —
-    // this is what makes the route answer 409 instead of overwriting.
+    // 拿着过期 revision 的第二个编辑者改不动任何行（0 行），路由据此返回 409，
+    // 而不是直接覆盖别人的编辑。
     expect(updateAtRevision(1, 2, "hijacked")).toBe(0);
     const row = db.$client
       .prepare(
@@ -317,7 +316,7 @@ describe("personal provider definition schema and migration", () => {
       .get() as { definition: string; revision: number };
     expect(row.revision).toBe(2);
     expect(JSON.parse(row.definition).name).toBe("renamed");
-    // Cross-user writes never match, even with a correct revision.
+    // 跨用户的写入即使 revision 正确也匹配不到行。
     db.$client.exec(
       "INSERT INTO users (id, name, password_hash, role, locale, created_at) VALUES ('u2','bob','h','user','en',1)",
     );

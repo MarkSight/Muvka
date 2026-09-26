@@ -1,3 +1,13 @@
+/**
+ * LLM 输出的标签块解析与 markdown 回退解析守护（`tagged.ts`）。
+ *
+ * 守护的契约：`<scriptItem name="…">` 这类标签块按出现顺序提取，未闭合的标签返回空而不是
+ * 半个块；剧集号从 `EP07` / `ep12` / `第3集` 三种写法都能读出，读不到返回 `null`；
+ * 没有标签的 markdown 规划文档按标题切分；回退路径下最后一个标题的正文会一直延伸到消息
+ * 结尾，必须把模型结尾的对话式追问（「请问您想继续推进哪个环节？」）剔掉，不能存进骨架
+ * （这条漏存由下方带 regression 说明的用例守住）。
+ * fixture 的文本是固定字符串，无网络与时钟依赖。
+ */
 import { describe, expect, it } from "vitest";
 import {
   extractTaggedBlocks,
@@ -159,8 +169,8 @@ describe("parseTaggedOutputs", () => {
   });
 
   it("不把结尾的对话式追问吞进故事骨架（markdown 回退路径）", () => {
-    // Regression: the last heading's block runs to end-of-message, so the
-    // model's closing "请问您想继续推进哪个环节？" leaked into the stored skeleton.
+    // 回归背景：最后一个标题的块一路延伸到消息结尾，模型收尾那句
+    // 「请问您想继续推进哪个环节？」因此被存进了故事骨架。
     const parsed = parseTaggedOutputs(
       [
         "## 故事骨架",

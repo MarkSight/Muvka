@@ -1,3 +1,14 @@
+/**
+ * 项目页布局队列接线的 tripwire：只加一个队列部件，不新开事件通道。
+ *
+ * 为什么读源码而不是渲染：项目 layout 里挂着 SSE、任务通知和文档徽标等一串客户端
+ * 订阅，渲染它要备齐整套 provider；这里要证明的是「接线存在且没有第二条 EventSource」
+ * 这类结构事实，源码文本断言足够且更稳。
+ * 守护的契约：layout 保留原有变更订阅者并新增队列部件，任务页的 query key 与
+ * 失败子集批处理动作不变；第 3 条断言锁「队列接线 owner 里不得出现第二条
+ * `new EventSource`」——实时通道只允许一条，重复订阅会让任务状态翻倍刷新。
+ */
+
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";

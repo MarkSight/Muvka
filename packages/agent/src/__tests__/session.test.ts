@@ -1,3 +1,22 @@
+/**
+ * Agent 会话（`AgentSession`）的契约测试：轮次生命周期、历史回滚、工具循环、技能隔离、
+ * 流式与超时，以及若干真实事故的回归守卫。
+ *
+ * 控制手段：`FakeLlm` 用脚本化响应队列代替 provider，脚本耗尽即抛错（用来模拟 provider 失败）；
+ * `fakeState`/`fakeSkills`/`makeRegistry` 提供最小宿主；超时与流式用例用 `vi.useFakeTimers`
+ * 推进虚拟时钟，不真等 20 秒；id（`s1`/`p1`/`c1`…）与文案都是固定值。
+ * 守护的契约（挑非显然的几条）：
+ *   1. 提交的用户消息先落历史，`turn_started` 在消息进入内存历史后立即发，不等首个 token；
+ *   2. 轮次失败或中止时回滚内部工具协议，但保留用户消息；未提交的带工具调用开场白不得留下；
+ *   3. 相同工具调用连发要打断循环并收尾，轮次预算耗尽与「宣告后停住」同样以收尾结束而不是失败；
+ *   4. 每轮都重新解析默认模型，单轮 override 不粘到下一轮；子 agent 用自己的模型与提示词，
+ *      其提示词不进主历史，只把结果作为工具结果回传；
+ *   5. 超时按空闲窗口计（`llmTimeoutMs` 硬上限 + `llmIdleTimeoutMs` 空闲窗口），流式有增量就不算卡住；
+ *      中止信号要立刻释放挂起的 provider 调用。
+ * 原始失败来源：`docs/fixlog/20260622-agent空转死循环与预算硬失败.md`（轮次上限优雅收尾）、
+ * `docs/fixlog/20260701-技能注入与单发提示词稳定性.md`（停滞打断的注入生命周期）、
+ * `docs/fixlog/20260904-游戏宣传远端流式空闲超时.md`（30 秒默认空闲窗口与可配置窗口）。
+ */
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { applyCacheMarkers } from "../cacheMarkers.js";
@@ -27,6 +46,7 @@ import type {
 } from "../types.js";
 import { agentMessageText } from "../types.js";
 
+/** 构造会话用的冻结提示词：技能索引只放一个占位技能，断言只关心文本形状。 */
 function makePrompt() {
   return new FrozenPrompt({
     rolePrompt: "You are the main creative agent.",
@@ -35,6 +55,10 @@ function makePrompt() {
   });
 }
 
+/**
+ * 脚本化 LLM：按顺序返回预设响应，并记录每次调用入参。
+ * 脚本耗尽就抛错——用例借此模拟 provider 在中途失败。
+ */
 class FakeLlm implements LlmClient {
   calls: {
     system: string;
@@ -61,6 +85,10 @@ class FakeLlm implements LlmClient {
   }
 }
 
+/**
+ * 先吐出两个增量再抛错的流式客户端：用来验证「provider 中途失败时已流出的文本要保留」。
+ * `call()` 故意抛错，保证会话走流式路径。
+ */
 class FailingStreamLlm implements LlmClient {
   calls: LlmCallInput[] = [];
   async call(): Promise<LlmResponse> {
@@ -77,6 +105,7 @@ class FailingStreamLlm implements LlmClient {
   }
 }
 
+/** 正常流式客户端：先给一段 reasoning 增量再给文本，用来验证两类增量分别落到哪里。 */
 class StreamingLlm implements LlmClient {
   async call(): Promise<LlmResponse> {
     throw new Error("call should not be used");
@@ -93,6 +122,7 @@ class StreamingLlm implements LlmClient {
 
 const noUsage = { promptTokens: 0, completionTokens: 0 };
 
+/** 最小宿主状态访问：每个方法都返回固定成功值，不落任何库。 */
 function fakeState(): ProjectStateAccess {
   return {
     read: async () => ({ ok: true }),
@@ -104,6 +134,10 @@ function fakeState(): ProjectStateAccess {
   };
 }
 
+/**
+ * 用给定技能数组拼一个技能源；`readResource` 只认技能自己声明过的资源路径，
+ * 内容用 `resource:<技能>:<路径>` 占位，便于断言资源有没有被读到。
+ */
 function fakeSkills(skills: Skill[]): SkillSource {
   return {
     find: (name) => skills.find((s) => s.name === name),
@@ -128,12 +162,14 @@ function fakeSkills(skills: Skill[]): SkillSource {
   };
 }
 
+/** 只装核心工具的注册表；技能工具由会话按技能索引动态注册。 */
 function makeRegistry() {
   const registry = new ToolRegistry();
   for (const t of buildCoreTools()) registry.register(t);
   return registry;
 }
 
+/** 工具执行上下文：固定 project/session id，注入与子 agent 都是空实现。 */
 function toolContext(state: ProjectStateAccess) {
   return {
     projectId: "p1",
@@ -151,7 +187,7 @@ describe("FrozenPrompt", () => {
     expect(p.text).toContain("invoke_skill");
     expect(p.text).toContain("read_skill_resource");
     expect(Object.isFrozen(p)).toBe(true);
-    expect(makePrompt().text).toBe(p.text); // deterministic build
+    expect(makePrompt().text).toBe(p.text); // 构建确定性：同一输入每次得到同一文本
   });
 
   it("golden: 技能分发契约——匹配技能必须 invoke_skill，禁止裸工具手搓技能产物（20260701）", () => {
@@ -472,7 +508,7 @@ describe("AgentSession", () => {
     });
     const reply = await session.send("hi");
     expect(reply).toBe("hello!");
-    // system prompt passed separately, identical on every call
+    // system prompt 单独传，每次调用都是同一份文本（命中缓存前缀的前提）。
     expect(llm.calls[0]?.system).toBe(makePrompt().text);
   });
 
@@ -674,9 +710,8 @@ describe("AgentSession", () => {
   });
 
   it("连续两轮相同工具调用时打断死循环并带现有进展收尾，而非整轮失败", async () => {
-    // A plain chat turn (no skill completion contract) that loops on identical
-    // tool calls must not hard-fail "执行失败" and roll everything back. The
-    // loop is broken and the turn finalizes with a closing answer.
+    // 纯聊天轮（没有技能完成契约）里连续两次相同工具调用，不得硬失败成「执行失败」并把
+    // 整轮进展丢掉：这里要打断循环，用一句收尾把本轮正常结束。
     const repeatedCall = (id: string): LlmResponse => ({
       text: "",
       toolCalls: [
@@ -695,7 +730,7 @@ describe("AgentSession", () => {
     const llm = new FakeLlm([
       repeatedCall("call-1"),
       repeatedCall("call-2"),
-      // Forced final no-tools call after the loop is broken.
+      // 循环打断后强制发起一次不带工具的收尾调用。
       { text: "已根据现有进展收尾。", toolCalls: [], usage: noUsage },
     ]);
     const session = new AgentSession({
@@ -709,7 +744,7 @@ describe("AgentSession", () => {
     });
 
     await expect(session.send("write EP2")).resolves.toBe("已根据现有进展收尾。");
-    // The closing call was made with no tools.
+    // 收尾调用不带任何工具，模型只能作答。
     expect(llm.calls.at(-1)?.tools).toEqual([]);
   });
 
@@ -753,7 +788,7 @@ describe("AgentSession", () => {
         toolCalls: [{ id: "c2", name: "read_project_state", arguments: { kind: "tasks" } }],
         usage: noUsage,
       },
-      // Final no-tools call: forced to answer with what it has so far.
+      // 最后一次不带工具的调用：必须用手上已有的信息作答。
       { text: "Here is what I found so far.", toolCalls: [], usage: noUsage },
     ]);
     const session = new AgentSession({
@@ -767,9 +802,9 @@ describe("AgentSession", () => {
       maxToolRounds: 2,
     });
 
-    // The round cap no longer fails the turn — it completes gracefully.
+    // 轮次上限不再让本轮失败，而是优雅收尾。
     await expect(session.send("keep using tools")).resolves.toBe("Here is what I found so far.");
-    // The closing call was made with no tools so the model had to answer.
+    // 收尾调用不带工具，模型只能作答。
     expect(llm.calls.at(-1)?.tools).toEqual([]);
     const history = session.visibleHistory();
     expect(history[0]).toEqual({ id: "history-1", role: "user", content: "keep using tools" });
@@ -798,8 +833,7 @@ describe("AgentSession", () => {
     await session.send("first", { model: "override-model" });
     await session.send("second");
 
-    // The override applies only to its own turn; the next turn falls back to the
-    // default instead of sticking to the previously selected model.
+    // override 只作用于当轮：下一轮回到默认模型，不会粘在上次选过的模型上。
     expect(llm.calls[0]?.model).toBe("override-model");
     expect(llm.calls[1]?.model).toBe("default-model");
   });
@@ -831,9 +865,8 @@ describe("AgentSession", () => {
   });
 
   it("nudges once when the model announces an action mid-workflow then stops", async () => {
-    // Regression for the real ses_d8b66a1d… stall: round 1 runs a tool, round 2
-    // is a tool-call-free "现在写EP2剧本…" announcement. The turn must NOT end
-    // there — the guard injects a hidden continuation and the model finishes.
+    // 真实会话 ses_d8b66a1d… 停滞事故的回归：第 1 轮跑了工具，第 2 轮是不带工具调用的
+    // 「现在写EP2剧本…」宣告。本轮不能在这里结束——守卫注入一条隐藏的续写指令，模型随后完成。
     const llm = new FakeLlm([
       {
         text: "",
@@ -862,7 +895,7 @@ describe("AgentSession", () => {
         (m) => m.role === "user" && agentMessageText(m.content).includes("announced a next action"),
       ),
     ).toBe(true);
-    // The nudge is systemInjected, so the user never sees it.
+    // 续写指令标记为 systemInjected，用户看不到。
     expect(session.visibleHistory().some((m) => m.content.includes("[SYSTEM]"))).toBe(false);
   });
 
@@ -888,7 +921,7 @@ describe("AgentSession", () => {
 
     const reply = await session.send("write episodes");
     expect(reply).toBe("接下来写EP3剧本。");
-    expect(llm.calls.length).toBe(3); // exactly one nudge, then the turn completes
+    expect(llm.calls.length).toBe(3); // 只注入一次，然后本轮正常结束
   });
 
   it("does not let a structured storyboard skill complete before write_storyboard_rows succeeds", async () => {
@@ -1042,8 +1075,8 @@ describe("AgentSession", () => {
         ],
         usage: noUsage,
       },
-      // Without tool_commit support in the isolated loop this response is
-      // consumed inside the skill and the main agent then exhausts the fixture.
+      // 隔离子循环里没有 tool_commit 支持时，这条响应会被技能内部消费掉，
+      // 然后主 agent 耗尽 fixture 脚本。
       { text: "EP2已保存。", toolCalls: [], usage: noUsage },
     ]);
     const writes: unknown[] = [];
@@ -1811,7 +1844,7 @@ describe("AgentSession", () => {
       state,
     });
     await session.send("write");
-    // both the intermediate (tool-calling) and the final assistant text
+    // 中间的（带工具调用的）与最终的助手文本都要被捕获。
     expect(captured).toHaveLength(2);
     expect(captured[0]).toContain("adaptationStrategy");
     expect(captured[1]).toContain("scriptItem");
@@ -1931,7 +1964,7 @@ describe("AgentSession", () => {
       agentMessageText(m.content).includes("SKELETON INSTRUCTIONS"),
     );
     expect(toolIdx).toBeGreaterThan(-1);
-    expect(injIdx).toBeGreaterThan(toolIdx); // ordering preserved for strict providers
+    expect(injIdx).toBeGreaterThan(toolIdx); // 注入消息要在工具结果之后，严格校验顺序的 provider 才接受
     expect(history[injIdx]?.systemInjected).toBe(true);
   });
 
@@ -2113,8 +2146,8 @@ describe("AgentSession", () => {
 
     await session.send("use safe skill");
 
-    // request_user_feedback is always available regardless of a skill's policy
-    // (asking the user must never be stripped away), so it appears here too.
+    // request_user_feedback 不受技能策略影响，恒可用（向用户提问的能力绝不能被剥掉），
+    // 所以这里也在列。
     expect(llm.calls[1]?.tools.map((tool) => tool.name)).toEqual([
       "read_project_state",
       "request_user_feedback",
@@ -2381,7 +2414,7 @@ describe("AgentSession", () => {
         ],
         usage: noUsage,
       },
-      { text: "subagent result text", toolCalls: [], usage: noUsage }, // subagent call
+      { text: "subagent result text", toolCalls: [], usage: noUsage }, // 子 agent 调用
       { text: "all done", toolCalls: [], usage: noUsage },
     ]);
     const session = new AgentSession({
@@ -2400,11 +2433,11 @@ describe("AgentSession", () => {
     expect(llm.calls[0]?.model).toBe("main-model");
     expect(llm.calls[1]?.model).toBe("subagent-model");
     expect(llm.calls[2]?.model).toBe("main-model");
-    // subagent's own prompt never enters main history
+    // 子 agent 自己的提示词绝不进入主历史。
     expect(
       session.history.some((m) => agentMessageText(m.content).includes("SUBAGENT PROMPT")),
     ).toBe(false);
-    // but its result came back through the tool message
+    // 但它的结果通过 tool 消息回到了主历史。
     expect(
       session.history.some(
         (m) => m.role === "tool" && agentMessageText(m.content).includes("subagent result text"),
@@ -3025,11 +3058,11 @@ describe("AgentSession", () => {
     await session.send("hi");
     await session.compress();
 
-    // The compression call saw the original history PLUS the inserted instruction.
+    // 压缩调用看到的是原始历史，外加临时插入的压缩指令。
     const compressionCall = llm.calls[1]?.messages ?? [];
     expect(compressionCall.at(-1)?.content).toContain("MEMORY COMPRESSION MODE");
 
-    // History rebuilt: system + summary + recent tail.
+    // 历史重建为：system + 摘要 + 近期尾部。
     const history = session.history;
     expect(history[0]?.role).toBe("system");
     expect(history[1]?.compressedSummary).toBe(true);
@@ -3077,8 +3110,8 @@ describe("AgentSession", () => {
   });
 
   it("estimateTokens treats CJK characters as larger token weight than ASCII", () => {
-    const ascii = estimateTokens([{ role: "user", content: "hello world" }]); // 11 chars
-    const cjk = estimateTokens([{ role: "user", content: "你好世界！这里是测试" }]); // 10 chars
+    const ascii = estimateTokens([{ role: "user", content: "hello world" }]); // 11 个 ASCII 字符
+    const cjk = estimateTokens([{ role: "user", content: "你好世界！这里是测试" }]); // 10 个全角字符，估算应更高
     expect(cjk).toBeGreaterThan(ascii);
   });
 
@@ -3086,15 +3119,15 @@ describe("AgentSession", () => {
     expect(parseTopics("<topics>a, b, c</topics>")).toBe("a, b, c");
     expect(parseSummary("<summary>sum</summary>")).toBe("sum");
 
-    // Case-insensitivity
+    // 标签大小写不敏感。
     expect(parseTopics("<Topics>a, b, c</Topics>")).toBe("a, b, c");
     expect(parseSummary("<Summary>sum</Summary>")).toBe("sum");
 
-    // Unclosed tags
+    // 标签未闭合也能提取。
     expect(parseTopics("<topics>a, b, c<summary>sum</summary>")).toBe("a, b, c");
     expect(parseSummary("<summary>sum")).toBe("sum");
 
-    // Fallbacks
+    // 兜底格式：`Topics:` 前缀，中文冒号同样适用。
     expect(parseTopics("Topics: a, b, c")).toBe("a, b, c");
     expect(parseTopics("主题: a, b, c")).toBe("a, b, c");
   });
@@ -3120,9 +3153,8 @@ describe("AgentSession", () => {
   });
 
   it("drops incomplete tool protocol but preserves the failed user turn", async () => {
-    // Round 1 issues a tool call, round 2 explodes (script exhausted) —
-    // without rollback the history would end on tool results with no
-    // assistant reply, an ordering providers reject on every later call.
+    // 第 1 轮发出工具调用，第 2 轮直接爆炸（fixture 脚本耗尽）：不回滚的话历史会以 tool
+    // 结果结尾而没有助手回复，这种顺序会被 provider 在之后每次调用里拒绝。
     const llm = new FakeLlm([
       {
         text: "",
@@ -3140,12 +3172,12 @@ describe("AgentSession", () => {
       state: fakeState(),
     });
     await expect(session.send("list assets")).rejects.toThrow("FakeLlm script exhausted");
-    // Internal tool-call protocol is removed, but the visible user turn remains durable.
+    // 内部工具调用协议清掉，但用户这一轮的消息保留。
     expect(session.visibleHistory()).toEqual([
       { id: "history-1", role: "user", content: "list assets" },
     ]);
 
-    // The session is still usable for the next turn.
+    // 会话还能继续用，下一轮正常。
     (session as unknown as { llm: LlmClient }).llm = new FakeLlm([
       { text: "recovered", toolCalls: [], usage: noUsage },
     ]);
@@ -3154,10 +3186,8 @@ describe("AgentSession", () => {
   });
 
   it("drops a tool-round preamble on rollback so an interrupted turn cannot claim uncommitted work", async () => {
-    // Round 1 announces a write and calls a tool that fails mid-execution
-    // (stands in for a turn aborted by a second message). The write never
-    // commits, so the preamble "I'll write the storyboard" must not survive —
-    // otherwise the transcript claims work the storyboard table never received.
+    // 第 1 轮宣告要写入并调用一个中途失败的工具（代表被第二条消息打断的轮次）。写入从未提交，
+    // 所以「I'll write the storyboard」这句开场白不能留下——否则转录会声称做过分镜表从未收到的工作。
     const llm = new FakeLlm([
       {
         text: "I'll write the storyboard table now.",
@@ -3206,7 +3236,7 @@ describe("AgentSession", () => {
     controller.abort();
     await expect(session.send("hello", { signal: controller.signal })).rejects.toThrow(/abort/i);
     expect(session.visibleHistory()).toEqual([{ id: "history-1", role: "user", content: "hello" }]);
-    expect(llm.calls).toHaveLength(0); // aborted before the provider call
+    expect(llm.calls).toHaveLength(0); // 在调用 provider 之前就中止了
   });
 
   it("times out a hung provider call and keeps the submitted user message", async () => {
@@ -3215,7 +3245,7 @@ describe("AgentSession", () => {
       async call(): Promise<LlmResponse> {
         this.calls++;
         return new Promise(() => {
-          // Simulates a local provider that never resolves and ignores abort.
+          // 模拟本地 provider 永不返回、也不理 abort。
         });
       }
     }
@@ -3249,9 +3279,8 @@ describe("AgentSession", () => {
           handlers: { onTextDelta?: (text: string) => void },
         ): Promise<LlmResponse> {
           return new Promise((resolve) => {
-            // Three deltas 20s apart — each inside the 30s idle window, but
-            // the run as a whole (60s) would exceed a naive fixed timeout
-            // shorter than that.
+            // 三次增量间隔 20 秒，每次都在 30 秒空闲窗口内；但整轮 60 秒会超过任何
+            // 比它短的固定超时，所以这里固定的是「按空闲计」而不是「按时长计」。
             let tick = 0;
             const next = () => {
               tick += 1;
@@ -3341,8 +3370,7 @@ describe("AgentSession", () => {
           handlers: { onTextDelta?: (text: string) => void },
         ): Promise<LlmResponse> {
           return new Promise(() => {
-            // One delta, then permanent silence — simulates a provider that
-            // starts responding and then stalls without ever resolving.
+            // 先来一次增量，然后永久静默：模拟 provider 开始响应后卡住、Promise 永不 resolve。
             setTimeout(() => handlers.onTextDelta?.("partial "), 1_000);
           });
         }
@@ -3388,7 +3416,7 @@ describe("AgentSession", () => {
         ): Promise<LlmResponse> {
           this.streamCalls++;
           if (this.streamCalls === 1) {
-            // Main turn deciding to invoke the skill — resolves immediately.
+            // 主轮决定调用技能，立即返回。
             return Promise.resolve({
               text: "",
               toolCalls: [
@@ -3402,8 +3430,7 @@ describe("AgentSession", () => {
             });
           }
           if (this.streamCalls === 2) {
-            // The isolated-skill subagent's own slow generation: three
-            // deltas 20s apart.
+            // 隔离子 agent 自己的慢生成：三次增量，间隔 20 秒。
             return new Promise((resolve) => {
               let tick = 0;
               const next = () => {
@@ -3418,8 +3445,7 @@ describe("AgentSession", () => {
               setTimeout(next, 20_000);
             });
           }
-          // Third stream call: the main turn's closing reply after the tool
-          // result is fed back — resolves immediately, no tool calls.
+          // 第三次流式调用：工具结果回灌后主轮的收尾回复，立即返回且不带工具调用。
           return Promise.resolve({ text: "已完成", toolCalls: [], usage: noUsage });
         }
       }
@@ -3471,7 +3497,7 @@ describe("AgentSession", () => {
           };
         }
         return new Promise(() => {
-          // Simulates a subagent provider request that never resolves.
+          // 模拟子 agent 的 provider 请求永不返回。
         });
       }
     }
@@ -3501,7 +3527,7 @@ describe("AgentSession", () => {
       async call(): Promise<LlmResponse> {
         this.calls++;
         return new Promise(() => {
-          // Simulates a local provider that ignores abort.
+          // 模拟忽略 abort 的本地 provider。
         });
       }
     }
@@ -3538,7 +3564,7 @@ describe("AgentSession", () => {
         if (calls === 1) {
           firstCallStarted();
           return new Promise(() => {
-            // Simulates a hung idle prewarm request.
+            // 模拟卡住的空闲预热请求。
           });
         }
         expect(

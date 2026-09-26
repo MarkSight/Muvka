@@ -1,3 +1,11 @@
+/**
+ * 私有创作空间的删除链路回归：预览计数 → 软删 → purge 凭据校验 → 实际清除。
+ *
+ * 跨层：`privateCreationDeletion` 命令层 → 数据对象命令（`creationThreadCommands`、
+ * `generationRequestCommands`、`mediaVersionCommands`）→ drizzle 与内存 sqlite。
+ * 数据库不做替身：迁移目录按 `import.meta.url` 定位到 `packages/db/drizzle`，建的是真实表。
+ * 每个用例自建一个 `:memory:` 库并在结尾关闭，用例之间不串数据；时间用固定常量，不读真实时钟。
+ */
 import { fileURLToPath } from "node:url";
 import {
   type MarkArtLandDb,
@@ -33,6 +41,7 @@ const DRIZZLE_DIR = fileURLToPath(
   new URL("../../../../../../packages/db/drizzle", import.meta.url),
 );
 
+// 固定时间戳（2023-11-14 UTC），seed 行不依赖真实时钟。
 const T0 = 1_700_000_000_000;
 
 function makeDb(): MarkArtLandDb {
@@ -60,6 +69,13 @@ interface ThreadWithOutput {
   versionId: string;
 }
 
+/**
+ * 造一个「私有线程 + 一次生成」的 fixture，返回线程、请求与媒体版本 id。
+ *
+ * `active: true` 时把 attempt 推到 `polling`，用于验证「还有活动请求时禁止 purge」；
+ * 默认路径补一行产物并置为 `succeeded`，把版本挂进线程 scope，这样预览计数才非零。
+ * 请求 id 里的随机后缀只为避免同库内重复，不作为断言输入。
+ */
 function seedThreadWithOutput(db: MarkArtLandDb, options?: { active?: boolean }): ThreadWithOutput {
   seed(db);
   const thread = createCreationThread(db, { userId: "usr_1", selection: { kind: "private" } });
@@ -112,8 +128,8 @@ function seedThreadWithOutput(db: MarkArtLandDb, options?: { active?: boolean })
       ordinal: 0,
       mediaVersionId: version.id,
     });
-    // Settle the attempt/request so the fixture represents a finished job
-    // (state "accepted" would count as an active task in the preview).
+    // 把 attempt/request 推到终态，fixture 才算「已完成的任务」；
+    // 停在 `accepted` 会被预览算成活动任务，计数就对不上了。
     transitionGenerationAttempt(db, outcome.attemptId, { state: "succeeded" });
     settleGenerationRequestOutputs(db, outcome.requestId);
     ensureScopeMembership(db, {
@@ -140,7 +156,7 @@ describe("private creation deletion (T025)", () => {
       expect(preview.preview.exclusiveByteLength).toBe(321);
       expect(preview.preview.activeRequestCount).toBe(0);
     }
-    // Foreign reads are not-found.
+    // 别的用户读同一个线程，一律按 not-found 处理。
     expect(previewCreationThreadDeletion(db, "usr_2", seeded.threadId).ok).toBe(false);
     db.$client.close();
   });
@@ -164,7 +180,7 @@ describe("private creation deletion (T025)", () => {
       sourceKind: "generation_output",
       sourceId: "out-1",
     });
-    // Archived to the project: an ACTIVE membership outside the thread scope.
+    // 归档到项目：线程 scope 之外还有一条 ACTIVE membership，字节不算线程独占。
     const projectScope = resolveCreationScope(db, "usr_1", {
       kind: "project",
       projectId: "prj_1",
@@ -188,14 +204,13 @@ describe("private creation deletion (T025)", () => {
     const db = makeDb();
     const seeded = seedThreadWithOutput(db);
     const token = createPurgeToken(db, seeded.threadId);
-    // Not soft-deleted yet.
+    // 还没软删，purge 直接拒。
     expect(purgeCreationThread(db, "usr_1", seeded.threadId, token)).toEqual({
       ok: false,
       kind: "thread_not_deleted",
     });
     void requestCreationThreadDeletion(db, "usr_1", seeded.threadId);
-    // The token was minted pre-deletion with the same request state, so it
-    // stays valid; a forged one does not.
+    // 凭据在删除前签发，请求状态投影没变所以仍然有效；伪造的凭据无效。
     expect(purgeCreationThread(db, "usr_1", seeded.threadId, "forged")).toEqual({
       ok: false,
       kind: "invalid_token",
@@ -209,8 +224,8 @@ describe("private creation deletion (T025)", () => {
     const deletion = requestCreationThreadDeletion(db, "usr_1", seeded.threadId);
     expect(deletion.ok).toBe(true);
     if (!deletion.ok) return;
-    // Still running: purge must refuse. The token was minted before the
-    // attempt state advanced, so it is stale; a fresh token sees the guard.
+    // 请求还在跑，purge 必须拒。凭据是在 attempt 推进之前签发的，已经过期；
+    // 重新签发一张才会走到「活动请求」这道守卫，报的是 active_requests。
     expect(purgeCreationThread(db, "usr_1", seeded.threadId, deletion.token).ok).toBe(false);
     const freshToken = createPurgeToken(db, seeded.threadId);
     expect(purgeCreationThread(db, "usr_1", seeded.threadId, freshToken)).toEqual({
@@ -232,8 +247,7 @@ describe("private creation deletion (T025)", () => {
       expect(purged.purged.outputsDeleted).toBe(1);
       expect(purged.purged.membershipsRemoved).toBe(1);
     }
-    // Version row and its (removed) membership audit remain for the GC owner;
-    // bytes are reclaimed only through the delayed GC path.
+    // 版本行与其（已置 removed 的）membership 审计留给 GC owner；字节只在延迟 GC 路径回收。
     expect(
       db.select().from(mediaAssetVersions).where(eq(mediaAssetVersions.id, seeded.versionId)).get(),
     ).toBeTruthy();
@@ -254,9 +268,8 @@ describe("private creation deletion (T025)", () => {
       )
       .get();
     expect(output).toBeTruthy();
-    // Double purge is refused (already purged → outputs terminal, but token
-    // invalidates because the thread request state projection is unchanged;
-    // idempotence comes from the API layer's soft-delete check).
+    // 重复 purge 仍返回成功：已 deleted 的输出被跳过，membership 更新幂等；
+    // 接口层的软删检查另有兜底。
     expect(purgeCreationThread(db, "usr_1", seeded.threadId, deletion.token).ok).toBe(true);
     db.$client.close();
   });

@@ -1,3 +1,9 @@
+/**
+ * 生成能力投影路由（只读）的契约测试：默认模型解析、按候选模型投影、以及「未知 ref 投影成全 false」的降级。
+ *
+ * 投影要按项目 owner 解析模型定义（设计来源 D-005），空对象 db 桩不再忠实，所以这里起真库并铺一个
+ * owner 行。`requireProject` 与 `defaultModelRefForKind` 打桩，只验路由自己的分支与调用顺序。
+ */
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createDb, runMigrations, users } from "@markartland/db";
@@ -20,15 +26,10 @@ vi.mock("@/lib/server/defaultModels", () => ({
 import { GET } from "./route";
 
 /**
- * The projection now resolves definitions for the PROJECT OWNER (D-005), so a
- * bare `{}` db stub is no longer a faithful fixture — a real migrated database
- * with one owning user is used instead.
- */
-/**
- * Walk up from this test file until the repo root (the folder holding
- * `packages/db/drizzle`) is found. Counting `..` segments is brittle: this test
- * lives eight directories deep, and an off-by-one produces an unhelpful
- * "Migrations folder not found" instead of a real assertion failure.
+ * 从测试文件往上找仓库根（含 `packages/db/drizzle` 的那一层）。
+ *
+ * 数 `..` 段数太脆：本文件在八层深处，差一层就得到一句没用的「Migrations folder not found」，
+ * 而不是真正的断言失败。找不到直接抛，避免用错目录静默建库。
  */
 function repoRoot(): string {
   let current = __dirname;
@@ -41,6 +42,7 @@ function repoRoot(): string {
   throw new Error("repository root not found from test file");
 }
 
+/** 建一份跑过迁移的内存库，并铺上项目 owner：能力投影要按 owner 解析模型定义（D-005）。 */
 function makeDb() {
   const db = createDb(":memory:");
   runMigrations(db, join(repoRoot(), "packages", "db", "drizzle"));
@@ -50,6 +52,7 @@ function makeDb() {
   return db;
 }
 
+/** 造一个带 query 的 GET 请求；query 由 `URLSearchParams` 编码，中文与特殊字符不必手写转义。 */
 function request(projectId: string, query: Record<string, string>) {
   const search = new URLSearchParams(query).toString();
   return new Request(
@@ -65,6 +68,8 @@ describe("D-021 generation-capabilities 只读投影", () => {
   });
 
   it("未提供 modelRef 时用默认模型投影能力声明", async () => {
+    // 期望值来自 provider 注册表的能力声明：`packages/providers/src/builtin.ts` 里 `viduq3-pro`
+    // 声明 `supportsNegativePrompt: true`，契约测试见 negativePromptCapability.test.ts。
     mocks.defaultModelRefForKind.mockReturnValue("vidu::viduq3-pro");
     const response = await GET(request("prj_1", { kind: "video_track", id: "vt_1" }), {
       params: Promise.resolve({ projectId: "prj_1" }),
@@ -129,6 +134,7 @@ describe("D-021 generation-capabilities 只读投影", () => {
   });
 
   it("未知模型 ref 投影为全 false（不可达时可选控件不显示但主路径可用）", async () => {
+    // 降级契约：ref 解析不到定义时不报错，而是把所有可选能力投影成 false，主生成路径照常可用。
     const response = await GET(
       request("prj_1", { kind: "video_track", id: "vt_1", modelRef: "unknown::nope" }),
       { params: Promise.resolve({ projectId: "prj_1" }) },
@@ -158,6 +164,7 @@ describe("D-021 generation-capabilities 只读投影", () => {
       params: Promise.resolve({ projectId: "prj_1" }),
     });
     expect(response.status).toBe(404);
+    // 守卫在前：项目不可见时不做任何模型解析。
     expect(mocks.defaultModelRefForKind).not.toHaveBeenCalled();
   });
 });

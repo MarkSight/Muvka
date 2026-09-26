@@ -1,18 +1,31 @@
 "use client";
 
+/**
+ * 单条反馈的渲染 owner：中性外壳 + 只给状态图标上语义色的 toast。
+ *
+ * 数据通道：`FeedbackStack` → 本组件；entry 由 `feedbackStore` 组装（合并后的 `count`、`dismissAt`）。
+ * 边界：不判断 action 的语义、不执行任何反馈策略；`onAction` 由调用方实现（例如先跑 undo
+ * registry 再按结果再发一条反馈，见 `feedbackUndoComposition.test.tsx`）。
+ * 状态集合：没有 loading / empty；`count > 1` 时多一行 ×N，`action` 存在时多一个按钮。
+ * 响应式：固定布局，窄屏由栈容器的宽度约束。动画：无（改色靠 class，不做入场动画）。
+ */
+
 import type { FeedbackEntry } from "@/lib/feedback/types";
 import { useI18n } from "@/lib/i18n/provider";
 import React from "react";
 
+/** 单条反馈的渲染入参；`entry` 的字段语义见 `lib/feedback/types.ts`。 */
 interface FeedbackToastProps {
   entry: FeedbackEntry;
+  /** 关闭请求；由栈转给 store 的 `dismiss`，组件不自行移除 entry。 */
   onDismiss: () => void;
 }
 
-// §2.4/§5.8: the toast body (background, text, border, close affordance) stays
-// neutral; only the status icon carries the semantic color. The previous
-// light-mode-only `bg-*-50 text-*-950` pair rendered an unreadable light toast
-// on the dark theme, so the tone map now exposes just the tinted icon.
+/*
+ * 视觉规范 §2.4/§5.8：toast 主体（背景、文字、边框、关闭按钮）保持中性，只有状态图标带语义色。
+ * 早期版本用浅色专用的 `bg-*-50 text-*-950` 配对，在深色主题下渲染出浅底浅字的不可读 toast，
+ * 所以 tone 映射现在只暴露着色后的图标类。
+ */
 const toneIconClasses = {
   success: "text-status-success-fg",
   info: "text-accent-fg",
@@ -20,6 +33,7 @@ const toneIconClasses = {
   error: "text-status-danger-fg",
 } as const;
 
+/** 四种 tone 的图标字形；图标本身 `aria-hidden`，语义由消息文本表达，tone 另经 `data-feedback-tone` 供样式与测试区分。 */
 const TONE_ICONS = {
   success: "✓",
   info: "i",
@@ -27,6 +41,10 @@ const TONE_ICONS = {
   error: "×",
 } as const;
 
+/**
+ * 渲染一条反馈。`entry.action` 的按钮点击后直接调用 `onAction`（可异步，结果不回写本组件）；
+ * `onDismiss` 只报告关闭请求，真正的移除在 store。
+ */
 export function FeedbackToast({ entry, onDismiss }: FeedbackToastProps) {
   const { t } = useI18n();
   return (

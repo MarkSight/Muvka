@@ -1,23 +1,28 @@
+/**
+ * provider base URL 解析：决定一次请求实际打到哪个地址。
+ *
+ * 用于所有走 HTTP 的适配器（模型发现、文本桥、参考图上传、状态检查、视频提交）。
+ * 有的 model 跑在同一台部署机的另一个实例上（MiniMax H3 Config A 的 ComfyUI 走 8191 负载均衡
+ * 网关，provider 默认是 8188），因此在 `builtin.ts` 里单独声明了 `endpoints.baseUrl`。
+ * 这种 model 只借它的端口：host 用用户连接里配置的地址——单用连接地址会打到错误的实例，
+ * 单用 model 的字面地址又会丢开用户自己填的入口（未必从部署机本机访问）。
+ */
 import type { ModelDef, ProviderConfig, ProviderDef } from "@markartland/shared";
 
 /**
- * Resolve a model's base URL. A model with its own `endpoints.baseUrl` (e.g.
- * MiniMax H3 ref2va's dedicated ComfyUI instance on a different port from the
- * provider's default) runs on the SAME host as the connection's configured
- * baseUrl but a different port, so we splice that model's port onto the
- * user's configured host rather than either blindly using the connection's
- * baseUrl (which would send this model's traffic to the wrong instance) or
- * the model's own baseUrl literally (which is only a same-host-as-provider
- * placeholder, e.g. 127.0.0.1, not the user's actual reachable host).
+ * 解析 model 实际使用的 base URL，优先级：model 端点与用户地址做端口拼接 → model 端点 →
+ * 用户配置 → def 的默认端点。
+ *
+ * `config` 可以为 null（未配置连接时用 def 默认值）。地址只在能同时解析出 host 与 port 时拼接，
+ * 解析失败就退回上面的顺序，不猜值。
  */
 export function providerBaseUrl(
   def: ProviderDef,
   config: ProviderConfig | null | undefined,
   model?: Pick<ModelDef, "endpoints"> | null,
 ) {
-  // A `fixed` baseUrl input (the cloud vendors' official endpoint) is owned by
-  // the definition: a stale user-stored value from before the field was hidden
-  // must never win over it.
+  // 标记 `fixed` 的 baseUrl 输入（云厂商官方端点）归 def 所有：这个字段隐藏之前存下的旧值
+  // 不能再生效，否则用户会把请求打到失效的代理地址。
   const fixedBaseUrl = def.inputs.some((input) => input.key === "baseUrl" && input.fixed);
   const userBaseUrl = fixedBaseUrl ? undefined : config?.inputValues.baseUrl;
   const modelBaseUrl = model?.endpoints?.baseUrl;
@@ -28,14 +33,21 @@ export function providerBaseUrl(
       merged.port = modelUrl.port;
       return normalizeProviderBaseUrl(def, merged.toString());
     } catch {
-      // Either URL failed to parse (e.g. a relative/placeholder value) —
-      // fall through to the precedence below instead of merging blindly.
+      // 两个 URL 有一个解析不了（相对值、占位符）就走到下面的优先级顺序，不盲目拼接。
     }
   }
+  // 拼接不可用时的顺序：model 自带端点 → 用户配置 → def 默认。
   const raw = modelBaseUrl || userBaseUrl || def.endpoints.baseUrl;
   return normalizeProviderBaseUrl(def, raw);
 }
 
+/**
+ * 收尾处理：去掉首尾空白与结尾斜杠。空串保持空串，调用方据此判断「没配 base URL」。
+ *
+ * LM Studio 走 OpenAI 兼容路由，baseUrl 需要带 `/v1`（`builtin.ts` 的默认值就是
+ * `…:1234/v1`），所以用户只填主机、路径为空或 `/` 时在这里补上；其他 OpenAI 兼容服务
+ * （含自建网关）的前缀各不相同，不替用户猜。
+ */
 export function normalizeProviderBaseUrl(def: ProviderDef, raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed) return "";

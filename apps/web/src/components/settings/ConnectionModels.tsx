@@ -1,5 +1,21 @@
 "use client";
 
+/**
+ * 内置连接卡片里的模型列表与默认模型选择：拉取模型清单、标价、把某个模型设成该类的默认。
+ *
+ * 数据通道：`/api/me/providers/<id>/models`（本地清单，`refresh=1` 触发重新拉取）、
+ * `/api/me/catalog`（价格与单位）、`/api/me/model-defaults`（四类各自的显式默认）→ 本组件；
+ * 写只发 `PUT /api/me/model-defaults`。
+ * 边界：本组件只管内置连接的模型发现；个人连接的模型由 `PersonalConnectionModels` 手写声明，
+ * 不在这里发现。价格只读，改价在管理端。
+ * 不变量：默认只写在用户层（body 里 `scope: "user"`），服务端的解析链是全局默认绑定 → 首个启用
+ *   provider，凭证是个人连接 → 系统连接；不得再引入项目级层，见
+ *   docs/fixlog/20260622-模型解析折叠为单一全局默认.md。
+ * 渲染状态：无 loading 占位（拉取进行态由卡片上的按钮转圈表达），清单为空时显示 `unpriced`
+ *   标签；目录里查不到价格行时用 `personalNoCharge` 兜底；拉取失败保留上一次成功的清单且不报错。
+ * 响应式：chip 行 `flex-wrap`，窄屏自动折行；无动画分支以外的响应式差异。
+ */
+
 import { api } from "@/lib/api";
 import { commerceText } from "@/lib/i18n/commerce";
 import { useI18n } from "@/lib/i18n/provider";
@@ -29,15 +45,11 @@ interface Defaults {
 }
 
 /**
- * Model discovery + personal default selection for one connection row
- * (D-004 lifecycle: save → test → discover → pick default → enable).
- * The kind is controlled by the category tab above the card, so no kind chips
- * render here. Fetching and prices are kind-scoped so switching tabs never
- * leaves a stale model on screen. Enabling the connection — or clicking the
- * 拉取模型 button beside 保存连接 — bumps `autoFetchKey` to pull the listing
- * from the server. A failed pull stays silent by design — the upstream server
- * may simply be unreachable — and the last successful listing stays on screen
- * instead of blanking out.
+ * 一条连接的模型发现 + 个人默认选择（D-004 的生命周期：保存 → 测试 → 发现 → 选默认 → 启用）。
+ * 类别由卡片上方的类别页签控制，所以这里不再渲染类别 chip。拉取与价格都按类别区分，切页签不会
+ * 留着上一个类别的模型。启用连接——或点 保存连接 旁边的 拉取模型 按钮——会把 `autoFetchKey`
+ * 加一，向服务端要一份新清单。拉取失败按设计静默：上游可能只是暂时连不上，界面保留上一次成功的
+ * 清单而不是清空。
  */
 export function ConnectionModels({
   providerId,
@@ -47,9 +59,9 @@ export function ConnectionModels({
 }: {
   providerId: string;
   supportedKinds: string[];
-  /** Which kind's models to list — driven by the category tab above the card. */
+  /** 列出哪个类别的模型——由卡片上方的类别页签驱动。 */
   kind: Kind;
-  /** Bump to re-pull the listing from the server without a manual click. */
+  /** 加一即可不带手动点击地重新向服务端拉取清单。 */
   autoFetchKey?: number;
 }) {
   const { t, locale } = useI18n();
@@ -57,6 +69,7 @@ export function ConnectionModels({
   const kinds = KINDS.filter((supported) => supportedKinds.includes(supported));
   const [refreshNonce, setRefreshNonce] = useState(0);
 
+  // 只有真的加过（>0）才跟着刷，避免首帧就把 refresh 标记置上。
   useEffect(() => {
     if (autoFetchKey > 0) setRefreshNonce((nonce) => nonce + 1);
   }, [autoFetchKey]);
@@ -71,9 +84,8 @@ export function ConnectionModels({
     staleTime: 60_000,
   });
 
-  // A failed re-pull must neither print an error nor blank the chips: keep the
-  // last successful listing for this kind on screen (scoped per kind so a kind
-  // switch still loads its own list).
+  // 重新拉取失败既不能报错也不能清空 chip 行：按类别缓存上一份成功清单留着
+  // （按 kind 存，切类别时仍然会去拿该类别的清单）。
   const [lastGood, setLastGood] = useState<{ kind: Kind; models: ModelsResponse }>();
   useEffect(() => {
     if (models.data) setLastGood({ kind, models: models.data });
@@ -113,10 +125,8 @@ export function ConnectionModels({
           {currentDefault.modelName}
         </p>
       )}
-      {/* No loading placeholder: the 拉取模型 button beside 保存连接 already
-          spins while a pull is in flight, and an extra "…" here reads as a
-          broken row. The last successful listing (or an empty chip row) stays
-          on screen. */}
+      {/* 不设加载占位：保存连接 旁边的 拉取模型 按钮已经在转圈，这里再放一个「…」
+          会被读成坏掉的行。界面上留的是上一次成功的清单（或空的 chip 行）。 */}
       <div className="flex flex-wrap gap-1.5">
         {(visibleModels?.models ?? []).map((model) => {
           const price = catalog.data?.models.find(

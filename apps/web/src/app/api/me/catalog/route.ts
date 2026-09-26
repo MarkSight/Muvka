@@ -1,3 +1,13 @@
+/**
+ * 当前登录用户的公开模型目录（设置页与作曲器模型选择器的数据源）。
+ *
+ * 数据通道：`providerDefinitions` + `providerConfigResolution` + 模型发现缓存 → 本路由 → 选择器。
+ * 边界：只出模型与价格，凭证与输入值永不进响应（D-003/D-004）；定义按用户解析（D-005），
+ * 自己登记的连接与内置连接在选择器里同等可见。手工登记的模型即使发现不支持、失败或返回空
+ * 也照样列出——这正是手工登记的意义（D-003 第 3 步）。
+ * 降级：发现失败按 provider 记进 `providerErrors`，不静默降级成静态清单。
+ */
+
 import { currentUserId } from "@/lib/server/auth";
 import { SERVICE_UNITS, commerceConfig, publicCommerceContract } from "@/lib/server/commerce";
 import { serverContext } from "@/lib/server/context";
@@ -30,26 +40,26 @@ interface CatalogModel {
   modelName: string;
   name: string;
   kind: ModelKind;
+  /** 条目来源：`remote` 来自远端发现，`static` 来自定义里静态声明（含手工登记）。 */
   source: "remote" | "static";
+  /** 这条连接归属哪一层：个人连接优先，系统连接兜底。 */
   tier: ProviderConfigTier;
-  /** Platform credits per declared unit; null = personal connection or unpriced official model. */
+  /** 按声明单位计的平台积分；null = 个人连接，或官方模型没有价目。 */
   creditsPerUnit: number | null;
+  /** 计费单位（配合 `creditsPerUnit`）；没有价目时为 null。 */
   unit: string | null;
-  /** A model the user registered by hand because the endpoint has no discovery API. */
+  /** 用户手工登记的模型：端点没有发现 API 时的补录。 */
   manual?: boolean;
 }
 
 /**
- * Safe public model catalog for the signed-in user (ModelPicker source):
- * models and prices only — provider credentials and input values never enter
- * this response (D-003/D-004). Discovery failures surface per provider
- * instead of silently degrading to static listings.
+ * 读当前用户的模型目录。
  *
- * Definitions are resolved per user (D-005), so a connection the user
- * registered themselves contributes its models to the selector exactly like a
- * built-in one. A model that was entered by hand is listed even when discovery
- * is unsupported, failed, or returned nothing — that is the whole point of
- * manual registration (D-003 step 3).
+ * 鉴权与隔离：当前用户；只列自己可见的启用连接（个人优先、系统兜底），不含他人的个人定义。
+ * 输入：query `kind`（`text`/`image`/`video`/`tts` 之一；非法 400 `invalid_kind`；缺省四类全要）。
+ * 输出：`{ models, providerErrors, contract }`；发现失败只按 provider 记进 `providerErrors`，
+ * 不拖垮整份目录。
+ * 副作用：只读；发现结果进 `cachedModelDiscovery` 的缓存，按定义修订号与凭证指纹失效（D-007）。
  */
 export async function GET(req: Request) {
   const userId = await currentUserId();
@@ -79,22 +89,19 @@ export async function GET(req: Request) {
     const def = findVisibleProviderDefinition(db, userId, config.providerId);
     if (!def) continue;
     const hydrated = { ...hydrateProviderConfig(config), lastTestAt: null, lastTestOk: null };
-    // null = no whitelist = every declared model is in service (the registry's
-    // empty-list semantic).
+    // null = 没有白名单 = 全部已声明模型都在服务中（注册表的空列表语义）。
     const whitelist = config.enabledModels.length > 0 ? new Set(config.enabledModels) : null;
     for (const kind of kinds) {
-      // Only probe kinds the provider declares a capability for — a remote
-      // /models listing has no modality metadata, so an undeclared kind would
-      // mislabel foreign models.
+      // 只探 provider 声明过能力的 kind——远端 /models 列表没有 modality 元数据，
+      // 探未声明的类别会把外部模型贴错标签。
       if (!def.models.some((model) => model.kind === kind)) continue;
       const manual = manualCatalogModels(def, config.enabledModels, kind, tier, tier === "user");
       if (manual.length > 0) models.push(...manual);
       try {
         const discovered = await cachedModelDiscovery(
           db,
-          // The definition revision token keeps an edited definition off a
-          // stale listing (D-007); the credential fingerprint inside
-          // `modelDiscoveryCacheKey` already covers a key change.
+          // 定义修订令牌让改过的定义不会命中过期列表（D-007）；`modelDiscoveryCacheKey`
+          // 里的凭证指纹已经覆盖了换 key 的情况。
           modelDiscoveryCacheKey(
             def,
             hydrated,
@@ -104,12 +111,9 @@ export async function GET(req: Request) {
           ),
           () => discoverProviderModels(def, hydrated, kind, providerPolicyFetch),
         );
-        // Registry agreement: a non-empty `enabledModels` whitelist is exactly
-        // the set of models this connection serves (the same rule
-        // `ProviderRegistry.enabledModels` applies before generation) — the
-        // picker must not offer a model the per-model switch took out of
-        // service. Discovery's static fallbacks never see the whitelist, so
-        // the filter is applied to the listing here.
+        // 与注册表口径一致：非空 `enabledModels` 白名单恰好是这条连接服务的模型集
+        // （`ProviderRegistry.enabledModels` 在生成前用的同一条规则）——选择器不得提供一个
+        // 被逐模型开关停掉的模型。发现的静态兜底看不到白名单，所以在这里对列表补过滤。
         const inService = (modelName: string) => whitelist === null || whitelist.has(modelName);
         const discoveredNames = new Set(
           discovered.filter((model) => inService(model.modelName)).map((model) => model.modelName),
@@ -123,8 +127,7 @@ export async function GET(req: Request) {
             )
             .map((model) => catalogModel(def, model, tier, tariffFor)),
         );
-        // A remote listing that omits a hand-registered model must not hide it:
-        // the user declared it explicitly, so it still appears.
+        // 远端列表漏掉了手工登记的模型不能因此把它藏起来：用户明确声明过，就仍然出现。
         if (discoveredNames.size === 0 && manual.length > 0) {
           providerErrors.push({
             providerId: def.id,
@@ -134,8 +137,7 @@ export async function GET(req: Request) {
         }
       } catch (error) {
         if (error instanceof ModelDiscoveryError) {
-          // A declared manual model is still selectable — discovery is an
-          // auxiliary step and must never block generation (D-003).
+          // 已声明的模型仍可选——发现只是辅助步骤，不得挡住生成（D-003）。
           providerErrors.push({ providerId: def.id, error: error.code, detail: error.detail });
         } else {
           throw error;
@@ -144,23 +146,18 @@ export async function GET(req: Request) {
     }
   }
 
-  // Versioned public contract: integration status for payments / server
-  // config sync / official proxy (D-009) — status fields only.
+  // 带版本的公开契约：支付、服务端配置同步、官方代理的接入状态（D-009）——只出状态字段。
   return NextResponse.json({ models, providerErrors, contract: publicCommerceContract() });
 }
 
 /**
- * Models the user registered by hand on this connection. `enabledModels` keeps
- * its legacy bare-name semantics (no kind column), so a name is attributed to
- * the kind the definition actually declares it under — never guessed.
+ * 用户在这条连接上手工登记的模型。
  *
- * `fallbackToDeclared` (user-tier connections) treats an EMPTY whitelist as
- * "every declared model is enabled" — the same semantic
- * `ProviderRegistry.enabledModels` serves generation with — so a
- * hand-registered model reaches the picker without the user having to touch
- * the per-model switches first. System-tier rows keep the strict reading: an
- * admin-managed catalog must not gain static entries shadowing priced remote
- * listings.
+ * `enabledModels` 沿用无 kind 列的裸名语义，所以名字归到定义真正声明它的那个类别，不靠猜。
+ * `fallbackToDeclared`（个人层连接）把空白名单当作「已声明的模型全部启用」——与
+ * `ProviderRegistry.enabledModels` 服务生成时的语义一致，好让手工登记的模型不用先动逐模型
+ * 开关就能进选择器。系统层连接保持严格读法：管理员维护的目录不得长出静态条目去遮蔽有价目的
+ * 远端列表。
  */
 function manualCatalogModels(
   def: ProviderDef,
@@ -198,6 +195,11 @@ function manualCatalogModels(
   return out;
 }
 
+/**
+ * 把一条发现结果转成目录条目，并按连接层级决定要不要挂价目。
+ *
+ * 只有系统层连接才查价目表：个人连接由用户自付，平台不报价（`creditsPerUnit`/`unit` 为 null）。
+ */
 function catalogModel(
   def: ProviderDef,
   model: DiscoveredProviderModel,

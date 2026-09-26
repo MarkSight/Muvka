@@ -1,3 +1,17 @@
+/**
+ * 场景注册表的内置配置与任务可执行性 tripwire。
+ *
+ * 为什么用源码断言而不是运行时断言：两处契约只能从源码读出来——一是 `workers.ts` 里
+ * `registerAuditedWorker` 的注册集合与 `SCENARIO_TASK_TYPES_WITHOUT_WORKER` 白名单决定
+ * 哪些绑定任务类型可执行（worker 注册是模块级副作用，运行时枚举不全）；二是
+ * `ORIGINAL_GAME_VIDEO_SHA256` 这个 golden，对 `game_video` 定义（`published` 强制为 true）
+ * 的 JSON 做 SHA256，用来证明新增 game_promo 没有改动既有的 game_video。
+ *
+ * 守护的契约与来源：内置绑定不得引用 disabled 或未注册的任务类型；game_video 冻结且不复用宣发
+ * 节点（docs/designs/_map.md 的「宣发 stage 插件（promo_batch / delivery）」行）；注册表与
+ * composeScenario 的解析规则见 docs/designs/2026-07-03-模块化场景配置体系.md。
+ */
+
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -26,13 +40,12 @@ import {
   getScenario,
 } from "./registry";
 
-/** The scenarios seeded by the project brief rather than a source novel. */
+/** 用项目简介（brief）而非小说作为源材料的场景。 */
 const BRIEF_SOURCED_IDS = ["video_course", "ad_series", "game_video"] as const;
 
 /**
- * P1 invariant lock: the builtin comic_drama composition must reproduce the
- * original fixed nav byte-for-byte — stage order, icons, panel set, countKeys.
- * This is the exact stage list the pre-configurable registry shipped.
+ * P1 不变量锁定：内置 comic_drama 的组合结果必须逐字节复现原来的固定导航——
+ * 阶段顺序、图标、面板集合、countKey。这就是注册表可配置化之前上线的那份阶段列表。
  */
 const ORIGINAL_COMIC_DRAMA_STAGES = [
   { id: "agent", labelKey: "agent", icon: "bot", panel: false, countKey: undefined },
@@ -94,8 +107,8 @@ function findUnexecutableBindingTaskTypes(
   bindings: Array<{ taskTypes: readonly string[] }>,
 ): string[] {
   const registered = registeredWorkerTypes();
-  // These two disabled legacy rows are part of the frozen pre-promo scenario
-  // combinations. New game_promo bindings must not introduce any disabled type.
+  // 这两个 disabled 的遗留项属于冻结的、promo 之前的场景组合；
+  // 新的 game_promo 绑定不得再引入任何 disabled 类型。
   const frozenLegacyBindings = new Set(["image_flow_generation", "export"]);
   return [
     ...new Set(
@@ -184,7 +197,7 @@ describe("builtin comic_drama scenario (P1)", () => {
     expect(scenario.stages).toEqual(ORIGINAL_COMIC_DRAMA_STAGES.map((stage) => ({ ...stage })));
     expect(scenario.entryStageId).toBe("novel");
     expect(scenario.available).toBe(true);
-    // Empty skill filter + null rolePrompt keep the frozen agent prompt untouched (P3).
+    // 技能过滤为空、rolePrompt 为 null：冻结的 agent 提示词不被动到（P3）。
     expect(scenario.skills).toEqual([]);
     expect(scenario.rolePrompt).toBeNull();
   });
@@ -260,12 +273,11 @@ describe("getScenario fallback (D3)", () => {
   it("keeps brief-sourced templates off the novel chain and on the shared entity chain", () => {
     for (const id of BRIEF_SOURCED_IDS) {
       const scenario = getScenario(id);
-      // No novel object → scenarioSourceKind is "brief" → the first planning
-      // document is generated from the project brief, not from chapter events.
+      // 对象图里没有 novel 对象 → scenarioSourceKind 为 brief → 第一份规划文档
+      // 由项目简介生成，而不是由章节事件生成。
       expect(scenarioSourceKind(scenario)).toBe("brief");
       expect(scenario.stages.map((stage) => stage.id)).not.toContain("novel");
-      // …and every object it does declare is one the product can actually
-      // produce rows for, so no node renders permanently empty.
+      // ……而且它声明的每个对象，产品都真能为其产出数据行，节点不会永远空着。
       expect(scenario.objectGraph.objects).toEqual(
         expect.arrayContaining([
           "script_workspace",
@@ -382,9 +394,9 @@ describe("ad_series independent pipeline", () => {
   });
 
   it("does not carry a scenario-level custom task type escape hatch", () => {
-    // `channel_variant_render` is a STAGE id, not a task type. It used to be
-    // duplicated into `customTaskTypes`, which nothing persisted or executed and
-    // which only weakened the unknown-task-type check.
+    // `channel_variant_render` 是阶段 id，不是任务类型。它曾被重复塞进
+    // `customTaskTypes`：那份清单既没有人持久化、也没有人执行，
+    // 只会削弱未知任务类型的检查。
     const resolved = ScenarioConfigSchema.parse(
       BUILTIN_SCENARIOS.find((s) => s.id === "ad_series"),
     );
@@ -395,6 +407,7 @@ describe("ad_series independent pipeline", () => {
   it("has a review gate with approver and timeout", () => {
     const scenario = getScenario("ad_series");
     const gate = scenario.reviewGates.find((g) => g.id === "ad_series_delivery_review");
+    // 下面几项取自内置 ad_series 配置的 reviewGates 声明值：48 小时超时、不自动批准。
     expect(gate).toBeDefined();
     expect(gate?.approvers).toEqual([{ role: "creative_director", required: true }]);
     expect(gate?.timeoutHours).toBe(48);
@@ -429,9 +442,8 @@ describe("builtin configs reference only real capabilities", () => {
 
   it("every builtin object workflow references registered objects and local nodes", () => {
     for (const scenario of BUILTIN_SCENARIOS) {
-      // BUILTIN_SCENARIOS is ScenarioConfigInput[] (optional defaulted fields);
-      // parsing once yields fully-resolved values, so these assertions need no
-      // casts and check what the resolver will actually see.
+      // BUILTIN_SCENARIOS 的元素是 ScenarioConfigInput（默认字段可选）；先解析一次拿到
+      // 完全解析后的值，这些断言就不必写类型断言，检查的也是解析器真正看到的内容。
       const resolved = ScenarioConfigSchema.parse(scenario);
       expect(findUnknownObjectIds(resolved.objectGraph, resolved.customObjects)).toEqual([]);
       expect(findBrokenObjectRelations(resolved.objectGraph)).toEqual([]);
@@ -448,9 +460,8 @@ describe("builtin configs reference only real capabilities", () => {
       expect(findBrokenNodeReviewGateReferences(resolved.stageGraph, resolved.reviewGates)).toEqual(
         [],
       );
-      // A binding naming a non-builtin task type is a node that can never fire
-      // (and could never be persisted as a task row); the save boundary rejects
-      // it, so a builtin must never ship one either.
+      // 绑定里出现非内置任务类型，等于这个节点永远无法触发（也落不成任务行）；
+      // 保存边界会拒绝这种配置，内置场景自然也不得带。
       expect(findUnknownBindingTaskTypes(resolved.capabilityBindings)).toEqual([]);
     }
   });

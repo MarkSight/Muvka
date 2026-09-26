@@ -1,3 +1,16 @@
+/**
+ * 视频提示词渲染器与 provider 注册的守护（`buildVideoPrompt`、`matchVoice`、`ProviderRegistry`）。
+ *
+ * 守护的契约：每个 `VideoPromptFormat` 方言有自己的段落结构与图像顺序（`ltx_paragraph`
+ * 的动作优先单段、`minimax_h3_reference` 的官方六段固定顺序与 `<Subject N>` 标签、
+ * `seedance_2` 的 `--` 分段等）；LTX 词预算随时长放大，超预算时先砍场景细节、保住身份锁；
+ * H3 没有负面提示词概念；空 desc 字段不得凭空补内容；重构前五个方言的输出逐字节冻结在
+ * `baseline` 那条测试里。`matchVoice` 不得绑定性别不符的声音，`ProviderRegistry` 拒收
+ * 不符合封闭 schema 的 def。
+ * fixture 的 desc、assetNames 与 `/img/*.png` 都是固定字面量，无网络与时钟依赖。
+ * @see docs/designs/2026-09-03-minimax-h3提示词适配.md
+ * @see docs/designs/2026-08-06-游戏宣发视频制作流程设计.md（LTX 提示词预算）
+ */
 import { CameraMovement, ShotSize, type VideoDesc, VideoPromptFormat } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
@@ -145,7 +158,7 @@ describe("buildVideoPrompt", () => {
 
     expect(built.images).toEqual(["/img/linyan.png", "/img/rooftop.png", "/img/sword.png"]);
 
-    // Six official sections, in fixed order, each on its own "key:" line.
+    // 六个官方段落，顺序固定，各自独占一行 "key:"。
     const sectionOrder = [
       "subject_definitions:",
       "summary:",
@@ -171,14 +184,14 @@ describe("buildVideoPrompt", () => {
     expect(built.prompt).toContain("[reference generation]");
     expect(built.prompt).toContain("[Shot 1]");
     expect(built.prompt).toContain("The camera pushes in.");
-    // Official dialogue syntax: stable speaker ID + <d>[Language] verbatim text</d>.
+    // 官方台词语法：稳定的说话人 ID + <d>[Language] 原文</d>。
     expect(built.prompt).toContain("Lin Yan (S1) says, <d>[English] You came.</d>");
     expect(built.prompt).toContain(
       "overall_soundscape:\nrain, distant thunder continue throughout the shot.",
     );
     expect(built.prompt).toContain("non_diegetic_music:\nN/A");
 
-    // H3 has no negative-prompt concept.
+    // H3 没有负面提示词这个概念。
     expect(built.prompt).not.toContain("NEGATIVE");
     expect(built.negativePrompt).toBeUndefined();
     expect(built.prompt.length).toBeLessThanOrEqual(7000);
@@ -238,8 +251,7 @@ describe("buildVideoPrompt", () => {
 
     expect(built.prompt.length).toBeLessThanOrEqual(7000);
     expect(built.images.length).toBeLessThan(9);
-    // All six sections still appear — degrade shrinks reference subjects, it
-    // never removes a required official section.
+    // 六个段落都还在：降级只裁参考主体，绝不删掉官方要求的段落。
     for (const section of [
       "subject_definitions:",
       "summary:",
@@ -253,6 +265,8 @@ describe("buildVideoPrompt", () => {
   });
 
   it("baseline: preserves every existing dialect output byte-for-byte before the renderer refactor", () => {
+    // 这些期望串是 renderer 重构前实测的输出基线（逐字节冻结），改动 renderer 时
+    // 必须先把这里的差异解释清楚，再确认新串是有意的。
     const outputs = [
       buildVideoPrompt("multi_reference", {
         ...base,
@@ -329,7 +343,7 @@ describe("buildVideoPrompt", () => {
   it("first_frame omits appearance (the keyframe carries it) and requires the frame", () => {
     const built = buildVideoPrompt("first_frame", { ...base, firstFramePath: "/img/kf1.png" });
     expect(built.images).toEqual(["/img/kf1.png"]);
-    expect(built.prompt).not.toContain("rooftop"); // appearance lives in the frame
+    expect(built.prompt).not.toContain("rooftop"); // 外观由关键帧承载，不进提示词
     expect(built.prompt).toContain("camera pushes in");
     expect(() => buildVideoPrompt("first_frame", base)).toThrow();
   });
@@ -363,7 +377,7 @@ describe("buildVideoPrompt", () => {
     });
     expect(built.images).toEqual(["/img/kf1.png"]);
     expect(built.prompt).toContain("camera pushes in");
-    expect(built.prompt).not.toContain("neon"); // no appearance text
+    expect(built.prompt).not.toContain("neon"); // 不含外观描述
   });
 
   it("never invents content — empty desc fields stay absent", () => {

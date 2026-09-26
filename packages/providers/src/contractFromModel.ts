@@ -1,19 +1,33 @@
+/**
+ * 把 provider 已声明的 `ModelDef` 能力字段整理成 `InputContract`，供 `project` 把一次生成意图
+ * 投影成具体请求体。
+ *
+ * 数据通道：builtin / 声明式 provider 的 `ModelDef` → 本模块 → `project`／worker 的编译路径。
+ * 规则：不新增按 provider 手写的契约数据，一个派生点覆盖所有 builtin 与后续声明式 provider；
+ * 具体字段映射见 `inputContractFromModel`。请求字段名沿用 worker 既有 payload 形状。
+ * 边界：只做形状转换，不校验运行时真实能力，也不发请求；`ModelDef` 里没声明的能力一律按默认值
+ * 处理（负向提示词为空串、音频为 `false`），不做推断。
+ * 契约由 `__tests__/contractFromModel.test.ts` 与 `__tests__/project.test.ts` 锁定。
+ */
 import { type InputContract, InputContractSchema, type ModelDef } from "@markartland/shared";
 
 /**
- * Derive an InputContract from an existing declarative ModelDef. The capability
- * fields a provider already declares (image `modes`, video `promptFormat` /
- * `maxReferenceImages` / `supportsAudio`, tts `voices`) ARE the contract — this
- * just reshapes them into the role→field form the projector consumes, keeping
- * the wire format the workers already use (`prompt`, `images`, `duration`).
+ * 从声明式 `ModelDef` 推导 `InputContract`（D-017）。
  *
- * No new per-provider data to author: one deriver covers every builtin and any
- * future declarative provider.
+ * 各 kind 的规则与默认值来源：
+ * - `image`：参考图容量跟 `modes` 走——`multi_reference` 按 8 张、`single_image` 按 1 张、
+ *   只有 `text` 则不给槽位（0 张）；
+ * - `video`：参考图容量取 `maxReferenceImages`，下限夹到 1；`supportsLipsync` 为真时补
+ *   `audio_follow` 槽位；`supportsAudio` 为真映射成 `audio: "optional"`（跟随请求），否则
+ *   `false`——这个派生点不会产出 `true`（恒开）；`promptFormat` 原样透传；
+ * - `tts`：固定两个必填槽位（文本、voice id），与 `voices` 声明无关；
+ * - `text`：最小契约，无槽位、负向提示词固定空串。
+ * 结果过 `InputContractSchema.parse`，非法组合在这里直接抛错，不会流到投影层。纯函数，无 IO。
  */
 export function inputContractFromModel(model: ModelDef): InputContract {
   switch (model.kind) {
     case "image": {
-      // capacity for identity references follows the declared modes
+      // 身份参考图容量跟 modes 声明走。
       const max = model.modes.includes("multi_reference")
         ? 8
         : model.modes.includes("single_image")
@@ -23,7 +37,7 @@ export function inputContractFromModel(model: ModelDef): InputContract {
         kind: "image",
         slots:
           max > 0 ? [{ role: "identity_ref", min: 0, max, field: "images", as: "url_array" }] : [],
-        // D-017: single derivation point for the negative-prompt payload key.
+        // D-017：负向提示词 payload 键只在这里派生，空串表示该模型没有负向槽位。
         scalarFields: model.supportsNegativePrompt ? { negative: "negative" } : { negative: "" },
       });
     }
@@ -39,7 +53,7 @@ export function inputContractFromModel(model: ModelDef): InputContract {
             : []),
         ],
         audio: model.supportsAudio ? "optional" : false,
-        // D-017: mirror of the image branch — same single derivation point.
+        // D-017：与 image 分支同源，仍是同一个派生点。
         scalarFields: model.supportsNegativePrompt ? { negative: "negative" } : { negative: "" },
       });
     }

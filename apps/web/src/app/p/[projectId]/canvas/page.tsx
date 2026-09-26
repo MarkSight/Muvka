@@ -1,5 +1,24 @@
 "use client";
 
+/**
+ * 画布页的 owner：一个剧集（promo 模式下是一个片段）一张无限画布。
+ *
+ * 两种形态由项目类型分叉：`game_promo` 走 `PromoCanvasPage`（左侧片段选择栏 + 画布），其它项目
+ * 走 `LegacyCanvasPage`（剧集下拉 + 画布）。项目类型查询未返回时按非 game_promo 处理，先渲染
+ * legacy 形态，类型到了再切换。
+ * 数据通道：项目查询决定走哪条分支，剧集查询供两边的选择器；promo 模式再按片段各开一个
+ * summary 查询，一次并发取 storyboards 与 tracks 的摘要。本页不订 SSE——画布节点的实时内容由
+ * `InfiniteCanvas` 自己订阅。
+ * 状态集合：loading（`LoadingPanel`）、empty（没有剧集时给 `t.noEpisodes` 面板）、等待自动选中
+ * （`episodeId` 还为空时渲染 `null`，避免闪一下空画布）。
+ * 响应式：没有断点分支。表头用 `flex-wrap` 保证窄视口换行而不是被裁掉，画布吃掉剩余高度
+ * （`h-[calc(100vh-3rem)]`）；promo 模式的左栏固定 16rem。
+ * 动画：`transition-colors` 与 `LoadingPanel` 的旋转指示器，无常驻动画。
+ * 不变量：被 `apps/web/src/app/p/[projectId]/episodeSelectLayout.test.ts` 按源码文本扫描——表头必须
+ * 保留 `flex flex-wrap items-center gap-x-3 gap-y-2`，必须渲染 `<EpisodeSelect>`，且不得手写剧集
+ * 选择器的固定宽度（历史 tripwire 锁过的两个宽度类名都已废弃，宽度归 `EpisodeSelect` 自己）。
+ */
+
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
 import { EpisodeSelect } from "@/components/EpisodeSelect";
 import { MediaPreview, useProjectRatio } from "@/components/MediaPreview";
@@ -26,8 +45,17 @@ interface PromoCanvasSummary {
   }>;
 }
 
+/** promo 画布左侧选择栏的完成度五态；`draft` 与 `ready` 共用「就绪」文案。 */
 type ClipCompletionState = "draft" | "processing" | "ready" | "done" | "blocked";
 
+/**
+ * 片段在画布选择栏里的完成度，按固定优先级判定：
+ *
+ * 1. 抽取失败或剧集带 `errorReason` → `blocked`，压过其它一切信号，失败不被进行中的状态掩盖；
+ * 2. 已有 track 且全部 `succeeded` → `done`（至少要有一条，否则空列表也算完成）；
+ * 3. 剧集或任一 track 在活动生成态 → `processing`；
+ * 4. 抽取成功 → `ready`，其余都是 `draft`。
+ */
 function clipCompletionState(
   episode: Pick<EpisodeSummary, "extractState" | "errorReason">,
   summary?: PromoCanvasSummary,
@@ -44,6 +72,7 @@ function clipCompletionState(
   return episode.extractState === "succeeded" ? "ready" : "draft";
 }
 
+/** 完成度文案：五种状态只用四个标签，`ready` 与 `draft` 都显示「就绪」，区分靠徽标颜色。 */
 function clipCompletionLabel(t: Dict, state: ClipCompletionState): string {
   if (state === "blocked") return t.state_failed;
   if (state === "processing") return t.state_generating;
@@ -52,8 +81,10 @@ function clipCompletionLabel(t: Dict, state: ClipCompletionState): string {
 }
 
 /**
- * Infinite Canvas — one per script episode. An episode must be selected (only
- * episodes of the current project are offered) before the canvas is shown.
+ * 画布页入口：先看项目类型决定渲染哪个形态。
+ *
+ * 类型查询未返回时按非 game_promo 处理（走 legacy 形态），所以 game_promo 项目首帧会先看到
+ * 剧集下拉的版本，项目类型到位后才换成片段选择栏。两个分支各自维护查询，不做预渲染。
  */
 export default function CanvasPage() {
   const { t } = useI18n();
@@ -70,6 +101,12 @@ export default function CanvasPage() {
   return <LegacyCanvasPage projectId={projectId} />;
 }
 
+/**
+ * 普通项目的画布形态：顶部剧集下拉 + 一张画布。
+ *
+ * 没有选中剧集时自动选第一集（只在 `episodeId` 还为空时执行，用户的选择不会被覆盖）；
+ * 剧集列表在活动抽取期间按 8s 轮询，用来刷新完成度。
+ */
 function LegacyCanvasPage({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const ratio = useProjectRatio(projectId);
@@ -86,6 +123,7 @@ function LegacyCanvasPage({ projectId }: { projectId: string }) {
   const rows = episodes.data?.episodes ?? [];
 
   useEffect(() => {
+    // 只在还没选过剧集时自动选第一集；`rows` 每轮轮询都是新数组，所以判断要看 `episodeId`
     if (!episodeId && rows.length > 0) setEpisodeId(rows[0]?.id ?? null);
   }, [rows, episodeId]);
 
@@ -108,6 +146,7 @@ function LegacyCanvasPage({ projectId }: { projectId: string }) {
       ) : rows.length === 0 ? (
         <div className="panel p-4 text-14 text-fg-subtle">{t.noEpisodes}</div>
       ) : !episodeId ? null : (
+        // key 用剧集 id：换剧集时整块重建画布，不残留上一集的选中与视口
         <div className="min-h-0 flex-1">
           <InfiniteCanvas
             key={episodeId}
@@ -121,6 +160,13 @@ function LegacyCanvasPage({ projectId }: { projectId: string }) {
   );
 }
 
+/**
+ * 宣发项目的画布形态：左侧片段选择栏（缩略图 + 完成度徽标）+ 右侧画布。
+ *
+ * 每个片段一个 summary 查询（storyboards 与 tracks 各一次请求，并发），`useQueries` 的结果数组与
+ * `rows` 按下标一一对应；缩略图取该片段第一条有图的 storyboard。两类查询都在活动生成时轮询，
+ * 所以选择栏的完成度会自己往前走。
+ */
 function PromoCanvasPage({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const ratio = useProjectRatio(projectId);
@@ -136,6 +182,7 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
   });
   const rows = episodes.data?.episodes ?? [];
   const summaries = useQueries({
+    // 每片段一个查询，`view=summary` 只取缩略图与完成度需要的字段；结果顺序与 rows 对齐
     queries: rows.map((clip) => ({
       queryKey: ["promo-canvas-summary", projectId, clip.id],
       queryFn: async (): Promise<PromoCanvasSummary> => {
@@ -153,6 +200,7 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
   });
 
   useEffect(() => {
+    // 同 legacy 形态：只在没选过片段时自动选第一个
     if (!episodeId && rows.length > 0) setEpisodeId(rows[0]?.id ?? null);
   }, [rows, episodeId]);
 
@@ -166,6 +214,7 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
         <div className="panel p-4 text-14 text-fg-subtle">{t.noEpisodes}</div>
       ) : (
         <div className="flex min-h-0 flex-1 gap-3">
+          {/* 选择栏固定 16rem，画布吃剩余宽度并允许横向收缩（min-w-0） */}
           <aside
             data-testid="promo-clip-selector"
             className="panel w-64 shrink-0 overflow-y-auto p-2"
@@ -236,6 +285,7 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
           </aside>
           {episodeId && (
             <div className="min-h-0 min-w-0 flex-1">
+              {/* `promoMode` 让画布按片段语义渲染（轨道卡片走宣发布局），key 同 legacy：换片段即重建 */}
               <InfiniteCanvas
                 key={episodeId}
                 projectId={projectId}

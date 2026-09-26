@@ -1,9 +1,20 @@
+/**
+ * 统计 Git 跟踪文件的分类、行数与字节数，输出一张给维护者看的汇总表。
+ *
+ * 进程角色：维护辅助脚本，调用方是 `repo-stats.cmd`（双击运行）或 `node scripts/repository-stats.mjs`。
+ * 数据来源：`git ls-files`，天然排除未跟踪与 `.gitignore` 忽略的文件；二进制文件只计文件数与字节，
+ * 不进行数合计。
+ * 不变量：`scripts/repository-stats.test.mjs` 守着分类口径、末行换行不多算一行、以及输出每行在默认
+ * 命令行 80 列内（2026-06-23 双击窗口裁掉字节列之后定的，见
+ * docs/fixlog/20260623-repo-stats-cmd-window-flash-exit.md）。
+ */
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isBinary, trackedFiles } from "./repository-policy.mjs";
 
+/** 有行数意义的源码扩展名。 */
 const CODE_EXTENSIONS = new Set([
   ".cjs",
   ".css",
@@ -17,7 +28,9 @@ const CODE_EXTENSIONS = new Set([
   ".tsx",
 ]);
 
+/** 文档扩展名；另外 `docs/` 下的任何文件都按文档归类。 */
 const DOCUMENT_EXTENSIONS = new Set([".md", ".mdx", ".txt"]);
+/** 配置扩展名，含 `.env` 示例与锁文件这类无扩展名靠 basename 识别的特例。 */
 const CONFIG_EXTENSIONS = new Set([
   ".conf",
   ".editorconfig",
@@ -32,7 +45,9 @@ const CONFIG_EXTENSIONS = new Set([
   ".yml",
 ]);
 
+/** 平台脚本并入「代码」类统计。 */
 const SCRIPT_EXTENSIONS = new Set([".bat", ".cmd", ".ps1", ".sh"]);
+/** 媒体与字体等二进制资产，只计文件数与字节。 */
 const ASSET_EXTENSIONS = new Set([
   ".avif",
   ".gif",
@@ -50,6 +65,7 @@ const ASSET_EXTENSIONS = new Set([
   ".woff2",
 ]);
 
+/** 输出表里的中文分类名。 */
 const CATEGORY_LABELS = {
   code: "代码",
   document: "文档",
@@ -58,6 +74,12 @@ const CATEGORY_LABELS = {
   other: "其他",
 };
 
+/**
+ * 按维护口径给一个跟踪路径分类，返回 `document`/`code`/`config`/`asset`/`other`。
+ *
+ * 判定有顺序：先文档（`docs/` 下即使扩展名是 `.ts` 也算文档），再代码，再配置，再资产，
+ * 都不命中归 `other`（如 `LICENSE`）。先归一反斜杠再取小写扩展名，兼容 Windows 传入的路径。
+ */
 export function classifyPath(path) {
   const normalized = path.replace(/\\/g, "/");
   const lower = normalized.toLowerCase();
@@ -84,6 +106,12 @@ export function classifyPath(path) {
   return "other";
 }
 
+/**
+ * 数一个文本缓冲区的总行数与非空行数，单位是行。
+ *
+ * 先归一 CRLF/CR 为 LF；结尾换行不算出一行（`a\n` 是 1 行不是 2 行），空缓冲返回 0/0。
+ * 调用方先用 `isBinary` 判过二进制，这里只处理文本。
+ */
 export function countTextLines(content) {
   if (content.length === 0) return { lines: 0, nonEmptyLines: 0 };
 
@@ -98,6 +126,12 @@ export function countTextLines(content) {
   };
 }
 
+/**
+ * 新建一个空统计桶。
+ *
+ * 字段口径：`files` 文件数、`textFiles`/`binaryFiles` 文本与二进制文件数、
+ * `bytes` 字节数（文本与二进制都计）、`lines`/`nonEmptyLines` 行数（只对文本文件计，单位行）。
+ */
 function createBucket() {
   return {
     files: 0,
@@ -109,6 +143,12 @@ function createBucket() {
   };
 }
 
+/**
+ * 汇总跟踪文件：按分类累计，再给一个总计。
+ *
+ * 文件清单与读取都走参数注入，测试用内存 Map 替换；文件读失败会抛出而不是跳过，
+ * 免得统计结果静默缺文件。二进制文件只累加文件数与字节，不进行数。
+ */
 export function summarizeRepository({
   listTrackedFiles = trackedFiles,
   readFile = readFileSync,
@@ -147,10 +187,17 @@ export function summarizeRepository({
   return { categories, total };
 }
 
+/** 数字带千分位，中文区域格式。 */
 function formatNumber(value) {
   return new Intl.NumberFormat("zh-CN").format(value);
 }
 
+/**
+ * 估算字符串在终端里占的显示列数。
+ *
+ * 近似规则：码点 ≥ `0x1100` 的字符按 2 列算，其余 1 列。这是给本表的中文标签与数字列对齐用的
+ * 估算，不追求全 Unicode 宽度表——个别符号（如弯引号、emoji）会偏 1 列，表头仍能对齐。
+ */
 export function displayWidth(text) {
   return Array.from(text).reduce((width, char) => {
     const codePoint = char.codePointAt(0);
@@ -158,14 +205,22 @@ export function displayWidth(text) {
   }, 0);
 }
 
+/** 右对齐补齐到 `width` 列，用于数字列。 */
 function padDisplayStart(text, width) {
   return `${" ".repeat(Math.max(0, width - displayWidth(text)))}${text}`;
 }
 
+/** 左对齐补齐到 `width` 列，用于标签列。 */
 function padDisplayEnd(text, width) {
   return `${text}${" ".repeat(Math.max(0, width - displayWidth(text)))}`;
 }
 
+/**
+ * 拼一行表格数据：分类名列宽 4，文件/文本/二进列宽 6，行数/非空列宽 9，字节列宽 11。
+ *
+ * 这些列宽与两空格分隔符是回归约束（20260623）：整行必须落在默认命令行 80 列内，
+ * 字节列的 11 列要装得下当前规模的千分位数字。改动列宽前先跑 `repository-stats.test.mjs`。
+ */
 function formatRow(label, bucket) {
   return [
     padDisplayEnd(label, 4),
@@ -178,6 +233,12 @@ function formatRow(label, bucket) {
   ].join("  ");
 }
 
+/**
+ * 渲染整张汇总表（含表头、分隔线与脚注），返回多行字符串。
+ *
+ * 分类顺序固定为 code → document → config → asset → other；`"-".repeat(63)` 是上述列宽与分隔符
+ * 的合计宽度，与表头等宽。
+ */
 export function formatSummary(summary) {
   const lines = [
     "Git 跟踪文件统计（git ls-files；天然排除 .gitignore 忽略且未跟踪的文件）",
@@ -205,6 +266,7 @@ export function formatSummary(summary) {
   return lines.join("\n");
 }
 
+/** CLI 入口：读当前仓库并打印汇总表。 */
 function main() {
   const summary = summarizeRepository();
   console.log(formatSummary(summary));

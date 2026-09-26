@@ -1,34 +1,48 @@
 "use client";
 
+/**
+ * 分支图试玩器：从起点开始，在决策点选一个 choice、在路径段沿出边继续，走到结局停下。
+ *
+ * 数据通道：只读 props 里的图，不发请求也不写库；试玩结果不落库（history 只活在内存里）。
+ * 边界：不修改图，也不做完整性校验（那是 `BranchIntegrityPanel` 的事）。
+ * 状态：空图提示、未开始（`currentNodeId` 为 null）、进行中、结局四种。
+ * 不变量：`history` 记录走过的节点 id 序列，允许重复——图里有环时可以无限绕，不设步数上限。
+ * 响应式：不分档，随面板宽度换行。
+ * 动画：只有选择按钮的 `transition-colors`。
+ */
 import { useI18n } from "@/lib/i18n/provider";
 import { ChevronRight, Play, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import type { BranchGraphData, BranchNode } from "./BranchGraphEditor";
 
 /**
- * Branch simulator — allows users to "play through" the branch graph by
- * selecting choices at decision points, simulating the interactive video
- * experience. Shows the current path and allows reset.
+ * 渲染试玩面板：开始/重置按钮、走过的路径、当前节点的可选项。
+ *
+ * 起点优先取 `type === "start"` 的节点；图里没有 start 时退回第一个节点（旧数据可能缺 start）。
  */
 export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
   const { t } = useI18n();
   const [currentNodeId, setCurrentNodeId] = useState<string | null>(null);
+  /** 走过的节点 id，按访问顺序；`currentNodeId` 是它的最后一项。 */
   const [history, setHistory] = useState<string[]>([]);
 
   const startNode = graph.nodes.find((n) => n.type === "start") ?? graph.nodes[0];
   const currentNode = graph.nodes.find((n) => n.id === currentNodeId);
 
+  /** 从起点开始：重置路径为单个起点 id；没有可用节点时什么都不做。 */
   function startSimulation() {
     if (!startNode) return;
     setCurrentNodeId(startNode.id);
     setHistory([startNode.id]);
   }
 
+  /** 走到下一个节点并把 id 追加到路径末尾（重复访问同一个节点也会再记一条）。 */
   function selectChoice(targetNodeId: string) {
     setCurrentNodeId(targetNodeId);
     setHistory((prev) => [...prev, targetNodeId]);
   }
 
+  /** 回到未开始状态：清空当前节点与路径。 */
   function reset() {
     setCurrentNodeId(null);
     setHistory([]);
@@ -57,7 +71,7 @@ export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
         </div>
       </div>
 
-      {/* Path history */}
+      {/* 已走过的路径：当前节点加粗，其余弱化展示 */}
       {history.length > 0 && (
         <div className="flex flex-wrap items-center gap-1 text-12 text-fg-subtle">
           {history.map((nodeId, i) => {
@@ -78,7 +92,7 @@ export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
         </div>
       )}
 
-      {/* Current node state */}
+      {/* 当前节点：决策点列 choices，路径段列出边，结局只显示文案 */}
       {currentNode && (
         <div className="rounded-xl border border-line bg-panel p-4">
           <div className="mb-2 text-14 font-medium text-fg">{currentNode.label}</div>
@@ -102,7 +116,7 @@ export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
           {currentNode.type === "segment" && (
             <div className="text-12 text-fg-muted">
               Video segment · {(currentNode.episodeIds ?? []).length} episode(s)
-              {/* Find outgoing edges */}
+              {/* 路径段用出边继续；边指向的节点已不存在时该条不渲染 */}
               {graph.edges
                 .filter((e) => e.from === currentNode.id)
                 .map((edge) => {

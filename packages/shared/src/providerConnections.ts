@@ -1,3 +1,15 @@
+/**
+ * provider 连接分类、个人 provider 定义和路由错误的共享契约，供表单与服务端共同校验。
+ *
+ * 文中 D-xxx 均指 `docs/designs/2026-09-21-api-connections-design.md`。
+ *
+ * 表单和服务端共同依赖此处的三项规则，避免双方各自演化出不同解释：
+ * 1. 稳定的连接类别（`text/image/video/tts`）及展示顺序；
+ * 2. 每类允许使用的传输协议。自定义接口只能基于已有协议，不能执行任意 vendor API；
+ * 3. 创建和更新请求体、长度上限以及路由返回的稳定错误码。
+ *
+ * 类别由模型声明的能力和传输协议矩阵推导，不按 vendor 名称或连接测试结果猜测（D-002）。
+ */
 import { z } from "zod";
 import { ModelKind, VideoPromptFormat } from "./enums.js";
 import {
@@ -11,58 +23,31 @@ import {
   providerInputValuesSchema,
 } from "./provider.js";
 
-/**
- * D-002 / D-008 shared contract for classified API connections (2026-09-21
- * API 连接分类与个人供应商设计).
- *
- * This module is the SINGLE owner of three things the form and the server must
- * agree on byte-for-byte, so neither side can drift into a second opinion:
- *
- *  1. the stable connection categories (`text/image/video/tts`) and their
- *     display keys,
- *  2. which transport protocols a category may legally use (a "custom
- *     interface" means a custom definition over an EXISTING protocol — never
- *     arbitrary vendor APIs),
- *  3. the create/update form DTO shape, its length ceilings and the stable
- *     error codes the routes return.
- *
- * Categories are derived from DECLARED model capabilities and the transport
- * matrix — never guessed from a vendor name, and never from whether a
- * connection test happened to succeed (D-002).
- */
-
-/** The four stable connection categories. Same values as `ModelKind`. */
+/** 连接类别的稳定 schema；取值与 `ModelKind` 一致。 */
 export const ConnectionKind = z.enum(["text", "image", "video", "tts"]);
+/** 连接类别的解析后类型。 */
 export type ConnectionKind = z.infer<typeof ConnectionKind>;
 
-/** Every valid connection category, in display order. */
+/** 所有连接类别的展示顺序；值与 `ModelKind` 一致。 */
 export const CONNECTION_KINDS = ["text", "image", "video", "tts"] as const;
 
-/** Server-generated prefix for personal definition ids (D-006). */
+/** 服务端生成的个人 provider id 前缀（D-006）。 */
 export const PERSONAL_PROVIDER_ID_PREFIX = "personal_";
 
 /**
- * Guard for an id that came from a URL path. Personal provider ids are
- * server-minted from a URL-safe alphabet, so anything with characters outside
- * it cannot name a row we created — rejecting it here keeps junk out of
- * database lookups and keeps "another user's id" and "nonsense id" answering
- * identically (404).
+ * 校验 URL 路径中的个人 provider id。拒绝服务端不可能生成的字符，避免无效值进入数据库查询；
+ * 其他用户的 id 与无效 id 由上层统一返回 404。
  *
- * The alphabet is deliberately wider than `newId`'s hex output: it must accept
- * any id this codebase could have stored, and a too-narrow guard would make a
- * real connection invisible to its own owner.
+ * 接受范围比 `newId` 当前生成的十六进制更宽，以兼容曾保存的合法 id，避免 owner 无法访问自己的连接。
  */
 export function isPersonalProviderId(providerId: string): boolean {
   return /^personal_[A-Za-z0-9_-]+$/.test(providerId);
 }
 
 /**
- * Transport protocols each category may declare. Mirrors the transport
- * implementations that actually exist in `@markartland/providers`; a category
- * absent here has no legal transport and is rejected.
+ * 各连接类别允许声明的协议，必须与 `@markartland/providers` 中实际存在的 adapter 对齐。
  *
- * `comfyui` appears under both image and video on purpose: one ComfyUI
- * connection serves both categories and shares one credential set (D-002).
+ * `comfyui` 同时列在 image 和 video 下，使同一连接共享凭证提供两类能力（D-002）。
  */
 export const CONNECTION_TRANSPORTS_BY_KIND: Record<ConnectionKind, readonly TransportKind[]> = {
   text: ["openai_compatible", "anthropic", "minimax"],
@@ -78,7 +63,7 @@ export const CONNECTION_TRANSPORTS_BY_KIND: Record<ConnectionKind, readonly Tran
   tts: ["generic_tts"],
 };
 
-/** What a provider definition may offer for one category. */
+/** 汇总给定类别允许的协议，保留首次出现顺序并去重。 */
 export function transportsForKinds(kinds: readonly ConnectionKind[]): TransportKind[] {
   const out = new Set<TransportKind>();
   for (const kind of kinds)
@@ -86,16 +71,13 @@ export function transportsForKinds(kinds: readonly ConnectionKind[]): TransportK
   return [...out];
 }
 
-/** True when `transport` is a legal protocol for `kind`. */
+/** 判断协议是否允许服务指定类别。 */
 export function transportAllowsKind(transport: TransportKind, kind: ConnectionKind): boolean {
   return CONNECTION_TRANSPORTS_BY_KIND[kind].includes(transport);
 }
 
 /**
- * The categories a definition actually OFFERS, derived from its declared
- * models plus its provider-level transport. Per-model transports override the
- * provider-level one, so a multimodal provider (text on one API, video on
- * another) still reports exactly the categories it can serve.
+ * 根据已声明模型和有效传输协议推导连接实际提供的类别；模型级协议优先于 provider 级协议。
  */
 export function connectionKindsForDefinition(def: {
   transport: TransportKind;
@@ -109,7 +91,7 @@ export function connectionKindsForDefinition(def: {
   return CONNECTION_KINDS.filter((kind) => out.has(kind));
 }
 
-/** Categories a definition offers that also have at least one declared model. */
+/** 判断定义是否包含指定类别且至少声明了一个可路由模型。 */
 export function definitionOffersKind(
   def: {
     transport: TransportKind;
@@ -120,18 +102,22 @@ export function definitionOffersKind(
   return connectionKindsForDefinition(def).includes(kind);
 }
 
-/* ── D-008 value domains ───────────────────────────────────────────────── */
+// ── D-008 值域 ─────────────────────────────────────────────────────────────
 
-/** Name/description ceilings shared by the form and the server-side schema. */
+/** 连接名称去除首尾空白后的最短长度，单位字符。 */
 export const CONNECTION_NAME_MIN_LENGTH = 1;
+/** 连接名称去除首尾空白后的最大长度，单位字符。 */
 export const CONNECTION_NAME_MAX_LENGTH = 80;
+/** 连接描述的最大长度，单位字符。 */
 export const CONNECTION_DESCRIPTION_MAX_LENGTH = 500;
+/** modelName 和显示名称的最大长度，单位字符。 */
 export const CONNECTION_MODEL_NAME_MAX_LENGTH = 200;
+/** 每个个人连接最多可声明的模型数量。 */
 export const CONNECTION_MAX_MODELS = 200;
-/** Bound on a single definition id or model reference. */
+/** 单个 definition id 或模型引用的最大长度，单位字符。 */
 export const CONNECTION_PROVIDER_ID_MAX_LENGTH = 128;
 
-/** Stable error codes returned by the connection routes (D-008). */
+/** 连接路由返回的稳定错误码集合（D-008）。 */
 export const CONNECTION_ERROR_CODES = [
   "unauthorized",
   "invalid_input",
@@ -146,12 +132,11 @@ export const CONNECTION_ERROR_CODES = [
   "invalid_kind",
   "provider_response_invalid",
 ] as const;
+/** 连接路由返回的稳定错误码联合类型。 */
 export type ConnectionErrorCode = (typeof CONNECTION_ERROR_CODES)[number];
 
 /**
- * Control characters are rejected in model ids: they survive JSON transport
- * but corrupt every downstream log line, provider URL and ComfyUI node name.
- * Built from code points so the source stays free of literal control bytes.
+ * 拒绝 model id 中的控制字符，避免其污染日志、provider URL 或 ComfyUI 节点名；按码点检测，不在源码中放控制字节。
  */
 function hasControlCharacter(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
@@ -161,12 +146,13 @@ function hasControlCharacter(value: string): boolean {
   return false;
 }
 
+/** 按去除首尾空白后的长度做区间判断；名称类字段统一用它，避免全空白值蒙混通过。 */
 function trimmedLengthBetween(value: string, min: number, max: number): boolean {
   const length = value.trim().length;
   return length >= min && length <= max;
 }
 
-/** Display name: trimmed, 1–80 characters (D-008). */
+/** 连接显示名称去除首尾空白后须为 1–80 个字符（D-008）。 */
 export const ConnectionDisplayNameSchema = z
   .string()
   .refine(
@@ -176,13 +162,13 @@ export const ConnectionDisplayNameSchema = z
     },
   );
 
-/** Free-form description, capped at 500 characters. */
+/** 自由描述最多 500 个字符，缺省为空串。 */
 export const ConnectionDescriptionSchema = z
   .string()
   .max(CONNECTION_DESCRIPTION_MAX_LENGTH)
   .default("");
 
-/** Non-empty, deduplicated, in stable display order. */
+/** 至少包含一类且不得重复，解析后按稳定展示顺序排列。 */
 export const ConnectionCapabilitiesSchema = z
   .array(ConnectionKind)
   .min(1)
@@ -193,7 +179,7 @@ export const ConnectionCapabilitiesSchema = z
   })
   .transform((kinds) => CONNECTION_KINDS.filter((kind) => kinds.includes(kind)));
 
-/** A user-registered model identifier. */
+/** 用户登记的模型标识；去除首尾空白后不能为空且不得含控制字符。 */
 export const ConnectionModelNameSchema = z
   .string()
   .refine(
@@ -205,82 +191,84 @@ export const ConnectionModelNameSchema = z
     },
   );
 
-/* ── D-008 form DTOs ───────────────────────────────────────────────────── */
+// ── D-008 表单请求体 ───────────────────────────────────────────────────────
 
 /**
- * A model the user registered BY HAND because the endpoint exposes no
- * discovery API (D-003 step 3). Its capability must be one of the connection's
- * declared capabilities, and its protocol must be legal for that capability.
+ * 用户手动登记的模型（D-003 第 3 步）。模型类别必须在连接声明范围内，所选协议也必须支持该类别。
  */
 export const ManualConnectionModelSchema = z
   .object({
     kind: ConnectionKind,
     modelName: ConnectionModelNameSchema,
+    /** 模型显示名称最多 200 个字符，缺省时使用 modelName。 */
     name: z.string().max(CONNECTION_MODEL_NAME_MAX_LENGTH).default(""),
     transport: TransportKind.optional(),
     /**
-     * Only meaningful for video models. Every value here is a PROMPT RENDERING
-     * dialect the local prompt builder already implements — choosing one never
-     * grants new provider capability, so the default is simply the first
-     * dialect. `promptGeneration.resolveModel` reads it to pick the right
-     * prompt shape for a directly-called model.
+     * 仅视频模型使用。此值只选择本地已实现的提示词格式，不代表 provider 新增能力；未指定时采用首个格式。
+     * 直接调用模型时由 `promptGeneration.resolveModel` 据此选择提示词结构。
      */
     promptFormat: VideoPromptFormat.optional(),
   })
   .strict();
+/** 通过手动模型 schema 校验后的定义。 */
 export type ManualConnectionModel = z.infer<typeof ManualConnectionModelSchema>;
 
 /**
- * The definition body of POST /api/me/providers (D-008). Strict: unknown keys
- * are rejected rather than silently dropped, so a client sending a Chinese
- * category label (or a smuggled credential) gets a 400 instead of a stored
- * surprise. Colors, prices and free-form protocol scripts have no place here.
+ * POST /api/me/providers 的定义请求体（D-008）。严格拒绝未知字段，防止类别标签或夹带凭证被静默存储；
+ * 此契约不接受颜色、价格或自由格式协议脚本。
  */
 export const PersonalProviderDefinitionInputSchema = z
   .object({
     name: ConnectionDisplayNameSchema,
     description: ConnectionDescriptionSchema,
-    /** Multi-select; a provider may serve several categories off one connection. */
+    /** 可多选；同一连接可提供多个类别。 */
     capabilities: ConnectionCapabilitiesSchema,
-    /** The single provider-level protocol; per-model overrides stay optional. */
+    /** provider 级默认协议；模型级覆盖可选。 */
     transport: TransportKind,
     endpoints: z
       .object({
+        /** 提交路径最多 4096 个字符。 */
         submitPath: z.string().max(PROVIDER_INPUT_VALUE_MAX_LENGTH).default(""),
+        /** 查询路径最多 4096 个字符。 */
         pollPath: z.string().max(PROVIDER_INPUT_VALUE_MAX_LENGTH).default(""),
+        /** 认证头名称最多 200 个字符。 */
         authHeader: z.string().max(200).default("Authorization"),
+        /** 认证头前缀最多 200 个字符。 */
         authPrefix: z.string().max(200).default("Bearer "),
       })
       .strict()
       .default({}),
-    /** Extra inputs beyond the base URL / API key pair (advanced section). */
+    /** base URL 和 API key 之外的扩展输入，最多 16 个。 */
     inputs: z
       .array(
         z
           .object({
+            /** 输入 key 长度为 1–64 个字符。 */
             key: z.string().min(1).max(64),
+            /** 输入标签长度为 1–80 个字符。 */
             label: z.string().min(1).max(CONNECTION_NAME_MAX_LENGTH),
             type: z.enum(["text", "password", "url"]),
             required: z.boolean().default(true),
+            /** 表单占位提示最多 200 个字符。 */
             placeholder: z.string().max(CONNECTION_MODEL_NAME_MAX_LENGTH).default(""),
           })
           .strict(),
       )
       .max(16)
       .default([]),
-    /** Zero models is allowed — an incomplete draft survives as a disabled connection. */
+    /** 允许暂时没有模型，使未完成草稿可作为禁用连接保存。 */
     models: z.array(ManualConnectionModelSchema).max(CONNECTION_MAX_MODELS).default([]),
+    /** 默认并发数为 1–64；省略时使用 provider schema 默认值。 */
     defaultConcurrency: z.number().int().positive().max(64).optional(),
+    /** 每分钟请求数为 0–100000；0 表示不限速。 */
     defaultRateLimitPerMin: z.number().int().nonnegative().max(100_000).optional(),
   })
   .strict();
+/** 通过个人 provider 定义 schema 校验后的请求输入。 */
 export type PersonalProviderDefinitionInput = z.infer<typeof PersonalProviderDefinitionInputSchema>;
 
 /**
- * Create body (D-008): `requestId` is a UUID retry key for the new-connection
- * form. The same requestId with the same body returns the original row; the
- * same requestId with a different body is a `request_conflict`. It is never
- * used as the provider id.
+ * 创建请求体（D-008）。`requestId` 是新建连接表单的 UUID 重试键：同键同内容返回原记录，同键不同内容报 `request_conflict`；它不是 provider id。
  */
 export const CreatePersonalProviderBodySchema = z
   .object({
@@ -290,16 +278,12 @@ export const CreatePersonalProviderBodySchema = z
     enabled: z.boolean().default(false),
   })
   .strict();
+/** 创建个人 provider 的请求体类型。 */
 export type CreatePersonalProviderBody = z.infer<typeof CreatePersonalProviderBodySchema>;
 
 /**
- * Update body for a personal definition. `definition` carries the categories
- * inside it, so there is no separate top-level `capabilities` field to drift
- * out of sync with `definition.capabilities`. `expectedRevision` is optional
- * because a pure connection toggle (enable / clear a key) is not an edit of
- * the declaration — requiring a revision there would make a stale settings
- * page unable to even disable a connection. Any change to `definition` DOES
- * require it.
+ * 更新请求体。类别只从 definition 读取，避免重复字段失同步。纯启用开关或清空凭证不修改定义，因此无需 expectedRevision；
+ * 修改 definition 时必须携带 expectedRevision。
  */
 export const UpdatePersonalProviderBodySchema = z
   .object({
@@ -311,38 +295,29 @@ export const UpdatePersonalProviderBodySchema = z
     enabledModels: z.array(ConnectionModelNameSchema).max(CONNECTION_MAX_MODELS).optional(),
   })
   .strict();
+/** 更新个人 provider 的请求体类型。 */
 export type UpdatePersonalProviderBody = z.infer<typeof UpdatePersonalProviderBodySchema>;
 
-/* ── D-002 validation of a submitted definition ────────────────────────── */
+// ── D-002 定义校验 ─────────────────────────────────────────────────────────
 
+/** 连接定义校验失败时返回的错误码、消息和字段路径。 */
 export type DefinitionValidationError =
   | { code: "invalid_input"; message: string; path: string[] }
   | { code: "unsupported_transport_kind"; message: string; path: string[] };
 
+/** 构造 `invalid_input` 校验错误；`path` 指向调用方要标记的表单字段。 */
 function invalid(message: string, path: string[]): DefinitionValidationError {
   return { code: "invalid_input", message, path };
 }
 
 /**
- * Checks the pieces a plain Zod shape cannot express, and returns the
- * assembled connection inputs (base URL + API key first, then declared extra
- * inputs) for the caller to feed into `providerInputValuesSchema`.
+ * 校验普通 Zod 结构无法表达的跨字段约束，并返回供 `providerInputValuesSchema` 使用的输入定义。
  *
- * Rules enforced here (D-002 / D-008):
- *  - at least one capability, all unique;
- *  - the provider-level protocol must be able to serve AT LEAST ONE declared
- *    capability, and every declared capability must be reachable either
- *    through the provider-level protocol or through a per-model override;
- *  - every model's capability must be declared, and its protocol legal there;
- *  - a model id may not repeat within one connection.
+ * 此处强制：至少声明一个不重复的能力；默认协议至少能服务其中一类；每个模型类别已声明且协议合法；同类模型 id 不重复。
+ * 每个声明能力都必须可通过默认协议或模型级覆盖到达。
  *
- * The provider-level rule is deliberately NOT "must serve every capability".
- * `ProviderDef` documents per-model transport overrides precisely so one
- * vendor can offer text on one API and video on another over a single
- * credential set — a legitimate multimodal connection (text over
- * `openai_compatible`, image/video over `generic_async_job`) would be refused
- * by the stricter form. What must hold instead is that no declared capability
- * is left UNSERVICEABLE, which is what the coverage check below enforces.
+ * provider 级协议不必单独服务所有能力：一个凭证连接可通过模型级覆盖将文本和视频路由到不同 API。
+ * 真正要求是每个已声明能力至少有一条可用路由，避免误拒绝合法多模态连接。
  */
 export function validatePersonalProviderDefinition(
   input: PersonalProviderDefinitionInput,
@@ -354,8 +329,7 @@ export function validatePersonalProviderDefinition(
     errors.push(invalid("At least one capability is required", ["capabilities"]));
   }
 
-  // A protocol that serves none of the declared capabilities is a
-  // contradiction with no way to route anything.
+  // 默认协议若一种已声明能力都不支持，连接没有任何可路由的请求。
   if (
     capabilities.length > 0 &&
     !capabilities.some((kind) => transportAllowsKind(input.transport, kind))
@@ -409,8 +383,7 @@ export function validatePersonalProviderDefinition(
     seenModels.add(key);
   });
 
-  // Every declared capability must have SOME route, or the connection would
-  // advertise a category it can never serve.
+  // 每个声明类别都必须可达，否则连接会展示无法服务的能力。
   for (const kind of capabilities) {
     if (reachable.has(kind)) continue;
     errors.push({
@@ -425,11 +398,8 @@ export function validatePersonalProviderDefinition(
 }
 
 /**
- * The declared input keys of a personal definition. The base URL and the API
- * key always exist (they are the two fields every existing transport needs),
- * followed by whatever the advanced section declared. The API key is a
- * password input, so it flows through the existing `secrets.ts` sealing,
- * masking and explicit-clear machinery without a second credential path.
+ * 生成个人定义的输入列表：固定先放 base URL 和 API key，再追加高级设置声明的字段。
+ * API key 使用现有 `secrets.ts` 的加密、遮罩和显式清空流程，不另建凭证通道。
  */
 export function personalProviderInputs(
   input: Pick<PersonalProviderDefinitionInput, "inputs">,
@@ -456,17 +426,14 @@ export function personalProviderInputs(
   for (const extra of input.inputs) {
     if (taken.has(extra.key)) continue;
     taken.add(extra.key);
-    // A personal definition always owns its inputs — `fixed` is never accepted
-    // from a user submission.
+    // 个人定义的输入归用户配置所有；提交内容不能将字段标记为 fixed。
     declared.push({ ...extra, fixed: false });
   }
   return declared;
 }
 
 /**
- * Build a full, schema-valid `ProviderDef` from a submitted definition. The id
- * is always server-generated with the `personal_` prefix, so a personal
- * definition can never shadow a built-in provider id (D-005).
+ * 从用户提交构造完整的 `ProviderDef`。id 必须由服务端生成并带 `personal_` 前缀，避免覆盖内置 provider（D-005）。
  */
 export function buildPersonalProviderDefinition(
   input: PersonalProviderDefinitionInput,
@@ -476,8 +443,7 @@ export function buildPersonalProviderDefinition(
     const transport = model.transport ? { transport: model.transport } : {};
     const name = model.name.trim() || model.modelName.trim();
     const modelName = model.modelName.trim();
-    // The schema fills every defaulted capability field; the raw literal below
-    // only has to be structurally complete enough for `ProviderDefSchema`.
+    // schema 会补齐能力默认字段，因此这里只构造可通过 ProviderDefSchema 的最小对象。
     switch (model.kind) {
       case "text":
         return { kind: "text", name, modelName, ...transport };
@@ -519,16 +485,14 @@ export function buildPersonalProviderDefinition(
   } as unknown as ProviderDef);
 }
 
-/** Profile used by `validatePersonalProviderInputValues` / clear-key checks. */
+/** 输入值与清空 key 校验共用的 provider 能力摘要。 */
 export interface PersonalProviderValidationProfile {
   inputs: ProviderDef["inputs"];
   models: readonly { kind: ConnectionKind; modelName: string }[];
 }
 
 /**
- * Validates submitted input values against the definition's declared keys,
- * with the base URL checked as a real HTTP(S) URL and the API key length
- * capped — identical to how built-in connections are validated.
+ * 按定义声明的 key 校验输入值；base URL 必须是 HTTP(S) URL，输入值受统一长度上限约束。
  */
 export function validatePersonalProviderInputValues(
   profile: PersonalProviderValidationProfile,
@@ -538,7 +502,7 @@ export function validatePersonalProviderInputValues(
   return parsed.success ? { ok: true } : { ok: false, error: parsed.error };
 }
 
-/** Validates an explicit clear-keys list against declared input keys. */
+/** 校验显式清空列表中的 key 是否都由定义声明。 */
 export function validatePersonalProviderClearKeys(
   profile: PersonalProviderValidationProfile,
   clearKeys: readonly string[],
@@ -547,8 +511,9 @@ export function validatePersonalProviderClearKeys(
   return parsed.success ? { ok: true } : { ok: false, error: parsed.error };
 }
 
-/* ── D-002 duplicate model-name rule ───────────────────────────────────── */
+// ── D-002 模型名称冲突规则 ─────────────────────────────────────────────────
 
+/** 已存在的个人模型引用，用于检查跨连接的类别歧义。 */
 export interface ExistingPersonalModelRef {
   providerId: string;
   kind: ConnectionKind;
@@ -556,15 +521,8 @@ export interface ExistingPersonalModelRef {
 }
 
 /**
- * D-002: "跨类别同名 `modelName` 的新自定义记录拒绝保存". Within ONE user's
- * personal definitions a model id may not be claimed by two different
- * connections for two different categories — a bare `modelName` reference
- * (the legacy `enabledModels` semantic) would otherwise become ambiguous. The
- * same connection offering one id under two categories is allowed: it is
- * explicitly routed by provider id + kind.
- *
- * Built-in definitions are deliberately out of scope: they belong to no user
- * and their ids are already unique per provider.
+ * 按 D-002，单个用户的不同个人连接不能把同名 modelName 分配给不同类别，否则旧 enabledModels 仅凭名称无法确定目标。
+ * 同一连接可在不同类别复用名称，因为路由还包含 provider id 和 kind；内置定义不属于用户范围，不参与检查。
  */
 export function conflictingPersonalModelRefs(
   candidate: { providerId: string; models: readonly { kind: ConnectionKind; modelName: string }[] },
@@ -583,18 +541,18 @@ export function conflictingPersonalModelRefs(
   return out;
 }
 
-/* ── endpoints helper ──────────────────────────────────────────────────── */
+// ── 端点辅助 ────────────────────────────────────────────────────────────────
 
-/** Endpoint overrides a personal definition may set on top of its transport. */
+/** 个人定义可在传输策略上覆盖的 endpoint 字段。 */
 export type PersonalEndpointOverrides = Pick<
   Endpoints,
   "submitPath" | "pollPath" | "authHeader" | "authPrefix"
 >;
 
-/** `ModelKind` and `ConnectionKind` are the same stable value domain. */
+/** 将连接类别解析为相同值域的 ModelKind。 */
 export function connectionKindToModelKind(kind: ConnectionKind): ModelKind {
   return ModelKind.parse(kind);
 }
 
-/** Default per-model capability profile used when a draft adds a model by hand. */
+/** 手动添加模型草稿时使用的模型数上限。 */
 export const CONNECTION_DRAFT_ENABLED_MODELS_LIMIT = CONNECTION_MAX_MODELS;

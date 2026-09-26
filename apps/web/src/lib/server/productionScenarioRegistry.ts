@@ -1,3 +1,21 @@
+/**
+ * 场景生产模块注册表：把场景名映射到 `ScenarioProductionModule` 实现，供投影器与 worker 取用。
+ *
+ * 数据通道：场景模块（`./productionScenarios/*`）→ 本模块的进程内注册表 → `getScenarioModule` /
+ * 三个 `*WithRegistry` 入口。注册在模块导入时完成（文件末尾的 bootstrap 段）。
+ * 注册顺序契约：注册顺序就是 `getAllModules()` 的返回顺序（Map 插入序），当前是
+ * comic_drama、game_promo、product_promo；消费方若要按固定顺序遍历，改这三行的顺序会改变行为。
+ * 新增场景的步骤：
+ *   1. 在 `./productionScenarios/` 下写基础模块与扩展模块（J/K/L 各自持有）；
+ *   2. 在文件顶部 import 段加两个 import（保持现有 import 顺序按场景分组）；
+ *   3. 在 bootstrap 段加一行 `registerScenarioModule(composeScenarioModules(基础, 扩展))`；
+ *   4. 不要在别处再注册同名场景：重复注册会失败。
+ * 不变量：一个场景只允许一个模块（重复注册按 `invalid_input` 拒绝）；未知场景返回 `undefined`，
+ * 绝不回落到某个默认模块。
+ * 边界：注册表是进程内单例，不持久化；`clearRegistry` 只给测试隔离用。
+ * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：注释里不得出现
+ * 表写入的调用形态。
+ */
 import {
   type CreativePlan,
   type PlanValidation,
@@ -15,31 +33,20 @@ import { gamePromoVariantsModule } from "./productionScenarios/gamePromoVariants
 import { productPromoModule } from "./productionScenarios/productPromo.js";
 import { productPromoChangesModule } from "./productionScenarios/productPromoChanges.js";
 
-/**
- * D-04 — Scenario module registry (contracts.md §ScenarioProductionModule).
- *
- * Maps scenario names to their ScenarioProductionModule implementation.
- * J/K/L own the three modules; this file registers them and makes the
- * mapping available to D (projector) and E (worker wiring).
- *
- * Rules:
- * - Exactly one module per scenario — duplicates are rejected at registration.
- * - Unknown scenarios return `undefined`, never a silent default module.
- * - The registry is a singleton in-process; tests may reset via clearRegistry.
- */
+// ── 进程内可变注册状态 ───────────────────────────────────────────────────────
 
-// ---------------------------------------------------------------------------
-// Internal mutable registry state
-// ---------------------------------------------------------------------------
-
+/** 场景名 → 模块；进程内单例，`clearRegistry` 可清空。 */
 const registry = new Map<string, ScenarioProductionModule>();
 
-// ---------------------------------------------------------------------------
-// Registration
-// ---------------------------------------------------------------------------
+// ── 注册 ─────────────────────────────────────────────────────────────────────
 
+/** 与 `registry` 同步维护的场景名集合，用于重复注册检查。 */
 const REGISTERED_SCENARIOS = new Set<string>();
 
+/**
+ * 合并基础模块与扩展模块的校验结果：`valid` 取与，errors 与 warnings 按「基础在前」拼接，
+ * 两边的失败信息都保留，不做去重。
+ */
 function mergeValidation(left: PlanValidation, right: PlanValidation): PlanValidation {
   return {
     valid: left.valid && right.valid,
@@ -48,9 +55,15 @@ function mergeValidation(left: PlanValidation, right: PlanValidation): PlanValid
   };
 }
 
-/** Compose a base scenario contract with its series/variant/change extension.
- * The extension modules intentionally remain independently callable for J/K/L
- * tests, while D's production registry must enforce all applicable rules. */
+/**
+ * 把基础模块与它的系列/变体/变更扩展模块组合成一个模块。
+ *
+ * 三个入口都是「先跑基础、再跑扩展」：任一步失败就返回该失败，不合并。成功时：
+ * - `validate` 合并校验结论（errors/warnings 拼接，见 `mergeValidation`）；
+ * - `planRequirements` 按 groupId 合并组，`requiresTrustedMedia` 取或，锚点与备注取并集；
+ * - `qualityRequirements` 按 requirementId 合并，`required` 取或，目标取并集，描述用「; 」拼接。
+ * 扩展模块保留独立可调用性（J/K/L 的测试直接用），注册表里只暴露组合后的结果。
+ */
 function composeScenarioModules(
   base: ScenarioProductionModule,
   extension: ScenarioProductionModule,
@@ -114,9 +127,11 @@ function composeScenarioModules(
 }
 
 /**
- * Register a scenario module. Rejects duplicates — a scenario may only have
- * one module. Returns ok(true) on success, or an error result if the scenario
- * is already registered or the module is invalid.
+ * 注册一个场景模块；一个场景只允许一个模块。
+ *
+ * 成功返回 `ok(true)`。模块缺 `scenario` 名按 `invalid_input` 失败（注意 `productionErrorLike`
+ * 把 `recoverable` 标成 true，这种入参错误重试也没用）；场景已注册同样按 `invalid_input` 失败，
+ * 且 `recoverable: false`。
  */
 export function registerScenarioModule(module: ScenarioProductionModule): ProductionResult<true> {
   if (!module || !module.scenario) {
@@ -137,46 +152,36 @@ export function registerScenarioModule(module: ScenarioProductionModule): Produc
 }
 
 /**
- * Get the module for a scenario. Returns undefined for unknown scenarios —
- * never a silent default.
+ * 取场景对应的模块；未知场景返回 `undefined`，不回落到默认模块，由调用方转成
+ * `unsupported_version`。
  */
 export function getScenarioModule(scenario: string): ScenarioProductionModule | undefined {
   return registry.get(scenario);
 }
 
-/**
- * Return all registered modules. Safe for iteration by D projector and E worker.
- */
+/** 返回全部已注册模块，顺序为注册顺序；投影器与 worker 可安全遍历。 */
 export function getAllModules(): ScenarioProductionModule[] {
   return [...registry.values()];
 }
 
-/**
- * Clear all registered modules. Intended for test isolation only.
- */
+/** 清空注册表；只给测试做隔离用，生产代码不得调用（清了就没有任何场景可用）。 */
 export function clearRegistry(): void {
   registry.clear();
   REGISTERED_SCENARIOS.clear();
 }
 
-// ---------------------------------------------------------------------------
-// Bootstrap: register the complete scenario contracts on import.  Each
-// specialised J/K/L module is composed with its base module so registry
-// callers cannot accidentally bypass source, media, or continuity checks.
-// ---------------------------------------------------------------------------
+// ── 导入时注册：J/K/L 的扩展模块与基础模块组合后再注册，避免调用方绕过素材、
+// ── 媒体或连续性校验。新增场景在此处按同样的组合方式加一行。
 
 registerScenarioModule(composeScenarioModules(comicDramaModule, comicSeriesModule));
 registerScenarioModule(composeScenarioModules(gamePromoModule, gamePromoVariantsModule));
 registerScenarioModule(composeScenarioModules(productPromoModule, productPromoChangesModule));
 
-// ---------------------------------------------------------------------------
-// Error helpers
-// ---------------------------------------------------------------------------
+// ── 错误助手 ─────────────────────────────────────────────────────────────────
 
 /**
- * Convenience helper to build a `ProductionResult<never>` error with code
- * `invalid_input` and `recoverable: true`. Used by validation steps that
- * return never-shaped errors.
+ * 构造 `ProductionResult<never>` 的 `invalid_input` 错误；`recoverable` 固定 true。
+ * 用在只做参数形状检查的校验步骤上——这类错误重试无用，调用方不要只看 recoverable。
  */
 export function productionErrorLike(message: string): ProductionResult<never> {
   return {
@@ -188,14 +193,11 @@ export function productionErrorLike(message: string): ProductionResult<never> {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Convenience: validate a plan against its registered scenario module
-// ---------------------------------------------------------------------------
+// ── 便捷入口：按计划场景取注册模块并调用 ─────────────────────────────────────
 
 /**
- * Validate a creative plan against the registered module for its scenario.
- * Returns the module's validation result, or an error if no module is
- * registered for the plan's scenario.
+ * 用计划场景对应的模块校验计划。
+ * 场景没注册时按 `unsupported_version` 失败（不可重试），绝不回落到默认模块。
  */
 export function validatePlanWithRegistry(
   plan: CreativePlan,
@@ -215,7 +217,8 @@ export function validatePlanWithRegistry(
 }
 
 /**
- * Get production requirements for a plan using its registered scenario module.
+ * 用计划场景对应的模块取生产需求；`capabilities` 由调用方按当前模型能力传入。
+ * 场景没注册时同样按 `unsupported_version` 失败。
  */
 export function planRequirementsWithRegistry(
   plan: CreativePlan,
@@ -246,7 +249,7 @@ export function planRequirementsWithRegistry(
 }
 
 /**
- * Get quality requirements for a plan using its registered scenario module.
+ * 用计划场景对应的模块取质量需求（硬门清单）。场景没注册时按 `unsupported_version` 失败。
  */
 export function qualityRequirementsWithRegistry(
   plan: CreativePlan,

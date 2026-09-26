@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { stripComments } from "@/lib/stripComments";
 import { describe, expect, it } from "vitest";
 import { DICTIONARIES } from "./dictionaries";
 import { interpolateMessage } from "./interpolate";
@@ -189,8 +190,8 @@ describe("i18n dictionaries", () => {
       resolve(process.cwd(), "src/components/BlockingEditor.tsx"),
       "utf8",
     );
-    // Pages/components migrated to full i18n in 2026-09-05-i18n全量审查修复:
-    // any literal CJK copy here is a regression back to hardcoding.
+    // 这几个页面/组件在 2026-09-05-i18n全量审查修复 迁到完整 i18n：
+    // 这里再出现字面量中文文案就是退回硬编码。
     const promoBatchPage = readFileSync(
       resolve(process.cwd(), "src/app/p/[projectId]/promo_batch/page.tsx"),
       "utf8",
@@ -208,9 +209,15 @@ describe("i18n dictionaries", () => {
       "utf8",
     );
 
-    expect(
+    // 先剥注释再匹配：注释写中文（D-002），不该被这条断言当成硬编码文案。
+    // 剥离只去注释，字符串字面量原样保留，所以「字符串里有中文」仍然会失败。
+    const sources = stripComments(
       `${production}\n${connectionIndicators}\n${connectionStatusLight}\n${blockingEditor}\n${promoBatchPage}\n${deliveryPage}\n${clipPlanTable}\n${promoPlanningFlow}`,
-    ).not.toMatch(/"[^"]*[\u4e00-\u9fffぁ-んァ-ン][^"]*"|'[^']*[\u4e00-\u9fffぁ-んァ-ン][^']*'/);
+    );
+
+    expect(sources).not.toMatch(
+      /"[^"]*[\u4e00-\u9fffぁ-んァ-ン][^"]*"|'[^']*[\u4e00-\u9fffぁ-んァ-ン][^']*'/,
+    );
   });
 
   it("covers every shared TaskType value with a localized label in all locales", async () => {
@@ -219,7 +226,7 @@ describe("i18n dictionaries", () => {
       for (const dict of Object.values(DICTIONARIES)) {
         const label = (dict as Record<string, string>)[`taskType_${type}`];
         expect(label, `taskType_${type} missing`).toBeTruthy();
-        expect(label).not.toMatch(/_/); // must be human copy, not the raw enum
+        expect(label).not.toMatch(/_/); // 必须是人读的文案，不是原始枚举值
       }
     }
     expect(DICTIONARIES.zh.taskType_creative_document_generation).toBe("创意文档生成");
@@ -284,10 +291,10 @@ describe("i18n dictionaries", () => {
     }
   });
 
-  // The visual continuity closure (docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md,
-  // T-E06-F04-037) adds one keyed family per landed vocabulary. These tests keep the
-  // families complete against their owners, keep the three locales in placeholder
-  // parity, and keep the long-form copy renderable in a narrow three-line panel.
+  // 视觉一致性闭环（docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md，
+  // T-E06-F04-037）每落地一套词表就加一组带 key 的文案。下面这些用例保证：
+  // 每组文案与它的 owner 保持完整、三种语言的占位符一致、
+  // 长文案在三行的窄面板里仍能渲染。
   describe("visual continuity closure vocabularies (D-016/D-017, T-E06-F04-037)", () => {
     /** The seven stable admission codes of the design's 失败语义 table. */
     const designErrorCodes = [
@@ -300,7 +307,7 @@ describe("i18n dictionaries", () => {
       "unverifiable_legacy",
     ] as const;
 
-    /** Codes landed next to them by the identity, asset-policy, planner and selection owners. */
+    /** 与它们同期落地的 code，分别来自身份、资产策略、规划器与选择这几处 owner。 */
     const siblingErrorCodes = [
       "identity_conflict",
       "invalid_asset_type",
@@ -336,7 +343,7 @@ describe("i18n dictionaries", () => {
       dict: dict as Record<string, string>,
     }));
 
-    /** Dynamic names, ids and counts must ride placeholders instead of being hardcoded. */
+    /** 动态名称、id 与计数必须走占位符，不得写死。 */
     const placeholderContracts: Record<string, readonly string[]> = {
       continuityError_ambiguous_identity: ["name"],
       continuityError_reference_unavailable: ["name"],
@@ -361,10 +368,10 @@ describe("i18n dictionaries", () => {
       continuityLegacyUpgradeDone: ["target"],
     };
 
-    /** Long-form copy renders in a narrow panel: three lines of a ~50-unit column. */
+    /** 长文案渲染在窄面板里：约 50 单位宽的列，最多三行。 */
     const threeLineBudget = 150;
 
-    /** Prefixes whose key suffix is a raw enum token that must not leak into the copy. */
+    /** 这些前缀的 key 后缀是原始枚举值，不得泄漏进文案。 */
     const rawCodeKeyPrefixes = [
       "continuityErrorAction_",
       "continuityError_",
@@ -403,7 +410,7 @@ describe("i18n dictionaries", () => {
       return width;
     }
 
-    /** Reads a closed string-literal union from an owner module so enum growth fails here. */
+    /** 从 owner 模块读一个封闭的字面量联合，枚举一扩张这里就会失败。 */
     function readStringUnion(relativePath: string, typeName: string): string[] {
       const source = readFileSync(resolve(process.cwd(), relativePath), "utf8");
       const body = new RegExp(`export type ${typeName} =([\\s\\S]*?);`).exec(source)?.[1];
@@ -630,7 +637,7 @@ describe("i18n dictionaries", () => {
       expect(continuityKeys().length).toBeGreaterThanOrEqual(180);
       for (const [locale, keys] of Object.entries(blocks)) {
         const declared = new Set(keys);
-        // zh/ja restate every key instead of silently falling back to English copy.
+        // zh/ja 逐 key 写全，而不是悄悄回落到英文文案。
         expect(declared.size, `${locale} block size`).toBe(expected.length);
         expect(
           expected.filter((key) => !declared.has(key)),
@@ -662,8 +669,8 @@ describe("i18n dictionaries", () => {
 
     it("keeps continuity copy single-line, free of raw enum tokens and within the three-line budget", async () => {
       const { ContinuityAuditCode } = await import("@markartland/shared");
-      // Audit findings render in the same narrow panel; the visual-closure codes joined
-      // ContinuityAuditCode next to the original relation/file-existence vocabulary.
+      // 审计结论和连续性文案渲染在同一个窄面板里；视觉闭环新加的 code
+      // 与原有的「关联/文件存在性」词表一起挂在 ContinuityAuditCode 上。
       const auditLabelKeys = ContinuityAuditCode.options.map((code) => `ui_${code}`);
       for (const { locale, dict } of localeDictionaries) {
         for (const key of [...continuityKeys(), ...auditLabelKeys]) {

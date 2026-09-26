@@ -1,53 +1,91 @@
 "use client";
 
+/**
+ * 账务界面的 owner：普通用户的账户与账本（`AccountSection`），以及管理员的用户管理、套餐价目与
+ * 预占对账（`CommerceSection`）。
+ *
+ * 数据通道：`/api/me/commerce`（账户 + 计费配置 + 一页账本）与 `/api/admin/commerce`
+ * （GET 配置与未结算预占、POST 调账、PATCH 对账、PUT 保存配置）→ 本模块；余额不在前端计算。
+ * 边界：不直接读写库、不定义计费规则；金额口径与凭证写入口都在 `lib/server/commerce.ts`。
+ * 口径与单位（D-029）：
+ *   1. `balance` 是 `credit_ledger` 凭证聚合出来的当前值，不是可变的余额字段——纠错靠反向凭证，
+ *      所以界面不提供「直接改余额」，管理员的调账也只是写一条差额凭证；
+ *   2. 账本 `delta` 与余额的单位都是积分；`settle` 行 metadata 的 `units` 是实际用量，界面按
+ *      `<数量>u` 直接显示，具体单位看价目表的 `unit` 列（文本模型是 `token`）；`plans[].priceCents`
+ *      单位是分，展示时除以 100；`expiresAt` 是 epoch ms，null = 永不过期；
+ *   3. 调账与对账都带 `requestId` / 稳定去重键，重复提交幂等，不会重复计费。
+ * 渲染状态：账户区没有 loading 占位，未取到时按 0 积分 / free 兜底；配置区未就绪显示一个省略号；
+ *   失败以行内红字呈现，不做整页错误态。
+ * 响应式：套餐卡片固定三列，用户表 `w-full` 且没有横向滚动容器；无断点分支、无动画。
+ */
+
 import { api } from "@/lib/api";
 import { commerceText } from "@/lib/i18n/commerce";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
+/** 一个套餐的价格与附赠积分；`priceCents` 单位是分，`credits` 是积分数。 */
 interface CommercePlan {
   priceCents: number;
   credits: number;
 }
+/** 版本化计费配置；`version` 是乐观锁，保存时必须加一。 */
 interface CommerceConfig {
   version: number;
   plans: { free: CommercePlan; plus: CommercePlan; ultra: CommercePlan; pro: CommercePlan };
+  /** 价目表：按 provider + 模型 + 类别定单价。 */
   tariffs: {
     providerId: string;
     model: string;
     kind: string;
+    /** 计量单位（如文本的 `token`）；`creditsPerUnit` 是每单位的积分单价。 */
     unit: string;
     creditsPerUnit: number;
   }[];
 }
+/** 一页账本里的一行凭证。 */
 interface LedgerRow {
   id: string;
+  /** 积分增减；负数表示扣减，正数表示充值 / 释放。 */
   delta: number;
+  /** 凭证类型：reserve / settle / release / uncertain / admin_adjustment。 */
   kind: string;
   reason: string;
+  /** 记账时间，单位 ms epoch。 */
   created_at: number;
+  /** JSON 文本；解析失败的容错见 {@link safeLedgerMetadata}。 */
   metadata: string;
 }
+/** 管理端用户列表的一行。 */
 interface AdminUserRow {
   id: string;
   name: string;
   role: string;
+  /** 当前余额，单位积分（由凭证聚合得到）。 */
   balance: number;
   tier: string;
+  /** 套餐到期时间，单位 ms epoch；null = 永不过期。 */
   expiresAt: number | null;
+  /** 按角色算出的能力，不落库；true 表示不参与扣费。 */
   unlimited?: boolean;
 }
+/** 一条未结算的预占凭证，等待人工对账。 */
 interface PendingReservation {
   id: string;
   user_id: string;
+  /** 预占凭证的积分增减；预占时是负数。 */
   delta: number;
   reason: string;
+  /** 预占时间，单位 ms epoch。 */
   created_at: number;
+  /** JSON 文本，`input.model` 是本次调用的模型名。 */
   metadata: string;
 }
 
+/** 可调整的套餐档位，顺序即下拉里的显示顺序。 */
 const TIERS = ["free", "plus", "pro", "ultra"] as const;
+/** 账本凭证类型 → 词条 key；未知类型回退到 `ledgerAdjustment`。 */
 const KIND_LABELS: Record<string, keyof typeof import("@/lib/i18n/commerce").COMMERCE_STRINGS> = {
   reserve: "ledgerReserve",
   settle: "ledgerSettle",
@@ -56,12 +94,17 @@ const KIND_LABELS: Record<string, keyof typeof import("@/lib/i18n/commerce").COM
   admin_adjustment: "ledgerAdjustment",
 };
 
+/** 调账请求的幂等键：时间戳加随机后缀；同一次调账的重试沿用同一个值，服务端据此去重。 */
 function newRequestId(): string {
   return `adj-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
 }
 
-/* ── Account & plan (every signed-in user) ────────────────────────────── */
+/* ── 账户与套餐（所有登录用户可见） ───────────────────────────────────── */
 
+/**
+ * 当前用户的账户概览：三档套餐价格、当前档位、积分余额与到期时间，下面跟一页账本。
+ * 余额与账本都来自 `/api/me/commerce`，本组件不做任何加减；未取到时按 0 / `free` 兜底。
+ */
 export function AccountSection() {
   const { locale } = useI18n();
   const me = useQuery({
@@ -113,9 +156,8 @@ export function AccountSection() {
       <div className="space-y-1">
         <p className="text-xs font-semibold text-zinc-300">{commerceText(locale, "ledgerTitle")}</p>
         {(me.data?.ledger ?? []).map((row) => {
-          // Reserve rows carry the billed model + config version; settle rows
-          // carry the actual units — together they explain the money flow
-          // without ever exposing credentials (D-007/D-009).
+          // 预占行带被计费的模型与配置版本，结算行带实际用量——两者合起来能解释钱的来去，
+          // 又不暴露任何凭证（D-007 / D-009）。
           const meta = safeLedgerMetadata(row.metadata);
           return (
             <div key={row.id} className="flex items-center justify-between text-xs text-zinc-400">
@@ -139,6 +181,10 @@ export function AccountSection() {
   );
 }
 
+/**
+ * 账本 metadata 的容错解析：只取展示用的模型名、配置版本与实际用量。metadata 是历史 JSON，
+ * 形状随记账版本变过，解析失败或字段缺失都返回 null / 对应字段 undefined，不抛错、也不改账本行。
+ */
 function safeLedgerMetadata(
   raw: string,
 ): { model?: string; version?: number; units?: number } | null {
@@ -155,8 +201,12 @@ function safeLedgerMetadata(
   }
 }
 
-/* ── Commerce admin (users, plans/tariffs, reconciliation) ────────────── */
+/* ── 计费管理（用户、套餐与价目、预占对账） ───────────────────────────── */
 
+/**
+ * 管理员页面的骨架：用户列表（可调账）、套餐与价目编辑器、预占对账面板。三块各自持有查询，
+ * 这里只负责排列；用户列表按 50 条一页翻页，翻页偏移就是 query key。
+ */
 export function CommerceSection() {
   const { locale } = useI18n();
   const [userOffset, setUserOffset] = useState(0);
@@ -182,6 +232,10 @@ export function CommerceSection() {
   );
 }
 
+/**
+ * 用户表：新建用户、列出档位 / 余额 / 到期时间，每行带一个调账表单。`hasMore` 由上一页是否满
+ * 50 条推断（接口没有总数），所以最后一页正好 50 条时会多一次空翻页。
+ */
 function UsersPanel({
   users,
   offset,
@@ -299,6 +353,7 @@ function UsersPanel({
   );
 }
 
+/** 调账表单的本地状态；`requestId` 在整条表单生命周期里不变，重复提交即重放同一次操作。 */
 interface AdjustState {
   tier: (typeof TIERS)[number];
   targetBalance: string;
@@ -309,6 +364,11 @@ interface AdjustState {
   saved: boolean;
 }
 
+/**
+ * 单行用户的调账表单：改档位、目标余额、到期日，并强制填理由。提交的是目标余额，服务端按
+ * 「目标 − 当前余额」写一条差额凭证，所以这里不需要知道当前余额怎么算。
+ * `saved` 只用于回显本次写入的值，不等于账户快照刷新。
+ */
 function AdjustForm({ user }: { user: AdminUserRow }) {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
@@ -318,8 +378,7 @@ function AdjustForm({ user }: { user: AdminUserRow }) {
     staleTime: 60_000,
   });
   const [state, setState] = useState<AdjustState>(() => ({
-    // Pre-fill with the account's CURRENT values so a re-save keeps them —
-    // an expired tier or existing balance is never wiped by accident (D-006).
+    // 预填账户当前值，重存时不会误清掉已到期档位或已有余额（D-006）。
     tier: (TIERS.includes(user.tier as (typeof TIERS)[number])
       ? user.tier
       : "free") as AdjustState["tier"],
@@ -332,6 +391,7 @@ function AdjustForm({ user }: { user: AdminUserRow }) {
   }));
   const patch = (next: Partial<AdjustState>) => setState((prev) => ({ ...prev, ...next }));
 
+  /** 按所选档位的套餐积分与 30 天有效期填表，只改表单不提交。 */
   const fillPlanQuota = () => {
     const plan = commerce.data?.config.plans[state.tier];
     if (!plan) return;
@@ -356,8 +416,7 @@ function AdjustForm({ user }: { user: AdminUserRow }) {
         },
       }),
     onSuccess: () => {
-      // Idempotent retry: same requestId replays safely; a new edit gets a
-      // fresh reference so the NEXT adjustment is a new operation.
+      // 幂等重试：同一个 requestId 重放安全；再编辑一次会换新的 requestId，下一次调账才算新操作。
       patch({ error: null, saved: true });
       queryClient.invalidateQueries({ queryKey: ["admin-users"] });
     },
@@ -432,6 +491,12 @@ function AdjustForm({ user }: { user: AdminUserRow }) {
   );
 }
 
+/**
+ * 套餐与价目编辑器：改三档套餐的月价（按元输入，提交前乘 100 存分）与赠送积分，改按 provider /
+ * 模型 / 类别定价的价目表，保存时把配置版本加一。
+ *
+ * 本地草稿优先于服务端配置：保存成功才清空草稿，所以版本冲突时编辑内容不会从屏幕上消失。
+ */
 function PlanTariffEditor() {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
@@ -443,8 +508,8 @@ function PlanTariffEditor() {
   const [draft, setDraft] = useState<CommerceConfig | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const current = draft ?? config.data?.config;
-  // The draft always wins over a re-fetched server config until a successful
-  // save clears it — a version conflict therefore keeps every edit on screen.
+  // 草稿一直压过重新取回的服务端配置，直到保存成功才清掉——版本冲突时编辑内容因此
+  // 一直留在屏幕上。
   const patch = (next: Partial<CommerceConfig>) => {
     setDraft((prev) => {
       const base = prev ?? config.data?.config;
@@ -466,7 +531,7 @@ function PlanTariffEditor() {
     },
     onError: (error) => {
       const code = (error as Error).message;
-      // A version conflict keeps the whole draft on screen for re-apply.
+      // 版本冲突时整份草稿留在屏幕上，用户可以重新应用。
       setMessage(
         code.includes("version_conflict") ? commerceText(locale, "versionConflict") : code,
       );
@@ -600,6 +665,11 @@ function PlanTariffEditor() {
   );
 }
 
+/**
+ * 未结算预占的对账面板：给每条预占填实际用量、勾选是否失败（勾了表示整笔释放）、写理由后提交，
+ * 服务端据此写结算 / 释放凭证并记下操作人。理由必填，按钮在理由为空时禁用；提交成功后失效查询，
+ * 列表即刷新。
+ */
 function ReconciliationPanel() {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
@@ -614,6 +684,7 @@ function ReconciliationPanel() {
 
   const reconcile = useMutation({
     mutationFn: (row: PendingReservation) => {
+      // 预占的 metadata 里记着本次调用的模型名，用来拼一条默认理由；解析失败就退回 row.reason。
       const input = row.metadata
         ? (JSON.parse(row.metadata) as { input?: { model?: string } })
         : {};

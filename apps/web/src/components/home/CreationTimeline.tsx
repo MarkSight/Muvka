@@ -1,22 +1,19 @@
 "use client";
 
 /**
- * Creation timeline (首页会话式生成与项目选择 D-006/D-025/D-011, T-E06-F07-037).
+ * 请求时间线的展示层：每个请求一张卡片，候选输出按分组渲染。
  *
- * Requests grouped with their candidate outputs (the parent assembles rows
- * via `creationTimelineModel.aggregateTimeline` / `timelineRequestViewModels`
- * and owns all fetching, D-012):
- *   - one card per request: frozen prompt snapshot, state, modality, created
- *     date and — when present — the D-006 lineage line;
- *   - partial failure renders the succeeded and failed groups side by side
- *     (D-006: 局部失败保留成功候选);
- *   - candidate cards delegate to CreationCandidateCard;
- *   - the list container is an aria-live polite region so state changes are
- *     announced (D-010);
- *   - the result grid is 3 columns at >=1440, 2 at >=1024, 1 below
- *     (geometry lives in creationHome.css, D-011);
- *   - no <video>/<img> element exists anywhere in the tree, so videos never
- *     autoplay in the list (D-011).
+ * owner：时间线 UI 的 owner；候选卡片本身归 `CreationCandidateCard`，取数与聚合归
+ * `CreationHomeShell`（D-012），本组件不取数。
+ * 数据来源：`requests` 是父级装配好的「请求 + 其输出行」；组件内用
+ * `timelineRequestViewModels` 再排一次序（D-011 倒序），不解析服务端响应。
+ * 状态集合：空列表给 `creationTimelineEmpty`；`isPartial` 的请求把成功与失败两组并排渲染
+ * （D-006：局部失败保留成功候选）；有下一页时显示「加载更多」。没有 loading/error 态。
+ * 响应式档位：结果网格 ≥1440 三列、≥1024 两列、更低一列，几何在 creationHome.css（D-011）；
+ * 组件不判定档位。
+ * 动画：树里没有任何 `<video>`/`<img>` 元素，列表不会自动播放视频（D-011）；本组件不产生动画。
+ *
+ * D-010：列表容器是 `aria-live="polite"` 区域，列表内的状态变化会被朗读。
  */
 
 import { interpolateMessage } from "@/lib/i18n/interpolate";
@@ -34,14 +31,19 @@ import {
 } from "./creationTimelineModel";
 import { formatVersionDate } from "./mediaVersionFormat";
 
+/** 时间线 props：父级装配的请求行 + 分页状态；动作回调继承 `TimelineActionCallbacks`。 */
 export interface CreationTimelineProps extends TimelineActionCallbacks {
-  /** Parent-assembled requests with their grouped candidate outputs. */
+  /** 父级装配好的请求及其分组候选输出。 */
   requests: readonly TimelineRequestWithOutputs[];
   hasMore?: boolean;
   loadMorePending?: boolean;
   onLoadMore?: () => void;
 }
 
+/**
+ * 单个请求的卡片：状态与日期表头、冻结的 prompt 快照、可选的 D-006 血缘行，
+ * 以及候选输出——整体成功时一张平铺列表，`isPartial` 时拆成成功/失败两组。
+ */
 function RequestCard({
   request,
   actions,
@@ -133,6 +135,10 @@ function RequestCard({
   );
 }
 
+/**
+ * 渲染整条请求时间线：空态文案、请求卡片网格与「加载更多」。
+ * 这里只做渲染与排序投影，删除/下载/派生等动作全部通过 props 回调交给 shell。
+ */
 export function CreationTimeline(props: CreationTimelineProps) {
   const { t } = useI18n();
   const requests = timelineRequestViewModels(props.requests);
@@ -143,7 +149,7 @@ export function CreationTimeline(props: CreationTimelineProps) {
       aria-label={t.creationTimelineHeading}
       data-creation-timeline="true"
     >
-      {/* D-010: state changes inside the list are announced politely. */}
+      {/* D-010：列表内的状态变化用 polite 方式朗读。 */}
       <div className="creation-timeline-list" aria-live="polite" data-timeline-live="true">
         {requests.length === 0 ? (
           <p className="creation-timeline-empty" data-timeline-empty="true">

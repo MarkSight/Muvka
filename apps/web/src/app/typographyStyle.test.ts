@@ -1,3 +1,14 @@
+/**
+ * 全局排版体系的 tripwire（扫描 `globals.css`）。
+ *
+ * 为什么读源码而不是渲染：字体族、`@font-face` 与 token 变量都在样式表里，jsdom 既
+ * 不加载字体也不解析层叠，源文本断言才能证明「字体本地自持、节奏没有被放宽」。
+ * 守护的契约：三套本地字体族（MAL Inter / MAL Noto Serif SC / MAL JetBrains Mono）
+ * 都带 `font-display: swap` 且只引本地 `/fonts/*.woff2`；角色 token（`--font-ui` /
+ * `--font-content` / `--font-mono`）齐备；紧凑全局行高不得放宽（不得出现
+ * `line-height: 1.7;`）；内容、表格与浮层的排版钩子保留。
+ */
+
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 

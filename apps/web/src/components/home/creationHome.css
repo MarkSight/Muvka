@@ -1,33 +1,45 @@
 /*
- * Creation home shell layout (首页会话式生成与项目选择 D-010/D-011, T-E06-F01-031;
- * 20260912 创作首页视觉重设计 — 中栏 Vidu 化: Hero 空态 + 玻璃生成卡 + 单行 chips).
+ * 创作首页（`/` 与 `/p/[id]/create` 共用的 `CreationHomeShell`）的像素布局 owner：
+ * 四档网格、左栏与检查器抽屉、中央工作区、生成 composer、会话栏、资产选择器、
+ * 时间线与候选卡的几何都在这里定。
  *
- * Pixel layout ownership split:
- *   - this file owns the four-tier grid/drawer geometry via media queries;
- *   - viewportModel.ts owns tier-driven DOM decisions (toggles, aria,
- *     drawer mutual exclusion) and must stay in sync with the breakpoints.
- * Every color/radius/shadow reads the theme tokens from globals.css — no
- * page-specific hard-coded palette (D-010).
+ * token 来源分两级：Tier-1 语义槽位 `--mal-*` 只在 `apps/web/src/app/tokens.css`
+ * 定义，主题块覆盖的就是这一层；Tier-2 兼容别名 `--color-*` 在 `globals.css` 声明
+ * 并指向 `--mal-*`。本文件只消费 token，不写字面色值（D-010）。品牌例外见
+ * `docs/designs/2026-09-25-视觉规范.md` §11.5/§12：`.creation-shell` 在局部把 Tier-2
+ * accent 家族重映射到登记的品牌三色（`--color-art-*`，定义在 `globals.css`），
+ * 作用域不得泄漏到 shell 之外。
  *
- * 20260912 最终修正：左栏 <768 沿用抽屉，>=768 始终显示完整会话列表
- * （768–1439 为 232px、>=1440 为 248px），禁止 72px 图标栏；资产检查器改为全档 overlay
- * slide-over（默认折叠，360px）。中栏：时间线列宽 920px 上限，空态 opt-out
- * 以承载全宽 Hero 与 1040px 玻璃生成卡。
+ * 边界：本文件管布局与外观；随档位变的 DOM 决策（抽屉开关、aria、抽屉互斥）在
+ * `viewportModel.ts`，其 `VIEWPORT_TIERS` 与本文件的断点必须逐字一致
+ * （设计来源 `docs/designs/2026-09-11-首页会话式生成与项目选择.md` D-010/D-011）。
  *
- * Breakpoints (mobile-first):
- *   base          <768    mobile: no persistent columns, 16px gutters, 56px top bar
- *   >=768  <1024  tablet: complete 232px persistent session-list rail, right drawer
- *   >=1024 <1440  laptop: 232px rail + 360px overlay inspector (center never squeezed)
- *   >=1440        desktop: 248px rail + minmax(640px,1fr) center (≤920px cap)
+ * 断点（mobile-first）：
+ *   <768          mobile：无常驻列，16px 内边距，56px 顶栏，左栏与检查器都是 fixed 抽屉
+ *   >=768  <1024  tablet：常驻 232px 会话列表，中央列 fluid，检查器覆盖式滑出
+ *   >=1024 <1440  laptop：常驻 232px 轨道，中央列 640px 下界，检查器覆盖式滑出
+ *   >=1440        desktop：常驻 248px 轨道，中央内容 920px 上限
+ * 左栏在 >=768 始终是完整会话列表（禁止 72px 图标栏）；检查器全档都是默认折叠的
+ * 360px 覆盖式滑出；空态 opt-out 920px 上限，以承载全宽 Hero 与 1040px 玻璃生成卡。
+ *
+ * 不变量：`CreationHomeShell.test.tsx`、`CreationWorkspace.test.tsx`、
+ * `CreationHome.a11y.test.tsx`、`homeParity.contract.test.tsx` 按源码文本扫描本文件
+ * （断点字面量、`grid-template-columns` 取值、44px 触控目标计数、声明体无 hex）；
+ * `homeParity.contract.test.tsx` 还从断点块读 rail 轨道、从
+ * `.creation-workspace-empty-main` 读 1040px 上限与 16px 水平内边距，推出 D-001 golden。
+ * 断言按 `.sel\s*{` 形态匹配规则，因此注释写在选择器上一行，不得插进选择器与 `{`
+ * 之间，也不要在注释里复述会被取值或点数的声明文本。
+ *
+ * History: 20260912 首页视觉重设计（Hero 空态 + 玻璃生成卡 + 单行 chips）；
+ * 2026-09-24 品牌三色重映射；20260925 输入卡重设计（冻结附件槽位 + 参考图牌堆）。
  */
 
 .creation-shell {
   /*
-   * 2026-09-24 art palette: the home shell remaps the accent family onto the
-   * 科技蓝炫彩 set — electric blue (primary) · cyan (secondary, the highlight
-   * in every gradient) · aqua (tertiary) — for everything under the shell,
-   * including the shared sidebar. No purple. §11.5 局部主题化 + §12 登记品牌
-   * 三色，20260925 重构曾脱落，随合并恢复。
+   * 2026-09-24 品牌配色：shell 内（含共用侧栏）把 accent 家族重映射到「科技蓝炫彩」
+   * 三色——电光蓝（主）、青（次，所有渐变里的高光）、水绿（第三），不留紫色。
+   * 依据视觉规范 §11.5 局部主题化 + §12 登记品牌三色；20260925 重构时曾脱落，
+   * 随合并恢复。
    */
   --color-accent: var(--color-art-primary);
   --color-accent-foreground: var(--color-art-ink);
@@ -101,7 +113,7 @@
   color: rgb(var(--color-accent));
 }
 
-/* D-010: keyboard focus is always visible, from the theme token. */
+/* D-010：键盘焦点始终可见，描边取主题 accent token。 */
 .creation-shell :is(a, button, input, textarea, [tabindex]):focus-visible {
   outline: 2px solid rgb(var(--color-accent));
   outline-offset: 2px;
@@ -109,15 +121,14 @@
 
 .creation-rail {
   grid-row: 2;
-  grid-column: 1; /* <768 the rail is position:fixed and leaves the grid flow */
+  grid-column: 1; /* <768 左栏是 fixed 抽屉，已脱离网格流，这里只给 >=768 占位 */
   min-height: 0;
   min-width: 0;
-  /* border-right and background come from AppSidebar's Tailwind classes */
+  /* 右边框与底色由 AppSidebar 的 Tailwind 类给，本文件不重复声明 */
 }
 
-/* Desktop/tablet Codex shell: the shared sidebar owns the full left edge,
- * while the 56px context bar belongs only to the central workspace. This does
- * not change the center track or the frozen composer coordinates. */
+/* >=768 的会话栏式外壳：共享侧栏独占整个左边缘，56px 上下文条只属于中央工作区。
+ * 这不改中央列轨道，也不动冻结的 composer 坐标。 */
 @media (min-width: 768px) {
   .creation-rail {
     grid-row: 1 / -1;
@@ -136,7 +147,7 @@
 
 .creation-center {
   grid-row: 2;
-  grid-column: 1; /* mobile: single track; the two-column tiers override to 2 */
+  grid-column: 1; /* mobile 单列；两列档位在各自断点里覆盖为第 2 列 */
   min-width: 0;
   overflow-y: auto;
 }
@@ -160,8 +171,8 @@
 }
 
 /*
- * Asset inspector (20260912): a 360px overlay slide-over at every tier,
- * default collapsed — the top-bar toggle opens/closes it.
+ * 资产检查器（20260912）：所有档位都是 360px 覆盖式滑出，默认折叠，由顶栏开关
+ * 打开或关闭；它永不作常驻第三列，所以中央列宽度不受影响。
  */
 .creation-inspector {
   position: fixed;
@@ -196,9 +207,8 @@
 }
 
 /*
- * Central workspace (D-001/D-011, T-E06-F02-032; 20260912 hero + glass card).
- * The workspace caps the message column at 920px; the empty view opts out so
- * the hero backdrop can run full-bleed behind the 1040px glass card.
+ * 中央工作区（D-001/D-011）。消息列默认 920px 上限；空态 opt-out 该上限，
+ * 好让 Hero 背板全宽铺开、托住 1040px 玻璃卡。
  */
 
 .creation-workspace {
@@ -216,7 +226,7 @@
   padding: 0;
 }
 
-/* Hero backdrop: pure CSS gradient light spots — no external imagery. */
+/* Hero 背板：纯 CSS 径向渐变光斑，不引外部图片（有测试据此禁止资源引用）。 */
 .creation-hero {
   position: absolute;
   inset: 0;
@@ -259,7 +269,7 @@
   z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: 20px; /* D-003: the scope shelf sits 20px below the input card. */
+  gap: 20px; /* D-003：项目架（scope shelf）落在输入卡下方 20px 处。 */
   width: 100%;
   max-width: 1040px;
   margin: 0 auto;
@@ -269,7 +279,7 @@
 .creation-hero-title {
   margin: 0;
   color: rgb(var(--mal-text-heading));
-  font-size: clamp(2rem, 4.2vw, 2.875rem); /* 32 → 46px hero headline */
+  font-size: clamp(2rem, 4.2vw, 2.875rem); /* Hero 标题 32 → 46px 自适应 */
   font-weight: 600;
   letter-spacing: -0.02em;
   text-align: center;
@@ -283,8 +293,8 @@
   text-align: center;
 }
 
-/* Glass composer card (20260912): frosted panel, 24px radius, soft shadow.
- * 20260925: cap widened 880 → 1040 by request. */
+/* 玻璃生成卡（20260912）：磨砂面板 + 24px 圆角 + 柔阴影，是登记的品牌例外。
+ * 20260925 按反馈把宽度上限从 880 放宽到 1040；空态卡与时间线 dock 卡共用这条规则。 */
 .creation-empty-composer-card,
 .creation-composer-dock-card {
   position: relative;
@@ -319,8 +329,7 @@
 }
 
 /*
- * D-011: composer stays pinned at the bottom while the timeline scrolls.
- * A soft surface fade masks the scroll content behind the glass card.
+ * D-011：时间线滚动时 composer 吸在底部；上缘用一层表面色渐隐，盖住滚到卡片背后的内容。
  */
 .creation-composer-dock {
   position: sticky;
@@ -334,7 +343,7 @@
   background: linear-gradient(to top, rgb(var(--mal-surface)) 62%, rgb(var(--mal-surface) / 0));
 }
 
-/* --- Generation composer (T-E06-F03-033; 20260912 chips row) -------------- */
+/* --- 生成 composer（T-E06-F03-033；20260912 单行 chips） ------------------ */
 
 .generation-composer {
   display: flex;
@@ -342,7 +351,7 @@
   gap: 10px;
 }
 
-/* Frameless auto-growing prompt; the attachments column sits left of it. */
+/* 无外框的自动增高提示词区；附件列在它左侧。 */
 .generation-composer-prompt {
   display: flex;
   flex: 1 1 auto;
@@ -352,17 +361,14 @@
 }
 
 /*
- * 20260925 输入卡重设计（参考截图）+ 图2 反馈: the attachments column sits
- * left of the prompt and LEADS with the reference thumbnails; the upload
- * affordance trails the column (compact "+" chip once references exist). The
- * column never outgrows the prompt's 140px cap, so the card's D-001 geometry
- * golden is unaffected.
+ * 20260925 输入卡重设计（参考设计稿）+ 反馈：附件列在提示词左侧，列头是参考图缩略图；
+ * 上传入口排在列尾（已有参考图时收成小「+」角标）。列高不会超过提示词的 140px 上限，
+ * D-001 的卡片几何 golden 因此不受影响。
  */
 /*
- * Deck geometry constants — the single source shared by the tray rules below
- * and the attachments gutter: 64px tile, 9px peek sliver, at most 4 slivers.
- * The 4 must stay in sync with ReferenceTray's `--ref-cascade` cap
- * (Math.min(count - 1, 4)).
+ * 牌堆几何常量：下面托盘规则与附件槽位共用这一处——64px 牌面、9px 露边、
+ * 最多 4 条露边。4 必须与 ReferenceTray 的 `--ref-cascade` 上限
+ * （`Math.min(count - 1, 4)`）保持一致。
  */
 .generation-composer-body {
   --ref-tile: 64px;
@@ -375,12 +381,10 @@
 }
 
 /*
- * 20260925 反馈（添加参考图不得移动对话框）: the attachments column is a
- * frozen gutter. It always reserves the deck's final footprint — top tile +
- * the 4 peek slivers + the tray's 2px×2 padding (64 + 4×9 + 4 = 104px) — no
- * matter how many references exist, so the deck grows inside reserved space
- * and the prompt editor to its right never moves (0 → 50 references, and the
- * first reference no longer swaps the 76px upload box for a narrower deck).
+ * 20260925 反馈（添加参考图不得移动对话框）：附件列是冻结槽位，无论有几张参考图都预占
+ * 牌堆最终占地——顶层牌面 + 4 条露边 + 托盘的 2px×2 内边距（64 + 4×9 + 4 = 104px）。
+ * 牌堆在预留空间里生长，右侧提示词编辑器因此不动（0 → 50 张都一样；第一张参考图落地时
+ * 也不会把 76px 上传盒换成更窄的牌堆）。
  */
 .generation-composer-attachments {
   display: flex;
@@ -392,7 +396,7 @@
   width: calc(var(--ref-tile) + var(--ref-sliver-max) * var(--ref-sliver) + 4px);
 }
 
-/* The tilted "+" upload box from the reference screenshots. */
+/* 参考设计稿里倾斜的「+」上传盒（还没有参考图时的形态）。 */
 .generation-composer-upload-box {
   display: flex;
   flex: 0 0 auto;
@@ -434,14 +438,11 @@
   line-height: 1.2;
 }
 
-/* 20260925 图2: once references exist the upload box collapses to this small
-   "+" chip pinned to the TOP card's bottom-right corner (the deck's first card
-   never moves, so the anchor is stable); it overhangs the corner like 图2,
-   rides above the deck (z-index 3 over the tray's z-index 2), and follows the
-   fan-out of the visible deck (at most the 5th card — referenceDeckStyle caps
-   --ref-last) via the shared --ref-* geometry. 20260925 反馈: the face stays
-   literal white in BOTH themes (--color-chip-face; zinc tokens invert per
-   theme and rendered a dark chip on light surfaces). */
+/* 20260925 反馈：有参考图后上传盒收成小「+」角标，钉在顶层牌面的右下角（第一张牌
+   永远不动，锚点因此稳定）；它像设计稿那样探出牌角，压在牌堆之上（z-index 3 高于
+   托盘的 2），并借共享的 `--ref-*` 几何跟随可见牌堆展开（最多第 5 张，
+   `referenceDeckStyle` 会封顶 `--ref-last`）。牌面在两种主题下都保持纯白
+   （`--color-chip-face`：zinc 系随主题反转，浅色面上会渲染成深色芯片）。 */
 .generation-composer-upload-chip {
   position: relative;
   z-index: 3;
@@ -462,7 +463,7 @@
     var(--motion-fast) ease, transform var(--motion-fast) ease;
 }
 
-/* 图3: while the deck is fanned the chip slides with the last card. */
+/* 设计稿展开态：牌堆展开时角标跟着最后一张牌滑动。 */
 .generation-composer-attachments:has([data-reference-tray="true"]:hover)
   .generation-composer-upload-chip,
 .generation-composer-attachments:has([data-reference-tray="true"]:focus-within)
@@ -485,19 +486,14 @@
 }
 
 /*
- * Reference thumbnails (20260925 图2/图3): the previews form one overlapping
- * card deck — the top card fully visible, later cards peeking a 9px sliver to
- * the right (capped at four slivers so a 50-reference draft still reads as one
- * stack). Hovering or focusing the deck fans it into a row that overlays the
- * prompt, and the hovered card lifts a detail preview ABOVE itself, so neither
- * the tray nor the tiles may clip: the geometry comes from the `--ref-*`
- * custom properties ReferenceTray sets inline.
+ * 参考图缩略图（20260925 设计稿）：预览叠成一摞牌——顶层牌完整可见，后面的牌向右露
+ * 9px 边（封顶 4 条，50 张参考图的草稿也仍读作一摞）。悬停或聚焦时整摞展开成一行盖住
+ * 提示词，被指的那张再向上浮出细节预览，所以托盘与牌面都不得裁剪：几何来自
+ * ReferenceTray 内联写入的 `--ref-*` 自定义属性。
  *
- * 20260925 反馈: the deck shows at most FIVE cards (top + 4 slivers). Tiles
- * beyond the fifth are fully hidden — visibility (not display) so they keep
- * their transitions, but they leave the paint and the tab order; the count
- * still reads from the composer's Expected result row. The hover fan therefore
- * also never spreads more than the five visible cards.
+ * 20260925 反馈：牌堆最多显示 5 张（顶层 + 4 条露边）。第 6 张起完全隐藏——用 visibility
+ * 而非 display，保留过渡，但退出绘制与 tab 顺序；张数仍可在 composer 的 Expected result
+ * 行读到。展开动效因此也不会超过这 5 张可见牌。
  */
 .generation-composer-references {
   position: relative;
@@ -530,15 +526,14 @@
     ease;
 }
 
-/* The sixth and later references stay hidden even while the deck is fanned. */
+/* 第 6 张及以后的参考图在牌堆展开时也保持隐藏。 */
 .generation-composer-thumb:nth-child(n + 6) {
   visibility: hidden;
 }
 
-/* 图2 → 图3: hovering (or keyboard-focusing) the deck fans the cards apart;
-   the hovered/focused card raises above its siblings so its remove button and
-   detail preview clear the rest of the deck. Transforms don't affect layout,
-   so the column keeps the composer card's golden geometry. */
+/* 设计稿两态之间：悬停（或键盘聚焦）牌堆时牌面扇形展开；被指或被聚焦的那张抬到
+   兄弟牌之上，让移除按钮与细节预览越过整摞牌。transform 不参与布局，附件列因此
+   保持 composer 卡的 golden 几何。 */
 .generation-composer-references:hover .generation-composer-thumb,
 .generation-composer-references:focus-within .generation-composer-thumb {
   transform: translateX(calc(var(--ref-i, 0) * var(--ref-fan, 72px)));
@@ -568,9 +563,8 @@
   color: rgb(var(--mal-text-secondary));
 }
 
-/* 图3: the hovered card's detail preview floats above the deck with the role
-   tag pinned to its top-left corner. Purely presentational — pointer-events
-   none keeps it from stealing the hover that shows it. */
+/* 设计稿细节态：被指牌面的预览浮在牌堆上方，角色标签钉在预览左上角。纯展示层——
+   pointer-events: none 使它不会抢走触发自己的那次悬停。 */
 .generation-composer-thumb-zoom {
   position: absolute;
   bottom: calc(100% + 10px);
@@ -638,8 +632,7 @@
   border-radius: 999px;
   background: rgb(var(--mal-surface) / 0.72);
   color: rgb(var(--mal-text-primary));
-  /* 图2: the deck shows no chrome until a card is hovered/focused — buried
-     buttons would only add noise to the overlap. */
+  /* 设计稿：牌堆平时不显示控件，悬停或聚焦某张牌才出现——埋在重叠里的按钮只是噪声。 */
   opacity: 0;
   transition: opacity var(--motion-fast) ease, background-color var(--motion-fast) ease, color
     var(--motion-fast) ease;
@@ -661,9 +654,8 @@
   outline-offset: 1px;
 }
 
-/* @-mention menu (20260925): floating above the prompt, listing the draft's
-   uploaded assets by their file-name labels. Capped to the prompt body so the
-   popover stays inside the glass card instead of spilling past its radius. */
+/* @ 提及菜单（20260925）：浮在提示词之上，按文件名标签列出草稿里已上传的素材。
+   左右对齐提示词栏，弹层因此留在玻璃卡内，不会溢出圆角。 */
 .generation-composer-mention {
   position: absolute;
   right: 0;
@@ -737,10 +729,9 @@
 }
 
 /*
- * 20260925 工具栏重设计（参考图2/图3）: the spec row drops its pill outer
- * frames — every trigger is a plain icon+text button on the glass card, the
- * menus open as floating popovers. Row height keeps the D-001 44px rhythm so
- * the frozen composer-card geometry (homeParity golden) is unaffected.
+ * 20260925 工具栏重设计（参考设计稿）：spec 行去掉 pill 外框，触发器都是玻璃卡上的
+ * 图标加文字裸按钮，菜单改为浮动 popover。行高保持 D-001 的 44px 节奏，冻结的
+ * composer 卡几何（homeParity golden）因此不受影响。
  */
 .generation-composer-menu-root {
   position: relative;
@@ -779,7 +770,7 @@
   color: rgb(var(--mal-text-heading));
 }
 
-/* D-009: the trigger a conflict invalidates is outlined, never boxed away. */
+/* D-009：冲突失效的控件只描边提示，不遮起来。 */
 .generation-composer-trigger[data-conflict="true"],
 .generation-composer-chip[data-conflict="true"] select,
 .generation-composer-chip[data-conflict="true"] input,
@@ -788,7 +779,7 @@
   box-shadow: 0 0 0 1px rgb(var(--color-accent) / 0.6);
 }
 
-/* Model not configured yet (暂无模型) reads as placeholder text. */
+/* 还没配模型（暂无模型）时，触发器按 placeholder 文字色渲染。 */
 .generation-composer-trigger-placeholder {
   color: rgb(var(--mal-text-tertiary));
 }
@@ -798,8 +789,8 @@
   color: rgb(var(--mal-text-secondary));
 }
 
-/* Shared popover shell for the toolbar menus. Fixed positioning comes from
-   inline style (portal-rendered — the chips scroll container clips overflow). */
+/* 工具栏菜单共用的 popover 外壳。fixed 定位由内联样式给——它走 portal 渲染，
+   chips 滚动容器会裁剪溢出。 */
 .generation-composer-menu {
   position: fixed;
   z-index: 50;
@@ -884,8 +875,7 @@
   color: rgb(var(--mal-text-secondary));
 }
 
-/* 20260925 反馈: the @ asset menu rows show a small image thumbnail (same
-   authorized media entry as the reference tray) beside the file name. */
+/* 20260925 反馈：@ 素材菜单的每行在文件名旁配小预览图（与参考图托盘同一授权媒体入口）。 */
 .generation-composer-asset-thumb {
   flex: 0 0 auto;
   width: 32px;
@@ -896,7 +886,7 @@
   background: rgb(var(--mal-chip) / 0.6);
 }
 
-/* Spec popover (参考图3): wide panel with labelled choice sections. */
+/* spec 弹层（参考设计稿）：宽面板，按分区列出可选值。 */
 .generation-composer-spec-popover {
   left: auto;
   right: auto;
@@ -929,7 +919,7 @@
   border: 0;
 }
 
-/* Ratio choices: small shape glyphs reflecting each ratio, label underneath. */
+/* 画幅选项：上方是按比例画的形状小图标，下方是文案标签。 */
 .generation-composer-ratio-row {
   display: flex;
   flex-wrap: wrap;
@@ -1006,7 +996,7 @@
   color: rgb(var(--color-accent));
 }
 
-/* Spec chips row: one line of pill controls showing their current value. */
+/* spec chips 行：一行 pill 控件，各自显示当前取值。 */
 .generation-composer-spec {
   display: flex;
   align-items: center;
@@ -1041,7 +1031,7 @@
   min-width: 0;
 }
 
-/* Mode/sound native selects: borderless like the trigger buttons (20260925). */
+/* 模式/声音用的原生 select（20260925）：与触发按钮一样去掉外框。 */
 .generation-composer-chip select,
 .generation-composer-chip input {
   display: inline-flex;
@@ -1104,14 +1094,14 @@
   display: none;
 }
 
-/* Advanced disclosure opens as a dropdown panel over the card. */
+/* 高级项折叠区展开后是浮在卡片上的下拉面板。 */
 .generation-composer-advanced {
   position: relative;
   margin: 0;
   flex: 0 0 auto;
 }
 
-/* 20260925: borderless like the other toolbar triggers (去外框). */
+/* 20260925：与其他工具栏触发器一样去掉外框（去外框）。 */
 .generation-composer-advanced summary.generation-composer-chip {
   display: inline-flex;
   align-items: center;
@@ -1206,7 +1196,8 @@
   font-size: var(--text-13);
 }
 
-/* 44px round accent submit (20260912): unavailable state is aria-disabled. */
+/* 44px 圆形品牌色提交按钮（20260912）：不可用态走 aria-disabled，而不是 disabled
+   属性。 */
 .generation-composer-submit {
   width: 44px;
   min-width: 44px;
@@ -1242,7 +1233,7 @@
   transform: none;
 }
 
-/* --- Scope shelf and locked chip (T-E06-F04-034, 结构不变) ------------------ */
+/* --- 项目架与锁定 chip（T-E06-F04-034，结构不变） ------------------------- */
 
 .creation-scope-shelf {
   display: flex;
@@ -1273,8 +1264,8 @@
   background: rgb(var(--mal-panel) / 0.7); /* 20260912 视觉打磨 */
 }
 
-/* The card is a container holding two real actions: the scope-selection
-   button (grows) and the "enter project" link (fixed right edge). */
+/* 卡片是容器，里面放两个真动作：选范围按钮（占满剩余宽度）与「进入项目」链接
+   （固定在右缘）。 */
 .creation-scope-card-select {
   display: flex;
   align-items: center;
@@ -1299,7 +1290,7 @@
   align-items: center;
   gap: 4px;
   flex: none;
-  /* D-010 touch target: 44px tall hit area inside the 88px card. */
+  /* D-010 触控目标：88px 高的卡片里留 44px 高的热区。 */
   min-height: 44px;
   padding: 0 8px;
   border-radius: 8px;
@@ -1338,7 +1329,7 @@
   font-size: var(--text-13);
 }
 
-/* --- Asset picker (T-E06-F06-036, D-014) ----------------------------------- */
+/* --- 资产选择器（T-E06-F06-036，D-014） ----------------------------------- */
 
 .asset-picker {
   display: flex;
@@ -1356,7 +1347,7 @@
 .asset-picker-tab {
   display: inline-flex;
   align-items: center;
-  min-height: 44px; /* D-010 touch target. */
+  min-height: 44px; /* D-010 触控目标。 */
   padding: 0 12px;
   border-radius: 8px;
   color: rgb(var(--mal-text-secondary));
@@ -1399,9 +1390,8 @@
 }
 
 /*
- * D-011: two rows, then the tray scrolls horizontally in place — the page
- * itself never overflows (overflow-x is contained here, guarded by min-width:0
- * up the tree).
+ * D-011：先排两行，再让托盘就地横向滚动——页面本身不出现横向溢出
+ * （overflow-x 收在这一层，靠上层链路的 min-width: 0 生效）。
  */
 .asset-picker-grid {
   display: grid;
@@ -1485,7 +1475,7 @@
   opacity: 0.4;
 }
 
-/* --- Creation timeline (T-E06-F07-037, D-006/D-011) ------------------------ */
+/* --- 创作时间线（T-E06-F07-037，D-006/D-011） ------------------------------ */
 
 .creation-timeline {
   display: flex;
@@ -1507,7 +1497,7 @@
   text-align: center;
 }
 
-/* D-011 result grid: 1 column mobile, 2 from 1024, 3 from 1440. */
+/* D-011 结果网格：mobile 1 列，>=1024 两列，>=1440 三列。 */
 .creation-timeline-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1553,8 +1543,8 @@
   font-weight: 600;
 }
 
-/* 2026-09-13: a visible "still working" pulse — the state label alone read as
- * static text, easy to mistake for a stalled request. */
+/* 2026-09-13：加一个「还在跑」的呼吸点——只有状态文字时读起来像静态文本，
+ * 容易被误当成卡住的请求。 */
 .creation-timeline-request[data-request-state="accepted"] .creation-timeline-state::before,
 .creation-timeline-request[data-request-state="queued"] .creation-timeline-state::before,
 .creation-timeline-request[data-request-state="running"] .creation-timeline-state::before {
@@ -1580,9 +1570,8 @@
 }
 
 .creation-timeline-meta {
-  /* D-014 / axe: zinc-500 (#71717a on the dark request card) is 3.65:1 at
-   * 12px/400 and fails WCAG AA; the theme-aware zinc-400 tokens clear 4.5:1 in
-   * both themes (dark #a1a1aa ≈ 6.9:1, light #6b6b76 ≈ 5.3:1). */
+  /* D-014 / axe：请求卡上的 zinc-500 在 12px/400 下只有 3.65:1，不达 WCAG AA；
+     改用随主题走的二级文字 token 后两主题都过 4.5:1（暗 ≈6.9:1、浅 ≈5.3:1）。 */
   color: rgb(var(--mal-text-secondary));
   font-size: var(--text-12);
 }
@@ -1640,9 +1629,8 @@
   font-size: var(--text-12);
 }
 
-/* D-011: media preview or placeholder frame. Ready candidates with a stored
-   media version show <img>/<video>/<audio> inside a solid-border container.
-   Other states keep the dashed placeholder with an icon + explanation. */
+/* D-011：有媒体就预览，没有就占位框。已就绪且物化了媒体版本的候选卡在实线框里
+   渲染 `<img>`/`<video>`/`<audio>`；其余状态保留虚线占位框加图标与说明。 */
 .creation-candidate-frame {
   display: flex;
   flex-direction: column;
@@ -1661,7 +1649,7 @@
   color: rgb(var(--mal-text-secondary));
 }
 
-/* Media element inside the candidate frame. */
+/* 候选卡画框里的媒体元素（视频与图片同样限高 320px）。 */
 .creation-candidate-media {
   display: block;
   width: 100%;
@@ -1683,7 +1671,7 @@
   width: 100%;
 }
 
-/* Metadata row below the media element in the frame. */
+/* 画框内媒体元素下方的元数据行。 */
 .creation-candidate-media-meta {
   display: flex;
   flex-wrap: wrap;
@@ -1717,7 +1705,7 @@
   color: rgb(var(--mal-text-heading));
 }
 
-/* --- Asset inspector (T-E06-F08-038, D-008/D-013) -------------------------- */
+/* --- 资产检查器（T-E06-F08-038，D-008/D-013） ------------------------------ */
 
 .creation-inspector-panel {
   display: flex;
@@ -1859,14 +1847,12 @@
   font-size: var(--text-12);
 }
 
-/* Tablet: keep the complete ZCode/Codex-style session list persistent.
+/* tablet 档：完整会话列表保持常驻（会话栏式外壳）。
  *
- * D-014: the centre column must fit the 768px tier. `minmax(560px, 1fr)` made
- * the grid 232 + 560 = 792px wide inside a 768px viewport, so `.creation-shell`
- * overflowed by 24px and clipped the composer card's right edge (the
- * pre-migration baseline images show the same clipping). The centre column is
- * fluid here instead; laptop (>=1024) keeps its 640px floor, so the desktop and
- * laptop composer geometry is untouched. */
+ * D-014：中央列必须落进 768px 视口。旧下界 `232px minmax(560px, 1fr)` 让网格宽
+ * 232 + 560 = 792px > 768px，`.creation-shell` 溢出 24px 并裁掉生成卡右边框（迁移前的
+ * 基线图也有同样裁切）。这里因此把中央列改成 fluid；laptop（>=1024）仍保留 640px 下界，
+ * desktop 与 laptop 的 composer 几何逐像素不变。 */
 @media (min-width: 768px) and (max-width: 1023.98px) {
   .creation-shell {
     grid-template-columns: 232px minmax(0, 1fr);
@@ -1877,7 +1863,7 @@
   }
 }
 
-/* Laptop: persistent 232px rail; the 360px inspector overlays, never squeezes. */
+/* laptop 档：常驻 232px 左栏；360px 检查器覆盖式滑出，不挤压中央列。 */
 @media (min-width: 1024px) and (max-width: 1439.98px) {
   .creation-shell {
     grid-template-columns: 232px minmax(640px, 1fr);
@@ -1888,7 +1874,7 @@
   }
 }
 
-/* Desktop: persistent 248px rail + capped center; the inspector overlays. */
+/* desktop 档：常驻 248px 左栏 + 有上限的中央内容；检查器同样覆盖式滑出。 */
 @media (min-width: 1440px) {
   .creation-shell {
     grid-template-columns: 248px minmax(640px, 1fr);
@@ -1899,7 +1885,7 @@
   }
 }
 
-/* Mobile: no persistent columns; 16px gutters; drawers slide over. */
+/* mobile 档：没有常驻列，16px 内边距；左栏与检查器都作为抽屉滑出。 */
 @media (max-width: 767.98px) {
   .creation-workspace {
     padding: 16px;
@@ -1927,6 +1913,8 @@
   }
 }
 
+/* 降低动效兜底：抽屉位移、提交按钮的位移与缩放、时间线呼吸点全部停掉；呼吸点保留
+   静态圆点（不透明度复原），状态信息不依赖动画传达。 */
 @media (prefers-reduced-motion: reduce) {
   .creation-rail,
   .creation-inspector {

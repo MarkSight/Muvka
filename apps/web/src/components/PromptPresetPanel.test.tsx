@@ -1,3 +1,13 @@
+/**
+ * 提示词预设与历史的本地存储回归守卫，以及 `PromptPresetPanel` 的无 Provider 静态渲染。
+ *
+ * 为什么用行为断言：这里守的是同名覆盖、相邻去重、按项目与目标类型隔离、滚动窗口大小、空文本不入历史——
+ * 只有真调函数才看得出来，读源码文本没有意义。渲染部分用 `renderToStaticMarkup` 出静态 HTML，不必起交互渲染。
+ * fixture：`beforeEach` 用内存 `Map` 顶替 `window.localStorage`，每个用例一份，不跨用例残留；不挂
+ * `I18nProvider`，`useI18n` 回落到 `DICTIONARIES.en`，所以断言里出现英文文案（对应 `t.genBarPresets`、
+ * `t.genBarHistory`、`t.genBarSavePreset`、`t.genBarHistoryEmpty` 几个 key），不是硬编码。
+ * 来源：`docs/designs/2026-08-12-提示词可控编辑与增强.md` 的 D-014/D-015。
+ */
 import {
   PROMPT_HISTORY_WINDOW,
   deletePreset,
@@ -48,7 +58,7 @@ describe("D-014/D-015 genBarHistory 预设与历史存储", () => {
 
   it("pushHistory 新条目置顶；相邻重复只记一次", () => {
     pushHistory("prj_1", "asset", "文本X");
-    pushHistory("prj_1", "asset", "文本X"); // adjacent dedup
+    pushHistory("prj_1", "asset", "文本X"); // 相邻去重：与最新一条相同
     pushHistory("prj_1", "asset", "文本Y");
     expect(listHistory("prj_1", "asset")).toEqual(["文本Y", "文本X"]);
   });
@@ -61,6 +71,7 @@ describe("D-014/D-015 genBarHistory 预设与历史存储", () => {
   });
 
   it("历史是滚动窗口，最多保留 PROMPT_HISTORY_WINDOW 条", () => {
+    // 多写 5 条再断言长度与队首，窗口大小引用源码常量而不是写死 20。
     for (let i = 1; i <= PROMPT_HISTORY_WINDOW + 5; i++) {
       pushHistory("prj_1", "asset", `文本${i}`);
     }

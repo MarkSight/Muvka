@@ -1,27 +1,23 @@
+/**
+ * provider、模型能力与凭证配置的共享数据契约，限制可用传输策略并统一资源上限。
+ */
 import { z } from "zod";
 import { ModelKind, VideoPromptFormat } from "./enums.js";
 import { DEFAULT_RESOLUTION } from "./projectOptions.js";
 
-/** Unified host-side ceiling for text context and generated output. */
+/** 宿主侧对文本上下文与生成输出共用的 token 上限。 */
 export const TEXT_GENERATION_TOKEN_LIMIT = 256 * 1024;
 
-/** Host-enforced resource ceilings shared by routes, storage and provider adapters. */
+/** 单次 Agent 请求最多携带的附件数量。 */
 export const MAX_AGENT_ATTACHMENTS = 8;
+/** 单个 Agent 附件上限，单位 bytes。 */
 export const MAX_AGENT_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+/** 单个参考媒体文件上限，单位 bytes。 */
 export const MAX_REFERENCE_MEDIA_BYTES = 100 * 1024 * 1024;
+/** 单个生成媒体文件上限，单位 bytes。 */
 export const MAX_GENERATED_MEDIA_BYTES = 512 * 1024 * 1024;
 
-/**
- * Provider configs are fully declarative and validated against this closed
- * schema. There is no vendor-supplied executable code: the `transport` field
- * selects one of the built-in transport strategies implemented inside
- * @markartland/providers, which keeps third-party provider definitions from
- * ever executing arbitrary code.
- */
-
-/** Closed set of transport strategies — the sandbox boundary. Per-vendor video
- * transports are first-party adapters (NOT user-supplied code) that match each
- * provider's exact request/response shape. */
+/** 闭合的传输策略集合；provider 定义只能选择内置 adapter，不能提供可执行代码。 */
 export const TransportKind = z.enum([
   "openai_compatible",
   "anthropic",
@@ -35,9 +31,10 @@ export const TransportKind = z.enum([
   "vidu_video",
   "dashscope_video",
 ]);
+/** 与 `packages/providers` 里按 `transport` 分派的 adapter 分支一一对应，新增取值必须同时加实现。 */
 export type TransportKind = z.infer<typeof TransportKind>;
 
-/** Declarative request mapping for a transport's HTTP calls. */
+/** 传输策略发起 HTTP 请求时使用的路径与认证头映射。 */
 export const EndpointsSchema = z.object({
   baseUrl: z.string().default(""),
   submitPath: z.string().default(""),
@@ -45,64 +42,80 @@ export const EndpointsSchema = z.object({
   authHeader: z.string().default("Authorization"),
   authPrefix: z.string().default("Bearer "),
 });
+/** provider 或模型级的请求路径与认证头；模型级覆盖只需给出要改的字段。 */
 export type Endpoints = z.infer<typeof EndpointsSchema>;
 
 /**
- * A provider is the unit of configuration (one credential set), but each model
- * may speak a DIFFERENT modality with its own transport + endpoints — so a
- * single vendor can offer text, image, video, and TTS together. These optional
- * per-model overrides fall back to the provider-level transport/endpoints when
- * absent, so single-modality providers need not set them.
+ * provider 是凭证配置单元；同一 provider 的不同模型可覆盖传输协议和 endpoint，以支持跨 API 的多模态能力。
+ * 未提供覆盖时继承 provider 级设置，单一模态配置不必重复填写。
  */
 const perModelTransport = {
   transport: TransportKind.optional(),
   endpoints: EndpointsSchema.partial().optional(),
 };
 
+/** 文本模型的能力声明与请求路由配置。 */
 export const TextModelDefSchema = z.object({
   kind: z.literal("text"),
   name: z.string(),
   modelName: z.string(),
   supportsThinking: z.boolean().default(false),
+  /** 模型可接受的上下文 token 数上限。 */
   contextWindow: z.number().int().positive().default(TEXT_GENERATION_TOKEN_LIMIT),
+  /** 单次响应允许生成的最大 token 数。 */
   maxOutputTokens: z.number().int().positive().default(TEXT_GENERATION_TOKEN_LIMIT),
   supportsPromptCache: z.boolean().default(false),
   supportsVision: z.boolean().default(false),
+  /** 未声明时按不支持处理：能力上报与参考上传都用 `=== true` 判断。 */
   supportsFileUpload: z.boolean().optional(),
+  /** 未声明时按不支持处理；只影响 skill 文件能否作为参考上传。 */
   supportsSkillUpload: z.boolean().optional(),
   ...perModelTransport,
 });
 
+/** 图片模型的输入模式、画幅及参考图能力声明。 */
 export const ImageModelDefSchema = z.object({
   kind: z.literal("image"),
   name: z.string(),
   modelName: z.string(),
+  /** 输入模式：纯文本、单张参考图或多张参考图。 */
   modes: z.array(z.enum(["text", "single_image", "multi_reference"])).default(["text"]),
+  /** 此模型接受的画幅标识。 */
   aspectRatios: z.array(z.string()).default(["1:1", "9:16", "16:9"]),
+  /** 未声明时按不支持处理；实际是否发送负向提示词由 worker 与编译层决定。 */
   supportsNegativePrompt: z.boolean().default(false),
   promptLanguage: z.enum(["auto", "en", "zh"]).default("auto"),
+  /** 是否支持按参考强度调参；未声明时按不支持处理。 */
   referenceStrengthSupported: z.boolean().default(false),
   ...perModelTransport,
 });
 
+/** 视频模型的时长、画幅、参考帧与传输能力声明。 */
 export const VideoModelDefSchema = z.object({
   kind: z.literal("video"),
   name: z.string(),
   modelName: z.string(),
   promptFormat: VideoPromptFormat,
+  /** 单次请求可带的参考图数量上限。 */
   maxReferenceImages: z.number().int().nonnegative().default(0),
   supportsAudio: z.boolean().default(false),
   supportsLipsync: z.boolean().default(false),
   supportsMultiKeyframe: z.boolean().default(false),
+  /** 单次生成支持的时长值，单位秒。 */
   durations: z.array(z.number()).default([5]),
+  /** provider 声明的可请求清晰度 token。 */
   resolutions: z.array(z.string()).default([DEFAULT_RESOLUTION]),
+  /** 此模型接受的成片画幅。 */
   aspectRatios: z.array(z.string()).default(["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]),
+  /** 未声明时按不支持处理；实际是否发送负向提示词由 worker 与编译层决定。 */
   supportsNegativePrompt: z.boolean().default(false),
   promptLanguage: z.enum(["auto", "en", "zh"]).default("auto"),
+  /** 是否支持按参考强度调参；未声明时按不支持处理。 */
   referenceStrengthSupported: z.boolean().default(false),
   ...perModelTransport,
 });
 
+/** TTS 模型及其可选音色目录。 */
 export const TtsModelDefSchema = z.object({
   kind: z.literal("tts"),
   name: z.string(),
@@ -121,17 +134,19 @@ export const TtsModelDefSchema = z.object({
   ...perModelTransport,
 });
 
+/** 按 kind 区分文本、图片、视频和 TTS 模型结构的解析器。 */
 export const ModelDefSchema = z.discriminatedUnion("kind", [
   TextModelDefSchema,
   ImageModelDefSchema,
   VideoModelDefSchema,
   TtsModelDefSchema,
 ]);
-// The runtime schema supplies `supportsVision:false`; keeping the public
-// declarative input type optional preserves existing provider definitions.
+// 运行时 schema 会补 supportsVision=false；公共声明类型仍允许省略，以兼容已有 provider 定义。
+/** provider 定义中可声明的文本模型输入类型，保留历史省略 supportsVision 的兼容性。 */
 export type TextModelDef = Omit<z.infer<typeof TextModelDefSchema>, "supportsVision"> & {
   supportsVision?: boolean;
 };
+/** provider 定义允许的模型联合类型。 */
 export type ModelDef =
   | TextModelDef
   | z.infer<typeof ImageModelDefSchema>
@@ -141,13 +156,14 @@ export type ModelDef =
     })
   | z.infer<typeof TtsModelDefSchema>;
 
+/** 单个 provider 的完整声明契约与运行时默认值。 */
 export const ProviderDefSchema = z.object({
   id: z.string(),
   version: z.string().default("1.0"),
   name: z.string(),
   description: z.string().default(""),
   transport: TransportKind,
-  /** user-supplied connection inputs */
+  /** 用户连接时填写的凭证或 endpoint 输入定义。 */
   inputs: z
     .array(
       z.object({
@@ -157,48 +173,43 @@ export const ProviderDefSchema = z.object({
         required: z.boolean().default(true),
         placeholder: z.string().default(""),
         /**
-         * The value is owned by the definition (the vendor's official
-         * endpoint), not the user: the settings UI never renders the field and
-         * `providerBaseUrl` resolves it from `endpoints.baseUrl` even when a
-         * stale stored value exists.
+         * 值由 provider 定义持有（例如官方 endpoint），设置界面不展示此字段。
+         * `providerBaseUrl` 始终从 `endpoints.baseUrl` 解析，即使存储中残留旧值也不会覆盖定义。
          */
         fixed: z.boolean().default(false),
       }),
     )
     .default([]),
   /**
-   * Provider-level default request mapping. Individual models may override
-   * `endpoints` (and `transport`) when their modality lives on a different API.
+   * provider 级默认请求映射；模型的模态使用其他 API 时可单独覆盖 `endpoints` 和 `transport`。
    */
   endpoints: EndpointsSchema.default({}),
   models: z.array(ModelDefSchema).default([]),
   /**
-   * Default execution-pool limits for the centralized scheduler. Local servers
-   * (ComfyUI, LM Studio) default to 1 — serialize, never hammer one GPU; remote
-   * APIs allow more parallelism. 0 rpm = unlimited rate. Users override both per
-   * connection in Settings → Model Connections.
+   * 集中调度器的默认并发与速率上限。本地服务默认串行以免同时压满单张 GPU；远端 API 可提高并发。
+   * 每分钟请求数为 0 表示不限速，用户可在模型连接设置中按连接覆盖。
    */
   defaultConcurrency: z.number().int().positive().default(3),
   defaultRateLimitPerMin: z.number().int().nonnegative().default(0),
 });
+/** 解析后的 provider 定义；模型类型使用兼容公共输入的联合类型。 */
 export type ProviderDef = Omit<z.infer<typeof ProviderDefSchema>, "models"> & {
   models: ModelDef[];
 };
 
+/** 从 provider 声明中摘取输入 key 和类型，用于值校验。 */
 type ProviderInputDef = Pick<z.infer<typeof ProviderDefSchema>["inputs"][number], "key" | "type">;
 
-/** Host-side ceiling for a single provider input value (API keys, URLs). */
+/** 单个 provider 输入值（如 API key、URL）的宿主长度上限，单位 UTF-16 码元。 */
 export const PROVIDER_INPUT_VALUE_MAX_LENGTH = 4096;
 
+/** 建立输入 key 集合，用来拒绝用户提交定义之外的字段。 */
 function declaredProviderInputKeys(def: { inputs: ProviderInputDef[] }): Set<string> {
   return new Set(def.inputs.map((input) => input.key));
 }
 
 /**
- * Validates a provider-connection submission against the provider's declared
- * inputs: unknown keys are rejected (no smuggled fields), values are length
- * capped, and URL inputs must be http(s) without embedded credentials
- * (`user:pass@host`) or non-http schemes such as `javascript:`.
+ * 校验连接输入：拒绝未声明字段并限制值长度；URL 只接受无内嵌凭证的 HTTP(S) 地址。
  */
 export function providerInputValuesSchema(def: { inputs: ProviderInputDef[] }) {
   const declared = declaredProviderInputKeys(def);
@@ -225,9 +236,7 @@ export function providerInputValuesSchema(def: { inputs: ProviderInputDef[] }) {
     }
     for (const key of urlKeys) {
       const value = values[key];
-      // An absent key or an empty string means "not provided" — the runtime
-      // falls back to the definition's endpoint. Parsing "" as a URL would
-      // otherwise reject every form submission that leaves the field blank.
+      // key 缺失或为空表示未提供，运行时会回退到定义中的 endpoint；若把空串当 URL 解析，空白表单会被误拒。
       if (value === undefined || value === "") continue;
       let url: URL;
       try {
@@ -259,7 +268,7 @@ export function providerInputValuesSchema(def: { inputs: ProviderInputDef[] }) {
   });
 }
 
-/** Explicit clear action for connection inputs; keys must be declared by the provider. */
+/** 校验显式清空列表；每个 key 都必须由 provider 定义。 */
 export function providerClearKeysSchema(def: { inputs: ProviderInputDef[] }) {
   const declared = declaredProviderInputKeys(def);
   return z.array(z.string()).superRefine((keys, ctx) => {
@@ -275,61 +284,70 @@ export function providerClearKeysSchema(def: { inputs: ProviderInputDef[] }) {
   });
 }
 
-/** Per-user stored configuration of a provider (key values, enablement). */
+/** 用户级 provider 连接状态、凭证引用和模型启用配置。 */
 export const ProviderConfigSchema = z.object({
   id: z.string(),
   providerId: z.string(),
   enabled: z.boolean().default(false),
   inputValues: z.record(z.string()).default({}),
-  /** which models the user enabled, keyed by modelName */
+  /** 用户启用的模型名列表；按 modelName 匹配定义。 */
   enabledModels: z.array(z.string()).default([]),
-  /** override of the provider's default pool concurrency; null = use the default */
+  /** 并发覆盖值；null 表示沿用 provider 默认值。 */
   concurrency: z.number().int().positive().nullable().default(null),
-  /** override of the provider's default requests/min (0 = unlimited); null = default */
+  /** 每分钟请求数覆盖值，0 表示不限速；null 表示沿用默认值。 */
   rateLimitPerMin: z.number().int().nonnegative().nullable().default(null),
+  /** 最近一次连接测试的 Unix 时间戳，单位毫秒；null 表示从未测试。 */
   lastTestAt: z.number().nullable().default(null),
+  /** 最近一次连接测试是否成功；null 表示从未测试。 */
   lastTestOk: z.boolean().nullable().default(null),
 });
+/** 用户级连接记录：凭证值、启用的模型与限流覆盖。 */
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>;
 
-/** Binding of a capability slot to a concrete provider/model. */
+/** 将能力槽位绑定到具体 provider 与模型。 */
 export const ModelBindingSchema = z.object({
   id: z.string(),
-  /** null = global default, otherwise project-scoped override */
+  /** null 表示全局绑定；非 null 时仅覆盖指定项目。 */
   projectId: z.string().nullable().default(null),
   kind: ModelKind,
-  /** capability slot, e.g. "script_writing", "storyboard_image", "main_agent" */
+  /** 能力槽位标识，例如 `script_writing`、`storyboard_image`。 */
   slot: z.string(),
   providerId: z.string(),
   modelName: z.string(),
 });
+/** 能力槽位绑定记录；`projectId` 为 null 时是全局绑定，非 null 只覆盖指定项目。 */
 export type ModelBinding = z.infer<typeof ModelBindingSchema>;
 
-/** A registered ComfyUI workflow API file (multiple files supported). */
+/** 已登记的 ComfyUI API workflow 文件；允许同一 provider 保存多个文件。 */
 export const ComfyApiFileSchema = z.object({
   id: z.string(),
   name: z.string().min(1),
-  /** which model kind this workflow serves */
+  /** 此 workflow 处理的模型类别。 */
   kind: z.enum(["image", "video"]),
-  /** raw API-format workflow JSON as exported from the workflow editor */
+  /** 从 workflow 编辑器导出的 API 格式 JSON 原文。 */
   json: z.string(),
+  /** 登记时间戳，单位毫秒。 */
   createdAt: z.number(),
 });
+/** 用户登记的 ComfyUI API workflow 文件；`json` 是导出原文，登记后不改写。 */
 export type ComfyApiFile = z.infer<typeof ComfyApiFileSchema>;
 
 /**
- * Global agent orchestration settings (stored in the settings table).
+ * 存储在 settings 表中的全局 Agent 编排配置。
  *
- * The agent's main text model is NOT configured here — it shares the
- * project/global text model (see Project settings → Model Services). Only the
- * subagent model is agent-specific, and it falls back to the main text model
- * when unset.
+ * 主 Agent 使用项目或全局文本模型，不在这里重复配置；只有子 Agent 可单独指定模型，未指定时回退到主模型。
  */
 export const AgentSettingsSchema = z.object({
+  /** null 表示子 Agent 沿用主模型，不单独指定。 */
   subagentModel: z.string().nullable().default(null),
+  /** 触发历史压缩的上下文估算阈值，单位 token。 */
   compressionThreshold: z.number().int().positive().default(80_000),
+  /** 压缩时保留的最近消息条数。 */
   keepRecent: z.number().int().positive().default(8),
+  /** 主动压缩前的空闲阈值，单位毫秒。 */
   idleAfterMs: z.number().int().positive().default(90_000),
+  /** 单轮 Agent 执行最多允许的工具调用轮数。 */
   maxToolRounds: z.number().int().positive().default(24),
 });
+/** 全局编排配置；不含主 Agent 模型，只覆盖子 Agent、压缩阈值与工具轮数。 */
 export type AgentSettings = z.infer<typeof AgentSettingsSchema>;

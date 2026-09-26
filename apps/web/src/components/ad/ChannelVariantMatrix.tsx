@@ -1,3 +1,13 @@
+/**
+ * 渠道矩阵：按平台 × 画幅 × 时长列出多平台投放规格，每行带渲染状态。
+ *
+ * UI owner：广告生产页的「渠道变体」页签（`app/p/[projectId]/production/page.tsx`）。
+ * 数据来源：只读 `/api/projects/<项目 id>/workspaces/channel_variants/versions`，取响应里的
+ * `variants`；字段缺失按空列表处理，请求失败与真的没有变体都落成空态提示。
+ * 渲染状态：loading、empty、表格三态；没有单独的错误态，也没有生成入口——变体由生产流程产生。
+ * 响应式：表格放在 `overflow-hidden` 容器里，不做断点分叉（窄屏靠列少而不靠换行）。
+ * 无动画。
+ */
 "use client";
 
 import { StateChip } from "@/components/StateChip";
@@ -6,19 +16,18 @@ import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import { Monitor } from "lucide-react";
 
+/** 一条渠道变体；`durationSec` 单位秒，`outputPath` 为 null 表示还没渲染出文件。 */
 interface ChannelVariant {
   id: string;
   platform: string;
   aspectRatio: string;
+  /** 成片时长，单位秒；展示时补 `s`。 */
   durationSec: number;
   renderState: string;
   outputPath: string | null;
 }
 
-/**
- * Channel variant matrix — displays the multi-platform spec matrix
- * (platform x aspect ratio x duration) with per-variant render status.
- */
+/** 渠道规格矩阵；`projectId` 参与查询键，切项目即换缓存。 */
 export function ChannelVariantMatrix({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const data = useQuery({

@@ -1,14 +1,27 @@
 "use client";
 
+/**
+ * markdown 只读渲染器：全站生成文档（工作区文档、剧本文档、Agent 回答等）的统一排版出口。
+ *
+ * UI owner：生成内容的排版与元素级样式；内容从哪来、要不要订阅流都由调用方决定，本组件只渲染 `content`。
+ * 数据通道：`content` prop（纯字符串）；`data-streaming` 等透传属性直接落到最外层 div。
+ * 不变量：被 `apps/web/src/app/resultVisualSystem.test.ts` 按源码文本扫描——必须保留
+ * `markdown-view result-content` 与 `compact-table result-structured` 这两个类名。
+ * 安全：链接按协议白名单放行（http/https/mailto），其余协议与解析失败的链接渲染成纯文本，
+ * 外链一律 `target="_blank"` + `rel="noreferrer"`。
+ * 响应式：外层 `overflow-x-hidden`，宽表格与代码块各自内部横向滚动，无断点分支；无动画。
+ */
 import React, { memo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 /**
- * Read-only markdown rendering with the app's dark styling. GFM is enabled
- * because workspace documents lean on tables (storyboard table, shooting
- * plan) and task lists. Styling is mapped per element instead of a global
- * typography plugin so it stays consistent with the existing panels.
+ * 把 markdown 渲染成带主题样式的只读内容。
+ *
+ * 开启 GFM：工作区文档依赖表格（分镜表、拍摄计划）与任务列表。样式按元素逐个映射而不是用排版插件，
+ * 以便与既有面板保持一致。`memo` 包裹，流式文本高频更新时只有内容变化才重渲染。
+ * h1～h3 会生成 `id`（标题文本转小写、空白换 `-`），供 `MarkdownEditor` 的目录跳转定位；
+ * 这个转换规则与 `MarkdownEditor.tsx` 里的目录生成必须保持一致，否则跳转失效。
  */
 export const MarkdownView = memo(function MarkdownView({
   content,
@@ -78,6 +91,7 @@ export const MarkdownView = memo(function MarkdownView({
           a: ({ href, children }) => {
             if (href) {
               try {
+                // 相对链接没有可用的 base，`new URL` 会抛错，按「不渲染成链接」处理。
                 const url = new URL(href);
                 const allowed = ["http:", "https:", "mailto:"];
                 if (!allowed.includes(url.protocol))

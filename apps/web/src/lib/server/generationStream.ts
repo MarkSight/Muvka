@@ -1,28 +1,32 @@
 /**
- * Unified, in-memory registry of in-flight long-text generations, so any UI
- * surface can replay what has streamed so far and tail the rest live — the same
- * shape as {@link createAgentTurnRegistry} but for background task workers and
- * agent-authored documents instead of full chat turns.
+ * 进行中的长文本生成的进程内注册表：任何界面都能回放已经流出的内容，并接着 tail 后续增量。
+ * 与 {@link createAgentTurnRegistry} 同一形状，区别是这里服务后台任务 worker 与 agent 写出的文档，
+ * 而不是整轮聊天。
  *
- * A stream is identified by `projectId` + a **stream key** `${kind}:${id}`
- * (e.g. `chapter:chp_1`, `bible:nov_1`, `events:chp_9`, `episode_script:ep_4`).
- * Producers (task workers, the agent-stream bridge) push text deltas and/or
- * validated structured items; the project-wide SSE route and the client hook
- * consume them. The DB remains the source of truth — these buffers are
- * best-effort live feedback that evicts shortly after settling.
+ * 流由 `projectId` + 流 key `${kind}:${id}` 标识（如 `chapter:chp_1`、`bible:nov_1`、`events:chp_9`、
+ * `episode_script:ep_4`）。生产方（任务 worker、agent 流桥）推文本增量或已校验的结构化条目；
+ * 项目级 SSE 路由与客户端 hook 消费它们。
+ * 事件顺序固定为 `started → delta/item → done | error`，`begin` 在生成开始时发出，不等首个 token。
+ * 数据库仍是事实来源——这些缓冲只是尽力而为的实时反馈，完结后短暂保留即清掉；
+ * 重连的消费方应先用 `snapshot`/`get` 补齐，再订阅增量。
  */
 
+/** 流状态；`generating` 是唯一可继续写入的状态，`done`/`error` 都是终态且会被定时清掉。 */
 export type GenerationStreamStatus = "generating" | "done" | "error";
 
+/** 快照：供 SSE 重连或初次订阅时补齐已生成内容。 */
 export interface GenerationStreamSnapshot {
   key: string;
   text: string;
   items: unknown[];
   status: GenerationStreamStatus;
+  /** 仅 `error` 状态有值，是失败原因文本。 */
   error?: string;
+  /** 流开始时间，epoch 毫秒。 */
   startedAt: number;
 }
 
+/** 流事件；顺序约定为 `started → delta/item… → done | error`。 */
 export type GenerationStreamEvent =
   | { type: "started"; key: string }
   | { type: "delta"; key: string; delta: string }
@@ -30,31 +34,38 @@ export type GenerationStreamEvent =
   | { type: "done"; key: string }
   | { type: "error"; key: string; error: string };
 
+/** 流事件监听者；监听者抛错会被 `emit` 吞掉，不影响生产方与其它监听者。 */
 type Listener = (event: GenerationStreamEvent) => void;
 
+/** 流的内存形态。 */
 interface Stream {
   text: string;
   items: unknown[];
   status: GenerationStreamStatus;
   error?: string;
   startedAt: number;
+  /** 终态后的清退定时器；被 `unref`，见 {@link scheduleEvict}。 */
   evictTimer?: ReturnType<typeof setTimeout>;
 }
 
+/** 项目级通道：同项目的流与监听者放在一起，天然按项目隔离（D-024）。 */
 interface ProjectChannel {
   streams: Map<string, Stream>;
   listeners: Set<Listener>;
 }
 
+/** 注册表选项。 */
 export interface GenerationStreamRegistryOptions {
-  /** how long a settled stream is retained for late joiners before eviction */
+  /** 终态流为晚到的订阅者保留多久，单位毫秒。 */
   retainMs?: number;
 }
 
+/** 创建注册表：默认保留窗口 30 秒（够页面重连），`retainMs <= 0` 时流一结束就删。 */
 export function createGenerationStreamRegistry(options: GenerationStreamRegistryOptions = {}) {
   const retainMs = options.retainMs ?? 30_000;
   const projects = new Map<string, ProjectChannel>();
 
+  /** 取（或按需创建）项目通道；项目之间互不可见。 */
   function channel(projectId: string): ProjectChannel {
     let ch = projects.get(projectId);
     if (!ch) {
@@ -64,16 +75,21 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
     return ch;
   }
 
+  /** 广播给本项目的监听者；单个监听者抛错只被吞掉，不能带坏生产方与其它监听者。 */
   function emit(ch: ProjectChannel, event: GenerationStreamEvent): void {
     for (const listener of ch.listeners) {
       try {
         listener(event);
       } catch {
-        // a misbehaving subscriber must never break the producer
+        // 监听者自己出问题，不能影响生产方
       }
     }
   }
 
+  /**
+   * 排在终态后清退缓冲。用「同一对象身份」判断，避免把清退期间新开的同名流删掉；
+   * 定时器 unref，不为了让缓冲过期而拖住进程退出。
+   */
   function scheduleEvict(projectId: string, key: string): void {
     const ch = projects.get(projectId);
     const stream = ch?.streams.get(key);
@@ -84,15 +100,15 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
       return;
     }
     stream.evictTimer = setTimeout(() => {
-      // Only evict if it is still the same settled stream.
+      // 只有还是同一个已结束的流才清
       if (ch.streams.get(key) === stream) ch.streams.delete(key);
     }, retainMs);
-    // Don't keep the process alive solely to evict a buffer.
+    // 不为了让一个缓冲过期而让进程活着
     stream.evictTimer?.unref?.();
   }
 
   return {
-    /** Start (or restart) a stream for `key`, discarding any prior buffer. */
+    /** 开始（或重开）一条流，丢弃旧缓冲；随即发出 `started`，不等首 token。 */
     begin(projectId: string, key: string): void {
       const ch = channel(projectId);
       const prev = ch.streams.get(key);
@@ -101,6 +117,7 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
       emit(ch, { type: "started", key });
     },
 
+    /** 追加文本增量；空串忽略，流不存在或已终结也忽略（不隐式建流）。 */
     appendText(projectId: string, key: string, delta: string): void {
       if (!delta) return;
       const ch = channel(projectId);
@@ -110,6 +127,7 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
       emit(ch, { type: "delta", key, delta });
     },
 
+    /** 推入一个已校验的结构化条目；流不存在或已终结时忽略。 */
     pushItem(projectId: string, key: string, item: unknown): void {
       const ch = channel(projectId);
       const stream = ch.streams.get(key);
@@ -118,6 +136,7 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
       emit(ch, { type: "item", key, item });
     },
 
+    /** 正常结束：只有还在 `generating` 的流会迁移到 `done`，重复调用无副作用。 */
     finish(projectId: string, key: string): void {
       const ch = channel(projectId);
       const stream = ch.streams.get(key);
@@ -127,6 +146,7 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
       scheduleEvict(projectId, key);
     },
 
+    /** 失败结束：记下原因文本并迁移到 `error`；已经终结的流不覆盖。 */
     fail(projectId: string, key: string, reason: string): void {
       const ch = channel(projectId);
       const stream = ch.streams.get(key);
@@ -137,7 +157,7 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
       scheduleEvict(projectId, key);
     },
 
-    /** Point-in-time copies of every live/recently-settled stream in a project. */
+    /** 项目内所有在用/刚结束流的当刻副本；没有该项目的通道时返回空数组。 */
     snapshot(projectId: string): GenerationStreamSnapshot[] {
       const ch = projects.get(projectId);
       if (!ch) return [];
@@ -151,7 +171,7 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
       }));
     },
 
-    /** A single stream's point-in-time copy, or null when absent. */
+    /** 单条流的当刻副本；不存在（或已清退）返回 null。 */
     get(projectId: string, key: string): GenerationStreamSnapshot | null {
       const stream = projects.get(projectId)?.streams.get(key);
       if (!stream) return null;
@@ -165,6 +185,7 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
       };
     },
 
+    /** 订阅项目通道；返回取消订阅函数（SSE 连接关闭时必须调用，否则监听者集合会一直增长）。 */
     subscribe(projectId: string, listener: Listener): () => void {
       const ch = channel(projectId);
       ch.listeners.add(listener);
@@ -175,14 +196,13 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
   };
 }
 
+/** 注册表实例类型；生产用单例，测试可用 {@link createGenerationStreamRegistry} 造隔离实例。 */
 export type GenerationStreamRegistry = ReturnType<typeof createGenerationStreamRegistry>;
 
 /**
- * Process-wide singleton shared by workers, the agent bridge, and the SSE route.
- * Pinned to `globalThis` because the app runtime bundles each route handler separately:
- * a plain module-level singleton would give the background worker (started from
- * `serverContext`) and the SSE route different instances, so the route would
- * never see the worker's deltas. Mirrors the `serverContext` db/taskCenter pin.
+ * 进程级单例，任务 worker、agent 流桥与 SSE 路由共用。挂在 `globalThis` 上是因为运行时给每个
+ * 路由处理器单独打包：普通模块级单例会让后台 worker（由 `serverContext` 启动）与 SSE 路由拿到不同实例，
+ * 路由就永远看不到 worker 的增量。与 `serverContext` 固定 db/taskCenter 是同一做法。
  */
 const globalRef = globalThis as unknown as {
   __markartlandGenerationStream?: GenerationStreamRegistry;
@@ -190,7 +210,8 @@ const globalRef = globalThis as unknown as {
 if (!globalRef.__markartlandGenerationStream) {
   globalRef.__markartlandGenerationStream = createGenerationStreamRegistry();
 }
+/** 生产用单例；所有生产方与消费方都必须经由它，别自建注册表。 */
 export const generationStream: GenerationStreamRegistry = globalRef.__markartlandGenerationStream;
 
-/** Re-exported for existing importers; canonical definition lives client-side too (see module doc). */
+/** 兼容既有引用方保留的转出；权威定义在客户端同名的 `lib/generationStreamKey`（见文件头）。 */
 export { generationStreamKey } from "@/lib/generationStreamKey";

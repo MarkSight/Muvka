@@ -1,6 +1,23 @@
+/**
+ * 校验 SKILL.md 声明的工具契约，把不合规的技能挡在模型调用之外。
+ *
+ * 契约来源是 `docs/ARCHITECTURE.md` 的「Skill 和工具契约」：`allowed-tools` 只是权限清单，
+ * 不得当成完成条件；`required-tools` 才是完成前必须成功提交的工具。本模块只做静态检查，
+ * 运行时的完成判定（`completion=tool_commit`）、轮次与输出预算由 agent 会话负责，这里不涉及。
+ *
+ * 数据通道：内置技能库与用户/项目技能目录里的 SKILL.md → `loader.ts` 解析 → 本模块校验
+ * → `FileSkillSource` 把 error 级诊断对应的技能标为不可调用。
+ * 边界：只认工具目录里的名字，不判断工具实现是否正确；工具目录由宿主注入（生产环境是
+ * `buildAgentToolRegistry(source).catalog()`），本模块不 import 任何 registry。
+ */
+
 import type { ToolCatalogEntry } from "@markartland/agent";
 import type { LoadedSkill, SkillDiagnostic } from "./loader.js";
 
+/**
+ * 已退役的工具名；这些工具不在工具目录里，但旧技能正文可能仍在引用。
+ * 正文命中即报 `obsolete_tool_reference`——出现新退役的工具时往这里补名字。
+ */
 const OBSOLETE_TOOL_NAMES = new Set([
   "get_planData",
   "get_novel_events",
@@ -15,10 +32,21 @@ const OBSOLETE_TOOL_NAMES = new Set([
   "deepRetrieve",
 ]);
 
+/**
+ * 工具契约校验的诊断条目。`code` 是稳定标识（如 `unknown_allowed_tool`），
+ * 管理界面与测试按它分流；`severity=error` 的技能会被标记为不可调用。
+ */
 export interface SkillContractDiagnostic extends SkillDiagnostic {
   severity: "warning" | "error";
 }
 
+/**
+ * 按工具目录逐个技能校验声明的工具；返回诊断列表，不抛错、不改动技能。
+ *
+ * 前置：`catalog` 是模型可见工具的权威清单。声明了 `disable-model-invocation` 的技能只是
+ * 参考材料，不进模型调用，因此允许不声明 `allowed-tools`；其余技能缺声明即报错。
+ * 诊断按 `path:code:message` 去重，调用方据此决定是否把技能踢出模型索引。
+ */
 export function validateSkillToolContracts(
   skills: LoadedSkill[],
   catalog: ToolCatalogEntry[],
@@ -31,9 +59,8 @@ export function validateSkillToolContracts(
     const required = new Set(skill.requiredTools ?? []);
     const disallowed = new Set(skill.disallowedTools ?? []);
 
-    // Disabled/reference skills are still parsed so the UI can inspect them,
-    // but they are not executable model instructions and therefore may have
-    // no runtime tool contract. Active skills must always declare one.
+    // 参考材料型技能（disable-model-invocation）仍会被解析，好让管理界面能看到它，
+    // 但它不参与模型调用，也就不需要有运行时工具契约。可调用的技能必须声明权限清单。
     if (allowed.size === 0 && !skill.disableModelInvocation) {
       diagnostics.push(
         diagnostic(skill, "missing_allowed_tools", "Skill must declare allowed-tools"),
@@ -54,6 +81,8 @@ export function validateSkillToolContracts(
         );
       }
       if (!tool.parameters || Object.keys(tool.parameters).length === 0) {
+        // 无参数 schema 的工具（包括 `z.object({})` 生成的空对象）模型看不到可填字段，
+        // 与调用约定不符，按同一条错误处理。
         diagnostics.push(
           diagnostic(skill, "empty_tool_schema", `Tool has no parameter schema: ${name}`),
         );
@@ -143,6 +172,10 @@ export function validateSkillToolContracts(
   return uniqueDiagnostics(diagnostics);
 }
 
+/**
+ * 造一条 error 级契约诊断。`code` 由调用处给稳定字面量，`message` 面向管理界面，
+ * 两者都会进 `FileSkillSource` 的 diagnostics 列表。
+ */
 function diagnostic(skill: LoadedSkill, code: string, message: string): SkillContractDiagnostic {
   return {
     path: skill.path,
@@ -153,6 +186,11 @@ function diagnostic(skill: LoadedSkill, code: string, message: string): SkillCon
   };
 }
 
+/**
+ * 找出正文按规范写法提到的工具名：反引号包裹（`` `tool` ``）或 `tool(` 调用形态。
+ * 只扫工具目录里的名字，正文里写目录外的名字不在这里报（历史工具名由
+ * {@link obsoleteToolReferences} 单独抓）。
+ */
 function canonicalToolReferences(instructions: string, toolNames: Iterable<string>): string[] {
   const references: string[] = [];
   for (const name of toolNames) {
@@ -167,6 +205,10 @@ function canonicalToolReferences(instructions: string, toolNames: Iterable<strin
   return references;
 }
 
+/**
+ * 找出正文引用的废弃工具：{@link OBSOLETE_TOOL_NAMES} 里的名字，以及任何
+ * `run_sub_agent_*` 形态的调用（该族已退役，只在旧参考文档里还能见到）。
+ */
 function obsoleteToolReferences(instructions: string): string[] {
   const references = [...OBSOLETE_TOOL_NAMES].filter((name) =>
     new RegExp(`\\b${escapeRegExp(name)}\\b`).test(instructions),
@@ -177,6 +219,11 @@ function obsoleteToolReferences(instructions: string): string[] {
   return references;
 }
 
+/**
+ * 找出调用形态不合规的引用：`tool(` 后第一个非空白字符不是 `{`。
+ * 工具调用约定是单个对象参数，位置参数写法会被工具注册表的 schema 校验挡下，
+ * 因此在技能契约阶段就报出来。
+ */
 function invalidCanonicalToolCallReferences(
   instructions: string,
   toolNames: Iterable<string>,
@@ -191,6 +238,7 @@ function invalidCanonicalToolCallReferences(
   return references;
 }
 
+/** 技能包是否带着随包资源（scripts / references / assets 任一非空）。 */
 function hasResources(skill: LoadedSkill): boolean {
   return (
     skill.resources.scripts.length > 0 ||
@@ -199,6 +247,7 @@ function hasResources(skill: LoadedSkill): boolean {
   );
 }
 
+/** 按 `path:code:message` 去重，保留先出现的一条；同 code 不同 message 不算重复。 */
 function uniqueDiagnostics(diagnostics: SkillContractDiagnostic[]): SkillContractDiagnostic[] {
   const seen = new Set<string>();
   return diagnostics.filter((item) => {
@@ -209,6 +258,7 @@ function uniqueDiagnostics(diagnostics: SkillContractDiagnostic[]): SkillContrac
   });
 }
 
+/** 转义正则元字符，让工具名能安全拼进 `new RegExp`。 */
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

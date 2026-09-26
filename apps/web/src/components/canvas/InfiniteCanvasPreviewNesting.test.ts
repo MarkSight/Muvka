@@ -1,6 +1,43 @@
+/**
+ * 画布媒体预览与交互的回归 tripwire：十个用例把历次修复留下的禁区钉在一处。
+ *
+ * 为什么用源码断言：这些契约多数是负向约束——媒体不被按钮包裹、没有重复的只读提示词块、不再用原生拖动、
+ * 不再引用旧的全局节点高度常量。负向约束在渲染测试里很难穷举，读源码文本能直接把禁区钉住。
+ * 切片锚点一律用代码文本（`{lightbox && (`、`{graphNodes.map((node) => {`、`function Inspector`、
+ * `function groupMediaCandidates`、`const startDrag =`、`const startConnect =`），不再用 JSX 注释
+ * 当锚点：注释是中文正文，改措辞就会让 `indexOf` 返回 -1、切片退化成扫到文件尾。
+ * 守护的契约（与 fixlog 逐条对应）：
+ *   1. 灯箱关闭层与可交互媒体分层，媒体预览不被按钮包裹；
+ *   2. Inspector 提示词只有一个可编辑面（`MentionTextarea`），没有只读副本；来源见
+ *      `docs/fixlog/20260622-canvas-prompt-duplicate-display.md`（画布重复提示词复盘）；
+ *   3. 画布节点屏蔽原生媒体拖拽、统一走 pointer 入口：
+ *      `docs/fixlog/20260621-无限画布拖拽与动作状态修复.md`；
+ *   4. Inspector 连接列表只出现一处蓝色资产名组件：
+ *      `docs/fixlog/20260622-无限画布资产连接名称显示.md`；
+ *   5. 拖动在判定移动阈值前不选中节点、分镜卡不再暴露连线上移/下移控件：
+ *      `docs/fixlog/20260629-无限画布拖动误开属性与分镜连接控件.md`；
+ *   6. 资产与衍生资产预览不继承项目视频比例：`docs/fixlog/20260623-资产图片比例统一16-9.md`；
+ *   7. 端口、边锚点与框选命中用每节点真实几何：
+ *      `docs/fixlog/20260629-无限画布资产尺寸与连线定位.md`；
+ *   8. 删除确认与任务提交走共享 owner，不得回退到 `window.confirm`。
+ * 被扫描文件：`InfiniteCanvas.tsx`，其文件头登记了注释禁区；灯箱归属见
+ * `docs/designs/2026-08-12-画布直接操作与语义吸附.md`。
+ */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+
+/**
+ * 取 [起始标记, 结束标记) 之间的源码；结束标记找不到时取到文件末尾。
+ *
+ * 用代码文本当锚点：注释是中文正文，改措辞就会失配，而失配时 `indexOf` 返回 -1，
+ * `slice` 会一路取到文件末尾，断言会悄悄变宽。
+ */
+function sliceBetween(source: string, startMarker: string, endMarker: string): string {
+  const start = source.indexOf(startMarker);
+  const end = source.indexOf(endMarker, start + 1);
+  return source.slice(start, end === -1 ? undefined : end);
+}
 
 describe("InfiniteCanvas media previews", () => {
   it("does not wrap media previews in buttons", () => {
@@ -17,10 +54,7 @@ describe("InfiniteCanvas media previews", () => {
       fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
       "utf8",
     );
-    const lightbox = source.slice(
-      source.indexOf("{/* media lightbox */}"),
-      source.indexOf("function groupMediaCandidates"),
-    );
+    const lightbox = sliceBetween(source, "{lightbox && (", "function groupMediaCandidates");
 
     expect(lightbox).toContain(
       'className="absolute inset-0 h-full w-full bg-[var(--mal-overlay-lightbox)]"',
@@ -47,9 +81,10 @@ describe("InfiniteCanvas media previews", () => {
       fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
       "utf8",
     );
-    const nodes = source.slice(
-      source.indexOf("{/* nodes */}"),
-      source.indexOf("{/* inspector */}"),
+    const nodes = sliceBetween(
+      source,
+      "{graphNodes.map((node) => {",
+      "{soleNode && closedInspector !== soleNode.id && (",
     );
 
     expect(nodes).toContain("onDragStart={(event) => event.preventDefault()}");
@@ -89,9 +124,10 @@ describe("InfiniteCanvas media previews", () => {
       fileURLToPath(new URL("./InfiniteCanvas.tsx", import.meta.url)),
       "utf8",
     );
-    const nodes = source.slice(
-      source.indexOf("{/* nodes */}"),
-      source.indexOf("{createMenu && nodeById.has(createMenu.sourceId)"),
+    const nodes = sliceBetween(
+      source,
+      "{graphNodes.map((node) => {",
+      "{createMenu && nodeById.has(createMenu.sourceId)",
     );
 
     expect(source).not.toContain("function StoryboardAssetLinks");

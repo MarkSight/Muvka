@@ -1,15 +1,34 @@
+/**
+ * 系统管理员的唯一授权入口：角色、管理员预览开关与发行版三处一起判定。
+ *
+ * 数据通道：`app/api/admin/*`、`app/api/providers/*`、`app/api/settings/*` 等管理路由 → 本模块 →
+ * `auth.ts` 的当前用户 + `mal_admin_preview` cookie。
+ * 边界：本模块只回答「是不是管理员」，不限制查询范围；隔离靠各路由自己限定——凭证与模型绑定类管理
+ * 接口只触达 `userId IS NULL` 的系统行，管理员没有触碰他人个人行的旁路。
+ */
+
 import type { users } from "@markartland/db";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { currentUser } from "./auth";
 import { isLocalEdition } from "./deployment";
 
+/** 管理员预览开关的 cookie 名；值为 `1` 表示正在以普通用户视角预览。 */
 export const ADMIN_PREVIEW_COOKIE = "mal_admin_preview";
 
+/** 授权结果：`ok: false` 时 `response` 是可直接原样返回的 401/403 响应。 */
 export type SystemAdminAuthorization =
   | { ok: true; user: typeof users.$inferSelect }
   | { ok: false; response: NextResponse };
 
+/**
+ * 判定系统管理员权限：必须有会话（否则 401）；角色必须是 `admin`，且不在预览态、不是本地发行版
+ * （否则 403）。
+ *
+ * 三条都是必要条件：`mal_admin_preview` cookie 由管理员主动开启，管理接口在预览态一律拒绝，
+ * 不只是前端隐藏入口；本地/试用发行没有服务端可信边界，所以永不承认管理员。
+ * `preview` 由调用方从 cookie 读出后传入，本函数只做判定，不读请求上下文。
+ */
 export function authorizeSystemAdmin(
   user: typeof users.$inferSelect | null,
   preview = false,
@@ -29,6 +48,12 @@ export function authorizeSystemAdmin(
   return { ok: true, user };
 }
 
+/**
+ * 从当前会话与管理员预览 cookie 取一次授权结果；调用方只需把 `response` 原样返回。
+ *
+ * 会读 `cookies()` 与当前用户，因此只能在请求上下文里调用。它只回答「是不是管理员」，
+ * 不限制查询范围——凭证与模型绑定类接口仍需各自加上系统行条件。
+ */
 export async function requireSystemAdmin(): Promise<SystemAdminAuthorization> {
   return authorizeSystemAdmin(
     await currentUser(),

@@ -33,7 +33,7 @@ describe("cachedModelDiscovery", () => {
     expect(calls).toBe(1);
     expect(models.map((model) => model.modelName)).toEqual(["qwen"]);
 
-    // Expire the cached payload by backdating it beyond the TTL.
+    // 把缓存负载的时间戳改到 TTL 之外，制造过期。
     const { settings } = await import("@markartland/db");
     const { eq } = await import("drizzle-orm");
     const row = db

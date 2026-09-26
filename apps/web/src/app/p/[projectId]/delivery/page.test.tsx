@@ -13,9 +13,8 @@ const queryState = vi.hoisted(() => ({
 
 const apiMock = vi.hoisted(() => vi.fn());
 const mutationState = vi.hoisted(() => ({
-  // Multiple components on this page each call useMutation once; render order
-  // is deterministic (parent hooks before child components), so index 0 is
-  // always DeliveryPage's own candidateSelection mutation.
+  // 本页每个组件各调一次 useMutation；渲染顺序是确定的（父组件 hook 先于子组件），
+  // 所以索引 0 永远是 DeliveryPage 自己的 candidateSelection 变更。
   calls: [] as { mutationFn: (input: unknown) => Promise<unknown> }[],
   get options() {
     return this.calls[0] ?? null;
@@ -332,7 +331,7 @@ describe("delivery page", () => {
 
   it("D-017: existing adoption/abandonment mutation (index 0) is untouched by adding the export mutation (B1)", () => {
     renderPage({ isLoading: false, data: deliveryDataWithSucceededTimeline, error: null });
-    // candidateSelection must still be the FIRST useMutation call on this page.
+    // candidateSelection 必须仍是本页第一个 useMutation 调用。
     expect(mutationState.calls).toHaveLength(2);
     expect(mutationState.options).toBe(mutationState.calls[0]);
   });

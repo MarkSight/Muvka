@@ -5,14 +5,13 @@ import { buildHailuoBody, buildSeedanceBody, buildViduRequest, buildWanBody } fr
 import type { VideoJobParams } from "../vendorVideo";
 
 /**
- * D-019: declaration <-> executor consistency.
+ * 声明与执行器的负面提示词一致性（D-019 声明×执行器跨表一致性测试）。
  *
- * 1. `scalarFields.negative !== ""` (the contract's capability bit) holds iff
- *    `model.supportsNegativePrompt === true` across every builtin image/video model.
- * 2. Every model declared `true` has a transport that actually forwards the
- *    negative prompt; every `false` model's transport must NOT forward it.
- *    This catches the failure mode where a declaration lies and the user's
- *    negative prompt is silently dropped.
+ * 1. 每个内置 image/video 模型上，`scalarFields.negative !== ""`（契约里的能力位）
+ *    当且仅当 `model.supportsNegativePrompt === true`。
+ * 2. 声明为 true 的模型，其 transport 必须真的转发负面提示词；声明为 false 的必须
+ *    不转发。这条抓的是「声明撒谎、用户填的负面提示词被静默丢掉」。
+ * @see docs/designs/2026-08-12-提示词可控编辑与增强.md（D-019）
  */
 
 const VIDEO_PARAMS_BASE: Omit<VideoJobParams, "negativePrompt"> = {
@@ -40,9 +39,8 @@ function negativePayload(modelName: string, providerId: string): Record<string, 
   }
 }
 
-// Vendors nest negative_prompt at different depths: seedance/vidu put it at the
-// top level, wan-dashscope under `parameters`. Search recursively so the
-// assertion is transport-agnostic.
+// 各家把 negative_prompt 放在不同深度：seedance/vidu 在顶层，wan-dashscope 在
+// `parameters` 下。这里递归查找，让断言不依赖具体 transport 的嵌套形状。
 function findField(node: unknown, key: string): unknown {
   if (!node || typeof node !== "object") return undefined;
   if (Array.isArray(node)) {

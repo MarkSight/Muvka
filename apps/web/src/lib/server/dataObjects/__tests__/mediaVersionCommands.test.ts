@@ -31,6 +31,7 @@ const DRIZZLE_DIR = fileURLToPath(
   new URL("../../../../../../../packages/db/drizzle", import.meta.url),
 );
 
+/** 固定基准时间（2023-11-14T22:13:20Z），用例不依赖系统时钟。 */
 const T0 = 1_700_000_000_000;
 
 function makeDb(): MarkArtLandDb {
@@ -129,7 +130,7 @@ describe("media version materialization (T023)", () => {
     expect(second.id).toBe(first.id);
     const count = db.select().from(mediaAssetVersions).all();
     expect(count).toHaveLength(1);
-    // The duplicate data ref was NOT written over the original (immutable).
+    // 后一次提交的 data ref 不会覆盖原有行（版本不可变）。
     const row = db
       .select()
       .from(mediaAssetVersions)
@@ -173,7 +174,7 @@ describe("media version materialization (T023)", () => {
       .where(eq(generationEvents.requestId, requestId))
       .all();
     expect(events.map((event) => event.type)).toContain("candidate");
-    // Terminal outputs reject re-materialization.
+    // 已到终态的输出槽拒绝再次落库。
     const again = completeGenerationOutput(db, {
       requestId,
       attemptId,
@@ -195,7 +196,7 @@ describe("media version materialization (T023)", () => {
       mediaKind: "video",
       mediaType: "video/mp4",
     });
-    // Fabricate a second slot on the same attempt for the partial case.
+    // 手工补第二个输出槽，构造部分成功场景。
     db.insert(generationRequestOutputs)
       .values({
         id: "gout_extra",
@@ -253,7 +254,7 @@ describe("media version materialization (T023)", () => {
     expect(
       db.select().from(generationRequests).where(eq(generationRequests.id, requestId)).get()?.state,
     ).toBe("running");
-    // Duplicate remote job ids across attempts are impossible (unique index).
+    // 跨 attempt 的远端 job id 不允许重复（唯一索引）。
     db.$client.close();
   });
 
@@ -284,7 +285,7 @@ describe("media version materialization (T023)", () => {
     }
     const removed = removeScopeMembership(db, { scopeId, mediaVersionId: "mv_member" });
     expect(removed).toEqual({ ok: true, removed: true });
-    // Version row survives membership removal (D-015).
+    // 删除归属不删版本行（D-015）。
     expect(
       db.select().from(mediaAssetVersions).where(eq(mediaAssetVersions.id, "mv_member")).get(),
     ).toBeTruthy();

@@ -1,3 +1,14 @@
+/**
+ * 技能展示词表：把内置技能、技能包与执行方式映射成 zh / ja 的可读名称与描述。
+ *
+ * 数据通道：`/api/skills` 的技能元数据 → `skills/page.tsx` → 这里的查表函数；`en` 一律用服务端原文，
+ * 不经过本地词表。文案维护在本文件，不在 `lib/i18n/dictionaries` 里。
+ *
+ * 不变量：
+ *   1. 键是随包发布的内置 id，展示名可以改，id 不能改——改了会让 zh / ja 掉回原文；
+ *   2. 查不到就逐函数回退：描述回退服务端的 `description`，技能标题与包名回退 id 自身。
+ */
+
 import type { Locale } from "../../../../lib/i18n/dictionaries";
 
 const ZH_DESCRIPTIONS: Record<string, string> = {
@@ -151,19 +162,31 @@ const JA_DESCRIPTIONS: Record<string, string> = {
     "名前、性別、年齢、性格、身份、説明に基づき、キャラクターアセットを TTS 音声へ対応付けます。",
 };
 
+/**
+ * 取技能的本地化描述。
+ *
+ * `zh` / `ja` 先在词表里查 `name`，查不到就用服务端给的 `fallback`（技能自己 frontmatter 里的描述）；
+ * `en` 直接返回 `fallback`。
+ */
 export function skillDescription(name: string, locale: Locale, fallback: string): string {
   if (locale === "zh") return ZH_DESCRIPTIONS[name] ?? fallback;
   if (locale === "ja") return JA_DESCRIPTIONS[name] ?? fallback;
   return fallback;
 }
 
+/**
+ * 取执行方式的展示标签。
+ *
+ * 只有 `subagent` 与其他值两条分支：`inject` 以及将来新增的未知取值都显示成注入上下文，
+ * `en` 直接返回原始 code。
+ */
 export function skillExecutionLabel(execution: string, locale: Locale): string {
   if (locale === "zh") return execution === "subagent" ? "子智能体" : "注入上下文";
   if (locale === "ja") return execution === "subagent" ? "サブエージェント" : "コンテキスト注入";
   return execution;
 }
 
-/** Built-in package identifiers stay stable; only their display names change. */
+/** 内置包的 id 保持稳定，只有展示名可以改。 */
 const PACKAGE_LABELS: Record<string, Record<Locale, string>> = {
   "art-skills": { en: "Visual styles", zh: "美术风格", ja: "美術スタイル" },
   "creative-techniques": { en: "Creative techniques", zh: "创作技法", ja: "創作技法" },
@@ -173,6 +196,8 @@ const PACKAGE_LABELS: Record<string, Record<Locale, string>> = {
   "novel-skills": { en: "Novel writing", zh: "小说创作", ja: "小説執筆" },
   "story-skills": { en: "Storytelling", zh: "故事创作", ja: "物語制作" },
 };
+
+/** 包 id（技能目录名）→ 展示名；不在表里的自定义包原样显示 id。 */
 export function skillPackageLabel(id: string, locale: Locale): string {
   return PACKAGE_LABELS[id]?.[locale] ?? id;
 }
@@ -357,6 +382,7 @@ const SKILL_TITLES: Record<string, Record<Locale, string>> = {
   "voice-binding": { en: "Voice Binding", zh: "配音绑定", ja: "音声バインド" },
 };
 
+/** 技能名 → 展示标题；自定义技能不在表里，回退成技能名本身。 */
 export function skillItemTitle(name: string, locale: Locale): string {
   return SKILL_TITLES[name]?.[locale] ?? name;
 }

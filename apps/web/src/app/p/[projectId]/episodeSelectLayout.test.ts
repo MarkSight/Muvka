@@ -1,3 +1,13 @@
+/**
+ * 分集选择器布局的 tripwire：宽度归 `EpisodeSelect` 组件所有，页面不得再手写。
+ *
+ * 为什么读源码而不是渲染：这类「哪一层该持有样式」的约束要同时覆盖多个调用点，
+ * 源码文本断言能一眼定位是组件还是页面在写宽度；渲染三个页面代价大得多。
+ * 守护的契约：`EpisodeSelect` 自带弹性宽度（`min-w-56 max-w-96 flex-1`）；制作页与
+ * 画布页只负责把 `<EpisodeSelect>` 放进去，不得再写 `w-[32rem]`、`max-w-44` 或
+ * `overflow-x-auto` 这类固定宽/裁切，头部行整体换行（2026-09-05 治理）。
+ */
+
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";

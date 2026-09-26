@@ -1,3 +1,24 @@
+/**
+ * 提示词注入策略的回归守卫：项目上下文、注入范围与图片意图编译，另含两条源码/skill 断言。
+ *
+ * 为何用源码断言：agent HTTP route 的上下文构建要 Next 请求上下文与会话，单测跑不到，只能锁
+ * route 引用了 `buildProjectAgentTurnContext` 这一接线；技能库里的 `generate-assets` 是外部内容，
+ * 断言它引用 `create_generation_task` 而不是退役工具名属于契约核对。
+ * 被扫描文件（改它们注释前先读本文件）：`src/app/api/projects/[projectId]/agent/route.ts` 与技能库
+ * 的 `generate-assets`；注释里不要写出退役的工具名。
+ * 守护的契约：
+ *   1. 基础资产与衍生资产的图片意图固定 16:9 加项目分辨率，旧画幅片段在发送前被替换；
+ *   2. 衍生资产必须带基础主图作身份参考，旧数据缺 `referenceImagePath` 时回落主图；
+ *   3. `assets.prompt` 为空或只有临时文本时，图片派发仍要给出三视图结构与项目风格锚点；
+ *   4. 风格锚点对全部图片目标只注入一次；项目上下文只有一个入口。
+ * 来源：`docs/fixlog/20260623-资产图片比例统一16-9.md`、
+ * `docs/fixlog/20260623-衍生资产生成丢失主图参考.md`、
+ * `docs/fixlog/20260905-角色三视图与风格锚定丢失.md`（原始失败：`intent.content.text` 只有
+ * description 拼接画幅，不含 `front view` / `side view` / `back view`，也没有风格锚点）。
+ * 夹具：`makeDb` 的项目行给全 `artStyle` / `genre` / `episodeCount` / `episodeDurationSec`（秒）/
+ * `videoRatio` / `imageQuality`，这些字段就是上下文与注入文案的来源。
+ */
+
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -286,11 +307,9 @@ describe("prompt injection policy", () => {
         projectId: "prj_1",
         type: "character",
         name: "墨镜男",
-        // No `prompt` yet: the standard service's `prompt_generation` task is
-        // async and best-effort (autoEnqueueObjectPrompt) — an image task for
-        // this same object can run before it lands, or after it silently
-        // skipped (missing style skill/model). Either way `assets.prompt` can
-        // still be empty when image dispatch reads it.
+        // 这里还没有 `prompt`：标准服务的 `prompt_generation` 是异步、尽力而为的
+        //（`autoEnqueueObjectPrompt`），同一对象的图片任务可能先于它落地，也可能在它静默跳过
+        //（缺风格技能或模型）之后才跑。两种情况都要求图片派发在 `assets.prompt` 为空时仍能兜住。
         description: "戴墨镜的男性角色，黑色皮夹克",
         createdAt: 1,
         updatedAt: 1,

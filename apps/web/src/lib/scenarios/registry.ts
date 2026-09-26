@@ -1,22 +1,18 @@
 /**
- * Scenario registry — builtin scenario configurations plus the pure
- * composition that turns a ScenarioConfig into a renderable Scenario.
+ * 场景注册表：内置场景配置，以及把 `ScenarioConfig` 组合成可渲染 `Scenario` 的纯函数。
  *
- * Ownership split:
- * - Stage capability metadata (label/icon/countKey) lives ONLY in catalog.ts.
- * - Builtin scenario compositions (factory defaults) live here.
- * - Admin overrides/custom scenarios live in the scenario_configs table and
- *   shadow builtins by id; merging happens in the server resolver
- *   (@/lib/server/scenarios), never here.
+ * 职责拆分：
+ * - 阶段能力元数据（label/icon/countKey）只在 `catalog.ts` 里定义；
+ * - 内置场景的出厂组合（工厂默认值）在本文件；
+ * - 管理端覆盖与自定义场景存在 `scenario_configs` 表、按 id 覆盖内置场景，合并在服务端解析器
+ *   （`@/lib/server/scenarios`）里做，不在本文件。
  *
- * Design contract: the builtin `comic_drama` composition must reproduce the
- * original fixed behavior exactly — same nav order, same docked-panel stages,
- * `/novel` entry, no rolePrompt override and no skill filter (so the frozen
- * agent prompt stays byte-for-byte identical and the prefix cache is
- * untouched).
- *
- * This module is intentionally free of React/Node imports so it can be used
- * from both client components (nav, picker fallback) and server code.
+ * 锁定契约：内置 `comic_drama` 组合必须逐字复现改造前的固定行为——同一套导航顺序、同一组停靠面板阶段、
+ * `/novel` 入口、不覆盖 rolePrompt、不加技能过滤（这样冻结的 agent 系统提示保持逐字节一致，前缀缓存也不受
+ * 影响）。`docs/designs/2026-08-12-工作流引导与续接定位.md` 据此要求不得用新首页替代这个入口，只能补充、
+ * 不得弱化。
+ * 不变量：本文件不引 React/Node 模块，客户端组件（导航、picker 兜底）与服务端代码都能用；
+ * `registry.test.ts` 按逐字段对比锁定 `comic_drama` 的阶段列表。
  */
 
 import type {
@@ -32,39 +28,40 @@ import { type OverviewCountKey, STAGE_CAPABILITIES, findStageCapability } from "
 
 export type { OverviewCountKey };
 
+/** 组合后的一个导航阶段：能力元数据来自目录，`panel` 来自场景配置。 */
 export interface ScenarioStage {
-  /** Route segment under /p/[projectId]/ — e.g. "novel". */
+  /** /p/[projectId]/ 下的路由段，如 "novel"。 */
   id: string;
-  /** Key into the i18n dictionary for the nav label. */
+  /** 导航文案的 i18n 字典键。 */
   labelKey: string;
-  /** Lucide icon name; mapped to a component in the UI layer. */
+  /** lucide 图标名；由 UI 层映射成组件。 */
   icon: string;
-  /** Whether the docked AgentChatPanel appears on this stage. */
+  /** 这个阶段上是否显示停靠的 Agent 对话面板。 */
   panel: boolean;
-  /** Optional: a content count from /overview that marks this stage "started". */
+  /** 可选：用 `/overview` 的哪个计数判断这个阶段「已开始」。 */
   countKey?: OverviewCountKey;
 }
 
-/** A composed, renderable scenario (config × capability catalog). */
+/** 组合完成、可直接渲染的场景（配置 × 能力目录）。 */
 export interface Scenario {
-  /** Matches projects.projectType. */
+  /** 与 `projects.projectType` 对应。 */
   id: string;
-  /** Plain display name; builtin non-overridden scenarios prefer `nameKey`. */
+  /** 纯文本展示名；内置且未被覆盖的场景优先用 `nameKey`。 */
   name: string;
   description: string;
-  /** i18n keys — present only for builtin scenarios without an admin override. */
+  /** i18n 键，只在「内置且无管理端覆盖」时存在。 */
   nameKey?: string;
   descriptionKey?: string;
-  /** Lucide icon name for the scenario picker. */
+  /** 场景选择器用的 lucide 图标名。 */
   icon: string;
-  /** Derived: has at least one composed stage, so projects can be created. */
+  /** 派生：至少有一个组合出来的阶段，才允许用这个场景建项目。 */
   available: boolean;
-  /** Landing stage after project creation / card click. */
+  /** 建项目后与点卡片时的落地阶段。 */
   entryStageId: string;
   stages: ScenarioStage[];
-  /** Skill names injected for this scenario's agent; empty = all enabled skills. */
+  /** 注入给该场景 agent 的技能名；空数组表示用全部启用的技能。 */
   skills: string[];
-  /** Optional agent role prompt override (server-side); null = engine default. */
+  /** 可选的 agent 角色提示词覆盖（服务端用）；null 表示用引擎默认。 */
   rolePrompt: string | null;
   objectGraph: ScenarioObjectGraph;
   stageGraph: ScenarioStageGraph;
@@ -72,12 +69,13 @@ export interface Scenario {
   reviewGates: ScenarioReviewGate[];
 }
 
+/** 找不到指定场景时的兜底场景 id，也是漫剧这条主流程的 id。 */
 export const DEFAULT_SCENARIO_ID = "comic_drama";
 
-/** Entry used when even the comic_drama fallback has to answer (D10). */
+/** 连 comic_drama 兜底都答不上来时的入口（D10）。 */
 export const DEFAULT_ENTRY_STAGE_ID = "novel";
 
-/** The current, fully-built workflow: novel → script → production → video. */
+/** 当前完整可用的工作流：novel → script → production → video。 */
 const COMIC_DRAMA: ScenarioConfigInput = {
   id: "comic_drama",
   name: "Comic drama",
@@ -86,7 +84,7 @@ const COMIC_DRAMA: ScenarioConfigInput = {
   published: true,
   entryStageId: "novel",
   stages: [
-    // Agent leads the nav — it's the scenario console that guides everything.
+    // Agent 排在导航首位——它才是引导整个流程的场景控制台。
     { id: "agent", panel: false },
     { id: "novel", panel: true },
     { id: "script", panel: true },
@@ -283,21 +281,14 @@ const COMIC_DRAMA: ScenarioConfigInput = {
 };
 
 /**
- * Brief-sourced scenarios — everything comic_drama does except the novel front
- * end. Their seed is the project brief (`projects.intro`, see
- * `scenarioSourceKind`), and from the planning document onward they run the
- * *same* entity chain the comic pipeline runs: script workspaces → script
- * episodes → per-episode production workspaces → assets/derived assets →
- * storyboards → video tracks.
+ * brief 型场景：comic_drama 那一套去掉小说前端后的工厂。它们的起点是项目简介
+ * （`projects.intro`，见 `scenarioSourceKind`），从规划文档往后跑的是与漫剧完全相同的实体链：
+ * 剧本工作区 → 分集剧本 → 每集的生产工作区 → 资产/派生资产 → 分镜 → 视频轨。
  *
- * That reuse is deliberate and is what makes these scenarios usable at all:
- * every generation, task, streaming and canvas path already speaks those
- * entities. Only the node *labels* and the workflow skills differ per domain —
- * a lesson, an ad spot and a gameplay beat are each one script episode. The
- * domain-specific object ids in the capability catalog (lesson, slide, product,
- * game_level …) stay reserved for a future slice that gives them their own
- * tables; a template must not reference objects no table can produce, or its
- * nodes render as permanently empty.
+ * 这份复用是刻意的，也是这些场景能跑起来的原因：生成、任务、流式与画布各条路径都只认这些实体。
+ * 域与域的差别只体现在节点标签与工作流技能上——一节课、一条广告片与一个游戏桥段各自都是一个分集剧本。
+ * 能力目录里那些领域专有对象 id（lesson、slide、product、game_level 等）留给将来给它们建表的切片；
+ * 模板不得引用没有任何表能产出的对象，否则那些节点会永远渲染成空的。
  */
 function briefSourcedScenario(input: {
   id: string;
@@ -314,16 +305,21 @@ function briefSourcedScenario(input: {
     video: string;
     review: string;
   };
-  /** Extra catalog objects this domain delivers beyond the shared chain. */
+  /** 本域在共享实体链之外额外交付的目录对象。 */
   extraObjects?: string[];
   extraRelations?: ScenarioObjectGraph["relations"];
-  /** Nodes that may run concurrently with their siblings (Fork/Join). */
+  /**
+   * 允许与兄弟节点并发的节点（Fork/Join）。
+   *
+   * `parallel` 的实际语义在 `packages/shared/src/workflowEngine.ts` 的 `resolveActiveNodes`：该节点是
+   * 汇合点，要等全部可通行入边都激活才点亮。当前标了并发的节点入边都只有一条，此时「全部」与「任一」等价，
+   * 所以这个标记眼下不改变激活结果（是否有意如此未核实）。
+   */
   parallelNodeIds?: string[];
-  /** Conditional edges, keyed `from->to`; the edge is otherwise unconditional. */
+  /** 条件边，键是 `from->to`；没给键的边是无条件边。 */
   edgeConditions?: Record<string, ScenarioStageGraph["edges"][number]["condition"]>;
   /**
-   * A published delivery review must emit human-review evidence. The historical
-   * game_video configuration overrides this to preserve its frozen shape.
+   * 已发布的交付评审要产出人工评审凭据。历史配置 game_video 覆盖它，以保持自己的冻结形状。
    */
   deliveryReviewOutputObjects?: string[];
 }): ScenarioConfigInput {
@@ -530,13 +526,11 @@ const VIDEO_COURSE = briefSourcedScenario({
 });
 
 /**
- * Ad series — full independent commercial advertising pipeline.
+ * 广告系列——一条独立完整的商业广告流水线。
  *
- * Unlike the other brief-sourced scenarios, ad_series has its own dedicated
- * nodes for product intake, selling-point extraction, campaign concept
- * generation, multi-channel variant planning/rendering, and delivery export.
- * It still reuses the shared DB tables (script_episode, production_workspace,
- * storyboard, video_track) but wires them through ad-specific workflow nodes.
+ * 与其他 brief 型场景不同，ad_series 为产品录入、卖点抽取、campaign 概念生成、多渠道变体的规划与渲染、
+ * 交付导出都配了自己的节点。它仍复用共享的表（script_episode、production_workspace、storyboard、
+ * video_track），只是用广告专属的工作流节点把它们串起来。
  */
 const AD_SERIES: ScenarioConfigInput = {
   id: "ad_series",
@@ -798,20 +792,18 @@ const GAME_VIDEO = briefSourcedScenario({
     video: "Gameplay video",
     review: "Game video delivery review",
   },
-  // Fork/Join (upstream Phase 2): gameplay clips render concurrently.
+  // Fork/Join：游戏片段并发渲染。
   parallelNodeIds: ["storyboard_video"],
-  // Keep the historical, unpublished scenario byte-for-byte compatible.
+  // 保持历史配置（已下线但仍有项目在用）逐字节兼容。
   deliveryReviewOutputObjects: ["delivery_asset"],
 });
 
-// The historical game-video template remains resolvable for existing projects;
-// its creation entry is closed independently below.
+// 历史 game_video 模板仍可被既有项目解析出来；它作为新建入口在下面单独关闭。
 GAME_VIDEO.published = false;
 
 /**
- * Independent game promotion scenario. `game_video` is the frozen historical
- * brief template; this graph owns the new promotion workflow and never shares
- * its scenario nodes or skill routing with that legacy scenario.
+ * 独立的游戏宣发场景。`game_video` 是冻结的历史 brief 模板；这张图承载新的宣发流程，
+ * 与那个遗留场景不共用任何场景节点或技能路由。
  */
 const GAME_PROMO: ScenarioConfigInput = {
   id: "game_promo",
@@ -1003,6 +995,7 @@ const GAME_PROMO: ScenarioConfigInput = {
   requiredProviders: ["text", "image", "video"],
 };
 
+/** 出厂内置场景；顺序只影响管理端列出内置场景的次序，不影响解析（解析按 id 匹配）。 */
 export const BUILTIN_SCENARIOS: ScenarioConfigInput[] = [
   COMIC_DRAMA,
   VIDEO_COURSE,
@@ -1011,6 +1004,7 @@ export const BUILTIN_SCENARIOS: ScenarioConfigInput[] = [
   GAME_PROMO,
 ];
 
+/** 按 id 在内置场景里查；null/undefined 或查不到都返回 undefined（兜底逻辑在 {@link getScenario}）。 */
 export function findBuiltinScenario(
   id: string | null | undefined,
 ): ScenarioConfigInput | undefined {
@@ -1018,19 +1012,18 @@ export function findBuiltinScenario(
 }
 
 /**
- * Compose a config against the capability catalog. Stage ids that no longer
- * exist in the catalog are dropped (D5) so a stale stored row can never render
- * a route that doesn't exist.
+ * 把场景配置组合到能力目录上。目录里已经不存在的阶段 id 会被丢掉（D5），
+ * 这样一条过期的存量配置不可能渲染出并不存在的路由。
  *
- * Accepts both ScenarioConfigInput (with optional defaulted fields) and
- * ScenarioConfig (fully resolved). Input configs are parsed through the
- * Zod schema to apply defaults.
+ * 入参可以是 `ScenarioConfigInput`（带可选的默认字段）或已完全解析的 `ScenarioConfig`；
+ * 一律先过 Zod schema 把默认值补齐。
+ * `options.builtinDisplay` 只在内置默认值生效时传 true，会挂上 `scenario_<id>` 两个字典键。
  */
 export function composeScenario(
   configInput: ScenarioConfigInput,
   options?: { builtinDisplay?: boolean },
 ): Scenario {
-  // Parse through schema to apply defaults
+  // 过一遍 schema 补齐默认值
   const config: ScenarioConfig = ScenarioConfigSchema.parse(configInput);
   const stages: ScenarioStage[] = [];
   for (const stage of config.stages) {
@@ -1044,6 +1037,7 @@ export function composeScenario(
       countKey: capability.countKey,
     });
   }
+  // 入口阶段必须真的在组合结果里：配置写了一个被丢弃的 id 时退回首个阶段，再不行才是 novel 兜底。
   const entryStageId =
     config.entryStageId && stages.some((stage) => stage.id === config.entryStageId)
       ? config.entryStageId
@@ -1069,17 +1063,21 @@ export function composeScenario(
 }
 
 /**
- * Builtin-only resolution — the client-side fallback while the server-resolved
- * scenario is loading, and the base layer under DB overrides. Unknown ids fall
- * back to comic_drama, which keeps legacy projects working.
+ * 只用内置场景解析——服务端解析结果还没到时客户端的兜底，也是 DB 覆盖之下的基础层。
+ * 未知 id 一律回落 comic_drama，这样既有项目的入口不会因为场景下线而打不开。
  */
 export function getScenario(id: string | null | undefined): Scenario {
   const builtin = findBuiltinScenario(id) ?? COMIC_DRAMA;
   return composeScenario(builtin, { builtinDisplay: true });
 }
 
+/** 转出 `./catalog` 的阶段表；目前没有调用方从这里取（消费方直接 import 目录模块）。 */
 export { STAGE_CAPABILITIES };
 
+/**
+ * 组装阶段图节点，把可选参数补上默认值：`actions` 空数组、`reviewGateId` 为 null、
+ * `parallel` 为 false、`when` 为 null。
+ */
 function node(
   id: string,
   type: ScenarioStageGraph["nodes"][number]["type"],
@@ -1094,6 +1092,7 @@ function node(
   return { id, type, label, inputObjects, outputObjects, actions, reviewGateId, parallel, when };
 }
 
+/** 组装一条能力绑定：节点 id + 技能槽 + 任务类型 + provider 种类，字段顺序与共享 schema 一致。 */
 function binding(
   nodeId: string,
   skillSlots: string[],

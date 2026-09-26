@@ -1,17 +1,15 @@
+/**
+ * 共享规划文档的场景化标签。
+ *
+ * brief 型场景与 comic_drama 用的是同三份项目级文档（`skeleton`、`strategy` 与分集列表），本质是同一批表
+ * 里的同一批行；但叫法不能一样——课程项目里显示「故事骨架 / 改编策略 / 分集剧本」会让用户以为开错了产品。
+ * 边界：表里没有条目的场景保持基础标签（comic_drama 与所有管理端自定义场景都不受影响）。
+ * 注意表里存的是 i18n 字典键，不是文案本身。
+ */
+
 import type { Dict } from "@/lib/i18n/dictionaries";
 
-/**
- * Scenario-aware labels for the shared planning documents.
- *
- * The brief-sourced scenarios reuse the same three project-level documents
- * comic_drama uses (`skeleton`, `strategy`, and the episode list), because they
- * are the same rows in the same tables. What they are *called* is not the same
- * thing: a course project showing "故事骨架 / 改编策略 / 分集剧本" tells the user
- * they opened the wrong product.
- *
- * A scenario without an entry here keeps the base label, so comic_drama and
- * every admin-defined custom scenario are unaffected.
- */
+/** 共享规划文档的槽位；前三个对应三份项目级文档，`branchGraph` 只有分支场景会用到。 */
 export type ScenarioDocumentSlot = "skeleton" | "strategy" | "episodeScripts" | "branchGraph";
 
 const SCENARIO_DOCUMENT_LABELS: Record<
@@ -41,6 +39,12 @@ const SCENARIO_DOCUMENT_LABELS: Record<
   },
 };
 
+/**
+ * 取某个场景下某个文档槽位的标签。
+ *
+ * `scenarioId` 为 null/undefined、或该场景对槽位没有专门叫法时，回落用槽位名本身作字典键的基础标签
+ * （字典里有 `skeleton`/`strategy`/`episodeScripts`/`branchGraph`）。
+ */
 export function scenarioDocumentLabel(
   t: Dict,
   scenarioId: string | null | undefined,

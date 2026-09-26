@@ -1,3 +1,14 @@
+/**
+ * 三种场景（漫画短剧 / 游戏推广 / 广告系列）在真实 SQLite 上的制作编排验收。
+ *
+ * 跨层：`saveCreativePlan` 与 `productionRunCommands` → `reconcileRun` 调度 →
+ * `productionRunReadModel` 读取视图。
+ * 真实依赖：真实迁移建表、`packages/shared` 的三种 creativePlan fixture。
+ * 替身：provider 与渲染适配器不参与，operation 的 outputs 由用例直接注入；
+ * 这两个适配器另有测试。这样取舍是为了把断言收在编排上——依赖顺序（先 `assess_quality`
+ * 再 `compose_timeline`、先 `compose_timeline` 再 `deliver_artifact`）与重复完成的幂等性。
+ * 因此本文件不代表浏览器行为或真实模型产出的可用性。
+ */
 import { join } from "node:path";
 import {
   createDb,
@@ -24,8 +35,7 @@ import {
 import { reconcileRun } from "../productionReconciler";
 import { readRunView } from "../productionRunReadModel";
 
-// Real SQLite orchestration acceptance. Provider/render adapters are verified
-// separately; these assertions do not claim browser or real-model coverage.
+// 真实 SQLite 上的编排验收：provider 与渲染适配器另有测试，这里不断言浏览器行为与真实模型产出。
 describe("three-scenario durable production coordination", () => {
   for (const factory of [comicDramaPlan, gamePromoPlan, adSeriesPlan]) {
     it(`${factory.name}: waits for quality, composition and every selected delivery`, () => {
@@ -47,6 +57,7 @@ describe("three-scenario durable production coordination", () => {
         operationId: "acceptance",
       });
       expect(saveCreativePlan(db, ctx, { plan, requestId: "save" }).ok).toBe(true);
+      // 挑一个带镜头的交付物：只有它会走完 prepare → generate → assess → compose → deliver 全链路。
       const deliverable = plan.deliverables.find((item) => item.requiredShotIds.length > 0)!;
       const started = startProductionRun(db, ctx, {
         projectId: "p",
@@ -59,6 +70,8 @@ describe("three-scenario durable production coordination", () => {
       if (!started.ok) throw new Error(started.message);
       const runId = started.value.run.id;
       const seen: string[] = [];
+      // 反复 reconcile 直到没有新待办；每轮把调度出来的 operation 就地完成，
+      // outputs 用受控值代替 provider 结果。上限 20 轮只为防死循环。
       for (let cycle = 0; cycle < 20; cycle++) {
         const reconciled = reconcileRun(db, ctx, runId);
         if (!reconciled.ok) throw new Error(reconciled.message);
@@ -66,6 +79,7 @@ describe("three-scenario durable production coordination", () => {
         for (const pending of reconciled.value.enqueued) {
           const type = pending.operationKey.split("::")[2]!;
           seen.push(type);
+          // 依赖顺序守卫：调度的先后必须满足质量评估先于合成、合成先于交付。
           if (type === "compose_timeline") expect(seen).toContain("assess_quality");
           if (type === "deliver_artifact") expect(seen).toContain("compose_timeline");
           const outputs =
@@ -89,6 +103,7 @@ describe("three-scenario durable production coordination", () => {
             }).ok,
           ).toBe(true);
           const eventCount = db.select().from(productionEvents).all().length;
+          // 同一 operation 再完成一次：仍返回成功，且不追加事件（幂等）。
           expect(
             completeProductionOperation(db, ctx, {
               operationKey: pending.operationKey,
@@ -100,6 +115,7 @@ describe("three-scenario durable production coordination", () => {
           expect(getProductionOperationOutputs(db, runId, pending.operationKey)).toEqual(outputs);
         }
       }
+      // 五种 operation 都出现过（Set 去重后比较，刚好等于全集）。
       expect(new Set(seen)).toEqual(
         new Set([
           "prepare_materials",

@@ -1,3 +1,16 @@
+/**
+ * 制作页运镜/配置接线的 tripwire：可操作的入口都必须接到项目作用域的 mutation。
+ *
+ * 为什么读源码而不是渲染：制作页是超大客户端组件，本仓库没有它的 jsdom harness，
+ * 渲染一次要备齐全套查询、SSE 与 i18n；而这里要防的是「占位控件复活」和「入口接回
+ * 死控件」，源码文本断言最直接。
+ * 守护的契约：七个可操作入口（CameraPresetControl / MotionRegionBrush / KeyframeEditor /
+ * CandidateBackfillPicker / LipsyncEntry / BlockingEditor / CollapsibleConfigSection）
+ * 必须都在页面里；四个永远不可用的占位控件必须不再出现；lipsync 音频选择必须接真实
+ * 状态，不得回到 `audioAssetId={null}` / `onAudioChange={() => undefined}` 的 no-op；
+ * 高级配置默认收起（2026-09-05 治理）。
+ */
+
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";

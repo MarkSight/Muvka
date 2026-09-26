@@ -1,14 +1,15 @@
 import { expectInvalidInputDto } from "@/lib/server/invalidInputDto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/*
- * T-E05-F01-026 route-level contract tests (D-004/D-005/D-022).
+/**
+ * `/api/creation/threads` 与 `/api/creation/threads/[threadId]` 的路由级契约测试
+ * （任务 T-E05-F01-026，设计来源 D-004/D-005/D-022）。
  *
- * Real SQLite (:memory:) database, real commands and the real route handlers;
- * only the cookie-session guard is stubbed, because next/headers cookies() has
- * no request scope under vitest (same harness choice as
- * projects/[projectId]/tracks/archive/route.test.ts). `requireProject` stays
- * real so project-branch authorization runs against actual project rows.
+ * 真实 SQLite（`:memory:`）+ 真实 command + 真实 route；只打桩 cookie 会话，因为 `next/headers` 的
+ * `cookies()` 在 vitest 下没有请求作用域（与 `projects/[projectId]/tracks/archive/route.test.ts`
+ * 同一套夹具）。`requireProject` 保持真实实现，项目分支的授权判定才会落到真实项目行上。
+ * fixture：两个用户与两个项目（`prj_1` 属 usr_1、`prj_2` 属 usr_2）在模块加载时插入一次，
+ * `beforeEach` 只清线程与作用域。
  */
 
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
@@ -76,6 +77,7 @@ function remove(threadId: string) {
   });
 }
 
+/** 建线程并返回 id；状态码不是 200 直接断言失败，避免后续用例在空 id 上误判。 */
 async function createThread(body: Record<string, unknown>): Promise<string> {
   const response = await post(body);
   expect(response.status).toBe(200);
@@ -138,8 +140,7 @@ describe("POST /api/creation/threads", () => {
   it("rejects missing or mistyped bodies with invalid_input", async () => {
     const empty = await post({});
     expect(empty.status).toBe(400);
-    // D-015: body-parse failures carry the canonical fields DTO naming the
-    // missing/mistyped fields (here: scope is required).
+    // D-015：body 解析失败带标准 fields DTO，指名缺失或类型错的字段（这里是缺 `scope`）。
     expectInvalidInputDto(await empty.json(), ["scope"]);
     const badKind = await post({ scope: { kind: "studio" } });
     expect(badKind.status).toBe(400);
@@ -152,13 +153,13 @@ describe("POST /api/creation/threads", () => {
       { scope: { kind: "private" }, userId: "usr_2" },
       { scope: { kind: "private" }, scopeId: "scs_forge" },
       { scope: { kind: "private" }, projectId: "prj_2" },
-      // A private selection must not smuggle a project binding (D-022).
+      // 私有作用域不得夹带项目绑定（D-022）。
       { scope: { kind: "private", projectId: "prj_2" } },
       { scope: { kind: "project", projectId: "prj_1", ownerUserId: "usr_2" } },
     ]) {
       const response = await post(body);
       expect(response.status).toBe(400);
-      // D-015: strict bodies report every forged key in the fields DTO.
+      // D-015：strict body 把每个伪造键都写进 fields DTO。
       expectInvalidInputDto(await response.json(), ["Unrecognized key"]);
     }
   });
@@ -174,6 +175,7 @@ describe("GET /api/creation/threads", () => {
     const all = await list();
     expect(all.status).toBe(200);
     const allBody = (await all.json()) as { items: { id: string }[]; nextCursor: string | null };
+    // 三次创建落在同一毫秒，排序键退化为 id 降序，所以期望值就是把本地 id 倒序排一遍。
     expect(allBody.items.map((item) => item.id)).toEqual([...created].sort().reverse());
     expect(allBody.nextCursor).toBeNull();
 
@@ -197,8 +199,7 @@ describe("GET /api/creation/threads", () => {
   });
 
   it("rejects limits outside 1-50 and malformed cursors", async () => {
-    // The private scope must exist first: with no scope the commands layer
-    // short-circuits to an empty page before the cursor is ever decoded.
+    // 必须先有私有作用域：没有作用域时命令层直接短路成空页，游标根本走不到解码那一步。
     await createThread({ scope: { kind: "private" } });
     for (const query of ["?limit=0", "?limit=51", "?limit=abc", "?limit=-1", "?limit=2.5"]) {
       expect((await list(query)).status).toBe(400);
@@ -211,6 +212,7 @@ describe("GET /api/creation/threads", () => {
   it("searches titles case-insensitively", async () => {
     await createThread({ scope: { kind: "private" }, title: "城市夜景航拍" });
     await createThread({ scope: { kind: "private" }, title: "Watercolor Sketch" });
+    // 中文子串与拉丁字母各自命中一条，后者走 `lower()` 比较所以大小写不敏感。
     const hits = await list("?query=夜景");
     const hitsBody = (await hits.json()) as { items: { title: string }[] };
     expect(hitsBody.items.map((item) => item.title)).toEqual(["城市夜景航拍"]);
@@ -294,7 +296,7 @@ describe("PATCH /api/creation/threads/[threadId]", () => {
     ]) {
       const response = await patch(threadId, body);
       expect(response.status).toBe(400);
-      // D-015: forged keys surface in the canonical fields DTO.
+      // D-015：伪造键出现在标准 fields DTO 里。
       expectInvalidInputDto(await response.json(), ["Unrecognized key"]);
     }
 
@@ -339,7 +341,7 @@ describe("DELETE /api/creation/threads/[threadId]", () => {
     expect(foreign.status).toBe(404);
     expect(await foreign.json()).toEqual({ error: "not_found" });
 
-    // The failed probe must not have deleted anything.
+    // 这次越权探测不得留下任何删除痕迹：换回本人后线程仍在列表里。
     mocks.currentUserId.mockResolvedValue("usr_1");
     expect(((await (await list()).json()) as { items: unknown[] }).items).toHaveLength(1);
   });

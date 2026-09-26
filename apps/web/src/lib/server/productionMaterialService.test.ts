@@ -4,10 +4,14 @@ import { comicDramaPlan } from "../../../../../packages/shared/src/__tests__/fix
 import { acceptGeneratedMaterial, prepareMaterial } from "./productionMaterialService.js";
 
 /**
- * F-04 — Production material service tests.
+ * `productionMaterialService` 的用例：素材清单 → 生成请求的准备，以及生成候选 → 锚点的验收（F-04）。
  *
- * Covers material preparation with different modes, bad/corrupted image
- * rejection, and the zero-unnecessary-generation invariant.
+ * 覆盖：可准备状态（`registered` / `queued` / `running`）才放行、空清单与未知锚点直接拒绝、
+ * 同一语义角色的重复素材不得重复生成、`order` 决定请求顺序。
+ * 夹具：清单里的素材指向 `comicDramaPlan` 自带的 `anc_face_1` / `anc_style_1`，锚点校验才过得去；
+ * 稳定顺序那条用例刻意把 `order: 1` 的 style 放在 `order: 0` 的 identity 前面，验证按 `order` 重排。
+ * 注意 `acceptGeneratedMaterial` 的 `plan` 参数当前未被读取（见源码文件头），这里的断言只针对
+ * `candidateId` 推出的锚点 id 及其确定性。
  */
 
 function makeOperationRecord(overrides?: Partial<OperationRecord>): OperationRecord {

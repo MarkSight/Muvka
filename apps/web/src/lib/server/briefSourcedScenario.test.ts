@@ -20,18 +20,19 @@ import { resolveSkillRoute } from "./skillRouting";
 import { skillSource } from "./skills";
 
 /**
- * Brief-sourced scenarios (video_course / ad_series / game_video) have no
- * source novel. This locks the two things that decide whether they are usable
- * at all rather than decorative:
+ * brief 起头的场景（video_course / ad_series / game_video）没有原著小说。这里锁死两件决定
+ * 它们「能跑」而不只是装饰的事：
  *
- *  1. the prerequisite for the first planning document is the project brief,
- *     not chapter events — otherwise nothing in the scenario can ever generate;
- *  2. the workflow_skill route resolves to that scenario's own planning skill,
- *     so a course project does not write a comic-drama story skeleton.
+ *  1. 第一份规划文档的前置条件是项目 brief，而不是章节事件——否则这些场景什么都生成不出来；
+ *  2. `workflow_skill` 槽位解析到该场景自己的规划技能，课程项目不会写出漫画短剧的故事骨架。
  */
 
 const drizzlePath = join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle");
 
+/**
+ * 三个 brief 场景各自的骨架、策略、单元剧本技能，以及工作流节点归属。
+ * `planningNode: undefined` 表示该场景没有 `series_plan` 节点，断言按 undefined 比。
+ */
 const BRIEF_SCENARIOS = [
   {
     id: "video_course",
@@ -61,6 +62,7 @@ const BRIEF_SCENARIOS = [
 
 let db: MarkArtLandDb;
 
+/** 建一个带 intro 的项目并返回 id；`projectType` 决定走哪个场景。 */
 function makeProject(projectType: string, intro: string): string {
   const id = `prj_${projectType}`;
   db.insert(projects)
@@ -79,7 +81,7 @@ function makeProject(projectType: string, intro: string): string {
   return id;
 }
 
-/** Minimal task center double: only `createOrReuseActive`/`list` are reached. */
+/** 最小任务中心替身：用例只走到 `createOrReuseActive` 与 `list` 两个方法。 */
 function fakeTaskCenter() {
   const created: Array<Record<string, unknown>> = [];
   return {
@@ -163,7 +165,7 @@ describe.each(BRIEF_SCENARIOS)("$id (brief-sourced)", (scenarioCase) => {
     const projectId = makeProject(scenarioCase.id, "A brief describing what to produce.");
     const { center, created } = fakeTaskCenter();
 
-    // 1. Planning document — the comic path would demand chapter events here.
+    // 1. 规划文档：漫画路径到这里会要求章节事件，brief 场景不要求。
     enqueueCreativeDocumentGeneration(db, center, projectId, { target: "skeleton" });
     expect(created.at(-1)?.payload).toMatchObject({
       target: "skeleton",
@@ -173,7 +175,7 @@ describe.each(BRIEF_SCENARIOS)("$id (brief-sourced)", (scenarioCase) => {
       scenarioCase.planningNode,
     );
 
-    // 2. Strategy, once the planning document exists.
+    // 2. 策略：规划文档已经存在才允许。
     db.insert(scriptWorkspaces)
       .values({
         id: "sw_1",
@@ -194,7 +196,7 @@ describe.each(BRIEF_SCENARIOS)("$id (brief-sourced)", (scenarioCase) => {
       scenarioCase.planningNode,
     );
 
-    // 3. First unit script.
+    // 3. 第一份单元剧本。
     db.insert(scriptWorkspaces)
       .values({
         id: "sw_2",
@@ -213,8 +215,7 @@ describe.each(BRIEF_SCENARIOS)("$id (brief-sourced)", (scenarioCase) => {
       workflowNodeId: scenarioCase.scriptNode,
     });
 
-    // 4. Per-unit production plan — reuses the shared production skill and the
-    //    same per-episode workspace rows comic_drama uses.
+    // 4. 单元制作计划：复用共享制作技能，按集的工作区行与 comic_drama 是同一套。
     db.insert(scriptEpisodes)
       .values({
         id: "ep_1",

@@ -1,3 +1,14 @@
+/**
+ * 瀑布读模型的契约：字段投影、`null` 回落，以及 `canvasViewModel.ts` / `canvasWaterfall*.ts` 的模块边界。
+ *
+ * 为什么混用行为与源码断言：投影与回落直接调 `projectWaterfallItems`；模块边界是目录级硬约束，只能读源码
+ * 文本。边界检查只看以 `import` 开头的行——这几个模块的头部注释本来就要提到 `InfiniteCanvas.tsx`，注释里
+ * 出现它的名字是允许的。
+ * 守护的契约：`createdAt` 缺失回落 0（保留字段而不是省略）；无法解析的画幅回落 9:16 占位；`searchText` 为
+ * name+title+subtitle+prompt 小写去空白拼接；重复 id 只留第一条并 `console.warn`；空输入返回空数组；纯函数
+ * 同输入同输出。
+ * 来源：`docs/designs/2026-08-12-无限画布瀑布视图.md` 的 D-028（模块边界）与 D-029（读模型）。
+ */
 import { readFileSync } from "node:fs";
 import { globSync } from "node:fs";
 import { join } from "node:path";
@@ -101,8 +112,7 @@ describe("D-028: module boundary tripwire", () => {
   it("none of canvasViewModel.ts / canvasWaterfall*.ts import React, InfiniteCanvas, or the query layer", () => {
     for (const file of sourceFiles) {
       const contents = readFileSync(join(moduleDir, file), "utf-8");
-      // Only real `import ...` statements are checked — explanatory comments
-      // are allowed to mention InfiniteCanvas.tsx by name (see D-028 notes).
+      // 只查真正的 import 语句；说明性注释里提到 `InfiniteCanvas.tsx` 没关系（见 D-028）。
       const importLines = contents
         .split("\n")
         .filter((line) => line.trimStart().startsWith("import "));

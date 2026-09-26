@@ -1,3 +1,12 @@
+/**
+ * `comicSeries` 场景模块的校验用例：集序断档、集间身份锚点丢失、跨集状态不一致。
+ *
+ * 夹具 `seriesPlan` 是一份 6 集漫剧计划，默认给两集三镜头两组（`grp_ep1`、`grp_ep2`），
+ * 两组都带身份与音色锚点；每个用例只覆盖要触发校验错误的那部分字段（例如把第 2 集的锚点清空），
+ * 其余沿用默认值。
+ * `emptySources` 表示素材目录为空，校验因此只看计划自身的一致性，不看素材可得性。
+ */
+
 import type { CreativePlan, SourceCatalog } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { comicSeriesModule } from "./comicSeries";
@@ -220,7 +229,7 @@ describe("comicSeries module (J-03)", () => {
           shotIds: ["shot_ep2_1"],
           mode: "text",
           targetDurationMs: 4000,
-          anchorIds: [], // dropped identity anchor
+          anchorIds: [], // 故意丢掉身份锚点：第 2 集没有 identity，应被判为不合法
         },
       ],
     });
@@ -253,7 +262,7 @@ describe("comicSeries module (J-03)", () => {
           goal: "延续冲突",
           action: "妹妹反击",
           lineIds: ["line_2"],
-          beforeState: "妹妹穿着蓝色外套", // mismatch: red → blue
+          beforeState: "妹妹穿着蓝色外套", // 与上集 afterState 的红色外套对不上，制造跨集状态冲突
           afterState: "妹妹擦干眼泪",
           timing: { startMs: 0, durationMs: 4000 },
         },

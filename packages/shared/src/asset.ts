@@ -1,11 +1,14 @@
+/**
+ * 资产及其视觉规格的共享数据契约，负责在存储、服务端和客户端之间统一校验口径。
+ * 旧的 structured JSON 保持开放；视觉规格单独版本化，避免新契约改写遗留数据。
+ */
 import { z } from "zod";
 import { AssetType, DerivationKind, GenerationState } from "./enums.js";
 import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "./projectOptions.js";
 
 /**
- * Structured visual evidence extracted once from an asset reference image.
- * The card is deliberately provider-neutral: providers produce the data, while
- * downstream prompt assembly decides how to render it for an engine.
+ * 从资产参考图提取并保存的结构化视觉证据。
+ * 该卡片不绑定 provider；provider 负责产出，提示词组装层再决定如何映射到具体引擎。
  */
 export const AssetFeatureCardSchema = z
   .object({
@@ -26,19 +29,23 @@ export const AssetFeatureCardSchema = z
     reusedFrom: z.string().min(1).optional(),
   })
   .strict();
+/** 资产参考图的结构化视觉摘要，供后续提示词组装复用。 */
 export type AssetFeatureCard = z.infer<typeof AssetFeatureCardSchema>;
 
+/** structured 中允许的来源值；未识别旧值由补全逻辑回退到 imported。 */
 export const AssetProvenanceSchema = z.enum(["imported", "synthesized"]);
+/** `imported` 表示已有外部资产，`synthesized` 表示由本产品生成流程创建。 */
 export type AssetProvenance = z.infer<typeof AssetProvenanceSchema>;
 
 /**
- * Legacy asset structured values are open-ended. Keeping this parser separate
- * means adding a feature-card contract does not rewrite older JSON payloads.
+ * 遗留资产的 structured 内容保持开放。
+ * 单独解析此字段，避免增加视觉卡片契约时重写旧 JSON。
  */
 export const AssetStructuredSchema = z.record(z.unknown()).default({});
+/** 资产的开放式扩展数据；视觉规格通过独立的 visualSpec 键读取。 */
 export type AssetStructured = z.infer<typeof AssetStructuredSchema>;
 
-/** Sources that can contribute durable facts to an asset visual specification. */
+/** 可为资产视觉规格提供持久事实的来源类别；新增类别须能稳定定位并计算内容哈希。 */
 export const AssetVisualSourceTypeSchema = z.enum([
   "story_setting",
   "character_setting",
@@ -48,8 +55,10 @@ export const AssetVisualSourceTypeSchema = z.enum([
   "event_summary",
   "manual",
 ]);
+/** 用于标记故事设定、剧本或人工输入等视觉事实来源的类别。 */
 export type AssetVisualSourceType = z.infer<typeof AssetVisualSourceTypeSchema>;
 
+/** 视觉事实的来源定位与内容版本，用于识别来源是否已变化。 */
 export const AssetVisualSourceRefSchema = z
   .object({
     sourceType: AssetVisualSourceTypeSchema,
@@ -58,8 +67,10 @@ export const AssetVisualSourceRefSchema = z
     episodeNumber: z.number().int().positive().optional(),
   })
   .strict();
+/** 描述事实来源及其内容版本；来源内容变化时哈希随之变化。 */
 export type AssetVisualSourceRef = z.infer<typeof AssetVisualSourceRefSchema>;
 
+/** 按来源类型、来源 id、内容哈希和剧集号去重，保留首次出现的顺序。 */
 function dedupeAssetVisualSourceRefs(
   refs: readonly AssetVisualSourceRef[],
 ): AssetVisualSourceRef[] {
@@ -71,6 +82,7 @@ function dedupeAssetVisualSourceRefs(
   return [...unique.values()];
 }
 
+// 文本上限限制单条规格字段的持久化体积。
 const visualText = z.string().trim().min(1).max(2_000);
 const visualTextList = z.array(visualText).max(64).default([]);
 const assetVisualCommonShape = {
@@ -86,6 +98,7 @@ const assetVisualCommonShape = {
   negativeTraits: visualTextList,
 };
 
+/** 角色的身份特征、轮廓、服装与标志性细节。 */
 export const CharacterVisualSpecSchema = z
   .object({
     ...assetVisualCommonShape,
@@ -99,6 +112,7 @@ export const CharacterVisualSpecSchema = z
   })
   .strict();
 
+/** 场景的空间结构与默认环境视觉信息。 */
 export const SceneVisualSpecSchema = z
   .object({
     ...assetVisualCommonShape,
@@ -113,6 +127,7 @@ export const SceneVisualSpecSchema = z
   })
   .strict();
 
+/** 道具的外观、归属角色及交互约束。 */
 export const PropVisualSpecSchema = z
   .object({
     ...assetVisualCommonShape,
@@ -126,6 +141,7 @@ export const PropVisualSpecSchema = z
   })
   .strict();
 
+// 只有明确列出的规格字段可锁定，避免拼错字段名后静默失去锁定效果。
 const lockableVisualFields = {
   character: new Set([
     "canonicalName",
@@ -163,6 +179,7 @@ const lockableVisualFields = {
   ]),
 } as const;
 
+/** 三类资产共用的版本化视觉规格校验器，并检查锁定字段合法性。 */
 export const AssetVisualSpecSchema = z
   .discriminatedUnion("kind", [
     CharacterVisualSpecSchema,
@@ -188,15 +205,17 @@ export const AssetVisualSpecSchema = z
       seen.add(field);
     }
   });
+/** 上层资产操作可统一消费的角色、场景和道具视觉规格数据。 */
 export type AssetVisualSpec = z.infer<typeof AssetVisualSpecSchema>;
 
+/** 读取规格时区分缺失、格式错误和未来版本，调用方可据此选择安全降级。 */
 export type AssetVisualSpecReadResult =
   | { status: "available"; value: AssetVisualSpec }
   | { status: "unavailable"; reason: "missing" | "invalid" | "unsupported_version" };
 
 /**
- * Read a canonical visual spec without coercing malformed or future-version
- * legacy JSON into an empty/default specification.
+ * 读取规范化视觉规格，不把格式错误或未来版本的数据伪装成空规格。
+ * unavailable 的 reason 区分缺失、无效和暂不支持的版本。
  */
 export function readAssetVisualSpec(
   structured: AssetStructured | undefined,
@@ -215,7 +234,7 @@ export function readAssetVisualSpec(
     : { status: "unavailable", reason: "invalid" };
 }
 
-/** Replace only the visualSpec envelope and retain every unrelated legacy key. */
+/** 只替换 visualSpec，同时保留 structured 中所有无关的遗留键。 */
 export function writeAssetVisualSpec(
   structured: AssetStructured | undefined,
   visualSpec: AssetVisualSpec,
@@ -226,6 +245,7 @@ export function writeAssetVisualSpec(
   };
 }
 
+/** 合并并校验两组来源引用；重复项只保留第一次出现的位置。 */
 export function mergeAssetVisualSourceRefs(
   current: readonly AssetVisualSourceRef[],
   incoming: readonly AssetVisualSourceRef[],
@@ -236,6 +256,7 @@ export function mergeAssetVisualSourceRefs(
   ]);
 }
 
+/** 为资产补齐来源分类；已有合法值优先，非法或缺失值使用 fallback。 */
 export function withAssetProvenance(
   structured: AssetStructured | undefined,
   fallback: AssetProvenance,
@@ -245,6 +266,7 @@ export function withAssetProvenance(
   return { ...value, provenance: provenance.success ? provenance.data : fallback };
 }
 
+/** 持久化资产的共享结构，供资产、生成与媒体工作流复用。 */
 export const AssetSchema = z.object({
   id: z.string(),
   projectId: z.string(),
@@ -258,7 +280,7 @@ export const AssetSchema = z.object({
   errorReason: z.string().nullable().default(null),
   relatedScriptIds: z.array(z.string()).default([]),
   relatedStoryboardIds: z.array(z.string()).default([]),
-  /** audio assets: bound voice id from the TTS provider */
+  /** 音频资产绑定的 TTS provider voice id。 */
   voiceId: z.string().nullable().default(null),
   voiceBindState: GenerationState.default("idle"),
   filePath: z.string().nullable().default(null),
@@ -266,12 +288,12 @@ export const AssetSchema = z.object({
   createdAt: z.number(),
   updatedAt: z.number(),
 });
+/** 以 projectId 归属的资产记录，包含关联脚本、分镜及生成状态。 */
 export type Asset = z.infer<typeof AssetSchema>;
 
 /**
- * A variation of a base asset (outfit change, injured state, night version …).
- * Stored independently with its own prompt/reference/result so character
- * consistency and shot continuity survive across storyboards.
+ * 基础资产的变体，例如更换服装、受伤状态或夜间版本。
+ * 变体独立保存提示词、参考图和生成结果，以便跨分镜保持角色与镜头连续性。
  */
 export const DerivedAssetSchema = z.object({
   id: z.string(),
@@ -284,13 +306,14 @@ export const DerivedAssetSchema = z.object({
   generatedImagePath: z.string().nullable().default(null),
   generationState: GenerationState.default("idle"),
   errorReason: z.string().nullable().default(null),
-  /** where this variation is meant to be used, e.g. "ep3 night chase" */
+  /** 该变体的适用场景，例如第三集的夜间追逐。 */
   usageScenario: z.string().default(""),
   createdAt: z.number(),
 });
+/** 通过 baseAssetId 关联基础身份、但保留独立生成状态的变体记录。 */
 export type DerivedAsset = z.infer<typeof DerivedAssetSchema>;
 
-/** Saved image-workflow run: reference images + prompt + model + style → image. */
+/** 已保存的图片工作流运行：参考图、提示词、模型与风格生成一张图片。 */
 export const ImageFlowSchema = z.object({
   id: z.string(),
   projectId: z.string(),
@@ -304,13 +327,15 @@ export const ImageFlowSchema = z.object({
   resultImagePath: z.string().nullable().default(null),
   state: GenerationState.default("idle"),
   errorReason: z.string().nullable().default(null),
-  /** what this flow edits: asset | derived_asset | storyboard | keyframe */
+  /** 工作流编辑的目标类别，如资产、变体、分镜或关键帧。 */
   targetKind: z.string().nullable().default(null),
   targetId: z.string().nullable().default(null),
   createdAt: z.number(),
 });
+/** 图片生成配置与可空结果路径；尚未生成时 resultImagePath 为 null。 */
 export type ImageFlow = z.infer<typeof ImageFlowSchema>;
 
+/** 角色资产与音频资产之间的 TTS 声音绑定。 */
 export const AudioBindingSchema = z.object({
   id: z.string(),
   projectId: z.string(),
@@ -318,7 +343,7 @@ export const AudioBindingSchema = z.object({
   audioAssetId: z.string().nullable().default(null),
   ttsModel: z.string().nullable().default(null),
   voiceId: z.string().nullable().default(null),
-  /** features used by auto-matching */
+  /** 自动匹配声音时使用的角色特征快照。 */
   matchedOn: z
     .object({
       name: z.string().default(""),
@@ -332,4 +357,5 @@ export const AudioBindingSchema = z.object({
   state: GenerationState.default("idle"),
   createdAt: z.number(),
 });
+/** 将角色资产与可选音频资产及 TTS 声音配置关联起来的记录。 */
 export type AudioBinding = z.infer<typeof AudioBindingSchema>;

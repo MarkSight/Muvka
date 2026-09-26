@@ -1,9 +1,51 @@
+/**
+ * 客户端界面文案字典：en / zh / ja 三语对照，界面上出现的每一句文案都以一个 key 落在本文件。
+ *
+ * 数据通道：本文件 → `DICTIONARIES[locale]` → `lib/i18n/provider.tsx` 的 `I18nProvider`
+ * 经 `useI18n().t` 发给各客户端组件；带 `{…}` 的文案再交给 `lib/i18n/interpolate.ts` 的
+ * `interpolateMessage` 填值。设置页的连接、账本、用户管理文案在 `lib/i18n/commerce.ts`，不在这里。
+ *
+ * 组织方式：三个语言块各自按功能分节，节与节之间是 `// ── 名称 ──…` 分节线；三块的 key 顺序一致，
+ * 只有 `zh` 块把 API 连接那一组挪到了块首（历史追加顺序所致，不是笔误）。key 命名约定：
+ *   1. 通用文案用 <功能><部件> 驼峰，如 `queueRetry`、`creationTimelineHeading`；
+ *   2. 枚举值文案用 <前缀>_<原始枚举值>，后缀照抄枚举，如 `taskType_prompt_generation`、
+ *      `shotSize_close_up`、`continuityError_reference_unavailable`，由测试对着 owner 模块核对；
+ *   3. 带参数的文案用 `{name}` 占位符，同一个 key 三语的占位符必须一致。
+ *
+ * 语言集合：`Locale` 是唯一来源（en / zh / ja）；`LOCALES` 给语言切换入口用，label 写各语言自己的
+ * 名字。注意 `zh`、`ja` 只是先用 `...en` 展开兜底——漏 key 时类型检查不报错，界面会静默显示英文，
+ * 真正兜住的是 `lib/i18n/dictionaries.test.ts`：它按源码文本逐个 key 核对三个块都显式声明，所以
+ * 新增 key 必须 en / zh / ja 三处同时补。
+ *
+ * 不变量（改本文件之前先读这一段）：
+ *   1. 被 `lib/i18n/dictionaries.test.ts` 按源码文本扫描：它用固定的五个分块标记做 `indexOf` 切片，
+ *      标记字符串不得在别处（包括注释里）出现，标记之间的先后顺序也不能动；
+ *   2. 块内以两个空格缩进、形如 `名称:` 的行会被它当成 key 声明，所以块内注释必须以 `//` 或 `*` 开头；
+ *   3. 三语 key 集合、占位符集合必须一致；`state_completed_with_failures` 这类超出 shared 枚举的状态、
+ *      `ui_<code>` 这类审计标签也在逐组核对范围内；
+ *   4. 客户端 UI 的中文文案只放在本文件的 `zh` 块：`dictionaries.test.ts` 把 8 个页面、组件与客户端
+ *      模块剥离注释后断言其中不出现中文字面量，谁在那里再写硬编码中文就会红；
+ *   5. 另外两个测试按 key 抽查：`dictionariesFeedbackLexicon.test.ts`（反馈文案不得含促销词）、
+ *      `lib/client/taskDescription.test.ts`（任务描述模板三语齐全）。
+ *
+ * 边界：只持有文案，不含业务规则，也不做格式化——单位与数量写在文案本身（如 `idleDelay` 以毫秒计），
+ * 复数、数字与货币格式化由调用方决定，本文件不参与。
+ */
+/** 界面语言的取值集合；`LOCALES` 的选项与 `DICTIONARIES` 的表头都按它派生。 */
 export type Locale = "en" | "zh" | "ja";
 
+/** 英文块：key 与取值的基准，`Dict` 由它推导；其余语言块按同一顺序覆盖。 */
 const en = {
+  // ── 任务描述模板（早期三条） ─────────────────────────────────────────────────────────
+
+  // 任务描述模板：`lib/client/taskDescription.ts` 把任务 payload 里的 `{ key, params }` 解析成
+  // `taskDesc_<key>` 再交给 `interpolateMessage`；没有这个 handle 的旧任务直接用落库的英文描述。
+  // `lib/client/taskDescription.test.ts` 逐个核对任务创建会产出的 key 在三语都有模板。
   taskDesc_asset_image: "Generate image: {name}",
   taskDesc_derived_image: "Generate variant image: {name}",
   taskDesc_storyboard_image: "Generate storyboard image: {scene}-{shot}",
+
+  // ── 工作区助手与通用界面标签 ─────────────────────────────────────────────────────────
 
   workspaceSupport: "Workspace assistant",
   workspacePageInfo: "Page information",
@@ -63,6 +105,8 @@ const en = {
   uiNoAssetsInScenario: "No assets found in this category for the current project.",
   uiCreateFirstAsset: "Create Asset",
 
+  // ── 画布操作与节点编辑 ────────────────────────────────────────────────────────────
+
   canvasMovePanel: "Move editor",
   canvasZoomIn: "Zoom in",
   canvasZoomOut: "Zoom out",
@@ -78,6 +122,8 @@ const en = {
   canvasComparePrompt: "Compare a candidate prompt",
   canvasUnknownModel: "Model not recorded",
   canvasNoPromptSnapshot: "This result has no saved prompt snapshot.",
+  // ── 应用名、登录与账户 ────────────────────────────────────────────────────────────
+
   appName: "MarkArtLand",
   login: "Sign in",
   loginHint: "Sign in to your account or register as a new user",
@@ -94,6 +140,8 @@ const en = {
   admin: "Admin",
   member: "Member",
   previewMode: "Preview",
+  // ── 项目列表与项目设置字段 ──────────────────────────────────────────────────────────
+
   projects: "Projects",
   newProject: "New project",
   projectsSearchPlaceholder: "Search projects",
@@ -110,9 +158,13 @@ const en = {
   promoDefaultClipDuration: "Default clip duration (seconds)",
   promoDefaultAspectSet: "Default aspect set",
   promoDefaultLocales: "Default languages",
+  // `promoLocale_*` 的后缀是交付语言代码，取值见 `lib/server/promoClipPipeline.ts` 的 `PROMO_DELIVERY_LOCALES`。
+
   promoLocale_zh: "Chinese",
   promoLocale_en: "English",
   outputSize: "Output size",
+  // ── 项目创建：题材与画风选项 ─────────────────────────────────────────────────────────
+
   lockedAfterCreate: "Locked after project creation.",
   genre_comedy_humor: "Comedy / Humor",
   genre_coming_of_age: "Coming of Age",
@@ -137,6 +189,8 @@ const en = {
   artStyle_realpeople_ancient_chinese: "Live-Action Ancient Chinese",
   artStyle_realpeople_modern_city: "Live-Action Modern City",
   artStyle_realpeople_urban_modern: "Live-Action Urban Modern",
+  // ── 通用动作、回收站与媒体清理 ────────────────────────────────────────────────────────
+
   episodes: "Episodes",
   create: "Create",
   cancel: "Cancel",
@@ -154,6 +208,8 @@ const en = {
     "Selected media will be removed when the project is permanently deleted.",
   noProjectMediaFiles: "No associated media files",
   projectReleasedSpace: "Space released",
+  // ── 小说：设定集、章节与事件 ─────────────────────────────────────────────────────────
+
   novel: "Novel",
   chapters: "Chapters",
   events: "Events",
@@ -221,6 +277,8 @@ const en = {
   charBio: "Bio",
   charArc: "Arc",
   addCharacter: "Add character",
+  // ── 剧本阶段与资产分类 ────────────────────────────────────────────────────────────
+
   script: "Script",
   skeleton: "Story skeleton",
   strategy: "Adaptation strategy",
@@ -246,6 +304,8 @@ const en = {
   assetCategoryClip: "Clip",
   assetCategoryAudio: "Audio",
   derived: "Derived versions",
+  // ── 任务状态、队列与通知 ───────────────────────────────────────────────────────────
+
   tasks: "Tasks",
   taskState: "State",
   taskType: "Type",
@@ -266,6 +326,10 @@ const en = {
   generating: "Generating…",
   empty: "Nothing here yet",
   loading: "Loading…",
+  // `state_*` 的后缀是任务状态值：多数取自 `@markartland/shared` 的 `TaskState`；
+  // `completed`、`completed_with_failures`、`stopping`、`stopped`、`blocked`、`waiting`、`approved`
+  // 是批次与对账流程另外用的状态，只在这里补，`dictionaries.test.ts` 有专门用例盯这 7 个值三语齐全。
+
   state_idle: "Idle",
   state_queued: "Queued",
   state_generating: "Generating",
@@ -315,6 +379,8 @@ const en = {
   queueTabCloseHint: "Closing or switching browser tabs does not stop generation.",
   queueServiceRestartHint:
     "If the local service restarts, active tasks are marked cancelled and can be retried.",
+  // ── 设置分区与本地服务 ────────────────────────────────────────────────────────────
+
   skills: "Skills",
   projectSettings: "Project",
   modelConnections: "Model Connections",
@@ -375,6 +441,8 @@ const en = {
   compositorAvailable: "Available",
   compositorUnavailable: "Unavailable",
   compositorInstallHint: "Install ffmpeg and ffprobe on the host, then restart the service.",
+  // ── 推广用途、Agent 模型与画布交互 ───────────────────────────────────────────────────
+
   promoPurpose: "Promotion purpose",
   promoPurpose_ua_creative: "User acquisition creative",
   promoPurpose_social_short: "Official social short",
@@ -451,6 +519,8 @@ const en = {
   canvasQuickJump: "Quick jump",
   canvasInspectorResizeHandle: "Resize panel",
   canvasConnectTo: "Connect to…",
+  // ── 剧集修订历史与审阅批注 ──────────────────────────────────────────────────────────
+
   episodeRevisionHistory: "Episode revision history",
   episodeRevisionRetention: "Keeps {limit} automatic revisions; named save points are retained.",
   episodeRevisionSavePointName: "Save point name",
@@ -475,6 +545,8 @@ const en = {
   reviewAnnotationsReopen: "Reopen",
   reviewAnnotationsSaveFailed: "Could not add the note.",
   reviewAnnotationsStatusFailed: "Could not update note status.",
+  // ── 入口导航、文档类型与分支 ─────────────────────────────────────────────────────────
+
   roadmap: "Pipeline",
   promoBatch: "Batch production",
   delivery: "Delivery wall",
@@ -515,6 +587,8 @@ const en = {
   branchPathProgress: "Path progress",
   branchChoosePath: "Choose a path:",
   branchContinueTo: "Continue to",
+  // ── 场景模板与广告文案 ────────────────────────────────────────────────────────────
+
   scenario_comic_drama: "Comic drama",
   scenario_comic_drama_desc: "Novel → script → production → video",
   scenario_video_course: "Video course",
@@ -557,6 +631,8 @@ const en = {
   scenario_game_promo: "Game promotion video",
   scenario_game_promo_desc: "World bible → promotion strategy → clips → delivery",
   scenariosSection: "Scenarios",
+  // ── 技能路由、记忆与人设设置 ─────────────────────────────────────────────────────────
+
   skillRoutesSection: "Skill routing",
   memorySection: "Memory",
   personaSection: "Persona & Style",
@@ -625,6 +701,8 @@ const en = {
   toolOutput: "Output",
   toolError: "Error",
   invalidToolCall: "Invalid tool call",
+  // ── Agent 会话、审批与用量 ───────────────────────────────────────────────────────
+
   agentTurnWaitingInput: "Waiting for your reply",
   agentTurnCompleted: "Completed",
   agentTurnFailed: "Failed",
@@ -687,6 +765,8 @@ const en = {
   service_tts: "Audio models",
   service_other: "Other APIs",
   units: "Units",
+  // ── 制片页面与镜头术语 ────────────────────────────────────────────────────────────
+
   episodeScripts: "Episode scripts",
   newEpisode: "New episode",
   generateCurrentContent: "Generate",
@@ -768,6 +848,8 @@ const en = {
   lipsync: "Lip sync",
   lipsyncRequiresCharacter: "A character asset is required.",
   lipsyncNoModel: "No enabled lip-sync model is available.",
+  // ── 音频、画幅与模型标签 ───────────────────────────────────────────────────────────
+
   audioFollow: "Audio follow",
   shotAudio: "Shot audio",
   continueFromEnd: "Continue from end",
@@ -817,6 +899,8 @@ const en = {
   modelLabel_seedance_compatible: "Seedance 2.0 compatible",
   modelLabel_wan_single_image: "Wan single-image first-frame",
   modelLabel_default_tts: "Default TTS",
+  // ── 生成动作与操作错误提示 ──────────────────────────────────────────────────────────
+
   extractAssets: "Extract assets",
   generateVideo: "Generate video",
   generatePrompt: "Generate prompt",
@@ -863,6 +947,10 @@ const en = {
   generateSelectedAudio: "Generate selected audio",
   selectAllRows: "Select all rows",
   operationFailed: "Operation failed",
+  // `err*` 把 API 的稳定错误码翻成用户文案，映射在 `lib/client/taskSubmission.ts`（按
+  // `continuity_blocked`、`model_not_configured`、`invalid_input` 等子串匹配），改键名要同步改那边；
+  // 一个都匹配不上时直接把服务端原始 message 显示出来。
+
   errModelNotConfigured: "Model is not configured for this operation.",
   errInvalidInput: "The request is missing required input.",
   errContinuityBlocked: "Generation is blocked until continuity issues are resolved.",
@@ -870,6 +958,8 @@ const en = {
     "Review and confirm the continuity warnings before generation.",
   errContinuityUnavailable:
     "Continuity information is unavailable. Retry when the episode is available.",
+  // ── 连续性面板 ────────────────────────────────────────────────────────────────
+
   continuityPanelAria: "Episode continuity",
   continuityTitle: "Continuity",
   continuityLoading: "Loading continuity…",
@@ -903,6 +993,8 @@ const en = {
   continuityStatusUnverifiable: "Unverifiable",
   continuityStatusBlocked: "Blocked",
   continuityStatusUnavailable: "Unavailable",
+  // ── 网络错误与删除确认 ────────────────────────────────────────────────────────────
+
   errNetwork: "Network error. Please retry.",
   deleteCanvasNodesTitle: "Delete selected canvas nodes",
   deleteCanvasNodesBody:
@@ -910,6 +1002,8 @@ const en = {
   deleteEpisodeTitle: "Delete episode",
   deleteEpisodeBody:
     "This deletes production workspaces and episode asset links, and detaches related storyboards and video tracks.",
+  // ── 会话历史与 Agent 记忆 ───────────────────────────────────────────────────────
+
   conversationHistory: "Conversation history",
   newConversation: "New conversation",
   deleteConversation: "Delete conversation",
@@ -957,6 +1051,8 @@ const en = {
   agentMemoryRecallUnavailableCount: "Unavailable",
   agentMemoryPreviousPage: "Previous page",
   agentMemoryNextPage: "Next page",
+  // ── 技能资源与场景模板对象 ──────────────────────────────────────────────────────────
+
   searchSkills: "Search skills",
   skillDiagnostics: "Skill diagnostics",
   warningsCount: "warnings",
@@ -989,6 +1085,8 @@ const en = {
   branchFewChoices: "Fewer than 2 choices",
   collapseNode: "Collapse",
   expandNode: "Expand",
+  // ── 阶段节点名称与分支校验 ──────────────────────────────────────────────────────────
+
   untitledNovel: "Untitled Novel",
   stageNode_comic_drama_novel_input: "Novel input",
   stageNode_comic_drama_event_extract: "Event extraction",
@@ -1023,6 +1121,8 @@ const en = {
   stageNode_game_video_storyboard_plan: "Beat storyboard",
   stageNode_game_video_storyboard_video: "Gameplay video",
   stageNode_game_video_delivery_review: "Game video delivery review",
+  // ── 文本重写、事件与来源锚点 ─────────────────────────────────────────────────────────
+
   rewriteScopeNone: "No text selected",
   rewriteScopeWord: "Word rewrite",
   rewriteScopeSentence: "Sentence rewrite",
@@ -1044,6 +1144,8 @@ const en = {
   eventSelectAll: "Select all",
   eventConfirmAll: "Confirm selected events",
   eventReextract: "Extract again",
+  // ── 会话交互、章节移动与反馈动作 ───────────────────────────────────────────────────────
+
   scrollToBottom: "Scroll to bottom",
   streamingReading: "Reading updates",
   mentionResolved: "Reference found",
@@ -1063,6 +1165,8 @@ const en = {
   agentProposalReject: "Dismiss proposal",
   moveChapterUp: "Move chapter up",
   moveChapterDown: "Move chapter down",
+  // 反馈这组文案被 `dictionariesFeedbackLexicon.test.ts` 盯住：三语都不得出现会员、升级、限时这类促销词。
+
   feedbackDismiss: "Dismiss",
   feedbackRetry: "Retry",
   feedbackViewDetails: "View details",
@@ -1073,6 +1177,8 @@ const en = {
   feedbackKeptOnly: "Kept without applying",
   feedbackDiscarded: "Discarded",
   feedbackStagingFailed: "This result could not be saved. Try again.",
+  // ── 工作流引导 ────────────────────────────────────────────────────────────────
+
   workflowGuideSessionUnavailable: "Workflow guidance is temporarily unavailable.",
   workflowGuideSessionSaveFailed: "Could not save your workflow position. Please try again.",
   workflowGuideBannerTitle: "Continue where you left off",
@@ -1208,6 +1314,8 @@ const en = {
   workflowClearAnchorTitle: "Clear saved position?",
   workflowClearAnchorMessage: "This removes the place you will return to in this project.",
   workflowCommandOpen: "Open command palette",
+  // ── 生成参数栏与槽位 ─────────────────────────────────────────────────────────────
+
   genBarAspect: "Aspect",
   genBarDuration: "Duration",
   genBarCount: "Count",
@@ -1250,12 +1358,15 @@ const en = {
   reviewKeepOriginal: "Keep original",
   reviewNewGroup: "Added",
   reviewRemovedGroup: "Removed",
+  // ── 引用解析与审核文案 ────────────────────────────────────────────────────────────
+
   mentionUnresolved: "The referenced asset does not exist or has been deleted.",
   mentionLooksLikeMissed:
     "Looks like a mention but wasn't recognized; click to turn it into a real reference.",
   mentionNUnrecognized: "{count} unrecognized",
   moderationCategoryHint: "Known trigger category: {category}",
-  // Asset cabinet & reference reverse-lookup (2026-08-12)
+  // ── 资产栏与引用反查 ─────────────────────────────────────────────────────────────
+
   assetReferences: "Where used",
   assetReferenceCount: "References",
   referenceSlots: "Reference slots",
@@ -1306,6 +1417,8 @@ const en = {
   assetRefJumpToProduction: "Jump to production",
   assetRefJumpToOrphan: "View orphan",
   assetRefCrossProjectHint: "Reference lives in another project (target: {project})",
+  // ── 分镜遮挡与交付导出 ────────────────────────────────────────────────────────────
+
   blockingEmptyHint: "This shot has no blocking data yet.",
   blockingAdd: "Add blocking",
   blockingClear: "Clear blocking",
@@ -1326,6 +1439,8 @@ const en = {
   deliveryEditingProjectExportPending: "Exporting…",
   deliveryEditingProjectExportUnmapped: "Not carried over into the file: {fields}",
   deliveryEditingProjectExportMissing: "Export failed — missing media: {items}",
+  // ── 生成依据预览 ───────────────────────────────────────────────────────────────
+
   promptBasisPreviewButton: "Preview basis",
   promptBasisPreviewTitle: "Generation basis preview",
   promptBasisPreviewClose: "Close",
@@ -1336,6 +1451,10 @@ const en = {
   promptBasisPreviewRequirementConditional: "Conditional",
   promptBasisPreviewRequirementOptional: "Optional",
   promptBasisPreviewRequirementForbidden: "Forbidden",
+  // ── 任务类型标签 ───────────────────────────────────────────────────────────────
+
+  // `taskType_*` 的后缀是 `TaskType` 的枚举值：`dictionaries.test.ts` 要求每个值三语都有标签，
+  // 且标签里不得含下划线（否则就是把枚举值直接摆到界面上）。
   taskType_creative_document_generation: "Creative document generation",
   taskType_story_bible_generation: "Story bible generation",
   taskType_chapter_outline_generation: "Chapter outline generation",
@@ -1367,6 +1486,8 @@ const en = {
   taskType_branch_design_generation: "Branch design generation",
   taskType_branch_assembly: "Branch assembly",
   taskType_production_operation: "Production operation",
+  // ── 生产运行面板与扩展任务状态 ────────────────────────────────────────────────────────
+
   production_decision_card: "Decision needed",
   production_decision_title: "Now you need to decide",
   production_decision_approve: "Approve",
@@ -1400,6 +1521,10 @@ const en = {
   state_blocked: "Blocked",
   state_waiting: "Waiting",
   state_approved: "Approved",
+  // ── 游戏推广批量生产 ─────────────────────────────────────────────────────────────
+
+  // 游戏推广这批 key 的 zh 文案统一过术语：片段规划（不是配方）、阶段（不是相）、设定集（不是母带），
+  // 见 `.markgate/tasks/2026-09-05-i18n全量审查修复.md`；`dictionaries.test.ts` 仍按这套术语把关。
   promoLoopRecipeTitle: "Loop configuration",
   promoLoopRecipeHint:
     "Freezes the master instruction for this round; the page only submits a structured configuration and does not generate prompt templates.",
@@ -1516,6 +1641,8 @@ const en = {
   promoStage_keyframe: "Keyframe",
   promoStage_track_prompt: "Track prompt",
   promoStage_video: "Video",
+  // ── 交付墙与长视频交付 ────────────────────────────────────────────────────────────
+
   deliveryPageHint:
     "Browse landscape and portrait candidates side by side, filter delivery status by clip attributes, and adopt the final versions.",
   deliveryDeniedTitle: "Cannot access the delivery wall",
@@ -1644,6 +1771,8 @@ const en = {
   promoPlanningClipPlanNext: "Finally append clip plan entries and lock the batch",
   promoPlanningLoadError: "Could not load this planning document.",
   promoPlanningGenerateFirst: "Generate the first clip plan entry",
+  // ── 画布命名与导出文件名 ───────────────────────────────────────────────────────────
+
   canvasAspectSource_request: "Request",
   canvasAspectSource_track: "Track",
   canvasAspectSource_project: "Project",
@@ -1660,6 +1789,8 @@ const en = {
   settingsExportFilenameTemplate: "Export filename template",
   settingsExportFilenameHint:
     "Placeholders: {gameName}, {sequence}, {narrativeStyle}, {durationSec}, {aspect}, {locale}; aspects are written as 16x9 or 9x16.",
+  // ── 三视图、导入与技能文件树 ─────────────────────────────────────────────────────────
+
   threeViewDerivePoses: "Derive poses",
   threeViewRederive: "Re-derive",
   threeViewVideoReferenceWarning:
@@ -1682,6 +1813,8 @@ const en = {
   qaTypeOwnReply: "Type a reply…",
   branchSimulateReset: "Reset",
   feedbackStackAria: "Feedback",
+  // ── 任务描述模板（其余条目） ─────────────────────────────────────────────────────────
+
   taskDesc_story_bible: "Generate story bible: {title}",
   taskDesc_chapter_outline: "Generate chapter outline: {title}",
   taskDesc_chapter_outline_extend: "Extend chapter outline: {title}",
@@ -1712,6 +1845,8 @@ const en = {
   taskDesc_promo_stage_composite: "Game promo clip {clip}: composite",
   taskDesc_promo_stage_overlay: "Game promo clip {clip}: overlay",
   taskDesc_promo_stage_delivery_gate: "Game promo clip {clip}: delivery gate",
+  // ── 错误兜底页 ────────────────────────────────────────────────────────────────
+
   error_title: "Something went wrong",
   error_description: "An unexpected error occurred. Please try again or return to the home page.",
   error_retry: "Try again",
@@ -1719,7 +1854,8 @@ const en = {
   error_refresh: "Refresh page",
   error_details: "Error details",
 
-  // ── 视听创作方案 (Audio-Visual Creative Plan) · T-E06-F01-041 ──────────────
+  // ── 视听创作方案（T-E06-F01-041） ────────────────────────────────────────────────
+
   creativePlanTitle: "Audio-Visual Creative Plan",
   creativePlanStagesTitle: "Creative workflow stages",
   creativePlanStagePrepare: "Prepare",
@@ -1729,55 +1865,56 @@ const en = {
   creativePlanStageCompose: "Compose",
   creativePlanStageDeliver: "Deliver",
 
-  // Canvas node kind labels for 视听创作方案
+  // 画布节点类型标签（视听创作方案）
   canvasKindResource: "Resource",
   canvasKindOperation: "Operation",
   canvasKindGate: "Gate",
   canvasKindGroup: "Group",
   canvasKindNote: "Note",
 
-  // Native audio+video indicators
+  // 原生音视频标记
   nativeAudioLabel: "Native AV",
   nativeAudioIndicator: "This node has native audio output (H3/Seedance)",
   legacyNodeLabel: "Legacy",
   legacyNodeIndicator: "Legacy node type — new graphs should not create this",
 
-  // Primary action labels
+  // 主操作标签
   generateNativeAV: "Generate native AV",
   generateOperation: "Run operation",
   prepareMaterial: "Prepare material",
   runGateCheck: "Run gate check",
 
-  // H3 mode labels
+  // H3 模式标签
   h3ModeFl2va: "H3 FL2VA",
   h3ModeRef2va: "H3 Ref2VA",
 
-  // Seedance 2.5 mode labels
+  // Seedance 2.5 模式标签
   seedanceModeText: "Seedance Text",
   seedanceModeReference: "Seedance Reference",
   seedanceModeEdit: "Seedance Edit",
   seedanceModeExtend: "Seedance Extend",
 
-  // Model kind label
+  // 模型类型标签
   modelKindNativeAv: "Native AV",
 
-  // Legacy tool markers
+  // 遗留工具标记
   legacyToolTts: "TTS (legacy)",
   legacyToolLipsync: "Lip sync (legacy)",
   legacyToolVoiceBinding: "Voice binding (legacy)",
 
-  // Native audio+video task descriptions
+  // 原生音视频任务描述模板
   taskDesc_native_av_generation: "Generate native AV: {name}",
   taskDesc_production_operation: "Run production operation: {name}",
   taskDesc_material_prepare: "Prepare material: {name}",
   taskDesc_gate_check: "Run gate check: {name}",
 
-  // Task types
+  // 任务类型标签
   taskType_native_av_generation: "Native audio+video generation",
   taskType_material_prepare: "Material preparation",
   taskType_gate_check: "Gate check",
 
-  // Creation home shell + session rail (D-001/D-005/D-010/D-011/D-012)
+  // ── 首页壳与会话栏 ──────────────────────────────────────────────────────────────
+
   creationHomeSessionRail: "Creation sessions",
   creationHomeOpenHistory: "Open session history",
   creationHomeCloseHistory: "Close session history",
@@ -1802,13 +1939,14 @@ const en = {
   creationHomeWorkspacePlaceholder: "Start your first generation — results will appear here.",
   creationHomeBackToCreate: "Back to creation home",
 
-  // --- Creation workspace (T-E06-F02-032) ----------------------------------
+  // ── 创作工作区（T-E06-F02-032） ─────────────────────────────────────────────────
+
   creationWorkspaceRestoring: "Restoring your session…",
   creationWorkspaceRestoreFailed: "This session could not be restored.",
   creationWorkspaceRetryRestore: "Retry restore",
   creationWorkspaceTimelinePlaceholder: "Requests and candidates will appear here.",
 
-  // --- Generation composer (T-E06-F03-033; 20260925 输入卡重设计) -----------
+  // ── 生成器：基础参数与冲突（T-E06-F03-033；20260925 输入卡重设计） ───────────────────────────
   generationComposerModalityLabel: "Modality",
   generationComposerModalityImage: "Image generation",
   generationComposerModalityVideo: "Video generation",
@@ -1888,7 +2026,7 @@ const en = {
   generation_edit_target_required: "This mode requires an edit-target reference.",
   generation_extend_source_required: "Extend needs an edit target or a reference video.",
 
-  // --- Scope shelf and locked chip (T-E06-F04-034) --------------------------
+  // ── 创作范围选择（T-E06-F04-034） ────────────────────────────────────────────────
   creationScopeShelfHeading: "Existing projects",
   creationScopePrivateCard: "Private creation",
   creationScopeLastActivity: "Last active {date}",
@@ -1898,11 +2036,13 @@ const en = {
   creationScopeOpenProject: "Open project",
   creationScopeOpenProjectAria: "Open project {name}",
 
-  // --- Creation home visual redesign (20260912: hero + glass card + chips) ---
+  // ── 首页视觉改版 ───────────────────────────────────────────────────────────────
+
   creationHeroTitle: "Turn stories into moving pictures.",
   creationHeroTagline:
     "Local MiniMax H3 renders picture and sound together — one line of text becomes a shot.",
-  // --- Creation composer redesign (2026-09-24: model catalog + routes + slots) ---
+  // ── 创作台：空间、记录与草稿 ─────────────────────────────────────────────────────────
+
   creationViewWorkspace: "Create",
   creationViewSpace: "My space",
   creationSpaceTitle: "My space",
@@ -1955,6 +2095,8 @@ const en = {
   creationFailureDetails: "Technical details",
   creationTimelineRetry: "Retry",
   creationTimelineExtendUnsupported: "The current model can't extend videos",
+  // ── 生成器：档位、打磨与模型目录 ───────────────────────────────────────────────────────
+
   sidebarCollapse: "Collapse sidebar",
   sidebarExpand: "Expand sidebar",
   creationHomeRailSearchOpen: "Search sessions",
@@ -2039,7 +2181,8 @@ const en = {
   generationComposerMentionEmpty:
     "No assets to reference yet — upload files or add them from the asset library first.",
 
-  // --- Asset picker (T-E06-F06-036) ------------------------------------------
+  // ── 资产选择器（T-E06-F06-036） ─────────────────────────────────────────────────
+
   assetPickerHeading: "Asset picker",
   assetPickerTabPrivate: "Private assets",
   assetPickerTabProject: "Project assets",
@@ -2054,7 +2197,8 @@ const en = {
   assetPickerRoleSelectAria: "Reference role for {id}",
   assetPickerAddReference: "Add as reference",
 
-  // --- Creation timeline and candidate cards (T-E06-F07-037) -----------------
+  // ── 创作时间线与候选卡（T-E06-F07-037） ─────────────────────────────────────────────
+
   creationTimelineHeading: "Requests",
   creationTimelineEmpty: "No requests yet — submit a generation to see it here.",
   creationTimelineLoadMore: "Load earlier requests",
@@ -2095,7 +2239,8 @@ const en = {
   creationTimelineCandidateQuarantined: "Quarantined",
   creationTimelineCandidateDeleted: "Deleted",
 
-  // --- Asset inspector (T-E06-F08-038) ----------------------------------------
+  // ── 资产检查器（T-E06-F08-038） ─────────────────────────────────────────────────
+
   creationInspectorHeading: "Asset details",
   creationInspectorEmpty: "Select an asset to inspect it.",
   creationInspectorMetadataHeading: "Details",
@@ -2128,10 +2273,12 @@ const en = {
   creationInspectorRemoveConfirm: "Confirm removal?",
   creationInspectorRemoveCancel: "Keep",
 
-  // ── Feedback / notification ─────────────────────────────────────────────────
+  // ── 反馈与通知 ────────────────────────────────────────────────────────────────
+
   feedbackLabel: "Notifications",
 
-  // ── Error fallback messages ─────────────────────────────────────────────────
+  // ── 错误兜底文案 ───────────────────────────────────────────────────────────────
+
   errorBoundaryTitle: "Something went wrong",
   errorBoundaryMessage:
     "A rendering error occurred in this section. Try reloading the page or retrying.",
@@ -2157,7 +2304,10 @@ const en = {
   failedToSaveStorageRoot: "Failed to save storage root",
   failedToClearStorage: "Failed to clear storage",
 
-  /* ── classified API connections (D-001/D-002/D-003/D-009) ────────────── */
+  // ── 分类后的 API 连接 ──────────────────────────────────────────────────────────
+
+  // 连接面板的键：后缀是类别与传输协议的枚举值，`connectionsTransport_<transport>` 由
+  // `components/settings/apiConnectionsModel.ts` 动态取值，改后缀要跟着协议枚举一起改。
   connectionKind_text: "Text",
   connectionKind_image: "Image",
   connectionKind_video: "Video",
@@ -2276,8 +2426,13 @@ const en = {
   connectionsTransport_vidu_video: "Vidu",
   connectionsTransport_dashscope_video: "DashScope Video",
   connectionsTransport_generic_tts: "Generic TTS",
-  // Visual continuity closure (D-016/D-017): the seven stable admission codes
-  // and the sibling codes landed next to them, each with its remediation.
+  // ── 连续性错误码与补救动作 ──────────────────────────────────────────────────────────
+
+  // 连续性错误码族：键名后缀是稳定错误码——`continuityError_<code>` 是给用户的说明，
+  // `continuityErrorAction_<code>` 是补救动作，`ui_<code>` 是审计结论标签（见本节末尾）。
+  // `dictionaries.test.ts` 从设计文档的失败语义表、`@markartland/shared` / `@markartland/providers`
+  // 的枚举与 `lib/server/mediaCandidates.ts` 的联合类型读出全部 code 后逐组核对三语齐全；
+  // 这些前缀的 key 后缀带下划线时，文案里不得回显原始 code。
   continuityError_ambiguous_identity:
     "{name} matches more than one asset, so the visual reference is ambiguous.",
   continuityErrorAction_ambiguous_identity:
@@ -2553,6 +2708,9 @@ const en = {
   continuitySelectionProvenance_legacy_unverifiable: "Selected before visual evidence existed",
   continuitySelectionProvenance_already_selected: "Already the current selection",
   continuityCandidateCurrent: "Current image",
+  // `ui_<code>` 是连续性审计结论的标签，后缀取 `ContinuityAuditCode` 的值；
+  // `components/continuityPresentation.ts` 按 `ui_${code}` 取值，取不到才回落到 `uiContinuityUnknown`。
+
   ui_ambiguous_identity:
     "The same name matches several assets. Merge them or fix the alias, then check again.",
   ui_reference_unavailable:
@@ -2575,10 +2733,17 @@ const en = {
   continuityAuditDeterminism_unverifiable: "Not proven, needs confirmation",
 };
 
+/** 字典类型：key 是英文块的字面量键，取值一律 `string`；三语块都标成它来圈定 key 集合。 */
 export type Dict = typeof en;
 
+/**
+ * 简体中文块。`...en` 只兜漏译：漏了 key 界面会静默显示英文而不报错，
+ * `dictionaries.test.ts` 会按源码文本逐个 key 核对本块声明，所以每个 key 都要写全。
+ */
 const zh: Dict = {
   ...en,
+  // ── 分类后的 API 连接 ──────────────────────────────────────────────────────────
+
   connectionKind_text: "文本",
   connectionKind_image: "图像",
   connectionKind_video: "视频",
@@ -2693,9 +2858,13 @@ const zh: Dict = {
   connectionsTransport_vidu_video: "Vidu 视频",
   connectionsTransport_dashscope_video: "通义万相视频",
   connectionsTransport_generic_tts: "通用语音合成",
+  // ── 任务描述模板（早期三条） ─────────────────────────────────────────────────────────
+
   taskDesc_asset_image: "生成资产图片：{name}",
   taskDesc_derived_image: "生成派生图片：{name}",
   taskDesc_storyboard_image: "生成分镜图片：{scene}-{shot}",
+
+  // ── 工作区助手与通用界面标签 ─────────────────────────────────────────────────────────
 
   workspaceSupport: "工作助手",
   workspacePageInfo: "页面资料",
@@ -2749,6 +2918,8 @@ const zh: Dict = {
   uiNoAssetsInScenario: "当前项目在此分类下暂无资产",
   uiCreateFirstAsset: "新建素材",
 
+  // ── 画布操作与节点编辑 ────────────────────────────────────────────────────────────
+
   canvasMovePanel: "移动编辑面板",
   canvasZoomIn: "放大画布",
   canvasZoomOut: "缩小画布",
@@ -2764,6 +2935,8 @@ const zh: Dict = {
   canvasComparePrompt: "选择候选提示词进行对比",
   canvasUnknownModel: "未记录模型",
   canvasNoPromptSnapshot: "此结果没有保存提示词快照。",
+
+  // ── 应用名、登录与账户 ────────────────────────────────────────────────────────────
 
   appName: "MarkArtLand",
   login: "登录",
@@ -2781,6 +2954,8 @@ const zh: Dict = {
   admin: "管理员",
   member: "成员",
   previewMode: "预览",
+  // ── 项目列表与项目设置字段 ──────────────────────────────────────────────────────────
+
   projects: "项目",
   newProject: "新建项目",
   projectsSearchPlaceholder: "搜索项目",
@@ -2800,6 +2975,8 @@ const zh: Dict = {
   promoLocale_zh: "中文",
   promoLocale_en: "英文",
   outputSize: "输出尺寸",
+  // ── 项目创建：题材与画风选项 ─────────────────────────────────────────────────────────
+
   lockedAfterCreate: "项目创建后锁定。",
   genre_comedy_humor: "喜剧幽默",
   genre_coming_of_age: "青春成长",
@@ -2824,6 +3001,8 @@ const zh: Dict = {
   artStyle_realpeople_ancient_chinese: "真人古装中国风",
   artStyle_realpeople_modern_city: "真人现代都市",
   artStyle_realpeople_urban_modern: "真人都市写实",
+  // ── 通用动作、回收站与媒体清理 ────────────────────────────────────────────────────────
+
   episodes: "集数",
   create: "创建",
   cancel: "取消",
@@ -2840,6 +3019,8 @@ const zh: Dict = {
   mediaDeleteOnPermanentHint: "所选媒体会在彻底删除时清理。",
   noProjectMediaFiles: "没有关联媒体文件",
   projectReleasedSpace: "已释放空间",
+  // ── 小说：设定集、章节与事件 ─────────────────────────────────────────────────────────
+
   novel: "小说",
   chapters: "章节",
   events: "事件",
@@ -2907,6 +3088,8 @@ const zh: Dict = {
   charBio: "简介",
   charArc: "人物弧光",
   addCharacter: "添加角色",
+  // ── 剧本阶段与资产分类 ────────────────────────────────────────────────────────────
+
   script: "剧本",
   skeleton: "故事骨架",
   strategy: "改编策略",
@@ -2932,6 +3115,8 @@ const zh: Dict = {
   assetCategoryClip: "片段",
   assetCategoryAudio: "音频",
   derived: "派生版本",
+  // ── 任务状态、队列与通知 ───────────────────────────────────────────────────────────
+
   tasks: "任务",
   taskState: "状态",
   taskType: "类型",
@@ -3000,6 +3185,8 @@ const zh: Dict = {
   resumeRecapDismiss: "关闭",
   queueTabCloseHint: "关闭或切换浏览器标签页不会停止生成。",
   queueServiceRestartHint: "如果本地服务重启，进行中的任务会被标记为已取消，并可重试。",
+  // ── 设置分区与本地服务 ────────────────────────────────────────────────────────────
+
   skills: "技能",
   projectSettings: "项目设置",
   modelConnections: "模型连接",
@@ -3058,6 +3245,8 @@ const zh: Dict = {
   compositorAvailable: "可用",
   compositorUnavailable: "不可用",
   compositorInstallHint: "请在主机安装 ffmpeg 与 ffprobe，然后重启服务。",
+  // ── 推广用途、Agent 模型与画布交互 ───────────────────────────────────────────────────
+
   promoPurpose: "投放用途",
   promoPurpose_ua_creative: "买量素材",
   promoPurpose_social_short: "官方社媒短片",
@@ -3131,6 +3320,8 @@ const zh: Dict = {
   canvasQuickJump: "快速定位",
   canvasInspectorResizeHandle: "调整面板宽度",
   canvasConnectTo: "连接到…",
+  // ── 剧集修订历史与审阅批注 ──────────────────────────────────────────────────────────
+
   episodeRevisionHistory: "本集修订历史",
   episodeRevisionRetention: "保留最近 {limit} 个自动修订；命名保存点不会自动清理。",
   episodeRevisionSavePointName: "保存点名称",
@@ -3154,6 +3345,8 @@ const zh: Dict = {
   reviewAnnotationsReopen: "重新打开",
   reviewAnnotationsSaveFailed: "无法添加批注。",
   reviewAnnotationsStatusFailed: "无法更新批注状态。",
+  // ── 入口导航、文档类型与分支 ─────────────────────────────────────────────────────────
+
   roadmap: "流程",
   promoBatch: "批量出片",
   delivery: "交付墙",
@@ -3194,6 +3387,8 @@ const zh: Dict = {
   branchPathProgress: "路径进度",
   branchChoosePath: "选择路径：",
   branchContinueTo: "继续到",
+  // ── 场景模板与广告文案 ────────────────────────────────────────────────────────────
+
   scenario_comic_drama: "漫剧",
   scenario_comic_drama_desc: "小说 → 剧本 → 制作 → 视频",
   scenario_video_course: "视频课程",
@@ -3236,6 +3431,8 @@ const zh: Dict = {
   scenario_game_promo: "游戏宣发视频",
   scenario_game_promo_desc: "世界观设定集 → 宣发策略 → 片段 → 交付",
   scenariosSection: "场景配置",
+  // ── 技能路由、记忆与人设设置 ─────────────────────────────────────────────────────────
+
   skillRoutesSection: "技能路由",
   memorySection: "记忆",
   personaSection: "设定与风格",
@@ -3300,6 +3497,8 @@ const zh: Dict = {
   toolOutput: "输出",
   toolError: "错误",
   invalidToolCall: "无效工具调用",
+  // ── Agent 会话、审批与用量 ───────────────────────────────────────────────────────
+
   agentTurnWaitingInput: "等待用户回复",
   agentTurnCompleted: "已完成",
   agentTurnFailed: "执行失败",
@@ -3362,6 +3561,8 @@ const zh: Dict = {
   service_tts: "音频模型",
   service_other: "其他 API",
   units: "单位数",
+  // ── 制片页面与镜头术语 ────────────────────────────────────────────────────────────
+
   episodeScripts: "分集剧本",
   newEpisode: "新建剧集",
   generateCurrentContent: "一键生成",
@@ -3441,6 +3642,8 @@ const zh: Dict = {
   lipsync: "口型同步",
   lipsyncRequiresCharacter: "需要角色资产。",
   lipsyncNoModel: "没有可用的口型同步模型。",
+  // ── 音频、画幅与模型标签 ───────────────────────────────────────────────────────────
+
   audioFollow: "音频跟随",
   shotAudio: "镜头音频",
   continueFromEnd: "从结尾继续",
@@ -3490,6 +3693,8 @@ const zh: Dict = {
   modelLabel_seedance_compatible: "Seedance 2.0 兼容",
   modelLabel_wan_single_image: "Wan 单图首帧",
   modelLabel_default_tts: "默认 TTS",
+  // ── 生成动作与操作错误提示 ──────────────────────────────────────────────────────────
+
   extractAssets: "提取资产",
   generateVideo: "生成视频",
   generatePrompt: "生成提示词",
@@ -3541,6 +3746,8 @@ const zh: Dict = {
   errContinuityBlocked: "请先修复连贯性问题，再生成。",
   errContinuityRequiresConfirmation: "请先检查并确认连贯性警告，再生成。",
   errContinuityUnavailable: "连贯性信息暂不可用，请在剧集可用后重试。",
+  // ── 连续性面板 ────────────────────────────────────────────────────────────────
+
   continuityPanelAria: "剧集连贯性",
   continuityTitle: "连贯性",
   continuityLoading: "正在加载连贯性信息…",
@@ -3573,11 +3780,15 @@ const zh: Dict = {
   continuityStatusUnverifiable: "无法验证",
   continuityStatusBlocked: "已阻止",
   continuityStatusUnavailable: "不可用",
+  // ── 网络错误与删除确认 ────────────────────────────────────────────────────────────
+
   errNetwork: "网络错误，请重试。",
   deleteCanvasNodesTitle: "删除所选画布节点",
   deleteCanvasNodesBody: "这会移除画布节点及其底层资产、衍生资产、分镜或视频轨道。",
   deleteEpisodeTitle: "删除分集",
   deleteEpisodeBody: "这会删除生产工作区和分集资产链接，并脱钩相关分镜和视频轨道。",
+  // ── 会话历史与 Agent 记忆 ───────────────────────────────────────────────────────
+
   conversationHistory: "对话历史",
   newConversation: "新对话",
   deleteConversation: "删除对话",
@@ -3625,6 +3836,8 @@ const zh: Dict = {
   agentMemoryRecallUnavailableCount: "不可用",
   agentMemoryPreviousPage: "上一页",
   agentMemoryNextPage: "下一页",
+  // ── 技能资源与场景模板对象 ──────────────────────────────────────────────────────────
+
   searchSkills: "搜索技能",
   skillDiagnostics: "技能诊断",
   warningsCount: "警告",
@@ -3657,6 +3870,8 @@ const zh: Dict = {
   branchFewChoices: "少于 2 个选项",
   collapseNode: "折叠",
   expandNode: "展开",
+  // ── 阶段节点名称与分支校验 ──────────────────────────────────────────────────────────
+
   untitledNovel: "未命名小说",
   stageNode_comic_drama_novel_input: "小说输入",
   stageNode_comic_drama_event_extract: "事件提取",
@@ -3691,6 +3906,8 @@ const zh: Dict = {
   stageNode_game_video_storyboard_plan: "片段分镜",
   stageNode_game_video_storyboard_video: "玩法视频",
   stageNode_game_video_delivery_review: "游戏视频交付审核",
+  // ── 文本重写、事件与来源锚点 ─────────────────────────────────────────────────────────
+
   rewriteScopeNone: "未选择文本",
   rewriteScopeWord: "词语改写",
   rewriteScopeSentence: "句子改写",
@@ -3712,6 +3929,8 @@ const zh: Dict = {
   eventSelectAll: "全选",
   eventConfirmAll: "确认所选事件",
   eventReextract: "重新提取",
+  // ── 会话交互、章节移动与反馈动作 ───────────────────────────────────────────────────────
+
   scrollToBottom: "回到底部",
   streamingReading: "正在读取更新",
   mentionResolved: "已找到引用",
@@ -3741,6 +3960,8 @@ const zh: Dict = {
   feedbackKeptOnly: "已保存，未写回",
   feedbackDiscarded: "已丢弃",
   feedbackStagingFailed: "这条结果暂时无法保存，请重试。",
+  // ── 工作流引导 ────────────────────────────────────────────────────────────────
+
   workflowGuideSessionUnavailable: "工作流引导暂时不可用。",
   workflowGuideSessionSaveFailed: "工作流位置暂存失败，请稍后重试。",
   workflowGuideBannerTitle: "继续上次的位置",
@@ -3873,6 +4094,8 @@ const zh: Dict = {
   workflowClearAnchorTitle: "清除保存的位置？",
   workflowClearAnchorMessage: "清除后将不会再回到本项目上次停留的位置。",
   workflowCommandOpen: "打开命令面板",
+  // ── 生成参数栏与槽位 ─────────────────────────────────────────────────────────────
+
   genBarAspect: "画幅",
   genBarDuration: "时长",
   genBarCount: "数量",
@@ -3914,11 +4137,14 @@ const zh: Dict = {
   reviewKeepOriginal: "保留原文",
   reviewNewGroup: "新增",
   reviewRemovedGroup: "删除",
+  // ── 引用解析与审核文案 ────────────────────────────────────────────────────────────
+
   mentionUnresolved: "引用的资产不存在或已被删除。",
   mentionLooksLikeMissed: "看起来像引用，但未被识别为资产，点击此处转成正式引用。",
   mentionNUnrecognized: "{count} 个未识别",
   moderationCategoryHint: "已知触发类别：{category}",
-  // 资产栏与引用反查（2026-08-12）
+  // ── 资产栏与引用反查 ─────────────────────────────────────────────────────────────
+
   assetReferences: "用在哪些",
   assetReferenceCount: "引用",
   referenceSlots: "参考槽位",
@@ -3969,6 +4195,8 @@ const zh: Dict = {
   assetRefJumpToProduction: "跳转到制作页",
   assetRefJumpToOrphan: "查看孤立产物",
   assetRefCrossProjectHint: "该引用位于另一项目（目标项目：{project}）",
+  // ── 分镜遮挡与交付导出 ────────────────────────────────────────────────────────────
+
   blockingEmptyHint: "该镜头暂无走位数据。",
   blockingAdd: "添加走位",
   blockingClear: "清除走位",
@@ -3989,6 +4217,8 @@ const zh: Dict = {
   deliveryEditingProjectExportPending: "导出中…",
   deliveryEditingProjectExportUnmapped: "以下内容未携带进工程文件：{fields}",
   deliveryEditingProjectExportMissing: "导出失败，缺失媒体：{items}",
+  // ── 生成依据预览 ───────────────────────────────────────────────────────────────
+
   promptBasisPreviewButton: "预览生成依据",
   promptBasisPreviewTitle: "生成依据预览",
   promptBasisPreviewClose: "关闭",
@@ -3999,6 +4229,8 @@ const zh: Dict = {
   promptBasisPreviewRequirementConditional: "有条件",
   promptBasisPreviewRequirementOptional: "可选",
   promptBasisPreviewRequirementForbidden: "禁止",
+  // ── 任务类型标签 ───────────────────────────────────────────────────────────────
+
   taskType_creative_document_generation: "创意文档生成",
   taskType_story_bible_generation: "故事设定生成",
   taskType_chapter_outline_generation: "章节大纲生成",
@@ -4030,6 +4262,8 @@ const zh: Dict = {
   taskType_branch_design_generation: "分支设计生成",
   taskType_branch_assembly: "分支组装",
   taskType_production_operation: "生产运行操作",
+  // ── 生产运行面板与扩展任务状态 ────────────────────────────────────────────────────────
+
   production_decision_card: "需要你决定",
   production_decision_title: "现在需要你决定的事",
   production_decision_approve: "通过",
@@ -4063,6 +4297,8 @@ const zh: Dict = {
   state_blocked: "已阻塞",
   state_waiting: "等待中",
   state_approved: "已通过",
+  // ── 游戏推广批量生产 ─────────────────────────────────────────────────────────────
+
   promoLoopRecipeTitle: "循环配置",
   promoLoopRecipeHint: "冻结本轮总指令；页面只提交结构化配置，不生成提示词模板。",
   promoLoopNameLabel: "配置名称",
@@ -4168,6 +4404,8 @@ const zh: Dict = {
   promoStage_keyframe: "关键帧",
   promoStage_track_prompt: "轨道提示词",
   promoStage_video: "视频",
+  // ── 交付墙与长视频交付 ────────────────────────────────────────────────────────────
+
   deliveryPageHint: "横竖画幅并排查看候选，按片段属性筛选交付状态并采用最终版本。",
   deliveryDeniedTitle: "无法访问交付墙",
   deliveryDeniedMessage: "当前项目不允许查看交付墙。",
@@ -4288,6 +4526,8 @@ const zh: Dict = {
   promoPlanningClipPlanNext: "最后追加片段规划并立项",
   promoPlanningLoadError: "无法加载该规划文档。",
   promoPlanningGenerateFirst: "生成首条片段规划",
+  // ── 画布命名与导出文件名 ───────────────────────────────────────────────────────────
+
   canvasAspectSource_request: "请求",
   canvasAspectSource_track: "轨道",
   canvasAspectSource_project: "项目",
@@ -4304,6 +4544,8 @@ const zh: Dict = {
   settingsExportFilenameTemplate: "导出文件名模板",
   settingsExportFilenameHint:
     "可用占位符：{gameName}、{sequence}、{narrativeStyle}、{durationSec}、{aspect}、{locale}；画幅会写成 16x9 或 9x16。",
+  // ── 三视图、导入与技能文件树 ─────────────────────────────────────────────────────────
+
   threeViewDerivePoses: "派生定妆照",
   threeViewRederive: "重新派生",
   threeViewVideoReferenceWarning: "视频参考将使用三视图，画面可能出现并排三人。",
@@ -4323,6 +4565,8 @@ const zh: Dict = {
   qaTypeOwnReply: "自行输入回复…",
   branchSimulateReset: "重置",
   feedbackStackAria: "反馈",
+  // ── 任务描述模板（其余条目） ─────────────────────────────────────────────────────────
+
   taskDesc_story_bible: "生成故事设定：{title}",
   taskDesc_chapter_outline: "生成章节大纲：{title}",
   taskDesc_chapter_outline_extend: "扩写章节大纲：{title}",
@@ -4353,6 +4597,8 @@ const zh: Dict = {
   taskDesc_promo_stage_composite: "游戏宣发片段 {clip}：合成",
   taskDesc_promo_stage_overlay: "游戏宣发片段 {clip}：叠加层",
   taskDesc_promo_stage_delivery_gate: "游戏宣发片段 {clip}：交付质量门",
+  // ── 错误兜底页 ────────────────────────────────────────────────────────────────
+
   error_title: "出了点问题",
   error_description: "发生了意外错误。请重试或返回首页。",
   error_retry: "重试",
@@ -4360,7 +4606,8 @@ const zh: Dict = {
   error_refresh: "刷新页面",
   error_details: "错误详情",
 
-  // ── 视听创作方案 (Audio-Visual Creative Plan) · T-E06-F01-041 ──────────────
+  // ── 视听创作方案（T-E06-F01-041） ────────────────────────────────────────────────
+
   creativePlanTitle: "视听创作方案",
   creativePlanStagesTitle: "创作工作流阶段",
   creativePlanStagePrepare: "准备",
@@ -4370,55 +4617,56 @@ const zh: Dict = {
   creativePlanStageCompose: "合成",
   creativePlanStageDeliver: "交付",
 
-  // Canvas node kind labels for 视听创作方案
+  // 画布节点类型标签（视听创作方案）
   canvasKindResource: "参考素材",
   canvasKindOperation: "操作节点",
   canvasKindGate: "门节点",
   canvasKindGroup: "分组容器",
   canvasKindNote: "备注",
 
-  // Native audio+video indicators
+  // 原生音视频标记
   nativeAudioLabel: "原生音画",
   nativeAudioIndicator: "此节点包含原生音画输出（H3/Seedance）",
   legacyNodeLabel: "旧版",
   legacyNodeIndicator: "旧版节点类型——新流程不应创建",
 
-  // Primary action labels
+  // 主操作标签
   generateNativeAV: "生成原生音画",
   generateOperation: "执行操作",
   prepareMaterial: "准备素材",
   runGateCheck: "执行门检查",
 
-  // H3 mode labels
+  // H3 模式标签
   h3ModeFl2va: "H3 FL2VA",
   h3ModeRef2va: "H3 Ref2VA",
 
-  // Seedance 2.5 mode labels
+  // Seedance 2.5 模式标签
   seedanceModeText: "Seedance 文本模式",
   seedanceModeReference: "Seedance 参考模式",
   seedanceModeEdit: "Seedance 编辑模式",
   seedanceModeExtend: "Seedance 延长模式",
 
-  // Model kind label
+  // 模型类型标签
   modelKindNativeAv: "原生音画",
 
-  // Legacy tool markers
+  // 遗留工具标记
   legacyToolTts: "TTS（旧版）",
   legacyToolLipsync: "口型同步（旧版）",
   legacyToolVoiceBinding: "语音绑定（旧版）",
 
-  // Native audio+video task descriptions
+  // 原生音视频任务描述模板
   taskDesc_native_av_generation: "生成原生音画：{name}",
   taskDesc_production_operation: "执行生产操作：{name}",
   taskDesc_material_prepare: "准备素材：{name}",
   taskDesc_gate_check: "执行门检查：{name}",
 
-  // Task types
+  // 任务类型标签
   taskType_native_av_generation: "原生音画生成",
   taskType_material_prepare: "素材准备",
   taskType_gate_check: "门检查",
 
-  // 首页响应式壳与会话栏（D-001/D-005/D-010/D-011/D-012）
+  // ── 首页壳与会话栏 ──────────────────────────────────────────────────────────────
+
   creationHomeSessionRail: "创作会话",
   creationHomeOpenHistory: "打开会话历史",
   creationHomeCloseHistory: "关闭会话历史",
@@ -4443,13 +4691,15 @@ const zh: Dict = {
   creationHomeWorkspacePlaceholder: "开始你的第一次生成，结果会显示在这里。",
   creationHomeBackToCreate: "返回创作首页",
 
-  // --- Creation workspace (T-E06-F02-032) ----------------------------------
+  // ── 创作工作区（T-E06-F02-032） ─────────────────────────────────────────────────
+
   creationWorkspaceRestoring: "正在恢复你的会话…",
   creationWorkspaceRestoreFailed: "无法恢复这个会话。",
   creationWorkspaceRetryRestore: "重试恢复",
   creationWorkspaceTimelinePlaceholder: "请求与候选会显示在这里。",
 
-  // --- Generation composer (T-E06-F03-033) ---------------------------------
+  // ── 生成器：基础参数与冲突（T-E06-F03-033） ───────────────────────────────────────────
+
   generationComposerModalityLabel: "模态",
   generationComposerModalityImage: "图片生成",
   generationComposerModalityVideo: "视频生成",
@@ -4523,7 +4773,7 @@ const zh: Dict = {
   generation_edit_target_required: "这种模式需要编辑目标引用。",
   generation_extend_source_required: "延长需要编辑目标或参考视频。",
 
-  // --- Scope shelf and locked chip (T-E06-F04-034) --------------------------
+  // ── 创作范围选择（T-E06-F04-034） ────────────────────────────────────────────────
   creationScopeShelfHeading: "已有项目",
   creationScopePrivateCard: "私人创作",
   creationScopeLastActivity: "最近活动 {date}",
@@ -4533,10 +4783,12 @@ const zh: Dict = {
   creationScopeOpenProject: "进入项目",
   creationScopeOpenProjectAria: "进入项目 {name}",
 
-  // --- Creation home visual redesign (20260912: hero + glass card + chips) ---
+  // ── 首页视觉改版 ───────────────────────────────────────────────────────────────
+
   creationHeroTitle: "把故事，拍成画面",
   creationHeroTagline: "本地 MiniMax H3 原生音画出片 · 一句话，成一个镜头",
-  // --- Creation composer redesign (2026-09-24: model catalog + routes + slots) ---
+  // ── 创作台：空间、记录与草稿 ─────────────────────────────────────────────────────────
+
   creationViewWorkspace: "创作",
   creationViewSpace: "我的空间",
   creationSpaceTitle: "我的空间",
@@ -4583,6 +4835,8 @@ const zh: Dict = {
   creationFailureDetails: "技术详情",
   creationTimelineRetry: "重试",
   creationTimelineExtendUnsupported: "当前模型不支持视频延长",
+  // ── 生成器：档位、打磨与模型目录 ───────────────────────────────────────────────────────
+
   sidebarCollapse: "收起侧栏",
   sidebarExpand: "展开侧栏",
   creationHomeRailSearchOpen: "搜索会话",
@@ -4662,7 +4916,8 @@ const zh: Dict = {
   generationComposerMentionLabel: "引用素材",
   generationComposerMentionEmpty: "还没有可引用的素材，先上传文件或从资产库添加。",
 
-  // --- Asset picker (T-E06-F06-036) ------------------------------------------
+  // ── 资产选择器（T-E06-F06-036） ─────────────────────────────────────────────────
+
   assetPickerHeading: "资产选择器",
   assetPickerTabPrivate: "私人资产",
   assetPickerTabProject: "项目资产",
@@ -4677,7 +4932,8 @@ const zh: Dict = {
   assetPickerRoleSelectAria: "{id} 的引用角色",
   assetPickerAddReference: "加入引用",
 
-  // --- Creation timeline and candidate cards (T-E06-F07-037) -----------------
+  // ── 创作时间线与候选卡（T-E06-F07-037） ─────────────────────────────────────────────
+
   creationTimelineHeading: "生成请求",
   creationTimelineEmpty: "还没有请求——提交一次生成后会显示在这里。",
   creationTimelineLoadMore: "加载更早的请求",
@@ -4718,7 +4974,8 @@ const zh: Dict = {
   creationTimelineCandidateQuarantined: "已隔离",
   creationTimelineCandidateDeleted: "已删除",
 
-  // --- Asset inspector (T-E06-F08-038) ----------------------------------------
+  // ── 资产检查器（T-E06-F08-038） ─────────────────────────────────────────────────
+
   creationInspectorHeading: "资产详情",
   creationInspectorEmpty: "选择一个资产以查看详情。",
   creationInspectorMetadataHeading: "详细信息",
@@ -4749,7 +5006,11 @@ const zh: Dict = {
   creationInspectorRemoveConfirm: "确认移除？",
   creationInspectorRemoveCancel: "保留",
 
+  // ── 反馈与通知 ────────────────────────────────────────────────────────────────
+
   feedbackLabel: "通知",
+  // ── 错误兜底文案 ───────────────────────────────────────────────────────────────
+
   errorBoundaryTitle: "出了点问题",
   errorBoundaryMessage: "此区域发生渲染错误。请尝试刷新页面或重试。",
   errorBoundaryRetry: "重试",
@@ -4773,6 +5034,8 @@ const zh: Dict = {
   failedToSaveSubAgentModel: "保存子代理模型失败",
   failedToSaveStorageRoot: "保存存储根目录失败",
   failedToClearStorage: "清理存储失败",
+
+  // ── 连续性错误码与补救动作 ──────────────────────────────────────────────────────────
 
   continuityError_ambiguous_identity: "{name} 匹配到多个资产，视觉引用存在歧义。",
   continuityErrorAction_ambiguous_identity: "请先合并重复资产或修改别名，再生成。",
@@ -5014,11 +5277,19 @@ const zh: Dict = {
   continuityAuditDeterminism_unverifiable: "无法证明，需要确认",
 };
 
+/**
+ * 日文块。与 `zh` 同规矩：`...en` 只是兜底，`dictionaries.test.ts` 要求本块显式声明每个 key。
+ * 注释正文写中文（D-002），日文只出现在取值里。
+ */
 const ja: Dict = {
   ...en,
+  // ── 任务描述模板（早期三条） ─────────────────────────────────────────────────────────
+
   taskDesc_asset_image: "画像を生成：{name}",
   taskDesc_derived_image: "派生画像を生成：{name}",
   taskDesc_storyboard_image: "絵コンテ画像を生成：{scene}-{shot}",
+
+  // ── 工作区助手与通用界面标签 ─────────────────────────────────────────────────────────
 
   workspaceSupport: "ワークスペースアシスタント",
   workspacePageInfo: "ページ資料",
@@ -5079,6 +5350,8 @@ const ja: Dict = {
   uiNoAssetsInScenario: "このカテゴリのアセットはまだありません",
   uiCreateFirstAsset: "アセットを作成",
 
+  // ── 画布操作与节点编辑 ────────────────────────────────────────────────────────────
+
   canvasMovePanel: "編集パネルを移動",
   canvasZoomIn: "キャンバスを拡大",
   canvasZoomOut: "キャンバスを縮小",
@@ -5094,6 +5367,8 @@ const ja: Dict = {
   canvasComparePrompt: "候補プロンプトを比較",
   canvasUnknownModel: "モデル未記録",
   canvasNoPromptSnapshot: "この結果にはプロンプトの記録がありません。",
+
+  // ── 应用名、登录与账户 ────────────────────────────────────────────────────────────
 
   appName: "MarkArtLand",
   login: "ログイン",
@@ -5111,6 +5386,8 @@ const ja: Dict = {
   admin: "管理员",
   member: "メンバー",
   previewMode: "プレビュー",
+  // ── 项目列表与项目设置字段 ──────────────────────────────────────────────────────────
+
   projects: "プロジェクト",
   newProject: "新規プロジェクト",
   projectsSearchPlaceholder: "プロジェクトを検索",
@@ -5130,6 +5407,8 @@ const ja: Dict = {
   promoLocale_zh: "中文",
   promoLocale_en: "英文",
   outputSize: "出力サイズ",
+  // ── 项目创建：题材与画风选项 ─────────────────────────────────────────────────────────
+
   lockedAfterCreate: "プロジェクト作成後は固定されます。",
   genre_comedy_humor: "コメディ / ユーモア",
   genre_coming_of_age: "青春成长",
@@ -5154,6 +5433,8 @@ const ja: Dict = {
   artStyle_realpeople_ancient_chinese: "真人古装中国风",
   artStyle_realpeople_modern_city: "実写モダンシティ",
   artStyle_realpeople_urban_modern: "実写都市モダン",
+  // ── 通用动作、回收站与媒体清理 ────────────────────────────────────────────────────────
+
   episodes: "集数",
   create: "创建",
   cancel: "キャンセル",
@@ -5170,6 +5451,8 @@ const ja: Dict = {
   mediaDeleteOnPermanentHint: "選択したメディアは完全削除時に削除されます。",
   noProjectMediaFiles: "関連メディアファイルはありません",
   projectReleasedSpace: "解放した容量",
+  // ── 小说：设定集、章节与事件 ─────────────────────────────────────────────────────────
+
   novel: "小说",
   chapters: "章节",
   events: "イベント",
@@ -5237,6 +5520,8 @@ const ja: Dict = {
   charBio: "プロフィール",
   charArc: "キャラクターアーク",
   addCharacter: "キャラクターを追加",
+  // ── 剧本阶段与资产分类 ────────────────────────────────────────────────────────────
+
   script: "剧本",
   skeleton: "ストーリー骨格",
   strategy: "改编策略",
@@ -5262,6 +5547,8 @@ const ja: Dict = {
   assetCategoryClip: "クリップ",
   assetCategoryAudio: "音频",
   derived: "派生バージョン",
+  // ── 任务状态、队列与通知 ───────────────────────────────────────────────────────────
+
   tasks: "タスク",
   taskState: "状态",
   taskType: "类型",
@@ -5331,6 +5618,8 @@ const ja: Dict = {
   queueTabCloseHint: "ブラウザーのタブを閉じたり切り替えたりしても生成は停止しません。",
   queueServiceRestartHint:
     "ローカルサービスが再起動すると、実行中のタスクはキャンセル済みとして表示され、再試行できます。",
+  // ── 设置分区与本地服务 ────────────────────────────────────────────────────────────
+
   skills: "スキル",
   projectSettings: "プロジェクト設定",
   modelConnections: "モデル接続",
@@ -5392,6 +5681,8 @@ const ja: Dict = {
   compositorUnavailable: "不可用",
   compositorInstallHint:
     "ホストに ffmpeg と ffprobe をインストールしてからサービスを再起動してください。",
+  // ── 推广用途、Agent 模型与画布交互 ───────────────────────────────────────────────────
+
   promoPurpose: "投放用途",
   promoPurpose_ua_creative: "ユーザー獲得クリエイティブ",
   promoPurpose_social_short: "公式ソーシャル短編",
@@ -5468,6 +5759,8 @@ const ja: Dict = {
   canvasQuickJump: "クイックジャンプ",
   canvasInspectorResizeHandle: "パネル幅を調整",
   canvasConnectTo: "连接到…",
+  // ── 剧集修订历史与审阅批注 ──────────────────────────────────────────────────────────
+
   episodeRevisionHistory: "エピソードの改訂履歴",
   episodeRevisionRetention: "自動改訂を {limit} 件保持し、名前付き保存点は保持します。",
   episodeRevisionSavePointName: "保存点名称",
@@ -5492,6 +5785,8 @@ const ja: Dict = {
   reviewAnnotationsReopen: "重新打开",
   reviewAnnotationsSaveFailed: "注釈を追加できませんでした。",
   reviewAnnotationsStatusFailed: "注釈の状態を更新できませんでした。",
+  // ── 入口导航、文档类型与分支 ─────────────────────────────────────────────────────────
+
   roadmap: "パイプライン",
   promoBatch: "批量出片",
   delivery: "納品ウォール",
@@ -5532,6 +5827,8 @@ const ja: Dict = {
   branchPathProgress: "パス進捗",
   branchChoosePath: "パスを選択：",
   branchContinueTo: "次へ進む",
+  // ── 场景模板与广告文案 ────────────────────────────────────────────────────────────
+
   scenario_comic_drama: "コミックドラマ",
   scenario_comic_drama_desc: "小说 → 剧本 → 制作 → 视频",
   scenario_video_course: "视频课程",
@@ -5574,6 +5871,8 @@ const ja: Dict = {
   scenario_game_promo: "ゲームプロモーション動画",
   scenario_game_promo_desc: "世界観設定集 → プロモーション戦略 → クリップ → 納品",
   scenariosSection: "シナリオ設定",
+  // ── 技能路由、记忆与人设设置 ─────────────────────────────────────────────────────────
+
   skillRoutesSection: "スキルルーティング",
   memorySection: "记忆",
   personaSection: "設定とスタイル",
@@ -5640,6 +5939,8 @@ const ja: Dict = {
   toolOutput: "输出",
   toolError: "エラー",
   invalidToolCall: "無効なツール呼び出し",
+  // ── Agent 会话、审批与用量 ───────────────────────────────────────────────────────
+
   agentTurnWaitingInput: "返信待ち",
   agentTurnCompleted: "已完成",
   agentTurnFailed: "执行失败",
@@ -5702,6 +6003,8 @@ const ja: Dict = {
   service_tts: "音声モデル",
   service_other: "その他の API",
   units: "ユニット数",
+  // ── 制片页面与镜头术语 ────────────────────────────────────────────────────────────
+
   episodeScripts: "分集剧本",
   newEpisode: "新規エピソード",
   generateCurrentContent: "ワンクリック生成",
@@ -5782,6 +6085,8 @@ const ja: Dict = {
   lipsync: "リップシンク",
   lipsyncRequiresCharacter: "キャラクター素材が必要です。",
   lipsyncNoModel: "利用可能なリップシンクモデルがありません。",
+  // ── 音频、画幅与模型标签 ───────────────────────────────────────────────────────────
+
   audioFollow: "音频跟随",
   shotAudio: "ショット音声",
   continueFromEnd: "末尾から続ける",
@@ -5831,6 +6136,8 @@ const ja: Dict = {
   modelLabel_seedance_compatible: "Seedance 2.0 兼容",
   modelLabel_wan_single_image: "Wan 単一画像先頭フレーム",
   modelLabel_default_tts: "既定の TTS",
+  // ── 生成动作与操作错误提示 ──────────────────────────────────────────────────────────
+
   extractAssets: "アセット抽出",
   generateVideo: "生成视频",
   generatePrompt: "プロンプト生成",
@@ -5883,6 +6190,8 @@ const ja: Dict = {
   errContinuityRequiresConfirmation: "生成する前に連続性の警告を確認して承認してください。",
   errContinuityUnavailable:
     "連続性情報を利用できません。エピソードが利用可能になってから再試行してください。",
+  // ── 连续性面板 ────────────────────────────────────────────────────────────────
+
   continuityPanelAria: "エピソードの連続性",
   continuityTitle: "连贯性",
   continuityLoading: "連続性情報を読み込んでいます…",
@@ -5917,6 +6226,8 @@ const ja: Dict = {
   continuityStatusUnverifiable: "无法验证",
   continuityStatusBlocked: "ブロック済み",
   continuityStatusUnavailable: "不可用",
+  // ── 网络错误与删除确认 ────────────────────────────────────────────────────────────
+
   errNetwork: "ネットワークエラー。再試行してください。",
   deleteCanvasNodesTitle: "選択したキャンバスノードを削除",
   deleteCanvasNodesBody:
@@ -5924,6 +6235,8 @@ const ja: Dict = {
   deleteEpisodeTitle: "エピソードを削除",
   deleteEpisodeBody:
     "制作ワークスペースとエピソードのアセットリンクを削除し、関連する絵コンテと動画トラックを切り離します。",
+  // ── 会话历史与 Agent 记忆 ───────────────────────────────────────────────────────
+
   conversationHistory: "对话历史",
   newConversation: "新对话",
   deleteConversation: "会話を削除",
@@ -5971,6 +6284,8 @@ const ja: Dict = {
   agentMemoryRecallUnavailableCount: "不可用",
   agentMemoryPreviousPage: "前のページ",
   agentMemoryNextPage: "次のページ",
+  // ── 技能资源与场景模板对象 ──────────────────────────────────────────────────────────
+
   searchSkills: "スキルを検索",
   skillDiagnostics: "スキル診断",
   warningsCount: "警告",
@@ -6003,6 +6318,8 @@ const ja: Dict = {
   branchFewChoices: "選択肢が2つ未満",
   collapseNode: "折りたたむ",
   expandNode: "展开",
+  // ── 阶段节点名称与分支校验 ──────────────────────────────────────────────────────────
+
   untitledNovel: "無題の小説",
   stageNode_comic_drama_novel_input: "小说输入",
   stageNode_comic_drama_event_extract: "イベント抽出",
@@ -6037,6 +6354,8 @@ const ja: Dict = {
   stageNode_game_video_storyboard_plan: "ビート絵コンテ",
   stageNode_game_video_storyboard_video: "ゲームプレイ動画",
   stageNode_game_video_delivery_review: "ゲーム動画納品レビュー",
+  // ── 文本重写、事件与来源锚点 ─────────────────────────────────────────────────────────
+
   rewriteScopeNone: "テキスト未選択",
   rewriteScopeWord: "単語の書き換え",
   rewriteScopeSentence: "文の書き換え",
@@ -6058,6 +6377,8 @@ const ja: Dict = {
   eventSelectAll: "すべて選択",
   eventConfirmAll: "選択したイベントを確認",
   eventReextract: "重新提取",
+  // ── 会话交互、章节移动与反馈动作 ───────────────────────────────────────────────────────
+
   scrollToBottom: "末尾へ移動",
   streamingReading: "更新を読み込み中",
   mentionResolved: "参照が見つかりました",
@@ -6087,6 +6408,8 @@ const ja: Dict = {
   feedbackKeptOnly: "保存しました（未適用）",
   feedbackDiscarded: "破棄しました",
   feedbackStagingFailed: "この結果を保存できませんでした。もう一度お試しください。",
+  // ── 工作流引导 ────────────────────────────────────────────────────────────────
+
   workflowGuideSessionUnavailable: "ワークフローガイドは一時的に利用できません。",
   workflowGuideSessionSaveFailed:
     "ワークフローの位置を保存できませんでした。もう一度お試しください。",
@@ -6222,6 +6545,8 @@ const ja: Dict = {
   workflowClearAnchorTitle: "保存した位置を消去しますか？",
   workflowClearAnchorMessage: "このプロジェクトで前回戻る位置を削除します。",
   workflowCommandOpen: "コマンドパレットを開く",
+  // ── 生成参数栏与槽位 ─────────────────────────────────────────────────────────────
+
   genBarAspect: "画幅",
   genBarDuration: "时长",
   genBarCount: "数量",
@@ -6264,12 +6589,15 @@ const ja: Dict = {
   reviewKeepOriginal: "原文を保持",
   reviewNewGroup: "新增",
   reviewRemovedGroup: "删除",
+  // ── 引用解析与审核文案 ────────────────────────────────────────────────────────────
+
   mentionUnresolved: "参照したアセットは存在しないか削除されています。",
   mentionLooksLikeMissed:
     "参照のように見えますがアセットとして認識されませんでした。クリックして正式な参照に変換します。",
   mentionNUnrecognized: "{count} 个未识别",
   moderationCategoryHint: "既知のトリガーカテゴリ：{category}",
-  // セッション履歴と参照逆引き（2026-08-12）
+  // ── 资产栏与引用反查 ─────────────────────────────────────────────────────────────
+
   assetReferences: "使用箇所",
   assetReferenceCount: "参照",
   referenceSlots: "参照スロット",
@@ -6320,6 +6648,8 @@ const ja: Dict = {
   assetRefJumpToProduction: "制作ページへ移動",
   assetRefJumpToOrphan: "孤立物を表示",
   assetRefCrossProjectHint: "この参照は別プロジェクトにあります（対象：{project}）",
+  // ── 分镜遮挡与交付导出 ────────────────────────────────────────────────────────────
+
   blockingEmptyHint: "このショットにはまだ配置データがありません。",
   blockingAdd: "配置を追加",
   blockingClear: "配置をクリア",
@@ -6340,6 +6670,8 @@ const ja: Dict = {
   deliveryEditingProjectExportPending: "エクスポート中…",
   deliveryEditingProjectExportUnmapped: "ファイルに含まれない項目：{fields}",
   deliveryEditingProjectExportMissing: "エクスポート失敗 — メディア不足：{items}",
+  // ── 生成依据预览 ───────────────────────────────────────────────────────────────
+
   promptBasisPreviewButton: "生成根拠をプレビュー",
   promptBasisPreviewTitle: "生成根拠プレビュー",
   promptBasisPreviewClose: "閉じる",
@@ -6350,6 +6682,8 @@ const ja: Dict = {
   promptBasisPreviewRequirementConditional: "条件付き",
   promptBasisPreviewRequirementOptional: "可选",
   promptBasisPreviewRequirementForbidden: "禁止",
+  // ── 任务类型标签 ───────────────────────────────────────────────────────────────
+
   taskType_creative_document_generation: "クリエイティブ文書生成",
   taskType_story_bible_generation: "ストーリーバイブル生成",
   taskType_chapter_outline_generation: "章立てアウトライン生成",
@@ -6381,6 +6715,8 @@ const ja: Dict = {
   taskType_branch_design_generation: "分岐デザイン生成",
   taskType_branch_assembly: "分岐アセンブリ",
   taskType_production_operation: "制作オペレーション",
+  // ── 生产运行面板与扩展任务状态 ────────────────────────────────────────────────────────
+
   production_decision_card: "判定が必要です",
   production_decision_title: "今あなたの決定が必要なこと",
   production_decision_approve: "通过",
@@ -6414,6 +6750,8 @@ const ja: Dict = {
   state_blocked: "ブロック中",
   state_waiting: "等待中",
   state_approved: "承認済み",
+  // ── 游戏推广批量生产 ─────────────────────────────────────────────────────────────
+
   promoLoopRecipeTitle: "ループ設定",
   promoLoopRecipeHint:
     "このラウンドのマスター指示を確定します。画面は構造化された設定のみを送信し、プロンプトテンプレートは生成しません。",
@@ -6531,6 +6869,8 @@ const ja: Dict = {
   promoStage_keyframe: "キーフレーム",
   promoStage_track_prompt: "トラックプロンプト",
   promoStage_video: "视频",
+  // ── 交付墙与长视频交付 ────────────────────────────────────────────────────────────
+
   deliveryPageHint:
     "横画面と縦画面の候補を並べて確認し、クリップ属性で納品ステータスを絞り込み、最終版を採用します。",
   deliveryDeniedTitle: "納品ウォールにアクセスできません",
@@ -6659,6 +6999,8 @@ const ja: Dict = {
   promoPlanningClipPlanNext: "最後にクリップ計画を追記して確定します",
   promoPlanningLoadError: "この計画ドキュメントを読み込めませんでした。",
   promoPlanningGenerateFirst: "最初のクリップ計画を生成",
+  // ── 画布命名与导出文件名 ───────────────────────────────────────────────────────────
+
   canvasAspectSource_request: "リクエスト",
   canvasAspectSource_track: "トラック",
   canvasAspectSource_project: "プロジェクト",
@@ -6675,6 +7017,8 @@ const ja: Dict = {
   settingsExportFilenameTemplate: "エクスポートファイル名テンプレート",
   settingsExportFilenameHint:
     "プレースホルダー：{gameName}、{sequence}、{narrativeStyle}、{durationSec}、{aspect}、{locale}。画角は 16x9 または 9x16 と書き込まれます。",
+  // ── 三视图、导入与技能文件树 ─────────────────────────────────────────────────────────
+
   threeViewDerivePoses: "派生ポーズを生成",
   threeViewRederive: "重新派生",
   threeViewVideoReferenceWarning: "動画参照には三面図が使われ、3人が横並びに映る場合があります。",
@@ -6695,6 +7039,8 @@ const ja: Dict = {
   qaTypeOwnReply: "返信を入力…",
   branchSimulateReset: "リセット",
   feedbackStackAria: "フィードバック",
+  // ── 任务描述模板（其余条目） ─────────────────────────────────────────────────────────
+
   taskDesc_story_bible: "ストーリーバイブルを生成：{title}",
   taskDesc_chapter_outline: "章立てアウトラインを生成：{title}",
   taskDesc_chapter_outline_extend: "章立てアウトラインを拡張：{title}",
@@ -6725,6 +7071,8 @@ const ja: Dict = {
   taskDesc_promo_stage_composite: "ゲーム宣発クリップ {clip}：合成",
   taskDesc_promo_stage_overlay: "ゲーム宣発クリップ {clip}：オーバーレイ",
   taskDesc_promo_stage_delivery_gate: "ゲーム宣発クリップ {clip}：納品ゲート",
+  // ── 错误兜底页 ────────────────────────────────────────────────────────────────
+
   error_title: "エラーが発生しました",
   error_description: "予期しないエラーが発生しました。再試行するか、ホームページに戻ってください。",
   error_retry: "重试",
@@ -6732,7 +7080,8 @@ const ja: Dict = {
   error_refresh: "ページを更新",
   error_details: "エラー詳細",
 
-  // ── 視聴創作プラン (Audio-Visual Creative Plan) · T-E06-F01-041 ─────────────
+  // ── 视听创作方案（T-E06-F01-041） ────────────────────────────────────────────────
+
   creativePlanTitle: "视听创作方案",
   creativePlanStagesTitle: "制作ワークフローの段階",
   creativePlanStagePrepare: "准备",
@@ -6742,55 +7091,56 @@ const ja: Dict = {
   creativePlanStageCompose: "合成",
   creativePlanStageDeliver: "交付",
 
-  // Canvas node kind labels for 視聴創作プラン
+  // 画布节点类型标签（视听创作方案）
   canvasKindResource: "参考素材",
   canvasKindOperation: "操作ノード",
   canvasKindGate: "ゲート",
   canvasKindGroup: "グループ",
   canvasKindNote: "ノート",
 
-  // Native audio+video indicators
+  // 原生音视频标记
   nativeAudioLabel: "ネイティブAV",
   nativeAudioIndicator: "このノードはネイティブ音声出力を含みます（H3/Seedance）",
   legacyNodeLabel: "レガシー",
   legacyNodeIndicator: "レガシーノードタイプ—新しいグラフでは作成しないでください",
 
-  // Primary action labels
+  // 主操作标签
   generateNativeAV: "ネイティブAV生成",
   generateOperation: "执行操作",
   prepareMaterial: "准备素材",
   runGateCheck: "ゲートチェック実行",
 
-  // H3 mode labels
+  // H3 模式标签
   h3ModeFl2va: "H3 FL2VA",
   h3ModeRef2va: "H3 Ref2VA",
 
-  // Seedance 2.5 mode labels
+  // Seedance 2.5 模式标签
   seedanceModeText: "Seedance テキスト",
   seedanceModeReference: "Seedance 参考模式",
   seedanceModeEdit: "Seedance 编辑模式",
   seedanceModeExtend: "Seedance 延长模式",
 
-  // Model kind label
+  // 模型类型标签
   modelKindNativeAv: "ネイティブAV",
 
-  // Legacy tool markers
+  // 遗留工具标记
   legacyToolTts: "TTS（レガシー）",
   legacyToolLipsync: "リップシンク（レガシー）",
   legacyToolVoiceBinding: "音声バインディング（レガシー）",
 
-  // Native audio+video task descriptions
+  // 原生音视频任务描述模板
   taskDesc_native_av_generation: "ネイティブAVを生成：{name}",
   taskDesc_production_operation: "制作操作を実行：{name}",
   taskDesc_material_prepare: "素材を準備：{name}",
   taskDesc_gate_check: "ゲートチェックを実行：{name}",
 
-  // Task types
+  // 任务类型标签
   taskType_native_av_generation: "ネイティブAV生成",
   taskType_material_prepare: "素材准备",
   taskType_gate_check: "ゲートチェック",
 
-  // 作成ホーム・セッション履歴とソフトウェア（D-001/D-005/D-010/D-011/D-012）
+  // ── 首页壳与会话栏 ──────────────────────────────────────────────────────────────
+
   creationHomeSessionRail: "作成セッション",
   creationHomeOpenHistory: "セッション履歴を開く",
   creationHomeCloseHistory: "セッション履歴を閉じる",
@@ -6815,13 +7165,15 @@ const ja: Dict = {
   creationHomeWorkspacePlaceholder: "最初の生成を始めましょう。結果はここに表示されます。",
   creationHomeBackToCreate: "作成ホームに戻る",
 
-  // --- Creation workspace (T-E06-F02-032) ----------------------------------
+  // ── 创作工作区（T-E06-F02-032） ─────────────────────────────────────────────────
+
   creationWorkspaceRestoring: "セッションを復元しています…",
   creationWorkspaceRestoreFailed: "このセッションを復元できませんでした。",
   creationWorkspaceRetryRestore: "復元を再試行",
   creationWorkspaceTimelinePlaceholder: "リクエストと候補がここに表示されます。",
 
-  // --- Generation composer (T-E06-F03-033) ---------------------------------
+  // ── 生成器：基础参数与冲突（T-E06-F03-033） ───────────────────────────────────────────
+
   generationComposerModalityLabel: "モダリティ",
   generationComposerModalityImage: "画像生成",
   generationComposerModalityVideo: "動画生成",
@@ -6902,7 +7254,7 @@ const ja: Dict = {
   generation_edit_target_required: "このモードには編集対象の参照が必要です。",
   generation_extend_source_required: "延長には編集対象か参照動画が必要です。",
 
-  // --- Scope shelf and locked chip (T-E06-F04-034) --------------------------
+  // ── 创作范围选择（T-E06-F04-034） ────────────────────────────────────────────────
   creationScopeShelfHeading: "既存のプロジェクト",
   creationScopePrivateCard: "プライベート作成",
   creationScopeLastActivity: "最終アクティビティ {date}",
@@ -6912,10 +7264,12 @@ const ja: Dict = {
   creationScopeOpenProject: "プロジェクトを開く",
   creationScopeOpenProjectAria: "プロジェクト {name} を開く",
 
-  // --- Creation home visual redesign (20260912: hero + glass card + chips) ---
+  // ── 首页视觉改版 ───────────────────────────────────────────────────────────────
+
   creationHeroTitle: "物語を、動く映像に。",
   creationHeroTagline: "ローカル MiniMax H3 が映像と音を同時生成 — 一文がワンショットになる。",
-  // --- Creation composer redesign (2026-09-24: model catalog + routes + slots) ---
+  // ── 创作台：空间、记录与草稿 ─────────────────────────────────────────────────────────
+
   creationViewWorkspace: "制作",
   creationViewSpace: "マイスペース",
   creationSpaceTitle: "マイスペース",
@@ -6967,6 +7321,8 @@ const ja: Dict = {
   creationFailureDetails: "技術詳細",
   creationTimelineRetry: "再試行",
   creationTimelineExtendUnsupported: "現在のモデルは動画延長に対応していません",
+  // ── 生成器：档位、打磨与模型目录 ───────────────────────────────────────────────────────
+
   sidebarCollapse: "サイドバーを折りたたむ",
   sidebarExpand: "サイドバーを展開",
   creationHomeRailSearchOpen: "セッションを検索",
@@ -7050,7 +7406,8 @@ const ja: Dict = {
   generationComposerMentionEmpty:
     "参照できる素材がまだありません。先にファイルをアップロードするか、アセットライブラリから追加してください。",
 
-  // --- Asset picker (T-E06-F06-036) ------------------------------------------
+  // ── 资产选择器（T-E06-F06-036） ─────────────────────────────────────────────────
+
   assetPickerHeading: "アセットピッカー",
   assetPickerTabPrivate: "プライベート資産",
   assetPickerTabProject: "プロジェクト資産",
@@ -7065,7 +7422,8 @@ const ja: Dict = {
   assetPickerRoleSelectAria: "{id} の参照役割",
   assetPickerAddReference: "参照として追加",
 
-  // --- Creation timeline and candidate cards (T-E06-F07-037) -----------------
+  // ── 创作时间线与候选卡（T-E06-F07-037） ─────────────────────────────────────────────
+
   creationTimelineHeading: "生成リクエスト",
   creationTimelineEmpty: "リクエストはまだありません——生成を送信するとここに表示されます。",
   creationTimelineLoadMore: "前のリクエストを読み込む",
@@ -7106,7 +7464,8 @@ const ja: Dict = {
   creationTimelineCandidateQuarantined: "隔離済み",
   creationTimelineCandidateDeleted: "削除済み",
 
-  // --- Asset inspector (T-E06-F08-038) ----------------------------------------
+  // ── 资产检查器（T-E06-F08-038） ─────────────────────────────────────────────────
+
   creationInspectorHeading: "資産の詳細",
   creationInspectorEmpty: "詳細を表示する資産を選択してください。",
   creationInspectorMetadataHeading: "详细信息",
@@ -7139,7 +7498,11 @@ const ja: Dict = {
   creationInspectorRemoveConfirm: "削除を確認しますか？",
   creationInspectorRemoveCancel: "保持する",
 
+  // ── 反馈与通知 ────────────────────────────────────────────────────────────────
+
   feedbackLabel: "通知",
+  // ── 错误兜底文案 ───────────────────────────────────────────────────────────────
+
   errorBoundaryTitle: "エラーが発生しました",
   errorBoundaryMessage:
     "このセクションでレンダリングエラーが発生しました。ページを再読み込みするか、再試行してください。",
@@ -7165,7 +7528,8 @@ const ja: Dict = {
   failedToSaveStorageRoot: "ストレージルートの保存に失敗しました",
   failedToClearStorage: "ストレージのクリアに失敗しました",
 
-  /* ── 分類済み API 接続（D-001/D-002/D-003/D-009） ───────────────────── */
+  // ── 分类后的 API 连接 ──────────────────────────────────────────────────────────
+
   connectionKind_text: "テキスト",
   connectionKind_image: "图像",
   connectionKind_video: "视频",
@@ -7284,6 +7648,8 @@ const ja: Dict = {
   connectionsTransport_vidu_video: "Vidu 视频",
   connectionsTransport_dashscope_video: "通义万相视频",
   connectionsTransport_generic_tts: "通用语音合成",
+  // ── 连续性错误码与补救动作 ──────────────────────────────────────────────────────────
+
   continuityError_ambiguous_identity: "{name} は複数のアセットに一致するため、視覚参照が曖昧です。",
   continuityErrorAction_ambiguous_identity:
     "重複アセットを統合するか、別名を変更してから生成してください。",
@@ -7576,7 +7942,9 @@ const ja: Dict = {
   continuityAuditDeterminism_unverifiable: "証明不能、確認が必要",
 };
 
+/** locale → 整份字典；`provider.tsx` 按它取当前语言的 `t`。 */
 export const DICTIONARIES: Record<Locale, Dict> = { en, zh, ja };
+/** 语言切换入口的候选列表（登录页、账号菜单、通用设置共用）；`label` 用该语言自身的写法。 */
 export const LOCALES: { value: Locale; label: string }[] = [
   { value: "en", label: "English" },
   { value: "zh", label: "中文" },

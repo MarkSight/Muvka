@@ -1,6 +1,31 @@
+/**
+ * 资产库页媒体预览的一致性 tripwire：锁定「图片/视频预览一律走共享 lightbox 与共享卡片」。
+ *
+ * 为什么读源码而不是渲染：这是页面级 owner 的接线，渲染要跑通 react-query、i18n 和
+ * 媒体路由；这里只关心调用形态（谁调谁、不再手写什么），源码文本断言更直接，也更容易
+ * 定位回归。
+ * 切片只认代码边界（`function X` 起到下一个顶层函数前），不认注释文本：早前拿注释文本
+ * 当锚点，注释译成中文后 `indexOf` 返回 -1，切片退化成扫到文件尾、断言跟着变宽。
+ * 守护的契约：预览、派生行、批处理与选择都走共享模块，页面不再各写一套。带日期的
+ * 回归条目对应 docs/fixlog/20260621-资产清单展示对齐资产页.md 与
+ * docs/fixlog/20260623-制作页资产卡片处理入口不一致.md。
+ */
+
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+
+/**
+ * 取 `function <声明>` 之后到下一个顶层函数声明之前的源码。
+ *
+ * 用代码边界当锚点：注释里的分节线改措辞就会失配，而失配时 `indexOf` 返回 -1，
+ * `slice` 会一路取到文件末尾，断言会悄悄变宽。
+ */
+function functionSlice(source: string, declaration: string): string {
+  const start = source.indexOf(declaration);
+  const end = source.indexOf("\nfunction ", start + 1);
+  return source.slice(start, end === -1 ? undefined : end);
+}
 
 describe("assets media preview consistency", () => {
   const source = readFileSync(fileURLToPath(new URL("./page.tsx", import.meta.url)), "utf8");
@@ -15,10 +40,7 @@ describe("assets media preview consistency", () => {
   );
 
   it("delegates image and video previews to the shared uncropped viewport", () => {
-    const lightbox = source.slice(
-      source.indexOf("function AssetLightbox"),
-      source.indexOf("/** Compact single-row cross-project importer"),
-    );
+    const lightbox = functionSlice(source, "function AssetLightbox");
     expect(lightbox).toContain("<SharedMediaLightbox");
     expect(lightbox).toContain("preview.prompt");
     expect(lightbox).toContain("preview.name");
@@ -42,10 +64,7 @@ describe("assets media preview consistency", () => {
   });
 
   it("lets generated asset images and videos open the shared lightbox", () => {
-    const card = source.slice(
-      source.indexOf("function AssetCard"),
-      source.indexOf("function StateChip"),
-    );
+    const card = functionSlice(source, "function AssetCard");
 
     expect(card).toContain("onClick={media.src ? () => onOpenPreview() : undefined}");
     expect(source).toContain("assetLightboxPreview(asset, ratio)");
@@ -63,10 +82,7 @@ describe("assets media preview consistency", () => {
   });
 
   it("keeps asset card media in the shared bounded preview rail", () => {
-    const card = source.slice(
-      source.indexOf("function AssetCard"),
-      source.indexOf("function StateChip"),
-    );
+    const card = functionSlice(source, "function AssetCard");
 
     expect(card).toContain("<AdaptiveMediaRail");
     expect(card).toContain("items-stretch");
@@ -77,10 +93,7 @@ describe("assets media preview consistency", () => {
   });
 
   it("regression: asset cards blur intro and prompt text with a two-line prompt clamp（2026-06-21）", () => {
-    const card = source.slice(
-      source.indexOf("function AssetCard"),
-      source.indexOf("function StateChip"),
-    );
+    const card = functionSlice(source, "function AssetCard");
 
     expect(card).toContain("<AssetCardProcessing");
     expect(processingSource).toContain("t.assetDescriptionLabel");
@@ -91,10 +104,7 @@ describe("assets media preview consistency", () => {
   });
 
   it("uses the shared asset-card processing owner", () => {
-    const card = source.slice(
-      source.indexOf("function AssetCard"),
-      source.indexOf("function StateChip"),
-    );
+    const card = functionSlice(source, "function AssetCard");
 
     expect(card).toContain("<AssetCardProcessing");
     expect(card).not.toContain("saveAndRegenerate");
@@ -102,10 +112,7 @@ describe("assets media preview consistency", () => {
   });
 
   it("regression: derived asset thumbnails use the shared 16:9 asset frame（2026-06-23）", () => {
-    const card = source.slice(
-      source.indexOf("function AssetCard"),
-      source.indexOf("function StateChip"),
-    );
+    const card = functionSlice(source, "function AssetCard");
     const sharedSource = readFileSync(
       fileURLToPath(new URL("../../../../components/AssetDerivedRows.tsx", import.meta.url)),
       "utf8",
@@ -134,10 +141,7 @@ describe("assets media preview consistency", () => {
   });
 
   it("wires base and derived candidates into the same lightbox preview path", () => {
-    const card = source.slice(
-      source.indexOf("function AssetCard"),
-      source.indexOf("function StateChip"),
-    );
+    const card = functionSlice(source, "function AssetCard");
 
     expect(card).toContain('candidateLightboxPreview(candidate, asset.name, "image", ratio)');
     expect(card).toContain("<AssetDerivedRows");

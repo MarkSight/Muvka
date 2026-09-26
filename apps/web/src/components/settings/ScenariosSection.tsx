@@ -1,5 +1,20 @@
 "use client";
 
+/**
+ * 设置 → 场景页签的 owner：配置场景组成（菜单/阶段、停靠面板、注入技能、入口页、agent 角色提示词），
+ * 并决定它是否发布到项目创建入口。
+ *
+ * 数据来源：场景列表与技能列表两个查询（query key 为 `scenarios`、`skills`）；保存、删除、发布切换后
+ * 只失效场景列表。
+ * 内置场景以覆盖行形式编辑（`builtin && overridden`），重置 = 删除覆盖行、回到代码里的默认值。
+ * 不变量：工作流五段文本（对象关系、阶段节点、阶段边、能力绑定、评审门）在保存前必须经
+ * `parseWorkflowText` 解析、再经 `validateWorkflowDraft` 校验，否则 `onSave` 不得被调起；
+ * 被 `apps/web/src/components/settings/ScenariosSection.test.ts` 按源码文本扫描，新建/编辑/发布
+ * 三条路径必须继续带上 `objectGraph`、`stageGraph`、`capabilityBindings`、`reviewGates` 四个字段，
+ * 并保留 `const { builtin, overridden, available, entryStage, id, ...config }` 这行解构。
+ * 边界：技能是否存在、provider 能力等只有服务端能判的事不在这里预检，失败按路由返回的错误显示。
+ */
+
 import { useConfirm } from "@/components/ConfirmDialog";
 import { api } from "@/lib/api";
 import { invalidateQuery } from "@/lib/client/queryInvalidation";
@@ -43,11 +58,10 @@ type WorkflowDraftFields = Pick<
 >;
 
 /**
- * Settings → Scenarios: the admin surface where scenario compositions are
- * configured (menus/stages, docked panel, injected skills, entry page, agent
- * role prompt) and published to the project-creation entry. Builtin scenarios
- * are edited as override rows shadowing the code defaults; reset removes the
- * override.
+ * 设置 → 场景：场景组合的管理界面。
+ *
+ * `editing` 为 null 时渲染列表；非 null 时整页换成 `ScenarioEditor`，此时 `editing.id` 为 null 表示
+ * 新建（POST），否则是编辑覆盖行（PUT）。列表与编辑器不同时出现，所以编辑器可以放心用挂载时的初值。
  */
 export function ScenariosSection() {
   const { t } = useI18n();
@@ -67,7 +81,7 @@ export function ScenariosSection() {
     queryFn: () => api<{ skills: { name: string; enabled?: boolean }[] }>("/api/skills"),
   });
 
-  // invalidateQuery returns the invalidation thunk itself (built for onSuccess).
+  // invalidateQuery 返回的就是失效动作本身（为 onSuccess 设计），这里直接拿来用。
   const refresh = invalidateQuery(queryClient, ["scenarios"]);
 
   const save = useMutation({
@@ -91,6 +105,8 @@ export function ScenariosSection() {
     },
   });
 
+  // 发布开关只改 `published`：`builtin`、`overridden`、`available`、`entryStage` 是列表派生出来的
+  // 展示字段（服务端也认不出来），先摘掉再展开，body 才是纯配置。
   const publishToggle = useMutation({
     mutationFn: (scenario: ScenarioSummaryDto) => {
       const { builtin, overridden, available, entryStage, id, ...config } = scenario;
@@ -266,11 +282,22 @@ export function ScenariosSection() {
   );
 }
 
+/** 阶段 id 转展示文案：先按 `STAGE_CAPABILITIES` 的字典键查，查不到（自定义阶段）就原样显示 id。 */
 function stageLabel(stageId: string, t: Record<string, string>): string {
   const capability = STAGE_CAPABILITIES.find((stage) => stage.id === stageId);
   return (capability && t[capability.labelKey]) || stageId;
 }
 
+/**
+ * 场景编辑器：整页表单一，草稿只在本地，点「保存」才交给 `onSave`。
+ *
+ * `draft` 只在挂载时取一次初值，切换被编辑的场景要靠重新挂载（列表与编辑器互斥，天然满足）。
+ * `skills` 只传已启用的技能；技能列表为空 = 全部技能（`scopedSkillSource` 对空列表放行整个技能源），
+ * 所以「全部技能」勾选框只做清空，不能取消勾选。
+ * `entryStageId` 为 null 表示「第一个阶段」（服务端与 `projectEntryHref` 同口径），因此空选项显示的
+ * 是 `stages[0]` 的名字，而不是「无入口」。
+ * 保存前 `buildDraft` 先解析五段文本再校验跨引用，任一步失败只显示错误、不调 `onSave`。
+ */
 function ScenarioEditor({
   draft: initial,
   skills,
@@ -615,6 +642,7 @@ function ScenarioEditor({
   );
 }
 
+/** 工作流文本区：受控的多行文本框，只透传文本，解析与校验由 `parseWorkflowText` 负责。 */
 function WorkflowTextArea({
   label,
   value,
@@ -642,12 +670,17 @@ function WorkflowTextArea({
   );
 }
 
+/** 对象关系序列化：每行 `from | to | type`，列顺序必须与 `parseWorkflowText` 的解析顺序一致。 */
 function serializeRelations(graph: ScenarioObjectGraph): string {
   return graph.relations
     .map((relation) => joinParts(relation.from, relation.to, relation.type))
     .join("\n");
 }
 
+/**
+ * 阶段节点序列化：每行 `id | type | label | 输入对象 | 输出对象 | 动作 | 评审门`（逗号分隔列表，
+ * 末列可为空）。`parallel` 与 `when` 不在这套文本格式里，解析时固定回 false/null。
+ */
 function serializeNodes(graph: ScenarioStageGraph): string {
   return graph.nodes
     .map((node) =>
@@ -664,10 +697,12 @@ function serializeNodes(graph: ScenarioStageGraph): string {
     .join("\n");
 }
 
+/** 阶段边序列化：每行 `from | to`；`condition` 不在文本格式里，解析时固定回 null。 */
 function serializeEdges(graph: ScenarioStageGraph): string {
   return graph.edges.map((edge) => joinParts(edge.from, edge.to)).join("\n");
 }
 
+/** 能力绑定序列化：每行 `节点 id | 技能槽 | 任务类型 | provider 类别`（后三列逗号分隔）。 */
 function serializeBindings(bindings: ScenarioCapabilityBinding[]): string {
   return bindings
     .map((binding) =>
@@ -681,6 +716,10 @@ function serializeBindings(bindings: ScenarioCapabilityBinding[]): string {
     .join("\n");
 }
 
+/**
+ * 评审门序列化：每行 `id | 名称 | 对象列表 | 必须先于的阶段列表`。
+ * `approvers`、`timeoutHours`、`autoApproveOnTimeout`、`conditions` 不在文本格式里，解析时回固定默认值。
+ */
 function serializeReviewGates(gates: ScenarioReviewGate[]): string {
   return gates
     .map((gate) =>
@@ -689,10 +728,18 @@ function serializeReviewGates(gates: ScenarioReviewGate[]): string {
     .join("\n");
 }
 
+/** 文本格式的列分隔符；列的含义由调用它的各个 `serialize*` 决定。 */
 function joinParts(...parts: string[]): string {
   return parts.join(" | ");
 }
 
+/**
+ * 把五段文本解析成工作流字段；对象的勾选来自入参，不在文本里。
+ *
+ * 每行的列数下限与枚举取值在各自的 `parse` 回调里判；只要有一行不合法就整体返回 `{error}`，
+ * 界面直接显示这条错误。`parallel`、`when`、`condition`、评审门审批人等文本格式未覆盖的字段一律
+ * 回落到固定默认值——保存按这份结果整段覆盖，界面里没有它们的编辑入口。
+ */
 function parseWorkflowText(input: {
   objectGraph: ScenarioObjectGraph;
   relationsText: string;
@@ -794,6 +841,13 @@ function parseWorkflowText(input: {
   };
 }
 
+/**
+ * 逐行解析的公共骨架：跳过空行与 `#` 开头的行，按 `|` 切列并 trim。
+ *
+ * 前 `minParts` 列必须都存在且非空，多出的列交给 `parse`（例如列尾允许留空的评审门 id）。
+ * 任一行不合法就整体失败：保存是原子的，不做部分解析。
+ * 错误文本里的行号是跳过空行与 `#` 行之后的序号，与编辑器里看到的行号不一定一致。
+ */
 function parseLines<T>(
   text: string,
   minParts: number,
@@ -817,6 +871,7 @@ function parseLines<T>(
   return { value };
 }
 
+/** 逗号分隔的内联列表（如 `lesson,slide`）切分：去空白、丢空项，空串得到空数组。 */
 function splitList(value: string): string[] {
   return value
     .split(",")
@@ -824,6 +879,12 @@ function splitList(value: string): string[] {
     .filter(Boolean);
 }
 
+/**
+ * 保存前的引用校验：对象 id、关系两端、节点引用的对象与边、能力绑定的节点、评审门的对象与节点引用。
+ *
+ * 返回第一条命中的字典文案，`null` 表示通过。这里只是省一次往返的预检，权威在服务端
+ * `saveScenarioConfig`（它还查 stage id 合法性与重复、入口 stage、绑定的任务类型）。
+ */
 function validateWorkflowDraft(draft: ScenarioConfigUpdate, t: Dict): string | null {
   if (findUnknownObjectIds(draft.objectGraph).length > 0) return t.scenarioErrUnknownObject;
   if (findBrokenObjectRelations(draft.objectGraph).length > 0) return t.scenarioErrBrokenRelation;
@@ -845,20 +906,27 @@ function validateWorkflowDraft(draft: ScenarioConfigUpdate, t: Dict): string | n
   return null;
 }
 
+/** 关系类型守卫，取值域来自 shared 的 `CREATIVE_OBJECT_RELATIONS`。 */
 function isRelation(value: string): value is ScenarioObjectRelation["type"] {
   return CREATIVE_OBJECT_RELATIONS.includes(value as ScenarioObjectRelation["type"]);
 }
 
+/** 节点类型守卫，取值域来自 shared 的 `WORKFLOW_NODE_TYPES`。 */
 function isNodeType(value: string): value is ScenarioStageGraph["nodes"][number]["type"] {
   return WORKFLOW_NODE_TYPES.includes(value as ScenarioStageGraph["nodes"][number]["type"]);
 }
 
+/** 节点动作守卫，取值域来自 shared 的 `CREATIVE_OBJECT_ACTIONS`。 */
 function isAction(value: string): value is ScenarioStageGraph["nodes"][number]["actions"][number] {
   return CREATIVE_OBJECT_ACTIONS.includes(
     value as ScenarioStageGraph["nodes"][number]["actions"][number],
   );
 }
 
+/**
+ * provider 类别守卫。取值域是这里写死的四个字面量，与 shared 的 `CONNECTION_KINDS` 重复，
+ * 新增类别时两处都要改（schema 那边是 `z.enum`，写错会在保存时报无效输入）。
+ */
 function isProviderKind(
   value: string,
 ): value is ScenarioCapabilityBinding["providerKinds"][number] {

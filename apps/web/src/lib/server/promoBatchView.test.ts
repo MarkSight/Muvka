@@ -1,3 +1,11 @@
+/**
+ * `promoBatchView` 的用例：批次视图与循环对账报告。
+ *
+ * 两个批次口径贯穿全文：老批次 `params` 只有 `count`，对账按 `stage` 逐环节判定；新批次
+ * `params` 带 `productionRunId` 与 `pipelineVersion: "2.0"`，走 production run 与证据判定
+ * （`checks[].evidenceFrames`）。夹具只预置批次行，任务行按用例用 `addReconciliationTask` 追加。
+ */
+
 import { fileURLToPath } from "node:url";
 import {
   createDb,
@@ -178,7 +186,8 @@ describe("E-05 production run id display", () => {
 
   it("shows evidence status for new-style batch in loop reconciliation", () => {
     const db = makeDb({ count: 2, productionRunId: "run_2", pipelineVersion: "2.0" });
-    // Add a delivery_gate_check task with uncertain checks (E-05 style)
+    // 一条 delivery_gate_check 任务带 uncertain 判定（E-05 的 payload 形状），
+    // 另一条全 pass；下面断言两条的 evidenceStatus 必须分别映射成 uncertain 与 pass
     addReconciliationTask(db, {
       clipId: "clip_0",
       stage: "delivery_gate",

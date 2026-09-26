@@ -1,3 +1,16 @@
+/**
+ * 媒体素材清单、能力 profile、生成快照与质量证据的 schema 守护。
+ *
+ * 守护的契约：一个主体可由多张图承载、一张图可挂多个主体，绝不强制 1:1；manifest 校验
+ * 要求实存的 revision 与非空 contentHash；mode 与素材组合非法时直接拒收，不做静默修补；
+ * 快照 canonicalHash 只看内容（URL 里的签名 token 不参与），素材身份与顺序稳定；
+ * `providerDurationSec` 允许 -1（交给 provider 自动定长），域内 `targetDurationMs` 必须为正；
+ * `submission_unknown` 与 `failed` 是两种终态；GenerationIntent 原地扩展，旧 payload 里的
+ * `mode`/`planRef`/`groupId` 解析为 null；质量证据不确定时绝不判 pass，
+ * `canGatePassOnEvidence` 要求候选 hash 与必需证据种类都对上；修复提案必须有受影响目标，
+ * 未知预算要显式声明才放行。
+ * fixture 取值（`sha256_aaaa…`、`1757100000000`、`prof_h3_cloud` 等）是固定字面量，无随机与时钟依赖。
+ */
 import { describe, expect, it } from "vitest";
 import { GenerationIntentSchema } from "../generationIntent.js";
 import {
@@ -18,9 +31,7 @@ import {
   validateRepairProposal,
 } from "../productionQuality.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
+// ── fixture：素材、profile、快照与证据的固定输入 ────────────────────────
 
 function material(overrides?: Partial<MaterialRef> & Record<string, unknown>): MaterialRef {
   return {
@@ -110,9 +121,7 @@ function snapshot(overrides?: Partial<GenerationSnapshot> & Record<string, unkno
   return { ...base, ...overrides } as GenerationSnapshot;
 }
 
-// ---------------------------------------------------------------------------
-// Material manifests — subjects and image indices are never forced 1:1
-// ---------------------------------------------------------------------------
+// ── 素材清单：主体与图片下标不强制 1:1 ──────────────────────────────────
 
 describe("material manifest", () => {
   it("allows one subject carried by several images and one image with several subjects", () => {
@@ -241,9 +250,7 @@ describe("material manifest", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Capability profiles
-// ---------------------------------------------------------------------------
+// ── 能力 profile ─────────────────────────────────────────────────────────
 
 describe("capability profile", () => {
   it("accepts an H3 cloud profile and keeps health separate from the contract", () => {
@@ -297,9 +304,7 @@ describe("capability profile", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Mode/material mixtures — illegal mixes are rejected, never silently repaired
-// ---------------------------------------------------------------------------
+// ── mode 与素材的组合：非法组合直接拒收，不做静默修补 ────────────────────
 
 describe("mode/material compatibility", () => {
   it("rejects frame references on text and reference modes", () => {
@@ -356,9 +361,7 @@ describe("mode/material compatibility", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Snapshots — stable ordering, URL tokens ignored, media identity preserved
-// ---------------------------------------------------------------------------
+// ── 快照：顺序稳定、URL token 不参与哈希、媒体身份保真 ───────────────────
 
 describe("generation snapshot canonical hash", () => {
   it("retains both semantic and provider roles plus transported subject bindings", () => {
@@ -478,9 +481,9 @@ describe("generation snapshot canonical hash", () => {
         materials: [material()],
       }).ok,
     ).toBe(true);
-    // domain target always positive
+    // 域内的目标时长必须为正
     expect(snapshot().parameters.targetDurationMs).toBeGreaterThan(0);
-    // provider -1 (auto) is a provider-parameter, expressed only in the snapshot
+    // provider 侧的 -1 表示自动定长：属于 provider 参数，只体现在快照里
     const autoDuration = snapshot({
       parameters: { ...snapshot().parameters, providerDurationSec: -1 },
     });
@@ -492,9 +495,7 @@ describe("generation snapshot canonical hash", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Generation outcome branches
-// ---------------------------------------------------------------------------
+// ── 生成结果的分支 ───────────────────────────────────────────────────────
 
 describe("generation outcome", () => {
   it("keeps submission_unknown distinct from failed", () => {
@@ -507,9 +508,7 @@ describe("generation outcome", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// GenerationIntent — extended in place, legacy parses unchanged
-// ---------------------------------------------------------------------------
+// ── GenerationIntent 原地扩展：旧数据解析结果不变 ────────────────────────
 
 describe("generation intent extension", () => {
   it("still parses legacy intents without the new fields", () => {
@@ -537,9 +536,7 @@ describe("generation intent extension", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Quality evidence — uncertain never resolves to pass
-// ---------------------------------------------------------------------------
+// ── 质量证据：不确定绝不判为通过 ─────────────────────────────────────────
 
 function evidence(overrides?: Record<string, unknown>) {
   return {
@@ -659,9 +656,7 @@ describe("quality evidence", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Repair proposals — bounded, evidenced, budget-honest
-// ---------------------------------------------------------------------------
+// ── 修复提案：有界、有证据、预算如实说明 ─────────────────────────────────
 
 describe("repair proposal", () => {
   const base = {

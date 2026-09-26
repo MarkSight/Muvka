@@ -1,20 +1,17 @@
 /**
- * Decides whether the chat scroll container should jump to the bottom.
+ * 判断聊天滚动容器该不该跟到底部。
  *
- * Two regressions this guards against:
- *  - On first render (mounting or switching to a conversation) scrollTop is 0,
- *    so the "near the bottom" distance check below would be huge and we'd leave
- *    the view pinned at the TOP — the user returns to a chat and sees its oldest
- *    message instead of the latest. First render must always jump to the bottom.
- *  - During streaming we must NOT hijack the scroll if the user has scrolled up
- *    to read earlier messages; only stick to the bottom when already near it.
+ * 这里要挡的两个回归：
+ *  - 首次渲染（挂载、切到某个会话）时 `scrollTop` 还是 0，按「离底部够近」判定必然不成立，
+ *    视图会停在顶部——用户回到会话看到的是最早那条消息。首次渲染一律跳到底。
+ *  - 流式输出期间不得抢用户的滚动位置：只有人本来就贴着底部时才继续跟。
  */
 export function shouldStickToBottom(params: {
   firstRender: boolean;
   scrollHeight: number;
   scrollTop: number;
   clientHeight: number;
-  /** how close to the bottom (px) still counts as "following along" */
+  /** 距底部多少 px 之内仍算「正在跟读」 */
   threshold?: number;
 }): boolean {
   if (params.firstRender) return true;
@@ -23,9 +20,11 @@ export function shouldStickToBottom(params: {
 }
 
 /**
- * Distinguishes a real user scroll from the scroll event caused by our own
- * `scrollTo` call. The caller supplies the short-lived source marker from its
- * wheel/touch handler; this module stays independent of DOM events.
+ * 区分「用户自己滚开」和「我们自己 `scrollTo` 触发的滚动事件」。
+ *
+ * 跟随只用一次性 `scrollTo` 完成：不做 transform 平移内容层（滚动条会和内容对不上），也不每帧
+ * 写 `scrollTop`（那会盖掉用户的手滚）；要不要跟由上面的阈值决定，所以这里只需认出自己制造的那次
+ * 滚动事件。调用方在自己调 `scrollTo` 前打一个短命标记，滚动事件结束后清掉；本模块不碰 DOM 事件。
  */
 export function isUserInitiatedScrollPause(params: {
   distanceFromBottom: number;

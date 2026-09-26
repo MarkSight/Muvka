@@ -1,3 +1,18 @@
+/**
+ * `LlmClient` 的 Vercel AI SDK 实现：把内部消息格式转成 SDK 的 ModelMessages 发出去，
+ * 再把 SDK 的结果归一化成 `LlmResponse`（文本、工具调用、用量、结束原因）。
+ *
+ * 数据通道：`AgentSession` / 宿主 `llm.ts` → 本模块 → provider SDK；生命周期摘要回到
+ * `input.onLifecycleEvent`（审计用途，观察者抛错不影响调用）。
+ * 支持 SDK 能接的任何 provider（OpenAI 兼容、Anthropic、DeepSeek、Kimi/Moonshot、OpenRouter…）。
+ * 缓存标记映射成 Anthropic 的 `cacheControl` provider 选项；OpenAI 兼容的 provider 对稳定前缀
+ * 自动缓存，标记在那里被忽略。
+ * 边界：本模块不管超时、预算与重试（`input.abortSignal` 由调用方给，预算在 `session.ts` / `llm.ts`），
+ * 也不决定用哪个模型（`resolveModel` 由宿主注入）。Qwen 兼容分支见下方 `qwenCompatibilityOptions`。
+ * 处理顺序：消息映射（`toModelMessages`）→ 请求（`AiSdkClient.call` / `.stream`）→ 结果归一化
+ * （工具入参、finishReason、用量、思考回放）→ 生命周期摘要（`createLlmLifecycleEmitter`）。
+ */
+
 import {
   type ImagePart,
   type LanguageModel,
@@ -24,16 +39,16 @@ import type {
   ToolCall,
 } from "./types.js";
 
+// ── 客户端 ──────────────────────────────────────────────────────────────────
+
 /**
- * LlmClient implementation on the Vercel AI SDK. Works with any provider the
- * SDK supports (OpenAI-compatible, Anthropic, DeepSeek, Kimi/Moonshot,
- * OpenRouter…). Cache markers map to Anthropic cacheControl provider options;
- * OpenAI-compatible providers cache automatically on stable prefixes, so the
- * markers are simply ignored there.
+ * AI SDK 之上的 `LlmClient`。`resolveModel` 由宿主注入，把 `LlmCallInput.model`（模型引用）
+ * 解析成 SDK 的 `LanguageModel`；传 `undefined` 表示用宿主当前的默认模型。
  */
 export class AiSdkClient implements LlmClient {
   constructor(private readonly resolveModel: (model?: string) => LanguageModel) {}
 
+  /** 把序列化工具转成 SDK 的 tool 定义，入参 schema 经 `jsonSchema` 原样透传。 */
   private buildTools(input: LlmCallInput): Record<string, ReturnType<typeof tool>> {
     const tools: Record<string, ReturnType<typeof tool>> = {};
     for (const t of input.tools) {
@@ -45,6 +60,16 @@ export class AiSdkClient implements LlmClient {
     return tools;
   }
 
+  /**
+   * 一次性调用：等完整结果再返回，不发增量。
+   *
+   * 请求参数：`input.model` 交给 `resolveModel` 解析；`input.maxOutputTokens` 由调用方先夹好
+   * （`clampOutputTokens`），这里直接传给 SDK；`input.abortSignal` 原样交给 SDK，取消即中断请求；
+   * `stopWhen` 固定为 1 步，所以一次调用不会内部多轮。
+   * 兼容分支：provider 报「不支持 `tool_choice` / 缺 `tool-call-parser`」这类错时，改用 DSML 文本协议
+   * 重试一次；其余错误直接抛（先发一条 `error` 生命周期摘要）。
+   * 失败语义：这里不做错误分类，调用方按 `errorCodeForFinishReason` 处理 `finishReason`。
+   */
   async call(input: LlmCallInput): Promise<LlmResponse> {
     const lifecycle = createLlmLifecycleEmitter(input);
     const tools = this.buildTools(input);
@@ -129,9 +154,12 @@ export class AiSdkClient implements LlmClient {
   }
 
   /**
-   * Streaming variant of `call`: same request/response contract, but text and
-   * reasoning (e.g. deepseek-reasoner thinking) are surfaced incrementally
-   * through the handlers while the full response is still returned at the end.
+   * 流式调用：文本与思考增量经 handlers 实时回调，结束时仍返回完整 `LlmResponse`。
+   *
+   * 事件顺序：`call_start` → 每个增量一次 `onTextDelta` / `onReasoningDelta` → `call_end`；
+   * 失败发 `error`，被取消时 `onAbort` 发 `error(cancelled)`。与 `call` 同一套请求参数与
+   * DSML 兼容重试。回调出去的是过滤后的文本：思考块与 DSML 工具协议在过滤器里就被拦下，
+   * 所以 UI 不会看到中间协议文本。
    */
   async stream(input: LlmCallInput, handlers: LlmStreamHandlers): Promise<LlmResponse> {
     const lifecycle = createLlmLifecycleEmitter(input);
@@ -212,9 +240,8 @@ export class AiSdkClient implements LlmClient {
           toolCalls.push(call);
           lifecycle.emitToolSummary(call);
         } else if (part.type === "error") {
-          // A call to a tool outside the current (policy-filtered) set must not
-          // kill the turn. Surface it as a tool call so the registry returns a
-          // recoverable "unknown_tool" result and the model can adapt next round.
+          // 模型调了当前（策略过滤后的）工具集之外的工具，不能因此废掉整轮：把它当成一次工具调用回放，
+          // 工具层会给出可恢复的 `unknown_tool` 结果，模型下一轮自己改。
           const recoverableTool = recoverableToolNameFromError(part.error);
           if (recoverableTool) {
             const call = {
@@ -276,18 +303,41 @@ export class AiSdkClient implements LlmClient {
   }
 }
 
+// ── Qwen 文本协议兼容 ────────────────────────────────────────────────────────────
+
+/**
+ * 本地 Qwen/vLLM 的文本工具协议标记。`<｜｜DSML｜｜…>` 是 Qwen 的 DSML 全角分隔符
+ * （U+FF5C），不是普通的 `|`，写错一个字符就匹配不上。
+ */
 const DSML_TOOL_CALLS_START = "<｜｜DSML｜｜tool_calls>";
 const DSML_TOOL_CALLS_END = "</｜｜DSML｜｜tool_calls>";
+/** 追加到 system 末尾的输出约束：模型有时把思考过程混进正文，这里明确禁掉。 */
 const VISIBLE_ANSWER_SYSTEM_GUARD =
   "Visible output contract: never include hidden reasoning, chain-of-thought, draft notes, self-checks, or <think>...</think> blocks in the visible answer. Return only the final requested content.";
+/** 走文本协议时附在 system 里的协议说明，含工具名、字符串/非字符串参数的区分写法与格式示例。 */
 const QWEN_TEXT_TOOL_PROTOCOL =
   'Qwen compatibility contract: this endpoint does not support native automatic tool choice. When a tool is needed, emit only the textual DSML tool protocol below; do not emit a native tool-call wrapper, Markdown, or explanatory text. Use the exact tool name and JSON-compatible parameter values. For string values set string="true"; for objects, arrays, numbers, booleans, and null set string="false". A no-argument tool uses an empty invoke element. Format: <｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="tool_name"><｜｜DSML｜｜parameter name="field" string="false">JSON_VALUE</｜｜DSML｜｜parameter></｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>. If no tool is needed, answer normally while following the requested output schema.';
-// Must track the running local Qwen service's actual --max-model-len
-// (currently 262144 / 256k). Keep the caller's larger budget intent, but
-// never send a request the service rejects.
+// 必须跟随本地 Qwen 服务实际的 --max-model-len（当前 262144，即 256k）。
+// 保留调用方更大的预算意图，但不发一个服务端必然拒绝的请求。
 const QWEN_MAX_OUTPUT_TOKENS = 262144;
+/** 进程内递增的调用序号，和时间戳一起拼出唯一的 `callId`（同一毫秒内的并发调用靠它区分）。 */
 let lifecycleCallCounter = 0;
 
+/**
+ * 归一化一次请求的 Qwen 兼容选项，返回最终要发的 `instructions` 与请求参数。
+ *
+ * 非 Qwen 模型只做一件事：在 system 末尾追加可见输出约束（`withVisibleAnswerGuard`），
+ * 其余参数原样透传。
+ *
+ * Qwen 模型额外做三件事：
+ * 1. `enable_thinking: false`——显式关掉本地模型的思考输出（正文里混进推理的兜底见
+ *    `VISIBLE_ANSWER_SYSTEM_GUARD` 与 `stripInlineReasoningBlocks`）；
+ * 2. 未开原生工具（`MARKARTLAND_QWEN_NATIVE_TOOLS !== "true"`）时，把工具 schema 与 DSML 协议
+ *    拼进 system 并把 `toolChoice` 设为 `none`，让模型只能走文本协议；开了原生工具则改为
+ *    `parallel_tool_calls: false`；
+ * 3. 输出上限：请求值缺失或 ≥ 262144 时不传 `maxOutputTokens`，让 vLLM 按实际 prompt 长度
+ *    自己算剩余输出预算；小于该上限的值原样传给服务端。
+ */
 export function qwenCompatibilityOptions(input: LlmCallInput): {
   instructions: string;
   toolChoice?: "none";
@@ -313,9 +363,8 @@ export function qwenCompatibilityOptions(input: LlmCallInput): {
     },
   } satisfies NonNullable<LlmCallInput["providerOptions"]>;
 
-  // Passing the full context limit as max_tokens leaves no room for the
-  // prompt. Omit the field for oversized caller budgets so vLLM computes the
-  // remaining output budget from the actual prompt length.
+  // 把整个上下文上限当 max_tokens 发出去，prompt 本身就没地方放了。
+  // 调用方预算过大时干脆不传这个字段，让 vLLM 按实际 prompt 长度算剩余输出预算。
   const maxOutputTokens =
     input.maxOutputTokens === undefined || input.maxOutputTokens >= QWEN_MAX_OUTPUT_TOKENS
       ? undefined
@@ -340,16 +389,37 @@ export function qwenCompatibilityOptions(input: LlmCallInput): {
   };
 }
 
+/** Qwen 判定只认模型名里有没有 `qwen`（大小写不敏感），与 provider 无关。 */
 function isQwenModel(model?: string): boolean {
   return typeof model === "string" && /qwen/i.test(model);
 }
 
+/**
+ * 本地 Qwen 是否支持原生工具调用：只有环境变量 `MARKARTLAND_QWEN_NATIVE_TOOLS` 显式为 `true`
+ * 才算开，默认走 DSML 文本协议。
+ */
 function qwenNativeToolsEnabled(): boolean {
   return typeof process !== "undefined" && process.env.MARKARTLAND_QWEN_NATIVE_TOOLS === "true";
 }
 
+// ── 生命周期摘要 ─────────────────────────────────────────────────────────────────
+
+/** 调用点只需给 `kind` 与 `status`，其余字段由发射器补齐。 */
 type LlmLifecycleDraft = Partial<LlmLifecycleEvent> & Pick<LlmLifecycleEvent, "kind" | "status">;
 
+/**
+ * 为一次调用建生命周期事件发射器，事件经 `input.onLifecycleEvent` 送回宿主做审计。
+ *
+ * 事件顺序：`call_start`(started) → `step_start`(started) → `step_end`(completed) → `call_end`(completed)；
+ * 出错走 `error`(failed)，被 `input.abortSignal` 取消走 `error`(cancelled)。结束类事件
+ * （`call_end` / `error`）最多发一次：后续重复调用直接丢弃，避免重试或取消路径发出两条终态。
+ *
+ * `tool_start` 与 `tool_end` 在同一时刻成对发出——SDK 不回报工具真正的执行时机，这里只是把
+ * 「模型要求调用某工具」记进审计；真实工具耗时见 session 层的 `tool_result` 事件。
+ *
+ * 事件只带计数与标识，不带 prompt/输出正文（`sanitizeLifecycleEvent` 负责过滤）。
+ * 观察者抛错一律吞掉：审计不能影响模型执行。
+ */
 export function createLlmLifecycleEmitter(input: LlmCallInput): {
   readonly callId: string;
   emit(event: LlmLifecycleDraft): void;
@@ -384,7 +454,7 @@ export function createLlmLifecycleEmitter(input: LlmCallInput): {
       });
       if (summary) input.onLifecycleEvent(summary);
     } catch {
-      // Lifecycle audit is an observer; it must never change model execution.
+      // 生命周期审计只是观察者，绝不能改变模型执行。
     }
   };
   return {
@@ -424,6 +494,13 @@ export function createLlmLifecycleEmitter(input: LlmCallInput): {
   };
 }
 
+/**
+ * 把任意对象洗成一条合法生命周期事件：字段类型不对就丢掉或换成默认值，绝不让原始 payload 透传。
+ *
+ * 白名单式赋值：只有这里显式搬过去的字段才会进入审计记录，所以 `inputMessages`、`outputText`、
+ * `reasoning`、`toolArguments` 这类带正文的字段自然被丢掉（回归用例见 `aiSdkClient.test.ts`）。
+ * 非法输入（非对象、kind/status 不认识）返回 null 或退化成 `error`，调用方不必再校验。
+ */
 export function sanitizeLifecycleEvent(value: unknown): LlmLifecycleEvent | null {
   if (!isPlainRecord(value)) return null;
   const kind = lifecycleKind(value.kind);
@@ -468,6 +545,7 @@ export function sanitizeLifecycleEvent(value: unknown): LlmLifecycleEvent | null
   return summary;
 }
 
+/** 认不出的 kind 退化成 `error`：宁可记成一条错误，也不要丢掉这条记录。 */
 function lifecycleKind(value: unknown): LlmLifecycleEvent["kind"] {
   return value === "call_start" ||
     value === "call_end" ||
@@ -480,23 +558,29 @@ function lifecycleKind(value: unknown): LlmLifecycleEvent["kind"] {
     : "error";
 }
 
+/** 认不出的 status 退化成 `failed`，与 kind 的兜底同理。 */
 function lifecycleStatus(value: unknown): LlmLifecycleEvent["status"] {
   return value === "started" || value === "completed" || value === "failed" || value === "cancelled"
     ? value
     : "failed";
 }
 
+/** 错误码走 SDK 错误的归一化口径，保证审计里的码与上层重试分类一致。 */
 function lifecycleErrorCode(error: unknown, aborted?: boolean): string {
   return normalizeSdkErrorCode(error, aborted);
 }
 
-/**
- * Stable error codes for AI SDK failures, normalized from heterogeneous SDK
- * error shapes (NoSuchToolError, AbortError, API call timeouts, provider
- * errors). Used by audit/telemetry to classify failures consistently.
- */
+// ── SDK 错误归一化 ──────────────────────────────────────────────────────────────
+
+/** AI SDK 失败的稳定错误码，用于审计与遥测分类。 */
 export type SdkErrorCode = "cancelled" | "timeout" | "unknown_tool" | "provider_error" | "unknown";
 
+/**
+ * 把 SDK 五花八门的错误归一成稳定码，供审计与遥测分类。
+ *
+ * 判定顺序固定：先看调用方是否已取消（最权威），再依次认 `NoSuchToolError`、AbortError、
+ * 超时、provider API 错误，都不认识就是 `unknown`。这里只看错误的 name/标记字段，不解析 message。
+ */
 export function normalizeSdkErrorCode(error: unknown, aborted?: boolean): SdkErrorCode {
   if (aborted) return "cancelled";
   if (NoSuchToolError.isInstance(error)) return "unknown_tool";
@@ -506,10 +590,12 @@ export function normalizeSdkErrorCode(error: unknown, aborted?: boolean): SdkErr
   return "unknown";
 }
 
+/** 只有 `unknown_tool` 是可以就地恢复的（模型调了当前不可见的工具，回一条结果让它下一轮改）。 */
 export function isRecoverableSdkError(code: SdkErrorCode): boolean {
   return code === "unknown_tool";
 }
 
+/** 各 provider 的取消错误形状不一，按 name 前缀与 `DOMException` 一起认。 */
 function isAbortError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   if (error.name === "AbortError") return true;
@@ -518,6 +604,7 @@ function isAbortError(error: unknown): boolean {
   return false;
 }
 
+/** 超时错误同样没有统一形状：认 name、认 `isTimeout` 标记、也认错误 code 里的 `timeout`。 */
 function isTimeoutError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   if (error.name === "TimeoutError") return true;
@@ -530,6 +617,7 @@ function isTimeoutError(error: unknown): boolean {
   return false;
 }
 
+/** provider 侧 API 错误：认 SDK 的两个错误类名，兼容性上再看有没有 `responseBody`（HTTP 响应体的标志）。 */
 function isProviderApiError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   if (error.name === "AI_APICallError") return true;
@@ -538,6 +626,7 @@ function isProviderApiError(error: unknown): boolean {
   return false;
 }
 
+/** 只接受已知用途枚举，其余丢弃（防止宿主塞进来的任意字符串进审计）。 */
 function assignPurpose(target: LlmLifecycleEvent, value: unknown): void {
   if (
     value === "agent_turn" ||
@@ -554,6 +643,7 @@ function assignPurpose(target: LlmLifecycleEvent, value: unknown): void {
   }
 }
 
+/** `finishReason` 只在已知枚举内赋值；显式 `null` 也保留（区分「未知」与「没结束原因」）。 */
 function assignOptionalFinishReason(target: LlmLifecycleEvent, value: unknown): void {
   if (
     value === "stop" ||
@@ -569,6 +659,7 @@ function assignOptionalFinishReason(target: LlmLifecycleEvent, value: unknown): 
   }
 }
 
+/** 用量要求 prompt 与 completion 两个数都在才记；缺一个就整条丢弃，避免半张用量表进审计。 */
 function assignOptionalUsage(target: LlmLifecycleEvent, value: unknown): void {
   if (!isPlainRecord(value)) return;
   const promptTokens = normalizeNonNegativeNumber(value.promptTokens);
@@ -582,6 +673,7 @@ function assignOptionalUsage(target: LlmLifecycleEvent, value: unknown): void {
   };
 }
 
+/** 三个耗时字段都是 ms，各自独立可缺；一个都没有就不建 `performance` 对象。 */
 function assignOptionalPerformance(target: LlmLifecycleEvent, value: unknown): void {
   if (!isPlainRecord(value)) return;
   const performance: NonNullable<LlmLifecycleEvent["performance"]> = {};
@@ -594,16 +686,19 @@ function assignOptionalPerformance(target: LlmLifecycleEvent, value: unknown): v
   if (Object.keys(performance).length > 0) target.performance = performance;
 }
 
+/** 值有效才写进对象；调用方用 `Object.keys` 判空，所以不能塞 `undefined`。 */
 function optionalNumberProp(key: string, value: unknown): Record<string, number> {
   const normalized = normalizeNonNegativeNumber(value);
   return normalized === undefined ? {} : { [key]: normalized };
 }
 
+/** 负数、`NaN`、`Infinity` 一律当无效值返回 `undefined`；0 是合法值。 */
 function normalizeNonNegativeNumber(value: unknown): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
   return Math.max(0, value);
 }
 
+/** 给 system 追加可见输出约束；已含该句就原样返回，避免重试时重复追加。 */
 export function withVisibleAnswerGuard(system: string): string {
   return system.includes(VISIBLE_ANSWER_SYSTEM_GUARD)
     ? system
@@ -616,6 +711,7 @@ Text-only tool protocol: the provider could not accept native tool schemas. Exec
 <｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="TOOL_NAME"><｜｜DSML｜｜parameter name="STRING_PARAMETER" string="true">VALUE</｜｜DSML｜｜parameter><｜｜DSML｜｜parameter name="OBJECT_OR_ARRAY_PARAMETER" string="false">VALID_JSON</｜｜DSML｜｜parameter></｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>
 Use one parameter element per parameter. Use string="true" for strings and string="false" for objects, arrays, booleans, and numbers. Use the exact tool name and parameter names from the available-tool schemas. Do not use Markdown fences or write a natural-language substitute for a tool call.`;
 
+/** 文本协议兜底：原生工具 schema 被拒时，把工具 schema 与 DSML 协议拼进 system 再试一次。 */
 function withTextProtocolToolFallback(system: string, tools: LlmCallInput["tools"]): string {
   const schemas = tools
     .map((tool) => `${tool.name}: ${JSON.stringify(tool.parameters)}`)
@@ -625,6 +721,10 @@ function withTextProtocolToolFallback(system: string, tools: LlmCallInput["tools
   );
 }
 
+/**
+ * 是否属于「服务端没开工具解析」的错误：本地 vLLM 在收到 tool_choice 却没配
+ * `--tool-call-parser` 时会这样报错。命中才值得退回文本协议重试一次。
+ */
 function isMissingToolParserError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /tool_choice=.*requires (?:--enable-auto-tool-choice|--tool-call-parser)|--tool-call-parser/i.test(
@@ -632,6 +732,13 @@ function isMissingToolParserError(error: unknown): boolean {
   );
 }
 
+/**
+ * 从正文文本里抽出 DSML 工具调用，返回「可见文本 + 工具调用」。
+ *
+ * 只在纯文本协议下才有内容：原生工具调用走 SDK 的 `tool-call` part，正文里不会出现 DSML。
+ * 已有 SDK 原生工具调用时，文本里解析出的调用被丢弃（`existingToolCalls.length > 0 ? existingToolCalls : parsed`），
+ * 因为两者同时出现说明模型把同一次调用写了两遍。可见文本不含 DSML 块，但保留块前后的说明文字。
+ */
 export function normalizeTextProtocolToolCalls(
   text: string,
   existingToolCalls: ToolCall[],
@@ -666,6 +773,7 @@ export function normalizeTextProtocolToolCalls(
   };
 }
 
+/** 去掉正文里的思考块（`think` 标签，含未闭合的尾巴），用于非流式结果。 */
 export function stripInlineReasoningBlocks(text: string): string {
   return text
     .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, "")
@@ -673,6 +781,16 @@ export function stripInlineReasoningBlocks(text: string): string {
     .trim();
 }
 
+// ── 增量过滤器与文本解析 ─────────────────────────────────────────────────────────────
+
+/**
+ * 流式增量过滤器：把「思考块 + 可见正文」的增量流拆成两路回调。
+ *
+ * 标签被切在两个增量之间时（`<thi` + `nk>`），末尾 `needle.length - 1` 个字符就先不发，
+ * 等下一个增量到了再判定，可见文本因此比原始流晚几个字符出现。
+ * 流结束时必须调 `flush()` 放出扣住的尾巴；若尾巴正好是被截断的思考开标签，
+ * 则整段丢弃——不能把半截标记当正文显示给用户。
+ */
 export function createInlineReasoningDeltaFilter(
   onVisibleText: (text: string) => void,
   onReasoningText?: (text: string) => void,
@@ -741,6 +859,12 @@ export function createInlineReasoningDeltaFilter(
   };
 }
 
+/**
+ * 流式增量过滤器：一旦出现 DSML 起始标记，之后的所有文本（含整个工具协议块）都不再回调。
+ *
+ * 同样为识别跨增量的标记扣住尾部 `marker.length - 1` 个字符。标记之后不会再有可见正文
+ * （协议约定工具调用写在正文之后），所以整段压掉比冒险漏出半截协议更安全。
+ */
 export function createTextProtocolDeltaFilter(onVisibleText: (text: string) => void): {
   push(delta: string): void;
   flush(): void;
@@ -776,6 +900,7 @@ export function createTextProtocolDeltaFilter(onVisibleText: (text: string) => v
   };
 }
 
+/** 解析一个 DSML 工具块里的所有 `invoke`；调用 id 由块序号与调用序号拼出来（DSML 本身不带 id）。 */
 function parseTextProtocolToolCalls(block: string, blockIndex: number): ToolCall[] {
   const calls: ToolCall[] = [];
   const invokePattern = /<｜｜DSML｜｜invoke\s+name="([^"]+)">([\s\S]*?)<\/｜｜DSML｜｜invoke>/g;
@@ -797,6 +922,13 @@ function parseTextProtocolToolCalls(block: string, blockIndex: number): ToolCall
   return calls;
 }
 
+/**
+ * 解析 invoke 体内的 `parameter` 元素。
+ *
+ * `string="false"` 的参数按 JSON 解析（对象、数组、数字、布尔、null），其余一律当字符串原样取用：
+ * 模型偶尔漏写 `string` 属性，此时按字符串处理——对工具入参校验来说，字符串比乱猜的 JSON 更好定位问题。
+ * 一个参数都没解析出来时退回 `normalizeToolCallArguments`，处理模型把整个 JSON 塞进 invoke 体的写法。
+ */
 function parseTextProtocolArguments(body: string): Record<string, unknown> {
   const args: Record<string, unknown> = {};
   const parameterPattern =
@@ -814,6 +946,7 @@ function parseTextProtocolArguments(body: string): Record<string, unknown> {
   return Object.keys(args).length > 0 ? args : normalizeToolCallArguments(body);
 }
 
+/** JSON 解析失败就把原文当字符串返回；协议参数里出现裸字符串是常见的模型手误。 */
 function parseProtocolJsonValue(value: string): unknown {
   try {
     return JSON.parse(value);
@@ -822,11 +955,17 @@ function parseProtocolJsonValue(value: string): unknown {
   }
 }
 
+/**
+ * 把工具调用的原始入参归一成对象：对象直接用，字符串先剥 ```json 围栏再解析，
+ * 解析不出对象就去正文里找第一个完整 JSON 对象。
+ * 一切都失败时返回空对象——工具层拿到空参会给出「缺参数」错误结果，比抛异常更容易让模型自己纠正。
+ */
 export function normalizeToolCallArguments(value: unknown): Record<string, unknown> {
   const object = parseToolCallArgumentObject(value);
   return object ? unwrapToolCallArguments(object) : {};
 }
 
+/** 把字符串形式的入参解析成对象；解析不出来返回 null。 */
 function parseToolCallArgumentObject(value: unknown): Record<string, unknown> | null {
   if (isPlainRecord(value)) return value;
   if (typeof value !== "string") return null;
@@ -841,11 +980,13 @@ function parseToolCallArgumentObject(value: unknown): Record<string, unknown> | 
   return extracted ? parseJsonObject(extracted) : null;
 }
 
+/** 去掉 Markdown 代码围栏（``` 或 ```json）；没有围栏时返回去除首尾空白后的原文。 */
 function stripJsonCodeFence(value: string): string {
   const match = value.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   return (match?.[1] ?? value).trim();
 }
 
+/** JSON 解析且结果必须是对象（数组与基本类型都算失败）。 */
 function parseJsonObject(value: string): Record<string, unknown> | null {
   try {
     const parsed = JSON.parse(value);
@@ -855,6 +996,10 @@ function parseJsonObject(value: string): Record<string, unknown> | null {
   }
 }
 
+/**
+ * 取正文里第一个花括号配平的对象，兼容模型在 JSON 前后加解释文字的情况。
+ * 逐个字符扫描并跟踪字符串状态，所以 `"}"` 这种出现在字符串里的花括号不会被误判成结尾。
+ */
 function extractFirstJsonObject(value: string): string | null {
   const start = value.indexOf("{");
   if (start < 0) return null;
@@ -887,6 +1032,11 @@ function extractFirstJsonObject(value: string): string | null {
   return null;
 }
 
+/**
+ * 拆掉模型的「多包一层」写法：整个入参只包在一个 `arguments` / `args` / `parameters` 键下时，
+ * 取出里层的对象（里层还是字符串就继续递归解析）。
+ * 只有单键对象才拆：多键对象里出现同名字段时按普通参数处理。
+ */
 function unwrapToolCallArguments(object: Record<string, unknown>): Record<string, unknown> {
   const keys = Object.keys(object);
   if (keys.length !== 1) return object;
@@ -903,10 +1053,17 @@ function unwrapToolCallArguments(object: Record<string, unknown>): Record<string
   return object;
 }
 
+/** 非 `null` 且非数组的对象；`null` 与数组都不算记录（后续要按键取值）。 */
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
+/**
+ * SDK 的 finishReason 归一成内部枚举。
+ *
+ * 有工具调用时一律记 `tool_call`，不看 SDK 给的值：主循环靠这个字段决定是否继续下一轮，
+ * 所以是否继续以「模型确实调了工具」为准，而不是 provider 报的结束原因。
+ */
 export function normalizeFinishReason(reason: string | undefined, toolCallCount = 0) {
   if (toolCallCount > 0 || reason === "tool-calls") return "tool_call" as const;
   if (reason === "stop") return "stop" as const;
@@ -916,6 +1073,13 @@ export function normalizeFinishReason(reason: string | undefined, toolCallCount 
   return "unknown" as const;
 }
 
+/**
+ * 流式结束后在「增量拼接文本」与「SDK 结果文本」之间选一个用。
+ *
+ * 两路来源不同：增量是流里逐段攒的，SDK 结果文本来自最终响应，二者在过滤时机不同时长度会不同。
+ * 任一路为空就用另一路，否则取更长的：无论哪一路更完整，都不会让已经流给用户的内容变少。
+ * 返回的文本不保证干净：调用方还要过一遍 `stripInlineReasoningBlocks`。
+ */
 export function selectCompleteStreamText(streamedText: string, finalText: string): string {
   if (!finalText) return streamedText;
   if (!streamedText) return finalText;
@@ -923,25 +1087,26 @@ export function selectCompleteStreamText(streamedText: string, finalText: string
 }
 
 /**
- * A "no such tool" stream error is recoverable: the model called a tool that
- * isn't in the current (policy-filtered) set. Returns the offending tool name
- * so the caller can replay it as a tool call (→ registry "unknown_tool" result)
- * instead of crashing the turn. Any other error is fatal (returns null).
+ * 流里报「没有这个工具」时可恢复：模型调了当前（被策略过滤后的）工具集里没有的工具。
+ * 返回该工具名，调用方把它当成一次工具调用回放（工具层回 `unknown_tool` 结果），
+ * 让模型下一轮自己改；其余错误一律致命，返回 null。
  */
 export function recoverableToolNameFromError(error: unknown): string | null {
   if (NoSuchToolError.isInstance(error)) return error.toolName ?? "unknown";
   return null;
 }
 
+/** 只接受 `number` 类型；字符串形式的数字不当数字用。 */
 function numberOrUndefined(v: unknown): number | undefined {
   return typeof v === "number" ? v : undefined;
 }
 
 /**
- * Cache usage: prefer the SDK's first-class `inputTokenDetails.cacheReadTokens`
- * (v7), fall back to legacy `cachedInputTokens` and provider metadata for the
- * long tail of OpenAI-compatible providers that only report cache hits through
- * raw wire fields.
+ * 取一次调用的缓存用量。
+ *
+ * 优先用 SDK 的 `usage.inputTokenDetails.cacheReadTokens`（v7 的一等字段），
+ * 再退到旧字段 `cachedInputTokens`，最后到 provider metadata——一批 OpenAI 兼容 provider
+ * 只在原始 wire 字段里报缓存命中。缓存写入量只有 metadata 里有。
  */
 export function extractCacheUsage(
   usage:
@@ -962,6 +1127,12 @@ export function extractCacheUsage(
   };
 }
 
+/**
+ * 从 provider metadata 里按字段名清单找缓存用量。
+ *
+ * 清单覆盖各家命名（`cache_read_input_tokens`、`cached_tokens`、`promptCacheHitTokens` 等），
+ * 命中第一个有效数字即返回，所以同一对象里出现多个别名时以清单顺序为准。
+ */
 export function extractCacheUsageFromMetadata(metadata: unknown): {
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
@@ -989,6 +1160,7 @@ export function extractCacheUsageFromMetadata(metadata: unknown): {
   };
 }
 
+/** 把 metadata 展平成对象列表（含嵌套对象与数组元素），供字段名清单按顺序查找。 */
 function flattenMetadataObjects(value: unknown): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
   const seen = new Set<object>();
@@ -996,6 +1168,7 @@ function flattenMetadataObjects(value: unknown): Record<string, unknown>[] {
   return out;
 }
 
+/** 递归收集；`seen` 防环——自引用的 metadata 会让递归停不下来。 */
 function collectMetadataObjects(
   value: unknown,
   out: Record<string, unknown>[],
@@ -1012,6 +1185,7 @@ function collectMetadataObjects(
   for (const item of Object.values(object)) collectMetadataObjects(item, out, seen);
 }
 
+/** 按对象顺序、键顺序找第一个数字值；`0` 也算有效值。 */
 function firstNumber(objects: Record<string, unknown>[], keys: string[]): number | undefined {
   for (const object of objects) {
     for (const key of keys) {
@@ -1022,6 +1196,7 @@ function firstNumber(objects: Record<string, unknown>[], keys: string[]): number
   return undefined;
 }
 
+/** Anthropic 的显式缓存断点选项；只有打了 `cacheMarker` 的消息会带上它。 */
 const CACHE_OPTIONS = {
   anthropic: { cacheControl: { type: "ephemeral" as const } },
 };
@@ -1047,6 +1222,13 @@ const SDK_REASONING_EFFORTS = new Set<string>([
   "xhigh",
 ]);
 
+/**
+ * 把技能配置的 `effort` 变成 SDK 的推理强度选项。
+ *
+ * 开放式取值：既接受 SDK 的档位名（`low`/`medium`/`high`…），也接受直接给 Anthropic 的
+ * 思考预算 token 数（≥1024 的整数）。给不出有效值时对应的 provider 选项就不带，
+ * 不会发一个 provider 不认识的字段。`effort` 为空时返回空对象，调用方原样展开。
+ */
 export function skillEffortOptions(effort?: string) {
   if (!effort) return {};
   const anthropicBudget = anthropicThinkingBudget(effort);
@@ -1062,10 +1244,15 @@ export function skillEffortOptions(effort?: string) {
   };
 }
 
+/** 档位名必须在 SDK 的枚举里，否则返回 null 让调用方不发 `reasoning` 字段。 */
 function sdkReasoningEffort(effort: string): SdkReasoningEffort | null {
   return SDK_REASONING_EFFORTS.has(effort) ? (effort as SdkReasoningEffort) : null;
 }
 
+/**
+ * 档位名 → Anthropic 思考预算（token 数）：低 1024、中 4096、高 8192；
+ * 直接给数字时要求是 ≥1024 的整数，更小或非整数返回 null。
+ */
 function anthropicThinkingBudget(effort: string): number | null {
   if (effort === "low") return 1024;
   if (effort === "medium") return 4096;
@@ -1074,11 +1261,14 @@ function anthropicThinkingBudget(effort: string): number | null {
   return Number.isInteger(parsed) && parsed >= 1024 ? parsed : null;
 }
 
-/** Map internal messages to AI SDK ModelMessages, stripping internal flags. */
+// ── 消息映射与结果归一化 ─────────────────────────────────────────────────────────────
+
+/** 把内部消息映射成 AI SDK 的 ModelMessage，同时剥掉内部标记。 */
 export function toModelMessages(messages: AgentMessage[]): ModelMessage[] {
   const out: ModelMessage[] = [];
   for (const m of messages) {
-    if (m.role === "system") continue; // system is passed separately
+    if (m.role === "system") continue; // system 单独走 instructions 传
+    // 思考内容带签名与加密数据原样回放，供 provider 校验历史一致性。
     const reasoningPart = reasoningPartsForMessage(m);
     const providerOptions = providerOptionsForMessage(m, reasoningPart);
     const contentParts = modelContentParts(m.content);
@@ -1137,6 +1327,7 @@ export function toModelMessages(messages: AgentMessage[]): ModelMessage[] {
   return out;
 }
 
+/** 内容块 → SDK 的 text/image part；字符串内容是纯文本时返回单个 text part，空串返回空数组。 */
 function modelContentParts(content: AgentMessage["content"]): Array<TextPart | ImagePart> {
   if (typeof content === "string") {
     return content ? [{ type: "text", text: content }] : [];
@@ -1147,6 +1338,10 @@ function modelContentParts(content: AgentMessage["content"]): Array<TextPart | I
   });
 }
 
+/**
+ * 单条消息的 provider 选项：缓存断点，以及把思考文本以 `reasoning_content` 回放给
+ * OpenAI 兼容端点。都没有时返回 undefined，让调用方省掉这个字段。
+ */
 function providerOptionsForMessage(
   m: AgentMessage,
   reasoningParts: ReturnType<typeof reasoningPartsForMessage>,
@@ -1161,6 +1356,7 @@ function providerOptionsForMessage(
   return Object.keys(options).length > 0 ? options : undefined;
 }
 
+/** 多段思考拼成一段 `reasoning_content`；没有内容返回 null（调用方据此不发该字段）。 */
 function openAICompatibleReasoningContent(
   reasoningParts: ReturnType<typeof reasoningPartsForMessage>,
 ): string | null {
@@ -1172,9 +1368,8 @@ function openAICompatibleReasoningContent(
 }
 
 /**
- * Reasoning replay in the v5 message shape: signatures and redacted payloads
- * ride on the reasoning part's `providerOptions.anthropic` instead of being
- * distinct part types.
+ * v5 消息形状下的思考回放：签名与加密负载挂在 reasoning part 的
+ * `providerOptions.anthropic` 上，而不是单独的 part 类型。
  */
 interface ReasoningReplayPart {
   type: "reasoning";
@@ -1182,6 +1377,10 @@ interface ReasoningReplayPart {
   providerOptions?: { anthropic: Record<string, string> };
 }
 
+/**
+ * 构造一条消息的思考 part：有 `reasoningDetails` 时逐条还原（加密条目只带 `redactedData`，
+ * 文本条目带上签名），否则退回单段 `reasoning` 文本。没有思考时返回空数组。
+ */
 function reasoningPartsForMessage(m: AgentMessage): ReasoningReplayPart[] {
   if (m.reasoningDetails && m.reasoningDetails.length > 0) {
     return m.reasoningDetails.map((detail): ReasoningReplayPart => {
@@ -1203,9 +1402,9 @@ function reasoningPartsForMessage(m: AgentMessage): ReasoningReplayPart[] {
 }
 
 /**
- * Normalize v5 result reasoning parts ({ type: "reasoning", text,
- * providerOptions.anthropic.{signature,redactedData} }) into the internal
- * AgentReasoningDetail contract used for provider-history replay.
+ * 把 v5 结果的思考 part（`{ type: "reasoning", text, providerOptions.anthropic.{signature,redactedData} }`）
+ * 归一成内部用于回放历史的 `AgentReasoningDetail` 契约。
+ * 没有可用内容时返回 undefined（表示这条消息没有思考要回放）。
  */
 function normalizeReasoningDetails(details: unknown): AgentReasoningDetail[] | undefined {
   if (!Array.isArray(details)) return undefined;
@@ -1235,6 +1434,7 @@ function normalizeReasoningDetails(details: unknown): AgentReasoningDetail[] | u
   return normalized.length > 0 ? normalized : undefined;
 }
 
+/** 消息上的文件附件 → SDK 的 file part；缺 mediaType 或取不到数据的条目直接跳过。 */
 export function filePartsForMessage(files: AgentMessageFile[] | undefined): ModelMessageFilePart[] {
   if (!Array.isArray(files) || files.length === 0) return [];
   const parts: ModelMessageFilePart[] = [];
@@ -1252,6 +1452,7 @@ export function filePartsForMessage(files: AgentMessageFile[] | undefined): Mode
   return parts;
 }
 
+/** SDK file part 的形状；`data` 允许是字节、base64 串、URL 或 provider 引用对象。 */
 type ModelMessageFilePart = {
   type: "file";
   mediaType: string;
@@ -1259,6 +1460,10 @@ type ModelMessageFilePart = {
   filename?: string;
 };
 
+/**
+ * 取文件数据，优先级：provider 引用（不重传字节）→ 内联字节/字符串 → URL。
+ * 三者都没有、或 URL 非法时返回 null，调用方丢弃这个附件而不是让整次调用失败。
+ */
 function filePartData(file: AgentMessageFile): ModelMessageFilePart["data"] | null {
   if (isProviderReference(file.providerReference)) return file.providerReference;
   if (file.data instanceof Uint8Array || typeof file.data === "string") return file.data;
@@ -1272,6 +1477,7 @@ function filePartData(file: AgentMessageFile): ModelMessageFilePart["data"] | nu
   return null;
 }
 
+/** provider 引用必须是非空、且每个值都是字符串的对象（SDK 要求这种形状才认）。 */
 function isProviderReference(value: unknown): value is Record<string, string> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const entries = Object.entries(value as Record<string, unknown>);
@@ -1281,13 +1487,12 @@ function isProviderReference(value: unknown): value is Record<string, string> {
 }
 
 /**
- * v5 tool results are typed: JSON payloads go out as `json` output (compatible
- * transports serialize them back to the same JSON string the v4 code sent),
- * everything else as plain text.
+ * v5 的工具结果带类型：能解析成 JSON 的按 `json` 发出（兼容传输层会把它再序列化成
+ * v4 代码发出的同一个 JSON 字符串），其余按纯文本发出。错误标记决定 `error-` 前缀。
  */
 export function toToolResultOutput(text: string, isError = false) {
   try {
-    // JSON.parse returns `any`, which satisfies the SDK's JSONValue contract.
+    // JSON.parse 返回 any，正好满足 SDK 的 JSONValue 契约。
     return {
       type: isError ? ("error-json" as const) : ("json" as const),
       value: JSON.parse(text),
@@ -1297,10 +1502,15 @@ export function toToolResultOutput(text: string, isError = false) {
   }
 }
 
+/**
+ * 判断一条 tool 结果消息是不是错误结果，决定回给 provider 的 output 类型是 `error-*` 还是普通类型。
+ * 优先用消息上的 `toolError`；旧转录没有这个字段时，退回按内容里有没有顶层 `error` 键推断
+ * （旧运行时用的就是这个判别字段），并且只在这条兼容路径上做推断。
+ */
 function toolMessageIsError(message: AgentMessage): boolean {
   if (message.toolError !== undefined) return message.toolError;
-  // Legacy transcripts predate the explicit flag. Their runtime used the same
-  // top-level `error` discriminator, so infer only for that compatibility path.
+  // 旧转录没有这个显式标记。它们运行时用的是同一个顶层 `error` 判别字段，
+  // 所以只在这条兼容路径上做推断，新消息一律以 `toolError` 为准。
   try {
     const parsed = JSON.parse(agentMessageText(message.content));
     return isPlainRecord(parsed) && Object.prototype.hasOwnProperty.call(parsed, "error");

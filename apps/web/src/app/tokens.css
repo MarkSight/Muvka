@@ -1,41 +1,42 @@
 /*
- * MarkArtLand three-tier design token file.
- * Owner: T-E01-F01-001 (docs/designs/2026-09-25-视觉规范.md §11).
- * Values here are the single source of truth for numeric tokens; §11 of the
- * spec is the source of truth for the *rules* around them. If the two ever
- * disagree, fix both in the same PR.
+ * 三层设计 token 表：Tier-1 语义槽位、Tier-2 兼容别名、Tier-3 受保护单例的数值都取自这里。
+ * 数值以本文件为准，规则以 `docs/designs/2026-09-25-视觉规范.md` §11 为准；两者不一致时
+ * 在同一次改动里一起修。
  *
- * Tier-1 semantic slots (--mal-<category>-<sub>): layer / text / action
- * colors from spec §2.1–2.3. Themes override this tier — values live in the
- * `:root, .dark, [data-theme="mal-dark"]` block (default) and the
- * `.light, [data-theme="mal-light"]` block. Both selector lists share the
- * same specificity, so the light block is declared *after* the dark block on
- * purpose: source order decides the tie, and `.light`/`[data-theme="mal-light"]`
- * must win whenever it is present.
+ * 作用域：全局。`globals.css` 首行 `@import` 本文件，根布局 `app/layout.tsx` 之下所有页面
+ * 的颜色与动效都从这里取；组件只消费 token，不写字面量。
  *
- * Tier-2 compatibility aliases (--color-*, --result-*, --scrollbar-*): the
- * pre-existing variable names every component already consumes. They are
- * declared once on `:root` as `var(--mal-*)` references so they inherit
- * whichever theme is active without needing their own light/dark blocks.
- * `--color-zinc-300` has no dedicated Tier-1 role in the spec (it sits
- * between primary and secondary text) so it keeps its own literal per-theme
- * value instead of aliasing a slot — see the dark/light blocks below.
+ * Tier-1（规范 §2.1–2.3 的层面、文字、操作色）：主题覆盖的是这一层。默认（深色）值写在
+ * `:root, .dark, [data-theme="mal-dark"]` 块；浅色值写在 `.light` 与
+ * `[data-theme="mal-light"]` 块。两个选择器列表特异性相同，所以浅色块故意排在深色块之后：
+ * 平局由源码顺序裁决，浅色选择器一旦出现就必须赢。
  *
- * Tier-3 singletons (--mal-status-*, --mal-media-*, --mal-overlay-*,
- * --mal-shadow-*, --mal-kind-*, --motion-*, --text-<n>): protected values a
- * theme must not override. Most live on `:root`; the few the spec explicitly
- * calls out as differing per theme (status text-on-color, the soft-alpha
- * multiplier, kind colors, diff colors, the modal overlay tint, and shadow
- * alpha) are declared inside the dark/light blocks alongside Tier-1 — that is
- * the documented exception, not a Tier-1 promotion.
+ * Tier-2 兼容别名（`--color-*`、`--result-*`、`--scrollbar-*`）：组件一直在用的历史变量名，
+ * 实际声明在 `globals.css`（原因见文件末尾）。它们在 `:root` 只声明一次、值为 `var(--mal-*)`，
+ * 跟着当前生效的 Tier-1 主题块走，所以不需要各自再写深/浅两套。`--color-zinc-300` 没有对应
+ * 的 Tier-1 槽位（它落在 primary 与 secondary 之间），所以不进别名表，在两个主题块里各写一个
+ * 字面量。
+ *
+ * Tier-3 单例（`--mal-status-*`、`--mal-media-*`、`--mal-overlay-*`、`--mal-shadow-*`、
+ * `--mal-kind-*`、`--motion-*`、`--text-<n>`）：主题不得覆盖。多数定义在下面的裸 `:root` 块；
+ * 规范明确写明随主题变化的那几组（状态文字色、soft 透明度、分类色、diff 色、对话框遮罩底色、
+ * 阴影透明度）写在深/浅色块里与 Tier-1 并列——这是规范登记的例外，不是把 Tier-3 升到 Tier-1。
+ *
+ * 不变量：`themeTokens.test.ts` 解析这三个块，断言 Tier-1 槽位齐全、值都是 0–255 的三元组、
+ * Tier-3 未被主题块覆盖，并按 WCAG 对比度与 CIELAB 明度差校验；`designSystemDiscipline.test.ts`
+ * 把本文件排除在源码扫描之外。注释里不写色值：断言读的是剥掉注释后的声明体，注释里的色值
+ * 会误导后来者。
  */
 
 :root,
 .dark,
 [data-theme="mal-dark"] {
+  /* 决定滚动条与原生表单控件的默认配色；主题 Provider 与 `app/layout.tsx` 的首帧脚本会按生效
+     主题覆写 `<html>` 上的同名属性，三处取值必须一致。 */
   color-scheme: dark;
 
-  /* Tier-1 §2.1 layer system */
+  /* Tier-1 §2.1 层面系统。hover 双锚定：落在页面底上的用 `--mal-hover`，落在卡片/浮层上的用
+     `--mal-hover-on-panel`，一个 token 不同时服务两层。 */
   --mal-surface: 20 20 20;
   --mal-panel: 28 28 28;
   --mal-raised: 34 34 34;
@@ -45,7 +46,8 @@
   --mal-border: 48 48 48;
   --mal-border-strong: 64 64 64;
 
-  /* Tier-1 §2.2 text */
+  /* Tier-1 §2.2 文字。小于 14px 的可读文字最低用 `--mal-text-tertiary`；placeholder 与
+     disabled 不承载必要信息。 */
   --mal-text-heading: 242 242 242;
   --mal-text-primary: 212 212 212;
   --mal-text-secondary: 163 163 163;
@@ -53,7 +55,8 @@
   --mal-text-placeholder: 92 92 92;
   --mal-text-disabled: 74 74 74;
 
-  /* Tier-1 §2.3 action colors */
+  /* Tier-1 §2.3 操作色。主操作反相中性（`--mal-cta-*`），信息蓝只表达
+     选中/当前/进度/焦点/链接，不当 CTA。 */
   --mal-cta-bg: 242 242 242;
   --mal-cta-fg: 20 20 20;
   --mal-cta-hover: 224 224 224;
@@ -63,10 +66,10 @@
   --mal-accent-soft: rgb(65 124 221 / 0.16);
   --mal-focus-ring: rgb(65 124 221 / 0.6);
 
-  /* Tier-2 alias with no Tier-1 slot of its own (§ mapping table, dark #bdbdbd) */
+  /* Tier-2 别名，没有 Tier-1 槽位；规范只给了它在暗色下的映射值（§11.1 映射表） */
   --color-zinc-300: 189 189 189;
 
-  /* Tier-3 exceptions that differ per theme (fg-on-color, soft alpha) */
+  /* Tier-3 随主题变化的例外：状态文字色与 soft 底的透明度系数 */
   --mal-soft-alpha: 0.14;
   --mal-status-running-fg: 240 138 69;
   --mal-status-awaiting-fg: 47 211 196;
@@ -74,23 +77,23 @@
   --mal-status-warning-fg: 243 161 21;
   --mal-status-danger-fg: 248 113 113;
 
-  /* Tier-3 exceptions that differ per theme (§2.6 classification colors) */
+  /* Tier-3 随主题变化的例外（§2.6 分类色） */
   --mal-kind-video: 139 156 255;
   --mal-kind-image: 198 155 255;
   --mal-kind-audio: 79 201 166;
   --mal-kind-text: 214 179 90;
   --mal-kind-reference: 156 163 175;
 
-  /* Tier-3 exceptions that differ per theme (§2.4 diff colors) */
+  /* Tier-3 随主题变化的例外（§2.4 diff 色） */
   --mal-diff-add-fg: 126 231 135;
   --mal-diff-add-bg: 3 58 22;
   --mal-diff-del-fg: 255 123 114;
   --mal-diff-del-bg: 103 6 12;
 
-  /* Tier-3 exceptions that differ per theme (§2.5 modal scrim tint) */
+  /* Tier-3 随主题变化的例外（§2.5 对话框遮罩底色） */
   --mal-overlay-modal: rgb(0 0 0 / 0.6);
 
-  /* Tier-3 exceptions that differ per theme (§6.3 shadow alpha) */
+  /* Tier-3 随主题变化的例外（§6.3 阴影透明度） */
   --mal-shadow-menu: 0 8px 24px rgb(0 0 0 / 0.45);
   --mal-shadow-modal: 0 24px 64px rgb(0 0 0 / 0.55);
   --mal-shadow-drawer: -12px 0 32px rgb(0 0 0 / 0.35);
@@ -100,7 +103,7 @@
 [data-theme="mal-light"] {
   color-scheme: light;
 
-  /* Tier-1 §2.1 layer system */
+  /* Tier-1 §2.1 层面系统 */
   --mal-surface: 248 248 246;
   --mal-panel: 255 255 255;
   --mal-raised: 255 255 255;
@@ -110,7 +113,7 @@
   --mal-border: 215 215 212;
   --mal-border-strong: 189 189 184;
 
-  /* Tier-1 §2.2 text */
+  /* Tier-1 §2.2 文字 */
   --mal-text-heading: 12 12 12;
   --mal-text-primary: 38 38 38;
   --mal-text-secondary: 82 82 82;
@@ -118,7 +121,7 @@
   --mal-text-placeholder: 163 163 160;
   --mal-text-disabled: 196 196 192;
 
-  /* Tier-1 §2.3 action colors */
+  /* Tier-1 §2.3 操作色 */
   --mal-cta-bg: 26 26 26;
   --mal-cta-fg: 250 250 250;
   --mal-cta-hover: 46 46 46;
@@ -128,12 +131,11 @@
   --mal-accent-soft: rgb(65 124 221 / 0.1);
   --mal-focus-ring: rgb(65 124 221 / 0.5);
 
-  /* Tier-2 alias with no Tier-1 slot of its own — kept close to the light
-   * text scale (roughly midway between primary and secondary) since the
-   * spec only pins the dark value (#bdbdbd); no literal is given for light. */
+  /* Tier-2 别名，没有 Tier-1 槽位：规范只钉了暗色值，浅色值取在 primary 与
+     secondary 之间（浅色字面量规范未给，按浅色文字阶梯定的）。 */
   --color-zinc-300: 60 60 60;
 
-  /* Tier-3 exceptions that differ per theme (fg-on-color, soft alpha) */
+  /* Tier-3 随主题变化的例外：状态文字色与 soft 底的透明度系数 */
   --mal-soft-alpha: 0.08;
   --mal-status-running-fg: 184 82 15;
   --mal-status-awaiting-fg: 11 114 107;
@@ -141,30 +143,31 @@
   --mal-status-warning-fg: 154 91 0;
   --mal-status-danger-fg: 200 30 50;
 
-  /* Tier-3 exceptions that differ per theme (§2.6 classification colors) */
+  /* Tier-3 随主题变化的例外（§2.6 分类色） */
   --mal-kind-video: 79 95 216;
   --mal-kind-image: 138 79 214;
   --mal-kind-audio: 31 138 109;
   --mal-kind-text: 140 106 18;
   --mal-kind-reference: 107 114 128;
 
-  /* Tier-3 exceptions that differ per theme (§2.4 diff colors) */
+  /* Tier-3 随主题变化的例外（§2.4 diff 色） */
   --mal-diff-add-fg: 34 134 58;
   --mal-diff-add-bg: 240 255 244;
   --mal-diff-del-fg: 179 29 40;
   --mal-diff-del-bg: 255 238 240;
 
-  /* Tier-3 exceptions that differ per theme (§2.5 modal scrim tint) */
+  /* Tier-3 随主题变化的例外（§2.5 对话框遮罩底色） */
   --mal-overlay-modal: rgb(20 20 20 / 0.32);
 
-  /* Tier-3 exceptions that differ per theme (§6.3 shadow alpha) */
+  /* Tier-3 随主题变化的例外（§6.3 阴影透明度） */
   --mal-shadow-menu: 0 8px 24px rgb(0 0 0 / 0.12);
   --mal-shadow-modal: 0 24px 64px rgb(0 0 0 / 0.18);
   --mal-shadow-drawer: -12px 0 32px rgb(0 0 0 / 0.1);
 }
 
 :root {
-  /* Tier-3 §2.4 status solids (theme-invariant) + derived soft/border */
+  /* Tier-3 §2.4 状态实色（不分主题）+ 由实色与两个 alpha 派生的 soft 底、border 描边。
+     状态五态统一：queued 中性、running 橙、awaiting 青、success 绿、danger 红。 */
   --mal-status-running: 234 107 23;
   --mal-status-awaiting: 25 210 193;
   --mal-status-success: 42 174 91;
@@ -183,18 +186,18 @@
   --mal-status-warning-border: rgb(var(--mal-status-warning) / var(--mal-status-border-alpha));
   --mal-status-danger-border: rgb(var(--mal-status-danger) / var(--mal-status-border-alpha));
 
-  /* queued is intentionally neutral — no color of its own */
+  /* queued 刻意保持中性：没有自己的颜色 */
   --mal-status-queued: var(--mal-text-tertiary);
   --mal-status-queued-fg: var(--mal-text-tertiary);
   --mal-status-queued-soft: var(--mal-chip);
 
-  /* destructive confirm buttons: fixed solid, not derived from -soft/-border */
+  /* 危险操作确认按钮：固定实色，不由 -soft/-border 派生 */
   --mal-status-destructive: 217 31 55;
   --mal-status-destructive-fg: 255 255 255;
   --mal-status-destructive-hover: 184 24 45;
 
-  /* Tier-3 §2.5 media colors (theme-invariant; overlay-modal is the exception,
-   * declared in the dark/light blocks above) */
+  /* Tier-3 §2.5 媒体专用色（不分主题；overlay-modal 是例外，见上面的深/浅色块）。
+     叠在画面上的角标、控制条、遮罩都用这一组：画面不随主题变，叠加层也不变。 */
   --mal-media-letterbox: 10 10 10;
   --mal-media-scrim: rgb(0 0 0 / 0.55);
   --mal-media-scrim-strong: rgb(0 0 0 / 0.72);
@@ -204,7 +207,8 @@
   --mal-media-overlay-muted: rgb(255 255 255 / 0.4);
   --mal-overlay-lightbox: rgb(0 0 0 / 0.85);
 
-  /* Tier-3 §6.2 motion */
+  /* Tier-3 §6.2 动效。时长与缓动曲线只在这里定义，组件用 `var(--motion-*)` 消费；
+     硬编码时长与 cubic-bezier 会被源码守卫判违规。 */
   --motion-instant: 80ms;
   --motion-fast: 150ms;
   --motion-base: 200ms;
@@ -215,10 +219,10 @@
   --motion-ease-move: cubic-bezier(0.4, 0, 0.2, 1);
   --motion-spinner-cycle: 1000ms;
   --motion-breathe-cycle: 1600ms;
-  /* One-shot validation toast lifetime (fade included), not an interaction tier. */
+  /* 一次性校验提示的存续时长（含淡出），不是交互档位 */
   --motion-toast-life: 5000ms;
 
-  /* Tier-3 §3.2 text sizes (unitless line-heights live in tailwind.config.ts) */
+  /* Tier-3 §3.2 字号；无单位行高在 `tailwind.config.ts` 里按字号一一对应 */
   --text-10: 10px;
   --text-11: 11px;
   --text-12: 12px;
@@ -233,11 +237,8 @@
 }
 
 /*
- * Tier-2 compatibility aliases (--color-surface/panel/edge/accent/zinc-100..950/
- * white, --result-*, --scrollbar-*) are declared in globals.css, not here —
- * per the task's file-owner note they may stay in globals.css as long as
- * their values are `var(--mal-*)` references into this file. See
- * apps/web/src/app/globals.css for that block; several component tests read
- * globals.css by literal text and would otherwise need to be rewritten to
- * read this file too.
+ * Tier-2 兼容别名（`--color-surface/panel/edge/accent/zinc-100..950/white`、`--result-*`、
+ * `--scrollbar-*`）声明在 `globals.css`，不在本文件：按文件归属约定，它们可以留在这张表里，
+ * 只要值是指向本文件的 `var(--mal-*)` 引用。`resultVisualSystem.test.ts` 等几个测试按字面
+ * 文本读 `globals.css`，把别名搬过来就得连带改这些测试。
  */

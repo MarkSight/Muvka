@@ -1,3 +1,11 @@
+/**
+ * 用量记录的归属隔离与统计口径测试（D-007、D-009）。
+ *
+ * 守护的契约：`usageSummary` 按 ownerId 过滤，只统计属于该 owner 的行；带 projectId 的查询遇到别人的
+ * 项目返回 404，不泄漏项目是否存在；按类别分开统计单位，未知 provider 计价计成 unknownCosts，不折进
+ * 0 元总额；全局视图要显式 `scope=system` 且需要 admin。
+ * 路由依赖的 `serverContext`/`currentUserId`/`requireSystemAdmin` 被 mock 成注入内存库，不发真实请求。
+ */
 import { join } from "node:path";
 import { createDb, projects, runMigrations, usageRecords, users } from "@markartland/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -93,7 +101,7 @@ describe("usage isolation and cost explainability (D-007/D-009)", () => {
     expect(forB.byService[0]?.serviceKind).toBe("video");
     expect(forB.byService[0]?.units).toBe(8);
 
-    // The system-wide view still sees both.
+    // 全系统视图仍能看到两个用户的数据。
     expect(usageSummary(db).totals.requests).toBe(2);
   });
 
@@ -119,7 +127,7 @@ describe("usage isolation and cost explainability (D-007/D-009)", () => {
     const unitFor = (kind: string) => summary.byService.find((s) => s.serviceKind === kind)?.unit;
     expect(unitFor("text")).toBe("token");
     expect(unitFor("image")).toBe("image");
-    // Unknown provider pricing must be counted, never folded into a $0 total.
+    // 未知 provider 计价必须计成 unknownCosts，不能折算进 0 元总额。
     expect(summary.totals.unknownCosts).toBe(1);
     expect(summary.byService.find((s) => s.serviceKind === "text")?.unknownCosts).toBe(1);
   });

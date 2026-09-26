@@ -4,6 +4,12 @@ import { ErrorPage } from "@/components/ErrorPage";
 import { useI18n } from "@/lib/i18n/provider";
 import { useEffect } from "react";
 
+/**
+ * 剧本分段的错误兜底：该路由段渲染抛错时由 Next.js 挂载，转交给共享 `ErrorPage` 展示。
+ *
+ * 失败语义：`reset` 只重挂载本分段，不清缓存、不代表请求成功；`error` 变化才重新记一次控制台日志。
+ * 同构：`skills/error.tsx`、`tasks/error.tsx` 是同一份实现，改动时三处同步。
+ */
 export default function ErrorPageRoute({
   error,
   reset,

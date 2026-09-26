@@ -1,3 +1,13 @@
+/**
+ * 视频能力契约与 profile 准入守护（`inputContractFromModel` / `resolveCapabilityProfile`）。
+ *
+ * 守护的契约：只有声明 `supportsLipsync` 的模型才有 `audio_follow` 槽；profile 准入要求
+ * 账号已开启、健康有观测、adapter 实际实现了该 mode，缺一样就 `unavailable` 并给出 gap code；
+ * 本地 ComfyUI 还必须先有 workflow 探测，且探测范围与官方基线取交集（探到 1080P 不会让本地
+ * H3 多出 1080P）；model id 不得借用别的 service 家族的 profile；同一输入输出字节一致。
+ * fixture 的 `checkedAtMs` 是固定时间戳（2025-09-05），只为让指纹可复现，不参与判定。
+ * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-018～D-020）
+ */
 import { describe, expect, it } from "vitest";
 import { inputContractFromModel } from "../contractFromModel";
 import { resolveCapabilityProfile } from "../productionProfiles";
@@ -33,6 +43,7 @@ describe("video capability contracts", () => {
 });
 
 describe("production capability profile admission", () => {
+  // 固定 checkedAtMs，只为让 profile 指纹可复现，不参与任何判定。
   const healthy = { status: "healthy" as const, checkedAtMs: 1757100000000 };
 
   it("admits cloud H3 with account + health evidence on the v2 boundary", () => {
@@ -51,7 +62,7 @@ describe("production capability profile admission", () => {
       resolutions: ["768P", "2K"],
     });
     expect(resolved.profile?.promptStage).toBe("creative_instruction");
-    // H3 multi-ref is exclusive with first/last-frame roles.
+    // H3 的多参考图与首/尾帧角色互斥。
     expect(resolved.profile?.exclusiveModePairs).toContainEqual(["first_last", "reference"]);
   });
 
@@ -95,7 +106,7 @@ describe("production capability profile admission", () => {
     expect(unprobed.status).toBe("unavailable");
     expect(unprobed.gaps.map((gap) => gap.code)).toContain("workflow_not_probed");
 
-    // Cloud H3 being available must not grant local resolutions.
+    // 云端 H3 可用，不能因此给本地部署开出云端的分辨率。
     const probed = resolveCapabilityProfile({
       service: "comfyui_local",
       modelName: "comfyui-minimax-h3-ref2va",
@@ -110,8 +121,7 @@ describe("production capability profile admission", () => {
       },
     });
     expect(probed.status).toBe("available");
-    // 1080P is not part of the local H3 contract — probe narrowing intersects
-    // with the baseline, so the unprobed format never leaks in.
+    // 1080P 不在本地 H3 契约里：探测范围与基线取交集，未探测到的档位不得漏进来。
     expect(probed.profile?.constraints.resolutions).toEqual(["768P"]);
     expect(probed.profile?.promptStage).toBe("h3_rewrite");
     expect(probed.profile?.workflow).toMatchObject({ workflowId: "wf_ref2va" });

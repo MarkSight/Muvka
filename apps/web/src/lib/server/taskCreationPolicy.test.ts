@@ -1,3 +1,19 @@
+/**
+ * 任务创建门禁的静态守卫与工作流绑定解析的运行时测试（D-013）。
+ *
+ * 为何用源码断言而不是运行时断言：要守的是「web 侧每个建任务的入口都经过共享的
+ * `assertTaskCreatable`，且共享层的拒绝 code 只在 `@markartland/shared` 里存在一份」这类
+ * 静态属性。运行时观察不到「某个文件没写某个字符串」，所以只能扫源文本；注释也在扫描范围内。
+ *
+ * 守护的契约：
+ *   1. `taskCreationPolicy.ts` 保留 `assertTaskCreatable({ type, entrypoint })` 这一处本地闸门，
+ *      不重复定义共享层的拒绝 code；
+ *   2. 列出的 web 侧任务创建 owner 都调用 `createOrReuseActive` 并经过共享入口校验；
+ *   3. `resolveProjectTaskBinding` 让产出该对象的节点优先于只消费它的节点；没有候选时非严格模式
+ *      返回空对象、`strict` 也不抛，候选存在却匹配不到时只有 `strict` 抛 `workflow_task_unbound`；
+ *      三种结果都写审计事件，审计 observer 出错不影响建任务。
+ * 来源：D-013、D-014；绑定口径见 docs/designs/2026-07-07-工作流对象化改造设计.md。
+ */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type MarkArtLandDb, createDb, projects, runMigrations, users } from "@markartland/db";
@@ -8,10 +24,14 @@ import { auditOwner } from "./audit/auditOwner";
 import { saveScenarioConfig } from "./scenarios";
 import { resolveProjectTaskBinding } from "./taskCreationPolicy";
 
+/** apps/web 根目录；下面的源码断言用它拼仓库相对路径。 */
 const root = join(__dirname, "..", "..", "..");
+/** 读 apps/web 下的源文件文本。 */
 const read = (path: string) => readFileSync(join(root, path), "utf8");
+/** 迁移目录在仓库根下，与 apps/web 隔两级。 */
 const drizzlePath = join(root, "..", "..", "packages", "db", "drizzle");
 
+/** 每个用例一套 :memory: 库，预置一个用户和一个 comic_drama 项目。 */
 function makeDb(): MarkArtLandDb {
   const db = createDb(":memory:");
   runMigrations(db, drizzlePath);
@@ -32,9 +52,8 @@ function makeDb(): MarkArtLandDb {
 }
 
 /**
- * A pre-objectization custom scenario: stages only, no workflow model. Parsed
- * through the schema so newly added config fields keep their defaults here
- * instead of breaking the fixture.
+ * 对象化改造前的自定义场景 fixture：只有 stages，没有工作流模型。经 schema 解析，新增的配置字段
+ * 会带上默认值，不必回来改这个 fixture。
  */
 function emptyWorkflowScenario(): ScenarioConfig {
   return ScenarioConfigSchema.parse({
@@ -129,12 +148,10 @@ describe("task creation policy", () => {
 
 describe("resolveProjectTaskBinding runtime", () => {
   /**
-   * The pairs the product actually emits. Every creative-document target maps
-   * its `relatedObject.kind` here, including the three persisted kinds that
-   * predate the object catalog and reach it through CREATIVE_OBJECT_KIND_ALIASES
-   * (episode_workspace, storyboard_table, episode_derived_assets). Before these
-   * were aliased and given nodes, four of the six targets resolved to
-   * `unmatched` and the workflow view stayed permanently empty.
+   * 产品实际发出的 taskType 与 relatedObject.kind 组合。每个创作文档目标都映射到这里的
+   * `relatedObject.kind`，含三个先于对象目录存在、经 `CREATIVE_OBJECT_KIND_ALIASES` 转进来的
+   * 历史 kind（`episode_workspace`、`storyboard_table`、`episode_derived_assets`）。
+   * 在这些 kind 做好别名并配上节点之前，六个目标里有四个解析成 unmatched，工作流视图一直空着。
    */
   const EMITTED_PAIRS: Array<{
     type: TaskType;
@@ -236,9 +253,8 @@ describe("resolveProjectTaskBinding runtime", () => {
 
   it("prefers the node that produces the object over one that only consumes it", () => {
     const db = makeDb();
-    // script_episode is script_adapt's output and production_plan's input; both
-    // bind creative_document_generation. The producer must win regardless of
-    // where each binding sits in the array.
+    // script_episode 是 script_adapt 的产出、production_plan 的输入，两者都绑
+    // creative_document_generation。无论绑定在数组里的先后，产出方都必须赢。
     const result = resolveProjectTaskBinding(db, "prj_1", {
       type: "creative_document_generation",
       relatedObjectKind: "script_episode",
@@ -249,8 +265,7 @@ describe("resolveProjectTaskBinding runtime", () => {
 
   it("returns empty object when no candidates exist (non-strict)", () => {
     const db = makeDb();
-    // A scenario without an object workflow (legacy custom config) has no
-    // bindings at all, so nothing can be a candidate.
+    // 没有对象工作流的场景（历史自定义配置）根本没有绑定，候选自然为空。
     saveScenarioConfig(db, emptyWorkflowScenario());
     db.update(projects).set({ projectType: "legacy_custom" }).where(eq(projects.id, "prj_1")).run();
     const result = resolveProjectTaskBinding(db, "prj_1", { type: "tts_generation" });
@@ -363,8 +378,7 @@ describe("resolveProjectTaskBinding runtime", () => {
 
   it("keeps audit observer isolation: a throwing audit never breaks task creation", () => {
     const db = makeDb();
-    // No trace context → auditOwner.event() returns early (no trace).
-    // Task creation must still succeed.
+    // 没有 trace 上下文时 auditOwner.event() 直接返回；任务创建仍必须成功。
     const result = resolveProjectTaskBinding(db, "prj_1", {
       type: "creative_document_generation",
       relatedObjectKind: "script_episode",

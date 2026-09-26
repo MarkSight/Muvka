@@ -5,13 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 
 /**
- * T-E06-F03-036 acceptance: the production page must show, per asset /
- * storyboard / video track, which references were actually sent, which subjects
- * each carrier covers, which optional items were reduced, the visual gate state
- * (including warn/unavailable/legacy), the hash-based stale reasons with their
- * minimal regeneration entry, and the preserve-vs-replace regeneration
- * distinction. Nothing here computes a hash, similarity or capacity: the panel
- * renders owner facts and the stable codes those owners produced.
+ * 视觉一致性面板的验收（T-E06-F03-036）：制作页要按资产/分镜/视频轨逐行显示
+ * 实际发出去的引用、每个载体覆盖的主体、被裁掉的 optional 项、视觉 gate 状态
+ * （含 warn/unavailable/legacy）、基于 hash 的 stale 原因与最小重生入口，以及
+ * 「保持」与「替换」两种重生的区别。
+ *
+ * 边界：这里不计算任何 hash、相似度或容量 —— 面板只渲染 owner 给出的事实和稳定 code。
+ * 最后一条用例按源码文本断言 production/page.tsx 里三个 tab 的 panel 接线：页面是超大
+ * 客户端组件，渲染它要备齐整套查询与 SSE，接线这类结构事实用源码断言更直接。
+ * 来源 docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-006 结构化镜头状态、
+ * D-009 CarrierPlan 与能力准入、D-014 生成后视觉证据 gate、D-015 失效传播）。
  */
 
 const harness = vi.hoisted(() => ({
@@ -75,7 +78,7 @@ import {
   projectVisualContinuityItem,
 } from "@/lib/server/visualContinuityView";
 
-/* ── fixtures (owner-shaped facts; no hashes are computed here) ──────────── */
+// ── fixtures：owner 形状的事实，这里不计算任何 hash ───────────────────────
 
 function gate(
   status: VisualContinuityCandidateFact["gate"]["status"],
@@ -229,8 +232,8 @@ function actions(overrides: Partial<Record<string, unknown>> = {}) {
 }
 
 /**
- * The shared ConfirmDialog renders a backdrop button carrying the cancel label
- * as well; destructive confirmation clicks the real panel button (the last one).
+ * 共享 ConfirmDialog 的遮罩本身也是一个带取消文案的按钮，所以破坏性确认要点
+ * 面板上那个真实按钮（列表里的最后一个）。
  */
 function confirmDialogCancel(): HTMLElement {
   const matches = screen.getAllByRole("button", { name: DICTIONARIES.en.cancel });
@@ -242,9 +245,8 @@ function confirmDialogAccept(): HTMLElement {
 }
 
 /**
- * The panel resolves an optional dictionary key and falls back to a stable
- * machine token; assertions use the same resolution so the suite stays true
- * whether or not the i18n owner (T037) has landed the translated keys yet.
+ * 面板会先取可选的字典键，取不到就退回稳定的机器 token；断言用同一套解析，
+ * 因此 i18n owner 是否已经补上译文都不影响本套用例成立。
  */
 function label(name: keyof typeof VISUAL_CONTINUITY_LABELS): string {
   const entry = VISUAL_CONTINUITY_LABELS[name];
@@ -267,7 +269,7 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
 
   afterEach(() => cleanup());
 
-  /* ── read-model projection: gate / stale / carriers / reductions ──────── */
+  // ── 读模型投影：gate / stale / 载体 / reduction ─────────────────────────
 
   it.each(["pass", "manual", "warn", "unavailable", "fail", "legacy_unverifiable"] as const)(
     "投影 %s gate 状态并保留候选证据",
@@ -291,7 +293,7 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     expect(scene?.sent?.providerRole).toBe("reference_image_1");
     expect(lin?.carrier).toBe("reference");
     expect(lin?.sent?.contentHash).toBe("hash-lin");
-    // The prop was required-free and absent from the frozen request: a recorded reduction.
+    // 该素材是可选且冻结请求里没有它：记为一次 reduction。
     expect(key?.carrier).toBe("not_carried");
     expect(key?.reduced).toBe(true);
     expect(projected.reductions).toEqual([
@@ -511,7 +513,7 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     expect(projected.codes).toContain("closure_unavailable");
   });
 
-  /* ── rendering: six gate states, reductions, stale, candidates ─────────── */
+  // ── 渲染：六种 gate 状态、reduction、stale、候选行 ──────────────────────
 
   it.each(["pass", "manual", "warn", "unavailable", "fail", "legacy_unverifiable"] as const)(
     "真实渲染 %s gate 芯片且只有 pass 使用绿色",
@@ -525,8 +527,8 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
       const chip = container.querySelector(`[data-gate-chip="${status}"]`);
       expect(chip).not.toBeNull();
       expect(chip?.className).toContain("chip");
-      // §2.4 / D-006: the status colour is now the registered success token, so
-      // "green" means the success triple — no raw emerald palette class remains.
+      // §2.4 / D-006：状态色改用登记过的 success token，「绿」指 success 三元组，
+      // 代码里不再留原始 emerald 调色板类名。
       expect(chip?.className.includes("status-success")).toBe(status === "pass");
       expect(chip?.getAttribute("aria-label")).toContain(label("gateHeading"));
     },
@@ -610,7 +612,7 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     expect(alert.textContent).toContain("does not fit reference mode");
   });
 
-  /* ── actions: preserve default, replace dangerous + second confirm ─────── */
+  // ── 动作：保持是默认，替换属危险操作并需二次确认 ────────────────────────
 
   it("保持形象是默认动作且只发送 preserve_identity", async () => {
     const preserveIdentity = vi.fn(async () => ({ ok: true as const }));
@@ -623,9 +625,8 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     );
     const preserve = screen.getByRole("button", { name: label("preserveIdentity") });
     const replace = screen.getByRole("button", { name: label("replaceIdentity") });
-    // §5.2: destructive actions now use the registered `.btn-danger` variant
-    // (it replaced the raw `bg-red-600` literal), so "danger-coloured" means the
-    // danger variant rather than an `red` palette class.
+    // §5.2：破坏性动作改用登记过的 `.btn-danger` 变体（它取代了写死的 `bg-red-600`），
+    // 所以「危险色」指这个变体，而不是 `red` 调色板类名。
     expect(preserve.className).not.toContain("btn-danger");
     expect(replace.className).toContain("btn-danger");
     fireEvent.click(preserve);
@@ -641,8 +642,8 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     fireEvent.click(screen.getByRole("button", { name: label("replaceIdentity") }));
     expect(replaceIdentity).not.toHaveBeenCalled();
     const confirmButton = confirmDialogAccept();
-    // §5.2: the destructive confirm uses the registered `.btn-danger` variant
-    // (it replaced the raw `bg-red-600` literal in T-E03-F02-009).
+    // §5.2：破坏性确认按钮用登记过的 `.btn-danger` 变体（T-E03-F02-009 里取代了
+    // 写死的 `bg-red-600`）。
     expect(confirmButton.className).toContain("btn-danger");
 
     fireEvent.click(confirmDialogCancel());
@@ -679,7 +680,7 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     );
   });
 
-  /* ── container: query wiring + real request payloads + conflicts ───────── */
+  // ── 容器：查询接线、真实请求载荷、冲突 ──────────────────────────────────
 
   it("按当前行查询并真实渲染卡片，跨 tab 的 kind/id 来自页面行", async () => {
     render(
@@ -748,7 +749,7 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
       (harness.requests[0]?.json as { expectedSelectedCandidateId: string })
         .expectedSelectedCandidateId,
     ).toBe("candidate-selected");
-    // The failed expected value is surfaced, not silently replaced and retried.
+    // 失败的 expected 值要暴露出来，不得悄悄换一个值重试。
     expect(harness.requests.every((request) => request.method === "POST")).toBe(true);
   });
 
@@ -772,7 +773,7 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     expect(screen.queryByText(label("gatePass"))).toBeNull();
   });
 
-  /* ── keyboard / a11y / narrow screen ──────────────────────────────────── */
+  // ── 键盘 / a11y / 窄屏 ─────────────────────────────────────────────────
 
   it("键盘可达：真实 button/summary、可访问名称、无 click-only 元素与 tabindex 陷阱", () => {
     const { container } = render(
@@ -795,12 +796,12 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
       expect(
         (button.textContent ?? "").trim().length + (button.getAttribute("aria-label") ?? "").length,
       ).toBeGreaterThan(0);
-      // A blocked candidate is intentionally unfocusable.
+      // 被 block 的候选故意不可聚焦。
       if (button.hasAttribute("disabled")) continue;
       button.focus();
       expect(document.activeElement).toBe(button);
     }
-    // Dense evidence lives in native disclosure widgets, which are keyboard operable.
+    // 密集证据放在原生 disclosure（summary/details）里，键盘本来就能操作。
     const summaries = card.querySelectorAll("summary");
     expect(summaries.length).toBeGreaterThanOrEqual(2);
     expect(card.querySelectorAll("[role='button']").length).toBe(0);

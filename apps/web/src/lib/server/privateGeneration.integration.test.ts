@@ -71,8 +71,8 @@ db.insert(projects)
     { id: "prj_2", userId: "usr_2", name: "Foreign Project", createdAt: 2, updatedAt: 2 },
   ])
   .run();
-// The registry now points only at the local ComfyUI connection (2026-09-13) —
-// a submission needs a real enabled provider_configs row, like production.
+// 2026-09-13 起注册表只指向本地 ComfyUI 连接；提交需要一行真实启用的
+// `provider_configs`，和生产一致。
 db.insert(providerConfigs)
   .values([
     {
@@ -85,8 +85,8 @@ db.insert(providerConfigs)
   ])
   .run();
 
-// D-004: submissions freeze their comfy workflow binding — the pinned rows
-// must exist for the profiles to resolve (like a registered deployment).
+// D-004：提交会冻结 comfy workflow 绑定，被钉住的行必须存在，画像才能解析
+// （相当于一次已登记的部署）。
 const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@markartland/providers");
 db.insert(comfyApiFiles)
   .values(
@@ -111,7 +111,7 @@ db.insert(comfyApiFiles)
   )
   .run();
 
-// Text-only H3 drafts run on the dedicated Config A text-to-video workflow.
+// 纯文本 H3 草稿走专用的 Config A text-to-video 工作流。
 const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-t2v:cwf_9dd4d011930123fe";
 
 const THREADS_URL = "http://localhost/api/creation/threads";
@@ -291,9 +291,7 @@ beforeEach(() => {
   db.delete(creationScopes).run();
 });
 
-// ---------------------------------------------------------------------------
-// 1. 私人提交：零项目创建 + scope 投影 + 幂等重放 + 409
-// ---------------------------------------------------------------------------
+// ── 1. 私人提交：零项目创建 + scope 投影 + 幂等重放 + 409 ──────────────────────────────────
 
 describe("私人提交端到端（D-002/D-022/D-024）", () => {
   it("登录 usr_1 → 私人 thread → 合法 H3 提交：projects 行数不变，task scope=私人 scope 且 projectId=''", async () => {
@@ -351,9 +349,7 @@ describe("私人提交端到端（D-002/D-022/D-024）", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 2. 刷新恢复语义：SSE 是事件表投影，Last-Event-ID 无损续传
-// ---------------------------------------------------------------------------
+// ── 2. 刷新恢复语义：SSE 是事件表投影，Last-Event-ID 无损续传 ────────────────────────────────
 
 /**
  * worker 等价的真实状态推进（与 scopeTaskSubmission.test.ts 相同的命令路径）：
@@ -455,9 +451,7 @@ describe("刷新恢复语义（C-006/D-025）", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 3. 引用复用与归档（D-008/D-014/D-023）
-// ---------------------------------------------------------------------------
+// ── 3. 引用复用与归档（D-008/D-014/D-023） ──────────────────────────────────────────
 
 describe("引用复用与项目归档（D-008/D-014/D-023）", () => {
   it("私人资产被新请求引用（frozenHash/sourceScopeId 服务端裁决）→ copy-to-project 零字节复制且幂等", async () => {
@@ -542,9 +536,7 @@ describe("引用复用与项目归档（D-008/D-014/D-023）", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 4. 项目路径：requireProject 真实通过 + 越权 404
-// ---------------------------------------------------------------------------
+// ── 4. 项目路径：requireProject 真实通过 + 越权 404 ───────────────────────────────────
 
 describe("项目提交路径（D-004/D-022）", () => {
   it("usr_1 项目 thread 提交 → task projectId=项目 id；usr_2 同 projectId 全链 404", async () => {
@@ -585,9 +577,7 @@ describe("项目提交路径（D-004/D-022）", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 5. 旧项目任务回归：TaskCenter 注册表仍含全部既有类型
-// ---------------------------------------------------------------------------
+// ── 5. 旧项目任务回归：TaskCenter 注册表仍含全部既有类型 ──────────────────────────────────────
 
 describe("旧项目任务回归（D-007：同一注册表，无第二队列）", () => {
   it("registerWorkers 覆盖 TaskType 全集且 legacy 类型一个不少", () => {

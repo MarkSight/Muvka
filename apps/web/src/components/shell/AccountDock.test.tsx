@@ -1,10 +1,19 @@
+/**
+ * AccountDock 的行为契约：加载、未登录、已登录三种状态；菜单的展开/收起与 Escape、
+ * 点击外部关闭；退出登录要清当前用户缓存与 query cache 并跳转 `/login`；设置入口打开
+ * `SettingsModal`；主题与语言控件与设置同排。
+ *
+ * 两点 fixture 说明：界面文案来自 `locale: "en"` 的 `t` mock，所以断言里出现的是那批英文值；
+ * `mockUseCurrentUserReturn` 补齐 react-query 结果对象的全部字段，避免只 mock 用到的属性时
+ * 组件读到 undefined。
+ */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { AccountDock } from "./AccountDock";
 
-// ── Hoisted mock helpers (available inside vi.mock factories) ─────────────
+// ── 提升到 mock 工厂可用的 helper ──────────────────────────────────────────────────
 
 const mockRouterReplace = vi.hoisted(() => vi.fn());
 const mockClearCurrentUserCache = vi.hoisted(() => vi.fn());
@@ -16,7 +25,7 @@ const mockUseQueryClient = vi.hoisted(() =>
 );
 const mockFetch = vi.hoisted(() => vi.fn());
 
-// ── Module mocks ──────────────────────────────────────────────────────────
+// ── 模块 mock ────────────────────────────────────────────────────────────────
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mockRouterReplace }),
@@ -76,7 +85,7 @@ vi.mock("@/components/settings/SettingsModal", () => ({
     open ? <div data-testid="settings-modal" /> : null,
 }));
 
-// ── Helpers ───────────────────────────────────────────────────────────────
+// ── 测试 helper ──────────────────────────────────────────────────────────────
 
 function mockUser(
   overrides: Partial<{
@@ -132,7 +141,7 @@ function mockUseCurrentUserReturn(
   return { ...defaults, ...overrides };
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────
+// ── 用例 ─────────────────────────────────────────────────────────────────────
 
 describe("AccountDock", () => {
   beforeEach(() => {
@@ -180,7 +189,7 @@ describe("AccountDock", () => {
       render(<AccountDock />);
 
       expect(screen.getByText("Bob")).toBeInTheDocument();
-      expect(screen.getByText("Bo")).toBeInTheDocument(); // initials: first 2 chars
+      expect(screen.getByText("Bo")).toBeInTheDocument(); // 首字母头像取名字的前 2 个字符
     });
 
     it("shows role badge for non-user roles", () => {
@@ -189,7 +198,7 @@ describe("AccountDock", () => {
       );
       render(<AccountDock />);
 
-      // Role badge visible on trigger button
+      // 触发按钮上显示角色徽标
       expect(screen.getByText("admin")).toBeInTheDocument();
     });
 
@@ -199,12 +208,11 @@ describe("AccountDock", () => {
       );
       render(<AccountDock />);
 
-      // No role badge should render since role === "user"
-      // The component only renders role when role !== "user"
-      // The name "Alice" does NOT contain the string "user"
+      // role 为 user 时不渲染角色徽标：组件只在 role !== "user" 时才渲染角色
+      // 用户名 Alice 里不含 user 这个角色字符串，不会造成误命中
       expect(screen.queryByText("admin")).not.toBeInTheDocument();
       expect(screen.queryByText("moderator")).not.toBeInTheDocument();
-      // The trigger button should still show the user name
+      // 触发按钮仍应显示用户名
       expect(screen.getByText("Alice")).toBeInTheDocument();
     });
   });
@@ -218,11 +226,9 @@ describe("AccountDock", () => {
       );
       render(<AccountDock />);
 
-      // Preview badge should be visible on the trigger button
+      // 预览徽标应显示在触发按钮上
       expect(screen.getByText("preview")).toBeInTheDocument();
-      // AdminPreview component should be rendered inside the menu
-      // (but menu is closed by default, so it's not visible yet)
-      // Open the menu first
+      // AdminPreview 组件渲染在菜单里；菜单默认收起，所以先展开再断言
       fireEvent.click(screen.getByRole("button", { name: /account/i }));
       expect(screen.getByTestId("admin-preview")).toBeInTheDocument();
     });
@@ -236,7 +242,7 @@ describe("AccountDock", () => {
       const trigger = screen.getByRole("button", { name: /account/i });
       fireEvent.click(trigger);
 
-      // Menu should now be visible with menu items
+      // 菜单现在应可见，并带有菜单项
       expect(screen.getByRole("menu", { name: "Account menu" })).toBeInTheDocument();
       expect(screen.getByText("Settings")).toBeInTheDocument();
     });
@@ -311,7 +317,7 @@ describe("AccountDock", () => {
       fireEvent.click(trigger);
       expect(screen.getByRole("menu", { name: "Account menu" })).toBeInTheDocument();
 
-      // Fire mousedown on the document body (outside the menu)
+      // 在 document.body 上触发 mousedown（菜单外）
       fireEvent.mouseDown(document.body);
       expect(screen.queryByRole("menu", { name: "Account menu" })).not.toBeInTheDocument();
     });
@@ -324,7 +330,7 @@ describe("AccountDock", () => {
       fireEvent.click(trigger);
       const menu = screen.getByRole("menu", { name: "Account menu" });
 
-      // Fire mousedown on the menu itself
+      // 在菜单自身上触发 mousedown
       fireEvent.mouseDown(menu);
       expect(screen.getByRole("menu", { name: "Account menu" })).toBeInTheDocument();
     });
@@ -336,14 +342,14 @@ describe("AccountDock", () => {
       globalThis.fetch = mockFetch.mockResolvedValue({ ok: true });
       render(<AccountDock />);
 
-      // Open menu
+      // 打开菜单
       fireEvent.click(screen.getByRole("button", { name: /account/i }));
 
-      // Click logout
+      // 点退出登录
       const logoutButton = screen.getByRole("menuitem", { name: /log out/i });
       fireEvent.click(logoutButton);
 
-      // Wait for async logout to settle
+      // 等异步退出流程走完
       await vi.waitFor(() => {
         expect(mockFetch).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
         expect(mockClearCurrentUserCache).toHaveBeenCalled();

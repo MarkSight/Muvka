@@ -20,7 +20,7 @@ describe("extractTail", () => {
     const body = `${"a".repeat(50)}\n${"b".repeat(300)}`;
     const tail = extractTail(body, 320);
     expect(tail.length).toBeLessThanOrEqual(320);
-    // The leading partial "aaa…" line is dropped; the tail is all b's.
+    // 最前面那截不完整的 "aaa…" 行被丢掉，尾巴全是 b。
     expect(tail.startsWith("b")).toBe(true);
   });
 });
@@ -44,7 +44,7 @@ describe("mergeKeyFacts", () => {
     });
     expect(next.characters).toEqual({ Lin: "alive", Mei: "freed" });
     expect(next.openThreads).toEqual(["Lin's missing brother", "the rival sect's plot"]);
-    expect(next.foreshadow).toEqual([]); // paid off
+    expect(next.foreshadow).toEqual([]); // 已回收
     expect(next.timeline).toEqual(["Day 1", "Day 2"]);
     expect(next.canon).toEqual(["magic costs lifespan", "the North gate is sealed"]);
   });

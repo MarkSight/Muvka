@@ -1,3 +1,13 @@
+/**
+ * 素材准备与验收（F-04，contracts.md PORTS: F）：把 `MaterialManifest` 翻成模型能消费的
+ * `MaterialRequest`（提示词 + 语义角色），并给出接料用的锚点。
+ *
+ * 边界：不排队、不注册 worker、不直接触发生成。`prepareMaterial` 是 PORTS: F 的入口，
+ * 由 E-06 worker 消费。
+ * 遗留：验收侧（{@link acceptGeneratedMaterial}）只按 `candidateId` 算一个确定性锚点 id——
+ * 不校验媒体、不算内容 hash、不落库，测试也只断言 id 的确定性；`plan` 参数当前未被读取。
+ */
+
 import {
   type CreativePlan,
   type MaterialManifest,
@@ -8,52 +18,32 @@ import {
   productionOk,
 } from "@markartland/shared";
 
-/**
- * F-04 — Material preparation and acceptance service (contracts.md PORTS: F).
- *
- * Wraps actual asset commands and image model request preparation. This service:
- * - Translates a MaterialManifest into concrete MaterialRequests (prompts + roles)
- *   that image/video models can consume.
- * - Validates generated media candidates before acceptance.
- * - Never queues, never writes workers, never triggers generation directly.
- *
- * prepareMaterials is the PORTS: F entry point consumed by E-06 workers.
- */
+// ── 类型 ─────────────────────────────────────────────────────────────────────
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-/**
- * One material generation request derived from a manifest entry.
- */
+/** 由 manifest 里一条素材翻出的生成请求。 */
 export interface MaterialRequest {
-  /** Semantic role from the manifest, e.g. "identity", "style", "scene". */
+  /** 素材的语义角色，取自 manifest，如 `"identity"`、`"style"`、`"scene"`。 */
   semanticRole: string;
-  /** The prompt string prepared for the model. */
+  /** 交给模型的提示词。 */
   prompt: string;
-  /** Optional anchor ID this material request maps to. */
+  /** 对齐到计划锚点后的锚点 id；manifest 里的引用解析不出来时缺省。 */
   anchorId?: string;
 }
 
-/**
- * Result of preparing materials for a generation operation.
- */
+/** 一次素材准备的结果。 */
 export interface MaterialPreparationResult {
-  /** The list of material requests ready for model submission. */
+  /** 已按 `order` 排好序、可直接提交给模型的素材请求。 */
   requestedMaterials: MaterialRequest[];
 }
 
-// ---------------------------------------------------------------------------
-// Prompt building helpers
-// ---------------------------------------------------------------------------
+// ── 素材提示词 ──────────────────────────────────────────────────────────────────
 
 /**
- * Build a deterministic prompt for a material based on its semantic role,
- * the plan context, and the anchor's immutable/mutable parts.
+ * 按语义角色、计划上下文和锚点部件拼一条素材提示词。
  *
- * The prompt describes what to generate as a visual reference, not a
- * full film frame. It is intentionally concise and reference-oriented.
+ * 提示词描述的是要生成的视觉参考本身，不是电影画面的一帧，所以刻意写得短、只含引用要点。
+ * 锚点按 `subjectIds[0]` 匹配计划的锚点 id 或资产 id，只看第一个引用；匹配不上就只写角色与
+ * 计划目标。拼接出来的串是英文提示词模板，属于契约内容，不随注释语言改动。
  */
 function buildMaterialPrompt(material: MaterialRef, plan: CreativePlan): string {
   const anchor = plan.anchors.find(
@@ -88,48 +78,41 @@ function buildMaterialPrompt(material: MaterialRef, plan: CreativePlan): string 
 }
 
 /**
- * Compute a stable content hash for validation purposes.
- * Uses a simple FNV-like hash for in-memory comparison.
- * This is NOT meant for cryptographic use — the asset store owns
- * the authoritative content hash.
+ * 算一个稳定的内存哈希，形如 `mat_xxxxxxxx`。
+ * 是 FNV 风格的非加密哈希，只用于同一进程内的比较；权威内容 hash 归资产库所有，
+ * 不要拿它当媒体身份。
  */
 function computeStableHash(input: string): string {
   let hash = 0;
   for (let i = 0; i < input.length; i++) {
     const char = input.charCodeAt(i);
     hash = (hash << 5) - hash + char;
-    hash |= 0; // Convert to 32bit integer
+    hash |= 0; // 截成 32 位整数。
   }
   return `mat_${Math.abs(hash).toString(16).padStart(8, "0")}`;
 }
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
+// ── 对外接口 ─────────────────────────────────────────────────────────────────
 
 /**
- * Prepare material requests for one generation operation.
+ * 为一个生成操作准备素材请求列表。
  *
- * Given an operation record, the creative plan, and a resolved material
- * manifest, this function produces an ordered list of MaterialRequests
- * that image/video models can consume.
+ * 前置条件：操作处于 `registered`、`queued` 或 `running`；manifest 至少有一条素材
+ * （空 manifest 意味着规划器什么都没解析出来，是输入错误，不是零素材路径）；每条素材的
+ * `subjectIds` 必须能对上计划锚点——规划器给的摘要用资产 id，计划产出的 manifest 用锚点 id，
+ * 两种写法都在这里解析，输出统一归一成锚点 id。
  *
- * Validation rules:
- * - The manifest must have at least one material entry.
- * - Each material must have a valid semantic role and order.
- * - Materials that reference anchors must have matching plan anchors.
- *
- * @param operation - The operation record context
- * @param plan - The creative plan being produced
- * @param manifest - The resolved material manifest
- * @returns ProductionResult with MaterialPreparationResult on success
+ * 输出按 `order` 升序稳定排序，保证同一 manifest 每次得到同样的顺序；不做去重，
+ * manifest 里的重复素材会各自产出一条请求。
+ * 失败语义：状态或 manifest 不合法返回 `invalid_input`；引用了计划里不存在的锚点返回
+ * `reference_unavailable`（可重试，等锚点补齐）。
  */
 export function prepareMaterial(
   operation: OperationRecord,
   plan: CreativePlan,
   manifest: MaterialManifest,
 ): ProductionResult<MaterialPreparationResult> {
-  // Validate operation state
+  // 操作已终态就不该再准备素材。
   if (
     operation.state !== "registered" &&
     operation.state !== "queued" &&
@@ -148,9 +131,7 @@ export function prepareMaterial(
     );
   }
 
-  // Validate manifest — the manifest must carry at least one material entry
-  // (see the documented validation rules above). An empty manifest means the
-  // planner resolved nothing; that is an input error, not a zero-media path.
+  // manifest 至少要有一条素材：空意味着规划器没解析出东西，是输入错误。
   if (manifest.materials.length === 0) {
     return productionError(
       "invalid_input",
@@ -162,16 +143,14 @@ export function prepareMaterial(
     );
   }
 
-  // Validate materials against plan anchors
-  // Planner summaries use asset IDs while manifests produced from the plan
-  // use anchor IDs.  Resolve both forms at this boundary and return the
-  // canonical anchor ID to downstream prompt compilation.
+  // 两种引用写法都要认，输出统一成锚点 id 交给下游编译提示词。
   const anchorIds = new Set(plan.anchors.map((a) => a.id));
   const anchorIdsByAssetId = new Map(plan.anchors.map((a) => [a.assetId, a.id]));
   for (const material of manifest.materials) {
     const referencedAnchorIds = material.subjectIds.filter(
       (id) => anchorIds.has(id) || anchorIdsByAssetId.has(id),
     );
+    // 没有 subjectIds 的素材不算引用错误；引用了但一条都对不上才算。
     if (material.subjectIds.length > 0 && referencedAnchorIds.length === 0) {
       return productionError(
         "reference_unavailable",
@@ -187,12 +166,11 @@ export function prepareMaterial(
     }
   }
 
-  // Sort materials by order for deterministic output
   const sorted = [...manifest.materials].sort((a, b) => a.order - b.order);
 
   const requestedMaterials: MaterialRequest[] = sorted.map((material) => {
     const prompt = buildMaterialPrompt(material, plan);
-    // Find the first anchor referenced by this material
+    // 取第一条能对上的引用，与提示词构建用同一个匹配口径。
     const referencedSubject = material.subjectIds.find(
       (id) => anchorIds.has(id) || anchorIdsByAssetId.has(id),
     );
@@ -209,17 +187,13 @@ export function prepareMaterial(
 }
 
 /**
- * Accept a generated material candidate and record it as the new anchor.
+ * 验收一条生成的素材候选，返回为它新建的锚点 id。
  *
- * After a model generates a candidate, F calls this to validate the candidate
- * and create a new anchor reference in the plan. The candidate must have
- * a non-empty content hash to be accepted.
- *
- * Success returns the anchorId that was created for the accepted material.
- *
- * @param candidateId - The ID of the generated media candidate
- * @param plan - The creative plan (used for context; the anchor is returned)
- * @returns ProductionResult with the new anchor ID on success
+ * 只做一件事：用 `candidateId` 算确定性 id，形如 `anc_gen_<candidateId>_<hash>`——
+ * 同一候选重复调用得到同一个锚点，不同候选不会撞号。`candidateId` 为空或全空白返回
+ * `invalid_input`。
+ * 未实现：不校验媒体格式与尺寸、不算媒体内容 hash、不把锚点写进计划，`plan` 参数因此
+ * 目前没被读取；接入真实资产库前不要假定验收已经发生。
  */
 export function acceptGeneratedMaterial(
   candidateId: string,
@@ -232,15 +206,11 @@ export function acceptGeneratedMaterial(
     });
   }
 
-  // Compute a deterministic anchor ID from the candidate
   const hash = computeStableHash(candidateId);
   const anchorId = `anc_gen_${candidateId}_${hash}`;
 
-  // In a real implementation, this would:
-  // 1. Validate the generated media file (format, dimensions, readability)
-  // 2. Compute the content hash of the actual media body
-  // 3. Persist the anchor reference in the plan
-  // 4. Return the new anchor ID
+  // 真实实现还要做四件事：校验媒体格式/尺寸可读、算媒体内容 hash、把锚点写进计划、返回锚点 id。
+  // 当前只返回 id，调用方不要据此认为候选已通过校验。
 
   return productionOk({ anchorId });
 }

@@ -95,8 +95,7 @@ describe("assetPickerModel.appendPickerSelection", () => {
   });
 
   it("prefers the picked file name as the label when the caller provides one", () => {
-    // 20260925: uploads pass the file name so the reference thumbnails and
-    // the prompt's @-mentions show it.
+    // 20260925：上传的资产带文件名，参考缩略图与提示词里的 @ 提及要显示它。
     const withLabel = appendPickerSelection(
       [],
       { id: "mv_up", mediaType: "image/png", label: " poster.png " },

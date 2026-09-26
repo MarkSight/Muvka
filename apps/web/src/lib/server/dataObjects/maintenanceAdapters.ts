@@ -1,3 +1,15 @@
+/**
+ * 启动期数据修复的登记表与执行入口。
+ *
+ * 数据通道：应用 bootstrap → {@link runStartupDataRepairs} → 各修复 owner（legacy 转换、资产路径恢复、
+ * 存储路径归一、分镜去重、视频轨结算、项目资产对账）。
+ * 边界：本模块不实现修复逻辑，只按固定顺序调用；每个修复自身幂等，重复启动不会重复改数据。
+ * 不变量：
+ *   1. 登记项必须与 `ownershipPolicy` 的写例外对应，每条都是一个启动期或清理期的合法直写路径；
+ *   2. 数组顺序被 `maintenanceAdapters.test.ts` 断言锁定，增删或换序要同步改测试。
+ * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：
+ * 本文件只登记各修复 owner、不直接写表，注释里不得出现调用形态的表写入。
+ */
 import type { MarkArtLandDb } from "@markartland/db";
 import { projects } from "@markartland/db";
 import { reconcileProjectAssets } from "../assetReconcile";
@@ -6,15 +18,23 @@ import { ensureMediaCandidatesBackfilled } from "../mediaCandidates";
 import { ensureStoryboardRowsRepaired } from "../storyboardsMaintenance";
 import { repairSelectedVideoTrackStates } from "./trackCommands";
 
+/** 一条直写例外的登记：谁在什么时机写哪些表、做什么、什么时候算做完。 */
 export interface MaintenanceWriteContract {
+  /** 登记键；`maintenanceAdapters.test.ts` 按固定顺序断言这组 id。 */
   id: string;
+  /** 直写所在的文件路径，与 `ownershipPolicy` 的写例外一致。 */
   path: string;
+  /** 触发时机：启动一次、项目清理，或只追加。 */
   trigger: "startup_once" | "project_purge" | "append_only";
+  /** 这条修复会写到哪些表（表名，供 owner 策略核对）。 */
   tables: readonly string[];
+  /** 修复做什么，一句话。 */
   action: string;
+  /** 收敛条件：满足后重复运行不再改数据。 */
   settlement: string;
 }
 
+/** 全部维护期直写例外；顺序有意义，见文件头不变量。 */
 export const MAINTENANCE_WRITE_CONTRACTS: readonly MaintenanceWriteContract[] = [
   {
     id: "legacy_rows",
@@ -77,6 +97,13 @@ export const MAINTENANCE_WRITE_CONTRACTS: readonly MaintenanceWriteContract[] = 
   },
 ];
 
+/**
+ * 启动时跑一轮数据修复；调用顺序就是依赖顺序，不要随意调整。
+ *
+ * 先恢复会话快照里的资产路径、再回填媒体候选、最后才逐项目对账：对账会把指向缺失文件的路径清空
+ * （见 `assetReconcile`），恢复必须赶在清空之前，否则可恢复的路径会被当成丢失清掉。
+ * 各修复自身幂等；这里不做错误兜底，抛出即中断启动，由调用方决定是否继续。
+ */
 export function runStartupDataRepairs(db: MarkArtLandDb): void {
   recoverLegacyAssetMediaFromSessionSnapshots(db);
   ensureStoryboardRowsRepaired(db);

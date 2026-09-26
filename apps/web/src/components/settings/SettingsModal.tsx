@@ -1,5 +1,22 @@
 "use client";
 
+/**
+ * 统一设置入口：一个弹窗加左侧页签导航。
+ *
+ * 页签归属：项目绑定的设置（项目、角色与风格、记忆、用量）只在有 `projectId` 时出现；「API 连接」与
+ * 「账户」对所有登录用户可见；系统级页签（模型服务、场景、技能路由、存储）与商务页签对非管理员整个
+ * 不渲染（接口也会 403）。所选页签在当前上下文不可用时回落到「API 连接」，不会留下空白页。
+ * 数据来源：各页签自己取数，本组件只持有身份与当前页签；模型选择只有一个全局事实来源（模型服务页签），
+ * 这里不重复实现。
+ * 无障碍边界：弹窗是原生 `<dialog>`，`useModalDialog` 是它的生命周期 owner——`showModal`/`close` 只由
+ * 那个 hook 调用，焦点圈定、Esc、关闭后的焦点恢复都用原生行为，不自建替代实现；遮罩是一颗铺满的
+ * `button`（带关闭的 `aria-label`）；页面滚动没有额外锁定，滚的是弹窗内的内容列。
+ * 被 `apps/web/src/app/projectHomeSettings.test.ts` 与 `apps/web/src/app/resultVisualSystem.test.ts`
+ * 按源码文本扫描：前者要求保留 `projectId ? "project" : "connections"`、`id: "project" as const`、
+ * `id: "usage" as const` 与两处 `activeSection === … && projectId` 的写法；后者禁止本文件出现结果视觉层
+ * 的类名。
+ */
+
 import { useModalDialog } from "@/components/useModalDialog";
 import { api } from "@/lib/api";
 import { useCurrentUser } from "@/lib/client/currentUser";
@@ -60,15 +77,14 @@ type Section =
   | "usage";
 
 /**
- * Unified settings entry point, shown as a popup with internal left-side
- * section navigation. Project-bound comic-drama settings live under
- * "Project"; model selection — including the sub-agent model — lives ONLY in
- * the admin "Model Services" tab so there is a single global source of truth.
+ * 统一设置入口：弹窗加左侧页签导航。
  *
- * "API Connections" (D-003) is ONE tab for every signed-in user, always on
- * the personal scope — there is no official/personal switch to reason about.
- * Admin-only system tabs (services, scenarios, skill routes, storage) are
- * hidden from non-admins entirely (the API would 403 them anyway).
+ * 项目绑定的设置放在「项目」下；模型选择（含子代理模型）只在管理员的「模型服务」页签里，全局只有
+ * 一个事实来源。
+ * 「API 连接」是所有登录用户共用的一个页签，作用域永远是个人连接，没有官方/个人开关。
+ * 管理员专有的系统页签（模型服务、场景、技能路由、存储）对非管理员整个不渲染（接口也会 403）。
+ * 宽度与滚动契约由 `SettingsVisualContract.test.tsx` 按 className 锁定：
+ * `min(640px, 100vw - 32px)` 与内容列的 `overflow-y-auto`；< 768px 时改成近满屏、导航横置。
  */
 export function SettingsModal({
   projectId,
@@ -82,13 +98,16 @@ export function SettingsModal({
   const { t, locale } = useI18n();
   const dialogRef = useModalDialog(open, onClose);
   const [section, setSection] = useState<Section>(projectId ? "project" : "connections");
-  // D-005/D-016: admin gating reads the shared identity owner (full DTO) instead
-  // of a modal-local `["me"]` query typed as a narrow `{id,name,locale,role}`.
+  // 管理员判定读共享身份 owner（完整 DTO），不用弹窗本地的 `["me"]` 查询，也不把返回收窄成
+  // `{id,name,locale,role}`。
   const me = useCurrentUser();
+  // 早返回必须在所有 hook 之后：关着时 `dialog` 元素不存在，`showModal` 由 `useModalDialog` 在
+  // open 变真、元素挂载后调用。不要在这条 return 之后再加 hook。
   if (!open) return null;
   const isAdmin = me.data?.user?.role === "admin";
 
   const sections: { id: Section; label: string; icon: typeof FolderCog }[] = [
+    // 顺序即导航顺序；项目绑定项与管理员项按上下文整段拼进来。
     { id: "general", label: t.generalSection, icon: Settings2 },
     ...(projectId ? [{ id: "project" as const, label: t.projectSettings, icon: FolderCog }] : []),
     ...(projectId ? [{ id: "persona" as const, label: t.personaSection, icon: Palette }] : []),
@@ -114,10 +133,13 @@ export function SettingsModal({
       : []),
     ...(projectId ? [{ id: "usage" as const, label: t.usage, icon: BarChart3 }] : []),
   ];
+  // 角色或上下文变化后，之前选中的页签可能已经不在这份列表里（非管理员点过管理页签、
+  // 从项目内打开再切到无项目上下文）；回落到「API 连接」而不是渲染空白。
   const activeSection = sections.some((item) => item.id === section) ? section : "connections";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
+      {/* 遮罩是一颗铺满的 button（用原生对话框时这里是 ::backdrop）：点击即关闭，键盘也能聚焦。 */}
       <button
         type="button"
         className="absolute inset-0 h-full w-full bg-black/60"
@@ -126,6 +148,8 @@ export function SettingsModal({
       />
       <dialog
         ref={dialogRef}
+        // 宽度是 `min(640px, 100vw - 32px)`、高度 80vh，窄屏（max-md）放宽到近满屏并把导航横置；
+        // 这两个值与内容列的 `overflow-y-auto` 被 SettingsVisualContract.test.tsx 锁定。
         className="panel relative z-10 flex h-[80vh] w-[min(640px,100vw-32px)] overflow-hidden max-md:h-[92vh] max-md:w-[98vw] max-md:flex-col"
         aria-label={t.settings}
       >
@@ -176,21 +200,33 @@ export function SettingsModal({
   );
 }
 
-/* ── Project (project-bound comic-drama settings) ─────────────────────── */
+// ── 项目（项目绑定的漫剧设置） ────────────────────────────────────────────────
 
 interface Project {
   id: string;
   name: string;
   intro: string;
+  /** 场景/项目类型：`comic_drama` | `game_promo` | `ad_series`；`game_promo` 多出导出模板与技能入口。 */
   projectType: string;
   genre: string;
   artStyle: string;
+  /** 集数；界面只读（创建时定下）。 */
   episodeCount: number;
+  /** 单集时长，单位秒；界面只读。 */
   episodeDurationSec: number;
+  /** 画幅，取值来自 `VIDEO_RATIO_OPTIONS`（如 `16:9`、`9:16`）；界面只读。 */
   videoRatio: string;
+  /** 分辨率档位，经 `normalizeResolution` 归一后展示。 */
   imageQuality: string;
 }
 
+/**
+ * 项目页签：改名与改简介，其余字段只读展示。
+ *
+ * 保存走 `PATCH /api/projects/{id}`，只提交 `name` 与 `intro`；角色与风格、集数、时长、画幅、分辨率都由
+ * 创建时定下，本页只显示。`game_promo` 项目多一个导出文件名模板输入框，它存在 localStorage（键按项目
+ * 分开），保存成功时才写入。
+ */
 function ProjectSection({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -204,9 +240,11 @@ function ProjectSection({ projectId }: { projectId: string }) {
     queryKey: ["project", projectId],
     queryFn: () => api<{ project: Project }>(`/api/projects/${projectId}`),
   });
+  // 服务端数据到达后灌进本地表单；之后用户编辑不再被覆盖（依赖是 data 本身）。
   useEffect(() => {
     if (project.data) setForm(project.data.project);
   }, [project.data]);
+  // 导出模板只存在浏览器本地（键按项目分开），挂载与切项目时重新读一次。
   useEffect(() => {
     const stored = window.localStorage.getItem(exportTemplateStorageKey);
     setExportFilenameTemplate(stored || DEFAULT_PROMO_EXPORT_FILENAME_TEMPLATE);
@@ -222,6 +260,7 @@ function ProjectSection({ projectId }: { projectId: string }) {
         },
       }),
     onSuccess: () => {
+      // 模板只在项目类型是 game_promo 时落盘；保存失败时保持旧值，不做乐观写入。
       if (form.projectType === "game_promo") {
         window.localStorage.setItem(
           exportTemplateStorageKey,
@@ -347,32 +386,47 @@ function ProjectSection({ projectId }: { projectId: string }) {
   );
 }
 
-/* ── Model Connections (global) ───────────────────────────────────────── */
+// ── 模型连接（全局） ────────────────────────────────────────────────────────
 
+/**
+ * 「API 连接」页签：渲染分类视图，本身不做业务。
+ *
+ * 只有一个作用域——每个人都管自己的个人连接，没有官方/个人切换（连接分类视图是连接界面的 owner）。
+ */
 function ConnectionsSection() {
-  // D-001: the classified view is the connection surface — four category
-  // tabs, per-category cards, search/filter and the add drawer. There is a
-  // single scope: everyone manages their own personal connections.
   return <ClassifiedConnections />;
 }
 
-/* ── Model Services (global default bindings) ─────────────────────────── */
+// ── 模型服务（全局默认绑定） ──────────────────────────────────────────────────
 
 interface Binding {
+  /** 模型类别：text | image | video | tts。 */
   kind: string;
+  /** 绑定槽位；这里是全局默认，固定 `default`。 */
   slot: string;
   providerId: string;
   modelName: string;
 }
 
 interface AgentSettings {
+  /** 子代理模型；null 表示跟随主模型选择（未单独指定）。 */
   subagentModel: string | null;
+  /** 上下文压缩阈值，单位 token（默认 80000）。 */
   compressionThreshold: number;
+  /** 压缩时保留的最近消息数。 */
   keepRecent: number;
+  /** 空闲多久后触发压缩，单位 ms。 */
   idleAfterMs: number;
+  /** 单轮最多工具调用次数。 */
   maxToolRounds: number;
 }
 
+/**
+ * 「模型服务」页签：四个类别的全局默认绑定、子代理模型与合成器（ffmpeg）状态。
+ *
+ * 绑定改动逐条 PUT，成功后失效 `["bindings"]`；子代理模型走 agent 设置接口的局部 PUT（服务端合并，
+ * 编排参数保持原值）。子代理模型是这里唯一的第二个模型旋钮，放在同一页是为了模型选择只有一处。
+ */
 function ServicesSection() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -396,9 +450,8 @@ function ServicesSection() {
     },
   });
 
-  // The sub-agent model is the ONLY other model knob; it lives here too so all
-  // model selection is on one page. Persisted via the agent settings endpoint
-  // (a partial PUT that merges — orchestration params keep their values).
+  // 子代理模型是仅有的第二个模型旋钮；放在这一页是为了所有模型选择只在一个地方。
+  // 通过 agent 设置接口持久化：局部 PUT，服务端合并，编排参数保持原值。
   const agentSettings = useQuery({
     queryKey: ["agent-settings"],
     queryFn: () => api<{ settings: AgentSettings }>("/api/settings/agent"),
@@ -484,14 +537,18 @@ function ServicesSection() {
   );
 }
 
-/* ── Storage (local object storage for generated media) ───────────────── */
+// ── 存储（生成媒体的本地对象存储） ──────────────────────────────────────────
 
 interface StorageStats {
+  /** 当前生效的 Data Root，宿主文件系统路径。 */
   root: string;
+  /** 内置默认目录，供界面占位与「恢复默认」参照；不等于当前生效值（环境变量优先）。 */
   default: string;
+  /** 各分类目录的占用；`bytes` 单位是字节（符号链接不计入）。 */
   categories: { category: string; files: number; bytes: number }[];
 }
 
+/** 字节数转人类可读：1024 进制（不是 SI 的 1000），最多一位小数，≥10 的值取整。 */
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   const units = ["KB", "MB", "GB", "TB"];
@@ -504,6 +561,13 @@ function formatBytes(n: number): string {
   return `${v.toFixed(v >= 10 ? 0 : 1)} ${units[i]}`;
 }
 
+/**
+ * 「存储」页签：改 Data Root 与按分类清空生成媒体。
+ *
+ * 保存只把新目录写进引导配置，不搬既有文件；生效值由 `packages/db/src/dataRoot.ts` 决定，
+ * 环境变量优先，所以写完当前生效目录未必立刻变化。
+ * 清空是破坏性操作，先弹 `ConfirmDialog` 确认；成功后同时失效占用统计与资产列表。
+ */
 function StorageSection() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -605,7 +669,12 @@ function StorageSection() {
   );
 }
 
-/** Centered confirm modal used for destructive actions (clearing storage). */
+/**
+ * 破坏性操作（清空存储）用的居中确认框。
+ *
+ * `z-[60]` 是刻意的：要盖在设置弹窗（`z-50`）之上。它不是原生 `dialog`，没有 Esc 关闭与焦点圈定，
+ * 只用于设置页内的确认——需要完整的模态语义时应改用 `useModalDialog`。
+ */
 function ConfirmDialog({
   title,
   body,
@@ -651,6 +720,7 @@ function ConfirmDialog({
   );
 }
 
+/** 设置表单的一行：小标题加控件，只负责排版；标签是 `<span>`，没有 `htmlFor` 关联。 */
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="block space-y-1">
@@ -660,6 +730,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
+/** 画幅与分辨率档位换算成输出像素尺寸；口径由共享的 `calculateVideoDimensions` 决定。 */
 function formatDimensions(ratio: string | undefined, resolution: string | undefined): string {
   const dimensions = calculateVideoDimensions(ratio, resolution);
   return `${dimensions.width} x ${dimensions.height}`;

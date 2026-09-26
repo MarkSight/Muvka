@@ -1,21 +1,33 @@
-import type { ProviderConfig, ProviderDef } from "@markartland/shared";
-
 /**
- * Synchronous text-to-speech transport. Unlike image/video, speech endpoints
- * (e.g. OpenAI's /v1/audio/speech) return the audio bytes directly in the
- * response body — there is no job to poll. URLs and auth come from the
- * declarative provider def, never from executable vendor code.
+ * 同步文本转语音（TTS）transport：一次 POST 直接拿回音频字节，没有可轮询的任务。
+ *
+ * 与图片/视频的区别在于语音端点（如 OpenAI 的 /v1/audio/speech）在响应体里直接返回音频，
+ * 所以这里没有 job id、没有轮询、也没有重试分类——失败就抛错，是否重试由调用方决定。
+ * URL 与鉴权全部来自声明式 provider def，不存在可执行的 vendor 代码。
  */
 
+import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+
+/** 一次语音合成的结果。 */
 export interface TtsResult {
+  /** 音频字节，单位 bytes；空数组不会出现在结果里（空音频按失败抛错）。 */
   bytes: Uint8Array;
+  /** 响应声明的 MIME 类型；响应没带 content-type 时按 `audio/mpeg` 兜底。 */
   contentType: string;
 }
 
+/** 语音合成 transport。`voiceId` 由调用方解析好再传入，本层不做音色匹配。 */
 export interface TtsTransport {
   synthesize(input: { text: string; voiceId: string; model: string }): Promise<TtsResult>;
 }
 
+/**
+ * 按 provider def 构造 TTS transport：baseUrl 取 `inputValues.baseUrl`，回退到 def 的默认值并去掉尾部斜杠，
+ * 两者都没有时抛错；请求固定发往 `endpoints.submitPath`，鉴权头也用 def 声明的 header 与 prefix。
+ *
+ * `synthesize` 的两个失败语义：非 2xx 抛 `TTS request failed (status): <响应体>`；响应体为空音频也抛错
+ * ——都不会返回半个结果。
+ */
 export function createTtsTransport(
   def: ProviderDef,
   config: ProviderConfig,
@@ -33,7 +45,7 @@ export function createTtsTransport(
       const res = await fetchImpl(baseUrl + def.endpoints.submitPath, {
         method: "POST",
         headers,
-        // OpenAI-compatible speech body; harmless extras are ignored by servers.
+        // OpenAI 兼容的语音请求体；服务端会忽略多余的字段。
         body: JSON.stringify({ model, input: text, voice: voiceId, response_format: "mp3" }),
       });
       if (!res.ok) throw new Error(`TTS request failed (${res.status}): ${await res.text()}`);

@@ -1,20 +1,41 @@
 "use client";
 
+/**
+ * 评审批注面板：按目标（分镜 / 视频轨）列出批注、新建、在待处理与已解决之间翻转。
+ *
+ * 数据通道：`GET` / `POST` / `PATCH /api/projects/:projectId/review-annotations`；query key 由
+ * `review-annotations`、projectId、targetKind、targetId 四段组成，且只在面板展开后才请求。
+ * 状态：折叠时不发请求；展开后为 loading / 加载失败（点一下重试）/ 空列表 / 列表；写动作失败用固定文案。
+ * 只读性：批注只增不改——面板能新建与翻转状态，从不改别人写的正文；失败提示统一用宿主注入的文案，
+ * 不展示服务端原文。
+ * 时间：`createdAt` 是 epoch 毫秒，渲染时按本地时区格式化；`snapshotVersion` 为 null 表示批注时没记版本，
+ * 无法判断是否过期（不是「最新版本」）。
+ * 边界：目标归属校验与项目隔离都在服务端；本组件不做权限判断。
+ */
+
 import { api } from "@/lib/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, MessageSquare, RotateCcw } from "lucide-react";
 import { useState } from "react";
 
+/** 批注能挂的两种目标；取值域与 `reviewAnnotationCommands` 一致。 */
 type TargetKind = "storyboard" | "video_track";
+/** 一条批注；正文只读，状态只由 `open` 与 `resolved` 两态翻转。 */
 interface Annotation {
   id: string;
+  /** 批注正文；服务端上限 10000 字。 */
   body: string;
+  /** `open` 待处理，`resolved` 已解决。 */
   status: "open" | "resolved";
+  /** 处理人标识（用户 id 或 agent 标识）。 */
   actor: string;
+  /** 批注时的目标版本号；null = 当时没记，不能据此判断是否过期。 */
   snapshotVersion: number | null;
+  /** 创建时间，epoch 毫秒。 */
   createdAt: number;
 }
 
+/** 面板全部可见文案；由宿主页面注入。 */
 export interface ReviewAnnotationLabels {
   title: string;
   loading: string;
@@ -29,6 +50,13 @@ export interface ReviewAnnotationLabels {
   statusFailed: string;
 }
 
+/**
+ * 渲染批注面板；折叠时不发请求，展开后才取列表。
+ *
+ * 新建前先 trim，空白正文不发请求；正文输入框的 10000 字上限与服务端
+ * `REVIEW_ANNOTATION_BODY_MAX_LENGTH` 一致，超出由 `maxLength` 挡住。状态翻转只发
+ * `annotationId` 与目标状态，正文不动。
+ */
 export function ReviewAnnotations(props: {
   projectId: string;
   targetKind: TargetKind;
@@ -42,6 +70,7 @@ export function ReviewAnnotations(props: {
   const queryClient = useQueryClient();
   const queryKey = ["review-annotations", projectId, targetKind, targetId] as const;
   const endpoint = `/api/projects/${projectId}/review-annotations`;
+  // 折叠时不请求：批注是次要信息，展开才拉列表
   const query = useQuery({
     queryKey,
     enabled: expanded,
@@ -50,6 +79,7 @@ export function ReviewAnnotations(props: {
         `${endpoint}?targetKind=${encodeURIComponent(targetKind)}&targetId=${encodeURIComponent(targetId)}`,
       ),
   });
+  // 只失效本目标的批注列表，不动其他目标
   const refresh = () => queryClient.invalidateQueries({ queryKey, refetchType: "active" });
   const create = useMutation({
     mutationFn: (text: string) =>
@@ -62,6 +92,7 @@ export function ReviewAnnotations(props: {
     onError: () => setError(labels.saveFailed),
   });
   const changeStatus = useMutation({
+    // 目标状态由调用方算好（open ↔ resolved），服务端对同状态重复调用是幂等的
     mutationFn: (input: { annotationId: string; status: Annotation["status"] }) =>
       api(endpoint, { method: "PATCH", json: input }),
     onSuccess: async () => {
@@ -149,6 +180,7 @@ export function ReviewAnnotations(props: {
               onChange={(event) => setBody(event.target.value)}
             />
             <div className="flex items-center justify-between gap-2">
+              {/* 同一行位置：出错显示错误文案，否则显示字数计数（上限与服务端一致） */}
               <span className={error ? "text-status-danger-fg" : "text-fg-subtle"}>
                 {error ?? `${body.length}/10000`}
               </span>

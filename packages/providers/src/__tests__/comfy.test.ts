@@ -1,3 +1,16 @@
+/**
+ * ComfyUI workflow 检测与注入的契约测试（分析器、注入器、投影器共用一批图 fixture）。
+ *
+ * 守护的契约：`analyzeComfyWorkflow` 只按图结构识别提示词、加载图像/音频节点、尺寸、
+ * 帧数、fps、seed 与输出节点；`applyWorkflowInputs` 返回新图、不改入参，且只写识别出的
+ * 注入点；`inputContractFromComfy` 与 `project` 决定参考图数量、可选性和 `negative` 字段；
+ * H3 的 17n+5 帧网格、32px 尺寸对齐与像素上限（`H3_FRAME_GRID` / `H3_MAX_PIXELS`）不放宽。
+ *
+ * fixture 取值：图对象按真实导出样本的节点结构手写，不读本地参考文件；节点 id、seed 与
+ * 文件名都是任意固定值，只用于断言注入落点。帧数与尺寸断言（124、243、362 等）按网格
+ * 公式手算，不是实测 golden；边界测试用固定步长遍历 200 个输入，无随机数与时钟依赖。
+ * 来源：D-020、D-027；契约实现在 `packages/providers/src/comfy.ts`。
+ */
 import { type GenerationIntent, GenerationIntentSchema } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import {
@@ -19,8 +32,7 @@ import {
 } from "../comfy.js";
 import { project } from "../project.js";
 
-/* Fixtures mirror the structure of real sample workflows without depending on
-   local reference files. */
+/* 图 fixture 按真实样本的节点结构手写，不依赖本地参考文件。 */
 
 const videoGraph: ComfyGraph = {
   "10": {
@@ -325,9 +337,8 @@ describe("inputContractFromComfy — capacity follows LoadImage count", () => {
   });
 });
 
-/* A three-reference ReferenceLatent ladder: a text-to-image
-   base (108 positive / 109 negative) extended by three additive image groups,
-   the sampler consuming the deepest rung. Mirrors the imported sample. */
+/* 三参考图的 ReferenceLatent 阶梯：文生图底座（108 正向 / 109 负向）接三组
+   叠加图像组，采样器取最深一级。结构与导入的样本一致。 */
 const ladderGraph: ComfyGraph = {
   "107": { class_type: "CLIPLoader", inputs: { clip_name: "x" } },
   "108": {
@@ -465,7 +476,7 @@ describe("applyWorkflowInputs — inject without mutating the original", () => {
     expect(out["10"]?.inputs.image).toBe("uploaded_xyz.png");
     expect(out["38"]?.inputs.value).toBe(8);
     expect(out["29"]?.inputs.noise_seed).toBe(42);
-    // original untouched
+    // 原图未被改动
     expect(videoGraph["14"]?.inputs.text).toBe("old prompt");
   });
 
@@ -484,14 +495,13 @@ describe("applyWorkflowInputs — inject without mutating the original", () => {
       negativePrompt: "no 3D render, no anime",
     });
     expect(out["15"]?.inputs.text).toBe("no 3D render, no anime");
-    // original untouched
+    // 原图未被改动
     expect(videoGraph["15"]?.inputs.text).toBe("blurry");
   });
 });
 
-/* A latent-video graph (Hunyuan/Wan style): EmptyHunyuanLatentVideo carries the
-   output width/height AND the frame `length`; a separate fps node and seconds
-   node coexist. Exercises pixel-size replacement + sec→frame conversion. */
+/* 潜空间视频图（Hunyuan/Wan 风格）：EmptyHunyuanLatentVideo 同时带输出宽高与
+   帧数 `length`，fps 节点与秒数节点并存。覆盖像素尺寸替换与秒→帧换算。 */
 const latentVideoGraph: ComfyGraph = {
   "5": {
     class_type: "EmptyHunyuanLatentVideo",
@@ -525,10 +535,10 @@ describe("framesForDuration — ComfyUI 4n+1 latent frame rule", () => {
   });
 
   it("snaps non-aligned products to the nearest 4n+1 and never goes below 1", () => {
-    // 2 * 15 = 30 → nearest 4n+1 is 29
+    // 2 * 15 = 30，最近的 4n+1 是 29
     expect(framesForDuration(2, 15)).toBe(29);
     expect(framesForDuration(0, 24)).toBe(1);
-    // a fps of 0 falls back to the default rather than producing 1 frame
+    // fps 为 0 时退回默认帧率，而不是算成 1 帧
     expect(framesForDuration(2, 0)).toBe(framesForDuration(2, 24));
   });
 
@@ -573,9 +583,9 @@ describe("pixel size + frame length — detection and injection", () => {
     });
     expect(out["5"]?.inputs.width).toBe(720);
     expect(out["5"]?.inputs.height).toBe(1280);
-    expect(out["5"]?.inputs.length).toBe(framesForDuration(3, 16)); // 49
-    expect(out["30"]?.inputs.value).toBe(3); // seconds node still gets raw seconds
-    // original untouched
+    expect(out["5"]?.inputs.length).toBe(framesForDuration(3, 16)); // 49：3s @16fps 按 4n+1 取整
+    expect(out["30"]?.inputs.value).toBe(3); // 秒数节点仍收到原始秒数
+    // 原图未被改动
     expect(latentVideoGraph["5"]?.inputs.width).toBe(1280);
     expect(latentVideoGraph["5"]?.inputs.length).toBe(25);
   });
@@ -655,14 +665,12 @@ describe("extractComfyOutput + comfyViewUrl — read the result file", () => {
   });
 });
 
-/* ── MiniMax H3 ─────────────────────────────────────────────────────────────
- * H3 differs from every workflow the detector was built for: the conditioning
- * node owns the prompt and the frame count, reference inputs are graph EDGES
- * typed IMAGE/AUDIO (not filename widgets), length snaps to a 17n+5 grid, and
- * the model renders native audio. Fixtures mirror exported API-format graphs.
- */
+// ── MiniMax H3：参考图与关键帧 ─────────────────────────────────────────────────────
+// H3 与检测器此前见过的 workflow 都不同：条件节点自己持有提示词与帧数，参考输入是
+// 类型为 IMAGE/AUDIO 的图边（不是文件名字段），长度吸附到 17n+5 网格，模型自带原生音频。
+// fixture 按导出的 API 格式图手写。
 
-/** ComfyUI expands an Autogrow input to `ref_images.ref_image_0` … `_8`. */
+/** ComfyUI 把 Autogrow 输入展开成 `ref_images.ref_image_0` … `_8` 这样的键。 */
 const h3Ref2VGraph: ComfyGraph = {
   "1": {
     class_type: "UNETLoader",
@@ -767,9 +775,9 @@ const h3Fl2VGraph: ComfyGraph = {
 
 describe("MiniMax H3 — frame grid and pixel ceiling", () => {
   it("snaps seconds onto H3's 17n+5 latent grid", () => {
-    expect(framesForGrid(5, 24, H3_FRAME_GRID)).toBe(124); // 5s ≈ 120 → 124
-    expect(framesForGrid(10, 24, H3_FRAME_GRID)).toBe(243); // 240 → 243
-    expect(framesForGrid(15, 24, H3_FRAME_GRID)).toBe(362); // 360 → 362
+    expect(framesForGrid(5, 24, H3_FRAME_GRID)).toBe(124); // 5s 约 120 帧 → 124
+    expect(framesForGrid(10, 24, H3_FRAME_GRID)).toBe(243); // 10s 约 240 帧 → 243
+    expect(framesForGrid(15, 24, H3_FRAME_GRID)).toBe(362); // 15s 约 360 帧 → 362
   });
 
   it("clamps into the trained range instead of extrapolating", () => {
@@ -941,7 +949,7 @@ describe("MiniMax H3 — injecting into an omni-reference graph", () => {
     });
     const node = submitted["9"];
     expect(node?.inputs.prompt).toBe("a hero shot");
-    expect(node?.inputs.length).toBe(243); // 10s at 24fps → 17n+5
+    expect(node?.inputs.length).toBe(243); // 10s @24fps 按 17n+5 吸附得 243
     expect(node?.inputs.width).toBe(1344);
     expect(node?.inputs.height).toBe(736);
     expect(submitted["10"]?.inputs.noise_seed).toBe(7);

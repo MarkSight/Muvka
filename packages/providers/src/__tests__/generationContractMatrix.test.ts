@@ -45,8 +45,10 @@ import {
  * T-E07-F02-041 三 provider contract 与恢复统一矩阵（D-018/D-019/D-020/D-021/D-025）。
  *
  * 每个矩阵行至少一正一反断言：同一 fixture 下只改被测维度，合法与非法互为镜像。
- * 全部走注入的 fake fetchImpl（不触网、不访问付费端点）；golden body 逐字段对齐
- * fixtures/generationContracts.ts 的工厂。
+ * 全部走注入的 fake fetchImpl（不触网、不访问付费端点）；golden body 是
+ * `fixtures/generationContracts.ts` 工厂手写的期望值，不是线上抓包，
+ * 由 `fakeFetch` 记录的真实请求 method/url/auth/body 与之逐字段比对。
+ * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-018～D-021）
  */
 
 function providerDef(id: string) {
@@ -72,10 +74,10 @@ function providerConfig(id: string, baseUrl: string): ProviderConfig {
 const HAILUO_DEF = providerDef(HAILUO_PROVIDER_ID);
 const VIDU_DEF = providerDef(VIDU_PROVIDER_ID);
 const SEEDANCE_DEF = providerDef(SEEDANCE_PROVIDER_ID);
-// The stored baseUrls below are stale user values from before the official
-// endpoint fields became fixed/hidden: providerBaseUrl must ignore them and
-// target the definition-owned hosts (api.minimaxi.com / api.vidu.cn / ark.cn-
-// beijing.volces.com) — every URL expectation below pins that rule.
+// 下面存的 baseUrl 是官方端点字段变成 fixed/隐藏之前用户存下的旧值：
+// providerBaseUrl 必须忽略它们，改用 definition 拥有的 host
+// （api.minimaxi.com / api.vidu.cn / ark.cn-beijing.volces.com）——
+// 下面每条 URL 断言都在钉这条规则。
 const HAILUO_CONFIG = providerConfig(HAILUO_PROVIDER_ID, "https://video.test");
 const VIDU_CONFIG = providerConfig(VIDU_PROVIDER_ID, "https://vidu.test/ent/v2");
 const SEEDANCE_CONFIG = providerConfig(SEEDANCE_PROVIDER_ID, "https://ark.test/api/v3");
@@ -122,9 +124,7 @@ function conflictCodes(resolution: { ok: false; conflicts: { conflicts: { code: 
   return resolution.conflicts.flatMap((entry) => entry.conflicts.map((conflict) => conflict.code));
 }
 
-// ---------------------------------------------------------------------------
-// MiniMax H3（D-018）
-// ---------------------------------------------------------------------------
+// ── MiniMax H3（D-018） ──────────────────────────────────────────────────────
 
 describe("矩阵 MiniMax H3 V2（D-018）", () => {
   it("text 768P/4s 合法且 resolver 选 H3；同 fixture 反例 silent 被能力冲突拒绝", () => {
@@ -388,9 +388,7 @@ describe("矩阵 MiniMax H3 V2（D-018）", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Vidu Q3（D-019）
-// ---------------------------------------------------------------------------
+// ── Vidu Q3（D-019） ─────────────────────────────────────────────────────────
 
 describe("矩阵 Vidu Q3（D-019）", () => {
   it("四端点 mode→path golden；text 端点 body 逐字段对齐", () => {
@@ -500,9 +498,7 @@ describe("矩阵 Vidu Q3（D-019）", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Seedance 2.0/2.5（D-020）
-// ---------------------------------------------------------------------------
+// ── Seedance 2.0/2.5（D-020） ────────────────────────────────────────────────
 
 describe("矩阵 Seedance 2.0/2.5（D-020）", () => {
   it("时长边界：2.0 在 15s/16s 分界、2.5 在 30s/31s 分界；16s 落到 2.5、31s 全拒", () => {
@@ -661,9 +657,7 @@ describe("矩阵 Seedance 2.0/2.5（D-020）", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// resolver（D-021/D-025）：确定性、硬过滤、pin 失效
-// ---------------------------------------------------------------------------
+// ── resolver（D-021/D-025）：确定性、硬过滤、pin 失效 ───────────────────────────────────
 
 describe("矩阵 resolver（D-021）", () => {
   it("固定 fixture 下 resolveGenerationProfile 确定性：同输入两次同输出且 H3 优先", () => {

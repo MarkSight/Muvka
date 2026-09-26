@@ -4,6 +4,7 @@ import { clearActivitiesForTest, isActivityBusy } from "./client/activity";
 
 describe("api activity integration", () => {
   afterEach(() => {
+    // 每个用例后清空活动总线：上一个用例没结束的 busy 计数会污染下一个用例。
     clearActivitiesForTest();
     vi.unstubAllGlobals();
   });
@@ -34,9 +35,7 @@ describe("api activity integration", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// requestJson tests
-// ---------------------------------------------------------------------------
+// ── requestJson 用例 ─────────────────────────────────────────────────────────
 
 describe("categorizeHttpStatus", () => {
   it('returns "network_unreachable" for status 0', () => {
@@ -79,7 +78,7 @@ describe("requestJson", () => {
     vi.unstubAllGlobals();
   });
 
-  // ── Successful 2xx response with typed body ──────────────────────────
+  // ── 2xx 成功且响应体有类型 ──────────────────────────────────────────────────────────
 
   it("returns data on successful 2xx with typed body", async () => {
     vi.stubGlobal(
@@ -126,7 +125,7 @@ describe("requestJson", () => {
     expect(isActivityBusy("image")).toBe(false);
   });
 
-  // ── 401 response ─────────────────────────────────────────────────────
+  // ── 401 响应 ─────────────────────────────────────────────────────────────────
 
   it("returns unauthorized failure on 401", async () => {
     vi.stubGlobal(
@@ -147,7 +146,7 @@ describe("requestJson", () => {
     }
   });
 
-  // ── 404 response ─────────────────────────────────────────────────────
+  // ── 404 响应 ─────────────────────────────────────────────────────────────────
 
   it("returns not_found failure on 404", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
@@ -160,7 +159,7 @@ describe("requestJson", () => {
     }
   });
 
-  // ── 409 response with error body ─────────────────────────────────────
+  // ── 409 响应且带错误体 ────────────────────────────────────────────────────────────
 
   it("returns conflict failure on 409 with structured error body", async () => {
     vi.stubGlobal(
@@ -189,7 +188,7 @@ describe("requestJson", () => {
     }
   });
 
-  // ── 422 response with validation error body ──────────────────────────
+  // ── 422 响应且带校验错误体 ──────────────────────────────────────────────────────────
 
   it("returns validation_error failure on 422 with error body", async () => {
     vi.stubGlobal(
@@ -217,7 +216,7 @@ describe("requestJson", () => {
     }
   });
 
-  // ── 5xx response ─────────────────────────────────────────────────────
+  // ── 5xx 响应 ─────────────────────────────────────────────────────────────────
 
   it("returns server_error failure on 5xx", async () => {
     vi.stubGlobal(
@@ -237,13 +236,13 @@ describe("requestJson", () => {
     }
   });
 
-  // ── AbortError ───────────────────────────────────────────────────────
+  // ── AbortError 取消 ──────────────────────────────────────────────────────────
 
   it("does not throw and returns failure on AbortError", async () => {
     const abortError = new DOMException("The operation was aborted", "AbortError");
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abortError));
 
-    // Should NOT throw — treat as intentional cancel.
+    // 不得抛出：Abort 按用户主动取消处理。
     await expect(requestJson("/api/test")).resolves.not.toThrow();
 
     const result = await requestJson("/api/test");
@@ -254,7 +253,7 @@ describe("requestJson", () => {
     }
   });
 
-  // ── Network unreachable (fetch throws) ───────────────────────────────
+  // ── 网络不可达（fetch 抛出） ────────────────────────────────────────────────────────
 
   it("returns network failure when fetch throws", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
@@ -267,7 +266,7 @@ describe("requestJson", () => {
     }
   });
 
-  // ── Invalid JSON body (2xx) ──────────────────────────────────────────
+  // ── 2xx 但响应体不是合法 JSON ──────────────────────────────────────────────────────
 
   it("returns failure when 2xx body is not valid JSON", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("not-json", { status: 200 })));
@@ -280,7 +279,7 @@ describe("requestJson", () => {
     }
   });
 
-  // ── Invalid JSON body (non-2xx) ──────────────────────────────────────
+  // ── 非 2xx 且响应体不是合法 JSON ────────────────────────────────────────────────────
 
   it("returns failure with original status when non-2xx body is not valid JSON", async () => {
     vi.stubGlobal(
@@ -296,7 +295,7 @@ describe("requestJson", () => {
     }
   });
 
-  // ── GET request sends no body ────────────────────────────────────────
+  // ── GET 请求不带请求体 ────────────────────────────────────────────────────────────
 
   it("sends a GET request when no json payload is provided", async () => {
     const fetchMock = vi
@@ -309,7 +308,7 @@ describe("requestJson", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/test", expect.objectContaining({ method: "GET" }));
   });
 
-  // ── POST sends JSON body ─────────────────────────────────────────────
+  // ── POST 发送 JSON 请求体 ───────────────────────────────────────────────────────
 
   it("sends a POST with JSON body when json payload is provided", async () => {
     const fetchMock = vi
@@ -331,7 +330,7 @@ describe("requestJson", () => {
     );
   });
 
-  // ── multipart bodies keep the browser-generated boundary ─────────────
+  // ── multipart 请求体保留浏览器生成的 boundary ─────────────────────────────────────────
 
   it("omits the JSON Content-Type for a FormData body (D-011 upload)", async () => {
     const fetchMock = vi

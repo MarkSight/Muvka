@@ -1,53 +1,51 @@
 "use client";
 
 /**
- * Creation workspace (首页会话式生成与项目选择 D-001/D-002/D-011/D-012, T-E06-F02-032;
- * 20260912 创作首页视觉重设计 — Hero 空态 + 玻璃生成卡).
+ * 中央工作区：Hero 空态与已提交会话的时间线视图，纯 props 驱动（D-012）。
  *
- * The central region of the creation home, purely props-driven (D-012):
- *   - empty state: a full-bleed CSS hero backdrop (dark surface + soft radial
- *     gradient light spots, no external imagery) with the localized headline
- *     and the glass input card centered below it, the scope pills 20px under
- *     the card;
- *   - active state: the composer stays docked at the top of the scrollable
- *     column (glass card style, pure dark backdrop, no hero) and the request
- *     timeline flows below it — the dock scrolls with the page, it does not
- *     pin over the results (2026-09-24 D-011 revision);
- *   - restore loading/failed states are props-driven (D-002 #7).
- *
- * The workspace never fetches and never owns draft state: the composer,
- * scope shelf, locked scope chip and timeline are slots supplied by
- * CreationHomeShell, which stays the single state owner.
+ * owner：中央区域的布局 owner；composer、项目架、锁定 chip、时间线都是 shell 传入的槽位，
+ * 本组件不取数，也不持有草稿状态。
+ * 视图来源：`resolveWorkspaceView(restorePhase, activeThreadId)`（`creationWorkspaceModel.ts`）
+ * 四选一。
+ * 状态集合：
+ *   - empty：整屏 CSS hero 背景（深色底 + 柔和径向光斑，不用外部图片）+ 本地化标题 +
+ *     居中的玻璃输入卡，项目架在卡片下方 20px；
+ *   - timeline：composer 停在可滚动列的顶部（玻璃卡片、纯深色底、不渲染 hero），请求时间线
+ *     在其下随页面滚动，不吸顶盖住结果（2026-09-24 D-011 修订）；
+ *   - restore-loading / restore-failed：由 `restorePhase` 驱动（D-002 #7），失败态在传了
+ *     `onRetryRestore` 时给重试按钮。
+ * 响应式档位：布局与断点在 creationHome.css，本组件不判定档位。
+ * 动画：hero 光斑是 CSS 静态背景，动效在 CSS 侧并遵守 `prefers-reduced-motion`；本文件不产生动画。
  */
 
 import { useI18n } from "@/lib/i18n/provider";
 import type { ReactNode } from "react";
 import { type CreationRestorePhase, resolveWorkspaceView } from "./creationWorkspaceModel";
 
+/** 中央工作区 props：一个恢复阶段、一个会话 id 与四个槽位。 */
 export interface CreationWorkspaceProps {
-  /** Restore phase of the previously submitted session (props-driven). */
+  /** 之前提交过的会话的恢复阶段（props 驱动）。 */
   restorePhase: CreationRestorePhase;
-  /** Active creation thread; `null` renders the empty generator state. */
+  /** 当前创作会话；`null` 渲染空态生成器。 */
   activeThreadId: string | null;
-  /** Main generator slot (GenerationComposer owner, T-E06-F03-033). */
+  /** 主生成器槽位（owner 是 `GenerationComposer`）。 */
   composer: ReactNode;
-  /** Uncommitted scope shelf slot, rendered 20px below the composer (D-003). */
+  /** 未提交会话的项目架槽位，渲染在 composer 下方 20px（D-003）。 */
   scopeShelf?: ReactNode;
-  /** Locked scope chip slot for committed sessions (above the composer dock). */
+  /** 已提交会话的锁定范围 chip 槽位（在 composer 停靠区上方）。 */
   scopeChip?: ReactNode;
   /**
-   * Active-session timeline content (CreationTimeline owner, T-E06-F07-037).
-   * Rendered verbatim inside the scrollable timeline region.
+   * 活动会话的时间线内容（owner 是 `CreationTimeline`）。
+   * 原样渲染进可滚动的时间线区域。
    */
   timeline?: ReactNode;
-  /** Retry affordance for the restore-failed state; hidden when absent. */
+  /** 恢复失败态的重试入口；不传就不显示。 */
   onRetryRestore?: () => void;
 }
 
 /**
- * Placeholder slot for the timeline owner (T-E06-F07-037). It renders whatever
- * the parent passes as children so the workspace wiring can be completed
- * before the real CreationTimeline lands.
+ * 时间线占位槽（T-E06-F07-037 遗留）：把父级传入的 children 原样渲染，
+ * 让工作区接线可以先于真实时间线落地。现在只作为 `timeline` 缺省时的兜底。
  */
 export function CreationTimelineSlot({ children }: { children?: ReactNode }) {
   const { t } = useI18n();
@@ -62,6 +60,10 @@ export function CreationTimelineSlot({ children }: { children?: ReactNode }) {
   );
 }
 
+/**
+ * 按 `resolveWorkspaceView` 的结果渲染四选一视图：恢复中、恢复失败、时间线、空态。
+ * 恢复态优先于空态——绝不能在可能仍存在的会话上闪一下空态（D-002 #7）。
+ */
 export function CreationWorkspace(props: CreationWorkspaceProps) {
   const { t } = useI18n();
   const view = resolveWorkspaceView(props.restorePhase, props.activeThreadId);
@@ -103,7 +105,7 @@ export function CreationWorkspace(props: CreationWorkspaceProps) {
 
   return (
     <div className="creation-workspace" data-workspace-view="empty">
-      {/* 20260912 hero backdrop: pure CSS gradient light spots, no imagery. */}
+      {/* 20260912 hero 背景：纯 CSS 渐变光斑，不用图片。 */}
       <div className="creation-hero" aria-hidden="true" />
       <div className="creation-workspace-empty-main">
         <span className="creation-hero-eyebrow">{t.creationHeroEyebrow}</span>

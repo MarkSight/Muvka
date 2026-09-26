@@ -1,3 +1,16 @@
+/**
+ * 任务终态的关联对象副作用：任务进入 `failed` / `cancelled` 时，把相关的资产、分镜、
+ * 视频轨、音频、章节与生成尝试推到对应终态。
+ *
+ * 数据通道：`TaskCenter.onTaskChange` → `context.ts` 的 `safeObserver` → 本模块；
+ * `taskFailureEffects` / `taskCancellationEffects` 是旧入口，同样转发到这里。
+ * 不变量：
+ *   1. 每个 TaskType 必须在 `TASK_TERMINAL_EFFECT_POLICIES` 里显式声明两种终态的效果，
+ *      漏一个编译不过（`satisfies Record<TaskType, TaskTerminalEffectPolicy>`）；
+ *   2. 只处理 `failed` / `cancelled` 且带 `relatedObject.id` 的任务，其余直接返回；
+ *   3. 状态转换 helper 对已处于目标状态的行返回 `reused`，因此重复调用安全。
+ * 边界：不写任务行本身（任务中心负责），不重试，也不生成内容。
+ */
 import {
   type MarkArtLandDb,
   and,
@@ -22,6 +35,10 @@ import { transitionGenerationAttempt } from "./dataObjects/mediaVersionCommands"
 import { updateChapter } from "./dataObjects/narrativeCommands";
 import { discardVideoCandidate, markVideoRemoteAwaitingRecovery } from "./videoRemoteRecovery";
 
+/**
+ * 终态效果枚举。命名规则：`<对象>_fail` / `<对象>_cancel`；`none` 表示不需要动关联对象
+ *（文档类任务的内容由 worker 自己保证）。
+ */
 export type TaskTerminalEffect =
   | "none"
   | "asset_fail"
@@ -43,16 +60,19 @@ export type TaskTerminalEffect =
   | "chapter_event_cancel"
   | "creation_cancel";
 
+/** 一个任务类型的两种终态各自对应的效果。 */
 export interface TaskTerminalEffectPolicy {
+  /** `failed` 时的效果。 */
   failed: TaskTerminalEffect;
+  /** `cancelled` 时的效果。 */
   cancelled: TaskTerminalEffect;
 }
 
+/** 两类终态都不需要动关联对象。 */
 const NO_TERMINAL_EFFECTS = { failed: "none", cancelled: "none" } as const;
 
 /**
- * Exhaustive owner for the related-object effects of both task terminal states.
- * Adding a TaskType without deciding both outcomes is a compile-time error.
+ * 终态效果的穷尽声明表。新增 TaskType 时必须同时决定两种终态的行为，否则编译报错。
  */
 export const TASK_TERMINAL_EFFECT_POLICIES = {
   creative_document_generation: NO_TERMINAL_EFFECTS,
@@ -69,11 +89,10 @@ export const TASK_TERMINAL_EFFECT_POLICIES = {
   image_flow_generation: { failed: "image_flow_fail", cancelled: "image_flow_cancel" },
   video_prompt_generation: { failed: "track_fail", cancelled: "video_cancel" },
   video_generation: { failed: "track_fail", cancelled: "video_cancel" },
-  // Queued cancellations never enter the worker; both paths share the same
-  // idempotent attempt owner, which also preserves already-ready outputs.
+  // 排队中的取消不会进 worker；两条路径共用同一个幂等 attempt owner，已就绪的产物也保留。
   creation_generation: { failed: "none", cancelled: "creation_cancel" },
-  // Disabled at every entrypoint until the reconciler/dispatch worker exists
-  // (see taskCapabilities.ts) — no row of this type can exist yet.
+  // 在找到对账/派发 worker 之前，所有入口都禁用它——还不会有这种行。
+  // 依据见 `packages/shared/src/taskCapabilities.ts` 的 `native_av_generation.disabledReason`。
   native_av_generation: NO_TERMINAL_EFFECTS,
   video_lipsync: NO_TERMINAL_EFFECTS,
   video_composite: NO_TERMINAL_EFFECTS,
@@ -93,7 +112,13 @@ export const TASK_TERMINAL_EFFECT_POLICIES = {
   production_operation: NO_TERMINAL_EFFECTS,
 } as const satisfies Record<TaskType, TaskTerminalEffectPolicy>;
 
-/** Apply the one declared related-object effect for a failed or cancelled task. */
+/**
+ * 按策略表施加唯一的关联对象终态效果。
+ *
+ * 幂等：状态转换 helper 对已是目标状态的对象直接返回，重复调用不会二次推进。
+ * 只读任务行，随后写关联对象；不写任务行、不入队新任务。
+ * `failureReason` 为空时用兜底文案（任务在生成开始前就失败，没有具体原因可写）。
+ */
 export function applyTaskTerminalEffects(db: MarkArtLandDb, task: TaskRow): void {
   if (task.state !== "failed" && task.state !== "cancelled") return;
   const id = task.relatedObject?.id;
@@ -114,6 +139,7 @@ export function applyTaskTerminalEffects(db: MarkArtLandDb, task: TaskRow): void
 
   switch (effect) {
     case "creation_cancel": {
+      // 只认请求 id 与 attemptId 都对得上的尝试行；缺一个就放弃（不猜）。
       const attemptId = task.payload?.attemptId;
       if (task.relatedObject?.kind !== "generation_request" || typeof attemptId !== "string")
         return;
@@ -154,6 +180,7 @@ export function applyTaskTerminalEffects(db: MarkArtLandDb, task: TaskRow): void
       transitionImageFlowGeneration(db, context, id, "cancel");
       return;
     case "prompt_target_fail":
+      // 只有视频轨提示词把失败落到轨道上；其他 prompt_generation 目标没有对应状态。
       if (task.relatedObject?.kind === "video_track") {
         transitionTrackGeneration(db, context, id, "fail", { failureReason });
       }
@@ -194,6 +221,10 @@ export function applyTaskTerminalEffects(db: MarkArtLandDb, task: TaskRow): void
   }
 }
 
+/**
+ * 清理该轨上仍在 `generating` 的候选：已经提交到远端的标成 `abandoned_pending`，
+ * 交给远端恢复流程收尾（远端作业可能还在跑，不能当没提交过）；还没提交的直接丢弃。
+ */
 function cleanupCancelledVideoCandidates(
   db: MarkArtLandDb,
   projectId: string,
@@ -225,6 +256,10 @@ function cleanupCancelledVideoCandidates(
   }
 }
 
+/**
+ * 只改仍处于活动生成态（`queued` / `generating`）的语音绑定行：
+ * 失败置 `failed`，取消置 `idle`（可以再次绑定）；已是终态的行不动，避免覆盖成功结果。
+ */
 function updateActiveVoiceBinding(
   db: MarkArtLandDb,
   projectId: string,
@@ -246,6 +281,7 @@ function updateActiveVoiceBinding(
   if (active) updateAsset(db, context, assetId, { voiceBindState: state });
 }
 
+/** 穷尽性检查：策略表新增效果却漏了 switch 分支时在这里立刻报错，而不是静默什么都不做。 */
 function assertNever(value: never): never {
   throw new Error(`Unhandled task terminal effect: ${String(value)}`);
 }

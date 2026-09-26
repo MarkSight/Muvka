@@ -1,3 +1,13 @@
+/**
+ * 托管文档合并引擎（`scripts/document-merge.mjs`）与 git 合并驱动的回归守卫。
+ *
+ * 为什么不用源码文本断言：合并由 git 在提交流程里调用（`.gitattributes` 的
+ * `merge=markartland-document` driver），只有真跑函数与真调 `git check-attr` 才能证明
+ * 驱动仍被绑定在托管路径上——绑定断了合并根本不会被触发，源码断言看不出来。
+ * 守护的契约：只接管 `CHANGELOG.md` 与 `docs` 下的 markdown（嵌套目录也算）；合并结果稳定、
+ * 幂等、无冲突标记；driver 按 git 的 `%A` 语义就地覆写当前侧。
+ * 来源：docs/designs/2026-06-18-deterministic-document-merge.md。
+ */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -20,6 +30,7 @@ test("limits automatic merging to changelog and docs markdown", () => {
   assert.equal(isManagedDocumentPath("docs/specs/a.md"), true);
   assert.equal(isManagedDocumentPath("README.md"), false);
   assert.equal(isManagedDocumentPath("docs/data.json"), false);
+  // 路径注入负例：`..` 越界、分号与 ASCII 引号都不许通过（这些值会进 shell 与 git 参数）。
   assert.equal(isManagedDocumentPath("docs/../outside.md"), false);
   assert.equal(isManagedDocumentPath("docs/a;echo injected;.md"), false);
   assert.equal(isManagedDocumentPath('docs/a"b.md'), false);

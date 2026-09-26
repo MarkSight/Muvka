@@ -1,3 +1,13 @@
+/**
+ * 场景配置 schema 与工作流对象引用完整性守护（`scenario.ts`、`workflowObject.ts`）。
+ *
+ * 守护的契约：`ScenarioConfigSchema` 补默认值（未发布的场景 `published: false` 等）；
+ * stage id 不得重复，stage 之间的边、对象引用、review gate 引用、能力绑定都必须指向存在的
+ * 目标，坏引用要能逐条列出而不是只报「配置不合法」；任务与节点的绑定只在显式声明时命中；
+ * 场景 source 有两条路：旧场景按对象图推导（空图按小说流程兼容，非空图看有没有 `novel`），
+ * 统一方案按显式 `brief.source` 映射（`idea` → brief，`novel`/`mixed` → novel），不读对象图。
+ * fixture 的 id（`my_scene`、`novel` 等）都是固定字面量。
+ */
 import { describe, expect, it } from "vitest";
 import {
   SCENARIO_ID_RE,
@@ -285,7 +295,7 @@ describe("source kind resolution", () => {
   });
 
   it("resolves unified plan sources explicitly instead of reading a graph", () => {
-    // Same graph, different explicit plan sources → different prerequisites.
+    // 同一张图、显式 plan source 不同 → 前置条件不同。
     const graph = { objectGraph: { objects: ["novel"] as string[] } };
     expect(scenarioSourceKind(graph)).toBe("novel");
     expect(scenarioSourceKindForPlanSource("idea")).toBe("brief");

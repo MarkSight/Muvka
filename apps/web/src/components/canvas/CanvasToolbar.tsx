@@ -1,60 +1,74 @@
 "use client";
 
+/**
+ * 画布工具栏：视图切换、场景/种类筛选、关键字搜索、密度、整理与适应视图，末尾留调用方按钮槽。
+ *
+ * 数据通道：完全受控——筛选状态与全部动作都在调用方 `InfiniteCanvas.tsx`；本组件不持有筛选
+ *   状态、不发请求、不调 mutation（D-030）。
+ * 边界：只有 `tidyLabel` 一处按 `viewMode` 分支（决定显示哪个文案），按钮真正做什么由调用方的
+ *   `onTidyLayout`/`onFitView` 决定。
+ * 状态：没有 loading/error；选项集为空时下拉里就是空的。
+ * 响应式：不分档，靠 flex-wrap 换行；筛选项浮层绝对定位，不撑高工具栏。
+ * 动画：无。
+ * 不变量：被 `CanvasVisualContract.test.tsx` 与 `InfiniteCanvasWaterfall.test.ts` 按源码文本扫描——
+ *   源码不得出现带尺寸后缀的 shadow 或任意值 shadow；以 import 开头的行不得出现 query 层。
+ *   前者还会渲染断言：纯图标按钮必须同时带 `aria-label` 与 `title`。
+ */
 import { useI18n } from "@/lib/i18n/provider";
 import { LayoutGrid, Maximize, Search } from "lucide-react";
 import { useState } from "react";
 import type { CanvasNodeKind } from "./canvasGraph";
 import type { CanvasViewMode, WaterfallDensity } from "./canvasViewModel";
 
-/*
- * Toolbar: view switch, scene/type filters, keyword search, density, tidy,
- * fit-to-view, plus a slot for InfiniteCanvas's existing new-asset/
- * new-storyboard/batch-generate/batch-delete buttons. Fully controlled — all
- * state lives in InfiniteCanvas.tsx; this component holds no filter state and
- * calls no mutation itself (D-030).
- */
-
+/** 工具栏里的一个场景筛选项；`key` 是场景键（`UNGROUPED_SCENE` 表示未归集的项）。 */
 export interface CanvasSceneOption {
   key: number;
   label: string;
   count: number;
 }
 
+/** 工具栏里的一个节点种类筛选项。 */
 export interface CanvasKindOption {
   kind: CanvasNodeKind;
   label: string;
 }
 
+/** 工具栏 props：全部受控，`null` 表示该筛选未启用。 */
 export interface CanvasToolbarProps {
   viewMode: CanvasViewMode;
   onViewModeChange: (mode: CanvasViewMode) => void;
   sceneOptions: CanvasSceneOption[];
-  /** null = no scene filter applied */
+  /** null = 不按场景筛选 */
   selectedScenes: number[] | null;
   onScenesChange: (scenes: number[] | null) => void;
   kindOptions: CanvasKindOption[];
-  /** null = no kind filter applied */
+  /** null = 不按种类筛选 */
   selectedKinds: CanvasNodeKind[] | null;
   onKindsChange: (kinds: CanvasNodeKind[] | null) => void;
   keyword: string;
   onKeywordChange: (keyword: string) => void;
   density: WaterfallDensity;
   onDensityChange: (density: WaterfallDensity) => void;
-  /** graph view's existing auto-arrange mode; only used to pick the L8-c tidy
-   *  label (the graph's "by scene"/"by type" toggle) — ignored in waterfall */
+  /** 图视图已有的自动排列模式，只用于选整理按钮的文案（图视图的「按场景/按种类」切换）；瀑布视图忽略 */
   graphLayoutMode: "type" | "scene";
   onTidyLayout: () => void;
   onFitView: () => void;
-  /** InfiniteCanvas's existing new-asset / new-storyboard / batch action buttons, rendered unchanged */
+  /** 调用方已有的新建资产/新建分镜/批量操作按钮，原样渲染在末尾 */
   trailingActions?: React.ReactNode;
 }
 
+/** 切换列表里的一个值；清空后返回 null，因为 null 才是「不筛选」，空数组不表示任何状态。 */
 function toggleInList<T>(list: T[] | null, value: T): T[] | null {
   const current = list ?? [];
   const next = current.includes(value) ? current.filter((v) => v !== value) : [...current, value];
   return next.length === 0 ? null : next;
 }
 
+/**
+ * 通用的多选筛选下拉：只维护展开状态，选中值由父级控制。
+ *
+ * 有选中项时按钮显示数量，浮层里出现清除按钮；`selected` 为 null 表示全不选。
+ */
 function MultiSelectFilter<T extends string | number>({
   label,
   options,
@@ -111,6 +125,9 @@ function MultiSelectFilter<T extends string | number>({
   );
 }
 
+/**
+ * 渲染工具栏本体；视图切换是一组 `aria-pressed` 的胶囊按钮，密度是第二组。
+ */
 export function CanvasToolbar({
   viewMode,
   onViewModeChange,
@@ -130,9 +147,8 @@ export function CanvasToolbar({
   trailingActions,
 }: CanvasToolbarProps) {
   const { t } = useI18n();
-  // L8: the only viewMode-dependent branch this component contains — picking
-  // which existing i18n label to show. What each button actually *does* is
-  // entirely the caller's onTidyLayout/onFitView implementation (L8-a~d).
+  // 本组件里唯一按 viewMode 分支的地方：只决定显示哪个已有 i18n 文案；
+  // 按钮做什么完全由调用方的 onTidyLayout/onFitView 实现决定。
   const tidyLabel =
     viewMode === "waterfall"
       ? t.tidyLayout

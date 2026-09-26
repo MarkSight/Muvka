@@ -1,15 +1,23 @@
 "use client";
 
 /**
- * Creation session rail (首页会话式生成与项目选择 D-005/D-012, T-E06-F05-035).
+ * 会话左栏的展示层：会话列表，以及新建/搜索/重命名/收藏/两步软删除的交互。
  *
- * Purely props-driven: the parent (CreationHomeShell) owns fetching, sorting,
- * filtering and mutations. This component renders the list plus the
- * new/search/rename/favorite/soft-delete affordances and reports every intent
- * back through callbacks. It never fetches and never reads transcripts.
+ * owner：左栏 UI 的 owner；排序、搜索过滤、游标分页与重命名状态机都在
+ * `sessionRailModel.ts`，数据由 `CreationHomeShell` 取（D-012）。本组件不取数、
+ * 不读会话正文。
+ * 数据来源：`items` 是父级已应用 `visibleSessions`（排序/过滤/软删除）的展示列表；
+ * `loadError` 区分「读取失败」与「成功但为空」——没有数据时给错误 + 重试，有缓存数据时给
+ * stale 提示，都不静默吞掉错误；`draftThreadIds` 标出存有未发送草稿的会话。
+ * 状态集合：列表 = 正常 / 空 / 读取失败（含缓存）；行内三态 = 常态 / 重命名中 / 待删除确认；
+ * 收起（`collapsed`）时退化成字母 chip 列。没有 loading 骨架，加载由父级控制。
+ * 响应式档位：只跟随外侧 `AppSidebar` 的收起状态（`useSidebarSlot`），不自行判定断点；
+ * 交互元素 `min-h-11`（44px）。
+ * 动画：只有 hover/选中态的颜色过渡，没有常驻位移动画。
  *
- * D-010: every interactive element is a real `<button>`/`<input>` with a
- * 44px touch target (min-h-11), visible focus, i18n labels and aria state.
+ * 被 `apps/web/src/components/home/creationHomeProtected.tokens.test.tsx` 按源码文本扫描：
+ * 载入失败/过期与删除确认必须用 status 语义 token，且不得出现原色类（amber/red 系列）、
+ * 任意 px 字号与旧圆角类。改注释与样式前先看该断言（D-013）。
  */
 
 import { useSidebarSlot } from "@/components/shell/sidebarCollapse";
@@ -28,8 +36,9 @@ import {
   startRename,
 } from "./sessionRailModel";
 
+/** 左栏 props：列表数据、三个开关状态与各交互回调。 */
 export interface CreationSessionRailProps {
-  /** Display-ready list: parent applies visibleSessions (sort/filter/soft-delete). */
+  /** 展示用列表：父级已应用 `visibleSessions`（排序/过滤/软删除）。 */
   items: SessionRailItem[];
   query: string;
   onQueryChange: (query: string) => void;
@@ -39,7 +48,7 @@ export interface CreationSessionRailProps {
   newThreadPending: boolean;
   onRenameThread: (threadId: string, title: string) => void;
   onToggleFavorite: (threadId: string, favorite: boolean) => void;
-  /** Two-step soft delete: the shell owns which row shows the confirm copy. */
+  /** 两步软删除：哪一行显示确认文案由 shell 决定。 */
   pendingDeleteId: string | null;
   onDeleteRequest: (threadId: string) => void;
   onDeleteConfirm: (threadId: string) => void;
@@ -49,19 +58,21 @@ export interface CreationSessionRailProps {
   loadMorePending: boolean;
   onLoadMore: () => void;
   /**
-   * D-012: the parent data container owns the query contract. `loadError`
-   * distinguishes a FAILED read from a successful empty list — with no items
-   * the rail shows an error + retry instead of "no sessions"; with cached
-   * items it shows a stale-cache notice instead of silently hiding the error.
+   * D-012：数据容器的查询契约由父级持有。`loadError` 用来区分「读取失败」与
+   * 「成功但为空」——没有条目时左栏给错误 + 重试而不是「暂无会话」；有缓存条目时给
+   * stale 提示，而不是把错误悄悄藏掉。
    */
   loadError?: boolean;
   onRetryLoad?: () => void;
-  /** Shared AppSidebar supplies these fixed slots when true. */
+  /** 为真时由共享 `AppSidebar` 提供这些固定槽位。 */
   hideHeader?: boolean;
-  /** Sessions holding an unsent draft (草稿系统) — marked in the list. */
+  /** 存有未发送草稿（草稿系统）的会话，在列表里标记出来。 */
   draftThreadIds?: ReadonlySet<string>;
 }
 
+/**
+ * 左栏「新建会话」主按钮；收起时只留图标，但仍带无障碍名与 title。
+ */
 export function CreationSessionPrimaryAction(props: {
   onNewThread: () => void;
   pending: boolean;
@@ -85,6 +96,10 @@ export function CreationSessionPrimaryAction(props: {
   );
 }
 
+/**
+ * 左栏搜索框。收起态显示一个图标按钮，点击后展开侧栏并把焦点交给输入框
+ * （`focusOnExpand` 配合 `useSidebarSlot().expand`）。
+ */
 export function CreationSessionSearch(props: {
   query: string;
   onQueryChange: (query: string) => void;
@@ -93,7 +108,7 @@ export function CreationSessionSearch(props: {
   const { collapsed, expand } = useSidebarSlot();
   const [focusOnExpand, setFocusOnExpand] = useState(false);
   if (collapsed) {
-    // Compact form: an icon that opens the full sidebar with the field focused.
+    // 收起态：一个图标按钮，展开侧栏并把焦点落到输入框。
     return (
       <button
         type="button"
@@ -127,14 +142,18 @@ export function CreationSessionSearch(props: {
   );
 }
 
+/**
+ * 渲染会话列表（或收起态的字母 chip 列），并把选择、重命名、收藏、删除等意图原样上报。
+ * 重命名草稿是本组件的局部 state，提交/取消由 `sessionRailModel` 的状态机决定。
+ */
 export function CreationSessionRail(props: CreationSessionRailProps) {
   const { t } = useI18n();
   const [rename, setRename] = useState<RenameState>(IDLE_RENAME);
   const { collapsed, expand } = useSidebarSlot();
 
   if (collapsed) {
-    // Icon column: every session stays one click away as a monogram chip
-    // (title in the accessible name/tooltip); edit actions live in the full list.
+    // 收起态：每个会话都是一个字母 chip，仍保持一次点击可达（title 进入无障碍名）；
+    // 编辑类动作只在展开列表里提供。
     return (
       <ul className="flex list-none flex-col items-center gap-1.5 py-1" data-rail-compact="true">
         {props.loadError && (
@@ -276,9 +295,8 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
                   </RailIconButton>
                 </div>
               ) : (
-                // One row per session (2026-09-24): title with its scope and draft
-                // markers inline; the edit actions reveal on hover / keyboard
-                // focus instead of taking a second line.
+                // 一个会话一行（2026-09-24）：标题与范围、草稿标记同行；编辑动作在 hover /
+                // 键盘聚焦时出现，不再占第二行。
                 <div
                   className="rail-session"
                   data-active={props.activeThreadId === item.id ? "true" : undefined}
@@ -290,7 +308,7 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
                     title={item.title}
                     aria-current={props.activeThreadId === item.id ? "true" : undefined}
                   >
-                    {/* Auto-titling fills the title asynchronously; the placeholder covers the untitled window. */}
+                    {/* 自动标题是异步补上的，占位文案覆盖「还没有标题」的那段时间。 */}
                     <span className="rail-session-title">
                       {item.title.trim() || t.creationHomeUntitledSession}
                     </span>
@@ -382,7 +400,7 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
   );
 }
 
-/** D-005: project sessions badge the projectId tail; private sessions get a lock. */
+/** D-005：项目会话显示 projectId 尾号，私有会话显示锁图标。 */
 function SessionScopeBadge({ item }: { item: SessionRailItem }): ReactNode {
   const { t } = useI18n();
   if (item.scopeKind !== "project") {
@@ -411,6 +429,10 @@ function SessionScopeBadge({ item }: { item: SessionRailItem }): ReactNode {
   );
 }
 
+/**
+ * 行内图标按钮：统一 44px 触控目标，`aria-label`/`title` 用同一个文案；
+ * `danger` 只改配色语义，`pressed` 用于收藏这类开关。
+ */
 function RailIconButton({
   label,
   onClick,

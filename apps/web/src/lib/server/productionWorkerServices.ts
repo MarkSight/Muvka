@@ -1,3 +1,20 @@
+/**
+ * 生产 worker 的服务端装配：把 `ProductionServices` 的八个端口接到真实的库、provider 与渲染实现上。
+ *
+ * 数据通道：生产运行的操作（`prepare_materials`、`generate_media`、`assess_quality`、`repair_media`、
+ * `compose_timeline`、`deliver_artifact`）→ 本模块的端口实现 → `creativePlan` 读模型、provider 传输层
+ * （vendor 直连 / ComfyUI / generic async）、`productionRender` 与 `storage`。
+ * 边界：只做装配与适配，不排任务、不改任务状态；编译、提交、质检、修复这几个端口以冻结快照
+ * （`GenerationSnapshot`）为权威输入，本轮执行不得改用「最新方案」或「最新工作流」。
+ *
+ * 不变量：
+ *   1. 冻结优先：方案按 `planRef` 读指定修订，ComfyUI 工作流按 profile 里绑定的 id 读并用快照里的 hash 校验；
+ *   2. 取消语义：`ctx.signal` 一旦中止，后续的提交、下载、落盘都不再启动（步骤之间做检查点）；
+ *   3. 远端回执先落盘再轮询：`ctx.onSubmitted` 在 provider 接受提交时立刻记录，崩溃后重试能看到已受理的提交。
+ *
+ * provider 适配（D-020）：能力以冻结的 `CapabilityProfile` 为准，未经契约测试证实的能力不在这里假设；
+ * 凭证由 `hydrateProviderConfig` 从个人连接或系统连接解析后传入。
+ */
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import {
@@ -63,21 +80,31 @@ import { visibleProviderDefinitions } from "./providerDefinitions";
 import { hydrateProviderConfig } from "./secrets";
 import { storeRemoteAsset } from "./storage";
 
-/** Runtime-only data carried beside a frozen production snapshot. */
+/**
+ * 一次生产执行期间在内存里携带的运行时数据（不落库）。
+ *
+ * 各字段都按需出现：实现从冻结快照（`GenerationSnapshot`）读权威输入，这里只放已经在内存里算出、
+ * 后续步骤要复用的中间值（如已选媒体、已规划的交付时间线），避免重复计算或重复查库。
+ */
 export interface ProductionExecutionSnapshot {
+  /** 冻结的方案引用；读方案时用它定位到指定修订。 */
   planRef?: { planId: string; revision: number };
+  /** 已读出的方案对象；带它时端口不再查库。 */
   plan?: CreativePlan;
   slice?: PlanSlice;
+  /** 冻结的能力 profile；null 表示这次执行没有可用 profile。 */
   profile?: CapabilityProfile | null;
   manifest?: MaterialManifest;
+  /** 冻结的生成快照，是 provider 输入的权威来源。 */
   generationSnapshot?: GenerationSnapshot;
-  /** Provider-facing body is intentionally optional; B's snapshot remains authoritative. */
+  /** 发给 provider 的媒体；刻意可选——权威输入仍是 B 的快照。 */
   media?: GeneratedMedia;
   outcome?: { state?: string; media?: GeneratedMedia };
   candidate?: GenerationCandidate;
   evidences?: QualityEvidence[];
   budgetView?: Parameters<typeof proposeRepair>[2];
   plannedTimeline?: PlannedTimeline;
+  /** 生成组 id → 候选 id 的选择表，供合成时间线时取素材。 */
   mediaSelections?: Record<string, string>;
   artifact?: ArtifactRef;
   deliverable?: unknown;
@@ -89,6 +116,7 @@ type CompileInput = Parameters<ProductionServices["compileRequest"]>[0] & {
 };
 type SubmitInput = Parameters<ProductionServices["submitGeneration"]>[0] & {
   profile?: CapabilityProfile | null;
+  /** 预解析好的素材本地路径；缺省时端口自己按冻结方案解析。 */
   materialLocations?: Record<string, string>;
 };
 type AssessInput = Parameters<ProductionServices["assessQuality"]>[0] & {
@@ -100,10 +128,20 @@ type RenderInput = Parameters<ProductionServices["renderTimeline"]>[0] & {
   plan?: CreativePlan;
 };
 
+/**
+ * 造一个 `reference_unavailable` 失败，默认 `recoverable: true`。
+ * 本模块的所有失败都走这个形状，让上游按同一个 code 决定是否重试。
+ */
 function fail<T>(message: string, details: Record<string, unknown> = {}): ProductionResult<T> {
   return productionError("reference_unavailable", message, { recoverable: true, details });
 }
 
+/**
+ * 读指定修订的方案；读不到返回 `reference_unavailable`（不可恢复）。
+ *
+ * 一定按 `ref` 指定的修订读，不退回最新版：执行期间方案可能已被改，退回最新版会让这一次
+ * 生成与冻结快照不一致。
+ */
 function planFor(
   db: MarkArtLandDb,
   projectId: string,
@@ -123,6 +161,7 @@ function planFor(
   return productionOk(result.value.plan);
 }
 
+/** 取输入里的方案引用（`planId` 加修订号）；本模块读方案一律以它为准，不另找来源。 */
 function planRefFromSnapshot(input: { planRef: { planId: string; revision: number } }): {
   planId: string;
   revision: number;
@@ -130,6 +169,12 @@ function planRefFromSnapshot(input: { planRef: { planId: string; revision: numbe
   return input.planRef;
 }
 
+/**
+ * 为一个生成组建素材清单（F manifest）：组里每个 anchor 出一条素材，顺序按 anchor 声明序。
+ *
+ * 纯文本组（没有任何 anchor）也要给出非空清单：补一条 `modality: "text"` 的占位素材，
+ * 这样 F 的清单校验能过，而 B 的编译器仍会按文本走 text-to-video。
+ */
 function manifestForGroup(plan: CreativePlan, groupId: string): MaterialManifest {
   const group = plan.groups.find((candidate) => candidate.id === groupId);
   const anchorIds = group?.anchorIds ?? [];
@@ -148,8 +193,7 @@ function manifestForGroup(plan: CreativePlan, groupId: string): MaterialManifest
     required: true,
     order,
   }));
-  // A text-only group is a real production path. The text marker preserves a
-  // non-empty F manifest while the B compiler still selects text-to-video.
+  // 纯文本组是真实存在的生产路径：占位素材让 F 的清单非空，同时不改变 B 走 text-to-video 的选择。
   if (materials.length === 0) {
     materials.push({
       materialId: `mat_${groupId}_prompt`,
@@ -168,6 +212,12 @@ function manifestForGroup(plan: CreativePlan, groupId: string): MaterialManifest
   };
 }
 
+/**
+ * 把生成组压成一份有界的规划切片（`PlanSlice`）：目标文本取方案目标加各镜头目标的拼接，
+ * 带上镜头 id、组 id、anchor id、场景事实 id 与场景摘要笔记。
+ *
+ * 给规划技能的是上下文而不是全量方案，所以这里只挑与这个组相关的场景与事实。
+ */
 function sliceForGroup(plan: CreativePlan, groupId: string): PlanSlice {
   const group = plan.groups.find((candidate) => candidate.id === groupId);
   const shots = plan.shots.filter((shot) => group?.shotIds.includes(shot.id));
@@ -200,6 +250,12 @@ function sliceForGroup(plan: CreativePlan, groupId: string): PlanSlice {
   };
 }
 
+/**
+ * 找一个素材对象的可读本地路径：先查 `assets`，再查 `derivedAssets`。
+ *
+ * 返回 null 表示各路径字段都为空（生成图、参考图、原文件依次取第一个非空）。所有查询都带 `projectId`，
+ * 别的项目的资产查不到。
+ */
 function assetLocation(db: MarkArtLandDb, projectId: string, assetId: string): string | null {
   const asset = db
     .select({
@@ -222,15 +278,20 @@ function assetLocation(db: MarkArtLandDb, projectId: string, assetId: string): s
   return derived?.generatedImagePath ?? derived?.referenceImagePath ?? null;
 }
 
+/**
+ * 把冻结快照里的素材引用解析成 provider 可用的本地路径，键是 `materialId`。
+ *
+ * 快照里的引用存的是清单 id（`mat_<组>_<anchor>`）而不是资产 id，所以先按冻结方案的
+ * anchor → asset 映射反查资产，再退回直接把 `materialId` 当资产 id 试。任一条解析不到就整体失败，
+ * 不跳过——少一个素材的生成结果不可用。
+ */
 function materialLocations(
   db: MarkArtLandDb,
   projectId: string,
   snapshot: GenerationSnapshot,
 ): ProductionResult<Record<string, string>> {
   const locations: Record<string, string> = {};
-  // Snapshot references carry manifest ids (`mat_<group>_<anchor>`), not asset
-  // ids — resolve the backing asset through the frozen plan's anchor → asset
-  // mapping, falling back to a direct asset-id match.
+  // 引用里是清单 id，不是资产 id：用冻结方案的 anchor → asset 映射反查，退路是直接按资产 id 查。
   const planResult = planFor(db, projectId, snapshot.planRef);
   const anchors = planResult.ok ? planResult.value.anchors : [];
   for (const reference of snapshot.references) {
@@ -245,6 +306,12 @@ function materialLocations(
   return productionOk(locations);
 }
 
+/**
+ * 把方案里的素材语义角色映射成 provider 请求里的引用角色。
+ *
+ * 只映射 provider 认识的五种角色；其余（如场景、道具类的静态参考）一律按 `identity_ref` 发，
+ * 即这些素材在请求里都算身份参考图。
+ */
 function roleForSnapshot(
   role: string,
 ): "identity_ref" | "first_frame" | "last_frame" | "reference_video" | "reference_audio" {
@@ -255,11 +322,18 @@ function roleForSnapshot(
   return "identity_ref";
 }
 
+/**
+ * 按项目所属 owner 找能执行冻结 profile 的已启用 provider。
+ *
+ * 按已启用配置的顺序取第一个匹配的：配置里必须能找到同 id 的 provider 定义，且定义里要有
+ * kind 为 `video`、`modelName` 等于 `profile.modelId` 的模型。找不到返回 null，调用方据此失败。
+ * 凭证在这一步从配置解析（个人连接或系统连接），不在这里落任何状态。
+ */
 function resolveVideoProvider(db: MarkArtLandDb, projectId: string, profile: CapabilityProfile) {
   const ownerId = resolveOwnerIdForProject(db, projectId);
   const configs = enabledProviderConfigsForOwner(db, ownerId);
-  // Per-owner definitions (D-005): a personal connection that declares a video
-  // model can satisfy the frozen capability profile just like a built-in.
+  // 按 owner 取定义（D-005）：个人连接只要声明了同一个视频模型，就能满足冻结的能力 profile，
+  // 与内置 provider 同等对待。
   const definitions = visibleProviderDefinitions(db, ownerId);
   for (const entry of configs) {
     const definition = definitions.find((candidate) => candidate.id === entry.config.providerId);
@@ -277,6 +351,19 @@ function resolveVideoProvider(db: MarkArtLandDb, projectId: string, profile: Cap
   return null;
 }
 
+/**
+ * 按冻结快照向 provider 提交一次视频生成，成功时返回落盘后的媒体。
+ *
+ * 流程：校验快照与 profile → 解析素材路径 → 找 provider → 把快照转成 provider intent →
+ * 按 transport 分支提交（vendor 直连 / ComfyUI / generic async）→ 下载或直接取本地文件 →
+ * 算内容哈希并组装 `GeneratedMedia`。
+ *
+ * 失败与重试分类（D-021）：快照或 profile 不可用、素材路径缺失、没有匹配的 provider 都是
+ * `reference_unavailable`；快照转不成 intent 是 `invalid_input` 且不可恢复（改参数没用）；
+ * provider 侧异常统一包成 `reference_unavailable` 且 `recoverable: true`——是否重试由上游决定，
+ * 本函数自己不重试。取消在提交前与提交后各查一次；下载/落盘步骤另把 `ctx.signal` 传下去自行中止。
+ * 已提交但随后被取消时不回滚远端任务，靠回执让它可被后续步骤接管。
+ */
 async function submitFrozenGeneration(
   db: MarkArtLandDb,
   projectId: string,
@@ -307,6 +394,8 @@ async function submitFrozenGeneration(
     material,
     request: { maxByRole: {}, wantsVoice: snapshot.data.parameters.generateAudio },
     aspect: snapshot.data.parameters.aspectRatio,
+    // provider 的时长参数按秒算：优先用冻结的 providerDurationSec，没有就把目标时长（毫秒）
+    // 四舍五入到秒并至少 1 秒，避免出现 0 秒的非法请求。
     durationSec:
       snapshot.data.parameters.providerDurationSec &&
       snapshot.data.parameters.providerDurationSec > 0
@@ -327,13 +416,13 @@ async function submitFrozenGeneration(
       },
     );
   const intent = intentResult.data;
-  // D-006: side-effect checkpoints — once cancellation is observed, no further
-  // blocking step (submit / download / store) is started.
+  // 副作用检查点（D-006）：一旦观察到取消，就不再启动后续任何阻塞步骤（提交、下载、落盘）。
   const aborted = () => ctx.signal?.aborted ?? false;
   if (aborted()) return fail("cancelled before the provider submit");
   try {
     let storedPath: string;
     if (isVendorVideoTransport(provider.def.transport)) {
+      // 缺省值只兜 provider 的必填：时长 5 秒、720p、16:9；正常路径上 intent 一定带齐这三项。
       const params: VideoJobParams = {
         modelName: provider.model.modelName,
         prompt: snapshot.data.prompt.final,
@@ -354,8 +443,7 @@ async function submitFrozenGeneration(
         {
           fetchImpl: providerPolicyFetch,
           signal: ctx.signal,
-          // The receipt is durable before any poll/download starts, so a retry
-          // after a crash can see the accepted submission (D-006).
+          // 回执在任何轮询/下载之前就落盘，崩溃后重试能看到这次已受理的提交（D-006）。
           onSubmitted: ctx.onSubmitted,
         },
       );
@@ -364,9 +452,8 @@ async function submitFrozenGeneration(
         new URL(providerBaseUrl(provider.def, provider.config, provider.model)).origin,
       ]);
     } else if (provider.def.transport === "comfyui") {
-      // D-004: the workflow is the one bound in the profile (resolved from the
-      // admin's default video model binding) and verified against the hash
-      // frozen with the snapshot — never "the latest registered workflow".
+      // 工作流必须是 profile 里绑定的那一个（来自管理员设置的默认视频模型绑定），
+      // 并用随快照冻结的 hash 校验；不能用「最近注册的工作流」（D-004）。
       const bound = input.profile?.workflow;
       const workflow = bound
         ? db
@@ -398,6 +485,8 @@ async function submitFrozenGeneration(
       if (aborted()) return fail("cancelled after the provider submit");
       storedPath = remote;
     } else if (provider.def.transport === "generic_async_job") {
+      // generic 模板走统一的 async job 传输：先按模型声明的输入契约投影 intent，
+      // 投影不通过（缺参数、角色不支持）就直接失败且不可恢复，不发送半份请求。
       const model = provider.def.models.find(
         (candidate) =>
           candidate.kind === "video" && candidate.modelName === provider.model.modelName,
@@ -434,6 +523,7 @@ async function submitFrozenGeneration(
     }
     const localPath = materializeForProvider(storedPath);
     let contentHash: string;
+    // 内容哈希按落盘后的字节算：远端 URL 的内容可能已变，哈希必须对应本地这份文件。
     try {
       const bytes = await readFile(localPath);
       contentHash = createHash("sha256").update(bytes).digest("hex");
@@ -442,6 +532,7 @@ async function submitFrozenGeneration(
         location: storedPath,
       });
     }
+    // 宽高与 fps 留 null：这里不知道成片真实参数，只有时长按冻结的目标时长回填。
     const media: GeneratedMedia = GeneratedMediaSchema.parse({
       candidateId: `cnd_${snapshot.data.snapshotId}`,
       mediaType: "video",
@@ -462,15 +553,22 @@ async function submitFrozenGeneration(
   }
 }
 
-/** D-006 execution context: the worker's abort signal and the remote-receipt
- * sink ride with the services so every blocking step is cancellable and an
- * accepted remote submission leaves a durable receipt behind. */
+/**
+ * 执行上下文：随服务一起传下去，让每个阻塞步骤都可取消、每次远端提交都留下回执（D-006）。
+ */
 export interface ProductionExecutionContext {
+  /** 任务的中止信号；一旦已中止，端口不再启动新的阻塞步骤。 */
   signal?: AbortSignal;
-  /** Called with the remote job id as soon as the provider accepts a submit. */
+  /** provider 接受提交时立刻回调，参数是远端 job id/句柄；用于落一份崩溃后可见的回执。 */
   onSubmitted?: (remoteHandle: string) => void;
 }
 
+/**
+ * 给一个项目装配生产服务端口。
+ *
+ * `execution` 里的取消信号与回执回调会带进提交路径；这里不创建任务、不改任务状态，
+ * 端口只负责把输入变成输出，重试与状态推进由调用方（生产运行的操作处理器）负责。
+ */
 export function createProductionWorkerServices(
   db: MarkArtLandDb,
   projectId: string,
@@ -478,14 +576,16 @@ export function createProductionWorkerServices(
 ): ProductionServices {
   const ctx = execution;
   return {
-    // Planning is a separate C command/agent entrypoint. Keeping this port
-    // explicit prevents E from turning an absent planner into a fake patch.
+    // 规划走单独的 C 入口（命令/agent），worker 运行时里没有它。保留端口并显式失败，
+    // 是为了不让调用方把「没有规划器」当成一份假补丁继续往下走。
     planSkillRunner: async () =>
       productionError(
         "reference_unavailable",
         "production planning skill is not available in the worker runtime",
         { recoverable: true },
       ),
+    // 提交方案补丁：先读 `baseRevision` 那一版，提交时再按补丁自带的版本号做冲突检查。
+    // 冲突返回 `stale_revision`（可重试性跟随 `committed.retryable`），其他错误归 `invalid_input`。
     commitPlan: async (input) => {
       const before = readCreativePlanRevision(db, projectId, {
         planId: input.patch.planId,
@@ -540,6 +640,8 @@ export function createProductionWorkerServices(
         manifest,
       );
       if (!prepared.ok) return prepared;
+      // 缺素材的条目（`anchorId` 为空）就是待补的缺口：有 profile（部署本来就能合成）时忽略缺口，
+      // 照常校验 manifest 并按 `ready` 返回；没有 profile 时才返回 `gaps`，让上游先解决素材。
       const gaps = prepared.value.requestedMaterials
         .filter((item) => !item.anchorId)
         .map((item) => ({ semanticRole: item.semanticRole, subjectId: null, reason: item.prompt }));
@@ -548,6 +650,8 @@ export function createProductionWorkerServices(
       if (!checked.ok) return checked;
       return productionOk({ status: "ready", manifest: checked.value });
     },
+    // 把素材清单与切片编译成冻结的生成快照；`slice` 缺省时按组现算。
+    // provider 包用动态 `import` 引入：本模块顶层没有它的静态依赖。
     compileRequest: async (input) => {
       const extended = input as CompileInput;
       const planResult = planFor(db, projectId, input.planRef);
@@ -566,6 +670,8 @@ export function createProductionWorkerServices(
     },
     submitGeneration: async (input) =>
       submitFrozenGeneration(db, projectId, input as SubmitInput, ctx),
+    // 质检：需要冻结快照（不可恢复的 `invalid_input`）和已落盘的媒体（`reference_unavailable`，
+    // 可重试——媒体可能只是还没写完）。方案优先用调用方已经读出的那份。
     assessQuality: async (input) => {
       const extended = input as AssessInput;
       const snapshot = GenerationSnapshotSchema.safeParse(input.snapshot);
@@ -598,6 +704,7 @@ export function createProductionWorkerServices(
         planResult.value,
       ).then((result) => (result.ok ? productionOk({ evidences: result.value }) : result));
     },
+    // 修复规划：同样要求冻结快照；方案按快照里的 `planRef` 读指定修订，不读最新版。
     planRepair: async (input) => {
       const snapshot = GenerationSnapshotSchema.safeParse(input.snapshot);
       if (!snapshot.success)
@@ -616,6 +723,7 @@ export function createProductionWorkerServices(
       );
       return proposal.ok ? productionOk({ proposal: proposal.value }) : proposal;
     },
+    // 合成交付物：必须有已规划的交付时间线与媒体选择；两者缺一都失败（可重试，可能是上游还没算完）。
     renderTimeline: async (input) => {
       const extended = input as RenderInput;
       let plan: CreativePlan;
@@ -645,6 +753,12 @@ export function createProductionWorkerServices(
   };
 }
 
+/**
+ * 解析执行快照的 JSON 文本。
+ *
+ * 解析不了、不是对象（`null`、数字、数组）都返回 undefined 表示「没有快照」，不抛错；
+ * 返回值只做了浅校验，字段是否齐备由各端口自己 `safeParse`。
+ */
 export function parseProductionSnapshot(
   value: string | null | undefined,
 ): ProductionExecutionSnapshot | undefined {
@@ -660,12 +774,14 @@ export function parseProductionSnapshot(
 }
 
 /**
- * Map one enabled video model onto the production CapabilityProfile contract.
+ * 为一个项目解析生产执行用的能力 profile；取第一个「已启用且有视频模型」的 provider。
  *
- * D-004: the comfy workflow is the one the admin's default video model binding
- * pins (modelBindings kind=video slot=default) — never "the latest registered
- * workflow". Without an explicit binding the profile cannot resolve and
- * production generation fails typed until the model is bound in Settings.
+ * ComfyUI provider 必须能解析出绑定的工作流，否则返回 null；其他 transport 不需要工作流。
+ * 返回 null 表示没有可用视频 provider：`prepare_materials` 会返回 `gaps` 而不是 `ready`，
+ * 生成与质检端口因缺 profile 直接失败（带类型的错误，不是静默降级）。
+ *
+ * 工作流取管理员默认视频模型绑定指向的那一个（`modelBindings` 的 kind=video、slot=default），
+ * 不是「最近注册的工作流」（D-004）。
  */
 export function resolveProductionExecutionProfile(
   db: MarkArtLandDb,
@@ -685,9 +801,13 @@ export function resolveProductionExecutionProfile(
   return null;
 }
 
+/**
+ * 匹配 ComfyUI 的绑定模型名 `comfyui-<模板 id>:<workflow 行 id>`，取出第二段作为工作流 id。
+ * 命名格式由默认视频模型绑定的写入方决定，改格式要同时改这里。
+ */
 const COMFY_MODEL_WORKFLOW_RE = /^(comfyui-[a-z0-9-]+):(.+)$/;
 
-/** The workflow row pinned by the admin's global default video model binding. */
+/** 管理员全局默认视频模型绑定指向的 workflow 行；返回它的 id 与内容 hash。 */
 function resolveBoundVideoWorkflow(db: MarkArtLandDb): { id: string; hash: string } | null {
   const binding = db
     .select()
@@ -700,6 +820,7 @@ function resolveBoundVideoWorkflow(db: MarkArtLandDb): { id: string; hash: strin
       ),
     )
     .get();
+  // 绑定必须属于 comfyui：其他 provider 的视频模型不用工作流。项目级绑定不参与（上面已限定 projectId 为空）。
   if (!binding || binding.providerId !== "comfyui") return null;
   const parsed = COMFY_MODEL_WORKFLOW_RE.exec(binding.modelName);
   if (!parsed?.[2]) return null;
@@ -713,21 +834,30 @@ function resolveBoundVideoWorkflow(db: MarkArtLandDb): { id: string; hash: strin
   return { id: workflowId, hash: createHash("sha256").update(row.json).digest("hex") };
 }
 
+/**
+ * 把一条已启用的视频模型映射成冻结的能力 profile。
+ *
+ * 映射按模型的 `promptFormat` 分档：`minimax_h3_reference` 只支持 reference 模式并走 `h3_rewrite`
+ * 提示词阶段，`ltx_paragraph` 只支持 text，其余按 text/first/last/first_last/reference 全支持。
+ * ComfyUI 时把绑定的工作流 id 与内容 hash 一起写进 profile（D-004），hash 随每次执行快照冻结。
+ *
+ * 约束值刻意宽松：内置模型的参数描述的是旧直连路径，不是适配后的生产工作流，
+ * 收紧的 profile 会静默拒掉合法方案（过渡期接缝，等 D-004 的冻结绑定落地后替换）。
+ */
 function videoModelToCapabilityProfile(
   definition: ProviderDef,
   model: Extract<ProviderDef["models"][number], { kind: "video" }>,
   workflow: { id: string; hash: string } | null,
 ): CapabilityProfile {
   const isComfy = definition.transport === "comfyui";
-  // Interim seam envelope (D-004 replaces it with the frozen binding): the
-  // builtin model numbers describe the legacy direct-model path, not the
-  // adapted production workflow — a falsely tight profile would silently
-  // reject valid plans, so the envelope is generous instead.
+  // 参考图上限取模型值与 9 的较大者：过渡期宁可放宽。
   const maxReferenceImages = Math.max(model.maxReferenceImages, 9);
   return {
     profileId: `prof_${model.modelName}`,
     profileVersion: 1,
     provider: definition.id,
+    // service 决定下游按哪套请求语义编译：本地工作流 / generic 模板各自成一路，
+    // 其余 transport（四家 vendor 直连）当前统一标成 `minimax_h3_v2`。
     service: isComfy
       ? "comfyui_local"
       : definition.transport === "generic_async_job"
@@ -743,22 +873,26 @@ function videoModelToCapabilityProfile(
     promptStage:
       model.promptFormat === "minimax_h3_reference" ? "h3_rewrite" : "creative_instruction",
     constraints: {
+      // 时长下限 1 秒；provider 侧是否存在更短的合法档位未核实。
       minDurationMs: 1000,
+      // 最长取「模型声明的最长时长（秒 → 毫秒）」与 5 分钟（300_000 ms）的较大者；模型没声明档位时按 5 秒。
       maxDurationMs: Math.max(
         model.durations.length > 0 ? Math.max(...model.durations) * 1000 : 5000,
         300_000,
       ),
       maxImages: maxReferenceImages,
+      // 生产视频生成不接收参考视频与参考音频。
       maxVideos: 0,
       maxAudios: 0,
       maxTotalReferences: maxReferenceImages,
       audio: model.supportsAudio ? "optional" : "none",
+      // 在模型声明的分辨率之外固定补上这几档；`auto` 表示交给 provider 决定。
       resolutions: [...new Set([...model.resolutions, "768P", "2K", "720p", "1080p", "auto"])],
+      // 画幅取值域：项目可选的五种比例加 `adaptive`（由 provider 自适应）。
       aspectRatios: ["16:9", "9:16", "1:1", "4:3", "3:4", "adaptive"],
     },
     exclusiveModePairs: [],
-    // D-004: the workflow binding comes from the admin's default video model
-    // binding and its content hash is frozen with every execution snapshot.
+    // 工作流绑定来自管理员默认视频模型绑定，内容 hash 随每次执行快照一起冻结（D-004）。
     ...(isComfy && workflow
       ? {
           workflow: {

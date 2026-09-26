@@ -57,7 +57,7 @@ describe("creationTimelineModel.aggregateTimeline", () => {
       ],
       [],
     );
-    // createdAt DESC, then id DESC — "r_tie" > "r_new" lexicographically.
+    // 先按 createdAt 倒序，再按 id 倒序——`r_tie` 字典序大于 `r_new`。
     expect(views.map((view) => view.id)).toEqual(["r_tie", "r_new", "r_old"]);
   });
 
@@ -140,7 +140,7 @@ describe("creationTimelineModel.nextActionsForOutput", () => {
     expect(variant?.enabled).toBe(false);
     expect(variant?.disabledReasonKey).toBe("creationTimelineNotReady");
     expect(download?.enabled).toBe(true);
-    // 2026-09-25: nothing to delete yet while still generating.
+    // 2026-09-25：还在生成时没有可删的东西。
     expect(del?.enabled).toBe(false);
     expect(del?.disabledReasonKey).toBe("creationTimelineNotReady");
   });
@@ -149,8 +149,7 @@ describe("creationTimelineModel.nextActionsForOutput", () => {
     const failed = nextActionsForOutput(
       output("o1", "r1", { state: "failed", errorReason: "boom" }),
     );
-    // 2026-09-25: delete is available for any settled outcome, unlike every
-    // other action a failed candidate loses.
+    // 2026-09-25：只要已落定就能删——失败候选丢掉其他所有动作，唯独 delete 保留。
     expect(failed.filter((action) => action.enabled).map((action) => action.kind)).toEqual([
       "regenerate",
       "delete",
@@ -184,6 +183,7 @@ describe("creationTimelineModel.nextActionsForOutput", () => {
 
 describe("creationTimelineModel pagination (C-003)", () => {
   it("uses the 40-request page size", () => {
+    // 40 是 C-003 约定的分页上限，URL 里以 limit=40 发出。
     expect(TIMELINE_REQUESTS_PAGE_SIZE).toBe(40);
     expect(timelineRequestsUrl("thr_1")).toBe("/api/creation/threads/thr_1?requests=1&limit=40");
   });

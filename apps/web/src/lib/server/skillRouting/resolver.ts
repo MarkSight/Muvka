@@ -1,3 +1,16 @@
+/**
+ * 技能路由的解析入口：按 slot 声明的阶梯逐级 first-hit，命中即终点（fail-closed）。
+ *
+ * 数据通道：消费方（promptGeneration、creativeDocumentTasks、flowGuardConfig、productionSkillRunner 等）
+ * → `resolveSkillRoute` → `skill_routes` 表 + `BUILTIN_SKILL_ROUTES` → 技能名与 sectionKey；
+ * 决策记录同时追加 audit 的 `skill_route` 事件。
+ * 不变量：同级多行按 priority 降序取第一；同级同优先级是配置歧义，运行期抛 `skill_route_ambiguous`
+ * （保存期已拒绝，这里是旧数据/并发写入的兜底）；命中行指向的技能不存在或被禁用算错误，不向下层回退。
+ * 未命中时：`required` 抛 `skill_route_miss`，否则返回 `null`。
+ * 性能：生效行量级 < 100 且 better-sqlite3 同步读取，直查不缓存，配置变更即时生效。
+ *
+ * 设计：docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md
+ */
 import { type MarkArtLandDb, skillRoutes } from "@markartland/db";
 import {
   SKILL_ROUTE_DIMENSIONS,
@@ -11,13 +24,16 @@ import { auditOwner } from "../audit/auditOwner";
 import { BUILTIN_SKILL_ROUTES } from "./builtin";
 import { SKILL_ROUTE_SLOT_DECLARATIONS, routeValuesEqual } from "./slots";
 
+/** 解析失败的稳定错误码；对应 fail-closed 的三种命中后失败与未命中。 */
 export type SkillRouteErrorCode =
   | "skill_route_miss"
   | "skill_route_ambiguous"
   | "skill_route_skill_unknown"
   | "skill_route_skill_disabled";
 
+/** 解析失败时抛出的错误；`explain` 带完整决策记录，便于排障与审计。 */
 export class SkillRouteError extends Error {
+  /** 解析阶段的决策记录；构造时就带上下文，调用方可直接展示。 */
   constructor(
     readonly code: SkillRouteErrorCode,
     message: string,
@@ -28,20 +44,27 @@ export class SkillRouteError extends Error {
   }
 }
 
+/** 解析成功的结果：技能名、可选小节、命中的行 id 与决策记录。 */
 export interface ResolvedSkillRoute {
   skillName: string;
+  /** 技能内的分节键；`null` 表示用整份技能。 */
   sectionKey: string | null;
   routeRowId: string;
   explain: SkillRouteExplain;
 }
 
+/** 技能查找端口；由调用方传入（生产是 `skillSource()`），测试可替换。 */
 interface SkillLookup {
   find(name: string): { name: string; enabled: boolean } | undefined;
 }
 
 /**
- * 生效行 = 内置行（代码）被 DB 同 id 行 shadow 覆盖 + DB 自定义行追加。
+ * 生效行 = 内置行（代码）被 DB 同 id 行覆盖 + DB 自定义行追加。
+ *
  * 量级 < 100 行且 better-sqlite3 同步读取，直查不缓存；配置变更即时生效。
+ * DB 行直接按 `SkillRouteRow` 形状使用——字段合法性由写入侧（`config.saveSkillRoute` 与 API 的
+ * zod schema）保证，这里不做运行期校验。返回顺序由 Map 插入序决定：内置行按声明顺序，同 id 覆盖
+ * 不改变位置，DB 自定义行追加在后；顺序不影响匹配（同级内按 priority 与 id 排序）。
  */
 export function effectiveSkillRoutes(db: MarkArtLandDb): SkillRouteRow[] {
   const dbRows = db.select().from(skillRoutes).all() as SkillRouteRow[];
@@ -60,6 +83,9 @@ export function effectiveSkillRoutes(db: MarkArtLandDb): SkillRouteRow[] {
  *   防止静默回退到更一般的行（P2 fail-closed 延伸）。
  * - 每次解析产出 explain 决策记录并追加 audit `skill_route` 事件（④可解释；
  *   旁路观察者异常自吞，绝不中断解析）。
+ *
+ * `required` 缺省取 slot 声明的值（`SKILL_ROUTE_SLOT_DECLARATIONS`）。返回 `null` 只表示
+ * 「可选 slot 未命中」；其余失败（未命中且必需、歧义、技能不存在/被禁用）一律抛 {@link SkillRouteError}。
  */
 export function resolveSkillRoute(
   db: MarkArtLandDb,
@@ -152,6 +178,10 @@ export function resolveSkillRoute(
   );
 }
 
+/**
+ * 判断一行是否匹配某一级阶梯：该级维度必须全部与上下文归一相等，级外维度必须为空
+ * （行上带了级外条件就不是这一层的候选）。
+ */
 function rowMatchesLevel(
   row: SkillRouteRow,
   level: readonly SkillRouteDimension[],
@@ -169,10 +199,12 @@ function rowMatchesLevel(
   return true;
 }
 
+/** 是否有实际取值（非空字符串）；空白串按「没有」处理。 */
 function hasValue(value: string | null | undefined): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+/** 拍下本次匹配的上下文快照，只保留有值的维度（决策记录与日志用，避免空字段噪声）。 */
 function pickContext(context: SkillRouteConditions): SkillRouteConditions {
   const out: SkillRouteConditions = {};
   for (const dimension of SKILL_ROUTE_DIMENSIONS) {

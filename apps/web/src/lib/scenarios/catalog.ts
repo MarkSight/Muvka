@@ -1,13 +1,16 @@
 /**
- * Stage capability catalog — the single owner of the atomic stage abilities a
- * scenario can compose. Every entry is a real page under /p/[projectId]/<id>;
- * admin configuration composes these, it can never invent new ones (new
- * capabilities ship as code: page + catalog entry here).
+ * 阶段能力目录：场景能拼装的最小能力单元的唯一定义点。每一项都对应 /p/[projectId]/<id> 下真实存在的
+ * 页面；管理端只能组合这些能力，不能凭空造新的（新增能力要落代码：页面 + 这里一条目录项）。
  *
- * Free of React/Node imports so both client components and server code can
- * import it.
+ * 不变量：
+ *   1. 阶段 id 必须与路由目录同名，由 `stageRoutes.test.ts` 按文件系统核对。
+ *   2. 内置阶段（`STAGE_CAPABILITIES`）优先于插件阶段：同 id 的插件注册会被拒绝。
+ * 边界：插件数组 `scenarioStagePlugins` 是模块级可变状态，只有本文件是它的 owner；
+ * `lib/scenarios/registry.ts` 负责把目录项组合成场景，本文件不引用任何场景。
+ * 不引 React/Node 模块，客户端组件与服务端代码都能 import。
  */
 
+/** `/overview` 返回的内容计数键；命中非零计数就把对应阶段标成「已开始」。 */
 export type OverviewCountKey =
   | "chapters"
   | "scriptEpisodes"
@@ -16,30 +19,35 @@ export type OverviewCountKey =
   | "assets"
   | "tasks";
 
+/** 一个内置阶段能力。 */
 export interface StageCapability {
-  /** Route segment under /p/[projectId]/ — e.g. "novel". */
+  /** /p/[projectId]/ 下的路由段，如 "novel"；也是场景配置里引用阶段用的 id。 */
   id: string;
-  /** Key into the i18n dictionary for the nav label. */
+  /** 导航文案的 i18n 字典键。 */
   labelKey: string;
-  /** Lucide icon name; mapped to a component in the UI layer. */
+  /** lucide 图标名；由 UI 层映射成组件，见 `./icons`。 */
   icon: string;
-  /** Whether the docked AgentChatPanel appears by default when composed. */
+  /** 组合进场景时是否默认带出 Agent 对话面板。 */
   defaultPanel: boolean;
-  /** Optional: a content count from /overview that marks this stage "started". */
+  /** 可选：用 `/overview` 的哪个计数判断这个阶段「已开始」。 */
   countKey?: OverviewCountKey;
 }
 
 /**
- * Phase 5.3: Plugin stage capability extends the base with render mode.
- * Allows scenarios to register custom stages beyond the builtin 8.
+ * 插件阶段能力：在基础字段上加了渲染模式，让场景注册内置 8 个之外的阶段。
+ *
+ * 注意：`renderMode` 与 `embeddedComponent` 目前没有消费方——`composeScenario` 只取
+ * id/labelKey/icon/countKey，插件阶段实际都按内置路由渲染；`embeddedComponent` 全仓既无写入也无读取。
+ * 现在登记的插件都是 `"builtin"`，所以行为与字段声明一致。
  */
 export interface StagePluginCapability extends StageCapability {
-  /** How the stage renders: builtin = Next.js page, embedded = custom component. */
+  /** 渲染方式：`builtin` 走 Next.js 页面，`embedded` 预留为自定义组件。 */
   renderMode: "builtin" | "embedded";
-  /** Component path for embedded render mode. */
+  /** 预留：`embedded` 模式要加载的组件路径。 */
   embeddedComponent?: string;
 }
 
+/** 内置阶段；顺序只影响管理端列可选阶段的展示次序，导航顺序由场景配置里的 `stages` 决定。 */
 export const STAGE_CAPABILITIES: StageCapability[] = [
   { id: "agent", labelKey: "agent", icon: "bot", defaultPanel: false },
   { id: "novel", labelKey: "novel", icon: "book-open", defaultPanel: true, countKey: "chapters" },
@@ -69,6 +77,7 @@ export const STAGE_CAPABILITIES: StageCapability[] = [
   { id: "assets", labelKey: "assets", icon: "boxes", defaultPanel: false, countKey: "assets" },
 ];
 
+/** 查一个阶段 id 的能力定义；内置优先，找不到才看插件表，都没有返回 undefined。 */
 export function findStageCapability(id: string): StageCapability | undefined {
   return (
     STAGE_CAPABILITIES.find((stage) => stage.id === id) ??
@@ -76,6 +85,7 @@ export function findStageCapability(id: string): StageCapability | undefined {
   );
 }
 
+/** 阶段 id 是否已注册（内置或插件）；场景配置的保存边界用它拒绝未知阶段。 */
 export function isKnownStageId(id: string): boolean {
   return (
     STAGE_CAPABILITIES.some((stage) => stage.id === id) ||
@@ -84,12 +94,14 @@ export function isKnownStageId(id: string): boolean {
 }
 
 /**
- * Phase 5.3: Mutable registry for plugin stage capabilities.
- * Scenarios can register custom stages at runtime.
+ * 插件阶段表；模块级可变数组，场景注册进来后本进程内一直有效。
+ *
+ * 注册语句写在 {@link registerStagePlugin} 声明之前，靠函数声明提升才成立——改成箭头函数常量会在这里
+ * 触发「未初始化」错误。
  */
 export const scenarioStagePlugins: StagePluginCapability[] = [];
 
-// Register the branch_map stage for the game_video branching scenario.
+// 给 game_video 分支场景登记的 branch_map 阶段。
 registerStagePlugin({
   id: "branch_map",
   labelKey: "branchMap",
@@ -99,8 +111,7 @@ registerStagePlugin({
   countKey: "scriptEpisodes",
 });
 
-// Game promotion stages are registered here; their page implementations land
-// in the separate entry-page tasks so capability composition stays decoupled.
+// 游戏宣发用的阶段先在这里登记，页面实现随各自的入口页任务落地，能力组合与页面解耦。
 registerStagePlugin({
   id: "promo_batch",
   labelKey: "promoBatch",
@@ -119,8 +130,9 @@ registerStagePlugin({
 });
 
 /**
- * Register a plugin stage capability.
- * Returns false if the id is already registered (builtin or plugin).
+ * 登记一个插件阶段。
+ *
+ * id 已被内置或插件占用时返回 false 且不改表——不覆盖、不报错，重复调用是安全的。
  */
 export function registerStagePlugin(plugin: StagePluginCapability): boolean {
   if (isKnownStageId(plugin.id)) return false;
@@ -129,7 +141,9 @@ export function registerStagePlugin(plugin: StagePluginCapability): boolean {
 }
 
 /**
- * Check if a stage id is a registered plugin (not builtin).
+ * id 是否是插件阶段（内置不算）。
+ *
+ * 目前没有调用方，保留给「插件阶段与内置阶段要分别处理」的场景。
  */
 export function isRegisteredPlugin(id: string): boolean {
   return scenarioStagePlugins.some((stage) => stage.id === id);

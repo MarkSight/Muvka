@@ -1,3 +1,22 @@
+/**
+ * 交付变体组（`deliveryVariantGroups`、`deliveryVariantMembers`）的命令与查询口：
+ * 建组、加成员、重做成员、对比读数与晋升胜出成员。
+ *
+ * 数据通道：`promoClipPipeline` 的 hook 换头实验与 `delivery` 页面 → 本模块 → 两张变体表；
+ * 成员上的 `gateRunId` 指向 `deliveryGateRuns`，读对比时一并带上闸门状态与检查项。
+ * 边界：本模块不做闸门判定（`deliveryGateEvaluator` 负责）也不重算指标；晋升只接受既有的闸门
+ * 通过结论，不在这里重新评估。
+ * 不变量：
+ *   1. 基线不可替换、历史不改写：重做成员是「插一行新的 + 把旧行标成 `superseded`」，
+ *      `supersedesMemberId` 串起替换链；
+ *   2. 交付维度（画幅、语言）不能当实验轴 —— 那是交付要求，不是实验变量；
+ *   3. 同一个候选在同一个组里只能出现过一行，包括已被替换的行。
+ * 隔离：所有查询都带 `projectId`；闸门引用还要求落在同一个候选上。
+ * 幂等：重复加同一个候选返回 `already_exists`，不做静默复用 —— 调用方需要能分辨。
+ * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：本文件是
+ * 两张变体表的唯一 command/query owner，注释里不得出现调用形态的表写入。
+ */
+
 import {
   type MarkArtLandDb,
   deliveryGateResults,
@@ -15,8 +34,10 @@ import {
   domainSuccess,
 } from "./contracts";
 
+/** 不能当实验轴的交付维度；`aspect_ratio` / `language` 是同一概念的其他写法。 */
 const DELIVERY_DIMENSIONS = new Set(["aspect", "aspect_ratio", "locale", "language"]);
 
+/** 只用到读与两个写方法，方便在测试里注入受限的数据库口。 */
 type VariantGroupDb = Pick<MarkArtLandDb, "select" | "insert" | "update">;
 type TransactionalVariantGroupDb = VariantGroupDb & {
   transaction<T>(callback: (tx: VariantGroupDb) => T): T;
@@ -24,59 +45,79 @@ type TransactionalVariantGroupDb = VariantGroupDb & {
 
 export interface VariantMemberInput {
   id?: string;
+  /** 候选类型（如 `video`）；与 `candidateId` 一起定位候选，也是该组内的成员判重键。 */
   candidateKind: string;
   candidateId: string;
+  /** 该成员在实验轴上的取值；必须与基线不同。 */
   axisValue: string;
+  /** 交付画幅；这里只记录成员自身的画幅，用于对比与提示。 */
   aspectRatio: string;
+  /** 交付语言。 */
   locale: string;
+  /** 从哪个成员派生而来；缺省 null。 */
   sourceMemberId?: string | null;
   batchId?: string | null;
   clipId?: string | null;
   taskId?: string | null;
+  /** 该候选的交付闸门运行 id；给了就必须与候选匹配。 */
   gateRunId?: string | null;
   tags?: Record<string, unknown>;
+  /** 实验产出的观测值；null 表示还没有结果。 */
   outcome?: Record<string, unknown> | null;
 }
 
+/** 建组入参；`baseline` 同时建组基线成员，必须是这个组的第一条成员。 */
 export interface CreateVariantGroupInput {
   id?: string;
+  /** 组业务键；同一项目内唯一。 */
   groupKey: string;
   targetKind: string;
   targetId: string;
+  /** 实验轴名；不能是交付维度。 */
   axis: string;
   baseline: VariantMemberInput;
 }
 
+/** 晋升入参；人工决定的证据，会和胜出成员一起留在组上。 */
 export interface PromoteVariantMemberInput {
   reviewer: string;
   reason: string;
 }
 
+/** 对比读模型：组 + 成员（附闸门状态、检查项与两个比较标记）。 */
 export interface DeliveryVariantComparison {
   group: typeof deliveryVariantGroups.$inferSelect;
   members: Array<
     typeof deliveryVariantMembers.$inferSelect & {
+      /** 成员闸门的总体状态；没关联闸门时为 null。 */
       gateStatus: string | null;
+      /** 该闸门的逐项检查结果，按创建时间倒序。 */
       gateChecks: Array<typeof deliveryGateResults.$inferSelect>;
+      /** 是不是组基线（由组上的 `baselineMemberId` 算出，不是行上的字段）。 */
       isBaseline: boolean;
+      /** 是不是已晋升的胜出成员。 */
       isWinner: boolean;
     }
   >;
 }
 
+/** 归一化项目 id：空白串等于没有项目。 */
 function projectIdFrom(context: OperationContext): string | null {
   return context.projectId?.trim() || null;
 }
 
+/** 去空白；空串按「没给」处理（返回 null），调用方据此区分缺省与空白。 */
 function required(value: string | null | undefined): string | null {
   const normalized = value?.trim();
   return normalized || null;
 }
 
+/** 轴名是否属于交付维度；大小写与空白先归一，避免 `Aspect` 绕过检查。 */
 function isDeliveryDimension(axis: string): boolean {
   return DELIVERY_DIMENSIONS.has(axis.trim().toLowerCase());
 }
 
+/** 变体写操作的审计出口：`state_write`，聚合固定为 `delivery_variant_groups`。 */
 function traceWrite(context: OperationContext, action: string, groupId: string): void {
   auditOwner.event("state_write", {
     aggregate: "delivery_variant_groups",
@@ -89,6 +130,7 @@ function traceWrite(context: OperationContext, action: string, groupId: string):
   });
 }
 
+/** 需要时才开事务：普通连接自己开一个，事务句柄直接复用（SQLite 不支持嵌套事务）。 */
 function withTransaction<T>(db: VariantGroupDb, callback: (tx: VariantGroupDb) => T): T {
   if ("transaction" in db && typeof db.transaction === "function") {
     return (db as TransactionalVariantGroupDb).transaction(callback);
@@ -96,6 +138,7 @@ function withTransaction<T>(db: VariantGroupDb, callback: (tx: VariantGroupDb) =
   return callback(db);
 }
 
+/** 成员必填项：五个字段都要非空；返回第一条缺失说明，全有则 null。 */
 function memberInputError(input: VariantMemberInput): string | null {
   if (!required(input.candidateKind)) return "candidateKind is required";
   if (!required(input.candidateId)) return "candidateId is required";
@@ -105,6 +148,10 @@ function memberInputError(input: VariantMemberInput): string | null {
   return null;
 }
 
+/**
+ * 组装成员行的插入值：字符串字段统一 trim，缺省 `id` 现铸、`status` 固定 `active`。
+ * `baselineMemberId` 指组基线（基线行自己传 null）；`extra.supersedesMemberId` 只在重做路径传入。
+ */
 function memberValues(
   input: VariantMemberInput,
   projectId: string,
@@ -139,6 +186,7 @@ function memberValues(
   } satisfies typeof deliveryVariantMembers.$inferInsert;
 }
 
+/** 按项目 + 组 id 取组；别的项目或已删除都返回 undefined。 */
 function groupFor(
   db: VariantGroupDb,
   projectId: string,
@@ -153,6 +201,7 @@ function groupFor(
     .get();
 }
 
+/** 按项目 + 组 + 成员 id 取成员；组 id 也参与条件，防止跨组取行。 */
 function memberFor(
   db: VariantGroupDb,
   projectId: string,
@@ -172,6 +221,10 @@ function memberFor(
     .get();
 }
 
+/**
+ * 成员上的闸门引用是否合法：没给就通过；给了则闸门必须存在、属于本项目，且
+ * `candidateKind` / `candidateId` 与成员指向同一个候选 —— 否则会出现「A 的闸门结论给 B 用」。
+ */
 function validGateReference(
   db: VariantGroupDb,
   projectId: string,
@@ -195,7 +248,15 @@ function validGateReference(
   );
 }
 
-/** Creates the durable baseline for a one-axis experiment group. */
+/**
+ * 给一个单轴实验建组和它的持久基线成员。
+ *
+ * 幂等键是 `(projectId, groupKey)`：已存在返回 `already_exists`，不静默复用。`groupKey`、
+ * `targetKind`、`targetId`、`axis` 与基线成员的五个必填字段都要非空；`axis` 不能是交付维度
+ * （画幅、语言由交付要求决定，不是实验变量）。
+ * 副作用：组与基线在同一个事务里写入，组的 `baselineMemberId` 直接指向新基线；成功后记
+ * `state_write` 审计。
+ */
 export function createVariantGroup(
   db: VariantGroupDb,
   context: OperationContext,
@@ -265,7 +326,15 @@ export function createVariantGroup(
   return domainSuccess({ group, baseline });
 }
 
-/** Adds a candidate that differs from the group's baseline only on the named experiment axis. */
+/**
+ * 加一个只在实验轴上与基线不同的成员。
+ *
+ * 前置：组存在且 `status = "active"`（已晋升的组不再收新成员）；基线必须还在；成员轴值不能与
+ * 基线相同；闸门引用（若给）要与候选匹配。
+ * 幂等：`(candidateKind, candidateId)` 在这个组里出现过（含已被替换的行）就返回
+ * `already_exists`。
+ * 副作用：同一个事务里插成员行并把组的 `updatedAt` 推到当前时间。
+ */
 export function addVariantMember(
   db: VariantGroupDb,
   context: OperationContext,
@@ -320,7 +389,13 @@ export function addVariantMember(
   return domainSuccess(member);
 }
 
-/** Replaces a non-baseline member while preserving the group's original baseline and other members. */
+/**
+ * 重做一个非基线成员，同时保留组的原基线与其他成员。
+ *
+ * 不可改写历史：新行带 `supersedesMemberId = 旧行 id`，旧行只在同一事务里被标成 `superseded`，
+ * 不删行也不原地改内容。基线永远不能被替换（`invalid_transition`），只有 `active` 成员能重做。
+ * 前置同 {@link addVariantMember}：新候选还没在这个组里出现过，轴值与基线不同，闸门引用匹配。
+ */
 export function regenerateVariantMember(
   db: VariantGroupDb,
   context: OperationContext,
@@ -391,7 +466,12 @@ export function regenerateVariantMember(
   return domainSuccess(member);
 }
 
-/** Returns the side-by-side delivery read model without manufacturing a ranking for incomplete outcomes. */
+/**
+ * 并排对比读数：不做排名 —— 结果不完整的成员不该被算出一个名次。
+ *
+ * 成员按创建时间倒序；闸门与检查项各用一次批量查询取回，不按成员逐条查。
+ * `isBaseline` / `isWinner` 由组上的指针现算，不依赖成员行字段。
+ */
 export function readVariantComparison(
   db: VariantGroupDb,
   context: OperationContext,
@@ -460,7 +540,7 @@ export function readVariantComparison(
   });
 }
 
-/** Lists groups for a project so an adapter can delegate member detail to readVariantComparison. */
+/** 列一个项目的组，按 `updatedAt` 倒序、id 兜底；成员明细交给 {@link readVariantComparison}。 */
 export function listDeliveryVariantGroups(
   db: VariantGroupDb,
   context: OperationContext,
@@ -477,7 +557,16 @@ export function listDeliveryVariantGroups(
   );
 }
 
-/** Promotes only an explicitly passing active member and retains the human decision evidence. */
+/**
+ * 把一个明确通过闸门的活跃成员晋升为胜出成员，并留下人工决定的证据。
+ *
+ * 守卫：成员必须是 `active` 且带 `gateRunId`；闸门要属于同一候选并且 `status = "pass"`
+ * —— 只凭成员行上的引用不够，这里重新按候选核对一次。
+ * 副作用：一次写入设置组的 `winner*` 字段并把组置成 `promoted`，之后
+ * {@link addVariantMember} 与 {@link regenerateVariantMember} 都会因组不再是 `active` 而拒绝；
+ * 成功后记 `state_write` 审计。重复晋升同一个成员也算一次新的写入（会覆盖人工理由），
+ * 不做幂等短路。
+ */
 export function promoteVariantMember(
   db: VariantGroupDb,
   context: OperationContext,

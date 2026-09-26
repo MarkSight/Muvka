@@ -51,9 +51,8 @@ function seedLmStudio(db: ReturnType<typeof makeDb>) {
 }
 
 /**
- * The lease flow runs real text calls through the official credit boundary
- * (D-007/D-008), so the owning project needs a billable account with a
- * tariff for the lmstudio text model.
+ * 租约流程会走官方计费边界（D-007/D-008）发真实文本调用，因此所属项目需要
+ * 一个可计费账户，并且 lmstudio 文本模型要有费率。
  */
 function seedBillableLeaseProject(db: ReturnType<typeof makeDb>) {
   db.insert(users)

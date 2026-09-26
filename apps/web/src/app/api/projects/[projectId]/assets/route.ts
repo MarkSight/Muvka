@@ -1,3 +1,14 @@
+/**
+ * 项目资产库入口：资产、衍生资产、分集关联与媒体候选的聚合读取，以及新建资产。
+ *
+ * 数据通道：`assets` / `derivedAssets` / `scriptEpisodeAssets` / `mediaCandidates` 四张表 → 本路由
+ * → 资产库与画布；新建走 `assetCommands.createAsset`。
+ * 隔离：`requireProject`；所有查询都带 `projectId`。
+ * 边界：这里不调维护修复——`maintenanceAdapters.test.ts` 按源码文本断言普通项目路由里不得出现
+ * 维护入口，修复由任务与启动期流程负责。
+ * 不变量：`?view=summary` 只省掉 mediaCandidates，资产与关联行照常返回。
+ */
+
 import { serverContext } from "@/lib/server/context";
 import { createAsset, linkEpisodeAsset } from "@/lib/server/dataObjects/assetCommands";
 import { requireProject } from "@/lib/server/guard";
@@ -16,15 +27,16 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 /**
- * Project asset library. With ?scriptEpisodeId=… the result is narrowed to
- * the assets used by that script episode (via the script_episode_assets
- * join); derived assets of those base assets ride along.
+ * 读资产库：默认返回整个项目的资产、衍生资产与媒体候选；带 `?scriptEpisodeId=` 时收窄到该分集。
  *
- * With `&projectLibrary=1` the episode scope becomes the project-library
- * union: explicit mounts ∪ assets with projectDefaultVisible=true. The
- * `links` array still carries only the explicit mount rows so callers can
- * split the union into "used in this episode" vs "project library" groups.
- * Omitted → previous exact-mount behavior (EpisodeAssetsPanel unchanged).
+ * 鉴权与隔离：`requireProject`；每张表的查询都带 `projectId`。
+ * 输入：query 三个开关——`scriptEpisodeId`（分集作用域）、`projectLibrary=1`（作用域扩成
+ * 「显式挂载 ∪ 项目库默认可见」）、`view=summary`（省掉媒体候选）。
+ * 成功：`{assets, derivedAssets, links, mediaCandidates}`；`links` 始终只含显式挂载行，调用方据此把
+ * 并集拆成「本集在用」与「项目库」两组。分集作用域下，`derivedAssets` 是显式挂载的衍生行加上本集基础
+ * 资产的派生行。
+ * 错误：项目不可见 404 `not_found`。
+ * 副作用：无。不带 `projectLibrary` 时仍是旧的精确挂载语义（EpisodeAssetsPanel 行为不变）。
  */
 export async function GET(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
@@ -91,7 +103,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
           .where(and(eq(assets.projectId, projectId), inArray(assets.id, baseIds)))
           .all()
       : [];
-  // Episode-linked derived assets plus derivations of the episode's base assets.
+  // 分集关联的衍生资产，加上本集基础资产派生出来的那些。
   const derived = db
     .select()
     .from(derivedAssets)
@@ -126,10 +138,20 @@ const CreateBody = z.object({
   name: z.string().min(1),
   description: z.string().default(""),
   prompt: z.string().default(""),
-  /** Optional: link the new asset to this script episode (used by the canvas). */
+  /** 可选：把新资产挂到这个分集上（画布建节点时用）。 */
   scriptEpisodeId: z.string().optional(),
 });
 
+/**
+ * 新建一行资产，可选地挂到某个分集。
+ *
+ * 鉴权与隔离：`requireProject`；分集按 `projectId` 校验，查不到就跳过挂载，但新建本身照样成功。
+ * 输入：body 由 `CreateBody` 校验：`type` 取 `AssetType`，`name` 非空，`scriptEpisodeId` 可选。
+ * 成功：`{asset}`——本路由固定 200，不用 201。
+ * 错误：body 不合法 400 `invalid_input`（带 `fields`）；owner 失败 400 `{error: code}`。
+ * 副作用与幂等：写一行 `assets`；去重键是「项目 + type + name」，同名同类型复用已有行（响应里看不出
+ * 新建还是复用）；分集挂载由 `linkEpisodeAsset` 按「分集 + 资产 + 种类」去重。
+ */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);

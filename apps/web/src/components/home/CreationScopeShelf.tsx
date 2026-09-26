@@ -1,32 +1,28 @@
 "use client";
 
 /**
- * Creation scope shelf (首页会话式生成与项目选择 D-003/D-004/D-013, T-E06-F04-034).
+ * 首页草稿作用域架：未提交会话里用它选保存作用域（只剩项目卡片），已提交会话收成只读锁定 chip。
  *
- * Uncommitted sessions render the shelf 20px below the input card. The shelf
- * now shows ONLY the existing project cards (up to 4 recent projects, 88px
- * tall, showing name, scene and last activity) under the
- * "已有项目" heading — the private card, the search / all-projects / new-project
- * secondary actions, the draft-kept notice and the 可选/已选 status label were
- * removed by request, so this region is purely a project picker.
+ * UI owner：作用域区域的渲染 owner，只决定渲染卡片架子还是 chip——不取数、不持有状态。项目列表由
+ * `CreationHomeShell` 备好传入（回收站行已剔除），「进入项目」的路由由 `@/lib/client/projects`
+ * 的 `projectEntryHref` 按场景注册表解析（D-003/D-004/D-013）。
  *
- * The default private scope is unchanged (D-002): the draft still starts in
- * `kind: "private"`; the shelf simply no longer offers a card to switch back.
+ * 状态：只有 `committed` 与 `projects` 两个入参——`projects` 为空时渲染空态提示；没有独立的
+ * loading / error 态，取数失败显示什么由父级决定。
  *
- * Each project card carries TWO independent actions (20260924 修复「第二次点击
- * 没法进入项目」): selecting it as the draft's save scope, and entering the
- * project itself. The card is therefore a container (not one <button>), because
- * a button may not nest a link, and selection must not swallow the entry
- * affordance — re-clicking an already-selected card is a no-op by design, so
- * without a separate entry link a selected card was a dead end.
+ * 不变量：
+ *   1. 已提交会话不提供改作用域的入口（D-004）：`committed` 为真只走只读 chip，
+ *      `onScopeChange` 也只对未提交会话上报选择，fork 语义在父级。
+ *   2. 一张项目卡里「选作用域」和「进项目」是两个独立控件，卡片是容器而不是单个按钮：按钮不能
+ *      嵌链接，已选中的卡再点一次是刻意的空操作，没有并排的入口链接就会变成死路。
+ *   3. 不可访问的项目仍然显示，但不可选、不给入口链接，并在卡上写明原因。
  *
- * Committed sessions collapse the shelf into a read-only lock chip above the
- * composer. This component NEVER offers a way to rewrite a committed thread's
- * scope (D-004): `onScopeChange` only reports a selection for uncommitted
- * sessions and the parent owns the fork semantics.
- *
- * D-010: real buttons/links, 44px touch targets, visible focus, i18n labels,
- * long names truncate with a title fallback and break-words copy everywhere.
+ * 历史：2026-09-24 修「第二次点击没法进入项目」——选中卡片的进入入口被吞掉，补了独立的 `<Link>`；
+ * 2026-09-25 输入卡重设计后，私人卡、搜索/全部项目/新建项目次操作、草稿保留提示与「可选/已选」
+ * 状态标签都移除，这一区域只剩项目选择。
+ * 几何：卡片高 88px（D-003）；卡片列表在 `creationHome.css` 里分两档（<768 一列、≥768 两列）。
+ * 无障碍（D-010）：真实 `<button>`/`<Link>`、`aria-pressed` 表示选中、44px 触控目标、可见焦点、
+ * 长名字截断并留 `title`、文案全走 i18n。
  */
 
 import { projectEntryHref } from "@/lib/client/projects";
@@ -42,21 +38,28 @@ import {
   scopeShelfCards,
 } from "./creationScopeShelfModel";
 
+/** 作用域架的入参；未提交的卡片架子与已提交的只读 chip 共用同一套。 */
 export interface CreationScopeShelfProps {
-  /** Committed sessions render the read-only lock chip instead of the shelf. */
+  /** 已提交会话渲染只读锁定 chip，不再渲染架子；作用域此刻已不可变（D-004）。 */
   committed: boolean;
-  /** Currently selected draft scope (uncommitted state only). */
+  /** 当前选中的草稿作用域；未提交会话里可改，已提交会话只用来生成 chip 文案。 */
   selectedScope: CreationScopeSelection;
-  /** Recent projects as prepared by the shell (trashed rows already excluded). */
+  /** 最近项目，由 shell 备好（回收站行已剔除；不可访问的行保留但标为禁用）。 */
   projects: ScopeShelfProject[];
-  /** Reports a scope selection; the parent decides the fork semantics. */
+  /** 上报一次作用域选择；真的换作用域（fork）由父级决定。 */
   onScopeChange?: (selection: CreationScopeSelection) => void;
 }
 
+/**
+ * 渲染未提交会话的项目卡片架子，或已提交会话的只读锁定 chip。
+ *
+ * 纯受控组件：不取数、不发请求，选择只经 `onScopeChange` 上报；`committed` 为真时该回调不会被调用。
+ * 卡片顺序与截断（最多 4 张）由 `scopeShelfCards` 决定，这里不重排入参。
+ */
 export function CreationScopeShelf(props: CreationScopeShelfProps) {
   const { t } = useI18n();
 
-  // D-004: a committed session's scope is immutable — read-only chip only.
+  // D-004：已提交会话的作用域不可变，只渲染只读 chip。
   if (props.committed) {
     const chip = scopeChipContent(props.selectedScope, props.projects);
     const label = chip.kind === "private" ? t.creationScopePrivateCard : chip.label;
@@ -81,10 +84,8 @@ export function CreationScopeShelf(props: CreationScopeShelfProps) {
           const label = interpolateMessage(t.creationScopeLastActivity, {
             date: formatActivityDate(project.latestActivityAt),
           });
-          // Card is a container, not a single button: the scope selection and
-          // "enter project" are two distinct actions, and a <button> may not
-          // nest a link. Selection stays aria-pressed; entering is a real <a>
-          // so middle-click / open-in-new-tab keep working.
+          // 卡片是容器而不是单个按钮：「选作用域」与「进项目」是两个动作，而按钮不能嵌链接。
+          // 选中态走 aria-pressed；入口是真正的 <a>，中键点击和「在新标签页打开」都还有效。
           return (
             <div
               key={project.id}
@@ -118,9 +119,8 @@ export function CreationScopeShelf(props: CreationScopeShelfProps) {
                   </span>
                   <span className="block truncate text-xs text-zinc-500">{label}</span>
                 </span>
-                {/* 可选/已选 status label removed by request (20260925): the
-                    selected state is already shown by the card highlight +
-                    aria-pressed; only inaccessible cards keep a status label. */}
+                {/* 2026-09-25 按需求去掉「可选/已选」状态标签：选中态由卡片高亮 +
+                    aria-pressed 表达，只有不可访问的卡片还留一行状态说明。 */}
                 {!project.accessible && (
                   <span className="text-xs text-zinc-400">{t.creationScopeInaccessible}</span>
                 )}

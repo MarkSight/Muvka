@@ -1,3 +1,19 @@
+/**
+ * ComfyUI 传输层（Node 侧）：驱动一份已登记的 API 格式 workflow 在 ComfyUI 服务上跑完一次生成。
+ *
+ * 数据通道：调用方给的 baseUrl + workflow JSON + `GenerationIntent` → 探测注入点 → 上传参考图
+ * → `/prompt` 提交 → 轮询 `/history/<promptId>` → 返回 `/view` 结果 URL。
+ * 边界：只处理 HTTP 与文件；节点映射、帧数换算、像素计算都在 `packages/providers` 的
+ *   `analyzeComfyWorkflow` / `applyWorkflowInputs` 里，本模块不重新推导。凭证不由本模块解析，
+ *   baseUrl 由调用方从 provider 配置行取出（个人连接优先，回退系统连接）。
+ * 请求参数：像素尺寸总是按项目画幅覆盖 workflow 自带值，时长并入帧数换算；负向提示只有探测到
+ *   `negativePromptPath` 时才写进图，H3 的 `weight_dtype` 只在 H3 任务上注入。
+ * 超时语义：单请求 30s 上限（`MARKARTLAND_COMFY_REQUEST_TIMEOUT_MS`），轮询总预算 20 分钟
+ *   （`MARKARTLAND_COMFY_POLL_TIMEOUT_MS`）。轮询超时只表示本地等不到结果，远端任务可能仍在跑，
+ *   不代表生成失败——恢复路径见 `pollComfyJobResult`。
+ * 连接失败的用户可见后果：抛出 `ComfyConnectionError`，其中文消息直接成为任务失败原因，
+ *   而不是底层 fetch 的报错文本。
+ */
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { materializeForProvider } from "@markartland/db";
@@ -19,22 +35,14 @@ import { fetchWithOutboundPolicy } from "./outboundPolicy";
 import { readResponseBytes } from "./resourceBudget";
 import { runWithLocalEndpointLease } from "./schedulerPolicy";
 
-/**
- * ComfyUI transport — the Node-only half (fs + multipart upload + HTTP). Drives
- * a registered API-format workflow on a running ComfyUI server: upload the
- * reference images, inject the engine's projected values at the auto-detected
- * nodes, queue the prompt, poll history, and return the result file URL.
- */
-
 const POLL_INTERVAL_FAST_MS = 1500;
 const POLL_INTERVAL_SLOW_MS = 3000;
 const POLL_FAST_ROUNDS = 10;
-// Remote H3 over Tailscale: a cold start alone is ~5 min before generation,
-// so the default budget is 20 min (deploy guidance: >= 15 min); overridable.
+// 远端 H3 over Tailscale：光冷启动就要约 5 分钟才进生成，所以默认预算 20 分钟（部署指引要求
+// 至少 15 分钟）；可用环境变量覆盖。
 const POLL_TIMEOUT_MS = Number(process.env.MARKARTLAND_COMFY_POLL_TIMEOUT_MS ?? 20 * 60_000);
-/** Per-request ceiling: a submit/upload/poll request that gets no response in
- * this long is treated as a stuck connection and aborted — so a dead keep-alive
- * socket can never hang the (concurrency-1) ComfyUI pool forever. */
+/** 单请求上限：提交/上传/轮询超过这个时间没响应，就当作连接卡死并中止——这样死掉的
+ * keep-alive socket 不会把并发度为 1 的 ComfyUI 池永久占住。 */
 const REQUEST_TIMEOUT_MS = Number(process.env.MARKARTLAND_COMFY_REQUEST_TIMEOUT_MS ?? 30_000);
 const H3_PIXEL_LIMIT_ENV = "MARKARTLAND_H3_MAX_PIXELS";
 const H3_WEIGHT_DTYPE_ENV = "MARKARTLAND_H3_WEIGHT_DTYPE";
@@ -46,10 +54,8 @@ const H3_WEIGHT_DTYPES: ReadonlySet<H3WeightDType> = new Set([
 ]);
 
 /**
- * Allow a server with a model already occupying most VRAM to select a smaller
- * H3 latent without weakening the workflow's own trained-area ceiling. The
- * default remains the detected workflow limit; the deployment can opt into a
- * lower cap through MARKARTLAND_H3_MAX_PIXELS.
+ * 让已被模型占掉大部分显存的服务器选一个更小的 H3 latent，同时不抬高 workflow 自己声明的
+ * 训练面积上限。缺省仍是探测到的 workflow 上限；部署可以通过 `MARKARTLAND_H3_MAX_PIXELS` 选更低的。
  */
 export function h3PixelCeiling(
   task: "fl2va" | "ref2va" | undefined,
@@ -62,7 +68,7 @@ export function h3PixelCeiling(
   return Math.min(detectedMaxPixels, Math.floor(configured));
 }
 
-/** Accept only ComfyUI's known H3 loader dtypes; invalid deployment values keep the workflow default. */
+/** 只接受 ComfyUI 已知的 H3 loader dtype；部署值非法时沿用 workflow 默认。 */
 export function h3WeightDType(
   configuredValue = process.env[H3_WEIGHT_DTYPE_ENV],
 ): H3WeightDType | undefined {
@@ -71,27 +77,28 @@ export function h3WeightDType(
   }
   return configuredValue as H3WeightDType;
 }
-/** Transient connection failures (stale keep-alive socket, brief network blip)
- * are retried before the job is failed, so a healthy server is never reported
- * as "offline" over one flaky packet. */
+/** 瞬时连接失败（过期 keep-alive socket、网络抖一下）先重试再判失败，避免一个丢包就把
+ * 正常服务器报成「离线」。 */
 const MAX_CONNECT_RETRIES = 2;
 
+/** 去掉 baseUrl 末尾的斜杠，拼端点路径时不会出现双斜杠。 */
 function trimBase(baseUrl: string): string {
   return baseUrl.replace(/\/$/, "");
 }
 
+/** 协作取消检查点：已取消就抛 `cancelled`，让调度器按取消而不是失败处理。 */
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new Error("cancelled");
 }
 
 /**
- * A connection-level failure reaching ComfyUI. Carries a clear, actionable
- * Chinese message that surfaces directly as the task failure reason — never the
- * cryptic undici "fetch failed". `cause` keeps the original error for logs.
+ * 连不上 ComfyUI 时的连接级错误。自带一句可操作的中文说明，直接作为任务失败原因展示
+ * ——不会把 undici 那句难懂的 "fetch failed" 抛给用户。`cause` 留着原始错误供日志排查。
  */
 export class ComfyConnectionError extends Error {
   readonly code = "comfy_connection_error";
 
+  /** 固定中文文案里带上 baseUrl，方便用户判断是哪个 ComfyUI；`cause` 保留原始错误。 */
   constructor(baseUrl: string, cause: unknown) {
     super(
       `无法连接到生成服务（ComfyUI ${baseUrl}）：请检查服务是否在线、网络/Tailscale 连接是否正常，然后重试。`,
@@ -101,9 +108,8 @@ export class ComfyConnectionError extends Error {
   }
 }
 
-/** Undici surfaces connection-level failures as a generic TypeError("fetch
- * failed"); the real reason is in `.cause.code`. These are transient and worth
- * a retry — distinct from an HTTP error (which the caller handles via res.ok). */
+/** undici 把连接级失败统一报成 TypeError("fetch failed")，真正的原因在 `.cause.code`。
+ * 这类错误是瞬时的、值得重试，与 HTTP 错误（由调用方看 res.ok 处理）不同。 */
 function isTransientConnectionError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   const code = String((err as { cause?: { code?: string } }).cause?.code ?? "").toLowerCase();
@@ -121,11 +127,9 @@ function isTransientConnectionError(err: unknown): boolean {
 }
 
 /**
- * Fetch a ComfyUI endpoint with a per-request timeout, cooperative cancellation,
- * and bounded retry on transient connection failures. Guarantees: (1) a request
- * is sent immediately and either responds, fails fast, or times out — it never
- * hangs the pool; (2) a flaky socket against a live server is retried, not
- * fatal; (3) a genuine connection failure throws a clear {@link ComfyConnectionError}.
+ * 带单请求超时、协作取消与瞬时失败重试的 ComfyUI 请求。三条保证：请求要么有响应、要么快速
+ * 失败、要么超时，绝不把池挂死；对活着的服务器只丢一个包会重试而不是直接失败；真正的连接
+ * 失败抛可读的 {@link ComfyConnectionError}。
  */
 async function comfyFetch(
   baseUrl: string,
@@ -148,11 +152,11 @@ async function comfyFetch(
         timeoutMs: REQUEST_TIMEOUT_MS,
       });
     } catch (err) {
-      // A genuine user/scheduler cancel is not a connection failure.
+      // 用户/调度器的主动取消不算连接失败。
       if (signal?.aborted) throw new Error("cancelled");
       lastErr = err;
-      // Our timeout fired (AbortError but the job signal is NOT aborted), or a
-      // transient socket error — retry with small backoff, else surface clearly.
+      // 自家超时触发（AbortError 但任务 signal 未中止）或瞬时 socket 错误——小退避后重试，
+      // 否则抛出可读错误。
       const retryable =
         isTransientConnectionError(err) || (err instanceof Error && err.name === "AbortError");
       if (retryable && attempt < MAX_CONNECT_RETRIES) {
@@ -169,10 +173,8 @@ async function comfyFetch(
 }
 
 /**
- * Release H3's loaded weights after one job. H3 is serialized at the caller,
- * but its large model allocation can otherwise remain resident between jobs
- * until the next sampler allocation fails. Cleanup is best-effort: a cleanup
- * failure must never hide the generation result or its original error.
+ * 一个任务跑完就释放 H3 加载的权重。H3 在调用方是串行的，但它占的模型内存会一直驻留到下一次
+ * sampler 分配失败，所以主动释放。清理是尽力而为：失败绝不能盖住生成结果或原始错误。
  */
 async function releaseH3Memory(baseUrl: string): Promise<void> {
   try {
@@ -192,11 +194,16 @@ async function releaseH3Memory(baseUrl: string): Promise<void> {
   }
 }
 
+/**
+ * 取参考素材的字节：http(s) 走受策略约束的下载，其余当成受信本地路径读文件。
+ *
+ * 远端下载必须限时——下载卡住会把 worker 堵在到达 ComfyUI 之前，任务显示为「运行中」
+ * 而远端根本没收到请求。下载总量受 `MAX_REFERENCE_MEDIA_BYTES` 约束。
+ */
 async function loadBytes(pathOrUrl: string): Promise<{ bytes: ArrayBuffer; name: string }> {
   if (/^https?:\/\//i.test(pathOrUrl)) {
-    // A reference image fetched over the network MUST be time-bounded — a
-    // hanging download here blocks the worker before it ever reaches ComfyUI
-    // (the job sits "running" while the remote never receives a request).
+    // 网络参考图必须有时间上限——下载卡住会把 worker 堵在到达 ComfyUI 之前
+    // （任务显示「运行中」，远端却始终没收到请求）。
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
     let res: Response;
@@ -227,7 +234,7 @@ async function loadBytes(pathOrUrl: string): Promise<{ bytes: ArrayBuffer; name:
   return { bytes, name: basename(fullPath) };
 }
 
-/** Upload one image to ComfyUI's input store; returns the name LoadImage expects. */
+/** 上传一张图到 ComfyUI 的 input 库，返回 LoadImage 认的文件名（带子目录前缀时拼上）。 */
 async function uploadImage(
   baseUrl: string,
   pathOrUrl: string,
@@ -239,12 +246,9 @@ async function uploadImage(
   const form = new FormData();
   form.append("image", new Blob([bytes]), name);
   form.append("overwrite", "true");
-  // The job's cancellation signal is deliberately NOT attached to the multipart
-  // upload (aborting mid-stream corrupts the body — regression 1c1ec45); job
-  // cancellation is enforced by the throwIfAborted checkpoints around it.
-  // We DO pass a timeout-only signal (via comfyFetch with no job signal) so a
-  // hung upload can't block the worker before it reaches /prompt — bounded
-  // send, not an indefinite "running" with the remote receiving nothing.
+  // 任务的取消 signal 刻意不接到 multipart 上传上（中途 abort 会把请求体弄坏——回归 1c1ec45
+  // 记录过）；任务取消由上下两处 throwIfAborted 检查点负责。这里只通过 comfyFetch 传
+  // 纯超时信号，保证上传卡死也不会把 worker 堵在 `/prompt` 之前。
   const res = await comfyFetch(
     baseUrl,
     `${trimBase(baseUrl)}/upload/image`,
@@ -259,6 +263,7 @@ async function uploadImage(
   return data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
 }
 
+/** 把一份 workflow 图提交到 `/prompt`，返回 `prompt_id`；节点报错和缺 id 都按失败抛出。 */
 async function queuePrompt(
   baseUrl: string,
   graph: ComfyGraph,
@@ -295,6 +300,10 @@ type ComfyHistoryEntry = {
   };
 };
 
+/**
+ * 从 history 条目里抽出一句可读的失败原因：取最后一条 `execution_error`，带上节点类型与 id、
+ * 截断后的异常消息。history 里没有结构化错误信息时退化成通用文案。
+ */
 export function comfyExecutionFailure(entry: ComfyHistoryEntry): string {
   const executionError = [...(entry.status?.messages ?? [])]
     .reverse()
@@ -315,6 +324,13 @@ export function comfyExecutionFailure(entry: ComfyHistoryEntry): string {
   return `ComfyUI generation failed${node}${exceptionMessage ? `: ${exceptionMessage}` : ""}`;
 }
 
+/**
+ * 轮询 `/history` 直到出结果或预算耗尽。
+ *
+ * 前 10 轮 1.5s 一次、之后 3s 一次，兼顾短任务的响应和长任务的压力。生成中途的瞬时连接问题
+ * 只是跳过这一轮（`comfyFetch` 自己已重试过），不让一次抖动把还在跑的任务判失败；真取消才抛出。
+ * 到点仍无结果抛超时错误——这只说明本地等不到了，远端任务可能还在跑，调用方据此走恢复流程。
+ */
 async function pollHistory(
   baseUrl: string,
   promptId: string,
@@ -328,9 +344,8 @@ async function pollHistory(
     const interval = round < POLL_FAST_ROUNDS ? POLL_INTERVAL_FAST_MS : POLL_INTERVAL_SLOW_MS;
     await new Promise((r) => setTimeout(r, interval));
     round += 1;
-    // A transient connection blip while the job is still generating must NOT
-    // fail the job — keep polling until the deadline. comfyFetch already
-    // retries within one poll; a final connection error just skips this tick.
+    // 任务还在生成时遇到瞬时连接抖动不得判失败——继续轮询到截止时间。comfyFetch 已在
+    // 单次轮询内重试过，最终仍失败就跳过这一轮。
     let res: Response;
     try {
       res = await comfyFetch(
@@ -340,8 +355,8 @@ async function pollHistory(
         signal,
       );
     } catch (err) {
-      if (signal?.aborted) throw err; // genuine cancel
-      continue; // transient connection error mid-generation → retry next tick
+      if (signal?.aborted) throw err; // 真取消
+      continue; // 生成中途的瞬时连接错误 → 下一轮再试
     }
     if (!res.ok) continue;
     const history = (await res.json()) as Record<string, unknown>;
@@ -357,9 +372,11 @@ async function pollHistory(
 }
 
 /**
- * Run a registered ComfyUI workflow for one generation. Projects the intent
- * onto the workflow's detected capacity (so reference count is capped to the
- * number of LoadImage nodes), then executes it.
+ * 跑一次 ComfyUI 生成。先把意图投影到 workflow 探测到的能力上（参考图数量按 LoadImage 位数量收窄），
+ * 再执行；整个过程占一条 `comfyui` 本地端点租约，同一端点同时只有一次执行。
+ *
+ * 返回结果文件的可访问 URL。`onSubmitted` 在拿到 `prompt_id` 后立刻回调一次，
+ * 供调用方把远端任务 id 记进 attempt 以便恢复。
  */
 export async function runComfyJob(
   baseUrl: string,
@@ -373,6 +390,12 @@ export async function runComfyJob(
   );
 }
 
+/**
+ * {@link runComfyJob} 的实际执行体，调用前提是已持有端点租约。
+ *
+ * 不可行的投影会带缺口信息抛错：缺 `identity_ref` 时给「还差几张参考图」的可操作提示，其余缺口列出名字。
+ * H3 任务跑完会在 finally 里释放显存，成功与失败都释放。
+ */
 async function runComfyJobInternal(
   baseUrl: string,
   workflowJson: string,
@@ -395,9 +418,8 @@ async function runComfyJobInternal(
     throw new Error("ComfyUI workflow has no detected prompt input");
   }
   const mapping = probe.mapping;
-  // A workflow that names its keyframe inputs keeps first/last-frame roles; one
-  // that exposes only N generic loaders gets them folded into identity refs.
-  // MiniMax H3 names its keyframe edges, so it takes the first branch.
+  // 明确命名了关键帧输入的 workflow 保留首/尾帧角色；只暴露 N 个通用 loader 的图，把首尾帧
+  // 并进身份参考。MiniMax H3 给关键帧边起了名字，所以走前一个分支。
   const hasFrameSlots =
     Boolean(mapping.imageSlots) ||
     (mapping.linkSlots ?? []).some(
@@ -429,9 +451,8 @@ async function runComfyJobInternal(
     throw new Error(`This workflow still needs ${projection.gaps.join(", ")}.`);
   }
 
-  // ── MiniMax H3 edge inputs ───────────────────────────────────────────────
-  // H3 takes reference images/clips/soundtracks as graph EDGES, so each
-  // uploaded file is attached to one named slot rather than filling a list.
+  // ── MiniMax H3 边输入 ────────────────────────────────────────────────────
+  // H3 把参考图/片段/音轨当作图的边，所以每个上传文件接到一个具名槽位，而不是填一个列表。
   const h3Slots = mapping.linkSlots ?? [];
   const fieldsFor = (predicate: (role: string, kind: string) => boolean): string[] =>
     h3Slots.filter((slot) => predicate(slot.role, slot.kind)).map((slot) => slot.field);
@@ -441,7 +462,7 @@ async function runComfyJobInternal(
   const frameFields = fieldsFor((role) => role === "first_frame" || role === "last_frame");
 
   const linkValues: Record<string, string[]> = {};
-  /** Upload the i-th item of `values` into the i-th slot of `fields`. */
+  /** 把 `values` 的第 i 项上传后填进 `fields` 的第 i 个槽位，任一侧越界就跳过。 */
   const fillLinkSlots = async (fields: string[], values: string[]): Promise<void> => {
     for (let i = 0; i < fields.length; i += 1) {
       const field = fields[i];
@@ -453,8 +474,7 @@ async function runComfyJobInternal(
   };
 
   if (h3Slots.length > 0) {
-    // Identity references first, then style references — both live in the same
-    // ref_image_N slots, capped by how many the model actually accepts.
+    // 身份参考在前、风格参考在后，共用同一批 ref_image_N 槽位，上限是模型实际接受的张数。
     const images = (projection.payload.images as string[] | undefined) ?? [];
     const styleImages = (projection.payload.style_images as string[] | undefined) ?? [];
     await fillLinkSlots(refImageFields, [...images, ...styleImages]);
@@ -482,11 +502,9 @@ async function runComfyJobInternal(
     throwIfAborted(signal);
   }
 
-  // Audio-driven (lipsync) clips, when the workflow declares a LoadAudio input
-  // and the request actually supplies one. ComfyUI stores all uploads in its
-  // input/ dir, so the image-upload transport serves audio too. On an H3 graph
-  // `audio` already means the omni-reference soundtrack, so the classic slot
-  // (renamed to avoid the clash) is the one used here.
+  // 音频驱动的 lipsync 片段：workflow 声明了 LoadAudio 输入且请求确实带了音频时才用。
+  // ComfyUI 的所有上传都进 input/ 目录，所以图片上传通道也能传音频。H3 图上 `audio` 已经表示
+  // omni 参考音轨，这里用的是改过名的经典槽位，避免撞车。
   const localAudio =
     h3AudioFields.length > 0
       ? []
@@ -499,8 +517,7 @@ async function runComfyJobInternal(
     throwIfAborted(signal);
   }
 
-  // Replace the sample workflow's placeholder pixel size with the project's
-  // ratio + resolution, so output matches the rest of the project.
+  // 用项目画幅与分辨率替换示例 workflow 里的占位像素尺寸，让输出和项目其他素材一致。
   const { width, height } = calculateVideoDimensions(intent.aspect, intent.resolution);
 
   const submitMapping =
@@ -520,9 +537,8 @@ async function runComfyJobInternal(
       typeof projection.payload.duration === "number"
         ? projection.payload.duration
         : (intent.durationSec ?? undefined),
-    // D-005: the intent's frozen seed (or a fresh one for legacy direct
-    // intents) lands in every sampler input — user-specified seeds execute
-    // exactly, and replays of one request stay reproducible.
+    // D-005：intent 里冻结的 seed（旧的直接调用则新生成一个）写进每个 sampler 输入——
+    // 用户指定的 seed 会精确执行，同一请求重放可复现。
     seed: intent.seed ?? Math.floor(Math.random() * 2_147_483_647),
     frameRatePolicy: intent.frameRatePolicy ?? undefined,
   });
@@ -538,6 +554,13 @@ async function runComfyJobInternal(
   }
 }
 
+/**
+ * 查一次已经提交出去的远端 ComfyUI 任务，供超时后的恢复使用。
+ *
+ * 返回 `running` 的三种情况：历史里还没有该 id、还没有可用输出、请求瞬时失败——都不代表失败，
+ * 调用方应过一会儿再查。只有 history 明确记了 `error` 才返回 `failed`。整个查询占一条
+ * `comfyui` 端点租约。
+ */
 export async function pollComfyJobResult(
   baseUrl: string,
   workflowJson: string,
@@ -549,6 +572,7 @@ export async function pollComfyJobResult(
   );
 }
 
+/** {@link pollComfyJobResult} 的执行体，调用前提是已持有端点租约。 */
 async function pollComfyJobResultInternal(
   baseUrl: string,
   workflowJson: string,
@@ -574,7 +598,7 @@ async function pollComfyJobResultInternal(
     );
   } catch (err) {
     if (signal?.aborted) throw err;
-    return { state: "running" }; // transient connection error → still in flight, retry later
+    return { state: "running" }; // 瞬时连接错误 → 视为仍在跑，稍后再查
   }
   if (!res.ok) return { state: "running" };
   const history = (await res.json()) as Record<string, unknown>;

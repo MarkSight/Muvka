@@ -27,14 +27,11 @@ import {
 } from "./providerDefinitions";
 
 /**
- * T-E01-F01-003 — one user-visible definition resolution (D-004 / D-005).
+ * 「某个身份能看到哪些 provider」这一份唯一答案的单元测试（D-004、D-005）。
  *
- * The point of this owner is that exactly ONE answer exists to "which
- * providers can this identity see", consumed by the catalog, the defaults
- * resolver, the scheduler and the workers. These cases pin the three
- * identities apart (user A / user B / system), pin that a personal definition
- * can never shadow a built-in id, and pin the disabled-fallback contract that
- * must keep behaving exactly as before.
+ * 守护的契约：catalog、默认值解析、调度器与 worker 都消费这同一份答案。这里钉住三种身份的
+ * 互不可见（用户 A / 用户 B / 系统），钉住个人定义永远不能顶掉内置 id，也钉住禁用后的回退行为
+ * 与改造前完全一致。
  */
 
 const DRIZZLE_DIR = join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle");
@@ -45,6 +42,7 @@ function makeDefinition(input: Parameters<typeof buildPersonalProviderDefinition
   return buildPersonalProviderDefinition(input, id);
 }
 
+/** 插入一行个人 provider 定义；`capabilities`/`revision` 有缺省值，时间戳固定 10。 */
 function insertPersonal(input: {
   id: string;
   userId: string;
@@ -118,7 +116,7 @@ describe("visibleProviderDefinitions", () => {
     const defs = visibleProviderDefinitions(db, "uA");
     expect(defs).toHaveLength(BUILTIN_PROVIDERS.length + 1);
     expect(defs[defs.length - 1]?.id).toBe("personal_alice");
-    // Built-in ids come first and appear exactly once.
+    // 内置 id 排在最前且只出现一次。
     const builtinIds = BUILTIN_PROVIDERS.map((def) => def.id);
     expect(defs.slice(0, builtinIds.length).map((def) => def.id)).toEqual(builtinIds);
     expect(new Set(defs.map((def) => def.id)).size).toBe(defs.length);
@@ -144,7 +142,7 @@ describe("visibleProviderDefinitions", () => {
     expect(visibleProviderDefinitions(db, "uB").map((def) => def.id)).not.toContain(
       "personal_alice",
     );
-    // The admin identity is just another user here: no bypass into anyone's rows.
+    // admin 在这里只是普通用户：没有读别人行的旁路。
     expect(visibleProviderDefinitions(db, "admin").map((def) => def.id)).toEqual(
       BUILTIN_PROVIDERS.map((def) => def.id),
     );
@@ -158,14 +156,14 @@ describe("visibleProviderDefinitions", () => {
       id: "personal_broken",
       userId: "uA",
       requestId: "req-broken",
-      // Unknown transport — the row is present but must never be served.
+      // 未知 transport——行存在，但不得被解析出来。
       definition: { id: "personal_broken", name: "Broken", transport: "not_a_transport" },
     });
     insertPersonal({
       id: "personal_mismatch",
       userId: "uA",
       requestId: "req-mismatch",
-      // Payload id does not match the row id.
+      // payload 里的 id 与行 id 不一致。
       definition: makeDefinition(textDefinition(), "personal_other"),
     });
     const ids = visibleProviderDefinitions(db, "uA").map((def) => def.id);
@@ -193,7 +191,7 @@ describe("findVisibleProviderDefinition", () => {
   });
 
   it("never lets a personal row shadow a built-in id, even if a row carries one", () => {
-    // Simulate a hostile/corrupt row claiming a built-in id.
+    // 构造一行恶意或损坏数据，声称占用内置 id。
     insertPersonal({
       id: "deepseek",
       userId: "uA",
@@ -243,18 +241,18 @@ describe("definition entries and revision token", () => {
     });
     const first = providerDefinitionRevisionToken(db, "personal_alice", "uA");
     expect(providerDefinitionRevisionToken(db, "personal_alice", "uA")).toBe(first);
-    // A model edit bumps the revision, so a cached discovery listing is cold.
+    // 模型改动会推高 revision，缓存下来的发现列表随之失效。
     db.update(personalProviderDefinitions)
       .set({ revision: 2 })
       .where(eq(personalProviderDefinitions.id, "personal_alice"))
       .run();
     expect(providerDefinitionRevisionToken(db, "personal_alice", "uA")).not.toBe(first);
-    // Built-ins carry their declared version; unknown ids have a stable token.
+    // 内置 provider 用声明版本号，未知 id 有稳定 token。
     expect(providerDefinitionRevisionToken(db, "deepseek", "uA")).toBe(
       `deepseek@${BUILTIN_PROVIDERS.find((def) => def.id === "deepseek")?.version}`,
     );
     expect(providerDefinitionRevisionToken(db, "ghost", "uA")).toBe("ghost@0");
-    // Another user never sees the personal revision token.
+    // 别的用户看不到个人定义的 revision token。
     expect(providerDefinitionRevisionToken(db, "personal_alice", "uB")).toBe("personal_alice@0");
   });
 });
@@ -274,8 +272,7 @@ describe("capability projection", () => {
       }),
       "personal_draft",
     );
-    // tts is declared but has no model yet — the classified view shows the
-    // draft label from `capabilities`, not from here.
+    // tts 已声明但还没有模型：分类视图里的草稿标记来自 `capabilities`，不来自这里。
     expect(offeredKinds(draft)).toEqual(["image"]);
   });
 
@@ -325,9 +322,9 @@ describe("credential tier isolation is unchanged", () => {
     visibleProviderDefinitions(db, "uA");
     findVisibleProviderDefinition(db, "uA", "personal_alice");
     visibleProviderDefinitionEntries(db, "uB");
-    // Resolution is read-only: it must never write credentials or configs.
+    // 解析是只读的：不得写凭证或配置。
     expect(db.select().from(providerConfigs).all()).toEqual(before);
-    // A definition carries NO credential material at all.
+    // 定义里完全不带凭证材料。
     const def = findVisibleProviderDefinition(db, "uA", "personal_alice");
     expect(JSON.stringify(def)).not.toContain("secret://");
   });

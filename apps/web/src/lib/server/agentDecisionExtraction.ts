@@ -1,3 +1,15 @@
+/**
+ * 从一轮已完成的对话里抽取「暂定决策候选」，写入候选表，等人工确认。
+ *
+ * 数据通道：已落库的完成轮次 → 一次独立 LLM 抽取调用 → 候选指纹去重 → `decisionCandidates` → 人工确认。
+ * 边界：只写候选，不确认、不写创作记忆；确认是另一个只允许人触发的命令。
+ * 不变量：
+ *   1. 输入只有落库的 user/assistant 文本，推理过程、工具结果、审计事件都不参与，避免观察记录变成决策；
+ *   2. 候选指纹只由规范化后的契约内容决定，与数组顺序无关，重跑同一轮不会产生重复候选；
+ *   3. provider 调用或解析失败按可重试失败返回，不写半批数据。
+ * @see docs/designs/2026-09-25-编码注释规范.md（D-022）
+ */
+
 import { createHash } from "node:crypto";
 import type { LlmClient, LlmResponse } from "@markartland/agent";
 import type { MarkArtLandDb } from "@markartland/db";
@@ -16,17 +28,20 @@ import {
 } from "./dataObjects/decisionCommands";
 
 const EXTRACTION_CONTRACT_VERSION = 1 as const;
+/** 单轮最多产出这么多候选，防止一次响应把决策库灌满。 */
 const MAX_CANDIDATES_PER_TURN = 12;
 const MAX_DECISION_KEY_LENGTH = 128;
 const MAX_TITLE_LENGTH = 240;
+/** 单条候选正文的字符上限。 */
 const MAX_CONTENT_LENGTH = 8_000;
+/** 抽取调用的输出上限（token）；宿主不传 `abortSignal`，本调用不设超时。 */
 const MAX_EXTRACTION_OUTPUT_TOKENS = 2_048;
+/** 只接受整段被一个 JSON 代码围栏包住的响应；前后有散文一律判为解析失败。 */
 const JSON_FENCE = /^```(?:json)?\s*([\s\S]*?)\s*```$/i;
 
 /**
- * Stable, versioned contract for the isolated extraction call. The extractor receives only the
- * persisted user/assistant text. Reasoning, tool results, audit events and transcript summaries
- * are intentionally absent, so none of those observer records can become a decision candidate.
+ * 独立抽取调用的系统提示词，版本 1。送进去的只有落库的 user/assistant 文本；
+ * 推理、工具结果、审计事件和 transcript 摘要都不在输入里，它们不可能被当成决策。
  */
 export const DECISION_EXTRACTION_SYSTEM_PROMPT = `You extract provisional project decision candidates from one completed conversation turn.
 Return exactly one JSON object and no prose or Markdown:
@@ -51,6 +66,7 @@ const DecisionExtractionCandidateSchema = z
   })
   .strict();
 
+/** provider 返回值必须满足的严格 schema；多字段、缺字段、版本不匹配都会被拒。 */
 export const DecisionExtractionResponseSchema = z
   .object({
     version: z.literal(EXTRACTION_CONTRACT_VERSION),
@@ -58,12 +74,13 @@ export const DecisionExtractionResponseSchema = z
   })
   .strict();
 
+/** 单条候选的解析后形态；内容边界由 {@link MAX_CONTENT_LENGTH} 与 key 正则约束。 */
 export type DecisionExtractionCandidate = z.infer<typeof DecisionExtractionCandidateSchema>;
 
 /**
- * The route owner may construct this value only after the completed transcript snapshot has been
- * persisted. The literal state keeps failed, interrupted, cancelled and approval-waiting turns
- * outside this owner instead of silently treating them as successful input.
+ * 抽取的输入契约。路由只有在完成轮次的 transcript 快照落库之后才能构造它。
+ * `state` 字面量固定为 `completed`：失败、中断、取消、等审批的轮次留在本模块之外，
+ * 不会被当成成功输入静默处理。
  */
 export interface PersistedCompletedDecisionTurn {
   projectId: string;
@@ -72,18 +89,19 @@ export interface PersistedCompletedDecisionTurn {
   state: "completed";
   userText: string;
   assistantText: string;
-  /** Stable id for this extraction attempt. Candidate writes derive child ids from fingerprints. */
+  /** 本次抽取尝试的稳定 id；候选写入以指纹为后缀派生 operationId。 */
   operationId: string;
-  /** The route may preserve the completed turn's effective model selection. */
+  /** 路由可以带上该完成轮次实际生效的模型；不传则用宿主的默认模型。 */
   model?: string;
 }
 
+/** 抽取结果：本次写入（或复用）的候选，以及其中按指纹命中的复用数量。 */
 export interface DecisionExtractionResult {
   candidates: DecisionCandidate[];
   reusedCount: number;
 }
 
-/** Stable parse error code without retaining or echoing provider output. */
+/** 稳定的解析失败码；不保留也不回显 provider 原始输出。 */
 export class DecisionExtractionParseError extends Error {
   readonly code = "decision_extraction_invalid_output";
 
@@ -94,8 +112,8 @@ export class DecisionExtractionParseError extends Error {
 }
 
 /**
- * Domain failures must escape the SQLite transaction as an exception. Returning one from the
- * callback would commit candidate rows written earlier in the batch, which makes retry unsafe.
+ * 域失败必须穿过 SQLite 事务抛出来。若把失败当返回值传出，回调里先写好的一批候选会被提交，
+ * 重试就不再安全。
  */
 class DecisionExtractionBatchFailure extends Error {
   constructor(readonly failure: Extract<DomainResult<never>, { ok: false }>) {
@@ -104,10 +122,12 @@ class DecisionExtractionBatchFailure extends Error {
   }
 }
 
+/** 统一换行与 Unicode 组合形式，让同一段文字的不同写法得到同一个指纹。 */
 function normalizeText(value: string): string {
   return value.normalize("NFC").replaceAll("\r\n", "\n").replaceAll("\r", "\n").trim();
 }
 
+/** 抽取结果里只信任 key/title/content 三个语义字段，先 trim 与归一化再参与指纹计算。 */
 function normalizeCandidate(candidate: DecisionExtractionCandidate): DecisionExtractionCandidate {
   return {
     decisionKey: candidate.decisionKey.trim(),
@@ -116,12 +136,14 @@ function normalizeCandidate(candidate: DecisionExtractionCandidate): DecisionExt
   };
 }
 
+/** 按码元序比较字符串；不用 localeCompare，避免不同语言环境得出不同排序。 */
 function compareCanonicalText(left: string, right: string): number {
   if (left < right) return -1;
   if (left > right) return 1;
   return 0;
 }
 
+/** 候选的规范排序：key → title → content，保证同一批候选每次顺序一致。 */
 function candidateOrder(left: DecisionExtractionCandidate, right: DecisionExtractionCandidate) {
   return (
     compareCanonicalText(left.decisionKey, right.decisionKey) ||
@@ -130,6 +152,10 @@ function candidateOrder(left: DecisionExtractionCandidate, right: DecisionExtrac
   );
 }
 
+/**
+ * 候选的规范化序列化：字段顺序固定，并带上契约版本。
+ * 指纹与去重都以它为准，改动字段集合等于改变契约版本。
+ */
 function canonicalCandidate(candidate: DecisionExtractionCandidate): string {
   return JSON.stringify({
     version: EXTRACTION_CONTRACT_VERSION,
@@ -140,8 +166,10 @@ function canonicalCandidate(candidate: DecisionExtractionCandidate): string {
 }
 
 /**
- * Parse the versioned JSON envelope without searching arbitrary prose for a convenient object.
- * One optional JSON fence is accepted for provider compatibility; any prefix/suffix is rejected.
+ * 解析版本化的 JSON 信封，不去散文里搜一个「看起来能用」的对象。
+ * 为兼容 provider 允许外层有一层 JSON 围栏；围栏之外还有前后缀就判失败。
+ *
+ * 失败一律抛 {@link DecisionExtractionParseError}；返回结果已按内容去重并排序。
  */
 export function parseDecisionExtractionResponse(text: string): DecisionExtractionCandidate[] {
   const trimmed = text.trim();
@@ -171,13 +199,14 @@ export function parseDecisionExtractionResponse(text: string): DecisionExtractio
   return [...unique.values()].sort(candidateOrder);
 }
 
-/** The fingerprint depends only on the normalized candidate contract, never array order. */
+/** 指纹只由规范化后的候选契约决定，与数组顺序无关；同内容重跑会命中同一个指纹。 */
 export function decisionCandidateFingerprint(candidate: DecisionExtractionCandidate): string {
   return createHash("sha256")
     .update(canonicalCandidate(normalizeCandidate(candidate)), "utf8")
     .digest("hex");
 }
 
+/** 抽取调用只发一条 user 消息，把两端文本包成 JSON，避免文本里的指令风格内容被当成 system 指令。 */
 function extractionMessages(input: PersistedCompletedDecisionTurn) {
   return [
     {
@@ -190,14 +219,19 @@ function extractionMessages(input: PersistedCompletedDecisionTurn) {
   ];
 }
 
+/** 只接受「没有工具调用且正常收尾」的响应；被截断或带工具调用的输出不算可用结果。 */
 function acceptedResponse(response: LlmResponse): boolean {
   return response.toolCalls.length === 0 && response.finishReason === "stop";
 }
 
 /**
- * Extract and persist provisional candidates. This function never confirms a candidate and never
- * writes creative memory; the separate human-only decision command remains the sole durable-fact
- * boundary. Provider and parse failures are explicit retryable failures for the asynchronous host.
+ * 抽取并落库暂定候选。本函数从不确认候选，也不写创作记忆——人工决策命令才是唯一的事实边界。
+ * provider 失败与解析失败都作为显式可重试失败返回，交给异步宿主重试。
+ *
+ * 调用契约：`llm.call` 使用固定系统提示词与 `structured_generation` 用途，`tools` 为空、无工具循环；
+ * 输出上限 {@link MAX_EXTRACTION_OUTPUT_TOKENS}，模型用 `input.model`（路由传入的该轮实际模型），
+ * 不传则由宿主默认模型解析；不传 `abortSignal`，本调用不随会话取消而中止。
+ * `assistantText` 归一化后为空时直接成功返回空结果，不发起调用。
  */
 export async function extractDecisionCandidatesFromPersistedTurn(
   db: MarkArtLandDb,
@@ -284,6 +318,7 @@ export async function extractDecisionCandidatesFromPersistedTurn(
       const candidates: DecisionCandidate[] = [];
       const changes: ProjectChange[] = [];
       let reusedCount = 0;
+      // 全部候选在一个事务里写：任何一条域失败都整批回滚，重试不会留下半批数据。
       for (const candidate of extracted) {
         const fingerprint = decisionCandidateFingerprint(candidate);
         const candidateInput: CreateDecisionCandidateInput = {
@@ -300,6 +335,7 @@ export async function extractDecisionCandidatesFromPersistedTurn(
             projectId,
             actor: "system",
             source: "task",
+            // 每个候选一个 operationId（带指纹后缀），同一轮重跑时按候选独立判重。
             operationId: `${operationId}:${fingerprint}`,
           }),
           candidateInput,

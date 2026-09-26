@@ -1,52 +1,60 @@
 /**
- * Asset picker model (首页会话式生成与项目选择 D-008/D-014/C-007,
- * T-E06-F06-036).
+ * 资产选择器的纯逻辑层（首页会话式生成与项目选择 D-008/D-014/C-007, T-E06-F06-036）：URL 构造、
+ * 角色推断、追加去重、序号重排与游标分页合并。
  *
- * Pure logic only — tab/URL construction, role inference, dedupe-on-append,
- * ordinal renumbering and cursor-page merging live here so `AssetPicker`
- * stays a props-driven component and the Shell stays the single fetch/state
- * owner (D-012). The picker never fetches and never touches provider names.
+ * 数据通道：`GET /api/creation/assets`（C-007，40/页）→ Shell 的 react-query → 组件的 props；
+ * 本模块不发请求、不持有状态，Shell 是唯一的取数与状态 owner（D-012）。
+ * 边界：不选 provider、不做能力判定——某个角色能不能用到当前模式上，由 composer 的能力校验决定
+ * （D-014 能力矩阵），这里只负责把参考放上去。
+ * 不变量：
+ *   1. 参考的身份是 `媒体版本 ID:角色`（同版本同角色算一条），追加时按它去重，移除时按它定位；
+ *   2. 序号在每次增删后重排为 0..n-1，与展示顺序一致；
+ *   3. 分页合并按 `id` 去重，过期或竞态的响应不会多出一张卡。
  */
 
 import type { GenerationInputRole } from "@markartland/shared";
 
 /**
- * The picker tabs (20260925: 上传/本会话 removed — upload lives in the
- * composer chips, session outputs live in the timeline; only the two asset
- * listings remain).
+ * 选择器的页签：只留两份资产列表（私有资产 / 项目资产）。
+ *
+ * 上传入口移到了输入框的 chips，本会话产物在时间线里（2026-09-25 调整）。
  */
 export type AssetPickerTab = "private" | "project";
 
-/** Fields the picker needs from the `GET /api/creation/assets` DTO (C-007). */
+/** 选择器需要的 `GET /api/creation/assets` DTO 字段（C-007）；尺寸与时长可为 null。 */
 export interface AssetPickerItem {
   id: string;
   mediaKind: string;
   mediaType: string;
+  /** 文件字节数，单位 bytes（显示时由 `formatByteLength` 换算）。 */
   byteLength: number;
+  /** 像素宽；未知（如纯音频）为 null。 */
   width: number | null;
+  /** 像素高；未知为 null。 */
   height: number | null;
+  /** 时长，单位 ms；图片与未知时为 null。 */
   durationMs: number | null;
   fps: number | null;
   hasAudioTrack: boolean;
+  /** 版本创建时间，epoch ms（`formatVersionDate` 按 UTC 取日期）。 */
   createdAt: number;
   sourceKind: string | null;
-  /** Original upload file name; null for generated outputs. */
+  /** 上传时的原始文件名；生成产物为 null（调用方用 `mediaType` 兜底显示）。 */
   displayName: string | null;
 }
 
-/** Fields the project tab needs from a project row (D-014 先选有权项目). */
+/** 项目页签需要的项目行字段（D-014 先选有权项目）。 */
 export interface PickerProject {
   id: string;
   name: string;
 }
 
-/** C-007 资产 40/页 (设计文档：资产 40/页). */
+/** C-007 列表的默认页大小 40；默认值在服务端（上限 100，见 `app/api/creation/assets/route.ts` 的 `limit`）。 */
 export const ASSET_PICKER_PAGE_SIZE = 40;
 
 /**
- * Builds the `GET /api/creation/assets` URL. Returns null when the tab's
- * required parameter is missing (project needs projectId) so callers never
- * fire a request that can only 400.
+ * 拼 `GET /api/creation/assets` 的 URL。参数缺失时返回 null（`project` 页签要 `projectId`），
+ * 调用方据此不发一个注定 400 的请求。
  */
 export function pickerAssetsUrl(
   tab: AssetPickerTab,
@@ -67,9 +75,8 @@ export function pickerAssetsUrl(
 }
 
 /**
- * D-014 role inference from the asset's media kind. An unknown kind falls
- * back to the generic image reference instead of throwing — the role dropdown
- * always lets the user correct the choice.
+ * D-014 的角色推断：按媒体种类给默认角色。认不出的种类退到通用图片参考而不是抛错——角色在加进草稿后
+ * 还会由 composer 按创作路线重映射（`remapInputsForMode`）。
  */
 export function inferReferenceRole(mediaKind: string): GenerationInputRole {
   switch (mediaKind) {
@@ -82,7 +89,7 @@ export function inferReferenceRole(mediaKind: string): GenerationInputRole {
   }
 }
 
-/** All six D-014/D-016 roles the user may pick instead of the inferred one. */
+/** D-014/D-016 里用户可选的六个角色（顺序即下拉展示顺序）。 */
 export const PICKER_ROLE_OPTIONS: readonly GenerationInputRole[] = [
   "reference_image",
   "reference_video",
@@ -92,35 +99,34 @@ export const PICKER_ROLE_OPTIONS: readonly GenerationInputRole[] = [
   "edit_target",
 ];
 
-/** Dropdown options with the inferred role first, then the remaining roles. */
+/** 下拉选项：推断出的角色排第一，其余六个角色保持 `PICKER_ROLE_OPTIONS` 的顺序。 */
 export function roleOptionsForAsset(mediaKind: string): GenerationInputRole[] {
   const inferred = inferReferenceRole(mediaKind);
   return [inferred, ...PICKER_ROLE_OPTIONS.filter((role) => role !== inferred)];
 }
 
 /**
- * Stable identity of a reference: the same version under the same role is one
- * input (D-014 同版本同角色去重). Mirrors the composer's `referenceInputKey`.
+ * 参考的身份键：同版本同角色算一条（D-014 同版本同角色去重）。与 composer 的 `referenceInputKey`
+ * 同口径，两处必须一起改。
  */
 export function pickerSelectionKey(mediaVersionId: string, role: GenerationInputRole): string {
   return `${mediaVersionId}:${role}`;
 }
 
 /**
- * The recipe-input shape the picker appends (D-016 `GenerationRecipeInput`).
- * `frozenHash` is a client placeholder — the server overwrites it with the
- * version row's real sha256 at submit time (D-024 服务端裁决), so no client
- * value can fake a freeze.
+ * 选择器追加的参考形状（D-016 `GenerationRecipeInput`）。`frozenHash` 是客户端占位符——提交时由服务端
+ * 用版本行真实的 sha256 覆盖（D-024 服务端裁决），客户端给的值伪造不了冻结。
  */
 export interface PickerSelection {
   mediaVersionId: string;
   role: GenerationInputRole;
   ordinal: number;
+  /** 展示名，取 DTO 的 `mediaType`。 */
   label?: string;
   frozenHash: string;
 }
 
-/** Reindexes ordinals to 0..n-1 preserving the given display order. */
+/** 把序号重排为 0..n-1，保持传入顺序；已是目标值的对象不重建。 */
 function renumber(selections: readonly PickerSelection[]): PickerSelection[] {
   return selections.map((selection, index) =>
     selection.ordinal === index ? selection : { ...selection, ordinal: index },
@@ -128,10 +134,8 @@ function renumber(selections: readonly PickerSelection[]): PickerSelection[] {
 }
 
 /**
- * Appends one asset under `role`, dropping a duplicate (same version + same
- * role) no-op and renumbering ordinals. Different roles of the same version
- * are allowed here — whether the chosen mode accepts them is decided by the
- * capability validator (D-014 能力矩阵), never silently dropped.
+ * 以 `role` 追加一个资产；同版本同角色已存在时只是重排后原样返回（幂等，不报错）。同一版本换角色允许
+ * 并存——选中的模式接不接受由能力校验判定（D-014 能力矩阵），不在这里静默丢掉。
  */
 export function appendPickerSelection(
   selections: readonly PickerSelection[],
@@ -146,8 +150,8 @@ export function appendPickerSelection(
   ) {
     return renumber([...selections]);
   }
-  // Uploads pass the picked file name as the label (20260925: the reference
-  // thumbnails and @-mentions show it); the recipe schema caps labels at 160.
+  // 上传的资产用文件名当 label（20260925：参考缩略图与 @ 提及要显示它）；配方 schema 的
+  // label 上限是 160 字符（`packages/shared/src/generationRecipe.ts`），这里先截断避免提交被拒。
   const fallbackLabel = asset.mediaType;
   const trimmed = asset.label?.trim() ? asset.label.trim() : "";
   return renumber([
@@ -162,7 +166,7 @@ export function appendPickerSelection(
   ]);
 }
 
-/** Removes one reference by identity key and renumbers the survivors. */
+/** 按身份键移除一条参考并重排序号；找不到该键时等同于原样重排。 */
 export function removePickerSelection(
   selections: readonly PickerSelection[],
   key: string,
@@ -175,9 +179,8 @@ export function removePickerSelection(
 }
 
 /**
- * Concatenates one cursor page into the accumulated list, dropping ids that
- * are already present so a stale/racing page response can never duplicate a
- * card (same race contract as the session rail pagination).
+ * 把一页游标结果拼到已积累的列表上，丢掉已存在的 id，所以过期或竞态的响应不会多出一张卡
+ * （与会话栏分页同一套竞态契约）。
  */
 export function mergeAssetPage<T extends { id: string }>(
   current: readonly T[],
@@ -193,7 +196,7 @@ export function mergeAssetPage<T extends { id: string }>(
   return merged;
 }
 
-/** Keys of the recipe inputs the picker marks as "already added". */
+/** 草稿里已有的参考身份键集合，供选择器把已加的卡标成已添加。 */
 export function pickerSelectionsFromRecipe(
   inputs: readonly PickerSelection[],
 ): ReadonlySet<string> {

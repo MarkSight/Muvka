@@ -6,8 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CreationHomeShell, notifyHomeOperationError } from "./CreationHomeShell";
 
-// Plain react-dom/server rendering has no Next.js app router context; mirror
-// the static <a>/<router> stubs used by the app-router page tests.
+// `react-dom/server` 的静态渲染没有 Next.js app router 上下文，所以像 app-router
+// 页面测试那样把 `<a>` 与 router 打桩。
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("next/link", () => ({
   default: ({
@@ -21,11 +21,14 @@ vi.mock("next/link", () => ({
   }) => React.createElement("a", { href, title }, children),
 }));
 
-/* D-011：四档布局的 DOM/aria 状态与项目入口可达；CSS 断点 tripwire。
- * 20260912 重设计：左栏常驻几何不变，检查器全档 overlay，composer 玻璃卡
- * frame（上传/引用快捷按钮）接线。 */
+/* D-011：四档布局的 DOM/aria 状态与项目入口可达；creationHome.css 的断点与几何 tripwire。
+ * 20260912 重设计：左栏常驻几何不变，检查器全档 overlay，composer 坐进 Hero 玻璃卡。
+ * 20260925：卡片上的快捷动作移除，上传入口内联在 composer（F-015），参考区改为牌堆。
+ *
+ * 为什么按源码文本断言 CSS：`renderToStaticMarkup` 没有 layout 引擎，量不到真实外框，
+ * 所以拿 CSS 声明与 DOM 结构对账；改动断点或几何 owner 会在这里红。 */
 
-// vitest + jsdom: import.meta.url returns http://localhost so we use process.cwd()
+// vitest 下 `import.meta.url` 是 http://localhost，拼不出真实路径，改用 `process.cwd()`。
 import { join } from "node:path";
 const cssSource = readFileSync(join(process.cwd(), "src/components/home/creationHome.css"), "utf8");
 
@@ -60,7 +63,7 @@ describe("CreationHomeShell (desktop default render)", () => {
     expect(html).toContain('aria-label="Creation sessions"');
     expect(html).toContain('aria-label="Asset inspector"');
     expect(html).toContain("workspace-slot");
-    // Desktop keeps the persistent rail visible; the inspector starts closed.
+    // desktop 档左栏常驻可见；检查器初始收起。
     expect(html).toContain('aria-label="Creation sessions" aria-hidden="false"');
     expect(html).toContain('aria-label="Asset inspector" aria-hidden="true"');
     expect(html).toContain("inert");
@@ -78,13 +81,12 @@ describe("CreationHomeShell (desktop default render)", () => {
     const html = renderShell();
     expect(html).toContain('data-rail-drawer="false"');
     expect(html).toContain('data-inspector-open="false"');
-    // The persistent third column is gone — no collapsed-state attribute.
+    // 常驻第三列已移除，所以也不再需要折叠状态属性。
     expect(html).not.toContain("data-inspector-collapsed");
   });
 
   it("keeps the rail aside before the center main for grid auto-placement", () => {
-    // 20260912 grid regression: the workspace must never land in the rail's
-    // column — the rail precedes the center in document order.
+    // 20260912 网格回归：工作区绝不能落进左栏所在列——文档顺序上左栏先于中央区。
     const html = renderShell();
     expect(html.indexOf('data-testid="app-sidebar"')).toBeLessThan(
       html.indexOf('class="creation-center"'),
@@ -106,7 +108,7 @@ describe("CreationHomeShell tier-driven aria (D-011 原四档 + overlay 检查�
     const html = renderShell("tablet");
     expect(html).toContain('data-tier="tablet"');
     expect(html).not.toContain('aria-label="Open session history"');
-    // The complete 232px session-list rail is persistent; only the inspector starts hidden.
+    // 完整 232px 会话列表常驻；只有检查器初始隐藏。
     expect(html).toContain('aria-label="Creation sessions" aria-hidden="false"');
     expect(html).toContain('aria-label="Asset inspector" aria-hidden="true"');
   });
@@ -121,15 +123,15 @@ describe("CreationHomeShell tier-driven aria (D-011 原四档 + overlay 检查�
   });
 
   it("renders the composer frame without the card quick actions, plus the F-015 inline upload entry", () => {
-    // children override the central slot, so render the default wiring here.
+    // 传了 children 会顶掉中央槽位，所以这里不传，渲染默认接线。
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const html = renderToStaticMarkup(
       <QueryClientProvider client={queryClient}>
         <CreationHomeShell />
       </QueryClientProvider>,
     );
-    // 20260925: the card's square quick actions (upload / reference) are gone;
-    // entries live in the composer chips and the top-bar asset drawer.
+    // 20260925：卡片上的方形快捷动作（上传/参考）已移除，入口改到 composer chips
+    // 与顶栏的资产抽屉。
     expect(html).not.toContain("creation-composer-action");
     expect(html).not.toContain('aria-label="Add reference"');
     // 20260925 重设计：默认空态下 composer 坐在 Hero 的玻璃卡里，根类是
@@ -137,8 +139,7 @@ describe("CreationHomeShell tier-driven aria (D-011 原四档 + overlay 检查�
     // 时间线视图对应的外框是 `.creation-composer-dock-card`）。
     expect(html).toContain("creation-empty-composer-card");
     expect(html).toContain('class="generation-composer"');
-    // F-015: composer keeps its own inline upload entry (Shell owns the
-    // scope-aware POST).
+    // F-015：composer 保留自己的内联上传入口（带 scope 的 POST 由 Shell 负责）。
     expect(html).toContain('data-composer-upload="true"');
   });
 
@@ -171,7 +172,7 @@ describe("creationHome.css breakpoint tripwire (D-011 layout table)", () => {
     expect(cssSource).toContain("@media (min-width: 1024px) and (max-width: 1439.98px)");
     expect(cssSource).toContain("@media (min-width: 768px) and (max-width: 1023.98px)");
     expect(cssSource).toContain("@media (max-width: 767.98px)");
-    // desktop/laptop: persistent rail + fluid center (no third column).
+    // desktop/laptop：常驻左栏 + 自适应中央列（没有第三列）。
     expect(cssSource).toContain("grid-template-columns: 248px minmax(640px, 1fr)");
     expect(cssSource).toContain("grid-template-columns: 232px minmax(640px, 1fr)");
     // tablet: 完整 232px 会话列表常驻；中心列必须能落进 768px 视口。
@@ -182,7 +183,7 @@ describe("creationHome.css breakpoint tripwire (D-011 layout table)", () => {
     expect(cssSource).toContain("grid-template-columns: 232px minmax(0, 1fr)");
     expect(cssSource).not.toContain("grid-template-columns: 232px minmax(560px, 1fr)");
     expect(cssSource).not.toContain("grid-template-columns: 72px minmax(560px, 1fr)");
-    // inspector: 360px overlay slide-over at every tier
+    // 检查器：所有档位都是 360px 覆盖式滑出
     expect(cssSource).toContain("width: 360px");
   });
 
@@ -191,25 +192,25 @@ describe("creationHome.css breakpoint tripwire (D-011 layout table)", () => {
     expect(cssSource).toContain("grid-template-rows: 56px minmax(0, 1fr)");
     expect(cssSource).toContain("padding: 16px");
     expect(cssSource).toContain("prefers-reduced-motion");
-    // D-010: visible keyboard focus from the theme accent token.
+    // D-010：键盘焦点可见，描边取主题 accent token。
     expect(cssSource).toContain(":focus-visible");
     expect(cssSource).toContain("rgb(var(--color-accent))");
-    // D-010: every color reads the theme tokens — no hex palette in the shell.
+    // D-010：所有颜色都走主题 token，shell 里不出现 hex 调色板。
     // T-E05-F02-022 授权改动后 hex 只允许出现在解释 axe 对比度的注释里。
     expect(cssDeclarations).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 
   it("keeps the hero backdrop and the glass composer card token-pure", () => {
-    // Hero: pure CSS gradients, no external imagery.
+    // Hero 背板：纯 CSS 渐变，不引外部图片。
     expect(cssSource).toMatch(/\.creation-hero\s*{[^}]*background:\s*\n?\s*radial-gradient/s);
     expect(cssSource).not.toMatch(/url\(/);
-    // Glass card: frosted panel token + blur + large radius + 1040px cap
+    // 玻璃卡：磨砂面板 token + 模糊 + 大圆角 + 1040px 上限
     // （20260925 反馈：上限 880 → 1040；层面色经 T-E04-F09-018 归一为
     // Tier-1 slot `--mal-panel`，同值）。
     expect(cssSource).toMatch(/backdrop-filter: blur\(24px\)/);
     expect(cssSource).toContain("border-radius: 24px");
     expect(cssSource).toContain("rgb(var(--mal-panel) / 0.6)");
-    // 2026-09-24: no purple under the home shell — the accent family is remapped.
+    // 2026-09-24：首页 shell 下不留紫色，accent 家族已重映射。
     expect(cssSource).toMatch(
       /\.creation-shell\s*{[^}]*--color-accent: var\(--color-art-primary\);/s,
     );
@@ -227,8 +228,8 @@ describe("creationHome.css breakpoint tripwire (D-011 layout table)", () => {
   });
 
   it("pins the rail to column 1 and moves the center to column 2 on two-column tiers", () => {
-    // 20260912 grid regression fix: explicit placement, no reliance on the
-    // auto-placement cursor (mobile keeps the center in the single column).
+    // 20260912 网格回归修复：显式放置，不依赖自动放置游标（mobile 仍把中央区放在
+    // 唯一那一列）。
     expect(cssSource).toMatch(/\.creation-rail\s*{[^}]*grid-column: 1;/s);
     expect(cssSource).toMatch(/\.creation-center\s*{[^}]*grid-column: 1;/s);
     const tierBlocks = cssSource.slice(
@@ -284,9 +285,8 @@ describe("CreationHomeShell workspace view switching (D-001/D-002/D-005)", () =>
         <CreationHomeShell onThreadSelect={onSelect} initialActiveThreadId="thr_test_002" />
       </QueryClientProvider>,
     );
-    // openThread is NOT called during mount — it fires from rail clicks / submit.
-    // This assertion verifies the prop is wired; the callback is tested via the
-    // CreationSessionRail → openThread contract in the rail tests.
+    // 挂载期不调用 openThread——它只由左栏点击或提交触发。这条断言验证 prop 已接线；
+    // 回调本身由 rail 测试里的 CreationSessionRail → openThread 契约覆盖。
     expect(onSelect).not.toHaveBeenCalled();
   });
 });
@@ -315,8 +315,7 @@ describe("CreationHomeShell operation feedback (F-019)", () => {
     notifyHomeOperationError("first failure", "thread-delete");
     notifyHomeOperationError("second failure", "thread-delete");
 
-    // Same mergeKey → one entry whose counter grows (the store keeps the
-    // first message; a repeat must not add a second toast).
+    // mergeKey 相同 → 只留一条、计数增长（store 保留第一条消息，重复不叠第二条提示）。
     const entries = useFeedbackStore.getState().visible;
     expect(entries).toHaveLength(1);
     expect(entries[0]?.count).toBe(2);

@@ -1,3 +1,18 @@
+/**
+ * Agent 工具审批的决策入口：把审批卡片上的「批准/拒绝」落到审批凭证和会话转写上。
+ *
+ * 数据通道：前端审批卡片 → 本路由 → `approvalHost`（凭证状态机）与 `agent`（会话、转写）。
+ * 隔离：`requireProject` + `currentUserId`；`decideApproval` 再按 `projectId` 校验凭证归属，
+ * 别的项目的 requestId 拿不到凭证。
+ * 不变量：
+ *   1. 批准路径自己持有一轮（`beginIfIdle`），直到续写结束才 `release()`；会话已有活动轮次时
+ *      返回 409 `agent_turn_busy`，不抢正在跑的那一轮；
+ *   2. 凭证一次性：执行完批准的工具就消费，工具抛错也消费；
+ *   3. 审批行已是终态、会话却拿不到时，先消费凭证并落一条 failed 转写再抛，不留「已批准但永远
+ *      执行不了」的凭证。
+ * 时序：执行侧的断线不影响本请求，续写在同一轮次里跑完。
+ */
+
 import {
   AgentSessionNotFoundError,
   getAgentSession,
@@ -18,8 +33,22 @@ import type { SessionEvent } from "@markartland/agent";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+/** 审批决策的请求体：只有批准与拒绝两种取值。 */
 const Body = z.object({ decision: z.enum(["approved", "denied"]) });
 
+/**
+ * 落一次工具审批决策。
+ *
+ * 鉴权与隔离：`requireProject` + `currentUserId`（401 `unauthorized`）；凭证归属由 `decideApproval`
+ * 按 `projectId` 判定（不属于本项目 403）。
+ * 输入：body 由 `Body` 校验；上限用 `LOGIN_BODY_MAX_BYTES`（16 KiB，审批体只有两个字段）。
+ * 成功：拒绝返回 `{ status: denied }`；批准返回带 `status`（`approved` 或 `waiting_input`）、
+ * `result` 与可选 `continuation` 的对象，`continuation` 只在模型续写产出文本时出现。
+ * 错误：body 不合法 400 `invalid_input`；凭证侧按 `ApprovalDecisionError` 的 code/status 返回
+ * （不存在 404、过期或已是终态 409、会话忙 409 `agent_turn_busy`）；其余异常照抛。
+ * 副作用与幂等：写审批行与转写行，批准还会继续跑模型一轮；凭证消费是一次性的，重复批准同一
+ * requestId 会被状态机拒绝，工具不会执行两次。
+ */
 export async function POST(
   req: Request,
   ctx: { params: Promise<{ projectId: string; requestId: string }> },
@@ -65,9 +94,8 @@ export async function POST(
     try {
       session = getAgentSession(projectId, credential.sessionId).session;
     } catch (error) {
-      // The approval row is already terminal at this point. Consume the
-      // credential and persist a failed transcript instead of leaving an
-      // approved-but-unexecutable request that can never be retried safely.
+      // 审批行此时已经是终态。先把凭证消费掉并落一条 failed 转写，不然会留下一条「已批准但
+      // 永远执行不了、也无法安全重试」的请求。
       consumeApproval(db, credential);
       recordAgentApprovalDecision(projectId, credential, {
         finishState: "failed",
@@ -76,9 +104,8 @@ export async function POST(
       throw error;
     }
 
-    // Keep the original turn open while the exact approved tool result is
-    // inserted and the model gets one continuation round. This avoids turning
-    // an approval into a detached side effect with no model-visible result.
+    // 续写期间要一直占着原来那一轮：把批准的工具结果插进会话，再让模型续一轮。
+    // 否则这次批准就成了模型看不到结果的游离副作用。
     const controller = new AbortController();
     let release!: () => void;
     const settled = new Promise<void>((resolve) => {
@@ -126,8 +153,7 @@ export async function POST(
           credential,
         );
       } finally {
-        // Approval credentials are single-use even when the tool throws after
-        // partially applying its side effect.
+        // 即使工具在部分副作用之后抛错，审批凭证也是一次性的。
         consumeApproval(db, credential);
       }
       saveAgentSession(projectId, session.sessionId, { makeActive: true });

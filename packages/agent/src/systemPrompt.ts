@@ -1,24 +1,35 @@
 /**
- * System prompt construction.
+ * 组装主 agent 的 system prompt，并在会话创建时把它冻结成一段不变的字符串。
  *
- * The prompt is composed of layers and then FROZEN for the lifetime of the
- * session. It must never change with the work title, character settings,
- * style parameters, or model switching — all of that is dynamic information
- * and is injected as session context messages or read through tools.
- * A stable prompt string is what makes the provider prefix cache hit.
+ * 冻结：prompt 在会话创建时构造一次，运行时没有任何重建入口（`FrozenPrompt`）。
+ * 项目标题、角色设定、风格参数、当前任务、模型选择都是动态信息，不得嵌进这段文本，
+ * 它们走会话上下文消息、工具读取或单独的消息注入。这段前缀不变，provider 的前缀缓存
+ * 才能命中；改动它等于让整轮输入按未命中重算。
+ *
+ * 数据通道：场景 role 提示词 + 通用行为规则 + 技能索引 → 本模块 → `FrozenPrompt.text`
+ * → 每次 LLM 调用的 `system` 字段。
+ * 边界：索引内容由调用方（`agent.ts` 的 `scopedSkillSource`）在构造时筛选并定型，
+ *       本模块不做筛选，也不渲染每轮变化的 route 说明。
  */
 
+/** system prompt 的三层输入，由宿主的会话创建流程提供。 */
 export interface SystemPromptLayers {
-  /** role & responsibilities of the main creative agent */
+  /** 主创作 agent 的角色与职责；场景没给 `rolePrompt` 时用 `DEFAULT_ROLE_PROMPT`。 */
   rolePrompt: string;
-  /** universal behavioral rules (tool usage, state discipline …) */
+  /** 通用行为规则（工具用法、状态纪律）；当前固定用 `DEFAULT_BASE_PROMPT`。 */
   basePrompt: string;
-  /** short index of available skills: name + one-line description */
+  /** 本次会话可见技能的短索引：名字 + 一句话描述，取自技能源的 `index()`。 */
   skillsIndex: { name: string; description: string }[];
 }
 
 const SEP = "=".repeat(80);
 
+/**
+ * 按「角色 → 行为规则 → 技能索引」顺序拼接 prompt 文本，空层直接跳过。
+ *
+ * 技能段除索引外还带一段硬约束：有匹配技能时必须先 `invoke_skill`，不得用原始写工具
+ * 手工产出技能负责的交付物（剧本、分镜、提示词等）。
+ */
 export function buildSystemPrompt(layers: SystemPromptLayers): string {
   const parts: string[] = [layers.rolePrompt.trim()];
 
@@ -46,8 +57,10 @@ export function buildSystemPrompt(layers: SystemPromptLayers): string {
 }
 
 /**
- * Wrapper that enforces immutability after construction. The session keeps
- * a FrozenPrompt; nothing in the runtime exposes a way to rebuild it.
+ * `buildSystemPrompt` 的包装：构造即冻结，`text` 之后不会再变。
+ *
+ * `Object.freeze(this)` 只冻住 `this` 上的 `text` 引用，不做深拷贝；`text` 是不可变
+ * 字符串，因此整份 prompt 事实上只读。会话把它当作 `system` 原样发给 provider。
  */
 export class FrozenPrompt {
   readonly text: string;
@@ -57,6 +70,10 @@ export class FrozenPrompt {
   }
 }
 
+/**
+ * 缺省角色提示词：本地漫画短剧／游戏推广／产品广告工作区的主创作 agent 定位。
+ * 场景没声明自己的 `rolePrompt` 时用它。
+ */
 export const DEFAULT_ROLE_PROMPT = `You are the main creative agent of a local comic-drama / game-promo / product-ad production workspace.
 You take a user's commission — an original idea, an imported novel, or a mix of both —
 through story planning, asset preparation, storyboarding, generation, quality checks,
@@ -80,6 +97,11 @@ Core principles:
   center; create tasks and report their state instead of blocking. Production
   runs advance through run commands — never by claiming progress in replies.`;
 
+/**
+ * 缺省行为规则：聚焦当前创作目标、改动前先读状态、耐久偏好写入创作记忆、技能指令优先。
+ * 末两条各防一类问题：只描述不执行会把任务留在半成品状态；把选项写成纯文本，界面就
+ * 渲染不出可点按钮。
+ */
 export const DEFAULT_BASE_PROMPT = `Behavioral rules:
 - Keep responses focused on the user's current creative goal.
 - Before modifying a workspace, read its current content through project state.

@@ -9,7 +9,10 @@ import {
 } from "./CreationWorkspace";
 
 /* D-001/D-002/D-011：空态/时间线切换、恢复三态、槽位渲染与几何 tripwire。
- * 20260912 重设计：空态 = Hero 标题 + 玻璃生成卡 + 20px 下方 pills。 */
+ * 20260912 重设计：空态 = Hero 标题 + 玻璃生成卡 + 20px 下方 pills。
+ *
+ * 为什么按源码文本断言：静态渲染没有 layout 引擎，量不到外框，所以第二条战线是
+ * 读 `creationHome.css` 的声明文本对账几何 owner。 */
 
 const cssSource = readFileSync(new URL("./creationHome.css", import.meta.url), "utf8");
 
@@ -49,8 +52,7 @@ describe("CreationWorkspace empty state (D-001/D-011)", () => {
     expect(html).toContain("composer-stub");
     expect(html).toContain("scope-shelf-stub");
     expect(html.indexOf("composer-stub")).toBeLessThan(html.indexOf("scope-shelf-stub"));
-    // 20260912 geometry: full-bleed hero, glass card (1040px cap since 20260925),
-    // no lead spacer.
+    // 20260912 几何：Hero 通栏，玻璃卡（20260925 起上限 1040px），不再有 lead 占位。
     expect(html).toContain('class="creation-empty-composer-card"');
     expect(html).not.toContain("creation-workspace-empty-lead");
   });
@@ -73,10 +75,10 @@ describe("CreationWorkspace active timeline state (D-001/D-002)", () => {
     expect(html).toContain("timeline-stub");
     expect(html).toContain("composer-stub");
     expect(html).toContain("scope-chip-stub");
-    // The uncommitted scope shelf never appears in an active session.
+    // 范围还没提交时才有项目架，活动会话里不出现。
     expect(html).not.toContain("scope-shelf-stub");
     expect(html).toContain('class="creation-composer-dock"');
-    // The timeline state drops the hero backdrop (pure dark background).
+    // 时间线态不渲染 Hero 背板（回到纯深色底）。
     expect(html).not.toContain('class="creation-hero"');
   });
 
@@ -139,9 +141,9 @@ describe("CreationWorkspace restore states (props-driven 三态)", () => {
 describe("creationHome.css workspace geometry tripwire (D-011, 20260912)", () => {
   it("keeps the hero headline clamp and the 20px shelf gap below the card", () => {
     expect(cssSource).toMatch(/\.creation-hero-title\s*{[^}]*font-size: clamp\(/s);
-    // D-003: scope pills sit 20px below the composer card.
+    // D-003：项目 pill 落在生成卡下方 20px。
     expect(cssSource).toContain("gap: 20px");
-    // The empty view opts out of the 920px cap so the hero runs full-bleed.
+    // 空态 opt-out 920px 上限，Hero 才能通栏。
     expect(cssSource).toMatch(
       /\.creation-workspace\[data-workspace-view="empty"\]\s*{[^}]*max-width: none;/s,
     );
