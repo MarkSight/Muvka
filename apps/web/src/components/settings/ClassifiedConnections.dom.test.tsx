@@ -24,6 +24,11 @@ const mocks = vi.hoisted(() => ({
     isError: false,
     refetch: vi.fn(),
   },
+  // 「默认绑定」查询（["model-defaults"]）的数据与连接列表形状不同，单独一份状态，
+  // PersonalConnectionModels 用它判断「当前默认」并决定改名/删除后要不要清掉悬空绑定。
+  defaultsState: {
+    data: undefined as unknown,
+  },
   mutationState: {
     isPending: false,
     isError: false,
@@ -40,6 +45,15 @@ vi.mock("@tanstack/react-query", () => ({
   // 所以恒定返回 0（idle）就够用。
   useIsFetching: () => 0,
   useQuery: (options: { queryKey?: unknown[]; queryFn?: () => unknown }) => {
+    // 默认绑定查询用独立状态，不执行它的 queryFn（数据形状与连接列表不同）。
+    if (options.queryKey?.[0] === "model-defaults") {
+      return {
+        data: mocks.defaultsState.data,
+        isLoading: false,
+        isError: false,
+        refetch: vi.fn(),
+      };
+    }
     // 真的执行组件自己的 queryFn，这样带 scope 槽位的 query key 会去请求个人端点；
     // 否则接线错误只会表现成空列表，而不是一条失败的用例。
     if (options.queryKey?.[1] !== undefined) {
@@ -168,6 +182,7 @@ beforeEach(() => {
   mocks.queryState.data = response();
   mocks.queryState.isLoading = false;
   mocks.queryState.isError = false;
+  mocks.defaultsState.data = undefined;
   mocks.mutationState.isPending = false;
   mocks.mutationState.isError = false;
   mocks.mutationState.data = undefined;
@@ -368,6 +383,31 @@ describe("expand, edit and delete (D-003/D-006)", () => {
   });
 });
 
+describe("row-header enable toggle failure feedback", () => {
+  it("expands the collapsed row so the save-failure message becomes visible", async () => {
+    const fixture = response();
+    mocks.api.mockImplementation((path: string, init?: { method?: string }) =>
+      (init as { method?: string } | undefined)?.method === "PUT"
+        ? Promise.reject(new Error("request_failed_500"))
+        : Promise.resolve(fixture),
+    );
+    mocks.queryState.data = fixture;
+    // useMutation 替身暴露的是静态 isError；提前置位，面板页脚的错误分支才可能渲染。
+    mocks.mutationState.isError = true;
+
+    render(<ClassifiedConnections />);
+    // 折叠行上看不到保存失败提示。
+    expect(screen.queryByText("t:connectionsSaveKeepDraft")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("checkbox")[0]!);
+
+    // 保存失败后行自动展开，错误条显形——而不是把失败悄悄吞掉。
+    await waitFor(() => {
+      expect(screen.getByText("t:connectionsSaveKeepDraft")).toBeVisible();
+    });
+  });
+});
+
 describe("add drawer (D-003, direct custom-endpoint form)", () => {
   it("opens the custom-endpoint form directly and saves a legal draft as DISABLED", async () => {
     const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
@@ -507,6 +547,37 @@ describe("add drawer (D-003, direct custom-endpoint form)", () => {
       })[0]!,
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.api).not.toHaveBeenCalledWith("/api/me/providers", expect.anything());
+  });
+
+  it("asks for confirmation before discarding a non-empty draft through the cancel path", async () => {
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsAdd" }));
+    const drawer = screen.getByRole("dialog", { name: "t:connectionsDrawerTitle" });
+
+    // 草稿非空时点取消：先弹确认，抽屉不直接关闭。
+    fireEvent.change(within(drawer).getByLabelText("t:connectionsDisplayName"), {
+      target: { value: "未保存的连接" },
+    });
+    fireEvent.click(within(drawer).getByRole("button", { name: "t:connectionsCancel" }));
+    expect(screen.getByText("t:connectionsDrawerDiscardConfirm")).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "t:connectionsDrawerTitle" })).toBeInTheDocument();
+
+    // 在确认框里点取消（遮罩与取消按钮同名，任一出口都判否）→ 抽屉保留，草稿原样还在。
+    fireEvent.click(screen.getAllByRole("button", { name: "t:cancel" })[0]!);
+    expect(screen.getByRole("dialog", { name: "t:connectionsDrawerTitle" })).toBeInTheDocument();
+    expect(
+      within(drawer).getByLabelText("t:connectionsDisplayName") as HTMLInputElement,
+    ).toHaveValue("未保存的连接");
+
+    // 再点取消并确认放弃 → 抽屉才真正关闭，且什么都没发出去。
+    fireEvent.click(within(drawer).getByRole("button", { name: "t:connectionsCancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "t:confirmAction" }));
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "t:connectionsDrawerTitle" }),
+      ).not.toBeInTheDocument();
+    });
     expect(mocks.api).not.toHaveBeenCalledWith("/api/me/providers", expect.anything());
   });
 });
@@ -1050,6 +1121,135 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     });
     await waitFor(() => {
       expect(screen.getByText("t:connectionsModelTestOk")).toBeVisible();
+    });
+  });
+
+  describe("default binding cleanup when the defaulted model is renamed or removed", () => {
+    // DELETE /api/me/model-defaults 成功返回 204 无 body；组件因此走原生 fetch，
+    // 测试里也直接替身全局 fetch 观察这次调用。
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    const stubDefaultsDelete = () => {
+      const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+      vi.stubGlobal("fetch", fetchMock);
+      return fetchMock;
+    };
+
+    const textDefaultOn = (modelName: string) => {
+      mocks.defaultsState.data = {
+        defaults: { text: { providerId: "personal_a", modelName, scope: "user" } },
+      };
+    };
+
+    it("clears the category default binding after renaming the defaulted model", async () => {
+      const fixture = personalFixture();
+      const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
+      apiMock.mockResolvedValue(fixture);
+      mocks.queryState.data = fixture;
+      textDefaultOn("doubao-seed-1-6");
+      const fetchMock = stubDefaultsDelete();
+
+      render(<ClassifiedConnections />);
+      fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+      fireEvent.click(
+        screen.getByRole("button", { name: "t:connectionsModelEdit doubao-seed-1-6" }),
+      );
+      fireEvent.change(screen.getByLabelText("t:connectionsManualModel"), {
+        target: { value: "doubao-seed-2-0" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "t:connectionsModelSave" }));
+
+      // 定义 PUT 先落地，紧接着同一次保存流程里清掉已悬空的默认绑定。
+      await waitFor(() => {
+        expect(apiMock).toHaveBeenCalledWith(
+          "/api/me/providers/personal_a",
+          expect.objectContaining({ method: "PUT" }),
+        );
+      });
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledWith("/api/me/model-defaults?kind=text", {
+          method: "DELETE",
+        });
+      });
+    });
+
+    it("clears the category default binding after removing the defaulted model", async () => {
+      const fixture = personalFixture();
+      const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
+      apiMock.mockResolvedValue(fixture);
+      mocks.queryState.data = fixture;
+      textDefaultOn("doubao-seed-1-6");
+      const fetchMock = stubDefaultsDelete();
+
+      render(<ClassifiedConnections />);
+      fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+      fireEvent.click(
+        screen.getByRole("button", { name: "t:connectionsModelRemove doubao-seed-1-6" }),
+      );
+
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledWith("/api/me/model-defaults?kind=text", {
+          method: "DELETE",
+        });
+      });
+    });
+
+    it("refreshes queries and shows a retryable error when the cleanup DELETE fails", async () => {
+      const fixture = personalFixture();
+      const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
+      apiMock.mockResolvedValue(fixture);
+      mocks.queryState.data = fixture;
+      textDefaultOn("doubao-seed-1-6");
+      const fetchMock = vi.fn(async () => new Response(null, { status: 500 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      render(<ClassifiedConnections />);
+      fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+      fireEvent.click(
+        screen.getByRole("button", { name: "t:connectionsModelRemove doubao-seed-1-6" }),
+      );
+
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledWith("/api/me/model-defaults?kind=text", {
+          method: "DELETE",
+        });
+      });
+      // 定义已保存，只差清绑定这一步：先失效查询让界面反映已保存的定义，
+      // 再显式报可重试错误，而不是按整体保存失败静默呈现。
+      expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["model-defaults"] });
+      await waitFor(() => {
+        expect(screen.getByText("t:connectionsModelDefaultClearFailed")).toBeVisible();
+      });
+    });
+
+    it("leaves the default binding alone when renaming a model that is not the default", async () => {
+      const fixture = personalFixture();
+      const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
+      apiMock.mockResolvedValue(fixture);
+      mocks.queryState.data = fixture;
+      // 默认指向另一个模型名：这次改名不该碰绑定。
+      textDefaultOn("some-other-model");
+      const fetchMock = stubDefaultsDelete();
+
+      render(<ClassifiedConnections />);
+      fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+      fireEvent.click(
+        screen.getByRole("button", { name: "t:connectionsModelEdit doubao-seed-1-6" }),
+      );
+      fireEvent.change(screen.getByLabelText("t:connectionsManualModel"), {
+        target: { value: "doubao-seed-2-0" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "t:connectionsModelSave" }));
+
+      await waitFor(() => {
+        expect(apiMock).toHaveBeenCalledWith(
+          "/api/me/providers/personal_a",
+          expect.objectContaining({ method: "PUT" }),
+        );
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
     });
   });
 });

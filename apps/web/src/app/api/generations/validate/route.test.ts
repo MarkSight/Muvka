@@ -140,9 +140,12 @@ describe("POST /api/generations/validate", () => {
     };
     expect(body.valid).toBe(false);
     expect(body.conflicts.map((conflict) => conflict.code)).toContain("audio_output_unsupported");
-    // 注册表 4 条 profile 各留一条明细（1 条图片 + 3 条 H3 视频），所以长度是 4；
-    // 摊平后的字段级列表跨 profile 去重，同一 (code, path) 只出现一次。
-    expect(body.profileConflicts).toHaveLength(4);
+    // 注册表每条 profile 各留一条明细，长度必须等于 COMFYUI_LOCAL_GENERATION_PROFILES
+    // （2026-09 能力目录扩容后从 4 涨到 9；写死数字会随目录演进假红）。
+    const { CREATION_GENERATION_PROFILE_REGISTRY } = await import(
+      "@/lib/server/creationGenerationRegistry"
+    );
+    expect(body.profileConflicts).toHaveLength(CREATION_GENERATION_PROFILE_REGISTRY.length);
     const h3 = body.profileConflicts.find((entry) =>
       entry.profileRef.startsWith(`comfyui:${COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME}:`),
     );

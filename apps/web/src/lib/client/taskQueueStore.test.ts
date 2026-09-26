@@ -22,6 +22,8 @@ function task(id: string, state: TaskRow["state"], endTime: number | null = null
 describe("task queue store logic", () => {
   it("keeps the shared query key and low-frequency safety interval", () => {
     expect(tasksQueryKey("project-1")).toEqual(["tasks", "project-1"]);
+    // 无项目场景的停车位 key（`ConnectionStatusLight` 禁用查询时挂在这个键上）。
+    expect(tasksQueryKey(null)).toEqual(["tasks", null]);
     expect(TASK_QUEUE_REFETCH_INTERVAL_MS).toBe(30_000);
   });
 

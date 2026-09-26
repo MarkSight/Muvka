@@ -124,6 +124,16 @@ export function EpisodeScriptsPanel({
       }),
     onSuccess: invalidate,
     onError: (error) => {
+      if (error instanceof Error && error.message === "version_conflict") {
+        // 409 = 这一集在别的窗口/Agent 已被更新。失效列表与详情拿回最新版本，否则 staleTime 内
+        // 重试永远带着旧 expectedVersion 再撞 409；草稿不自动覆盖，按编辑器版本 key 的既有语义
+        // 交给用户核对后再保存。
+        invalidate();
+        useFeedbackStore
+          .getState()
+          .notify({ tone: "error", message: t.versionConflict, mergeKey: "episode-save" });
+        return;
+      }
       const message = error instanceof Error ? error.message : t.failedToSaveEpisode;
       useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "episode-save" });
     },

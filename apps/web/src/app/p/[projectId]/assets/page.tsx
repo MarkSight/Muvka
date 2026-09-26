@@ -46,6 +46,7 @@ import { useViewportTier } from "@/components/home/viewportModel";
 import { mediaGridMinColumn } from "@/components/mediaPreviewLayout";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
+import { assetMedia, assetPreviewRatio, groupMediaCandidates } from "@/lib/client/assetProjection";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { projectSummariesQueryOptions } from "@/lib/client/projects";
 import {
@@ -60,6 +61,7 @@ import {
   isEquivalentTaskActive,
   taskButtonState,
 } from "@/lib/client/taskButtons";
+import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import {
   type TaskSubmissionResponse,
   failureMessage,
@@ -69,7 +71,6 @@ import {
 } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import { isActiveGenerationState } from "@markartland/shared/enums";
-import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Loader2, Plus, X } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
@@ -121,21 +122,6 @@ interface AssetPreviewItem {
   prompt: string;
   media: { kind: MediaKind; src: string | null };
   ratio: string;
-}
-
-/** 资产类型决定预览读哪个媒体字段：片段类用结果文件当视频，音频用结果文件，其余用生成图或参考图。 */
-function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
-  if (asset.type === "clip" || asset.type === "gameplay_clip") {
-    return { kind: "video", src: asset.filePath };
-  }
-  if (asset.type === "audio") return { kind: "audio", src: asset.filePath };
-  return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
-}
-
-/** 预览画幅：片段类跟随项目画幅，其余用资产设定图自己的画幅（由类型决定）。 */
-function assetPreviewRatio(asset: Pick<Asset, "type">, projectRatio: string): string {
-  if (asset.type === "clip" || asset.type === "gameplay_clip") return projectRatio;
-  return assetSheetAspectForType(asset.type);
 }
 
 /** 资产的放大预览项：媒体、画幅与提示词一起交给共享 lightbox。 */
@@ -278,7 +264,7 @@ export default function AssetsPage() {
     refetchInterval: activeOnlyQueryRefetchInterval(4000),
   });
   const tasks = useQuery({
-    queryKey: ["tasks", projectId],
+    queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
     // 有活动任务时 1.5s 一次，用来及时切换卡片的生成态与按钮状态
     refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
@@ -346,6 +332,7 @@ export default function AssetsPage() {
     mutationFn: ({ assetId, tags }: { assetId: string; tags: string[] }) =>
       api(`/api/projects/${projectId}/assets/${assetId}`, { method: "PATCH", json: { tags } }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const updateDerivedTags = useMutation({
     mutationFn: ({ derivedId, tags }: { derivedId: string; tags: string[] }) =>
@@ -354,6 +341,7 @@ export default function AssetsPage() {
         json: { tags },
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assets", projectId] }),
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
   const typeLabels: Record<AssetType, string> = {
@@ -384,7 +372,9 @@ export default function AssetsPage() {
     const kw = keyword.trim().toLowerCase();
     return pool.filter(
       (a) =>
-        (tagSet.size === 0 || (a.tags ?? []).some((tag) => tagSet.has(tag))) &&
+        // 多选标签取交集（资产必须同时具备全部选中标签），对齐设计定案
+        // docs/designs/2026-08-12-资产柜与引用反查.md（2026-09-26 审查修正，原为并集）。
+        (tagSet.size === 0 || (a.tags ?? []).every((tag) => tagSet.has(tag))) &&
         (kw === "" ||
           a.name.toLowerCase().includes(kw) ||
           a.description.toLowerCase().includes(kw)),
@@ -722,22 +712,6 @@ export default function AssetsPage() {
       )}
     </div>
   );
-}
-
-/**
- * 候选素材按 `${targetKind}:${targetId}:${mediaKind}` 分组。
- *
- * 三个字段缺一个的候选直接跳过（历史行可能没有目标信息）；返回值同时喂给资产卡的图片候选条与
- * 派生资产行（后者用 `derived_asset:<id>:<kind>` 取自己的那组）。
- */
-function groupMediaCandidates(candidates: MediaCandidate[]) {
-  const map = new Map<string, MediaCandidate[]>();
-  for (const candidate of candidates) {
-    if (!candidate.targetKind || !candidate.targetId || !candidate.mediaKind) continue;
-    const key = `${candidate.targetKind}:${candidate.targetId}:${candidate.mediaKind}`;
-    map.set(key, [...(map.get(key) ?? []), candidate]);
-  }
-  return map;
 }
 
 /**

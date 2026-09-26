@@ -6,7 +6,8 @@
  * 入口，三语字典文案都要落地。后半读 `production/page.tsx` 源码断言接线存在
  * （panel、actions 模块、失效调用）——页面是超大客户端组件，渲染它要备齐整套
  * 查询与 SSE，接线这类结构事实用源码文本断言更直接。
- * 守护的契约：策略/binding 渲染与 mutation 成功后的查询失效口径；确认后只重试
+ * 守护的契约：策略/binding 渲染与 mutation 成功后的查询失效口径；保存 409 `version_conflict`
+ * 时失效 continuity 键拿回最新版本并显示专用三语文案；确认后只重试
  * `continuity_confirmation_required` 的失败轨；生成成功同时失效 tasks、
  * episode-tracks 与 continuity-audit 三个 key。
  */
@@ -24,6 +25,8 @@ const harness = vi.hoisted(() => ({
   mutations: [] as Array<Record<string, any>>,
   invalidations: [] as unknown[][],
   apiCalls: [] as Array<[string, unknown]>,
+  /** 三个 mutation 共用的失败态：null = 全部成功；用于驱动错误分支的渲染与回调。 */
+  mutationError: null as Error | null,
 }));
 
 vi.mock("@/lib/i18n/provider", () => ({
@@ -93,7 +96,12 @@ vi.mock("@tanstack/react-query", () => ({
             },
   useMutation: (config: Record<string, any>) => {
     harness.mutations.push(config);
-    return { mutate: vi.fn(), isPending: false };
+    return {
+      mutate: vi.fn(),
+      isPending: false,
+      isError: harness.mutationError !== null,
+      error: harness.mutationError,
+    };
   },
 }));
 
@@ -113,6 +121,7 @@ describe("Production 连贯性闭环集中验证", () => {
     harness.mutations.length = 0;
     harness.invalidations.length = 0;
     harness.apiCalls.length = 0;
+    harness.mutationError = null;
   });
 
   it.each(["pass", "warning", "unverifiable", "blocked", "unavailable"] as const)(
@@ -179,6 +188,30 @@ describe("Production 连贯性闭环集中验证", () => {
       ["continuity", "project-a", "episode-a"],
       ["continuity-audit", "project-a", "episode-a"],
     ]);
+  });
+
+  it("保存 409 版本冲突时显示专用文案并失效 continuity 键拿回最新版本", () => {
+    harness.mutationError = new Error("version_conflict");
+    const html = renderToStaticMarkup(
+      <ContinuityPanel projectId="project-a" episodeId="episode-a" />,
+    );
+    // 409 不再显示通用「操作失败」，换成可行动的三语专用文案。
+    expect(html).toContain(DICTIONARIES.en.versionConflict);
+    expect(html).not.toContain(DICTIONARIES.en.operationFailed);
+
+    // onError 只失效策略键（版本号在这里），本地草稿交给组件的编辑中不回填语义保留。
+    harness.invalidations.length = 0;
+    harness.mutations[0]?.onError(new Error("version_conflict"));
+    expect(harness.invalidations).toEqual([["continuity", "project-a", "episode-a"]]);
+  });
+
+  it("非版本冲突的保存错误仍显示通用操作失败文案", () => {
+    harness.mutationError = new Error("request_failed_500");
+    const html = renderToStaticMarkup(
+      <ContinuityPanel projectId="project-a" episodeId="episode-a" />,
+    );
+    expect(html).toContain(DICTIONARIES.en.operationFailed);
+    expect(html).not.toContain(DICTIONARIES.en.versionConflict);
   });
 
   it("Production 页面保留真实 panel 接线 tripwire", () => {

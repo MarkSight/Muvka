@@ -7,7 +7,9 @@
  *   1. `episodeEditorKey` 为 `${id}-${version}`；正文改了但版本没变时 key 不变，编辑器不重建，正在输入的内容
  *      不会被冲掉；
  *   2. 删除必须经 `ConfirmDialog`（`useConfirm`）并带影响文案 `t.deleteEpisodeBody`，不得回退到浏览器
- *      原生确认框 `window.confirm`。
+ *      原生确认框 `window.confirm`；
+ *   3. 保存撞上 409 `version_conflict` 时必须失效重取拿回最新版本（否则 staleTime 内重试永远带旧
+ *      `expectedVersion`，409 死循环），并显示专用三语文案 `t.versionConflict`。
  * 来源：`docs/designs/_map.md`「操作确认 owner」；被扫描的 `EpisodeScriptsPanel.tsx` 文件头已登记同一注释禁区。
  */
 import { readFileSync } from "node:fs";
@@ -40,5 +42,13 @@ describe("EpisodeScriptsPanel", () => {
     expect(source).toContain("t.deleteEpisodeBody");
     expect(source).toContain("removeSelectedEpisode");
     expect(source).not.toContain("window.confirm");
+  });
+
+  it("handles save 409 by invalidating queries and showing the dedicated conflict copy", () => {
+    const source = readFileSync(new URL("./EpisodeScriptsPanel.tsx", import.meta.url), "utf8");
+    // 冲突分支：失效（列表与详情都拿回最新版本）+ 专用三语文案，不把裸错误码当用户文案显示。
+    expect(source).toContain('"version_conflict"');
+    expect(source).toContain("invalidate()");
+    expect(source).toContain("t.versionConflict");
   });
 });

@@ -44,7 +44,10 @@ export const RunRefSchema = z
 /** 指向特定计划修订，避免运行隐式跟随计划后续修改。 */
 export type RunRef = z.infer<typeof RunRefSchema>;
 
-/** 生产首页（I）与 Agent（C）共享的运行读取模型。 */
+/**
+ * > ⚠️ 非持久化契约：与 packages/db/src/schema.ts 对应表已漂移且当前无生产消费方；禁止用于解析数据库行。删除或收口见 2026-09-26 全仓审查台账。
+ * 生产首页（I）与 Agent（C）共享的运行读取模型。
+ */
 export const RunViewSchema = z
   .object({
     runId: PlanIdSchema,

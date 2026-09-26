@@ -39,6 +39,12 @@ describe("assets media preview consistency", () => {
     "utf8",
   );
 
+  // 2026-09-26 收敛：媒体/画幅投影的唯一 owner，页面只 import 消费。
+  const projectionOwnerSource = readFileSync(
+    fileURLToPath(new URL("../../../../lib/client/assetProjection.ts", import.meta.url)),
+    "utf8",
+  );
+
   it("delegates image and video previews to the shared uncropped viewport", () => {
     const lightbox = functionSlice(source, "function AssetLightbox");
     expect(lightbox).toContain("<SharedMediaLightbox");
@@ -60,7 +66,9 @@ describe("assets media preview consistency", () => {
 
   it("imports shared browser-safe helpers through concrete subpaths", () => {
     expect(source).not.toContain('from "@markartland/shared"');
-    expect(source).toContain('from "@markartland/shared/projectOptions"');
+    // 2026-09-26 收敛后页面不再直接 import projectOptions；素材表画幅由投影 owner 引入，
+    // 具体子路径（不走 barrel）的约定随实现迁到 owner。
+    expect(projectionOwnerSource).toContain('from "@markartland/shared/projectOptions"');
   });
 
   it("lets generated asset images and videos open the shared lightbox", () => {
@@ -130,14 +138,18 @@ describe("assets media preview consistency", () => {
   });
 
   it("regression: visual asset previews no longer branch to character or prop ratios（2026-06-23）", () => {
-    const helper = source.slice(
-      source.indexOf("function assetPreviewRatio"),
-      source.indexOf("function assetLightboxPreview"),
+    // 2026-09-26 收敛：`assetPreviewRatio` 的唯一 owner 在 lib/client/assetProjection，
+    // 断言随实现迁到 owner 文件；页面只 import 消费，不再本地定义。
+    const helper = projectionOwnerSource.slice(
+      projectionOwnerSource.indexOf("function assetPreviewRatio"),
+      projectionOwnerSource.indexOf("function groupMediaCandidates"),
     );
 
     expect(helper).toContain("assetSheetAspectForType(asset.type)");
     expect(helper).not.toContain('"4:1"');
     expect(helper).not.toContain('"1:1"');
+    expect(source).toContain('from "@/lib/client/assetProjection"');
+    expect(source).not.toContain("function assetPreviewRatio");
   });
 
   it("wires base and derived candidates into the same lightbox preview path", () => {

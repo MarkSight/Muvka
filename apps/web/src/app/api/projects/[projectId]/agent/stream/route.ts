@@ -263,271 +263,282 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       const settled = new Promise<void>((resolve) => {
         release = resolve;
       });
-      const activeTurn = agentTurnRegistry.begin({
-        projectId,
-        sessionId: session.sessionId,
-        controller: turn,
-        settled,
-      });
+      // begin 把本轮登记进注册表后，settled 就是同会话下一轮的等待目标；从 begin 到内层 try
+      // 之间的同步路径（等上一轮回滚、召回上下文、审计开 trace、会话与转写落库）都可能抛错，
+      // 抛错若不收尾：audit 监听器永久挂在会话上、registry 条目永不 finish、settled 永不
+      // resolve——同会话下一个 POST 会无限等它的 settled，会话直到进程重启都卡死。外层
+      // finally 兜底：任何异常路径都退订已挂的监听器并结算本轮（finish/release 重复调用无害）。
+      let unsubscribeAudit: (() => void) | undefined;
+      try {
+        const activeTurn = agentTurnRegistry.begin({
+          projectId,
+          sessionId: session.sessionId,
+          controller: turn,
+          settled,
+        });
 
-      // 会话是按对话共享的：必须等被 abort 的那一轮回滚完再开自己的，否则两份历史会互相覆盖。
-      await activeTurn.previous?.settled.catch(() => {});
-      if (turn.signal.aborted) {
-        agentTurnRegistry.finish(projectId, session.sessionId, turn);
-        release();
-        return;
-      }
-      const turnId = `${session.sessionId}:${activeTurn.startedAt}`;
-      const recallOperationId = `${turnId}:recall`;
-      const projectContext = buildProjectAgentTurnContext(db, projectId, parsed.data.context, {
-        operation: {
-          actor: "user",
-          source: "api",
-          operationId: recallOperationId,
-        },
-        sessionId: session.sessionId,
-        ...(parsed.data.context?.scriptEpisodeId
-          ? { episodeId: parsed.data.context.scriptEpisodeId }
-          : {}),
-      });
-      if (!projectContext.ok) {
+        // 会话是按对话共享的：必须等被 abort 的那一轮回滚完再开自己的，否则两份历史会互相覆盖。
+        await activeTurn.previous?.settled.catch(() => {});
+        if (turn.signal.aborted) {
+          agentTurnRegistry.finish(projectId, session.sessionId, turn);
+          release();
+          return;
+        }
+        const turnId = `${session.sessionId}:${activeTurn.startedAt}`;
+        const recallOperationId = `${turnId}:recall`;
+        const projectContext = buildProjectAgentTurnContext(db, projectId, parsed.data.context, {
+          operation: {
+            actor: "user",
+            source: "api",
+            operationId: recallOperationId,
+          },
+          sessionId: session.sessionId,
+          ...(parsed.data.context?.scriptEpisodeId
+            ? { episodeId: parsed.data.context.scriptEpisodeId }
+            : {}),
+        });
+        if (!projectContext.ok) {
+          writer.write({
+            type: "data-agent_recall",
+            transient: true,
+            data: {
+              status: "failed",
+              operationId: recallOperationId,
+              turnId,
+              code: projectContext.code,
+              retryable: projectContext.retryable,
+            },
+          });
+          console.error(
+            `[agent-recall] operation=${recallOperationId} code=${projectContext.code} retryable=${projectContext.retryable}`,
+          );
+          agentTurnRegistry.finish(projectId, session.sessionId, turn);
+          release();
+          return;
+        }
         writer.write({
           type: "data-agent_recall",
           transient: true,
           data: {
-            status: "failed",
+            status: "ready",
             operationId: recallOperationId,
             turnId,
-            code: projectContext.code,
-            retryable: projectContext.retryable,
+            tokenBudget: projectContext.value.recall.tokenBudget,
+            estimatedTokens: projectContext.value.recall.estimatedTokens,
+            truncatedCount: projectContext.value.recall.truncatedCount,
+            unavailableCount: projectContext.value.recall.unavailableCount,
+            counts: projectContext.value.recall.counts,
+            archiveState: projectContext.value.recall.archiveState,
+            sources: projectContext.value.recall.entries.map((entry) => ({
+              source: entry.source,
+              sourceId: entry.sourceId,
+              sourceLabel: entry.sourceLabel,
+              estimatedTokens: entry.estimatedTokens,
+            })),
           },
         });
-        console.error(
-          `[agent-recall] operation=${recallOperationId} code=${projectContext.code} retryable=${projectContext.retryable}`,
-        );
-        agentTurnRegistry.finish(projectId, session.sessionId, turn);
-        release();
-        return;
-      }
-      writer.write({
-        type: "data-agent_recall",
-        transient: true,
-        data: {
-          status: "ready",
-          operationId: recallOperationId,
-          turnId,
-          tokenBudget: projectContext.value.recall.tokenBudget,
-          estimatedTokens: projectContext.value.recall.estimatedTokens,
-          truncatedCount: projectContext.value.recall.truncatedCount,
-          unavailableCount: projectContext.value.recall.unavailableCount,
-          counts: projectContext.value.recall.counts,
-          archiveState: projectContext.value.recall.archiveState,
-          sources: projectContext.value.recall.entries.map((entry) => ({
-            source: entry.source,
-            sourceId: entry.sourceId,
-            sourceLabel: entry.sourceLabel,
-            estimatedTokens: entry.estimatedTokens,
-          })),
-        },
-      });
-      // 为这一轮开审计 trace：本轮做的一切（llm.ts 的模型调用、经审计状态访问的读写、下面的会话
-      // 事件）都汇到这一个 traceId 上。
-      const auditTrace = auditOwner.openTrace({
-        kind: "chat_turn",
-        projectId,
-        sessionId: session.sessionId,
-        userText: lastText,
-        model: effectiveModel ?? undefined,
-        skillsAvailable: safeListSkillNames(),
-      });
-      const auditTurn = createAuditTurnListener(auditOwner, auditTrace);
-      const unsubscribeAudit = session.subscribe(auditTurn.listener);
-
-      const state = createAgentStreamWriterState();
-      const persistTurn = () => {
-        saveAgentSession(projectId, session.sessionId, {
-          makeActive: true,
-          firstUserText: lastText,
+        // 为这一轮开审计 trace：本轮做的一切（llm.ts 的模型调用、经审计状态访问的读写、下面的会话
+        // 事件）都汇到这一个 traceId 上。
+        const auditTrace = auditOwner.openTrace({
+          kind: "chat_turn",
+          projectId,
+          sessionId: session.sessionId,
+          userText: lastText,
+          model: effectiveModel ?? undefined,
+          skillsAvailable: safeListSkillNames(),
         });
-      };
-      persistTurn();
-      const transcript = beginAgentTranscriptTurn(
-        loadAgentTranscript(projectId, session.sessionId, session.visibleHistory()),
-        {
-          turnId,
-          content: lastText,
-          startedAt: activeTurn.startedAt,
-          experimental_attachments: transcriptAttachments,
-        },
-      );
-      const transcriptPersistence = createAgentTranscriptPersistence({
-        initial: transcript,
-        save: (snapshot) => {
-          try {
-            saveAgentTranscript(projectId, session.sessionId, snapshot);
-          } catch (error) {
-            console.error("[agent-stream] agent transcript persistence failed:", error);
-          }
-        },
-      });
-      transcriptPersistence.flush();
-      // 把进行中的标记文档镜像到各自面板。桥接一看到新剧集号的 <scriptItem> 开标签就立刻建
-      // 骨架行，让这一轮的流 key 用真实 id 而不是 ep#N 占位符——下游按真实 id 订阅的面板
-      // 才能在 message-end 的正式落库之前就显示流式输出。
-      const docBridge = createAgentDocStreamBridge({
-        projectId,
-        userText: lastText,
-        surfaceScriptEpisodeId: parsed.data.context?.scriptEpisodeId,
-        onEpisodeNeeded: (episode) => {
-          try {
-            return ensureEpisodeSkeleton(projectId, episode);
-          } catch (err) {
-            console.error("[agent-stream] ensureEpisodeSkeleton failed:", err);
-            return null;
-          }
-        },
-        // 已经在前几轮建过的剧集：只把 ep#N 翻成真实 id，不再建行。
-        onResolveEpisode: (episode) => {
-          try {
-            return resolveEpisodeId(projectId, episode);
-          } catch (err) {
-            console.error("[agent-stream] resolveEpisodeId failed:", err);
-            return null;
-          }
-        },
-      });
-      const storyboardBridge = createAgentStoryboardStreamBridge({ projectId });
-      let assistantText = "";
-      const handler = (event: SessionEvent) => {
-        if (event.type === "skill_started") {
-          docBridge.startSkill(event.skillName);
-        }
-        if (event.type === "assistant_delta") {
-          assistantText += event.text;
-          // 文档流镜像属于尽力而为：它出错绝不能让整轮失败。
-          try {
-            docBridge.feed(assistantText);
-          } catch (err) {
-            console.error("[agent-stream] agent doc stream bridge failed:", err);
-          }
-        }
-        if (event.type === "tool_call") {
-          docBridge.feedToolCall(event.call);
-          storyboardBridge.feedToolCall(event.call);
-        }
-        if (event.type === "tool_result") {
-          docBridge.settleToolResult(event.callId, event.result);
-          storyboardBridge.settleToolResult(event.callId, event.result);
-        }
-        const decision = STREAM_EVENT_ROUTE_DECISIONS[event.type];
-        if (event.type !== "usage") {
-          transcriptPersistence.record(
-            event,
-            event.type === "tool_result"
-              ? { displayToolResult: truncateAgentResult(event.result) }
-              : {},
-          );
-        }
-        // 先记进实时缓冲再写流：这样中途重连的客户端能回放到它连上之前的所有事件。
-        if (decision !== "ignore") agentTurnRegistry.record(projectId, session.sessionId, event);
-        if (event.type === "turn_started") persistTurn();
-        writeAgentStreamEvent(writer, event, state, { projectId, sessionId: session.sessionId });
-      };
-      const unsubscribe = session.subscribe(handler);
-      let usagePersisted = false;
-      const persistUsage = () => {
-        if (usagePersisted) return;
-        usagePersisted = true;
-        const usage = agentUsageAnnotation(state, db, projectId, effectiveModel ?? undefined);
-        transcriptPersistence.record({ type: "usage", usage: state.totals }, { usage });
-      };
+        const auditTurn = createAuditTurnListener(auditOwner, auditTrace);
+        unsubscribeAudit = session.subscribe(auditTurn.listener);
 
-      try {
-        await auditOwner.runInTrace(auditTrace, () =>
-          session.send(text, {
-            signal: turn.signal,
-            context: projectContext.value.text,
-            files: agentFiles,
-            model: effectiveModel ?? undefined,
-            effort: parsed.data.effort,
-            surface: workflowSurfaceFromStage(parsed.data.context?.stage),
-            scriptEpisodeId: parsed.data.context?.scriptEpisodeId,
+        const state = createAgentStreamWriterState();
+        const persistTurn = () => {
+          saveAgentSession(projectId, session.sessionId, {
+            makeActive: true,
+            firstUserText: lastText,
+          });
+        };
+        persistTurn();
+        const transcript = beginAgentTranscriptTurn(
+          loadAgentTranscript(projectId, session.sessionId, session.visibleHistory()),
+          {
             turnId,
-          }),
+            content: lastText,
+            startedAt: activeTurn.startedAt,
+            experimental_attachments: transcriptAttachments,
+          },
         );
-        persistTurn();
-        persistUsage();
-        if (transcriptPersistence.snapshot().turn?.state === "waiting_input") {
-          transcriptPersistence.flush();
-        } else {
-          transcriptPersistence.finish({ state: "completed", finishedAt: Date.now() });
-          const completedTranscript = transcriptPersistence.snapshot();
-          const completedTail = completedTranscript.messages.at(-1);
-          const persistedAssistantText =
-            completedTail?.role === "assistant" ? completedTail.content : "";
-          triggerDecisionCandidateExtraction({
-            db,
-            projectId,
-            sessionId: session.sessionId,
-            turnId,
-            userText: lastText,
-            assistantText: persistedAssistantText,
-            model: effectiveModel,
-          });
-        }
-        writeAgentTurnFinish(writer, state, db, projectId, effectiveModel ?? undefined);
-        // 文档已经落库了，收掉它们的实时流，让面板从流缓冲切到已提交内容。
-        docBridge.finishAll();
-        auditTurn.finalizeStreamedText();
-        auditOwner.closeTrace(auditTrace, { status: "completed" });
-      } catch (err) {
-        persistTurn();
-        persistUsage();
-        // 先把失败前已经流出的内容冲掉，截断或被中止的输出不能丢。
-        auditTurn.finalizeStreamedText();
-        if (isAbortError(err)) {
-          const reason = turn.signal.reason;
-          const cancelled =
-            reason instanceof Error && /cancelled/i.test(`${reason.name} ${reason.message}`);
-          // 稳定的错误 code，让 UI 分得清「用户取消」和「超时/供应商报错」——被 abort 的
-          // 轮次一律归为 `cancelled`（normalizeSdkErrorCode 优先看 abort 信号）。
-          const errorCode = normalizeSdkErrorCode(err, true);
-          transcriptPersistence.finish({
-            state: cancelled ? "cancelled" : "interrupted",
-            finishedAt: Date.now(),
-            errorCode,
-          });
-          // 被顶掉或被取消的轮次也会留下它已写下的内容，照样收尾。
+        const transcriptPersistence = createAgentTranscriptPersistence({
+          initial: transcript,
+          save: (snapshot) => {
+            try {
+              saveAgentTranscript(projectId, session.sessionId, snapshot);
+            } catch (error) {
+              console.error("[agent-stream] agent transcript persistence failed:", error);
+            }
+          },
+        });
+        transcriptPersistence.flush();
+        // 把进行中的标记文档镜像到各自面板。桥接一看到新剧集号的 <scriptItem> 开标签就立刻建
+        // 骨架行，让这一轮的流 key 用真实 id 而不是 ep#N 占位符——下游按真实 id 订阅的面板
+        // 才能在 message-end 的正式落库之前就显示流式输出。
+        const docBridge = createAgentDocStreamBridge({
+          projectId,
+          userText: lastText,
+          surfaceScriptEpisodeId: parsed.data.context?.scriptEpisodeId,
+          onEpisodeNeeded: (episode) => {
+            try {
+              return ensureEpisodeSkeleton(projectId, episode);
+            } catch (err) {
+              console.error("[agent-stream] ensureEpisodeSkeleton failed:", err);
+              return null;
+            }
+          },
+          // 已经在前几轮建过的剧集：只把 ep#N 翻成真实 id，不再建行。
+          onResolveEpisode: (episode) => {
+            try {
+              return resolveEpisodeId(projectId, episode);
+            } catch (err) {
+              console.error("[agent-stream] resolveEpisodeId failed:", err);
+              return null;
+            }
+          },
+        });
+        const storyboardBridge = createAgentStoryboardStreamBridge({ projectId });
+        let assistantText = "";
+        const handler = (event: SessionEvent) => {
+          if (event.type === "skill_started") {
+            docBridge.startSkill(event.skillName);
+          }
+          if (event.type === "assistant_delta") {
+            assistantText += event.text;
+            // 文档流镜像属于尽力而为：它出错绝不能让整轮失败。
+            try {
+              docBridge.feed(assistantText);
+            } catch (err) {
+              console.error("[agent-stream] agent doc stream bridge failed:", err);
+            }
+          }
+          if (event.type === "tool_call") {
+            docBridge.feedToolCall(event.call);
+            storyboardBridge.feedToolCall(event.call);
+          }
+          if (event.type === "tool_result") {
+            docBridge.settleToolResult(event.callId, event.result);
+            storyboardBridge.settleToolResult(event.callId, event.result);
+          }
+          const decision = STREAM_EVENT_ROUTE_DECISIONS[event.type];
+          if (event.type !== "usage") {
+            transcriptPersistence.record(
+              event,
+              event.type === "tool_result"
+                ? { displayToolResult: truncateAgentResult(event.result) }
+                : {},
+            );
+          }
+          // 先记进实时缓冲再写流：这样中途重连的客户端能回放到它连上之前的所有事件。
+          if (decision !== "ignore") agentTurnRegistry.record(projectId, session.sessionId, event);
+          if (event.type === "turn_started") persistTurn();
+          writeAgentStreamEvent(writer, event, state, { projectId, sessionId: session.sessionId });
+        };
+        const unsubscribe = session.subscribe(handler);
+        let usagePersisted = false;
+        const persistUsage = () => {
+          if (usagePersisted) return;
+          usagePersisted = true;
+          const usage = agentUsageAnnotation(state, db, projectId, effectiveModel ?? undefined);
+          transcriptPersistence.record({ type: "usage", usage: state.totals }, { usage });
+        };
+
+        try {
+          await auditOwner.runInTrace(auditTrace, () =>
+            session.send(text, {
+              signal: turn.signal,
+              context: projectContext.value.text,
+              files: agentFiles,
+              model: effectiveModel ?? undefined,
+              effort: parsed.data.effort,
+              surface: workflowSurfaceFromStage(parsed.data.context?.stage),
+              scriptEpisodeId: parsed.data.context?.scriptEpisodeId,
+              turnId,
+            }),
+          );
+          persistTurn();
+          persistUsage();
+          if (transcriptPersistence.snapshot().turn?.state === "waiting_input") {
+            transcriptPersistence.flush();
+          } else {
+            transcriptPersistence.finish({ state: "completed", finishedAt: Date.now() });
+            const completedTranscript = transcriptPersistence.snapshot();
+            const completedTail = completedTranscript.messages.at(-1);
+            const persistedAssistantText =
+              completedTail?.role === "assistant" ? completedTail.content : "";
+            triggerDecisionCandidateExtraction({
+              db,
+              projectId,
+              sessionId: session.sessionId,
+              turnId,
+              userText: lastText,
+              assistantText: persistedAssistantText,
+              model: effectiveModel,
+            });
+          }
+          writeAgentTurnFinish(writer, state, db, projectId, effectiveModel ?? undefined);
+          // 文档已经落库了，收掉它们的实时流，让面板从流缓冲切到已提交内容。
           docBridge.finishAll();
-          storyboardBridge.failAll("turn_interrupted");
-          auditOwner.closeTrace(auditTrace, {
-            status: cancelled ? "cancelled" : "interrupted",
-          });
-        } else {
-          const errorMessage = err instanceof Error ? err.message : "agent_error";
-          const errorCode = normalizeSdkErrorCode(err, false);
-          transcriptPersistence.finish({
-            state: "failed",
-            finishedAt: Date.now(),
-            error: errorMessage,
-            errorCode,
-          });
-          docBridge.failAll(errorMessage);
-          storyboardBridge.failAll(errorMessage);
-          auditOwner.closeTrace(auditTrace, {
-            status: "failed",
-            error: errorMessage,
-          });
-          throw err;
+          auditTurn.finalizeStreamedText();
+          auditOwner.closeTrace(auditTrace, { status: "completed" });
+        } catch (err) {
+          persistTurn();
+          persistUsage();
+          // 先把失败前已经流出的内容冲掉，截断或被中止的输出不能丢。
+          auditTurn.finalizeStreamedText();
+          if (isAbortError(err)) {
+            const reason = turn.signal.reason;
+            const cancelled =
+              reason instanceof Error && /cancelled/i.test(`${reason.name} ${reason.message}`);
+            // 稳定的错误 code，让 UI 分得清「用户取消」和「超时/供应商报错」——被 abort 的
+            // 轮次一律归为 `cancelled`（normalizeSdkErrorCode 优先看 abort 信号）。
+            const errorCode = normalizeSdkErrorCode(err, true);
+            transcriptPersistence.finish({
+              state: cancelled ? "cancelled" : "interrupted",
+              finishedAt: Date.now(),
+              errorCode,
+            });
+            // 被顶掉或被取消的轮次也会留下它已写下的内容，照样收尾。
+            docBridge.finishAll();
+            storyboardBridge.failAll("turn_interrupted");
+            auditOwner.closeTrace(auditTrace, {
+              status: cancelled ? "cancelled" : "interrupted",
+            });
+          } else {
+            const errorMessage = err instanceof Error ? err.message : "agent_error";
+            const errorCode = normalizeSdkErrorCode(err, false);
+            transcriptPersistence.finish({
+              state: "failed",
+              finishedAt: Date.now(),
+              error: errorMessage,
+              errorCode,
+            });
+            docBridge.failAll(errorMessage);
+            storyboardBridge.failAll(errorMessage);
+            auditOwner.closeTrace(auditTrace, {
+              status: "failed",
+              error: errorMessage,
+            });
+            throw err;
+          }
+        } finally {
+          transcriptPersistence.flush();
+          unsubscribe();
+          // 兜底：如果没有任何分支关掉 trace，这里按 interrupted 关掉，别让它一直挂在 running 上。
+          auditOwner.closeTrace(auditTrace, { status: "interrupted" });
+          agentTurnRegistry.finish(projectId, session.sessionId, turn);
+          idle.touch();
+          release();
         }
       } finally {
-        transcriptPersistence.flush();
-        unsubscribe();
-        unsubscribeAudit();
-        // 兜底：如果没有任何分支关掉 trace，这里按 interrupted 关掉，别让它一直挂在 running 上。
-        auditOwner.closeTrace(auditTrace, { status: "interrupted" });
+        unsubscribeAudit?.();
         agentTurnRegistry.finish(projectId, session.sessionId, turn);
-        idle.touch();
         release();
       }
     },

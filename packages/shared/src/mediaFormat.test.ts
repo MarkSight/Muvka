@@ -84,12 +84,7 @@ describe("sortAspects (B2)", () => {
   });
 
   it("keeps unknown aspects after known ones, in original relative order", () => {
-    expect(sortAspects(["5:7", "16:9", "2:3", "9:16"])).toEqual([
-      "16:9",
-      "9:16",
-      "2:3",
-      "5:7",
-    ]);
+    expect(sortAspects(["5:7", "16:9", "2:3", "9:16"])).toEqual(["16:9", "9:16", "2:3", "5:7"]);
   });
 
   it("puts adaptive first when present, ahead of all known aspects", () => {

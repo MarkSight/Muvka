@@ -11,7 +11,8 @@
  * 分「全部通过」与分组列表两种；绑定为空显示空态。
  * 响应式：策略两列、绑定三列从 `sm` 断点起生效，窄屏堆叠。动画：无。
  * 不变量：保存策略必须带 `expectedVersion`（读到的 `continuity.version`，服务端按它做 compare-and-set），
- * 版本不一致时服务端返回 409，界面提示操作失败并保留用户当前选择，由用户重试。
+ * 版本不一致时服务端返回 409：失效 continuity 键拿回最新版本号（否则 staleTime 内重试永远带旧版本，
+ * 409 死循环），界面显示版本冲突专用三语文案；本地草稿（策略/档位选择）不自动覆盖，由用户核对后重存。
  */
 
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -134,6 +135,13 @@ export function ContinuityPanel({
       setIsEditing(false);
       refresh();
     },
+    onError: (error) => {
+      if (error instanceof Error && error.message === "version_conflict") {
+        // 409 = 策略在别的会话被更新。失效本键拿回最新版本号，重试才不会一直带旧 expectedVersion；
+        // 本地草稿不自动覆盖（编辑中不回填由上方 useEffect 保证），用户核对后再保存。
+        queryClient.invalidateQueries({ queryKey: key });
+      }
+    },
   });
   const createBinding = useMutation({
     // 绑定写入是 upsert（同「剧集 + 角色」一行），所以重复提交不会产生第二行；成功后清空输入框。
@@ -168,6 +176,9 @@ export function ContinuityPanel({
   const data = continuity.data?.continuity;
   const result = audit.data?.audit;
   if (!data || !result) return null;
+  // 保存撞上 409 时用版本冲突的专用可行动文案；其余失败仍显示通用操作失败。
+  const saveVersionConflict =
+    saveSettings.error instanceof Error && saveSettings.error.message === "version_conflict";
   // 与读到的值比较：没改动时保存按钮禁用，避免无意义写入（服务端对「两个字段都没变」也只是回读）。
   const isDirty = policy !== data.policy || enforcement !== data.enforcement;
 
@@ -189,7 +200,7 @@ export function ContinuityPanel({
 
       {(saveSettings.isError || createBinding.isError || deleteBinding.isError) && (
         <p role="alert" className="text-sm text-status-danger-fg">
-          {t.operationFailed}
+          {saveVersionConflict ? t.versionConflict : t.operationFailed}
         </p>
       )}
       <div className="grid gap-3 sm:grid-cols-2">

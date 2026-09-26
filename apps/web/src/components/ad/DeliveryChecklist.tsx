@@ -3,9 +3,9 @@
  *
  * UI owner：广告生产页的「交付」页签（`app/p/[projectId]/production/page.tsx`）。
  * 数据来源：只读 `/api/projects/<项目 id>/workspaces/delivery/versions`，取响应里的 `deliveries`；
- * 字段缺失按空列表处理，请求失败与真的没有交付物都落成空态提示。
- * 渲染状态：loading、empty、列表；没有单独的错误态。
- * 已知未接：两个导出按钮（批量与单条）当前只有外观，没有点击动作，点了不会有导出。
+ * 字段缺失按空列表处理，请求失败走错误态提示与重试按钮，不再落成空态。
+ * 渲染状态：loading、error、empty、列表。
+ * 已知未接：两个导出按钮（批量与单条）没有导出实现，禁用并提示「未开放」，点了不会有动作。
  * 响应式：单列列表，不做断点分叉；无动画。
  */
 "use client";
@@ -52,6 +52,13 @@ export function DeliveryChecklist({ projectId }: { projectId: string }) {
 
       {data.isLoading ? (
         <div className="panel p-4 text-sm text-zinc-500">{t.loading}</div>
+      ) : data.isError ? (
+        <div className="panel flex items-center justify-between gap-2 p-4">
+          <span className="text-sm text-status-danger-fg">{t.operationFailed}</span>
+          <button type="button" className="btn-ghost btn-xs" onClick={() => void data.refetch()}>
+            {t.retry}
+          </button>
+        </div>
       ) : items.length === 0 ? (
         <div className="panel space-y-3 p-4">
           <p className="text-sm text-zinc-500">{t.empty}</p>
@@ -64,7 +71,12 @@ export function DeliveryChecklist({ projectId }: { projectId: string }) {
               {approvedCount}/{items.length} approved
             </span>
             {approvedCount > 0 && (
-              <button type="button" className="btn text-xs">
+              <button
+                type="button"
+                className="btn text-xs"
+                disabled
+                title={t.deliveryExportNotAvailable}
+              >
                 <Download size={12} />
                 {t.adExportAll}
               </button>
@@ -92,7 +104,12 @@ export function DeliveryChecklist({ projectId }: { projectId: string }) {
                 </div>
                 <StateChip state={item.state} />
                 {item.state === "approved" && item.outputPath && (
-                  <button type="button" className="btn-ghost shrink-0 text-xs">
+                  <button
+                    type="button"
+                    className="btn-ghost shrink-0 text-xs"
+                    disabled
+                    title={t.deliveryExportNotAvailable}
+                  >
                     <Download size={12} />
                     {t.adExportDelivery}
                   </button>

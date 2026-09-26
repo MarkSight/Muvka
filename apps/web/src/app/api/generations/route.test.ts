@@ -68,6 +68,9 @@ db.insert(providerConfigs)
 // D-004：提交会冻结 comfy workflow 绑定，所以每条 profile 钉住的 workflow id 都得有对应行
 // （相当于一个已注册的部署），否则选型解析不出来。
 const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@markartland/providers");
+const { CREATION_GENERATION_PROFILE_REGISTRY } = await import(
+  "@/lib/server/creationGenerationRegistry"
+);
 db.insert((await import("@markartland/db")).comfyApiFiles)
   .values(
     (
@@ -288,10 +291,10 @@ describe("POST /api/generations", () => {
       };
     };
     expect(body.error).toBe("capability_conflict");
-    // 解析器的失败形状原样转发：冻结注册表里每条 profile 都有一条明细，全部被拒
-    // （1 条图片 + 3 条 H3 视频，所以长度是 4）。
+    // 解析器的失败形状原样转发：冻结注册表里每条 profile 都有一条明细，全部被拒。
+    // 长度必须等于目录 profile 数（2026-09 扩容后 9；写死数字会随目录演进假红）。
     expect(body.conflicts.ok).toBe(false);
-    expect(body.conflicts.conflicts).toHaveLength(4);
+    expect(body.conflicts.conflicts).toHaveLength(CREATION_GENERATION_PROFILE_REGISTRY.length);
     const codes = body.conflicts.conflicts.flatMap((entry) =>
       entry.conflicts.map((conflict) => conflict.code),
     );

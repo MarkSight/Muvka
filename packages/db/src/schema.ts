@@ -2686,7 +2686,7 @@ export const productionEvents = sqliteTable(
     runId: text("run_id")
       .notNull()
       .references(() => productionRuns.id),
-    /** run 内自增序号，从 0 起。 */
+    /** run 内自增序号，从 1 起；runId+seq 唯一。 */
     seq: integer("seq").notNull(),
     /** 事件类型。 */
     type: text("type").notNull(),

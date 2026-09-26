@@ -46,7 +46,10 @@ describe("task submission owner", () => {
     expect(taskSubmissionErrorMessage(new Error("invalid_input"), t)).toContain(
       "missing required input",
     );
-    expect(taskSubmissionErrorMessage(new Error("Failed to fetch"), t)).toContain("Network error");
+    // api() 的网络失败契约是稳定码 network_unreachable（api.ts:55），不再是浏览器原文。
+    expect(taskSubmissionErrorMessage(new Error("network_unreachable"), t)).toContain(
+      "Network error",
+    );
   });
 
   it.each([
@@ -63,8 +66,40 @@ describe("task submission owner", () => {
     expect(failureMessage({ code }, t)).toBe((t as Record<string, string>)[key]);
   });
 
+  // 派生客户端（generationDeriveClient）与模板派生路由抛出的 owner 失败码都要落到字典文案，
+  // 不再把稳定码原样露给用户；码表逐一核对过三个 derive 路由，不臆造。
+  it.each([
+    ["source_not_found", "errSourceNotFound"],
+    ["invalid_relation", "errInvalidRelation"],
+    ["invalid_transition", "errInvalidTransition"],
+    ["invalid_recipe", "errInvalidRecipe"],
+    ["capability_conflict", "errCapabilityConflict"],
+    ["workflow_missing", "errWorkflowMissing"],
+    ["idempotency_conflict", "errIdempotencyConflict"],
+    ["input_version_missing", "errInputVersionUnavailable"],
+    ["input_version_forbidden", "errInputVersionUnavailable"],
+    ["source_media_missing", "errSourceMediaMissing"],
+  ] as const)("maps derive owner failure code %s", (code, key) => {
+    const t = {
+      errSourceNotFound: "source-not-found-localized",
+      errInvalidRelation: "invalid-relation-localized",
+      errInvalidTransition: "invalid-transition-localized",
+      errInvalidRecipe: "invalid-recipe-localized",
+      errCapabilityConflict: "capability-conflict-localized",
+      errWorkflowMissing: "workflow-missing-localized",
+      errIdempotencyConflict: "idempotency-conflict-localized",
+      errInputVersionUnavailable: "input-version-localized",
+      errSourceMediaMissing: "source-media-localized",
+    } as never;
+    expect(taskSubmissionErrorMessage(new Error(code), t)).toBe((t as Record<string, string>)[key]);
+  });
+
   it("formats batch failures without exposing empty objects", () => {
+    const t = { operationFailed: "Operation failed." } as never;
     expect(failureMessage({ targetId: "track-1", code: "prompt_failed" })).toBe("prompt_failed");
+    // 有字典上下文时空失败回落三语兜底，不再显示英文 "Failed" 字面量（规范 §5）。
+    expect(failureMessage({}, t)).toBe("Operation failed.");
+    // 省略 t 的旧形状仅供既有兼容测试，仍回落原文链。
     expect(failureMessage({})).toBe("Failed");
   });
 });

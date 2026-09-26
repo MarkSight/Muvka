@@ -20,6 +20,7 @@
 
 import { createHash } from "node:crypto";
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   comfyApiFiles,
   modelBindings,
@@ -40,6 +41,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { repairInvalidDefaultModelBindings } from "../defaultModels";
 import {
   hydrateProviderConfig,
+  mergeProviderInputValues,
   providerInputValuesFingerprint,
   sealProviderInputValues,
 } from "../secrets";
@@ -73,7 +75,7 @@ export class MissingRequiredProviderInputs extends Error {
  * 与内置定义同级，走同一套封存、掩码与必填检查。
  */
 export function upsertProviderConfig(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   def: ProviderDef,
   patch: {
     enabled?: boolean;
@@ -106,6 +108,18 @@ export function upsertProviderConfig(
     const beforeFingerprint = providerInputValuesFingerprint(
       hydrateProviderConfig({ inputValues: existing.inputValues }).inputValues,
     );
+    // 校验必须先于封存：`sealProviderInputValues` 会把明文写进密钥文件（不随事务回滚），
+    // 缺必填项就直接失败，别让被拒的提交留下孤儿明文。
+    if (savingValues) {
+      const merged = mergeProviderInputValues({
+        configId: existing.id,
+        def,
+        existing: existing.inputValues,
+        submitted: patch.inputValues ?? {},
+        clearKeys: patch.clearKeys,
+      });
+      assertRequiredInputs(def, merged.values, patch.clearKeys);
+    }
     const inputValues = savingValues
       ? sealProviderInputValues({
           configId: existing.id,
@@ -115,7 +129,6 @@ export function upsertProviderConfig(
           clearKeys: patch.clearKeys,
         })
       : undefined;
-    if (inputValues !== undefined) assertRequiredInputs(def, inputValues, patch.clearKeys);
     // 凭证变了、或调用方动了启用开关，都要作废已存的连通性测试结论：旧结论不能继续给
     // 新值或新状态背书。
     const credentialsChanged =
@@ -136,6 +149,16 @@ export function upsertProviderConfig(
       .run();
   } else {
     const id = configId ?? newId("pcf");
+    // 与上行分支同理：必填校验先于封存，缺必填项时不写密钥文件。
+    if (savingValues) {
+      const merged = mergeProviderInputValues({
+        configId: id,
+        def,
+        submitted: patch.inputValues ?? {},
+        clearKeys: patch.clearKeys,
+      });
+      assertRequiredInputs(def, merged.values, patch.clearKeys);
+    }
     const inputValues = savingValues
       ? sealProviderInputValues({
           configId: id,
@@ -144,7 +167,6 @@ export function upsertProviderConfig(
           clearKeys: patch.clearKeys,
         })
       : {};
-    if (savingValues) assertRequiredInputs(def, inputValues, patch.clearKeys);
     db.insert(providerConfigs)
       .values({
         id,
@@ -444,8 +466,10 @@ export function createPersonalProviderDefinition(
         updatedAt: timestamp,
       })
       .run();
+    // 凭证行必须经 tx 写进同一个事务：经外层 db 写会让这行逃出事务，回滚时留下
+    // 没有定义行的孤儿凭证（对照 mediaVersionCommands 的同款写法）。
     upsertProviderConfig(
-      db,
+      tx,
       definition,
       {
         enabled: input.enabled ?? false,

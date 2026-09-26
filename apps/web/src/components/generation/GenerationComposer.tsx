@@ -118,31 +118,31 @@ export interface GenerationComposerProps {
   onUpload?: (files: FileList | null) => void;
   /** 父级的上传进行中——等待期间禁用选择器。 */
   uploadPending?: boolean;
-    /**
-     * 20260925 工具栏重设计：父级持有的 `GET /api/me/catalog` 模型行——旧下拉通路，仅为仍按原始模型
-     * 列表驱动下拉的调用方保留；模型选择的正主是下面的 `catalogFamilies`。
-     */
-    modelOptions?: readonly ComposerModelOption[];
-    /**
-     * 20260926 模型选择器重设计：父级持有的目录条目，由 composer 聚合成每个模型族一行
-     * （"MiniMax H3" / "ComfyUI 图像" / "Seedance 2.5"），原始 profile id 不会出现在触发器上。
-     * 传入 + `onSelectModelFamily` 是拥有模型选择权的受支持方式；缺省时回退 `modelOptions`。
-     *
-     * 20260926 可见性规则：传「可见子集」（`visibleCreationCatalog` 过滤后的）——只含启用的连接。
-     * 父级的配方逻辑（启动/校准/能力投影）必须喂同一份过滤后的列表，触发器与菜单才不会各说各话，
-     * 被禁用的模型既不会被提供也不会被钉住。
-     */
-    catalogFamilies?: readonly CreationModelCatalogEntry[];
-    /**
-     * 选中一个模型族——由父级应用（`applyFamily`）：只有父级能重新钉住服务当前模式的 profile，
-     * 并让输出规格随族收敛。
-     */
-    onSelectModelFamily?: (familyId: string) => void;
-    /**
-     * 父级持有的库素材（`GET /api/creation/assets` 分页），由工具条的 @ 菜单提供；缺失时菜单里只有空态
-     * 提示，按钮仍在。
-     */
-    referenceOptions?: readonly ComposerReferenceOption[];
+  /**
+   * 20260925 工具栏重设计：父级持有的 `GET /api/me/catalog` 模型行——旧下拉通路，仅为仍按原始模型
+   * 列表驱动下拉的调用方保留；模型选择的正主是下面的 `catalogFamilies`。
+   */
+  modelOptions?: readonly ComposerModelOption[];
+  /**
+   * 20260926 模型选择器重设计：父级持有的目录条目，由 composer 聚合成每个模型族一行
+   * （"MiniMax H3" / "ComfyUI 图像" / "Seedance 2.5"），原始 profile id 不会出现在触发器上。
+   * 传入 + `onSelectModelFamily` 是拥有模型选择权的受支持方式；缺省时回退 `modelOptions`。
+   *
+   * 20260926 可见性规则：传「可见子集」（`visibleCreationCatalog` 过滤后的）——只含启用的连接。
+   * 父级的配方逻辑（启动/校准/能力投影）必须喂同一份过滤后的列表，触发器与菜单才不会各说各话，
+   * 被禁用的模型既不会被提供也不会被钉住。
+   */
+  catalogFamilies?: readonly CreationModelCatalogEntry[];
+  /**
+   * 选中一个模型族——由父级应用（`applyFamily`）：只有父级能重新钉住服务当前模式的 profile，
+   * 并让输出规格随族收敛。
+   */
+  onSelectModelFamily?: (familyId: string) => void;
+  /**
+   * 父级持有的库素材（`GET /api/creation/assets` 分页），由工具条的 @ 菜单提供；缺失时菜单里只有空态
+   * 提示，按钮仍在。
+   */
+  referenceOptions?: readonly ComposerReferenceOption[];
   /** 把一个库素材加成草稿参考；角色推断留在父级。 */
   onAddReference?: (asset: ComposerReferenceOption) => void;
 }
@@ -160,24 +160,24 @@ interface ComposerChipSelectProps {
   bare?: boolean;
 }
 
-  /**
-   * 20260926 图片规格对齐即梦: K ladder tiers carry their quality prefix —
-   * `标清 1.5K` / `高清 2K` / `超清 4K` (reference panel); tiers outside the
-   * ladder render verbatim.
-   */
-  function resolutionOptionLabel(resolution: string, t: Dict): string {
-    const quality = resolutionTierQuality(resolution);
-    if (quality === "standard") return `${t.generationComposerResolutionStandard} ${resolution}`;
-    if (quality === "hd") return `${t.generationComposerResolutionHd} ${resolution}`;
-    if (quality === "uhd") return `${t.generationComposerResolutionUhd} ${resolution}`;
-    return resolution;
-  }
+/**
+ * 20260926 图片规格对齐即梦: K ladder tiers carry their quality prefix —
+ * `标清 1.5K` / `高清 2K` / `超清 4K` (reference panel); tiers outside the
+ * ladder render verbatim.
+ */
+function resolutionOptionLabel(resolution: string, t: Dict): string {
+  const quality = resolutionTierQuality(resolution);
+  if (quality === "standard") return `${t.generationComposerResolutionStandard} ${resolution}`;
+  if (quality === "hd") return `${t.generationComposerResolutionHd} ${resolution}`;
+  if (quality === "uhd") return `${t.generationComposerResolutionUhd} ${resolution}`;
+  return resolution;
+}
 
-  /**
-   * 紧凑的规格选择器（D-009/D-010、D4）：原生 select 做成胶囊 chip，保留真实表单控件语义、键盘导航与
-   * 可访问性。
-   */
-  function ComposerChipSelect(props: ComposerChipSelectProps) {
+/**
+ * 紧凑的规格选择器（D-009/D-010、D4）：原生 select 做成胶囊 chip，保留真实表单控件语义、键盘导航与
+ * 可访问性。
+ */
+function ComposerChipSelect(props: ComposerChipSelectProps) {
   return (
     <label
       className={`generation-composer-chip generation-composer-chip-select${props.bare ? " generation-composer-chip-bare" : ""}`}
@@ -736,12 +736,12 @@ export function GenerationComposer(props: GenerationComposerProps) {
             )}
           </ComposerMenu>
 
-            {/*
-             * #3：模型下拉——每个模型族一行（"MiniMax H3"、"ComfyUI 图像"、"Seedance 2.5"），
-             * 绝不按能力 profile 一行（20260926 反馈：只有总称，不出现
-             * `comfyui:comfyui-minimax-h3-configa-…` 这种长串）。选族是父级的事（`applyFamily`），
-             * 由它为当前模式钉住族的 profile。没有配置时触发器和菜单里都渲染 暂无模型。
-             */}
+          {/*
+           * #3：模型下拉——每个模型族一行（"MiniMax H3"、"ComfyUI 图像"、"Seedance 2.5"），
+           * 绝不按能力 profile 一行（20260926 反馈：只有总称，不出现
+           * `comfyui:comfyui-minimax-h3-configa-…` 这种长串）。选族是父级的事（`applyFamily`），
+           * 由它为当前模式钉住族的 profile。没有配置时触发器和菜单里都渲染 暂无模型。
+           */}
           <ComposerMenu
             id="model"
             ariaLabel={t.generationComposerModelPolicyLabel}
@@ -1248,7 +1248,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
         </button>
       </div>
 
-        {/* D-009：提交前的预期结果摘要已下线（20260926 反馈），提交结果渲染成紧凑的行内提示。 */}
+      {/* D-009：提交前的预期结果摘要已下线（20260926 反馈），提交结果渲染成紧凑的行内提示。 */}
       {props.submitError === "failed" && (
         <p
           className="generation-composer-submit-error field-error"

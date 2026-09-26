@@ -46,6 +46,7 @@ import {
   promptButtonLabel,
   taskButtonState,
 } from "@/lib/client/taskButtons";
+import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import {
   invalidateTaskSubmissionQueries,
   taskSubmissionErrorMessage,
@@ -612,7 +613,7 @@ export function InfiniteCanvas({
       }>(`/api/projects/${projectId}/canvas/${episodeId}`),
   });
   const tasksQ = useQuery({
-    queryKey: ["tasks", projectId],
+    queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: activeCanvasTasksRefetch,
   });

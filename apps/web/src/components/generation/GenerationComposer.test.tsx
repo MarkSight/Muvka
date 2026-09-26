@@ -161,13 +161,12 @@ describe("GenerationComposer core editor (D-002 #2/#3)", () => {
     cleanup();
   });
 
-  it("renders the expected-result summary line", () => {
+  it("renders the output spec reading on the spec toolbar trigger", () => {
     const html = renderToStaticMarkup(<GenerationComposer {...composerProps()} />);
-    expect(html).toContain('data-generation-summary="true"');
-    // 20260925 输入卡重设计：摘要行不再重复模态/模式文案（模态已由工具栏触发器承担），改为
-    // 「输出规格 · 参考数 · 模型策略」。
-    expect(html).toContain("Expected result");
-    expect(html).toContain("2 × 1:1 · 1024x1024 · References: 0 · Auto");
+    // 20260925/26 输入卡重设计：独立摘要行删除，读数并入规格触发器（比例 · 像素 · 张数），
+    // 参考数由 @ 提及触发器与附件区承担。
+    expect(html).toContain('data-composer-trigger="spec"');
+    expect(html).toContain("1:1 · 1024x1024 · ×2");
   });
 
   it("uses only real buttons, radios and a textarea for the whole flow", () => {
@@ -179,10 +178,10 @@ describe("GenerationComposer core editor (D-002 #2/#3)", () => {
         })}
       />,
     );
-      // 20260925 工具栏重设计：下拉都是真实 button + 弹层；20260926 红线要求删除模式 chip 后，
-      // 锁定原生音频的路线（VIDEO_PROJECTION 的 text 模式）连 <select> 都不再渲染——
-      // 工具栏里只剩真实按钮。
-      expect(html).toContain("<textarea");
+    // 20260925 工具栏重设计：下拉都是真实 button + 弹层；20260926 红线要求删除模式 chip 后，
+    // 锁定原生音频的路线（VIDEO_PROJECTION 的 text 模式）连 <select> 都不再渲染——
+    // 工具栏里只剩真实按钮。
+    expect(html).toContain("<textarea");
     expect((html.match(/<button/g) ?? []).length).toBeGreaterThanOrEqual(4);
     expect((html.match(/<input /g) ?? []).length).toBeGreaterThanOrEqual(1);
     // No route strip left behind.

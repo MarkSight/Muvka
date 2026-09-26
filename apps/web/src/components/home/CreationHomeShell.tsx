@@ -85,6 +85,7 @@ import { projectSummariesQueryOptions, projectTypeDisplayName } from "@/lib/clie
 import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
 import { visibleCreationCatalog } from "@/lib/creationModelCatalog";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
+import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type {
@@ -204,6 +205,28 @@ export function notifyHomeOperationError(message: string, mergeKey: string): voi
     message: message.trim() || mergeKey,
     mergeKey,
   });
+}
+
+/**
+ * 上传单文件拒绝码的本地化名目；码表见上传路由的 `UploadResultError`。
+ *
+ * 未知的码原样返回，保证服务端新增拒绝原因时界面至少显示稳定码而不是空白。
+ */
+function uploadRejectionReason(error: string, t: Dict): string {
+  switch (error) {
+    case "unsupported_mime":
+      return t.creationHomeUploadReasonUnsupportedMime;
+    case "file_too_large":
+      return t.creationHomeUploadReasonFileTooLarge;
+    case "spoofed_mime":
+      return t.creationHomeUploadReasonSpoofedMime;
+    case "invalid_filename":
+      return t.creationHomeUploadReasonInvalidFilename;
+    case "storage_error":
+      return t.creationHomeUploadReasonStorageError;
+    default:
+      return error;
+  }
 }
 
 /** 左栏品牌位：展开时显示产品名，收成图标列时显示 logo 字符。 */
@@ -347,8 +370,8 @@ export function CreationHomeShell({
     enabled: !!me.data?.user,
     staleTime: 60_000,
   });
-      /** 「上次打开的会话」持久化键所属的用户（刷新恢复，D-005）；未登录时为 null，恢复逻辑整体跳过。 */
-      const meUserId = me.data?.user?.id ?? null;
+  /** 「上次打开的会话」持久化键所属的用户（刷新恢复，D-005）；未登录时为 null，恢复逻辑整体跳过。 */
+  const meUserId = me.data?.user?.id ?? null;
 
   // 与旧的 `/` 入口同一约定：未登录的访客直接去登录页，而不是盯着一堆注定失败的查询。
   useEffect(() => {
@@ -607,37 +630,37 @@ export function CreationHomeShell({
     [queryClient],
   );
 
-      /**
-       * 20260912 浏览器实测修复: THE one switch-to-session path — the rail's
-       * session click and the first submission both go through `openThread`, so
-       * "open an existing session" and "land on the timeline after submit" can
-       * never drift apart (D-005). Opening a session also retracts the history
-       * drawer (tablet/mobile tap-select).
-       *
-       * Root cause / wiring chain (20260912):
-       * 1. CreationSessionRail renders items; clicking a session calls
-       *    props.onSelectThread(item.id)
-       * 2. Shell passes onSelectThread={openThread} to the rail
-       * 3. openThread(threadId) calls setActiveThreadId(threadId) and closes
-       *    any open drawer
-       * 4. The workspace component (CreationWorkspace) receives the new
-       *    activeThreadId via props and calls resolveWorkspaceView("ready",
-       *    activeThreadId) which returns "timeline" when activeThreadId is
-       *    truthy, causing the timeline view (not the hero) to render.
-       *
-       * The onThreadSelect callback lets parent components observe the
-       * thread-selection event without intercepting it; internal state is
-       * always updated regardless.
-       */
-      // 20260926 可见性规则: the composer only ever sees ENABLED connections —
-      // the API still reports every registry family with its availability, the
-      // shell strips the disabled ones here so the dropdown, the boot defaults,
-      // the reconcile path and the capability projection all agree.
-      /** 新草稿的初值取目录推荐；目录还没到手时退回内置默认配方。 */
-      const catalogModels = useMemo(
-        () => (catalogQuery.data ? visibleCreationCatalog(catalogQuery.data) : undefined),
-        [catalogQuery.data],
-      );
+  /**
+   * 20260912 浏览器实测修复: THE one switch-to-session path — the rail's
+   * session click and the first submission both go through `openThread`, so
+   * "open an existing session" and "land on the timeline after submit" can
+   * never drift apart (D-005). Opening a session also retracts the history
+   * drawer (tablet/mobile tap-select).
+   *
+   * Root cause / wiring chain (20260912):
+   * 1. CreationSessionRail renders items; clicking a session calls
+   *    props.onSelectThread(item.id)
+   * 2. Shell passes onSelectThread={openThread} to the rail
+   * 3. openThread(threadId) calls setActiveThreadId(threadId) and closes
+   *    any open drawer
+   * 4. The workspace component (CreationWorkspace) receives the new
+   *    activeThreadId via props and calls resolveWorkspaceView("ready",
+   *    activeThreadId) which returns "timeline" when activeThreadId is
+   *    truthy, causing the timeline view (not the hero) to render.
+   *
+   * The onThreadSelect callback lets parent components observe the
+   * thread-selection event without intercepting it; internal state is
+   * always updated regardless.
+   */
+  // 20260926 可见性规则: the composer only ever sees ENABLED connections —
+  // the API still reports every registry family with its availability, the
+  // shell strips the disabled ones here so the dropdown, the boot defaults,
+  // the reconcile path and the capability projection all agree.
+  /** 新草稿的初值取目录推荐；目录还没到手时退回内置默认配方。 */
+  const catalogModels = useMemo(
+    () => (catalogQuery.data ? visibleCreationCatalog(catalogQuery.data) : undefined),
+    [catalogQuery.data],
+  );
   const freshDraft = useCallback(
     (modality: GenerationRecipe["modality"] = "video", base?: GenerationRecipe) =>
       catalogModels && catalogModels.length > 0
@@ -991,48 +1014,48 @@ export function CreationHomeShell({
     [catalogModels],
   );
 
-      /**
-       * 20260926 模型选择器重设计: the composer's model dropdown offers ONE row per
-       * model family; applying one re-pins the profile that serves the draft's
-       * current mode and conforms the output spec to it (D-009: the mode, prompt
-       * and references are never touched).
-       */
-      const handleModelFamilySelect = useCallback(
-        (familyId: string) => {
-          if (!catalogModels || catalogModels.length === 0) return;
-          setDraftRecipe((current) => applyFamily(catalogModels, current, familyId));
-        },
-        [catalogModels],
-      );
+  /**
+   * 20260926 模型选择器重设计: the composer's model dropdown offers ONE row per
+   * model family; applying one re-pins the profile that serves the draft's
+   * current mode and conforms the output spec to it (D-009: the mode, prompt
+   * and references are never touched).
+   */
+  const handleModelFamilySelect = useCallback(
+    (familyId: string) => {
+      if (!catalogModels || catalogModels.length === 0) return;
+      setDraftRecipe((current) => applyFamily(catalogModels, current, familyId));
+    },
+    [catalogModels],
+  );
 
-      /** 选择器里点「加入引用」：单条资产 + 用户选的角色。 */
-      const handleAddToReferences = useCallback(
+  /** 选择器里点「加入引用」：单条资产 + 用户选的角色。 */
+  const handleAddToReferences = useCallback(
     (asset: AssetPickerItem, role: GenerationInputRole) => {
       addDraftReferences([{ id: asset.id, mediaType: asset.mediaType }], role);
     },
     [addDraftReferences],
   );
 
-    /**
-     * 20260926 fix: the composer's @ menu picks an asset and the shell owns the
-     * role inference (D-012) — no explicit role means the picker's own
-     * media-kind default. Same `addDraftReferences` path the drawer picker uses.
-     */
-    const handleAddReferenceFromComposer = useCallback(
-      (asset: ComposerReferenceOption) => {
-        addDraftReferences(
-          [{ id: asset.id, mediaType: asset.mediaType }],
-          inferReferenceRole(asset.mediaKind),
-        );
-      },
-      [addDraftReferences],
-    );
+  /**
+   * 20260926 fix: the composer's @ menu picks an asset and the shell owns the
+   * role inference (D-012) — no explicit role means the picker's own
+   * media-kind default. Same `addDraftReferences` path the drawer picker uses.
+   */
+  const handleAddReferenceFromComposer = useCallback(
+    (asset: ComposerReferenceOption) => {
+      addDraftReferences(
+        [{ id: asset.id, mediaType: asset.mediaType }],
+        inferReferenceRole(asset.mediaKind),
+      );
+    },
+    [addDraftReferences],
+  );
 
-    /**
-     * 把时间线里的一个输出当下一轮引用。还没落成媒体版本的输出（拿不到版本号）直接不动作；
-     * 角色交给引用模型按媒体类型推断。
-     */
-    const handleUseOutputAsReference = useCallback(
+  /**
+   * 把时间线里的一个输出当下一轮引用。还没落成媒体版本的输出（拿不到版本号）直接不动作；
+   * 角色交给引用模型按媒体类型推断。
+   */
+  const handleUseOutputAsReference = useCallback(
     (output: TimelineOutputView, request: TimelineRequestView) => {
       const versionId = output.mediaVersionId;
       if (!versionId) return;
@@ -1215,12 +1238,16 @@ export function CreationHomeShell({
             slotRole,
           );
         }
-        // 被拒的文件逐个报一条；同一个 mergeKey 会把连续几条合成一个提示。
+        // 被拒的文件逐个报一条；`result.error` 是服务端的稳定拒绝码，翻译成当前语言的名目。
+        // 同一个 mergeKey 会把连续几条合成一个提示。
         for (const result of versions) {
           if (isUploadedVersion(result)) continue;
           useFeedbackStore.getState().notify({
             tone: "error",
-            message: interpolateMessage(t.creationHomeUploadFileRejected, { name: result.name }),
+            message: interpolateMessage(t.creationHomeUploadRejected, {
+              name: result.name,
+              reason: uploadRejectionReason(result.error, t),
+            }),
             mergeKey: "creation-upload",
           });
         }

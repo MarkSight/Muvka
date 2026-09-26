@@ -12,6 +12,7 @@
  */
 "use client";
 
+import { useConfirm } from "@/components/ConfirmDialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
@@ -267,10 +268,14 @@ export function ContextRecallControls({
   recall?: RecallCounts;
 }) {
   const queryClient = useQueryClient();
+  // 删除钉走应用内覆盖式确认（destructive），不用浏览器原生 confirm；文案仍由嵌入方注入。
+  const { confirm, dialog } = useConfirm();
   const [draftQuery, setDraftQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
   const [archiveOffset, setArchiveOffset] = useState(0);
   const [read, setRead] = useState<ArchiveRead | null>(null);
+  /** 排序权重输入的本地草稿，按钉 id 记；失焦或回车才提交，避免每敲一个键就发一次 PATCH。 */
+  const [orderDrafts, setOrderDrafts] = useState<Record<string, string>>({});
   const memoryPath = `/api/projects/${projectId}/agent-memory`;
   // 归档键带查询词与偏移：不同页与不同搜索词各自成缓存，翻回来不用重取。
   const archiveKey = ["agent-memory-archive", projectId, appliedQuery, archiveOffset] as const;
@@ -301,6 +306,35 @@ export function ContextRecallControls({
       request(memoryPath, { method: "PATCH", json: { action: "pin_update", ...input } }),
     onSuccess: invalidatePins,
   });
+  /** 丢弃某条钉的排序草稿，让输入框回到已提交值。 */
+  function clearOrderDraft(pinId: string) {
+    setOrderDrafts((prev) => {
+      if (!(pinId in prev)) return prev;
+      const next = { ...prev };
+      delete next[pinId];
+      return next;
+    });
+  }
+  /**
+   * 提交排序草稿：与当前值不同且是合法非负整数才发 PATCH，否则丢弃草稿视为取消。
+   * 空串视为「未改动」（number 输入框清空与中间非法态都报空串），不发请求；
+   * 提交落定后才清草稿，pending 期间输入框保持禁用并显示用户输入的值。
+   */
+  function commitOrderDraft(pinId: string, committedOrder: number) {
+    const draft = orderDrafts[pinId];
+    if (draft === undefined) return;
+    const order = Number(draft);
+    if (
+      draft.trim() !== "" &&
+      draft !== String(committedOrder) &&
+      Number.isInteger(order) &&
+      order >= 0
+    ) {
+      pinUpdate.mutate({ pinId, order }, { onSettled: () => clearOrderDraft(pinId) });
+      return;
+    }
+    clearOrderDraft(pinId);
+  }
   const pinDelete = useMutation({
     mutationFn: (pinId: string) =>
       request(memoryPath, { method: "DELETE", json: { resource: "pin", pinId } }),
@@ -354,14 +388,19 @@ export function ContextRecallControls({
                       className="input w-20 text-xs"
                       type="number"
                       min={0}
-                      value={pin.order}
+                      value={orderDrafts[pin.id] ?? String(pin.order)}
                       aria-label={labels.updatePin}
                       disabled={pinUpdate.isPending}
-                      onChange={(event) => {
-                        // 只在输入是合法非负整数时提交，避免清空输入框的中间态发出 `NaN` 排序值。
-                        const order = Number(event.target.value);
-                        if (Number.isInteger(order) && order >= 0)
-                          pinUpdate.mutate({ pinId: pin.id, order });
+                      onChange={(event) =>
+                        setOrderDrafts((prev) => ({ ...prev, [pin.id]: event.target.value }))
+                      }
+                      onBlur={() => commitOrderDraft(pin.id, pin.order)}
+                      onKeyDown={(event) => {
+                        // 回车与失焦同一个提交口径：blur 触发 commit，避免两处逻辑漂移。
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          event.currentTarget.blur();
+                        }
                       }}
                     />
                     {pin.enabled ? (
@@ -379,7 +418,11 @@ export function ContextRecallControls({
                       className="btn-ghost btn-xs text-status-danger-fg"
                       disabled={pinDelete.isPending}
                       onClick={() => {
-                        if (window.confirm(labels.deletePinConfirm)) pinDelete.mutate(pin.id);
+                        void confirm({ message: labels.deletePinConfirm, destructive: true }).then(
+                          (ok) => {
+                            if (ok) pinDelete.mutate(pin.id);
+                          },
+                        );
                       }}
                     >
                       {labels.deletePin}
@@ -511,6 +554,7 @@ export function ContextRecallControls({
           </div>
         ) : null}
       </section>
+      {dialog}
     </section>
   );
 }

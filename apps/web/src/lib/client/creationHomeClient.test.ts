@@ -424,6 +424,25 @@ describe("uploadCreationAssets", () => {
     ).rejects.toThrow("upload_failed_413");
   });
 
+  // 整批失败时响应体里的稳定错误码要原样透出（不再坍缩成 upload_failed_<status>）。
+  it("throws the stable body error code for whole-request failures", async () => {
+    mockRequestJson.mockResolvedValue({
+      ok: false,
+      failure: { status: 400, body: { error: "too_many_files" } },
+    });
+    await expect(
+      uploadCreationAssets({ scope: { kind: "private" }, files: [file("a.png")] }),
+    ).rejects.toThrow("too_many_files");
+
+    mockRequestJson.mockResolvedValue({
+      ok: false,
+      failure: { status: 400, body: { error: "invalid_scope" } },
+    });
+    await expect(
+      uploadCreationAssets({ scope: { kind: "private" }, files: [file("a.png")] }),
+    ).rejects.toThrow("invalid_scope");
+  });
+
   it("tells stored versions apart from per-file rejections", () => {
     expect(
       isUploadedVersion({

@@ -4,6 +4,9 @@
  * 数据通道：`MediaPreview`/候选卡片 → 本路由 → `mediaAssetVersions.dataRef` → Data Root 下的文件流。
  * 边界：只读；不做转码也不做 Range 之外的分段。路径解析归 `materializeForProvider`，
  * 允许根判定归 `allowedMediaRoots`，本路由只做可见性校验与 304/206 的 HTTP 语义。
+ * SVG 按活动内容处理（回 `application/octet-stream` + `Content-Disposition: attachment` +
+ * `Content-Security-Policy: sandbox` 与 `X-Content-Type-Options: nosniff`，与 projects/[projectId]/media
+ * 同一口径）；其余类型按扩展名给 MIME。
  * 不变量：
  *   1. 可见性 = 自己是 owner，或在某个有效作用域里有 active membership；不可见与不存在统一 404；
  *   2. 解析出的宿主路径必须落在允许的媒体根之内，否则 403——防的是 dataRef 指向根外文件；
@@ -33,6 +36,9 @@ import { NextResponse } from "next/server";
  * 数据通道：`MediaPreview`/候选卡片 → 本路由 → `mediaAssetVersions.dataRef` → Data Root 下的文件流。
  * 边界：只读；不做转码也不做 Range 之外的分段。路径解析归 `materializeForProvider`，
  * 允许根判定归 `allowedMediaRoots`，本路由只做可见性校验与 304/206 的 HTTP 语义。
+ * SVG 按活动内容处理（回 `application/octet-stream` + `Content-Disposition: attachment` +
+ * `Content-Security-Policy: sandbox` 与 `X-Content-Type-Options: nosniff`，与 projects/[projectId]/media
+ * 同一口径）；其余类型按扩展名给 MIME。
  * 不变量：
  *   1. 可见性 = 自己是 owner，或在某个有效作用域里有 active membership；不可见与不存在统一 404；
  *   2. 解析出的宿主路径必须落在允许的媒体根之内，否则 403——防的是 dataRef 指向根外文件；
@@ -120,6 +126,17 @@ export async function GET(req: Request, ctx: Params) {
 
   const ext = extname(full).toLowerCase();
   const contentType = CONTENT_TYPES[ext] ?? "application/octet-stream";
+  // SVG 是活动内容：不能按 image/svg+xml 内联返回，否则预览里的脚本会在同源下执行。
+  // 与 projects/[projectId]/media 路由同一口径：按附件下载并加 sandbox/nosniff 隔离头。
+  const activeContent = contentType === "image/svg+xml";
+  const responseType = activeContent ? "application/octet-stream" : contentType;
+  const isolationHeaders: Record<string, string> = activeContent
+    ? {
+        "Content-Disposition": `attachment; filename="${encodeURIComponent(full.split(sep).at(-1) ?? "media.svg")}"`,
+        "Content-Security-Policy": "sandbox; default-src 'none'",
+        "X-Content-Type-Options": "nosniff",
+      }
+    : {};
   const size = stat.size;
 
   // ETag 用 size + mtime：重新生成会同时改动两者，命中即字节未变，可以不读文件直接 304。
@@ -138,9 +155,10 @@ export async function GET(req: Request, ctx: Params) {
     return new NextResponse(null, {
       status: 200,
       headers: {
-        "Content-Type": contentType,
+        "Content-Type": responseType,
         "Content-Length": "0",
         ETag: etag,
+        ...isolationHeaders,
       },
     });
   }
@@ -161,12 +179,13 @@ export async function GET(req: Request, ctx: Params) {
     return new NextResponse(toBody(start, end), {
       status: 206,
       headers: {
-        "Content-Type": contentType,
+        "Content-Type": responseType,
         "Content-Length": String(end - start + 1),
         "Content-Range": `bytes ${start}-${end}/${size}`,
         "Accept-Ranges": "bytes",
         "Cache-Control": cacheControl,
         ETag: etag,
+        ...isolationHeaders,
       },
     });
   }
@@ -174,11 +193,12 @@ export async function GET(req: Request, ctx: Params) {
   return new NextResponse(toBody(0, size - 1), {
     status: 200,
     headers: {
-      "Content-Type": contentType,
+      "Content-Type": responseType,
       "Content-Length": String(size),
       "Accept-Ranges": "bytes",
       "Cache-Control": cacheControl,
       ETag: etag,
+      ...isolationHeaders,
     },
   });
 }

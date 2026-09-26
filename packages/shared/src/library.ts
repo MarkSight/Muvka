@@ -34,28 +34,6 @@ export const GenreStrategySchema = z.object({
 /** 提供改编策略与节奏、钩子和受众提示的题材配置。 */
 export type GenreStrategy = z.infer<typeof GenreStrategySchema>;
 
-/**
- * 项目级创作记忆在召回时通过工具读取，不写入 system prompt；这样记忆变化不会破坏提示词缓存稳定性。
- */
-export const CreativeMemorySchema = z.object({
-  id: z.string(),
-  projectId: z.string(),
-  kind: z.enum([
-    "user_preference",
-    "project_setting",
-    "character_consistency",
-    "style_lock",
-    "model_habit",
-    "revision_feedback",
-  ]),
-  title: z.string(),
-  content: z.string(),
-  createdAt: z.number(),
-  updatedAt: z.number(),
-});
-/** 通过 `kind` 区分偏好、项目设定、一致性约束和修订反馈等记忆。 */
-export type CreativeMemory = z.infer<typeof CreativeMemorySchema>;
-
 /** 可版本化对象的快照，用于回滚到指定版本。 */
 export const VersionSnapshotSchema = z.object({
   id: z.string(),

@@ -95,8 +95,10 @@ export function invalidateTaskSubmissionQueries(
 /**
  * 把提交错误的原始 message 映射成当前语言的提示。
  *
- * 先按稳定 code 匹配（连续性问题、模型未配置、输入非法），再认网络类错误文案，都不中就把服务端
- * 原文显示出来；原文也为空时用 `operationFailed` 兜底。
+ * 先按稳定 code 匹配（连续性问题、模型未配置、输入非法，以及派生路由的 `source_not_found` /
+ * `idempotency_conflict` / `capability_conflict` / `workflow_missing`、技能路由的
+ * `skill_route_conflict` 等 owner 失败码），再认网络
+ * 类错误文案，都不中就把服务端原文显示出来；原文也为空时用 `operationFailed` 兜底。
  */
 export function taskSubmissionErrorMessage(error: unknown, t: Dict): string {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
@@ -107,9 +109,21 @@ export function taskSubmissionErrorMessage(error: unknown, t: Dict): string {
   if (message.includes("continuity_unavailable")) return t.errContinuityUnavailable;
   if (message.includes("model_not_configured")) return t.errModelNotConfigured;
   if (message.includes("invalid_input")) return t.errInvalidInput;
-  if (message.includes("Failed to fetch") || message.includes("NetworkError")) {
-    return t.errNetwork;
+  // 派生（variant/extend/regenerate）与模板派生路由的 owner 失败码；码表见对应 route 的错误注释。
+  if (message.includes("source_not_found")) return t.errSourceNotFound;
+  if (message.includes("invalid_relation")) return t.errInvalidRelation;
+  if (message.includes("invalid_transition")) return t.errInvalidTransition;
+  if (message.includes("invalid_recipe")) return t.errInvalidRecipe;
+  if (message.includes("capability_conflict")) return t.errCapabilityConflict;
+  if (message.includes("workflow_missing")) return t.errWorkflowMissing;
+  if (message.includes("idempotency_conflict")) return t.errIdempotencyConflict;
+  // 设置页技能路由矩阵的保存冲突（409，同键同优先级）。
+  if (message.includes("skill_route_conflict")) return t.errSkillRouteConflict;
+  if (message.includes("input_version_missing") || message.includes("input_version_forbidden")) {
+    return t.errInputVersionUnavailable;
   }
+  if (message.includes("source_media_missing")) return t.errSourceMediaMissing;
+  if (message.includes("network_unreachable")) return t.errNetwork;
   return message || t.operationFailed;
 }
 
@@ -119,19 +133,31 @@ export function failureMessage(failure: TaskSubmissionFailure): string;
 export function failureMessage(failure: TaskSubmissionFailure, t: Dict): string;
 /**
  * 实现：`code` / `error` / `message` 里第一个有值的当判定依据，命中连续性三类 code 时用字典文案；
- * 否则按 `message` → `error` → `code` → `targetId` → `id` 顺序回落，全空时给 `"Failed"`。
+ * 否则按 `message` → `error` → `code` → `targetId` → `id` 顺序回落，全空时给 `operationFailed`
+ * 字典兜底（省略 `t` 的旧形状回落 `"Failed"`，仅供既有测试形状使用，生产调用方均传 `t`）。
  * 第二个参数容忍传数字（既有调用形状的兼容），此时一律走回落文案。
  */
 export function failureMessage(failure: TaskSubmissionFailure, t?: Dict | number): string {
   const code = failure.code ?? failure.error ?? failure.message;
-  if (typeof t !== "number" && t && code === "continuity_blocked") return t.errContinuityBlocked;
-  if (typeof t !== "number" && t && code === "continuity_confirmation_required") {
+  if (typeof t === "number" || !t) {
+    // 兼容旧调用形状（生产调用方均传 t）：无字典上下文时只回落原文链。
+    return (
+      failure.message ?? failure.error ?? failure.code ?? failure.targetId ?? failure.id ?? "Failed"
+    );
+  }
+  if (code === "continuity_blocked") return t.errContinuityBlocked;
+  if (code === "continuity_confirmation_required") {
     return t.errContinuityRequiresConfirmation;
   }
-  if (typeof t !== "number" && t && code === "continuity_unavailable") {
+  if (code === "continuity_unavailable") {
     return t.errContinuityUnavailable;
   }
   return (
-    failure.message ?? failure.error ?? failure.code ?? failure.targetId ?? failure.id ?? "Failed"
+    failure.message ??
+    failure.error ??
+    failure.code ??
+    failure.targetId ??
+    failure.id ??
+    t.operationFailed
   );
 }

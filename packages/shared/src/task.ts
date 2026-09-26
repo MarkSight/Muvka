@@ -2,7 +2,10 @@
 import { z } from "zod";
 import { TaskState, TaskType } from "./enums.js";
 
-/** 统一异步任务记录；`relatedObject` 为 null 表示任务不绑定单个业务对象。 */
+/**
+ * > ⚠️ 非持久化契约：与 packages/db/src/schema.ts 对应表已漂移且当前无生产消费方；禁止用于解析数据库行。删除或收口见 2026-09-26 全仓审查台账。
+ * 统一异步任务记录；`relatedObject` 为 null 表示任务不绑定单个业务对象。
+ */
 export const TaskSchema = z.object({
   id: z.string(),
   projectId: z.string(),

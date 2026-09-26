@@ -83,7 +83,8 @@ describe("project stage progressive loading", () => {
     // 走缓存，而在卸载期间被失效的查询会在舞台重新打开的那一刻重新取数。
     expect(appProvidersSource).toContain("refetchOnMount: true");
     expect(appProvidersSource).not.toContain("refetchOnMount: false");
-    expect(connectionStatusLightSource).toContain('queryKey: ["tasks", projectId ?? null]');
+    expect(connectionStatusLightSource).toContain("queryKey: tasksQueryKey(projectId)");
+    expect(connectionStatusLightSource).toContain('from "@/lib/client/taskQueueStore"');
     expect(projectLayoutSource).not.toContain('queryKey: ["active-tasks", projectId]');
     expect(connectionStatusLightSource).not.toContain('queryKey: ["active-tasks"');
   });

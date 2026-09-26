@@ -423,8 +423,10 @@ export function createGenerationRequest(
           .run();
       }
 
+      // 事件与占位行写在同一个事务里：这里必须传 tx，经外层 db 写会让事件逃出事务，
+      // 回滚时留下没有请求行的孤儿事件（对照 mediaVersionCommands 的同款写法）。
       appendGenerationEvent(
-        db,
+        tx,
         requestId,
         "accepted",
         {

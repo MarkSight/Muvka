@@ -5,6 +5,10 @@
  *
  * 数据来源：`["model-defaults"]` 查询与 `PUT /api/me/providers/{id}`；任何写成功后同时失效
  * `["connections-classified", "user"]`、`["me-catalog"]`、`["connections"]`，让卡片列表与模型选择器一起刷新。
+ * 默认绑定悬空防护：改名/删除动到当前默认指向的那个模型名时，同一次保存流程里追加
+ * `DELETE /api/me/model-defaults?kind=...` 清掉绑定（服务端不跟随改名）；若这一步失败，先失效
+ * `["model-defaults"]` 与连接列表查询让界面反映已保存的定义，再显式报可重试的错误——
+ * 定义已保存、只差清绑定这一步，不能按整体失败呈现。
  * 状态集合：空列表（未声明模型）、编辑态（每行原地切表单）、每行的链接测试（无 / 运行中 / 判定文案）。
  * 响应式：表单用 `flex-wrap`，窄屏时字段与按钮换行；没有触控专有分支。
  *
@@ -108,17 +112,33 @@ export function PersonalConnectionModels({
   };
 
   const save = useMutation({
-    mutationFn: (input: {
+    mutationFn: async (input: {
       models: readonly DeclaredConnectionModel[];
       enabledModels?: string[];
+      /** 改名/删除动到了当前默认指向的模型名时置真：保存成功后清掉这条悬空默认绑定。 */
+      clearStaleDefault?: boolean;
     }) => {
       const body = personalDefinitionUpdate(card, input.models);
       // 造不出 body 的卡片不是可编辑的个人行（内置连接走另一套组件）；直接抛错好过发一个必然被拒的定义。
       if (!body) throw new Error("invalid_input");
-      return api(`/api/me/providers/${card.id}`, {
+      await api(`/api/me/providers/${card.id}`, {
         method: "PUT",
         json: input.enabledModels ? { ...body, enabledModels: input.enabledModels } : body,
       });
+      if (!input.clearStaleDefault) return null;
+      // 定义保存成功但默认绑定还指向旧名字——服务端不跟随改名，留着就是悬空引用，这里在同一次
+      // 保存流程里清掉它，让该类回到全局解析链。
+      // 走原生 fetch 而不是 `api()`：该端点成功返回 204 无 body，`api()` 无条件 `res.json()` 会把
+      // 成功误判成解析错误抛出。
+      const response = await fetch(`/api/me/model-defaults?kind=${kind}`, { method: "DELETE" });
+      if (!response.ok) {
+        // PUT 已成功，只差清绑定这一步：先失效查询让界面反映已保存的定义（悬空的「默认」标记
+        // 随刷新消失），再按可重试的专用错误呈现——不能按整体保存失败呈现，也不能静默吞掉。
+        queryClient.invalidateQueries({ queryKey: ["model-defaults"] });
+        invalidate();
+        throw new Error("default_clear_failed");
+      }
+      return null;
     },
     onSuccess: () => {
       setAdding(false);
@@ -127,6 +147,8 @@ export function PersonalConnectionModels({
       setEditingId(null);
       setEditDraft(null);
       setError(null);
+      // 默认绑定可能被本次保存清掉（改名/删除当前默认），一并失效让「默认」标记同步消失。
+      queryClient.invalidateQueries({ queryKey: ["model-defaults"] });
       invalidate();
     },
     onError: (mutationError) => setError(saveErrorText(mutationError)),
@@ -194,6 +216,8 @@ export function PersonalConnectionModels({
     const message = mutationError instanceof Error ? mutationError.message : String(mutationError);
     if (message.includes("revision_conflict")) return t.connectionsRevisionConflict;
     if (message.includes("provider_in_use")) return t.connectionsDuplicateModel;
+    // 定义已保存、只差清掉悬空默认绑定这一步：告诉用户保存成功但绑定清理失败，可重试或改选默认。
+    if (message.includes("default_clear_failed")) return t.connectionsModelDefaultClearFailed;
     // 定义校验器不允许改完以后某个已声明类别没有任何可达模型或协议
     // （`validatePersonalProviderDefinition` 的「每个声明类别必须可达」）——实际几乎总是
     // 「你在删这一类的最后一个模型」。
@@ -271,13 +295,24 @@ export function PersonalConnectionModels({
       card.enabledModels.includes(original.modelName)
         ? card.enabledModels.map((name) => (name === original.modelName ? id : name))
         : undefined;
-    save.mutate({ models: next, enabledModels });
+    // 被改名的是当前默认指向的模型时，这次 PUT 一成功绑定就悬空——同一次保存流程里追加清默认。
+    const clearsDefault =
+      id !== original.modelName &&
+      currentDefault?.providerId === card.id &&
+      currentDefault?.modelName === original.modelName;
+    save.mutate({ models: next, enabledModels, clearStaleDefault: clearsDefault });
   };
 
-  /** 移除一行声明；删掉某类最后一个可达模型会被服务端定义校验拒掉（`unsupported_transport_kind`），这里不预判。 */
+  /**
+   * 移除一行声明；删掉某类最后一个可达模型会被服务端定义校验拒掉（`unsupported_transport_kind`），这里不预判。
+   * 被删的是当前默认指向的模型时，同一次保存流程里清掉随之悬空的默认绑定。
+   */
   const removeModel = (id: string) => {
     setError(null);
-    save.mutate({ models: withModelRemoved(card.declaredModels, kind, id) });
+    save.mutate({
+      models: withModelRemoved(card.declaredModels, kind, id),
+      clearStaleDefault: currentDefault?.providerId === card.id && currentDefault?.modelName === id,
+    });
   };
 
   return (

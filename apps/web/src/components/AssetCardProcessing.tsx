@@ -20,6 +20,7 @@ import {
   runAssetCardProcessing,
 } from "@/components/assetCardProcessingAction";
 import { api } from "@/lib/api";
+import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { taskButtonState } from "@/lib/client/taskButtons";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -74,7 +75,7 @@ export function AssetCardProcessing({
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["assets", projectId] });
     queryClient.invalidateQueries({ queryKey: ["episode-assets", projectId] });
-    queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+    invalidateTasksQuery(queryClient, projectId);
   };
 
   const process = useMutation({

@@ -77,7 +77,16 @@ export function upscaleImageArgs(
   shortEdge: number,
 ): string[] {
   const scale = `scale='if(gt(iw,ih),-2,${shortEdge})':'if(gt(iw,ih),${shortEdge},-2)':flags=lanczos`;
-  return ["-y", "-i", sourcePath, "-frames:v", "1", "-vf", `${scale},unsharp=5:5:0.45:5:5:0`, outputPath];
+  return [
+    "-y",
+    "-i",
+    sourcePath,
+    "-frames:v",
+    "1",
+    "-vf",
+    `${scale},unsharp=5:5:0.45:5:5:0`,
+    outputPath,
+  ];
 }
 
 /**

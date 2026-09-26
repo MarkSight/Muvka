@@ -18,6 +18,7 @@
 import { useConfirm } from "@/components/ConfirmDialog";
 import { api } from "@/lib/api";
 import { invalidateQuery } from "@/lib/client/queryInvalidation";
+import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { STAGE_CAPABILITIES } from "@/lib/scenarios/catalog";
@@ -102,7 +103,10 @@ export function ScenariosSection() {
     onSuccess: () => {
       refresh();
       setEditing(null);
+      setSaveError(null);
     },
+    // 删除失败不再静默：与保存共用同一条行内错误条（编辑器里带「保存失败」前缀，列表里直接显示）。
+    onError: (error: Error) => setSaveError(taskSubmissionErrorMessage(error, t)),
   });
 
   // 发布开关只改 `published`：`builtin`、`overridden`、`available`、`entryStage` 是列表派生出来的
@@ -116,6 +120,8 @@ export function ScenariosSection() {
       });
     },
     onSuccess: refresh,
+    // 开关打在列表行上，失败曾经什么都不显示——同样走这条行内错误条。
+    onError: (error: Error) => setSaveError(taskSubmissionErrorMessage(error, t)),
   });
 
   if (editing) {
@@ -173,6 +179,9 @@ export function ScenariosSection() {
           {t.scenarioNew}
         </button>
       </div>
+
+      {/* 列表态的行内错误条：删除 / 发布切换失败都落在这里（编辑态则经 ScenarioEditor 显示）。 */}
+      {saveError && <p className="text-xs text-status-danger-fg">{saveError}</p>}
 
       <div className="space-y-2">
         {(scenarios.data?.scenarios ?? []).map((scenario) => {

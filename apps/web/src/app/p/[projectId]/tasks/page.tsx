@@ -36,6 +36,7 @@ import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { useSelection } from "@/lib/client/selection";
 import { taskDescription } from "@/lib/client/taskDescription";
 import { taskNavigationPath } from "@/lib/client/taskNavigation";
+import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import {
   formatTaskStreamItem,
   isTaskUnfinished,
@@ -86,7 +87,7 @@ export default function TasksPage() {
   const { confirm, dialog } = useConfirm();
 
   const tasks = useQuery({
-    queryKey: ["tasks", projectId],
+    queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: TaskRow[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: 2500,
   });

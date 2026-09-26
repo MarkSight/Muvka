@@ -23,6 +23,7 @@
  *      详情面板区域不得再出现 `type="checkbox"` 或启停文案 key。
  */
 
+import { useConfirm } from "@/components/ConfirmDialog";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -103,10 +104,13 @@ interface SkillTreeNode {
 export default function SkillsPage() {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
+  // 删除内置资源走应用内确认（destructive）；打开技能/资源失败写进页面顶部的提示条，不再静默。
+  const { confirm, dialog } = useConfirm();
   const [editing, setEditing] = useState<string | null>(null);
   const [raw, setRaw] = useState("");
   const [creating, setCreating] = useState(false);
   const [filter, setFilter] = useState("");
+  const [openFailed, setOpenFailed] = useState(false);
   const [resourcePath, setResourcePath] = useState("references/notes.md");
   const [resourceContent, setResourceContent] = useState("");
   const [selectedResource, setSelectedResource] = useState<string | null>(null);
@@ -179,18 +183,24 @@ export default function SkillsPage() {
   /**
    * 打开技能编辑器：先取原文再切状态。
    *
-   * 请求失败时抛出去（调用方没有接），页面保持原状；成功后必须把 `creating` 归位，否则新建面板会
-   * 和编辑面板同时存在。资源面板的选中项与草稿在这里清空，避免串到另一个技能上。
+   * 请求失败时不再向上抛（调用方树节点点击没有接），改为点亮页面顶部提示条；成功后清掉失败态，
+   * 并必须把 `creating` 归位，否则新建面板会和编辑面板同时存在。资源面板的选中项与草稿在这里
+   * 清空，避免串到另一个技能上。
    */
   async function openEditor(name: string) {
-    const data = await api<{ raw: string }>(`/api/skills/${name}`);
-    setRaw(data.raw);
-    setEditing(name);
-    setCreating(false);
-    setSelectedResource(null);
-    setSelectedFilePath(null);
-    setResourcePath("references/notes.md");
-    setResourceContent("");
+    try {
+      const data = await api<{ raw: string }>(`/api/skills/${name}`);
+      setRaw(data.raw);
+      setEditing(name);
+      setCreating(false);
+      setSelectedResource(null);
+      setSelectedFilePath(null);
+      setResourcePath("references/notes.md");
+      setResourceContent("");
+      setOpenFailed(false);
+    } catch {
+      setOpenFailed(true);
+    }
   }
 
   /** 打开新建面板：铺一份带 frontmatter 骨架的草稿，用户在此基础上补名字与描述。 */
@@ -218,15 +228,20 @@ export default function SkillsPage() {
     }
   }
 
-  /** 按相对路径读出一个内置资源并填进资源面板；没有正在编辑的技能时直接返回。 */
+  /** 按相对路径读出一个内置资源并填进资源面板；没有正在编辑的技能时直接返回，失败点亮顶部提示条。 */
   async function openResource(path: string) {
     if (!editing) return;
-    const data = await api<{ content: string }>(
-      `/api/skills/${editing}/resources/${encodeResourcePath(path)}`,
-    );
-    setSelectedResource(path);
-    setResourcePath(path);
-    setResourceContent(data.content);
+    try {
+      const data = await api<{ content: string }>(
+        `/api/skills/${editing}/resources/${encodeResourcePath(path)}`,
+      );
+      setSelectedResource(path);
+      setResourcePath(path);
+      setResourceContent(data.content);
+      setOpenFailed(false);
+    } catch {
+      setOpenFailed(true);
+    }
   }
 
   // 新建时在前端拆 frontmatter：服务端的 POST 只收 name/description/execution + 正文，
@@ -277,13 +292,14 @@ export default function SkillsPage() {
 
   return (
     <div className="space-y-4">
-      {(toggle.isError ||
+      {(openFailed ||
+        toggle.isError ||
         save.isError ||
         saveResource.isError ||
         deleteResource.isError ||
         create.isError) && (
         <p role="alert" className="text-sm text-status-danger-fg">
-          {t.operationFailed}
+          {openFailed ? t.skillOpenFailed : t.operationFailed}
         </p>
       )}
       <div className="flex items-center justify-between gap-3">
@@ -429,7 +445,13 @@ export default function SkillsPage() {
                 onPathChange={setResourcePath}
                 onContentChange={setResourceContent}
                 onSave={() => saveResource.mutate()}
-                onDelete={(path) => deleteResource.mutate(path)}
+                onDelete={(path) => {
+                  void confirm({ message: t.skillResourceDeleteConfirm, destructive: true }).then(
+                    (ok) => {
+                      if (ok) deleteResource.mutate(path);
+                    },
+                  );
+                }}
               />
               <textarea
                 className="input h-[50vh] w-full font-mono text-xs leading-relaxed"
@@ -447,6 +469,7 @@ export default function SkillsPage() {
           )}
         </div>
       </div>
+      {dialog}
     </div>
   );
 }

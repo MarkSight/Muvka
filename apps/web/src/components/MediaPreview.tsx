@@ -117,6 +117,9 @@ function urlWithRetryToken(url: string, retryKey: number): string {
   return `${url}${separator}retry=${retryKey}`;
 }
 
+/** 单个媒体地址自动重试的上限；超过后停在失败占位，不再排重试定时器。 */
+const MAX_MEDIA_LOAD_RETRIES = 3;
+
 /**
  * 统一图片/视频/音频预览，没媒体时按项目比例显示带状态标签的占位。
  *
@@ -204,15 +207,18 @@ export function MediaPreview({
   }, [url]);
   // 加载失败的自动重试：已知失败的生成不重试（`shouldRetryMediaLoad` 挡掉），没有媒体也不重试。
   // 延迟视频 1200ms、其它 1800ms（取值依据未见文档记录）；每次失败最多排一个定时器，卸载或重试后清理。
+  // 重试上限 `MAX_MEDIA_LOAD_RETRIES` 次（`retryKey` 本身就是已重试计数，换 URL 时归零），超限后
+  // 停在失败占位不再排定时器，避免源持续 404 时无限打媒体路由。
   useEffect(() => {
     if (!shouldRetryMediaLoad({ state, hasSrc: !!url, loadFailed: failed })) return;
+    if (retryKey >= MAX_MEDIA_LOAD_RETRIES) return;
     const retryDelayMs = kind === "video" ? 1200 : 1800;
     const timer = window.setTimeout(() => {
       setRetryKey((value) => value + 1);
       setFailed(false);
     }, retryDelayMs);
     return () => clearTimeout(timer);
-  }, [failed, kind, state, url]);
+  }, [failed, kind, retryKey, state, url]);
 
   const mediaUrl = url ? urlWithRetryToken(url, retryKey) : null;
   const renderMode = resolveMediaRenderMode({ state, hasSrc: !!mediaUrl, loadFailed: failed });

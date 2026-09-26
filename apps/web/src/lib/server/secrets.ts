@@ -92,11 +92,60 @@ function secretKeys(def: Pick<ProviderDef, "inputs">): Set<string> {
 }
 
 /**
- * 合并「已保存的 inputValues」与本次提交值，密码字段换成密钥引用，返回要写库的完整对象。
+ * 合并「已保存的 inputValues」与本次提交值，得到封存后的目标形态——密码字段换成密钥引用。
  *
- * 顺序与取舍：`clearKeys` 先执行（显式清空删除引用与对应明文），再应用 `submitted`，所以
- * 「同时清空并提交新值」不会把旧密钥留下。密码字段收到掩码占位符或空串都按「保留已存密钥」处理，
- * 真正删除只走 `clearKeys`——调用方不得把空串当成清空意图。
+ * 纯计算：不读也不写密钥存储，只给出「如果现在封存会得到什么」。顺序与取舍与
+ * {@link sealProviderInputValues} 一致：`clearKeys` 先执行（显式清空删掉该键），再应用
+ * `submitted`，所以「同时清空并提交新值」不会把旧密钥留下；密码字段收到掩码占位符或空串
+ * 都按「保留已存密钥」处理，真正删除只走 `clearKeys`。
+ *
+ * 返回的 `values` 是要写库的完整对象；`secretWrites`/`secretDeletes` 是需要落到密钥表的
+ * 增量（ref → 明文 / 待删除的旧 ref），供 `sealProviderInputValues` 应用。
+ * 校验方（`upsertProviderConfig` 的必填检查）用它先验证合并结果，再决定是否真的写密钥文件——
+ * 顺序反了会让「校验失败 + 外层事务回滚」留下孤儿明文。
+ */
+export function mergeProviderInputValues(input: {
+  configId: string;
+  def: Pick<ProviderDef, "inputs">;
+  existing?: Record<string, string>;
+  submitted: Record<string, string>;
+  /** 显式的清空动作：删除该键（连同其密钥），优先于本次提交值。 */
+  clearKeys?: readonly string[];
+}): {
+  values: Record<string, string>;
+  secretWrites: Record<string, string>;
+  secretDeletes: string[];
+} {
+  const protectedKeys = secretKeys(input.def);
+  const output = { ...(input.existing ?? {}) };
+  const secretWrites: Record<string, string> = {};
+  const secretDeletes: string[] = [];
+
+  // 显式清空必须生效：先删引用和已存明文，再应用提交值。否则「清空 + 提交旧值」会把密钥留下。
+  for (const key of input.clearKeys ?? []) {
+    const previous = output[key];
+    delete output[key];
+    if (protectedKeys.has(key) && previous && previous.startsWith(SECRET_PREFIX)) {
+      secretDeletes.push(previous);
+    }
+  }
+
+  for (const [key, value] of Object.entries(input.submitted)) {
+    if (!protectedKeys.has(key)) {
+      output[key] = value;
+      continue;
+    }
+    // 掩码回显与空串都表示「保留已存密钥」，都不删除；显式清空只走 `clearKeys`。
+    if (value === MASKED_VALUE || value === "") continue;
+    const ref = secretRef(input.configId, key);
+    secretWrites[ref] = value;
+    output[key] = ref;
+  }
+  return { values: output, secretWrites, secretDeletes };
+}
+
+/**
+ * 合并「已保存的 inputValues」与本次提交值，密码字段换成密钥引用，返回要写库的完整对象。
  *
  * 副作用：有密钥增删改时写密钥文件；本函数不写 `provider_configs`，由调用方写入返回值。
  * `configId` 变化会为同一 key 生成新引用，旧引用随旧行一起作废。
@@ -109,38 +158,25 @@ export function sealProviderInputValues(input: {
   /** 显式的清空动作：删除该键（连同其密钥），优先于本次提交值。 */
   clearKeys?: readonly string[];
 }): Record<string, string> {
+  const merged = mergeProviderInputValues(input);
   const secrets = readSecretMap();
-  const protectedKeys = secretKeys(input.def);
-  const output = { ...(input.existing ?? {}) };
   let secretsChanged = false;
 
-  // 显式清空必须生效：先删引用和已存明文，再应用提交值。否则「清空 + 提交旧值」会把密钥留下。
-  for (const key of input.clearKeys ?? []) {
-    const previous = output[key];
-    delete output[key];
-    if (protectedKeys.has(key) && previous && secrets[previous] !== undefined) {
-      delete secrets[previous];
+  for (const ref of merged.secretDeletes) {
+    if (secrets[ref] !== undefined) {
+      delete secrets[ref];
       secretsChanged = true;
     }
   }
-
-  for (const [key, value] of Object.entries(input.submitted)) {
-    if (!protectedKeys.has(key)) {
-      output[key] = value;
-      continue;
-    }
-    // 掩码回显与空串都表示「保留已存密钥」，都不删除；显式清空只走 `clearKeys`。
-    if (value === MASKED_VALUE || value === "") continue;
-    const ref = secretRef(input.configId, key);
+  for (const [ref, value] of Object.entries(merged.secretWrites)) {
     if (secrets[ref] !== value) {
       secrets[ref] = value;
       secretsChanged = true;
     }
-    output[key] = ref;
   }
   // 只有密钥真的变了才写文件：改 URL 之类的普通保存不该重写整份密钥表。
   if (secretsChanged) writeSecretMap(secrets);
-  return output;
+  return merged.values;
 }
 
 /**

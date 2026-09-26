@@ -3510,14 +3510,18 @@ export function createAgentConversation(projectId: string): string {
 }
 
 /**
- * 删除会话行，删掉了才顺手清进程内缓存；返回是否有行被删。
- * 缓存里同名但属于别的项目的会话不动。
+ * 删除会话行，删掉了才停掉空闲维护并清进程内缓存；返回是否有行被删。
+ * 缓存里同名但属于别的项目的会话不动。摘缓存前先停 `idle` 计时器：已删除的会话
+ * 不能再在空闲阈值后发起真实的 LLM 压缩/预热调用。
  */
 export function deleteAgentConversation(projectId: string, sessionId: string): boolean {
   const deleted = deletePersistedAgentConversation(projectId, sessionId);
   if (!deleted) return false;
   const cached = sessions.get(sessionId);
-  if (cached?.session.projectId === projectId) sessions.delete(sessionId);
+  if (cached?.session.projectId === projectId) {
+    cached.idle.stop();
+    sessions.delete(sessionId);
+  }
   return true;
 }
 

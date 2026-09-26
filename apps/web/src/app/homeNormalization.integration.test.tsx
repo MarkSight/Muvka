@@ -1622,11 +1622,13 @@ describe("D-009/D-011 — creation client failure-injection matrix", () => {
     await expect(fetchCreationTimelineRequests("thr_gone")).rejects.toThrow("timeline_failed_404");
   });
 
-  it("createDerivation surfaces the status of a rejected derive", async () => {
+  it("createDerivation surfaces the server's stable error code of a rejected derive", async () => {
+    // 2026-09-26 审查修复：失败体不再坍缩成 derive_failed_<status>，服务端稳定码原样透出，
+    // 让 taskSubmissionErrorMessage 能按码映射可行动文案。
     stubFetch(409, { error: "idempotency_conflict" });
     await expect(
       createDerivation({ sourceCandidateId: "mdv_1", operation: "extend" }),
-    ).rejects.toThrow("derive_failed_409");
+    ).rejects.toThrow("idempotency_conflict");
   });
 
   it("archive preview distinguishes a foreign target (404) from a bodyless 200", async () => {

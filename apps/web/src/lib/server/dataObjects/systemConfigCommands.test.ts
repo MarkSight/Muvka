@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -184,6 +184,42 @@ describe("system config commands", () => {
     expect(() => deleteProviderConfig(db, provider.id, "usr_a")).not.toThrow();
   });
 
+  // 校验先于封存：必填检查失败时 `sealProviderInputValues` 还没跑，密钥文件里不能留下
+  // 被拒提交的明文（外层事务回滚库行，密钥文件不回滚——孤儿明文只能靠顺序避免）。
+  it("leaves no orphan plaintext secret behind when required inputs are missing", () => {
+    const db = makeDb();
+    const provider = BUILTIN_PROVIDERS.find((row) => row.id === "openai-compatible")!;
+    // 密钥文件路径只有在非 VITEST 分支才真实落盘：临时关掉 VITEST 并指向临时 Data Root，
+    // 直接观察「文件写没写」这个最终结果。
+    const hadVitestEnv = process.env.VITEST;
+    delete process.env.VITEST;
+    const dataDir = mkdtempSync(join(tmpdir(), "seal-order-"));
+    process.env.MARKARTLAND_DATA_DIR = dataDir;
+    try {
+      expect(() =>
+        upsertProviderConfig(db, provider, {
+          enabled: false,
+          inputValues: { apiKey: "orphan-secret" },
+        }),
+      ).toThrow(MissingRequiredProviderInputs);
+      const secretsPath = join(dataDir, "security", "provider-secrets.json");
+      expect(existsSync(secretsPath)).toBe(false);
+
+      // 对照：成功保存必须真的落密钥文件，证明上面的断言不是恒真。
+      upsertProviderConfig(db, provider, {
+        inputValues: { apiKey: "real-secret", baseUrl: "https://a.test/v1" },
+      });
+      expect(existsSync(secretsPath)).toBe(true);
+      const stored = JSON.parse(readFileSync(secretsPath, "utf8")) as Record<string, string>;
+      expect(Object.values(stored)).toContain("real-secret");
+      expect(Object.values(stored)).not.toContain("orphan-secret");
+    } finally {
+      if (hadVitestEnv !== undefined) process.env.VITEST = hadVitestEnv;
+      delete process.env.MARKARTLAND_DATA_DIR;
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
   it("rejects a value save whose merged inputs still miss required fields (D-003)", () => {
     const db = makeDb();
     const provider = BUILTIN_PROVIDERS.find((row) => row.id === "openai-compatible")!;
@@ -278,7 +314,7 @@ function imageRecipe() {
     mode: "text",
     prompt: { text: "A scenic landscape" },
     inputs: [],
-    output: { image: { count: 1, aspect: "16:9", resolution: "768P", format: "png" } },
+    output: { image: { count: 1, aspect: "16:9", resolution: "1.5K", format: "png" } },
     controls: { promptEnhancement: false },
     selection: { policy: "auto" },
   } as const;

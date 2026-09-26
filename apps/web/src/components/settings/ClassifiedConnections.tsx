@@ -273,6 +273,11 @@ function ConnectionCardRow({
         setAutoFetchKey((key) => key + 1);
       }
     },
+    onError: () => {
+      // 行头启用开关从折叠行发起，失败本会悄无声息；主动展开面板让下面的错误条显形
+      // （对齐删除被拦时 onExpand() 的做法）。
+      onExpand();
+    },
   });
 
   // 测试连接只探测已保存的版本（路由读的是存量凭证），所以 URL / 密钥表单有未保存改动时
@@ -639,7 +644,14 @@ function ConnectionCredentialsForm({
   const save = useMutation({
     mutationFn: (inputValues: Record<string, string>) =>
       api(`${apiBase}/${card.id}`, { method: "PUT", json: { inputValues } }),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      // 用服务端返回的新掩码重置本地表单：否则刚输入的明文与新掩码恒不相等，
+      // dirty 永远卡 true，把「测试连接」永久禁用（2026-09-26 全仓审查）；
+      // 明文也不应滞留在组件 state 里。
+      const masked = (
+        data as { config?: { inputValues?: Record<string, string> } | null } | undefined
+      )?.config?.inputValues;
+      if (masked) setValues({ ...savedValues(), ...masked });
       queryClient.invalidateQueries({ queryKey: ["connections-classified", "user"] });
       queryClient.invalidateQueries({ queryKey: ["me-catalog"] });
       queryClient.invalidateQueries({ queryKey: ["connections"] });
@@ -733,6 +745,9 @@ function AddConnectionDrawer({
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
+  // 抽屉承载整份草稿：遮罩 / Esc / 取消三个关闭出口都先经过 `requestClose` 守门，
+  // 草稿非空时用确认弹层拦一道，避免一次误触把已输入的内容全部丢掉。
+  const { confirm, dialog } = useConfirm();
   const [error, setError] = useState<string | null>(null);
   const firstTransport = transportsForKinds([kind])[0] ?? "";
   const [draft, setDraft] = useState(() => emptyDraft(kind, firstTransport));
@@ -784,6 +799,18 @@ function AddConnectionDrawer({
 
   const label = (key: string) => (t as Record<string, string>)[key] ?? key;
 
+  /** 三个关闭出口（遮罩 / Esc / 取消）共用的守门：草稿非空时先确认，确认过才真的关闭。 */
+  const requestClose = async () => {
+    const hasDraft =
+      draft.name.trim().length > 0 ||
+      draft.baseUrl.trim().length > 0 ||
+      draft.apiKey.trim().length > 0 ||
+      modelRows.some((row) => row.value.trim().length > 0);
+    if (!hasDraft || (await confirm(t.connectionsDrawerDiscardConfirm))) {
+      onClose();
+    }
+  };
+
   const buildBody = (models: { kind: ConnectionKind; modelName: string }[]) => {
     const input = PersonalProviderDefinitionInputSchema.safeParse({
       name: draft.name,
@@ -812,11 +839,11 @@ function AddConnectionDrawer({
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-      {/* 点暗色背景关闭，和其他设置弹窗一致。 */}
+      {/* 点暗色背景关闭（草稿非空时先确认），和其他设置弹窗一致。 */}
       <button
         type="button"
         className="absolute inset-0 h-full w-full bg-media-scrim"
-        onClick={onClose}
+        onClick={() => void requestClose()}
         aria-label={t.connectionsCancel}
       />
       {/* 用原生 <dialog> 拿到真正的模态语义：焦点被关在里面，Esc 关闭（D-009 无障碍）。
@@ -828,7 +855,7 @@ function AddConnectionDrawer({
         className="panel relative z-10 m-0 flex max-h-[90vh] w-full max-w-md flex-col overflow-y-auto p-4 text-zinc-200 shadow-modal"
         onCancel={(event) => {
           event.preventDefault();
-          onClose();
+          void requestClose();
         }}
       >
         <h3 className="mb-3 text-sm font-medium text-white">{t.connectionsDrawerTitle}</h3>
@@ -919,7 +946,7 @@ function AddConnectionDrawer({
           {error && <p className="text-xs text-status-danger-fg">{error}</p>}
 
           <div className="flex items-center justify-end gap-2 border-t border-line pt-3">
-            <button type="button" className="btn-ghost" onClick={onClose}>
+            <button type="button" className="btn-ghost" onClick={() => void requestClose()}>
               {t.connectionsCancel}
             </button>
             <button
@@ -960,6 +987,9 @@ function AddConnectionDrawer({
           </div>
         </div>
       </dialog>
+
+      {/* 确认弹层渲染在抽屉容器内（同一层叠上下文），保证盖住抽屉本体而不是被遮罩压在下面。 */}
+      {dialog}
 
       {/* 红色校验提示钉在视口右下、抽屉遮罩之上；CSS 动画先保持约 3.5s 再淡出，
           5s 内消失。 */}

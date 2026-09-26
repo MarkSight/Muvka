@@ -473,7 +473,9 @@ export function isUploadedVersion(result: CreationUploadResult): result is Creat
  *
  * 服务端自己解析用户与作用域（项目作用域走 `requireProject`，私人作用域取会话），所以客户端只发作用域
  * 选择与文件，绝不发 `userId`。multipart 的 Content-Type 留给浏览器带 boundary，错误体保持结构化。
- * 没有文件时直接返回空数组，不发请求；整批失败抛 `upload_failed_<status>`，单个文件被拒由返回值逐个报告。
+ * 没有文件时直接返回空数组，不发请求；单个文件被拒由返回值逐个报告。
+ * 整批失败优先抛响应体里的稳定错误码（`payload_too_large` / `invalid_scope` / `not_found` /
+ * `too_many_files` 等，见上传路由的码表）；body 缺 `error` 字段时回落 `upload_failed_<status>`。
  */
 export async function uploadCreationAssets(input: {
   scope: CreationScopeSelection;
@@ -485,11 +487,13 @@ export async function uploadCreationAssets(input: {
   form.set("scopeKind", input.scope.kind);
   if (input.scope.kind === "project") form.set("projectId", input.scope.projectId);
   for (const file of files) form.append("files", file);
-  const result = await requestJson<{ versions?: CreationUploadResult[] }>(
+  const result = await requestJson<{ versions?: CreationUploadResult[] }, { error?: string }>(
     "/api/creation/assets/upload",
     { method: "POST", body: form },
   );
-  if (!result.ok) throw new Error(`upload_failed_${result.failure.status}`);
+  if (!result.ok) {
+    throw new Error(result.failure.body?.error || `upload_failed_${result.failure.status}`);
+  }
   return result.data.versions ?? [];
 }
 

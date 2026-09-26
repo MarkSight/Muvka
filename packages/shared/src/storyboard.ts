@@ -171,7 +171,10 @@ export const RetryRecordSchema = z.object({
   reason: z.string().default(""),
 });
 
-/** 一条分镜行及其生成状态、素材引用和显示信息。 */
+/**
+ * > ⚠️ 非持久化契约：与 packages/db/src/schema.ts 对应表已漂移且当前无生产消费方；禁止用于解析数据库行。删除或收口见 2026-09-26 全仓审查台账。
+ * 一条分镜行及其生成状态、素材引用和显示信息。
+ */
 export const StoryboardSchema = z.object({
   id: z.string(),
   projectId: z.string(),

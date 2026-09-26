@@ -115,6 +115,48 @@ describe("createDerivation", () => {
     ).rejects.toThrow("derive_failed_404");
   });
 
+  // 失败体里的稳定错误码要原样透出（不再坍缩成 derive_failed_<status>），
+  // 让 taskSubmissionErrorMessage 的映射能命中——见 derive 路由的码表。
+  it("throws the stable body error code when the failure body carries one", async () => {
+    mockRequestJson.mockResolvedValue({
+      ok: false,
+      failure: { status: 404, body: { error: "source_not_found" } },
+    });
+    await expect(
+      createDerivation({ sourceCandidateId: "gout_missing", operation: "variant" }),
+    ).rejects.toThrow("source_not_found");
+
+    mockRequestJson.mockResolvedValue({
+      ok: false,
+      failure: { status: 409, body: { error: "idempotency_conflict" } },
+    });
+    await expect(
+      createDerivation({ sourceCandidateId: "gout_1", operation: "regenerate" }),
+    ).rejects.toThrow("idempotency_conflict");
+
+    mockRequestJson.mockResolvedValue({
+      ok: false,
+      failure: { status: 422, body: { error: "workflow_missing" } },
+    });
+    await expect(
+      createDerivation({ sourceCandidateId: "gout_1", operation: "extend" }),
+    ).rejects.toThrow("workflow_missing");
+  });
+
+  it("falls back to derive_failed_<status> when the body has no error code", async () => {
+    mockRequestJson.mockResolvedValue({
+      ok: false,
+      failure: { status: 500, body: {} },
+    });
+
+    await expect(
+      createDerivation({
+        sourceCandidateId: "gout_1",
+        operation: "variant",
+      }),
+    ).rejects.toThrow("derive_failed_500");
+  });
+
   it("throws on 401 unauthorized", async () => {
     mockRequestJson.mockResolvedValue({
       ok: false,

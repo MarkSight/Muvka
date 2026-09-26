@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { invalidateQuery, invalidateTasksQuery } from "./queryInvalidation";
+import { tasksQueryKey } from "./taskQueueStore";
 
 function fakeQueryClient() {
   return { invalidateQueries: vi.fn() };
@@ -18,9 +19,9 @@ describe("invalidateQuery", () => {
 });
 
 describe("invalidateTasksQuery", () => {
-  it("invalidates the project-scoped tasks query", () => {
+  it("invalidates the project-scoped tasks query through the owner key", () => {
     const queryClient = fakeQueryClient();
     invalidateTasksQuery(queryClient as never, "p1");
-    expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["tasks", "p1"] });
+    expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: tasksQueryKey("p1") });
   });
 });

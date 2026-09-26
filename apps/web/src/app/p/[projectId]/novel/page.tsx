@@ -35,6 +35,7 @@ import {
   isEquivalentTaskActive,
   taskButtonState,
 } from "@/lib/client/taskButtons";
+import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import {
   invalidateTaskSubmissionQueries,
   taskSubmissionErrorMessage,
@@ -277,7 +278,7 @@ export default function NovelPage() {
   });
 
   const tasks = useQuery({
-    queryKey: ["tasks", projectId],
+    queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: activeTasksRefetch,
   });
@@ -1547,8 +1548,8 @@ function MemoryPanel({ projectId }: { projectId: string }) {
  * 「事件」sheet：逐条或批量确认、驳回抽取出来的改编事件，并把已确认（含编辑过）的事件送去剧本页。
  *
  * 勾选状态记的是「反选项」而不是选中项：新抽出来的 pending 事件默认全选，不必在数据加载后同步 id。
- * 每条动作都是 PATCH 完立即失效 `["events", projectId]`，不做乐观更新；这一层没有 catch，
- * 失败会变成未处理的 Promise rejection，页面上看不到提示。
+ * 每条动作都是 PATCH 完立即失效 `["events", projectId]`，不做乐观更新；行级动作经 `runEventAction`
+ * 带 pending 锁定与错误呈现（失败写入本 sheet 的 message），批量确认同理，不再静默拒绝。
  * 「跳到原文」用 `evaluateSourceAnchor` 校验区间：有效才跳，陈旧但只有一个匹配时用建议区间。
  */
 function EventsSheet({
@@ -1564,6 +1565,8 @@ function EventsSheet({
   const { t } = useI18n();
   const router = useRouter();
   const queryClient = useQueryClient();
+  // 送剧本前有 pending 事件时弹覆盖式确认，与应用内其余确认入口保持一致。
+  const { confirm, dialog } = useConfirm();
   const [message, setMessage] = useState<string | null>(null);
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [editedCoreEvent, setEditedCoreEvent] = useState("");
@@ -1595,7 +1598,8 @@ function EventsSheet({
   /**
    * 逐条提交确认，等全部完成再清空勾选；`confirmingAll` 期间按钮禁用，避免重复提交。
    *
-   * 某一条失败不会撤回其他条已提交的请求，因此成功的那部分不会回滚。
+   * 某一条失败不会撤回其他条已提交的请求，因此成功的那部分不会回滚；失败经 message
+   * 呈现（含部分成功语境），不再静默。
    */
   async function confirmSelectedEvents() {
     if (selectedPendingIds.length === 0) return;
@@ -1603,6 +1607,8 @@ function EventsSheet({
     try {
       await Promise.all(selectedPendingIds.map((eventId) => updateEvent(eventId, "confirm")));
       setDeselectedIds(new Set());
+    } catch (error) {
+      setMessage(taskSubmissionErrorMessage(error, t));
     } finally {
       setConfirmingAll(false);
     }
@@ -1624,6 +1630,32 @@ function EventsSheet({
     });
     await queryClient.invalidateQueries({ queryKey: ["events", projectId] });
     setEditingEventId(null);
+  }
+
+  /**
+   * 行级动作的 pending 标记（值为正在提交的事件 id）；同一时刻一行只允许一个在途动作，
+   * 且批量确认期间逐行按钮一并禁用。
+   */
+  const [pendingEventAction, setPendingEventAction] = useState<string | null>(null);
+
+  /**
+   * 行级动作包装：pending 锁定防连点，失败经 `taskSubmissionErrorMessage` 写进本 sheet 的
+   * message 呈现——不再让 Promise 静默拒绝（2026-09-26 全仓审查）。
+   */
+  async function runEventAction(
+    eventId: string,
+    action: "confirm" | "reject" | "unreject" | "edit",
+    changes?: { coreEvent?: string },
+  ) {
+    if (pendingEventAction !== null || confirmingAll) return;
+    setPendingEventAction(eventId);
+    try {
+      await updateEvent(eventId, action, changes);
+    } catch (error) {
+      setMessage(taskSubmissionErrorMessage(error, t));
+    } finally {
+      setPendingEventAction(null);
+    }
   }
 
   /**
@@ -1661,9 +1693,9 @@ function EventsSheet({
   }
 
   /**
-   * 跳到剧本页并把「只看已确认事件」的意图带在 URL 上；还没确认的 pending 事件存在时先弹确认。
+   * 跳到剧本页并把「只看已确认事件」的意图带在 URL 上；还没确认的 pending 事件时先弹覆盖式确认。
    *
-   * 这里用的是浏览器原生 `confirm`（本组件没有接 `useConfirm`），跳转本身不改动事件数据。
+   * 确认走 `useConfirm`（与页面其余确认入口同一交互），跳转本身不改动事件数据。
    */
   async function sendConfirmedEventsToScript() {
     const pending = events.filter((event) => event.confirmState === "pending");
@@ -1772,7 +1804,8 @@ function EventsSheet({
                       <button
                         type="button"
                         className="btn-ghost btn-xs"
-                        onClick={() => void updateEvent(event.id, "confirm")}
+                        disabled={pendingEventAction !== null || confirmingAll}
+                        onClick={() => void runEventAction(event.id, "confirm")}
                       >
                         {t.eventConfirm}
                       </button>
@@ -1783,11 +1816,13 @@ function EventsSheet({
                           type="button"
                           className="btn-ghost btn-xs"
                           onClick={() =>
-                            void updateEvent(event.id, "edit", {
+                            void runEventAction(event.id, "edit", {
                               coreEvent: editedCoreEvent.trim(),
                             })
                           }
-                          disabled={!editedCoreEvent.trim()}
+                          disabled={
+                            !editedCoreEvent.trim() || pendingEventAction !== null || confirmingAll
+                          }
                         >
                           {t.eventEditSave}
                         </button>
@@ -1815,7 +1850,8 @@ function EventsSheet({
                       <button
                         type="button"
                         className="btn-ghost btn-xs"
-                        onClick={() => void updateEvent(event.id, "reject")}
+                        disabled={pendingEventAction !== null || confirmingAll}
+                        onClick={() => void runEventAction(event.id, "reject")}
                       >
                         {t.eventReject}
                       </button>
@@ -1825,7 +1861,8 @@ function EventsSheet({
                       <button
                         type="button"
                         className="btn-ghost btn-xs"
-                        onClick={() => void updateEvent(event.id, "unreject")}
+                        disabled={pendingEventAction !== null || confirmingAll}
+                        onClick={() => void runEventAction(event.id, "unreject")}
                       >
                         {t.eventConfirm}
                       </button>
@@ -1854,6 +1891,7 @@ function EventsSheet({
           </tbody>
         </table>
       </div>
+      {dialog}
     </div>
   );
 }

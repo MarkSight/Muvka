@@ -10,15 +10,7 @@
  */
 
 /** 目录内的八个固定画幅，形如 `"16:9"`（宽:高）。`adaptive` 不在其中：它是模型能力标记，由 `sortAspects` 单独置顶。 */
-export type MediaAspect =
-  | "9:16"
-  | "16:9"
-  | "1:1"
-  | "3:4"
-  | "4:3"
-  | "21:9"
-  | "2:3"
-  | "3:2";
+export type MediaAspect = "9:16" | "16:9" | "1:1" | "3:4" | "4:3" | "21:9" | "2:3" | "3:2";
 /** 像素表覆盖的三档分辨率；`RESOLUTION_ORDER` 里的厂商原生档（`768P`、`1K`、`2K`、`4K`）不在此列。 */
 export type MediaResolutionTier = "480p" | "720p" | "1080p";
 

@@ -943,7 +943,13 @@ export class AgentSession {
         systemInjected: true,
       });
       this.emit({ type: "prewarmed" });
-    } catch {
+    } catch (error) {
+      // 预热失败语义安全（缓存命中不改变语义），但「每次预热都失败」这类 provider 侧异常
+      // （URL 过期、额度耗尽）只能从冷缓存性能症状反推，必须可见。
+      console.warn(
+        "[session] prewarm failed:",
+        error instanceof Error ? error.message : String(error),
+      );
       this.messages.pop();
     }
   }
@@ -967,8 +973,13 @@ export class AgentSession {
       );
       const changes = collectProjectChanges(result);
       if (changes.length > 0) this.emit({ type: "state_changed", changes });
-    } catch {
-      // 刻意不致命。
+    } catch (error) {
+      // 刻意不致命：文本还在对话里，用户或 Agent 之后可以显式再存一次。但失败必须可见——
+      // 静默吞掉会让产物「看似正常」地留在文本里而从未成为结构化状态。
+      console.warn(
+        "[session] structured capture failed:",
+        error instanceof Error ? error.message : String(error),
+      );
     }
   }
 

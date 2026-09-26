@@ -18,7 +18,10 @@
  *   4. 被 `AgentConversationLayout.test.tsx`、`progressiveLoading.test.ts`、`resultVisualSystem.test.ts`、
  *      `AgentSurface.tokens.test.tsx`、`AgentMemory.integration.test.tsx` 等按源码文本扫描：注释里
  *      不得出现被否定断言的模型栏属性名与旧加载文案，`ChatInput` 段内不得出现结果层语义类名，
- *      全文不得出现 Tailwind 调色板类、不带尺寸后缀的圆角写法与方括号字号写法。
+ *      全文不得出现 Tailwind 调色板类、不带尺寸后缀的圆角写法与方括号字号写法；
+ *   5. 审批卡按 requestId 去重渲染（terminal 卡盖过 requested 卡）：服务端按 requestId 原位更新
+ *      part 的方案已登记债务（`docs/designs/_map.md` 债务台账「审批 part 服务端按 requestId 原位
+ *      更新」），本轮以前端兜底，见 `hiddenApprovalPartIndexes`。
  */
 import { MarkdownView } from "@/components/MarkdownView";
 import { LoadingPanel } from "@/components/StageLoadingShell";
@@ -35,6 +38,7 @@ import {
 } from "@/lib/agentUiMessage";
 import { api } from "@/lib/api";
 import { beginActivity } from "@/lib/client/activity";
+import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import { useChat } from "@ai-sdk/react";
 import type { ProjectChange } from "@markartland/shared";
@@ -61,6 +65,7 @@ import { shouldApplyHistorySnapshot } from "./historyReconciliation";
 import { invalidateProjectChanges } from "./projectChangeInvalidation";
 import { isUserInitiatedScrollPause, shouldStickToBottom } from "./scrollStick";
 import { CHAT_STREAM_THROTTLE_MS, shouldShowThinkingStatus } from "./streamRendering";
+import { agentConversationSelectionKey } from "./useAgentConversations";
 
 /** 暴露给宿主的命令式句柄（例如控制台的快捷动作据此发消息）。 */
 export interface AgentConversationApi {
@@ -275,8 +280,38 @@ export function AgentConversation({
     refetchInterval: (query) => (query.state.data?.activeTurn && !localStreaming ? 5000 : false),
   });
 
+  // 历史返回 404（`not_found` / `request_failed_404`）＝选中的会话已不存在（被删或不属于本项目）。
+  // 选中态 owner 是 `useAgentConversations`（本组件拿不到它的 `selectSession`），这里复用它的键函数
+  // 清掉持久化的失效选中记录：下一次挂载选中态回落 null，由服务端活跃会话指针接手——与该 hook
+  // 删除会话时的清偿语义一致；内存里的选中态要等宿主重挂，这里不做实时切换。
+  useEffect(() => {
+    if (!history.isError || !sessionId) return;
+    const message = history.error instanceof Error ? history.error.message : "";
+    if (message === "not_found" || message === "request_failed_404") {
+      localStorage.removeItem(agentConversationSelectionKey(projectId));
+    }
+  }, [history.isError, history.error, sessionId, projectId]);
+
   if (history.isLoading) {
     return <LoadingPanel label={t.loading} className="min-h-full flex-1 border-0" />;
+  }
+
+  // 历史加载失败不允许静默渲染成空会话（错误被当成「还没有消息」就是欢迎屏假象）：
+  // 就地给出错误与重试；文案经 `taskSubmissionErrorMessage` 翻译（network_unreachable 等
+  // 稳定 code 换本地化文案，未知码回落服务端原文）。
+  if (history.isError) {
+    return (
+      <div role="alert" className="flex-1 p-4">
+        <div className="space-y-2 rounded-lg border border-status-danger-border bg-status-danger-soft p-3">
+          <p className="text-14 text-status-danger-fg">
+            {taskSubmissionErrorMessage(history.error, t)}
+          </p>
+          <button type="button" className="btn-ghost btn-xs" onClick={() => void history.refetch()}>
+            {t.retry}
+          </button>
+        </div>
+      </div>
+    );
   }
 
   const resolvedSessionId = history.data?.sessionId ?? sessionId ?? null;
@@ -409,6 +444,16 @@ function ChatSession({
     },
     [queryClient, projectId],
   );
+
+  // 审批决策成功后的失效：批准/拒绝会往转写追加终态 part，批准还会续写助手消息与工具结果；
+  // 历史查询关掉了窗口聚焦重取，不显式失效这些内容就不回显。历史键第三段必须用 `draftScope`——
+  // 它与父级历史查询键的 `sessionId ?? "active"` 是同一个宿主作用域表达式（两个键同源），不能换成
+  // 解析后的会话 id：宿主「跟随活跃会话」时历史键第三段是字面 "active"（见 useAgentConversations
+  // 的会话列表键与本项目历史键的真实形状）。
+  const invalidateApprovalDecision = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["agent-history", projectId, draftScope] });
+    queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
+  }, [queryClient, projectId, draftScope]);
 
   // 未发送的草稿要扛住导航：切到别的阶段时对话面板会卸载，只放内存里的输入就丢了。
   // 按会话持久化、挂载时恢复，发出后立刻清掉。
@@ -795,6 +840,7 @@ function ChatSession({
               toolTimings={toolTimings}
               projectId={projectId}
               onProposal={onProposal}
+              onApprovalDecided={invalidateApprovalDecision}
               pin={
                 sessionId
                   ? {
@@ -1024,10 +1070,46 @@ type UIPart = UIMessage["parts"][number];
 type AgentMessagePart = UIPart | AgentApprovalDataPart;
 
 /**
+ * 审批卡按 requestId 去重：返回这批 parts 里不应渲染的审批 part 下标集合。
+ *
+ * 服务端目前把审批终态（approved/denied/expired/invalidated）以「追加新 part」落库，原 requested
+ * part 不按 requestId 原位更新——该方案已登记债务（`docs/designs/_map.md` 债务台账「审批 part
+ * 服务端按 requestId 原位更新」），本轮以前端兜底：同一 requestId 存在任一 terminal part 时只渲染
+ * terminal 卡（requested 全部不渲染）；仅剩 requested 时只渲染最新一条，旧的 requested parts 不再
+ * 渲染。不做的话重载后同一 requestId 出现双卡，旧卡仍可点、点按必 409。归一化失败的块照旧跳过，
+ * 不参与分组。
+ */
+function hiddenApprovalPartIndexes(parts: AgentMessagePart[]): Set<number> {
+  const byRequestId = new Map<string, { index: number; terminal: boolean }[]>();
+  parts.forEach((part, index) => {
+    if (part.type !== AGENT_APPROVAL_DATA_PART_TYPE) return;
+    const approval = normalizeAgentApprovalDataPart(part);
+    if (!approval) return;
+    const group = byRequestId.get(approval.data.requestId) ?? [];
+    group.push({ index, terminal: approval.data.status !== "requested" });
+    byRequestId.set(approval.data.requestId, group);
+  });
+  const hidden = new Set<number>();
+  for (const group of byRequestId.values()) {
+    if (group.some((entry) => entry.terminal)) {
+      for (const entry of group) {
+        if (!entry.terminal) hidden.add(entry.index);
+      }
+    } else {
+      // 只有 requested：保留组内最新一条，其余旧的折叠不渲染。
+      for (const entry of group.slice(0, -1)) hidden.add(entry.index);
+    }
+  }
+  return hidden;
+}
+
+/**
  * 渲染一条消息：用户消息是右侧气泡加附件名；助手消息按段拆成步骤块、推理块、审批卡与文本块。
  *
  * `isLast && streaming` 才算「live」，只有最后一组会显示在跑动画与流式 Markdown 标记——否则
  * 历史里每一段都会闪成进行中。
+ * 审批段先按 requestId 去重（`hiddenApprovalPartIndexes`）再分组，服务端追加终态 part 的旧
+ * requested 卡不会重复出现。
  * `pin` 只在宿主给了会话 id 时才有值（没有会话就无处挂钉）。
  * `recentSyncs` / `toolErrorCodes` / `toolTimings` 三个映射按 toolCallId 或 toolName 查，
  * 由 `ChatSession` 从数据块里累积。
@@ -1041,6 +1123,7 @@ function MessageView({
   toolTimings,
   projectId,
   onProposal,
+  onApprovalDecided,
   pin,
 }: {
   message: UIMessage;
@@ -1051,6 +1134,8 @@ function MessageView({
   toolTimings: Record<string, number>;
   projectId: string;
   onProposal?: (proposal: AgentTextProposal) => void;
+  /** 审批决策成功后的宿主回调：失效历史与会话列表，让续写内容回显。 */
+  onApprovalDecided?: () => void;
   pin?: {
     isPinned: boolean;
     pending: boolean;
@@ -1084,11 +1169,15 @@ function MessageView({
   }
 
   // 连续的工具调用合成一个步骤块，推理块与文本块保持流里的先后顺序。
+  // 审批段先按 requestId 去重：被判定重复的 part 直接不进组（见 `hiddenApprovalPartIndexes`）。
+  const parts = message.parts as AgentMessagePart[];
+  const hiddenApprovalParts = hiddenApprovalPartIndexes(parts);
   const groups: (
     | { kind: "steps"; parts: AgentMessagePart[] }
     | { kind: "part"; part: AgentMessagePart }
   )[] = [];
-  for (const part of message.parts as AgentMessagePart[]) {
+  parts.forEach((part, index) => {
+    if (hiddenApprovalParts.has(index)) return;
     if (part.type === "dynamic-tool") {
       const tail = groups[groups.length - 1];
       if (tail?.kind === "steps") tail.parts.push(part);
@@ -1100,7 +1189,7 @@ function MessageView({
     ) {
       groups.push({ kind: "part", part });
     }
-  }
+  });
 
   const live = isLast && streaming;
   return (
@@ -1136,6 +1225,7 @@ function MessageView({
               key={`approval-${message.id}-${i}`}
               data={approval.data}
               projectId={projectId}
+              onDecided={onApprovalDecided}
             />
           ) : null;
         }
@@ -1426,30 +1516,54 @@ function EffortPicker({ value, onChange }: { value: string; onChange: (next: str
  * 工具审批卡：待批时给出倒计时与批准/拒绝；出终态后就地显示结果状态与理由。
  *
  * 决策请求打 `/agent/approvals/<requestId>`，成功记本地状态并失效项目数据（审批通过会真的改内容），
- * 不做整页刷新。`expiresAt` 只在待批时参与倒计时。
+ * 不做整页刷新；历史与会话列表的失效由宿主回调 `onDecided` 完成，批准续写产生的助手消息与工具
+ * 结果才回显。失败必须在卡内可见（409 `approval_expiry` 等）：吞掉会让用户以为决策成功。
+ * `expiresAt` 只在待批时参与倒计时，归零后批准/拒绝按钮禁用——expired 终态要等下一次历史轮询
+ * 才回来，归零后点按也只会撞 409，没有任何可行动的结果。
  */
-function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectId: string }) {
+function ApprovalCard({
+  data,
+  projectId,
+  onDecided,
+}: {
+  data: AgentApprovalUiData;
+  projectId: string;
+  /** 决策成功后的宿主回调：失效历史与会话列表（键形状归宿主管）。 */
+  onDecided?: () => void;
+}) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   // 本地决策结果盖过服务端状态：请求成功后卡片立刻变成终态，等下一次取历史再对齐。
   const [localStatus, setLocalStatus] = useState<"approved" | "denied" | null>(null);
   const status = localStatus ?? data.status;
-  const requested = status === "requested";
   const isTerminal = status !== "requested";
   const statusLabel = approvalStatusLabel(t, status);
-  const remaining = useApprovalCountdown(requested ? data.expiresAt : undefined);
+  const isRequestedStatus = status === "requested";
+  const remaining = useApprovalCountdown(isRequestedStatus ? data.expiresAt : undefined);
+  // 倒计时归零＝本地已过期：expired 终态要等下一次历史轮询才落库，这里先折进 `requested`
+  // 把批准/拒绝按钮禁掉（按钮的判定式保持既有形状，被 messageParts 测试按源码锁定）。
+  const expiredLocally = isRequestedStatus && remaining !== null && remaining <= 0;
+  const requested = isRequestedStatus && !expiredLocally;
   const [submitting, setSubmitting] = useState(false);
+  // 决策失败的就地错误态（per-requestId）：成功清空，失败写入翻译后的文案。
+  const [decisionError, setDecisionError] = useState<string | null>(null);
   const decide = async (decision: "approved" | "denied") => {
     // 终态卡片或已有请求在途时直接忽略，防止重复决策。
     if (!requested || submitting) return;
     setSubmitting(true);
+    setDecisionError(null);
     try {
       await api(`/api/projects/${projectId}/agent/approvals/${data.requestId}`, {
         json: { decision },
       });
       setLocalStatus(decision);
-      // 刷新项目数据，不整页重载。
+      // 刷新项目数据，不整页重载；历史与会话列表由 onDecided 失效。
       queryClient.invalidateQueries({ queryKey: ["projects", projectId] });
+      onDecided?.();
+    } catch (error) {
+      // 决策失败必须可见：把稳定 code 翻译成文案就地呈现，不吞——静默吞掉的 409 会让用户
+      // 误以为决策成功，审批就此悬死。
+      setDecisionError(taskSubmissionErrorMessage(error, t));
     } finally {
       setSubmitting(false);
     }
@@ -1533,6 +1647,14 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
               {t.approvalDeny}
             </button>
           </div>
+          {decisionError && (
+            <div
+              className="mt-1.5 rounded-xl bg-status-danger-soft px-3 py-2 text-12 text-status-danger-fg"
+              data-approval-decision-error
+            >
+              {decisionError}
+            </div>
+          )}
         </>
       )}
       {isTerminal && (

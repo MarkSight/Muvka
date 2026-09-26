@@ -36,11 +36,18 @@ export interface DeriveResult {
   reused: boolean;
 }
 
-/** 从源候选创建一个派生生成请求；失败抛 `derive_failed_<status>`。 */
+/**
+ * 从源候选创建一个派生生成请求。
+ *
+ * 失败语义：优先抛响应体里的稳定错误码（`source_not_found` 404、`idempotency_conflict` 409、
+ * `capability_conflict` / `workflow_missing` / `invalid_recipe` 等 422，见 derive 路由的码表），
+ * 让 `taskSubmissionErrorMessage` 的映射能命中；body 缺 `error` 字段（网络失败、非 JSON 响应体）
+ * 时回落 `derive_failed_<status>`。
+ */
 export async function createDerivation(
   input: DeriveInput & { operation: DeriveOperation },
 ): Promise<DeriveResult> {
-  const result = await requestJson<DeriveResult>("/api/generations/derive", {
+  const result = await requestJson<DeriveResult, { error?: string }>("/api/generations/derive", {
     method: "POST",
     json: {
       sourceCandidateId: input.sourceCandidateId,
@@ -49,6 +56,8 @@ export async function createDerivation(
       ...(input.clientRequestId === undefined ? {} : { clientRequestId: input.clientRequestId }),
     },
   });
-  if (!result.ok) throw new Error(`derive_failed_${result.failure.status}`);
+  if (!result.ok) {
+    throw new Error(result.failure.body?.error || `derive_failed_${result.failure.status}`);
+  }
   return result.data;
 }

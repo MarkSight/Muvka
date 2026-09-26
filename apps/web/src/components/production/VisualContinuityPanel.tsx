@@ -18,6 +18,7 @@
 
 import { useConfirm } from "@/components/ConfirmDialog";
 import { api, requestJson } from "@/lib/api";
+import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { useI18n } from "@/lib/i18n/provider";
 import type {
   VisualContinuityCandidateView,
@@ -590,7 +591,7 @@ export function VisualContinuityPanel({
     queryClient.invalidateQueries({ queryKey: ["assets", projectId] });
     queryClient.invalidateQueries({ queryKey: ["episode-storyboard-table", projectId] });
     queryClient.invalidateQueries({ queryKey: ["episode-tracks", projectId] });
-    queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+    invalidateTasksQuery(queryClient, projectId);
   };
 
   const actionsFor = (item: VisualContinuityItemView): VisualContinuityActions => {

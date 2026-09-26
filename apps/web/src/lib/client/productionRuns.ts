@@ -6,9 +6,14 @@
  * 边界：只做请求与错误归一化；缓存失效、乐观更新与重试调度都归调用方，也不解析模型与凭证。
  * 不变量：每个函数都不抛异常，失败一律装进 `ClientError`；`status === 0` 表示请求没到服务端
  * （网络、CORS、离线），不是 HTTP 状态码。时间戳字段统一 epoch 毫秒。
+ * 与 `lib/api.ts` 的 owner 口径对齐：请求全程经 `client/activity` 登记活动状态（非生成路径判定为
+ * null，不点亮模型指示灯）；`AbortError` 是主动取消，不落可重试的 `network_error`；401 触发
+ * 登录跳转（`client/unauthorizedRedirect`），错误仍原样返回给调用方。
  */
 
 import type { PlanPatch, RunView } from "@markartland/shared";
+import { activityKindForRequest, beginActivity } from "./activity";
+import { redirectToLogin } from "./unauthorizedRedirect";
 
 // ── 类型 ─────────────────────────────────────────────────────────────────────
 
@@ -122,7 +127,10 @@ export interface ClientResult<T> {
 /** 失败分支：服务端错误与网络错误都归一化到这里，调用方不用 try/catch。 */
 export interface ClientError {
   ok: false;
-  /** 稳定 code：服务端响应的 `error` 字段，请求没到达时为 `network_error`。 */
+  /**
+   * 稳定 code：服务端响应的 `error` 字段；请求没到达时为 `network_error`，
+   * 调用方主动取消（AbortError）时为 `aborted`（不标可重试，与网络失败区分开）。
+   */
   error: string;
   /** 给人看的说明，可能来自服务端 `message` 或 `statusText`。 */
   message?: string;
@@ -157,6 +165,10 @@ class ProductionApiError extends Error {
 /**
  * 发一次 JSON 请求并把结果归一化成 `ClientResponse`，不抛异常。
  *
+ * 与 `lib/api.ts` 同口径的三件事：请求全程按路径经 `client/activity` 登记活动状态（`finally` 里
+ * 一定注销）；`AbortError` 是调用方主动取消，静默返回 `aborted`、不标可重试，不算网络错误；
+ * 401 触发登录跳转（`client/unauthorizedRedirect`），同时错误仍按 `ClientError` 原样返回。
+ *
  * 非 2xx 时透传服务端的 `error`、`message`、`retryable`；响应体不是 JSON 就按 `{}` 处理，
  * 错误信息回落到 `statusText`。`fetch` 自身抛错（离线、CORS、DNS）归为 `network_error`、
  * `status: 0`、可重试。
@@ -164,18 +176,34 @@ class ProductionApiError extends Error {
  * 注意 `options.headers` 是整体替换默认头，不会与默认的 `content-type` 合并。
  */
 async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<ClientResponse<T>> {
+  const activityKind = activityKindForRequest(url, options.method ?? "GET");
+  const endActivity = activityKind ? beginActivity(activityKind) : undefined;
   try {
-    const response = await fetch(url, {
-      headers: {
-        "content-type": "application/json",
-        ...options.headers,
-      },
-      ...options,
-    });
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        headers: {
+          "content-type": "application/json",
+          ...options.headers,
+        },
+        ...options,
+      });
+    } catch (error) {
+      // AbortError 是调用方主动取消，不算错误：静默返回、不标可重试（对齐 requestJson 的取消语义）。
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return { ok: false, error: "aborted", status: 0 };
+      }
+      throw error;
+    }
 
     const body = await response.json().catch(() => ({}));
 
     if (!response.ok) {
+      if (response.status === 401 && typeof window !== "undefined") {
+        // 会话失效：回登录页并丢弃内存里的身份/用户态缓存（终态同 AccountDock 登出口径）。
+        // 错误本身仍返回给调用方，让挂载中的界面在跳转完成前有稳定的失败态可渲染。
+        redirectToLogin(window.location);
+      }
       return {
         ok: false,
         error: body.error ?? "unknown_error",
@@ -199,6 +227,8 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<Clie
       retryable: true,
       status: 0,
     };
+  } finally {
+    endActivity?.();
   }
 }
 
@@ -409,9 +439,11 @@ export async function fetchRunWithDecisions(
  * 判断一个客户端错误是否值得重试。
  *
  * 可重试 = 服务端标了 `retryable`，或 `status` 为 0（请求没发出）、409（版本冲突，重新取数后可再试）、
- * 503（服务端暂时不可用）。鉴权、参数错误等不在其列。
+ * 503（服务端暂时不可用）。鉴权、参数错误等不在其列；主动取消（`aborted`）也不在——重试一个
+ * 被调用方取消的请求违背取消意图，即使它也是 `status: 0`。
  */
 export function isRetryable(error: ClientError): boolean {
+  if (error.error === "aborted") return false;
   return (
     error.retryable === true || error.status === 0 || error.status === 409 || error.status === 503
   );

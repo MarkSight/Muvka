@@ -266,7 +266,10 @@ export function withAssetProvenance(
   return { ...value, provenance: provenance.success ? provenance.data : fallback };
 }
 
-/** 持久化资产的共享结构，供资产、生成与媒体工作流复用。 */
+/**
+ * > ⚠️ 非持久化契约：与 packages/db/src/schema.ts 对应表已漂移且当前无生产消费方；禁止用于解析数据库行。删除或收口见 2026-09-26 全仓审查台账。
+ * 持久化资产的共享结构，供资产、生成与媒体工作流复用。
+ */
 export const AssetSchema = z.object({
   id: z.string(),
   projectId: z.string(),
@@ -292,6 +295,7 @@ export const AssetSchema = z.object({
 export type Asset = z.infer<typeof AssetSchema>;
 
 /**
+ * > ⚠️ 非持久化契约：与 packages/db/src/schema.ts 对应表已漂移且当前无生产消费方；禁止用于解析数据库行。删除或收口见 2026-09-26 全仓审查台账。
  * 基础资产的变体，例如更换服装、受伤状态或夜间版本。
  * 变体独立保存提示词、参考图和生成结果，以便跨分镜保持角色与镜头连续性。
  */
@@ -313,7 +317,10 @@ export const DerivedAssetSchema = z.object({
 /** 通过 baseAssetId 关联基础身份、但保留独立生成状态的变体记录。 */
 export type DerivedAsset = z.infer<typeof DerivedAssetSchema>;
 
-/** 已保存的图片工作流运行：参考图、提示词、模型与风格生成一张图片。 */
+/**
+ * > ⚠️ 非持久化契约：与 packages/db/src/schema.ts 对应表已漂移且当前无生产消费方；禁止用于解析数据库行。删除或收口见 2026-09-26 全仓审查台账。
+ * 已保存的图片工作流运行：参考图、提示词、模型与风格生成一张图片。
+ */
 export const ImageFlowSchema = z.object({
   id: z.string(),
   projectId: z.string(),
@@ -335,7 +342,10 @@ export const ImageFlowSchema = z.object({
 /** 图片生成配置与可空结果路径；尚未生成时 resultImagePath 为 null。 */
 export type ImageFlow = z.infer<typeof ImageFlowSchema>;
 
-/** 角色资产与音频资产之间的 TTS 声音绑定。 */
+/**
+ * > ⚠️ 非持久化契约：与 packages/db/src/schema.ts 对应表已漂移且当前无生产消费方；禁止用于解析数据库行。删除或收口见 2026-09-26 全仓审查台账。
+ * 角色资产与音频资产之间的 TTS 声音绑定。
+ */
 export const AudioBindingSchema = z.object({
   id: z.string(),
   projectId: z.string(),

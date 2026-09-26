@@ -151,17 +151,17 @@ export function nodePortCapabilities(kind: CanvasNodeKind) {
 /**
  * 从某个种类新建下游节点时允许的目标种类（不含连线判定）。
  *
- * `asset` 只能派生素材或分镜，`derived` 只能分镜，`storyboard` 只能视频轨或操作，
+ * `asset` 只能派生素材或分镜，`derived` 只能分镜，`storyboard` 只能视频轨，
  * `group` 是容器可放任意方案种类；`track` 与 `note` 没有下游，返回空数组。
+ *
+ * 边界：`operation` / `resource` / `gate` / `note` 均未接入服务端
+ * （`/canvas/node` 的 CreateBody 只接受 `derived|storyboard|track`，见 2026-09-26
+ * 全仓审查），提供出去必然 400，故所有返回路径不再给出这些种类；接入后在此恢复。
  */
 export function compatibleCreateKinds(kind: CanvasNodeKind): CanvasCreateNodeKind[] {
   if (kind === "asset") return ["derived", "storyboard"];
   if (kind === "derived") return ["storyboard"];
-  if (kind === "storyboard") return ["track", "operation"];
-  if (kind === "resource") return ["operation"];
-  if (kind === "operation") return ["operation", "gate"];
-  if (kind === "gate") return ["operation"];
-  if (kind === "group") return ["resource", "operation", "gate", "note"];
+  if (kind === "storyboard") return ["track"];
   return [];
 }
 

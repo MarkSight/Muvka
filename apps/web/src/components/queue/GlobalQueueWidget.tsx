@@ -283,21 +283,21 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
                     ({selectedTasks.length}/{failedTasks.length})
                   </span>
                 </label>
-                    {selectedTasks.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        {selectedTaskType && (
-                          // 只在选中单一类型时出现：混合类型在这里没有批量重试入口
-                          <BatchRetryButton
-                            projectId={projectId}
-                            taskType={selectedTaskType}
-                            count={selectedTasks.length}
-                            disabled={retryBatch.isPending || deleteBatch.isPending}
-                            onConfirm={async (message) => {
-                              if (!(await confirm(message))) return;
-                              retryBatch.mutate(selectedTasks.map((task) => task.id));
-                            }}
-                          />
-                        )}
+                {selectedTasks.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedTaskType && (
+                      // 只在选中单一类型时出现：混合类型在这里没有批量重试入口
+                      <BatchRetryButton
+                        projectId={projectId}
+                        taskType={selectedTaskType}
+                        count={selectedTasks.length}
+                        disabled={retryBatch.isPending || deleteBatch.isPending}
+                        onConfirm={async (message) => {
+                          if (!(await confirm(message))) return;
+                          retryBatch.mutate(selectedTasks.map((task) => task.id));
+                        }}
+                      />
+                    )}
                     <button
                       type="button"
                       className="btn btn-sm inline-flex items-center gap-1.5 text-status-danger-fg"

@@ -69,6 +69,7 @@ import { WorkspaceAuxiliary } from "@/components/workflow/WorkspaceSupport";
 import { useBatchedExpand } from "@/components/workflow/useBatchedExpand";
 import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
 import { api } from "@/lib/api";
+import { assetMedia, assetPreviewRatio, groupMediaCandidates } from "@/lib/client/assetProjection";
 import {
   isStreaming,
   useGenerationStream,
@@ -87,6 +88,7 @@ import {
   promptButtonLabel,
   taskButtonState,
 } from "@/lib/client/taskButtons";
+import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import {
   type TaskSubmissionResponse,
   failureMessage,
@@ -102,7 +104,6 @@ import { downloadableTrackIds } from "@/lib/server/trackArchiveSelection";
 import type { PromptDependencyManifest } from "@markartland/shared";
 import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
 import { isActiveGenerationState } from "@markartland/shared/enums";
-import { assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Download, Loader2, X } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
@@ -570,28 +571,9 @@ interface DerivedAsset {
 }
 
 /**
- * 按资产类型挑预览用的字段：片段和音频用 `filePath`，其余优先生成图、退回参考图。
+ * 按资产类型挑预览用的字段与画幅：`assetMedia` / `assetPreviewRatio` 已收敛到共享 owner
+ * `@/lib/client/assetProjection`（clip 与 gameplay_clip 都归视频），本页只消费。
  *
- * `src` 为 null 表示这个资产还没有可显示的媒体，调用方据此禁用放大查看。
- */
-function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
-  if (asset.type === "clip") return { kind: "video", src: asset.filePath };
-  if (asset.type === "audio") return { kind: "audio", src: asset.filePath };
-  return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
-}
-
-/**
- * 预览画幅：片段跟随项目画幅，其余按资产类型的固定版式裁切。
- *
- * 版式表来自 `@markartland/shared` 的 `assetSheetAspectForType`，资产页与画布视图共用它，
- * 改表会同时影响那几处。
- */
-function assetPreviewRatio(asset: Pick<Asset, "type">, projectRatio: string): string {
-  if (asset.type === "clip") return projectRatio;
-  return assetSheetAspectForType(asset.type);
-}
-
-/**
  * 组装资产放大预览的数据；没有媒体时返回 null（调用方不打开浮层）。
  *
  * `null` 表示「无可预览内容」，不是出错。
@@ -675,7 +657,7 @@ function EpisodeAssetsPanel({
     refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
   const tasks = useQuery({
-    queryKey: ["tasks", projectId],
+    queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
@@ -775,6 +757,7 @@ function EpisodeAssetsPanel({
             episode={episode}
             disabled={assets.length > 0}
             disabledHint={t.extractDisabledHint}
+            onError={(error) => setOperationMessage(taskSubmissionErrorMessage(error, t))}
           />
         )}
         {assets.length > 0 && (data.data?.derivedAssets ?? []).length === 0 && (
@@ -1092,7 +1075,7 @@ function EpisodeStoryboardTable({
     refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
   const tasks = useQuery({
-    queryKey: ["tasks", projectId],
+    queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
@@ -1751,7 +1734,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
   const tasks = useQuery({
-    queryKey: ["tasks", projectId],
+    queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
@@ -2732,21 +2715,6 @@ function buildAssetMentionCatalog(
 }
 
 /**
- * 按 `${targetKind}:${targetId}:${mediaKind}` 给候选分组，键与页面里查候选的写法一致。
- *
- * 三要素缺一的行被跳过：没有归属目标的候选无法在界面上挂到任何一行。
- */
-function groupMediaCandidates(candidates: MediaCandidate[]) {
-  const map = new Map<string, MediaCandidate[]>();
-  for (const candidate of candidates) {
-    if (!candidate.targetKind || !candidate.targetId || !candidate.mediaKind) continue;
-    const key = `${candidate.targetKind}:${candidate.targetId}:${candidate.mediaKind}`;
-    map.set(key, [...(map.get(key) ?? []), candidate]);
-  }
-  return map;
-}
-
-/**
  * 放大预览浮层：图片或视频加下方提示词。画幅优先用媒体自己的，缺省回落到项目画幅。
  *
  * 只是 `MediaLightbox` 的薄包装，用来把页面的 `PreviewItem` 拆成它需要的 props。
@@ -2814,17 +2782,20 @@ function ExtractAssetsButton({
   episode,
   disabled = false,
   disabledHint,
+  onError,
 }: {
   projectId: string;
   episode: EpisodeSummary;
   /** 已有资产后重新抽取属于 Agent 的显式动作，这里禁用。 */
   disabled?: boolean;
   disabledHint?: string;
+  /** 提交失败交给嵌入方的横幅呈现（本组件自身没有 message 区，禁止静默失败）。 */
+  onError: (error: unknown) => void;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const tasks = useQuery({
-    queryKey: ["tasks", projectId],
+    queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
@@ -2835,6 +2806,7 @@ function ExtractAssetsButton({
       queryClient.invalidateQueries({ queryKey: ["episodes", projectId] });
       queryClient.invalidateQueries({ queryKey: ["episode-assets", projectId, episode.id] });
     },
+    onError,
   });
   const active =
     isActiveGenerationState(episode.extractState) ||

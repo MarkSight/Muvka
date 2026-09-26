@@ -9,7 +9,7 @@
  * 把页面渲染出来也观察不到；源码断言能直接点名是哪个文件退化了。
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -28,6 +28,18 @@ const IDENTITY_CONSUMERS = [
 ];
 
 const PROJECT_SUMMARIES_CONSUMERS = ["app/projects/page.tsx", "app/p/[projectId]/assets/page.tsx"];
+
+/** `["tasks", …]` 查询 key 的唯一 owner（INV-1）；tripwire 扫描时豁免 owner 自身与测试文件。 */
+const TASK_KEY_OWNER = "lib/client/taskQueueStore.ts";
+
+/** 递归收集 WEB_ROOT 下的源码文件（排除 `*.test.*`），返回绝对路径。 */
+function collectSourceFiles(dir: string = WEB_ROOT): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) return collectSourceFiles(full);
+    return /\.(ts|tsx)$/.test(entry.name) && !/\.test\./.test(entry.name) ? [full] : [];
+  });
+}
 
 describe("identity has a single client owner (F-003/F-006)", () => {
   it.each(IDENTITY_CONSUMERS)("%s consumes lib/client/currentUser", (file) => {
@@ -67,6 +79,23 @@ describe("project summaries have a single client owner (F-008)", () => {
   it("keeps the ['projects'] key inside the owner module", () => {
     const owner = read("lib/client/projects.ts");
     expect(owner).toContain('export const projectSummariesKey = ["projects"] as const');
+  });
+});
+
+describe("task queue keys have a single client owner (INV-1)", () => {
+  it("keeps the ['tasks'] key inside the owner module", () => {
+    const owner = read(TASK_KEY_OWNER);
+    expect(owner).toMatch(/export function tasksQueryKey/);
+    // owner 自己也只在这一处声明 key 字面量；`?? null` 归一保留了无项目场景的停车位键。
+    expect(owner).toMatch(/return \["tasks", projectId \?\? null\];/);
+  });
+
+  it("finds no hand-written ['tasks'] query keys outside the owner and tests", () => {
+    const ownerPath = join(WEB_ROOT, TASK_KEY_OWNER);
+    const offenders = collectSourceFiles()
+      .filter((file) => file !== ownerPath)
+      .filter((file) => /queryKey:\s*\[\s*["']tasks["']/.test(readFileSync(file, "utf8")));
+    expect(offenders).toEqual([]);
   });
 });
 

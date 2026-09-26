@@ -3,6 +3,7 @@
  */
 
 import type { QueryClient } from "@tanstack/react-query";
+import { tasksQueryKey } from "./taskQueueStore";
 
 /** 返回一个闭包，调用时才失效给定 key；适合直接当回调传（mutation 的 `onSuccess` 等）。 */
 export function invalidateQuery(queryClient: QueryClient, key: readonly unknown[]): () => void {
@@ -12,11 +13,9 @@ export function invalidateQuery(queryClient: QueryClient, key: readonly unknown[
 }
 
 /**
- * 失效某个项目的任务列表。
- *
- * key 必须与 `taskQueueStore.tasksQueryKey`、`ConnectionStatusLight` 的轮询键一致，
- * 三处任一处改动都要同步，否则列表不刷新或白轮询。
+ * 失效某个项目的任务列表；key 来自唯一 owner `taskQueueStore.tasksQueryKey`，
+ * 本函数不再自持 key（改 key 只改 owner，失效自动跟上）。
  */
 export function invalidateTasksQuery(queryClient: QueryClient, projectId: string): void {
-  queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+  queryClient.invalidateQueries({ queryKey: tasksQueryKey(projectId) });
 }

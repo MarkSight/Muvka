@@ -20,6 +20,8 @@
 import { api } from "@/lib/api";
 import { activitySnapshot, isActivityBusy, subscribeActivity } from "@/lib/client/activity";
 import { busyKindsFromTasks, connectionEntries } from "@/lib/client/connectionIndicators";
+import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
+import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
@@ -72,7 +74,7 @@ export function ConnectionStatusLight({ projectId, className }: ConnectionStatus
     refetchInterval: hasLocalActivity ? 12000 : 30000,
   });
   const tasks = useQuery({
-    queryKey: ["tasks", projectId ?? null],
+    queryKey: tasksQueryKey(projectId),
     queryFn: () =>
       api<{ tasks: { type: string; state: string }[] }>(`/api/projects/${projectId}/tasks`),
     enabled: !!projectId,
@@ -83,7 +85,7 @@ export function ConnectionStatusLight({ projectId, className }: ConnectionStatus
   // activity 只是「有变化」的信号本身，不进依赖计算；每次变化都要重取任务，才能及时反映忙闲。
   // biome-ignore lint/correctness/useExhaustiveDependencies: activity intentionally triggers the effect without being read.
   useEffect(() => {
-    if (projectId) queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+    if (projectId) invalidateTasksQuery(queryClient, projectId);
   }, [activity, projectId, queryClient]);
   const busyKinds = busyKindsFromTasks(tasks.data?.tasks ?? []);
 

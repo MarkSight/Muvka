@@ -29,6 +29,7 @@ import { StateChip } from "@/components/StateChip";
 import { api } from "@/lib/api";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { taskDescription } from "@/lib/client/taskDescription";
+import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import { isTaskUnfinished } from "@/lib/client/taskStreamPreview";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
@@ -982,7 +983,7 @@ function PromoBatchPage() {
     refetchInterval: 2500,
   });
   const tasks = useQuery({
-    queryKey: ["tasks", projectId],
+    queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: ProjectPromoTaskRow[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: 2500,
   });

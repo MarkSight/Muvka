@@ -90,7 +90,8 @@ function fixture(count: number, scopeKind: "private" | "project" = "private") {
       mode: "text",
       prompt: { text: "Clouds" },
       inputs: [],
-      output: { image: { count, aspect: "9:16", resolution: "768P", format: "png" } },
+      // 目录分辨率下限已提至 1.5K（2026-09 能力目录扩容），768P 会被 capability_conflict 拒绝。
+      output: { image: { count, aspect: "9:16", resolution: "1.5K", format: "png" } },
       controls: { promptEnhancement: false },
       selection: { policy: "auto" },
     },

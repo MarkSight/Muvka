@@ -611,10 +611,10 @@ export function auditConnectionInputValues(
     });
   }
 
-    return advice;
-  }
+  return advice;
+}
 
-  // ── D-002 模型名称冲突规则 ─────────────────────────────────────────────────
+// ── D-002 模型名称冲突规则 ─────────────────────────────────────────────────
 
 /** 已存在的个人模型引用，用于检查跨连接的类别歧义。 */
 export interface ExistingPersonalModelRef {

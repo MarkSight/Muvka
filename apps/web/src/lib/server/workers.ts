@@ -3548,27 +3548,27 @@ export async function dispatchJob(
         )
       : resolved.def.transport === "openai_image"
         ? await runOpenAiImageJob(resolved, kind, providerIntent, signal, onProviderSubmitted)
-            : await submitAndPoll(
-                resolved,
-                buildJobPayload(
-                  resolved,
-                  kind,
-                  kind === "video"
-                    ? {
-                        ...providerIntent,
-                        material: providerIntent.material.map((item) =>
-                          item.role === "first_frame" || item.role === "last_frame"
-                            ? { ...item, role: "identity_ref" as const }
-                            : item,
-                        ),
-                      }
-                    : providerIntent,
-                ),
-                signal,
-                onProviderSubmitted,
-              );
-      // 把远端结果拉回本地对象存储，让预览不依赖 provider 是否在线；已经是本地路径的原样返回。
-      return storeRemoteAsset(db, remoteUrl, kind === "video" ? "videos" : "images", signal, [
+        : await submitAndPoll(
+            resolved,
+            buildJobPayload(
+              resolved,
+              kind,
+              kind === "video"
+                ? {
+                    ...providerIntent,
+                    material: providerIntent.material.map((item) =>
+                      item.role === "first_frame" || item.role === "last_frame"
+                        ? { ...item, role: "identity_ref" as const }
+                        : item,
+                    ),
+                  }
+                : providerIntent,
+            ),
+            signal,
+            onProviderSubmitted,
+          );
+  // 把远端结果拉回本地对象存储，让预览不依赖 provider 是否在线；已经是本地路径的原样返回。
+  return storeRemoteAsset(db, remoteUrl, kind === "video" ? "videos" : "images", signal, [
     new URL(providerBaseUrl(resolved.def, resolved.config, resolvedModel(resolved))).origin,
   ]);
 }
@@ -5389,10 +5389,10 @@ export async function runCreationGeneration(
 
   const recipe: GenerationRecipe = GenerationRecipeSchema.parse(request.recipe);
 
-      // 本地 ComfyUI dispatch（图片与视频都走），加上云图片 dispatch（openai_image 通路——Ark
-      // Seedream，20260926）：复用旧项目页已经在用的同一条连接（`resolveJobProviderForOwner` +
-      // `dispatchJob`），而不是下面只服务云厂商视频的 REST 轮询机制——厂商路径从不支持图片。
-      if (attempt.providerId === "comfyui" || recipe.modality === "image") {
+  // 本地 ComfyUI dispatch（图片与视频都走），加上云图片 dispatch（openai_image 通路——Ark
+  // Seedream，20260926）：复用旧项目页已经在用的同一条连接（`resolveJobProviderForOwner` +
+  // `dispatchJob`），而不是下面只服务云厂商视频的 REST 轮询机制——厂商路径从不支持图片。
+  if (attempt.providerId === "comfyui" || recipe.modality === "image") {
     if (signal?.aborted) {
       transitionGenerationAttempt(db, attempt.id, { state: "cancelled" });
       throw new CreationGenerationPermanentError("cancelled", "Generation cancelled");
@@ -5645,9 +5645,9 @@ export async function runCreationGeneration(
     }
   }
 
-      // 走到这里，图片请求已全部在上面的分支处理完（本地 ComfyUI 或云图片通路返回或抛错）；
-      // 剩下的都是视频，交给厂商 REST 轮询机制派发。
-      const transport = CREATION_VIDEO_TRANSPORT_BY_PROVIDER[attempt.providerId];
+  // 走到这里，图片请求已全部在上面的分支处理完（本地 ComfyUI 或云图片通路返回或抛错）；
+  // 剩下的都是视频，交给厂商 REST 轮询机制派发。
+  const transport = CREATION_VIDEO_TRANSPORT_BY_PROVIDER[attempt.providerId];
   // 定义按 attempt 自己的用户解析（D-005），因此服务视频的个人连接在这里也能跑。
   // attempt 用户看不到的定义会解析为 null，并在下面 fail closed。
   const def = findVisibleProviderDefinition(db, ownerUserId, attempt.providerId);

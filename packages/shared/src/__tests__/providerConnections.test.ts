@@ -428,7 +428,9 @@ describe("connection input advice", () => {
         "/images/generations",
       ),
     ).toBe("https://ark.cn-beijing.volces.com/api/v3");
-    expect(suggestBaseUrlFromFullEndpoint("https://x.test/api/v3", "/images/generations")).toBe(null);
+    expect(suggestBaseUrlFromFullEndpoint("https://x.test/api/v3", "/images/generations")).toBe(
+      null,
+    );
   });
 
   it("names both mistakes at once for the reported doubao configuration", () => {

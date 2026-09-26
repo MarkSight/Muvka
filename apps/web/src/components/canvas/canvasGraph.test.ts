@@ -48,8 +48,11 @@ describe("canvas graph contract", () => {
   it("offers only compatible downstream node types on an empty drop", () => {
     expect(compatibleCreateKinds("asset")).toEqual(["derived", "storyboard"]);
     expect(compatibleCreateKinds("derived")).toEqual(["storyboard"]);
-    expect(compatibleCreateKinds("storyboard")).toEqual(["track", "operation"]);
+    // operation/resource/gate/note 未接入服务端 CreateBody（只收 derived|storyboard|track），
+    // 菜单不再提供（2026-09-26 全仓审查：提供即 400）。
+    expect(compatibleCreateKinds("storyboard")).toEqual(["track"]);
     expect(compatibleCreateKinds("track")).toEqual([]);
+    expect(compatibleCreateKinds("group")).toEqual([]);
   });
 
   it("renders a horizontal cubic curve between ports", () => {

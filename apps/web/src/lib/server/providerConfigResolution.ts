@@ -8,6 +8,7 @@
  * 不变量：同一个 providerId 只有一个生效行，个人行压过系统行；停用的行一律不可见。
  */
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   and,
   eq,
@@ -46,7 +47,7 @@ export function resolveOwnerIdForProject(db: MarkArtLandDb, projectId: string): 
  * 需要稳定优先级时应显式排序（例如 `defaultModels` 用定义顺序）。
  */
 export function enabledProviderConfigsForOwner(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   ownerId: string | null,
 ): TieredProviderConfig[] {
   const rows = db

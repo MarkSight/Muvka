@@ -6,8 +6,9 @@
  * 数据通道：`/api/projects/<projectId>/tasks` → `useQuery(["tasks", projectId])` →
  * `deriveTaskQueue` 派生的快照 → 队列卡、回顾横幅、文档徽标。
  * 不变量：
- *   1. query key 必须与 `tasksQueryKey`、`invalidateTasksQuery`、`ConnectionStatusLight` 的轮询键
- *      完全一致，几处任一处改动都要同步。
+ *   1. `["tasks", …]` 查询 key 的唯一来源是本模块的 `tasksQueryKey`（INV-1 单一 owner）；
+ *      消费方（`invalidateTasksQuery`、`ConnectionStatusLight`、各页面、预热清单）一律
+ *      import 它，禁止手写 key 字面量（`queryOwnership.test.ts` 有源码 tripwire）。
  *   2. `newlyTerminalSinceLastRender` 只报相对上一份快照新进入终态的任务；没有上一份（首屏）不报，
  *      否则一进页面就会把历史任务通知一遍。
  *   3. 上一份快照只在同一 `projectId` 内比较，切项目后重新开始。
@@ -70,11 +71,15 @@ export interface TaskQueueSnapshot {
 }
 
 /**
- * 项目维度的任务列表 key；改这里必须同步 `invalidateTasksQuery` 与 `ConnectionStatusLight`
- * 的轮询键，否则失效打不中或白轮询。
+ * 项目维度的任务列表 key，全仓唯一 owner：所有 `["tasks", …]` 的查询、失效与预热一律消费
+ * 本函数，不手写字面量。
+ * `projectId` 为 `null`/`undefined` 时归一成 `["tasks", null]`——那是 `ConnectionStatusLight`
+ * 在无项目场景禁用查询用的停车位 key，不发请求也不会有数据。
  */
-export function tasksQueryKey(projectId: string): readonly ["tasks", string] {
-  return ["tasks", projectId];
+export function tasksQueryKey(
+  projectId: string | null | undefined,
+): readonly ["tasks", string | null] {
+  return ["tasks", projectId ?? null];
 }
 
 /** 成功 / 失败 / 已取消算终态；`pending` 与 `running` 不是。 */
@@ -128,7 +133,7 @@ export function useTaskQueue(projectId: string) {
     snapshot: Map<string, TaskState>;
   } | null>(null);
   const query = useQuery<{ tasks: TaskRow[] }>({
-    queryKey: ["tasks", projectId],
+    queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: TaskRow[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: TASK_QUEUE_REFETCH_INTERVAL_MS,
   });

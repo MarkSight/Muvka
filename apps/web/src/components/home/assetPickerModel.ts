@@ -12,8 +12,8 @@
  *   3. 分页合并按 `id` 去重，过期或竞态的响应不会多出一张卡。
  */
 
-import type { GenerationInputRole } from "@markartland/shared";
 import type { ComposerReferenceOption } from "@/components/generation/creationComposerModel";
+import type { GenerationInputRole } from "@markartland/shared";
 
 /**
  * 选择器的页签：只留两份资产列表（私有资产 / 项目资产）。

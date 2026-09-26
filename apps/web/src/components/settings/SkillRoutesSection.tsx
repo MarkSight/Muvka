@@ -15,6 +15,7 @@
 import { useConfirm } from "@/components/ConfirmDialog";
 import { api } from "@/lib/api";
 import { invalidateQuery } from "@/lib/client/queryInvalidation";
+import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import {
   SKILL_ROUTE_DIMENSIONS,
@@ -85,7 +86,7 @@ export function SkillRoutesSection() {
       setEditing(null);
       setSaveError(null);
     },
-    onError: (error: Error) => setSaveError(error.message),
+    onError: (error: Error) => setSaveError(taskSubmissionErrorMessage(error, t)),
   });
 
   const remove = useMutation({
@@ -93,9 +94,23 @@ export function SkillRoutesSection() {
     onSuccess: () => {
       refresh();
       setEditing(null);
+      setSaveError(null);
     },
+    // 行上发起的重置/删除曾经静默失败；同样落进那条行内错误条（编辑态与列表态各渲染一份）。
+    onError: (error: Error) => setSaveError(taskSubmissionErrorMessage(error, t)),
   });
 
+  // 查询失败是可重试的一次性故障，给显式的失败态加重试，不与加载态混在一起（静默降级禁止）。
+  if (data.isError) {
+    return (
+      <div className="space-y-2 p-1">
+        <p className="text-sm text-status-danger-fg">{t.skillRoutesLoadFailed}</p>
+        <button type="button" className="btn-ghost" onClick={() => void data.refetch()}>
+          {t.retry}
+        </button>
+      </div>
+    );
+  }
   if (!data.data) {
     return <div className="p-4 text-sm text-fg-muted">{t.loading}</div>;
   }
@@ -195,6 +210,8 @@ export function SkillRoutesSection() {
   return (
     <div className="space-y-5 p-1" data-testid="skill-routes-section">
       <p className="text-xs text-fg-muted">{t.skillRoutesIntro}</p>
+      {/* 列表态的行内错误条：重置/删除失败落在这里（编辑态里另有带 data-testid 的一份）。 */}
+      {saveError && <p className="text-xs text-status-danger-fg">{saveError}</p>}
       {slots.map((declaration) => {
         const slotRoutes = routes.filter((item) => item.row.slot === declaration.slot);
         return (

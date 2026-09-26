@@ -65,7 +65,9 @@ describe("production tab order", () => {
   it("does not render the extract button in the page header", () => {
     const header = source.slice(
       source.indexOf("export default function ProductionPage"),
-      source.indexOf("function assetMedia"),
+      // 2026-09-26 收敛后 `function assetMedia` 等本地定义已迁到 lib/client/assetProjection，
+      // 页头切片的终点锚点改用资产小节的行类型声明。
+      source.indexOf("interface Asset"),
     );
     // 抽取按钮已移进资产 tab；页头只留标题 + 分集选择器。
     expect(header).not.toContain("<ExtractAssetsButton");
@@ -101,6 +103,16 @@ describe("episode assets panel operations", () => {
     expect(processingSource).toContain("<details");
     expect(processingSource).toContain("max-h-36 overflow-y-auto");
     expect(panel).not.toContain('className="w-20 shrink-0"');
+  });
+
+  it("regression: media and ratio projections come from the shared owner only（2026-09-26）", () => {
+    // `assetMedia`/`assetPreviewRatio`/`groupMediaCandidates` 曾在两页各写一份且漂移
+    // （制作页漏掉 gameplay_clip 把它当图片）；收敛到 lib/client/assetProjection 后，
+    // 页面只允许 import 消费，禁止再出现本地定义。
+    expect(source).toContain('from "@/lib/client/assetProjection"');
+    expect(source).not.toContain("function assetMedia");
+    expect(source).not.toContain("function assetPreviewRatio");
+    expect(source).not.toContain("function groupMediaCandidates");
   });
 
   it("regression: production asset card processing differs from the asset page（2026-06-23）", () => {

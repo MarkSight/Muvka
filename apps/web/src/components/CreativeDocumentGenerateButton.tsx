@@ -13,12 +13,14 @@
  */
 
 import { api } from "@/lib/api";
+import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import {
   type TaskLike,
   isCreativeDocumentTaskActive,
   latestCreativeDocumentFailure,
   taskButtonState,
 } from "@/lib/client/taskButtons";
+import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
@@ -52,7 +54,7 @@ export function CreativeDocumentGenerateButton({
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const tasks = useQuery({
-    queryKey: ["tasks", projectId],
+    queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: (query) =>
       (query.state.data?.tasks ?? []).some(
@@ -68,7 +70,7 @@ export function CreativeDocumentGenerateButton({
         json: { target, ...(episodeId ? { episodeId } : {}) },
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+      invalidateTasksQuery(queryClient, projectId);
     },
   });
   const taskRows = tasks.data?.tasks ?? [];

@@ -630,6 +630,7 @@ const en = {
   adDeliveryAsset: "Delivery asset",
   adDeliveryVariant: "Delivery variant",
   adExportAll: "Export all",
+  deliveryExportNotAvailable: "Export is not available yet",
   scenario_game_video: "Game video",
   scenario_game_video_desc: "World → levels → gameplay beats → video",
   scenario_game_promo: "Game promotion video",
@@ -653,6 +654,7 @@ const en = {
   skillRouteCustom: "Custom",
   skillRouteReset: "Reset to builtin",
   skillRouteResetConfirm: "Reset this rule to the builtin default?",
+  skillRoutesLoadFailed: "Could not load the skill routing matrix.",
   skillRouteLadder: "Lookup order",
   skillRouteSlotStylePack: "Style pack",
   skillRouteSlotGenrePack: "Genre pack",
@@ -951,6 +953,9 @@ const en = {
   generateSelectedAudio: "Generate selected audio",
   selectAllRows: "Select all rows",
   operationFailed: "Operation failed",
+  // 409 `version_conflict` 的专用文案：已失效重取拿回最新版本，草稿不自动覆盖，用户核对后再保存。
+  versionConflict:
+    "Content was updated in another window. The latest version has been loaded — please review and save again.",
   // `err*` 把 API 的稳定错误码翻成用户文案，映射在 `lib/client/taskSubmission.ts`（按
   // `continuity_blocked`、`model_not_configured`、`invalid_input` 等子串匹配），改键名要同步改那边；
   // 一个都匹配不上时直接把服务端原始 message 显示出来。
@@ -962,6 +967,21 @@ const en = {
     "Review and confirm the continuity warnings before generation.",
   errContinuityUnavailable:
     "Continuity information is unavailable. Retry when the episode is available.",
+  // 派生（variant/extend/regenerate）与模板派生路由的 owner 失败码；映射在 `taskSubmissionErrorMessage`。
+  errSourceNotFound: "The source result no longer exists. Refresh and try again.",
+  errInvalidRelation:
+    "The selected item does not exist in this project or has been removed. Refresh and try again.",
+  errInvalidTransition: "This item is not in a state that allows this operation.",
+  errInvalidRecipe: "The generation settings cannot be executed. Adjust them and try again.",
+  errCapabilityConflict: "The models available in this deployment cannot perform this operation.",
+  errWorkflowMissing:
+    "The workflow this operation depends on has been removed. Register it again and retry.",
+  errIdempotencyConflict:
+    "This submission conflicts with an existing request. Refresh the page and try again.",
+  errSkillRouteConflict:
+    "Route target conflict: this stage or role is already taken by another skill. Adjust the route and save again.",
+  errInputVersionUnavailable: "A referenced media version is missing or no longer accessible.",
+  errSourceMediaMissing: "The source result has no usable media yet, so this operation cannot run.",
   // ── 连续性面板 ────────────────────────────────────────────────────────────────
 
   continuityPanelAria: "Episode continuity",
@@ -1066,6 +1086,8 @@ const en = {
   noResourcesYet: "No resources yet.",
   saveResource: "Save resource",
   resourceContent: "Resource content",
+  skillResourceDeleteConfirm: "Delete this bundled resource from the skill package?",
+  skillOpenFailed: "Couldn't open this skill or resource. Retry, or pick another entry.",
   confirmAction: "Confirm",
   regenerateConfirm: "This overwrites the existing result. Continue?",
   extractDisabledHint: "Assets already extracted — ask the agent to re-extract.",
@@ -2183,7 +2205,13 @@ const en = {
   generationComposerCountValue: "{count} images",
   creationHomeUploadAsset: "Upload asset",
   creationHomeUploadFailed: "Upload failed. Please try again.",
-  creationHomeUploadFileRejected: "Could not upload {name}.",
+  // 单文件拒绝提示：`{reason}` 是上传路由稳定拒绝码的本地化名目（映射见 CreationHomeShell）。
+  creationHomeUploadRejected: "{name} was rejected: {reason}.",
+  creationHomeUploadReasonUnsupportedMime: "unsupported file type",
+  creationHomeUploadReasonFileTooLarge: "file is too large",
+  creationHomeUploadReasonSpoofedMime: "file content does not match its declared type",
+  creationHomeUploadReasonInvalidFilename: "invalid file name",
+  creationHomeUploadReasonStorageError: "storage error",
   generationComposerUploadBoxHint: "References",
   generationComposerMentionLabel: "Reference assets",
   generationComposerMentionEmpty:
@@ -2380,6 +2408,7 @@ const en = {
   connectionsCancel: "Cancel",
   connectionsSave: "Save connection",
   connectionsSaveKeepDraft: "Save failed — your draft is kept.",
+  connectionsDrawerDiscardConfirm: "Discard this unsaved connection draft?",
   connectionsCredentialsFailed: "Could not save — check the URL and key.",
   connectionsSaving: "Saving…",
   connectionsSaved: "Saved",
@@ -2405,6 +2434,8 @@ const en = {
   connectionsModelSave: "Save",
   connectionsModelAlreadyAdded: "That model is already in this category's list.",
   connectionsModelAddFailed: "Could not update the model list. Try again.",
+  connectionsModelDefaultClearFailed:
+    "Saved, but clearing the stale default binding failed. Retry the save, or pick another default for this category.",
   connectionsModelLastForKind:
     "A declared category needs at least one model — this change would leave the category unreachable.",
   connectionsEnable: "Enable",
@@ -2815,6 +2846,7 @@ const zh: Dict = {
   connectionsCancel: "取消",
   connectionsSave: "保存连接",
   connectionsSaveKeepDraft: "保存失败，草稿已保留。",
+  connectionsDrawerDiscardConfirm: "放弃未保存的连接草稿？",
   connectionsCredentialsFailed: "保存失败，请检查 URL 和密钥。",
   connectionsSaving: "保存中…",
   connectionsSaved: "已保存",
@@ -2839,6 +2871,8 @@ const zh: Dict = {
   connectionsModelSave: "保存",
   connectionsModelAlreadyAdded: "该模型已在本分类列表中。",
   connectionsModelAddFailed: "模型列表更新失败，请重试。",
+  connectionsModelDefaultClearFailed:
+    "已保存，但清除悬空的默认绑定失败，请重试保存，或为该分类改选其他默认模型。",
   connectionsModelLastForKind: "连接声明的分类至少需要一个模型，此改动会让该分类无法调用。",
   connectionsEnable: "启用",
   connectionsSetDefault: "设为本分类默认",
@@ -3440,6 +3474,7 @@ const zh: Dict = {
   adDeliveryAsset: "交付资产",
   adDeliveryVariant: "交付变体",
   adExportAll: "全部导出",
+  deliveryExportNotAvailable: "导出尚未开放",
   scenario_game_video: "游戏视频",
   scenario_game_video_desc: "世界观 → 关卡 → 玩法片段 → 视频",
   scenario_game_promo: "游戏宣发视频",
@@ -3463,6 +3498,7 @@ const zh: Dict = {
   skillRouteCustom: "自定义",
   skillRouteReset: "重置为内置",
   skillRouteResetConfirm: "将此规则重置为内置默认？",
+  skillRoutesLoadFailed: "技能路由矩阵加载失败。",
   skillRouteLadder: "查找顺序",
   skillRouteSlotStylePack: "画风包",
   skillRouteSlotGenrePack: "题材包",
@@ -3755,11 +3791,23 @@ const zh: Dict = {
   generateSelectedAudio: "生成所选配音",
   selectAllRows: "全选所有行",
   operationFailed: "操作失败",
+  versionConflict: "内容已在其他窗口更新，已载入最新版本，请确认后重试。",
   errModelNotConfigured: "该操作未配置模型。",
   errInvalidInput: "请求缺少必要输入。",
   errContinuityBlocked: "请先修复连贯性问题，再生成。",
   errContinuityRequiresConfirmation: "请先检查并确认连贯性警告，再生成。",
   errContinuityUnavailable: "连贯性信息暂不可用，请在剧集可用后重试。",
+  // 派生（variant/extend/regenerate）与模板派生路由的 owner 失败码；映射在 `taskSubmissionErrorMessage`。
+  errSourceNotFound: "源结果不存在或已被删除，请刷新后重试。",
+  errInvalidRelation: "所选对象在该项目中不存在或已被移除，请刷新后重试。",
+  errInvalidTransition: "该对象当前状态不支持此操作。",
+  errInvalidRecipe: "生成参数不可执行，请调整后重试。",
+  errCapabilityConflict: "当前可用的模型无法执行该操作。",
+  errWorkflowMissing: "该操作依赖的 workflow 已被移除，请重新登记后再试。",
+  errIdempotencyConflict: "本次提交与已有请求冲突，请刷新后重试。",
+  errSkillRouteConflict: "路由目标冲突：该阶段/角色已被其他技能占用，请调整后保存。",
+  errInputVersionUnavailable: "引用的素材版本不存在或已不可访问。",
+  errSourceMediaMissing: "源结果还没有可用的媒体文件，无法执行该操作。",
   // ── 连续性面板 ────────────────────────────────────────────────────────────────
 
   continuityPanelAria: "剧集连贯性",
@@ -3861,6 +3909,8 @@ const zh: Dict = {
   noResourcesYet: "暂无资源。",
   saveResource: "保存资源",
   resourceContent: "资源内容",
+  skillResourceDeleteConfirm: "确定从技能包中删除这个内置资源？",
+  skillOpenFailed: "无法打开这个技能或资源，请重试或改选其他条目。",
   confirmAction: "确认",
   regenerateConfirm: "这会覆盖已有结果，确定继续吗？",
   extractDisabledHint: "已提取过资产 —— 如需重新提取请让 agent 操作。",
@@ -4929,7 +4979,13 @@ const zh: Dict = {
   generationComposerCountValue: "{count} 张",
   creationHomeUploadAsset: "上传素材",
   creationHomeUploadFailed: "上传失败，请重试。",
-  creationHomeUploadFileRejected: "{name} 上传失败。",
+  // 单文件拒绝提示：`{reason}` 是上传路由稳定拒绝码的本地化名目（映射见 CreationHomeShell）。
+  creationHomeUploadRejected: "{name} 被拒绝：{reason}",
+  creationHomeUploadReasonUnsupportedMime: "不支持的文件类型",
+  creationHomeUploadReasonFileTooLarge: "文件过大",
+  creationHomeUploadReasonSpoofedMime: "文件内容与声明的类型不符",
+  creationHomeUploadReasonInvalidFilename: "文件名不合法",
+  creationHomeUploadReasonStorageError: "存储服务出错",
   generationComposerUploadBoxHint: "参考内容",
   generationComposerMentionLabel: "引用素材",
   generationComposerMentionEmpty: "还没有可引用的素材，先上传文件或从资产库添加。",
@@ -5888,6 +5944,7 @@ const ja: Dict = {
   adDeliveryAsset: "納品アセット",
   adDeliveryVariant: "納品バリエーション",
   adExportAll: "全てエクスポート",
+  deliveryExportNotAvailable: "エクスポートはまだ利用できません",
   scenario_game_video: "ゲーム動画",
   scenario_game_video_desc: "世界観 → レベル → ゲームプレイ → 動画",
   scenario_game_promo: "ゲームプロモーション動画",
@@ -5911,6 +5968,7 @@ const ja: Dict = {
   skillRouteCustom: "カスタム",
   skillRouteReset: "組み込みへリセット",
   skillRouteResetConfirm: "このルールを組み込み既定にリセットしますか？",
+  skillRoutesLoadFailed: "スキルルーティングの読み込みに失敗しました。",
   skillRouteLadder: "查找顺序",
   skillRouteSlotStylePack: "スタイルパック",
   skillRouteSlotGenrePack: "ジャンルパック",
@@ -6206,12 +6264,29 @@ const ja: Dict = {
   generateSelectedAudio: "選択音声を生成",
   selectAllRows: "すべての行を選択",
   operationFailed: "操作に失敗しました",
+  versionConflict:
+    "内容が他のウィンドウで更新されました。最新版を読み込みました。確認してから再度保存してください。",
   errModelNotConfigured: "この操作にはモデルが設定されていません。",
   errInvalidInput: "リクエストに必要な入力がありません。",
   errContinuityBlocked: "連続性の問題を解決してから生成してください。",
   errContinuityRequiresConfirmation: "生成する前に連続性の警告を確認して承認してください。",
   errContinuityUnavailable:
     "連続性情報を利用できません。エピソードが利用可能になってから再試行してください。",
+  // 派生（variant/extend/regenerate）与模板派生路由的 owner 失败码；映射在 `taskSubmissionErrorMessage`。
+  errSourceNotFound: "元の結果は存在しないか、削除されました。更新してから再試行してください。",
+  errInvalidRelation:
+    "選択した項目はこのプロジェクトに存在しないか、削除されました。更新してから再試行してください。",
+  errInvalidTransition: "この項目は現在の状態ではこの操作を実行できません。",
+  errInvalidRecipe: "生成設定を実行できません。調整してから再試行してください。",
+  errCapabilityConflict: "利用可能なモデルではこの操作を実行できません。",
+  errWorkflowMissing:
+    "この操作が依存するワークフローは削除されました。再登録してから再試行してください。",
+  errIdempotencyConflict:
+    "この送信は既存のリクエストと競合しています。ページを更新してから再試行してください。",
+  errSkillRouteConflict:
+    "ルートの競合：そのステージ/ロールは別のスキルに占有されています。調整してから保存してください。",
+  errInputVersionUnavailable: "参照先のメディアバージョンが存在しないか、アクセスできません。",
+  errSourceMediaMissing: "元の結果にはまだ利用可能なメディアがなく、この操作を実行できません。",
   // ── 连续性面板 ────────────────────────────────────────────────────────────────
 
   continuityPanelAria: "エピソードの連続性",
@@ -6317,6 +6392,9 @@ const ja: Dict = {
   noResourcesYet: "リソースはまだありません。",
   saveResource: "リソースを保存",
   resourceContent: "リソース内容",
+  skillResourceDeleteConfirm: "この同梱リソースをスキルパッケージから削除しますか？",
+  skillOpenFailed:
+    "このスキルまたはリソースを開けませんでした。再試行するか、別の項目を選んでください。",
   confirmAction: "确认",
   regenerateConfirm: "既存の結果を上書きします。続行しますか？",
   extractDisabledHint: "アセットは抽出済み — 再抽出はエージェントに依頼してください。",
@@ -7426,7 +7504,13 @@ const ja: Dict = {
   generationComposerCountValue: "{count} 枚",
   creationHomeUploadAsset: "素材をアップロード",
   creationHomeUploadFailed: "アップロードに失敗しました。もう一度お試しください。",
-  creationHomeUploadFileRejected: "{name} をアップロードできませんでした。",
+  // 单文件拒绝提示：`{reason}` 是上传路由稳定拒绝码的本地化名目（映射见 CreationHomeShell）。
+  creationHomeUploadRejected: "{name} は拒否されました：{reason}",
+  creationHomeUploadReasonUnsupportedMime: "対応していないファイル形式",
+  creationHomeUploadReasonFileTooLarge: "ファイルサイズが大きすぎます",
+  creationHomeUploadReasonSpoofedMime: "ファイル内容が宣言された形式と一致しません",
+  creationHomeUploadReasonInvalidFilename: "ファイル名が不正です",
+  creationHomeUploadReasonStorageError: "ストレージエラー",
   generationComposerUploadBoxHint: "参照素材",
   generationComposerMentionLabel: "素材を参照",
   generationComposerMentionEmpty:
@@ -7620,6 +7704,7 @@ const ja: Dict = {
   connectionsCancel: "キャンセル",
   connectionsSave: "接続を保存",
   connectionsSaveKeepDraft: "保存に失敗しました。下書きは保持されています。",
+  connectionsDrawerDiscardConfirm: "未保存の接続下書きを破棄しますか？",
   connectionsCredentialsFailed: "保存に失敗しました。URL とキーを確認してください。",
   connectionsSaving: "保存中…",
   connectionsSaved: "保存しました",
@@ -7645,6 +7730,8 @@ const ja: Dict = {
   connectionsModelSave: "保存",
   connectionsModelAlreadyAdded: "そのモデルはこのカテゴリの一覧に既にあります。",
   connectionsModelAddFailed: "モデル一覧を更新できませんでした。もう一度お試しください。",
+  connectionsModelDefaultClearFailed:
+    "保存しましたが、無効になった既定バインドの解除に失敗しました。保存をやり直すか、このカテゴリの既定を別のモデルに変更してください。",
   connectionsModelLastForKind:
     "宣言したカテゴリには最低 1 つのモデルが必要です。この変更ではそのカテゴリを呼び出せなくなります。",
   connectionsEnable: "启用",

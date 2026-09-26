@@ -12,12 +12,16 @@ import {
   submitAction,
   withRetry,
 } from "./productionRuns";
+import { redirectToLogin } from "./unauthorizedRedirect";
 
 /**
  * I-04：客户端 API helper 的测试。
  *
  * 用 mock fetch 驱动每个函数，覆盖错误映射与重连/恢复模式。
  */
+
+// 401 的登录跳转是副作用，替身掉之后按调用断言（纯逻辑契约在 unauthorizedRedirect.test.ts）。
+vi.mock("./unauthorizedRedirect", () => ({ redirectToLogin: vi.fn() }));
 
 // ── mock fetch 替身 ──────────────────────────────────────────────────────────
 
@@ -115,6 +119,47 @@ describe("fetchRuns", () => {
     if (result.ok) return;
     expect(result.error).toBe("network_error");
     expect(result.retryable).toBe(true);
+  });
+
+  it("caller abort maps to silent aborted, not a retryable network error", async () => {
+    vi.mocked(fetch).mockRejectedValueOnce(
+      new DOMException("The operation was aborted.", "AbortError"),
+    );
+
+    const result = await fetchRuns("prj_1");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    // 主动取消不算网络失败：code 独立、不标可重试，withRetry 也不会重试它。
+    expect(result.error).toBe("aborted");
+    expect(result.retryable).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(isRetryable(result)).toBe(false);
+  });
+
+  it("401 keeps identity semantics: unauthorized error plus login redirect", async () => {
+    mockFetch({
+      ok: false,
+      status: 401,
+      error: "unauthorized",
+      message: "session expired",
+    });
+
+    const result = await fetchRuns("prj_1");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toBe("unauthorized");
+    expect(result.status).toBe(401);
+    expect(result.retryable).toBe(false);
+    expect(isRetryable(result)).toBe(false);
+    // 会话失效回登录页（终态同登出口径），且错误本身仍返回给调用方。
+    expect(vi.mocked(redirectToLogin)).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not redirect to login for non-401 failures", async () => {
+    mockFetch({ ok: false, status: 404, error: "not_found" });
+
+    await fetchRuns("prj_1");
+    expect(vi.mocked(redirectToLogin)).not.toHaveBeenCalled();
   });
 });
 
@@ -399,6 +444,8 @@ describe("isRetryable", () => {
     expect(isRetryable({ ok: false, error: "unauthorized", status: 403, retryable: false })).toBe(
       false,
     );
+    // 主动取消即使 status 为 0 也不可重试：重试违背调用方的取消意图。
+    expect(isRetryable({ ok: false, error: "aborted", status: 0 })).toBe(false);
   });
 });
 

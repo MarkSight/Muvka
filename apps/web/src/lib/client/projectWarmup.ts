@@ -16,12 +16,19 @@
  * 同一 `type:url` 只保留首次出现的一条。调用方的错峰间隔以毫秒计。
  */
 
+import { tasksQueryKey } from "./taskQueueStore";
+
 /** 一条预热目标：路由预热走 `router.prefetch`，数据预热走 `queryClient.prefetchQuery`。 */
 export type ProjectWarmupTarget =
   /** 路由预热；`url` 是宿主相对路径 `/p/<projectId>/<stageId>`。 */
   | { type: "route"; url: string }
   /** 数据预热：`queryKey` 必须与页面查询一致，`cacheRole` 标记该 key 的角色（见文件头不变量 2）。 */
-  | { queryKey: unknown[]; type: "api"; url: string; cacheRole?: "page" | "summary" | "global" };
+  | {
+      queryKey: readonly unknown[];
+      type: "api";
+      url: string;
+      cacheRole?: "page" | "summary" | "global";
+    };
 
 /** 各 stage 的主查询与摘要查询；stage id 取自场景注册表，认不出的 stage 会被跳过。 */
 const STAGE_API_TARGETS: Record<string, (projectId: string) => ProjectWarmupTarget[]> = {
@@ -77,7 +84,7 @@ const STAGE_API_TARGETS: Record<string, (projectId: string) => ProjectWarmupTarg
     },
   ],
   tasks: (p) => [
-    { type: "api", cacheRole: "page", queryKey: ["tasks", p], url: `/api/projects/${p}/tasks` },
+    { type: "api", cacheRole: "page", queryKey: tasksQueryKey(p), url: `/api/projects/${p}/tasks` },
   ],
   agent: (p) => [
     {

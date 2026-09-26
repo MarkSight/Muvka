@@ -56,7 +56,7 @@ export class GenerationStreamClient {
   private readonly connectedRequestIds = new Set<string>();
   /** 每条请求最后确认的事件 id，重连时当游标；退订不清，重新订阅可续传。 */
   private readonly lastEventIds = new Map<string, string>();
-  /** 已处理过的事件键 `${requestId}:${eventId}`，挡住重连重放。 */
+  /** 已处理过的事件键 `${requestId}:${eventId}`，挡住重连重放；退订/终态时按请求前缀清理，不无限增长。 */
   private readonly processedEventIds = new Set<string>();
   /** 每条请求已重试的次数；连接成功时清零。 */
   private readonly reconnectAttempts = new Map<string, number>();
@@ -93,12 +93,16 @@ export class GenerationStreamClient {
     this.connect(requestId);
   }
 
-  /** 退订：关连接、取消待重连、清掉退避计数，再重算聚合状态；本地游标保留，重新订阅可从断点续传。 */
+  /**
+   * 退订：关连接、取消待重连、清掉退避计数，再重算聚合状态；本地游标保留，重新订阅可从断点续传。
+   * 去重记录按请求前缀清掉——退订后不再收这条请求的事件，活跃流的去重语义不受影响。
+   */
   unsubscribe(requestId: string): void {
     this.activeRequestIds.delete(requestId);
     this.closeSource(requestId);
     this.clearReconnectTimer(requestId);
     this.reconnectAttempts.delete(requestId);
+    this.clearProcessedEventIds(requestId);
     this.refreshAggregateState();
   }
 
@@ -164,7 +168,22 @@ export class GenerationStreamClient {
       this.activeRequestIds.delete(requestId);
       this.closeSource(requestId);
       this.clearReconnectTimer(requestId);
+      // 终态即退订：这条请求不会再有事件，去重记录一并清掉，集合不随历史请求无限增长。
+      this.clearProcessedEventIds(requestId);
       this.refreshAggregateState();
+    }
+  }
+
+  /**
+   * 清掉某条请求的全部去重记录（键前缀 `${requestId}:`）。
+   *
+   * 只在退订与终态分支调用：请求不再活跃后记录没有意义，留着只会无限增长；仍在活跃流里的记录
+   * 不受影响，同一事件在活跃流内依旧只处理一次。重新订阅靠 `lastEventIds` 游标续传，不依赖这些记录。
+   */
+  private clearProcessedEventIds(requestId: string): void {
+    const prefix = `${requestId}:`;
+    for (const key of this.processedEventIds) {
+      if (key.startsWith(prefix)) this.processedEventIds.delete(key);
     }
   }
 

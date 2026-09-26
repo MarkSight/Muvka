@@ -608,6 +608,45 @@ describe("migration integrity", () => {
     expect(row?.hash).toBe(baselineHash);
   });
 
+  it("regression: 旧库调和补齐 baseline 缺失的索引（含唯一索引），补不出的按旧表形状跳过（2026-09-26）", () => {
+    // ensureLegacyBaselineTables 此前把 baseline 的索引语句全部滤掉：老库靠重放补出来的表
+    // 没有任何索引，`onConflictDoNothing` 依赖的唯一约束落空，seed 每次启动重复写入。
+    // 重放必须连索引一起补；唯一容忍的是老表缺索引引用列的 `no such column`（按旧表形状跳过）。
+    const db = createDb(":memory:");
+    db.$client.exec(`
+      CREATE TABLE __drizzle_migrations (
+        id SERIAL PRIMARY KEY,
+        hash TEXT NOT NULL,
+        created_at NUMERIC
+      );
+      CREATE TABLE users (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        locale TEXT NOT NULL DEFAULT 'en',
+        created_at INTEGER NOT NULL
+      );
+      INSERT INTO users (id, name, password_hash, created_at) VALUES ('usr_legacy', 'legacy-owner', 'hash', 1);
+      INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('legacy_hash', 1);
+    `);
+
+    expect(() => runMigrations(db, drizzleDir)).not.toThrow();
+    // 幂等：重放两次不撞名、不重建。
+    expect(() => runMigrations(db, drizzleDir)).not.toThrow();
+
+    // 老表 users 的 name 列在：唯一索引补得回来（内联 UNIQUE 约束不算，正好一份具名索引）。
+    expect(uniqueIndexCount(db, "users", ["name"])).toBe(1);
+    // agent_sessions / auth_sessions 由重放补建：普通索引与唯一索引随表一起回来。
+    for (const indexName of ["sessions_project_idx", "auth_sessions_token_hash_unique"]) {
+      expect(
+        db.$client
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?")
+          .get(indexName),
+      ).toBeDefined();
+    }
+    db.$client.close();
+  });
+
   it("regression: 14 条迁移的旧项目数据在当前版本仍可读取（2026-07-28-旧数据读取兼容回归）", () => {
     const db = createDb(":memory:");
     db.$client.exec(`

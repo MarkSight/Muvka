@@ -9,7 +9,7 @@
  *   所以 resolver 入口的注释是硬约束；见 docs/fixlog/20260622-模型解析折叠为单一全局默认.md。
  * 边界：`projectId` 只用于推导 owner，从而决定用个人连接还是系统连接；它不参与模型选择。
  */
-import { type MarkArtLandDb, modelBindings } from "@markartland/db";
+import { type DbTransaction, type MarkArtLandDb, modelBindings } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import {
   type ModelKind,
@@ -91,7 +91,7 @@ function firstEnabledModelForKind(
  * 只看系统层（`ownerId=null`）——全局绑定是所有人的兜底，有效性不能依赖某个用户的个人连接，
  * 也不允许指向个人定义（那是一个用户私有、别人看不见的行）。
  */
-export function repairInvalidDefaultModelBindings(db: MarkArtLandDb): void {
+export function repairInvalidDefaultModelBindings(db: MarkArtLandDb | DbTransaction): void {
   // 全局默认绑定只对系统层校验：它是所有人的兜底，有效性不能依赖任何单个用户的个人连接
   // （ownerId=null 强制按系统层取）。同理，目标只能是被内置定义声明的模型——全局绑定
   // 不得指向某个用户私有的定义。

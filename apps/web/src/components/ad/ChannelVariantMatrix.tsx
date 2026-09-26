@@ -3,8 +3,8 @@
  *
  * UI owner：广告生产页的「渠道变体」页签（`app/p/[projectId]/production/page.tsx`）。
  * 数据来源：只读 `/api/projects/<项目 id>/workspaces/channel_variants/versions`，取响应里的
- * `variants`；字段缺失按空列表处理，请求失败与真的没有变体都落成空态提示。
- * 渲染状态：loading、empty、表格三态；没有单独的错误态，也没有生成入口——变体由生产流程产生。
+ * `variants`；字段缺失按空列表处理，请求失败走错误态提示与重试按钮，不再落成空态。
+ * 渲染状态：loading、error、empty、表格四态；没有生成入口——变体由生产流程产生。
  * 响应式：表格放在 `overflow-hidden` 容器里，不做断点分叉（窄屏靠列少而不靠换行）。
  * 无动画。
  */
@@ -50,6 +50,13 @@ export function ChannelVariantMatrix({ projectId }: { projectId: string }) {
 
       {data.isLoading ? (
         <div className="panel p-4 text-sm text-zinc-500">{t.loading}</div>
+      ) : data.isError ? (
+        <div className="panel flex items-center justify-between gap-2 p-4">
+          <span className="text-sm text-status-danger-fg">{t.operationFailed}</span>
+          <button type="button" className="btn-ghost btn-xs" onClick={() => void data.refetch()}>
+            {t.retry}
+          </button>
+        </div>
       ) : items.length === 0 ? (
         <div className="panel space-y-3 p-4">
           <p className="text-sm text-zinc-500">{t.empty}</p>

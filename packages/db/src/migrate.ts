@@ -3,7 +3,7 @@
  *
  * 顺序不可交换：
  *   1. `reconcileLegacyMigrations` 调和旧库的迁移登记，避免 drizzle 误判 baseline 未应用而重建表；
- *   2. `ensureLegacyBaselineTables` 幂等重放 baseline 中缺失的建表语句；
+ *   2. `ensureLegacyBaselineTables` 幂等重放 baseline 中缺失的建表与索引语句；
  *   3. `migrate()` 执行 `drizzle/**` 下的 SQL 迁移；
  *   4. 其余 `ensure*` 钩子按功能补列、建表与回填。
  * 所有钩子幂等且只增结构，不改写既有行；中断后重跑安全。
@@ -1043,8 +1043,11 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
  * 旧 journal 声称压平后的 baseline 已应用，但库里只有它的一部分表。
  *
  * 直接重放原始 CREATE 语句不安全（有些老表已存在），所以把语句改写成幂等形式
- * （`CREATE TABLE IF NOT EXISTS`、`CREATE INDEX IF NOT EXISTS`）后再逐条执行；
- * 索引语句先按正则滤掉，避免给已存在的索引重放时撞名。
+ * （`CREATE TABLE IF NOT EXISTS`、`CREATE INDEX` / `CREATE UNIQUE INDEX IF NOT EXISTS`）
+ * 后逐条执行——缺失的表连同它们的索引（含唯一索引）一起补齐：缺唯一索引会让
+ * `onConflictDoNothing` 的唯一约束落空，seed 每次启动都会重复写入。
+ * 重放索引时唯一容忍 `no such column`：兼容钩子时代的老表可能还没有 baseline 索引引用的列，
+ * 这种索引按旧表形状跳过（留 warn 日志，可观测）；其余失败照常抛出让启动失败。
  * 仅在库里已有 `__drizzle_migrations` 记录时执行，空库交给 drizzle 正常跑 baseline。
  */
 function ensureLegacyBaselineTables(db: MarkArtLandDb, folder: string): void {
@@ -1062,17 +1065,26 @@ function ensureLegacyBaselineTables(db: MarkArtLandDb, folder: string): void {
   const baselineSql = readFileSync(join(folder, `${baselineEntry.tag}.sql`), "utf8");
   const statements = baselineSql
     .split(/--> statement-breakpoint/)
-    // 以 CREATE INDEX 开头的语句先滤掉：索引可能已存在，重放会撞名。
-    .filter((statement) => !/^\s*CREATE (?:UNIQUE )?INDEX\b/i.test(statement))
-    .map((statement) =>
-      statement
+    .map((statement) => ({
+      sql: statement
         .replace(/CREATE TABLE(?! IF NOT EXISTS)/g, "CREATE TABLE IF NOT EXISTS")
         .replace(/CREATE (UNIQUE )?INDEX(?! IF NOT EXISTS)/g, "CREATE $1INDEX IF NOT EXISTS")
         .trim(),
-    )
-    .filter(Boolean);
+      isIndex: /^\s*CREATE (?:UNIQUE )?INDEX\b/i.test(statement),
+    }))
+    .filter((entry) => entry.sql);
   db.$client.transaction(() => {
-    for (const statement of statements) db.$client.exec(statement);
+    for (const { sql, isIndex } of statements) {
+      try {
+        db.$client.exec(sql);
+      } catch (error) {
+        if (isIndex && error instanceof Error && /no such column/i.test(error.message)) {
+          console.warn(`[migrate] baseline index skipped (legacy table shape): ${error.message}`);
+          continue;
+        }
+        throw error;
+      }
+    }
   })();
 }
 

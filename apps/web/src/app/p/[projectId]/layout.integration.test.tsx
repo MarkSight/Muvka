@@ -31,7 +31,7 @@ describe("project queue integration wiring", () => {
   });
 
   it("keeps tasks page query key and adds the failed-subset action", () => {
-    expect(tasksPage).toContain('queryKey: ["tasks", projectId]');
+    expect(tasksPage).toContain("queryKey: tasksQueryKey(projectId)");
     expect(tasksPage).toContain('action: "retry_batch"');
     expect(tasksPage).toContain("useBatchActionSummary");
     expect(tasksPage).toContain("useConfirm");

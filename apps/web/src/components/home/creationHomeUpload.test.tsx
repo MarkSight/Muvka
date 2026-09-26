@@ -219,9 +219,10 @@ describe("CreationHomeShell scope-aware upload (F-015)", () => {
     });
 
     await waitFor(() => expect(useFeedbackStore.getState().visible).toHaveLength(1));
+    // 拒绝原因来自服务端的稳定错误码（file_too_large），经字典翻译进提示，不再只报文件名。
     expect(useFeedbackStore.getState().visible[0]).toMatchObject({
       tone: "error",
-      message: "Could not upload huge.mp4.",
+      message: "huge.mp4 was rejected: file is too large.",
       mergeKey: "creation-upload",
     });
     expect(container.querySelector('[data-reference-tray="true"]')).toBeNull();

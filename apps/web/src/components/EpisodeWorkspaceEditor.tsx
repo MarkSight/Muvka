@@ -10,7 +10,7 @@
  * 边界：草稿、保存三态与渲染排版归 `MarkdownEditor`；「生成拍摄计划」入口归
  * `CreativeDocumentGenerateButton`；本组件只做查询、保存与流选择。
  * 状态集合：loading（`LoadingPanel`）、无内容（空串交给编辑器显示空态）、保存中（编辑器禁用）、生成中
- * （编辑器显示流文本且不给编辑入口）。没有 error 分支——查询失败时正文按空串渲染。
+ * （编辑器显示流文本且不给编辑入口）。保存失败走反馈条（409 版本冲突有专用三语文案并失效重取）。
  * 响应式：`min-h-[55vh]` 随容器宽度。动画：无自有动画。
  * 不变量：保存带 `expectedVersion`（读到的版本号）；编辑器 key 由 episodeId + kind 决定，切集或切产物即
  * 重建，不会把上一份草稿带过去。
@@ -25,6 +25,7 @@ import {
   useGenerationStream,
   useGenerationStreamsByPrefix,
 } from "@/lib/client/generationStream";
+import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -97,6 +98,25 @@ export function EpisodeWorkspaceEditor({
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey });
+    },
+    onError: (error) => {
+      if (error instanceof Error && error.message === "version_conflict") {
+        // 409 = 内容在别的窗口被更新。失效本键拿回最新版本号，重试才不会在 staleTime 内一直带着旧
+        // expectedVersion 再撞 409；编辑器 key 不含版本号，草稿留在原地不自动覆盖，由用户核对后再存。
+        queryClient.invalidateQueries({ queryKey });
+        useFeedbackStore.getState().notify({
+          tone: "error",
+          message: t.versionConflict,
+          mergeKey: "episode-workspace-save",
+        });
+        return;
+      }
+      // 本地 onError 会覆盖 defaultOptions 的全局兜底（AppProviders），非冲突错误按同一口径上报。
+      useFeedbackStore.getState().notify({
+        tone: "error",
+        message: error instanceof Error ? error.message : "An unexpected error occurred",
+        mergeKey: "mutation-error",
+      });
     },
   });
 
