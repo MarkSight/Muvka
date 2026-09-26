@@ -1,3 +1,28 @@
+/**
+ * `tasks` / `media_candidates` 上 projectId 兼容投影的一致性审计与显式修复入口。
+ *
+ * 设计来源：`docs/designs/2026-09-11-首页会话式生成与项目选择.md`（D-022）；
+ * backlog 任务 T-E02-F05-009。
+ * 数据通道：`scopeId` 是查询真相，`projectId` 是兼容期投影列；本模块检测投影与
+ * `creation_scopes` 之间的缺失、错配与孤儿，并提供修复入口。
+ *
+ * 硬性边界：
+ * - {@link auditCreationScopeProjection} 纯只读，不写任何一行；
+ * - 读路径（GET 路由、查询命令、`requireProject` 等）禁止调用
+ *   {@link repairCreationScopeProjection}——修复只能由显式运维命令触发，
+ *   绝不在读请求里静默修复；
+ * - 修复只重推导 `scope_id`：不改 owner、不建也不删 scope 行、不绕过 `requireProject`；
+ *   孤儿与不可解析行不会被修复，只能由人工或迁移处理；
+ * - 期望 scopeId 一律按 `kind='project' AND project_id = 行 projectId` 查询推导，
+ *   不假设 `scs-proj-<projectId>` 这类确定性 id 格式。
+ *
+ * 报告用本文件的 plain 类型而不是 `contracts.ts` 的 `DomainResult`：后者的
+ * ok/changes/version 语义面向 `OperationContext` 命令流，而审计是只读诊断，既没有操作
+ * 上下文也没有项目变更，套那个形状只会制造噪音。
+ * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描，
+ * 注释里不得出现调用形态的表写入。
+ */
+
 import {
   type MarkArtLandDb,
   creationScopes,
@@ -8,31 +33,7 @@ import {
 import { now } from "@markartland/shared";
 import { asc, eq } from "drizzle-orm";
 
-/**
- * D-022 projectId 兼容投影一致性审计
- * （设计来源：docs/designs/2026-09-11-首页会话式生成与项目选择.md D-022；
- * backlog 任务 T-E02-F05-009）。
- *
- * tasks.projectId / mediaCandidates.projectId 是兼容期投影列，查询真相是
- * scopeId；本文件负责检测投影与 creation_scopes 之间的缺失、错配和孤儿，
- * 并提供显式修复入口。
- *
- * 硬性边界：
- * - auditCreationScopeProjection 纯只读，不写任何一行；
- * - 读路径（GET 路由、查询命令、requireProject 等）禁止调用
- *   repairCreationScopeProjection——修复只能由显式运维命令触发，
- *   绝不在读请求里静默修复；
- * - 修复只重推导 scope_id 投影：不改 owner、不创建/删除 scope 行、
- *   不绕过 requireProject；孤儿与不可解析行不会被修复，只能由人工或迁移处理；
- * - 期望 scopeId 一律按 kind='project' AND project_id = 行 projectId 查询推导，
- *   不假设 'scs-proj-<projectId>' 这类确定性 id 格式。
- *
- * 报告使用本文件的 plain 类型而非 contracts.ts 的 DomainResult：DomainResult
- * 面向 OperationContext 命令流（ok/changes/version 语义），而审计是只读诊断，
- * 没有操作上下文与项目变更语义，套用该形状只会制造噪音。
- */
-
-/** 携带 projectId 兼容投影的表。修复函数只处理这两张表。 */
+/** 携带 projectId 兼容投影的表；修复函数只处理这两张表。 */
 export type CreationScopeProjectionTable = "tasks" | "media_candidates";
 
 /** 一条投影异常记录。expectedScopeId 为 null 表示期望 scope 暂不可推导。 */
@@ -44,6 +45,7 @@ export interface CreationScopeProjectionIssue {
   expectedScopeId: string | null;
 }
 
+/** 各类问题的计数；与同名字段数组一一对应，供调用方快速判断有无问题。 */
 export interface CreationScopeProjectionCounts {
   /** 扫描的 tasks 行数。 */
   tasksScanned: number;
@@ -55,6 +57,7 @@ export interface CreationScopeProjectionCounts {
   unresolvableProject: number;
 }
 
+/** 一次审计的完整结果；四类问题数组互不重叠，每行只归入最基础的一类。 */
 export interface CreationScopeProjectionReport {
   /** 审计时间（epoch 毫秒）。 */
   checkedAt: number;
@@ -69,6 +72,7 @@ export interface CreationScopeProjectionReport {
   counts: CreationScopeProjectionCounts;
 }
 
+/** 修复结果：本次改了多少行，以及修复后仍存在的问题（只读报告）。 */
 export interface CreationScopeProjectionRepairResult {
   /** 本次实际重推导 scope_id 的行数。 */
   repaired: number;
@@ -76,6 +80,7 @@ export interface CreationScopeProjectionRepairResult {
   remaining: CreationScopeProjectionReport;
 }
 
+/** 审计只关心这三列；两张表各查一次，避免逐行回查。 */
 interface ProjectionRow {
   id: string;
   projectId: string;
@@ -124,6 +129,7 @@ export function auditCreationScopeProjection(db: MarkArtLandDb): CreationScopePr
   const danglingScope: CreationScopeProjectionIssue[] = [];
   const unresolvableProject: CreationScopeProjectionIssue[] = [];
 
+  // 每行只归入一类，判断顺序即优先级：项目先能解析，再看投影是否缺失、悬空、错配。
   const collect = (table: CreationScopeProjectionTable, rows: ProjectionRow[]): void => {
     for (const row of rows) {
       const issue: CreationScopeProjectionIssue = {
@@ -190,11 +196,13 @@ export function auditCreationScopeProjection(db: MarkArtLandDb): CreationScopePr
 }
 
 /**
- * 显式修复入口（供运维命令调用）：只把「缺失」与「错配」且期望 scope 可推导的
- * 行的 scope_id 重推导为该项目当前的 project scope（与 migrate.ts 回填语义一致，
- * 按 kind='project' + project_id 查询，不代建 scope）。scope 行本身缺失（迁移
- * 中断）的行无法修复，留在报告中。孤儿与不可解析行一律不动，仍在 remaining
- * 中可见。重复调用幂等：第二次 repaired 为 0。
+ * 显式修复入口（供运维命令调用）。
+ *
+ * 只重推导「缺失」与「错配」两类里期望 scope 可推导的那些行的 `scope_id`，口径与
+ * `migrate.ts` 的回填一致（`kind='project'` + `project_id` 查询，不代建 scope）。
+ * 修复在单个事务里逐行改，只动 `scope_id` 一列；第二次调用 `repaired` 为 0，幂等。
+ * scope 行本身缺失（迁移中断）的行无法修复，孤儿与不可解析行一律不动，都留在
+ * `remaining` 里可见。
  *
  * 禁止在任何读路径调用本函数；修复只能由显式运维命令触发。
  */
@@ -202,6 +210,7 @@ export function repairCreationScopeProjection(
   db: MarkArtLandDb,
 ): CreationScopeProjectionRepairResult {
   const report = auditCreationScopeProjection(db);
+  // 先审计再修：只处理本轮真的被判定为 missing/mismatched 且能算出期望 scope 的行。
   const repairable = [...report.missing, ...report.mismatched].filter(
     (issue): issue is CreationScopeProjectionIssue & { expectedScopeId: string } =>
       issue.expectedScopeId !== null,

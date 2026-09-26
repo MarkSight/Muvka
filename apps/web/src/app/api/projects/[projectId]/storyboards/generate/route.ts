@@ -1,3 +1,13 @@
+/**
+ * 分镜图片生成入口：给一批分镜行排队图片重生成。
+ *
+ * 数据通道：分镜表/生成表单 → 本路由 → 连续性准入 → `TaskCenter.createOrReuseActive` → workers 的
+ * `storyboard_image_generation` worker（与分镜图片 target 走的是同一个任务类型）。
+ * 边界：本层不跑连续性判定，也不写分镜行；判定在 `admitGenerationConsumer`，状态推进在
+ * `transitionStoryboardGeneration`。
+ * 被 `apps/web/src/lib/server/taskCreationPolicy.test.ts` 按源码文本扫描：任务创建必须仍过入口门禁
+ * `assertTaskEntrypoint` 与去重闸门 `createOrReuseActive`。
+ */
 import { serverContext } from "@/lib/server/context";
 import { admitGenerationConsumer } from "@/lib/server/continuityGenerationConsumers";
 import { transitionStoryboardGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
@@ -14,16 +24,31 @@ import { z } from "zod";
 
 const Body = z.object({
   storyboardIds: z.array(z.string()).min(1),
+  /** null = 用项目的默认图片模型；解析不出模型时返回 409 `model_not_configured`。 */
   model: z.string().nullable().default(null),
-  // "regenerate": author a fresh, standard-service-validated prompt before
-  // dispatch (see docs/designs/2026-09-05-提示词生成与媒体生成原子化.md).
-  // Defaults to "reuse" (today's behavior) so any caller not yet updated to
-  // pass this explicitly keeps working unchanged.
+  // regenerate：派发前先走标准提示词服务写一版新提示词（见
+  // docs/designs/2026-09-05-提示词生成与媒体生成原子化.md）。默认 reuse 是旧行为，
+  // 还没传这个字段的调用方保持原样。
   promptMode: z.enum(["reuse", "regenerate"]).default("reuse"),
+  /** 用户在连续性确认弹窗上点过确认后传 true；没传时准入可能要求确认。 */
   confirmed: z.boolean().optional(),
 });
 
-/** Enqueue storyboard image (re)generation — same task the worker drives for the `storyboard` image target. */
+/**
+ * 为一批分镜入队图片生成任务。
+ *
+ * 鉴权与隔离：`requireProject`，分镜行按 `projectId` + id 一次查出；不在本项目（或不存在）的 id 会被
+ * 静默忽略，不报错——批量入口按实际命中的行返回。
+ * 输入：body 为上方 `Body`。
+ * 输出：标准任务提交结构（`taskIds` / `createdTaskIds` / `reusedTaskIds` / `deduped`）。
+ * 错误：404 `not_found`；400 `invalid_input`；409 `model_not_configured`（带 `kind: "image"`）与
+ * 连续性准入的错误码（`continuity_confirmation_required` / `continuity_blocked` /
+ * `continuity_unavailable`），准入失败体里 `failures` 逐行给出原因与待补确认。
+ * 副作用：逐行建任务并在新建时把该行生成状态置 `queue`；复用时不改状态，避免把正在跑的行再推一版。
+ * 不变量：整批一起准入——先把所有行过一遍连续性检查，只要有一行被拒就整批不建任务，不留下半批在跑。
+ * 幂等：去重由 `createOrReuseActive` 按 type、model、关联分镜与 payload（含 `promptMode`）判定；
+ * 同一个分镜不会因为重复提交而对 provider 下两次单。
+ */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);

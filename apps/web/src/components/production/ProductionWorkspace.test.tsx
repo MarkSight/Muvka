@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
 
+// i18n 桩成 `#key#`，断言直接盯 key，而不是抄一份文案。
 const i18n = vi.hoisted(() => ({
   t: new Proxy({} as Record<string, string>, {
     get: (_target: Record<string, string>, prop: string) => `#${String(prop)}#`,
@@ -96,7 +97,7 @@ describe("ProductionDecisionCard", () => {
     expect(markup).toContain("样片是否通过？");
     expect(markup).toContain("#production_decision_approve#");
 
-    // interaction contract: one callback per resolution verb
+    // 交互契约：每个决议动词各回调一次，参数是 (decisionId, verb)。
     onResolve("dec_1", "approved");
     onResolve("dec_1", "revised");
     expect(onResolve).toHaveBeenNthCalledWith(1, "dec_1", "approved");
@@ -142,7 +143,7 @@ describe("ProductionWorkspace", () => {
       />,
     );
     expect(calm).not.toContain("样片是否通过？");
-    // no fabricated "next step" while the system works
+    // 系统还在跑的时候不得编造「下一步」。
     expect(calm).not.toContain("production-primary-action");
   });
 

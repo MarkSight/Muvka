@@ -1,37 +1,42 @@
 /**
- * Generation derive client (T-E04-F05-019; D-002 closure 2026-09-21).
+ * 生成派生的客户端接口：从已有候选结果派生一次新的生成。
  *
- * Client-side API for creating derived generation requests from an existing
- * candidate output. Supports variant, extend, and regenerate operations
- * (D-011: sourceCandidateId + operation → creates a new generation
- * request/attempt and enqueues its execution task).
+ * 数据通道：本模块 → `POST /api/generations/derive`（经 `requestJson`，保留结构化错误体）→ 服务端按
+ * `sourceCandidateId` 加操作创建新的请求/尝试并排入执行任务。
+ * 支持三种操作：`variant` 变体、`extend` 延长、`regenerate` 重跑。
+ * @see docs/designs/2026-09-13-首页规范与owner回归.md（F-017 派生三动作）
  */
 
 import { requestJson } from "../api";
 
+/** 派生操作：出变体、延长原结果、按同参数重跑。 */
 export type DeriveOperation = "variant" | "extend" | "regenerate";
 
+/** 一次派生提交的输入。 */
 export interface DeriveInput {
+  /** 源候选输出的 ID；派生请求挂在它的血统下。 */
   sourceCandidateId: string;
+  /** 覆盖冻结配方里的字段；缺省沿用源配方的取值。 */
   recipeOverrides?: Record<string, unknown>;
   /**
-   * Idempotency key for this submission: the same key with the same content
-   * replays the same request/task instead of executing twice (D-002). Callers
-   * generate one fresh key per user action.
+   * 本次提交的幂等键：同键同内容会重放同一个请求/任务，不会执行两次（D-002）。
+   * 由调用方按用户动作生成，每次动作一个新键。
    */
   clientRequestId?: string;
 }
 
+/** 派生提交的结果，都是可用于跳转与订阅的稳定 ID。 */
 export interface DeriveResult {
   requestId: string;
   attemptId: string;
   threadId: string;
   operation: DeriveOperation;
   taskId: string;
+  /** 命中幂等键而复用了已有请求（本次没有新建）时为 true。 */
   reused: boolean;
 }
 
-/** Create a derived generation request from a source candidate. */
+/** 从源候选创建一个派生生成请求；失败抛 `derive_failed_<status>`。 */
 export async function createDerivation(
   input: DeriveInput & { operation: DeriveOperation },
 ): Promise<DeriveResult> {

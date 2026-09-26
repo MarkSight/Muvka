@@ -1,3 +1,18 @@
+/**
+ * 生产提示词编译器与请求快照的守护（`compileGenerationRequest` / `compileProductionRequest`）。
+ *
+ * 守护的契约：同一输入编译两次结果完全相同，plan 措辞原样进提示词、参考素材按
+ * (order, materialId) 排序；`promptStage` 决定段落结构（H3 云走 creative_instruction、
+ * 本地 `h3_rewrite` 走官方六段）；carrier plan 给出的选择必须被消费（含
+ * `optionalReductions` 与 `preservedConstraints`），没有 plan 时不得猜出 profile 未声明的
+ * mode；locked 的手工提示词与缺 PlanSlice 的 port 请求都按 `invalid_input` 拒绝，不编造文本。
+ *
+ * 为何有一处读文件而不是纯运行时断言：那条测试要确认技能库（`packages/skills/library/**`）
+ * 里的 SKILL.md 与 references 仍写着编译器依赖的段落名与工具名——这些是给模型看的文本契约，
+ * 只能读文件比对，跑编译器看不出文档被改坏。
+ * fixture 的 materialId、`sha-*` 哈希与 storyboardId 都是固定字面量，无随机数与时钟依赖。
+ * @see docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-008、D-009）
+ */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -76,7 +91,7 @@ function image(materialId: string, order: number, overrides: Record<string, unkn
   };
 }
 
-/** One semantic image material with its role stated explicitly (D-008). */
+/** 一条显式声明角色的语义图像素材（D-008 的 MaterialManifest 角色表）。 */
 function semantic(
   materialId: string,
   order: number,
@@ -95,7 +110,7 @@ function semantic(
   };
 }
 
-/** Vidu/H3-Max-like frame-only deployment: no reference carrier at all. */
+/** 仿 Vidu / H3-Max 的仅帧部署：完全不声明参考图载体。 */
 function frameOnlyProfile(overrides: Record<string, unknown> = {}): CapabilityProfile {
   return profile({
     profileId: "minimax_h3_v2:MiniMax-H3-Max",
@@ -367,9 +382,7 @@ describe("production prompt compiler", () => {
     expect(reference).toContain("non_diegetic_music");
   });
 
-  // -------------------------------------------------------------------------
-  // D-009 carrier consumption — mode and selection arrive as a decision
-  // -------------------------------------------------------------------------
+  // ── D-009 载体消费：mode 与选材以 plan 决定结果的形式传入 ─────────────────────────────────
 
   describe("carrier plan consumption", () => {
     it("consumes a planner-decided reference plan and keeps identity/scene/prop/style roles", () => {
@@ -545,8 +558,8 @@ describe("production prompt compiler", () => {
       expect(planned.value.preservedConstraints).toContain(
         "optional material reduced with a stated reason: mat-noir (text_mode_carries_no_media)",
       );
-      // The same manifest without a plan still rides the legacy media scan,
-      // which guesses `reference` — a mode this profile does not declare.
+      // 同一份 manifest 没有 plan 时走旧的媒体扫描，会猜成 `reference`——
+      // 而该 profile 并没有声明这个 mode，于是报 invalid_input。
       const legacy = compileGenerationRequest({
         planSlice: slice,
         manifest: declared,

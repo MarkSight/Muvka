@@ -1,41 +1,46 @@
 /**
- * Creation-home model catalog (首页生成卡 · 模型目录).
+ * 创作首页的模型目录（首页生成卡 · 模型目录）：把能力 profile 归成「模型族」，并给出展示与默认值。
  *
- * Isomorphic (server builds it, the composer renders it): a *family* is what
- * a creator picks — "MiniMax H3 · 本地" — while the resolver works on concrete
- * capability profiles (the local H3 family is two ComfyUI workflows: I2V for
- * text/first-frame, Ref2VA for multi-reference). The composer groups profiles
- * by family, derives the mode list from the family's union, and pins the
- * family's profile that serves the current mode.
- *
- * Cloud families (MiniMax H3/H3-Max cloud, Seedance 2.x) are declared here
- * already so enabling them is a registry change only (see
- * lib/server/creationGenerationRegistry.ts): their labels, deployment badge
- * and recommended defaults are ready, the composer needs no new branching.
+ * 同构（服务端组装、composer 渲染）：一族是创作者实际挑的东西——「MiniMax H3 · 本地」；resolver 只认
+ * 具体 profile。本地 H3 一族由三个 ComfyUI 工作流组成（t2v/i2v/ref2va，见
+ * `COMFYUI_LOCAL_GENERATION_PROFILES`），composer 按族分组 profile、从族的并集推出模式列表，再把当前
+ * 模式钉到该族里服务它的 profile（契约测试 `creationCatalogModel.test.ts`）。
+ * 云端族（MiniMax H3/H3-Max 云、Seedance 2.x）先在这里声明好标签、部署徽标与推荐默认值，启用它们只需在
+ * `lib/server/creationGenerationRegistry.ts` 登记 profile，composer 不用加分支——注意
+ * `MiniMax-H3-Max` 未在 providers 登记，该族暂时命中不了。
+ * 边界：本模块只声明族与排序，不判定某家 provider 当前能不能用（按用户解析可用性在
+ * `creationGenerationRegistry.ts`）；推荐值只是草稿起点，profile 不接受时 composer 会回落到首个合法值。
+ * 能力断言一律以 `packages/providers/src/productionProfiles.ts` 的 profile 条目与上面那个契约测试为准。
  */
 
 import type { GenerationModality, projectGenerationCapabilityForUi } from "@markartland/shared";
 
+/** 目录里一条 profile 的 UI 能力投影，来自共享层的 `projectGenerationCapabilityForUi`。 */
 export type CatalogCapability = ReturnType<typeof projectGenerationCapabilityForUi>;
 
+/** 部署位置：`local` 是本地 ComfyUI，`cloud` 是云端 provider。 */
 export type CreationModelDeployment = "local" | "cloud";
+/** 可用性：`connected` 本人有启用的连接，`degraded` 可用但有降级，`unavailable` 不可提交。 */
 export type CreationModelAvailability = "connected" | "degraded" | "unavailable";
 
-/** Defaults a family starts from — real production values, not format fallbacks. */
+/** 一族的起手默认值——是真实可用的生产值，不是「格式兜底」。 */
 export interface CreationModelRecommendation {
+  /** 画幅，取值来自项目画幅集合（如 "9:16"，见 `packages/shared/src/projectOptions.ts`）。 */
   aspect: string;
+  /** 清晰度档位名，按各族 profile 的写法（本地 H3 是 480P/768P/2K，Seedance 是 480p/720p）。 */
   resolution: string;
-  /** Video only. */
+  /** 视频专用：单镜时长，单位秒。 */
   durationSec?: number;
 }
 
 /**
- * What a resolution tier means for this family, shown under the tier:
- * draft = fast preview, native = the model's own tier, hd = native high
- * definition, upscaled = native render + upscale to the tier (local 2K).
+ * 一个清晰度档位对该族意味着什么，展示在档位下方：
+ * `draft` 快速预览，`native` 模型原生档，`hd` 原生高清档，`upscaled` 原生渲染后超分
+ * （本地 2K 是 768P 生成 + ffmpeg 超分，见 `lib/server/creationHdUpscale.ts`）。
  */
 export type ResolutionTierNote = "draft" | "native" | "hd" | "upscaled";
 
+/** 目录里的一条：一条 profile + 它所属族的展示信息。 */
 export interface CreationModelCatalogEntry {
   capability: CatalogCapability;
   familyId: string;
@@ -50,16 +55,19 @@ export interface CreationModelCatalogEntry {
   familyProviderName: string;
   deployment: CreationModelDeployment;
   availability: CreationModelAvailability;
-  /** Lower ranks first inside a modality (the composer's default pick). */
+  /** 族内排序权重，越小越靠前（决定 composer 的默认选择）。 */
   rank: number;
   recommended: CreationModelRecommendation;
+  /** 档位名 → 档位含义；没有条目的档位不显示说明。 */
   tierNotes: Record<string, ResolutionTierNote>;
 }
 
+/** `GET /api/generations/catalog` 的响应体。 */
 export interface CreationModelCatalogResponse {
   models: CreationModelCatalogEntry[];
 }
 
+/** 一个内置族的声明：靠 `matches` 把具体 profile 认领进族。 */
 interface FamilyDeclaration {
   id: string;
   /**
@@ -73,12 +81,13 @@ interface FamilyDeclaration {
   rank: number;
   recommended: CreationModelRecommendation;
   tierNotes: Record<string, ResolutionTierNote>;
+  /** 按 provider 与 modelName 前缀认领 profile；同族多个 profile 都要落进来。 */
   matches: (providerId: string, modelName: string) => boolean;
 }
 
 /*
- * Comic-drama production defaults: vertical 9:16 (the project default ratio,
- * DEFAULT_VIDEO_RATIO) and a 5 s shot — inside every family's legal window.
+ * 漫剧生产默认值：竖屏 9:16（项目默认画幅 `DEFAULT_VIDEO_RATIO`）加 5 s 单镜，
+ * 落在每个族的合法时长窗口内。
  */
 const FAMILY_DECLARATIONS: readonly FamilyDeclaration[] = [
   {
@@ -158,13 +167,16 @@ const FAMILY_DECLARATIONS: readonly FamilyDeclaration[] = [
   },
 ];
 
-/** Families the i18n dictionary has a display label for. */
+/** i18n 字典里有展示名的族 id；新增族要同时补字典条目。 */
 export const KNOWN_CREATION_MODEL_FAMILIES = FAMILY_DECLARATIONS.map((family) => family.id);
 
 /**
- * Family metadata for a concrete profile; unknown (self-registered) profiles
- * form their own family. `providerName` is required for those: the fallback
- * label is built from it instead of the raw profile id.
+ * 查一条具体 profile 属于哪个族。
+ *
+ * 命中内置声明时返回它的展示信息；没有声明过的 profile 自成一族——id 用
+ * `${providerId}:${modelName}`，rank 排到最后（99），`tierNotes` 为空，
+ * 部署位置按「provider 是 comfyui 就是本地」判断，默认值按模态给。
+ * 返回类型去掉了 `matches`，调用方拿不到认领规则。
  */
 export function creationModelFamilyFor(
   capability: Pick<CatalogCapability, "providerId" | "modelName" | "modality">,
@@ -190,7 +202,12 @@ export function creationModelFamilyFor(
   };
 }
 
-/** Deterministic catalog order: connected first, then family rank, then modality. */
+/**
+ * 目录的确定性排序：先按可用性（connected → degraded → unavailable），再按族 rank，
+ * 最后按 `profileRef` 字典序。
+ *
+ * 入参不被修改；同一份目录在任何端排出的顺序都一样，composer 的默认选择依赖这一点。
+ */
 export function sortCatalog(entries: readonly CreationModelCatalogEntry[]) {
   const availabilityOrder: Record<CreationModelAvailability, number> = {
     connected: 0,
@@ -205,6 +222,11 @@ export function sortCatalog(entries: readonly CreationModelCatalogEntry[]) {
   );
 }
 
+/**
+ * 取某个模态的目录条目，保持传入顺序。
+ *
+ * 只是过滤，不重新排序——顺序由 {@link sortCatalog} 负责，调用方两者配合使用。
+ */
 export function catalogForModality(
   entries: readonly CreationModelCatalogEntry[],
   modality: GenerationModality,

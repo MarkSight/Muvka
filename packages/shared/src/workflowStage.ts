@@ -1,9 +1,23 @@
+/**
+ * 内置工作流阶段目录，以及把场景阶段图节点换算成 `WorkflowStage` 的规则。
+ *
+ * 数据通道：`WORKFLOW_STAGES` 与 `workflowStage()` 供 Agent 路由判断当前阶段、
+ * 前置状态和允许的任务类型（`packages/agent/src/workflowPolicy.ts`）；场景节点走
+ * `scenarioWorkflowStage()`，派生为 `scn:<nodeId>`，不改内置目录。
+ *
+ * 不变量：
+ *   1. 11 个内置 id 及其顺序被 `packages/shared/src/__tests__/workflowStage.test.ts` 锁定；
+ *      id 同时是导航锚点与路由里的 `stageId`，改名会让历史会话与深链失配，只能追加；
+ *   2. `allowedTaskTypes` 只做路由侧过滤，真正的创建门禁在 `taskCapabilities.ts`
+ *      （例如 `delivery` 声明了 `export`，但该类型当前是 `disabled`，仍然建不出来）。
+ *
+ * 边界：本模块只描述阶段元数据，不查库、不注册 worker、不判断任务能否创建。
+ */
 import type { TaskType } from "./enums.js";
 import type { ScenarioWorkflowModel } from "./workflowObject.js";
 
 /**
- * The 11 builtin workflow stages for the comic-drama production pipeline.
- * These are immutable and must never change.
+ * 内置阶段 id：从项目建立到交付的固定阶段名。这些是代码与持久化共用的 key，不是可翻译文案。
  */
 export type BuiltinWorkflowStageId =
   | "project"
@@ -19,25 +33,29 @@ export type BuiltinWorkflowStageId =
   | "delivery";
 
 /**
- * Scenario-specific stage node ids use the `scn:<nodeId>` format.
- * These are derived from a scenario's stageGraph nodes at runtime.
+ * 场景派生阶段的 id，格式 `scn:<nodeId>`：节点 id 来自场景配置的 `stageGraph`，
+ * 运行时按场景模型换算，不在内置目录里。
  */
 export type ScenarioNodeStageId = `scn:${string}`;
 
-/**
- * Open workflow stage id — either a builtin stage or a scenario-derived node.
- */
+/** 开放的工作流阶段 id：内置阶段或场景派生节点。 */
 export type WorkflowStageId = BuiltinWorkflowStageId | ScenarioNodeStageId;
 
+/** 阶段角色：`planner` 出计划、`executor` 写状态、`supervisor` 审校；决定 Agent 的完成契约。 */
 export type WorkflowRole = "planner" | "executor" | "supervisor";
 
+/** 一个工作流阶段的元数据，供 Agent 路由与技能过滤使用。 */
 export interface WorkflowStage {
   id: WorkflowStageId;
+  /** 该阶段声明的角色集合；当前无消费方（Agent 侧角色由 `roleFor()` 推导），仅作目录元数据。 */
   roles: readonly WorkflowRole[];
+  /** 进入该阶段前必须已具备的状态 key（如 `chapters`、`scriptEpisodeId`）；缺一时不允许在该阶段建任务。 */
   requiredState: readonly string[];
+  /** 该阶段允许的任务类型；只是路由侧第一道过滤，能否创建还要过 `taskCapabilities.ts` 的入口门禁。 */
   allowedTaskTypes: readonly TaskType[];
 }
 
+/** 内置阶段目录，数组顺序即阶段顺序，被测试锁定；`requiredState` 是 Agent 路由的前置条件。 */
 export const WORKFLOW_STAGES = [
   {
     id: "project",
@@ -120,6 +138,7 @@ export const WORKFLOW_STAGES = [
   },
 ] as const satisfies readonly WorkflowStage[];
 
+/** 按 id 取内置阶段；id 不存在时抛错（调用方传的都是代码常量，不来自用户输入）。 */
 export function workflowStage(id: WorkflowStageId): WorkflowStage {
   const stage = WORKFLOW_STAGES.find((item) => item.id === id);
   if (!stage) throw new Error(`Unknown workflow stage: ${id}`);
@@ -127,12 +146,14 @@ export function workflowStage(id: WorkflowStageId): WorkflowStage {
 }
 
 /**
- * Derive a WorkflowStage from a scenario's stageGraph node and its
- * capability bindings. The node's actions map to roles, and the
- * binding's taskTypes become the allowed task types.
+ * 把场景的 stageGraph 节点换算成 `WorkflowStage`：节点 `actions` 推导角色，
+ * 能力绑定的 `taskTypes` 作为允许的任务类型，`inputObjects` 作为进入阶段的前置状态。
  *
- * This enables scenario-aware Agent routing without modifying the
- * builtin WORKFLOW_STAGES array.
+ * 角色推导：`review` 节点只给 supervisor；`input`/`edit` 节点给 planner+executor；
+ * 其余类型（generate/branch/batch/export）三者都给；只要 actions 里出现 `review` 或 `approve`
+ * 就补上 supervisor。这样场景不用改内置 `WORKFLOW_STAGES` 就能被 Agent 路由认出来。
+ *
+ * 节点不存在时抛错；节点没有能力绑定时按空任务列表处理（该阶段只能讨论，不能建任务）。
  */
 export function scenarioWorkflowStage(model: ScenarioWorkflowModel, nodeId: string): WorkflowStage {
   const node = model.stageGraph.nodes.find((n) => n.id === nodeId);
@@ -141,7 +162,6 @@ export function scenarioWorkflowStage(model: ScenarioWorkflowModel, nodeId: stri
   const binding = model.capabilityBindings.find((b) => b.nodeId === nodeId);
   const allowedTaskTypes = (binding?.taskTypes ?? []) as readonly TaskType[];
 
-  // Derive roles from node actions and type
   const roles = new Set<WorkflowRole>();
   if (node.type === "review") {
     roles.add("supervisor");
@@ -149,7 +169,7 @@ export function scenarioWorkflowStage(model: ScenarioWorkflowModel, nodeId: stri
     roles.add("planner");
     roles.add("executor");
   } else {
-    // generate, branch, batch, export nodes support all roles
+    // generate、branch、batch、export 节点三种角色都允许
     roles.add("planner");
     roles.add("executor");
     roles.add("supervisor");
@@ -158,7 +178,7 @@ export function scenarioWorkflowStage(model: ScenarioWorkflowModel, nodeId: stri
     roles.add("supervisor");
   }
 
-  // Required state: input objects of this node
+  // 前置状态取节点的输入对象：这些对象存在才谈得上执行该节点
   const requiredState = node.inputObjects;
 
   return {
@@ -169,17 +189,12 @@ export function scenarioWorkflowStage(model: ScenarioWorkflowModel, nodeId: stri
   };
 }
 
-/**
- * Check if a stage id is a scenario-derived node id.
- */
+/** 判断阶段 id 是否为场景派生节点（`scn:` 前缀）。 */
 export function isScenarioNodeStageId(id: string): id is ScenarioNodeStageId {
   return id.startsWith("scn:");
 }
 
-/**
- * Extract the node id from a scenario stage id.
- * Returns null if the id is not a scenario node stage id.
- */
+/** 取 `scn:` 之后的节点 id；不是场景阶段 id 时返回 null。 */
 export function extractScenarioNodeId(id: WorkflowStageId): string | null {
   if (!isScenarioNodeStageId(id)) return null;
   return id.slice(4);

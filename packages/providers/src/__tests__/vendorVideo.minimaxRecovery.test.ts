@@ -1,3 +1,14 @@
+/**
+ * MiniMax V2 的查询与失败恢复守护（T013，D-018）。
+ *
+ * 守护的契约：提交后走 path-based `/v2/query/video_generation/{taskId}`，成功从
+ * `task.content.url` 取结果，H3 不再走 V1 的 `/v1/files/retrieve`；轮询不重新提交；
+ * Queueing 映射 running、Fail 映射 failed；网络故障与 2xx 无回执都归
+ * `submission_unknown` 并保留 `requestKey`（重试据此复用，不会重复计费）；provider 显式
+ * 拒绝是 `failed`；`AbortSignal` 触发时立即停止轮询。
+ * `pollIntervalMs: 1`、空 `sleep` 与固定 URL 都是为了让测试快且可复现，不真等待。
+ * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-018）
+ */
 import type { ProviderConfig } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
@@ -16,9 +27,8 @@ function config(): ProviderConfig {
     id: "cfg-1",
     providerId: def!.id,
     enabled: true,
-    // The stored baseUrl is a stale value from before the official endpoint
-    // field became fixed/hidden: providerBaseUrl must ignore it and target the
-    // definition-owned https://api.minimaxi.com host below.
+    // 存的 baseUrl 是官方端点字段变 fixed/隐藏之前留下的旧值：providerBaseUrl 必须
+    // 忽略它，改用 definition 拥有的 https://api.minimaxi.com 主机。
     inputValues: { apiKey: "key", baseUrl: "https://video.test" },
     enabledModels: ["MiniMax-H3"],
     concurrency: null,
@@ -82,7 +92,7 @@ describe("MiniMax V2 query and recovery (T013, D-018)", () => {
       "https://api.minimaxi.com/v2/video_generation",
       "https://api.minimaxi.com/v2/query/video_generation/task-1",
     ]);
-    // The V1 file retrieve flow must never be reached for H3.
+    // H3 绝不能走到 V1 的 file retrieve 流程。
     expect(calls.some((url) => url.includes("/v1/files/retrieve"))).toBe(false);
   });
 
@@ -106,7 +116,7 @@ describe("MiniMax V2 query and recovery (T013, D-018)", () => {
     });
     expect(result.state).toBe("succeeded");
     expect(result.resultUrl).toBe("https://cdn.test/9.mp4");
-    // H3 output audio is always native (D-018).
+    // H3 输出音频恒为原生（D-018）。
     expect(result.hasNativeAudio).toBe(true);
   });
 
@@ -183,7 +193,7 @@ describe("MiniMax V2 query and recovery (T013, D-018)", () => {
       }
       throw new Error(`unexpected fetch after cancellation: ${url}`);
     });
-    // Abort the moment the submission receipt arrives; polling must stop.
+    // 受理回执一到就 abort：轮询必须停下来。
     await expect(
       runVendorVideoJob("minimax_video", def, config(), base, {
         fetchImpl,

@@ -23,7 +23,7 @@ import {
   resolveEpisodeContinuityDefaults,
 } from "./scriptEpisodeCommands";
 
-/** projectId → projects.projectType; prj_1 keeps the builtin comic-drama id. */
+/** projectId → `projects.projectType`；`prj_1` 沿用内置漫剧 id。 */
 const PROJECT_TYPES: Array<[string, string]> = [
   ["prj_1", "comic_drama"],
   ["prj_2", "ad_series"],
@@ -181,8 +181,8 @@ describe("script episode deletion owner", () => {
 describe("new episode continuity defaults (D-016)", () => {
   it("gives a new comic_drama episode manual policy with warn enforcement", () => {
     const db = makeDb();
-    // The production-plan projection still passes the pre-D-016 pair; it is
-    // indistinguishable from "unset" and must resolve to the scenario default.
+    // 制作计划投影仍会带上 D-016 之前的旧组合；它与「未设置」无法区分，
+    // 必须解析成场景默认值。
     const row = projectNewEpisode(db, "prj_1", {
       continuityPolicy: "manual",
       continuityEnforcement: "off",
@@ -295,7 +295,7 @@ describe("new episode continuity defaults (D-016)", () => {
       policy: "manual",
       enforcement: "off",
     });
-    // An absent project row can never invent a comic-drama upgrade.
+    // 项目行不存在时不得凭空升级成漫剧默认值。
     expect(resolveEpisodeContinuityDefaults(db, "missing")).toEqual({
       scenario: null,
       comicDrama: false,

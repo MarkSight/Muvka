@@ -1,6 +1,17 @@
+/**
+ * 积分账本与套餐表的兼容建表钩子（2026-09-11-api-billing-roles D-001～D-010）。
+ *
+ * 每次启动都会跑：只做 `CREATE TABLE IF NOT EXISTS` 与补列，不改动既有行。
+ * 凭证只追加不修改——纠错写反向凭证，当前余额由凭证聚合得出。
+ */
 import type { MarkArtLandDb } from "./client.js";
 
-/** Additive, restart-safe. Historical supplier usage never becomes a charge. */
+/**
+ * 补齐账本与套餐结构；启动时可重复调用。
+ *
+ * 额外为旧库补 `video_candidates.billing_reference`：恢复流程要靠它找到已提交视频任务
+ * 当初预占的计费引用，重新生成时才能复用同一引用而不是二次扣费。
+ */
 export function ensureCommerceSchema(db: MarkArtLandDb) {
   db.$client.transaction(() => {
     db.$client.exec(`
@@ -19,9 +30,9 @@ export function ensureCommerceSchema(db: MarkArtLandDb) {
         user_id TEXT PRIMARY KEY, tier TEXT NOT NULL DEFAULT 'free', expires_at INTEGER, updated_at INTEGER NOT NULL
       );
     `);
-    // Recovery must be able to find the ORIGINAL billing quote of a submitted
-    // video job even after a restart, so each candidate carries the idempotent
-    // billing reference its dispatch reserved under (D-008).
+    // 两个触发器把「只追加」写进库层：UPDATE/DELETE 直接 ABORT，纠错只能追加反向凭证。
+    // reference 上的 UNIQUE 是幂等键，同一计费引用重放不会重复记账。
+    // 补列只在旧库缺少该列时执行；已有行保持 NULL，不做回填。
     const candidateColumns = db.$client.prepare("PRAGMA table_info(video_candidates)").all() as {
       name: string;
     }[];

@@ -1,18 +1,18 @@
 import { expectInvalidInputDto } from "@/lib/server/invalidInputDto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/*
- * T-E05-F02-027 route-level contract tests (D-009/D-017/D-021).
+/**
+ * `/api/generations/validate` 的路由级契约测试（任务 T-E05-F02-027，设计来源 D-009/D-017/D-021）。
  *
- * Real SQLite (:memory:) database and the real route handler; only the
- * cookie-session guard is stubbed (next/headers has no request scope under
- * vitest). The zero-persistence proof snapshots every user table's row count
- * around repeated calls — validate must never write anything.
+ * 真实 SQLite（`:memory:`）+ 真实 route，只打桩登录态（`next/headers` 在 vitest 下拿不到请求作用域）。
+ * 零落库的证明方式：连续重复调用前后快照每个用户表的行数——预检不允许写任何一行。
+ * 两个用户与两个项目只在模块加载时插入一次，用例之间共享这份库；`beforeEach` 只重置登录态。
  */
 
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
 vi.mock("@/lib/server/auth", () => ({ currentUserId: mocks.currentUserId }));
 
+// route 必须动态载入：mock 工厂闭包引用了下一行的 `db`，静态 import 会在 `db` 初始化前求值它。
 const { createDb, runMigrations, projects, users } = await import("@markartland/db");
 const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));
@@ -36,19 +36,21 @@ db.insert(projects)
 
 const VALIDATE_URL = "http://localhost/api/generations/validate";
 
+/** 只开放断言真正关心的两个字段，其余字段固定为下面这份合法默认值。 */
 interface VideoRecipeOverrides {
   audioIntent?: "silent" | "native";
   resolution?: string;
 }
 
-// Text-only H3 drafts run on the dedicated Config A text-to-video workflow.
+// 常量名沿用 I2V，取值却是 Config A 的 t2v 图 id：纯文本草稿走这条专用文生视频 workflow。
 const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-t2v:cwf_9dd4d011930123fe";
 
 /**
- * 768P is the local ComfyUI MiniMax H3 Config A deployment's resolution, and
- * its output audio is ALWAYS on (native H3 audio+video). Flipping audioIntent
- * to "silent" therefore leaves no legal profile anywhere in the (local-only)
- * registry while still producing the audio_output_unsupported conflict.
+ * 造一份默认合法的视频配方；`768P`/`16:9`/`8s` 都取自本地 H3 Config A 的契约矩阵
+ * （`packages/providers/src/productionProfiles.ts`，768P 是原生渲染档，另两档是 480P 预览与 2K 超分）。
+ *
+ * 这份部署的音画同出是能力本身（`audioOutput: "always"`），所以把 `audioIntent` 改成 `silent`
+ * 后，本地注册表里没有任何 profile 能接——同时还会产出 `audio_output_unsupported` 这条字段级冲突。
  */
 function videoRecipe(overrides: VideoRecipeOverrides = {}) {
   return {
@@ -71,6 +73,7 @@ function videoRecipe(overrides: VideoRecipeOverrides = {}) {
   };
 }
 
+/** 以 JSON 体调用真实 route；参数是 `unknown`，好让畸形结构也能直接塞进来。 */
 function post(body: unknown) {
   return POST(
     new Request(VALIDATE_URL, {
@@ -81,6 +84,7 @@ function post(body: unknown) {
   );
 }
 
+/** 所有非 `sqlite_%` 表的行数快照（JSON 串，按表名排序），预检前后必须逐字节相同。 */
 function tableRowCounts(): string {
   const tables = (
     db.$client
@@ -117,7 +121,7 @@ describe("POST /api/generations/validate", () => {
     expect(body.capabilities.map((capability) => capability.modelName)).toContain(
       COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME,
     );
-    // D-009: no silent degradation — validate never invents adjustments.
+    // D-009：不静默降级——预检不会自己造出任何调整项。
     expect(body.automaticAdjustments).toEqual([]);
   });
 
@@ -126,7 +130,7 @@ describe("POST /api/generations/validate", () => {
       scope: { kind: "private" },
       recipe: videoRecipe({ audioIntent: "silent" }),
     });
-    // A failed precheck is a valid answer — 200, never 422.
+    // 预检不通过也是对配方的有效回答——回 200，绝不回 422。
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
       valid: boolean;
@@ -136,8 +140,8 @@ describe("POST /api/generations/validate", () => {
     };
     expect(body.valid).toBe(false);
     expect(body.conflicts.map((conflict) => conflict.code)).toContain("audio_output_unsupported");
-    // Every registry profile is rejected (1 image + 2 video), and the flat
-    // list is deduped.
+    // 注册表 4 条 profile 各留一条明细（1 条图片 + 3 条 H3 视频），所以长度是 4；
+    // 摊平后的字段级列表跨 profile 去重，同一 (code, path) 只出现一次。
     expect(body.profileConflicts).toHaveLength(4);
     const h3 = body.profileConflicts.find((entry) =>
       entry.profileRef.startsWith(`comfyui:${COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME}:`),
@@ -147,8 +151,7 @@ describe("POST /api/generations/validate", () => {
       (conflict) => `${conflict.code}:${conflict.path.join("/")}`,
     );
     expect(new Set(flatKeys).size).toBe(flatKeys.length);
-    // D-009: the real capability matrix ships even on the invalid branch so
-    // the spec bar can bootstrap out of an illegal default draft.
+    // D-009：不合法分支同样带真实能力矩阵，规格栏才能从一份非法的默认草稿里启动。
     expect(body.allCapabilities.map((capability) => capability.modelName)).toContain(
       COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME,
     );
@@ -164,6 +167,8 @@ describe("POST /api/generations/validate", () => {
     expect(thread.ok).toBe(true);
     const threadId = thread.ok ? thread.value.id : "";
 
+    // 三种作用域各一份（带线程的合法配方、非法配方、项目作用域），每份跑两轮，
+    // 覆盖「合法分支 + 非法分支 + 项目守卫」都不会留下行。
     const requestBodies = [
       { scope: { kind: "private" }, threadId, recipe: videoRecipe() },
       { scope: { kind: "private" }, recipe: videoRecipe({ audioIntent: "silent" }) },
@@ -181,9 +186,8 @@ describe("POST /api/generations/validate", () => {
   });
 
   it("answers structurally incomplete drafts with the capability matrix, envelopes with 400", async () => {
-    // D-009: an unknown mode or an empty prompt is a normal in-progress draft —
-    // validate answers 200 with recipe_incomplete plus the full matrix so the
-    // spec bar can bootstrap; only non-object envelopes are malformed.
+    // D-009：未知 mode 或空 prompt 属于「草稿还没填完」，返回 200 + `recipe_incomplete` 加整张矩阵，
+    // 让规格栏先能启动；只有非对象才是畸形请求。
     for (const draft of [
       { ...videoRecipe(), mode: "teleport" },
       { ...videoRecipe(), prompt: { text: "" } },
@@ -202,6 +206,7 @@ describe("POST /api/generations/validate", () => {
       );
     }
 
+    // 字符串不是对象：畸形输入走 400 `invalid_recipe`，不是 200 的草稿分支。
     const notAnObject = await post({ scope: { kind: "private" }, recipe: "video please" });
     expect(notAnObject.status).toBe(400);
     expect(await notAnObject.json()).toEqual({ error: "invalid_recipe" });
@@ -212,6 +217,7 @@ describe("POST /api/generations/validate", () => {
     expect(missingScope.status).toBe(400);
     expectInvalidInputDto(await missingScope.json(), ["scope"]);
 
+    // `scopeId` 是提交时由服务端生成的值，body schema 是 strict：带上来会命中 `Unrecognized key`。
     const forged = await post({
       scope: { kind: "private" },
       scopeId: "scs_forge",
@@ -222,6 +228,7 @@ describe("POST /api/generations/validate", () => {
   });
 
   it("reads foreign or missing projects and invisible threads as not found", async () => {
+    // `prj_2` 属于 usr_2，`prj_missing` 根本不存在：两种都折叠成 404，不泄露项目是否存在。
     const foreignProject = await post({
       scope: { kind: "project", projectId: "prj_2" },
       recipe: videoRecipe(),
@@ -238,6 +245,7 @@ describe("POST /api/generations/validate", () => {
       selection: { kind: "private" },
     });
     const threadId = thread.ok ? thread.value.id : "";
+    // 换成另一个用户再拿同一个线程 id：线程存在但不可见，仍然 404。
     mocks.currentUserId.mockResolvedValue("usr_2");
     const foreignThread = await post({
       scope: { kind: "private" },

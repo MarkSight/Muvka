@@ -1,3 +1,13 @@
+/**
+ * 审计 owner 的契约回归：trace 生命周期、脱敏与保留策略、诊断通道适配与 observer 隔离。
+ *
+ * 跨层：`auditOwner`（含 `auditTurn` 的 listener 与 `auditedStateAccess` 观察器）→ 真实
+ * better-sqlite3 文件库。
+ * 真实依赖：每个用例一个临时目录下的 sqlite 文件，`sync: true` 同步写；异步落盘那条用例需要
+ * 第二条独立连接来观察「还没写盘」，内存库或 mock 都测不出这一点。
+ * 替身：只在诊断通道的降级分支里临时把 `process.release` 置空模拟非 Node 运行时，其余不 mock。
+ * 时间控制：保留期用例把 `retentionMs` 设成 1ms、清理基准传当前时间 +1000，不靠 sleep。
+ */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +20,7 @@ import { auditedStateAccess, createAuditTurnListener } from "./auditTurn";
 let dir: string;
 let owner: AuditOwner;
 
+// 每个用例一个临时目录里的库；`sync: true` 让每次写入立即落盘，保持断言可预测。
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "audit-test-"));
   owner = createAuditOwner({ dbPath: join(dir, "audit.db"), sync: true });
@@ -32,7 +43,7 @@ describe("AuditOwner trace lifecycle", () => {
     expect(rollup?.project_id).toBe("p1");
 
     const events = owner.getEvents(trace.id);
-    // seq is strictly increasing and starts at 1 (trace_open)
+    // seq 严格递增且从 1 开始（1 是 trace_open）
     expect(events.map((e) => e.seq)).toEqual([...events.keys()].map((i) => i + 1));
     expect(events[0]?.category).toBe("trace_open");
     expect(events.at(-1)?.category).toBe("trace_close");
@@ -59,6 +70,7 @@ describe("truncation & failure never lose data", () => {
 
     expect(owner.getTrace(trace.id)?.truncated).toBe(true);
     expect(owner.getTrace(trace.id)?.status).toBe("failed");
+    // 大字段或敏感字段不落原文，只留可校验的摘要（redacted + 字节数 + sha256）。
     const modelCall = owner.getEvents(trace.id).find((e) => e.category === "model_call");
     expect((modelCall?.payload as Record<string, any>)?.outputText).toMatchObject({
       redacted: true,
@@ -73,7 +85,7 @@ describe("truncation & failure never lose data", () => {
     listener({ type: "assistant_delta", text: "Once " });
     listener({ type: "assistant_delta", text: "upon " });
     listener({ type: "assistant_delta", text: "a time" });
-    // simulate failure: finalize is called from the error path before close
+    // 模拟中途失败：错误路径在 close 之前先调 finalize
     finalizeStreamedText();
     owner.closeTrace(trace, { status: "interrupted" });
 
@@ -128,6 +140,7 @@ describe("model lifecycle audit events", () => {
     expect(
       events.map((event) => (event.payload as Record<string, any>).lifecycleSummary.kind),
     ).toEqual(["call_start", "call_end"]);
+    // 模型输入消息体量大且含用户内容，任何形式都不进审计。
     expect(JSON.stringify(events)).not.toContain("inputMessages");
   });
 });
@@ -141,6 +154,7 @@ describe("tool result audit policy", () => {
     owner.closeTrace(trace, { status: "completed" });
 
     const toolResult = owner.getEvents(trace.id).find((e) => e.category === "tool_result");
+    // 5002 = 5000 个字符 + JSON 字符串的两个引号（ASCII 一字符一字节）。
     expect((toolResult?.payload as Record<string, any>)?.result).toMatchObject({
       redacted: true,
       bytes: 5002,
@@ -170,6 +184,7 @@ describe("redaction and retention", () => {
     expect(serialized).not.toContain("session=value");
     expect(serialized).not.toContain("private prompt");
     expect(serialized).not.toContain("private chain");
+    // 脱敏会留版本标记，便于判断落盘内容是摘要而不是原文。
     expect(serialized).toContain("audit-redaction-v1");
   });
 
@@ -182,6 +197,7 @@ describe("redaction and retention", () => {
     });
     const trace = expiring.openTrace({ kind: "chat_turn", projectId: "p1" });
     expiring.closeTrace(trace, { status: "completed" });
+    // 清理基准取当前时间 +1000，保证刚写下的行已过期；第二次返回 0 说明清理可重入。
     expect(expiring.cleanupExpired(Date.now() + 1000)).toMatchObject({
       events: 2,
       traces: 1,
@@ -200,6 +216,7 @@ describe("redaction and retention", () => {
     const trace = expiring.openTrace({ kind: "chat_turn", projectId: "p1" });
     expiring.closeTrace(trace, { status: "completed" });
 
+    // 每批只删 1 行：事件没清完之前，trace 行不能先消失。
     expect(expiring.cleanupExpired(Date.now() + 1000)).toEqual({ events: 1, traces: 0 });
     expect(expiring.cleanupExpired(Date.now() + 1000)).toEqual({ events: 1, traces: 1 });
     expiring.close();
@@ -279,13 +296,14 @@ describe("workflow route audit events", () => {
 describe("non-blocking writes", () => {
   it("does not write to disk until flushed (request path stays I/O-free)", () => {
     const path = join(dir, "async.db");
+    // flush 间隔设成 60s，用例里手工 flush，断言不依赖定时器。
     const asyncOwner = createAuditOwner({ dbPath: path, sync: false, flushMs: 60_000 });
     const trace = asyncOwner.openTrace({ kind: "chat_turn", projectId: "p1" });
     asyncOwner.event("assistant_text", { text: "x" }, { trace });
 
-    // A second, independent connection sees nothing yet — the events are still
-    // only in the in-memory queue, proving emit() did no disk I/O.
+    // 另开一条独立连接：此刻还看不到任何事件，说明事件只在内存队列里，emit() 没有落盘 I/O。
     const probe = new Database(path);
+    // 表可能还没建，先按最小列定义建一张空表，只用它来数行数。
     probe.exec(
       "CREATE TABLE IF NOT EXISTS audit_events (id TEXT, trace_id TEXT, seq INT, ts INT, project_id TEXT, session_id TEXT, task_id TEXT, category TEXT, phase TEXT, payload TEXT)",
     );
@@ -383,6 +401,7 @@ describe("diagnostics channel adapter", () => {
   });
 
   it("degrades silently when not in Node runtime", async () => {
+    // 把 `process.release` 临时置空模拟非 Node 运行时；finally 里恢复，避免污染其他用例。
     const originalRelease = process.release;
     Object.defineProperty(process, "release", { value: undefined, configurable: true });
     try {

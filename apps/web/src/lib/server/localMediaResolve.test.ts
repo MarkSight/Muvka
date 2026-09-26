@@ -5,9 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resolveLocalMedia } from "./localMediaResolve";
 
 /*
- * Branch table rows 13/14/16: the read gate a batch download leans on. Real
- * files and a real data root, so an escape that the path math would allow is
- * caught here rather than by reading the source back.
+ * 分支表 13/14/16 行：批量下载依赖的读取闸门。这里用真实文件和真实 data root，
+ * 路径计算放行的越权读取会在这里被抓住，而不是靠回读源码。
  */
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "mal-media-")));

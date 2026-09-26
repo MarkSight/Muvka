@@ -1,3 +1,10 @@
+/**
+ * provider 凭证归口（`secrets.ts`）的行为测试：密码类输入按引用存库、只在服务端还原、对外只回掩码。
+ *
+ * 守护的契约：`sealProviderInputValues` 把 password 输入写成 `secret://provider/<configId>/<key>`
+ * 引用；未声明的遗留 key 不进掩码结果；重复提交空串或掩码值时保留原密文，只有显式 `clearKeys` 才清除；
+ * 旧库里的明文由 `migrateProviderSecrets` 幂等迁移。
+ */
 import { createDb, providerConfigs, runMigrations } from "@markartland/db";
 import type { ProviderDef } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
@@ -9,6 +16,7 @@ import {
   sealProviderInputValues,
 } from "./secrets";
 
+/** 最小 provider 定义 fixture：`apiKey` 是 password 输入，`baseUrl` 是非敏感值，用来区分两种处理。 */
 const def: ProviderDef = {
   id: "secure-provider",
   version: "1.0",
@@ -85,7 +93,7 @@ describe("provider secret owner", () => {
     expect(publicValues.baseUrl).toBe("https://api.example.test");
     expect(JSON.stringify(publicValues)).not.toContain("top-secret");
     expect(publicValues.apiKey).toBe("•••");
-    // Undeclared legacy keys never reach the client.
+    // 未声明的遗留 key 不会传到客户端。
     expect(
       Object.keys(maskedProviderInputValues({ inputValues: { ...stored, rogue: "x" } }, def)),
     ).toEqual(["apiKey", "baseUrl"]);

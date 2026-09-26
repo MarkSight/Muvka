@@ -1,6 +1,19 @@
+/**
+ * 会话 transcript（UI 历史快照）的数据模型与纯函数变换：轮次状态机、消息/part 结构、事件折叠与落库前的裁剪。
+ *
+ * 数据通道：session 事件 → {@link applyAgentTranscriptEvent} → 快照 → `agentSessions.transcript` 列
+ * → GET 历史接口 → 前端 `toUIMessages`。
+ * 边界：这里是纯函数，不碰数据库、不发流；持久化节奏（节流/立即刷盘）由 {@link createAgentTranscriptPersistence} 决定。
+ * 不变量：
+ *   1. `roundHasAssistantDelta` 是内存里的轮内标志，落库时必须剥掉，重读时一律重置为 false；
+ *   2. `revision` 每次内容变化自增，前端据此判断历史快照是否比本地流更新；
+ *   3. 落库内容必须能 JSON 序列化，靠 {@link sanitizeJson} 保证。
+ */
+
 import { type AgentApprovalUiData, normalizeAgentApprovalUiData } from "@/lib/agentUiMessage";
 import type { SessionEvent, UserQuestion } from "@markartland/agent";
 
+/** 轮次状态；`running` 与 `waiting_input` 都是未终结态，后四种是终态。 */
 export type AgentTranscriptTurnState =
   | "running"
   | "waiting_input"
@@ -9,22 +22,31 @@ export type AgentTranscriptTurnState =
   | "cancelled"
   | "interrupted";
 
+/** 一轮对话的元数据。 */
 export interface AgentTranscriptTurn {
   id: string;
   state: AgentTranscriptTurnState;
+  /** 轮次开始时间，epoch 毫秒。 */
   startedAt: number;
+  /** 终态写入的时间，epoch 毫秒；未终结时缺失。 */
   finishedAt?: number;
+  /** 面向用户的错误文本，仅失败/中断轮次会有。 */
   error?: string;
-  /** Stable error code from `normalizeSdkErrorCode` — cancelled/timeout/unknown_tool/provider_error/unknown. Present only on failed/interrupted/cancelled turns. */
+  /**
+   * 由 `normalizeSdkErrorCode` 归一化的稳定错误码：
+   * cancelled/timeout/unknown_tool/provider_error/unknown；只出现在失败、中断、取消的轮次上。
+   */
   errorCode?: string;
 }
 
+/** 用户消息附件；`url` 是 data ref 或外链，落库前由路由转换成 data ref。 */
 export interface AgentTranscriptAttachment {
   name?: string;
   contentType?: string;
   url: string;
 }
 
+/** 助手消息的 part；顺序即 UI 渲染顺序。 */
 export type AgentTranscriptPart =
   | { type: "text"; text: string }
   | { type: "reasoning"; reasoning: string }
@@ -34,28 +56,36 @@ export type AgentTranscriptPart =
       toolInvocation: {
         toolCallId: string;
         toolName: string;
+        /** 工具参数，已做 JSON 安全化。 */
         args: unknown;
+        /** `call` = 只有调用，`result` = 结果已到。 */
         state: "call" | "result";
         result?: unknown;
       };
     };
 
+/** 一轮的 token/成本汇总，作为助手消息的 annotation 落库。 */
 export interface AgentTranscriptUsage {
   type: "usage";
   promptTokens: number;
   completionTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** 显示口径总量：prompt + completion + cacheWrite。 */
   totalTokens: number;
   cacheHit: boolean;
+  /** 估算成本，美元；模型没有价目表时为 null。 */
   costUsd: number | null;
+  /** 生命周期耗时，单位毫秒；上游没观测到就整体缺失。 */
   performance?: {
     stepDurationMs: number;
     toolDurationMs: number;
+    /** null = 本轮没观测到首个输出。 */
     timeToFirstOutputMs: number | null;
   };
 }
 
+/** 一条 UI 消息；`content` 与 `parts` 并存，助手消息的正文由 text part 拼成。 */
 export interface AgentTranscriptMessage {
   id: string;
   role: "user" | "assistant";
@@ -65,15 +95,25 @@ export interface AgentTranscriptMessage {
   annotations?: AgentTranscriptUsage[];
 }
 
+/** 落库的会话快照；`version` 固定 1，改动结构需先改版本号。 */
 export interface AgentTranscriptSnapshot {
   version: 1;
   messages: AgentTranscriptMessage[];
+  /** 等待用户回答的提问；null = 没有待答问题。 */
   pendingUserQuestion: UserQuestion | null;
+  /** null = 还没有轮次记录。 */
   turn: AgentTranscriptTurn | null;
+  /** 内容版本号，每次变更自增，供前端比较历史与本地流。 */
   revision: number;
+  /** 轮内是否已收到助手增量；不落库，重读后恒为 false。 */
   roundHasAssistantDelta: boolean;
 }
 
+/**
+ * 宽容解析任意来源的 transcript（数据库字符串、旧对象、更旧的 messages 数组），
+ * 非法消息与 part 被丢弃而不是让整个历史失败。
+ * `roundHasAssistantDelta` 一律重置为 false——它只在内存里有意义。
+ */
 export function normalizeAgentTranscript(value: unknown): AgentTranscriptSnapshot {
   const parsed = typeof value === "string" ? safeParse(value) : value;
   const record = isRecord(parsed) ? parsed : {};
@@ -96,6 +136,11 @@ export function normalizeAgentTranscript(value: unknown): AgentTranscriptSnapsho
   };
 }
 
+/**
+ * 开一轮：追加用户消息（id 为 `${turnId}-user`，重名时加序号）、清掉待答问题、
+ * 把轮次置为 `running`、`revision` 自增并复位轮内增量标志。
+ * 只返回新快照，不改传入对象。
+ */
 export function beginAgentTranscriptTurn(
   snapshot: AgentTranscriptSnapshot,
   input: {
@@ -122,6 +167,7 @@ export function beginAgentTranscriptTurn(
   return next;
 }
 
+/** 在副本上折叠一条事件（纯函数版，供需要保留原快照的调用方使用）。 */
 export function projectAgentTranscriptEvent(
   snapshot: AgentTranscriptSnapshot,
   event: SessionEvent,
@@ -130,6 +176,17 @@ export function projectAgentTranscriptEvent(
   return applyAgentTranscriptEvent(cloneSnapshot(snapshot), event, options);
 }
 
+/**
+ * 把一条 session 事件折叠进快照，**就地修改**传入对象并返回它（节流持久化路径会连续调用，
+ * 避免每步复制整个历史）。任何实际变更都会让 `revision` 自增；未知事件原样返回。
+ *
+ * 关键规则：
+ *   - `assistant_delta` 与 `assistant_text` 互斥，本轮已有增量就不再追加最终文本（与流写出逻辑同一口径）；
+ *   - `tool_call` 会结束当前文本段（`roundHasAssistantDelta` 复位），所以在 piece 顺序上工具调用不会被后面的增量吞掉；
+ *   - `approval`（status 为 requested）与 `user_question` 都会把轮次推进到 `waiting_input`；
+ *   - `usage` 只在调用方显式传入 `options.usage` 时记录，记的是轮末汇总而不是单次事件的原始值；
+ *   - `tool_result` 优先取 `displayToolResult`（裁剪后的展示版本），没有才用原始结果。
+ */
 export function applyAgentTranscriptEvent(
   snapshot: AgentTranscriptSnapshot,
   event: SessionEvent,
@@ -195,6 +252,10 @@ export function applyAgentTranscriptEvent(
   return next;
 }
 
+/**
+ * 把轮次收成终态。没有轮次记录时原样返回（例如只有历史消息、没有进行中的轮次）。
+ * `error`/`errorCode` 只在有值时写入，`revision` 自增并复位轮内增量标志。
+ */
 export function finishAgentTranscriptTurn(
   snapshot: AgentTranscriptSnapshot,
   outcome: {
@@ -218,11 +279,16 @@ export function finishAgentTranscriptTurn(
   return next;
 }
 
+/** 落库形态：剥掉内存专用的 `roundHasAssistantDelta`，并做 JSON 安全化。 */
 export function persistedAgentTranscript(snapshot: AgentTranscriptSnapshot) {
   const { roundHasAssistantDelta: _, ...persisted } = cloneSnapshot(snapshot);
   return persisted;
 }
 
+/**
+ * 取当前助手消息：最后一条是助手消息就复用，否则新建一条（id 由轮次 id 派生）。
+ * 事件折叠依赖「连续事件都写同一条消息」，所以新消息只在这里产生。
+ */
 function assistantMessage(snapshot: AgentTranscriptSnapshot): AgentTranscriptMessage {
   const tail = snapshot.messages.at(-1);
   if (tail?.role === "assistant") {
@@ -240,6 +306,7 @@ function assistantMessage(snapshot: AgentTranscriptSnapshot): AgentTranscriptMes
   return message;
 }
 
+/** 追加助手文本：尾部已是 text part 就续写（保持一个连续文本段），否则新开一段；同时同步 `content`。 */
 function appendText(snapshot: AgentTranscriptSnapshot, text: string) {
   const message = assistantMessage(snapshot);
   const tail = message.parts?.at(-1);
@@ -248,6 +315,7 @@ function appendText(snapshot: AgentTranscriptSnapshot, text: string) {
   message.content += text;
 }
 
+/** 追加推理文本；与 {@link appendText} 同构，但不写 `content`（推理不进正文）。 */
 function appendReasoning(snapshot: AgentTranscriptSnapshot, text: string) {
   const message = assistantMessage(snapshot);
   const tail = message.parts?.at(-1);
@@ -255,6 +323,10 @@ function appendReasoning(snapshot: AgentTranscriptSnapshot, text: string) {
   else message.parts?.push({ type: "reasoning", reasoning: text });
 }
 
+/**
+ * 把结果挂到对应的工具调用 part 上。从后往前找（工具结果紧跟调用，反向查找更快），
+ * 找不到对应调用就丢弃结果——宁可少显示，也不新建一个没有调用的 part。
+ */
 function attachToolResult(snapshot: AgentTranscriptSnapshot, callId: string, result: unknown) {
   const parts = assistantMessage(snapshot).parts ?? [];
   const part = [...parts]
@@ -267,6 +339,10 @@ function attachToolResult(snapshot: AgentTranscriptSnapshot, callId: string, res
   part.toolInvocation = { ...part.toolInvocation, state: "result", result };
 }
 
+/**
+ * 归一化一条消息：id/role/content 缺一不可，缺了整条丢弃。
+ * 助手消息若有 text part，`content` 以 part 拼出的文本为准，避免两个来源不一致。
+ */
 function normalizeMessage(value: unknown): AgentTranscriptMessage | null {
   if (!isRecord(value) || typeof value.id !== "string") return null;
   if (value.role !== "user" && value.role !== "assistant") return null;
@@ -309,6 +385,7 @@ function normalizeMessage(value: unknown): AgentTranscriptMessage | null {
   };
 }
 
+/** 归一化单个 part：字段类型不对返回 null（由调用方过滤掉）；approval 交给共享的 UI 归一化函数。 */
 function normalizePart(value: unknown): AgentTranscriptPart | null {
   if (!isRecord(value)) return null;
   if (value.type === "text" && typeof value.text === "string") {
@@ -344,6 +421,7 @@ function normalizePart(value: unknown): AgentTranscriptPart | null {
   };
 }
 
+/** 归一化轮次：状态必须是六个已知值之一、`startedAt` 必须是有限数，否则整个轮次作废返回 null。 */
 function normalizeTurn(value: unknown): AgentTranscriptTurn | null {
   if (!isRecord(value) || typeof value.id !== "string") return null;
   const states: AgentTranscriptTurnState[] = [
@@ -368,6 +446,7 @@ function normalizeTurn(value: unknown): AgentTranscriptTurn | null {
   };
 }
 
+/** 归一化待答问题：id 与 question 必填，选项里 label/value 不全的项被丢掉。 */
 function normalizeQuestion(value: unknown): UserQuestion | null {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.question !== "string") {
     return null;
@@ -391,6 +470,10 @@ function normalizeQuestion(value: unknown): UserQuestion | null {
   };
 }
 
+/**
+ * 归一化 usage 注解：token 计数字段必须都是有限数、`cacheHit` 必须是布尔，否则整条丢弃。
+ * `costUsd` 允许 null（模型没有价目表），不允许 NaN/Infinity。
+ */
 function normalizeUsage(value: unknown): AgentTranscriptUsage | null {
   if (!isRecord(value) || value.type !== "usage") return null;
   const keys = [
@@ -417,6 +500,7 @@ function normalizeUsage(value: unknown): AgentTranscriptUsage | null {
   };
 }
 
+/** 归一化耗时子对象：三个字段都没观测到就整体返回 null（表示「上游没给」而不是「耗时为零」）。 */
 function normalizePerformance(value: unknown): AgentTranscriptUsage["performance"] | null {
   if (!isRecord(value)) return null;
   const step = finiteNumber(value.stepDurationMs);
@@ -430,6 +514,10 @@ function normalizePerformance(value: unknown): AgentTranscriptUsage["performance
   };
 }
 
+/**
+ * 深拷贝快照：走一遍「剥掉内存标志 → JSON 安全化 → 重新归一化」，
+ * 顺带保证副本里的字段形状与从库读回来的完全一致。`roundHasAssistantDelta` 只透传标志本身。
+ */
 function cloneSnapshot(snapshot: AgentTranscriptSnapshot): AgentTranscriptSnapshot {
   return {
     ...normalizeAgentTranscript(persistedAgentTranscriptUnsafe(snapshot)),
@@ -437,15 +525,25 @@ function cloneSnapshot(snapshot: AgentTranscriptSnapshot): AgentTranscriptSnapsh
   };
 }
 
+/** 深拷贝用：剥掉内存标志后的普通对象副本，不做归一化（调用方随后自行归一化）。 */
 function persistedAgentTranscriptUnsafe(snapshot: AgentTranscriptSnapshot) {
   const { roundHasAssistantDelta: _, ...rest } = snapshot;
   return cloneJson(rest);
 }
 
+/** 把任意值转成可落库的 JSON 值；转换不出来的（函数、循环引用等）按 null 计。 */
 function jsonSafe(value: unknown): unknown {
   return sanitizeJson(value, new WeakSet()) ?? null;
 }
 
+/**
+ * 递归 JSON 安全化：
+ *   - 非有限数（NaN/Infinity）→ null；
+ *   - undefined / function / symbol / bigint → 从对象里删掉、在数组里变 null；
+ *   - 循环引用 → 视为不存在；
+ *   - 跳过 `__proto__`/`constructor`/`prototype` 键，防止落库内容回头污染原型。
+ * 第二个参数是当前递归路径上的祖先集合，用来发现环（同一对象出现在兄弟位置不算环）。
+ */
 function sanitizeJson(value: unknown, ancestors: WeakSet<object>): unknown | undefined {
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -475,10 +573,12 @@ function sanitizeJson(value: unknown, ancestors: WeakSet<object>): unknown | und
   }
 }
 
+/** 深拷贝（经过 JSON 安全化），用于把外部输入垫进快照，避免与调用方共享引用。 */
 function cloneJson<T>(value: T): T {
   return jsonSafe(value) as T;
 }
 
+/** 生成不重名的 id：被占用时依次加 `-2`、`-3` 后缀（重放旧 transcript 时会出现重名）。 */
 function uniqueId(base: string, used: Set<string>) {
   if (!used.has(base)) return base;
   let suffix = 2;
@@ -486,6 +586,7 @@ function uniqueId(base: string, used: Set<string>) {
   return `${base}-${suffix}`;
 }
 
+/** 解析 JSON 字符串；坏数据返回 null，由 {@link normalizeAgentTranscript} 当成空快照处理。 */
 function safeParse(value: string): unknown {
   try {
     return JSON.parse(value);
@@ -494,10 +595,12 @@ function safeParse(value: string): unknown {
   }
 }
 
+/** 只有有限数才算有效数值；NaN/Infinity 一律当缺失。 */
 function finiteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+/** 非数组的普通对象（排除 null 与数组）。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }

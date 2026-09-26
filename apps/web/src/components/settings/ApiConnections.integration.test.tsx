@@ -17,25 +17,24 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * T-E01-F01-008 — root-level journey acceptance on the D-011 fixture.
+ * T-E01-F01-008 —— 在 D-011 fixture 上跑的根级旅程验收。
  *
- * This suite drives the COMPLETE journey the design specifies, in order, on a
- * real migrated database:
+ * 本套按设计规定的顺序，在真实迁移过的数据库上走完整旅程：
  *
- *   personal add → save → refresh still there → test → manual/discovered model
- *   → enable → pick as this category's default → per-category generation
- *   resolution (text / image / video / tts) → worker-restart recovery
+ *   加个人连接 → 保存 → 刷新仍在 → 测试 → 手填/发现的模型
+ *   → 启用 → 选为本类别的默认 → 四类生成解析（text / image / video / tts）→ worker 重启后恢复
  *
- * plus the identities' isolation (A/B/admin), the legacy-database upgrade and
- * the delete-reference protection. Nothing here asserts "a row exists": every
- * step asserts the behaviour a user or a worker would observe.
+ * 外加身份隔离（A/B/admin）、旧库升级与删除引用保护。这里不断言「表里有行」：
+ * 每一步都断言用户或 worker 能观察到的行为。
  *
- * EVIDENCE SCOPE — read this before citing this suite:
- *  - The HTTP boundary is stubbed (`providerPolicyFetch` is replaced), so the
- *    four generation steps prove ROUTING, credential selection and model
- *    selection. They are STUB results.
- *  - No real vendor was contacted and no paid generation ran. Real-vendor
- *    authentication is NOT verified by this file and must not be claimed.
+ * 设计来源：docs/designs/2026-09-21-api-connections-design.md（文中 D-xxx 均指该文档，
+ * D-011 定义本套的 fixture 与必经路径）。
+ *
+ * 证据边界 —— 引用本套之前先读这段：
+ *  - HTTP 边界是打桩的（替换了 `providerPolicyFetch`），所以四类生成步骤只证明路由、
+ *    凭证选择与模型选择；它们都是打桩结果。
+ *  - 没有联系过任何真实供应商，也没有跑过付费生成。真实供应商鉴权**未核实**，
+ *    不得据此声称已验证。
  */
 
 const state: {
@@ -71,7 +70,7 @@ import { setPersonalModelDefault } from "@/lib/server/personalModels";
 import { findVisibleProviderDefinition } from "@/lib/server/providerDefinitions";
 import { buildPoolPolicy } from "@/lib/server/schedulerPolicy";
 
-/** Walk up to the repo root rather than counting `..` segments. */
+/** 逐级向上找仓库根，而不是数 `..` 段数。 */
 function repoRoot(): string {
   let current = __dirname;
   for (let depth = 0; depth < 15; depth += 1) {
@@ -95,7 +94,7 @@ function params(providerId: string) {
   return { params: Promise.resolve({ providerId }) };
 }
 
-/** The connection row for a provider id (config row ids are generated). */
+/** 按 provider id 取连接行（配置行的 id 是服务端生成的）。 */
 function eqConfig(providerId: string) {
   return eq(providerConfigs.providerId, providerId);
 }
@@ -105,11 +104,10 @@ function eqPersonal(id: string) {
 }
 
 /**
- * The D-011 fixture: ONE custom connection serving all four categories.
+ * D-011 fixture：一条自定义连接服务全部四个类别。
  *
- * The provider-level protocol serves image/video; text and tts declare their
- * own per-model transports. All four share one credential set — which is the
- * "multi-capability provider shares one connection" requirement.
+ * provider 级协议负责 image/video；text 与 tts 各自在模型上声明传输方式。
+ * 四类共用一套凭证，对应「多能力 provider 共用一条连接」这条需求。
  */
 const STUDIO = {
   name: "My studio",
@@ -178,18 +176,18 @@ beforeEach(() => {
 
 describe("D-011 journey: add → save → refresh → test → model → enable → default → generate", () => {
   it("carries one connection through the whole journey for all four categories", async () => {
-    // ── steps 1-2: add and save ──────────────────────────────────────────
+    // ── 第 1–2 步：新增并保存 ────────────────────────────────────────────
     const created = await createStudio();
     expect(created.status, created.detail).toBe(201);
     const { providerId } = created;
     expect(providerId.startsWith("personal_")).toBe(true);
 
-    // Saved DISABLED: no auto-test, no auto-billing, no silent default (D-003).
+    // 保存后是禁用态：不自动测试、不自动计费、也不静默设为默认（D-003）。
     expect(state.db.select().from(providerConfigs).where(eqConfig(providerId)).get()?.enabled).toBe(
       false,
     );
 
-    // ── step 3: refresh still shows it ───────────────────────────────────
+    // ── 第 3 步：刷新后仍在 ──────────────────────────────────────────────
     const refreshed = (await (await GET_ALL()).json()) as {
       providers: { id: string }[];
       definitions: { id: string; capabilities: string[]; offeredKindList: string[] }[];
@@ -199,19 +197,19 @@ describe("D-011 journey: add → save → refresh → test → model → enable 
     const definition = refreshed.definitions.find((d) => d.id === providerId);
     expect(definition?.capabilities).toEqual(["text", "image", "video", "tts"]);
     expect(definition?.offeredKindList).toEqual(["text", "image", "video", "tts"]);
-    // The key never leaves the server, even after a refresh.
+    // 密钥始终留在服务端，刷新后也不会下发。
     expect(JSON.stringify(refreshed)).not.toContain("alice-secret-key");
     expect(JSON.stringify(refreshed)).not.toContain("secret://provider/");
     expect(refreshed.configs.find((c) => c.providerId === providerId)?.setKeys).toContain("apiKey");
 
-    // ── step 4: enable ──────────────────────────────────────────────────
+    // ── 第 4 步：启用 ────────────────────────────────────────────────────
     const enabled = await PUT(
       jsonRequest("http://localhost/api/me/providers/x", { enabled: true }, "PUT"),
       params(providerId),
     );
     expect(enabled.status).toBe(200);
 
-    // ── step 5: models are selectable for a category ────────────────────
+    // ── 第 5 步：模型可按类别选取 ────────────────────────────────────────
     state.fetchBody = { data: [{ id: "remote-image" }] };
     const imageModels = await GET_MODELS(
       new Request(`http://localhost/api/me/providers/${providerId}/models?kind=image`),
@@ -219,7 +217,7 @@ describe("D-011 journey: add → save → refresh → test → model → enable 
     );
     expect(imageModels.status).toBe(200);
 
-    // ── step 6: pick it as THIS category's default, for every category ──
+    // ── 第 6 步：把每个类别的默认都指到这条连接 ──────────────────────────
     const modelFor = { text: "my-text", image: "my-image", video: "my-video", tts: "my-voice" };
     for (const kind of ["text", "image", "video", "tts"] as const) {
       setPersonalModelDefault(state.db, "userA", {
@@ -233,18 +231,17 @@ describe("D-011 journey: add → save → refresh → test → model → enable 
       );
     }
 
-    // ── step 7: each category actually routes to this connection ────────
+    // ── 第 7 步：四类生成各自路由到这条连接 ──────────────────────────────
     const configRow = state.db.select().from(providerConfigs).where(eqConfig(providerId)).get();
 
-    // TEXT: the LLM resolver returns this definition and this credential row.
+    // TEXT：LLM 解析器返回这份定义和这一行凭证。
     const text = resolveTextLlm(state.db, "prj_a", `${providerId}::my-text`);
     expect(text.providerId).toBe(providerId);
     expect(text.modelName).toBe("my-text");
     expect(text.matchedTier).toBe("user");
     expect(text.providerConfig.id).toBe(configRow?.id);
 
-    // IMAGE / VIDEO / TTS: the job resolver builds a candidate from this
-    // definition with its own declared transport and credential.
+    // IMAGE / VIDEO / TTS：作业解析器用这份定义（含各自声明的传输方式与凭证）拼出候选。
     const { resolveJobProviderForOwner } = await import("@/lib/server/workers");
     for (const [kind, modelName] of [
       ["image", "my-image"],
@@ -262,7 +259,7 @@ describe("D-011 journey: add → save → refresh → test → model → enable 
       expect(resolved.config.id).toBe(configRow?.id);
     }
 
-    // ── step 8: the scheduler pools it by its own credential row ─────────
+    // ── 第 8 步：调度池按它自己的凭证行分池 ──────────────────────────────
     const policy = buildPoolPolicy(state.db);
     const poolKey = policy.poolKey?.({
       projectId: "prj_a",
@@ -275,7 +272,7 @@ describe("D-011 journey: add → save → refresh → test → model → enable 
   it("keeps the saved key when the editor leaves the field blank, and clears it only on request", async () => {
     const { providerId } = await createStudio();
 
-    // Blank submission = "keep the saved key" (D-003 retained behaviour).
+    // 提交空值 =「保留已存密钥」（D-003 的保留行为）。
     await PUT(
       jsonRequest(
         "http://localhost/api/me/providers/x",
@@ -287,7 +284,7 @@ describe("D-011 journey: add → save → refresh → test → model → enable 
     let config = state.db.select().from(providerConfigs).where(eqConfig(providerId)).get();
     expect(config?.inputValues.apiKey).toMatch(/^secret:\/\/provider\//);
 
-    // Explicit clear is the only thing that removes it.
+    // 只有显式 clear 才会移除密钥。
     await PUT(
       jsonRequest("http://localhost/api/me/providers/x", { clearKeys: ["apiKey"] }, "PUT"),
       params(providerId),
@@ -303,7 +300,7 @@ describe("D-011 journey: add → save → refresh → test → model → enable 
       params(providerId),
     );
 
-    // Resolve exactly as the recovery path does, from the database alone.
+    // 恢复路径就是这么解析的：只靠数据库。
     const { resolveOwnerIdForProject, resolveProviderConfigForOwner } = await import(
       "@/lib/server/providerConfigResolution"
     );
@@ -315,7 +312,7 @@ describe("D-011 journey: add → save → refresh → test → model → enable 
     const tiered = resolveProviderConfigForOwner(state.db, providerId, ownerId);
     expect(tiered?.tier).toBe("user");
     expect(tiered?.config.enabled).toBe(true);
-    // The credential is still resolvable through the secret store.
+    // 凭证仍可通过 secret store 解出来。
     const { hydrateProviderConfig } = await import("@/lib/server/secrets");
     expect(hydrateProviderConfig(tiered!.config).inputValues.apiKey).toBe(CONNECTION_INPUTS.apiKey);
   });
@@ -372,8 +369,7 @@ describe("D-011 identities: A / B / admin isolation", () => {
     const bob = await createStudio("8d2e6c3b-4e5f-4061-9bac-1d2e3f4a5b6c", {
       name: "Bob studio",
     });
-    // Each is stored under its own server-minted id, so neither can address
-    // the other's key.
+    // 各自存在服务端生成的 id 下，谁也寻址不到对方的密钥。
     expect(bob.providerId).not.toBe(alice.providerId);
 
     const rows = state.db.select().from(personalProviderDefinitions).all();
@@ -384,7 +380,7 @@ describe("D-011 identities: A / B / admin isolation", () => {
 
 describe("D-010 legacy database upgrade", () => {
   it("leaves an old database's connections, secrets and bindings working and adds nothing", () => {
-    // A pre-feature installation has no personal definitions at all.
+    // 升级前的安装完全没有个人定义行。
     state.db
       .insert(providerConfigs)
       .values({
@@ -411,13 +407,13 @@ describe("D-010 legacy database upgrade", () => {
       })
       .run();
 
-    // The legacy connection resolves exactly as before — no personal row needed.
+    // 旧连接照旧解析成功，不需要个人定义行。
     const resolved = resolveTextLlm(state.db, "prj_a", null);
     expect(resolved.providerId).toBe("deepseek");
     expect(resolved.matchedTier).toBe("user");
     expect(resolved.providerConfig.id).toBe("pcf_legacy");
     expect(defaultModelRefForOwner(state.db, "userA", "text")).toBe("deepseek::deepseek-v4-flash");
-    // And the upgrade fabricated no personal definitions for the old user.
+    // 升级也没有给老用户补造个人定义行。
     expect(state.db.select().from(personalProviderDefinitions).all()).toHaveLength(0);
   });
 });
@@ -447,10 +443,10 @@ describe("D-006 delete reference protection on the root fixture", () => {
     };
     expect(body.error).toBe("provider_in_use");
     expect(body.references.map((r) => r.kind)).toContain("default_model");
-    // Nothing cascaded: the connection and the reference both survive.
+    // 没有任何级联：连接行和引用都还在。
     expect(state.db.select().from(personalProviderDefinitions).all()).toHaveLength(1);
 
-    // Clear the reference, then the delete goes through.
+    // 清掉引用后，删除才放行。
     state.db.$client
       .prepare("DELETE FROM settings WHERE key = ?")
       .run("personal_model_defaults:userA");
@@ -532,8 +528,7 @@ describe("D-007 stale-response and draft-safety behaviour at the boundary", () =
       params(providerId),
     );
     const after = state.db.select().from(providerConfigs).where(eqConfig(providerId)).get();
-    // Changing a credential voids the stored verdict rather than keeping a
-    // stale "connected" that was proven against the old key (D-007).
+    // 换凭证会作废已存的测试结论，而不是留着针对旧密钥验过的「已连接」状态（D-007）。
     expect(after?.lastTestOk).toBeNull();
     expect(after?.lastTestAt).toBeNull();
   });

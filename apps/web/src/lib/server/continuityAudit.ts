@@ -1,3 +1,22 @@
+/**
+ * 分集连续性的确定性审计 owner：只读核对分集内分镜与视频轨的引用闭包、人物绑定、镜头状态机、
+ * 已生成输出的质检证据与快照失效，产出带 determinism 标签的 finding 列表与聚合状态。
+ *
+ * 数据通道（全部只读）：分镜与轨道的关系族（`storyboards`、`videoTracks`、`storyboardAssets`、
+ * `videoTrackStoryboards`、`videoTrackReferences`、`episodeCharacterBindings`）、资产与候选
+ * （`assets`、`derivedAssets`、`videoCandidates`、`mediaCandidates`）→ 本模块 → 连续性准入
+ * （`continuityAdmission`）、连续性面板与 Agent。
+ * 性能/时序：关系族用固定条数的批量读一次取全（分镜、轨道、join 行、引用、绑定、资产、候选），
+ * 之后在内存里过滤；item 循环内不再查库，分集有上千镜头也不退化成逐行查询。
+ * 边界：不调 provider、视觉模型、ffmpeg 或队列，不写库，也不判断像素级相似度。
+ * 不变量：
+ *   1. 每条 finding 都带 `deterministic`（可由规范化事实证明）或 `unverifiable`（缺可信证据，
+ *      永远不算通过）标签。
+ *   2. 聚合状态优先级固定为 blocked > unavailable > unverifiable > warning > pass。
+ *   3. 读库或解析失败一律返回 `unavailable`，不抛异常、不返回空列表冒充通过。
+ *
+ * @see docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-005、D-007、D-009、D-014～D-016）
+ */
 import {
   type MarkArtLandDb,
   assets,
@@ -44,26 +63,31 @@ import {
   validateShotContinuitySequence,
 } from "./shotContinuityValidator";
 
+/** 审计输入：项目与分集 id，两者都要非空才继续；分集归属校验在函数内部做。 */
 export type ContinuityAuditInput = {
   projectId: string;
   episodeId: string;
 };
 
+/** finding 的定位信息：分镜与轨道可同时出现，`object` 指向被判定有问题的那个对象。 */
 type FindingLocation = {
   shotId?: string;
   trackId?: string;
   object?: { kind: ContinuityObjectKind; id: string };
 };
 
+/** 记录一条 finding 的内部回调；构造点在 {@link auditEpisodeContinuity} 内部，便于共享去重集合。 */
 type AddFinding = (
   code: ContinuityAuditCode,
   status: ContinuityAuditItem["status"],
   location?: FindingLocation,
   details?: Record<string, unknown>,
-  /** Extra key part so two facts of the same code/target are both reported. */
+  /** 额外的 key 片段，让同一 code/目标下的两条不同事实都能报出来。 */
   discriminator?: string,
 ) => void;
 
+/** 每个审计 code 固定的原因与处置文案：中文界面用 code 走 i18n，这两段英文只在面板的
+ * 「技术细节」展开区原样展示，同时给 Agent 与排查提供精确描述；改文案等于改用户可见内容。 */
 const RULE_TEXT: Record<ContinuityAuditCode, { reason: string; remediation: string }> = {
   continuity_missing_image: {
     reason: "A required continuity image is missing.",
@@ -165,14 +189,14 @@ const RULE_TEXT: Record<ContinuityAuditCode, { reason: string; remediation: stri
 };
 
 /**
- * Build the complete deterministic episode audit with a fixed number of bulk
- * reads for the relation families. Relation tables are loaded once and filtered
- * in memory so an episode with thousands of shots never turns into per-row
- * database queries. Visual-closure checks additionally re-resolve each
- * storyboard/track through the shared continuity resolver and read already
- * generated evidence (delivery gate state, frozen snapshots, shot state); the
- * audit never calls a provider, vision model, ffmpeg or queue, and every
- * finding carries an explicit `deterministic`/`unverifiable` tag.
+ * 审计一个分集的连续性，返回聚合状态与全部 finding。
+ *
+ * 关系族只做固定条数的批量读（见文件头）；视觉闭包部分用共享 resolver 重新解析每个分镜与轨道，
+ * 并读取已生成的证据（质检 gate 状态、冻结快照、镜头状态）。全程只读。
+ *
+ * 失败语义：`projectId` 为空、分集不在该项目、`continuityPolicy` 解析失败，或中途任何异常，
+ * 都返回单条 `continuity_audit_unavailable` 的 `unavailable` 结果——调用方按「不可用」处理，
+ * 不得当成通过（准入侧同样如此）。
  */
 export function auditEpisodeContinuity(
   db: MarkArtLandDb,
@@ -192,8 +216,7 @@ export function auditEpisodeContinuity(
     const policy = ContinuityPolicy.safeParse(episode.continuityPolicy);
     if (!policy.success) return unavailable(episodeId);
 
-    // Intentionally fixed-size query plan. Every relation family is loaded in
-    // one scoped batch; no query is issued from an item loop.
+    // 刻意固定条数的查询计划：每个关系族一次批量读全；item 循环里不再发起任何查询。
     const episodeStoryboards = db
       .select()
       .from(storyboards)
@@ -243,6 +266,7 @@ export function auditEpisodeContinuity(
       .where(eq(episodeCharacterBindings.scriptEpisodeId, episodeId))
       .all();
 
+    // 被 join 行或轨道引用、但不属于本集的分镜也要读出来，才能把它判成悬空/跨项目引用。
     const referencedStoryboardIds = new Set([
       ...memberships.map((row) => row.storyboardId),
       ...references
@@ -305,6 +329,7 @@ export function auditEpisodeContinuity(
       discriminator?: string,
     ) => {
       const place = location ?? {};
+      // 去重 key 用 NUL 连接各段：字段本身不会含 NUL，所以不同的 code/目标不会拼出同一个 key。
       const key = `${code}\u0000${place.shotId ?? ""}\u0000${place.trackId ?? ""}\u0000${place.object?.kind ?? ""}\u0000${place.object?.id ?? ""}\u0000${discriminator ?? ""}`;
       if (seen.has(key)) return;
       seen.add(key);
@@ -318,13 +343,14 @@ export function auditEpisodeContinuity(
         ...(details && Object.keys(details).length > 0 ? { details } : {}),
       });
     };
-    /** A finding provable from normalized facts (relation rows, hashes, carrier evidence). */
+    /** 可由规范化事实证明的 finding（关系行、hash、载体证据）。 */
     const add: AddFinding = (code, status, location, details, discriminator) =>
       push(code, status, "deterministic", location, details, discriminator);
-    /** A finding that is the absence of trustworthy evidence; never a pass. */
+    /** 缺少可信证据的 finding；永远不算通过。 */
     const addUnverifiable: AddFinding = (code, status, location, details, discriminator) =>
       push(code, status, "unverifiable", location, details, discriminator);
 
+    // 查询只按 scriptEpisodeId 过滤，不带 projectId，所以这里必须显式核对项目归属。
     for (const shot of episodeStoryboards) {
       if (shot.projectId !== projectId) {
         add("continuity_cross_project_reference", "blocked", {
@@ -366,6 +392,7 @@ export function auditEpisodeContinuity(
       }
       const image = target.generatedImagePath ?? target.referenceImagePath;
       if (!image) add("continuity_missing_image", "blocked", location);
+      // 衍生资产被显式选中时，必须已经生成成功且有图；否则下游会继承一个空身份。
       if (
         relation.assetKind === "derived_asset" &&
         (target.generationState !== "succeeded" || !image)
@@ -374,6 +401,7 @@ export function auditEpisodeContinuity(
       }
     }
 
+    // 同一个人物可能有多行绑定：先收齐再判「映射到多个目标」，单行看不出冲突。
     const bindingsByCharacter = new Map<string, typeof bindings>();
     for (const binding of bindings) {
       const current = bindingsByCharacter.get(binding.characterAssetId) ?? [];
@@ -402,6 +430,8 @@ export function auditEpisodeContinuity(
       if (character.projectId !== projectId || target.projectId !== projectId) {
         add("continuity_cross_project_reference", "blocked", location);
       }
+      // 衍生绑定必须真的挂在同一个人物的衍生资产上（baseAssetId 对得上）且已生成成功；
+      // 只判「行存在」会把错挂的绑定当成有效身份。
       if (
         binding.boundAssetKind === "derived_asset" &&
         (!isDerivedAsset(target) ||
@@ -412,6 +442,7 @@ export function auditEpisodeContinuity(
         add("continuity_derived_asset_state_conflict", "blocked", location);
       }
     }
+    // 一个人物映射到多个不同目标 → 无法确定用哪个身份，直接阻断。
     for (const [characterId, rows] of bindingsByCharacter) {
       const targets = new Set(rows.map((row) => `${row.boundAssetKind}:${row.boundAssetId}`));
       if (targets.size > 1) {
@@ -421,6 +452,7 @@ export function auditEpisodeContinuity(
       }
     }
 
+    // 轨道成员：分镜不在本集或轨道不属于本集，都算悬空引用。
     for (const membership of memberships) {
       const target = storyboardById.get(membership.storyboardId);
       const location: FindingLocation = {
@@ -435,6 +467,7 @@ export function auditEpisodeContinuity(
       }
     }
 
+    // 轨道引用：音频类引用不参与视觉闭包检查，先跳过；其余逐条判角色合法性与目标是否存在。
     for (const reference of references) {
       if (!isVisualReference(reference.role, reference.sourceKind)) continue;
       const kind = objectKindFor(reference.sourceKind);
@@ -464,6 +497,7 @@ export function auditEpisodeContinuity(
     }
 
     if (policy.data === "inherit_previous_output") {
+      // 只在该策略下检查前驱产物；排序按 (order, id) 保证同 order 时输出稳定。
       const orderedTracks = [...episodeTracks].sort(
         (a, b) => a.order - b.order || a.id.localeCompare(b.id),
       );
@@ -474,6 +508,7 @@ export function auditEpisodeContinuity(
         const selected = predecessor.selectedCandidateId
           ? candidateById.get(predecessor.selectedCandidateId)
           : undefined;
+        // 前驱必须有「属于自己的、已成功、有文件」的选中候选，否则本条无法继承它的尾帧。
         if (
           !selected ||
           selected.trackId !== predecessor.id ||
@@ -488,10 +523,9 @@ export function auditEpisodeContinuity(
       }
     }
 
-    // ── visual closure (D-005 / D-007 / D-009 / D-014 / D-015 / D-016) ──────
-    // Every check below is read-only: it re-uses the shared resolver, the
-    // already persisted delivery-gate evidence and the frozen snapshots. No
-    // provider, vision model, ffmpeg or queue call is made from the audit.
+    // ── 视觉闭包检查 ─────────────────────────────────────────────────────────
+    // 以下检查全部只读：复用共享 resolver、已落库的质检证据与冻结快照；不调 provider、视觉模型、
+    // ffmpeg 或队列。理由见各函数自己的注释。
 
     const orderedShots = [...episodeStoryboards].sort(
       (left, right) =>
@@ -501,8 +535,7 @@ export function auditEpisodeContinuity(
       (left, right) => left.order - right.order || left.id.localeCompare(right.id),
     );
 
-    // D-007 shot state machine: deterministic transitions versus legacy shots
-    // that carry no structured state at all.
+    // D-007 镜头状态机：能证明的跳变是确定性 finding，缺结构化状态的旧镜头按不可验证处理。
     const shotValidation = validateShotContinuitySequence(
       orderedShots.map((shot) => ({
         id: shot.id,
@@ -517,7 +550,7 @@ export function auditEpisodeContinuity(
       emitShotStateIssue(add, addUnverifiable, issue);
     }
 
-    // D-005 / D-008 required closure of every shot and track.
+    // D-005 / D-008 逐分镜、逐轨道核对必需引用闭包；解析结果留给后面的载具容量检查复用。
     const shotResolutions = new Map<string, ContinuityReferenceResolution>();
     for (const shot of orderedShots) {
       const resolution = resolveStoryboardContinuityReferences(db, {
@@ -543,8 +576,7 @@ export function auditEpisodeContinuity(
       });
     }
 
-    // D-014 / D-015 matching gate evidence and hash-based staleness of every
-    // output this episode already produced.
+    // D-014 / D-015 对已产出结果核对匹配的质检证据与基于 hash 的失效。
     const selectedStoryboardCandidates = storyboardIds.size
       ? db
           .select()
@@ -560,6 +592,7 @@ export function auditEpisodeContinuity(
           )
           .all()
       : [];
+    // 同一分镜有多条选中候选时取排序后最后一条，即最新创建的那条（按 createdAt，再按 id 稳定排序）。
     const selectedByStoryboard = new Map<string, (typeof selectedStoryboardCandidates)[number]>();
     for (const candidate of [...selectedStoryboardCandidates].sort(
       (left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id),
@@ -611,6 +644,7 @@ export function auditEpisodeContinuity(
       }
       const resolution = trackResolutions.get(track.id);
       if (resolution) {
+        // 载具容量优先看轨道选中候选的冻结快照，没有才退回轨道自身最后一次快照。
         emitCarrierCapacityFinding(
           add,
           resolution,
@@ -618,6 +652,7 @@ export function auditEpisodeContinuity(
           candidate?.generationSnapshotRef ?? track.generationSnapshotRef,
         );
       }
+      // 没有候选也没有轨道快照时没有任何冻结证据可比，跳过失效检查（不是「新鲜」）。
       if (candidate || track.generationSnapshotRef) {
         emitStalenessFinding(db, projectId, add, addUnverifiable, {
           target: candidate
@@ -629,6 +664,8 @@ export function auditEpisodeContinuity(
       }
     }
 
+    // 天气/时间/服装/伤势目前只能写在自由文本里，无法确定性证明；只要本集存在自由文本描述，
+    // 就整体按不可验证报出，而不是装作已核对。
     const hasFreeText = episodeStoryboards.some(
       (row) => row.visualPrompt.trim() || Object.keys(row.videoDesc).length > 0,
     );
@@ -649,6 +686,7 @@ export function auditEpisodeContinuity(
   }
 }
 
+/** 类型守卫：基础资产行与衍生资产行形状相近，用 `baseAssetId` 是否存在区分。 */
 function isDerivedAsset(
   target: typeof assets.$inferSelect | typeof derivedAssets.$inferSelect,
 ): target is typeof derivedAssets.$inferSelect {
@@ -656,9 +694,8 @@ function isDerivedAsset(
 }
 
 /**
- * Shot-state-machine finding (D-007). A transition the validator can prove is
- * deterministic; a shot whose structured state is absent or malformed is
- * legacy evidence and stays explicitly unverifiable.
+ * 镜头状态机 finding（D-007）。校验器能证明的跳变记为确定性；结构化状态缺失或形状不对的
+ * 旧镜头属于 legacy 证据，显式标成不可验证，不伪造通过。
  */
 function emitShotStateIssue(
   add: AddFinding,
@@ -683,11 +720,11 @@ function emitShotStateIssue(
 }
 
 /**
- * Required-closure findings of one target (D-005, D-008). A required fact with
- * no readable media or no immutable hash is a deterministic block; a resolver
- * ambiguity is a deterministic identity block; the legacy fallback (`relatedAssetIds`
- * / `referenceAssetIds`) and a join that contributes no visual role are reported
- * as unverifiable / unavailable rather than silently dropped.
+ * 单个目标的必需引用闭包 finding（D-005、D-008）。
+ *
+ * 必需材料缺可读媒体或缺不可变 hash → 确定性阻断；resolver 报身份歧义 → 确定性身份阻断；
+ * 旧字段兜底（`relatedAssetIds`/`referenceAssetIds`）与不贡献视觉角色的 join 记成
+ * 不可验证/不可用，而不是悄悄丢掉。
  */
 function emitClosureFindings(
   add: AddFinding,
@@ -698,6 +735,7 @@ function emitClosureFindings(
   const reported = new Set<string>();
   for (const fact of resolution.references) {
     if (!fact.required) continue;
+    // `location`/`contentHash` 各自为 null 时的缺失原因要分开报，便于定位是没图还是没索引 hash。
     const missing =
       fact.location === null ? "media" : fact.contentHash === null ? "content_hash" : null;
     if (missing === null) continue;
@@ -718,6 +756,7 @@ function emitClosureFindings(
   }
   for (const diagnostic of resolution.diagnostics) {
     const discriminator = `${diagnostic.code}:${diagnostic.sourceId}`;
+    // 旧 JSON 字段兜底：关系确实来自旧字段，无法证明它对应哪次规范化写入。
     if (
       diagnostic.code === "legacy_storyboard_assets" ||
       diagnostic.code === "legacy_track_references"
@@ -731,6 +770,7 @@ function emitClosureFindings(
       );
       continue;
     }
+    // 别名/衍生变体命中多个身份 → 无法证明绑定，按身份歧义阻断。
     if (diagnostic.code === "ambiguous_binding") {
       add(
         "ambiguous_identity",
@@ -741,6 +781,7 @@ function emitClosureFindings(
       );
       continue;
     }
+    // 上面已按材料报过的同一来源不再重复报，避免同一缺失出两条。
     if (
       (diagnostic.code === "reference_unavailable" ||
         diagnostic.code === "unsupported_reference") &&
@@ -759,9 +800,9 @@ function emitClosureFindings(
 }
 
 /**
- * Project one resolved fact onto the stable material id the continuity
- * compiler and the carrier planner speak about (`continuityMaterialId` is the
- * exported projection of the compiler's `stableId("mat", …)`).
+ * 把一条已解析事实投影成连续性编译器与载具规划共用的稳定材料 id：
+ * `continuityMaterialId` 是编译器内部 `stableId("mat", …)` 的对外投影，两边必须算得一样，
+ * 否则载具容量证据对不上实际发送的材料。
  */
 function auditMaterialId(reference: ContinuityReferenceFact): string {
   return continuityMaterialId({
@@ -773,6 +814,12 @@ function auditMaterialId(reference: ContinuityReferenceFact): string {
   });
 }
 
+/**
+ * 取必需材料的全部主体 id，去重后排序。
+ *
+ * 只算 `required` 且非文本模态的引用：文本材料不承担视觉身份，不能用来证明某个主体被带上了。
+ * 返回排好序的数组，便于把结果当稳定的审计证据比对。
+ */
 function requiredAuditSubjects(references: readonly ContinuityReferenceFact[]): string[] {
   return [
     ...new Set(
@@ -784,11 +831,11 @@ function requiredAuditSubjects(references: readonly ContinuityReferenceFact[]): 
 }
 
 /**
- * Read the frozen request a target actually sent. Image snapshots carry an
- * extra `projectionDiagnostics` key that the strict schema rejects, so only
- * schema-known keys are projected before parsing (they are not request
- * identity); an unreadable snapshot yields nothing here and is reported by the
- * staleness check instead.
+ * 读取目标实际发出的冻结请求；读不出来返回 `null`。
+ *
+ * 图片快照会多带一个 `projectionDiagnostics` 键，严格 schema 会拒绝，所以只投影
+ * `GENERATION_SNAPSHOT_KEYS` 里的已知键再解析（它们不属于请求身份）；快照不可读时不在这里报，
+ * 由失效检查按不可验证处理。
  */
 function parseFrozenSnapshot(snapshotJson: string) {
   try {
@@ -807,16 +854,13 @@ function parseFrozenSnapshot(snapshotJson: string) {
 }
 
 /**
- * Carrier-capacity evidence (D-009, D-015). The audit deliberately does not
- * resolve a provider capability profile: doing so would import the worker's
- * provider graph, which closes a module cycle
- * (`continuityAudit → workers → skills → context → promoBatchOrchestrator →
- * promoBatchCommands → promoClipPipeline → continuityAdmission → continuityAudit`)
- * that breaks import-time evaluation. Pre-generation planning therefore stays
- * with the generation admission owner, and this check proves the carrier of the
- * request the target already sent: a `text` carrier, or a media mode that sent
- * no reference at all, cannot have carried a closure that requires visual
- * subjects.
+ * 载具容量证据（D-009、D-015）：证明目标已发出的请求装不下必要的视觉材料。
+ *
+ * 审计刻意不解析 provider 能力 profile：那会把 worker 的 provider 依赖图拉进来，形成回到自身的环：
+ * `continuityAudit` → `workers` → `skills` → `context` → promo 批处理链 → `continuityAdmission` →
+ * `continuityAudit`，该环在 import 期就会炸。
+ * 生成前规划因此留给生成准入 owner，这里只核对已经发出的请求：`text` 载体、或一个参考都没带的
+ * 媒体模式，都不可能承载需要视觉主体的闭包。
  */
 function emitCarrierCapacityFinding(
   add: AddFinding,
@@ -828,10 +872,12 @@ function emitCarrierCapacityFinding(
   const requiredMedia = resolution.references.filter(
     (reference) => reference.required && reference.modality !== "text",
   );
+  // 没有必需视觉材料就没有容量问题，不必读快照。
   if (requiredMedia.length === 0) return;
   const snapshot = parseFrozenSnapshot(snapshotJson);
   if (!snapshot) return;
   const carriedReferences = snapshot.references.length;
+  // 非 text 模式且带了参考，就算装下了；只有 text 载体或零参考的媒体请求才是容量不足。
   if (snapshot.mode !== "text" && carriedReferences > 0) return;
   add(
     "reference_capacity_insufficient",
@@ -849,6 +895,8 @@ function emitCarrierCapacityFinding(
   );
 }
 
+/** 一次质检证据查询的定位信息：候选 id + 落盘路径 + 冻结快照引用 + 输入指纹，四者共同决定
+ * 证据是否仍然匹配这个候选（缺一项就可能对不上，见 `resolveMediaCandidateGateEvidence`）。 */
 type GateEvidenceTarget = {
   candidateKind: "media_candidate" | "video_candidate";
   candidateId: string;
@@ -858,6 +906,10 @@ type GateEvidenceTarget = {
   location: FindingLocation;
 };
 
+/**
+ * 查一个已生成候选的质检证据并把结论转成 finding：`fail` → 阻断，`warn`/`unavailable` → 需要确认，
+ * 旧格式证据 → 不可验证。查询本身只读，不触发新的质检。
+ */
 function emitGateFinding(
   db: MarkArtLandDb,
   projectId: string,
@@ -877,9 +929,10 @@ function emitGateFinding(
 }
 
 /**
- * Matching visual-gate evidence of one already generated output (D-014). The
- * evidence is fingerprinted (body hash + snapshot hash + policy version), so a
- * run that does not match the current body is `unavailable`, never a pass.
+ * 把一个已生成输出的质检证据映射成 finding（D-014）。
+ *
+ * `pass` 与 `manual`（人工批准）算通过；证据带指纹（文件字节 hash + 快照 hash + 策略版本），
+ * 与当前候选对不上的运行是 `unavailable`，永远不算通过。
  */
 function emitGateEvidence(
   add: AddFinding,
@@ -931,10 +984,10 @@ function emitGateEvidence(
 }
 
 /**
- * Hash-based staleness of one frozen request (D-015). Only targets that
- * already produced an output are compared: with no frozen evidence there is
- * nothing that could be stale, and a comparison the read model cannot complete
- * is reported unverifiable instead of fresh.
+ * 一条冻结请求的 hash 失效检查（D-015）。
+ *
+ * 只比已经产出结果的目标：没有冻结证据就谈不上失效；读模型无法完成的比较报不可验证，
+ * 不能当成「新鲜」。
  */
 function emitStalenessFinding(
   db: MarkArtLandDb,
@@ -977,6 +1030,12 @@ function emitStalenessFinding(
   );
 }
 
+/**
+ * 构造不可用的审计结果：一条 `continuity_audit_unavailable` 项，状态是 `unavailable`。
+ *
+ * 失败入口（入参非法、分集不存在、policy 解析失败、中途异常）都走它，保证结果形状一致；
+ * 调用方按 `status` 判定，不要把缺 items 当成通过。
+ */
 function unavailable(episodeId: string): ContinuityAuditResult {
   const text = RULE_TEXT.continuity_audit_unavailable;
   return {
@@ -995,6 +1054,12 @@ function unavailable(episodeId: string): ContinuityAuditResult {
   };
 }
 
+/**
+ * 汇总 finding 列表成单一状态，优先级 blocked > unavailable > unverifiable > warning > pass。
+ *
+ * 顺序即语义：准入只看这个聚合值加每条项的 determinism 标签，所以「有阻断就绝不能是 pass」。
+ * 无 finding 时返回 `pass`，但上层仍要区分「审计真的跑过」与「审计不可用」。
+ */
 function aggregateStatus(items: ContinuityAuditItem[]): ContinuityAuditResult["status"] {
   if (items.some((item) => item.status === "blocked")) return "blocked";
   if (items.some((item) => item.status === "unavailable")) return "unavailable";
@@ -1003,6 +1068,11 @@ function aggregateStatus(items: ContinuityAuditItem[]): ContinuityAuditResult["s
   return "pass";
 }
 
+/**
+ * 判断一条轨道引用是否属于「视觉」范畴：必须「音频源 + 音频角色」同时成立才算音频并跳过检查。
+ *
+ * 只看其中一个条件会漏判——音频源上挂视觉角色（例如配乐轨引用一张分镜图）仍然要进闭包检查。
+ */
 function isVisualReference(role: string, sourceKind: string): boolean {
   const audioSource = sourceKind === "audio";
   const audioRole = ["voice_text", "voice_id", "sfx_text", "audio_follow", "voice", "bgm"].includes(
@@ -1011,6 +1081,12 @@ function isVisualReference(role: string, sourceKind: string): boolean {
   return !(audioSource && audioRole);
 }
 
+/**
+ * 判断角色与来源类型是否相容：角色先按 `SlotRole` 校验，`reference_image` 视作 `identity_ref`。
+ *
+ * 视频候选只能当 `last_frame` 或 `motion_video`；其余来源必须是 `asset`/`derived_asset`/
+ * `storyboard_image`。不相容是确定性阻断，因为这类引用在派发时无法映射成合法的 provider 角色。
+ */
 function isCompatibleVisualRole(role: string, sourceKind: string): boolean {
   const normalizedRole = role === "reference_image" ? "identity_ref" : role;
   if (!SlotRole.safeParse(normalizedRole).success) return false;
@@ -1021,6 +1097,8 @@ function isCompatibleVisualRole(role: string, sourceKind: string): boolean {
   return ["asset", "derived_asset", "storyboard_image"].includes(sourceKind);
 }
 
+/** 把引用来源类型映射成 finding 里 `object.kind` 的取值；未知来源按 `asset` 兜底（配合
+ * `referenceTarget` 找不到目标时即报悬空引用）。 */
 function objectKindFor(sourceKind: string): ContinuityObjectKind {
   if (sourceKind === "derived_asset") return "derived_asset";
   if (sourceKind === "storyboard_image") return "storyboard";
@@ -1028,6 +1106,11 @@ function objectKindFor(sourceKind: string): ContinuityObjectKind {
   return "asset";
 }
 
+/**
+ * 按引用来源类型到已经批量读出的 Map 里取目标行；类型不认识或目标不存在返回 `undefined`。
+ *
+ * 调用方把 `undefined` 判成悬空引用，因此这里不能为了「总能返回点什么」而兜底。
+ */
 function referenceTarget(
   sourceKind: string,
   sourceId: string,

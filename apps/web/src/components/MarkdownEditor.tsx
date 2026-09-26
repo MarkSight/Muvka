@@ -1,5 +1,18 @@
 "use client";
 
+/**
+ * 全站 markdown 文档的读写双态编辑器：保存结果按 markdown 渲染，编辑态给一个纯文本 textarea。
+ *
+ * UI owner：文档的查看/编辑/保存三态与标题栏；渲染排版归 `MarkdownView`，提及输入归 `MentionTextarea`，
+ * 改写卡片归 `RewriteIsolationCard`/`PromptDiffReview`，上下文面板归 `generationContextPanelUI`。
+ * 数据通道：`content` 是服务端保存的正文（查看态的事实来源）；保存经 `onSave` 交回调用方；
+ * `streaming` 传入时用流缓冲区渲染只读实时文本，落库仍以保存结果为准。
+ * 渲染状态：查看态（空文档显示空提示）、编辑态（textarea + 选区改写条）、流式只读态（生成中无编辑入口）。
+ * 草稿：本地有 `internalDraft`；调用方传 `draftState` 时改由父组件持有草稿与编辑态，用于跨标签保留草稿。
+ * 响应式：单列容器，宽度与最小高度由调用方（`heightClass`）决定，无断点分支；无自有动画。
+ * 不变量：被 `apps/web/src/app/resultVisualSystem.test.ts` 按源码文本扫描——必须保留
+ * `className={`panel result-surface p-4` 这一串类名。
+ */
 import { GhostTextOverlay } from "@/components/GhostTextOverlay";
 import { InlineDiffSpan } from "@/components/InlineDiffSpan";
 import { MarkdownView } from "@/components/MarkdownView";
@@ -27,6 +40,10 @@ import React, {
   useState,
 } from "react";
 
+/**
+ * 归一化标题用于「首行标题是否重复」的比较：去掉 `#` 前缀、粗体标记，统一中英文冒号，
+ * 折叠空白。只做字符串比较，不改原文。
+ */
 function comparableTitle(value: string) {
   return value
     .replace(/^#{1,6}\s+/, "")
@@ -36,6 +53,12 @@ function comparableTitle(value: string) {
     .trim();
 }
 
+/**
+ * 去掉正文首行与标题重复的那一行。
+ *
+ * 生成结果有时已经把标题写进正文（`## 骨架` 之类），查看态外面还会再渲染一次标题，两行标题会重复。
+ * 只删第一处非空行且比较后确实相同的那一行；没有标题、正文为空、首行不同都原样返回。
+ */
 function withoutDuplicateLeadingTitle(content: string, title?: string) {
   const normalizedTitle = title?.trim();
   if (!normalizedTitle) return content;
@@ -52,20 +75,25 @@ function withoutDuplicateLeadingTitle(content: string, title?: string) {
   return nextLines.join("\n").replace(/^\s*\n/, "");
 }
 
+/** 段落级改写的候选展示数据；`anchorRect` 是词级 ghost 提示的定位矩形（视口坐标，单位 px）。 */
 export interface MarkdownRewriteSuggestion {
+  /** 改写粒度，取 `classifyRewriteScope` 的结果并去掉 `none`（没有选区就不该有候选）。 */
   scope: Exclude<RewriteScope, "none">;
   before: string;
   after: string;
+  /** 当前候选；段落级展示用。`candidates` 是历史列表，供隔离卡翻候选。 */
   candidate?: RewriteCandidate;
   candidates?: RewriteCandidate[];
+  /** `GhostTextOverlay` 的锚点，缺省时词级改用行内 diff 展示。 */
   anchorRect?: { top: number; left: number; bottom?: number; width?: number; height?: number };
 }
 
 /**
- * View-first markdown editor. The saved document renders as formatted
- * markdown; the Edit button switches to a plain textarea, and Save (or
- * Cancel / Escape) returns to the rendered view. The draft is seeded only on
- * entering edit mode, so background refetches never clobber in-progress edits.
+ * 文档查看/编辑双态编辑器。
+ *
+ * 查看态只渲染保存内容（或流式实时文本），编辑态给 textarea；保存成功退出编辑态，保存失败留在编辑态
+ * 保留草稿。草稿只在进入编辑态时播种一次，所以后台的重新拉取不会覆盖正在编辑的内容。
+ * `onSave` 抛错时不向调用方冒泡（内部 catch），错误提示由调用方在 mutation 层处理。
  */
 export function MarkdownEditor({
   content,
@@ -83,29 +111,32 @@ export function MarkdownEditor({
   generationContext,
   draftState,
 }: {
-  /** saved markdown from the server (view-mode source of truth) */
+  /** 服务端保存的 markdown 正文，查看态的事实来源。 */
   content: string;
+  /** 保存回调；抛错时保持编辑态与草稿，错误提示由调用方负责。 */
   onSave: (next: { content: string; title?: string }) => Promise<unknown> | unknown;
   saving?: boolean;
-  /** optional editable title shown above the document (e.g. episode name) */
+  /** 可选的可编辑标题（如剧集名），渲染在文档上方并随保存一起提交。 */
   title?: string;
-  /** optional read-only heading shown above untitled workspace documents */
+  /** 只读标题，用于没有可编辑标题的工作区文档。 */
   heading?: string;
   titlePlaceholder?: string;
+  /** 容器高度类，默认 `min-h-[55vh]`；各页面用不同最小高度对齐布局。 */
   heightClass?: string;
-  /** extra controls rendered in the header row (version chip, delete, etc.) */
+  /** 标题栏右侧的附加控件（版本号、删除等），编辑态与查看态都显示。 */
   toolbar?: ReactNode;
-  /** controls available only in saved-content view mode, never beside an unsaved draft */
+  /** 只在查看态显示的控件（如生成入口），避免出现在未保存草稿旁。 */
   viewToolbar?: ReactNode;
-  /** when provided, typing @ opens project asset mention suggestions */
+  /** 传入后 `@` 会打开项目资产提及建议。 */
   mentionProjectId?: string;
-  /** when active, render live streaming text read-only instead of the saved doc */
+  /** 有活跃流时用只读实时文本代替保存内容，且不显示编辑入口。 */
   streaming?: {
     text: string;
     active: boolean;
     targetRange?: StreamingTargetRange;
     baseContent?: string;
   };
+  /** 改写回调集合；只提供需要的动作，缺的回调对应按钮点了没有副作用。 */
   rewrite?: {
     suggestion?: MarkdownRewriteSuggestion;
     onRequest?: (scope: Exclude<RewriteScope, "none">) => void;
@@ -120,11 +151,9 @@ export function MarkdownEditor({
     onVisibleChange?: (visible: boolean) => void;
   };
   /**
-   * D-008: lift the draft (and edit mode) into the parent so switching tabs or
-   * containers can preserve an unsaved draft. When provided the internal
-   * state mirrors this contract: `value` seeds the textarea, `onChange`
-   * reports every keystroke, `onEditingChange` reports entering/leaving edit
-   * mode. A failed save keeps editing — the parent keeps the draft too.
+   * 草稿与编辑态的外置通道（D-008）：传了它，编辑器就不再自己持有草稿——`value` 播种 textarea，
+   * 每次输入经 `onChange` 上报，进入/退出编辑态经 `onEditingChange` 上报。
+   * 保存失败时父组件要保留草稿，编辑器也就留在编辑态。
    */
   draftState?: {
     value: string;
@@ -134,14 +163,18 @@ export function MarkdownEditor({
   };
 }) {
   const { t } = useI18n();
+  // 内部草稿与编辑态：没传 `draftState` 时用它们；传了就完全跟随父组件。
   const [internalEditing, setInternalEditing] = useState(false);
   const [internalDraft, setInternalDraft] = useState("");
+  /** 标题草稿，进入编辑态时用当前标题播种。 */
   const [draftTitle, setDraftTitle] = useState("");
+  /** 当前选区对应的改写档位，由 textarea 的 select/keyup 事件更新。 */
   const [selectedScope, setSelectedScope] = useState<RewriteScope>("none");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const headingText = title ?? heading;
   const editing = draftState ? draftState.editing : internalEditing;
   const draft = draftState ? draftState.value : internalDraft;
+  /** 编辑态读写统一走这两个包装，避免在组件内到处判断是否受控。 */
   const setEditing = (next: boolean) => {
     if (draftState) draftState.onEditingChange(next);
     else setInternalEditing(next);
@@ -151,24 +184,26 @@ export function MarkdownEditor({
     else setInternalDraft(next);
   };
 
+  // 进入编辑态后把焦点交给输入框，用户不必再点一次。
   useEffect(() => {
     if (editing) textareaRef.current?.focus();
   }, [editing]);
 
+  /** 进编辑态：有草稿就接着草稿，没有就用保存内容，并清掉上一轮的改写档位。 */
   const enterEdit = () => {
-    // Seed with the (possibly cached) draft when present, otherwise with the
-    // saved content — switching back to a tab resumes where the user left off.
     setDraft(draft || content);
     setDraftTitle(title ?? "");
     setEditing(true);
     setSelectedScope("none");
   };
 
+  /** 选区变化时重判档位（select 与 keyup 都接，覆盖鼠标拖选与键盘选择）。 */
   const updateSelection = (event: SyntheticEvent<HTMLTextAreaElement>) => {
     const target = event.currentTarget;
     setSelectedScope(classifyRewriteScope(draft, target.selectionStart, target.selectionEnd));
   };
 
+  // 有目标区间时只替换那一小段，其余编辑照旧；没有区间（老的全篇流）就用流文本整体替换。
   const streamedContent = streaming
     ? streaming.targetRange
       ? mergeStreamedRegion(
@@ -180,17 +215,17 @@ export function MarkdownEditor({
       : streaming.text || content
     : content;
 
+  /** 保存草稿：成功才退出编辑态；失败留在编辑态，草稿与用户输入都不丢。 */
   const save = async () => {
     try {
       await onSave({ content: draft, ...(title !== undefined ? { title: draftTitle } : {}) });
       setEditing(false);
     } catch {
-      // Keep editing so the draft survives a failed save.
+      // 保留编辑态即保留草稿；错误提示由调用方的 mutation 层给出。
     }
   };
 
-  // While generating, the document is read-only: show the live stream (falling
-  // back to the saved content before the first token) with no Edit affordance.
+  // 生成中且不在编辑态时整块只读：显示实时流（还没出字就先显示保存内容），不给编辑入口。
   if (streaming?.active && !editing) {
     return (
       <div className={`panel result-surface p-4 ${heightClass}`}>
@@ -207,6 +242,7 @@ export function MarkdownEditor({
   }
 
   if (!editing) {
+    // 查看态去掉与标题重复的首行；保存内容本身不动。
     const displayContent = withoutDuplicateLeadingTitle(content, title);
 
     return (
@@ -233,6 +269,8 @@ export function MarkdownEditor({
         {displayContent.trim() ? (
           <>
             {(() => {
+              // 目录跳转：`id` 的生成规则必须与 `MarkdownView` 里 h1～h3 的 `id` 完全一致
+              // （标题转小写、空白换 `-`），否则按钮点不动；只列前 8 个标题，长文档不铺满屏幕。
               const headingMatches = Array.from(displayContent.matchAll(/^(#{1,3})\s+(.+)$/gm))
                 .map((m) => {
                   const levelStr = m[1] ?? "";
@@ -344,6 +382,10 @@ export function MarkdownEditor({
   );
 }
 
+/**
+ * 按档位挑一种候选呈现：词级优先用锚点 ghost 提示（没有锚点退回行内 diff），句子级用行内 diff，
+ * 段落级用隔离卡（可翻候选历史与只存档）。
+ */
 function RewriteSuggestionView({
   suggestion,
   rewrite,

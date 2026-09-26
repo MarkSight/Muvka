@@ -1,3 +1,16 @@
+/**
+ * 非流式的 Agent 对话入口：发一条消息等完整回复（POST），以及读会话历史快照（GET）。
+ *
+ * 数据通道：`agent`（会话运行时）与 `audit`（每轮一条 trace）→ 本路由 → 对话面板；
+ * 流式对话走 `agent/stream/route.ts`，本文件是它的同步兜底面。
+ * 隔离：`requireProject`；会话必须属于该项目，否则按不存在处理。
+ * 边界：转写、压缩、标题与审计都归各自的 owner，本文件只组装项目上下文、控制一轮的生命周期。
+ * 不变量：
+ *   1. 每轮开一个 `chat_turn` 审计 trace，成功与失败都要 `closeTrace`；
+ *   2. GET 发现「注册表里没有活动轮次、转写却还写着 `running`」时把它收口成 `interrupted`，
+ *      这是上一次进程在轮次中途退出的痕迹。
+ */
+
 import {
   AgentSessionNotFoundError,
   getAgentSession,
@@ -22,8 +35,20 @@ import { normalizeSdkErrorCode } from "@markartland/agent";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+/** 非流式对话的请求体：一条非空消息；附件与项目上下文由前端另行携带，本入口不接。 */
 const Body = z.object({ message: z.string().min(1) });
 
+/**
+ * 读会话历史快照（一次性 JSON，不是 SSE）。
+ *
+ * 鉴权与隔离：`requireProject`；`getAgentSession(projectId, sessionId)` 校验会话归属，query 不带
+ * `sessionId` 时取项目活跃会话。
+ * 输入：query `sessionId`（可选）。
+ * 成功：`{sessionId, activeTurn, messages, pendingQuestion, turn, revision}`；`activeTurn` 为 null
+ * 表示会话空闲。
+ * 错误：项目不可见、会话不存在或不属于本项目都是 404 `not_found`。
+ * 副作用：唯一一处是崩溃收口——没有活动轮次但转写仍是 `running` 时，改写为 `interrupted` 并落库。
+ */
 export async function GET(_req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
@@ -49,9 +74,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
     });
     saveAgentTranscript(projectId, session.sessionId, transcript);
   }
-  // While active, the durable user message forms the baseline and the resume
-  // stream owns current assistant parts. Once settled, history returns the
-  // complete durable transcript.
+  // 轮次进行中：以持久化的用户消息为基线，当前助手回复由重连流负责；
+  // 轮次结束后，历史返回完整的持久化转写。
   return NextResponse.json({
     sessionId: session.sessionId,
     activeTurn: activeTurn
@@ -73,6 +97,17 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
   });
 }
 
+/**
+ * 发一条消息并等完整回复（同步版；流式版见 `agent/stream/route.ts`）。
+ *
+ * 鉴权与隔离：`requireProject`；会话取项目当前活跃会话，不接受客户端指定 sessionId。
+ * 输入：body 由 `Body` 校验（`message` 至少 1 字符），上限 `API_MUTATION_MAX_BYTES`（32 MiB）。
+ * 成功：`{reply}`；同时落转写、把会话设为活跃，并重置空闲时钟（压缩与预热留到安静期做）。
+ * 错误：body 不合法 400 `invalid_input`（带 `fields`）；读取超限按 `RequestBodyError` 的状态返回；
+ * 轮次失败 500 `{error}`，code 由 `normalizeSdkErrorCode` 归一。
+ * 副作用：写转写与会话行，开一条审计 trace；轮次里的工具可能创建任务或改业务数据。
+ * 并发：本路由不查轮次注册表，同一会话与流式轮次并发提交时的行为未核实。
+ */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
@@ -100,8 +135,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     projectId,
     sessionId: session.sessionId,
     userText: parsed.data.message,
-    // Record the single global default this turn resolves to (matches the model
-    // session.send resolves via resolveModel) so audit == runtime.
+    // 记下本轮解析出来的单一全局默认模型（与 session.send 内部 resolveModel 的结果一致），
+    // 让审计与运行对得上。
     model: defaultTextModelName(db, projectId) ?? undefined,
   });
   const auditTurn = createAuditTurnListener(auditOwner, auditTrace);
@@ -116,7 +151,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       makeActive: true,
       firstUserText: parsed.data.message,
     });
-    idle.touch(); // reset idle clock → compression/pre-warm happens during quiet time
+    idle.touch(); // 重置空闲计时，压缩与预热留到安静期做
     auditTurn.finalizeStreamedText();
     auditOwner.closeTrace(auditTrace, { status: "completed" });
     return NextResponse.json({ reply });

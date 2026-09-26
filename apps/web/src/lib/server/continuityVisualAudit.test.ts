@@ -38,18 +38,20 @@ import {
 } from "./mediaCandidates";
 
 /**
- * T-E05-F05-032 — visual-closure audit/admission enforcement matrix.
+ * T-E05-F05-032 —— 视觉闭环审计与准入的强制矩阵。
  *
- * Every scenario is deterministic and self-contained: an in-memory database,
- * an isolated temporary Data Root containing fixture bytes, no provider
- * request, no vision call, and no wall clock. The audit reads only persisted
- * rows, and the admission decision is derived from the audit's own
- * `deterministic`/`unverifiable` tags:
+ * 每个场景都自包含：内存库加隔离的临时 Data Root（放 fixture 字节），不发 provider 请求、
+ * 不调视觉模型、不读墙上时钟。审计只读已落库的行，准入决策由审计自己的
+ * `deterministic`/`unverifiable` 标记派生：
  *
- * - `off` admits everything except an `unavailable` read model;
- * - `warn` requires confirmation for deterministic blocks and unverifiable items;
- * - `block_deterministic` refuses a `blocked` finding tagged `deterministic`
- *   even when confirmed, while unverifiable findings stay confirmable.
+ * - `off`：除「读模型不可用」外全部放行；
+ * - `warn`：确定性阻断与不可判定项都要求确认；
+ * - `block_deterministic`：即使已确认也拒绝带 `deterministic` 标记的 blocked 发现，
+ *   不可判定的发现仍可确认通过。
+ *
+ * 跨层：`continuityAudit` 与 `continuityAdmission` → `mediaCandidates` 的快照哈希与证据指纹 →
+ * `continuityStaleness` 的素材 id 投影 → 真实 sqlite（跑真实迁移）与临时 Data Root。
+ * 替身：无 mock；「视觉判定」只用预算与证据形状表达，因为这里不调用任何外部服务。
  */
 
 const migrationsDirectory = join(
@@ -144,7 +146,7 @@ function seedMediaVersion(db: MarkArtLandDb, dataRef: string, sha256: string): v
     .run();
 }
 
-/** The three visual subjects every scenario reuses; image presence is optional. */
+/** 每个场景复用的三个视觉主体；图片是否存在由入参决定。 */
 function seedSubjects(
   db: MarkArtLandDb,
   options: { propImage?: string | null; sceneImage?: string | null } = {},
@@ -291,7 +293,7 @@ function frozenSnapshot(input: {
   return JSON.stringify({ ...base, canonicalHash });
 }
 
-/** The frozen identity reference of one character asset, as the compiler writes it. */
+/** 某个角色资产被冻结的身份参考，写法与编译器一致。 */
 function characterReference(contentHash = CHARACTER_HASH): FrozenReference {
   return {
     materialId: materialIdFor({
@@ -305,7 +307,7 @@ function characterReference(contentHash = CHARACTER_HASH): FrozenReference {
   };
 }
 
-/** Material id of one resolved storyboard fact (same projection as the audit). */
+/** 一条已解析分镜事实的素材 id（与审计同一套投影）。 */
 function materialIdFor(input: {
   sourceId: string;
   contentHash: string;
@@ -435,7 +437,7 @@ function decide(
   return result.value;
 }
 
-/** The full enforcement matrix of one episode: five calls, one audit each. */
+/** 单个剧集的完整强制矩阵：五次准入调用，各看一次决策。 */
 function decisionMatrix(
   db: MarkArtLandDb,
   episodeId: string,
@@ -637,8 +639,7 @@ describe("视觉闭包 audit / admission enforcement 矩阵", () => {
       id: "track_capacity",
       refs: [{ assetId: "asset_scene" }, { assetId: "asset_char" }],
     });
-    // The frozen request that produced the selected output was carried by
-    // `text`, so the required scene/character closure never reached the model.
+    // 产出该选中输出的冻结请求走的是 `text` 模式，必需的场景/角色闭包从未到达模型。
     seedSelectedVideoCandidate(db, {
       id: "vc_text",
       trackId: "track_capacity",
@@ -797,8 +798,7 @@ describe("视觉闭包 audit / admission enforcement 矩阵", () => {
     );
     const stale = itemsWithCode(audit.items, "continuity_stale")[0];
     expect(stale?.details?.regenerationFrontier).toEqual([{ kind: "asset", id: "asset_char" }]);
-    // Stale is a deterministic warning: it requires confirmation but never
-    // becomes a hard block, because regeneration is the intended remedy.
+    // 过期是确定性告警：要求确认但不会变成硬阻断，因为重新生成才是正解。
     expect(decisionMatrix(db, "ep_1")).toEqual(CONFIRMABLE_BLOCK_MATRIX);
   });
 
@@ -831,8 +831,7 @@ describe("视觉闭包 audit / admission enforcement 矩阵", () => {
       }),
     );
     expectEveryItemTagged(audit.items);
-    // `off` still means "enforcement off"; every other level requires an
-    // explicit confirmation instead of showing legacy data as verified.
+    // `off` 依然是「关闭强制」；其它级别一律要求显式确认，不能把 legacy 数据当成已验证。
     expect(decisionMatrix(db, "ep_1")).toEqual(CONFIRMABLE_BLOCK_MATRIX);
   });
 

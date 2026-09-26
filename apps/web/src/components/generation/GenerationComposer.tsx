@@ -1,37 +1,30 @@
 "use client";
 
 /**
- * Generation composer (首页会话式生成与项目选择 D-009/D-012/D-016/D-017, T-E06-F03-033;
- * 20260912 创作首页视觉重设计 — 玻璃生成卡 + 单行规格 chips).
+ * 首页玻璃生成卡（输入卡）的 owner：工具条触发器、参考牌堆、提示词编辑器与规格弹层的渲染和交互。
  *
- * A controlled editor over the standard `GenerationRecipe` (D-016). Every
- * affordance derives from `props.capability` — the
- * `projectGenerationCapabilityForUi` projection — so this file contains zero
- * provider-name branching (D-012) and zero fetching:
- *
- *   - immediate feedback: `creationComposerModel.localCapabilityConflicts`
- *     re-runs the shared capability validator locally against the projection;
- *   - remote feedback: the parent owns `POST /api/generations/validate` and is
- *     only asked for it through the debounced (300ms) `onValidateRequest`
- *     callback; its conflicts arrive via `props.remoteConflicts`;
- *   - submit: `onSubmit(recipe, requestId)` hands the draft plus a fresh
- *     `crypto.randomUUID()` request id to the parent, which performs the API
- *     calls (thread creation + `POST /api/generations`).
- *
- * D-009: invalid selections are never silently dropped — the invalidated spec
- * chip is outlined via `data-conflict` and an invalid draft gates the submit
- * (aria-disabled). 20260925 反馈：the former inline conflict-hint box and the
- * pending-reference-removal panel no longer render (红框内容不能出现) — the
- * outlined chip and the unavailable submit are the only signals left, and
- * forbidden references are removed through the thumbnails' own X buttons.
- * The pristine empty draft (empty prompt, no
- * references) is the card's resting state and renders no error at all
- * (`visibleDraftIssues`).
- *
- * D-010: every control is a real button/input/select/textarea with an i18n
- * accessible name and visible focus; long strings use break-words. The
- * unavailable submit state is expressed with `aria-disabled` (still focusable
- * and explainable), never a hard `disabled`.
+ * 数据通道：父级 `CreationHomeShell` 持有草稿与取数——`props.recipe` 是受控草稿，`props.capability`
+ * 是 `projectGenerationCapabilityForUi` 投影，`props.modelOptions` / `props.referenceOptions` 是父级
+ * 缓存的 `GET /api/me/catalog` 与 `GET /api/creation/assets` 数据。本组件不发请求、不读 provider 名，
+ * 所有可用性问题都问 `props.capability`（D-012）。
+ * 远端反馈：出网动作只有父级的校验调用——本组件按 `VALIDATION_DEBOUNCE_MS`（300ms）防抖调
+ * `props.onValidateRequest`，冲突经 `props.remoteConflicts` 回流；提交走
+ * `props.onSubmit(recipe, requestId)`，`requestId` 是 C-005 幂等键（见 `handleSubmit`）。
+ * 边界：取数、上传、提交与持久化都在父级；参考的排序/去重/身份键规则在 `creationComposerModel`，
+ * 缩略图渲染在 `ReferenceTray`，提交后的结果列表在 `CreationTimeline`——本组件都不重复实现。
+ * 不变量：
+ *   1. 非法选择不静默丢弃：只描边对应的 chip（`data-conflict`）并用 `aria-disabled` 挡住提交（D-009）；
+ *   2. 空草稿（提示词为空且无参考）是卡片的静止态，任何状态下都不渲染错误文案，由 placeholder 暗示；
+ *   3. 20260925 反馈「红框内容不能出现」：冲突与草稿问题只描边 chip、不给修复按钮，内联提示框与待移除
+ *      面板都不再渲染——不可用角色的参考由各自缩略图上的 X 移除。
+ * 状态集合：没有 loading 态，可用性全由投影决定。`capability` 为 null 时走兜底（模型触发器显示
+ * `t.generationComposerModelEmpty`，规格弹层只列当前值）；`submitPending` 时提交按钮转 `aria-disabled`；
+ * `submitError` 为 `failed` / `idempotency` 时渲染 `role="alert"` 行内提示；草稿问题或冲突非空时提交
+ * 不可用，但按钮仍可聚焦、可朗读（D-010）。
+ * 响应式：组件自身不带断点；`creationHome.css` 的 768/1024/1440 与 <768 断点只调整外层 shell（栏位、
+ * 内边距、抽屉），输入卡在这些档位下结构一致，工具条超宽时在 `generation-composer-chips` 里横向滚动。
+ * 动画：只用 CSS 的 `transform`/`opacity`（提交按钮的 hover/active），`prefers-reduced-motion: reduce`
+ * 下由 `creationHome.css` 关掉；组件没有 JS 动画。
  */
 
 import { mediaVersionUrl } from "@/lib/client/creationHomeClient";
@@ -101,61 +94,56 @@ import {
   withVideoOutput,
 } from "./creationComposerModel";
 
+/** 生成卡的渲染入参；取数、请求与持久化都在父级，本组件只管草稿与交互。 */
 export interface GenerationComposerProps {
-  /** Controlled standard recipe draft (D-016). */
+  /** 受控的标准 recipe 草稿（D-016）。 */
   recipe: GenerationRecipe;
   onRecipeChange: (recipe: GenerationRecipe) => void;
-  /** UI capability projection; every availability decision comes from here. */
+  /** UI 能力投影；每一项可用性判断都取自这里。 */
   capability: UiCapabilityProjection | null;
-  /** Field-level conflicts returned by the parent-owned validate API call. */
+  /** 父级 validate API 调用返回的字段级冲突。 */
   remoteConflicts?: GenerationCapabilityConflict[];
-  /** Parent-owned submit in flight — marks the submit button unavailable. */
+  /** 父级的提交进行中——提交按钮显示为不可用。 */
   submitPending?: boolean;
-  /** Parent-owned submit outcome other than field conflicts. */
+  /** 父级的提交结果（除字段冲突外）：`failed` 通用失败、`idempotency` 幂等键冲突。 */
   submitError?: "failed" | "idempotency" | null;
-  /** Debounced remote-validate request; the parent performs the fetch. */
+  /** 防抖后的远端校验请求；真正的 fetch 在父级。 */
   onValidateRequest?: (recipe: GenerationRecipe) => void;
-  /** Parent performs the API submit; receives the client request id. */
+  /** 父级执行提交；第二个参数是客户端请求 id（C-005 幂等键）。 */
   onSubmit: (recipe: GenerationRecipe, requestId: string) => void;
   /**
-   * F-015: scope-aware upload transport, owned by the parent (the shell posts
-   * to `/api/creation/assets/upload` with the draft's scope). When absent the
-   * upload affordance is not rendered at all — an unavailable capability is
-   * hidden, never faked.
+   * F-015：按 scope 的上传通道，归父级所有（shell 带着草稿 scope POST
+   * `/api/creation/assets/upload`）。没有它时上传入口整块不渲染——不可用的能力宁可不显示，也不做假的。
    */
   onUpload?: (files: FileList | null) => void;
-  /** Parent-owned upload in flight — disables the picker until it settles. */
+  /** 父级的上传进行中——等待期间禁用选择器。 */
   uploadPending?: boolean;
-  /**
-   * 20260925 工具栏重设计: the parent-owned `GET /api/me/catalog` model rows.
-   * Retained for callers that still drive the dropdown from the raw model
-   * list; the owner of the model pick is `catalogFamilies` below.
-   */
-  modelOptions?: readonly ComposerModelOption[];
-  /**
-   * 20260926 模型选择器重设计: the parent-owned catalog entries, grouped by the
-   * composer into ONE row per model family ("MiniMax H3" / "ComfyUI 图像" /
-   * "Seedance 2.5"). A raw profile id never reaches the trigger. Present +
-   * `onSelectModelFamily` is the supported way to own the model pick; absent
-   * falls back to `modelOptions`.
-   *
-   * 20260926 可见性规则: pass the VISIBLE subset (`visibleCreationCatalog`) —
-   * enabled connections only. The same filtered list must feed the parent's
-   * recipe logic (boot/reconcile/capability), so the trigger and the menu
-   * never disagree and a disabled model is neither offered nor pinned.
-   */
-  catalogFamilies?: readonly CreationModelCatalogEntry[];
-  /**
-   * A family pick — the parent applies it (`applyFamily`) because only it can
-   * re-pin the profile serving the draft's mode and conform the output spec.
-   */
-  onSelectModelFamily?: (familyId: string) => void;
-  /**
-   * Parent-owned library assets (GET /api/creation/assets page) offered by the
-   * toolbar's @ menu; absent hides the menu's options but never the button.
-   */
-  referenceOptions?: readonly ComposerReferenceOption[];
-  /** Adds one library asset as a draft reference; role inference stays with the parent. */
+    /**
+     * 20260925 工具栏重设计：父级持有的 `GET /api/me/catalog` 模型行——旧下拉通路，仅为仍按原始模型
+     * 列表驱动下拉的调用方保留；模型选择的正主是下面的 `catalogFamilies`。
+     */
+    modelOptions?: readonly ComposerModelOption[];
+    /**
+     * 20260926 模型选择器重设计：父级持有的目录条目，由 composer 聚合成每个模型族一行
+     * （"MiniMax H3" / "ComfyUI 图像" / "Seedance 2.5"），原始 profile id 不会出现在触发器上。
+     * 传入 + `onSelectModelFamily` 是拥有模型选择权的受支持方式；缺省时回退 `modelOptions`。
+     *
+     * 20260926 可见性规则：传「可见子集」（`visibleCreationCatalog` 过滤后的）——只含启用的连接。
+     * 父级的配方逻辑（启动/校准/能力投影）必须喂同一份过滤后的列表，触发器与菜单才不会各说各话，
+     * 被禁用的模型既不会被提供也不会被钉住。
+     */
+    catalogFamilies?: readonly CreationModelCatalogEntry[];
+    /**
+     * 选中一个模型族——由父级应用（`applyFamily`）：只有父级能重新钉住服务当前模式的 profile，
+     * 并让输出规格随族收敛。
+     */
+    onSelectModelFamily?: (familyId: string) => void;
+    /**
+     * 父级持有的库素材（`GET /api/creation/assets` 分页），由工具条的 @ 菜单提供；缺失时菜单里只有空态
+     * 提示，按钮仍在。
+     */
+    referenceOptions?: readonly ComposerReferenceOption[];
+  /** 把一个库素材加成草稿参考；角色推断留在父级。 */
   onAddReference?: (asset: ComposerReferenceOption) => void;
 }
 
@@ -167,30 +155,29 @@ interface ComposerChipSelectProps {
   options: Array<{ value: string; label: string; disabled?: boolean }>;
   onChange: (value: string) => void;
   /**
-   * 20260925 工具栏重设计: bare selects lose the pill background — the row's
-   * triggers read as plain text until hovered (参考图3 top bar).
+   * 20260925 工具栏重设计：裸 select 去掉胶囊底色——该行的触发器在悬停前读起来像纯文本（参考图3 顶栏）。
    */
   bare?: boolean;
 }
 
-/**
- * 20260926 图片规格对齐即梦: K ladder tiers carry their quality prefix —
- * `标清 1.5K` / `高清 2K` / `超清 4K` (reference panel); tiers outside the
- * ladder render verbatim.
- */
-function resolutionOptionLabel(resolution: string, t: Dict): string {
-  const quality = resolutionTierQuality(resolution);
-  if (quality === "standard") return `${t.generationComposerResolutionStandard} ${resolution}`;
-  if (quality === "hd") return `${t.generationComposerResolutionHd} ${resolution}`;
-  if (quality === "uhd") return `${t.generationComposerResolutionUhd} ${resolution}`;
-  return resolution;
-}
+  /**
+   * 20260926 图片规格对齐即梦: K ladder tiers carry their quality prefix —
+   * `标清 1.5K` / `高清 2K` / `超清 4K` (reference panel); tiers outside the
+   * ladder render verbatim.
+   */
+  function resolutionOptionLabel(resolution: string, t: Dict): string {
+    const quality = resolutionTierQuality(resolution);
+    if (quality === "standard") return `${t.generationComposerResolutionStandard} ${resolution}`;
+    if (quality === "hd") return `${t.generationComposerResolutionHd} ${resolution}`;
+    if (quality === "uhd") return `${t.generationComposerResolutionUhd} ${resolution}`;
+    return resolution;
+  }
 
-/**
- * Compact spec selector (D-009/D-010, D4): native select styled as a pill chip.
- * Preserves real form control semantics, keyboard navigation and accessibility.
- */
-function ComposerChipSelect(props: ComposerChipSelectProps) {
+  /**
+   * 紧凑的规格选择器（D-009/D-010、D4）：原生 select 做成胶囊 chip，保留真实表单控件语义、键盘导航与
+   * 可访问性。
+   */
+  function ComposerChipSelect(props: ComposerChipSelectProps) {
   return (
     <label
       className={`generation-composer-chip generation-composer-chip-select${props.bare ? " generation-composer-chip-bare" : ""}`}
@@ -215,14 +202,10 @@ function ComposerChipSelect(props: ComposerChipSelectProps) {
 }
 
 /**
- * F-015 / 20260925 输入卡重设计: the tilted upload box from the reference
- * screenshots — a real labelled button that opens the multi-file dialog
- * (D-010/D-014: accessible name, visible focus) plus a hidden file input. The
- * composer never fetches — the parent's `onUpload` performs the scope-aware
- * POST; once uploads land, the reference tray's thumbnails lead the attachments
- * column and this box collapses to the compact "+" chip behind them
- * (20260925 图2). Clearing the input after every change keeps re-picking the
- * same file working.
+ * F-015 / 20260925 输入卡重设计：参考截图里那个倾斜的上传框——真实的可访问按钮（打开多选文件对话框，
+ * D-010/D-014：可访问名、可见焦点）加一个隐藏的 file input。composer 不发请求，上传由父级的 `onUpload`
+ * 按 scope POST；上传落地后参考牌堆的缩略图排在附件列前面，这个框缩成其后的紧凑「+」chip（20260925
+ * 图2）。每次 change 后清空 input，重选同一个文件仍然有效。
  */
 function ComposerUploadBox({
   onUpload,
@@ -233,8 +216,7 @@ function ComposerUploadBox({
   onUpload: (files: FileList | null) => void;
   pending?: boolean;
   caption?: string | null;
-  /** 20260925 图2: once references exist the box collapses to a small "+" chip
-   * that trails the thumbnail column; the caption disappears with it. */
+  /** 20260925 图2：已有参考后该框缩成缩略图列尾部的小「+」chip，说明文字随之消失。 */
   compact?: boolean;
 }) {
   const { t } = useI18n();
@@ -276,29 +258,23 @@ function ComposerUploadBox({
 }
 
 /**
- * 20260925 工具栏重设计: shared trigger + popover menu. The trigger is a real
- * button with `aria-expanded`; the popover closes on outside pointerdown,
- * on Escape (focus returns to the trigger — and the keystroke stops there so
- * the shell's drawer handling never sees it), and after a pick. Options are
- * real buttons (D-010) rendered by the caller through the children callback.
+ * 20260925 工具栏重设计：触发器 + 弹层的公共实现。触发器是带 `aria-expanded` 的真实 button；弹层在
+ * 外部 pointerdown、Escape（焦点回到触发器）以及选中一项之后关闭。选项由调用方通过 children 回调渲染成
+ * 真实 button（D-010）。
  *
- * The popover renders through a portal to `document.body` with fixed
- * coordinates: the chips scroll container clips `overflow-x: auto`, so an
- * in-flow popover would be cut off (the same reason the advanced panel is a
- * sibling of that container). Clamping keeps wide panels and the docked
- * composer inside the viewport.
+ * 弹层用 portal 挂到 `document.body` 并带 fixed 坐标：chip 的滚动容器是 `overflow-x: auto`，留在文档流里
+ * 会被裁掉（高级面板同样因为这点放在该容器外）。坐标会夹回视口，宽面板与贴底的 composer 都不越界。
  */
 function ComposerMenu(props: {
-  /** Stable data hook + which spec chip a conflict outlines (`data-chip`). */
+  /** 稳定的 data 钩子，同时是被冲突描边的 chip 名（`data-chip`）。 */
   id: string;
   ariaLabel: string;
   trigger: ReactNode;
   popoverClassName?: string;
   conflict?: boolean | string;
   /**
-   * Single-select menus keep the listbox contract (role/option/aria-selected).
-   * Multi-section popovers (the ratio panel) opt out — their choices are
-   * toggle buttons grouped per section.
+   * 单选菜单保留 listbox 契约（role/option/aria-selected）。多分区的弹层（画幅面板）不走这套——它的
+   * 选项是按分区成组的切换按钮。
    */
   listbox?: boolean;
   children: (close: () => void) => ReactNode;
@@ -314,13 +290,12 @@ function ComposerMenu(props: {
       setPos(null);
       return;
     }
+    // 先贴触发器的下边缘；宽度/高度量到之后下面那个 effect 再夹回视口。
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect) setPos({ top: rect.bottom + 6, left: rect.left });
   }, [open]);
 
-  // Clamp the fixed popover into the viewport once its size is measurable:
-  // right-align when it would overflow horizontally, flip above the trigger
-  // when it would overflow the bottom (docked composer).
+  // 弹层尺寸可测后把它夹回视口：横向会溢出就右对齐，纵向会溢出就翻到触发器上方（贴底的 composer）。
   useEffect(() => {
     if (!open || !pos) return;
     const el = popoverRef.current;
@@ -348,8 +323,7 @@ function ComposerMenu(props: {
     }
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
-      // Capture phase: runs before the React root's bubble handlers, so the
-      // open menu owns this Escape and the shell's drawer close never fires.
+      // 捕获阶段：早于 React root 的冒泡处理器，这次 Escape 归打开的菜单所有，shell 的抽屉不会被关掉。
       event.stopPropagation();
       setOpen(false);
       triggerRef.current?.focus();
@@ -399,7 +373,7 @@ function ComposerMenu(props: {
   );
 }
 
-/** One selectable row of a composer menu: a real button with a state check. */
+/** 菜单里的一个可选行：真实 button，选中时右侧带勾。 */
 function ComposerMenuOption(props: {
   selected?: boolean;
   disabled?: boolean;
@@ -426,7 +400,7 @@ function ComposerMenuOption(props: {
   );
 }
 
-/** Non-selectable hint row (provider group label / empty state). */
+/** 不可选的提示行（provider 分组标题 / 空态）。 */
 function ComposerMenuHint(props: { children: ReactNode; hint?: boolean }) {
   return (
     <p
@@ -437,6 +411,13 @@ function ComposerMenuHint(props: { children: ReactNode; hint?: boolean }) {
   );
 }
 
+/**
+ * 渲染整张生成卡。草稿是受控的：所有变更走 `props.onRecipeChange`，本组件不保留 recipe 副本。
+ *
+ * 父级需要知道的：`onValidateRequest` 由 300ms 防抖的 effect 调用（每次草稿变化重置计时）；
+ * 提交时本组件生成 C-005 幂等键（`newGenerationRequestId()`），服务端对「同键不同内容」返回 409
+ * `idempotency_conflict`，界面按 `submitError === "idempotency"` 显示对应提示。
+ */
 export function GenerationComposer(props: GenerationComposerProps) {
   const { t } = useI18n();
   const { recipe, capability } = props;
@@ -444,10 +425,12 @@ export function GenerationComposer(props: GenerationComposerProps) {
     capability?.modes.find((mode) => mode.mode === recipe.mode) ?? null;
 
   const issues = useMemo(() => visibleDraftIssues(recipe), [recipe]);
+  // 本地冲突算完再和父级带回来的远端冲突合并（按 code+path 去重，本地优先），最后统一过滤掉
+  // 空草稿专属的 `recipe_incomplete`。
   const conflicts = useMemo(() => {
     const local = capability ? localCapabilityConflicts(recipe, capability) : [];
-    // 20260912 fix: the pristine empty draft never renders the validate API's
-    // `recipe_incomplete` complaint (空草稿无报错) — the placeholder implies it.
+    // 20260912 修复：原始空草稿不显示 validate API 的 `recipe_incomplete`（空草稿无报错），
+    // 由 placeholder 暗示即可。
     return visibleComposerConflicts(
       recipe,
       mergeComposerConflicts(local, props.remoteConflicts ?? []),
@@ -458,14 +441,8 @@ export function GenerationComposer(props: GenerationComposerProps) {
     [conflicts],
   );
 
-  // 20260926 模型选择器重设计: the model dropdown lists the parent-owned
-  // catalog grouped into ONE row per model family ("MiniMax H3" /
-  // "ComfyUI 图像" / "Seedance 2.5") — a family bundles the concrete profiles
-  // that serve the draft's modes, so the trigger reads as a model name, not as
-  // `comfyui:comfyui-minimax-h3-configa-ref2va:cwf_…`. The spec dropdown
-  // carries aspect / resolution / count / duration as one popover (image 3's
-  // bar). A conflict on any of those fields outlines the spec trigger instead
-  // of a gone chip.
+  // 20260925 工具栏重设计：模型下拉列父级目录里本模态的条目；规格下拉把画幅/分辨率/张数/时长收进一个
+  // 弹层（参考图3 的工具条）。这些字段任一出冲突都描边规格触发器，而不是已经不存在的 chip。
   const catalogOptions = useMemo(
     () => modelOptionsForModality(props.modelOptions ?? [], recipe.modality),
     [props.modelOptions, recipe.modality],
@@ -478,6 +455,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
     () => selectedDraftFamily(recipe, props.catalogFamilies ?? [], catalogFamilies),
     [recipe, props.catalogFamilies, catalogFamilies],
   );
+  // 规格弹层只有一个触发器，多项冲突时按下面的固定顺序取第一个命中的字段描边（顺序即优先级）。
   const specConflictField = useMemo<ComposerConflictField | null>(() => {
     for (const field of ["aspect", "resolution", "duration", "count"] as const) {
       if (conflictFields.has(field)) return field;
@@ -485,9 +463,9 @@ export function GenerationComposer(props: GenerationComposerProps) {
     return null;
   }, [conflictFields]);
 
-  // 20260912: auto-grow prompt — the textarea is frameless inside the glass
-  // card and grows with its content up to the CSS max-height. Re-measured
-  // after every render so any draft change (and hydration) resizes it.
+  // 20260912：提示词输入框自动增高——玻璃卡里它是无边框的，随内容长到 CSS 的 max-height
+  // （340px，creationHome.css）为止，更长就在框内滚动。每次渲染后重新量高，任何草稿变化
+  //（含 hydration）都能调整到正确高度。
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
     const element = promptRef.current;
@@ -499,8 +477,8 @@ export function GenerationComposer(props: GenerationComposerProps) {
   const { onValidateRequest } = props;
   useEffect(() => {
     if (!onValidateRequest) return;
-    // D-002/D-009: one remote validate pass per 300ms of draft stability —
-    // the parent owns the actual API call (see header comment).
+    // D-002/D-009：草稿稳定 300ms 才发一次远端校验，真正的 API 调用在父级（见文件头）。
+    // `onValidateRequest` 变化会重置计时，父级必须给稳定引用。
     const timer = setTimeout(() => onValidateRequest(recipe), VALIDATION_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [recipe, onValidateRequest]);
@@ -514,44 +492,54 @@ export function GenerationComposer(props: GenerationComposerProps) {
       )
     : null;
 
-  /** Outlines the spec chip a conflict invalidates (D-009 field mapping). */
+  /** 冲突否掉的规格 chip 描边（D-009 的字段映射）。 */
   function chipConflict(field: ComposerConflictField): string | undefined {
     return conflictFields.has(field) ? "true" : undefined;
   }
 
+  /** 改提示词正文；受控组件，值经父级回流。 */
   function setPromptText(text: string) {
     props.onRecipeChange(withPromptText(recipe, text));
   }
 
+  /**
+   * 切换图片/视频。同模态不做任何事；跨模态交给 `retargetRecipeModality` 重建输出块——参考不在这里删，
+   * 新模态不接受的角色随后由冲突暴露（D-009）。
+   */
   function switchModality(modality: "image" | "video") {
     if (modality !== recipe.modality) {
       props.onRecipeChange(retargetRecipeModality(recipe, modality, capability));
     }
   }
 
+  /**
+   * 表单提交。父级提交进行中（`submitPending`）直接返回，避免重复提交；草稿非法或存在冲突时按钮只是
+   * `aria-disabled`，仍会走到这里——挡下提交的不是这个分支，而是父级的校验与解析。
+   */
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (props.submitPending) return;
     props.onSubmit(recipe, newGenerationRequestId());
   }
 
-  // 20260925 反馈（红框内容不能出现）: conflict/draft-issue diagnostics no
-  // longer render as a message box; an invalid draft only outlines the
-  // affected chip and gates the submit (`submitUnavailable`).
+  // 20260925 反馈（红框内容不能出现）：冲突与草稿问题不再渲染成消息框，草稿非法时只描边受影响的
+  // chip 并挡住提交（`submitUnavailable`）。
   const submitUnavailable = props.submitPending || issues.length > 0 || conflicts.length > 0;
 
-  // 20260925 输入卡重设计: @-mention — typing "@" opens the reference menu
-  // (the draft's uploaded assets, file-name labels); selecting an entry
-  // rewrites the triggering "@" into an `@{label} ` token. The mention stays
-  // plain prompt text — the referenced media itself rides separately as a
-  // recipe input, mirroring the screenshot's "@图片1 模仿 @视频1" copy.
+  // 20260925 输入卡重设计：@ 提及——输入「@」打开参考菜单（草稿里已上传的资产，用文件名做标签），
+  // 选中一项把触发用的「@」改写成 `@{label} ` 记号。提及仍只是提示词正文——被引用的媒体本身另走
+  // recipe input（对应参考截图里的「@图片1 模仿 @视频1」写法）。
+  /** 提及状态；`trigger`/`caret` 是相对 textarea 当前值的下标。 */
   const [mention, setMention] = useState<{ trigger: number; caret: number } | null>(null);
+  /** 键盘导航高亮的候选序号（`mentionItems` 的下标）。 */
   const [mentionActive, setMentionActive] = useState(0);
+  /** 提及菜单的候选：草稿已有的参考，按 ordinal 排序。 */
   const mentionItems = useMemo(
     () => [...recipe.inputs].sort((a, b) => a.ordinal - b.ordinal),
     [recipe.inputs],
   );
 
+  /** 输入变化时重算提及触发点；光标不在「@」后就关闭菜单。 */
   function handlePromptChange(event: ChangeEvent<HTMLTextAreaElement>) {
     const value = event.target.value;
     setPromptText(value);
@@ -559,6 +547,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
     setMentionActive(0);
   }
 
+  /** 把菜单里选中的参考写成提示词记号，并让焦点回到 textarea 继续输入。 */
   function selectMention(input: GenerationRecipeInput) {
     if (!mention) return;
     props.onRecipeChange(
@@ -571,11 +560,11 @@ export function GenerationComposer(props: GenerationComposerProps) {
     promptRef.current?.focus();
   }
 
+  /** 提及菜单的键盘导航：上下循环、Enter 选中、Escape 关闭；菜单没开时完全不拦截按键。 */
   function handlePromptKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (!mention) return;
     if (event.key === "Escape") {
-      // The mention menu owns this Escape — the shell's drawer close must not
-      // also fire for the same keystroke.
+      // 这次 Escape 归提及菜单所有，同一次按键不能再触发 shell 的抽屉关闭。
       event.stopPropagation();
       setMention(null);
       return;
@@ -602,24 +591,14 @@ export function GenerationComposer(props: GenerationComposerProps) {
       onSubmit={handleSubmit}
     >
       {/*
-       * 20260925 输入卡重设计 (reference screenshots): the attachments column —
-       * the tilted upload box plus the reference thumbnails it turns into once
-       * uploads land — sits left of the prompt editor.
-       */}
-      {/*
-       * 20260925 反馈（图2）: references lead — the thumbnail column is the
-       * body's first element and the upload affordance follows it as a compact
-       * "+" chip at the column's bottom edge. With no references yet the
-       * column is just the tilted upload box, unchanged.
+       * 20260925 输入卡重设计（参考截图）+ 图2 反馈：附件列在提示词左边，且让参考打头——缩略图列是
+       * 卡身第一个元素，上传入口缩成列尾的紧凑「+」chip 跟在它后面；还没有参考时这一列就只有倾斜上传框。
        */}
       <div className="generation-composer-body" data-composer-body="true">
-        {/* The attachments column carries the deck geometry vars so the upload
-            chip can ride the tray's 图3 fan-out (see referenceDeckStyle). Its
-            width is a frozen CSS gutter (creationHome.css) — the deck grows
-            inside it and the prompt never moves when references are added. */}
+        {/* 附件列带牌堆几何变量（见 `referenceDeckStyle`），上传 chip 才能跟着牌堆展开；列宽是
+            `creationHome.css` 里冻结的 gutter——牌堆在预留空间内生长，加参考不会推动右侧提示词。 */}
         <div className="generation-composer-attachments" style={referenceDeckStyle(recipe.inputs)}>
-          {/* D-002 #2: reference thumbnails — label, role, explicit remove
-              (T-E06-F06-036: extracted to the ReferenceTray owner). */}
+          {/* D-002 #2：参考缩略图——标签、角色、显式移除（T-E06-F06-036 抽到 `ReferenceTray`）。 */}
           <ReferenceTray
             inputs={recipe.inputs}
             onRemove={(key) =>
@@ -638,7 +617,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
           )}
         </div>
 
-        {/* D-002 #3: frameless auto-growing prompt editor. */}
+        {/* D-002 #3：无边框、随内容增高的提示词编辑器。 */}
         <label className="generation-composer-prompt">
           <span className="sr-only">{t.generationComposerPromptLabel}</span>
           <textarea
@@ -667,8 +646,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
             className="generation-composer-mention popover"
             role="listbox"
             aria-label={t.generationComposerMentionLabel}
-            // Focus stays on the textarea (keyboard nav lives in its keydown);
-            // -1 keeps the listbox reachable for assistive tech programmatically.
+            // 焦点留在 textarea（键盘导航在它的 keydown 里）；-1 让辅助技术仍能以编程方式访问 listbox。
             tabIndex={-1}
             data-mention-menu="true"
           >
@@ -702,20 +680,17 @@ export function GenerationComposer(props: GenerationComposerProps) {
       </div>
 
       {/*
-       * 20260912: the spec row — one line of compact pill chips, each showing
-       * its current value directly (D-009 values stay selectable even when
-       * illegal), ending with the round accent submit button.
+       * 20260912：规格行——一行紧凑胶囊 chip，每个直接显示当前值（D-009 允许保留非法值以便用户看到
+       * 并改回来），行尾是圆形强调色提交按钮。
        */}
       {/*
-       * 20260925 工具栏重设计 (参考图2/图3): one borderless toolbar row —
-       * 图片/视频 dropdown → mode → model dropdown (configured connections or
-       * official presets, 暂无模型 when neither) → ratio/resolution/count
-       * popover → @ asset menu — then the advanced disclosure and the round
-       * accent submit. No pill outer frames: plain icon+text triggers.
+       * 20260925 工具栏重设计（参考图2/图3）：一行无边框工具条——图片/视频下拉 → 模式 → 模型下拉
+       *（已配置连接或官方预设，两者都没有时显示 `t.generationComposerModelEmpty`）→ 画幅/分辨率/张数
+       * 弹层 → @ 素材菜单——然后是高级折叠区与圆形强调色提交。没有胶囊外框：触发器是纯图标+文字。
        */}
       <div className="generation-composer-spec" data-composer-spec="true">
         <div className="generation-composer-chips" data-composer-chips="true">
-          {/* #2: 图片/视频 as one dropdown (参考图2), checkmark on the active row. */}
+          {/* #2：图片/视频做成一个下拉（参考图2），当前行带勾。 */}
           <ComposerMenu
             id="modality"
             ariaLabel={t.generationComposerModalityLabel}
@@ -761,15 +736,12 @@ export function GenerationComposer(props: GenerationComposerProps) {
             )}
           </ComposerMenu>
 
-          {/*
-           * #3: model dropdown — ONE row per model family ("MiniMax H3",
-           * "ComfyUI 图像", "Seedance 2.5"), never one row per capability
-           * profile (20260926 反馈: 只有总称，不出现
-           * `comfyui:comfyui-minimax-h3-configa-…` 这种长串). Picking a family
-           * is the parent's job (`applyFamily`), which pins the family's
-           * profile for the current mode. Nothing configured renders 暂无模型
-           * in both the trigger and the menu.
-           */}
+            {/*
+             * #3：模型下拉——每个模型族一行（"MiniMax H3"、"ComfyUI 图像"、"Seedance 2.5"），
+             * 绝不按能力 profile 一行（20260926 反馈：只有总称，不出现
+             * `comfyui:comfyui-minimax-h3-configa-…` 这种长串）。选族是父级的事（`applyFamily`），
+             * 由它为当前模式钉住族的 profile。没有配置时触发器和菜单里都渲染 暂无模型。
+             */}
           <ComposerMenu
             id="model"
             ariaLabel={t.generationComposerModelPolicyLabel}
@@ -829,10 +801,8 @@ export function GenerationComposer(props: GenerationComposerProps) {
           </ComposerMenu>
 
           {/*
-           * #4: ratio popover (参考图3) — aspect, resolution, then count
-           * (image) or duration (video) under one trigger that reads like
-           * `16:9 · 1024x1024 · ×2`. Every choice is a real button; a conflict
-           * on any of these fields outlines the trigger.
+           * #4：规格弹层（参考图3）——画幅、分辨率，然后图片给张数、视频给时长，共用一个触发器，
+           * 读数形如 `16:9 · 1024x1024 · ×2`。每个选项都是真实按钮；这些字段任一冲突都描边触发器。
            */}
           <ComposerMenu
             id="spec"
@@ -894,6 +864,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
                             className="generation-composer-ratio-icon"
                             aria-hidden="true"
                             style={
+                              // 画幅图标用 CSS `aspect-ratio`，值要写成 `16 / 9`；`adaptive` 没有固定比例。
                               aspect === "adaptive"
                                 ? undefined
                                 : { aspectRatio: aspect.replace(":", " / ") }
@@ -925,6 +896,8 @@ export function GenerationComposer(props: GenerationComposerProps) {
                           }
                           onClick={() => {
                             if (video) {
+                              // 各分辨率允许的时长不同：新分辨率不接受当前时长时退到它的第一档，
+                              // 否则保留原时长，避免把用户选的时长悄悄换成非法值。
                               const nextDurations = modeCapability
                                 ? durationOptionsFor(modeCapability, resolution)
                                 : [];
@@ -1046,7 +1019,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
             }}
           </ComposerMenu>
 
-          {/* D-009 L-006: sound control follows the mode's audio output policy. */}
+          {/* D-009 L-006：声音控件跟随模式的音频输出策略（见 `audioControlState`）。 */}
           {audio && audio.kind === "choice" && (
             <ComposerChipSelect
               bare
@@ -1082,13 +1055,11 @@ export function GenerationComposer(props: GenerationComposerProps) {
           )}
 
           {/*
-           * #5: the @ button — a dropdown of the parent-owned library assets;
-           * picking one appends it as a draft reference (the shell infers the
-           * role). Empty library renders the shared 暂无素材 hint.
+           * #5：@ 按钮——下拉列出父级持有的库素材；选中一项把它追加成草稿参考（角色由 shell 推断）。
+           * 素材库为空时显示共享的空态提示 `t.generationComposerMentionEmpty`。
            *
-           * 20260925 反馈: rows show the asset's image thumbnail and original
-           * file name (mediaType fallback for generated outputs) instead of
-           * the bare mime type.
+           * 20260925 反馈：行里显示素材缩略图与原始文件名（生成产物没有文件名时退回 mediaType），
+           * 不再只显示 mime 类型。
            */}
           <ComposerMenu
             id="mention"
@@ -1115,8 +1086,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
                       }}
                     >
                       {asset.mediaKind === "image" ? (
-                        // Same authorized media entry the reference tray uses;
-                        // browser-scaled, lazy so a long library stays cheap.
+                        // 与参考牌堆同一个授权媒体入口；浏览器缩放，lazy 加载避免长列表变贵。
                         <img
                           className="generation-composer-asset-thumb"
                           src={mediaVersionUrl(asset.id)}
@@ -1145,11 +1115,10 @@ export function GenerationComposer(props: GenerationComposerProps) {
             )}
           </ComposerMenu>
 
-          {/* F-015: the scope-aware upload entry lives in the attachments
-              column left of the prompt (20260925 输入卡重设计). */}
+          {/* F-015：按 scope 的上传入口在提示词左侧的附件列里（20260925 输入卡重设计）。 */}
         </div>
 
-        {/* D-009 second layer: advanced disclosure, capability-gated. Kept as sibling to chips scroll container so the panel is never clipped. */}
+        {/* D-009 第二层：高级折叠区，按能力门控。放在 chip 滚动容器之外，面板才不会被裁掉。 */}
         <details className="generation-composer-advanced" data-advanced="true">
           <summary className="generation-composer-chip generation-composer-advanced-toggle btn-ghost">
             <SlidersHorizontal size={14} aria-hidden="true" />
@@ -1169,6 +1138,8 @@ export function GenerationComposer(props: GenerationComposerProps) {
                 placeholder={t.generationComposerSeedPlaceholder}
                 value={recipe.controls.seed ?? ""}
                 onChange={(event) => {
+                  // 空串表示不指定 seed；范围与 `GenerationRecipeSchema`（0..4294967295）一致，
+                  // 越界值夹回区间，非数字当未填。
                   const raw = event.target.value.trim();
                   const parsed = raw === "" ? undefined : Number.parseInt(raw, 10);
                   const seed =
@@ -1262,7 +1233,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
           </div>
         </details>
 
-        {/* D-010: unavailable state is aria-disabled — focusable + explainable. */}
+        {/* D-010：不可用状态用 `aria-disabled` 表达，仍可聚焦、可解释。 */}
         <button
           type="submit"
           className="generation-composer-submit btn-icon"
@@ -1277,7 +1248,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
         </button>
       </div>
 
-      {/* D-009: submit outcomes render as compact inline alerts. */}
+        {/* D-009：提交前的预期结果摘要已下线（20260926 反馈），提交结果渲染成紧凑的行内提示。 */}
       {props.submitError === "failed" && (
         <p
           className="generation-composer-submit-error field-error"

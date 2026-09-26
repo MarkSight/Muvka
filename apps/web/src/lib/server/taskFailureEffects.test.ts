@@ -57,11 +57,9 @@ function insertProject(db: ReturnType<typeof makeDb>, timestamp: number) {
 }
 
 /**
- * Regression pin for the silent "stuck at queued" failure: workers throw during
- * preflight (missing row, empty prompt, unresolvable provider) BEFORE they take
- * the object from `queued` to `generating`, so nothing in the worker's own catch
- * block runs. Without this reconciler the card renders as queued forever while
- * the task center shows failed.
+ * 回归哨兵：worker 在预检阶段就抛错（行不存在、提示词为空、provider 解析不到）时，对象还没从
+ * `queued` 走到 `generating`，worker 自己的 catch 块根本不会执行。没有这个对账函数，卡片会一直显示
+ * 排队中，而任务中心已经显示失败。
  */
 describe("applyTaskFailureEffects", () => {
   it("fails an asset still stuck at queued when its worker threw during preflight", () => {

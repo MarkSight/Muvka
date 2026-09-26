@@ -21,7 +21,7 @@ describe("D-010 拖放改坐标 (moveActor)", () => {
     const moved = moveActor(blocking, "a", { x: 2, y: -3 });
     expect(moved.actors.find((actor) => actor.id === "a")).toMatchObject({ x: 2, y: -3 });
     expect(moved.actors.find((actor) => actor.id === "b")).toMatchObject({ x: 1, y: 1 });
-    expect(blocking.actors.find((actor) => actor.id === "a")).toMatchObject({ x: 0, y: 0 }); // no mutation
+    expect(blocking.actors.find((actor) => actor.id === "a")).toMatchObject({ x: 0, y: 0 }); // 不得原地改
   });
 });
 
@@ -54,7 +54,7 @@ describe("D-010 超过角色上限时新增被拒 (addActor)", () => {
     expect(blocking.actors).toHaveLength(BLOCKING_MAX_ACTORS);
     const rejected = addActor(blocking, actorAt("overflow", 0, 0));
     expect(rejected).toEqual({ ok: false, reason: "actor_limit_reached" });
-    // rejection must not silently truncate — actor count is unchanged
+    // 拒绝不得悄悄截断已有角色 —— 角色数量保持不变
     expect(blocking.actors).toHaveLength(BLOCKING_MAX_ACTORS);
   });
 });

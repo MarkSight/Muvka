@@ -1,3 +1,15 @@
+/**
+ * `productionDelivery` 的回归守卫：交付缓存与变体编码的四个历史缺陷（2026-09-07）。
+ *
+ * 为何用真实文件而不是纯 mock：四个缺陷都出在「编码产物」与「缓存命中」的字节身份上——失败残片被
+ * 重试当成成功复用、缓存命中改变了内容身份、大写格式生成错误容器、混合语言请求静默返回成功。
+ * 只有让 `runFfmpeg` 真的写出目标文件（本文件只把它替成写固定字节 `encoded test bytes`）、
+ * 再比对 SHA-256 才能暴露这些问题，替掉整个交付流程的返回值做不到。
+ * 守护的契约：首次编码交出目标文件字节的 SHA-256；缓存命中按实际文件重算哈希；格式名统一按小写
+ * 选容器；未实现的语言转换必须失败而不是返回成功；编码失败的残片不得进入缓存。
+ * 来源：`docs/fixlog/20260907-backlog-audit.md`（修复前这 4 个用例在旧实现上失败，修复后通过）。
+ */
+
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -14,9 +26,7 @@ vi.mock("./ffmpeg", () => ({
   }),
 }));
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
+// ── 夹具 ─────────────────────────────────────────────────────────────────────
 
 let tmpDir: string;
 let storageDir: string;
@@ -70,9 +80,7 @@ function writeSourceFile(filename: string, content?: string): string {
   return filePath;
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+// ── 测试 ─────────────────────────────────────────────────────────────────────
 
 describe("deliverArtifact", () => {
   it("should reject null artifact", async () => {
@@ -128,7 +136,7 @@ describe("deliverArtifact", () => {
     expect(previewResult.ok).toBe(true);
 
     if (downloadResult.ok && previewResult.ok) {
-      // Master and preview must share the same content hash
+      // 同一 artifact 的 download 与 preview 必须共用同一内容哈希：内容身份由字节决定，与交付用途无关
       expect(downloadResult.value.contentHash).toBe(previewResult.value.contentHash);
     }
   });
@@ -140,11 +148,11 @@ describe("deliverArtifact", () => {
       contentHash: "reuse_hash",
     });
 
-    // First delivery
+    // 首次交付：走完整编码流程并落盘
     const first = await deliverArtifact(artifact, "download");
     expect(first.ok).toBe(true);
 
-    // Second delivery with same artifact
+    // 同一 artifact 再交付一次：必须复用首次的产物，不再编码
     const second = await deliverArtifact(artifact, "download");
     expect(second.ok).toBe(true);
 
@@ -190,7 +198,7 @@ describe("deriveVariant", () => {
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value.location.value.endsWith(".webm")).toBe(true);
   });
-  // 回归来源：docs/fixlog/2026-09-07-backlog-audit.md
+  // 回归来源：`docs/fixlog/20260907-backlog-audit.md`
   it("regression: 变体缓存命中保持字节哈希（2026-09-07）", async () => {
     const artifact = makeArtifact();
     writeSourceFile("source_video.mp4");
@@ -240,7 +248,7 @@ describe("deriveVariant", () => {
   it("should reject trim exceeding max duration", async () => {
     const artifact = makeArtifact();
     const result = await deriveVariant(artifact, {
-      trimMs: { start: 0, end: 20 * 60 * 1000 }, // 20 min > 15 min max
+      trimMs: { start: 0, end: 20 * 60 * 1000 }, // 20 分钟，超过 15 分钟上限
     });
     expect(result.ok).toBe(false);
   });
@@ -286,7 +294,7 @@ describe("deriveVariant", () => {
     const result = await deriveVariant(artifact, { format: "mp4" });
     expect(result.ok).toBe(true);
     if (result.ok) {
-      // mp4 to mp4 is essentially pass-through
+      // mp4 → mp4 等价于直通，只换交付身份，不重新编码
       expect(result.value.kind).toBe("variant");
     }
   });
@@ -331,7 +339,7 @@ describe("deriveVariant", () => {
       contentHash: "unsupported_hash",
     });
 
-    // gif is supported but conversion may not happen without ffmpeg
+    // gif 在支持列表里；`ffmpeg` 被替成「写出固定字节」，所以这里只验规格校验与产物登记能走通
     const result = await deriveVariant(artifact, { format: "gif" });
     expect(result.ok).toBe(true);
   });
@@ -347,6 +355,6 @@ describe("deriveVariant", () => {
     const second = await deriveVariant(artifact, { format: "mp4" });
     expect(first.ok).toBe(true);
     expect(second.ok).toBe(true);
-    // Both should succeed
+    // 同一 spec 的两次调用各自成功，产物身份由缓存对齐
   });
 });

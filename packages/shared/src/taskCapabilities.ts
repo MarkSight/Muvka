@@ -1,7 +1,33 @@
+/**
+ * 任务能力目录：每个 `TaskType` 的模型模态、所属阶段、可用性、可创建入口与遗留状态。
+ *
+ * 数据通道：这里是「谁能创建任务」的唯一声明处。页面路由、Agent 工具、标准提示词服务和 worker 内部链
+ * 在入队前都调用 `assertTaskCreatable()`；Agent 路由还用阶段与任务类型做前置过滤。
+ *
+ * 不变量：
+ *   1. 每个 `TaskType` 恰好一条能力声明（对象以 `Record<TaskType, TaskCapability>` 约束），新增任务类型必须同步这里；
+ *   2. `creatableEntrypoints` 非空的任务类型必须有真实注册的 worker，否则行会永远停在 `pending`
+ *      （`apps/web/src/lib/server/workerCoverage.test.ts` 按 workers 源码断言这一点）；
+ *   3. `replacement` 记录替代入口名，只有 `legacy` 类型被拒时会随错误返回；
+ *      `disabledReason` 是 `disabled` 类型的必填说明。
+ *
+ * 边界：本模块不注册 worker、不写库、不校验项目权限；它只回答「这个类型在当前构建里能不能建、从哪个入口建」。
+ */
 import { type ModelKind, type TaskType, TaskType as TaskTypeSchema } from "./enums.js";
 
+/**
+ * 任务类型的可用性：
+ * `public` 允许面向用户的入口（页面路由、Agent 工具）；
+ * `internal` 只允许服务端内部链路（worker 内部、标准提示词服务）；
+ * `legacy` 只用于排空旧任务；`disabled` 任何入口都不允许创建。
+ */
 export type TaskAvailability = "public" | "internal" | "legacy" | "disabled";
 
+/**
+ * 创建入口的调用面：`page_route` 页面与 API 路由、`agent_tool` Agent 工具、
+ * `standard_prompt_service` 标准提示词服务、`worker_internal` worker 串起的内部链、
+ * `worker_legacy_drain` 仅为排空旧任务、`none` 无入口。
+ */
 export type TaskEntrypoint =
   | "page_route"
   | "agent_tool"
@@ -10,6 +36,10 @@ export type TaskEntrypoint =
   | "worker_legacy_drain"
   | "none";
 
+/**
+ * 任务在创作流程里的归属阶段，用于任务列表分组与 Agent 路由的阶段过滤。
+ * 取值与内置工作流阶段名一致，另外多一个 `prompt`（提示词任务自成一段，不在页面阶段里）。
+ */
 export type TaskCapabilityStage =
   | "project"
   | "novel"
@@ -22,42 +52,58 @@ export type TaskCapabilityStage =
   | "audio"
   | "delivery";
 
+/** 一个任务类型的能力声明，回答「用什么模型、归哪个阶段、能不能建、从哪建」。 */
 export interface TaskCapability {
   type: TaskType;
+  /**
+   * 该类型默认消费的模型模态；null 表示不直接调模型（纯编排、检查类任务）。
+   * 例外是 `prompt_generation`：模态取决于目标对象，见 {@link modelKindForTask}。
+   */
   modelKind: ModelKind | null;
   stage: TaskCapabilityStage;
   availability: TaskAvailability;
+  /** 允许的创建入口；空数组表示任何入口都不能创建。 */
   creatableEntrypoints: readonly TaskEntrypoint[];
+  /**
+   * 是否允许 Agent 工具创建。声明用途，实际门禁按 `creatableEntrypoints` 判断
+   * （Agent 走 `agent_tool` 入口）。
+   */
   agentCreatable: boolean;
+  /** 是否只用于排空旧任务：为 true 时入口只剩 `worker_legacy_drain`。 */
   legacyDrain: boolean;
+  /** 替代入口或替代任务名；仅 `legacy` 类型被拒时会随错误一起返回，其他类型上的取值当前只作登记。 */
   replacement?: string;
+  /** 禁用原因，直接展示给调用方；`availability: "disabled"` 时必填。 */
   disabledReason?: string;
   /**
-   * True when this build has NO real worker for the type. The workers module
-   * registers a throwing placeholder for these so an orphan row fails loudly
-   * instead of hanging in `pending` forever. Types disabled for other reasons
-   * (e.g. `image_flow_generation`) may still have a real registered worker.
+   * 当前构建没有真实 worker：`workers.ts` 只为这些类型注册抛错占位，让孤儿行明确失败，
+   * 而不是永远挂着 `pending`。因其他原因被禁用的类型（如 `image_flow_generation`）可能有真实 worker。
    */
   noWorker?: boolean;
 }
 
+/** 创建被拒的稳定错误：legacy 带替代物，disabled 带原因，wrong_entrypoint 带期望入口列表。 */
 export type TaskCreationError =
   | { code: "legacy_task_type"; type: TaskType; replacement: string }
   | { code: "disabled_task_type"; type: TaskType; reason: string }
   | { code: "wrong_entrypoint"; type: TaskType; expected: readonly TaskEntrypoint[] };
 
+/** 创建门禁的结果：通过时带能力声明，拒绝时带稳定错误码。 */
 export type TaskCreationPolicy =
   | { ok: true; capability: TaskCapability }
   | { ok: false; error: TaskCreationError };
 
 /**
- * Shared `disabledReason` for scenario task types that are declared in the
- * enum but have no worker yet. Kept as one constant so the tripwire test can
- * identify the set without hardcoding names.
+ * 枚举里有、但当前构建没有 worker 的场景任务类型共用的 `disabledReason`。
+ * 写成同一个常量，`workerCoverage.test.ts` 与场景注册表的 tripwire 不用硬编码类型名就能识别这批类型。
  */
 export const SCENARIO_TASK_DISABLED_REASON =
   "This scenario task type has no generation worker in this build yet — run the stage from its page workflow instead.";
 
+/**
+ * 按 `TaskType` 穷尽声明的能力目录，分三段：
+ * 通用任务、场景任务（无 worker，全部 disabled）、统一生产运行任务（等 coordinator 接线）。
+ */
 const TASK_CAPABILITIES = {
   creative_document_generation: {
     type: "creative_document_generation",
@@ -159,11 +205,9 @@ const TASK_CAPABILITIES = {
     agentCreatable: true,
     legacyDrain: false,
   },
-  // The worker and the image_flows table are complete, but no route, page or
-  // canvas action inserts an image flow row — only tests do. Enqueuing this
-  // task can therefore only ever fail with "Image flow not found", so the
-  // entrypoints stay closed rather than advertising the capability to the agent.
-  // The worker stays registered so any row from an older build still drains.
+  // worker 与 `image_flows` 表都是完整的，只是没有任何路由、页面或画布动作会插入 image flow 行
+  // （只有测试会）。因此入队这类任务注定以 `Image flow not found` 失败，入口保持关闭，不向 Agent
+  // 宣传这个能力；worker 仍然注册，旧构建留下的行还能被排空。
   image_flow_generation: {
     type: "image_flow_generation",
     modelKind: "image",
@@ -194,12 +238,9 @@ const TASK_CAPABILITIES = {
     agentCreatable: true,
     legacyDrain: false,
   },
-  // Creation-home generation (首页会话式生成与项目选择 D-007/D-022): private
-  // and project creation threads dispatch through this one task type and the
-  // SAME TaskCenter queue as legacy project generation — no second dispatcher.
-  // The frozen generation request/attempt owns provider/model truth, so this
-  // task is only creatable server-side by the generations API (C-005), never
-  // from a page route or agent tool.
+  // 首页会话式生成：私有创作线程与项目创作线程都走这一个任务类型，与旧的项目生成共用同一条
+  // TaskCenter 队列，没有第二个派发器。provider/model 的事实由冻结的 generation request/attempt
+  // 拥有，所以这个类型只能由 generations API 在服务端创建，不开放页面路由或 Agent 工具。
   creation_generation: {
     type: "creation_generation",
     modelKind: null,
@@ -209,14 +250,11 @@ const TASK_CAPABILITIES = {
     agentCreatable: false,
     legacyDrain: false,
   },
-  // The 视听创作方案 node graph (`create_native_av_task`) is declared end-to-end
-  // (enum member, agent tool, i18n) but the actual dispatch path — reconciler
-  // enqueue, prepared-invocation snapshotting, H3/Seedance provider adapters —
-  // is still PENDING backlog (epic-04-graph-scheduler.md T-E04-F01-025/026).
-  // Stays closed at every entrypoint, same as `production_operation`, until
-  // that worker exists — opening it before then would let the agent tool
-  // create rows no worker will ever pick up (the exact silent-hang shape
-  // workerCoverage.test.ts guards against).
+  // 视听创作方案的节点图（`create_native_av_task`）已经端到端声明（枚举、Agent 工具、i18n），
+  // 但真正的派发链——reconciler 入队、prepared invocation 快照、H3/Seedance provider 适配——
+  // 仍是待办：`.markgate/backlogs/2026-09-11-原生音画节点制作重塑/epic-04-graph-scheduler.md`
+  // T-E04-F01-025/026。worker 存在前所有入口保持关闭（与 `production_operation` 一样）：
+  // 提前打开会让 Agent 工具建出没有 worker 会取的行，正是 `workerCoverage.test.ts` 防的静默挂起。
   native_av_generation: {
     type: "native_av_generation",
     modelKind: "video",
@@ -285,16 +323,13 @@ const TASK_CAPABILITIES = {
     disabledReason:
       "Export is not available in this build yet; use the video tracks workspace until delivery export is wired.",
   },
-  // --- Scenario-specific task types (Phase 1.2) ---
+  // ── 场景专用任务类型 ────────────────────────────────────────────────────────
   //
-  // These are declared enum members with NO worker registered in
-  // `registerWorkers`. The task center only dispatches types it has a worker
-  // for, so a row of one of these types would sit "pending" forever — never
-  // dispatched, never failed, never timed out. They stay `disabled` until a
-  // worker exists, so the failure is a clear rejection at the entrypoint
-  // instead of a silent hang. The worker/capability tripwire test
-  // (`workerCoverage.test.ts`) fails if a type is opened up without a worker.
-  // video_course scenario
+  // 这些类型在枚举里已声明，但 `registerWorkers` 没有为它们注册 worker。任务中心只派发有 worker
+  // 的类型，所以这类行会一直停在 `pending`——不派发、不失败、也不超时。在 worker 存在前保持
+  // `disabled`，让失败以入口的明确拒绝发生，而不是静默挂起。开放任何一条都会让
+  // `workerCoverage.test.ts` 失败。
+  // 场景归属：video_course
   lesson_plan_generation: {
     type: "lesson_plan_generation",
     modelKind: null,
@@ -328,7 +363,7 @@ const TASK_CAPABILITIES = {
     disabledReason: SCENARIO_TASK_DISABLED_REASON,
     noWorker: true,
   },
-  // ad_series scenario
+  // 场景归属：ad_series
   concept_generation: {
     type: "concept_generation",
     modelKind: null,
@@ -351,7 +386,7 @@ const TASK_CAPABILITIES = {
     disabledReason: SCENARIO_TASK_DISABLED_REASON,
     noWorker: true,
   },
-  // game_video scenario
+  // 场景归属：game_video
   level_generation: {
     type: "level_generation",
     modelKind: null,
@@ -396,15 +431,12 @@ const TASK_CAPABILITIES = {
     disabledReason: SCENARIO_TASK_DISABLED_REASON,
     noWorker: true,
   },
-  // --- Unified production runs (contracts.md RUN) ---
+  // ── 统一生产运行任务 ────────────────────────────────────────────────────────
   //
-  // Every enqueued unit of a ProductionRun operation travels as this task
-  // type: reconcile freezes an operation intent into TaskCenter, the
-  // production run worker executes it and reports back. Its designated
-  // entrypoint is `worker_internal` — runs create operations server-side,
-  // never from a page route or the agent tool. It stays fully closed until
-  // the production run coordinator actually registers its worker (E-06);
-  // opening it requires that real worker evidence, not an availability flip.
+  // ProductionRun 操作的每个入队单元都走这个类型：reconcile 把操作意图冻结进 TaskCenter，
+  // 生产运行 worker 执行后回报。它的入口是 `worker_internal`——运行由服务端创建，不接受页面路由
+  // 或 Agent 工具。生产运行 coordinator 注册真实 worker 之前保持完全关闭：开放需要 worker 证据，
+  // 不是把一个 availability 改成 public。
   production_operation: {
     type: "production_operation",
     modelKind: null,
@@ -420,18 +452,27 @@ const TASK_CAPABILITIES = {
 } as const satisfies Record<TaskType, TaskCapability>;
 
 /**
- * Task types declared in the enum whose real worker has not been built. The
- * workers module registers throwing placeholders for these, so a row that
- * somehow reaches the queue fails with a readable error instead of hanging.
+ * 枚举里已声明、但真实 worker 尚未实现的类型（`availability === "disabled"` 且 `noWorker === true`）。
+ * workers 模块为它们注册抛错占位，行若真被入队会得到可读错误，而不是一直挂着。
+ * `apps/web/src/lib/server/workerCoverage.test.ts` 与 `apps/web/src/lib/scenarios/registry.test.ts`
+ * 都按这个常量取名与取值。
  */
 export const SCENARIO_TASK_TYPES_WITHOUT_WORKER = allTaskCapabilities()
   .filter((capability) => capability.availability === "disabled" && capability.noWorker === true)
   .map((capability) => capability.type);
 
+/** 按类型取能力声明；`type` 已是 `TaskType`，这里直接查表，不做运行时校验。 */
 export function taskCapability(type: TaskType): TaskCapability {
   return TASK_CAPABILITIES[type];
 }
 
+/**
+ * 解析任务消费的模型模态，供默认模型选择、任务展示、重试与连接忙碌状态共用。
+ *
+ * `type` 声明为 string：调用方拿到的可能是持久化行里的旧值，不在枚举里时返回 null 而不是抛错。
+ * 只有 `prompt_generation` 需要按目标分叉——目标是 `video_track` 时用 video 模型，其余目标走 text；
+ * 其余任务的模态与目标无关。
+ */
 export function modelKindForTask(input: {
   type: string;
   relatedObjectKind?: string | null;
@@ -444,14 +485,24 @@ export function modelKindForTask(input: {
   return taskCapability(parsed.data).modelKind;
 }
 
+/** 取任务类型的可用性；只关心「能不能建」时用它，不必取整条能力声明。 */
 export function taskAvailability(type: TaskType): TaskAvailability {
   return taskCapability(type).availability;
 }
 
+/** 全部能力声明，与 `TaskType` 一一对应；用于遍历校验与任务列表分组。 */
 export function allTaskCapabilities(): TaskCapability[] {
   return Object.values(TASK_CAPABILITIES);
 }
 
+/**
+ * 创建门禁：先按 `availability` 拒绝 legacy（回 `legacy_task_type` 与替代物）和
+ * disabled（回 `disabled_task_type` 与原因），再检查入口是否在 `creatableEntrypoints` 里
+ * （回 `wrong_entrypoint` 与期望入口列表）；通过时返回能力声明。
+ *
+ * 纯函数，不查库、不鉴权、不判项目归属——调用方（如 web 侧 `assertTaskEntrypoint`）
+ * 要自己先做隔离校验。
+ */
 export function assertTaskCreatable(input: {
   type: TaskType;
   entrypoint: TaskEntrypoint;

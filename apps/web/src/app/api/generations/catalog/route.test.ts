@@ -1,17 +1,19 @@
 import type { CreationModelCatalogResponse } from "@/lib/creationModelCatalog";
 import { describe, expect, it, vi } from "vitest";
 
-/*
- * Model catalog contract: real SQLite (:memory:) + the real route; only the
- * cookie-session guard is stubbed. The catalog is what the composer boots
- * from, so it must (1) list exactly the registry the submit API resolves
- * over, (2) report per-user availability, (3) hand out recommended defaults
- * that are legal for every mode of their profile.
+/**
+ * 模型目录契约：真实 SQLite（`:memory:`）+ 真实 route，只打桩登录态。
+ *
+ * composer 以目录起手，所以它必须守住三件事：列出的组合与提交 API 解析的注册表完全一致；可用性按调用者
+ * 自己的连接层级判定；推荐默认值对其 profile 的每一种 mode 都合法。
+ * fixture：只给 `usr_1` 建了一条启用的 comfyui 连接，本地 4 条 profile 同属该 provider，于是
+ * `usr_1` 全为 connected、`usr_2` 全为 unavailable，一次覆盖两个分支。
  */
 
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
 vi.mock("@/lib/server/auth", () => ({ currentUserId: mocks.currentUserId }));
 
+// route 必须动态载入：mock 工厂闭包引用了下一行的 `db`，静态 import 会在 `db` 初始化前求值它。
 const { createDb, runMigrations, providerConfigs, users } = await import("@markartland/db");
 const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));
@@ -40,6 +42,7 @@ db.insert(providerConfigs)
   ])
   .run();
 
+/** 以指定登录态跑一次真实 GET；`null` 表示未登录。 */
 async function catalogFor(userId: string | null) {
   mocks.currentUserId.mockResolvedValue(userId);
   const response = await GET();
@@ -54,6 +57,7 @@ describe("GET /api/generations/catalog", () => {
   it("lists exactly the submit registry, grouped into local model families", async () => {
     const { status, body } = await catalogFor("usr_1");
     expect(status).toBe(200);
+    // 逐条比对 profileRef（`<providerId>:<modelName>:<profileVersion>`），目录多一条或少一条都算违约。
     expect(body.models.map((entry) => entry.capability.profileRef).sort()).toEqual(
       CREATION_GENERATION_PROFILE_REGISTRY.map(
         (profile) => `${profile.providerId}:${profile.modelName}:${profile.profileVersion}`,
@@ -118,6 +122,7 @@ describe("GET /api/generations/catalog", () => {
     for (const entry of body.models) {
       for (const mode of entry.capability.modes) {
         const { aspect, resolution, durationSec } = entry.recommended;
+        // `free` 画幅对取值不设限，只有 `fixed` 与 `adaptive_or_fixed` 要求推荐值落在枚举内。
         const aspectLegal =
           mode.aspect.kind === "fixed" || mode.aspect.kind === "adaptive_or_fixed"
             ? mode.aspect.values.includes(aspect)
@@ -125,6 +130,7 @@ describe("GET /api/generations/catalog", () => {
         expect(aspectLegal, `${entry.capability.profileRef}/${mode.mode} aspect`).toBe(true);
         const tier = mode.resolutionDurations.find((row) => row.resolution === resolution);
         expect(tier, `${entry.capability.profileRef}/${mode.mode} resolution`).toBeDefined();
+        // 只有视频要按时长计费/切档，图片没有 `durationsSec` 这一层。
         if (entry.capability.modality === "video") {
           expect(tier?.durationsSec).toContain(durationSec);
         }

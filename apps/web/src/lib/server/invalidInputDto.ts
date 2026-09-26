@@ -1,18 +1,21 @@
+/**
+ * `invalid_input` DTO 的统一契约（D-015/ST-04），供各路由测试断言 400 响应形状。
+ *
+ * schema 解析失败产出的 400 是 `{ error: "invalid_input", fields }`：`fields` 是 zod 的 `flatten()`，
+ * `formErrors` 放对象级问题（例如 strict body 上的未知键），`fieldErrors` 把每个出问题的字段映射到
+ * 消息数组。手写的 query 守卫在任何 schema 之前就拒绝时可以只返回 `{ error }`——`fields` 按契约可选，
+ * 但只要有一次解析产出过就是必需。
+ *
+ * `diagnostics` 列出必须出现在 fields 载荷里的子串（伪造键的 `userId`、缺字段的 `scope`），
+ * 让调用方断言到具体失败点，而不是只看 code。
+ */
+
 import { expect } from "vitest";
 
 /**
- * Canonical `invalid_input` DTO contract (D-015/ST-04).
+ * 断言 400 响应体符合上面的契约，并逐条检查 `diagnostics` 子串是否出现在 `fields` 的 JSON 里。
  *
- * A 400 built from a schema parse carries `{ error: "invalid_input", fields }`
- * where `fields` is zod's `flatten()`: `formErrors: string[]` for object-level
- * problems (e.g. unrecognized keys on a strict body) and `fieldErrors`
- * mapping each offending field to its messages. Hand-rolled query guards that
- * reject before any schema exists may return the bare `{ error }` shape —
- * `fields` is optional by contract, mandatory once a parse produced one.
- *
- * `diagnostics` names the substrings that MUST appear somewhere in the fields
- * payload (e.g. `"'userId'"` for a forged key, `"scope"` for a missing field),
- * so every caller adjudicates the specific failure, never just the code.
+ * 用 `toMatchObject` 只校验必需形状，允许响应带额外字段。
  */
 export function expectInvalidInputDto(body: unknown, diagnostics: readonly string[] = []): void {
   expect(body).toMatchObject({

@@ -1,3 +1,14 @@
+/**
+ * 仓库统计（`scripts/repository-stats.mjs` 与 `repo-stats.cmd`）的回归守卫。
+ *
+ * 为什么用纯函数与源码文本断言：分类与行数都是纯计算，直接用内存 Map 断言；双击批处理的
+ * 闪退只能靠检查 `repo-stats.cmd` 的文本（`set /p` 等暂停与 `exit /b` 回传退出码）来证明。
+ * 守护的契约：分类只看路径前缀与扩展名；结尾有换行的文本不额外算一行空行；二进制文件不进行数合计；
+ * 汇总每行不超过 80 列（默认命令窗口宽度），宽字符按两列计。
+ * golden 数值来源：列宽用例里的汇总是一个固定快照，只用于把格式断言钉在真实量级上，
+ * 不随仓库增长更新。
+ * 回归来源：docs/fixlog/20260623-repo-stats-cmd-window-flash-exit.md。
+ */
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
@@ -64,6 +75,7 @@ test("summarizeRepository counts text lines and keeps binary files out of line t
 });
 
 test("regression: repo-stats.cmd double-click window stays open（20260623）", () => {
+  // 双击运行时窗口不能一闪而过：暂停等按键，退出码由 `exit /b` 原样带回。
   const script = readFileSync("repo-stats.cmd", "utf8");
 
   assert.match(script, /set "exitCode=%errorlevel%"/);

@@ -1,3 +1,15 @@
+/**
+ * 任务类型能力表守护（`taskCapabilities.ts`）：哪种任务能被谁创建、还开着没有。
+ *
+ * 守护的契约：真实产品动作（出图、出视频、配音等）允许 agent_tool 创建；
+ * `prompt_generation` 只能走 standard_prompt_service，agent 直接建会得到
+ * `wrong_entrypoint`；`video_prompt_generation` 是 legacy（只用于排空旧任务），新建被
+ * `legacy_task_type` 拒绝；`export` 与 `native_av_generation` 在本 build 里 disabled。
+ * 判定理由：没有创建路径的任务（`image_flow_generation` 没有插入 `image_flows` 行的入口，
+ * 入队只会「not found」）以及没有 worker 的 Phase-1.2 场景阶段（行会永远卡在 `pending`）
+ * 必须保持关闭，宁可在入口拒绝，也不让任务排到队列里烂掉。
+ * fixture 的 task type 字面量与 id 都是固定值。
+ */
 import { describe, expect, it } from "vitest";
 import { TaskType } from "../enums.js";
 import {
@@ -85,10 +97,9 @@ describe("task capabilities", () => {
   });
 
   it("closes every task type whose object has no creation path in this build", () => {
-    // image_flow_generation has a working worker but nothing inserts an
-    // image_flows row, so an enqueued task could only fail with "not found".
-    // The nine Phase-1.2 scenario stages have no worker at all, which would
-    // strand the row in `pending` forever.
+    // image_flow_generation 有能跑的 worker，但没有任何地方插入 `image_flows` 行，
+    // 任务排进去只会以「not found」失败。Phase-1.2 的九个场景阶段则根本没有 worker，
+    // 行会永远卡在 `pending`。
     for (const type of ["image_flow_generation", ...SCENARIO_TASK_TYPES_WITHOUT_WORKER] as const) {
       const capability = taskCapability(type);
       expect(capability.availability).toBe("disabled");

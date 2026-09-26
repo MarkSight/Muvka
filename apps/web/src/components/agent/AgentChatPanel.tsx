@@ -1,3 +1,18 @@
+/**
+ * 阶段页右侧的停靠式 Agent 聊天面板（小说/剧本/生产页都用它）。
+ *
+ * 数据通道：页面上下文来自 `AgentSurfaceProvider`（`useAgentSurfaceContext`），随每轮请求的
+ * `context` 一起发给服务端；对话本身由共享的 `AgentConversation` 渲染，全页 Agent 控制台用的是
+ * 同一个组件——本文件不持有会话状态，也不重复实现聊天逻辑。
+ * 渲染状态：收起时只剩右上角的悬浮按钮；展开时是侧栏加对话。会话内部的 loading / 空态 / 错误
+ * 都归 `AgentConversation`。
+ * 响应式：`<xl` 固定定位覆盖在内容右侧（宽度取 380px 与视口宽度的较小值），`xl` 及以上回到
+ * 文档流，成为真正的右栏。
+ * 开关持久化：读 `agentPanelOpen` 失败（隐私模式等）按收起处理；写失败只是这次会话内的开关失效，
+ * 不报错也不回滚 UI。
+ * 被 `agentContextContract.test.ts` 按源码文本扫描：本面板必须继续从 surface context 取值，
+ * 并把同一个上下文对象原样传给对话框。
+ */
 "use client";
 
 import { useI18n } from "@/lib/i18n/provider";
@@ -6,14 +21,15 @@ import { useEffect, useState } from "react";
 import { AgentConversation } from "./AgentConversation";
 import { useAgentSurfaceContext } from "./AgentSurfaceContext";
 
-// Usage formatters live with the conversation now; re-exported here so existing
-// importers (e.g. settings/UsageSection) keep their import path.
+// 用量格式化函数已经归到对话组件里，这里转出去是为了让既有引用方
+// （如设置里的用量区块）不用改 import 路径。
 export { formatTokens, formatCost } from "./AgentConversation";
 
 /**
- * Collapsible right-side agent chat panel (Novel / Script / Production). It is
- * the stage-docked surface; the conversation itself is the shared
- * AgentConversation, which the full-page agent console also renders.
+ * 可折叠的右侧聊天面板。
+ *
+ * 展开状态先按收起渲染，挂载后再从 localStorage 读——避免服务端渲染与首帧不一致。
+ * 传给 `AgentConversation` 的 `context` 只描述当前页面（阶段、页签、集），不含会话内容。
  */
 export function AgentChatPanel({ projectId }: { projectId: string }) {
   const { t } = useI18n();
@@ -32,7 +48,7 @@ export function AgentChatPanel({ projectId }: { projectId: string }) {
     try {
       localStorage.setItem("agentPanelOpen", next ? "1" : "0");
     } catch {
-      /* Session-only preference when storage is unavailable. */
+      /* 存储不可用时只保留本次会话内的开关状态 */
     }
   };
 

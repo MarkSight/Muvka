@@ -1,11 +1,22 @@
+/**
+ * 合并后分镜表的 tripwire：结构、面板操作、实时流预览与两处历史回归。
+ *
+ * 为什么读源码而不是渲染：分镜表是制作页里的一块超大 JSX，渲染它要备齐查询、
+ * SSE 与字典；这里断言的是调用形态与类名契约，源码文本断言更直接。
+ * 守护的契约：结构化表格布局与行内面板操作（批量工具栏、独立图片/音频未生成集合、
+ * 覆盖确认门槛、候选选择器）；缩略图走共享 lightbox；写入前用生成流预览行；
+ * 两条带日期的回归对应 docs/fixlog/20260622-分镜表布局与资产高亮.md。
+ * 切片锚点用函数名与 `interface Track`，改页面结构时同步。
+ */
+
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 function storyboardTableSource(): string {
   const source = productionSource();
-  // The merged storyboard surface spans from EpisodeStoryboardTable up to the
-  // next top-level declaration (the video-track interfaces).
+  // 合并后的分镜界面从 EpisodeStoryboardTable 一直延伸到下一个顶层声明
+  // （视频轨的接口）。
   return source.slice(
     source.indexOf("function EpisodeStoryboardTable"),
     source.indexOf("interface Track"),
@@ -26,17 +37,17 @@ describe("merged storyboard table", () => {
 
   it("exposes the storyboard panel operations inline on the table rows", () => {
     const table = storyboardTableSource();
-    // Batch toolbar with independent image/audio "select ungenerated" sets.
+    // 批量工具栏带两套互不相干的「选中未生成」集合：图片与音频。
     expect(table).toContain("<StoryboardBatchToolbar");
     expect(table).toContain("const imageUngenerated = rows");
     expect(table).toContain("const audioUngenerated = rows");
     expect(table).toContain('type="checkbox"');
     expect(table).toContain("aria-label={t.selectAllRows}");
     expect(table).not.toContain("aria-label={t.selectAllUngenerated}");
-    // Per-row image and audio generation routed through the overwrite-confirm gate.
+    // 每一行的图片与音频生成都走覆盖确认门槛。
     expect(table).toContain("runImages([row.id])");
     expect(table).toContain("runAudio([row.id])");
-    // Media-candidate pickers for selecting a generated take.
+    // 选中某一版生成结果的媒体候选选择器。
     expect(table).toContain("<MediaCandidateStrip");
     expect(table).toContain("selectCandidate.mutate");
   });

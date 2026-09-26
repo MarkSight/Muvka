@@ -1,3 +1,11 @@
+/**
+ * 场景阶段图的求值引擎守护（`workflowEngine.ts`）：条件求值、活跃节点、拓扑序。
+ *
+ * 守护的契约：条件按 field/operator/value 求值；`resolveActiveNodes` 只让「所有入边都活跃」
+ * 的 join 节点激活，前驱不活跃的节点跟着不活跃；条件为 false 的边直接忽略（两端都可能成为
+ * 根）；拓扑序对环必须报错而不是给出一个看似成功的顺序。
+ * fixture 的节点 id（`start`/`middle`/`join`）与 label 都是固定值。
+ */
 import { describe, expect, it } from "vitest";
 import {
   evaluateCondition,
@@ -186,7 +194,7 @@ describe("resolveActiveNodes", () => {
     const active = resolveActiveNodes(conditionalGraph, { enabled: false });
     expect(active.has("start")).toBe(true);
     expect(active.has("middle")).toBe(false);
-    // end's predecessor (middle) is not active, so end should also be inactive
+    // end 的前驱 middle 不活跃，所以 end 也不该活跃
     expect(active.has("end")).toBe(false);
   });
 
@@ -250,11 +258,11 @@ describe("resolveActiveNodes", () => {
       ],
     };
 
-    // When enable_b is false, branch_b edge is inactive, so join should not activate
+    // enable_b 为 false 时 branch_b 那条边不活跃，join 不该激活
     const activeWithoutB = resolveActiveNodes(parallelGraph, { enable_b: false });
     expect(activeWithoutB.has("join")).toBe(false);
 
-    // When enable_b is true, all edges active, join should activate
+    // enable_b 为 true 时所有边都活跃，join 应当激活
     const activeWithB = resolveActiveNodes(parallelGraph, { enable_b: true });
     expect(activeWithB.has("join")).toBe(true);
   });
@@ -336,7 +344,7 @@ describe("topologicalOrder", () => {
       ],
       edges: [{ from: "a", to: "b", condition: { field: "enabled", operator: "eq", value: true } }],
     };
-    // With condition false, edge is ignored, both are roots
+    // 条件为 false 时这条边被忽略，两个节点都成了根
     const order = topologicalOrder(graph, { enabled: false });
     expect(order).toHaveLength(2);
   });

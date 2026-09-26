@@ -1,9 +1,10 @@
 /**
  * F-016 单例播放（DOM 集成）：结果网格里同一时间只有一项在播放。
  *
- * A real render of the timeline with two video candidates, driven through
- * MediaPreview's own play button. `HTMLMediaElement.play` is not implemented in
- * jsdom, so it is stubbed; `pause` is spied on to observe the coordination.
+ * 真实挂载时间线里的两个视频候选，点 `MediaPreview` 自己的播放按钮驱动。
+ * jsdom 没有实现 `HTMLMediaElement.play`，所以给它打桩；`pause` 用 spy 观察协调结果。
+ * 契约来源：docs/designs/2026-09-13-首页规范与owner回归.md（F-016 回填落点，
+ * 同组协调 owner 是 `mediaPlaybackGroup`）。
  */
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -90,7 +91,7 @@ describe("CreationTimeline candidate playback (F-016)", () => {
 
     expect(playSpy.mock.instances).toContain(first);
     expect(playSpy).toHaveBeenCalledTimes(1);
-    // The sibling candidate is stopped, the starter is not.
+    // 同组另一个候选被暂停，发起播放的那个不被暂停。
     expect(pauseSpy.mock.instances).toContain(second);
     expect(pauseSpy.mock.instances).not.toContain(first);
   });

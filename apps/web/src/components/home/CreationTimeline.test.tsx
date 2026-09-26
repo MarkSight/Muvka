@@ -202,8 +202,8 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
         })}
       />,
     );
-    // Ready + mediaVersionId → the shared preview mounts a <video> with the
-    // safe defaults and its own play control (no native controls, no autoplay).
+    // ready 且有 mediaVersionId 时由共享预览挂 `<video>`，安全默认值由它决定，
+    // 播放控件也归它（不用原生 controls，不自动播放）。
     expect(html).toContain("<video");
     expect(html).toContain('src="/api/media-versions/mv_1"');
     expect(html).toContain('preload="metadata"');
@@ -211,11 +211,11 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     expect(html).toContain("muted");
     expect(html).not.toContain("autoplay");
     expect(html).not.toContain("controls");
-    // MediaPreview's accessible play affordance is the only starting point.
+    // 唯一的播放入口是 MediaPreview 的可访问播放按钮。
     expect(html).toContain('aria-label="Play"');
-    // The MediaPreview frame carries the candidate-media geometry class.
+    // 媒体帧带候选几何类 `creation-candidate-media`。
     expect(html).toContain("creation-candidate-media");
-    // No placeholder note when media is rendered.
+    // 媒体已渲染时不再显示占位提示。
     expect(html).not.toContain('data-media-pending-note="true"');
   });
 
@@ -235,11 +235,9 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     expect(html).toContain("<img");
     expect(html).toContain("loading=");
     expect(html).toContain("/api/media-versions/mv_1");
-    // 2026-09-24: the frame crops into one of two fixed boxes (4:3 landscape /
-    // 3:4 portrait) from the version's orientation, not its exact pixel ratio
-    // — 1024x768 is landscape, so it buckets to 4:3 (which happens to equal
-    // its own ratio here; `frameOrientationRatio` is covered directly in
-    // mediaVersionFormat.test.ts for the non-4:3/3:4 cases).
+    // 2026-09-24：帧按版本朝向落进两个固定盒子（4:3 横 / 3:4 竖），不按精确像素比。
+    // 1024x768 是横向，落进 4:3（这里恰好等于它自身的比例）；非 4:3/3:4 的情况由
+    // `mediaVersionFormat.test.ts` 直接覆盖 `frameOrientationRatio`。
     expect(html).toContain(`aspect-ratio:${4 / 3}`);
   });
 
@@ -257,8 +255,7 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
       />,
     );
     expect(html).toContain("<img");
-    // frameOrientationRatio defaults to 3:4 portrait until the client-observed
-    // natural size (onNaturalSize) reports the real orientation.
+    // 客户端量到真实朝向（`onNaturalSize`）之前，`frameOrientationRatio` 默认按 3:4 竖构图。
     expect(html).toContain(`aspect-ratio:${3 / 4}`);
   });
 
@@ -328,13 +325,12 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
         })}
       />,
     );
-    // Wired + capability-allowed actions stay enabled.
+    // 已接线且能力允许的动作保持可用。
     expect(html).toContain(
       'data-candidate-action="use_reference" data-candidate-action-wired="true"',
     );
     expect(html).toContain('data-candidate-action="archive" data-candidate-action-wired="true"');
-    // Unwired actions are no longer silently missing: they render disabled and
-    // explain that this surface does not offer them.
+    // 未接线动作不再静默消失：渲染为禁用并说明本界面不提供。
     expect(html).toContain('data-candidate-action="download" data-candidate-action-wired="false"');
     expect(html).toContain("This action is not available on this surface.");
   });

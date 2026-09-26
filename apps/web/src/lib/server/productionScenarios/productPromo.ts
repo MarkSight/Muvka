@@ -1,3 +1,20 @@
+/**
+ * 场景模块 L-01：产品广告（`ad_series`）的专业语义校验与生产需求声明。
+ *
+ * 核心规则：真实产品要有可信的外观素材，任何帧才能声称在展示它——只凭品名不能支撑生成包装画面；
+ * 性能/价格/材质等客观说法必须能追到有来源的事实，未证实的值保持 `unknown`，不得写成确定表述；
+ * 概念产品允许出现，但必须显式声明概念模式。没有新增产品表——事实留在计划里，媒体留在资产库。
+ *
+ * 声明的三个阶段步骤：
+ *   - `validate`：外观可信绑定 → 客观声明的状态（inferred 是错误、provided_unverified 缺来源是警告）→
+ *     缺品牌约束只出警告；
+ *   - `planRequirements`：demo 分组标记需要可信媒体，CTA/品牌分组只走叠加层；
+ *   - `qualityRequirements`：四条需求（包装几何、声明有源、品牌文案精确、跨镜头一致）。
+ *
+ * 边界：纯计算；不起任务、不写计划。与 `productPromoChangesModule` 组合后由
+ * `productionScenarioRegistry` 注册到 `ad_series` 场景。
+ * 来源：L-01，`docs/backlogs/2026-09-06-unified-creation/L-backlog.md`。
+ */
 import {
   type CreativePlan,
   type PlanValidation,
@@ -9,24 +26,19 @@ import {
   productionOk,
 } from "@markartland/shared";
 
-/**
- * L-01 — product promo professional module.
- *
- * A real product needs sufficient trusted appearance media before any frame
- * may claim to show it: a name alone can never back a rendered package.
- * Performance/price/claims must trace to sourced facts; unproven values stay
- * "unknown" and must not enter copy as definite statements. Concept products
- * are allowed but stay explicitly labelled concept. No new product tables —
- * facts live in the plan, media in the asset store.
- */
-
+/** 把错误列表包成失败的 `PlanValidation`；`warnings` 恒为空。 */
 function fail(errors: PlanValidationIssue[]): PlanValidation {
   return { valid: false, errors, warnings: [] };
 }
 
+/** 客观声明关键词（中英混排，忽略大小写）：命中即视为性能/价格/规格类说法，需要来源。 */
 const OBJECTIVE_CLAIM_PATTERN =
   /性能|价格|材质|容量|续航|保温|防水|规格|price|material|spec|waterproof/i;
 
+/**
+ * 产品广告场景模块。场景必须是 `ad_series`（产品模块的注册场景名）。
+ * `validate` 只拦硬错误；事实缺来源、品牌约束缺失都降级为 warning，让用户确认后继续。
+ */
 export const productPromoModule: ScenarioProductionModule = {
   scenario: "ad_series",
   validate(plan, sources) {
@@ -36,15 +48,13 @@ export const productPromoModule: ScenarioProductionModule = {
     const errors: PlanValidationIssue[] = [];
     const warnings: PlanValidationIssue[] = [];
     const trusted = sources.trustedAssetIds;
-    // Fact status lives on the plan itself; the catalog only carries
-    // asset/novel facts that live outside the plan document.
+    // 事实状态在计划自身；来源目录只带计划文档之外（资产/原著）的事实
     const unknownFacts = new Set(
       plan.facts.filter((fact) => fact.status === "unknown").map((fact) => fact.id),
     );
 
-    // A trusted fact proves copy provenance; it never proves that a frame
-    // depicts this product.  Appearance trust must bind an identity anchor's
-    // asset and body hash to the catalog entry for the same asset.
+    // 可信事实只能证明文案有来源，不能证明画面里就是这个产品。
+    // 外观可信必须把 identity 锚点的 assetId 与 contentHash 一起对上目录里的同一条目。
     const hasTrustedProductAppearance = plan.anchors.some(
       (anchor) =>
         anchor.kind === "identity" &&
@@ -55,8 +65,7 @@ export const productPromoModule: ScenarioProductionModule = {
     for (const scene of plan.story.scenes) {
       if (scene.kind !== "product_demo") continue;
       const factIds = scene.factIds ?? [];
-      // A product demo needs trusted appearance media OR a deliberate
-      // concept-mode declaration (all facts unverified + concept note).
+      // 产品 demo：要么有可信外观素材，要么显式走概念模式（引用的事实全部 unknown）
       const hasTrustedMedia = hasTrustedProductAppearance;
       const citesOnlyUnknown =
         factIds.length > 0 && factIds.every((factId) => unknownFacts.has(factId));
@@ -92,8 +101,7 @@ export const productPromoModule: ScenarioProductionModule = {
       }
     }
 
-    // Brand constraint wording must exist as a fact or brand constraint —
-    // logo/price/QR copy is deterministic-layer material, not model output.
+    // 品牌约束说明必须落在事实或品牌约束里——logo/价格/二维码文案属于确定层材料，不交给模型生成
     if (plan.story.brandConstraints.length === 0) {
       warnings.push({
         code: "brand_constraints_missing",
@@ -116,6 +124,7 @@ export const productPromoModule: ScenarioProductionModule = {
       };
     }
     const groups = plan.groups.map((group) => {
+      // 分组镜头的场景决定它按 demo 还是 CTA 处理
       const sceneIds = plan.shots
         .filter((shot) => group.shotIds.includes(shot.id))
         .map((shot) => shot.sceneId);
@@ -138,6 +147,7 @@ export const productPromoModule: ScenarioProductionModule = {
         groupId: group.id,
         mode: group.mode,
         requiresTrustedMedia: isDemo,
+        // 只保留计划里真实存在的锚点 id
         requiredAnchorIds: group.anchorIds.filter((anchorId) =>
           plan.anchors.some((anchor) => anchor.id === anchorId),
         ),
@@ -163,6 +173,7 @@ export const productPromoModule: ScenarioProductionModule = {
     const productAnchorIds = plan.anchors
       .filter((anchor) => anchor.kind === "identity")
       .map((anchor) => anchor.id);
+    // 引用事实的场景才需要「声明有源」这条需求
     const factSceneIds = plan.story.scenes
       .filter((scene) => (scene.factIds ?? []).length > 0)
       .map((scene) => scene.id);

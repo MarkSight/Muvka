@@ -1,7 +1,19 @@
+/**
+ * 安全组合门禁：按源码文本核对各安全 owner 仍接在真实运行路径上，并守住负向 fixture 的存在。
+ *
+ * 为什么用源码断言而不是运行时断言：这几条守的是「有没有接线」——中间件是否调用校验、
+ * provider 路由是否走封存、流式与媒体路径是否改用有界读取。真跑一遍要构造完整 Next 运行时与
+ * 外部依赖，而接线断掉在源码里一眼可见。
+ * 守护的契约：mutation 校验、审批上下文、凭证封存与回环绑定仍在位；`storage.ts`、
+ * `comfyClient.ts` 与 agent stream 路由不得回到整段 `arrayBuffer()` 或无预算的 base64 解码；
+ * 运行时代码里不得出现形如密钥的字面量；负向 fixture 文件必须仍然存在。
+ * 来源：docs/designs/_map.md「安全组合门禁」与 docs/designs/2026-07-10-项目安全审计与修复规划.md。
+ */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+// 这些路径都相对仓库根，测试必须从仓库根运行（脚本测试统一如此）。
 const read = (path) => readFileSync(path, "utf8");
 
 test("security owners are wired into live request, agent, storage and packaged paths", () => {

@@ -1,3 +1,22 @@
+/**
+ * 连续性引用的唯一解析入口：把分镜与视频轨的关联资产解析成带语义角色的权威事实
+ * （`ContinuityReferenceFact`）。
+ *
+ * 数据通道：`storyboard_assets`、`episode_character_bindings`、`video_track_references` 与 legacy JSON 字段
+ * → 本模块 → `continuityMaterialCompiler`、`continuityGenerationAdmission`、`continuityStaleness` 与入口准入。
+ * 解析优先级（D-001）：规范化 join 表优先，legacy JSON（`storyboards.relatedAssetIds`、
+ * `video_tracks.referenceAssetIds`、首尾帧路径列）只作读取回落；人物一律走 effective binding
+ * （derived override > episode binding > base asset）。
+ * 冲突裁决：只有唯一匹配才采用，人物绑定多候选返回 `ambiguous_binding`（不自动选）；同一素材按
+ * (semanticRole, contentHash | location | sourceKind:sourceId) 去重并合并 subjectIds。
+ * 降级：命中 legacy 数据一律标 `legacy_unverifiable` 并记诊断，绝不伪造 verified；required 素材缺位置或缺
+ * hash 会追加诊断，状态由 `resolutionStatus` 收成 `unavailable`。
+ * 边界：只读，不修数据、不建任务、不发 provider 调用；每个查询都带 `projectId`，跨项目行按不存在处理。
+ * 不变量：`status` 为 `unavailable` 时调用方不得当成通过；同一输入重复解析结果相同（排序与诊断去重都是
+ * 确定性的）。
+ * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：注释里不得出现表写入的
+ * 调用形态。
+ */
 import {
   type MarkArtLandDb,
   assets,
@@ -13,26 +32,39 @@ import type { IntentMaterial, MaterialModality, MaterialSemanticRole } from "@ma
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { resolveEffectiveCharacterBinding } from "./dataObjects/continuityCommands";
 
+/** 资产族来源：基础资产与衍生资产。 */
 type AssetKind = "asset" | "derived_asset";
+/** 事实的来源种类：资产族、分镜图（首/尾帧）与 legacy 路径列。 */
 export type ContinuityReferenceSourceKind = AssetKind | "storyboard_image" | "legacy_path";
 
+/** 一条权威引用事实；身份由 (semanticRole, contentHash/location/sourceId) 决定，不是行 id。 */
 export interface ContinuityReferenceFact {
   sourceKind: ContinuityReferenceSourceKind;
   sourceId: string;
+  /** 挂到的 base 资产 id；分镜图与 legacy 路径没有 base 资产时省略。 */
   assetId?: string;
   assetKind?: AssetKind;
+  /** 来源行的修订标识：资产取 `updatedAt`、衍生资产取 `createdAt`，单位 epoch ms（见 `assetCatalog`）。 */
   revision: number;
   semanticRole: MaterialSemanticRole;
   modality: MaterialModality;
+  /** 这条素材代表的主体（对资产族是 base 资产 id）；同一素材被多处引用时会合并去重。 */
   subjectIds: string[];
+  /** 生成是否必须有它；required 缺位置或缺 hash 会让整次解析变成 `unavailable`。 */
   required: boolean;
+  /** 在最终清单里的次序，由 `finish` 按角色与来源顺序重排后覆盖。 */
   order: number;
+  /** 本机可读位置（Data Root 内路径或 http(s) URL）；没有可用媒体时为 null。 */
   location: string | null;
+  /** 内容的 sha256；位置查不到唯一 hash 时为 null。 */
   contentHash: string | null;
+  /** 内容校验结论：`verified` / hash 查不到 / legacy 不可验证 / 位置缺失。 */
   verification: "verified" | "hash_unavailable" | "legacy_unverifiable" | "missing";
+  /** 用户可见名称（资产名），只用于展示与 legacy 投影。 */
   label?: string;
 }
 
+/** 诊断码：定位失败与「读了 legacy 回落」都显式记码，调用方据此决定状态。 */
 export type ContinuityResolutionDiagnosticCode =
   | "not_found"
   | "legacy_storyboard_assets"
@@ -41,36 +73,51 @@ export type ContinuityResolutionDiagnosticCode =
   | "ambiguous_binding"
   | "unsupported_reference";
 
+/** 一条解析诊断：定位失败、legacy 回落或角色不支持。 */
 export interface ContinuityResolutionDiagnostic {
   code: ContinuityResolutionDiagnosticCode;
+  /** 出问题的对象 id（资产、分镜或轨道）；分镜整体缺失时给的是传入的 projectId。 */
   sourceId: string;
   message: string;
 }
 
+/** 解析结果：`ready` 表示全部 required 素材有位置与 hash；`unavailable` 表示证明不完整，不可当成通过。 */
 export interface ContinuityReferenceResolution {
   status: "ready" | "unavailable" | "unverifiable";
   references: ContinuityReferenceFact[];
   diagnostics: ContinuityResolutionDiagnostic[];
 }
 
+/** 分镜目标的解析输入；`projectId` 是隔离边界，跨项目分镜按不存在处理。 */
 export type ResolveStoryboardContinuityInput = { projectId: string; storyboardId: string };
+/** 视频轨目标的解析输入；`projectId` 是隔离边界，跨项目轨道按不存在处理。 */
 export type ResolveVideoTrackContinuityInput = { projectId: string; videoTrackId: string };
 
+/** 资产目录里的一行：基础资产与衍生资产被抹平成同一种记录。 */
 type AssetRecord = {
   id: string;
+  /** 基础资产 id：衍生资产指回 base，基础资产就是自己。 */
   baseAssetId: string;
   assetKind: AssetKind;
   name: string;
+  /** 资产类型（`character`/`scene`/`prop`…），决定语义角色。 */
   type: string;
   location: string | null;
+  /** 修订标识，单位 epoch ms；来源行的时间戳列。 */
   revision: number;
 };
 
+/** 解析分镜引用时需要的列；`videoDesc.visual` 与 `relatedAssetIds` 都是 legacy 回落来源。 */
 type StoryboardRow = Pick<
   typeof storyboards.$inferSelect,
   "id" | "scriptEpisodeId" | "relatedAssetIds" | "imagePath" | "updatedAt"
 >;
 
+/**
+ * 语义角色的固定顺序（D-008）：style → scene → identity → prop → first_frame → last_frame →
+ * motion_reference/video_reference → 音频族。同一数值的角色保持同序，实际次序再按原始 `order` 与
+ * sourceId 决定；未列出的角色排在最后。
+ */
 const ROLE_ORDER: Partial<Record<MaterialSemanticRole, number>> = {
   style: 0,
   scene: 1,
@@ -87,6 +134,12 @@ const ROLE_ORDER: Partial<Record<MaterialSemanticRole, number>> = {
   sfx: 7,
 };
 
+/**
+ * 由去重后的引用与诊断收出总状态：required 素材缺位置或缺 hash，或出现
+ * `reference_unavailable`/`ambiguous_binding`/`not_found` 诊断 → `unavailable`；只出现 legacy 回落诊断 →
+ * `unverifiable`；否则 `ready`。单独的 `unsupported_reference` 不足以判 `unavailable`——被跳过的素材不影响
+ * 其余事实的完整性。
+ */
 function resolutionStatus(
   references: readonly ContinuityReferenceFact[],
   diagnostics: readonly ContinuityResolutionDiagnostic[],
@@ -107,6 +160,12 @@ function resolutionStatus(
     : "ready";
 }
 
+/**
+ * 收尾：去重 → 按角色顺序重排 → 重编 `order`（就地覆盖每条事实的原值）→ 诊断去重并排序 → 定状态。
+ *
+ * 去重保留最早的 `order` 与合并后的 subjectIds，所以重排是稳定的；诊断按 (code, sourceId, message) 去重、
+ * 按 sourceId + code 排序，保证同一输入得到同一份输出。
+ */
 function finish(
   references: ContinuityReferenceFact[],
   diagnostics: ContinuityResolutionDiagnostic[],
@@ -139,6 +198,12 @@ function finish(
   };
 }
 
+/**
+ * 按位置反查媒体版本登记的 sha256。
+ *
+ * 同一位置有多个不同 hash 时返回 `null`（不猜是哪一个）：hash 是内容身份，猜错等于把别人的字节认成这条
+ * 素材。查询只按 `dataRef` 匹配、不带 `projectId`——取的是内容摘要，不是项目数据。
+ */
 function contentHashFor(db: MarkArtLandDb, location: string | null): string | null {
   if (!location) return null;
   const hashes = [
@@ -154,6 +219,13 @@ function contentHashFor(db: MarkArtLandDb, location: string | null): string | nu
   return hashes.length === 1 ? (hashes[0] ?? null) : null;
 }
 
+/**
+ * 建项目内的资产目录：基础资产 + 衍生资产，键是行 id。
+ *
+ * 两个查询都带 `projectId`，跨项目行进不来。`revision` 基础资产取 `updatedAt`、衍生资产取 `createdAt`，
+ * 单位 epoch ms；`location` 按生成图 → 参考图 → 上传原图取第一个非空；衍生资产的 name/type 缺失时回落到
+ * base 资产。目录在单次解析里复用，避免逐条素材查库。
+ */
 function assetCatalog(db: MarkArtLandDb, projectId: string): Map<string, AssetRecord> {
   const base = db.select().from(assets).where(eq(assets.projectId, projectId)).all();
   const baseById = new Map(base.map((row) => [row.id, row]));
@@ -188,6 +260,7 @@ function assetCatalog(db: MarkArtLandDb, projectId: string): Map<string, AssetRe
   return catalog;
 }
 
+/** 资产类型 → 视觉语义角色：只有 character/scene/prop 是连续性角色，其余返回 `null` 并记 `unsupported_reference`。 */
 function semanticRoleForAsset(type: string): "identity" | "scene" | "prop" | null {
   if (type === "character") return "identity";
   if (type === "scene") return "scene";
@@ -195,6 +268,11 @@ function semanticRoleForAsset(type: string): "identity" | "scene" | "prop" | nul
   return null;
 }
 
+/**
+ * 把一条资产记录折成引用事实：`required` 恒为 true（资产图是硬引用），`subjectIds` 用 baseAssetId
+ * （同一资产的多个衍生版本算同一个主体），位置缺失或查不到唯一 hash 时把 `verification` 降级而不是丢字段。
+ * 传了 `legacy_unverifiable` 时即使有 hash 也保持该标记：数据来自 legacy 字段，不能声称已验证。
+ */
 function assetFact(
   db: MarkArtLandDb,
   record: AssetRecord,
@@ -228,10 +306,15 @@ function assetFact(
   };
 }
 
+/** `reference_unavailable` 诊断的统一构造。 */
 function missingDiagnostic(sourceId: string, message: string): ContinuityResolutionDiagnostic {
   return { code: "reference_unavailable", sourceId, message };
 }
 
+/**
+ * 按给定 id 读分镜行：查询带 `projectId`（跨项目行查不到），返回顺序与传入 id 一致，查不到的 id 直接跳过、
+ * 不抛错（调用方按缺行处理）。空数组直接返回，不查库。
+ */
 function loadStoryboardRows(
   db: MarkArtLandDb,
   projectId: string,
@@ -258,6 +341,15 @@ function loadStoryboardRows(
   });
 }
 
+/**
+ * 分镜引用的核心解析：逐行先取规范化 join，只有完全没有 join 时才回落 legacy `relatedAssetIds`。
+ *
+ * 规范化 join 按 `storyboard_assets.order` 排序；回落数据带一条 `legacy_storyboard_assets` 诊断，且所有事实
+ * 标 `legacy_unverifiable`。人物（character）先按 baseAssetId 去重，再走
+ * `resolveEffectiveCharacterBinding` 求 effective 绑定；绑定失败时记 `ambiguous_binding` 等诊断并尽量回落到
+ * base 资产，避免一个绑定问题让整条链空掉。场景/道具直接成事实，类型不受支持的记
+ * `unsupported_reference`。空行集合返回 `not_found` 诊断。查询都带 `projectId`。
+ */
 function resolveStoryboardRows(
   db: MarkArtLandDb,
   projectId: string,
@@ -396,6 +488,7 @@ function resolveStoryboardRows(
   return finish(references, diagnostics);
 }
 
+/** 给 required 但缺位置或缺 hash 的事实补 `reference_unavailable` 诊断；`label` 只进消息措辞（如「track reference」）。 */
 function addRequiredDiagnostics(
   references: readonly ContinuityReferenceFact[],
   diagnostics: ContinuityResolutionDiagnostic[],
@@ -412,7 +505,7 @@ function addRequiredDiagnostics(
   }
 }
 
-/** Authoritative full-semantic storyboard facts: scene → identity → prop. */
+/** 分镜的权威全语义事实：场景 → 人物 → 道具，角色由 `finish` 按 `ROLE_ORDER` 排序。只读、结果确定。 */
 export function resolveStoryboardContinuityReferences(
   db: MarkArtLandDb,
   input: ResolveStoryboardContinuityInput,
@@ -424,6 +517,10 @@ export function resolveStoryboardContinuityReferences(
   );
 }
 
+/**
+ * 分镜图（首/尾帧）事实：`subjectIds` 取该分镜引用闭包里的主体并排序去重，位置取 `imagePath`。
+ * `revision` 用 `updatedAt`（epoch ms）；没有位置标 `missing`，没有唯一 hash 标 `hash_unavailable`。
+ */
 function frameFact(
   db: MarkArtLandDb,
   row: StoryboardRow,
@@ -448,7 +545,16 @@ function frameFact(
   };
 }
 
-/** Authoritative track facts, combining all member shots and explicit track refs. */
+/**
+ * 视频轨的权威事实：合并全部成员分镜的引用与轨道自己的显式引用。
+ *
+ * 成员分镜按 `video_track_storyboards.order` 取，没有成员 join 时回落 legacy 的单分镜链接
+ * （`videoTracks.storyboardId`）。`video_track_references` 有行就按行解释：首/尾帧只认 `storyboard_image`
+ * 或资产；其余角色映射到 style/motion_reference，映射不到（含 `motion_video`）记 `unsupported_reference`。
+ * 一条引用行都没有时按 legacy `referenceAssetIds` 与首尾帧路径列回落，并记 `legacy_track_references`。
+ * 一个成员分镜都没解析到时只返回空结果，不把轨道判成 `not_found`；轨道自身不存在才返回 `not_found`。
+ * 所有查询都带 `projectId`。
+ */
 export function resolveVideoTrackContinuityReferences(
   db: MarkArtLandDb,
   input: ResolveVideoTrackContinuityInput,
@@ -475,6 +581,7 @@ export function resolveVideoTrackContinuityReferences(
     )
     .orderBy(asc(videoTrackStoryboards.order))
     .all();
+  // 成员 join 为空时回落 legacy 的单分镜链接；两者都没有就是空成员集合。
   const storyboardIds =
     memberships.length > 0
       ? memberships.map((membership) => membership.storyboardId)
@@ -499,6 +606,8 @@ export function resolveVideoTrackContinuityReferences(
     .orderBy(asc(videoTrackReferences.order))
     .all();
   let sourceOrder = references.length;
+  // 每个成员分镜都重跑一次完整解析（连资产目录一起），只为拿到「按分镜分组的主体」；总引用已经去重，
+  // 还原不出分组，所以没有复用上面的 `storyboardResolution`。
   const subjectsByStoryboard = new Map<string, string[]>();
   for (const row of rows) {
     const shot = resolveStoryboardContinuityReferences(db, {
@@ -515,6 +624,8 @@ export function resolveVideoTrackContinuityReferences(
     const rowById = new Map(rows.map((row) => [row.id, row]));
     for (const trackRef of trackRefs) {
       if (trackRef.role === "first_frame" || trackRef.role === "last_frame") {
+        // 首/尾帧只能由分镜图或资产承担：分镜图按 sourceId 补行（可能不在成员列表里），资产按类型定角色，
+        // 再强制成 first_frame/last_frame。
         if (trackRef.sourceKind === "storyboard_image") {
           const row =
             rowById.get(trackRef.sourceId) ??
@@ -561,6 +672,7 @@ export function resolveVideoTrackContinuityReferences(
           : trackRef.role === "motion_video"
             ? "motion_reference"
             : semanticRoleForAsset(record.type);
+      // `motion_video` 指的是视频而非图片，本解析只产出图片引用，所以与映射不到的角色一样记 unsupported。
       if (!semanticRole || semanticRole === "motion_reference") {
         diagnostics.push({
           code: "unsupported_reference",
@@ -572,6 +684,7 @@ export function resolveVideoTrackContinuityReferences(
       references.push(assetFact(db, record, semanticRole, sourceOrder++));
     }
   } else {
+    // 一条引用行都没有：按 legacy 的资产 id 数组与首尾帧路径列回落，事实全部标 legacy_unverifiable。
     diagnostics.push({
       code: "legacy_track_references",
       sourceId: track.id,
@@ -587,6 +700,7 @@ export function resolveVideoTrackContinuityReferences(
           missingDiagnostic(assetId, "legacy track asset is missing or unsupported"),
         );
     }
+    // 首/尾帧路径列本身就是 legacy 位置：不知道主体是谁，所以 subjectIds 留空。
     for (const [role, location] of [
       ["first_frame", track.storyboardImagePath],
       ["last_frame", track.lastFrameImagePath],
@@ -611,6 +725,11 @@ export function resolveVideoTrackContinuityReferences(
   return finish(references, diagnostics);
 }
 
+/**
+ * 按 (semanticRole, 内容身份) 去重：内容身份优先取 `contentHash`，没有就用 `location`，都没有才用
+ * `sourceKind:sourceId`。命中重复时合并 subjectIds、把 `required` 取或、把 `order` 取较小值，并保留先出现的
+ * 那条（sourceId/label 由先来的决定）。
+ */
 function deduplicateReferences(
   references: readonly ContinuityReferenceFact[],
 ): ContinuityReferenceFact[] {
@@ -634,12 +753,10 @@ function deduplicateReferences(
 }
 
 /**
- * Diagnostic for the deprecated `IntentMaterial` transport projection below.
+ * 下面这个 legacy transport 投影的诊断形状。
  *
- * `IntentMaterial["role"]` has no scene/prop vocabulary, so those facts are
- * projected onto `identity_ref` — and only there. The canonical resolution above
- * keeps `scene`/`prop`, so this is a boundary adaptation that is reported, never
- * a silent drop and never a permanent coercion.
+ * `IntentMaterial["role"]` 没有 scene/prop 词汇，这两类事实只能投影到 `identity_ref`——而且只在这个边界上
+ * 投影。上面的权威解析保留 scene/prop，所以这里是一次被记录下来的边界适配，不是静默丢弃，也不是永久降级。
  */
 export interface LegacyIntentProjectionDiagnostic {
   code: "semantic_role_projected";
@@ -648,7 +765,10 @@ export interface LegacyIntentProjectionDiagnostic {
   message: string;
 }
 
-/** The one legacy role vocabulary, mirrored from `promptInjectionPolicy`. */
+/**
+ * 唯一一套 legacy 角色词汇，镜像自 `promptInjectionPolicy`：scene 与 prop 没有对应角色，只能落
+ * `identity_ref`；其余返回 `null`（该事实在 legacy 通道里没有位置）。
+ */
 function legacyIntentRole(role: MaterialSemanticRole): IntentMaterial["role"] | null {
   if (role === "identity") return "identity_ref";
   if (role === "style") return "style_ref";
@@ -659,12 +779,12 @@ function legacyIntentRole(role: MaterialSemanticRole): IntentMaterial["role"] | 
 }
 
 /**
- * Compatibility projection only, at the legacy transport boundary. Scene and
- * prop facts have no legacy role, so they ride the `identity_ref` slot exactly
- * as `promptInjectionPolicy`'s `legacyRole` does — dropping them here silently
- * dropped the storyboard scene and prop references from every legacy caller.
- * The projection is reported through `diagnostics`; the canonical resolution is
- * untouched.
+ * 只给 legacy transport 边界用的兼容投影。
+ *
+ * scene 与 prop 事实没有 legacy 角色，只能挤进 `identity_ref`，与 `promptInjectionPolicy` 的 `legacyRole` 同一
+ * 口径——早先在这里静默丢掉这两类，导致所有 legacy 调用方都看不到分镜的场景与道具引用。投影会写进
+ * `diagnostics`；权威解析结果不受影响。
+ * 没有位置、或没有 legacy 角色的事实直接跳过，最后按 (role, value) 去重。
  */
 function toLegacyIntent(
   resolution: ContinuityReferenceResolution,
@@ -699,7 +819,10 @@ function toLegacyIntent(
   });
 }
 
-/** @deprecated T023 migrates image consumers to full semantic facts. */
+/**
+ * @deprecated 改用 {@link resolveStoryboardContinuityReferences} 取全语义事实；图片消费方迁移完成后删除
+ * （backlog T023）。
+ */
 export function resolveStoryboardContinuityMaterial(
   db: MarkArtLandDb,
   input: ResolveStoryboardContinuityInput,
@@ -708,7 +831,10 @@ export function resolveStoryboardContinuityMaterial(
   return toLegacyIntent(resolveStoryboardContinuityReferences(db, input), diagnostics);
 }
 
-/** @deprecated T026 migrates video consumers to full semantic facts. */
+/**
+ * @deprecated 改用 {@link resolveVideoTrackContinuityReferences} 取全语义事实；视频消费方迁移完成后删除
+ * （backlog T026）。
+ */
 export function resolveVideoTrackContinuityMaterial(
   db: MarkArtLandDb,
   input: ResolveVideoTrackContinuityInput,

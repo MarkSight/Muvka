@@ -1,3 +1,13 @@
+/**
+ * 项目首页全局设置入口与场景模板预览的 tripwire。
+ *
+ * 为什么读源码而不是渲染：这几条是「设置入口归谁、锁定态怎么算」的接线事实，
+ * 页面里有项目查询与工作流数据，渲染成本高。
+ * 守护的契约：`/projects` 页不含 `<SettingsModal`，设置统一从共享 `AccountDock` 打开；
+ * 未发布的对象化模板只在不可创建场景里显示为锁定预览；`SettingsModal` 允许不带
+ * 项目上下文渲染。
+ */
+
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -36,8 +46,7 @@ describe("project home global settings access", () => {
     const source = read("src/components/settings/SettingsModal.tsx");
 
     expect(source).toContain("projectId?: string");
-    // D-003 unified the connection tabs: the modal opens on the single API
-    // connections entry when launched without a project context.
+    // D-003 把连接类 tab 合并了：没有项目上下文时弹层开在单一的 API 连接入口上。
     expect(source).toContain('projectId ? "project" : "connections"');
     expect(source).toContain('id: "project" as const');
     expect(source).toContain('id: "usage" as const');

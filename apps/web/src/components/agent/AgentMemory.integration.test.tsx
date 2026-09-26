@@ -1,3 +1,16 @@
+/**
+ * Agent 记忆域的集中验收：决策候选提取、Pin/召回、archive 读取、项目删除清理与入口归属。
+ *
+ * 为什么混用真库与源码断言：召回预算、provenance、幂等重试这些要真跑 SQLite 才看得出来（`:memory:` 加迁移），
+ * 所以前半段是真库集成；「对话组件保持纯对话面、浏览与编辑入口只在 Settings → Memory」属于跨文件接线，读源
+ * 码文本即可。`@tanstack/react-query` 被换成记录调用的测试替身，组件走 `renderToStaticMarkup`。
+ * fixture：`makeDb()` 每次起一个内存库并跑 `packages/db/drizzle` 迁移，用例之间不共享数据；种子数据固定两个
+ * 项目（`prj_memory` / `prj_other`）用来验证项目隔离；LLM 由 `LlmResponse` 假响应顶替，不访问网络；组件文案
+ * 以 props 传入标签对象，不依赖 i18n Provider。
+ * 被扫描文件：`AgentConversation.tsx` 与 `components/settings/MemorySection.tsx`，前者文件头登记了注释禁区。
+ * 来源：`docs/designs/2026-08-12-产品核心工作流闭环演进.md` 第 6 节（MEM 归档/召回/决策与 Pin）；owner 表见
+ * `docs/designs/_map.md` 的域归属表。
+ */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LlmCallInput, LlmResponse } from "@markartland/agent";
@@ -84,7 +97,7 @@ import { DecisionLog, type DecisionLogLabels } from "./DecisionLog";
 
 const migrations = join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle");
 const noUsage = { promptTokens: 0, completionTokens: 0 };
-// Vitest transforms these client components with the classic JSX runtime for SSR.
+// vitest 给这些客户端组件做 SSR 时走的是 classic JSX runtime，得自己把 React 挂到 globalThis。
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
 
 function makeDb(): MarkArtLandDb {
@@ -261,6 +274,7 @@ describe("Agent memory 集中行为契约", () => {
           }),
         },
       ]);
+      // 两个候选只有换行符不同（`\r\n` 与 `\n`）：规范化后落库的 content 必须统一成 `\n`，去重后只留一条。
       return llmResponse(
         JSON.stringify({
           version: 1,
@@ -1122,9 +1136,8 @@ describe("Agent memory 集中行为契约", () => {
     expect(conversation).toContain(
       'action: pinnedMessageIds.has(message.id) ? "pin_unpin" : "pin_create"',
     );
-    // The two agent entry points (full-page console + docked panel) share this
-    // component and must stay pure conversation surfaces — decision log and
-    // context recall browsing/editing live only in Settings → Memory now.
+    // 两个 Agent 入口（全页控制台与停靠面板）共用这个组件，它必须保持纯对话面；决策日志与上下文召回的
+    // 浏览、编辑现在只在 Settings → Memory 里。
     expect(conversation).not.toContain("<DecisionLog");
     expect(conversation).not.toContain("<ContextRecallControls");
     expect(memorySection).toContain("<DecisionLog");

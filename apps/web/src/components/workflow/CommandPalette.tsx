@@ -1,5 +1,22 @@
 "use client";
 
+/**
+ * 命令面板：项目内搜索加阶段快捷入口，打开后用键盘选目标。
+ *
+ * 数据通道：调用方给的 `open`/`projectId` → 本组件 → `api` →
+ * `GET /api/projects/[projectId]/workflow/search`（服务端 `lib/server/workflowGuide.ts`）→ 按 `kind` 分组渲染。
+ * 边界：检索、排序与每组条数上限都在服务端，本组件不过滤也不缓存结果；失败时只显示一句不可用。
+ * `recentItems` 由调用方提供，缺省时用内置的 6 个阶段入口。
+ * 不变量：
+ *   1. 搜索结果连同发起时的 `projectId` 和查询串一起存，只有两者都与当前状态一致才渲染——
+ *      防抖等待期间切换项目或继续输入时，旧响应不得落到新列表上；
+ *   2. 查询串 trim 后短于 `MIN_QUERY_LENGTH` 不发请求，并清掉上一条结果。
+ * 时序：输入停顿 `SEARCH_DEBOUNCE_MS` 才发请求；响应回来时若已被取消就丢弃，不写状态。
+ * 响应式：⌘K 键帽只在 `sm`（≥640px）以上显示，触屏没有物理键盘。
+ * 被 `apps/web/src/components/workflow/CommandPalette.test.tsx` 按源码文本扫描：必须保留
+ * `MIN_QUERY_LENGTH`、`SEARCH_DEBOUNCE_MS`、`workflow/search`、`window.setTimeout` 以及
+ * `event.key` 的 Escape、ArrowDown、ArrowUp 分支的调用形态。
+ */
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import type { WorkflowSearchItem, WorkflowSearchResult } from "@markartland/shared";
@@ -7,16 +24,27 @@ import { ArrowDown, ArrowUp, Command, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+/** 触发搜索的最短查询串长度（trim 后计，单位：字符）；更短只当作用户还没开始搜。 */
 export const MIN_QUERY_LENGTH = 2;
+/** 输入停顿时长，单位 ms；到点才发搜索请求，避免每个按键打一次服务端。 */
 export const SEARCH_DEBOUNCE_MS = 250;
 
+/** 未输入查询时展示的一条目标；调用方可用它放「最近访问」，缺省用内置阶段入口。 */
 export interface CommandPaletteRecentItem {
   id: string;
   title: string;
+  /** 次要说明，通常是路由路径；缺省时列表里只显示标题。 */
   subtitle?: string;
+  /** 阶段路由模板，形如 `/p/:projectId/novel`；跳转前才替换成真实项目 ID。 */
   route: string;
 }
 
+/**
+ * 命令面板主体：开关由 `open` 控制，打开时清空查询、重置选中项并把焦点交给输入框。
+ *
+ * 打开/关闭的快捷键（⌘/Ctrl+K）由父级布局注册，本组件不监听。`onNavigate` 在 `router.push` 之前调用，
+ * 供调用方记录「最近访问」；不传就只跳转。
+ */
 export function CommandPalette({
   projectId,
   open,
@@ -79,6 +107,7 @@ export function CommandPalette({
     [t],
   );
 
+  // 三种列表来源，按优先级取一个：有查询串看搜索结果，否则优先调用方给的最近目标，最后才是内置快捷入口。
   const displayItems =
     query.trim().length < MIN_QUERY_LENGTH
       ? recentItems.length > 0
@@ -134,6 +163,7 @@ export function CommandPalette({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      // 输入法组合期间（部分浏览器只报 keyCode 229）不处理快捷键，否则选词的回车会被当成「确认选中」。
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
         event.preventDefault();
@@ -157,6 +187,7 @@ export function CommandPalette({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, displayItems, selectedIndex, onOpenChange]);
 
+  /** 选中项落在当前项目里；模板里的项目 ID 只出现在 `/p/:projectId/` 前缀，替换时编码一次。 */
   function navigate(item: WorkflowSearchItem | CommandPaletteRecentItem) {
     onNavigate?.(item);
     router.push(item.route.replace("/p/:projectId/", `/p/${encodeURIComponent(projectId)}/`));
@@ -165,6 +196,7 @@ export function CommandPalette({
 
   if (!open) return null;
 
+  // 跨分组连续计数：上下键在 group 之间也能接着走，鼠标悬停用同一个序号改高亮。
   let flatIndex = 0;
   return (
     <div
@@ -268,6 +300,7 @@ export function CommandPalette({
   );
 }
 
+/** 分组标题的 i18n key；字典缺这个 key 时调用方回退显示 `kind` 原文。 */
 function groupLabelKey(kind: WorkflowSearchResult["kind"]): string {
   const keys: Record<WorkflowSearchResult["kind"], string> = {
     chapter: "workflowGuideSearchGroupChapters",
@@ -280,6 +313,12 @@ function groupLabelKey(kind: WorkflowSearchResult["kind"]): string {
   return keys[kind];
 }
 
+/**
+ * 一条结果行：最近目标与搜索结果共用同一套渲染。
+ *
+ * `selected` 由父级的键盘序号决定，鼠标悬停时通过 `onMouseEnter` 把序号挪过来，
+ * 鼠标和键盘共用同一处高亮，不会出现两个高亮。
+ */
 function SearchResultButton({
   item,
   selected,

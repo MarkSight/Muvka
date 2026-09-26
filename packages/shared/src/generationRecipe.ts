@@ -1,3 +1,4 @@
+/** 固定一次生成的输入版本、执行控制和输出规格，供提交与重试复用。 */
 import { z } from "zod";
 import { canonicalJsonStringify } from "./canonicalJson.js";
 import { defaultStableHash } from "./productionMedia.js";
@@ -5,9 +6,12 @@ import { defaultStableHash } from "./productionMedia.js";
 const NonEmptyTextSchema = z.string().trim().min(1);
 const MediaVersionIdSchema = NonEmptyTextSchema.max(128);
 
+/** 配方输出的模态；由该字段选择互斥的 image/video 输出结构。 */
 export const GenerationModalitySchema = z.enum(["image", "video"]);
+/** 控制解析器选择互斥图像或视频输出字段的联合类型。 */
 export type GenerationModality = z.infer<typeof GenerationModalitySchema>;
 
+/** 创建入口支持的生成模式；与 provider 专属子模式分开表达。 */
 export const CreationGenerationModeSchema = z.enum([
   "text",
   "first",
@@ -18,8 +22,10 @@ export const CreationGenerationModeSchema = z.enum([
   "extend",
   "regenerate",
 ]);
+/** 提交接口接受的请求模式类型，不含部署专用子模式。 */
 export type CreationGenerationMode = z.infer<typeof CreationGenerationModeSchema>;
 
+/** 素材在配方中的语义用途，用于能力校验而非文件格式判断。 */
 export const GenerationInputRoleSchema = z.enum([
   "first_frame",
   "last_frame",
@@ -28,22 +34,29 @@ export const GenerationInputRoleSchema = z.enum([
   "reference_audio",
   "edit_target",
 ]);
+/** 能力配置据此匹配各输入项的角色类型。 */
 export type GenerationInputRole = z.infer<typeof GenerationInputRoleSchema>;
 
 export const GenerationRecipeInputSchema = z
   .object({
     mediaVersionId: MediaVersionIdSchema,
     role: GenerationInputRoleSchema,
+    /** 输入的稳定顺序号；配方内不允许重复。 */
     ordinal: z.number().int().nonnegative(),
+    /** 面向人的素材说明，不参与素材身份判重。 */
     label: z.string().trim().min(1).max(160).optional(),
+    /** 提交时冻结的素材指纹，防止重试时悄悄换用新版本内容。 */
     frozenHash: NonEmptyTextSchema.max(128),
+    /** 限制素材可见范围的来源作用域，供执行层做授权校验。 */
     sourceScopeId: NonEmptyTextSchema.max(128).optional(),
   })
   .strict();
+/** 已固定媒体版本及其角色、顺序和内容指纹的输入项。 */
 export type GenerationRecipeInput = z.infer<typeof GenerationRecipeInputSchema>;
 
 export const ImageGenerationOutputSchema = z
   .object({
+    /** 单次请求生成的图片张数。 */
     count: z.number().int().min(1).max(8),
     aspect: NonEmptyTextSchema.max(32),
     resolution: NonEmptyTextSchema.max(32),
@@ -51,11 +64,14 @@ export const ImageGenerationOutputSchema = z
   })
   .strict();
 
+/** 视频输出帧率策略；provider_native 保留模型原生帧率。 */
 export const VideoFrameRatePolicySchema = z.enum(["provider_native", "24fps"]);
+/** 视频是否要求模型原生输出音轨。 */
 export const VideoAudioIntentSchema = z.enum(["silent", "native"]);
 
 export const VideoGenerationOutputSchema = z
   .object({
+    /** 请求目标视频时长，单位为整数秒。 */
     durationSec: z.number().int().min(1).max(300),
     aspect: z.union([NonEmptyTextSchema.max(32), z.literal("adaptive")]),
     resolution: NonEmptyTextSchema.max(32),
@@ -67,13 +83,18 @@ export const VideoGenerationOutputSchema = z
 
 export const GenerationRecipeControlsSchema = z
   .object({
+    /** 冻结的采样种子；省略时由提交方决定是否生成并保存。 */
     seed: z.number().int().min(0).max(4_294_967_295).optional(),
+    /** 是否允许 provider 改写或扩展提示词。 */
     promptEnhancement: z.boolean(),
+    /** 是否要求 provider 加水印。 */
     watermark: z.boolean().optional(),
+    /** 是否允许成本优先的生成路径。 */
     economyMode: z.boolean().optional(),
   })
   .strict();
 
+/** 目标选择策略；pinned 必须明确 provider 和模型，auto 交给排序器选择。 */
 export const GenerationRecipeSelectionSchema = z.discriminatedUnion("policy", [
   z
     .object({
@@ -123,6 +144,7 @@ const StructurallyValidGenerationRecipeSchema = z.discriminatedUnion("modality",
   VideoGenerationRecipeSchema,
 ]);
 
+/** 校验配方结构及输入角色与模式、模态之间的约束。 */
 export const GenerationRecipeSchema = StructurallyValidGenerationRecipeSchema.superRefine(
   (recipe, context) => {
     const ordinals = new Set<number>();
@@ -198,9 +220,10 @@ export const GenerationRecipeSchema = StructurallyValidGenerationRecipeSchema.su
     }
   },
 );
+/** 可重放的一次生成定义，包含固定输入、执行控制和目标输出。 */
 export type GenerationRecipe = z.infer<typeof GenerationRecipeSchema>;
 
-/** Parses, trims and orders inputs without changing their declared ordinals. */
+/** 校验并规范输入顺序；保留声明的 ordinal，确保同一配方可稳定序列化。 */
 export function normalizeGenerationRecipe(input: unknown): GenerationRecipe {
   const recipe = GenerationRecipeSchema.parse(input);
   return {
@@ -214,11 +237,12 @@ export function normalizeGenerationRecipe(input: unknown): GenerationRecipe {
   };
 }
 
+/** 生成与输入排列无关的规范 JSON，供指纹计算和变更比较使用。 */
 export function canonicalGenerationRecipe(input: unknown): string {
   return canonicalJsonStringify(normalizeGenerationRecipe(input));
 }
 
-/** Deterministic in-process fingerprint. Persistence owners may inject SHA-256. */
+/** 计算进程内确定性指纹；持久化层可注入 SHA-256 实现。 */
 export function generationRecipeFingerprint(
   input: unknown,
   hash: (canonical: string) => string = defaultStableHash,

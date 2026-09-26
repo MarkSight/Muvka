@@ -1,3 +1,19 @@
+/**
+ * 剧集连续性绑定（`episodeCharacterBindings`）与角色有效视觉绑定的命令与查询口。
+ *
+ * 数据通道：剧集行的连续性策略 + 故事板的显式关联行 → 本模块解析出「某角色在某集、
+ * 某分镜用哪张图」→ 生成侧消费。
+ * 解析顺序固定：故事板覆盖 → 剧集绑定 → 基础资产自身。只认规范化的关联行，不解析提示
+ * 词文本，也不去挑「看起来像」的衍生资产。
+ * 隔离：查询一律带 `projectId`，剧集、角色、衍生资产、故事板逐个按项目校验；查不到就是
+ * 查不到，不区分「不存在」与「属于别的项目」。绑定写入失败用 `invalid_relation`，
+ * 解析失败用 `reference_unavailable`。
+ * 不变量：绑定是显式关联行——用量挂在关联行上，绝不在可复用资产内部自动选项目；
+ * 剧集+角色只有一行绑定（唯一索引 `ecb_episode_character_unique`）。
+ * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：本文件是
+ * `episodeCharacterBindings` 的唯一 command/query owner，注释里不得出现调用形态的表写入。
+ */
+
 import {
   type MarkArtLandDb,
   assets,
@@ -26,8 +42,10 @@ import {
   domainSuccess,
 } from "./contracts";
 
+/** 非空 id 字符串；zod 报错时由 {@link invalidInput} 转成 `invalid_input`。 */
 const IdSchema = z.string().trim().min(1);
 
+/** 更新剧集连续性设置的入参；`policy` 与 `enforcement` 至少要给一个。 */
 export const UpdateEpisodeContinuityInputSchema = z
   .object({
     scriptEpisodeId: IdSchema,
@@ -39,6 +57,7 @@ export const UpdateEpisodeContinuityInputSchema = z
     message: "policy or enforcement is required",
   });
 
+/** 写入一条剧集角色绑定的入参；`boundAssetKind` 决定 `boundAssetId` 指向哪张表。 */
 export const EpisodeCharacterBindingInputSchema = z
   .object({
     scriptEpisodeId: IdSchema,
@@ -48,9 +67,15 @@ export const EpisodeCharacterBindingInputSchema = z
   })
   .strict();
 
+/** {@link updateEpisodeContinuity} 的入参类型。 */
 export type UpdateEpisodeContinuityInput = z.infer<typeof UpdateEpisodeContinuityInputSchema>;
+/** {@link upsertEpisodeCharacterBinding} 与删除命令共用的入参类型。 */
 export type EpisodeCharacterBindingInput = z.infer<typeof EpisodeCharacterBindingInputSchema>;
 
+/**
+ * 兜底建绑定的入参：`characterAssetId` 与 `characterName` 必须且只能给一个
+ * （给 id 直接绑定，给名字走别名解析）；两个都不给或都给都算非法输入。
+ */
 export const BootstrapEpisodeCharacterBindingInputSchema = z
   .object({
     scriptEpisodeId: IdSchema,
@@ -65,6 +90,7 @@ export const BootstrapEpisodeCharacterBindingInputSchema = z
     { message: "exactly one of characterAssetId or characterName is required" },
   );
 
+/** 解析有效绑定的入参；`storyboardId` 给了才看分镜级覆盖。 */
 export const ResolveEffectiveCharacterBindingInputSchema = z
   .object({
     scriptEpisodeId: IdSchema,
@@ -73,11 +99,13 @@ export const ResolveEffectiveCharacterBindingInputSchema = z
   })
   .strict();
 
+/** 有效绑定来自哪一层：分镜覆盖 / 剧集绑定 / 基础资产自身。 */
 export type EffectiveCharacterBindingSource =
   | "storyboard_override"
   | "episode_binding"
   | "base_asset";
 
+/** 解析结果：用哪张图、来自哪一层，以及这张图有没有登记内容哈希。 */
 export interface EffectiveCharacterBinding {
   scriptEpisodeId: string;
   characterAssetId: string;
@@ -85,11 +113,17 @@ export interface EffectiveCharacterBinding {
   effectiveAssetId: string;
   source: EffectiveCharacterBindingSource;
   imagePath: string;
-  /** Present when the image is registered in immutable media versions. */
+  /** 图片在不可变媒体版本里登记过时才有；null = 只有图、没有可校对的哈希。 */
   contentHash: string | null;
+  /** `image_only` 表示没有哈希，下游不能拿它做内容比对。 */
   contentAvailability: "image_and_hash" | "image_only";
 }
 
+/**
+ * 有效绑定的解析结果。刻意不走 `contracts.ts` 的 `DomainResult`：这两个 code
+ * （`ambiguous_binding`、`reference_unavailable`）表达的是「解析不出来」，
+ * 与命令流的写入失败不是一回事，而且这里的失败一律不可重试。
+ */
 export type EffectiveCharacterBindingResult =
   | {
       ok: true;
@@ -104,6 +138,7 @@ export type EffectiveCharacterBindingResult =
       details?: Record<string, unknown>;
     };
 
+/** 构造解析失败结果；`retryable` 恒为 false——重试同一份数据结果不会变。 */
 function bindingFailure(
   code: "ambiguous_binding" | "reference_unavailable",
   message: string,
@@ -118,25 +153,30 @@ function bindingFailure(
   };
 }
 
+/** 剧集连续性视图：策略、执行档位、行版本与该剧集的全部绑定行。 */
 type EpisodeContinuityView = {
   scriptEpisodeId: string;
   policy: z.infer<typeof ContinuityPolicy>;
   enforcement: z.infer<typeof ContinuityEnforcement>;
+  /** `scriptEpisodes.version`，乐观并发用。 */
   version: number;
   bindings: (typeof episodeCharacterBindings.$inferSelect)[];
 };
 
+/** 取上下文里的项目 id：缺失或空白返回 `invalid_input` 失败。 */
 function projectIdFrom(context: OperationContext): DomainFailure | string {
   const parsed = IdSchema.safeParse(context.projectId);
   return parsed.success ? parsed.data : domainFailure("invalid_input", "projectId is required");
 }
 
+/** 把 zod 校验错误转成 `invalid_input`，`details` 带按字段展开的错误信息。 */
 function invalidInput(error: z.ZodError) {
   return domainFailure("invalid_input", "Invalid continuity input", {
     details: error.flatten(),
   });
 }
 
+/** 按项目 + 剧集 id 查剧集；项目条件即隔离边界，跨项目的 id 查不到。 */
 function findEpisode(db: MarkArtLandDb, projectId: string, scriptEpisodeId: string) {
   return db
     .select()
@@ -145,6 +185,7 @@ function findEpisode(db: MarkArtLandDb, projectId: string, scriptEpisodeId: stri
     .get();
 }
 
+/** 按项目 + 资产 id 查角色资产；额外要求 `type = 'character'`，避免拿别的资产当角色。 */
 function findProjectCharacter(db: MarkArtLandDb, projectId: string, characterAssetId: string) {
   return db
     .select()
@@ -159,6 +200,14 @@ function findProjectCharacter(db: MarkArtLandDb, projectId: string, characterAss
     .get();
 }
 
+/**
+ * 按图片路径查它的内容哈希。
+ *
+ * 同一路径可能落在多行媒体版本上（去重键是 owner + 内容指纹，不含路径；不同用户可以
+ * 各自登记同一个文件），若这些行的 sha256 不一致就无法判断图到底是哪一份，返回 null 表示
+ * 「拿不到可信哈希」；没登记过同样返回 null，调用方据此把 `contentAvailability` 标成
+ * `image_only`。
+ */
 function imageHash(db: MarkArtLandDb, imagePath: string): string | null {
   const rows = db
     .select({ sha256: mediaAssetVersions.sha256 })
@@ -169,6 +218,10 @@ function imageHash(db: MarkArtLandDb, imagePath: string): string | null {
   return hashes.length === 1 ? (hashes[0] ?? null) : null;
 }
 
+/**
+ * 组装解析成功结果；图片路径为空（去空白后）返回 `reference_unavailable`。
+ * `details` 带上角色、生效资产与来源层级，供调用方定位是哪一层缺图。
+ */
 function effectiveBindingSuccess(
   db: MarkArtLandDb,
   input: {
@@ -208,7 +261,13 @@ function effectiveBindingSuccess(
   };
 }
 
-/** Read the normalized episode policy and its complete binding set. */
+/**
+ * 读某剧集的连续性策略、执行档位与全部绑定行（只读）。
+ *
+ * 隔离：剧集与绑定行都按 `projectId` 过滤，跨项目的 id 返回 `not_found`。
+ * 库里存的策略字符串过不了 zod 时返回 `operation_failed`，不猜默认值——
+ * 说明数据被写坏了，需要人工处理。
+ */
 export function getEpisodeContinuity(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -244,7 +303,15 @@ export function getEpisodeContinuity(
   });
 }
 
-/** Idempotently update episode-level policy with optimistic concurrency. */
+/**
+ * 幂等更新剧集级连续性设置，带乐观并发。
+ *
+ * 必须显式给 `context.expectedVersion`（否则 `invalid_input`），且要与库里版本一致，
+ * 否则 `version_conflict`（可重试，`details.currentVersion` 给出当前版本）。
+ * 两个字段都没变时直接回读视图并标 `reused: true`，不写库也不涨版本。
+ * 写时把版本号 +1 并在 `where` 里再比一次版本，挡住并发写入；更新失败同样返回
+ * `version_conflict`。
+ */
 export function updateEpisodeContinuity(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -306,9 +373,13 @@ export function updateEpisodeContinuity(
 }
 
 /**
- * Bind one base character to itself or to a variation derived from that exact
- * base. Repeating an identical command is a no-op; changing the target updates
- * the existing episode/character row instead of creating a duplicate.
+ * 把一个基础角色绑定到它自己，或绑定到由它派生出来的某个衍生资产。
+ *
+ * 校验链：剧集、基础角色都必须属于当前项目；`boundAssetKind` 为 `asset` 时绑定的必须是
+ * 角色自身，为 `derived_asset` 时该衍生资产的 `baseAssetId` 必须就是这个角色
+ * （不允许跨角色借用衍生资产）。任一不满足返回 `invalid_relation`。
+ * 幂等：重复同一条命令直接返回现有行；换目标时按「剧集+角色」唯一键原地更新，
+ * 不新增第二行。
  */
 export function upsertEpisodeCharacterBinding(
   db: MarkArtLandDb,
@@ -401,9 +472,12 @@ export function upsertEpisodeCharacterBinding(
 }
 
 /**
- * Resolve one character's effective visual binding without mutating it.
- * Normalized storyboard joins are the only shot-level override source; the
- * function never parses prompt text or picks a visually similar variation.
+ * 解析某个角色在某集（可选某分镜）的实际用图，只读、不改任何绑定。
+ *
+ * 解析顺序：故事板的显式关联行（唯一的镜头级覆盖来源）→ 剧集绑定 → 基础资产自身。
+ * 不解析提示词文本，也不去挑「视觉上相似」的衍生资产。
+ * 失败语义：`ambiguous_binding` 表示同一角色匹配到多个覆盖/绑定（数据冲突，需要人工清理）；
+ * `reference_unavailable` 表示前置条件不满足或目标层没有可用图片。
  */
 export function resolveEffectiveCharacterBinding(
   db: MarkArtLandDb,
@@ -452,6 +526,8 @@ export function resolveEffectiveCharacterBinding(
         ),
       )
       .all();
+    // 故事板覆盖只看显式关联行里 kind 为 derived_asset 的那些，再逐个确认它确实派生自
+    // 这个角色；关联到别的角色的行在这里被淘汰，不参与歧义判定。
     const overrides = overrideRefs.flatMap((reference) => {
       const derived = db
         .select()
@@ -505,6 +581,7 @@ export function resolveEffectiveCharacterBinding(
     );
   }
   const binding = bindings[0];
+  // 剧集绑定的目标同样要确认派生关系与项目归属，写坏的行按「取不到图」处理。
   if (binding?.boundAssetKind === "derived_asset") {
     const derived = db
       .select()
@@ -547,8 +624,12 @@ export function resolveEffectiveCharacterBinding(
 }
 
 /**
- * Add a conservative base→self episode binding. Name/alias lookup must resolve
- * to exactly one project character; an existing user binding is preserved.
+ * 兜底建一条「基础角色指向自己」的剧集绑定，只在没有现成绑定时才动手。
+ *
+ * 只认保守结果：给名字时先做别名解析，命中多个角色返回 `ambiguous_binding`，一个都没命中
+ * 返回 `reference_unavailable`——不会为了「看起来像」而自动建资产。
+ * 已有绑定（多半是用户自己设的）一律保留，只在确实缺行时才补；返回值里
+ * `reused: true` 表示原本就有绑定。
  */
 export function bootstrapEpisodeCharacterBinding(
   db: MarkArtLandDb,
@@ -632,7 +713,12 @@ export function bootstrapEpisodeCharacterBinding(
   return resolved.ok ? { ...resolved, reused: existing !== undefined } : resolved;
 }
 
-/** Removing an already absent binding is a successful idempotent no-op. */
+/**
+ * 删除一条剧集角色绑定；本来就不存在也算成功（幂等）。
+ *
+ * 剧集必须属于当前项目（否则 `invalid_relation`）；删除条件带 `projectId`，
+ * 删不到行时 `count: 0` 且不做变更通知。
+ */
 export function deleteEpisodeCharacterBinding(
   db: MarkArtLandDb,
   context: OperationContext,

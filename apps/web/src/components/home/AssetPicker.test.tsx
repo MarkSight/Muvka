@@ -49,7 +49,7 @@ describe("AssetPicker tabs (D-014)", () => {
     for (const tab of ["private", "project"]) {
       expect(html).toContain(`data-asset-tab="${tab}"`);
     }
-    // 20260925: the upload and this-session tabs are gone.
+    // 20260925：上传页签与「本次会话」页签已移除。
     expect(html).not.toContain('data-asset-tab="upload"');
     expect(html).not.toContain('data-asset-tab="session"');
     expect(html).toContain('data-asset-tab="private" aria-pressed="true"');

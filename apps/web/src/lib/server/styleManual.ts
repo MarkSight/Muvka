@@ -1,15 +1,31 @@
+/**
+ * 风格手册的解析 owner：把项目的 artStyle 映射到内置 `style-*` 技能包，并从包里抽出各层提示词素材
+ * ——对象小节（角色/场景/道具及其衍生）、视频视觉风格标签、模式B 质量锁锚点、导演风格片段。
+ *
+ * 数据通道：`projects.artStyle` 与技能库里的 `style-*` SKILL.md → 本模块 → 生成派发
+ * （`promptInjectionPolicy`）、视频与提示词 worker。
+ * 边界：只读、不写库、不改技能包；包内容归技能库 owner（`packages/skills/library/**`）。
+ * 包的结构契约：一个 `style-*` 包由若干子技能拼成，子技能用独立 frontmatter 块分隔，块里的
+ * `name: art_character` 这类 id 是机器稳定的分节依据；标题文字会漂移，只作为兜底。
+ * 契约测试：`apps/web/src/lib/server/styleManualContract.test.ts` 对每个内置包断言对象小节抽得出来
+ * 且不等于整包、两行视频标签齐全、正负锚点成对——改解析器或改包之前先跑它。
+ * 历史：2026-09-05 某风格包的 prelude 混入受众说明、场景/道具目录与排期章节，与角色小节互相稀释，
+ * 出图背景不干净、视图数量漂移 → 已删除那五个章节；
+ * 见 docs/fixlog/20260905-角色三视图与风格锚定丢失.md。
+ */
 import { type MarkArtLandDb, directorStyles, projects } from "@markartland/db";
 import { DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
 import { eq } from "drizzle-orm";
 import { skillSource } from "./skills";
 
+/** 风格手册里可抽取的资产类型；衍生小节按同类型的 `_derivative` 变体处理。 */
 export type ArtManualAssetType = "character" | "scene" | "prop";
 
-/** Loosely compare identifiers across the artStyle ↔ skill-name slug gap
- * (e.g. "2d_flat_design" vs "style-2-d-flat-design"): drop everything but
- * lowercase letters and digits so separator/hyphenation differences vanish. */
+/** 宽松比较标识符与技能名 slug（例如 `2d_flat_design` 对 `style-2-d-flat-design`）：
+ * 只留小写字母与数字，分隔符与连字符差异因此消失。 */
 const normalize = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
+/** 每种资产类型的基准小节与衍生小节标题正则：中英文两种标题都认，英文侧用否定前瞻排除衍生标题。 */
 const MANUAL_HEADINGS: Record<ArtManualAssetType, { base: RegExp; derivative: RegExp }> = {
   character: {
     base: /人物基础形象生成|人物(?:基础)?形象生成|角色(?:基础)?形象生成|art[_ -]?character(?![_ -]?derivative)/i,
@@ -25,30 +41,27 @@ const MANUAL_HEADINGS: Record<ArtManualAssetType, { base: RegExp; derivative: Re
   },
 };
 
+/** 任一对象手册标题（含衍生）；用来切出 prelude 与目标小节的边界，缺一类就会切错到别的小节。 */
 const ANY_MANUAL_HEADING =
   /人物基础形象生成|人物(?:基础)?形象生成|角色(?:基础)?形象生成|人物衍生资产生成|角色衍生资产生成|道具图像生成|道具(?:设定)?图|道具衍生(?:状态|资产)?生成|场景图(?:像)?生成|场景主视图|场景衍生资产生成|art[_ -]?(?:character|prop|scene)/i;
 
-/** Inner sub-skill frontmatter marker, e.g. `name: art_character`. The bundled
- * `style-*` pack concatenates several sub-skill SKILL.md files; only the pack's
- * own leading frontmatter is stripped at load, so each sub-skill's frontmatter
- * survives verbatim inside the instructions body. These `name:` ids are
- * machine-stable, so sectioning by them is immune to the Chinese-heading drift
- * that silently breaks the regex fallback (see {@link extractArtManualSection}). */
+/** 子技能 frontmatter 里的 `name: art_character` 标记。合并后的 `style-*` 包把多份子技能 SKILL.md
+ * 拼在一起，加载时只剥掉包自己开头那一段 frontmatter，子技能的 frontmatter 会原样留在正文里。
+ * 这些 `name:` id 是机器稳定的，按它们分节不怕中文标题漂移（标题漂移会静默毁掉正则兜底，
+ * 见 {@link extractArtManualSection}）。 */
 const FRONTMATTER_NAME_RE = /^name:\s*([A-Za-z0-9_]+)\s*$/;
 
+/** 一处子技能 frontmatter 块：名字、包围 fence 的行号与正文起始行号。 */
 type FrontmatterBlock = { name: string; fmOpen: number; contentStart: number };
 
-/** Locate every inner sub-skill frontmatter block in the (scaffolding-stripped)
- * pack body, in document order. A block is a `name:` line wrapped in a `---`
- * fence whose other lines are all `key:` fields. */
+/** 按文档顺序找出正文里所有子技能 frontmatter 块：`name:` 行被 `---` fence 包住，其余行都是 `key:` 字段。 */
 function frontmatterBlocks(lines: string[]): FrontmatterBlock[] {
   const blocks: FrontmatterBlock[] = [];
   for (let i = 0; i < lines.length; i += 1) {
     const match = (lines[i] ?? "").match(FRONTMATTER_NAME_RE);
     if (!match) continue;
 
-    // Opening fence: the nearest preceding lone `---`, reachable across only
-    // blank lines and other `key:` frontmatter fields.
+    // 起始 fence：往上找最近的独立 `---`，中间只允许空行和其他 `key:` frontmatter 字段。
     let open = -1;
     for (let j = i - 1; j >= 0; j -= 1) {
       const text = (lines[j] ?? "").trim();
@@ -60,7 +73,7 @@ function frontmatterBlocks(lines: string[]): FrontmatterBlock[] {
     }
     if (open < 0) continue;
 
-    // Closing fence: the next lone `---` after the name line.
+    // 结束 fence：`name:` 行之后的第一个独立 `---`。
     let close = -1;
     for (let j = i + 1; j < lines.length; j += 1) {
       const text = (lines[j] ?? "").trim();
@@ -77,10 +90,8 @@ function frontmatterBlocks(lines: string[]): FrontmatterBlock[] {
   return blocks;
 }
 
-/** Section a frontmatter-convention pack (one that carries `name: art_*`
- * sub-skill markers) by those markers. Returns null when the pack does not use
- * this convention or has no block for the requested type, so the caller can
- * fall back to heading-based extraction. */
+/** 按 frontmatter 标记给包分节（包带 `name: art_*` 标记时）。包不用这套约定、或没有请求类型的块时
+ * 返回 `null`，让调用方退回按标题抽取。返回 prelude 加目标小节正文，用 `---` 分隔。 */
 export function extractFrontmatterManual(
   lines: string[],
   type: ArtManualAssetType,
@@ -105,24 +116,21 @@ export function extractFrontmatterManual(
   return [prelude, section].filter(Boolean).join("\n\n---\n\n");
 }
 
+/** 取 markdown 一到三级标题的文本；不是标题行返回 `null`。 */
 function headingLine(line: string): string | null {
   const match = line.match(/^#{1,3}\s+(.+?)\s*$/);
   return match?.[1] ?? null;
 }
 
-/** A markdown code-fence delimiter (```), which some packs wrap anchor values
- * in. Such a line is never itself a prompt value. */
+/** markdown 代码围栏（```）分隔行；有些包把锚点值包在围栏里，围栏行本身不是提示词值。 */
 function isFence(trimmed: string): boolean {
   return /^`{3,}/.test(trimmed);
 }
 
 /**
- * Drop the agent-facing scaffolding the bundled SKILL.md carries for the
- * orchestration agent — the `## Tool Mapping` table (legacy → core tool names)
- * and the workspace-state notes that follow it. The image-prompt model only
- * needs the visual bible (the imported `prefix.md` never includes this), so it is
- * removed before the manual becomes a system prompt. Idempotent: a pack without
- * the block is returned unchanged.
+ * 去掉包里面向编排 agent 的脚手架：`## Tool Mapping` 表（旧工具名 → 核心工具名）及其后的
+ * workspace 状态说明。图像提示词模型只需要视觉规范，所以这段在手册变成 system prompt 之前删除。
+ * 幂等：没有该段的包原样返回。
  */
 export function stripAgentScaffolding(pack: string): string {
   const lines = pack.split(/\r?\n/);
@@ -139,12 +147,12 @@ export function stripAgentScaffolding(pack: string): string {
 }
 
 /**
- * Extract the imported per-object visual manual from a bundled style
- * skill. The imported skills concatenate global style rules, asset manuals,
- * and director/storyboard manuals into one file, while the reference flow passes only
- * `art_character` / `art_scene` / `art_prop` to the LLM. Keeping the global
- * prelude and one matching section avoids cross-contamination between
- * character sheets, prop sheets, scene images, and storyboard rules.
+ * 从内置风格包里抽出单个对象的视觉手册，返回「全局 prelude + 命中对象小节」两段。
+ *
+ * 包里拼着全局风格规则、各对象手册与导演/分镜手册，而一次生成只该拿目标类型的那一段；
+ * 保留 prelude 是为了带全局身份与约束，只保留一个小节是避免角色表、道具表、场景图与分镜规则
+ * 互相污染。找不到目标小节返回空串——调用方据此阻断执行，不回退整包（2026-06-22 的修复：整包
+ * 回退会让模型在「不报错」的情况下按错误规则生成）。
  */
 export function extractArtManualSection(
   pack: string,
@@ -154,9 +162,8 @@ export function extractArtManualSection(
   const cleaned = stripAgentScaffolding(pack);
   const lines = cleaned.split(/\r?\n/);
 
-  // Prefer the machine-stable `name: art_*` sub-skill markers when the pack uses
-  // them — heading text drifts (e.g. "通用角色四视图标准手册" never matches the
-  // character regex), but the frontmatter id does not.
+  // 优先用机器稳定的 `name: art_*` 子技能标记：标题会漂（例如「通用角色四视图标准手册」匹配不上
+  // 角色正则），frontmatter id 不会。
   const byMarker = extractFrontmatterManual(lines, type, derivative);
   if (byMarker) return byMarker;
 
@@ -173,6 +180,7 @@ export function extractArtManualSection(
 
   if (start < 0) return "";
 
+  // prelude 从第一个对象手册标题起算：只保留全局身份与约束，后面的对象小节不互相污染。
   let firstManual = start;
   for (let i = 0; i < start; i += 1) {
     const heading = headingLine(lines[i] ?? "");
@@ -183,6 +191,7 @@ export function extractArtManualSection(
   }
 
   let end = lines.length;
+  // 下一个对象手册标题即目标小节结束，之后的规则属于别的对象类型。
   for (let i = start + 1; i < lines.length; i += 1) {
     const heading = headingLine(lines[i] ?? "");
     if (heading && ANY_MANUAL_HEADING.test(heading)) {
@@ -196,9 +205,11 @@ export function extractArtManualSection(
   return [prelude, section].filter(Boolean).join("\n\n---\n\n");
 }
 
-/** Extract one machine-named section from a bundled style pack.
- * Unlike the old heading fallback, failure is explicit and never returns the
- * whole pack, preventing unrelated object rules from entering a prompt. */
+/**
+ * 按机器名从内置风格包里抽一个小节：按 `names` 顺序取第一个存在的 frontmatter 块正文。
+ *
+ * 与旧的标题兜底不同，失败是显式的：返回 `null`，绝不返回整包，避免无关对象规则进入提示词。
+ */
 export function extractNamedStyleSection(pack: string, names: string[]): string | null {
   const cleaned = stripAgentScaffolding(pack);
   const lines = cleaned.split(/\r?\n/);
@@ -219,13 +230,11 @@ export function extractNamedStyleSection(pack: string, names: string[]): string 
 }
 
 /**
- * The full per-style art manual for a project's art style — i.e. the matching
- * `style-*` skill pack's instructions. This is the "visual manual" that
- * external reference loads via getArtPrompt(artStyle, "art_skills", …) and feeds to the
- * model as the system prompt when polishing an asset's image prompt.
+ * 项目 artStyle 对应的整份风格手册，即匹配上的 `style-*` 技能包的 instructions，
+ * 打磨资产提示词时作为 system prompt 的主体。
  *
- * Returns null when the project has no art style or no pack matches, in which
- * case callers fall back to the unpolished prompt.
+ * 匹配靠 `normalize` 忽略分隔符差异（`artStyle` 与技能名去掉 `style-` 前缀后比较）；
+ * 项目没有 artStyle 或没有包匹配时返回 `null`，调用方退回未经打磨的提示词。
  */
 export function styleManualForProject(db: MarkArtLandDb, projectId: string): string | null {
   const project = db
@@ -246,6 +255,10 @@ export function styleManualForProject(db: MarkArtLandDb, projectId: string): str
   return null;
 }
 
+/**
+ * 项目 + 资产类型的对象手册；同 {@link styleManualForProject} 一样，`null` 表示没有可用手册
+ * （没有 artStyle、没有匹配的包，或包里抽不出该小节）。
+ */
 export function artManualForProject(
   db: MarkArtLandDb,
   projectId: string,
@@ -256,10 +269,11 @@ export function artManualForProject(
   return pack ? extractArtManualSection(pack, type, derivative) : null;
 }
 
-/** The delivery aspect ratio for a project's final frames and videos. Stored on
- * the project at creation (and surfaced in the UI), but until now never threaded
- * into generation. Falls back to the product default so a blank value never
- * silently becomes the provider's 16:9. */
+/**
+ * 项目成片与视频的画幅，来源是项目创建时存的 `videoRatio`（界面也会展示）。
+ *
+ * 空白值回退到产品默认 `DEFAULT_VIDEO_RATIO`，不让空串悄悄变成 provider 的 16:9 默认。
+ */
 export function projectVideoRatio(db: MarkArtLandDb, projectId: string): string {
   const project = db
     .select({ videoRatio: projects.videoRatio })
@@ -270,18 +284,13 @@ export function projectVideoRatio(db: MarkArtLandDb, projectId: string): string 
 }
 
 /**
- * The project art style's MANDATORY video visual-style tags — the visual-bible
- * layer the imported reference injects into every storyboard-frame and video prompt to anchor
- * the look (e.g. live-action "real human actors photography … non-CGI
- * non-rendered" vs "90s Japanese anime, hand-drawn cel animation …"). Without
- * these the image/video model drifts to its default (cartoon) even on a
- * live-action project.
+ * 项目画风强制带上的视频视觉风格标签——视觉规范里注入每一条分镜帧与视频提示词的那一层
+ * （写实项目是「真人实拍、非 CGI 渲染」，90 年代动画项目是手绘赛璐璐等）。没有它，
+ * 图片/视频模型会漂到自己的默认风格（卡通），即使项目是写实向。
  *
- * Parsed from the `# 视频提示词 · 视觉风格约束` section of the project's bundled
- * `style-*` pack: the backtick-wrapped tag strings of the universal-English row
- * (`通用多参模式（英文）`) and the Seedance Chinese row (`Seedance 2.0（中文）`).
- * Returns nulls when no pack/section matches; `styleManualForProject` already
- * substitutes the default pack for an empty artStyle.
+ * 从项目风格包的 `# 视频提示词 · 视觉风格约束` 小节解析：通用英文行（`通用多参模式（英文）`）
+ * 与 Seedance 中文行（`Seedance 2.0（中文）`）里的反引号包裹标签串。
+ * 包或小节缺失时返回 `null`；artStyle 为空时 `styleManualForProject` 已经回退到默认包。
  */
 export function artStyleVideoTags(
   db: MarkArtLandDb,
@@ -291,9 +300,8 @@ export function artStyleVideoTags(
   return parseArtStyleVideoTags(pack);
 }
 
-/** Pure parser behind {@link artStyleVideoTags}: extract the mandatory video
- * visual-style tags from a raw `style-*` pack. Exposed so the pack contract
- * test can assert every shipped pack yields both tag rows. */
+/** {@link artStyleVideoTags} 的纯解析器：从原始 `style-*` 包文本里取两行标签，包或行缺失返回 `null`。
+ * 独立导出是为了让包契约测试能对每个发行包断言两行标签都存在。 */
 export function parseArtStyleVideoTags(pack: string | null): {
   english: string | null;
   seedanceCn: string | null;
@@ -312,7 +320,7 @@ export function parseArtStyleVideoTags(pack: string | null): {
   }
   if (start < 0) return empty;
 
-  // Stop at the next heading so we only read this section's table.
+  // 到下一个标题为止，只读本小节的表格。
   let end = lines.length;
   for (let i = start + 1; i < lines.length; i += 1) {
     if (headingLine(lines[i] ?? "")) {
@@ -321,6 +329,7 @@ export function parseArtStyleVideoTags(pack: string | null): {
     }
   }
 
+  /** 在 `[start, end)` 内找第一行匹配 `label` 的行，取它反引号里的内容。 */
   const tagFromRow = (label: RegExp): string | null => {
     for (let i = start + 1; i < end; i += 1) {
       const line = lines[i] ?? "";
@@ -338,21 +347,17 @@ export function parseArtStyleVideoTags(pack: string | null): {
 }
 
 /**
- * The project art style's storyboard-frame anchors — the richer visual-bible
- * layer the imported `director_storyboard` skill injects into every final frame
- * (beyond the thin `art_storyboard_video` tag line):
+ * 项目画风的分镜帧锚点——比那行 `art_storyboard_video` 标签更厚的视觉规范层，
+ * 由 `director_storyboard` 技能注入每张最终帧。
  *
- * - `positive`: the English mode-B "quality lock" anchor (e.g. live-action:
- *   `live-action cinematic photography, real human skin texture … no UI
- *   elements`; 90s anime: `high-quality 90s anime style, clear line art …`).
- *   Appended to the frame prompt to pin the medium and quality.
- * - `negative`: the English mode-B negative template (`no 3D render, no CGI, no
- *   2D cartoon, no anime …`). The strongest lever against style drift; only
- *   reaches providers that accept a negative prompt (ComfyUI, some video APIs).
+ * - `positive`：英文模式B 质量锁锚点（写实类是 `live-action cinematic photography` 加真人皮肤
+ *   质感等；90 年代动画类是 `high-quality 90s anime style` 加清晰线稿等），拼到帧提示词里
+ *   钉住介质与品质。
+ * - `negative`：英文模式B 负向模板（`no 3D render, no CGI` 等）。对风格漂移最有效的杠杆；
+ *   只有接受 negative prompt 的 provider（ComfyUI 与部分视频 API）用得上。
  *
- * Parsed from the pack's `固定风格锚定词` (quality-lock `模式B（英文）——默认：`
- * row) and `负向词模板` (`模式B（英文）：` row). Returns nulls when the pack or a
- * section is missing.
+ * 从包里的 `固定风格锚定词`（质量锁 `模式B（英文）——默认：` 行）与 `负向词模板`（`模式B（英文）：` 行）
+ * 解析；包或对应小节缺失时返回 `null`。
  */
 export function artStyleAnchors(
   db: MarkArtLandDb,
@@ -362,9 +367,8 @@ export function artStyleAnchors(
   return parseArtStyleAnchors(pack);
 }
 
-/** Pure parser behind {@link artStyleAnchors}: extract the mode-B English
- * quality-lock positive anchor and negative template from a raw `style-*` pack.
- * Exposed so the pack contract test can assert every shipped pack yields both. */
+/** {@link artStyleAnchors} 的纯解析器：从原始 `style-*` 包文本取模式B 正向锚点与负向模板。
+ * 独立导出是为了让包契约测试能对每个发行包断言两者都存在。 */
 export function parseArtStyleAnchors(pack: string | null): {
   positive: string | null;
   negative: string | null;
@@ -373,8 +377,7 @@ export function parseArtStyleAnchors(pack: string | null): {
   if (!pack) return empty;
   const lines = pack.split(/\r?\n/);
 
-  // The non-empty line following the first line matching `marker`, optionally
-  // only searching at/after the line matching `after`.
+  // 取匹配 `marker` 的行之后第一个非空行；给了 `after` 时只从匹配 `after` 的那行开始找。
   const lineAfter = (marker: RegExp, after?: RegExp): string | null => {
     let from = 0;
     if (after) {
@@ -386,17 +389,16 @@ export function parseArtStyleAnchors(pack: string | null): {
       if (!marker.test(lines[i] ?? "")) continue;
       for (let j = i + 1; j < lines.length; j += 1) {
         const text = (lines[j] ?? "").trim();
-        if (!text || isFence(text)) continue; // some packs wrap the value in ```…```
+        if (!text || isFence(text)) continue; // 有些包把值包在 ``` 里
         return text;
       }
     }
     return null;
   };
 
-  // The English mode-B default quality-lock anchor. Two authored layouts exist:
-  //   A) one line "模式B（英文）——默认：" then the value (most packs)
-  //   B) a "模式B（英文）" heading, then a "默认…：" label line, then the value
-  //      (e.g. mature-urban-romance: "### 模式B（英文）" / "默认：" / value)
+  // 英文模式B 默认质量锁锚点；发行包里有两种排版：
+  //   A) 一行「模式B（英文）——默认：」后面跟值（多数包）
+  //   B) 「模式B（英文）」标题 + 一行「默认…：」标签 + 值（如 mature-urban-romance 包）
   const positive = lineAfter(/模式B（英文）\s*[—-]+\s*默认\s*[:：]/) ?? modeBDefaultPositive(lines);
 
   return {
@@ -405,17 +407,16 @@ export function parseArtStyleAnchors(pack: string | null): {
   };
 }
 
-/** Layout B of the mode-B default positive anchor: a standalone `模式B（英文）`
- * marker (often a `### ` heading), followed by a `默认…：` label line, followed
- * by the English anchor value. Skips the negative marker (`模式B（英文）：`). */
+/** 模式B 默认正向锚点的排版 B：独立的 `模式B（英文）` 标记（常是 `### ` 标题）+ 一行 `默认…：`
+ * 标签 + 英文锚点值。要跳过负向标记 `模式B（英文）：`，那不是排版标题。 */
 function modeBDefaultPositive(lines: string[]): string | null {
   for (let i = 0; i < lines.length; i += 1) {
     const head = (lines[i] ?? "").trim();
     if (!/模式B（英文）/.test(head)) continue;
-    if (/模式B（英文）\s*[:：]/.test(head)) continue; // negative marker, not a mode heading
+    if (/模式B（英文）\s*[:：]/.test(head)) continue; // 这是负向标记，不是排版标题
     for (let j = i + 1; j < lines.length; j += 1) {
       const label = (lines[j] ?? "").trim();
-      if (/^(模式|负向词模板|#{1,6}\s)/.test(label)) break; // next block — no default here
+      if (/^(模式|负向词模板|#{1,6}\s)/.test(label)) break; // 到了下一块，这里没有默认值
       if (/^默认.*[:：]\s*$/.test(label)) {
         for (let k = j + 1; k < lines.length; k += 1) {
           const value = (lines[k] ?? "").trim();
@@ -429,10 +430,8 @@ function modeBDefaultPositive(lines: string[]): string | null {
 }
 
 /**
- * A concise visual-style fragment for a project's bound director style, to
- * prepend to video prompts (the `styleFragment` slot of buildVideoPrompt).
- * Reconnects style to video generation without disturbing the per-model
- * prompt formats. Returns null when no director style is bound.
+ * 项目绑定的导演风格的简短视觉片段，拼在视频提示词前面（`buildVideoPrompt` 的 `styleFragment` 槽），
+ * 在不动各模型提示词格式的前提下把风格接回视频生成；没有绑定导演风格时返回 `null`。
  */
 export function directorStyleFragment(db: MarkArtLandDb, projectId: string): string | null {
   const project = db

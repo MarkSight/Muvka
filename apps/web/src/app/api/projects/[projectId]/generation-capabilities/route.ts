@@ -1,3 +1,14 @@
+/**
+ * 生成能力查询：读当前生效（或指定）图像/视频模型自己声明的能力位，供生成条决定控件的显隐。
+ *
+ * 数据通道：生成条与提示词抽屉 → 本路由 → `visibleProviderDefinitions` 给出的 `ModelDef` 声明字段，
+ * 原样投影，不做二次推导。
+ * 边界：只读投影，不落库、不产任务；这里不是第二套能力判断源——没有的能力就是没有，不在这里补默认值。
+ * 未声明的能力按 `false` / `auto` 返回，前端按「不适用」降级（不渲染负面提示词、译文预览、参考强度控件，
+ * 也不阻断提交）。
+ * 不变量：`modelRef` 给了就不按启用状态过滤——「切到某个还没启用的模型看能力」是刻意支持的预览场景。
+ * @see docs/designs/2026-08-12-提示词可控编辑与增强.md（D-021 只读投影接口）
+ */
 import { serverContext } from "@/lib/server/context";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
@@ -7,18 +18,7 @@ import { PromptTargetKind } from "@markartland/shared";
 import type { ModelDef, ProviderDef } from "@markartland/shared";
 import { NextResponse } from "next/server";
 
-/**
- * D-021: read-only projection of the effective model's declared capabilities.
- * The bar gates the negative-prompt input, translation-preview entry and
- * reference-strength control on this. It never re-derives anything - it reads
- * the resolved `ModelDef`'s own declaration fields and returns them verbatim.
- *
- * `modelRef` is optional; when omitted the current two-layer resolution result
- * for the target's model kind is used. When provided (a "switch model and see
- * capabilities change" preview) it is NOT filtered by enabled state, so the
- * user can inspect a candidate model they have not enabled yet.
- */
-
+/** 提示词目标类别 → 解析默认模型时用的能力类别；图像类目标都看图像模型。 */
 const TARGET_MODEL_KIND: Record<PromptTargetKind, "image" | "video"> = {
   asset: "image",
   derived_asset: "image",
@@ -27,9 +27,17 @@ const TARGET_MODEL_KIND: Record<PromptTargetKind, "image" | "video"> = {
   image_flow: "image",
 };
 
+/** 本路由只涉及有生成能力声明的图像/视频模型。 */
 type ModelKind = "image" | "video";
+/** 带能力声明的模型定义；`Extract` 把联合类型收窄到 image/video 两支。 */
 type CapabilityModel = Extract<ModelDef, { kind: "image" | "video" }>;
 
+/**
+ * 在可见定义里按 ref 找模型。
+ *
+ * ref 支持两种写法：`provider::model` 限定 provider，裸模型名按定义顺序取首个命中；只接受 `kind`
+ * 匹配的声明。找不到返回 null，调用方按「能力未声明」降级。
+ */
 function findDeclaredModel(
   defs: readonly ProviderDef[],
   modelRef: string,
@@ -48,7 +56,7 @@ function findDeclaredModel(
   return null;
 }
 
-/** D-001 wiring: the generation bar's model dropdown for this target kind. */
+/** 该 kind 下所有可见模型的 ref 与显示名，ref 用 `provider::model` 形式。 */
 function modelsForKind(
   defs: readonly ProviderDef[],
   kind: ModelKind,
@@ -63,6 +71,16 @@ function modelsForKind(
   return options;
 }
 
+/**
+ * 读目标模型的能力声明。
+ *
+ * 鉴权：`requireProject`，项目不可见即 404。
+ * 输入：查询参数 `kind` + `id` + 可选 `modelRef`。`kind` 缺失或不在 `PromptTargetKind` 里、
+ * `id` 缺失都返回 400 `invalid_input`；`id` 只做存在性校验——能力是模型级声明，与具体对象无关。
+ * 输出：`{ supportsNegativePrompt, promptLanguage, referenceStrengthSupported, videoModels }`；
+ * `promptLanguage` 未声明时回 `auto`，`videoModels` 只在目标映射到视频模型时非空。
+ * 副作用：无；只读。
+ */
 export async function GET(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   if (!(await requireProject(projectId))) {
@@ -79,11 +97,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const targetKind = PromptTargetKind.parse(kind);
   const modelKind = TARGET_MODEL_KIND[targetKind];
 
-  // Definitions are resolved per the project's owner (D-005), so this project's
-  // own model dropdown offers the connections that user actually has.
+  // 定义按项目 owner 解析：下拉里列出的连接必须是该项目所属用户实际可见的那些
+  //（内置定义在前、个人定义在后，id 撞车时不会解析到个人行）。
   const ownerId = resolveOwnerIdForProject(db, projectId);
   const definitions = visibleProviderDefinitions(db, ownerId);
 
+  // 省略 modelRef 时用目标模型类别的当前默认，解析顺序：用户显式默认 → 全局默认绑定 → 首个启用的 provider。
   const effectiveRef = candidateModelRef ?? defaultModelRefForKind(db, projectId, modelKind);
   const model = effectiveRef ? findDeclaredModel(definitions, effectiveRef, modelKind) : null;
 

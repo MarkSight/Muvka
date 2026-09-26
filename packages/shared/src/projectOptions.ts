@@ -1,3 +1,8 @@
+/**
+ * 项目创建和媒体尺寸计算共用的题材、画风、画幅与清晰度选项。
+ */
+
+/** 项目创建和项目 schema 共用的可选题材值。 */
 export const PROJECT_GENRE_OPTIONS = [
   "comedy_humor",
   "coming_of_age",
@@ -13,6 +18,7 @@ export const PROJECT_GENRE_OPTIONS = [
   "xianxia_fantasy",
 ] as const;
 
+/** 可持久化的项目画风选项；前缀同时标识其制作媒介家族。 */
 export const PROJECT_ART_STYLE_OPTIONS = [
   "2d_90s_japanese_anime",
   "2d_chinese_guofeng",
@@ -27,37 +33,45 @@ export const PROJECT_ART_STYLE_OPTIONS = [
   "realpeople_urban_modern",
 ] as const;
 
+/** 项目级视频画幅的有限选项集。 */
 export const VIDEO_RATIO_OPTIONS = ["9:16", "16:9", "1:1", "3:4", "4:3"] as const;
+/** 项目设置页支持的清晰度档位。 */
 export const RESOLUTION_OPTIONS = ["1080p", "720p", "480p"] as const;
+/** 新项目默认竖屏画幅。 */
 export const DEFAULT_VIDEO_RATIO = "9:16";
+/** 新项目默认清晰度；未知旧值也回落到此档。 */
 export const DEFAULT_RESOLUTION = "720p";
+/** 角色、道具、场景素材表统一使用横向画布，提示词细节不改变请求画幅。 */
 export const ASSET_SHEET_ASPECTS = {
   character: "16:9",
   prop: "16:9",
   scene: "16:9",
 } as const;
 
+/** 项目题材选项的字面量联合类型。 */
 export type ProjectGenre = (typeof PROJECT_GENRE_OPTIONS)[number];
+/** 项目画风选项的字面量联合类型。 */
 export type ProjectArtStyle = (typeof PROJECT_ART_STYLE_OPTIONS)[number];
 
 /**
- * The three art-style families every option belongs to. Generation targets in
- * the same family are interchangeable (at a quality discount); across families
- * they are not — a real-people workflow can't serve a 2D-anime project. Derived
- * from the option id prefix so it covers all current and future style ids
- * without a hand-maintained table.
+ * 画风选项所属的三类制作媒介。由选项 id 前缀推导，避免新增画风时漏维护映射；跨家族目标不能互换。
  */
 export const STYLE_FAMILIES = ["2d", "3d", "realpeople"] as const;
+/** 画风选项所属的制作媒介家族。 */
 export type StyleFamily = (typeof STYLE_FAMILIES)[number];
 
+/** 从画风 id 前缀识别媒介家族；未知或旧格式返回 null。 */
 export function artStyleFamily(style: string): StyleFamily | null {
   const head = style.split("_")[0] ?? "";
   return (STYLE_FAMILIES as readonly string[]).includes(head) ? (head as StyleFamily) : null;
 }
 
+/** 视频画幅的有限联合类型。 */
 export type VideoRatio = (typeof VIDEO_RATIO_OPTIONS)[number];
+/** 项目设置中可选的清晰度档位。 */
 export type ResolutionTier = (typeof RESOLUTION_OPTIONS)[number];
 
+/** 将历史别名归一化到项目档位；不认识的值使用 720p 默认值。 */
 export function normalizeResolution(value: string | null | undefined): ResolutionTier {
   if (value === "1080p" || value === "720p" || value === "480p") return value;
   if (value === "high") return "1080p";
@@ -65,9 +79,7 @@ export function normalizeResolution(value: string | null | undefined): Resolutio
 }
 
 /**
- * Generation and preview canvas for all visual asset images. Prompts can still
- * describe multi-view sheets, but the media request and UI frame stay on a
- * provider-safe 16:9 canvas.
+ * 返回素材类型对应的生成与预览画布画幅；未知类型按场景处理。多视图细节写在提示词中，请求和界面画布固定为 provider 可用的 16:9。
  */
 export function assetSheetAspectForType(type: string | null | undefined): string {
   if (type === "character") return ASSET_SHEET_ASPECTS.character;
@@ -76,17 +88,13 @@ export function assetSheetAspectForType(type: string | null | undefined): string
 }
 
 /**
- * Short-edge pixel count for a resolution token. Beyond the project tiers
- * (480p/720p/1080p) this understands the tokens the generation capability
- * profiles actually declare — `768P` (MiniMax H3), `1K`/`1.5K`/`2K`/`4K`
- * (the 即梦 K ladder: 1.5K→1080, 2K→1440, 4K→2160) and explicit `WxH` sizes —
- * so a chosen resolution is never silently collapsed onto the 720p default.
- * Unknown tokens keep the historical normalizeResolution fallback.
+ * 将能力档位解析为像素短边。除项目档位外，也识别 profile 声明的 `768P`、`1K`/`2K`/`4K` 和 `宽x高`；未知值沿用 720p 回退。
  */
 export function resolutionShortEdge(resolution: string | null | undefined): number {
   const token = (resolution ?? "").trim();
   const progressive = /^(\d{3,4})p$/i.exec(token);
   if (progressive) return Number.parseInt(progressive[1] ?? "", 10);
+  // 1K/1.5K/2K/4K 折算成 1024/1080/1440/2160 短边；2K 的下游是升到 1440p 短边（见 `creationHdUpscale`）。
   const kilo = /^(\d+(?:\.\d+)?)k$/i.exec(token);
   if (kilo) {
     const shortEdge = { "1": 1024, "1.5": 1080, "2": 1440, "4": 2160 }[kilo[1] ?? ""];
@@ -99,6 +107,9 @@ export function resolutionShortEdge(resolution: string | null | undefined): numb
   return Number.parseInt(normalizeResolution(resolution), 10);
 }
 
+/**
+ * 按画幅与短边像素数计算视频尺寸，返回宽高单位为 px。长边按比例四舍五入；画幅无效时采用默认竖屏，multipleOf 为正时两边向下对齐且至少保留一个倍数。
+ */
 export function calculateVideoDimensions(
   ratio: string | null | undefined,
   resolution: string | null | undefined,
@@ -129,11 +140,13 @@ export function calculateVideoDimensions(
   };
 }
 
+/** 项目设置页允许直接修改的字段白名单。 */
 export type EditableProjectPatch = {
   name?: string;
   intro?: string;
 };
 
+/** 从任意请求对象中只摘取字符串类型的可编辑字段，忽略其他字段。 */
 export function pickEditableProjectPatch(input: Record<string, unknown>): EditableProjectPatch {
   const patch: EditableProjectPatch = {};
   if (typeof input.name === "string") patch.name = input.name;

@@ -1,17 +1,29 @@
 "use client";
 
+/**
+ * 资产与派生资产的标签面板，同一个组件承担「编辑标签」和「按标签筛选」两种用法。
+ *
+ * 数据通道：全部走 props，本组件不发请求；标签落库由调用方
+ *   `apps/web/src/app/p/[projectId]/assets/page.tsx` 的 `onUpdateTags` /
+ *   `onUpdateDerivedTags` 负责，编辑成功后由那边失效资产 query。
+ * 边界：可用标签集合与交集过滤（与 typeFilter/keyword 一起收窄网格）都在调用方算；
+ *   这里只渲染 chip 并上报 toggle/add/remove。
+ * 状态：没有 loading/error/permission_denied；唯一的本地状态是新增标签的输入草稿。
+ * 响应式：不分 desktop/mobile 档，换行由父容器的 flex-wrap 决定。
+ * 动画：只用 CSS 类的 `transition-colors`（输入框聚焦变宽），无 JS 驱动的常驻动画。
+ * 不变量：被 `apps/web/src/app/p/[projectId]/assets/visualConsistencyAssets.test.ts` 扫描 `className`
+ *   字面量：必须有一个 chip 用 `rounded-full`（pill），且所有 `className` 不得出现其它圆角档。
+ */
 import { useI18n } from "@/lib/i18n/provider";
 import { Plus, X } from "lucide-react";
 import React, { useState } from "react";
 
 /**
- * Shared tag panel for assets & derived assets (D-017/D-018).
- * One component backs both editing an asset's tags and filtering the grid:
- * - `edit`: removable chips of the asset's current tags + an add-input.
- * - `filter`: toggle chips over every available tag; selected ones narrow the
- *   grid (intersection) together with typeFilter/keyword in the caller.
- * Tag filtering logic itself lives in the caller; this component only renders
- * and reports toggle/add/remove.
+ * 渲染一组标签 chip：`edit` 模式可增删，`filter` 模式可切换选中。
+ *
+ * 失败语义：不抛错也不上报错误；空白标签的提交被 `submitDraft` 忽略。
+ * 取舍：`edit` 模式的 chip 是纯文本、删除靠尾部 X，不给 chip 本身挂 toggle——
+ *   否则会渲染出一个点了没反应的按钮。
  */
 export function AssetTagPanel({
   mode,
@@ -22,24 +34,26 @@ export function AssetTagPanel({
   onRemove,
   onClear,
 }: {
+  /** `edit` 编辑当前资产的标签；`filter` 筛选资产网格。 */
   mode: "edit" | "filter";
-  /** Chips to render: edit = asset's tags; filter = every available tag. */
+  /** 要渲染的 chip：`edit` = 该资产的标签；`filter` = 全部可用标签。 */
   tags: string[];
-  /** Filter mode: the selected filter tags (intersection). Edit mode: pass [].
-   * When omitted, no chip is highlighted. */
+  /** `filter` 模式：已选中的筛选标签（交集）。`edit` 模式传 `[]`；不传则没有 chip 高亮。 */
   selected?: Iterable<string>;
-  /** Filter mode only: toggling a chip narrows the grid. Edit-mode chips are
-   * plain labels (remove via the X) — a toggle handler there would render a
-   * button that does nothing. */
+  /** 仅 `filter` 模式：切换一个 chip 会收窄网格。`edit` 模式不传（见组件 JSDoc 的取舍）。 */
   onToggle?: (tag: string) => void;
+  /** 仅 `edit` 模式且传了回调时才渲染新增输入框。 */
   onAdd?: (tag: string) => void;
+  /** 仅 `edit` 模式渲染 chip 尾部的删除按钮。 */
   onRemove?: (tag: string) => void;
+  /** 仅 `filter` 模式、且有选中项时渲染「清除筛选」。 */
   onClear?: () => void;
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState("");
   const selectedSet = new Set(selected ?? []);
 
+  /** 提交输入框草稿：去掉首尾空白，空串直接忽略；成功交给 `onAdd` 后清空草稿。 */
   function submitDraft() {
     const tag = draft.trim();
     if (!tag) return;
@@ -47,6 +61,7 @@ export function AssetTagPanel({
     setDraft("");
   }
 
+  // 编辑态且还没有标签时单独走空态：显示占位文案，输入框直接跟在文案后面。
   if (mode === "edit" && tags.length === 0) {
     return (
       <div className="flex flex-wrap items-center gap-1.5 text-12 text-fg-subtle">
@@ -56,6 +71,7 @@ export function AssetTagPanel({
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
+            // 输入法选词时的 Enter 不算提交（isComposing 与旧式的 keyCode 229）。
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (event.key === "Enter") {
               event.preventDefault();
@@ -115,6 +131,7 @@ export function AssetTagPanel({
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
+              // 同空态输入框：输入法组合期间的 Enter 不提交。
               if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (event.key === "Enter") {
                 event.preventDefault();

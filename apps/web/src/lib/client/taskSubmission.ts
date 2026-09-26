@@ -1,15 +1,35 @@
+/**
+ * 批量提交任务的收尾：汇总服务端返回的创建 / 复用 / 失败，失效受影响的查询，把错误翻译成文案。
+ *
+ * 数据通道：页面的提交 mutation → 本模块 → i18n 字典与 react-query 缓存。
+ * 不变量：
+ *   1. 去重由服务端负责（`createOrReuseActive`）；这里只把响应里的 `reused` 反映成 `deduped`，
+ *      不自己判重。
+ *   2. 失效先动任务列表（key 与 `tasksQueryKey` 一致），再动调用方给的业务键；没传就只失效任务列表。
+ *   3. 错误文案按稳定 code 匹配：`api()` 把服务端响应的 `error` 字段原样抛成 `message`，
+ *      所以子串匹配能认出被包装过的错误。
+ * 边界：不发请求，也不决定要不要弹提示，只算状态与文案。
+ */
+
 import type { Dict } from "@/lib/i18n/dictionaries";
 import type { QueryClient } from "@tanstack/react-query";
 import { invalidateTasksQuery } from "./queryInvalidation";
 
+/** 批量提交接口的响应形状；各字段都可缺，老接口不一定都返回。 */
 export interface TaskSubmissionResponse {
+  /** 本次提交涉及的全部任务 id（新建加复用）。 */
   taskIds?: string[];
+  /** 本次真正新建的任务 id。 */
   createdTaskIds?: string[];
+  /** 命中已有活动任务而直接复用的 id。 */
   reusedTaskIds?: string[];
+  /** 服务端是否判定整体命中幂等（没有新建）。 */
   deduped?: boolean;
+  /** 逐条失败；为空表示全部成功。 */
   failures?: TaskSubmissionFailure[];
 }
 
+/** 一条批量失败：用 `id` / `targetId` 定位对象，`message` / `code` / `error` 里第一个有值的当原因。 */
 export interface TaskSubmissionFailure {
   id?: string;
   targetId?: string;
@@ -18,15 +38,26 @@ export interface TaskSubmissionFailure {
   error?: string;
 }
 
+/** 折算后的提交摘要，供提示条与计数展示。 */
 export interface TaskSubmissionSummary {
+  /** 涉及的任务总数。 */
   taskCount: number;
+  /** 新建数。 */
   createdCount: number;
+  /** 复用数。 */
   reusedCount: number;
+  /** 服务端标了去重，或确实复用了已有任务。 */
   deduped: boolean;
   failures: TaskSubmissionFailure[];
   hasFailures: boolean;
 }
 
+/**
+ * 把提交响应折算成界面要的计数。
+ *
+ * 响应为 null / undefined（还没提交）时全部按 0 处理，不抛错。`deduped` 在服务端标了字段或有
+ * 复用任务时为真，因为两种情况对用户是同一件事：这次没有新建任务。
+ */
 export function summarizeTaskSubmission(
   response: TaskSubmissionResponse | null | undefined,
 ): TaskSubmissionSummary {
@@ -44,6 +75,12 @@ export function summarizeTaskSubmission(
   };
 }
 
+/**
+ * 提交成功后的缓存失效：先无效化任务列表，再逐个失效调用方给的键。
+ *
+ * `queryKeys` 省略时只刷任务列表；传的是 `[key, ...]` 的数组（如 `["episode-assets", projectId]`），
+ * 由调用方决定哪些业务视图会因为这次提交变化。
+ */
 export function invalidateTaskSubmissionQueries(
   queryClient: QueryClient,
   projectId: string,
@@ -55,6 +92,12 @@ export function invalidateTaskSubmissionQueries(
   }
 }
 
+/**
+ * 把提交错误的原始 message 映射成当前语言的提示。
+ *
+ * 先按稳定 code 匹配（连续性问题、模型未配置、输入非法），再认网络类错误文案，都不中就把服务端
+ * 原文显示出来；原文也为空时用 `operationFailed` 兜底。
+ */
 export function taskSubmissionErrorMessage(error: unknown, t: Dict): string {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   if (message.includes("continuity_blocked")) return t.errContinuityBlocked;
@@ -70,8 +113,15 @@ export function taskSubmissionErrorMessage(error: unknown, t: Dict): string {
   return message || t.operationFailed;
 }
 
+/** 单条失败的原因文案；重载：省略 `t` 时只回落到服务端原文。 */
 export function failureMessage(failure: TaskSubmissionFailure): string;
+/** 单条失败的原因文案；给了 `t` 时优先按稳定 code 取本地化提示。 */
 export function failureMessage(failure: TaskSubmissionFailure, t: Dict): string;
+/**
+ * 实现：`code` / `error` / `message` 里第一个有值的当判定依据，命中连续性三类 code 时用字典文案；
+ * 否则按 `message` → `error` → `code` → `targetId` → `id` 顺序回落，全空时给 `"Failed"`。
+ * 第二个参数容忍传数字（既有调用形状的兼容），此时一律走回落文案。
+ */
 export function failureMessage(failure: TaskSubmissionFailure, t?: Dict | number): string {
   const code = failure.code ?? failure.error ?? failure.message;
   if (typeof t !== "number" && t && code === "continuity_blocked") return t.errContinuityBlocked;

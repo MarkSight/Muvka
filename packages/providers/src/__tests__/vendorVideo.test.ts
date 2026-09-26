@@ -1,3 +1,15 @@
+/**
+ * 四家 vendor 视频的请求体编译与提交/恢复守护。
+ *
+ * 守护的契约：Seedance/Ark 用带 role 的 `content[]`（给了参考媒体时
+ * `omni_reference_task_type` 为 `reference`），Hailuo v1 是扁平 body、H3 走 V2 多模态
+ * body，Vidu 按帧数选端点并用 `images[]`，Wan 嵌在 `input`/`parameters` 下；只提供帧槽的
+ * 厂商拒收通用参考图；提交层把超时、无回执与 5xx 归为 `submission_unknown` 并保留
+ * `requestKey`，已拿到的 remote id 不受持久化观察者失败影响；标 `fixed` 的 baseUrl
+ * 输入以 definition 为准。
+ * fixture 的 `data:img1`、`https://video.test` 等是占位值，全程不触网。
+ * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-018～D-020）
+ */
 import type { ProviderConfig } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
@@ -22,6 +34,7 @@ const base = {
   generateAudio: true,
 };
 
+// H3 落地前线上发出的 body 逐字节快照：字段与顺序都不许变。
 const HAILUO_23_BODY_BEFORE_H3 =
   '{"model":"MiniMax-Hailuo-2.3","prompt":"a hero turns","duration":6,"resolution":"720p","prompt_optimizer":true,"aigc_watermark":false,"first_frame_image":"data:img1","last_frame_image":"data:img2"}';
 const HAILUO_02_BODY_BEFORE_H3 =
@@ -155,16 +168,16 @@ describe("vendor video body builders", () => {
       ],
       referenceAudios: [{ url: "audio:voice_sample", role: "voice" }],
     });
-    // Native audio+video output requires generate_audio: true
+    // 原生音画输出要求 generate_audio: true
     expect(body.generate_audio).toBe(true);
-    // omni_reference_task_type should be "reference" when reference media provided
+    // 给了参考媒体时 omni_reference_task_type 应为 "reference"
     expect(body.omni_reference_task_type).toBe("reference");
     const content = body.content as { type: string; role?: string }[];
-    // Should have text, videos and audios in order
+    // 顺序应是 text、视频、音频
     expect(content[0]).toMatchObject({ type: "text" });
     expect(content.filter((c) => c.type === "video_url")).toHaveLength(2);
     expect(content.filter((c) => c.type === "audio_url")).toHaveLength(1);
-    // Audio reference must have role
+    // 音频参考必须带 role
     expect(content.find((c) => c.type === "audio_url")).toHaveProperty("role");
   });
 
@@ -202,7 +215,7 @@ describe("vendor video body builders", () => {
       url: "data:blocking-layout",
       role: "composition_reference",
     });
-    expect(JSON.stringify(existing)).toBe(before); // input untouched
+    expect(JSON.stringify(existing)).toBe(before); // 入参未被改动
   });
 
   it("preserves the pre-H3 Hailuo 2.3 and 02 bodies byte-for-byte", () => {
@@ -394,11 +407,9 @@ describe("vendor video body builders", () => {
   });
 
   it("ignores a stale user baseUrl for a fixed-endpoint provider", async () => {
-    // seedance-volcengine declares its baseUrl input as `fixed` (the official
-    // Ark endpoint), so settings never render or submit it. A row saved before
-    // that field was hidden can still carry a stale host — the Ark Coding Plan
-    // path `/api/coding` instead of `/api/v3`, which 404s on submit. The vendor
-    // request must follow the definition, not that stale value.
+    // seedance-volcengine 把 baseUrl 输入声明为 `fixed`（官方 Ark 端点），设置页不再渲染
+    // 也不提交它。但字段隐藏之前存下的行可能还带着旧 host——比如 Ark Coding Plan 的
+    // `/api/coding`（提交时 404），而不是 `/api/v3`。请求必须按 definition 走，不认这个旧值。
     const def = BUILTIN_PROVIDERS.find((provider) => provider.id === "seedance-volcengine");
     if (!def) throw new Error("missing Seedance provider fixture");
     expect(def.inputs.find((input) => input.key === "baseUrl")?.fixed).toBe(true);

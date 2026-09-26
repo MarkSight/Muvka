@@ -3,23 +3,25 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /**
- * T-E04-F04-013 视觉一致性验收：制作 / 交付 / 宣发 batches.
+ * 制作 / 交付 / 宣发三块 surface 的视觉契约（T-E04-F04-013，
+ * `docs/designs/2026-09-25-视觉规范.md` §2.4 / §2.7 / §3.1～§3.3 / §5.1 / §7.3）。
  *
- * These are source-level contract tests over the migration's own owner files.
- * They lock the two things the task block names explicitly:
- *
- *  1. §7.3 F1 — the storyboard table thumbnail is the 72px square comparison
- *     viewport with `contain` + letterbox and an 8px inner radius, and the page
- *     never wraps a preview in its own `aspect-ratio` box (2026-09-22 契约).
- *  2. §2.4 / D-006 — the continuity panel's gate / stale / carrier states resolve
- *     to registered `-soft` / `-fg` / `-border` status triples, and no raw
- *     Tailwind palette class survives anywhere in the owner surface.
- *
- * They are deliberately source assertions (not DOM snapshots): the migration is
- * className-only, so the guard that the old palette is *gone* has to read the
- * source, exactly like `designSystemDiscipline.test.ts` does.
+ * 为什么用源码文本断言而不是 DOM 快照：本次迁移只改 className，要守的恰是「旧原色已经消失」
+ * 这类纯样式事实（与 `designSystemDiscipline.test.ts` 同一路数），扫源码比渲染更能覆盖三个页面
+ * 加两张 owner 文件的全部类名。
+ * 守护的两组契约（对应任务块点名的两条）：
+ *   1. §7.3 F1：分镜表缩略图是 72px 方形对比格——`contain` + letterbox、内圆角 8，页面不在外层
+ *      再套 `aspect-ratio`（2026-09-22 媒体预览布局契约）。
+ *   2. §2.4 / D-006：连续性面板的 gate / stale / carrier 三张状态表只用登记的 `-soft` / `-fg` /
+ *      `-border` 三元组，owner 范围内没有原色类与裸颜色字面量。
+ * 来源：`docs/designs/2026-09-25-视觉规范.md`、`docs/designs/2026-09-22-media-preview-layout-contract.md`；
+ * token 单一来源 `apps/web/src/app/tokens.css`。
+ * 对被扫描文件注释的限制：这些断言按源码全文（含注释）匹配，注释里不得出现 Tailwind 原色类、
+ * 6 位 hex 或 `rgb(`/`rgba(` 数字字面量、`text-[<数字>` 任意值字号、后跟空白或引号的裸
+ * `rounded`、禁用字重与未登记阴影。
  */
 
+/** 按相对本文件的路径读源码；下面几张 owner 表在模块加载时只读一次，断言按整份文本匹配。 */
 const read = (relative: string) =>
   readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
 
@@ -30,8 +32,8 @@ const PRESENTATION = read("./visualContinuityPresentation.ts");
 const PANEL = read("./VisualContinuityPanel.tsx");
 
 /**
- * Raw Tailwind palette classes and arbitrary colour literals that §2.7 bans.
- * Mirrors the `raw-palette` / `raw-color-literal` rules of the discipline guard.
+ * §2.7 禁止的 Tailwind 原色类与任意值颜色字面量，与守卫的 `raw-palette` / `raw-color-literal`
+ * 两条规则同口径。
  */
 const RAW_PALETTE =
   /(?:bg|text|border|ring|fill|stroke|from|via|to|outline|divide|placeholder|accent|caret|decoration|shadow)-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|neutral|stone)-\d/;
@@ -47,12 +49,11 @@ const OWNER_FILES: Array<[string, string]> = [
 describe("制作 / 交付 / 宣发 surface 的视觉契约（T-E04-F04-013）", () => {
   describe("§7.3 F1 对比格：分镜表缩略图", () => {
     it("分镜表缩略图使用 F1 档：72px 方形 + contain + letterbox + 8px 内圆角", () => {
-      // The storyboard cell is the F1 tier: a 1:1 viewport at 72px (4.5rem),
-      // `compact` frame (8px inner radius + reduced overlay), and MediaPreview's
-      // own `contain` default so different real ratios letterbox instead of crop.
+      // 分镜格是 F1 档：1:1 视口、72px（4.5rem）、`compact` 画框（内圆角 8 + 精简叠加层），
+      // 并用 MediaPreview 自带的 `contain` 默认值，真实比例不同时留边而不是裁切。
       const start = PRODUCTION_PAGE.indexOf('viewport="square"');
       expect(start).toBeGreaterThan(-1);
-      // Walk back to the opening tag that owns this viewport prop.
+      // 往回走到拥有这个 viewport prop 的开始标签。
       const cell = PRODUCTION_PAGE.slice(
         PRODUCTION_PAGE.lastIndexOf("<MediaPreview", start),
         start + 900,
@@ -60,15 +61,15 @@ describe("制作 / 交付 / 宣发 surface 的视觉契约（T-E04-F04-013）", 
       expect(cell).toContain('viewport="square"');
       expect(cell).toContain('frame="compact"');
       expect(cell).toContain('className="w-[4.5rem]"');
-      // F1 must never crop: no `fit="cover"` on the comparison cell.
+      // F1 不裁切：对比格上不得出现 `fit="cover"`。
       expect(cell).not.toContain('fit="cover"');
     });
 
     it("MediaPreview 是唯一画框 owner：页面不渲染裸 <video>/<img> 预览", () => {
-      // 2026-09-22 契约: 页面不得在外层再套 aspect-ratio，也不自己挂媒体元素。
+      // 2026-09-22 契约：页面不得在外层再套 aspect-ratio，也不自己挂媒体元素。
       expect(DELIVERY_PAGE).not.toMatch(/<video\b/);
       expect(DELIVERY_PAGE).not.toContain("aspect-video w-full");
-      // The delivery preview is the F3 stage tier.
+      // 交付预览是 F3 舞台档。
       expect(DELIVERY_PAGE).toContain('frame="stage"');
       expect(DELIVERY_PAGE).toContain("<MediaPreview");
     });
@@ -121,7 +122,7 @@ describe("制作 / 交付 / 宣发 surface 的视觉契约（T-E04-F04-013）", 
   describe("§2.7 / §3.2 / §3.3 / §5.1 owner 范围内无存量违规", () => {
     it.each(OWNER_FILES)("%s 无 Tailwind 原色类与裸颜色字面量", (_name, source) => {
       expect(source).not.toMatch(RAW_PALETTE);
-      // Allow the `--mal-*` CSS custom properties the spec mandates.
+      // 允许规范要求的 `--mal-*` CSS 自定义属性。
       expect(source.match(/#[0-9a-fA-F]{6}\b/g) ?? []).toEqual([]);
       expect(source).not.toMatch(/rgba?\(\s*\d/);
     });

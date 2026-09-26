@@ -12,9 +12,7 @@ import {
   resolveMaterialInputs,
 } from "./operationCompiler";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+// ── 辅助函数 ───────────────────────────────────────────────────────────────────
 
 function makeNode(overrides: Partial<OperationNode> = {}): OperationNode {
   const base: OperationNode = {
@@ -72,9 +70,7 @@ function makeInput(overrides: Partial<CompileInput> = {}): CompileInput {
   return { ...base, ...overrides };
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+// ── 用例 ─────────────────────────────────────────────────────────────────────
 
 describe("compileOperation", () => {
   it("returns a valid PreparedInvocation for minimal input", () => {
@@ -147,7 +143,7 @@ describe("compileOperation", () => {
     const result = compileOperation(makeInput({ materialRefs: refs }));
     expect(result.ok).toBe(true);
     if (result.ok) {
-      // Each provider input position remains reproducible.
+      // provider 输入位置必须可复现。
       expect(result.value.materialSnapshot).toHaveLength(2);
       expect(result.value.materialSnapshot[0]!.contentHash).toBe("hash_a");
     }
@@ -178,10 +174,10 @@ describe("compileOperation", () => {
     expect(result1.ok).toBe(true);
     expect(result2.ok).toBe(true);
     if (result1.ok && result2.ok) {
-      // Fingerprints should be identical for same inputs
-      // (preparedId differs because it's UUID-based, but fingerprint is deterministic)
+      // 同样输入的 fingerprint 必须相同
+      // （preparedId 基于 UUID 每次不同，fingerprint 是确定性的）。
       expect(result1.value.fingerprint).toBe(result2.value.fingerprint);
-      // preparedId is unique per call
+      // preparedId 每次调用都不同。
       expect(result1.value.preparedId).not.toBe(result2.value.preparedId);
     }
   });
@@ -211,13 +207,13 @@ describe("compileOperation", () => {
   });
 
   it("validates the invocation against PreparedInvocationSchema", () => {
-    // Missing required fields should be rejected
+    // 缺必填字段应当被拒。
     const badInput = makeInput({ promptText: "" } as CompileInput);
-    // The schema requires fingerprint min(1), so an empty fingerprint would fail
-    // but we generate one. Let's test with missing attemptId instead.
+    // schema 要求 fingerprint 至少 1 字符，但它是生成出来的；
+    // 这里改用空的 attemptId 来触发校验失败。
     const input = makeInput({ attemptId: "" });
     const result = compileOperation(input);
-    // PreparedInvocationSchema requires attemptId min(1) max(128), so empty should fail
+    // `PreparedInvocationSchema` 要求 attemptId 长度 1～128，空值应当失败。
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.code).toBe("invalid_input");

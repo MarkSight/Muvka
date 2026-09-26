@@ -1,6 +1,16 @@
+/**
+ * 内置导演风格与题材策略的种子数据，应用启动预热时写进 `director_styles` 与
+ * `genre_strategies` 两张表，之后由项目侧读写（agent 的库读取工具、风格手册）。
+ *
+ * 入库按 `id` 做 `onConflictDoNothing`：这里改文案只影响新库，已有行不会被覆盖，
+ * 要让老库拿到新文案得另走数据迁移。`projectId: null` 表示内置条目，项目私有
+ * 风格/策略是同表里 projectId 非空的行。导演风格的 `promptFragment` 会被
+ * `styleManual` 取出拼进图像与视频提示词，不是只做展示的说明文字。
+ */
+
 import type { DirectorStyle, GenreStrategy } from "@markartland/shared";
 
-/** Built-in director style library — seeded into the db on first run. */
+/** 内置导演风格库；入库时机见文件头。 */
 export const BUILTIN_DIRECTOR_STYLES: DirectorStyle[] = [
   {
     id: "style_anime_2d_classic",
@@ -64,7 +74,7 @@ export const BUILTIN_DIRECTOR_STYLES: DirectorStyle[] = [
   },
 ];
 
-/** Built-in genre strategy library — seeded into the db on first run. */
+/** 内置题材策略库；`genre` 是匹配用的题材键，`displayName` 是界面名。 */
 export const BUILTIN_GENRE_STRATEGIES: GenreStrategy[] = [
   {
     id: "genre_xianxia",

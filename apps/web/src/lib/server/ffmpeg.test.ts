@@ -1,3 +1,11 @@
+/**
+ * ffmpeg 参数、滤镜图与抽帧的契约测试：二进制探测与缓存、末帧抽取的 EOF 兜底与原子发布、
+ * 转场预设的确定性滤镜图、promo 覆盖层安全区、固定 seed 的抽帧初筛。
+ *
+ * 断言对象是 `buildCompositeFfmpegArgs`、`buildAudioGraph` 等构造出的参数数组与 `-filter_complex`
+ * 字符串（含那几条 `not.toContain`），不是源码文本。滤镜串的 golden 值取自 `ffmpeg.ts` 的实现约定，
+ * 改公式或参数顺序必须同步改这里的期望串；ffmpeg 参数一律走数组、不拼 shell（D-027）。
+ */
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

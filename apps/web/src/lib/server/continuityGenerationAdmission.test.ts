@@ -40,20 +40,22 @@ import {
 } from "./mediaCandidates";
 
 /**
- * T-E06-F01-034 — the entry-level continuity admission decision table.
+ * T-E06-F01-034 —— 入口级连续性准入的决策表。
  *
- * Every scenario is deterministic and self-contained: an in-memory database,
- * an isolated temporary Data Root containing fixture bytes, no provider
- * request, no vision call, and no wall clock.
- * The admission composes the episode admission (T032), the D-010 identity policy
- * (T012), the D-009 carrier plan (T021) and the D-014 frozen gate (T030):
+ * 每个场景都自包含：内存库加隔离的临时 Data Root（放 fixture 字节），不发 provider 请求、
+ * 不调视觉模型、不读墙上时钟。准入把剧集准入（T032）、D-010 身份策略（T012）、
+ * D-009 载体计划（T021）与 D-014 冻结 gate（T030）组合起来：
  *
- * - `ready` only when every input layer admitted the request;
- * - `requires_confirmation` for policy/gate/warn/unverifiable findings, and only
- *   a strict boolean `confirmed === true` plus actor and reason resolves it;
- * - `blocked` for a deterministic block: an episode `block_deterministic` audit
- *   block, a carrier-plan failure and a gate `fail` — none is confirmable;
- * - `unavailable` for an unreadable episode read model, which never becomes ready.
+ * - `ready`：只有每一层都放行才是；
+ * - `requires_confirmation`：策略、gate、warn 与不可判定发现走这条，且只有严格的布尔
+ *   `confirmed === true` 加上 actor 与 reason 才能解除；
+ * - `blocked`：确定性阻断——剧集审计为 `block_deterministic`、载体计划失败、gate `fail`，
+ *   这三类都不能靠确认通过；
+ * - `unavailable`：剧集读模型读不出来，永远不会变成 ready。
+ *
+ * 跨层：`admitContinuityGeneration` → 剧集准入 / 身份策略 / 载体计划 / 冻结 gate →
+ * `@markartland/providers` 的能力解析 → 真实 sqlite（跑真实迁移）与临时 Data Root。
+ * 替身：无 mock；能力 profile 用显式输入构造，provider 与视觉服务都不参与。
  */
 
 const migrationsDirectory = join(
@@ -180,7 +182,7 @@ function seedAsset(
     hash?: string | null;
     visualSpec?: AssetVisualSpec | null;
     projectId?: string;
-    /** Keep the current image but drop its media version (hash unprovable). */
+    /** 保留当前图片但删掉它的媒体版本行，让哈希无法证明。 */
     hashIndexed?: boolean;
   },
 ): void {
@@ -231,7 +233,7 @@ function seedStoryboard(
     imagePath?: string | null;
     joins?: Array<{ assetId: string; projectId?: string }>;
     continuityState?: boolean;
-    /** Scene/order/weather of the shot's declared continuity state. */
+    /** 镜头声明的连续性状态里的场次/顺序/天气。 */
     sceneNo?: number;
     order?: number;
     weather?: string;
@@ -398,7 +400,7 @@ function seedGateRun(
     .run();
 }
 
-/** The H3 cloud contract the production resolver admits; the profile T035 passes. */
+/** 生产解析器接纳的 H3 云契约；T035 传入的就是这份 profile。 */
 function h3ProfileInput(
   implementedModes: ResolveCapabilityProfileInput["implementedModes"] = [
     "text",
@@ -418,9 +420,8 @@ function h3ProfileInput(
 }
 
 /**
- * A text-only deployment. Ark carries no `exclusiveModePairs`, so a narrowed
- * mode set stays a valid profile here — unlike the H3 contract, where the
- * production resolver keeps its reference/frame pairs declared.
+ * 只有文本的部署。Ark 不带 `exclusiveModePairs`，所以收窄的模式集合在这里仍是合法 profile；
+ * H3 契约不同——生产解析器会保留它声明的 reference/帧配对。
  */
 function textOnlyProfileInput(): ResolveCapabilityProfileInput {
   return {
@@ -432,7 +433,7 @@ function textOnlyProfileInput(): ResolveCapabilityProfileInput {
   };
 }
 
-/** The same Ark contract narrowed to first frames: no reference carrier exists. */
+/** 同一份 Ark 契约收窄到只支持首帧：没有任何 reference 载体。 */
 function firstFrameOnlyProfileInput(): ResolveCapabilityProfileInput {
   return {
     service: "volcengine_ark",
@@ -443,7 +444,7 @@ function firstFrameOnlyProfileInput(): ResolveCapabilityProfileInput {
   };
 }
 
-/** Scene + character + prop with media, hashes and a canonical visual spec. */
+/** 场景 + 角色 + 道具：都带媒体版本、哈希与规范的 visualSpec。 */
 function seedVisualSubjects(db: MarkArtLandDb): void {
   seedAsset(db, {
     id: "asset_scene",
@@ -678,7 +679,7 @@ describe("生成入口共享的 continuity admission", () => {
 
       expect(result.decision).toBe("ready");
       expect(result.identityPlan?.mode).toBe("replace_identity");
-      // replace_identity rides the visualSpec as its required textual constraint.
+      // replace_identity 通过 visualSpec 携带必需的文本约束。
       expect(result.identityPlan?.textEvidence?.canonicalName).toBe("Lin");
       expect(result.identityPlan?.manifest.materials[0]?.modality).toBe("text");
     });
@@ -758,7 +759,7 @@ describe("生成入口共享的 continuity admission", () => {
     it("preserve_identity 缺 content hash 时为不可绕过的 reference_unavailable", () => {
       const db = makeDb();
       seedVisualSubjects(db);
-      // A canonical candidate exists, but no media version proves its hash.
+      // 有规范候选，但没有任何媒体版本能证明它的哈希。
       seedSelectedMediaCandidate(db, {
         id: "mcd_nohash",
         targetKind: "asset",
@@ -934,8 +935,7 @@ describe("生成入口共享的 continuity admission", () => {
         gatePassed: true,
       };
 
-      // The frame path is only reached when the profile declares no reference
-      // mode: a declared reference carrier always wins the planner's order.
+      // 只有 profile 未声明 reference 模式时才会走到首帧路径：已声明的 reference 载体在规划顺序里优先。
       const result = admit(db, {
         projectId: "prj_1",
         target: { kind: "video_track", videoTrackId: "track_1" },
@@ -1138,8 +1138,7 @@ describe("生成入口共享的 continuity admission", () => {
         joins: [{ assetId: "asset_char" }],
       });
 
-      // The production resolver keeps the H3 reference/frame exclusivity pairs
-      // declared even when `implementedModes` narrows to text only.
+      // 即使 implementedModes 收窄到只剩 text，生产解析器仍保留 H3 的 reference/帧互斥声明。
       const result = admit(db, {
         projectId: "prj_1",
         target: { kind: "storyboard", storyboardId: "sb_1" },
@@ -1183,7 +1182,7 @@ describe("生成入口共享的 continuity admission", () => {
       const db = makeDb();
       seedEpisode(db, "ep_off", "off");
       seedVisualSubjects(db);
-      // The prop image exists, but no media version proves its hash.
+      // 道具图片在，但没有媒体版本能证明它的哈希。
       db.delete(mediaAssetVersions).where(eq(mediaAssetVersions.sha256, PROP_HASH)).run();
       seedStoryboard(db, {
         id: "sb_1",
@@ -1383,7 +1382,7 @@ describe("生成入口共享的 continuity admission", () => {
         }).code,
       ).toBe("invalid_input");
 
-      // An already admitted profile alone is enough to plan the carrier.
+      // 只给一份已经准入过的 profile 就足以规划载体。
       const planned = admit(db, {
         projectId: "prj_1",
         target: { kind: "storyboard", storyboardId: "sb_1" },
@@ -1404,7 +1403,7 @@ describe("生成入口共享的 continuity admission", () => {
         episodeId: "ep_warn",
         joins: [{ assetId: "asset_prop" }],
       });
-      // The prop image exists, but no media version proves its hash.
+      // 道具图片在，但没有媒体版本能证明它的哈希。
       db.delete(mediaAssetVersions).where(eq(mediaAssetVersions.sha256, PROP_HASH)).run();
       const countsBefore = tableCounts(db);
 

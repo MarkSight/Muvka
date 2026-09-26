@@ -37,7 +37,7 @@ describe("tier modes stay aligned with the D-011 layout table", () => {
   it("keeps the rail persistent except on mobile (20260912 修正不变)", () => {
     expect(resolveRailMode("desktop")).toBe("persistent");
     expect(resolveRailMode("laptop")).toBe("persistent");
-    // tablet: the complete 232px session list remains persistent.
+    // tablet：232px 完整会话列表仍常驻。
     expect(resolveRailMode("tablet")).toBe("persistent");
     expect(resolveRailMode("mobile")).toBe("drawer");
   });
@@ -57,7 +57,7 @@ describe("tier modes stay aligned with the D-011 layout table", () => {
   });
 });
 
-// ── Drawer mutual exclusion (D-004, D-013) ───────────────────────────────
+// ── 抽屉互斥（D-004、D-013） ────────────────────────────────────────────────
 
 const allClosed: DrawerState = {
   historyOpen: false,

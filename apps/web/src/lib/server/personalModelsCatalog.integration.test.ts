@@ -18,16 +18,14 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * T-E01-F01-005 — model catalog, per-kind defaults and discovery caching wired
- * to the unified definition resolver (D-004 / D-005 / D-007).
+ * T-E01-F01-005：模型目录、按 kind 的默认模型与发现缓存接到统一定义解析器（D-004 / D-005 / D-007）。
  *
- * The acceptance question is not "is there a settings form" but "does a model
- * the user registered themselves actually reach the selectors, and does
- * anything unsupported degrade into a lie". These cases pin:
- *  - a custom model of each of the four categories appears in its own selector;
- *  - a manually registered model is selectable even with no discovery endpoint;
- *  - switching user or changing the key never reuses the previous listing;
- *  - editing a definition invalidates the cached listing.
+ * 验收问题不是「有没有设置表单」，而是「用户自己登记的模型是否真的进到选择器，不支持的能力会不会
+ * 被谎报成支持」。这些用例锁定：
+ *  - 四类自定义模型各自出现在对应的选择器里；
+ *  - 没有发现端点的模型也能手动登记并可选；
+ *  - 换用户或换 key 不会复用上一次的列表；
+ *  - 改定义会让缓存列表失效。
  */
 
 const state: {
@@ -110,10 +108,9 @@ const fourKindInput: PersonalProviderDefinitionInput = PersonalProviderDefinitio
 });
 
 /**
- * A text connection. Only `openai_compatible` has a remote `/models` discovery
- * endpoint in the existing protocol adapters — every other transport falls back
- * to its declared static models — so the discovery-cache cases below have to
- * use this shape to exercise a real remote fetch.
+ * 文本连接。现有协议适配器里只有 `openai_compatible` 有远端 `/models` 发现端点，
+ * 其他 transport 都退回到自己声明的静态模型；所以下面发现缓存的用例必须用这种形状
+ * 才能触发真实的远端拉取。
  */
 const textInput: PersonalProviderDefinitionInput = PersonalProviderDefinitionInputSchema.parse({
   name: "My text service",
@@ -122,7 +119,7 @@ const textInput: PersonalProviderDefinitionInput = PersonalProviderDefinitionInp
   models: [{ kind: "text", modelName: "my-text" }],
 });
 
-/** Two declared text models, so a whitelist can name one and not the other. */
+/** 声明两个文本模型，白名单才能只勾中其中一个。 */
 const twoTextInput: PersonalProviderDefinitionInput = PersonalProviderDefinitionInputSchema.parse({
   name: "My text service",
   capabilities: ["text"],
@@ -165,7 +162,7 @@ describe("catalog includes the user's own definitions", () => {
     const ids = body.models.map((m) => `${m.providerId}/${m.kind}/${m.modelName}`);
     expect(ids).toContain("personal_studio/image/my-image");
     expect(ids).toContain("personal_studio/video/my-video");
-    // A personal connection is never priced by the platform.
+    // 个人连接不由平台定价。
     for (const model of body.models.filter((m) => m.providerId === "personal_studio")) {
       expect(model.tier).toBe("user");
     }
@@ -177,16 +174,15 @@ describe("catalog includes the user's own definitions", () => {
 
     expect((await catalog("image")).models.some((m) => m.kind === "image")).toBe(true);
     expect((await catalog("video")).models.some((m) => m.kind === "video")).toBe(true);
-    // Text is declared but has no model yet, so it contributes nothing.
+    // 声明了文本类但还没有模型，所以不贡献任何条目。
     const text = await catalog("text");
     expect(text.models.filter((m) => m.providerId === "personal_studio")).toEqual([]);
   });
 
   it("keeps a hand-registered model selectable when the endpoint has no discovery API", async () => {
     definePersonal(fourKindInput, "personal_studio", "uA");
-    // `generic_async_job` has no `/models` endpoint at all, so the connection
-    // reports only what the definition declares. That is exactly the case
-    // manual registration exists for: the model stays selectable.
+    // `generic_async_job` 根本没有 `/models` 端点，连接只报告定义里声明的东西。
+    // 手动登记正是为这种情况准备的：模型仍然可选。
     connect("personal_studio", "https://studio.example.test/v1", ["my-image"]);
 
     const body = await catalog("image");
@@ -195,8 +191,7 @@ describe("catalog includes the user's own definitions", () => {
     );
     expect(manual?.manual).toBe(true);
     expect(manual?.source).toBe("static");
-    // No remote call was even attempted for a transport without discovery.
-    // And the expectation is not reported as a failure.
+    // 没有发现能力的 transport 连远端调用都不会发起，对应的期望项也不记为失败。
     expect(body.providerErrors.some((e) => e.providerId === "personal_studio")).toBe(false);
   });
 
@@ -210,7 +205,7 @@ describe("catalog includes the user's own definitions", () => {
     expect(body.providerErrors).toEqual([
       { providerId: "personal_text", error: "discovery_auth_failed", detail: "HTTP 401" },
     ]);
-    // The declared model is still offered despite the failed probe.
+    // 探测失败，但声明的模型仍然提供。
     expect(body.models.some((m) => m.providerId === "personal_text" && m.manual === true)).toBe(
       true,
     );
@@ -218,7 +213,7 @@ describe("catalog includes the user's own definitions", () => {
 
   it("never attributes a hand-registered name to a kind the definition does not declare", async () => {
     definePersonal(fourKindInput, "personal_studio", "uA");
-    // The same bare name is enabled, but only `image` declares it.
+    // 同一个裸模型名被启用，但只有 `image` 声明了它。
     connect("personal_studio", "https://studio.example.test/v1", ["my-image"]);
 
     const video = await catalog("video");
@@ -229,16 +224,15 @@ describe("catalog includes the user's own definitions", () => {
 
   it("treats an empty whitelist as every declared model enabled (registry agreement)", async () => {
     definePersonal(textInput, "personal_text", "uA");
-    // No per-model switch has been touched, so `enabledModels` is still empty —
-    // the state `ProviderRegistry.enabledModels` reads as "all models serve".
+    // 没有动过任何单模型开关，`enabledModels` 仍为空 ——
+    // `ProviderRegistry.enabledModels` 把这种状态读作「全部模型可用」。
     connect("personal_text", "https://text.example.test/v1");
     state.fetchStatus = 401;
     state.fetchBody = { error: "unauthorized" };
 
     const body = await catalog("text");
-    // Discovery failed, yet the declared model is still selectable: the picker
-    // must agree with the generation path, which serves every declared model
-    // under an empty whitelist.
+    // 发现失败，但声明的模型依然可选：选择器必须与生成路径一致 ——
+    // 空白名单下生成路径服务所有已声明模型。
     expect(
       body.models.some(
         (m) => m.providerId === "personal_text" && m.modelName === "my-text" && m.manual === true,
@@ -248,7 +242,7 @@ describe("catalog includes the user's own definitions", () => {
 
   it("keeps the picker in agreement with the whitelist on discovered listings", async () => {
     definePersonal(twoTextInput, "personal_text", "uA");
-    // my-text was switched off: the whitelist names only my-text-2.
+    // my-text 被关掉了：白名单里只有 my-text-2。
     connect("personal_text", "https://text.example.test/v1", ["my-text-2"]);
     state.fetchBody = { data: [{ id: "my-text" }, { id: "my-text-2" }] };
 
@@ -256,8 +250,7 @@ describe("catalog includes the user's own definitions", () => {
     const names = body.models
       .filter((m) => m.providerId === "personal_text")
       .map((m) => m.modelName);
-    // The remote listing must not offer a model the per-model switch took out
-    // of service — neither as a remote entry nor as a manual one.
+    // 远端列表不得提供被单模型开关停用的模型，无论作为远端条目还是手动条目。
     expect(names).toContain("my-text-2");
     expect(names).not.toContain("my-text");
   });
@@ -290,7 +283,7 @@ describe("catalog includes the user's own definitions", () => {
   });
 });
 
-/** How many remote `/models` probes actually reached the test endpoint. */
+/** 真正打到测试端点的远端 `/models` 探测次数。 */
 function discoverCallsFor(): number {
   return state.fetchCalls.filter((url) => url.includes("text.example.test")).length;
 }
@@ -307,8 +300,7 @@ describe("discovery cache isolation (D-007)", () => {
     await catalog("text");
     expect(discoverCallsFor()).toBe(afterFirst);
 
-    // A second user with their own connection to the same endpoint must not
-    // read the first user's cached listing.
+    // 第二个用户即使连着同一个端点，也不能读到第一个用户的缓存列表。
     definePersonal(textInput, "personal_text_b", "uB");
     connect("personal_text_b", "https://text.example.test/v1", [], "uB");
     state.userId = "uB";
@@ -324,8 +316,7 @@ describe("discovery cache isolation (D-007)", () => {
     await catalog("text");
     const afterFirst = discoverCallsFor();
 
-    // Editing the definition bumps its revision — the cached listing must not
-    // be attributed to the new model set.
+    // 改定义会推高 revision，缓存列表不得被算到新的模型集合上。
     state.db
       .update(personalProviderDefinitions)
       .set({ revision: 2 })
@@ -360,8 +351,7 @@ describe("discovery cache isolation (D-007)", () => {
     const rows = state.db.select().from(settings).all();
     const discovery = rows.filter((row) => row.key.startsWith("model_discovery:"));
     expect(discovery.length).toBeGreaterThan(0);
-    // The key carries a sha256 fingerprint and the row carries the listing —
-    // neither may contain the raw credential.
+    // key 上是 sha256 指纹、行里是列表，两者都不得含明文凭证。
     expect(discovery[0]?.key).not.toContain("k");
     expect(JSON.stringify(rows)).not.toContain("different-key");
   });

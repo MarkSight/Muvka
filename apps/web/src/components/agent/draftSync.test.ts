@@ -3,8 +3,8 @@ import { draftSync } from "./draftSync.js";
 
 describe("draftSync", () => {
   it("restores the new conversation's draft on switch (never carries old input over)", () => {
-    // Switched into conversation B which has its own saved draft; the box still
-    // holds conversation A's text. We must show B's, not persist A's under B.
+    // 场景：切进会话 B，B 有自己的草稿，而输入框里还留着 A 的文本。要显示 B 的草稿，不能把 A 的
+    // 文本存到 B 名下。
     expect(draftSync({ keyChanged: true, saved: "B draft", input: "A leftover" })).toEqual({
       type: "restore",
       value: "B draft",

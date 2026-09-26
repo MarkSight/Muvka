@@ -6,18 +6,19 @@ import {
 } from "./productPromoChanges";
 
 /**
- * L-03 — product change impact analysis tests.
+ * `productPromoChanges` 场景模块的用例：产品变更影响分析与计划校验（L-03）。
  *
- * Covers:
- * - CTA text change = zero video regeneration
- * - Package change = all related segments invalidated
- * - Real-photo fallback strategy is preferred
- * - Unapproved appearance change rejection
+ * 守护的契约：
+ *   1. 只改 CTA 文案（`cta_text`）不产生失效镜头，也不要求重拍；
+ *   2. 包装事实（`packaging_fact`）变化让引用它的演示镜头全部失效，但仍可重生成；
+ *   3. 旋到产品背面（`rotation_reveal`）必须要求实拍，不允许凭空生成；
+ *   4. 没有来源的宣称事实必须整体拒绝，不能带进成片。
+ * 夹具 `makeDemoPlan` 是一份 `ad_series` 计划：一个 CTA 镜头加两个产品演示镜头，锚点
+ * `anchor_product` 绑定已验证的包装事实 `fact_packaging`；`minimalSources` 只登记可信素材与两个
+ * 已验证事实，未列出的 fact 一律按不可用处理。
  */
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
+// ── 夹具 ─────────────────────────────────────────────────────────────────────
 
 function makeDemoPlan(overrides: Record<string, unknown> = {}): any {
   return {
@@ -156,9 +157,7 @@ const minimalSources = {
   unknownFactIds: [],
 };
 
-// ---------------------------------------------------------------------------
-// analyseProductChangeImpact tests
-// ---------------------------------------------------------------------------
+// ── analyseProductChangeImpact 用例 ──────────────────────────────────────────
 
 describe("analyseProductChangeImpact", () => {
   it("CTA text change returns zero video regeneration", () => {
@@ -177,14 +176,14 @@ describe("analyseProductChangeImpact", () => {
 
   it("brand text change returns zero video regeneration", () => {
     const plan = makeDemoPlan();
-    // Patch only CTA shots but more generically (brand text).
+    // 同样是只动 CTA 镜头，这里验证更一般的品牌文案变化走同一条路径
     const result = analyseProductChangeImpact(plan, ["shot_cta_1"], []);
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const impact = result.value as ProductChangeImpact;
 
-    // CTA-only with no fact changes triggers cta_text path.
+    // 只动 CTA、没有事实变化，命中 cta_text 路径，不产生失效镜头
     expect(impact.invalidatedShots).toHaveLength(0);
   });
 
@@ -201,7 +200,7 @@ describe("analyseProductChangeImpact", () => {
     const impact = result.value as ProductChangeImpact;
 
     expect(impact.changeKinds).toContain("packaging_fact");
-    // Both demo shots should be invalidated.
+    // 两个演示镜头都引用 `fact_packaging`，必须一起失效
     expect(impact.invalidatedShots).toContain("shot_demo_1");
     expect(impact.invalidatedShots).toContain("shot_demo_2");
     expect(impact.requiresNewShoot).toBe(false);
@@ -209,7 +208,7 @@ describe("analyseProductChangeImpact", () => {
 
   it("rotation reveal requires new shoot", () => {
     const plan = makeDemoPlan();
-    // Override shot_demo_1 to rotate past the front view
+    // 把 shot_demo_1 改成旋过正面视角，制造 rotation_reveal
     plan.shots = plan.shots.map((shot: any) =>
       shot.id === "shot_demo_1"
         ? {
@@ -233,7 +232,7 @@ describe("analyseProductChangeImpact", () => {
 
   it("claims with unverified facts are rejected by analyseProductChangeImpact", () => {
     const plan = makeDemoPlan();
-    // Add a claim fact that is unsourced
+    // 加一条没有来源的宣称事实，期望整次分析直接拒绝
     plan.facts.push({
       id: "fact_unsourced_claim",
       name: "performance",
@@ -257,11 +256,10 @@ describe("analyseProductChangeImpact", () => {
     if (!result.ok) return;
     const impact = result.value as ProductChangeImpact;
 
-    // The shot is invalidated but requiresNewShoot is false,
-    // meaning regeneration is acceptable (not requiring a new physical shoot).
+    // 镜头失效但 `requiresNewShoot` 为 false：允许重生成，不要求重新实拍
     expect(impact.invalidatedShots).toContain("shot_demo_1");
     expect(impact.requiresNewShoot).toBe(false);
-    // Summary should indicate packaging change
+    // 摘要里要写明是包装变更
     expect(impact.summary).toMatch(/packaging/);
   });
 
@@ -275,14 +273,12 @@ describe("analyseProductChangeImpact", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ScenarioProductionModule validate tests
-// ---------------------------------------------------------------------------
+// ── ScenarioProductionModule validate 用例 ───────────────────────────────────
 
 describe("productPromoChangesModule.validate", () => {
   it("CTA with video generation mode produces error", () => {
     const plan = makeDemoPlan();
-    // Set CTA group to video mode
+    // 把 CTA 分组改成 video 模式：CTA 只能叠文案，不应走视频生成
     plan.groups = plan.groups.map((group: any) =>
       group.id === "group_cta" ? { ...group, mode: "video" as const } : group,
     );
@@ -300,7 +296,7 @@ describe("productPromoChangesModule.validate", () => {
 
   it("rotation reveal in validate produces error", () => {
     const plan = makeDemoPlan();
-    // Add a shot that rotates to the invisible back side
+    // 加一个旋到产品背面、没有实拍依据的镜头
     plan.shots.push({
       id: "shot_reveal",
       sceneId: "scene_demo",
@@ -353,9 +349,7 @@ describe("productPromoChangesModule.validate", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ScenarioProductionModule planRequirements tests
-// ---------------------------------------------------------------------------
+// ── ScenarioProductionModule planRequirements 用例 ───────────────────────────
 
 describe("productPromoChangesModule.planRequirements", () => {
   it("adds prefer-real-footage note for demo groups", () => {
@@ -395,9 +389,7 @@ describe("productPromoChangesModule.planRequirements", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ScenarioProductionModule qualityRequirements tests
-// ---------------------------------------------------------------------------
+// ── ScenarioProductionModule qualityRequirements 用例 ────────────────────────
 
 describe("productPromoChangesModule.qualityRequirements", () => {
   it("returns geometry and fact-sourcing requirements", () => {

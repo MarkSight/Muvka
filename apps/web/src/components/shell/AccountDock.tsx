@@ -1,5 +1,18 @@
 "use client";
 
+/**
+ * 账户入口：侧栏底部那个下拉里的全部内容——用户信息、预览模式、语言、主题、设置与登出——
+ * 以及全局唯一持有 `SettingsModal` 的地方。
+ *
+ * 数据来源：共享身份查询 `useCurrentUser()`；登出后由 `clearCurrentUserCache` 与 `queryClient.clear()`
+ * 清理缓存。本组件不自己请求用户资料。
+ * 状态集合：加载中（骨架 + `<output aria-busy>`）、出错或未登录（一行提示）、已登录（触发器加下拉）。
+ * 导航归属：项目列表页与项目工作区都不自己渲染设置弹窗，只挂 `<AccountDock />`，设置入口因此只有
+ * 这一个；被 `apps/web/src/app/projectHomeSettings.test.ts` 按源码文本扫描，必须保留那条
+ * `SettingsModal` 的 import、`setSettingsOpen(true)` 与 `<SettingsModal` 的字面写法。
+ * 菜单行为：Esc 关闭并把焦点还给触发器，点击面板外关闭；`role="menu"` 只包设置与登出两项。
+ */
+
 import { AdminPreview } from "@/components/AdminPreview";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { clearCurrentUserCache, useCurrentUser } from "@/lib/client/currentUser";
@@ -21,7 +34,8 @@ export function AccountDock({ projectId }: { projectId?: string }) {
 
   const user = userData?.user ?? null;
 
-  // Close menu on Escape, click outside
+  // 菜单开着时挂两个全局监听：Esc 关闭并把焦点还给触发器（键盘用户的回退路径），
+  // 点击面板外关闭。都挂在 document 上，菜单关闭即摘掉。
   useEffect(() => {
     if (!menuOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -47,22 +61,20 @@ export function AccountDock({ projectId }: { projectId?: string }) {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } catch {
-      /* server unreachable — clear local state anyway */
+      /* 服务端不可达也要把本地状态清掉 */
     }
     clearCurrentUserCache(queryClient);
-    // Project, thread and asset keys are intentionally shared between pages;
-    // clearing the whole client prevents one account flashing another user's
-    // cached data after logout/login in the same renderer process.
+    // 项目、会话与资产的查询键在页面之间是共用的；整体清空才能避免同一渲染进程里
+    // 登出再登录后闪现上一个账号的缓存数据。
     queryClient.clear();
     router.replace("/login");
   };
 
-  // Loading state
+  // 加载中：骨架占位
   if (isLoading) {
     return (
-      // D-014 / axe: `<output>` carries the implicit `status` role, so the
-      // loading label is announced instead of tripping `aria-prohibited-attr`
-      // (serious) the way a role-less `<div aria-label>` did.
+      // `<output>` 自带隐式 `status` 角色，读屏会把加载标签念出来；换成无角色的 `<div aria-label>`
+      // 会撞 axe 的 `aria-prohibited-attr`（serious）。
       <output
         className="flex items-center gap-2 px-2 py-1.5"
         aria-busy="true"
@@ -74,17 +86,17 @@ export function AccountDock({ projectId }: { projectId?: string }) {
     );
   }
 
-  // Error state
+  // 出错或未登录：只留一行提示，不显示下拉
   if (isError || !user) {
-    // D-006 / D-014: same contrast class as the menu role line — zinc-500 is
-    // 3.0:1 in the light theme and 3.65:1 in the dark one; zinc-400 clears AA.
+    // 与菜单里的角色行同一对比度档位：zinc-500 在浅色主题 3.0:1、深色 3.65:1，都不够 AA；
+    // zinc-400 在两种主题下都过 4.5:1。
     return <div className="px-2 text-xs text-fg-muted">{t.notSignedIn}</div>;
   }
 
   const initials = user.name?.slice(0, 2) ?? "??";
   return (
     <div>
-      {/* Account trigger */}
+      {/* 账户触发器：名字、角色、预览标记都标了 `data-rail-collapsible`，侧栏折叠时由 CSS 隐去 */}
       <div className="relative">
         <button
           ref={triggerRef}
@@ -92,8 +104,8 @@ export function AccountDock({ projectId }: { projectId?: string }) {
           className="flex w-full items-center gap-2 rounded-full px-2 py-1.5 text-sm text-fg-muted hover:bg-hover-on-panel hover:text-fg-heading"
           onClick={() => setMenuOpen(!menuOpen)}
           aria-expanded={menuOpen}
-          // D-013: the trigger opens the account menu popover — advertise it so
-          // assistive tech (and the home e2e's trigger locator) sees a menu.
+          // D-013：触发器打开的是账户菜单浮层，标 `aria-haspopup="menu"` 让辅助技术与首页 e2e 的
+          // 触发器定位器都按菜单来识别它。
           aria-haspopup="menu"
           aria-label={t.account}
         >
@@ -115,21 +127,20 @@ export function AccountDock({ projectId }: { projectId?: string }) {
           )}
         </button>
 
-        {/* Dropdown panel (D-013) */}
+        {/* 下拉面板 */}
         {menuOpen && (
-          // The panel is the positioned popover; only the *actions* below are a
-          // real `role="menu"`. D-014/axe: `menu` may only own menuitem*/group
-          // children, so the user header and the preview toggle must not be
-          // direct menu content — a plain wrapper keeps them panel content.
+          // 面板本身是定位容器，只有下面那块「动作」才是真正的 `role="menu"`：`menu` 只能拥有
+          // menuitem/group 子节点，所以用户信息头与预览开关不能直接放在菜单里——套一层普通容器
+          // 让它们留作面板内容。
           <div
             ref={menuRef}
             data-testid="account-popover"
             className="popover absolute bottom-full left-0 mb-1 w-56"
           >
-            {/* User info header */}
+            {/* 用户信息头 */}
             <div className="border-b border-line px-3 py-2">
               <p className="text-sm font-medium text-fg-heading">{user.name}</p>
-              {/* D-014 / axe: 3.65:1 with zinc-500; zinc-400 clears 4.5:1 in both themes. */}
+              {/* zinc-500 只有 3.65:1；换 zinc-400，两种主题下都过 4.5:1。 */}
               <p className="text-xs text-fg-muted">
                 {user.role === "admin" ? t.admin : t.member}
                 {user.preview ? ` (${t.previewMode})` : ""}

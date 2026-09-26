@@ -1,3 +1,19 @@
+/**
+ * 上下文钉（`agent_context_pins`）的命令口：把会话转写里的某条消息钉进 agent 上下文，
+ * 以及停用、改序和删除已有的钉。
+ *
+ * 数据通道：`agent_sessions.transcript` → 本模块按 `messageId` 取正文写快照 → 召回侧读钉。
+ * 隔离：每个入口先经 {@link resolveScope} 校验项目归属与会话属于该项目，命中不了一律
+ * `not_found`；查询一律带 `projectId`，按 id 直接定位的改/删也会再用行上的会话与剧集回查
+ * 作用域，跨项目的 id 既改不动也删不掉，还不泄漏它是否存在。
+ * 作用域约定：`episodeId` 用空串表示项目/会话级（与 `agent_context_pins.episode_id` 一致），
+ * 不用 null。
+ * 快照与 `contentHash` 只用来判断原文是否已变，读正文始终以会话转写为准。
+ * 不变量：本文件是 `agentContextPins` 唯一的写 owner；被
+ * `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描，
+ * 注释里不得出现调用形态的表写入。
+ */
+
 import { createHash } from "node:crypto";
 import {
   type MarkArtLandDb,
@@ -17,22 +33,30 @@ import {
   domainSuccess,
 } from "./contracts";
 
+/** 钉的作用域：会话必填；剧集可选，省略即项目/会话级。 */
 export interface ContextPinScope {
   sessionId: string;
-  /** Omit for project/session scope; an id is always verified within the current project. */
+  /** 省略即项目/会话级作用域；给了 id 就一定按当前项目校验归属。 */
   episodeId?: string;
 }
 
+/** {@link pinContextMessage} 的入参。 */
 export interface PinContextMessageInput extends ContextPinScope {
+  /** 目标消息 id；写入时必须仍存在于会话转写里，否则返回 `not_found`。 */
   messageId: string;
+  /** 钉在上下文里的位置，从 0 起；省略时新建行用 0，已存在的行保持原序。 */
   order?: number;
 }
 
+/** {@link updateContextPin} 的补丁；两个字段都是可选，但至少要给一个。 */
 export interface UpdateContextPinInput {
+  /** 停用后钉不再进上下文但行与快照保留；两个字段都不给返回 `invalid_input`。 */
   enabled?: boolean;
+  /** 新顺序，从 0 起的整数。 */
   order?: number;
 }
 
+/** 钉的对外视图：行字段 + 实时正文；正文不可用时只标状态，不回落快照。 */
 export interface ContextPinView {
   id: string;
   projectId: string;
@@ -40,34 +64,47 @@ export interface ContextPinView {
   episodeId: string;
   messageId: string;
   enabled: boolean;
+  /** 上下文顺序，从 0 起；列表按它升序、同序再按创建时间与 id 稳定排序。 */
   order: number;
+  /** 创建时刻，epoch 毫秒。 */
   createdAt: number;
+  /** 最后变更时刻，epoch 毫秒；无实质变化时不刷新。 */
   updatedAt: number;
-  /** Snapshot and hash never substitute for source text. */
+  /** 消息正文的实时快照；`unavailable` 表示源消息已从转写里消失，快照不能顶替原文。 */
   message: { state: "available"; content: string } | { state: "unavailable" };
 }
 
 type ScopeResolution = {
   projectId: string;
   sessionId: string;
+  /** 已归一化：空串表示项目/会话级作用域。 */
   episodeId: string;
   transcript: ReturnType<typeof normalizeAgentTranscript>;
 };
 
-/** Keep command failure narrowing tied to the stable DomainFailure discriminator, not key presence. */
+/** 失败判定只认 `ok === false` 这个判别字段，不看对象上有没有 `code` 之类的键。 */
 function isDomainFailure(value: ScopeResolution | DomainFailure): value is DomainFailure {
   return (value as DomainFailure).ok === false;
 }
 
+/** 取必填 id：去空白后为空返回 `invalid_input`，调用方按 `typeof` 收窄成功分支。 */
 function requiredId(value: string | undefined, label: string): string | DomainFailure {
   const id = value?.trim();
   return id || domainFailure("invalid_input", `${label} is required`);
 }
 
+/** 顺序必须是 ≥ 0 的整数；小数、负数、NaN 一律拒绝。 */
 function validOrder(value: number | undefined): value is number {
   return value !== undefined && Number.isInteger(value) && value >= 0;
 }
 
+/**
+ * 校验项目与会话归属，并取出会话转写，供后续所有命令复用。
+ *
+ * 失败语义：`projectId`/`sessionId` 缺失或空白 `invalid_input`；项目、会话、剧集任一
+ * 不在该项目下都是 `not_found`（不区分「不存在」与「属于别人」）。
+ * 已软删（`deletedAt !== 0`）的会话与不存在同等处理。
+ */
 function resolveScope(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -114,6 +151,7 @@ function resolveScope(
   };
 }
 
+/** 在归一化后的转写里按 id 找消息；找不到返回 `undefined`（调用方据此返回 `not_found`）。 */
 function messageById(
   transcript: ReturnType<typeof normalizeAgentTranscript>,
   messageId: string,
@@ -121,6 +159,7 @@ function messageById(
   return transcript.messages.find((message) => message.id === messageId);
 }
 
+/** 把钉行投影成视图；正文取实时转写，取不到就标 `unavailable`，不回落快照。 */
 function pinView(
   pin: typeof agentContextPins.$inferSelect,
   transcript: ReturnType<typeof normalizeAgentTranscript>,
@@ -140,13 +179,18 @@ function pinView(
   };
 }
 
+/** 钉操作的变更通知；`objectId` 只在确有行变更时带上。 */
 function pinChange(projectId: string, pinId?: string) {
   return [projectChange("agent_history", { projectId, ...(pinId ? { objectId: pinId } : {}) })];
 }
 
 /**
- * Pins only transcript messages which still exist at write time. A repeated call restores the
- * same durable pin (and applies an explicitly supplied order), rather than creating a duplicate.
+ * 钉住一条消息；只有写入时仍在转写里的消息才钉得上。
+ *
+ * 幂等：同作用域同消息重复调用复用原有的钉（并应用显式传入的 `order`），不会产生重复行，
+ * 状态本来就一致时 `reused: true` 且不改 `updatedAt`。已停用的钉再次调用会被重新启用。
+ * 只在新建行时写 `snapshot`/`contentHash`；复用路径不刷新快照，快照落后于转写是正常的，
+ * 读正文一律以转写为准。副作用：写一行 `agent_context_pins`。
  */
 export function pinContextMessage(
   db: MarkArtLandDb,
@@ -211,6 +255,10 @@ export function pinContextMessage(
   return domainSuccess(pinView(row, scope.transcript), pinChange(scope.projectId, row.id));
 }
 
+/**
+ * 列出某作用域的全部钉（含已停用的），按顺序、创建时间、id 升序。
+ * 只读；停用的钉留在结果里由调用方决定是否排除。
+ */
 export function listContextPins(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -233,6 +281,13 @@ export function listContextPins(
   return domainSuccess(rows.map((row) => pinView(row, scope.transcript)));
 }
 
+/**
+ * 改一个钉的启用状态或顺序。
+ *
+ * 先按 `id + projectId` 取行（跨项目的 id 视为不存在），再用行上的会话/剧集回查作用域，
+ * 保证调用方不能借别的项目的作用域改这一行。`enabled` 与 `order` 都没给返回 `invalid_input`。
+ * 值没变时 `reused: true` 且不写库、不刷 `updatedAt`。
+ */
 export function updateContextPin(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -280,7 +335,7 @@ export function updateContextPin(
   );
 }
 
-/** Disabling is the reversible, idempotent unpin operation; hard deletion is separate. */
+/** 停用是可逆、幂等的取消钉住；硬删除另有 {@link deleteContextPin}。钉不存在也算成功。 */
 export function unpinContextMessage(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -312,7 +367,10 @@ export function unpinContextMessage(
   return domainSuccess({ disabled: true, id: current.id }, pinChange(scope.projectId, current.id));
 }
 
-/** Hard deletion is immediately observable by every subsequent list/read in this owner. */
+/**
+ * 硬删除一个钉；删完立刻对同 owner 的所有 list/read 生效，不可恢复。
+ * 行不存在时返回 `deleted: false` 且 `reused: true`，当作幂等成功。
+ */
 export function deleteContextPin(
   db: MarkArtLandDb,
   context: OperationContext,

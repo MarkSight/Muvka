@@ -1,8 +1,7 @@
-import { createWorkflow } from "./dataObjects/operationCommands";
 /**
- * Tests for operationReadModel.ts — unified read model for workflow/operation
- * views, action availability logic, and pagination.
+ * `operationReadModel.ts` 的契约测试：工作流/算子视图的统一读模型、可用动作判定与游标分页。
  */
+import { createWorkflow } from "./dataObjects/operationCommands";
 
 import { join } from "node:path";
 import {
@@ -26,9 +25,7 @@ import {
   listOperationAttempts,
 } from "./operationReadModel";
 
-// ---------------------------------------------------------------------------
-// Test setup
-// ---------------------------------------------------------------------------
+// ── 测试夹具 ───────────────────────────────────────────────────────────────────
 
 const MIGRATIONS = join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle");
 
@@ -138,9 +135,7 @@ function seedNodeOperation(
     .run();
 }
 
-// ---------------------------------------------------------------------------
-// Available actions
-// ---------------------------------------------------------------------------
+// ── 可用动作 ───────────────────────────────────────────────────────────────────
 
 describe("getAvailableWorkflowActions", () => {
   const cases: [string, RunStatus | null, string | null, WorkflowAction[]][] = [
@@ -169,9 +164,7 @@ describe("getAvailableWorkflowActions", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// getWorkflowView
-// ---------------------------------------------------------------------------
+// ── getWorkflowView ────────────────────────────────────────────────────────
 
 describe("getWorkflowView", () => {
   it("returns view with currentRun populated when a run exists", () => {
@@ -262,9 +255,7 @@ describe("getWorkflowView", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// getOperationView
-// ---------------------------------------------------------------------------
+// ── getOperationView ───────────────────────────────────────────────────────
 
 describe("getOperationView", () => {
   it("returns operation details with latest attempt", () => {
@@ -282,7 +273,7 @@ describe("getOperationView", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.operationId).toBe("node_a");
-    // Latest operation (attempt 2) has state "succeeded" → NodeRunState succeeded
+    // 最新一次算子（attempt 2）状态是 succeeded → NodeRunState 为 succeeded。
     expect(result.value.state).toBe("succeeded");
     expect(result.value.attemptCount).toBe(2);
     expect(result.value.latestAttempt).not.toBeNull();
@@ -301,9 +292,7 @@ describe("getOperationView", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// getOperationAttempt
-// ---------------------------------------------------------------------------
+// ── getOperationAttempt ────────────────────────────────────────────────────
 
 describe("getOperationAttempt", () => {
   it("returns full attempt details", () => {
@@ -335,9 +324,7 @@ describe("getOperationAttempt", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// listOperationAttempts (cursor-based pagination)
-// ---------------------------------------------------------------------------
+// ── listOperationAttempts（游标分页） ────────────────────────────────────────────
 
 describe("listOperationAttempts", () => {
   it("returns empty list when no attempts exist", () => {
@@ -375,14 +362,14 @@ describe("listOperationAttempts", () => {
     expect(result.value.items).toHaveLength(2);
     expect(result.value.totalCount).toBe(2);
 
-    // First item (latest attempt, attempt 2) should be full detail
+    // 第一项（最新 attempt，attempt 2）给完整详情。
     const firstItem = result.value.items[0]!;
     expect("frozenInput" in firstItem).toBe(true);
     if ("attempt" in firstItem) expect(firstItem.attempt).toBe(2);
 
-    // Second item should be a summary
+    // 第二项是摘要。
     const secondItem = result.value.items[1]!;
-    // Summary items don't have frozenInput
+    // 摘要项不带 frozenInput。
     expect("frozenInput" in secondItem).toBe(false);
     if ("attempt" in secondItem) expect(secondItem.attempt).toBe(1);
   });

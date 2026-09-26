@@ -1,3 +1,16 @@
+/**
+ * 视频轨道输入引用的展示回归测试（20260628 修复的防重复测试，见
+ * `docs/fixlog/20260628-视频轨道输入引用高亮统一.md`）。
+ *
+ * 守护的契约：资产、衍生资产与已登记音频的轨道输入引用必须经统一 owner（`AssetMentionText` 解析
+ * 规范 `@[asset:ID]`）渲染出共享的 `<mark>` 高亮，且不暴露内部 ID；分镜图、首帧/尾帧与未登记音频
+ * 保持普通引用标签。原始失败：制作页本地组件自己拼 `@名称` 与 `text-sky-300`，颜色看着相近，
+ * 显示契约却已脱离统一 owner。
+ * 用 `renderToStaticMarkup` 的真实标记断言，而不是源码存在性——源码里调用了组件，不等于这条分支
+ * 被渲染过（这正是 20260621 那次回归漏掉的部分）。
+ * fixture：`catalog` 用 `李明` 对齐 fixlog 的断言口径；`sourceId` 故意取 `internal-asset-id-42`，
+ * 用来证明输出里不含内部 ID。token 单一来源 `apps/web/src/app/tokens.css`。
+ */
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -30,8 +43,8 @@ describe("TrackReferenceMentionChips", () => {
     );
 
     expect(html).toContain("<mark");
-    // §2.4 / §11.1: the mention highlight is the informational accent pair,
-    // not the retired raw `sky` palette (bg-sky-500/15 + text-sky-300).
+    // §2.4 / §11.1：提及高亮用信息色 accent 对，不用已退役的裸 sky 调色板
+    // （原 `bg-sky-500/15` + `text-sky-300`）。
     expect(html).toContain("bg-accent-soft");
     expect(html).toContain("text-accent-fg");
     expect(html).toContain("@李明");

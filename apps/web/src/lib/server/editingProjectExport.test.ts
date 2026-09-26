@@ -13,9 +13,8 @@ import {
 } from "./editingProjectExport";
 
 /**
- * Hand-rolled well-formedness check (no XML parser dependency is introduced
- * per design D-014 — this repo has none and the design forbids adding one).
- * Verifies every opening tag has a matching, correctly nested closing tag.
+ * 手写的良构检查：按设计 D-014 不引入 XML 解析器依赖（仓库本来没有，设计也禁止新增）。
+ * 检查每个开标签都有正确嵌套的闭标签。
  */
 function assertWellFormedXml(xml: string): void {
   const withoutProlog = xml.replace(/<\?xml[^?]*\?>/g, "").replace(/<!DOCTYPE[^>]*>/g, "");

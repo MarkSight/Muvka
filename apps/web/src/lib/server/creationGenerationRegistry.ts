@@ -1,3 +1,13 @@
+/**
+ * 创作首页的生成能力注册表：validate、submit 与模型目录共读的唯一能力清单。
+ *
+ * 数据通道：本模块 → 校验 API、提交 API、`/api/generations/catalog` 与首页 composer。
+ * 边界：只提供 profile 与按用户的可用性判定，不做能力探测、不发请求。
+ * 不变量：
+ *   1. composer 只能提供注册表里有的组合，提交解析器不会遇到「界面给得出、后端不认」的情况。
+ *   2. 注册表里的 provider 只有在本人有启用的连接行时才算可用，个人连接优先、系统连接兜底。
+ */
+
 import {
   type CreationModelCatalogEntry,
   creationModelFamilyFor,
@@ -20,42 +30,32 @@ import {
 } from "@markartland/shared";
 
 /**
- * Creation-home generation registry — the ONE list of capability profiles the
- * validate API, the submit API and the model catalog all read, so the composer
- * can never offer a combination the submit resolver would not consider.
+ * 云端 profile 的追加点，默认空数组。
  *
- * 2026-09-24: this round connects the local MiniMax H3 ComfyUI deployment
- * (Config A I2V + Ref2VA workflows) and the local ComfyUI image workflow.
- *
- * 2026-09-26: the cloud image extension connects the Ark Seedream models —
- * the same `doubao-seedream` builtin the legacy project pages already dispatch
- * through `dispatchJob` (openai_image synchronous surface). Availability is
- * resolved per user below, the catalog labels/defaults live in
- * lib/creationModelCatalog.ts, and the composer needs no change.
- *
- * Cloud extension point: the vendor profiles already exist in
- * @markartland/providers and the creation worker already has their transports
- * (`CREATION_VIDEO_TRANSPORT_BY_PROVIDER`: hailuo-minimax → minimax_video,
- * seedance-volcengine → seedance_ark). Enabling one is a single entry here, e.g.
- *   ...MINIMAX_GENERATION_PROFILES, ...SEEDANCE_GENERATION_PROFILES
- * — availability is resolved per user below, the catalog labels/defaults live
- * in lib/creationModelCatalog.ts, and the composer needs no change.
+ * 厂商 profile 已经在 `@markartland/providers` 里，创作 worker 也有对应传输
+ * （`workers.ts` 的 `CREATION_VIDEO_TRANSPORT_BY_PROVIDER`：hailuo-minimax → minimax_video、
+ * seedance-volcengine → seedance_ark、vidu → vidu_video、wan-dashscope → dashscope_video）。
+ * 启用一个云 provider 就是在下面展开它的 profile；可用性按用户解析，目录标签与默认值在
+ * `creationModelCatalog.ts`，composer 不用改。
+ * 2026-09-24：把本地 MiniMax H3 的 ComfyUI 部署（Config A 的 I2V 与 Ref2VA 工作流）和本地
+ * ComfyUI 图片工作流接进注册表。
  */
 const CREATION_CLOUD_PROFILE_EXTENSIONS: readonly GenerationCapabilityProfile[] = [
   ...DOUBAO_SEEDREAM_GENERATION_PROFILES,
 ];
 
+/** 创作首页实际生效的能力清单：本地 profile 加上面登记的云端扩展。 */
 export const CREATION_GENERATION_PROFILE_REGISTRY: readonly GenerationCapabilityProfile[] = [
   ...COMFYUI_LOCAL_GENERATION_PROFILES,
   ...CREATION_CLOUD_PROFILE_EXTENSIONS,
 ];
 
 /**
- * Real availability, scoped to the signed-in user's own tier (personal →
- * system fallback — same precedence as every other job dispatch, see
- * docs/designs/2026-08-20-用户绑定LLM连接隔离.md). A registry provider is
- * "connected" only when it actually has an enabled provider_configs row for
- * this user.
+ * 真实可用性，按登录用户自己的连接层级解析（个人连接 → 系统兜底，与所有任务派发同一优先级，
+ * 见 `docs/designs/2026-08-20-用户绑定LLM连接隔离.md`）。
+ *
+ * 注册表里的 provider 只有在本人确实有启用的 `provider_configs` 行时才算 connected，其余是
+ * unavailable；不探测远端、不猜。
  */
 export function resolveCreationAvailability(
   db: MarkArtLandDb,
@@ -73,14 +73,8 @@ export function resolveCreationAvailability(
 }
 
 /**
- * The composer's model catalog: every registry profile's UI projection plus
- * its family, deployment badge, per-user availability and recommended
- * defaults. Read-only; never probes providers.
- *
- * Each row carries the family's display label (and the backing provider's
- * name) so the composer's model dropdown renders ONE row per family
- * ("MiniMax H3", "ComfyUI 图像", "Seedance 2.5") instead of one row per raw
- * profile id (20260926 反馈).
+ * composer 的模型目录：每个注册表 profile 的 UI 投影，加模型族、部署徽标、按用户的可用性与推荐默认值。
+ * 只读，不探测 provider。
  */
 export function buildCreationModelCatalog(
   db: MarkArtLandDb,
@@ -112,6 +106,7 @@ export function buildCreationModelCatalog(
   );
 }
 
+/** 按短边像素距离找最近的档位；距离相同时保持传入顺序里的第一个。 */
 function nearestTier(tiers: readonly string[], resolution: string): string | undefined {
   const target = resolutionShortEdge(resolution);
   return [...tiers].sort(
@@ -121,14 +116,12 @@ function nearestTier(tiers: readonly string[], resolution: string): string | und
 }
 
 /**
- * Moves a FROZEN recipe's output spec onto the registry's current tiers so
- * history stays derivable after a profile correction (2026-09-24: local H3
- * "2K" rendered as 768P anyway; local image `adaptive`/`1024x1024` rendered as
- * 9:16 × 720p). Resolution snaps to the nearest declared short edge, an
- * unsupported aspect falls back to 9:16 (what the legacy compile produced),
- * an unsupported duration to the nearest legal one. Inputs, prompt, mode and
- * selection are never touched; a recipe already legal somewhere is returned
- * as-is.
+ * 把冻结配方的输出规格挪到注册表当前的档位上，让历史在 profile 修正后仍可推导。
+ *
+ * 背景（2026-09-24）：本地 H3 标称 2K 实际按 768P 出片；本地图片的 `adaptive`/`1024x1024`
+ * 实际按 9:16 × 720p 出片。修正规则：分辨率吸附到最近的已声明短边，不支持的画幅回落到 9:16
+ * （沿用 legacy 编译的产物），不支持的时长取最近的合法值。
+ * 只改输出规格，输入、提示词、模式与选定候选一律不动；在任一 profile 下已经合法的配方原样返回。
  */
 export function conformLegacyCreationOutput(
   recipe: Record<string, unknown>,
@@ -144,6 +137,7 @@ export function conformLegacyCreationOutput(
   });
   const first = modeCapabilities[0];
   if (!first) return recipe;
+  // 只处理三类输出冲突；其他冲突（输入、模式等）说明配方本身不适用于当前 profile，不在这里硬改。
   const outputCodes = new Set([
     "aspect_unsupported",
     "resolution_unsupported",

@@ -1,21 +1,12 @@
 /**
- * T-E05-F01-021 "身份、项目与创作链集中集成验收"
+ * 首页归一化的集中集成验收：把身份、项目、创作链几条 owner 契约放进一次运行里核对。
  *
- * Integration test tying together D-005 (currentUser owner), D-002/D-003/D-006
- * (AppSidebar + AccountDock), D-007 (projects owner), D-009 (HTTP client),
- * D-012 (current function checklist), and D-011 (upload/media/SSE).
- *
- * Design documents:
- *   D-003: 右侧顶部无全局控制
- *   D-005: currentUser.ts 单 owner
- *   D-006: AccountDock 双归属
- *   D-007: projects 单 cache key
- *   D-009: requestJson 错误归类
- *   D-011: upload/media/SSE
- *   D-012: 核心首页功能保全
- *
- * This test does NOT require a real browser (Vitest + jsdom).
- * This test does NOT require a real server (fetch is mocked where needed).
+ * 守护的契约（来源 docs/designs/2026-09-13-首页规范与owner回归.md）：
+ *   D-002 Codex 式左栏；D-003 全局控制展示位置（右侧顶部不再放全局入口）；
+ *   D-005 当前用户单一 owner；D-006 账户区行为；D-007 项目摘要单一 owner；
+ *   D-009 网络与错误处理 owner；D-011 数据连接补全（上传/媒体/SSE）；D-012 当前功能保持清单。
+ * 账号状态矩阵和失败注入矩阵逐分支断言，漏掉一条分支会直接红。
+ * 不需要真实浏览器（Vitest + jsdom），也不需要真实服务端（`fetch` 按需替换为桩）。
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -26,13 +17,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 
 // ---------------------------------------------------------------------------
-// Hoisted mocks shared across the component rendering tests.
-// These must be defined before any vi.mock() calls.
+// 组件渲染用例共用的提升 mock。必须在任何 vi.mock() 之前定义。
 // ---------------------------------------------------------------------------
 
 const mockUseCurrentUser = vi.hoisted(() => vi.fn());
-// One shared fake query client: the D-006 logout assertions need `removeQueries`
-// (identity cache) and `clear` (every user-scoped key) to be observable.
+// 只建一个共享的假 query client：D-006 的登出断言要观察 `removeQueries`（身份缓存）
+// 和 `clear`（所有按用户隔离的 key）是否真的被调用。
 const mockQueryClient = vi.hoisted(() => ({ removeQueries: vi.fn(), clear: vi.fn() }));
 const mockUseQueryClient = vi.hoisted(() => vi.fn(() => mockQueryClient));
 const mockRouterPush = vi.hoisted(() => vi.fn());
@@ -41,12 +31,11 @@ const mockToggleTheme = vi.hoisted(() => vi.fn());
 const mockSetLocale = vi.hoisted(() => vi.fn());
 
 /**
- * Server-side doubles for the route handlers exercised in this file.
+ * 本文件里跑的 route handler 用到的服务端替身。
  *
- * The acceptance owner must run without a real Data Root, without provider
- * credentials and without a listening server: every command owner the routes
- * call is replaced here, so a test can inject the exact failure (anonymous
- * session, foreign version, rejected scope) it wants to prove.
+ * 验收环境没有真实 Data Root、没有 provider 凭证、也不监听端口，所以路由调用的
+ * 每个命令 owner 都换成替身，用例想证明哪条失败分支（匿名会话、他人版本、范围被拒）
+ * 就注入哪条。
  */
 const serverMocks = vi.hoisted(() => ({
   currentUserId: vi.fn(),
@@ -63,11 +52,10 @@ const serverMocks = vi.hoisted(() => ({
 }));
 
 // ---------------------------------------------------------------------------
-// Module-level mocks for component tests.
+// 组件用例的模块级 mock。
 //
-// WARNING: vi.mock factories are HOISTED to the top of the file before any
-// imports. To avoid JSX transform issues inside the factory, we use
-// React.createElement() explicitly.
+// 注意：vi.mock 的工厂会被提升到文件顶部、早于任何 import 执行。为避免工厂里
+// 出现 JSX 转换问题，这里显式调用 React.createElement()。
 // ---------------------------------------------------------------------------
 
 vi.mock("@/lib/client/currentUser", async (importOriginal) => {
@@ -75,8 +63,8 @@ vi.mock("@/lib/client/currentUser", async (importOriginal) => {
   return {
     ...(mod as Record<string, unknown>),
     useCurrentUser: mockUseCurrentUser,
-    // `clearCurrentUserCache` stays REAL: the logout flow must purge the ["me"]
-    // entry through the shared owner, not through a double.
+    // `clearCurrentUserCache` 保持真实实现：登出流程必须经过共享 owner 清掉
+    // ["me"] 条目，而不是经过替身。
   };
 });
 
@@ -95,19 +83,17 @@ vi.mock("@/lib/server/dataObjects/mediaVersionCommands", () => ({
 
 vi.mock("@/lib/server/guard", () => ({ requireProject: serverMocks.requireProject }));
 
-// The SSE route reads through the generation-request owner. The double lets a
-// test inject the anonymous (401) and foreign-request (404) branches of the
-// stream without a real Data Root or a listening server (F-018).
+// SSE 路由通过 generation-request owner 读取。换成替身之后，测试能在没有真实
+// Data Root、没有监听端口的情况下注入匿名（401）与请求不属于本人（404）两条分支（F-018）。
 vi.mock("@/lib/server/dataObjects/generationRequestCommands", () => ({
   getGenerationRequestForUser: serverMocks.getGenerationRequestForUser,
   listGenerationEvents: serverMocks.listGenerationEvents,
 }));
 
-// jsdom cannot parse a binary multipart part (the undici parser produces a
-// File from another realm and the assertion inside FormData.append rejects it),
-// so the parsed form is injected here. Real multipart parsing stays owned by
-// src/app/api/creation/assets/upload/route.test.ts, which runs in the node
-// environment. `RequestBodyError` and every other export stay real.
+// jsdom 解析不了二进制 multipart 分段（undici 解析出来的 File 来自另一个 realm，
+// FormData.append 里的断言会拒绝它），所以这里直接注入解析好的表单。真实 multipart
+// 解析仍由 src/app/api/creation/assets/upload/route.test.ts 在 node 环境负责。
+// `RequestBodyError` 与其余导出保持真实实现。
 vi.mock("@/lib/server/requestSecurity", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/lib/server/requestSecurity")>();
   return { ...mod, readFormDataBody: serverMocks.readFormDataBody };
@@ -176,7 +162,7 @@ vi.mock("next/link", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Static imports — these come after vi.mock so the mocked modules are used.
+// 静态 import —— 放在 vi.mock 之后，这样被 mock 的模块才会生效。
 // ---------------------------------------------------------------------------
 
 import { CreationHomeShell } from "@/components/home/CreationHomeShell";
@@ -203,13 +189,13 @@ import {
 } from "@/lib/client/projects";
 import { I18nProvider } from "@/lib/i18n/provider";
 
-// Desktop viewport: the unified sidebar auto-collapses below 1280px (sidebarCollapse.ts).
+// 桌面视口：统一侧栏在 1280px 以下会自动收起（sidebarCollapse.ts）。
 window.innerWidth = 1440;
 
 // ===========================================================================
-// SECTION 1 — D-005 / D-007: Owner module verification
+// 第 1 节 —— D-005 / D-007：owner 模块核对
 //
-// Use vi.importActual to bypass mocks and check real module exports.
+// 用 vi.importActual 绕过 mock，检查真实模块的导出。
 // ===========================================================================
 
 describe("D-005 — CurrentUser owner query key uniqueness", () => {
@@ -270,7 +256,7 @@ describe("D-007 — Projects owner query key uniqueness", () => {
 });
 
 // ===========================================================================
-// SECTION 2 — D-009: HTTP client / requestJson categorization
+// 第 2 节 —— D-009：HTTP 客户端 / requestJson 的错误归类
 // ===========================================================================
 
 describe("D-009 — requestJson categorizes HTTP errors properly", () => {
@@ -386,7 +372,7 @@ describe("D-009 — requestJson categorizes HTTP errors properly", () => {
 });
 
 // ===========================================================================
-// SECTION 3 — D-002 / D-006: AppSidebar + AccountDock integration
+// 第 3 节 —— D-002 / D-006：AppSidebar + AccountDock 的配合
 // ===========================================================================
 
 describe("D-002 — AppSidebar left sidebar structure", () => {
@@ -498,8 +484,8 @@ describe("D-006 — AccountDock integration with sidebar", () => {
       />,
     );
     expect(screen.getByText("Alice")).toBeInTheDocument();
-    expect(screen.getByText("Al")).toBeInTheDocument(); // initials
-    // AccountDock renders inside the sidebar account slot
+    expect(screen.getByText("Al")).toBeInTheDocument(); // 首字母缩写
+    // AccountDock 渲染在侧栏的 account 槽位里
     expect(screen.getByTestId("sidebar-account")).toContainHTML("Alice");
   });
 
@@ -525,11 +511,11 @@ describe("D-006 — AccountDock integration with sidebar", () => {
 });
 
 // ===========================================================================
-// SECTION 4 — D-012: Current function checklist — CreationHomeShell
+// 第 4 节 —— D-012：当前功能保持清单 —— CreationHomeShell
 // ===========================================================================
 
 const renderShell = (() => {
-  // Synchronous: module is already loaded via static import at the top.
+  // 同步渲染：模块已在文件顶部静态导入并加载完毕。
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
@@ -546,8 +532,7 @@ const renderShell = (() => {
 describe("D-012 — Core home functions preserved (CreationHomeShell)", () => {
   it("renders the composer frame in the central workspace", () => {
     const html = renderShell();
-    // 20260925: 输入卡重设计 — composer 坐进 Hero 玻璃卡（旧 frame 类已移除）
-    // + no quick actions.
+    // 2026-09-25：输入卡重设计——composer 坐进 Hero 玻璃卡（旧 frame 类已移除），也没有快捷动作。
     expect(html).toContain("creation-empty-composer-card");
     expect(html).toContain('class="generation-composer"');
     expect(html).not.toContain("creation-composer-action");
@@ -575,8 +560,7 @@ describe("D-012 — Core home functions preserved (CreationHomeShell)", () => {
 
   it("renders the shelf as an existing-project picker only", () => {
     const html = renderShell();
-    // The private card and the secondary actions are gone: the empty fixture
-    // therefore renders the empty hint and no card at all.
+    // 私有卡与次要动作都已移除：空 fixture 因此只渲染空态提示，一张卡都不出。
     expect(html).not.toContain('data-scope-card="private"');
     expect(html).not.toContain("Private creation");
     expect(html).toContain("creation-scope-empty");
@@ -594,7 +578,7 @@ describe("D-012 — Core home functions preserved (CreationHomeShell)", () => {
 });
 
 // ===========================================================================
-// SECTION 5 — D-003: Desktop right-top no longer contains global controls
+// 第 5 节 —— D-003：桌面端右侧顶部不再放全局控件
 // ===========================================================================
 
 describe("D-003 — Desktop right-top global controls removed", () => {
@@ -625,7 +609,7 @@ describe("D-003 — Desktop right-top global controls removed", () => {
 });
 
 // ===========================================================================
-// SECTION 6 — D-011: Upload route, SSE stream client, AccountDock
+// 第 6 节 —— D-011：上传路由、SSE 流客户端、AccountDock
 // ===========================================================================
 
 describe("D-011 — Upload route module exports", () => {
@@ -721,39 +705,39 @@ describe("D-011/006 — AccountDock hosts account actions", () => {
     });
     render(<AccountDock />);
 
-    // Open the account menu via fireEvent (React 18 compatible)
+    // 用 fireEvent 打开账户菜单（React 18 下可用）
     const trigger = screen.getByRole("button", { name: /account/i });
     fireEvent.click(trigger);
 
-    // Settings should appear in the menu dropdown
+    // Settings 应当出现在菜单弹层里
     expect(screen.getByText("Settings")).toBeInTheDocument();
   });
 });
 
 // ===========================================================================
-// SECTION 7 — D-003 regression check: rail structure and topbar minimality
+// 第 7 节 —— D-003 回归检查：rail 结构与顶栏最小化
 // ===========================================================================
 
 describe("D-003 improvement — rail AccountDock and topbar minimality", () => {
   it("the creation-rail contains an AccountDock section at the bottom", () => {
     const html = renderShell();
-    // The aside element has the `creation-rail` class among others
+    // aside 元素上带有 `creation-rail` 类（与其他类并列）
     expect(html).toContain("creation-rail");
-    // AccountDock sits inside a shrink-0 container with a top border
+    // AccountDock 位于带顶部边框的 shrink-0 容器内
     expect(html).toContain("shrink-0 border-t border-line");
   });
 
   it("the topbar keeps only the asset inspector toggle", () => {
     const html = renderShell("desktop");
     expect(html).toContain('aria-label="Open assets"');
-    // No Settings, Projects link, or connection status either.
+    // 也不该有 Settings、Projects 链接或连接状态。
     expect(html).not.toContain("Settings");
     expect(html).not.toContain("Not configured");
   });
 });
 
 // ===========================================================================
-// Shared helpers for the acceptance sections below (8–13).
+// 第 8～13 节共用的辅助函数。
 // ===========================================================================
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -763,9 +747,9 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-/** Replace the global fetch with a one-shot failure/success injector. */
+/** 把全局 `fetch` 换成一次性的失败/成功注入器。 */
 function stubFetch(status: number, body: unknown) {
-  // Typed as `fetch` so callers can assert the requested URL and init.
+  // 类型标注为 `fetch`，调用方才能断言请求的 URL 与 init。
   const mock = vi.fn<typeof fetch>(async () => jsonResponse(body, status));
   vi.stubGlobal("fetch", mock);
   return mock;
@@ -774,11 +758,10 @@ function stubFetch(status: number, body: unknown) {
 const PNG_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 /**
- * A POST to the scope-aware upload route.
+ * 向按 scope 分派的上传路由发一次 POST。
  *
- * jsdom cannot parse a binary multipart body (see the `readFormDataBody` mock
- * note above), so the already-parsed form is injected into the route double.
- * Callers describe exactly the fields and files the route must observe.
+ * jsdom 解析不了二进制 multipart 请求体（见上面 `readFormDataBody` 的 mock 说明），
+ * 所以把已解析好的表单直接注入路由替身。调用方要写清路由必须看到的字段和文件。
  */
 function uploadRequest(
   fields: Record<string, string> = {},
@@ -788,7 +771,7 @@ function uploadRequest(
   return new Request("http://localhost/api/creation/assets/upload", { method: "POST" });
 }
 
-/** Build the already-parsed upload form the route would receive. */
+/** 构造路由会收到的、已解析好的上传表单。 */
 function uploadForm(
   fields: Record<string, string>,
   files: { name: string; type: string; bytes: number[] }[] = [],
@@ -803,7 +786,7 @@ function uploadForm(
 
 const pngFile = () => ({ name: "photo.png", type: "image/png", bytes: PNG_BYTES });
 
-/** The D-005 identity payloads, in the contract's six-field shape. */
+/** D-005 身份载荷，按契约的六字段形状。 */
 const userIdentity = {
   id: "u_user_1",
   name: "Alice",
@@ -820,7 +803,7 @@ const adminIdentity = {
   canPreview: true,
   preview: false,
 };
-/** An admin previewing as a member: role is projected, the capability stays. */
+/** 管理员以成员身份预览：role 被投影为普通用户，能力位保留。 */
 const previewIdentity = {
   id: "u_admin_1",
   name: "Alice",
@@ -840,18 +823,17 @@ function identityQuery(user: unknown) {
 }
 
 // ===========================================================================
-// SECTION 8 — D-005/D-006: account state matrix
+// 第 8 节 —— D-005/D-006：账号状态矩阵
 //
-// anonymous / user / admin / preview / expired / loading / offline: every
-// branch of the account contract (D-006) renders, so a missing branch is a
-// red test rather than an unchecked claim.
+// anonymous / user / admin / preview / expired / loading / offline：账户契约
+// （D-006）的每条分支都渲染一遍，缺一条就是红，而不是没人验证过的声明。
 // ===========================================================================
 
 interface AccountState {
   label: string;
   query: ReturnType<typeof identityQuery> | Record<string, unknown>;
   expected: string[];
-  /** aria-labels the state must expose (the loading state is skeleton-only). */
+  /** 该状态必须暴露的 aria-label（loading 状态只有骨架屏）。 */
   expectedLabels?: string[];
   forbidden: string[];
 }
@@ -860,7 +842,7 @@ const ACCOUNT_STATES: AccountState[] = [
   {
     label: "loading",
     query: { data: undefined, isLoading: true, isError: false, isSuccess: false },
-    // The skeleton has no text: its state is carried by the readable label.
+    // 骨架屏没有文字：状态靠可读 label 承载。
     expected: [],
     expectedLabels: ["Loading account"],
     forbidden: ["Alice", "Not signed in"],
@@ -942,10 +924,10 @@ describe("D-005/D-006 — account state matrix", () => {
 
     await waitFor(() => expect(mockRouterReplace).toHaveBeenCalledWith("/login"));
     expect(fetchMock).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
-    // D-006: the previous identity must not survive the logout in the cache.
+    // D-006：登出后旧身份不得在缓存里存活。
     expect(mockQueryClient.removeQueries).toHaveBeenCalledWith({ queryKey: ["me"] });
-    // D-006: project/thread/asset keys are shared between pages, so one account
-    // must never flash another account's cached rows within the same renderer.
+    // D-006：项目/线程/素材的 key 在页面间共享，同一个渲染器里一个账号不得
+    // 闪现另一个账号的缓存行。
     expect(mockQueryClient.clear).toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
@@ -976,7 +958,7 @@ describe("D-005 — the identity DTO and its 401 / 403 session branches", () => 
         "preview",
         "role",
       ]);
-      // The preview projection downgrades the role but keeps the capability.
+      // 预览投影会把 role 降级，但保留能力位。
       expect(user.role).toBe("user");
       expect(user.canPreview).toBe(true);
       expect(user.preview).toBe(true);
@@ -1017,7 +999,7 @@ describe("D-005 — the identity DTO and its 401 / 403 session branches", () => 
 });
 
 // ===========================================================================
-// SECTION 9 — D-007: one project cache shared by the home shelf and /projects
+// 第 9 节 —— D-007：首页项目架与 /projects 共用一个项目缓存
 // ===========================================================================
 
 function projectRow(
@@ -1042,8 +1024,7 @@ function projectRow(
   };
 }
 
-/** staleTime is pinned so these assertions are about cache identity and
- *  invalidation, not about the app's refetch timing policy. */
+/** 把 staleTime 钉死，这些断言才只谈缓存身份与失效，不谈应用的重新取数时机策略。 */
 function sharedCacheClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
@@ -1069,9 +1050,9 @@ describe("D-007 — home shelf and /projects read one project cache", () => {
     });
     const queryClient = sharedCacheClient();
 
-    // Consumer A: the /projects page listing.
+    // 消费方 A：/projects 页面列表。
     const projectsPage = await queryClient.fetchQuery(projectSummariesQueryOptions());
-    // Consumer B: the home scope shelf, which spreads the same options object.
+    // 消费方 B：首页项目架，展开同一个 options 对象。
     const homeShelf = await queryClient.fetchQuery(projectSummariesQueryOptions());
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -1099,16 +1080,15 @@ describe("D-007 — home shelf and /projects read one project cache", () => {
     const before = await queryClient.fetchQuery(projectSummariesQueryOptions());
     expect(before.projects.map((row) => row.id)).toEqual(["prj_1"]);
 
-    // One mutation (create, trash or restore) invalidates the shared owner.
+    // 一次变更（新建、移入回收站或恢复）就让共享 owner 失效。
     await invalidateProjectSummaries(queryClient);
     const afterMutation = await queryClient.fetchQuery(projectSummariesQueryOptions());
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(afterMutation.projects).toEqual([]);
     expect(afterMutation.trashedProjects.map((row) => row.id)).toEqual(["prj_1"]);
-    // The home shelf consumer still resolves the same, updated list from the
-    // shared entry (a refetch may structurally share and re-wrap the payload,
-    // so this is content identity, not reference identity).
+    // 首页项目架消费方仍从共享条目读到同一份更新后的列表：重新取数后可能
+    // 发生结构性共享并重新包装载荷，所以断言内容同一，不是引用同一。
     expect(queryClient.getQueryData(projectSummariesKey)).toEqual(afterMutation);
   });
 
@@ -1126,8 +1106,8 @@ describe("D-007 — home shelf and /projects read one project cache", () => {
   });
 
   it("an account switch drops the shared rows so the next user never reads them (D-006 + D-007)", async () => {
-    // Both consumers share one renderer, so the cached project list is also
-    // the cross-account leak surface: the logout owner must drop it.
+    // 两个消费方共用一个渲染器，缓存里的项目列表因此也是跨账号泄漏面：
+    // 登出 owner 必须把它一起丢掉。
     const realUser = await vi.importActual<typeof import("@/lib/client/currentUser")>(
       "@/lib/client/currentUser",
     );
@@ -1144,7 +1124,7 @@ describe("D-007 — home shelf and /projects read one project cache", () => {
     expect(queryClient.getQueryData(["me"])).toBeUndefined();
     expect(queryClient.getQueryData(projectSummariesKey)).toBeUndefined();
 
-    // The next account reads its own list from the server — never user 1's rows.
+    // 下一个账号从服务端读自己的列表 —— 绝不会读到用户 1 的行。
     const fetchMock = stubFetch(200, {
       projects: [projectRow("prj_user_2", "User 2 project")],
       trashedProjects: [],
@@ -1156,11 +1136,10 @@ describe("D-007 — home shelf and /projects read one project cache", () => {
 });
 
 // ===========================================================================
-// SECTION 10 — D-011/D-015: two users never cross the boundary
+// 第 10 节 —— D-011/D-015：两个用户不得越过隔离边界
 //
-// Client half: no command ever carries a user id, so the server always
-// resolves identity from the session. Server half: the denial branches
-// (401 anonymous, 404 foreign) are injected and asserted.
+// 客户端一侧：任何命令都不携带用户 id，身份一律由服务端从会话解析。
+// 服务端一侧：注入并断言两条拒绝分支（401 匿名、404 他人资源）。
 // ===========================================================================
 
 interface IdentityFreeCall {
@@ -1358,7 +1337,7 @@ describe("D-011/D-015 — server denial branches (two-user isolation)", () => {
     });
     const { POST } = await import("@/app/api/creation/assets/upload/route");
 
-    // The attacker controls the form and claims to be usr_2.
+    // 表单由攻击者控制，他声称自己是 usr_2。
     const response = await POST(
       uploadRequest({ scopeKind: "private", userId: "usr_2" }, [pngFile()]),
     );
@@ -1442,7 +1421,7 @@ describe("D-011/D-015 — server denial branches (two-user isolation)", () => {
     });
     const { POST } = await import("@/app/api/creation/assets/upload/route");
 
-    // Owner: the shared project guard resolves prj_1 for usr_1.
+    // 所有者：共享的项目 guard 为 usr_1 解析出 prj_1。
     serverMocks.currentUserId.mockResolvedValue("usr_1");
     serverMocks.requireProject.mockResolvedValue({ id: "prj_1", userId: "usr_1" });
     const owner = await POST(
@@ -1455,7 +1434,7 @@ describe("D-011/D-015 — server denial branches (two-user isolation)", () => {
       expect.objectContaining({ scopeId: "scs_prj_1" }),
     );
 
-    // A second session replays the byte-identical request against usr_1's project.
+    // 第二个会话把逐字节相同的请求重放到 usr_1 的项目上。
     serverMocks.storeBytes.mockClear();
     serverMocks.materializeMediaVersion.mockClear();
     serverMocks.ensureScopeMembership.mockClear();
@@ -1468,7 +1447,7 @@ describe("D-011/D-015 — server denial branches (two-user isolation)", () => {
 
     expect(intruder.status).toBe(404);
     expect(await intruder.json()).toEqual({ error: "not_found" });
-    // The guard runs before any scope resolution, byte staging or membership write.
+    // guard 先于任何范围解析、字节落盘和 membership 写入执行。
     expect(serverMocks.resolveCreationScope).not.toHaveBeenCalled();
     expect(serverMocks.storeBytes).not.toHaveBeenCalled();
     expect(serverMocks.materializeMediaVersion).not.toHaveBeenCalled();
@@ -1509,7 +1488,7 @@ describe("D-011/D-015 — server denial branches (two-user isolation)", () => {
 
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: "forbidden" });
-    // A refused path is never streamed as media.
+    // 被拒的路径绝不作为媒体内容流出。
     expect(response.headers.get("content-type") ?? "").not.toContain("image/png");
   });
 
@@ -1535,7 +1514,7 @@ describe("D-011/D-015 — server denial branches (two-user isolation)", () => {
 
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: "not_found" });
-    // Ownership is resolved from the session, never from the client's request id.
+    // 归属从会话解析，绝不取客户端传来的 request id。
     expect(serverMocks.getGenerationRequestForUser).toHaveBeenCalledWith(
       expect.anything(),
       "usr_2",
@@ -1547,11 +1526,10 @@ describe("D-011/D-015 — server denial branches (two-user isolation)", () => {
 });
 
 // ===========================================================================
-// SECTION 11 — failure injection, branch by branch
+// 第 11 节 —— 失败注入，逐分支核对
 //
-// Every failure branch of the shared HTTP owner and of the creation client
-// owners is injected and asserted, so "失败注入分支逐项命中" is a counted
-// list rather than a claim.
+// 共享 HTTP owner 与创作客户端 owner 的每条失败分支都注入并断言，
+// 「失败注入分支逐项命中」因此是一份可数的清单而不是一句声明。
 // ===========================================================================
 
 describe("D-009 — requestJson failure-injection matrix", () => {
@@ -1755,7 +1733,7 @@ describe("D-009/D-011 — creation client failure-injection matrix", () => {
     const response = await POST(
       uploadRequest({ scopeKind: "private" }, [
         { name: "note.txt", type: "text/plain", bytes: [0x00, 0x01] },
-        // A truncated PNG signature must be rejected as a spoofed declaration.
+        // 被截断的 PNG 签名必须按伪造声明拒掉。
         { name: "fake.png", type: "image/png", bytes: PNG_BYTES.slice(0, 4) },
       ]),
     );
@@ -1765,7 +1743,7 @@ describe("D-009/D-011 — creation client failure-injection matrix", () => {
       versions: { error?: string; name: string }[];
     };
     expect(body.versions.map((item) => item.error)).toEqual(["unsupported_mime", "spoofed_mime"]);
-    // A rejected file never reaches storage.
+    // 被拒的文件绝不落到存储。
     expect(serverMocks.storeBytes).not.toHaveBeenCalled();
   });
 
@@ -1795,17 +1773,16 @@ describe("D-009/D-011 — creation client failure-injection matrix", () => {
 });
 
 // ===========================================================================
-// SECTION 11b — D-009/D-011: the required failure classes, counted
+// 第 11b 节 —— D-009/D-011：要求的失败类别，逐一计数
 //
-// "失败注入分支逐项命中" is asserted as a set: each of 401 / 403 / 404 / 409 /
-// network failure must be produced by a real creation-chain command, and the
-// observed set must equal the required set.
+// 「失败注入分支逐项命中」按集合断言：401 / 403 / 404 / 409 / 网络失败
+// 必须各由一条真实的创作链命令产生，且实际命中的集合等于要求的集合。
 // ===========================================================================
 
 describe("D-009/D-011 — 401 / 403 / 404 / 409 / network failure all reach the chain", () => {
   const RECIPE = { modality: "video" } as never;
 
-  /** The status classes the acceptance owner must hit; 0 is a network failure. */
+  /** 验收 owner 必须命中的状态类别；0 表示网络失败。 */
   const REQUIRED_STATUSES = [0, 401, 403, 404, 409];
 
   afterEach(() => {
@@ -1816,12 +1793,12 @@ describe("D-009/D-011 — 401 / 403 / 404 / 409 / network failure all reach the 
   it("surfaces every required class through a real creation-chain command", async () => {
     const hit: number[] = [];
 
-    // 401 — the session is gone; the throwing owner carries the status code.
+    // 401 —— 会话已失效；会抛的 owner 把状态码带出来。
     stubFetch(401, { error: "unauthorized" });
     await expect(listCreationAssets({ tab: "private" })).rejects.toThrow("assets_failed_401");
     hit.push(401);
 
-    // 403 — a referenced version is not visible to the caller; mapped to its own kind.
+    // 403 —— 引用的版本对调用方不可见；映射为独立的失败 kind。
     vi.unstubAllGlobals();
     stubFetch(403, { error: "input_version_forbidden" });
     const forbidden = await submitGeneration({
@@ -1833,20 +1810,20 @@ describe("D-009/D-011 — 401 / 403 / 404 / 409 / network failure all reach the 
     if (!forbidden.ok) expect(forbidden.failure.kind).toBe("input_version");
     hit.push(403);
 
-    // 404 — a foreign or vanished thread.
+    // 404 —— 线程不属于本人或已不存在。
     vi.unstubAllGlobals();
     stubFetch(404, { error: "not_found" });
     await expect(fetchCreationTimelineRequests("thr_gone")).rejects.toThrow("timeline_failed_404");
     hit.push(404);
 
-    // 409 — an idempotency / version conflict on the archive commit.
+    // 409 —— 归档提交上的幂等 / 版本冲突。
     vi.unstubAllGlobals();
     stubFetch(409, { error: "version_mismatch" });
     await expect(commitMediaArchive("mdv_1", "prj_1")).rejects.toThrow("archive_commit_failed_409");
     hit.push(409);
 
-    // Network failure — fetch rejects without a Response: status 0, no throw
-    // from the structured owner, and a 0-status suffix on the throwing owners.
+    // 网络失败 —— fetch 直接 reject、没有 Response：结构化 owner 给出 status 0
+    // 且不抛，会抛的 owner 在错误码上带 0 后缀。
     vi.unstubAllGlobals();
     vi.stubGlobal(
       "fetch",
@@ -1866,13 +1843,13 @@ describe("D-009/D-011 — 401 / 403 / 404 / 409 / network failure all reach the 
     if (!offline.ok) expect(offline.failure).toEqual({ kind: "request_failed", status: 0 });
     hit.push(0);
 
-    // Every required class was injected; none was skipped.
+    // 要求的每个类别都注入了，没有一条被跳过。
     expect([...hit].sort((a, b) => a - b)).toEqual(REQUIRED_STATUSES);
   });
 });
 
 // ===========================================================================
-// SECTION 12 — D-011/D-012: media surface, SSE continuity and entry intents
+// 第 12 节 —— D-011/D-012：媒体界面、SSE 连续性、入口意图
 // ===========================================================================
 
 function requestWithOutputs(
@@ -1931,17 +1908,17 @@ describe("D-011/D-012 — candidate media renders through the authorized route",
       onRegenerate: vi.fn(),
     });
     expect(html).toContain('data-candidate-action="download"');
-    // 2026-09-24: only download/use_reference/archive are buttons on this
-    // surface now — variant/extend/regenerate stay real server actions
-    // (creationTimelineModel still computes them) but no longer render here.
+    // 2026-09-24：这个界面上只剩 download/use_reference/archive 是按钮 ——
+    // variant/extend/regenerate 仍是真实的服务端动作（creationTimelineModel 照旧
+    // 计算它们），只是不再在这里渲染。
     expect(html).not.toContain('data-candidate-action="variant"');
     expect(html).not.toContain('data-candidate-action="extend"');
     expect(html).not.toContain('data-candidate-action="regenerate"');
-    // D-013: a gated action explains itself instead of disappearing silently.
+    // D-013：受限动作要把原因说出来，而不是悄悄消失。
     expect(html).toContain('aria-disabled="true"');
     expect(html).toContain("Download needs a stored media version.");
-    // F-017: the home surface wires no archive callback yet, so archive renders
-    // disabled and explains itself instead of vanishing from the action row.
+    // F-017：首页界面还没有接 archive 回调，因此 archive 渲染为禁用并给出说明，
+    // 而不是从动作行里消失。
     expect(html).toContain('data-candidate-action="archive" data-candidate-action-wired="false"');
     expect(html).toContain("This action is not available on this surface.");
   });
@@ -2017,10 +1994,9 @@ describe("D-008 — the home project entries carry the shared intent", () => {
 
   it("keeps every project entry a real link with no second create form on /", () => {
     const html = shelfHtml();
-    // Entry stage comes from the scenario registry: comic_drama -> novel.
+    // 入口阶段取自场景注册表：comic_drama 映射到 novel。
     expect(html).toContain('href="/p/prj_1/novel"');
-    // The search / all-projects / new-project secondary actions were removed;
-    // no create form may be reintroduced here either.
+    // 搜索 / 全部项目 / 新建项目这几个次要动作已移除，这里也不允许再引入创建表单。
     expect(html).not.toContain('href="/projects');
     expect(html).not.toContain("<form");
     expect(html).not.toContain("<input");

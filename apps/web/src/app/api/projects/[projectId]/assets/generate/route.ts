@@ -1,3 +1,17 @@
+/**
+ * 批量图像生成入口：给一批资产与衍生资产排队图片任务。
+ *
+ * 数据通道：资产库多选与画布 → 本路由 → 连续性准入（`admitGenerationConsumer`）→ `taskCenter` →
+ * `asset_image_generation` / `derived_asset_generation` worker。
+ * 隔离：`requireProject`；资产与衍生资产都按 `projectId` 读，有一个 id 不属于项目就整批 404。
+ * 不变量：
+ *   1. 整批目标先过完准入再建任何任务——一个非法目标拒掉整个请求，任务侧零副作用；
+ *   2. 没有启用的图像模型时直接 409，不建注定失败的任务；
+ *   3. 任务命中复用时不动生成状态，免得把正在跑的状态打回 `queue`。
+ * 被 `apps/web/src/lib/server/taskCreationPolicy.test.ts` 按源码文本扫描：本文件必须保留
+ * `createOrReuseActive` 与 `assertTaskEntrypoint` 的调用。
+ */
+
 import type { AssetGenerationPlan } from "@/lib/server/assetGenerationPolicy";
 import { serverContext } from "@/lib/server/context";
 import { admitGenerationConsumer } from "@/lib/server/continuityGenerationConsumers";
@@ -15,29 +29,36 @@ import { z } from "zod";
 
 const Body = z
   .object({
+    /** 基础资产 id 列表；与 `derivedAssetIds` 一起构成这批目标。 */
     assetIds: z.array(z.string()).default([]),
+    /** 衍生资产 id 列表。 */
     derivedAssetIds: z.array(z.string()).default([]),
+    /** 本次用的图像模型 ref；null 表示用项目默认。 */
     model: z.string().nullable().default(null),
-    // "regenerate": author a fresh, standard-service-validated prompt before
-    // dispatch (see docs/designs/2026-09-05-提示词生成与媒体生成原子化.md).
-    // Defaults to "reuse" (today's behavior — dispatch whatever prompt text is
-    // currently stored) so any caller not yet updated to pass this explicitly
-    // keeps working unchanged.
+    // "regenerate"：派发前先按标准服务授权一条新提示词再派发
+    // （见 docs/designs/2026-09-05-提示词生成与媒体生成原子化.md）。默认 "reuse" 就是派发当前
+    // 已存的提示词，让还没传这个字段的调用方行为不变。
     promptMode: z.enum(["reuse", "regenerate"]).default("reuse"),
+    /** 身份策略：保留或替换角色身份；缺省由连续性准入自己判。 */
     generationMode: z.enum(["preserve_identity", "replace_identity"]).optional(),
+    /** 调用方上次看到的选中候选；与现状不一致时可挡住覆盖。 */
     expectedSelectedCandidateId: z.string().trim().min(1).nullable().optional(),
+    /** 用户在连续性确认框里确认过；确认人取项目所有者。 */
     confirmed: z.boolean().optional(),
   })
   .strict();
 
+/** 一个已通过基础校验的生成目标；`type` 取自资产行，衍生资产取它的基础资产行。 */
 type GenerationTarget = {
   kind: "asset" | "derived_asset";
   id: string;
   name: string;
   type: "character" | "scene" | "prop";
 };
+/** 过了连续性准入、带上身份计划的目标。 */
 type AdmittedTarget = GenerationTarget & { plan: AssetGenerationPlan };
 
+/** 准入失败的统一响应：`error` 与 `code` 同值（老客户端只读 `error`）；`invalid_asset_type` 400，其余 409。 */
 function admissionResponse(code: string, message: string, targetId?: string) {
   const status = code === "invalid_asset_type" ? 400 : 409;
   return NextResponse.json(
@@ -46,7 +67,20 @@ function admissionResponse(code: string, message: string, targetId?: string) {
   );
 }
 
-/** Batch-queue image generation for assets and/or derived assets. */
+/**
+ * 给一批资产与衍生资产排队图像生成任务。
+ *
+ * 鉴权与隔离：`requireProject`；请求里每个 id 都必须能在本项目查到，缺一个就整批 404。
+ * 输入：body 由 `Body` 校验（`.strict()`，未知字段直接 400）。
+ * 成功：直接返回 `TaskSubmissionResponse`（`taskIds` / `createdTaskIds` / `reusedTaskIds` /
+ * `deduped`），没有外层包装。
+ * 错误：body 不合法 400 `invalid_input`（带 `fields`）；id 不属于项目 404 `not_found`；资产类型不支持
+ * 出图 400 `invalid_asset_type`；连续性准入未通过 409，code 取
+ * `identityPolicyFailure` / `errorCode` / `continuity_unavailable`；没有启用的图像模型 409
+ * `model_not_configured`。
+ * 副作用与幂等：每个目标写一行任务；去重键是「项目 + type + model + 关联对象 + payload 排序 JSON」
+ * 全等的活动任务，命中复用时不改生成状态，重复提交不会重复出图。
+ */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
@@ -132,8 +166,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     });
   }
 
-  // Admit the complete batch before creating or transitioning any task. One
-  // illegal target rejects the whole request with zero task-side effects.
+  // 整批先过完准入，再建或迁移任何任务。一个非法目标就拒掉整个请求，任务侧零副作用。
   const admitted: AdmittedTarget[] = [];
   for (const target of targets) {
     const continuity = admitGenerationConsumer(db, {
@@ -188,8 +221,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   }
 
   const model = parsed.data.model ?? defaultModelRefForKind(db, projectId, "image");
-  // Preflight: no enabled image provider → don't create doomed tasks that spin
-  // and fail. Tell the user to configure/connect a model service first.
+  // 预检：没有启用的图像 provider 就别建注定空转失败的任务，先让用户去配模型。
   if (!model) {
     return NextResponse.json({ error: "model_not_configured", kind: "image" }, { status: 409 });
   }

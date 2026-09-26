@@ -1,3 +1,11 @@
+/**
+ * 回归守卫：改提示词、换参考素材、改选候选三条修改路径互不覆盖
+ * （来源：backlog 2026-08-06-游戏宣发视频流程 T-E05-F02-007，覆盖项 D-044）。
+ *
+ * 守护的契约：三条路径只追加候选或只改轨道字段，`videoCandidates` 的既有行不得被覆盖或删除；
+ * `replaceTrackReferences` 虽然是整轨引用的全量刷新，但不碰候选行。
+ * 断言读运行时数据库（跑过真实迁移的内存 sqlite），不扫源码文本，所以不限制被覆盖源文件的注释措辞。
+ */
 import { join } from "node:path";
 import {
   assets,
@@ -13,6 +21,7 @@ import { describe, expect, it } from "vitest";
 import { replaceTrackReferences, updateTrack } from "../dataObjects/trackCommands";
 import { completeVideoCandidate, createVideoGenerationCandidate } from "../videoRemoteRecovery";
 
+/** 一个项目 + 两个角色资产 + 一条轨道 + 一条已完成候选；时间戳固定为 1/2。 */
 function fixture() {
   const db = createDb(":memory:");
   runMigrations(
@@ -79,10 +88,12 @@ function fixture() {
   return db;
 }
 
+/** 读该轨道当前的候选行，用来断言「只增不减」。 */
 function candidatesFor(db: ReturnType<typeof fixture>) {
   return db.select().from(videoCandidates).where(eq(videoCandidates.trackId, "track_1")).all();
 }
 
+/** 按生成路径追加一条候选并置为完成，模拟「又生成了一版」。 */
 function appendCandidate(
   db: ReturnType<typeof fixture>,
   id: string,
@@ -103,14 +114,14 @@ function appendCandidate(
   });
 }
 
+/** 画布/API 上下文：只能改轨道字段（提示词、引用），不能直接改选候选。 */
 const canvasContext = {
   projectId: "prj_1",
   actor: "user" as const,
   source: "canvas" as const,
   operationId: "op_track_revision",
 };
-// Candidate replacement belongs to the internal selection owner after it has
-// consumed continuity-gate evidence; canvas/API callers cannot select directly.
+// 换候选归内部选择 owner，且要消费过连续性 gate 的证据；画布或 API 调用方不能直接选。
 const gatedSelectionContext = {
   ...canvasContext,
   actor: "worker" as const,

@@ -1,6 +1,5 @@
 /**
- * Tests for operationRuns.ts — DAG readiness evaluation, workflow status
- * computation, and state management logic.
+ * `operationRuns.ts` 的契约测试：DAG 就绪判定、工作流状态计算与状态管理逻辑。
  */
 
 import type { OperationEdge } from "@markartland/shared";
@@ -16,9 +15,7 @@ import {
   workflowNodeOperationKey,
 } from "./operationRuns";
 
-// ---------------------------------------------------------------------------
-// Test helpers
-// ---------------------------------------------------------------------------
+// ── 测试辅助 ───────────────────────────────────────────────────────────────────
 
 function edge(
   id: string,
@@ -44,9 +41,7 @@ function makeOpState(state: string, attempt = 1): { state: string; attempt: numb
   return { state, attempt };
 }
 
-// ---------------------------------------------------------------------------
-// Operation key helpers
-// ---------------------------------------------------------------------------
+// ── 算子键辅助 ──────────────────────────────────────────────────────────────────
 
 describe("workflowNodeOperationKey", () => {
   it("constructs a deterministic key from runId, nodeId, and attempt", () => {
@@ -89,9 +84,7 @@ describe("parseWorkflowNodeOperationKey", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Graph utilities
-// ---------------------------------------------------------------------------
+// ── 图工具 ────────────────────────────────────────────────────────────────────
 
 describe("computePredecessors", () => {
   it("returns empty lists for nodes with no incoming edges", () => {
@@ -171,9 +164,7 @@ describe("findLeafNodes", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// DAG readiness evaluation
-// ---------------------------------------------------------------------------
+// ── DAG 就绪判定 ───────────────────────────────────────────────────────────────
 
 describe("evaluateDagReadiness", () => {
   it("marks root nodes as ready when no operations exist", () => {
@@ -236,7 +227,7 @@ describe("evaluateDagReadiness", () => {
 
     const result = evaluateDagReadiness(nodes, edges, ops);
     expect(result.get("a")).toBe("failed");
-    // With a failed conditional predecessor and no other path, it stays waiting
+    // 前驱有条件边且已失败、又没有别的路径时，b 保持等待依赖。
     expect(result.get("b")).toBe("waiting_dependencies");
   });
 
@@ -304,7 +295,7 @@ describe("evaluateDagReadiness", () => {
 
     const result = evaluateDagReadiness(nodes, edges, ops);
     expect(result.get("a")).toBe("ready");
-    // b only has a reference edge — no execution dependency, so b is also a root
+    // b 只有引用边、没有执行依赖，所以 b 也是根节点。
     expect(result.get("b")).toBe("ready");
   });
 
@@ -318,9 +309,7 @@ describe("evaluateDagReadiness", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Workflow status computation
-// ---------------------------------------------------------------------------
+// ── 工作流状态计算 ────────────────────────────────────────────────────────────────
 
 describe("computeWorkflowStatus", () => {
   it("returns succeeded when all leaves succeeded", () => {
@@ -390,9 +379,7 @@ describe("computeWorkflowStatus", () => {
   });
 
   it("returns partial_failed when blocked but some nodes still running", () => {
-    // When some downstream nodes are blocked but others are still running,
-    // the workflow is in a partial_failed state — some branches failed
-    // while others continue.
+    // 下游部分节点阻塞、部分仍在跑时，工作流是 partial_failed：有的分支失败、有的继续。
     const states = new Map<string, string>();
     states.set("a", "failed");
     states.set("b", "blocked");
@@ -402,8 +389,7 @@ describe("computeWorkflowStatus", () => {
   });
 
   it("returns cancelled when any leaf is cancelled", () => {
-    // Cancelled takes priority — even if one leaf succeeded, a cancelled leaf
-    // means the workflow is cancelled.
+    // 取消优先：即使有一个叶子成功，只要有叶子被取消，整个工作流就算取消。
     const states = new Map<string, string>();
     states.set("a", "succeeded");
     states.set("b", "cancelled");
@@ -412,9 +398,7 @@ describe("computeWorkflowStatus", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Integration scenario: full DAG walkthrough
-// ---------------------------------------------------------------------------
+// ── 集成场景：完整走一遍 DAG ─────────────────────────────────────────────────────────
 
 describe("DAG walkthrough: linear chain", () => {
   const nodes = ["a", "b", "c"];
@@ -474,7 +458,7 @@ describe("DAG walkthrough: linear chain", () => {
     const result = evaluateDagReadiness(nodes, edges, ops);
     expect(result.get("a")).toBe("failed");
     expect(result.get("b")).toBe("blocked");
-    expect(result.get("c")).toBe("blocked"); // transitively blocked
+    expect(result.get("c")).toBe("blocked"); // 传递性阻塞
   });
 });
 
@@ -527,7 +511,7 @@ describe("DAG walkthrough: conditional branch", () => {
   const nodes = ["a", "b", "c"];
   const edges = [
     edge("e1", "a", "b", "data", { field: "quality", operator: "gte", value: 0.5 }),
-    edge("e2", "a", "c", "data", null), // unconditional path
+    edge("e2", "a", "c", "data", null), // 无条件路径
   ];
   const leafIds = findLeafNodes(nodes, edges);
 
@@ -538,9 +522,9 @@ describe("DAG walkthrough: conditional branch", () => {
     ops.set("c", null);
 
     const result = evaluateDagReadiness(nodes, edges, ops);
-    // b failed via conditional edge, c is downstream of a unconditional
+    // b 经条件边失败；c 挂在 a 的无条件边下。
     expect(result.get("b")).toBe("failed");
-    // c still waiting on a, but a is succeeded, so c should be ready
+    // c 仍在等 a，但 a 已成功，所以 c 应当就绪。
     expect(result.get("c")).toBe("ready");
   });
 });

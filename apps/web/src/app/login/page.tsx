@@ -1,5 +1,16 @@
 "use client";
 
+/**
+ * 登录页的 owner：一张表单同时承担登录与注册，用 `tab` 切换。
+ *
+ * 数据通道：提交直接调 `api("/api/auth/login" | "/api/auth/register")`，不走 React Query，也不读
+ * 任何 query key；成功后由 `completeLoginNavigation` 整页跳到首页。语言切换写 `useI18n().setLocale`。
+ * 状态集合：`busy`（提交中禁用按钮）与 `error`（表单内红字，含本地校验的两次密码不一致）；
+ * 没有加载骨架、空态与权限态——页面本身不需要数据。
+ * 响应式：单列居中卡片（`min-h-screen` + 固定 `w-80`），没有断点分支，也没有触控专有分支。
+ * 动画：只有标签按钮的 `transition-colors`，无常驻动画。
+ */
+
 import { api } from "@/lib/api";
 import { LOCALES, type Locale } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
@@ -8,6 +19,12 @@ import { completeLoginNavigation } from "./navigation";
 
 type Tab = "login" | "register";
 
+/**
+ * 登录与注册共用一个表单组件，`tab` 决定提交到哪个接口。
+ *
+ * 唯一的本地校验是注册时两次密码一致；账号冲突、密码错误等服务端消息原样显示在表单里。
+ * 提交期间 `busy` 禁用按钮，重复点击不会再发请求。
+ */
 export default function LoginPage() {
   const { t, locale, setLocale } = useI18n();
   const [tab, setTab] = useState<Tab>("login");
@@ -21,6 +38,7 @@ export default function LoginPage() {
     e.preventDefault();
     setError(null);
 
+    // 注册分支先做本地校验，避免为一次明显的输入错误建账号
     if (tab === "register" && password !== confirmPassword) {
       setError(t.passwordMismatch);
       return;
@@ -39,6 +57,7 @@ export default function LoginPage() {
 
   function switchTab(next: Tab) {
     setTab(next);
+    // 切标签时清掉上一条错误，否则登录失败的红字会留在注册表单上
     setError(null);
   }
 
@@ -60,7 +79,7 @@ export default function LoginPage() {
           </select>
         </div>
 
-        {/* Tab bar */}
+        {/* 登录 / 注册标签条 */}
         <div className="flex border-b border-edge">
           <button
             type="button"

@@ -1,3 +1,17 @@
+/**
+ * 生产 run 的幂等身份、决策 CAS、预算凭证与命令校验守护。
+ *
+ * 守护的契约：操作键是 `runId::planRevision::operationType::targetId::inputHash`，
+ * `operationInputHash` 与对象键顺序无关；同输入且成功过的操作复用既有记录，输入不同报
+ * `input_mismatch`，只有上次失败或用户显式要求重生成才开新 attempt；决策答复必须带与当前
+ * 快照一致的 `displayedSnapshotHash`（否则 `stale_revision`），已 resolved 的决策不得覆盖，
+ * 工具审批词汇不得混进创作决策；预算账本只追加，纠错靠引用原记录的反向凭证，未知金额与 0
+ * 严格区分（有硬上限时拒绝未知金额，没有上限才在明确同意下放行），reservation 与 actual
+ * 按 operationKey + attempt 配对；run 命令要求 requestId、deliverables 与 actor，`revision`
+ * 命令的 ops 不得为空；`production_operation` 在本 build 里保持 disabled。
+ * fixture 的 id 与时间戳（`1757100000000`）都是固定字面量。
+ * @see docs/designs/2026-09-06-统一创作生产系统设计.md
+ */
 import { describe, expect, it } from "vitest";
 import {
   type BudgetEvent,
@@ -21,9 +35,7 @@ import {
 } from "../productionServices.js";
 import { assertTaskCreatable, taskCapability } from "../taskCapabilities.js";
 
-// ---------------------------------------------------------------------------
-// Operation identity — same input reuses, different input conflicts
-// ---------------------------------------------------------------------------
+// ── 操作身份：同输入复用，输入不同即冲突 ─────────────────────────────────
 
 describe("operation identity", () => {
   const spec = {
@@ -105,9 +117,7 @@ describe("operation identity", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Creative decisions — stale snapshots rejected, tool approvals excluded
-// ---------------------------------------------------------------------------
+// ── 创作决策：过期快照被拒，工具审批不在此列 ─────────────────────────────
 
 function decision(overrides?: Partial<RunDecision>): RunDecision {
   return {
@@ -180,9 +190,7 @@ describe("run decisions", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Budget vouchers — append-only, corrections, unknown vs hard cap
-// ---------------------------------------------------------------------------
+// ── 预算凭证：只追加、用反向凭证纠错、未知金额与硬上限 ───────────────────
 
 function budgetEvent(overrides?: Partial<BudgetEvent>): BudgetEvent {
   return {
@@ -245,7 +253,7 @@ describe("budget vouchers", () => {
         operationKey: "op",
         attempt: 2,
       }),
-      // A late callback for attempt 1 must not consume attempt 2's reservation.
+      // attempt 1 的迟到回调不得占用 attempt 2 的预留。
       budgetEvent({ eventKey: "a3", type: "actual", amount: 100, operationKey: "op", attempt: 1 }),
     ]);
     expect(view.reservedMinor).toBe(100);
@@ -280,7 +288,7 @@ describe("budget vouchers", () => {
       budgetEvent({ eventKey: "b1-fix", type: "correction", amount: 100, reversalOf: "b1" }),
     ]);
     expect(view.actualMinor).toBe(200);
-    // the original event remains in the ledger
+    // 原事件仍留在账本里，不删不改
     expect(view.hasUnknownAmount).toBe(false);
   });
 
@@ -333,7 +341,7 @@ describe("budget vouchers", () => {
       ok: false,
       code: "out_of_range",
     });
-    // without a hard cap, unknown amounts may proceed with explicit consent
+    // 没有硬上限时，未知金额在明确同意下可以继续
     expect(checkBudgetHardCap({ view: unknownView, hardCapMinor: null })).toMatchObject({
       ok: true,
     });
@@ -456,9 +464,7 @@ describe("budget vouchers", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Run commands and events
-// ---------------------------------------------------------------------------
+// ── run 命令与事件 ───────────────────────────────────────────────────────
 
 describe("run commands", () => {
   it("requires requestId, deliverables and actor to start a run", () => {
@@ -514,7 +520,7 @@ describe("run commands", () => {
         patch: { patchId: "p1", planId: "plan_1", baseRevision: 1, summary: "s", ops: [] },
         actor: "user_7",
       }).ok,
-    ).toBe(false); // ops min 1
+    ).toBe(false); // ops 至少一条
   });
 
   it("keeps run events versioned and sequenced", () => {
@@ -531,9 +537,7 @@ describe("run commands", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// PORTS — closed service set, no always-succeed defaults
-// ---------------------------------------------------------------------------
+// ── PORTS：封闭的服务集合，没有默认成功的假实现 ──────────────────────────
 
 describe("production services", () => {
   it("exposes exactly the closed port set from contracts.md", () => {
@@ -595,9 +599,7 @@ describe("production services", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Capability wiring — production_operation stays closed until E-06
-// ---------------------------------------------------------------------------
+// ── 能力接线：production_operation 在 E-06 之前保持关闭 ──────────────────
 
 describe("production_operation capability", () => {
   it("exists with worker_internal reserved but fully closed in this build", () => {

@@ -1,3 +1,11 @@
+/**
+ * 分镜行维护（`storyboardsMaintenance.ts`）的补行、去重与提示词引用归口测试。
+ *
+ * 守护的契约：没有 id 的生成行按「集 + 场次 + order」槽位 upsert；修复流程把对象字符串提示词补成文本、
+ * 合并同一槽位的重复行，并把资产链接、媒体候选与遗留的 `video_tracks.storyboardId` 指针都改指到存活行；
+ * `@图N` 这类旧引用归一到 `@[asset:<id>]`，第二遍不再改动。
+ * 回归来源：docs/fixlog/20260623-分镜提示词引用格式归口.md。
+ */
 import { join } from "node:path";
 import {
   createDb,
@@ -238,8 +246,7 @@ describe("storyboard row maintenance", () => {
       imagePath: "storage/images/newer-selection.png",
       needsImageGeneration: false,
     });
-    // The legacy video_tracks.storyboardId pointer must be repointed onto the
-    // surviving row, never left dangling at the deleted duplicate.
+    // 遗留的 video_tracks.storyboardId 指针必须改指到存活的那行，不能悬在已删除的重复行上。
     expect(db.select({ storyboardId: videoTracks.storyboardId }).from(videoTracks).all()).toEqual([
       { storyboardId: "sb_new" },
     ]);
@@ -341,10 +348,10 @@ describe("storyboard row maintenance", () => {
     expect(saved).not.toContain("为@");
     expect(saved).toContain("@[asset:dst_bag]");
     expect(saved).toContain("@[asset:ast_scene]");
-    // Body and scaffold references resolve to the ordered links.
+    // 正文与脚手架里的引用都归一到有序列链接。
     expect(saved).toContain("参考图：@[asset:dst_bag]、@[asset:ast_scene]");
 
-    // Idempotent: a second pass changes nothing.
+    // 幂等：第二遍不产生任何改动。
     expect(repairStoryboardRows(db).canonicalizedReferences).toBe(0);
   });
 });

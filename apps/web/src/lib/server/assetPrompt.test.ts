@@ -1,3 +1,11 @@
+/**
+ * `assetPrompt` 确定性辅助函数的契约回归：三视图姿势模板、打磨判定与提示词编译。
+ *
+ * 守护的契约：`buildThreeViewPosePrompt` 的单姿势模板必须带上「只取一个身位」「同一角色身份」
+ * 与配色约束；`promptLooksPolished` 能区分「场景里的一句人物描写」与「可复用的资产设定提示词」；
+ * `compileAssetImagePrompt` 把薄描写包进强制的设定图结构，同时保留原文。
+ * 纯函数，不读数据库、不调用模型；断言里的中文串就是提示词模板本身。
+ */
 import { describe, expect, it } from "vitest";
 import {
   THREE_VIEW_POSE_NAMES,
@@ -38,8 +46,7 @@ describe("asset prompt deterministic helpers", () => {
   });
 
   it("compileAssetImagePrompt forces the design-sheet structure while preserving the source text", () => {
-    // The exact failure the user hit: thin in-scene prose must be wrapped with
-    // the mandatory structural scaffolding, not stored verbatim.
+    // 用户实际遇到的失败：场景里的一句薄描写必须被套进强制结构模板，不能原样当成设定提示词存下来。
     const prompt = compileAssetImagePrompt(
       "character",
       "female, ancient Chinese attire, elegant and calm demeanor, carrying a wooden tray",
@@ -48,7 +55,7 @@ describe("asset prompt deterministic helpers", () => {
     expect(prompt).toContain("character design sheet");
     expect(prompt).toContain("front view");
     expect(prompt).toContain("图中不要有任何文字");
-    // The source description is preserved inside the enforced scaffolding.
+    // 源描述在强制模板内部保留下来。
     expect(prompt).toContain("ancient Chinese attire");
   });
 

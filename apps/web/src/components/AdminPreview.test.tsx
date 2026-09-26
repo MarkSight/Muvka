@@ -1,11 +1,12 @@
 /**
- * AdminPreview identity owner contract (F-003/F-006, D-005/D-016).
+ * AdminPreview 身份 owner 契约（F-003/F-006，D-005/D-016）。
  *
- * The preview switch used to own the `["me"]` query itself and, on success,
- * call `queryClient.clear()` + `window.location.reload()`. It now reads identity
- * from `lib/client/currentUser` and refreshes through that owner's
- * `resetIdentityScopedCaches` protocol, so the new role/preview projection is
- * refetched in place instead of rebuilding the page.
+ * 预览开关过去自己持有 `["me"]` 查询，成功后就 `queryClient.clear()` 加
+ * `window.location.reload()` 重建整个页面。现在它从 `lib/client/currentUser` 读身份，
+ * 并通过该 owner 的 `resetIdentityScopedCaches` 协议刷新，新的角色/预览投影原地重新
+ * 取数，不再重建页面。
+ * 最后一条用例读 `AdminPreview.tsx` 源码，确认「没有第二个身份 owner、没有整页刷新」
+ * 这条旁路护栏还在 —— 这类形态用源码文本断言比渲染更稳。
  */
 
 import { readFileSync } from "node:fs";
@@ -31,14 +32,14 @@ const adminUser = {
   preview: false,
 };
 
-/** The projection the server returns once preview mode is active. */
+/** 预览模式生效后服务端返回的投影。 */
 const previewingUser = { ...adminUser, role: "user", preview: true };
 
 const memberUser = { ...adminUser, role: "user", canPreview: false };
 
 let meFetches = 0;
 
-/** Stub the identity transport; each call takes the next queued user. */
+/** 桩掉身份传输层；每次调用取队列里的下一个用户。 */
 function stubIdentity(users: unknown[]): void {
   meFetches = 0;
   vi.stubGlobal(
@@ -103,8 +104,8 @@ describe("AdminPreview", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /Preview as user/ }));
 
-    // The toggle went through the owner protocol: the identity cache entry was
-    // reset and refetched, so the row now shows the previewing projection.
+    // 开关走的是 owner 协议：身份缓存条目被重置并重新取数，所以这一行现在显示
+    // 预览态投影。
     await screen.findByRole("button", { name: /Exit user preview/ });
     expect(meFetches).toBeGreaterThanOrEqual(2);
   });

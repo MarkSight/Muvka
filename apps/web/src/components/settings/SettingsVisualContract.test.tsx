@@ -4,21 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 
 /**
- * T-E04-F01-010 — the two numerically-specified rules this migration must
- * satisfy, asserted against REAL rendered DOM (not a snapshot of source):
+ * 设置弹窗与连接列表的 className 契约（T-E04-F01-010，`docs/designs/2026-09-25-视觉规范.md`
+ * §2.4 / §2.7 / §5.6）。
  *
- *  1. §2.4 / D-006 — a connection's 测试连接 verdict and its row-level state
- *     chips are painted with the registered status tokens
- *     (`status-success-*` / `status-danger-*`), never a raw Tailwind palette
- *     color. The probe also shows a running affordance while in flight.
- *  2. §5.6 — the settings dialog is a "complex form/selector", so its width
- *     contract is exactly `min(640px, 100vw - 32px)`.
+ * 只钉两条带具体数值的迁移规则，断言对象是真实渲染出的 DOM，不是源码快照：
+ *   1. §2.4 / D-006：测试连接的结论段与行级状态 chip 用登记语义色（`status-success-*` /
+ *      `status-danger-*`），不得出现 Tailwind 原色；探测进行中要有可辨认的进行中反馈。
+ *   2. §5.6：设置弹窗属「复杂表单/选择器」，宽度契约正好是 `min(640px, 100vw - 32px)`。
  *
- * Both are className contracts, which is precisely what this migration is
- * allowed to change (charter: "只改 className / CSS / token"), so pinning them
- * here does not weaken any behaviour assertion — the behaviour assertions live
- * in ClassifiedConnections.dom.test.tsx and ApiConnections.integration.test.tsx
- * and keep running unchanged.
+ * 这两条都是 className 契约，而 className 正是本次迁移允许改的部分（只改 className / CSS /
+ * token），钉住它们不会削弱行为断言——行为断言在 `ClassifiedConnections.dom.test.tsx` 与
+ * `ApiConnections.integration.test.tsx`，照旧运行。
+ * token 单一来源：`apps/web/src/app/tokens.css`。
  */
 
 const mocks = vi.hoisted(() => ({
@@ -43,8 +40,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({ api: mocks.api, requestJson: mocks.requestJson }));
 
 vi.mock("@tanstack/react-query", async () => {
-  // Imported inside the factory: `vi.mock` calls are hoisted above the module
-  // body, so top-level import bindings are not yet initialized here.
+  // 在工厂内部 import：`vi.mock` 调用会提升到模块体之上，此处顶层 import 绑定还没初始化。
   const React = await import("react");
   return {
     useQueryClient: () => ({ invalidateQueries: mocks.invalidateQueries }),
@@ -65,12 +61,10 @@ vi.mock("@tanstack/react-query", async () => {
       onSuccess?: (result: unknown, input: unknown) => void;
       onError?: (error: unknown, input: unknown) => void;
     }) => {
-      // A faithful-enough mutator: mutate() runs mutationFn then dispatches the
-      // component's own onSuccess/onError, AND pushes the result into React
-      // state so the returned `data` / `isPending` really drive a re-render.
-      // Without the re-render the 测试连接 verdict paragraph — which renders
-      // from `test.data` — could never appear, and the test would be asserting
-      // against a permanently-untested card.
+      // 够真实的 mutator：`mutate()` 先跑 `mutationFn`，再派发组件自己的 `onSuccess`/`onError`，
+      // 并把结果写进 React state，让返回的 `data` / `isPending` 真的触发重渲染。
+      // 没有这次重渲染，靠 `test.data` 渲染的「测试连接」结论段永远不会出现，断言就会打在一张
+      // 从未被真正测到的卡片上。
       const [state, setState] = React.useState<{
         isPending: boolean;
         isError: boolean;
@@ -105,17 +99,14 @@ vi.mock("@tanstack/react-query", async () => {
 });
 
 vi.mock("@/lib/i18n/provider", async () => {
-  // Imported inside the factory: `vi.mock` calls are hoisted above the module
-  // body, so a top-level `import` binding is not yet initialized here.
+  // 在工厂内部 import：`vi.mock` 调用会提升到模块体之上，此处顶层 `import` 绑定还没初始化。
   const { DICTIONARIES } = await import("@/lib/i18n/dictionaries");
   return {
     useI18n: () => ({
       locale: "zh",
       setLocale: vi.fn(),
-      // The REAL zh dictionary for component copy (so nav/labels assert against
-      // shipped text), with synthetic keys appended for the handful of strings
-      // this migration renamed. A Proxy keeps the dictionary readable by key so
-      // a missing entry surfaces as `t:<key>` rather than `undefined`.
+      // 组件文案取真正的 zh 字典（导航与标签断言的就是线上文案），只给本次迁移改名的几个串
+      // 补上合成 key。Proxy 让字典按 key 读取，缺条目时暴露为 `t:<key>` 而不是 `undefined`。
       t: new Proxy(
         {
           ...DICTIONARIES.zh,
@@ -155,9 +146,8 @@ import { ClassifiedConnections } from "./ClassifiedConnections";
 import { SettingsModal } from "./SettingsModal";
 
 /**
- * The raw colors the spec bans for status meaning (§2.7). `zinc`/`neutral`
- * neutrals are Tier-2 aliases and stay legal, so only the chromatic families
- * are scanned.
+ * 规范 §2.7 禁用于状态语义的 Tailwind 原色类。`zinc`/`neutral` 是 Tier-2 别名、仍然合法，
+ * 所以只扫彩色色系。
  */
 const BANNED_STATUS_PALETTE =
   /\b(?:bg|text|border|ring|fill|stroke|from|via|to)-(?:emerald|green|red|rose|amber|yellow|orange|lime|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink)-(?:\d{2,3})\b/g;
@@ -173,9 +163,8 @@ function paletteHits(root: HTMLElement): string[] {
 
 function response(lastTestOk: boolean | null, overrides: Record<string, unknown> = {}) {
   return {
-    // `inputs` must be non-empty: the 测试连接 button lives in the credentials
-    // form's `trailing` slot, which only renders for a connection that declares
-    // credential inputs (ClassifiedConnections.tsx, ConnectionCredentialsForm).
+    // `inputs` 必须非空：「测试连接」按钮在凭据表单的 `trailing` 槽里，只有声明了凭据输入的
+    // 连接才渲染它（见 `ClassifiedConnections.tsx` 的 `ConnectionCredentialsForm`）。
     providers: [
       {
         id: "personal_a",
@@ -225,10 +214,9 @@ beforeEach(() => {
   mocks.mutationState.isError = false;
   mocks.mutationState.data = undefined;
   mocks.userData = { user: { id: "usr_1", name: "U", locale: "zh", role: "admin" } };
-  // jsdom does not implement HTMLDialogElement.showModal/close; useModalDialog
-  // calls showModal() on mount. Stubbing the two methods (rather than mocking
-  // the hook) keeps the real dialog element in the DOM so the width contract
-  // is asserted against the component's own markup.
+  // jsdom 没有实现 `HTMLDialogElement.showModal`/`close`，而 `useModalDialog` 挂载时会调
+  // `showModal()`。这里补两个方法（而不是 mock 掉 hook），真正的 dialog 元素才留在 DOM 里，
+  // 宽度契约才能断言在组件自己的标记上。
   if (!HTMLDialogElement.prototype.showModal) {
     HTMLDialogElement.prototype.showModal = function showModal() {
       this.open = true;
@@ -243,7 +231,7 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-/** Opens the first card's manage panel so the verdict/probe affordances render. */
+/** 展开第一张卡的管理面板，让结论段与探测按钮渲染出来。 */
 function openManagePanel(container: HTMLElement): HTMLElement {
   const manage = within(container).getByRole("button", { name: "管理" });
   fireEvent.click(manage);
@@ -251,8 +239,8 @@ function openManagePanel(container: HTMLElement): HTMLElement {
 }
 
 /**
- * The 测试连接 verdict paragraph, located by its own text rather than a test
- * id — this migration may not add attributes to the source, only classNames.
+ * 按文案找「测试连接」的结论段，而不是按 test id——本次迁移只允许改 className，
+ * 不给源码加属性。
  */
 function verdictElement(container: HTMLElement, text: string): HTMLElement {
   const el = Array.from(container.querySelectorAll("p")).find((p) =>
@@ -310,23 +298,20 @@ describe("connection status uses registered status tokens (§2.4, D-006)", () =>
     const { container } = render(<ClassifiedConnections />);
 
     expect(paletteHits(container)).toEqual([]);
-    // The neutral fallback is a Tier-2 surface alias, still reported by the
-    // guard as legal.
+    // 中性兜底是 Tier-2 表面别名，守卫也判它合法。
     const chips = container.querySelectorAll(".chip");
     expect(chips.length).toBeGreaterThan(0);
   });
 
   it("shows a running affordance on the probe button while 测试连接 is in flight", async () => {
     mocks.queryState.data = response(true);
-    // Never resolves: the probe stays in flight for the duration of the test,
-    // which is exactly the state whose affordance is under assertion.
+    // 永不 resolve：整个用例期间探测都停在飞行中，正是要断言的那个状态。
     mocks.api.mockReturnValue(new Promise(() => {}));
     const { container } = render(<ClassifiedConnections />);
     openManagePanel(container);
 
     fireEvent.click(within(container).getByRole("button", { name: "测试连接" }));
-    // In-flight state must be legible without colour alone: the icon animates
-    // and the label switches to 正在测试….
+    // 进行中不能只靠颜色表达：图标在动，标签也切成「正在测试…」。
     await waitFor(() => {
       expect(container.querySelector(".animate-pulse")).not.toBeNull();
     });
@@ -342,26 +327,23 @@ describe("settings dialog width contract (§5.6)", () => {
     expect(dialog).not.toBeNull();
     const cls = dialog?.className ?? "";
     expect(cls).toContain("min(640px,100vw-32px)");
-    // The pre-migration fixed 860px frame must be gone.
+    // 迁移前固定 860px 的外框必须已经消失。
     expect(cls).not.toContain("860px");
   });
 
   it("keeps the settings shell scrollable so a 12-section panel is not clipped", () => {
     const { container } = render(<SettingsModal open onClose={() => {}} />);
-    // §5.6: "主体可滚动" — the section column is the scroll container.
+    // §5.6「主体可滚动」：滚动容器是分区列。
     expect(container.querySelector(".overflow-y-auto")).not.toBeNull();
-    // All admin sections are still reachable at the narrower width — the
-    // width change must not silently drop navigation entries. Without a
-    // projectId the admin nav is: general, connections, account, commerce,
-    // services, scenarios, skillRoutes, storage = 8.
+    // 宽度收窄后所有管理分区仍要可达——不能悄悄丢导航项。没有 projectId 时管理导航共 8 项：
+    // general、connections、account、commerce、services、scenarios、skillRoutes、storage 各一项。
     const nav = container.querySelector("nav");
     expect(nav).not.toBeNull();
     const labels = Array.from(nav?.querySelectorAll("button") ?? []).map(
       (b) => b.textContent ?? "",
     );
     expect(labels).toHaveLength(8);
-    // The section list still names every admin surface (the 设置 title itself
-    // is a sibling <span>, not a nav button).
+    // 分区列表仍然点名每个管理界面（「设置」标题本身是兄弟 `<span>`，不是 nav 按钮）。
     for (const label of ["通用", "API 连接", "模型服务", "场景", "技能路由", "存储"]) {
       expect(labels.some((l) => l.includes(label))).toBe(true);
     }

@@ -1,3 +1,4 @@
+/** 声明模型可执行的生成模式，并校验配方是否符合其能力边界。 */
 import { z } from "zod";
 import {
   type CreationGenerationMode,
@@ -8,14 +9,18 @@ import {
 
 const NonEmptyTextSchema = z.string().trim().min(1);
 
+/** 模型对原生音频输出的承诺；optional 与 none 的区别用于拒绝无声配置。 */
 export const GenerationAudioOutputPolicySchema = z.enum(["none", "optional", "always"]);
+/** 模型声明的音频输出策略。 */
 export type GenerationAudioOutputPolicy = z.infer<typeof GenerationAudioOutputPolicySchema>;
 
+/** 模型接受的画幅边界，区分固定值、自适应和从输入推导。 */
 export const GenerationAspectPolicySchema = z
   .object({
-    // "adaptive_or_fixed" expresses the D-018 reference-mode contract: the
-    // official endpoint accepts either 'adaptive' or one of `values`.
+    /** 画幅策略类型；values 只用于固定画幅和自适应或固定二选一。 */
+    // 参考模式允许自适应画幅或 values 中的固定画幅，需保留该双态契约。
     kind: z.enum(["fixed", "adaptive", "input_derived", "adaptive_or_fixed"]),
+    /** 允许的固定画幅；adaptive 和 input_derived 必须为空。 */
     values: z.array(NonEmptyTextSchema.max(32)).default([]),
   })
   .strict()
@@ -39,11 +44,15 @@ export const GenerationAspectPolicySchema = z
     }
   });
 
+/** 单种素材角色的数量与时长限制；min 和 max 共同描述必需性及容量。 */
 export const GenerationInputRoleCapabilitySchema = z
   .object({
     role: GenerationInputRoleSchema,
+    /** 至少需要的素材数；默认 0 表示该角色可以省略。 */
     min: z.number().int().nonnegative().default(0),
+    /** endpoint 接受的该角色素材数上限。 */
     max: z.number().int().nonnegative(),
+    /** 该角色可接受的单项时长上限，单位为秒。 */
     maxDurationSec: z.number().positive().optional(),
   })
   .strict()
@@ -55,10 +64,12 @@ export const GenerationInputRoleCapabilitySchema = z
 export const GenerationResolutionDurationSchema = z
   .object({
     resolution: NonEmptyTextSchema.max(32),
+    /** 此分辨率允许的整数时长，单位为秒；请求须命中其中一项。 */
     durationsSec: z.array(z.number().int().positive()).min(1),
   })
   .strict();
 
+/** 一个生成模式可用的 endpoint、输入和输出限制。 */
 export const GenerationModeCapabilitySchema = z
   .object({
     mode: z.enum([
@@ -71,10 +82,15 @@ export const GenerationModeCapabilitySchema = z
       "extend",
       "regenerate",
     ]),
+    /** provider 用于执行该模式的 endpoint 标识。 */
     endpoint: NonEmptyTextSchema.max(256),
+    /** 每个输入角色各自的数量和时长约束。 */
     inputs: z.array(GenerationInputRoleCapabilitySchema),
+    /** 一次请求中所有角色输入合计的数量上限。 */
     maxMixedInputs: z.number().int().nonnegative(),
+    /** reference_video 与 edit_target 的累计时长上限，单位为秒。 */
     maxVideoInputDurationSec: z.number().positive().optional(),
+    /** reference_audio 的累计时长上限，单位为秒。 */
     maxAudioInputDurationSec: z.number().positive().optional(),
     aspect: GenerationAspectPolicySchema,
     resolutionDurations: z.array(GenerationResolutionDurationSchema).min(1),
@@ -115,6 +131,7 @@ export const GenerationModeCapabilitySchema = z
     }
   });
 
+/** 单个 provider 模型版本在指定通道上的完整能力快照。 */
 export const GenerationCapabilityProfileSchema = z
   .object({
     providerId: NonEmptyTextSchema.max(128),
@@ -139,16 +156,20 @@ export const GenerationCapabilityProfileSchema = z
       modes.add(mode.mode);
     }
   });
+/** 传入 profile resolver 与校验器的能力配置类型。 */
 export type GenerationCapabilityProfile = z.infer<typeof GenerationCapabilityProfileSchema>;
 
+/** 输入素材的已知时长；缺少时长时校验器不会臆测并拒绝输入。 */
 export const GenerationInputFactSchema = z
   .object({
     mediaVersionId: NonEmptyTextSchema.max(128),
     durationSec: z.number().nonnegative().optional(),
   })
   .strict();
+/** 按媒体版本关联时长元数据；它不负责解析或验证媒体文件。 */
 export type GenerationInputFact = z.infer<typeof GenerationInputFactSchema>;
 
+/** 能力校验返回的稳定冲突码，供界面翻译并定位到字段。 */
 export const GenerationCapabilityConflictCodeSchema = z.enum([
   "modality_unsupported",
   "mode_unsupported",
@@ -165,10 +186,12 @@ export const GenerationCapabilityConflictCodeSchema = z.enum([
   "frame_rate_unsupported",
   "economy_mode_unsupported",
 ]);
+/** validator 返回并由界面翻译的冲突码联合。 */
 export type GenerationCapabilityConflictCode = z.infer<
   typeof GenerationCapabilityConflictCodeSchema
 >;
 
+/** 一条能力冲突及其输入路径和实际/允许值，保持可序列化供 UI 展示。 */
 export type GenerationCapabilityConflict = {
   code: GenerationCapabilityConflictCode;
   path: readonly (string | number)[];
@@ -177,6 +200,7 @@ export type GenerationCapabilityConflict = {
   allowed?: readonly (string | number)[];
 };
 
+/** 统一构造可定位、可翻译的能力冲突结果。 */
 function conflict(
   code: GenerationCapabilityConflictCode,
   path: readonly (string | number)[],
@@ -185,6 +209,7 @@ function conflict(
   return { code, path, messageKey: `generation.capability.${code}`, ...details };
 }
 
+/** 按模式查找能力声明；未声明表示不支持，不作默认推断。 */
 export function findGenerationModeCapability(
   profile: GenerationCapabilityProfile,
   mode: CreationGenerationMode,
@@ -192,6 +217,7 @@ export function findGenerationModeCapability(
   return profile.modes.find((capability) => capability.mode === mode) ?? null;
 }
 
+/** 对照模型能力校验配方；一次收集所有冲突，供调用方完整呈现。 */
 export function validateGenerationRecipeCapability(input: {
   recipe: GenerationRecipe;
   profile: GenerationCapabilityProfile;
@@ -353,9 +379,7 @@ export function validateGenerationRecipeCapability(input: {
     }
   }
   if (recipe.modality === "image") {
-    // Image profiles declare their aspect/resolution tiers like video does;
-    // a legacy profile that still uses the adaptive/"auto" placeholder keeps
-    // accepting any value (it never constrained image output).
+    // 新图像档案按视频档案限制画幅和分辨率；旧档案的 adaptive/auto 占位值不限制输出。
     const output = recipe.output.image;
     if (
       (mode.aspect.kind === "fixed" && !mode.aspect.values.includes(output.aspect)) ||
@@ -387,6 +411,7 @@ export function validateGenerationRecipeCapability(input: {
   return conflicts;
 }
 
+/** 投影 UI 所需能力字段，避免泄漏 endpoint 等执行细节。 */
 export function projectGenerationCapabilityForUi(profile: GenerationCapabilityProfile) {
   const parsed = GenerationCapabilityProfileSchema.parse(profile);
   return {

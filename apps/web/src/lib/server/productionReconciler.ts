@@ -1,3 +1,24 @@
+/**
+ * 生产运行的唯一对账核心：把持久化的事实转成排队中的任务。
+ *
+ * 数据通道：任务完成回调、进程启动、低频补偿扫描 → `reconcileRun` → 事务内登记 operation
+ * 与 outbox 事件 → `drainProductionOutbox` 交给 TaskCenter。三条入口共用同一函数，通知丢了也不会
+ * 让运行永远卡住。
+ * 对账判据：期望 operation 每次按计划重算（`expectedOperationsForPlan`），再与
+ * `productionOperations` 里的行按 operationKey 比对。判定顺序固定，第一个命中的分支生效：
+ * 已 succeeded → `reused`；registered/queued/running → `inFlight`；attempts 用尽 → `blocked`；
+ * 依赖没全部 succeeded → `blocked`；其余才登记入队。
+ * 成功去重看的是 operation 已成功这一事实，不是「有活动任务」。
+ * 并发守卫：`(runId, operationKey, attempt)` 上有唯一索引，`registerOperation` 据此幂等；另一个
+ * 对账器先登记时返回 `invalid_transition`，这里跳过而不算错误。状态流转按 attempt 定位行，不会
+ * 误改到别的尝试上。
+ * 修复动作：本模块只登记与入队，不修业务数据；重试靠 attempt 递增，attempts 用尽后要显式修复授权。
+ * 迁移与 legacy 兼容（2026-09-11）：`schemaVersion >= 2` 的运行走原生音画工作流，不得创建
+ * legacy-only 类型的 operation（tts、lipsync、voice_binding）；schemaVersion < 2 或为 null 的
+ * 旧运行照旧对账 TTS/lipsync。这里是登记前的纵深防御，主要拦截在设计计划时。
+ * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：注释里不得出现
+ * 表写入的调用形态。
+ */
 import {
   type MarkArtLandDb,
   productionEvents,
@@ -31,77 +52,53 @@ import {
 } from "./dataObjects/productionRunCommands";
 import { readRunView } from "./productionRunReadModel";
 
-/**
- * E-01 — the single reconcile core (contracts.md RUN reconcile).
- *
- * reconcileRun is the ONLY path that turns persisted facts into queued work:
- * read run/plan/operations → pure decision (computeReconcilePlan) →
- * transactional registration + outbox enqueue. Task completion, startup and
- * the low-frequency compensation scan all call this same function, so a
- * missed notification can never strand a run forever. Success dedupe covers
- * succeeded operations, not merely active tasks.
- *
- * ## Migration / legacy-only support (2026-09-11)
- *
- * Runs with schemaVersion >= 2 use the native audio+video workflow. The
- * reconciler enforces that no legacy-only operation kinds (tts, lipsync,
- * voice_binding) are created for these runs. Old runs with schemaVersion < 2
- * or null continue to reconcile legacy TTS/lipsync operations normally.
- *
- * The reconciler is type-agnostic: it operates on OperationType
- * (prepare_materials, generate_media, etc.) rather than OperationKind
- * (tts, lipsync, video.generate.native). The legacy-only enforcement happens
- * at two levels:
- * 1. When building expected operations, the plan graph for new runs must
- *    not contain legacy-only operation kinds.
- * 2. During reconciliation, any attempt to register an operation whose
- *    plan graph references legacy-only kinds is blocked.
- */
-
+/** 一条期望存在的 operation 及其依赖；依赖用 operation key 字符串表示，必须先 succeeded。 */
 export interface ExpectedOperation {
   key: OperationKey;
-  /** Operation key strings that must succeed before this one. */
+  /** 必须先成功的 operation key 字符串列表。 */
   dependsOn: string[];
 }
 
+/** 一次对账的结果。 */
 export interface ReconcileOutcome {
   runId: string;
+  /** 对账时运行的持久化状态，直接取自 run 行。 */
   status: string;
+  /** 本次新登记并入队的 operation；`attempt` 是最终尝试号，`taskId` 由 drain 阶段回填。 */
   enqueued: Array<{ operationKey: string; attempt: number; taskId: string | null }>;
+  /** 已经 succeeded、被成功去重跳过的 operation key。 */
   reused: string[];
+  /** 已有活动尝试（registered/queued/running），本次不动的 operation key。 */
   inFlight: string[];
+  /** 本次没能推进的 operation 及原因；`*` 表示整条运行被整体挡住。 */
   blocked: Array<{ operationKey: string; reason: string }>;
+  /** 运行要求但还没完成的交付物 id。 */
   missingDeliverables: string[];
+  /** 已请求但还没解决的人工决策 id；非空时整条运行暂停对账。 */
   pendingDecisions: string[];
 }
 
+/** `productionRuns` 行的读取类型，对账各步共享。 */
 type RunRow = typeof productionRuns.$inferSelect;
 
 /**
- * Check whether an operation kind is restricted to legacy use.
- * New workflow runs (schemaVersion >= 2) MUST NOT produce operations
- * whose plan graph contains legacy-only kinds. This function is called
- * by the reconciler before enqueuing any operation.
- *
- * @param kind - The operation kind to check (from the plan graph).
- * @returns true if the kind is legacy-only and should be blocked in new runs.
+ * 该 operation kind 是否只允许旧流程使用。
+ * schemaVersion >= 2 的运行里，计划图出现这类 kind 就是错误；对账入队前会检查。
  */
 export function isLegacyOperationKind(kind: OperationKind): boolean {
   return isLegacyOnlyKind(kind);
 }
 
 /**
- * Legacy-only operation kinds that new production runs must not create.
- * Exported for testing and for the plan-level validation that runs before
- * the reconciler is called.
+ * 新运行不得创建的 legacy-only operation kind 列表。
+ * 导出给测试和计划层校验用（校验发生在调用对账之前）。
  */
 export const BLOCKED_LEGACY_KINDS: readonly string[] = LEGACY_ONLY_KINDS;
 
 /**
- * Validate that the plan's operation graph does not contain legacy-only
- * operation kinds when the run uses schema version 2+.
- *
- * @returns An array of blocking reasons, or empty if the plan is valid.
+ * 校验计划图里有没有 legacy-only operation kind（仅对 schemaVersion >= 2 的运行生效）。
+ * 旧运行（< 2 或 null）直接放行。
+ * @returns 命中时的阻断原因列表；计划合法时为空数组。
  */
 export function checkPlanForLegacyOps(
   schemaVersion: number | null | undefined,
@@ -119,14 +116,20 @@ export function checkPlanForLegacyOps(
   return blocked;
 }
 
+/**
+ * 由计划与运行参数算出这条运行应该有哪些 operation，以及它们的依赖。
+ *
+ * 每个生成组固定三步：`prepare_materials` → `generate_media` → `assess_quality`；原生音画运行
+ * （schemaVersion >= 2）在后面追加 `repair_media`。每条交付物另加 `compose_timeline` →
+ * `deliver_artifact`，其中 compose 依赖生成阶段最后一步（原生音画是 repair，旧流程是 assess）。
+ * 传入的 groups / deliverables 由调用方按运行期望过滤好，本函数不再筛。
+ */
 export function expectedOperationsForPlan(input: {
   runId: string;
   planRevision: number;
   groups: Array<{ id: string; mode: string; shotIds?: string[] }>;
   deliverables?: Array<{ id: string; requiredShotIds: string[] }>;
-  /** When >= 2, legacy-only operation types are blocked and the
-   * native audio+video topology is used (material_check → generate →
-   * qc/repair → compose → deliver). */
+  /** >= 2 时启用原生音画拓扑并阻断 legacy-only 类型。 */
   schemaVersion?: number;
 }): ExpectedOperation[] {
   const expected: ExpectedOperation[] = [];
@@ -154,11 +157,8 @@ export function expectedOperationsForPlan(input: {
       dependsOn: [operationKeyString(generate)],
     });
 
-    // In the native audio+video pipeline (schemaVersion >= 2), add a
-    // repair_media step after quality assessment. This enables the QC/repair
-    // stage: if quality assessment fails, a repair operation can be enqueued
-    // to regenerate or fix the media. The repair depends on assess_quality
-    // completing so the quality results are available for repair decisions.
+    // 原生音画运行在质检后追加修复步，让质检失败的媒体有机会重生成或修补。
+    // 修复依赖 assess_quality 完成，否则拿不到质检证据没法决定怎么修。
     if (isNativeAV) {
       expected.push({
         key: { ...generate, operationType: "repair_media" },
@@ -181,12 +181,11 @@ export function expectedOperationsForPlan(input: {
       }),
     };
 
-    // The compose step depends on the last generation-stage operation.
-    // For native audio+video, repair_media is the last generation-stage op.
-    // For legacy pipeline, assess_quality is the last.
+    // compose 依赖生成阶段的最后一步：原生音画是 repair_media，旧流程是 assess_quality。
     const lastGenStageOp = isNativeAV ? "repair_media" : "assess_quality";
     expected.push({
       key: compose,
+      // 只挂到与交付物相关的那几个组上（groups 已在上面按 requiredShotIds 过滤）。
       dependsOn: expected
         .filter(
           (operation) =>
@@ -204,8 +203,9 @@ export function expectedOperationsForPlan(input: {
 }
 
 /**
- * Pure decision core: given the persisted facts, decide what to enqueue, what
- * is already done, what is in flight and what is blocked. Never mutates.
+ * 纯决策核心：只依据传入的事实集合决定每条期望 operation 的去向，不写库、不读库。
+ * 判定顺序即优先级：已成功 → 进行中 → attempts 用尽 → 依赖未满足 → 等决策 → 入队；
+ * 第一个命中的分支生效，所以重复对账不会为同一条 operation 产生新尝试。
  */
 export function computeReconcilePlan(input: {
   status: string;
@@ -249,9 +249,12 @@ export function computeReconcilePlan(input: {
 }
 
 /**
- * Reconcile one run: pure decision + transactional commit of operation
- * registrations and outbox enqueue events. Idempotent — a second call with
- * the same facts commits nothing new.
+ * 对账一条运行：读事实 → 纯决策 → 在一个事务里登记 attempt 并写入 outbox 入队事件。
+ *
+ * 幂等：同一批事实重复调用不会再登记任何东西，返回的 `enqueued` 为空。
+ * 前置：运行必须存在；`context.projectId` 给了就必须与 run 的 projectId 一致。
+ * 运行不是 `running` 或存在未解决决策时直接返回空结果（`blocked` 为 `*`），不登记任何 operation。
+ * 计划读不出来按 `not_found` 失败；schemaVersion >= 2 时计划图含 legacy-only 类型按 `invalid_input` 失败。
  */
 export function reconcileRun(
   db: MarkArtLandDb,
@@ -260,19 +263,18 @@ export function reconcileRun(
 ): DomainResult<ReconcileOutcome> {
   const run = db.select().from(productionRuns).where(eq(productionRuns.id, runId)).get();
   if (!run) return domainFailure("not_found", "run not found");
+  // 项目隔离：上下文带了项目就必须和 run 归属一致，防止跨项目对账。
   if (context.projectId && context.projectId !== run.projectId) {
     return domainFailure("invalid_input", "run belongs to a different project");
   }
-  // Schema version awareness (2026-09-11): runs with schemaVersion >= 2 use
-  // the native audio+video workflow and must not create legacy-only operations.
+  // schemaVersion >= 2 走原生音画流程，不得创建 legacy-only operation；缺省按 1 处理。
   const schemaVersion = run.schemaVersion ?? 1;
 
   const read = readRunView(db, run.id);
   if (!read.ok) return read;
   const { pendingDecisions, missingDeliverables } = read.value.view;
   if (run.status !== "running" || pendingDecisions.length > 0) {
-    // pause stops new submissions; cancel stops new work but recovery can
-    // still harvest remote results — neither enqueues anything here.
+    // pause 只是停止新提交；cancel 停止新工作但恢复流程仍能回收远端结果，两者都不在这里入队。
     return domainSuccess({
       runId: run.id,
       status: run.status,
@@ -298,6 +300,7 @@ export function reconcileRun(
     return domainFailure("not_found", "run plan is not readable");
   }
   const plan = planRead.value.plan;
+  // 只对运行声明的交付物与相关生成组建期望；计划后来加的组不自动纳入。
   const deliverables = plan.deliverables.filter((item) =>
     run.expectedDeliverables.includes(item.id),
   );
@@ -310,10 +313,8 @@ export function reconcileRun(
     schemaVersion,
   });
 
-  // Legacy-only enforcement: for schemaVersion >= 2, check that no expected
-  // operation maps to a legacy-only kind. The plan-level check is done here
-  // at reconcile time as a defense-in-depth layer; the primary enforcement
-  // is at plan-design time.
+  // legacy-only 拦截：schemaVersion >= 2 时再查一遍算出来的 operation 类型。
+  // 计划层已经查过一次，这里是登记前的第二道；命中直接失败，不登记任何东西。
   if (schemaVersion >= 2) {
     const legacyErrors = checkPlanForLegacyOps(
       schemaVersion,
@@ -324,6 +325,8 @@ export function reconcileRun(
     }
   }
 
+  // 状态归并：succeeded 用于成功去重；三种进行中的状态都不再登记新尝试；
+  // exhausted 单独拿出来，决策阶段报 attempts_exhausted 而不是继续入队。
   const opRows = db
     .select()
     .from(productionOperations)
@@ -361,13 +364,11 @@ export function reconcileRun(
 
   if (decision.enqueued.length === 0) return domainSuccess(outcome);
 
-  // Transactional commit: register the attempt and append the outbox enqueue
-  // event in one SQLite transaction; a concurrent reconciler's unique keys
-  // make double dispatch impossible.
+  // 事务提交：登记 attempt 与写 outbox 事件必须在同一个 SQLite 事务里；
+  // 并发对账靠唯一索引互相挡住，重复投递不会发生。
   const commit = db.transaction((tx) => {
-    // Every operation/outbox write must use the transaction handle. Using the
-    // outer connection here silently made the supposed transaction two
-    // independent writes, leaving a crash window between them.
+    // 所有 operation/outbox 写入都必须走事务句柄。曾经误用外层连接，让本该一个事务的两次写入
+    // 变成两次独立提交，中间崩溃就留下不一致。
     const txDb = tx as unknown as MarkArtLandDb;
     for (const pending of outcome.enqueued) {
       const spec = expected.find(
@@ -376,11 +377,12 @@ export function reconcileRun(
       if (!spec) continue;
       const registered = registerOperation(txDb, run, {
         operationKey: spec.key,
+        // 原生音画运行的 generate_media 产出音画合一结果，记下标记供下游判断。
         nativeOutputKind:
           schemaVersion >= 2 && spec.key.operationType === "generate_media" ? "audio_video" : null,
       } satisfies RegisterOperationInput);
       if (!registered.ok) {
-        // Another reconciler registered it first — not an error.
+        // 另一个对账器先登记了同一条 — 跳过继续，不算失败。
         if (registered.code === "invalid_transition") continue;
         return { ok: false as const, failure: registered };
       }
@@ -404,7 +406,7 @@ export function reconcileRun(
   return domainSuccess(outcome);
 }
 
-/** Low-frequency compensation scan — same reconcile for every running run. */
+/** 低频补偿扫描：对每条运行中的 run 走一遍同一套对账。 */
 export function compensationScan(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -422,18 +424,27 @@ export function compensationScan(
   return domainSuccess({ scanned: rows.length, outcomes });
 }
 
+/**
+ * 单次 drain 的结果统计。
+ */
 export interface ProductionOutboxDrainResult {
+  /** 扫到的未投递 outbox 事件数，包含被挡下的。 */
   scanned: number;
+  /** 本次真正投递并回写投递标记的事件数。 */
   dispatched: number;
+  /** TaskCenter 复用了既有任务、没有新建的事件数（投递完成但无新任务）。 */
   reused: number;
+  /** 因运行状态、事件载荷或 operation 状态不满足而跳过的事件数；留给下次 drain 重试。 */
   blocked: number;
 }
 
 /**
- * Deliver committed operation intents to TaskCenter. The task row is created
- * first and the outbox marker is advanced afterwards; if the process dies in
- * between, the next drain finds the same operation key and reuses that task.
- * The marker is only delivery state — the operation/event facts stay intact.
+ * 把已提交的 operation 意图投给 TaskCenter：先建任务，再推进 outbox 投递标记。
+ *
+ * 进程若在两步之间挂掉，下次 drain 会用同一 operation 身份命中 `createOrReuseByOperation`
+ * 复用那个任务，不会重复生成。投递标记只是投递状态，operation 与事件正文都不动。
+ * 运行不是 running、有待决策、载荷缺 operationKey/attempt、或对应 attempt 不在 queued 状态时
+ * 一律记 `blocked` 跳过，不抛错。
  */
 export function drainProductionOutbox(
   db: MarkArtLandDb,
@@ -450,6 +461,7 @@ export function drainProductionOutbox(
   let reused = 0;
   let blocked = 0;
   for (const event of rows) {
+    // 运行已暂停、取消或等待决策时先不投递；事件留在表里，下次 drain 再看。
     const run = readRunView(db, event.runId);
     if (
       !run.ok ||
@@ -459,6 +471,7 @@ export function drainProductionOutbox(
       blocked += 1;
       continue;
     }
+    // 载荷不完整（写过但形状不对）时不猜，留待人工处理。
     const payload = event.payload as { operationKey?: unknown; attempt?: unknown };
     if (typeof payload.operationKey !== "string" || !Number.isInteger(payload.attempt)) {
       blocked += 1;
@@ -475,10 +488,14 @@ export function drainProductionOutbox(
         ),
       )
       .get();
+    // 只有仍处于 queued 的 attempt 才值得投递：已经 running/succeeded/failed 的是状态推进
+    // 漏掉的陈旧事件，重投会覆盖真实进度。
     if (!operation || operation.state !== "queued") {
       blocked += 1;
       continue;
     }
+    // 任务去重按 `projectId` + `type` + payload 里的 `operationKey`/`attempt`，不看任务状态：
+    // 进程崩溃后重跑会命中同一行任务复用，而不是新建一个。
     const taskResult = taskCenter.createOrReuseByOperation({
       operationKey: operation.operationKey,
       attempt: operation.attempt,
@@ -492,6 +509,7 @@ export function drainProductionOutbox(
       },
       description: `Production operation ${operation.operationKey}`,
     });
+    // 投递标记只在 operation 仍是 queued 时回写成功，返回 false 不算投递完成，事件留到下次 drain。
     const marked = markProductionOutboxDelivered(db, {
       eventId: event.id,
       operationId: operation.id,
@@ -503,7 +521,17 @@ export function drainProductionOutbox(
   return domainSuccess({ scanned: rows.length, dispatched, reused, blocked });
 }
 
-/** Update the durable operation from a TaskCenter terminal/running callback. */
+/**
+ * 把 TaskCenter 的状态回调落到持久化 operation 上。
+ *
+ * 只处理 `production_operation` 类型的任务，其他类型返回 `handled: false` 不报错。
+ * 任务载荷缺 runId/operationKey/attempt 时按 `invalid_input` 失败（没有身份就找不到 operation）。
+ * 任务状态到 operation 状态的映射：running → running；succeeded → succeeded；failed/cancelled →
+ * failed；其他状态不动。找不到对应 operation 或状态没变化都直接返回。
+ * D-003：任务报成功之前必须已经落库 operation 完成（worker 先经由
+ * `completeProductionOperation` 提交类型化输出），没有这条事实的成功回调按
+ * `operation_failed` 报错交恢复流程，绝不用任务载荷拼一个假完成。
+ */
 export function handleProductionTaskChange(
   db: MarkArtLandDb,
   event: TaskChangeEvent,
@@ -536,6 +564,7 @@ export function handleProductionTaskChange(
     )
     .get();
   if (!operation) return domainFailure("not_found", "production operation for task was not found");
+  // 取消归到 failed：对重试语义来说两者都是「本次尝试没有产出」。
   const next =
     event.task.state === "running"
       ? "running"
@@ -545,17 +574,16 @@ export function handleProductionTaskChange(
           ? "failed"
           : null;
   if (!next || operation.state === next) return domainSuccess({ handled: true });
-  // D-003: a production task may only report success over an ALREADY persisted
-  // operation completion (the worker commits typed outputs through
-  // completeProductionOperation before returning). A success event without
-  // that authoritative fact is never converted into a fabricated completion
-  // from task payload data — it is surfaced as an error for recovery.
+  // D-003：生产任务只有在 operation 已经落库完成的前提下才能报成功（worker 返回前会通过
+  // `completeProductionOperation` 提交类型化输出）。没有这条权威事实的成功事件，不允许用任务
+  // 载荷拼出一个完成态——一律作为错误交给恢复流程处理。
   if (next === "succeeded" && operation.state !== "succeeded") {
     return domainFailure(
       "operation_failed",
       "task succeeded without a persisted operation completion (worker must commit outputs first)",
     );
   }
+  // 任务载荷里的 outputRefs 只作为补充写入；既有 operation 没有输出时允许它补一份。
   const outputRefs = Array.isArray(event.task.payload?.outputRefs)
     ? event.task.payload.outputRefs.filter((value): value is string => typeof value === "string")
     : undefined;
@@ -575,7 +603,11 @@ export function handleProductionTaskChange(
   return domainSuccess({ handled: true });
 }
 
-/** One wake path for startup, task completion and low-frequency compensation. */
+/**
+ * 启动、任务完成与低频补偿共用的一个唤醒入口：先对账全部运行，再投递 outbox。
+ * 顺序不能反——drain 只投递已经 queued 的 operation，先对账才有可投递的东西。
+ * 默认上下文按系统恢复身份构造（actor system、source recovery），调用方无需传。
+ */
 export function reconcileProductionRuns(
   db: MarkArtLandDb,
   taskCenter: Pick<TaskCenter, "createOrReuseByOperation">,
@@ -592,10 +624,15 @@ export function reconcileProductionRuns(
   return domainSuccess({ scanned: scan.value.scanned, drained: drain.value });
 }
 
+/** 进程级单例键：挂在 globalThis 上，跨热重载/多模块实例仍只保留一个补偿循环。 */
 const RECOVERY_LOOP_KEY = "__markartland_production_reconcile_loop__";
+/** 补偿循环的句柄；`stop` 只清定时器，不等待进行中的一轮结束。 */
 type RecoveryLoop = { stop: () => void };
 
-/** Start at most one low-frequency compensation loop per process. */
+/**
+ * 启动进程内唯一的低频补偿循环，返回已有的或新建的句柄（重复调用不会起第二个定时器）。
+ * 每轮对账异常只记日志，不让循环退出；间隔下限 1000ms，缺省 30 秒，防止误传 0 变成忙等。
+ */
 export function startProductionReconcileLoop(
   db: MarkArtLandDb,
   taskCenter: Pick<TaskCenter, "createOrReuseByOperation">,

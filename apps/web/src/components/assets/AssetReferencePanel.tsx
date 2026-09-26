@@ -1,3 +1,15 @@
+/**
+ * 资产引用反查面板：列出某个资产被哪些剧集/分镜/视频轨引用，并给跳转与「救援」重生成入口。
+ *
+ * UI owner：资产库与资产卡上的引用徽标（徽标与面板共用下面同一个 query，不会各打一次接口）。
+ * 数据来源：`/api/projects/<项目 id>/asset-references`，查询键
+ * `["asset-references", projectId, assetId, assetKind]`；本文件只是服务端 DTO 的客户端镜像，
+ * 这样面板与徽标共用一个形状，又不必把 db 包拉进浏览器包。
+ * 渲染状态：loading、error（可重试）、found=false（资产不存在）、有资产但零引用、正常分组列表，
+ * 五个分支互斥。
+ * 弹层：走共享 `useModalDialog`（原生 `<dialog>`，负责焦点陷阱、Esc 与焦点归还），不自己搭遮罩。
+ * 注意：重生成按钮带 `promptMode: "regenerate"`，是显式重出提示词再派任务，不是复用旧提示词重跑。
+ */
 "use client";
 
 import { useModalDialog } from "@/components/useModalDialog";
@@ -8,27 +20,44 @@ import { ArrowUpRight, Loader2, RefreshCw, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import React from "react";
 
-// Client-side DTO mirror of `resolveAssetReferences` output (apps/web/src/lib/server/assetReverseLookup.ts).
-// Kept here so the panel and the asset-card badge share one shape without pulling the db package into the bundle.
+// 服务端 `resolveAssetReferences` 输出的客户端镜像（`lib/server/assetReverseLookup.ts`）。
+// 放在这里是为了让面板与资产卡徽标共用一个形状，又不必把 db 包拉进浏览器包。
 
+/** join 行来自哪张关系表：剧集、分镜、视频轨三种挂接方式之一。 */
 export type AssetReferenceSource = "episode" | "storyboard" | "video_track";
+/**
+ * 引用状态。
+ * `active` 同项目正常引用；`cross_project` 指向别的项目；`dangling` 目标已不存在；
+ * `unlinked_episode` 分镜或轨道本身没挂剧集。
+ */
 export type AssetReferenceStatus = "active" | "cross_project" | "dangling" | "unlinked_episode";
 
+/** 一条引用记录；字段语义与服务端逐字对齐，改服务端 DTO 时这里要同步。 */
 export interface AssetReferenceItem {
+  /** join 行 id，列表的 key。 */
   joinId: string;
   source: AssetReferenceSource;
   status: AssetReferenceStatus;
+  /** 被引用的资产 id。 */
   targetId: string;
   targetKind: "asset" | "derived_asset";
+  /** 归属剧集；null 表示这条引用没有剧集上下文。 */
   scriptEpisodeId: string | null;
+  /** 剧集号，仅供显示；null 表示剧集行缺失。 */
   episodeNumber: number | null;
+  /** 分镜挂接时的分镜 id，其他来源为 null。 */
   storyboardId: string | null;
+  /** 轨道挂接时的轨道 id，其他来源为 null。 */
   videoTrackId: string | null;
+  /** 目标资产所属项目，跨项目提示靠它。 */
   targetProjectId: string | null;
+  /** join 行上的顺序号，同组内展示为「镜 N」/「轨道 N」。 */
   order: number;
+  /** 展示名；null 或缺省时按 source 拼兜底名。 */
   name?: string | null;
 }
 
+/** 按剧集分组的一组引用；`scriptEpisodeId` 为 null 表示这批引用没有剧集上下文。 */
 export interface EpisodeReferenceGroup {
   scriptEpisodeId: string | null;
   episodeNumber: number | null;
@@ -36,10 +65,12 @@ export interface EpisodeReferenceGroup {
   items: AssetReferenceItem[];
 }
 
+/** `found: false` 是资产不存在，与「存在但零引用」不是一回事，界面提示也不同。 */
 export type AssetReferenceResult =
   | { found: true; byEpisode: EpisodeReferenceGroup[] }
   | { found: false };
 
+/** 面板属性：被查资产的项目、id 与类型（决定打哪个接口与重生成时用哪组 id）。 */
 export interface AssetReferencePanelProps {
   projectId: string;
   assetId: string;
@@ -47,7 +78,12 @@ export interface AssetReferencePanelProps {
   onClose: () => void;
 }
 
-/** Shared query key + fetcher so the card badge and the panel reuse one cache. */
+/**
+ * 引用反查数据的唯一读取入口，资产卡徽标与面板共用。
+ *
+ * 查询键带上 `assetKind`：同一个 id 在两张表里可以是不同资产。失败时不重试、不降级成空列表，
+ * 由调用方渲染错误态。
+ */
 export function useAssetReferenceResult(
   projectId: string,
   assetId: string,
@@ -62,6 +98,12 @@ export function useAssetReferenceResult(
   });
 }
 
+/**
+ * 引用反查弹层。
+ *
+ * `onClose` 是唯一的关闭出口：Esc / 遮罩（`onCancel`）与右上角按钮都归到它，宿主据此卸载面板。
+ * 重生成动作不带成功回调，按钮状态只反映请求是否在途；生成结果由页面的任务列表体现。
+ */
 export function AssetReferencePanel({
   projectId,
   assetId,
@@ -70,19 +112,17 @@ export function AssetReferencePanel({
 }: AssetReferencePanelProps) {
   const { t } = useI18n();
   const router = useRouter();
-  // §5.6: the panel is a modal dialog, so it reuses the shared `useModalDialog`
-  // owner (native <dialog> → focus trap, Esc and focus restore) instead of a
-  // hand-rolled fixed overlay. `useModalDialog(true)` is the open-state owner
-  // here; the `close` event (Esc / backdrop) is bridged back to `onClose`.
+  // §5.6：弹层复用共享的 `useModalDialog`（原生 `<dialog>` → 焦点陷阱、Esc、焦点归还），
+  // 不手搭 fixed 遮罩。`useModalDialog(true, onClose)` 里 true 是「始终打开」，
+  // 关闭事件（Esc / 点遮罩）桥回 `onClose`。
   const dialogRef = useModalDialog(true, onClose);
   const query = useAssetReferenceResult(projectId, assetId, assetKind);
   const regenerate = useMutation({
     mutationFn: () =>
       api<{ taskSubmission: unknown }>(`/api/projects/${projectId}/assets/generate`, {
         method: "POST",
-        // "救援" is explicitly a regenerate/repair action — always author a
-        // fresh prompt before dispatch (docs/designs/2026-09-05-提示词生成
-        // 与媒体生成原子化.md).
+        // 「救援」是重生成/修复动作：派任务前一律重新出一份提示词，不复用旧提示词
+        // （docs/designs/2026-09-05-提示词生成与媒体生成原子化.md）。
         json:
           assetKind === "derived_asset"
             ? { derivedAssetIds: [assetId], promptMode: "regenerate" }
@@ -90,6 +130,12 @@ export function AssetReferencePanel({
       }),
   });
 
+  /**
+   * 跳到生产页定位到这条引用：把来源类型折成 focus 参数，再挑出对应的目标 id。
+   *
+   * `scriptEpisodeId` 单独带上是为了让生产页切到该集；`focus` 只是定位提示，找不到目标时页面
+   * 仍会打开。跳转前先关闭面板（宿主可能把面板挂在被跳走的页面上）。
+   */
   function jumpToReference(item: AssetReferenceItem) {
     const focusKind =
       item.source === "storyboard"
@@ -116,6 +162,7 @@ export function AssetReferencePanel({
       onCancel={onClose}
       aria-label={t.assetReferences}
       className="relative z-10 m-auto flex max-h-[85dvh] w-full flex-col gap-3 overflow-hidden rounded-xl border border-line bg-raised p-5 shadow-modal backdrop:bg-[var(--mal-overlay-modal)]"
+      // 窄屏用视口宽度减两侧各 16px 的留白；宽屏封顶 640px，避免长标题行过长。
       style={{ maxWidth: "min(640px, calc(100vw - 32px))" }}
     >
       <div className="flex items-center justify-between gap-3">
@@ -200,6 +247,12 @@ export function AssetReferencePanel({
   );
 }
 
+/**
+ * 一条引用行：来源与状态徽标、展示名，以及按状态给出的动作（跳转 / 跨项目提示 / 无动作）。
+ *
+ * 跳转按钮只给 `active` 与 `unlinked_episode`：前者能定位到正常业务行，后者能定位到那个
+ * 还没挂剧集的分镜/轨道；`dangling` 的目标已经没了，点了也无处可去。
+ */
 function ReferenceRow({
   item,
   onJump,
@@ -210,6 +263,8 @@ function ReferenceRow({
   const { t } = useI18n();
   const sourceLabel = sourceLabels(item.source, t);
   const statusLabel = statusLabels(item.status, t);
+  // 展示名兜底：优先用服务端给的 `name`，没有就按来源拼——分镜与轨道用「镜 N」「轨道 N」，
+  // 剧集只有集号可用，连集号都没有就退回来源名。
   const displayName =
     item.name ??
     (item.source === "episode"
@@ -245,12 +300,14 @@ function ReferenceRow({
   );
 }
 
+/** 来源徽标文案：三种挂接方式各一句，键名与字典对齐。 */
 function sourceLabels(source: AssetReferenceSource, t: ReturnType<typeof useI18n>["t"]): string {
   if (source === "episode") return t.assetRefSourceEpisode;
   if (source === "storyboard") return t.assetRefSourceStoryboard;
   return t.assetRefSourceTrack;
 }
 
+/** 状态徽标文案；四态各有独立词条，改状态枚举时这里会因索引缺失而立刻暴露。 */
 function statusLabels(status: AssetReferenceStatus, t: ReturnType<typeof useI18n>["t"]): string {
   if (status === "active") return t.assetRefStatusActive;
   if (status === "cross_project") return t.assetRefStatusCrossProject;

@@ -13,7 +13,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { saveEpisodeWorkspace, saveScriptEpisode, saveScriptWorkspace } from "./documentCommands";
 
-/** projectId → projects.projectType for the D-016 scenario matrix. */
+/** D-016 场景矩阵用的 projectId → `projects.projectType` 映射。 */
 const SCENARIO_PROJECT_TYPES: Array<[string, string]> = [
   ["prj_comic", "comic_drama"],
   ["prj_ad", "ad_series"],
@@ -184,7 +184,7 @@ describe("saveScriptEpisode continuity defaults (D-016)", () => {
 
   it("gives a newly created comic_drama episode the comic-drama default", () => {
     const db = makeDb();
-    // prj_1 omits projectType; the schema default makes it a comic-drama project.
+    // `prj_1` 没写 projectType，按 schema 默认值算漫剧项目。
     for (const projectId of ["prj_comic", "prj_1"]) {
       const id = `sep_${projectId}`;
       const created = saveScriptEpisode(db, context(projectId), { id, ...episodeInput });
@@ -198,7 +198,7 @@ describe("saveScriptEpisode continuity defaults (D-016)", () => {
 
   it("keeps the legacy pair for non-comic and unknown scenarios", () => {
     const db = makeDb();
-    // prj_ad is ad_series; prj_unknown carries a scenario outside the registry.
+    // `prj_ad` 是 ad_series；`prj_unknown` 的项目类型不在场景注册表里。
     for (const projectId of ["prj_ad", "prj_unknown"]) {
       const id = `sep_${projectId}`;
       expect(saveScriptEpisode(db, context(projectId), { id, ...episodeInput })).toMatchObject({

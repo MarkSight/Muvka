@@ -2,6 +2,12 @@
 
 import { LoadingPanel } from "@/components/StageLoadingShell";
 
+/**
+ * production 阶段的段级 loading 骨架：占位块先撑起标题、页签行和内容区，避免切阶段时布局跳动。
+ *
+ * 页签的 kind 列表要与 `production/page.tsx` 的四个页签保持一致，顺序错位会让骨架与真实布局对不上。
+ * 这里只画静态占位，不读取任何查询；`LoadingPanel` 的 label 传空串，所以只有转圈图标没有文字。
+ */
 export default function ProductionLoading() {
   return (
     <div className="space-y-4">

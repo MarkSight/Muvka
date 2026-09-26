@@ -1,3 +1,13 @@
+/**
+ * 视频轨生成入口（单条或批量），每条轨建一个 `video_generation` 任务。
+ *
+ * 数据通道：制作页 → 本模块（连续性准入 + 任务创建）→ `taskCenter` → worker 落候选 →
+ * `transitionTrackGeneration` 维护轨状态。
+ * 不变量：一个请求里的所有轨先整批过连续性准入，全通过才建任务；只要有一条被拒就整批不建，
+ * 以免留下半批在跑、半批没动的状态。
+ * 被 `apps/web/src/lib/server/taskCreationPolicy.test.ts` 按源码文本扫描：必须保留
+ * `assertTaskEntrypoint`、`resolveProjectTaskBinding` 与 `workflowBinding` 的调用形态。
+ */
 import { serverContext } from "@/lib/server/context";
 import { admitGenerationConsumer } from "@/lib/server/continuityGenerationConsumers";
 import { transitionTrackGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
@@ -14,11 +24,25 @@ import { z } from "zod";
 
 const Body = z.object({
   trackIds: z.array(z.string()).min(1),
+  /** null = 按「轨自己的 model → 项目视频默认模型」逐级回退。 */
   model: z.string().nullable().default(null),
+  /** 用户在连续性提示上确认过；确认后附带审计原因并把操作人记成项目所有者。 */
   confirmed: z.boolean().optional().default(false),
 });
 
-/** Single or batch video generation — one task per track. */
+/**
+ * 为选中的视频轨提交生成任务，一条轨一个任务。
+ *
+ * 鉴权与隔离：`requireProject`；轨的查询带 `projectId`，别家项目的 id 查不出行、不会建任务。
+ * 输入：body 为 `Body`（本文件内定义，不导出）。
+ * 输出：任务提交结构（`taskIds` / `createdTaskIds` / `reusedTaskIds` / `deduped`）外加 `failures`
+ * 数组，每项含 `trackId`、`code`、`message` 与可选 `admission`。
+ * 错误：404 `not_found`；400 `invalid_input`（body 不合法，附 `fields`）；409
+ * `model_not_configured`（任一选中轨解析不出模型）。连续性拒绝不返回 HTTP 错误，而是放进 `failures`
+ * 让界面按轨展示。
+ * 副作用：新建 `video_generation` 任务并把对应轨迁到 `queue`；`createOrReuseActive` 按轨 id 判重，
+ * 命中活动任务时复用、不再迁移状态。
+ */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
@@ -52,8 +76,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     .where(and(eq(videoTracks.projectId, projectId), inArray(videoTracks.id, parsed.data.trackIds)))
     .all();
 
-  // Preflight: if any selected track has no model source (request → per-track →
-  // global video default), don't queue a doomed task that just spins.
+  // 预检：任一选中轨都解析不出模型来源（请求 → 轨 → 全局视频默认）时直接回 409，
+  // 不排一个注定空转的任务。
   if (rows.some((row) => !(parsed.data.model ?? row.model ?? defaultModel))) {
     return NextResponse.json({ error: "model_not_configured", kind: "video" }, { status: 409 });
   }
@@ -66,8 +90,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     admission?: unknown;
   }> = [];
   assertTaskEntrypoint("video_generation", "page_route");
-  // Batch-invariant: every selected track resolves the same node. Resolving it
-  // per row would repeat two scenario reads and one audit event per track.
+  // 批量前提：所有选中轨解析到同一个节点（同一任务类型 + 对象种类 + provider 种类），
+  // 所以只解析一次；逐轨解析会重复两次场景读取并为每条轨多写一条审计事件。
   const workflowBinding = resolveProjectTaskBinding(db, projectId, {
     type: "video_generation",
     relatedObjectKind: "video_track",
@@ -100,8 +124,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     admitted.add(row.id);
   }
 
-  // A multi-track request is admitted as one unit. Avoid queuing the first
-  // tracks if a later target in the same request is refused.
+  // 一次请求按整体准入：后面的轨被拒时，前面的轨也不建任务，避免半批提交。
+  // submission 此时恒为空，返回它只为让客户端拿到统一形状。
   if (failures.length > 0) return NextResponse.json({ ...submission, failures });
 
   for (const row of rows) {
@@ -118,6 +142,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         ...workflowBinding,
       },
     });
+    // 复用的活动任务已经走在自己的状态流上，别把它拽回 queue。
     if (!result.reused) {
       transitionTrackGeneration(
         db,

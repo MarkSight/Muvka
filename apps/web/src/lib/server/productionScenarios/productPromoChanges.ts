@@ -1,3 +1,22 @@
+/**
+ * 场景模块 L-03：产品广告的修改影响分析扩展，与 L-01 同为 `ad_series` 场景。
+ *
+ * 已经通过校验的计划在事实或引用变化后要局部返工；本模块判断这次变化到底要让哪些镜头重做——
+ * 不多做（纯文案改动不做整片重建），并守住「需要重新拍摄」与「只更新叠加层」的边界。
+ *
+ * 硬规则：
+ *   - CTA 文案变化 = 零视频调用，只更新叠加层；
+ *   - 包装/产品外观变化 = 相关镜头全部失效（几何、结构、颜色变了，已渲染帧不可信）；
+ *   - 旋转露出从未拍过的背面 = 需要重新拍摄，不能生成（AI 造不出没采集过的东西）；
+ *   - 审美通过不能替代事实核验：verified 的说法仍然要有来源，unverified 保持 unverified。
+ *
+ * 声明的三个阶段步骤：`validate`（CTA 叠加层规则 → 包装事实状态 → 客观声明 → 背面露出）、
+ * `planRequirements`（demo/brand 分组提示 + 有界返工）、`qualityRequirements`（四条修改后需求）。
+ * 另导出 {@link analyseProductChangeImpact} 供补丁流程做影响分析。
+ *
+ * 边界：纯计算，不落库、不起任务。与 `productPromoModule` 组合后由注册表注册到 `ad_series`。
+ * 来源：L-03，`docs/backlogs/2026-09-06-unified-creation/L-backlog.md`。
+ */
 import {
   type CreativePlan,
   type PlanValidation,
@@ -9,45 +28,28 @@ import {
   productionOk,
 } from "@markartland/shared";
 
-/**
- * L-03 — product change impact analysis module.
- *
- * A product promo plan that is ALREADY VALIDATED may need a targeted revision
- * after a fact or reference change. This module detects what regenerations a
- * change actually requires — zero more than necessary, never a full rebuild
- * for text-only edits — and enforces the boundary between "needs new footage"
- * and "just update an overlay layer."
- *
- * Key rules:
- * - CTA text change = zero video calls, only overlay layer update.
- * - Packaging/packshot change = all related shots invalidated (geometry,
- *   structure, colours changed — the rendered frame is untrustworthy).
- * - Rotation revealing an invisible back side = new shoot needed, never
- *   generation (AI cannot recreate what was never captured).
- * - Aesthetic approval does not excuse hard facts: a verified claim with a
- *   pretty picture is still a verified claim; unverified facts stay unverified.
- */
+// ── 助手 ─────────────────────────────────────────────────────────────────────
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
+/** 把错误列表包成失败的 `PlanValidation`；`warnings` 恒为空。 */
 function fail(errors: PlanValidationIssue[]): PlanValidation {
   return { valid: false, errors, warnings: [] };
 }
 
+/** 通过，可用 `overrides` 覆盖单个字段（如只返回 warnings）。 */
 function ok(overrides?: Partial<PlanValidation>): PlanValidation {
   return { valid: true, errors: [], warnings: [], ...overrides };
 }
 
+/** 包装/外观类关键词（中英混排，忽略大小写）：命中即认为这次变化触及产品外观。 */
 const FACT_CHANGE_PATTERN = /packaging|packshot|外包装|包装|package|bottle|box|label/i;
 
+/** 宽松读取镜头上的字符串字段；计划 schema 之外的字段（如 action）取不到时给空串。 */
 function shotText(shot: CreativePlan["shots"][number], key: "cameraIntent" | "action"): string {
   const value = (shot as unknown as Record<string, unknown>)[key];
   return typeof value === "string" ? value : "";
 }
 
-/** Categories of change a product promo plan may undergo. */
+/** 产品计划可能遭遇的变化类别。 */
 export type ProductChangeKind =
   | "cta_text"
   | "packaging_asset"
@@ -57,20 +59,24 @@ export type ProductChangeKind =
   | "brand_text"
   | "rotation_reveal";
 
+/** 一次补丁的影响分析结果，供界面让用户确认返工范围。 */
 export interface ProductChangeImpact {
-  /** Which change kinds were detected. */
+  /** 本次补丁命中的变化类别（可能多个）。 */
   changeKinds: ProductChangeKind[];
-  /** Shot/scene ids that must be regenerated. Empty for CTA/text-only changes. */
+  /** 需要重新生成的镜头/场景 id；纯 CTA/文案变化时为空数组。 */
   invalidatedShots: string[];
-  /** Whether a new real-media capture (shoot) is required, not just regeneration. */
+  /** 是否需要重新实拍采集（而不只是重新生成）。 */
   requiresNewShoot: boolean;
-  /** Human-readable summary for user confirmation. */
+  /** 给用户确认用的一句话摘要。 */
   summary: string;
 }
 
 /**
- * Analyse the impact of a planned patch on a product promo plan.
- * Returns which shots need regeneration and whether a new shoot is needed.
+ * 分析一次补丁对产品广告计划的影响，返回要重做哪些镜头、是否需要重新拍摄。
+ * 计划场景不是 `ad_series` 时按 `invalid_input` 失败；客观说法缺来源按 `reference_unavailable` 失败。
+ *
+ * 判定顺序即优先级：事实变化分类 → CTA/文案快速通道（直接返回，零返工）→ 旋转露出 → 包装变化连带失效。
+ * 旋转露出只能按 cameraIntent/action 文案近似判断：精确判定需要补丁带显式旋转增量，当前补丁不带这个字段。
  */
 export function analyseProductChangeImpact(
   plan: CreativePlan,
@@ -94,14 +100,14 @@ export function analyseProductChangeImpact(
   const ctaScenes = plan.story.scenes.filter((scene) => scene.kind === "cta");
   const productDemoScenes = plan.story.scenes.filter((scene) => scene.kind === "product_demo");
 
-  // Check changed facts for packaging/claim relevance.
+  // 检查变化事实是否触及包装/说法
   const changedFacts = plan.facts.filter((fact) => changedFactIds.includes(fact.id));
 
   for (const fact of changedFacts) {
     const valueStr = String(fact.value);
     if (FACT_CHANGE_PATTERN.test(valueStr)) {
       changeKinds.push("packaging_fact");
-      // Invalidate all shots in product_demo scenes.
+      // 产品 demo 场景里的镜头全部失效
       for (const demo of productDemoScenes) {
         const demoShots = plan.shots
           .filter((shot) => shot.sceneId === demo.id)
@@ -113,8 +119,8 @@ export function analyseProductChangeImpact(
     }
   }
 
-  // CTA text-only change: no video regeneration.
-  // Detect by checking if the patch only touches CTA scenes.
+  // CTA 文案单独变化：不重新生成视频。
+  // 判定方式：补丁镜头是否只落在 CTA 场景里
   const patchCtaShots = patchShots.filter((shotId) => {
     const shot = plan.shots.find((s) => s.id === shotId);
     if (!shot) return false;
@@ -124,7 +130,7 @@ export function analyseProductChangeImpact(
 
   if (patchCtaShots.length > 0 && patchNonCtaShots.length === 0 && changedFactIds.length === 0) {
     changeKinds.push("cta_text");
-    // CTA-only = zero video regeneration, only overlay layer.
+    // 纯 CTA = 零视频生成，只更新叠加层
     return productionOk({
       changeKinds,
       invalidatedShots: [],
@@ -133,8 +139,7 @@ export function analyseProductChangeImpact(
     });
   }
 
-  // If all changed shots are in CTA scenes and there are no fact changes, it's
-  // a brand text / CTA overlay change only.
+  // 补丁镜头全在 CTA 场景且没有事实变化时，只算品牌文案/CTA 叠加层变化
   if (patchNonCtaShots.length === 0 && changedFactIds.length === 0 && patchShots.length > 0) {
     changeKinds.push("brand_text");
     return productionOk({
@@ -146,20 +151,16 @@ export function analyseProductChangeImpact(
     });
   }
 
-  // Rotations that reveal previously invisible back side: need new shoot.
-  // Heuristic: if the patch includes rotation angles > 180 degree change
-  // on a product anchor, it's a reveal that needs real capture.
-  // This is a simplified detection; in production the patch would carry
-  // explicit rotation deltas.
+  // 旋转露出从未拍到的背面：需要重新拍摄。
+  // 启发式：补丁涉及产品锚点、且文案出现旋转/露出/背面关键词，就当作露出处理。
+  // 这是简化判定；补丁带显式旋转增量时才能做精确判断。
   const productAnchors = plan.anchors.filter((anchor) => anchor.kind === "identity");
   if (productAnchors.length > 0) {
-    // Check if any changed shot references a product anchor with rotation
-    // that would reveal a previously invisible angle.
+    // 检查变化镜头里是否有会转到不可见角度的产品锚点引用
     for (const shotId of patchShots) {
       const shot = plan.shots.find((s) => s.id === shotId);
       if (!shot) continue;
-      // Rotation reveal detection: this is a heuristic check;
-      // in production the patch would carry explicit rotation deltas
+      // 露出判定是启发式；补丁带显式旋转增量时才能精确判断
       const cameraIntent = shotText(shot, "cameraIntent").toLowerCase();
       const action = shotText(shot, "action").toLowerCase();
       const hasRotationReveal =
@@ -176,11 +177,9 @@ export function analyseProductChangeImpact(
     }
   }
 
-  // Packaging change on a shot that is NOT a rotation reveal -> regenerable.
+  // 非旋转露出的包装变化 -> 可以重新生成
   if (changeKinds.includes("packaging_fact")) {
-    // All product demo shots are already invalidated above.
-    // Non-CTA shots that aren't already invalidated but reference the
-    // changed packaging also get invalidated.
+    // product demo 镜头已在上面全部失效；这里补上补丁里引用同一包装、且不在 CTA 场景的镜头
     for (const shot of plan.shots) {
       if (invalidatedShots.has(shot.id)) continue;
       const isCta = ctaScenes.some((s) => s.id === shot.sceneId);
@@ -191,10 +190,9 @@ export function analyseProductChangeImpact(
     }
   }
 
-  // Aesthetic approval doesn't excuse hard facts: if any claim fact changed
-  // and the plan's quality gates are bypassed, flag it.
+  // 审美通过不能替代事实核验：有说法类事实变化、且状态不合格时直接失败
   if (changeKinds.includes("claim_fact")) {
-    // Validate that claim facts are still properly sourced.
+    // 校验说法类事实仍有来源
     for (const fact of changedFacts) {
       if (
         fact.status === "inferred" ||
@@ -220,6 +218,10 @@ export function analyseProductChangeImpact(
   });
 }
 
+/**
+ * 拼一句给用户看的变更摘要：变化类别逐项成词，再接失效镜头数（无失效就写「零视频重新生成」），
+ * 需要重新拍摄时补一句「不可由 AI 生成」。
+ */
 function buildSummary(
   kinds: ProductChangeKind[],
   invalidated: string[],
@@ -258,10 +260,13 @@ function buildSummary(
   return `Change: ${changeDesc}.${shotDesc}.${shootDesc}`;
 }
 
-// ---------------------------------------------------------------------------
-// ScenarioProductionModule implementation
-// ---------------------------------------------------------------------------
+// ── ScenarioProductionModule 实现 ────────────────────────────────────────────
 
+/**
+ * 修改影响校验扩展模块。`validate` 拦四类硬错误：CTA 镜头用了生成模式、包装事实未 verified
+ * 却被镜头当视觉引用、客观说法是系统推断、镜头会露出未采集的背面。
+ * `planRequirements` 给返工设上限：每个质量缺口只允许一次有界返工，不做无界重生成。
+ */
 export const productPromoChangesModule: ScenarioProductionModule = {
   scenario: "ad_series",
 
@@ -271,13 +276,12 @@ export const productPromoChangesModule: ScenarioProductionModule = {
     }
     const errors: PlanValidationIssue[] = [];
 
-    // CTA text change = zero video calls, only overlay layer.
+    // CTA 文案变化 = 零视频调用，只更新叠加层
     const ctaScenes = plan.story.scenes.filter((scene) => scene.kind === "cta");
     for (const scene of ctaScenes) {
       const ctaShots = plan.shots.filter((shot) => shot.sceneId === scene.id);
       for (const shot of ctaShots) {
-        // If a CTA shot has generation mode set, it's a violation:
-        // CTA should only be overlay.
+        // CTA 镜头带生成模式即违规：CTA 只应是叠加层
         const group = plan.groups.find((g) => g.shotIds.includes(shot.id));
         if (group && group.mode !== "text" && group.mode !== "edit") {
           errors.push({
@@ -289,9 +293,8 @@ export const productPromoChangesModule: ScenarioProductionModule = {
       }
     }
 
-    // Packaging change = all related shots invalidated (checked via validate).
-    // If a packaging fact changed but some product demo shots still reference
-    // the old fact status, flag it.
+    // 包装变化 = 相关镜头全部失效（由 validate 这里检查）。
+    // 包装事实变了、但产品 demo 镜头还引用旧状态时，报错
     for (const scene of plan.story.scenes) {
       if (scene.kind !== "product_demo") continue;
       const demoShots = plan.shots.filter((shot) => shot.sceneId === scene.id);
@@ -300,8 +303,7 @@ export const productPromoChangesModule: ScenarioProductionModule = {
         for (const factId of shotFactIds) {
           const fact = plan.facts.find((f) => f.id === factId);
           if (!fact) continue;
-          // If a packaging fact is unverified but the shot references it as
-          // verified visual, that's an error.
+          // 包装类事实不是 verified，却被镜头当作已确认的视觉依据
           if (FACT_CHANGE_PATTERN.test(String(fact.value)) && fact.status !== "verified") {
             errors.push({
               code: "reference_unavailable",
@@ -313,7 +315,7 @@ export const productPromoChangesModule: ScenarioProductionModule = {
       }
     }
 
-    // Aesthetic approval doesn't excuse hard facts.
+    // 审美通过不能替代事实核验
     for (const fact of plan.facts) {
       const value = String(fact.value);
       const isObjectiveClaim =
@@ -327,7 +329,7 @@ export const productPromoChangesModule: ScenarioProductionModule = {
       }
     }
 
-    // Rotation reveals invisible back = need new shoot, not generation.
+    // 旋转露出背面 = 需要重新拍摄，不能生成
     for (const shot of plan.shots) {
       const cameraIntent = shotText(shot, "cameraIntent").toLowerCase();
       const action = shotText(shot, "action").toLowerCase();
@@ -395,7 +397,7 @@ export const productPromoChangesModule: ScenarioProductionModule = {
       const notes: string[] = [];
 
       if (isDemo) {
-        // Prefer real footage motion or controlled compositing for quality gaps.
+        // 质量缺口优先实拍运动或受控合成
         notes.push(
           "quality gap recovery: prefer real-footage motion or controlled compositing over unbounded re-generation",
         );
@@ -405,8 +407,7 @@ export const productPromoChangesModule: ScenarioProductionModule = {
         notes.push("CTA/brand: overlay layer only, zero video regeneration for text changes");
       }
 
-      // No unbounded re-generation cards: if a group has quality issues,
-      // the repair plan must be bounded.
+      // 不做无界重生成卡：分组有质量问题，返工计划也必须是有界的
       notes.push(
         "no unbounded re-generation: each quality gap has exactly one bounded repair attempt",
       );

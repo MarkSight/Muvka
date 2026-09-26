@@ -1,4 +1,24 @@
 #!/usr/bin/env node
+/**
+ * 打出 Windows x64 的绿色试用包：`release/MarkArtLand-Trial-Windows-x64/`。
+ *
+ * 进程角色：打包脚本。调用方是 `pnpm package:portable`（流程说明见 docs/DEVELOPMENT.md 的
+ * Windows portable trial package 一节）；只支持 Windows x64。
+ *
+ * 产物结构（`requiredPortablePaths` 里是启动后一旦缺件就会失败的清单）：
+ *   `MarkArtLand.exe`   C# 编译的 GUI 启动器（`scripts/portable-windows-launcher.cs`）
+ *   `runtime/node.exe`  包内自带的 Node
+ *   `runtime/boot.cjs`  压缩内联的启动引导，负责调用 `portable-launcher.mjs`
+ *   `app/`              Next 产物与生产依赖（`app/apps/web`、`app/scripts/runtime-host.mjs`）
+ *   `使用说明.txt`、`manifest.json`
+ *
+ * 路径语义：staging/final 目录、`assertInside` 的父子路径都是宿主文件系统路径；manifest 条目与
+ * `requiredPortablePaths` 用的是以正斜杠书写的包内相对路径。
+ *
+ * 不变量：staging 目录以 `.` 开头且带 pid；发布是「改名换位 + 失败回滚」；包里不得含源码、
+ * 测试、sourcemap 与 `.next/cache`；SQLite 原生模块必须能在包内 node 里加载成功。
+ * 缺件清单与引导产物由 `scripts/package-portable.test.mjs` 守住。
+ */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -22,12 +42,21 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+/** 发布目录名，同时就是压缩包解压后的文件夹名。 */
 const RELEASE_NAME = "MarkArtLand-Trial-Windows-x64";
 const RELEASE_ROOT = join(ROOT, "release");
 const FINAL_DIR = join(RELEASE_ROOT, RELEASE_NAME);
+/** pnpm deploy 之后要用真实文件替换的 workspace 包（顺序无关）。 */
 const WORKSPACE_PACKAGES = ["shared", "db", "agent", "skills", "providers", "tasks"];
+/** 编译期注入的版本标记，决定 `shouldEnforceTrial` 是否启用试用限制。 */
 const TRIAL_BUILD_ENV = "trial";
 
+/**
+ * 同步跑一条命令，stdio 直通；非 0 退出即抛错。
+ *
+ * Windows 上非 `.exe` 命令（如 pnpm 的 shim）需要 shell 才能执行，其他平台直接 spawn，
+ * 两种平台都分别考虑过。
+ */
 function run(command, args, { cwd = ROOT, env = process.env } = {}) {
   const result = spawnSync(command, args, {
     cwd,
@@ -40,6 +69,10 @@ function run(command, args, { cwd = ROOT, env = process.env } = {}) {
   if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} exited ${result.status}`);
 }
 
+/**
+ * 运行 pnpm：优先用 `npm_execpath`（pnpm 通过它把 pnpm 自己的 JS 入口传给子进程），
+ * 这样在没有全局 pnpm 命令的环境里也能跑；退回平台对应的命令名。
+ */
 function pnpm(args, options = {}) {
   if (process.env.npm_execpath && existsSync(process.env.npm_execpath)) {
     return run(process.execPath, [process.env.npm_execpath, ...args], options);
@@ -47,6 +80,12 @@ function pnpm(args, options = {}) {
   return run(process.platform === "win32" ? "pnpm.cmd" : "pnpm", args, options);
 }
 
+/**
+ * 快照并恢复 `node_modules` 的安装元数据，包住 `pnpm deploy`。
+ *
+ * `pnpm deploy` 会改写仓库 node_modules 的这几个元数据文件，进而让后续开发构建认为依赖状态变了；
+ * 打包结束（无论成败）还原，保证打包是只读地借用工作区。
+ */
 function withPreservedInstallMetadata(callback) {
   const metadataRoot = join(ROOT, "node_modules");
   const names = [".modules.yaml", ".package-map.json", ".pnpm-workspace-state-v1.json"];
@@ -63,6 +102,12 @@ function withPreservedInstallMetadata(callback) {
   }
 }
 
+/**
+ * 断言 `child` 落在 `parent` 之内，否则抛错。
+ *
+ * 用于两处：staging 目录必须在 `release/` 下；pnpm 生成的 junction 目标必须在包内。
+ * 路径逃逸（`..` 或指向别处的绝对路径）在打包这种「整目录改名/删除」的流程里代价很高。
+ */
 export function assertInside(parent, child) {
   const value = relative(resolve(parent), resolve(child));
   if (value.startsWith("..") || isAbsolute(value)) {
@@ -70,11 +115,19 @@ export function assertInside(parent, child) {
   }
 }
 
+/** 递归复制目录；源目录不存在直接抛错，缺件要在打包时暴露而不是产出一个缺文件的包。 */
 function copyDirectory(source, target) {
   if (!existsSync(source)) throw new Error(`Required source directory missing: ${source}`);
   cpSync(source, target, { recursive: true, force: true });
 }
 
+/**
+ * 把 `pnpm deploy` 产出的 `@markartland` 软链/虚拟store条目替换成真实文件。
+ *
+ * `pnpm deploy` 会给 workspace 依赖建链接；绿色包拷走后链接失效，所以这里用
+ * `package.json` + `dist`（`db` 还要 `drizzle` 迁移）覆盖成实体目录，并删掉 `.pnpm` 里
+ * `@markartland+*` 的副本，避免同一个包存在两份互相不一致的代码。
+ */
 function replaceWorkspacePackages(webRoot) {
   const scopeRoot = join(webRoot, "node_modules", "@markartland");
   mkdirSync(scopeRoot, { recursive: true });
@@ -102,6 +155,7 @@ function replaceWorkspacePackages(webRoot) {
   }
 }
 
+/** 生产树里可以整目录删掉的目录名：测试、文档、示例与 CI 配置。 */
 const PRUNED_DIRECTORY_NAMES = new Set([
   "__tests__",
   "test",
@@ -114,6 +168,12 @@ const PRUNED_DIRECTORY_NAMES = new Set([
   ".github",
 ]);
 
+/**
+ * 精简生产依赖树：删测试/文档/示例目录，以及 `.d.ts`、sourcemap、readme/changelog 等文件。
+ *
+ * 符号链接不跟进去（稍后由 `collectPortableJunctions` 单独处理）；`license*` 文件保留，
+ * 避免删掉随依赖分发的许可证。
+ */
 function pruneProductionTree(root) {
   const visit = (directory) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -146,6 +206,13 @@ function pruneProductionTree(root) {
   visit(root);
 }
 
+/**
+ * 把 better-sqlite3 的预编译 `.node` 放进部署树。
+ *
+ * 该二进制是安装时下载到 `apps/web/node_modules` 的，`pnpm deploy` 不保证带上；源必须是
+ * 打包前就已存在（缺了直接报错，不做网络下载）。目标路径要先 `realpathSync` 解掉链接再校验
+ * 是否仍落在包内，否则可能写到包外。
+ */
 function installNativeSqlite(webRoot) {
   const source = join(
     ROOT,
@@ -167,6 +234,13 @@ function installNativeSqlite(webRoot) {
   copyFileSync(source, destination);
 }
 
+/**
+ * 启动后一旦缺失就会失败的组件清单（包内相对路径，正斜杠书写）。
+ *
+ * 挑选口径：launcher 与宿主启动路径直接用到的东西——两个引导文件、app 的 package.json 与
+ * 宿主脚本、Next 的 BUILD_ID、next 入口与 SQLite 包描述。`scripts/package-portable.test.mjs`
+ * 逐项断言这份清单，增删组件要同步测试。
+ */
 export function requiredPortablePaths() {
   return [
     "MarkArtLand.exe",
@@ -180,11 +254,25 @@ export function requiredPortablePaths() {
   ];
 }
 
+/**
+ * 把启动器源码压成一段自解压的 boot：gzip + base64 内联，运行时用 data URL 动态 import。
+ *
+ * 内联前会设置 `MARKARTLAND_PORTABLE_APP_ROOT` 指向包内 `app/`（从 data URL 运行的模块没有目录
+ * 概念，只能靠环境变量定位）；启动失败按 `[CODE] message` 打到 stderr 并置退出码 1。
+ * 这只是防随手改包的基础混淆，不是安全边界。
+ */
 export function buildObfuscatedBoot(source) {
   const encoded = gzipSync(Buffer.from(source, "utf8"), { level: 9 }).toString("base64");
   return `"use strict";const{gunzipSync:g}=require("node:zlib"),{join:j}=require("node:path");process.env.MARKARTLAND_PORTABLE_APP_ROOT=j(__dirname,"..","app");const s=g(Buffer.from("${encoded}","base64")).toString("utf8");import("data:text/javascript;base64,"+Buffer.from(s).toString("base64")).then(m=>m.runPortableLauncher()).catch(e=>{console.error("["+(e.code||"PORTABLE_START_FAILED")+"] "+e.message);process.exitCode=1});`;
 }
 
+/**
+ * 写 `runtime/` 下的启动组件：包内 node、压缩 boot，并编译 Windows GUI 启动器。
+ *
+ * `portable-launcher.mjs` 里引用 `trial-policy.mjs` 的那条 import 会被替换成内联 data URL
+ * （boot 从 data URL 运行，相对路径解析不到包内文件）；`.exe` 用 .NET Framework 自带的
+ * csc.exe 编译（系统组件，不需要额外安装），产物隐藏 Node 控制台、出错时弹 Windows 对话框。
+ */
 function writeLaunchers(stageRoot) {
   const policySource = readFileSync(join(ROOT, "scripts", "trial-policy.mjs"), "utf8");
   const policyUrl = `data:text/javascript;base64,${Buffer.from(policySource).toString("base64")}`;
@@ -212,6 +300,13 @@ function writeLaunchers(stageRoot) {
   ]);
 }
 
+/**
+ * 写包内 `app/` 的运行时文件：精简的 `package.json` 与宿主脚本。
+ *
+ * `app/package.json` 只保留 name/version/private 与 `type: module`——它是 ESM 边界标记，
+ * 不能带 scripts、dependencies 等开发期字段。宿主脚本必须放在 `app/scripts/` 下，
+ * 因为 `portable-launcher` 按 `<appRoot>/scripts/runtime-host.mjs` 定位它。
+ */
 function writeRuntimeFiles(stageRoot) {
   const appRoot = join(stageRoot, "app");
   const rootPackage = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
@@ -226,6 +321,11 @@ function writeRuntimeFiles(stageRoot) {
   );
 }
 
+/**
+ * 写 `使用说明.txt`：保持目录结构、双击 exe、数据目录位置、试用截止日与「不是 DRM」的说明。
+ *
+ * 行尾固定 CRLF，Windows 记事本才不会连成一行。
+ */
 function writeReadme(stageRoot) {
   writeFileSync(
     join(stageRoot, "使用说明.txt"),
@@ -245,10 +345,12 @@ function writeReadme(stageRoot) {
   );
 }
 
+/** 文件内容的 sha256（十六进制小写），manifest 用。 */
 function hashFile(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
+/** 递归收集文件（不含目录与符号链接），排序后返回；排序让 manifest 在重复打包间保持稳定。 */
 function collectFiles(root) {
   const files = [];
   const visit = (directory) => {
@@ -262,6 +364,13 @@ function collectFiles(root) {
   return files.sort();
 }
 
+/**
+ * 收集包内的目录链接（Windows junction），记录它相对包根的路径与目标。
+ *
+ * 这些链接由 pnpm 建在最内层的依赖目录里，存的是绝对目标路径；发布改名后必须按记录重建，
+ * 否则链接指向已经改名的 staging 目录。目标不在包内的直接报错（见 `assertInside`）。
+ * 返回的 `path`/`target` 都是包内相对路径（宿主路径语义，`sep` 分隔）。
+ */
 function collectPortableJunctions(root) {
   const junctions = [];
   const visit = (directory) => {
@@ -280,6 +389,17 @@ function collectPortableJunctions(root) {
   return junctions;
 }
 
+/**
+ * 校验整棵包树，任何一项不合格都抛错（宁可打包失败，不出一个起不来的包）。
+ *
+ * 依次检查：
+ *   1. `requiredPortablePaths` 全部存在，另加三个间接路径（解链接后的 SQLite 二进制、
+ *      drizzle 迁移清单、技能库 dist）；
+ *   2. 不含开发源码：`启动 MarkArtLand.cmd`、`apps/web/src`、`.next/cache` 与各 workspace 包的 `src`；
+ *   3. `MarkArtLand.exe` 是像样的 PE 文件（大小 + `MZ` 头）；
+ *   4. `.next` 下没有 sourcemap；
+ *   5. 用包内 node.exe 实跑一次内存 SQLite 查询，验证原生模块 ABI 与目标 Node 匹配。
+ */
 function verifyPortableTree(stageRoot) {
   const missing = requiredPortablePaths().filter(
     (path) => !existsSync(join(stageRoot, ...path.split("/"))),
@@ -328,6 +448,12 @@ function verifyPortableTree(stageRoot) {
   }
 }
 
+/**
+ * 写 `manifest.json`：列出除自身外每个文件的包内相对路径、字节数与 sha256，另附总量与 node 版本。
+ *
+ * 条目路径用正斜杠（归档条目语义），跨平台一致；清单不覆盖 `manifest.json` 自身，
+ * 所以它无法用来校验自己。
+ */
 function writeManifest(stageRoot) {
   const files = collectFiles(stageRoot).filter((path) => !path.endsWith(`${sep}manifest.json`));
   const entries = files.map((path) => ({
@@ -353,6 +479,13 @@ function writeManifest(stageRoot) {
   );
 }
 
+/**
+ * 把 staging 目录发布成正式发布目录：旧目录先改名备份，成功后再删备份，失败则回滚。
+ *
+ * 步骤：备份旧目录 → staging 改名为正式目录 → 重建 junction（指向新的绝对路径）→ 复验发布目录 →
+ * 删备份。任一步失败且正式目录没建起来时，把备份改回正式目录，保证 release 下始终有一份可用产物。
+ * 备份名带 pid，重复运行不会互相覆盖。
+ */
 function publishStage(stageRoot) {
   const backup = join(RELEASE_ROOT, `.${RELEASE_NAME}-previous-${process.pid}`);
   const junctions = collectPortableJunctions(stageRoot);
@@ -373,6 +506,18 @@ function publishStage(stageRoot) {
   }
 }
 
+/**
+ * 打完整包，返回发布目录路径；打印 `PORTABLE_READY/FILES/BYTES` 三行汇总。
+ *
+ * 顺序（后一步依赖前一步的产物）：
+ *   1. 先用 `trial` 版本标记编译 workspace 包与 web，再 `pnpm deploy --prod` 出生产依赖树；
+ *   2. 把仓库里构建好的 `.next` 与 `public` 拷进部署树，删掉 web 源码与开发配置，
+ *      换成最小的 `next.config.mjs`（部署树的配置必须自带，不能再 import 仓库脚本）；
+ *   3. 替换 workspace 包、装 SQLite 原生模块、精简依赖树、清 `.next/cache` 与 sourcemap；
+ *   4. 写运行时文件、启动器、说明，整体校验后写 manifest，最后改名发布。
+ * 结束后删掉仓库 `apps/web/.next`（这次构建只为打包，留着会与后续开发构建互相污染）；
+ * 失败时清理 staging 与 `.next` 后原样抛出。只允许 Windows x64，其他平台直接拒绝。
+ */
 export function packagePortable() {
   if (process.platform !== "win32" || process.arch !== "x64") {
     throw new Error("Windows x64 is required to build this portable edition");
@@ -384,6 +529,7 @@ export function packagePortable() {
   mkdirSync(join(stageRoot, "app", "apps"), { recursive: true });
   const webRoot = join(stageRoot, "app", "apps", "web");
   try {
+    // 只有 web 构建注入 trial 标记；包不在时试用限制就不生效（shouldEnforceTrial）。
     const buildEnv = { ...process.env, NEXT_PUBLIC_MARKARTLAND_EDITION: TRIAL_BUILD_ENV };
     pnpm(["--filter", "./packages/*", "build"]);
     pnpm(["--filter", "@markartland/web", "build"], { env: buildEnv });
@@ -393,6 +539,7 @@ export function packagePortable() {
     copyDirectory(join(ROOT, "apps", "web", ".next"), join(webRoot, ".next"));
     copyDirectory(join(ROOT, "apps", "web", "public"), join(webRoot, "public"));
     rmSync(join(webRoot, "src"), { recursive: true, force: true });
+    // 开发配置文件一律不进包；next 只留下面这个手写的最小配置。
     for (const name of [
       "next.config.ts",
       "next-env.d.ts",
@@ -411,6 +558,7 @@ export function packagePortable() {
     installNativeSqlite(webRoot);
     pruneProductionTree(join(webRoot, "node_modules"));
     rmSync(join(webRoot, ".next", "cache"), { recursive: true, force: true });
+    // sourcemap 会把源码带回包里，逐个删掉而不是只删目录（.next 里散落各处）。
     for (const path of collectFiles(join(webRoot, ".next"))) {
       if (path.endsWith(".map")) rmSync(path, { force: true });
     }
@@ -420,6 +568,7 @@ export function packagePortable() {
     verifyPortableTree(stageRoot);
     writeManifest(stageRoot);
     publishStage(stageRoot);
+    // 打包用完就清仓库里的 .next，避免它与开发构建共用目录后互相覆盖清单。
     rmSync(join(ROOT, "apps", "web", ".next"), { recursive: true, force: true });
   } catch (error) {
     rmSync(stageRoot, { recursive: true, force: true });
@@ -433,6 +582,7 @@ export function packagePortable() {
   return FINAL_DIR;
 }
 
+// CLI 入口：失败只打 `PORTABLE_BUILD_FAILED <message>` 并置退出码 1，供调用方按前缀识别。
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     packagePortable();

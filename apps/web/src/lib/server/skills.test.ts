@@ -1,3 +1,9 @@
+/**
+ * 技能库（`skills.ts`）的存储与发现测试：用户技能写在 Data Root 下的 `skills/`，内置技能包保持只读。
+ *
+ * fixture 说明：每个用例把 `MARKARTLAND_DATA_DIR` 指向临时目录，`afterEach` 恢复原值并删掉该目录，
+ * 因此不会碰到开发机真实的技能库。
+ */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -151,9 +157,8 @@ describe("skills storage", () => {
       slot: "workflow_skill",
       targetKind: "skeleton",
     });
-    // story-skeleton exists in the route matrix but may be unavailable
-    // in the test environment due to frontmatter issues in the library.
-    // Accept either a valid route or null.
+    // story-skeleton 在路由矩阵里存在，但在测试环境里可能因为技能库的 frontmatter 问题不可用。
+    // 因此拿到有效路由或 null 都算通过。
     if (result) {
       expect(result.skillName).toBe("story-skeleton");
     }

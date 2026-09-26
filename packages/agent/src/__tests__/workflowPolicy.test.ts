@@ -1,3 +1,19 @@
+/**
+ * `workflowPolicy` 的意图路由与技能可见性契约测试。
+ *
+ * 两条契约线：
+ *   1. 路由：`resolveWorkflowIntent` 的三条路径按优先级短路（`production_v1` → 场景模型 →
+ *      内置阶段表），决定 stage/role/completionContract/前置条件与「agent 能不能建任务」；
+ *      副作用入口再由 `assertWorkflowSideEffect` 按前置条件与阶段一致性拦截。契约见
+ *      `docs/backlogs/2026-09-06-unified-creation/contracts.md` 的 RUN 部分与
+ *      `packages/agent/src/workflowPolicy.ts` 文件头。
+ *   2. 回归守卫：小说阶段不得注入或调用画风包（`style-*`）。原始失败见
+ *      `docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md`（D5 可见性与实施偏离说明）：
+ *      画风包当时没有阶段元数据，全部技能进模型索引，写小说时画风包被一并注入。现在由技能的
+ *      `markartland.stages` 元数据在 `assertSkillInvocable`/`visibleSkillsForRoute` 里裁决。
+ * 已知问题：技能可见性两处用例的意图文本 fixture 是 GBK 误解码产生的乱码，含义已失真
+ * （疑为「给这集做生产规划」）；本次只改注释不动 fixture 取值，问题登记在 findings 里。
+ */
 import { describe, expect, it } from "vitest";
 import {
   assertSkillInvocable,
@@ -259,6 +275,8 @@ describe("regression: 小说阶段不得注入画风/制作技能（20260706-技
   // 根因：画风包无阶段元数据，全 43 技能进模型索引且硬分发契约要求匹配即调用。
   // 修复：style-* 声明 markartland.stages=[production,asset,storyboard]；chat 面
   // assertSkillInvocable 在 novel 阶段对其返回 wrong_stage（负分支）。
+  // 回归契约与背景见 docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md（D5 及实施偏离说明）。
+  /** 画风包 fixture：声明三个阶段，novel 阶段不可见、不可调用。 */
   const stylePack = {
     name: "style-2-d-flat-design",
     description: "Director art style pack for 2D flat design.",
@@ -272,6 +290,7 @@ describe("regression: 小说阶段不得注入画风/制作技能（20260706-技
     enabled: true,
     version: 1,
   };
+  /** 小说写作技能 fixture：只有 novel 阶段，用来验证正分支与索引过滤。 */
   const novelSkill = {
     name: "novel-chapter-writing",
     description: "Write the next novel chapter.",
@@ -321,8 +340,7 @@ describe("regression: 小说阶段不得注入画风/制作技能（20260706-技
 
 describe("production_v1 dispatch", () => {
   it("never demands novel or episode documents on the unified run path", () => {
-    // The same storyboard phrasing that requires scriptEpisodeId in legacy
-    // mode resolves to a run-scoped prerequisite in production_v1.
+    // 同样一句分镜表述：legacy 模式要求 `scriptEpisodeId`，`production_v1` 下改成运行级前置 `runId`。
     expect(
       resolveWorkflowIntent({
         text: "给这一集生成分镜",
@@ -334,7 +352,7 @@ describe("production_v1 dispatch", () => {
       missingPrerequisites: ["runId"],
     });
 
-    // An original (idea) commission with no novel chapters is not blocked.
+    // 原创（idea 来源）委托没有小说章节也不拦：`production_v1` 按 brief/plan 判前置。
     expect(
       resolveWorkflowIntent({
         text: "根据项目创意生成图片",
@@ -373,7 +391,7 @@ describe("production_v1 dispatch", () => {
         executionMode: "production_v1",
       }).evidence,
     ).toContain("executionMode:production_v1");
-    // default (no mode) stays legacy: episode prerequisite unchanged
+    // 不传模式时仍走 legacy：分集前置不变。
     expect(
       resolveWorkflowIntent({ text: "给这一集生成分镜", surface: "production" })
         .missingPrerequisites,

@@ -1,3 +1,20 @@
+/**
+ * 交付门禁与场景质量读模型的集成契约：工作流评审门禁、交付断言、质量组合三层串起来测。
+ *
+ * 设计来源：`docs/designs/2026-08-12-产品核心工作流闭环演进.md`（D-086 通用 review gate、
+ * D-087 强制入口、D-098 UI、D-099 外部依赖）与
+ * `docs/backlogs/2026-09-06-unified-creation/G-backlog.md`（G-03 场景质量组合与工作流投影）。
+ * 守护的契约：
+ *   1. 只有可达评审节点产出的、已成功的 `review_note` 才算证据；普通生成任务成功不批准交付。
+ *      场景没配可派发评审节点时工作流入口不阻断，但交付断言按 `workflow_review_unreachable` 拒绝。
+ *   2. 交付断言只认 current 且 pass 的 gate；stale、legacy、unchecked、pending、fail，以及
+ *      未获显式调用许可的 manual 全部 fail closed，每种状态对应一个具名原因。
+ *   3. 传入质量读模型时门禁改由模型判定（`quality_passed` / `quality_failed` / `quality_uncertain`），
+ *      已有的 `review_note` 不能覆盖失败的媒体证据；不传模型时保持 review_note 旧语义。
+ * fixture 说明：库行、gate 身份、证据 id 都取固定值，`createdAt`/`capturedAtMs` 固定为 1；
+ * `makeEvidence` 的 `evidenceId` 带 `Date.now()`，只为同 kind 的多条证据不撞 id，不参与断言。
+ * 迁移目录指向仓库真实 drizzle 目录，保证读的是真实表结构。
+ */
 import { join } from "node:path";
 import {
   type MarkArtLandDb,
@@ -46,6 +63,7 @@ const gateIdentity = {
   sourceFingerprint: "source-v1",
 };
 
+/** 内存库 + 真实迁移 + 一个 game_promo 项目；`context.projectId` 就是它的 id。 */
 function dbFixture(): MarkArtLandDb {
   const db = createDb(":memory:");
   runMigrations(db, migrationFolder);
@@ -71,6 +89,10 @@ function dbFixture(): MarkArtLandDb {
   return db;
 }
 
+/**
+ * 把 gate run 推到指定终态后再解析：pass/fail 先记一条 spec 检查再置状态，manual 记一条
+ * 用户 approve 决策。任何命令返回失败都直接抛，免得后续断言在空值上得出假结论。
+ */
 function currentResolution(
   db: MarkArtLandDb,
   status: "pass" | "pending" | "fail" | "manual" = "pass",
@@ -102,6 +124,7 @@ function currentResolution(
   return resolved.value;
 }
 
+/** 默认一条已成功、证据指向 `delivery_review` 门禁的 `export` 任务。 */
 function task(override: Partial<WorkflowTaskRef>): WorkflowTaskRef {
   return {
     id: "task_1",
@@ -115,6 +138,10 @@ function task(override: Partial<WorkflowTaskRef>): WorkflowTaskRef {
   };
 }
 
+/**
+ * 最小工作流视图：一条拦 `delivery_asset` 的门禁，加上可选的评审节点与任务证据。
+ * `reachable=false` 表示场景里没有可派发评审节点；`taskEvidence` 直接当作视图里的任务列表。
+ */
 function workflowView(
   reachable: boolean,
   taskEvidence: WorkflowTaskRef[] = [],
@@ -161,10 +188,10 @@ function workflowView(
   };
 }
 
-// ---------------------------------------------------------------------------
-// Fixtures for G-03 quality read model tests
-// ---------------------------------------------------------------------------
+// ── G-03 质量读模型的 fixture ──────────────────────────────────────────────
+// 契约见 docs/backlogs/2026-09-06-unified-creation/G-backlog.md（G-03）。
 
+/** game_promo 的最小可用计划：概念场景、一个镜头、一个 text 分组、一个 1920x1080 mp4 主交付。 */
 function gamePromoPlan(overrides?: Partial<CreativePlan>): CreativePlan {
   const base: CreativePlan = {
     format: "creative_plan_v1",
@@ -226,6 +253,7 @@ function gamePromoPlan(overrides?: Partial<CreativePlan>): CreativePlan {
   return merged as CreativePlan;
 }
 
+/** 造一条质量证据：`kind` 必填，其余字段用默认值；`evidenceId` 带时间戳只为同日多条同 kind 不撞 id。 */
 function makeEvidence(
   overrides: Partial<QualityEvidence> & { kind: QualityEvidence["kind"] },
 ): QualityEvidence {
@@ -420,19 +448,16 @@ describe("工作流交付 gate 集成：D-086、D-087、D-098、D-099", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// G-03: Scene quality composition & workflow projection tests
-// ---------------------------------------------------------------------------
+// ── G-03 质量读模型与门禁投影 ──────────────────────────────────────────────
 
 describe("G-03 buildQualityReadModel — common gates", () => {
   it("all common gates pass when evidence is passing", () => {
     const plan = gamePromoPlan();
     const evidence: QualityEvidence[] = [
-      // Common technical
+      // 公共 technical gate。
       makeEvidence({ kind: "technical", verdict: "pass", reason: "format_ok" }),
       makeEvidence({ kind: "technical", verdict: "pass", reason: "duration_ok" }),
-      // Required scenario gates: game_ui_legible (technical) and
-      // game_concept_labelled (fact) both need passing evidence
+      // 场景必需 gate：game_ui_legible（technical）与 game_concept_labelled（fact）都要 pass 证据。
       makeEvidence({ kind: "fact", verdict: "pass", reason: "concept_labelled" }),
     ];
     const readModel = buildQualityReadModel(plan, evidence, gamePromoModule);
@@ -487,11 +512,11 @@ describe("G-03 buildQualityReadModel — common gates", () => {
       ],
     });
     const evidence: QualityEvidence[] = [
-      // Common identity + scenario game_character_consistency (both kind=identity)
+      // 同时喂公共 identity gate 与场景 game_character_consistency（都是 identity）。
       makeEvidence({ kind: "identity", verdict: "pass", reason: "character_consistent" }),
-      // Common technical + scenario game_ui_legible (both kind=technical)
+      // 同时喂公共 technical gate 与场景 game_ui_legible（都是 technical）。
       makeEvidence({ kind: "technical", verdict: "pass", reason: "format_ok" }),
-      // Scenario game_concept_labelled (kind=fact)
+      // 场景 game_concept_labelled（fact）。
       makeEvidence({ kind: "fact", verdict: "pass", reason: "concept_labelled" }),
     ];
     const readModel = buildQualityReadModel(plan, evidence, gamePromoModule);
@@ -519,11 +544,11 @@ describe("G-03 buildQualityReadModel — common gates", () => {
       ],
     });
     const evidence: QualityEvidence[] = [
-      // Common audio
+      // 公共 audio gate：deliverable 需要台词，所以它变 required。
       makeEvidence({ kind: "audio", verdict: "pass", reason: "dialogue_clear" }),
-      // Common technical + scenario game_ui_legible (both kind=technical)
+      // 公共 technical gate 与场景 game_ui_legible（都是 technical）。
       makeEvidence({ kind: "technical", verdict: "pass", reason: "format_ok" }),
-      // Scenario game_concept_labelled (kind=fact)
+      // 场景 game_concept_labelled（fact）。
       makeEvidence({ kind: "fact", verdict: "pass", reason: "concept_labelled" }),
     ];
     const readModel = buildQualityReadModel(plan, evidence, gamePromoModule);
@@ -546,7 +571,7 @@ describe("G-03 buildQualityReadModel — scenario-specific gates", () => {
     ];
     const readModel = buildQualityReadModel(plan, evidence, gamePromoModule);
 
-    // Game promo scenario-specific gates
+    // game_promo 的场景特有 gate 都要出现在投影里。
     const gateIds = readModel.gates.map((g) => g.gateId);
     expect(gateIds).toContain("game_proof_is_real_capture");
     expect(gateIds).toContain("game_concept_labelled");
@@ -557,9 +582,10 @@ describe("G-03 buildQualityReadModel — scenario-specific gates", () => {
   it("all required scenario gates must pass for overall pass", () => {
     const plan = gamePromoPlan();
     const evidence: QualityEvidence[] = [
-      // Common gates: technical + identity passing
+      // 公共 gate：technical 通过；identity 无 anchor 时不是 required。
       makeEvidence({ kind: "technical", verdict: "pass", reason: "format_ok" }),
-      // Scenario: all game promo gates passing
+      // 场景 gate 全通过：game_ui_legible（technical）、game_proof_is_real_capture 与
+      // game_concept_labelled（fact）、game_character_consistency（identity）。
       makeEvidence({ kind: "technical", verdict: "pass", reason: "ui_legible" }),
       makeEvidence({ kind: "fact", verdict: "pass", reason: "proof_is_real" }),
       makeEvidence({ kind: "fact", verdict: "pass", reason: "concept_labelled" }),
@@ -574,9 +600,9 @@ describe("G-03 buildQualityReadModel — scenario-specific gates", () => {
   it("scenario gate failure causes overall fail even when common gates pass", () => {
     const plan = gamePromoPlan();
     const evidence: QualityEvidence[] = [
-      // Common: technical passes
+      // 公共 technical gate 通过。
       makeEvidence({ kind: "technical", verdict: "pass", reason: "format_ok" }),
-      // Scenario: game_ui_legible fails
+      // 场景 game_ui_legible 失败：公共 gate 全过也整体判 fail。
       makeEvidence({ kind: "technical", verdict: "fail", reason: "ui_illegible" }),
     ];
     const readModel = buildQualityReadModel(plan, evidence, gamePromoModule);
@@ -591,9 +617,9 @@ describe("G-03 evaluateWorkflowReviewGates with quality read model", () => {
   it("gate passes when quality read model shows all required checks pass", () => {
     const plan = gamePromoPlan();
     const evidence: QualityEvidence[] = [
-      // Common technical + scenario game_ui_legible (both kind=technical)
+      // 公共 technical gate 与场景 game_ui_legible（都是 technical）。
       makeEvidence({ kind: "technical", verdict: "pass", reason: "format_ok" }),
-      // Scenario game_concept_labelled (kind=fact)
+      // 场景 game_concept_labelled（fact）。
       makeEvidence({ kind: "fact", verdict: "pass", reason: "concept_labelled" }),
     ];
     const qualityReadModel = buildQualityReadModel(plan, evidence, gamePromoModule);
@@ -610,12 +636,12 @@ describe("G-03 evaluateWorkflowReviewGates with quality read model", () => {
   it("gate fails when quality read model has failing evidence — review_note alone does not pass", () => {
     const plan = gamePromoPlan();
     const evidence: QualityEvidence[] = [
-      // Common technical fails
+      // 公共 technical gate 失败。
       makeEvidence({ kind: "technical", verdict: "fail", reason: "format_mismatch" }),
     ];
     const qualityReadModel = buildQualityReadModel(plan, evidence, gamePromoModule);
 
-    // A review_note exists but quality evidence shows failure
+    // 有 review_note，但媒体证据是失败：两者不互相抵消。
     const view = workflowView(true, [task({ id: "review_approved" })]);
     const evaluation = evaluateWorkflowReviewGates(view, ["delivery_asset"], qualityReadModel);
 
@@ -623,7 +649,7 @@ describe("G-03 evaluateWorkflowReviewGates with quality read model", () => {
       blocked: true,
       gates: [{ satisfied: false, reason: "quality_failed" }],
     });
-    // Confirm the review note is still recorded in evidenceTaskIds
+    // review_note 仍要记进 evidenceTaskIds，用于解释「为什么没过」。
     const gate = evaluation.gates[0];
     if (gate) {
       expect(gate.evidenceTaskIds).toContain("review_approved");
@@ -632,7 +658,7 @@ describe("G-03 evaluateWorkflowReviewGates with quality read model", () => {
 
   it("gate is uncertain when quality evidence is missing for required checks", () => {
     const plan = gamePromoPlan();
-    // No evidence at all — common technical is required but has no evidence
+    // 一条证据都没有：common_technical 是 required，只能判 uncertain。
     const qualityReadModel = buildQualityReadModel(plan, [], gamePromoModule);
 
     const view = workflowView(true, [task({ id: "review_ok" })]);
@@ -654,7 +680,7 @@ describe("G-03 evaluateWorkflowReviewGates with quality read model", () => {
     const view = workflowView(false, []);
     const evaluation = evaluateWorkflowReviewGates(view, ["delivery_asset"], qualityReadModel);
 
-    // Unreachable is always satisfied (scenario-config problem, not user problem)
+    // 不可达门禁永远算 satisfied：这是场景配置问题，不该拦住用户。
     expect(evaluation).toMatchObject({
       blocked: false,
       gates: [{ satisfied: true, reason: "review_unreachable" }],

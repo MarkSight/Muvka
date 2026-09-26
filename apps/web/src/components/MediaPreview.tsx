@@ -1,5 +1,22 @@
 "use client";
 
+/**
+ * 全站统一的图片/视频/音频预览件：按项目比例出画框，没媒体或加载失败时给占位或失败提示。
+ *
+ * UI owner：画框几何、占位/失败/生成中三态与 §7.6 叠加层；渲染决策不在这里，归
+ * `mediaFailureView.ts`（本组件是它的唯一调用方），叠加层与控件条的 token 见
+ * `docs/designs/2026-09-25-视觉规范.md` §7.3～§7.8。
+ * 数据通道：`src` 是项目内路径或已受权 URL，经 `resolveMediaSrc` 拼成 `/api/projects/{projectId}/media?path=`
+ * 取用；项目比例另有查询键 `["project", projectId]`（`useProjectRatio`）。本组件不写数据、不缓存内容。
+ * 渲染状态：媒体、占位（未生成/排队/生成中，生成中带呼吸点与进度条）、失败（失败提示，且不挂载任何
+ * 媒体元素）、音频的播放器/状态行。
+ * 响应式：画框按项目比例或 `square` 视口铺满容器宽度，无断点分支。
+ * 动画：生成中的状态点用 `animate-pulse`；`globals.css` 的 `prefers-reduced-motion` 块未覆盖它，
+ * 减少动态偏好下仍会呼吸；纯装饰，不影响功能。
+ * 不变量：被 `apps/web/src/components/mediaFailureView.test.ts` 按源码文本扫描——必须保留渲染决策的
+ * 导入与调用、媒体 URL 判空一行，以及失败提示的两处 `data-testid`（测试数的是这个字面量出现 2 次，
+ * 注释里不要再写它）。
+ */
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMediaSound } from "@/lib/mediaSound/provider";
@@ -27,22 +44,21 @@ import {
 } from "./mediaPlaybackGroup";
 import { previewAspect } from "./mediaPreviewLayout";
 
+/** 预览的媒体类型。音频没有画面，只渲染播放器或状态行。 */
 export type MediaKind = "image" | "video" | "audio";
 
 /**
- * §7.3 frame tier. Purely presentational: it selects the frame's corner
- * radius and how dense the §7.6 overlay is. It never changes the frame's
- * aspect, the fit, or any behaviour — `MediaPreview` stays the single frame
- * owner (2026-09-22 contract clause 2).
+ * §7.3 画框档位。纯展示：只决定圆角与 §7.6 叠加层的密度，不改比例、`fit` 或任何行为——
+ * `MediaPreview` 仍是画框的唯一 owner（2026-09-22 契约第 2 条）。
  *
- * - `micro`   F0  4px  (`media-thumb-micro`) — no overlay at all
- * - `compact` F1  8px  — only the top-right status and the bottom-left duration
- * - `card`    F2  8px  — full overlay density (the default)
- * - `stage`   F3  12px — full overlay density plus a visible control bar chrome
+ * - `micro`   F0  4px（`media-thumb-micro`）——不叠加任何东西
+ * - `compact` F1  8px——只留右上状态与左下时长
+ * - `card`    F2  8px——完整叠加（默认档）
+ * - `stage`   F3  12px——完整叠加，另有可见的控制条
  */
 export type MediaFrameTier = "micro" | "compact" | "card" | "stage";
 
-/** §7.3 radii, by registered/three-step shape (§5.1). */
+/** §7.3 圆角：按登记形状/三档规矩取类名（§5.1）。 */
 const FRAME_RADIUS_CLASS: Record<MediaFrameTier, string> = {
   micro: "rounded-keycap",
   compact: "rounded-lg",
@@ -50,13 +66,15 @@ const FRAME_RADIUS_CLASS: Record<MediaFrameTier, string> = {
   stage: "rounded-xl",
 };
 
-/** The default tier keeps today's rendering: 8px inner, full overlay. */
+/** 默认档保持既有渲染：8px 内圆角 + 完整叠加。 */
 const DEFAULT_FRAME: MediaFrameTier = "card";
 
 /**
- * Single aspect ratio per project, sourced from project.videoRatio (default
- * 9:16). All media previews in the project share it so the gallery stays
- * uniform.
+ * 读项目统一的画幅比例。
+ *
+ * 查 `["project", projectId]`（GET `/api/projects/{projectId}`）取 `project.videoRatio`；
+ * 读不到或为空时用 `DEFAULT_VIDEO_RATIO`。同一项目的所有预览共用它，栅格才整齐。
+ * 复用 React Query 缓存，不会每个预览各发一次请求。
  */
 export function useProjectRatio(projectId: string): string {
   const project = useQuery({
@@ -66,18 +84,32 @@ export function useProjectRatio(projectId: string): string {
   return project.data?.project.videoRatio || DEFAULT_VIDEO_RATIO;
 }
 
+/** 把 `"16:9"` 转成 CSS `aspect-ratio` 用的数值字符串；非法比例退回默认画幅的比值。 */
 function aspectRatio(ratio: string): string {
   return String(previewAspect(ratio, previewAspect(DEFAULT_VIDEO_RATIO)));
 }
 
-/** Remote/data/blob URLs load directly; local paths route through the media API. */
+/**
+ * 把逻辑媒体地址解析成可用于 `src` 的 URL。
+ *
+ * 远端/`data:`/`blob:` 地址原样返回（已在别处受权或本就内联）；其余按项目内路径拼成
+ * `/api/projects/{projectId}/media?path=`，鉴权与路径校验都在该路由里做。
+ * `src` 为空返回 `null`——表示没有可用媒体，调用方据此显示占位而不是发请求。
+ */
 export function resolveMediaSrc(projectId: string, src: string | null | undefined): string | null {
   if (!src) return null;
   if (/^(https?:|data:|blob:)/i.test(src)) return src;
   return `/api/projects/${projectId}/media?path=${encodeURIComponent(src)}`;
 }
+/** 组件内部用的短名；对外仍导出 `resolveMediaSrc`。 */
 const resolveSrc = resolveMediaSrc;
 
+/**
+ * 给重试加一个查询参数，绕开浏览器对该 URL 的失败缓存。
+ *
+ * `retryKey === 0`（首次加载）原样返回；非 `/api/` 开头的地址也原样返回——失败重试只针对本站媒体路由，
+ * 远端与内联地址不需要改参数，改了也可能被对方拒绝。
+ */
 function urlWithRetryToken(url: string, retryKey: number): string {
   if (retryKey === 0) return url;
   if (!url.startsWith("/api/")) return url;
@@ -86,23 +118,15 @@ function urlWithRetryToken(url: string, retryKey: number): string {
 }
 
 /**
- * Uniform image/video/audio preview with a generated-or-stub fallback. When no
- * media exists yet (or it fails to load) a placeholder is shown at the project
- * aspect ratio, labelled by generation state.
+ * 统一图片/视频/音频预览，没媒体时按项目比例显示带状态标签的占位。
  *
- * A failed generation is deliberately picture-less (D-002): `state === "failed"`
- * renders the failure notice and mounts no media element, so neither a stale
- * file from an earlier run nor a stand-in frame borrowed from a neighbouring
- * object can be mistaken for a result.
+ * 失败过的生成刻意不显示画面（D-002）：`state === "failed"` 时只渲染失败提示，不挂载媒体元素，
+ * 上一轮留下的旧文件或从邻近对象借来的替身帧都不会被误认成这次的结果。
  *
- * F-016: two additive opt-ins exist for authorization-scoped callers (the
- * creation timeline). `authorizedSrc` takes an already-authorized site URL
- * verbatim (e.g. `/api/media-versions/[id]`) instead of resolving a project
- * path, so private-scope candidates reuse this preview without a projectId.
- * `playbackGroup` enforces single playback inside the group: starting one
- * member pauses the others. It defaults to the site-wide group (2026-09-24:
- * at most one video plays anywhere on the site at a time) — pass a narrower
- * group id to scope coordination to just one surface.
+ * F-016 有两个可选开关，给受权限约束的调用方（创作时间线）用：
+ * `authorizedSrc` 直接使用已受权的站点 URL（如 `/api/media-versions/[id]`），不按项目路径再解析，
+ * 私有范围的候选因此不需要 projectId；`playbackGroup` 约束组内单例播放，起播会暂停同组其它成员，
+ * 默认是全站组（2026-09-24 起全站同时最多一个视频在播），传更窄的组 id 可把协调范围收到单个界面。
  */
 export function MediaPreview({
   projectId,
@@ -124,74 +148,62 @@ export function MediaPreview({
   onRetry,
 }: {
   projectId?: string;
+  /** 项目内路径或受权 URL；为空表示没有媒体。 */
   src: string | null | undefined;
   kind: MediaKind;
+  /** 目标比例（`"16:9"` 形式），决定画框与叠加层显示的比例文案。 */
   ratio: string;
+  /** 生成状态；`failed` 走失败提示，其余未成片状态走占位。 */
   state?: string;
   alt?: string;
   className?: string;
   /**
-   * How the media fills the project-ratio frame. "cover" scales the
-   * image up and crops it so the frame is fully filled with no empty borders;
-   * "contain" (default) shows the whole image letterboxed.
+   * 媒体在项目比例画框里的填充方式。`cover` 放大裁切、铺满画框不留空边；
+   * `contain`（默认）完整显示，可能留黑边。
    */
   fit?: "contain" | "cover";
-  /** Use a compact square viewport for comparison strips and dense table rows. */
+  /** `square` 用 1:1 视口，供对比条与密集表格行；`ratio` 用项目比例。 */
   viewport?: "ratio" | "square";
-  /** when set on an image, the thumbnail becomes clickable (e.g. open a lightbox) */
+  /** 图片上设置后缩略图可点（如打开灯箱）。 */
   onClick?: () => void;
   /**
-   * Reports the media's intrinsic pixel size once metadata is available
-   * (image `onLoad`, video `loadedmetadata`); never called for audio. Fires
-   * at most once per resolved src — a src change resets the report. Optional
-   * and additive: omitting it is a strict no-op for every existing caller.
+   * 元数据可用后上报媒体的原始像素尺寸（图片 `onLoad`、视频 `loadedmetadata`）；音频不回调。
+   * 每个已解析的 `src` 最多回调一次，换 `src` 会重置。可选且纯增量：不传时对既有调用方毫无影响。
    */
   onNaturalSize?: (width: number, height: number) => void;
-  /**
-   * `src` is already an authorized site URL and must be used verbatim (the
-   * owner-checked media entry), not resolved as a project-relative path.
-   */
+  /** `src` 已是受权站点 URL（经 owner 校验的媒体入口），原样使用，不按项目相对路径解析。 */
   authorizedSrc?: boolean;
-  /**
-   * Single-playback group: while mounted, this preview joins the group and
-   * starting playback pauses every other member of the same group. Defaults
-   * to the site-wide group; pass a narrower id to scope coordination.
-   */
+  /** 单例播放组：挂载期间加入该组，起播会暂停同组其它成员；默认全站组。 */
   playbackGroup?: string;
-  /**
-   * §7.3 presentation tier. Additive and purely visual: it only picks the
-   * frame's corner radius (4/8/8/12) and the §7.6 overlay density. Omitting it
-   * keeps the historical rendering exactly (8px inner radius, full overlay),
-   * so every existing caller is unaffected.
-   */
+  /** §7.3 展示档位。纯视觉增量：只定画框圆角（4/8/8/12）与 §7.6 叠加密度。 */
   frame?: MediaFrameTier;
-  /**
-   * Known media duration in seconds. Rendered as the §7.6 bottom-left `m:ss`
-   * pill; when omitted the pill is derived from the `<video>`'s own metadata.
-   */
+  /** 已知媒体时长，单位秒；渲染成 §7.6 左下角 `m:ss` 胶囊。省略时从 `<video>` 元数据取。 */
   duration?: number | null;
-  /** Draws the §7.6 top-right selection check (F1–F4). */
+  /** 画 §7.6 右上角选中勾（F1～F4）。 */
   selected?: boolean;
-  /**
-   * Offers §7.8's "retry" affordance on a failed generation. Presentation
-   * only — the existing automatic load-retry timer is untouched.
-   */
+  /** §7.8 的「重试」入口参数。当前实现没有渲染任何重试控件，传入不会有效果。 */
   onRetry?: () => void;
 }) {
   const { t } = useI18n();
+  /** 当前 URL 加载失败；换 URL 时由下面的 effect 重置。 */
   const [failed, setFailed] = useState(false);
+  /** 自动重试次数，参与缓存破坏参数；换 URL 时归零。 */
   const [retryKey, setRetryKey] = useState(0);
-  // §7.6 bottom-left duration pill: an explicit `duration` prop wins, then the
-  // `<video>`'s own metadata; audio/image have neither, so no pill is drawn.
+  // §7.6 左下时长胶囊：显式的 `duration` prop 优先，没有才用 `<video>` 自己的元数据；
+  // 音频与图片两者都没有，因此不画胶囊。
   const [mediaDuration, setMediaDuration] = useState<number | null>(null);
   const url = authorizedSrc ? (src ?? null) : projectId ? resolveSrc(projectId, src) : null;
+  /** 已上报过尺寸的 URL，保证每个 URL 只上报一次。 */
   const naturalSizeReportedForUrlRef = useRef<string | null>(null);
+  // 换媒体地址就清掉失败标记、重试计数与尺寸上报记录；依赖只列 url，重试计数变化不该重置这些。
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset load failure when the resolved media URL changes
   useEffect(() => {
     setFailed(false);
     setRetryKey(0);
     naturalSizeReportedForUrlRef.current = null;
   }, [url]);
+  // 加载失败的自动重试：已知失败的生成不重试（`shouldRetryMediaLoad` 挡掉），没有媒体也不重试。
+  // 延迟视频 1200ms、其它 1800ms（取值依据未见文档记录）；每次失败最多排一个定时器，卸载或重试后清理。
   useEffect(() => {
     if (!shouldRetryMediaLoad({ state, hasSrc: !!url, loadFailed: failed })) return;
     const retryDelayMs = kind === "video" ? 1200 : 1800;
@@ -207,6 +219,7 @@ export function MediaPreview({
   const ok = renderMode === "media" && mediaUrl;
   const handleLoad = () => setFailed(false);
   const handleError = () => setFailed(true);
+  /** 上报原始尺寸；无回调、尺寸非正、或该 URL 已上报过时都不发。 */
   const reportNaturalSize = (width: number, height: number) => {
     if (!onNaturalSize || !url) return;
     if (!(width > 0) || !(height > 0)) return;
@@ -215,6 +228,7 @@ export function MediaPreview({
     onNaturalSize(width, height);
   };
 
+  // 占位标签：加载失败或状态失败都说「失败」；生成中/排队显示对应状态文案；其余（含未生成）说「未生成」。
   const stateLabel =
     failed || state === "failed"
       ? t.state_failed
@@ -222,16 +236,17 @@ export function MediaPreview({
         ? (t as Record<string, string>)[`state_${state}`]
         : t.notGenerated;
   const failureLabel = t.mediaGenerationFailed;
-  // §7.8 "生成中": a confirming progress bar only exists when the caller
-  // supplied a duration; otherwise the bar is the spec's static 30% hint.
+  // §7.8「生成中」：底部那条进度是固定宽的一条运行色（不做百分比动画），调用方给了时长才再补一行时长文本。
   const isGenerating = !failed && state === "generating";
   const durationSeconds = duration ?? mediaDuration;
+  // 时长要有限且非负才显示，避免 NaN/负数渲染成乱码。
   const durationLabel =
     durationSeconds !== null && Number.isFinite(durationSeconds) && durationSeconds >= 0
       ? formatDuration(durationSeconds)
       : null;
   const stale = state === "stale";
 
+  // 音频没有画面，单独一条路径：失败提示、原生播放器或一行状态占位。
   if (kind === "audio") {
     if (renderMode === "failure") {
       return (
@@ -263,13 +278,11 @@ export function MediaPreview({
     );
   }
 
-  // Literal classes so Tailwind's content scanner keeps both (no dynamic `object-${fit}`).
+  // 写成完整的字面类名，Tailwind 的内容扫描才能同时保留两个（不能用 `object-${fit}` 拼接）。
   const fitClass = fit === "cover" ? "object-cover" : "object-contain";
 
   const Icon = kind === "video" ? Film : ImageIcon;
-  // §7.6 overlay density. F0 carries none; F1 keeps only the status and the
-  // duration; F2/F3 get the full set. A placeholder or failure frame is not
-  // "media on screen", so it gets no overlay either.
+  // §7.6 叠加密度：F0 不叠加；F1 只留状态与时长；F2/F3 全套。占位与失败不是「画面上的媒体」，也不叠加。
   const overlayTier: "none" | "compact" | "full" =
     frame === "micro" || !ok ? "none" : frame === "compact" ? "compact" : "full";
   return (
@@ -295,9 +308,8 @@ export function MediaPreview({
             <img
               src={mediaUrl}
               alt={alt ?? ""}
-              // Grids (assets, production, canvas) can hold dozens of full-res
-              // images. Lazy + async decode keeps offscreen thumbnails from all
-              // downloading and decoding on the main thread at once.
+              // 栅格（资产、制作、画布）可能有几十张大图。懒加载 + 异步解码，避免屏幕外的缩略图
+              // 一起下载并在主线程排队解码。
               loading="lazy"
               decoding="async"
               className={`absolute inset-0 h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : ""}`}
@@ -321,9 +333,8 @@ export function MediaPreview({
           </>
         )
       ) : renderMode === "failure" ? (
-        // No <img>/<video> is mounted here on purpose: a failed generation
-        // shows a notice and nothing else, so no request goes out and no
-        // misleading frame can appear behind the badge (D-002 / §7.8).
+        // 这里刻意不挂 `<img>`/`<video>`：失败过的生成只给提示，既不发请求，也不会在徽标后面
+        // 露出一个会被误读的画面（D-002 / §7.8）。
         <div
           data-testid="media-failure-notice"
           className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-status-danger-soft text-status-danger-fg"
@@ -332,8 +343,8 @@ export function MediaPreview({
           <span className="select-none px-1 text-center text-11">{failureLabel}</span>
         </div>
       ) : (
-        // §7.8 未生成 / 排队 / 生成中: one shared box, same 20px icon + 11px
-        // label, so a state change never resizes the frame.
+        // §7.8 未生成 / 排队 / 生成中：共用一个盒子，都是 20px 图标 + 11px 文案，
+        // 状态切换不会改变画框尺寸。
         <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-fg-subtle">
           {isGenerating ? (
             <span
@@ -352,7 +363,7 @@ export function MediaPreview({
       )}
 
       {isGenerating && (
-        // §7.8 生成中: 2px running-coloured bar on the frame's bottom edge.
+        // §7.8 生成中：画框下沿一条 2px 的运行色进度条。
         <span
           aria-hidden="true"
           data-progress="generating"
@@ -376,6 +387,14 @@ export function MediaPreview({
   );
 }
 
+/**
+ * 视频元素与 §7.7 控制条。
+ *
+ * 挂载期间把自己注册进单例播放组（卸载时注销），起播暂停同组其它成员；原生控件或键盘触发的播放
+ * 绕过本组件的开关，所以 `onPlay` 里也要再暂停一次同组成员。
+ * 静音是站点级开关（`useMediaSound`），不是每个播放器各存一份：取消静音会让当前与之后的所有视频
+ * 一起出声。
+ */
 function VideoPreview({
   src,
   fitClass,
@@ -392,34 +411,35 @@ function VideoPreview({
   onReady: () => void;
   onError: () => void;
   onNaturalSize?: (width: number, height: number) => void;
-  /** Reports the element's own duration for the §7.6 bottom-left pill. */
+  /** 元素自身时长，回调给上层的 §7.6 左下时长胶囊。 */
   onDuration?: (seconds: number) => void;
   playbackGroup?: string;
 }) {
   const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
+  /** 播放进度百分比（0～100），只用于控制条。 */
   const [progress, setProgress] = useState(0);
-  // 2026-09-25: mute is one site-wide switch (`useMediaSound`), not a
-  // per-player flag — unmuting any video unmutes every video, current and
-  // future, instead of leaving the others silently muted.
+  // 2026-09-25：静音是站点级开关（`useMediaSound`），不是每个播放器的局部状态——
+  // 取消静音会让当前与之后的所有视频一起出声，而不是只放开这一个。
   const { muted, setMuted } = useMediaSound();
 
-  // F-016 single playback: join the group while mounted. The registry only
-  // coordinates elements — pausing the siblings happens in `pauseSiblings`,
-  // called both from our own toggle and from a native/keyboard play event.
+  // F-016 单例播放：挂载期间加入播放组。注册表只负责协调元素，真正暂停同组成员在 `pauseSiblings`
+  // 里做，本组件的开关与原生/键盘播放事件都会调它。清理函数在卸载或换组时注销，避免元素泄漏。
   useEffect(() => {
     const video = videoRef.current;
     if (!playbackGroup || !video) return;
     return registerPlaybackMember(playbackGroup, video);
   }, [playbackGroup]);
 
+  /** 暂停同组其它成员；没有组或元素时不动。 */
   const pauseSiblings = () => {
     const video = videoRef.current;
     if (!playbackGroup || !video) return;
     pauseOtherPlaybackMembers(playbackGroup, video);
   };
 
+  /** 按当前时间重算进度；时长未知或非正时归零，免得进度算出 NaN。 */
   const syncProgress = () => {
     const video = videoRef.current;
     if (!video || !Number.isFinite(video.duration) || video.duration <= 0) {
@@ -429,6 +449,12 @@ function VideoPreview({
     setProgress((video.currentTime / video.duration) * 100);
   };
 
+  /**
+   * 播放/暂停切换。
+   *
+   * 起播前先暂停同组成员；`play()` 可能被浏览器自动播放策略拒绝，这里吞掉 rejection——
+   * 播放状态由元素事件（`onPlay`/`onPause`）维持，不靠 Promise 结果。
+   */
   const togglePlayback = () => {
     const video = videoRef.current;
     if (!video) return;
@@ -444,6 +470,7 @@ function VideoPreview({
     }
   };
 
+  /** 按百分比跳转；时长未知或非正时不动（此时进度条本身也无意义）。 */
   const seek = (value: number) => {
     const video = videoRef.current;
     if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
@@ -465,6 +492,7 @@ function VideoPreview({
         onError={onError}
         onClick={onClick ?? togglePlayback}
         onLoadedMetadata={(event) => {
+          // 元数据一到就算尺寸与时长：同步进度、上报原始尺寸、上报时长（都只在有值时）。
           onReady();
           syncProgress();
           const video = event.currentTarget;
@@ -478,20 +506,17 @@ function VideoPreview({
         onTimeUpdate={syncProgress}
         onPause={() => setPlaying(false)}
         onPlay={() => {
-          // Native controls / keyboard play bypass our toggle: still enforce
-          // the group's single-playback contract (F-016).
+          // 原生控件或键盘触发的播放绕过本组件的开关，这里补一次，维持同组单例播放的契约（F-016）。
           pauseSiblings();
           setPlaying(true);
         }}
         onEnded={() => setPlaying(false)}
       />
       {!onClick && (
-        /* §7.7 control bar: inside the frame's bottom edge, 28 high, pill,
-           scrim ground. Two of the §2.5 media tokens (`scrim`,
-           `control-bg/fg`) are already Tailwind colour names; the rest are
-           Tier-3 singletons with no Tailwind name yet (tailwind.config.ts is
-           outside this task's file scope), so they are consumed as CSS
-           variables in `style` — still tokens, never literals (D-007). */
+        /* §7.7 控制条：贴在画框下沿内侧，高 28，胶囊形，暗色底。
+           §2.5 的媒体 token 里只有 `scrim`、`control-bg/fg` 已经是 Tailwind 颜色名，其余还没有
+           对应类名（`tailwind.config.ts` 不在本任务文件范围内），因此以 CSS 变量写进 `style`——
+           仍然用 token，不写字面值（D-007）。 */
         <div
           data-control-bar="video"
           className="absolute inset-x-1 bottom-1 flex h-7 items-center gap-1.5 rounded-full bg-media-scrim px-1.5 backdrop-blur-sm"
@@ -513,8 +538,8 @@ function VideoPreview({
               <Play size={12} aria-hidden="true" />
             )}
           </button>
-          {/* Right of play, not the trailing edge — the frame's own expand
-              button (CreationCandidateCard) sits over the bottom-right corner. */}
+          {/* 放在播放键右侧而不是行尾：画框自己的放大按钮（`CreationCandidateCard`）
+              压在右下角。 */}
           <button
             type="button"
             className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full after:absolute after:-inset-3 after:content-['']"
@@ -531,11 +556,9 @@ function VideoPreview({
               <Volume2 size={12} aria-hidden="true" />
             )}
           </button>
-          {/* §7.7 progress: 4px pill track, 28px hit area. The native range
-              keeps its keyboard contract (arrows ±1s / Home / End). Track and
-              thumb colours come from the fixed media tokens so they do not
-              follow the theme (D-007); the already-played portion is the
-              element's own `color`, exposed to the track gradient below. */}
+          {/* §7.7 进度：4px 胶囊轨道，28px 命中区。用原生 range 保住键盘契约
+              （方向键 ±1s / Home / End）。轨道与滑块取固定媒体 token，不跟随主题（D-007）；
+              已播放部分用元素自身的 `color`，交给下面的轨道渐变。 */}
           <input
             type="range"
             min="0"
@@ -547,8 +570,7 @@ function VideoPreview({
               appearance: "none",
               background: "transparent",
               color: "var(--mal-media-overlay-fg)",
-              // `--mal-media-overlay-fg` is a plain #fff RGB triple; build the
-              // played/unplayed split from the two registered tokens.
+              // `--mal-media-overlay-fg` 是纯 #fff 的 RGB 三元组；用已注册的两个 token 拼出已播/未播的分段。
               backgroundImage: `linear-gradient(to right, rgb(var(--mal-media-overlay-fg)) 0%, rgb(var(--mal-media-overlay-fg)) ${progress}%, var(--mal-media-overlay-muted) ${progress}%, var(--mal-media-overlay-muted) 100%)`,
               backgroundSize: "100% 4px",
               backgroundPosition: "center",
@@ -565,21 +587,18 @@ function VideoPreview({
   );
 }
 
-/** §7.7: 20px round control button on the fixed control ground (D-007). */
+/** §7.7：20px 圆形控制按钮，底色取固定控制底色（D-007）。 */
 const controlButtonStyle: CSSProperties = {
   background: "var(--mal-media-control-bg)",
   color: "rgb(var(--mal-media-control-fg))",
 };
 
 /**
- * §7.6 画框叠加层 (D-015). Positions are fixed: top-left type glyph + ratio,
- * top-right status/selection, bottom-left duration, bottom-right zoom.
- * Every surface here uses the §2.5 fixed media tokens so the overlay does not
- * change with the theme (D-007) — the picture underneath does not change
- * either.
+ * §7.6 画框叠加层（D-015）。位置固定：左上类型图标 + 比例，右上状态/选中，左下时长，右下放大。
  *
- * Density by tier: F1 shows only the status and the duration; F2/F3 show the
- * full set. F0 renders no overlay at all (handled by the caller).
+ * 这里的元素都用 §2.5 的固定媒体 token，因此叠加层不随主题变化（D-007）——底下的画面也不变。
+ * 密度按档位：F1 只显示状态与时长；F2/F3 显示全套；F0 完全不渲染叠加层（由调用方判断）。
+ * 右上角在未选中时画的是固定白色的 8px 状态点（§2.4），保证压在任何画面上都能看清。
  */
 function FrameOverlays({
   kind,
@@ -633,8 +652,7 @@ function FrameOverlays({
             />
           </span>
         ) : (
-          /* §2.4: an 8px state dot. On a picture it must use the fixed
-             overlay colour so it stays legible over any frame. */
+          /* §2.4：8px 状态点。压在画面上时必须用固定叠加色，才能在任何画框上保持可读。 */
           <span
             data-state-dot="media"
             className="block h-2 w-2 rounded-full ring-1 ring-media-scrim"
@@ -670,5 +688,5 @@ function FrameOverlays({
   );
 }
 
-/** §2.5/D-007: `--mal-media-overlay-fg` is a fixed white in both themes. */
+/** §2.5/D-007：`--mal-media-overlay-fg` 是两种主题下都固定的白色。 */
 const overlayFgStyle: CSSProperties = { color: "rgb(var(--mal-media-overlay-fg))" };

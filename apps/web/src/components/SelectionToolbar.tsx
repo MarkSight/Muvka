@@ -1,9 +1,22 @@
 "use client";
 
+/**
+ * 编辑区上方的改写入口条：按当前选区档位显示一句说明和一个改写按钮。
+ *
+ * UI owner：档位提示与改写触发；档位判定归 `classifyRewriteScope`（见 `rewriteTierPolicy.ts`），
+ * 改写请求的处理归调用方（`MarkdownEditor` 转给 `rewrite.onRequest`）。
+ * 渲染状态：`scope === "none"`（没有选区或选区不可改写）时整条不渲染，不占位。
+ * 响应式：单行横排，无断点分支；无动画。
+ */
 import { useI18n } from "@/lib/i18n/provider";
 import React from "react";
 import type { RewriteScope } from "./rewriteTierPolicy";
 
+/**
+ * 渲染改写入口条。
+ *
+ * 只把档位（不会是 `none`）原样回传给 `onRequest`，请求什么改写由调用方决定。
+ */
 export function SelectionToolbar({
   scope,
   onRequest,

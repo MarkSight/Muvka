@@ -1,3 +1,15 @@
+/**
+ * 章节事件抽取的入队入口：为若干章各建一个 `chapter_event_extraction` 任务。
+ *
+ * 数据通道：小说页的章节列表 → 本路由 → `taskCenter.createOrReuseActive` → worker 抽取章节事件并写
+ * `chapterEvents`（写路径归 `narrativeCommands` 与 `novelOrdering`）。
+ * 边界：只筛选、入队与置状态，不抽取；哪几章能抽由 {@link selectChaptersForExtractionInStoryOrder} 决定。
+ * 不变量：未写完的章不静默跳过——以 `skipped` 回给前端，让用户知道是「跳过了」而不是「失败了」。
+ * 被 `apps/web/src/lib/server/agentHistoryPersistence.test.ts` 与
+ *   `apps/web/src/lib/server/taskCreationPolicy.test.ts` 按源码文本扫描：叙事写入必须留在
+ *   `narrativeCommands`（本文件不得直接写叙事表），任务创建必须保留 `createOrReuseActive` 与
+ *   `assertTaskEntrypoint`。
+ */
 import { serverContext } from "@/lib/server/context";
 import { updateChapter } from "@/lib/server/dataObjects/narrativeCommands";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
@@ -10,9 +22,20 @@ import { newId } from "@markartland/shared";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+/** 抽取请求体：至少一章；顺序不要求，筛选阶段会按故事顺序重排。 */
 const Body = z.object({ chapterIds: z.array(z.string()).min(1) });
 
-/** Queue chapter-event extraction tasks (executed by the task center). */
+/**
+ * 为给定章节批量入队事件抽取。
+ *
+ * 鉴权：`requireProject`；筛选查询按 `projectId` 收窄，别的项目的章 id 不进 `eligible` 也不进
+ * `skipped`，直接不出现在结果里。
+ * 输入：`Body`。输出：`TaskSubmissionResponse` 加 `skipped`（请求了但没写完的章，含 `writeState`）。
+ * 错误：404 `not_found`、400 `invalid_input`、409 `model_not_configured`（没有可用的文本模型）。
+ * 副作用：每章一个任务（去重键：type + model + relatedObject + payload）；仅新建时把该章
+ * `eventState` 置 `queued`，复用不重写状态。
+ * 幂等：重复提交命中活动任务即复用，同一章不会有两个抽取任务在跑。
+ */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
@@ -26,6 +49,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     );
 
   const { db, taskCenter } = serverContext();
+  // 模型在循环外解析一次：所有章共用同一个 ref，去重键里的 model 才一致。
   const model = defaultModelRefForKind(db, projectId, "text");
   if (!model) {
     return NextResponse.json({ error: "model_not_configured", kind: "text" }, { status: 409 });
@@ -56,7 +80,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     }
     addTaskSubmission(submission, result);
   }
-  // Chapters not yet written are reported back, never silently queued — the UI
-  // surfaces them so the user knows extraction was skipped (not failing).
+  // 没写完的章回给前端，不静默入队——用户要能看到「这次跳过了哪几章」，而不是以为失败了。
   return NextResponse.json({ ...submission, skipped });
 }

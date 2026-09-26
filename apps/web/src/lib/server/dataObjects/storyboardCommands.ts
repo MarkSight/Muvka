@@ -1,3 +1,24 @@
+/**
+ * 故事板（`storyboards`、`storyboardAssets`）的命令口与计划投影写入器。
+ *
+ * 数据通道：生产计划投影（`productionPlanProjector`）/ 剧集修订恢复（`episodeRevisionCommands`）
+ * → 本模块 → `storyboards` 与 `storyboardAssets`。
+ * 边界：本模块不注册任务、不调 provider；`writeStoryboards`、`editStoryboard`、
+ * `deleteStoryboards` 把校验与多行写入委托给 `storyboardWrite` 与 `mediaMutations`，
+ * 这里只做项目范围入口和结果包装。
+ * 事务：投影写入器接受调用方的事务句柄，由投影器保证一次修订内的行一起提交；
+ * {@link replaceStoryboardAssetRefs} 需要时自己开事务，见 {@link withRelationTransaction}。
+ * 不变量：
+ *   1. 结构引用（`sceneAssetId`、`characterBindings`、`propAssetIds`）必须与
+ *      `associatedAssetsIds` 的投影一致，校验必须和写入在同一个事务里做，避免读到中间态；
+ *   2. 投影写入器默认不动已生成的结果，只有显式 `resetGenerated` 才清图片/音频路径与生成状态；
+ *   3. {@link detachProjectedStoryboards} 只解绑，不删故事板行也不删媒体候选。
+ * 隔离：所有查询都带 `projectId`，资产引用逐个按项目校验。
+ * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：本文件是
+ * `storyboards`、`storyboardAssets`、`imageFlows`、`mediaCandidates` 的写 owner 之一，
+ * 注释里不得出现调用形态的表写入。
+ */
+
 import {
   type MarkArtLandDb,
   assets,
@@ -33,10 +54,9 @@ type TransactionalRelationDb = RelationDb & {
 };
 
 /**
- * Plan projection writer. It intentionally accepts an ambient transaction
- * relation DB so the projector can save one episode revision around all rows.
- * Generated paths/candidates are left untouched on updates unless the caller
- * explicitly supplies a reset patch.
+ * 计划投影专用写入器：显式接受外层事务句柄，让投影器用一次剧集修订把整批行一起提交。
+ * 更新时默认不碰已生成的路径与候选，除非调用方显式传 `resetGenerated`。
+ * 返回 `changed: false` 表示这一行的字段与库里完全一致，没必要写。
  */
 export function upsertProjectedStoryboard(
   db: RelationDb,
@@ -79,6 +99,10 @@ export function upsertProjectedStoryboard(
   return { created: false, changed: true };
 }
 
+/**
+ * 整体替换一个故事板的资产关联行的顺序与集合（先删后插）。
+ * 顺序与内容都没变时返回 false 且不写库；顺序变了也算改动（`order` 列参与比较）。
+ */
 export function replaceProjectedStoryboardAssets(
   db: RelationDb,
   projectId: string,
@@ -120,7 +144,7 @@ export function replaceProjectedStoryboardAssets(
   return true;
 }
 
-/** Detach retired projection rows while preserving their media candidates. */
+/** 剥离已退役的投影行：删掉它们的资产关联并清空轨归属，媒体候选保留。 */
 export function detachProjectedStoryboards(
   db: RelationDb,
   projectId: string,
@@ -146,12 +170,22 @@ function projectIdFrom(context: OperationContext) {
 }
 
 interface StructuredCharacterBinding {
+  /** 角色基础资产 id；必须指向本项目 `type = "character"` 的资产。 */
   characterAssetId: string;
+  /** 实际出镜的有效资产；缺省表示就用基础资产。 */
   effectiveAssetId?: string;
+  /** `effectiveAssetId` 指向基础资产还是衍生资产。 */
   effectiveAssetKind: "asset" | "derived_asset";
+  /** 该集的状态备注，自由文本，允许空串。 */
   stateNote: string;
 }
 
+/**
+ * 从 `structured` 的 `characterBindings` 里解出结构化的角色绑定。
+ *
+ * 返回 `[]` 表示没写这个字段（旧行），返回 `null` 表示写了但形状不对 —— 这两种要分开：
+ * 前者按空处理，后者必须让调用方拒绝写入。
+ */
 function structuredBindings(value: unknown): StructuredCharacterBinding[] | null {
   if (value === undefined) return [];
   if (!Array.isArray(value)) return null;
@@ -178,7 +212,16 @@ function structuredBindings(value: unknown): StructuredCharacterBinding[] | null
   return bindings;
 }
 
-/** Validate every structured relation against the same transaction that writes the rows. */
+/**
+ * 逐行校验结构化的关系引用，必须和写这些行的调用共用同一个事务 —— 校验通过到落库之间不能再
+ * 有别的写入改变资产表。
+ *
+ * 检查项：`sceneAssetId` 必须是本项目 `type = "scene"` 的资产；`characterBindings` 的基础资产
+ * 必须是 `character`，衍生有效资产必须挂在它自己的基础角色下；`propAssetIds` 必须都是 `prop`；
+ * 有版本的 `blocking` 里每个非空演员都要落在有效角色绑定集合内；显式给的 `associatedAssetsIds`
+ * 必须与 `projectStoryboardRowAssociatedAssetIds` 的投影逐位相等。
+ * 返回 `null` 表示通过，否则是第一条失败原因（调用方当 `invalid_relation` 的消息用）。
+ */
 export function validateStructuredStoryboardRows(
   db: RelationDb,
   projectId: string,
@@ -256,6 +299,14 @@ export function validateStructuredStoryboardRows(
   return null;
 }
 
+/**
+ * 建一条故事板行：字段缺省值在这里补齐（时长 3 秒、`generationState: "idle"` 等），
+ * `scriptEpisodeId`、`trackId` 与 `relatedAssetIds` 逐个按项目校验，不通过返回
+ * `invalid_relation`。项目 id 缺失返回 `invalid_input`。
+ * 注意：`relatedAssetIds` 只校验「在本项目里存在」，不校验资产类型，也不做结构化引用
+ * （场景/角色/道具）与 `associatedAssetsIds` 的一致性校验；需要这些约束的路径走
+ * {@link writeStoryboards}。
+ */
 export function createStoryboard(
   db: RelationDb,
   context: OperationContext,
@@ -322,6 +373,7 @@ export function createStoryboard(
   return domainSuccess(row, [projectChange("storyboards", { projectId, objectId: row.id })]);
 }
 
+/** 校验故事板存在且每个引用都指向本项目对应表里的行；通过返回 null，否则是失败结果。 */
 function validate(db: RelationDb, projectId: string, storyboardId: string, refs: Ref[]) {
   const board = db
     .select({ id: storyboards.id })
@@ -343,6 +395,12 @@ function validate(db: RelationDb, projectId: string, storyboardId: string, refs:
   return null;
 }
 
+/**
+ * 整体替换一个故事板的资产引用，并同步行上的 `relatedAssetIds` 反范式数组。
+ *
+ * 校验与两处写入在同一个事务里；引用按 `(assetId, assetKind)` 去重但保留首次出现的顺序。
+ * 只动这个故事的关联行，不动生成结果。
+ */
 export function replaceStoryboardAssetRefs(
   db: RelationDb,
   context: OperationContext,
@@ -371,14 +429,19 @@ export function replaceStoryboardAssetRefs(
   });
 }
 
+/**
+ * 需要时才开事务：拿到的是普通连接就自己开一个，拿到的是事务句柄就直接用。
+ * SQLite 不支持嵌套事务，画布与批量写入已经在外层事务里，这里必须复用而不是再开。
+ */
 function withRelationTransaction<T>(db: RelationDb, callback: (tx: RelationDb) => T): T {
   if ("transaction" in db && typeof db.transaction === "function") {
     return (db as TransactionalRelationDb).transaction(callback);
   }
-  // Canvas and batch storyboard writes already provide an ambient transaction.
+  // 画布与批量的故事板写入已经运行在事务里。
   return callback(db);
 }
 
+/** 追加一个资产引用；已有引用原样保留，顺序为「原有 + 新的」。 */
 export function linkStoryboardAsset(
   db: RelationDb,
   context: OperationContext,
@@ -401,6 +464,7 @@ export function linkStoryboardAsset(
   return replaceStoryboardAssetRefs(db, context, storyboardId, [...current, ref]);
 }
 
+/** 按 `(assetId, assetKind)` 摘掉一个引用；不存在时结果是原引用列表（等价于空操作）。 */
 export function unlinkStoryboardAsset(
   db: RelationDb,
   context: OperationContext,
@@ -428,6 +492,12 @@ export function unlinkStoryboardAsset(
   );
 }
 
+/**
+ * 批量写一个剧集的故事板行（生产计划投影之外的编辑路径）。
+ *
+ * 校验与写入委托给 `writeEpisodeStoryboardRows`，并且把结构化引用校验按事务句柄传进去；
+ * 校验失败返回 `invalid_relation` 并附上第一条原因。`replace` 决定是整集替换还是追加。
+ */
 export function writeStoryboards(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -456,6 +526,7 @@ export function writeStoryboards(
   ]);
 }
 
+/** 编辑一个故事板的显式字段（提示词、台词、时长等）；故事板不在本项目时返回 `not_found`。 */
 export function editStoryboard(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -471,6 +542,10 @@ export function editStoryboard(
   ]);
 }
 
+/**
+ * 删除一批故事板：级联清理由 `deleteStoryboardRows`（`mediaMutations`）负责，它会取消相关
+ * 任务并清理媒体。这里只做项目范围收窄与结果包装，返回删除条数。
+ */
 export function deleteStoryboards(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -506,9 +581,11 @@ export interface RestorableStoryboardAssetRow {
 }
 
 /**
- * Restore authored storyboard state inside an ambient episode-revision
- * transaction. Generated paths and worker state are intentionally reset; the
- * revision serializer never supplies them.
+ * 在调用方的事务里把剧集的故事板恢复成快照状态。生成路径与 worker 状态是刻意重置的 ——
+ * 快照里本来就不带这些字段，恢复后需要重新生成。
+ *
+ * 顺序：先按 `storyboardId` 删掉该剧集现有故事板与它们的资产关联，再插入快照行与其关联行；
+ * 快照 id 必须唯一且关联行都要挂在快照里的故事板上，否则 `invalid_relation`。
  */
 export function restoreEpisodeStoryboards(
   db: RelationDb,

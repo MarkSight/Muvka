@@ -1,3 +1,13 @@
+/**
+ * 瀑布布局的 L2～L5 与 L10 契约：归组归场景、全局稳定排序、列分配、媒体比例学习与窗口化。
+ *
+ * 全部是纯函数断言，没有源码 tripwire——这几个模块按 D-028 模块边界不得碰 React 与查询层。
+ * golden：`containerWidth` 的 640 / 964 与 `columnWidth: 300` 来自
+ * `COLUMN_WIDTH_BY_DENSITY.comfortable` 与设计文档 D-006 的列数公式，列数 =
+ * `floor((964 + 16) / (300 + 16))` = 3 列。
+ * `headerHeight: 32` 与 `chromeHeight: 64` 是用例自己给的 fixture 输入，不是生产常量，改它们只影响高度断言。
+ * 来源：`docs/designs/2026-08-12-无限画布瀑布视图.md`（L2/L3/L4/L5/L10 条目与 D-006）。
+ */
 import { describe, expect, it } from "vitest";
 import { normalizeRatio, pruneRatios, ratioResolver, shouldAdoptRatio } from "./canvasMediaRatio";
 import {
@@ -42,7 +52,7 @@ describe("canvasWaterfallGrouping — scene attribution (L2)", () => {
     { from: "sb:1", to: "tr:t1", kind: "track_storyboard" },
     { from: "sb:1", to: "tr:t2", kind: "track_storyboard" },
     { from: "sb:2", to: "tr:t2", kind: "track_storyboard" },
-    // dangling edge referencing a non-existent item must be ignored, not throw
+    // 指向不存在条目的悬空边必须被忽略，不能抛错
     { from: "as:ghost", to: "sb:1", kind: "storyboard_asset" },
   ];
   const groups = groupWaterfallItems(items, edges, { scenes: null, kinds: null, keyword: "" });
@@ -87,11 +97,11 @@ describe("canvasWaterfallGrouping — stable full order (L3)", () => {
   const items: WaterfallItemInput[] = [
     item({ id: "as:base", kind: "asset", createdAt: 100 }),
     item({ id: "da:z", kind: "derived", baseAssetId: "base", createdAt: 5 }),
-    item({ id: "da:a", kind: "derived", baseAssetId: "base", createdAt: 5 }), // tie createdAt -> id
+    item({ id: "da:a", kind: "derived", baseAssetId: "base", createdAt: 5 }), // createdAt 相同看 id
     item({ id: "sb:2", kind: "storyboard", sceneNo: 0, order: 1 }),
     item({ id: "sb:1", kind: "storyboard", sceneNo: 0, order: 0 }),
     item({ id: "tr:b", kind: "track", order: 0 }),
-    item({ id: "tr:a", kind: "track", order: 0 }), // tie order -> id
+    item({ id: "tr:a", kind: "track", order: 0 }), // order 相同，按 id 定序
   ];
 
   it("L3-a: asset/derived block sorts before storyboards, which sort before tracks", () => {
@@ -279,9 +289,9 @@ describe("canvasWaterfallLayout — column resolution (L4)", () => {
       chromeHeight: 64,
     });
     const placed = new Map(result.sections[0]?.items.map((p) => [p.id, p]));
-    // both columns start at height 0 -> tie-break picks column 0 first.
+    // 两列起始高度都是 0，平局取列下标最小者。
     expect(placed.get("tall")?.x).toBe(0);
-    // "tall" made column 0 the taller one, so "next" goes to column 1.
+    // `tall` 把列 0 顶高，`next` 于是进列 1。
     expect(placed.get("next")?.x).toBeGreaterThan(0);
   });
 });
@@ -361,7 +371,7 @@ describe("D-026: performance budget — 1000 items only render a small fraction"
     }
     const result = layoutWaterfall({
       groups,
-      containerWidth: 964, // resolves to 3 columns @ columnWidth 300 (comfortable)
+      containerWidth: 964, // 按 comfortable 列宽 300 算正好 3 列
       density: "comfortable",
       ratioOf: () => 0.75,
       headerHeight: 32,

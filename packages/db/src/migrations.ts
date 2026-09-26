@@ -1,20 +1,30 @@
+/**
+ * 启动期兼容建表钩子：给压平 baseline 之前建库的数据库补齐后续功能新增的结构。
+ *
+ * 每个 `ensure*Schema` 都只做 `CREATE TABLE / INDEX IF NOT EXISTS` 与「列缺失才补」，
+ * 不重建、不改写既有行，可重复执行。列形状必须与 `schema.ts` 逐字一致——
+ * 这里和 baseline 建出来的是同一个契约，改动要两边同时做。
+ */
 import type { MarkArtLandDb } from "./client.js";
 
+/** 表上是否有该列；表不存在时返回 false。 */
 function columnExists(db: MarkArtLandDb, table: string, column: string): boolean {
   return (
     db.$client.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>
   ).some((candidate) => candidate.name === column);
 }
 
+/** 列缺失时执行补列语句；已有列则跳过（幂等钩子的公共步骤）。 */
 function ensureColumn(db: MarkArtLandDb, table: string, column: string, statement: string): void {
   if (!columnExists(db, table, column)) db.$client.exec(statement);
 }
 
 /**
- * SQLite gives inline UNIQUE constraints an auto-index while Drizzle emits a
- * named unique index.  Legacy compatibility tables may therefore already
- * enforce the same key under a different name.  Treat the indexed columns as
- * the contract so startup repair never creates a redundant second index.
+ * 表上是否已有「唯一且覆盖恰好这些列」的索引（不看索引名，忽略列顺序）。
+ *
+ * SQLite 会给行内 UNIQUE 约束自动建索引，而 drizzle 生成的是具名唯一索引；
+ * 老库的兼容表可能用另一种名字约束了同一个键。以「被索引的列」为契约判断，
+ * 启动修复就不会多加一个重复索引（重复索引会拖慢写入，也让唯一性来源变成两处）。
  */
 function hasUniqueIndexOn(db: MarkArtLandDb, table: string, columns: readonly string[]): boolean {
   const indexes = db.$client.prepare(`PRAGMA index_list("${table}")`).all() as Array<{
@@ -37,10 +47,11 @@ function hasUniqueIndexOn(db: MarkArtLandDb, table: string, columns: readonly st
 }
 
 /**
- * Add the revision head and review annotation storage to databases created
- * before the feature existed. This repository supports squashed historical
- * migration journals, so the compatibility migration is intentionally
- * idempotent and is invoked after the bundled Drizzle migrations.
+ * 补剧集修订头与评审批注两张表（本仓库会把历史迁移压平，所以是幂等兼容钩子，
+ * 由 `migrate.ts` 在打包的 drizzle 迁移之后调用）。
+ *
+ * `episode_revision_heads` 是每集修订号的 CAS 头，历史快照仍在 `version_snapshots`；
+ * `review_annotations` 的目标是多态的，由评审命令 owner 负责校验后才写。
  */
 export function ensureRevisionReviewSchema(db: MarkArtLandDb): void {
   db.$client.transaction(() => {
@@ -79,11 +90,12 @@ export function ensureRevisionReviewSchema(db: MarkArtLandDb): void {
 }
 
 /**
- * Unified production run storage (contracts.md RUN, frozen in A-04). Column
- * shapes mirror packages/db/src/schema.ts exactly; every statement is
- * idempotent so startup can converge databases created before the feature.
- * Plans stay in workspaces/version_snapshots and task leases stay in tasks —
- * these tables never copy them.
+ * 统一生产运行存储（contracts.md RUN，A-04 冻结）。列形状与 `schema.ts` 完全一致；
+ * 每条语句幂等，启动时能把功能上线前建的库收敛过来。
+ *
+ * 边界：方案留在 workspaces/version_snapshots，任务租约留在 tasks —— 这些表不复制它们。
+ * 末尾的 `production_operations.native_output_kind`、`media_candidates.has_native_audio`
+ * 等补列也在这里：老库缺列时补上，已有则跳过。
  */
 export function ensureProductionRunSchema(db: MarkArtLandDb): void {
   db.$client.transaction(() => {
@@ -222,14 +234,12 @@ CREATE INDEX IF NOT EXISTS production_budget_events_run_idx
 }
 
 /**
- * Personal provider declarations (2026-09-21 API 连接分类与个人供应商设计,
- * D-006/D-010). Same compatibility pattern as the other `ensure*Schema`
- * functions: additive `CREATE TABLE IF NOT EXISTS` against databases created
- * before the feature, with no rewrite of the historical baseline, no change to
- * any existing providerId / secret / binding, and no backfill — an empty table
- * is the correct state for a database that has never had a personal definition.
+ * 个人供应商声明表（2026-09-21 API 连接分类与个人供应商设计，D-006/D-010）。
+ * 与其他 `ensure*Schema` 同一模式：对功能上线前建的库做 additive 的
+ * `CREATE TABLE IF NOT EXISTS`，不重写历史 baseline、不动既有 providerId / 密钥 / 绑定，
+ * 也不回填——从没有过个人声明的库保持空表才是正确状态。
  *
- * The column shapes mirror `packages/db/src/schema.ts` exactly.
+ * 列形状与 `schema.ts` 完全一致。
  */
 export function ensurePersonalProviderSchema(db: MarkArtLandDb): void {
   db.$client.transaction(() => {
@@ -253,9 +263,12 @@ export function ensurePersonalProviderSchema(db: MarkArtLandDb): void {
 }
 
 /**
- * Model workflow node architecture storage (ON, added 2026-09-07).
- * See docs/designs/2026-09-07-模型工作流节点架构设计.md and packages/db/src/schema.ts.
- * Every statement is idempotent so startup can converge databases created before this feature.
+ * 模型工作流节点架构（ON，2026-09-07 新增）的存储：
+ * workflow_definitions / operation_node_revisions / operation_edges / operation_command_receipts。
+ *
+ * 见 docs/designs/2026-09-07-模型工作流节点架构设计.md；列形状与 `schema.ts` 一致。
+ * 每条语句幂等，启动时收敛功能上线前建的库；末尾还负责给 receipt 表补上
+ * 以列（project_id, request_id）为契约的唯一索引——老库可能只有行内 UNIQUE 自动索引。
  */
 export function ensureOperationNodeSchema(db: MarkArtLandDb): void {
   db.$client.transaction(() => {

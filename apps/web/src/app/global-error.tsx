@@ -4,9 +4,12 @@ import { ErrorPage } from "@/components/ErrorPage";
 import { useEffect } from "react";
 
 /**
- * Global error boundary caught by Next.js when the root layout itself crashes.
- * This is the outermost fallback — it cannot rely on the I18nProvider or any
- * other React context that lives inside the layout, so it uses English defaults.
+ * 最外层错误边界：根布局 `app/layout.tsx` 自身抛错时，Next.js 渲染本组件。
+ *
+ * 出错的就是布局，所以布局里的 React 上下文（`I18nProvider`、`AppProviders`）都不可信：这里
+ * 自己输出 `<html>`/`<body>`，文案与 `<html lang>` 都写死英文，也不用 `useI18n`。
+ * 用户可见后果：整页变成 `ErrorPage` 卡片，重试调 `reset()` 重建整棵树，回首页与刷新按钮用
+ * `ErrorPage` 的英文默认文案。
  *
  * @see https://nextjs.org/docs/app/api-reference/file-conventions/global-error
  */

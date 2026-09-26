@@ -1,3 +1,15 @@
+/**
+ * 当前用户自己的 provider 连接：列出可见定义与掩码后的凭证，并登记新的个人连接。
+ *
+ * 数据通道：设置页连接面板 → 本路由 → `providerDefinitions`（可见定义）/ `providerConfigResolution`
+ * （凭证行）/ `systemConfigCommands`（写），出线前经 `secrets` 掩码。
+ * 鉴权与隔离：只读写 `userId` 取自会话的本人行；系统层的原始行归 `/api/providers/*`（管理员），
+ * 本路由不代管它。body 里没有 `userId` 字段，伪造不进来。
+ * 兼容口径：读响应保留旧的 `providers`/`configs` 字段给既有调用方，另加 `definitions`，带上分类视图
+ * 要的 origin、capabilities 与 revision。
+ * @see docs/designs/2026-09-21-api-connections-design.md（D-002 分类、D-006 持久化、D-008 服务端边界）
+ */
+
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import {
@@ -28,31 +40,35 @@ import {
 } from "@markartland/shared";
 import { NextResponse } from "next/server";
 
-/**
- * The signed-in user's own provider connections — never any other user's,
- * never the system tier's raw rows (that's `/api/providers/*`, admin-only).
- *
- * D-008: reads keep `providers`/`configs` for existing callers and add the
- * per-definition metadata the classified view needs (origin, capabilities,
- * revision). Writes are strict-schema validated; `userId` always comes from
- * the session and is never read from the body.
- */
-
 interface ConnectionDefinitionDto {
+  /** 服务端铸出的 `personal_` 前缀 id，或内置定义的 id。 */
   id: string;
   name: string;
   description: string;
+  /** 协议标识；单个模型可以用 `model.transport` 覆盖它。 */
   transport: string;
+  /** 定义来源：`builtin` = 发行内置，`personal` = 当前用户自己登记的。 */
   origin: ProviderDefinitionOrigin;
+  /** 这条连接当前声明服务的分类集合。 */
   capabilities: ConnectionKind[];
-  /** Categories with at least one declared model — a draft can declare more. */
+  /** 至少声明过一个模型的分类；草稿可以声明得比它多。 */
   offeredKindList: ConnectionKind[];
-  /** Declared model ids per category, so the view can render "待添加模型". */
+  /** 各分类下已声明的模型 id，界面据此渲染「待添加模型」。 */
   modelsByKind: Partial<Record<ConnectionKind, string[]>>;
+  /** 个人定义的乐观锁版本；内置定义为 null。 */
   revision: number | null;
+  /** 建立这条定义时提交的重试键；内置定义为 null。 */
   requestId: string | null;
 }
 
+/**
+ * 列出当前用户可见的连接定义与凭证行。
+ *
+ * 鉴权与隔离：当前用户；未登录 401 `unauthorized`。个人定义按 `userId` 过滤，内置定义对所有用户可见。
+ * 成功返回 `{ providers, definitions, configs }`；`configs` 里的 `inputValues`/`setKeys` 已过
+ * `maskedProviderInputValues` 与 `providerSetKeys`，密钥原文永不出线。
+ * 无副作用。
+ */
 export async function GET() {
   const userId = await currentUserId();
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -89,6 +105,7 @@ export async function GET() {
   });
 
   const configs = db.select().from(providerConfigs).where(eq(providerConfigs.userId, userId)).all();
+  // 凭证行的出线形状：行字段原样保留，密钥换成掩码，另附已设置的键名给界面显示「已保存」。
   const safeConfigs = configs.map((c) => {
     const def = byId.get(c.providerId)?.def ?? BUILTIN_PROVIDERS.find((p) => p.id === c.providerId);
     return {
@@ -105,7 +122,18 @@ export async function GET() {
   });
 }
 
-/** D-008: create a personal definition + its disabled connection in one transaction. */
+/**
+ * 登记一条个人 provider 连接。
+ *
+ * 鉴权与隔离：当前用户；未登录 401 `unauthorized`。`userId` 取自会话，`requestId` 不当 provider id 用。
+ * 输入：body 为 `CreatePersonalProviderBodySchema`（strict）；定义先过
+ * `validatePersonalProviderDefinition`，输入值再过按该定义生成的封闭 schema。
+ * 成功返回 201，重放同 `(userId, requestId)` 且内容一致时 200 并带 `reused: true`；非法输入
+ * 400 `invalid_input`（带 `fields`），必填键缺失 400 `missing_required_inputs`（带 `keys`），
+ * 同键不同内容 409 `request_conflict`，模型名与该用户另一条定义撞车 409 `provider_in_use`。
+ * 副作用：一个事务里写 `personal_provider_definitions` 与一条默认禁用的 `provider_configs` 行；
+ * 幂等键 `(userId, requestId)`。
+ */
 export async function POST(req: Request) {
   const userId = await currentUserId();
   if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -131,8 +159,7 @@ export async function POST(req: Request) {
     );
   }
 
-  // Build the runtime definition against the declared inputs so the SAME
-  // closed input schema the built-in connections use validates the submission.
+  // 按声明的输入键构造运行时定义，让提交走与内置连接同一套封闭输入 schema。
   const profile = {
     inputs: personalProviderInputs(parsed.data.definition),
     models: parsed.data.definition.models,
@@ -162,8 +189,7 @@ export async function POST(req: Request) {
       inputValues: parsed.data.inputValues,
       enabled: parsed.data.enabled,
     });
-    // The stored definition carries the real server-generated id; return that
-    // concrete definition so the client never has to guess it.
+    // 落库的定义带着服务端铸出的真实 id：回这一份具体定义，客户端不用猜 id。
     const stored = db
       .select({
         definition: personalProviderDefinitions.definition,
@@ -196,8 +222,7 @@ export async function POST(req: Request) {
             }
           : null,
       },
-      // A retry of the same form returns the original row with 200; a genuine
-      // first creation answers 201.
+      // 同一份表单重试用 200 回原行；真正的新建才是 201。
       { status: result.reused ? 200 : 201 },
     );
   } catch (error) {
@@ -208,8 +233,7 @@ export async function POST(req: Request) {
       );
     }
     if (error instanceof PersonalProviderModelConflict) {
-      // Reusing a model id across two categories of this user's connections
-      // would make a bare-name reference ambiguous (D-002).
+      // 同一个模型名落到该用户两条连接的不同分类上，裸模型名引用就无法判定归属（D-002）。
       return NextResponse.json(
         {
           error: "provider_in_use",
@@ -230,10 +254,10 @@ export async function POST(req: Request) {
 }
 
 /**
- * Declared model ids grouped by category, restricted to models whose effective
- * protocol can actually serve that category. This is what lets the classified
- * view distinguish "declared, no model yet" (待添加模型) from "not this
- * category" without re-deriving the transport matrix on the client.
+ * 按分类归集已声明的模型 id，只收协议上真能服务该分类的模型。
+ *
+ * 分类视图靠它区分「已声明但还没模型」（待添加模型）与「这个分类不支持」，不必在客户端再推一遍
+ * 协议矩阵。
  */
 function modelsByKindForDefinition(def: ProviderDef): Partial<Record<ConnectionKind, string[]>> {
   const grouped: Partial<Record<ConnectionKind, string[]>> = {};
@@ -246,8 +270,9 @@ function modelsByKindForDefinition(def: ProviderDef): Partial<Record<ConnectionK
 }
 
 /**
- * Shared, tolerant JSON read. The mutation middleware already enforced the
- * content type and byte ceiling, so a malformed body is simply `invalid_input`.
+ * 容错读取 JSON：解析失败返回 null，由调用方的 schema 报 `invalid_input`。
+ *
+ * 变更中间件已经校验过 content type 与体积上限，这里不再重复拒绝。
  */
 async function readJson(req: Request): Promise<unknown> {
   try {

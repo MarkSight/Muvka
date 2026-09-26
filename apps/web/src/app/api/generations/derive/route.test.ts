@@ -5,21 +5,15 @@ import { expectInvalidInputDto } from "@/lib/server/invalidInputDto";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/*
- * T-E04-F05-019 route-level contract tests (D-011) + D-002 derivation closure.
+/**
+ * `/api/generations/derive` 的路由级契约测试（任务 T-E04-F05-019，设计来源 D-011）与 D-002 派生闭环。
  *
- * Real SQLite (:memory:) database, real commands, the real route handler and a
- * REAL TaskCenter instance. Only the cookie-session guard is stubbed, because
- * next/headers cookies() has no request scope under vitest.
- *
- * D-002 (2026-09-21): derivations must actually ENQUEUE — variant/extend/
- * regenerate ride the same durable submission owner as ordinary submissions
- * (exactly one creation_generation task per derived request), the derived
- * recipe carries real operation semantics (source media as a frozen input
- * where the provider capability supports it), unsupported operations are
- * rejected with an explanation and no rows, and the clientRequestId is an
- * idempotency key: a replay after a lost task heals the enqueue instead of
- * re-executing.
+ * 真实 SQLite（`:memory:`）+ 真实 command + 真实 route + 真实 `TaskCenter`；只打桩 cookie 会话，
+ * 因为 `next/headers` 的 `cookies()` 在 vitest 下没有请求作用域。
+ * D-002（2026-09-21）：派生必须真的入队——variant/extend/regenerate 与普通提交共用同一个持久化
+ * 提交 owner（每个派生请求恰好一条 `creation_generation` 任务）；派生配方带真实操作语义
+ * （provider 能力支持时把源媒体作为冻结输入）；不支持的操作带解释拒绝且零新行；`clientRequestId`
+ * 是幂等键，任务丢失后重放会把入队补回来，而不是重新执行一遍。
  */
 
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
@@ -72,7 +66,7 @@ db.insert(users)
   ])
   .run();
 
-// The registry needs a real enabled provider_configs row, exactly like production.
+// 注册表要求有一条真正启用的 `provider_configs` 行，和生产同一口径（`userId: null` 是系统连接）。
 db.insert(providerConfigs)
   .values([
     {
@@ -85,8 +79,8 @@ db.insert(providerConfigs)
   ])
   .run();
 
-// The worker leg dispatches through the local ComfyUI transport, which reads
-// its graph from a comfy_api_files row pinned by the attempt's model name.
+// worker 段经本地 ComfyUI 传输派发，它会按 attempt 的 modelName 找 `comfy_api_files` 行读图，
+// 所以这些 id 必须与 `COMFYUI_LOCAL_WORKFLOW_IDS` 对得上，图内容只需结构合法。
 const IMAGE_WORKFLOW_JSON = JSON.stringify({
   "1": { class_type: "CLIPTextEncode", inputs: { text: "prompt" } },
   "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } },
@@ -147,9 +141,8 @@ db.insert(comfyApiFiles)
 
 const DERIVE_URL = "http://localhost/api/generations/derive";
 
-// ───────────────────────────────────────────────────────────────────────────
-// Isolated data root: the worker materializes provider payloads from files.
-// ───────────────────────────────────────────────────────────────────────────
+// ── 隔离的数据根 ───────────────────────────────────────────────────────────────
+// worker 会从磁盘物化 provider 载荷，所以每个用例换一个临时目录，`afterEach` 删掉。
 
 let dataDir = "";
 let versionSeq = 0;
@@ -207,7 +200,12 @@ function post(body: unknown) {
   );
 }
 
-/** Materializes a real image version in the isolated data root + private scope. */
+/**
+ * 在隔离数据根里落一份真实图片字节，并物化成媒体版本、挂进私有作用域。
+ *
+ * `sha256` 由调用方给，是为了让「冻结哈希必须来自真实版本、不能采信客户端伪造值」这类断言
+ * 有可区分的字面量可比。`versionSeq` 递增只为生成互不相同的 `dataRef`。
+ */
 function seedImageVersion(sha256: string) {
   versionSeq += 1;
   const relRef = `creation/usr_1/derive-src-${versionSeq}.png`;
@@ -233,14 +231,15 @@ function seedImageVersion(sha256: string) {
 }
 
 /**
- * Creates a private thread + a source request and settles its first output on
- * a real media version — a ready candidate like the timeline renders.
+ * 造一个「已就绪候选」：私有线程 + 源请求，并把它的第 0 个输出落到真实媒体版本上，
+ * 形状与时间线渲染出来的候选一致。返回源请求 id。
  */
 function createReadyCandidate(recipe: { modality: "video" | "image" }, versionId: string): string {
   const threadId = createPrivateThread();
   const outcome = createGenerationRequest(db, {
     userId: "usr_1",
     threadId,
+    // 时间戳 + 随机数只为让每个用例的源请求带上不同幂等键，断言不依赖这两个值。
     clientRequestId: `derive-src-${Date.now()}-${Math.random()}`,
     recipe,
     capabilityProfiles: COMFYUI_LOCAL_GENERATION_PROFILES,
@@ -300,7 +299,11 @@ function taskRows() {
   return db.select().from(tasks).all();
 }
 
-/** Fake local-ComfyUI transport: uploads, prompt, history, and the download. */
+/**
+ * 假的本地 ComfyUI 传输：覆盖 `/upload/image`、`/prompt`、`/history/<id>` 与 `/view?` 四条出线路。
+ * 返回捕获到的上传名与 prompt 体，供断言「参考图真的进了 provider 载荷」。撞上其它 URL 直接抛，
+ * 免得测试悄悄发起真实网络请求。
+ */
 function fakeComfy() {
   const uploads: string[] = [];
   const prompts: unknown[] = [];
@@ -347,7 +350,7 @@ beforeEach(() => {
   mocks.currentUserId.mockResolvedValue("usr_1");
   dataDir = mkdtempSync(join(tmpdir(), "derive-d002-"));
   process.env.MARKARTLAND_DATA_DIR = dataDir;
-  // FK-safe wipe.
+  // 按外键顺序清表（`foreign_keys=ON`，父表最后清）。
   db.delete(tasks).run();
   db.delete(generationRequestInputs).run();
   db.delete(generationRequestOutputs).run();
@@ -387,7 +390,7 @@ describe("POST /api/generations/derive", () => {
     expect(body.threadId).toMatch(/^thr_/);
     expect(body.operation).toBe("variant");
 
-    // Verify lineage is linked.
+    // 血缘字段必须落到派生行上：父请求 id、源候选 id 与操作类型。
     const derived = db
       .select()
       .from(generationRequests)
@@ -398,7 +401,7 @@ describe("POST /api/generations/derive", () => {
     expect(derived?.sourceCandidateId).toBe(candidateId);
     expect(derived?.operation).toBe("variant");
 
-    // Verify both source and derived requests exist.
+    // 源请求与派生请求各留一行，派生不会覆盖源。
     expect(requestRows()).toHaveLength(2);
   });
 
@@ -430,7 +433,7 @@ describe("POST /api/generations/derive", () => {
   it("creates a derivation in the same thread as the source", async () => {
     const candidateId = createPlaceholderCandidate();
 
-    // Get the source's thread.
+    // 先顺着候选 → 输出 → 源请求查到源线程，用来对比派生落在哪个线程。
     const sourceOutput = db
       .select({ requestId: generationRequestOutputs.requestId })
       .from(generationRequestOutputs)
@@ -448,7 +451,7 @@ describe("POST /api/generations/derive", () => {
     });
     const body = (await response.json()) as { threadId: string };
 
-    // The new request belongs to the same thread.
+    // 派生请求必须回到源线程，不能新开一条线程。
     expect(body.threadId).toBe(sourceRequest!.threadId);
   });
 
@@ -511,9 +514,8 @@ describe("POST /api/generations/derive", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// D-002: derivations actually enqueue and execute real operation semantics.
-// ---------------------------------------------------------------------------
+// ── D-002 派生闭环 ─────────────────────────────────────────────────────────────
+// 下面这组用例把 route、TaskCenter、worker 与时间线读模型串起来跑，证明派生真的入队并执行。
 
 describe("D-002 派生闭环（真实 SQLite→route→TaskCenter→worker→timeline）", () => {
   it("ready 图片候选的 variant：恰好一条任务，清 seed 重新采样并经真实 worker 跑到 timeline", async () => {
@@ -807,8 +809,7 @@ describe("D-002 派生闭环（真实 SQLite→route→TaskCenter→worker→tim
       };
     };
     expect(failure.error).toBe("capability_conflict");
-    // The route forwards the resolver's failure shape verbatim: the
-    // {profileRef, conflicts} list rides `conflicts.conflicts`.
+    // 路由原样转发解析器的失败形状：`{profileRef, conflicts}` 明细挂在 `conflicts.conflicts` 上。
     const codes =
       failure.conflicts?.conflicts?.flatMap((entry) => entry.conflicts.map((c) => c.code)) ?? [];
     expect(codes).toContain("mode_unsupported");

@@ -1,13 +1,20 @@
 /**
- * Generation failure explanations (首页画面操作失败处理, 2026-09-24).
+ * 把生成失败的原因串归类成人能看懂的一句话（首页画面操作失败处理, 2026-09-24）。
  *
- * Worker/provider failures reach the timeline as raw reason strings
- * (`creation_generation_provider_disabled: enable comfyui in Settings → …`,
- * `fetch failed`, `CUDA out of memory`, …). The creator sees a plain category
- * message with the next step; the raw text stays available behind a
- * "technical details" disclosure for support. Pure — the card renders it.
+ * 数据通道：worker/provider 失败时原样写下的 reason（`creation_generation_provider_disabled: …`、
+ * `fetch failed`、`CUDA out of memory` 等，见 `TimelineOutputView.errorReason`）→ 本模块
+ * → 候选卡与「我的空间」记录按 `messageKey` 查 i18n 词条渲染，原始串只放在「技术细节」里给支持用。
+ *
+ * 边界：纯函数，不发起请求、不抛错、不含任何用户可见文案——文案在 i18n 表，靠 `messageKey` 引用。
+ * 分类只影响展示与 `data-failure-category` 属性，不决定服务端能否重试。
+ *
+ * 不变量：`RULES` 里第一条命中的规则生效，顺序即优先级（见该常量的注释）。
  */
 
+/**
+ * 失败类别；跨端契约里的稳定取值，候选卡把它写到 `data-failure-category` 上供测试与样式使用，
+ * 新增类别要同时补 `MESSAGE_KEYS` 与 i18n 词条。
+ */
 export type GenerationFailureCategory =
   | "connection"
   | "local_offline"
@@ -22,14 +29,20 @@ export type GenerationFailureCategory =
   | "cancelled"
   | "generic";
 
+/** 一次失败归类的完整结果，渲染方需要的信息都在这里。 */
 export interface GenerationFailureExplanation {
   category: GenerationFailureCategory;
-  /** i18n key of the plain-language message. */
+  /** 平实说明文案的 i18n key；文案本体不在本文件。 */
   messageKey: string;
-  /** Whether a straight retry makes sense (else fix something first). */
+  /** 直接重试是否有意义；`false` 表示要先改配置或内容再试。目前只有测试在读它，界面尚未据此禁用重试。 */
   retryable: boolean;
 }
 
+/**
+ * 判据表，顺序即优先级：`find` 取第一条命中的规则，写在前面的会遮挡后面的。
+ * 匹配的是 worker/provider 原样留下的 reason 文本（英文 code 前缀、异常串，也可能含中文），
+ * 新增类别时要插在比它更泛的规则之前，否则永远轮不到。
+ */
 const RULES: ReadonlyArray<{
   category: GenerationFailureCategory;
   test: RegExp;
@@ -80,6 +93,10 @@ const RULES: ReadonlyArray<{
   { category: "download", test: /could not download|poll_missing_url/i, retryable: true },
 ];
 
+/**
+ * 类别 → i18n key；表是穷尽的（`Record` 键类型保证每个类别都有词条），
+ * 渲染方拿到 key 后自己查表，本文件不拼文案。
+ */
 const MESSAGE_KEYS: Record<GenerationFailureCategory, string> = {
   connection: "creationFailureConnection",
   local_offline: "creationFailureLocalOffline",
@@ -95,6 +112,13 @@ const MESSAGE_KEYS: Record<GenerationFailureCategory, string> = {
   generic: "creationFailureGeneric",
 };
 
+/**
+ * 归类一条失败原因。
+ *
+ * `null`/`undefined`/空串都没有判据可匹配，按 `generic` 处理且可重试——「没拿到原因」不等于
+ * 「不可重试」；同样，任何不认识的 reason 也落回 `generic` + 可重试，不会因为服务端新增了
+ * 一种失败文案就禁用重试按钮。
+ */
 export function explainGenerationFailure(
   reason: string | null | undefined,
 ): GenerationFailureExplanation {

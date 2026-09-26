@@ -1,17 +1,15 @@
 /**
- * OT — operation trace: lightweight tracing helpers for the operation pipeline
- * (E04).
+ * 操作追踪：给操作流水线（编译、提交、执行、恢复）打轻量结构化埋点。
  *
- * This module provides structured tracing for operations as they flow through
- * the compilation, submission, execution, and recovery pipeline. It wraps the
- * existing `auditOwner` infrastructure with operation-specific event payloads.
- *
- * Trace events are written to the dedicated audit database (audit.db) via the
- * same background-batched, non-blocking mechanism used by all other audit
- * events. Each trace event records the operation identity, pipeline stage, and
- * relevant metadata so the full lifecycle of any operation can be reconstructed.
- *
- * Usage:
+ * 数据通道：编译/提交/执行/恢复各环节 → 本模块包装 `auditOwner.event` → 独立的 `audit.db`
+ * → 审计查询。埋点只做 O(1) 内存入队，落盘由后台批量定时器完成，不占请求路径；审计本身出错
+ * 会被吞掉，不会打断被观测的操作。
+ * 边界：只管记录，不改操作状态、不参与重试判定；一件事发生时只发一条事件，靠 `stage` +
+ * `status` 区分阶段与结果。
+ * 查询路径：事件按 `aggregate: "operation_trace"` 归集，带 `projectId`（可为 `null`，例如
+ * 系统级操作）、`operationKey`、`stage`、`status` 与可选 `details`/`error`；排查时按
+ * `operationKey` 或 trace id 捞全生命周期。
+ * 用法：
  *   import { traceOperationEvent } from "./operationTrace";
  *   traceOperationEvent(context, {
  *     operationKey: "generate_media:...",
@@ -26,13 +24,11 @@
 import { auditOwner } from "./audit/auditOwner";
 import type { OperationContext } from "./dataObjects/contracts";
 
-// ---------------------------------------------------------------------------
-// Operation trace event types
-// ---------------------------------------------------------------------------
+// ── 操作追踪事件类型 ───────────────────────────────────────────────────────────────
 
 /**
- * The pipeline stage at which a trace event was emitted.
- * Mirrors the topology: material_check → generate → qc_repair → compose → deliver
+ * 发出追踪事件时所在的流水线阶段。
+ * 与拓扑顺序对应：material_check → generate → qc_repair → compose → deliver。
  */
 export type OperationTraceStage =
   | "compile"
@@ -45,7 +41,9 @@ export type OperationTraceStage =
   | "gate";
 
 /**
- * The status of an operation at a trace point.
+ * 追踪点上操作的状态。
+ * `submission_unknown` 单列：provider 收下了提交但没回 job id，既不等于成功也不等于失败，
+ * 恢复阶段要靠远端状态回查来定论。
  */
 export type OperationTraceStatus =
   | "started"
@@ -55,46 +53,34 @@ export type OperationTraceStatus =
   | "blocked"
   | "skipped";
 
-/**
- * Structured payload for an operation trace event.
- */
+/** 一条操作追踪事件的结构化载荷。 */
 export interface OperationTracePayload {
-  /** The operation key string identifying this operation. */
+  /** 标识本次操作的操作键。 */
   operationKey: string;
-  /** The pipeline stage where this event was emitted. */
+  /** 事件发出的阶段。 */
   stage: OperationTraceStage;
-  /** The status of the operation at this trace point. */
+  /** 该追踪点上的操作状态。 */
   status: OperationTraceStatus;
   /**
-   * Optional additional details.
-   * For compilation traces: includes fingerprint, semantic hash, compiler version.
-   * For submission traces: includes provider ID, remote job ID.
-   * For execution traces: includes attempt number, task ID.
-   * For recovery traces: includes remote state, poll count.
-   * For QC/gate traces: includes quality score, gate decision.
+   * 可选补充信息，按阶段不同：
+   * 编译阶段放 fingerprint、语义散列、编译器版本；提交阶段放 provider id、远端 job id；
+   * 执行阶段放尝试号、任务 id；恢复阶段放远端状态、轮询次数；QC/门阶段放质量分与门的结论。
    */
   details?: Record<string, unknown>;
-  /**
-   * Optional error information when status is "failed" or "blocked".
-   */
+  /** `status` 为 `failed` 或 `blocked` 时的错误信息，其他情况可为 `null`。 */
   error?: {
     code: string;
     message: string;
   } | null;
 }
 
-// ---------------------------------------------------------------------------
-// Trace event helpers
-// ---------------------------------------------------------------------------
+// ── 追踪事件辅助函数 ───────────────────────────────────────────────────────────────
 
 /**
- * Record an operation trace event via the audit system.
+ * 记录一条操作追踪事件。
  *
- * The event is attributed to the current audit trace (if one exists)
- * or recorded as a standalone "operation_trace" event.
- *
- * @param context - The operation context (actor, source, operationId)
- * @param payload - The operation trace event payload
+ * 事件归到当前审计 trace（如果有），否则作为独立的 `operation_trace` 记录；不做去重，
+ * 同一阶段多次调用会写多条。
  */
 export function traceOperationEvent(
   context: OperationContext,
@@ -115,8 +101,8 @@ export function traceOperationEvent(
 }
 
 /**
- * Trace a compilation event. Called when an operation is compiled into a
- * PreparedInvocation.
+ * 追踪一次编译事件：操作被编译成 `PreparedInvocation` 时调用。
+ * `compilerVersion` 缺省填 3（当前编译器版本），便于按版本筛历史记录。
  */
 export function traceCompileEvent(
   context: OperationContext,
@@ -135,9 +121,7 @@ export function traceCompileEvent(
   });
 }
 
-/**
- * Trace a submission event. Called when an operation is submitted to a provider.
- */
+/** 追踪一次提交事件：操作提交给 provider 时调用。 */
 export function traceSubmitEvent(
   context: OperationContext,
   operationKey: string,
@@ -152,9 +136,7 @@ export function traceSubmitEvent(
   });
 }
 
-/**
- * Trace an execution event. Called when an operation enters/exits execution.
- */
+/** 追踪一次执行事件：操作进入或离开执行时调用。 */
 export function traceExecuteEvent(
   context: OperationContext,
   operationKey: string,
@@ -169,9 +151,7 @@ export function traceExecuteEvent(
   });
 }
 
-/**
- * Trace a recovery event. Called when a remote operation is recovered.
- */
+/** 追踪一次恢复事件：回查远端操作状态时调用。 */
 export function traceRecoveryEvent(
   context: OperationContext,
   operationKey: string,
@@ -191,9 +171,7 @@ export function traceRecoveryEvent(
   });
 }
 
-/**
- * Trace a QC/quality gate event. Called when quality assessment runs.
- */
+/** 追踪一次 QC/质量门事件：质量评估跑完时调用。 */
 export function traceQCEvent(
   context: OperationContext,
   operationKey: string,
@@ -209,8 +187,8 @@ export function traceQCEvent(
 }
 
 /**
- * Trace a submission_unknown event. Called when a provider accepts a submission
- * but does not return a remote job ID.
+ * 追踪一次 `submission_unknown`：provider 收下了提交但没回远端 job id 时调用。
+ * 这种状态只能靠后续恢复阶段回查定论，所以单独一条事件，不要写成 succeeded 或 failed。
  */
 export function traceSubmissionUnknownEvent(
   context: OperationContext,

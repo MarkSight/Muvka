@@ -1,3 +1,15 @@
+/**
+ * 项目记忆面板：会话归档检索 + 上下文钉（pin）管理，挂在「设置 → 记忆」里。
+ *
+ * 数据通道：两个只读 query 与三个 mutation 全部打 `/api/projects/<项目 id>/agent-memory`
+ * （`resource=archive` / `resource=pins`），不碰转写内容、不回填下一轮上下文。
+ * 边界：本组件不是 i18n owner，文案由嵌入方通过 `CONTEXT_RECALL_CONTROLS_I18N_KEYS` 注入；
+ * 归档正文的生成与元数据维护在 `lib/server/agentArchive.ts`。
+ * 渲染状态：loading、empty、error、permission_denied（`unauthorized`/`forbidden` 单独提示）；
+ * 归档区还有「已分页但本页为空」的常态。
+ * 不变量：归档条目不可读是正常结果（`availability: "unavailable"` 加原因码），不是错误；
+ * 列表只在「非加载中且无错误」时渲染，避免错误提示下面还挂着过期条目。
+ */
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -5,9 +17,10 @@ import { Loader2 } from "lucide-react";
 import { useState } from "react";
 
 /**
- * The locale owner supplies these labels when this independent control surface
- * is embedded. Keeping that mapping at the wiring boundary prevents a second
- * dictionary owner and makes project memory distinct from archive content.
+ * 组件用到的字典键名，交给嵌入方（设置 → 记忆）映射成实际文案。
+ *
+ * 把这份映射留在接线边界，是为了不出现第二个字典 owner，也让「项目记忆」与「归档内容」
+ * 在文案上能分开。
  */
 export const CONTEXT_RECALL_CONTROLS_I18N_KEYS = {
   projectMemory: "agentMemoryProjectMemory",
@@ -33,6 +46,7 @@ export const CONTEXT_RECALL_CONTROLS_I18N_KEYS = {
   recallUnavailableCount: "agentMemoryRecallUnavailableCount",
 } as const;
 
+/** 嵌入方要提供的文案集合；字段与 {@link CONTEXT_RECALL_CONTROLS_I18N_KEYS} 的键一一对应。 */
 export interface ContextRecallControlsLabels {
   projectMemory: string;
   archivedConversation: string;
@@ -64,6 +78,9 @@ export interface ContextRecallControlsLabels {
   updatePin: string;
 }
 
+/**
+ * 归档 chunk 不可读的原因码；由服务端探测给出，只影响提示文案，不影响列表是否展示。
+ */
 type ArchiveUnavailableReason =
   | "metadata_missing"
   | "invalid_reference"
@@ -75,23 +92,33 @@ type ArchiveUnavailableReason =
   | "session_unavailable";
 
 interface ArchiveChunk {
+  /** 归档条目的稳定标识，形如 `<会话 id>:<chunk 下标>`。 */
   chunkId: string;
+  /** chunk 在会话分段数组里的下标。 */
   chunkIndex: number;
   sessionId: string;
+  /** 会话标题，服务端已做本地路径脱敏。 */
   sessionTitle: string;
+  /** chunk 主题文本，元数据缺失时是空串（不是 null）。 */
   topics: string;
+  /** 归档时间，Unix 毫秒；元数据缺失时退回会话的更新时间。 */
   createdAt: number;
+  /** `unavailable` 只表示文件此刻读不到，条目本身仍然有效。 */
   availability: "available" | "unavailable";
   unavailableReason?: ArchiveUnavailableReason;
+  /** 搜索视图下的命中片段；列表视图一般没有。 */
   snippet?: string;
 }
 
 interface ArchivePage {
   items: ArchiveChunk[];
+  /** 本页起始偏移，单位条。 */
   offset: number;
+  /** 本页请求的条数上限，翻页步长就是它。 */
   limit: number;
   total: number;
   hasMore: boolean;
+  /** 下一页偏移；null 表示没有下一页（也可能是服务端没给）。 */
   nextOffset: number | null;
 }
 
@@ -100,14 +127,18 @@ interface ArchiveRead {
   chunkIndex: number;
   availability: "available" | "unavailable";
   unavailableReason?: ArchiveUnavailableReason;
+  /** 正文，仅在 `available` 时有值。 */
   content?: string;
+  /** 正文超过服务端上限被截断；界面上没有额外提示，按已读全文展示。 */
   truncated?: boolean;
 }
 
 interface ContextPin {
   id: string;
   messageId: string;
+  /** false 表示钉还在但已停用，不进下一轮的召回集合。 */
   enabled: boolean;
+  /** 召回时的排序权重，从 0 起，越小越靠前。 */
   order: number;
   message: { state: "available"; content: string } | { state: "unavailable" };
 }
@@ -116,17 +147,30 @@ interface Page<T> {
   items: T[];
 }
 
+/** 本轮召回被截断/不可用的条数，用于在面板上给出提示。 */
 export interface RecallCounts {
   truncatedCount: number;
   unavailableCount: number;
 }
 
+/**
+ * 带稳定错误码的请求失败；`code` 直接来自响应体的 `error` 字段（如 `unauthorized`、`version_conflict`）。
+ *
+ * 这类面板不复用 `lib/api` 的 `api()`，就是因为要把错误码（必要时还有 `details`）留成字段，
+ * 而不是埋在 message 里。
+ */
 class ContextRecallRequestError extends Error {
   constructor(readonly code: string) {
     super(code);
   }
 }
 
+/**
+ * 打一次 agent-memory 请求并解出 JSON。
+ *
+ * 非 2xx 时抛 {@link ContextRecallRequestError}，code 取响应体的 `error`，缺失时用 `request_failed`。
+ * 调用方据此区分「没权限」和一般失败；网络层异常原样抛出。
+ */
 async function request<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init ?? {};
   const response = await fetch(path, {
@@ -139,12 +183,19 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown })
   return data;
 }
 
+/** 权限类错误单独提示：这不是数据问题，重试也没用。 */
 function isPermissionDenied(error: unknown): boolean {
   return (
     error instanceof ContextRecallRequestError && ["unauthorized", "forbidden"].includes(error.code)
   );
 }
 
+/**
+ * 把不可读原因码折成一条文案。
+ *
+ * 多种原因共用「文件不可读」这句话：对用户来说它们没有可行动的区别。未知原因码走默认文案，
+ * 因此服务端新增原因码不会渲染出空字符串。
+ */
 function unavailableLabel(labels: ContextRecallControlsLabels, reason?: ArchiveUnavailableReason) {
   switch (reason) {
     case "metadata_missing":
@@ -164,6 +215,11 @@ function unavailableLabel(labels: ContextRecallControlsLabels, reason?: ArchiveU
   }
 }
 
+/**
+ * 统一的 loading / permission_denied / error / empty 提示块，四个状态都满足时返回 null。
+ *
+ * 判定顺序固定：加载中优先于错误（避免先闪一下错误），权限错误优先于一般错误，错误优先于空态。
+ */
 function RequestState({
   loading,
   error,
@@ -194,8 +250,10 @@ function RequestState({
 }
 
 /**
- * A project-scoped control surface. It only calls the agent-memory API; it does
- * not own transcript wiring, turn-context construction, or archive storage.
+ * 项目范围内的记忆控制面板，只调 agent-memory 接口；转写接线、轮次上下文组装与归档存储都不归它。
+ *
+ * `sessionId` 决定钉的可见范围（钉挂在消息上，必须给具体会话）；`recall` 由嵌入方传入本轮召回统计，
+ * 缺省时不显示统计块。
  */
 export function ContextRecallControls({
   projectId,
@@ -214,6 +272,7 @@ export function ContextRecallControls({
   const [archiveOffset, setArchiveOffset] = useState(0);
   const [read, setRead] = useState<ArchiveRead | null>(null);
   const memoryPath = `/api/projects/${projectId}/agent-memory`;
+  // 归档键带查询词与偏移：不同页与不同搜索词各自成缓存，翻回来不用重取。
   const archiveKey = ["agent-memory-archive", projectId, appliedQuery, archiveOffset] as const;
   const pinsKey = ["agent-memory-pins", projectId, sessionId] as const;
   const archive = useQuery({
@@ -256,6 +315,7 @@ export function ContextRecallControls({
   });
   const archiveError = archive.error ?? readArchive.error;
   const pinsError = pins.error ?? pinUpdate.error ?? pinDelete.error;
+  // 加载中或有错误都不渲染列表/分页，避免在错误提示下继续显示旧一页。
   const archiveBlocked = archive.isLoading || readArchive.isPending || Boolean(archiveError);
   const pinsBlocked = pins.isLoading || Boolean(pinsError);
 
@@ -298,6 +358,7 @@ export function ContextRecallControls({
                       aria-label={labels.updatePin}
                       disabled={pinUpdate.isPending}
                       onChange={(event) => {
+                        // 只在输入是合法非负整数时提交，避免清空输入框的中间态发出 `NaN` 排序值。
                         const order = Number(event.target.value);
                         if (Number.isInteger(order) && order >= 0)
                           pinUpdate.mutate({ pinId: pin.id, order });
@@ -352,6 +413,7 @@ export function ContextRecallControls({
           className="flex gap-2"
           onSubmit={(event) => {
             event.preventDefault();
+            // 应用搜索词时回到第一页并丢掉已读正文，否则会停在旧结果的第二页。
             setAppliedQuery(draftQuery.trim());
             setArchiveOffset(0);
             setRead(null);
@@ -429,6 +491,7 @@ export function ContextRecallControls({
               disabled={archive.data.offset === 0}
               onClick={() => {
                 setRead(null);
+                // 往回翻用当前偏移减一页步长，夹在 0 以上；服务端不提供上一页偏移。
                 setArchiveOffset(Math.max(0, archive.data.offset - archive.data.limit));
               }}
             >

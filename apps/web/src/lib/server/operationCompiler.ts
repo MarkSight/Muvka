@@ -1,21 +1,22 @@
-import { deepFreeze } from "./operationBinding";
 /**
- * OC — operation compiler: freezes all inputs before sending to a provider
- * (D-004).
+ * 操作编译器：把一次操作的全部输入冻结成 `PreparedInvocation`，之后执行器照这份载荷发出去。
  *
- * The compile pipeline (D-004.1):
- *   1. Collect business semantics / reference revisions
- *   2. Freeze the execution model binding
- *   3. Apply capability constraints to the input plan
- *   4. Format prompts using the model-specific formatter
- *   5. Schema and semantic validation
- *   6. Save PreparedInvocation
- *   7. Send the same prepared payload
- *
- * Steps 1-6 are deterministic pure functions; step 7 belongs to the executor.
+ * 编译流水线（设计文档 D-004.1）：
+ *   1. 收集业务语义与引用修订号
+ *   2. 冻结执行模型绑定
+ *   3. 把能力约束应用到输入计划
+ *   4. 用模型专属格式化器拼提示词
+ *   5. schema 与语义校验
+ *   6. 保存 `PreparedInvocation`
+ *   7. 发送同一份已备好的载荷
+ * 第 1～6 步都是确定性的纯函数，第 7 步归执行器；本模块不读库、不发请求。
+ * 不变量：同一输入必得同一 `fingerprint`（指纹用于缓存、幂等与结果比对），但 `preparedId`
+ * 每次都不同——需要标识时用指纹，不要用 id 做去重键。
  *
  * @see docs/designs/2026-09-07-模型工作流节点架构设计.md §D-004
  */
+
+import { deepFreeze } from "./operationBinding";
 
 import { createHash, randomUUID } from "node:crypto";
 import type { ProductionResult } from "@markartland/shared/creativePlan";
@@ -29,90 +30,75 @@ import { PreparedInvocationSchema } from "@markartland/shared/operationNode";
 import type { MaterialRef } from "@markartland/shared/productionMedia";
 import { canonicalSnapshotJson, defaultStableHash } from "@markartland/shared/productionMedia";
 
-// ---------------------------------------------------------------------------
-// Compile input
-// ---------------------------------------------------------------------------
+// ── 编译输入 ───────────────────────────────────────────────────────────────────
 
 /**
- * All inputs needed to compile one operation into a frozen PreparedInvocation.
+ * 编译一次操作所需的全部输入。
  *
- * Every field that influences the output must be provided; the compiler does
- * not reach into the database or into other services.
- *
- * Native audio+video operations (H3/Seedance combined generation) share this
- * input structure. Audio references are carried via `materialRefs` entries
- * with `semanticRole: "audio_reference"` or `semanticRole: "video_reference"`
- * and populating the associated `audioTrackRef` field for audio-track-bearing
- * video references. Standalone audio materials (reference audio clips) are
- * handled alongside image/video materials in the resolution step.
+ * 凡影响输出的字段都必须显式传入；编译器不查库、不调其他服务。原生音画操作（H3/Seedance
+ * 合并生成）共用这套结构：音频引用由 `materialRefs` 里 `semanticRole` 为 `audio_reference` 的
+ * 条目携带，从视频参考里提取的音轨用 `video_reference_audio_track` 角色。字段以
+ * `MaterialRefSchema` 为准（`.strict()`，没有 `audioTrackRef`），独立的参考音频素材与图片、
+ * 视频素材一起在解析步骤里处理。
  */
 export interface CompileInput {
-  /** The operation node being compiled. */
+  /** 被编译的操作节点。 */
   node: OperationNode;
-  /** The resolved deployment binding to use (must already be validated). */
+  /** 已解析并校验过的部署绑定；编译器不再重复校验。 */
   binding: DeploymentBinding;
-  /**
-   * The target object this operation produces for
-   * (storyboard, asset, track, etc.).
-   */
+  /** 本次操作产出的目标对象（分镜、资产、轨道等）。 */
   target: {
     kind: string;
     id: string;
     revision: number;
   };
-  /** The prompt text to send to the provider. */
+  /** 要发给 provider 的提示词正文。 */
   promptText: string;
-  /** Optional negative prompt text. */
+  /** 可选的负向提示词。 */
   negativePromptText?: string;
-  /** User edits applied to the prompt — these are never overwritten. */
+  /** 用户对提示词的改动；编译器不会覆盖它。 */
   userEdits?: string;
-  /** The BCP-47 content locale. */
+  /** 内容语言，BCP-47 标签。 */
   contentLocale?: string;
   /**
-   * Hash of the semantic intent document revision this compilation is based
-   * on. This is the anchor for intent-level caching.
+   * 本次编译依据的语义意图文档修订号散列，是意图级缓存的锚点。
    */
   semanticRevisionHash: string;
   /**
-   * Material references to include in the invocation. These are resolved
-   * and deduplicated during compilation.
+   * 要带进调用的素材引用；编译过程中会去重（去重键含 `materialId`、`revision`、
+   * `semanticRole`、`order` 四项）。
    *
-   * For native audio+video operations, audio references use the
-   * `audio_reference` role; video references with embedded audio tracks
-   * populate the `audioTrackRef` field. The compiler ensures all audio
-   * materials are resolved alongside image and video materials so they
-   * are included in the material snapshot and fingerprint.
+   * 原生音画操作中音频引用用 `audio_reference` 角色，从视频参考里提取的音轨用
+   * `video_reference_audio_track` 角色。
+   * 编译器保证音频素材与图片/视频素材一起被解析，从而进入素材快照与指纹。
    */
   materialRefs?: MaterialRef[];
-  /** Arbitrary parameters for the target model/provider. */
+  /** 目标模型/provider 的任意参数。 */
   params?: Record<string, unknown>;
-  /** The attempt ID this compilation is for. */
+  /** 本次编译对应的尝试 id。 */
   attemptId: string;
   /**
-   * Whether this compilation is for a native audio+video combined generation
-   * (H3 FL2VA/Ref2VA or Seedance). When true, audio reference materials are
-   * required in the materialRefs for Ref2VA profiles.
+   * 是否为原生音画合并生成（H3 FL2VA/Ref2VA 或 Seedance）。为真时 Ref2VA 档位要求
+   * `materialRefs` 里必须有音频参考素材。
    */
   isNativeAudioVideo?: boolean;
 }
 
-// ---------------------------------------------------------------------------
-// compileOperation
-// ---------------------------------------------------------------------------
+// ── compileOperation ───────────────────────────────────────────────────────
 
 /**
- * Compile an operation into a frozen PreparedInvocation.
+ * 把一次操作编译成冻结的 `PreparedInvocation`。
  *
- * The pipeline:
- * 1. Resolve material references from the target and input
- * 2. Build a material snapshot with content hashes and ordering
- * 3. Build the prompt payload including user edits
- * 4. Build the model binding snapshot
- * 5. Generate a deterministic fingerprint covering all inputs
- * 6. Validate the resulting PreparedInvocation against its schema
+ * 本函数内部的步骤：
+ * 1. 从目标与输入里解析素材引用
+ * 2. 组装带内容散列与顺序的素材快照
+ * 3. 组装含用户改动的提示词载荷
+ * 4. 组装模型绑定快照
+ * 5. 生成覆盖全部输入的确定性指纹
+ * 6. 按 schema 校验结果
  *
- * Returns a `ProductionResult` — either the frozen `PreparedInvocation` or
- * an error describing what failed during compilation.
+ * 失败语义：只在校验失败时返回 `invalid_input`（`details.issues` 最多带前 10 条），其余情况
+ * 都返回冻结后的调用载荷。返回的是深冻结副本，调用方改它不会影响编译结果。
  */
 export function compileOperation(input: CompileInput): ProductionResult<PreparedInvocation> {
   const {
@@ -130,31 +116,29 @@ export function compileOperation(input: CompileInput): ProductionResult<Prepared
     isNativeAudioVideo,
   } = input;
 
-  // ---- 1. Resolve material references ----
-  // Audio materials (audio_reference role, or video_reference with audioTrackRef)
-  // are resolved alongside image and video materials so they are included in
-  // the material snapshot and fingerprint.
+  // ---- 1. 解析素材引用 ----
+  // 音频素材（`audio_reference`、`video_reference_audio_track` 两种角色）与图片、视频素材
+  // 一起解析，才能进入素材快照与指纹。
   const resolvedMaterials = resolveMaterialInputs(target, materialRefs ?? []);
 
-  // ---- 2. Build material snapshot ----
+  // ---- 2. 组装素材快照 ----
   const materialSnapshot = resolvedMaterials.map((m, index) => ({
     materialId: m.materialId,
     contentHash: m.contentHash ?? "",
     order: m.order ?? index,
   }));
 
-  // ---- 3. Build prompt payload ----
+  // ---- 3. 组装提示词载荷 ----
   const promptPayload: Record<string, unknown> = {
     prompt: promptText,
     ...(negativePromptText ? { negativePrompt: negativePromptText } : {}),
     ...(userEdits ? { userEdits } : {}),
-    // Native audio+video flag is preserved in the prompt payload so the
-    // model-specific formatter can select the correct template (FL2VA, Ref2VA,
-    // Seedance text/reference, etc.).
+    // 原生音画标志留在提示词载荷里，模型专属格式化器据此选模板（FL2VA、Ref2VA、
+    // Seedance 文生/参考等）。
     ...(isNativeAudioVideo ? { isNativeAudioVideo: true } : {}),
   };
 
-  // ---- 4. Build model binding snapshot ----
+  // ---- 4. 组装模型绑定快照 ----
   const modelBindingSnapshot: Record<string, unknown> = {
     bindingId: binding.bindingId,
     variantId: binding.variantId,
@@ -166,10 +150,9 @@ export function compileOperation(input: CompileInput): ProductionResult<Prepared
     reproducibility: binding.reproducibility,
   };
 
-  // ---- 5. Generate fingerprint ----
-  // The fingerprint now covers audio reference material hashes and the
-  // native audio+video flag so that changing audio inputs produces a
-  // different identity.
+  // ---- 5. 生成指纹 ----
+  // 指纹覆盖音频参考素材的散列与原生音画标志：音频输入变了，调用身份也要变，否则缓存会
+  // 把两次不同的生成当成同一次。
   const fingerprint = generateFingerprint({
     semanticRevisionHash,
     materialSnapshot,
@@ -183,7 +166,7 @@ export function compileOperation(input: CompileInput): ProductionResult<Prepared
     isNativeAudioVideo,
   });
 
-  // ---- 6. Assemble invocation ----
+  // ---- 6. 组装调用载荷 ----
   const preparedId = `prep_${randomUUID()}`;
   const nowMs = Date.now();
 
@@ -200,17 +183,16 @@ export function compileOperation(input: CompileInput): ProductionResult<Prepared
     targetSnapshot: { ...target },
     materialRefs: resolvedMaterials.map((ref) => ({ ...ref })),
     contentLocale: contentLocale ?? null,
-    // Compiler version 3 identifies this as the new pipeline (E04).
-    // Version 2 was the original D-004 compiler; version 3 adds native
-    // audio+video combined generation, audio material resolution, and
-    // audio fingerprint coverage.
+    // 编译器版本 3 对应 E04 新流水线：版本 2 是最初的 D-004 编译器，版本 3 增加了原生音画
+    // 合并生成、音频素材解析与音频指纹覆盖。老载荷按版本号区分。
     schemaVersion: 3,
     createdAtMs: nowMs,
   };
 
-  // ---- Validate against schema ----
+  // ---- 按 schema 校验 ----
   const parsed = PreparedInvocationSchema.safeParse(invocation);
   if (!parsed.success) {
+    // 只回传前 10 条 issue，避免把整份 zod 报错塞进错误详情
     return productionError("invalid_input", "prepared invocation schema validation failed", {
       details: {
         issues: parsed.error.issues.slice(0, 10).map((i) => ({
@@ -224,25 +206,17 @@ export function compileOperation(input: CompileInput): ProductionResult<Prepared
   return productionOk(deepFreeze(structuredClone(parsed.data)));
 }
 
-// ---------------------------------------------------------------------------
-// resolveMaterialInputs
-// ---------------------------------------------------------------------------
+// ── resolveMaterialInputs ──────────────────────────────────────────────────
 
 /**
- * Resolve material references from the target object.
+ * 解析并去重素材引用：去重键是 `materialId`、`revision`、`semanticRole`、`order` 四项的组合，
+ * 不是只按 `materialId`——同一素材的不同修订或不同语义角色各留一条，原始数组顺序保持不变。
+ * 音频引用（`audio_reference`）与从视频参考里提取的音轨（`video_reference_audio_track`）也在
+ * 这里一起解析；它们进入素材快照与指纹后，改音频输入会得到不同的调用身份。
  *
- * Deduplicates by `materialId` while preserving the original array order.
- * The target metadata is used for audit trail but does not filter materials.
+ * 入参 `target` 目前不参与计算，只在签名里保留位置。
  *
- * Audio references (semanticRole "audio_reference") and video references
- * carrying audio tracks (audioTrackRef populated) are resolved alongside
- * image and video materials. The full set of materials, including audio,
- * is included in the material snapshot and fingerprint so that changing
- * an audio reference produces a different invocation identity.
- *
- * @param target - The target object metadata (storyboard, asset, etc.)
- * @param materialRefs - The material references to resolve
- * @returns Deduplicated array of material references
+ * @param materialRefs 待解析的素材引用；空数组直接返回空数组
  */
 export function resolveMaterialInputs(
   target: CompileInput["target"],
@@ -264,17 +238,11 @@ export function resolveMaterialInputs(
 }
 
 /**
- * Filter material references to only audio-related entries.
+ * 只留下与音频有关的素材引用：独立音频片段（`semanticRole` 为 `audio_reference`）和视频引用
+ * 自带的音轨（`video_reference_audio_track`）。
+ * H3/Seedance 编译器用它把音频输入单独接进 provider 载荷，与图片/视频输入分开处理。
  *
- * Returns material refs that represent:
- * - Standalone audio clips (semanticRole === "audio_reference")
- * - A video reference's own audio track (semanticRole === "video_reference_audio_track")
- *
- * This is used by H3/Seedance compilers that need to wire audio inputs
- * into provider payloads separately from image/video inputs.
- *
- * @param materialRefs - Full list of material references
- * @returns Only the audio-related material references
+ * @param materialRefs 完整素材引用列表
  */
 export function resolveAudioMaterialRefs(materialRefs: MaterialRef[]): MaterialRef[] {
   return materialRefs.filter(
@@ -283,53 +251,42 @@ export function resolveAudioMaterialRefs(materialRefs: MaterialRef[]): MaterialR
   );
 }
 
-// ---------------------------------------------------------------------------
-// Fingerprint
-// ---------------------------------------------------------------------------
+// ── 指纹 ─────────────────────────────────────────────────────────────────────
 
+/** {@link generateFingerprint} 的输入；都是调用身份的一部分，任何一项变化都会换指纹。 */
 export interface FingerprintInput {
   nodeSnapshot?: OperationNode;
   targetSnapshot?: CompileInput["target"];
   materialRefs?: MaterialRef[];
-  /** Hash of the semantic intent document. */
+  /** 语义意图文档的散列。 */
   semanticRevisionHash: string;
-  /** Ordered material snapshots with content hashes. */
+  /** 带内容散列的有序素材快照。 */
   materialSnapshot: PreparedInvocation["materialSnapshot"];
-  /** Snapshot of the resolved model binding. */
+  /** 已解析模型绑定的快照。 */
   modelBindingSnapshot: Record<string, unknown>;
-  /** The prompt payload sent to the provider. */
+  /** 发给 provider 的提示词载荷。 */
   promptPayload: Record<string, unknown>;
-  /** BCP-47 content locale, or undefined. */
+  /** BCP-47 内容语言；缺省按 `null` 参与序列化。 */
   contentLocale?: string;
-  /** Additional model/provider parameters. */
+  /** 额外的模型/provider 参数。 */
   params?: Record<string, unknown>;
   /**
-   * Whether this compilation is for a native audio+video combined generation.
-   * When true, audio reference material hashes are included in the fingerprint.
-   * H3 (FL2VA/Ref2VA) and Seedance combined outputs are covered by this flag.
+   * 是否为原生音画合并生成。为真时音频参考素材的散列会计入指纹，H3（FL2VA/Ref2VA）与
+   * Seedance 合并输出都走这个标志。
    */
   isNativeAudioVideo?: boolean;
 }
 
 /**
- * Generate a deterministic fingerprint that covers every input that
- * affects the provider output.
+ * 生成覆盖全部影响 provider 输出的输入的确定性指纹。
  *
- * The fingerprint covers:
- * - Semantic revision hash (the intent document version)
- * - Material hashes and ordering (what media is sent), including audio
- *   reference materials for native audio+video generation
- * - Model binding identity (which model + deployment)
- * - Profile and compiler version stamps
- * - Prompt payload (the compiled text + user edits)
- * - Content locale and parameters
- * - Native audio+video flag and audio reference material hashes (E04)
+ * 覆盖范围：语义修订散列（意图文档版本）、素材散列与顺序（含原生音画的音频参考素材）、模型
+ * 绑定身份（模型 + 部署）、档位与编译器版本戳、提示词载荷（编译后的文本与用户改动）、内容
+ * 语言与参数、原生音画标志与音频参考素材散列（E04）。
+ * 序列化用本地 `stable` 递归排序对象键，再取 `node:crypto` 的 sha256；空值分别归一为
+ * `null`/`{}`/`undefined`，保证等价输入得到同一字符串。返回值是 `fp_` 前缀的十六进制摘要。
  *
- * Uses canonical JSON serialization (sorted keys, secrets stripped) and
- * the default stable hash from productionMedia.
- *
- * @param input - All fingerprint-relevant inputs
- * @returns A deterministic fingerprint string starting with "fp_"
+ * @param input 所有与指纹相关的输入
  */
 export function generateFingerprint(input: FingerprintInput): string {
   const {
@@ -353,9 +310,8 @@ export function generateFingerprint(input: FingerprintInput): string {
     return value;
   };
 
-  // Collect audio reference material hashes for fingerprint coverage.
-  // These are extracted from materialRefs entries with semanticRole
-  // "audio_reference" or "video_reference_audio_track".
+  // 收集音频参考素材的散列进指纹：取 `audio_reference` 与 `video_reference_audio_track`
+  // 两类角色上非空的 contentHash。
   const audioRefHashes = (input.materialRefs ?? [])
     .filter(
       (ref) =>
@@ -372,8 +328,7 @@ export function generateFingerprint(input: FingerprintInput): string {
       params: params ?? {},
       isNativeAudioVideo: isNativeAudioVideo === true ? true : undefined,
       audioRefHashes: audioRefHashes.length > 0 ? audioRefHashes : undefined,
-      // Compiler version 3 identifies this as the new E04 pipeline.
-      // Version 2 was the original D-004 compiler.
+      // 编译器版本 3 对应 E04 新流水线；版本 2 是最初的 D-004 编译器
       compilerVersion: 3,
     }),
   );

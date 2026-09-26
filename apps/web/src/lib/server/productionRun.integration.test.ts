@@ -1,3 +1,15 @@
+/**
+ * `productionRun` 全链路的集成用例：run 编排 → 任务中心 → worker → 交付。
+ *
+ * 边界：除 provider 提交与 `ffmpeg` 渲染外都走真实实现——真 SQLite（迁到最新 schema）、
+ * 真 `TaskCenter`、真 reconcile 与 worker 主体；provider 边界按用例替换 `fetch` 或注入服务。
+ * 时间控制：任务租约/心跳用 `now() - 60_000` 手工造过期，不对真实时钟做断言；生成物文件名带
+ * 计数与 `Date.now()` 只为避免碰撞，断言不依赖其取值。
+ * 后半的两组专项沿用原有分组名：「生产结果持久交接」验证 worker 先持久化结果再成功、
+ * reconciler 从权威结果推进；「取消贯通与远端 receipt」验证取消信号进服务、receipt 落库、
+ * 重试不重复提交、晚到结果不改回成功（`docs/ARCHITECTURE.md` 的恢复分支一节引用本组用例）。
+ */
+
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -61,8 +73,8 @@ function fixture() {
   db.insert(projects)
     .values({ id: "prj_run", userId: "usr_1", name: "runs", createdAt: 1, updatedAt: 1 })
     .run();
-  // A real enabled provider connection, like production — the worker resolves
-  // its deployment capability profile from this row (D-003 profile seam).
+  // 一条真实启用的 provider 连接，与线上一致：worker 从这一行解析部署能力档案
+  //（D-003 的 profile 接缝）
   db.insert(providerConfigs)
     .values({
       id: "pcf_comfyui_d003",
@@ -72,8 +84,8 @@ function fixture() {
       inputValues: { baseUrl: "http://127.0.0.1:8188" },
     })
     .run();
-  // D-004: production binds its comfy workflow through the admin's default
-  // video model binding — register the row and bind it explicitly.
+  // D-004：生产通过管理员的默认视频模型绑定找到 comfy workflow，
+  // 所以这里登记 workflow 行并显式绑定
   const workflow = createComfyWorkflowFile(db, {
     name: "Run Video Flow",
     kind: "video",
@@ -390,7 +402,7 @@ describe("production reconciler", () => {
     const first = reconcileRun(db, ctx, started.value.run.id);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
-    // prepare_materials is enqueued; generate_media waits on it
+    // 只入队 `prepare_materials`；`generate_media` 因上游未完成而阻塞
     expect(first.value.enqueued).toHaveLength(1);
     expect(first.value.enqueued[0]?.operationKey).toContain("prepare_materials");
     expect(first.value.blocked).toHaveLength(4);
@@ -485,7 +497,7 @@ describe("production reconciler", () => {
       expect(pausedReconcile.value.status).toBe("paused");
     }
 
-    // GET-only reads stay side-effect free: event count unchanged after reads
+    // 纯读路径不得有副作用：连读两次，事件条数不变
     const read = readRunView(db, started.value.run.id);
     expect(read.ok).toBe(true);
     const readAgain = readRunView(db, started.value.run.id);
@@ -509,8 +521,8 @@ describe("production reconciler", () => {
     const pending = reconciled.value.enqueued[0];
     if (!pending) throw new Error("no operation was enqueued");
 
-    // Simulate a process dying after TaskCenter committed its row but before
-    // the outbox marker was advanced. A second center must reuse that row.
+    // 模拟进程在 TaskCenter 落行之后、outbox 标记推进之前死亡：
+    // 换一个 TaskCenter 必须复用同一行，不重复建任务
     const centerA = new TaskCenter(db);
     const operation = db
       .select()
@@ -615,9 +627,7 @@ describe("production reconciler", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// D-003 生产结果持久交接：worker 先持久化后成功；reconciler 从权威结果推进
-// ---------------------------------------------------------------------------
+// ── D-003 生产结果持久交接：worker 先持久化后成功；reconciler 从权威结果推进 ──────
 
 describe("D-003 生产结果持久交接", () => {
   let dataDir = "";
@@ -632,8 +642,7 @@ describe("D-003 生产结果持久交接", () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  /** Real services except the provider boundary: generation and ffmpeg render
-   * are faked with real local files (no ffmpeg in this environment). */
+  /** 除 provider 边界外的真实服务：生成与 `ffmpeg` 渲染用本地假文件替代（环境里没有 ffmpeg）。 */
   function chainServices(db: ReturnType<typeof fixture>["db"]): ProductionServices {
     const real = createProductionWorkerServices(db, "prj_run");
     return {
@@ -686,9 +695,8 @@ describe("D-003 生产结果持久交接", () => {
     task: typeof tasks.$inferSelect & { __brand?: never };
   }
 
-  /** reconcile → [prepare?] → drain → run the registered worker body for the
-   * next stage. The callback runs right after reconcile (operation rows
-   * exist) with the pending stage identity — the planner snapshot hook. */
+  /** 推进一步：reconcile → [prepare?] → drain → 执行已注册的 worker 主体。
+   * `afterReconcile` 在 reconcile 之后、派发之前回调（此时操作行已存在），用来冻结 planner 快照。 */
   async function driveNextStage(
     db: ReturnType<typeof fixture>["db"],
     runId: string,
@@ -1038,10 +1046,8 @@ describe("D-003 生产结果持久交接", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// D-006 production 取消贯通与远端 receipt：signal 进服务、receipt 落库、
-// 重试不重复提交、晚到结果不改回成功
-// ---------------------------------------------------------------------------
+// ── D-006 production 取消贯通与远端 receipt：signal 进服务、receipt 落库、
+// 重试不重复提交、晚到结果不改回成功 ─────────────────────────────────────────
 
 describe("D-006 production 取消贯通与远端 receipt", () => {
   let dataDir = "";
@@ -1058,8 +1064,8 @@ describe("D-006 production 取消贯通与远端 receipt", () => {
 
   function makeVendorWorld(options: { pollSequence?: unknown[] } = {}) {
     const db = fixture().db;
-    // The vendor transport under test — drop the fixture's comfy connection so
-    // the capability profile resolves to the hailuo vendor path.
+    // 本组用例测的是 hailuo 这条外部通道：删掉 fixture 里的 comfy 连接，
+    // 让能力档案解析到 hailuo 分支
     db.delete(providerConfigs).where(eq(providerConfigs.providerId, "comfyui")).run();
     db.insert(providerConfigs)
       .values({
@@ -1070,8 +1076,8 @@ describe("D-006 production 取消贯通与远端 receipt", () => {
         inputValues: { apiKey: "test-key" },
       })
       .run();
-    // Anchor assets backing the frozen manifest references — the submit path
-    // resolves material locations against the project's asset rows.
+    // 冻结清单引用的锚点素材：提交路径要按项目资产行解析素材位置，
+    // 所以这些行必须真实存在
     for (const assetId of ["asset_char_mei", "asset_style_anime"]) {
       const imagePath = join(dataDir, `${assetId}.png`);
       writeFileSync(imagePath, Buffer.from(`png-${assetId}`));

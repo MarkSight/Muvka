@@ -44,7 +44,7 @@ function makeDb() {
       { id: "usr_b", name: "B", passwordHash: "h", locale: "en", createdAt: 1 },
     ])
     .run();
-  // usr_a's personal DeepSeek connection; usr_b has none.
+  // usr_a 的个人 DeepSeek 连接；usr_b 没有。
   db.insert(providerConfigs)
     .values({
       id: "pcf_a_deepseek",
@@ -55,7 +55,7 @@ function makeDb() {
       enabledModels: ["deepseek-v4-flash"],
     })
     .run();
-  // System-tier official connections (shared fallback for everyone).
+  // 系统层官方连接（所有人共享的回退）。
   db.insert(providerConfigs)
     .values([
       {
@@ -76,7 +76,7 @@ function makeDb() {
       },
     ])
     .run();
-  // Global default text binding on the official provider.
+  // 全局默认文本绑定指向官方 provider。
   db.insert(modelBindings)
     .values({
       id: "bnd_text",
@@ -87,7 +87,7 @@ function makeDb() {
       modelName: "custom",
     })
     .run();
-  // One project per user.
+  // 每个用户一个项目。
   db.$client
     .prepare("INSERT INTO projects (id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)")
     .run("prj_a", "usr_a", "A project", 1, 1);
@@ -137,14 +137,14 @@ describe("personal default model resolution (D-004)", () => {
 
     const source = ownerDefaultModelSource(db, "usr_a", "text");
     expect(source?.unavailable).toBe(true);
-    // The ref survives (status lights can render it)…
+    // 引用仍然存在（状态灯能渲染它）…
     expect(defaultModelRefForKind(db, "prj_a", "text")).toBe("deepseek::deepseek-v4-flash");
-    // …but a real call must fail with a stable error, never fall back.
+    // …但真实调用必须报稳定错误，绝不回退。
     expect(() => resolveTextLlm(db, "prj_a", "deepseek::deepseek-v4-flash")).toThrow(
       /connection_unavailable/,
     );
 
-    // Same semantics for media workers.
+    // 媒体 worker 同理。
     setPersonalModelDefault(db, "usr_a", {
       kind: "image",
       providerId: "generic-image",
@@ -164,7 +164,7 @@ describe("personal default model resolution (D-004)", () => {
       scope: "user",
     });
 
-    // usr_b has no personal deepseek connection and no default → global chain.
+    // usr_b 没有个人 deepseek 连接也没有默认绑定 → 走全局链。
     expect(defaultModelRefForKind(db, "prj_b", "text")).toBe("openai-compatible::custom");
   });
 
@@ -219,7 +219,7 @@ describe("personal default model resolution (D-004)", () => {
 
     clearPersonalModelDefault(db, "usr_a", "image");
     const fallback = resolveJobProvider(db, "prj_a", "image", null);
-    expect(fallback?.config.id).toBe("pcf_sys_image"); // only enabled image provider anyway
+    expect(fallback?.config.id).toBe("pcf_sys_image"); // 图片 provider 本来也只有这一个启用
   });
 
   it("accepts a manually registered model under the kind its definition declares", () => {
@@ -252,7 +252,7 @@ describe("personal default model resolution (D-004)", () => {
         userId: "usr_a",
         enabled: true,
         inputValues: { apiKey: "a-key", baseUrl: "https://a.example.test/v1" },
-        // `enabledModels` keeps its legacy bare-name semantics: no kind column.
+        // `enabledModels` 保留旧的裸模型名语义：没有 kind 列。
         enabledModels: ["manual-model"],
       })
       .run();
@@ -267,7 +267,7 @@ describe("personal default model resolution (D-004)", () => {
     ).not.toThrow();
     expect(ownerDefaultModelSource(db, "usr_a", "text")?.ref).toBe("personal_a::manual-model");
 
-    // The bare name is only legal for the kind the definition declares it under.
+    // 裸模型名只在定义声明的那个 kind 下合法。
     expect(() =>
       setPersonalModelDefault(db, "usr_a", {
         kind: "tts",
@@ -277,7 +277,7 @@ describe("personal default model resolution (D-004)", () => {
       }),
     ).toThrow(/model_not_available/);
 
-    // Another user cannot resolve this definition at all.
+    // 别的用户完全解析不到这个定义。
     expect(() =>
       setPersonalModelDefault(db, "usr_b", {
         kind: "text",

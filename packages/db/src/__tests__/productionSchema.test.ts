@@ -1,3 +1,16 @@
+/**
+ * 视听创作 run 的四张 production 表建表与迁移收敛守护。
+ *
+ * 守护的契约：全新库与旧库最终都得到 `production_runs`、`production_operations`、
+ * `production_events`、`production_budget_events`；冻结的唯一键不得放宽——
+ * (project_id, request_id, request_hash) 抓启动重复提交、
+ * (run_id, operation_key, attempt) 是逻辑操作身份、(run_id, seq) 是事件顺序、
+ * budget 的 `event_key` 全局唯一。重复跑迁移不改既有数据，也不动 `promo_batch_runs`。
+ *
+ * 为何用真库 insert 断言而不是读源码文本：唯一约束是否真的生效只有 SQLite 说了算，
+ * 读 `schema.ts` 只能看到声明，看不出迁移目录有没有把它建出来。
+ * 来源：D-025；docs/designs/2026-09-11-原生音画节点制作重塑.md。
+ */
 import { join } from "node:path";
 import {
   type MarkArtLandDb,
@@ -56,13 +69,12 @@ describe("production run schema", () => {
       "production_events",
       "production_operations",
       "production_runs",
-      // pre-existing scene workspace table that also matches the pattern
+      // 早于本功能存在的场景工作区表，名字也命中这个前缀
       "production_workspaces",
     ]);
 
-    // A database created before the feature converges through the same
-    // idempotent compat migration invoked by runMigrations — running the full
-    // sequence again must neither fail nor duplicate anything.
+    // 本功能之前建的库，靠 `runMigrations` 里同一条幂等兼容迁移收敛；
+    // 把整串迁移再跑一遍既不能报错，也不能多出表。
     const legacyDb = createDb(":memory:");
     runMigrations(legacyDb, migrationsFolder);
     runMigrations(legacyDb, migrationsFolder);
@@ -73,7 +85,7 @@ describe("production run schema", () => {
     const db = makeDb();
     const runId = insertRun(db);
 
-    // same requestId+requestHash for the same project → rejected
+    // 同项目内 requestId + requestHash 都相同 → 拒绝；重放既有 run 才是幂等的正解
     expect(() =>
       db
         .insert(productionRuns)
@@ -91,7 +103,7 @@ describe("production run schema", () => {
         .run(),
     ).toThrow();
 
-    // different content under a new requestId → fine
+    // 换了 requestId 就是另一次启动 → 允许
     expect(() =>
       db
         .insert(productionRuns)
@@ -109,7 +121,7 @@ describe("production run schema", () => {
         .run(),
     ).not.toThrow();
 
-    // (runId, operationKey, attempt) is the logical identity
+    // (runId, operationKey, attempt) 三者合起来才是逻辑身份
     db.insert(productionOperations)
       .values({
         id: "op_1",
@@ -135,7 +147,7 @@ describe("production run schema", () => {
         })
         .run(),
     ).toThrow();
-    // a second attempt of the same logical operation is allowed
+    // 同一个逻辑操作再开一次 attempt 是允许的
     expect(() =>
       db
         .insert(productionOperations)
@@ -151,7 +163,7 @@ describe("production run schema", () => {
         .run(),
     ).not.toThrow();
 
-    // (runId, seq) is unique
+    // (runId, seq) 唯一，事件流按 seq 排序
     db.insert(productionEvents)
       .values({
         id: "evt_1",
@@ -176,7 +188,7 @@ describe("production run schema", () => {
         .run(),
     ).toThrow();
 
-    // budget event keys are globally unique
+    // budget 事件的 event_key 全局唯一，跨 run 去重
     db.insert(productionBudgetEvents)
       .values({
         id: "bud_1",
@@ -242,7 +254,7 @@ describe("production run schema", () => {
       })
       .run();
 
-    // a historical promo batch row that must survive untouched
+    // 一条历史 promo 批次行，重跑迁移必须原样保留
     db.$client
       .prepare(
         "INSERT INTO promo_batch_runs (id, project_id, name, params, state, stop_requested, created_at, updated_at) VALUES ('batch_old', 'proj_run', 'legacy', '{}', 'pending', 0, 123, 456)",
@@ -272,7 +284,7 @@ describe("production run schema", () => {
 
   it("does not fabricate approval/hash values for legacy rows", () => {
     const db = makeDb();
-    // insert a legacy-shaped task row through raw SQL as an old build would
+    // 按旧版本建表时的列形状裸 SQL 插一行 task
     db.$client
       .prepare(
         "INSERT INTO tasks (id, project_id, type, state, created_at) VALUES ('task_old', 'proj_run', 'video_generation', 'succeeded', 1)",
@@ -284,7 +296,7 @@ describe("production run schema", () => {
       unknown
     >;
     expect(row.state).toBe("succeeded");
-    // the compat migrations add no run columns to old tables
+    // 兼容迁移不给旧表补 run 相关列
     const taskColumns = (
       db.$client.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]
     ).map((column) => column.name);

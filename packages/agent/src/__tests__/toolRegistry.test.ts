@@ -1,3 +1,21 @@
+/**
+ * 工具注册表（`ToolRegistry`）的契约测试：序列化可见性、参数/上下文校验、审批凭证与工作流拦截。
+ *
+ * 三条契约线：
+ *   1. 可见性：`serialize` 的输出顺序稳定（同一输入同一 JSON，是缓存前缀命中的前提）；
+ *      `request_user_feedback` 恒可见；`write_storyboard_rows` 这类重型工具只在技能策略显式允许时出现。
+ *   2. 执行入口：未知工具、参数不合 schema、上下文不合 schema 都返回 `{ error }` 结构而不抛；
+ *      agent 建任务入口还对任务类型（`wrong_entrypoint`/`legacy_task_type`/`disabled_task_type`）
+ *      与工作流路由（`workflow_task_wrong_stage`/`workflow_prerequisite_missing`）做前置拦截，
+ *      拦截发生时宿主的 `createTask`/`write` 不得被调用。
+ *   3. 审批：破坏性动作要求绑定调用上下文的凭证；拒绝、失效、过期、重放、参数被改、签名不符
+ *      分别映射到固定的 `approval_*` 错误码，且都不执行副作用。
+ * fixture 说明：审批时钟固定在 2026-07-05T00:00:00.000Z；凭证 `expiresAt` 用 1783209900000
+ * （2026-07-05T00:05:00Z，未过期）与 1783209599000（前 1 秒，已过期）区分两种情况；
+ * 凭证里的参数哈希由 `toolApprovalArgsHash` 现算，保证与调用参数同源。
+ * 设计来源：`docs/designs/2026-07-10-项目安全审计与修复规划.md`（D-009 审批）与
+ * `docs/fixlog/20260623-agent生成任务类型错误.md`（派生资产任务类型回归）。
+ */
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -14,6 +32,7 @@ import type {
 } from "../types.js";
 import { resolveWorkflowIntent } from "../workflowPolicy.js";
 
+/** 最小 `ProjectStateAccess`：各方法返回固定成功值；要观察调用的用例自行覆盖对应方法。 */
 function state(): ProjectStateAccess {
   return {
     read: async () => null,
@@ -26,6 +45,7 @@ function state(): ProjectStateAccess {
   };
 }
 
+/** 基础上下文：固定 project/session id，不带动审批字段（走 legacy 路径）。 */
 function context(): ToolContext {
   return {
     projectId: "project-1",
@@ -36,6 +56,7 @@ function context(): ToolContext {
   };
 }
 
+/** 两个普通读写工具的最小注册表；序列化顺序就是这里的注册顺序。 */
 function registry(): ToolRegistry {
   const registry = new ToolRegistry();
   registry.register({
@@ -56,6 +77,7 @@ function registry(): ToolRegistry {
 const APPROVAL_SECRET = "test-approval-secret";
 const APPROVAL_ARGS = { kind: "story", data: { title: "demo" } };
 
+/** 带审批的上下文：HMAC 密钥固定，`now` 冻结在 2026-07-05T00:00:00.000Z。 */
 function approvalContext(): ToolContext {
   return {
     ...context(),
@@ -68,6 +90,7 @@ function approvalContext(): ToolContext {
   };
 }
 
+/** 造一条已签名凭证：默认 approved 且与 `approvalContext`、`APPROVAL_ARGS` 同上下文。 */
 function approvalCredential(
   overrides: Partial<ToolApprovalCredential> & { status?: ToolApprovalCredentialStatus } = {},
 ): ToolApprovalCredential {
@@ -89,6 +112,7 @@ function approvalCredential(
   );
 }
 
+/** 一个声明了审批要求的工具；`calls` 用来证明副作用有没有发生。 */
 function approvalRegistry(calls: unknown[]): ToolRegistry {
   const registry = new ToolRegistry();
   registry.register({
@@ -131,39 +155,39 @@ describe("ToolRegistry catalog", () => {
   });
 
   it("keeps request_user_feedback available under a restrictive skill policy", () => {
-    // Regression: a skill with allowed-tools [invoke_skill] used to strip
-    // request_user_feedback, so the agent (told to ask via it) called an
-    // unavailable tool and the turn died with "unavailable tool".
+    // 回归：技能允许工具只有 `invoke_skill` 时曾把 request_user_feedback 一起滤掉，
+    // 而系统提示又要求模型用它提问，模型于是调用了一个不在序列化集合里的工具，
+    // 整轮以「工具不可用」失败收场。
     const names = buildAgentToolRegistry()
       .serialize({ allowed: ["read_project_state"] })
       .map((tool) => tool.name);
-    expect(names).toContain("request_user_feedback"); // always available
-    expect(names).toContain("read_project_state"); // explicitly allowed
-    expect(names).not.toContain("write_project_state"); // still filtered out
+    expect(names).toContain("request_user_feedback"); // 恒可见，不受技能策略过滤
+    expect(names).toContain("read_project_state"); // 策略显式允许
+    expect(names).not.toContain("write_project_state"); // 仍被过滤掉
   });
 
   it("hides skill-scoped write_storyboard_rows from the base prefix, shows it only when allowed", () => {
     const registry = buildAgentToolRegistry();
 
-    // Base agent (no skill policy): the heavy structured-write tool must NOT
-    // enter the cached frozen prefix.
+    // 基础 agent（无技能策略）：重型结构化写入工具不得进入被缓存的冻结前缀，
+    // 否则前缀会随技能策略漂移，缓存命中率掉下来。
     const base = registry.serialize().map((tool) => tool.name);
     expect(base).not.toContain("write_storyboard_rows");
-    expect(base).toContain("write_project_state"); // ordinary tools still present
+    expect(base).toContain("write_project_state"); // 普通工具照常在列
 
-    // A skill that does not allow it: still hidden.
+    // 技能没有允许它：仍然隐藏。
     const otherSkill = registry
       .serialize({ allowed: ["read_project_state"] })
       .map((tool) => tool.name);
     expect(otherSkill).not.toContain("write_storyboard_rows");
 
-    // The storyboard skill explicitly allows it: now surfaced.
+    // 分镜技能显式允许它：这时才露面。
     const storyboardSkill = registry
       .serialize({ allowed: ["read_project_state", "write_storyboard_rows"] })
       .map((tool) => tool.name);
     expect(storyboardSkill).toContain("write_storyboard_rows");
 
-    // It is still registered/executable and a valid policy name.
+    // 它仍在注册表里可执行，也是合法的策略名。
     expect(registry.get("write_storyboard_rows")).toBeDefined();
     expect(registry.validatePolicy({ allowed: ["write_storyboard_rows"] }).valid).toBe(true);
   });

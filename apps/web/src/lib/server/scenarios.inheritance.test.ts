@@ -4,9 +4,14 @@ import { describe, expect, it } from "vitest";
 import { checkProviderPrerequisites, resolveInheritance, saveScenarioConfig } from "./scenarios.js";
 
 /**
- * Phase 3 regression tests: scenario inheritance resolution.
+ * 场景继承解析的回归测试。
+ *
+ * 守护的契约：`resolveInheritance` 把子场景的空集合、空字符串与 null 字段从父场景继承，非空字段
+ * 用子场景自己的值；`skills` 取各级并集，`rolePrompt` 取最近的非 null 祖先；解析后 `extends` 为
+ * null；环形继承和找不到父场景都抛错。
  */
 
+/** 继承用例的父场景 fixture：集合字段都非空，子场景留空时才看得出继承的是谁。 */
 const BASE_SCENARIO: ScenarioConfigInput = {
   id: "base_scenario",
   name: "Base Scenario",
@@ -68,12 +73,12 @@ describe("resolveInheritance", () => {
       icon: "star",
       published: false,
       entryStageId: "start",
-      stages: [], // empty → inherit from base
+      stages: [], // 空集合 → 从父继承
       skills: ["skill_c"],
-      rolePrompt: null, // null → inherit from base
-      objectGraph: { objects: [], relations: [] }, // empty → inherit
-      stageGraph: { nodes: [], edges: [] }, // empty → inherit
-      capabilityBindings: [], // empty → inherit
+      rolePrompt: null, // null → 从父继承
+      objectGraph: { objects: [], relations: [] }, // 空 → 继承
+      stageGraph: { nodes: [], edges: [] }, // 空 → 继承
+      capabilityBindings: [], // 空 → 继承
       reviewGates: [],
       customObjects: [],
       extends: "base_scenario",
@@ -85,27 +90,27 @@ describe("resolveInheritance", () => {
     ]);
     const result = resolveInheritance(child, configs);
 
-    // Identity from child
+    // 身份字段取子场景的
     expect(result.id).toBe("child_scenario");
     expect(result.name).toBe("Child");
     expect(result.icon).toBe("star");
     expect(result.published).toBe(false);
 
-    // Inherited from base (child was empty)
+    // 从父继承（子场景为空）
     expect(result.stages).toEqual([{ id: "novel", panel: true }]);
     expect(result.objectGraph.objects).toEqual(["project", "document"]);
     expect(result.stageGraph.nodes).toHaveLength(1);
     expect(result.capabilityBindings).toHaveLength(1);
 
-    // Skills: union of base + child
+    // skills 取父与子的并集
     expect(result.skills).toContain("skill_a");
     expect(result.skills).toContain("skill_b");
     expect(result.skills).toContain("skill_c");
 
-    // RolePrompt: inherited from base (child was null)
+    // rolePrompt 从父继承（子的为 null）
     expect(result.rolePrompt).toBe("You are a base assistant.");
 
-    // Resolved extends is null
+    // 解析后 extends 为 null
     expect(result.extends).toBeNull();
   });
 
@@ -149,7 +154,7 @@ describe("resolveInheritance", () => {
     ]);
     const result = resolveInheritance(child, configs);
 
-    // Child values used (non-empty)
+    // 子场景的字段非空，用自己的值
     expect(result.stages).toEqual([{ id: "asset", panel: false }]);
     expect(result.objectGraph.objects).toEqual(["custom_obj"]);
     expect(result.stageGraph.nodes[0]!.id).toBe("custom_start");
@@ -206,15 +211,15 @@ describe("resolveInheritance", () => {
     ]);
     const result = resolveInheritance(child, configs);
 
-    // Skills: union of all three levels
+    // skills 取三层并集
     expect(result.skills).toContain("gp_skill");
     expect(result.skills).toContain("parent_skill");
     expect(result.skills).toContain("child_skill");
 
-    // RolePrompt: inherited from grandparent (parent and child are null)
+    // rolePrompt 从祖父继承（父与子都是 null）
     expect(result.rolePrompt).toBe("Grandparent prompt");
 
-    // Stages: inherited from grandparent
+    // stages 从祖父继承
     expect(result.stages).toEqual([{ id: "novel", panel: true }]);
   });
 
@@ -285,7 +290,7 @@ describe("checkProviderPrerequisites (Phase 4.1)", () => {
   it("returns empty array when scenario has no requiredProviders", () => {
     const db = createDb(":memory:");
     runMigrations(db);
-    // comic_drama builtin has no requiredProviders
+    // 内置 comic_drama 没有 requiredProviders
     const missing = checkProviderPrerequisites(db, "comic_drama", new Set(["text", "image"]));
     expect(missing).toEqual([]);
   });
@@ -293,7 +298,7 @@ describe("checkProviderPrerequisites (Phase 4.1)", () => {
   it("returns empty array when all required providers are configured", () => {
     const db = createDb(":memory:");
     runMigrations(db);
-    // Save a scenario with requiredProviders
+    // 存一个带 requiredProviders 的场景
     const config: ScenarioConfigInput = {
       id: "test_scenario",
       name: "Test",

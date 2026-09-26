@@ -1,3 +1,13 @@
+/**
+ * 运行中的创作决策：以「先 `decision_requested`、后 `decision_resolved`」两条事件记录一次拍板。
+ *
+ * 事件日志是唯一事实来源，读取时由事件投影出最新答案；旧事件与旧答案永不覆盖。
+ * 工具权限与 agent 会话刻意不参与这套模型。
+ * 解析决策必须带服务端认证过的用户身份：它由 HTTP/agent 适配层通过操作上下文带外传入，
+ * 模型自己给的 `answeredBy` 只用来跟这个身份比对，不作数。
+ * 隔离：按 `context.projectId` 校验 `runId` 归属，跨项目一律 `not_found`。
+ */
+
 import { createHash } from "node:crypto";
 import { type MarkArtLandDb, productionEvents, productionRuns } from "@markartland/db";
 import {
@@ -16,43 +26,43 @@ import {
 } from "./dataObjects/contracts";
 import { appendRunEvent } from "./dataObjects/productionRunCommands";
 
-/**
- * E-02 — durable creative decisions for a production run.
- *
- * A decision is represented by a `decision_requested` fact followed by one
- * `decision_resolved` fact. The event log is authoritative; the latest
- * answer is projected for reads and old answers/events are never overwritten.
- * Tool permissions and agent sessions intentionally do not participate in
- * this model. Resolution requires the authenticated server user identity,
- * which is supplied out-of-band in the operation context (or as the explicit
- * fourth argument for adapters that keep auth separate from the context).
- */
-
+/** 提出一次决策请求所需的全部内容；`requestId` 是幂等键。 */
 export interface RequestProductionDecisionInput {
   runId: string;
   decisionId: string;
   kind: RunDecision["kind"];
   question: string;
+  /** 提问时所依据的计划快照 hash；回答时必须回显同一个值，否则判为过期。 */
   snapshotHash: string;
   requestId: string;
 }
 
+/** 带认证身份的运行上下文；扩展字段由 HTTP/agent 适配层写入。 */
 export interface AuthenticatedProductionContext extends OperationContext {
-  /** Set by the authenticated HTTP/agent adapter; never model supplied. */
+  /** 认证过的操作人 id，由适配层设置，绝不来自模型输出。 */
   authenticatedActorId?: string;
 }
 
+/** 决策命令的结果；`reused` 为真表示命中已有事件，没有新增行。 */
 export interface ProductionDecisionResult {
   decision: RunDecision;
   event?: { seq: number; type: string; requestId: string | null };
   reused?: boolean;
 }
 
+/**
+ * 取操作人 id：显式入参优先，取不到才读上下文里的 `authenticatedActorId`；两者都空返回 `null`。
+ * 供适配层在「认证信息与操作上下文分开传」时使用。
+ */
 function contextActorId(context: OperationContext, explicit?: string): string | null {
   const value = explicit ?? (context as AuthenticatedProductionContext).authenticatedActorId;
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+/**
+ * 按 `context.projectId` 取运行并校验归属；缺项目返回 `invalid_input`，
+ * 运行不存在或不属于该项目统一返回 `not_found`。
+ */
 function ownedRun(db: MarkArtLandDb, context: OperationContext, runId: string) {
   const projectId = context.projectId?.trim();
   if (!projectId)
@@ -66,13 +76,16 @@ function ownedRun(db: MarkArtLandDb, context: OperationContext, runId: string) {
   return { run } as const;
 }
 
+/** 把任意值序列化成 JSON 后取 sha256，用作请求去重指纹。 */
 function eventHash(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+/**
+ * 决策请求的正文指纹。
+ * 不含 `createdAtMs`：那个字段由本命令自己填，重放时值不同不能被当成另一次请求。
+ */
 function requestedDecisionHash(input: RequestProductionDecisionInput): string {
-  // createdAtMs is assigned by this command and must not make a replay look
-  // like a different request.
   return eventHash({
     runId: input.runId,
     decisionId: input.decisionId,
@@ -82,6 +95,13 @@ function requestedDecisionHash(input: RequestProductionDecisionInput): string {
   });
 }
 
+/**
+ * 从事件日志投影出一条决策的当前状态。
+ *
+ * 取该 `decisionId` 的第一条 `decision_requested`，有对应 `decision_resolved` 时用
+ * `applyDecisionAnswer` 套用答案。返回 `null` 表示「查不到」或「数据坏了」——事件缺失、
+ * payload 未过 schema、答案不是对象、套用答案失败都归到这里，调用方按 `not_found` 处理。
+ */
 function decisionFromEvents(
   db: MarkArtLandDb,
   runId: string,
@@ -119,6 +139,10 @@ function decisionFromEvents(
   return { decision: applied.value.decision, event: resolved };
 }
 
+/**
+ * 校验提问入参：五个必填字段 trim 后都不能为空，再按 `RunDecisionSchema` 组装一条
+ * `pending` 决策。`createdAtMs` 在这里取当前时间，只用于事件 payload，不参与去重指纹。
+ */
 function validateRequest(input: RequestProductionDecisionInput): DomainResult<RunDecision> {
   if (
     !input.runId.trim() ||
@@ -149,6 +173,13 @@ function validateRequest(input: RequestProductionDecisionInput): DomainResult<Ru
       });
 }
 
+/**
+ * 提出一次决策请求，追加一条 `decision_requested` 事件。
+ *
+ * 幂等：同 `requestId` 且正文指纹一致时返回原事件并标 `reused`，指纹不同则 `version_conflict`；
+ * 未带 `requestId` 的新请求但 `decisionId` 已存在时，内容完全一致也按重放返回，
+ * 内容不同则 `version_conflict`。响应里的 `event` 是该决策当前代表事件的序号/类型/请求 id。
+ */
 export function requestProductionDecision(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -234,6 +265,10 @@ export function requestProductionDecision(
   });
 }
 
+/**
+ * 只读投影一条决策的当前状态，不写事件。
+ * 决策不存在或事件损坏都返回 `not_found`（错误信息里说明了这两种可能）。
+ */
 export function readProductionDecision(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -254,7 +289,17 @@ export function readProductionDecision(
   });
 }
 
-/** Resolve a pending decision using the server-authenticated user id. */
+/**
+ * 用服务端认证过的用户身份解析一条待决决策，追加 `decision_resolved` 事件。
+ *
+ * 前置条件：`context.actor` 必须是 `"user"`，且能取到认证 id（`authenticatedActorId` 或
+ * 第四个参数），答案里的 `answeredBy` 必须与之相等——这三条防的是模型假冒用户拍板。
+ * 幂等键是 `${context.operationId}:decision:${decisionId}`：同键同正文返回原事件并标
+ * `reused`，同键不同正文 `version_conflict`。
+ * 失败语义：回显的快照 hash 与提问时不一致、或决策已经解析过，都由 `applyDecisionAnswer`
+ * 给出 `stale_revision`，这里映射成 `version_conflict`；其余校验失败映射成 `invalid_input`。
+ * 两个参数都失败时返回不可重试错误。
+ */
 export function resolveRunDecision(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -353,5 +398,5 @@ export function resolveRunDecision(
   });
 }
 
-/** Alias matching the RUN contract wording used by HTTP adapters. */
+/** `resolveRunDecision` 的别名，对齐 HTTP 适配层使用的 RUN 契约命名。 */
 export const resolveProductionDecision = resolveRunDecision;

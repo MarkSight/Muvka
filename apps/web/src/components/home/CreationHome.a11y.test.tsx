@@ -13,7 +13,10 @@ import type { AssetPickerItem } from "./assetPickerModel";
 import type { TimelineRequestWithOutputs } from "./creationTimelineModel";
 
 /* D-010 收尾（T-E06-F09-039）：可访问名、44px 触控目标、live region、
- * reduced motion、overflow-x 处理与 focus-visible token 规则。 */
+ * reduced motion、overflow-x 处理与 focus-visible token 规则。
+ *
+ * 前两组用例量静态 DOM；第三组读 `creationHome.css` 源码文本，因为静态渲染没有
+ * layout 引擎，触控目标、动效兜底与焦点规则只能从声明里对账。 */
 
 const cssSource = readFileSync(new URL("./creationHome.css", import.meta.url), "utf8");
 
@@ -67,7 +70,7 @@ function renderShell(): string {
   );
 }
 
-/** Every button must carry an aria-label or non-empty visible text. */
+/** 每个 button 必须带 aria-label 或非空的可见文字，否则算可访问名缺失。 */
 function assertButtonsNamed(html: string, label: string) {
   const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
   expect(buttons.length, `${label}: expected interactive buttons`).toBeGreaterThan(0);
@@ -82,7 +85,7 @@ function assertButtonsNamed(html: string, label: string) {
   });
 }
 
-/** Every input/select/textarea must carry an aria-label (our control pattern). */
+/** 每个 input/select/textarea 必须带 aria-label（本仓库控件的统一做法）。 */
 function assertFieldsLabeled(html: string, label: string) {
   const tags = html.match(/<(input|select|textarea)\b[^>]*>/g) ?? [];
   for (const tag of tags) {
@@ -194,8 +197,8 @@ describe("CreationHome a11y: state and live regions (D-010)", () => {
   it("keeps a polite live region in the timeline and the shell workspace", () => {
     const timeline = renderToStaticMarkup(<CreationTimeline {...timelineProps} />);
     expect(timeline).toContain('aria-live="polite" data-timeline-live="true"');
-    // Composed inside the shell's central region (timeline view), the live
-    // region still ships — this is the workspace the Shell renders.
+    // 装进 shell 中央区（时间线视图）后 live region 依然在——这就是 Shell 渲染的
+    // 那个工作区。
     const workspace = renderToStaticMarkup(
       <CreationWorkspace
         restorePhase="ready"
@@ -225,7 +228,7 @@ describe("CreationHome a11y: creationHome.css contracts (D-010/D-011)", () => {
   });
 
   it("contains the horizontal overflow without page-level sideways scrolling", () => {
-    // The shell clips overflow; the picker tray scrolls inside its own grid.
+    // shell 裁掉溢出；选择器托盘在自己的网格里横向滚动。
     expect(cssSource).toMatch(/\.creation-shell\s*{[^}]*overflow: hidden;/s);
     expect(cssSource).toMatch(/\.asset-picker-grid\s*{[^}]*overflow-x: auto;/s);
     expect(cssSource).toMatch(/min-width: 0/);

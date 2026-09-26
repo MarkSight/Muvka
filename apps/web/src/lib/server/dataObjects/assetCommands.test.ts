@@ -233,6 +233,7 @@ function sourceRef(contentHash: string, sourceId = "ep-1") {
   return { sourceType: "script" as const, sourceId, contentHash, episodeNumber: 1 };
 }
 
+/** 内容哈希要 sha256 形状（64 位十六进制），取值只需互不相同。 */
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
 const HASH_C = "c".repeat(64);
@@ -241,7 +242,7 @@ function assetRow(db: ReturnType<typeof makeDb>, id: string) {
   return db.select().from(assets).where(eq(assets.id, id)).get();
 }
 
-/** Everything in `structured` except the visualSpec envelope this task owns. */
+/** 取 `structured` 里除 `visualSpec` 之外的全部内容，用来验证合并不动未知键。 */
 function structuredWithoutVisualSpec(structured: Record<string, unknown> | null | undefined) {
   const { visualSpec: _visualSpec, ...rest } = structured ?? {};
   return rest;
@@ -597,8 +598,8 @@ describe("asset visual enrichment", () => {
     const updatedAtAfterFirst = rowsAfterFirst[0]?.updatedAt;
     expect(joinsAfterFirst).toHaveLength(1);
 
-    // A fresh, semantically identical payload: refs reversed and repeated,
-    // episode ids repeated. Only a deterministic merge stays write-free here.
+    // 语义相同的新载荷：引用顺序颠倒且重复、剧集 id 重复；
+    // 只有确定性合并才能在这种情况下保持零写入。
     const replay = enrichAssetVisualSpec(db, context(), {
       type: "character",
       visualSpec: visualSpec("character", { canonicalName: "林砚", aliases: ["阿砚"] }),
@@ -620,7 +621,7 @@ describe("asset visual enrichment", () => {
     });
     expect(db.select().from(assets).all()).toEqual(rowsAfterFirst);
     expect(assetRow(db, assetId)?.updatedAt).toBe(updatedAtAfterFirst);
-    // No duplicated join and no join churn: the same row, same timestamp.
+    // 关联行不重复也不重写：还是同一行、同一个时间戳。
     expect(db.select().from(scriptEpisodeAssets).all()).toEqual(joinsAfterFirst);
   });
 
@@ -682,8 +683,7 @@ describe("asset visual enrichment", () => {
         silhouette: "瘦高",
       }),
       sourceRefs: [sourceRef(HASH_A)],
-      // Sorted before the foreign id: the local join is written first and must
-      // be rolled back together with the merged specification.
+      // 排序排在外来 id 之前：本地关联会先写成功，回滚时必须与合并后的 spec 一起撤掉。
       scriptEpisodeIds: ["sep_prj_2", "sep_prj_1"],
     });
 
@@ -729,8 +729,8 @@ describe("asset visual enrichment", () => {
     });
     const foreignBefore = db.select().from(assets).where(eq(assets.projectId, "prj_2")).all();
 
-    // "阿砚" is a foreign alias; locally it must be an unseen name, so the
-    // payload creates a new project-local asset instead of merging or failing.
+    // 「阿砚」是别的项目里的别名；在本项目它是没见过的名字，
+    // 因此载荷会新建一个本项目资产，而不是合并或报错。
     const result = enrichAssetVisualSpec(db, context(), {
       type: "character",
       visualSpec: visualSpec("character", { canonicalName: "阿砚", silhouette: "瘦高" }),
@@ -775,7 +775,7 @@ describe("asset visual enrichment", () => {
       value: {
         kind: "scene",
         topology: "两条平行站台",
-        // Code-point order, never insertion or locale order.
+        // 按码点排序，不按插入顺序或本地化顺序。
         zones: ["候车厅", "站台"],
         sourceRefs: [{ contentHash: HASH_A }],
       },

@@ -143,7 +143,7 @@ describe("asset prompt sheet modes", () => {
     const single = compileAssetImagePrompt("character", "红色斗篷少女", { sheet: false });
     expect(single).toContain("one pose");
     expect(single).not.toContain("turnaround");
-    // single-pose prompts pass the relaxed gate but not the legacy sheet gate
+    // 单姿势提示词过得了宽松门（`requireSheet: false`），但过不了默认的遗留三视图门
     expect(promptLooksPolished("character", single, { requireSheet: false })).toBe(true);
     expect(promptLooksPolished("character", single)).toBe(false);
   });

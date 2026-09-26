@@ -1,17 +1,18 @@
 /**
- * Agent conversation surface — token migration contract
- * (T-E04-F02-011, docs/designs/2026-09-25-视觉规范.md §2.4 / §2.7 / §5.1 / §5.4).
+ * Agent 会话面的 token 迁移契约（T-E04-F02-011，`docs/designs/2026-09-25-视觉规范.md`
+ * §2.4 / §2.7 / §5.1 / §5.4）。
  *
- * The agent console is the message/tool/diff surface: every status colour it
- * paints must resolve through the registered §2.4 five-state tokens, and the
- * proposal diff card must consume the registered `--mal-diff-*` singleton
- * rather than a raw palette colour (§2.7 bans hex/rgb literals and Tailwind
- * palette classes).
+ * 为什么用源码文本断言而不是运行时断言：本次迁移只改 className，要守的恰是「原色类已经消失」
+ * 这类纯样式事实，扫源码比渲染 DOM 更直接，也与 `designSystemDiscipline.test.ts` 同一路数。
+ * 守护的契约：Agent 控制台的每种状态色都走 §2.4 登记的五态 token；提案 diff 卡片消费登记的
+ * `--mal-diff-*` 单例，不得出现原色调色板类（§2.7 禁止 hex/rgb 字面量、Tailwind 原色类）。
+ * 来源：`docs/designs/2026-09-25-视觉规范.md`；token 单一来源 `apps/web/src/app/tokens.css`。
+ * 对被扫描文件（`AgentConversation.tsx`、`AgentProposalDiffCard.tsx`、`ScrollToBottomButton.tsx`）
+ * 注释的限制：不得出现 Tailwind 原色类、hex/rgb 字面量、任意值字号与非法圆角档。
  *
- * Behavioural assertions (streaming, pinning, approval decisions, drafting)
- * live in AgentConversation.messageParts.test.ts, AgentMemory.integration.test.tsx
- * and AgentConversationLayout.test.tsx and are deliberately NOT repeated here —
- * this file locks the *styling* contract only.
+ * 行为断言（流式、置顶、审批决策、起草）在 `AgentConversation.messageParts.test.ts`、
+ * `AgentMemory.integration.test.tsx` 与 `AgentConversationLayout.test.tsx`，本文件不重复，
+ * 只锁样式契约。
  */
 
 import { readFileSync } from "node:fs";
@@ -26,14 +27,14 @@ afterEach(() => {
   cleanup();
 });
 
+/** 按相对本文件的路径读源码；断言按整份文本匹配，注释也算在内。 */
 function source(relative: string): string {
   return readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
 }
 
 /**
- * §2.7: no Tailwind palette class (text-red-400, bg-emerald-900, border-amber-500 …)
- * may survive in a migrated file. `zinc`/`white`/`edge` are Tier-2 aliases and
- * stay allowed (§11.1).
+ * §2.7：迁移后的文件里不得残留任何 Tailwind 原色类（`text-red-400`、`bg-emerald-900`、
+ * `border-amber-500` …）。`zinc`/`white`/`edge` 是 Tier-2 别名，仍然允许（§11.1）。
  */
 const BANNED_PALETTE_RE =
   /(?:^|[^\w-])(?:[a-z][\w-]*:)*(?:bg|text|border|ring|fill|stroke|from|via|to|outline|divide|placeholder|accent|caret|decoration|shadow)-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|neutral|stone)-\d{2,3}/g;
@@ -46,7 +47,7 @@ describe("Agent surface consumes registered §2.4 status tokens", () => {
   it("AgentConversation maps every tool/turn status colour to a status token", () => {
     const src = source("./AgentConversation.tsx");
 
-    // The five-state vocabulary (§2.4) must be what the surface actually paints.
+    // 表面实际画出来的必须就是 §2.4 那套五态词汇。
     expect(src).toContain("border-status-danger-border");
     expect(src).toContain("bg-status-danger-soft");
     expect(src).toContain("text-status-danger-fg");
@@ -64,12 +65,12 @@ describe("Agent surface consumes registered §2.4 status tokens", () => {
   it("errorCode tool chips keep their three distinct §2.4 semantics", () => {
     const src = source("./AgentConversation.tsx");
 
-    // unknown_tool → warning, invalid_tool_context → danger, everything else → running.
+    // `unknown_tool` → warning，`invalid_tool_context` → danger，其余 → running。
     expect(src).toContain('errorCode === "unknown_tool"');
     expect(src).toContain('"border-status-warning-border text-status-warning-fg"');
     expect(src).toContain('"border-status-danger-border text-status-danger-fg"');
     expect(src).toContain('"border-status-running-border text-status-running-fg"');
-    // The marker glyph keeps the same three-way split.
+    // 标记字形沿用同一套三分支。
     expect(src).toContain('"text-status-warning-fg"');
     expect(src).toContain('"text-status-running-fg"');
   });
@@ -77,7 +78,7 @@ describe("Agent surface consumes registered §2.4 status tokens", () => {
   it("the error banner and turn status use the danger soft/fg/border triple", () => {
     const src = source("./AgentConversation.tsx");
 
-    // §2.4: inline error = `-soft` background + 1px `-border` + `-fg` text.
+    // §2.4：内联错误 = `-soft` 底 + 1px `-border` 边 + `-fg` 文字。
     const errorBanner = src.slice(
       src.indexOf("visibleError &&"),
       src.indexOf("visibleError &&") + 260,
@@ -100,7 +101,7 @@ describe("Agent surface consumes registered §2.4 status tokens", () => {
     expect(src).toContain("bg-status-awaiting-soft");
     expect(src).toContain("border-status-success-border");
     expect(src).toContain("border-status-danger-border");
-    // Approval action buttons are buttons: pill radius per §5.1/§5.2.
+    // 审批动作按钮属于按钮：按 §5.1 / §5.2 用 pill 圆角。
     expect(src).not.toContain("rounded-md border border-status-success-border");
   });
 });
@@ -110,7 +111,7 @@ describe("Agent surface uses the §3.2 type scale and §5.1 radius ladder", () =
     const src = source("./AgentConversation.tsx");
 
     expect(src.match(/text-\[\d/g) ?? []).toEqual([]);
-    // `rounded`, `rounded-sm`, `rounded-md`, `rounded-2xl`+ are all forbidden.
+    // `rounded`、`rounded-sm`、`rounded-md`、`rounded-2xl` 及以上都禁止。
     expect(src.match(/\brounded(?:-(?:sm|md|2xl|3xl))?(?![\w-])/g) ?? []).toEqual([]);
   });
 
@@ -122,6 +123,7 @@ describe("Agent surface uses the §3.2 type scale and §5.1 radius ladder", () =
 });
 
 describe("AgentProposalDiffCard consumes the registered diff tokens (§2.4)", () => {
+  /** 渲染提案 diff 卡片；before/after 是占位文本，断言只看它引用的 token。 */
   function renderCard() {
     return render(
       <AgentProposalDiffCard
@@ -152,7 +154,7 @@ describe("AgentProposalDiffCard consumes the registered diff tokens (§2.4)", ()
     const src = source("./AgentProposalDiffCard.tsx");
 
     expect(paletteClassesIn(src)).toEqual([]);
-    // The token reference itself is not a hex/rgb literal.
+    // token 引用本身不是 hex/rgb 字面量。
     expect(src.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).toEqual([]);
     expect(src.match(/\b(?:rgb|rgba|hsl)\(\s*\d/g) ?? []).toEqual([]);
   });
@@ -163,7 +165,7 @@ describe("ScrollToBottomButton is a compliant icon button (§5.2)", () => {
     render(<ScrollToBottomButton onClick={() => undefined} />);
 
     const button = screen.getByRole("button");
-    // §5.2: an icon button needs BOTH a localized aria-label and a visible tooltip.
+    // §5.2：图标按钮既要本地化的 `aria-label`，也要可见的 tooltip。
     expect(button).toHaveAttribute("aria-label");
     expect(button.getAttribute("aria-label")).toBeTruthy();
     expect(button).toHaveAttribute("title");

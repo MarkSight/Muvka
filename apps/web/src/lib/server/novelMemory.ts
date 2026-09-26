@@ -1,71 +1,73 @@
-import { ChapterMemoryDeltaSchema } from "@markartland/shared";
-
 /**
- * Running authoring memory — the managed context that keeps an authored novel
- * coherent across chapters without re-sending the whole book to the model.
+ * 小说写作的运行记忆：让跨章写作保持一致、又不把整本书重发一遍的受管上下文。
  *
- * Three layers, persisted in the `novel_memory` row:
- *  - rollingSynopsis : compressed story-so-far (one labeled line per chapter,
- *    re-summarized by the worker when it grows past a threshold).
- *  - keyFacts        : canon the model must not contradict (character states,
- *    open/closed plot threads, planted-vs-paid foreshadowing, timeline, lore).
- *  - tail            : verbatim end of the latest chapter, for voice/continuity.
+ * 三层，都持久化在 `novel_memory` 一行里：
+ *  - rollingSynopsis：压缩后的前情，每章一行带标注；超过阈值后由 worker 重新总结。
+ *  - keyFacts：模型不得矛盾的设定（角色状态、未决线索、已埋未兑现的铺垫、时间线、世界设定）。
+ *  - tail：最新一章结尾的原文，用来保持语感与衔接。
  *
- * This module is pure and deterministic so it can be unit-tested without an
- * LLM. The chapter-writing worker owns the (LLM) summary + compression calls
- * and feeds their text through these reducers. Compression is intentionally
- * NOT done here — the reducer only flags when it is needed.
+ * 本模块是纯函数、可确定性重放，不依赖 LLM，因此能脱离模型做单测。写章 worker 负责（LLM 的）
+ * 总结与压缩调用，把文本喂给这里的 reducer。压缩本身刻意不在这里做——只在需要压缩时置位。
  */
 
+import { ChapterMemoryDeltaSchema } from "@markartland/shared";
+
+/** 模型必须遵守的设定集合；`characters` 是覆盖语义，数组类字段是并集语义。 */
 export interface NovelKeyFacts {
-  /** name → current state ("alive, exiled to the North", "believes X is dead"). */
+  /** 角色名 → 当前状态（`alive, exiled to the North`、`believes X is dead`）。 */
   characters: Record<string, string>;
-  /** Plot threads still open (a promise made to the reader, not yet resolved). */
+  /** 仍悬着的情节线：对读者许下、尚未兑付的承诺。 */
   openThreads: string[];
-  /** Foreshadowing/setups planted but not yet paid off. */
+  /** 已埋下但还没兑现的伏笔与铺垫。 */
   foreshadow: string[];
-  /** Chronology anchors ("Day 3", "Three years later"). */
+  /** 时间锚点（`Day 3`、`Three years later`）。 */
   timeline: string[];
-  /** Established lore/world facts that later chapters must respect. */
+  /** 已确立的世界设定，后续章节不得与之矛盾。 */
   canon: string[];
 }
 
+/** 运行记忆的完整状态；由 `novel_memory` 行还原，经 reducer 逐章推进。 */
 export interface NovelMemoryState {
+  /** 压缩后的前情；每章一行，见 {@link appendChapterSummary}。 */
   rollingSynopsis: string;
   keyFacts: NovelKeyFacts;
+  /** 已折进记忆的最大章序号（0 起）；`-1` 表示还没写过任何章。 */
   lastChapterIndex: number;
+  /** 最新一章结尾原文，长度见 {@link TAIL_CHARS}。 */
   tail: string;
 }
 
-/** The structured update a chapter produces about itself (LLM output). */
+/** 一章对自己产出的结构化更新（LLM 输出）。 */
 export interface ChapterMemoryDelta {
-  /** One-paragraph recap of what happened in this chapter. */
+  /** 本章发生了什么的一段梗概。 */
   summary?: string;
   characters?: Record<string, string>;
   openThreads?: string[];
-  /** Threads from openThreads that this chapter resolved. */
+  /** `openThreads` 里被本章解决的线索。 */
   resolvedThreads?: string[];
   foreshadow?: string[];
-  /** Foreshadowing items that this chapter paid off. */
+  /** `foreshadow` 里被本章兑现的铺垫。 */
   paidOff?: string[];
   timeline?: string[];
   canon?: string[];
 }
 
-/** When the synopsis grows past this many chars the worker re-summarizes it. */
+/** 前情超过这么多字符时，worker 触发一次重新总结（压缩）。 */
 export const SYNOPSIS_COMPRESSION_CHARS = 6000;
-/** Verbatim tail length kept for voice/continuity (chars — CJK-friendly). */
+/** 为语感与衔接保留的上一章结尾原文长度（字符；按 CJK 一字一字符计）。 */
 export const TAIL_CHARS = 1200;
 
+/** 空的关键事实集合；`lastChapterIndex` 的初值在 {@link emptyMemory}。 */
 export function emptyKeyFacts(): NovelKeyFacts {
   return { characters: {}, openThreads: [], foreshadow: [], timeline: [], canon: [] };
 }
 
+/** 新小说的初始记忆：`lastChapterIndex` 为 -1，表示还没折进任何章。 */
 export function emptyMemory(): NovelMemoryState {
   return { rollingSynopsis: "", keyFacts: emptyKeyFacts(), lastChapterIndex: -1, tail: "" };
 }
 
-/** Coerce a possibly-loose DB/json value into a typed NovelKeyFacts. */
+/** 把库/JSON 里的松散值强制成 `NovelKeyFacts`；形状不认识就退化成空，不抛错（读旧数据用）。 */
 export function normalizeKeyFacts(value: unknown): NovelKeyFacts {
   const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const characters: Record<string, string> = {};
@@ -83,18 +85,24 @@ export function normalizeKeyFacts(value: unknown): NovelKeyFacts {
   };
 }
 
-/** Last ~TAIL_CHARS of a chapter, trimmed to a clean line boundary if possible. */
+/**
+ * 取正文结尾最多 `maxChars` 个字符，尽量从整行开始（丢掉开头的半行）。
+ *
+ * 换行位置距末尾不足 200 字符时保留这半行：丢了就只剩一小截，衔接价值反而更低。
+ */
 export function extractTail(content: string, maxChars = TAIL_CHARS): string {
   const text = content.trim();
   if (text.length <= maxChars) return text;
   const cut = text.slice(text.length - maxChars);
   const nl = cut.indexOf("\n");
-  // Drop a leading partial line so the tail starts on a paragraph boundary.
+  // 丢掉开头的半行，让结尾原文从整段开始。
   return (nl > 0 && nl < cut.length - 200 ? cut.slice(nl + 1) : cut).trim();
 }
 
-/** Merge a chapter's delta into the prior canon. Unions dedupe; resolved/paid
- * items are removed from the open lists; character states are overwritten. */
+/**
+ * 把一章的增量并进既有设定：数组求并集去重（保持首次出现顺序），`resolvedThreads`/`paidOff`
+ * 从对应开放列表里移除，角色状态用本章值覆盖。
+ */
 export function mergeKeyFacts(prev: NovelKeyFacts, delta: ChapterMemoryDelta): NovelKeyFacts {
   const characters = { ...prev.characters };
   if (delta.characters) {
@@ -119,7 +127,7 @@ export function mergeKeyFacts(prev: NovelKeyFacts, delta: ChapterMemoryDelta): N
   };
 }
 
-/** Append one labeled recap line to the synopsis. */
+/** 追加一行带章节标注的梗概；`summary` 为空白时原样返回不改前情。 */
 export function appendChapterSummary(
   synopsis: string,
   chapterIndex: number,
@@ -132,6 +140,7 @@ export function appendChapterSummary(
   return synopsis ? `${synopsis}\n${line}` : line;
 }
 
+/** 前情长度是否超过阈值（严格大于；等于不触发）。 */
 export function synopsisNeedsCompression(
   synopsis: string,
   maxChars = SYNOPSIS_COMPRESSION_CHARS,
@@ -140,9 +149,10 @@ export function synopsisNeedsCompression(
 }
 
 /**
- * Fold a freshly written chapter into memory. Pure: appends the recap line,
- * merges canon, and refreshes the verbatim tail. Does NOT compress the synopsis
- * (the worker checks {@link synopsisNeedsCompression} and runs the LLM pass).
+ * 把刚写完的一章折进记忆：追加梗概行、合并设定、刷新结尾原文。纯函数。
+ *
+ * 不做前情压缩（worker 自己判 {@link synopsisNeedsCompression} 后再跑 LLM）；
+ * `lastChapterIndex` 取两值较大者，重写旧章不会让记忆倒退。
  */
 export function reduceMemory(
   state: NovelMemoryState,
@@ -161,7 +171,7 @@ export function reduceMemory(
   };
 }
 
-/** Render the running-memory block injected into the chapter-writing prompt. */
+/** 渲染注入写章提示词的运行记忆块：前情 → 关键事实 → 上一章结尾原文；某段为空则整段省略。 */
 export function formatMemoryForPrompt(state: NovelMemoryState): string {
   const kf = state.keyFacts;
   const parts: string[] = [];
@@ -192,8 +202,11 @@ export function formatMemoryForPrompt(state: NovelMemoryState): string {
   return parts.join("\n\n");
 }
 
-/** Parse the chapter-memory-delta JSON object the model returns. Tolerant of
- * markdown fences and surrounding prose. Returns {} when nothing parses. */
+/**
+ * 解析模型返回的章记忆增量 JSON；容忍代码围栏与前后解释性文字。
+ *
+ * 解析或 schema 校验失败返回 `{}` 而不是抛错——记不住一章不该让写章任务失败。
+ */
 export function parseMemoryDelta(text: string): ChapterMemoryDelta {
   const cleaned = text.replace(/```(?:json)?/g, "").trim();
   const start = cleaned.indexOf("{");
@@ -227,8 +240,9 @@ export function parseMemoryDelta(text: string): ChapterMemoryDelta {
   return validated.success ? validated.data : {};
 }
 
-/* ── small helpers ─────────────────────────────────────────────────────── */
+// ── 小工具 ────────────────────────────────────────────────────────────────────
 
+/** 宽松转字符串数组：数组逐项 trim 丢空；字符串按换行或分号拆；其他形状返回空数组。 */
 function toStringList(value: unknown): string[] {
   if (Array.isArray(value)) return value.map((v) => String(v).trim()).filter(Boolean);
   if (typeof value === "string" && value.trim()) {
@@ -240,6 +254,7 @@ function toStringList(value: unknown): string[] {
   return [];
 }
 
+/** 并集去重，保留首次出现顺序；按 trim 后的值判重，空串丢弃。 */
 function union(a: string[], b: string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -253,12 +268,14 @@ function union(a: string[], b: string[]): string[] {
   return out;
 }
 
+/** 从 `list` 中移除出现在 `remove` 里的项（按 trim 后的值比）；`remove` 为空时原样返回。 */
 function subtract(list: string[], remove: string[]): string[] {
   if (remove.length === 0) return list;
   const drop = new Set(remove.map((r) => r.trim()));
   return list.filter((item) => !drop.has(item.trim()));
 }
 
+/** 每项渲染成一行 `- xxx`，供提示词里的列表段使用。 */
 function bullets(items: string[]): string {
   return items.map((i) => `- ${i}`).join("\n");
 }

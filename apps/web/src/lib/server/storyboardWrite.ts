@@ -1,18 +1,14 @@
 /**
- * Canonical storyboard-row write path. Two clearly separated operations:
+ * 分镜行的规范写入路径，两个界限分明的操作：
  *
- *  - {@link writeEpisodeStoryboardRows} — a FULL-SET refresh. Replaces the
- *    episode's whole storyboard set in one go (delete-all-by-episode → insert),
- *    so re-extracting a shorter/renumbered table can never leave the previous
- *    run's non-overlapping-slot rows behind. This is the bug the upsert-by-slot
- *    default used to cause: stale shots lingering after a re-extraction.
- *  - {@link applyStoryboardEdit} — a single-row, in-place edit that stays within
- *    the current set and never touches sibling rows.
+ *  - {@link writeEpisodeStoryboardRows}：整集全量刷新，一次替掉该集的全部分镜行（按集删净再插），
+ *    所以重新抽取出一张更短或重新编号的表时，不会留下上一轮「不重合槽位」的旧行。这正是按槽位
+ *    upsert 的默认行为曾经造成的 bug：重新抽取后残留旧镜头。
+ *  - {@link applyStoryboardEdit}：单行原地编辑，只落在当前集合内，绝不碰兄弟行。
  *
- * {@link shouldReplaceStoryboardSet} encodes the contract: a rows write whose
- * rows carry no ids is a fresh full set (replace); rows carrying ids are a
- * targeted upsert (no delete-all). Asset-link/catalog helpers live here too so
- * every caller resolves and validates references the same way.
+ * {@link shouldReplaceStoryboardSet} 把这个契约写成判定：不带 id 的批量行是全新的一张表（替换）；
+ * 带 id 的行是定向 upsert（不整集删）。资产引用与目录解析的共用函数也放在这里，让所有调用方
+ * 用同一套解析与校验。
  */
 
 import {
@@ -45,13 +41,19 @@ import { deleteStoryboardRows } from "./mediaMutations";
 import { upsertStoryboardRowBySlot } from "./storyboardsMaintenance";
 import { buildEpisodeTracks } from "./trackBuild";
 
+/** 资产引用：`assetKind` 决定去 `assets` 还是 `derivedAssets` 找。 */
 type AssetRef = { assetId: string; assetKind: "asset" | "derived_asset" };
+/** 写入函数需要的查询表面；事务与根连接都能满足。 */
 type StoryboardRelationDb = Pick<MarkArtLandDb, "select" | "insert" | "update" | "delete">;
+/** 额外带 `transaction` 的形态；判过类型后走嵌套事务。 */
 type TransactionalStoryboardRelationDb = StoryboardRelationDb & {
   transaction<T>(callback: (tx: StoryboardRelationDb) => T): T;
 };
 
-/** The asset catalog (base + derived) used to resolve storyboard references. */
+/**
+ * 资产目录：项目的底资产 + 派生资产；派生资产的 `type` 继承其基资产。引用解析与校验都以这份
+ * 目录为唯一依据，不按 id 前缀猜类型。
+ */
 export function assetMentionCatalog(
   db: StoryboardRelationDb,
   projectId: string,
@@ -79,7 +81,12 @@ export function assetMentionCatalog(
   ];
 }
 
-/** Whether a row declares asset references (so its links should be rewritten). */
+/**
+ * 该行是否声明了资产引用——声明了说明调用方想重写关联行，没声明就保持既有链接。
+ *
+ * 兼容多种历史字段名（`assetRefs`/`assetIds`/`relatedAssetIds`/`associateAssetsIds`/
+ * `associatedAssetsIds`/`assets`）；另外提示词里带 `@[asset:` 也算声明。
+ */
 export function rowCarriesAssetRefs(row: Record<string, unknown>): boolean {
   if (
     row.assetRefs !== undefined ||
@@ -96,7 +103,7 @@ export function rowCarriesAssetRefs(row: Record<string, unknown>): boolean {
   );
 }
 
-/** Returns the ids of refs not present in the catalog (empty = all valid). */
+/** 返回目录里不存在的引用（`assetKind:assetId` 形式）；空数组表示全部有效。 */
 export function validateAssetRefs(refs: AssetRef[], catalog: AssetMentionCatalogItem[]): string[] {
   return refs
     .filter(
@@ -106,7 +113,11 @@ export function validateAssetRefs(refs: AssetRef[], catalog: AssetMentionCatalog
     .map((ref) => `${ref.assetKind}:${ref.assetId}`);
 }
 
-/** Replace a storyboard row's ordered asset references. */
+/**
+ * 整体替换一条分镜的有序资产引用：先删该分镜现有 join 行，再按数组下标写 `order`。
+ * 在 {@link withStoryboardRelationTransaction} 里执行；同一 (分镜, 资产) 重复出现靠
+ * `onConflictDoNothing` 兜底，不会因重复引用抛错。
+ */
 export function replaceStoryboardAssets(
   db: StoryboardRelationDb,
   projectId: string,
@@ -138,6 +149,11 @@ export function replaceStoryboardAssets(
   });
 }
 
+/**
+ * 有 `transaction` 能力就开一个事务，否则直接用传入的连接。
+ *
+ * 批量分镜写入已经在一个 SQLite 事务里（传进来的是 tx），再嵌一层只多套一次 BEGIN，没有收益。
+ */
 function withStoryboardRelationTransaction<T>(
   db: StoryboardRelationDb,
   callback: (tx: StoryboardRelationDb) => T,
@@ -145,31 +161,39 @@ function withStoryboardRelationTransaction<T>(
   if ("transaction" in db && typeof db.transaction === "function") {
     return (db as TransactionalStoryboardRelationDb).transaction(callback);
   }
-  // Batch storyboard writes already provide an ambient SQLite transaction.
+  // 批量分镜写入已提供外层 SQLite 事务，这里直接复用同一个连接。
   return callback(db);
 }
 
 /**
- * A rows write replaces the episode's whole set when explicitly asked
- * (`op === "replace"`) OR when none of the rows carry an id — an id-less batch
- * is a freshly authored full table, so keeping stale rows around is never
- * intended. Rows that carry ids are a targeted edit and must not wipe siblings.
+ * 一批行写入是否整集替换：显式 `op === "replace"`，或全部行都不带 id——不带 id 的一批就是新
+ * 写出的整张表，留着旧行绝不是本意。带 id 的行是定向编辑，不得清兄弟行。
+ * 空数组不触发替换：没有行可写时不动既有数据。
  */
 export function shouldReplaceStoryboardSet(op: string, rows: Record<string, unknown>[]): boolean {
   if (op === "replace") return true;
   return rows.length > 0 && rows.every((row) => typeof row.id !== "string");
 }
 
+/** 成功结果：`storyboardIds` 与入参行同序，供调用方继续建关联或回给前端。 */
 export interface WriteEpisodeStoryboardRowsResult {
   ok: true;
   scriptEpisodeId: string;
   storyboardIds: string[];
 }
 
+/** 用 JSON 文本比较两值；两侧都出自本模块的规范化输出，键序稳定，够用且省一次深比较。 */
 function sameJson(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+/**
+ * 判断这批行是否与库里现状完全一致：一致返回按入参顺序排列的行 id，否则返回 null。
+ *
+ * 用于「原样重写」的短路：内容相同就不打快照、不删行、不重写，避免每次自动保存都推进修订号。
+ * 匹配方式：行带 id 按 id 找，否则按 (sceneNo, order) 找；行数、字段（含 `videoDesc`/`blocking`
+ * 的 JSON 文本）任一不同即判为有变化。引用只在整集替换或该行声明了引用时参与比较。
+ */
 function samePreparedStoryboardSet(
   db: StoryboardRelationDb,
   projectId: string,
@@ -231,9 +255,19 @@ function samePreparedStoryboardSet(
 }
 
 /**
- * Write a batch of storyboard rows for one episode. When `replace`, the
- * episode's existing rows (and their cascaded asset/track/candidate links) are
- * cleared first, guaranteeing no leftover from a previous extraction.
+ * 写一集的分镜行；`replace` 时先清掉该集现有行及其资产链接、轨道关联与媒体候选，保证没有上一轮
+ * 抽取的残留。
+ *
+ * 顺序（事务内）：
+ *   1. 事务外先整体规范化并校验引用；有非法引用直接返回 `error`，绝不因可恢复的输入错误级联删掉
+ *      整集可用的分镜与轨道（20260716 回归）；
+ *   2. 事务内跑调用方的 `validateRows`，失败同样不写；
+ *   3. `replace` 时先比对内容是否完全相同，相同就只做一次版本检查并原样返回；有变化才打
+ *      `bulk_edit` 快照（用 `expectedVersion` 做 CAS）；
+ *   4. 删旧行 → 逐行按槽位 upsert → 需要时重写引用 → {@link buildEpisodeTracks} 投影视频轨。
+ *
+ * 失败语义：返回 `{ error }` 而不是抛异常；`expectedVersion` 不一致时返回冲突消息。
+ * 返回的 `storyboardIds` 与入参行同序。
  */
 export function writeEpisodeStoryboardRows(
   db: MarkArtLandDb,
@@ -260,9 +294,8 @@ export function writeEpisodeStoryboardRows(
     blocking: StoryboardBlocking;
   }[] = [];
 
-  // Validate and normalize the entire replacement before its existing rows are
-  // touched. A malformed asset mention is a recoverable input error, never a
-  // reason to cascade-delete the episode's usable storyboards and tracks.
+  // 在动既有行之前先把整批校验与规范化做完：资产引用写错是可恢复的输入错误，
+  // 不能因此级联删掉该集可用的分镜与轨道。
   for (const [i, row] of rows.entries()) {
     const normalized = normalizeStoryboardInput(row, i);
     const shouldReplaceRefs = rowCarriesAssetRefs(row);
@@ -280,15 +313,15 @@ export function writeEpisodeStoryboardRows(
   }
 
   return db.transaction((tx) => {
-    // Drizzle exposes the same query surface on a transaction, but its
-    // transaction type deliberately omits the root client's `$client` field.
-    // The command owners below only use that shared query surface.
+    // drizzle 在事务上暴露同一套查询接口，但事务类型刻意不带根连接的 `$client` 字段。
+    // 下面的命令 owner 只用这套公共查询接口。
     const transactionalDb = tx as unknown as MarkArtLandDb;
     const rowValidationError = opts.validateRows?.(
       tx,
       preparedRows.map((prepared) => prepared.row),
     );
     if (rowValidationError) return { error: rowValidationError };
+    // 先试「内容完全没变」短路：没变化就不推进修订号。
     if (opts.replace) {
       const unchangedIds = samePreparedStoryboardSet(
         tx,
@@ -298,6 +331,7 @@ export function writeEpisodeStoryboardRows(
         preparedRows,
         opts.replace,
       );
+      // 无变化也要校验版本：客户端拿旧版本号时同样返回冲突。
       if (unchangedIds) {
         const checked = checkEpisodeRevisionVersion(
           tx,
@@ -308,12 +342,14 @@ export function writeEpisodeStoryboardRows(
         if (!checked.ok) return { error: checked.message };
         return { ok: true, scriptEpisodeId: episode.id, storyboardIds: unchangedIds };
       }
+      // 有变化才打 bulk_edit 快照；快照与下面的删改同事务，失败一起回滚。
       const revision = snapshotEpisodeBeforeMutation(tx, projectId, episode.id, {
         reason: "bulk_edit",
         expectedVersion: opts.expectedVersion,
       });
       if (!revision.ok) return { error: revision.message };
     }
+    // 重量级路径：删旧行（连带其资产链接、轨道关联与媒体候选）后重建。
     if (opts.replace) {
       const existing = tx
         .select({ id: storyboards.id })
@@ -344,48 +380,55 @@ export function writeEpisodeStoryboardRows(
         subtitle: normalized.subtitle,
         timestamp,
       });
+      // 只有声明了引用的行才动链接；没声明的行保留既有链接。
       if (shouldReplaceRefs) replaceStoryboardAssets(tx, projectId, id, refs);
       storyboardIds.push(id);
     }
-    // Storyboards are the source of truth for video tracks (one shot → one
-    // track). Project them eagerly so tracks are ready the moment the shots are,
-    // with no manual "build tracks" step. Idempotent: a `replace` cascaded its
-    // old tracks away above, and re-runs only pick up newly added shots.
+    // 分镜是视频轨的事实来源（一镜一轨）。这里主动投影，镜头一落地轨道就就绪，
+    // 不需要人工点「建轨道」。幂等：整集替换时旧轨已在上面的删除里清掉，重跑只补新增镜头。
     buildEpisodeTracks(transactionalDb, projectId, episode.id);
     return { ok: true, scriptEpisodeId: episode.id, storyboardIds };
   });
 }
 
-/** Patch accepted by {@link applyStoryboardEdit} — every field optional. */
+/** {@link applyStoryboardEdit} 接受的补丁——每个字段可选，未传的字段保持原值。 */
 export interface StoryboardEditPatch {
   visualPrompt?: string;
-  /** the video motion text (videoDesc.visual) */
+  /** 视频运动描述，写进 `videoDesc.visual`。 */
   videoDescription?: string;
+  /** 分镜时长，单位秒。 */
   durationSec?: number;
   sceneNo?: number;
   order?: number;
   subtitle?: string;
+  /** 旧的视频轨指针列；传 `null` 解绑，`undefined` 不改。 */
   trackId?: string | null;
   shotSize?: ShotSize;
   cameraMovement?: CameraMovement;
+  /** 运镜强度档位，只认 low/medium/high。 */
   cameraIntensity?: "low" | "medium" | "high";
+  /** 运动区域：最多 5 个，三个方向分量必须能被 50 整除（与 MotionRegionSchema 同域）。 */
   motionRegions?: MotionRegion[];
   scene?: string;
   characterAction?: string;
   emotion?: string;
   soundEffects?: string[];
   dialogue?: VideoDesc["dialogue"];
-  /** when present, the row's ordered asset links are rewritten to these ids */
+  /** 给了就整体重写该行的有序资产链接为这些 id。 */
   associatedAssetsIds?: string[];
-  /** raw input, validated against StoryboardBlockingSchema below (D-004 fail-closed) */
+  /** 原始输入，按 `StoryboardBlockingSchema` 校验；校验失败返回 `invalid_blocking` 且不落库。 */
   blocking?: unknown;
 }
 
 /**
- * Edit ONE storyboard row in place. Merges `videoDesc` sub-fields into the
- * existing JSON (unknown keys preserved), optionally rewrites asset links, and
- * never touches other rows — this is the "update single within current set"
- * path, the counterpart to a full refresh.
+ * 原地编辑一行分镜：把 `videoDesc` 的子字段合并进现有 JSON（未知键保留），需要时重写资产链接，
+ * 不碰其他行——这是「在当前集合内改单行」的路径，与全量刷新相对。
+ *
+ * 校验失败返回 `{ error }`：未知 id（`Storyboard not found`）、非法运镜强度、非法运动区域、
+ * 非法 blocking（`invalid_blocking`）、非法资产引用。校验失败时不写任何列（blocking 非法时已存的
+ * 布局原样保留，不会被清空）。
+ * 副作用：改 `storyboards` 行；传了 `associatedAssetsIds` 时重写该行链接并同步 `relatedAssetIds`；
+ * 传了 `visualPrompt` 时把 `promptStatus` 重置为 `unauthored`。
  */
 export function applyStoryboardEdit(
   db: MarkArtLandDb,
@@ -400,15 +443,19 @@ export function applyStoryboardEdit(
     .get();
   if (!current) return { error: "Storyboard not found" };
 
+  // 在既有 videoDesc 上合并：没提到的子字段与未来的未知键都保留。
   const videoDesc: Record<string, unknown> = { ...(current.videoDesc as Record<string, unknown>) };
   if (patch.videoDescription !== undefined) videoDesc.visual = patch.videoDescription;
   if (patch.shotSize !== undefined) videoDesc.shotSize = patch.shotSize;
   if (patch.cameraMovement !== undefined) videoDesc.cameraMovement = patch.cameraMovement;
+  // 强度只认三档，非法值直接拒绝，不静默降级。
   if (
     patch.cameraIntensity !== undefined &&
     !["low", "medium", "high"].includes(patch.cameraIntensity)
   )
     return { error: "Invalid camera intensity" };
+  // 运动区域上限 5 个、三个分量按 50 的步长对齐：这是 MotionRegionSchema 的取值域，
+  // 越界值在这里拒绝，而不是取整后交给下游。
   if (
     patch.motionRegions !== undefined &&
     (patch.motionRegions.length > 5 ||
@@ -427,6 +474,7 @@ export function applyStoryboardEdit(
   if (patch.dialogue !== undefined) videoDesc.dialogue = patch.dialogue;
 
   let blockingUpdate: { blocking: ReturnType<typeof StoryboardBlockingSchema.parse> } | undefined;
+  // blocking 是整体替换语义：空对象合法（等于清空布局），形状不对才拒绝。
   if (patch.blocking !== undefined) {
     const parsedBlocking = StoryboardBlockingSchema.safeParse(patch.blocking);
     if (!parsedBlocking.success) return { error: "invalid_blocking" };
@@ -434,6 +482,7 @@ export function applyStoryboardEdit(
   }
 
   let relatedAssetIds = current.relatedAssetIds;
+  // 给了关联 id 就整体重写链接表，并同步行上的 relatedAssetIds 冗余列。
   if (patch.associatedAssetsIds !== undefined) {
     const catalog = assetMentionCatalog(db, projectId);
     const resolved = resolveStoryboardAssetRefs(
@@ -451,10 +500,9 @@ export function applyStoryboardEdit(
 
   db.update(storyboards)
     .set({
-      // This path is a manual/agent edit, never the standard authoring
-      // service (which writes visualPrompt through promptGeneration.ts's own
-      // writePrompt call) — always reset promptStatus so a stale "authored"
-      // flag can't survive a text change made outside that pipeline.
+      // 这是手动/agent 编辑路径，不是标准创作服务（后者经 promptGeneration 的写提示词入口），
+      // 所以只要文本变了就把 promptStatus 重置为未创作，避免陈旧的「已创作」标记存活在
+      // 非流水线写入的结果上。
       ...(patch.visualPrompt !== undefined
         ? { visualPrompt: patch.visualPrompt, promptStatus: "unauthored" }
         : {}),
@@ -476,6 +524,7 @@ export function applyStoryboardEdit(
     .from(storyboards)
     .where(and(eq(storyboards.id, storyboardId), eq(storyboards.projectId, projectId)))
     .get();
+  // 读回更新后的行给调用方；行被并发删掉时按未找到返回。
   if (!updated) return { error: "Storyboard not found" };
   return { ok: true, storyboard: updated };
 }

@@ -1,12 +1,10 @@
 /**
- * Single authoritative projects client owner (D-007, D-008, D-016).
+ * 项目摘要的客户端唯一 owner：列表查询、缓存键与失效、跨页入口意图。
  *
- * Every consumer that reads the `/api/projects` list reads from the same cache
- * key so the home-page shelf and the `/projects` page stay consistent.
- * Mutations invalidate through the shared `invalidateProjectSummaries` helper.
- *
- * `projectType` is resolved through the scenario registry for display, never
- * exposed as raw text (D-016).
+ * 读 `/api/projects` 的消费方都走同一个缓存键，首页货架与 `/projects` 列表因此天然一致；
+ * 写操作（新建、回收、恢复）统一经 `invalidateProjectSummaries` 失效，页面里不得再手写
+ * `["projects"]`。`projectType` 是场景 id，展示时经场景注册表转成显示名，不直接露出原值。
+ * 相关决定见 `docs/designs/2026-09-13-首页规范与owner回归.md`（D-007、D-008、D-016）。
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,42 +14,45 @@ import { api } from "@/lib/api";
 import { scenarioDisplayName } from "@/lib/scenarios/display";
 import { DEFAULT_ENTRY_STAGE_ID, getScenario } from "@/lib/scenarios/registry";
 
-// ---------------------------------------------------------------------------
-// DTO — aligns with the /api/projects GET response items
-// ---------------------------------------------------------------------------
+// ── DTO：对齐 /api/projects 的返回项 ──────────────────────────────────────────────
 
-/** A single project row from GET /api/projects. */
+/** `/api/projects` 列表里的一行项目。 */
 export interface ProjectSummaryDto {
   id: string;
   name: string;
   intro: string;
+  /** 场景 id（如 `comic_drama`），展示前经 {@link projectTypeDisplayName} 投影。 */
   projectType: string;
   genre: string;
   artStyle: string;
+  /** 集数，单位集。 */
   episodeCount: number;
+  /** 单集时长，单位秒。 */
   episodeDurationSec: number;
+  /** 画幅（如 `16:9`）。 */
   videoRatio: string;
+  /** 图片质量档位。 */
   imageQuality: string;
+  /** 0 表示未删除；非 0 是删除时间（epoch 毫秒），这类项目归入 `trashedProjects`。 */
   deletedAt: number;
+  /** 最近更新时间，epoch 毫秒。 */
   updatedAt: number;
 }
 
-/** Wire shape of GET /api/projects. */
+/** `GET /api/projects` 的返回体：在用项目与回收站项目按 `deletedAt` 拆开。 */
 export interface ProjectListResponse {
   projects: ProjectSummaryDto[];
   trashedProjects: ProjectSummaryDto[];
 }
 
-// ---------------------------------------------------------------------------
-// Cache key — single authoritative identity for the /api/projects list
-// ---------------------------------------------------------------------------
+// ── 缓存键：项目列表的唯一身份 ──────────────────────────────────────────────────────────
 
+/** 项目列表的缓存键；读列表的地方共用它，全仓只此一处定义。 */
 export const projectSummariesKey = ["projects"] as const;
 
-// ---------------------------------------------------------------------------
-// Query options factory
-// ---------------------------------------------------------------------------
+// ── 查询 options 工厂 ──────────────────────────────────────────────────────────
 
+/** 项目列表的查询 options；`queryOwnership.test.ts` 要求所有消费方共用它，不各写一份 key。 */
 export function projectSummariesQueryOptions() {
   return {
     queryKey: projectSummariesKey,
@@ -59,20 +60,20 @@ export function projectSummariesQueryOptions() {
   } as const;
 }
 
-// ---------------------------------------------------------------------------
-// Cross-page navigation intent (D-008)
-// ---------------------------------------------------------------------------
+// ── 跨页导航意图（D-008） ──────────────────────────────────────────────────────────
 
+/** 打开项目列表页时想做的事：普通浏览、带词搜索、展开新建表单。 */
 export type ProjectListMode = "browse" | "search" | "create";
 
 /**
- * Build an absolute URL path to the projects page with the given intent.
+ * 拼项目列表页的路径，带上要执行的意图。
  *
- * - `browse` → `/projects` (plain listing)
- * - `search` → `/projects?q=<query>` (projects page with search focused)
- * - `create` → `/projects?create=1` (projects page with create form expanded)
+ * - `browse` → `/projects`（普通列表）
+ * - `search` → `/projects?q=<query>`（带搜索词并聚焦搜索）
+ * - `create` → `/projects?create=1`（展开新建表单）
  *
- * Query strings longer than 200 characters are silently truncated.
+ * 搜索词按 200 字符截断，与 {@link parseProjectListIntent} 的归一化一致，所以
+ * `parseProjectListIntent(projectListHref(intent))` 能原样往返。
  */
 export function projectListHref(options: {
   mode: ProjectListMode;
@@ -94,11 +95,10 @@ export function projectListHref(options: {
 }
 
 /**
- * Intent parsed from a projects-page URL search string (D-008 consumer side).
+ * 从项目列表页 URL 解析出的意图（D-008 的消费侧）。
  *
- * `mode` mirrors `ProjectListMode`; `query` is the normalized search term
- * (trimmed, max 200 chars — the same normalization `projectListHref` applies,
- * so `parseProjectListIntent(projectListHref(intent))` round-trips).
+ * `mode` 与 `ProjectListMode` 同域；`query` 是归一化后的搜索词（去空白、最多 200 字符——
+ * 与 `projectListHref` 用同一套归一化，两边才往返得上）。
  */
 export interface ProjectListIntent {
   mode: ProjectListMode;
@@ -106,15 +106,15 @@ export interface ProjectListIntent {
 }
 
 /**
- * Parse `/projects` intent from a URL search string.
+ * 从 URL search 串解析项目列表页意图。
  *
- * - `?create=1`  → `{ mode: "create" }` — open the create form
- * - `?q=<text>`  → `{ mode: "search", query: <text> }` — filter + focus search
- * - `?search=1`  → `{ mode: "search", query: "" }` — focus search only
- * - anything else → `{ mode: "browse", query: "" }`
+ * - `?create=1` → `{ mode: "create" }`，展开新建表单
+ * - `?q=<text>` → `{ mode: "search", query: <text> }`，过滤并聚焦搜索
+ * - `?search=1` → `{ mode: "search", query: "" }`，只聚焦搜索
+ * - 其余 → `{ mode: "browse", query: "" }`
  *
- * Both `"?q=x"` and `"q=x"` are accepted. `create` wins when a link carries
- * both intents; the query is still returned so the form and the filter agree.
+ * 带不带前导 `?` 都接受。两种情况同时出现时 `create` 优先，但仍返回 `query`，
+ * 让表单和过滤器看到同一个词。
  */
 export function parseProjectListIntent(search: string): ProjectListIntent {
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
@@ -124,20 +124,16 @@ export function parseProjectListIntent(search: string): ProjectListIntent {
   return { mode: "browse", query: "" };
 }
 
-// ---------------------------------------------------------------------------
-// Scenario-based display name (D-016)
-// ---------------------------------------------------------------------------
+// ── 场景显示名（D-016） ───────────────────────────────────────────────────────────
 
 /**
- * Resolve a display-friendly name for a project's scenario type.
+ * 把项目的场景 id 转成可展示的名称，未知 id 由注册表回落到默认组合。
  *
- * `projectType` is a scenario id and is **never** shown directly as raw text;
- * this function projects it through the scenario registry so the user sees a
- * friendly, localized name.
+ * `projectType` 是场景 id，**不得**当原始文本直接显示；这里经场景注册表投影，
+ * 传了字典 `t` 就走本地化名称，没传则用场景自带名称。
  *
- * @param projectType - The raw scenario id (e.g. `"comic_drama"`).
- * @param t           - Optional i18n dictionary for localized lookup.
- * @returns The display-friendly scenario name.
+ * @param projectType 原始场景 id（如 `"comic_drama"`）。
+ * @param t 可选的 i18n 字典，用于本地化查找。
  */
 export function projectTypeDisplayName(
   projectType: string,
@@ -150,21 +146,16 @@ export function projectTypeDisplayName(
   return scenario.name;
 }
 
-// ---------------------------------------------------------------------------
-// Project entry route (single owner)
-// ---------------------------------------------------------------------------
+// ── 项目入口路由（单一 owner） ───────────────────────────────────────────────────────
 
 /**
- * Resolve the landing route for a project: `/p/<projectId>/<entryStage>`.
+ * 拼进入项目的落地路径：`/p/<projectId>/<entryStage>`。
  *
- * The entry stage comes from the scenario registry (`entryStageId`), falling
- * back to `DEFAULT_ENTRY_STAGE_ID` for deleted/unknown scenario types — the
- * same resolution the `/projects` listing uses. This is the single owner for
- * "enter a project" hrefs so the home scope shelf, the projects page card and
- * the create-project redirect can never disagree about where a project opens.
+ * 入口 stage 取场景注册表的 `entryStageId`，已删除或未知场景回落到 `DEFAULT_ENTRY_STAGE_ID`，
+ * 与 `/projects` 列表的口径一致。首页货架、项目卡片、新建后的跳转都从这里取，避免三处对
+ * 「点进去去哪」有不同答案。
  *
- * Both path segments are URL-encoded: a project id or scenario id containing
- * reserved characters must not be able to break out of its segment.
+ * 两段路径都做 URL 编码：项目 id 或场景 id 带保留字符时不得跑出自己那一段。
  */
 export function projectEntryHref(projectId: string, projectType: string): string {
   const scenario = getScenario(projectType);
@@ -175,18 +166,16 @@ export function projectEntryHref(projectId: string, projectType: string): string
   return `/p/${encodeURIComponent(projectId)}/${encodeURIComponent(stage)}`;
 }
 
-// ---------------------------------------------------------------------------
-// React hook
-// ---------------------------------------------------------------------------
+// ── React hook 订阅 ──────────────────────────────────────────────────────────
 
+/** 订阅项目列表；key 固定为 `projectSummariesKey`，与 `invalidateProjectSummaries` 对应。 */
 export function useProjectSummaries() {
   return useQuery(projectSummariesQueryOptions());
 }
 
-// ---------------------------------------------------------------------------
-// Mutation invalidation
-// ---------------------------------------------------------------------------
+// ── mutation 失效 ────────────────────────────────────────────────────────────
 
+/** 新建、回收、恢复项目后调用；是列表唯一的失效入口，页面不得手写同样的 key。 */
 export function invalidateProjectSummaries(queryClient: QueryClient) {
   return queryClient.invalidateQueries({ queryKey: projectSummariesKey });
 }

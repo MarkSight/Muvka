@@ -15,6 +15,7 @@ const DRIZZLE_DIR = fileURLToPath(
   new URL("../../../../../../../packages/db/drizzle", import.meta.url),
 );
 
+/** 固定基准时间（2023-11-14T22:13:20Z），用例不依赖系统时钟。 */
 const T0 = 1_700_000_000_000;
 
 function makeDb(): MarkArtLandDb {
@@ -29,6 +30,10 @@ function seedUser(db: MarkArtLandDb): void {
     .run();
 }
 
+/**
+ * 造一个按脚本返回文本的 `LlmClient`；`text` 传函数时每次调用现算。
+ * 传 `calls` 会记录调用次数与首条消息内容，供「是否真的调了模型」这类断言使用。
+ */
 function scriptedClient(
   text: string | (() => Promise<string>),
   calls?: { count: number; prompts: string[] },
@@ -67,7 +72,7 @@ describe("generateThreadTitle (async auto naming)", () => {
     seedUser(db);
     const thread = createCreationThread(db, { userId: "usr_1", selection: { kind: "private" } });
     if (!thread.ok) throw new Error("thread setup failed");
-    // A topic-less prompt left the heuristic slot empty.
+    // 无主题的提示词让启发式标题位保持空。
     touchThreadOnSubmission(db, thread.value.id, "#94e1", T0 + 1);
 
     const calls = { count: 0, prompts: [] as string[] };
@@ -77,7 +82,7 @@ describe("generateThreadTitle (async auto naming)", () => {
     });
 
     expect(calls.count).toBe(1);
-    // The namer sees the raw prompt, not the stripped one — it decides.
+    // 交给命名模型的是原始提示词而不是剥离标记后的版本，由模型自己判断。
     expect(calls.prompts[0]).toBe("#94e1");
     const { title, titleSource } = await titleOf(db, thread.value.id);
     expect(title).toBe("颜色测试");
@@ -147,8 +152,8 @@ describe("generateThreadTitle (async auto naming)", () => {
     if (!thread.ok) throw new Error("thread setup failed");
     touchThreadOnSubmission(db, thread.value.id, "#94e1", T0 + 1);
 
-    // No provider configs seeded: model resolution throws and must be swallowed
-    // (no deps.llm — the production path resolves the model itself).
+    // 没有 seed 任何 provider 配置：模型解析会抛错，这条错误必须被吞掉
+    // （不传 `deps.llm`，生产路径自己解析模型）。
     await generateThreadTitle(db, thread.value.id, { promptText: "#94e1" });
     const { title } = await titleOf(db, thread.value.id);
     expect(title).toBe("");
@@ -191,7 +196,7 @@ describe("generateThreadTitle (async auto naming)", () => {
       },
     };
     scheduleThreadTitleGeneration(db, thread.value.id, { promptText: "#94e1", llm: failing });
-    // Let the rejected promise settle; an unhandled rejection would fail the run.
+    // 等被拒绝的 promise 落定：出现未处理的 rejection 会让整个测试进程失败。
     await new Promise((resolve) => setTimeout(resolve, 0));
     const { title } = await titleOf(db, thread.value.id);
     expect(title).toBe("");

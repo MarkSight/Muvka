@@ -1,4 +1,17 @@
-// Regression coverage: docs/fixlog/2026-09-21-eight-fixes.md
+/**
+ * 创作批次的输出槽与取消生命周期回归，来源 docs/fixlog/2026-09-21-eight-fixes.md
+ * （「防重复测试」一节列出的本文件与用例名）。
+ *
+ * 守护的契约：
+ * 1. 每个输出槽都要落地（ready 或 failed），终态 attempt 不得重新派发，重复结算不新增事件；
+ * 2. 单槽渲染失败不拖累兄弟槽，批次状态为 partially_succeeded；
+ * 3. 取消打断后续输出时保留已成功的兄弟槽；排队中的任务取消后不留 placeholder/materializing；
+ * 4. 老 polling attempt 没有每槽提交边界时不得重投（结果未知按失败处理，而不是重复提交）。
+ *
+ * 外部依赖：内存 sqlite 跑真实迁移（路径指向 packages/db/drizzle）；ComfyUI 由 mock fetch 代替
+ * （`fakeComfy` 造提交、history、view 三类响应）。
+ */
+
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

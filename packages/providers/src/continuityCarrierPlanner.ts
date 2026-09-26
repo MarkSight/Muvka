@@ -1,3 +1,28 @@
+/**
+ * 载体决策：为一次生成请求决定用哪种载体送参考素材，纯函数，无副作用。
+ *
+ * 职责：把逻辑上的参考闭包（`MaterialManifest`）与承载它的 provider 载体分开——一次请求要么走参考
+ * 素材、要么走一个通过质检的关键帧、要么走纯文本。输入是 manifest、`CapabilityProfile` 和至多一个
+ * 已校验关键帧；不碰数据库、文件系统、网络，不按厂商名分支，不读时钟与随机数。
+ *
+ * 决策顺序（D-009）：
+ * 1. 声明了参考模式且必需闭包装得下 profile 容量时，语义素材（风格/场景/角色/道具）直接按参考图送；
+ * 2. 否则，若关键帧过了分镜质检且 `subjectIds` 覆盖全部必需主体，用它当 `first`；同时要求尾帧时走
+ *    `first_last`；
+ * 3. 否则，没有任何必需媒体的镜头走 `text`；
+ * 4. 再不然以稳定错误码失败。带必需视觉主体的镜头绝不降级成纯文本。
+ *
+ * 边界：`accountEnabled`／`health` 准入属于 `profileResolver`（`account_not_configured`、
+ * `health_unknown` 等）；本模块只校验声明过的模式、`exclusiveModePairs` 与容量。`edit`／`extend`
+ * 意图不走这里：motion 参考在选模式时等同于普通媒体参考，是否编辑/续写由生成组（D-012）决定。
+ *
+ * 不变量：`exclusiveModePairs` 在构造上不可能被违反——一个计划只用一个模式，两种会混载体的形态
+ * （普通参考素材挨着首/尾帧）同时被 `checkModeMaterialCompatibility` 与帧排空规则拒绝，所以只会
+ * 产出参考载体或帧载体之一；`planSuccess` 里的最终合规校验是这条规则的 fail-closed 兜底。
+ *
+ * 契约由 `__tests__/continuityCarrierPlanner.test.ts` 锁定；消费方见 `productionPromptCompiler`
+ * 与 `apps/web/src/lib/server/continuityGenerationAdmission.ts`。
+ */
 import {
   type CapabilityProfile,
   CapabilityProfileSchema,
@@ -14,72 +39,28 @@ import {
 } from "@markartland/shared";
 import { z } from "zod";
 
-/**
- * B-05 — the pure CarrierPlan decision (design D-009).
- *
- * Carrier planning separates the logical reference closure (`MaterialManifest`)
- * from the provider carrier that transports it: one request either rides
- * reference materials, a validated keyframe, or text. Planning is a pure
- * function of the manifest, the `CapabilityProfile` and at most one validated
- * keyframe — no DB, no filesystem, no network, no vendor-name branching, no
- * clock, no randomness.
- *
- * Decision order (D-009):
- * 1. a declared reference mode carries the semantic materials directly when the
- *    whole required closure fits the profile capacity (style/scene/character/
- *    prop all ride as reference images);
- * 2. otherwise a keyframe that passed the storyboard quality gate and whose
- *    subjectIds cover every required subject carries the closure as `first`, or
- *    as `first_last` when a last frame is required as well;
- * 3. otherwise a shot with no required media rides `text`;
- * 4. otherwise planning fails with a stable code. A shot with required visual
- *    subjects is never downgraded to text.
- *
- * `accountEnabled`/`health` admission belongs to profileResolver
- * (`account_not_configured`, `health_unknown`, …): planner input is an already
- * admitted profile, and only declared modes, `exclusiveModePairs` and capacity
- * are enforced here.
- *
- * `exclusiveModePairs` can never be violated, by construction: a plan rides
- * exactly one mode, and the two shapes that would mix carriers (generic
- * reference material next to a first/last frame) are rejected both by
- * `checkModeMaterialCompatibility` and by the frame discharge rule, so the
- * planner emits a reference carrier or a frame carrier, never both. The final
- * legality check is the fail-closed backstop of that rule.
- *
- * `edit`/`extend` intents stay outside this planner: a motion reference is a
- * generic media reference for mode-selection purposes and therefore rides a
- * reference mode here, while the edit/extend decision itself belongs to the
- * generation group (D-012).
- */
-
-// ---------------------------------------------------------------------------
-// Failure codes — D-009 / D-017 share these across page, Agent and batch
-// ---------------------------------------------------------------------------
+// ── 失败码：D-009 与 D-017 在页面、Agent、批量三条路径共用 ──────────────────────
 
 /**
- * Stable planner failure codes (design 失败语义 table):
- * - `reference_unavailable`: a required material has no readable media/hash.
- * - `reference_capacity_insufficient`: the required closure does not fit the
- *   profile capacity and no qualified keyframe carrier exists (a profile with
- *   no reference mode has zero reference capacity).
- * - `invalid_input`: structurally impossible input (schema violations, a
- *   gate-passed carrier with no body, a required first frame that contradicts
- *   the validated keyframe, or a manifest no declared mode can express).
+ * 规划失败的稳定错误码（design 失败语义表）：
+ * - `reference_unavailable`：某个必需素材没有可读的媒体或 content hash。
+ * - `reference_capacity_insufficient`：必需闭包装不下 profile 容量，且没有合格关键帧可承载
+ *   （没有参考模式的 profile 参考容量为 0）。
+ * - `invalid_input`：结构上不可能的输入（schema 违规、过了门禁的载体却没有实体、必需首帧与已校验
+ *   关键帧矛盾，或没有任何声明模式能表达这个 manifest）。
  */
 export const CARRIER_PLAN_FAILURE_CODES = [
   "invalid_input",
   "reference_unavailable",
   "reference_capacity_insufficient",
 ] as const;
+/** `CARRIER_PLAN_FAILURE_CODES` 的取值。 */
 export type CarrierPlanFailureCode = (typeof CARRIER_PLAN_FAILURE_CODES)[number];
 
 /**
- * Bridge into the closed shared `ProductionErrorCode` space: `ProductionResult`
- * cannot express continuity admission codes, so a consumer that must return one
- * (the production compiler) maps through this. Required-material overflow was
- * already reported as `reference_unavailable` before D-009, so that mapping is
- * the stable one.
+ * 通往共享 `ProductionErrorCode` 闭集的桥：`ProductionResult` 表达不了连续性准入的错误码，
+ * 必须返回共享码的消费方（production 编译器）经由这张表转换。必需素材超限在 D-009 之前就报
+ * `reference_unavailable`，沿用这个映射才稳定。
  */
 const PRODUCTION_CODE_BY_FAILURE: Record<CarrierPlanFailureCode, ProductionErrorCode> = {
   invalid_input: "invalid_input",
@@ -87,48 +68,55 @@ const PRODUCTION_CODE_BY_FAILURE: Record<CarrierPlanFailureCode, ProductionError
   reference_capacity_insufficient: "reference_unavailable",
 };
 
-// ---------------------------------------------------------------------------
-// Carrier contract
-// ---------------------------------------------------------------------------
+// ── 载体契约 ──────────────────────────────────────────────────────────────────
 
 /**
- * A storyboard keyframe offered as a first-frame carrier. `gatePassed` is the
- * storyboard quality gate verdict — a keyframe that did not pass never carries
- * anything. At least one of `contentHash`/`imagePath` must identify the body: a
- * gate-passed carrier without either could not be frozen into a snapshot
- * (D-013), so it is rejected as `invalid_input` instead of being planned.
+ * 作为首帧载体候选的分镜关键帧。`gatePassed` 是分镜质检结论——没过质检的关键帧不能承载任何东西。
+ * `contentHash`／`imagePath` 至少要有一个能标识实体：过了质检却没有实体的候选进不了快照（D-013），
+ * 所以按 `invalid_input` 拒绝，而不是当成可规划输入。
  */
 export const ContinuityKeyframeCandidateSchema = z
   .object({
+    /** 分镜 id。 */
     storyboardId: z.string().min(1).max(128),
+    /** 关键帧实体 hash；与 `imagePath` 至少给一个。 */
     contentHash: z.string().min(1).max(256).optional(),
+    /** 关键帧图片路径；与 `contentHash` 至少给一个。 */
     imagePath: z.string().min(1).max(2000).optional(),
+    /** 该帧覆盖的主体 id，最多 50 个。 */
     subjectIds: z.array(z.string().min(1).max(128)).max(50).default([]),
+    /** 分镜质检是否通过；没过质检的候选不会被采用。 */
     gatePassed: z.boolean(),
   })
   .strict();
+/** 关键帧候选的解析后类型；字段含义见 `ContinuityKeyframeCandidateSchema`。 */
 export type ContinuityKeyframeCandidate = z.infer<typeof ContinuityKeyframeCandidateSchema>;
 
-/** Planner input. The wrapper stays open so adapters may pass extra context. */
+/** 规划器输入：manifest、已准入的 `CapabilityProfile`、至多一个关键帧候选。 */
 export const ContinuityCarrierPlannerInputSchema = z.object({
   manifest: MaterialManifestSchema,
   profile: CapabilityProfileSchema,
   keyframe: ContinuityKeyframeCandidateSchema.optional(),
 });
+/** 规划器入参的调用方视角类型；用 `z.input` 是为了容忍 keyframe 里省略带默认值的字段。 */
 export type ContinuityCarrierPlannerInput = z.input<typeof ContinuityCarrierPlannerInputSchema>;
 
-/** How one required subject is carried by the planned request. */
+/** 一个必需主体由哪个载体覆盖。 */
 export type CarrierCoverage =
   | { subjectId: string; kind: "material"; materialId: string }
   | {
       subjectId: string;
       kind: "keyframe";
-      /** Storyboard the validated keyframe belongs to. */
+      /** 该已校验关键帧所属的分镜。 */
       keyframeId: string;
-      /** Manifest material bound to that keyframe body, when the manifest carries it. */
+      /** manifest 里与这个关键帧实体绑定的素材 id（manifest 自带该实体时才有）。 */
       materialId?: string;
     };
 
+/**
+ * 可选的裁剪原因码。计划会把这些原因随 `optionalReductions` 带到快照与界面，便于解释
+ * 「为什么这张参考图没送出去」。
+ */
 export const CARRIER_REDUCTION_REASONS = [
   "missing_content_hash",
   "over_capacity",
@@ -136,16 +124,20 @@ export const CARRIER_REDUCTION_REASONS = [
   "not_carried_by_frame_mode",
   "text_mode_carries_no_media",
 ] as const;
+/** `CARRIER_REDUCTION_REASONS` 的取值。 */
 export type CarrierReductionReason = (typeof CARRIER_REDUCTION_REASONS)[number];
 
-/** One dropped optional material. Required material is never reduced (D-009). */
+/** 一条被丢下的可选素材。必需素材永不裁剪（D-009）。 */
 export interface CarrierPlanReduction {
   materialId: string;
   reason: CarrierReductionReason;
+  /** 面向开发者的英文说明；直接进计划负载。 */
   message: string;
 }
 
-/** Why the frame carrier was not usable — reported in failure details. */
+/**
+ * 帧载体为什么不可用——写进失败详情的拒绝原因；`FrameCarrierRejectionReason` 是它的取值。
+ */
 export const FRAME_CARRIER_REJECTION_REASONS = [
   "frame_mode_not_declared",
   "no_gate_passed_keyframe",
@@ -156,9 +148,10 @@ export const FRAME_CARRIER_REJECTION_REASONS = [
   "frame_mode_shape_illegal",
   "required_first_frame_conflicts_with_keyframe",
 ] as const;
+/** `FRAME_CARRIER_REJECTION_REASONS` 的取值。 */
 export type FrameCarrierRejectionReason = (typeof FRAME_CARRIER_REJECTION_REASONS)[number];
 
-/** Why the reference carrier was not usable — reported in failure details. */
+/** 参考载体为什么不可用——写进失败详情的拒绝原因。 */
 export const REFERENCE_CARRIER_REJECTION_REASONS = [
   "reference_mode_not_declared",
   "no_media_material",
@@ -166,73 +159,76 @@ export const REFERENCE_CARRIER_REJECTION_REASONS = [
   "required_reference_exceeds_capacity",
   "reference_shape_illegal",
 ] as const;
+/** `REFERENCE_CARRIER_REJECTION_REASONS` 的取值。 */
 export type ReferenceCarrierRejectionReason = (typeof REFERENCE_CARRIER_REJECTION_REASONS)[number];
 
-/** The validated keyframe that rides the first-frame slot. */
+/** 占据首帧槽位的已校验关键帧。 */
 export interface ContinuityKeyframeCarrier {
   storyboardId: string;
-  /** A planned keyframe is always the FIRST frame; a previous last frame rides as a material. */
+  /** 规划出的关键帧永远是首帧；此前的尾帧按普通素材承载。 */
   role: "first_frame";
   contentHash?: string;
   imagePath?: string;
   subjectIds: string[];
-  /** Manifest material with the same body, when the manifest already carries it. */
+  /** manifest 里同一实体的素材 id（manifest 已带该实体时才有）。 */
   materialId?: string;
 }
 
+/** 一次请求的完整载体计划；失败时见 `ContinuityCarrierPlanFailure`。 */
 export interface ContinuityCarrierPlan {
-  /** One of `profile.modes` — never a mode the profile did not declare. */
+  /** 必是 `profile.modes` 之一——不会返回 profile 没声明的模式。 */
   mode: GenerationMode;
   keyframeCarrierUsed: boolean;
-  /** Present exactly when `keyframeCarrierUsed`. */
+  /** 恰在 `keyframeCarrierUsed` 为真时存在，否则为 `null`。 */
   keyframeCarrier: ContinuityKeyframeCarrier | null;
-  /** Ordered manifest material ids this request keeps (`order`, then materialId). */
+  /** 本次请求保留的 manifest 素材 id，按 `order` 再按 materialId 排序。 */
   selectedMaterialIds: string[];
-  /** Required subjectId → the carrier that covers it. */
+  /** 必需 subjectId → 覆盖它的载体。 */
   coverage: Record<string, CarrierCoverage>;
-  /** Optional material dropped for a stated reason; must reach snapshot and UI. */
+  /** 因明确原因丢下的可选素材；必须带进快照与界面诊断。 */
   optionalReductions: CarrierPlanReduction[];
-  /** Required materials carried by the keyframe instead of a reference of their own. */
+  /** 由关键帧承载、不再单独送参考的必需素材 id。 */
   dischargedByKeyframe: string[];
+  /** 本次计划成立所依据的约束说明（英文诊断文本，随负载下发）。 */
   preservedConstraints: string[];
 }
 
+/** 规划失败结果。`ok: false` 是判别键，与 `ContinuityCarrierPlanResult` 的联合配套。 */
 export interface ContinuityCarrierPlanFailure {
   ok: false;
   code: CarrierPlanFailureCode;
-  /** Same failure expressed in the shared closed error-code space. */
+  /** 同一个失败在共享闭集错误码里的表达。 */
   productionCode: ProductionErrorCode;
   message: string;
-  /** D-009 failure table: none of these is bypassable by confirmation. */
+  /** D-009 失败表：这些失败都不能靠用户确认绕过。 */
   recoverable: false;
   details: Record<string, unknown>;
 }
 
+/** 规划结果：成功带计划，失败带错误码与详情。 */
 export type ContinuityCarrierPlanResult =
   | { ok: true; value: ContinuityCarrierPlan }
   | ContinuityCarrierPlanFailure;
 
-// ---------------------------------------------------------------------------
-// Mode capability groups
-// ---------------------------------------------------------------------------
+// ── 模式能力分组 ──────────────────────────────────────────────────────────────
 
 /**
- * H3-style deployments publish the same carrier capabilities as the
- * frame/reference deployment bindings `fl2va`/`ref2va` instead of
- * `first`/`first_last`/`reference`. Both spellings admit the carrier; the
- * planner returns the id the profile itself declares, so the result is always
- * one of `profile.modes`.
+ * H3 系部署用 `fl2va`／`ref2va` 这类部署绑定名公布与
+ * `first`／`first_last`／`reference` 相同的能力。两种写法都算声明了该载体，
+ * 但规划器只返回 profile 自己声明的那个 id，所以结果永远落在 `profile.modes` 里。
  */
 const REFERENCE_MODE_PREFERENCE: readonly GenerationMode[] = ["reference", "ref2va"];
 const FIRST_FRAME_MODE_PREFERENCE: readonly GenerationMode[] = ["first", "fl2va"];
 const FIRST_LAST_MODE_PREFERENCE: readonly GenerationMode[] = ["first_last", "fl2va"];
 const TEXT_MODE_PREFERENCE: readonly GenerationMode[] = ["text"];
 
+/** 首/尾帧语义角色；参考模式不得承载它们，帧模式则必须由帧槽承载。 */
 const FRAME_ROLES: ReadonlySet<MaterialSemanticRole> = new Set<MaterialSemanticRole>([
   "first_frame",
   "last_frame",
 ]);
 
+/** 按偏好顺序取 profile 声明过的第一个模式；一个都没有时返回 `undefined`。 */
 function pickMode(
   profile: CapabilityProfile,
   preference: readonly GenerationMode[],
@@ -240,17 +236,16 @@ function pickMode(
   return preference.find((mode) => profile.modes.includes(mode));
 }
 
-// ---------------------------------------------------------------------------
-// Deterministic helpers
-// ---------------------------------------------------------------------------
+// ── 确定性辅助函数 ────────────────────────────────────────────────────────────
 
 type CapacityCounts = Record<MaterialModality, number>;
 
+/** 各模态占用计数的零值。 */
 function emptyCounts(): CapacityCounts {
   return { image: 0, video: 0, audio: 0, text: 0 };
 }
 
-/** Text never consumes provider reference capacity. */
+/** 文本不占 provider 参考容量。 */
 function capacityFor(profile: CapabilityProfile, modality: MaterialModality): number {
   if (modality === "image") return profile.constraints.maxImages;
   if (modality === "video") return profile.constraints.maxVideos;
@@ -258,6 +253,10 @@ function capacityFor(profile: CapabilityProfile, modality: MaterialModality): nu
   return Number.POSITIVE_INFINITY;
 }
 
+/**
+ * 判断再加一个该模态的素材是否仍在容量内：该模态没到自己的上限，且三类参考总数没到
+ * `maxTotalReferences`。用严格小于是因为 `counts` 记的是已占用数量，新素材要占下一个名额。
+ */
 function fitsCapacity(
   profile: CapabilityProfile,
   counts: CapacityCounts,
@@ -270,12 +269,17 @@ function fitsCapacity(
   );
 }
 
+/**
+ * 按 manifest 的 `order` 排序，同序时按 `materialId` 升序，保证两个内容相同、数组顺序不同的
+ * manifest 得到同一个计划（provider 侧编号也因此稳定）。
+ */
 function sortByOrder(materials: readonly MaterialRef[]): MaterialRef[] {
   return [...materials].sort(
     (a, b) => a.order - b.order || a.materialId.localeCompare(b.materialId),
   );
 }
 
+/** 造一条可选素材裁剪记录；`message` 是给开发者的英文说明。 */
 function reduction(
   materialId: string,
   reason: CarrierReductionReason,
@@ -284,6 +288,7 @@ function reduction(
   return { materialId, reason, message };
 }
 
+/** 造失败结果，顺带填共享错误码与 `recoverable: false`（D-009 失败表）。 */
 function failure(
   code: CarrierPlanFailureCode,
   message: string,
@@ -300,10 +305,8 @@ function failure(
 }
 
 /**
- * Check-only stand-in for a keyframe that is not (yet) a manifest material:
- * the shared compatibility check speaks `MaterialRef`, so the frame slot must be
- * present in the set it validates. It never leaves the planner — consumers get
- * `keyframeCarrier` instead.
+ * 给「还不是 manifest 素材」的关键帧用的占位 `MaterialRef`：共享的兼容性校验只认 `MaterialRef`，
+ * 帧槽必须出现在它校验的集合里。这个对象不会离开本模块——消费方拿到的是 `keyframeCarrier`。
  */
 function checkOnlyFrameRef(keyframe: ContinuityKeyframeCandidate): MaterialRef {
   const ref: MaterialRef = {
@@ -319,10 +322,9 @@ function checkOnlyFrameRef(keyframe: ContinuityKeyframeCandidate): MaterialRef {
 }
 
 /**
- * Required subjectId → the carrier that covers it. Precedence is fixed:
- * a selected semantic material (identity/scene/prop/style…) wins, then the
- * validated keyframe, then a selected frame-role material. The map is inserted
- * in sorted subjectId order so two identical inputs always compare equal.
+ * 必需 subjectId → 覆盖它的载体。优先级固定：先选中的语义素材（身份/场景/道具/风格…），
+ * 再已校验关键帧，最后才是选中的帧语义素材。结果按 subjectId 排序插入，
+ * 让两份相同输入永远逐字段相等。
  */
 function buildCoverage(input: {
   requiredSubjects: readonly string[];
@@ -356,6 +358,10 @@ function buildCoverage(input: {
   return coverage;
 }
 
+/**
+ * 生成本次计划所依据的约束说明。返回的英文句子是数据而不是注释：它们随计划负载进入快照与
+ * 界面诊断，改动文案等于改接口输出，不要顺手翻译。
+ */
 function preservedConstraints(profile: CapabilityProfile, mode: GenerationMode): string[] {
   return [
     "required material is never reduced; only optional material may be reduced",
@@ -366,15 +372,14 @@ function preservedConstraints(profile: CapabilityProfile, mode: GenerationMode):
   ];
 }
 
-// ---------------------------------------------------------------------------
-// Carrier paths
-// ---------------------------------------------------------------------------
+// ── 三条载体路径 ──────────────────────────────────────────────────────────────
 
+/** 三个载体路径函数共用的输入。 */
 interface CarrierPathInput {
   profile: CapabilityProfile;
-  /** Manifest materials sorted by `order`, then materialId. */
+  /** manifest 素材，按 `order` 再按 materialId 排好序。 */
   ordered: readonly MaterialRef[];
-  /** Required materials that ride on a non-text modality. */
+  /** 必需且非文本模态的素材。 */
   requiredMedia: readonly MaterialRef[];
   textMaterials: readonly MaterialRef[];
   keyframe: ContinuityKeyframeCandidate | undefined;
@@ -385,24 +390,20 @@ type ReferencePathResult =
   | { ok: false; reason: ReferenceCarrierRejectionReason };
 
 /**
- * Reference carrier: every required material rides as its own reference image/
- * video/audio and the entire required closure must fit capacity before an
- * optional material may take a slot — required material is admitted first even
- * when an optional item appears earlier in manifest order (the final selection
- * is sorted back to manifest order so provider numbering stays stable).
+ * 参考载体：每个必需素材都作为自己的参考图/视频/音频送，整个必需闭包先占容量，之后可选素材才能
+ * 上车——必需素材优先，即使某个可选素材在 manifest 里排在更前面（最终选择会排回 manifest 顺序，
+ * provider 侧编号因此稳定）。
  */
 function planReferenceCarrier(input: CarrierPathInput): ReferencePathResult {
   const { profile, ordered, requiredMedia, textMaterials } = input;
   const mode = pickMode(profile, REFERENCE_MODE_PREFERENCE);
   if (!mode) return { ok: false, reason: "reference_mode_not_declared" };
   if (!ordered.some((material) => material.modality !== "text")) {
-    // Reference modes must carry at least one media reference; a text-only
-    // manifest has nothing to put in the reference slots.
+    // 参考模式至少要带一个媒体参考；纯文本 manifest 没有东西可放进参考槽。
     return { ok: false, reason: "no_media_material" };
   }
   if (requiredMedia.some((material) => FRAME_ROLES.has(material.semanticRole))) {
-    // Reference modes must not carry first/last frames (D-009), so a required
-    // frame material can never be discharged here.
+    // 参考模式不得承载首/尾帧（D-009），所以必需帧素材在这里无法被消化。
     return { ok: false, reason: "required_frame_material_not_reference_carried" };
   }
 
@@ -417,11 +418,8 @@ function planReferenceCarrier(input: CarrierPathInput): ReferencePathResult {
 
   const reductions: CarrierPlanReduction[] = [];
   const admittedOptional: MaterialRef[] = [];
-  // Deterministic optional-admission rule: optional media materials are offered
-  // to the remaining capacity in (`order`, materialId) sequence, so an earlier
-  // optional material always wins the last slot; every optional material that
-  // does not fit is reduced with a stable reason instead of being dropped
-  // silently.
+  // 可选素材的确定性上车规则：按（order, materialId）顺序尝试剩下的容量，先出现的先占最后一个
+  // 名额；放不下的每条都带稳定原因记为裁剪，不静默丢弃。
   for (const material of ordered.filter((item) => !item.required)) {
     if (material.modality === "text") continue;
     if (material.contentHash === undefined) {
@@ -475,12 +473,9 @@ type FramePathResult =
   | { ok: false; reason: FrameCarrierRejectionReason };
 
 /**
- * Frame carrier: only a gate-passed keyframe whose subjectIds cover every
- * required subject may carry the closure, and it may only do so when nothing
- * the keyframe cannot prove has to ride. Required reference materials whose
- * subjects the keyframe covers are discharged (reported, never silently
- * dropped); a required material with no subject, or an audio reference, cannot
- * be proven covered and therefore rejects the frame path.
+ * 帧载体：只有过了质检、且 `subjectIds` 覆盖全部必需主体的关键帧才能承载闭包，且前提是没有它
+ * 证明不了的素材要送。被关键帧覆盖主体的必需参考素材会被「消化」（写进 `discharged`，不静默丢弃）；
+ * 没有主体可覆盖的必需素材或音频参考无法证明，直接否决帧路径。
  */
 function planFrameCarrier(
   input: CarrierPathInput & { requiredSubjects: readonly string[] },
@@ -501,9 +496,8 @@ function planFrameCarrier(
       : pickMode(profile, FIRST_FRAME_MODE_PREFERENCE);
   if (!mode) return { ok: false, reason: "frame_mode_not_declared" };
 
-  // A required first frame must BE the validated keyframe: the frame slot holds
-  // exactly one body, so a different hash is a caller contradiction, not a
-  // capacity problem.
+  // 必需首帧必须就是那个已校验关键帧：帧槽只放一个实体，hash 不同属调用方自相矛盾，
+  // 不是容量问题。
   const boundFrame = requiredFirstFrames.find(
     (material) =>
       material.contentHash !== undefined && material.contentHash === keyframe.contentHash,
@@ -516,8 +510,7 @@ function planFrameCarrier(
   const discharged: string[] = [];
   for (const material of requiredMedia) {
     if (FRAME_ROLES.has(material.semanticRole)) {
-      // Frame-role materials ride the frame slots themselves; they are not
-      // discharged by subject coverage.
+      // 帧语义素材自己就占用帧槽，不靠主体覆盖来消化。
       frameMaterials.push(material);
       continue;
     }
@@ -537,9 +530,8 @@ function planFrameCarrier(
   }
 
   const selected = sortByOrder([...frameMaterials, ...textMaterials]);
-  // The keyframe occupies the first-frame slot; when the manifest already
-  // carries that body it is the selected material, so it must not be counted
-  // twice against maxImages/maxTotalReferences.
+  // 关键帧占首帧槽；manifest 自带同实体素材时它就是被选中的那个素材，
+  // 不能重复计入 maxImages/maxTotalReferences。
   const extraKeyframeSlot = boundFrame ? 0 : 1;
   const mediaCount =
     selected.filter((material) => material.modality !== "text").length + extraKeyframeSlot;
@@ -573,9 +565,8 @@ type TextPathResult = {
 };
 
 /**
- * Text carrier: allowed only for a shot with no required media at all. Optional
- * media is reduced (reported), and a shot that requires any visual/motion
- * material never reaches this path.
+ * 文本载体：只在完全没有必需媒体的镜头上用。可选媒体会被裁剪（并记明原因）；任何要求视觉/动态
+ * 素材的镜头都到不了这条路径。
  */
 function planTextCarrier(input: CarrierPathInput): TextPathResult | undefined {
   const { profile, ordered, requiredMedia, textMaterials } = input;
@@ -594,10 +585,15 @@ function planTextCarrier(input: CarrierPathInput): TextPathResult | undefined {
   return { mode, selected: sortByOrder(textMaterials), reductions };
 }
 
-// ---------------------------------------------------------------------------
-// Planner
-// ---------------------------------------------------------------------------
+// ── 规划入口 ──────────────────────────────────────────────────────────────────
 
+/**
+ * 规划主流程：先校验输入，再按参考 → 帧 → 文本的顺序试三条路径，全不行才返回失败。
+ *
+ * 输入校验顺序：先 schema，再「必需素材缺 content hash」（D-011 要求编译前就有可读 hash），
+ * 然后共享校验器；结构性 manifest 问题算 `invalid_input`，共享校验器给出的
+ * `reference_unavailable` 原样保留。失败详情最多带 20 条 schema issue。
+ */
 function planInput(input: ContinuityCarrierPlannerInput): ContinuityCarrierPlanResult {
   const parsed = ContinuityCarrierPlannerInputSchema.safeParse(input);
   if (!parsed.success) {
@@ -605,10 +601,8 @@ function planInput(input: ContinuityCarrierPlannerInput): ContinuityCarrierPlanR
       issues: parsed.error.issues.slice(0, 20).map((issue) => issue.message),
     });
   }
-  // The planner owns this admission instead of delegating it to
-  // validateMaterialManifest: D-011 requires every required material to have a
-  // readable content hash before anything is compiled, and the code plus its
-  // details must not depend on the shared validator's build.
+  // 这道准入由规划器自己做，不交给 `validateMaterialManifest`：D-011 要求编译前每个必需素材
+  // 都有可读 content hash，而且错误码与详情不能依赖共享校验器的具体实现。
   const missingRequiredHashes = parsed.data.manifest.materials
     .filter((material) => material.required === true && material.contentHash === undefined)
     .map((material) => material.materialId);
@@ -619,9 +613,8 @@ function planInput(input: ContinuityCarrierPlannerInput): ContinuityCarrierPlanR
   }
   const manifestResult = validateMaterialManifest(parsed.data.manifest);
   if (!manifestResult.ok) {
-    // Structural manifest failures (duplicate ids/orders, role-modality
-    // mismatch) are `invalid_input`; a `reference_unavailable` answer from the
-    // shared validator is preserved as-is.
+    // 结构性 manifest 问题（重复 id/order、角色与模态不匹配）算 `invalid_input`；
+    // 共享校验器给出的 `reference_unavailable` 原样保留。
     return failure(
       manifestResult.code === "reference_unavailable" ? "reference_unavailable" : "invalid_input",
       manifestResult.message,
@@ -740,7 +733,7 @@ function planInput(input: ContinuityCarrierPlannerInput): ContinuityCarrierPlanR
     frameRejection: frame.reason,
     requiredMaterialIds: requiredMedia.map((material) => material.materialId),
     requiredSubjects,
-    /** True when a gate-passed keyframe was offered, whether or not it was usable. */
+    /** 是否提供了过质检的关键帧，不论最终用没用上。 */
     gatePassedKeyframeOffered: keyframe?.gatePassed ?? false,
   };
   if (frame.reason === "required_first_frame_conflicts_with_keyframe") {
@@ -764,7 +757,7 @@ function planInput(input: ContinuityCarrierPlannerInput): ContinuityCarrierPlanR
   );
 }
 
-/** Shared success tail: a required subject may never end up with no carrier. */
+/** 成功路径共用的收尾校验：必需主体绝不允许没有任何载体。 */
 function planSuccess(
   plan: ContinuityCarrierPlan,
   requiredSubjects: readonly string[],
@@ -782,9 +775,8 @@ function planSuccess(
 }
 
 /**
- * Plan the carrier of one generation request. Pure and deterministic: the same
- * manifest, profile and keyframe always produce the same plan, and material
- * array order in the manifest never changes the result.
+ * 规划一次生成请求的载体。纯函数且确定：同一份 manifest、profile 与关键帧永远得到同一个计划，
+ * manifest 里素材的数组顺序不影响结果。
  */
 export function planContinuityCarriers(
   input: ContinuityCarrierPlannerInput,

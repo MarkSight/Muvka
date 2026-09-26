@@ -1,3 +1,12 @@
+/**
+ * 商品简报：广告场景的基础输入，列出商品名称、品类、规格与参考图。
+ *
+ * UI owner：广告脚本页的「商品」页签（`app/p/[projectId]/script/page.tsx`）。
+ * 数据来源：只读 `/api/projects/<项目 id>/assets?type=product`，取响应里的 `products`；
+ * 字段缺失按空列表处理，所以请求失败与真的没有商品在界面上是同一个空态。
+ * 渲染状态：loading、empty、卡片列表；没有单独的错误态与生成入口（商品是人工录入的输入源）。
+ * 响应式：窄屏单列、`md` 两列；参考图固定 24 宽（Tailwind 间距单位），无动画。
+ */
 "use client";
 
 import { MediaPreview } from "@/components/MediaPreview";
@@ -6,6 +15,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import { Package } from "lucide-react";
 
+/** 一条商品；`referenceImagePath` 为 null 时只显示文字信息。 */
 interface ProductInfo {
   id: string;
   name: string;
@@ -15,11 +25,7 @@ interface ProductInfo {
   referenceImagePath: string | null;
 }
 
-/**
- * Product brief panel — displays product materials, specs and reference
- * images for the ad_series scenario. Product data is stored as a creative
- * document with kind "product_brief" in the shared workspace system.
- */
+/** 商品简报列表；`projectId` 参与查询键，切项目即换缓存。 */
 export function ProductBriefPanel({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const product = useQuery({

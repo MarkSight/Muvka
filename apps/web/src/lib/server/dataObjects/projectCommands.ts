@@ -1,3 +1,15 @@
+/**
+ * 项目行的命令与查询口：列表、创建、改名称/简介，以及回收站三态（预览、软删、恢复、清除）。
+ *
+ * 数据通道：`/api/projects` 系列路由 → 本模块 → `projects` 表；软删、恢复、清除的实际逻辑在
+ * `projectDeletion.ts`（跨聚合事务与 Data Root 文件清理），本模块只做归属校验与转发。
+ * 隔离：每个入口按「项目 id + userId」校验，别人的项目与不存在的项目都返回 `not_found`，
+ * 不区分；列表只返回当前用户自己的行。
+ * 不变量：创建项目与预建脚本工作区行在同一个事务里，不做「先建项目再补工作区」的两步写。
+ * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：
+ * 本文件是 `projects` 的 command owner 之一（另一个是 `projectDeletion.ts`），注释里不得出现
+ * 调用形态的表写入。
+ */
 import { type MarkArtLandDb, projects, scriptWorkspaces } from "@markartland/db";
 import { newId, now, pickEditableProjectPatch } from "@markartland/shared";
 import type { TaskCenter } from "@markartland/tasks";
@@ -11,13 +23,22 @@ import {
 import { resolveCreatableScenario } from "../scenarios";
 import { type OperationContext, domainFailure, domainSuccess } from "./contracts";
 
+/** 建项目时预建的工作区种类；`clip_plan` 不在其中，首次保存时才生成。 */
 const SCRIPT_KINDS = ["skeleton", "strategy"] as const;
+
+/** 建项目入参：项目行的可选字段都可给，`userId`/`name`/`projectType` 必填。 */
 type CreateInput = Partial<typeof projects.$inferInsert> & {
   userId: string;
   name: string;
   projectType: string;
 };
 
+/**
+ * 列出一个用户的全部项目，按回收站状态分成两组。
+ *
+ * `deletedAt === 0` 是正常项目，`> 0` 是回收站项目（值即删除时间，单位 ms）。不做分页；
+ * 只查该 `userId` 的行，调用方负责先确认登录。
+ */
 export function listUserProjects(db: MarkArtLandDb, userId: string) {
   const rows = db.select().from(projects).where(eq(projects.userId, userId)).all();
   return {
@@ -26,6 +47,15 @@ export function listUserProjects(db: MarkArtLandDb, userId: string) {
   };
 }
 
+/**
+ * 建项目：项目类型可创建时，在一个事务里写项目行与两个预建工作区行。
+ *
+ * 失败语义：`resolveCreatableScenario` 判定项目类型不可创建 → `invalid_relation`。
+ * 副作用：项目行用传入 id 或新生成的 `prj_*`；同时建好 `skeleton`、`strategy` 两个
+ * `scriptWorkspaces` 行。`clip_plan` 工作区要等首次保存才建（读不到返回 null 而不是报错）。
+ * `context` 当前没有参与判定，保留它是为了让命令签名一致；用户归属由入参 `userId` 决定，
+ * 路由已在鉴权时确定它。
+ */
 export function createProject(db: MarkArtLandDb, context: OperationContext, input: CreateInput) {
   if (!resolveCreatableScenario(db, input.projectType))
     return domainFailure("invalid_relation", "Project type is not creatable");
@@ -60,6 +90,13 @@ export function createProject(db: MarkArtLandDb, context: OperationContext, inpu
   return domainSuccess(row, []);
 }
 
+/**
+ * 改项目的名称与简介；只能改自己的、未在回收站的项目。
+ *
+ * 补丁先经 `pickEditableProjectPatch` 过滤，只认 `name`、`intro` 两个字符串；其余键一律忽略。
+ * 归属或状态不符 → `not_found`；补丁与当前值全等时返回当前行（`reused: true`）不写库。
+ * 副作用：写 `projects` 行并更新 `updatedAt`，成功后回读返回落定的行。
+ */
 export function updateProject(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -88,6 +125,12 @@ export function updateProject(
     : domainFailure("operation_failed", "Project disappeared after update");
 }
 
+/**
+ * 归属校验：项目存在且属于该用户。
+ *
+ * 刻意不过滤 `deletedAt`——恢复与清除必须能操作回收站里的项目；调用方各自再判断状态。
+ * 只取 id 列，存在即返回行。
+ */
 function owned(db: MarkArtLandDb, userId: string, id: string) {
   return db
     .select({ id: projects.id })
@@ -95,11 +138,25 @@ function owned(db: MarkArtLandDb, userId: string, id: string) {
     .where(and(eq(projects.id, id), eq(projects.userId, userId)))
     .get();
 }
+
+/**
+ * 预览删除影响：统计引用的媒体数量、占用字节与缺失文件数。
+ *
+ * 只读；项目不存在或不属于该用户 → `not_found`。统计口径见 `projectDeletion.ts`。
+ */
 export function previewProjectRemoval(db: MarkArtLandDb, userId: string, id: string) {
   return owned(db, userId, id)
     ? domainSuccess(previewProjectDeletion(db, id), [])
     : domainFailure("not_found", "Project not found");
 }
+
+/**
+ * 把项目移进回收站（软删），并在提交后取消它的任务。
+ *
+ * `mediaKinds` 记录的是「以后彻底清除时要删哪几类媒体文件」，缺省空数组表示将来不删文件；
+ * 本次调用不删任何文件。项目不存在或不属于该用户 → `not_found`；已在回收站时重复调用不做改动。
+ * 返回删除后的预览。
+ */
 export function trashProject(
   db: MarkArtLandDb,
   taskCenter: TaskCenter,
@@ -111,11 +168,25 @@ export function trashProject(
     ? domainSuccess(moveProjectToTrash(db, taskCenter, id, mediaKinds), [])
     : domainFailure("not_found", "Project not found");
 }
+
+/**
+ * 从回收站恢复项目：清掉 `deletedAt` 与记录的 `purgeMediaKinds`。
+ *
+ * 已删除的媒体文件不恢复。项目不存在或不属于该用户 → `not_found`；重复恢复是空操作。
+ */
 export function restoreTrashedProject(db: MarkArtLandDb, userId: string, id: string) {
   return owned(db, userId, id)
     ? domainSuccess(restoreProject(db, id), [])
     : domainFailure("not_found", "Project not found");
 }
+
+/**
+ * 彻底清除项目：先取消任务，再清数据库行与选中的本地媒体文件。
+ *
+ * `mediaKinds` 缺省时用软删时记录的那份；两者都为空表示只清数据库、不删文件。文件删除失败不回滚
+ * 已删的行，结果里带失败清单。重复调用是空操作且仍返回成功。
+ * 项目不存在或不属于该用户 → `not_found`。
+ */
 export function purgeOwnedProject(
   db: MarkArtLandDb,
   taskCenter: TaskCenter,

@@ -1,3 +1,18 @@
+/**
+ * provider 凭证的读写边界：密码型输入值的明文只存在密钥文件里，`provider_configs.input_values`
+ * 存的是 `secret://provider/<configId>/<key>` 引用。
+ *
+ * 数据通道：设置页提交 inputValues → `sealProviderInputValues` 换成引用后写库（明文落密钥文件）→
+ * 调用方（`llm.ts`、provider 测试路由、远端视频恢复等）在服务端用 `hydrateProviderConfig` 换回明文。
+ * 边界：本模块只按 `configId` 取密钥，不判断调用方是否有权读这一行；归属解析由
+ * `resolveProviderConfigForOwner` 负责，两者一起构成隔离（docs/designs/2026-08-20-用户绑定LLM连接隔离.md）。
+ * 不变量：
+ *   1. 明文不写日志、不进错误信息、不入库；给客户端的形态只由 `maskedProviderInputValues` 产出。
+ *   2. `configId` 是 `provider_configs` 行主键，所以个人连接与系统连接的密钥天然不共用。
+ *   3. 密钥文件不存在按「没有密钥」处理（空表）；存在但读不动或 JSON 损坏时抛
+ *      `provider_secret_store_unreadable`，不降级成空表——否则会把读不到密钥误当成没有密钥。
+ * 测试：`VITEST` 下读写走进程内 `Map`，不碰真实密钥文件；见 `apps/web/src/lib/server/secrets.test.ts`。
+ */
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { dataPath, providerConfigs } from "@markartland/db";
@@ -5,19 +20,30 @@ import type { MarkArtLandDb } from "@markartland/db";
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 
+/** 密钥引用的前缀，后接 `<configId>/<key>`；判定「这个值是不是引用」也用它。 */
 const SECRET_PREFIX = "secret://provider/";
+/** 密码字段回显给前端的占位符；提交时原样回传表示「保留已存密钥」。 */
 const MASKED_VALUE = "•••";
+/** `VITEST` 下的密钥表替身，避免测试读写开发机上的真实密钥文件。 */
 const memorySecrets = new Map<string, string>();
 
+/** 读库时的宽松形状：老行可能没有连接测试结论字段，这里放宽为可选，只为读取不报错。 */
 type StoredProviderConfig = Omit<ProviderConfig, "lastTestAt" | "lastTestOk"> & {
   lastTestAt?: number | null;
   lastTestOk?: boolean | null;
 };
 
+/** 密钥文件路径，Data Root 下的 `security/provider-secrets.json`；默认位置由 `dataPath` 决定。 */
 function secretsPath(): string {
   return dataPath("security", "provider-secrets.json");
 }
 
+/**
+ * 读出整份 `key → 明文` 密钥表。
+ *
+ * 文件不存在返回空表；其它读取失败或 JSON 损坏抛 `provider_secret_store_unreadable`。
+ * `VITEST` 下从内存 Map 复制一份返回，调用方改它不会影响后续测试。
+ */
 function readSecretMap(): Record<string, string> {
   if (process.env.VITEST) return Object.fromEntries(memorySecrets);
   try {
@@ -31,6 +57,13 @@ function readSecretMap(): Record<string, string> {
   }
 }
 
+/**
+ * 全量覆盖写密钥表。
+ *
+ * 先写同目录临时文件再 `rename`，避免进程中途退出留下半截 JSON 把整份密钥读废；
+ * 目录 0700、文件 0600，Windows 没有 POSIX 权限位，两个 `chmodSync` 都跳过。
+ * `VITEST` 下只覆盖内存 Map。
+ */
 function writeSecretMap(values: Record<string, string>): void {
   if (process.env.VITEST) {
     memorySecrets.clear();
@@ -46,20 +79,34 @@ function writeSecretMap(values: Record<string, string>): void {
   if (process.platform !== "win32") chmodSync(path, 0o600);
 }
 
+/**
+ * 拼出密钥引用。`configId` 与 `key` 分开编码，键名里出现 `/` 也不会让引用串被拆错。
+ */
 function secretRef(configId: string, key: string): string {
   return `${SECRET_PREFIX}${encodeURIComponent(configId)}/${encodeURIComponent(key)}`;
 }
 
+/** def 声明为 `password` 的输入键，就是需要落密钥文件的那些；不按 key 名硬编码。 */
 function secretKeys(def: Pick<ProviderDef, "inputs">): Set<string> {
   return new Set(def.inputs.filter((input) => input.type === "password").map((input) => input.key));
 }
 
+/**
+ * 合并「已保存的 inputValues」与本次提交值，密码字段换成密钥引用，返回要写库的完整对象。
+ *
+ * 顺序与取舍：`clearKeys` 先执行（显式清空删除引用与对应明文），再应用 `submitted`，所以
+ * 「同时清空并提交新值」不会把旧密钥留下。密码字段收到掩码占位符或空串都按「保留已存密钥」处理，
+ * 真正删除只走 `clearKeys`——调用方不得把空串当成清空意图。
+ *
+ * 副作用：有密钥增删改时写密钥文件；本函数不写 `provider_configs`，由调用方写入返回值。
+ * `configId` 变化会为同一 key 生成新引用，旧引用随旧行一起作废。
+ */
 export function sealProviderInputValues(input: {
   configId: string;
   def: Pick<ProviderDef, "inputs">;
   existing?: Record<string, string>;
   submitted: Record<string, string>;
-  /** Explicit clear action — removes the key (and its stored secret), wins before submissions. */
+  /** 显式的清空动作：删除该键（连同其密钥），优先于本次提交值。 */
   clearKeys?: readonly string[];
 }): Record<string, string> {
   const secrets = readSecretMap();
@@ -67,8 +114,7 @@ export function sealProviderInputValues(input: {
   const output = { ...(input.existing ?? {}) };
   let secretsChanged = false;
 
-  // An explicit clear must never be silently kept: drop the stored secret and
-  // the merged value before applying any submitted values.
+  // 显式清空必须生效：先删引用和已存明文，再应用提交值。否则「清空 + 提交旧值」会把密钥留下。
   for (const key of input.clearKeys ?? []) {
     const previous = output[key];
     delete output[key];
@@ -83,8 +129,7 @@ export function sealProviderInputValues(input: {
       output[key] = value;
       continue;
     }
-    // Masked echo and blank submissions both mean "keep the saved secret" —
-    // neither clears it (explicit clearing goes through clearKeys).
+    // 掩码回显与空串都表示「保留已存密钥」，都不删除；显式清空只走 `clearKeys`。
     if (value === MASKED_VALUE || value === "") continue;
     const ref = secretRef(input.configId, key);
     if (secrets[ref] !== value) {
@@ -93,14 +138,16 @@ export function sealProviderInputValues(input: {
     }
     output[key] = ref;
   }
+  // 只有密钥真的变了才写文件：改 URL 之类的普通保存不该重写整份密钥表。
   if (secretsChanged) writeSecretMap(secrets);
   return output;
 }
 
 /**
- * Canonical fingerprint of stored input values — key order independent.
- * Used to detect credential changes (invalidate the stored test verdict) and
- * to discard stale connection-test results that raced a newer save.
+ * 对整份 inputValues 生成与键顺序无关的指纹。
+ *
+ * 用途有两个：凭证变了就作废已存连接测试结论；丢弃与更新保存竞争后返回的旧测试结果。
+ * 值本身不加密也不落盘，只是比较用的稳定串。
  */
 export function providerInputValuesFingerprint(values: Record<string, string>): string {
   return JSON.stringify(
@@ -110,6 +157,12 @@ export function providerInputValuesFingerprint(values: Record<string, string>): 
   );
 }
 
+/**
+ * 返回一份把密钥引用换成明文的副本，只在服务端使用——结果含明文，不得返回给客户端。
+ *
+ * 单个引用在密钥表里找不到时该字段变成空串（视为「这条引用没有对应密钥」），调用方随后会因空
+ * 凭证而失败；这与「整个密钥文件读不动」不同，后者由 `readSecretMap` 抛错。
+ */
 export function hydrateProviderConfig<T extends { inputValues: Record<string, string> }>(
   config: T,
 ): T {
@@ -125,7 +178,13 @@ export function hydrateProviderConfig<T extends { inputValues: Record<string, st
   };
 }
 
-/** Move legacy password values out of provider_configs before workers start. */
+/**
+ * 把老库里明文存的密码字段搬进密钥文件，`input_values` 换成引用。启动时、worker 起来之前跑。
+ *
+ * 只处理 `defs` 里声明为 password、值非空且还不是引用的键；返回搬运的键数。
+ * 幂等：值已是引用的行会被过滤掉，重复运行返回 0。`defs` 之外的 providerId 无法判断哪些键是密码，
+ * 整行跳过。
+ */
 export function migrateProviderSecrets(db: MarkArtLandDb, defs: readonly ProviderDef[]): number {
   const byId = new Map(defs.map((def) => [def.id, def]));
   let migrated = 0;
@@ -152,10 +211,8 @@ export function migrateProviderSecrets(db: MarkArtLandDb, defs: readonly Provide
 }
 
 /**
- * Client-safe view of a stored config: only keys declared by the provider are
- * exposed — non-sensitive declared fields keep their saved value (URL echo,
- * per D-003), password fields collapse to a "saved" marker, and any undeclared
- * legacy key is dropped from the response entirely.
+ * 给客户端的脱敏视图：只回 `def` 声明过的键，密码字段统一替换为 `MASKED_VALUE`，其余声明字段
+ * 原样回显（URL 回显，D-003）；未声明的历史遗留键整个丢掉。`def` 取不到时返回空对象，宁可什么都不回显。
  */
 export function maskedProviderInputValues(
   config: Pick<StoredProviderConfig, "inputValues">,
@@ -170,7 +227,7 @@ export function maskedProviderInputValues(
   );
 }
 
-/** Declared keys that currently hold a stored value (secrets count as set). */
+/** 已声明且当前有值的键（密钥引用也算「已设置」），供设置页显示配置状态；未声明的遗留键不计入。 */
 export function providerSetKeys(
   config: Pick<StoredProviderConfig, "inputValues">,
   def: Pick<ProviderDef, "inputs"> | undefined,

@@ -1,3 +1,14 @@
+/**
+ * 决策台账：把 Agent 从对话里抽出的决策候选摆给人工确认/改写/驳回，并列出已确认的决策。
+ *
+ * 数据通道：`/api/projects/<项目 id>/agent-memory` 的四类动作（`resource=candidates`、
+ * `resource=decisions` 两个查询，`candidate_edit` / `candidate_confirm` / `candidate_reject`
+ * 三个写动作）→ 本组件。确认后的决策由服务端进召回，本组件只负责审阅界面。
+ * 边界：本组件不是 i18n owner，文案由嵌入方（设置 → 记忆）按 {@link DECISION_LOG_I18N_KEYS} 注入。
+ * 渲染状态：loading、empty、error、permission_denied，另有冲突待裁决（`version_conflict`）。
+ * 不变量：`provisional` 是唯一可编辑状态，改/确认/驳回三个按钮只在候选处于该状态时出现；
+ * 冲突态下正文照旧渲染（否则用户看不到冲突依据）。
+ */
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -5,10 +16,9 @@ import { Loader2 } from "lucide-react";
 import { useState } from "react";
 
 /**
- * T-E04-F05-021 owns the dictionary entries.  Keeping this contract here lets
- * the surface remain localized without making this component a second i18n
- * owner. The embedding UI maps these fields to the corresponding dictionary
- * keys when it is connected in T-E04-F03-019.
+ * 组件用到的字典键名，交给嵌入方映射成实际文案。
+ *
+ * 把映射留在接线边界，本组件就不会变成第二个字典 owner；键名本身由 i18n owner 维护。
  */
 export const DECISION_LOG_I18N_KEYS = {
   title: "agentMemoryDecisionLog",
@@ -32,6 +42,7 @@ export const DECISION_LOG_I18N_KEYS = {
   sourceTurn: "agentMemoryDecisionSourceTurn",
 } as const;
 
+/** 嵌入方要提供的文案集合；字段与 {@link DECISION_LOG_I18N_KEYS} 的键一一对应。 */
 export interface DecisionLogLabels {
   title: string;
   provisional: string;
@@ -56,13 +67,16 @@ export interface DecisionLogLabels {
   cancel: string;
 }
 
+/** 候选的审阅状态：只有 `provisional` 可以改，确认与驳回都会把它钉成终态。 */
 type CandidateStatus = "provisional" | "confirmed" | "rejected";
 
 interface DecisionCandidate {
   id: string;
   sessionId: string;
   turnId: string;
+  /** 候选内容的指纹，用来认出「同一段内容又被抽了一遍」的重复候选。 */
   fingerprint: string;
+  /** 决策的业务键，同键不同内容会触发 `version_conflict`。 */
   decisionKey: string;
   title: string;
   content: string;
@@ -74,6 +88,7 @@ interface ConfirmedDecision {
   title: string;
   content: string;
   decisionKey: string | null;
+  /** 来源会话；人工整理的决策可能没有，展示成 `—`。 */
   sourceSessionId: string | null;
   sourceTurnId: string | null;
   candidateFingerprint: string | null;
@@ -83,6 +98,7 @@ interface Page<T> {
   items: T[];
 }
 
+/** `version_conflict` 的 details：同键的既有决策、被判冲突的候选与可选处置方式。 */
 interface DecisionConflict {
   decisionKey: string;
   existing: ConfirmedDecision[];
@@ -90,7 +106,14 @@ interface DecisionConflict {
   actions: readonly ("merge" | "keep_both")[];
 }
 
+/**
+ * 带稳定错误码与 `details` 的请求失败。
+ *
+ * 这里不复用 `lib/api` 的 `api()`：确认候选时服务端用 409 `version_conflict` 回传冲突明细，
+ * 需要把 `details` 当结构化数据读，而不只是错误文案。
+ */
 class DecisionLogRequestError extends Error {
+  /** `details` 只在冲突类错误里有意义，其他错误为 undefined；两者都原样透传给调用方。 */
   constructor(
     readonly code: string,
     readonly details?: unknown,
@@ -99,6 +122,12 @@ class DecisionLogRequestError extends Error {
   }
 }
 
+/**
+ * 打一次 agent-memory 请求并解出 JSON。
+ *
+ * 非 2xx 时抛 {@link DecisionLogRequestError}，`code` 取响应体 `error`（缺失时 `request_failed`），
+ * `details` 原样带上，供调用方识别冲突。
+ */
 async function request<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init ?? {};
   const response = await fetch(path, {
@@ -111,6 +140,11 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown })
   return data;
 }
 
+/**
+ * 结构校验 `version_conflict` 的 `details`，确认是真冲突而不是别的错误顺带带了个 details。
+ *
+ * 只有 `details` 形状对得上才渲染冲突面板，所以这里必须检查到嵌套的 `candidate` 与 `actions`。
+ */
 function isConflict(value: unknown): value is DecisionConflict {
   if (!value || typeof value !== "object") return false;
   const input = value as Partial<DecisionConflict>;
@@ -122,6 +156,7 @@ function isConflict(value: unknown): value is DecisionConflict {
   );
 }
 
+/** 决策的来源出处（会话 id + 轮次 id）；两者都可能缺失，缺失时显示 `—`。 */
 function source(labels: DecisionLogLabels, sessionId: string | null, turnId: string | null) {
   return (
     <dl className="mt-2 text-xs text-zinc-500">
@@ -140,6 +175,12 @@ function source(labels: DecisionLogLabels, sessionId: string | null, turnId: str
   );
 }
 
+/**
+ * 单条候选的卡片：标题/正文/状态，加上决策键、指纹与来源出处。
+ *
+ * 只有 `provisional` 显示改/确认/驳回三个按钮——终态卡片的按钮点了也不会被服务端接受。
+ * `pending` 期间三个按钮一起禁用，避免并发提交产生第二个冲突。
+ */
 function CandidateCard({
   candidate,
   labels,
@@ -216,7 +257,7 @@ function CandidateCard({
   );
 }
 
-/** Project-scoped, human-operated view of extracted decision candidates. */
+/** 项目范围内、由人工操作的决策候选审阅视图；写入只经 agent-memory，确认后的召回不在这里。 */
 export function DecisionLog({
   projectId,
   labels,
@@ -229,6 +270,8 @@ export function DecisionLog({
   const decisions = useQuery({
     queryKey: key,
     queryFn: async () => {
+      // 候选与已确认决策一起取：分两次渲染会让「确认后候选消失、决策还没到」闪一下。
+      // 一个请求失败整块进错误态，不做部分展示。
       const [candidateResponse, decisionResponse] = await Promise.all([
         request<{ candidates: Page<DecisionCandidate> }>(
           `${memoryPath}?resource=candidates&statuses=provisional,confirmed,rejected&limit=100`,
@@ -251,6 +294,7 @@ export function DecisionLog({
       keepBoth?: boolean;
       candidate?: DecisionCandidate;
     }) => {
+      // 编辑走 PATCH（只改键/标题/正文），确认与驳回走 POST（会迁移状态）；两者都带 candidateId。
       if (input.action === "edit" && input.candidate) {
         return request(memoryPath, {
           method: "PATCH",
@@ -276,11 +320,14 @@ export function DecisionLog({
       });
     },
     onSuccess: () => {
+      // 写成功后先退出编辑/冲突态再失效，避免表单悬在新数据上。
       setEditing(null);
       setConflict(null);
       invalidate();
     },
     onError: (error) => {
+      // 只有带合法 details 的 version_conflict 进冲突面板；其他错误交给通用错误提示，
+      // 免得把不认识的结构当冲突渲染。
       if (
         error instanceof DecisionLogRequestError &&
         error.code === "version_conflict" &&
@@ -291,12 +338,14 @@ export function DecisionLog({
     },
   });
   const candidates = decisions.data?.candidates ?? [];
+  // 候选按状态分三组渲染；`confirmed` 组里还要并上已确认决策（人工整理的决策没有候选行）。
   const provisional = candidates.filter((candidate) => candidate.status === "provisional");
   const confirmedCandidates = candidates.filter((candidate) => candidate.status === "confirmed");
   const rejected = candidates.filter((candidate) => candidate.status === "rejected");
   const error = update.error ?? decisions.error;
   const permissionDenied =
     error instanceof DecisionLogRequestError && ["unauthorized", "forbidden"].includes(error.code);
+  // 冲突本身也是一次写入失败（update.error 有值），但正文必须继续渲染，用户才有依据裁决。
   const showContent = !error || conflict !== null;
 
   return (
@@ -375,6 +424,7 @@ export function DecisionLog({
               className="btn-ghost btn-xs"
               disabled={update.isPending}
               onClick={() => {
+                // 合并＝把这条候选放进编辑表单，改完由用户自己提交确认，不自动落库。
                 setEditing(conflict.candidate);
                 setConflict(null);
               }}
@@ -386,6 +436,7 @@ export function DecisionLog({
               className="btn btn-xs"
               disabled={update.isPending}
               onClick={() =>
+                // 两者并存：显式告诉服务端按 keep_both 落一条，不再走冲突分支。
                 update.mutate({
                   action: "confirm",
                   candidateId: conflict.candidate.id,

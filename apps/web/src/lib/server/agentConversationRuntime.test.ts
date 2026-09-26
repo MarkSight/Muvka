@@ -1,3 +1,14 @@
+/**
+ * Agent 会话运行时（`createAgentTurnRegistry`）的契约回归：活动 turn 的隔离与生命周期。
+ *
+ * 守护的契约：
+ *   1. 活动 turn 按 `projectId + sessionId` 隔离，同项目不同会话互不打断；
+ *   2. 已有活动 turn 时 `beginIfIdle` 返回 null，批准后的续跑踢不掉正在执行的 turn；
+ *   3. `attach` 返回活引用（续传流靠它继续追加事件），`snapshot` 返回分离副本；
+ *   4. `finish` 只认持有该 turn 的 controller，过期 controller 清不掉新 turn。
+ *
+ * 纯内存注册表，不依赖数据库或时钟；等待语义用显式 promise 控制，不靠 sleep。
+ */
 import { describe, expect, it } from "vitest";
 import { createAgentTurnRegistry } from "./agentConversationRuntime";
 
@@ -44,8 +55,7 @@ describe("agent conversation runtime contract", () => {
     expect(turn).not.toBeNull();
     expect(turn?.events).toEqual([]);
 
-    // Events recorded after attach must be visible on the same buffer
-    // reference — that is what lets the resume stream tail new events.
+    // attach 之后记录的事件必须出现在同一个 buffer 引用上：续传流就是靠这个接着追新事件。
     registry.record("p1", "s1", { type: "assistant_delta", text: "hi" });
     expect(turn?.events).toEqual([{ type: "assistant_delta", text: "hi" }]);
   });
@@ -71,7 +81,7 @@ describe("agent conversation runtime contract", () => {
     const owner = new AbortController();
     registry.begin({ projectId: "p1", sessionId: "s1", controller: owner });
 
-    // A stale controller (e.g. a superseded turn) must not delete the new turn.
+    // 过期的 controller（例如已被顶替的 turn）不能删掉新的 turn。
     registry.finish("p1", "s1", new AbortController());
     expect(registry.attach("p1", "s1")).not.toBeNull();
 

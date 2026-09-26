@@ -1,3 +1,20 @@
+/**
+ * 交付时间线的状态机与快照：预览冻结输入、worker 驱动状态、按源指纹判过期。
+ *
+ * 数据流：路由与 worker → 本模块 → `delivery_timelines`、`delivery_timeline_items`、
+ * 审计轨；输出候选记在 `media_candidates`。
+ * 不变量：
+ *   1. 快照不可变。`timelineKey` 相同但解析出的源指纹不同时拒绝覆盖，返回 `already_exists`。
+ *   2. 状态迁移一律带「当前状态」条件更新，`changes !== 1` 即视为并发冲突并返回
+ *      `version_conflict`（`retryable: true`），调用方可重试。
+ *   3. 过期判定 = 现在重算的源指纹与落库指纹不一致，或重算失败。读快照时显示 `stale`，
+ *      启动、worker 迁移、重试这几个入口还会把存储状态也写成 `stale`。
+ * 状态：`preview → queued → running → succeeded`；`failed`/`cancelled` 可 `retry` 回 `queued`；
+ * `stale` 由指纹变化触发，不可再启动，只能靠重新预览。
+ * 单位：`inMs`/`outMs` 单位 ms，区间 `[inMs, outMs)`。
+ * 权限：所有读写都带 `projectId` 过滤，跨项目的时间线 id 一律 not_found。
+ */
+
 import { createHash } from "node:crypto";
 import {
   type MarkArtLandDb,
@@ -23,6 +40,7 @@ import {
   domainSuccess,
 } from "./dataObjects/contracts";
 
+/** 时间线状态取值；`stale` 既会由 `markStale` 落库，也会在读快照时按指纹比对算出来。 */
 export const DELIVERY_TIMELINE_STATUSES = [
   "preview",
   "queued",
@@ -34,66 +52,95 @@ export const DELIVERY_TIMELINE_STATUSES = [
 ] as const;
 
 export type DeliveryTimelineStatus = (typeof DELIVERY_TIMELINE_STATUSES)[number];
+/** `delivery_timelines` 的行类型。 */
 export type DeliveryTimeline = typeof deliveryTimelines.$inferSelect;
+/** `delivery_timeline_items` 的行类型。 */
 export type DeliveryTimelineItem = typeof deliveryTimelineItems.$inferSelect;
 
+/** 预览一条时间线条目的输入，单位与归属校验见各字段注释。 */
 export interface DeliveryTimelineItemInput {
   scriptEpisodeId: string;
   videoTrackId: string;
+  /** 已选中的合成候选 id；必须属于该视频轨且状态为 succeeded。 */
   selectedCompositeId: string;
+  /** 入点，单位 ms，从 0 起。 */
   inMs: number;
+  /** 出点，单位 ms，必须大于 `inMs`。 */
   outMs: number;
+  /** 转场参数，自由 JSON；空对象表示硬切。 */
   transition?: Record<string, unknown>;
+  /** 音频参数，自由 JSON。 */
   audio?: Record<string, unknown>;
+  /** 字幕参数，自由 JSON；非空时会被导出成 caption。 */
   subtitle?: Record<string, unknown>;
+  /** 叠层参数，自由 JSON；非空时导出只列为未携带项。 */
   overlay?: Record<string, unknown>;
+  /** 该条目所依据的门禁 run id；必须都是同一候选的当前 pass，排序后参与指纹。 */
   gateRunIds: string[];
 }
 
+/** 预览请求：算出并冻结一份按顺序排列的时间线快照。 */
 export interface PreviewDeliveryTimelineInput {
+  /** 业务键，用来判重；同一键只能对应一份快照。 */
   timelineKey: string;
   aspectRatio: string;
   locale: string;
   items: DeliveryTimelineItemInput[];
 }
 
+/** 时间线快照：`effectiveStatus` 与 `stale` 是读时算出来的，不落库。 */
 export interface DeliveryTimelineSnapshot {
   timeline: DeliveryTimeline;
   items: DeliveryTimelineItem[];
+  /** 过期时固定为 `stale`，否则是落库状态。 */
   effectiveStatus: DeliveryTimelineStatus;
   stale: boolean;
+  /** 过期原因：指纹变化给固定文案，重算失败给 DomainFailure 的 message；不过期为 null。 */
   staleReason: string | null;
 }
 
+/** worker 专用读结果：额外带上声明持有该时间线的任务 id。 */
 export interface DeliveryTimelineWorkerRead extends DeliveryTimelineSnapshot {
   taskId: string;
 }
 
+/** 本模块用到的库能力子集，收窄是为了让测试能传轻量替身。 */
 type TimelineDb = Pick<MarkArtLandDb, "select" | "insert" | "update">;
 type TransactionalTimelineDb = TimelineDb & {
   transaction<T>(callback: (tx: TimelineDb) => T): T;
 };
 
+/** 解析后的条目：保留原始输入，外加排序键与参与指纹的源快照。 */
 interface ResolvedItem {
   input: DeliveryTimelineItemInput;
+  /** 剧集序号，用作第一排序键。 */
   episodeOrder: number;
+  /** 视频轨序号，用作第二排序键。 */
   clipOrder: number;
+  /** 参与指纹的源事实：剧集、轨道、镜头、候选、门禁 run 的精简快照。 */
   source: Record<string, unknown>;
 }
 
+/** 上下文里的项目 id，去空白后为空即视为没有项目边界。 */
 function projectIdFrom(context: OperationContext): string | null {
   return context.projectId?.trim() || null;
 }
 
+/** 去空白后为空串即视为没值，统一返回 null。 */
 function required(value: string | null | undefined): string | null {
   const normalized = value?.trim();
   return normalized || null;
 }
 
+/** 类型守卫：把 DomainResult 收窄成失败分支。 */
 function isFailure<T>(value: DomainResult<T>): value is DomainFailure {
   return !value.ok;
 }
 
+/**
+ * 有事务能力就用事务，否则直接在当前 db 上跑。
+ * 测试替身常常没有 `transaction`，这条回退让同一段逻辑两边都能用。
+ */
 function withTransaction<T>(db: TimelineDb, callback: (tx: TimelineDb) => T): T {
   if ("transaction" in db && typeof db.transaction === "function") {
     return (db as TransactionalTimelineDb).transaction(callback);
@@ -101,10 +148,12 @@ function withTransaction<T>(db: TimelineDb, callback: (tx: TimelineDb) => T): T 
   return callback(db);
 }
 
+/** 源快照指纹：先做键排序的规范化 JSON 再 sha256，键序不同不影响结果。 */
 function fingerprint(value: unknown): string {
   return createHash("sha256").update(canonicalJsonStringify(value)).digest("hex");
 }
 
+/** 校验一个自由 JSON 字段可序列化；`JSON.stringify` 返回 undefined 或抛错都算非法输入。 */
 function jsonRecord(
   value: Record<string, unknown> | undefined,
   field: string,
@@ -120,6 +169,7 @@ function jsonRecord(
   return domainSuccess(normalized);
 }
 
+/** 每次状态写入都记一条审计事件；`projectId` 允许为 null（系统级调用）。 */
 function traceWrite(
   context: OperationContext,
   action: string,
@@ -138,6 +188,7 @@ function traceWrite(
   });
 }
 
+/** 按项目隔离读一行时间线；跨项目 id 读不到，等同于不存在。 */
 function ownedTimeline(db: TimelineDb, projectId: string, timelineId: string) {
   return db
     .select()
@@ -146,6 +197,10 @@ function ownedTimeline(db: TimelineDb, projectId: string, timelineId: string) {
     .get();
 }
 
+/**
+ * 读一条时间线的全部条目，按 `order` 升序、`id` 兜底排序。
+ * 用 id 兜底是为了让同序条目也有确定顺序，指纹与导出都依赖这个稳定性。
+ */
 function timelineItems(db: TimelineDb, projectId: string, timelineId: string) {
   return db
     .select()
@@ -160,6 +215,15 @@ function timelineItems(db: TimelineDb, projectId: string, timelineId: string) {
     .all();
 }
 
+/**
+ * 解析一条视频轨的镜头顺序：并行挂接表 `video_track_storyboards` 优先，
+ * 没挂接时退回按 `trackId` 查分镜，再退回轨道上的遗留 `storyboardId`。
+ *
+ * 三级回退是给旧数据的兼容路径：挂接表没有行时按 `trackId` 查分镜，最后才用轨道上的
+ * `legacyStoryboardId`。
+ * 同一轨内镜头不得重复；最终顺序按「分镜 order → 挂接 order → id」三级排序，
+ * 保证解析结果与库里的顺序无关。
+ */
 function resolveShotFacts(
   db: TimelineDb,
   projectId: string,
@@ -251,6 +315,13 @@ function resolveShotFacts(
   );
 }
 
+/**
+ * 解析并校验单条时间线条目，返回归一化输入与参与指纹的源快照。
+ *
+ * 校验链：必填 id → in/out 为正整数区间 → `gateRunIds` 非空且唯一 → 四个 JSON 字段可序列化 →
+ * 剧集/轨道/候选/门禁 run 的归属与状态。任一步失败返回对应的 DomainFailure，
+ * 不做部分接受；`gateRunIds` 排序后入库，避免入参顺序影响指纹。
+ */
 function resolveItem(
   db: TimelineDb,
   projectId: string,
@@ -414,6 +485,12 @@ function resolveItem(
   });
 }
 
+/**
+ * 解析整份快照：逐条解析后检查轨道与候选不得重复、同一镜头不得落在两个片段里，
+ * 再按「剧集 → 轨道 → 镜头 → 剧集 id → 轨道 id」排序，算出源指纹。
+ *
+ * 入参顺序不参与结果：排序与集合校验之后，同一批条目无论怎么排列指纹都一样。
+ */
 function resolveSnapshot(
   db: TimelineDb,
   projectId: string,
@@ -463,6 +540,10 @@ function resolveSnapshot(
   });
 }
 
+/**
+ * 用库里现有条目重算当前指纹。重算失败（例如候选已不可用）时原样返回失败，
+ * 由调用方按「无法证明没过期」处理成过期。
+ */
 function currentSnapshotFingerprint(
   db: TimelineDb,
   timeline: DeliveryTimeline,
@@ -489,6 +570,10 @@ function currentSnapshotFingerprint(
   return isFailure(resolved) ? resolved : domainSuccess(resolved.value.sourceFingerprint);
 }
 
+/**
+ * 读快照并把落库状态换算成有效状态：指纹不符或重算失败即 `stale`。
+ * 这里只判断不写库——标 stale 是 `markStale` 与各迁移入口的职责。
+ */
 function readSnapshot(
   db: TimelineDb,
   projectId: string,
@@ -514,8 +599,11 @@ function readSnapshot(
 }
 
 /**
- * Creates an immutable, canonically ordered preview. Repeating a timelineKey with the same frozen
- * source reuses the row; the same key with different inputs is rejected instead of overwritten.
+ * 创建不可变、按规范顺序排列的预览。
+ *
+ * 同一 `timelineKey` 且源指纹一致时复用已有行（返回 `reused: true`）；
+ * 同一 key 但输入不同则返回 `already_exists`（details.reason 为 `timeline_stale`），
+ * 覆盖旧快照是不允许的。插入用 `onConflictDoNothing` 让并发下的第二个调用者读到已存在的行。
  */
 export function previewDeliveryTimeline(
   db: TimelineDb,
@@ -569,6 +657,7 @@ export function previewDeliveryTimeline(
         details: { reason: "timeline_stale", timelineId: stored.id },
       });
     }
+    // 落库行的 id 与本次生成的 id 不同，说明是别的调用者先插入了同一 key 的快照。
     const reused = stored.id !== id;
     if (!reused) {
       snapshot.value.items.forEach((item, order) => {
@@ -601,6 +690,7 @@ export function previewDeliveryTimeline(
   });
 }
 
+/** 按项目和 id 读快照；项目边界由 `context.projectId` 决定，缺项目即 `invalid_input`。 */
 export function getDeliveryTimeline(
   db: TimelineDb,
   context: OperationContext,
@@ -611,6 +701,7 @@ export function getDeliveryTimeline(
   return readSnapshot(db, projectId, timelineId.trim());
 }
 
+/** 列出项目下全部时间线，按创建时间升序、id 兜底；只回时间线行，不含条目。 */
 export function listDeliveryTimelines(
   db: TimelineDb,
   context: OperationContext,
@@ -627,6 +718,10 @@ export function listDeliveryTimelines(
   );
 }
 
+/**
+ * 标记时间线过期并返回 `invalid_transition` 失败。状态条件带原始状态，
+ * 因此并发下只有一个调用者能写成；写不进去也照样返回失败，调用方按过期处理。
+ */
 function markStale(
   db: TimelineDb,
   context: OperationContext,
@@ -650,6 +745,14 @@ function markStale(
   });
 }
 
+/**
+ * 把 `preview` 时间线交给一个任务：状态转 `queued` 并记下 `taskId`。
+ *
+ * 幂等：已经是 `queued`/`running`/`succeeded` 且属于同一任务时原样返回（`reused: true`），
+ * 属于别的任务则 `already_exists`。过期时间线先标 stale 再失败，不会静默启动。
+ * 条件更新的影响行数不为 1 时再读一次库，只为确认「并发者就是同一个任务」这一种可复用情形，
+ * 其余返回 `version_conflict` 且 `retryable: true`。
+ */
 export function startDeliveryTimeline(
   db: TimelineDb,
   context: OperationContext,
@@ -711,6 +814,10 @@ export function startDeliveryTimeline(
   });
 }
 
+/**
+ * worker 读时间线：不校验操作上下文，而是要求调用方显式传 `projectId` 与 `taskId`，
+ * 并校验任务确实持有该时间线。只有 `queued`/`running` 可读，过期直接失败。
+ */
 export function readDeliveryTimelineForWorker(
   db: TimelineDb,
   projectId: string,
@@ -738,6 +845,11 @@ export function readDeliveryTimelineForWorker(
   return domainSuccess({ ...snapshot.value, taskId: normalizedTaskId });
 }
 
+/**
+ * worker 状态迁移的公共实现：校验任务归属、过期先标 stale、已是目标状态直接读回（幂等），
+ * 再按 `from` 白名单做条件更新，冲突时复查是否已被同一任务改成目标状态。
+ * 冲突复查只认「同一任务 + 目标状态」，其余一律 `version_conflict` 可重试。
+ */
 function workerTransition(
   db: TimelineDb,
   context: OperationContext,
@@ -788,6 +900,7 @@ function workerTransition(
   return readSnapshot(db, projectId, current.id);
 }
 
+/** `queued → running`，同时记 `startedAt`。 */
 export function markDeliveryTimelineRunning(
   db: TimelineDb,
   context: OperationContext,
@@ -799,6 +912,13 @@ export function markDeliveryTimelineRunning(
   });
 }
 
+/**
+ * `running → succeeded`，同时挂上输出候选。
+ *
+ * 输出候选必须是本项目里 `targetKind: "delivery_timeline"`、`targetId` 指向本时间线、
+ * 状态 `succeeded` 且已有 `filePath` 的 `video_composite`；否则 `invalid_relation`，
+ * 不允许把别处或未完成的候选记成输出。
+ */
 export function completeDeliveryTimeline(
   db: TimelineDb,
   context: OperationContext,
@@ -836,6 +956,7 @@ export function completeDeliveryTimeline(
   });
 }
 
+/** `queued`/`running → failed`，同时清掉输出候选并记错误码与完成时间。 */
 export function failDeliveryTimeline(
   db: TimelineDb,
   context: OperationContext,
@@ -852,6 +973,10 @@ export function failDeliveryTimeline(
   });
 }
 
+/**
+ * 取消时间线：可取消集合是 `preview`/`queued`/`running`/`failed`，已是 `cancelled` 时幂等返回；
+ * `succeeded` 与 `stale` 不在集合里。取消会清掉输出候选，错误码固定为 `cancelled`。
+ */
 export function cancelDeliveryTimeline(
   db: TimelineDb,
   context: OperationContext,
@@ -893,6 +1018,10 @@ export function cancelDeliveryTimeline(
   return readSnapshot(db, projectId, current.id);
 }
 
+/**
+ * 重试：`failed`/`cancelled → queued`，换绑传入的任务并清掉上次的输出、错误码与起止时间。
+ * 同一任务已在 `queued` 时幂等返回。`succeeded`、`running` 与过期的快照都不可重试。
+ */
 export function retryDeliveryTimeline(
   db: TimelineDb,
   context: OperationContext,

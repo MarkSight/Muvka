@@ -2,16 +2,14 @@ import { expectInvalidInputDto } from "@/lib/server/invalidInputDto";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/*
- * T-E05-F03-028 route-level contract tests (C-005, D-002/D-024).
+/**
+ * `/api/generations` 的提交契约测试（任务 T-E05-F03-028，契约 C-005，设计来源 D-002/D-024）。
  *
- * Real SQLite (:memory:) database, real commands, the real route handler and a
- * REAL TaskCenter instance over the same database injected through the mocked
- * serverContext — a vi.fn fake would make the "one task per request"
- * idempotency assertion self-referential, while the real center proves it
- * against actual task rows (same harness choice as
- * creation/threads/route.test.ts: only the cookie-session guard is stubbed,
- * because next/headers cookies() has no request scope under vitest).
+ * 真实 SQLite（`:memory:`）+ 真实 command + 真实 route，并经打桩的 `serverContext` 注入同一个库上的
+ * 真实 `TaskCenter`。用真的任务中心而不是 `vi.fn` 假体，是为了让「一次请求一个任务」的幂等断言
+ * 落到真实任务行上，而不是自己证明自己。
+ * 与 `creation/threads/route.test.ts` 同一套夹具思路：只打桩 cookie 会话（`next/headers` 的
+ * `cookies()` 在 vitest 下没有请求作用域）。
  */
 
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
@@ -43,7 +41,7 @@ const { createCreationThread, patchCreationThread, resolveCreationScope } = awai
   "@/lib/server/dataObjects/creationThreadCommands"
 );
 
-// Text-only H3 drafts run on the dedicated Config A text-to-video workflow.
+// 常量名沿用 I2V，取值却是 Config A 的 t2v 图 id：纯文本草稿走这条专用文生视频 workflow。
 const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-t2v:cwf_9dd4d011930123fe";
 
 runMigrations(db);
@@ -53,9 +51,8 @@ db.insert(users)
     { id: "usr_2", name: "someone-else", passwordHash: "test-only", createdAt: 2 },
   ])
   .run();
-// The registry now points only at the local ComfyUI connection (2026-09-13,
-// discarding the unconfigured cloud vendor profiles) — a submission needs a
-// real enabled provider_configs row, exactly like production.
+// 注册表现在只指向本地 ComfyUI 连接（2026-09-13 去掉了未配置的云厂商 profile），提交必须有一条
+// 真正启用的 `provider_configs` 行，和生产同一口径。`userId: null` 是系统连接，对所有用户可见。
 db.insert(providerConfigs)
   .values([
     {
@@ -68,8 +65,8 @@ db.insert(providerConfigs)
   ])
   .run();
 
-// D-004: submissions freeze their comfy workflow binding — the pinned rows
-// must exist for the profiles to resolve (like a registered deployment).
+// D-004：提交会冻结 comfy workflow 绑定，所以每条 profile 钉住的 workflow id 都得有对应行
+// （相当于一个已注册的部署），否则选型解析不出来。
 const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@markartland/providers");
 db.insert((await import("@markartland/db")).comfyApiFiles)
   .values(
@@ -96,16 +93,18 @@ db.insert((await import("@markartland/db")).comfyApiFiles)
 
 const GENERATIONS_URL = "http://localhost/api/generations";
 
+/** 只开放断言真正关心的两个字段，其余字段固定为下面这份合法默认值。 */
 interface VideoRecipeOverrides {
   audioIntent?: "silent" | "native";
   prompt?: string;
 }
 
 /**
- * 768P + native audio only exists on the MiniMax-H3 family; flipping
- * audioIntent to "silent" leaves no legal profile anywhere in the frozen
- * registry while still producing the audio_output_unsupported conflict (same
- * fixture as generations/validate/route.test.ts).
+ * 造一份默认合法的视频配方；768P + 原生音频只有 MiniMax-H3 族能接，取值理由见
+ * `generations/validate/route.test.ts` 的同名夹具。
+ *
+ * `audioIntent` 改成 `silent` 后，冻结注册表里没有任何合法 profile，但仍会产出
+ * `audio_output_unsupported` 这条字段级冲突——422 分支就是靠它触发的。
  */
 function videoRecipe(overrides: VideoRecipeOverrides = {}) {
   return {
@@ -128,6 +127,7 @@ function videoRecipe(overrides: VideoRecipeOverrides = {}) {
   };
 }
 
+/** 以 JSON 体调用真实 route；参数是 `unknown`，好让畸形结构也能直接塞进来。 */
 function post(body: unknown) {
   return POST(
     new Request(GENERATIONS_URL, {
@@ -138,6 +138,7 @@ function post(body: unknown) {
   );
 }
 
+/** 建一个私有创作线程并返回 id；建不出来直接抛，避免用例在空线程 id 上假通过。 */
 function createPrivateThread(userId = "usr_1"): string {
   const thread = createCreationThread(db, { userId, selection: { kind: "private" } });
   if (!thread.ok) throw new Error("thread setup failed");
@@ -166,7 +167,7 @@ interface SubmitResponseBody {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.currentUserId.mockResolvedValue("usr_1");
-  // FK-safe wipe (foreign_keys=ON; restrict edges point at scopes/versions).
+  // 按外键顺序清表（`foreign_keys=ON`，restrict 边指向 scopes 与版本行，父表必须最后清）。
   db.delete(tasks).run();
   db.delete(generationRequestInputs).run();
   db.delete(generationRequestOutputs).run();
@@ -204,9 +205,9 @@ describe("POST /api/generations", () => {
     expect(task.type).toBe("creation_generation");
     expect(task.payload).toEqual({ requestId: body.requestId, attemptId: body.attemptId });
     expect(task.relatedObject).toEqual({ kind: "generation_request", id: body.requestId });
-    expect(task.maxRetries).toBe(0); // D-025: retry = new attempt row, owned by the API
-    // Scope-truth projection (D-022): the task row carries the thread's private
-    // scope id and the "" projectId sentinel — never a client-chosen project.
+    expect(task.maxRetries).toBe(0); // D-025：重试等于新建 attempt 行，由 API 负责
+    // 作用域以事实为准（D-022）：任务行带线程的私有 scope id，`projectId` 是空串哨兵值，
+    // 永远不会是客户端指定的项目。
     expect(task.scopeId).toBe(scope.value.id);
     expect(task.projectId).toBe("");
     expect(requestRows()).toHaveLength(1);
@@ -240,8 +241,8 @@ describe("POST /api/generations", () => {
       .where(eq(tasks.id, firstBody.taskId))
       .run();
 
-    // createOrReuseActive only matches pending/running rows; the all-states
-    // lookup is what keeps a terminal replay from queueing a second paid job.
+    // `createOrReuseActive` 只匹配 pending/running 行；这里靠不限状态的回查，
+    // 让终态请求的重放不会又排队一次要花钱的任务。
     const replay = await post(requestBody);
     expect(replay.status).toBe(200);
     const replayBody = (await replay.json()) as SubmitResponseBody;
@@ -259,6 +260,7 @@ describe("POST /api/generations", () => {
     });
     expect(first.status).toBe(200);
 
+    // 同一个 requestId 配不同配方内容：不能当重放复用，回 409 且不新建任何行。
     const conflict = await post({
       threadId,
       recipe: videoRecipe({ prompt: "完全不同的画面内容" }),
@@ -286,9 +288,8 @@ describe("POST /api/generations", () => {
       };
     };
     expect(body.error).toBe("capability_conflict");
-    // The resolver's failure shape is forwarded verbatim: per-profileRef detail
-    // over the full frozen (local-only) registry, all three profiles rejected
-    // (1 image + 2 video).
+    // 解析器的失败形状原样转发：冻结注册表里每条 profile 都有一条明细，全部被拒
+    // （1 条图片 + 3 条 H3 视频，所以长度是 4）。
     expect(body.conflicts.ok).toBe(false);
     expect(body.conflicts.conflicts).toHaveLength(4);
     const codes = body.conflicts.conflicts.flatMap((entry) =>
@@ -300,7 +301,7 @@ describe("POST /api/generations", () => {
   });
 
   it("reads a foreign thread as not found and persists nothing", async () => {
-    const threadId = createPrivateThread(); // usr_1's thread
+    const threadId = createPrivateThread(); // 属于 usr_1，下面把当前用户换成 usr_2
     mocks.currentUserId.mockResolvedValue("usr_2");
 
     const response = await post({
@@ -316,6 +317,7 @@ describe("POST /api/generations", () => {
 
   it("reads a soft-deleted thread as not found", async () => {
     const threadId = createPrivateThread();
+    // 归档是软删：行还在，但对提交不可见，因此与「不存在」同样回 404。
     expect(patchCreationThread(db, "usr_1", threadId, { archive: true }).ok).toBe(true);
 
     const response = await post({
@@ -328,6 +330,8 @@ describe("POST /api/generations", () => {
   });
 
   it("rejects forged ownership fields with invalid_input (strict body)", async () => {
+    // `userId`/`projectId`/`scopeId` 都由服务端从线程与登录态推导，body schema 是 strict，
+    // 三个字段逐个塞进来都必须被 `Unrecognized key` 挡回。
     const threadId = createPrivateThread();
     for (const forged of [
       { threadId, recipe: videoRecipe(), requestId: "r1", userId: "usr_2" },

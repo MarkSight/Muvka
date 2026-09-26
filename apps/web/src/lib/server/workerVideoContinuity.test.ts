@@ -1,3 +1,21 @@
+/**
+ * 视频生成的连续性载体与生成后视觉门禁的回归守卫。
+ *
+ * 为何用假 provider 捕获载荷：连续性契约体现在「发给 provider 的载荷」上——哪些引用进入
+ * `images`/`referenceImages`、首尾帧有没有被填、快照与指纹是否自洽。真实 provider 不可控，
+ * 所以只 mock 出站与 provider 调用，把每次请求体收进 `capture` 逐字段断言。
+ * 守护的契约（设计 `docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md`）：
+ *   1. D-009 载体准入：引用模式与首尾帧模式互斥，两种载体不得混用；关键帧必须先过 storyboard
+ *      质量门且快照 subjectIds 覆盖全部必需主体，才能占帧位；容量装不下必需引用时返回
+ *      `reference_capacity_insufficient`，且不建候选、不扣费、不提交远端。
+ *   2. D-012/D-013 冻结快照：提交前冻结 snapshot，候选的 `generationSnapshotRef` 必须与该轨
+ *      一致，`inputFingerprint` 是 64 位十六进制。
+ *   3. D-014 生成后视觉门禁：视频抽首/中/尾三帧比对；门禁 fail 时候选仍是 succeeded，但不自动
+ *      选中，轨道保持未选。
+ * fixture 说明：库行统一用固定 id 和时间戳 `1`，媒体字节用 `synthetic video bytes`；
+ * 抽帧时间戳 `[0, 3000, 5950]` 对 6 秒素材取首/中/尾，末帧留 50 ms 余量避免越界；
+ * Data Root 指向 `mkdtempSync` 的临时目录，`afterAll` 恢复原环境变量与清理。
+ */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,12 +46,17 @@ import type {
 } from "./continuityQualityEvaluator";
 import { encodeModelRef } from "./llm";
 
+/**
+ * 三个捕获数组在模块加载前就建好（`vi.hoisted`），让 `vi.mock` 的工厂函数能直接引用；
+ * 每个用例前清空，避免上一条用例的请求体串进来。
+ */
 const capture = vi.hoisted(() => ({
   generic: [] as Array<Record<string, unknown>>,
   vendor: [] as Array<Record<string, unknown>>,
   comfy: [] as Array<Record<string, unknown>>,
 }));
 
+/** 按 URL 分流假响应：提交返回 job id，轮询返回成功与结果 URL；其余 404。 */
 async function fakeFetch(url: string, init?: RequestInit): Promise<Response> {
   const method = init?.method ?? "GET";
   if (method === "POST" && url.endsWith("/v1/videos/generations")) {
@@ -46,12 +69,17 @@ async function fakeFetch(url: string, init?: RequestInit): Promise<Response> {
   return new Response("not found", { status: 404 });
 }
 
+/** 出站策略整体替换成假响应，避免测试真的发网络请求。 */
 vi.mock("./outboundPolicy", () => ({
   providerPolicyFetch: (url: string, init?: RequestInit) => fakeFetch(String(url), init),
   fetchWithOutboundPolicy: (url: string, init?: RequestInit & { purpose?: string }) =>
     fakeFetch(String(url), init),
 }));
 
+/**
+ * 只换掉 `runVendorVideoJob`，保留包内其他真实实现（模型/能力表仍按真实数据解析）；
+ * 第 4 个参数是载荷、第 5 个参数带 `onSubmitted` 回调，按真实签名取用。
+ */
 vi.mock("@markartland/providers", async () => {
   const actual =
     await vi.importActual<typeof import("@markartland/providers")>("@markartland/providers");
@@ -66,6 +94,7 @@ vi.mock("@markartland/providers", async () => {
   };
 });
 
+/** Comfy 侧同样只换提交入口：第 3 个参数是载荷，第 5 个参数是 job id 回传回调。 */
 vi.mock("./comfyClient", () => ({
   runComfyJob: vi.fn(async (...args: unknown[]) => {
     capture.comfy.push(args[2] as Record<string, unknown>);
@@ -76,6 +105,10 @@ vi.mock("./comfyClient", () => ({
   pollComfyJobResult: vi.fn(),
 }));
 
+/**
+ * 落盘换成写死字节：远端结果 URL 是假的，真实的 `storeRemoteAsset` 会去下载。
+ * 仍然走真实的 `storeBytes`，这样 Data Root 与媒体版本表的写入路径不受影响。
+ */
 vi.mock("./storage", async () => {
   const actual = await vi.importActual<typeof import("./storage")>("./storage");
   return {
@@ -86,8 +119,10 @@ vi.mock("./storage", async () => {
   };
 });
 
+// 故意写在 mock 声明之后：worker 依赖上面替换掉的出站、provider 与存储入口。
 import { runVideoGeneration } from "./workers";
 
+// 用仓库自己的 drizzle 迁移目录建内存库，保证测试读的是真实表结构。
 const migrationsDirectory = join(
   __dirname,
   "..",
@@ -99,6 +134,7 @@ const migrationsDirectory = join(
   "db",
   "drizzle",
 );
+/** 临时 Data Root；原值先存下来，`afterAll` 里恢复，避免影响同进程的其他测试。 */
 const dataRoot = mkdtempSync(join(tmpdir(), "worker-video-continuity-"));
 const previousDataRoot = process.env.MARKARTLAND_DATA_DIR;
 
@@ -106,18 +142,24 @@ beforeAll(() => {
   process.env.MARKARTLAND_DATA_DIR = dataRoot;
 });
 
+/** 环境变量恢复成原样（原本没有就删掉）并删掉临时目录。 */
 afterAll(() => {
   if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
   else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
   rmSync(dataRoot, { recursive: true, force: true });
 });
 
+/** 每条用例前清空捕获，避免上一条用例的请求体被重复断言。 */
 beforeEach(() => {
   capture.generic = [];
   capture.vendor = [];
   capture.comfy = [];
 });
 
+/**
+ * 内存库 + 真实迁移 + 一个启用状态的 provider 配置。
+ * `providerId` 必须与 `encodeModelRef` 的第一个参数一致，模型解析才命中这条配置。
+ */
 function makeDb(providerId: string) {
   const db = createDb(":memory:");
   runMigrations(db, migrationsDirectory);
@@ -148,6 +190,14 @@ function makeDb(providerId: string) {
   return db;
 }
 
+/**
+ * 铺一条 6 秒轨道并挂上引用闭包。
+ *
+ * 资产固定按 scene、character、prop、prop、prop 的顺序定义，`assetCount` 取前 N 个
+ * （默认 3，即 scene + identity + prop 各一）；每个资产都配一条同 URL 的媒体版本行，
+ * 快照里的 contentHash 就是它的 sha256。分镜与轨道通过 join 行关联。
+ * 分辨率按模型名分档：MiniMax 系用 768P，其余 720p——provider 能力表按档位校验。
+ */
 function addContinuityTrack(
   db: ReturnType<typeof makeDb>,
   input: { model: string; prompt?: string; assetCount?: number },
@@ -239,6 +289,13 @@ function addContinuityTrack(
     .run();
 }
 
+/**
+ * 把一个分镜做成「合格关键帧」载体。
+ *
+ * `first_frame` 是完整证据链：分镜图 + 媒体版本行 + 已选中的图片候选 + `pass` 的
+ * delivery gate run，三者缺一就过不了 D-009 的准入；`last_frame` 表示沿用上一镜的成片，
+ * 只建引用行，不带候选与门禁记录。
+ */
 function addQualifiedFrame(
   db: ReturnType<typeof makeDb>,
   input: { storyboardId: string; role: "first_frame" | "last_frame"; order: number },
@@ -313,6 +370,7 @@ function addQualifiedFrame(
   }
 }
 
+/** 一条 running 的 `video_generation` 任务，指向 `track_1`；provider 靠 `model` 里的引用解析。 */
 function task(model: string): TaskRow {
   return {
     id: "task_video",
@@ -327,6 +385,7 @@ function task(model: string): TaskRow {
   } as unknown as TaskRow;
 }
 
+/** 从 Comfy 载荷的 `material` 数组里取 `value` 字符串，按顺序比较引用 URL。 */
 function materialValues(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
@@ -404,8 +463,7 @@ describe("video worker continuity manifest", () => {
         { url: "https://assets.test/key.png", role: "prop" },
       ],
     });
-    // A reference plan never rides a frame slot — on H3 the two carriers are
-    // mutually exclusive (D-009/D-018).
+    // 引用计划绝不占帧位：H3 上这两种载体互斥（D-009/D-018）。
     expect(capture.vendor[0]?.firstFrame).toBeUndefined();
     expect(capture.vendor[0]?.lastFrame).toBeUndefined();
 
@@ -456,17 +514,16 @@ describe("video worker continuity manifest", () => {
   });
 });
 
-/* ── carrier admission on the worker path (D-009) ──────────────────────── */
+// ── worker 路径上的载体准入（D-009） ──────────────────────────────────────────
 
 /**
- * The worker plans carriers against its own capability profile. For MiniMax-H3
- * that profile must declare the production contract
- * (`packages/providers/src/productionProfiles.ts`): FL2VA first/last frames AND
- * Ref2VA references, mutually exclusive. `promptFormat:
- * "minimax_h3_reference"` only names the reference prompt shape — reading it as
- * a reference-only capability made D-009's frame mode unreachable on this path.
+ * worker 按自己的 capability profile 规划载体。MiniMax-H3 的 profile 必须声明生产契约
+ * （`packages/providers/src/productionProfiles.ts`）：FL2VA 的首/尾帧与 Ref2VA 的引用
+ * 两种模式都要有，且互斥。`promptFormat: "minimax_h3_reference"` 只说明引用提示词的形状，
+ * 把它读成「只支持引用模式」会让 D-009 的帧模式在这条路径上永远走不到。
  */
 describe("video worker carrier admission", () => {
+  /** 读候选上冻结的快照；快照缺失直接断言失败，后面的比较都以它为基准。 */
   function frozenSnapshot(db: ReturnType<typeof makeDb>): {
     mode: string;
     references: { semanticRole: string; providerRole: string }[];
@@ -487,9 +544,8 @@ describe("video worker carrier admission", () => {
 
     await runVideoGeneration(db, task(model));
 
-    // The accepted keyframe covers every required subject, so the scene /
-    // identity / prop closure rides the frame slot instead of generic
-    // references — the two carriers are never mixed.
+    // 这个关键帧覆盖了全部必需主体，于是 scene/identity/prop 闭包改由帧位承载，
+    // 不再发常规引用——两种载体不混用。
     expect(capture.vendor).toHaveLength(1);
     expect(capture.vendor[0]).toMatchObject({
       mode: "first",
@@ -529,8 +585,7 @@ describe("video worker carrier admission", () => {
 
     await runVideoGeneration(db, task(model));
 
-    // A profile whose contract declares frames but no reference mode still
-    // reaches the frame carrier, and never a fabricated reference slot.
+    // profile 声明了帧能力但没有引用模式，仍然走帧位，不会凭空造出引用槽。
     expect(capture.vendor[0]).toMatchObject({
       mode: "first",
       firstFrame: "https://assets.test/shot_1.png",
@@ -540,8 +595,9 @@ describe("video worker carrier admission", () => {
   });
 });
 
-/* ── post-generation visual gate selection (T-E05-F03-030) ─────────────── */
+// ── 生成后视觉门禁的候选选中（D-014） ────────────────────────────────────────
 
+/** 角色视觉规格 fixture：不可变特征只留一项（银耳扣），比对结果由 analyzer 的 facet 直接决定。 */
 const CHARACTER_VISUAL_SPEC = {
   version: 1,
   kind: "character",
@@ -552,7 +608,7 @@ const CHARACTER_VISUAL_SPEC = {
   immutableTraits: ["silver ear cuff"],
 };
 
-/** Single-shot track whose one subject has a canonical visualSpec to verify. */
+/** 单镜头轨道，唯一主体带 canonical visualSpec，供生成后视觉门禁比对。 */
 function addGatedTrack(db: ReturnType<typeof makeDb>, model: string) {
   db.insert(assets)
     .values({
@@ -623,6 +679,7 @@ function addGatedTrack(db: ReturnType<typeof makeDb>, model: string) {
     .run();
 }
 
+/** 假视觉分析器：所有主体的两类 facet 返回同一个值，整体判定就由这个值决定。 */
 function analyzerWith(facet: "match" | "mismatch"): ContinuityVisionAnalyzer {
   return async (frame) =>
     frame.subjects.map(
@@ -636,6 +693,7 @@ function analyzerWith(facet: "match" | "mismatch"): ContinuityVisionAnalyzer {
     );
 }
 
+/** 假抽帧器：固定给出 6 秒素材的首（0）、中（3000）、尾（5950）三帧。 */
 function frameExtractor() {
   return async () =>
     [0, 3000, 5950].map((timestampMs, index) => ({

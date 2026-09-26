@@ -1,3 +1,15 @@
+/**
+ * 系统生成结果视觉层（result-surface / result-content / result-structured）的 tripwire。
+ *
+ * 为什么读源码而不是渲染：这套契约是「哪个组件挂了哪个语义角色 + 哪些界面不得挂」，
+ * 覆盖 CSS 与十余个组件；渲染全部页面既慢又观察不到类名归属，源码文本断言能直接说清
+ * 是哪一个 owner 越界或漏挂。
+ * 守护的契约：三个 result 原语只负责上色（不得写 padding/width/display 这类布局属性）；
+ * 只有生成结果的消费者挂语义角色，设置、任务页、项目 layout 与画布 inspector 必须保持
+ * 中立；不新增字体文件、不同步引入跨源 `@import`。来源
+ * docs/designs/2026-09-25-视觉规范.md（§11.2 token 唯一数值来源）。
+ */
+
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -62,12 +74,10 @@ describe("system-generated result visual system", () => {
   it("does not add font files or asynchronous runtime styling", () => {
     const fontFaces = css.match(/@font-face/g) ?? [];
     expect(fontFaces).toHaveLength(5);
-    // T-E01-F01-001 (2026-09-25 视觉一致性改造): globals.css now
-    // `@import`s the local tokens.css token file — the single numeric
-    // source of truth per docs/designs/2026-09-25-视觉规范.md §11.2. That is
-    // a same-origin, build-time-inlined import, not the async/cross-origin
-    // stylesheet import (e.g. a remote Google Fonts @import) this assertion
-    // originally guarded against, so only that one form is allowed.
+    // T-E01-F01-001（2026-09-25 视觉一致性改造）：globals.css 现在 `@import` 本地
+    // 的 tokens.css token 文件 —— 按 docs/designs/2026-09-25-视觉规范.md §11.2，
+    // 它是数值的唯一来源。这是同源、构建期内联的 import，不是本条原本要防的
+    // 异步/跨源样式表 import（例如远程 Google Fonts），所以只放行这一种形式。
     expect(css).toMatch(/^@import "\.\/tokens\.css";/m);
     const otherImports = css.match(/@import(?! "\.\/tokens\.css")/g) ?? [];
     expect(otherImports).toHaveLength(0);
@@ -80,13 +90,16 @@ describe("canonical generated prose consumers", () => {
     expect(markdownView).toContain('className="compact-table result-structured');
     expect(markdownEditor).toContain("className={`panel result-surface p-4");
     expect(agentConversation).toContain('className="result-surface rounded-lg px-3 py-2 text-sm"');
-    // Adjudicated 2026-09-21 (ST-05/D-016): 断言过期——最终 Agent 回答已改经
-    // MarkdownView 渲染（markdown-view result-content 提供语义排版与
-    // leading-relaxed），原始 whitespace-pre-wrap 包装层不再用于最终答案。
-    // 行为等价性由 MarkdownView 自身的 result-content 类保证。
+    // 2026-09-21 裁定（ST-05/D-016）：断言过期——最终 Agent 回答已改经 MarkdownView
+    // 渲染（markdown-view result-content 提供语义排版与 leading-relaxed），
+    // 原始 whitespace-pre-wrap 包装层不再用于最终答案。行为等价性由 MarkdownView
+    // 自身的 result-content 类保证。
+    const answerStart = agentConversation.indexOf(
+      'className="result-surface rounded-lg px-3 py-2 text-sm"',
+    );
     const answerBlock = agentConversation.slice(
-      agentConversation.indexOf('className="result-surface rounded-lg px-3 py-2 text-sm"'),
-      agentConversation.indexOf("</TranscriptPinButton"),
+      answerStart,
+      agentConversation.indexOf("<TranscriptPinButton", answerStart),
     );
     expect(answerBlock).toContain("<MarkdownView");
   });
@@ -114,10 +127,8 @@ describe("Novel generated results", () => {
     expect(novelPage).toContain('queryKey: ["chapter", projectId, chapterId]');
     expect(novelPage).toContain("staleTime: 5 * 60_000");
     expect(novelPage).toContain("<LoadingPanel label={t.loading}");
-    // The novel-less surface is now the shared neutral EmptyState (D-009
-    // neutral empty states) instead of a bare panel div; the point of this
-    // assertion is that an empty surface stays neutral, not that it uses one
-    // specific class string.
+    // 没有小说的界面现在用共享的中性 EmptyState（D-009 中性空态），而不是一个裸 panel
+    // div；本条断言的重点是空态保持中性，而不是它必须用某个特定类名字符串。
     expect(novelPage).toContain('variant: "import"');
     expect(novelPage).toContain("<EmptyState");
   });
@@ -135,8 +146,8 @@ describe("script and production generated results", () => {
       /className="panel result-surface result-structured flex [^"]*items-stretch[^"]*"/,
     );
     expect(assetCardProcessing).toMatch(/className="[^"]*result-content text-xs/);
-    // The storyboard shots now render as a structured table rather than a
-    // result-surface panel; the track cards and the lightbox keep the role marks.
+    // 分镜镜头现在渲染成结构化表格，而不再是 result-surface 面板；轨道卡片和
+    // lightbox 仍保留角色标记。
     expect(productionPage).toContain("panel result-surface result-structured flex gap-3 p-3");
     expect(productionPage).toContain("<SharedMediaLightbox");
     expect(lightbox).toContain("panel result-surface result-structured");

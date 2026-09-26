@@ -1,3 +1,22 @@
+/**
+ * 流式 Agent 对话：POST 起一轮并回 AI SDK data stream，GET 重连回放进行中的轮次，DELETE 取消。
+ *
+ * 数据通道：对话面板 → 本路由 → `agent` 的会话运行时；事件经 `agentStreamWriter` 写成 data 流，
+ * 同时落转写（`agentTranscriptStore`）与轮次缓冲（`agentTurnRegistry`）。
+ * 隔离：`requireProject`；轮次 key 与所有查询都带 `projectId`，别的项目的会话串不进来。
+ * 边界：模型、工具与提示词在 `agent`/`llm` 里；本文件负责事件路由表、持久化顺序与轮次生命周期收尾。
+ * 不变量：
+ *   1. 同一会话同时只有一个活动轮次：新消息会 abort 旧轮次，但要等它的回滚（`settled`）结束再开
+ *      新的，否则两份历史会互相覆盖；
+ *   2. 浏览器断开不算取消——轮次要跑完并落库，取消只走 DELETE；
+ *   3. 事件先落转写、再进轮次缓冲、最后写流；
+ *   4. 用量在每条终态路径上都要落一次，且只落一次。
+ * 性能/时序：GET 先订阅再首次 flush，游标让重放既不重复也不漏；`maxDuration` 给长轮次留足时间。
+ * 被按源码文本扫描：`apps/web/src/components/agent/agentStreamLifecycle.test.ts`（取消与持久化
+ * 顺序）、`apps/web/src/lib/server/agentHistoryPersistence.test.ts`（会话才是事实来源）、
+ * `scripts/security-policy.test.mjs`（媒体读取必须走有界函数）。
+ */
+
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -61,8 +80,10 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+/** 本路由单次执行的墙钟上限，单位秒；多轮工具调用可能跑很久，给到 10 分钟。 */
 export const maxDuration = 600;
 
+/** 附件描述：`url` 是 data URL 或 provider 侧引用；`name`/`contentType` 用于落盘命名与提示词。 */
 const Attachment = z.object({
   name: z.string().optional(),
   contentType: z.string().optional(),
@@ -70,8 +91,8 @@ const Attachment = z.object({
 });
 
 /**
- * v5 UI messages arrive as part arrays: text parts carry the prompt, file
- * parts carry attachments (data URLs). Unknown part types are ignored.
+ * v5 UI 消息按 part 数组传来：`text` part 装正文，`file` part 装附件（data URL）。
+ * 其他 part 类型忽略不计。
  */
 const IncomingMessage = z.object({
   role: z.string(),
@@ -82,12 +103,15 @@ const IncomingMessage = z.object({
 });
 
 const Body = z.object({
+  /** v5 UI 消息数组；本轮只取最后一条 user 消息，上限 100 条、每条 64 个 part。 */
   messages: z.array(IncomingMessage).min(1).max(100),
-  /** per-conversation text-model override (encoded "provider::model"); when absent the single global default is used */
+  /** 该会话的文本模型覆盖（编码形式 `provider::model`）；缺省时用唯一的全局默认。 */
   model: z.string().nullable().optional(),
-  /** per-turn reasoning effort override; provider-default clears it */
+  /** 本轮推理力度覆盖；provider 默认值会把它清掉。 */
   effort: z.string().optional(),
+  /** 目标会话；缺省时用项目当前活跃会话。 */
   sessionId: z.string().optional(),
+  /** 页面上下文，用来拼项目上下文与工作流 surface。 */
   context: z
     .object({
       stage: z.string(),
@@ -98,6 +122,14 @@ const Body = z.object({
     .optional(),
 });
 
+/**
+ * 会话事件的路由决策表：`ignore` 的事件不进轮次缓冲（重连时回放不到），其余取值当前走同一条路径
+ * ——写流对每个事件都执行，转写只跳过 `usage`。`persist`/`serialize`/`buffer` 是语义标注。
+ *
+ * 类型是 `Record<SessionEvent["type"], …>`，新增事件类型漏登记会编译不过；
+ * `agentStreamLifecycle.test.ts` 还逐类型断言键存在，并且要求 approval 为 `serialize`。
+ * `usage` 单列是因为用量由 `persistUsage` 在终态统一落库并附模型注解，避免重复计数。
+ */
 const STREAM_EVENT_ROUTE_DECISIONS: Record<
   SessionEvent["type"],
   "serialize" | "persist" | "buffer" | "ignore"
@@ -119,6 +151,12 @@ const STREAM_EVENT_ROUTE_DECISIONS: Record<
   prewarmed: "ignore",
 };
 
+/**
+ * 页面 stage 直接当工作流 surface 用；`chat` 与 `tasks` 不属于任何创作阶段，不在白名单里。
+ *
+ * 白名单是刻意的：未知 stage 返回 undefined，由 agent 侧的阶段表兜底到 `project`，
+ * 不把页面传来的任意字符串带进工作流判定。
+ */
 function workflowSurfaceFromStage(stage: string | undefined): WorkflowSurface | undefined {
   if (
     stage === "novel" ||
@@ -134,9 +172,19 @@ function workflowSurfaceFromStage(stage: string | undefined): WorkflowSurface | 
 }
 
 /**
- * Streaming agent turn in the AI SDK data-stream protocol: reasoning and text
- * arrive as deltas, tool rounds as tool-call/result parts, plus `sync` data
- * items so the host page refreshes structured content the agent touched.
+ * 起一轮流式对话，返回 AI SDK data stream。
+ *
+ * 鉴权与隔离：`requireProject`；会话归属由 `getAgentSession(projectId, sessionId)` 校验。
+ * 输入：body 由 `Body` 校验，读取上限 `API_MUTATION_MAX_BYTES`；本轮只取最后一条 user 消息的
+ * text 与 file part，附件数量与单文件大小分别受 `MAX_AGENT_ATTACHMENTS` /
+ * `MAX_AGENT_ATTACHMENT_BYTES` 约束。
+ * 输出与错误：成功是 `text/event-stream`（`start` → delta/item → 收尾，另有 `data-*` 同步项让
+ * 宿主页面刷新被改动的结构化内容），轮次开始就发 `start`，不等第一个 token；失败按稳定 code 返回
+ * 404 `not_found`、400 `invalid_input`、400 `empty_message`、413 `too_many_attachments`、
+ * 409 `model_not_configured`，附件解码超预算时 413（`ResourceBudgetError.code`）。
+ * 副作用：写会话行与转写、开审计 trace、事件进轮次缓冲；工具还会改业务数据。
+ * 幂等：不幂等——同一会话再 POST 会顶掉在跑的轮次，被顶掉的那轮落 `interrupted`（只有 DELETE
+ * 的取消才落 `cancelled`）。
  */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
@@ -169,13 +217,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   }
 
   const { db } = serverContext();
-  // Resolve the model for THIS turn once, at the route, so the audit trace
-  // records exactly what runs: per-conversation dialog override → single global
-  // default. Threaded explicitly into session.send (resolveModel inside the
-  // session remains only a last-resort fallback) so audit == runtime.
+  // 本轮用哪个模型在路由这里就定死：先看会话级的对话框覆盖，再看唯一的全局默认。
+  // 之后显式传给 session.send（session 内部的 resolveModel 只剩最后兜底），保证审计记的就是
+  // 实际跑的模型。
   const effectiveModel = parsed.data.model ?? defaultTextModelName(db, projectId);
-  // Preflight: no enabled text provider → don't open a doomed turn that just
-  // errors mid-stream. Tell the user to configure/connect a model service.
+  // 预检：没有启用的文本 provider 时不要开一轮注定中途报错的流，直接让用户去配模型。
   if (!effectiveModel) {
     return NextResponse.json({ error: "model_not_configured", kind: "text" }, { status: 409 });
   }
@@ -210,9 +256,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const stream = createUIMessageStream({
     async execute({ writer }) {
       writer.write({ type: "start" });
-      // A new message aborts the previous in-flight turn for this conversation.
-      // Request disconnects are not cancellation: switching pages/windows
-      // closes the stream, but the agent turn should still finish and persist.
+      // 新消息会 abort 该会话上一轮还在跑的轮次。请求断开不算取消：切页面、关窗口都会关掉
+      // 这条流，但轮次应该继续跑完并落库。
       const turn = new AbortController();
       let release!: () => void;
       const settled = new Promise<void>((resolve) => {
@@ -225,8 +270,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         settled,
       });
 
-      // The session is shared per conversation — wait for the aborted turn's
-      // rollback to finish before starting ours, or both histories corrupt.
+      // 会话是按对话共享的：必须等被 abort 的那一轮回滚完再开自己的，否则两份历史会互相覆盖。
       await activeTurn.previous?.settled.catch(() => {});
       if (turn.signal.aborted) {
         agentTurnRegistry.finish(projectId, session.sessionId, turn);
@@ -286,9 +330,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           })),
         },
       });
-      // Open the audit trace for this turn. Everything the turn does (model
-      // rounds via llm.ts, state reads/writes via the audited state access, and
-      // the session events below) funnels into this single traceId.
+      // 为这一轮开审计 trace：本轮做的一切（llm.ts 的模型调用、经审计状态访问的读写、下面的会话
+      // 事件）都汇到这一个 traceId 上。
       const auditTrace = auditOwner.openTrace({
         kind: "chat_turn",
         projectId,
@@ -328,16 +371,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         },
       });
       transcriptPersistence.flush();
-      // Mirror in-progress tagged documents into their destination panels.
+      // 把进行中的标记文档镜像到各自面板。桥接一看到新剧集号的 <scriptItem> 开标签就立刻建
+      // 骨架行，让这一轮的流 key 用真实 id 而不是 ep#N 占位符——下游按真实 id 订阅的面板
+      // 才能在 message-end 的正式落库之前就显示流式输出。
       const docBridge = createAgentDocStreamBridge({
         projectId,
         userText: lastText,
         surfaceScriptEpisodeId: parsed.data.context?.scriptEpisodeId,
-        // When the bridge detects a <scriptItem> opening tag for a new episode
-        // number, immediately create a skeleton DB row so the real id (not the
-        // ep#N placeholder) becomes the stream key for this turn. Downstream
-        // panels subscribed by real id can then display live streaming output
-        // even before the authoritative capture runs at message-end.
         onEpisodeNeeded: (episode) => {
           try {
             return ensureEpisodeSkeleton(projectId, episode);
@@ -346,8 +386,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
             return null;
           }
         },
-        // For episodes that already exist in a prior turn, translate ep#N to
-        // the real id without creating anything.
+        // 已经在前几轮建过的剧集：只把 ep#N 翻成真实 id，不再建行。
         onResolveEpisode: (episode) => {
           try {
             return resolveEpisodeId(projectId, episode);
@@ -365,7 +404,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         }
         if (event.type === "assistant_delta") {
           assistantText += event.text;
-          // The doc-stream mirror is best-effort: never let it break a turn.
+          // 文档流镜像属于尽力而为：它出错绝不能让整轮失败。
           try {
             docBridge.feed(assistantText);
           } catch (err) {
@@ -389,8 +428,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
               : {},
           );
         }
-        // Record into the live buffer before writing so a re-attaching client
-        // can replay every event that predated its connection.
+        // 先记进实时缓冲再写流：这样中途重连的客户端能回放到它连上之前的所有事件。
         if (decision !== "ignore") agentTurnRegistry.record(projectId, session.sessionId, event);
         if (event.type === "turn_started") persistTurn();
         writeAgentStreamEvent(writer, event, state, { projectId, sessionId: session.sessionId });
@@ -438,31 +476,28 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
           });
         }
         writeAgentTurnFinish(writer, state, db, projectId, effectiveModel ?? undefined);
-        // Capture has persisted the documents; settle their live streams so
-        // panels swap from the stream buffer to the committed content.
+        // 文档已经落库了，收掉它们的实时流，让面板从流缓冲切到已提交内容。
         docBridge.finishAll();
         auditTurn.finalizeStreamedText();
         auditOwner.closeTrace(auditTrace, { status: "completed" });
       } catch (err) {
         persistTurn();
         persistUsage();
-        // Flush whatever streamed before the failure so truncated/aborted
-        // output is never lost.
+        // 先把失败前已经流出的内容冲掉，截断或被中止的输出不能丢。
         auditTurn.finalizeStreamedText();
         if (isAbortError(err)) {
           const reason = turn.signal.reason;
           const cancelled =
             reason instanceof Error && /cancelled/i.test(`${reason.name} ${reason.message}`);
-          // B1: stable error code so the UI can distinguish "user cancelled"
-          // from "timed out" / "provider error" — aborted turns are always
-          // `cancelled` (normalizeSdkErrorCode prioritises the abort signal).
+          // 稳定的错误 code，让 UI 分得清「用户取消」和「超时/供应商报错」——被 abort 的
+          // 轮次一律归为 `cancelled`（normalizeSdkErrorCode 优先看 abort 信号）。
           const errorCode = normalizeSdkErrorCode(err, true);
           transcriptPersistence.finish({
             state: cancelled ? "cancelled" : "interrupted",
             finishedAt: Date.now(),
             errorCode,
           });
-          // A superseded/cancelled turn still leaves whatever it wrote; settle.
+          // 被顶掉或被取消的轮次也会留下它已写下的内容，照样收尾。
           docBridge.finishAll();
           storyboardBridge.failAll("turn_interrupted");
           auditOwner.closeTrace(auditTrace, {
@@ -489,8 +524,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         transcriptPersistence.flush();
         unsubscribe();
         unsubscribeAudit();
-        // Safety net: if no branch closed the trace, mark it interrupted so it
-        // never lingers as "running".
+        // 兜底：如果没有任何分支关掉 trace，这里按 interrupted 关掉，别让它一直挂在 running 上。
         auditOwner.closeTrace(auditTrace, { status: "interrupted" });
         agentTurnRegistry.finish(projectId, session.sessionId, turn);
         idle.touch();
@@ -505,14 +539,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 }
 
 /**
- * Re-attach to an in-flight turn (AI SDK `experimental_resume()` → GET
- * `?chatId=<sessionId>`). Replays the events already buffered for the active
- * turn, then tails new ones until it settles, so a client that navigated away
- * and back resumes real streaming instead of a stale polled snapshot.
+ * 重连到一个进行中的轮次（AI SDK v5 的 `experimental_resume()` → GET `?chatId=<sessionId>`）。
  *
- * When no turn is active it returns an empty (immediately closing) data stream
- * — the resuming client treats that as "nothing to resume" and keeps the
- * committed history it already loaded.
+ * 鉴权与隔离：`requireProject`；轮次按项目 + 会话 key 查，会话再校验归属。
+ * 输入：query `chatId` 是会话 id。
+ * 输出：先补发缓冲里的全部事件，再尾随新事件直到该轮 settle，最后补一个收尾事件；客户端把它接回
+ * 正在跑的流，而不是拿一份过期的轮询快照。
+ * 错误/兜底：没有 `chatId`、没有活动轮次时回 204 No Content——客户端当作「没有可续的流」，
+ * 继续用已加载的完整历史；会话真的不存在才回 404 `not_found`。
+ * 副作用：无；订阅与退订只动内存。
  */
 export async function GET(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
@@ -522,8 +557,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const sessionId = new URL(req.url).searchParams.get("chatId");
   const turn = sessionId ? agentTurnRegistry.attach(projectId, sessionId) : null;
   if (!sessionId || !turn) {
-    // v5 resume contract: 204 No Content tells the client there is nothing to
-    // resume, so it keeps the committed history it already loaded.
+    // v5 契约：204 No Content 告诉客户端没有可续的流，让它继续用已加载的完整历史。
     return new Response(null, { status: 204 });
   }
 
@@ -542,9 +576,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
     async execute({ writer }) {
       writer.write({ type: "start" });
       const state = createAgentStreamWriterState();
-      // `cursor` walks the live, growing events buffer. Subscribing BEFORE the
-      // first flush guarantees no event recorded after the snapshot is missed;
-      // the cursor makes every flush idempotent so overlap can't duplicate.
+      // `cursor` 在这个会继续增长的缓冲上往前爬。第一次 flush 之前就先订阅，保证快照之后记下的
+      // 事件不会漏；游标让每次 flush 幂等，重叠也不会重复发。
       let cursor = 0;
       const flush = () => {
         for (; cursor < turn.events.length; cursor++) {
@@ -554,7 +587,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
       };
       const unsubscribe = session.subscribe(() => flush());
 
-      // Stop holding the stream open if the resuming client disconnects.
+      // 重连的客户端断开后不要继续挂着这条流。
       let onDisconnect!: () => void;
       const disconnected = new Promise<void>((resolve) => {
         onDisconnect = resolve;
@@ -563,9 +596,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
       });
 
       try {
-        flush(); // replay everything buffered so far
+        flush(); // 先补发已经缓冲的全部事件
         await Promise.race([turn.settled.catch(() => {}), disconnected]);
-        flush(); // catch any final events emitted before settle
+        flush(); // 再补发 settle 之前最后一刻产生的事件
         if (!req.signal.aborted) writeAgentTurnFinish(writer, state, db, projectId);
       } finally {
         unsubscribe();
@@ -579,6 +612,16 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   return createUIMessageStreamResponse({ stream });
 }
 
+/**
+ * 取消一个会话正在跑的轮次（用户点「停止」时前端显式调用）。
+ *
+ * 鉴权与隔离：`requireProject`；取消按项目 + 会话 key 定位。
+ * 输入：query `sessionId` 必填。
+ * 输出：`{ok: true}`——只表示取消信号已发出，轮次的清理是异步的，要等它自己收尾。
+ * 错误：缺 `sessionId` 400 `session_id_required`；项目不可见 404 `not_found`。
+ * 副作用：abort 活动轮次，该轮在转写上落 `cancelled`；没有活动轮次时是空操作。
+ * 注意：断开浏览器流不会走到这里——只有这个端点算取消。
+ */
 export async function DELETE(_req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
@@ -593,7 +636,7 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ projectId: 
   return NextResponse.json({ ok: true });
 }
 
-/** Enabled skill names for the audit "available vs invoked" diff; never throws. */
+/** 审计要对比「可用技能 vs 本轮实际调用」，这里给出可用技能名；技能源读失败就返回空数组，不抛。 */
 function safeListSkillNames(): string[] {
   try {
     return listSkills()
@@ -604,16 +647,17 @@ function safeListSkillNames(): string[] {
   }
 }
 
+/** 判断是不是 abort：`DOMException` 的 AbortError，或 name/message 里带 abort 的错误。 */
 function isAbortError(err: unknown): boolean {
   if (err instanceof DOMException && err.name === "AbortError") return true;
   return err instanceof Error && /abort/i.test(err.name + err.message);
 }
 
 /**
- * Starts the isolated candidate extractor only after the caller has synchronously persisted the
- * completed transcript snapshot. This observer is deliberately detached: provider/parser/storage
- * failures remain retryable extraction outcomes and can never turn a completed chat turn into a
- * failed one.
+ * 只有在调用方同步落好完成的转写快照之后，才启动这个独立的候选提取器。
+ *
+ * 观察者是刻意脱离主链路的：供应商、解析或存储失败都只是「这次提取没成功，可以重试」，
+ * 不能让一轮已完成的对话变成失败。
  */
 function triggerDecisionCandidateExtraction(input: {
   db: MarkArtLandDb;
@@ -654,7 +698,7 @@ function triggerDecisionCandidateExtraction(input: {
     });
 }
 
-/** Concatenated text of a v5 UI message's text parts. */
+/** 拼接 v5 UI 消息里所有 text part 的正文。 */
 function messageText(parts: { type: string }[]): string {
   return parts
     .filter((part): part is { type: "text"; text: string } => {
@@ -664,7 +708,10 @@ function messageText(parts: { type: string }[]): string {
     .join("");
 }
 
-/** File parts of a v5 UI message, mapped to the transcript attachment shape. */
+/**
+ * 取 v5 UI 消息的 file part，映射成转写附件形状：`filename` → `name`、`mediaType` →
+ * `contentType`；没有 `url` 的 part 直接跳过。
+ */
 function messageAttachments(parts: { type: string }[]): z.infer<typeof Attachment>[] {
   const attachments: z.infer<typeof Attachment>[] = [];
   for (const part of parts) {
@@ -680,7 +727,14 @@ function messageAttachments(parts: { type: string }[]): z.infer<typeof Attachmen
   return attachments;
 }
 
-/** Resolve @-mentions and persist attachments, producing the final agent input. */
+/**
+ * 解析 @ 提及并落盘附件，产出最终交给 agent 的输入。
+ *
+ * 正文按「@ 提及的引用清单 → 用户附件清单 → 原文」拼成几段；data URL 形式的附件写到
+ * `projects/<projectId>/uploads/`（文件名清洗过）后替换成 data-root 引用，转写里存替换后的 url，
+ * 避免把 base64 反复写进库。返回的 `transcriptAttachments` 是转写用的形状，
+ * `agentFiles` 是真正发给模型的 provider 引用或内联数据。
+ */
 async function buildAgentMessage(
   db: MarkArtLandDb,
   projectId: string,
@@ -753,6 +807,12 @@ async function buildAgentMessage(
   return { text: sections.join("\n\n"), transcriptAttachments, agentFiles };
 }
 
+/**
+ * 解析附件上传该走哪个 provider/model：按 owner 的启用配置与可见定义调
+ * `resolveTextModelCandidate`，结果必须与本轮实际运行的一致，个人连接也算在内。
+ *
+ * `lastTestAt`/`lastTestOk` 补成 null 只是为了拼出目标函数需要的形状，附件解析不看连接测试状态。
+ */
 function resolveProviderReferenceModel(
   db: MarkArtLandDb,
   ownerId: string | null,
@@ -763,11 +823,15 @@ function resolveProviderReferenceModel(
     lastTestAt: null,
     lastTestOk: null,
   }));
-  // Per-owner definitions (D-005): attachment uploads must resolve the same
-  // provider/model the turn will actually run on, including a personal one.
   return resolveTextModelCandidate(configs, visibleProviderDefinitions(db, ownerId), modelRef);
 }
 
+/**
+ * 把一个本地引用解析成 provider 侧文件引用或内联数据。
+ *
+ * 返回 null 表示这个附件不发给模型（没有可用模型，或 provider 既不给引用也不收内联数据）——
+ * 单个附件解析不出来只丢它自己，不让整轮失败。
+ */
 async function resolveAgentAttachmentFile(
   db: MarkArtLandDb,
   localRef: string,

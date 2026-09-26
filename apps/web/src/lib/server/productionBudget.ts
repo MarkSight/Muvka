@@ -1,3 +1,18 @@
+/**
+ * 运行预算账本的命令入口：授权、预留、结算、释放、纠正都以不可变凭证落库，余额由凭证聚合得出。
+ *
+ * 数据通道：调用方（worker / HTTP 适配层）→ 本模块 → `appendProductionBudgetEvent` 写入
+ * `productionBudgetEvents`（该表 `writePolicy: append_only`）→ `applyBudgetEvents` 折叠成
+ * `BudgetView` 供读取方使用。用量表仍是观测日志，本模块不碰它。
+ * 不变量：
+ *   1. 同一个 `eventKey` 只有正文完全一致才算重放（返回 `reused`）；正文不同是
+ *      `version_conflict`，绝不覆盖旧凭证。
+ *   2. 预留必须有已持久化的授权凭证；调用方可以要求更窄的上限，但不能把已持久化的授权放大。
+ *   3. 金额单位一律是货币最小单位（如 CNY 的「分」），`"unknown"` 与 0 是两回事，不得互相替代。
+ * 隔离：每个命令先按 `context.projectId` 校验 `runId` 归属，跨项目的运行一律按 `not_found` 处理，
+ * 不区分「不存在」与「不属于本项目」。
+ */
+
 import {
   type DbTransaction,
   type MarkArtLandDb,
@@ -21,66 +36,82 @@ import {
 } from "./dataObjects/contracts";
 import { appendProductionBudgetEvent } from "./dataObjects/productionRunCommands";
 
-/**
- * E-02 — append-only production budget vouchers.
- *
- * The usage table remains an observation log. This module is the only writer
- * for the run budget ledger: authorization, reservation, settlement and
- * release are immutable vouchers, and corrections point at the voucher they
- * reverse. A repeated eventKey is a replay only when its complete body is the
- * same; a different body is an invariant violation and is never overwritten.
- */
-
+/** 所有预算命令共用的入参字段。 */
 export interface BudgetCommandBase {
+  /** 运行 id；必须属于 `context.projectId`。 */
   runId: string;
+  /** 幂等去重键；同键同正文按重放处理，同键不同正文拒绝。 */
   eventKey: string;
+  /** 关联的操作键；授权凭证不绑操作，其余类型必填（见 {@link validateBase}）。 */
   operationKey?: string | null;
+  /** 尝试序号，从 1 起的正整数；授权凭证不绑尝试。 */
   attempt?: number | null;
+  /** 货币代码，3～8 个字符；入库前 trim 并转大写。 */
   currency: string;
+  /** 金额，货币最小单位（分）的非负整数，或 `"unknown"`；未知金额不能当 0 用。 */
   amount: BudgetAmount;
+  /** 报价版本，用于追溯金额来自哪次询价，可为 `null`。 */
   quoteVersion?: string | null;
+  /** 外部来源标识（如 provider 侧单据号），可为 `null`。 */
   sourceId?: string | null;
+  /** 本次命令自带的上限，货币最小单位；`null` 表示用已持久化的授权额当边界。 */
   hardCapMinor?: number | null;
+  /** 请求标识，透传给命令回执，便于对账，可为 `null`。 */
   requestId?: string | null;
 }
 
+/** 授权：给这次运行定一个可花的额度，本身不占额度。 */
 export interface AuthorizeBudgetInput extends BudgetCommandBase {
   operationKey?: null;
   attempt?: null;
 }
 
+/** 预留：按操作占用额度，等待结算；必须先有授权凭证。 */
 export interface ReserveBudgetInput extends BudgetCommandBase {
   operationKey: string;
   attempt: number;
 }
 
+/** 结算：把预留转为实扣，金额以 provider 实际用量为准。 */
 export interface SettleBudgetInput extends BudgetCommandBase {
   operationKey: string;
   attempt: number;
 }
 
+/** 释放：把没花掉的预留还回可用额度。 */
 export interface ReleaseBudgetInput extends BudgetCommandBase {
   operationKey: string;
   attempt: number;
 }
 
+/** 纠正：追加一条反向凭证；金额与身份完全照抄被纠正的那条。 */
 export interface ReverseBudgetInput {
   runId: string;
+  /** 纠正凭证自己的幂等键。 */
   eventKey: string;
+  /** 被纠正凭证的 `eventKey`。 */
   reversalOf: string;
   requestId?: string | null;
 }
 
+/** 命令结果：本次落库（或命中的重放）凭证，加折叠后的当前视图。 */
 export interface BudgetCommandResult {
   event: BudgetEvent;
   view: BudgetView;
+  /** 为真表示命中了已有同键同正文凭证，本次没有新增行。 */
   reused?: boolean;
 }
 
+/** 非空字符串校验：`trim` 后还有内容才算填了。 */
 function validText(value: string | null | undefined): boolean {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+/**
+ * 把账本行转成契约事件。
+ * `amountUnknown` 为真时金额给 `"unknown"`，否则取 `amountMinor ?? 0`；`createdAtMs` 取
+ * `createdAt`（单位 ms）。
+ */
 function eventToContract(row: typeof productionBudgetEvents.$inferSelect): BudgetEvent {
   return {
     eventKey: row.eventKey,
@@ -97,6 +128,12 @@ function eventToContract(row: typeof productionBudgetEvents.$inferSelect): Budge
   };
 }
 
+/**
+ * 按 `context.projectId` 取运行并校验归属。
+ *
+ * `context.projectId` 缺失返回 `invalid_input`；运行不存在或属于别的项目统一返回 `not_found`，
+ * 避免用错误码泄露跨项目运行是否存在。
+ */
 function ownedRun(db: MarkArtLandDb | DbTransaction, context: OperationContext, runId: string) {
   const projectId = context.projectId?.trim();
   if (!projectId)
@@ -110,12 +147,14 @@ function ownedRun(db: MarkArtLandDb | DbTransaction, context: OperationContext, 
   return { run } as const;
 }
 
+/**
+ * 读出一次运行的全部凭证并转成契约事件，按记账顺序返回。
+ *
+ * 排序键必须是 `createdAt`（毫秒精度）加 `rowid`：事件 id 是随机的，只按时间戳排会让同毫秒的
+ * 两条凭证在重启后换序，算出不同余额。SQLite 的 `rowid` 才是这张普通 rowid 表的持久插入顺序，
+ * 只用它兜底；折叠算法仍然只有一个，即 `applyBudgetEvents`。
+ */
 function readEvents(db: MarkArtLandDb | DbTransaction, runId: string): BudgetEvent[] {
-  // `created_at` is millisecond precision and event ids are random.  Sorting
-  // by those two fields lets two same-millisecond vouchers change accounting
-  // order after a restart.  SQLite's rowid is the durable insertion sequence
-  // for this ordinary rowid table, so use it only as the tie breaker; the
-  // shared fold remains the one and only accounting algorithm.
   return db
     .select({
       row: productionBudgetEvents,
@@ -128,6 +167,7 @@ function readEvents(db: MarkArtLandDb | DbTransaction, runId: string): BudgetEve
     .map(({ row }) => eventToContract(row));
 }
 
+/** 逐字段比对已存在的凭证与本次入参正文是否一致；`currency` 先统一 trim + 大写再比。 */
 function bodyMatches(
   row: typeof productionBudgetEvents.$inferSelect,
   input: {
@@ -155,6 +195,11 @@ function bodyMatches(
   );
 }
 
+/**
+ * 校验命令公共字段：`runId`/`eventKey`/`currency` 非空，金额是「非负整数或 unknown」，
+ * `hardCapMinor` 是非负整数或 null，`currency` 长度 3～8，`attempt` 是正整数；
+ * 非授权类型的凭证必须带 `operationKey`。返回失败即拒绝落库。
+ */
 function validateBase(
   input: BudgetCommandBase,
   type: BudgetEvent["type"],
@@ -191,6 +236,10 @@ function validateBase(
   return domainSuccess(input);
 }
 
+/**
+ * 用刚写入的凭证重新折叠出视图并组装结果。
+ * `reused` 在 `value` 与结果的顶层各放一份：读 value 的调用方和读结果的适配层都能看到。
+ */
 function budgetResult(
   db: MarkArtLandDb,
   runId: string,
@@ -202,6 +251,14 @@ function budgetResult(
   });
 }
 
+/**
+ * 各类预算命令的共同实现：校验归属与入参后，在同一个事务里完成「查重 → 折叠 → 校验 → 写入」。
+ *
+ * 事务是必需的：没有它，两个不同的预留键可以先后通过同一次授权检查，把额度卖超。
+ * 检查顺序：同键重放（正文一致才算重放）→ 预留必须有已持久化授权 → 上限只能收窄 →
+ * 折叠后校验硬上限（未知金额配上限会得到 `recoverable` 的暂停，超限是不可重试的拒绝）→
+ * 预留加实扣不得超过授权额。写入后回读比对，防止并发把同一个 `eventKey` 写成别的正文。
+ */
 function appendBudgetEvent(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -216,9 +273,7 @@ function appendBudgetEvent(
   type CommitResult =
     | { event: BudgetEvent; reused: boolean }
     | { failure: ReturnType<typeof domainFailure> };
-  // The fold and immutable insert share one SQLite transaction. Without this,
-  // two distinct reservation keys could both pass the same authorization check
-  // before either voucher became visible, overselling the persisted boundary.
+  // 折叠与不可变插入共用一个 SQLite 事务；见上方函数注释。
   const committed = db.transaction((tx): CommitResult => {
     const txDb = tx;
     const existing = txDb
@@ -260,6 +315,7 @@ function appendBudgetEvent(
     const hasPersistentAuthorization = prior.some(
       (event) => event.type === "authorization" && event.reversalOf === null,
     );
+    // 没授权就不能占用额度，否则预留会凭空造出可用余额。
     if (type === "reservation" && !hasPersistentAuthorization) {
       return {
         failure: domainFailure(
@@ -272,9 +328,8 @@ function appendBudgetEvent(
         ),
       };
     }
-    // A caller may request a narrower cap, but can never enlarge the persisted
-    // authorization. When omitted, the authorization itself is the boundary;
-    // omission therefore cannot turn an unauthorized reservation into spend.
+    // 调用方可以要更窄的上限，但不能把已持久化的授权放大。省略上限时以授权额本身为边界，
+    // 所以「不传上限」不可能把无授权的预留变成可花的钱。
     const persistedCap = prospective.authorizationMinor;
     if (
       input.hardCapMinor !== undefined &&
@@ -297,6 +352,7 @@ function appendBudgetEvent(
     if (effectiveHardCap !== null) {
       const cap = checkBudgetHardCap({ view: prospective, hardCapMinor: effectiveHardCap });
       if (!cap.ok) {
+        // 超限不可重试；金额未知配上限是 recoverable，交给上层暂停并询问。
         return {
           failure: domainFailure("invalid_transition", cap.message, {
             retryable: cap.recoverable,
@@ -305,6 +361,7 @@ function appendBudgetEvent(
         };
       }
     }
+    // 未知金额下不比较总额：拿未知当 0 会放行一笔实际超出授权的预留。
     if (
       type === "reservation" &&
       prospective.authorizationMinor !== null &&
@@ -340,6 +397,7 @@ function appendBudgetEvent(
     if (!stored) {
       return { failure: domainFailure("operation_failed", "budget voucher was not persisted") };
     }
+    // 并发下同一 eventKey 可能被别人先写成别的正文，回读比对后再报重放/冲突。
     if (!bodyMatches(stored, nextEvent)) {
       return {
         failure: domainFailure(
@@ -354,6 +412,10 @@ function appendBudgetEvent(
   return budgetResult(db, input.runId, committed.event, committed.reused);
 }
 
+/**
+ * 登记这次运行的预算授权，作为后续预留的上界；授权本身不占用额度。
+ * 同 `eventKey` 重放时返回原凭证与 `reused: true`。
+ */
 export function authorizeBudget(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -362,6 +424,10 @@ export function authorizeBudget(
   return appendBudgetEvent(db, context, "authorization", input);
 }
 
+/**
+ * 为某个操作的某次尝试预留额度。必须已有授权凭证，且预留加实扣不得超过授权额；
+ * 同键重放不会重复占用。
+ */
 export function reserveBudget(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -370,6 +436,10 @@ export function reserveBudget(
   return appendBudgetEvent(db, context, "reservation", input);
 }
 
+/**
+ * 结算某个操作某次尝试的实扣金额，从对应预留里抵扣；金额以 provider 实际用量为准。
+ * 同键重放不会重复扣。
+ */
 export function settleBudget(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -378,6 +448,7 @@ export function settleBudget(
   return appendBudgetEvent(db, context, "actual", input);
 }
 
+/** 释放没花掉的预留，把额度还给可用余额；同键重放不会重复释放。 */
 export function releaseBudget(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -386,7 +457,12 @@ export function releaseBudget(
   return appendBudgetEvent(db, context, "release", input);
 }
 
-/** Append a correction voucher with the exact original amount and identity. */
+/**
+ * 追加一条纠正凭证，金额、操作键、尝试号、货币都照抄被纠正的原凭证——历史凭证不原地修改。
+ *
+ * 原凭证必须同属这次运行，否则 `not_found`；同 `eventKey` 且指向同一原凭证视为重放，
+ * 指向别处则 `version_conflict`。纠正只追加一次，需要反向修正就再纠正纠正项。
+ */
 export function reverseBudget(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -445,6 +521,13 @@ export function reverseBudget(
   return budgetResult(db, input.runId, eventToContract(stored), !inserted);
 }
 
+/**
+ * 汇总这次运行当前的可用额度，单位是货币最小单位。
+ *
+ * `availableMinor` = 授权额 − 未结预留 − 已实扣，下限取 0；出现未知金额或还没有授权凭证时返回
+ * `null`（表示「算不出来」，不是「余额为 0」），此时 `view.hasUnknownAmount` 在未知金额这一种
+ * 情形下为 true。
+ */
 export function availableBudget(
   db: MarkArtLandDb,
   context: OperationContext,

@@ -1,5 +1,21 @@
 "use client";
 
+/**
+ * 多集剧本账本（项目 1:N 剧集）：列出全部剧集，并为选中那集提供「先读后改」的 markdown 编辑器。
+ *
+ * 数据通道：`episodes` 列表查询（有活动任务时 5s 轮询，空闲停）、按选中 id 打开的 `episode` 详情查询，
+ * 以及 PUT/POST/DELETE 同一路由的写请求；剧集正文通常由 Agent 的 `<scriptItem>` 输出写入，手工新建与
+ * 编辑是给修稿和导入用的。
+ * 边界：任务派发归 `CreativeDocumentGenerateButton`，正文渲染与保存 UI 归 `MarkdownEditor`，删除确认归
+ * `ConfirmDialog`（走组件内 `useConfirm`，不用浏览器原生确认框）。
+ * 状态集合：列表 loading、列表空（含 Agent 正在写的「incoming」流卡片）、详情 loading、详情错误（不额外
+ * 渲染）、保存中（编辑器禁用）、删除中。空列表且有 incoming 流时不显示空态，先让流内容占位。
+ * 响应式：单列纵向堆叠，行内元素 `truncate`；无专有断点。动画：仅加载面板与按钮的既有动画。
+ * 不变量：写回带 `expectedVersion`（选中的版本号），并发改动会被服务端拒绝而不是覆盖；删除必须先过确认。
+ * 被 `EpisodeScriptsPanel.test.ts`、`progressiveLoading.test.ts`、`EmptyState.test.tsx` 按源码文本扫描：
+ * 不得出现浏览器原生确认框调用，必须保留 `episodes.isLoading`、`selected.isLoading` 与 `EmptyState`。
+ */
+
 import { useConfirm } from "@/components/ConfirmDialog";
 import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
@@ -20,25 +36,32 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { episodeEditorKey } from "./EpisodeScriptsPanel.logic";
 
+/** 列表行所需的剧集字段（不含正文，正文按需单独拉）。 */
 export interface EpisodeSummary {
   id: string;
+  /** 集号，从 1 开始，用于 EP 徽标与 Agent 的 ep#N 流键。 */
   episode: number;
   name: string;
+  /** 抽取任务状态枚举，随行返回；本列表不展示它。 */
   extractState: string;
+  /** `null` 表示这集没失败过；非空是任务失败原因。 */
   errorReason: string | null;
+  /** 乐观并发版本号，保存时作为 `expectedVersion` 回传。 */
   version: number;
+  /** 最后更新时间，epoch 毫秒。 */
   updatedAt: number;
 }
 
+/** 选中剧集的完整数据：摘要字段加正文。 */
 export interface EpisodeFull extends EpisodeSummary {
   content: string;
 }
 
 /**
- * The durable multi-episode script layer (Project 1:N ScriptEpisode): a
- * list of every generated EP script plus a view-first markdown editor for
- * the selected one. Episodes usually arrive from the agent's <scriptItem>
- * output; manual creation/editing is for fixes and imports.
+ * 剧集列表 + 选中集的编辑器。
+ *
+ * `selectedId` 是组件内 state（点已选中的行会取消选中）；正文来自详情查询，编辑草稿留在 `MarkdownEditor`
+ * 内部，保存成功才以服务端内容为准。`onFocusEpisode` 让宿主页面同步它自己的选中态（例如工作区 tab）。
  */
 export function EpisodeScriptsPanel({
   projectId,
@@ -69,11 +92,13 @@ export function EpisodeScriptsPanel({
   });
 
   const invalidate = () => {
+    // 列表与当前详情两个键都要失效：写操作会同时改行摘要（版本、名称）与正文。
     queryClient.invalidateQueries({ queryKey: ["episodes", projectId] });
     queryClient.invalidateQueries({ queryKey: ["episode", projectId, selectedId] });
   };
 
   const create = useMutation({
+    // 新集在服务端生成，id 由响应带回，因此成功后直接选中它；失败走全局反馈条，不弹窗。
     mutationFn: () =>
       api<{ episode: EpisodeFull }>(`/api/projects/${projectId}/episodes`, {
         method: "POST",
@@ -90,6 +115,8 @@ export function EpisodeScriptsPanel({
   });
 
   const save = useMutation({
+    // 带 expectedVersion 的乐观并发写：版本落后时服务端拒绝，避免覆盖 Agent 或别处的更新；
+    // 失败只在反馈条提示，编辑器里的草稿不丢，用户可以再存一次。
     mutationFn: (next: { name: string; content: string }) =>
       api(`/api/projects/${projectId}/episodes/${selectedId}`, {
         method: "PUT",
@@ -103,6 +130,7 @@ export function EpisodeScriptsPanel({
   });
 
   const remove = useMutation({
+    // 删除不检查版本；成功后清空选中，避免详情查询继续指向已删除的 id。
     mutationFn: (id: string) =>
       api(`/api/projects/${projectId}/episodes/${id}`, { method: "DELETE" }),
     onSuccess: () => {
@@ -115,6 +143,7 @@ export function EpisodeScriptsPanel({
     },
   });
 
+  /** 先确认再删：取消或确认框被关掉都不发请求。 */
   const removeSelectedEpisode = async () => {
     if (!selectedId) return;
     if (
@@ -132,14 +161,13 @@ export function EpisodeScriptsPanel({
   const rows = episodes.data?.episodes ?? [];
   const episode = selected.data?.episode;
 
-  // The agent keys an episode script by its id (when the surface had it
-  // selected) or by inferred episode number. Prefer whichever is live.
+  // Agent 写剧本时用的流键有两种：页面已选中时按真实 id，未选中时按推断出的集号；两个都订阅，谁能用用谁。
   const streamById = useGenerationStream(selectedId ? `episode_script:${selectedId}` : null);
   const streamByNum = useGenerationStream(episode ? `episode_script:ep#${episode.episode}` : null);
   const stream = pickActiveStream(streamById, streamByNum);
 
-  // A new episode the agent is still writing has no row yet, so it can't be
-  // selected — surface it as a read-only "incoming" card keyed by ep#/surface.
+  // Agent 还在写的新集还没有行，选不中，所以把这类活动流收成只读的「incoming」卡片显示；
+  // 已有对应剧集行的流由列表行自身体现，不再重复渲染。
   const incoming = useGenerationStreamsByPrefix("episode_script:").filter(
     (s) => isStreaming(s) && !rows.some((ep) => s.key === `episode_script:${ep.id}`),
   );
@@ -149,6 +177,7 @@ export function EpisodeScriptsPanel({
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-medium text-fg-heading">{t.episodeScripts}</h2>
         <div className="flex items-start gap-2">
+          {/* Agent 正在写新集时先收起派发入口，避免同一时间再派一集。 */}
           {incoming.length === 0 && (
             <CreativeDocumentGenerateButton
               projectId={projectId}
@@ -195,6 +224,7 @@ export function EpisodeScriptsPanel({
                 selectedId === ep.id ? "bg-chip" : ""
               }`}
               onClick={() => {
+                // 点已选中的行取消选中；同时把选中变化告诉宿主页面。
                 onFocusEpisode?.(ep.id);
                 setSelectedId(selectedId === ep.id ? null : ep.id);
               }}
@@ -216,6 +246,7 @@ export function EpisodeScriptsPanel({
         ) : (
           episode && (
             <MarkdownEditor
+              // key 随版本变化重建编辑器（草稿随后端版本走），见 `episodeEditorKey`。
               key={episodeEditorKey(episode)}
               content={episode.content}
               title={episode.name}
@@ -244,7 +275,7 @@ export function EpisodeScriptsPanel({
   );
 }
 
-/** Prefer a live stream over a settled one; otherwise the first non-null slice. */
+/** 在几个流切片里挑信息量最大的：优先正在流的，没有再取第一个存在的（已结束但内容还在）。 */
 function pickActiveStream(
   ...slices: (GenerationStreamSlice | null)[]
 ): GenerationStreamSlice | null {

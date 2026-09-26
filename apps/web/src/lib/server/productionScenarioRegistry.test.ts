@@ -20,13 +20,15 @@ import { gamePromoModule } from "./productionScenarios/gamePromo.js";
 import { productPromoModule } from "./productionScenarios/productPromo.js";
 
 /**
- * D-04 — Scenario module registry tests.
+ * `productionScenarioRegistry` 的用例：模块注册、重复注册拒绝、未知场景查询，以及三个真实模块
+ * 对着夹具计划的校验（D-04）。
  *
- * Tests cover registration, duplicate rejection, unknown scenario lookup,
- * and validation of all three real modules against their fixture plans.
+ * 注册表是模块级 `Map`，所以每个用例前都要 `clearRegistry()`，否则用例之间会串状态。
+ * 夹具用 `packages/shared` 的三个计划生成器覆盖 `comic_drama` / `game_promo` / `ad_series`；
+ * 断言的是模块引用与校验结果，注册表自身不存数据。
  */
 
-// Reset the registry before each test so tests are isolated.
+// 注册表是模块级状态：每个用例前清空，避免相互串状态
 beforeEach(() => {
   clearRegistry();
 });

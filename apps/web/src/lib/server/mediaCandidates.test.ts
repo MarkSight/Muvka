@@ -120,7 +120,7 @@ function seedEpisode(db: Db) {
 
 const SNAPSHOT_A = JSON.stringify({ snapshotId: "snap_1", canonicalHash: "snapshot-canonical-a" });
 
-/** Record one continuity-managed storyboard image candidate (frozen snapshot ref). */
+/** 记一个受连续性质量门管理的分镜图片候选（带冻结快照引用）。 */
 function managedCandidate(
   db: Db,
   input: { filePath?: string; snapshotRef?: string; inputFingerprint?: string } = {},
@@ -194,7 +194,7 @@ function gateCheck(
   };
 }
 
-/** Persist a gate evaluation exactly as the worker does (same fingerprint inputs). */
+/** 按 worker 的真实做法落一条门禁评估（指纹输入一致）。 */
 function persistGate(db: Db, candidateId: string, status: ContinuityQualityStatus) {
   const row = db.select().from(mediaCandidates).where(eq(mediaCandidates.id, candidateId)).get();
   if (!row) throw new Error("candidate missing");
@@ -263,7 +263,7 @@ describe("media candidate quality gate selection", () => {
       error: "visual_gate_confirmation_required",
       gate: { status: "warn", stale: false },
     });
-    // The string "true" is not a strict boolean confirmation.
+    // 字符串形式的 `true` 不算严格布尔确认。
     expect(
       selectMediaCandidate(db, {
         projectId: "prj_1",
@@ -271,7 +271,7 @@ describe("media candidate quality gate selection", () => {
         confirmation: { confirmed: "true", actor: "usr_1", reason: "looks fine" },
       }),
     ).toMatchObject({ error: "visual_gate_confirmation_required" });
-    // A confirmation without actor or reason is not provenance.
+    // 没有 actor 或 reason 的确认不构成溯源信息。
     expect(
       selectMediaCandidate(db, {
         projectId: "prj_1",
@@ -341,7 +341,7 @@ describe("media candidate quality gate selection", () => {
     expect(persistGate(db, candidate.id, "pass").ok).toBe(true);
     expect(gateEvidenceFor(db, candidate.id)).toMatchObject({ status: "pass", stale: false });
 
-    // Same path and same-length replacement must not retain the old evidence.
+    // 同路径、同长度的替换不得沿用旧证据。
     writeCandidateBody(filePath, "new-video-bytes");
     expect(gateEvidenceFor(db, candidate.id)).toMatchObject({ status: "unavailable", stale: true });
     expect(
@@ -380,7 +380,7 @@ describe("media candidate quality gate selection", () => {
       { decision: "approve", reviewerId: "usr_1", reason: "identity confirmed by eye" },
     );
     expect(manual.ok).toBe(true);
-    // Re-running the automatic evaluator never erases the human decision.
+    // 重跑自动评估不得抹掉人工决定。
     expect(persistGate(db, candidate.id, "warn").ok).toBe(true);
 
     const result = selectOk(db, { projectId: "prj_1", candidateId: candidate.id });
@@ -401,7 +401,7 @@ describe("media candidate quality gate selection", () => {
     expect(persistGate(db, candidate.id, "pass").ok).toBe(true);
     expect(gateEvidenceFor(db, candidate.id).status).toBe("pass");
 
-    // The frozen snapshot moved on (inputs re-frozen): the old pass is stale.
+    // 冻结快照已经换掉（输入重新冻结）：旧的 pass 过期。
     db.update(mediaCandidates)
       .set({
         generationSnapshotRef: JSON.stringify({
@@ -424,8 +424,7 @@ describe("media candidate quality gate selection", () => {
     });
     expect(selectedIds(db)).toEqual([]);
 
-    // A row whose snapshot ref and input fingerprint disagree cannot be bound
-    // to any evidence at all.
+    // 快照引用与 input 指纹互相矛盾的行，绑不到任何证据。
     db.update(mediaCandidates)
       .set({ inputFingerprint: "snapshot-canonical-c" })
       .where(eq(mediaCandidates.id, candidate.id))
@@ -450,8 +449,7 @@ describe("media candidate quality gate selection", () => {
       true,
     );
 
-    // A second generation of the same target is a distinct body: the first
-    // pass cannot be inherited, and the canonical image stays put.
+    // 同一目标的第二次生成是另一个实体：不能继承上一次的 pass，正式图保持不变。
     const second = managedCandidate(db, { filePath: "storage/images/second.png" });
     expect(selectMediaCandidate(db, { projectId: "prj_1", candidateId: second.id })).toMatchObject({
       error: "visual_gate_confirmation_required",
@@ -460,8 +458,7 @@ describe("media candidate quality gate selection", () => {
     expect(storyboardImagePath(db)).toBe("storage/images/first.png");
 
     expect(persistGate(db, second.id, "pass").ok).toBe(true);
-    // Optimistic guard for replace_identity: the caller planned against a
-    // selection that is no longer current.
+    // `replace_identity` 的乐观守卫：调用方是照着已过期的选中项做的计划。
     expect(
       selectMediaCandidate(db, {
         projectId: "prj_1",
@@ -478,7 +475,7 @@ describe("media candidate quality gate selection", () => {
     expect(replaced.provenance.kind).toBe("gate_pass");
     expect(selectedIds(db)).toEqual([second.id]);
     expect(storyboardImagePath(db)).toBe("storage/images/second.png");
-    // Nothing is deleted: the replaced canonical keeps its row and snapshot.
+    // 不删任何行：被替换的正式候选保留自己的行与快照。
     const previous = db
       .select()
       .from(mediaCandidates)
@@ -530,14 +527,14 @@ describe("media candidate quality gate selection", () => {
     });
     expect(selectedIds(db)).toEqual([]);
 
-    // A later request for a different body never inherits another row's pass.
+    // 之后为另一个实体发起的请求不能继承别的行的 pass。
     expect(persistGate(db, recorded.id, "pass").ok).toBe(true);
     const second = managedCandidate(db, { filePath: "storage/images/managed-2.png" });
     expect(second.selected).toBe(false);
     expect(selectedIds(db)).toEqual([]);
     expect(storyboardImagePath(db)).toBeNull();
 
-    // The passing row itself is selectable, and a request-time select is honored through the gate.
+    // pass 的行本身可选；请求时带的 select 会走门禁然后生效。
     expect(selectOk(db, { projectId: "prj_1", candidateId: recorded.id }).gate.status).toBe("pass");
     expect(selectedIds(db)).toEqual([recorded.id]);
   });

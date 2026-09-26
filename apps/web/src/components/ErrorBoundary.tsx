@@ -1,37 +1,47 @@
 "use client";
 
-// Icons are inline SVGs
+/**
+ * 全局渲染错误边界：接住子树里的渲染异常，显示带「重试」的兜底 UI。
+ *
+ * 数据通道：无请求、无查询；错误只来自 React 的渲染异常。
+ * 边界：它挂在主题与 i18n 之外（见 `AppProviders`），兜底文案只能由 props 传入，默认英文；需要本地化的
+ * 宿主自己传 `errorTitle` 等。
+ * 状态集合：`error === null` 时透传 children；非 null 时渲染 `fallback`（可传节点或函数）或内置错误卡。
+ * 响应式：兜底卡 `max-w-md` 居中、`min-h-[40vh]`；无专有断点。动画：无。
+ */
+
+// 图标用内联 SVG，避免为一个图标引入依赖。
 import React from "react";
 
+/** 错误边界的入参：子树、可选自定义兜底，以及四个可覆盖的文案。 */
 export interface ErrorBoundaryProps {
   children: React.ReactNode;
+  /** 自定义兜底：节点直接用，函数会收到错误与重置回调（重置只清错误态，不重挂子树）。 */
   fallback?: React.ReactNode | ((error: Error, reset: () => void) => React.ReactNode);
 
-  // ── i18n overrides ──────────────────────────────────────────────
-  /** Translated error title. Default: "Something went wrong" */
+  // ── i18n 覆盖文案 ───────────────────────────────────────────────
+  /** 错误标题；默认英文「Something went wrong」。 */
   errorTitle?: string;
-  /** Translated error message. Default: "A rendering error occurred…" */
+  /** 错误说明；默认英文，提示在这块区域发生了渲染错误。 */
   errorMessage?: string;
-  /** Translated retry button label. Default: "Retry" */
+  /** 重试按钮文案；默认英文「Retry」。 */
   retryLabel?: string;
-  /** Translated "Error details" summary label. Default: "Error details" */
+  /** 错误详情折叠区的标题；默认英文「Error details」。 */
   detailsLabel?: string;
 }
 
 interface ErrorBoundaryState {
+  /** null = 子树正常；非 null 时渲染兜底 UI，并由「重试」按钮清回 null。 */
   error: Error | null;
 }
 
 /**
- * Global error boundary that catches render errors anywhere in the subtree
- * and displays a fallback UI with a "Retry" button. Use the `fallback` prop
- * for custom fallback rendering; the default provides a minimal error card.
+ * 渲染错误边界本体。
  *
- * Because this is a class component (required by React for error boundaries),
- * it cannot use hooks. The fallback UI is rendered inline below.
- *
- * i18n: pass translated strings via props (`errorTitle`, `errorMessage`,
- * `retryLabel`, `detailsLabel`); the defaults are English.
+ * 接住子树任意深度的渲染异常并显示兜底 UI；`fallback` 可自定义，默认是一张最小错误卡（标题、说明、
+ * 可展开的 message/stack、重试按钮）。因为是类组件（React 的错误边界只支持类），不能用 hook，兜底 UI
+ * 直接内联在下面。
+ * i18n：文案经 props 传入（`errorTitle`、`errorMessage`、`retryLabel`、`detailsLabel`），默认英文。
  */
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
@@ -39,29 +49,35 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     this.state = { error: null };
   }
 
+  /** 只记错误对象，不在渲染期做副作用——副作用在 `componentDidCatch` 里做。 */
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return { error };
   }
 
+  /** 把异常与组件栈打到控制台，便于从用户日志里定位；不做上报。 */
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error("[ErrorBoundary] Caught an exception:", error, info.componentStack);
   }
 
+  /** 「重试」按钮：只清错误态，让子树重新渲染；若错误仍在会再次进入兜底。 */
   private handleReset = () => {
     this.setState({ error: null });
   };
 
+  /** 正常时透传 children；出错时先走 `fallback`（节点或函数），否则渲染内置错误卡。 */
   render() {
     if (this.state.error) {
       const error = this.state.error;
       const {
         fallback,
+        // 默认文案是英文：这个边界供没有 i18n 的宿主复用，需要本地化的调用方传 props。
         errorTitle = "Something went wrong",
         errorMessage = "A rendering error occurred in this section. Try reloading the page or retrying.",
         retryLabel = "Retry",
         detailsLabel = "Error details",
       } = this.props;
 
+      // 有 fallback 就完全交给它，内置错误卡不再渲染。
       if (fallback) {
         if (typeof fallback === "function") {
           return fallback(error, this.handleReset);
@@ -69,7 +85,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
         return fallback;
       }
 
-      // Default fallback UI
+      // 内置兜底 UI：最小错误卡，只依赖内联样式类与默认文案。
       return (
         <div className="flex min-h-[40vh] items-center justify-center p-4">
           <div className="w-full max-w-md rounded-xl border border-status-danger-border bg-panel p-6">

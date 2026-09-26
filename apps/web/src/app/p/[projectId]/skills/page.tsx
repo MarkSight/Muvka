@@ -1,5 +1,28 @@
 "use client";
 
+/**
+ * 系统级技能管理页：浏览技能包树，查看单个技能的元数据与内置资源，启停、编辑与新建技能。
+ *
+ * 边界（D-024）：读写的是系统级技能目录（`/api/skills`），不按项目隔离——页面虽然挂在 `/p/[projectId]`
+ * 下，URL 里的 `projectId` 不参与任何请求。读取只要登录；新建、保存、启停与资源读写要求系统管理员，
+ * 非管理员点得动按钮，失败后只看得到统一的操作失败提示。
+ *
+ * 数据通道：`["skills"]` 一份查询同时给出 `skills` / `tree` / `diagnostics`；打开资源面板时按需拉
+ * `["skillResources", name]`。写操作成功后失效这两份 query，页面不维护技能列表的本地副本。
+ *
+ * 状态集合：没有整页错误态——查询失败表现为空树与空详情；写失败走统一的 `t.operationFailed` 提示条。
+ * 加载中沿用查询自身的 `isFetching` 与空面板，不做骨架屏。
+ *
+ * 响应式：包树与详情用 `lg:grid-cols-[320px_minmax(0,1fr)]` 两列，`lg` 以下堆叠成上下两块。
+ *
+ * 动画：无自研 keyframes，只有按钮与行上的 hover 过渡。
+ *
+ * 不变量：
+ *   1. 展开状态只记节点 id 集合，过滤态强制全展开（见 `./skillTree`）；
+ *   2. 被 `skills/skillTreeLayout.test.ts` 按源码文本扫描：行密度与启用开关的标记属性必须保留，
+ *      详情面板区域不得再出现 `type="checkbox"` 或启停文案 key。
+ */
+
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -12,6 +35,7 @@ import {
 } from "./skillDisplay";
 import { isSkillToggleVisible, visibleSkillTreeChildren } from "./skillTree";
 
+/** `/api/skills` 返回的技能元数据；`searchText` 是名字、描述、执行方式与正文拼成的检索文本。 */
 interface SkillMeta {
   name: string;
   description: string;
@@ -39,20 +63,25 @@ interface SkillMeta {
   };
 }
 
+/** 技能加载诊断；`warning` 只提示，`error` 表示这个技能不可用。 */
 interface SkillDiagnostic {
   path: string;
   severity: "warning" | "error";
   code: string;
   message: string;
+  /** 归属技能名；目录级诊断没有归属，key 为空串。 */
   skillName?: string;
 }
 
+/** 技能目录里的一个内置资源文件。 */
 interface SkillResourceEntry {
   kind: "scripts" | "references" | "assets";
   path: string;
+  /** 文件大小，单位 bytes，由服务端在列目录时读出。 */
   size: number;
 }
 
+/** 左侧技能树的节点；`skillName` 有值表示这一行代表某个技能（overview 行也有）。 */
 interface SkillTreeNode {
   id: string;
   label: string;
@@ -65,7 +94,12 @@ interface SkillTreeNode {
   children: SkillTreeNode[];
 }
 
-/** System-level skill management: view, edit, create, enable/disable. */
+/**
+ * 技能管理页面：持有技能列表与技能资源两份查询。
+ *
+ * 编辑状态由 `editing`（当前技能名）与 `creating`（新建草稿）两个标记表达，二者互斥；切换技能时会
+ * 清掉资源面板的选中项与草稿，避免把上一个技能的正文存到新技能上。
+ */
 export default function SkillsPage() {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
@@ -142,6 +176,12 @@ export default function SkillsPage() {
     },
   });
 
+  /**
+   * 打开技能编辑器：先取原文再切状态。
+   *
+   * 请求失败时抛出去（调用方没有接），页面保持原状；成功后必须把 `creating` 归位，否则新建面板会
+   * 和编辑面板同时存在。资源面板的选中项与草稿在这里清空，避免串到另一个技能上。
+   */
   async function openEditor(name: string) {
     const data = await api<{ raw: string }>(`/api/skills/${name}`);
     setRaw(data.raw);
@@ -153,6 +193,7 @@ export default function SkillsPage() {
     setResourceContent("");
   }
 
+  /** 打开新建面板：铺一份带 frontmatter 骨架的草稿，用户在此基础上补名字与描述。 */
   function openCreate() {
     setRaw(
       "---\nname: my-new-skill\ndescription: Describe what this skill does and when to use it.\nexecution: inject\n---\n\n# Instructions\n\n",
@@ -165,6 +206,7 @@ export default function SkillsPage() {
     setResourceContent("");
   }
 
+  /** 树节点点击：技能行（含 overview）打开编辑器，文件行只做选中预览，目录行不响应。 */
   function selectTreeNode(node: SkillTreeNode) {
     if (node.skillName) {
       openEditor(node.skillName);
@@ -176,6 +218,7 @@ export default function SkillsPage() {
     }
   }
 
+  /** 按相对路径读出一个内置资源并填进资源面板；没有正在编辑的技能时直接返回。 */
   async function openResource(path: string) {
     if (!editing) return;
     const data = await api<{ content: string }>(
@@ -186,6 +229,8 @@ export default function SkillsPage() {
     setResourceContent(data.content);
   }
 
+  // 新建时在前端拆 frontmatter：服务端的 POST 只收 name/description/execution + 正文，
+  // 拆不出来就退化成空名字与 inject，由服务端的校验（名字必须匹配 `[a-z0-9-]+`）给出错误。
   const create = useMutation({
     mutationFn: () => {
       const nameMatch = raw.match(/^name:\s*([a-z0-9-]+)$/m);
@@ -406,6 +451,13 @@ export default function SkillsPage() {
   );
 }
 
+/**
+ * 递归过滤技能树，返回命中的节点及其子树。
+ *
+ * 命中范围比用户看到的多：节点路径、包展示名、技能标题与技能正文拼成的 `searchText` 都参与匹配，
+ * 所以在正文里出现的词也能搜到对应技能。父节点自身不命中但子节点命中时父节点保留，否则命中项会
+ * 失去在树里的位置。`filter` 传入前已 trim 并转小写；空过滤直接返回原树（不拷贝）。
+ */
 function filterSkillTree(
   nodes: SkillTreeNode[],
   filter: string,
@@ -433,6 +485,13 @@ function filterSkillTree(
   return out;
 }
 
+/**
+ * 递归渲染技能树的一层。
+ *
+ * `depth` 只用来算左内边距（`8 + depth * 14`，单位 px），层级靠缩进表达，不靠嵌套容器。展开/收起由
+ * 父级传入的回调改状态；`filtering` 为真时子层强制展开。`onToggleEnabled` 由启用开关触发，
+ * 勾选框上的点击会 `stopPropagation`，不会顺带打开编辑器。
+ */
 function SkillTree({
   nodes,
   selectedSkill,
@@ -546,6 +605,12 @@ function SkillTree({
   );
 }
 
+/**
+ * 把资源相对路径逐段编码后拼回路径。
+ *
+ * 逐段编码是为了让 `/` 继续当分隔符（整段 `encodeURIComponent` 会把斜杠也转义掉）；
+ * 空段（开头、结尾或重复的斜杠造成）在这里丢掉。
+ */
 function encodeResourcePath(path: string): string {
   return path
     .split("/")
@@ -554,6 +619,12 @@ function encodeResourcePath(path: string): string {
     .join("/");
 }
 
+/**
+ * 技能详情里的「技术细节」折叠区：frontmatter 里非通用字段的只读回显 + 该技能的诊断。
+ *
+ * 这些值是服务端从技能 SKILL.md 的 frontmatter 解析出的原样字段，本页不做解释也不做本地化；
+ * 没有诊断就不渲染诊断块。
+ */
 function SkillMetadata({
   skill,
   diagnostics,
@@ -601,6 +672,12 @@ function SkillMetadata({
   );
 }
 
+/**
+ * 内置资源面板：左侧列出技能目录里的 scripts / references / assets 文件，右侧是路径输入框与正文编辑区。
+ *
+ * 保存与删除都由调用方发请求，面板只负责收集输入；`loading` / `saving` / `deleting` 分别来自查询与
+ * 两个 mutation，用来禁用按钮而不是阻塞输入。删除当前打开的文件时由调用方清空右侧内容。
+ */
 function SkillResourcesPanel({
   resources,
   selectedPath,

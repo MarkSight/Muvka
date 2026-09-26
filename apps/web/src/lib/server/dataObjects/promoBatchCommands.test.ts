@@ -691,8 +691,7 @@ describe("promo batch commands", () => {
 
     it("correctly identifies a batch with only pipelineVersion as not a production-run batch", () => {
       const db = makeDb();
-      // This batch would be rejected by createPromoBatchRun, but we can still
-      // insert it directly to test the helper function behaviour.
+      // 这种批次会被 `createPromoBatchRun` 拒掉，直接插行只为单测判定辅助函数的边界行为。
       db.insert(promoBatchRuns)
         .values({
           id: "batch_partial",

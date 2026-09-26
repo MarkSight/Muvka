@@ -1,3 +1,13 @@
+/**
+ * Vidu Q3 的端点编译守护（T016）。
+ *
+ * 守护的契约：四种 mode 映射到官方 `/ent/v2` 路径——text/first/first_last/reference
+ * 分别走 text2video、img2video、start-end2video、reference2video；不显式给 mode 时
+ * 沿用旧的 text 推断；`seed`、`audio`/`audio_type`、`off_peak` 只在显式设置时出现；
+ * 帧与参考图互斥、空参考集在编译前就被拒。
+ * fixture 里的 URL、`requestKey` 与 prompt 都是固定字面量，无随机数与时钟依赖。
+ * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-019 Vidu Q3 合同）
+ */
 import { describe, expect, it } from "vitest";
 import { VIDU_Q3_TURBO_MODEL } from "../productionProfiles.js";
 import { buildViduRequest, validateVendorVideoParams } from "../vendorVideo.js";
@@ -33,7 +43,7 @@ describe("Vidu Q3 endpoint compilation (T016, D-019)", () => {
         referenceImages: [{ url: "https://m/r.png", role: "identity" }],
       }).path,
     ).toBe("/reference2video");
-    // Legacy inference (no explicit mode) is preserved.
+    // 保留旧行为：不显式给 mode 时按 text 推断。
     expect(buildViduRequest({ ...base }).path).toBe("/text2video");
   });
 

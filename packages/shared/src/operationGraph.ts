@@ -1,16 +1,9 @@
 /**
- * OG — operation graph: typed port-based DAG for workflow definitions
- * (D-002, D-006, D-018).
+ * OG — 工作流定义使用的带类型端口操作图（D-002、D-006、D-018）。
  *
- * Pure Zod schemas + side-effect-free validation — no DB, no provider.
+ * 本文件提供纯 Zod schema 与无副作用校验，不访问数据库或 provider。
  *
- * Extended in E04 with:
- * - Resource sub-role types (audio_reference, video_reference.audioTrack)
- * - Gate sub-types (material, model, review, quality)
- * - Pipeline stage ordering (material_check → generate → qc_repair →
- *   compose → deliver)
- * - Note node validation (free-floating annotations, no execution edges)
- * - Resource node port validation
+ * E04 增加了资源子角色、门禁类别、生产阶段顺序、备注节点限制和资源端口校验。
  *
  * @see docs/designs/2026-09-07-模型工作流节点架构设计.md
  * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
@@ -32,20 +25,18 @@ import {
   validatePortUniqueness,
 } from "./operationNode.js";
 
-// ---------------------------------------------------------------------------
-// Resource sub-role types — semantic roles for resource nodes (E04)
-// ---------------------------------------------------------------------------
+// ── 资源节点的语义子角色（E04） ────────────────────────────────────────────────────────
 
 /**
- * Semantic sub-roles for resource nodes in the native audio+video pipeline.
+ * 原生音画流程中资源节点的细分用途。
  *
- * - `audio_reference`: standalone audio clip used as reference input
- * - `video_reference.audioTrack`: audio track embedded in a video reference
- * - `identity_ref`: character/identity reference image
- * - `style_ref`: style reference image
- * - `scene_ref`: scene/background reference image
- * - `pose_ref`: pose reference image or video
- * - `depth_ref`: depth map reference
+ * - `audio_reference`：作为参考输入的独立音频片段。
+ * - `video_reference.audioTrack`：视频参考素材中嵌入的音轨。
+ * - `identity_ref`：角色或身份参考图。
+ * - `style_ref`：风格参考图。
+ * - `scene_ref`：场景或背景参考图。
+ * - `pose_ref`：姿势参考图或视频。
+ * - `depth_ref`：深度图参考素材。
  */
 export const RESOURCE_SUB_ROLES = [
   "audio_reference",
@@ -56,35 +47,32 @@ export const RESOURCE_SUB_ROLES = [
   "pose_ref",
   "depth_ref",
 ] as const;
+/** 资源节点可声明的语义用途。 */
 export type ResourceSubRole = (typeof RESOURCE_SUB_ROLES)[number];
 
 /**
- * Check whether a resource sub-role relates to audio.
- * Audio-related resources require special handling in H3/Seedance
- * compilers and are included in the audio fingerprint.
+ * 判断资源子角色是否涉及音频；H3/Seedance 编译器会特殊处理这类资源，并将其计入音频指纹。
  */
 export function isAudioResourceRole(role: ResourceSubRole): boolean {
   return role === "audio_reference" || role === "video_reference.audioTrack";
 }
 
-// ---------------------------------------------------------------------------
-// Gate sub-types — categorized gates for the pipeline (E04)
-// ---------------------------------------------------------------------------
+// ── 流水线门禁类别（E04） ───────────────────────────────────────────────────────────
 
 /**
- * Gate categories used in the new pipeline topology.
+ * 新流水线拓扑中的门禁分类。
  *
- * - `material`: checks material completeness before generation
- * - `model`: validates model/deployment readiness
- * - `review`: manual review gate
- * - `quality`: automated quality check after generation
+ * - `material`：生成前检查素材是否齐全。
+ * - `model`：检查模型与部署是否就绪。
+ * - `review`：等待人工审核。
+ * - `quality`：生成后自动检查质量。
  */
 export const GATE_SUB_TYPES = ["material", "model", "review", "quality"] as const;
+/** 门禁节点支持的子类型。 */
 export type GateSubType = (typeof GATE_SUB_TYPES)[number];
 
 /**
- * Map a gate node's kind to its gate sub-type.
- * Returns null if the node is not a gate or has no valid mapping.
+ * 将 gate kind 映射到门禁子类型；节点不是门禁或没有对应类型时返回 `null`。
  */
 export function kindToGateSubType(kind: OperationKind | null): GateSubType | null {
   switch (kind) {
@@ -98,16 +86,12 @@ export function kindToGateSubType(kind: OperationKind | null): GateSubType | nul
   }
 }
 
-// ---------------------------------------------------------------------------
-// Pipeline stage ordering — topological stages for the new pipeline (E04)
-// ---------------------------------------------------------------------------
+// ── 新流水线的阶段顺序（E04） ─────────────────────────────────────────────────────────
 
 /**
- * Ordered pipeline stages for the native audio+video production topology.
- * Execution must follow this ordering: material_check → generate →
- * qc_repair → compose → deliver.
+ * 原生音画生产拓扑的阶段顺序；执行方向为素材检查、生成、质检修复、合成、交付。
  *
- * Each stage maps to a set of operation kinds.
+ * 每个阶段由一组 operation kind 映射而来。
  */
 export const PIPELINE_STAGES = [
   "material_check",
@@ -116,12 +100,11 @@ export const PIPELINE_STAGES = [
   "compose",
   "deliver",
 ] as const;
+/** 原生生产流水线的阶段顺序。 */
 export type PipelineStage = (typeof PIPELINE_STAGES)[number];
 
 /**
- * Map an operation kind to its pipeline stage.
- * Returns null for kinds that are not part of the main pipeline
- * (e.g. planning, human handoff, legacy-only kinds).
+ * 将 operation kind 映射到流水线阶段；规划、人工交接和仅用于旧流程的 kind 返回 `null`。
  */
 export function kindToPipelineStage(kind: OperationKind | null): PipelineStage | null {
   switch (kind) {
@@ -149,9 +132,7 @@ export function kindToPipelineStage(kind: OperationKind | null): PipelineStage |
 }
 
 /**
- * Compute the pipeline stage ordering for a list of node kinds.
- * Stages closer to the beginning are earlier in the pipeline.
- * Returns the index in PIPELINE_STAGES or -1 if not in the pipeline.
+ * 返回 kind 对应阶段在 `PIPELINE_STAGES` 中的位置；越靠前表示越早，非流水线节点返回 `-1`。
  */
 export function pipelineStageIndex(kind: OperationKind | null): number {
   const stage = kindToPipelineStage(kind);
@@ -159,9 +140,7 @@ export function pipelineStageIndex(kind: OperationKind | null): number {
   return PIPELINE_STAGES.indexOf(stage);
 }
 
-// ---------------------------------------------------------------------------
-// Edge types — explicit semantic categories (D-006)
-// ---------------------------------------------------------------------------
+// ── 连线的语义类别（D-006） ─────────────────────────────────────────────────────────
 
 export const EDGE_TYPES = [
   "contains",
@@ -171,16 +150,15 @@ export const EDGE_TYPES = [
   "reference",
   "layout",
 ] as const;
+/** 操作图连线可表达的关系。 */
 export type EdgeType = (typeof EDGE_TYPES)[number];
 
-/** Whether an edge type participates in DAG scheduling. */
+/** 判断连线是否参与 DAG 调度；展示关系和布局关系不参与执行顺序。 */
 export function isExecutionEdge(edgeType: EdgeType): boolean {
   return edgeType === "data" || edgeType === "depends_on" || edgeType === "review_required";
 }
 
-// ---------------------------------------------------------------------------
-// Edges with typed port references (D-006)
-// ---------------------------------------------------------------------------
+// ── 带类型端口引用的连线（D-006） ──────────────────────────────────────────────────────
 
 export const OperationEdgeConditionSchema = z
   .object({
@@ -189,6 +167,7 @@ export const OperationEdgeConditionSchema = z
     value: z.unknown().optional(),
   })
   .strict();
+/** 条件边使用的字段、运算符与可选比较值。 */
 export type OperationEdgeCondition = z.infer<typeof OperationEdgeConditionSchema>;
 
 export const OperationEdgeSchema = z
@@ -199,18 +178,17 @@ export const OperationEdgeSchema = z
     sourcePortId: PlanIdSchema.nullable().default(null),
     targetNodeId: PlanIdSchema,
     targetPortId: PlanIdSchema.nullable().default(null),
-    /** Optional condition for conditional edges (D-006). */
+    /** 条件边的可选判断条件（D-006）。 */
     condition: OperationEdgeConditionSchema.nullable().default(null),
     label: z.string().max(120).default(""),
-    /** For data edges: ordinal for deterministic array concatenation. */
+    /** data 边用于稳定拼接数组的顺序号。 */
     ordinal: z.number().int().nonnegative().default(0),
   })
   .strict();
+/** 图中一条带有关系类型和可选端口映射的连线。 */
 export type OperationEdge = z.infer<typeof OperationEdgeSchema>;
 
-// ---------------------------------------------------------------------------
-// Full graph structure
-// ---------------------------------------------------------------------------
+// ── 完整图结构 ──────────────────────────────────────────────────────────────────
 
 export const OperationGraphDefinitionSchema = z
   .object({
@@ -220,12 +198,12 @@ export const OperationGraphDefinitionSchema = z
     edges: z.array(OperationEdgeSchema).default([]),
   })
   .strict();
+/** 工作流修订所引用的节点 ID 与连线集合。 */
 export type OperationGraphDefinition = z.infer<typeof OperationGraphDefinitionSchema>;
 
-// ---------------------------------------------------------------------------
-// Validation results
-// ---------------------------------------------------------------------------
+// ── 校验结果 ───────────────────────────────────────────────────────────────────
 
+/** 单条图校验问题；details 保留定位边界或端口所需的结构化信息。 */
 export interface GraphValidationIssue {
   code: string;
   message: string;
@@ -234,15 +212,15 @@ export interface GraphValidationIssue {
   details?: Record<string, unknown>;
 }
 
+/** 完整校验结果；valid 仅在 issues 为空时为 true。 */
 export interface GraphValidationResult {
   valid: boolean;
   issues: GraphValidationIssue[];
 }
 
-// ---------------------------------------------------------------------------
-// Validation: cycles (Kahn's algorithm)
-// ---------------------------------------------------------------------------
+// ── 环检测（Kahn 算法） ───────────────────────────────────────────────────────────
 
+/** 仅按执行边检查成环；contains、reference 与 layout 关系不影响调度。 */
 export function detectCycle(nodeIds: string[], edges: OperationEdge[]): GraphValidationResult {
   const executionEdgeTypes: EdgeType[] = ["data", "depends_on", "review_required"];
   const relevantEdges = edges.filter((e) => executionEdgeTypes.includes(e.type));
@@ -294,10 +272,9 @@ export function detectCycle(nodeIds: string[], edges: OperationEdge[]): GraphVal
   };
 }
 
-// ---------------------------------------------------------------------------
-// Validation: dangling references (D-006)
-// ---------------------------------------------------------------------------
+// ── 悬空引用检查（D-006） ──────────────────────────────────────────────────────────
 
+/** 找出连线引用了节点列表中不存在的源节点或目标节点。 */
 export function findDanglingReferences(
   nodeIds: string[],
   edges: OperationEdge[],
@@ -327,10 +304,9 @@ export function findDanglingReferences(
   return issues;
 }
 
-// ---------------------------------------------------------------------------
-// Validation: port compatibility (D-006)
-// ---------------------------------------------------------------------------
+// ── 端口兼容性检查（D-006） ─────────────────────────────────────────────────────────
 
+/** 校验 data 边两端端口存在、方向相反且媒体类型兼容。 */
 export function validatePortCompatibility(
   edge: OperationEdge,
   sourcePort: OperationPort | null,
@@ -338,7 +314,7 @@ export function validatePortCompatibility(
 ): GraphValidationIssue | null {
   if (edge.type !== "data") return null;
 
-  // Both ports must exist for data edges
+  // data 边两端都必须有对应端口。
   if (!sourcePort) {
     return {
       code: "missing_source_port",
@@ -356,7 +332,7 @@ export function validatePortCompatibility(
     };
   }
 
-  // Direction check
+  // 检查端口方向。
   if (sourcePort.direction !== "output") {
     return {
       code: "port_direction_mismatch",
@@ -374,7 +350,7 @@ export function validatePortCompatibility(
     };
   }
 
-  // Media type compatibility (allow "any" to match anything)
+  // 检查媒体类型；`any` 可以匹配任意类型。
   const sourceMedia = sourcePort.mediaType;
   const targetMedia = targetPort.mediaType;
   if (sourceMedia !== "any" && targetMedia !== "any" && sourceMedia !== targetMedia) {
@@ -389,10 +365,9 @@ export function validatePortCompatibility(
   return null;
 }
 
-// ---------------------------------------------------------------------------
-// Validation: multiplicity — no self-loops, no duplicate children (D-006)
-// ---------------------------------------------------------------------------
+// ── 基数约束：禁止自环与重复子节点（D-006） ─────────────────────────────────────────────────
 
+/** 检查执行与包含关系中的自环、重复边及重复子节点。 */
 export function findMultiplicityViolations(edges: OperationEdge[]): GraphValidationIssue[] {
   const issues: GraphValidationIssue[] = [];
 
@@ -407,7 +382,7 @@ export function findMultiplicityViolations(edges: OperationEdge[]): GraphValidat
     }
   }
 
-  // Check for duplicate contains edges
+  // 检查重复的 contains 连线。
   const containmentPairs = new Set<string>();
   for (const edge of edges) {
     if (edge.type === "contains") {
@@ -427,14 +402,10 @@ export function findMultiplicityViolations(edges: OperationEdge[]): GraphValidat
   return issues;
 }
 
-// ---------------------------------------------------------------------------
-// Validation: note nodes — free-floating, no execution edges (E04)
-// ---------------------------------------------------------------------------
+// ── 备注节点不参与执行连线（E04） ───────────────────────────────────────────────────────
 
 /**
- * Validate that note nodes have no incoming or outgoing execution edges.
- * Note nodes are free-floating user annotations and must not participate
- * in DAG scheduling or data flow.
+ * 备注节点是自由放置的用户注释，只能用于说明，不能参与 DAG 调度或数据流。
  */
 export function validateNoteNodeEdges(
   nodeIds: string[],
@@ -471,14 +442,12 @@ export function validateNoteNodeEdges(
   return issues;
 }
 
-// ---------------------------------------------------------------------------
-// Validation: resource node sub-role compatibility (E04)
-// ---------------------------------------------------------------------------
+// ── 检查资源节点子角色与端口兼容性（E04） ───────────────────────────────────────────────────
 
 /**
- * Validate that resource nodes with audio-related sub-roles have compatible
- * ports. Audio reference resources should expose an audio output port.
+ * 校验音频相关资源子角色是否声明兼容端口。音频参考资源应提供音频输出端口。
  */
+/** 检查资源节点的端口是否符合子角色；当前不符合项只产生提示。 */
 export function validateResourceNodePorts(
   nodeMap: Map<string, OperationNode>,
 ): GraphValidationIssue[] {
@@ -486,9 +455,7 @@ export function validateResourceNodePorts(
 
   for (const [nodeId, node] of nodeMap) {
     if (node.category !== "resource") continue;
-    // Resource nodes should not have ports that contradict their intended
-    // semantic role. Currently this is an informational check — stricter
-    // validation can be added when resource sub-roles are formalized.
+    // 端口与资源角色冲突时记录提示；当前只做提示，待子角色约定稳定后再收紧校验。
     const hasAudioOutput = node.ports.some(
       (p) => p.direction === "output" && p.mediaType === "audio",
     );
@@ -496,25 +463,19 @@ export function validateResourceNodePorts(
       (p) => p.direction === "output" && p.mediaType === "video",
     );
     if (!hasAudioOutput && !hasVideoOutput) {
-      // Resources with no output ports are allowed (e.g., identity references
-      // used only for semantic context). No warning needed.
+      // 允许没有输出端口的资源，例如只提供语义上下文的身份参考图。
     }
   }
 
   return issues;
 }
 
-// ---------------------------------------------------------------------------
-// Validation: pipeline stage ordering (E04)
-// ---------------------------------------------------------------------------
+// ── 校验流水线阶段顺序（E04） ─────────────────────────────────────────────────────────
 
 /**
- * Validate that operation nodes follow the correct pipeline stage ordering.
- * Execution edges should not go from a later stage to an earlier stage
- * (i.e., no backward edges across pipeline stages).
+ * 校验操作节点是否遵循流水线阶段顺序；执行边不能从后续阶段指向更早阶段。
  *
- * This is a soft check — it produces warnings for backward edges
- * but does not mark the graph as invalid.
+ * 这是软性检查：逆向连线会产生提示，但不会判定整张图无效。
  */
 export function validatePipelineStageOrdering(
   nodeMap: Map<string, OperationNode>,
@@ -553,10 +514,9 @@ export function validatePipelineStageOrdering(
   return issues;
 }
 
-// ---------------------------------------------------------------------------
-// Full graph validation (D-006)
-// ---------------------------------------------------------------------------
+// ── 完整图校验（D-006） ───────────────────────────────────────────────────────────
 
+/** 汇总节点存在性、引用、环、端口、基数和流水线拓扑校验。 */
 export function validateOperationGraph(
   graph: OperationGraphDefinition,
   nodeMap: Map<string, OperationNode>,
@@ -646,7 +606,7 @@ export function validateOperationGraph(
   if (!detectCycle(graph.nodes, containment).valid)
     allIssues.push({ code: "containment_cycle", message: "Containment must be acyclic" });
 
-  // 1. Check that all referenced nodes exist
+  // 1. 确认所有引用的节点都存在。
   const missingNodeIds = graph.nodes.filter((id) => !nodeMap.has(id));
   for (const nodeId of missingNodeIds) {
     allIssues.push({
@@ -656,14 +616,14 @@ export function validateOperationGraph(
     });
   }
 
-  // 2. Find dangling references
+  // 2. 查找悬空引用。
   allIssues.push(...findDanglingReferences(graph.nodes, graph.edges));
 
-  // 3. Cycle detection
+  // 3. 检查执行关系是否成环。
   const cycleResult = detectCycle(graph.nodes, graph.edges);
   allIssues.push(...cycleResult.issues);
 
-  // 4. Port compatibility
+  // 4. 检查端口兼容性。
   for (const edge of graph.edges) {
     if (edge.type !== "data") continue;
     const sourceNode = nodeMap.get(edge.sourceNodeId);
@@ -683,16 +643,16 @@ export function validateOperationGraph(
     if (portIssue) allIssues.push(portIssue);
   }
 
-  // 5. Multiplicity violations
+  // 5. 检查基数约束。
   allIssues.push(...findMultiplicityViolations(graph.edges));
 
-  // 6. Note node validation — notes must not participate in execution edges
+  // 6. 确认备注节点没有执行连线。
   allIssues.push(...validateNoteNodeEdges(graph.nodes, graph.edges, nodeMap));
 
-  // 7. Resource node port validation
+  // 7. 检查资源端口与资源角色。
   allIssues.push(...validateResourceNodePorts(nodeMap));
 
-  // 8. Pipeline stage ordering — soft check for backward edges
+  // 8. 软性检查阶段逆向连线。
   allIssues.push(...validatePipelineStageOrdering(nodeMap, graph.edges));
 
   return {
@@ -701,22 +661,18 @@ export function validateOperationGraph(
   };
 }
 
-// ---------------------------------------------------------------------------
-// Topological sort — deterministic DAG execution order (E04)
-// ---------------------------------------------------------------------------
+// ── 拓扑排序：生成稳定的 DAG 执行顺序（E04） ───────────────────────────────────────────────
 
 /**
- * Perform a topological sort on a DAG using Kahn's algorithm.
+ * 使用 Kahn 算法对 DAG 做拓扑排序。
  *
- * Returns node IDs in execution order (dependencies first). If the graph
- * contains a cycle, returns a partial ordering with a cycle-detection note.
+ * 返回按依赖优先排列的节点 ID。图中有环时仍返回部分顺序，并附带环检测问题。
  *
- * The sort includes all provided `nodeIds`. Nodes not referenced by any
- * edge are appended at the end in their original order.
+ * 输入中的所有 `nodeIds` 都会保留；没有连线关联的节点按原顺序追加到末尾。
  *
- * @param nodeIds - All node IDs in the graph
- * @param edges - All edges in the graph
- * @returns An object with `ordered` node IDs and any `cycleIssues`
+ * @param nodeIds 图中的全部节点 ID。
+ * @param edges 图中的全部连线。
+ * @returns 排序后的 `ordered` 节点 ID 与发现的 `cycleIssues`。
  */
 export function topologicalSort(
   nodeIds: string[],
@@ -767,7 +723,7 @@ export function topologicalSort(
       message: `Graph contains a cycle involving nodes: ${unvisited.join(", ")}`,
       details: { unvisitedNodes: unvisited },
     });
-    // Append unvisited nodes at the end as a best-effort ordering
+    // 尽力排序：将仍未访问的节点放到末尾。
     ordered.push(...unvisited);
   }
 

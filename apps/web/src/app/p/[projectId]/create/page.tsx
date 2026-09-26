@@ -1,21 +1,23 @@
 "use client";
 
+/**
+ * 一键创建页的 owner：选场景、写创意简介，提交后直接进制作工作区。
+ *
+ * 数据通道：只有一个 mutation。路由参数存在时 POST `plans`（给已有项目建计划），否则 POST
+ * `create-with-plan`（建项目 + 建计划）；两者都以挂载时生成的 `requestId` 为幂等键，重放不会
+ * 建第二份。成功后就跳到 `production` 并带上 `planId`，本页不发查询、不消费 SSE。
+ * 状态集合：`error`（服务端消息原样显示）与 pending（提交期间禁用按钮并显示创建中）；没有加载
+ * 骨架、空态与权限态。文案（场景名、提示语）目前是中文字面量，不在 i18n 字典里。
+ * 响应式：样式靠 `create-page*` 一组语义类名，本文件没有断点分支。
+ * 动画：本页没有动画，也没有常驻动画。
+ */
+
 import { api } from "@/lib/api";
 import { useMutation } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 
-/**
- * I-02 — one-click creation page.
- *
- * Shows scenario selection (comic_drama, game_promo, ad_series), accepts a
- * brief text (one sentence to full description), and creates a project + initial
- * plan in one flow. Navigates to the production workspace after creation.
- *
- * This is the entry point for a user who wants to jump straight into production
- * without going through the full script workspace.
- */
-
+/** 可选场景，顺序就是界面上的展示顺序；`id` 与项目类型、场景目录里的 id 同值。 */
 const SCENARIOS = [
   {
     id: "ad_series" as const,
@@ -34,6 +36,7 @@ const SCENARIOS = [
   },
 ];
 
+/** `create-with-plan` 与 `plans` 的返回形状；`reused` 为真表示命中了幂等重放。 */
 interface CreateResponse {
   projectId: string;
   planId: string;
@@ -41,6 +44,14 @@ interface CreateResponse {
   reused?: boolean;
 }
 
+/**
+ * 快速创建页：选场景类型、填创意简介，一次提交把项目与初始计划建好，然后跳进制作页。
+ *
+ * `projectId` 在本路由下必然存在，所以实际总是走「给已有项目建计划」；没有项目时新建项目与
+ * 从简介首行取标题的那半边，只有把本页挂到没有项目参数的路径下才会用到。
+ * `requestId` 每个挂载期只生成一次，是服务端的幂等键：重复点击同一个 requestId 的提交不会
+ * 建出第二份计划。
+ */
 export default function CreatePage() {
   const router = useRouter();
   const { projectId } = useParams<{ projectId: string }>();
@@ -52,8 +63,8 @@ export default function CreatePage() {
 
   const createMutation = useMutation({
     mutationFn: async () => {
-      // In the unified creation flow, if we already have a projectId, we create
-      // a plan for that existing project. Otherwise we create a new project.
+      // 有 projectId 就给已有项目建计划；没有才建项目。两者的 body 形状不同：只有新建项目
+      // 才带 title（取简介首行，最多 80 字，空则用 New Production）。
       const endpoint = projectId
         ? `/api/projects/${projectId}/plans`
         : "/api/projects/create-with-plan";
@@ -69,11 +80,12 @@ export default function CreatePage() {
       });
     },
     onSuccess: (data) => {
-      // Navigate to the production workspace.
+      // 直接进制作页，并带上计划 id 让那边定位到刚建的计划
       const targetProjectId = data.projectId;
       router.push(`/p/${targetProjectId}/production?planId=${data.planId}`);
     },
     onError: (err: Error) => {
+      // 服务端消息原样展示：409/400 之类的稳定 code 已由 api() 转成可读文案
       setError(err.message);
     },
   });
@@ -81,6 +93,7 @@ export default function CreatePage() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    // 空简介不发请求（按钮也禁用，这里再兜一次粘贴后直接回车的路径）
     if (!brief.trim()) return;
     createMutation.mutate();
   };
@@ -93,7 +106,7 @@ export default function CreatePage() {
       </header>
 
       <form className="create-page-form" onSubmit={handleSubmit}>
-        {/* Scenario Selection */}
+        {/* 场景选择 */}
         <fieldset className="create-scenario-fieldset">
           <legend className="create-fieldset-label">选择场景类型</legend>
           <div className="create-scenario-options">
@@ -117,7 +130,7 @@ export default function CreatePage() {
           </div>
         </fieldset>
 
-        {/* Brief Input */}
+        {/* 创意简介输入 */}
         <fieldset className="create-brief-fieldset">
           <label htmlFor="create-brief" className="create-fieldset-label">
             创意简介
@@ -136,14 +149,14 @@ export default function CreatePage() {
           </span>
         </fieldset>
 
-        {/* Error */}
+        {/* 提交失败时的错误提示 */}
         {error ? (
           <p className="create-error" data-testid="create-error">
             {error}
           </p>
         ) : null}
 
-        {/* Submit */}
+        {/* 提交 */}
         <button
           type="submit"
           className="create-submit"

@@ -1,3 +1,11 @@
+/**
+ * 公开目录（`/api/me/catalog`）契约与支付/同步边界的回归测试（D-009）。
+ *
+ * 守护的契约：对外的 contractVersion 与集成状态保持稳定；目录响应里永不出现凭证字段或
+ * inputValues；本地版调用官方接口必须报稳定的 `official_server_required`；支付单号沿用
+ * credit_ledger 的 UNIQUE reference，不另做一套幂等。
+ * 路由依赖的 `serverContext`/`currentUserId` 被 mock 成注入内存库，不发真实请求。
+ */
 import { join } from "node:path";
 import { createDb, projects, runMigrations, users } from "@markartland/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +17,7 @@ import {
   reserveCredits,
 } from "./commerce";
 
+/** 路由注入点：`serverContext` 与 `currentUserId` 都指向这里，测试直接换库和用户。 */
 const routeState: { db: ReturnType<typeof createDb>; userId: string | null } = {
   db: undefined as never,
   userId: null,
@@ -99,9 +108,8 @@ describe("public contract and payment/sync boundaries (D-009)", () => {
   });
 
   it("starts fine without any remote config and never requests unconfigured endpoints", () => {
-    // No remote config server exists; the contract stays "reserved" and
-    // startup does not perform any remote fetch (nothing to stub — the code
-    // path has no fetch call at all).
+    // 远端配置服务并不存在：契约状态保持 reserved，启动也不发远端请求（没有可 stub 的东西，
+    // 这条路径里压根没有 fetch 调用）。
     expect(COMMERCE_INTEGRATIONS.serverConfigSync).toBe("reserved");
     expect(publicCommerceContract().contractVersion).toBe(1);
   });
@@ -129,7 +137,6 @@ describe("public contract and payment/sync boundaries (D-009)", () => {
 
   it("keys planned payment orders on the ledger's unique reference owner", () => {
     expect(paymentOrderReference("order-123")).toBe("payment_order:order-123");
-    // Reference uniqueness lives in credit_ledger (UNIQUE reference) — the
-    // replay-protection owner is shared, not re-implemented.
+    // 引用唯一性由 credit_ledger 的 UNIQUE reference 承担——防重放归它，这里不另做一套。
   });
 });

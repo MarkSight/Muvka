@@ -1,5 +1,31 @@
 "use client";
 
+/**
+ * 项目列表页：建项目、按名字过滤、回收站还原，以及项目卡上的删除对话框（移入回收站 / 彻底删除）。
+ *
+ * 边界：身份来自共享的当前用户 owner（`useCurrentUser`），项目列表读共享的 `["projects"]` 缓存
+ * （`projectSummariesQueryOptions`）——本页不再自带身份或项目列表的第二份查询；全局设置入口由
+ * `AccountDock` 负责，本文件不得引入设置弹窗（测试按原始文本断言）。
+ *
+ * 数据通道：`GET /api/projects`（列表与回收站）、`GET /api/scenarios`（可创建场景与未发布的模板）；
+ * 写操作是建项目、`/trash`、`/restore` 与 `DELETE /{projectId}`，成功后失效项目摘要缓存。删除对话框
+ * 打开时另取 `/deletion-preview` 拿各媒体类型的条数与字节数。
+ *
+ * 状态集合：列表加载中没有骨架，先渲染空网格；读失败给一条可重试的错误条（与「没有项目」分开），
+ * 搜索无命中再给另一句提示；`me` 读失败在侧栏与主区各给一条重试提示；未登录跳 `/login`。
+ *
+ * 响应式：侧栏 + 主区是 flex 行（`h-screen overflow-hidden`），只有主区滚动，尺寸按视口高度算
+ * （原因见 `AppSidebar` 上方的注释）。项目卡 `grid-cols-1 sm:grid-cols-2`，创建表单的字段网格在
+ * `md` 以上分 4 列。
+ *
+ * 动画：无自研 keyframes，只有 hover 与边框过渡。
+ *
+ * 不变量：
+ *   1. 删除预览绑定对话框的打开次序（`previewRequestRef`）：迟到的响应不得填进另一个项目的对话框；
+ *   2. 被 `projectHomeSettings.test.ts` 与 `projects/projectDeletionUi.test.ts` 按源码文本扫描：删除
+ *      按钮的 `aria-label` 与 `stopPropagation` 写法、场景列表的三个派生数组必须保留。
+ */
+
 import { AccountDock } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
 import { CollapsibleSearch } from "@/components/shell/CollapsibleSearch";
@@ -47,16 +73,20 @@ import {
 } from "react";
 
 /**
- * D-007/D-016: the page renders the shared project summaries DTO — the narrow
- * page-local `Project` copy was removed so `["projects"]` has one owner.
+ * 本页渲染共享的项目摘要 DTO：`["projects"]` 只有这一个 owner，页面不再自己定义一份更窄的
+ * 项目形状（见 D-007/D-016）。
  */
 type Project = ProjectSummaryDto;
 
+/** 删除预览按媒体类型分组的三类文件。 */
 type MediaKind = "image" | "video" | "audio";
 
+/** `/deletion-preview` 的响应：`bytes` 单位 bytes，`missingCount` 是数据库有引用但文件已丢失的条数。 */
 interface DeletionPreview {
   projectId: string;
+  /** 服务端判定的当前档位：已在回收站（`deletedAt > 0`）为 `purge`，否则 `trash`。 */
   mode: "trash" | "purge";
+  /** 项目进入回收站的时间，单位 ms（epoch）；0 表示不在回收站。 */
   deletedAt: number;
   media: Record<MediaKind, { count: number; bytes: number; missingCount: number }>;
 }
@@ -66,15 +96,22 @@ const PROMO_LOCALE_OPTIONS = ["zh", "en"] as const;
 type PromoAspect = (typeof PROMO_ASPECT_OPTIONS)[number];
 type PromoLocale = (typeof PROMO_LOCALE_OPTIONS)[number];
 
+/** 建项目表单的默认值；按场景给两套，见下面两个常量。 */
 export type ProjectCreateDefaults = {
+  /** 集数（game_promo 下作为片段数）。 */
   episodeCount: number;
+  /** 单集时长，单位秒。 */
   episodeDurationSec: number;
+  /** 项目默认画幅，取值来自共享的 `VIDEO_RATIO_OPTIONS`。 */
   videoRatio: string;
+  /** 默认画幅集合：漫剧固定 `9:16`，买量两档都给；表单只对买量场景展示这两组勾选。 */
   aspectSet: PromoAspect[];
+  /** 默认语言集合：漫剧固定 `en`，买量中英都给。 */
   localeSet: PromoLocale[];
   promoPurpose: typeof DEFAULT_PROMO_PURPOSE;
 };
 
+/** 漫剧（含其他非买量场景）的建项目默认值：60 集 × 90 秒竖屏。 */
 const COMIC_DRAMA_CREATE_DEFAULTS = {
   episodeCount: 60,
   episodeDurationSec: 90,
@@ -87,6 +124,7 @@ const COMIC_DRAMA_CREATE_DEFAULTS = {
   localeSet: readonly [PromoLocale];
 };
 
+/** 买量（`game_promo`）的建项目默认值：12 条 × 30 秒，画幅与语言全给。 */
 const GAME_PROMO_CREATE_DEFAULTS = {
   episodeCount: 12,
   episodeDurationSec: 30,
@@ -99,6 +137,12 @@ const GAME_PROMO_CREATE_DEFAULTS = {
   localeSet: readonly [PromoLocale, PromoLocale];
 };
 
+/**
+ * 取某个场景的建项目默认值。
+ *
+ * 只区分 `game_promo` 与其他场景，未发布/自定义场景一律落回漫剧那一套。两个集合数组在这里展开拷贝，
+ * 调用方改表单状态时不会污染常量（常量本身是只读元组）。
+ */
 function getProjectCreateDefaults(projectType: string): ProjectCreateDefaults {
   const defaults =
     projectType === "game_promo" ? GAME_PROMO_CREATE_DEFAULTS : COMIC_DRAMA_CREATE_DEFAULTS;
@@ -109,6 +153,12 @@ function getProjectCreateDefaults(projectType: string): ProjectCreateDefaults {
   };
 }
 
+/**
+ * 项目列表页面：持有建项目与回收站/彻底删除/还原四个写操作，以及删除对话框的全部本地状态。
+ *
+ * 建表单的字段状态按场景重置（`projectType` 变化时用默认值覆盖）；`releasedBytes` 记录彻底删除后
+ * 服务端回报的释放空间，用于成功提示，null 表示还没有结果可显示。
+ */
 function ProjectsPage() {
   const { t } = useI18n();
   const router = useRouter();
@@ -138,30 +188,28 @@ function ProjectsPage() {
   const [deleteMode, setDeleteMode] = useState<"trash" | "purge">("trash");
   const [selectedMediaKinds, setSelectedMediaKinds] = useState<MediaKind[]>([]);
   const [releasedBytes, setReleasedBytes] = useState<number | null>(null);
-  // D-011: delete-preview request identity + loading/error state. The preview
-  // is always bound to the dialog's project; stale/late responses are dropped.
+  // D-011：删除预览的请求序号与加载/失败状态。预览始终绑定对话框当前的项目，
+  // 迟到或过期的响应一律丢掉，不填进另一个项目的对话框。
   const previewRequestRef = useRef(0);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
-  // D-008/F-010: the projects page is the intent CONSUMER. The home shelf only
-  // emits `projectListHref({mode})`; the intent itself is parsed by the shared
-  // projects owner so both sides agree on `?q=` / `?search=1` / `?create=1`.
+  // D-008/F-010：本页是列表意图的消费方。首页书架只发 `projectListHref({mode})`，
+  // 意图本身由共享的 projects owner 解析，两边对 `?q=` / `?search=1` / `?create=1` 的约定一致。
   const [intent, setIntent] = useState<ProjectListIntent>({ mode: "browse", query: "" });
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // D-005/D-016: identity comes from the single current-user owner — the page
-  // no longer declares its own `["me"]` query with a narrowed user DTO.
+  // D-005/D-016：身份只从当前用户 owner 取，本页不再自己声明 `["me"]` 查询与更窄的用户 DTO。
   const me = useCurrentUser();
 
   useEffect(() => {
     if (me.data && !me.data.user) router.push("/login");
   }, [me.data, router]);
 
-  // Applied on mount (not during render) so the first client render matches the
-  // server HTML — `/projects` has no Suspense boundary for useSearchParams.
+  // 只在挂载后解析 URL（不在渲染期间读）：首次客户端渲染要和服务端 HTML 一致，
+  // 而 `/projects` 没有为 useSearchParams 包 Suspense 边界。
   useEffect(() => {
     const parsed = parseProjectListIntent(window.location.search);
     setIntent(parsed);
@@ -169,24 +217,25 @@ function ProjectsPage() {
     if (parsed.query) setSearchQuery(parsed.query);
   }, []);
 
-  // `?search=1` / `?q=…` mean "the search field is the focus target".
+  // `?search=1` / `?q=…` 的含义是「把焦点放到搜索框」。
   useEffect(() => {
     if (intent.mode === "search") searchInputRef.current?.focus();
   }, [intent]);
 
-  // D-007/D-016: one cache entry for /api/projects, shared with the home shelf.
+  // D-007/D-016：`/api/projects` 只保留这一份缓存，与首页书架共用。
   const projects = useQuery({
     ...projectSummariesQueryOptions(),
     enabled: !!me.data?.user,
   });
 
-  // Admin-configured scenario list. Published+available scenarios are creatable;
-  // unpublished objectized templates are visible as locked previews only.
+  // 管理员配置的场景列表：已发布且可用的场景可创建；未发布但已对象化的模板只作为锁定预览展示。
   const scenarios = useQuery({
     queryKey: ["scenarios"],
     queryFn: () => api<{ scenarios: ScenarioSummaryDto[] }>("/api/scenarios"),
     enabled: !!me.data?.user,
   });
+  // 三个派生数组分工：`publishedScenarios` 是建表单渲染的全部卡片（含不可用、禁用的那些），
+  // `selectable` 是其中可创建的，`templateScenarios` 是未发布模板的锁定预览。
   const publishedScenarios = useMemo(
     () => (scenarios.data?.scenarios ?? []).filter((s) => s.published),
     [scenarios.data?.scenarios],
@@ -200,8 +249,8 @@ function ProjectsPage() {
     [scenarios.data?.scenarios],
   );
 
-  // Keep the selection valid as the list loads/changes: prefer comic_drama,
-  // otherwise the first selectable scenario (D12: none → create stays blocked).
+  // 列表加载或变化时保持选中项有效：选中项不在可创建集合里时落回 comic_drama；没有 comic_drama
+  // 就用第一个可创建场景；一个都没有时不动选中项，创建按钮保持禁用（D12）。
   useEffect(() => {
     if (!scenarios.data) return;
     if (selectable.some((s) => s.id === projectType)) return;
@@ -209,6 +258,7 @@ function ProjectsPage() {
     if (fallback) setProjectType(fallback.id);
   }, [scenarios.data, selectable, projectType]);
 
+  /** 切换场景时把建表单里与场景相关的字段重置为该场景的默认值；名字、简介、题材不重置。 */
   useEffect(() => {
     const defaults = getProjectCreateDefaults(projectType);
     setEpisodeCount(defaults.episodeCount);
@@ -220,11 +270,9 @@ function ProjectsPage() {
   }, [projectType]);
 
   /**
-   * A brief-sourced scenario has no source novel to adapt: the project brief is
-   * the material its first planning document is generated from, so an empty
-   * brief would create a project that cannot generate anything. The server
-   * enforces this too (`project_brief_required`); blocking here just avoids
-   * handing the user a dead project.
+   * 以 brief（项目简介）为素材来源的场景没有原著可改编：简介就是它第一份规划文档的输入，
+   * 简介为空等于建出一个什么都生成不了的项目。服务端同样拦这一条（`project_brief_required`），
+   * 这里只是不让用户先建出一个死项目。
    */
   const selectedScenario = useMemo(
     () => scenarios.data?.scenarios.find((s) => s.id === projectType),
@@ -233,9 +281,10 @@ function ProjectsPage() {
   const briefRequired = selectedScenario ? scenarioSourceKind(selectedScenario) === "brief" : false;
 
   /**
-   * D-008/F-010: the `?q=` intent filters the loaded list. This is a display
-   * filter over the shared `/api/projects` read model — it does not create a
-   * second query, and clearing the field restores the full list.
+   * `?q=` 意图对已加载列表做展示过滤。
+   *
+   * 只是共享 `/api/projects` 读模型之上的过滤，不会另开一份查询；清空输入框就恢复完整列表。
+   * 只按项目名匹配（转小写后包含），不搜题材或简介。
    */
   const visibleProjects = useMemo(() => {
     const rows = projects.data?.projects ?? [];
@@ -244,10 +293,16 @@ function ProjectsPage() {
     return rows.filter((project) => project.name.toLowerCase().includes(needle));
   }, [projects.data?.projects, searchQuery]);
 
-  /** Landing stage for a project's scenario (deleted/custom types → novel). */
+  /** 项目场景的落地阶段；场景列表里查不到（已删除或自定义类型）时回落到 `novel`。 */
   const entryStageFor = (type: string): string =>
     scenarios.data?.scenarios.find((s) => s.id === type)?.entryStage ?? DEFAULT_ENTRY_STAGE_ID;
 
+  /**
+   * 建项目：成功后失效项目摘要缓存，把表单收回默认场景，并跳到该场景的落地阶段。
+   *
+   * 重置里的 60 / 90 与 `COMIC_DRAMA_CREATE_DEFAULTS` 是同一组数值（这里按默认场景写死），
+   * 改默认值时两处都要动。失败走反馈条，`mergeKey` 让同类错误只留一条。
+   */
   const createProject = useMutation({
     mutationFn: () =>
       api<{ project: Project }>("/api/projects", {
@@ -288,6 +343,7 @@ function ProjectsPage() {
     },
   });
 
+  /** 移入回收站：成功后刷新摘要列表并关闭对话框；要删的媒体类型由对话框里的勾选决定。 */
   const trashProject = useMutation({
     mutationFn: (input: { projectId: string; mediaKinds: MediaKind[] }) =>
       api(`/api/projects/${input.projectId}/trash`, {
@@ -304,6 +360,11 @@ function ProjectsPage() {
     },
   });
 
+  /**
+   * 彻底删除：成功后把服务端回报的释放空间写进 `releasedBytes` 做提示条。
+   *
+   * 这里不清 `releasedBytes`（提示要继续显示），清的是对话框自身的状态。
+   */
   const purgeProject = useMutation({
     mutationFn: (input: { projectId: string; mediaKinds: MediaKind[] }) =>
       api<{ releasedBytes: number }>(`/api/projects/${input.projectId}`, {
@@ -323,6 +384,7 @@ function ProjectsPage() {
     },
   });
 
+  /** 从回收站还原：只刷新摘要列表，不动对话框与提示状态。 */
   const restoreProject = useMutation({
     mutationFn: (projectId: string) =>
       api(`/api/projects/${projectId}/restore`, {
@@ -335,6 +397,7 @@ function ProjectsPage() {
     },
   });
 
+  /** 退出登录：请求成功才跳登录页，任何时候都复位按钮的忙碌状态。 */
   async function logout() {
     if (loggingOut) return;
     setLoggingOut(true);
@@ -346,6 +409,12 @@ function ProjectsPage() {
     }
   }
 
+  /**
+   * 打开删除对话框并拉取删除预览。
+   *
+   * 每次打开都先重置对话框状态，再领一个请求序号；`mode` 只决定对话框里预选的档位，不改变预览内容。
+   * 预览里有文件的媒体类型默认全部勾选，让用户从「全删」开始取消。
+   */
   async function openDeleteDialog(project: Project, mode: "trash" | "purge" = "trash") {
     setDeleteProject(project);
     setDeletePreview(null);
@@ -354,10 +423,8 @@ function ProjectsPage() {
     setSelectedMediaKinds([]);
     setPreviewError(false);
     setPreviewLoading(true);
-    // D-011: every dialog open owns a request identity. A slow response for a
-    // project whose dialog was closed or replaced can never fill another
-    // project's dialog — stale responses are dropped, and a failed preview
-    // shows a retry instead of an eternal loading state.
+    // D-011：每次打开对话框都领一个请求序号。对话框已关闭或已换成另一个项目时，慢响应不能
+    // 再填进当前的对话框——过期响应直接丢；预览失败显示重试，而不是一直转圈。
     const requestId = ++previewRequestRef.current;
     try {
       const preview = await api<DeletionPreview>(`/api/projects/${project.id}/deletion-preview`);
@@ -376,8 +443,8 @@ function ProjectsPage() {
     }
   }
 
+  /** 关闭对话框：先递增请求序号作废在途预览，再把对话框状态清回初始值。 */
   function closeDeleteDialog() {
-    // Invalidate any in-flight preview request for this dialog (D-011).
     previewRequestRef.current += 1;
     setDeleteProject(null);
     setDeletePreview(null);
@@ -388,10 +455,16 @@ function ProjectsPage() {
     setPreviewLoading(false);
   }
 
+  /** 预览失败后的重试：按当前对话框的项目与档位重新打开一次。 */
   function retryDeletePreview() {
     if (deleteProject) void openDeleteDialog(deleteProject, deleteMode);
   }
 
+  /**
+   * 勾/取消画幅：至少保留一项（取消最后一项会被忽略），并把主画幅设为集合里的第一项。
+   *
+   * 集合按勾选顺序增长，取消后再勾回来会排到末尾，主画幅随之变化。
+   */
   function updateAspectSet(aspect: PromoAspect, checked: boolean) {
     const next = checked
       ? [...new Set([...aspectSet, aspect])]
@@ -401,6 +474,7 @@ function ProjectsPage() {
     setVideoRatio(next[0] ?? DEFAULT_VIDEO_RATIO);
   }
 
+  /** 勾/取消语言：同样至少保留一项，取消最后一项被忽略。 */
   function updateLocaleSet(locale: PromoLocale, checked: boolean) {
     const next = checked
       ? [...new Set([...localeSet, locale])]
@@ -415,6 +489,7 @@ function ProjectsPage() {
     );
   }
 
+  /** 确认删除：按当前档位走移入回收站或彻底删除，媒体类型用对话框里的勾选。 */
   function confirmDelete() {
     if (!deleteProject) return;
     if (deleteMode === "trash") {
@@ -426,11 +501,9 @@ function ProjectsPage() {
 
   return (
     <div className="flex h-screen overflow-hidden">
-      {/* Viewport sizing, not "container": this shell is a flex row (like
-          /p/[projectId]/layout.tsx), and container sizing is `w-full
-          shrink-0` — in a flex row that makes the rail consume the whole
-          viewport and pushes <main> off-screen. Container sizing is only for
-          grid-owned rails such as the creation home's .creation-rail. */}
+      {/* 这里用视口高度而不是容器高度：本外壳是 flex 行（与 /p/[projectId]/layout.tsx 同构），
+          而容器高度配的是 `w-full shrink-0`——在 flex 行里会让侧栏吃掉整个视口、把 <main> 挤出屏幕。
+          容器高度只适用于网格拥有的侧栏，例如首页的 .creation-rail。 */}
       <AppSidebar
         ariaLabel={t.appName}
         brand={
@@ -459,8 +532,7 @@ function ProjectsPage() {
         search={
           <CollapsibleSearch label={t.projectsSearchPlaceholder}>
             <div className="space-y-2">
-              {/* D-008/F-010: the `search` slot hosts the project filter — this
-                is the focus target of the home shelf's `search` intent. */}
+              {/* D-008/F-010：搜索框放在侧栏的 `search` 槽里，它就是首页书架 `search` 意图的聚焦目标。 */}
               <input
                 ref={searchInputRef}
                 className="input min-h-9 w-full text-xs"
@@ -496,8 +568,7 @@ function ProjectsPage() {
           <header className="flex flex-wrap items-center justify-between gap-2">
             <h1 className="text-20 font-medium text-white">{t.projects}</h1>
             <div className="flex flex-wrap gap-2">
-              {/* D-001: the project list is no longer the app entry; the creation
-                  home lives at `/` and this page must stay reachable from it. */}
+              {/* D-001：项目列表不再是应用入口，创建首页在 `/`，本页必须仍能从那里到达。 */}
               <Link href="/" className="btn-ghost">
                 {t.creationHomeBackToCreate}
               </Link>
@@ -799,8 +870,7 @@ function ProjectsPage() {
           )}
 
           {projects.isError && (
-            // D-012: a failed list read is NOT an empty list — show the error
-            // with retry instead of "no projects".
+            // D-012：读失败不等于没有项目——给错误条与重试，而不是显示「空」。
             <div
               className="rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-sm text-status-danger-fg"
               data-testid="projects-load-error"
@@ -847,8 +917,7 @@ function ProjectsPage() {
             {projects.data?.projects.length === 0 && (
               <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>
             )}
-            {/* D-012: a filtered-empty list is NOT an empty account — the user
-                still has projects, the search term just matched none. */}
+            {/* D-012：过滤后为空不等于账号里没有项目——用户仍有项目，只是没有一条匹配搜索词。 */}
             {(projects.data?.projects.length ?? 0) > 0 && visibleProjects.length === 0 && (
               <p className="col-span-2 text-sm text-zinc-500" data-testid="projects-search-empty">
                 {t.projectsSearchEmpty}
@@ -985,6 +1054,12 @@ function ProjectsPage() {
   );
 }
 
+/**
+ * 给子控件套一个带标签的 `<label>`，并保证标签与控件真正关联。
+ *
+ * 子控件自带 `id` 就用它，否则现生成一个再通过 `cloneElement` 注入——字段不必手写 id，
+ * 标签与控件的关联仍然成立。
+ */
 function Field({ label, children }: { label: string; children: ReactElement<{ id?: string }> }) {
   const generatedId = useId();
   const controlId = children.props.id ?? generatedId;
@@ -996,11 +1071,17 @@ function Field({ label, children }: { label: string; children: ReactElement<{ id
   );
 }
 
+/** 按画幅与分辨率算输出尺寸文本；换算规则来自共享的 `calculateVideoDimensions`。 */
 function formatDimensions(ratio: string, resolution: string): string {
   const dimensions = calculateVideoDimensions(ratio, resolution);
   return `${dimensions.width} x ${dimensions.height}`;
 }
 
+/**
+ * 把字节数格式化成 B / KB / MB / GB，保留一位小数。
+ *
+ * 单位按 1024 进制（不是 1000），< 1024 时显示整数 B；只用于展示，不参与任何决策。
+ */
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -1008,19 +1089,28 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
+/** 时间戳（ms，epoch）→ 当前区域设置的时间文本；回收站列表用它显示删除时间。 */
 function formatDate(value: number): string {
   return new Date(value).toLocaleString();
 }
 
+/** 媒体类型 → 词典 key 的映射；key 写错时退回显示 key 本身（见 `mediaKindLabel`）。 */
 const MEDIA_KIND_LABEL_KEYS: Record<MediaKind, string> = {
   image: "cat_images",
   video: "cat_videos",
   audio: "cat_audio",
 };
 
+/** 取媒体类型的本地化名称；词典里查不到就显示 key，便于看出漏配的文案。 */
 function mediaKindLabel(t: Record<string, string>, kind: MediaKind): string {
   const key = MEDIA_KIND_LABEL_KEYS[kind];
   return t[key] ?? key;
 }
 
+/**
+ * 页面组件的导出形态。
+ *
+ * `Object.assign` 把 `getProjectCreateDefaults` 挂在页面上，同目录的 `page.test.ts` 据此直接断言
+ * 两种场景的默认值，不必渲染组件。
+ */
 export default Object.assign(ProjectsPage, { getProjectCreateDefaults });

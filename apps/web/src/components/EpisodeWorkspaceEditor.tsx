@@ -1,5 +1,21 @@
 "use client";
 
+/**
+ * 单集单产物（projectId + scriptEpisodeId + kind）的生产工作区编辑器：先读后改的 markdown 文档 +
+ * 生成过程的实时显示。
+ *
+ * 数据通道：读 GET、写 PUT `/api/projects/{projectId}/episodes/{episodeId}/workspaces/{kind}`；实时文本
+ * 来自 `lib/client/generationStream` 的三条订阅（真实 id 键、`ep#N` 占位键、前缀扫描），数据库仍是事实
+ * 来源，流只是进行中的展示。
+ * 边界：草稿、保存三态与渲染排版归 `MarkdownEditor`；「生成拍摄计划」入口归
+ * `CreativeDocumentGenerateButton`；本组件只做查询、保存与流选择。
+ * 状态集合：loading（`LoadingPanel`）、无内容（空串交给编辑器显示空态）、保存中（编辑器禁用）、生成中
+ * （编辑器显示流文本且不给编辑入口）。没有 error 分支——查询失败时正文按空串渲染。
+ * 响应式：`min-h-[55vh]` 随容器宽度。动画：无自有动画。
+ * 不变量：保存带 `expectedVersion`（读到的版本号）；编辑器 key 由 episodeId + kind 决定，切集或切产物即
+ * 重建，不会把上一份草稿带过去。
+ */
+
 import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { LoadingPanel } from "@/components/StageLoadingShell";
@@ -14,12 +30,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 interface Workspace {
   id: string;
+  /** 产物种类，与路由的 `kind` 一致。 */
   kind: string;
   content: string;
+  /** 乐观并发版本号，保存时作为 `expectedVersion` 回传，界面角落显示 `v{n}`。 */
   version: number;
+  /** 最后更新时间，epoch 毫秒。 */
   updatedAt: number;
 }
 
+/** 把产物种类翻成标题；未知种类原样显示（不隐藏、不猜测）。 */
 function workspaceHeading(kind: string, t: ReturnType<typeof useI18n>["t"]) {
   switch (kind) {
     case "shooting_plan":
@@ -38,9 +58,12 @@ function workspaceHeading(kind: string, t: ReturnType<typeof useI18n>["t"]) {
 }
 
 /**
- * One episode-scoped production workspace (projectId + scriptEpisodeId +
- * kind). Renders as formatted markdown; explicit editing snapshots the
- * previous version.
+ * 渲染一集、一种产物的工作区文档。
+ *
+ * 正文是查询结果，编辑草稿在 `MarkdownEditor` 内部：保存失败时编辑器留在编辑态保留草稿（错误提示由
+ * 全局 mutation onError 上报），保存成功后失效查询键并以服务端版本重建。
+ * `episodeNumber` 可选：给了才会额外订阅 `ep#N` 占位流键——桥接还没把集号解析成真实 id 时，先出的增量
+ * 文本挂在这个键上，不订阅就会丢前几段。
  */
 export function EpisodeWorkspaceEditor({
   projectId,
@@ -51,10 +74,7 @@ export function EpisodeWorkspaceEditor({
   projectId: string;
   episodeId: string;
   kind: string;
-  /** The human-readable episode number (e.g. 3 for EP3). When provided, the
-   *  workspace editor also subscribes to the `ep#N` placeholder stream key
-   *  so it shows live output even when the bridge hadn't yet resolved the real
-   *  id at the time the stream key was minted. */
+  /** 人读的集号（EP3 就是 3）。给了才会额外订阅 `ep#N` 占位流键，见组件说明。 */
   episodeNumber?: number;
 }) {
   const { t } = useI18n();
@@ -69,6 +89,7 @@ export function EpisodeWorkspaceEditor({
   });
 
   const save = useMutation({
+    // 没读到旧数据时给 0：与库里的版本不一致就会被拒绝，不会静默覆盖。
     mutationFn: (content: string) =>
       api(`/api/projects/${projectId}/episodes/${episodeId}/workspaces/${kind}`, {
         method: "PUT",
@@ -79,26 +100,23 @@ export function EpisodeWorkspaceEditor({
     },
   });
 
-  // Shooting plans stream live from the agent. Subscribe by real episode id
-  // (preferred — used once the bridge has resolved ep#N → real id) and also by
-  // the ep#N placeholder so earlier deltas emitted before resolution are shown.
+  // 拍摄计划由 Agent 流式产出，键有三种形态：解析后的真实 id（首选）、ep#N 占位键（解析前先出的增量）、
+  // 前缀扫描兜住的其它变体键（例如 surface）；三条都订阅，取信息量最大的一条显示。
   const streamById = useGenerationStream(
     kind === "shooting_plan" ? `shooting_plan:${episodeId}` : null,
   );
   const streamByNum = useGenerationStream(
     kind === "shooting_plan" && episodeNumber != null ? `shooting_plan:ep#${episodeNumber}` : null,
   );
-  // All shooting_plan streams from the prefix (catches any variant key that
-  // doesn't match either of the above, e.g. "surface").
+  // 前缀订阅只在拍摄计划时生效；其它产物给一个不会命中的前缀，避免白订阅。
   const allShootingPlanStreams = useGenerationStreamsByPrefix(
     kind === "shooting_plan" ? "shooting_plan:" : "__none__:",
   );
-  // Pick the most informative live stream: real-id first, then ep#N, then any
-  // other active stream from the prefix (e.g. "surface").
+  // 选流的优先级：真实 id → ep#N → 前缀里的活动流；只要有一份非空就先显示它，避免空白。
   const stream = (() => {
     if (isStreaming(streamById) || streamById) return streamById;
     if (isStreaming(streamByNum) || streamByNum) return streamByNum;
-    // Fall back to any actively streaming shooting_plan slice.
+    // 兜底：任意一条正在流的拍摄计划切片。
     const active = allShootingPlanStreams.find((s) => isStreaming(s));
     return active ?? null;
   })();
@@ -119,6 +137,7 @@ export function EpisodeWorkspaceEditor({
       mentionProjectId={projectId}
       streaming={stream ? { text: stream.text, active: isStreaming(stream) } : undefined}
       viewToolbar={
+        // 只在拍摄计划、正文为空且没有流时给生成入口——有内容时重生成会覆盖，交给别的入口。
         kind === "shooting_plan" &&
         !content.trim() &&
         !isStreaming(stream) && (

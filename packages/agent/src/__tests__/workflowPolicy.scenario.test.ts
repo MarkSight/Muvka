@@ -1,10 +1,20 @@
+/**
+ * 场景模型（`scenarioModel`）驱动的路由契约测试：传入场景时按场景的对象/阶段/能力绑定解析，
+ * 不传或传空时与内置阶段表逐字段一致。
+ *
+ * 两个场景 fixture（video_course、ad_series）都是手写的最小模型，用来分别固定四条匹配路径：
+ * 任务类型（`capabilityBindings.taskTypes`）、节点标签文本、输出对象名文本、`target.kind`。
+ * 守护的契约：
+ *   1. 场景命中时 stage 取 `scn:<nodeId>`，证据里记 `scenario_intent:<nodeId>`；
+ *   2. 没有场景节点命中就回落到内置阶段表，不报错；
+ *   3. `scenarioModel` 为 `null`/`undefined` 与完全不传的结果 `toEqual`；
+ *   4. `availableState` 缺场景节点的输入对象时记进 `missingPrerequisites` 并禁止 agent 建任务。
+ */
 import type { ScenarioWorkflowModel } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { assertSkillInvocable, resolveWorkflowIntent } from "../workflowPolicy.js";
 
-/**
- * Video course scenario model for testing scenario-aware routing.
- */
+/** 视频课程场景的最小模型：课程大纲 → 课程计划 → 课程视频，两个生成节点各绑一种任务类型。 */
 const VIDEO_COURSE_MODEL: ScenarioWorkflowModel = {
   objectGraph: {
     objects: ["project", "lesson", "slide", "instructor_avatar", "video_track"],
@@ -68,9 +78,7 @@ const VIDEO_COURSE_MODEL: ScenarioWorkflowModel = {
   reviewGates: [],
 };
 
-/**
- * Ad series scenario model for testing.
- */
+/** 广告系列场景的最小模型：简报输入 → 概念生成，只有一个文本生成节点。 */
 const AD_SERIES_MODEL: ScenarioWorkflowModel = {
   objectGraph: {
     objects: ["project", "product", "selling_point", "campaign_concept", "video_track"],
@@ -178,7 +186,7 @@ describe("resolveWorkflowIntent with scenarioModel", () => {
         text: "please generate the slide content",
         scenarioModel: VIDEO_COURSE_MODEL,
       });
-      // "slide" is an output of lesson_plan node
+      // `slide` 是 lesson_plan 节点的输出对象，因此按对象名命中该节点。
       expect(route.stage).toBe("scn:lesson_plan");
     });
   });
@@ -200,7 +208,7 @@ describe("resolveWorkflowIntent with scenarioModel", () => {
         text: "查看项目状态",
         scenarioModel: VIDEO_COURSE_MODEL,
       });
-      // No scenario node matches "项目" text, falls back to builtin "project"
+      // 没有场景节点匹配「项目」这类文本，回落到内置阶段表的 project。
       expect(route.stage).toBe("project");
     });
   });
@@ -275,7 +283,7 @@ describe("missingPrerequisites for scenario stages", () => {
       text: "生成课程计划",
       taskType: "creative_document_generation",
       scenarioModel: VIDEO_COURSE_MODEL,
-      availableState: ["project"], // missing "lesson"
+      availableState: ["project"], // 缺 lesson，应报前置缺失
     });
     expect(route.missingPrerequisites).toContain("lesson");
     expect(route.taskCreatableByAgent).toBe(false);

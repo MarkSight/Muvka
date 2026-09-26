@@ -1,3 +1,17 @@
+/**
+ * 候选媒体的登记、连续性质量门与选中决定的 owner。
+ *
+ * 数据通道：生成 worker / 关键帧与候选回填 / 维护流程 → 本模块 → `media_candidates` 行；
+ * 选中后把结果投影回目标行的镜像字段（`assets.generatedImagePath`、`storyboards.imagePath` 等）。
+ * 前端候选卡片、连续性视图与交付门读这里返回的门证据。
+ * 边界：不产媒体字节、不跑质量评估（评估归 `continuityQualityEvaluator.ts`），
+ * 只把评估结果绑成证据并裁决「能不能选」。
+ * 不变量：
+ *   1. 同一 (projectId, targetKind, targetId, mediaKind) 最多一条 `selected`；
+ *      选中在一个事务里先清旧再写新，重建时按 `selectedAt` 倒序取最新一条；
+ *   2. 连续性管理的候选（带 `generationSnapshotRef`）必须过门才可选，门不过只能由人显式确认覆盖；
+ *   3. 证据绑定候选字节 + 冻结快照 + 策略/证据版本，任一变化都让旧证据失效而不是继续沿用。
+ */
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
@@ -29,42 +43,60 @@ import {
 } from "./dataObjects/deliveryGateCommands.js";
 import { projectScopeIdForProject } from "./dataObjects/mediaVersionCommands.js";
 
-/** Minimum db interface needed by internal helpers – compatible with both MarkArtLandDb and transaction clients. */
+/** 内部 helper 需要的最小 db 接口，主库与事务客户端都满足。 */
 type MediaCandidatesDb = Pick<MarkArtLandDb, "select" | "insert" | "update">;
 
+/** 候选挂靠的目标对象类别（与 `targetId` 配对，多态无外键）。 */
 export type TargetKind = "asset" | "derived_asset" | "storyboard" | "image_flow";
+
+/** 候选的媒体类别；同一目标可以同时有图片与音频候选。 */
 export type MediaKind = "image" | "audio" | "video";
 
 /**
- * Version of the continuity selection policy bound into every gate
- * fingerprint. Bumping it invalidates old evidence instead of silently
- * reusing a decision made under different rules.
+ * 连续性选中策略的版本号，绑进每一次门指纹。改版会让旧证据失效，
+ * 而不是把在旧规则下做出的判断悄悄沿用下去。
  */
 export const CONTINUITY_SELECTION_POLICY_VERSION = "continuity-policy-v1";
 
-/** Candidate tables the continuity gate can adjudicate. */
+/** 门可以裁决的两类候选表：图片/音频候选与视频候选。 */
 export type ContinuitySelectionCandidateKind = "media_candidate" | "video_candidate";
 
+/** 登记一条候选所需的最小字段集；缺省值在 `recordMediaCandidate` 里补齐。 */
 interface RecordMediaCandidateInput {
+  /** 归属项目；也是隔离边界。 */
   projectId: string;
   targetKind: TargetKind;
   targetId: string;
   mediaKind: MediaKind;
+  /** 媒体文件 data ref；null = 还没产出（失败或未开始的候选也登记一行）。 */
   filePath: string | null;
+  /** 生成状态；只有 `succeeded` 且带 `filePath` 的候选可以被选中。 */
   state: string;
+  /** 失败原因；null = 没有失败信息。 */
   errorReason?: string | null;
+  /** 实际使用的提示词；null = 未记录。 */
   prompt?: string | null;
+  /** 实际使用的模型；null = 未记录。 */
   model?: string | null;
+  /** 冻结的 GenerationSnapshot JSON；非空即视为连续性管理，选中要过门。 */
   generationSnapshotRef?: string | null;
+  /** prompt/模型/参考内容的稳定指纹，用于判断结果是否过期。 */
   inputFingerprint?: string | null;
+  /** 只是「请求选中」：连续性管理的候选仍要先过门，门不过是存下来但不选中。 */
   select?: boolean;
+  /** 创建时刻，epoch ms；缺省取当前时间。 */
   createdAt?: number;
 }
 
 /**
- * Four-state outcome of the visual gate plus the two non-quality outcomes the
- * selection owner must keep separate from a pass: a human gate decision and
- * legacy rows that never carried continuity evidence.
+ * 视觉门的四态结果，外加两个不能当通过处理的状态：人工决定，以及从来没带过连续性证据的旧行。
+ *
+ * - `pass`：评估通过；
+ * - `manual`：人工在交付门上做了决定，只有 `approve` 才算可选的 `manual`；
+ * - `warn`：评估器给出的「有证据但没查完」；
+ * - `unavailable`：没有可用证据（未跑、跑挂、快照/指纹对不上、仍在 pending）；
+ * - `fail`：视觉不一致，确认也不能选；
+ * - `legacy_unverifiable`：没有 `generationSnapshotRef` 的旧候选，永远不报告成 pass。
  */
 export type MediaCandidateGateStatus =
   | "pass"
@@ -74,6 +106,10 @@ export type MediaCandidateGateStatus =
   | "fail"
   | "legacy_unverifiable";
 
+/**
+ * 人工门决定的出处。`reviewerId` 与 `reason` 缺一不可：取不到就不算人工决定，
+ * 免得把一条残缺记录当成放行依据。
+ */
 export interface MediaCandidateManualProvenance {
   decision: "approve" | "reject";
   reviewerId: string;
@@ -81,39 +117,56 @@ export interface MediaCandidateManualProvenance {
 }
 
 /**
- * Latest evidence the selection owner consulted for one candidate. `status` is
- * the effective gate state; `stale` marks a fingerprint that no longer matches
- * the candidate's current body/snapshot identity.
+ * 选中时参考的最新一条门证据。`status` 是生效状态；`stale` 表示记录的指纹已经和候选当前的
+ * 字节/快照身份对不上（此时 `expectedFingerprint` 与 `sourceFingerprint` 会不同）。
  */
 export interface MediaCandidateGateEvidence {
   status: MediaCandidateGateStatus;
+  /** 指纹已过期：等同不可用，任何路径都不能据此放行。 */
   stale: boolean;
+  /** 对应的交付门运行 id；null = 还没跑过。 */
   runId: string | null;
+  /** 交付门的运行状态；null = 还没跑过。 */
   runStatus: DeliveryGateRunStatus | null;
+  /** 门运行时记录的来源指纹。 */
   sourceFingerprint: string | null;
+  /** 按候选当前字节与快照算出的期望指纹。 */
   expectedFingerprint: string | null;
+  /** 人工门决定的出处；null = 没有人工决定。 */
   manual: MediaCandidateManualProvenance | null;
+  /** 生成该证据时使用的选中策略版本。 */
   policyVersion: string;
+  /** 评估证据的版本，用于区分不同口径的评估结果。 */
   evidenceVersion: string;
 }
 
+/** 覆盖门证据时所需的人工确认；三个字段都要有值才算确认。 */
 export interface MediaCandidateSelectionConfirmation {
-  /** Strict boolean — the string "true" is not a confirmation. */
+  /** 必须是严格布尔 `true`——字符串 `"true"` 不算确认。 */
   confirmed?: unknown;
+  /** 确认人标识。 */
   actor?: unknown;
+  /** 确认理由，落到 provenance 里备查。 */
   reason?: unknown;
 }
 
+/** 选中一个候选的入参。 */
 export interface SelectMediaCandidateInput {
   projectId: string;
   candidateId: string;
+  /** 选中时刻，epoch ms；缺省取当前时间。 */
   selectedAt?: number;
-  /** Explicit human confirmation required for warn/unavailable gate evidence. */
+  /** warn/unavailable 证据必须带显式人工确认才允许覆盖。 */
   confirmation?: MediaCandidateSelectionConfirmation | null;
-  /** Optimistic guard for replacing a canonical selection (D-010 replace_identity). */
+  /**
+   * 乐观并发守卫：只在这个值等于当前选中候选（含 null）时才替换。
+   * 对应资产重生成 `replace_identity` 的显式替换语义，见
+   * docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-010）。
+   */
   expectedSelectedCandidateId?: string | null;
 }
 
+/** 选中失败的稳定错误 code；`selected_candidate_conflict` 来自 `expectedSelectedCandidateId` 不匹配。 */
 export type MediaCandidateSelectionErrorCode =
   | "candidate_not_found"
   | "candidate_not_selectable"
@@ -121,6 +174,10 @@ export type MediaCandidateSelectionErrorCode =
   | "candidate_visual_mismatch"
   | "selected_candidate_conflict";
 
+/**
+ * 这次选中凭什么成立：门通过、人工门决定、人工确认覆盖、旧候选无证据，
+ * 或本来就是当前选中项（重复点选返回 `already_selected`，不改任何状态）。
+ */
 export type MediaCandidateSelectionProvenance =
   | { kind: "gate_pass"; runId: string | null }
   | { kind: "manual_gate_decision"; runId: string | null; reviewerId: string; reason: string }
@@ -133,6 +190,10 @@ export type MediaCandidateSelectionProvenance =
   | { kind: "legacy_unverifiable" }
   | { kind: "already_selected"; gateStatus: MediaCandidateGateStatus };
 
+/**
+ * 选中结果：成功时带候选行、门证据与选中依据；失败时带稳定错误 code，
+ * `gate` 为 null 只出现在候选根本不存在或不可选的情况。
+ */
 export type MediaCandidateSelectionResult =
   | {
       candidate: typeof mediaCandidates.$inferSelect;
@@ -142,10 +203,11 @@ export type MediaCandidateSelectionResult =
   | { error: MediaCandidateSelectionErrorCode; gate: MediaCandidateGateEvidence | null };
 
 /**
- * Stable identity of the produced media bytes (D-013). Only local Data Root
- * files are verifiable; remote URLs and mutable/missing files fail closed.
- * Reads are synchronous to preserve the existing gate API and use bounded
- * memory so large video files are never loaded in full.
+ * 产出媒体的稳定身份（D-013）：对 Data Root 内的本地文件做 sha256，返回十六进制摘要。
+ *
+ * 远端 URL、非绝对路径、Data Root 之外的文件、目录与读不到的文件一律返回 `null`（fail closed），
+ * 调用方据此把候选判成不可用而不是当通过。同步读、64 KiB 缓冲区流式哈希，不会整段载入大视频；
+ * 读完再核对大小/inode/mtime/ctime，期间文件被改写同样返回 `null`。
  */
 export function mediaCandidateBodyHash(input: { filePath: string | null }): string | null {
   const reference = input.filePath?.trim();
@@ -190,13 +252,12 @@ export function mediaCandidateBodyHash(input: { filePath: string | null }): stri
 }
 
 /**
- * Frozen-request identity of one candidate (D-013). A candidate is
- * continuity-managed when it carries a snapshot ref; the identity is derived
- * from BOTH stored values (the snapshot's canonical hash and the input
- * fingerprint) so that re-freezing either one invalidates earlier evidence
- * instead of silently reusing it. Image candidates store the canonical hash in
- * `inputFingerprint`, video candidates store the full request fingerprint, and
- * both kinds bind the same way.
+ * 计算一个候选的冻结请求身份（D-013）：`snapshotHash` 由快照的规范哈希与输入指纹一起决定。
+ *
+ * `managed` 为真表示这条候选属于连续性管理（带 `generationSnapshotRef`）；只要重新冻结其中任何一项，
+ * 早先的证据就失效，而不是被悄悄复用。`generationSnapshotRef` 是快照 JSON，取其中的 `canonicalHash`；
+ * 解析不出对象就整串当规范值。图片候选把规范哈希记在 `inputFingerprint`，视频候选记完整请求指纹，
+ * 两类绑定口径一致。没有快照的旧行返回 `managed: false`，`snapshotHash` 退化为输入指纹。
  */
 export function readMediaCandidateSnapshotHash(input: {
   generationSnapshotRef: string | null;
@@ -223,7 +284,7 @@ export function readMediaCandidateSnapshotHash(input: {
   };
 }
 
-/** Evidence identity bound into one gate run: body hash + snapshot hash + policy/evidence version. */
+/** 一次门运行的证据身份：候选字节哈希 + 快照哈希 + 策略/证据版本；默认取当前版本常量。 */
 export function mediaCandidateEvidenceFingerprint(input: {
   bodyHash: string;
   snapshotHash: string;
@@ -238,16 +299,23 @@ export function mediaCandidateEvidenceFingerprint(input: {
   });
 }
 
+/** 查门证据的入参：候选身份 + 决定门指纹的两个存储值。 */
 export interface ResolveMediaCandidateGateInput {
   projectId: string;
+  /** 候选属于哪张表（图片/音频候选，或视频候选）。 */
   candidateKind: ContinuitySelectionCandidateKind;
   candidateId: string;
+  /** 媒体文件 data ref；null 时算不出字节哈希，门按不可用处理。 */
   filePath: string | null;
+  /** 冻结快照 JSON；空表示这条候选不接受门管理（旧行为）。 */
   generationSnapshotRef: string | null;
+  /** 冻结时记录的输入指纹。 */
   inputFingerprint: string | null;
+  /** 旧候选的历史失败原因，交给门判断可用性。 */
   legacyErrorReason?: string | null;
 }
 
+/** 没有证据时的门基线：状态 `unavailable`，版本取当前策略/证据版本。 */
 const EMPTY_GATE: MediaCandidateGateEvidence = {
   status: "unavailable",
   stale: false,
@@ -260,6 +328,7 @@ const EMPTY_GATE: MediaCandidateGateEvidence = {
   evidenceVersion: CONTINUITY_QUALITY_EVIDENCE_VERSION,
 };
 
+/** 在空证据基线上拼一个指定状态的门证据；`extra` 只用来补已确知的指纹或运行 id。 */
 function unresolvedGate(
   status: MediaCandidateGateStatus,
   extra: Partial<MediaCandidateGateEvidence> = {},
@@ -267,6 +336,10 @@ function unresolvedGate(
   return { ...EMPTY_GATE, status, ...extra };
 }
 
+/**
+ * 从门运行行里读人工决定；缺 `reviewerId`/`reason` 或决定值不在枚举里都返回 null。
+ * 这里只认完整的记录，避免半条数据被当成放行依据。
+ */
 function readManualProvenance(
   run: { manualDecision: Record<string, unknown> | null } | null,
 ): MediaCandidateManualProvenance | null {
@@ -280,11 +353,11 @@ function readManualProvenance(
 }
 
 /**
- * Read the latest matching gate run for one candidate's frozen body/snapshot
- * identity. A missing run, a fingerprint that moved on, or a run that is still
- * pending is NOT a pass and is reported as `unavailable`; `warn` is the
- * evaluator's own "unchecked but evidenced" state. Legacy rows without any
- * snapshot are reported as `legacy_unverifiable` and never as a pass.
+ * 读一个候选在冻结的字节/快照身份下最新的一条门运行，折算成门证据。
+ *
+ * 没跑过、指纹已变、运行仍在 pending 都不算通过，统一报 `unavailable`；`warn` 是评估器自己给出的
+ * 「有证据但没查完」。没有快照的旧候选报 `legacy_unverifiable`，永远不报 pass。
+ * 查不到门运行（`resolveDeliveryGate` 失败）同样按 `unavailable` 返回，绝不因为查不动而放行。
  */
 export function resolveMediaCandidateGateEvidence(
   db: MarkArtLandDb,
@@ -321,7 +394,7 @@ export function resolveMediaCandidateGateEvidence(
     },
   );
   if (!resolved.ok) {
-    // A gate lookup that cannot be completed is never a pass.
+    // 查不到的门运行永远不算通过。
     return unresolvedGate("unavailable", { expectedFingerprint, policyVersion, evidenceVersion });
   }
   const resolution = resolved.value;
@@ -360,14 +433,18 @@ export function resolveMediaCandidateGateEvidence(
     return { ...base, status: "fail", manual };
   }
   if (resolution.status === "pending") return { ...base, status: "unavailable" };
-  // `unchecked` carries both the evaluator's warn and its unavailable state; the
-  // availability placeholder T029 writes is the discriminator.
+  // `unchecked` 同时承载评估器的 warn 与不可用两种情形；区分靠 `deliveryGateCommands.ts` 写入的
+  // `continuity:availability` 占位项——带它说明当时没有检查项，属于不可用而不是有证据的 warn。
   const unavailable = resolution.results.some(
     (result) => result.checkId === "continuity:availability",
   );
   return { ...base, status: unavailable ? "unavailable" : "warn" };
 }
 
+/**
+ * 这份门证据是否允许直接选中：指纹过期一律不放行；
+ * `pass`、人工批准后的 `manual`、以及无证据可查的旧候选可以，`warn`/`unavailable` 需要人工确认。
+ */
 function gateAllowsSelection(gate: MediaCandidateGateEvidence): boolean {
   if (gate.stale) return false;
   return (
@@ -375,6 +452,10 @@ function gateAllowsSelection(gate: MediaCandidateGateEvidence): boolean {
   );
 }
 
+/**
+ * 读出覆盖门证据所需的人工确认；`confirmed` 不是严格 `true`、或 actor/reason 去空白后为空，
+ * 都返回 null（视为没确认）。
+ */
 function readConfirmation(
   confirmation: MediaCandidateSelectionConfirmation | null | undefined,
 ): { actor: string; reason: string } | null {
@@ -386,6 +467,16 @@ function readConfirmation(
   return { actor, reason };
 }
 
+/**
+ * 选中一个候选并把它投影到目标行，返回选中结果。
+ *
+ * 前置条件：候选属于该项目、状态为 `succeeded` 且有 `filePath`。失败返回稳定 code：
+ * 查不到 `candidate_not_found`、不可选 `candidate_not_selectable`、门不过且没确认
+ * `visual_gate_confirmation_required`、视觉不一致 `candidate_visual_mismatch`、乐观守卫不匹配
+ * `selected_candidate_conflict`。
+ * 幂等：当前已选中同一候选时直接返回 `already_selected`，不重复写库也不改 `selectedAt`。
+ * 副作用：在一个事务里把该目标的其他候选取消选中、写本次选中，再把文件路径投影到目标行。
+ */
 export function selectMediaCandidate(
   db: MarkArtLandDb,
   input: SelectMediaCandidateInput,
@@ -422,8 +513,7 @@ export function selectMediaCandidate(
   }
 
   if (candidate.selected) {
-    // Idempotent repeat: an already-current candidate never errors, and a
-    // repeat must not re-decide anything.
+    // 重复选中当前候选是幂等的：不报错，也不重新做任何决定。
     return { candidate, gate, provenance: { kind: "already_selected", gateStatus: gate.status } };
   }
   if (gate.status === "fail") return { error: "candidate_visual_mismatch", gate };
@@ -462,6 +552,10 @@ export function selectMediaCandidate(
   return { candidate: { ...candidate, selected: true, selectedAt }, gate, provenance };
 }
 
+/**
+ * 当前选中候选的 id（同一项目 + 目标 + 媒体类别），按 `selectedAt` 倒序取最新；
+ * 没有选中项返回 null。用于乐观并发守卫的比较基准。
+ */
 function selectedCandidateIdForTarget(
   db: MarkArtLandDb,
   candidate: { projectId: string; targetKind: string; targetId: string; mediaKind: string },
@@ -483,25 +577,27 @@ function selectedCandidateIdForTarget(
   return row?.id ?? null;
 }
 
+/** 一次登记请求的实际结果：请求是否要求选中、最终是否选中、门证据与错误 code。 */
 export interface RecordedMediaCandidateSelection {
-  /** The caller asked for `select: true`. */
+  /** 调用方传了 `select: true`。 */
   requested: boolean;
-  /** Whether the row ended up selected after the gate consult. */
+  /** 走完门之后这一行到底有没有选中。 */
   selected: boolean;
   gate: MediaCandidateGateEvidence | null;
   error: MediaCandidateSelectionErrorCode | null;
 }
 
 /**
- * Record one produced candidate. A caller-requested `select: true` is only a
- * request: for continuity-managed candidates (those carrying
- * `generationSnapshotRef`) the gate is consulted first and a non-passing
- * candidate is stored unselected instead of being silently promoted.
+ * 登记一条刚产出的候选，返回写入的行与选中结果。
+ *
+ * `select: true` 只是请求：连续性管理的候选（带 `generationSnapshotRef`）会先过门，
+ * 没通过就按未选中存下来，而不是悄悄提升为当前结果。旧候选（无快照）沿用原有行为——
+ * 请求选中即选中，不查门。
+ * 副作用：在一个事务里写候选行，必要时先把同目标的其他候选取消选中并投影路径。
  */
 export function recordMediaCandidate(db: MarkArtLandDb, input: RecordMediaCandidateInput) {
   const timestamp = input.createdAt ?? now();
-  // D-022: every new write derives the scope projection from the owning
-  // project's creation scope; the legacy projectId column stays compatible.
+  // D-022：新写入都从项目所属创建 scope 推导投影，旧的 projectId 列继续兼容。
   const scopeId = projectScopeIdForProject(db, input.projectId);
   const managed = Boolean(input.generationSnapshotRef?.trim());
   const requested = input.select === true;
@@ -550,9 +646,10 @@ export function recordMediaCandidate(db: MarkArtLandDb, input: RecordMediaCandid
 }
 
 /**
- * Backfill one canonical media path. Continuity-managed candidates are skipped:
- * their selection must go through the gate, so the maintenance pass never
- * promotes an unverified row by itself.
+ * 为已有业务行里存在、但候选表还没有记录的媒体补一条已选候选（启动/维护回填）。
+ *
+ * 连续性管理的候选一律跳过：它们的选中必须过门，维护流程不能自己把没验证过的行提升为当前结果。
+ * 已经有选中候选的目标整个跳过；同文件路径的旧行只做「提升为选中」，不新增重复行。
  */
 export function ensureMediaCandidatesBackfilled(db: MarkArtLandDb): void {
   for (const row of db.select().from(assets).all()) {
@@ -615,6 +712,10 @@ export function ensureMediaCandidatesBackfilled(db: MarkArtLandDb): void {
   }
 }
 
+/**
+ * 单条回填：已有选中候选就返回；已有同路径行且是旧行（无连续性证据）就提升为选中；
+ * 都没有才登记一条新候选。`createdAt` 取业务行的更新时间，缺省用当前时间。
+ */
 function backfillSelectedCandidate(
   db: MarkArtLandDb,
   input: {
@@ -656,7 +757,7 @@ function backfillSelectedCandidate(
     .get();
   const timestamp = input.createdAt || now();
   if (existing) {
-    // Only legacy rows (no continuity evidence) may be promoted by maintenance.
+    // 只有无连续性证据的旧行允许被维护流程提升为选中。
     if (readMediaCandidateSnapshotHash(existing).managed) return;
     db.transaction((tx) => {
       deselectTargetCandidates(tx, input);
@@ -676,31 +777,41 @@ function backfillSelectedCandidate(
   });
 }
 
-/* ── post-generation continuity assessment (T028 evaluator + T029 gate) ── */
+// ── 生成后的连续性评估（评估器 + 交付门） ──────────────────────────────────────
 
+/** 评估一条刚生成的候选用到的输入：媒体文件、冻结快照与要检查的连续性主体。 */
 export interface AssessGeneratedCandidateInput {
   projectId: string;
   candidateKind: ContinuitySelectionCandidateKind;
   candidateId: string;
   mediaKind: "image" | "video";
+  /** 待评估媒体文件的 data ref。 */
   mediaPath: string;
+  /** 视频时长，单位秒；仅视频评估用。 */
   durationSec?: number;
   generationSnapshotRef: string | null;
   inputFingerprint: string | null;
+  /** 需要出现在结果里的连续性主体；为空按必需主体缺失处理。 */
   subjects: readonly ContinuityQualitySubject[];
+  /** 做视觉检查用的模型 id；null = 用默认解析。 */
   visionModelId?: string | null;
+  /** 覆盖默认策略版本，仅测试或迁移期使用。 */
   policyVersion?: string;
 }
 
+/** 评估 + 门裁决的结果。 */
 export interface AssessedGeneratedCandidate {
   evaluation: ContinuityQualityEvaluation;
   gate: MediaCandidateGateEvidence;
-  /** True when the gate itself permits selection without a human confirmation. */
+  /** 门本身允许直接选中（无需人工确认）。 */
   selectable: boolean;
-  /** False when the evidence could not be bound/persisted; the gate stays unavailable. */
+  /** 证据没能绑定或持久化时为 false，此时门保持不可用。 */
   persisted: boolean;
 }
 
+/**
+ * 读出门需要的候选行事实；候选不存在返回 null。两种候选表字段同名，分开查以保持各自的项目隔离。
+ */
 function readGateRowFacts(
   db: MarkArtLandDb,
   input: Pick<AssessGeneratedCandidateInput, "projectId" | "candidateKind" | "candidateId">,
@@ -747,9 +858,11 @@ function readGateRowFacts(
 }
 
 /**
- * Evaluate one freshly generated candidate and persist the evidence through
- * the delivery gate. Generation success is not selection: this function only
- * produces evidence, and the caller selects per the returned `selectable`.
+ * 评估一条刚生成的候选，并把评估结果经交付门持久化成证据。
+ *
+ * 生成成功不等于选中：本函数只产证据，调用方按返回的 `selectable` 决定是否选中。
+ * 候选行不存在、算不出字节/快照哈希、或证据写不进去时 `persisted` 为 false、门保持不可用，
+ * 绝不把「没证据」当成通过。
  */
 export async function assessGeneratedCandidateContinuity(
   db: MarkArtLandDb,
@@ -833,6 +946,10 @@ export async function assessGeneratedCandidateContinuity(
   return { evaluation, gate, selectable: gateAllowsSelection(gate), persisted: true };
 }
 
+/**
+ * 把同一目标 + 媒体类别的候选全部取消选中。这是「最多一条 selected」的执行点：
+ * 选中与写入新候选都在事务里先调用它，再写自己的那一行。
+ */
 function deselectTargetCandidates(
   db: MediaCandidatesDb,
   target: {
@@ -855,6 +972,11 @@ function deselectTargetCandidates(
     .run();
 }
 
+/**
+ * 把选中候选的文件路径投影到目标行：资产与衍生资产写 `generatedImagePath`，分镜按媒体类别写
+ * `imagePath`/`audioPath`（图片还要清 `needsImageGeneration`），图片流程写 `resultImagePath`。
+ * 没有 `filePath` 或目标/类别组合不在表内就什么都不做——不猜目标，也不写空路径。
+ */
 function applySelectedMediaPath(
   db: MediaCandidatesDb,
   candidate: {

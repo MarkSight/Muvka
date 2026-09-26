@@ -1,3 +1,17 @@
+/**
+ * 把 agent 会话事件流翻译成 AI-SDK UI message stream 的 chunk。
+ *
+ * 同一套事件族在两条流上都由本模块渲染：POST 的实时轮次与 GET 的断线重连（resume）。抽出来共用是为了让
+ * 两个流面逐字节一致——中途重连的客户端看到的，和它从未断线时看到的完全相同。
+ *
+ * 数据通道：session 事件 → 本模块 → UI message stream → 浏览器。
+ * 时序：`turn_started` 一到就发 `data-sync` 通知面板刷新，不等首个 token；
+ * `assistant_delta` 是流式形态、`assistant_text` 是非流式兜底，两者互斥——已经流过增量就不再补发最终文本，
+ * 否则同一段内容会出现两遍。
+ * 边界：这里只做 wire 协议与显示裁剪，历史落库归 transcript owner；数据库才是事实来源，流只是实时反馈。
+ * writer 可能已被关闭（用户停止或断线）而 agent 循环还在发事件，所有写入都吞异常：死流不得带坏轮次与回放。
+ */
+
 import { toAgentApprovalDataPart } from "@/lib/agentUiMessage";
 import { defaultTextModelName } from "@/lib/server/llm";
 import type { SessionEvent } from "@markartland/agent";
@@ -7,17 +21,7 @@ import { collectProjectChanges } from "@markartland/shared";
 import type { UIMessageStreamWriter } from "ai";
 import type { AgentTranscriptUsage } from "./agentTranscript";
 
-/**
- * Translates the agent session's event stream into AI-SDK UI-message-stream
- * chunks.
- *
- * Both the live POST turn and the GET re-attach (resume) endpoint render the
- * same event families the same way — extracting this keeps the two stream
- * surfaces byte-for-byte consistent, so a client that reconnects mid-turn sees
- * exactly what it would have seen had it never disconnected.
- */
-
-/** Tools whose results change structured page state → the panel re-syncs. */
+/** 结果会改变页面结构化状态、需要面板重新拉取内容的工具。 */
 export const SYNC_TOOLS = new Set([
   "write_project_state",
   "write_storyboard_rows",
@@ -25,38 +29,41 @@ export const SYNC_TOOLS = new Set([
   "invoke_skill",
 ]);
 
+/** 一次轮次的累计流状态；每条事件都按它增量更新，轮末汇总成 usage 注解。 */
 export interface AgentStreamWriterState {
-  /** toolCallId → toolName, so tool_result can decide whether to emit a sync. */
+  /** toolCallId → toolName；`tool_result` 靠它判断要不要发同步通知。 */
   callNames: Map<string, string>;
   /**
-   * assistant_delta and assistant_text are mutually exclusive: delta is the
-   * streaming form, text the non-streaming fallback. Once a delta is seen the
-   * final text event is suppressed to avoid doubling the output.
+   * `assistant_delta` 与 `assistant_text` 互斥：前者是流式形态，后者是非流式兜底。
+   * 已经见过增量后，最终文本事件被抑制，避免输出显示两遍。
    */
   sawAssistantDelta: boolean;
   /**
-   * Open streaming block ids. The UI message stream merges chunks by block id,
-   * so each contiguous run of text (or reasoning) becomes exactly one UI part;
-   * a tool call (or a family switch) closes the run and the next delta opens a
-   * new part — preserving the v4 part-grouping order in the transcript.
+   * 打开中的流式块 id。UI message stream 按 block id 合并 chunk，因此每段连续的文本（或推理）
+   * 恰好合成一个 UI part；一次工具调用或文本/推理切换都会结束当前段，下一个增量开新 part，
+   * 从而在 transcript 里保持 v4 的 part 分组顺序。
    */
   openTextId: string | null;
   openReasoningId: string | null;
+  /** 自增的块序号，用来生成 `txt-N` / `rsn-N` id，保证同一轮内不重名。 */
   blockSeq: number;
+  /** 本轮所有模型调用的 token 累计值，未上报的字段按 0 计。 */
   totals: {
     promptTokens: number;
     completionTokens: number;
     cacheReadTokens: number;
     cacheWriteTokens: number;
   };
-  /** A1: aggregate lifecycle timings across all model calls in this turn. */
+  /** A1：跨本轮所有模型调用累计的生命周期耗时，单位毫秒。 */
   performance: {
     stepDurationMs: number;
     toolDurationMs: number;
+    /** 首个输出耗时，单位毫秒；null = 本轮还没观测到。 */
     timeToFirstOutputMs: number | null;
   };
 }
 
+/** 新建一份空状态；每个轮次（POST 与 GET 回放各自）一份。 */
 export function createAgentStreamWriterState(): AgentStreamWriterState {
   return {
     callNames: new Map(),
@@ -70,9 +77,14 @@ export function createAgentStreamWriterState(): AgentStreamWriterState {
 }
 
 /**
- * Write one session event to the UI message stream. The writer may already be
- * closed (stop / disconnect) while the agent loop keeps emitting — every write
- * is guarded so a dead stream never breaks the turn or the replay.
+ * 把一条 session 事件写进 UI message stream。writer 可能已经关闭（停止或断线）而 agent 循环还在继续，
+ * 因此每次写入都包在 try 里：死流不能中断轮次，也不能中断回放。
+ *
+ * 事件族映射（POST 实时与 GET 重连走同一份）：
+ * `turn_started` → 历史刷新 `data-sync`；`assistant_delta` / `assistant_text` → 文本 part；
+ * `reasoning_delta` → 推理 part；`tool_call` / `tool_result` → 动态工具 part，并按需补发
+ * `data-tool_error`（稳定错误码）与 `data-tool_timing`（耗时）；`approval`、`user_question`、
+ * `state_changed`、`usage` 各有对应 data part 或内部累计；`skill_started` 与未知事件不写流。
  */
 export function writeAgentStreamEvent(
   writer: UIMessageStreamWriter,
@@ -84,7 +96,7 @@ export function writeAgentStreamEvent(
     try {
       fn();
     } catch {
-      /* stream closed */
+      /* 流已关闭，忽略 */
     }
   };
 
@@ -141,9 +153,8 @@ export function writeAgentStreamEvent(
           ...(isError ? { isError: true } : {}),
         }),
       );
-      // B2: when the tool returned a stable error code (invalid_tool_context,
-      // unknown_tool, etc.), emit it as a separate data part so the UI can
-      // color-code the failure without parsing the (possibly truncated) output.
+      // B2：工具返回稳定错误码（invalid_tool_context、unknown_tool 等）时单独发一个 data part，
+      // UI 不必解析（可能已被截断的）output 就能给失败着色。
       if (errorCode) {
         safeWrite(() =>
           writer.write({
@@ -153,7 +164,7 @@ export function writeAgentStreamEvent(
           }),
         );
       }
-      // A2: per-tool duration so StepsBlock can render timing without a clock.
+      // A2：每件工具的耗时，让 StepsBlock 不必自己计时就能显示。
       if (typeof event.durationMs === "number" && Number.isFinite(event.durationMs)) {
         safeWrite(() =>
           writer.write({
@@ -163,7 +174,7 @@ export function writeAgentStreamEvent(
           }),
         );
       }
-      // Any state-writing tool finished → tell the page to re-pull content.
+      // 任何写状态的工具结束 → 通知页面重新拉内容。
       const name = state.callNames.get(event.callId);
       if (name && SYNC_TOOLS.has(name)) {
         const changes = collectProjectChanges(event.result);
@@ -224,6 +235,10 @@ export function writeAgentStreamEvent(
   }
 }
 
+/**
+ * 写文本增量：有推理块开着就先结束它，没有文本块就新开一个（`txt-N`），然后写 delta。
+ * 文本与推理的块切换逻辑必须成对，否则 UI 侧会收到没有 start 的 delta。
+ */
 function writeTextDelta(
   writer: UIMessageStreamWriter,
   state: AgentStreamWriterState,
@@ -240,6 +255,7 @@ function writeTextDelta(
   writer.write({ type: "text-delta", id: state.openTextId, delta: text });
 }
 
+/** 写推理增量，与 {@link writeTextDelta} 对称：先关文本块，没有推理块就以 `rsn-N` 新开一个。 */
 function writeReasoningDelta(
   writer: UIMessageStreamWriter,
   state: AgentStreamWriterState,
@@ -256,7 +272,7 @@ function writeReasoningDelta(
   writer.write({ type: "reasoning-delta", id: state.openReasoningId, delta: text });
 }
 
-/** Close any open text/reasoning run so the next delta starts a new UI part. */
+/** 关掉打开中的文本/推理块，让下一次增量开新的 UI part。工具调用与轮次收尾前都要调。 */
 export function closeOpenStreamBlocks(
   writer: UIMessageStreamWriter,
   state: AgentStreamWriterState,
@@ -271,7 +287,7 @@ export function closeOpenStreamBlocks(
   }
 }
 
-/** Emit the per-turn usage metadata and the terminal finish chunk. */
+/** 收尾一轮：关掉未闭合的块，写一条带 usage 的 `message-metadata`，最后发 `finish`。顺序不可调整。 */
 export function writeAgentTurnFinish(
   writer: UIMessageStreamWriter,
   state: AgentStreamWriterState,
@@ -283,7 +299,7 @@ export function writeAgentTurnFinish(
     try {
       fn();
     } catch {
-      /* stream closed */
+      /* 流已关闭，忽略 */
     }
   };
   safeWrite(() => closeOpenStreamBlocks(writer, state));
@@ -298,6 +314,13 @@ export function writeAgentTurnFinish(
   safeWrite(() => writer.write({ type: "finish" }));
 }
 
+/**
+ * 把累计 token 与耗时折算成 transcript 的 usage 注解。
+ *
+ * 模型名优先用调用方传入的覆盖值（本轮的对话级选择），否则取项目全局默认文本模型；
+ * 两者都没有时按空模型名估算，成本算不出来就返回 null 而不是 0。
+ * `totalTokens` 是 UI 显示口径：prompt + completion + cacheWrite，cacheRead 不计入。
+ */
 export function agentUsageAnnotation(
   state: AgentStreamWriterState,
   db: MarkArtLandDb,
@@ -321,17 +344,24 @@ export function agentUsageAnnotation(
   };
 }
 
+/**
+ * 裁剪工具结果供界面显示：JSON 化后超过 2000 个字符就截断并追加 `… (truncated)`。
+ * 2000 是显示上限，不影响落库的完整结果；未超限时原样返回，不改变类型。
+ * approvals 路由也用它，保证同一条结果在流与详情里长度一致。
+ */
 export function truncateAgentResult(result: unknown): unknown {
   const text = typeof result === "string" ? result : JSON.stringify(result);
   if (text && text.length > 2000) return `${text.slice(0, 2000)}… (truncated)`;
   return result;
 }
 
+/** 工具结果是否带 `error` 字段（自己的属性，不看原型链）——决定 UI part 是否标 `isError`。 */
 function isToolResultErrorValue(result: unknown): boolean {
   if (!result || typeof result !== "object") return false;
   return Object.prototype.hasOwnProperty.call(result, "error");
 }
 
+/** 取 `result.error.code` 里的稳定错误码；没有该字段或不是字符串时返回 null。 */
 function extractToolErrorCode(result: unknown): string | null {
   if (!result || typeof result !== "object") return null;
   const error = (result as { error?: unknown }).error;

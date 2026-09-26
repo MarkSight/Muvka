@@ -1,3 +1,12 @@
+/**
+ * 走位（blocking）接入提示词生成管线的端到端回归：投影 → 依赖闭包 → 指纹 → 提交校验，
+ * 中间不 mock 边界，各条用例分别锁 D-019 / D-003 / D-004 / D-008 / D-005 / D-006 / D-007 的约定。
+ *
+ * golden 说明：第 1 条用例的 source 模板与 JSON 字符串是「无引用 + 无走位」时的原文基线，
+ * 取自接入走位之前的实现（D-019 baseline lock）；改提示词模板必须同步更新这里。
+ * 库用内存 sqlite 加真实迁移，LLM 由模块级 mock 顶替（`buildRecordingLlmClient`）。
+ */
+
 import { join } from "node:path";
 import {
   type MarkArtLandDb,
@@ -104,10 +113,9 @@ const populatedBlocking = {
 };
 
 /**
- * D-019 baseline lock. This is the exact no-reference `source` template for
- * the storyboard branch of `resolveObjectPrompt`. The no-reference guard is
- * part of the current prompt contract, so a `blocking = {}` row must still
- * produce exactly this shape while remaining free of a blocking node.
+ * D-019 基线锁定：这是 `resolveObjectPrompt` 分镜分支在无引用情况下的 `source` 原文模板。
+ * 无引用护栏属于当前提示词契约的一部分，所以 `blocking = {}` 的行必须仍然产出这个形状，
+ * 且不带任何 blocking 节点。
  */
 function preBlockingFeatureSource(args: {
   refsText: string;
@@ -188,11 +196,10 @@ describe("blocking pipeline integration (E03-F01-001, no mocked boundary between
       target: { kind: "storyboard", id: "sb_1" },
       mode: "generate",
     });
-    // The worker snapshots `before` at run start, then calls the LLM. Simulate
-    // the dependency drifting (blocking added) DURING that in-flight call —
-    // this is what `latest.manifest.fingerprint !== before.manifest.fingerprint`
-    // at commit time must catch (mutating before the run starts would make
-    // `before` itself already reflect the drift, proving nothing).
+    // worker 在任务开始时拍下 `before` 快照，然后才调 LLM。这里模拟依赖在这次在途调用
+    // 过程中漂移（补上了 blocking）——提交时比较
+    // `latest.manifest.fingerprint !== before.manifest.fingerprint` 正是要抓这个。
+    // 若在任务开始前就改，`before` 里已经是漂移后的值，就什么都证明不了。
     llmCall.mockImplementation(async () => {
       db.update(storyboards)
         .set({ blocking: populatedBlocking as never })
@@ -208,7 +215,7 @@ describe("blocking pipeline integration (E03-F01-001, no mocked boundary between
       runObjectPromptGeneration(db, enqueued.task, async () => undefined),
     ).rejects.toMatchObject({ code: "prompt_concurrent_change" });
     const row = db.select().from(storyboards).where(eq(storyboards.id, "sb_1")).get();
-    expect(row?.visualPrompt).toBe(""); // rejected commit never wrote a prompt
+    expect(row?.visualPrompt).toBe(""); // 被拒绝的提交没有写入提示词
   });
 
   it("(5) D-005 determinism: two resolutions of the same populated blocking are byte-identical", () => {
@@ -255,7 +262,7 @@ describe("blocking pipeline integration (E03-F01-001, no mocked boundary between
         updatedAt: 1,
       })
       .run();
-    db.delete(assets).where(eq(assets.id, "ast_temp")).run(); // now dangling
+    db.delete(assets).where(eq(assets.id, "ast_temp")).run(); // 让引用悬空
     seedStoryboard(db, {
       ...populatedBlocking,
       actors: [{ id: "a1", assetId: "ast_temp", label: "备用名称", x: 0, y: 0, facingDeg: 0 }],

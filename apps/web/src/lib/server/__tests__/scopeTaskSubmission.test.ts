@@ -1,4 +1,15 @@
-// Regression coverage: docs/fixlog/2026-09-21-eight-fixes.md
+/**
+ * 创作任务提交与执行的回归守卫，覆盖 docs/fixlog/2026-09-21-eight-fixes.md 记录的缺陷。
+ *
+ * 守护的契约：
+ *   1. 任务行的 scope 投影：私有 scope 的任务 `projectId` 写空串哨兵，项目 scope 与项目 id 对齐；
+ *   2. `creation_generation` worker 全链路：提交 → 轮询 → 落媒体版本 → 结算，含事件顺序；
+ *   3. 取消竞态：取消后到达的远端结果落成 late result，请求与 attempt 不复活；
+ *   4. D-005 显式生成参数真正生效：seed 冻结后重放同值、`fps` 两分支、增强开关在提交前拒绝。
+ *
+ * 断言全是运行时断言（真实 sqlite + 替换掉的 `fetch`），不扫源码文本，所以不限制被覆盖
+ * 源文件的注释措辞。数据库用内存库，媒体落盘到每个用例自建的临时 Data Root。
+ */
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,17 +53,22 @@ const DRIZZLE_DIR = fileURLToPath(
   new URL("../../../../../../packages/db/drizzle", import.meta.url),
 );
 
+/** 固定时间戳（2023-11-14 UTC），避免用例依赖真实时钟。 */
 const T0 = 1_700_000_000_000;
+/** 假媒体地址；`fetch` 被替换后只在这个地址上返回字节。 */
 const MEDIA_URL = "https://media.test/clip-1.mp4";
+/** 任意 7 字节内容（不是合法 mp4），只为让 sha256 与 byteLength 有确定值。 */
 const VIDEO_BYTES = new Uint8Array([0x66, 0x6b, 0x70, 0x34, 0x30, 0x32, 0x32]); // "fkp4022"
 const VIDEO_SHA256 = createHash("sha256").update(VIDEO_BYTES).digest("hex");
 
+/** 建一个跑完真实迁移的内存库；每个用例独立，互不串数据。 */
 function makeDb(): MarkArtLandDb {
   const db = createDb(":memory:");
   runMigrations(db, DRIZZLE_DIR);
   return db;
 }
 
+/** 两个用户 + 一个项目：`usr_2` 用来验证跨用户读取不到。 */
 function seedUsersAndProject(db: MarkArtLandDb): void {
   db.insert(users)
     .values([
@@ -65,12 +81,13 @@ function seedUsersAndProject(db: MarkArtLandDb): void {
     .run();
 }
 
+/** 写入一行 provider 配置，`baseUrl` 决定假传输层匹配哪个域名。 */
 function seedProviderConfig(db: MarkArtLandDb, providerId: string, baseUrl: string): void {
   db.insert(providerConfigs)
     .values({
       id: `pcfg_${providerId}`,
       providerId,
-      userId: null, // system tier — resolvable for every owner
+      userId: null, // 系统层配置：任何 owner 都能解析到
       enabled: true,
       inputValues: { apiKey: "test-key", baseUrl },
       enabledModels: [],
@@ -78,6 +95,7 @@ function seedProviderConfig(db: MarkArtLandDb, providerId: string, baseUrl: stri
     .run();
 }
 
+/** 最小视频 recipe：8 秒、16:9、768P、provider 原生帧率与原生音轨。 */
 function videoRecipe() {
   return {
     modality: "video",
@@ -99,6 +117,12 @@ function videoRecipe() {
   };
 }
 
+/**
+ * Seedance 版本的 recipe：1080p + 静音。
+ *
+ * 与 `videoRecipe` 的差异只用于覆盖另一家 provider 的提交与轮询路径（`audioIntent` 不同，
+ * 落库时 `hasNativeAudio` 也随之不同）。
+ */
 function seedanceVideoRecipe() {
   const recipe = videoRecipe() as Record<string, unknown>;
   recipe.output = {
@@ -121,6 +145,12 @@ interface RequestIds {
   scopeId: string;
 }
 
+/**
+ * 在私有 scope 下提交一次生成请求，返回请求 / attempt / 线程 / scope 四个 id。
+ *
+ * 默认用 MiniMax 的 profile 与 recipe，可用 `overrides` 换成别的 provider（如 Seedance、
+ * ComfyUI 本地）。两家 provider 都标成 `connected`，让选择策略能派出候选。
+ */
 function seedPrivateRequest(
   db: MarkArtLandDb,
   overrides: { recipe?: unknown; profiles?: typeof MINIMAX_GENERATION_PROFILES } = {},
@@ -149,6 +179,7 @@ function seedPrivateRequest(
   };
 }
 
+/** 按任务提交路径建一行 `creation_generation` 任务，scope 重新读一次保证与库内一致。 */
 function createTaskRow(db: MarkArtLandDb, ids: RequestIds): TaskRow {
   const scope = resolveCreationScope(db, "usr_1", { kind: "private" });
   if (!scope.ok) throw new Error("scope re-read failed");
@@ -161,12 +192,14 @@ function createTaskRow(db: MarkArtLandDb, ids: RequestIds): TaskRow {
   );
 }
 
+/** 读请求的事件类型序列，用来断言状态投影顺序。 */
 function eventTypes(db: MarkArtLandDb, userId: string, requestId: string): string[] {
   const events = listGenerationEvents(db, userId, requestId);
   if (!events.ok) throw new Error("event read failed");
   return events.events.map((event) => event.type);
 }
 
+/** 读 attempt 行；缺失即 fixture 出错，直接抛出而不是让断言含糊失败。 */
 function attemptRow(db: MarkArtLandDb, attemptId: string) {
   const row = db
     .select()
@@ -177,6 +210,7 @@ function attemptRow(db: MarkArtLandDb, attemptId: string) {
   return row;
 }
 
+/** 读请求行；缺失即 fixture 出错，直接抛出。 */
 function requestRow(db: MarkArtLandDb, requestId: string) {
   const row = db
     .select()
@@ -187,6 +221,7 @@ function requestRow(db: MarkArtLandDb, requestId: string) {
   return row;
 }
 
+/** 读一个请求的全部输出行（一个 request 可能有多条候选）。 */
 function outputRows(db: MarkArtLandDb, requestId: string) {
   return db
     .select()
@@ -200,6 +235,7 @@ interface FakeCall {
   url: string;
 }
 
+/** 把 `fetch` 的三种入参形态统一成字符串 URL，供假传输层分支匹配。 */
 function requestUrl(input: RequestInfo | URL): string {
   if (typeof input === "string") return input;
   if (input instanceof URL) return input.href;
@@ -207,9 +243,10 @@ function requestUrl(input: RequestInfo | URL): string {
 }
 
 /**
- * Fake vendor transport: Hailuo H3 V2 submit/query + the media download the
- * worker pulls through the Data Root. Poll bodies are replayed in order —
- * the last one repeats, so tests pin exactly how many poll rounds they need.
+ * 假厂商传输层：Hailuo H3 V2 的提交/查询，外加 worker 经 Data Root 拉取的媒体下载。
+ *
+ * poll 响应按顺序回放，用完后停在最后一条，所以用例写几段就精确决定要轮询几轮。
+ * 命中不到的出站请求直接抛错，防止用例悄悄依赖没声明的网络调用。
  */
 function makeVendorFetch(options: {
   submitBody?: Record<string, unknown>;
@@ -265,12 +302,11 @@ describe("creation task scope projection (T-E04-F04-022, D-022)", () => {
     const ids = seedPrivateRequest(db);
     const task = createTaskRow(db, ids);
     expect(task.scopeId).toBe(ids.scopeId);
-    // tasks.project_id is NOT NULL: a private task carries the "" sentinel,
-    // never a client-chosen project id.
+    // tasks.project_id 是 NOT NULL：私有任务写空串哨兵，绝不写客户端选的项目 id。
     expect(task.projectId).toBe("");
     expect(task.type).toBe("creation_generation");
     expect(task.payload).toEqual({ requestId: ids.requestId, attemptId: ids.attemptId });
-    expect(task.maxRetries).toBe(0); // D-025: retry = new attempt row, owned by the API
+    expect(task.maxRetries).toBe(0); // D-025：重试 = 新建 attempt 行，由 API 层负责
     db.$client.close();
   });
 
@@ -358,7 +394,7 @@ describe("creation_generation worker over a fake vendor transport", () => {
     const task = createTaskRow(db, ids);
     const vendor = makeVendorFetch({
       pollSequence: [
-        { status: "Processing" }, // one in-flight round first
+        { status: "Processing" }, // 先回一轮进行中
         { status: "Success", task: { content: { url: MEDIA_URL } } },
       ],
     });
@@ -370,17 +406,15 @@ describe("creation_generation worker over a fake vendor transport", () => {
       sleep: async () => {},
     });
 
-    // Attempt carries the provider receipt, the stable billing reference and
-    // the succeeded terminal state (billing itself is assembled at the C-005
-    // API layer: withCreditCharge resolves its ledger owner from the projects
-    // table, which a private scope does not have — see the task record).
+    // attempt 记下 provider 回执、稳定的计费引用与 succeeded 终态。计费本身由 API 层
+    // （C-005）拼装：`withCreditCharge` 要从 projects 表解析账本 owner，而私有 scope 没有项目。
     const attempt = attemptRow(db, ids.attemptId);
     expect(attempt.state).toBe("succeeded");
     expect(attempt.remoteJobId).toBe("job-h3-1");
     expect(attempt.billingReference).toBe(`creation:${ids.requestId}:${ids.attemptId}`);
     expect(requestRow(db, ids.requestId).state).toBe("succeeded");
 
-    // Output + immutable media version, materialized through the Data Root.
+    // 输出行 + 不可变媒体版本，经 Data Root 落盘。
     const outputs = outputRows(db, ids.requestId);
     expect(outputs).toHaveLength(1);
     expect(outputs[0]?.state).toBe("ready");
@@ -397,8 +431,8 @@ describe("creation_generation worker over a fake vendor transport", () => {
     expect(version?.mediaType).toBe("video/mp4");
     expect(version && existsSync(materializeForProvider(version.dataRef))).toBe(true);
 
-    // Event projection (D-025): accepted(request) → dispatching → queued →
-    // running → candidate → completed(attempt) → completed(request settle).
+    // 事件投影（D-025）：accepted(request) → dispatching → queued → running →
+    // candidate → completed(attempt) → completed(请求结算)。
     expect(eventTypes(db, "usr_1", ids.requestId)).toEqual([
       "accepted",
       "dispatching",
@@ -473,11 +507,11 @@ describe("creation_generation worker over a fake vendor transport", () => {
     const attempt = attemptRow(db, ids.attemptId);
     expect(attempt.state).toBe("acceptance_unknown");
     expect(attempt.remoteJobId).toBeNull();
-    // The request never leaves "accepted" — nothing was confirmed.
+    // 请求留在 accepted：没有任何被确认的回执。
     expect(requestRow(db, ids.requestId).state).toBe("accepted");
 
-    // A second execution (task retry, crash recovery) must NOT submit again:
-    // without a receipt nobody knows whether the vendor accepted the first call.
+    // 第二次执行（任务重试或崩溃恢复）绝不能再提交一次：
+    // 没有回执就无法知道厂商是否已经受理过第一次调用。
     await expect(
       runCreationGeneration(db, task, undefined, {
         fetchImpl: vendor.fetchImpl,
@@ -503,8 +537,7 @@ describe("creation_generation worker over a fake vendor transport", () => {
       profiles: SEEDANCE_GENERATION_PROFILES,
     });
     const task = createTaskRow(db, ids);
-    // First poll reports vendor-side cancelled; the confirmation poll then
-    // catches the completion that raced past the cancel marker.
+    // 首轮查询报厂商侧 cancelled；随后的确认查询截住了抢在取消标记之后的完成结果。
     const vendor = makeVendorFetch({
       pollSequence: [
         { status: "cancelled" },
@@ -518,10 +551,10 @@ describe("creation_generation worker over a fake vendor transport", () => {
       sleep: async () => {},
     });
 
-    // The attempt stays terminal-cancelled; the request is NOT resurrected.
+    // attempt 保持终态 cancelled，请求不被复活。
     expect(attemptRow(db, ids.attemptId).state).toBe("cancelled");
     expect(requestRow(db, ids.requestId).state).toBe("cancelled");
-    // ...but the late result is materialized as an unselected candidate.
+    // 但迟到的结果仍落成一行未选中的候选。
     const outputs = outputRows(db, ids.requestId);
     expect(outputs[0]?.state).toBe("ready");
     expect(outputs[0]?.lateResult).toBe(true);
@@ -540,19 +573,19 @@ describe("creation_generation worker over a fake vendor transport", () => {
       "candidate",
       "late_result",
     ]);
-    // Exactly one paid submit — the late path never re-dispatches.
+    // 付费提交只有一次：迟到路径不会重新派发。
     expect(vendor.calls.filter((call) => call.method === "POST")).toHaveLength(1);
     vi.unstubAllGlobals();
     db.$client.close();
   });
 });
 
-// ---------------------------------------------------------------------------
-// D-005 显式生成参数实际执行：seed 精确执行/冻结重放、fps 两分支、增强开关拒绝
-// ---------------------------------------------------------------------------
+// ── D-005 显式生成参数实际执行：seed 精确执行/冻结重放、fps 两分支、增强开关拒绝 ────────────────────────
 
-/** Video workflow with a reachable sampler seed input and a declared fps=30
- * CreateVideo node — the fake Comfy captures the queued graph for assertions. */
+/**
+ * 供 ComfyUI 用的视频工作流：带一个可注入的采样器 seed，以及一个声明了 fps=30 的
+ * `CreateVideo` 节点。假 ComfyUI 会把入队的 graph 留下来，断言就查这两个节点的 inputs。
+ */
 const COMFY_VIDEO_GRAPH = JSON.stringify({
   "14": { class_type: "CLIPTextEncode", inputs: { text: "old prompt" } },
   "8": { class_type: "KSampler", inputs: { seed: 1, steps: 20 } },
@@ -560,6 +593,12 @@ const COMFY_VIDEO_GRAPH = JSON.stringify({
   "110": { class_type: "SaveVideo", inputs: { video: ["130", 0] } },
 });
 
+/**
+ * ComfyUI 本地 provider 的 recipe；`seed` 缺省表示不指定，`frameRatePolicy` 决定 fps 取哪条分支。
+ *
+ * 与云端 recipe 的差别是分辨率字段走 `1080p`/`768P` 这类 provider 自己的取值，
+ * 断言只看采样器 seed 与 `CreateVideo` 的 fps。
+ */
 function comfyVideoRecipe(
   overrides: {
     seed?: number;
@@ -610,7 +649,7 @@ describe("D-005 显式生成参数实际执行（fake Comfy 捕获 graph）", ()
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  /** Fake Comfy capturing every queued graph body. */
+  /** 假 ComfyUI：把每次入队的 graph body 都记下来供断言。 */
   function stubComfyFetch(): void {
     vi.stubGlobal(
       "fetch",
@@ -649,6 +688,13 @@ describe("D-005 显式生成参数实际执行（fake Comfy 捕获 graph）", ()
     );
   }
 
+  /**
+   * 造 ComfyUI 的世界：provider 配置指向假域名，工作流表里放两个本地工作流 id，
+   * 再建一条私有的生成请求与对应任务。
+   *
+   * 两个工作流 id 只为让选择策略有候选，graph 内容相同；`clientRequestId` 由调用方给，
+   * 便于在同一次运行里区分多条请求。
+   */
   function seedComfyWorld(
     recipe: unknown,
     clientRequestId: string,
@@ -699,6 +745,7 @@ describe("D-005 显式生成参数实际执行（fake Comfy 捕获 graph）", ()
     return { db, ids, task };
   }
 
+  /** 从捕获的 graph 里按 `class_type` 找第一个节点，找不到返回 undefined 让断言报错。 */
   function capturedNode(
     graph: Record<string, { class_type: string; inputs: Record<string, unknown> }>,
     classType: string,
@@ -820,8 +867,7 @@ describe("worker registry keeps every legacy type plus creation_generation", () 
     } as unknown as TaskCenter;
     registerWorkers(db, recorder);
     expect([...registered.keys()].sort()).toEqual([...TaskType.options].sort());
-    // The new type joined the SAME registry — the legacy project dispatch
-    // surface is untouched.
+    // 新类型进的是同一个注册表，legacy 的项目派发面没有被动过。
     expect(registered.has("creation_generation")).toBe(true);
     for (const legacy of [
       "video_generation",

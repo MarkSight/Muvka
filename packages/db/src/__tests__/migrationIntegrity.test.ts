@@ -34,6 +34,21 @@ import {
  * 曾以未登记 journal 的孤儿身份（且与 0013 逐字节重复）躺在目录里，drizzle
  * regenerate 反复把 video_candidates 重新 diff 进来。这个 tripwire 保证
  * `drizzle-kit generate` 手滑再长出孤儿/重复迁移时 CI 立刻报红。
+ *
+ * 为何用文件清单与文本断言而非运行时断言：孤儿 `.sql`、重复的 NNNN 前缀、
+ * 缺 snapshot 都属于「仓库里多了或少了文件」的状态，只有列目录、读
+ * `_journal.json`、按 sha256 比对 `.sql` 内容才看得见；干净库上跑一遍 `migrate()`
+ * 不会因为目录里多出一个未登记的迁移文件而失败。
+ *
+ * 守护的契约：`packages/db/drizzle/` 下 journal 条目、`.sql` 与
+ * `meta/*_snapshot.json` 一一对应且 idx 前缀唯一；baseline 单独建齐全部业务表；
+ * 旧库（兼容钩子先建表、少登记迁移、18 条或 14 条旧迁移记录）经 `runMigrations`
+ * 调和后不重建表、不丢既有行，且调和幂等。
+ * 来源：20260706-schema压平与迁移基线化、20260708-server_error-旧库迁移不兼容、
+ * 2026-07-28-旧数据读取兼容回归（见 docs/fixlog/），以及 D-022。
+ * 对被扫描文件的要求：本测试只读 `packages/db/drizzle/**`，该目录是冻结文件
+ * （D-011），任何情况下不加注释、不改字节；新增迁移一律按 `drizzle-kit generate`
+ * 输出原样提交。
  */
 const drizzleDir = fileURLToPath(new URL("../../drizzle", import.meta.url));
 const temporaryFolders: string[] = [];
@@ -71,10 +86,10 @@ afterEach(() => {
 });
 
 /**
- * Counts the SQLite indexes on `table` that are unique over exactly `columns`
- * (ignoring column order). Inline UNIQUE constraints live as SQLite
- * auto-indexes, so a reconciliation that adds a second named index over a key
- * already covered by such a constraint shows up here as 2 instead of 1.
+ * 数出 `table` 上「唯一且列集合恰好等于 `columns`」的索引个数，列顺序不计。
+ *
+ * 内联 UNIQUE 约束在 SQLite 里落地为自动索引，所以「键已被约束覆盖、却又补了第二个
+ * 具名索引」的调和会在这里显示成 2 而不是 1——这正是 0009 调和必须避开的重复唯一约束。
  */
 function uniqueIndexCount(db: MarkArtLandDb, table: string, columns: readonly string[]): number {
   const indexes = db.$client.prepare(`PRAGMA index_list("${table}")`).all() as Array<{
@@ -313,8 +328,8 @@ describe("migration integrity", () => {
       VALUES ('legacy-project', 'legacy-user', '旧项目', 2, 2);
     `);
 
-    // Reproduce the shipped legacy state: compatibility hooks created the
-    // operation/production tables before Drizzle knew about migration 0009.
+    // 复现线上旧库状态：兼容钩子先建出 operation/production 系列表，
+    // 那时 Drizzle 还不知道 0009 的存在。
     ensureProductionRunSchema(db);
     ensureOperationNodeSchema(db);
     db.$client.exec(`
@@ -394,9 +409,8 @@ describe("migration integrity", () => {
         .get("legacy-operation"),
     ).toBe("legacy-key");
 
-    // Inline UNIQUE constraints in old compatibility tables use SQLite
-    // auto-indexes. Reconciliation must recognize those keys and must not add
-    // a second named index over the same columns.
+    // 旧兼容表里的内联 UNIQUE 约束在 SQLite 中表现为自动索引。调和必须认出这些键，
+    // 不得为同样的列再追加一个具名索引（否则同一唯一性约束会出现两份）。
     expect(uniqueIndexCount(db, "operation_command_receipts", ["project_id", "request_id"])).toBe(
       1,
     );

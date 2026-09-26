@@ -3,6 +3,18 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /**
+ * 取 `function <声明>` 之后到下一个顶层函数声明之前的源码。
+ *
+ * 用代码边界当锚点：注释里的分节线改措辞就会失配，而失配时 `indexOf` 返回 -1，
+ * `slice` 会一路取到文件末尾，断言会悄悄变宽。
+ */
+function functionSlice(source: string, declaration: string): string {
+  const start = source.indexOf(declaration);
+  const end = source.indexOf("\nfunction ", start + 1);
+  return source.slice(start, end === -1 ? undefined : end);
+}
+
+/**
  * T-E04-F05-014 视觉一致性守卫（资产与分支图）。
  *
  * 锁住 docs/designs/2026-09-25-视觉规范.md 里三条由页面自己负责的规则：
@@ -69,20 +81,14 @@ describe("T-E04-F05-014 §7.4 资产网格列宽来自 mediaGridMinColumn", () =
 
 describe("T-E04-F05-014 §5.1 资产卡 container 12 / 画框 inner 8", () => {
   it("asset card is a 12px container and never uses a forbidden radius", () => {
-    const card = source.slice(
-      source.indexOf("function AssetCard"),
-      source.indexOf("function StateChip"),
-    );
+    const card = functionSlice(source, "function AssetCard");
     expect(card).toContain("rounded-xl");
     expect(card).not.toMatch(/\brounded(?![-a-z])/);
     expect(card).not.toMatch(/\brounded-(?:sm|md|2xl|3xl)\b/);
   });
 
   it("keeps the in-card media frame at inner 8 via the shared rail", () => {
-    const card = source.slice(
-      source.indexOf("function AssetCard"),
-      source.indexOf("function StateChip"),
-    );
+    const card = functionSlice(source, "function AssetCard");
     // 唯一画框 owner 仍是 AdaptiveMediaRail → MediaPreview(frame="card")。
     expect(card).toContain("<AdaptiveMediaRail");
     const rail = readFileSync(

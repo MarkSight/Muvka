@@ -1,5 +1,23 @@
 "use client";
 
+/**
+ * 小说阶段的 owner 页面：以「设置 / 设定集 / 章节 / 事件」四个 sheet 串起从建稿到大纲、正文、事件确认的流程。
+ *
+ * 数据通道：查询 key 都由本文件持有，形如 `["novels"|"chapters"|"bible"|"tasks"|"events"|"chapter"|"novelMemory", projectId…]`；
+ * 生成中的文本订阅项目 layout 里 `GenerationStreamProvider` 打开的那条 SSE 通道，按 `bible:` / `outline:` /
+ * `chapter:` / `events:` 加主键订阅。流只用于实时预览，落库内容才是事实来源，流结束后按重新拉取的结果渲染。
+ * 边界：任务是否在跑要同时看 `["tasks", projectId]` 里的活动任务和业务行上的生成状态，不看流是否还开着；
+ * 事件确认到此为止，送去剧本由 `script` 页接手；本文件不自己开 EventSource，也不直接写库。
+ * 状态：loading（各 sheet 首次加载）、空态（无小说 / 无设定集 / 无章节）、操作错误横幅、生成中（按钮转圈加流式区）。
+ * 响应式：<768 单列；`sm` 起设定集表单两列；`lg` 起章节页分成 14rem 侧栏加列表两栏；章节表格 `min-w-[660px]`
+ * 靠外层容器横向滚动；侧栏章节排序依赖 HTML5 拖拽，触屏没有替代入口。
+ * 动画：只用 `animate-spin` / `animate-pulse`（`transform`/`opacity`），无 SVG 百分比变换，也未做
+ * `prefers-reduced-motion` 分支。
+ * 被 `novelEventsI18n.test.ts`、`progressiveLoading.test.ts`、`workflowAnchorWiring.test.tsx`、
+ * `resultVisualSystem.test.ts`、`EmptyState.test.tsx` 按源码文本扫描：`EventsSheet` 到文件末尾这段里，
+ * 注释不得出现 ASCII 引号包裹的英文指标表头；其余断言只要求代码里存在固定片段，注释不影响。
+ */
+
 import { useConfirm } from "@/components/ConfirmDialog";
 import { OutlineSidebar } from "@/components/OutlineSidebar";
 import { LoadingPanel } from "@/components/StageLoadingShell";
@@ -31,79 +49,114 @@ import { Loader2 } from "lucide-react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+/** 小说主表行；每个项目取其第一行（`novels.data.novels[0]`）作为当前小说。 */
 interface NovelRow {
   id: string;
   title: string;
+  /** `authored`（作者新建）或 `import`（导入成稿）；决定首个可用 sheet 是设定集还是章节。 */
   mode: string;
   idea: string;
   styleId: string;
   status: string;
+  /** 建稿参数，键名见 `NovelSetupSchema`：`chapterTargetWords` / `targetChapters` / `tone`。 */
   setup: Record<string, unknown>;
 }
 
+/** 故事设定集行；没生成过时接口返回 null，而不是空对象。 */
 interface BibleRow {
   novelId: string;
+  /** 结构化字段，按 `STRING_SECTIONS` / `LIST_SECTIONS` 编辑，另有 `characters` 数组。 */
   structured: Record<string, unknown>;
   content: string;
+  /** 生成状态，取值见 `GenerationState`；`queued`/`generating` 时页面改展示流式文本。 */
   state: string;
+  /** 上次失败原因，null = 没有失败。 */
   errorReason: string | null;
 }
 
+/** 章节列表行，来自 `/chapters?view=summary`，不含正文。 */
 interface ChapterRow {
   id: string;
+  /** 0 基序号，界面显示时加一。 */
   index: number;
   title: string;
+  /** 摘要视图不一定带正文；带回来时只作展开前的占位，正文以 `["chapter", projectId, id]` 为准。 */
   content?: string;
   outline: string;
   summary: string;
   wordCount: number;
+  /** 正文写作状态，取值见 `GenerationState`；活动状态只有 `queued`/`generating`。 */
   writeState: string;
+  /** 正文写作的失败原因，null = 没有失败。 */
   writeError: string | null;
+  /** 事件抽取状态，与 `writeState` 同一套取值。 */
   eventState: string;
   eventError: string | null;
 }
 
+/** 抽取出的改编事件行；`chapterTitle` 等章节信息由接口反范式带回。 */
 interface EventRow {
   id: string;
   chapterId: string;
   chapterTitle: string;
   chapterContent?: string;
+  /** 章节序号（0 基）与章内事件序号（0 基，取 `order`），两者都允许缺失。 */
   chapterIndex?: number;
   eventIndex?: number;
   characters: string[];
   coreEvent: string;
+  /** 0–10，与主线的关联强度。 */
   mainPlotRelevance: number;
+  /** 0–10，情节、人物与悬念的信息密度。 */
   informationDensity: number;
+  /** 事件时长的模型估计值，单位秒，不是渲染耗时。 */
   estimatedDurationSec: number;
+  /** 0–10，情绪强度。 */
   emotionalIntensity: number;
+  /** 0–10，改编价值，供保留/合并/删去的决策参考。 */
   adaptationValue: number;
+  /** 引用章节正文的字符区间 `[sourceStart, sourceEnd)`，null = 没有原文锚点。 */
   sourceStart: number | null;
   sourceEnd: number | null;
   sourceQuote: string;
+  /** `edited` 表示用户改过 `coreEvent` 而未经再次确认；两种已确认态都可送去剧本。 */
   confirmState: "pending" | "confirmed" | "edited" | "rejected";
+  /** 首次确认或编辑时由服务端写入的时间戳（ms），`unreject` 会清空；null = 没确认过。 */
   confirmedAt: number | null;
 }
 
+/** 长期记忆快照，由每章写完后的增量累加而来。 */
 interface MemoryRow {
   rollingSynopsis: string;
+  /** 累计的关键事实：`characters` 映射与开放线、伏笔、时间线、canon 四组列表。 */
   keyFacts: Record<string, unknown>;
+  /** 已并入记忆的最大章节序号（0 基）；-1 = 还没有章节并入。 */
   lastChapterIndex: number;
+  /** 最新一章结尾的原文，续写时用来保持语感与衔接。 */
   tail: string;
 }
 
 type Tab = "setup" | "bible" | "chapters" | "events";
 
+/** 从事件表跳到章节正文时要高亮的字符区间，下标对应 `EventRow.sourceStart/sourceEnd`。 */
 interface SourceFocus {
   chapterId: string;
   start: number;
   end: number;
 }
 
+/** 任务列表的轮询间隔，单位 ms；只在有活动任务时轮询，避免空转。 */
 const activeTasksRefetch = activeOnlyQueryRefetchInterval<{ tasks: TaskLike[] }>(
   1500,
   (data) => data?.tasks,
 );
 
+/**
+ * 该小说是否有正在跑的设定集生成任务。
+ *
+ * 只看 `story_bible_generation` + `relatedObject` 指向本小说，不看 payload；
+ * `novelId` 为空（小说还没建）时直接返回 false。
+ */
 function isStoryBibleTaskActive(tasks: TaskLike[], novelId: string | null | undefined): boolean {
   if (!novelId) return false;
   return isEquivalentTaskActive(tasks, {
@@ -112,6 +165,12 @@ function isStoryBibleTaskActive(tasks: TaskLike[], novelId: string | null | unde
   });
 }
 
+/**
+ * 该小说是否有活动的大纲生成任务，按 `append` 与 `count` 区分「新写」和「续写」两种提交。
+ *
+ * 调用方要传 `count` 才能匹配续写任务；`count` 为 undefined 时只按 `{ append }` 匹配，
+ * 用于「有没有任何新写大纲在跑」这类查询。
+ */
 function isChapterOutlineTaskActive(
   tasks: TaskLike[],
   novelId: string | null | undefined,
@@ -126,6 +185,7 @@ function isChapterOutlineTaskActive(
   });
 }
 
+/** 该小说是否有任意活动的大纲任务，忽略 `append`/`count`；用于「大纲写入中」的全局禁用。 */
 function isAnyChapterOutlineTaskActive(
   tasks: TaskLike[],
   novelId: string | null | undefined,
@@ -140,6 +200,7 @@ function isAnyChapterOutlineTaskActive(
   );
 }
 
+/** 指定章节是否有活动的正文写作任务。 */
 function isChapterWritingTaskActive(tasks: TaskLike[], chapterId: string): boolean {
   return isEquivalentTaskActive(tasks, {
     type: "chapter_writing",
@@ -147,10 +208,12 @@ function isChapterWritingTaskActive(tasks: TaskLike[], chapterId: string): boole
   });
 }
 
+/** 是否有任意章节在写正文；章节列表的整组写作按钮据此禁用，避免同时写多章。 */
 function isAnyChapterWritingTaskActive(tasks: TaskLike[]): boolean {
   return tasks.some((task) => isActiveTask(task) && task.type === "chapter_writing");
 }
 
+/** 指定章节是否有活动的事件抽取任务。 */
 function isChapterEventExtractionTaskActive(tasks: TaskLike[], chapterId: string): boolean {
   return isEquivalentTaskActive(tasks, {
     type: "chapter_event_extraction",
@@ -158,6 +221,12 @@ function isChapterEventExtractionTaskActive(tasks: TaskLike[], chapterId: string
   });
 }
 
+/**
+ * 小说阶段的路由组件：拉取项目级查询、按 URL 锚点选择 sheet，并把数据分发给四个 sheet。
+ *
+ * 查询都挂 `projectId`，切项目时 React Query 自动按 key 隔离；`[projectId]` 变化会重建 hooks，
+ * 不做手动清理。自动落位只在用户没手动切过 tab 时生效（见下面的 `userTabRef`）。
+ */
 export default function NovelPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
@@ -167,6 +236,8 @@ export default function NovelPage() {
   const requestedChapter =
     searchParams.get("objectKind") === "chapter" ? searchParams.get("objectId") : null;
   const userTabRef = useRef(false);
+  // URL 里带章节锚点（工作流跳转过来）时直接落到章节页，并记为「用户已表态」，
+  // 免得随后的自动落位把 tab 抢回去。
   useEffect(() => {
     if (requestedChapter) {
       userTabRef.current = true;
@@ -178,6 +249,7 @@ export default function NovelPage() {
     setTab(next);
   };
   const [sourceFocus, setSourceFocus] = useState<SourceFocus | null>(null);
+  /** 按 key 前缀失效项目级查询，key 的第二段固定是 `projectId`。 */
   const invalidate = (key: string) => queryClient.invalidateQueries({ queryKey: [key, projectId] });
 
   const novels = useQuery({
@@ -190,6 +262,7 @@ export default function NovelPage() {
     queryKey: ["chapters", projectId],
     queryFn: () =>
       api<{ chapters: ChapterRow[] }>(`/api/projects/${projectId}/chapters?view=summary`),
+    // 列表页要看到章节写作/抽取的进度，所以只要还有活动状态就每 2000ms 拉一次。
     refetchInterval: activeOnlyQueryRefetchInterval<{ chapters: ChapterRow[] }>(
       2000,
       (data) => data?.chapters,
@@ -212,19 +285,18 @@ export default function NovelPage() {
   const events = useQuery({
     queryKey: ["events", projectId],
     queryFn: () => api<{ events: EventRow[] }>(`/api/projects/${projectId}/events`),
+    // 事件表数据量大且只在事件页用，切到该 tab 才拉。
     enabled: tab === "events",
   });
 
   const hasNovel = !!novel;
   const hasChapters = (chapters.data?.chapters.length ?? 0) > 0;
   const hasBible = !!bible.data?.bible;
-  // Writing/extending is available once a novel can be guided by a bible:
-  // authored novels always, imported novels once a bible has been generated.
+  // 有设定集可依才能写正文：作者新建的小说始终可写，导入的小说要先生成设定集。
   const canWrite = novel?.mode === "authored" || hasBible;
   const taskRows = tasks.data?.tasks ?? [];
 
-  // Land on the most useful sheet once the data is known,
-  // but never override a tab the user manually selected.
+  // 拿到数据后落到最有用的 sheet；用户手动切过 tab 就不再覆盖。
   useEffect(() => {
     if (!novels.data || userTabRef.current) return;
     if (!hasNovel) setTab("setup");
@@ -315,21 +387,29 @@ export default function NovelPage() {
   );
 }
 
-/* 鈹€鈹€ Setup sheet 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
+// ── 设置 ─────────────────────────────────────────────────────────────────────
 
+/**
+ * 「设置」sheet：已经有小说就只读展示建稿参数，没有则提供「作者新建」和「导入成稿」两种建稿表单。
+ *
+ * 两种模式打的是同一个 `POST /novel`，只用 `mode` 区分；成功后由父组件失效 `["novels", projectId]`。
+ * 建稿是一次性动作，没有编辑入口，所以这里不需要确认弹窗。
+ */
 function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: () => void }) {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const [mode, setMode] = useState<"authored" | "import">("authored");
 
-  // Authoring fields
+  // 作者新建用的字段
   const [title, setTitle] = useState("");
   const [idea, setIdea] = useState("");
+  /** 每章目标字数，作为 `setup.chapterTargetWords` 提交。 */
   const [words, setWords] = useState(2000);
+  /** 目标章节数，作为 `setup.targetChapters` 提交；只是大纲规划的目标，不是硬上限。 */
   const [total, setTotal] = useState(12);
   const [tone, setTone] = useState("");
 
-  // Import fields
+  // 导入成稿用的字段
   const [importText, setImportText] = useState("");
 
   const createAuthored = useMutation({
@@ -359,6 +439,7 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
     return (
       <div className="panel space-y-2 p-4 text-sm">
         <Row label={t.novelTitle}>
+          {/* 未命名小说在库里存的是哨兵值，展示时换成字典文案。 */}
           {novel.title === UNTITLED_NOVEL ? t.untitledNovel : novel.title}
         </Row>
         <Row label={t.novelMode}>{novel.mode === "authored" ? t.authorNew : t.importExisting}</Row>
@@ -472,10 +553,10 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
   );
 }
 
-/* Settings (Bible) sheet */
+// ── 设定集 ────────────────────────────────────────────────────────────────────
 
-// [structuredKey, i18nKey, wide]: short fields share a 2-col row; wide ones
-// (world/lore/plot/synopsis) span the full width with a taller box.
+// 元组含义 `[structuredKey, i18nKey, wide]`：`wide` 为 true 的字段（世界、设定、主线、梗概）
+// 占满整行并用更高的输入框；其余短字段两列并排。改动时同步 `StoryBibleSchema` 的字段名。
 const STRING_SECTIONS: [string, string, boolean][] = [
   ["genre", "bibleGenre", false],
   ["premise", "biblePremise", false],
@@ -488,11 +569,18 @@ const STRING_SECTIONS: [string, string, boolean][] = [
   ["mainPlot", "bibleMainPlot", true],
   ["synopsis", "bibleSynopsis", true],
 ];
+/** 同样是 `[structuredKey, i18nKey]`，按「一行一条」的文本域编辑，读写时用换行切分数组。 */
 const LIST_SECTIONS: [string, string][] = [
   ["factions", "bibleFactions"],
   ["characterArcs", "bibleCharacterArcs"],
 ];
 
+/**
+ * 随内容自动增高的文本域：只把 `rows` 交给 `estimateTextareaRows` 估算，不监听输入高度。
+ *
+ * `className` 会拼在固定样式之后，调用方可以用它覆盖字号；`rows` 与 `value` 由本组件接管，
+ * 传入也会被覆盖。
+ */
 function AutoGrowTextarea({
   value,
   minRows,
@@ -514,6 +602,14 @@ function AutoGrowTextarea({
   );
 }
 
+/**
+ * 「设定集」sheet：展示/编辑 `structured`，生成新设定集，或从设定集直接生成章节大纲。
+ *
+ * 三种空态：没有小说（交给 `EmptyState` 引导去设置页）、有小说但没设定集（只给一个生成按钮）、
+ * 有设定集（可编辑表单）。编辑的是本地 `draft`，只有点保存才整体 PUT 覆盖。
+ * 生成中的文本来自 `bible:{novelId}` 流：流在跑时表单整块换成流式区域；`bibleActive` 期间保存、
+ * 重新生成与生成大纲三个按钮都禁用。
+ */
 function BibleSheet({
   projectId,
   bible,
@@ -529,7 +625,7 @@ function BibleSheet({
   novelId: string | null;
   tasks: TaskLike[];
   onChanged: () => void;
-  /** Empty-state CTA: hand the user to the tab that can actually import a novel. */
+  /** 空态主按钮：把用户带到能真正导入小说的 sheet。 */
   onOpenSetup: () => void;
 }) {
   const { t } = useI18n();
@@ -538,7 +634,8 @@ function BibleSheet({
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const bibleStream = useGenerationStream(novelId ? `bible:${novelId}` : null);
 
-  // Sync the editable draft whenever a fresh bible arrives.
+  // 每次 bible 数据对象变化都重置草稿（生成期间 2s 轮询也会触发）；
+  // 生成中表单不渲染，所以正常流程下不会冲掉用户正在编辑的内容。
   useEffect(() => {
     if (bible) setDraft(bible.structured ?? {});
   }, [bible]);
@@ -585,8 +682,8 @@ function BibleSheet({
       />
     );
   }
-  // No bible yet (e.g. an imported novel, or before first generation): offer
-  // to generate one. For imported novels it is derived from the manuscript.
+  // 还没有设定集（例如刚导入的小说，或首次生成之前）：在这里提供生成入口；
+  // 导入的小说会以已导入的稿件为依据反推设定集。
   if (!bible) {
     const generateState = taskButtonState({
       label: t.generateBible,
@@ -617,6 +714,7 @@ function BibleSheet({
 
   const setField = (key: string, value: unknown) => setDraft((prev) => ({ ...prev, [key]: value }));
 
+  /** 角色是对象数组，这里按下标整表替换；下标对应渲染时的顺序，不持久化成标识。 */
   const characters: Record<string, unknown>[] = Array.isArray(draft.characters)
     ? (draft.characters as Record<string, unknown>[])
     : [];
@@ -625,6 +723,7 @@ function BibleSheet({
       "characters",
       characters.map((c, idx) => (idx === i ? { ...c, [key]: val } : c)),
     );
+  /** 新增的角色四个字段都空着，服务端 `StoryBibleCharacterSchema` 要求非空，保存前要填。 */
   const addChar = () =>
     setField("characters", [...characters, { name: "", role: "", bio: "", arc: "" }]);
   const removeChar = (i: number) =>
@@ -633,8 +732,10 @@ function BibleSheet({
       characters.filter((_, idx) => idx !== i),
     );
 
+  // 生成中的判定合并两处来源：行上的状态字段与任务队列，任一在跑都算忙。
   const bibleActive =
     isActiveGenerationState(bible.state) || isStoryBibleTaskActive(tasks, novelId);
+  // 这里指的是「新写大纲」，提交的 payload 只有 `{ append: false }`，所以不传 count 匹配。
   const outlineActive = isChapterOutlineTaskActive(tasks, novelId, false);
   const regenerateState = taskButtonState({
     label: t.regenerateBible,
@@ -665,8 +766,7 @@ function BibleSheet({
           className="btn"
           disabled={regenerateState.disabled}
           onClick={async () => {
-            // A bible already exists here, so regenerating overwrites the
-            // current (possibly hand-edited) one — confirm first.
+            // 重新生成会覆盖当前这份设定集（含手工改动），所以先确认。
             if (!(await confirm(t.regenerateConfirm))) return;
             regen.mutate();
           }}
@@ -797,8 +897,15 @@ function BibleSheet({
   );
 }
 
-/* 鈹€鈹€ Chapters sheet 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
+// ── 章节 ─────────────────────────────────────────────────────────────────────
 
+/**
+ * 「章节」sheet：章节表格、单章/整本写作、换路重写、续写大纲，以及事件抽取的入口。
+ *
+ * 写正文与抽事件都会建任务，成功提交后失效 `["chapters", projectId]`、`["chapter", projectId]`
+ * 和任务列表，实际文本由 worker 落库后再拉取；URL 带章节锚点时会自动展开该章并滚动到可见区。
+ * 展开某一章才渲染 `ChapterContent`（按需拉正文）和 `ChapterEventsStream`（订阅该章的流）。
+ */
 function ChaptersSheet({
   projectId,
   chapters,
@@ -811,8 +918,10 @@ function ChaptersSheet({
   projectId: string;
   chapters: ChapterRow[];
   canWrite: boolean;
+  /** 小说 id：没有小说时为空，流订阅与大纲任务判定都要先过这一关。 */
   novelId: string | null;
   tasks: TaskLike[];
+  /** 从事件表跳转过来的高亮区间；命中某章时自动展开。 */
   sourceFocus: SourceFocus | null;
   onChanged: () => void;
 }) {
@@ -820,11 +929,13 @@ function ChaptersSheet({
   const { confirm, dialog } = useConfirm();
   const { setAnchor } = useWorkflowAnchor(projectId);
   const queryClient = useQueryClient();
+  /** 勾选待抽取事件的章节 id；章节重排后仍按 id 保留。 */
   const [selected, setSelected] = useState<string[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const searchParams = useSearchParams();
   const requestedChapter =
     searchParams.get("objectKind") === "chapter" ? searchParams.get("objectId") : null;
+  // 每个锚点只应用一次：列表刷新（章节轮询）不能把用户手动收起的章节又展开。
   const appliedChapter = useRef<string | null>(null);
   useEffect(() => {
     if (
@@ -838,10 +949,11 @@ function ChaptersSheet({
     }
   }, [requestedChapter, chapters]);
   const [showMemory, setShowMemory] = useState(false);
+  /** 续写章节数，对应 `POST /novel/outline` 的 `count`，最小 1。 */
   const [extendN, setExtendN] = useState(6);
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const outlineStream = useGenerationStream(novelId ? `outline:${novelId}` : null);
-  // The chapter currently being reworked + its (optional) guidance note.
+  // 正在「换路重写」的章节 id 与它的可填写作要求。
   const [reworkId, setReworkId] = useState<string | null>(null);
   const [reworkText, setReworkText] = useState("");
 
@@ -880,7 +992,7 @@ function ChaptersSheet({
     },
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
-  // Fresh outline: the first step before any chapter can be written.
+  // 全新大纲：写出任何一章之前必须先有它，所以空章节时把它作为第一步。
   const outline = useMutation({
     mutationFn: () =>
       api(`/api/projects/${projectId}/novel/outline`, {
@@ -907,6 +1019,8 @@ function ChaptersSheet({
     },
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
+  // 抽取前要查一遍是否已有已确认事件，用来决定要不要弹覆盖确认；
+  // key 里多带一段后缀，避免和事件 sheet 的主查询互相失效。
   const existingEvents = useQuery({
     queryKey: ["events", projectId, "chapter-confirmation"],
     queryFn: () =>
@@ -914,12 +1028,14 @@ function ChaptersSheet({
         `/api/projects/${projectId}/events`,
       ),
   });
+  // 「写下一章」和行内单章写作都只认这一章：第一个 idle 或 failed 的章节。
   const nextWritableId =
     chapters.find((chapter) => chapter.writeState === "idle" || chapter.writeState === "failed")
       ?.id ?? null;
   const writingActive =
     isAnyChapterWritingTaskActive(tasks) ||
     chapters.some((chapter) => isActiveGenerationState(chapter.writeState));
+  // 已有抽取任务在跑的章节不重复提交；全部在跑时按钮显示为忙碌而非禁用。
   const selectedReadyForExtraction = selected.filter(
     (id) => !isChapterEventExtractionTaskActive(tasks, id),
   );
@@ -928,8 +1044,7 @@ function ChaptersSheet({
     selectedReadyForExtraction.length === 0 &&
     selected.some((id) => isChapterEventExtractionTaskActive(tasks, id));
 
-  // No chapters yet: writing has nothing to act on, so surface the actual
-  // first step: generate the chapter outline right here instead of a dead end.
+  // 还没有章节：写作无从下手，直接把真正的第一步（生成大纲）摆在这里，而不是给一个死胡同。
   if (chapters.length === 0) {
     const outlineState = taskButtonState({
       label: t.generateOutline,
@@ -1042,10 +1157,12 @@ function ChaptersSheet({
           className="btn ml-auto"
           disabled={extractState.disabled}
           onClick={async () => {
+            // 抽取会把该章已有事件整章替换（含用户确认或编辑过的），所以有已确认事件时先弹确认。
             const hasConfirmedEvent = (existingEvents.data?.events ?? []).some(
               (event) => event.confirmState === "confirmed" || event.confirmState === "edited",
             );
             if (hasConfirmedEvent && !(await confirm(t.regenerateConfirm))) return;
+            // 只提交还没有抽取任务在跑的章节，避免重复建任务。
             extract.mutate(selectedReadyForExtraction);
           }}
         >
@@ -1061,12 +1178,14 @@ function ChaptersSheet({
       )}
 
       <WorkspaceAuxiliary panel="context">
+        {/* 记忆面板只在展开时挂载并拉取，收起后卸载；portal 到项目壳的 context 槽位。 */}
         <details onToggle={(event) => setShowMemory(event.currentTarget.open)}>
           <summary className="cursor-pointer text-sm">{t.storyMemory}</summary>
           {showMemory && <MemoryPanel projectId={projectId} />}
         </details>
       </WorkspaceAuxiliary>
 
+      {/* 大纲是流式产出的条目列表，只在真有流时占位，避免和下面的章节表抢空间。 */}
       {isStreaming(outlineStream) && (
         <div className="panel result-surface p-3">
           <StreamingItemList
@@ -1097,6 +1216,8 @@ function ChaptersSheet({
             setOpen(open === chapterId ? null : chapterId);
           }}
           onReorder={(orderedChapterIds) => {
+            // 后端要求提交该小说的全部章节 id（数量不符会 400），侧栏回传的正是完整顺序；
+            // 失败只提示，不本地重排，避免界面顺序和库里的 `index` 不一致。
             void api(`/api/projects/${projectId}/novel/chapters/reorder`, {
               method: "POST",
               json: { orderedChapterIds },
@@ -1144,6 +1265,7 @@ function ChaptersSheet({
                       aria-label={c.title}
                       className="w-4 shrink-0"
                       checked={selected.includes(c.id)}
+                      // 抽取任务在跑的章节不能改勾选，否则提交集合和任务对不上。
                       disabled={chapterExtractionActive}
                       onChange={(e) =>
                         setSelected((prev) =>
@@ -1151,11 +1273,13 @@ function ChaptersSheet({
                         )
                       }
                     />
+                    {/* 序号在界面上一律显示为 1 基。 */}
                     <span className="w-10 text-fg-subtle">#{c.index + 1}</span>
                     <button
                       type="button"
                       className="min-w-0 flex-1 truncate text-left text-fg hover:text-fg-heading"
                       onClick={() => {
+                        // 点标题同时写工作流锚点并把该章切为展开/收起。
                         setAnchor({ stageId: "novel", objectKind: "chapter", objectId: c.id });
                         setOpen(open === c.id ? null : c.id);
                       }}
@@ -1174,6 +1298,8 @@ function ChaptersSheet({
                       <StateChip state={c.eventState} error={c.eventError} showSpinner />
                     </span>
                     {canWrite &&
+                      // 已写完的章节给「换路重写」（可填要求），其余章节按顺序写：
+                      // 只有第一个 idle/failed 章节的按钮可点，避免跳章。
                       (c.writeState === "succeeded" ? (
                         <button
                           type="button"
@@ -1230,6 +1356,7 @@ function ChaptersSheet({
                           {c.outline}
                         </p>
                       )}
+                      {/* 正文与本章事件流都只在展开时挂载：没展开的章节不拉正文、不订阅流。 */}
                       <ChapterContent
                         projectId={projectId}
                         chapterId={c.id}
@@ -1250,7 +1377,11 @@ function ChaptersSheet({
   );
 }
 
-/** Incremental reveal of adaptation events as the extraction worker streams. */
+/**
+ * 展开章节时显示本章事件抽取的实时条目；没有活动流时什么也不渲染。
+ *
+ * 只订阅 `events:{chapterId}`，不拉数据库；抽取完成后由父组件的失效逻辑刷新真正的事件列表。
+ */
 function ChapterEventsStream({ chapterId }: { chapterId: string }) {
   const stream = useGenerationStream(`events:${chapterId}`);
   if (!isStreaming(stream)) return null;
@@ -1263,6 +1394,7 @@ function ChapterEventsStream({ chapterId }: { chapterId: string }) {
           <div>
             <span className="text-fg">{row.coreEvent}</span>
             {row.characters && row.characters.length > 0 && (
+              // 流里的角色名用顿号连接，是中文排版习惯，不走 i18n。
               <span className="text-fg-subtle"> （{row.characters.join("、")}）</span>
             )}
           </div>
@@ -1272,6 +1404,12 @@ function ChapterEventsStream({ chapterId }: { chapterId: string }) {
   );
 }
 
+/**
+ * 单章正文的取值顺序：`chapter:{chapterId}` 流 → 拉到的数据库正文 → 列表行里的 `fallback`；都没有就显示 `-`。
+ *
+ * `staleTime` 取 5 分钟：正文只在重写时变化，展开、收起、切回同一章都不必反复拉取。
+ * 有高亮锚点时滚动的是整段正文容器（不是 `<mark>`），要等正文到位才能滚，所以放在 effect 里。
+ */
 function ChapterContent({
   projectId,
   chapterId,
@@ -1296,8 +1434,7 @@ function ChapterContent({
     if (!sourceFocus || !contentRef.current || !content) return;
     contentRef.current.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [content, sourceFocus]);
-  // While the worker streams prose, show it live (read-only) instead of the
-  // stale/empty committed content; settle back to committed text on completion.
+  // worker 正在输出时直接展示流（只读），别让用户看到过期或空的已提交正文；流结束后回到已提交文本。
   if (isStreaming(stream)) {
     return <StreamingTextView text={stream?.text ?? ""} className="text-sm" plain />;
   }
@@ -1315,6 +1452,11 @@ function ChapterContent({
   );
 }
 
+/**
+ * 把正文按高亮区间切成三段渲染，中间那段包在 `<mark data-source-highlight>` 里。
+ *
+ * 下标来自事件表，正文重写后不保证仍在范围内，这里按正文长度夹取；区间语义是 `[start, end)`。
+ */
 function renderSourceFocus(content: string, focus: SourceFocus | null) {
   if (!focus) return content;
   const start = Math.max(0, Math.min(content.length, focus.start));
@@ -1333,6 +1475,12 @@ function renderSourceFocus(content: string, focus: SourceFocus | null) {
   );
 }
 
+/**
+ * 「故事记忆」面板：只读展示长期记忆快照，没有记忆时显示一个占位符。
+ *
+ * 数据由每章写完后的增量累加而成，本面板不提供编辑；`keyFacts` 的键以
+ * `ChapterMemoryDeltaSchema` 为准，缺哪个就少渲染哪一组。
+ */
 function MemoryPanel({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const memory = useQuery({
@@ -1393,8 +1541,16 @@ function MemoryPanel({ projectId }: { projectId: string }) {
   );
 }
 
-/* 鈹€鈹€ Events sheet 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
+// ── 事件 ─────────────────────────────────────────────────────────────────────
 
+/**
+ * 「事件」sheet：逐条或批量确认、驳回抽取出来的改编事件，并把已确认（含编辑过）的事件送去剧本页。
+ *
+ * 勾选状态记的是「反选项」而不是选中项：新抽出来的 pending 事件默认全选，不必在数据加载后同步 id。
+ * 每条动作都是 PATCH 完立即失效 `["events", projectId]`，不做乐观更新；这一层没有 catch，
+ * 失败会变成未处理的 Promise rejection，页面上看不到提示。
+ * 「跳到原文」用 `evaluateSourceAnchor` 校验区间：有效才跳，陈旧但只有一个匹配时用建议区间。
+ */
 function EventsSheet({
   projectId,
   events,
@@ -1402,6 +1558,7 @@ function EventsSheet({
 }: {
   projectId: string;
   events: EventRow[];
+  /** 跳到章节本体并高亮一段；由父组件切到章节 sheet 完成跳转。 */
   onSourceFocus: (focus: SourceFocus) => void;
 }) {
   const { t } = useI18n();
@@ -1410,8 +1567,7 @@ function EventsSheet({
   const [message, setMessage] = useState<string | null>(null);
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [editedCoreEvent, setEditedCoreEvent] = useState("");
-  // Tracks opt-outs rather than opt-ins so newly extracted pending events
-  // default to selected without needing to sync ids into state on load.
+  // 记反选项而不是选中项，这样新抽出来的 pending 事件默认选中，不必在加载时同步 id。
   const [deselectedIds, setDeselectedIds] = useState<Set<string>>(new Set());
   const [confirmingAll, setConfirmingAll] = useState(false);
 
@@ -1432,9 +1588,15 @@ function EventsSheet({
   }
 
   function toggleSelectAll() {
+    // 全选就是清空反选项；全不选就是把当前所有 pending 都记成反选。
     setDeselectedIds(allPendingSelected ? new Set(pendingIds) : new Set());
   }
 
+  /**
+   * 逐条提交确认，等全部完成再清空勾选；`confirmingAll` 期间按钮禁用，避免重复提交。
+   *
+   * 某一条失败不会撤回其他条已提交的请求，因此成功的那部分不会回滚。
+   */
   async function confirmSelectedEvents() {
     if (selectedPendingIds.length === 0) return;
     setConfirmingAll(true);
@@ -1446,6 +1608,11 @@ function EventsSheet({
     }
   }
 
+  /**
+   * 对单个事件提交动作并立即重新拉取事件表。
+   *
+   * 成功后清掉本行的编辑态；失败时异常直接向上抛（调用处不 catch），编辑态保留。
+   */
   async function updateEvent(
     eventId: string,
     action: "confirm" | "reject" | "unreject" | "edit",
@@ -1459,6 +1626,11 @@ function EventsSheet({
     setEditingEventId(null);
   }
 
+  /**
+   * 校验事件上的原文区间并把高亮请求交给父组件。
+   *
+   * 区间缺失或对不上时只更新提示文案，不跳转；`stale` 且唯一匹配时用匹配位置跳过去。
+   */
   function showSource(event: EventRow) {
     const result = evaluateSourceAnchor(
       event.chapterContent ?? "",
@@ -1488,6 +1660,11 @@ function EventsSheet({
     }
   }
 
+  /**
+   * 跳到剧本页并把「只看已确认事件」的意图带在 URL 上；还没确认的 pending 事件存在时先弹确认。
+   *
+   * 这里用的是浏览器原生 `confirm`（本组件没有接 `useConfirm`），跳转本身不改动事件数据。
+   */
   async function sendConfirmedEventsToScript() {
     const pending = events.filter((event) => event.confirmState === "pending");
     if (pending.length > 0 && !(await confirm(t.sendPendingConfirm))) return;
@@ -1526,11 +1703,13 @@ function EventsSheet({
         </div>
       </div>
       {message && <output className="text-xs text-fg-subtle">{message}</output>}
+      {/* 表格外层负责横向滚动：列多，窄屏靠它兜住，不折行。 */}
       <div className="panel result-surface result-structured overflow-x-auto">
         <table className="compact-table w-full text-left text-xs">
           <thead className="text-fg-subtle">
             <tr>
               <th className="px-3 py-2 font-medium" aria-label={t.eventSelectAll} />
+              {/* 表头全部来自字典（`eventCore` 等），不得改成硬编码文案；列顺序要与下面的单元格一致。 */}
               {[
                 t.chapters,
                 t.events,
@@ -1553,6 +1732,7 @@ function EventsSheet({
             {events.map((event) => (
               <tr key={event.id}>
                 <td className="px-3 py-2">
+                  {/* 只有待确认的行可勾选；已确认/已驳回的行不放勾选框。 */}
                   {event.confirmState === "pending" && (
                     <input
                       type="checkbox"
@@ -1640,6 +1820,7 @@ function EventsSheet({
                         {t.eventReject}
                       </button>
                     )}
+                    {/* 驳回后的「恢复」实际是把状态改回 pending（服务端的 `unreject`）。 */}
                     {event.confirmState === "rejected" && (
                       <button
                         type="button"
@@ -1652,6 +1833,7 @@ function EventsSheet({
                     <button
                       type="button"
                       className="btn-ghost btn-xs"
+                      // 没有原文区间就没法定位，直接禁用。
                       disabled={event.sourceStart === null || event.sourceEnd === null}
                       onClick={() => showSource(event)}
                     >
@@ -1663,6 +1845,7 @@ function EventsSheet({
             ))}
             {events.length === 0 && (
               <tr>
+                {/* 表头 10 列 + 勾选列 = 11。 */}
                 <td colSpan={11} className="px-3 py-6 text-center text-fg-subtle">
                   {t.empty}
                 </td>
@@ -1675,8 +1858,9 @@ function EventsSheet({
   );
 }
 
-/* 鈹€鈹€ shared bits 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€ */
+// ── 共享部分 ───────────────────────────────────────────────────────────────────
 
+/** 设置页的只读「标签 + 值」行，标签列固定 7rem 宽。 */
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex gap-3">

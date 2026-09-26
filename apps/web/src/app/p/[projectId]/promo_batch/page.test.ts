@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
+import { stripComments } from "@/lib/stripComments";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,6 +50,10 @@ const { DEFAULT_PROMO_LOOP_RECIPE, detectVariantAxisConflict, validatePromoLoopR
   PromoBatchPage;
 
 const pageSource = readFileSync(fileURLToPath(new URL("./page.tsx", import.meta.url)), "utf8");
+
+// 断言查的是源码里的硬编码中文文案，不是注释。注释按 D-002 用中文写，
+// 所以先剥注释再匹配；字符串字面量原样保留，硬编码文案仍然会被抓到。
+const pageSourceWithoutComments = stripComments(pageSource);
 
 function task(overrides: Record<string, unknown>) {
   return {
@@ -254,7 +259,7 @@ describe("promo_batch page skeleton", () => {
     expect(pageSource).toContain("loading");
     expect(pageSource).toContain("permission_denied");
     expect(pageSource).toContain("t.promoBatchPageTitle");
-    expect(pageSource).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(pageSourceWithoutComments).not.toMatch(/[\u4e00-\u9fff]/);
   });
 
   it("uses the frozen loop defaults without embedding prompt templates", () => {

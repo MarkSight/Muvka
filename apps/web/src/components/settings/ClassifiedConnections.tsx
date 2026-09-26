@@ -1,5 +1,29 @@
 "use client";
 
+/**
+ * 设置页「模型服务」界面的 owner：四个等权类别页签、搜索与状态过滤、「我的连接」与折叠的预设区，
+ * 以及添加 / 编辑抽屉。
+ *
+ * 数据通道：分类数据来自 {@link useConnectionsQuery}（`/api/me/providers` GET），派生规则在
+ * `apiConnectionsModel`；本组件自己只发写请求并失效 query 缓存。模型发现与默认模型选择分别交给
+ * `ConnectionModels`、`PersonalConnectionModels`，这里不拼模型接口。
+ * 边界：任何用户（含 admin）在这页只管理一个范围——自己的个人连接；系统层连接的配置属于
+ * `/api/providers/*` 那套管理界面。内置连接只能清空配置，不能删除。
+ * 不变量：
+ *   1. 类别页签互不串行，页签名上的数字是已配置的连接数，不是模型数；
+ *   2. 模型与凭证解析没有项目级层：模型是全局默认绑定 → 首个启用 provider，凭证是
+ *      个人连接 → 系统连接；不得再引入隐藏层，见
+ *      docs/fixlog/20260622-模型解析折叠为单一全局默认.md；
+ *   3. 密钥只在编辑表单里以服务端掩码形态出现，本组件拿不到明文，也不缓存明文。
+ * 渲染状态：loading（骨架屏）、error（加载失败加重试）、empty（空类别与空搜索结果两种文案）、
+ *   draft（声明了类别但还没有模型）都有；没有 permission_denied 态，范围本来就是本人。
+ * 响应式：只用 Tailwind 默认断点，没有自定义 media query。页签行、过滤行、卡片头部靠
+ *   `flex-wrap` 在窄屏折行；抽屉 `max-w-md` + `max-h-[90vh]` 内部滚动。没有触控专有分支。
+ * 动画：只有校验 toast 的 CSS 淡出；`prefers-reduced-motion` 下 globals.css 会关掉该动画，
+ *   此时 toast 的移除完全靠这里的 5 秒定时器。`animate-pulse` / `animate-spin` 只用于加载指示，
+ *   不在 globals.css 的减少动态块里（该块只覆盖侧栏过渡与 toast）。
+ */
+
 import { useConfirm } from "@/components/ConfirmDialog";
 import { api, requestJson } from "@/lib/api";
 import { commerceText } from "@/lib/i18n/commerce";
@@ -36,14 +60,11 @@ import {
 import { providerInputAttributes } from "./providerInputState";
 
 /**
- * D-001 classified connection view: four equal-weight category tabs, a search
- * and status filter, "my connections" and a collapsed preset area, with an
- * add/edit drawer.
+ * 分类连接视图的主体：页签切类别，过滤行收窄，已配置的连接排在前面，未配置的作为预设另起一段，
+ * 添加与编辑都走抽屉。
  *
- * Scope rules this component must not break: every user — admin included —
- * manages exactly one scope, their own personal connections; a category tab
- * only ever shows that category's rows; a built-in connection can only be
- * cleared, never deleted.
+ * 几条不能破的范围规则：每个用户（含 admin）只管自己那份个人连接；页签只显示该类别自己的行；
+ * 内置连接只能清空配置，不能删除。
  */
 export function ClassifiedConnections() {
   const { t, locale } = useI18n();
@@ -67,7 +88,7 @@ export function ClassifiedConnections() {
   const filtered = search.trim().length > 0 || status !== "all";
 
   if (!data && query.isLoading) {
-    // Loading skeleton — never a blank panel (D-009).
+    // 加载态给骨架屏，不出现空白面板（D-009）。
     return (
       <div className="space-y-3">
         <div className="h-9 w-64 animate-pulse rounded-lg bg-surface/60" />
@@ -91,7 +112,7 @@ export function ClassifiedConnections() {
       <h2 className="text-base font-medium text-white">{commerceText(locale, "apiConnections")}</h2>
       <p className="text-xs text-zinc-500">{t.connectionsScopeHint}</p>
 
-      {/* Four equal-weight category tabs (D-001). */}
+      {/* 四个等权类别页签；计数挂在页签名后面（D-001）。 */}
       <div
         role="tablist"
         aria-label={commerceText(locale, "apiConnections")}
@@ -197,9 +218,9 @@ export function ClassifiedConnections() {
 }
 
 /**
- * Thrown when DELETE answers 409 `provider_in_use` — carries the blocking
- * references so the panel can name what still points at the connection
- * instead of a bare "in use" (D-006's actionable summary).
+ * DELETE 返回 409 `provider_in_use` 时抛出，带着阻塞引用一起走——面板因此能列出「还有谁在指向
+ * 这条连接」，而不是一句笼统的使用中提示（对应 D-006 的可执行摘要）。
+ * `message` 固定写 `provider_in_use`，视图靠类型判断而不是字符串来识别它。
  */
 class DeleteBlockedError extends Error {
   readonly references: ConnectionReferenceDto[];
@@ -210,9 +231,8 @@ class DeleteBlockedError extends Error {
 }
 
 /**
- * One connection row. `已配置` / `已启用` / 测试结果 are three SEPARATE
- * presentations (D-001) — never one checkbox standing in for all three — and
- * status is never conveyed by colour alone (the labels are always rendered).
+ * 一行连接。已配置 / 已启用 / 测试结果在界面上是三件独立的展示（D-001），不用一个勾选框代替
+ * 三者；状态也不只靠颜色传达，文字标签始终渲染，色块只是辅助。
  */
 function ConnectionCardRow({
   card,
@@ -226,7 +246,7 @@ function ConnectionCardRow({
   kind: ConnectionKind;
   expanded: boolean;
   onToggle: () => void;
-  /** Opens the panel without toggling — used when a blocked delete needs to show its references. */
+  /** 只展开面板、不切换开关：被拦下的删除需要展开面板才能显示引用列表。 */
   onExpand: () => void;
   onDeleted: () => void;
 }) {
@@ -234,14 +254,13 @@ function ConnectionCardRow({
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirm();
   const apiBase = "/api/me/providers";
-  // Bumped when the connection is enabled (auto-pull) and by the 拉取模型
-  // button beside 保存连接 (manual re-pull); a failed pull stays silent inside
-  // ConnectionModels.
+  // 启用连接（自动拉取）与 保存连接 旁边的 拉取模型 按钮都会把这个值加一；拉取失败由
+  // ConnectionModels 内部静默处理。
   const [autoFetchKey, setAutoFetchKey] = useState(0);
-  // What still points at this connection, from the delete route's 409 body.
+  // 还有谁在指向这条连接，来自删除路由的 409 body。
   const [blockedBy, setBlockedBy] = useState<ConnectionReferenceDto[]>([]);
-  // Progress for that button, read straight from the models query's fetching
-  // state (partial key match — any kind/nonce for this provider counts).
+  // 按钮的进行态直接读模型列表查询的 fetching 状态（前缀匹配 key，该 provider 任意 kind
+  // 或 nonce 都算）。
   const pullingModels = useIsFetching({ queryKey: ["connection-models", card.id] }) > 0;
 
   const save = useMutation({
@@ -256,10 +275,8 @@ function ConnectionCardRow({
     },
   });
 
-  // 测试连接 probes the SAVED version only (the route reads the stored
-  // credential), so the button is blocked while the URL/key form holds
-  // unsaved edits — a verdict rendered against unsaved values would validate
-  // a connection that does not exist yet.
+  // 测试连接只探测已保存的版本（路由读的是存量凭证），所以 URL / 密钥表单有未保存改动时
+  // 按钮禁用——拿没保存的值出结论，等于验证了一条还不存在的连接。
   const test = useMutation({
     mutationFn: () =>
       api<{
@@ -277,8 +294,7 @@ function ConnectionCardRow({
 
   const remove = useMutation({
     mutationFn: async () => {
-      // requestJson (not api()) because the 409 body carries the reference
-      // summary the blocked message renders.
+      // 用 requestJson 而不是 api()：409 body 里带着被拦提示要渲染的引用摘要。
       const result = await requestJson<null, DeleteBlockedBody>(`${apiBase}/${card.id}`, {
         method: "DELETE",
       });
@@ -297,15 +313,13 @@ function ConnectionCardRow({
     },
     onError: (error) => {
       setBlockedBy(error instanceof DeleteBlockedError ? error.references : []);
-      // The reference summary renders inside the expanded panel; a delete
-      // started from the collapsed row's trash icon would otherwise fail
-      // silently, so open the panel to show why.
+      // 引用摘要渲染在展开面板里；从折叠行的垃圾桶发起的删除本来会静默失败，所以这里
+      // 主动展开面板，把被拦的原因摆出来。
       onExpand();
     },
   });
 
-  // Only the row's trash icon starts a delete — deleting removes the stored
-  // key irreversibly, so confirm first.
+  // 只有行上的垃圾桶图标会发起删除；删除会不可逆地清掉已存密钥，所以先确认。
   const handleDelete = async () => {
     if (!(await confirm({ message: t.connectionsDeleteConfirm, destructive: true }))) {
       return;
@@ -317,10 +331,8 @@ function ConnectionCardRow({
   return (
     <div className="rounded-xl border border-line">
       <div className="flex w-full items-center gap-3 px-3 py-2">
-        {/* The enable switch is a property of the connection — it lives in the
-            row header before the name and saves immediately on toggle. The
-            已启用/未启用 chip on the right stays the textual state, and the
-            aria-label keeps the bare checkbox named for screen readers. */}
+        {/* 启用开关是连接自身的属性，放在行头名字前面，一拨就保存。右侧的
+            已启用/未启用 文字状态照旧保留；aria-label 让裸勾选框在屏幕阅读器里有名字。 */}
         <input
           type="checkbox"
           className="shrink-0"
@@ -338,8 +350,8 @@ function ConnectionCardRow({
           <span className="truncate text-sm font-medium text-white">{card.name}</span>
         </button>
 
-        {/* A personal connection can be deleted straight from the row; a
-            built-in one never shows the icon (only its config is clearable). */}
+        {/* 个人连接可以直接从行上删除；内置连接永远不显示这个图标，它的配置只能
+            清空不能删。 */}
         {card.origin === "personal" && (
           <button
             type="button"
@@ -353,7 +365,7 @@ function ConnectionCardRow({
           </button>
         )}
 
-        {/* Three independent state labels, always textual. */}
+        {/* 三个互相独立的状态标签，一律用文字。 */}
         <span
           className={`chip shrink-0 ${
             card.configured
@@ -386,9 +398,8 @@ function ConnectionCardRow({
               : t.connectionsNotConnected}
         </span>
 
-        {/* The declared-model count used to sit here ("2 个文本模型" / "待添加模型").
-            It duplicated information the expanded panel already shows as a real
-            model list, so the row now ends at the three state labels. */}
+        {/* 原来这里放已声明模型数（「2 个文本模型」/「待添加模型」）。它和展开面板里的
+            真实模型列表重复，所以行尾现在只到三个状态标签为止。 */}
         <button type="button" className="btn-ghost btn-xs" onClick={onToggle}>
           {t.connectionsManage}
         </button>
@@ -396,9 +407,8 @@ function ConnectionCardRow({
 
       {expanded && (
         <div className="bg-surface/40 px-4 py-4">
-          {/* The panel is capped rather than filling the 860px modal: at full
-              width every input row carried 300-400px of dead space, which read
-              as a stretched form instead of a dense one. */}
+          {/* 面板限宽而不是撑满 860px 的弹窗：全宽时每行输入后面会留下 300-400px 空白，
+              读起来像被拉伸的表单，而不是紧凑的面板。 */}
           <div className="max-w-xl space-y-4">
             {card.inputs.length > 0 && (
               <ConnectionCredentialsForm
@@ -406,10 +416,8 @@ function ConnectionCardRow({
                 onDirtyChange={setCredentialsDirty}
                 applyRef={applyAdviceRef}
                 trailing={
-                  // Model DISCOVERY stays a built-in affordance: a preset
-                  // ships with a real vendor endpoint that lists models,
-                  // while a personal connection's models are the ones its
-                  // owner declares by hand (see PersonalConnectionModels).
+                  // 模型发现只留给内置连接：预设带的是厂商真实端点，能列出模型；
+                  // 个人连接的模型由 owner 手写声明，见 PersonalConnectionModels。
                   <>
                     {card.configured && (
                       <button
@@ -444,10 +452,9 @@ function ConnectionCardRow({
               />
             )}
 
-            {/* 测试连接 answers "can this connection be reached at all?" for
-                  BOTH origins — it is the only thing that can move the card
-                  off 未测试. It probes the SAVED version, so unsaved edits
-                  block it with a reason rather than a stale verdict. */}
+            {/* 测试连接回答的是「这条连接能不能连上」，两种来源都适用——也只有它能把卡片
+                  从 未测试 挪走。它探测已保存的版本，所以未保存的改动会带理由地拦住它，
+                  而不是给出一个过期的结论。 */}
             {!card.configured && card.inputs.length === 0 && card.origin === "personal" && (
               <p className="rounded-lg border border-dashed border-line px-3 py-2 text-xs text-zinc-500">
                 {t.connectionsStatusNotConfigured}
@@ -514,9 +521,8 @@ function ConnectionCardRow({
 
             {card.configured && (
               <section className="space-y-2">
-                {/* The personal panel carries its own 模型列表 header with the
-                    add action on the right; the built-in discovery list keeps
-                    the plain heading. */}
+                {/* 个人连接的面板自带「模型列表」标题，添加动作在右侧；内置连接的发现列表
+                    只用普通标题。 */}
                 {card.origin === "personal" ? (
                   <PersonalConnectionModels card={card} kind={kind} />
                 ) : (
@@ -535,9 +541,8 @@ function ConnectionCardRow({
               </section>
             )}
 
-            {/* Deletion lives on the row's trash icon only; this footer just
-                reports failures — a blocked delete (409) opened the panel to
-                show WHY via the reference summary below. */}
+            {/* 删除入口只有行上的垃圾桶图标；这段页脚只报告失败——被拦下的删除（409）
+                已经展开面板，用下面的引用摘要说明原因。 */}
             {(save.isError || remove.isError) && (
               <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
                 {save.isError && (
@@ -563,22 +568,18 @@ function ConnectionCardRow({
           </div>
         </div>
       )}
-      {/* Rendered outside the expanded panel so the confirm dialog also works
-          when the delete was started from the collapsed row's trash icon. */}
+      {/* 渲染在展开面板之外，这样从折叠行的垃圾桶发起删除时，确认对话框同样能弹出来。 */}
       {dialog}
     </div>
   );
 }
 
 /**
- * The URL/key editor inside the manage panel. Only the definition's DECLARED
- * inputs render, so a submission can never carry a key the API would reject.
- * Inputs marked `fixed` (a built-in vendor's official base URL) are owned by
- * the definition — they never render and never ride along on a submission;
- * runtime resolves them from the definition itself.
- * The saved API key echoes back as the server's mask; submitting the mask (or
- * an empty field) means "keep the stored secret" on the server, so an untouched
- * key is never overwritten.
+ * 管理面板里的 URL / 密钥编辑器。只渲染定义声明过的输入项，所以提交时不可能带上 API 会拒的 key。
+ * 标了 `fixed` 的项（内置厂商的官方 baseUrl）归定义所有——既不渲染也不随提交发出，运行时从定义
+ * 本身取值。
+ * 已保存的 API key 回显成服务端的掩码；提交掩码（或提交空值）在服务端表示保留原密钥，所以没动过的
+ * key 不会被覆盖。明文只在用户新输入的那一刻存在于本组件的 state 里。
  */
 function ConnectionCredentialsForm({
   card,
@@ -587,12 +588,11 @@ function ConnectionCredentialsForm({
   applyRef,
 }: {
   card: ConnectionCard;
-  /** Rendered right after 保存连接 — 测试连接 / 拉取模型. */
+  /** 渲染在 保存连接 之后——测试连接 / 拉取模型 两个次级动作。 */
   trailing?: React.ReactNode;
   /**
-   * Reports whether the form holds edits the server has not seen yet, so the
-   * card can block 测试连接 (which probes the SAVED version) with a reason
-   * instead of returning a verdict for a connection that does not exist.
+   * 报告表单里有没有服务端还没见过的改动，让卡片能带理由地拦住 测试连接（它探测已保存的
+   * 版本），而不是给一条还不存在的连接出结论。
    */
   onDirtyChange?: (dirty: boolean) => void;
   /**
@@ -655,8 +655,7 @@ function ConnectionCredentialsForm({
 
   return (
     <div className="space-y-3">
-      {/* Fields on a two-column grid so the panel reads top-down instead of
-          stacking five full-bleed rows; a long URL keeps a row of its own. */}
+      {/* 两列网格，面板因此是自上而下读的，而不是五条通栏行叠起来；长 URL 单独占一整行。 */}
       <div className="grid gap-3 sm:grid-cols-2">
         {editableInputs.map((input) => {
           const wide = input.type === "url" || input.key === "baseUrl";
@@ -680,8 +679,7 @@ function ConnectionCredentialsForm({
         })}
       </div>
 
-      {/* Primary action row: 保存连接 carries the weight, 测试连接 / 拉取模型
-          sit beside it as secondary, and the verdict rides along on the right. */}
+      {/* 主动作行：保存连接 是主按钮，测试连接 / 拉取模型 作为次级动作并排，结论挂在右侧。 */}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -710,23 +708,20 @@ function ConnectionCredentialsForm({
 }
 
 /**
- * The add flow (D-003): a single custom-endpoint form opened directly —
- * display name, protocol, base URL, API key, and the model list as one
- * single-line input per model with an 添加模型 button that appends an empty
- * row. Saving always creates a new personal definition, never edits a preset
- * row.
- *
- * The capability stays FIXED to the category tab the drawer was opened from;
- * the protocol list only offers transports that can serve it. The save button
- * stays clickable on an incomplete draft — clicking it pops a red validation
- * toast in the bottom-right corner that fades away over 5s, naming what is
- * missing (name / base URL / API key / at least one model). A new connection
- * is saved DISABLED (no auto-test, no auto-billing, no silent default change).
+ * 校验 toast 从挂载到卸载的生存时长，单位 ms。CSS 动画在 70% 处（约 3.5s）开始淡出，
+ * `app/tokens.css` 的 `--motion-toast-life` 也是 5000ms，两处必须一致；提前卸载会看到动画被切断。
+ * 另外 `prefers-reduced-motion` 下动画被关掉、toast 停在首帧，移除就只靠这个定时器。
  */
-
-/** How long the validation toast lives before it is unmounted (fades 3.5s→5s). */
 const VALIDATION_TOAST_MS = 5000;
 
+/**
+ * 添加流程（D-003）：只有一张自定义端点表单，不用先选模板——显示名、协议、base URL、API key，
+ * 模型列表按每行一个输入框排列，添加模型 追加一个空行。保存永远新建个人定义，不会改写预设行。
+ *
+ * 类别固定在打开抽屉的那个页签上，协议下拉只列能服务该协议的类别。草稿不完整时保存按钮仍可点，
+ * 点下去会在右下角弹一个红色校验提示，约 5 秒淡出，逐项说明缺什么（名称 / base URL / API key /
+ * 至少一个模型）。新建的连接一律以停用状态保存：不自动测试、不自动计费、不悄悄改默认模型。
+ */
 function AddConnectionDrawer({
   kind,
   onClose,
@@ -741,15 +736,13 @@ function AddConnectionDrawer({
   const [error, setError] = useState<string | null>(null);
   const firstTransport = transportsForKinds([kind])[0] ?? "";
   const [draft, setDraft] = useState(() => emptyDraft(kind, firstTransport));
-  // One single-line input per model; empty rows are dropped on save. Starts
-  // with exactly one empty row; 添加模型 appends another. Rows are keyed by a
-  // stable id, not their index.
+  // 每个模型一个单行输入框；空行在保存时丢弃。初始正好一行，添加模型 再追加一行。
+  // 行 key 用自增 id 而不是下标，输入时 key 不随内容变化，输入框不会被重挂。
   const [modelRows, setModelRows] = useState<{ id: number; value: string }[]>([
     { id: 0, value: "" },
   ]);
   const nextRowId = useRef(1);
-  // Bottom-right validation toast: `key` remounts the node so a repeat click
-  // restarts the fade animation.
+  // 右下角校验提示：`key` 用来重挂节点，重复点击时淡出动画会重新开始。
   const [toast, setToast] = useState<{ key: number; message: string } | null>(null);
   const toastKey = useRef(0);
   const toastTimer = useRef<number | null>(null);
@@ -760,6 +753,7 @@ function AddConnectionDrawer({
     [],
   );
 
+  // 新提示顶掉上一条：先清掉旧定时器，否则旧的到点会把新提示一起关掉。
   const showValidationToast = (message: string) => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
     toastKey.current += 1;
@@ -777,7 +771,7 @@ function AddConnectionDrawer({
     onError: (mutationError) => {
       const message =
         mutationError instanceof Error ? mutationError.message : String(mutationError);
-      // A failed save KEEPS the draft (D-003) — only the error is surfaced.
+      // 保存失败的草稿保留（D-003）——这里只把错误翻成一句可读的提示。
       setError(
         message.includes("request_conflict")
           ? t.connectionsRevisionConflict
@@ -809,8 +803,7 @@ function AddConnectionDrawer({
         baseUrl: draft.baseUrl,
         ...(draft.apiKey ? { apiKey: draft.apiKey } : {}),
       },
-      // A new connection is saved DISABLED (D-003): no auto-test, no
-      // auto-billing, no silent default change.
+      // 新建连接一律停用保存（D-003）：不自动测试、不自动计费、不悄悄改默认模型。
       enabled: false,
     };
   };
@@ -819,18 +812,16 @@ function AddConnectionDrawer({
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-      {/* Clicking the dimmed backdrop closes, same as the other settings modals. */}
+      {/* 点暗色背景关闭，和其他设置弹窗一致。 */}
       <button
         type="button"
         className="absolute inset-0 h-full w-full bg-media-scrim"
         onClick={onClose}
         aria-label={t.connectionsCancel}
       />
-      {/* Native <dialog> so the form gets real modal semantics: focus is
-          constrained to it and Escape closes it (D-009 accessibility).
-          `relative` is required — the UA stylesheet otherwise absolutely
-          positions open <dialog>s at inset-inline-start: 0, which pins it
-          to the left edge and defeats the flex centering. */}
+      {/* 用原生 <dialog> 拿到真正的模态语义：焦点被关在里面，Esc 关闭（D-009 无障碍）。
+          `relative` 是必需的——否则 UA 样式表会把打开的 <dialog> 绝对定位到
+          inset-inline-start: 0，把弹窗钉在左边缘，flex 居中就失效了。 */}
       <dialog
         open
         aria-label={t.connectionsDrawerTitle}
@@ -868,8 +859,8 @@ function AddConnectionDrawer({
             </select>
           </label>
 
-          {/* No prefilled values and no browser autofill: a new connection
-              starts blank — the URL and key are typed fresh (and validated). */}
+          {/* 不预填、也不让浏览器自动填充：新连接从空白开始，URL 和密钥都当场输入
+              （并接受校验）。 */}
           {declaredInputs.map((input) => (
             <label key={input.key} className="block space-y-1">
               <span className="text-xs text-zinc-500">
@@ -891,8 +882,7 @@ function AddConnectionDrawer({
             </label>
           ))}
 
-          {/* One single-line input per model, 添加模型 at the section's top
-              right appends an empty row; empty rows are dropped on save. */}
+          {/* 每个模型一个单行输入框，添加模型 在分节右上角追加空行；空行保存时丢弃。 */}
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs text-zinc-500">{t.connectionsStepModels}</span>
@@ -939,8 +929,7 @@ function AddConnectionDrawer({
               onClick={() => {
                 setError(null);
                 const models = parseModelLines(modelRows.map((row) => row.value).join("\n"), kind);
-                // Every required field is checked on click; whatever is
-                // missing is named in one bottom-right toast (5s fade).
+                // 每个必填项在点击时一起检查；缺什么就在右下角一条提示里列全（5 秒淡出）。
                 const missing: string[] = [];
                 if (draft.name.trim().length === 0) {
                   missing.push(t.connectionsDraftReason_name_required);
@@ -972,9 +961,8 @@ function AddConnectionDrawer({
         </div>
       </dialog>
 
-      {/* Red validation toast pinned to the viewport's bottom-right, above the
-          drawer overlay; the CSS animation holds it ~3.5s then fades it out
-          so it is gone within 5s. */}
+      {/* 红色校验提示钉在视口右下、抽屉遮罩之上；CSS 动画先保持约 3.5s 再淡出，
+          5s 内消失。 */}
       {toast && (
         <div className="pointer-events-none fixed right-4 bottom-4 z-[70]">
           <p
@@ -990,6 +978,6 @@ function AddConnectionDrawer({
   );
 }
 
-/** Exported for the D-009 branch acceptance test. */
+/** 给 D-009 分支验收测试用的转出口；验收测试直接驱动这些纯函数。 */
 export { connectionKindsForDefinition };
 export type { ConnectionsResponse };

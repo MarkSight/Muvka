@@ -33,7 +33,7 @@ db.insert(users)
     { id: "usr_2", name: "other", passwordHash: "test-only", createdAt: 2 },
   ])
   .run();
-// Submissions freeze their pinned ComfyUI workflow row (D-004).
+// D-004：提交会冻结钉住的 ComfyUI workflow 行，所以夹具里得先有这条 workflow。
 db.insert(comfyApiFiles)
   .values({
     id: COMFYUI_LOCAL_WORKFLOW_IDS.image,
@@ -51,6 +51,7 @@ function thread(userId: string, title: string): string {
   return created.value.id;
 }
 
+/** 造一条生成记录；`seq` 递增保证每个用例的 `clientRequestId` 不撞幂等键。 */
 let seq = 0;
 function record(userId: string, threadId: string, prompt: string, state?: string): string {
   seq += 1;
@@ -80,6 +81,7 @@ function record(userId: string, threadId: string, prompt: string, state?: string
   return outcome.requestId;
 }
 
+/** 以指定登录态请求列表接口；`query` 直接拼在 URL 上（含 `?`）。 */
 async function list(userId: string, query = "") {
   mocks.currentUserId.mockResolvedValue(userId);
   const response = await GET(new Request(`http://localhost/api/creation/records${query}`));
@@ -92,6 +94,9 @@ async function list(userId: string, query = "") {
   };
 }
 
+// 模块级夹具，所有用例共享（库只在加载时建一次）：
+// usr_1 有两条线程、三条记录（前两条带终态），另有一条线程的记录被软删，usr_2 有一条记录。
+// 插入顺序决定列表的「最新在前」顺序：c（霓虹招牌）→ b（海浪拍岸）→ a（少女回眸）。
 const rain = thread("usr_1", "雨夜街头");
 const sea = thread("usr_1", "海边日落");
 const gone = thread("usr_1", "已删除");
@@ -115,6 +120,8 @@ describe("GET /api/creation/records", () => {
   });
 
   it("filters by status and by prompt/session keywords", async () => {
+    // `q` 是百分号编码的中文：`%E9%9C%93%E8%99%B9` = 霓虹（命中记录 c 的 prompt），
+    // `%E6%B5%B7%E8%BE%B9` = 海边（命中线程标题「海边日落」）。
     expect((await list("usr_1", "?status=failed")).body.items.map((i) => i.id)).toEqual([b]);
     expect((await list("usr_1", "?status=succeeded")).body.items.map((i) => i.id)).toEqual([a]);
     expect((await list("usr_1", "?q=%E9%9C%93%E8%99%B9")).body.items.map((i) => i.id)).toEqual([c]);
@@ -124,6 +131,7 @@ describe("GET /api/creation/records", () => {
   });
 
   it("pages with a stable cursor", async () => {
+    // 第一页取 2 条（c、b）并回一个游标；第二页顺着游标只应拿到剩下的 a，且游标归 null。
     const first = await list("usr_1", "?limit=2");
     expect(first.body.items).toHaveLength(2);
     expect(first.body.nextCursor).not.toBeNull();

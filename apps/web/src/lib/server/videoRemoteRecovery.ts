@@ -1,26 +1,27 @@
+/**
+ * 远端视频生成的恢复循环：本地等待结束后接手，按 `remoteJobId` 继续查 provider，把晚到的结果落成
+ * 候选并接回轨道状态。
+ *
+ * 数据通道：视频 worker 提交远端成功后写 `video_candidates`（远端 provider/model/jobId + 冻结输入
+ * 指纹）→ 本模块按间隔扫可恢复候选 → 轮询 provider → `storeRemoteAsset` 落盘 → 候选 succeeded →
+ * 满足条件时让轨道选中；候选变化经 `onCandidateChange` 发给项目变更流。
+ * 判据：「远端可能还在跑」= 候选有 `remoteJobId`、state 属于 `RECOVERABLE_STATES` 且 `recoverAfter`
+ * 已到，或 `submission_unknown` 已超过 `SUBMISSION_UNKNOWN_TIMEOUT_MS`；「远端结果拿不到」= provider
+ * 报 failed/cancelled/expired，或 succeeded 但没有可下载的 URL（后者只标 blocked，下一轮再试）。
+ * 轮询与超时：本地 task 超时或取消只表示本地不再等，不代表远端失败；晚到的成功按候选接入，不静默
+ * 丢弃，也不覆盖用户后来选中或更新的版本。
+ * 失败的用户可见后果：候选落到 failed/expired 后不再自动恢复，只能等用户重试；blocked 的候选每轮
+ * 重试，轨道保持原来的选中态。
+ * 重试分类：网络类瞬时错误在 provider 层归一成 running，隔一轮再查；provider 定义不可见或凭证解析
+ * 不到直接判 failed；下载失败与非法 URL 落 blocked 继续重试。
+ * 隔离：owner 由 `resolveOwnerIdForProject` 从候选所属项目反查，凭证按 owner 解析；解析不到就失败，
+ * 不换别人的端点（D-024）。
+ * @see docs/designs/2026-06-22-video-remote-result-recovery-design.md
+ * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
+ */
 import { execFile as execFileCallback } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
-/**
- * VRR — video remote recovery (D-010, T-E01-F01-014).
- *
- * This module owns the recovery loop for remotely-submitted video generation
- * jobs. It polls providers for completion, stores remote assets, and
- * transitions candidates back to the main workflow.
- *
- * Extended in E04 for native audio+video:
- * - H3 (MiniMax) cloud and local ComfyUI recovery support
- * - Seedance (BytePlus/Ark) job recovery via vendor transport
- * - Native audio track validation: recovered H3/Seedance files are checked
- *   for audio stream presence using ffprobe
- * - submission_unknown state handling: candidates where the provider accepted
- *   the job but returned no job ID are tracked and eventually blocked for
- *   manual inspection
- * - recoverSubmissionUnknownCandidate: dedicated handler for candidates
- *   stuck in submission_unknown without a remoteJobId
- *
- * @see docs/designs/2026-09-11-原生音画节点制作重塑.md
- */
 import {
   type MarkArtLandDb,
   and,
@@ -58,26 +59,38 @@ import { storeRemoteAsset } from "./storage";
 type Candidate = typeof videoCandidates.$inferSelect;
 type Track = typeof videoTracks.$inferSelect;
 
+/**
+ * 会被恢复扫描挑中的候选状态：`remote_pending`（本地超时）与 `abandoned_pending`（用户取消）是
+ * 主要来源；`generating` 也放进来，因为远端提交成功后本地行可能还停在这个状态。
+ */
 const RECOVERABLE_STATES = ["remote_pending", "abandoned_pending", "generating"];
+/**
+ * 恢复节奏，单位 ms：循环的 tick 间隔与轮询后写给候选的 `recoverAfter` 退避量都用它，
+ * 没有配置项，改这里会同时改变扫描频率和重试间隔。
+ */
 const RECOVERY_INTERVAL_MS = 30_000;
 const execFile = promisify(execFileCallback);
 
 /**
- * Provider families that support native audio+video combined generation.
- * H3 (MiniMax) produces audio+video from the same latent decode.
- * Seedance produces native audio+video output tracks.
- * Jobs from these providers must have their audio track validated
- * during recovery.
+ * 会输出原生音画（同一份 latent 解码出音频+视频）的 provider 家族。名单里的 provider 恢复时要用
+ * ffprobe 确认结果里真的有音轨；这些家族的能力口径见 `packages/providers` 的契约测试
+ * `generationContractMatrix.test.ts` 与各 provider 的 polling 实现，此处只按 provider id 前缀归类。
  */
 const NATIVE_AUDIO_VIDEO_PROVIDERS = new Set(["minimax", "h3", "seedance", "byteplus", "ark"]);
 
 /**
- * Submission-unknown timeout in milliseconds. If a candidate has been
- * in "submission_unknown" state for longer than this, it is transitioned
- * to "blocked" for manual inspection.
+ * `submission_unknown` 候选的等待上限，单位 ms（5 分钟）：超过这段时间还没轮询到回执（或压根没有
+ * `remoteJobId`），就不再等，转入 blocked 交人工处理。
  */
-const SUBMISSION_UNKNOWN_TIMEOUT_MS = 300_000; // 5 minutes
+const SUBMISSION_UNKNOWN_TIMEOUT_MS = 300_000; // 5 分钟
 
+/**
+ * 新建一条 `generating` 候选，作为一次远端生成的可追踪记录。
+ *
+ * `id` 由调用方生成：换个 id 就是另一条候选，重复插入同一 id 会撞主键。
+ * `billingReference` 是派发时预留的那次计费的幂等引用（D-008），恢复结算靠它按原价结；
+ * 不传就表示这次生成不走账本。
+ */
 export function createVideoGenerationCandidate(
   db: MarkArtLandDb,
   input: {
@@ -85,11 +98,13 @@ export function createVideoGenerationCandidate(
     projectId: string;
     trackId: string;
     taskId: string;
+    /** 视频时长，单位秒；恢复结算按它计费。 */
     durationSec: number;
     generationSnapshotRef?: string | null;
     inputFingerprint?: string | null;
-    /** Idempotent billing reference this dispatch reserves under (D-008). */
+    /** 本次派发预留计费时用的幂等引用（D-008）。 */
     billingReference?: string;
+    /** 创建时刻，epoch ms；缺省取当前时间。 */
     timestamp?: number;
   },
 ) {
@@ -111,6 +126,10 @@ export function createVideoGenerationCandidate(
     .run();
 }
 
+/**
+ * 记录一条对口型产物：文件已经在本地，直接写成 `succeeded` 候选，`origin` 标 `lipsync`。
+ * 这类候选没有远端任务，恢复扫描不会碰它。返回新候选 id。
+ */
 export function recordVideoLipsyncCandidate(
   db: MarkArtLandDb,
   input: {
@@ -118,6 +137,7 @@ export function recordVideoLipsyncCandidate(
     trackId: string;
     taskId: string;
     filePath: string;
+    /** 视频时长，单位秒。 */
     durationSec: number;
   },
 ) {
@@ -139,6 +159,12 @@ export function recordVideoLipsyncCandidate(
   return id;
 }
 
+/**
+ * 把候选收成成功态并写文件路径。
+ *
+ * `remoteSubmitted` 为 false 时 `remoteState` 写 null——本地生成路径没有远端任务，别留一个假的
+ * `succeeded` 远端态；同时把 `recoveryState` 归零、清掉错误原因。
+ */
 export function completeVideoCandidate(
   db: MarkArtLandDb,
   candidateId: string,
@@ -156,6 +182,7 @@ export function completeVideoCandidate(
     .run();
 }
 
+/** 把候选置为失败终态，记下原因，并把 `remoteState` 一并写成 failed。 */
 export function failVideoCandidate(db: MarkArtLandDb, candidateId: string, reason: string) {
   db.update(videoCandidates)
     .set({ state: "failed", errorReason: reason, remoteState: "failed" })
@@ -163,19 +190,31 @@ export function failVideoCandidate(db: MarkArtLandDb, candidateId: string, reaso
     .run();
 }
 
+/**
+ * 删除候选行（轨删除、回滚等场景）。
+ *
+ * 行没了，远端晚到的结果就不会复活它：恢复扫描只处理存在的候选，找不到轨道时也会忽略。
+ */
 export function discardVideoCandidate(db: MarkArtLandDb, candidateId: string) {
   db.delete(videoCandidates).where(eq(videoCandidates.id, candidateId)).run();
 }
 
+/**
+ * 把一次视频生成请求的冻结输入算成 sha256 指纹。
+ *
+ * 参与指纹的是 prompt（去首尾空白）、时长、模型、按序的引用材料哈希、是否要音频，以及载体身份
+ * （mode/profileId/profileVersion/workflowHash）。空值一律归一成 `undefined` 再序列化，
+ * 免得「没传」和「传了空串」算出两个指纹。指纹用来判断晚到的远端结果是不是属于当前输入。
+ */
 export function videoTrackInputFingerprint(input: {
   prompt: string;
   durationSec: number;
   model: string | null | undefined;
-  /** Ordered reference material hashes for identity-aware fingerprint (reference/extend modes). */
+  /** 有序的引用材料哈希（reference/extend 模式）。 */
   referenceHashes?: readonly string[];
-  /** Whether audio generation was requested. */
+  /** 是否请求了音频生成。 */
   generateAudio?: boolean;
-  /** Frozen carrier/profile identity; changes always require a new dispatch. */
+  /** 冻结的载体/profile 身份；变了就必须重新派发。 */
   mode?: string;
   profileId?: string;
   profileVersion?: number;
@@ -199,11 +238,11 @@ export function videoTrackInputFingerprint(input: {
 }
 
 /**
- * Compute a stable fingerprint from a frozen GenerationSnapshot JSON string.
- * Returns the fingerprint, or `null` if the JSON is malformed.
- * When the snapshot carries references (reference/extend modes) or audio
- * flags, those are included in the fingerprint so that a different set of
- * reference materials or audio config produces a different identity.
+ * 从冻结的 `GenerationSnapshot` JSON 算输入指纹。
+ *
+ * 返回指纹；JSON 解析不了、schema 校验不过、或 `canonicalHash` 与实际内容不符时返回 `null`
+ * （`null` = 快照不可信，不是「没有变化」）。引用材料先按 `order`、同 `order` 再按 `materialId`
+ * 排序后取内容哈希，同一份引用集合不会因数组顺序不同算出两个指纹。
  */
 export function snapshotInputFingerprint(
   snapshotJson: string | null | undefined,
@@ -237,12 +276,17 @@ export function snapshotInputFingerprint(
   }
 }
 
+/**
+ * 冻结请求的校验结论：`verified` 表示快照能解析、`canonicalHash` 对得上且指纹算得出；
+ * `legacy_unverifiable` 表示这行没有冻结快照（老数据）；`snapshot_unverifiable` 表示有快照但
+ * schema 或 hash 校验不过。后两种不阻断恢复，只在候选上留一条说明。
+ */
 export type FrozenSnapshotVerification =
   | { status: "verified"; canonicalHash: string; inputFingerprint: string }
   | { status: "legacy_unverifiable" }
   | { status: "snapshot_unverifiable" };
 
-/** Verify the frozen request without consulting mutable track or asset rows. */
+/** 只核对冻结请求本身，不读可变的轨道或资产行——恢复期间这些可能已被用户改过。 */
 export function verifyFrozenVideoSnapshot(
   snapshotJson: string | null | undefined,
   fallback: { prompt: string; durationSec: number; model: string | null | undefined },
@@ -264,6 +308,12 @@ export function verifyFrozenVideoSnapshot(
   }
 }
 
+/**
+ * 记下远端提交成功：provider/model/jobId、`remoteState = running`、提交与最近轮询时刻。
+ *
+ * 同时把 `recoveryState` 归零、清空 `recoverAfter`（下一轮扫描立刻可见），并用入参覆盖
+ * `generationSnapshotRef`——传 undefined 时不改写，传 null 会把旧快照清掉，所以只在首次提交时调。
+ */
 export function markVideoRemoteSubmitted(
   db: MarkArtLandDb,
   input: {
@@ -273,8 +323,9 @@ export function markVideoRemoteSubmitted(
     model: string;
     remoteJobId: string;
     inputFingerprint: string;
-    /** Frozen GenerationSnapshot JSON captured before submission. */
+    /** 提交前冻结的 GenerationSnapshot JSON。 */
     generationSnapshotRef?: string;
+    /** 提交时刻，epoch ms；缺省取当前时间。 */
     timestamp?: number;
   },
 ): void {
@@ -297,12 +348,19 @@ export function markVideoRemoteSubmitted(
     .run();
 }
 
+/**
+ * 本地不再等远端时把候选放进恢复队列：`remote_pending` = 本地超时，`abandoned_pending` = 用户取消。
+ *
+ * `remoteState` 仍是 running（远端可能确实还在跑），`recoverAfter` 置为当前时刻，下一轮扫描立刻接手；
+ * 取消语义只影响自动选中，不影响是否继续回收。
+ */
 export function markVideoRemoteAwaitingRecovery(
   db: MarkArtLandDb,
   input: {
     candidateId: string;
     state: "remote_pending" | "abandoned_pending";
     reason: string;
+    /** 标记时刻，epoch ms；缺省取当前时间。 */
     timestamp?: number;
   },
 ): void {
@@ -320,17 +378,17 @@ export function markVideoRemoteAwaitingRecovery(
 }
 
 /**
- * Mark a candidate as blocked when the remote provider accepted the job but
- * did not return a jobId (unknown receipt). The track is transitioned to
- * "blocked" separately via `transitionTrackGeneration`. Blocked candidates
- * are never picked up by the recovery poll loop because they lack a
- * `remoteJobId` — they remain for manual inspection or re-queue.
+ * provider 收了提交却没有给 `remoteJobId` 时，把候选置为 `blocked`。
+ *
+ * 没有 job id 就没法查询，这段候选永远不会进入轮询扫描，只能人工处理或重新排队。
+ * 轨道状态不由这里改，由调用方另行 `transitionTrackGeneration`。
  */
 export function markVideoRemoteUnknownReceipt(
   db: MarkArtLandDb,
   input: {
     candidateId: string;
     reason?: string;
+    /** 标记时刻，epoch ms；缺省取当前时间。 */
     timestamp?: number;
   },
 ): void {
@@ -347,27 +405,46 @@ export function markVideoRemoteUnknownReceipt(
     .run();
 }
 
+/** 一轮恢复扫描的计数；每个被处理的候选恰好落进一个计数。 */
 export interface VideoRemoteRecoveryResult {
+  /** 本轮实际处理的候选数（两条扫描各自截断之后的和）。 */
   checked: number;
+  /** 远端成功、结果已落盘的候选数。 */
   recovered: number;
+  /** 远端仍在跑，下一轮继续查。 */
   pending: number;
+  /** 终态失败或过期。 */
   failed: number;
+  /** 缺 job id、结果没有 URL 或 URL 非法，等人工处理或下一轮重试。 */
   blocked: number;
+  /** 轨道或候选已经不存在，远端结果直接丢弃。 */
   ignored: number;
 }
 
+/**
+ * 跑一轮恢复扫描，返回本轮计数。
+ *
+ * 两条查询：有 `remoteJobId` 的候选（可恢复状态 + 超时的 `submission_unknown`，最多 `limit` 条，
+ * 缺省 25），以及没有 `remoteJobId` 的 `submission_unknown`（最多 10 条）；超出的留到下一轮。
+ * 轮询期间候选可能被用户取消或删除，所以每个候选在下载后还会重读一次再写结果。
+ * 副作用：写 `video_candidates`、可能下载文件到本地、可能按原预留结算一次计费、可能让轨道选中候选；
+ * 通过 `onCandidateChange` 通知调用方（pending 不通知，避免每轮都推变更）。
+ */
 export async function recoverVideoRemoteResults(
   db: MarkArtLandDb,
   options: {
+    /** 本轮基准时刻，epoch ms；缺省取当前时间。 */
     nowMs?: number;
+    /** 有 job id 的候选每轮处理上限，缺省 25。 */
     limit?: number;
+    /** 候选状态变化回调；调用方用它发项目变更事件。 */
     onCandidateChange?: (event: { projectId: string; trackId: string }) => void;
   } = {},
 ): Promise<VideoRemoteRecoveryResult> {
   const timestamp = options.nowMs ?? now();
 
-  // Include both recoverable states and submission_unknown candidates
-  // that have exceeded the unknown timeout.
+  // 扫描范围包含可恢复状态，以及超过等待上限的 submission_unknown；后者当前没有生产写入方，
+  // 是给「provider 收了但没回执」预留的兜底分支。
   const recoverableStates = [...RECOVERABLE_STATES, "submission_unknown"];
   const rows = db
     .select()
@@ -380,18 +457,18 @@ export async function recoverVideoRemoteResults(
     )
     .all()
     .filter((row) => {
-      // For submission_unknown, only include if timeout has elapsed
+      // submission_unknown 看等待上限：从上次轮询起算，超时才处理。
       if (row.state === "submission_unknown") {
         return (
           row.lastPolledAt != null && row.lastPolledAt + SUBMISSION_UNKNOWN_TIMEOUT_MS <= timestamp
         );
       }
+      // 其余状态看退避时刻；未设置表示立即可查。
       return row.recoverAfter == null || row.recoverAfter <= timestamp;
     })
     .slice(0, options.limit ?? 25);
 
-  // Also recover submission_unknown candidates that have no remoteJobId
-  // but were submitted — these need special handling
+  // 没有 remoteJobId 的 submission_unknown 单独捞出：它们查不了 provider，只能转人工。
   const unknownRows = db
     .select()
     .from(videoCandidates)
@@ -400,7 +477,7 @@ export async function recoverVideoRemoteResults(
     )
     .all()
     .filter((row) => {
-      // Only include if timeout has elapsed since last poll
+      // 同样从上次轮询起算等待上限。
       return (
         row.lastPolledAt != null && row.lastPolledAt + SUBMISSION_UNKNOWN_TIMEOUT_MS <= timestamp
       );
@@ -416,11 +493,9 @@ export async function recoverVideoRemoteResults(
     ignored: 0,
   };
 
-  // Handle submission_unknown candidates without remoteJobId
+  // 没有 job id 的候选无法查询 provider，等够时间就直接 block 交人工。
   for (const row of unknownRows) {
-    // No remote job ID to poll — block for manual inspection.
-    // These are candidates where the provider accepted the submission
-    // but returned no job ID. They cannot be automatically recovered.
+    // 这些候选是 provider 收了提交但没回 job id 的，自动恢复不了。
     markVideoRemoteUnknownReceipt(db, {
       candidateId: row.id,
       reason:
@@ -435,6 +510,7 @@ export async function recoverVideoRemoteResults(
   for (const row of rows) {
     const outcome = await recoverOneVideoCandidate(db, row, timestamp);
     result[outcome] += 1;
+    // pending 不算真正的状态变化，不推变更事件。
     if (outcome !== "pending") {
       options.onCandidateChange?.({ projectId: row.projectId, trackId: row.trackId });
     }
@@ -442,9 +518,17 @@ export async function recoverVideoRemoteResults(
   return result;
 }
 
+/**
+ * 启动常驻恢复循环，返回停止函数。
+ *
+ * 用 `setTimeout` 串行自调度而不是 `setInterval`：一次扫描可能比间隔更久，串行保证不会叠着跑。
+ * `running` 标志是额外护栏。tick 抛错只打日志，循环继续下一轮。返回的停止函数只置 `stopped`，
+ * 不打断正在跑的那一轮（进程退出时允许最后一轮收尾）。
+ */
 export function startVideoRemoteRecoveryLoop(
   db: MarkArtLandDb,
   options: {
+    /** tick 间隔，单位 ms；缺省 `RECOVERY_INTERVAL_MS`。 */
     intervalMs?: number;
     onCandidateChange?: (event: { projectId: string; trackId: string }) => void;
   } = {},
@@ -470,6 +554,16 @@ export function startVideoRemoteRecoveryLoop(
   };
 }
 
+/**
+ * 处理一个候选：查一次远端，把结果落到候选与轨道上。返回的归类与
+ * `VideoRemoteRecoveryResult` 的计数字段同名。
+ *
+ * 顺序：确认轨道还在（不在就 ignored，不复活已删对象）→ 缺 provider/jobId 就 block → 按候选所属项目
+ * 反查 owner 与凭证轮询 → running 只更新退避时刻 → 失败/过期落终态 → 成功但没有可用 URL 就 block
+ * 等下一轮 → 校验 URL 必须是 http(s) 且不带用户名密码 → 下载落盘（原生音画 provider 顺带查音轨）→
+ * 重读轨道与候选（下载期间可能被取消或删除）→ 写成功态并附上核查备注 → 按原预留结算 →
+ * 只有轨道还没有选中候选、也没有成功过时才 transition recover。
+ */
 async function recoverOneVideoCandidate(
   db: MarkArtLandDb,
   candidate: Candidate,
@@ -482,6 +576,7 @@ async function recoverOneVideoCandidate(
       and(eq(videoTracks.projectId, candidate.projectId), eq(videoTracks.id, candidate.trackId)),
     )
     .get();
+  // 轨道已被删除：远端结果没有落点，标 ignored 留痕，绝不按候选把轨道建回来。
   if (!track) {
     db.update(videoCandidates)
       .set({
@@ -502,6 +597,7 @@ async function recoverOneVideoCandidate(
 
   const providerId = candidate.remoteProviderId;
   const remoteJobId = candidate.remoteJobId;
+  // 扫描条件已经要求有 jobId，这里兜住脏数据；缺了就只能 block，不能猜着查。
   if (!providerId || !remoteJobId) {
     blockCandidate(
       db,
@@ -512,6 +608,7 @@ async function recoverOneVideoCandidate(
     );
     return "blocked";
   }
+  // 用候选自己记的 provider/model 查：远端任务是用当时那份提交的，不跟着轨道当前模型走。
   const ownerId = resolveOwnerIdForProject(db, candidate.projectId);
   const polled = await pollRemoteCandidate(
     db,
@@ -537,6 +634,7 @@ async function recoverOneVideoCandidate(
       .run();
     return "pending";
   }
+  // 终态失败：过期是 provider 的保留窗口过了，只记状态、不当成错误重试。
   if (polled.state !== "succeeded") {
     db.update(videoCandidates)
       .set({
@@ -555,6 +653,7 @@ async function recoverOneVideoCandidate(
       .run();
     return "failed";
   }
+  // 成功但拿不到结果地址：标 blocked 等下一轮（可能是 provider 侧回执延迟或响应缺字段）。
   if (!polled.resultUrl) {
     blockCandidate(
       db,
@@ -566,8 +665,8 @@ async function recoverOneVideoCandidate(
     return "blocked";
   }
 
-  // A provider result must be a downloadable URL, never a local storage ref
-  // or a command-like string accepted by the storage helper's local fast path.
+  // provider 给的结果必须是可下载的 URL，不能是本地存储引用，也不能是长得像命令的字符串——
+  // 否则 `storeRemoteAsset` 的本地路径快路径会把它当本地文件处理。
   let remoteResultUrl: string;
   try {
     const resultUrl = new URL(polled.resultUrl);
@@ -590,8 +689,7 @@ async function recoverOneVideoCandidate(
     return "blocked";
   }
 
-  // Store the remote asset and validate audio track for native
-  // audio+video providers (H3, Seedance, etc.)
+  // 落盘远端结果；原生音画 provider（H3、Seedance 等）顺带确认音轨在不在。
   const { filePath, audioValidated, audioMissing } = await storeRemoteAssetWithAudioValidation(
     db,
     remoteResultUrl,
@@ -616,12 +714,10 @@ async function recoverOneVideoCandidate(
     )
     .get();
   if (!currentTrack || !currentCandidate) return "ignored";
-  // Cancellation can race an in-flight poll. Keep the remote result as an
-  // unselected candidate, but do not let it revive a track the user cancelled.
+  // 取消可能和这次轮询抢跑：远端结果照样留成未选候选，但不能让它把用户取消过的轨道救活。
   const taskWasCancelled = currentCandidate.state === "abandoned_pending";
 
-  // Recovery identity belongs to the frozen request. Mutable track prompt,
-  // current asset locations and refreshed URL tokens are deliberately absent.
+  // 身份核对只看冻结请求：可变的轨道 prompt、当前资产位置和刷新过的 URL token 都不参与。
   const frozen = verifyFrozenVideoSnapshot(candidate.generationSnapshotRef, {
     prompt: "",
     durationSec: candidate.durationSec,
@@ -631,7 +727,7 @@ async function recoverOneVideoCandidate(
     frozen.status === "verified" &&
     (!candidate.inputFingerprint || candidate.inputFingerprint !== frozen.inputFingerprint);
 
-  // Build error reason with audio validation info
+  // 把核不上的事实记进候选的 errorReason；这一列同时承担「成功但有备注」的说明。
   const recoveryNotes: string[] = [];
   if (frozen.status === "legacy_unverifiable") {
     recoveryNotes.push("legacy_unverifiable: recovered without a frozen generation snapshot.");
@@ -648,6 +744,7 @@ async function recoverOneVideoCandidate(
     recoveryNotes.push("Expected audio track is missing from native audio+video output.");
   }
 
+  // 结果落成成功候选；`errorReason` 只放备注（核不上的快照、缺音轨），不是失败。
   db.update(videoCandidates)
     .set({
       state: "succeeded",
@@ -661,9 +758,8 @@ async function recoverOneVideoCandidate(
       and(eq(videoCandidates.projectId, candidate.projectId), eq(videoCandidates.id, candidate.id)),
     )
     .run();
-  // Recovery settles against the ORIGINAL reservation at its ORIGINAL rate —
-  // never a fresh quote (D-008). Media stays recovered even if the ledger
-  // write fails; the reservation then remains pending for admin reconciliation.
+  // 结算用原预留和原价，绝不按当前价重新报价（D-008）。账本写失败也不回滚媒体：候选保持已恢复，
+  // 预留留在待人工对账。
   if (candidate.taskId && candidate.billingReference && candidate.durationSec > 0) {
     try {
       settleRecoveredRequest(db, candidate.billingReference, filePath, candidate.durationSec);
@@ -671,9 +767,8 @@ async function recoverOneVideoCandidate(
       console.warn("[video-remote-recovery] billing settle failed", error);
     }
   }
-  // A recovered provider result is still an unassessed candidate. T030 owns
-  // selection after continuity quality evidence; recovery may only finish the
-  // track lifecycle while preserving any existing human/quality selection.
+  // 恢复出来的结果仍是未评估的候选：选哪个由候选选择流程按连续性质量证据决定，恢复只负责把轨道生命
+  // 周期推到 recover，且不覆盖已有的人工/质量选择；用户取消过的轨道也不在这里被自动选中。
   if (
     !taskWasCancelled &&
     !currentTrack.selectedCandidateId &&
@@ -694,6 +789,15 @@ async function recoverOneVideoCandidate(
   return "recovered";
 }
 
+/**
+ * 向 provider 查一次远端任务，把各家状态归一成 running/succeeded/failed/cancelled/expired 与结果地址。
+ *
+ * 定义与凭证按「候选所属项目的 owner」重新解析（重启后也要用自己的 base URL、密钥和协议继续查）；
+ * 解析不到定义或凭证时返回 failed，绝不复用别人的端点。按 transport 分三条：
+ * `generic_async_job`（MiniMax/H3 云、Seedance/BytePlus/Ark）、厂商视频 transport、comfyui（本地
+ * 工作流）。瞬时网络错误在 provider 层就归一成 running（厂商 transport 自己还会重试几次），本模块
+ * 不额外重试。`hasNativeAudio` 是「结果里应有音轨」的预期，见各分支注释。
+ */
 async function pollRemoteCandidate(
   db: MarkArtLandDb,
   providerId: string,
@@ -704,24 +808,22 @@ async function pollRemoteCandidate(
   state: "running" | "succeeded" | "failed" | "cancelled" | "expired";
   resultUrl?: string;
   error?: string;
-  /** Whether the result is expected to contain an audio track (H3/Seedance). */
+  /** 结果里是否应有音轨（H3/Seedance 这类原生音画输出）。 */
   hasNativeAudio?: boolean;
 }> {
-  // Recovery re-reads the definition for the TASK'S owner after a restart
-  // (D-010): a personal connection whose video job is still running remotely
-  // must resume with its own base URL, key and protocol, and a definition the
-  // owner can no longer see fails closed instead of polling someone else's
-  // endpoint.
+  // 恢复要在重启后重读定义（D-010）：个人连接上的远端任务还在跑时，恢复必须用它自己的 base URL、
+  // 密钥和协议继续；owner 已经看不到这个定义时判失败，而不是去查别人的端点。
   const def = findVisibleProviderDefinition(db, ownerId, providerId);
   const resolved = resolveProviderConfigForOwner(db, providerId, ownerId);
   if (!def || !resolved) {
     return { state: "failed", error: "Provider is not enabled for remote recovery." };
   }
 
-  // Check if this provider supports native audio+video combined output
+  // provider id 可能带服务后缀（`minimax.hailuo` 之类），只拿第一段匹配原生音画家族名单。
   const providerFamily = providerId.split(".")[0]?.toLowerCase() ?? "";
   const isNativeAVProvider = NATIVE_AUDIO_VIDEO_PROVIDERS.has(providerFamily);
 
+  // 凭证在这里脱敏（hydrate），连接测试结论字段对轮询无意义，显式置空。
   const providerConfig = {
     ...hydrateProviderConfig(resolved.config),
     lastTestAt: null,
@@ -729,8 +831,7 @@ async function pollRemoteCandidate(
   } satisfies ProviderConfig;
 
   if (def.transport === "generic_async_job") {
-    // Handles both MiniMax/H3 cloud jobs and Seedance/BytePlus/Ark jobs
-    // via the generic async job transport adapter.
+    // 通用异步任务 transport：MiniMax/H3 云任务和 Seedance/BytePlus/Ark 任务都走这里。
     const result = await createAsyncJobTransport(def, providerConfig, providerPolicyFetch).poll(
       remoteJobId,
     );
@@ -751,7 +852,7 @@ async function pollRemoteCandidate(
   }
 
   if (def.transport === "comfyui") {
-    // H3 local ComfyUI workflow — resolved by model ref (workflow file)
+    // 本地 ComfyUI：按 model ref（workflow 文件名）找出当时那份 workflow，再用 prompt id 查历史。
     const workflow = resolveComfyWorkflowForRecovery(db, model);
     const result = await pollComfyJobResult(
       providerConfig.inputValues.baseUrl || def.endpoints.baseUrl,
@@ -760,8 +861,9 @@ async function pollRemoteCandidate(
     );
     return {
       ...result,
-      // H3 ComfyUI workflows always produce native audio+video output
-      // (both FL2VA and Ref2VA decode audio from the same latent).
+      // 这里对所有 comfyui 视频 workflow 都按「应有音轨」处理：H3 的 FL2VA/Ref2VA 从同一份
+      // latent 解出音频和视频（能力声明见 packages/providers 的 H3 profile 契约测试），
+      // 但非 H3 的本地视频 workflow 会被一并当成应有音轨。
       hasNativeAudio: true,
     };
   }
@@ -770,13 +872,11 @@ async function pollRemoteCandidate(
 }
 
 /**
- * Store a remote asset and validate that it contains an audio track
- * when the provider produces native audio+video output.
+ * 下载远端结果存进 `videos` 分类，并在 provider 会输出原生音画时校验结果里有没有音轨。
  *
- * For H3/Seedance combined generations, the recovered file must have
- * both a video stream and an audio stream. If the audio stream is
- * missing, the recovery is marked as partial (still usable as video
- * but missing expected audio).
+ * `audioMissing` 只是备注，不改变结果可用性：文件照样落盘返回。
+ * `hasNativeAudio` 为假时不校验，`audioValidated` 与 `audioMissing` 都是 false——`audioValidated`
+ * 为 false 有两种可能：没校验，或校验了没找到音轨；看 `audioMissing` 才分得清。
  */
 async function storeRemoteAssetWithAudioValidation(
   db: MarkArtLandDb,
@@ -792,9 +892,7 @@ async function storeRemoteAssetWithAudioValidation(
     return { filePath, audioValidated: false, audioMissing: false };
   }
 
-  // For native audio+video providers, validate that the downloaded
-  // file has an audio stream. This catches cases where the provider
-  // returned video-only output despite being capable of audio.
+  // 原生音画 provider 的结果应当带音轨；缺了就是 provider 给了纯视频，记下来。
   try {
     const { audioValidated, audioMissing } = await validateAudioTrack(
       filePath,
@@ -803,16 +901,17 @@ async function storeRemoteAssetWithAudioValidation(
     );
     return { filePath, audioValidated, audioMissing };
   } catch {
-    // Validation failure is non-fatal — the video is still stored.
+    // 兜底：校验抛错时按「缺音轨」处理，宁可提示也不静默通过。
     return { filePath, audioValidated: false, audioMissing: true };
   }
 }
 
 /**
- * Validate that a file has an audio track using ffprobe.
- * Returns audioValidated=true if an audio stream is present.
- * This is used to ensure H3/Seedance recovered candidates have
- * both video and audio as expected.
+ * 用 ffprobe 看文件里有没有音频流：`-select_streams a:0` 只挑第一条音频流，
+ * `-show_entries stream=index` 的输出非空就说明有。
+ *
+ * 命令 10 秒超时、Windows 下隐藏窗口。探针跑不起来（未安装、文件读不了）时返回两个 false，
+ * 按「无法判定」跳过——不把它误报成缺音轨。
  */
 async function validateAudioTrack(
   filePath: string,
@@ -841,11 +940,17 @@ async function validateAudioTrack(
       audioMissing: !hasAudio,
     };
   } catch {
-    // ffprobe not available or file not accessible — skip validation
+    // ffprobe 没装或文件读不了：跳过校验，不写成「缺音轨」。
     return { audioValidated: false, audioMissing: false };
   }
 }
 
+/**
+ * 把候选标成 `blocked` 并推迟下一次轮询，用于「这次拿不到可用结果，但值得过会儿再试」的情况。
+ *
+ * 故意不改 `state`：候选仍留在可恢复状态里，下一轮扫描会重新轮询，等 provider 侧把 URL 补上或
+ * 换一个可下载地址。
+ */
 function blockCandidate(
   db: MarkArtLandDb,
   projectId: string,
@@ -864,6 +969,10 @@ function blockCandidate(
     .run();
 }
 
+/**
+ * 找出恢复轮询要用的 ComfyUI workflow JSON：优先按 model ref 里的 `comfyui-video:<id>` 定位，
+ * 找不到就退回最近创建的 `kind = "video"` workflow；一条都没有时抛错。
+ */
 function resolveComfyWorkflowForRecovery(
   db: MarkArtLandDb,
   modelRef?: string | null,
@@ -887,23 +996,14 @@ function resolveComfyWorkflowForRecovery(
   return latest;
 }
 
-// ---------------------------------------------------------------------------
-// H3 / Seedance specific recovery helpers (E04)
-// ---------------------------------------------------------------------------
+// ── H3 / Seedance 恢复辅助 ─────────────────────────────────────────────────
 
 /**
- * Recover a candidate in "submission_unknown" state by attempting to
- * find the remote job through alternative means.
+ * 处理一个卡在 `submission_unknown` 的候选。
  *
- * Some providers (MiniMax/H3 cloud, BytePlus/Seedance) may accept a
- * submission and start processing but return no job ID in the response.
- * This function attempts to:
- * 1. Re-query the provider with the submission fingerprint
- * 2. If the job is found, update the candidate with the remote job ID
- * 3. If not found, mark as blocked for manual inspection
- *
- * Currently this is a placeholder — full implementation requires provider-
- * specific job lookup by fingerprint or submission hash.
+ * 有 `remoteJobId`（别的进程后来写上的）就把它退回 `remote_pending`，交常规恢复路径继续轮询；
+ * 没有就置 blocked 交人工。设计里写的「按提交指纹向 provider 反查任务」没有实现——provider 是否
+ * 支持这种查询也未核实；当前也没有生产调用方（恢复扫描自己处理 unknown 行）。
  */
 export async function recoverSubmissionUnknownCandidate(
   db: MarkArtLandDb,
@@ -920,8 +1020,7 @@ export async function recoverSubmissionUnknownCandidate(
   if (!candidate) return "ignored";
   if (candidate.state !== "submission_unknown") return "ignored";
 
-  // If this candidate already has a remoteJobId (set by another process),
-  // defer to the normal recovery path.
+  // 已经有 remoteJobId（别的进程写上的）就交回常规恢复路径继续轮询。
   if (candidate.remoteJobId) {
     db.update(videoCandidates)
       .set({
@@ -934,7 +1033,7 @@ export async function recoverSubmissionUnknownCandidate(
     return "recovered";
   }
 
-  // No remote job ID and timeout exceeded — block for manual inspection.
+  // 还是没有 job id：查询无从下手，转人工处理或重新排队。
   markVideoRemoteUnknownReceipt(db, {
     candidateId,
     reason:

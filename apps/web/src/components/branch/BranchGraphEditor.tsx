@@ -1,5 +1,21 @@
 "use client";
 
+/**
+ * 互动视频分支图的编辑器：维护决策点、选择与路径段组成的 DAG。
+ *
+ * 数据通道：整张图以 JSON 存进 `script_workspace`（kind 为 `branch_graph`）；
+ *   query key `["workspace", projectId, "branch_graph"]` 的 owner，写入走
+ *   `PUT /api/projects/[projectId]/workspaces/branch_graph`，成功后失效同一 key。
+ * 边界：只改图结构（加决策点、加路径、删除、标结局）。完整性校验与 JSON 导出在
+ *   `BranchIntegrityPanel`，试玩在 `BranchSimulator`，剧本集与视频生成不在本文件。
+ *   与无限画布不同：这些节点只存在于 JSON 文档里，不写业务行，也没有
+ *   `assets/derivedAssets → storyboards → videoTracks` 的方向约束。
+ * 不变量：节点 id 由 `dp_`/`seg_`/`ch_` 前缀加 `Date.now()` 生成，只在连续操作内够用；
+ *   删除节点必须同时过滤掉以它为 from/to 的边，否则完整性校验会报孤儿节点。
+ * 状态：只有 loading（骨架闪烁）与空图两种；读取失败或 JSON 解析失败都退回空图，界面不呈现错误。
+ * 响应式：不分档，节点容器 flex-wrap，窄屏换行而不是横向滚动。
+ * 动画：`animate-pulse` 与 `transition-colors` 两个 CSS 类动画，无 JS 常驻动画。
+ */
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -7,52 +23,60 @@ import { GitBranch, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 /**
- * Branch graph data model — stored as a JSON document in script_workspace
- * with kind "branch_graph". The DAG structure defines decision points,
- * their choices, and the paths connecting them.
+ * 分支图里的一个节点。
+ *
+ * 图整体序列化进 workspace content，字段没有服务端 schema 校验，读取端要自己容错。
  */
 export interface BranchNode {
+  /** 节点 id，见文件头的不变量；调用方不得假定可解析出时间或序号。 */
   id: string;
+  /** 节点角色：起点、决策点、路径段、结局；`start` 只应由初始数据提供，界面不新增。 */
   type: "start" | "decision" | "segment" | "ending";
   label: string;
-  /** For decision nodes: the choices available. */
+  /** 仅 decision 节点：可选的分支。 */
   choices?: BranchChoice[];
-  /** For segment nodes: linked script_episode ids. */
+  /** 仅 segment 节点：关联的 `script_episodes` 数字 id。 */
   episodeIds?: number[];
-  /** Depth level in the branch tree. */
+  /** 距起点的层数，越大越靠后；由编辑操作维护，不是服务端字段。 */
   depth: number;
 }
 
+/** 一个分支选项；`targetNodeId` 指向被选中的下游节点，目标不存在时按无效边处理。 */
 export interface BranchChoice {
   id: string;
   label: string;
-  /** Target node id this choice leads to. */
+  /** 选择走到的节点 id。 */
   targetNodeId: string;
 }
 
+/** 一条有向边；`choiceId` 只在「决策点 → 路径段」这类因选择产生的边上出现。 */
 export interface BranchEdge {
   from: string;
   to: string;
   choiceId?: string;
 }
 
+/** 整张分支图的序列化形状，也是 `branch_graph` workspace 的 content 结构。 */
 export interface BranchGraphData {
   nodes: BranchNode[];
   edges: BranchEdge[];
 }
 
+/** 空图常量：首次读取、解析失败与加载中都用它兜底，因此不要就地修改它的数组。 */
 const EMPTY_GRAPH: BranchGraphData = { nodes: [], edges: [] };
 
 /**
- * Visual DAG editor for designing the branch structure of a game video
- * project. Users add decision points, define choices, connect paths,
- * and mark endings.
+ * 渲染分支图编辑器：加决策点、给决策点加路径、切换结局、删除节点。
+ *
+ * 所有写操作都是「读当前图 → 改一份新对象 → `saveGraph.mutate`」，没有并发守卫；
+ * 连续快速点击会以最后一次 PUT 的结果为准。
  */
 export function BranchGraphEditor({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
 
+  // content 为空或 JSON 坏掉都返回空图：解析失败不该让编辑器崩掉。
   const graphQuery = useQuery({
     queryKey: ["workspace", projectId, "branch_graph"],
     queryFn: () =>
@@ -70,6 +94,7 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
 
   const graph = graphQuery.data ?? EMPTY_GRAPH;
 
+  // 整图覆盖写（content 是美化后的 JSON）；成功后失效同一 key 让编辑器重读。
   const saveGraph = useMutation({
     mutationFn: (data: BranchGraphData) =>
       api(`/api/projects/${projectId}/workspaces/branch_graph`, {
@@ -81,6 +106,11 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
     },
   });
 
+  /**
+   * 新增一个决策点，depth 取现有最大 depth + 1。
+   *
+   * 名字里的序号按现有 decision 数量算，只用于展示，删除节点后会出现重号。
+   */
   function addDecisionPoint() {
     const maxDepth = graph.nodes.reduce((max, n) => Math.max(max, n.depth), 0);
     const newNode: BranchNode = {
@@ -94,6 +124,11 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
     saveGraph.mutate(updated);
   }
 
+  /**
+   * 给一个节点追加「路径段」子节点，并在父节点上补一条 choice。
+   *
+   * 父节点不存在时 depth 按 0 处理；一次调用同时改节点与边，落库仍是整图 JSON。
+   */
   function addPath(fromNodeId: string) {
     const newNode: BranchNode = {
       id: `seg_${Date.now()}`,
@@ -117,6 +152,11 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
     saveGraph.mutate(updated);
   }
 
+  /**
+   * 删除节点及所有与之相连的边；删的是当前选中的节点时同时清掉选中态。
+   *
+   * 只删边不删下游节点，因此被删决策点的子路径会变成无入边的孤儿，由完整性面板报出。
+   */
   function removeNode(nodeId: string) {
     const updated: BranchGraphData = {
       nodes: graph.nodes.filter((n) => n.id !== nodeId),
@@ -126,6 +166,9 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
     if (selectedNode === nodeId) setSelectedNode(null);
   }
 
+  /**
+   * 在 segment 与 ending 之间来回切换；起点没有这个操作（界面上不给 start 渲染按钮）。
+   */
   function toggleEnding(nodeId: string) {
     const updatedNodes = graph.nodes.map((n) =>
       n.id === nodeId
@@ -166,7 +209,7 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
         </button>
       </div>
 
-      {/* DAG visualization */}
+      {/* 节点区：按 depth 升序展示；空图显示新增引导 */}
       <div className="min-h-[300px] rounded-xl border border-line bg-panel p-4">
         {graph.nodes.length === 0 ? (
           <div className="flex h-64 items-center justify-center text-14 text-fg-subtle">
@@ -177,10 +220,8 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
             {graph.nodes
               .sort((a, b) => a.depth - b.depth)
               .map((node) => (
-                // The card holds its own action buttons, so the card itself
-                // cannot be a <button> (nested buttons are invalid HTML). The
-                // select affordance is a real <button> stretched behind the
-                // content, which keeps it focusable and keyboard-operable.
+                // 卡片自身带操作按钮，不能再是 <button>（按钮不能嵌套）。选中态由一张
+                // 铺满卡片的 <button> 承担，放在内容下层，键盘仍可聚焦与操作。
                 <div
                   key={node.id}
                   className={`group relative rounded-xl border px-3 py-2 text-12 transition-colors ${
@@ -203,7 +244,8 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
                     {node.type === "segment" && `${node.episodeIds?.length ?? 0} episodes`}
                     {node.type === "ending" && t.branchEnding}
                   </div>
-                  {/* Actions — above the stretched select button */}
+                  {/* 操作按钮层：只在 hover 时出现，盖在铺满卡片的选中按钮之上（z-10），
+                      因此每个按钮都要 stopPropagation 才能不触发选中。 */}
                   <div className="absolute -right-1 -top-1 z-10 hidden gap-0.5 group-hover:flex">
                     {node.type === "decision" && (
                       <button
@@ -249,7 +291,7 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
         )}
       </div>
 
-      {/* Edge list */}
+      {/* 统计行：只在有连线时显示，不计入节点区的布局高度 */}
       {graph.edges.length > 0 && (
         <div className="text-12 text-fg-subtle">
           {graph.edges.length} connections ·{" "}

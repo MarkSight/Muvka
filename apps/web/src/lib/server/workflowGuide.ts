@@ -1,3 +1,14 @@
+/**
+ * 项目工作流引导的服务端实现：导航锚点会话、确定性待办聚合、命令面板搜索与锚点可定位校验。
+ *
+ * 数据通道：`useWorkflowAnchor` / `WorkflowTodoPanel` / 命令面板 → 项目工作流路由
+ * （`/workflow/session`、`/workflow/todo`、`/workflow/search`）→ 本模块 → `settings` 表与各业务表。
+ * 边界：只写 `settings` 里的一行会话，不创建任务、不改业务行；鉴权由调用方 route 的 `requireProject` 负责。
+ * 不变量：
+ *   1. 会话缺失、JSON 损坏或 schema 不通过都退回空会话，不抛错，也不迁移旧锚点；
+ *   2. 锚点按 `updatedAt` 单调，比已存锚点更旧的写入被丢弃，避免防抖写乱序把旧位置写回去；
+ *   3. 每类待办固定产出一条且顺序与 `WORKFLOW_TODO_KINDS` 一致（{@link computeWorkflowTodo}）。
+ */
 import {
   assets,
   chapterEvents,
@@ -26,14 +37,23 @@ import {
 } from "@markartland/shared";
 import { and, eq, like, or } from "drizzle-orm";
 
+/** `settings` 表里工作流会话的键前缀；完整键是前缀加项目 ID，一个项目占一行。 */
 export const WORKFLOW_SESSION_KEY_PREFIX = "workflow_guide:";
 
+/** 新建空会话；每次调用都返回新对象，调用方改动不会互相影响。 */
 const emptySession = (): WorkflowSession => ({ anchor: null, trackModeByEpisode: {} });
 
+/** 项目会话在 `settings` 表里的键。 */
 export function workflowSessionKey(projectId: string): string {
   return `${WORKFLOW_SESSION_KEY_PREFIX}${projectId}`;
 }
 
+/**
+ * 读项目会话。
+ *
+ * 行不存在、`value` 不是合法 JSON 或 schema 不通过时一律返回空会话，不抛错：工作流引导
+ * 是辅助功能，读不到就当用户还没定位过，界面不因此报错。损坏的值也不会被这里清掉。
+ */
 export function readWorkflowSession(db: MarkArtLandDb, projectId: string): WorkflowSession {
   const row = db
     .select({ value: settings.value })
@@ -49,6 +69,13 @@ export function readWorkflowSession(db: MarkArtLandDb, projectId: string): Workf
   }
 }
 
+/**
+ * 合并写入项目会话，返回落库后的值。
+ *
+ * `patch` 是部分更新：`anchor` 为 `undefined` 时保留原锚点（传 `null` 才是清空），
+ * `trackModeByEpisode` 按分集键合并而不是整体替换，所以只发一集的改动不会抹掉其他集。
+ * 写入前比对 `updatedAt`，比已存锚点更旧的锚点被丢弃、改回已存值，防止乱序到达的写覆盖新位置。
+ */
 export function writeWorkflowSession(
   db: MarkArtLandDb,
   projectId: string,
@@ -73,11 +100,13 @@ export function writeWorkflowSession(
   return next;
 }
 
+/** 拼阶段路由；`/p/:projectId` 是模板，由前端替换成真实项目 ID 后再跳转。 */
 function routeFor(stageId: string, objectId: string, objectKind: string): string {
   const params = new URLSearchParams({ objectId, objectKind });
   return `/p/:projectId/${stageId}?${params.toString()}`;
 }
 
+/** 造一条待办样本；`label` 为空时不写该键，前端缺省退回显示 `id`。 */
 function sample(
   id: string,
   stageId: string,
@@ -87,14 +116,21 @@ function sample(
   return { id, route: routeFor(stageId, id, objectKind), ...(label ? { label } : {}) };
 }
 
+/** 章节样本标签；`index` 是库内 0 起序号，展示时加一。 */
 function chapterLabel(row: { index: number; title: string }): string {
   return row.title ? `#${row.index + 1} ${row.title}` : `#${row.index + 1}`;
 }
 
+/** 分集样本标签；名称为空时只留 `EP<n>`，集号取自库内 `episode` 字段。 */
 function episodeLabel(row: { episode: number; name: string }): string {
   return row.name ? `EP${row.episode} · ${row.name}` : `EP${row.episode}`;
 }
 
+/**
+ * 造一类待办的默认形状：`count` 默认等于样本数、`suppressedByTrackMode` 默认 false。
+ * `options` 展开在最后，会覆盖前面的默认值——{@link computeWorkflowTodo} 用它传全量 `count`
+ * 和已剔除被隐藏条目的样本。
+ */
 function todoItem(
   kind: WorkflowTodoKind,
   samples: Array<{ id: string; route: string }>,
@@ -110,6 +146,13 @@ function todoItem(
   };
 }
 
+/**
+ * 按项目当前数据算出七类待办与整体阶段，供「下一步」面板使用。
+ *
+ * 只读业务表，不写库。除 `script_episode_storyboards_missing` 外每类都把全部未完成对象算进 `count`；
+ * 缺分镜这类会被 `fast` 模式的集压掉一部分，被压掉的条数记在 `suppressedCount`，界面按
+ * `count - suppressedCount` 显示可见待办数。
+ */
 export function computeWorkflowTodo(
   db: MarkArtLandDb,
   projectId: string,
@@ -155,6 +198,8 @@ export function computeWorkflowTodo(
   const missingStoryboards = episodes
     .filter((row) => !storyboardEpisodeIds.has(row.id))
     .map((row) => sample(row.id, "script", "script_episode", episodeLabel(row)));
+  // `fast` 模式只压掉「缺分镜」这一类：快捷流程本就不要求每集先出分镜表，
+  // 其余几类（缺事件、缺图、生成失败）在快慢两种模式下都要处理，不能隐藏。
   const fastEpisodeIds = new Set(
     episodes.filter((row) => trackModeByEpisode[row.id] === "fast").map((row) => row.id),
   );
@@ -163,6 +208,7 @@ export function computeWorkflowTodo(
   );
   const visibleMissingStoryboards = missingStoryboards.filter((row) => !fastEpisodeIds.has(row.id));
 
+  // 正在生成的（`processing`）不算缺失，否则图片还在路上时面板就会一直催。
   const missingImages = storyboardRows
     .filter((row) => !row.imagePath && row.generationState !== "processing")
     .map((row) =>
@@ -226,10 +272,8 @@ export function computeWorkflowTodo(
     ),
   ];
 
-  // D-007: an explicit onboarding stage — an empty project is "not started",
-  // never "all caught up". Items suppressed by the track mode are not
-  // actionable: a project whose only remaining work is suppressed is
-  // "no_pending", not "completed".
+  // 空项目要单列 `not_started`：显示成「全部完成」会让新项目看不到创建/导入入口。
+  // 被 `fast` 模式压掉的条目当前不可操作，只剩这类条目时算 `no_pending`，不算 `completed`。
   const hasContent =
     projectChapters.length > 0 ||
     episodes.length > 0 ||
@@ -250,6 +294,7 @@ export function computeWorkflowTodo(
   return { kinds, stage };
 }
 
+/** 造一条搜索命中；`updatedAt` 缺失时不写该键，排序时按 0 处理。 */
 function searchItem(
   id: string,
   route: string,
@@ -260,6 +305,11 @@ function searchItem(
   return { id, route, title, subtitle, ...(updatedAt === undefined ? {} : { updatedAt }) };
 }
 
+/**
+ * 一组命中按 `updatedAt` 倒序排出前 `WORKFLOW_SEARCH_GROUP_LIMIT` 条。
+ * 超出上限只置 `truncated`，命令面板据此在分组标题后加省略号，不继续回传——搜索是导航入口，
+ * 不是全量列表。
+ */
 function searchGroup(
   kind: (typeof WORKFLOW_ANCHOR_OBJECT_KINDS)[number],
   items: WorkflowSearchItem[],
@@ -272,6 +322,13 @@ function searchGroup(
   };
 }
 
+/**
+ * 命令面板搜索：按对象类型分别查询并返回命中的分组。
+ *
+ * 查询串 trim 后不足 2 个字符直接返回空数组（与命令面板的 `MIN_QUERY_LENGTH` 同口径），
+ * 避免单字查询扫全表；匹配是 `LIKE %串%`，串里的 `%` 和 `_` 按通配符生效——界面没有让用户
+ * 转义字符的入口。每组查询都带 `projectId`，只搜本项目；没有命中的分组不出现在结果里。
+ */
 export function searchWorkflowObjects(
   db: MarkArtLandDb,
   projectId: string,
@@ -428,6 +485,12 @@ export function searchWorkflowObjects(
   return groups.filter((group) => group.items.length > 0 || group.truncated);
 }
 
+/**
+ * 锚点指向的对象是否还在。
+ *
+ * 每个分支都同时按 `id` 与 `projectId` 查询，别的项目的 ID 一律 false。返回 false 时前端把
+ * 「继续上次」横幅切成「内容已不可用」并给回项目总览的入口，不自动跳转到已删除的对象。
+ */
 export function workflowAnchorTargetExists(
   db: MarkArtLandDb,
   projectId: string,
@@ -489,6 +552,12 @@ export function workflowAnchorTargetExists(
   }
 }
 
+/**
+ * 锚点对象在「继续上次」横幅里显示的名称。
+ *
+ * 取对象的主文本字段（章节标题、分集名、分镜提示词、轨提示词、资产名、任务描述），
+ * 对象不存在时退回 `${objectKind} · ${objectId}`。
+ */
 export function workflowAnchorDescription(
   db: MarkArtLandDb,
   projectId: string,
@@ -551,6 +620,7 @@ export function workflowAnchorDescription(
   }
 }
 
+/** 把任意输入（路由请求体、旧持久化值）过一遍 `WorkflowSessionSchema`，不通过就返回空会话。 */
 export function normalizeWorkflowSession(input: unknown): WorkflowSession {
   const parsed = WorkflowSessionSchema.safeParse(input);
   return parsed.success ? parsed.data : emptySession();

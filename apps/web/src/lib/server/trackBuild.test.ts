@@ -1,3 +1,9 @@
+/**
+ * 分镜行到视频轨的投影测试：分镜行写完，轨道就存在，不需要手动触发生成。
+ *
+ * 守护的契约：`writeEpisodeStoryboardRows` 落行后逐镜头出现轨道与关联行；`buildEpisodeTracks` 幂等，
+ * 重跑只补新增镜头，不重复建轨；`hasEpisodeTracks` 用来判断这一集是否已投影。
+ */
 import { join } from "node:path";
 import {
   createDb,
@@ -55,7 +61,7 @@ describe("buildEpisodeTracks", () => {
   it("projects one track per storyboard the moment rows are written — no manual build", () => {
     const db = makeDb();
     writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("v1", 3), { replace: true });
-    // Tracks exist immediately, without anyone calling the build endpoint.
+    // 无需任何人调用构建接口，轨道已经存在。
     expect(trackCount(db)).toBe(3);
     const links = db
       .select()
@@ -69,7 +75,7 @@ describe("buildEpisodeTracks", () => {
     const db = makeDb();
     writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("v1", 2), { replace: true });
     expect(trackCount(db)).toBe(2);
-    // Re-running (as the tracks GET does on every read) is a no-op.
+    // 重跑（轨道 GET 每次读都会跑）是空操作。
     expect(buildEpisodeTracks(db, "prj_1", EP.id)).toEqual([]);
     expect(hasEpisodeTracks(db, "prj_1", EP.id)).toBe(true);
     expect(trackCount(db)).toBe(2);
@@ -79,7 +85,7 @@ describe("buildEpisodeTracks", () => {
     const db = makeDb();
     writeEpisodeStoryboardRows(db, "prj_1", EP, shotRows("v1", 2), { replace: true });
     expect(trackCount(db)).toBe(2);
-    // Append one more shot via a targeted upsert; only the new shot gets a track.
+    // 用定点 upsert 追加一个镜头；只有这个新镜头会得到轨道。
     writeEpisodeStoryboardRows(
       db,
       "prj_1",

@@ -1,3 +1,15 @@
+/**
+ * 远端视频任务的结果回收测试：本地轮询超时后，按冻结的生成快照把远端已完成的视频接回候选。
+ *
+ * 守护的契约：回收身份来自候选行上的 `generationSnapshotRef`（冻结的提示词、参考素材 hash、profile
+ * 与工作流指纹），不读当前轨道参数；只有输入未变化且没有已选候选时才允许自动选中，本文件覆盖的都是
+ * 不满足该条件的路径——只落候选行，不改现有选中；快照被改动或指纹不匹配的候选直接标记失败。
+ *
+ * 为什么认冻结快照：用户在等待期间可能改提示词或参考素材，按当前值回捞会把另一个请求的结果记到这条轨上。
+ * 历史：2026-06-22 远端迟到结果没有接入口、可能丢结果或覆盖选中，见
+ * docs/fixlog/20260622-视频远端结果超时回收.md。
+ * 时间控制：用例把固定时间戳传给 `nowMs`，并用 stub 的 fetch 模拟远端状态，不依赖真实时钟与网络。
+ */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,6 +59,9 @@ import {
 let storageRoot: string;
 let originalDataDir: string | undefined;
 
+/**
+ * 造一个 canonical hash 已算好的生成快照 JSON；缺省值是文本模式、5 秒、无参考素材。
+ */
 function frozenSnapshot(
   input: {
     prompt?: string;
@@ -87,12 +102,14 @@ function frozenSnapshot(
   return JSON.stringify(snapshot);
 }
 
+/** 每个用例一套 :memory: 库，跑完迁移即可用。 */
 function makeDb() {
   const db = createDb(":memory:");
   runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
   return db;
 }
 
+/** 预置用户、项目与一张启用的 generic-video 凭证；时间戳由调用方传入，与用例的时间线保持一致。 */
 function seedProject(db: ReturnType<typeof makeDb>, timestamp: number) {
   db.insert(users)
     .values({ id: "usr_1", name: "User", passwordHash: "hash", locale: "en", createdAt: timestamp })
@@ -121,6 +138,7 @@ function seedProject(db: ReturnType<typeof makeDb>, timestamp: number) {
     .run();
 }
 
+/** 造一条超时失败的视频轨；`overrides` 用来改状态、提示词或快照。 */
 function seedTrack(
   db: ReturnType<typeof makeDb>,
   overrides: Partial<typeof videoTracks.$inferInsert> = {},
@@ -143,6 +161,7 @@ function seedTrack(
     .run();
 }
 
+/** 造一条等待回收的远端候选；`recoverAfter` 固定为 1 ms，保证下一轮扫描立刻处理。 */
 function seedRecoverableCandidate(
   db: ReturnType<typeof makeDb>,
   overrides: Partial<typeof videoCandidates.$inferInsert> = {},
@@ -361,9 +380,7 @@ describe("video remote recovery", () => {
     const db = makeDb();
     const timestamp = now();
     seedProject(db, timestamp);
-    // Track prompt differs from what was submitted — simulates user editing
-    // prompt after submission. Recovery must use the snapshot ref, not the
-    // current track prompt.
+    // 轨道提示词与提交时不一致——模拟用户在提交后改了提示词。回收必须用快照 ref，不用当前提示词。
     seedTrack(db, { prompt: "villain walks slowly" });
     const snapshotRef = frozenSnapshot();
     seedRecoverableCandidate(db, {
@@ -406,8 +423,7 @@ describe("video remote recovery", () => {
       .get();
     expect(candidate?.state).toBe("succeeded");
     expect(candidate?.errorReason).toBeNull();
-    // Recovery identity comes from the frozen request, but selection still
-    // belongs to the post-generation quality gate.
+    // 回收身份来自冻结的请求，但选中仍归生成后的质量门管。
     const track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
     expect(track?.selectedCandidateId).toBeNull();
   });
@@ -416,9 +432,8 @@ describe("video remote recovery", () => {
     const db = makeDb();
     const timestamp = now();
     seedProject(db, timestamp);
-    // Track has no reference materials in its params, but the candidate was
-    // submitted with a reference. Recovery reads the snapshot ref (which has
-    // the references) and matches the candidate fingerprint.
+    // 轨道参数里没有参考素材，但候选是按带参考素材提交的。回收读的是快照 ref（里面有参考素材），
+    // 并用它匹配候选指纹。
     seedTrack(db, { state: "generating" });
     const snapshotRef = frozenSnapshot({
       mode: "reference",
@@ -471,8 +486,7 @@ describe("video remote recovery", () => {
       .where(eq(videoCandidates.id, "cnd_recover"))
       .get();
     expect(candidate?.state).toBe("succeeded");
-    // The snapshot remains authoritative even though current track params do
-    // not carry those references; recovery never auto-selects.
+    // 当前轨道参数里没有这些参考素材，但以快照为准；回收不会自动选中。
     const track = db.select().from(videoTracks).where(eq(videoTracks.id, "trk_1")).get();
     expect(track?.selectedCandidateId).toBeNull();
   });
@@ -628,7 +642,7 @@ describe("snapshotInputFingerprint", () => {
     });
     expect(fp).toBeTruthy();
     expect(typeof fp).toBe("string");
-    // Should match a direct fingerprint with the snapshot's prompt
+    // 应与按快照提示词直接算出的指纹一致
     const direct = videoTrackInputFingerprint({
       prompt: "hello world",
       durationSec: 5,

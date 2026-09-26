@@ -1,18 +1,16 @@
 /**
- * D-006 (docs/designs/2026-09-25-视觉规范.md §2.4): a generation object's
- * status is rendered in exactly five semantic colors — queued (neutral) /
- * running (orange) / awaiting (teal) / succeeded (green) / failed (red) —
- * with `cancelled` and `stale` reading as a neutral tertiary treatment.
- * These assertions run against the real DOM className so a regression to a
- * raw palette literal (bg-amber-900 etc.) or to a wrong semantic group fails
- * here rather than silently shipping.
+ * D-006（`docs/designs/2026-09-25-视觉规范.md` §2.4）：生成对象的状态只有五态语义色——
+ * queued（中性）/ running（橙）/ awaiting（青）/ succeeded（绿）/ failed（红）——`cancelled` 与
+ * `stale` 按中性三级处理。断言打在真实 DOM 的 className 上，退回原色调色板字面量（`bg-amber-900`
+ * 之类）或落错语义组都会在这里失败，而不是悄悄上线。
+ * token 单一来源：`apps/web/src/app/tokens.css`。
  */
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { StateChip } from "./StateChip";
 
-// The i18n provider falls back to the raw state string when no key matches,
-// so StateChip renders without a provider wrapper in tests.
+// 没有匹配 key 时 i18n provider 回退到原始状态字符串，StateChip 在测试里不用包 provider。
+/** 取 chip 类名；没有匹配到 `.chip` 直接抛错，免得把渲染失败当成类名不符。 */
 function chipClass(state: string): string {
   const { container } = render(<StateChip state={state} />);
   const chip = container.querySelector("span.chip");
@@ -20,6 +18,7 @@ function chipClass(state: string): string {
   return chip.className;
 }
 
+/** 取状态点类名：chip 内的第一个 `span` 就是那个 8px 圆点。 */
 function dotClass(state: string): string {
   const { container } = render(<StateChip state={state} />);
   const chip = container.querySelector("span.chip");

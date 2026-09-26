@@ -1,3 +1,16 @@
+/**
+ * 连续性载体规划的决策表守护（`planContinuityCarriers`）。
+ *
+ * 守护的契约：在「参考图 / 关键帧（first、first_last）/ 纯文本」之间怎么选——必需素材
+ * 只能由参考图或关键帧承接、容量不足时只裁可选素材、参考图与首尾帧互斥、关键帧漏掉
+ * 必需主体就退回参考图、两条路都走不通时报 `reference_capacity_insufficient` 而不是
+ * 悄悄降级成纯文本；同一输入（与 manifest 数组顺序无关）必须给出同一个 plan。
+ *
+ * fixture 取值：三个 profile 按真实能力声明裁成 H3 式、多参考图式、仅关键帧式，规划器
+ * 本身不认识 vendor；`order` 刻意乱序（3/2/1），用来验证排序键是 (order, materialId)
+ * 而非数组下标；materialId、storyboardId 与 `sha-*` 哈希都是固定字面量，无随机数和时钟。
+ * @see docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-009 CarrierPlan 与能力准入）
+ */
 import {
   type CapabilityProfile,
   CapabilityProfileSchema,
@@ -13,11 +26,9 @@ import {
   planContinuityCarriers,
 } from "../continuityCarrierPlanner.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures — profiles mirror the real declarations (H3 cloud/ref2va, Seedance
-// style multi-reference, Vidu/Wan frame-only) without naming a vendor in the
-// planner itself.
-// ---------------------------------------------------------------------------
+// ── fixture：能力 profile 按真实声明裁剪 ─────────────────────────────────────────────
+// H3（云 / ref2va）、Seedance 式多参考图、Vidu/Wan 式仅关键帧三种档位，
+// 规划器本身不出现 vendor 名。
 
 const BASE_CONSTRAINTS = {
   minDurationMs: 4000,
@@ -31,7 +42,7 @@ const BASE_CONSTRAINTS = {
   aspectRatios: ["16:9", "9:16"],
 };
 
-/** H3-like: reference and first/last frames are mutually exclusive. */
+/** 仿 H3：参考图与首尾帧互斥。 */
 function profile(
   overrides: Record<string, unknown> = {},
   constraintOverrides: Record<string, unknown> = {},
@@ -56,7 +67,7 @@ function profile(
   });
 }
 
-/** Vidu/Wan-like: no reference carrier at all, frames only. */
+/** 仿 Vidu/Wan：不声明参考图载体，只能走关键帧。 */
 function frameOnlyProfile(constraintOverrides: Record<string, unknown> = {}): CapabilityProfile {
   return profile(
     {
@@ -70,7 +81,7 @@ function frameOnlyProfile(constraintOverrides: Record<string, unknown> = {}): Ca
   );
 }
 
-/** Seedance-like: a multi-reference profile without exclusive mode pairs. */
+/** 仿 Seedance：多参考图，且没有互斥的 mode 组合。 */
 function multiReferenceProfile(
   constraintOverrides: Record<string, unknown> = {},
 ): CapabilityProfile {
@@ -92,7 +103,7 @@ function material(input: {
   semanticRole?: MaterialRef["semanticRole"];
   subjectIds?: string[];
   required?: boolean;
-  /** `null` deliberately leaves the material without a content hash. */
+  /** 显式传 `null` 表示这条素材没有内容哈希；不传则由 `material` 自动补一个。 */
   contentHash?: string | null;
 }): MaterialRef {
   const ref: MaterialRef = {
@@ -123,10 +134,9 @@ function scene(materialId: string, order: number, subjectId: string, required = 
 }
 
 /**
- * Third semantic reference kind. The `prop` role (D-008) rides exactly the same
- * path, but it only exists once `packages/shared` is rebuilt — the published
- * `dist` this suite resolves against still lacks it, so fixtures stay inside the
- * roles both builds declare.
+ * 第三种语义参考角色：`style`。`prop`（道具，见
+ * docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md 的 D-008）在规划器里走同一条
+ * 路径——非帧角色都按通用参考素材处理，需要时可直接替换这里用的角色。
  */
 function style(materialId: string, order: number, subjectId: string, required = false) {
   return material({ materialId, order, semanticRole: "style", subjectIds: [subjectId], required });
@@ -183,9 +193,7 @@ function failed(result: ContinuityCarrierPlanResult): ContinuityCarrierPlanFailu
   return result;
 }
 
-// ---------------------------------------------------------------------------
-// Decision table
-// ---------------------------------------------------------------------------
+// ── 决策表：载体选择与降级 ────────────────────────────────────────────────────────────
 
 describe("continuity carrier planner (D-009)", () => {
   describe("reference carrier", () => {
@@ -254,7 +262,7 @@ describe("continuity carrier planner (D-009)", () => {
     });
 
     it("admits optional references in (order, materialId) sequence and reports missing hashes", () => {
-      // Array order is deliberately reversed: it must not influence the plan.
+      // 数组顺序故意反着放：它不得影响规划结果。
       const result = planContinuityCarriers({
         manifest: manifest([
           style("mat-late", 2, "style-b"),
@@ -453,8 +461,7 @@ describe("continuity carrier planner (D-009)", () => {
       const plan = planned(result);
       expect(exclusive.modes).toContain(plan.mode);
       expect(plan.mode).toBe("first_last");
-      // The identity reference is discharged by the keyframe, never sent
-      // alongside the frame carrier the profile declares exclusive.
+      // 身份参考图由关键帧顶掉，绝不和 profile 声明为互斥的帧载体一起发出。
       expect(plan.selectedMaterialIds).toEqual(["mat-prev-last"]);
       expect(plan.dischargedByKeyframe).toEqual(["mat-lin"]);
       expect(plan.keyframeCarrierUsed).toBe(true);

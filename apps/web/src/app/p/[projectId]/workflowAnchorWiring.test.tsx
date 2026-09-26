@@ -1,3 +1,13 @@
+/**
+ * 工作流锚点接线的 tripwire：小说/剧本/制作三处都要报告当前对象。
+ *
+ * 为什么读源码而不是渲染：锚点是「页面把 objectKind + setAnchor 接上了没有」的结构
+ * 事实，渲染三个页面要备齐各自的查询与 SSE。
+ * 守护的契约：三个页面都调 `useWorkflowAnchor` 的 `setAnchor`，并各自上报正确的
+ * `objectKind`（chapter / script_episode / storyboard）；制作页的模式选择与批量展开
+ * 仍属偏好与 UI 边界，待办走 `workflow/todo`。
+ */
+
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 

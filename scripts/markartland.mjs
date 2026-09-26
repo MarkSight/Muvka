@@ -1,4 +1,21 @@
 #!/usr/bin/env node
+/**
+ * 一键启动器：双击入口与全部发布命令的统一实现（菜单 1～6）。
+ *
+ * 进程角色：launcher。调用方是 `markartland.cmd` / `markartland.command`（双击）或
+ * `node scripts/markartland.mjs <command>`；`pnpm desktop` 走 `start-desktop`，
+ * `pnpm desktop:prepare` 走 electron-runtime 的准备入口。
+ * 数据通道：本模块 → `runtime-host.mjs`（运行实例与本地服务）、`electron-runtime.mjs`
+ * （固定 Electron 的校验与首次准备）、`document-merge.mjs`（文档冲突合并）、git/gh 子进程。
+ * 边界：启动与拉取永不安装或修复依赖（安装只在菜单 1 与 `prepareWorkspaceDependencies`），
+ * 启动也永不下载运行时；冲突自动合并只覆盖托管 Markdown 文档。
+ * 提交与合并的完整步骤（保护本地改动 → rebase → 校验 → PR → 合并 → 清理）见
+ * docs/DEVELOPMENT.md 的 Cross-machine workflow，本文件只标注分支判断与安全约束。
+ * 平台差异：Windows 上命令 shim 走 `cmd /d /s /c`，杀进程树用 `taskkill /T /F`，`next` 类
+ * `.cmd` 需要 shell；macOS/Linux 直接执行、按进程组发信号，退出清理额外挂 SIGHUP。
+ * 被 `scripts/markartland.test.mjs`、`scripts/runtime-dependency-policy.test.mjs` 等按源码文本
+ * 扫描：启动路径不得出现安装/下载/更新入口，函数名与关键调用串保持原样。
+ */
 import { spawn, spawnSync } from "node:child_process";
 import {
   copyFileSync,
@@ -37,8 +54,11 @@ import { bumpPackageVersions } from "./version.mjs";
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const requireFromWeb = createRequire(join(ROOT_DIR, "apps", "web", "package.json"));
+/** 默认端口，可用 `MARKARTLAND_PORT` 覆盖；运行实例的端口预留见 runtime-host。 */
 const DEFAULT_PORT = process.env.MARKARTLAND_PORT ?? "4520";
+/** better-sqlite3 预编译二进制的下载镜像（npm 源以外单独指定）。 */
 const SQLITE_PREBUILD_MIRROR = "https://npmmirror.com/mirrors/better-sqlite3";
+/** 依赖缓存准备的镜像顺序：先官方源，失败再依次试国内镜像（只在 fetch 阶段重试）。 */
 const INSTALL_REGISTRIES = [
   {
     name: "npmjs",
@@ -58,6 +78,7 @@ const INSTALL_REGISTRIES = [
   },
 ];
 
+/** 菜单项：`[按键, 中文标签, 处理函数]`；退出项的处理函数为 null。 */
 const MENU = [
   ["1", "安装或修复依赖", installWorkspace],
   ["2", "启动 Web 应用", startWeb],
@@ -68,6 +89,7 @@ const MENU = [
   ["7", "退出", null],
 ];
 
+/** 打印一键菜单；`--menu-text` 也复用它输出标签（launcher 契约测试按这些标签断言）。 */
 function printMenu() {
   console.log("MarkArtLand");
   console.log("");
@@ -76,6 +98,7 @@ function printMenu() {
   }
 }
 
+/** 打印命令与选项说明；`--help` / `-h` 与未知命令都走它。 */
 function usage() {
   console.log(`Usage: node scripts/markartland.mjs [command]
 
@@ -99,6 +122,14 @@ Options:
 `);
 }
 
+/**
+ * 同步执行一条命令并返回结果。
+ *
+ * 默认继承 stdio（安装/构建的进度直接透传）；`capture` 为真时改成管道并把 stdout 带回来。
+ * 环境里始终注入 `COREPACK_ENABLE_NETWORK: "0"`——Corepack 不许在启动流程里隐式联网。
+ * 命令起不来、或退出码非零且未设 `allowFailure` 时抛错；`allowFailure` 用于「非零是正常情况」
+ * 的探测（例如判断是否有暂存内容）。cwd 缺省为仓库根目录。
+ */
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: options.cwd ?? ROOT_DIR,
@@ -117,10 +148,15 @@ function run(command, args, options = {}) {
   return result;
 }
 
+/** `run` 的简写：要 stdout 文本（已裁剪首尾空白），失败照旧抛错。 */
 function capture(command, args) {
   return run(command, args, { capture: true }).stdout.trim();
 }
 
+/**
+ * 探测命令是否可用：静默执行 `--version`，10 秒超时；返回「起得来且退出码为 0」。
+ * `options.shell` 用于 Windows 上的命令 shim。
+ */
 function commandWorks(command, args = ["--version"], options = {}) {
   const result = spawnSync(command, args, {
     cwd: ROOT_DIR,
@@ -132,12 +168,20 @@ function commandWorks(command, args = ["--version"], options = {}) {
   return !result.error && result.status === 0;
 }
 
+/** 命令不可用就抛错；`hint` 是给用户看的安装建议，会拼进错误信息。 */
 function requireCommand(command, hint) {
   if (!commandWorks(command)) {
     throw new Error(`${command} is required. ${hint}`);
   }
 }
 
+/**
+ * 按平台给出执行某条命令的候选方式。
+ *
+ * Windows 上 pnpm/gh 常只提供 `.cmd` 命令 shim，必须经 `ComSpec`（默认 `cmd.exe`）
+ * 用 `/d /s /c` 执行；其他平台直接执行。`shell: false` 是刻意的：参数由本模块自己拼，
+ * 不交给 shell 再解析一遍。这是「已分别考虑 Windows/macOS」的分叉点。
+ */
 function commandCandidates(command, platform = process.platform, env = process.env) {
   return platform === "win32"
     ? [
@@ -150,12 +194,20 @@ function commandCandidates(command, platform = process.platform, env = process.e
     : [{ command, argsPrefix: [], shell: false }];
 }
 
+/** Windows 上 gh 常见安装位置：环境变量前缀 + 相对路径（`gh.exe`）。 */
 const WINDOWS_GH_INSTALL_PATHS = [
   ["ProgramFiles", "GitHub CLI", "gh.exe"],
   ["ProgramW6432", "GitHub CLI", "gh.exe"],
   ["LOCALAPPDATA", "Programs", "GitHub CLI", "gh.exe"],
 ];
 
+/**
+ * 返回 gh 的候选启动方式，顺序即优先级。
+ *
+ * Windows：PATH 上的 `gh` → `cmd /c gh`（命令 shim）→ `MARKARTLAND_GH_PATH` 显式路径 →
+ * 三个标准安装目录。非 Windows 只有 PATH 上的 `gh`。`MARKARTLAND_GH_PATH` 排在后两个之前，
+ * 因为它是用户明确指定的路径。
+ */
 function ghCommandCandidates(platform = process.platform, env = process.env) {
   if (platform !== "win32") return [{ command: "gh", argsPrefix: [], shell: false }];
 
@@ -181,6 +233,12 @@ function ghCommandCandidates(platform = process.platform, env = process.env) {
   return candidates;
 }
 
+/**
+ * 解析出可用的 gh 调用方式，返回 `[command, args, { shell }]`。
+ *
+ * 逐个探测 {@link ghCommandCandidates} 的候选；全部不可用时抛错，并提示安装地址或
+ * `MARKARTLAND_GH_PATH`。`commandWorks` 可注入，测试靠它模拟各平台环境。
+ */
 export function resolveGhCommand(
   args,
   { platform = process.platform, env = process.env, commandWorks: works = commandWorks } = {},
@@ -200,14 +258,18 @@ export function resolveGhCommand(
   );
 }
 
+/**
+ * 解析出可用的 pnpm 调用方式，返回 `[command, args, { shell }]`。
+ *
+ * 优先 `corepack pnpm`：仓库在 package.json 里声明了 packageManager 版本，交给 Corepack 读这条
+ * 声明；否则更新的全局 pnpm 可能在启动时重建 node_modules，让 Web 运行时丢掉 Next 可执行文件。
+ * 两条都不可用时抛错并提示先用 Corepack 准备固定版本——启动流程不会下载 pnpm。
+ */
 export function resolvePnpmCommand(
   args,
   { platform = process.platform, env = process.env, commandWorks: works = commandWorks } = {},
 ) {
-  // The repository declares a package-manager version in package.json. Let
-  // Corepack read that declaration before considering a global pnpm shim;
-  // otherwise a newer global pnpm can recreate node_modules during startup
-  // and leave the Web runtime without its Next executable.
+  // 先试 Corepack：让 package.json 的 packageManager 声明决定 pnpm 版本。
   for (const candidate of commandCandidates("corepack", platform, env)) {
     if (
       works(candidate.command, [...candidate.argsPrefix, "pnpm", "--version"], {
@@ -233,11 +295,16 @@ export function resolvePnpmCommand(
   );
 }
 
+/** 解析 pnpm 命令并同步执行（stdio 继承）；仅用于安装、生成与构建类命令。 */
 function pnpm(args) {
   const [command, commandArgs, options] = resolvePnpmCommand(args);
   run(command, commandArgs, options);
 }
 
+/**
+ * 在给定镜像上组装安装环境：注入 `npm_config_registry` 与 better-sqlite3 预编译镜像地址。
+ * 返回新对象，不改进程环境；`baseEnv` 供测试注入。
+ */
 export function registryEnv(registry = INSTALL_REGISTRIES[0], baseEnv = process.env) {
   return {
     ...baseEnv,
@@ -246,15 +313,27 @@ export function registryEnv(registry = INSTALL_REGISTRIES[0], baseEnv = process.
   };
 }
 
+/** 网络类失败的错误码；镜像切换只在命中这些码时发生。 */
 const REGISTRY_NETWORK_ERROR =
   /\b(ETIMEDOUT|ERR_SOCKET_TIMEOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT|ERR_PNPM_META_FETCH_FAIL|EACCES)\b/i;
+/** 失败输出里必须同时出现 registry/镜像 URL，才算「网络问题」。 */
 const REGISTRY_URL = /https?:\/\/[^\s]+(?:registry|npm|mirror)[^\s]*/i;
 
+/**
+ * 判断一次安装失败是不是网络/镜像问题：输出里同时出现网络错误码与 registry URL 才算。
+ * 锁文件过期这类错误不算，避免在配置错误时反复切源。
+ */
 export function isRegistryNetworkFailure(result) {
   const text = [result?.stdout, result?.stderr, result?.error?.message].filter(Boolean).join("\n");
   return REGISTRY_NETWORK_ERROR.test(text) && REGISTRY_URL.test(text);
 }
 
+/**
+ * 给 `install` 参数补齐默认项并去重：冻结锁文件、跳过生命周期脚本、离线、不交互确认清空
+ * node_modules。非 install 的子命令原样返回。
+ * 含强制/解锁类开关（force、no-frozen、ignore-scripts=false）直接抛错——这几个开关
+ * 等于放弃可复现安装，被永久禁用。
+ */
 export function pnpmArgsWithInstallDefaults(args) {
   if (args[0] !== "install") return args;
   if (args.some((arg) => /force|no-frozen|ignore-scripts=false/.test(arg))) {
@@ -271,6 +350,13 @@ export function pnpmArgsWithInstallDefaults(args) {
   ];
 }
 
+/**
+ * 规划 SQLite 预编译的下载命令：用当前 Node 执行 better-sqlite3 包内的 prebuild-install，
+ * cwd 指到包目录。
+ *
+ * 模块解析走 `apps/web` 的 package.json（依赖装在那里），`resolveModule` 供测试注入。
+ * 返回 `{ command, args, cwd }`，不执行。
+ */
 export function sqlitePrebuildCommand({ resolveModule = requireFromWeb.resolve } = {}) {
   const packageDir = dirname(resolveModule("better-sqlite3/package.json"));
   return {
@@ -280,6 +366,13 @@ export function sqlitePrebuildCommand({ resolveModule = requireFromWeb.resolve }
   };
 }
 
+/**
+ * 准备 better-sqlite3 的原生模块，只在缺失时下载。
+ *
+ * 幂等：先探针，能加载就什么都不做。下载成功后再探一次针——装上了但加载不了同样算失败，
+ * 因为服务端 Node 用不了它。
+ * 失败语义：下载失败、超时、取消或二次探针失败都抛错；不做强制重装，也不退回本地 C++ 编译。
+ */
 export async function installSqlitePrebuild({
   probe = () =>
     spawnSync(process.execPath, ["-e", "require('better-sqlite3')(':memory:').close()"], {
@@ -308,10 +401,19 @@ export async function installSqlitePrebuild({
   }
 }
 
+/** 构建产物与运行时依赖都在才算「有可用的生产构建」（缺任一项都当作没有）。 */
 export function hasRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
   return hasRuntimeWebBuildMarker({ rootDir }) && hasRuntimeWebDependency({ rootDir });
 }
 
+/**
+ * 判断现有生产构建能否直接复用（新鲜度）。
+ *
+ * 有 `markartland-build.json` 时：标记版本必须是 1；能读到 Git 身份就比 HEAD，HEAD 相同且两侧
+ * 都干净才算可复用；工作区脏（构建时脏、现在脏或都脏）时改按源码 mtime 判断。
+ * 没有标记文件时只有一种情况可复用：没有 `.git` 且没有源码树（随包发出的便携运行时，
+ * 它本来就无从重建）。
+ */
 export function hasCurrentRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
   if (!hasRuntimeWebBuild({ rootDir })) return false;
 
@@ -333,28 +435,24 @@ export function hasCurrentRuntimeWebBuild({ rootDir = ROOT_DIR } = {}) {
 
   if (metadata.gitHead !== gitState.head) return false;
   if (metadata.workingTree === "clean" && gitState.workingTree === "clean") return true;
-  // A dirty tree (at build time, now, or both) cannot be summarized by HEAD: the two
-  // dirty states may be entirely different edits. Judge by timestamps, as in a tree
-  // with no Git identity — rebuilding on every launch otherwise turns any transient
-  // Windows file lock during one of those rebuilds into a failed startup.
+  // 脏工作区（构建时脏、现在脏或两处都脏）不能只看 HEAD：两次「脏」可能是完全不同的改动。
+  // 改按时间戳判断，与没有 Git 身份的树一致；否则每次启动都重建，重建期间的任意 Windows
+  // 文件占用都会变成一次启动失败。
   return hasCurrentBuildByMtime({ rootDir, metadata });
 }
 
 /**
- * `apps/web/src` only exists in a source tree: scripts/package-portable.mjs strips it and
- * then refuses to ship a runtime that still has it. So its presence — not `.git` — is what
- * distinguishes "someone can edit this and expect the build to follow" from a shipped
- * runtime that has no sources to rebuild from.
+ * `apps/web/src` 只存在于源码树里：`scripts/package-portable.mjs` 打包时会剥掉它，并且拒绝
+ * 发布仍带该目录的运行时。所以用它（而不是 `.git`）区分「还能改代码、重建会跟上」的源码树
+ * 与「没有源码可重建」的随包运行时。
  */
 function hasWebSourceTree({ rootDir = ROOT_DIR } = {}) {
   return existsSync(join(rootDir, "apps", "web", "src"));
 }
 
-// Walking every build input on each launch is cheap (a few thousand files, tens of
-// milliseconds) and needs no curated file list, which would silently rot the moment a
-// workspace package or config file is added. Directories holding generated artifacts,
-// audit output and runtime scratch data are pruned so writing them never looks like a
-// source edit.
+// 每次启动遍历所有构建输入很便宜（几千个文件、几十毫秒），也不需要维护文件清单——清单
+// 一旦漏掉新加的 workspace 包或配置文件就会静默失效。生成物、审计输出与运行时临时数据所在的
+// 目录被剪掉，写这些目录不会看起来像改了源码。
 const BUILD_INPUT_IGNORED_DIRS = new Set([
   ".agents",
   ".cache",
@@ -378,10 +476,10 @@ const BUILD_INPUT_IGNORED_DIRS = new Set([
 ]);
 
 /**
- * Newest modification time among the files a Web build consumes, or null when the tree
- * holds no build inputs at all. Ignores directory symlinks (Dirent.isDirectory() is false
- * for them) so a linked workspace cannot spin the walk, and treats unreadable entries as
- * absent rather than failing the launch.
+ * 返回构建输入里最新的修改时间（`{ mtimeMs, path }`）；树里没有任何构建输入时返回 `null`。
+ *
+ * 目录符号链接会被跳过（`Dirent.isDirectory()` 对符号链接为 false），避免链接回环把遍历卡住；
+ * 读不到的条目按不存在处理，而不是让启动失败。`maxDepth` 限制递归深度（默认 16 层）。
  */
 export function newestBuildInputMtimeMs({ rootDir = ROOT_DIR, maxDepth = 16 } = {}) {
   let newest = null;
@@ -415,14 +513,10 @@ export function newestBuildInputMtimeMs({ rootDir = ROOT_DIR, maxDepth = 16 } = 
 }
 
 /**
- * Freshness by timestamp for trees Git cannot summarize: one with no `.git` at all (an
- * unpacked copy, or this repository's own workspaces, which ship without it), or one
- * whose working tree is dirty — the recorded "dirty" and the current "dirty" may be
- * entirely different edits, so HEAD alone proves nothing. Falling back to "trust the
- * build" served shipped runtimes but silently kept serving a stale bundle after every
- * source edit, so compare timestamps instead: a source tree is current only when no
- * build input is newer than the recorded build time. A missing timestamp cannot prove
- * freshness, so it rebuilds.
+ * Git 无法归纳的树按时间戳判断新鲜度：完全没有 `.git` 的树（解压出来的副本），或工作区是脏的树
+ * ——记录里的「脏」与现在的「脏」可能是完全不同的改动，HEAD 单独证明不了什么。
+ * 曾用「信任构建产物」兜底，结果便携运行时能用，但每次改源码后仍继续服务旧包；现在改为比时间：
+ * 有源码树时，只有没有任何构建输入比记录时间新才算最新；读不到时间戳就无法证明新鲜，按需要重建。
  */
 function hasCurrentBuildByMtime({ rootDir, metadata }) {
   if (!hasWebSourceTree({ rootDir })) return true;
@@ -432,6 +526,7 @@ function hasCurrentBuildByMtime({ rootDir, metadata }) {
   return newest === null ? false : newest.mtimeMs <= builtAtMs;
 }
 
+/** 采集当前 HEAD 与工作区状态；任一 Git 命令失败返回 `null`（调用方转按源码时间判断）。 */
 function currentGitBuildState(rootDir) {
   const head = gitOutput(rootDir, ["rev-parse", "HEAD"]);
   const status = gitOutput(rootDir, ["status", "--porcelain", "--untracked-files=all"]);
@@ -439,6 +534,7 @@ function currentGitBuildState(rootDir) {
   return { head, workingTree: status ? "dirty" : "clean" };
 }
 
+/** 执行一条 Git 命令并返回裁剪后的 stdout；stderr 丢弃，命令失败返回 `null`。 */
 function gitOutput(cwd, args) {
   const result = spawnSync("git", args, {
     cwd,
@@ -449,21 +545,33 @@ function gitOutput(cwd, args) {
   return result.stdout.trim();
 }
 
+/** 只检查 `.next/BUILD_ID` 是否存在（构建产物标记），不看依赖是否齐。 */
 function hasRuntimeWebBuildMarker({ rootDir = ROOT_DIR } = {}) {
   return existsSync(join(rootDir, "apps", "web", ".next", "BUILD_ID"));
 }
 
+/** 只检查 Web 的 next 可执行文件是否存在（运行时依赖标记）。 */
 function hasRuntimeWebDependency({ rootDir = ROOT_DIR } = {}) {
   return existsSync(join(rootDir, "apps", "web", "node_modules", "next", "dist", "bin", "next"));
 }
 
+/**
+ * 生产构建参数：`--filter @markartland/web... build`（`...` 带上 workspace 依赖）。
+ *
+ * 必须连共享包一起编译，否则共享包改动后 Next 会复用到旧的 dist 声明，在类型检查阶段失败。
+ */
 export function runtimeWebBuildArgs() {
-  // Include workspace dependencies so source changes in shared/db/agent/etc.
-  // are compiled before Next consumes their package exports. A Web-only build
-  // can otherwise reuse stale dist declarations and fail during type checking.
+  // 带上 workspace 依赖，让 shared/db/agent 等包的改动先编译出来。
   return ["--filter", "@markartland/web...", "build"];
 }
 
+/**
+ * 确保启动前有一份可用的生产构建。
+ *
+ * 现有构建新鲜就直接复用（打印一行）；有产物但运行时依赖缺失时抛错，让用户显式走菜单 1
+ * ——启动流程不修依赖；否则打印「缺失/过期」原因并同步跑一次构建（失败即抛错）。
+ * `runBuild` 供测试注入。
+ */
 export function ensureRuntimeWebBuild({ rootDir = ROOT_DIR, runBuild = pnpm } = {}) {
   if (hasCurrentRuntimeWebBuild({ rootDir })) {
     console.log("Reusing the existing production Web build.");
@@ -482,6 +590,13 @@ export function ensureRuntimeWebBuild({ rootDir = ROOT_DIR, runBuild = pnpm } = 
   runBuild(runtimeWebBuildArgs());
 }
 
+/**
+ * 在镜像列表上重试依赖缓存准备（只允许 `fetch`）。
+ *
+ * 每个源 120 秒上限，超时后换下一个源；超时本身不算「网络错误」，故意继续试下一个。
+ * 取消、进程启动错误、以及非网络类失败（例如锁文件过期）直接抛出，不做无谓切换。
+ * 全部源都失败时抛最后一个错误；`log` 会打印正在尝试的源名。
+ */
 export async function pnpmWithRegistryFallback(
   args,
   {
@@ -524,17 +639,24 @@ export async function pnpmWithRegistryFallback(
   throw lastError ?? new Error("No dependency source configured");
 }
 
+/**
+ * 准备 workspace 依赖：先在隔离目录里 fetch 缓存，再在仓库根做一次冻结离线安装。
+ *
+ * 为什么要在临时目录里 fetch：pnpm fetch 可能写虚拟 store，下载失败时不能碰到线上
+ * node_modules。临时目录建在 `.tmp` 下（同一卷），用完即删。
+ * 失败语义：fetch 或 install 任一失败都抛错，绝不退回强制重装；安装命令带 120 秒上限。
+ */
 export async function prepareWorkspaceDependencies({
   rootDir = ROOT_DIR,
   fetchDependencies = pnpmWithRegistryFallback,
   resolveCommand = resolvePnpmCommand,
   runCommand = runInstallProcess,
 } = {}) {
-  // Fetch in a disposable directory on the same volume: pnpm fetch may populate
-  // a virtual store. A failed download must not touch the live node_modules.
+  // 在同卷的一次性目录里 fetch 缓存；下载失败时线上 node_modules 一点都不会动。
   const tempRoot = join(rootDir, ".tmp");
   mkdirSync(tempRoot, { recursive: true });
   const staging = mkdtempSync(join(tempRoot, "dependency-fetch-"));
+  // 防御 mkdtemp 前缀被篡改（或 rootDir 异常）导致临时目录跑到别处。
   if (dirname(staging) !== tempRoot) throw new Error("Invalid dependency staging directory");
   try {
     for (const name of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"]) {
@@ -560,6 +682,7 @@ export async function prepareWorkspaceDependencies({
   }
 }
 
+/** 启动 pnpm 并返回 child（stdio 继承）；停止信号由调用方按平台处理整棵进程树。 */
 function spawnPnpm(args) {
   const [command, commandArgs, options] = resolvePnpmCommand(args);
   return spawn(command, commandArgs, {
@@ -568,6 +691,13 @@ function spawnPnpm(args) {
   });
 }
 
+/**
+ * 结束整棵子进程树。
+ *
+ * 平台差异（已分别考虑）：Windows 用 `taskkill /PID <pid> /T /F`，允许失败——进程可能已经退出；
+ * macOS/Linux 对负 PID 发 `SIGTERM`（需要 spawn 时 `detached` 建的进程组），失败再退回
+ * `child.kill()`。已经结束或没有 PID 时直接返回；`child.killed` 为真也不重复杀。
+ */
 export function terminateProcessTree(
   child,
   { platform = process.platform, runCommand = run, killProcess = process.kill } = {},
@@ -584,6 +714,12 @@ export function terminateProcessTree(
   }
 }
 
+/**
+ * pnpm 子进程的 spawn 选项：stdio 继承，非 Windows 建独立进程组（detached）。
+ *
+ * Windows 保持附着，因为那里没有进程组信号，整树清理交给 `taskkill /T`；
+ * 非 Windows 必须 detached 才能用负 PID 一次结束整棵树。
+ */
 export function pnpmSpawnOptions({
   platform = process.platform,
   shell = false,
@@ -599,6 +735,12 @@ export function pnpmSpawnOptions({
   };
 }
 
+/**
+ * 注册 shell 退出清理：SIGINT、SIGTERM 各一次，非 Windows 另加 SIGHUP（关终端）。
+ *
+ * 用 `once` 且返回移除函数，避免同一清理重复注册或在正常结束后仍挂监听。
+ * 平台差异：Windows 收不到 SIGHUP，所以不注册。
+ */
 export function installShellExitCleanup(
   cleanup,
   { platform = process.platform, processLike = process } = {},
@@ -615,21 +757,25 @@ export function installShellExitCleanup(
   };
 }
 
+/** 执行 git 子进程；参数与选项语义同 {@link run}（默认继承 stdio）。 */
 function git(args, options) {
   return run("git", args, options);
 }
 
+/** 解析 gh 命令后执行；`options` 可覆盖 run 的默认行为（例如 capture）。 */
 function gh(args, options) {
   const [command, commandArgs, commandOptions] = resolveGhCommand(args);
   return run(command, commandArgs, { ...commandOptions, ...options });
 }
 
+/** 校验 git 与 gh 都可用且 gh 已登录；`gh auth status` 走捕获，避免把登录信息打到菜单上。 */
 function ensureGitAndGh() {
   requireCommand("git", "Install Git.");
   resolveGhCommand(["auth", "status"]);
   gh(["auth", "status"], { capture: true });
 }
 
+/** 只检查依赖是否齐（node_modules 与 Web 运行时的 next），不安装、不修复。 */
 function ensureDependencies() {
   if (!existsSync(resolve(ROOT_DIR, "node_modules"))) {
     throw new Error("Dependencies are missing. Choose option 1 first.");
@@ -641,23 +787,27 @@ function ensureDependencies() {
   }
 }
 
+/** 当前分支名；detached HEAD 时返回空串（调用方据此报错）。 */
 function currentBranch() {
   return capture("git", ["branch", "--show-current"]);
 }
 
+/** 本地记录的 `origin/main` SHA；只反映最近一次 fetch 的结果。 */
 function originMainSha() {
   return capture("git", ["rev-parse", "origin/main"]);
 }
 
+/** 工作区是否有改动（含未跟踪文件的简写状态输出是否为空）。 */
 function hasWorkingTreeChanges() {
   return capture("git", ["status", "--porcelain"]).length > 0;
 }
 
 /**
- * Stage the repository root deliberately, while refusing obvious secret and
- * runtime artifacts when they are newly untracked. The launcher is allowed to
- * commit the user's current work, but a blanket stage must not turn a local
- * credential, database, or private key into a commit by accident.
+ * 暂存整个仓库的改动，但拒绝把明显的密钥与本地运行时文件（`.env*`、`*.pem`、密钥库、
+ * SQLite 库文件）当成新文件顺手提交。
+ *
+ * 启动器允许替用户提交当前工作，所以「一把全加」之前必须挡住这类意外；命中就抛错并列出
+ * 可疑路径，由用户显式暂存。`rootDir` 可注入，测试用临时仓库。
  */
 export function stageWorkspaceChanges({ rootDir = ROOT_DIR } = {}) {
   const runGit = (args, options = {}) => run("git", args, { ...options, cwd: rootDir });
@@ -677,6 +827,13 @@ export function stageWorkspaceChanges({ rootDir = ROOT_DIR } = {}) {
   runGit(["add", "--all", "--", "."]);
 }
 
+/**
+ * 让本地 `main` 与 `origin/main` 一致，返回 `{ aligned, recoveryBranch }`。
+ *
+ * 本地没有领先提交时直接快进；一旦有本地独有提交，就先在该 tip 上建恢复分支
+ * （名字含主机与时间戳，`recoveryBranch` 可指定），再硬重置 `main`——不会静默丢弃任何提交。
+ * 调用前需已 `fetch`；本函数不做 fetch。
+ */
 export function alignMainWithOrigin({
   rootDir = ROOT_DIR,
   recoveryBranch,
@@ -707,6 +864,7 @@ export function alignMainWithOrigin({
   return { aligned: true, recoveryBranch: branch };
 }
 
+/** 把字符串归一成可用于分支名的形式：小写、非字母数字折成连字符、去首尾与重复连字符。 */
 function slug(value) {
   return value
     .toLowerCase()
@@ -715,6 +873,10 @@ function slug(value) {
     .replace(/-{2,}/g, "-");
 }
 
+/**
+ * 主机标识，用于分支名与自动提交信息：依次取 `COMPUTERNAME`、`HOSTNAME`、git user.name，
+ * 都没有就用 `local`；经 {@link slug} 归一后为空也退到 `local`。
+ */
 function hostSlug() {
   const host =
     process.env.COMPUTERNAME ??
@@ -724,6 +886,7 @@ function hostSlug() {
   return slug(host) || "local";
 }
 
+/** 本地时间戳 `YYYYMMDD-HHmmss`，用于分支名与自动提交信息（本地时区，非 UTC）。 */
 function timestamp() {
   const now = new Date();
   const pad = (n) => String(n).padStart(2, "0");
@@ -732,13 +895,12 @@ function timestamp() {
   )}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 }
 
-// One classic-events readline session for the whole launcher. Lines that
-// arrive between two questions (fast typists, piped/automated input) are
-// queued instead of dropped — readline/promises' question() loses them, which
-// used to strand the menu mid-flow.
+// 整个启动器共用一个经典事件模式的 readline 会话：两个问题之间到达的行（打字快、或管道/
+// 自动化输入）先入队而不是丢弃。readline/promises 的 question() 会丢掉这些行，曾让菜单卡住。
 let menuReadlineInstance = null;
 const queuedMenuLines = [];
 let menuLineWaiter = null;
+/** 惰性创建并复用唯一的 readline 会话；`line` 事件有等待者就交付，否则入队。 */
 function menuReadline() {
   if (!menuReadlineInstance) {
     menuReadlineInstance = createInterface({ input, output });
@@ -762,6 +924,10 @@ function menuReadline() {
   return menuReadlineInstance;
 }
 
+/**
+ * 打印问题并取一行输入：优先取队列里的行，否则等下一个 `line` 事件。
+ * stdin 关闭（解析为 null）时抛 `stdin_closed`，由菜单循环据此退出。
+ */
 async function ask(question) {
   menuReadline();
   output.write(question);
@@ -775,16 +941,19 @@ async function ask(question) {
   return line.trim();
 }
 
+/** 询问提交说明，直接回车则采用给出的默认说明。 */
 async function askCommitMessage(defaultMessage) {
   const message = await ask(`提交说明 [${defaultMessage}]: `);
   return message || defaultMessage;
 }
 
+/** 询问分支主题；可以留空（分支名里就只带主机与时间戳）。 */
 async function askTopic() {
   const topic = await ask("分支主题（可留空）：");
   return topic;
 }
 
+/** 询问发布标签并校验 `v<major>.<minor>.<patch>`（可带预发布后缀）；不合法抛错。 */
 async function askReleaseTag() {
   const tag = await ask("发布标签，例如 v0.1.1：");
   if (!/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(tag)) {
@@ -793,6 +962,13 @@ async function askReleaseTag() {
   return tag;
 }
 
+/**
+ * 菜单 1「安装或修复依赖」的完整流程。
+ *
+ * 顺序固定：准备依赖（隔离目录 fetch + 冻结离线安装）→ 确认 Web 运行时依赖齐 → 首次准备固定
+ * Electron（全仓唯一的准备入口）→ 准备 SQLite 预编译 → 生成数据库迁移 → 构建全部包。
+ * 任一步失败即抛错，不强制重装；构建失败要让用户看到（不吞异常）。
+ */
 async function installWorkspace() {
   requireCommand("node", "Install Node.js 22 or newer.");
   await prepareWorkspaceDependencies();
@@ -808,11 +984,17 @@ async function installWorkspace() {
   pnpm(["build"]);
 }
 
+/**
+ * 菜单 2「启动 Web 应用」：起浏览器壳。
+ *
+ * 检查依赖 → 复用或启动本地运行时（构建新鲜度由 {@link launchRuntime} 处理）→ 打开系统浏览器
+ * → 打印访问地址；随后跟着运行实例的退出一起结束。不安装依赖、不修运行时。
+ */
 async function startWeb() {
   requireCommand("node", "Install Node.js 20 or newer.");
   ensureDependencies();
-  // Keep production navigation responsive without rebuilding unchanged sources.
-  // Developers who need hot reload can still run `pnpm --filter @markartland/web dev` directly.
+  // 走生产服务器，未改动的构建不重建；需要热重载的开发者可以直接跑
+  // `pnpm --filter @markartland/web dev`。
   const runtime = await launchRuntime();
   console.log(`Web app is ready at ${runtime.origin}`);
   openSystemBrowser(runtime.origin);
@@ -822,15 +1004,16 @@ async function startWeb() {
   await new Promise((resolveDone) => runtime.child?.once("exit", resolveDone));
 }
 
-// Desktop shell strategy (user decision 2026-09-22, option B "coexist"):
-//   - Default:   pinned Electron window (scripts/desktop-main.mjs) over runtime-host.
-//   - Fallback:  the lightweight shell — runtime-host + system browser — used when no
-//                prepared Electron runtime is present, or explicitly via start-web-desktop.
-// Both paths share the same runtime-host backend; Electron is a window shell layered on
-// top of it, so the two are complements rather than competing implementations.
-//
-// Option 3 stays launch-only: when Electron is not prepared it degrades to the browser
-// shell and points at `pnpm desktop:prepare`. It never installs anything itself.
+/**
+ * 桌面壳路线（用户决定 2026-09-22，选项 B「并存」）：
+ *   - 默认：固定 Electron 窗口（scripts/desktop-main.mjs）叠在 runtime-host 之上。
+ *   - 回退：轻量壳——runtime-host + 系统浏览器——在没有准备好的 Electron 运行时，或用
+ *     `start-web-desktop` 显式指定时使用。
+ * 两条路共用同一个 runtime-host 后端；Electron 只是叠在上面的窗口壳，二者互补而非互斥实现。
+ *
+ * 菜单 3 永远只启动：Electron 没准备好就退到浏览器壳并提示 `pnpm desktop:prepare`，
+ * 自己绝不安装或下载任何东西（见 electron-runtime 的首次准备边界）。
+ */
 async function startDesktop() {
   if (!isDesktopRuntimePrepared()) {
     console.log(
@@ -842,13 +1025,13 @@ async function startDesktop() {
   const executable = requirePreparedElectron();
   requireCommand("node", "Install Node.js 22.12 or newer.");
   ensureDependencies();
-  // A service already running for this data root is reused by the desktop host;
-  // rebuilding here would wipe its live `.next` (open twice must be harmless).
+  // 这个 data root 已经有服务在跑就复用；此处重建会抹掉它的 `.next`（开两次必须无害）。
   const reusable = await findReusableRuntime(resolveRuntimeLayout({ root: ROOT_DIR }), {
     onWait: () => console.log(WAITING_FOR_OTHER_LAUNCH),
   });
   if (reusable) reportReuse(reusable, console.log);
   else ensureRuntimeWebBuild();
+  // 注入独立 Node 的运行路径；清掉 ELECTRON_RUN_AS_NODE，让 Electron 以 GUI 形态启动。
   const env = { ...process.env, MARKARTLAND_RUNTIME_NODE: process.execPath };
   Reflect.deleteProperty(env, "ELECTRON_RUN_AS_NODE");
   const child = spawn(executable, [join(ROOT_DIR, "scripts", "desktop-main.mjs")], {
@@ -856,8 +1039,7 @@ async function startDesktop() {
     env,
     stdio: "inherit",
   });
-  // Give the desktop host a normal quit/disconnect path so only its own
-  // backend is stopped. The host also handles parent IPC disconnection.
+  // 给桌面宿主正常的退出/断开路径，只停它自己的后端；宿主也会处理父进程 IPC 断开。
   const cleanup = () => child.kill("SIGTERM");
   const removeCleanup = installShellExitCleanup(cleanup);
   try {
@@ -873,10 +1055,10 @@ async function startDesktop() {
 }
 
 /**
- * Read-only check for the coexistence fallback: has a desktop runtime been prepared?
- * Only inspects the receipt file — never downloads, installs, or probes anything, so
- * option 3 stays launch-only. A prepared-but-broken runtime still routes through
- * requirePreparedElectron(), which owns the precise failure diagnostics.
+ * 并存回退用的只读检查：桌面运行时准备了没有？
+ *
+ * 只看 receipt 文件——不下载、不安装、不探针，保证菜单 3 保持「只启动」。receipt 在但运行时
+ * 损坏时仍走 {@link requirePreparedElectron}，精确的失败诊断由它负责。
  */
 function isDesktopRuntimePrepared() {
   try {
@@ -888,8 +1070,8 @@ function isDesktopRuntimePrepared() {
 }
 
 /**
- * Lightweight desktop shell: start the runtime host and open the system browser.
- * This is the Electron-free path retained after the 2026-09-22 coexistence decision.
+ * 轻量桌面壳：启动 runtime host 并打开系统浏览器。
+ * 这是 2026-09-22「并存」决定后保留的无 Electron 路径。
  */
 async function startWebDesktop() {
   requireCommand("node", "Install Node.js 20 or newer.");
@@ -902,8 +1084,13 @@ async function startWebDesktop() {
   await new Promise((resolveDone) => runtime.child?.once("exit", resolveDone));
 }
 
+/** 等待另一个启动进程释放运行实例时的提示文案（多处复用，保持同一句话）。 */
 const WAITING_FOR_OTHER_LAUNCH = "Another MarkArtLand launch is starting; waiting to reuse it…";
 
+/**
+ * 打印「已在运行、直接复用」；实例版本较旧时补一句提示——要继续用上新版本得先停掉它。
+ * `log` 供测试注入。
+ */
 function reportReuse(instance, log) {
   log(`MarkArtLand is already running; reusing it at http://127.0.0.1:${instance.port}.`);
   if (instance.stale) {
@@ -914,10 +1101,11 @@ function reportReuse(instance, log) {
 }
 
 /**
- * Opening twice is idempotent: a live, healthy service for this data root is
- * reused as-is — no rebuild (a rebuild wipes the live server's `.next`), no
- * error. Only when a new service has to start is the build ensured, BEFORE the
- * runtime lock is reserved, so a failed build never leaves a reservation.
+ * 启动本地运行时；开两次是幂等的。
+ *
+ * 这个 data root 已有活着且健康的服务就原样复用——不重建（重建会抹掉正在服务的 `.next`）、
+ * 不报错。只有确实要新起服务时才确保构建存在，而且必须在申请运行实例锁之前完成，
+ * 这样构建失败不会留下已占用的锁。
  */
 export async function launchRuntime({
   ensureBuild = ensureRuntimeWebBuild,
@@ -933,8 +1121,7 @@ export async function launchRuntime({
     reportReuse(reusable, log);
     return start(layout, reusable);
   }
-  // Browser-shell launches use Next's production server. Ensure its build exists
-  // before reserving the runtime lock or asking Next to start.
+  // 浏览器壳跑 Next 的生产服务器：申请运行实例锁或让 Next 启动之前，先确保构建存在。
   ensureBuild();
   const instance = await acquireInstance(layout, {
     port: Number(DEFAULT_PORT),
@@ -944,6 +1131,13 @@ export async function launchRuntime({
   return start(layout, instance);
 }
 
+/**
+ * 用操作系统的默认浏览器打开 URL，并立即脱离（不让浏览器进程拖住启动器）。
+ *
+ * 平台差异：Windows 走 `cmd /d /s /c start "" <url>`（`start` 的第一个参数是窗口标题位）；
+ * macOS 用 `open`；其余用 `xdg-open`。只接受 http/https URL，其他协议抛错。
+ * `spawnImpl` 供测试注入。
+ */
 export function openSystemBrowser(url, { platform = process.platform, spawnImpl = spawn } = {}) {
   const parsed = new URL(url);
   if (!parsed.origin || !["http:", "https:"].includes(parsed.protocol))
@@ -958,14 +1152,21 @@ export function openSystemBrowser(url, { platform = process.platform, spawnImpl 
   return spawnImpl("xdg-open", [url], { detached: true, stdio: "ignore" });
 }
 
+/**
+ * 菜单 4「拉取最新 main」：把本地 main 对齐 origin/main。
+ *
+ * 本地有未提交改动时先在当前分支自动提交并归一化行尾，否则切分支会和工作区的半成品撞上；
+ * 随后 fetch、切 main、由 {@link alignMainWithOrigin} 快进或在保留本地提交的前提下重置。
+ * 之后按差异决定后续动作：锁文件变了只提示走菜单 1（不自动安装），只有 packages 变了才重建
+ * workspace 包。`runPnpm` 供测试注入。
+ */
 export function pullLatestMain({ rootDir = ROOT_DIR, log = console.log, runPnpm = pnpm } = {}) {
   requireCommand("git", "Install Git.");
   const runGit = (args, options = {}) => run("git", args, { ...options, cwd: rootDir });
   const captureGit = (args) => runGit(args, { capture: true }).stdout.trim();
 
-  // Local edits must not block syncing main: commit them on whatever branch is
-  // currently checked out (feature branch or main) before switching, so a
-  // concurrent remote update on main never collides with unfinished local work.
+  // 本地改动不能挡住同步 main：先在当前检出的分支（功能分支或 main）上提交，再切走，
+  // 这样远端对 main 的并发更新不会和没写完的本地工作撞在一起。
   if (captureGit(["status", "--porcelain"]).length > 0) {
     stageWorkspaceChanges({ rootDir });
     const normalized = normalizeTrackedTextFileLineEndings({ rootDir });
@@ -984,10 +1185,8 @@ export function pullLatestMain({ rootDir = ROOT_DIR, log = console.log, runPnpm 
   runGit(["fetch", "--prune", "origin"]);
   runGit(["switch", "main"]);
   const before = captureGit(["rev-parse", "HEAD"]);
-  // If the autosave commit above landed on main, alignMainWithOrigin already
-  // quarantines any local-only main commits onto a recovery branch before
-  // resetting main to origin/main — the same safety net divergent local main
-  // commits get, so autosaved WIP is never silently discarded.
+  // 上面的自动提交若落在 main 上，alignMainWithOrigin 会先把这些本地独有提交挪到恢复分支
+  // 再重置 main 到 origin/main——与其它本地 main 提交同样的安全网，autosave 的工作不会丢。
   alignMainWithOrigin({ rootDir, log });
   const after = captureGit(["rev-parse", "HEAD"]);
 
@@ -1007,6 +1206,10 @@ export function pullLatestMain({ rootDir = ROOT_DIR, log = console.log, runPnpm 
   } else if (packagesChanged) runPnpm(["--filter", "./packages/*", "build"]);
 }
 
+/**
+ * 从 origin/main 建一条短期工作分支：要求工作区干净，fetch 后切到 main 并对齐，
+ * 分支名是 `work/<主机>[-<主题>]-<时间戳>`；主题留空时省略中间段。
+ */
 async function createWorkBranch(topicArg) {
   requireCommand("git", "Install Git.");
   if (hasWorkingTreeChanges()) {
@@ -1024,6 +1227,10 @@ async function createWorkBranch(topicArg) {
   console.log(`Ready on ${branch}`);
 }
 
+/**
+ * 提交/发布前的完整校验：依赖齐 → 行尾归一（仓库策略，改了会打印条数）→ lint → typecheck
+ * → test → build。任一步非零退出都会抛错，不会继续往下走。
+ */
 function validateWorkspace() {
   ensureDependencies();
   const normalized = normalizeTrackedTextFileLineEndings({ rootDir: ROOT_DIR });
@@ -1036,6 +1243,10 @@ function validateWorkspace() {
   pnpm(["build"]);
 }
 
+/**
+ * 构造 rebase 冲突的报错并抛出：附上未解决路径清单与「继续 / 放弃」的具体命令，
+ * 并明确本地提交仍在原分支、main 未被修改。
+ */
 function explainRebaseConflict(branch, conflicts = []) {
   const conflictList = conflicts.length
     ? `\n\nUnresolved source paths:\n${conflicts.map((path) => `  ${path}`).join("\n")}`
@@ -1055,6 +1266,13 @@ To abandon this submit attempt and return to the pre-rebase branch state:
   git rebase --abort${conflictList}`);
 }
 
+/**
+ * 返回给 git 的 `-c` 配置数组，把 `markartland-document` 合并驱动指向本仓的
+ * `scripts/document-merge-driver.mjs`，参数用 Git 的 `%O %A %B %P` 占位符。
+ *
+ * 用 `process.execPath` 而不是裸 `node`，保证和当前启动器是同一个 Node；
+ * `.gitattributes` 负责把托管 Markdown 绑到这个驱动名。
+ */
 export function documentMergeGitConfig() {
   const driverPath = resolve(dirname(fileURLToPath(import.meta.url)), "document-merge-driver.mjs");
   const driver = `"${process.execPath}" "${driverPath}" "%O" "%A" "%B" "%P"`;
@@ -1066,6 +1284,10 @@ export function documentMergeGitConfig() {
   ];
 }
 
+/**
+ * 列出尚未合并（冲突）的文件路径。
+ * 用 `-z` 输出以避免 Git 转义非 ASCII 路径，再按 NUL 切分。
+ */
 function unresolvedPaths(runGit) {
   const output = runGit(["diff", "--name-only", "--diff-filter=U", "-z"], {
     capture: true,
@@ -1073,6 +1295,10 @@ function unresolvedPaths(runGit) {
   return output.split("\0").filter(Boolean);
 }
 
+/**
+ * 读 Git index 中某个 stage 的文件内容：1 是基线、2 是 main 侧、3 是待提交侧。
+ * 该 stage 没有这个文件时返回 `null`（调用方据此判断「这一侧删除了」）。
+ */
 function readIndexStage(runGit, stage, path) {
   const result = runGit(["show", `:${stage}:${path}`], {
     capture: true,
@@ -1081,6 +1307,13 @@ function readIndexStage(runGit, stage, path) {
   return result.status === 0 ? result.stdout : null;
 }
 
+/**
+ * 就地解决一个托管文档的冲突：从 index 三个 stage 取三份内容，合并后写回工作区并 `git add`。
+ *
+ * 边界情况：main 与提交侧都没有该文件（两侧都删）时删除工作区文件并把条目移出 index；
+ * 只有一侧有内容时直接用那一侧，不调用合并（没有三方可比）。
+ * `path` 是仓库内逻辑路径，写盘时再拼到 `rootDir` 上得到宿主路径。
+ */
 function resolveDocumentPath(runGit, rootDir, path) {
   const base = readIndexStage(runGit, 1, path);
   const main = readIndexStage(runGit, 2, path);
@@ -1102,6 +1335,14 @@ function resolveDocumentPath(runGit, rootDir, path) {
   runGit(["add", "--", path]);
 }
 
+/**
+ * 把 `branch` rebase 到 origin/main，托管文档的冲突自动合并后继续。
+ *
+ * 循环直到 rebase 成功：每轮挑出托管文档冲突逐个就地解决并 `git add`，然后按是否有暂存内容
+ * 决定 `--continue` 还是 `--skip`。只要还剩非文档冲突就抛错（附人工处理指引），不做猜测性处理。
+ * `upstreamBase` 用于从「本地独有提交搬出来的分支」重放时指定旧基点。
+ * 返回 `{ completed: true, mergedDocuments }`，列出自动合并过的文件。
+ */
 export function rebaseOntoOriginMain(
   branch,
   { rootDir = ROOT_DIR, log = console.log, upstreamBase } = {},
@@ -1136,6 +1377,12 @@ export function rebaseOntoOriginMain(
   return { completed: true, mergedDocuments: [...mergedDocuments] };
 }
 
+/**
+ * 提交当前工作：先暂存（走敏感文件守卫）并归一化行尾，有暂存内容才提交。
+ *
+ * 没有可提交内容但已经领先 origin/main 时也算通过（说明要提交的是既有提交）；
+ * 两者都没有则抛错。说明优先用传入值，否则问用户，默认是「Work from <主机> <时间戳>」。
+ */
 async function commitPendingChanges(messageArg) {
   stageWorkspaceChanges();
   const normalized = normalizeTrackedTextFileLineEndings({ rootDir: ROOT_DIR });
@@ -1159,10 +1406,16 @@ async function commitPendingChanges(messageArg) {
   git(["commit", "-m", message]);
 }
 
+/** 版本提升提交的固定说明，用于识别「这是本流程自己造的提交」。 */
 const VERSION_BUMP_SUBJECT = "chore: bump patch version";
 
-// Replaces the retired Version workflow: the patch bump now rides in the pull request instead of
-// arriving as a bot commit pushed onto main after the merge.
+/**
+ * 生成 patch 版本提升提交，返回 `{ previousVersion, nextVersion, commitSha? }`。
+ *
+ * 取代已退役的 Version 工作流：版本提升随 PR 一起走，不再由机器人提交直接推到 main。
+ * `commitSha` 只在用真实 git 命令时返回（测试注入 `gitCommand` 时省略），
+ * 供后续 {@link dropOwnVersionBumpCommit} 判断能否安全回退。
+ */
 export async function commitPatchVersionBump({
   gitCommand = git,
   bump = bumpPackageVersions,
@@ -1181,8 +1434,12 @@ export async function commitPatchVersionBump({
   };
 }
 
-// The bump is recomputed from the freshly rebased base on every attempt, so a version another
-// machine merged in the meantime never turns into a package.json rebase conflict.
+/**
+ * 只回退本流程刚创建的那个版本提升提交。
+ *
+ * 当前 HEAD 的 SHA 与 subject 都和记录一致时才 `reset --hard HEAD~1`；
+ * 否则返回 `false` 原样不动，避免重写用户自己的提交。
+ */
 export function dropOwnVersionBumpCommit({
   gitCommand = git,
   headSubject = () => capture("git", ["log", "-1", "--pretty=%s"]),
@@ -1194,6 +1451,10 @@ export function dropOwnVersionBumpCommit({
   return true;
 }
 
+/**
+ * 判断 origin/main 与 HEAD 之间是否已经有版本提升提交。
+ * 有就复用它、不再新建，避免重试时叠出第二个 bump。
+ */
 export function hasVersionBumpAhead({
   captureCommand = (command, args) => capture(command, args),
 } = {}) {
@@ -1201,6 +1462,15 @@ export function hasVersionBumpAhead({
   return subjects.split(/\r?\n/).some((subject) => subject === VERSION_BUMP_SUBJECT);
 }
 
+/**
+ * 在 origin/main 仍在移动的前提下做校验，最多 3 轮。
+ *
+ * 每轮：fetch → 记下当时的 origin/main → 丢掉上一轮的 bump → rebase → 复用或新建 patch 版本
+ * 提升 → 全量校验 → 把行尾归一化产生的改动提交掉 → 再 fetch 比对。origin/main 在验证期间
+ * 没变才算通过；3 轮都被别的提交插进来就抛错让用户稍后重试。
+ * bump 每轮都基于刚 rebase 出来的基线重算，别的机器期间合进来的版本号不会变成
+ * package.json 的 rebase 冲突。
+ */
 async function validateAgainstMovingMain(branch) {
   let versionBumpCommitSha;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -1232,6 +1502,11 @@ async function validateAgainstMovingMain(branch) {
   }
 }
 
+/**
+ * 推送分支并合并 PR：`--force-with-lease` 推送（rebase 过，需要覆盖远端）→ 已有 PR 就复用、
+ * 否则 `gh pr create --fill` → squash 合并 → 远端分支已被合并删除时跳过删除 → 切回 main 对齐
+ * 并删掉本地工作分支。`alignMain` 供测试注入。
+ */
 export function pushPrAndMerge(
   branch,
   { gitCommand = git, ghCommand = gh, alignMain = alignMainWithOrigin, log = console.log } = {},
@@ -1266,6 +1541,7 @@ export function pushPrAndMerge(
   log("Merged into origin/main and cleaned up the work branch.");
 }
 
+/** 是否处于未完成的 rebase 中：`.git` 下存在 rebase-merge 或 rebase-apply 目录即算。 */
 function rebaseInProgress() {
   const gitDir = capture("git", ["rev-parse", "--git-dir"]);
   return (
@@ -1274,6 +1550,14 @@ function rebaseInProgress() {
   );
 }
 
+/**
+ * 菜单 5「提交当前工作到 main」：从当前状态走到 PR 合并。
+ *
+ * 完整的提交流程（保护本地改动 → 提交 → rebase origin/main → 校验 → PR → squash 合并 → 清理）
+ * 见 docs/DEVELOPMENT.md 的 Cross-machine workflow；这里只负责前置判断与分支迁移：
+ * detached HEAD、未完成的 rebase、以及在 main 上直接提交——后者先开一条 `work/...` 分支，
+ * 只把当前工作搬过去；main 已领先 origin/main 时记下旧基点，稍后按它重放。
+ */
 async function submitAndMergePr(messageArg) {
   ensureGitAndGh();
 
@@ -1316,6 +1600,12 @@ After rebase finishes, choose option 5 again.`);
   pushPrAndMerge(branch);
 }
 
+/**
+ * 菜单 6「执行集成/发布」：给 latest main 打一个附注标签并推送。
+ *
+ * 前置条件：工作区干净、本地 main 与 origin/main 一致（不一致直接抛错，不允许在落后或领先的
+ * main 上发版）；推送前跑一遍全量校验。CI/CD 由标签触发。
+ */
 async function releaseVersion(tagArg) {
   ensureGitAndGh();
   const tag = tagArg ?? (await askReleaseTag());
@@ -1337,10 +1627,10 @@ async function releaseVersion(tagArg) {
 }
 
 /**
- * Run one menu action with full failure containment (一键脚本失败处理).
- * A failed action reports the error and returns instead of propagating, so
- * the interactive menu loop always survives — a bad install, a git conflict
- * or a network failure must never kill the launcher session.
+ * 执行一个菜单动作，把失败完全隔离在一处（一键脚本失败处理）。
+ *
+ * 动作失败只打印错误并返回 `{ ok: false, message }`，绝不把异常抛回菜单循环——
+ * 安装失败、git 冲突或网络故障都不能终止启动器会话。成功返回 `{ ok: true }`。
  */
 export async function runMenuAction(action, { log = console.log, error = console.error } = {}) {
   try {
@@ -1355,6 +1645,10 @@ export async function runMenuAction(action, { log = console.log, error = console
   }
 }
 
+/**
+ * 交互菜单主循环：打印菜单 → 读选项 → 未知选项重问 → 退出项返回 → 动作失败也继续。
+ * stdin 结束（管道关闭或终端挂断）就退出，不抛错。
+ */
 async function menu() {
   while (true) {
     printMenu();
@@ -1362,7 +1656,7 @@ async function menu() {
     try {
       choice = await ask("\n请选择：");
     } catch {
-      // stdin ended (closed pipe / terminal hangup) — nothing left to read.
+      // stdin 已结束（管道关闭 / 终端挂断），没有可读的输入了。
       return;
     }
     if (input.readableEnded) return;
@@ -1377,6 +1671,10 @@ async function menu() {
   }
 }
 
+/**
+ * 命令分发：无参数或 `menu` 进交互菜单；`--menu-text` 只打印菜单标签（launcher 契约测试用）；
+ * 未知命令先打用法再抛错（外层把退出码置 1）。
+ */
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   if (!command || command === "menu") return menu();
@@ -1394,6 +1692,8 @@ async function main() {
   throw new Error(`Unknown command: ${command}`);
 }
 
+// 仅在作为入口直接运行时执行 main：被 import（测试、其他脚本）时只暴露上面的导出。
+// 顶层捕获保证任何命令失败都以非零退出码结束，CI/外层脚本能看到。
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
     console.error("");

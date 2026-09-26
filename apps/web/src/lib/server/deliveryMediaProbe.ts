@@ -1,13 +1,28 @@
+/**
+ * 交付门禁用的媒体探测：调 ffprobe 读容器与各条流的事实，归一化成固定字段并缓存。
+ *
+ * 数据流：`ffprobe -print_format json -show_format -show_streams` → 本模块 → 交付门禁评估器与规格校验。
+ * 不变量：探测不可用或未知绝不返回值当成成功；只有 `status: "available"` 才带 `facts`，
+ * 其余带 `error`（`classification` 区分「二进制/文件不存在」与「其余未知错误」）。
+ * 缓存：按「媒体路径 + 源指纹」或「路径 + 大小 + mtimeMs」做键，最多 128 条，读命中即刷新为最新，
+ * 超限只淘汰最旧一条；进程内有效，不落盘。
+ * 边界：不判断交付是否合格，只提供事实；字幕 cue 不在这里解析。
+ */
+
 import { execFile as execFileCallback } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import type { FfmpegCommandResult, FfmpegCommandRunner } from "./ffmpeg";
 
 const execFile = promisify(execFileCallback);
+/** 单次 ffprobe 的默认超时，单位 ms。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
+/** execFile stdout 上限；探测输出是元数据，4 MiB 已足够，超了按探测失败处理。 */
 const MAX_BUFFER_BYTES = 4 * 1024 * 1024;
+/** 进程内探测缓存条数上限。 */
 const MAX_CACHE_ENTRIES = 128;
 
+/** 探测失败 code；`ffprobe_unavailable` 与 `media_unavailable` 属确定不可用，其余属未知。 */
 export type DeliveryMediaProbeErrorCode =
   | "ffprobe_unavailable"
   | "media_unavailable"
@@ -16,44 +31,64 @@ export type DeliveryMediaProbeErrorCode =
   | "probe_failed"
   | "probe_output_invalid";
 
+/**
+ * 探测失败原因。`classification` 决定下游归为哪一类失败：前者是「环境里没有 ffprobe」
+ * 或「文件不存在」，属确定不可用；后者是超时、输出损坏等未知情况，不能当成「没有媒体」。
+ */
 export interface DeliveryMediaProbeError {
   code: DeliveryMediaProbeErrorCode;
   classification: "unavailable" | "unknown";
 }
 
+/** 比例事实：保留分子分母，`value` 是两者的商（画幅比较用它的数值）。 */
 export interface MediaRatioFacts {
   numerator: number;
   denominator: number;
   value: number;
 }
 
+/** 一条流的探测事实；字段缺失一律为 null，不用 0 或空串代替。 */
 export interface DeliveryMediaStreamFacts {
+  /** ffprobe 的流序号，从 0 起；解析失败时退回流在数组里的下标。 */
   index: number;
+  /** 归一化后的流类型，未知 codec_type 记 `unknown`。 */
   kind: "video" | "audio" | "subtitle" | "data" | "attachment" | "unknown";
   codec: string | null;
   profile: string | null;
+  /** 流时长，单位秒。 */
   durationSec: number | null;
+  /** 流码率，单位 bit/s。 */
   bitrateBps: number | null;
+  /** 单位 px。 */
   width: number | null;
+  /** 单位 px。 */
   height: number | null;
   pixelFormat: string | null;
+  /** 帧率，单位帧/秒；优先 `avg_frame_rate`，回退 `r_frame_rate`。 */
   framesPerSecond: number | null;
   sampleAspectRatio: MediaRatioFacts | null;
   displayAspectRatio: MediaRatioFacts | null;
+  /** 归一化到 (-180, 180] 的旋转角度，单位度。 */
   rotationDegrees: number | null;
   channels: number | null;
+  /** 采样率，单位 Hz。 */
   sampleRateHz: number | null;
 }
 
+/** 归一化后的容器级与首条视频/音频/字幕事实，供规格校验直接取值。 */
 export interface DeliveryMediaFacts {
+  /** ffprobe 的 format_name 按逗号拆开，例如 `mov,mp4,m4a,3gp,3g2,mj2`。 */
   container: string[];
+  /** 容器与各流时长里的最大值，单位秒；全都探测不到时为 null。 */
   durationSec: number | null;
+  /** 容器整体码率，单位 bit/s。 */
   bitrateBps: number | null;
   streams: DeliveryMediaStreamFacts[];
   video: {
     present: boolean;
     codec: string | null;
     pixelFormat: string | null;
+    /** 首条视频流的宽高，单位 px；缺一项即视为没有分辨率。 */
     resolution: { width: number; height: number } | null;
     framesPerSecond: number | null;
     sampleAspectRatio: MediaRatioFacts | null;
@@ -67,6 +102,10 @@ export interface DeliveryMediaFacts {
     channels: number | null;
     sampleRateHz: number | null;
     bitrateBps: number | null;
+    /**
+     * 响度事实，取自 ffprobe 的 tags（lavfi.r128 系列），单位 LUFS；没有测量标签时为 null。
+     * 不在这里算响度，只读已有标签。
+     */
     loudness: {
       integratedLufs: number | null;
       truePeak: number | null;
@@ -75,23 +114,28 @@ export interface DeliveryMediaFacts {
   subtitles: {
     present: boolean;
     count: number;
+    /** 去重后的字幕编码名列表。 */
     codecs: string[];
   };
 }
 
+/** 探测结果：`available` 才有 `facts`；其余状态带 `error` 且 `cached` 恒为 false。 */
 export type DeliveryMediaProbeResult =
   | { status: "available"; facts: DeliveryMediaFacts; cached: boolean }
   | { status: "unavailable" | "unknown"; error: DeliveryMediaProbeError; cached: false };
 
+/** 探测调用参数；`runCommand` 只给测试注入，生产走 `execFile`。 */
 export interface ProbeDeliveryMediaInput {
   mediaPath: string;
+  /** 单位 ms；非正数或非有限值直接按 `probe_timeout` 返回。 */
   timeoutMs?: number;
   signal?: AbortSignal;
   runCommand?: FfmpegCommandRunner;
-  /** Stable source fingerprint for injected runners or already-fingerprinted media. */
+  /** 已经算好的源指纹；注入 runner 或调用方持有指纹时用它，省掉 stat 与重复探测。 */
   sourceFingerprint?: string;
 }
 
+/** ffprobe 输出的原始形状，只声明用到的键；值类型未知，逐字段归一化时才判断。 */
 interface RawProbeStream {
   index?: unknown;
   codec_type?: unknown;
@@ -112,6 +156,7 @@ interface RawProbeStream {
   side_data_list?: Array<Record<string, unknown>>;
 }
 
+/** ffprobe JSON 文档的原始形状；`streams` 不是数组即判输出无效。 */
 interface RawProbeDocument {
   streams?: RawProbeStream[];
   format?: {
@@ -122,6 +167,7 @@ interface RawProbeDocument {
   };
 }
 
+/** 解析探测输出时发现的结构问题，携带要返回给调用方的错误 code。 */
 class ProbeExecutionError extends Error {
   constructor(readonly code: DeliveryMediaProbeErrorCode) {
     super(code);
@@ -131,10 +177,12 @@ class ProbeExecutionError extends Error {
 
 const probeCache = new Map<string, DeliveryMediaFacts>();
 
+/** 清空进程内探测缓存，测试或媒体被替换后调用。 */
 export function clearDeliveryMediaProbeCache(): void {
   probeCache.clear();
 }
 
+/** 读缓存并把它移到 Map 末尾（最近使用），配合 `rememberFacts` 的淘汰策略。 */
 function cachedFacts(key: string): DeliveryMediaFacts | undefined {
   const facts = probeCache.get(key);
   if (!facts) return undefined;
@@ -143,6 +191,7 @@ function cachedFacts(key: string): DeliveryMediaFacts | undefined {
   return facts;
 }
 
+/** 写缓存；超过上限时删掉 Map 头部那一条（最久未使用）。 */
 function rememberFacts(key: string, facts: DeliveryMediaFacts): void {
   probeCache.set(key, facts);
   if (probeCache.size <= MAX_CACHE_ENTRIES) return;
@@ -150,6 +199,7 @@ function rememberFacts(key: string, facts: DeliveryMediaFacts): void {
   if (typeof oldestKey === "string") probeCache.delete(oldestKey);
 }
 
+/** 接受数字或数字字符串；非有限值返回 null，空串也算缺失。 */
 function finiteNumber(value: unknown): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   if (typeof value !== "string" || !value.trim()) return null;
@@ -157,20 +207,29 @@ function finiteNumber(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+/** 在 `finiteNumber` 基础上要求 ≥ 0；时长、码率这类不能为负的字段用它。 */
 function nonNegativeNumber(value: unknown): number | null {
   const parsed = finiteNumber(value);
   return parsed !== null && parsed >= 0 ? parsed : null;
 }
 
+/** 正整数：宽高、声道数、采样率用它，0 与小数都算缺失。 */
 function positiveInteger(value: unknown): number | null {
   const parsed = finiteNumber(value);
   return parsed !== null && Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
+/** 去空白后非空才算有值；空串一律当缺失。 */
 function textValue(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+/**
+ * 解析 `a:b` 或 `a/b` 形式的比例字符串，同时保留分子分母与商。
+ *
+ * ffprobe 在无法计算时给 `N/A`、`0:1`、`0/0`，这些都算缺失；分母为 0 也返回 null，
+ * 避免下游拿到 Infinity。
+ */
 function ratio(value: unknown): MediaRatioFacts | null {
   const raw = textValue(value);
   if (!raw || raw === "N/A" || raw === "0:1" || raw === "0/0") return null;
@@ -184,6 +243,10 @@ function ratio(value: unknown): MediaRatioFacts | null {
   return { numerator, denominator, value: numerator / denominator };
 }
 
+/**
+ * 旋转角度优先取 `side_data_list[].rotation`，回退旧版的 `tags.rotate`。
+ * 归一化到 (-180, 180]：手机竖拍常见 90/270，也有容器写 -90，统一成同一个语义。
+ */
 function normalizedRotation(stream: RawProbeStream): number | null {
   const sideDataRotation = stream.side_data_list
     ?.map((entry) => finiteNumber(entry.rotation))
@@ -194,6 +257,7 @@ function normalizedRotation(stream: RawProbeStream): number | null {
   return normalized > 180 ? normalized - 360 : normalized;
 }
 
+/** codec_type 归一化；出现没见过的类型记 `unknown`，不丢弃这条流。 */
 function streamKind(value: unknown): DeliveryMediaStreamFacts["kind"] {
   switch (value) {
     case "video":
@@ -207,6 +271,7 @@ function streamKind(value: unknown): DeliveryMediaStreamFacts["kind"] {
   }
 }
 
+/** 把一条原始流逐字段归一化，缺字段留 null；`fallbackIndex` 用于 ffprobe 没给 index 时。 */
 function normalizedStream(stream: RawProbeStream, fallbackIndex: number): DeliveryMediaStreamFacts {
   const avgFps = ratio(stream.avg_frame_rate);
   const rawFps = ratio(stream.r_frame_rate);
@@ -229,6 +294,12 @@ function normalizedStream(stream: RawProbeStream, fallbackIndex: number): Delive
   };
 }
 
+/**
+ * 从多组 tags 里按名字找第一个可解析的数字。
+ *
+ * 标签名比对不区分大小写；`tags` 传数组是为了按「音频流 → 视频流 → 容器」的顺序找，
+ * 不同封装把 r128 响度标签放在不同层。
+ */
 function tagNumber(
   tags: Array<Record<string, unknown> | undefined>,
   names: string[],
@@ -245,6 +316,13 @@ function tagNumber(
   return null;
 }
 
+/**
+ * 解析 ffprobe JSON 并归一化。顶层不是对象或缺 `streams` 数组时抛
+ * `probe_output_invalid`，不能把坏输出当成「没有媒体」。
+ *
+ * 视频/音频只取首条流（转码产物按约定只有一条）；时长取容器与各流候选里的最大值，
+ * 因为部分封装的容器时长会比实际流短。
+ */
 function parseProbeOutput(stdout: string): DeliveryMediaFacts {
   let raw: RawProbeDocument;
   try {
@@ -314,6 +392,7 @@ function parseProbeOutput(stdout: string): DeliveryMediaFacts {
   };
 }
 
+/** 取命令的 stdout；结果不是对象或 stdout 为空串时抛 `probe_output_invalid`。 */
 function commandStdout(result: FfmpegCommandResult | unknown): string {
   if (!result || typeof result !== "object") throw new ProbeExecutionError("probe_output_invalid");
   const stdout = (result as FfmpegCommandResult).stdout;
@@ -323,6 +402,11 @@ function commandStdout(result: FfmpegCommandResult | unknown): string {
   return stdout;
 }
 
+/**
+ * 把异常归类成错误 code。先看调用方的 signal（主动取消优先），再看本模块自己抛的
+ * 解析错误，最后按 `ENOENT`（没有 ffprobe）与超时（`ETIMEDOUT` 或 `TimeoutError`）判断；
+ * 认不出来的一律 `probe_failed`。
+ */
 function errorCode(error: unknown, signal?: AbortSignal): DeliveryMediaProbeErrorCode {
   if (signal?.aborted) return "probe_cancelled";
   if (error instanceof ProbeExecutionError) return error.code;
@@ -336,12 +420,22 @@ function errorCode(error: unknown, signal?: AbortSignal): DeliveryMediaProbeErro
   return "probe_failed";
 }
 
+/**
+ * 错误 code → 探测结果：只有「没有 ffprobe」和「没有媒体文件」算 `unavailable`，
+ * 其余（超时、取消、输出损坏）算 `unknown`。两类都不带 facts，调用方必须按未探测处理。
+ */
 function resultForError(code: DeliveryMediaProbeErrorCode): DeliveryMediaProbeResult {
   const classification =
     code === "ffprobe_unavailable" || code === "media_unavailable" ? "unavailable" : "unknown";
   return { status: classification, error: { code, classification }, cached: false };
 }
 
+/**
+ * 缓存键的优先级：显式源指纹 > 注入 runner 时只用路径 > `stat` 出的「路径 + 大小 + mtimeMs」。
+ *
+ * 注入 runner 意味着测试替身，媒体内容不会变，按路径缓存即可。文件不存在或不是普通文件时
+ * 抛 `media_unavailable`，由调用方折成探测结果。
+ */
 async function cacheKey(input: ProbeDeliveryMediaInput): Promise<string> {
   if (input.sourceFingerprint?.trim())
     return `${input.mediaPath}\0${input.sourceFingerprint.trim()}`;
@@ -356,6 +450,10 @@ async function cacheKey(input: ProbeDeliveryMediaInput): Promise<string> {
   }
 }
 
+/**
+ * 跑注入的 runner，并用 Promise.race 加超时与取消边界：注入实现可能不理会 signal，
+ * 所以不能只依赖 runner 自身。无论成败都在 finally 里清掉定时器与 abort 监听。
+ */
 async function runInjectedCommand(
   runner: FfmpegCommandRunner,
   args: string[],
@@ -380,6 +478,10 @@ async function runInjectedCommand(
   }
 }
 
+/**
+ * 直接用 `execFile` 跑 ffprobe：超时与取消合并成一个 signal 交给子进程，
+ * 但 catch 里仍按「调用方取消优先于超时」重新归类，避免两者同时触发时把取消报成超时。
+ */
 async function runDefaultCommand(
   args: string[],
   timeoutMs: number,
@@ -401,6 +503,10 @@ async function runDefaultCommand(
   }
 }
 
+/**
+ * 固定的 ffprobe 参数：`-v error` 只留错误、JSON 格式、同时导出 format 与 streams。
+ * `-i` 放在最后，路径原样传给子进程，不做 shell 转义（execFile 不经过 shell）。
+ */
 async function readFacts(
   input: ProbeDeliveryMediaInput,
   timeoutMs: number,
@@ -421,7 +527,12 @@ async function readFacts(
   return parseProbeOutput(commandStdout(result));
 }
 
-/** Reads normalized media facts. Unknown or unavailable probes are never returned as success. */
+/**
+ * 读媒体事实。未知与不可用一律不当作成功：调用方拿不到 facts 就只能按未取证处理。
+ *
+ * 缓存命中直接返回且不改 `cached` 之外的字段。参数非法（空路径、非正超时）在探测前
+ * 就短路返回，避免无意义地起子进程。
+ */
 export async function probeDeliveryMedia(
   input: ProbeDeliveryMediaInput,
 ): Promise<DeliveryMediaProbeResult> {

@@ -1,28 +1,31 @@
 /*
- * D-004/D-005: what a video track's main preview slot shows. Pure — no React,
- * no queries. Owned here so the production page and its tests agree on one
- * rule instead of re-deriving it inline.
+ * 视频轨主预览位该显示什么（D-004、D-005）。纯函数：不碰 React，也不查数据；归口在这里，
+ * 制作页与测试才共用同一条规则，不各自重算。
+ * 设计来源 `docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md`。
  */
 
+/** 主预览位要渲染的媒体：路径、类型与它自身的状态。 */
 export interface TrackPreviewMedia {
+  /** null 表示这一位没有可显示的媒体（失败轨不拿分镜图冒充结果）。 */
   src: string | null;
   kind: "video" | "image";
-  /** the state of the media actually being shown, not of the enclosing job */
+  /** 正在展示的那个媒体自身的状态，不是外层轨道或任务的状态。 */
   state: string;
 }
 
 /**
- * Two rules, in order:
+ * 两条规则，按顺序判定：
  *
- *  - A finished take is the track's real result. It keeps its own state, so a
- *    later failed regeneration never hides a video the user already chose.
- *  - A failed track with no take shows nothing. The storyboard still-frame is
- *    a useful stand-in while a track is pending, but under a "failed" badge it
- *    reads as a result that exists, so it is dropped entirely.
+ *  - 有选定成片就用它：成片带自己的状态，所以之后一次重生成失败不会把用户已经选好的视频藏起来。
+ *  - 轨道失败且没有成片就什么都不显示：分镜首帧在任务进行中当占位图没问题，
+ *    但顶着「失败」徽标显示会被当成一个真实结果，所以整张拿掉。
  */
 export function trackPreviewMedia(input: {
+  /** 轨道行状态；只有 `failed` 会改变呈现，其他状态只借用它的值作为 `state`。 */
   trackState: string;
+  /** 分镜首帧路径；null 或 undefined 都表示没有这张图。 */
   storyboardImagePath: string | null | undefined;
+  /** 当前选定的成片；`filePath` 为 null 表示没有可用成片，`state` 缺省按成功处理。 */
   result?: { filePath: string | null; state?: string } | null;
 }): TrackPreviewMedia {
   if (input.result?.filePath) {

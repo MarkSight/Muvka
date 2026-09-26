@@ -1,4 +1,24 @@
+/**
+ * 数据对象归属登记表：声明每张表由哪个模块负责写、哪些路径是具名例外。
+ *
+ * 用途：`ownershipPolicy.test.ts` 按这里的白名单扫描 `app/api`、`lib/server`、`packages` 的源码
+ * 文本，出现表写入调用形态的文件必须被登记，否则测试失败；`ownership.test.ts` 校验每张 schema 表
+ * 恰好归类一次、append-only 表不被改成可更新。
+ * 判据：
+ *   1. `commandOwner` 是允许写这些表的模块（多个用 `;` 分隔），`queryOwner` 只负责读；
+ *   2. 白名单按路径字符串比对——owner 文件移动或改名必须同步改这里，否则会被判越权写；
+ *   3. `writeExceptions` 是具名维护路径，必须写清类别与理由；`temporaryDirectWriters` 是待清偿
+ *      债务，必须带 `retireTask`，当前为空；
+ *   4. 同一张表只能登记一次，重复时模块加载即抛错。
+ * 边界：本文件是静态登记表，不执行校验、不碰数据库；`writePolicy` 表达意图，机器比对的是路径。
+ * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：注释里不得出现
+ * 调用形态的表写入。
+ */
+
+/** 表的写策略：`owner_only` 只允许 owner 写；`append_only` 只许追加行，不改已有行。 */
 export type DataObjectWritePolicy = "owner_only" | "append_only";
+
+/** 例外的类别：`purge` 项目清除、`legacy` 旧数据转换、`migration` 迁移与启动兼容、`maintenance` 维护修复、`bootstrap` 初始化种子。 */
 export type DataObjectExceptionKind =
   | "purge"
   | "legacy"
@@ -6,40 +26,63 @@ export type DataObjectExceptionKind =
   | "maintenance"
   | "bootstrap";
 
+/** 一条具名例外：哪个路径、因为什么可以绕过 owner 直写。 */
 export interface DataObjectWriteException {
+  /** 例外类别，见 {@link DataObjectExceptionKind}。 */
   kind: DataObjectExceptionKind;
+  /** 仓库相对路径，必须指向 `.ts` 或 `.mjs` 文件；测试按它比对实际写入者。 */
   path: string;
+  /** 保留理由；`ownership.test.ts` 要求长度 > 10。 */
   reason: string;
 }
 
+/** 待清偿的直写债务；当前登记表里为空，新增必须给出负责清除它的任务 id。 */
 export interface TemporaryDirectWriter {
+  /** 仓库相对路径，`.ts` 或 `.mjs`。 */
   path: string;
+  /** 负责清偿的任务 id，形如 `T-E03-F01-071`；测试按此格式校验。 */
   retireTask: string;
 }
 
+/** 一个聚合的归属登记：表清单、命令/查询 owner、适配层与例外。 */
 export interface DataObjectOwnership {
+  /** 聚合名，与设计文档的分组对应，如 `production_runs`。 */
   aggregate: string;
+  /** 本聚合覆盖的表名（`packages/db` 导出的 camelCase 标识符）。 */
   tables: readonly string[];
+  /** 允许写这些表的模块路径，多个用 `;` 分隔。 */
   commandOwner: string;
+  /** 读取这些表的归口模块路径；不进写入白名单。 */
   queryOwner: string;
+  /** 人类可读的适配层清单，机器不校验。 */
   adapters: readonly string[];
+  /** 写策略；表达意图，实际约束由测试与命令层各自守护。 */
   writePolicy: DataObjectWritePolicy;
+  /** 具名直写例外；见 {@link DataObjectWriteException}。 */
   writeExceptions: readonly DataObjectWriteException[];
+  /** 待清偿的直写债务；见 {@link TemporaryDirectWriter}。 */
   temporaryDirectWriters: readonly TemporaryDirectWriter[];
 }
 
+/** 项目彻底清除是跨聚合操作，由 `projectDeletion.ts` 统一收口，所有项目内聚合都挂这一条。 */
 const purgeException: DataObjectWriteException = {
   kind: "purge",
   path: "apps/web/src/lib/server/projectDeletion.ts",
   reason: "Project purge coordinates cross-aggregate deletion and Data Root cleanup.",
 };
 
+/** 启动时的旧数据转换在命令 owner 之前修库，属于 legacy 例外。 */
 const legacyException: DataObjectWriteException = {
   kind: "legacy",
   path: "packages/db/src/legacy.ts",
   reason: "Startup conversion repairs legacy rows before normal command owners run.",
 };
 
+/**
+ * 全部数据对象的归属登记；覆盖 `packages/db/src/schema.ts` 导出的每一张表。
+ *
+ * 新增表时在这里补一条，否则 `ownership.test.ts` 的「每张表恰好归类一次」会失败。
+ */
 export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
   {
     aggregate: "identity",
@@ -376,10 +419,9 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
   },
   {
     /**
-     * A user's own provider DECLARATION (not a credential) — see
-     * docs/designs/2026-09-21-api-connections-design.md D-005/D-006.
-     * `providerDefinitions.ts` is the read owner every consumer of the visible
-     * definition set goes through; `systemConfigCommands.ts` owns the writes.
+     * 用户自有的 provider 声明（不是凭证）；见
+     * docs/designs/2026-09-21-api-connections-design.md D-005/D-006。
+     * 可见声明集合的读取统一走 `providerDefinitions.ts`，写入归 `systemConfigCommands.ts`。
      */
     aggregate: "personal_provider_definitions",
     tables: ["personalProviderDefinitions"],
@@ -544,13 +586,10 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     temporaryDirectWriters: [],
   },
   {
-    // Unified production runs (contracts.md RUN; tables frozen in A-04).
-    // E owns run/operation/event writes; G records quality evidence and H
-    // records delivery timelines through their own existing aggregates — plan
-    // facts stay in the documents/version_records aggregates (D).
-    // production_events keeps owner_only (not append_only) solely so the E
-    // owner can set the outbox `dispatchedAt` marker; the payload body itself
-    // is append-only by command contract.
+    // 统一的生产运行（contracts.md RUN；表在 A-04 冻结）。运行/操作/事件的写归 E，
+    // 质量证据归 G、交付时间线归 H，各自走已有聚合；计划事实留在 documents / version_records 聚合。
+    // `productionEvents` 保持 `owner_only` 而不是 `append_only`，只为让 owner 能回写 outbox 的
+    // `dispatchedAt` 标记；载荷本身按命令契约只追加。
     aggregate: "production_runs",
     tables: ["productionRuns", "productionOperations", "productionEvents"],
     commandOwner:
@@ -562,7 +601,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     temporaryDirectWriters: [],
   },
   {
-    // Append-only budget vouchers; corrections reference their original.
+    // 只追加的预算凭证；纠错凭证用 `reversalOf` 指向原凭证，不改原行。
     aggregate: "production_budget",
     tables: ["productionBudgetEvents"],
     commandOwner: "apps/web/src/lib/server/dataObjects/productionRunCommands.ts",
@@ -573,7 +612,7 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     temporaryDirectWriters: [],
   },
   {
-    // Model workflow definitions and operation node revisions (ON).
+    // 模型工作流定义、操作节点修订与命令回执（ON）；写入归 operationCommands.ts。
     aggregate: "workflow_definitions",
     tables: [
       "workflowDefinitions",
@@ -590,8 +629,10 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
   },
 ] as const;
 
+/** 表名 → 归属登记；模块加载时构建一次，供命令层与测试按表查询。 */
 export const ownershipByTable = new Map<string, DataObjectOwnership>();
 
+// 重复归类直接抛错：模糊归属必须在启动时就暴露，不能等运行时静默取到其中一条。
 for (const ownership of DATA_OBJECT_OWNERSHIP) {
   for (const table of ownership.tables) {
     if (ownershipByTable.has(table)) {

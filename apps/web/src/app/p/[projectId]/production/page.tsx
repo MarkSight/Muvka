@@ -1,5 +1,30 @@
 "use client";
 
+/**
+ * 制作阶段的 owner 页面：用资产、分镜、视频轨、拍摄计划四个页签推进单个剧本集（script episode）的成片素材，
+ * 广告项目另加渠道变体与交付两个页签。
+ *
+ * 数据通道：每个子面板各自持有查询 key（`project` / `episodes` / `workflowTodo` / `episode-assets` /
+ * `episode-storyboard-table` / `episode-tracks` / `tasks`），页面只负责页签、选集与深链；生成中的文本订阅
+ * 项目 layout 打开的 SSE 通道，按 `storyboard:` / `shooting_plan:` 前缀找出还没挂到已知集上的流来兜底展示。
+ * 流是实时反馈，数据库仍是事实来源。
+ * 边界：提示词模板归 `prompt_generation` 任务，这里只用 `promptGenerationMode` 选模式并发起；本文件不写库，
+ * 也不做模型与凭证解析。批量下载、连贯性审计、成片对比各由专门组件负责。
+ * 状态：episodes 首次加载给 LoadingPanel；没有任何集且没有 incoming 流时给「先建集」空态；选中集为空则什么都不渲染，
+ * 各面板自己处理 loading / 空态 / 错误横幅；任务进行中按钮转圈并禁用。
+ * 响应式：资产卡片 1 / 2 / 3 列（`xl`、`2xl`）；分镜表 `min-w-[1380px]` 交给外层容器横向滚动；
+ * 轨道卡的高级配置 `lg` 起两列。窄屏没有专有的触控分支。
+ * 动画：只用 `animate-spin` 这类 transform 动画；深链定位的闪烁用 `outline`（`var(--mal-focus-ring)`）而不是
+ * box-shadow，所以跟随主题；没有 `prefers-reduced-motion` 分支。
+ * 被 `episodeSelectLayout.test.ts`、`productionAssetsPanel.test.ts`、`productionStoryboardPanelLayout.test.ts`、
+ * `productionVideoTracksPanel.test.ts`、`productionCameraControl.test.ts`、`productionBlockingIntegration.test.ts`、
+ * `continuityPanel.test.tsx`、`visualContinuityPanel.test.tsx`、`resultVisualSystem.test.ts`、
+ * `workflowAnchorWiring.test.tsx`、`MediaCandidateStripPreview.test.ts`、`trackPreviewMedia.test.ts`、
+ * `promptEntryPolicy.test.ts`、`agentContextContract.test.ts`、`dictionaries.test.ts` 按源码文本扫描：
+ * 不得出现横向滚动容器与固定宽度那几组旧类名（它们在 `episodeSelectLayout.test.ts` 里被否定断言锁定，
+ * 注释里也不能写原文）、ASCII 引号包裹的中文文案；`/prompts/generate` 至少 3 处。
+ */
+
 import { AdaptiveMediaRail } from "@/components/AdaptiveMediaRail";
 import { MediaLightbox as SharedMediaLightbox } from "@/components/MediaLightbox";
 
@@ -87,7 +112,7 @@ import {
   retryContinuityConfirmationFailures,
 } from "./continuityPanelActions";
 
-/** What the enlarged-preview overlay shows: the media plus its prompt. */
+/** 放大预览浮层要显示的内容：媒体本身加它的提示词。 */
 interface PreviewItem {
   kind: MediaKind;
   src: string;
@@ -96,6 +121,11 @@ interface PreviewItem {
   prompt?: string;
 }
 
+/**
+ * 该分镜是否有正在跑的图片生成任务；只看任务队列，不看行上的 `generationState`（调用方自行合并两者）。
+ *
+ * 同一分镜同时只应有一个图片任务，`createOrReuseActive` 负责去重。
+ */
 function isStoryboardImageTaskActive(tasks: TaskLike[], storyboardId: string): boolean {
   return isEquivalentTaskActive(tasks, {
     type: "storyboard_image_generation",
@@ -103,6 +133,7 @@ function isStoryboardImageTaskActive(tasks: TaskLike[], storyboardId: string): b
   });
 }
 
+/** 该分镜是否有正在跑的配音（TTS）任务。 */
 function isTtsTaskActive(tasks: TaskLike[], storyboardId: string): boolean {
   return isEquivalentTaskActive(tasks, {
     type: "tts_generation",
@@ -110,6 +141,12 @@ function isTtsTaskActive(tasks: TaskLike[], storyboardId: string): boolean {
   });
 }
 
+/**
+ * 该视频轨是否有正在跑的提示词任务，兼容新旧两种 task 类型。
+ *
+ * `video_prompt_generation` 是已退役的旁路类型，这里仍需要认出来，否则旧任务在跑时按钮会重复提交
+ * （新任务一律走 `prompt_generation`）。
+ */
 function isVideoPromptTaskActive(tasks: TaskLike[], trackId: string): boolean {
   return (
     isEquivalentTaskActive(tasks, {
@@ -123,6 +160,7 @@ function isVideoPromptTaskActive(tasks: TaskLike[], trackId: string): boolean {
   );
 }
 
+/** 资产、衍生资产或分镜是否有正在跑的提示词任务（三类共用 `prompt_generation`，靠 `relatedObject` 区分）。 */
 function isObjectPromptTaskActive(
   tasks: TaskLike[],
   kind: "asset" | "derived_asset" | "storyboard",
@@ -134,6 +172,7 @@ function isObjectPromptTaskActive(
   });
 }
 
+/** 该视频轨是否有正在跑的成片生成任务。 */
 function isVideoTaskActive(tasks: TaskLike[], trackId: string): boolean {
   return isEquivalentTaskActive(tasks, {
     type: "video_generation",
@@ -141,6 +180,7 @@ function isVideoTaskActive(tasks: TaskLike[], trackId: string): boolean {
   });
 }
 
+/** 该资产是否有正在跑的图片生成任务。 */
 function isAssetImageTaskActive(tasks: TaskLike[], assetId: string): boolean {
   return isEquivalentTaskActive(tasks, {
     type: "asset_image_generation",
@@ -149,9 +189,9 @@ function isAssetImageTaskActive(tasks: TaskLike[], assetId: string): boolean {
 }
 
 /**
- * The production area. Production state is scoped to one script episode
- * (ScriptEpisode 1:1 production workspace set), so an episode must be
- * selected before any workspace is shown.
+ * 制作阶段路由的入口：`useSearchParams` 需要 Suspense 边界，所以真正的页面体在 {@link ProductionPageBody}。
+ *
+ * `fallback` 给 null：这一层只是等 search params 可读，不做自己的骨架。
  */
 export default function ProductionPage() {
   return (
@@ -161,6 +201,12 @@ export default function ProductionPage() {
   );
 }
 
+/**
+ * 制作阶段页面体：管理选集、页签与深链定位，并按页签挂载对应面板。
+ *
+ * 生产状态按剧本集隔离，所以未选中集时不渲染任何工作区；`?planId=` / `?runId=` 存在时整个页面让位给
+ * 统一生产工作区（{@link ProductionRunWorkspace}）。
+ */
 function ProductionPageBody() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
@@ -168,7 +214,7 @@ function ProductionPageBody() {
   const [episodeId, setEpisodeId] = useState<string | null>(null);
   const [active, setActive] = useState(searchParams?.get("tab") ?? "asset_list");
 
-  // Sync active tab to URL search params.
+  // 页签写回 URL：刷新和分享能回到同一个页签；用 replaceState 是为了不往历史里塞页签切换记录。
   useEffect(() => {
     const current = searchParams?.get("tab");
     if (active !== current) {
@@ -179,6 +225,7 @@ function ProductionPageBody() {
   }, [active, searchParams]);
   const { confirm, dialog: revisionConfirmDialog } = useConfirm();
   const workflowAnchor = useWorkflowAnchor(projectId);
+  // 告诉 Agent 面板当前在哪个阶段/页签/集，它据此决定可用的工具与上下文。
   useAgentSurfaceOverrides(
     useMemo(
       () => ({
@@ -199,6 +246,7 @@ function ProductionPageBody() {
   const episodes = useQuery({
     queryKey: ["episodes", projectId],
     queryFn: () => api<{ episodes: EpisodeSummary[] }>(`/api/projects/${projectId}/episodes`),
+    // 集上的抽取状态要能自己走完，所以有活动状态时每 8000ms 拉一次。
     refetchInterval: activeOnlyQueryRefetchInterval<{ episodes: EpisodeSummary[] }>(
       8000,
       (data) => data?.episodes,
@@ -210,17 +258,18 @@ function ProductionPageBody() {
       api<{ kinds: { kind: string; count: number; suppressedByTrackMode: boolean }[] }>(
         `/api/projects/${projectId}/workflow/todo`,
       ),
+    // 待办只用于角标提示，15s 内复用缓存足够。
     staleTime: 15_000,
   });
   const rows = episodes.data?.episodes ?? [];
 
+  // 默认选第一集；用户之后改选集不再覆盖（`episodeId` 已非空）。
   useEffect(() => {
     if (!episodeId && rows.length > 0) setEpisodeId(rows[0]?.id ?? null);
   }, [rows, episodeId]);
 
-  // Deep-link target from the reverse-lookup panel: ?scriptEpisodeId=&focus=kind:id
-  // (kind ∈ storyboard | videoTrack | episode). Read-only; scrolls to and briefly
-  // highlights the referenced row once its tab has rendered.
+  // 反向查找面板给的深链：`?scriptEpisodeId=&focus=kind:id`（kind 为 storyboard、videoTrack 或 episode）。
+  // 只读跳转：等目标页签渲染完，再滚到对应行并短暂高亮。
   const focusEpisode = searchParams.get("scriptEpisodeId");
   const focusRaw = searchParams.get("focus");
   useEffect(() => {
@@ -229,6 +278,7 @@ function ProductionPageBody() {
   }, [focusEpisode, rows]);
   const focusTarget = useMemo(() => {
     if (!focusRaw) return null;
+    // 只接受 `kind:id` 形式；kind 不在白名单内一律忽略，避免拿到任意选择器。
     const sep = focusRaw.indexOf(":");
     if (sep <= 0) return null;
     const kind = focusRaw.slice(0, sep);
@@ -245,16 +295,16 @@ function ProductionPageBody() {
   useEffect(() => {
     if (!focusTarget) return;
     const id = focusTarget.id;
-    // The target row only exists once the focus tab has mounted and its data
-    // loaded, so poll for the element instead of guessing a delay.
+    // 目标行要等页签挂载并加载完数据才存在，所以轮询找元素而不是猜一个延迟：
+    // 150ms 一次、最多 10 次（约 1.5s），找到就停，找不到也不再重试。
     let tries = 0;
     const interval = window.setInterval(() => {
       const el = document.querySelector<HTMLElement>(`[data-focus-id="${CSS.escape(id)}"]`);
       if (el) {
         window.clearInterval(interval);
         el.scrollIntoView({ behavior: "smooth", block: "center" });
-        // §10 focus ring: the locator flash is an outline (never a shadow) that
-        // consumes the registered focus-ring token, so it tracks the theme.
+        // 定位闪烁用 outline 而不是 box-shadow：outline 取注册的焦点环 token，跟随主题；
+        // 颜色写死在 CSS 变量里，2600ms 后清掉，不影响元素自身样式。
         el.style.outline = "2px solid var(--mal-focus-ring)";
         el.style.outlineOffset = "2px";
         window.setTimeout(() => {
@@ -273,9 +323,8 @@ function ProductionPageBody() {
     (item) => item.kind === "script_episode_storyboards_missing",
   );
 
-  // Ordered by the production pipeline: assets feed storyboard images, which
-  // project into video tracks. The shooting plan is a free-form notes workspace
-  // and sits last. Ad series adds channel variants and delivery tabs.
+  // 按生产链路排序：资产 → 分镜图 → 视频轨；拍摄计划是自由笔记，放末尾。
+  // 广告项目额外加两个页签；页签顺序被 `productionAssetsPanel.test.ts` 按下标顺序断言锁过。
   const tabs = [
     { kind: "asset_list", label: t.assetList },
     { kind: "storyboard_table", label: t.storyboardTable },
@@ -289,18 +338,16 @@ function ProductionPageBody() {
       : []),
   ];
 
-  // Detect any in-flight shooting_plan or storyboard streams. When the agent is
-  // generating a plan for an EP that doesn't exist yet (key is "ep#N") or whose
-  // DB row was just skeleton-created, we surface the streaming output as an
-  // "incoming" read-only preview — so the user sees live progress regardless of
-  // which tab is active or whether the EP has been fully persisted.
+  // 找出所有在跑的拍摄计划与分镜流：Agent 为还不存在的集（key 是 `ep#N`）生成、
+  // 或集刚建好骨架行时，这些流没有对应页签可挂，就统一当作「incoming」只读预览；
+  // 不管当前在哪个页签、集是否已落库，都能看到进度。
   const allShootingPlanStreams = useGenerationStreamsByPrefix("shooting_plan:");
   const allStoryboardStreams = useGenerationStreamsByPrefix("storyboard:");
   const knownEpisodeIds = new Set(rows.map((ep) => ep.id));
 
-  // Incoming = actively streaming AND not yet matched to a known EP id.
-  // (Keys keyed by real id will be picked up by EpisodeWorkspaceEditor once the
-  // user selects that EP; keys with ep#N / surface have no direct owner yet.)
+  // incoming = 正在流 + key 里的 id 不是任何已存在的集。
+  // 以真实集 id 为 key 的流会在用户选中该集后由 EpisodeWorkspaceEditor 接管；
+  // `ep#N` 或 surface 之类的 key 没有归属者，只能在这里展示。
   const incomingShootingPlans = useMemo(
     () =>
       allShootingPlanStreams.filter(
@@ -318,6 +365,7 @@ function ProductionPageBody() {
 
   const unifiedPlanId = searchParams.get("planId");
   const unifiedRunId = searchParams.get("runId");
+  // 带统一生产计划的深链直接交给 `ProductionRunWorkspace`，本页的页签编排让位。
   if (unifiedPlanId || unifiedRunId) {
     return (
       <ProductionRunWorkspace
@@ -339,6 +387,7 @@ function ProductionPageBody() {
             value={episodeId ?? ""}
             onChange={(nextEpisodeId) => {
               setEpisodeId(nextEpisodeId);
+              // 切集同时更新工作流锚点，Agent 与续作提示才有正确的落点。
               workflowAnchor.setAnchor({
                 stageId: "production",
                 objectKind: "script_episode",
@@ -361,9 +410,7 @@ function ProductionPageBody() {
         )}
       </div>
 
-      {/* Incoming streaming previews — shown regardless of which tab/EP is active.
-          These appear when the agent is generating a shooting plan or storyboard
-          for an EP that hasn't been fully persisted yet. */}
+      {/* incoming 流预览：与当前页签、当前集无关，只要有流就显示。 */}
       {incomingShootingPlans.map((s) => (
         <div key={s.key} className="panel result-surface space-y-1 p-3">
           <p className="text-xs font-medium text-fg-muted">{t.shootingPlan}</p>
@@ -393,6 +440,7 @@ function ProductionPageBody() {
       ) : rows.length === 0 &&
         incomingShootingPlans.length === 0 &&
         incomingStoryboards.length === 0 ? (
+        // 完全没有集、也没有任何 incoming 流：这里不是空页签，而是缺前置数据，说明下一步该做什么。
         <div className="panel space-y-2 p-4">
           <p className="text-sm text-fg-muted">{t.productionNeedsEpisode}</p>
           <p className="text-sm text-fg-subtle">{t.noEpisodes}</p>
@@ -412,6 +460,7 @@ function ProductionPageBody() {
             ))}
           </div>
 
+          {/* 连贯性面板挂在项目壳的辅助区，按集重建；key 用 episodeId 保证换集时状态不串。 */}
           <WorkspaceAuxiliary>
             <ContinuityPanel key={episodeId} projectId={projectId} episodeId={episodeId} />
           </WorkspaceAuxiliary>
@@ -488,44 +537,65 @@ function ProductionPageBody() {
   );
 }
 
-/* ── episode assets ─────────────────────────────────────────────────────── */
+// ── 资产 ─────────────────────────────────────────────────────────────────────
 
+/** 项目资产行；`type` 决定用哪个媒体字段预览（见 `assetMedia`）。 */
 interface Asset {
   id: string;
+  /** 资产类型（角色、场景、道具、片段、音频等），也决定预览画幅。 */
   type: string;
   name: string;
   description: string;
   prompt: string;
+  /** 生成状态，取值见 `GenerationState`；与任务队列的状态分开判断。 */
   generationState: string;
+  /** 上次失败原因，null = 没有失败。 */
   errorReason: string | null;
   generatedImagePath: string | null;
   referenceImagePath: string | null;
   filePath: string | null;
 }
 
+/** 从基础资产派生出的变体（例如同一角色的不同造型）。 */
 interface DerivedAsset {
   id: string;
   baseAssetId: string;
   kind: string;
   name: string;
   prompt: string;
+  /** 派生依据的说明，由分析任务写入。 */
   usageScenario: string;
   generationState: string;
   generatedImagePath: string | null;
 }
 
-/** Which media field/kind an asset type previews with. */
+/**
+ * 按资产类型挑预览用的字段：片段和音频用 `filePath`，其余优先生成图、退回参考图。
+ *
+ * `src` 为 null 表示这个资产还没有可显示的媒体，调用方据此禁用放大查看。
+ */
 function assetMedia(asset: Asset): { kind: MediaKind; src: string | null } {
   if (asset.type === "clip") return { kind: "video", src: asset.filePath };
   if (asset.type === "audio") return { kind: "audio", src: asset.filePath };
   return { kind: "image", src: asset.generatedImagePath ?? asset.referenceImagePath };
 }
 
+/**
+ * 预览画幅：片段跟随项目画幅，其余按资产类型的固定版式裁切。
+ *
+ * 版式表来自 `@markartland/shared` 的 `assetSheetAspectForType`，资产页与画布视图共用它，
+ * 改表会同时影响那几处。
+ */
 function assetPreviewRatio(asset: Pick<Asset, "type">, projectRatio: string): string {
   if (asset.type === "clip") return projectRatio;
   return assetSheetAspectForType(asset.type);
 }
 
+/**
+ * 组装资产放大预览的数据；没有媒体时返回 null（调用方不打开浮层）。
+ *
+ * `null` 表示「无可预览内容」，不是出错。
+ */
 function assetPreviewItem(asset: Asset, projectRatio: string): PreviewItem | null {
   const media = assetMedia(asset);
   if (!media.src) return null;
@@ -538,6 +608,11 @@ function assetPreviewItem(asset: Asset, projectRatio: string): PreviewItem | nul
   };
 }
 
+/**
+ * 组装候选媒体的放大预览数据；候选还没有落盘文件时返回 null。
+ *
+ * 画幅由调用方给（候选属于分镜或轨道，口径与所在行一致），`prompt` 缺省为空串。
+ */
 function candidatePreviewItem(
   candidate: MediaCandidate,
   title: string,
@@ -555,6 +630,7 @@ function candidatePreviewItem(
   };
 }
 
+/** 把衍生资产行组件回传的预览项换成页面统一的 `PreviewItem`。 */
 function fromDerivedPreviewItem(item: DerivedAssetPreviewItem): PreviewItem {
   return {
     kind: item.kind,
@@ -565,12 +641,17 @@ function fromDerivedPreviewItem(item: DerivedAssetPreviewItem): PreviewItem {
   };
 }
 
-/** An asset still needs generating when it has no generated/result media yet. */
+/** 还没有生成图也没有结果文件的资产算「未生成」，批量生成按钮据此挑默认勾选。 */
 function isUngeneratedAsset(asset: Asset): boolean {
   return asset.generatedImagePath == null && asset.filePath == null;
 }
 
-/** Assets (and their derived versions) used by the selected episode. */
+/**
+ * 资产页签：本集引用的资产、它们的衍生变体与候选媒体，含批量生成与单个提示词入口。
+ *
+ * 查询 key `["episode-assets", projectId, episodeId]` 与分镜表、视频轨页签共用，谁改动都失效同一份数据。
+ * 提示词生成一律走 `/prompts/generate`（依赖闭包与指纹在服务端解析），模板不在本文件。
+ */
 function EpisodeAssetsPanel({
   projectId,
   episodeId,
@@ -612,10 +693,8 @@ function EpisodeAssetsPanel({
     mutationFn: (assetIds: string[]) =>
       api<TaskSubmissionResponse>(`/api/projects/${projectId}/assets/generate`, {
         method: "POST",
-        // Always author a fresh prompt before dispatch (see the 2026-09-05
-        // prompt authoring design note) — this button does not distinguish
-        // first-time from overwrite, so both now go through the merged
-        // regenerate-then-dispatch flow.
+        // 一律先重写提示词再派发，见 `docs/designs/2026-09-05-提示词生成与媒体生成原子化.md`（D-005、4.3 调用方表）：
+        // 这个按钮不区分首次与覆盖，两条路径统一按 `regenerate` 走「授权提示词 → 派任务」的原子流程。
         json: { assetIds, promptMode: "regenerate" },
       }),
     onSuccess: (response) => {
@@ -650,12 +729,12 @@ function EpisodeAssetsPanel({
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const runPrompt = async (kind: "asset" | "derived_asset", id: string, hasPrompt: boolean) => {
+    // 已有提示词时先确认覆盖，再按 `promptGenerationMode` 选定 reuse/regenerate 模式。
     if (!(await confirmRegenerate(hasPrompt, () => confirm(t.regenerateConfirm)))) return;
     generatePrompt.mutate({ kind, id, hasPrompt });
   };
 
-  // Asset extraction streams its rows here (key is project-scoped, since the
-  // worker dedupes assets across the project, not per episode).
+  // 资产抽取的流按项目切分（key 用 projectId）：worker 在项目范围内去重资产，不按集隔离。
   const extractStream = useGenerationStream(`assets:${projectId}`);
   const assets = data.data?.assets ?? [];
   const { selected, toggle, replaceAll, clear } = useSelection(assets.map((a) => a.id));
@@ -667,8 +746,7 @@ function EpisodeAssetsPanel({
   const candidatesByTarget = groupMediaCandidates(data.data?.mediaCandidates ?? []);
   const taskRows = tasks.data?.tasks ?? [];
 
-  // "Ungenerated" = an image/clip/audio asset with no result media and no active
-  // image task; this is what the batch shortcut targets.
+  // 「未生成」= 没有结果媒体、也没有在跑的图片任务；批量快捷键挑的就是这批。
   const ungenerated = assets
     .filter((a) => isUngeneratedAsset(a) && !isAssetImageTaskActive(taskRows, a.id))
     .map((a) => a.id);
@@ -680,8 +758,7 @@ function EpisodeAssetsPanel({
   );
   const selectedReady = assets.filter((a) => selectedIds.includes(a.id));
 
-  // First-time generation runs straight through; an overwrite (any target
-  // already has a result) is gated behind a confirm.
+  // 首次生成直接过；只要选中项里有一个已有结果（覆盖）就先弹确认。
   const runGenerate = async (ids: string[], overwrites: boolean) => {
     if (ids.length === 0) return;
     if (overwrites && !(await confirm(t.regenerateConfirm))) return;
@@ -691,6 +768,7 @@ function EpisodeAssetsPanel({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
+        {/* 抽取按钮只在没有资产时可用：已有资产后重新抽取要走 Agent，避免误覆盖。 */}
         {episode && (
           <ExtractAssetsButton
             projectId={projectId}
@@ -754,9 +832,7 @@ function EpisodeAssetsPanel({
         </div>
       )}
 
-      {/* T-E06-F03-036: which references the last request actually sent, which
-          subjects each carrier covers, the gate state and the stale reasons for
-          the assets currently on screen. */}
+      {/* 视觉一致性面板：显示最近一次请求实际送出的引用、每张载体覆盖的对象、闸门状态与陈旧原因。 */}
       <VisualContinuityPanel
         projectId={projectId}
         kind="asset"
@@ -770,6 +846,7 @@ function EpisodeAssetsPanel({
         />
       )}
 
+      {/* 抽取过程中的资产行实时列表；抽完由查询失效换回数据库里的正式行。 */}
       {isStreaming(extractStream) && (
         <div className="panel result-surface p-3">
           <StreamingItemList
@@ -934,40 +1011,52 @@ function EpisodeAssetsPanel({
   );
 }
 
-/* ── episode storyboard rows ────────────────────────────────────────────── */
+// ── 分镜表 ────────────────────────────────────────────────────────────────────
 
+/** 分镜行，字段与 `storyboards` 表一致；`videoDesc` 是镜头语言的结构化描述。 */
 interface StoryboardRow {
   id: string;
+  /** 场号；与 `order` 一起决定界面上的 `场-镜` 编号。 */
   sceneNo: number;
+  /** 场内的镜次（0 基），界面显示时加一。 */
   order: number;
+  /** 镜头时长，单位秒。 */
   durationSec: number;
   trackId: string | null;
   visualPrompt: string;
   videoDesc: {
+    /** 景别；取值见 `shotSizeLabel` 的映射表。 */
     shotSize?: string;
+    /** 运镜；取值见 `cameraMovementLabel` 的映射表。 */
     cameraMovement?: string;
     characterAction?: string;
     scene?: string;
   };
   imagePath: string | null;
+  /** 分镜图的生成状态，取值见 `GenerationState`。 */
   generationState: string;
+  /** 台词；为空时禁用配音生成（没有可读的文本）。 */
   subtitle: string;
   audioPath: string | null;
+  /** 配音（TTS）状态，与 `generationState` 分开维护。 */
   audioState: string;
 }
 
+/** 分镜与资产的显式挂接行；资产跨集复用靠它，不在资产内部绑定集。 */
 interface StoryboardAssetLink {
   storyboardId: string;
   assetId: string;
+  /** 不填按基础资产管理。 */
   assetKind?: string;
+  /** 同一分镜内的展示顺序。 */
   order: number;
 }
 
 /**
- * The episode's storyboard shots as a structured table with inline
- * operations: batch selection, per-row image/repaint + audio generation,
- * and media-candidate pickers. One surface for both reviewing the shot
- * breakdown and producing it.
+ * 分镜表页签：把本集分镜排成结构化表格，行内做图片 / 配音 / 提示词生成与候选挑选。
+ *
+ * 待办选择（图片与配音各一份「未生成」集合）与批量按钮由 {@link StoryboardBatchToolbar} 承载；
+ * 基准预览按需拉取，同一时刻只展开一行，浏览表格不会为每行发请求。
  */
 function EpisodeStoryboardTable({
   projectId,
@@ -977,7 +1066,7 @@ function EpisodeStoryboardTable({
 }: {
   projectId: string;
   episodeId: string;
-  /** Human-readable episode number for ep#N stream-key fallback. */
+  /** 人读的集号，用于 `storyboard:ep#N` 这个流 key 的兜底订阅。 */
   episodeNumber?: number;
   onFocusStoryboard?: (storyboardId: string) => void;
 }) {
@@ -1027,9 +1116,8 @@ function EpisodeStoryboardTable({
     mutationFn: (storyboardIds: string[]) =>
       api<TaskSubmissionResponse>(`/api/projects/${projectId}/storyboards/generate`, {
         method: "POST",
-        // Always author a fresh prompt before dispatch (see the 2026-09-05
-        // prompt authoring design note) — same reasoning as the asset
-        // panel's `generate` mutation above.
+        // 与资产面板同一口径，见 `docs/designs/2026-09-05-提示词生成与媒体生成原子化.md`（D-005）：
+        // 派发前先重写提示词，不区分首次与覆盖。
         json: { storyboardIds, promptMode: "regenerate" },
       }),
     onSuccess: (response) => {
@@ -1082,9 +1170,7 @@ function EpisodeStoryboardTable({
     generatePrompt.mutate(row);
   };
 
-  // D-025: which row's deterministic-basis preview is expanded, if any. Only
-  // one at a time — fetched lazily so browsing the table never fires N basis
-  // requests.
+  // 展开哪一行的确定性依赖预览（同一时刻只允许一行）；按需查询，避免浏览表格时一次发 N 个请求。
   const [previewStoryboardId, setPreviewStoryboardId] = useState<string | null>(null);
   const basisPreviewQ = useQuery({
     queryKey: ["prompt-basis-preview", projectId, "storyboard", previewStoryboardId],
@@ -1118,8 +1204,7 @@ function EpisodeStoryboardTable({
   const candidatesByTarget = groupMediaCandidates(data.data?.mediaCandidates ?? []);
   const taskRows = tasks.data?.tasks ?? [];
   const storyboardStream = useGenerationStream(`storyboard:${episodeId}`);
-  // Fallback: if the bridge minted the key with ep#N before resolving the real
-  // id, also subscribe to that key so live rows are visible immediately.
+  // 兜底：若桥接在解析出真实集 id 之前先用 `ep#N` 建了 key，两边都订阅才不会漏实时行。
   const storyboardStreamByNum = useGenerationStream(
     episodeNumber != null ? `storyboard:ep#${episodeNumber}` : null,
   );
@@ -1143,9 +1228,8 @@ function EpisodeStoryboardTable({
   ) : null;
 
   const byId = new Map(rows.map((r) => [r.id, r]));
-  // Image and audio are two independent jobs, so each gets its own
-  // "ungenerated" set. Image = no frame yet; audio = has a dialogue line but no
-  // clip yet. Active rows are excluded so the shortcut never re-queues a run.
+  // 图片和配音是两个独立任务，各自维护「未生成」集合：图片看有没有画面，
+  // 配音则要求有台词且还没有音频文件。在跑的行排除掉，快捷键不会重复排队。
   const imageUngenerated = rows
     .filter((r) => !r.imagePath && !isStoryboardImageTaskActive(taskRows, r.id))
     .map((r) => r.id);
@@ -1161,8 +1245,8 @@ function EpisodeStoryboardTable({
     .map((r) => r.id);
   const allSelected = rows.length > 0 && selected.size === rows.length;
 
-  // First-time generation runs straight through; an overwrite (any selected row
-  // already has that media) is gated behind a confirm.
+  // 首次生成直接过；选中的行里只要有一行已有对应媒体（覆盖）就先弹确认。
+  // 返回 false 表示用户取消，批量展开逻辑据此不推进进度。
   const runImages = async (ids: string[]) => {
     if (ids.length === 0) return false;
     const overwrites = ids.some((id) => byId.get(id)?.imagePath);
@@ -1178,6 +1262,8 @@ function EpisodeStoryboardTable({
     return true;
   };
 
+  // 11 列：勾选、分镜图、场-镜、时长、景别、运镜、提示词、台词、资产、状态、操作。
+  // 提示词列是唯一的弹性列，其余固定宽度；表格 `min-w-[1380px]`，窄屏由外层容器横向滚动。
   const columnCount = 11;
   const columns = (
     <colgroup>
@@ -1234,6 +1320,7 @@ function EpisodeStoryboardTable({
     </thead>
   );
 
+  // 首次加载先把表头画出来再填 loading，避免表头与表格结构互换造成跳动。
   if (data.isLoading) {
     return (
       <div className="min-h-0 flex-1 overflow-hidden border border-line bg-panel">
@@ -1255,6 +1342,7 @@ function EpisodeStoryboardTable({
   }
 
   if (rows.length === 0) {
+    // 空表时把「生成分镜表」摆在原处；已经有流在跑就只显示流，不再提示再生成一次。
     return (
       <div className="space-y-3">
         {storyboardStreamPreview}
@@ -1281,6 +1369,7 @@ function EpisodeStoryboardTable({
           {operationMessage}
         </div>
       )}
+      {/* 批量工具条：key 绑定当前可操作集合，集合变了就重建，批量进度计数归零。 */}
       <StoryboardBatchToolbar
         key={`${selectedImageIds.join(",")}|${selectedAudioIds.join(",")}`}
         selectedCount={selected.size}
@@ -1296,8 +1385,7 @@ function EpisodeStoryboardTable({
         onGenerateImages={(batchSize) => runImages(selectedImageIds.slice(0, batchSize))}
         onGenerateAudio={(batchSize) => runAudio(selectedAudioIds.slice(0, batchSize))}
       />
-      {/* T-E06-F03-036: per-row reference coverage, gate state and stale reasons
-          for the shots currently on screen. */}
+      {/* 视觉一致性面板：逐行给出引用覆盖、闸门状态与陈旧原因。 */}
       <VisualContinuityPanel
         projectId={projectId}
         kind="storyboard"
@@ -1316,9 +1404,11 @@ function EpisodeStoryboardTable({
                 const imageActive =
                   isActiveGenerationState(row.generationState) ||
                   isStoryboardImageTaskActive(taskRows, row.id);
+                // 配音的忙碌判定只看 `audioState`，不复用行整体的生成状态。
                 const audioActive =
                   isActiveGenerationState(row.audioState) || isTtsTaskActive(taskRows, row.id);
                 const imageState = taskButtonState({
+                  // 已经有图时按钮语义是「重绘」，对应 `promptMode: "regenerate"` 那条路径。
                   label: row.imagePath ? t.repaint : t.generateImage,
                   activeLabel: t.generating,
                   submittingLabel: t.generating,
@@ -1343,6 +1433,7 @@ function EpisodeStoryboardTable({
                   imageCandidates.length > 0 ||
                   audioCandidates.length > 0 ||
                   Boolean(row.audioPath);
+                // 行与候选条分成两个 `tr`：候选条占满剩余列，整行不可选中。
                 return (
                   <Fragment key={row.id}>
                     <tr className="align-top text-fg" data-focus-id={row.id}>
@@ -1356,10 +1447,10 @@ function EpisodeStoryboardTable({
                         />
                       </td>
                       <td className="px-2 py-2">
-                        {/* §7.3 F1 comparison cell: 72px 1:1 viewport, `contain` + letterbox
-                            (MediaPreview's own default fit), 8px inner radius.
-                            The dense storyboard table shares one square viewport
-                            so thumbnails of different ratios align edge-to-edge. */}
+                        {/* 分镜图缩略图按 `docs/designs/2026-09-25-视觉规范.md` §7.3 的 F1 对比格来做：
+                            密集表格用 72px 正方形视口（`w-[4.5rem]`）、`contain` 加黑边、
+                            圆角 8px（`frame="compact"` 对应 `rounded-lg`）。整张表共用同一方形视口，
+                            不同画幅的缩略图才能左右对齐。 */}
                         <MediaPreview
                           projectId={projectId}
                           src={row.imagePath}
@@ -1477,6 +1568,9 @@ function EpisodeStoryboardTable({
                       </td>
                     </tr>
                     {hasStrip && (
+                      // 候选条单独占一行。点选走免确认的 PATCH：只有视觉门自动放行的候选能选中，
+                      // `warn`/`unavailable` 的候选会回 `visual_gate_confirmation_required`，
+                      // 需要在别处带确认重试；这里只显示错误，不做乐观更新。
                       <tr className="bg-hover text-fg">
                         <td />
                         <td colSpan={columnCount - 1} className="min-w-0 px-3 pb-3">
@@ -1513,6 +1607,7 @@ function EpisodeStoryboardTable({
                       </tr>
                     )}
                     {previewStoryboardId === row.id && (
+                      // 展开行：拉取该分镜的依赖闭包清单；失败时只提示，不阻塞表格其他操作。
                       <tr className="bg-hover text-fg">
                         <td />
                         <td colSpan={columnCount - 1} className="px-3 pb-3">
@@ -1558,19 +1653,27 @@ function EpisodeStoryboardTable({
   );
 }
 
-/* ── episode video tracks ───────────────────────────────────────────────── */
+// ── 视频轨 ────────────────────────────────────────────────────────────────────
 
+/** 视频轨行；`storyboard*` 字段是由成员分镜投影出来的只读副本。 */
 interface Track {
   id: string;
+  /** 集内顺序（0 基），界面显示时加一。 */
   order: number;
   prompt: string;
+  /** 成片时长，单位秒。 */
   durationSec: number;
+  /** 上次生成用的模型引用；null = 还没提交过生成。 */
   model: string | null;
+  /** 轨道生成状态，取值见 `GenerationState`。 */
   state: string;
+  /** 已选定的候选 id；null = 还没有选中的成片。 */
   selectedCandidateId: string | null;
+  /** 上次生成失败原因，null = 没有失败。 */
   failureReason: string | null;
+  /** 建轨时从来源分镜复制的分镜图；没有成片时用它作为占位画面。 */
   storyboardImagePath: string | null;
-  /** When the source storyboard was last updated (for stale-video detection). */
+  /** 源分镜最后一次更新时间戳（ms），用来判断已选成片是否过期。 */
   storyboardUpdatedAt: number | null;
   storyboardId: string | null;
   storyboardVideoDesc?: {
@@ -1582,32 +1685,48 @@ interface Track {
   lastFrameImagePath?: string | null;
 }
 
+/** 一次生成产出的候选成片；一个轨道可以有多个候选，`selectedCandidateId` 指向选中的那个。 */
 interface Candidate {
   id: string;
   trackId: string;
   filePath: string | null;
+  /** 候选自身的生成状态；只有 `succeeded` 的候选才有可播的文件。 */
   state: string;
+  /** 候选创建时间戳（ms），用来与分镜图的更新时间比较，判断成片是否过期。 */
   createdAt?: number;
+  /** 由哪条候选回填而来（回填不复制字节，只加引用）；null = 本次生成原创。 */
   sourceCandidateId?: string | null;
 }
 
+/** 轨道与分镜的多对多挂接：一个轨道可以由多个分镜（多次镜头）拼成。 */
 interface TrackStoryboardLink {
   videoTrackId: string;
   storyboardId: string;
+  /** 分镜在轨道内的拼接顺序。 */
   order: number;
 }
 
+/** 生成请求实际引用的素材（参考图或已校验的关键帧）。 */
 interface TrackReference {
   videoTrackId: string;
+  /** 引用来源的类型（资产、衍生资产、关键帧等），决定前端去哪张表取名字。 */
   sourceKind: string;
   sourceId: string;
+  /** 引用的角色：`keyframe` 的会被画成关键帧编辑器里的分段。 */
   role: string;
   order: number;
+  /** 关键帧保持时长，单位秒；null 表示没有单独设定（按 1 秒处理）。 */
   holdSec?: number | null;
+  /** 分镜备注。 */
   segmentNote?: string | null;
 }
 
-/** The selected episode's video tracks, candidates, and selections. */
+/**
+ * 视频轨页签：本集轨道的提示词、成片候选、播放与批量操作，以及每条轨的高级配置。
+ *
+ * 生成提交走单轨的 `/prompts/generate` 或批量的 `tracks/prompt`、`tracks/generate`；
+ * 生成结束后统一失效 `episode-tracks`、`tasks` 与连贯性审计，并按需重试需确认的轨道。
+ */
 function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episodeId: string }) {
   const { t } = useI18n();
   const ratio = useProjectRatio(projectId);
@@ -1641,9 +1760,8 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const invalidate = invalidateQuery(queryClient, ["episode-tracks", projectId, episodeId]);
 
-  // E06: declared capabilities (negative prompt / translation / reference
-  // strength) + the video model list for the enhance-on generation bar. `id` is
-  // only used for kind validation on the route; a stable placeholder is fine.
+  // 声明式能力（负向提示、翻译、参考强度）与可用视频模型，供增强生成条使用。
+  // `id` 只用于路由侧的 kind 校验，传一个稳定占位值即可。
   const capabilitiesQ = useQuery({
     queryKey: ["generation-capabilities", projectId, "video_track"],
     queryFn: () =>
@@ -1705,6 +1823,8 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
           : null,
       );
       invalidateEpisodeTrackGeneration(queryClient, projectId, episodeId);
+      // 服务端对未带确认的提交会逐轨回 `continuity_confirmation_required`；
+      // 用户确认后只把这些轨以 `confirmed: true` 重提一次，其余失败不动。
       await retryContinuityConfirmationFailures(
         response,
         request,
@@ -1730,10 +1850,9 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const trackQueryKey = ["episode-tracks", projectId, episodeId] as const;
-  // D-010: blocking edits reuse this file's existing optimistic-mutation idiom
-  // (react-query onMutate/onError), the same pattern every other storyboard/track
-  // edit below already uses — not the separate, still-unadopted-anywhere
-  // useOptimisticAction hook, to avoid mixing two competing async abstractions.
+  // 屏蔽（blocking）编辑沿用本文件既有的乐观写法（react-query 的 `onMutate`/`onError`），
+  // 与下面其它分镜、轨道编辑一致；不引入 `useOptimisticAction`——它在全仓没有使用方，
+  // 混两套异步抽象只会更难维护。失败时回滚到 `onMutate` 拿到的快照并提示错误。
   const editStoryboard = useMutation({
     mutationFn: (input: {
       storyboardId: string;
@@ -1747,7 +1866,9 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
         json: input,
       }),
     onMutate: async (input) => {
+      // 只有 blocking 走乐观写入（编辑器是即时交互）；镜头 / 运镜改动提交后等失效拉回。
       if (input.blocking === undefined) return undefined;
+      // 先取消飞行中的查询，避免它用旧数据覆盖乐观值。
       await queryClient.cancelQueries({ queryKey: trackQueryKey });
       const previous = queryClient.getQueryData<typeof data.data>(trackQueryKey);
       if (previous) {
@@ -1769,6 +1890,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     },
   });
   const backfill = useMutation({
+    // 从别的轨道的候选回填到本轨，只加引用不复制文件（媒体版本不可变）。
     mutationFn: (input: { trackId: string; sourceCandidateId: string }) =>
       api(`/api/projects/${projectId}/tracks/${input.trackId}/candidates/backfill`, {
         method: "POST",
@@ -1778,6 +1900,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const replaceKeyframes = useMutation({
+    // 关键帧整组替换（PUT），不做增量。
     mutationFn: (input: { trackId: string; keyframes: KeyframeValue[] }) =>
       api(`/api/projects/${projectId}/tracks/${input.trackId}/keyframes`, {
         method: "PUT",
@@ -1787,6 +1910,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const lipsync = useMutation({
+    // `expectedSelectedCandidateId` 是乐观并发守卫：期间选中项被换掉就拒绝提交。
     mutationFn: (input: {
       trackId: string;
       audioAssetId: string;
@@ -1807,14 +1931,15 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   );
   const { selected, toggle, replaceAll, clear } = useSelection(tracks.map((tr) => tr.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
-  // Per-track lipsync audio pick. Lives here (not inside LipsyncEntry) so a
-  // selection survives the advanced-config section collapsing and reopening.
+  // 每条轨选的配音资产存在这里而不是 `LipsyncEntry` 内部：高级配置收起再展开时选择不能丢。
   const [lipsyncAudioByTrack, setLipsyncAudioByTrack] = useState<Record<string, string>>({});
+  // 关键帧草稿：改完点保存才 PUT，避免每次拖动都发请求。
   const [keyframeDrafts, setKeyframeDrafts] = useState<Record<string, KeyframeValue[]>>({});
   const candidatesByTrack = new Map<string, Candidate[]>();
   for (const c of data.data?.candidates ?? []) {
     candidatesByTrack.set(c.trackId, [...(candidatesByTrack.get(c.trackId) ?? []), c]);
   }
+  // 轨道由几个分镜拼成：`memberCount` 给角标，`storyboardIdsByTrack` 给跳转。
   const memberCount = new Map<string, number>();
   for (const link of data.data?.trackStoryboards ?? []) {
     memberCount.set(link.videoTrackId, (memberCount.get(link.videoTrackId) ?? 0) + 1);
@@ -1832,6 +1957,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   }
 
   const taskRows = tasks.data?.tasks ?? [];
+  // 轨道忙碌 = 行状态活动，或提示词 / 成片任务在跑；批量按钮据此排除已在跑的轨。
   const trackBusy = (tr: Track) =>
     isActiveGenerationState(tr.state) ||
     isVideoPromptTaskActive(taskRows, tr.id) ||
@@ -1848,12 +1974,17 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     .filter((tr) => selected.has(tr.id) && tr.prompt && !trackBusy(tr))
     .map((tr) => tr.id);
   const trackById = useMemo(() => new Map(tracks.map((tr) => [tr.id, tr])), [tracks]);
-  // D-012: with a selection, the batch download is that selection; without
-  // one it is the whole episode. Either way only tracks that really have a
-  // finished take are counted, so the button's number is what lands on disk.
+  // 批量下载范围见 `docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md`（D-012）：
+  // 有勾选就下载勾选项，没勾选就下载本集；两种范围都只算真正有成片的轨，按钮上的数字就是落盘数量。
   const downloadScopeTracks =
     selectedIds.length > 0 ? tracks.filter((tr) => selected.has(tr.id)) : tracks;
   const downloadIds = downloadableTrackIds(downloadScopeTracks, data.data?.candidates ?? []);
+  /**
+   * 触发浏览器原生下载：造一个隐藏 `<a>` 点一下。
+   *
+   * 用 GET 直连归档路由（带 Cookie），由浏览器边下边落盘，不在内存里拼 Zip；
+   * 勾选范围通过 `trackIds` 传给服务端，未勾选时不传，服务端按整集打包。
+   */
   const runDownload = () => {
     if (downloadIds.length === 0 || !episodeId) return;
     const query = new URLSearchParams({ scriptEpisodeId: episodeId });
@@ -1872,12 +2003,12 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     generatePrompt.mutate(ids);
   };
 
-  // First-time video generation runs straight through; regenerating over an
-  // already-chosen take is gated behind a confirm.
+  // 首次生成视频直接过；已经选过成片（覆盖）就先确认。
   const runVideos = async (ids: string[]) => {
     if (ids.length === 0) return;
     const overwrites = ids.some((id) => trackById.get(id)?.selectedCandidateId);
     if (overwrites && !(await confirm(t.regenerateConfirm))) return;
+    // `confirmed: false`：未过连贯性门时服务端会回确认类失败，由 onSuccess 里的重试逻辑接手。
     generate.mutate({ trackIds: ids, confirmed: false });
   };
   return (
@@ -1909,8 +2040,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
           {operationMessage}
         </div>
       )}
-      {/* T-E06-F03-036: per-track required subjects, actual carriers (reference
-          or validated keyframe), reductions, gate state and stale reasons. */}
+      {/* 视觉一致性面板：逐轨给必需对象、实际载体（参考图或已校验关键帧）、降级与陈旧原因。 */}
       <VisualContinuityPanel
         projectId={projectId}
         kind="video_track"
@@ -1923,16 +2053,14 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
       {!data.isLoading &&
         tracks.map((track) => {
           const trackCands = candidatesByTrack.get(track.id) ?? [];
-          // The chosen take (or a sole finished one) is the track's real result;
-          // show it inline as the main preview so it stays visible even when the
-          // single-candidate strip is hidden.
+          // 已选中的成片（或唯一的成功候选）就是这条轨的结果，直接作为主预览显示，
+          // 即使候选条因为只有一条而被隐藏也不会看不到成片。
           const resultVideo =
             trackCands.find((c) => c.id === track.selectedCandidateId) ??
             (trackCands.length === 1 && trackCands[0]?.state === "succeeded"
               ? trackCands[0]
               : undefined);
-          // D-004/D-005: the slot reports the state of whatever it is actually
-          // showing, and a failed track with no take shows no picture at all.
+          // 预览槽显示的是当前真实在展示的东西：失败且没有成片的轨就一张图都不给。
           const previewMedia = trackPreviewMedia({
             trackState: track.state,
             storyboardImagePath: track.storyboardImagePath,
@@ -1957,8 +2085,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
             active: videoActive,
             submitting: generate.isPending,
           });
-          // The chosen take is stale when the source storyboard image was
-          // repainted after the take was produced — regenerate to refresh.
+          // 已选成片相对源分镜图过期：分镜图在成片产出之后被重绘过，需要重新生成。
           const videoStale =
             !!resultVideo &&
             track.storyboardUpdatedAt != null &&
@@ -1972,6 +2099,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
               holdSec: ref.holdSec ?? 1,
               segmentNote: ref.segmentNote ?? "",
             }));
+          // 已保存的关键帧先转成编辑器需要的形状：`holdSec` 默认 1 秒，备注默认空串。
           const keyframeDraft = keyframeDrafts[track.id] ?? persistedKeyframes;
           return (
             <div
@@ -2234,8 +2362,9 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   );
 }
 
-/* ── shared bits ────────────────────────────────────────────────────────── */
+// ── 共享部分 ───────────────────────────────────────────────────────────────────
 
+/** 审阅批注组件的文案来自字典，集中成一份 labels 传给它，避免各处重复取值。 */
 function reviewAnnotationLabels(t: Dict) {
   return {
     title: t.reviewAnnotations,
@@ -2253,9 +2382,10 @@ function reviewAnnotationLabels(t: Dict) {
 }
 
 /**
- * Collapsed-by-default home for a track's directing config. The operation row
- * (prompt / generate / candidate strip) stays the card's primary surface;
- * config editors live one click away instead of permanently on screen.
+ * 默认收起的高级配置容器：操作行（提示词 / 生成 / 候选条）仍是卡片的主界面，
+ * 导演类编辑器收在点一下才展开的区域里，不常驻占屏。
+ *
+ * `configuredCount` 是有非默认值的编辑器数量，显示成按钮上的角标。
  */
 function CollapsibleConfigSection({
   label,
@@ -2284,7 +2414,12 @@ function CollapsibleConfigSection({
   );
 }
 
-/** How many of the advanced config editors hold a non-default value. */
+/**
+ * 数出高级配置里有几项被实际设置过（角标数字）。
+ *
+ * `static` 运镜、空数组、空串、没有 `version` 的 blocking 都算「没配置」；
+ * blocking 用 `version` 键判断是否是一份真实数据，而不是空对象。
+ */
 function trackAdvancedConfiguredCount(input: {
   cameraMovement?: CameraPreset;
   motionRegions?: unknown[];
@@ -2301,6 +2436,11 @@ function trackAdvancedConfiguredCount(input: {
   return count;
 }
 
+/**
+ * 视频轨页签的批量工具条：两个「选中未生成项」快捷键、清空、下载与两个生成动作。
+ *
+ * 所有计数都由调用方算好传进来（哪个集合算「未生成」属于面板的判断），这里只负责展示与转发。
+ */
 function VideoTrackBatchToolbar({
   count,
   promptActionCount,
@@ -2323,9 +2463,9 @@ function VideoTrackBatchToolbar({
   videoActionCount: number;
   promptUngeneratedCount: number;
   videoUngeneratedCount: number;
-  /** how many of the tracks in scope actually have a finished take to package */
+  /** 下载范围内真正有成片、会被打包的轨道数；为 0 时按钮禁用。 */
   downloadCount: number;
-  /** true when the scope is the current selection, false when it is the whole episode */
+  /** true = 范围是当前勾选，false = 范围是本集全部；只影响按钮提示文案。 */
   downloadScopeIsSelection: boolean;
   promptBusy: boolean;
   videoBusy: boolean;
@@ -2411,6 +2551,11 @@ function VideoTrackBatchToolbar({
   );
 }
 
+/**
+ * 轨道卡头部的来源角标：成员分镜数（或分镜区间）、时长与上次使用的模型。
+ *
+ * 有分镜挂接时标成「来源: 1-N」，没有挂接的轨只显示分镜计数。
+ */
 function TrackSourceChips({
   storyboardIds,
   memberCount,
@@ -2442,9 +2587,11 @@ function TrackSourceChips({
 }
 
 /**
- * Storyboard batch bar. Image and audio are separate jobs, so each has its own
- * "select ungenerated" shortcut + count and its own generate action; the two
- * never share a selection meaning.
+ * 分镜表的批量工具条。图片与配音是两个独立任务，各自有「选中未生成」快捷键与生成动作，
+ * 两者的选中集合含义不共用。
+ *
+ * 生成按钮走批量展开：每点一次只提交一批，`onGenerateImages` / `onGenerateAudio` 返回 false
+ * （用户取消了覆盖确认）时不推进进度，避免把没提交的数量记成已处理。
  */
 function StoryboardBatchToolbar({
   selectedCount,
@@ -2559,6 +2706,11 @@ function StoryboardBatchToolbar({
   );
 }
 
+/**
+ * 把本集的资产与衍生资产拼成 `@` 提及的目录，供 `AssetMentionText` 解析提示词里的引用。
+ *
+ * 衍生资产沿用其基础资产的类型；基础资产不在本次查询结果里时退回 `kind`。
+ */
 function buildAssetMentionCatalog(
   assets: Asset[],
   derivedAssets: DerivedAsset[],
@@ -2579,6 +2731,11 @@ function buildAssetMentionCatalog(
   return catalog;
 }
 
+/**
+ * 按 `${targetKind}:${targetId}:${mediaKind}` 给候选分组，键与页面里查候选的写法一致。
+ *
+ * 三要素缺一的行被跳过：没有归属目标的候选无法在界面上挂到任何一行。
+ */
 function groupMediaCandidates(candidates: MediaCandidate[]) {
   const map = new Map<string, MediaCandidate[]>();
   for (const candidate of candidates) {
@@ -2589,7 +2746,11 @@ function groupMediaCandidates(candidates: MediaCandidate[]) {
   return map;
 }
 
-/** Enlarged-preview overlay: the full image/video with its prompt below. */
+/**
+ * 放大预览浮层：图片或视频加下方提示词。画幅优先用媒体自己的，缺省回落到项目画幅。
+ *
+ * 只是 `MediaLightbox` 的薄包装，用来把页面的 `PreviewItem` 拆成它需要的 props。
+ */
 function MediaLightbox({
   projectId,
   ratio,
@@ -2609,6 +2770,11 @@ function MediaLightbox({
   );
 }
 
+/**
+ * 分镜表的资产引用列：把挂接行渲染成可读的资产提及标签。
+ *
+ * 没有引用时给一个警告色角标提示，而不是留空。
+ */
 function AssetRefChips({
   links,
   catalog,
@@ -2638,7 +2804,11 @@ function AssetRefChips({
   );
 }
 
-/** Queue asset extraction for the selected episode's script. */
+/**
+ * 按本集剧本排队一次资产抽取（`asset_extraction` 任务）。
+ *
+ * 成功后只失效集列表与资产查询：抽取是异步任务，真正落库的资产由 worker 写入后再拉取。
+ */
 function ExtractAssetsButton({
   projectId,
   episode,
@@ -2647,7 +2817,7 @@ function ExtractAssetsButton({
 }: {
   projectId: string;
   episode: EpisodeSummary;
-  /** Once assets exist, re-extraction is an explicit agent action — disable. */
+  /** 已有资产后重新抽取属于 Agent 的显式动作，这里禁用。 */
   disabled?: boolean;
   disabledHint?: string;
 }) {
@@ -2693,6 +2863,11 @@ function ExtractAssetsButton({
   );
 }
 
+/**
+ * 景别枚举值翻成字典文案；枚举里没有的值原样返回，便于暴露新值而不是静默显示空白。
+ *
+ * 映射键与 `@markartland/shared` 的 `ShotSize` 枚举一一对应，枚举新增值时要在这里补文案。
+ */
 function shotSizeLabel(value: string | undefined, t: Dict) {
   const labels: Record<string, keyof Dict> = {
     extreme_wide: "shotSize_extreme_wide",
@@ -2707,6 +2882,7 @@ function shotSizeLabel(value: string | undefined, t: Dict) {
   return key ? t[key] : (value ?? "");
 }
 
+/** 运镜枚举值翻成字典文案；映射键对应 `CameraMovement` 枚举，未知值原样返回。 */
 function cameraMovementLabel(value: string | undefined, t: Dict) {
   const labels: Record<string, keyof Dict> = {
     static: "cameraMovement_static",

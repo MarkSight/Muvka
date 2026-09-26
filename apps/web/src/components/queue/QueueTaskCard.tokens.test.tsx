@@ -1,15 +1,15 @@
 /**
- * QueueTaskCard — D-006 state five-state rendering + token migration
- * (T-E04-F08-017, docs/designs/2026-09-25-视觉规范.md §2.4 / §5.1 / §5.2).
+ * QueueTaskCard 的状态五态渲染与 token 迁移契约（T-E04-F08-017，
+ * `docs/designs/2026-09-25-视觉规范.md` §2.4 / §5.1 / §5.2）。
  *
- * D-006 collapses every generation object's status presentation to five states
- * (queued neutral / running orange / awaiting teal / succeeded green / failed red),
- * with `cancelled` reading as neutral tertiary. The queue card is where a user
- * reads that status, so this file pins the token group each state lands in.
- *
- * Rendered through `renderToStaticMarkup` like GlobalQueueWidget.test.tsx: the
- * assertions are on the emitted class list, and the behavioural contract
- * (which actions appear for which state) stays in GlobalQueueWidget.test.tsx.
+ * D-006 把每个生成对象的状态呈现收敛到五态（queued 中性 / running 橙 / awaiting 青 /
+ * succeeded 绿 / failed 红），`cancelled` 按中性三级处理。队列卡是用户读状态的地方，所以本文件
+ * 钉住每个状态落在哪一组 token 上。
+ * 渲染方式与 `GlobalQueueWidget.test.tsx` 一致，用 `renderToStaticMarkup`：断言打在输出的类名上，
+ * 行为契约（哪个状态出现哪些动作）留在 `GlobalQueueWidget.test.tsx`。
+ * 来源：`docs/designs/2026-09-25-视觉规范.md`；token 单一来源 `apps/web/src/app/tokens.css`。
+ * fixture：`task()` 给一份最小可用任务行，`startTime`/`createdAt` 固定 1000（epoch 毫秒）让渲染
+ * 结果稳定；断言只读类名，不依赖这些取值。
  */
 
 import React from "react";
@@ -36,6 +36,11 @@ function task(overrides: Partial<QueueTask> = {}): QueueTask {
   };
 }
 
+/**
+ * 取状态 chip 的组类：在渲染结果里匹配 `chip inline-flex items-center gap-1` 开头的 class 属性，
+ * 组类由 `StateChip` 的 `GROUP_CLASSES` 给出、色值在 `tokens.css`。
+ * 匹配不到就直接抛错——返回 `undefined` 会被断言当成「不相等」，反而盖住渲染失败。
+ */
 function chipClassFor(state: QueueTask["state"]): string {
   const html = renderToStaticMarkup(<QueueTaskCard task={task({ state })} />);
   const match = html.match(/class="chip inline-flex items-center gap-1 ([^"]+)"/);
@@ -44,8 +49,8 @@ function chipClassFor(state: QueueTask["state"]): string {
 }
 
 describe("QueueTaskCard state five-state tokens (§2.4 D-006)", () => {
-  // The queue row's `state` is the shared TaskState union
-  // (packages/shared/src/enums.ts): pending | running | succeeded | failed | cancelled.
+  // 队列行的 `state` 是共享的 TaskState 联合（`packages/shared/src/enums.ts`）：
+  // pending | running | succeeded | failed | cancelled 五种取值。
   it("renders pending (queued) as the neutral chip — no status color", () => {
     expect(chipClassFor("pending")).toBe("bg-chip text-fg-subtle");
   });
@@ -79,8 +84,7 @@ describe("QueueTaskCard state five-state tokens (§2.4 D-006)", () => {
       const cls = chipClassFor(state);
       classes.set(cls, [...(classes.get(cls) ?? []), state]);
     }
-    // pending and cancelled intentionally share the neutral treatment (D-006);
-    // the other three must each own a distinct color group.
+    // pending 与 cancelled 按 D-006 有意共用中性处理；其余三个各占一个独立色组。
     expect(classes.get("bg-chip text-fg-subtle")?.sort()).toEqual(["cancelled", "pending"]);
     expect(classes.get("bg-status-running-soft text-status-running-fg")).toEqual(["running"]);
     expect(classes.get("bg-status-success-soft text-status-success-fg")).toEqual(["succeeded"]);

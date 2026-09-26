@@ -1,11 +1,12 @@
 /**
- * Owner-consolidation tripwire (D-016, F-003/F-006/F-008).
+ * owner 收敛 tripwire（D-016，F-003/F-006/F-008）。
  *
- * "Identity and the project summaries each have exactly ONE client owner" is
- * only true while no second consumer declares the cache key itself. These
- * source assertions fail the moment a page reintroduces an inline
- * `queryKey: ["me"]` / `queryKey: ["projects"]` or stops consuming the owner,
- * which is exactly how the F-003/F-006/F-008 debt appeared.
+ * 「身份与项目摘要各自只有一个客户端 owner」只有在没有第二个消费方自己声明 cache key 时才成立。
+ * 一旦某个页面重新内联 `queryKey: ["me"]` / `queryKey: ["projects"]`，或不再消费 owner，
+ * 这些源码断言立刻失败——F-003/F-006/F-008 那笔债就是这么冒出来的。
+ *
+ * 为什么用源码断言而不是运行时断言：守的是「某个文件里不存在第二份 key 声明」这类否定事实，
+ * 把页面渲染出来也观察不到；源码断言能直接点名是哪个文件退化了。
  */
 
 import { readFileSync } from "node:fs";
@@ -18,7 +19,7 @@ function read(relativePath: string): string {
   return readFileSync(join(WEB_ROOT, relativePath), "utf8");
 }
 
-/** Files that must read identity/project data through the shared owners. */
+/** 必须通过共享 owner 读取身份/项目数据的文件清单。 */
 const IDENTITY_CONSUMERS = [
   "app/projects/page.tsx",
   "components/AdminPreview.tsx",

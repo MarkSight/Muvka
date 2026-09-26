@@ -1,3 +1,20 @@
+/**
+ * 一键启动器（`scripts/markartland.mjs`）与相关脚本的根级守卫。
+ *
+ * 为什么大量注入替身：这些函数要么调 pnpm/gh/git（真跑要联网、装依赖、改仓库），要么按平台分叉。
+ * 测试注入 `commandWorks`/`runCommand`/`spawnImpl`/`gitCommand` 等，只断言命令形状与调用次序；
+ * 少数需要真实文件语义的（构建新鲜度、行尾归一、暂存守卫）才建临时目录或临时 git 仓库。
+ * 守护的契约（按组）：
+ *   1. 入口与帮助命令：`node scripts/markartland.mjs --help` 必须退出 0；
+ *   2. pnpm/gh 解析：Windows 走 `cmd.exe /d /s /c`，macOS/Linux 直接执行，找不到时明确报错
+ *      并提示 Corepack 或 `MARKARTLAND_GH_PATH`；启动构建必须先编译 Web 的 workspace 依赖；
+ *   3. 安装口径：`--frozen-lockfile --ignore-scripts --offline`，禁止 `--force` 与
+ *      `--no-frozen-lockfile`；registry 只在网络类失败时切换，且不清空既有 node_modules；
+ *   4. 生产构建复用：HEAD、工作区状态与构建标记三者一致才复用，便携无 Git 的场景按源码 mtime 判；
+ *   5. 运行实例：先确认构建，再申请实例；二次打开复用已运行服务，不重建不报错；
+ *   6. 提交与合并：版本提升提交随 PR 走、可识别可回退，合并后清理远端分支。
+ * 完整流程与命令列表见 docs/DEVELOPMENT.md（本文件不重复叙述）。
+ */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -35,7 +52,7 @@ import {
 import { openSystemBrowser } from "./markartland.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
 
-// Fixlog: docs/fixlog/2026-09-23-一键启动导入错误.md
+// 回归来源：docs/fixlog/2026-09-23-一键启动导入错误.md
 test("regression: 一键入口无效导入不再阻断帮助命令（2026-09-23）", () => {
   const script = fileURLToPath(new URL("./markartland.mjs", import.meta.url));
   const result = spawnSync(process.execPath, [script, "--help"], { encoding: "utf8" });
@@ -77,7 +94,7 @@ test("uses corepack.cmd on Windows when pnpm is missing", () => {
   ]);
 });
 
-// Fixlog: docs/fixlog/2026-09-12-启动失败修复.md
+// 回归来源：docs/fixlog/2026-09-12-启动失败修复.md
 test("regression: 启动构建优先使用项目固定的 Corepack pnpm（2026-09-12）", () => {
   const result = resolvePnpmCommand(["--filter", "@markartland/web", "build"], {
     platform: "win32",
@@ -96,7 +113,7 @@ test("regression: 启动构建优先使用项目固定的 Corepack pnpm（2026-0
   ]);
 });
 
-// Fixlog: docs/fixlog/2026-09-12-启动失败修复.md
+// 回归来源：docs/fixlog/2026-09-12-启动失败修复.md
 test("regression: Corepack pnpm 保留启动构建参数（2026-09-12）", () => {
   const result = resolvePnpmCommand(["--filter", "@markartland/web", "build"], {
     platform: "linux",
@@ -110,12 +127,12 @@ test("regression: Corepack pnpm 保留启动构建参数（2026-09-12）", () =>
   ]);
 });
 
-// Fixlog: docs/fixlog/2026-09-12-启动失败修复.md
+// 回归来源：docs/fixlog/2026-09-12-启动失败修复.md
 test("regression: 启动构建先编译 Web 的 workspace 依赖（2026-09-12）", () => {
   assert.deepEqual(runtimeWebBuildArgs(), ["--filter", "@markartland/web...", "build"]);
 });
 
-// Fixlog: docs/fixlog/2026-09-12-启动失败修复.md
+// 回归来源：docs/fixlog/2026-09-12-启动失败修复.md
 test("regression: pnpm 缺失时明确失败（2026-09-12）", () => {
   assert.throws(
     () =>
@@ -137,7 +154,7 @@ test("keeps direct process execution on macOS and Linux", () => {
   assert.deepEqual(result, ["pnpm", ["test"], { shell: false }]);
 });
 
-// Fixlog: 2026-09-07-gh-cli-launcher环境修复.md
+// 回归来源：docs/fixlog/2026-09-07-gh-cli-launcher环境修复.md（该文件当前不在 docs/fixlog 中）
 test("regression: Windows 一键提交直接找到 PATH 中的 gh（2026-09-07）", () => {
   const result = resolveGhCommand(["auth", "status"], {
     platform: "win32",
@@ -149,7 +166,7 @@ test("regression: Windows 一键提交直接找到 PATH 中的 gh（2026-09-07�
   assert.deepEqual(result, ["gh", ["auth", "status"], { shell: false }]);
 });
 
-// Fixlog: 2026-09-07-gh-cli-launcher环境修复.md
+// 回归来源：docs/fixlog/2026-09-07-gh-cli-launcher环境修复.md（该文件当前不在 docs/fixlog 中）
 test("regression: Windows 一键提交兼容 gh 命令 shim（2026-09-07）", () => {
   const result = resolveGhCommand(["pr", "view"], {
     platform: "win32",
@@ -167,7 +184,7 @@ test("regression: Windows 一键提交兼容 gh 命令 shim（2026-09-07）", ()
   ]);
 });
 
-// Fixlog: 2026-09-07-gh-cli-launcher环境修复.md
+// 回归来源：docs/fixlog/2026-09-07-gh-cli-launcher环境修复.md（该文件当前不在 docs/fixlog 中）
 test("regression: Windows 一键提交使用标准目录或显式 gh 路径（2026-09-07）", () => {
   const standardPath = resolveGhCommand(["version"], {
     platform: "win32",
@@ -194,7 +211,7 @@ test("regression: Windows 一键提交使用标准目录或显式 gh 路径（20
   assert.deepEqual(explicitPath, ["D:\\tools\\gh.exe", ["version"], { shell: false }]);
 });
 
-// Fixlog: 2026-09-07-gh-cli-launcher环境修复.md
+// 回归来源：docs/fixlog/2026-09-07-gh-cli-launcher环境修复.md（该文件当前不在 docs/fixlog 中）
 test("regression: Windows 一键提交在缺少 gh 时明确失败（2026-09-07）", () => {
   assert.throws(
     () =>
@@ -207,7 +224,7 @@ test("regression: Windows 一键提交在缺少 gh 时明确失败（2026-09-07�
   );
 });
 
-// Fixlog: 2026-09-07-gh-cli-launcher环境修复.md
+// 回归来源：docs/fixlog/2026-09-07-gh-cli-launcher环境修复.md（该文件当前不在 docs/fixlog 中）
 test("保留非 Windows 直接执行 gh 的提交环境", () => {
   const result = resolveGhCommand(["auth", "status"], {
     platform: "darwin",
@@ -260,10 +277,9 @@ test("installation is frozen, offline and skips dependency lifecycle scripts", (
 });
 
 test("downloads the database prebuild explicitly instead of falling back to a local C++ build", () => {
-  // Paths must be built with the host separator: sqlitePrebuildCommand derives
-  // the package directory with node:path `dirname`, which only understands the
-  // running platform's separator. Hardcoded Windows paths made this assertion
-  // pass on Windows and fail everywhere else (dirname("D:\\a\\b.json") is ".").
+  // 路径必须用宿主分隔符拼：`sqlitePrebuildCommand` 用 node:path 的 `dirname` 取包目录，
+  // 只认当前平台的分隔符。写死 Windows 路径会让这条断言只在 Windows 通过、其他平台必失败：
+  // `dirname("D:\\a\\b.json")` 得到的是「.」而不是包目录。
   const packageDir = join("deps", "better-sqlite3");
   const packageJson = join(packageDir, "package.json");
   const prebuildBin = join("deps", "prebuild-install", "bin.js");
@@ -380,18 +396,17 @@ test("regression: 构建标记与当前 HEAD 匹配且源码未变才复用（20
   );
   await touchAfter(pagePath, builtAt, -60_000);
 
-  // HEAD matches the marker and the tree is clean: the build is reused as-is.
+  // HEAD 与构建标记一致且工作区干净：直接复用这份构建。
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), true);
-  // A source edited after the build leaves HEAD untouched but the tree dirty, so
-  // freshness falls back to the recorded build time and the build must not be reused
-  // (99bcc95a: a dirty tree is judged by source mtimes rather than by HEAD, which keeps
-  // this protection while no longer rebuilding on every unrelated dirty file).
+  // 构建之后又改了源码：HEAD 没动但工作区变脏，新鲜度只能回落到构建时间戳，
+  // 这份构建不得复用（见提交 99bcc95a：脏工作区按源码 mtime 判，而不是按 HEAD 判，
+  // 于是既保住这条保护，也不必因为任何无关脏文件重建）。
   await writeFile(pagePath, "export default function Page() { return <main />; }\n");
   await touchAfter(pagePath, builtAt, 60_000);
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
 });
 
-// Fixlog: docs/fixlog/2026-09-23-一键启动导入错误.md
+// 回归来源：docs/fixlog/2026-09-23-一键启动导入错误.md
 test("regression: 浏览器壳缺少生产构建时先构建再申请运行实例（2026-09-23）", async () => {
   const rootDir = await mkdtemp(join(tmpdir(), "markartland-runtime-launch-"));
   const calls = [];
@@ -439,8 +454,7 @@ test("regression: 浏览器壳缺少生产构建时先构建再申请运行实�
   );
 });
 
-// 2026-09-24: opening twice must reuse the live service — never rebuild under it
-// (a rebuild wipes its `.next`) and never fail.
+// 2026-09-24：二次打开必须复用已有的服务——不许在它下面重建（重建会清掉 `.next`），也不许报错。
 test("regression: 二次打开复用运行中的服务，不重建、不报错（2026-09-24）", async () => {
   const calls = [];
   const logs = [];

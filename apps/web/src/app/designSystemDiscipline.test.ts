@@ -1,51 +1,47 @@
 /**
- * Source guard: docs/designs/2026-09-25-视觉规范.md §13.1 (T-E01-F02-002, D-020).
+ * 设计系统源码守卫（`docs/designs/2026-09-25-视觉规范.md` §13.1）：扫描 `apps/web/src` 下所有
+ * `.ts/.tsx/.css`，按十条禁用规则统计每个文件的违规数，与
+ * `apps/web/src/app/designSystemBaseline.json` 的基线比对。
  *
- * Scans apps/web/src/**\/*.{ts,tsx,css} for the ten banned patterns listed in
- * §13.1 and ratchets each file's violation count against
- * `designSystemBaseline.json`. A file's count may only go down over time
- * (down = migration progress); the baseline itself may only be *lowered*,
- * never raised (raising it would let a regression slip through silently).
+ * 为什么用源码文本断言：这些违规（Tailwind 原色类、字面量色值、非法圆角与字号、`transition-all`、
+ * 硬编码渐变等）都是 className 与 CSS 里的字面量，不走运行时代码路径——组件测试挂载得再多也扫不到
+ * 没被渲染的分支，源码扫描一条就能覆盖整个 `src`。
+ * 守护的契约：任一文件任一规则的计数不得超过基线；基线只能下调（下调 = 迁移有进展），上调会让新违规
+ * 静默溜过，所以 `UPDATE_DESIGN_BASELINE=1` 重建时遇到上涨会直接抛错。
+ * 基线来源：`apps/web/src/app/designSystemBaseline.json`，由本测试在 `UPDATE_DESIGN_BASELINE=1`
+ * 时按「只能下调」重写；某个迁移任务把文件某规则的计数清零后，要同步下调基线。
+ * 规则清单与豁免登记见规范 §13.1、§12。
  *
- * Comment handling: comments never count toward a violation. `stripComments`
- * below is a small hand-rolled scanner (no new deps) that blanks out
- * `//` line comments, `/* *\/` block comments (which also covers JSX
- * `{/* *\/}` since the braces are just ordinary code characters around an
- * ordinary block comment) and their contents, while leaving string/template
- * literal contents untouched (line numbers are preserved by replacing
- * comment characters with spaces rather than deleting them). A `//` is only
- * treated as a comment start in "code" state, i.e. not inside a string — so
- * `"https://example.com"` is never mis-detected as a comment, because the
- * scanner is inside string state when it reaches those slashes. As a second
- * safety net (covers the rare unquoted-URL case, e.g. inside a CSS
- * `url(https://...)`), `//` immediately preceded by `:` is also never
- * treated as a comment start.
+ * 注释剥离：`stripComments` 是手写的小扫描器（不引新依赖），把行注释与块注释连正文一起换成空格，
+ * 字符串与模板字面量里的内容不动；用空格而不是删除，是为了保住行号。只有处于「代码」状态时才把
+ * `//` 当注释起点，字符串里的 `//`（例如 URL）不会误判；第二道保险是紧跟在 `:` 后的 `//` 也不当
+ * 注释起点，覆盖 CSS 里 `url(...)` 这种不加引号的写法。JSX 里只放注释的花括号表达式同样会被剥掉，
+ * 因为花括号只是包着块注释的普通代码字符。
+ * 本文件自身不会被扫描（`*.test.*` 与 `tokens.css` 都不在收集范围内），这里的注释不会反过来触发规则。
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-// Resolved with node:path (not `new URL("../", import.meta.url)`): under the
-// jsdom test environment, globalThis.URL is jsdom's own implementation, and
-// its relative-URL resolution of ".." against a file: base silently falls
-// back to jsdom's default http://localhost document base instead of walking
-// up the file path — node:path has no such ambiguity.
+// 路径用 node:path 解析，不用 `new URL("../", import.meta.url)`：在 jsdom 测试环境里
+// globalThis.URL 是 jsdom 自己的实现，它把 ".." 相对 file: 基址解析时会悄悄退回 jsdom 默认的
+// http://localhost 文档基址，而不是往上层目录走；node:path 没有这种歧义。
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
 const SRC_ROOT = join(APP_DIR, "..");
 const BASELINE_PATH = join(APP_DIR, "designSystemBaseline.json");
 
-// ---------------------------------------------------------------------------
-// File collection
-// ---------------------------------------------------------------------------
+// ── 文件收集 ───────────────────────────────────────────────────────────────────
 
 const SCAN_EXTENSIONS = new Set([".ts", ".tsx", ".css"]);
 const EXCLUDED_DIR_NAMES = new Set(["__screenshots__", "node_modules", "__fixtures__", "fixtures"]);
 
+/** Windows 下 `relative` 给的是反斜杠，统一成正斜杠：基线键与命中输出都用它。 */
 function toPosix(p: string): string {
   return p.split("\\").join("/");
 }
 
+/** 递归收集待扫文件：只收三种扩展名，测试文件、`.d.ts` 与夹具不扫。 */
 function collectSourceFiles(dir: string, out: string[]): void {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.isDirectory()) {
@@ -62,6 +58,10 @@ function collectSourceFiles(dir: string, out: string[]): void {
   }
 }
 
+/**
+ * 返回排好序的待扫文件（绝对路径 + 相对 `apps/web/src` 的 POSIX 路径）。
+ * `tokens.css` 显式排除：它的主题块由 `themeTokens.test.ts` 单独守，见规范 §13.1 的扫描范围。
+ */
 function listScannedFiles(): { abs: string; rel: string }[] {
   const abs: string[] = [];
   collectSourceFiles(SRC_ROOT, abs);
@@ -72,9 +72,7 @@ function listScannedFiles(): { abs: string; rel: string }[] {
     .sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
 }
 
-// ---------------------------------------------------------------------------
-// Comment stripping (see file header for the heuristic)
-// ---------------------------------------------------------------------------
+// ── 注释剥离（启发式见文件头） ──────────────────────────────────────────────────────────
 
 function stripComments(src: string, isCss: boolean): string {
   let out = "";
@@ -124,7 +122,7 @@ function stripComments(src: string, isCss: boolean): string {
       }
       continue;
     }
-    // state === "block"
+    // 走到这里 state 只剩 "block"
     if (c === "*" && c2 === "/") {
       state = "code";
       out += "  ";
@@ -136,32 +134,24 @@ function stripComments(src: string, isCss: boolean): string {
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// Registered rule-level exemptions (docs/designs/2026-09-25-视觉规范.md §12).
-// Keep this table small and explicit — it is the only place a file may be
-// excused from a specific rule.
+// ── 登记的规则级豁免（规范 §13.1、§12） ─────────────────────────────────────────────────
+// 这张表要小、要显式：文件被某条规则赦免，只能写在这里。
 //
-// T-E04-F09-018 narrowed the creationHome.css entry: the file-wide
-// `radius`/`shadow`/`raw-color-literal`/`motion` exemptions are gone. What
-// remains is either (a) a genuine, spec-registered brand surface, or (b) a
-// selector-scoped exemption that names the exact §12 brand rule allowed to
-// keep the literal. Anything outside those selectors is now a violation.
-// ---------------------------------------------------------------------------
+// creationHome.css 的条目后来收窄过：整文件的 `radius`/`shadow`/`raw-color-literal`/`motion`
+// 豁免取消，只剩（a）整份内容都是品牌面的文件，或（b）选择器区间豁免——区间里点名
+// §12 允许保留字面量的那条品牌规则。落在这些选择器之外的同类字面量一律算违规。
 
-/** Whole-file exemptions: only files whose *entire* contents are a brand surface. */
+/** 整文件豁免：只有整份内容都是品牌面的文件才登记在这里。 */
 const RULE_EXEMPT_FILES: Record<string, Set<string>> = {
   gradient: new Set(["components/home/creationHome.css", "app/login/page.tsx"]),
 };
 
 /**
- * §12 selector-scoped exemptions for `components/home/creationHome.css`
- * (创作首页 protected 品牌面). Each entry names the rule and the exact CSS
- * selector whose *declaration block* may contain a literal that the rule
- * would otherwise flag. A hit is excused only when its line falls inside one
- * of these blocks — so a new gradient/shadow/literal/motion anywhere else in
- * the file still fails the guard.
+ * `components/home/creationHome.css`（创作首页，protected 品牌面）的 §12 选择器区间豁免。
+ * 每条登记「规则 → 选择器」，只有该选择器的声明块里才允许出现这条规则本来会判违规的字面量；
+ * 命中行落在这些块之外仍然算违规，所以在文件其它位置新加渐变/阴影/字面量/动效照样会失败。
  *
- * Spec anchors (§12 创作首页 allowed exceptions):
+ * 规范锚点（§12 创作首页允许的例外）：
  *  - 品牌三色 · Hero 径向渐变背景与网格纹理 · Hero 标题渐变字与一次性光扫
  *  - composer 玻璃卡（backdrop-filter 28px、渐变 1px 描边、0 24px 64px 阴影）
  *  - 分段控件渐变拇指 · 提交按钮品牌色
@@ -255,10 +245,8 @@ const CSS_SELECTOR_EXEMPTIONS: Record<string, string[]> = {
 };
 
 /**
- * Build, per rule, the [startLine, endLine] ranges covered by the scoped
- * exemption selectors. Line-granularity: a declaration block is located by
- * matching its selector (optionally inside a comma list) and reading to the
- * closing brace.
+ * 按规则算出区间豁免覆盖的 [起始行, 结束行] 列表。行粒度：按选择器（可以是逗号列表中的一员）
+ * 匹配到它的声明块，一直读到闭合花括号。
  */
 function exemptLineRanges(
   ruleId: string,
@@ -271,8 +259,7 @@ function exemptLineRanges(
   const ranges: { start: number; end: number }[] = [];
   for (const selector of selectors) {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    // The selector may be one member of a comma-separated list, and the list
-    // may span lines — scan a small window of joined lines.
+    // 选择器可能是逗号列表里的一员，列表还可能跨行，所以把若干行拼成小窗口再匹配。
     const re = new RegExp(
       `(?:^|[{}])\\s*(?:[^{},]*,\\s*)*${escaped}\\s*(?:\\s*,\\s*[^{},]+)*\\{`,
       "m",
@@ -281,7 +268,7 @@ function exemptLineRanges(
       const window = lines.slice(i, Math.min(i + 6, lines.length)).join(" ");
       const m = re.exec(window);
       if (!m) continue;
-      // Confirm the match really starts on line i (not a later line of the window).
+      // 确认匹配确实从第 i 行开始（而不是窗口里更靠后的行）。
       const beforeOnLine = lines[i]!;
       const firstPart = m[0].split(",")[0]!.trim();
       const head = firstPart.split("{")[0]!.trim();
@@ -308,11 +295,9 @@ function isExempt(ruleId: string, rel: string): boolean {
 }
 
 /**
- * T-E04-F09-018-R1: exported for direct unit testing of the §12 narrowing.
- * The creationHome.css file-wide `gradient`/`shadow`/`raw-color-literal`/
- * `motion`/`radius` exemptions were replaced by selector-scoped ranges; a test
- * pins that a literal placed *outside* a registered brand rule still fails,
- * so the narrowing can never silently degrade into a blanket exemption.
+ * 导出这些内部函数只为让单元测试直接钉住 §12 收窄后的行为：creationHome.css 的整文件
+ * `gradient`/`shadow`/`raw-color-literal`/`motion`/`radius` 豁免已换成选择器区间，用例要证明
+ * 写在登记品牌规则之外的字面量仍然失败——这样收窄就不会悄悄退化成一张全文件豁免。
  */
 const __testing = {
   RULE_EXEMPT_FILES,
@@ -321,21 +306,22 @@ const __testing = {
   isExempt,
 };
 
-// ---------------------------------------------------------------------------
-// Shared helpers
-// ---------------------------------------------------------------------------
+// ── 共用助手 ───────────────────────────────────────────────────────────────────
 
 interface Hit {
+  /** 1 起始的行号，报错输出按它定位。 */
   line: number;
   snippet: string;
 }
 
+/** 由字符下标算 1 起始行号（`className` 桶只给下标，报错要给行号）。 */
 function lineOf(text: string, index: number): number {
   let line = 1;
   for (let i = 0; i < index; i++) if (text[i] === "\n") line++;
   return line;
 }
 
+/** 逐行跑同一个正则；每行新建实例，`lastIndex` 不会在行间残留，也不会跨行误匹配。 */
 function scanRegexPerLine(lines: string[], re: RegExp): Hit[] {
   const hits: Hit[] = [];
   const flags = re.flags.includes("g") ? re.flags : `${re.flags}g`;
@@ -348,9 +334,8 @@ function scanRegexPerLine(lines: string[], re: RegExp): Hit[] {
   return hits;
 }
 
-// className="…" / className='…' / className={`…`} literal buckets, used by
-// rules that must look at the whole class list together (fixed leading +
-// size, gradient stops that ride along a gradient class).
+// 把 className 的三种写法（双引号、单引号、模板串）取成整串类名。有些规则必须一次看完整串
+// 类名，而不是逐行看：定长前导要跟同串里的字号一起判，渐变色标要跟同串的渐变类一起判。
 function classNameBuckets(text: string): { line: number; content: string }[] {
   const re = /className\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|\{`((?:[^`\\]|\\.)*)`\})/g;
   const buckets: { line: number; content: string }[] = [];
@@ -361,15 +346,12 @@ function classNameBuckets(text: string): { line: number; content: string }[] {
   return buckets;
 }
 
-// ---------------------------------------------------------------------------
-// CSS selector-context tracker (approximate, line-granularity — good enough
-// for our two exemptions: @font-face weight ranges, and the .markdown-view /
-// .result-content strong rule). A selector is assumed to sit on the same
-// line as its opening "{"; multi-line selectors fall back to the nearest
-// enclosing block, which never happens to matter for the two css files this
-// guard actually scans (globals.css, creationHome.css).
-// ---------------------------------------------------------------------------
+// ── CSS 选择器上下文跟踪（近似实现，行粒度） ─────────────────────────────────────────────────
+// 够用就行，它只服务两处豁免：`@font-face` 里的字重区间，以及 `.markdown-view` /
+// `.result-content` 的 strong 规则。假定选择器与它的开括号在同一行；跨行选择器会退化成最近一层
+// 外层块的名字——本守卫实际扫的两个 CSS 文件（globals.css、creationHome.css）都不受影响。
 
+/** 逐行给出所在的块路径（用 " > " 连接）；进入含 `{` 的行时先把该行选择器压栈。 */
 function cssContexts(lines: string[]): string[] {
   const stack: string[] = [];
   const contexts: string[] = [];
@@ -386,9 +368,7 @@ function cssContexts(lines: string[]): string[] {
   return contexts;
 }
 
-// ---------------------------------------------------------------------------
-// Rule detectors — each returns Hit[] for one file.
-// ---------------------------------------------------------------------------
+// ── 规则探测器：每个函数返回一个文件的命中列表 ──────────────────────────────────────────────────
 
 const PALETTE_COLORS =
   "red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|neutral|stone";
@@ -429,13 +409,10 @@ const RADIUS_SIDES = new Set([
 ]);
 const RADIUS_CLASS_RE = /\brounded(?:-([a-z]{1,2}))?(?:-([\w[\]0-9%]+))?\b/g;
 
-// Exported for direct unit testing (T-E01-F02-002-R1). `rounded-full` is the
-// spec-mandated pill value (§5.1) but the first optional group is capped at
-// two characters, so "full" (4 chars) can only ever land in the *second*
-// group — which is otherwise reserved for "<size>-<side>" forms. Exposing the
-// classifier lets a test pin the token matrix independently of the repo-wide
-// scan, so a regression in the group disambiguation fails loudly here instead
-// of silently inflating every file's radius count.
+// 导出这个分类器只为让单元测试直接钉住圆角 token 矩阵。`rounded-full` 是规范规定
+// 的 pill 值（§5.1），但第一个可选组被限制在 2 个字符，所以 "full"（4 字符）只可能落进第二个组
+// ——那个组本来是给「侧边 + 尺寸」形态用的。把分类器暴露出来，用例就不必依赖全仓扫描：分组
+// 判错的回归会在这里直接报出来，而不是让每个文件的圆角计数悄悄变大。
 function radiusSizeIsViolation(token: string): boolean {
   const re = new RegExp(RADIUS_CLASS_RE.source, "g");
   const m = re.exec(token);
@@ -443,29 +420,26 @@ function radiusSizeIsViolation(token: string): boolean {
   const g1 = m[1];
   const g2 = m[2];
   if (g1 && RADIUS_SIDES.has(g1)) {
-    // side + size, e.g. "rounded-tl-lg"
+    // 侧边 + 尺寸，如 "rounded-tl-lg"
     return !RADIUS_ALLOWED_SIZES.has(g2 ?? "");
   }
   if (g1 && !g2) {
-    // bare size, e.g. "rounded-lg" — the {1,2} cap guarantees it fits here.
+    // 裸尺寸，如 "rounded-lg"：{1,2} 的上限保证它一定落在这一组。
     return !RADIUS_ALLOWED_SIZES.has(g1);
   }
   if (g1 && g2) {
-    // g1 didn't match a known side but a side token was present anyway
-    // (e.g. "ss"/"se" already covered by RADIUS_SIDES) — treat g1 as
-    // an unknown side marker and g2 as size to stay conservative.
+    // g1 不是已知侧边，但确实带了侧边形态（例如 "ss"/"se" 已在 RADIUS_SIDES 里）：
+    // 按保守处理，把 g1 当未知侧边标记、g2 当尺寸。
     return !RADIUS_ALLOWED_SIZES.has(g2);
   }
   if (g2) {
-    // No g1 at all: the size token was longer than the {1,2} cap, so it can
-    // only have been captured by the second group. This is the `rounded-full`
-    // / `rounded-keycap` / `rounded-mark` / `rounded-none` / `rounded-2xl`
-    // shape. Treating it as a size (rather than "unparseable => violation")
-    // is what stops the spec-mandated pill (§5.1) from being flagged, while
-    // `rounded-2xl` and `rounded-[…]` still fail the allow-list below.
+    // 没有 g1：尺寸 token 比 {1,2} 上限长，只可能被第二个组捕获。`rounded-full`
+    // / `rounded-keycap` / `rounded-mark` / `rounded-none` / `rounded-2xl` 都是这个形态。
+    // 把它当尺寸处理——正是这一点让规范规定的 pill（§5.1）不被误报——而
+    // `rounded-2xl` 与 `rounded-[…]` 仍然过不了下面的允许名单。
     return !RADIUS_ALLOWED_SIZES.has(g2);
   }
-  // Bare "rounded" with no suffix — always a violation (§5.1 line 253).
+  // 裸 "rounded" 没有后缀：一律违规（§5.1）。
   return true;
 }
 const BORDER_RADIUS_CSS_RE = /border-radius:\s*([^;]+);/g;
@@ -492,6 +466,12 @@ const GRADIENT_CLASS_RE = /\bbg-gradient-[\w-]*/g;
 const GRADIENT_STOP_RE = /\b(?:from|via|to)-[\w./[\]%-]+/g;
 const GRADIENT_CSS_RE = /(?:linear|radial|conic|repeating-linear|repeating-radial)-gradient\(/g;
 
+/**
+ * 对一个已剥注释的文件跑全部十条规则，返回「规则 id → 命中列表」。
+ *
+ * 豁免都在这里统一处理：整文件豁免直接丢弃该规则的全部命中；CSS 的选择器区间豁免只丢落在登记
+ * 品牌规则声明块内的命中（豁免区间按规则缓存，同一文件的多次 add 不重复算）。
+ */
 function detectRules(rel: string, stripped: string, isCss: boolean): Map<string, Hit[]> {
   const lines = stripped.split("\n");
   const result = new Map<string, Hit[]>();
@@ -499,8 +479,7 @@ function detectRules(rel: string, stripped: string, isCss: boolean): Map<string,
   const add = (ruleId: string, hits: Hit[]) => {
     if (hits.length === 0) return;
     if (isExempt(ruleId, rel)) return;
-    // §12 selector-scoped exemption: drop only the hits that sit inside a
-    // registered brand rule's declaration block.
+    // §12 的选择器区间豁免：只丢掉落在登记品牌规则声明块里的命中。
     let kept = hits;
     if (isCss) {
       let ranges = rangeCache.get(ruleId);
@@ -517,18 +496,18 @@ function detectRules(rel: string, stripped: string, isCss: boolean): Map<string,
     result.set(ruleId, existing.concat(kept));
   };
 
-  // raw-palette
+  // raw-palette：Tailwind 原色类
   add("raw-palette", scanRegexPerLine(lines, RAW_PALETTE_RE));
 
-  // raw-color-literal
+  // raw-color-literal：hex 字面量与 rgb/hsl 数字写法各扫一遍
   add("raw-color-literal", scanRegexPerLine(lines, HEX_COLOR_RE));
   add("raw-color-literal", scanRegexPerLine(lines, NUMERIC_COLOR_FN_RE));
 
-  // arbitrary-text-size / forbidden-text-scale
+  // arbitrary-text-size 与 forbidden-text-scale：任意字号、白名单外的字号档
   add("arbitrary-text-size", scanRegexPerLine(lines, ARBITRARY_TEXT_SIZE_RE));
   add("forbidden-text-scale", scanRegexPerLine(lines, FORBIDDEN_TEXT_SCALE_RE));
 
-  // fixed-leading-with-size (needs whole className string, not per-line)
+  // fixed-leading-with-size：要整串类名才能判（固定行高与字号必须出现在同一串里）
   if (!isCss) {
     const leadingHits: Hit[] = [];
     for (const bucket of classNameBuckets(stripped)) {
@@ -539,7 +518,8 @@ function detectRules(rel: string, stripped: string, isCss: boolean): Map<string,
     add("fixed-leading-with-size", leadingHits);
   }
 
-  // font-weight
+  // font-weight：类名与 CSS 两条；CSS 侧按选择器上下文放行 `@font-face` 的字重区间
+  // 与 `.markdown-view` / `.result-content` 里的 strong 规则（§13.1 登记的豁免）。
   add("font-weight", scanRegexPerLine(lines, FONT_WEIGHT_CLASS_RE));
   if (isCss) {
     const contexts = cssContexts(lines);
@@ -559,14 +539,14 @@ function detectRules(rel: string, stripped: string, isCss: boolean): Map<string,
     add("font-weight", weightHits);
   }
 
-  // radius
+  // radius：类名侧与 CSS 侧判定不同（类名走 token 允许名单，CSS 只认那几个像素值）
   if (!isCss) {
     const radiusHits: Hit[] = [];
     lines.forEach((line, idx) => {
       const re = new RegExp(RADIUS_CLASS_RE.source, "g");
       for (const m of line.matchAll(re)) {
-        // Single source of truth: the same classifier the unit test pins
-        // (see radiusSizeIsViolation above) decides the scan verdict.
+        // 只有这一个判定入口：扫描结果与单元测试钉住的分类器是同一个函数
+        // （见上面的 `radiusSizeIsViolation`）。
         if (radiusSizeIsViolation(m[0])) {
           radiusHits.push({ line: idx + 1, snippet: m[0].trim().slice(0, 60) });
         }
@@ -586,10 +566,9 @@ function detectRules(rel: string, stripped: string, isCss: boolean): Map<string,
     add("radius", radiusHits);
   }
 
-  // shadow
+  // shadow：类名侧与 CSS 侧分开。类名检测对 CSS 没有意义——它会把 `box-shadow`
+  // 里的 `shadow` 也匹配上，纯误报。
   if (!isCss) {
-    // Tailwind class detector — only meaningful for tsx/ts. Applied to CSS it
-    // would match the `shadow` inside `box-shadow`, a pure false positive.
     add("shadow", scanRegexPerLine(lines, SHADOW_CLASS_RE));
   } else {
     const shadowHits: Hit[] = [];
@@ -598,9 +577,8 @@ function detectRules(rel: string, stripped: string, isCss: boolean): Map<string,
       for (const m of line.matchAll(re)) {
         const value = (m[1] ?? "").trim();
         if (value === "none") continue;
-        // §6.3: a shadow must resolve to a registered token. `--mal-shadow-*`
-        // is the registered shadow; status/media tokens are legitimate
-        // non-shadow colors in focus rings, halos and scrim-backed panels.
+        // §6.3：阴影必须落到登记的 token 上。`--mal-shadow-*` 是登记阴影；status/media
+        // 那几个 token 在焦点环、光晕与遮罩底里是合法的非阴影颜色，一并放行。
         const stripped2 = value
           .replace(/var\(--(?:tw|mal-shadow)[^)]*\)/g, "")
           .replace(/var\(--mal-(?:status|media|overlay)[^)]*\)/g, "")
@@ -612,7 +590,7 @@ function detectRules(rel: string, stripped: string, isCss: boolean): Map<string,
     add("shadow", shadowHits);
   }
 
-  // motion
+  // motion：类名侧再加上 CSS 里的字面时长与 cubic-bezier
   add("motion", scanRegexPerLine(lines, MOTION_CLASS_RE));
   if (isCss) {
     const motionHits: Hit[] = [];
@@ -620,9 +598,8 @@ function detectRules(rel: string, stripped: string, isCss: boolean): Map<string,
       if (/\b(transition|animation)\b/.test(line)) {
         const re = new RegExp(MOTION_TIME_LITERAL_RE.source, "g");
         for (const _m of line.matchAll(re)) {
-          // Skip matches that are actually inside a var(--motion-*) token,
-          // which never contains a bare "<n>ms" literal anyway — this is a
-          // defensive no-op guard, not load-bearing.
+          // 命中一律计入：`var(--motion-*)` 里本来也不会出现裸的 "<n>ms" 字面量，
+          // 这里是防御性写法，不承担判定职责。
           motionHits.push({ line: idx + 1, snippet: line.trim().slice(0, 60) });
         }
       }
@@ -634,7 +611,7 @@ function detectRules(rel: string, stripped: string, isCss: boolean): Map<string,
     add("motion", motionHits);
   }
 
-  // gradient
+  // gradient：类名侧在同一串类名里连带记渐变色的 from/via/to 色标
   if (!isCss) {
     const gradientHits: Hit[] = [];
     for (const bucket of classNameBuckets(stripped)) {
@@ -658,15 +635,16 @@ function detectRules(rel: string, stripped: string, isCss: boolean): Map<string,
   return result;
 }
 
-// ---------------------------------------------------------------------------
-// Full scan (computed once, module scope, shared by every test below)
-// ---------------------------------------------------------------------------
+// ── 全量扫描：模块级算一次，下面所有用例共用 ───────────────────────────────────────────────────
 
 interface FileScan {
+  /** 相对 `apps/web/src` 的 POSIX 路径，直接用作基线 JSON 的键。 */
   rel: string;
+  /** 规则 id → 命中列表；没有命中的规则不出现。 */
   hits: Map<string, Hit[]>;
 }
 
+/** 扫一遍全部目标文件：读盘、剥注释、跑规则，结果在模块加载时算好。 */
 function scanAll(): FileScan[] {
   const files = listScannedFiles();
   return files.map(({ abs, rel }) => {
@@ -677,8 +655,10 @@ function scanAll(): FileScan[] {
   });
 }
 
+/** 基线 JSON 的形状：文件相对路径 → 规则 id → 条数。 */
 type BaselineShape = Record<string, Record<string, number>>;
 
+/** 读基线；文件缺失或内容坏掉时返回空对象（等于所有文件基线为 0，首次建立基线前就是这样）。 */
 function loadBaseline(): BaselineShape {
   try {
     const raw = readFileSync(BASELINE_PATH, "utf8");
@@ -688,6 +668,7 @@ function loadBaseline(): BaselineShape {
   }
 }
 
+/** 把扫描结果折成基线形状：只保留计数大于 0 的项，0 不写进基线。 */
 function currentCounts(scans: FileScan[]): BaselineShape {
   const out: BaselineShape = {};
   for (const scan of scans) {
@@ -700,6 +681,7 @@ function currentCounts(scans: FileScan[]): BaselineShape {
   return out;
 }
 
+/** 按文件、规则键排序后序列化：同一份计数每次生成的文件字节一致，重跑不会产生无意义的 diff。 */
 function serializeBaseline(counts: BaselineShape): string {
   const sortedFiles = Object.keys(counts).sort();
   const obj: BaselineShape = {};
@@ -716,19 +698,16 @@ function serializeBaseline(counts: BaselineShape): string {
 const scans = scanAll();
 const counts = currentCounts(scans);
 const baselineFileExisted = existsSync(BASELINE_PATH);
-// `let`, not `const`: when UPDATE_DESIGN_BASELINE=1 regenerates the file, the
-// ratchet-check test below (running later in the same module instance) must
-// see the freshly written counts rather than whatever was on disk when this
-// module first loaded.
+// 这里用 `let` 而不是 `const`：`UPDATE_DESIGN_BASELINE=1` 重写文件后，同一个模块实例里
+// 后面跑的棘轮用例必须看到刚写好的计数，而不是本模块加载时磁盘上的旧值。
 let baseline = loadBaseline();
 
 describe("design system discipline guard (docs/designs/2026-09-25-视觉规范.md §13.1)", () => {
   if (process.env.UPDATE_DESIGN_BASELINE === "1") {
     it("regenerates designSystemBaseline.json without allowing any count to rise", () => {
-      // First-ever creation (no baseline file on disk yet) captures existing
-      // debt as-is and is exempt from the no-increase rule below — there is
-      // nothing to compare against. Every regeneration after that must only
-      // ever lower counts (docs/designs/2026-09-25-视觉规范.md §13.1: "基线只能下调，上调视为违规").
+      // 首次生成（磁盘上还没有基线文件）时按现状记下存量债，不受下面的「不得上涨」约束——
+      // 没有可比的对象。之后的每次重建都只能下调（`docs/designs/2026-09-25-视觉规范.md` §13.1：
+      // 基线只能下调，上调视为违规）。
       if (baselineFileExisted) {
         const increases: string[] = [];
         for (const [file, rules] of Object.entries(counts)) {
@@ -764,22 +743,20 @@ describe("design system discipline guard (docs/designs/2026-09-25-视觉规范.m
     });
   }
 
-  // T-E01-F02-002-R1: the radius rule must not flag the spec-mandated pill
-  // value. §5.1 line 249 requires buttons/tabs/inputs/chips/badges to use
-  // `rounded-full` (9999px); only `rounded`, `rounded-sm`, `rounded-md`,
-  // `rounded-2xl`+ and arbitrary values are forbidden (line 253). The
-  // `{1,2}` cap on the first optional group means `rounded-full` is parsed as
-  // g1=undefined/g2="full", so the classifier must fall back to g2 as the size.
+  // 圆角规则不得误报规范规定的 pill 值。§5.1 要求按钮/tab/输入框/chip/badge 一律用
+  // `rounded-full`（9999px），只禁 `rounded`、`rounded-sm`、`rounded-md`、`rounded-2xl` 及以上
+  // 与任意值。第一个可选组的 `{1,2}` 上限让 `rounded-full` 解析成 g1=undefined、g2="full"，
+  // 所以分类器必须退回到 g2 当尺寸。
   it("classifies radius tokens per docs/designs/2026-09-25-视觉规范.md §5.1", () => {
     const allowed = [
       "rounded-full",
       "rounded-xl",
       "rounded-lg",
       "rounded-none",
-      // §5.1 registered shapes (keycap 4px, mark used by inline marks).
+      // §5.1 登记形状（keycap 4px，mark 给行内标记用）。
       "rounded-keycap",
       "rounded-mark",
-      // Sided variants must keep resolving to the trailing size token.
+      // 带侧边的写法必须仍然解析到末尾的尺寸 token。
       "rounded-t-full",
       "rounded-tl-lg",
       "rounded-b-xl",
@@ -795,7 +772,7 @@ describe("design system discipline guard (docs/designs/2026-09-25-视觉规范.m
       "rounded-[7px]",
       "rounded-[2px]",
       "rounded-[var(--radius)]",
-      // Sided arbitrary/forbidden values stay blocked.
+      // 带侧边的任意值/禁用值同样必须被挡住。
       "rounded-tr-md",
       "rounded-b-[3px]",
     ];
@@ -845,11 +822,9 @@ describe("design system discipline guard (docs/designs/2026-09-25-视觉规范.m
     expect(scans.length).toBeGreaterThan(0);
   });
 
-  // T-E04-F09-018-R1: the creation-home brand surface is `protected` (§12). The
-  // migration replaced its file-wide gradient/shadow/raw-color-literal/motion/
-  // radius exemptions with *selector-scoped* ranges. These two cases pin the
-  // contract in both directions: the registered brand rules stay excused, and
-  // anything outside them still fails.
+  // 创作首页品牌面在 §12 里标为 `protected`。迁移把它的整文件
+  // gradient/shadow/raw-color-literal/motion/radius 豁免换成了选择器区间；这两个用例从两个方向
+  // 钉住契约：登记的品牌规则继续被赦免，落在它们之外的字面量照样失败。
   describe("§12 scoped brand exemptions for the protected creation-home surface", () => {
     const REL = "components/home/creationHome.css";
     const NARROWED = ["shadow", "raw-color-literal", "motion", "radius"] as const;
@@ -859,11 +834,10 @@ describe("design system discipline guard (docs/designs/2026-09-25-视觉规范.m
         expect(__testing.isExempt(rule, REL)).toBe(false);
         expect(__testing.RULE_EXEMPT_FILES[rule]?.has(REL) ?? false).toBe(false);
       }
-      // `gradient` stays file-level: §12 lists several gradient-bearing brand
-      // rules (hero backdrop, glass hairline, gradient thumb, submit button).
+      // `gradient` 仍是整文件豁免：§12 列了好几条带渐变的品牌规则
+      // （Hero 背景、玻璃卡 1px 描边、渐变拇指、提交按钮）。
       expect(__testing.isExempt("gradient", REL)).toBe(true);
-      // Selector-scoped ranges must actually exist, or the rules would be
-      // silently unenforced rather than narrowed.
+      // 区间豁免必须真的存在，否则这几条规则不是被收窄而是静默失效了。
       for (const rule of NARROWED) {
         expect(__testing.CSS_SELECTOR_EXEMPTIONS[rule]?.length ?? 0).toBeGreaterThan(0);
       }
@@ -883,11 +857,11 @@ describe("design system discipline guard (docs/designs/2026-09-25-视觉规范.m
       const motionRanges = __testing.exemptLineRanges("motion", REL, lines);
       expect(motionRanges.length).toBeGreaterThan(0);
       const excused = (line: number) => motionRanges.some((r) => line >= r.start && line <= r.end);
-      // The brand rule's animation is excused…
+      // 品牌规则里的动画被赦免……
       expect(excused(4)).toBe(true);
-      // …while an identical literal in an unregistered selector is not.
+      // ……未登记选择器里同样的字面量不被赦免。
       expect(excused(7)).toBe(false);
-      // A different file never inherits the creation-home exemptions.
+      // 换个文件不会继承创作首页的豁免。
       expect(
         __testing.exemptLineRanges("motion", "components/canvas/CanvasCard.tsx", lines),
       ).toEqual([]);

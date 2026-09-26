@@ -7,9 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { preflightRender, renderDelivery } from "./productionRender";
 import type { PlannedTimeline, PlannedTimelineItem } from "./productionTimeline";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
+// ── 夹具 ─────────────────────────────────────────────────────────────────────
 
 let tmpDir: string;
 
@@ -21,8 +19,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** 23.976 fps（24000/1001，NTSC 胶片帧率）；用有理数验证渲染侧不按整数折算帧数。 */
 const testFps: RationalFps = { num: 24000, den: 1001 };
 
+/** 一条片段：`[inMs, outMs)` 左闭右开，单位毫秒；`requiredLayers` 空表示只出视频层。 */
 function makeTimelineItem(overrides?: Partial<PlannedTimelineItem>): PlannedTimelineItem {
   return {
     shotId: "shot_1",
@@ -84,20 +84,20 @@ function makePlan(overrides?: Partial<CreativePlan>): CreativePlan {
 
 function writeMinimalVideo(filename: string): string {
   const filePath = join(tmpDir, filename);
-  // Minimal valid-ish MP4 header
+  // 最小 MP4 头：只保证文件真实存在、能被当成输入读，不保证内容可解码
   const mp4Buffer = Buffer.from([
     0x00,
     0x00,
     0x00,
-    0x14, // ftyp box size
+    0x14, // ftyp box 长度
     0x66,
     0x74,
     0x79,
-    0x70, // "ftyp"
+    0x70, // `ftyp`
     0x69,
     0x73,
     0x6f,
-    0x6d, // "isom"
+    0x6d, // `isom`
     0x00,
     0x00,
     0x00,
@@ -105,15 +105,13 @@ function writeMinimalVideo(filename: string): string {
     0x69,
     0x73,
     0x6f,
-    0x6d, // "isom"
+    0x6d, // `isom`
   ]);
   writeFileSync(filePath, mp4Buffer);
   return filePath;
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+// ── 测试 ─────────────────────────────────────────────────────────────────────
 
 describe("preflightRender", () => {
   it("should reject null timeline", () => {
@@ -228,7 +226,7 @@ describe("preflightRender", () => {
     const result = preflightRender(timeline);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      // Should have aac for audio
+      // 有音轨就必须把 aac 编解码器算进必需列表
       expect(result.value.requiredCodecs).toContain("aac");
     }
   });
@@ -248,7 +246,7 @@ describe("renderDelivery", () => {
   });
 
   it("should produce an artifact ref on render", async () => {
-    // Write a real-ish video file
+    // 写一个真实存在的输入文件，交给 `renderDelivery` 当素材
     const videoPath = writeMinimalVideo("input_video.mp4");
     const timeline = makeTimeline({
       deliverableId: "del_test",
@@ -264,7 +262,7 @@ describe("renderDelivery", () => {
     const mediaSelections = { group_1: videoPath };
 
     const result = await renderDelivery(timeline, mediaSelections, plan);
-    // May fail because ffmpeg isn't available in test, but should return properly structured error
+    // 环境里没有 ffmpeg 时允许失败，但错误结构必须完整：有稳定 code 且标为可重试
     if (!result.ok) {
       expect(result.code).toBeTruthy();
       expect(result.recoverable).toBe(true);
@@ -293,7 +291,7 @@ describe("renderDelivery", () => {
 
     const result = await renderDelivery(timeline, mediaSelections, plan);
     if (!result.ok) {
-      // ffmpeg may not be available, but error should be recoverable
+      // 环境里没有 ffmpeg 时允许失败，但必须是可重试错误
       expect(result.recoverable).toBe(true);
     } else {
       expect(result.value.kind).toBe("main");

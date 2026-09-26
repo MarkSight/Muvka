@@ -1,3 +1,11 @@
+/**
+ * `gamePromoVariants` 场景模块的用例：主片 + 变体交付物的计划推导与质量要求。
+ *
+ * 夹具 `mainFilmWithVariants` 给一个主片交付物（`gvar_main`）和两个变体（`hook_b` 横版、
+ * `portrait` 竖版），两个分组共用同一个身份锚点 `gvar_anc_hero`；变体分组用 `edit` 模式，
+ * 所以计划要求里它必须继承主片的锚点与 facts。`emptySources` 表示素材目录为空。
+ */
+
 import type { CreativePlan, SourceCatalog } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { gamePromoVariantsModule } from "./gamePromoVariants";
@@ -299,7 +307,7 @@ describe("gamePromoVariants module (K-03)", () => {
     });
     expect(reqs.ok).toBe(true);
     if (reqs.ok) {
-      // Variant group should have inherited anchors.
+      // 变体分组要继承主片的锚点，否则各变体的角色形象会各画各的
       const variantGroup = reqs.value.groups.find((g) => g.groupId === "gvar_grp_var");
       expect(variantGroup).toBeDefined();
       expect(variantGroup?.requiredAnchorIds).toContain("gvar_anc_hero");

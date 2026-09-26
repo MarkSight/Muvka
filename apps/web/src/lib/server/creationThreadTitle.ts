@@ -1,3 +1,17 @@
+/**
+ * 会话自动命名：在首次提交时把原始提示词变成一条短标题，填 D-005 的 auto-title 槽。
+ *
+ * 两级，都是尽力而为，永不覆盖用户标题：
+ * 1. 同步启发式（`deriveAutoTitle`）在提交事务路径里跑——多数生成提示词剥掉 composer 噪音
+ *    （资产 mention、hex 片段）后本身就是好标题。
+ * 2. 启发式找不到可用主题时（例如提示词只有 `#94e1`），generations 路由 fire-and-forget 排本模块：
+ *    一次小文本模型调用把原始提示词变成短标题，只填仍为空的 auto 槽。
+ *
+ * 写入以「titleSource 是 auto 且 title 为空」为守卫：期间发生的重命名（titleSource 变成 user）或
+ * 并发提交的启发式标题永远赢过异步结果。
+ * 边界：只填 auto 槽；不建会话、不改用户标题、不扣积分（该系统调用按不收费处理）。
+ */
+
 import type { LlmClient } from "@markartland/agent";
 import { type MarkArtLandDb, creationScopes, creationThreads, projects } from "@markartland/db";
 import { and, eq } from "drizzle-orm";
@@ -9,25 +23,26 @@ import {
 } from "./llm";
 
 /**
- * Automatic thread titling (first submission, D-005 auto-title slot).
+ * 会话自动命名：在首次提交时把原始提示词变成一条短标题，填 D-005 的 auto-title 槽。
  *
- * Two stages, both best-effort and never overriding a user title:
- * 1. Synchronous heuristic (`deriveAutoTitle`) runs inside the submission
- *    transaction path — most generation prompts ARE a good title once the
- *    composer noise (asset mentions, hex fragments) is stripped.
- * 2. When the heuristic finds no usable topic (e.g. a prompt that is only
- *    "#94e1"), the generations route schedules this module fire-and-forget:
- *    one small text-model call turns the raw prompt into a short readable
- *    title and fills the still-empty auto slot.
+ * 两级，都是尽力而为，永不覆盖用户标题：
+ * 1. 同步启发式（`deriveAutoTitle`）在提交事务路径里跑——多数生成提示词剥掉 composer 噪音
+ *    （资产 mention、hex 片段）后本身就是好标题。
+ * 2. 启发式找不到可用主题时（例如提示词只有 `#94e1`），generations 路由 fire-and-forget 排本模块：
+ *    一次小文本模型调用把原始提示词变成短标题，只填仍为空的 auto 槽。
  *
- * The write is guarded on `titleSource='auto' AND title=''`: a rename that
- * lands meanwhile (titleSource → user) or a concurrent submission that
- * heuristic-titled the thread always wins over the async result.
+ * 写入以「titleSource 是 auto 且 title 为空」为守卫：期间发生的重命名（titleSource 变成 user）或
+ * 并发提交的启发式标题永远赢过异步结果。
+ * 边界：只填 auto 槽；不建会话、不改用户标题、不扣积分（该系统调用按不收费处理）。
  */
 
-/** How much of the raw prompt the namer sees; prompts cap at 20k chars. */
+/** 命名模型能看到的原始提示词长度上限，单位字符；配方里的提示词本身可到 20000 字符（`GenerationRecipeSchema`），超出的截掉。 */
 const TITLE_PROMPT_BUDGET = 600;
 
+/**
+ * 命名用的固定系统提示词：只依赖这段文本，不嵌入项目标题、风格、当前任务或模型选择，
+ * 所以同一个模型在任何会话里的命名行为一致。
+ */
 const TITLE_SYSTEM_PROMPT = [
   "你是生成会话的命名助手。根据用户给出的生成提示词，起一个简短、具体、可读的会话标题：",
   "- 使用提示词的主要内容语言（中文提示词输出中文标题）",
@@ -36,14 +51,15 @@ const TITLE_SYSTEM_PROMPT = [
   "- 若提示词很短或没有明确主题（如颜色值、单词、符号），根据其用途起一个简洁的标题",
 ].join("\n");
 
+/** 命名依赖：路由给出的原始提示词，以及可选的脚本化 LLM 客户端。 */
 export interface ThreadTitleGenerationDeps {
-  /** Raw first-submission prompt text (from the route's normalized recipe). */
+  /** 路由归一化后的首提提示词原文。 */
   promptText: string;
-  /** Test seam: scripted client replaces the recording LLM client entirely. */
+  /** 测试替身：给了就完全接管模型解析，不再查用户的连接。 */
   llm?: LlmClient;
 }
 
-/** Strip labels/quotes/line breaks the model may wrap the title in, then cap length. */
+/** 剥掉模型可能给标题加的前缀/引号/句末标点，再截断：取第一行非空文本，去掉「标题：」前缀与首尾引号标点，最多 80 字符。 */
 function sanitizeLlmTitle(raw: string): string {
   const firstLine = raw
     .split("\n")
@@ -59,11 +75,13 @@ function sanitizeLlmTitle(raw: string): string {
 }
 
 /**
- * Generate and fill the title for a thread whose auto slot is still empty.
- * Resolves the text model against the thread owner's OWN connections
- * (personal first, system fallback — same isolation as every other text call),
- * but never charges credits: titling is a system convenience, so the recording
- * client runs with the "" "system-internal, uncharged" projectId.
+ * 为 auto 槽仍为空的会话生成并写入标题。
+ *
+ * 模型解析走会话所有者自己的连接（个人优先、系统兜底，与所有文本调用同一隔离口径），但绝不扣积分：
+ * 命名是系统便利功能，记录客户端用空 projectId 表示系统内部、不收费。
+ * 前置：会话未删除、titleSource 仍是 auto、标题仍为空——任一不满足直接返回。
+ * 失败语义：没有可用文本模型时保留未命名占位，等会话下次提交再试；提示词截断后为空也直接返回。
+ * 副作用：只有守住上述条件的标题写入，写入条件里重新带上 auto/空标题/未删除，并发改名不会被打回。
  */
 export async function generateThreadTitle(
   db: MarkArtLandDb,
@@ -83,8 +101,8 @@ export async function generateThreadTitle(
     .innerJoin(creationScopes, eq(creationScopes.id, creationThreads.scopeId))
     .where(eq(creationThreads.id, threadId))
     .get();
-  // Still untitled + still auto? A rename or a heuristic title landing first
-  // makes this job a no-op — the guard below is the whole race story.
+  // 仍未被命名且仍是 auto 才继续：改名或启发式标题先到一步都会让这次调用变成空操作，
+  // 下面写入时的守卫就是竞态的全部处理。
   if (!row || row.deletedAt !== 0 || row.titleSource !== "auto" || row.title.trim()) return;
 
   const ownerId =
@@ -100,11 +118,10 @@ export async function generateThreadTitle(
   let llm: LlmClient;
   let callModel: string | undefined;
   if (deps.llm) {
-    // Test seam: the scripted client owns model resolution entirely.
+    // 测试替身：模型解析完全交给脚本化客户端。
     llm = deps.llm;
   } else {
-    // No enabled text model (personal or system) — leave the placeholder and
-    // try again on the thread's next submission.
+    // 没有任何可用的文本模型（个人与系统都没有）：保留占位，等会话下次提交再试。
     let resolvedModel: ResolvedText;
     try {
       resolvedModel = resolveTextLlmForOwner(db, ownerId, null);
@@ -141,9 +158,8 @@ export async function generateThreadTitle(
 }
 
 /**
- * Fire-and-forget entrypoint for the submission routes: never throws, never
- * blocks the response, and a rejected generation is swallowed (the thread
- * simply keeps its untitled placeholder until the next submission).
+ * 提交路由用的 fire-and-forget 入口：绝不抛、绝不阻塞响应，生成被拒也直接吞掉
+ * （会话保持未命名占位，等下次提交再试）。
  */
 export function scheduleThreadTitleGeneration(
   db: MarkArtLandDb,
@@ -151,6 +167,6 @@ export function scheduleThreadTitleGeneration(
   deps: ThreadTitleGenerationDeps,
 ): void {
   void generateThreadTitle(db, threadId, deps).catch(() => {
-    // Best-effort by contract — see generateThreadTitle's guard notes.
+    // 按契约就是尽力而为——竞态与降级说明见 `generateThreadTitle`。
   });
 }

@@ -1,15 +1,17 @@
+/**
+ * 技能路由矩阵的固定骨架（决策管线四件套之①）：声明每个 slot 参与匹配的维度组合与显式访问顺序。
+ *
+ * 数据通道：本文件 → resolver 的逐级 first-hit；`config.ts` 保存期用同一份声明判断行是否可达；
+ * 设置界面按它渲染层级。
+ * 不变量：设置界面渲染的层级必须等于这里的查找层级（UI 可见层数 == 实际查找层数）；新增或调整层级
+ * 只能改本文件，禁止在消费方散写维度组合。配置行的非空条件集必须恰好等于某一级的维度集，
+ * 否则该行永远不可达——`config.ts` 保存期拒绝这类行。
+ *
+ * 设计：docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md
+ */
 import type { SkillRouteDimension, SkillRouteSlot } from "@markartland/shared";
 
-/**
- * Slot 声明 — 技能路由矩阵的固定骨架（决策管线四件套之①）。
- *
- * 每个 slot 声明它参与匹配的维度组合与显式访问顺序（最特殊 → 最一般，
- * first-hit）。铁律：设置界面渲染的层级 == 本文件声明的层级（UI 可见层数
- * 必须等于实际查找层数）；新增/调整层级只能改这里，禁止在消费方散写维度组合。
- *
- * 配置行的非空条件集必须恰好等于某一级的维度集，否则该行永远不可达 —
- * config.ts 在保存期拒绝这类行。
- */
+/** 一个 slot 的声明：是否必需、访问顺序（阶梯）与消费方清单。 */
 export interface SkillRouteSlotDeclaration {
   slot: SkillRouteSlot;
   /** 未命中任何层级时：required 抛 skill_route_miss；否则返回 null（省略）。 */
@@ -20,6 +22,7 @@ export interface SkillRouteSlotDeclaration {
   consumers: readonly string[];
 }
 
+/** 全部 slot 声明；`required: false` 的 slot 未命中时 resolver 返回 `null` 而不是抛错。 */
 export const SKILL_ROUTE_SLOT_DECLARATIONS: Record<SkillRouteSlot, SkillRouteSlotDeclaration> = {
   style_pack: {
     slot: "style_pack",
@@ -50,7 +53,7 @@ export const SKILL_ROUTE_SLOT_DECLARATIONS: Record<SkillRouteSlot, SkillRouteSlo
     ladder: [["targetKind", "projectType"], ["targetKind"]],
     consumers: ["creativeDocumentTasks.resolveCreativeDocumentTarget"],
   },
-  // Phase 5.4: extended slot declarations
+  // 扩展 slot 声明：教学、品牌、玩法，以及场景生产策略
   pedagogy_pack: {
     slot: "pedagogy_pack",
     required: false,
@@ -84,7 +87,10 @@ export const SKILL_ROUTE_SLOT_DECLARATIONS: Record<SkillRouteSlot, SkillRouteSlo
   },
 };
 
-/** 维度值归一：画风/题材历史上存在 `2d_flat_design` / `2-d-flat-design` 等写法。 */
+/**
+ * 维度值归一：画风/题材历史上存在 `2d_flat_design` / `2-d-flat-design` 等写法，统一去掉所有
+ * 非字母数字字符并转小写；其余维度只 trim（大小写敏感，因为模型引用与项目类型是精确标识符）。
+ */
 export function normalizeRouteValue(dimension: SkillRouteDimension, value: string): string {
   if (dimension === "artStyle" || dimension === "genre") {
     return value.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -92,6 +98,7 @@ export function normalizeRouteValue(dimension: SkillRouteDimension, value: strin
   return value.trim();
 }
 
+/** 两个条件值是否按维度归一后相等；任一为空即 `false`——空值不参与相等判定，也不等于另一个空值。 */
 export function routeValuesEqual(
   dimension: SkillRouteDimension,
   a: string | null | undefined,

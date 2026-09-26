@@ -1,5 +1,35 @@
 "use client";
 
+/**
+ * 无限画布的 owner：把一集剧本的资产、分镜、视频轨投影成可拖拽的节点图与瀑布卡片，并持有画布上的全部动作。
+ *
+ * 数据来源：`canvas-storyboards` / `canvas-assets` / `canvas-tracks` / `canvas-layout` / `tasks` 五个
+ *   react-query key（业务数据只靠轮询，不走 SSE；Agent 命令条另接 `/agent/stream`）；节点与边都在本文件的
+ *   `useMemo` 里从这些查询结果投影，画布不缓存业务数据。
+ * 渲染的状态集合：查询 loading 与 error 由同目录页面壳（`loading.tsx`/`error.tsx`）承担，本组件只有节点
+ *   空态与筛选空态；操作失败以左上角消息条（`operationMessage`）呈现，不阻塞画布。
+ * 响应式：桌面/笔电共用一套布局；触控只做 `touch-none` 交给指针会话，未按档位分叉。
+ * 边界：布局只持久化节点位置、视口、视图偏好与媒体比例（按剧集）；业务写入全部委托既有 route 与任务
+ *   owner；瀑布视图的纯计算在 `canvasViewModel.ts` 与 `canvasWaterfall*.ts`（那些模块不得 import 本文件）。
+ * 不变量：
+ *   1. 画布是业务行之上的图视图：连线的真实方向只有资产/衍生资产 → 分镜 → 视频轨，`asset_variation`
+ *      是展示用的结构边；拖拽建节点由 `/canvas/node` 在一个事务里写业务行、join 行与画布位置。
+ *   2. 本地 undo/redo 只回放位置、视口与选择，不合成业务写入的逆操作。
+ *   3. 位置、视口、视图偏好与媒体比例共用一个防抖写入器，任何 patch 都不得整体覆盖布局 blob。
+ * 被以下测试按源码文本扫描（改注释前先看）：画布目录的
+ *   `InfiniteCanvasWaterfall.test.ts`（17 个 mutation 声明各只准出现一次）、
+ *   `InfiniteCanvasPreviewNesting.test.ts`（按代码文本切片灯箱与节点层，`CanvasAssetConnectionLabel`
+ *   全文件只准出现一次）、`InfiniteCanvasClipWorkspace.test.ts`
+ *   （不得出现页面内提示词模板）、`InfiniteCanvasSemanticSnap.test.ts`（键盘 keydown 监听只准出现一次）、
+ *   `InfiniteCanvasBatchGeneration.test.ts`，以及 components 与 app 下的
+ *   `agentStreamLifecycle.test.ts`、`useAgentConversations.test.ts`、
+ *   `progressiveLoading.test.ts`（保留 `activeOnlyQueryRefetchInterval`）、
+ *   `resultVisualSystem.test.ts`（Inspector 之后不得出现 result-surface 类名）、`promptEntryPolicy.test.ts`
+ *   （单对象提示词只走 `/prompts/generate`）。
+ * @see docs/designs/2026-08-12-无限画布瀑布视图.md
+ * @see docs/designs/2026-09-11-canvas-workspace-redesign.md
+ */
+
 import { useConfirm } from "@/components/ConfirmDialog";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
@@ -105,24 +135,15 @@ import { type CanvasViewPrefs, DEFAULT_VIEW_PREFS, parseViewPrefs } from "./canv
 import { bindCanvasWheel, fitCanvasBounds, wheelZoomFactor, zoomCanvasAt } from "./canvasViewport";
 import { groupWaterfallItems } from "./canvasWaterfallGrouping";
 
-/*
- * Infinite canvas for one script episode. Nodes are a live view over the
- * episode's assets, storyboards, and video tracks; edges are the real
- * storyboard→asset and track→storyboard associations. Only node positions and
- * the viewport are persisted (per episode). Every action dispatches the same
- * generation/link/CRUD workflows used elsewhere in the app, so the canvas is a
- * full editing surface — not a read-only view.
- */
-
 type NodeKind = CanvasNodeKind;
 
 interface CanvasNode {
-  id: string; // `${prefix}:${refId}`, prefix: as|da|sb|tr|rs|op|gt|gr|nt
+  /** `${prefix}:${refId}`，前缀 as|da|sb|tr|rs|op|gt|gr|nt，与瀑布视图共用同一 id 空间 */
+  id: string;
   kind: NodeKind;
   refId: string;
   title: string;
-  /** short positional code (e.g. "1-2" scene-shot, "#3" track) shown as a dim
-   *  chip before the title; assets have real names and omit it */
+  /** 位置短码（如分镜的「1-2」、轨道的「#3」），以淡色小标签显示在标题前；资产有真名，不带短码 */
   index?: string;
   subtitle?: string;
   prompt: string;
@@ -134,49 +155,46 @@ interface CanvasNode {
   candidates?: MediaCandidate[];
   audioCandidates?: MediaCandidate[];
   assetType?: string;
-  /** storyboard dialogue line + its generated audio (TTS) */
+  /** 分镜台词 + 它的 TTS 产物音频 */
   dialogue?: string;
   audioPath?: string | null;
   audioState?: string;
-  /** promo workbench delivery aspect; legacy tracks leave this unset */
+  /** promo 工作台的交付画幅；旧轨道行不带该字段 */
   aspectRatio?: string | null;
-  /** Optional resolved source supplied by a track view; absent legacy rows use the same ladder locally. */
+  /** 轨道视图已解析好的画幅来源；老行缺失时这里按同一查找梯子本地解析 */
   aspectSource?: TrackAspectSource | null;
-  /** storyboard scene number, used by the "by scene" auto-layout */
+  /** 分镜场次号，供「按场次」自动布局使用 */
   sceneNo?: number;
-  /** stable creation timestamp; used as a tiebreaker sort key (waterfall view) */
+  /** 稳定创建时间戳，瀑布排序的兜底键 */
   createdAt: number;
-  /** production order for storyboard/track; used as a stable sort key (waterfall view) */
+  /** 分镜/轨道的生产顺序，瀑布排序的稳定键 */
   orderIndex?: number;
 
-  // ── 视听创作方案 (Audio-Visual Creative Plan) properties ──────────────
-  /** Whether this node's output has native audio (H3/Seedance native audio+video).
-   *  true = output contains embedded audio stream; false/undefined = no audio or
-   *  legacy audio (TTS/lipsync). Read from model mode/deployment snapshot. */
+  // ── 视听创作方案节点字段 ───────────────────────────────────────────────────────────
+  /** 该节点产物是否带原生音频（H3/Seedance 原生音画）：true = 输出含音轨；
+   *  false/undefined = 无音频或旧式音频（TTS/口型）。取自模型模式与部署快照。 */
   hasNativeAudio?: boolean;
-  /** Operation sub-kind for "operation" nodes: prepare | generate | assess |
-   *  repair | compose | deliver */
+  /** operation 节点的子类：prepare | generate | assess | repair | compose | deliver */
   operationKind?: "prepare" | "generate" | "assess" | "repair" | "compose" | "deliver";
-  /** Gate sub-kind for "gate" nodes: material | model | review | quality */
+  /** gate 节点的子类：material | model | review | quality */
   gateKind?: "material" | "model" | "review" | "quality";
-  /** Resource sub-kind for "resource" nodes: image | video | audio */
+  /** resource 节点的子类：image | video | audio */
   resourceKind?: "image" | "video" | "audio";
-  /** Model mode for native audio+video generation: h3_fl2va, h3_ref2va,
-   *  seedance_text, seedance_reference, seedance_edit, seedance_extend */
+  /** 原生音画生成的模型模式：h3_fl2va、h3_ref2va、seedance_text、
+   *  seedance_reference、seedance_edit、seedance_extend */
   nativeMode?: string;
-  /** Deployment binding id used for this operation (e.g. "h3.local.comfy.fl2va") */
+  /** 该操作绑定的部署 id（例如 `h3.local.comfy.fl2va`） */
   deploymentId?: string;
-  /** Whether this is a legacy-only node type (tts_generation, video_lipsync,
-   *  standalone voice_binding) — new graphs must not create these. */
+  /** 只存在于旧图的节点类型（tts_generation、video_lipsync、独立 voice_binding）——
+   *  新图不得创建这些；Legacy: 只为打开旧图保留，旧图清空后连 `canGenerateCanvasNode` 的这层判断一起删。 */
   legacyOnly?: boolean;
 }
 
 type LayoutMode = "type" | "scene";
 
 /**
- * The badge vocabulary is the UI projection of resolveTrackAspect's source
- * union. `satisfies` makes adding/removing a resolver layer a compile-time
- * change in this owner instead of a silently stale label map.
+ * 画幅来源角标的取值表：UI 侧的 `resolveTrackAspect` 来源枚举投影。
+ * `satisfies` 让增删解析层变成这里的编译期错误，而不是悄悄留着一个过期的标签映射。
  */
 export const TRACK_ASPECT_SOURCE_BADGES = {
   request: "canvasAspectSource_request",
@@ -185,6 +203,8 @@ export const TRACK_ASPECT_SOURCE_BADGES = {
   default: "canvasAspectSource_default",
 } satisfies Record<TrackAspectSource, keyof Dict>;
 
+/** 与 `TRACK_ASPECT_SOURCE_BADGES` 一一对应的查找层级（1 最具体，4 最兜底），
+ *  `TrackAspectBadge` 把它渲染成 tooltip 与尾标，`InfiniteCanvasClipWorkspace.test.ts` 按此断言。 */
 const TRACK_ASPECT_LOOKUP_DEPTH = {
   request: 1,
   track: 2,
@@ -192,6 +212,7 @@ const TRACK_ASPECT_LOOKUP_DEPTH = {
   default: 4,
 } satisfies Record<TrackAspectSource, number>;
 
+/** 轨道的画幅来源角标：显示当前画幅、来源（请求/轨道/项目/默认）与查找层级。 */
 export function TrackAspectBadge({
   aspect,
   source,
@@ -217,27 +238,34 @@ export function TrackAspectBadge({
 
 type EdgeKind = "storyboard_asset" | "track_storyboard" | "asset_variation";
 
+/** 画布上的一条边；`asset_variation` 是纯展示的结构边，另外两种才是可增删的真实关联。 */
 interface Edge {
   id: string;
+  /** 上游端点节点 id（资产/衍生/分镜） */
   from: string;
+  /** 下游端点节点 id（分镜/轨道） */
   to: string;
   kind: EdgeKind;
-  /** body sent to DELETE /canvas/link to remove this edge; absent for
-   *  structural edges (asset→variation) that are not user-removable */
+  /** 发往 `DELETE /canvas/link` 的请求体，用来删掉这条边；结构性边（资产 → 变体）没有该字段，不可由用户移除 */
   payload?: Record<string, unknown>;
 }
 
+/** 画布世界坐标点，单位 px。 */
 interface XY {
   x: number;
   y: number;
 }
 
+/** 本地历史记录的一帧：只含 UI 状态，不含任何业务数据。 */
 interface CanvasLocalState {
+  /** 节点 id → 位置，单位 px */
   positions: Record<string, XY>;
   viewport: ViewState;
+  /** 选中的节点 id；顺序即最近选中顺序 */
   selection: string[];
 }
 
+/** 检查器连接列表里展示的资产信息：由 `resolveAssetConnectionDisplay` 从节点算出。 */
 interface AssetConnectionDisplay {
   assetId: string;
   assetKind: "asset" | "derived_asset";
@@ -245,27 +273,35 @@ interface AssetConnectionDisplay {
   assetType?: string;
 }
 
+/** 放大预览的数据：媒体类型、src 与画框比例（`"16:9"` 这类字符串，不是数值）。 */
 interface CanvasLightboxItem {
   kind: MediaKind;
   src: string;
   ratio: string;
 }
 
+/** 自动布局的列起点横坐标，单位 px：资产在左、分镜居中、轨道在右，promo 模式再拆出竖屏轨列。 */
 const COL_X: Record<"left" | "mid" | "right" | "portrait", number> = {
   left: 40,
   mid: 460,
   right: 780,
   portrait: 1120,
 };
+/** 自动布局里同一列相邻节点的纵向间距，单位 px。 */
 const ROW_GAP = 60;
+/** 判定「点击还是拖拽」的屏幕位移阈值，单位 px：小于它就当成点选，不会写位置。 */
 const NODE_CLICK_MOVE_THRESHOLD = 4;
+/** 本地 undo 栈深度上限；画布历史只在内存里，刷新即丢。 */
 const CANVAS_HISTORY_LIMIT = 80;
 
+/** 画布任务轮询：1.5s 一次，但只在返回数据里出现活动生成状态时才真的轮询（active-only），
+ *  生成中的按钮态与活动态靠它刷新。 */
 const activeCanvasTasksRefetch = activeOnlyQueryRefetchInterval<{ tasks: TaskLike[] }>(
   1500,
   (data) => data?.tasks,
 );
 
+/** 节点预览画框比例：资产（clip/audio 除外）与衍生资产用类型自带的画板比例，其余用项目画幅。 */
 function nodePreviewRatio(node: CanvasNode, projectRatio: string): string {
   if (node.kind === "asset" && node.assetType !== "clip" && node.assetType !== "audio")
     return assetSheetAspectForType(node.assetType);
@@ -273,6 +309,7 @@ function nodePreviewRatio(node: CanvasNode, projectRatio: string): string {
   return projectRatio;
 }
 
+/** 节点的画布几何（含端口中线），单位 px；`nodePreviewRatio` 决定宽高比。 */
 function nodeDimensions(node: CanvasNode, projectRatio: string) {
   return canvasNodeDimensions({
     previewRatio: nodePreviewRatio(node, projectRatio),
@@ -280,6 +317,7 @@ function nodeDimensions(node: CanvasNode, projectRatio: string) {
   });
 }
 
+/** `GET /assets?scriptEpisodeId=` 返回的资产行，只留画布用到的字段。 */
 interface AssetRow {
   id: string;
   type: string;
@@ -288,9 +326,12 @@ interface AssetRow {
   generationState: string;
   generatedImagePath: string | null;
   referenceImagePath: string | null;
+  /** clip/audio 资产的实际媒体文件路径；图片资产为 null */
   filePath: string | null;
+  /** 创建时间戳，瀑布排序的兜底键 */
   createdAt: number;
 }
+/** 同一响应里的衍生资产行；`kind` 是变体类别（outfit 等）。 */
 interface DerivedRow {
   id: string;
   baseAssetId: string;
@@ -301,9 +342,11 @@ interface DerivedRow {
   generatedImagePath: string | null;
   createdAt: number;
 }
+/** `GET /storyboards?scriptEpisodeId=` 返回的分镜行。 */
 interface StoryboardRow {
   id: string;
   sceneNo: number;
+  /** 场次内顺序，同响应已按 (episode, sceneNo, order) 升序 */
   order: number;
   visualPrompt: string;
   subtitle: string;
@@ -312,12 +355,14 @@ interface StoryboardRow {
   audioPath: string | null;
   audioState: string;
 }
+/** 分镜 → 资产的 join 行；`assetKind` 区分基础资产与衍生资产。 */
 interface StoryboardAssetLink {
   storyboardId: string;
   assetId: string;
   assetKind?: string;
   order?: number;
 }
+/** `GET /tracks?scriptEpisodeId=` 返回的视频轨行。 */
 interface TrackRow {
   model?: string | null;
   id: string;
@@ -325,10 +370,12 @@ interface TrackRow {
   prompt: string;
   state: string;
   selectedCandidateId: string | null;
+  /** 分镜缩略图路径：还没出片时作为卡片的图片兜底 */
   storyboardImagePath: string | null;
   aspectRatio?: string | null;
   aspectSource?: TrackAspectSource | null;
 }
+/** 媒体候选行（轨道的候选按 trackId 分组，资产的候选按 target 组合并）。 */
 interface CandidateRow {
   remoteModel?: string | null;
   remoteProviderId?: string | null;
@@ -339,19 +386,22 @@ interface CandidateRow {
   state: string;
   createdAt?: number;
 }
+/** 视频轨 → 分镜的 join 行，画布按它画 track_storyboard 边。 */
 interface TrackStoryboardLink {
   videoTrackId: string;
   storyboardId: string;
 }
 
+/** 该节点当前是否可提交生成：clip/audio 资产只能当素材，旧图专属类型不允许再生成。 */
 function canGenerateCanvasNode(node: CanvasNode): boolean {
   if (node.kind === "asset") return node.assetType !== "clip" && node.assetType !== "audio";
-  // 视听创作方案 nodes are always actionable if they have an operation kind
+  // 视听创作方案节点只要带 operation 语义就允许提交
   if (node.kind === "operation") return true;
   if (node.legacyOnly) return false;
   return true;
 }
 
+/** 节点对应的任务目标（`type` 是 TaskType，`kind`/`id` 是任务上的关联对象），用于查活动任务。 */
 function nodeTaskTarget(node: CanvasNode): { type: string; kind: string; id: string } {
   if (node.kind === "asset")
     return { type: "asset_image_generation", kind: "asset", id: node.refId };
@@ -360,7 +410,7 @@ function nodeTaskTarget(node: CanvasNode): { type: string; kind: string; id: str
   if (node.kind === "storyboard")
     return { type: "storyboard_image_generation", kind: "storyboard", id: node.refId };
   if (node.kind === "operation") {
-    // Native audio+video operation
+    // 带原生音频的生成走 native_av_generation，其余走通用 production_operation
     if (node.operationKind === "generate" && node.hasNativeAudio) {
       return { type: "native_av_generation", kind: "production_operation", id: node.refId };
     }
@@ -372,6 +422,7 @@ function nodeTaskTarget(node: CanvasNode): { type: string; kind: string; id: str
   return { type: "video_generation", kind: "video_track", id: node.refId };
 }
 
+/** 节点是否已有一个在跑或待跑的生成任务：节点自身状态活动，或任务表里有等价任务。 */
 function isNodeGenerationTaskActive(tasks: TaskLike[], node: CanvasNode): boolean {
   const target = nodeTaskTarget(node);
   return (
@@ -383,6 +434,10 @@ function isNodeGenerationTaskActive(tasks: TaskLike[], node: CanvasNode): boolea
   );
 }
 
+/**
+ * 节点是否有正在跑的提示词生成任务。
+ * Legacy: 同时认已退役的 `video_prompt_generation`，仅为让旧任务仍显示进行中；旧任务排空后删掉这一支。
+ */
 function isObjectPromptTaskActive(tasks: TaskLike[], node: CanvasNode): boolean {
   const kind =
     node.kind === "track" ? "video_track" : node.kind === "derived" ? "derived_asset" : node.kind;
@@ -399,6 +454,7 @@ function isObjectPromptTaskActive(tasks: TaskLike[], node: CanvasNode): boolean 
   );
 }
 
+/** 分镜的配音是否在跑：看分镜行的 `audioState`，或任务表里的 tts_generation。 */
 function isStoryboardAudioTaskActive(tasks: TaskLike[], storyboard: CanvasNode): boolean {
   return (
     isActiveGenerationState(storyboard.audioState) ||
@@ -410,9 +466,9 @@ function isStoryboardAudioTaskActive(tasks: TaskLike[], storyboard: CanvasNode):
 }
 
 /**
- * The canvas must use the same prompt-generation entrypoint as every other
- * surface. Keep request construction separate from the mutation so the
- * inspector cannot grow a page-local prompt template or a task-type bypass.
+ * 组装单对象提示词生成请求，路径固定为 `/prompts/generate`（`prompt_generation` 任务的唯一入口）。
+ * 与 mutation 分开写是为了让检查器无法长出一份页面内的提示词模板或绕开任务类型；`mode` 由
+ * `promptGenerationMode` 按是否有既有提示词决定 regenerate/generate。
  */
 export function buildPromptGenerationRequest(
   projectId: string,
@@ -456,9 +512,8 @@ export function buildPromptGenerationRequest(
 }
 
 /**
- * Runs the selected-node submission sequence without allowing one rejected
- * request to prevent later eligible nodes from reaching their existing owner.
- * The caller decides how to surface the collected failures.
+ * 串行提交选中的一批节点，单个请求失败不影响后续节点（复盘：docs/fixlog/2026-09-07-无限画布批量生成部分失败.md）。
+ * 已活动或不在 `nodeById` 里的 id 直接跳过；返回按提交顺序收集的失败原因，由调用方决定怎么提示。
  */
 export async function runSelectedGeneration<T>(
   selected: Iterable<string>,
@@ -479,6 +534,17 @@ export async function runSelectedGeneration<T>(
   return failures;
 }
 
+/**
+ * 一集剧本的无限画布界面：图表视图与瀑布视图共用同一份节点/边投影与同一批 mutation。
+ *
+ * 数据来源：五个 react-query key（分镜、资产、轨道、布局、任务），没有 SSE；轮询间隔由
+ *   `activeOnlyQueryRefetchInterval` 决定（有活动任务才轮询）。所有业务写入都调既有 route，
+ *   画布不新建业务实体，也不直接写库。
+ * 状态集合：查询 loading 由页面壳的壳层承担；本组件渲染节点空态与筛选空态；失败经
+ *   `operationMessage` 呈现并保留可重试的选中状态。
+ * 副作用与清理：卸载时释放进行中的指针会话、把待写的布局 patch 立刻落盘（flush），
+ *   避免最后一次拖拽或缩放被防抖计时器吞掉。
+ */
 export function InfiniteCanvas({
   projectId,
   episodeId,
@@ -499,12 +565,11 @@ export function InfiniteCanvas({
   };
   const queryClient = useQueryClient();
   const surfaceRef = useRef<HTMLDivElement>(null);
-  // The pannable transform layer. During a drag we write its transform
-  // directly (rAF-throttled) instead of calling setView per mousemove, so the
-  // whole node tree (each node renders a MediaPreview) doesn't reconcile every
-  // frame. React state is committed once on mouseup.
+  // 可平移的 transform 层。拖拽期间直接改它的 transform（按帧节流）而不是每次 pointermove 都
+  // setView：整棵节点树（每个节点都带媒体预览）不会每帧重渲染一次，React 状态只在 pointerup 提交。
   const transformRef = useRef<HTMLDivElement>(null);
 
+  // ── 数据查询与节点投影 ────────────────────────────────────────────────────────────
   const ep = `scriptEpisodeId=${episodeId}`;
   const storyboards = useQuery({
     queryKey: ["canvas-storyboards", projectId, episodeId],
@@ -553,6 +618,7 @@ export function InfiniteCanvas({
   });
   const taskRows = tasksQ.data?.tasks ?? [];
 
+  // 节点与边都是查询结果的投影：这里新增的字段只影响画布显示，不会写回服务端。
   const { nodes, edges } = useMemo(() => {
     const nodes: CanvasNode[] = [];
     const candidateById = new Map<string, CandidateRow>();
@@ -692,7 +758,7 @@ export function InfiniteCanvas({
           },
         });
     }
-    // Structural base→variation edges (display-only; not user-removable).
+    // 基础资产 → 变体的结构边：只用来画虚线，不由用户增删，删变体即消失。
     for (const d of assetsQ.data?.derivedAssets ?? []) {
       const from = `as:${d.baseAssetId}`;
       const to = `da:${d.id}`;
@@ -704,23 +770,29 @@ export function InfiniteCanvas({
   }, [assetsQ.data, storyboards.data, tracksQ.data, t]);
 
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("type");
+  /** 自动布局算出的位置；用户拖过的节点由 `overrides` 覆盖，再存到服务端后由 `saved` 接管。 */
   const autoPos = useMemo(
     () => computeAutoLayout(nodes, edges, ratio, layoutMode, promoMode),
     [nodes, edges, ratio, layoutMode, promoMode],
   );
 
   const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  /** 服务端已保存的位置（按剧集）。 */
   const saved = layoutQ.data?.layout?.positions ?? {};
+  /** 本次会话内改过、还没被服务端回读确认的位置，优先级高于 `saved`，保证拖完不回跳。 */
   const [overrides, setOverrides] = useState<Record<string, XY>>({});
+  /** 节点位置的三级回落：本次会话改动 → 服务端已保存 → 自动布局 → 左上角兜底。 */
   const posOf = useCallback(
     (id: string): XY => overrides[id] ?? saved[id] ?? autoPos[id] ?? { x: 40, y: 40 },
     [overrides, saved, autoPos],
   );
 
-  /* ── viewport ─────────────────────────────────────────────────────────── */
+  // ── 视口 ───────────────────────────────────────────────────────────────────
   const [view, setView] = useState<ViewState>({ x: 0, y: 0, scale: 1 });
+  /** 视口的实时镜像：指针事件里读 ref 才能拿到最新值，不必把 handler 重建在每次 view 变化上。 */
   const viewRef = useRef(view);
   viewRef.current = view;
+  /** 屏幕坐标 → 世界坐标（`screen = world * scale + (x, y)` 的逆），单位 px。 */
   const screenToWorld = useCallback((clientX: number, clientY: number): XY => {
     const rect = surfaceRef.current?.getBoundingClientRect();
     const v = viewRef.current;
@@ -729,12 +801,14 @@ export function InfiniteCanvas({
     return { x: (clientX - left - v.x) / v.scale, y: (clientY - top - v.y) / v.scale };
   }, []);
 
-  /* ── selection ────────────────────────────────────────────────────────── */
+  // ── 选择与本地历史 ──────────────────────────────────────────────────────────────
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const selectedList = useMemo(() => [...selected], [selected]);
+  /** 只选了一个节点时它就是检查器的对象；多选时不显示检查器。 */
   const soleNode = selectedList.length === 1 ? nodeById.get(selectedList[0] ?? "") : undefined;
   const historyRef = useRef<CanvasCommandStack<CanvasLocalState> | null>(null);
   const [, refreshHistory] = useState(0);
+  /** 把当前 UI 状态收成一帧历史记录；默认值是「已保存位置 + 本次改动」的并集。 */
   const localState = useCallback(
     (positions = { ...saved, ...overrides }, viewport = viewRef.current, selection = selected) => ({
       positions,
@@ -747,6 +821,7 @@ export function InfiniteCanvas({
     historyRef.current = new CanvasCommandStack(localState(), CANVAS_HISTORY_LIMIT);
   }
   const history = historyRef.current;
+  /** 历史帧落到实时状态；`refreshHistory` 只为让依赖 canUndo/canRedo 的按钮重渲染。 */
   const applyLocalState = useCallback((state: CanvasLocalState) => {
     setOverrides(state.positions);
     viewRef.current = state.viewport;
@@ -762,9 +837,13 @@ export function InfiniteCanvas({
     },
     [applyLocalState],
   );
+  /** 关掉的检查器节点 id；只在「用户主动关掉当前单选项」时记录，换选即重置。 */
   const [closedInspector, setClosedInspector] = useState<string | null>(null);
+  /** 每个节点在生成控件里临时选的模型；缺省时回落到节点自身带的 `model`。 */
   const [nodeModels, setNodeModels] = useState<Record<string, string | null>>({});
+  /** 每个节点在提示词生成里临时选的写作模型。 */
   const [authoringModels, setAuthoringModels] = useState<Record<string, string | null>>({});
+  /** 检查器里改过但还没保存的提示词/名称草稿，按节点 id 存；生成前会先落盘。 */
   const drafts = useRef<Record<string, { prompt: string; name: string }>>({});
   const [contextMenu, setContextMenu] = useState<{
     x: number;
@@ -772,18 +851,16 @@ export function InfiniteCanvas({
     nodeId: string | null;
   } | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  /** 左上角操作错误条的文案；null = 无错误。 */
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirm();
+  /** 只从服务端播种一次本地状态；后续 refetch 不得覆盖用户正在编辑的位置与视口。 */
   const seeded = useRef(false);
 
-  /* ── waterfall view: mode/density/panel-width preference, filters, media
-   * ratios ──────────────────────────────────────────────────────────────
-   * View preferences are read from the same layout blob as positions/
-   * viewport (D-002) and share one serial debounced writer
-   * (canvasLayoutPersistence.ts), so position and preference patches cannot
-   * overwrite each other. Scene/kind/keyword filters are
-   * intentionally NOT persisted (they're a transient browsing context).
-   */
+  // ── 视图偏好、筛选与媒体比例 ─────────────────────────────────────────────────────────
+  // 视图偏好与位置/视口共用同一个布局 blob，也共用同一个串行防抖写入器
+  // （canvasLayoutPersistence.ts），因此位置 patch 与偏好 patch 不会互相覆盖。
+  // 场次/类型/关键词筛选刻意不持久化：它们是一次浏览的临时上下文。
   const [viewPrefs, setViewPrefsState] = useState<CanvasViewPrefs>(() => parseViewPrefs(undefined));
   const [mediaRatios, setMediaRatios] = useState<Record<string, number>>({});
   const [filterScenes, setFilterScenes] = useState<number[] | null>(null);
@@ -792,7 +869,9 @@ export function InfiniteCanvas({
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [waterfallResetKey, setWaterfallResetKey] = useState(0);
 
+  /** 视图偏好与媒体比例的写入口：所有偏好写入都排进同一个防抖写入器（409 冲突由它重读重试一次）。 */
   const viewWriterRef = useRef<ReturnType<typeof createLayoutWriter> | null>(null);
+  /** 当前仍在用的媒体 src；写入前据此剪掉已失效的比例记录，blob 不会无限膨胀。 */
   const liveMediaSrcKeysRef = useRef<string[]>([]);
   if (!viewWriterRef.current) {
     viewWriterRef.current = createLayoutWriter({
@@ -822,6 +901,7 @@ export function InfiniteCanvas({
     viewWriterRef.current?.queue(patch);
   }, []);
 
+  /** 首次拿到布局后播种：位置、视口、视图偏好与媒体比例只在这时从服务端读一次。 */
   useEffect(() => {
     if (!seeded.current && layoutQ.data) {
       const initial = localState(
@@ -878,9 +958,8 @@ export function InfiniteCanvas({
     [persistViewPatch],
   );
 
-  /* ── waterfall projection: nodes/edges never leave this file; the waterfall
-   * modules only receive the plain contract defined in canvasViewModel.ts
-   * (D-028/D-029/D-030) ─────────────────────────────────────────────────── */
+  // ── 瀑布投影 ─────────────────────────────────────────────────────────────────
+  // 节点与边不离开本文件：瀑布模块只收到 `canvasViewModel.ts` 的纯数据契约。
   const waterfallItems = useMemo(
     () =>
       projectWaterfallItems(
@@ -941,10 +1020,8 @@ export function InfiniteCanvas({
     () => new Map(waterfallItems.map((item) => [item.id, item.placeholderRatio])),
     [waterfallItems],
   );
-  // Nodes hidden by an active filter are also hidden in the graph view
-  // (design要点⑤), but every existing interaction (marquee, keyboard nav,
-  // drag, fitView bounds) keeps operating on the full node set — filtering
-  // is render-only, so B1–B3 mechanics are unchanged.
+  // 有筛选时被隐藏的节点在图视图里同样不渲染，但框选、键盘导航、拖拽、fitView 包围盒
+  // 仍基于完整节点集：筛选只影响渲染，交互语义不变（designs/2026-08-12-无限画布瀑布视图.md 的取舍条目）。
   const visibleWaterfallIds = useMemo(() => {
     if (!hasActiveFilter) return null;
     const ids = new Set<string>();
@@ -963,8 +1040,12 @@ export function InfiniteCanvas({
     [edges, visibleWaterfallIds],
   );
 
+  // ── 布局持久化 ────────────────────────────────────────────────────────────────
+  /** 位置/视口的防抖计时器与待写帧；600ms 的静默窗口与写入器默认延迟一致。 */
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingSave = useRef<CanvasLocalState | null>(null);
+  /** 串行保存：每帧写入都和产生它的历史检查点绑定；写入被拒时回滚到上一个已接受的检查点，
+   *  失败的写入不会变成可撤销的事实（409 冲突由写入器自己重读重试一次）。 */
   const saverRef = useRef<CanvasCheckpointSaver<CanvasLocalState> | null>(null);
   if (!saverRef.current) {
     saverRef.current = new CanvasCheckpointSaver(
@@ -983,6 +1064,7 @@ export function InfiniteCanvas({
       },
     );
   }
+  /** 立刻把待写的帧交给保存器；卸载与切换剧集前调用，避免防抖窗口内的改动丢失。 */
   const flushPersist = useCallback(() => {
     clearTimeout(saveTimer.current);
     saveTimer.current = undefined;
@@ -990,6 +1072,7 @@ export function InfiniteCanvas({
     pendingSave.current = null;
     if (pending) void saverRef.current?.enqueue(pending);
   }, []);
+  /** 记录一帧待保存状态并重置防抖计时；连续拖拽期间只写最后一帧。 */
   const persist = useCallback(
     (state: CanvasLocalState) => {
       pendingSave.current = state;
@@ -999,25 +1082,34 @@ export function InfiniteCanvas({
     [flushPersist],
   );
 
+  // ── 指针交互状态 ───────────────────────────────────────────────────────────────
+  /** 正在拉连线的源节点 id；非 null 时画跟随指针的预览线。 */
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
+  /** 拉线预览线的终点（世界坐标）。 */
   const [pointer, setPointer] = useState<XY | null>(null);
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const [shortcutOpen, setShortcutOpen] = useState(false);
+  /** 框选矩形（世界坐标的两个对角）；非 null 时渲染选框。 */
   const [marquee, setMarquee] = useState<{ a: XY; b: XY } | null>(null);
   const [lightbox, setLightbox] = useState<CanvasLightboxItem | null>(null);
+  /** 指针下的连线落点（节点 id）；放 pointerup 时读，所以放 ref 不进 state。 */
   const inputTargetRef = useRef<string | null>(null);
+  /** 连线落点的合法性三态：合法/非法/未判定，非法时带原因文案。 */
   const [connectTarget, setConnectTarget] = useState<{
     id: string;
     valid: boolean;
     reason: ReturnType<typeof invalidConnectReason>;
   } | null>(null);
+  /** 拖线落到空白处弹出的「建关联节点」菜单及其锚点（`screen` 是表面内坐标，用于定位菜单）。 */
   const [createMenu, setCreateMenu] = useState<{
     sourceId: string;
     point: XY;
     screen: XY;
   } | null>(null);
+  /** 当前进行中的指针会话（拖拽/平移/连线）；同一时刻只允许一个。 */
   const activePointerSession = useRef<DisposeCanvasPointerSession | null>(null);
 
+  /** 卸载清理：结束进行中的指针会话，并把位置与偏好两份待写数据都刷出去。 */
   useEffect(
     () => () => {
       activePointerSession.current?.();
@@ -1028,6 +1120,7 @@ export function InfiniteCanvas({
     [flushPersist],
   );
 
+  /** 开一次指针会话；新会话会先结束旧的（重复按下不会留下两个监听）。 */
   const beginPointerSession = (
     event: React.PointerEvent<HTMLElement>,
     handlers: {
@@ -1056,16 +1149,18 @@ export function InfiniteCanvas({
     activePointerSession.current = dispose;
   };
 
+  /** 记录一帧「视口变化」并持久化（缩放按钮、fitView 等离散操作走这里）。 */
   const setAndPersistView = (next: ViewState) => {
     const state = recordLocalState(localState(), localState({ ...saved, ...overrides }, next));
     persist(state);
   };
 
+  /** 空白处按下：左键平移画布；Shift+左键改画框选，判据是位移是否超过点击阈值。 */
   const startPan = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || !e.isPrimary) return;
     setCreateMenu(null);
     setContextMenu(null);
-    // Shift-drag on empty space draws a marquee selection instead of panning.
+    // Shift+拖拽画框选，不平移。
     if (e.shiftKey) {
       const start = screenToWorld(e.clientX, e.clientY);
       const beforeSelection = localState();
@@ -1103,11 +1198,14 @@ export function InfiniteCanvas({
     let panMoved = false;
     let last = base;
     let frame = 0;
+    // 平移期间直接写 transform、按帧合并：每帧触发 setView 会让整棵节点树（每张卡片带媒体预览）
+    // 每帧重渲染一次。React 状态只在 pointerup 提交一帧。
     const paint = () => {
       frame = 0;
       const el = transformRef.current;
       if (el) el.style.transform = `translate(${last.x}px, ${last.y}px) scale(${last.scale})`;
     };
+    /** 收尾：撤销未执行的帧，把最终视口写入历史与持久化；没超过阈值时视为点击空白，清空选择。 */
     const finishPan = () => {
       if (frame) cancelAnimationFrame(frame);
       const state = recordLocalState(
@@ -1135,6 +1233,7 @@ export function InfiniteCanvas({
     });
   };
 
+  /** 节点的包围盒（位置 + 当前比例下的几何），供吸附与命中判断使用，单位 px。 */
   const boundsAt = (node: CanvasNode, position: XY): NodeBounds => {
     const dimensions = nodeDimensions(node, ratio);
     return {
@@ -1146,6 +1245,11 @@ export function InfiniteCanvas({
     };
   };
 
+  /**
+   * 节点按下：超过 `NODE_CLICK_MOVE_THRESHOLD` 才算拖拽，否则在 pointerup 时按点击处理。
+   * 拖拽要处理三件事——多选整组位移、语义吸附、以及拖到别的节点上时建连线；
+   * 点是按钮/输入框等控件时直接放行，让控件拿到事件（内容不可拖）。
+   */
   const startDrag = (e: React.PointerEvent<HTMLDivElement>, id: string) => {
     e.stopPropagation();
     if (e.button !== 0 || !e.isPrimary) return;
@@ -1155,16 +1259,18 @@ export function InfiniteCanvas({
     if (control && control !== e.currentTarget) return;
     setCreateMenu(null);
     const modifier = e.shiftKey || e.metaKey || e.ctrlKey;
-    // Drag the whole current selection if the grabbed node is part of it.
+    // 抓住的是当前多选里的一员就整组拖动；带修饰键时只切换这一张的选中态。
     const group = !modifier && selected.has(id) && selected.size > 1 ? [...selected] : [id];
     const startScreen = { x: e.clientX, y: e.clientY };
     const startWorld = screenToWorld(e.clientX, e.clientY);
     const origins = new Map(group.map((nid) => [nid, posOf(nid)]));
     const latest = new Map(origins);
     const beforeDrag = localState();
+    /** 只有单节点拖拽才吸附：多选整组位移时吸附会把相对位置拽散。 */
     const snapEligible = group.length === 1;
     let lastScreen = startScreen;
     let moved = false;
+    /** 未超过阈值：按点击处理（带修饰键则切换该节点选中态，否则单选它）。 */
     const finishClick = () => {
       setClosedInspector(null);
       if (modifier) {
@@ -1176,6 +1282,8 @@ export function InfiniteCanvas({
       }
       recordLocalState(beforeDrag, localState(undefined, undefined, new Set([id])));
     };
+    /** 拖拽收尾：先落位置，再看落点是否压在别的节点上——压上了就试着建连线，
+      建不成（方向非法）时把原因显示出来，位置改动照常保留。 */
     const finishDrag = () => {
       if (!moved) {
         finishClick();
@@ -1237,13 +1345,18 @@ export function InfiniteCanvas({
       onCancel: () => {
         setSnapGuides([]);
         if (moved) {
-          // Restore original positions without creating a history entry.
+          // 指针被系统抢走（如触控手势）时只回滚位置，不写历史。
           setOverrides(beforeDrag.positions);
         }
       },
     });
   };
 
+  /**
+   * 输出端口按下：拉一条到目标的连线；落点为空时弹「建关联节点」菜单。
+   * 采样点只保留最近 4 个，交给 `resolveEndpointBinding` 按指针速度决定预览线端点：
+   * 拖得快且没按 Alt 时吸附到目标端口中心，否则停在指针位置。
+   */
   const startConnect = (e: React.PointerEvent<HTMLButtonElement>, id: string) => {
     e.stopPropagation();
     if (e.button !== 0 || !e.isPrimary) return;
@@ -1332,6 +1445,7 @@ export function InfiniteCanvas({
     });
   };
 
+  /** 右键菜单开着时监听「点外面」与 Esc：用捕获阶段，任何子元素上的 stopPropagation 都拦不住。 */
   useEffect(() => {
     if (!contextMenu) return;
     contextMenuRef.current?.focus();
@@ -1351,6 +1465,7 @@ export function InfiniteCanvas({
       document.removeEventListener("keydown", key, true);
     };
   }, [contextMenu]);
+  /** 滚轮缩放处理放在 ref 里：`bindCanvasWheel` 只在视图模式变化时重挂监听，回调总能读到最新实现。 */
   const wheelHandlerRef = useRef<(event: WheelEvent) => void>(() => {});
   wheelHandlerRef.current = (event) => {
     const rect = surfaceRef.current?.getBoundingClientRect();
@@ -1361,13 +1476,16 @@ export function InfiniteCanvas({
       { x: event.clientX - rect.left, y: event.clientY - rect.top },
       wheelZoomFactor(event.deltaY, event.deltaMode, rect.height),
     );
+    // mergeKey 让一串滚轮事件在历史里合成一步，撤销时不会一格一格退。
     const state = recordLocalState(localState(), localState(undefined, next), "viewport:wheel");
     persist(state);
   };
+  /** 只在图视图挂滚轮监听：瀑布视图要保留原生页面滚动。 */
   useEffect(() => {
     if (viewPrefs.mode !== "graph" || !surfaceRef.current) return;
     return bindCanvasWheel(surfaceRef.current, (event) => wheelHandlerRef.current(event));
   }, [viewPrefs.mode]);
+  /** 贴合当前渲染的节点（含筛选后的可见集）；量不到表面尺寸时按 800×600 兜底。 */
   const fitView = () => {
     const rect = surfaceRef.current?.getBoundingClientRect();
     setAndPersistView(
@@ -1378,6 +1496,7 @@ export function InfiniteCanvas({
       ),
     );
   };
+  /** 以视口中心为锚点缩放（工具栏的 +/−、100% 按钮）。 */
   const zoomCenter = (factor: number) => {
     const rect = surfaceRef.current?.getBoundingClientRect();
     if (rect)
@@ -1386,16 +1505,18 @@ export function InfiniteCanvas({
       );
   };
 
-  /* ── auto-layout: switch arrangement / tidy ──────────────────────────── */
+  // ── 自动布局：切换排布方式 / 整理 ─────────────────────────────────────────────────────
+  /** 切换 type/scene 排布并立即落位：`overrides` 优先级高于服务端位置，所以排布当场可见。 */
   const arrange = (mode: LayoutMode) => {
     setLayoutMode(mode);
     const pos = computeAutoLayout(nodes, edges, ratio, mode, promoMode);
-    setOverrides(pos); // overrides win over saved → the arrangement shows at once
+    setOverrides(pos);
     const state = recordLocalState(localState(), localState({ ...saved, ...pos }));
     persist(state);
   };
 
-  /* ── actions ──────────────────────────────────────────────────────────── */
+  // ── 动作：画布上全部 mutation 的 owner ────────────────────────────────────────────
+  /** 业务写入成功后的统一失效：三个画布查询 + 任务提交查询（含任务列表）。 */
   const invalidate = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ["canvas-storyboards", projectId, episodeId] });
     queryClient.invalidateQueries({ queryKey: ["canvas-assets", projectId, episodeId] });
@@ -1403,6 +1524,7 @@ export function InfiniteCanvas({
     invalidateTaskSubmissionQueries(queryClient, projectId);
   }, [projectId, episodeId, queryClient]);
 
+  /** 保存检查器编辑：按节点类型 PATCH 对应的业务行；分镜只写 `visualPrompt`，轨道只写 `prompt`。 */
   const savePrompt = useMutation({
     mutationFn: (input: { node: CanvasNode; prompt: string; name: string }) => {
       const { node, prompt, name } = input;
@@ -1440,6 +1562,7 @@ export function InfiniteCanvas({
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
+  /** 提交单个节点的生成：先把检查器草稿落盘（保证生成用的是最新提示词），再按类型走对应 route。 */
   const generateOne = useCallback(
     async (node: CanvasNode) => {
       if (!canGenerateCanvasNode(node)) return;
@@ -1458,7 +1581,7 @@ export function InfiniteCanvas({
           method: "POST",
           json: { trackIds: [node.refId], model: nodeModels[node.id] ?? null },
         });
-      // 视听创作方案: operation and resource node generation
+      // 视听创作方案：operation 与 resource 节点各有自己的提交入口
       if (node.kind === "operation") {
         if (node.hasNativeAudio) {
           return api(`/api/projects/${projectId}/operations/native-av`, {
@@ -1500,11 +1623,13 @@ export function InfiniteCanvas({
     [projectId, nodeModels, savePrompt.mutateAsync],
   );
 
+  /** 单节点生成；`onSuccess` 失效查询，失败把服务端 code 翻成文案。 */
   const generate = useMutation({
     mutationFn: generateOne,
     onSuccess: invalidate,
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
+  /** 批量生成：串行提交，只把第一个失败抛给错误条，其余失败不阻塞后续节点（见 `runSelectedGeneration`）。 */
   const generateSelected = useMutation({
     mutationFn: async () => {
       const failures = await runSelectedGeneration(
@@ -1519,14 +1644,12 @@ export function InfiniteCanvas({
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
-  // A node already carries a result when it has generated media (a track's
-  // result is specifically a video; the image fallback is just its first frame).
+  // 判断「已有产物」：轨道要求真有了视频（分镜图只是兜底首帧），其余节点有媒体 src 即算。
   const nodeHasResult = (node: CanvasNode) =>
     node.kind === "track" ? node.media.kind === "video" && !!node.media.src : !!node.media.src;
-  // Regenerating over an existing result overwrites good content — confirm
-  // first, matching the delete guard. A first-time generation runs straight
-  // through.
+  // 覆盖已有产物前先确认，和删除守卫同一口径；首次生成直接提交。
   const regenerateFlow = resolveRegenerateFlow(undefined);
+  /** 单节点生成的统一入口：不可生成、已有活动任务或正在提交时直接忽略。 */
   const runGenerate = async (node: CanvasNode) => {
     if (
       !canGenerateCanvasNode(node) ||
@@ -1542,12 +1665,14 @@ export function InfiniteCanvas({
       return;
     generate.mutate(node);
   };
+  /** 批量生成入口：只要有一张会被覆盖就先确认一次。 */
   const runGenerateSelected = async () => {
     const overwrites = selectedGeneratableNodes.some(nodeHasResult);
     if (overwrites && !(await confirm(t.regenerateConfirm))) return;
     generateSelected.mutate();
   };
 
+  /** 生成提示词：请求体只加写作模型，模板、风格与参考闭包都在服务端，画布不持有模板。 */
   const generatePrompt = useMutation({
     mutationFn: async (node: CanvasNode) => {
       const request = buildPromptGenerationRequest(projectId, node);
@@ -1574,6 +1699,7 @@ export function InfiniteCanvas({
     generatePrompt.mutate(node);
   };
 
+  /** 分镜配音（TTS）：入参是分镜行 id，服务端按 `tts_generation` 建任务。 */
   const generateAudio = useMutation({
     mutationFn: (storyboardRefId: string) =>
       api(`/api/projects/${projectId}/storyboards/tts`, {
@@ -1584,6 +1710,7 @@ export function InfiniteCanvas({
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
+  /** 选中一张图片候选（资产/衍生/分镜共用同一 PATCH）；成功顺手清掉旧错误条。 */
   const selectMediaCandidate = useMutation({
     mutationFn: (candidateId: string) =>
       api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
@@ -1594,6 +1721,7 @@ export function InfiniteCanvas({
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
+  /** 选中视频候选：写在轨道行的 `selectedCandidateId` 上，与图片候选的入口不同。 */
   const selectVideoCandidate = useMutation({
     mutationFn: (input: { trackId: string; candidateId: string }) =>
       api(`/api/projects/${projectId}/tracks/${input.trackId}`, {
@@ -1607,6 +1735,7 @@ export function InfiniteCanvas({
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
+  /** 指令改图（图生图）：只对已有图片产物的资产/衍生/分镜开放，模型取该节点选的生成模型。 */
   const editImage = useMutation({
     mutationFn: (input: { kind: NodeKind; id: string; instruction: string }) =>
       api(`/api/projects/${projectId}/canvas/edit`, {
@@ -1624,8 +1753,9 @@ export function InfiniteCanvas({
     onSuccess: invalidate,
   });
 
-  /* ── agent command bar: drive the project agent on the selection ──────── */
+  // ── Agent 命令条：对当前选中节点驱动项目 Agent ──────────────────────────────────────────
   const agentConversations = useAgentConversations(projectId, 1);
+  /** 本轮对话的会话 id；取消时要带着它发 DELETE，服务端据此停掉正确的 turn。 */
   const agentRunningSessionIdRef = useRef<string | null>(null);
   const agentChat = useChat({
     transport: new DefaultChatTransport({ api: `/api/projects/${projectId}/agent/stream` }),
@@ -1639,6 +1769,7 @@ export function InfiniteCanvas({
       agentRunningSessionIdRef.current = null;
     },
   });
+  /** 取消：先请服务端停掉该会话的 turn，再停本地流；顺序反了服务端会继续跑到结束。 */
   const cancelAgentTurn = useCallback(() => {
     const sessionId = agentRunningSessionIdRef.current;
     if (sessionId) {
@@ -1653,11 +1784,11 @@ export function InfiniteCanvas({
   const [agentStarting, setAgentStarting] = useState(false);
   const agentBusy =
     agentStarting || agentChat.status === "submitted" || agentChat.status === "streaming";
+  /** 把画布上下文（剧集 + 选中节点）拼进用户消息，让共享的项目 Agent 知道要改哪些节点；
+   *  会话 id 由 `ensureActiveSession` 保证存在，提交与取消都必须带上它。 */
   const askAgent = async () => {
     const text = agentInput.trim();
     if (!text || agentBusy) return;
-    // Give the shared project agent the canvas context so it targets the right
-    // episode and the nodes the user has selected.
     const ctx: string[] = [`episode ${episodeId}`];
     if (selected.size > 0) {
       ctx.push(
@@ -1693,6 +1824,7 @@ export function InfiniteCanvas({
     .map((part) => part.text)
     .join("");
 
+  /** 新建资产：失败走全局反馈条（`mergeKey` 去重，连续重试只留一条）。 */
   const createAsset = useMutation({
     mutationFn: (input: { type: string; name: string; prompt: string }) =>
       api(`/api/projects/${projectId}/assets`, {
@@ -1708,6 +1840,7 @@ export function InfiniteCanvas({
     },
   });
 
+  /** 新建一行分镜；服务端落库后立即把它投到视频轨，画布只需失效查询。 */
   const createStoryboard = useMutation({
     mutationFn: () =>
       api(`/api/projects/${projectId}/storyboards`, {
@@ -1723,6 +1856,10 @@ export function InfiniteCanvas({
     },
   });
 
+  /**
+   * 从拖线落点建新节点：服务端在一个事务里写业务行、join 行与画布位置，并回传本次新增的位置表。
+   * 这里直接把位置并入 `overrides`，不等 refetch，新节点立刻出现在落点而不是自动布局的位置。
+   */
   const createConnectedNode = useMutation({
     mutationFn: (input: {
       sourceId: string;
@@ -1756,6 +1893,7 @@ export function InfiniteCanvas({
     },
   });
 
+  /** 从基础资产派生一张变体（衍生资产），参考图由服务端沿用基资产。 */
   const addDerived = useMutation({
     mutationFn: (input: { baseId: string; kind: string; name: string; prompt: string }) =>
       api(`/api/projects/${projectId}/assets/${input.baseId}/derive`, {
@@ -1765,6 +1903,7 @@ export function InfiniteCanvas({
     onSuccess: invalidate,
   });
 
+  /** 把变体的参考图重新同步回基资产当前版本（基资产换图后变体不会自动跟）。 */
   const resyncVariation = useMutation({
     mutationFn: (derivedRefId: string) =>
       api(`/api/projects/${projectId}/assets/derived/${derivedRefId}`, {
@@ -1774,24 +1913,31 @@ export function InfiniteCanvas({
     onSuccess: invalidate,
   });
 
+  /** 把变体提升为独立的基础资产。 */
   const promoteVariation = useMutation({
     mutationFn: (derivedRefId: string) =>
       api(`/api/projects/${projectId}/assets/derived/${derivedRefId}/promote`, { method: "POST" }),
     onSuccess: invalidate,
   });
 
+  /** 建关联：body 由 `connectionPayload` 生成，方向合法性在调用前已判定。 */
   const link = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
       api(`/api/projects/${projectId}/canvas/link`, { method: "POST", json: body }),
     onSuccess: invalidate,
   });
 
+  /** 删关联：同一个 route 的 DELETE。 */
   const unlink = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
       api(`/api/projects/${projectId}/canvas/link`, { method: "DELETE", json: body }),
     onSuccess: invalidate,
   });
 
+  /**
+   * 删除节点：没有批量入口，只能逐个 DELETE（服务端各自连带清 join 行与候选、先取消活动任务）；
+   * 中途失败会停在失败的那个节点，剩余选中保留给用户重试。
+   */
   const deleteNodes = useMutation({
     mutationFn: async (ids: string[]) => {
       for (const id of ids) {
@@ -1812,10 +1958,11 @@ export function InfiniteCanvas({
       useFeedbackStore
         .getState()
         .notify({ tone: "error", message, mergeKey: "canvas-delete-nodes" });
-      // Keep remaining selection so the user can retry on failed items.
+      // 保留剩余选中，用户可以直接重试失败的那些。
     },
   });
 
+  /** 删除入口（工具栏/右键/Delete 键共用）：先确认，再逐个删。 */
   const removeSelected = useCallback(async () => {
     if (selected.size === 0) return;
     if (
@@ -1838,6 +1985,7 @@ export function InfiniteCanvas({
     t.selectedCount,
   ]);
 
+  /** 试建一条连线：方向非法（`connectionPayload` 返回 null）时返回 false，由调用方解释原因。 */
   function tryLink(fromId: string, toId: string): boolean {
     const from = nodeById.get(fromId);
     const to = nodeById.get(toId);
@@ -1848,12 +1996,14 @@ export function InfiniteCanvas({
     return true;
   }
 
+  /** 撤销：从本地栈取上一帧，落到实时状态并持久化（只回放位置/视口/选择）。 */
   const undoCanvas = useCallback(() => {
     const state = historyRef.current?.undo();
     if (!state) return;
     applyLocalState(state);
     persist(state);
   }, [applyLocalState, persist]);
+  /** 重做：本地栈里的下一帧。 */
   const redoCanvas = useCallback(() => {
     const state = historyRef.current?.redo();
     if (!state) return;
@@ -1861,10 +2011,9 @@ export function InfiniteCanvas({
     persist(state);
   }, [applyLocalState, persist]);
 
-  // Canvas-local undo/redo never synthesizes an inverse for business writes.
-  // Delete/Backspace continues to dispatch the confirmed server command.
-  // One owner handles all canvas shortcuts. Editable controls keep native
-  // keyboard behavior.
+  // ── 键盘快捷键 ────────────────────────────────────────────────────────────────
+  // 本地撤销/重做不给业务写入造逆操作；Delete/Backspace 仍走确认后的服务端删除。
+  // 画布快捷键只有这一个 owner；输入类控件保留浏览器原生按键行为（先判 tag 再处理）。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && createMenu) {
@@ -1906,6 +2055,7 @@ export function InfiniteCanvas({
         ArrowRight: "right",
       };
       const direction = directions[e.key];
+      // 方向键只在单选时移动选中：多个选中时不知道该以谁为基准。
       if (direction && selected.size === 1) {
         const currentId = selectedList[0];
         const currentNode = currentId ? nodeById.get(currentId) : undefined;
@@ -1936,6 +2086,7 @@ export function InfiniteCanvas({
         }
         return;
       }
+      // Tab / Shift+Tab 在单节点的成功候选之间循环，循环即「切换选中产物」。
       if (e.key === "Tab" && soleNode) {
         const candidates = (soleNode.candidates ?? []).filter(
           (candidate) => candidate.state === "succeeded" && !!candidate.filePath,
@@ -1976,6 +2127,8 @@ export function InfiniteCanvas({
     undoCanvas,
   ]);
 
+  // ── 端口锚点与按钮状态 ────────────────────────────────────────────────────────────
+  /** 节点左侧输入端口的中点（世界坐标）；节点缺失时按项目画幅估算，保证连线不跳。 */
   const inputAnchor = (id: string): XY => {
     const p = posOf(id);
     const node = nodeById.get(id);
@@ -1984,6 +2137,7 @@ export function InfiniteCanvas({
       : canvasNodeDimensions({ previewRatio: ratio, projectRatio: ratio });
     return { x: p.x, y: p.y + dimensions.height / 2 };
   };
+  /** 节点右侧输出端口的中点（世界坐标）。 */
   const outputAnchor = (id: string): XY => {
     const p = posOf(id);
     const node = nodeById.get(id);
@@ -1992,6 +2146,7 @@ export function InfiniteCanvas({
       : canvasNodeDimensions({ previewRatio: ratio, projectRatio: ratio });
     return { x: p.x + dimensions.width, y: p.y + dimensions.height / 2 };
   };
+  /** 任一画布 mutation 在途即算忙：忙碌期间禁用会重复提交的按钮。 */
   const busy =
     generate.isPending ||
     generateSelected.isPending ||
@@ -2019,6 +2174,7 @@ export function InfiniteCanvas({
       const node = nodeById.get(id);
       return node ? isNodeGenerationTaskActive(taskRows, node) : false;
     });
+  /** 批量生成按钮的状态：可生成集合为空但有活动任务时显示「生成中」而不是禁用灰。 */
   const selectedGenerateState = taskButtonState({
     label: `${t.generateSelected} (${selectedGeneratableNodes.length})`,
     activeLabel: t.generating,
@@ -2027,35 +2183,38 @@ export function InfiniteCanvas({
     disabled: selectedGeneratableNodes.length === 0,
   });
 
-  // Variation counts per base asset, for the node badge.
+  // 每个基础资产的变体数，用于节点上的 ◇ 角标。
   const variationCount = new Map<string, number>();
   for (const n of nodes) {
     if (n.kind === "derived" && n.baseAssetId)
       variationCount.set(n.baseAssetId, (variationCount.get(n.baseAssetId) ?? 0) + 1);
   }
 
-  // Only removable association edges appear in the inspector's unlink list;
-  // structural base→variation edges are managed by deleting the variation.
+  // 检查器的解绑列表只放可移除的关联边；结构性的「基础资产 → 变体」边靠删变体消失。
   const nodeEdges = soleNode
     ? edges.filter(
         (e) => e.kind !== "asset_variation" && (e.from === soleNode.id || e.to === soleNode.id),
       )
     : [];
 
-  /* ── waterfall card wiring: every write still goes through the existing
-   * mutations above (D-030) — CanvasCard/CanvasWaterfallView only ever see
-   * typed callbacks, never a mutation or `@/lib/api` call directly. ────── */
+  // ── 瀑布卡片接线 ───────────────────────────────────────────────────────────────
+  // 卡片与瀑布组件的写入一律经上面这些 mutation：它们只拿到 typed callback，
+  // 不持有 mutation，也不直接调 API。
+  /** 供写入器裁剪媒体比例用：当前仍在用的 src 集合。 */
   useEffect(() => {
     liveMediaSrcKeysRef.current = nodes
       .map((n) => n.media.src)
       .filter((src): src is string => !!src);
   }, [nodes]);
 
+  /** 取卡片媒体的 src；没有产物时返回 null，卡片改用占位比例。 */
   const srcOf = useCallback((id: string) => nodeById.get(id)?.media.src ?? null, [nodeById]);
+  /** 未学到比例前的占位「高/宽」；投影里没有该 id 时退回 9/16。 */
   const placeholderRatioOf = useCallback(
     (id: string) => placeholderRatioById.get(id) ?? 9 / 16,
     [placeholderRatioById],
   );
+  /** 把画布节点收成卡片契约；promo 模式下轨道额外带交付画幅角标数据。 */
   const cardDataOf = useCallback(
     (id: string): CanvasCardData | undefined => {
       const node = nodeById.get(id);
@@ -2077,11 +2236,12 @@ export function InfiniteCanvas({
     },
     [nodeById, promoMode, ratio, reuseCountById],
   );
+  /** 卡片主按钮的状态文案：按节点类型选标签，活动态与提交态来自任务表与 mutation。 */
   const primaryOf = useCallback(
     (id: string) => {
       const node = nodeById.get(id);
       if (!node) return { busy: false, disabled: true, label: "" };
-      // 视听创作方案 node labels
+      // 视听创作方案的节点各有自己的动词（生成操作 / 准备素材 / 跑门禁）
       if (node.kind === "operation") {
         return taskButtonState({
           label: node.hasNativeAudio ? t.generateNativeAV : t.generateOperation,
@@ -2116,6 +2276,7 @@ export function InfiniteCanvas({
     },
     [nodeById, taskRows, generate.isPending, t],
   );
+  /** 瀑布里点卡片：与图视图同一套选择语义（带修饰键切换、否则单选），并记入本地历史。 */
   const handleWaterfallSelect = useCallback(
     (id: string, modifiers: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => {
       const modified = modifiers.shiftKey || modifiers.metaKey || modifiers.ctrlKey;
@@ -2131,6 +2292,7 @@ export function InfiniteCanvas({
     },
     [selected, localState, recordLocalState],
   );
+  /** 打开放大预览：没有媒体 src 的节点不响应；比例用节点自己的预览画框比例。 */
   const handleWaterfallPreview = useCallback(
     (id: string) => {
       const node = nodeById.get(id);
@@ -2143,7 +2305,9 @@ export function InfiniteCanvas({
     },
     [nodeById, ratio],
   );
+  /** 瀑布视图里打开的连接选择器所属节点；非 null 时左下角浮出候选列表。 */
   const [connectPickerFor, setConnectPickerFor] = useState<string | null>(null);
+  /** 瀑布卡片上的删除：与键盘删除同一入口，每次都要确认（只删这一张）。 */
   const deleteWaterfallCard = useCallback(
     async (id: string) => {
       if (
@@ -2167,6 +2331,7 @@ export function InfiniteCanvas({
     ],
   );
 
+  /** 不加筛选的全量分组，只为给筛选器提供场次候选与计数（筛选结果本身不参与）。 */
   const allWaterfallGroups = useMemo(
     () =>
       groupWaterfallItems(waterfallItems, waterfallEdges, {
@@ -2186,7 +2351,7 @@ export function InfiniteCanvas({
     { kind: "derived", label: t.canvasKindDerived },
     { kind: "storyboard", label: t.canvasKindStoryboard },
     { kind: "track", label: t.canvasKindTrack },
-    // 视听创作方案 node kind filters (T-E06-F01-036)
+    // 视听创作方案的类型筛选项
     { kind: "resource", label: t.canvasKindResource },
     { kind: "operation", label: t.canvasKindOperation },
     { kind: "gate", label: t.canvasKindGate },
@@ -2194,6 +2359,7 @@ export function InfiniteCanvas({
     { kind: "note", label: t.canvasKindNote },
   ];
 
+  /** 工具栏「整理」：瀑布视图清掉筛选并恢复默认密度，图视图重排当前布局模式。 */
   const onToolbarTidy = () => {
     if (viewPrefs.mode === "waterfall") {
       setFilterScenes(null);
@@ -2205,6 +2371,7 @@ export function InfiniteCanvas({
       arrange(layoutMode);
     }
   };
+  /** 工具栏「适配」：瀑布视图靠换 key 重置内部滚动与测量，图视图走 fitView。 */
   const onToolbarFit = () => {
     if (viewPrefs.mode === "waterfall") {
       setWaterfallResetKey((value) => value + 1);
@@ -2213,9 +2380,7 @@ export function InfiniteCanvas({
     }
   };
 
-  // Relation highlight is shared by both views (D-012): a hovered or
-  // selected node's direct upstream/downstream lights up, everything else
-  // stays dimmed. Selection takes priority over hover.
+  // 关系高亮两个视图共用（D-012）：悬停或选中节点的直接上下游点亮，其余压暗；选中优先于悬停。
   const graphFocusIds = selected.size > 0 ? selectedList : hoveredId ? [hoveredId] : [];
   const graphHighlight = useMemo(
     () => relationHighlight(waterfallEdges, graphFocusIds),
@@ -2374,7 +2539,7 @@ export function InfiniteCanvas({
                 </p>
               )}
 
-              {/* pannable surface */}
+              {/* 可平移表面：空白处按下即平移，轨迹由 startPan 承担 */}
               <div
                 ref={surfaceRef}
                 className="h-full w-full touch-none cursor-grab overscroll-none active:cursor-grabbing"
@@ -2430,7 +2595,7 @@ export function InfiniteCanvas({
                       </div>
                     </div>
                   )}
-                  {/* edges */}
+                  {/* 连线层：与节点同在 transform 层里，缩放平移自动跟随 */}
                   <svg
                     className="pointer-events-none absolute left-0 top-0 overflow-visible"
                     width={1}
@@ -2485,7 +2650,7 @@ export function InfiniteCanvas({
                   </svg>
                   <CanvasSnapGuides guides={snapGuides} />
 
-                  {/* marquee */}
+                  {/* 框选矩形（Shift+拖拽） */}
                   {marquee && (
                     <div
                       className="pointer-events-none absolute border border-accent bg-accent-soft"
@@ -2498,7 +2663,7 @@ export function InfiniteCanvas({
                     />
                   )}
 
-                  {/* nodes */}
+                  {/* 节点层 */}
                   {graphNodes.map((node) => {
                     const p = posOf(node.id);
                     const isSel = selected.has(node.id);
@@ -2899,7 +3064,7 @@ export function InfiniteCanvas({
           />
         )}
 
-        {/* inspector */}
+        {/* 检查器层 */}
         {soleNode && closedInspector !== soleNode.id && (
           <CanvasInspectorPanel width={viewPrefs.inspectorWidth} onWidthChange={setInspectorWidth}>
             <Inspector
@@ -2985,7 +3150,7 @@ export function InfiniteCanvas({
         )}
       </div>
 
-      {/* agent command bar — acts on the current selection */}
+      {/* Agent 命令条：对当前选中节点说话 */}
       <div className="absolute bottom-3 left-3 z-20 w-80 max-w-[calc(100%-1.5rem)]">
         {agentOpen && (lastAssistant || agentBusy) && (
           <div className="result-surface result-content mb-1 max-h-48 overflow-y-auto rounded-xl border border-line p-2 text-11 shadow-menu">
@@ -3038,7 +3203,9 @@ export function InfiniteCanvas({
         </div>
       </div>
 
-      {/* media lightbox */}
+      {/*
+        媒体灯箱：遮罩层独占点击区（关掉预览），媒体本身不套按钮。
+      */}
       {lightbox && (
         <div className="absolute inset-0 z-40 flex items-center justify-center p-8">
           {/* §2.5 / D-007：媒体放大预览遮罩用登记的 --mal-overlay-lightbox（两模式同值），
@@ -3066,6 +3233,7 @@ export function InfiniteCanvas({
   );
 }
 
+/** 把媒体候选按 `目标类型:目标 id:媒体类型` 分桶；节点投影按同一 key 取自己那组候选。 */
 function groupMediaCandidates(candidates: MediaCandidate[]) {
   const map = new Map<string, MediaCandidate[]>();
   for (const candidate of candidates) {
@@ -3076,12 +3244,14 @@ function groupMediaCandidates(candidates: MediaCandidate[]) {
   return map;
 }
 
+/** 画布视口：`x`/`y` 是世界原点在视口内的位置（px），`scale` 是缩放系数。 */
 interface ViewState {
   x: number;
   y: number;
   scale: number;
 }
 
+/** 右侧检查器面板：编辑单个节点的名字、提示词、模型，并触发该节点的生成/变体动作。 */
 function Inspector({
   draft,
   onDraft,
@@ -3188,8 +3358,7 @@ function Inspector({
   const [instruction, setInstruction] = useState("");
   const editableName = node.kind === "asset" || node.kind === "derived";
   const dirty = prompt !== node.prompt || (editableName && name !== node.name);
-  // Instruction edit (image-to-image) applies to image nodes that already have
-  // a result to refine.
+  // 指令改图（图生图）只对已有图片产物的图片类节点开放。
   const canEdit =
     (node.kind === "asset" || node.kind === "derived" || node.kind === "storyboard") &&
     node.media.kind === "image" &&
@@ -3511,6 +3680,7 @@ const colForKind = (kind: NodeKind): "left" | "mid" | "right" =>
 const trackAspectColumn = (node: CanvasNode): "landscape" | "portrait" =>
   node.kind === "track" && node.aspectRatio === "9:16" ? "portrait" : "landscape";
 
+/** 轨道的画幅解析梯子：轨道行自带的画幅 → 项目画幅 → 默认横画幅；非轨道节点返回 null。 */
 function canvasTrackAspect(
   node: Pick<CanvasNode, "kind" | "aspectRatio" | "aspectSource">,
   projectRatio: string,
@@ -3526,14 +3696,14 @@ function canvasTrackAspect(
   return { aspect: DEFAULT_VIDEO_RATIO, source: "default" };
 }
 
-/** indent of a variation node from its base asset's column */
+// ── 自动布局几何 ─────────────────────────────────────────────────────────────────
+/** 变体节点相对基础资产列向右缩进的像素数（px），让「基础 + 变体」看起来是一簇。 */
 const VAR_INDENT = 28;
 
 /**
- * Auto-layout positions. Variations always sit clustered directly under their
- * base asset (indented). "type" stacks each kind in its own column; "scene"
- * groups nodes into vertical bands per storyboard scene (assets and tracks
- * inherit the scene of the storyboard they connect to).
+ * 算出一张自动布局的位置表：变体始终缩进排在它基础资产的正下方（同一簇）。
+ * `type` 把每种类型放进自己的列；`scene` 按分镜场次切成纵向带，资产与轨道跟随它们所连分镜的场次。
+ * `promoMode` 时把竖屏轨单独分到第四列（见 `scopedLayout` 的 `splitTracks`）。
  */
 function computeAutoLayout(
   nodes: CanvasNode[],
@@ -3544,7 +3714,7 @@ function computeAutoLayout(
 ): Record<string, XY> {
   const pos: Record<string, XY> = {};
 
-  // Variations grouped by their base, preserving node (creation) order.
+  // 变体按基础资产分组，保持节点（即创建）顺序。
   const variationsByBase = new Map<string, CanvasNode[]>();
   for (const n of nodes) {
     if (n.kind === "derived" && n.baseAssetId) {
@@ -3555,7 +3725,7 @@ function computeAutoLayout(
   }
   const placed = new Set<string>();
 
-  // Place a base asset followed by its variations (indented); returns next y.
+  /** 放一个基础资产和它缩进的变体，返回这一簇之后的下一个 y。 */
   const placeAssetCluster = (base: CanvasNode, y: number): number => {
     pos[base.id] = { x: COL_X.left, y };
     placed.add(base.id);
@@ -3568,10 +3738,11 @@ function computeAutoLayout(
     return next;
   };
 
+  /** 在给定范围内排一遍：左列资产簇、中列分镜、右列轨道（promo 时竖屏轨另起一列），返回该范围的最大列高。 */
   const scopedLayout = (scope: CanvasNode[], top: number): number => {
     let leftY = top;
     for (const n of scope) if (n.kind === "asset") leftY = placeAssetCluster(n, leftY);
-    // variations whose base is absent from this scope, plus any other left node
+    // 基础资产不在本范围内的变体，以及其他散落的左列节点，按原顺序继续往下放
     for (const n of scope) {
       if (placed.has(n.id) || colForKind(n.kind) !== "left") continue;
       pos[n.id] = { x: COL_X.left + (n.kind === "derived" ? VAR_INDENT : 0), y: leftY };
@@ -3604,7 +3775,7 @@ function computeAutoLayout(
   }
 
   const sceneByNode = buildSceneMap(nodes, edges);
-  // Variations follow their base's scene so they stay in the same band.
+  // 变体跟随其基础资产的场次，保证同一簇落在同一条带里。
   for (const n of nodes) {
     if (n.kind === "derived" && n.baseAssetId) {
       const baseScene = sceneByNode.get(`as:${n.baseAssetId}`);
@@ -3620,8 +3791,7 @@ function computeAutoLayout(
   return pos;
 }
 
-/** Map each node to a scene number: storyboards by their own scene, assets and
- * tracks by the scene of the storyboard they connect to (else 0). */
+/** 给每个节点定一个场次号：分镜用自己的 `sceneNo`，资产与轨道跟随所连分镜的场次，取不到记 0。 */
 function buildSceneMap(nodes: CanvasNode[], edges: Edge[]): Map<string, number> {
   const sceneByNode = new Map<string, number>();
   const sbScene = new Map<string, number>();
@@ -3633,17 +3803,17 @@ function buildSceneMap(nodes: CanvasNode[], edges: Edge[]): Map<string, number> 
   }
   for (const e of edges) {
     if (e.kind === "storyboard_asset") {
-      const scene = sbScene.get(e.from); // from = storyboard, to = asset/derived
+      const scene = sbScene.get(e.from); // from = 分镜，to = 资产/衍生
       if (scene != null && !sceneByNode.has(e.to)) sceneByNode.set(e.to, scene);
     } else if (e.kind === "track_storyboard") {
-      const scene = sbScene.get(e.to); // from = track, to = storyboard
+      const scene = sbScene.get(e.to); // from = 轨道，to = 分镜
       if (scene != null && !sceneByNode.has(e.from)) sceneByNode.set(e.from, scene);
     }
   }
   return sceneByNode;
 }
 
-/** Variation types a derived asset can represent (mirrors the derive route). */
+/** 派生资产能表示的变体类别；与 `assets/[assetId]/derive` 的取值保持一致。 */
 const VARIATION_KINDS = [
   "outfit",
   "expression",
@@ -3655,9 +3825,10 @@ const VARIATION_KINDS = [
   "other",
 ] as const;
 
-/** Create a new variation of the selected base asset: pick a kind, name it,
- *  and optionally add a prompt note. The variation inherits the base image as
- *  its reference (server-side) so generation stays on-model. */
+/**
+ * 为基础资产建一张变体：选类别、填名字，可选补一句提示词备注。
+ * 变体的参考图由服务端沿用基础资产，生成时不会跑偏。
+ */
 function VariationCreator({
   count,
   busy,
@@ -3724,10 +3895,12 @@ function VariationCreator({
   );
 }
 
+/** 节点类型的小圆点色标，颜色映射来自 `canvasGraph.nodeKindColor`。 */
 function NodeKindDot({ kind }: { kind: NodeKind }) {
   return <span className={["h-2 w-2 shrink-0 rounded-full", nodeKindColor(kind)].join(" ")} />;
 }
 
+/** 拖线落到空白处弹出的建节点菜单：选类型（变体要多填名字与类别）后调 `onCreate`。 */
 function ConnectedNodeMenu({
   sourceTitle,
   options,
@@ -3842,6 +4015,7 @@ function ConnectedNodeMenu({
   );
 }
 
+/** 工具栏的「新建资产」下拉：类型、名字、提示词三项；名字为空则提交按钮禁用。 */
 function NewAssetButton({
   onCreate,
   disabled,
@@ -3905,6 +4079,10 @@ function NewAssetButton({
   );
 }
 
+/**
+ * 检查器连接列表显示用：把资产/衍生节点收成展示信息。
+ * 衍生资产没有自己的 `assetType`，按基础资产取；其他类型返回 null，调用方改显示标题。
+ */
 function resolveAssetConnectionDisplay(
   nodeId: string,
   nodeById: Map<string, CanvasNode>,

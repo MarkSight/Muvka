@@ -1,3 +1,16 @@
+/**
+ * 运行时宿主（`scripts/runtime-host.mjs`）的守卫：布局优先级、导航判定、实例复用与锁生命周期。
+ *
+ * 为什么这样断言：Data Root 优先级与导航判定是纯函数，直接给参数即可；实例复用、启动等待与
+ * 停进程要避开真进程与真网络，所以注入 `fetchImpl`/`spawnImpl`/`killImpl` 并手写 lock 文件，
+ * 只留判定逻辑。
+ * 守护的契约：`MARKARTLAND_DATA_DIR` 覆盖 bootstrap 配置里的 dataRoot；只有 origin 完全一致
+ * 才留在应用内，`file:` 与非法 URL 一律拒绝；复用只认能自证产品身份的锁；启动挑动态回环端口
+ * 且不打扰别的监听者；`MARKARTLAND_HOST` 设了才对外绑定，健康检查与浏览器 origin 始终是
+ * 127.0.0.1；停进程失败保留锁；以 `reused` 关窗口不碰别人的锁；导入本模块不注册全局崩溃处理器。
+ * 版本从根 `package.json` 读（不写死的理由见回归来源），用于伪装健康响应。
+ * 回归来源：docs/fixlog/20260812-runtime-host-test-version-drift.md。
+ */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -14,6 +27,7 @@ import {
   stopRuntime,
 } from "./runtime-host.mjs";
 
+/** 根清单里的版本号；bump 后 fixture 跟着走，避免硬编码导致复用判定误报。 */
 const PACKAGE_VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ).version;
@@ -241,7 +255,7 @@ test("spawn ENOENT is reported and releases the reserved runtime lock", async ()
   assert.equal(existsSync(layout.lockPath), false);
 });
 
-// 2026-09-24: opening twice is idempotent.
+// 2026-09-24：二次打开是幂等的，以下用例共用这套布局。
 function reuseLayout(prefix) {
   const root = mkdtempSync(join(tmpdir(), prefix));
   const dataRoot = join(root, "data");
@@ -249,6 +263,7 @@ function reuseLayout(prefix) {
   return resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: dataRoot } });
 }
 
+/** 造健康响应工厂；版本或 token 给别的值即可测「不复用」与「旧版本标 stale」。 */
 const healthy =
   (version = PACKAGE_VERSION, token = "trusted") =>
   async () =>
@@ -270,7 +285,7 @@ test("regression: a second launch waits for a starting first launch, then reuses
     sleep: async () => {
       waited += 1;
       if (waited === 2) {
-        // The first launch becomes healthy and writes its owned lock.
+        // 第一次启动这时才健康，并写下自己持有的锁。
         writeFileSync(
           layout.lockPath,
           JSON.stringify({

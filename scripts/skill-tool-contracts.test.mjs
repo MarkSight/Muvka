@@ -1,3 +1,16 @@
+/**
+ * 技能库工具契约的目录扫描守卫：SKILL.md 只能声明运行时可用的规范工具与调用写法。
+ *
+ * 为什么用源码文本断言：技能是模型运行时读的 Markdown，没有可调用的接口；而这里守的是
+ * 「文档里写了什么」——工具名拼错、残留已退役的工具名、示例写成多参数调用，都只有扫文本才能发现。
+ * 守护的契约：库内每个 SKILL.md 的 `allowed-tools` 只含规范工具名；不得出现已退役工具与旧调用名；
+ * 工具示例必须是一个对象参数；都要有 `## Runtime Tool Use` 分节（scenario-policies 例外）；
+ * `production_v1:keep` 的技能必须出现在 `dist/library` 且声明完整；`source-only` 的必须不在；
+ * scenario-policies 的策略技能 `allowed-tools` 必须为空并带 `## Rules`。
+ * 扫描对象是真实技能库目录（含 `dist` 副本），`dist` 不存在时相关用例跳过。
+ * 来源：docs/backlogs/2026-09-06-unified-creation/M-backlog.md（M-02）与
+ * docs/fixlog/20260729-skill-tool-contract-repair.md。
+ */
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
@@ -8,6 +21,7 @@ import { fileURLToPath } from "node:url";
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const libraryRoot = join(repoRoot, "packages", "skills", "library");
 const distLibraryRoot = join(repoRoot, "packages", "skills", "dist", "library");
+/** 运行时真实存在的工具名；新增工具要同时改这里与 agent 侧的工具注册。 */
 const canonicalTools = new Set([
   "read_project_state",
   "write_project_state",
@@ -21,8 +35,10 @@ const canonicalTools = new Set([
   "invoke_skill",
   "read_skill_resource",
 ]);
+/** 已退役的工具与调用名；这些名字一旦出现在技能文本里就算违规。 */
 const obsoletePattern =
   /\b(?:get_planData|get_novel_events|get_novel_text|get_script_content|get_flowData|add_flowData_storyboard|add_deriveAsset|set_planData_[A-Za-z0-9_]*|insert_script_to_sqlite|run_sub_agent_[A-Za-z0-9_{}]*|run_supervision_agent|deepRetrieve|generate_storyboard_images|set_plane|set_flowData)\b/g;
+/** 规范工具名列表，用于检查「调用示例只传一个对象参数」。 */
 const canonicalCallNames = [
   "read_project_state",
   "write_project_state",
@@ -37,6 +53,7 @@ const canonicalCallNames = [
   "read_skill_resource",
 ];
 
+/** 递归收集目录下所有 SKILL.md 的绝对路径。 */
 async function skillFiles(directory) {
   const files = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -47,14 +64,14 @@ async function skillFiles(directory) {
   return files;
 }
 
-/** Match the first YAML frontmatter block, tolerating leading comment lines. */
+/** 匹配第一个 YAML frontmatter 块，容忍正文前夹注释行。 */
 function parseFrontmatter(raw) {
-  // Match the first occurrence of ---...---, skipping any leading lines that
-  // start with # (e.g. # production_v1: keep).
+  // 取第一个 `---`…`---` 块，跳过以 `#` 开头的行（例如 `# production_v1: keep`）。
   const fm = raw.match(/(?:^|\n)(---\r?\n[\s\S]*?\r?\n---)/);
   return fm ? fm[1] : null;
 }
 
+/** 解析 frontmatter 里的 `allowed-tools` 数组；块缺失或没有该键直接断言失败。 */
 function parseAllowedTools(raw, path) {
   const block = parseFrontmatter(raw);
   assert.ok(block, `${path}: missing frontmatter`);
@@ -67,6 +84,7 @@ function parseAllowedTools(raw, path) {
     .filter(Boolean);
 }
 
+/** 按 key 取 frontmatter 的单行值；块缺失或键不存在返回 `undefined`。 */
 function parseFrontmatterValue(raw, key) {
   const block = parseFrontmatter(raw);
   if (!block) return undefined;
@@ -75,6 +93,7 @@ function parseFrontmatterValue(raw, key) {
   return match ? match[1].trim() : undefined;
 }
 
+/** 技能文本里是否带 `# production_v1: <value>` 标记行（可出现在文件任意位置）。 */
 function hasProductionV1Marker(raw, value) {
   return new RegExp(`^# production_v1:\\s*${value}\\s*$`, "m").test(raw);
 }
@@ -126,13 +145,11 @@ test("every built-in skill declares only canonical runtime tools", async () => {
   assert.deepEqual(errors, []);
 });
 
-// ---------------------------------------------------------------------------
-// M-02: production_v1 skill contracts
-// ---------------------------------------------------------------------------
+// ── M-02：production_v1 技能契约 ───────────────────────────────────────────────
 
 test("production_v1:keep skills exist in dist/library/ (build is up-to-date)", async () => {
   if (!existsSync(distLibraryRoot)) {
-    // No dist yet, skip
+    // 还没构建过 dist，跳过。
     return;
   }
 
@@ -171,8 +188,7 @@ test("production_v1:keep skills have appropriate allowed-tools and disable-model
     assert.ok(name, `${path}: production_v1:keep skill missing name`);
 
     const tools = parseAllowedTools(raw, path);
-    // Keep skills typically have limited tools — they should not be empty
-    // (scenario-workflows with invoke_skill is fine, but bare [] is unexpected for keep)
+    // keep 技能的工具通常收窄，但空数组是意外的——scenario-workflows 里给 invoke_skill 才算正常。
     if (tools.length === 0) {
       errors.push(`${path}: production_v1:keep skill has empty allowed-tools`);
     }
@@ -183,7 +199,7 @@ test("production_v1:keep skills have appropriate allowed-tools and disable-model
       }
     }
 
-    // Keep skills in scenario-workflows must disable model invocation
+    // scenario-workflows 里的 keep 技能必须关掉模型自主调用
     if (path.startsWith("packages/skills/library/scenario-workflows/")) {
       assert.match(
         raw,
@@ -192,7 +208,7 @@ test("production_v1:keep skills have appropriate allowed-tools and disable-model
       );
     }
 
-    // Keep skills must have a description
+    // keep 技能必须有 description
     const description = parseFrontmatterValue(raw, "description");
     if (!description) {
       errors.push(`${path}: production_v1:keep skill missing description`);
@@ -228,8 +244,8 @@ test("production_v1:source-only skills are excluded from dist/library/", async (
 });
 
 test("scenario-policy production_policy skills pass contract validation", async () => {
-  // Scenario-policy skills (ad-series, comic-drama, game-promo) are
-  // production policy skills that must have specific frontmatter fields.
+  // scenario-policies 下的策略技能（广告投放、漫画剧、游戏推广）与执行技能不同，
+  // 要求特定的 frontmatter 字段。
   const policyDir = join(libraryRoot, "scenario-policies");
   if (!existsSync(policyDir)) return;
 
@@ -248,7 +264,7 @@ test("scenario-policy production_policy skills pass contract validation", async 
     if (!description) errors.push(`${path}: missing description`);
 
     const tools = parseAllowedTools(raw, path);
-    // Policy skills should have empty allowed-tools (they don't invoke tools directly)
+    // 策略技能不直接调工具，allowed-tools 必须是空数组
     if (tools.length !== 0) {
       errors.push(
         `${path}: policy skill should have empty allowed-tools, got [${tools.join(", ")}]`,

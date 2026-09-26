@@ -1,10 +1,24 @@
 "use client";
 
+/**
+ * 生成上下文面板里的「固定上下文」卡片区：列出已固定条目，并可按关键词搜索新条目固定。
+ *
+ * UI owner：卡片列表与搜索输入的呈现；固定与移除的实际写入由调用方（生成上下文面板）负责。
+ * 数据通道：`cards` 取自 `GenerationContextView.pinnedCards.items`，本组件只读 props，不发请求、不缓存。
+ * 渲染状态：`cards` 为空显示 `t.contextEmpty`，整块不隐藏（要让用户看到上下文里没有固定项）。
+ * 响应式：单列流式布局，无断点分支；无动画。
+ */
 import { useI18n } from "@/lib/i18n/provider";
 import React from "react";
 import { useState } from "react";
 import type { PinnedCard } from "./generationContextPanel";
 
+/**
+ * 渲染卡片区。
+ *
+ * 两个回调都可省略：没有 `onSearchAndPin` 时不渲染搜索行，没有 `onRemove` 时不渲染移除按钮，
+ * 用户看到的仍是同一份上下文列表。
+ */
 export function PinnedContextCards({
   cards,
   onRemove,
@@ -16,6 +30,7 @@ export function PinnedContextCards({
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
+  /** 提交搜索词；空白输入不提交，提交后立刻清空输入框（结果由父组件的查询异步返回）。 */
   const pin = () => {
     const value = query.trim();
     if (!value || !onSearchAndPin) return;

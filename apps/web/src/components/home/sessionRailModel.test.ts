@@ -52,11 +52,10 @@ describe("sortSessions (D-005 lastSubmittedAt,id 倒序)", () => {
     ];
     const sorted = sortSessions(input);
     expect(sorted.map((s) => s.id)).toEqual(["thr_3", "thr_2", "thr_1"]);
-    // Stable and repeatable: a second sort over the first result is identical,
-    // and the caller's array keeps its original order.
+    // 稳定可重复：对第一次结果再排一次结果不变；调用方的数组保持原顺序。
     expect(sortSessions(sorted).map((s) => s.id)).toEqual(["thr_3", "thr_2", "thr_1"]);
     expect(input.map((s) => s.id)).toEqual(["thr_2", "thr_1", "thr_3"]);
-    // Favorites do not reorder the list (D-005 keeps the single sort key).
+    // 收藏不参与排序（D-005 只让 `lastSubmittedAt,id` 当排序键）。
     const withFavorite = [
       item({ id: "thr_old", lastSubmittedAt: 1, favorite: true }),
       item({ id: "thr_new", lastSubmittedAt: 2, favorite: false }),
@@ -73,14 +72,13 @@ describe("filterSessions / visibleSessions", () => {
   ];
 
   it("matches titles case-insensitively and trims the query", () => {
-    // filterSessions is a pure text filter — soft-deleted rows are hidden by
-    // the visible pipeline, not by the filter itself.
+    // `filterSessions` 只做文本过滤；软删行由 visible 管道隐藏，不是过滤器的职责。
     expect(filterSessions(sessions, "  sunset ").map((s) => s.id)).toEqual(["a", "c"]);
     expect(filterSessions(sessions, "").map((s) => s.id)).toEqual(["a", "b", "c"]);
   });
 
   it("hides soft-deleted rows behind the visible pipeline (D-015)", () => {
-    // Sorted (id desc) after the deleted row is dropped.
+    // 删掉软删行后按 id 倒序。
     expect(visibleSessions(sessions, "").map((s) => s.id)).toEqual(["b", "a"]);
     expect(visibleSessions(sessions, "sunset").map((s) => s.id)).toEqual(["a"]);
     expect(visibleSessions([], "anything")).toEqual([]);
@@ -99,7 +97,7 @@ describe("appendSessionPage (光标拼接 + 搜索竞态去重)", () => {
       [item({ id: "b", lastSubmittedAt: 99 }), item({ id: "a" }), item({ id: "c" })],
     );
     expect(merged.map((s) => s.id)).toEqual(["a", "b", "c"]);
-    // Existing rows keep their content; only unseen ids are appended.
+    // 已存在的行保留原内容，只追加没见过的 id。
     expect(merged.find((s) => s.id === "a")?.lastSubmittedAt).toBe(9);
     expect(merged.find((s) => s.id === "b")?.lastSubmittedAt).toBe(1);
   });
@@ -165,7 +163,7 @@ describe("rename flow (D-005 用户标题不被覆盖)", () => {
     expect(commitRename(setRenameDraft(base, "   "), "Old title").submission).toBeNull();
     expect(commitRename(setRenameDraft(base, "Old title"), "Old title").submission).toBeNull();
     expect(commitRename(setRenameDraft(base, ""), "Old title").submission).toBeNull();
-    // No editing id → nothing to commit.
+    // 没有正在编辑的 id 就没有可提交的东西。
     expect(commitRename(IDLE_RENAME, "Old title").submission).toBeNull();
   });
 });
@@ -198,7 +196,7 @@ describe("lastOpenedThread persistence (刷新恢复, storage 注入纯函数)",
     const storage = fakeStorage();
     writeLastOpenedThreadId(storage, "usr_1", "thr_boat");
     expect(storage.getItem(lastOpenedThreadKey("usr_1"))).toBe("thr_boat");
-    // Per-user isolation: another user never sees this id.
+    // 按用户隔离：另一个用户看不到这个 id。
     expect(readLastOpenedThreadId(storage, "usr_2")).toBeNull();
     expect(readLastOpenedThreadId(storage, "usr_1")).toBe("thr_boat");
     writeLastOpenedThreadId(storage, "usr_1", null);

@@ -1,3 +1,28 @@
+/**
+ * Agent 会话的宿主侧：把 `AgentSession`（provider 面向的消息历史）挂到项目上，
+ * 并给 Agent 工具一个统一的项目状态读写网关 `stateAccess`。
+ *
+ * 数据通道：SSE 路由与后台任务 worker → `getAgentSession` / `runBackgroundAgentSkill`
+ * → `AgentSession`（`@markartland/agent`）→ 事件经 `subscribe` 交给实时层。
+ * 边界：系统提示词与工具循环在 `packages/agent`，模型与凭证解析在 `llm.ts`，
+ * 事件编码在 agent 流式路由；本模块只做宿主绑定、状态网关和会话持久化适配。
+ * 不变量：
+ *   1. provider 面向的消息历史（`agentSessions.messages`）与用户可见 transcript
+ *      （`agentSessions.transcript`，见 `saveAgentTranscript`）是两个独立持久域：
+ *      transcript 绝不由 model-history 重建，也不回灌给 provider，两者的压缩与裁剪互不影响。
+ *   2. 会话按 sessionId 缓存在 globalThis 上，只服务本进程；跨进程与重启后的恢复以数据库行为准。
+ *   3. `stateAccess` 的读写默认按 projectId 过滤（并按剧集收窄）；少数按外键 id 直查的
+ *      读（分镜资产、轨分镜、轨引用）依赖调用方传本项目内的 id。用别的项目的 sessionId
+ *      取会话一律抛 `AgentSessionNotFoundError`。
+ *   4. 会话事件（`turn_started` → 增量/工具步骤 → `assistant_text`）只是实时反馈；
+ *      恢复与长期记录都不看事件流，以落库的消息历史与 transcript 为准。
+ * 性能/时序：会话缓存挂在 globalThis 而不是模块作用域——生产构建给每个 route handler 单独打包，
+ * 模块级 Map 会让 POST/GET/DELETE 各看到一份注册表；`agentSessionRegistryIdentity` 为此提供测试入口。
+ * 被源码文本扫描（见 `_tripwire-map.md`）：`apps/web/src/lib/server/agentHistoryPersistence.test.ts`、
+ * 同目录的 `mediaMutationArchitecture.test.ts`、`promptEntryPolicy.test.ts`、`taskCreationPolicy.test.ts`，
+ * `scripts/security-policy.test.mjs`，以及目录扫描的 `dataObjects/ownershipPolicy.test.ts`。
+ * 构成约束：注释里不得出现调用形态的表写入或退役的 task 类型名。
+ */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveProjectScenario } from "@/lib/server/scenarios";
@@ -185,13 +210,15 @@ import {
 } from "./storyboardWrite";
 import { resolveProjectTaskBinding } from "./taskCreationPolicy";
 
+// ── 会话注册表与运行限制 ─────────────────────────────────────────────
+
+/** 进程内的活会话：`AgentSession` 配一个空闲回收器，两者一起入缓存。 */
 type LiveAgentSession = { session: AgentSession; idle: IdleManager };
 
 /**
- * One live session per conversation, shared by every Next.js route bundle in
- * this process. Route handlers are bundled independently in production, so a
- * module-scoped Map would split POST/GET/DELETE onto different registries.
- * The persisted transcript remains the restart/cross-process recovery owner.
+ * 每个对话一个活会话，全进程共用。生产构建把 route handler 分别打包，模块级 Map 会让
+ * POST/GET/DELETE 各拿到一份注册表，所以缓存挂到 globalThis 上。
+ * 缓存只服务本进程：跨进程与重启后的恢复以落库的消息历史为准。
  */
 const agentSessionGlobal = globalThis as typeof globalThis & {
   __malAgentSessions?: Map<string, LiveAgentSession>;
@@ -202,27 +229,40 @@ if (!agentSessionGlobal.__malAgentSessions) {
 const sessions = agentSessionGlobal.__malAgentSessions;
 
 /**
- * Remote clip-script subagents may need more tool turns to inspect the
- * project state and commit one structured result. Keep this floor local to
- * background clip-plan path; other Agent sessions retain the operator's
- * configured limit.
+ * 后台分镜脚本（`promo-clip-plan`）技能的轮数下限。远端子 Agent 要多轮读项目状态才能提交
+ * 一份结构化结果，而设置里 `maxToolRounds` 的默认值（24）往往不够，所以给这条后台路径设个
+ * 下限，生效取值为 `max(全局设置, 48)`；其他会话仍用配置值。
+ * 轮数到顶时：硬性完成契约（必须写库的工具）还没满足就抛 `tool_round_limit` 整轮失败；
+ * 否则补一次不带工具的收尾调用，保留已产出的内容（见 `packages/agent/src/session.ts`）。
  */
 const BACKGROUND_PROMO_CLIP_MAX_TOOL_ROUNDS = 48;
 
-/** Test seam for proving that independently evaluated route bundles converge. */
+/**
+ * 暴露注册表实例本身，供测试证明分别求值的 route bundle 收敛到同一份缓存。
+ * 返回值是内部 Map 的引用，只读判断用，不要写入。
+ */
 export function agentSessionRegistryIdentity(): object {
   return sessions;
 }
 
+// ── Agent 入参解析与写入委托 ─────────────────────────────────────────
+
 type Db = MarkArtLandDb;
+/** 事务内外通用的库句柄：同一段写入逻辑要在事务里复用同一批 helper 时才用。 */
 type TransactionDb = MarkArtLandDb | DbTransaction;
 type ScriptEpisodeRow = typeof scriptEpisodes.$inferSelect;
 type AgentSessionRow = typeof agentSessions.$inferSelect;
 
+/** 「当前对话」指针在 `settings` 表里的 key，按项目隔离。 */
 const activeAgentSessionKey = (projectId: string) => `agent.activeSession.${projectId}`;
+/** 未命名对话的标题；与 `agentConversations.ts` 的 `DEFAULT_TITLE` 同值，改一处要同步改另一处。 */
 const DEFAULT_CONVERSATION_TITLE = "新对话";
 
-/** Resolve a script episode from { scriptEpisodeId | id | episode | name }. */
+/**
+ * 按 `{ scriptEpisodeId | id | episode | name }` 这几种 Agent 传参形态解析一集剧本。
+ * 依次尝试 id、集数（`episode`，或从 `name`/`content` 里解析出的集号）、精确 `name`；
+ * 全落空返回 `undefined`，由调用方决定报 not_found 还是跳过，这里绝不新建行。
+ */
 function resolveEpisode(
   db: TransactionDb,
   projectId: string,
@@ -263,16 +303,21 @@ function resolveEpisode(
   return undefined;
 }
 
+/** 分镜行校验失败的定位信息，作为工具结果回给模型让它按行修正。 */
 export interface StoryboardRowRepairHint {
+  /** 出错行在本次写入数组里的下标，从 0 起。 */
   row: number;
+  /** 出错字段路径，形如 `rows.3.characterBindings`。 */
   path: string;
+  /** schema 校验的原始报错文本。 */
   message: string;
 }
 
 /**
- * Re-validate the skill-scoped storyboard contract at the host boundary and
- * project it exactly once into the loose persistence shape. Legacy
- * write_project_state callers intentionally bypass this branch.
+ * 在宿主边界重新校验技能声明的分镜契约（`storyboardSchemaVersion === 1`），
+ * 并一次性投影成可落库的宽松形状，避免同一批行被转换两次。
+ * 版本不是 1 时原样放行：老的 `write_project_state` 调用方走的就是这条旁路。
+ * 校验失败不抛错，逐行收集 `repairHints` 返回，好让模型自己改。
  */
 export function normalizeAgentStoryboardRows(
   rows: unknown[],
@@ -304,6 +349,10 @@ export function normalizeAgentStoryboardRows(
   return repairHints.length > 0 ? { ok: false, repairHints } : { ok: true, rows: normalized };
 }
 
+/**
+ * 把关系校验的报错文本反解成一条 `repairHints`：从「Storyboard row N」里取行号（取不到按 0），
+ * 再按报错里的关键词匹配出错字段名；关键词都没命中时 path 只给到行。
+ */
 function storyboardRelationRepairHints(message: string): StoryboardRowRepairHint[] {
   const match = /Storyboard row (\d+)/.exec(message);
   const row = match ? Number(match[1]) : 0;
@@ -328,20 +377,17 @@ function storyboardRelationRepairHints(message: string): StoryboardRowRepairHint
 }
 
 /**
- * Pick the episode an auto-captured episode-scoped block (e.g. `<scriptPlan>`)
- * belongs to, refusing to guess when targeting is ambiguous.
+ * 为自动捕获的集级块（如 `<scriptPlan>`）选定归属剧集；目标不明确时宁可不写。
  *
- * `ref` is the output of {@link inferEpisodeCaptureRef}: a tag/userText/surface
- * signal, or `{}` when none exists. Rules:
- *   - a signal that resolves → use it;
- *   - a signal that does NOT resolve (stale id, unknown EP number) → undefined,
- *     so we never silently redirect a misaddressed plan onto another episode;
- *   - no signal at all → default to the sole episode, else undefined.
+ * `ref` 是 `inferEpisodeCaptureRef` 的产物：tag／用户文本／界面信号，都没有时是 `{}`。规则：
+ *   - 信号能解析出来 → 用它；
+ *   - 信号解析不出来（过期的 id、不存在的集号）→ 返回 `undefined`，
+ *     绝不把写错地址的规划静默改投到另一集；
+ *   - 完全没有信号 → 全项目只有一集时才归给它，否则 `undefined`。
  *
- * Returning undefined makes the caller skip the capture. That is safe: the
- * execution skills always also call `write_project_state` with an explicit
- * `scriptEpisodeId`, so the authoritative write still lands; only the
- * best-effort chat mirror is dropped, instead of corrupting the wrong EP.
+ * 返回 `undefined` 会让调用方跳过这次捕获。跳过是安全的：执行类技能同时还会带显式
+ * `scriptEpisodeId` 调 `write_project_state`，权威写入照样落地；丢的只是尽力而为的聊天
+ * 镜像，比写错剧集强。
  */
 function resolveCaptureEpisode(
   db: Db,
@@ -356,7 +402,7 @@ function resolveCaptureEpisode(
   return all.length === 1 ? all[0] : undefined;
 }
 
-/** Resolve Agent addressing, then delegate one script episode write to its owner. */
+/** 先解析 Agent 的剧集寻址，再把这一集的写入委托给 owner（`saveScriptEpisode`）。 */
 function saveAgentScriptEpisode(
   db: TransactionDb,
   projectId: string,
@@ -396,10 +442,8 @@ function saveAgentScriptEpisode(
 }
 
 /**
- * Resolve an existing script episode by episode number and return its DB id.
- * Returns `null` when no matching row exists. Used as `onResolveEpisode` in the
- * agent doc-stream bridge so the bridge can translate `ep#N` keys to real ids
- * without creating any rows.
+ * 按集数解析既有剧集并返回数据库 id；没有匹配行返回 `null`。
+ * 用作 Agent 文档流桥的 `onResolveEpisode`：桥要能把 `ep#N` 键换成真实 id，且不得新建行。
  */
 export function resolveEpisodeId(projectId: string, episode: number): string | null {
   const { db } = serverContext();
@@ -412,14 +456,11 @@ export function resolveEpisodeId(projectId: string, episode: number): string | n
 }
 
 /**
- * Create a minimal "skeleton" script-episode row for the given episode number
- * if one does not already exist, and return its DB id. Intended as the
- * `onEpisodeNeeded` callback in the agent doc-stream bridge so the bridge can
- * immediately emit doc-stream keys using real ids (rather than `ep#N`
- * placeholders) the moment a `<scriptItem>` opening tag appears in the stream.
+ * 给指定集数补一行最小的「骨架」剧集并返回其 id；已存在则直接复用。
+ * 用作 Agent 文档流桥的 `onEpisodeNeeded`：`<scriptItem>` 开标签一出现，桥就要用真实 id
+ * 发文档流键，而不是先发 `ep#N` 占位。
  *
- * The skeleton row will be enriched with full content by `captureStructured` /
- * `write_project_state` later in the same turn.
+ * 骨架行的正文由同一回合稍后的 `captureStructured` / `write_project_state` 补全。
  */
 export function ensureEpisodeSkeleton(projectId: string, episode: number): string {
   const { db } = serverContext();
@@ -433,7 +474,10 @@ export function ensureEpisodeSkeleton(projectId: string, episode: number): strin
   return row.id;
 }
 
-/** Delegate a project-level planning workspace write to its owner. */
+/**
+ * 把项目级规划文档的写入委托给 owner（`saveScriptWorkspace`），失败抛 `Error(code)`。
+ * `kind === "clip_plan"` 走追加语义：正文换行拼接，`structured.rows` 累加；其他 kind 直接覆盖。
+ */
 function saveAgentScriptWorkspace(
   db: Db,
   projectId: string,
@@ -473,7 +517,7 @@ function saveAgentScriptWorkspace(
   return projectChangeResult(result.changes, { ok: true, kind, version: result.value.version });
 }
 
-/** Delegate one episode-scoped production workspace write to its owner. */
+/** 把一集制作文档的写入委托给 owner（`saveEpisodeWorkspace`），失败抛 `Error(code)`。 */
 function saveAgentEpisodeWorkspace(
   db: Db,
   projectId: string,
@@ -513,11 +557,17 @@ function saveAgentEpisodeWorkspace(
   });
 }
 
+/** 资源引用：`assetKind` 区分资产表与衍生资产表，Agent 侧统一用这一种形状传参。 */
 interface AssetRef {
   assetId: string;
   assetKind: "asset" | "derived_asset";
 }
 
+/**
+ * 把 Agent 传来的引用列表归一成 `AssetRef`：字符串按 `defaultKind` 处理，
+ * 对象只在 `assetKind === "derived_asset"` 时归为衍生资产，其余都当普通资产；
+ * 既不是字符串也不是带 `assetId` 的对象直接丢弃。不是数组时返回空列表。
+ */
 function toAssetRefs(value: unknown, defaultKind = "asset"): AssetRef[] {
   if (!Array.isArray(value)) return [];
   return value
@@ -537,6 +587,11 @@ function toAssetRefs(value: unknown, defaultKind = "asset"): AssetRef[] {
     .filter((ref): ref is AssetRef => ref !== null);
 }
 
+/**
+ * 把模型给的动作词收敛到写入网关认识的集合；认不出的词一律当 `upsert`（模型自造词
+ * 不该变成「不支持的操作」）。
+ * 返回的 action 决定 `write()` 走删除、整体替换还是逐行 upsert 分支。
+ */
 function stateAction(action?: string): string {
   return action === "create" ||
     action === "update" ||
@@ -549,6 +604,10 @@ function stateAction(action?: string): string {
     : "upsert";
 }
 
+/**
+ * 从 data 里按 `keys` 收集去重后的 id：值可以是字符串，也可以是字符串数组。
+ * 删除类分支各自传别名（如 `assetIds`、`derivedAssetIds`），所以 `keys` 可换。
+ */
 function idsFromData(data: Record<string, unknown>, keys = ["ids", "id"]): string[] {
   const ids = new Set<string>();
   for (const key of keys) {
@@ -561,11 +620,20 @@ function idsFromData(data: Record<string, unknown>, keys = ["ids", "id"]): strin
   return [...ids];
 }
 
+/**
+ * 取 `data[key]` 当行数组；不是数组时把整个 `data` 当单行。
+ * 于是模型既可以传 `{ rows: [...] }`，也可以把单行直接放在顶层。
+ */
 function rowsFromData(data: Record<string, unknown>, key: string): Record<string, unknown>[] {
   const value = data[key];
   return Array.isArray(value) ? (value as Record<string, unknown>[]) : [data];
 }
 
+/**
+ * 章节字数的回退值，只在模型没给 `wordCount` 时用。
+ * 按 `[\p{L}\p{N}]+` 的连续段当词计数；中文正文没有词间空格，长段落会被算成一个词，
+ * 所以中文结果明显偏小（480 字实测报 80），仅作粗略估计。
+ */
 function wordCount(content: string): number {
   const compact = content.trim();
   if (!compact) return 0;
@@ -573,10 +641,12 @@ function wordCount(content: string): number {
   return words?.length ?? compact.length;
 }
 
+/** 构造一条项目变更事件；`extra` 用来带 `scriptEpisodeId` 等定位字段。 */
 function change(domain: Parameters<typeof projectChange>[0], projectId: string, extra = {}) {
   return projectChange(domain, { projectId, ...extra });
 }
 
+/** 删除若干集剧本，返回删除条数；失败抛 `Error(code)`，由工具层转成工具错误。 */
 function deleteAgentScriptEpisodes(db: Db, projectId: string, ids: string[]): number {
   const result = deleteScriptEpisodes(
     db,
@@ -587,6 +657,7 @@ function deleteAgentScriptEpisodes(db: Db, projectId: string, ids: string[]): nu
   return result.value.count;
 }
 
+/** 删除若干章节行（owner 在同事务里级联删事件行），返回删除条数；失败抛 `Error(code)`。 */
 function deleteChapterRows(db: Db, projectId: string, ids: string[]): number {
   const result = deleteChapters(
     db,
@@ -597,12 +668,27 @@ function deleteChapterRows(db: Db, projectId: string, ids: string[]): number {
   return result.value.count;
 }
 
-/** Db-backed project state access — the agent's window onto structured state. */
+/**
+ * 给 Agent 工具用的项目状态网关——模型读写结构化项目数据的唯一入口。
+ *
+ * 隔离：每个查询都带 projectId；`assets`、`storyboards`、`video_tracks` 等会先按
+ * `{ scriptEpisodeId | episode | name }` 解析剧集来收窄范围。
+ * 例外：`storyboard_assets`、`video_track_storyboards`、`video_track_references` 只按外键
+ * id 查，不再回查项目归属——调用方必须传本项目内的 id。
+ * 失败语义：读出问题返回 `{ error }` 而不抛，写失败返回 `{ error: code }`，让模型把错误
+ * 当工具结果继续；只有少数文档写入的委托函数在 owner 失败时抛 `Error(code)`。
+ * 边界：这里不直接写表，写入全部委托 `dataObjects/*.ts` 的 owner 命令。
+ */
 export function stateAccess(projectId: string): ProjectStateAccess {
   const { db, taskCenter } = serverContext();
   return {
+    /**
+     * 按 kind 读一段项目状态。返回行、概要或 `{ error }`；读失败不抛错。
+     * `query` 的含义随 kind 变化，剧集相关的 kind 统一接受 `{ scriptEpisodeId | episode | name }`。
+     */
     async read(kind, query) {
       switch (kind) {
+        // 压缩掉的原文分块归档在 agentArchive，检索与分块读取都只做转发。
         case "agent_archive_search":
           return searchAgentArchive(db, {
             projectId,
@@ -636,9 +722,8 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             .from(scriptWorkspaces)
             .where(and(eq(scriptWorkspaces.projectId, projectId), eq(scriptWorkspaces.kind, k)))
             .get();
-          // An empty kind=strategy read is ambiguous: the adaptation strategy is
-          // embedded in the skeleton, not a standalone workspace. Disambiguate so
-          // the model never reports strategy "missing" while a skeleton exists.
+          // 空的 kind=strategy 读是有歧义的：改编策略内嵌在骨架工作区里，不是独立工作区。
+          // 这里显式兜一下，模型就不会在骨架已存在时报告「改编策略缺失」。
           if (!row && k === "strategy") {
             const skeleton = db
               .select({ id: scriptWorkspaces.id })
@@ -665,10 +750,9 @@ export function stateAccess(projectId: string): ProjectStateAccess {
               .orderBy(asc(scriptEpisodes.episode))
               .all();
           }
-          // Summary list — the heavy content blob is fetched per-episode to keep
-          // context light, but we derive an explicit hasContent/contentChars so
-          // "episode record exists" is never confused with "script is written"
-          // (extractState is the asset lifecycle, unrelated to script content).
+          // 概要列表：正文大字段按集单独取，避免撑大上下文；但要算出显式的
+          // hasContent/contentChars，否则「有剧集记录」会被当成「剧本已写」——
+          // `extractState` 说的是素材抽取进度，与剧本正文无关。
           const rows = db
             .select({
               id: scriptEpisodes.id,
@@ -782,8 +866,11 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             .where(eq(assets.projectId, projectId))
             .all()
             .map((asset) => {
+              // 视觉规格读不出来时别名给空数组，不让整条读失败。
               const visualSpec = readAssetVisualSpec(asset.structured);
               const aliases = visualSpec.status === "available" ? visualSpec.value.aliases : [];
+              // 只有解析到具体剧集且资产是角色时才查有效绑定，口径与生产侧
+              // `continuityResolver` 一致；查询失败降级成 unavailable 结构返回，不抛错。
               const effectiveBinding =
                 episode && asset.type === "character"
                   ? resolveEffectiveCharacterBinding(
@@ -863,15 +950,19 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             .where(eq(creativeMemory.projectId, projectId))
             .all();
         case "tasks":
-          // Full unfiltered history would grow for the project's entire life
-          // (see capTaskRowsForAgentContext) — cap it to what the agent can
-          // still act on: everything in flight + recent finished history.
+          // 全量未过滤的历史会随项目寿命无限增长（见 capTaskRowsForAgentContext），
+          // 这里只留下 Agent 还能施影响的：进行中的全部 + 最近结束的一段。
           return capTaskRowsForAgentContext(taskCenter.list(projectId));
         default:
           return { error: `Unknown state kind: ${kind}` };
       }
     },
 
+    /**
+     * 按 kind 写一段项目状态。成功返回 `{ ok, ... }`（含 `projectChange` 结果），失败返回
+     * `{ error: code }`。`action` 先经 `stateAction` 收敛；行数组字段名随 kind 变化
+     * （各分支用 `rowsFromData` 取），可以是 `rows`、`bios`、`entries`、`outlines` 等。
+     */
     async write(kind, data, action) {
       const timestamp = now();
       const op = stateAction(action);
@@ -1226,10 +1317,9 @@ export function stateAccess(projectId: string): ProjectStateAccess {
               ? (data.structured as Record<string, unknown>)
               : undefined,
           );
-          // The `storyboard_table` workspace doc is now a human-readable Markdown
-          // copy only. Structured shot rows are written exclusively via the
-          // schema-validated `write_storyboard_rows` tool (Phase 3), so writing
-          // this doc no longer derives or replaces any `storyboards` rows.
+          // `storyboard_table` 工作区文档现在只是给人看的 Markdown 副本。结构化分镜行
+          // 一律经 schema 校验过的 `write_storyboard_rows` 工具写入（结构化输出迁移第三阶段），
+          // 所以写这份文档不再派生或替换任何 `storyboards` 行。
           return workspaceResult;
         }
         case "script_episode": {
@@ -1425,10 +1515,8 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             };
           }
           const rows = normalizedRows.rows;
-          // A full-set write (explicit replace, or an id-less freshly authored
-          // batch) replaces the episode's storyboards atomically — no leftover
-          // from a previous, longer extraction. Id-bearing rows are a targeted
-          // upsert and leave siblings untouched.
+          // 整集写入（显式 replace，或模型新写一批不带 id 的行）会原子替换本集分镜，
+          // 不留上一次更长抽取的残余；带 id 的行是定点 upsert，不动同集其他行。
           const written = writeStoryboards(
             db,
             { projectId, actor: "agent", source: "agent_tool", operationId: newId("op") },
@@ -1445,13 +1533,10 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             };
           }
           const result = written.value;
-          // First-creation injection (design gap #4): each written storyboard's
-          // visual prompt is authored through the standard service so it carries
-          // the storyboard technique skill, director_storyboard style section and
-          // the ordered @图N reference contract — best-effort, never blocks the
-          // write. Inline asset refs are already linked by writeEpisodeStoryboardRows
-          // above, so the reference closure resolves. Always "regenerate" so an
-          // agent-written interim prompt is replaced with a style-injected one.
+          // 首建注入（设计缺口 #4）：每张写进库的分镜图提示词都交给标准服务重新生成，
+          // 让它带上分镜技法技能、director_storyboard 风格段和有序的 `@图N` 引用契约。
+          // 尽力而为，绝不因此让写入失败。行内资产引用此时已由上面的写入链挂好，
+          // 引用闭包能解析；固定用「重新生成」，好把 Agent 写的临时提示词换成注入风格的版本。
           for (const storyboardId of result.storyboardIds) {
             autoEnqueueObjectPrompt(
               db,
@@ -1947,9 +2032,8 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             }
             ids.push(id);
           }
-          // First-creation injection (design gaps #2/#3): every newly created
-          // asset is authored through the standard service so its first prompt
-          // carries the project style section — best-effort, never blocks the write.
+          // 首建注入（设计缺口 #2/#3）：新建资产都经标准服务再生成一次提示词，
+          // 让首个提示词带上项目风格段；尽力而为，绝不因此让写入失败。
           for (const created of createdAssets) {
             autoEnqueueObjectPrompt(
               db,
@@ -2046,9 +2130,8 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             }
             ids.push(id);
           }
-          // First-creation injection (design gap #3): newly created derived assets
-          // are authored through the standard service so the first prompt carries
-          // the derivative style section — best-effort, never blocks the write.
+          // 首建注入（设计缺口 #3）：新建衍生资产同样经标准服务生成首个提示词，
+          // 让它带上衍生风格段；尽力而为，绝不因此让写入失败。
           for (const created of createdDerived) {
             autoEnqueueObjectPrompt(
               db,
@@ -2703,6 +2786,10 @@ export function stateAccess(projectId: string): ProjectStateAccess {
       }
     },
 
+    /**
+     * 在创意记忆正文里按子串搜，最多 20 条。上限是为了不让整个记忆库进上下文；
+     * 只按 projectId 隔离，不分 kind，也不排序。
+     */
     async searchMemory(query) {
       return db
         .select()
@@ -2714,6 +2801,16 @@ export function stateAccess(projectId: string): ProjectStateAccess {
         .all();
     },
 
+    /**
+     * Agent 发起一次生成任务。
+     *
+     * 先过入口守卫 `assertTaskCreatable`（entrypoint 为 `agent_tool`），退役类型与错入口的类型
+     * 在这里被挡掉。`chapter_writing` 交给 `novelTasks` 的排队函数（可带 `chain` 与改写指令）；
+     * 四类生成任务要先过 `admitGenerationConsumer` 的连续性准入，未就绪时返回稳定错误码和
+     * admission 事实，由模型转述给用户去确认。
+     * 模型由 `defaultModelRefForTaskType` 解析；`payload` 再合并连续性计划与场景工作流绑定。
+     * 幂等由 `createOrReuseActive` 保证：同一目标已有活动任务时复用并回 `reused: true`。
+     */
     async createTask(input) {
       const type = input.type as TaskType;
       const policy = assertTaskCreatable({ type, entrypoint: "agent_tool" });
@@ -2809,6 +2906,7 @@ export function stateAccess(projectId: string): ProjectStateAccess {
       });
     },
 
+    /** 请求标准提示词服务重写某个对象的提示词，走任务队列，返回任务 id 与状态。 */
     async generateObjectPrompt(input) {
       const result = enqueueObjectPromptGeneration(db, taskCenter, projectId, input);
       return projectChangeResult([projectChange("tasks", { projectId })], {
@@ -2818,6 +2916,7 @@ export function stateAccess(projectId: string): ProjectStateAccess {
       });
     },
 
+    /** 取消一个任务；不属于本项目时返回 `not_found`，不泄露其他项目的任务是否存在。 */
     async cancelTask(taskId) {
       const task = taskCenter.get(taskId);
       if (!task || task.projectId !== projectId) return { error: "not_found" };
@@ -2826,16 +2925,18 @@ export function stateAccess(projectId: string): ProjectStateAccess {
       return { taskId, state: updated?.state ?? task.state };
     },
 
+    /** 取消本项目所有进行中的任务，返回取消数量。 */
     async cancelAllTasks() {
       return taskCenter.cancelAll(projectId);
     },
 
     /**
-     * Auto-capture of XML-tagged skill outputs from chat text. Skills wrap
-     * durable documents in tags (<storySkeleton>, <adaptationStrategy>,
-     * <scriptItem name="…">, <scriptPlan>, <storyboardTable>); the session
-     * funnels every assistant message through here so those documents are
-     * persisted even when the model never calls write_project_state.
+     * 从聊天正文里自动捕获技能用 XML 标签包起来的产物。技能把要长期保留的文档包在标签里
+     * （`<storySkeleton>`、`<adaptationStrategy>`、`<scriptItem name="…">`、`<scriptPlan>`）；
+     * 会话把每条助手消息都过一遍这里，模型不调 `write_project_state` 时文档也不会丢。
+     *
+     * 集级文档的归属见 `resolveCaptureEpisode`，判不准就跳过这次捕获。
+     * 分镜行不在这里捕获——只走 schema 校验过的 `write_storyboard_rows` 工具。
      */
     async captureStructured(text, context) {
       const parsed = parseTaggedOutputs(text);
@@ -2877,8 +2978,8 @@ export function stateAccess(projectId: string): ProjectStateAccess {
         );
       }
 
-      // Episode-scoped documents: the target EP comes from tag attributes
-      // when present, else the only episode, else the most recently updated.
+      // 集级文档：目标集来自标签属性或用户文本/界面信号；没有信号时只有全项目唯一一集才写，
+      // 判不出来就跳过这次捕获（不再退回「最近更新的一集」）。
       const episodeScoped: {
         kind: string;
         block: { attrs: Record<string, string>; content: string };
@@ -2897,15 +2998,20 @@ export function stateAccess(projectId: string): ProjectStateAccess {
         }
       }
 
-      // Storyboard shots are no longer captured from chat text. They are written
-      // exclusively through the schema-validated `write_storyboard_rows` tool
-      // (Phase 3 of the structured-output migration); the legacy
-      // `<storyboardTable>` / `<storyboardItem>` capture path has been retired.
+      // 分镜镜头不再从聊天正文捕获，只经 schema 校验过的 `write_storyboard_rows` 工具写入
+      // （结构化输出迁移第三阶段）；旧的 `<storyboardTable>` / `<storyboardItem>` 捕获路径已退役。
       return captured;
     },
   };
 }
 
+// ── 会话生命周期、恢复与 transcript 持久化 ──────────────────────────
+
+/**
+ * 取会话时项目对不上，或会话不存在/已删除时抛的错。
+ * `code` 固定为 `agent_session_not_found`；路由把它统一映射成 404 `not_found`。
+ * 不区分「不存在」与「属于别的项目」，避免泄露其他项目有哪些会话 id。
+ */
 export class AgentSessionNotFoundError extends Error {
   readonly code = "agent_session_not_found";
 
@@ -2915,6 +3021,15 @@ export class AgentSessionNotFoundError extends Error {
   }
 }
 
+/**
+ * 取（必要时建）一个活的 `AgentSession`。
+ *
+ * `sessionId` 给出时：命中进程内缓存直接用；否则按落库行恢复；两者都没有就抛
+ * `AgentSessionNotFoundError`（不会凭空造出模型没见过的会话）。
+ * `sessionId` 省略时：用项目的当前会话，没有则退回最近更新的一个；都没有就用新 id 建一个
+ * 内存会话——此时还没有落库，要等 `saveAgentSession` 才写行。
+ * 命中缓存的会话如果属于别的项目，同样抛 `AgentSessionNotFoundError`。
+ */
 export function getAgentSession(
   projectId: string,
   sessionId?: string | null,
@@ -2941,6 +3056,30 @@ export function getAgentSession(
   return entry;
 }
 
+/**
+ * 造一个绑定到项目的 `AgentSession`：冻结提示词、装配工具与技能、解析模型、接上审计与准入。
+ *
+ * LLM 调用：`llm` 用 `buildRecordingLlmClient` 包了记账与审计，`agent_chat` 是来源标签；
+ * provider/model 由 `resolveTextLlm` 解析——全局默认文本模型绑定 → 首个启用的 provider，
+ * 凭证按个人连接 → 系统连接回退；模型选择保持全局，不得再引入项目级层（见
+ * `docs/fixlog/20260622-模型解析折叠为单一全局默认.md`）。`resolveModel` 每个用户回合重解析，
+ * 设置页一改就生效。回合输出是自由文本加工具调用，没有 response schema，结构化产物只由
+ * 工具参数的 zod schema 约束；单次输出上限、墙钟超时与总调用预算是 `llmExecution.ts` 里
+ * `DEFAULT_LLM_POLICIES` 按 purpose 给的（聊天回合 `agent_turn`，技能内 `isolated_skill`），
+ * 这里只设轮数下限与空闲超时；取消信号由调用方传入（前台 SSE 的 `turn.signal`、后台任务
+ * worker 的 `signal`）。
+ *
+ * `persisted` 有消息时才恢复历史；系统提示词文本不一致时走 `restoreReplacingSystemPrompt`，
+ * 让提示词升级后同一个会话还能续用，而不是把历史整体作废。
+ * `writeGuard` 是后台技能的写状态闸门（见 `runBackgroundAgentSkill`），并会关掉聊天正文的
+ * 捕获路径。`maxToolRoundsFloor` 抬高轮数下限，生效值为 `max(全局设置, 下限)`。
+ *
+ * 回合护栏都在会话内部：连续两轮的（工具名、参数、结果）指纹完全相同算打转——硬性完成契约
+ * 没满足就抛 `stalled` 回滚整轮，否则跳出循环补一次无工具收尾；轮数或调用次数到顶时同理，
+ * 有未完成的必写工具才硬失败。调用次数预算不会低于 `maxToolRounds + 2`（给收尾留余量），
+ * 而输出 token 预算与墙钟超时仍是固定的真实成本上限，不随轮数放大；
+ * 见 docs/fixlog/20260622-agent空转死循环与预算硬失败.md。
+ */
 function createProjectAgentSession(
   projectId: string,
   resolvedSessionId: string,
@@ -2948,8 +3087,8 @@ function createProjectAgentSession(
   writeGuard?: (kind: string, data: Record<string, unknown>, action?: string) => string | null,
   maxToolRoundsFloor?: number,
 ): { session: AgentSession; idle: IdleManager } {
-  // Global orchestration settings + per-project model override. Both are read
-  // at session start — the prompt itself stays free of them (cache stability).
+  // 全局编排设置在这里读一次；模型按项目所有者解析凭证层级，选择本身是全局的。
+  // 提示词刻意不含这些值，前缀缓存才能稳定命中。
   const agentSettings = readAgentSettings();
   const { db } = serverContext();
   const projectRow = db
@@ -2963,17 +3102,17 @@ function createProjectAgentSession(
     .get();
   const model = defaultTextModelName(db, projectId);
 
-  // The scenario (projects.projectType, admin-configurable) selects the
-  // agent's role prompt and skill set. The default comic_drama scenario keeps
-  // rolePrompt null and an empty skill filter, so scopedSkillSource returns
-  // the source itself and the frozen prompt (and prefix cache) stays
-  // byte-for-byte unchanged.
+  // 场景（`projects.projectType`，管理员可配）决定 Agent 的角色提示词与技能集。默认的
+  // comic_drama 场景 rolePrompt 为 null、技能过滤器为空，`scopedSkillSource` 原样返回
+  // 技能源，冻结提示词（以及前缀缓存）逐字节不变。
   const scenario = resolveProjectScenario(db, projectRow?.projectType);
   const skills = scopedSkillSource(skillSource(), scenario.skills);
   const tools = buildAgentToolRegistry(skills);
 
-  // C-04: Register production tools that call into the E command layer.
-  // These are available to the agent for production workflow operations.
+  // 注册直接调 E 命令层的生产工具（设计 C-04），Agent 由此能走制作流水线：
+  // `create_run` 起一次生产运行；`submit_action` 暂停/恢复/取消，其中 cancel 需人工批准
+  // （策略版本 production-control-v1）；`resolve_decision` 代用户回答待决事项，答案必须
+  // 来自用户明示，工具描述里禁止模型自造。
   tools.register({
     name: "create_run",
     description:
@@ -3081,8 +3220,7 @@ function createProjectAgentSession(
     },
   });
 
-  // The prompt is frozen here — project titles, styles, and model choices are
-  // deliberately NOT part of it (cache stability).
+  // 提示词在这里冻结——项目标题、风格、模型选择都刻意不进提示词（前缀缓存要稳定）。
   const prompt = new FrozenPrompt({
     rolePrompt: scenario.rolePrompt ?? DEFAULT_ROLE_PROMPT,
     basePrompt: DEFAULT_BASE_PROMPT,
@@ -3098,8 +3236,7 @@ function createProjectAgentSession(
           if (error) return { error };
           return baseState.write(kind, data, action);
         },
-        // Background generation must commit through its guarded tools. It must
-        // never persist a second copy through legacy tagged-text capture.
+        // 后台生成只能经自己的受守卫工具落库，不得再通过旧的标签捕获路径存第二份。
         captureStructured: undefined,
       }
     : baseState;
@@ -3110,33 +3247,37 @@ function createProjectAgentSession(
     llm: buildRecordingLlmClient(db, projectId, "agent_chat"),
     tools,
     skills,
-    // Audited so every system-state read/write the agent performs lands on the
-    // active turn's trace (attributed via the ambient AsyncLocalStorage trace).
+    // 走审计：Agent 每次系统状态读写都落在当前回合的 trace 上（由 ambient 的
+    // AsyncLocalStorage trace 归因）。
     state: guardedState,
     model,
     resolveModel: () => defaultTextModelName(serverContext().db, projectId),
+    // 子 Agent 可以单独指定模型；压缩阈值与压缩后保留的条数都来自全局设置，直接透传。
     subagentModel: agentSettings.subagentModel ?? undefined,
     compressionThreshold: agentSettings.compressionThreshold,
     keepRecent: agentSettings.keepRecent,
     maxToolRounds: Math.max(agentSettings.maxToolRounds, maxToolRoundsFloor ?? 0),
-    // Some remote providers pause between streamed reasoning chunks. Keep the
-    // hard request ceiling while allowing a longer activity gap for this app.
+    // 部分远端 provider 在流式推理块之间会停顿。请求的硬上限（`llmTimeoutMs`，默认
+    // 30 min）保持不动，只把「多久没新输出算卡住」放宽到这个应用能接受的值。
     llmIdleTimeoutMs: 120_000,
+    // 预发送守卫：按项目类型/题材/风格派生的规则，发现本次调用该走技能或该写库却没带上时，
+    // 改写这次 LLM 调用或直接阻断（规则与降级语义见 flowGuardConfig.ts；它是深防不是 owner）。
     flowGuard: createProjectFlowGuard(db, {
       projectType: projectRow?.projectType,
       genre: projectRow?.genre,
       artStyle: projectRow?.artStyle,
     }),
     approval: createApprovalContext(db),
-    // Phase 1.5: Pass scenario workflow model for scenario-aware Agent routing.
-    // For comic_drama, the model has empty stageGraph/capabilityBindings so
-    // the builtin routing logic is used (behavior unchanged).
+    // 场景工作流模型交给会话做按场景路由：comic_drama 的 stageGraph/capabilityBindings
+    // 为空，会话退回内建路由逻辑，行为与之前一致。
     scenarioModel: {
       objectGraph: scenario.objectGraph,
       stageGraph: scenario.stageGraph,
       capabilityBindings: scenario.capabilityBindings,
       reviewGates: scenario.reviewGates,
     },
+    // 压缩分块写成 markdown 存到项目 data root 的 chunks 目录，返回 data-root 相对引用；
+    // 引用记进 `agentSessions.chunks`，事后用 `agent_archive_read` 按（会话, 分块序号）回查原文。
     archiveChunk: async (markdown) => {
       mkdirSync(chunkDir, { recursive: true });
       const path = join(chunkDir, `chunk-${Date.now()}.md`);
@@ -3157,6 +3298,15 @@ function createProjectAgentSession(
   return { session, idle };
 }
 
+/**
+ * 用户批准后，在活动会话里执行被挂起的那个工具调用。
+ *
+ * 只认凭据里的 sessionId 对应的会话，并按会话里记录的审批请求核对 projectId、sessionId、
+ * toolCallId、toolName 与 turnId 全部一致；对不上就返回稳定错误码（`approval_request_missing`、
+ * `approval_turn_mismatch`、`approval_tool_call_missing` 等），不抛错。
+ * 副作用：把工具消息的内容替换成真实结果并发出 `tool_result`，所以同一 toolCallId 不能重复批准。
+ * 本函数不自己续跑回合，调用方还要以 `resumeAfterApproval` 继续。
+ */
 export async function executeApprovedAgentTool(input: {
   projectId: string;
   sessionId: string;
@@ -3168,6 +3318,11 @@ export async function executeApprovedAgentTool(input: {
   return session.executeApprovedTool(input.toolCallId, input.turnId, input.credential);
 }
 
+/**
+ * 把审批决定写进用户可见 transcript：追加一条 `approval` 事件，默认顺带把回合标成完成。
+ * `options.finish === false` 时只记决定、不改回合状态（留给还要继续跑的路径）。
+ * 只动 transcript，不碰 provider 面向的历史，也不执行工具本身。
+ */
 export function recordAgentApprovalDecision(
   projectId: string,
   credential: import("@markartland/agent").ToolApprovalCredential,
@@ -3205,6 +3360,16 @@ export function recordAgentApprovalDecision(
   );
 }
 
+/**
+ * 让后台任务用一条独立会话跑一个斜杠技能，返回最终的助手文本。
+ *
+ * 会话 id 是 `background-<taskId>`：直接新建、不进 `sessions` 缓存，也不落 `agentSessions`
+ * 行，任务结束即弃（历史随会话对象一起回收）。
+ * `signal` 由任务 worker 传入，取消任务时中断本轮；`writeGuard` 拦下被禁的状态写入；
+ * 这条路不捕获聊天正文里的标签产物——后台生成只能经守卫工具落库。
+ * `promo-clip-plan` 技能额外抬高轮数下限（见 `BACKGROUND_PROMO_CLIP_MAX_TOOL_ROUNDS`）。
+ * 回合上下文（stage/activeTab/剧集）由 `buildProjectAgentTurnContext` 组装后交给技能。
+ */
 export async function runBackgroundAgentSkill(input: {
   projectId: string;
   taskId: string;
@@ -3241,6 +3406,12 @@ export async function runBackgroundAgentSkill(input: {
   });
 }
 
+/**
+ * 把活会话的 provider 面向历史（`session.serialize()`）落库，顺带刷新标题；
+ * `options.makeActive` 为真时同时把该会话设为项目的当前会话。
+ * 会话不在进程内缓存里就直接返回——没有活会话就没有新历史可存。
+ * 会话属于别的项目时抛 `AgentSessionNotFoundError`。
+ */
 export function saveAgentSession(
   projectId: string,
   sessionId: string,
@@ -3253,6 +3424,15 @@ export function saveAgentSession(
   persistAgentSession(projectId, { ...session.serialize(), sessionId: session.sessionId }, options);
 }
 
+/**
+ * 读用户可见 transcript 快照；库里没有就返回空快照。
+ *
+ * 数据库是这些消息的事实来源，实时层只是尽力而为：SSE 事件由路由缓冲（`agentTurnRegistry.record`），
+ * 断线重连时回放，而长期记录以这里读出的 transcript 为准。
+ * 只在库里一条消息都没有、且传入了 `legacyMessages`（路由传 `session.visibleHistory()`）时，
+ * 才用它们种一份 transcript 并立刻落库；这条路径兼容没有 transcript 数据的旧会话，
+ * 此后两个持久域各自演进。
+ */
 export function loadAgentTranscript(
   projectId: string,
   sessionId: string,
@@ -3278,6 +3458,10 @@ export function loadAgentTranscript(
   return snapshot;
 }
 
+/**
+ * 写用户可见 transcript（单独一列，不动模型历史）。按 `projectId` + `sessionId` 定位，
+ * 项目对不上时更新 0 行；写入前会先归一化形状。
+ */
 export function saveAgentTranscript(
   projectId: string,
   sessionId: string,
@@ -3286,6 +3470,12 @@ export function saveAgentTranscript(
   saveAgentTranscriptRow(projectId, sessionId, snapshot);
 }
 
+/**
+ * 会话列表：按最后消息时间倒序、默认 5 条。标题为空或是兜底文案时用首条用户消息现算，
+ * 老数据不必回填标题列。
+ * `agentConversations.ts` 有同口径的 owner 实现（路由消费的是那份），这里是它的副本，
+ * 改口径要同步两处。
+ */
 export function listAgentConversations(projectId: string, offset = 0, limit = 5) {
   const db = serverContext().db;
   return db
@@ -3314,10 +3504,15 @@ export function listAgentConversations(projectId: string, offset = 0, limit = 5)
     }));
 }
 
+/** 新建一个空会话并立即把它设为项目的当前会话，返回会话 id；持久化 owner 是 `agentConversations.ts`。 */
 export function createAgentConversation(projectId: string): string {
   return createPersistedAgentConversation(projectId);
 }
 
+/**
+ * 删除会话行，删掉了才顺手清进程内缓存；返回是否有行被删。
+ * 缓存里同名但属于别的项目的会话不动。
+ */
 export function deleteAgentConversation(projectId: string, sessionId: string): boolean {
   const deleted = deletePersistedAgentConversation(projectId, sessionId);
   if (!deleted) return false;
@@ -3326,6 +3521,10 @@ export function deleteAgentConversation(projectId: string, sessionId: string): b
   return true;
 }
 
+/**
+ * 取项目的当前会话 id。settings 指针指向的会话必须存在且未删除，否则退回最近更新的可见会话；
+ * 一个都没有返回 `null`。
+ */
 export function getActiveAgentSessionId(projectId: string): string | null {
   const value = serverContext()
     .db.select({ value: settings.value })
@@ -3347,14 +3546,20 @@ export function getActiveAgentSessionId(projectId: string): string | null {
   return row?.id ?? latestAgentSession(projectId)?.id ?? null;
 }
 
+/** 写「当前对话」指针，转发给 `agentConversations.ts` 的持久化实现。 */
 function setActiveAgentSessionId(projectId: string, sessionId: string): void {
   setPersistedActiveSessionId(projectId, sessionId);
 }
 
+/** 清掉「当前对话」指针，转发给 `agentConversations.ts` 的持久化实现。 */
 function clearActiveAgentSessionId(projectId: string): void {
   clearPersistedActiveSessionId(projectId);
 }
 
+/**
+ * 取会话行：给了 sessionId 就按 id 查（必须属于本项目且未删除）；没给就找当前会话指针，
+ * 指针没指向可用会话时返回 `undefined`——只读，不建行。
+ */
 function resolveAgentSessionRow(
   projectId: string,
   sessionId?: string | null,
@@ -3388,6 +3593,7 @@ function resolveAgentSessionRow(
     .get();
 }
 
+/** 取项目里最近有消息的会话行（按 lastMessageAt、updatedAt 倒序）；全被删掉时返回 `undefined`。 */
 function latestAgentSession(projectId: string): AgentSessionRow | undefined {
   return serverContext()
     .db.select()
@@ -3397,6 +3603,10 @@ function latestAgentSession(projectId: string): AgentSessionRow | undefined {
     .get();
 }
 
+/**
+ * 生成会话标题：先会话摘要，再首条用户文本，最后找消息里第一条 user 消息；都没有就用
+ * 「新对话」。超过 28 字截断并补省略号。
+ */
 function conversationTitle(input: {
   summary?: string;
   firstUserText?: string;
@@ -3418,10 +3628,12 @@ function conversationTitle(input: {
   return source.length > 28 ? `${source.slice(0, 28)}...` : source;
 }
 
+/** 标题来源归一化：空白折叠成单个空格再去首尾；`undefined` 视为空串。 */
 function cleanTitleSource(value: string | undefined): string {
   return (value ?? "").replace(/\s+/g, " ").trim();
 }
 
+/** 读库里的标题；空或等于兜底文案「新对话」时返回 `undefined`，交给现算标题的逻辑。 */
 function storedConversationTitle(value: string | undefined): string | undefined {
   const title = cleanTitleSource(value);
   return title && title !== DEFAULT_CONVERSATION_TITLE ? title : undefined;

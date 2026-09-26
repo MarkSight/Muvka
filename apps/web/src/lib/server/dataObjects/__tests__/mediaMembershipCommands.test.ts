@@ -32,6 +32,7 @@ const DRIZZLE_DIR = fileURLToPath(
   new URL("../../../../../../../packages/db/drizzle", import.meta.url),
 );
 
+/** 固定基准时间（2023-11-14T22:13:20Z），用例不依赖系统时钟。 */
 const T0 = 1_700_000_000_000;
 
 function makeDb(): MarkArtLandDb {
@@ -53,8 +54,7 @@ function seedTwoUsersAndProject(db: MarkArtLandDb): void {
       { id: "prj_2", userId: "usr_2", name: "P2", createdAt: T0, updatedAt: T0 },
     ])
     .run();
-  // Project scopes come into existence through the same lazy resolve the
-  // routes use (the migration only backfills databases at startup).
+  // 项目 scope 走路由同样的懒解析创建：迁移只在启动时回填已有库。
   const owner = resolveCreationScope(db, "usr_1", { kind: "project", projectId: "prj_1" });
   if (!owner.ok) throw new Error("project scope setup failed");
   void resolveCreationScope(db, "usr_2", { kind: "project", projectId: "prj_2" });
@@ -158,7 +158,7 @@ describe("media membership queries (T024)", () => {
     const dto = JSON.stringify(page.items[0]);
     expect(dto).not.toContain("videos/private.mp4");
     expect(page.items[0]?.hasAudioTrack).toBe(false);
-    // Foreign users see an empty private tab, not an error (scope isolation).
+    // 别的用户看到空的私人列表而不是报错，这是 scope 隔离。
     const foreign = listPrivateMediaVersions(db, { userId: "usr_2" });
     expect(foreign.items).toHaveLength(0);
     db.$client.close();
@@ -198,7 +198,7 @@ describe("media membership queries (T024)", () => {
       expect(repeat.commit.reused).toBe(true);
       expect(repeat.commit.membershipId).toBe(commit.ok ? commit.commit.membershipId : "");
     }
-    // Project tab now lists it; private membership is untouched.
+    // 项目标签页现在能列出它；私人归属行保持不变。
     const projectTab = listProjectMediaVersions(db, { projectId: "prj_1" });
     expect(projectTab.items.map((item) => item.id)).toContain(versionId);
     const byteCount = db
@@ -213,9 +213,8 @@ describe("media membership queries (T024)", () => {
       .where(eq(mediaAssetMemberships.mediaVersionId, versionId))
       .all();
     expect(memberships.filter((row) => row.state === "active")).toHaveLength(2);
-    // Archiving to a foreign project is not possible for the owner's version
-    // because the route layer authorizes; the command itself is idempotent
-    // against any existing project scope (covered by guard tests).
+    // 把 owner 的版本归档到别人的项目由路由层拦鉴权；命令本身对任何已存在的项目
+    // scope 都幂等（守卫测试覆盖）。
     db.$client.close();
   });
 
@@ -236,7 +235,7 @@ describe("media membership queries (T024)", () => {
         includeLineage: false,
       }),
     ).toEqual({ ok: false, kind: "version_not_found" });
-    // A project without a scope row (pre-migration) surfaces explicitly.
+    // 没有 scope 行的项目（迁移前状态）会明确报出来。
     expect(
       commitArchiveToProject(db, {
         mediaVersionId: "anything",
@@ -317,11 +316,12 @@ describe("session tab pagination (T030 gap fix)", () => {
   it("advances past the first page with the returned cursor instead of repeating it", () => {
     const db = makeDb();
     const seeded = seedThreadOutputWithRequest(db);
-    // Two additional ready outputs on the same request, distinct createdAt.
+    // 同一个请求再加两个 ready 输出，`createdAt` 各不相同。
     for (const [id, offset] of [
       ["mv_extra_a", 11],
       ["mv_extra_b", 12],
     ] as const) {
+      // 偏移量顺便当 `byteLength` 用，只是让两条记录的取值互不相同。
       const extra = materializeMediaVersion(db, {
         ownerUserId: "usr_1",
         dataRef: `videos/${id}.mp4`,
@@ -331,8 +331,7 @@ describe("session tab pagination (T030 gap fix)", () => {
         mediaType: "video/mp4",
         createdAt: T0 + offset,
       });
-      // Placeholder slot first — the request was created with a single
-      // expected output, so extra candidate slots are inserted explicitly.
+      // 先插占位槽：请求创建时只按一个预期输出建槽，额外的候选槽要显式补。
       db.insert(generationRequestOutputs)
         .values({
           id: `gout_${id}`,

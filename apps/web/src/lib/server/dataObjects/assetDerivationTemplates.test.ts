@@ -64,7 +64,7 @@ const ctx = {
 
 describe("E04 derived-asset templates", () => {
   beforeEach(() => {
-    // nothing to reset; each test builds a fresh in-memory db
+    // 每个用例自己建一个新的内存库，这里没有要复位的模块级状态。
   });
 
   describe("deriveThreeViewPoses (D-013)", () => {

@@ -16,11 +16,9 @@ import {
   validateGenerationDraft,
 } from "./creationHomeClient";
 
-// ---------------------------------------------------------------------------
-// Mock requestJson so we control every call without touching the network.
-// The imports above already reference the real module; vi.mock hoists a
-// replacement so the wrapper functions exercise their result-unwrapping logic.
-// ---------------------------------------------------------------------------
+// ── mock requestJson：调用由用例控制，不碰网络 ──────────────────────────────────────────
+// 上面的 import 仍指向真实模块；vi.mock 会把替换提升到顶层，好让包装函数跑出
+// 自己的结果解包逻辑。
 vi.mock("@/lib/api", () => ({
   requestJson: vi.fn(),
 }));
@@ -31,9 +29,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-// ---------------------------------------------------------------------------
-// validateGenerationDraft
-// ---------------------------------------------------------------------------
+// ── validateGenerationDraft 用例 ─────────────────────────────────────────────
 
 describe("validateGenerationDraft", () => {
   it("returns data on success", async () => {
@@ -73,9 +69,7 @@ describe("validateGenerationDraft", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// submitGeneration
-// ---------------------------------------------------------------------------
+// ── submitGeneration 用例 ────────────────────────────────────────────────────
 
 describe("submitGeneration", () => {
   const input = {
@@ -102,7 +96,7 @@ describe("submitGeneration", () => {
   it("returns request_failed when 2xx body misses required fields", async () => {
     mockRequestJson.mockResolvedValue({
       ok: true,
-      data: { requestId: "req_1" }, // missing attemptId
+      data: { requestId: "req_1" }, // 缺少 attemptId
     });
 
     const outcome = await submitGeneration(input);
@@ -200,9 +194,7 @@ describe("submitGeneration", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// createCreationThread
-// ---------------------------------------------------------------------------
+// ── createCreationThread 用例 ────────────────────────────────────────────────
 
 describe("createCreationThread", () => {
   it("returns { id } from thread response", async () => {
@@ -227,9 +219,7 @@ describe("createCreationThread", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// listCreationAssets
-// ---------------------------------------------------------------------------
+// ── listCreationAssets 用例 ──────────────────────────────────────────────────
 
 describe("listCreationAssets", () => {
   it("returns data on success and builds correct URL", async () => {
@@ -258,9 +248,7 @@ describe("listCreationAssets", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// fetchCreationTimelineRequests
-// ---------------------------------------------------------------------------
+// ── fetchCreationTimelineRequests 用例 ───────────────────────────────────────
 
 describe("fetchCreationTimelineRequests", () => {
   it("returns data on success", async () => {
@@ -298,9 +286,7 @@ describe("fetchCreationTimelineRequests", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// previewMediaArchive
-// ---------------------------------------------------------------------------
+// ── previewMediaArchive 用例 ─────────────────────────────────────────────────
 
 describe("previewMediaArchive", () => {
   const preview = {
@@ -341,9 +327,7 @@ describe("previewMediaArchive", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// commitMediaArchive
-// ---------------------------------------------------------------------------
+// ── commitMediaArchive 用例 ──────────────────────────────────────────────────
 
 describe("commitMediaArchive", () => {
   const commit = {
@@ -383,9 +367,7 @@ describe("commitMediaArchive", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// uploadCreationAssets (F-015 scope-aware upload)
-// ---------------------------------------------------------------------------
+// ── uploadCreationAssets（F-015 带 scope 的上传） ────────────────────────────────
 
 describe("uploadCreationAssets", () => {
   function file(name: string, type = "image/png"): File {
@@ -457,9 +439,7 @@ describe("uploadCreationAssets", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Authorized media URL + download command (F-016/F-017 共享下载 owner)
-// ---------------------------------------------------------------------------
+// ── 带鉴权的媒体 URL 与下载命令（F-016/F-017 共享下载 owner）───────────────────────────────
 
 describe("mediaVersionUrl", () => {
   it("encodes the id into the authorized media entry", () => {
@@ -507,13 +487,10 @@ describe("triggerMediaVersionDownload", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// polishPromptText (2026-09-25: retries a transient network failure —
-// `status: 0` — since that means the request never reached the server;
-// caught live via the network inspector as a real `net::ERR_CONNECTION_
-// REFUSED` immediately followed by an identical, successful retry against
-// this app's local dev/desktop backend.)
-// ---------------------------------------------------------------------------
+// ── polishPromptText（2026-09-25 加的网络失败重试） ──────────────────────────────────
+// 只重试瞬时网络失败（`status: 0`，代表请求根本没到服务端）：当时在网络面板里看到真实的
+// net::ERR_CONNECTION_REFUSED，紧接着一次相同请求就成功了。重试间隔取自
+// POLISH_NETWORK_RETRY_DELAYS_MS，用例用假定时器驱动。
 
 describe("polishPromptText", () => {
   const input = {
@@ -578,7 +555,7 @@ describe("polishPromptText", () => {
       await vi.runAllTimersAsync();
       const result = await pending;
 
-      // Initial attempt + one retry per configured delay.
+      // 首次尝试 + `POLISH_NETWORK_RETRY_DELAYS_MS` 里每个延迟各重试一次，共 3 次。
       expect(result).toEqual({ ok: false, reason: "failed" });
       expect(mockRequestJson).toHaveBeenCalledTimes(3);
     } finally {

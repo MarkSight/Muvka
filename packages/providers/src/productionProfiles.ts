@@ -1,3 +1,16 @@
+/**
+ * 生产环境能力契约的事实来源：部署准入判定 + 各 provider 的能力 profile 声明。
+ *
+ * 两半职责：
+ * 1. `resolveCapabilityProfile` 做部署准入——可用能力取五层交集（官方契约 × 已实现的传输 ×
+ *    账号权限 × 本地节点/工作流探针 × 实时健康）。只有目录标签不等于可用：账号未知、本地工作流
+ *    未探针、健康状态未知都给出显式 gap，而不是返回一个能跑的 profile；
+ * 2. 下面的 `*_GENERATION_PROFILE` 是创建页与 validate API 消费的能力声明，按 mode 表达合法组合，
+ *    不是各模态上限的笛卡尔积。每个 profile 常量的 JSDoc 写清它声明了什么能力、由哪个契约测试
+ *    佐证；没有测试佐证的写「未核实」。
+ *
+ * 纯同步，绝不发起付费探测：账号配置与已观测的健康/探针证据都由调用方传入。
+ */
 import {
   type CapabilityProfile,
   type GenerationCapabilityProfile,
@@ -7,53 +20,46 @@ import {
 } from "@markartland/shared";
 import { z } from "zod";
 
-/**
- * B-01 — deployment admission for production capability profiles.
- *
- * A usable capability is the INTERSECTION of five layers (design §18):
- * official contract × implemented transport × account permission × local
- * node/workflow probe × live health. Catalog labels alone never make a model
- * "available": an unknown account, an unprobed local workflow or an unprobed
- * health state produce an explicit gap instead of a runnable profile.
- *
- * Pure and synchronous — this NEVER performs paid probing; callers feed in
- * account config and previously observed health/probe evidence.
- */
+// ── 服务族：每个族钉住一版官方契约基线 ─────────────────────────────────────────
 
-// ---------------------------------------------------------------------------
-// Service families — each pins the exact official contract baseline
-// ---------------------------------------------------------------------------
-
+/** 服务族标识；每个族对应一份官方能力契约基线。 */
 export const PRODUCTION_SERVICE_FAMILIES = [
   "minimax_h3_v2",
   "minimax_video_v1",
   "volcengine_ark",
   "comfyui_local",
 ] as const;
+/** `PRODUCTION_SERVICE_FAMILIES` 的取值。 */
 export type ProductionServiceFamily = (typeof PRODUCTION_SERVICE_FAMILIES)[number];
 
+/** MiniMax H3 云端可选时长，单位 ms（4–15 秒整秒）。 */
 const H3_CLOUD_DURATION_MS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((s) => s * 1000);
+/** Hailuo v1 旧声明只支持 6 秒与 10 秒，单位 ms。 */
 const HAILUO_V1_DURATION_MS = [6_000, 10_000];
+/** Volcengine Ark（Seedance 2.5）可选时长，单位 ms，4–30 秒整秒。 */
 const ARK_DURATION_MS = Array.from({ length: 27 }, (_, index) => (index + 4) * 1000);
 
+/** 一个服务族的官方契约基线；`resolveCapabilityProfile` 以它为上限做准入。 */
 interface ServiceBaseline {
   minDurationMs: number;
   maxDurationMs: number;
+  /** 官方支持的分辨率档位字面量，如 `768P`、`1080p`。 */
   resolutions: readonly string[];
   maxImages: number;
   maxVideos: number;
   maxAudios: number;
   maxTotalReferences: number;
   audio: "none" | "optional" | "always";
+  /** 官方契约声明支持的模式；运行时实现不出来的模式由准入阶段的 `implementedModes` 再收窄。 */
   modes: readonly GenerationMode[];
   promptStage: PromptStage;
+  /** 官方支持的画幅字面量；顺序即界面展示顺序。 */
   aspectRatios: readonly string[];
-  /** When true, this baseline describes modes/services that must not be
-   * newly created in the new workflow graph. Retained for historical/API
-   * compatibility with existing projects. */
+  /** 为 true 时表示这些模式/服务不得在新工作流图里新建，只为老项目的历史与 API 兼容保留。 */
   legacyOnly?: boolean;
 }
 
+/** 各服务族精确匹配的 provider wire model id；不在名单里的模型不得借用该族基线。 */
 const MODEL_SERVICE_MATCH: Record<ProductionServiceFamily, readonly string[]> = {
   minimax_h3_v2: ["MiniMax-H3"],
   minimax_video_v1: ["MiniMax-Hailuo-2.3", "MiniMax-Hailuo-02"],
@@ -61,6 +67,7 @@ const MODEL_SERVICE_MATCH: Record<ProductionServiceFamily, readonly string[]> = 
   comfyui_local: ["comfyui-minimax-h3-fl2va", "comfyui-minimax-h3-ref2va"],
 };
 
+/** MiniMax H3 云端基线：768P/2K、4–15 秒、原生音画同出；多参考与首尾帧模式互斥。 */
 const CLOUD_H3_BASELINE: ServiceBaseline = {
   minDurationMs: 4000,
   maxDurationMs: 15000,
@@ -70,12 +77,13 @@ const CLOUD_H3_BASELINE: ServiceBaseline = {
   maxAudios: 0,
   maxTotalReferences: 9,
   audio: "optional",
-  // H3 multi-reference and first/last-frame roles are mutually exclusive.
+  // H3 的多参考模式与首/尾帧模式互斥。
   modes: ["text", "first", "last", "first_last", "reference"],
   promptStage: "creative_instruction",
   aspectRatios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
 };
 
+/** Hailuo v1 旧族基线：512P/768P/1080P、6–10 秒、无音频；模式受官方旧契约限制。 */
 const HAILUO_V1_BASELINE: ServiceBaseline = {
   minDurationMs: 6000,
   maxDurationMs: 10000,
@@ -91,28 +99,27 @@ const HAILUO_V1_BASELINE: ServiceBaseline = {
 };
 
 /**
- * Seedance 2.5 (Volcengine Ark) capability baseline.
+ * Seedance 2.5（Volcengine Ark）能力基线。
  *
- * Reference limits (per the official Seedance 2.5 product spec):
- * - maxImages: 30 (first/last frame inputs count toward this limit)
- * - maxVideos: 10 (reference clips used for motion or edit/extend source)
- * - maxAudios: 10 (reference audio clips)
- * - maxTotalReferences: 50 (combined total of all reference modalities)
+ * 参考上限（按官方 Seedance 2.5 产品规格）：
+ * - maxImages：30（首/尾帧输入也占这个额度）
+ * - maxVideos：10（做运动参考或 edit/extend 源片的视频数量）
+ * - maxAudios：10（参考音频条数）
+ * - maxTotalReferences：50（三种参考模态合计上限）
  *
- * Modes:
- * - `text`: Text-to-video, no reference material required
- * - `first`/`last`: Text + single frame as visual anchor
- * - `first_last`: Text + start and end frames
- * - `reference`: Multi-modal references (images, videos, audio)
- * - `edit`: Source video + prompt + optional references; duration=-1 (auto)
- * - `extend`: Source video + prompt + optional references; duration=-1 (auto)
+ * 模式：
+ * - `text`：文生视频，不需要参考素材
+ * - `first`／`last`：文本 + 单帧作视觉锚点
+ * - `first_last`：文本 + 首尾两帧
+ * - `reference`：多模态参考（图、视频、音频）
+ * - `edit`：源视频 + 提示词 + 可选参考；`duration=-1`（自动）
+ * - `extend`：源视频 + 提示词 + 可选参考；`duration=-1`（自动）
  *
- * Edit/extend constraints:
- * - Requires an explicit reference video (source to edit or extend)
- * - `durationSec` must be -1 (auto-detect from source) — validated by
- *   `validateVendorVideoParams` in vendorVideo.ts
- * - These modes are only advertised when the capability probe confirms them;
- *   unknown API accounts expose only text/reference modes.
+ * edit/extend 约束：
+ * - 必须有明确的参考视频（要编辑或续写的源片）
+ * - `durationSec` 必须是 -1（从源片自动识别），由 `vendorVideo.ts` 的
+ *   `validateVendorVideoParams` 校验
+ * - 这两个模式只在能力探针确认后才对外声明；未探针的账号拿到的是不含 edit/extend 的模式集
  */
 const ARK_BASELINE: ServiceBaseline = {
   minDurationMs: 4000,
@@ -123,14 +130,14 @@ const ARK_BASELINE: ServiceBaseline = {
   maxAudios: 10,
   maxTotalReferences: 50,
   audio: "optional",
-  // Seedance 2.5 supports edit/extend with a reference video and duration=-1.
+  // Seedance 2.5 支持带参考视频的 edit/extend，时长用 -1 自动。
   modes: ["text", "first", "last", "first_last", "reference", "edit", "extend"],
   promptStage: "creative_instruction",
   aspectRatios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
 };
 
-/** Local H3 base is a DIFFERENT capability: own durations, own prompt stage,
- * resolutions come from the workflow probe — never inherited from the cloud. */
+/** 本地 H3 是另一套能力：时长与 prompt 阶段独立，分辨率只认工作流探针，
+ * 绝不从云端基线继承。 */
 const LOCAL_H3_BASELINE: ServiceBaseline = {
   minDurationMs: 4000,
   maxDurationMs: 15000,
@@ -145,21 +152,27 @@ const LOCAL_H3_BASELINE: ServiceBaseline = {
   aspectRatios: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
 };
 
+/**
+ * 取服务族基线；Hailuo v1 的两个旧声明各有自己的模式集合，其余模型走该族默认基线。
+ * 纯查表，不做能力推断。
+ */
 function baselineFor(service: ProductionServiceFamily, modelName: string): ServiceBaseline {
   if (service === "minimax_h3_v2") return CLOUD_H3_BASELINE;
   if (service === "volcengine_ark") return ARK_BASELINE;
   if (service === "comfyui_local") return LOCAL_H3_BASELINE;
-  // v1 Hailuo family — the two legacy declarations keep their exact contract.
+  // v1 Hailuo 家族：两个旧声明保留各自的精确契约。
   if (modelName === "MiniMax-Hailuo-2.3") {
     return { ...HAILUO_V1_BASELINE, modes: ["text", "first"] };
   }
   return HAILUO_V1_BASELINE;
 }
 
-// ---------------------------------------------------------------------------
-// Admission evidence
-// ---------------------------------------------------------------------------
+// ── 准入证据 ──────────────────────────────────────────────────────────────────
 
+/**
+ * 已观测到的部署健康状态。除 `unknown` 外有 healthy／degraded／down 三态；`unknown` 同样会挡住
+ * 准入，不能当作健康。`checkedAtMs` 是观测时刻（epoch ms）。
+ */
 export const ProfileHealthSchema = z
   .object({
     status: z.enum(["unknown", "healthy", "degraded", "down"]),
@@ -167,33 +180,51 @@ export const ProfileHealthSchema = z
   })
   .strict();
 
+/**
+ * 本地 ComfyUI 节点/工作流的真实探针结果；`comfyui_local` 服务族准入的必要证据。
+ */
 export const WorkflowProbeSchema = z
   .object({
+    /** 注册的工作流 id。 */
     workflowId: z.string().min(1),
+    /** 被探针的工作流内容 hash。 */
     workflowHash: z.string().min(1).max(256),
+    /** 节点映射约定版本，适配层按它读节点参数。 */
     nodeMappingVersion: z.string().min(1).max(100),
-    /** Resolutions the probed graph actually produces (e.g. 2K regen loop). */
+    /** 被探针的图实际能产出的分辨率（例如带 2K 重绘循环）。 */
     resolutions: z.array(z.string().min(1)).min(1),
   })
   .strict();
+/** `WorkflowProbeSchema` 的解析后类型。 */
 export type WorkflowProbe = z.infer<typeof WorkflowProbeSchema>;
 
+/** `resolveCapabilityProfile` 的入参：调用方提供账号、健康与探针证据。 */
 export interface ResolveCapabilityProfileInput {
   service: ProductionServiceFamily;
-  /** Exact provider model id, e.g. "MiniMax-H3" / "doubao-seedance-2-5-260628". */
+  /** 精确的 provider 模型 id，如 `MiniMax-H3`、`doubao-seedance-2-5-260628`。 */
   modelName: string;
-  /** Human-facing label for the profile. */
+  /** profile 的展示名。 */
   label?: string;
-  /** True only when a working provider account/config is present. */
+  /** 只有确实存在可用账号/配置时才传 true。 */
   accountEnabled?: boolean;
-  /** Previously observed health — defaults to unknown, which blocks. */
+  /** 既往观测的健康状态；缺省为 unknown，会挡住准入。 */
   health?: z.infer<typeof ProfileHealthSchema>;
-  /** Required for comfyui_local; comes from B-04's real node probe. */
+  /** `comfyui_local` 必填；来自 B-04 的真实节点探针。 */
   workflowProbe?: WorkflowProbe;
-  /** Runtime narrowing of the baseline modes (transport implementation). */
+  /** 对基线模式的运行时收窄（传输层实际实现了哪些）。 */
   implementedModes?: readonly GenerationMode[];
 }
 
+/**
+ * 准入缺口。每个 gap 都是「这一层证据不足」，不是可忽略的警告：
+ * - `model_not_declared`：模型 id 不在该服务族的声明名单里；
+ * - `workflow_no_supported_resolution`：本地探针的分辨率与模型契约无交集；
+ * - `account_not_configured`：没有可用账号；
+ * - `health_unknown`／`health_down`：没有健康证据或部署已观测为 down；
+ * - `workflow_not_probed`：本地 H3 缺少真实节点/工作流探针；
+ * - `adapter_modes_unverified`：未提供传输层已实现的模式集合；
+ * - `mode_not_implemented`：传输层声明的模式不在官方契约里。
+ */
 export type ProfileAdmissionGap =
   | { code: "model_not_declared"; detail: string }
   | { code: "workflow_no_supported_resolution"; detail: string }
@@ -204,19 +235,22 @@ export type ProfileAdmissionGap =
   | { code: "adapter_modes_unverified"; detail: string }
   | { code: "mode_not_implemented"; detail: string };
 
+/** 一次准入的结论：可用时带 profile，不可用时带全部 gap。 */
 export interface ResolvedCapabilityProfile {
   status: "available" | "unavailable";
+  /** `unavailable` 时为 `null`，绝不返回半可用 profile。 */
   profile: CapabilityProfile | null;
   gaps: ProfileAdmissionGap[];
-  /** Frozen contract version — fixed per run, NOT the health timestamp. */
+  /** 冻结的契约版本，固定按发布走，不是健康检查时间戳。 */
   profileVersion: number;
 }
 
+/** 当前能力契约版本；契约发生破坏性变更时才递增。 */
 export const PRODUCTION_PROFILE_VERSION = 1;
 
 /**
- * Resolve one deployment's admission. Deterministic, network-free: identical
- * inputs always produce the identical profile (stable content fingerprints).
+ * 解析一个部署的准入结论。确定且不走网络：同样输入永远得到同样的 profile
+ * （便于生成稳定的内容指纹）。
  */
 export function resolveCapabilityProfile(
   input: ResolveCapabilityProfileInput,
@@ -260,9 +294,8 @@ export function resolveCapabilityProfile(
     }
   }
 
-  // The official baseline is not evidence that this adapter has implemented
-  // every mode. Callers must provide the transport's observed mode set; an
-  // omitted set is an admission gap rather than a silent capability claim.
+  // 官方基线不等于这个适配器已经实现了每个模式。调用方必须给出传输层实际观测到的模式集合；
+  // 不传就是一条准入缺口，不能默认当成全都支持。
   const implemented = input.implementedModes ?? [];
   if (input.implementedModes === undefined) {
     gaps.push({
@@ -331,8 +364,8 @@ export function resolveCapabilityProfile(
       maxAudios: baseline.maxAudios,
       maxTotalReferences: baseline.maxTotalReferences,
       audio: baseline.audio,
-      // A local deployment never inherits resolutions it did not probe; the
-      // fallback keeps the schema's min(1) without granting unprobed formats.
+      // 本地部署不继承没探到的分辨率；这里的回退只是满足 schema 的 min(1)，
+      // 不会给出未经探针确认的档位。
       resolutions: resolutions.length > 0 ? resolutions : [...baseline.resolutions],
       aspectRatios: [...baseline.aspectRatios],
     },
@@ -352,33 +385,27 @@ export function resolveCapabilityProfile(
   return { status: "available", profile, gaps: [], profileVersion: PRODUCTION_PROFILE_VERSION };
 }
 
-// ---------------------------------------------------------------------------
-// Seedance 2.5 capability snapshot
-// ---------------------------------------------------------------------------
+// ── Seedance 2.5 能力快照 ─────────────────────────────────────────────────────
 
 /**
- * Evidence from probing a Seedance 2.5 (Volcengine Ark) account. The probe is
- * run once when an account is first configured, and refreshed periodically.
- * Unknown/unprobed capabilities are never advertised as available.
+ * 探测 Seedance 2.5（Volcengine Ark）账号得到的能力证据。账号首次配置时跑一次，之后定期刷新。
+ * 未知或未探到的能力不对外声明为可用。
  */
 export interface SeedanceProbeEvidence {
-  /** Whether the account has been successfully probed with a real API call. */
+  /** 是否已用真实 API 调用成功探过这个账号。 */
   accountProbed: boolean;
-  /** Modes verified working via the probe. */
+  /** 探针确认可用的模式。 */
   verifiedModes: readonly GenerationMode[];
-  /** Maximum duration in seconds observed from a successful generation. */
+  /** 一次成功生成观测到的最大时长，单位秒。 */
   maxObservedDurationSec?: number;
 }
 
 /**
- * Snapshot of the current Seedance 2.5 capability state. This is the
- * intersection of the official contract baseline and what the account probe has
- * verified. The caller uses this to populate `implementedModes` and to
- * constrain duration limits in `ResolveCapabilityProfileInput`.
+ * 当前 Seedance 2.5 能力状态的快照：官方契约基线与账号探针确认结果的交集。调用方据此填
+ * `implementedModes`，并收窄 `ResolveCapabilityProfileInput` 里的时长上限。
+ * 返回可用模式、生效最大时长（ms）与基线参考上限，后四者直接来自 `ARK_BASELINE`。
  *
- * @param probe - Current probe evidence for the account
- * @returns An object with the modes currently available, the effective max
- *   duration, and the reference limits from the baseline contract.
+ * @param probe 该账号的最新探针证据
  */
 export function seedanceCapabilitySnapshot(probe: SeedanceProbeEvidence): {
   modes: readonly GenerationMode[];
@@ -389,16 +416,13 @@ export function seedanceCapabilitySnapshot(probe: SeedanceProbeEvidence): {
   maxTotalReferences: number;
   editExtendAvailable: boolean;
 } {
-  // Start with the always-available modes (text and single-frame modes are
-  // part of the core Seedance contract, not an optional feature).
+  // 常驻模式先放进去：text 与单帧模式属 Seedance 核心契约，不是可选特性。
   const modes: GenerationMode[] = ["text", "first", "last", "first_last"];
 
-  // Reference mode is always available (images/video/audio references are
-  // fundamental to Seedance 2.5).
+  // reference 同样常驻：图/视频/音频参考是 Seedance 2.5 的基本能力。
   modes.push("reference");
 
-  // Edit/extend modes require a verified probe — they depend on the specific
-  // API channel supporting them and a valid account with the right permissions.
+  // edit/extend 必须有探针确认——它们取决于具体 API 通道与账号权限。
   const verifiedSet = new Set(probe.verifiedModes);
   const editExtendAvailable =
     probe.accountProbed && verifiedSet.has("edit") && verifiedSet.has("extend");
@@ -406,8 +430,7 @@ export function seedanceCapabilitySnapshot(probe: SeedanceProbeEvidence): {
     modes.push("edit", "extend");
   }
 
-  // Duration: use the probe-observed max if available, capped by the baseline
-  // contract (30 seconds / 30000 ms).
+  // 时长取探针观测到的最大值，并以基线契约（30 秒 / 30000 ms）为上限。
   const maxDurationSec = Math.min(
     probe.maxObservedDurationSec ?? ARK_BASELINE.maxDurationMs / 1000,
     ARK_BASELINE.maxDurationMs / 1000,
@@ -424,6 +447,7 @@ export function seedanceCapabilitySnapshot(probe: SeedanceProbeEvidence): {
   };
 }
 
+/** 各服务族的可选时长枚举，值单位 ms；本地族与云端 H3 共用同一套秒数。 */
 export const DURATION_MS_BY_SERVICE = {
   minimax_h3_v2: H3_CLOUD_DURATION_MS,
   minimax_video_v1: HAILUO_V1_DURATION_MS,
@@ -431,37 +455,42 @@ export const DURATION_MS_BY_SERVICE = {
   comfyui_local: H3_CLOUD_DURATION_MS,
 } as const;
 
-// ---------------------------------------------------------------------------
-// Creation-home combination capability profiles (首页会话式生成与项目选择 D-018)
+// ── 创建页组合能力 profile（首页会话式生成与项目选择 D-018）────────────────────
 //
-// These are the NEW-STYLE `GenerationCapabilityProfile` declarations consumed
-// by `resolveGenerationProfile` and the validate API. They express legal
-// COMBINATIONS per mode — never a cartesian product of flat per-modality
-// caps. Official contract (verified 2026-09-12, see
-// .markgate/research/2026-09-11-首页会话式生成与项目选择/notes.md):
-// - MiniMax-H3: 768P/2K, integer 4–15 s, native 24 fps 32 kHz stereo audio.
-//   Output audio is ALWAYS on — the official V2 API defines no audio switch,
-//   so the adapter must never send one.
-// - FL2VA: 0–2 first/last frame images (modes first/last/first_last).
-// - Ref2VA: ≤9 images, ≤3 videos, ≤3 audios, mixed total ≤12; mutually
-//   exclusive with FL2VA (separate recipe modes, so exclusivity is structural).
-// - MiniMax-H3-Max: 480P/768P, 5–15 s; NO multimodal references.
-// ----------------------------------------------------------------------------
+// 新一代 `GenerationCapabilityProfile` 声明，由 `resolveGenerationProfile` 与 validate API 消费。
+// 按 mode 表达合法组合，不是把各模态上限做笛卡尔积。官方契约（2026-09-12 核实，见
+// .markgate/research/2026-09-11-首页会话式生成与项目选择/notes.md）：
+// - MiniMax-H3：768P/2K，整秒 4–15 s，原生 24 fps、32 kHz 立体声。输出音频恒开——官方 V2 API
+//   没有音频开关，适配器不得发送；
+// - FL2VA：0–2 张首/尾帧图（modes first/last/first_last）；
+// - Ref2VA：≤9 图、≤3 视频、≤3 音频，混合总计 ≤12；与 FL2VA 互斥（不同 recipe mode，互斥是
+//   结构性的）；
+// - MiniMax-H3-Max：480P/768P，5–15 s；不支持多模态参考。
 
+/** H3 云端模型 wire id。 */
 export const MINIMAX_H3_MODEL = "MiniMax-H3";
+/** H3-Max 云端模型 wire id；参考能力比 H3 弱，两者不得混用。 */
 export const MINIMAX_H3_MAX_MODEL = "MiniMax-H3-Max";
-/** V2 create/query contract served by /v2/video_generation endpoints. */
+/** `/v2/video_generation` 系列端点使用的 V2 创建/查询契约名。 */
 export const MINIMAX_VIDEO_V2_RESPONSE_CONTRACT = "minimax_video_v2";
+/** 提交任务的 V2 端点路径。 */
 export const MINIMAX_VIDEO_V2_CREATE_ENDPOINT = "/v2/video_generation";
+/** 查询任务的 V2 端点路径。 */
 export const MINIMAX_VIDEO_V2_QUERY_ENDPOINT = "/v2/query/video_generation";
 
+/** 传输层通道名，`minimax_h3_v2` 服务族据此路由到 V2 端点。 */
 export const MINIMAX_CLOUD_CHANNEL = "minimax_h3_v2";
+/** 生成侧 provider id，对应 builtin provider 定义。 */
 export const MINIMAX_GENERATION_PROVIDER_ID = "hailuo-minimax";
 
+/** H3 系列官方画幅档位。 */
 const MINIMAX_ASPECT_RATIOS = ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"] as const;
+/** H3 可选时长，单位秒，整秒 4–15。 */
 const H3_DURATIONS_SEC = Array.from({ length: 12 }, (_, index) => index + 4); // 4..15
+/** H3-Max 可选时长，单位秒，整秒 5–15。 */
 const H3_MAX_DURATIONS_SEC = Array.from({ length: 11 }, (_, index) => index + 5); // 5..15
 
+/** 云端 H3 的分辨率 × 时长矩阵：768P 与 2K 共用同一套秒数。 */
 function h3ResolutionDurations(durationsSec: number[]) {
   return [
     { resolution: "768P", durationsSec },
@@ -469,6 +498,7 @@ function h3ResolutionDurations(durationsSec: number[]) {
   ];
 }
 
+/** H3-Max 的分辨率 × 时长矩阵：480P 与 768P，没有 2K。 */
 function h3MaxResolutionDurations(durationsSec: number[]) {
   return [
     { resolution: "480P", durationsSec },
@@ -476,6 +506,10 @@ function h3MaxResolutionDurations(durationsSec: number[]) {
   ];
 }
 
+/**
+ * 造一个 H3 帧模式声明。`first`／`last` 各要一张帧图，`first_last` 首尾各一张；
+ * H3 的音频恒开且支持原生/24 fps 两种帧率策略。
+ */
 function h3FrameModeCapability(
   mode: "first" | "last" | "first_last",
   durationsSec: number[],
@@ -508,7 +542,7 @@ const MINIMAX_H3_TEXT_MODE: GenerationCapabilityProfile["modes"][number] = {
   endpoint: MINIMAX_VIDEO_V2_CREATE_ENDPOINT,
   inputs: [],
   maxMixedInputs: 0,
-  // Text mode requires a fixed ratio (D-018): adaptive is a field-level error.
+  // 文本模式必须给固定画幅（D-018）：adaptive 会报字段级错误。
   aspect: { kind: "fixed", values: [...MINIMAX_ASPECT_RATIOS] },
   resolutionDurations: h3ResolutionDurations(H3_DURATIONS_SEC),
   audioOutput: "always",
@@ -519,16 +553,15 @@ const MINIMAX_H3_TEXT_MODE: GenerationCapabilityProfile["modes"][number] = {
 const MINIMAX_H3_REFERENCE_MODE: GenerationCapabilityProfile["modes"][number] = {
   mode: "reference",
   endpoint: MINIMAX_VIDEO_V2_CREATE_ENDPOINT,
-  // Ref2VA: ≤9 images, ≤3 videos, ≤3 audios; mixed total ≤ 12. Official
-  // format/size/duration limits are enforced at upload/compile time, not as a
-  // fabricated duration cap here.
+  // Ref2VA：≤9 图、≤3 视频、≤3 音频，混合总计 ≤12。官方的格式/大小/时长限制在
+  // 上传与编译阶段校验，这里不编造一个时长上限。
   inputs: [
     { role: "reference_image", min: 0, max: 9 },
     { role: "reference_video", min: 0, max: 3 },
     { role: "reference_audio", min: 0, max: 3 },
   ],
   maxMixedInputs: 12,
-  // Reference mode accepts adaptive or a fixed ratio per the official spec.
+  // 按官方规格，参考模式接受 adaptive 或固定画幅。
   aspect: { kind: "adaptive_or_fixed", values: [...MINIMAX_ASPECT_RATIOS] },
   resolutionDurations: h3ResolutionDurations(H3_DURATIONS_SEC),
   audioOutput: "always",
@@ -537,8 +570,12 @@ const MINIMAX_H3_REFERENCE_MODE: GenerationCapabilityProfile["modes"][number] = 
 };
 
 /**
- * MiniMax-H3 cloud profile. Parsed at module load so an invalid declaration
- * crashes startup instead of silently offering an illegal combination.
+ * MiniMax-H3 云端 profile。声明 text/first/last/first_last/reference 五个模式，
+ * 768P/2K、整秒 4–15 s、音频恒开；Ref2VA 的 9 图 / 3 视频 / 3 音频 / 混合 12 上限靠
+ * `maxMixedInputs` 表达而非各模态笛卡尔积。
+ * 契约证据：`__tests__/productionProfiles.test.ts`（D-018）与
+ * `__tests__/generationContractMatrix.test.ts` 的 MiniMax H3 V2 矩阵。
+ * 模块加载时即 parse，声明不合法直接让进程起不来，而不是悄悄提供非法组合。
  */
 export const MINIMAX_H3_GENERATION_PROFILE: GenerationCapabilityProfile =
   GenerationCapabilityProfileSchema.parse({
@@ -562,9 +599,10 @@ export const MINIMAX_H3_GENERATION_PROFILE: GenerationCapabilityProfile =
   });
 
 /**
- * MiniMax-H3-Max cloud profile: higher quality tier, shorter floor duration,
- * and explicitly NO multimodal reference support — it must not inherit the
- * H3 reference matrix.
+ * MiniMax-H3-Max 云端 profile：质量更高的档位、起送时长更短，且明确不支持多模态参考——
+ * 不得继承 H3 的参考矩阵。
+ * 声明 first/last/first_last/text 四个模式，480P/768P，整秒 5–15 s。
+ * 契约证据：`__tests__/productionProfiles.test.ts`（H3-Max 严格弱于 H3）。
  */
 export const MINIMAX_H3_MAX_GENERATION_PROFILE: GenerationCapabilityProfile =
   GenerationCapabilityProfileSchema.parse({
@@ -604,17 +642,19 @@ export const MINIMAX_H3_MAX_GENERATION_PROFILE: GenerationCapabilityProfile =
     ],
   });
 
-/** All MiniMax cloud generation profiles for the resolver registry. */
+/**
+ * MiniMax 云端全部生成 profile，注册给 resolver 使用。
+ * 契约证据：`__tests__/productionProfiles.test.ts`（两个条目、顺序为 H3 后 H3-Max）。
+ */
 export const MINIMAX_GENERATION_PROFILES: readonly GenerationCapabilityProfile[] = [
   MINIMAX_H3_GENERATION_PROFILE,
   MINIMAX_H3_MAX_GENERATION_PROFILE,
 ];
 
-// ---------------------------------------------------------------------------
-// Vidu Q3 combination capability profiles (首页会话式生成与项目选择 D-019)
+// ── Vidu Q3 组合能力 profile（首页会话式生成与项目选择 D-019）──────────────────
 //
-// Official contract verified 2026-09-12 against the platform.vidu.com endpoint
-// pages (text2video / img2video / start-end2video / reference2video):
+// 官方契约 2026-09-12 对 platform.vidu.com 的端点页核实
+// （text2video / img2video / start-end2video / reference2video）：
 // - wire model id 官方全小写：viduq3-turbo / viduq3-pro（builtin 已从混用大小写
 //   校正；展示 label "Vidu Q3 Turbo/Pro" 保持不变）。账号/地区侧实际接受值未用
 //   真实凭据验证，canary 复核。
@@ -632,25 +672,35 @@ export const MINIMAX_GENERATION_PROFILES: readonly GenerationCapabilityProfile[]
 //   保守 input_derived，canary 复核。
 // - BGM 是独立能力且官方明确 q3 不支持 bgm，不能与音画同步混为一个开关，
 //   因此不进入本 profile。
-// ----------------------------------------------------------------------------
 
+/** 生成侧 provider id。 */
 export const VIDU_GENERATION_PROVIDER_ID = "vidu";
+/** 传输层通道名，对应 `/ent/v2` 这组端点。 */
 export const VIDU_ENT_V2_CHANNEL = "vidu_ent_v2";
+/** `/ent/v2` 系列的响应契约名。 */
 export const VIDU_VIDEO_V2_RESPONSE_CONTRACT = "vidu_video_v2";
+/** Q3 Turbo 的官方全小写 wire id。 */
 export const VIDU_Q3_TURBO_MODEL = "viduq3-turbo";
+/** Q3 Pro 的官方全小写 wire id。 */
 export const VIDU_Q3_PRO_MODEL = "viduq3-pro";
 
-/** 完整端点路径（builtin baseUrl 已含 /ent/v2，profile 声明完整路径便于审计）。 */
+/** 完整端点路径（builtin baseUrl 已含 /ent/v2，profile 声明完整路径便于审计）；本条是 text 模式端点。 */
 export const VIDU_TEXT2VIDEO_ENDPOINT = "/ent/v2/text2video";
+/** first 模式（图生视频）端点。 */
 export const VIDU_IMG2VIDEO_ENDPOINT = "/ent/v2/img2video";
+/** first_last 模式（首尾帧）端点。 */
 export const VIDU_START_END2VIDEO_ENDPOINT = "/ent/v2/start-end2video";
+/** reference 模式端点。 */
 export const VIDU_REFERENCE2VIDEO_ENDPOINT = "/ent/v2/reference2video";
 
+/** Q3 官方画幅档位。 */
 const VIDU_ASPECT_RATIOS = ["16:9", "9:16", "3:4", "4:3", "1:1"] as const;
+/** text/img/start-end 三个端点的时长枚举，单位秒，1–16。 */
 const VIDU_Q3_DURATIONS_SEC = Array.from({ length: 16 }, (_, index) => index + 1); // 1..16
 // reference mode 保守窗口 4..8：以官方端点页为准，canary 复核。
 const VIDU_Q3_REFERENCE_DURATIONS_SEC = Array.from({ length: 5 }, (_, index) => index + 4); // 4..8
 
+/** 540p/720p/1080p 三档共用同一套秒数。 */
 function viduResolutionDurations(durationsSec: number[]) {
   return [
     { resolution: "540p", durationsSec },
@@ -659,6 +709,11 @@ function viduResolutionDurations(durationsSec: number[]) {
   ];
 }
 
+/**
+ * Q3 四个模式的声明：text→text2video、first→img2video、first_last→start-end2video、
+ * reference→reference2video。参考模式的上限沿用 builtin `maxReferenceImages=2`，
+ * 各字段的保守取值理由写在每个模式旁。
+ */
 function viduQ3Modes(): GenerationCapabilityProfile["modes"] {
   return [
     {
@@ -724,6 +779,7 @@ function viduQ3Modes(): GenerationCapabilityProfile["modes"] {
   ];
 }
 
+/** 按 modelName 造一个 Q3 profile；两个型号只差 wire id，模式声明相同。 */
 function viduQ3Profile(modelName: string): GenerationCapabilityProfile {
   return GenerationCapabilityProfileSchema.parse({
     providerId: VIDU_GENERATION_PROVIDER_ID,
@@ -736,39 +792,50 @@ function viduQ3Profile(modelName: string): GenerationCapabilityProfile {
   });
 }
 
+/**
+ * Vidu Q3 Turbo profile：540p/720p/1080p；text/img/start-end 1–16 s、参考模式保守 4–8 s；
+ * 音频在 text/img/start-end 为可选、参考模式为 none；off_peak 只在已验证的三个模式上开。
+ * 账号/地区侧的实际接受值未用真实凭据验证（未核实），canary 复核。
+ * 契约证据：`__tests__/viduProfiles.test.ts`（D-019）与
+ * `__tests__/generationContractMatrix.test.ts` 的 Vidu Q3 矩阵。
+ */
 export const VIDU_Q3_TURBO_GENERATION_PROFILE = viduQ3Profile(VIDU_Q3_TURBO_MODEL);
+/** Vidu Q3 Pro：模式声明与 Turbo 相同，wire id 不同；同样有未核实的账号侧差异。 */
 export const VIDU_Q3_PRO_GENERATION_PROFILE = viduQ3Profile(VIDU_Q3_PRO_MODEL);
 
-/** All Vidu Q3 cloud generation profiles for the resolver registry. */
+/** Vidu Q3 全部 profile，注册给 resolver 使用；wire id 保持 builtin 的全小写。 */
 export const VIDU_Q3_GENERATION_PROFILES: readonly GenerationCapabilityProfile[] = [
   VIDU_Q3_TURBO_GENERATION_PROFILE,
   VIDU_Q3_PRO_GENERATION_PROFILE,
 ];
 
-// ---------------------------------------------------------------------------
-// Seedance 2.0 / 2.5 combination capability profiles (首页会话式生成与项目选择 D-020)
+// ── Seedance 2.0 / 2.5 组合能力 profile（首页会话式生成与项目选择 D-020）───────
 //
-// Two INDEPENDENT profiles — 2.0 and 2.5 never share a wide duration cap:
-// - 2.0: 4–15 秒；modes 保守声明 text/first/first_last/reference，edit/extend
+// 两个彼此独立的 profile，2.0 与 2.5 绝不共用一个宽时长上限：
+// - 2.0：4–15 秒；modes 保守声明 text/first/first_last/reference，edit/extend
 //   待 2.0 端点确认后版本化追加。
-// - 2.5: 4–30 秒；modes text/first/first_last/reference/edit/extend。
-// Official contract verified 2026-09-12 against the BytePlus video_gen_enhanced
-// page (Volcengine Ark 国际站同模型家族；Ark 中国站文档页 JS 渲染无法抓取，参数
-// 面以国际站 + builtin 既有声明交叉核对，canary 复核):
-// - 分辨率 480p/720p 声明给全部 mode×时长；1080p 仅声明给 text/first/first_last
-//   ——官方"1080p 不支持参考图场景"，edit/extend 输出跟随源视频也保守不声明。
-// - 4K 整体不声明：仅国际站对 2.0 列出 4k（10-bit），mode×时长组合无法核实，
-//   canary 复核。
+// - 2.5：4–30 秒；modes text/first/first_last/reference/edit/extend。
+// 官方契约 2026-09-12 对 BytePlus video_gen_enhanced 页面核实（Volcengine Ark 国际站同模型
+// 家族；Ark 中国站文档页 JS 渲染无法抓取，参数面以国际站 + builtin 既有声明交叉核对，canary
+// 复核）：
+// - 分辨率 480p/720p 声明给全部 mode×时长；1080p 仅声明给 text/first/first_last——
+//   官方「1080p 不支持参考图场景」，edit/extend 输出跟随源视频也保守不声明。
+// - 4K 整体不声明：仅国际站对 2.0 列出 4k（10-bit），mode×时长组合无法核实，canary 复核。
 // - audioOutput optional：generate_audio 官方可开可关。
-// - frameRatePolicies 仅 provider_native：官方固定 24fps 输出且暂不支持帧率调节。
+// - frameRatePolicies 仅 provider_native：官方固定 24fps 输出，暂不支持帧率调节。
 // - economyMode false：Ark 端点无 off_peak。
-// ----------------------------------------------------------------------------
 
+/** 生成侧 provider id。 */
 export const SEEDANCE_GENERATION_PROVIDER_ID = "seedance-volcengine";
+/** 传输层通道名，对应 Volcengine Ark 的视频生成端点。 */
 export const SEEDANCE_ARK_CHANNEL = "volcengine_ark";
+/** Ark 视频生成响应契约名。 */
 export const VOLCENGINE_ARK_VIDEO_RESPONSE_CONTRACT = "volcengine_ark_video";
+/** Ark 任务路径：POST 此路径提交，GET 同路径加 `/{taskId}` 查询。 */
 export const VOLCENGINE_ARK_VIDEO_ENDPOINT = "/api/v3/contents/generations/tasks";
+/** Seedance 2.0 的 Ark wire id。 */
 export const SEEDANCE_2_0_MODEL = "doubao-seedance-2-0-260128";
+/** Seedance 2.5 的 Ark wire id。 */
 export const SEEDANCE_2_5_MODEL = "doubao-seedance-2-5-260628";
 
 /**
@@ -784,10 +851,14 @@ export const SEEDANCE_RETURN_LAST_FRAME_SUPPORT: Readonly<Record<string, boolean
   "doubao-seedance-1-5-pro-251215": false,
 };
 
+/** Seedance 2.0 可选时长，单位秒，整秒 4–15。 */
 const SEEDANCE_2_0_DURATIONS_SEC = Array.from({ length: 12 }, (_, index) => index + 4); // 4..15
+/** Seedance 2.5 可选时长，单位秒，整秒 4–30。 */
 const SEEDANCE_2_5_DURATIONS_SEC = Array.from({ length: 27 }, (_, index) => index + 4); // 4..30
+/** Seedance 2.x 官方画幅档位。 */
 const SEEDANCE_ASPECT_RATIOS = ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"] as const;
 
+/** 按 `with1080p` 决定要不要给这一组时长加上 1080p 档位。 */
 function seedanceResolutionDurations(
   durationsSec: number[],
   options: { with1080p: boolean },
@@ -802,6 +873,7 @@ function seedanceResolutionDurations(
   return entries;
 }
 
+/** 造 text 模式：固定画幅、480p/720p/1080p 三档，音频可选。 */
 function seedanceTextMode(durationsSec: number[]): GenerationCapabilityProfile["modes"][number] {
   return {
     mode: "text",
@@ -816,6 +888,7 @@ function seedanceTextMode(durationsSec: number[]): GenerationCapabilityProfile["
   };
 }
 
+/** 造 first／first_last 帧模式：画幅自适应或固定，1080p 可声明，音频可选。 */
 function seedanceFrameMode(
   mode: "first" | "first_last",
   durationsSec: number[],
@@ -840,6 +913,10 @@ function seedanceFrameMode(
   };
 }
 
+/**
+ * Seedance 2.0 参考模式：保守沿用 builtin 的 `maxReferenceImages=1`，只声明参考图角色；
+ * 2.0 的视频/音频参考未核实，canary 复核。
+ */
 function seedance20ReferenceMode(): GenerationCapabilityProfile["modes"][number] {
   return {
     mode: "reference",
@@ -849,7 +926,7 @@ function seedance20ReferenceMode(): GenerationCapabilityProfile["modes"][number]
     inputs: [{ role: "reference_image", min: 1, max: 1 }],
     maxMixedInputs: 1,
     aspect: { kind: "adaptive_or_fixed", values: [...SEEDANCE_ASPECT_RATIOS] },
-    // reference 不声明 1080p：官方"1080p 不支持参考图场景"。
+    // reference 不声明 1080p：官方「1080p 不支持参考图场景」。
     resolutionDurations: seedanceResolutionDurations(SEEDANCE_2_0_DURATIONS_SEC, {
       with1080p: false,
     }),
@@ -859,6 +936,10 @@ function seedance20ReferenceMode(): GenerationCapabilityProfile["modes"][number]
   };
 }
 
+/**
+ * Seedance 2.5 参考模式：30 图 / 10 视频 / 10 音频、混合总计 50；上限与 builtin、
+ * `ARK_BASELINE` 同源，账号差异未核实，canary 复核。
+ */
 function seedance25ReferenceMode(): GenerationCapabilityProfile["modes"][number] {
   return {
     mode: "reference",
@@ -872,7 +953,7 @@ function seedance25ReferenceMode(): GenerationCapabilityProfile["modes"][number]
     ],
     maxMixedInputs: 50,
     aspect: { kind: "adaptive_or_fixed", values: [...SEEDANCE_ASPECT_RATIOS] },
-    // reference 不声明 1080p：官方"1080p 不支持参考图场景"。
+    // reference 不声明 1080p：官方「1080p 不支持参考图场景」。
     resolutionDurations: seedanceResolutionDurations(SEEDANCE_2_5_DURATIONS_SEC, {
       with1080p: false,
     }),
@@ -882,6 +963,11 @@ function seedance25ReferenceMode(): GenerationCapabilityProfile["modes"][number]
   };
 }
 
+/**
+ * Seedance 2.5 的 edit/extend 两个模式。时长范围只是输出包络上限：实际时长跟随源视频
+ * （官方 `duration=-1` 自动），由编译层覆写，见 `ARK_BASELINE` 与 `vendorVideo.ts` 的
+ * `validateVendorVideoParams`。
+ */
 function seedance25EditModes(): GenerationCapabilityProfile["modes"] {
   return [
     {
@@ -919,6 +1005,12 @@ function seedance25EditModes(): GenerationCapabilityProfile["modes"] {
   ];
 }
 
+/**
+ * Seedance 2.0 profile：480p/720p（参考模式不给 1080p）、整秒 4–15 s，模式为
+ * text/first/first_last/reference；edit/extend 未声明。
+ * 契约证据：`__tests__/seedanceProfiles.test.ts`（含「2.0 上没有 edit/extend」）与
+ * `__tests__/generationContractMatrix.test.ts` 的 15s/16s 分界断言。
+ */
 export const SEEDANCE_2_0_GENERATION_PROFILE: GenerationCapabilityProfile =
   GenerationCapabilityProfileSchema.parse({
     providerId: SEEDANCE_GENERATION_PROVIDER_ID,
@@ -935,6 +1027,12 @@ export const SEEDANCE_2_0_GENERATION_PROFILE: GenerationCapabilityProfile =
     ],
   });
 
+/**
+ * Seedance 2.5 profile：480p/720p、整秒 4–30 s，text/first/first_last/reference 外
+ * 增加 edit/extend（参考模式不给 1080p）。
+ * 契约证据：`__tests__/seedanceProfiles.test.ts`、`__tests__/seedance.multimodal.test.ts`
+ * 与 `__tests__/generationContractMatrix.test.ts` 的 30s/31s 分界与 edit 源片区分断言。
+ */
 export const SEEDANCE_2_5_GENERATION_PROFILE: GenerationCapabilityProfile =
   GenerationCapabilityProfileSchema.parse({
     providerId: SEEDANCE_GENERATION_PROVIDER_ID,
@@ -952,7 +1050,7 @@ export const SEEDANCE_2_5_GENERATION_PROFILE: GenerationCapabilityProfile =
     ],
   });
 
-/** All Seedance 2.x generation profiles for the resolver registry (1.5 Pro 另行声明). */
+/** Seedance 2.x 全部 profile，注册给 resolver 使用（1.5 Pro 另行声明）。 */
 export const SEEDANCE_GENERATION_PROFILES: readonly GenerationCapabilityProfile[] = [
   SEEDANCE_2_0_GENERATION_PROFILE,
   SEEDANCE_2_5_GENERATION_PROFILE,
@@ -1078,39 +1176,33 @@ export const DOUBAO_SEEDREAM_GENERATION_PROFILES: readonly GenerationCapabilityP
   DOUBAO_SEEDREAM_4_0_GENERATION_PROFILE,
 ];
 
-// ---------------------------------------------------------------------------
-// Local ComfyUI (MiniMax H3 Config A) — creation-home generation profiles
-// ---------------------------------------------------------------------------
+// ── 本地 ComfyUI（MiniMax H3 Config A）创建页生成 profile ──────────────────────
 //
-// 2026-09-13: the creation-home composer previously offered ONLY the three
-// cloud vendor profiles above, none of which had a configured connection —
-// every image/video submission failed with capability_conflict or
-// provider_unavailable. This is the SAME local ComfyUI deployment the legacy
-// project production pages already dispatch to via `resolveJobProvider` +
-// `dispatchJob` (apps/web/src/lib/server/workers.ts) — not a new transport,
-// not the separate/unfinished `comfyui_local` admission scaffold above (that
-// is a different in-progress feature — a real node/workflow probe gate — and
-// is left untouched here).
+// History: 2026-09-13 创建页此前只提供上面三个云厂商 profile，而它们都没有可用的连接配置，
+// 导致每次图片/视频提交都以 capability_conflict 或 provider_unavailable 失败。这里是老项目
+// 生产页已经在用的同一个本地 ComfyUI 部署（经 `resolveJobProvider` + `dispatchJob` 派发，
+// 见 apps/web/src/lib/server/workers.ts）——不是新传输层，也不是上面那套未完成的
+// `comfyui_local` 准入脚手架（那是另一个在建特性：真实节点/工作流探针门禁，此处不动它）。
 //
-// `modelName` intentionally carries a `:<comfyApiFileId>` suffix (the SAME
-// convention `model_bindings` already uses, see workers.ts `parseModelSelection`)
-// so the frozen attempt pins one exact registered ComfyUI workflow — never an
-// ambiguous "most recently uploaded workflow of this kind" fallback. If the
-// workflow is ever re-registered in Settings → ComfyUI, its id changes and
-// these constants must be updated to match (identical caveat to model_bindings).
+// `modelName` 故意带 `:<comfyApiFileId>` 后缀（沿用 `model_bindings` 的既有约定，见
+// workers.ts 的 `parseModelSelection`），让冻结的 attempt 钉住一个确切注册的 ComfyUI 工作流，
+// 而不是「最近上传的同类工作流」这种含糊回退。若工作流在 Settings → ComfyUI 重新注册，
+// 其 id 会变，这些常量必须同步更新（与 model_bindings 同样的注意事项）。
 
+/** 生成侧 provider id。 */
 export const COMFYUI_GENERATION_PROVIDER_ID = "comfyui";
+/** 传输层通道名，标识「本地 ComfyUI 工作流派发」。 */
 const COMFYUI_LOCAL_CHANNEL = "local_comfyui_workflow";
+/** 本地端点占位符：不经过 HTTP，由本地派发器按工作流 id 执行。 */
 const COMFYUI_LOCAL_ENDPOINT = "local://comfyui/workflow";
+/** 本地派发的响应契约名。 */
 const COMFYUI_LOCAL_RESPONSE_CONTRACT = "comfyui_local_dispatch";
 
 /**
- * The deployment's canonical ComfyUI workflows (2026-09-24, Config A on the
- * Tailscale H3 server — see packages/providers/comfy-workflows/README.md).
- * The files are committed byte-for-byte as validated on the server; a
- * workflow's id is content-addressed (comfyWorkflowStableId(kind, name, json)),
- * so registering these exact files under these exact names on any
- * MarkArtLand instance yields exactly the ids pinned below.
+ * 部署使用的规范 ComfyUI 工作流（2026-09-24，Tailscale H3 服务器上的 Config A，见
+ * packages/providers/comfy-workflows/README.md）。文件按在服务器上校验过的字节原样提交；
+ * 工作流 id 是内容寻址的（`comfyWorkflowStableId(kind, name, json)`），所以在任何
+ * MarkArtLand 实例上按这些文件名注册同样的文件，就得到下面钉住的那些 id。
  */
 export const COMFYUI_LOCAL_WORKFLOW_FILES = [
   {
@@ -1139,7 +1231,11 @@ export const COMFYUI_LOCAL_WORKFLOW_FILES = [
   },
 ] as const;
 
-/** Registered `comfy_api_files` ids this deployment pins to (see the manifest above). */
+/**
+ * 本部署钉住的 `comfy_api_files` id，与上面的清单一一对应。
+ * 契约证据：`apps/web/src/lib/server/creationGenerationRegistry.test.ts`
+ * 逐个对已提交的工作流文件算 `comfyWorkflowStableId`，断言等于这里的值。
+ */
 export const COMFYUI_LOCAL_WORKFLOW_IDS = {
   image: "cwf_9f4be9f18d185bba",
   h3ConfigAT2v: "cwf_9dd4d011930123fe",
@@ -1148,15 +1244,10 @@ export const COMFYUI_LOCAL_WORKFLOW_IDS = {
 } as const;
 
 /**
- * Image modality has no duration axis — every resolution entry still carries a
- * structurally valid (functionally unused) duration. 20260926 图片规格对齐即梦
- * (reference panel): the aspect set grows to the 即梦 ladder (adaptive 智能 +
- * 8 fixed ratios incl. 2:3 / 3:2) and the tiers become the 即梦 K ladder
- * 标清 1.5K / 高清 2K / 超清 4K. The local graph still renders at its trained
- * pixel area (~1 MP, see comfy.ts H3_MAX_PIXELS), so EVERY tier is delivered
- * through the ffmpeg still upscale to its real short edge
- * (apps/web creationHdUpscale.ts LOCAL_UPSCALED_IMAGE_TIERS) — a tier label
- * never promises pixels the pipeline does not produce.
+ * 图片模态没有时长轴——每个分辨率条目仍带一个结构上合法、功能上不用的时长。图片来自
+ * H3 Config A 的文生图图（生成 5 帧取第 0 帧，见 packages/providers/comfy-workflows/README.md），
+ * 所以档位就是 H3 自己的：480P 快速预览、768P 原生（约 1 MP 的训练面积封顶，再大的请求会被
+ * 静默按 768P 渲染，所以不设「2K」图片档）。
  */
 const COMFYUI_IMAGE_ASPECT_RATIOS = [
   "1:1",
@@ -1174,6 +1265,7 @@ const COMFYUI_IMAGE_RESOLUTION_DURATIONS = [
   { resolution: "4K", durationsSec: [1] },
 ];
 
+/** 造图片模式：`text` 无输入，`first`／`last` 各可带一张帧图（0..1，可选）。 */
 function comfyuiImageMode(
   mode: "text" | "first" | "last",
 ): GenerationCapabilityProfile["modes"][number] {
@@ -1196,7 +1288,12 @@ function comfyuiImageMode(
   };
 }
 
-/** Local ComfyUI image workflow — text-to-image, optionally first/last-frame conditioned. */
+/**
+ * 本地 ComfyUI 图片 profile——文生图，可选首/尾帧条件；音频恒无。
+ * 契约证据：组合合法性由 `apps/web/src/components/generation/creationCatalogModel.test.ts`
+ * 与 `apps/web/src/lib/server/creationGenerationRegistry.test.ts` 间接覆盖；本条目自身的
+ * 画幅/分辨率矩阵没有专门契约测试，属未核实。
+ */
 export const COMFYUI_IMAGE_GENERATION_PROFILE: GenerationCapabilityProfile =
   GenerationCapabilityProfileSchema.parse({
     providerId: COMFYUI_GENERATION_PROVIDER_ID,
@@ -1208,25 +1305,26 @@ export const COMFYUI_IMAGE_GENERATION_PROFILE: GenerationCapabilityProfile =
     modes: [comfyuiImageMode("text"), comfyuiImageMode("first"), comfyuiImageMode("last")],
   });
 
+/** H3 Config A 可选时长，单位秒，整秒 4–15（与云端 H3 同一套）。 */
 const H3_CONFIG_A_DURATIONS_SEC = Array.from({ length: 12 }, (_, index) => index + 4); // 4..15
-// Local H3 renders at its trained pixel area (768×1344, see comfy.ts
-// H3_MAX_PIXELS; `fitDimensions` scales larger requests back down):
-// - 480P: a genuinely smaller render — the fast preview tier;
-// - 768P: the native tier;
-// - 2K: native render + ffmpeg upscale to a real 1440p short edge
-//   (apps/web creationHdUpscale.ts). A native 2K pass needs the
-//   Context-IR → 768P → Regenerate-2K pipeline, which is not deployed; the
-//   composer labels this tier "768P 生成 + 超分" so it is never mistaken for it.
+// 本地 H3 按训练像素面积渲染（768×1344，见 comfy.ts 的 H3_MAX_PIXELS；`fitDimensions`
+// 会把更大的请求缩回去）：
+// - 480P：真正更小的渲染——快速预览档；
+// - 768P：原生档；
+// - 2K：原生渲染 + ffmpeg 超分到真正的 1440p 短边
+//   （apps/web/src/lib/server/creationHdUpscale.ts）。原生 2K 需要
+//   Context-IR → 768P → Regenerate-2K 流水线，尚未部署；创建页把这一档标为
+//   「768P 生成 + 超分」，避免被误认成原生 2K。
 const H3_CONFIG_A_RESOLUTION_DURATIONS = [
   { resolution: "480P", durationsSec: H3_CONFIG_A_DURATIONS_SEC },
   { resolution: "768P", durationsSec: H3_CONFIG_A_DURATIONS_SEC },
   { resolution: "2K", durationsSec: H3_CONFIG_A_DURATIONS_SEC },
 ];
-// H3 always renders audio+video in one pass (native, not an optional add-on) —
-// see comfyAdapt.ts `isNativeAudioVideoOperation`.
+// H3 一次渲染同时出音频与画面（原生能力，不是可选附件）——
+// 见 apps/web/src/lib/server/comfyAdapt.ts 的 `isNativeAudioVideoOperation`。
 const H3_CONFIG_A_AUDIO_OUTPUT = "always" as const;
 
-/** MiniMax H3 Config A, text-to-video (its own graph — no first-frame input). */
+/** MiniMax H3 Config A 文生视频（独立图，没有首帧输入）。 */
 export const COMFYUI_H3_CONFIG_A_T2V_GENERATION_PROFILE: GenerationCapabilityProfile =
   GenerationCapabilityProfileSchema.parse({
     providerId: COMFYUI_GENERATION_PROVIDER_ID,
@@ -1251,8 +1349,10 @@ export const COMFYUI_H3_CONFIG_A_T2V_GENERATION_PROFILE: GenerationCapabilityPro
   });
 
 /**
- * MiniMax H3 Config A, image-to-video from one first frame. Text-only drafts
- * route to the dedicated t2v graph above: this graph's LoadImage needs a frame.
+ * MiniMax H3 Config A 图生视频，吃一张首帧。纯文本草稿走上面那张专用 t2v 图：
+ * 这张图的 LoadImage 必须有帧。
+ * 三张 H3 图共用同一套时长/分辨率/音频声明；本条目自身的矩阵没有专门契约测试，
+ * 属未核实（消费方测试见 `apps/web/src/components/generation/creationCatalogModel.test.ts`）。
  */
 export const COMFYUI_H3_CONFIG_A_I2V_GENERATION_PROFILE: GenerationCapabilityProfile =
   GenerationCapabilityProfileSchema.parse({
@@ -1277,7 +1377,7 @@ export const COMFYUI_H3_CONFIG_A_I2V_GENERATION_PROFILE: GenerationCapabilityPro
     ],
   });
 
-/** MiniMax H3 Config A, reference-conditioned: up to 9 identity/style images. */
+/** MiniMax H3 Config A 多参考：最多 9 张身份/风格参考图。 */
 export const COMFYUI_H3_CONFIG_A_REF2VA_GENERATION_PROFILE: GenerationCapabilityProfile =
   GenerationCapabilityProfileSchema.parse({
     providerId: COMFYUI_GENERATION_PROVIDER_ID,
@@ -1301,7 +1401,11 @@ export const COMFYUI_H3_CONFIG_A_REF2VA_GENERATION_PROFILE: GenerationCapability
     ],
   });
 
-/** All local-ComfyUI generation profiles for the creation-home resolver registry. */
+/**
+ * 本地 ComfyUI 全部生成 profile，注册给创建页 resolver 使用。
+ * 契约证据：`apps/web/src/components/generation/creationCatalogModel.test.ts`（草稿合法性）、
+ * `apps/web/src/lib/server/creationGenerationRegistry.test.ts`（工作流 id 与 profile 绑定）。
+ */
 export const COMFYUI_LOCAL_GENERATION_PROFILES: readonly GenerationCapabilityProfile[] = [
   COMFYUI_IMAGE_GENERATION_PROFILE,
   COMFYUI_H3_CONFIG_A_T2V_GENERATION_PROFILE,

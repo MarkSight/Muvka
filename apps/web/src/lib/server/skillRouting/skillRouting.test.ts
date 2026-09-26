@@ -1,3 +1,11 @@
+/**
+ * 技能路由矩阵 resolver 的 golden 契约测试：内置行必须逐条复刻矩阵落地前的硬编码取值。
+ *
+ * 守护的契约：内置路由行的技能名与硬编码时代一致；阶梯按 slot 声明的层级走，命中行指向不存在的技能
+ * 算错误、不下探到更一般的层级；同级同优先级是配置歧义（fail-closed）。
+ * 技能清单从 `builtinLibraryDir()` 真实读取，不沿用开发机应用库里持久化的启用/禁用覆盖。
+ * 来源：docs/designs/2026-07-06-技能路由矩阵与可控调用体系.md。
+ */
 import { join } from "node:path";
 import { type MarkArtLandDb, createDb, runMigrations, skillRoutes } from "@markartland/db";
 import { FileSkillSource, builtinLibraryDir } from "@markartland/skills";
@@ -13,8 +21,7 @@ function makeDb(): MarkArtLandDb {
   return db;
 }
 
-// Route-matrix contracts describe the shipped inventory. They must not inherit
-// a developer's persisted enable/disable overrides from the local application DB.
+// 路由矩阵契约描述的是随仓库发布的清单，不能继承开发机应用库里持久化的启用/禁用覆盖。
 const skills = new FileSkillSource([builtinLibraryDir()]);
 
 describe("技能路由矩阵 resolver（决策管线四件套，20260706-技能路由矩阵）", () => {
@@ -373,7 +380,7 @@ describe("技能路由矩阵 resolver（决策管线四件套，20260706-技能�
     });
 
     it("unknown scenario does not fall back to wrong module (miss not error)", () => {
-      // production_policy is required: false, so a miss returns null.
+      // production_policy 的 required: false，匹配不到就返回 null。
       const resolved = resolveSkillRoute(
         db,
         {
@@ -402,10 +409,9 @@ describe("技能路由矩阵 resolver（决策管线四件套，20260706-技能�
     });
 
     it("comic_drama without targetKind resolves to first projectType-level match", () => {
-      // With ladder [["projectType", "targetKind"], ["projectType"]], the
-      // first level is skipped (no targetKind), so it falls through to the
-      // second level which matches on projectType alone. The first match is
-      // the "validate" entry (alphabetically earliest targetKind).
+      // 阶梯是 [["projectType", "targetKind"], ["projectType"]]：没有 targetKind 时第一层跳过，
+      // 落到只按 projectType 匹配的第二层。该层每个场景只有一行（`builtin:production_policy:<projectType>`），
+      // 所以命中的就是它，不存在按 targetKind 排序的取舍。
       const resolved = resolveSkillRoute(
         db,
         {

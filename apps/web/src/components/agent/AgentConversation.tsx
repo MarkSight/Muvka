@@ -1,5 +1,25 @@
 "use client";
 
+/**
+ * 共享的 Agent 对话界面：读历史 → 用 AI SDK 数据流协议跑一轮，含推理块、工具步骤、审批卡、
+ * 提案 diff、用量条与输入框。停靠面板与全页控制台渲染的是同一个组件。
+ *
+ * 数据通道：`/api/projects/<id>/agent` 读历史与轮次状态，`/api/projects/<id>/agent/stream`
+ * 提交新一轮、重连与取消，走 `useChat` 的 `DefaultChatTransport`。
+ * 事实来源：数据库里的转写是事实，SSE 缓冲只是尽力而为的实时反馈——重连时 `resumeStream()`
+ * 回到 GET `?chatId=<会话 id>`，把已生成的推理/工具/文本补上再接着收；何时用服务端快照覆盖
+ * 本地拼装的消息由 `historyReconciliation` 判定，不能一有快照就覆盖。
+ * 事件顺序：`started → delta/item → done | error`；`started` 在轮次开始时发出，不等首个 token。
+ * 不变量：
+ *   1. `ChatSession` 的 key 只用项目与会话 id，不得掺时间戳——历史上用时间戳做 key 导致历史轮询
+ *      每秒重挂一次，流式增量叠在刚拉取的快照上，消息翻倍；
+ *   2. 未发送草稿按 `agentDraft:<项目 id>:<宿主会话标识>` 存；宿主标识不是服务端每次重发的 id；
+ *   3. 停止一轮必须先把 DELETE 发出去再停本地流（`agentStreamLifecycle.test.ts` 锁这条顺序）；
+ *   4. 被 `AgentConversationLayout.test.tsx`、`progressiveLoading.test.ts`、`resultVisualSystem.test.ts`、
+ *      `AgentSurface.tokens.test.tsx`、`AgentMemory.integration.test.tsx` 等按源码文本扫描：注释里
+ *      不得出现被否定断言的模型栏属性名与旧加载文案，`ChatInput` 段内不得出现结果层语义类名，
+ *      全文不得出现 Tailwind 调色板类、不带尺寸后缀的圆角写法与方括号字号写法。
+ */
 import { MarkdownView } from "@/components/MarkdownView";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { AgentProposalDiffCard } from "@/components/agent/AgentProposalDiffCard";
@@ -42,28 +62,20 @@ import { invalidateProjectChanges } from "./projectChangeInvalidation";
 import { isUserInitiatedScrollPause, shouldStickToBottom } from "./scrollStick";
 import { CHAT_STREAM_THROTTLE_MS, shouldShowThinkingStatus } from "./streamRendering";
 
-/**
- * The shared agent conversation: history load → streaming session turn in the
- * AI SDK data-stream protocol (reasoning deltas fold into an auto-collapsing
- * block, tool rounds fold into a steps block, `sync` data items trigger live
- * refreshes of the page content the agent changed).
- *
- * It is layout-agnostic — it fills its flex parent. Both the docked
- * AgentChatPanel and the full-page agent console render it.
- */
-
-/** Imperative handle exposed to a host (e.g. the console's quick actions). */
+/** 暴露给宿主的命令式句柄（例如控制台的快捷动作据此发消息）。 */
 export interface AgentConversationApi {
-  /** Send a message as if the user typed and submitted it. */
+  /** 以用户输入并提交的形式发一条消息；空串也会发出去，调用方自行校验。 */
   ask: (text: string) => void;
   isStreaming: boolean;
 }
 
+/** 一段文本提案；由工具输出解析得到，交给宿主决定是否落库。 */
 export interface AgentTextProposal {
   before: string;
   after: string;
 }
 
+/** 一轮结束时随消息带的用量标注；token 数是计数，`costUsd` 为 null 表示没拿到计价。 */
 interface UsageAnnotation {
   type: "usage";
   promptTokens: number;
@@ -72,7 +84,9 @@ interface UsageAnnotation {
   cacheWriteTokens: number;
   totalTokens: number;
   cacheHit: boolean;
+  /** 本轮估算费用，单位美元；null 表示 provider 没回计价信息。 */
   costUsd: number | null;
+  /** 各项耗时，单位 ms；`timeToFirstOutputMs` 为 null 表示这轮没测到首字时间。 */
   performance?: {
     stepDurationMs: number;
     toolDurationMs: number;
@@ -80,13 +94,14 @@ interface UsageAnnotation {
   };
 }
 
+/** 用户消息里的附件（持久化形状，v4 叫 `experimental_attachments`）。 */
 interface HistoryAttachment {
   name?: string;
   contentType?: string;
   url: string;
 }
 
-/** Persisted transcript message — the server keeps the v4 storage shape. */
+/** 持久化转写里的一条消息——服务端保留 v4 的存储形状。 */
 interface HistoryMessage {
   id: string;
   role: "user" | "assistant";
@@ -97,10 +112,13 @@ interface HistoryMessage {
 }
 
 /**
- * Convert persisted transcript messages (v4 storage shape: content +
- * text/reasoning/tool-invocation parts + annotations/attachments) into v5
- * UIMessages. Conversion happens at this read boundary so the durable DB
- * transcript needs no data migration.
+ * 把持久化转写（v4 形状：`content` + text/reasoning/tool-invocation 段 + 标注与附件）转成
+ * v5 的 `UIMessage`。
+ *
+ * 转换放在这个读取边界上，数据库里的转写就不用做数据迁移。注意三种段的映射差异：
+ * 工具调用按 `state === "result"` 决定是 `output-available` 还是 `input-available`；
+ * `approval` 段经 `toAgentApprovalDataPart` 变成审批数据块；没有 `parts` 但 `content` 非空时
+ * 按单个文本段处理（兼容更早的转写）。
  */
 export function toUIMessages(messages: HistoryMessage[]): UIMessage[] {
   return messages.map((m) => {
@@ -157,16 +175,19 @@ export function toUIMessages(messages: HistoryMessage[]): UIMessage[] {
   });
 }
 
+/** 服务端记录的一轮；历史接口返回最近一轮，界面上据此显示终态提示。 */
 interface AgentTurn {
   id: string;
   state: "running" | "waiting_input" | "completed" | "failed" | "cancelled" | "interrupted";
+  /** 轮次开始时间，Unix 毫秒。 */
   startedAt: number;
   finishedAt?: number;
   error?: string;
-  /** Stable error code from `normalizeSdkErrorCode` — distinguishes cancelled/timeout/unknown_tool/provider_error/unknown. */
+  /** `normalizeSdkErrorCode` 给出的稳定错误码，区分取消/超时/未知工具/provider 错误/未知。 */
   errorCode?: string;
 }
 
+/** 持久化转写里的段形状（v4）；与 v5 `UIMessage` 的段一一对应。 */
 type UIPartLike =
   | { type: "text"; text: string }
   | { type: "reasoning"; reasoning: string }
@@ -182,6 +203,7 @@ type UIPartLike =
       };
     };
 
+/** 服务端推来的待答问题（`data-user_question` 数据块）；没有 choices 时由用户自由作答。 */
 interface UserQuestionData {
   type: "user_question";
   question: {
@@ -191,12 +213,21 @@ interface UserQuestionData {
   };
 }
 
+/** 一次 `data-sync` 事件：哪个工具改了什么，用于在步骤块上贴「已更新」标记。 */
 interface RecentSyncEntry {
   toolName: string;
+  /** 只保留前几条变更，提示上够用；完整列表由页面各自的 query 重取。 */
   changes: ProjectChange[];
+  /** 事件到达时间，Unix 毫秒；超过 TTL 的条目不展示。 */
   ts: number;
 }
 
+/**
+ * 随每轮请求发给服务端的页面上下文。
+ *
+ * 由 `AgentSurfaceProvider` 组装（路由解析 + 页面覆盖），服务端据此决定可用工具与上下文；
+ * `generationContext` 是本页正在看的生成上下文视图。
+ */
 export interface AgentSurfaceContext {
   stage: string;
   route?: string;
@@ -205,6 +236,12 @@ export interface AgentSurfaceContext {
   generationContext?: GenerationContextView;
 }
 
+/**
+ * 共享的 Agent 对话组件，填满父级 flex 容器；停靠面板与全页控制台都用它。
+ *
+ * 自身不做布局、不建连接之外的东西：会话 id 由宿主决定（null 表示「项目当前活跃会话」），
+ * `onReady` 交出命令式句柄，`onProposal` 接收文本提案。
+ */
 export function AgentConversation({
   projectId,
   context,
@@ -219,8 +256,7 @@ export function AgentConversation({
   onProposal?: (proposal: AgentTextProposal) => void;
 }) {
   const { t } = useI18n();
-  // `localStreaming` is lifted up here so the outer query doesn't poll
-  // unnecessarily while the browser already has an open stream.
+  // 本地流状态提到这一层，是为了让外层历史查询在浏览器已经开着流时不再轮询。
   const [localStreaming, setLocalStreaming] = useState(false);
 
   const history = useQuery({
@@ -234,8 +270,8 @@ export function AgentConversation({
         turn: AgentTurn | null;
         revision: number;
       }>(`/api/projects/${projectId}/agent${sessionId ? `?sessionId=${sessionId}` : ""}`),
-    // Only poll when the server reports an active turn AND the browser is not
-    // already connected via its own stream (recovery / reconnect path).
+    // 只在服务端说这轮还在跑、且浏览器自己没开着流时才轮询（兜底/恢复路径）；
+    // 有本地流时关掉轮询，免得两路数据打架。5000 ms 是轮询间隔。
     refetchInterval: (query) => (query.state.data?.activeTurn && !localStreaming ? 5000 : false),
   });
 
@@ -248,16 +284,12 @@ export function AgentConversation({
   return (
     <ChatSession
       projectId={projectId}
-      // Key on the stable sessionId only — never on dataUpdatedAt.
-      // Keying on a timestamp caused ChatSession to remount every second
-      // while history polled, resetting useChat and duplicating stream
-      // content because deltas arrived on top of a fresh history snapshot.
+      // key 只用稳定的会话 id，绝不用 `dataUpdatedAt`。用时间戳做 key 时，历史轮询期间
+      // `ChatSession` 每秒重挂一次，`useChat` 被重置，增量叠在刚拉取的快照上，同一段内容出现两遍。
       key={`${projectId}:${resolvedSessionId ?? "active"}`}
       sessionId={resolvedSessionId}
-      // Draft storage scope: the HOST's session identity, which is stable across
-      // refetches. resolvedSessionId is not — the server mints a throwaway id on
-      // each fetch until the first turn persists, so keying the draft on it would
-      // lose the draft (different key) the moment the panel re-reads history.
+      // 草稿按宿主给的会话标识存：它在重取之间稳定。`resolvedSessionId` 不行——第一轮落库前服务端
+      // 每次取历史都会新发一个 id，用它做键，面板一重读历史草稿就丢了。
       draftScope={sessionId ?? "active"}
       initialMessages={history.data?.messages ?? []}
       initialPendingQuestion={history.data?.pendingQuestion ?? null}
@@ -272,6 +304,12 @@ export function AgentConversation({
   );
 }
 
+/**
+ * 会话主体：持有 `useChat` 会话、草稿、滚动与各类按 toolCallId 索引的瞬时状态。
+ *
+ * 只在会话身份变化时重挂（父组件用 `key` 控制），所以这里的初始值等同于「本次会话的第一份快照」；
+ * 之后服务端快照能否覆盖本地，由 `historyReconciliation` 判定。
+ */
 function ChatSession({
   projectId,
   sessionId,
@@ -288,14 +326,16 @@ function ChatSession({
 }: {
   projectId: string;
   sessionId: string | null;
-  /** Stable per-conversation key for draft persistence (host identity). */
+  /** 草稿持久化用的稳定键（宿主身份），不是服务端解析出的会话 id。 */
   draftScope: string;
   initialMessages: HistoryMessage[];
   initialPendingQuestion: UserQuestionData["question"] | null;
   initialTurn: AgentTurn | null;
+  /** 服务端历史修订号；用来判断快照是否比本地这一轮新。 */
   historyRevision: number;
+  /** 服务端说这轮还在跑（可能是别的标签页发起的）。 */
   remoteActive: boolean;
-  /** Notifies the parent whether a local stream is currently open. */
+  /** 告诉父级本地是否开着流，父级据此决定要不要轮询历史。 */
   onLocalStreamingChange?: (streaming: boolean) => void;
   context?: AgentSurfaceContext;
   onReady?: (api: AgentConversationApi) => void;
@@ -312,26 +352,23 @@ function ChatSession({
   const [turn, setTurn] = useState<AgentTurn | null>(initialTurn);
   const localTurnStartedRevisionRef = useRef<number | null>(null);
   const [submissionError, setSubmissionError] = useState<Error | null>(null);
-  // A3: recent data-sync events with tool name, so StepsBlock can show "Updated:
-  // X" chips next to the tool that triggered the change. Transient — cleared
-  // after a short TTL so historical tool rounds don't accumulate stale chips.
+  // A3：最近的 data-sync 事件（含工具名），步骤块据此在对应工具旁贴「已更新 X」标记。
+  // 只短期保留，过 TTL 就不展示，免得翻旧轮次时到处都是过期标记。
   const [recentSyncs, setRecentSyncs] = useState<RecentSyncEntry[]>([]);
-  // B2: per-toolCallId error code extracted from `data-tool_error` data parts,
-  // so StepsBlock can color-code failures (invalid_tool_context vs unknown_tool
-  // vs provider_error) without parsing the possibly-truncated tool output.
+  // B2：从 `data-tool_error` 数据块里取出的 per-toolCallId 错误码，步骤块据此给失败上色
+  // （invalid_tool_context / unknown_tool / provider_error 三色不同），不必去解析可能被截断的
+  // 工具输出。
   const [toolErrorCodes, setToolErrorCodes] = useState<Record<string, string>>({});
-  // A2: per-toolCallId duration from `data-tool_timing` data parts, so StepsBlock
-  // can show how long each tool took without relying on a wall clock.
+  // A2：从 `data-tool_timing` 数据块取出的 per-toolCallId 耗时，单位 ms；步骤块用它显示工具耗时，
+  // 不依赖本地墙钟（本地计时会把排队等待也算进去）。
   const [toolTimings, setToolTimings] = useState<Record<string, number>>({});
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const programmaticScrollRef = useRef(false);
-  // E1: distinguish "resuming an in-flight turn" from "freshly submitted" so the
-  // status line can say "Resuming conversation…" instead of the generic
-  // "Thinking…". Cleared once the first chunk arrives.
+  // E1：把「重连上一轮」与「刚提交」分开，状态行才能显示「正在恢复会话」而不是笼统的「思考中」。
+  // 首个数据块到达后清掉。
   const [resuming, setResuming] = useState(false);
-  // Per-chat text-model override, persisted per project. Empty = the project's
-  // default text model (resolved server-side). Changing it mid-chat applies to
-  // every subsequent turn.
+  // 本项目内的文本模型覆盖，按项目持久化。空串＝用项目默认文本模型（服务端解析）；
+  // 会话中途改，只影响之后的轮次（已发出的请求体已冻结）。
   const modelStorageKey = `agentModel:${projectId}`;
   const [model, setModel] = useState("");
   useEffect(() => {
@@ -348,8 +385,8 @@ function ChatSession({
     [modelStorageKey],
   );
 
-  // B3: per-chat reasoning-effort override, persisted per project. Empty =
-  // provider default. Only sent when the user explicitly picks a level.
+  // B3：本项目内的推理强度（effort）覆盖，按项目持久化。空串＝provider 默认值；
+  // 只有用户明确选过档位才随请求发出去。
   const effortStorageKey = `agentEffort:${projectId}`;
   const [effort, setEffort] = useState("");
   useEffect(() => {
@@ -373,20 +410,18 @@ function ChatSession({
     [queryClient, projectId],
   );
 
-  // Unsent draft survives navigation: the conversation panel unmounts when you
-  // browse to another stage, so the in-memory input would otherwise be lost.
-  // Persist it per conversation and restore on mount; clear once it's sent.
+  // 未发送的草稿要扛住导航：切到别的阶段时对话面板会卸载，只放内存里的输入就丢了。
+  // 按会话持久化、挂载时恢复，发出后立刻清掉。
   const draftKey = `agentDraft:${projectId}:${draftScope}`;
   const draftKeyRef = useRef<string | null>(null);
 
-  // v5 useChat no longer manages the input — it lives here (draft persistence
-  // below keeps it durable across navigation).
+  // v5 的 `useChat` 不再管输入框，输入状态放在这里（下面的草稿持久化让它跨导航留存）。
   const [input, setInput] = useState("");
   const transport = useMemo(
     () =>
       new DefaultChatTransport({
         api: `/api/projects/${projectId}/agent/stream`,
-        // Keep the resume contract: GET the same endpoint with ?chatId=<id>.
+        // 保住重连契约：对同一个端点发 GET，带上 `?chatId=<会话 id>`。
         prepareReconnectToStreamRequest: ({ id }) => ({
           api: `/api/projects/${projectId}/agent/stream?chatId=${encodeURIComponent(id ?? "")}`,
         }),
@@ -394,20 +429,18 @@ function ChatSession({
     [projectId],
   );
   const { messages, sendMessage, status, stop, error, setMessages, resumeStream } = useChat({
-    // The chat id is the conversation id, so resumeStream() reconnects
-    // to the right in-flight turn via GET ?chatId=<sessionId>.
+    // 聊天 id 就是会话 id，`resumeStream()` 才会接到这一轮上（GET `?chatId=<会话 id>`）。
     id: sessionId ?? undefined,
     messages: toUIMessages(initialMessages),
     transport,
     experimental_throttle: CHAT_STREAM_THROTTLE_MS,
-    // Structured outputs land via transient `data-*` parts — refresh the page
-    // live, mid-stream, not only when the turn completes.
+    // 结构化输出走瞬态 `data-*` 数据块：页面在流中途就刷新，不必等这一轮结束。
     onData: (dataPart) => {
       if (dataPart.type === "data-sync") {
         const changes = syncChangesFromData(dataPart.data);
+        // 变更列表解析不出具体项时也要刷新（传 undefined 会做全项目失效）。
         invalidatePageData(changes && changes.length > 0 ? changes : undefined);
-        // A3: record the tool→changes mapping so StepsBlock can visualize
-        // "agent changed X" next to the responsible tool call.
+        // A3：记下「工具 → 变更」的对应关系，步骤块才能在责任工具旁标出「改了哪些东西」。
         const toolName = syncToolNameFromData(dataPart.data);
         if (toolName && changes && changes.length > 0) {
           const entry: RecentSyncEntry = {
@@ -421,7 +454,7 @@ function ChatSession({
         const question = questionFromData(dataPart.data);
         if (question) setPendingQuestion(question);
       } else if (dataPart.type === "data-tool_error") {
-        // B2: map toolCallId → stable error code for color-coded rendering.
+        // B2：记下 toolCallId → 稳定错误码，供按错误类型上色。
         const payload = dataPart.data as { toolCallId?: unknown; code?: unknown };
         if (typeof payload.toolCallId === "string" && typeof payload.code === "string") {
           setToolErrorCodes((prev) => ({
@@ -430,7 +463,7 @@ function ChatSession({
           }));
         }
       } else if (dataPart.type === "data-tool_timing") {
-        // A2: map toolCallId → durationMs for per-tool timing display.
+        // A2：记下 toolCallId → 耗时（ms），供步骤块显示每条工具的用时。
         const payload = dataPart.data as { toolCallId?: unknown; durationMs?: unknown };
         if (
           typeof payload.toolCallId === "string" &&
@@ -445,6 +478,7 @@ function ChatSession({
       }
     },
     onFinish: () => {
+      // 一轮结束：清掉本地错误，并让历史与会话列表重取（标题、用量、活跃指针都可能变了）。
       setSubmissionError(null);
       invalidatePageData([
         { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
@@ -452,6 +486,7 @@ function ChatSession({
       queryClient.invalidateQueries({ queryKey: ["agent-conversations", projectId] });
     },
     onError: (err) => {
+      // 失败也走同一个刷新：服务端可能已经把这一轮记成 failed 并写了转写。
       setSubmissionError(coerceChatError(err));
       invalidatePageData([
         { domain: "agent_history", projectId, ...(sessionId ? { objectId: sessionId } : {}) },
@@ -462,9 +497,8 @@ function ChatSession({
 
   const localStreaming = status === "submitted" || status === "streaming";
 
-  // A stream completion changes useChat status before the invalidated history
-  // request necessarily returns. Only a newer durable transcript may replace
-  // the locally assembled reasoning/tool/text parts.
+  // 一轮结束会先改 `useChat` 的状态，被失效的历史请求未必已经回来。只有服务端修订号比本地这轮
+  // 更新（说明它已落库）时，才允许覆盖本地拼装的推理/工具/文本段。
   useEffect(() => {
     if (
       !shouldApplyHistorySnapshot({
@@ -488,11 +522,8 @@ function ChatSession({
     setMessages,
   ]);
 
-  // Keep the unsent draft in sync per conversation. On a key change (switching
-  // conversations / new chat) we restore the NEW conversation's own draft and
-  // never carry the previous input across keys; while the key is stable we
-  // persist the current input (and clear it once sent). See draftSync for the
-  // pure decision + its regression tests.
+  // 让未发送的草稿跟着会话走。键变了（切会话、开新会话）要显示新会话自己的草稿，绝不把上一个
+  // 会话的输入带过去；键没变就把当前输入存起来（发出去后为空即删除）。判定逻辑见 `draftSync`。
   useEffect(() => {
     const keyChanged = draftKeyRef.current !== draftKey;
     const action = draftSync({
@@ -506,9 +537,8 @@ function ChatSession({
     else if (action.type === "clear") localStorage.removeItem(draftKey);
   }, [draftKey, input]);
 
-  // Expose an imperative `ask` to hosts (the console's quick actions / roadmap).
-  // `sendMessage` isn't guaranteed stable, so read it through a ref and keep
-  // `ask` itself stable — otherwise onReady would re-fire on every render.
+  // 把 `ask` 交给宿主（控制台的快捷动作等）。`sendMessage` 的引用不保证稳定，所以经 ref 读，
+  // 让 `ask` 本身稳定——否则 `onReady` 每次渲染都会重发一遍。
   const sendMessageRef = useRef(sendMessage);
   sendMessageRef.current = sendMessage;
   const contextRef = useRef(context);
@@ -516,6 +546,7 @@ function ChatSession({
   const ask = useCallback(
     (text: string) => {
       setSubmissionError(null);
+      // 记下这轮开始时的修订号：服务端修订号超过它才说明这轮已落库，可以覆盖本地消息。
       localTurnStartedRevisionRef.current = historyRevision;
       setPendingQuestion(null);
       setInput("");
@@ -524,6 +555,7 @@ function ChatSession({
           { text },
           {
             body: {
+              // 空串不发送，交给服务端用项目默认模型/强度。
               model: modelRef.current || undefined,
               effort: effortRef.current || undefined,
               context: contextRef.current,
@@ -532,6 +564,7 @@ function ChatSession({
           },
         )
         .catch((err: unknown) => {
+          // 这里必须自己兜：`ask` 是命令式入口，没有 onError 那条回调链。
           setSubmissionError(coerceChatError(err));
         });
     },
@@ -542,21 +575,19 @@ function ChatSession({
     onReady?.({ ask, isStreaming: streaming });
   }, [onReady, ask, streaming]);
 
-  // Re-attach to a turn that is still running server-side (we navigated away
-  // and back, or another tab started it). The committed history is already
-  // loaded; resuming replays the in-flight reasoning/tool/text from where it is
-  // and tails the rest live — no lost thinking, no stale polled snapshot.
+  // 接回一轮仍在服务端跑的任务（离开又回来，或别的标签页发起）。已落库的历史已经加载过，
+  // 重连会从当前位置回放进行中的推理/工具/文本再接着收，既不丢已生成内容，也不用等下一次轮询快照。
   const resumedRef = useRef(false);
   useEffect(() => {
+    // 只尝试一次：重连失败不自动重试，交给用户或下一次历史轮询。
     if (resumedRef.current || !remoteActive || localStreaming) return;
     resumedRef.current = true;
     setResuming(true);
     resumeStream();
   }, [remoteActive, localStreaming, resumeStream]);
 
-  // E1: clear resuming once chunks start arriving (status flips to streaming) or
-  // the turn ends. The "Thinking…" vs "Resuming…" distinction is only meaningful
-  // in the brief window before the first chunk.
+  // E1：一旦有数据块到达（状态转为 streaming）或这一轮结束，就撤掉「正在恢复」标记——
+  // 「思考中」与「正在恢复会话」的区别只在首个数据块之前那段时间里有意义。
   useEffect(() => {
     if (!resuming) return;
     if (status === "streaming" || status === "error" || !streaming) {
@@ -564,8 +595,7 @@ function ChatSession({
     }
   }, [resuming, status, streaming]);
 
-  // Notify the parent so the history query can skip its polling interval
-  // while we already have a live stream open.
+  // 告诉父级本地是否开着流，父级的历史查询据此跳过一次轮询间隔。
   useEffect(() => {
     onLocalStreamingChange?.(localStreaming);
   }, [localStreaming, onLocalStreamingChange]);
@@ -573,17 +603,18 @@ function ChatSession({
     streaming,
     lastRole: messages.at(-1)?.role,
   });
-  // Optimistic stop: the durable turn's activeTurn flag only clears on the next
-  // history poll (≤5s), so without this the Stop button stays "armed" and the
-  // user clicks it several times. Reflect "stopping" immediately and force the
-  // history to refetch so the button flips back to Send as soon as the turn ends.
+  // 乐观停止：服务端把 `activeTurn` 清掉要等下一次历史轮询（≤5s），不这么做的话停止按钮会一直
+  // 处于「已待命」状态，用户会连点好几次。这里立刻反映「正在停止」，并强制历史重取，
+  // 让按钮在这一轮真正结束时马上变回发送。
   const [stopping, setStopping] = useState(false);
   const cancelAgentTurn = useCallback(() => {
     setStopping(true);
+    // 先发 DELETE 再停本地流：只断浏览器连接不会中止服务端那一轮（`agentStreamLifecycle.test.ts`）。
     if (sessionId) {
       api(`/api/projects/${projectId}/agent/stream?sessionId=${encodeURIComponent(sessionId)}`, {
         method: "DELETE",
       }).catch((err) => {
+        // 取消失败不阻塞界面：本地流照停，历史重取会把服务端的真实状态带回来。
         console.error("Failed to cancel agent turn:", err);
       });
     }
@@ -593,8 +624,7 @@ function ChatSession({
     ]);
   }, [projectId, sessionId, stop, invalidatePageData]);
 
-  // Clear the optimistic flag once the turn actually ends; a safety timeout
-  // makes sure a wedged server can never disable the button permanently.
+  // 这一轮真的结束后清掉乐观标记；再加一道 8 秒超时兜底，避免服务端卡住时按钮永久禁用。
   useEffect(() => {
     if (!stopping) return;
     if (!streaming) {
@@ -605,19 +635,15 @@ function ChatSession({
     return () => clearTimeout(timer);
   }, [stopping, streaming]);
 
-  // Drive the global "text" activity light (bottom-left dot) off the actual turn
-  // state for its WHOLE lifetime — fresh send, resumed re-attach, or a turn still
-  // running server-side — not just around a local submit. Manual begin/end calls
-  // missed the resume/recovery paths and stopped on unmount mid-turn.
+  // 全局「文本活动」指示灯（左下角小点）按整轮生命周期点亮：新提交、重连接管、服务端仍在跑都算，
+  // 不只在本地提交那一刻。早先手工在提交/卸载时开关灯，漏掉了恢复路径，还会在轮次中途卸载时提前熄灯。
   useEffect(() => {
     if (!streaming) return;
     return beginActivity("text");
   }, [streaming]);
 
-  // Jump to the bottom on first render (returning to a conversation must show
-  // its latest message, not the oldest), then auto-scroll only when the user is
-  // already near the bottom — never hijack their position if they scrolled up.
-  // See shouldStickToBottom for the pure decision + its regression tests.
+  // 首次渲染一律跳到底部（回到会话要先看到最新一条，而不是最早一条），之后只在用户本来就贴着底部
+  // 时才跟随——绝不抢用户已经滚上去的位置。判定见 `shouldStickToBottom`。
   const didInitialScrollRef = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-scroll whenever the transcript grows
   useEffect(() => {
@@ -635,12 +661,14 @@ function ChatSession({
     ) {
       programmaticScrollRef.current = true;
       el.scrollTo({ top: el.scrollHeight });
+      // 只认这一帧内产生的滚动事件（下面用它区分自己滚的和用户滚的）。
       window.requestAnimationFrame(() => {
         programmaticScrollRef.current = false;
       });
     }
   }, [messages]);
 
+  // 监听滚动，决定要不要露出「回到底部」浮标；被动监听，不影响滚动性能。
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -658,6 +686,7 @@ function ChatSession({
     return () => el.removeEventListener("scroll", onScroll);
   }, []);
 
+  /** 平滑滚到底并收起浮标；250 ms 是平滑动画的保守时长，用来界定「程序化滚动」窗口。 */
   const scrollToBottom = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -669,31 +698,34 @@ function ChatSession({
     }, 250);
   }, []);
 
+  /**
+   * 提交输入框（表单 submit，回车由输入框转发过来）。
+   *
+   * 流开着或输入为空且没有附件时直接返回。附件立刻从输入区清掉：无论这轮成功还是失败，文件都已被
+   * 消费、会随请求体发出去。`sendMessage` 在这里是发后不管——错误统一由 `useChat` 的 `onError`
+   * 落到 `submissionError`，这里不重复处理。
+   */
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (streaming || (!input.trim() && !files?.length)) return;
     setSubmissionError(null);
     localTurnStartedRevisionRef.current = historyRevision;
     setPendingQuestion(null);
-    // Clear attachments immediately — regardless of success/failure the file
-    // input is consumed and the agent turn will include them in its body.
     const pendingFiles = files;
     setFiles(undefined);
     if (fileRef.current) fileRef.current.value = "";
-    // sendMessage is fire-and-forget from our perspective: errors land in
-    // useChat's onError callback, which calls setSubmissionError(). We must not
-    // duplicate that handling here. The "text" activity light is driven by the
-    // streaming-state effect, not by this handler.
+    // 「文本活动」指示灯由 streaming 状态那个 effect 驱动，不在这里开关。
     sendMessage(
       { text: input, ...(pendingFiles?.length ? { files: pendingFiles } : {}) },
       { body: { model: model || undefined, effort: effort || undefined, context, sessionId } },
     ).catch(() => {
-      /* surfaced via onError */
+      /* 由 onError 统一呈现 */
     });
     setInput("");
   }
 
   const visibleError = error ? coerceChatError(error) : submissionError;
+  // 钉按会话查；sessionId 为 null（项目还没有会话）时不发请求，也就没有可钉的消息。
   const pinsKey = ["agent-memory-pins", projectId, sessionId] as const;
   const pins = useQuery({
     queryKey: pinsKey,
@@ -706,16 +738,18 @@ function ChatSession({
   const pinMessage = useMutation({
     mutationFn: (input: { action: "pin_create" | "pin_unpin"; messageId: string }) =>
       api(`/api/projects/${projectId}/agent-memory`, {
+        // 钉上走 POST，取消走 PATCH（服务端两条独立动作）。
         method: input.action === "pin_create" ? "POST" : "PATCH",
         json: { action: input.action, sessionId, messageId: input.messageId },
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: pinsKey }),
     onError: (err) => {
+      // 只记日志：钉失败不影响对话，下一次失效会带回真实状态。
       console.error("Failed to pin/unpin message:", err);
     },
   });
-  // Pins remain durable even when disabled; only enabled pins represent
-  // transcript messages currently in recall (managed from Settings → Memory).
+  // 停用的钉仍然留在台账里，只有启用中的钉才代表当前进入召回的消息
+  // （在「设置 → 记忆」里管理）。
   const pinnedMessageIds = new Set(
     pins.data?.pins.items.filter((pin) => pin.enabled).map((pin) => pin.messageId) ?? [],
   );
@@ -766,6 +800,7 @@ function ChatSession({
                   ? {
                       isPinned: pinnedMessageIds.has(message.id),
                       pending: pinMessage.isPending,
+                      // 最后一条正在流式输出时禁止钉：这条消息的 id 与内容都还会变。
                       disabled: i === messages.length - 1 && streaming,
                       onToggle: () =>
                         pinMessage.mutate({
@@ -789,6 +824,7 @@ function ChatSession({
               {resuming ? t.resumingConversation : t.thinking}
             </div>
           )}
+          {/* 终态提示只在这一轮真的结束后显示：`turn.state === "running"` 由上面的进度行代表。 */}
           {!streaming && turn && turn.state !== "running" && <TurnStatus turn={turn} />}
           {visibleError && (
             <div className="rounded-xl bg-status-danger-soft px-3 py-2 text-12 text-status-danger-fg">
@@ -845,8 +881,10 @@ function ChatSession({
   );
 }
 
-/** Payload of a transient `data-sync` part: the project changes to refresh. */
+/** `data-sync` 数据块的载荷：本次要刷新的项目变更列表。 */
 function syncChangesFromData(value: unknown): ProjectChange[] | null {
+  // 返回 null（载荷不可用）与返回空数组（有载荷但没解析出合法项）含义不同：
+  // 前者调用方按「整项目失效」兜底，两者都会被调用方当成「照常刷新」处理。
   if (!value || typeof value !== "object") return null;
   const item = value as { changes?: unknown };
   return Array.isArray(item.changes)
@@ -854,19 +892,26 @@ function syncChangesFromData(value: unknown): ProjectChange[] | null {
     : [];
 }
 
-/** Extract the tool name that triggered a `data-sync` event, if present. */
+/** 取出触发 `data-sync` 的工具名；没有就是 null（没有工具名只是不贴标记，照常刷新）。 */
 function syncToolNameFromData(value: unknown): string | null {
   if (!value || typeof value !== "object") return null;
   const item = value as { tool?: unknown };
   return typeof item.tool === "string" ? item.tool : null;
 }
 
+/** 结构校验：只要求 `domain` 与 `projectId` 是字符串，够失效逻辑用即可。 */
 function isProjectChange(value: unknown): value is ProjectChange {
   if (!value || typeof value !== "object") return false;
   const item = value as Partial<ProjectChange>;
   return typeof item.domain === "string" && typeof item.projectId === "string";
 }
 
+/**
+ * 从工具输出里取文本提案（`before` / `after`）。
+ *
+ * 兼容两种形状：输出本身就是 `{before, after}`，或包一层 `{proposal: {before, after}}`。
+ * 缺任一段就返回 null（调用方据此不渲染 diff 卡）。
+ */
 function textProposalFromOutput(value: unknown): AgentTextProposal | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as { before?: unknown; after?: unknown; proposal?: unknown };
@@ -879,7 +924,7 @@ function textProposalFromOutput(value: unknown): AgentTextProposal | null {
     : null;
 }
 
-/** Payload of a transient `data-user_question` part. */
+/** `data-user_question` 数据块的载荷；结构不完整（缺 id 或问题正文）时返回 null，调用方忽略这条块。 */
 function questionFromData(value: unknown): UserQuestionData["question"] | null {
   if (!value || typeof value !== "object") return null;
   const item = value as { question?: unknown };
@@ -906,8 +951,14 @@ function questionFromData(value: unknown): UserQuestionData["question"] | null {
   return { id: question.id, question: question.question, choices };
 }
 
-/* ── messages ──────────────────────────────────────────────────────────── */
+// ── 消息渲染 ───────────────────────────────────────────────────────────────────
 
+/**
+ * 一轮的终态提示条：等待输入/完成/失败/取消/中断，失败与中断用危险色。
+ *
+ * `running` 返回 null（进度由上面的状态行表示）；字典里查不到对应文案时同样返回 null，
+ * 保证新增状态不会渲染出空标签。`errorCode` 另外chip 化，便于定位 provider 侧原因。
+ */
 function TurnStatus({ turn }: { turn: AgentTurn }) {
   const { t } = useI18n();
   if (turn.state === "running") return null;
@@ -944,6 +995,12 @@ function TurnStatus({ turn }: { turn: AgentTurn }) {
   );
 }
 
+/**
+ * 错误码的短标签。
+ *
+ * 只做展示压缩：`invalid_tool_context` 缩成 `invalid_context` 才放得进 chip；未知码原样返回，
+ * 不会因为服务端新增码而显示空白。
+ */
 function errorCodeChipLabel(code: string): string {
   switch (code) {
     case "cancelled":
@@ -966,6 +1023,15 @@ function errorCodeChipLabel(code: string): string {
 type UIPart = UIMessage["parts"][number];
 type AgentMessagePart = UIPart | AgentApprovalDataPart;
 
+/**
+ * 渲染一条消息：用户消息是右侧气泡加附件名；助手消息按段拆成步骤块、推理块、审批卡与文本块。
+ *
+ * `isLast && streaming` 才算「live」，只有最后一组会显示在跑动画与流式 Markdown 标记——否则
+ * 历史里每一段都会闪成进行中。
+ * `pin` 只在宿主给了会话 id 时才有值（没有会话就无处挂钉）。
+ * `recentSyncs` / `toolErrorCodes` / `toolTimings` 三个映射按 toolCallId 或 toolName 查，
+ * 由 `ChatSession` 从数据块里累积。
+ */
 function MessageView({
   message,
   isLast,
@@ -994,6 +1060,7 @@ function MessageView({
   };
 }) {
   if (message.role === "user") {
+    // 用户消息把所有文本段拼成一段展示；附件只用 url 前 64 字符当 key（url 很长且必须唯一）。
     const text = message.parts
       .filter((part): part is Extract<UIPart, { type: "text" }> => part.type === "text")
       .map((part) => part.text)
@@ -1016,8 +1083,7 @@ function MessageView({
     );
   }
 
-  // Fold consecutive tool invocations into one steps block; keep reasoning and
-  // text blocks in stream order.
+  // 连续的工具调用合成一个步骤块，推理块与文本块保持流里的先后顺序。
   const groups: (
     | { kind: "steps"; parts: AgentMessagePart[] }
     | { kind: "part"; part: AgentMessagePart }
@@ -1081,6 +1147,7 @@ function MessageView({
             {group.part.type === "text" && (
               <MarkdownView
                 content={group.part.text}
+                // 只有正在流式输出的那一组带上流式标记（Markdown 组件据此调整块级渲染节奏）。
                 data-streaming={live && lastGroup ? true : undefined}
               />
             )}
@@ -1092,6 +1159,7 @@ function MessageView({
   );
 }
 
+/** 转写里的钉按钮；宿主没给 `pin`（无会话）时整体不渲染，不占位。 */
 function TranscriptPinButton({
   pin,
 }: {
@@ -1111,9 +1179,8 @@ function TranscriptPinButton({
 }
 
 /**
- * Reasoning stream, rendered inline. Messages never fold behind expand
- * toggles; the height cap is a viewport (scrollable, visible without any
- * interaction) so one long reasoning can't flood the transcript.
+ * 推理流，就地展开。消息一律不做「展开/收起」折叠；高度上限只给一个可滚动的视口
+ * （不点也能看见内容），免得一段长推理把整段对话淹了。
  */
 function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
   const { t } = useI18n();
@@ -1130,7 +1197,12 @@ function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
   );
 }
 
-/** Tool rounds, rendered inline — messages never fold behind expand toggles. */
+/**
+ * 一组连续的工具调用，就地展开（同样不做折叠）；标题上给出调用条数与「改动」计数。
+ *
+ * `running` 只在有调用还没到终态时为真，配合 `live` 才显示在跑动画。
+ * 提案 diff 只在工具是文本提案且输出里能解出前后内容、宿主要了 `onProposal` 时才渲染。
+ */
 function StepsBlock({
   parts,
   live,
@@ -1153,13 +1225,12 @@ function StepsBlock({
   const running = invocations.some(
     (p) => p.state !== "output-available" && p.state !== "output-error",
   );
-  // A3: match completed tool calls to recent data-sync events by toolName.
-  // Same-name tool calls in one turn all get the chip — precise toolCallId
-  // matching is a batch-2 backend change (data-sync today carries only the
-  // tool name, not the call id).
+  // A3：用工具名把已完成的调用对上最近的 data-sync 事件。同一轮里同名的调用都会带上标记——
+  // 精确到 toolCallId 要等后端在 data-sync 里带上 call id（现在只有工具名）。
   const completedToolNames = new Set(
     invocations.filter((inv) => inv.state === "output-available").map((inv) => inv.toolName),
   );
+  // 60 秒之外的同步事件不再展示，避免翻旧消息时到处是过期的「已更新」标记。
   const relevantSyncs = recentSyncs.filter(
     (sync) => completedToolNames.has(sync.toolName) && Date.now() - sync.ts < 60_000,
   );
@@ -1187,6 +1258,8 @@ function StepsBlock({
           const syncForTool = relevantSyncs.find((sync) => sync.toolName === inv.toolName);
           const errorCode = toolErrorCodes[inv.toolCallId];
           const durationMs = toolTimings[inv.toolCallId];
+          // 错误色三色分工：未知工具＝警告色，工具上下文非法＝危险色，其余（provider 等）＝进行中色；
+          // 拿不到错误码时按危险色处理（这一格只在有错误时才会显示）。
           const errorColorClass = errorCode
             ? errorCode === "unknown_tool"
               ? "border-status-warning-border text-status-warning-fg"
@@ -1270,6 +1343,7 @@ function StepsBlock({
                   data-tool-error-code={errorCode ?? "unknown"}
                 >
                   <span className={errorMarkerClass}>{t.toolError}: </span>
+                  {/* 优先展示工具自己的错误文本；拿不到就退到通用「无效工具调用」文案。 */}
                   {inv.state === "output-error" &&
                   (inv as { errorText?: unknown }).errorText != null
                     ? truncateForUi((inv as { errorText: unknown }).errorText)
@@ -1292,12 +1366,19 @@ function StepsBlock({
   );
 }
 
+/** 界面上的截断：对象先 `JSON.stringify`，超过 500 字符就截断并加省略号（只为省 DOM，不改数据）。 */
 function truncateForUi(value: unknown): string {
   const text = typeof value === "string" ? value : JSON.stringify(value);
   if (text.length > 500) return `${text.slice(0, 500)}…`;
   return text;
 }
 
+/**
+ * 把毫秒折成 `ms` / `s` / `m s` 三种粒度。
+ *
+ * 非法值与负数返回 `—`（服务端偶尔给不出耗时）；1 秒以下取整到毫秒，10 秒以下保留一位小数，
+ * 再长就只显示到秒——工具耗时不需要更细的刻度。
+ */
 function formatDurationMs(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "—";
   if (ms < 1000) return `${Math.round(ms)}ms`;
@@ -1308,6 +1389,7 @@ function formatDurationMs(ms: number): string {
   return `${minutes}m${remainder}s`;
 }
 
+/** 推理强度档位的取值与字典键；空串是「用 provider 默认」，其余与 provider 的档位名一一对应。 */
 const EFFORT_LEVELS = [
   { value: "", labelKey: "effortProviderDefault" as const },
   { value: "none", labelKey: "effortNone" as const },
@@ -1318,6 +1400,7 @@ const EFFORT_LEVELS = [
   { value: "xhigh", labelKey: "effortXhigh" as const },
 ];
 
+/** 推理强度选择器；空值在 DOM 上写成 `provider-default`，好让自动化断言区分「没选」与选了某档。 */
 function EffortPicker({ value, onChange }: { value: string; onChange: (next: string) => void }) {
   const { t } = useI18n();
   return (
@@ -1339,9 +1422,16 @@ function EffortPicker({ value, onChange }: { value: string; onChange: (next: str
   );
 }
 
+/**
+ * 工具审批卡：待批时给出倒计时与批准/拒绝；出终态后就地显示结果状态与理由。
+ *
+ * 决策请求打 `/agent/approvals/<requestId>`，成功记本地状态并失效项目数据（审批通过会真的改内容），
+ * 不做整页刷新。`expiresAt` 只在待批时参与倒计时。
+ */
 function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectId: string }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
+  // 本地决策结果盖过服务端状态：请求成功后卡片立刻变成终态，等下一次取历史再对齐。
   const [localStatus, setLocalStatus] = useState<"approved" | "denied" | null>(null);
   const status = localStatus ?? data.status;
   const requested = status === "requested";
@@ -1350,6 +1440,7 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
   const remaining = useApprovalCountdown(requested ? data.expiresAt : undefined);
   const [submitting, setSubmitting] = useState(false);
   const decide = async (decision: "approved" | "denied") => {
+    // 终态卡片或已有请求在途时直接忽略，防止重复决策。
     if (!requested || submitting) return;
     setSubmitting(true);
     try {
@@ -1357,15 +1448,14 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
         json: { decision },
       });
       setLocalStatus(decision);
-      // Refresh project data instead of full page reload.
+      // 刷新项目数据，不整页重载。
       queryClient.invalidateQueries({ queryKey: ["projects", projectId] });
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Terminal cards render their status inline — messages never fold behind
-  // expand toggles.
+  // 终态卡片就地显示状态，不折叠——消息一律不做展开/收起。
   const terminalChip = isTerminal ? (
     <span
       className="inline-flex items-center gap-1.5 rounded-full border border-edge bg-surface/60 px-1.5 py-0.5 text-11 text-zinc-300"
@@ -1407,6 +1497,7 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
             {t.approvalToolLabel}: <span className="font-mono">{data.toolCallId}</span>
           </p>
           <p className="mt-1 text-xs text-zinc-400">{statusLabel}</p>
+          {/* 只剩不到 30 秒时倒计时转成危险色并脉冲提示，催用户尽快决策。 */}
           {data.expiresAt && requested && (
             <p
               className={`mt-1 text-11 ${
@@ -1461,6 +1552,11 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
   );
 }
 
+/**
+ * 每秒刷新一次的审批倒计时，单位秒。
+ *
+ * `expiresAt` 缺省时不做任何事（返回 null）；到 0 就清掉定时器，不留空转的 interval。
+ */
 function useApprovalCountdown(expiresAt?: number): number | null {
   const [remaining, setRemaining] = useState<number | null>(() => computeRemaining(expiresAt));
   useEffect(() => {
@@ -1476,11 +1572,13 @@ function useApprovalCountdown(expiresAt?: number): number | null {
   return remaining;
 }
 
+/** 审批剩余秒数；`expiresAt` 缺省或已过期返回 null/0，由展示层决定说什么。 */
 function computeRemaining(expiresAt?: number): number | null {
   if (expiresAt == null) return null;
   return Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
 }
 
+/** 秒数转 `Xm Ys` / `Ys`；null 返回空串（没有倒计时就什么都不显示）。 */
 function formatCountdown(seconds: number | null): string {
   if (seconds == null) return "";
   if (seconds <= 0) return "0s";
@@ -1489,6 +1587,7 @@ function formatCountdown(seconds: number | null): string {
   return m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
+/** 审批状态对应的字典文案；未知状态返回 undefined，调用方据此兜底。 */
 function approvalStatusLabel(
   t: ReturnType<typeof useI18n>["t"],
   status: AgentApprovalUiData["status"],
@@ -1502,6 +1601,11 @@ function approvalStatusLabel(
   }[status];
 }
 
+/**
+ * 待答问题卡：有预设选项时给出最多三个 chip，没有时给一个「自己输入」入口。
+ *
+ * `onAnswer` 把选项回传给宿主；`onDismiss` 是用户选择自己打字，由宿主移除这张卡。
+ */
 function UserQuestionCard({
   question,
   onAnswer,
@@ -1509,20 +1613,19 @@ function UserQuestionCard({
 }: {
   question: UserQuestionData["question"];
   onAnswer: (answer: string) => void;
-  /** Called when the user prefers to type a free-form reply instead. */
+  /** 用户想自己写回复而不是选选项时调用。 */
   onDismiss: () => void;
 }) {
   const { t } = useI18n();
   const suggestedFollowups = extractSuggestedFollowups(question);
-  // E2: when the user clicks a choice, briefly show "Selected: X" before the
-  // answer is submitted — so the click registers visually even if the turn
-  // takes a moment to start. The submit still happens immediately; the highlight
-  // is purely feedback.
+  // E2：点选项后先短暂显示「已选：X」再提交，让点击有可见反馈（提交并不延迟，250ms 后才回传）；
+  // 高亮纯粹是反馈，不参与提交内容。
   const [selected, setSelected] = useState<string | null>(null);
   return (
     <div className="rounded-xl border border-accent/40 bg-accent/10 px-3 py-2">
       <p className="mb-2 text-14 text-zinc-100">{question.question}</p>
       <div className="flex flex-wrap gap-1.5">
+        {/* 有预设选项时最多列三个：与服务端建议追问的上限一致，再多输入框上方放不下。 */}
         {question.choices.length > 0 ? (
           question.choices.slice(0, 3).map((choice) => {
             const isSelected = selected === choice.value;
@@ -1543,7 +1646,7 @@ function UserQuestionCard({
                 onClick={() => {
                   if (isSelected) return;
                   setSelected(choice.value);
-                  // Brief visual confirmation before the answer flows up.
+                  // 先给一小段视觉确认（250 ms）再把选项回传；提交本身不延迟。
                   window.setTimeout(() => onAnswer(choice.value), 250);
                 }}
               >
@@ -1553,8 +1656,8 @@ function UserQuestionCard({
             );
           })
         ) : (
-          // No pre-set choices: let the user type their own answer.
-          // Dismissing the card focuses the textarea so they can reply freely.
+          // 没有预设选项：给一个入口让用户自己写回复。点击只是让宿主移除这张卡，
+          // 不会自动聚焦输入框。
           <button
             type="button"
             className="rounded-full border border-accent/40 bg-accent/20 px-2 py-1 text-12 text-white hover:bg-accent/30"
@@ -1568,8 +1671,14 @@ function UserQuestionCard({
   );
 }
 
-/* ── usage strip ───────────────────────────────────────────────────────── */
+// ── 用量条 ────────────────────────────────────────────────────────────────────
 
+/**
+ * 底部的用量条：项目累计（30 秒轮询的 `/api/usage`）与会话累计（消息元数据）叠在一起看。
+ *
+ * 项目总数与会话数可能不一致——消息元数据只覆盖当前已加载的转写，所以能用会话数时优先用它，
+ * 缺了才退回项目总数。每轮用量取最后一条 assistant 消息里最后一条用量标注。
+ */
 function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMessage[] }) {
   const { t } = useI18n();
   const summary = useQuery({
@@ -1581,7 +1690,7 @@ function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMe
     refetchInterval: 30000,
   });
 
-  // Per-session totals from message usage metadata, layered over project totals.
+  // 会话累计：把消息元数据里的用量标注全加起来，盖在项目总数之上。
   const session = useMemo(() => {
     let tokens = 0;
     let cost = 0;
@@ -1609,7 +1718,7 @@ function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMe
     return { tokens, cost, hits, totalTurns, prompt, completion, cacheRead, cacheWrite };
   }, [messages]);
 
-  // Per-turn usage: the last assistant message's usage annotation.
+  // 每轮用量：从后往前找最后一条带用量标注的 assistant 消息；找不到返回 null（不显示这一段）。
   const perTurn = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
       const msg = messages[i];
@@ -1634,6 +1743,7 @@ function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMe
   }, [messages]);
 
   const totals = summary.data?.summary.totals;
+  // 缓存命中率＝命中轮数 / 总轮数，按轮计而不是按 token 计；没有轮次时为 0。
   const cacheRatio =
     session.totalTurns > 0 ? Math.round((session.hits / session.totalTurns) * 100) : 0;
   const breakdownTitle = [
@@ -1693,23 +1803,33 @@ function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMe
   );
 }
 
+/** token 数的紧凑写法：百万级两位小数加 `M`，千级一位小数加 `K`，更少就原样输出。 */
 export function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
   return String(n);
 }
 
+/** 美元金额：1 元以上保留两位小数，小额保留四位，避免小花费全被舍成 0 元。 */
 export function formatCost(usd: number): string {
   return usd >= 1 ? `$${usd.toFixed(2)}` : `$${usd.toFixed(4)}`;
 }
 
-/* ── input: attachments + @-mentions ───────────────────────────────────── */
+// ── 输入区：附件与 @ 提及 ───────────────────────────────────────────────────────────
 
+/** @ 提及的候选项：内置工作区名 + 本项目的章节标题与资产名。 */
 interface MentionItem {
   kind: "chapter" | "workspace" | "asset";
   name: string;
 }
 
+/**
+ * 输入区：附件、@ 提及、斜杠命令、模型/强度选择与发送/停止按钮。
+ *
+ * 输入框的值由父级持有（草稿持久化在父级），这里只负责编辑交互与候选菜单。
+ * `files` 是浏览器原生的 `FileList`，提交后父级会清空它；`usageStrip` / `modelPicker` 由父级
+ * 作为插槽传入，顺序与内部布局由本组件决定。
+ */
 function ChatInput({
   projectId,
   input,
@@ -1771,12 +1891,19 @@ function ChatInput({
     [chapters.data, assets.data],
   );
 
+  // 提及候选的上限是 8 条：再多菜单会盖住输入框。
   const matches = useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
     return candidates.filter((c) => c.name.toLowerCase().includes(q)).slice(0, 8);
   }, [mentionQuery, candidates]);
 
+  /**
+   * 输入变化时同时刷新两个候选菜单。
+   *
+   * 斜杠命令按光标所在行判定；@ 提及要求 `@` 在行首或前一个字符是空白（不打断邮箱一类 token），
+   * 且从 `@` 到光标之间没有 `]`——后者说明光标已经在一段完整提及之外。
+   */
   function handleChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const value = e.target.value;
     setInput(value);
@@ -1784,7 +1911,6 @@ function ChatInput({
     setSlashCommands(matchSlashCommand(value, caret, SLASH_COMMAND_WHITELIST));
     const before = value.slice(0, caret);
     const at = before.lastIndexOf("@");
-    // An active mention: "@partial" right before the caret, not inside a token.
     if (
       at >= 0 &&
       (at === 0 || /\s/.test(before[at - 1] ?? "")) &&
@@ -1796,6 +1922,10 @@ function ChatInput({
     }
   }
 
+  /**
+   * 用 ``@[kind:name] `` 令牌替换光标前的那个 `@` 片段，并补一个空格；插完把焦点还给输入框。
+   * 找不到 `@` 时什么都不做（候选菜单理论上不会出现在这种状态）。
+   */
   function insertMention(item: MentionItem) {
     const el = textRef.current;
     const caret = el?.selectionStart ?? input.length;
@@ -1862,6 +1992,7 @@ function ChatInput({
         <SlashCommandMenu
           commands={slashCommands}
           onSelect={(command) => {
+            // 选中后替换光标所在的整行并收起候选菜单：模板只是插入文本，发送与否仍由用户决定。
             const lineStart = input.lastIndexOf("\n", input.length - 1) + 1;
             const template = command.template
               ? `/${command.id} ${command.template}`
@@ -1871,6 +2002,8 @@ function ChatInput({
           }}
         />
       )}
+      {/* 回车提交，但四种情况除外：Shift+Enter 换行、提及菜单开着、以及中文/日文输入法正在选字
+          （composition 期间与 keyCode 229 都表示候选框吃掉了这次回车）。 */}
       <textarea
         ref={textRef}
         className="input h-16 w-full resize-none text-sm"
@@ -1898,6 +2031,7 @@ function ChatInput({
         }}
       />
       <div className="flex flex-nowrap items-center gap-2 overflow-hidden">
+        {/* 原生文件选择器；接受的类型与后端一致，多个文件一次提交。 */}
         <input
           ref={fileRef}
           type="file"
@@ -1906,6 +2040,7 @@ function ChatInput({
           className="hidden"
           onChange={(e) => setFiles(e.target.files ?? undefined)}
         />
+        {/* 回形针按钮只是触发上面那个隐藏的文件输入。 */}
         <button
           type="button"
           title={t.attach}
@@ -1915,6 +2050,7 @@ function ChatInput({
         >
           <Paperclip size={14} />
         </button>
+        {/* @ 按钮在末尾追加一个 `@` 并把提及查询置为空串，等于「列出全部候选」。 */}
         <button
           type="button"
           title={t.mentionHint}
@@ -1928,6 +2064,8 @@ function ChatInput({
         >
           <AtSign size={14} />
         </button>
+        {/* 这一段的顺序（用量条 → 模型/强度 → 发送/停止）被 `AgentConversationLayout.test.tsx`
+            按源码顺序锁定，插槽必须在按钮之前，否则窄屏下按钮会被挤掉。 */}
         {usageStrip && <div className="min-w-0 flex-1 overflow-hidden">{usageStrip}</div>}
         {modelPicker && (
           <div className="flex shrink-0 items-center gap-1" data-model-effort-picker>

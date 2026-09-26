@@ -21,24 +21,20 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * T-E01-F01-006 — the four generation categories actually routed through the
- * unified definition resolution (D-004 / D-005 / D-010 / D-011).
+ * 四类生成（文本/图片/视频/语音）是否都走统一 provider 定义解析的验收测试（D-004、D-005、
+ * D-010、D-011）。
  *
- * This is the acceptance owner for the runtime chain. It does NOT assert that
- * a settings row exists: it asserts that the SAME resolve step each real
- * consumer performs (text via llm, image/video/tts via workers, pool keys via
- * schedulerPolicy, prompt targets via promptGeneration, restart polling via
- * videoRemoteRecovery) produces the user's own definition, its own credential
- * row and its own model — and that another user's definition is never picked.
+ * 守护的契约：各个真实消费方执行的同一步解析——文本走 `llm`，图片/视频/语音走 workers，
+ * 并发池 key 走 `schedulerPolicy`，提示词目标走 `promptGeneration`，重启轮询走
+ * `videoRemoteRecovery`——都必须解析出用户自己的定义、自己的凭证行和自己的模型，且永不落到
+ * 别人的定义上。这里不断言 settings 行存在。
  *
- * Transport calls themselves are stubbed at the fetch boundary, so these are
- * STUB results: no real vendor was contacted and no paid generation ran.
+ * 传输层在 fetch 边界被替换，所以结果是 STUB 结果：没有联系任何真实厂商，也没有跑过付费生成。
  */
 
 /**
- * The transport boundary is stubbed so no network call leaves the process and
- * no paid generation runs. Nothing in this suite asserts a vendor was reached:
- * these are STUB results.
+ * 传输边界被 stub，进程不发出网络调用，也不跑付费生成。本套件的断言都不检查厂商是否被访问：
+ * 结果是 STUB 结果。
  */
 const state: {
   db: MarkArtLandDb;
@@ -64,7 +60,7 @@ import { setPersonalModelDefault } from "./personalModels";
 import { findVisibleProviderDefinition, visibleProviderDefinitions } from "./providerDefinitions";
 import { buildPoolPolicy } from "./schedulerPolicy";
 
-/** Walk up to the repo root instead of counting `..` segments. */
+/** 逐级向上找仓库根，不数 `..` 层数——层数会随目录调整而变。 */
 function repoRoot(): string {
   let current = __dirname;
   for (let depth = 0; depth < 15; depth += 1) {
@@ -76,6 +72,7 @@ function repoRoot(): string {
   throw new Error("repository root not found");
 }
 
+/** 插入一行个人 provider 定义；`revision` 与 `requestId` 取最小合法值，解析路径不读它们。 */
 function definePersonal(input: PersonalProviderDefinitionInput, id: string, userId: string) {
   const definition = buildPersonalProviderDefinition(input, id);
   state.db
@@ -94,6 +91,7 @@ function definePersonal(input: PersonalProviderDefinitionInput, id: string, user
   return definition;
 }
 
+/** 插入一行用户级凭证；固定为启用状态，需要「禁用」的场景由测试自己改这一行。 */
 function connect(
   providerId: string,
   userId: string,
@@ -113,7 +111,9 @@ function connect(
     .run();
 }
 
-/** One personal connection declaring all four categories off one credential. */
+/**
+ * 一条个人连接同时声明四类能力，共用一组凭证。经 schema 解析而不是手写对象，新增字段会带上默认值。
+ */
 const FOUR_KIND: PersonalProviderDefinitionInput = PersonalProviderDefinitionInputSchema.parse({
   name: "My studio",
   capabilities: ["text", "image", "video", "tts"],
@@ -161,10 +161,9 @@ describe("one multi-capability connection serves all four categories", () => {
     expect(resolved.providerId).toBe("personal_studio");
     expect(resolved.modelName).toBe("my-text");
     expect(resolved.matchedTier).toBe("user");
-    // The definition carries its declared per-model transport; the text bridge
-    // specializes it to the selected model when it builds the adapter (see
-    // resolveTextModel → specializeDefForModel). The provider-level protocol
-    // stays generic_async_job, which is what serves image/video here.
+    // 定义里带的是各模型自报的 transport；文本桥在拼适配器时才把选中的模型特化（见
+    // resolveTextModel → specializeDefForModel）。provider 级协议仍是 generic_async_job，
+    // 图片/视频走的就是它。
     expect(resolved.providerDef.transport).toBe("generic_async_job");
     expect(resolved.providerDef.models.find((m) => m.modelName === "my-text")).toMatchObject({
       transport: "openai_compatible",
@@ -175,7 +174,7 @@ describe("one multi-capability connection serves all four categories", () => {
   it("offers all four categories from the one connection", () => {
     const def = findVisibleProviderDefinition(state.db, "uA", "personal_studio");
     expect(def?.models.map((m) => m.kind).sort()).toEqual(["image", "text", "tts", "video"]);
-    // One definition, one credential row: no second connection was created.
+    // 一份定义只对应一张凭证行：没有为其它类别再建连接。
     const configs = state.db
       .select()
       .from(providerConfigs)
@@ -189,14 +188,14 @@ describe("one multi-capability connection serves all four categories", () => {
       const ref = defaultModelRefForOwner(state.db, "uA", kind);
       expect(ref).toBe(`personal_studio::my-${kind === "tts" ? "voice" : kind}`);
     }
-    // And the same through the project-scoped entry point.
+    // 项目级入口（按 projectId 反查 owner）得到同一结果。
     expect(defaultModelRefForKind(state.db, "prj_a", "video")).toBe("personal_studio::my-video");
   });
 
   it("resolves the personal connection into a scheduler pool keyed by its own config row", () => {
     const policy = buildPoolPolicy(state.db);
-    // `image_generation` is not a registered task type (see TYPE_KIND in
-    // schedulerPolicy), so the real image task type is used here.
+    // `image_generation` 不是已注册的 TaskType（见 schedulerPolicy 的 TYPE_KIND），
+    // 这里换成真实的图片任务类型。
     const imageKey = policy.poolKey?.({
       projectId: "prj_a",
       type: "asset_image_generation",
@@ -204,9 +203,8 @@ describe("one multi-capability connection serves all four categories", () => {
     } as never);
     expect(imageKey).toBe("personal_studio::pcf-personal_studio");
 
-    // A personal connection is keyed by its OWN config row id, so it never
-    // shares a concurrency/rate budget with another owner's connection to the
-    // same provider id — that is the isolation this pool key exists for.
+    // 个人连接按自己的凭证行 id 计池，所以同一 providerId 下别的用户连接不会与它共用并发/限流预算：
+    // 这个 pool key 存在的意义就是这层隔离。
     const other = state.db.insert(providerConfigs).values({
       id: "pcf-bob-studio",
       providerId: "personal_studio",
@@ -221,20 +219,18 @@ describe("one multi-capability connection serves all four categories", () => {
       type: "asset_image_generation",
       model: "personal_studio::my-image",
     } as never);
-    // Bob cannot see alice's definition at all, so his task gets no pool for it
-    // rather than silently draining alice's credential.
+    // bob 看不到 alice 的定义，他的任务因此拿不到池，而不是悄悄消耗 alice 的凭证。
     expect(bobKey).toBeNull();
 
-    // Effective limits come from the personal definition's declared defaults.
+    // 生效上限取自个人定义里声明的默认值（并发 3、不限流）。
     expect(policy.concurrency?.(imageKey as string)).toBe(3);
     expect(policy.rateLimitPerMin?.(imageKey as string)).toBe(0);
   });
 
   it("gives every category of the connection the same pool (one credential budget)", () => {
     const policy = buildPoolPolicy(state.db);
-    // The pool is per CONNECTION, not per category: one credential set means
-    // one concurrency/rate budget. Which category it serves must not change
-    // the key (that would let one connection be used at 4x its limit).
+    // 池按「连接」计而不是按能力类别计：一套凭证就是一份并发/限流预算。服务哪一类不得改变 key，
+    // 否则一条连接会被当成四条用，跑到 4 倍上限。
     const imageKey = policy.poolKey?.({
       projectId: "prj_a",
       type: "asset_image_generation",
@@ -266,7 +262,7 @@ describe("one multi-capability connection serves all four categories", () => {
       .all()
       .find((row) => row.key === "personal_model_defaults:uA");
     expect(stored?.value).toContain("personal_studio");
-    // The saved defaults then drive per-kind resolution.
+    // 存下来的默认值随后驱动按类别的解析。
     for (const kind of ["text", "image", "video", "tts"] as const) {
       expect(defaultModelRefForOwner(state.db, "uA", kind)).toBe(
         `personal_studio::${modelFor[kind]}`,
@@ -275,8 +271,7 @@ describe("one multi-capability connection serves all four categories", () => {
   });
 
   it("refuses a system-scope default for a personal definition", () => {
-    // A personal row can never exist in the system tier, so accepting this
-    // would save a default that is permanently connection_unavailable.
+    // 个人定义不可能出现在系统层，接受这个请求只会存下一个永远解析不到连接的默认值。
     expect(() =>
       setPersonalModelDefault(state.db, "uA", {
         kind: "image",
@@ -298,7 +293,7 @@ describe("cross-user and disabled-connection isolation (D-004/D-010)", () => {
   });
 
   it("never resolves another user's definition for text", () => {
-    // uB names the id explicitly; it must not resolve to alice's connection.
+    // uB 显式指名了这个 id，也不能解析到 alice 的连接。
     expect(() => resolveTextLlm(state.db, "prj_b", "personal_studio::my-text")).toThrow();
     expect(findVisibleProviderDefinition(state.db, "uB", "personal_studio")).toBeNull();
     expect(visibleProviderDefinitions(state.db, "uB").some((d) => d.id === "personal_studio")).toBe(
@@ -317,10 +312,8 @@ describe("cross-user and disabled-connection isolation (D-004/D-010)", () => {
   });
 
   it("falls back to the OFFICIAL connection when the personal one is disabled", () => {
-    // The retained D-004 behaviour: a disabled personal config stops winning,
-    // and the enabled system-tier row takes over — no error, no silent
-    // change of billing, exactly the documented "personal disabled → official"
-    // precedence.
+    // D-004 保留的行为：个人凭证被禁用后不再优先，改由启用中的系统层行接管——不报错，也不改变
+    // 计费口径，就是文档里的「个人禁用 → 官方」优先级。
     state.db
       .update(providerConfigs)
       .set({ enabled: false })
@@ -357,8 +350,7 @@ describe("cross-user and disabled-connection isolation (D-004/D-010)", () => {
       .run();
 
     const source = defaultModelRefForOwner(state.db, "uA", "image");
-    // The explicit default is still returned verbatim (not quietly replaced by
-    // an official model); the generation call is what must fail closed.
+    // 显式默认值仍原样返回（不会被悄悄换成官方模型）；该失败的是生成调用端。
     expect(source).toBe("personal_studio::my-image");
   });
 });
@@ -371,8 +363,7 @@ describe("worker restart recovery re-reads the owner's definition (D-010)", () =
       apiKey: "alice-only-key",
     });
 
-    // A task left mid-flight by a previous process, pinned to the personal
-    // connection. Recovery must find the definition for the task's OWNER.
+    // 上一个进程留下的在途任务，绑定在个人连接上。恢复必须按任务 owner 找到定义。
     const [{ resolveOwnerIdForProject }, { resolveProviderConfigForOwner }] = await Promise.all([
       import("./providerConfigResolution"),
       import("./providerConfigResolution"),
@@ -393,7 +384,7 @@ describe("worker restart recovery re-reads the owner's definition (D-010)", () =
       baseUrl: "https://studio.example.test/v1",
       apiKey: "alice-only-key",
     });
-    // Recovery driven with the WRONG owner (bob) must not find alice's row.
+    // 用错的 owner（bob）驱动恢复，不得找到 alice 的行。
     expect(findVisibleProviderDefinition(state.db, "uB", "personal_studio")).toBeNull();
   });
 });
@@ -452,7 +443,7 @@ describe("official and legacy behaviour is preserved (D-004)", () => {
       })
       .run();
 
-    // Both users get the bound model; only the credential tier differs.
+    // 两个用户拿到同一个绑定模型，只有凭证层级不同。
     expect(defaultModelRefForOwner(state.db, "uA", "text")).toBe("deepseek::deepseek-v4-flash");
     expect(defaultModelRefForOwner(state.db, "uB", "text")).toBe("deepseek::deepseek-v4-flash");
     expect(resolveTextLlm(state.db, "prj_a", null).matchedTier).toBe("user");
@@ -460,8 +451,7 @@ describe("official and legacy behaviour is preserved (D-004)", () => {
   });
 
   it("does not require any personal definition for a legacy database", () => {
-    // A database with only built-in usage: every category still resolves
-    // through the pre-existing chain, with no personal row present.
+    // 只有内置用法的库：没有任何个人定义行，每类仍沿原有解析链解析。
     state.db
       .insert(providerConfigs)
       .values({
@@ -486,7 +476,7 @@ describe("official and legacy behaviour is preserved (D-004)", () => {
         model: null,
       } as never),
     ).not.toThrow();
-    // No provider is enabled at all → no pool, rather than a wrong one.
+    // 一个 provider 都没启用 → 没有池，而不是给一个错的池。
     expect(
       policy.poolKey?.({
         projectId: "prj_a",

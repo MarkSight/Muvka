@@ -3,7 +3,17 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { partitionCandidates, shouldRenderCandidateStrip } from "./mediaCandidateStripModel";
 
-/* Branch table rows 6-8 of docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md. */
+/**
+ * 候选条的分区与渲染门（设计 docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md 分支表 6–8 行）。
+ *
+ * 源码 tripwire：`partitionCandidates` 与 `shouldRenderCandidateStrip` 是纯函数，直接调用即可
+ * 覆盖；「组件只从 visible 集合渲染、保留回填与选中入口」只存在于 `MediaCandidateStrip.tsx`
+ * 的 JSX 里，SSR 又要真实候选数据不好搭，所以读源码文本守：
+ * 必须 import 两个决策函数、不再对原始数组直接 map（`sorted.map` 形态已删除）、
+ * `visible.map` 恰好两处（主网格 + 音频分支）、失败汇总 testid、选择/回填/选中文案键仍在。
+ * 来源：docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md（D-001～D-004）。
+ * 对被扫描文件的要求：`MediaCandidateStrip.tsx` 的注释不得改变上述调用形态。
+ */
 
 const stripSource = readFileSync(
   fileURLToPath(new URL("./MediaCandidateStrip.tsx", import.meta.url)),
@@ -78,7 +88,7 @@ describe("candidate partitioning", () => {
         hasBackfillEntry: false,
       }),
     ).toBe(false);
-    // a single audio candidate has no main preview elsewhere, so it stays
+    // 单个音频候选在别处没有主预览，所以候选条要留下。
     expect(
       shouldRenderCandidateStrip({
         visibleCount: 1,
@@ -87,7 +97,7 @@ describe("candidate partitioning", () => {
         hasBackfillEntry: false,
       }),
     ).toBe(true);
-    // the backfill entry is a reason on its own
+    // 回填入口本身就是渲染理由。
     expect(
       shouldRenderCandidateStrip({
         visibleCount: 0,

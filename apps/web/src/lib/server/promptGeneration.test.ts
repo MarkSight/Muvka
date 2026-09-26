@@ -1,3 +1,17 @@
+/**
+ * `promptGeneration` 的主用例：单对象提示词的授权、依赖闭包、引用格式与生产编译分支。
+ *
+ * 夹具边界：`./llm` 被整体替掉——`buildRecordingLlmClient` 只返回记录调用的桩，需要模型输出时
+ * 按用例 `llmCall.mockResolvedValue(...)`；SQLite、迁移、任务中心与技能库都走真实实现。断言里的
+ * 提示词正文来自桩返回的文本，不依赖真实模型。
+ * 回归分组来源：单对象入口与依赖闭包见 `docs/fixlog/20260622-单对象提示词入口与依赖闭包统一.md`，
+ * 旧画幅拒写见 `docs/fixlog/20260623-资产图片比例统一16-9.md`，引用格式归口见
+ * `docs/fixlog/20260623-分镜提示词引用格式归口.md`，单发违约硬失败见
+ * `docs/fixlog/20260701-技能注入与单发提示词稳定性.md`，入队预检见
+ * `docs/fixlog/20260702-视频轨道提示词入队预检缺失.md`，原子化 `authorObjectPrompt` 见
+ * `docs/designs/2026-09-05-提示词生成与媒体生成原子化.md`。
+ */
+
 import { join } from "node:path";
 import {
   type MarkArtLandDb,
@@ -425,11 +439,9 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
   });
 
   it("regression: 入队后依赖发生漂移仍按当前依赖重新生成，不再因依赖指纹不一致而整批失败（2026-06-22）", async () => {
-    // Batch storyboard authoring shifts each row's dependency manifest (a new
-    // same-scene sibling changes siblings' fingerprints). The worker generates
-    // against the CURRENT dependencies, so enqueue-time dependency drift must
-    // NOT abort the task. Previously it threw prompt_dependency_changed with
-    // maxRetries:0, silently dropping whole batches.
+    // 批量分镜创作会改掉每行的依赖清单（同场新增的兄弟行会改掉彼此的指纹）。worker 按
+    // 「当前」依赖生成，所以入队时刻的依赖漂移不得中止任务：旧实现抛
+    // prompt_dependency_changed 且 maxRetries:0，会整批静默丢失
     const db = makeDb();
     db.insert(assets)
       .values({
@@ -447,8 +459,7 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
       target: { kind: "asset", id: "ast_drift" },
       mode: "generate",
     });
-    // A dependency (the asset's own source description) changes AFTER enqueue —
-    // the dependency manifest fingerprint no longer matches the enqueue snapshot.
+    // 入队之后才改掉依赖（资产自身的来源描述）：依赖清单指纹与入队快照已经对不上
     db.update(assets).set({ description: "崭新的黄铜油灯，灯芯雪白" }).run();
     llmCall.mockResolvedValue({
       text: "prop design sheet, polished brass oil lamp, white wick, no text",
@@ -457,7 +468,7 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
     });
 
     await runObjectPromptGeneration(db, result.task, async () => undefined);
-    // It regenerated against the CURRENT dependency rather than failing.
+    // 按当前依赖重新生成，而不是失败
     expect(db.select().from(assets).get()?.prompt).toContain("white wick");
   });
 
@@ -530,11 +541,9 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
   });
 
   it("regression: 关联衍生角色时按基础身份名绑定引用，正文不泄漏角色名、不残留@图N（20260623-分镜提示词引用格式归口）", async () => {
-    // Real-data shape: the row links a DERIVED variant ("背包版", base "王大锤")
-    // while the facts mention the character by base name "王大锤". The stored
-    // prompt must bind that name to the canonical @[asset:ID], never leak the
-    // plain name, and never store the delivery-only @图N token nor the corrupted
-    // "@图1 为@图1角色" label.
+    // 真实数据形状：这一行关联的是衍生角色「背包版」（基础角色「王大锤」），事实里却用基础名
+    //「王大锤」。落库的提示词必须把这个名字绑成规范的 `@[asset:ID]`，不得泄漏裸名字，也不得
+    // 再存只用于交付展示的 `@图N` 记号或错拼的「@图1 为@图1角色」标签
     const db = makeDb();
     insertEpisode(db);
     db.insert(assets)
@@ -587,8 +596,7 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
       target: { kind: "storyboard", id: "sb_1" },
       mode: "regenerate",
     });
-    // The model references the character by its base name — exactly the leak the
-    // old @图N + name-string scheme could not bind.
+    // 模型用基础名引用角色——正是旧的 `@图N` 加名字字符串方案绑不住的那种泄漏
     llmCall.mockResolvedValue({
       text: "medium close, 王大锤 从俯卧状态猛然坐起",
       toolCalls: [],
@@ -1686,7 +1694,7 @@ describe("D-025 生成前依据预览 (previewObjectPromptBasis)", () => {
     expect(preview.referenceMap).toEqual(resolved.referenceMap);
     expect(preview.currentPromptFingerprint).toBe(promptFingerprint(resolved.currentPrompt));
     expect(llmCall).not.toHaveBeenCalled();
-    // no write: the row's own fields are untouched by a pure read
+    // 纯读路径不写库：行自身的字段不受影响
     const row = db.select().from(storyboards).where(eq(storyboards.id, "sb_1")).get();
     expect(row?.visualPrompt).toBe("");
   });
@@ -1785,9 +1793,9 @@ describe("C-05 生产编译路径 (compileProductionPrompt)", () => {
 
     expect(snapshot).toBeDefined();
     expect(snapshot.snapshotId).toBeTruthy();
-    // Mode is auto-detected from materials: identity material triggers "reference" mode
+    // 模式由素材自动判定：带 identity 素材就走 `reference` 模式
     expect(snapshot.mode).toBe("reference");
-    // planRef comes from manifest when not overridden
+    // `planRef` 未被覆盖时取自 manifest
     expect(snapshot.planRef).toMatchObject({ planId: "plan_001", revision: 1 });
     expect(snapshot.groupId).toBe("grp_001");
     expect(snapshot.profileRef).toMatchObject({ profileId: "prof_img_v1", profileVersion: 1 });
@@ -1831,7 +1839,7 @@ describe("C-05 生产编译路径 (compileProductionPrompt)", () => {
   });
 
   it("legacy 旧路径 resolveObjectPrompt 不受 production 编译影响", () => {
-    // The legacy resolveObjectPrompt path should continue to work unchanged.
+    // 旧 `resolveObjectPrompt` 路径必须保持原样可用
     const legacyDb = makeDb();
     legacyDb
       .insert(assets)

@@ -26,6 +26,7 @@ import {
 const anthropic = BUILTIN_PROVIDERS.find((provider) => provider.id === "anthropic")!;
 const compatible = BUILTIN_PROVIDERS.find((provider) => provider.id === "openai-compatible")!;
 
+/** 建空的 :memory: 库并跑迁移；Data Root 指向临时目录，文件引用都落在它下面。 */
 function makeDb() {
   const root = mkdtempSync(join(tmpdir(), "mal-provider-refs-"));
   process.env.MARKARTLAND_DATA_DIR = root;
@@ -34,10 +35,9 @@ function makeDb() {
   return { db, root };
 }
 
-// `configId` on provider_file_references/provider_skill_references is a real
-// FK, so tests must back every fixture ProviderConfig with an actual row —
-// insert is idempotent since the same providerId may be seeded more than
-// once per test file (fresh :memory: db per test, but not per call).
+// provider_file_references/provider_skill_references 上的 `configId` 是真外键，所以每个
+// fixture ProviderConfig 都得有对应的真实行；同一 providerId 在一个测试文件里可能被填多次
+// （每个测试换一个 :memory: 库，但不是每次调用都换），因此插入写成幂等的。
 function config(db: MarkArtLandDb, providerId: string): ProviderConfig {
   const row: ProviderConfig = {
     id: `cfg_${providerId}`,
@@ -189,9 +189,8 @@ describe("provider reference resolver", () => {
     let calls = 0;
 
     const ownerConfig = (suffix: string): ProviderConfig => {
-      // Distinct userId per owner — two NULL-userId (system-tier) rows for the
-      // same providerId would collide on provider_configs_system_unique, which
-      // isn't what this test is exercising (D10 is about *different owners*).
+      // 每个 owner 用不同 userId——同一 providerId 的两行 NULL userId（系统层）会撞
+      // provider_configs_system_unique，那不是本用例要验的东西（D10 说的是不同 owner）。
       db.insert(users)
         .values({
           id: `usr_${suffix}`,
@@ -230,8 +229,8 @@ describe("provider reference resolver", () => {
     const second = await resolve(ownerConfig("b"));
 
     expect(first).toMatchObject({ providerReference: { anthropic: "file_1" } });
-    // If the second owner's identical file content reused the first owner's
-    // reference, this would be cache: "hit" — it must upload fresh instead.
+    // 如果第二个 owner 的同内容文件复用了第一个 owner 的引用，这里就会是 cache: "hit"；
+    // 正确行为是重新上传。
     expect(second).toMatchObject({ providerReference: { anthropic: "file_2" }, cache: "uploaded" });
     expect(calls).toBe(2);
     expect(db.select().from(providerFileReferences).all()).toHaveLength(2);

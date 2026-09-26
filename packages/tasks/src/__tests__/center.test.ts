@@ -1,23 +1,38 @@
+/**
+ * `TaskCenter` 调度与状态机的回归测试。
+ *
+ * 数据源是内存 SQLite：每例 `makeDb()` 建库并跑一次真实 migration（`packages/db/drizzle`），
+ * 断言的是 `tasks` 表里的行状态而不是 mock。时间控制分两种：等派发片段落定用 `flush()`
+ * 宏任务（调度本身由 `requestTick` 的微任务驱动），要跨过 30 秒租约窗口时改用
+ * `vi.useFakeTimers()` 配 `advanceTimersByTimeAsync`。
+ * 守护的契约：状态列只有一个写者（worker 只执行、不写状态）；serial key 相同的任务不得并行；
+ * 失主的 running 行只在心跳超期后回收，进程重启本身不是依据；注册了未实现 worker 的类型
+ * 不得占住并发额度。
+ * 回归来源：非法任务类型 docs/fixlog/20260623-agent生成任务类型错误.md；
+ * 租约回收 docs/fixlog/2026-09-21-eight-fixes.md（F7）。
+ */
 import { join } from "node:path";
 import { createDb, eq, runMigrations, tasks } from "@markartland/db";
 import { now } from "@markartland/shared";
 import { describe, expect, it, vi } from "vitest";
 import { type PoolPolicy, TaskCenter, type TaskRow } from "../center.js";
 
+/** 建内存库并跑真实 migration；每个用例一份，互不干扰。 */
 function makeDb() {
   const db = createDb(":memory:");
   runMigrations(db, join(__dirname, "..", "..", "..", "db", "drizzle"));
   return db;
 }
 
-/** Let pending microtasks + the synchronous dispatch portion of tick() settle. */
+/** 等已排队的微任务与本轮 tick 的同步派发片段落定（宏任务排在微任务之后）。 */
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-/** A worker that blocks until its task's gate is resolved (to hold jobs "running"). */
+/** 把任务按住在 running 的 worker：不放行对应 gate 就永远不返回。 */
 function gatedWorker(gates: Map<string, () => void>) {
   return (task: TaskRow) => new Promise<void>((resolve) => gates.set(task.id, resolve));
 }
 
+/** 按状态汇总条数：断言整体分布时顺带暴露被删掉的行（`missing`）。 */
 function stateCounts(center: TaskCenter, ids: string[]) {
   const c: Record<string, number> = {};
   for (const id of ids) {
@@ -103,15 +118,15 @@ describe("TaskCenter", () => {
       maxRetries: 1,
     });
 
-    await center.tick(); // attempt 1 → back to pending
+    await center.tick(); // 第 1 次尝试 → 退回 pending
     expect(center.get(task.id)?.state).toBe("pending");
-    await center.tick(); // attempt 2 → failed
+    await center.tick(); // 第 2 次尝试 → failed
     const failed = center.get(task.id);
     expect(attempts).toBe(2);
     expect(failed?.state).toBe("failed");
     expect(failed?.failureReason).toBe("provider exploded");
 
-    // manual retry re-queues
+    // 手工重试重新排队
     const retried = center.retry(task.id);
     expect(retried?.state).toBe("pending");
   });
@@ -148,8 +163,8 @@ describe("TaskCenter", () => {
       seen.push(task.id);
     });
 
-    // Three workerless tasks queued ahead of the runnable one — they used to
-    // fill the concurrency slice and block it forever.
+    // 三个没有 worker 的任务排在可执行任务之前：旧实现里它们会占满并发额度，
+    // 把后面的任务永远堵住。
     center.create({ projectId: "p1", type: "video_generation" });
     center.create({ projectId: "p1", type: "video_generation" });
     center.create({ projectId: "p1", type: "video_generation" });
@@ -186,7 +201,7 @@ describe("TaskCenter", () => {
     expect(center.get(failed.id)?.state).toBe("failed");
     expect(center.get(running.id)?.state).toBe("running");
 
-    // Unfinished tasks and other projects' rows are never deletable.
+    // 未结束的任务、以及不属于本项目的行，都删不掉。
     expect(center.remove(running.id, "p1")).toBe(false);
     expect(center.remove(failed.id, "p2")).toBe(false);
     expect(center.get(failed.id)).toBeDefined();
@@ -375,7 +390,7 @@ describe("TaskCenter", () => {
     expect(center.get(otherProject.id)?.state).toBe("pending");
   });
 
-  // Regression coverage: docs/fixlog/2026-09-21-eight-fixes.md
+  // 回归前置：docs/fixlog/2026-09-21-eight-fixes.md（F7：短期重启漏过租约回收）
   it("快速重启后在空闲轮询中回收过期租约，并保留持续续租的其他实例任务", async () => {
     vi.useFakeTimers();
     const db = makeDb();
@@ -485,7 +500,7 @@ describe("TaskCenter", () => {
   });
 });
 
-/** Build a center whose pool policy is fully controllable from the test. */
+/** 池策略由测试完全掌控的中心：全局上限放宽，避免它干扰池级断言。 */
 function poolCenter(policy: Partial<PoolPolicy>, gates: Map<string, () => void>) {
   const center = new TaskCenter(makeDb(), { maxConcurrency: 64, policy });
   for (const type of ["asset_image_generation", "video_generation", "voice_binding"] as const) {
@@ -495,6 +510,7 @@ function poolCenter(policy: Partial<PoolPolicy>, gates: Map<string, () => void>)
 }
 
 describe("TaskCenter — provider-pool scheduler", () => {
+  /** 各池共用的默认策略，测试只覆盖关心的那一项。 */
   const basePolicy = (over: Partial<PoolPolicy> = {}): Partial<PoolPolicy> => ({
     poolKey: () => "comfyui",
     concurrency: () => 3,
@@ -527,13 +543,13 @@ describe("TaskCenter — provider-pool scheduler", () => {
     await flush();
     expect(stateCounts(center, ids).running).toBe(3);
 
-    // Drop the limit mid-flight: no cancellations, no new dispatch.
+    // 中途调低限额：不取消已在跑的任务，也不再派发新的。
     limit = 1;
     center.tick();
     await flush();
     expect(stateCounts(center, ids)).toEqual({ running: 3, pending: 1 });
 
-    // Finish two: active falls to 1, still == new limit → still no dispatch.
+    // 放行两个：活动数降到 1，仍等于新限额 → 依旧不派发。
     const running = ids.filter((id) => center.get(id)?.state === "running");
     gates.get(running[0] as string)?.();
     gates.get(running[1] as string)?.();
@@ -542,7 +558,7 @@ describe("TaskCenter — provider-pool scheduler", () => {
     await flush();
     expect(stateCounts(center, ids)).toEqual({ succeeded: 2, running: 1, pending: 1 });
 
-    // Finish the last running: active 0 < 1 → the queued job dispatches.
+    // 放行最后一个：活动数 0 < 1，排队的那条才被派发。
     gates.get(running[2] as string)?.();
     await flush();
     center.tick();
@@ -592,7 +608,7 @@ describe("TaskCenter — provider-pool scheduler", () => {
     center.tick();
     await flush();
     expect(stateCounts(center, ids)).toEqual({ running: 2, pending: 1 });
-    // The window holds across an immediate re-tick.
+    // 紧接着再 tick 一次：窗口内额度没恢复，还是只跑 2 条。
     center.tick();
     await flush();
     expect(stateCounts(center, ids)).toEqual({ running: 2, pending: 1 });
@@ -601,8 +617,8 @@ describe("TaskCenter — provider-pool scheduler", () => {
   it("schedules fairly so one project cannot monopolize a pool", async () => {
     const gates = new Map<string, () => void>();
     const center = poolCenter(basePolicy({ concurrency: () => 2 }), gates);
-    // Project A queues three first; B queues one. With two slots, fairness must
-    // give B a slot rather than running A twice.
+    // 项目 A 先排三条、B 排一条；只有两个槽位时，公平调度必须给 B 一个，
+    // 而不是让 A 跑两条。
     const a = [1, 2, 3].map(
       () => center.create({ projectId: "A", type: "asset_image_generation" }).id,
     );
@@ -616,7 +632,7 @@ describe("TaskCenter — provider-pool scheduler", () => {
 
   it("dispatches higher-priority task types first within a pool", async () => {
     const gates = new Map<string, () => void>();
-    // voice_binding priority 0, asset image priority 1; one slot.
+    // voice_binding 优先级 0，图片任务 1；只有一个槽位。
     const center = poolCenter(
       basePolicy({
         concurrency: () => 1,
@@ -646,9 +662,9 @@ describe("TaskCenter — provider-pool scheduler", () => {
     const vid = center.create({ projectId: "p1", type: "video_generation" }).id;
     center.tick();
     await flush();
-    expect(center.get(img)?.state).toBe("running"); // img pool slot
-    expect(center.get(img2)?.state).toBe("pending"); // img pool full
-    expect(center.get(vid)?.state).toBe("running"); // independent vid pool
+    expect(center.get(img)?.state).toBe("running"); // 图片池有名额
+    expect(center.get(img2)?.state).toBe("pending"); // 图片池已满
+    expect(center.get(vid)?.state).toBe("running"); // 视频池独立，不受影响
   });
 
   it("serializes tasks with the same serial key even when the pool has free capacity", async () => {
@@ -717,13 +733,13 @@ describe("TaskCenter — provider-pool scheduler", () => {
     center.tick();
     await flush();
     expect(center.get(running)?.state).toBe("running");
-    expect(center.get(queued)?.state).toBe("pending"); // pool full (limit 1)
+    expect(center.get(queued)?.state).toBe("pending"); // 池已满（上限 1）
 
     center.cancel(running);
     await flush();
     expect(center.get(running)?.state).toBe("cancelled");
 
-    // Slot freed → the queued job dispatches.
+    // 名额释放 → 排队的那条被派发。
     center.tick();
     await flush();
     expect(center.get(queued)?.state).toBe("running");
@@ -790,7 +806,7 @@ describe("TaskCenter — provider-pool scheduler", () => {
 
   it("preserves queued work but reclaims ownerless persisted running rows on start", async () => {
     const db = makeDb();
-    // Simulate rows left unfinished by a previous process.
+    // 模拟上一个进程留下来的未结束行。
     db.insert(tasks)
       .values([
         {

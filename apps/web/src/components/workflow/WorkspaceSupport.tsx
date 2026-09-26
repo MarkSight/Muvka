@@ -1,5 +1,16 @@
 "use client";
 
+/**
+ * 工作区右下角的辅助面板宿主：一个悬浮按钮加一块分页面板，并给页面留两个 portal 挂载点。
+ *
+ * 数据来源：只读 `useTaskQueue(projectId)` 的计数做角标；面板里的队列组件、续接横幅、待办面板各自取数。
+ * 边界：宿主只管开关、分页与挂载点，不取业务数据；`WorkspaceAuxiliary` 把子节点送进挂载点。
+ * 状态集合：收起与展开；五个分页 `tasks`/`resume`/`todo`/`context`/`continuity`。
+ * 角标一次只显示一类：有任务在跑显示运行数，全都跑完且还有失败才显示失败数。
+ * 响应式：面板宽 `min(36rem, 100vw - 1.5rem)`、高不超过 `100dvh - 6rem`，窄屏不溢出。动画：无。
+ * 被 `apps/web/src/app/p/[projectId]/layout.integration.test.tsx` 按源码文本扫描：必须保留
+ * `<GlobalQueueWidget … embedded />` 与 `<ResumeRecapBanner … />` 的调用形态。
+ */
 import { GlobalQueueWidget } from "@/components/queue/GlobalQueueWidget";
 import { ResumeRecapBanner } from "@/components/queue/ResumeRecapBanner";
 import { useTaskQueue } from "@/lib/client/taskQueueStore";
@@ -11,13 +22,18 @@ import { ContinueBanner } from "./ContinueBanner";
 import { WorkflowTodoPanel } from "./WorkflowTodoPanel";
 
 type Panel = "resume" | "tasks" | "todo" | "continuity" | "context";
+/** 两个 portal 挂载点：页面把连续性面板与「页面信息」内容投递到这里。 */
 const SupportContext = createContext<{
   continuity: HTMLElement | null;
   context: HTMLElement | null;
 }>({ continuity: null, context: null });
 
-/** One global home for secondary information. Hidden panes remain mounted so a
- * close/open never acknowledges a recap or discards an in-progress settings draft. */
+/**
+ * 辅助信息统一的宿主：队列、续接、待办、连续性、页面信息共用一块面板。
+ *
+ * 分页用 `hidden` 隐藏而不是卸载：关掉再打开既不会把已读的回执重新弹出来，也不会丢掉正在编辑的设置草稿。
+ * `requestedTodo` 由布局的待办入口置位，打开面板并切到待办页后立即回调 `onTodoHandled` 复位。
+ */
 export function WorkspaceSupport({
   projectId,
   entryStageId,
@@ -46,6 +62,7 @@ export function WorkspaceSupport({
   }, [requestedTodo, onTodoHandled]);
   useEffect(() => {
     if (!open) return;
+    // 有模态对话框开着时 Esc 归对话框处理，别顺手把辅助面板也关了。
     const close = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !document.querySelector("dialog[open]")) setOpen(false);
     };
@@ -147,6 +164,11 @@ export function WorkspaceSupport({
   );
 }
 
+/**
+ * 把 `children` 投递到宿主面板的挂载点（`continuity` 或 `context`）；挂载点还没就绪时返回 null。
+ *
+ * 必须放在 `WorkspaceSupport` 内部使用。分页被 `hidden` 藏着时 portal 依然挂着，里面的组件继续持有状态。
+ */
 export function WorkspaceAuxiliary({
   children,
   panel = "continuity",

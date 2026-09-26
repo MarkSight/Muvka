@@ -1,3 +1,13 @@
+/**
+ * `rebaseOntoOriginMain`（`scripts/markartland.mjs`）的集成守卫：在临时仓库里跑真实 git 变基。
+ *
+ * 为什么不用源码文本断言：变基行为由 git 决定，只有真仓库能验证「文档冲突自动合并后继续、
+ * 代码冲突仍然报错」这条边界；伪造 git 状态反而测不到。
+ * 守护的契约：托管文档冲突就地合并并继续变基、不留冲突标记；非文档冲突抛错并附人工指引，
+ * 不猜测处理；提交方删掉基础文件时保留提交侧内容；从分歧的本地 main 提交时只重放新提交。
+ * fixture 里的临时仓库文件都是最小文本，断言只比较合并后的字面内容。
+ * 来源：docs/designs/2026-06-18-deterministic-document-merge.md。
+ */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -7,6 +17,7 @@ import test from "node:test";
 
 import { rebaseOntoOriginMain } from "./markartland.mjs";
 
+/** 跑一条 git 命令；失败即抛错并带上输出，避免后续断言在坏仓库上给出误导性结论。 */
 function git(cwd, ...args) {
   const result = spawnSync("git", args, { cwd, encoding: "utf8" });
   if (result.status !== 0) {
@@ -15,6 +26,10 @@ function git(cwd, ...args) {
   return result.stdout.trim();
 }
 
+/**
+ * 造一个「main 与 work 都改了 docs/design.md」的仓库；`mixed` 再加一处 `code.txt` 改动，
+ * 用来验证非文档冲突不被吞掉。`work` 分支在函数返回时已检出。
+ */
 async function createConflictRepository({ mixed = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "markartland-document-rebase-"));
   git(dir, "init", "-b", "main");

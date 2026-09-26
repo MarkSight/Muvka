@@ -1,3 +1,15 @@
+/**
+ * 调度池策略（`buildPoolPolicy`）、本机端点租约与提交后是否释放调度槽的回归测试。
+ *
+ * 守护的契约：派发不看探活结果；任务按自己真正调用的模型落到正确的 provider 池；同一媒体目标只有
+ * 一个活动写者（serialKey）；每个 owner 的个人连接有独立并发预算；本机端点（ComfyUI / LM Studio）
+ * 同一时刻只允许一个在跑，抛异常后也必须释放租约。
+ *
+ * 历史：2026-06-23 `/system_stats` 探活抖动把在线 provider 占成不可派发，已提交任务空转，
+ * 见 docs/fixlog/20260623-生成请求空转远端收不到.md；2026-06-22 改为 API 提交成功后才释放生成提交槽，
+ * 见 docs/fixlog/20260622-API提交后才释放生成提交槽.md。
+ * 时间控制：租约用例把 `switchWaitMs`/`timeoutMs` 收到毫秒级，不用假定时器。
+ */
 import { join } from "node:path";
 import {
   chapters,
@@ -19,12 +31,14 @@ import {
   shouldReleaseSchedulingSlotAfterProviderSubmission,
 } from "./schedulerPolicy";
 
+/** 每个用例一套 :memory: 库，跑完迁移即可用。 */
 function makeDb() {
   const db = createDb(":memory:");
   runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
   return db;
 }
 
+/** 造一行任务 fixture；`relatedObject` 与 `model` 留空，用例再按需覆盖。 */
 function task(type: string): TaskRow {
   return {
     id: `tsk_${type}`,
@@ -46,10 +60,9 @@ function task(type: string): TaskRow {
 
 describe("buildPoolPolicy", () => {
   it("never gates dispatch on a health probe (禁止内部空转, 2026-06-23)", () => {
-    // Regression: a flaky /system_stats ping could mark a live provider
-    // "disconnected" and HOLD its pool, so submitted jobs sat in queue
-    // "spinning" though the backend was fine. Dispatch must always be eligible;
-    // a real connection failure surfaces from the send, not a preemptive gate.
+    // 回归：`/system_stats` 探活抖动会把在线的 provider 标成「未连接」并扣住它的池，已提交的任务
+    // 就这么排在队列里空转，而后端其实是好的。派发必须始终可用；真的连不上应该由发送那一步暴露，
+    // 不由预检门挡住。
     const db = makeDb();
     const policy = buildPoolPolicy(db);
     expect(policy.healthy?.("comfyui")).toBe(true);
@@ -90,12 +103,9 @@ describe("buildPoolPolicy", () => {
   });
 
   it("routes the retired video_prompt_generation task type through the text pool, not the video pool", () => {
-    // Regression: the legacy `video_prompt_generation` task type is never
-    // created by current code (video-track prompts now run as
-    // `prompt_generation`, gated separately below), but a task persisted by an
-    // older build must still drain through the correct pool on restart — the
-    // narrative pass it runs hits the project's TEXT model, never the video
-    // provider, so it must never be gated on (or exempt via) the video pool.
+    // 回归：旧的 `video_prompt_generation` 任务类型已不再由现有代码创建（视频轨提示词改走
+    // `prompt_generation`，下面单独兜），但旧版本落库的任务重启后仍要排空，且必须走对池——
+    // 它跑的叙事合成用的是项目文本模型，不是视频 provider，所以既不能被视频池挡住，也不能靠视频池豁免。
     const db = makeDb();
     db.insert(providerConfigs)
       .values([
@@ -141,12 +151,9 @@ describe("buildPoolPolicy", () => {
   });
 
   it("gates a video-track prompt_generation task on the TEXT pool, not the track's video model", () => {
-    // Regression: a video_track prompt_generation task's narrative-synthesis
-    // pass calls the LLM via the project's default text model (see
-    // synthesizeTrackNarrative in workers.ts) even though `task.model` on the
-    // task row holds the track's VIDEO model (used only for prompt
-    // formatting). Before this fix, poolKey() exempted this task from pooling
-    // entirely, letting it hit the single-GPU text model fully unthrottled.
+    // 回归：视频轨的 prompt_generation 任务在叙事合成那一步调的是项目默认文本模型（见 workers.ts 的
+    // synthesizeTrackNarrative），哪怕任务行上的 `task.model` 记的是该轨的视频模型（只用于提示词
+    // 格式化）。修复前 poolKey() 把这类任务整个排除在池外，于是它能不限流地打单 GPU 的文本模型。
     const db = makeDb();
     db.insert(providerConfigs)
       .values([
@@ -283,8 +290,7 @@ describe("buildPoolPolicy", () => {
     expect(poolA).toBe("deepseek::cfg_a");
     expect(poolB).toBe("deepseek::cfg_b");
     expect(poolA).not.toBe(poolB);
-    // Each pool's concurrency comes from its own owner's config row, not a
-    // shared/blended value — a's personal limit never throttles b's or vice versa.
+    // 每个池的并发取自各自 owner 的配置行，不是共享或混合值——a 的个人上限不会限制 b，反之亦然。
     expect(policy.concurrency?.(poolA!)).toBe(3);
     expect(policy.concurrency?.(poolB!)).toBe(9);
   });

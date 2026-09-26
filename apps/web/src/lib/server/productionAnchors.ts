@@ -1,3 +1,18 @@
+/**
+ * 身份/风格/声音/氛围锚点的解析与校验（contracts.md §Anchors）。
+ *
+ * 锚点用「assetId + revision + contentHash」把生成分组绑到已批准的资产版本上。本模块负责：
+ * 把锚点引用拿到已批准的运行事件里核对、算出锚点变更会波及哪些分镜与分组、校验一次运行
+ * 需要的锚点是否都还成立。
+ * 边界：锚点只存引用，媒体本体在资产库里，绝不复制进方案；本模块不做审批，只读
+ * `decision_resolved` 事件判定「已批准」。
+ * 不可变约束：锚点携带的 revision 与 contentHash 是冻结值，资产后续再修订不会改变已有锚点
+ * 的含义；要指向新版本必须换锚点或更新 revision，届时旧引用按失效（stale）处理。
+ * 数据通道：运行决策事件（`decision_resolved`）→ 本模块 → 投影器决定哪些工作项要重做。
+ *
+ * @see docs/backlogs/2026-09-06-unified-creation/F-backlog.md（F-02 身份风格声音锚点与语义引用）
+ */
+
 import {
   type CreativePlan,
   type PlanValidation,
@@ -7,62 +22,47 @@ import {
 } from "@markartland/shared";
 import type { RunEvent } from "@markartland/shared";
 
-/**
- * F-02 — Identity/style/voice/vibe anchor resolution (contracts.md §Anchors).
- *
- * Anchors bind generation groups to approved asset versions via
- * (assetId + revision + contentHash). This module resolves anchor references
- * against approved run events, computes invalidation sets, and validates
- * that all anchors required by a run are valid.
- *
- * The anchor system is purely referential — media bodies live in the asset
- * store and are never copied into the plan.
- */
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
+// ── 类型 ─────────────────────────────────────────────────────────────────────
 
 /**
- * Result of resolving an anchor reference against approved events.
+ * 锚点引用在已批准事件上的核对结果。
  */
 export interface AnchorResolution {
-  /** True when the anchor's assetId + revision + contentHash was approved. */
+  /** 锚点的 assetId + revision + contentHash 是否在已批准事件里精确命中。 */
   valid: boolean;
-  /** The content hash of the approved media, when available. */
+  /** 已批准媒体的内容散列，能查到才有值。 */
   contentHash?: string;
-  /** The last approved revision number for this asset, when available. */
+  /** 该资产最后一次被批准的修订号，能查到才有值。 */
   lastApprovedRevision?: number;
-  /** Human-readable note about the resolution outcome. */
+  /** 结论文案，供日志与排查使用，不是用户文案。 */
   note?: string;
 }
 
 /**
- * Describes an anchor approval event payload shape we care about.
+ * 我们关心的锚点批准事件载荷形状。
  */
 interface AnchorApprovalPayload {
   assetId?: string;
   revision?: number;
   contentHash?: string;
-  /** Older callers put the resolution at the payload root; run decisions
-   * put it under `answer`.  Both forms are accepted, but approval is
-   * required in either case. */
+  /** 旧调用方把结论放在载荷根上，运行决策放在 `answer` 下；两种都接受，
+   * 但不管哪种都必须显式给出批准结论。 */
   resolution?: string;
   answer?: { resolution?: string };
 }
 
+/** 载荷根或 `answer` 下任一处的结论为 `approved` 即视为批准。 */
 function isApprovedPayload(payload: AnchorApprovalPayload): boolean {
   return payload.resolution === "approved" || payload.answer?.resolution === "approved";
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+// ── 辅助函数 ───────────────────────────────────────────────────────────────────
 
 /**
- * Check whether a run event is an approval that covers a given asset.
- * Events of type `decision_resolved` with resolution "approved" and a
- * matching assetId in the payload are considered approval events.
+ * 判断一条运行事件是不是覆盖指定资产的批准。
+ * 只认 `decision_resolved` 类型且结论为 `approved` 的事件；载荷里的 `assetId` 必须一致。
+ * `revision` 与 `contentHash` 只有双方都给出时才比对——载荷缺字段时按「不构成反证」放行，
+ * 避免旧事件因为少字段被误判成未批准。
  */
 function isApprovalForAsset(
   event: RunEvent,
@@ -88,7 +88,9 @@ function isApprovalForAsset(
 }
 
 /**
- * Collect the latest approved revision and content hash per asset from events.
+ * 从事件里收集每个资产的最后一次批准结果。
+ * 事件按传入顺序遍历，后出现的覆盖先出现的；只取显式给出的 revision/contentHash，
+ * 缺失字段保持 `undefined` 而不是沿用上一个值。
  */
 function lastApprovedForAsset(
   assetId: string,
@@ -111,19 +113,18 @@ function lastApprovedForAsset(
   return { revision: lastRevision, contentHash: lastHash };
 }
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
+// ── 公开 API ─────────────────────────────────────────────────────────────────
 
 /**
- * Resolve an anchor reference against the set of approved run events.
+ * 把锚点引用拿到已批准事件集合上核对。
  *
- * An anchor is valid if:
- * - The anchor's assetId appears in at least one approved `decision_resolved` event.
- * - The content hash matches the approved media (when both are provided).
+ * 判定规则：
+ * - 该 `assetId` 至少出现在一条已批准的 `decision_resolved` 事件里；
+ * - 双方都给出 contentHash 时必须一致。
  *
- * Returns the resolution with the last approved revision and content hash
- * for the asset, regardless of exact match.
+ * 无论精确命中与否，都会回填该资产最后一次批准的修订号与散列，方便报「锚点指向 revision 3，
+ * 但最后批准的是 revision 5」这类原因。`assetId` 或 `contentHash` 为空、找不到批准事件、
+ * 或只批准了别的修订时都返回 `valid: false`。
  */
 export function resolveAnchorRef(
   assetId: string,
@@ -135,7 +136,7 @@ export function resolveAnchorRef(
     return { valid: false, note: "assetId and contentHash must be non-empty" };
   }
 
-  // Find all approvals for this asset
+  // 先按 assetId 把该资产的所有批准事件挑出来
   const matching = approvedEvents.filter((event) => isApprovalForAsset(event, assetId));
 
   if (matching.length === 0) {
@@ -145,7 +146,7 @@ export function resolveAnchorRef(
     };
   }
 
-  // Check exact revision + content hash match
+  // 要求修订号与内容散列都精确一致
   const exactMatch = matching.some((event) => {
     const payload = event.payload as AnchorApprovalPayload;
     return payload.revision === revision && payload.contentHash === contentHash;
@@ -160,7 +161,7 @@ export function resolveAnchorRef(
     };
   }
 
-  // Partial match: asset has approvals but not this exact revision/hash
+  // 该资产有批准记录，但没有这一版：报出最后批准的修订号，让调用方判断是过期还是缺失
   const last = lastApprovedForAsset(assetId, approvedEvents);
   return {
     valid: false,
@@ -174,13 +175,11 @@ export function resolveAnchorRef(
 }
 
 /**
- * Compute which shot and group IDs are invalidated when an anchor changes.
+ * 算出锚点变更会波及哪些分镜与分组。
  *
- * Given an anchor ID, scans the plan for all shots and groups that reference it.
- * Returns the IDs of affected shots and groups.
- *
- * This is a pure dependency closure: the return set tells the projector which
- * work items must be re-projected when that anchor is updated.
+ * 先找出 `anchorIds` 里含该锚点的分组，再展开这些分组的 `shotIds`。方案里只有分组持有锚点
+ * 引用（分镜不直接引锚点），所以分镜集合就是受影响分组镜头的并集。
+ * 这是纯依赖闭包：返回的集合告诉投影器该重做哪些工作项，不做任何读写。
  */
 export function computeAnchorInvalidation(
   anchorId: string,
@@ -190,7 +189,7 @@ export function computeAnchorInvalidation(
     .filter((group) => group.anchorIds.includes(anchorId))
     .map((group) => group.id);
 
-  // Shots that belong to affected groups
+  // 受影响分组里的镜头；分组引用的锚点失效时，它名下的镜头都要重投影
   const shotIdsInGroups = new Set(
     affectedGroupIds.flatMap((groupId) => {
       const group = plan.groups.find((g) => g.id === groupId);
@@ -198,19 +197,18 @@ export function computeAnchorInvalidation(
     }),
   );
 
-  // Also shots that directly reference the anchor via their scene's anchor
-  // or any other anchor reference embedded in the shot
   const affectedShotIds = [...shotIdsInGroups];
 
   return { affectedShotIds, affectedGroupIds };
 }
 
 /**
- * Validate that every anchor referenced by a run's generation groups is
- * resolvable against the approved events.
+ * 校验一次运行所需的分组锚点是否都能在已批准事件里核实。
  *
- * Returns a PlanValidation with errors for unresolved or stale anchors and
- * warnings for anchors whose revision has drifted from the last approved one.
+ * 只检查被分组引用到的锚点；没有任何分组引用的锚点不参与校验。失败分两种：查得到最后批准
+ * 修订号记 `stale_revision`（版本漂移），查不到任何批准记录记 `reference_unavailable`；
+ * 两者都带 `field` 指向具体的锚点，便于前端定位。
+ * `warnings` 当前恒为空数组，保留字段是为了兼容既有的 `PlanValidation` 返回类型。
  */
 export function validateAnchorsForRun(
   plan: CreativePlan,
@@ -219,12 +217,13 @@ export function validateAnchorsForRun(
   const errors: PlanValidationIssue[] = [];
   const warnings: PlanValidationIssue[] = [];
 
-  // Collect all anchor IDs referenced by groups
+  // 只校验被分组引用到的锚点
   const referencedAnchorIds = new Set(plan.groups.flatMap((group) => group.anchorIds));
 
   for (const anchor of plan.anchors) {
     if (!referencedAnchorIds.has(anchor.id)) continue;
 
+    // 锚点冻结的是 assetId + revision + contentHash，三者一致才算有效
     const resolution = resolveAnchorRef(
       anchor.assetId,
       anchor.revision,
@@ -233,6 +232,7 @@ export function validateAnchorsForRun(
     );
 
     if (!resolution.valid) {
+      // 有批准过别的修订就是漂移，否则是压根没有批准记录
       errors.push({
         code:
           resolution.lastApprovedRevision !== undefined

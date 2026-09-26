@@ -1,12 +1,11 @@
 /**
- * `/projects` URL intent contract (D-008/F-010).
+ * `/projects` 的 URL 意图契约（D-008/F-010）。
  *
- * The home shelf only emits `projectListHref({mode})`; the projects page is the
- * single consumer. These tests drive the page from a real URL search string and
- * assert the three intents the owner defines:
- *   browse  → plain list
- *   search  → the project filter is focused (`?search=1`) / pre-filled (`?q=`)
- *   create  → the create form is already expanded inside <main>
+ * 首页项目架只发 `projectListHref({mode})` 链接，`/projects` 页是唯一消费方。这些用例
+ * 用真实 URL 查询串驱动页面，核对 owner 定义的三种意图：
+ *   browse → 普通列表
+ *   search → 聚焦项目筛选框（`?search=1`）或预填关键词（`?q=`）
+ *   create → 创建表单已在 <main> 内展开
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -23,7 +22,7 @@ vi.mock("@/components/settings/SettingsModal", () => ({ SettingsModal: () => nul
 import { api } from "@/lib/api";
 import ProjectsPage from "./page";
 
-// Desktop viewport: the unified sidebar auto-collapses below 1280px (sidebarCollapse.ts).
+// 桌面视口：统一侧栏在 1280px 以下会自动收起（sidebarCollapse.ts）。
 window.innerWidth = 1440;
 
 const apiMock = vi.mocked(api);
@@ -46,7 +45,7 @@ function project(id: string, name: string) {
   };
 }
 
-/** Seed the URL the way a `projectListHref` link would. */
+/** 按 `projectListHref` 链接的写法把 URL 播下去。 */
 function goto(search: string) {
   window.history.replaceState({}, "", `/projects${search}`);
 }
@@ -72,7 +71,7 @@ beforeEach(() => {
     if (input === "/api/scenarios") return { scenarios: [] };
     return {};
   });
-  // The identity owner reads /api/auth/me through the global fetch.
+  // 身份 owner 通过全局 fetch 读 /api/auth/me。
   vi.stubGlobal(
     "fetch",
     vi.fn(
@@ -103,8 +102,7 @@ describe("/projects URL intent", () => {
     expect(screen.getByText("Beta promo")).toBeDefined();
     const search = screen.getByTestId("projects-search") as HTMLInputElement;
     expect(search.value).toBe("");
-    // The filter lives in the shared sidebar's search slot (D-002), not in a
-    // second header control band.
+    // 筛选框挂在共享侧栏的 search 槽位（D-002），不是页头另起的一条控件带。
     expect(within(screen.getByTestId("sidebar-search")).getByTestId("projects-search")).toBe(
       search,
     );
@@ -148,7 +146,7 @@ describe("/projects URL intent", () => {
     expect(screen.getByText(t.projectsSearchEmpty)).toBeDefined();
     expect(screen.queryByText(t.empty)).toBeNull();
 
-    // Clearing the term restores the full list.
+    // 清空关键词恢复完整列表。
     fireEvent.change(screen.getByTestId("projects-search"), { target: { value: "" } });
     await waitFor(() => expect(screen.getByText("Alpha drama")).toBeDefined());
   });

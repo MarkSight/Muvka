@@ -1,30 +1,34 @@
+/**
+ * 商品推广（L-02）语义的回归守卫：事实可追溯性与风险分级的规则表。
+ *
+ * 本文件不导入产品代码：`validateFactTraceability` / `assessPromoRisk` 是把技能语义照抄的一份
+ * 纯函数镜像，改技能规则时要同步改这里和 apps/web 的 `productPromo.ts`，两边独立、会漂移。
+ * 规则清单与来源：docs/backlogs/2026-09-06-unified-creation/handoffs/L.md 的 L-02 小节。
+ * fixture 里的价格、容量只是示意值，用来命中客观关键词；断言不校验具体数值。
+ */
 import { describe, expect, it } from "vitest";
 
-/**
- * L-02 — product promo skill semantics tests.
- *
- * Tests fact traceability: price/duration without source not allowed in copy.
- * Tests sample/short risk branches.
- * Tests golden path: facts traced vs untraced.
- */
+// ── 共用类型 ──────────────────────────────────────────────────────────────────
 
-// ---------------------------------------------------------------------------
-// Shared helpers match the production pipeline truth.
-// ---------------------------------------------------------------------------
-
+/** 事实的核实状态：`verified` 有据可查，`inferred` 由系统推断，`provided_unverified` 用户提供但没给来源。 */
 type FactStatus = "verified" | "inferred" | "provided_unverified" | "unknown";
 
 interface Fact {
+  /** 事实标识，断言按它记录放行/拦截结果。 */
   id: string;
+  /** 事实名，如 `price`、`capacity`；客观断言判定要用它。 */
   name: string;
+  /** 事实取值，文本形式。 */
   value: string;
   status: FactStatus;
+  /** 来源记录；空串表示没记来源，商品价格/时长这类客观断言据此被拦。 */
   source: string;
 }
 
 interface Scene {
   id: string;
   kind: string;
+  /** 该镜头引用的事实 id。 */
   factIds: string[];
 }
 
@@ -33,13 +37,21 @@ interface Plan {
   story: { scenes: Scene[] };
 }
 
-// ---------------------------------------------------------------------------
-// Fact traceability — pure validation logic that mirrors the skill semantics.
-// ---------------------------------------------------------------------------
+// ── 事实可追溯性：与技能语义一致的纯校验逻辑 ──────────────────────────────────────────────────
 
+/**
+ * 客观断言关键词：事实名或取值命中就按「可核实」对待，必须有来源或被拦下；
+ * 主观感受（如 `feels premium`）不命中，可以当体验性表述使用。
+ */
 const OBJECTIVE_CLAIM_PATTERN =
   /性能|价格|材质|容量|续航|保温|防水|规格|price|material|spec|waterproof|duration|capacity/i;
 
+/**
+ * 把一条计划的事实分成「可写进文案」和「不可写进文案」两组。
+ *
+ * 判序即优先级：先放行已核实且有来源的，再拦未知、被推断的客观断言、无来源的客观断言，
+ * 剩下的（体验性表述、已记来源的未核实事实）放行。返回两个 id 数组，顺序与 `plan.facts` 一致。
+ */
 function validateFactTraceability(plan: Plan): {
   canUseInCopy: string[];
   cannotUseInCopy: string[];
@@ -52,61 +64,64 @@ function validateFactTraceability(plan: Plan): {
     const isObjective =
       OBJECTIVE_CLAIM_PATTERN.test(value) || OBJECTIVE_CLAIM_PATTERN.test(fact.name);
 
-    // Verified facts with source are always safe.
+    // 已核实且有来源：永远可写。
     if (fact.status === "verified" && fact.source.trim()) {
       canUseInCopy.push(fact.id);
       continue;
     }
 
-    // Unknown facts are never allowed in copy as definite statements.
+    // 未知事实不能当确定说法写进文案。
     if (fact.status === "unknown") {
       cannotUseInCopy.push(fact.id);
       continue;
     }
 
-    // Inferred objective claims are not allowed.
+    // 被推断出来的客观断言不放行。
     if (fact.status === "inferred" && isObjective) {
       cannotUseInCopy.push(fact.id);
       continue;
     }
 
-    // Provided_unverified without source is not allowed for objective claims.
+    // 用户提供但没来源的客观断言不放行。
     if (fact.status === "provided_unverified" && !fact.source.trim() && isObjective) {
       cannotUseInCopy.push(fact.id);
       continue;
     }
 
-    // Non-objective provided_unverified with no source is a warning but allowed.
+    // 主观表述且没来源：只提示，不拦。
     if (fact.status === "provided_unverified" && !fact.source.trim() && !isObjective) {
-      canUseInCopy.push(fact.id); // Allowed but should be labelled experiential
+      canUseInCopy.push(fact.id); // 放行，但应标成体验性表述
       continue;
     }
 
-    // Provided_unverified with source is allowed if the source is recorded.
+    // 用户提供、已记来源：放行。
     if (fact.status === "provided_unverified" && fact.source.trim()) {
       canUseInCopy.push(fact.id);
       continue;
     }
 
-    // Inferred non-objective facts are allowed as experiential statements.
+    // 被推断的主观表述当体验性表述放行。
     if (fact.status === "inferred" && !isObjective) {
       canUseInCopy.push(fact.id);
       continue;
     }
 
-    // Default: safe.
+    // 其余按安全处理。
     canUseInCopy.push(fact.id);
   }
 
   return { canUseInCopy, cannotUseInCopy };
 }
 
-// ---------------------------------------------------------------------------
-// Sample/short risk branches
-// ---------------------------------------------------------------------------
+// ── 素材/时长风险分支 ─────────────────────────────────────────────────────────────
 
+/** `sample` 指文案里可能有无据可查的断言，`short` 指系统自己推断了事实，`both` 是两类同时命中。 */
 type RiskLevel = "none" | "sample" | "short" | "both";
 
+/**
+ * 按事实清单判风险等级并给出理由；理由字符串带 `sample risk` / `short risk` / `data gap`
+ * 前缀，测试直接断言这些前缀，改措辞会同时改断言。
+ */
 function assessPromoRisk(plan: Plan): {
   riskLevel: RiskLevel;
   reasons: string[];
@@ -114,7 +129,7 @@ function assessPromoRisk(plan: Plan): {
   const reasons: string[] = [];
   let riskLevel: RiskLevel = "none";
 
-  // Check if any fact is unsourced (sample risk: unverified claims)
+  // 有事实没记来源 → sample 风险（文案里可能带未核实断言）
   const unsourcedClaims = plan.facts.filter(
     (f) => f.status === "provided_unverified" && !f.source.trim(),
   );
@@ -125,7 +140,7 @@ function assessPromoRisk(plan: Plan): {
     riskLevel = "sample";
   }
 
-  // Check if any fact is inferred (short risk: system guessed)
+  // 有事实是系统推断的 → short 风险（可能不准）
   const inferredFacts = plan.facts.filter((f) => f.status === "inferred");
   if (inferredFacts.length > 0) {
     reasons.push(
@@ -134,7 +149,7 @@ function assessPromoRisk(plan: Plan): {
     riskLevel = riskLevel === "sample" ? "both" : "short";
   }
 
-  // Unknown facts are also a risk (no data at all)
+  // 未知事实也算风险：完全没有数据，文案不得把它写成确定说法
   const unknownFacts = plan.facts.filter((f) => f.status === "unknown");
   if (unknownFacts.length > 0) {
     reasons.push(
@@ -147,9 +162,7 @@ function assessPromoRisk(plan: Plan): {
   return { riskLevel, reasons };
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+// ── 测试 ────────────────────────────────────────────────────────────────────
 
 describe("product promo fact traceability", () => {
   it("verified fact with source is allowed in copy", () => {

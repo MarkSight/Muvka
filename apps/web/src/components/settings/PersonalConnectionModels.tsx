@@ -1,5 +1,21 @@
 "use client";
 
+/**
+ * 个人连接的模型列表管理：读写连接定义里「声明」的模型，而不是端点的发现结果。
+ *
+ * 数据来源：`["model-defaults"]` 查询与 `PUT /api/me/providers/{id}`；任何写成功后同时失效
+ * `["connections-classified", "user"]`、`["me-catalog"]`、`["connections"]`，让卡片列表与模型选择器一起刷新。
+ * 状态集合：空列表（未声明模型）、编辑态（每行原地切表单）、每行的链接测试（无 / 运行中 / 判定文案）。
+ * 响应式：表单用 `flex-wrap`，窄屏时字段与按钮换行；没有触控专有分支。
+ *
+ * 凭证分层与并发（D-020、D-024）：同一 provider 先取个人连接、没有再落到系统连接；每条连接（配置行）
+ * 自带并发与限流池，池键是 `${providerId}::${configId}`，所以同一个 provider 的两条连接互不挤占。
+ * 本组件只写连接自己的定义与 `enabledModels` 白名单，不碰凭证值。
+ *
+ * 边界：本组件不判断连接是否可用——那是外层卡片的「测试连接」；这里的链接测试只回答
+ * 「端点自己的列表里有没有这个模型 id」。
+ */
+
 import { api } from "@/lib/api";
 import { commerceText } from "@/lib/i18n/commerce";
 import { useI18n } from "@/lib/i18n/provider";
@@ -20,46 +36,43 @@ import {
   withModelRemoved,
 } from "./apiConnectionsModel";
 
+/** `GET /api/me/model-defaults` 的返回：按类别给出当前用户的默认绑定。 */
 interface Defaults {
   defaults: Partial<
     Record<ConnectionKind, { providerId: string; modelName: string; scope: string }>
   >;
 }
 
-/** Per-model 链接测试 outcome for one row. */
+/** 一行链接测试的结果：进行中，或一个带文案的判定（`ok` 只反映这次探测）。 */
 type ModelTestState = { state: "running" } | { state: "verdict"; ok: boolean; text: string };
 
-/** Draft behind a row's 编辑 mode, keyed by the model id being edited. */
+/** 编辑态的草稿；对应哪一行由 `editingId` 记着。 */
 interface ModelEditDraft {
+  /** 发给端点的模型 id；改它等于换模型，重名要在本地先拦。 */
   modelName: string;
+  /** 显示名；留空时保存回落成 id。 */
   name: string;
+  /** 本行协议覆盖，仅当连接级协议不支持本类别时才随提交发出。 */
   transport: string;
 }
 
 /**
- * Model management for a PERSONAL connection — the owner's own list, not a
- * remote listing.
+ * 个人连接的模型管理：管理的是「这个连接声明了什么模型」，不是远端列表的镜像。
  *
- * A custom endpoint has no reason to expose a discovery API, and even when it
- * happens to answer `/models` (Volcengine Ark does) the answer is not the
- * contract: what this connection may generate is exactly what its definition
- * declares. So this panel reads and writes the DECLARED models through the
- * definition itself.
+ * 自定义端点没有理由提供发现接口；即便它恰好会应答 `/models`（Volcengine Ark 就会），那个结果也不是契约——
+ * 这条连接能生成什么，完全由它自己的定义声明。所以本面板直接读写声明，不依赖发现。
  *
- * Each row shows the model id alone and carries four icon-only actions —
- * 链接测试, 编辑, 移除 and an enable switch. The switch writes the
- * connection's `enabledModels` whitelist (empty = all enabled — the semantic
- * `ProviderRegistry.enabledModels` serves generation with); a per-row 链接测试
- * re-pulls the endpoint's own listing and reports whether the model id is
- * actually returned. The parent card decides whether the connection is
- * reachable at all (测试连接); this panel never claims the connection works.
+ * 每行只显示模型 id，带四个纯图标动作：链接测试、编辑、移除与启停开关。开关写的是连接的
+ * `enabledModels` 白名单（空 = 全部启用，与 `ProviderRegistry.enabledModels` 同语义）；每行的
+ * 链接测试会强制重新拉一次端点自己的列表，报告这个 id 是否真的在里面。连接是否可用由外层卡片的
+ * 「测试连接」判断，本面板从不声称连接是通的。
  */
 export function PersonalConnectionModels({
   card,
   kind,
 }: {
   card: ConnectionCard;
-  /** The category tab above the card — the category a new model joins. */
+  /** 卡片上方的类别页签：新模型加入的类别。 */
   kind: ConnectionKind;
 }) {
   const { t, locale } = useI18n();
@@ -73,10 +86,8 @@ export function PersonalConnectionModels({
   const [tests, setTests] = useState<Record<string, ModelTestState>>({});
   const [error, setError] = useState<string | null>(null);
 
-  // A model may inherit the provider's protocol only when that protocol can
-  // actually serve this category. A multimodal connection routes its other
-  // categories through per-model overrides, so the forms have to offer one —
-  // otherwise a text-only protocol would make every other tab a dead end.
+  // 只有当连接级协议真的能服务这个类别时，模型才可以继承它。多模态连接靠逐模型协议覆盖把别的类别
+  // 接出去，所以表单必须给出这个覆盖项——否则纯文本协议会把其它页签全变成死路。
   const inherits = transportAllowsKind(card.transport as never, kind);
   const protocols = transportsForKinds([kind]);
   const [transport, setTransport] = useState(() => protocols[0] ?? "");
@@ -102,8 +113,7 @@ export function PersonalConnectionModels({
       enabledModels?: string[];
     }) => {
       const body = personalDefinitionUpdate(card, input.models);
-      // A card that cannot produce a body is not an editable personal row;
-      // failing loudly beats writing a definition the API would reject.
+      // 造不出 body 的卡片不是可编辑的个人行（内置连接走另一套组件）；直接抛错好过发一个必然被拒的定义。
       if (!body) throw new Error("invalid_input");
       return api(`/api/me/providers/${card.id}`, {
         method: "PUT",
@@ -122,8 +132,7 @@ export function PersonalConnectionModels({
     onError: (mutationError) => setError(saveErrorText(mutationError)),
   });
 
-  // The switch writes ONLY the config's whitelist — no definition, so no
-  // revision is needed and a stale settings page can still flip a model off.
+  // 开关只写配置里的白名单，不写定义：不需要 revision，过期的设置页也能把模型关掉。
   const toggleEnabled = useMutation({
     mutationFn: (enabledModels: string[]) =>
       api(`/api/me/providers/${card.id}`, { method: "PUT", json: { enabledModels } }),
@@ -134,10 +143,8 @@ export function PersonalConnectionModels({
     onError: (mutationError) => setError(saveErrorText(mutationError)),
   });
 
-  // 链接测试 answers "does the ENDPOINT list this model?" — a forced re-pull
-  // of the connection's own discovery, checked for this one id. Discovery is
-  // auxiliary (its failure never blocks generation), so the verdict says
-  // exactly what was probed and nothing more.
+  // 链接测试回答的是「端点列不列这个模型」——强制重拉一次这条连接自己的发现结果，只查这一个 id。
+  // 发现是辅助手段（失败从不挡生成），所以判定只说探测到了什么，不承诺更多。
   const testModel = useMutation({
     mutationFn: async (id: string) => {
       setTests((current) => ({ ...current, [id]: { state: "running" } }));
@@ -182,18 +189,19 @@ export function PersonalConnectionModels({
     },
   });
 
-  /** Stable error codes → the sentence that tells the user what to do. */
+  /** 稳定错误码转成告诉用户怎么办的一句话。 */
   const saveErrorText = (mutationError: unknown): string => {
     const message = mutationError instanceof Error ? mutationError.message : String(mutationError);
     if (message.includes("revision_conflict")) return t.connectionsRevisionConflict;
     if (message.includes("provider_in_use")) return t.connectionsDuplicateModel;
-    // The definition validator refuses a change that would leave a declared
-    // category with no reachable model or protocol — almost always "you are
-    // removing the last model of this category".
+    // 定义校验器不允许改完以后某个已声明类别没有任何可达模型或协议
+    // （`validatePersonalProviderDefinition` 的「每个声明类别必须可达」）——实际几乎总是
+    // 「你在删这一类的最后一个模型」。
     if (message.includes("unsupported_transport_kind")) return t.connectionsModelLastForKind;
     return t.connectionsModelAddFailed;
   };
 
+  /** 新增一行声明：重名先在本地拦（服务端也会拒 `provider_in_use`）；协议可继承时不提交 `transport`。 */
   const addModel = () => {
     const id = modelName.trim();
     if (!id) return;
@@ -212,6 +220,7 @@ export function PersonalConnectionModels({
     });
   };
 
+  /** 进入编辑态：显示名与 id 相同时留空（占位即 id），协议默认取本类别可用协议的第一项。 */
   const startEdit = (model: DeclaredConnectionModel) => {
     setError(null);
     setAdding(false);
@@ -229,11 +238,16 @@ export function PersonalConnectionModels({
     setError(null);
   };
 
+  /**
+   * 保存一侧的编辑：只改显示名时 id 不变；改了 id 就必须避开同类目的重名。
+   *
+   * 白名单里只有裸模型名，所以被启用的行改名时要同步把白名单里的旧名换成新名——同一次 PUT 完成，
+   * 否则改名后白名单会指向一个不存在的名字（等于把该模型静默关掉）。
+   */
   const saveEdit = (original: DeclaredConnectionModel) => {
     if (!editDraft) return;
     const id = editDraft.modelName.trim();
-    // A display-name-only edit keeps the id; a renamed id must not collide
-    // with another model of this category.
+    // 只改显示名时保留原 id；改 id 时不得与同类目的其它模型撞名。
     if (!id) return;
     if (id !== original.modelName && isModelDeclared(card.declaredModels, kind, id)) {
       setError(t.connectionsModelAlreadyAdded);
@@ -250,8 +264,7 @@ export function PersonalConnectionModels({
           }
         : model,
     );
-    // A whitelisted model that is renamed stays whitelisted under its new id —
-    // the whitelist travels bare names, so the same PUT renames the entry.
+    // 白名单里的行改名后仍保持启用——白名单是一串裸名，同一次 PUT 把条目一起改名即可。
     const enabledModels =
       id !== original.modelName &&
       card.enabledModels.length > 0 &&
@@ -261,6 +274,7 @@ export function PersonalConnectionModels({
     save.mutate({ models: next, enabledModels });
   };
 
+  /** 移除一行声明；删掉某类最后一个可达模型会被服务端定义校验拒掉（`unsupported_transport_kind`），这里不预判。 */
   const removeModel = (id: string) => {
     setError(null);
     save.mutate({ models: withModelRemoved(card.declaredModels, kind, id) });
@@ -268,8 +282,7 @@ export function PersonalConnectionModels({
 
   return (
     <div className="space-y-2">
-      {/* 模型列表 header with the add action on the right — the list is the
-          section's subject and adding is its one obvious gesture. */}
+      {/* 模型列表标题，新增动作放右侧——列表是这段的主体，新增是它唯一明显的手势。 */}
       <div className="flex items-center justify-between">
         <h4 className="text-11 font-medium uppercase tracking-wide text-zinc-500">
           {t.connectionsModelsTitle}
@@ -406,8 +419,7 @@ export function PersonalConnectionModels({
               return (
                 <li key={model.modelName} className="bg-surface/40 px-2.5 py-2">
                   <div className="flex items-center gap-2">
-                    {/* The row shows the declared model id — exactly the string
-                        the endpoint expects — with nothing appended. */}
+                    {/* 行上只显示声明的模型 id——正是端点期望的那个字符串，不加任何后缀。 */}
                     <span className="min-w-0 flex-1 truncate text-sm text-zinc-100">
                       {model.modelName}
                     </span>
@@ -498,8 +510,7 @@ export function PersonalConnectionModels({
         )
       )}
 
-      {/* The add form opens from the header button: two fields and the action
-          on one line, so adding a model is a single obvious gesture. */}
+      {/* 新增表单由标题右侧的按钮展开：两个字段加动作排在一行，新增模型是一步完成的动作。 */}
       {adding && (
         <div className="rounded-xl border border-line bg-panel p-2.5">
           <div className="flex flex-wrap items-end gap-2">

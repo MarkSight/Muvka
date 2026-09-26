@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
+/**
+ * 工作区未保存草稿的回归守卫：切页签后草稿还在，保存成功才清，保存失败留在编辑态，草稿不跨项目。
+ *
+ * 为什么用渲染断言：草稿存活是交互态，只有真点页签才看得出来。`vi.mock` 掉 API 与流式订阅，每条用例自己
+ * 决定读写的返回（成功 / `version_conflict` / 读失败）。
+ * 缓存键与语义：草稿按 `${projectId}:${kind}` 缓存；保存成功清缓存并退出编辑态，读失败显示错误面板而不是
+ * 可编辑空文档，草稿永不跨项目。
+ * 来源：`docs/designs/2026-09-21-product-review.md` 的 D-008（UI-02）与 D-012。
+ */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceTabs } from "./WorkspaceTabs";
-
-/*
- * D-008 (UI-02): unsaved workspace drafts survive tab switches. The draft is
- * cached per `${projectId}:${kind}`; a successful save clears it, a failed
- * save keeps the editor in edit mode with the draft intact, and drafts never
- * cross projects.
- */
 
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
 vi.mock("@/lib/client/generationStream", () => ({
@@ -63,7 +65,7 @@ describe("WorkspaceTabs unsaved draft protection (D-008)", () => {
     renderTabs();
     await enterEditAndType("unique-draft-text-42");
 
-    // Switch to the other tab and back — the draft is still there.
+    // 切到另一个页签再切回来，草稿还在。
     fireEvent.click(screen.getByRole("button", { name: "Strategy" }));
     expect(screen.queryByRole("textbox")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Skeleton" }));
@@ -80,9 +82,9 @@ describe("WorkspaceTabs unsaved draft protection (D-008)", () => {
     renderTabs();
     await enterEditAndType("saved-draft");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    // The editor leaves edit mode after a successful save.
+    // 保存成功后编辑器退出编辑态。
     await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
-    // Switching away and back does NOT resurrect the saved draft.
+    // 再切走切回，不会把已保存的草稿翻出来。
     fireEvent.click(screen.getByRole("button", { name: "Strategy" }));
     fireEvent.click(screen.getByRole("button", { name: "Skeleton" }));
     await screen.findByRole("button", { name: "Edit" });
@@ -99,9 +101,9 @@ describe("WorkspaceTabs unsaved draft protection (D-008)", () => {
     renderTabs();
     await enterEditAndType("conflicted-draft");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    // Save failed: still editing with the draft intact.
+    // 保存失败：仍在编辑态，草稿完整。
     await waitFor(() => expect(textboxValue()).toBe("conflicted-draft"));
-    // Switching away and back still restores it.
+    // 切走再切回仍然恢复草稿。
     fireEvent.click(screen.getByRole("button", { name: "Strategy" }));
     fireEvent.click(screen.getByRole("button", { name: "Skeleton" }));
     expect(((await screen.findByRole("textbox")) as HTMLTextAreaElement).value).toBe(
@@ -127,13 +129,13 @@ describe("WorkspaceTabs unsaved draft protection (D-008)", () => {
       return Promise.resolve({ workspace: null });
     });
     renderTabs();
-    // The error panel replaces the editor: no Edit button, no generate entry.
+    // 错误面板顶替编辑器：没有编辑按钮，也没有生成入口。
     const errorPanel = await screen.findByTestId("workspace-load-error");
     expect(errorPanel.getAttribute("role")).toBe("alert");
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
 
-    // Retry succeeds → the editor mounts again.
+    // 重试成功，编辑器重新挂载。
     apiMock.mockImplementation((input: string) =>
       Promise.resolve(
         typeof input === "string" && input.includes("/workspaces/") ? { workspace: null } : {},
@@ -146,10 +148,10 @@ describe("WorkspaceTabs unsaved draft protection (D-008)", () => {
 });
 
 /*
- * §5.5 Tab 与分段控件：页面级 tab（WorkspaceTabs）是 pill tab —— 激活态用
- * `.tab-active`（底 `--mal-chip` + `--mal-text-heading`），未激活透明
- * `--mal-text-secondary`，且**不用底边下划线**（存量下划线样式已迁移）。
- * §5.1：pill 圆角为 `rounded-full`，不得退回被禁止的 `rounded-md`。
+ * 视觉规范 §5.5 Tab 与分段控件：页面级 tab（`WorkspaceTabs`）是 pill tab——激活态用 `.tab-active`
+ * （底色 `--mal-chip`、文字 `--mal-text-heading`），未激活透明加 `--mal-text-secondary`，且不用底边
+ * 下划线表达激活（存量下划线样式已迁移）。§5.1：pill 圆角固定 `rounded-full`，不得退回 `rounded-md`。
+ * 来源：`docs/designs/2026-09-25-视觉规范.md`。
  */
 describe("WorkspaceTabs pill tab（§5.5 / §5.1）", () => {
   beforeEach(() => {

@@ -1,13 +1,11 @@
 /**
- * T-E02-F03-006 (D-014 / D-015 / D-017): the media frame's presentation
- * contract — frame tiers, overlay density, the seven media states, and the
- * D-002 rule that a failed generation mounts no media element.
+ * 媒体画框的呈现契约（T-E02-F03-006，`docs/designs/2026-09-25-视觉规范.md` §7.3 / §7.6 / §7.8，
+ * 即该文档的 D-014 / D-015 / D-017；「失败不挂载媒体元素」是该文档的 D-002）。
  *
- * These assertions are additive to `mediaFailureView.test.ts` (the pure
- * decision function) and `uiOwnerOptimization.test.tsx` (the pre-existing
- * static-render tripwires). They render real markup through
- * `renderToStaticMarkup` so the frame's observable output — not just its
- * source text — is pinned.
+ * 为什么用 `renderToStaticMarkup` 而不是运行时时序断言：这里钉的是画框的可观察输出（类名与
+ * 结构），行为本身已由 `mediaFailureView.test.ts`（纯决策函数）与 `uiOwnerOptimization.test.tsx`
+ * （既有静态渲染 tripwire）覆盖，本文件只做加法，不改它们。
+ * token 单一来源：`apps/web/src/app/tokens.css`；`--mal-media-*` 取值见视觉规范 §2.5。
  */
 
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
@@ -23,6 +21,7 @@ vi.mock("@/lib/i18n/provider", async () => {
 
 const t = DICTIONARIES.en;
 
+/** 默认渲染一张已生成的竖幅图，每个用例只覆盖它关心的那个 prop。 */
 function render(overrides: Partial<Parameters<typeof MediaPreview>[0]> = {}) {
   return renderToStaticMarkup(
     <MediaPreview
@@ -38,7 +37,7 @@ function render(overrides: Partial<Parameters<typeof MediaPreview>[0]> = {}) {
 }
 
 function frameClassesOf(html: string): string[] {
-  // The frame is the only element carrying the letterbox background.
+  // 画框是唯一带 letterbox 底色的元素，按这个特征定位。
   const match = html.match(/class="([^"]*bg-letterbox[^"]*)"/);
   if (!match?.[1]) throw new Error(`no letterbox frame in markup: ${html.slice(0, 400)}`);
   return match[1].split(/\s+/).filter(Boolean);
@@ -46,9 +45,8 @@ function frameClassesOf(html: string): string[] {
 
 describe("§7.3 frame tiers (D-014)", () => {
   it("defaults to the inner 8px radius so existing callers keep today's geometry", () => {
-    // No `frame` prop is the contract every existing caller relies on: the
-    // pre-change frame was `rounded-md` (6px) on a caller-supplied box, and
-    // §5.1 migrates an in-container media frame to `inner` (8px).
+    // 不传 `frame` 是既有调用方依赖的契约：改动前画框在调用方给的盒子上是 `rounded-md`（6px），
+    // §5.1 把容器内的媒体画框迁到 inner 档（8px，即 `rounded-lg`）。
     const classes = frameClassesOf(render());
     expect(classes).toContain("rounded-lg");
     expect(classes).not.toContain("rounded-xl");
@@ -83,7 +81,7 @@ describe("§7.3 frame tiers (D-014)", () => {
   });
 
   it("still honours an explicit `cover` for non-review surfaces", () => {
-    // CreationCandidateCard passes fit="cover" and is frozen; it must keep working.
+    // CreationCandidateCard 传 `fit="cover"` 且已冻结，必须继续可用。
     expect(render({ fit: "cover" })).toContain("object-cover");
   });
 });
@@ -112,8 +110,7 @@ describe("§7.8 media states (D-017) — one frame size, no jump", () => {
   });
 
   it("renders every non-media state inside the same letterbox frame", () => {
-    // 未生成 / 排队 / 生成中 / 加载中 all share one frame box with the media
-    // state, so switching between them cannot change the layout.
+    // 未生成 / 排队 / 生成中 / 加载中与媒体态共用同一个画框盒子，状态切换不会引起布局跳动。
     const succeeded = frameClassesOf(render({ state: "succeeded" }));
     for (const state of ["idle", "queued", "generating", "succeeded"]) {
       const classes = frameClassesOf(render({ state, src: null }));
@@ -135,7 +132,7 @@ describe("§7.8 media states (D-017) — one frame size, no jump", () => {
 
   it("adds the stale badge on top of a normally rendered media frame", () => {
     const html = render({ state: "stale", frame: "card" });
-    // Stale is an *additive* badge per §7.8 — the media still shows.
+    // §7.8 里过期是叠加角标——媒体照常显示。
     expect(html).toContain("<img");
     expect(html).toContain(t.state_expired);
     expect(html).toContain('data-overlay="top-left"');
@@ -156,10 +153,10 @@ describe("§7.6 overlay density (D-015)", () => {
     const html = render({ frame: "compact", kind: "video", duration: 8 });
     const positions = [...html.matchAll(/data-overlay="([a-z-]+)"/g)].map((m) => m[1]);
     expect(positions.sort()).toEqual(["bottom-left", "top-right"]);
-    // F1 drops the zoom button and the media-type pill (§7.6).
+    // F1 去掉放大按钮与媒体类型角标（§7.6）。
     expect(html).not.toContain('data-overlay="bottom-right"');
     expect(html).not.toContain('data-overlay="top-left"');
-    // §3.4/D-010: the duration pill is `m:ss`.
+    // §3.4 / D-010：时长角标的格式是 `m:ss`。
     expect(html).toContain("0:08");
   });
 
@@ -178,7 +175,7 @@ describe("§7.6 overlay density (D-015)", () => {
 
   it("keeps every overlay on the theme-independent media scrim tokens (D-007)", () => {
     const html = render({ frame: "card", kind: "video" });
-    // §2.5 fixed-colour media tokens, never a themeable palette class.
+    // §2.5 的固定色媒体 token，不能用会随主题变的调色板类。
     expect(html).toContain("var(--mal-media-scrim)");
     expect(html).toContain("var(--mal-media-overlay-fg)");
     expect(html).toContain("var(--mal-media-control-bg)");
@@ -187,8 +184,7 @@ describe("§7.6 overlay density (D-015)", () => {
   });
 
   it("does not overlay a bare placeholder frame", () => {
-    // §7.6 overlays decorate real media; an ungenerated slot shows only §7.8's
-    // centred icon + label.
+    // §7.6 的叠加层只装饰真实媒体；未生成的格子只显示 §7.8 的居中图标与文字。
     const html = render({ frame: "card", state: "idle", src: null });
     expect(html).not.toContain("data-overlay=");
   });

@@ -4,18 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 
 /**
- * T-E01-F01-007 (DOM layer) — the classified connection view actually RENDERS
- * and REACTS.
+ * T-E01-F01-007（DOM 层）：验证分类连接视图真的渲染出来、并且真的响应操作。
  *
- * `apiConnectionsModel.test.ts` proves the derivation is right; this file
- * proves the component is really wired to it. That distinction matters: a
- * correct pure function nobody calls is still a broken screen. Everything here
- * goes through real DOM: tab clicks, typing in the search box, opening the
- * drawer, submitting a save.
+ * `apiConnectionsModel.test.ts` 证明派生结果正确；本文件证明组件确实接上了它。
+ * 这个区分是必要的：一个没人调用的正确纯函数，放到界面上依然是坏的。
+ * 这里全部走真实 DOM：点标签页、在搜索框里输入、打开抽屉、提交保存。
  *
- * Scope note: this is a jsdom DOM-interaction test, NOT a real-browser
- * acceptance run. It cannot verify layout, pixel overflow or real keyboard
- * traversal — 008 still records browser evidence as NOT obtained.
+ * 范围说明：这是 jsdom 的 DOM 交互测试，不是真实浏览器验收：布局、像素溢出、
+ * 真实键盘遍历都验证不了——T-E01-F01-008 仍把浏览器证据记为未取得。
  */
 
 const mocks = vi.hoisted(() => ({
@@ -40,13 +36,12 @@ vi.mock("@/lib/api", () => ({ api: mocks.api, requestJson: mocks.requestJson }))
 
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: mocks.invalidateQueries }),
-  // The 拉取模型 button derives its spinner from this; the DOM tests never
-  // exercise a pull, so a constant 0 (idle) is faithful enough here.
+  // 「拉取模型」按钮的转圈状态来自这里；DOM 测试从不触发拉取，
+  // 所以恒定返回 0（idle）就够用。
   useIsFetching: () => 0,
   useQuery: (options: { queryKey?: unknown[]; queryFn?: () => unknown }) => {
-    // Run the component's own queryFn so a query key with a scope slot really
-    // requests the personal endpoint — otherwise a wiring mistake would look
-    // like an empty list rather than a failed test.
+    // 真的执行组件自己的 queryFn，这样带 scope 槽位的 query key 会去请求个人端点；
+    // 否则接线错误只会表现成空列表，而不是一条失败的用例。
     if (options.queryKey?.[1] !== undefined) {
       void Promise.resolve(options.queryFn?.()).catch(() => undefined);
     }
@@ -62,10 +57,9 @@ vi.mock("@tanstack/react-query", () => ({
     onSuccess?: (result: unknown, input: unknown) => void;
     onError?: (error: unknown, input: unknown) => void;
   }) => ({
-    // Faithful-enough stand-in for react-query: run mutationFn, then dispatch
-    // the component's own onSuccess/onError. Without this the cache
-    // invalidation the component performs would never be observable, and the
-    // test could not tell "wired up" from "silently inert".
+    // 足够还原 react-query 的替身：先跑 mutationFn，再派发组件自己的
+    // onSuccess/onError。少了这一步，组件做的缓存失效就观察不到，
+    // 测试也分不清「接好了」和「悄无声息什么都没做」。
     mutate: (input: never) => {
       void Promise.resolve()
         .then(() => options.mutationFn?.(input))
@@ -86,8 +80,8 @@ vi.mock("@/lib/i18n/provider", () => ({
   useI18n: () => ({
     locale: "zh",
     setLocale: vi.fn(),
-    // Key-echoing `t` proves the RIGHT key is requested, while the validation
-    // message below keeps its real literal so a failure reads as text.
+    // 回显 key 的 `t` 能证明请求的是正确的 key；下面那条校验消息保留真实文案，
+    // 失败时能直接读出内容。
     t: new Proxy(
       {
         connectionsDraftReason_name_required: "请填写显示名称。",
@@ -99,8 +93,7 @@ vi.mock("@/lib/i18n/provider", () => ({
   }),
 }));
 
-// The rich model editor is covered by its own tests; here it only has to be
-// distinguishable in the DOM.
+// 完整的模型编辑器由它自己的测试覆盖；这里只需要在 DOM 里可区分即可。
 vi.mock("./ConnectionModels", () => ({
   ConnectionModels: ({ providerId }: { providerId: string }) => (
     <div data-testid={`connection-models-${providerId}`} />
@@ -170,7 +163,7 @@ beforeEach(() => {
   mocks.requestJson.mockReset();
   mocks.invalidateQueries.mockReset();
   mocks.api.mockResolvedValue(response());
-  // A delete succeeds by default; the blocked case overrides this per test.
+  // 默认删除成功；被占用的场景在各用例里单独覆盖。
   mocks.requestJson.mockResolvedValue({ ok: true, data: null });
   mocks.queryState.data = response();
   mocks.queryState.isLoading = false;
@@ -191,13 +184,13 @@ describe("category tabs render and switch (D-001/D-002)", () => {
         screen.getByRole("tab", { name: new RegExp(`t:connectionKind_${key}`) }),
       ).toBeVisible();
     }
-    // Text is the default category.
+    // 文本是默认分类。
     expect(screen.getByRole("tab", { name: /t:connectionKind_text/ })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     expect(screen.getByText("我的文本服务")).toBeVisible();
-    // The video connection must NOT appear on the text page.
+    // 视频连接不得出现在文本分类页。
     expect(screen.queryByText("我的视频服务")).not.toBeInTheDocument();
   });
 
@@ -227,28 +220,26 @@ describe("card state is rendered as three separate textual labels (D-001)", () =
   it("renders configured / enabled / test-result independently, never colour-only", () => {
     render(<ClassifiedConnections />);
 
-    // The configured+enabled connection shows all three state texts.
+    // 已配置且已启用的连接，三种状态文字都要出现。
     expect(screen.getAllByText("t:connectionsStatusConfigured").length).toBeGreaterThan(0);
     expect(screen.getAllByText("t:enabled").length).toBeGreaterThan(0);
     expect(screen.getAllByText("t:connectionsTestOk").length).toBeGreaterThan(0);
-    // An unconfigured one shows the not-configured label and an untested state.
+    // 未配置的连接显示未配置标签和未测试状态。
     expect(screen.getAllByText("t:connectionsStatusNotConfigured").length).toBeGreaterThan(0);
     expect(screen.getAllByText("t:connectionsUntested").length).toBeGreaterThan(0);
   });
 
   it("renders neither the host nor the key on the row", () => {
     render(<ClassifiedConnections />);
-    // The row dropped the credential-free host label too: the name plus the
-    // three state labels is all the row carries now.
+    // 行内也不再显示不含凭证的 host 标签：现在一行只有名称加三个状态标签。
     expect(screen.queryByText("a.example.test")).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain("alice-secret-key");
   });
 
   it("no longer renders a declared-model count or draft badge on the row", () => {
     render(<ClassifiedConnections />);
-    // The per-row model count ("1 个文本模型") and the "待添加模型" badge were
-    // removed: the expanded panel already lists the declared models, so the
-    // row ends at the three state labels.
+    // 行内的模型计数与「待添加模型」徽标都已去掉：展开面板本来就列出已声明的模型，
+    // 一行到三个状态标签为止。
     expect(screen.queryByText("t:connectionsDraftBadge")).not.toBeInTheDocument();
     expect(screen.queryByText(/个t:connectionKind_text模型/)).not.toBeInTheDocument();
   });
@@ -260,7 +251,7 @@ describe("search and status filter (D-001/D-009)", () => {
     const search = screen.getByPlaceholderText("t:connectionsSearchPlaceholder");
 
     fireEvent.change(search, { target: { value: "视频" } });
-    // A video-matching term must not surface the video row from the text tab.
+    // 命中视频的关键词不得把视频行从文本分类里带出来。
     expect(screen.queryByText("我的视频服务")).not.toBeInTheDocument();
     expect(screen.getByText("t:connectionsSearchEmpty")).toBeVisible();
 
@@ -274,7 +265,7 @@ describe("search and status filter (D-001/D-009)", () => {
     const status = screen.getByLabelText("t:connectionsFilterAll");
 
     fireEvent.change(status, { target: { value: "configured" } });
-    // Only the configured text connection survives; the unconfigured draft does not.
+    // 只剩已配置的文本连接；未配置的草稿连接被过滤掉。
     expect(screen.getByText("我的文本服务")).toBeVisible();
     expect(screen.queryByText("草稿连接")).not.toBeInTheDocument();
   });
@@ -289,13 +280,12 @@ describe("search and status filter (D-001/D-009)", () => {
 describe("single personal scope (the scope switch was removed)", () => {
   it("never renders a scope label or personal/official chips", () => {
     render(<ClassifiedConnections />);
-    // Everyone — admin included — manages exactly one scope, so no scope
-    // control may appear. (Exact matches: the billing hint sentence contains
-    // 个人/官方 but is not a scope chip.)
+    // 所有人（含 admin）只管理一个范围，所以不得出现范围控件。（用精确匹配：
+    // 计费提示句里也含「个人」「官方」，但那不是范围标签。）
     expect(screen.queryByText("管理范围")).not.toBeInTheDocument();
     expect(screen.queryByText("个人")).not.toBeInTheDocument();
     expect(screen.queryByText("官方")).not.toBeInTheDocument();
-    // The add button still exists — every user manages their own connections.
+    // 新增按钮仍在：每个用户都管理自己的连接。
     expect(screen.getByRole("button", { name: "t:connectionsAdd" })).toBeVisible();
   });
 });
@@ -305,14 +295,12 @@ describe("expand, edit and delete (D-003/D-006)", () => {
     render(<ClassifiedConnections />);
 
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
-    // A personal connection is edited through its DECLARED models — the
-    // discovery listing is a built-in-only affordance (D-003).
+    // 个人连接通过「已声明的模型」编辑；发现模型列表只在内置预设上出现（D-003）。
     expect(screen.getByRole("button", { name: "t:connectionsAddModel" })).toBeVisible();
     expect(screen.queryByTestId("connection-models-personal_a")).not.toBeInTheDocument();
 
-    // Deleting removes the stored key, so the first click only opens the
-    // confirm dialog — no DELETE may fire before the user accepts it.
-    // [0] is the first row's trash icon.
+    // 删除会移除已存的密钥，所以第一次点击只打开确认框：用户确认前不得发出 DELETE。
+    // [0] 是第一行的垃圾桶图标。
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsDelete" })[0]!);
     expect(screen.getByText("t:connectionsDeleteConfirm")).toBeVisible();
     expect(mocks.requestJson).not.toHaveBeenCalled();
@@ -345,21 +333,19 @@ describe("expand, edit and delete (D-003/D-006)", () => {
         },
       },
     });
-    // The useMutation stand-in exposes a static isError — the mutation error
-    // branch is only rendered when it is already true, so set it up front
-    // (the onError dispatch below still runs for real through the mock).
+    // useMutation 替身暴露的是静态 isError：只有它为真时组件才渲染 mutation 错误分支，
+    // 所以必须提前置位（下面 onError 的派发仍会真实经过替身执行）。
     mocks.mutationState.isError = true;
     render(<ClassifiedConnections />);
-    // Deleted from the COLLAPSED row's trash icon: when the 409 lands, the
-    // row opens itself so the reference summary carried by the panel becomes
-    // visible instead of the failure staying silent.
+    // 从「收起状态」行的垃圾桶图标删除：409 返回后该行会自己展开，
+    // 让面板里的引用摘要显示出来，而不是把失败悄悄吞掉。
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsDelete" })[0]!);
     fireEvent.click(await screen.findByRole("button", { name: "t:confirmAction" }));
 
     await waitFor(() => {
       expect(screen.getByText("t:connectionsDeleteBlocked")).toBeVisible();
     });
-    // The 409 summary is rendered as named references, not a bare "in use".
+    // 409 摘要按具名引用渲染，而不是一句笼统的「占用中」。
     expect(screen.getByText("t:connectionRef_default_model：text")).toBeVisible();
     expect(screen.getByText("t:connectionRef_active_task：story_bible_generation")).toBeVisible();
   });
@@ -368,8 +354,7 @@ describe("expand, edit and delete (D-003/D-006)", () => {
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
 
-    // Every card row now carries its own enable checkbox in the row header;
-    // [0] is the first (configured) card's.
+    // 现在每张卡片的行头都带自己的启用勾选框；[0] 是第一张（已配置）卡片的。
     const toggle = screen.getAllByRole("checkbox")[0]!;
     fireEvent.click(toggle);
 
@@ -387,15 +372,14 @@ describe("add drawer (D-003, direct custom-endpoint form)", () => {
   it("opens the custom-endpoint form directly and saves a legal draft as DISABLED", async () => {
     const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
     render(<ClassifiedConnections />);
-    // Open from the VIDEO category — the drawer must inherit that context.
+    // 从视频分类打开：抽屉必须继承这个上下文。
     fireEvent.click(screen.getByRole("tab", { name: /t:connectionKind_video/ }));
     fireEvent.click(screen.getByRole("button", { name: "t:connectionsAdd" }));
 
     const drawer = screen.getByRole("dialog", { name: "t:connectionsDrawerTitle" });
 
-    // The drawer opens straight onto the form — no template-picker step. The
-    // protocol list is filtered by the video category and shows LOCALIZED
-    // protocol labels, never raw transport ids.
+    // 抽屉直接打开表单，没有模板选择这一步。协议列表按视频分类过滤，
+    // 显示的是本地化后的协议名，不是原始 transport id。
     const protocol = within(drawer).getByRole("combobox");
     expect(
       within(protocol).queryByRole("option", { name: "t:connectionsTransport_openai_compatible" }),
@@ -404,13 +388,11 @@ describe("add drawer (D-003, direct custom-endpoint form)", () => {
       within(protocol).getByRole("option", { name: "t:connectionsTransport_comfyui" }),
     ).toBeInTheDocument();
 
-    // Save is always clickable — an incomplete draft is answered by the
-    // bottom-right validation toast, not by a silently inert button.
+    // 保存始终可点：草稿不完整时由右下角校验提示作答，而不是把按钮变成哑的。
     const save = within(drawer).getByRole("button", { name: "t:connectionsSave" });
     expect(save).toBeEnabled();
 
-    // Target each field by its own label — a positional selector will happily
-    // fill the wrong box and still leave a "valid" draft.
+    // 按各自的 label 定位字段：用位置选择器会填错框，草稿看起来却依然「合法」。
     fireEvent.change(within(drawer).getByLabelText("t:connectionsDisplayName"), {
       target: { value: "新视频连接" },
     });
@@ -420,9 +402,8 @@ describe("add drawer (D-003, direct custom-endpoint form)", () => {
     fireEvent.change(within(drawer).getByLabelText("t:connectionsApiKey"), {
       target: { value: "new-secret" },
     });
-    // The model list is one single-line input per model: the first row is
-    // prefilled by the drawer, 添加模型 appends another row. Whitespace is
-    // trimmed and duplicates dropped on save.
+    // 模型列表是每个模型一个单行输入：第一行由抽屉预填，点「添加模型」再加一行。
+    // 保存时会去掉首尾空白并去重。
     const modelRow = (index: number) =>
       within(drawer).getAllByLabelText("t:connectionsManualModel")[index]!;
     fireEvent.change(modelRow(0), { target: { value: "  v1 " } });
@@ -439,7 +420,7 @@ describe("add drawer (D-003, direct custom-endpoint form)", () => {
         expect.objectContaining({ method: "POST" }),
       );
     });
-    // Several bare GETs hit the same path, so match the POST specifically.
+    // 多个裸 GET 会命中同一路径，所以要专门匹配 POST。
     const postCall = apiMock.mock.calls.find(
       ([path, init]) =>
         path === "/api/me/providers" &&
@@ -459,9 +440,8 @@ describe("add drawer (D-003, direct custom-endpoint form)", () => {
         };
       }
     ).json;
-    // Each field landed where it belongs, the category was inherited, model
-    // lines are trimmed and deduplicated, and the connection is saved DISABLED
-    // (no auto-test / auto-billing).
+    // 每个字段都落到该去的位置，分类被继承，模型行去掉空白并去重，
+    // 连接以「禁用」状态保存（不自动测试、不自动计费）。
     expect(body.definition.name).toBe("新视频连接");
     expect(body.definition.capabilities).toEqual(["video"]);
     expect(body.definition.models.map((model) => model.modelName)).toEqual(["v1", "v2"]);
@@ -478,22 +458,21 @@ describe("add drawer (D-003, direct custom-endpoint form)", () => {
     fireEvent.click(screen.getByRole("button", { name: "t:connectionsAdd" }));
 
     const drawer = screen.getByRole("dialog", { name: "t:connectionsDrawerTitle" });
-    // Everything empty → all four requirements are named in one toast.
+    // 全部为空：四条必填要求在同一条提示里点名。
     fireEvent.click(within(drawer).getByRole("button", { name: "t:connectionsSave" }));
 
     const toast = screen.getByRole("alert");
-    // The i18n stand-in keeps this one real literal (see the provider mock);
-    // the rest arrive as echoed keys.
+    // i18n 替身只让这一条保留真实文案（见 provider 的 mock），其余都回显 key。
     expect(toast.textContent).toContain("请填写显示名称。");
     expect(toast.textContent).toContain("t:connectionsDraftReason_base_url_required");
     expect(toast.textContent).toContain("t:connectionsDraftReason_api_key_required");
     expect(toast.textContent).toContain("t:connectionsDraftReason_model_required");
-    // The toast is the fade-out validation popup, not a failed-save notice.
+    // 这条提示是淡出的校验浮层，不是保存失败通知。
     expect(toast).toHaveClass("validation-toast");
-    // An invalid draft never reaches the API.
+    // 非法草稿不会发到 API。
     expect(apiMock).not.toHaveBeenCalledWith("/api/me/providers", expect.anything());
 
-    // Filling everything in and saving again dismisses the toast by sending.
+    // 补全后再保存，提示随请求发出而消失。
     fireEvent.change(within(drawer).getByLabelText("t:connectionsDisplayName"), {
       target: { value: "连接" },
     });
@@ -533,9 +512,9 @@ describe("add drawer (D-003, direct custom-endpoint form)", () => {
 });
 
 describe("manage panel credentials (URL/key form)", () => {
-  // A configured built-in preset declared with the usual baseUrl+apiKey inputs.
-  // It sorts first (configured before presets), so the first Manage button
-  // opens its expanded panel.
+  // 一个已配置的内置预设，按常见方式声明了 baseUrl + apiKey 两个输入。
+  // 它排在最前（已配置的排在内置项之前），所以第一个管理按钮打开的
+  // 就是它的展开面板。
   const builtinWithInputs = response({
     providers: [
       {
@@ -581,7 +560,7 @@ describe("manage panel credentials (URL/key form)", () => {
 
     const url = screen.getByLabelText("t:connectionsBaseUrl") as HTMLInputElement;
     const key = screen.getByLabelText("t:connectionsApiKey") as HTMLInputElement;
-    // The URL echoes verbatim; the saved key only ever shows the mask.
+    // URL 原样回显；已保存的密钥只显示掩码。
     expect(url.value).toBe("https://api.deepseek.test/v1");
     expect(key.value).toBe("•••");
 
@@ -605,9 +584,8 @@ describe("manage panel credentials (URL/key form)", () => {
   });
 
   it("hides a fixed (official-endpoint) base URL and never submits it", async () => {
-    // A cloud preset whose official endpoint ships with the definition: only
-    // the API key is user-facing, so the URL field must not render and the
-    // submission must not carry a stale or empty baseUrl.
+    // 官方端点随定义下发的云预设：只有 API key 面向用户，所以 URL 字段不得渲染，
+    // 提交里也不得带上过期或空的 baseUrl。
     const fixture = response({
       providers: [
         {
@@ -653,7 +631,7 @@ describe("manage panel credentials (URL/key form)", () => {
 });
 
 describe("custom connections: add models by hand, then test the link (D-003)", () => {
-  /** The screenshot's case: a hand-registered Volcengine Ark endpoint. */
+  /** 对应截图里的场景：手工注册的火山方舟（Volcengine Ark）接口。 */
   const personalFixture = () =>
     response({
       providers: [
@@ -748,10 +726,10 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
 
     expect(screen.getByRole("button", { name: "t:connectionsTest" })).toBeVisible();
     expect(screen.getByRole("button", { name: "t:connectionsAddModel" })).toBeVisible();
-    // The declared model is listed from the definition, not from a pull —
-    // the row shows the model id, exactly the string the endpoint expects.
+    // 声明的模型来自定义、不是来自拉取；行里显示模型 id，
+    // 也就是端点期望的那个字符串。
     expect(document.body.textContent).toContain("doubao-seed-1-6");
-    // The manual add form lives behind the 添加模型 button.
+    // 手工添加表单藏在「添加模型」按钮后面。
     fireEvent.click(screen.getByRole("button", { name: "t:connectionsAddModel" }));
     expect(screen.getByLabelText("t:connectionsManualModel")).toBeVisible();
     expect(screen.queryByRole("button", { name: /拉取模型/ })).not.toBeInTheDocument();
@@ -766,8 +744,7 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
 
     expect(screen.getByRole("button", { name: /拉取模型/ })).toBeVisible();
-    // A built-in row never grows the trash icon: on this tab's fixture only
-    // the one personal draft row carries one.
+    // 内置行永远不会有垃圾桶图标：这个分类的 fixture 里只有那一行个人草稿连接带。
     expect(screen.getAllByRole("button", { name: "t:connectionsDelete" })).toHaveLength(1);
   });
 
@@ -775,8 +752,8 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     const fixture = personalFixture();
     mocks.api.mockResolvedValue(fixture);
     mocks.queryState.data = fixture;
-    // A verdict comes back from POST …/test; the stand-in exposes it as the
-    // mutation's `data`, exactly like react-query would after the request.
+    // POST …/test 返回判定结果；替身把它作为 mutation 的 `data` 暴露出来，
+    // 和 react-query 请求结束后的行为一致。
     mocks.mutationState.data = { status: { state: "connected", detail: "200" } };
 
     render(<ClassifiedConnections />);
@@ -807,8 +784,7 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
       target: { value: "https://changed.example.test/v1" },
     });
 
-    // Testing the unsaved value would validate a connection that does not
-    // exist yet, so the button is blocked WITH a reason.
+    // 测未保存的值等于校验一个还不存在的连接，所以按钮被禁用，并且给出原因。
     expect(screen.getByRole("button", { name: "t:connectionsTest" })).toBeDisabled();
     expect(screen.getByText("t:connectionsSaveFirst")).toBeVisible();
   });
@@ -822,12 +798,11 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
 
-    // The manual add form opens from the 添加模型 button in the 模型列表 header.
+    // 手工添加表单从「模型列表」标题栏的「添加模型」按钮打开。
     fireEvent.click(screen.getByRole("button", { name: "t:connectionsAddModel" }));
     const idInput = screen.getByLabelText("t:connectionsManualModel") as HTMLInputElement;
     const confirmButton = screen.getByRole("button", { name: "t:connectionsModelConfirmAdd" });
-    // Nothing to add yet — the confirm button says so by being disabled, not
-    // by silently writing an empty model.
+    // 还没内容可加：确认按钮用禁用状态表达这一点，而不是悄悄写入一个空模型。
     expect(confirmButton).toBeDisabled();
 
     fireEvent.change(idInput, { target: { value: "  doubao-seed-1-6-flash  " } });
@@ -859,8 +834,8 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
         };
       }
     ).json;
-    // The edit names the revision it read (optimistic lock) and sends the FULL
-    // definition, with the id trimmed and the display name attached.
+    // 这次编辑带上它读到的 revision（乐观锁），并发送完整定义：
+    // id 去掉首尾空白，显示名一并附上。
     expect(body.expectedRevision).toBe(1);
     expect(body.definition.capabilities).toEqual(["text"]);
     expect(body.definition.transport).toBe("openai_compatible");
@@ -927,8 +902,8 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
 
-    // An empty whitelist means "all enabled", and with one declared model the
-    // switch cannot go off — an empty list would flip the meaning back.
+    // 空白名单表示「全部启用」；只声明了一个模型时这个开关不能关：
+    // 一旦写成空列表，语义就反过来了。
     expect(
       screen.getByRole("switch", { name: "t:connectionsModelDisable doubao-seed-1-6" }),
     ).toBeDisabled();
@@ -988,11 +963,11 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
 
-    // The whitelisted model is the only one enabled, so ITS switch is blocked…
+    // 白名单里的模型是唯一启用的，所以它自己的开关被禁用……
     expect(
       screen.getByRole("switch", { name: "t:connectionsModelDisable doubao-seed-1-6" }),
     ).toBeDisabled();
-    // …and the unlisted model's switch turns it on by writing the whitelist.
+    // ……而白名单外的模型，打开它就是改写白名单。
     fireEvent.click(
       screen.getByRole("switch", { name: "t:connectionsModelEnable doubao-seed-1-6-flash" }),
     );
@@ -1008,7 +983,7 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
         path === "/api/me/providers/personal_a" &&
         (init as { method?: string } | undefined)?.method === "PUT",
     );
-    // No definition rides along — a pure connection change needs no revision.
+    // 不附带定义：只改连接状态，不需要 revision。
     expect(putCall?.[1] as { json: unknown }).toMatchObject({
       json: { enabledModels: ["doubao-seed-1-6", "doubao-seed-1-6-flash"] },
     });
@@ -1046,7 +1021,7 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
       }
     ).json;
     expect(body.expectedRevision).toBe(1);
-    // The rename keeps the display name and stays inside the full definition.
+    // 重命名保留显示名，并且仍然装在整个定义里提交。
     expect(body.definition.models).toEqual([
       { kind: "text", modelName: "doubao-seed-2-0", name: "Doubao Seed" },
     ]);

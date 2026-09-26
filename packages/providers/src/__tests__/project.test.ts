@@ -1,3 +1,14 @@
+/**
+ * 意图 → provider payload 投影、适配度评估与候选排序的守护（`project`、`evaluateFit`、
+ * `rankCandidates`、`readResult`）。
+ *
+ * 守护的契约：角色到字段的映射与数量上限按契约裁剪；用户请求是上限，按用户收窄记为
+ * honored、不记 lossy coercion；不支持的值吸附到最近的合法值（画幅取最接近的那个，而不是
+ * 列表第一个）；适配度分 cannot / can / preferred 三档——必需槽缺失、请求语音但模型没音频、
+ * 跨风格族一律 cannot，丢掉用户素材只能算 can；排序先看风格族再看质量先验；`readResult`
+ * 对未知状态按 running 处理，不猜终态。
+ * fixture 的契约对象按真实 provider 行为手写，`a.png`、`realpeople_modern_city` 等是固定值。
+ */
 import {
   type GenerationCandidate,
   GenerationCandidateSchema,
@@ -12,7 +23,7 @@ import { inputContractFromModel } from "../contractFromModel.js";
 import { evaluateFit, rankCandidates } from "../fit.js";
 import { project, readResult } from "../project.js";
 
-/* ── contract fixtures mirroring real provider behaviours ──────────────── */
+// ── 契约 fixture：照真实 provider 行为手写 ───────────────────────────────────────────
 
 const seedanceMultiImage: InputContract = InputContractSchema.parse({
   kind: "video",
@@ -45,7 +56,7 @@ function intent(over: Partial<GenerationIntent> = {}): GenerationIntent {
   return GenerationIntentSchema.parse({ modality: "video", content: { text: "a shot" }, ...over });
 }
 
-/* ── projection: role → field mapping & cardinality ───────────────────── */
+// ── 投影：角色 → 字段映射与数量上限 ──────────────────────────────────────────────────────
 
 describe("project — payload shaping (parity with reference impl)", () => {
   it("multi-image: maps identity refs to images[], honours audio opt-in", () => {
@@ -86,7 +97,7 @@ describe("project — payload shaping (parity with reference impl)", () => {
   });
 });
 
-/* ── the user-request ceiling: never up-fill, never over-use ──────────── */
+// ── 用户请求是上限：不补足、不超额 ────────────────────────────────────────────────────────
 
 describe("project — user request is a ceiling", () => {
   it("uses ONE image when the user asked for one, even though the api takes four", () => {
@@ -99,16 +110,16 @@ describe("project — user request is a ceiling", () => {
         ],
         request: { maxByRole: { identity_ref: 1 }, wantsVoice: false, wantsNativeAudio: false },
       }),
-      seedanceMultiImage, // capacity 4
+      seedanceMultiImage, // 该契约最多收 4 张
     );
     expect(r.payload.images).toEqual(["a.png"]);
-    // narrowing by USER request is "honored", not a lossy coercion
+    // 按用户请求收窄记为 honored，不算有损 coercion
     expect(r.honored.join()).toMatch(/per user request/);
     expect(r.coercions).toEqual([]);
   });
 });
 
-/* ── coupled duration/resolution + aspect snapping ────────────────────── */
+// ── 时长与分辨率联动，以及画幅吸附 ────────────────────────────────────────────────────────
 
 describe("project — aspect snapping", () => {
   const imageWithAspects: InputContract = InputContractSchema.parse({
@@ -137,15 +148,15 @@ describe("project — value snapping", () => {
         durationSec: 7,
         resolution: "1080p",
       }),
-      wanReference, // 1080p allows [2,4,5,8,10]
+      wanReference, // 1080p 允许的时长集是 [2,4,5,8,10]
     );
     expect(r.payload.resolution).toBe("1080p");
-    expect(r.payload.duration).toBe(8); // 7 → nearest valid
+    expect(r.payload.duration).toBe(8); // 7 吸附到最近的合法值 8
     expect(r.coercions.join()).toMatch(/duration 7s not available/);
   });
 });
 
-/* ── three-tier usability ─────────────────────────────────────────────── */
+// ── 三档可用性：cannot / can / preferred ─────────────────────────────────────────
 
 describe("evaluateFit — cannot / can / preferred", () => {
   const candidate = (over: Partial<GenerationCandidate>): GenerationCandidate =>
@@ -177,7 +188,7 @@ describe("evaluateFit — cannot / can / preferred", () => {
       intent({
         material: [
           { role: "identity_ref", value: "a.png" },
-          { role: "audio_follow", value: "snd.mp3" }, // no slot for it → dropped
+          { role: "audio_follow", value: "snd.mp3" }, // 没有对应槽位，会被丢掉
         ],
       }),
       candidate({}),
@@ -220,7 +231,7 @@ describe("evaluateFit — cannot / can / preferred", () => {
   });
 });
 
-/* ── ranking: style + quality decide between capable targets ──────────── */
+// ── 排序：在都能用的目标之间由风格与质量决定 ───────────────────────────────────────────────────
 
 describe("rankCandidates — multi-scenario style & quality", () => {
   const mk = (id: string, styles: { domain: string; strength: number }[]): GenerationCandidate =>
@@ -256,15 +267,15 @@ describe("rankCandidates — multi-scenario style & quality", () => {
       styleTarget: { domain: "2d_flat_design", descriptors: [] },
     });
     const ranking = rankCandidates(flat2d, [
-      mk("anime", [{ domain: "2d_90s_japanese_anime", strength: 0.95 }]), // same family, fallback
-      mk("flat", [{ domain: "2d_flat_design", strength: 0.7 }]), // exact, lower quality
+      mk("anime", [{ domain: "2d_90s_japanese_anime", strength: 0.95 }]), // 同族回退项
+      mk("flat", [{ domain: "2d_flat_design", strength: 0.7 }]), // 精确匹配，但质量分更低
     ]);
-    // exact match outranks a higher-quality same-family fallback
+    // 精确匹配胜过质量更高但只是同族的回退项
     expect(ranking.best?.candidate.ref.providerId).toBe("flat");
   });
 });
 
-/* ── contracts derived from builtin ModelDefs reproduce worker payloads ── */
+// ── 由内置 ModelDef 推出的契约要复现 worker 的 payload ─────────────────────────────────
 
 describe("inputContractFromModel — parity with worker payloads", () => {
   it("image model: maps refs to images[], keeps prompt (old image payload shape)", () => {
@@ -297,7 +308,7 @@ describe("inputContractFromModel — parity with worker payloads", () => {
       }),
       inputContractFromModel(ff),
     );
-    expect(r.payload.images).toEqual(["first.png"]); // capability-correct: was 2, now 1
+    expect(r.payload.images).toEqual(["first.png"]); // 按能力裁剪：原来给 2 张，现在只留 1 张
     expect(r.payload.duration).toBe(5);
   });
 
@@ -335,7 +346,7 @@ describe("inputContractFromModel — parity with worker payloads", () => {
   });
 });
 
-/* ── declarative output reading ───────────────────────────────────────── */
+// ── 声明式读取输出 ────────────────────────────────────────────────────────────────
 
 describe("readResult — tolerant, contract-driven", () => {
   const oc = {

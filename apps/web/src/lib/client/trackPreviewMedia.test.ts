@@ -1,9 +1,18 @@
+/**
+ * 视频轨预览媒体的分支判定（取用图还是静帧、视频还是图片）与制作页行接线的 tripwire。
+ *
+ * 为什么用源码断言而不是运行时断言：第二条 describe 守的是「生产页用同一次判定喂
+ * src/kind/state 与点开放大入口」这类跨文件接线；整页渲染要准备查询、i18n、媒体 mock 一大套，
+ * 源码断言能直接点名漏接的 prop。
+ *
+ * 契约来源：docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md 的分支表第 9、10 行
+ * （失败轨不得显示可点开的误导图片）。
+ */
+
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { trackPreviewMedia } from "./trackPreviewMedia";
-
-/* Branch table rows 9-10 of docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md. */
 
 const productionSource = readFileSync(
   fileURLToPath(new URL("../../app/p/[projectId]/production/page.tsx", import.meta.url)),
@@ -63,8 +72,7 @@ describe("production track row wiring (source tripwire)", () => {
     expect(productionSource).toContain("src={previewMedia.src}");
     expect(productionSource).toContain("kind={previewMedia.kind}");
     expect(productionSource).toContain("state={previewMedia.state}");
-    // the enlarge-on-click entry follows the same src, so a failed track has
-    // no misleading picture to open
+    // 点开放大的入口跟着同一个 src：失败轨没有可打开的误导性图片。
     expect(productionSource).toContain("previewMedia.src\n                    ? () =>");
   });
 });

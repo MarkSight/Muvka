@@ -1,3 +1,13 @@
+/**
+ * 卖点列表：展示抽取出的核心卖点、目标人群与情感诉求，按优先级排序。
+ *
+ * UI owner：广告脚本页的「卖点」页签（`app/p/[projectId]/script/page.tsx`）。
+ * 数据来源：只读 `/api/projects/<项目 id>/workspaces/selling_points/versions`，取响应里的
+ * `sellingPoints`；字段缺失按空列表处理，请求失败与真的没有卖点都落成同一个空态。
+ * 渲染状态：loading、empty（带抽取入口）、列表三态；没有单独的错误态。
+ * 空态动作：抽取按钮派 `skeleton` 创意文档任务，任务完成后由项目变更事件驱动本页重取。
+ * 响应式：单列列表，不做断点分叉；无动画。
+ */
 "use client";
 
 import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
@@ -7,6 +17,7 @@ import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
 import { Target } from "lucide-react";
 
+/** 一条卖点；`priority` 是排序权重，越小越靠前（组件内升序排）。 */
 interface SellingPoint {
   id: string;
   title: string;
@@ -17,10 +28,7 @@ interface SellingPoint {
   state: string;
 }
 
-/**
- * Selling points panel — AI-extracted core selling points with audience
- * insights and emotional appeal annotations. Supports priority ordering.
- */
+/** 卖点列表；`projectId` 参与查询键，切项目即换缓存。 */
 export function SellingPointsPanel({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const data = useQuery({
@@ -31,6 +39,7 @@ export function SellingPointsPanel({ projectId }: { projectId: string }) {
       ),
   });
 
+  // 序号按排序后的位置生成（1 起），不是 priority 本身——priority 可以是任意整数。
   const items = (data.data?.sellingPoints ?? []).sort((a, b) => a.priority - b.priority);
 
   return (

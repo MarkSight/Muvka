@@ -1,40 +1,45 @@
 /**
- * T-E01-F02-002: Single authoritative current-user owner (D-005/D-006/D-016).
+ * 当前用户的客户端唯一 owner：`["me"]` 一个缓存键加完整的 `CurrentUserDto`。
  *
- * All consumers MUST query the current user through this module's query key
- * `["me"]` and `CurrentUserDto`. Old narrow inline `me` types are being
- * replaced by D-016 consolidation.
+ * 数据通道：`GET /api/auth/me` → `currentUserQueryOptions` → `useCurrentUser`；消费方一律走这个 owner，
+ * 页面里不得再写一份 `["me"]` 或自己的窄类型。身份变化只经下面的两个失效函数，不要 clear 整份缓存。
+ * 不变量：
+ *   1. 401（匿名或会话过期）解析成 `{ user: null }` 而不是抛错，界面按未登录渲染；
+ *   2. 其他非 2xx 抛 `me_failed_<status>`，交给 react-query 的 error 态。
+ * @see docs/designs/2026-09-13-首页规范与owner回归.md（D-005 当前用户单一 owner、D-006 账户区行为）
  */
 
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 
 /**
- * CurrentUserDto — complete user profile from /api/auth/me.
+ * `/api/auth/me` 的完整用户资料。
  *
- * Covers every field consumed across the app: homepage (id/name), project page
- * (id/name), settings (id/name/locale/role), usage (role), and admin preview
- * (canPreview/preview).
+ * 覆盖全应用消费到的字段，不再按页面切窄类型：首页与项目页用 `id`/`name`，设置页加 `locale`/`role`，
+ * 用量页用 `role`，管理预览用 `canPreview`/`preview`。
  */
 export interface CurrentUserDto {
   id: string;
   name: string;
+  /** 界面语言；字典只支持 `en`/`zh`/`ja`，其他值按英文渲染。 */
   locale: string;
+  /** 角色名，权限判断的取值来源。 */
   role: string;
+  /** 是否有权切换管理预览。 */
   canPreview: boolean;
+  /** 当前是否处于管理预览态。 */
   preview: boolean;
 }
 
-/** Shape returned by /api/auth/me. */
+/** `/api/auth/me` 的响应体；`user` 为 null 表示当前没有登录用户。 */
 export interface CurrentUserResponse {
   user: CurrentUserDto | null;
 }
 
 /**
- * Query options factory for the current user.
+ * 当前用户的查询选项工厂。
  *
- * Unique query key `["me"]` ensures a single cache entry shared by every
- * consumer. When the server returns 401 (anonymous / expired session) the
- * query resolves to `{ user: null }` instead of throwing.
+ * 唯一键 `["me"]`，全应用共用一份缓存。401 解析成 `{ user: null }`（匿名是正常结果，不是错误）；
+ * 其余非 2xx 抛错。
  */
 export function currentUserQueryOptions(): {
   queryKey: string[];
@@ -51,47 +56,29 @@ export function currentUserQueryOptions(): {
   };
 }
 
-/**
- * React hook — convenience wrapper over `currentUserQueryOptions()`.
- *
- * Usage:
- * ```tsx
- * const { data, isLoading, error } = useCurrentUser();
- * ```
- */
+/** React hook：{@link currentUserQueryOptions} 的薄封装。 */
 export function useCurrentUser() {
   return useQuery(currentUserQueryOptions());
 }
 
 /**
- * Remove the cached `["me"]` entry without refetching it.
+ * 从缓存里删掉 `["me"]`，不触发重新请求。
  *
- * Call this after:
- * - Logout (D-006): clears the stale user snapshot so the login page shows
- *   the anonymous state immediately.
- * - Password change: the session token is re-issued.
- * - ID token refresh: the user profile may have changed.
- *
- * For an in-place identity change that must also refresh dependent queries
- * (the admin preview toggle), use `resetIdentityScopedCaches` instead.
+ * 用在要立刻回到匿名态的场合：退出登录（D-006，登录页马上显示未登录）、改密码、会话 token 重签、
+ * ID token 刷新。身份原地切换（管理预览开关等）要用 {@link resetIdentityScopedCaches}。
  */
 export function clearCurrentUserCache(queryClient: QueryClient): void {
   queryClient.removeQueries({ queryKey: ["me"] });
 }
 
 /**
- * Preview-toggle invalidation protocol (D-005/F-006).
+ * 身份相关的缓存失效协议（D-005/F-006）：切换管理预览一类会改服务端投影的操作后，重建用户作用域读模型。
  *
- * Switching the admin preview — and any other identity-wide change — re-projects
- * the server-side user (role, preview) and therefore every user-scoped read
- * model. Consumers must go through this owner instead of `queryClient.clear()`
- * plus `window.location.reload()`:
- *
- * - the identity entry is RESET, so a stale role/preview can never be read and
- *   the active identity observer refetches in place;
- * - every other cached query is invalidated, so mounted user-scoped queries
- *   (projects, sessions, usage, …) refetch with the new projection while
- *   keeping their last data visible.
+ * 消费方走这里，而不是 `queryClient.clear()` 加整页刷新：
+ *   - `["me"]` 用 reset 而不是 invalidate——旧角色/预览态不可能再被读到，正在观察身份的组件原地重取；
+ *   - 其余已缓存查询全部 invalidate——挂载中的用户作用域查询（项目、会话、用量…）按新投影重取，
+ *     重取期间保留上一次数据，界面不闪白。
+ * 返回的 promise 在两个动作都结束后 resolve。
  */
 export function resetIdentityScopedCaches(queryClient: QueryClient): Promise<void> {
   const identity = queryClient.resetQueries({ queryKey: ["me"] });

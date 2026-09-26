@@ -106,7 +106,7 @@ describe("CreationSessionRail", () => {
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('aria-label="Rename session"');
     expect(html).toContain('aria-label="Delete session"');
-    // Every interactive affordance is a genuine button element.
+    // 每个可交互入口都是真实的 `button` 元素。
     expect((html.match(/<button /g) ?? []).length).toBeGreaterThanOrEqual(5);
   });
 
@@ -164,7 +164,7 @@ describe("CreationSessionRail", () => {
     expect(html).toContain("Delete this session?");
     expect(html).toContain('aria-label="Delete session"');
     expect(html).toContain('aria-label="Cancel"');
-    // The pending row is replaced by the confirm copy; other rows keep rendering.
+    // 待删除行被确认文案替换，其他行照常渲染。
     expect(html).not.toContain("Pending");
     expect(html).toContain("Other");
   });
@@ -186,9 +186,7 @@ describe("CreationSessionRail", () => {
     expect(html).toContain("text-zinc-400");
   });
 
-  // ---------------------------------------------------------------------------
-  // D-012 查询状态契约：父容器传入 pending/error/empty/cached-stale
-  // ---------------------------------------------------------------------------
+  // ── D-012 查询状态契约：父容器传入 pending/error/empty/cached-stale ────────────────
 
   it("D-012 读取失败且无会话：错误+重试替代『无会话』空态", () => {
     const onRetryLoad = vi.fn();

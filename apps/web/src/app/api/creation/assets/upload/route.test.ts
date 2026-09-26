@@ -29,6 +29,7 @@ vi.mock("@/lib/server/storage", () => ({
 const { POST } = await import("./route");
 const { matchesDeclaredMediaType } = await import("@/lib/server/mediaSignature");
 
+/** 造一个 multipart 上传请求：`files` 全部挂到 `files` 字段，`fields` 是作用域等文本字段。 */
 function uploadRequest(files: File[], fields: Record<string, string> = {}): Request {
   const form = new FormData();
   for (const [key, value] of Object.entries(fields)) form.set(key, value);
@@ -43,6 +44,8 @@ function bytesFile(bytes: number[], name: string, type: string): File {
   return new File([new Uint8Array(bytes)], name, { type });
 }
 
+// 三种容器的魔数前缀，够 `matchesDeclaredMediaType` 认出类型即可：
+// PNG 的 8 字节签名、MP4 的 `ftyp` + `isom` box、MP3 的 `ID3` 标签头。
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const MP4 = [0, 0, 0, 20, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d];
 const MP3 = [0x49, 0x44, 0x33, 4, 0, 0];
@@ -51,6 +54,7 @@ describe("POST /api/creation/assets/upload", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.currentUserId.mockResolvedValue("usr_1");
+    // route 只把 `db` 当不透明句柄往下传，所以这里给个标记对象就够，不需要真库。
     mocks.serverContext.mockReturnValue({ db: { marker: "db" } });
     mocks.resolveCreationScope.mockReturnValue({
       ok: true,
@@ -84,15 +88,18 @@ describe("POST /api/creation/assets/upload", () => {
     expect(body.versions.map((item) => item.mediaKind)).toEqual(["image", "video", "audio"]);
     expect(mocks.materializeMediaVersion).toHaveBeenCalledTimes(3);
     expect(mocks.ensureScopeMembership).toHaveBeenCalledTimes(3);
-    // 20260925 反馈: the @ reference menu shows the original file name, so the
-    // upload must persist it as the version's displayName.
+    // 20260925 反馈：`@` 引用菜单要显示原始文件名，所以上传必须把它落到版本的 displayName 上。
     expect(mocks.materializeMediaVersion.mock.calls[0]?.[1]).toMatchObject({
       displayName: "photo.png",
     });
   });
 
   it("regression: chunked multipart stops at the total budget (2026-09-21)", async () => {
-    // docs/fixlog/2026-09-21-eight-fixes.md; reuse chunks, do not allocate a giant file.
+    // 原始失败见 docs/fixlog/2026-09-21-eight-fixes.md（F2/F5）：旧实现先 `request.formData()`
+    // 解析全文、超限后还继续排空攻击者的流等 EOF，等于把整份正文收下。契约是读到总量预算立即
+    // 停并回 413 `payload_too_large`，一个字节都不落盘。
+    // 用同一个 1 MiB 缓冲反复投喂 514 片（514 MiB > 512 MiB 的 `MAX_GENERATED_MEDIA_BYTES`），
+    // 既不分配巨型 body，也不需要 `content-length` 这条快速路径。
     const chunk = new Uint8Array(1024 * 1024);
     let pulls = 0;
     const input = new Request("http://localhost/api/creation/assets/upload", {
@@ -172,8 +179,9 @@ describe("POST /api/creation/assets/upload", () => {
     form.append("files", oversized);
     form.append("files", bytesFile(PNG, "../escape.png", "image/png"));
 
-    // Preserve the size override at the parser boundary, after bounded reading.
-    // Native multipart parsing would recompute size from serialized bytes.
+    // 先用一个正常请求过有界读取那一关，再在解析边界把 `formData()` 换成预置表单：
+    // 原生 multipart 解析会按序列化字节重算 size，`oversized` 上改写的 size 会被抹掉，
+    // 只有在这条边界替换才能保住「单文件超限」这个夹具条件。
     const request = uploadRequest([bytesFile(PNG, "placeholder.png", "image/png")]);
     vi.spyOn(Response.prototype, "formData").mockResolvedValueOnce(form);
 
@@ -190,6 +198,7 @@ describe("POST /api/creation/assets/upload", () => {
   });
 
   it("deduplicates immutable versions and discards the redundant staged object", async () => {
+    // 版本不可变：内容相同就复用既有行（`reused: true`），这次暂存的对象是冗余的，必须清掉。
     mocks.materializeMediaVersion.mockReturnValue({ id: "mdv_existing", reused: true });
 
     const body = (await (
@@ -212,6 +221,8 @@ describe("POST /api/creation/assets/upload", () => {
   });
 
   it("keeps bytes owned by a materialized version when membership creation fails", async () => {
+    // 与上一个用例相反：版本行已落库、字节已归它所有，挂作用域失败时不能删字节，
+    // 否则会留下一个指向不存在文件的版本。失败只报 `storage_error` 给这一个文件。
     mocks.ensureScopeMembership.mockReturnValue({ ok: false, kind: "scope_not_found" });
 
     const body = (await (

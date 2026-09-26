@@ -1,3 +1,13 @@
+/**
+ * `llm.ts` 的模型解析、技能上传准备与响应性能字段的契约测试。
+ *
+ * 为什么有一条源码文本断言：`response.performance` 的装配是私有实现细节，行为级断言要跑到真实 provider 流
+ * 才能观察到；这里改为要求 `llm.ts` 源码里保留 `response.performance = mergePerformance`、
+ * `function mergePerformance`、`timeToFirstOutputMs: timing.timeToFirstOutputMs`
+ * 与 `LlmResponsePerformance`，防止重构时把字段装配整个删掉。
+ * 行为级覆盖在会话级测试（断言 performance 进入 usage SessionEvent）。
+ * 来源：docs/designs/2026-07-05-ai-sdk-7-lifecycle-audit-contract-design.md。
+ */
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -198,8 +208,7 @@ describe("prepareProviderSkillUploadOptions", () => {
       lastTestAt: null,
       lastTestOk: null,
     };
-    // provider_skill_references.configId is a real FK — back the fixture
-    // with an actual provider_configs row.
+    // `provider_skill_references.configId` 是真外键，fixture 要配一行真实的 `provider_configs`。
     db.insert(providerConfigs).values(providerConfig).run();
 
     const prepared = await prepareProviderSkillUploadOptions(
@@ -338,19 +347,17 @@ describe("lifecycle performance collector", () => {
 describe("A1: response.performance aggregation", () => {
   it("LlmResponse exposes optional performance field with step/tool/timeToFirstOutput timings", async () => {
     const { buildRecordingLlmClient } = await import("./llm");
-    // Source-level structural check: the mergePerformance helper must combine
-    // lifecycle + local timing into the response.performance field.
+    // 源码结构断言：`mergePerformance` 必须把生命周期计时与本地计时合成到 `response.performance`。
     const source = await import("node:fs/promises").then((fs) =>
       fs.readFile(new URL("./llm.ts", import.meta.url), "utf8"),
     );
     expect(source).toContain("response.performance = mergePerformance");
     expect(source).toContain("function mergePerformance");
     expect(source).toContain("timeToFirstOutputMs: timing.timeToFirstOutputMs");
-    // The type must be exported so callers (agent session) can read it.
+    // 类型必须导出，调用方（Agent 会话）才能读到。
     expect(source).toContain("LlmResponsePerformance");
-    // Smoke: buildRecordingLlmClient is callable (full integration is covered
-    // by session-level tests that assert the performance propagates to the
-    // usage SessionEvent).
+    // 冒烟：`buildRecordingLlmClient` 可调用；完整链路由会话级测试覆盖
+    // （断言 performance 传到 usage SessionEvent）。
     expect(typeof buildRecordingLlmClient).toBe("function");
   });
 });

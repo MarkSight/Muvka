@@ -1,23 +1,43 @@
 "use client";
 
+/**
+ * 片段计划表：每条配方一张卡，直接编辑标题、叙事 / 场景风格、钩子、时长、画幅与人物 / 场景选材。
+ *
+ * 数据通道：受控组件——`rows`、`assets` 与三组候选项都由 `PromoPlanningFlow` 传入，改动经 `onChange`
+ * 一次性交回整份 `rows`，由父级保存；本组件不发请求、不落库。
+ * 字段单位：`durationSec` 是秒，输入下限 1；`aspects` 取值域是 16:9 / 9:16 / 1:1 / 4:3 / 3:4。
+ * 边界：配方结构校验在父级完成，这里只编辑已经通过校验的行。
+ * 不变量：被 `apps/web/src/lib/i18n/dictionaries.test.ts` 与
+ * `apps/web/src/lib/server/promoLiteralBoundaries.test.ts` 按源码文本扫描：源码里不得出现硬编码中文文案，
+ * 也不得用中文展示名做相等比较。
+ */
+
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { ClipBrief } from "@markartland/shared";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useMemo, useState } from "react";
 
+/** 选材面板里的一个资产候选项；`thumbnailUrl` 为 null 时用名称首字占位。 */
 export interface ClipPlanAssetOption {
   id: string;
   name: string;
+  /** 原始资产类型（character / scene 等）；只用于筛选，不本地化。 */
   type: string;
   thumbnailUrl?: string | null;
 }
 
+/** 下拉里的一个选项；`id` 是写回配方的值，`label` 是展示。 */
 export interface ClipPlanOption {
   id: string;
   label: string;
 }
 
+/**
+ * 按类型与关键词筛资产：类型是原始值精确匹配，关键词对 id 与名称做大小写不敏感的子串匹配。
+ *
+ * 关键词去空白后为空时只按类型筛。
+ */
 export function filterClipPlanAssets(
   assets: readonly ClipPlanAssetOption[],
   query: string,
@@ -34,6 +54,12 @@ export function filterClipPlanAssets(
   });
 }
 
+/**
+ * 把候选切成一页，并把请求页码夹回合法区间。
+ *
+ * 返回的 `page` 是夹取后的页码（1..totalPages），调用方要用它而不是传入的 `requestedPage`；空列表算 1 页，
+ * `pageSize` 小于 1 时按 1 处理。
+ */
 export function paginateClipPlanAssets(
   assets: readonly ClipPlanAssetOption[],
   requestedPage: number,
@@ -52,12 +78,19 @@ export function paginateClipPlanAssets(
   return { items: assets.slice(start, start + safePageSize), page, total, totalPages };
 }
 
+/** 选中集合里加 / 去一个 id；返回新数组，不改入参。 */
 function toggleId(selected: readonly string[], id: string): string[] {
   return selected.includes(id)
     ? selected.filter((selectedId) => selectedId !== id)
     : [...selected, id];
 }
 
+/**
+ * 一个多选面板：搜索框 + 分页网格，人物与场景各用一份实例。
+ *
+ * `assetType` 是原始资产类型（character / scene），只用于筛选、不本地化；搜索词变化会把页码重置回 1，
+ * 避免停在一个已经不存在的页上。
+ */
 function AssetMultiSelect({
   label,
   assetType,
@@ -66,7 +99,7 @@ function AssetMultiSelect({
   onChange,
 }: {
   label: string;
-  /** raw asset type used for filtering ("character" / "scene"); never localized */
+  /** 原始资产类型（character / scene），只用于筛选、不本地化。 */
   assetType: string;
   assets: readonly ClipPlanAssetOption[];
   selectedIds: readonly string[];
@@ -79,6 +112,7 @@ function AssetMultiSelect({
     () => filterClipPlanAssets(assets, query, assetType),
     [assets, assetType, query],
   );
+  // 每页 24 项：网格在两列 / 三列下的固定档位
   const paged = useMemo(() => paginateClipPlanAssets(filtered, page, 24), [filtered, page]);
 
   return (
@@ -158,6 +192,12 @@ function AssetMultiSelect({
   );
 }
 
+/**
+ * 渲染片段计划表：每条配方一张可编辑卡。
+ *
+ * `onChange` 收到替换了被改行的新数组（其他行保持原对象引用），父级按这份完整 `rows` 做版本化保存；
+ * 画幅复选框固定为 `ClipBrief` 的五个取值。`rows` 为空时只输出空容器，空态由父级决定。
+ */
 export function ClipPlanTable({
   rows,
   assets,
@@ -174,6 +214,7 @@ export function ClipPlanTable({
   onChange: (rows: ClipBrief[]) => void;
 }) {
   const { t } = useI18n();
+  // 单行改动也整份回传：父级保存的就是完整 rows，不需要 diff
   const updateRow = (index: number, patch: Partial<ClipBrief>) => {
     onChange(rows.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)));
   };
@@ -255,6 +296,7 @@ export function ClipPlanTable({
               {t.clipPlanDurationUnit}
             </label>
             <span>{t.clipPlanColAspects}</span>
+            {/* 画幅取值域固定为 ClipBrief.aspects 的五项，不由服务端下发 */}
             {["16:9", "9:16", "1:1", "4:3", "3:4"].map((aspect) => (
               <label key={aspect} className="flex items-center gap-1">
                 <input

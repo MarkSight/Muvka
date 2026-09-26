@@ -2,9 +2,7 @@ import type { BudgetView, CreativePlan, QualityEvidence } from "@markartland/sha
 import { describe, expect, it } from "vitest";
 import { proposeRepair } from "./productionRepairPlanner";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
+// ── 夹具 ─────────────────────────────────────────────────────────────────────
 
 function makePlan(overrides?: Partial<CreativePlan>): CreativePlan {
   return {
@@ -50,6 +48,7 @@ function makePlan(overrides?: Partial<CreativePlan>): CreativePlan {
   } as unknown as CreativePlan;
 }
 
+/** 预算视图；金额单位是货币最小单位（CNY 分），默认授权 100000 分 = 1000 元。 */
 function makeBudgetView(overrides?: Partial<BudgetView>): BudgetView {
   return {
     currency: "CNY",
@@ -62,6 +61,7 @@ function makeBudgetView(overrides?: Partial<BudgetView>): BudgetView {
   };
 }
 
+/** 一条质量证据；`evidenceId` 只用 `Date.now()` 保证唯一，断言不依赖它的取值。 */
 function makeEvidence(overrides?: Partial<QualityEvidence>): QualityEvidence {
   return {
     evidenceId: `ev_${Date.now()}`,
@@ -81,9 +81,7 @@ function makeEvidence(overrides?: Partial<QualityEvidence>): QualityEvidence {
   } satisfies QualityEvidence;
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+// ── 测试 ─────────────────────────────────────────────────────────────────────
 
 describe("proposeRepair", () => {
   it("should reject empty evidence list", () => {
@@ -153,7 +151,7 @@ describe("proposeRepair", () => {
       expect(
         result.value.proposedChanges.some((c) => c.target === "timeline" && c.field === "overlays"),
       ).toBe(true);
-      // Budget should be within authorization for CTA-only change
+      // 只改 CTA 覆盖层，不重生成视频，预算必须落在已授权范围内
       expect(result.value.budget.status).toBe("within_authorization");
     }
   });
@@ -236,9 +234,9 @@ describe("proposeRepair", () => {
     const result = proposeRepair(evidence, plan, budget);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      // Identity fail should propose anchor fix
+      // identity 判定 fail 要提出锚点修复
       expect(result.value.proposedChanges.some((c) => c.target === "anchor")).toBe(true);
-      // Regeneration mode should be "reference" (targeted)
+      // 重生成模式取 `reference`：只换参考图重生，不做全量重生成
       expect(result.value.regeneration.mode).toBe("reference");
       expect(result.value.regeneration.needed).toBe(true);
     }
@@ -363,7 +361,7 @@ describe("proposeRepair", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.evidenceIds).toHaveLength(2);
-      // Should have distinct proposed changes
+      // 两条证据合并后仍至少提出一条修复项
       expect(result.value.proposedChanges.length).toBeGreaterThanOrEqual(1);
     }
   });

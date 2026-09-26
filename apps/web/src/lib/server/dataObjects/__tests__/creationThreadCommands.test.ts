@@ -38,6 +38,7 @@ const DRIZZLE_DIR = fileURLToPath(
   new URL("../../../../../../../packages/db/drizzle", import.meta.url),
 );
 
+/** 固定基准时间（2023-11-14T22:13:20Z），用例不依赖系统时钟，排序断言才稳定。 */
 const T0 = 1_700_000_000_000;
 
 function makeDb(): MarkArtLandDb {
@@ -198,7 +199,7 @@ describe("creation scope/thread commands (T019)", () => {
     if (auto.ok) expect(auto.value.title).toBe("auto title candidate");
     const renamed = patchCreationThread(db, "usr_1", thread.value.id, { title: "my own title" });
     if (renamed.ok) expect(renamed.value.titleSource).toBe("user");
-    // Auto titling must never overwrite a user title.
+    // 自动命名不得覆盖用户手动改过的标题。
     touchThreadOnSubmission(db, thread.value.id, "later prompt", T0 + 2);
     const after = getCreationThreadForUser(db, "usr_1", thread.value.id);
     if (after.ok) expect(after.value.title).toBe("my own title");
@@ -206,27 +207,26 @@ describe("creation scope/thread commands (T019)", () => {
     expect(deleted.ok).toBe(true);
     const list = listCreationThreads(db, { userId: "usr_1", limit: 10 });
     if (list.ok) expect(list.value.items).toHaveLength(0);
-    // Cross-user reads collapse to not-found.
+    // 读别的用户的会话一律按不存在处理，不泄露存在性。
     const foreign = getCreationThreadForUser(db, "usr_2", thread.value.id);
     expect(foreign.ok).toBe(false);
     db.$client.close();
   });
 
   it("derives readable auto titles and leaves topic-less prompts untitled", () => {
-    // Plain prompts pass through (whitespace-collapsed, capped at 80 chars).
+    // 普通提示词原样使用：连续空白折叠成一个空格，最多 80 字。
     expect(deriveAutoTitle("画一只   在月光下奔跑的狼")).toBe("画一只 在月光下奔跑的狼");
     expect(deriveAutoTitle("x".repeat(120))).toBe("x".repeat(80));
-    // Composer noise never becomes the title.
+    // 输入框的语法标记（标题井号、资产引用）先剥掉，不进标题。
     expect(deriveAutoTitle("# 画一只狼")).toBe("画一只狼");
     expect(deriveAutoTitle("@[asset:med_1] 画一只狼")).toBe("画一只狼");
     expect(deriveAutoTitle("画一只和 @图2 一样的狼")).toBe("画一只和 一样的狼");
-    // Topic-less prompts stay untitled (async LLM naming fills them later).
+    // 只有色值这类无主题的片段时标题留空，等异步 LLM 命名补。
     expect(deriveAutoTitle("#94e1")).toBe("");
     expect(deriveAutoTitle("#94e1ff")).toBe("");
     expect(deriveAutoTitle("。。。")).toBe("");
     expect(deriveAutoTitle("   ")).toBe("");
-    // A topic-less first submission leaves the auto slot empty instead of
-    // storing the raw fragment as the title.
+    // 首次提交就没主题时，自动标题位留空，不把原始片段存成标题。
     const db = makeDb();
     seedUserAndProject(db);
     const thread = createCreationThread(db, { userId: "usr_1", selection: { kind: "private" } });
@@ -237,7 +237,7 @@ describe("creation scope/thread commands (T019)", () => {
       expect(untitled.value.title).toBe("");
       expect(untitled.value.titleSource).toBe("auto");
     }
-    // The next real prompt still titles the thread.
+    // 之后来一条正常提示词，仍会补上标题。
     touchThreadOnSubmission(db, thread.value.id, "画一只在月光下奔跑的狼", T0 + 2);
     const titled = getCreationThreadForUser(db, "usr_1", thread.value.id);
     if (titled.ok) expect(titled.value.title).toBe("画一只在月光下奔跑的狼");
@@ -408,7 +408,7 @@ describe("generation request commands (T021)", () => {
           ),
         )
         .get();
-      // The client hash is ignored: the frozen value comes from the version row.
+      // 忽略客户端传来的 hash：冻结值一律取自媒体版本行。
       expect(frozen?.frozenHash).toBe("sha-mv_ok");
       expect(frozen?.sourceScopeId).toBe(withInput.scopeId);
     }

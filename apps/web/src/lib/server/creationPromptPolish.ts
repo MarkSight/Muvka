@@ -1,3 +1,17 @@
+/**
+ * 首页生成卡的「AI 润色」：把创作者写的草稿改写成更适合目标模型出片的提示词。
+ *
+ * 数据通道：`POST /api/creation/prompt-polish` → 本模块 → 一次文本模型调用 → 结果只回给输入框，
+ * 不写库；是否采纳由创作者决定（界面提供一键还原）。
+ * 边界：模型专属的写法知识不在这里硬编码，而是把对应技能（如 `minimax-h3` 及其 Base/Reference
+ *   结构资源）注入 system prompt，改技能即可改善润色，不用动本文件。对象提示词的模板与写库归口
+ *   `prompt_generation` 任务（`promptGeneration.ts`）；本处不得持有那份模板，也不改任何业务字段。
+ * 不变量：
+ *   1. 模型与凭证用调用方自己的默认文本模型（全局默认绑定 → 首个启用 provider；个人连接 → 系统连接），
+ *      与其它文本调用同一条解析链；
+ *   2. 不带项目（`projectId` 为 `""`），因此不计费，与线程命名一致；
+ *   3. 遵循统一 LLM 契约：声明 purpose、单次输出上限、超时与 AbortSignal；空结果不覆盖草稿。
+ */
 import type { LlmClient } from "@markartland/agent";
 import type { MarkArtLandDb } from "@markartland/db";
 import type { CreationGenerationMode, GenerationModality } from "@markartland/shared";
@@ -10,35 +24,21 @@ import {
 } from "./llm";
 import { readSkillResource, skillSource } from "./skills";
 
-/**
- * AI prompt polish for the creation composer (首页生成卡 · AI 润色, 2026-09-24).
- *
- * One short text-model call rewrites the creator's draft prompt for the model
- * family they picked. The model-specific knowledge is NOT hardcoded here: the
- * family's own skill (e.g. `minimax-h3` + its Base / Reference structure
- * resource) is injected into the system prompt, so improving that skill
- * improves polish without touching this module.
- *
- * Uses the caller's own configured default text model (global default binding
- * → first enabled provider, personal connection → system fallback for
- * credentials — same resolution every other text call in the app follows),
- * uncharged like thread titling ("" projectId), and follows the unified LLM
- * contract: declared purpose, per-call output cap, timeout and an AbortSignal.
- */
-
+/** 草稿文本的输入上限（字符数）；请求 schema 也用这个值卡 body，调用处再切一次兜底。 */
 export const POLISH_MAX_INPUT_CHARS = 4_000;
 const POLISH_MAX_OUTPUT_TOKENS = 2_048;
 const POLISH_TIMEOUT_MS = 45_000;
-/** Skill text budget: the core guidance + the route's structure reference. */
+/** 注入的技能文本预算（字符数）：核心指导 + 该路线的结构参考，超出按此截断。 */
 const SKILL_BUDGET_CHARS = 9_000;
 
+/** 一条润色路线要注入的技能及其包内资源。 */
 interface PolishSkill {
   name: string;
-  /** Resources (inside the skill package) to inject for this route. */
+  /** 要注入的技能包内资源路径。 */
   resources: string[];
 }
 
-/** Family → the skill that carries its prompt-writing knowledge. */
+/** 按模型族与生成路线挑技能：族有自己的写法技能时优先，否则按模态退回通用技能。 */
 export function polishSkillFor(
   familyId: string,
   modality: GenerationModality,
@@ -57,11 +57,15 @@ export function polishSkillFor(
   return { name: "video-gen-prompting", resources: [] };
 }
 
-/** Drops the skill's tool-call section — polish is a plain text call without tools. */
+/** 去掉技能里的工具调用章节——润色是一次不带工具的纯文本调用，留着会诱导模型去调工具。 */
 function stripRuntimeToolUse(instructions: string): string {
   return instructions.replace(/## Runtime Tool Use[\s\S]*?(?=\n## |\n# |$)/, "").trim();
 }
 
+/**
+ * 取该路线的技能文本：技能本体（已剥工具章节）在前，资源依次追加，用空行分隔，最后按
+ * `SKILL_BUDGET_CHARS` 字符截断。技能不存在或资源读不到时返回空串，由调用方用兜底文案顶上。
+ */
 export function loadPolishSkillText(skill: PolishSkill): string {
   const loaded = skillSource().find(skill.name);
   const parts: string[] = [];
@@ -73,18 +77,27 @@ export function loadPolishSkillText(skill: PolishSkill): string {
   return parts.join("\n\n").slice(0, SKILL_BUDGET_CHARS);
 }
 
+/** 一次润色请求；字段来自首页生成卡当前的选择。 */
 export interface PolishRequest {
+  /** 创作者草稿原文。 */
   text: string;
+  /** 目标模型族 id，用于挑专属技能。 */
   familyId: string;
   modality: GenerationModality;
   mode: CreationGenerationMode;
-  /** Reference counts by kind, so the rewrite can bind "图1/图2" correctly. */
+  /** 参考素材按类型的数量，让改写能用「图1/图2」正确指代。 */
   references: { image: number; video: number; audio: number };
+  /** 目标时长，单位秒；缺省表示本次生成不限时长。 */
   durationSec?: number;
+  /** 目标画幅；`adaptive` 视为未指定，不写进约束。 */
   aspect?: string;
   nativeAudio?: boolean;
 }
 
+/**
+ * 组装润色的 system prompt：目标规格 + 规则 + 模型专属技能。规格段只列已知项（时长/画幅/原生音画/
+ * 参考数量），所以字段缺省不会留下空占位。技能文本为空时给一句通用兜底，避免模型失去段落结构指导。
+ */
 export function buildPolishSystemPrompt(request: PolishRequest, skillText: string): string {
   const spec = [
     request.modality === "video" ? "视频" : "图片",
@@ -114,7 +127,7 @@ export function buildPolishSystemPrompt(request: PolishRequest, skillText: strin
   ].join("\n");
 }
 
-/** Strip wrappers the model may add despite instructions. */
+/** 剥掉模型可能无视指令加上的包装：Markdown 围栏与「润色后的提示词：」这类前缀。 */
 export function sanitizePolishedText(raw: string): string {
   return raw
     .replace(/^```[a-z]*\s*/i, "")
@@ -123,10 +136,20 @@ export function sanitizePolishedText(raw: string): string {
     .trim();
 }
 
+/** 润色结果：成功给改写后的文本；失败区分「没有可用文本模型」与「模型返回空」。 */
 export type PolishOutcome =
   | { ok: true; text: string }
   | { ok: false; reason: "text_model_unavailable" | "empty_result" };
 
+/**
+ * 执行一次润色。默认走调用方自己的默认文本模型与凭证层级；`deps.llm` 供测试注入替身。
+ *
+ * LLM 契约：purpose `worker_text`（策略上限见 `DEFAULT_LLM_POLICIES`），单次输出上限
+ * `POLISH_MAX_OUTPUT_TOKENS`，超时 `POLISH_TIMEOUT_MS` 与调用方 `deps.signal` 取任意先到者，
+ * 空工具列表。只调一次，没有修复轮。
+ * 失败语义：模型不可用或调用抛错前的解析失败返回 `text_model_unavailable`；返回清洗后为空串时
+ * 返回 `empty_result`，两种情况都不动草稿。调用超时/网络错误由调用方（route）按 502 处理。
+ */
 export async function polishCreationPrompt(
   db: MarkArtLandDb,
   userId: string,
@@ -140,10 +163,8 @@ export async function polishCreationPrompt(
   } else {
     let resolved: ResolvedText;
     try {
-      // Route through the same global default binding + personal→system
-      // credential tiering every other text call uses (D-004). Passing no
-      // ref here used to silently skip the user's configured default and
-      // grab whichever enabled provider happened to sort first instead.
+      // 走与其它文本调用相同的解析链：全局默认绑定 + 个人连接→系统连接（D-004）。
+      // 以前这里不传 ref，会静默跳过用户配的默认模型，抓到排序最靠前的启用 provider。
       resolved = resolveTextLlmForOwner(db, userId, defaultTextModelNameForOwner(db, userId));
     } catch {
       return { ok: false, reason: "text_model_unavailable" };

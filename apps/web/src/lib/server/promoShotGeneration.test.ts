@@ -63,7 +63,7 @@ describe("per-shot promo prompt documents", () => {
     ).toThrow("promo_shot_prompt_invalid");
   });
 
-  // --- Operation routing integration ---
+  // ── 操作路由集成 ─────────────────────────────────────────────────────────────
 
   it("recognises shot-generation operation types for routing", () => {
     expect(isProductionOperation("submitGeneration")).toBe(true);
@@ -156,7 +156,7 @@ describe("per-shot promo prompt documents", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.outputs).toBeDefined();
-      // compileRequest suggests generate_media as the canonical next operation type
+      // compileRequest 的规范后续操作是 `generate_media`
       expect(result.value.nextOperations).toContain("generate_media");
     }
   });

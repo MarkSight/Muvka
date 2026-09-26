@@ -1,3 +1,10 @@
+/**
+ * 生成流注册表的契约测试：事件顺序 `started → delta/item → done`，快照可回放已缓冲的文本与条目，
+ * 流落定或退订后的写入被丢弃。
+ *
+ * 回归守卫：2026-06-22 之前流要等首个 token 或完整写入工具参数才建立，等待首段期间页面没有任何
+ * 生成信号（见 docs/fixlog/20260622-agent-document-start-state.md）。
+ */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type GenerationStreamEvent, createGenerationStreamRegistry } from "./generationStream";
 
@@ -24,7 +31,7 @@ describe("generation stream registry", () => {
 
     const snap = reg.get("p1", "chapter:c1");
     expect(snap).toMatchObject({ text: "Hello world", status: "generating", items: [] });
-    // pushItem without begin is a no-op (no stream created)
+    // 没有 begin 就 pushItem 是无操作，不会建流。
     expect(reg.get("p1", "outline:n1")).toBeNull();
   });
 
@@ -38,7 +45,7 @@ describe("generation stream registry", () => {
     reg.pushItem("p1", "outline:n1", { title: "Ch1" });
     reg.finish("p1", "outline:n1");
     unsub();
-    reg.appendText("p1", "outline:n1", "after unsub"); // ignored: stream done + unsubbed
+    reg.appendText("p1", "outline:n1", "after unsub"); // 被忽略：流已结束且已退订
 
     expect(events).toEqual([
       { type: "started", key: "outline:n1" },

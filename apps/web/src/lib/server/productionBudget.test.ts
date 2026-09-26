@@ -200,9 +200,9 @@ describe("production budget commands", () => {
       createdAt: 10,
       amountUnknown: false,
     } as const;
-    // The event keys/ids intentionally sort opposite to insertion order. A
-    // late actual for attempt A must see A's prior release and leave B's
-    // reservation open after a restart/read-model rebuild.
+    // 事件 key 与 id 的排序刻意与插入顺序相反：A 的迟到 actual 必须看到 A 先前的 release，
+    // 同时让 B 的 reservation 保持未结清。重启或重建读模型后按 id、eventKey 排序都会算错，
+    // 只有按插入顺序折叠才得到预期余额。
     db.insert(productionBudgetEvents)
       .values([
         {

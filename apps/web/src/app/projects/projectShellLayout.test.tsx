@@ -1,17 +1,15 @@
 /**
- * /projects shell layout contract — the rail may not eat the viewport.
+ * `/projects` 外壳布局契约：侧栏不得吃掉整个视口。
  *
- * The page owns a flex-row shell (`flex h-screen overflow-hidden`) whose first
- * child is the shared AppSidebar. AppSidebar's `container` sizing is
- * `h-full w-full shrink-0`: correct inside a CSS grid cell (the creation home's
- * `.creation-rail`), but inside a flex row `w-full` resolves to 100% of the
- * container and `shrink-0` forbids shrinking, so the rail consumes the whole
- * viewport and <main> is laid out past the right edge where the shell's
- * `overflow-hidden` hides it.
+ * 页面自己持有一个 flex 行外壳（`flex h-screen overflow-hidden`），第一个子元素是共享的
+ * AppSidebar。AppSidebar 的 `container` 尺寸是 `h-full w-full shrink-0`：放在 CSS 网格
+ * 单元格里没问题（首页的 `.creation-rail` 就是），但在 flex 行里 `w-full` 会解析成容器
+ * 的 100%，`shrink-0` 又禁止收缩，于是侧栏占满整个视口，<main> 被排到右边界之外、
+ * 被外壳的 `overflow-hidden` 藏掉。
  *
- * Measured regression (1600px viewport): aside 1600px wide, main at x=1600 with
- * width 64px. The project list and the create form were invisible, so clicking
- * "New project" looked like a no-op.
+ * 实测回归（1600px 视口）：aside 宽 1600px，main 在 x=1600 处、宽 64px。项目列表和创建
+ * 表单都看不见，点「New project」看起来像没反应。
+ * 来源 docs/fixlog/2026-09-21-项目页侧栏占满视口.md。
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -27,7 +25,7 @@ vi.mock("@/components/settings/SettingsModal", () => ({ SettingsModal: () => nul
 import { api } from "@/lib/api";
 import ProjectsPage from "./page";
 
-// Desktop viewport: the unified sidebar auto-collapses below 1280px (sidebarCollapse.ts).
+// 桌面视口：统一侧栏在 1280px 以下会自动收起（sidebarCollapse.ts）。
 window.innerWidth = 1440;
 
 const apiMock = vi.mocked(api);
@@ -48,8 +46,8 @@ beforeEach(() => {
     if (input === "/api/scenarios") return { scenarios: [] };
     return {};
   });
-  // AccountDock's useCurrentUser reads /api/auth/me through the global fetch
-  // (not the `api` wrapper) and shares the ["me"] query key with the page.
+  // AccountDock 的 useCurrentUser 用全局 fetch（不是 `api` 包装器）读 /api/auth/me，
+  // 并和页面共用 ["me"] 这个 query key。
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => new Response(JSON.stringify({ user: { id: "usr_1", name: "U" } }))),
@@ -69,18 +67,18 @@ describe("/projects shell layout", () => {
     const main = document.querySelector("main");
     const shell = sidebar.parentElement;
 
-    // The rail and the content column are flex siblings of one clipped shell.
+    // 侧栏与内容列是同一个被裁切外壳里的 flex 兄弟节点。
     expect(shell?.className).toContain("flex");
     expect(shell?.className).toContain("overflow-hidden");
     expect(main?.parentElement).toBe(shell);
 
-    // Viewport sizing is `h-screen w-52 lg:w-60`. Container sizing would put
-    // `w-full` here, which collapses <main> to zero content width off-screen.
+    // 尺寸按视口算：`h-screen w-52 lg:w-60`。若按容器算就会写上 `w-full`，
+    // 那会把 <main> 挤到屏幕外、内容宽度归零。
     expect(sidebar.className).toContain("w-52");
     expect(sidebar.className).toContain("lg:w-60");
     expect(sidebar.className).not.toContain("w-full");
 
-    // <main> keeps the shrinkable, growable half of the pair.
+    // <main> 保留这一对里可收缩、可伸展的那一半。
     expect(main?.className).toContain("flex-1");
     expect(main?.className).toContain("min-w-0");
   });
@@ -93,8 +91,8 @@ describe("/projects shell layout", () => {
 
     fireEvent.click(within(screen.getByTestId("sidebar-primary-action")).getByRole("button"));
 
-    // The form belongs to the content column; rendering it outside <main> (or
-    // behind a rail that owns the viewport) makes the click look like a no-op.
+    // 表单属于内容列；把它渲染在 <main> 之外（或被占满视口的侧栏挡住）会让这次点击
+    // 看起来像没反应。
     expect(main.querySelector("input")).not.toBeNull();
   });
 });

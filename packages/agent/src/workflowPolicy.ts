@@ -1,3 +1,20 @@
+/**
+ * workflow 路由与准入策略：把「用户这句话 + 界面位置 + 目标对象 + 任务类型」解析成一个
+ * `WorkflowRoute`，再据此决定模型当前能激活哪些技能、能创建哪些任务、写状态前还缺什么。
+ *
+ * 数据通道：每轮的用户文本/surface/target/可用状态 → `resolveWorkflowIntent` →
+ * `WorkflowRoute` → 两条消费路径：渲染成每轮注入的 route 说明（提示模型按阶段办事），
+ * 以及工具执行时的 `assertWorkflowSideEffect`、`assertSkillInvocable` 判据（硬拒绝）。
+ *
+ * 三条解析路径，优先级从高到低：`production_v1` 统一生产运行 → 场景模型 stageGraph →
+ * 内置漫画短剧阶段表 `WORKFLOW_STAGES`。
+ *
+ * 不变量：
+ *   1. 路由只决定放行与提示文本，不改数据；拒绝时返回带 `code` 的错误对象，不静默降级。
+ *   2. `evidence` 必须写清判定依据（`task:`/`intent:`/`target:`/`surface:`/`fallback:`），
+ *      日志里能反推路由为什么这么判。
+ *   3. 目标 id 缺失时不许猜，只能提示用户先选目标（见 `renderWorkflowRouteInstructions`）。
+ */
 import {
   type ScenarioWorkflowModel,
   type TaskType,
@@ -9,6 +26,7 @@ import {
 } from "@markartland/shared";
 import type { Skill } from "./skills.js";
 
+/** 用户请求来自哪块界面；`chat` 没有对应阶段，只作兜底。 */
 export type WorkflowSurface =
   | "chat"
   | "novel"
@@ -18,12 +36,18 @@ export type WorkflowSurface =
   | "canvas"
   | "tasks";
 
+/** 本轮工作的完成契约：模型要以哪种动作收尾，技能声明的 completion 要与之兼容。 */
 export type WorkflowCompletionContract =
   | "answer"
   | "state_write"
   | "task_enqueue"
   | "review_report";
 
+/**
+ * 技能在流程里的角色种类。
+ * `generator` 必须能创建生成任务或生成提示词，`executor` 必须能写项目状态，
+ * 缺对应工具的技能会在 `assertSkillInvocable` 里被拒。
+ */
 export type WorkflowSkillKind =
   | "router"
   | "constraint"
@@ -32,44 +56,56 @@ export type WorkflowSkillKind =
   | "generator"
   | "supervisor";
 
+/** 一次路由解析的输入。信息越全判得越准，缺省项按兜底路径处理。 */
 export interface ResolveWorkflowIntentInput {
+  /** 本轮用户原文（或宿主改写后的意图文本），关键词匹配与角色判定都读它。 */
   text: string;
+  /** 当前界面位置；缺省 `chat`。 */
   surface?: WorkflowSurface;
+  /** 本轮操作的目标对象；`id` 缺失时会被判成前置条件缺失。 */
   target?: { kind: string; id?: string } | null;
   taskType?: TaskType | null;
-  /** Stable state keys known to exist for this turn. Omit when the host has no summary. */
+  /** 本轮已确认存在的状态键；不传表示宿主不提供状态摘要（跳过该项校验）。 */
   availableState?: readonly string[];
-  /** Runtime capabilities resolved by the host for this turn. */
+  /** 宿主本轮解析出的运行能力；文本模型不可用时会折算成 `text_model` 缺失。 */
   capabilities?: {
     textModelAvailable?: boolean;
     taskTypes?: readonly TaskType[];
   };
   /**
-   * Scenario workflow model for scenario-aware routing.
-   * When provided, the resolver uses the scenario's stageGraph and
-   * capabilityBindings to determine stages and allowed tasks.
-   * When null/undefined, falls back to builtin comic-drama routing.
+   * 场景 workflow 模型。提供时优先按场景的 stageGraph 与 capabilityBindings 判阶段与
+   * 可用任务；为空时退回内置漫画短剧路由。
    */
   scenarioModel?: ScenarioWorkflowModel | null;
   /**
-   * Execution dispatch: "production_v1" resolves prerequisites against the
-   * unified creative plan/run (no novel/episode-document hard prerequisites);
-   * "legacy" (default) keeps every existing guard unchanged.
+   * 执行调度模式：`production_v1` 按统一创作计划/运行判前置（不再要求小说与分集文档）；
+   * `legacy`（缺省）保持既有守卫不变。
    */
   executionMode?: "legacy" | "production_v1";
 }
 
+/** 本轮路由结论，是技能可见性、任务创建、状态写入三处的共同判据。 */
 export interface WorkflowRoute {
+  /** 判定出的阶段；场景模式下是 `scn:<nodeId>`。 */
   stage: WorkflowStageId;
   surface: WorkflowSurface;
+  /** 本轮角色，决定完成契约与技能的角色匹配。 */
   role: WorkflowRole;
+  /** 本阶段允许创建的任务类型（来自阶段表或场景绑定）。 */
   allowedTaskTypes: readonly TaskType[];
+  /** 仍缺的前置条件；工具调用时按 `satisfies` 逐项扣减。 */
   missingPrerequisites: readonly string[];
   completionContract: WorkflowCompletionContract;
+  /** 本轮的 taskType 是否真的能由 agent 创建（阶段允许 + 能力表允许 + 无缺失前置）。 */
   taskCreatableByAgent: boolean;
+  /** 判定依据链，按顺序是「主依据（task/intent/target/surface/fallback）」+ 目标 id + 能力标记。 */
   evidence: readonly string[];
 }
 
+/**
+ * 一次工具调用产生的副作用，交给 `assertWorkflowSideEffect` 审核。
+ * `satisfies` 是这次调用能自证满足的前置条件（如带了 `scriptEpisodeId`）。
+ */
 export type WorkflowSideEffect =
   | { kind: "state_write"; satisfies?: readonly string[] }
   | { kind: "task_enqueue"; taskType: TaskType; satisfies?: readonly string[] }
@@ -79,6 +115,12 @@ export type WorkflowSideEffect =
       satisfies?: readonly string[];
     };
 
+/**
+ * 副作用审核结果。拒绝时带三种 code：
+ * `workflow_prerequisite_missing`（缺前置，`missing` 列出未满足项）；
+ * `workflow_task_wrong_stage`（任务类型不属于当前阶段，或提示词目标阶段不符）；
+ * `workflow_task_unavailable`（阶段允许但能力表禁止 agent 创建）。
+ */
 export type WorkflowSideEffectPolicy =
   | { ok: true }
   | {
@@ -94,9 +136,14 @@ export type WorkflowSideEffectPolicy =
       };
     };
 
+/**
+ * 技能自带的 workflow 归属声明（SKILL.md frontmatter 的 `markartland` 段）。
+ * 声明了 `markartland` 就完全按它判；没声明时由描述关键词推断（`inferSkillWorkflowMetadata`）。
+ */
 export interface SkillWorkflowMetadata {
+  /** 单阶段归属；`all` 表示不限阶段。 */
   stage?: WorkflowStageId | "all";
-  /** 多阶段归属（与 role/roles 同构）；提供时优先于单值 stage。 */
+  /** 多阶段归属（与 `role`/`roles` 同构）；提供时优先于单值 `stage`。 */
   stages?: readonly (WorkflowStageId | "all")[];
   roles?: readonly WorkflowRole[];
   role?: WorkflowRole;
@@ -104,6 +151,7 @@ export interface SkillWorkflowMetadata {
   completion?: WorkflowCompletionContract;
 }
 
+/** 技能不能激活的原因码，逐个对应 `assertSkillInvocable` 里的一次拒绝。 */
 export type SkillPolicyErrorCode =
   | "skill_disabled"
   | "overview_skill"
@@ -114,10 +162,18 @@ export type SkillPolicyErrorCode =
   | "missing_executor_tool"
   | "completion_contract_mismatch";
 
+/**
+ * 技能能否在当前 route 激活。放行时带生效的 workflow 元数据（声明优先，否则推断）；
+ * 拒绝时只带原因码与技能名，不回显策略细节。
+ */
 export type SkillInvocablePolicy =
   | { ok: true; metadata: SkillWorkflowMetadata }
   | { ok: false; error: { code: SkillPolicyErrorCode; skillName: string } };
 
+/**
+ * 界面位置到阶段的兜底映射：没有文本线索、没有目标对象、没有 taskType 时用。
+ * `chat` 与 `tasks` 不属于任何创作阶段，因此没有映射，落到 `project`。
+ */
 const SURFACE_STAGE: Partial<Record<WorkflowSurface, WorkflowStageId>> = {
   novel: "novel",
   script: "script",
@@ -126,22 +182,29 @@ const SURFACE_STAGE: Partial<Record<WorkflowSurface, WorkflowStageId>> = {
   canvas: "canvas",
 };
 
+/**
+ * 把本轮输入解析成 workflow 路由。
+ *
+ * 三条路径按顺序短路：`production_v1`、场景模型、内置阶段表。前两条各自能算出完整 route，
+ * 互不混合；只有它们都没命中时才走内置阶段表。
+ * 阶段判定：有 `taskType` 时先按任务类型列出候选阶段，再用目标对象、文本线索在候选里收窄；
+ * 没有 `taskType` 时按「文本线索 → 目标对象 → surface → `project`」逐级兜底。
+ */
 export function resolveWorkflowIntent(input: ResolveWorkflowIntentInput): WorkflowRoute {
   const surface = input.surface ?? "chat";
 
-  // Unified production dispatch: prerequisites resolve against the plan/run,
-  // never against novel or episode documents. Legacy behavior stays intact.
+  // 统一生产调度：前置条件对着创作计划/运行判，不再对着小说或分集文档判。
+  // legacy 行为完全不变。
   if (input.executionMode === "production_v1") {
     return resolveProductionRunIntent(input, surface);
   }
 
-  // Scenario-aware routing: when a scenario model is provided, try to resolve
-  // the stage from the scenario's stageGraph first.
+  // 场景路由：给了场景模型就先按它的 stageGraph 定阶段。
   if (input.scenarioModel) {
     return resolveScenarioWorkflowIntent(input, surface);
   }
-
-  // Builtin routing (comic_drama and legacy behavior)
+  // 内置路由（漫画短剧与 legacy 行为）：定了 taskType 就按任务类型找阶段，
+  // 否则按「文本线索 → 目标对象 → surface → project」逐级兜底。
   const explicitTextStage = textStage(input.text);
   const target = targetStage(input.target?.kind);
   const surfaceStage = SURFACE_STAGE[surface];
@@ -151,6 +214,8 @@ export function resolveWorkflowIntent(input: ResolveWorkflowIntentInput): Workfl
   const routeStage = workflowStage(stage);
   const role = roleFor(input.text, input.taskType);
   const missingPrerequisites = missingFor(routeStage.requiredState, stage, input);
+  // 四个条件全过才算「agent 能创建」：阶段允许、能力表允许 agent 入口、宿主本轮确实
+  // 注册了该任务类型、且没有未满足的前置。它只用于提示旗，不在这里放行任何操作。
   const taskCreatableByAgent = input.taskType
     ? routeStage.allowedTaskTypes.includes(input.taskType) &&
       assertTaskCreatable({ type: input.taskType, entrypoint: "agent_tool" }).ok &&
@@ -184,9 +249,10 @@ export function resolveWorkflowIntent(input: ResolveWorkflowIntentInput): Workfl
 }
 
 /**
- * Scenario-aware workflow intent resolution.
- * Uses the scenario's stageGraph nodes and capabilityBindings to determine
- * the current stage and allowed tasks.
+ * 场景感知的路由：用场景 `stageGraph` 的节点和 `capabilityBindings` 定当前阶段与可用任务。
+ *
+ * 没有节点匹配时退回内置阶段表，路由结果与 `resolveWorkflowIntent` 的 legacy 分支同构，
+ * 这样场景模型缺漏不至于让整轮没有 route。
  */
 function resolveScenarioWorkflowIntent(
   input: ResolveWorkflowIntentInput,
@@ -194,14 +260,12 @@ function resolveScenarioWorkflowIntent(
 ): WorkflowRoute {
   const model = input.scenarioModel as ScenarioWorkflowModel;
 
-  // Try to match text to a scenario stage node
+  // 三条线索各查一遍：文本命中节点标签或输入/输出对象名；taskType 命中能力绑定；目标 kind 命中节点对象。
   const matchedByText = matchScenarioTextStage(input.text, model);
-  // Try to match task type to a scenario node via capabilityBindings
   const matchedByTask = input.taskType ? matchScenarioTaskStage(input.taskType, model) : null;
-  // Try to match target kind to a scenario object
   const matchedByTarget = matchScenarioTargetStage(input.target?.kind, model);
 
-  // Priority: taskType match > text match > target match > surface fallback
+  // 优先级：taskType > 文本 > 目标对象 > surface 兜底。
   const nodeId = matchedByTask ?? matchedByText ?? matchedByTarget;
 
   if (nodeId) {
@@ -240,7 +304,7 @@ function resolveScenarioWorkflowIntent(
     };
   }
 
-  // Fallback: no scenario node matched, use builtin routing
+  // 没有任何场景节点命中：退回内置阶段表，保证场景模型不完整时仍有 route 可用。
   const explicitTextStage = textStage(input.text);
   const target = targetStage(input.target?.kind);
   const surfaceStage = SURFACE_STAGE[surface];
@@ -283,18 +347,22 @@ function resolveScenarioWorkflowIntent(
 }
 
 /**
- * Match user text to a scenario stageGraph node by label or input/output objects.
+ * 按节点标签或输入/输出对象名把用户文本匹配到场景阶段节点，返回节点 id。
+ *
+ * 节点按数组顺序扫描，第一个命中的胜出——场景作者的节点顺序因此会决定多命中时的结果。
+ * 对象名除了原名还试下划线换空格的读法（`chapter_event` → `chapter event`），
+ * 因为用户不会写 snake_case。
  */
 function matchScenarioTextStage(text: string, model: ScenarioWorkflowModel): string | null {
   const lowerText = text.toLowerCase();
   for (const node of model.stageGraph.nodes) {
-    // Match by node label
+    // 先比节点标签
     if (node.label && lowerText.includes(node.label.toLowerCase())) {
       return node.id;
     }
-    // Match by input/output object names
+    // 再比输入/输出对象名
     for (const obj of [...node.inputObjects, ...node.outputObjects]) {
-      // Convert snake_case to readable words for matching
+      // 把 snake_case 转成可读词组再比
       const readable = obj.replace(/_/g, " ");
       if (lowerText.includes(readable) || lowerText.includes(obj)) {
         return node.id;
@@ -305,7 +373,8 @@ function matchScenarioTextStage(text: string, model: ScenarioWorkflowModel): str
 }
 
 /**
- * Find the scenario node that handles a given task type via capabilityBindings.
+ * 按任务类型在 `capabilityBindings` 里找节点；同一个任务类型绑到多个节点时取先出现的那个。
+ * 没有绑定返回 `null`。
  */
 function matchScenarioTaskStage(taskType: TaskType, model: ScenarioWorkflowModel): string | null {
   for (const binding of model.capabilityBindings) {
@@ -317,7 +386,7 @@ function matchScenarioTaskStage(taskType: TaskType, model: ScenarioWorkflowModel
 }
 
 /**
- * Match a target kind to a scenario node that produces or consumes that object.
+ * 按目标对象 kind 找产生或消费它的场景节点，返回节点 id；没有 kind 或没命中返回 `null`。
  */
 function matchScenarioTargetStage(
   kind: string | undefined,
@@ -333,7 +402,9 @@ function matchScenarioTargetStage(
 }
 
 /**
- * Compute missing prerequisites for a scenario-derived stage.
+ * 算场景阶段的缺失前置：`availableState` 里没有的 `requiredState` 键都算缺。
+ * 宿主没提供 `availableState` 时跳过状态校验（不猜）；文本模型缺失且本轮是文本类意图时
+ * 额外记一条 `text_model`。
  */
 function missingForScenario(
   requiredState: readonly string[],
@@ -353,11 +424,12 @@ function missingForScenario(
 }
 
 /**
- * production_v1 intent resolution (contracts.md RUN): the authoritative inputs
- * are the run and its creative plan. Document-existence prerequisites
- * (novel chapters, script episodes) never block the original path — what must
- * exist is the run target. Progress still flows through named run commands;
- * the agent can never push a run forward by replying.
+ * `production_v1` 的意图解析（契约见 `contracts.md` 的 RUN 部分）：权威输入是生产运行与
+ * 它的创作计划。文档存在性的前置（小说章节、剧本分集）不再卡原始路径——必须存在的是运行
+ * 目标本身。进度仍只走具名 run 命令推进，agent 无法靠回复把运行往前推。
+ *
+ * 与 legacy 的唯一差别在 `missingPrerequisites`：`scriptEpisodeId` 换成 `runId`（要求
+ * `target.id` 存在），且不再逐个校验 `requiredState` 里的 `scriptEpisodeId`。
  */
 function resolveProductionRunIntent(
   input: ResolveWorkflowIntentInput,
@@ -373,7 +445,7 @@ function resolveProductionRunIntent(
   const role = roleFor(input.text, input.taskType);
 
   const missing = new Set<string>();
-  // Run-scoped work needs a run target, not an episode document.
+  // 运行范围的工作要的是 run 目标，不是分集文档。
   if (routeStage.requiredState.includes("scriptEpisodeId") && !input.target?.id) {
     missing.add("runId");
   }
@@ -423,6 +495,18 @@ function resolveProductionRunIntent(
   };
 }
 
+/**
+ * 审核一次工具副作用是否放行。这是「谁能做什么」的硬判据，四步顺序固定：
+ *
+ * 1. 前置条件：`route.missingPrerequisites` 里没有哪项被本次调用的 `satisfies` 覆盖，
+ *    就回 `workflow_prerequisite_missing` 并把剩余项列给模型，让它先补前置或问用户。
+ * 2. `state_write` 只受前置条件约束——写哪些 kind 由工具的 `StateKind` 与宿主校验管。
+ * 3. `object_prompt` 要求 `route.stage` 等于提示词目标阶段，或处于 `canvas`（画布上可以
+ *    给任意对象重生成提示词）。注意场景节点阶段是 `scn:*`，除画布外都过不了这一关。
+ *    错误里的 `taskType` 固定写 `prompt_generation`，因为提示词生成就是这个任务类型。
+ * 4. 任务入队：阶段允许 → 能力表允许 agent 入口，缺任一条分别回
+ *    `workflow_task_wrong_stage` / `workflow_task_unavailable`。
+ */
 export function assertWorkflowSideEffect(
   route: WorkflowRoute,
   effect: WorkflowSideEffect,
@@ -475,12 +559,17 @@ export function assertWorkflowSideEffect(
   return { ok: true };
 }
 
+/** 本阶段里真正能由 agent 创建的任务类型（阶段允许 ∩ 能力表允许 agent 入口）。 */
 export function visibleTasksForRoute(route: WorkflowRoute): readonly TaskType[] {
   return route.allowedTaskTypes.filter(
     (type) => assertTaskCreatable({ type, entrypoint: "agent_tool" }).ok,
   );
 }
 
+/**
+ * 本阶段对模型可见的技能（名字 + 描述）。只做可见性筛选，不做完整准入：可见不等于能激活，
+ * 真正的激活还要过 `assertSkillInvocable`（工具契约与完成契约）。
+ */
 export function visibleSkillsForRoute<T extends Skill>(
   route: WorkflowRoute,
   skills: readonly T[],
@@ -490,6 +579,21 @@ export function visibleSkillsForRoute<T extends Skill>(
     .map((skill) => ({ name: skill.name, description: skill.description }));
 }
 
+/**
+ * 判断一个技能能否在当前 route 激活，是模型调用 `invoke_skill` 时的准入判据。
+ *
+ * 检查顺序（先便宜的、再需要计算的）：
+ *   1. 技能未启用 / 禁止模型调用 / 是概览技能 → 直接拒；
+ *   2. 技能没声明 `markartland` 元数据 → 直接放行，元数据按描述推断；这条捷径跳过后面的
+ *      阶段、角色、工具契约与完成契约检查，只靠推断结果做展示；
+ *   3. 阶段不匹配（`stageAllowed`）→ `wrong_stage`；角色不匹配 → `wrong_role`；
+ *   4. `generator` 类技能必须有 `create_generation_task` 或 `generate_object_prompt`，
+ *      `executor` 类必须有 `write_project_state` 或 `write_storyboard_rows`——角色声称要做的事
+ *      得真的有工具能做；
+ *   5. 技能声明的完成契约与 route 的完成契约不兼容 → `completion_contract_mismatch`。
+ *
+ * 放行时返回生效的元数据，调用方据此取 completion 等字段。
+ */
 export function assertSkillInvocable(route: WorkflowRoute, skill: Skill): SkillInvocablePolicy {
   if (!skill.enabled) return skillError(skill, "skill_disabled");
   if (skill.disableModelInvocation) return skillError(skill, "model_invocation_disabled");
@@ -522,6 +626,12 @@ export function assertSkillInvocable(route: WorkflowRoute, skill: Skill): SkillI
   return { ok: true, metadata };
 }
 
+/**
+ * 把 route 渲染成每轮注入的说明文本。字段名保持英文（`stage:`、`role:`…），模型按这些
+ * 键名理解结构；技能与任务清单为空时写 `(none)`，避免模型从上下文里猜。
+ *
+ * 有缺失前置时额外附一句「不要猜目标 id，先让用户选」——目标 id 猜错会写到别的集上。
+ */
 export function renderWorkflowRouteInstructions(
   route: WorkflowRoute,
   skills: readonly { name: string; description: string }[],
@@ -546,6 +656,13 @@ export function renderWorkflowRouteInstructions(
   return lines.join("\n");
 }
 
+/**
+ * 按任务类型反查它所属的阶段：在内置阶段表里筛出允许该类型的阶段，按表里的顺序取。
+ *
+ * 同一任务类型可能被多个阶段允许（如 `prompt_generation` 在 asset/storyboard/canvas/video
+ * 都有），因此优先用目标对象和文本线索收窄；都收窄不了就取阶段表里第一个匹配的，
+ * 一个都没有时落到 `review`（该阶段不允许创建任何任务，等于判「不要建」）。
+ */
 function stageForTask(
   type: TaskType,
   target: WorkflowStageId | null,
@@ -570,6 +687,10 @@ function stageForTask(
   return candidates[0] ?? "review";
 }
 
+/**
+ * 目标对象 kind 到阶段的映射。只覆盖有明确阶段归属的对象；`script_episode` 归到
+ * `production`（分集是制作阶段的输入），其余 kind 返回 `null`，交给文本线索或 surface 兜底。
+ */
 function targetStage(kind: string | undefined): WorkflowStageId | null {
   if (!kind) return null;
   if (kind === "asset" || kind === "derived_asset" || kind === "image_flow") return "asset";
@@ -580,6 +701,12 @@ function targetStage(kind: string | undefined): WorkflowStageId | null {
   return null;
 }
 
+/**
+ * 按中文/英文关键词猜阶段，返回第一个命中；都没有返回 `null`。
+ *
+ * 顺序即优先级：「导出|交付|成片」排在「视频」之前，所以「导出成片」判交付阶段而不是
+ * 视频阶段。调整顺序会改变多关键词句子的路由结果。
+ */
 function textStage(text: string): WorkflowStageId | null {
   if (/导出|交付|成片/.test(text)) return "delivery";
   if (/配音|声音|音色|tts/i.test(text)) return "audio";
@@ -592,12 +719,20 @@ function textStage(text: string): WorkflowStageId | null {
   return null;
 }
 
+/**
+ * 判本轮角色：审校类词优先，命中即 `supervisor`（即使同时给了 taskType）；否则有 taskType
+ * 或生成类动词算 `executor`；余下都是 `planner`。
+ */
 function roleFor(text: string, taskType: TaskType | null | undefined): WorkflowRole {
   if (/审校|检查|质检|返修/.test(text)) return "supervisor";
   if (taskType || /生成|创建|写入|提交|绑定/.test(text)) return "executor";
   return "planner";
 }
 
+/**
+ * 由角色和 taskType 推本轮的完成契约。taskType 优先于角色：带着任务类型的轮次以
+ * 「入队任务」收尾，即使角色是 executor；supervisor 一律以审校报告收尾。
+ */
 function completionFor(
   role: WorkflowRole,
   taskType: TaskType | null | undefined,
@@ -608,6 +743,17 @@ function completionFor(
   return "answer";
 }
 
+/**
+ * 算内置阶段的缺失前置，三个来源合并去重：
+ *
+ * 1. production/storyboard 阶段必须有目标 id（分集），否则记 `scriptEpisodeId`；
+ * 2. video/audio 阶段既没有目标 id 也没有 taskType 时，记 `video_track`/`audio_binding`
+ *    ——带了 taskType 说明模型已明确要建什么，不再要求先有目标；
+ * 3. `availableState` 里没有的 `requiredState` 键（`scriptEpisodeId` 跳过，已由第 1 条判过）。
+ *    宿主没提供 `availableState` 时跳过这项，不凭空判缺。
+ *
+ * 另外，缺文本模型且本轮是文本类意图时记 `text_model`（见 `roleNeedsTextModel`）。
+ */
 function missingFor(
   requiredState: readonly string[],
   stage: WorkflowStageId,
@@ -633,10 +779,21 @@ function missingFor(
   return [...missing];
 }
 
+/**
+ * 这种意图没有文本模型就没法做：生成、写、规划、审校、检查、改编、提取。
+ * 纯查看/检索类请求不算，缺模型时仍可放行。
+ */
 function roleNeedsTextModel(text: string): boolean {
   return /生成|写|规划|审校|检查|改编|提取/.test(text);
 }
 
+/**
+ * 判断技能的阶段声明是否覆盖当前阶段。没声明阶段（或空数组）视为不限制，`all` 也放行。
+ *
+ * 场景节点阶段的 id 是 `scn:*`，而共享技能仍声明内置阶段名，因此额外放行一条：
+ * 场景节点阶段 + 技能第一个声明阶段等于当前 surface 对应的内置阶段，即认为匹配。
+ * 这是场景与内置阶段表之间的桥，改动前先确认场景技能的声明方式。
+ */
 function stageAllowed(
   metadata: SkillWorkflowMetadata,
   stage: WorkflowStageId,
@@ -645,16 +802,26 @@ function stageAllowed(
   const stages = metadata.stages ?? (metadata.stage ? [metadata.stage] : undefined);
   if (!stages?.length) return true;
   if (stages.includes("all") || stages.includes(stage)) return true;
-  // Scenario nodes keep their own IDs while shared skills still declare the stable legacy surface.
+  // 场景节点的 id 是 `scn:*`，共享技能仍声明稳定的内置阶段名；按 surface 对应的内置阶段兜底匹配。
   return stage.startsWith("scn:") && surface !== undefined && SURFACE_STAGE[surface] === stages[0];
 }
 
+/**
+ * 取技能显式声明的 workflow 元数据：先看顶层 `markartland`，再退回
+ * `metadata.markartland`（SKILL.md 的 frontmatter 解析结果）。都没有返回 `undefined`，
+ * 由调用方决定推断还是拒绝。
+ */
 function explicitSkillWorkflowMetadata(skill: Skill): SkillWorkflowMetadata | undefined {
   const direct = (skill as { markartland?: SkillWorkflowMetadata }).markartland;
   if (direct) return direct;
   return (skill.metadata?.markartland ?? undefined) as SkillWorkflowMetadata | undefined;
 }
 
+/**
+ * 技能是否出现在本轮提示里：启用的、允许模型调用的、非概览技能，且阶段与角色都匹配。
+ * 比 `assertSkillInvocable` 宽松——不看工具契约和完成契约，所以「清单里可见」不等于
+ * 「调用一定通过」。
+ */
 function skillVisibleForRoute(route: WorkflowRoute, skill: Skill): boolean {
   if (
     !skill.enabled ||
@@ -670,6 +837,16 @@ function skillVisibleForRoute(route: WorkflowRoute, skill: Skill): boolean {
   return true;
 }
 
+/**
+ * 没声明 `markartland` 的技能按名字和描述里的关键词推断工作流归属。
+ *
+ * 分支顺序即优先级，先命中先返回：supervision/review → storyboard → asset/style →
+ * script/adaptation/skeleton → novel/chapter → 兜底 `all` + planner/executor/supervisor。
+ * `skillKind` 还看技能声明了哪些工具（能建生成任务的是 generator，能写状态的是 executor），
+ * 因此同一个关键词分支下不同技能可能落到不同 kind。
+ *
+ * 推断只是兜底：技能显式声明 `markartland` 时完全不看这里。
+ */
 function inferSkillWorkflowMetadata(skill: Skill): SkillWorkflowMetadata {
   const text = `${skill.name} ${skill.description}`.toLowerCase();
   if (text.includes("supervision") || text.includes("review")) {
@@ -711,11 +888,21 @@ function inferSkillWorkflowMetadata(skill: Skill): SkillWorkflowMetadata {
   return { stage: "all", roles: ["planner", "executor", "supervisor"], skillKind: "constraint" };
 }
 
+/**
+ * 技能的白名单里是否至少包含给定工具之一。用来判断 `skillKind` 与工具能力是否自洽：
+ * 白名单为空、或只允许了 `invoke_skill` 之类，都算没有对应能力。
+ */
 function skillAllowsAnyTool(skill: Skill, tools: readonly string[]): boolean {
   if (!skill.allowedTools?.length) return false;
   return tools.some((tool) => skill.allowedTools?.includes(tool));
 }
 
+/**
+ * 完成契约是否兼容：完全相同即兼容；另外两种单向放宽——route 要 `state_write` 时接受
+ * 技能声称 `answer`（技能写完状态只回一段说明），route 要 `review_report` 时也接受
+ * `answer`（审校结论就是一段文本）。反向不成立：route 只要求回答时，技能不能宣称自己
+ * 一定要写状态或建任务。
+ */
 function completionCompatible(
   routeCompletion: WorkflowCompletionContract,
   skillCompletion: WorkflowCompletionContract,
@@ -726,6 +913,7 @@ function completionCompatible(
   return false;
 }
 
+/** 统一构造技能的拒绝结果：只带原因码和技能名。 */
 function skillError(skill: Skill, code: SkillPolicyErrorCode): SkillInvocablePolicy {
   return { ok: false, error: { code, skillName: skill.name } };
 }

@@ -1,13 +1,28 @@
 "use client";
 
+/**
+ * 覆盖式确认对话框，以及把它包成 promise 的 `useConfirm`。
+ *
+ * 用途：给「会覆盖已有好内容」的重生成/删除类动作守一道门。首次生成不弹确认——调用方对首次运行直接
+ * 跳过，只有确认过才继续。
+ * 边界：只管一次「是/否」，不承载表单与输入；没有焦点陷阱、自动聚焦与 Esc 关闭，遮罩按钮是取消入口。
+ * 需要完整对话语义（焦点锁在弹层内、Esc 关闭、`aria-modal`）的场景要另找 owner。
+ * 状态集合：待决（显示对话框）、提交中（`pending` 置真，所有出口禁用）、无待决（不渲染）。
+ * 响应式：弹层宽 `min(400px, calc(100vw - 32px))`，窄屏留 16px 边距。动画：无。
+ */
+
 import { useI18n } from "@/lib/i18n/provider";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+/** 一次确认的文案与状态；`message` 必填，其余可省。 */
 export interface ConfirmOptions {
   title?: string;
   message: string;
+  /** 确认按钮文案；缺省用字典的通用确认文案。 */
   confirmLabel?: string;
+  /** 为真时确认按钮用危险样式（删除类动作）。 */
   destructive?: boolean;
+  /** 提交中：置真后取消/确认/遮罩全部禁用，防止半提交状态被关掉。 */
   pending?: boolean;
 }
 
@@ -19,13 +34,12 @@ export interface ConfirmFn {
 }
 
 /**
- * A promise-based confirmation gate for destructive (re)generation that would
- * overwrite existing good content. `confirm(message)` resolves true only after
- * the user accepts; render `dialog` once in the component tree. Callers gate
- * overwrites with `if (!(await confirm(msg))) return;` and skip it entirely for
- * first-time runs so a fresh generation never prompts. Pass a `ConfirmOptions`
- * object instead of a bare string when the prompt needs a title, a label, or
- * the destructive treatment.
+ * 把确认对话框包成 promise：`confirm(...)` 返回的 promise 只在用户接受时 resolve true。
+ *
+ * 确认语义：点确认 resolve true；点取消、点遮罩、`pending` 期间不可关闭、宿主组件卸载都 resolve
+ * false。同一时刻只允许一个待决确认——已有待决时再次调用立即 resolve false（丢弃新请求，不排队），
+ * 避免调用方的 `await` 被后一个确认错配。卸载时主动 resolve false，调用方不会永久挂起。
+ * 返回值里的 `dialog` 必须在组件树里渲染一次，且与 `confirm` 来自同一个 hook 实例。
  */
 export function useConfirm() {
   const resolver = useRef<((ok: boolean) => void) | null>(null);
@@ -35,6 +49,7 @@ export function useConfirm() {
   } | null>(null);
   useEffect(
     () => () => {
+      // 卸载时把待决的 promise 结掉，否则调用方的 await 永远不返回。
       const resolve = resolver.current;
       resolver.current = null;
       resolve?.(false);
@@ -42,6 +57,7 @@ export function useConfirm() {
     [],
   );
   const confirm = useCallback((input: string | ConfirmOptions) => {
+    // 只允许一个待决确认；后来者直接判否，不排队也不打断当前这个。
     if (resolver.current) return Promise.resolve(false);
     return new Promise<boolean>((resolve) => {
       resolver.current = resolve;
@@ -49,6 +65,7 @@ export function useConfirm() {
     });
   }, []) as ConfirmFn;
   const settle = (ok: boolean) => {
+    // 先摘掉 ref 再 resolve：调用方在 resolve 之后立刻再次 confirm，不会撞上已结算的旧 resolver。
     const resolve = resolver.current;
     resolver.current = null;
     setPending(null);
@@ -64,7 +81,12 @@ export function useConfirm() {
   return { confirm, dialog };
 }
 
-/** Minimal confirm overlay reused for every overwrite guard. */
+/**
+ * 确认弹层本体：遮罩 + 标题 + 消息 + 取消/确认两个按钮。
+ *
+ * 取消出口有两个（取消按钮与整屏遮罩按钮），都走 `onCancel`；`pending` 为真时三者都禁用，只留提交
+ * 完成后的自然关闭。焦点不锁在弹层内，也没有 Esc 关闭——调用方若需要请自行处理。
+ */
 export function ConfirmDialog({
   title,
   message,

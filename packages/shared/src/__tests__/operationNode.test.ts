@@ -1,3 +1,13 @@
+/**
+ * 操作节点图（ON）的 schema 与类别校验守护。
+ *
+ * 守护的契约：节点类别固定为六种；`kind` 必须在已注册的 `OPERATION_KINDS` 内，未知 kind
+ * 直接失败（H04 的六类坏输入之一）；端口默认 `cardinality` 为 1 且同一节点内端口 id 唯一；
+ * `validateNodeKindCategory` 只放行类别与 kind 匹配的组合，legacy-only 的 kind 仍可解析但
+ * 不能被当成可执行类别；同一模型的两种 mode 是两个不同的 `CapabilityVariant`（H15）。
+ * fixture 的 `op_01`、`h3://ref2va`、`comfyui://workflow/…` 都是固定字面量。
+ * @see docs/designs/2026-09-07-模型工作流节点架构设计.md（H04、H15）
+ */
 import { describe, expect, it } from "vitest";
 import {
   CapabilityVariantSchema,
@@ -162,7 +172,7 @@ describe("OperationNode", () => {
       }
     });
 
-    // H04: bad JSON — unknown kind rejected
+    // H04：坏输入之一——未知 kind 必须被拒
     it("rejects unknown kind (H04)", () => {
       const result = OperationNodeSchema.safeParse({
         id: "bad",
@@ -272,7 +282,7 @@ describe("OperationNode", () => {
       expect(result.success).toBe(true);
     });
 
-    // H15: same model different modes have different variants
+    // H15：同一模型的不同 mode 是两个不同的 variant
     it("distinguishes two modes of same model (H15)", () => {
       const refMode = CapabilityVariantSchema.parse({
         variantId: "var_ref",

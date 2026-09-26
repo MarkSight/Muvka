@@ -1,5 +1,18 @@
 "use client";
 
+/**
+ * 队列里的一张任务卡：图标或缩略图、类型与状态 chip、描述、失败原因、实时流尾部、元数据与行级动作。
+ *
+ * 数据通道：任务行由 `useTaskQueue` 的调用方传入；实时流经 `useGenerationStream(taskStreamKey(task))`
+ * 订阅——流只是实时反馈，任务行与数据库才是事实来源。
+ * 状态：`pending` / `running` 给取消，`failed` 给重试与删除，有可跳转路径才给「查看」；所有按钮在
+ * `pendingAction` 非空时禁用。
+ * 时间：`startTime` / `endTime` 是 epoch 毫秒，`endTime` 为 null 时按当前时间累计；`startTime` 为 null
+ * （还没开始）不显示时长。
+ * 边界：动作只回调，不发请求，也不解释任务类型的业务含义。
+ * 布局：卡片自适应宽度，无断点分叉。
+ */
+
 import { StateChip } from "@/components/StateChip";
 import { TaskFailureDetails, TaskMetadata } from "@/components/TaskMetadata";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
@@ -22,12 +35,15 @@ import {
 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 
+/** 队列视图里的任务行：比 `TaskRow` 多一个可选的缩略图路径。 */
 export type QueueTask = TaskRow & {
   thumbnailPath?: string | null;
 };
 
+/** 单卡同一时刻只会有一个动作在跑；null 表示空闲。 */
 export type QueueTaskAction = "cancel" | "retry" | "delete" | null;
 
+/** 动作回调都可选：缺哪个就不渲染哪个按钮；`pendingAction` 只影响本卡。 */
 export interface QueueTaskCardProps {
   task: QueueTask;
   onCancel?: (task: QueueTask) => void;
@@ -37,12 +53,19 @@ export interface QueueTaskCardProps {
   pendingAction?: QueueTaskAction;
 }
 
+/** 任务的目标页路径；未知目标类型返回 null（调用方据此不显示「查看」）。 */
 export function getTaskNavigationPath(
   task: Pick<QueueTask, "projectId" | "relatedObject" | "payload">,
 ): string | null {
   return taskNavigationPath(task.projectId, task.relatedObject, task.payload);
 }
 
+/**
+ * 把任务时长格式化成 `h m s` / `m s` / `s`。
+ *
+ * 输入是 epoch 毫秒；`startTime` 为 null（还没开始）返回 null，`endTime` 为 null 时用 `now` 累计，
+ * 负值截断到 0。秒向下取整，所以运行中的卡片每秒刷新一次也只会跳整秒。
+ */
 export function formatTaskDuration(
   task: Pick<QueueTask, "startTime" | "endTime">,
   now = Date.now(),
@@ -60,6 +83,12 @@ export function formatTaskDuration(
   return `${seconds}s`;
 }
 
+/**
+ * 按目标种类与任务类型挑图标。
+ *
+ * 判定顺序即优先级：视频 > 音频 / TTS > 图片 / 资产 > 文档类 > 分镜 > 其他生成与抽取；都不匹配时用
+ * 通用方框。只匹配类型名的子串（如 `image` / `video`），所以新增任务类型会自动落到最接近的一组。
+ */
 function getTaskIcon(task: Pick<QueueTask, "type" | "relatedObject">): LucideIcon {
   const kind = task.relatedObject?.kind ?? "";
   const type = task.type as TaskType;
@@ -80,6 +109,12 @@ function getTaskIcon(task: Pick<QueueTask, "type" | "relatedObject">): LucideIco
   return Box;
 }
 
+/**
+ * 渲染一张任务卡。
+ *
+ * `pendingAction` 只用来禁用本卡按钮并显示对应的 spinner；缩略图加载失败会退回图标且不重试；
+ * 实时流只在「正在流式且已有文本」时出现。
+ */
 export function QueueTaskCard({
   task,
   onCancel,
@@ -94,6 +129,7 @@ export function QueueTaskCard({
   const stream = useGenerationStream(taskStreamKey(task));
 
   useEffect(() => {
+    // 只有「已开始且未结束」的任务需要每秒刷新时长；其他情况不挂定时器
     if (task.startTime === null || task.endTime !== null) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
@@ -104,6 +140,7 @@ export function QueueTaskCard({
   const Icon = getTaskIcon(task);
   const isUnfinished = task.state === "pending" || task.state === "running";
   const imageFailed = task.thumbnailPath !== null && task.thumbnailPath === failedThumbnailPath;
+  // 缩略图失败就退回图标，不再重试（记录失败的那一条路径，换路径可以重试）
   const showThumbnail = Boolean(task.thumbnailPath) && !imageFailed;
 
   return (
@@ -147,6 +184,7 @@ export function QueueTaskCard({
       </div>
 
       <div className="flex shrink-0 flex-wrap content-start justify-end gap-1">
+        {/* 按状态收窄动作：未结束给取消，失败给重试与删除，有目标路径才给查看 */}
         {isUnfinished && onCancel && (
           <button
             type="button"
@@ -201,9 +239,7 @@ export function QueueTaskCard({
 }
 
 /**
- * Read-only tail of a task's live generation stream: fixed to 3 lines and
- * auto-scrolled to the bottom so it always shows the most recent output,
- * without growing the card's width or height as more text arrives.
+ * 任务实时流的只读尾部：固定 3 行高、自动滚到底，后续文本再多也不会撑高或撑宽卡片。
  */
 function StreamingTail({ text }: { text: string }) {
   const ref = useRef<HTMLDivElement>(null);

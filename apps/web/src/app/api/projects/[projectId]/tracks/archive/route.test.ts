@@ -4,13 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-/*
- * D-011 end to end: a real SQLite database, real files on disk and the real
- * route handler; the resulting bytes are handed to the system `unzip`. Only
- * the auth guard is stubbed, because it needs a request scope this harness
- * cannot provide.
+/**
+ * 轨道归档（整集下载 ZIP）的端到端测试：真实 SQLite、磁盘上的真实文件、真实 route，
+ * 打出来的字节再交给系统 `unzip` 校验。只打桩鉴权守卫，因为它需要本夹具给不了的请求作用域。
+ *
+ * 用例名里的「row 11～16」对应 docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md 第 5 节
+ * 分支表的行号（设计来源 D-011）。
+ * fixture 在 `beforeAll` 铺一次：两条本地有成片的轨、一条只失败过、一条指向远端 URL、一条指向已删除
+ * 的文件——目的是一次覆盖「打包哪些、跳过哪些」。`X-Archive-Entry-Count` 与 `X-Archive-Skipped`
+ * 是路由暴露的可观测计数，压缩包内容断言依赖系统 `unzip`，不可用时自动跳过。
  */
 
+// 规范化为真实路径再当数据根：媒体路径策略比对的是真实路径，软链会带来两套写法。
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "mal-archive-")));
 const dataDir = join(scratch, "data");
 const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
@@ -27,12 +32,14 @@ vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));
 
 const { GET } = await import("./route");
 
+/** 在数据根下写一段字节当视频文件，返回它相对数据根的 `dataRef`。 */
 function clip(name: string, bytes: string): string {
   const ref = `storage/videos/${name}`;
   writeFileSync(join(dataDir, "storage", "videos", name), bytes);
   return ref;
 }
 
+/** `unzip` 是否可用；不可用时跳过压缩包内容断言，只保留响应头断言。 */
 function unzipAvailable(): boolean {
   try {
     execFileSync("unzip", ["-v"], { stdio: "ignore" });
@@ -68,8 +75,8 @@ beforeAll(() => {
       })
       .run();
   }
-  // t1/t3 are real local files; t2 only ever failed; t4 points at a remote URL
-  // a provider left behind; t5 points at a file that no longer exists.
+  // 五种形态各一条：t1/t3 是本地真实文件；t2 只失败过、没有成片；t4 指向上游留下的远端 URL；
+  // t5 指向一个已经不存在的文件。
   const candidates = [
     { id: "c1", trackId: "t1", filePath: clip("one.mp4", "clip-one"), state: "succeeded" },
     { id: "c2", trackId: "t2", filePath: null, state: "failed" },
@@ -113,11 +120,12 @@ describe("video track archive route", () => {
     expect(response.headers.get("Content-Type")).toBe("application/zip");
     expect(response.headers.get("Content-Disposition")).toContain('filename="EP03-videos.zip"');
     expect(response.headers.get("X-Archive-Entry-Count")).toBe("2");
-    // t2 has no take, t4 is remote, t5 is gone
+    // 跳过三条：t2 没有成片、t4 是远端 URL、t5 的文件已不在。
     expect(response.headers.get("X-Archive-Skipped")).toBe("3");
 
     const zipPath = join(scratch, "episode.zip");
     writeFileSync(zipPath, Buffer.from(await response.arrayBuffer()));
+    // 真的解一遍：条目名按轨道顺序编号，解出来的字节要与写入时一致。
     if (unzipAvailable()) {
       expect(execFileSync("unzip", ["-t", zipPath], { encoding: "utf8" })).toContain(
         "No errors detected",

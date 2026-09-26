@@ -1,3 +1,13 @@
+/**
+ * `mediaVersionFormat` 的比例与画幅格式化回归测试（2026-09-25 requested-aspect 回退修复）。
+ *
+ * 守护的契约：媒体版本还没有像素尺寸时（生成中的候选必经此路径，`width`/`height` 要等媒体版本行
+ * 出现才有），比例与徽标回退到用户实际请求的画幅（配方冻结的 `output.video.aspect` /
+ * `output.image.aspect`），不能固定落到默认竖框；`"adaptive"` 与无法解析的值算未知——
+ * `mediaRatioForOutput` 回退应用级默认比例，`formatAspectRatioLabel` 返回 null 表示没有可展示值；
+ * `frameOrientationRatio` 只输出 `4:3` / `3:4` 两个方向桶。
+ * 断言值是纯函数输出，不是实测截图；`1920x1080 → "16:9"`、`1344x768 → "7:4"` 是约分后的最简整数比。
+ */
 import { describe, expect, it } from "vitest";
 import {
   formatAspectRatioLabel,
@@ -12,8 +22,7 @@ describe("frameOrientationRatio (2026-09-25 requested-aspect fallback)", () => {
   });
 
   it("falls back to the requested aspect while no pixel size exists yet — the actual bug", () => {
-    // A landscape (16:9) video request, still generating: no width/height on
-    // the output yet. Must NOT default to the portrait box.
+    // 横向（16:9）视频请求、还在生成中：输出上暂时没有宽高，绝不能默认成竖框。
     expect(frameOrientationRatio(null, null, "16:9")).toBe("4:3");
     expect(frameOrientationRatio(undefined, undefined, "21:9")).toBe("4:3");
     expect(frameOrientationRatio(null, null, "9:16")).toBe("3:4");

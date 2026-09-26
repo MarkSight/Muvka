@@ -1,3 +1,12 @@
+/**
+ * 连续性策略升级（预览 / 确认）的契约回归：只读预览、显式确认、版本锁与作用域隔离。
+ *
+ * 跨层：`upgradeEpisodeContinuityPolicy` → `continuityAudit` 的审计与 `continuityCommands`
+ * 的读取 → 真实 sqlite（跑真实迁移）。
+ * 真实依赖：真实表结构；fixture 造漫画短剧、广告系列与另一个项目，用来验证只有漫画短剧会升级、
+ * 跨项目 id 直接 not_found。替身：无，全部走真实命令与事务。
+ * golden 来源：预览条数上界取导出的 `UPGRADE_PREVIEW_ITEM_LIMIT`，不写死数字，调常量时断言跟着变。
+ */
 import { join } from "node:path";
 import {
   type MarkArtLandDb,
@@ -18,6 +27,7 @@ import {
   upgradeEpisodeContinuityPolicy,
 } from "./dataObjects/scriptEpisodeCommands";
 
+/** 三个项目（漫画短剧 / 广告系列 / 另一个漫画短剧项目）+ 各一集，均从 `manual` + `off` 起步。 */
 function makeDb(): MarkArtLandDb {
   const db = createDb(":memory:");
   runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
@@ -54,7 +64,7 @@ function makeDb(): MarkArtLandDb {
   }
   db.insert(storyboards)
     .values([
-      // Missing image → deterministic block the upgrade would start enforcing.
+      // 缺图 → deterministic block，正是升级后会开始强制的项。
       {
         id: "stb_no_image",
         projectId: "prj_comic",
@@ -69,6 +79,7 @@ function makeDb(): MarkArtLandDb {
   return db;
 }
 
+/** 命令上下文；`expectedVersion` 缺省表示不带乐观锁版本。 */
 function context(
   projectId: string,
   expectedVersion?: number,
@@ -84,6 +95,7 @@ function context(
   };
 }
 
+/** 直接读剧集行验证落库状态；行不在就抛错，避免断言静默通过。 */
 function episodeRow(db: MarkArtLandDb, id: string) {
   const row = db.select().from(scriptEpisodes).where(eq(scriptEpisodes.id, id)).get();
   if (!row) throw new Error(`episode ${id} missing`);
@@ -142,7 +154,7 @@ describe("continuity policy upgrade preview", () => {
     if (!result.ok) throw new Error("expected preview to succeed");
     expect(result.value.audit.items).toHaveLength(UPGRADE_PREVIEW_ITEM_LIMIT);
     expect(result.value.audit.omitted).toBeGreaterThan(0);
-    // The seeded missing-image storyboard plus the extra ones.
+    // blocked 计数 = 种下的缺图镜头 + 这里新增的那批。
     expect(result.value.audit.counts.blocked).toBe(UPGRADE_PREVIEW_ITEM_LIMIT + 6);
   });
 

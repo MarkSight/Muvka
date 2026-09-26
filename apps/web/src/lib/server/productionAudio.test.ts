@@ -8,9 +8,7 @@ import type { AudioPlan } from "./productionAudio";
 import { prepareAudio } from "./productionAudio";
 import { clearDeliveryMediaProbeCache } from "./productionQualityService";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
+// ── 夹具 ─────────────────────────────────────────────────────────────────────
 
 let tmpDir: string;
 
@@ -103,7 +101,7 @@ function makeAudioCandidate(overrides?: Partial<Record<string, unknown>>): any {
 function writeMinimalWav(filename: string): string {
   const filePath = join(tmpDir, filename);
   const sampleRate = 8000;
-  const numSamples = sampleRate; // 1 second
+  const numSamples = sampleRate; // 1 秒
   const dataSize = numSamples * 2;
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
@@ -124,9 +122,7 @@ function writeMinimalWav(filename: string): string {
   return filePath;
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+// ── 测试 ─────────────────────────────────────────────────────────────────────
 
 describe("prepareAudio", () => {
   it("should reject missing plan", async () => {
@@ -216,11 +212,11 @@ describe("prepareAudio", () => {
       const { subtitles } = result.value.artifacts;
       expect(subtitles.length).toBe(2);
 
-      // Line 1 should come before line 2
+      // 字幕顺序跟随 `AudioPlan.lines`：第 1 行必须排在第 2 行之前
       expect(subtitles[0]?.startMs).toBeGreaterThanOrEqual(0);
       expect(subtitles[1]?.startMs).toBeGreaterThanOrEqual(subtitles[0]?.endMs ?? 0);
 
-      // Each subtitle should have reasonable duration
+      // 每条字幕时长都落在 800～6000 ms 的夹取区间内
       for (const sub of subtitles) {
         expect(sub.endMs - sub.startMs).toBeGreaterThanOrEqual(800);
         expect(sub.endMs - sub.startMs).toBeLessThanOrEqual(6000);
@@ -292,9 +288,9 @@ describe("prepareAudio", () => {
     const result = await prepareAudio(plan, audioPlan, [candidate]);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      // Should have a gap and subtitles but no audio tracks
+      // 没有任何可用音频：只报缺口和字幕，不产出音轨
       expect(result.value.gaps.length).toBeGreaterThanOrEqual(1);
-      // Subtitles should still be produced even without audio
+      // 缺音频不影响字幕，字幕照常产出
       expect(result.value.artifacts.subtitles.length).toBe(1);
     }
   });
@@ -316,7 +312,7 @@ describe("prepareAudio", () => {
     const result = await prepareAudio(plan, audioPlan, [videoCandidate, audioCandidate]);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      // Line 1 has no native audio but TTS available
+      // 第 1 行没有原生音频，改用 TTS 音频候选补上
       expect(result.value.artifacts.audioTracks.length).toBeGreaterThanOrEqual(1);
       expect(result.value.artifacts.subtitles.length).toBe(2);
     }

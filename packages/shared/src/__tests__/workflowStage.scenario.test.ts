@@ -1,3 +1,13 @@
+/**
+ * 场景工作流阶段识别守护（`workflowStage.ts`）：从节点 id 反推阶段。
+ *
+ * 守护的契约：场景工作流节点 id 形如 `scn:<nodeId>`（如 `scn:lesson_plan`），
+ * `isScenarioNodeStageId` 只认 `scn:` 前缀，内置阶段 id（`project`/`novel`/`delivery`）
+ * 一律返回 false；`extractScenarioNodeId` 去掉前缀取出节点 id，对内置阶段 id 返回 null；
+ * `scenarioWorkflowStage` 按节点类型与 `capabilityBindings` 推出 roles、requiredState 与
+ * allowedTaskTypes，未知节点 id 抛错；`workflowStage` 对内置阶段的解析保持不变。
+ * fixture 的场景模型与 apps/web registry 的注册项结构一致，节点 id 是固定字面量。
+ */
 import { describe, expect, it } from "vitest";
 import type { ScenarioWorkflowModel } from "../workflowObject.js";
 import {
@@ -8,8 +18,8 @@ import {
 } from "../workflowStage.js";
 
 /**
- * Minimal video_course scenario model for testing scenarioWorkflowStage.
- * Mirrors the structure in apps/web/src/lib/scenarios/registry.ts.
+ * 最小化的 video_course 场景模型，用来驱动 `scenarioWorkflowStage`。
+ * 结构与 apps/web/src/lib/scenarios/registry.ts 里的注册项一致。
  */
 const VIDEO_COURSE_MODEL: ScenarioWorkflowModel = {
   objectGraph: {

@@ -1,3 +1,10 @@
+/**
+ * 项目各阶段的内容量统计，供 Agent 控制台把「哪些阶段已经开工」标出来。
+ *
+ * 边界：只数行数，不返回内容；`tasks` 取任务中心的内存列表，其余五个键各查一次本项目的行数。
+ * 数据通道：`countKey` 定义在 `lib/scenarios/catalog.ts` 的 `OverviewCountKey`，本路由的键必须与它一一对应。
+ * 鉴权与隔离：`requireProject`，五个计数查询都带 `projectId`，跨项目不会串数。
+ */
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import {
@@ -11,9 +18,11 @@ import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
 /**
- * Per-stage content counts for the agent console roadmap. Cheap aggregate read
- * over the local sqlite db — used only to mark which pipeline stages have been
- * started. Keys match ScenarioStage.countKey in the scenario registry.
+ * 读阶段计数。
+ *
+ * 输出 `{counts}`，键固定为 `chapters` / `scriptEpisodes` / `storyboards` / `canvases` / `assets` /
+ * `tasks`；`canvases` 只数 `kind = "infinite_canvas"` 的剧集工作区，不是全部工作区行。
+ * 副作用：无；纯聚合读。
  */
 export async function GET(_req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;

@@ -1,3 +1,14 @@
+/**
+ * 会话归档 chunk 的只读检索与读取。归档正文按 `### user` / `### assistant` / `### tool` 分段存成文件，
+ * 本模块把会话的 chunk 元数据（`agentSessions.chunks`）与实际文件对上，供列表、搜索、读取三条路径使用。
+ *
+ * 数据通道：归档 owner 写 chunk 文件与元数据 → 本模块 → agent recall 上下文。
+ * 边界：只读，不改库也不改文件；正文的生成与元数据维护不在这里。
+ * 安全：引用路径必须落在 `projects/<projectId>/chunks/` 内并通过 realpath 复核，防目录穿越与跨项目读取；
+ * 单文件超过 `MAX_ARCHIVE_BYTES` 判为 `file_too_large`，读出的宿主绝对路径统一替换成 `[local-path-redacted]`。
+ * 不变量：任何失败都不抛给调用方，统一降级为 `availability: "unavailable"` 加原因码。
+ */
+
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, sep, win32 } from "node:path";
 import {
@@ -10,14 +21,22 @@ import {
 } from "@markartland/db";
 import { and, desc, eq } from "drizzle-orm";
 
+/** 未显式传 limit 时的页大小。 */
 const DEFAULT_PAGE_SIZE = 20;
+/** 单页上限，防止调用方一次拉走整库归档。 */
 const MAX_PAGE_SIZE = 50;
+/** 未显式传 maxChars 时返回的正文字符数（按 UTF-16 码元计）。 */
 const DEFAULT_READ_CHARS = 12_000;
+/** 单次读取的字符数上限。 */
 const MAX_READ_CHARS = 24_000;
+/** 搜索命中摘要的最大字符数。 */
 const MAX_SNIPPET_CHARS = 800;
+/** 单个归档文件的字节上限，超过按 `file_too_large` 处理。 */
 const MAX_ARCHIVE_BYTES = 1024 * 1024;
+/** 宿主绝对路径的替换文本，避免把本机路径带进模型上下文。 */
 const LOCAL_PATH_REDACTION = "[local-path-redacted]";
 
+/** 归档不可用的原因码，前端与 recall 上下文据此区分「元数据缺失」和「文件问题」。 */
 export type AgentArchiveUnavailableReason =
   | "metadata_missing"
   | "invalid_reference"
@@ -28,38 +47,49 @@ export type AgentArchiveUnavailableReason =
   | "legacy_format"
   | "session_unavailable";
 
+/** 一个 chunk 在会话元数据里的稳定标识，不依赖文件是否还在。 */
 export interface AgentArchiveChunkSource {
+  /** `${sessionId}:${chunkIndex}`，chunkIndex 是 `chunks` 数组下标。 */
   chunkId: string;
   chunkIndex: number;
   sessionId: string;
+  /** 已做本地路径脱敏的会话标题。 */
   sessionTitle: string;
+  /** 已脱敏的 chunk 主题文本，元数据缺失时为空串。 */
   topics: string;
+  /** 归档时间，epoch 毫秒；元数据缺失时退回会话的 `updatedAt`。 */
   createdAt: number;
 }
 
+/** 列表项：元数据加上「文件当前是否可读」的探测结果。 */
 export type AgentArchiveChunkMetadata = AgentArchiveChunkSource &
   (
     | { availability: "available" }
     | { availability: "unavailable"; unavailableReason: AgentArchiveUnavailableReason }
   );
 
+/** 搜索命中：在元数据之外带上正文摘要；元数据命中而正文不可读时摘要为空串。 */
 export type AgentArchiveSearchMatch = AgentArchiveChunkMetadata & {
   snippet: string;
 };
 
+/** 内存分页结果，`nextOffset` 为 null 表示已到末页。 */
 export interface AgentArchivePage<T> {
   items: T[];
   offset: number;
   limit: number;
+  /** 过滤后的总条数，不是本次返回条数。 */
   total: number;
   hasMore: boolean;
   nextOffset: number | null;
 }
 
+/** 单 chunk 读取结果：可用时给正文，不可用时只给原因码，不抛异常。 */
 export type AgentArchiveReadResult =
   | (AgentArchiveChunkSource & {
       availability: "available";
       content: string;
+      /** 正文超过 maxChars 被截断时为 true，调用方需据此判断内容不完整。 */
       truncated: boolean;
     })
   | {
@@ -69,7 +99,9 @@ export type AgentArchiveReadResult =
       unavailableReason: AgentArchiveUnavailableReason;
     };
 
+/** 会话 `chunks` 数组里的一项，字段缺失或类型不对时按 null 处理。 */
 interface StoredChunk {
+  /** data-root 相对引用，形如 `projects/<projectId>/chunks/<file>`。 */
   path: string;
   topics: string;
   createdAt: number;
@@ -77,15 +109,18 @@ interface StoredChunk {
 
 interface ArchiveEntry {
   source: AgentArchiveChunkSource;
+  /** null = 元数据缺失或格式不合法，探测时直接判 unavailable。 */
   stored: StoredChunk | null;
 }
 
+/** 内部信号：把不可用原因沿调用栈带到 `availability: "unavailable"` 分支。 */
 class ArchiveUnavailableError extends Error {
   constructor(readonly reason: AgentArchiveUnavailableReason) {
     super(reason);
   }
 }
 
+/** projectId 与 sessionId 都来自 URL，只接受单个路径段，避免 `..`、斜杠把路径引出 chunk 目录。 */
 function isSinglePathSegment(value: string): boolean {
   return (
     value.length > 0 &&
@@ -96,6 +131,7 @@ function isSinglePathSegment(value: string): boolean {
   );
 }
 
+/** candidate 是否在 root 之内（含 root 本身）。win32 分支兼顾在 POSIX 上判断 Windows 绝对路径。 */
 function isInside(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
   return (
@@ -104,6 +140,7 @@ function isInside(root: string, candidate: string): boolean {
   );
 }
 
+/** 把正文里的宿主路径替换成 `[local-path-redacted]`：data root、file URL、盘符路径、UNC、常见系统目录。 */
 function redactLocalPaths(value: string): string {
   const root = dataRoot();
   const normalizedRoot = root.replace(/\\/g, "/");
@@ -119,6 +156,7 @@ function redactLocalPaths(value: string): string {
     );
 }
 
+/** 会话 `chunks` 列是老数据，形状不保证；解析失败返回 null，由调用方按 `metadata_missing` 处理。 */
 function normalizeStoredChunk(value: unknown): StoredChunk | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const candidate = value as { path?: unknown; topics?: unknown; createdAt?: unknown };
@@ -138,6 +176,12 @@ function normalizeStoredChunk(value: unknown): StoredChunk | null {
   };
 }
 
+/**
+ * 展开某项目下全部会话的 chunk 元数据，按 `createdAt` 降序排好。
+ *
+ * projectId 不是单路径段时直接返回空列表（元数据在库里也不允许出现这种 id）。
+ * 没有 chunk 元数据的会话仍生成一项（`stored: null`），这样列表能显示会话标题而不是整条消失。
+ */
 function archiveEntries(db: MarkArtLandDb, projectId: string): ArchiveEntry[] {
   if (!isSinglePathSegment(projectId)) return [];
   const sessions = db
@@ -179,6 +223,12 @@ function archiveEntries(db: MarkArtLandDb, projectId: string): ArchiveEntry[] {
     );
 }
 
+/**
+ * 把元数据里的相对引用解析成真实可读文件，任何一步不合法都抛 {@link ArchiveUnavailableError}。
+ *
+ * 顺序不能改：先查引用前缀是否属于本项目，再 realpath 复核文件确实在 chunk 目录内，
+ * 最后才看类型与大小——软链接指到项目外时在第二步就被挡下。
+ */
 function resolveArchiveFile(projectId: string, stored: StoredChunk): string {
   let normalized: string | null;
   try {
@@ -221,6 +271,10 @@ function resolveArchiveFile(projectId: string, stored: StoredChunk): string {
   return full;
 }
 
+/**
+ * 读取并脱敏归档正文；没有 `### user|assistant|tool` 分段的文件视为旧格式，抛 `legacy_format`。
+ * 这个格式检查也是「文件是归档而不是随便一个文本文件」的最低校验。
+ */
 function readArchiveContent(projectId: string, stored: StoredChunk): string {
   const content = readFileSync(resolveArchiveFile(projectId, stored), "utf8");
   if (!/^### (?:user|assistant|tool)\s*$/m.test(content)) {
@@ -229,6 +283,10 @@ function readArchiveContent(projectId: string, stored: StoredChunk): string {
   return redactLocalPaths(content);
 }
 
+/**
+ * 列表探测：完整读一遍文件，确认可用。读整个文件而不是只 stat，是因为旧格式文件只有读到内容才能判定。
+ * 非 {@link ArchiveUnavailableError} 的意外错误（如权限被拒）一律按 `file_missing` 报，不把原始异常文本透出去。
+ */
 function inspectEntry(projectId: string, entry: ArchiveEntry): AgentArchiveChunkMetadata {
   if (!entry.stored) {
     return { ...entry.source, availability: "unavailable", unavailableReason: "metadata_missing" };
@@ -245,6 +303,7 @@ function inspectEntry(projectId: string, entry: ArchiveEntry): AgentArchiveChunk
   }
 }
 
+/** 归一化分页参数：非法值退回默认值，limit 再夹到 `MAX_PAGE_SIZE`。 */
 function pagination(offsetInput?: number, limitInput?: number): { offset: number; limit: number } {
   const offset =
     typeof offsetInput === "number" && Number.isInteger(offsetInput) && offsetInput > 0
@@ -257,6 +316,7 @@ function pagination(offsetInput?: number, limitInput?: number): { offset: number
   return { offset, limit: Math.min(requested, MAX_PAGE_SIZE) };
 }
 
+/** 内存切片分页；`total` 用切片前的条数，`nextOffset` 到末页为 null。 */
 function page<T>(items: T[], offset: number, limit: number): AgentArchivePage<T> {
   const selected = items.slice(offset, offset + limit);
   const nextOffset = offset + selected.length;
@@ -270,6 +330,10 @@ function page<T>(items: T[], offset: number, limit: number): AgentArchivePage<T>
   };
 }
 
+/**
+ * 列出项目归档 chunk（分页）。先对全量条目做可用性探测再切片，所以单页耗时与项目归档总量相关；
+ * 这是为了让 `total` 与每项的 `availability` 在同一时刻一致，牺牲的是延迟。
+ */
 export function listAgentArchiveChunks(
   db: MarkArtLandDb,
   input: { projectId: string; offset?: number; limit?: number },
@@ -282,12 +346,18 @@ export function listAgentArchiveChunks(
   };
 }
 
+/** 摘要窗口：命中处往前留三分之一，让上下文可见；未命中就从文首截。 */
 function excerpt(content: string, query: string): string {
   const matchAt = content.toLowerCase().indexOf(query.toLowerCase());
   const start = Math.max(0, matchAt === -1 ? 0 : matchAt - Math.floor(MAX_SNIPPET_CHARS / 3));
   return content.slice(start, start + MAX_SNIPPET_CHARS).trim();
 }
 
+/**
+ * 在项目归档中按大小写不敏感的子串搜索，元数据（会话 id、标题、主题）与正文都算命中。
+ * query 先 trim 并截到 256 字符；空 query 直接返回空页，不扫文件。
+ * 正文读不出来的条目只在其元数据命中时作为 unavailable 返回，避免噪声占满结果页。
+ */
 export function searchAgentArchive(
   db: MarkArtLandDb,
   input: { projectId: string; query: string; offset?: number; limit?: number },
@@ -337,6 +407,10 @@ export function searchAgentArchive(
   return page(matches, offset, limit);
 }
 
+/**
+ * 读取单个 chunk 正文。会话按「同项目 + 未删除」定位；越权或已删会话返回 `session_unavailable`。
+ * `maxChars` 非法时用 `DEFAULT_READ_CHARS`，再夹到 `MAX_READ_CHARS`；`truncated` 标记是否被截。
+ */
 export function readAgentArchiveChunk(
   db: MarkArtLandDb,
   input: { projectId: string; sessionId: string; chunkIndex: number; maxChars?: number },

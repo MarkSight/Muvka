@@ -1,3 +1,13 @@
+/**
+ * 分镜与视频轨连续性 domain 的集成回归：素材解析、绑定命令、审计 code 与 API 投影。
+ *
+ * 跨层：`continuityResolver` 与 `continuityAudit` → `dataObjects/continuityCommands` →
+ * `episodes/[episodeId]/continuity` 及其 `audit` 路由 → 真实 sqlite（跑真实迁移）。
+ * 真实依赖：真实表结构；fixture 造两个项目（含跨项目对照）与带 legacy 形状的镜头数据。
+ * 替身：路由部分 mock `@/lib/server/context` 与 `@/lib/server/guard`，用来注入内存库并让项目
+ * 校验直接通过，这样不启动 Next 服务也能覆盖 400/404/409 响应分支。
+ * 取舍：解析与命令两条路径不打桩，只有上下文与鉴权被替换，避免把域逻辑测成 mock 行为。
+ */
 import { join } from "node:path";
 import {
   type MarkArtLandDb,
@@ -53,6 +63,10 @@ const migrationsDirectory = join(
   "drizzle",
 );
 
+/**
+ * 两个项目、两个角色资产与两个派生资产；`ep_1` 用 `manual` 策略 + `off` 强制级别，
+ * 保证默认不阻断生成。时间戳固定为 1。
+ */
 function makeDb(): MarkArtLandDb {
   const db = createDb(":memory:");
   runMigrations(db, migrationsDirectory);
@@ -145,6 +159,7 @@ function makeDb(): MarkArtLandDb {
   return db;
 }
 
+/** 命令上下文；`operationId` 里带上 `expectedVersion`，让乐观锁用例的 operation 互不混淆。 */
 function operation(projectId = "prj_1", expectedVersion?: number) {
   return {
     projectId,
@@ -155,6 +170,7 @@ function operation(projectId = "prj_1", expectedVersion?: number) {
   };
 }
 
+/** 构造带 JSON 体的请求；URL 固定，路由只用 method 与 body。 */
 function jsonRequest(method: string, body: unknown): Request {
   return new Request("http://local.test/continuity", {
     method,
@@ -163,6 +179,7 @@ function jsonRequest(method: string, body: unknown): Request {
   });
 }
 
+/** Next 动态路由参数；默认打 `prj_1`/`ep_1`，跨项目用例改项目 id。 */
 function params(projectId = "prj_1", episodeId = "ep_1") {
   return { params: Promise.resolve({ projectId, episodeId }) };
 }
@@ -464,10 +481,8 @@ describe("分镜视频连贯性 domain 集中验证", () => {
       "continuity_missing_image",
       "continuity_dangling_reference",
       "continuity_role_incompatible",
-      // Visual-closure checks (T-E05-F05-032) over the same legacy fixture: the
-      // shot has no structured continuity state, and the joins/track references
-      // resolve to required materials with no readable hash. Nothing here is a
-      // pass, and every finding carries its determinism tag.
+      // 同一套旧 fixture 上的视觉闭环检查（T-E05-F05-032）：镜头没有结构化连续性状态，
+      // join 与轨道引用指向必需素材却拿不到可读哈希。这里没有一项是 pass，每条发现都带确定性标记。
       "unverifiable_legacy",
       "reference_unavailable",
       "reference_unavailable",

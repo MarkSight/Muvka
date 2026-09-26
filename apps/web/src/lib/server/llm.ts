@@ -1,3 +1,17 @@
+/**
+ * LLM 调用的统一入口：解析文本模型与凭证，挂上审计、用量、遥测与计费，再把调用交给 AI SDK 客户端。
+ *
+ * 数据通道：provider 配置行（按 owner 折叠层级：个人连接 → 系统连接）+ 可见 provider 定义
+ * → `resolveTextLlm` / `resolveTextModelCandidate` → `AiSdkClient`（`@markartland/agent`）→ provider。
+ * 每次调用的用量写进 `usage` 表，完整输入输出写审计，长输出与超时另写诊断日志（`llmDiagnostics`）。
+ * 调用契约（D-022）：`purpose` 缺省 `worker_text`，超时与单次输出上限取自 `DEFAULT_LLM_POLICIES[purpose]`；
+ *   实际输出上限取「请求值、provider 能力位、用途上限」三者最小（`clampOutputTokens`）；
+ *   `abortSignal` 由调用方给，策略超时与调用方取消都接到它上面，没给的调用只能等策略超时。
+ * 计费：只有带项目时才走 `withCreditCharge` 预留；模型与凭证在调用开始时解析一次，预留、审计与
+ *   结算共用同一份快照，异步改配置不会把费用记到另一个 provider 上。
+ * 不变量：模型选择只有全局一层，不得再引入项目级或会话级隐藏层；
+ *   见 `docs/fixlog/20260622-模型解析折叠为单一全局默认.md`。
+ */
 import {
   type AgentProviderOptions,
   AiSdkClient,
@@ -47,17 +61,20 @@ import { hydrateProviderConfig } from "./secrets";
 import { type TelemetryStatus, telemetryOwner } from "./telemetry/telemetryOwner";
 import { recordTextUsage } from "./usage";
 
+/** 一次文本调用的解析结果：可用的语言模型、provider 定义与生效配置、实际模型名与凭证层。 */
 export interface ResolvedText {
   model: LanguageModel;
   providerDef: ProviderDef;
   providerConfig: ProviderConfig;
   providerId: string;
   modelName: string;
+  /** provider 声明的单次输出上限（token）；解析不到能力位时取 `TEXT_GENERATION_TOKEN_LIMIT`。 */
   maxOutputTokens: number;
-  /** Whose credentials this call actually used — decision-explainability for D1-D3. */
+  /** 这次调用实际用了谁的凭证，用于向用户解释决策（D1-D3）。 */
   matchedTier: ProviderConfigTier;
 }
 
+/** 解析过程中的候选：provider 定义 + 生效配置 + 命中的模型名。 */
 interface TextModelCandidate {
   def: ProviderDef;
   config: ProviderConfig;
@@ -65,10 +82,12 @@ interface TextModelCandidate {
   providerId: string;
 }
 
+/** 打包 `providerId::modelName`；实现见 `modelRef.ts`，这里只做对外转发。 */
 export function encodeModelRef(providerId: string, modelName: string): string {
   return encodeModelRefLeaf(providerId, modelName);
 }
 
+/** 拆开模型引用；语义见 `modelRef.ts` 的 `parseModelRef`。 */
 function parseModelRef(modelRef?: string | null): {
   providerId: string | null;
   modelName: string | null;
@@ -76,6 +95,16 @@ function parseModelRef(modelRef?: string | null): {
   return parseModelRefLeaf(modelRef);
 }
 
+/**
+ * 在已启用的连接里挑一个能跑文本模型的候选，`configs` 的顺序即优先级。
+ *
+ * 命中顺序：引用里带 providerId（要求该定义提供 text 模型，模型名也必须给全）→ 按模型名在已启用
+ * 连接里找定义声明过或 `enabledModels` 命中的 → 只有一个已启用文本 provider 时接受任意动态模型名
+ * → 第一个已启用 provider 的首个 text 模型。返回 null 表示选不出来，调用方据此报「未配置模型」
+ * 或 `connection_unavailable`，不得静默换到别的 provider。
+ *
+ * 无 providerId 且要猜模型名时不猜：多个已启用 provider 下返回 null，避免把请求发给错误的服务。
+ */
 export function resolveTextModelCandidate(
   configs: ProviderConfig[],
   defs: ProviderDef[],
@@ -149,11 +178,12 @@ export function resolveTextModelCandidate(
 }
 
 /**
- * Resolve a text LanguageModel from the provider configs enabled for
- * projectId's owner (personal connection first, system-shared fallback —
- * see docs/designs/2026-08-20-用户绑定LLM连接隔离.md). With a model name, the
- * matching provider wins; otherwise the first enabled provider's first text
- * model is used.
+ * 按项目解析要用的文本模型与凭证。凭证层按项目 owner 取：个人连接优先，回退系统共享连接
+ * （见 docs/designs/2026-08-20-用户绑定LLM连接隔离.md）；模型名匹配到哪个 provider 就用哪个，
+ * 没给模型名时取第一个已启用 provider 的首个文本模型。
+ *
+ * 解析不出来会抛错而不是回退到别的 provider：用户显式默认的连接失效时抛 `connection_unavailable`，
+ * 否则抛「没有可用文本模型」的中文提示（文案直接给用户看）。
  */
 export function resolveTextLlm(
   db: MarkArtLandDb,
@@ -164,11 +194,9 @@ export function resolveTextLlm(
 }
 
 /**
- * Owner-scoped variant of {@link resolveTextLlm} for features that know the
- * owning user directly instead of through a project (e.g. creation threads in
- * a private scope, whose scope carries `ownerUserId` but no projectId).
- * `ownerId` may be null (unknown owner) — the same system-shared-only
- * visibility a missing project produces.
+ * {@link resolveTextLlm} 的 owner 版，给直接知道归属用户、拿不到项目的功能用
+ * （例如私人作用域的创作会话，作用域带 `ownerUserId` 但没有 projectId）。
+ * `ownerId` 可以是 null（归属未知），此时可见性等同于项目不存在，只看系统层。
  */
 export function resolveTextLlmForOwner(
   db: MarkArtLandDb,
@@ -183,9 +211,8 @@ export function resolveTextLlmForOwner(
       lastTestAt: null,
       lastTestOk: null,
     })),
-    // Definitions are resolved per owner (D-005): a text model the user
-    // registered themselves is a first-class target here, and another user's
-    // definition is never visible so it can never be picked.
+    // 定义按 owner 解析（D-005）：用户自己登记的文本模型是一等候选，别人的定义永远不可见、
+    // 因此永远不会被选中。
     visibleProviderDefinitions(db, ownerId),
     modelName,
   );
@@ -222,40 +249,32 @@ export function resolveTextLlmForOwner(
 }
 
 /**
- * Preferred text model — model SELECTION is a SINGLE global source of truth:
- * global default binding (Settings → Model Services) → first enabled provider.
+ * 首选文本模型：模型选择只有一个全局真源，顺序是全局默认绑定（设置 → 模型服务）→ 第一个已启用的
+ * provider。
  *
- * The former project-level `projects.defaultTextModel` tier was removed: it
- * silently shadowed the global default, so switching the global text model had
- * no effect and conversations could flip provider mid-stream. A per-conversation
- * override lives solely in the agent dialog picker and is threaded as an
- * explicit per-turn model, never persisted as a project default.
+ * 原来的项目级 `projects.defaultTextModel` 层已删除：它会静默压过全局默认，导致换了全局文本模型
+ * 不生效、对话还会中途换 provider。会话级的临时覆盖只存在于 agent 对话选择器里，作为逐轮的显式
+ * 模型传入，从不持久化成项目默认。
  *
- * `projectId` is used to resolve the CREDENTIAL tier (personal connection →
- * system fallback) for whichever provider gets selected — see
- * docs/designs/2026-08-20-用户绑定LLM连接隔离.md. Model selection itself stays
- * global/unowned by any one user.
+ * `projectId` 用来解析凭证层（个人连接 → 系统回退），模型选择本身仍是全局的、不归属任何用户，
+ * 见 docs/designs/2026-08-20-用户绑定LLM连接隔离.md。
  */
 export function defaultTextModelName(db: MarkArtLandDb, projectId: string): string | undefined {
   return defaultTextModelNameForOwner(db, resolveOwnerIdForProject(db, projectId));
 }
 
 /**
- * Owner-scoped variant of {@link defaultTextModelName} for callers that know
- * the owning user directly instead of through a project (e.g. private
- * creation threads — see {@link resolveTextLlmForOwner}). Every caller that
- * wants "the user's actual configured default text model" — not just
- * whichever enabled provider happens to sort first — must resolve a ref
- * through here before calling {@link resolveTextLlmForOwner}; passing no ref
- * silently drops the global default binding (D-004).
+ * {@link defaultTextModelName} 的 owner 版，给直接知道归属用户的调用方用（例如私人创作会话，
+ * 见 {@link resolveTextLlmForOwner}）。凡是要「用户实际配置的默认文本模型」而不是「碰巧排第一的
+ * 已启用 provider」的调用方，都必须先经过这里拿到 ref 再调 {@link resolveTextLlmForOwner}；
+ * 不传 ref 会静默丢掉全局默认绑定（D-004）。
  */
 export function defaultTextModelNameForOwner(
   db: MarkArtLandDb,
   ownerId: string | null,
 ): string | undefined {
-  // The user's explicit default wins and is returned AS-IS: if its connection
-  // went away, the call below must fail with connection_unavailable rather
-  // than silently draining a paid official source (D-004).
+  // 用户显式默认优先，且原样返回：它的连接没了就必须以 connection_unavailable 失败，
+  // 而不是悄悄消耗付费的官方源（D-004）。
   const explicit = ownerDefaultModelSource(db, ownerId, "text");
   if (explicit) return explicit.ref;
   const configs = enabledProviderConfigsForOwner(db, ownerId).map((entry) => ({
@@ -290,9 +309,10 @@ export function defaultTextModelNameForOwner(
 }
 
 /**
- * Upper-bound unit estimate for one text call: every input character counts as
- * one token (CJK worst case — tokenizers never exceed it on natural text) plus
- * the clamped output ceiling. The quote is an authorization cap, never the bill.
+ * 单次文本调用的用量上限估算：每个输入字符按一个 token 算（CJK 最坏情况，分词器在自然文本上不会
+ * 超过），再加上截断后的输出上限。
+ *
+ * 这个数字只是预授权额度，不是账单；实际用量以 provider 返回的 usage 结算。
  */
 function estimateTextMaxUnits(input: LlmCallInput, maxOutputTokens: number): number {
   let chars = input.system?.length ?? 0;
@@ -308,9 +328,10 @@ function estimateTextMaxUnits(input: LlmCallInput, maxOutputTokens: number): num
 }
 
 /**
- * Settled units from returned usage (prompt + completion, platform-unified
- * rate; provider input/output/cache USD detail keeps its own records). A
- * missing or all-zero usage is UNKNOWN — never billed as zero consumption.
+ * 从 provider 返回的 usage 算实际消耗（prompt + completion，按平台统一价目），
+ * provider 侧的输入/输出/缓存美元明细另记。
+ *
+ * usage 缺失或全为 0 都算未知，返回 null——不能按零消耗入账。
  */
 function actualTextUnits(response: LlmResponse): number | null {
   const usage = response.usage;
@@ -321,9 +342,12 @@ function actualTextUnits(response: LlmResponse): number | null {
 }
 
 /**
- * LlmClient for agent sessions: bridges to the AI SDK and records every
- * call's token usage into the unified usage table. `innerOverride` exists for
- * tests that script the provider transport.
+ * agent 会话用的 `LlmClient`：桥到 AI SDK，并把每次调用的 token 用量记进统一用量表。
+ * `innerOverride` 供测试替换 provider 传输层。
+ *
+ * 模型解析：默认按 `projectId` 走 {@link resolveTextLlm}；`resolveOverride` 给「按 owner 而非项目
+ * 解析」的调用方（例如私人创作会话——凭证按 owner，但没有可计费的项目，`projectId` 保持空串，
+ * 调用不计费）。`stream` 不接受覆盖，固定按项目解析。
  */
 export function buildRecordingLlmClient(
   db: MarkArtLandDb,
@@ -331,11 +355,9 @@ export function buildRecordingLlmClient(
   source: string,
   innerOverride?: LlmClient,
   /**
-   * Optional model-resolution override for callers that resolve the model
-   * against an owner rather than the `projectId` above (e.g. private creation
-   * threads — owner-scoped credentials, but no project to bill, so `projectId`
-   * stays "" and the call runs uncharged). Receives the call's requested model
-   * ref; defaults to the project-scoped `resolveTextLlm`.
+   * 可选的模型解析覆盖：给按 owner 而不是按上面的 `projectId` 解析模型的调用方（例如私人创作
+   * 会话——凭证按 owner，但没有项目可计费，`projectId` 保持 `""`，调用不计费）。入参是本轮请求的
+   * 模型 ref；缺省走项目级的 `resolveTextLlm`。
    */
   resolveOverride?: (modelName?: string | null) => ResolvedText,
 ): LlmClient {
@@ -343,11 +365,9 @@ export function buildRecordingLlmClient(
     innerOverride ?? new AiSdkClient((modelName) => resolveTextLlm(db, projectId, modelName).model);
 
   /**
-   * Official-credit reservation/settlement around one execution (D-007). The
-   * model and credentials are resolved ONCE by the caller and the billing
-   * input is derived from that same snapshot, so an async config change can
-   * never bill a different provider than the one actually called. Personal
-   * connections and unlimited admins never reserve (withCreditCharge no-ops).
+   * 一次执行外面的官方额度预留/结算（D-007）。模型与凭证由调用方解析一次，计费输入取自同一份快照，
+   * 所以异步配置变更不可能把费用记到实际没调用的 provider 上。个人连接与不限量管理员不预留
+   * （`withCreditCharge` 在这种情况下直接放行）。
    */
   const runBilled = <T>(
     resolved: ResolvedText,
@@ -355,8 +375,7 @@ export function buildRecordingLlmClient(
     execute: () => Promise<T>,
     actualUnits: (value: T) => number | null,
   ): Promise<T> => {
-    // System-internal calls without a project (e.g. ComfyUI adaptation) have
-    // no billable owner — they run uncharged like the unlimited admin tier.
+    // 没有项目的系统内部调用（例如 ComfyUI 适配）没有可计费归属，和不限量管理员一样不计费。
     if (!projectId) return execute();
     const purpose = input.purpose ?? "worker_text";
     return withCreditCharge(
@@ -379,6 +398,10 @@ export function buildRecordingLlmClient(
     );
   };
 
+  /**
+   * 记录一轮成功的模型调用：用量、完整输入输出的审计事件、遥测、长输出诊断。
+   * 任何一步失败都不得冒出去影响调用路径，逐段兜住。
+   */
   const record = (
     resolved: ResolvedText,
     input: LlmCallInput,
@@ -406,10 +429,10 @@ export function buildRecordingLlmClient(
         usage: response.usage,
       });
     } catch {
-      // usage accounting must never break the call path
+      // 用量记账绝不允许打断调用路径
     }
-    // Full-fidelity audit of one model round: complete input AND output, so a
-    // `length` truncation keeps every produced token rather than losing it.
+    // 一轮模型调用的全量审计：完整输入 + 完整输出，这样 `length` 截断时每个已产出的
+    // token 都留档，不会丢。
     auditOwner.event("model_call", {
       source,
       providerId: resolved.providerId,
@@ -452,6 +475,7 @@ export function buildRecordingLlmClient(
       response,
     });
   };
+  /** 记录一轮失败的调用：用量按零产出记、审计带错误码，遥测区分取消与失败。 */
   const recordFailure = (
     resolved: ResolvedText,
     input: LlmCallInput,
@@ -478,10 +502,9 @@ export function buildRecordingLlmClient(
         usage: { promptTokens: 0, completionTokens: 0 },
       });
     } catch {
-      // failure auditing must never replace the original execution error
+      // 失败审计不得替换掉原始执行错误
     }
-    // Audit the failed round so the input that triggered the failure (and any
-    // partial truncation reported via error.code === "output_limit") is kept.
+    // 失败的一轮也要留档：触发失败的输入、以及 `output_limit` 时已截断的部分都要保住。
     auditOwner.event("model_call", {
       source,
       providerId: resolved.providerId,
@@ -544,6 +567,8 @@ export function buildRecordingLlmClient(
       const audited = withLifecycleAudit(prepared, resolved, source, collector);
       const timing = createModelTelemetryTiming();
       let partialText = "";
+      // 包一层回调：累计已产出的文本供超时诊断使用，并把首个增量时刻记进计时器
+      // （`timeToFirstOutputMs` 只用第一次）。
       const observedHandlers: LlmStreamHandlers = {
         onTextDelta(delta) {
           partialText += delta;
@@ -580,6 +605,10 @@ export function buildRecordingLlmClient(
   };
 }
 
+/**
+ * 给输入套一层生命周期事件观察：每条事件写审计、喂给性能采集器，再原样转发给调用方的回调。
+ * 审计是旁观者，出错也不能影响模型调用。
+ */
 function withLifecycleAudit(
   input: LlmCallInput,
   resolved: ResolvedText,
@@ -598,7 +627,7 @@ function withLifecycleAudit(
           lifecycleSummary: event,
         });
       } catch {
-        // audit is an observer and must not affect the model call path
+        // 审计只是旁观者，不得影响模型调用路径
       }
       collector.observe(event);
       input.onLifecycleEvent?.(event);
@@ -606,6 +635,13 @@ function withLifecycleAudit(
   };
 }
 
+/**
+ * 调用前处理 provider 侧 skill 上传：只有在 provider 支持「引用式 skill」（Anthropic container）时
+ * 才改写输入，其余情况原样返回。
+ *
+ * 上传走 `resolveProviderSkillReference`，拿到引用后合并进 `providerOptions`；本地 skill 仍走原有
+ * 注入路径。`options.upload` 供测试替换上传实现。
+ */
 export async function prepareProviderSkillUploadOptions(
   db: MarkArtLandDb,
   input: LlmCallInput,
@@ -635,6 +671,10 @@ export async function prepareProviderSkillUploadOptions(
   };
 }
 
+/**
+ * 把会话里的 activeSkill 收窄成可上传的形态：缺 `md5`、`rootDir` 或 `files` 时返回 null
+ * （旧数据或未落盘的工作副本），调用方按「无需上传」处理。
+ */
 function providerSkillSourceForUpload(
   skill: LlmCallInput["activeSkill"],
 ): ProviderSkillSourceForUpload | null {
@@ -648,6 +688,7 @@ function providerSkillSourceForUpload(
   };
 }
 
+/** 合并两边的 providerOptions：同一 provider 下按 key 覆盖，extra 的键优先。 */
 function mergeProviderOptions(
   base: AgentProviderOptions | undefined,
   extra: AgentProviderOptions,
@@ -659,6 +700,7 @@ function mergeProviderOptions(
   return merged;
 }
 
+/** 一轮调用的计时器：总时长与首字时间；`markFirstOutput` 只认第一次调用。 */
 interface ModelTelemetryTiming {
   readonly startedAt: number;
   markFirstOutput(): void;
@@ -668,6 +710,7 @@ interface ModelTelemetryTiming {
   };
 }
 
+/** 建一个调用计时器：`timeToFirstOutputMs` 取第一次输出的时刻，没出过输出则是 null。 */
 function createModelTelemetryTiming(): ModelTelemetryTiming {
   const startedAt = Date.now();
   let firstOutputAt: number | null = null;
@@ -686,11 +729,13 @@ function createModelTelemetryTiming(): ModelTelemetryTiming {
   };
 }
 
+/** 一轮调用的生命周期耗时；null 表示这一轮没有该指标（不是 0）。 */
 export interface LifecyclePerformanceSnapshot {
   stepDurationMs: number | null;
   toolDurationMs: number | null;
 }
 
+/** 把生命周期耗时与本地计时合并成响应上的 `performance` 字段，供 agent 会话读取。 */
 function mergePerformance(
   lifecycle: LifecyclePerformanceSnapshot,
   timing: { durationMs: number; timeToFirstOutputMs: number | null },
@@ -702,6 +747,12 @@ function mergePerformance(
   };
 }
 
+/**
+ * 收集 SDK 生命周期事件里的步/工具耗时，供响应汇总。
+ *
+ * 只认有限且非负的数值：坏值直接忽略、保留上一次的好值；事件负载结构漂移也不能抛出去影响调用。
+ * 没观察到就返回 null，表示「未知」而不是 0。
+ */
 export function createLifecyclePerformanceCollector(): {
   observe(event: LlmLifecycleEvent): void;
   snapshot(): LifecyclePerformanceSnapshot;
@@ -726,7 +777,7 @@ export function createLifecyclePerformanceCollector(): {
           toolDurationMs = Math.max(0, performance.toolDurationMs);
         }
       } catch {
-        // observer isolation: lifecycle payload drift must never break the call
+        // 观察者隔离：生命周期负载漂移绝不能打断调用
       }
     },
     snapshot() {
@@ -735,6 +786,12 @@ export function createLifecyclePerformanceCollector(): {
   };
 }
 
+/**
+ * 把一轮调用的结果写进遥测：耗时、首字时间、吞吐、token 明细、结束原因与错误码，
+ * 并挂上当前的 trace（会话/任务/链路 id）便于串联。
+ *
+ * 取消与失败状态由调用方传入，本函数不再自行推断。
+ */
 function recordModelTelemetry(input: {
   resolved: ResolvedText;
   input: LlmCallInput;
@@ -792,6 +849,16 @@ function recordModelTelemetry(input: {
   });
 }
 
+/**
+ * 执行一次模型调用，负责把超时、取消和结束原因统一成 `LlmExecutionError`。
+ *
+ * 契约（D-022）：`purpose` 决定策略行，超时用 `DEFAULT_LLM_POLICIES[purpose].timeoutMs` 计时；
+ * 实际输出上限取三者最小（`clampOutputTokens`）。取消来源有两处，都接在内部 controller 上：
+ * 调用方的 `input.abortSignal` 与到点触发的定时器；前者已 abort 时在发请求前就失败。
+ * 结束原因 `stop`/`tool_call` 之外都算失败（`length` → `output_limit`）。
+ * 失败分类：策略超时 → `timeout` 并写诊断日志；调用方取消 → `cancelled`；其余 → `provider_error`，
+ * 原始错误挂在 `cause` 上供计费区分 4xx 拒绝。失败回调只在这一轮没有记录过响应时调用一次。
+ */
 async function executeTextCall(
   input: LlmCallInput,
   resolved: ResolvedText,
@@ -851,6 +918,7 @@ async function executeTextCall(
       throw error;
     }
     if (timedOut) {
+      // 超时是唯一会写诊断日志的分支：这里可能有已流出的部分文本值得留档
       const executionError = new LlmExecutionError(
         "timeout",
         `Model request timed out after ${policy.timeoutMs}ms for ${purpose}.`,
@@ -881,8 +949,7 @@ async function executeTextCall(
       "provider_error",
       error instanceof Error ? error.message : String(error),
     );
-    // Keep the underlying SDK error reachable so billing can classify a
-    // confirmed provider rejection (HTTP 4xx) and release the reservation.
+    // 保留底层 SDK 错误，让计费能识别「provider 明确拒绝」（HTTP 4xx）并释放预留。
     executionError.cause = error;
     onFailure(executionError);
     throw executionError;

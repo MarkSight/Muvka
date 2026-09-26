@@ -1,6 +1,32 @@
+/**
+ * 制作页资产面板的 tripwire：tab 顺序、批量生成门槛与资产卡片复用共享 owner。
+ *
+ * 为什么读源码而不是渲染：制作页是超大客户端组件，渲染它要备齐整套查询与 SSE；
+ * 这里断言的是「页面里调了谁、没写什么」这类结构事实，源码文本断言更直接、定位更快。
+ * 切片只认代码边界（`function EpisodeAssetsPanel` 起到下一个顶层函数前），不认注释文本：
+ * 早前拿分节线当锚点，分节线译成中文后 `indexOf` 返回 -1，切片退化成扫到文件尾。
+ * 守护的契约：tab 顺序按生产流程排（asset_list → storyboard_table → video_tracks →
+ * shooting_plan），抽取按钮只在资产 tab 内；批处理带覆盖确认；资产卡片处理、派生行、
+ * 预览画幅一律走共享模块。带日期的回归条目对应
+ * docs/fixlog/20260621-资产清单展示对齐资产页.md 与
+ * docs/fixlog/20260623-制作页资产卡片处理入口不一致.md。
+ */
+
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+
+/**
+ * 取 `function <声明>` 之后到下一个顶层函数声明之前的源码。
+ *
+ * 用代码边界当锚点：注释里的分节线改措辞就会失配，而失配时 `indexOf` 返回 -1，
+ * `slice` 会一路取到文件末尾，断言会悄悄变宽。
+ */
+function functionSlice(source: string, declaration: string): string {
+  const start = source.indexOf(declaration);
+  const end = source.indexOf("\nfunction ", start + 1);
+  return source.slice(start, end === -1 ? undefined : end);
+}
 
 const source = readFileSync(
   fileURLToPath(new URL("./production/page.tsx", import.meta.url)),
@@ -16,15 +42,12 @@ const derivedRowsSource = readFileSync(
 );
 
 function assetsPanelSource(): string {
-  return source.slice(
-    source.indexOf("function EpisodeAssetsPanel"),
-    source.indexOf("/* ── episode storyboard rows"),
-  );
+  return functionSlice(source, "function EpisodeAssetsPanel");
 }
 
 describe("production tab order", () => {
   it("orders tabs by the production pipeline and defaults to the asset list", () => {
-    // Adjudicated 2026-09-21 (ST-05/D-016): 断言过期——实现已把默认 tab 升级为
+    // 2026-09-21 裁定（ST-05/D-016）：断言过期——实现已把默认 tab 升级为
     // URL 参数驱动（可深链），缺省仍是 asset_list；断言随行为升级而非放宽。
     expect(source).toContain(
       'const [active, setActive] = useState(searchParams?.get("tab") ?? "asset_list")',
@@ -44,8 +67,7 @@ describe("production tab order", () => {
       source.indexOf("export default function ProductionPage"),
       source.indexOf("function assetMedia"),
     );
-    // The extract button moved into the asset tab; the header only carries the
-    // title + episode selector.
+    // 抽取按钮已移进资产 tab；页头只留标题 + 分集选择器。
     expect(header).not.toContain("<ExtractAssetsButton");
   });
 });

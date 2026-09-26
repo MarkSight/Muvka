@@ -2,9 +2,7 @@ import { requestJson } from "@/lib/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDerivation } from "./generationDeriveClient";
 
-// ---------------------------------------------------------------------------
-// Mock requestJson so we control every call without touching the network.
-// ---------------------------------------------------------------------------
+// ── 替换 requestJson：调用由用例控制，不碰网络 ────────────────────────────────────────────
 vi.mock("@/lib/api", () => ({
   requestJson: vi.fn(),
 }));
@@ -15,9 +13,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-// ---------------------------------------------------------------------------
-// createDerivation
-// ---------------------------------------------------------------------------
+// ── createDerivation 用例 ────────────────────────────────────────────────────
 
 describe("createDerivation", () => {
   const deriveResult = {

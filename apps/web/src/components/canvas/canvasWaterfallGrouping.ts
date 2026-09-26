@@ -1,7 +1,12 @@
-/*
- * Scene grouping, stable production-order sorting, and filtering for the
- * waterfall view. Pure functions only — see the module-boundary note in
- * canvasViewModel.ts (D-028): no React, no InfiniteCanvas, no query layer.
+/**
+ * 瀑布视图的场次归组、稳定生产序排序与筛选。
+ *
+ * 输入是 `canvasViewModel.ts` 的条目/边形状与本文件定义的 `WaterfallFilter`，输出 `WaterfallGroup[]`；
+ * 节点与边永远不离开 `InfiniteCanvas.tsx`，本模块也拿不到业务行。
+ * 排序是全序且与输入数组顺序无关（同序稳定）：重排输入不改变输出，卡片位置不会因一次 refetch 抖动。
+ * 边界：纯函数，无 React、无 InfiniteCanvas、无查询层——模块边界是硬约束，见
+ *   docs/designs/2026-08-12-无限画布瀑布视图.md 的 D-028 与 `canvasViewModel.ts` 的同款约定。
+ * @see docs/designs/2026-08-12-无限画布瀑布视图.md（本文注释引用的 D-003/D-004/D-005/D-016 与 L2/L3 均出自该文档）
  */
 
 import {
@@ -11,34 +16,37 @@ import {
   type WaterfallItemKind,
 } from "./canvasViewModel";
 
+/** 三个筛选条件各自可选；空值表示该维度不筛选（不是「筛掉全部」）。 */
 export interface WaterfallFilter {
-  /** null = do not filter by scene; UNGROUPED_SCENE selects the ungrouped bucket */
+  /** null = 不按场次筛选；含 `UNGROUPED_SCENE` 时「未归入场次」桶才保留 */
   scenes: number[] | null;
-  /** null = do not filter by kind */
+  /** null = 不按类型筛选 */
   kinds: WaterfallItemKind[] | null;
-  /** already trimmed by the caller; empty string = do not filter */
+  /** 调用方已 trim；空串 = 不按关键词筛选。匹配前会转小写，只比 `searchText` 的子串 */
   keyword: string;
 }
 
+/** 一个场次分组的成品：已排序条目 + 列分区 + 复用角标；渲染层只读不改。 */
 export interface WaterfallGroup {
-  /** scene number, or UNGROUPED_SCENE */
+  /** 场次号，或 `UNGROUPED_SCENE`（未归入任何场次） */
   key: number;
-  /** already sorted per D-004 */
+  /** 已按 D-004 全序排序 */
   items: WaterfallItemInput[];
-  /** cluster partition: each entry is a run of adjacent item ids (same column intent) */
+  /** 列分区：每项是一段相邻的 item id（同一段必须落在同一列，避免同组资产被拆到两列） */
   clusters: string[][];
-  /** item id -> distinct scene count it is reused in / spans (only present when >= 1) */
+  /** item id → 它被复用的不同场次数（跨场次角标）；只有 ≥ 1 的条目才存在 */
   reuseCount: Map<string, number>;
 }
 
+/** id 比较器：只给排序一个稳定的大小关系（按码位），不做 locale 或数字序。 */
 function compareIds(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /**
- * Resolves, for every item, which scene it belongs to (L2) plus how many
- * distinct scenes an asset/track is reused in or spans (for the "reused in N
- * scenes" badge). Edges that reference an item outside `items` are ignored.
+ * 算出每个条目归属的场次（L2），以及资产/轨道被复用的不同场次数（「复用于 N 个场次」角标）。
+ * 端点不在 `items` 里的边直接忽略；资产取 `min(sceneNo)`（L2-c/L2-f），
+ * 衍生资产最后强制跟随其基资产的组（L2-e），即使它自己有分镜边。
  */
 function computeSceneAttribution(
   items: WaterfallItemInput[],
@@ -64,8 +72,8 @@ function computeSceneAttribution(
   for (const edge of edges) {
     if (!byId.has(edge.from) || !byId.has(edge.to)) continue;
     if (edge.kind === "storyboard_asset") {
-      // from = asset/derived, to = storyboard. Derived attribution ignores its
-      // own edges (L2-e) — only direct base-asset edges count here.
+      // from = 资产/衍生，to = 分镜。衍生的归组不看自己的边（L2-e），
+      // 这里只按基础资产的直连边归组。
       const fromItem = byId.get(edge.from);
       if (!fromItem || fromItem.kind !== "asset") continue;
       const scene = storyboardScene.get(edge.to);
@@ -74,7 +82,7 @@ function computeSceneAttribution(
       set.add(scene);
       scenesByAsset.set(edge.from, set);
     } else if (edge.kind === "track_storyboard") {
-      // from = storyboard, to = track.
+      // from = 分镜，to = 轨道。
       const scene = storyboardScene.get(edge.from);
       if (scene == null) continue;
       const set = scenesByTrack.get(edge.to) ?? new Set<number>();
@@ -93,8 +101,7 @@ function computeSceneAttribution(
     reuseCount.set(id, scenes.size);
   }
 
-  // Derived assets always follow their base asset's group (L2-e), even if
-  // they have their own storyboard edges.
+  // 衍生资产始终跟随其基资产的组（L2-e），哪怕它自己带着分镜边。
   for (const item of items) {
     if (item.kind !== "derived") continue;
     const baseId = item.baseAssetId ? `as:${item.baseAssetId}` : undefined;
@@ -106,12 +113,11 @@ function computeSceneAttribution(
 }
 
 /**
- * Stable, index-independent full order within one scene bucket (D-004/D-005):
- * kind order (asset/derived cluster, then storyboard, then track) → cluster
- * order (base asset createdAt,id) → within-cluster order (base first, then
- * derived by createdAt,id) → storyboard by (sceneNo,order,id) → track by
- * (order,id) → id tiebreak everywhere. Reordering the input never changes the
- * output.
+ * 单个场次桶内的稳定全序（D-004/D-005），与输入下标无关：
+ * 类型顺序（资产/衍生簇 → 分镜 → 轨道）→ 簇顺序（按基础资产 `createdAt,id`）
+ * → 簇内顺序（基资产在前，衍生按 `createdAt,id`）→ 分镜按 `(sceneNo, order, id)`
+ * → 轨道按 `(order, id)` → 处处以 id 兜底。重排输入不改变输出。
+ * 同时产出 `clusters`：资产簇是「基资产 + 它的衍生」一段，分镜/轨道各自成段。
  */
 export function sortWaterfallItems(items: WaterfallItemInput[]): {
   items: WaterfallItemInput[];
@@ -176,9 +182,9 @@ export function sortWaterfallItems(items: WaterfallItemInput[]): {
 }
 
 /**
- * Groups items by scene (D-003), sorts each group's items (D-004/D-005), and
- * applies the scene/kind/keyword filter (D-016). Pure, idempotent — same
- * input always produces the same output, including array order.
+ * 按场次归组（D-003）、组内排序（D-004/D-005）、再套场次/类型/关键词筛选（D-016）。
+ * 未归入场次的桶固定排在所有真实场次之后；筛掉全部条目的组不输出（空组不进 DOM）。
+ * 纯函数、幂等：同样的输入永远得到同样的输出，数组顺序也一样。
  */
 export function groupWaterfallItems(
   items: WaterfallItemInput[],

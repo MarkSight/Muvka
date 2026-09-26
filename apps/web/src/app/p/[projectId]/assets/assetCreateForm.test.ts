@@ -15,8 +15,8 @@ vi.mock("@/lib/i18n/provider", () => ({ useI18n: () => ({ t: en }) }));
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: mocks.invalidateQueries }),
 }));
-// The advanced section never renders in the initial state, but keep the import
-// inert so the dialog stays unit-testable without pulling in the real textarea.
+// 高级区在初始状态下不渲染，但仍把这个 import 顶空，好让对话框可以单测，
+// 不必把真实的 MentionTextarea 拉进来。
 vi.mock("@/components/MentionTextarea", () => ({
   MentionTextarea: () => null,
 }));

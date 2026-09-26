@@ -40,7 +40,7 @@ describe("ReferenceTray thumbnail strip (D-002 #2 / D-014)", () => {
     expect(html).toContain('data-reference-tray="true"');
     expect((html.match(/data-reference-thumb="true"/g) ?? []).length).toBe(2);
     expect((html.match(/data-reference-role=/g) ?? []).length).toBe(2);
-    // Ordinal order wins over array order.
+    // ordinal 顺序优先于数组顺序。
     expect(html.indexOf("mv_a")).toBeLessThan(html.indexOf("mv_b"));
   });
 
@@ -129,8 +129,8 @@ describe("ReferenceTray thumbnail strip (D-002 #2 / D-014)", () => {
     );
     const html = renderToStaticMarkup(<ReferenceTray {...trayProps({ inputs })} />);
     expect(html).toContain("--ref-cascade:4");
-    // 20260925 反馈：第 6 张起整卡隐藏（CSS nth-child(n+6)），所以"最后一张
-    // 可见卡"的索引封顶 4，"+"角标最多骑到第 5 张；展开只发生在可见的 5 张
+    // 20260925 反馈：第 6 张起整卡隐藏（CSS nth-child(n+6)），所以「最后一张
+    // 可见卡」的索引封顶 4，「+」角标最多骑到第 5 张；展开只发生在可见的 5 张
     // 上，间距恒为 72px（不再随总数缩小）。
     expect(html).toContain("--ref-last:4");
     expect(html).toContain("--ref-fan:72px");
@@ -142,7 +142,7 @@ describe("ReferenceTray thumbnail strip (D-002 #2 / D-014)", () => {
     );
     expect((html.match(/data-reference-zoom="true"/g) ?? []).length).toBe(1);
     expect(html).toContain('class="generation-composer-thumb-zoom-tag"');
-    // The zoom mirrors the authorized media entry for image references.
+    // 详情大图与牌面走同一个授权媒体入口（图片参考会出现两次同一个 URL）。
     expect((html.match(/src="\/api\/media-versions\/mv_x"/g) ?? []).length).toBe(2);
   });
 });

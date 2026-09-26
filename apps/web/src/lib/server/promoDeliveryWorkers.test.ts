@@ -1,3 +1,12 @@
+/**
+ * `workers` / `ffmpeg` 的交付侧用例：合成参数、交付门判定与 production 操作路由。
+ *
+ * 边界：门判定只读传入的 `checks`，不查库；证据是否齐全由时间线合成 worker 另行校验，
+ * 所以这里会出现「全 pass 但无证据仍判 pass」的用例，用来锁住职责分界。
+ * 基线：`passingChecks` 由 `DELIVERY_GATE_CHECK_IDS` 展开成全 pass、`evidenceFrames` 非空
+ *（帧号数组，非空才被视为有证据）。
+ */
+
 import { type OperationRecord, createProductionServices } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import { buildCompositeFfmpegArgs } from "./ffmpeg";
@@ -8,6 +17,7 @@ import {
 } from "./productionOperations";
 import { DELIVERY_GATE_CHECK_IDS, type DeliveryGateCheck, evaluateDeliveryGate } from "./workers";
 
+// 基线：六项检查全 pass，`evidenceFrames` 给非空帧号
 const passingChecks: DeliveryGateCheck[] = DELIVERY_GATE_CHECK_IDS.map((id) => ({
   id,
   status: "pass",
@@ -25,6 +35,8 @@ describe("promotion delivery workers", () => {
       overlays: ["game-name.png"],
       outputPath: "final.mp4",
     });
+    // 以下片段是 `buildCompositeFfmpegArgs` 拼出的关键 flag 组：三段拼接、120 ms 交叉淡化、
+    // -14 LUFS 响度归一；断言按完整子串比对，改任一参数都会失败
     expect(args).toEqual(
       expect.arrayContaining(["-i", "cg.mp4", "-i", "gameplay.mp4", "-i", "card.mp4"]),
     );
@@ -98,11 +110,10 @@ describe("promotion delivery workers", () => {
     });
   });
 
-  // --- Evidence-free delivery gates ---
+  // ── 无证据的交付门 ───────────────────────────────────────────────────────────
 
   it("rejects a delivery gate with empty evidence frames on every check", () => {
-    // All six checks with empty evidence frames and uncertain status: the
-    // gate must NOT pass — uncertain results require human review.
+    // 六项检查全是 uncertain 且没有证据帧：门不能给 pass，uncertain 必须转人工复核
     const noEvidenceChecks: DeliveryGateCheck[] = DELIVERY_GATE_CHECK_IDS.map((id) => ({
       id,
       status: "uncertain" as const,
@@ -116,28 +127,25 @@ describe("promotion delivery workers", () => {
   });
 
   it("rejects a delivery gate where some checks lack evidence frames entirely", () => {
-    // Mix of passing checks (with evidence) and a check that has no evidence
-    // but reports "pass" — the missing evidence should be treated as uncertain.
+    // pass 的检查里混一条没有证据帧的「pass」：缺证据按 uncertain 处理
     const mixedChecks: DeliveryGateCheck[] = DELIVERY_GATE_CHECK_IDS.map((id) => ({
       id,
       status: "pass" as const,
       evidenceFrames: id === "physics" ? [] : [0, 12],
     }));
     const result = evaluateDeliveryGate({ checks: mixedChecks, promoPurpose: "ua_creative" });
-    // Currently evaluateDeliveryGate trusts "pass" even without evidence:
-    // all six are "pass" → gate is "pass". This test documents that the
-    // evidence check lives in the timeline composite worker, not here.
+    // 目前 `evaluateDeliveryGate` 没有证据也信 `pass`：六项都 pass，门就是 pass。
+    // 本用例把这个职责分界记下来——证据校验在时间线合成 worker，不在这里
     expect(result.gate).toBe("pass");
-    // The timeline composite worker (runDeliveryTimelineComposite) separately
-    // verifies that every segment has gateRunIds before composing.
+    // 时间线合成 worker（`runDeliveryTimelineComposite`）另行校验每个片段都带 gateRunIds 才合成
   });
 
-  // --- Production operation path ---
+  // ── 生产操作路径 ─────────────────────────────────────────────────────────────
 
   it("recognises delivery-related production operation types", () => {
     expect(isProductionOperation("renderTimeline")).toBe(true);
     expect(isProductionOperation("assessQuality")).toBe(true);
-    // The eight known ports are all recognized; unrelated names are not.
+    // 八个已知端口都认得，无关名字不认（`deliverArtifact` 不是端口）
     expect(isProductionOperation("deliverArtifact")).toBe(false);
     expect(isProductionOperation("")).toBe(false);
   });

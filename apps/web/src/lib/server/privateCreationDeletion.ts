@@ -1,3 +1,17 @@
+/**
+ * 首页私有创作的删除流程：线程软删除、purge（清成员关系与输出标记）与单个候选输出删除。
+ *
+ * 数据通道：`/api/creation/*` 与 `/api/generations/outputs/[outputId]` → 本模块 →
+ * `creation_*`/`generation_*`/`media_asset_*` 表；字节回收不在这里。
+ * 不变量：
+ *   1. 删除线程只是隐藏，不销毁共享字节；版本行变成 GC 候选，由延迟 GC 在保留期后交给 Data Root（T010）；
+ *      归档到项目的版本保留项目成员关系，永远不算独占。
+ *   2. purge 需要预览时签发的 token，线程里还有活动请求时拒绝。
+ *   3. 归属经线程的 scope 判定（`getCreationThreadForUser`），不按输出行直接判。
+ * 单位：字节（`exclusiveByteLength`）。
+ * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-015 可见生命周期）
+ */
+
 import { createHash } from "node:crypto";
 import type { MarkArtLandDb } from "@markartland/db";
 import {
@@ -17,31 +31,32 @@ import {
 import { appendGenerationEvent } from "./dataObjects/generationRequestCommands.js";
 
 /**
- * Private creation deletion flow (首页会话式生成与项目选择 D-015, T025).
+ * 删除预览：线程内请求数、就绪候选数、成员关系数、独占版本的个数与字节数、活动请求与任务数。
  *
- * Deleting a thread HIDES it; it never destroys shared payloads:
- * - preview counts requests, ready candidates, memberships, the bytes that
- *   would become GC-eligible (exclusive to this thread) and active tasks;
- * - purge requires a preview token, refuses while tasks are still active and
- *   only removes memberships / marks outputs deleted — version rows become
- *   GC candidates for the delayed GC owner (T010), which alone hands bytes to
- *   the Data Root after the retention period;
- * - versions archived to projects keep their project membership and are
- *   therefore never exclusive.
+ * `exclusiveVersionCount` 只统计「除本线程外没有别的活动成员关系、也没有别的请求引用」的版本——
+ * 这些才是 purge 之后可能被 GC 回收的字节。
  */
-
 export interface CreationThreadDeletionPreview {
   threadId: string;
   requestCount: number;
   readyCandidateCount: number;
   membershipCount: number;
-  /** Versions referenced ONLY through this thread → GC-eligible after purge. */
+  /** 只经本线程引用 → purge 后进入 GC 候选的版本数。 */
   exclusiveVersionCount: number;
+  /** 上述独占版本的字节合计。 */
   exclusiveByteLength: number;
+  /** 状态为 accepted/queued/running 的请求数；有它时 purge 会拒绝。 */
   activeRequestCount: number;
+  /** 与活动请求数相同：任务由 TaskCenter 自己跟踪，首页的恢复事实是请求行。 */
   activeTaskCount: number;
 }
 
+/**
+ * 预览删除影响；线程不存在或不属于该用户时返回 `{ ok: false, kind: "not_found" }`。
+ *
+ * 独占判定逐个版本查三处：本线程 scope 外的活动成员关系、其他线程的输入引用、其他线程未删除的输出引用；
+ * 任一命中就不算独占。只读，不修改任何行。
+ */
 export function previewCreationThreadDeletion(
   db: MarkArtLandDb,
   userId: string,
@@ -74,8 +89,7 @@ export function previewCreationThreadDeletion(
   const versions = versionIds.length
     ? db.select().from(mediaAssetVersions).where(inArray(mediaAssetVersions.id, versionIds)).all()
     : [];
-  // A version is exclusive when NO active membership outside this thread's
-  // scope and NO other request reference keep it alive.
+  // 版本算独占的条件：本线程 scope 外没有任何活动成员关系，也没有别的请求引用它。
   const threadScopeId = db
     .select({ scopeId: creationScopes.id })
     .from(creationScopes)
@@ -128,23 +142,26 @@ export function previewCreationThreadDeletion(
       exclusiveVersionCount,
       exclusiveByteLength,
       activeRequestCount,
-      // TaskCenter tasks are tracked by their own owner; the request rows are
-      // the recovery truth for creation-home, so active tasks mirror them.
+      // 任务由 TaskCenter 自己跟踪；首页的恢复事实是请求行，所以活动任务数直接镜像它。
       activeTaskCount: activeRequestCount,
     },
   };
 }
 
 /**
- * Durable-ish purge token: HMAC over thread + request state so a token issued
- * before a state change fails validation. Secret comes from the runtime token
- * env (falling back to a process-lifetime random) — a restart invalidates
- * pending tokens, which is acceptable for a destructive confirmation.
+ * purge token 的密钥：优先取运行时 token 环境变量，否则退化为进程内常量 `in-process-<pid>`。
+ *
+ * 退化时同一进程内所有 token 共享这个种子，重启或换 pid 即失效；对一个破坏性确认来说可以接受。
  */
 function purgeSecret(): string {
   return process.env.MARKARTLAND_RUNTIME_TOKEN || `in-process-${process.pid}`;
 }
 
+/**
+ * 生成 purge token：对「线程 id + 该线程全部请求状态的串联 + 密钥」做 sha256，取前 32 个 hex 字符。
+ *
+ * 请求状态进哈希，所以签发之后线程状态再有变化，旧 token 就失效；同一线程同一状态下重复签发结果相同。
+ */
 export function createPurgeToken(db: MarkArtLandDb, threadId: string): string {
   const requestState = db.$client
     .prepare("SELECT group_concat(state) AS states FROM generation_requests WHERE thread_id = ?")
@@ -153,10 +170,12 @@ export function createPurgeToken(db: MarkArtLandDb, threadId: string): string {
   return createHash("sha256").update(`${payload}|${purgeSecret()}`).digest("hex").slice(0, 32);
 }
 
+/** 校验 token：长度非空，且与按当前线程状态重新算出的值相等。 */
 function validatePurgeToken(db: MarkArtLandDb, threadId: string, token: string): boolean {
   return token.length > 0 && token === createPurgeToken(db, threadId);
 }
 
+/** purge 结果：`ok: false` 的 `kind` 覆盖不存在、token 无效、仍有活动请求、线程未软删除四种拒绝。 */
 export type PurgeCreationThreadResult =
   | {
       ok: true;
@@ -173,9 +192,13 @@ export type PurgeCreationThreadResult =
     };
 
 /**
- * Purge after soft delete + confirmation: cancel-marked requests stay
- * cancelled, ready outputs become deleted (freeing their version from this
- * thread), memberships go away. Bytes are reclaimed by the GC owner later.
+ * 线程 purge：软删除之后、带确认 token 才执行；把 ready（与已标 deleted 的）输出改成 `deleted`、
+ * 把本线程 scope 下的成员关系标成 `removed`，并给每个请求追加一条 `purged` 事件。
+ *
+ * 前置检查顺序不可换：线程存在 → 已软删除 → token 有效 → 没有活动请求，拒绝原因分别是
+ * `not_found`、`thread_not_deleted`、`invalid_token`、`active_requests`。
+ * 只改可见性与输出状态，字节仍由 GC 在保留期后回收。幂等只到状态层：重复 purge 会重复追加 `purged`
+ * 事件，但不会重复删数据。
  */
 export function purgeCreationThread(
   db: MarkArtLandDb,
@@ -183,7 +206,7 @@ export function purgeCreationThread(
   threadId: string,
   token: string,
 ): PurgeCreationThreadResult {
-  // Purge operates on a soft-deleted thread: the ordinary read would hide it.
+  // purge 针对已软删除的线程，普通读取会把它藏起来，所以要带 `includeDeleted`。
   const thread = getCreationThreadForUser(db, userId, threadId, { includeDeleted: true });
   if (!thread.ok) return { ok: false, kind: "not_found" };
   if (thread.value.deletedAt === 0) return { ok: false, kind: "thread_not_deleted" };
@@ -225,8 +248,7 @@ export function purgeCreationThread(
         .where(eq(generationRequestOutputs.id, output.id))
         .run();
     }
-    // Memberships live on the thread's scope; removing visibility is not byte
-    // deletion — GC decides after the retention period.
+    // 成员关系挂在线程的 scope 上；移除可见性不是删字节——保留期后由 GC 决定。
     tx.update(mediaAssetMemberships)
       .set({ state: "removed", removedAt: timestamp })
       .where(
@@ -253,18 +275,18 @@ export function purgeCreationThread(
   };
 }
 
+/** 单候选删除结果：`kind` 覆盖输出不存在、已删除、当前状态不可删三种拒绝原因。 */
 export type DeleteGenerationOutputResult =
   | { ok: true }
   | { ok: false; kind: "not_found" | "already_deleted" | "not_deletable" };
 
 /**
- * Permanent single-candidate delete (2026-09-25): the corner delete button on
- * a candidate card, distinct from thread-level purge above. Marks one output
- * `deleted` — the same terminal state `purgeCreationThread` already uses —
- * so there is no undelete path in the UI; the underlying bytes are reclaimed
- * later by the GC owner once nothing else references the version, same as
- * every other route to that state (D-015: never delete bytes synchronously
- * from a request handler).
+ * 单个候选的永久删除（2026-09-25 新增）：候选卡上的删除按钮，区别于上面的线程级 purge。
+ *
+ * 把一行输出的状态改成 `deleted`——purge 用的同一个终态——所以界面上没有撤销入口；字节由 GC
+ * 在没人再引用这个版本后回收，与其它到达该状态的路径一致（D-015：候选删除只是去掉成员关系，
+ * 不立即删文件）。归属经线程 scope 判定，与首页其它读取同一可见性规则。`placeholder`/`materializing`
+ * （还没有结果）返回 `not_deletable`，取消是另一件、尚未实现的事。
  */
 export function deleteGenerationOutput(
   db: MarkArtLandDb,
@@ -289,14 +311,12 @@ export function deleteGenerationOutput(
     .get();
   if (!request) return { ok: false, kind: "not_found" };
 
-  // Ownership flows through the thread's scope, same visibility rule as every
-  // other creation-home read (private scope owner, or the project's owner).
+  // 归属经线程 scope 判定，与首页其它读取同一可见性规则（私有 scope 的 owner，或项目 owner）。
   const thread = getCreationThreadForUser(db, userId, request.threadId);
   if (!thread.ok) return { ok: false, kind: "not_found" };
 
   if (output.state === "deleted") return { ok: false, kind: "already_deleted" };
-  // A candidate still being generated has no result to delete yet — cancel is
-  // a different, unbuilt concern; this route only removes finished output.
+  // 还在生成的候选没有结果可删——取消是另一件、尚未实现的事，这个入口只删已完成的输出。
   if (output.state === "placeholder" || output.state === "materializing") {
     return { ok: false, kind: "not_deletable" };
   }
@@ -311,7 +331,7 @@ export function deleteGenerationOutput(
   return { ok: true };
 }
 
-/** Convenience wrapper: soft delete + token in one step for the API route. */
+/** 便捷入口：软删除线程并返回 purge token，供 API 路由一次调用完成两步；线程不可见时返回 `not_found`。 */
 export function requestCreationThreadDeletion(
   db: MarkArtLandDb,
   userId: string,

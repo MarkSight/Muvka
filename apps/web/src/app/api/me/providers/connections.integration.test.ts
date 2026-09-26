@@ -18,13 +18,13 @@ import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * T-E01-F01-004 — personal provider CRUD and connection diagnostics
- * (D-003 / D-006 / D-008 / D-010).
+ * 个人 provider 的增删改查与连接诊断（任务 T-E01-F01-004，设计来源 D-003/D-006/D-008/D-010）。
  *
- * Every case here is a behaviour the objective calls out by name: unauthenticated
- * 401, cross-user 404, reference 409, duplicate-POST idempotence, secrets never
- * leaving the server, and a failed save leaving nothing half-written. The routes
- * are exercised directly against a real migrated SQLite database.
+ * 每个用例都是需求点过名的行为：未登录 401、跨用户 404、被引用时 409、同 requestId 重复 POST 幂等、
+ * 密钥不出服务端、保存失败不留半截数据。路由直接跑在真实迁移过的 SQLite 上。
+ * 打桩范围只有三处：`serverContext`（换成 `state.db`）、`currentUserId`（换成 `state.userId`）与
+ * 出线策略 `providerPolicyFetch`（换成读写 `state.fetch*` 的假实现）。`state.fetchStatus = 0` 表示
+ * 网络直接失败，回一个 `TypeError`；这张夹具整体在每个用例前重建。
  */
 
 const state: {
@@ -51,7 +51,7 @@ vi.mock("@/lib/server/outboundPolicy", () => ({
   }) as typeof fetch,
 }));
 
-// apps/web/src/app/api/me/providers → repo root is six levels up.
+// 从 apps/web/src/app/api/me/providers 往上七层到仓库根（少一层就会在错误的目录找迁移）。
 const DRIZZLE_DIR = join(
   __dirname,
   "..",
@@ -66,6 +66,7 @@ const DRIZZLE_DIR = join(
   "drizzle",
 );
 
+/** 造一个 JSON 请求；`method` 缺省 POST，PATCH/PUT 显式传。 */
 function jsonRequest(url: string, body: unknown, method = "POST"): Request {
   return new Request(url, {
     method,
@@ -74,12 +75,15 @@ function jsonRequest(url: string, body: unknown, method = "POST"): Request {
   });
 }
 
+/** Next.js 动态段的 `params`，路由里是 await 出来的。 */
 function params(providerId: string) {
   return { params: Promise.resolve({ providerId }) };
 }
 
+// 固定的重试键（uuid 形状），幂等用例靠它复现「同一次提交的两次投递」。
 const REQUEST_ID = "6f2f4c2e-6a1e-4a1c-9d5e-2a4f0b7c1d33";
 
+/** 一份最小的合法自定义 provider 声明；各用例只覆盖需要变化的字段。 */
 const textDefinition = {
   name: "My text service",
   capabilities: ["text"],
@@ -89,6 +93,10 @@ const textDefinition = {
   models: [{ kind: "text", modelName: "my-text", name: "My text" }],
 };
 
+/**
+ * 用 `textDefinition`（可被 `overrides` 覆盖）建一条个人连接，返回状态码与响应体。
+ * 默认带上 `baseUrl` 与 `apiKey`，因为多数用例都按「一条配好的连接」起手。
+ */
 async function createProvider(
   overrides: Record<string, unknown> = {},
   requestId = REQUEST_ID,
@@ -147,7 +155,7 @@ describe("POST /api/me/providers", () => {
 
     const config = state.db.select().from(providerConfigs).where(eqConfig(providerId)).get();
     expect(config?.enabled).toBe(false);
-    // The API key is stored as a secret reference, never in the definition.
+    // API key 只以密钥引用形式存在连接行里，绝不落进定义 JSON。
     expect(config?.inputValues.apiKey).toMatch(/^secret:\/\/provider\//);
     expect(JSON.stringify(row?.definition)).not.toContain("sk-personal-secret");
   });
@@ -159,7 +167,7 @@ describe("POST /api/me/providers", () => {
     expect(serialized).not.toContain("secret://provider/");
     const config = body.config as { inputValues: Record<string, string>; setKeys: string[] };
     expect(config.inputValues.apiKey).toBe("•••");
-    // Non-sensitive declared fields echo back for editing.
+    // 非敏感字段原样回显，表单才能接着编辑。
     expect(config.inputValues.baseUrl).toBe("https://custom.example.test/v1");
     expect(config.setKeys).toContain("apiKey");
   });
@@ -168,7 +176,7 @@ describe("POST /api/me/providers", () => {
     const first = await createProvider();
     const firstId = (first.body.provider as { id: string }).id;
 
-    // Same retry key, same body → the ORIGINAL row, no second connection.
+    // 同重试键 + 同 body：回原来那行，不建第二条连接。
     const retry = await createProvider();
     expect(retry.status).toBe(200);
     expect(retry.body.reused).toBe(true);
@@ -176,7 +184,7 @@ describe("POST /api/me/providers", () => {
     expect(state.db.select().from(personalProviderDefinitions).all()).toHaveLength(1);
     expect(state.db.select().from(providerConfigs).all()).toHaveLength(1);
 
-    // Same retry key, different body → conflict, nothing written.
+    // 同重试键 + 不同 body：冲突，什么都不写。
     const conflict = await createProvider({ name: "A different form" });
     expect(conflict.status).toBe(409);
     expect(conflict.body.error).toBe("request_conflict");
@@ -219,7 +227,7 @@ describe("POST /api/me/providers", () => {
   });
 
   it("saves a zero-model draft, then refuses a cross-category duplicate model id", async () => {
-    // An incomplete connection is legal and recoverable (D-002/D-003)…
+    // 没配模型的连接是合法且可修复的状态（D-002/D-003）……
     const draft = await POST(
       jsonRequest("http://localhost/api/me/providers", {
         requestId: REQUEST_ID,
@@ -229,7 +237,7 @@ describe("POST /api/me/providers", () => {
     );
     expect(draft.status).toBe(201);
     const draftId = ((await draft.json()) as { provider: { id: string } }).provider.id;
-    // …it simply offers nothing for the category until a model is registered.
+    // ……只是在注册模型之前，这一类里它什么都提供不了。
     const listed = (await (await GET_ALL()).json()) as {
       definitions: { id: string; capabilities: string[]; offeredKindList: string[] }[];
     };
@@ -237,9 +245,8 @@ describe("POST /api/me/providers", () => {
     expect(draftRow?.capabilities).toEqual(["text"]);
     expect(draftRow?.offeredKindList).toEqual([]);
 
-    // A named text connection, then a second connection claiming the SAME
-    // model id under a different capability: a bare-name reference would
-    // become ambiguous, so it is refused (D-002).
+    // 先有一条带名字的文本连接，再来一条挂在别的能力下、却声明同一个 model id 的连接：
+    // 只写模型名就会指代不清，所以直接拒绝（D-002）。
     const named = await POST(
       jsonRequest("http://localhost/api/me/providers", {
         requestId: "10000000-0000-4000-8000-000000000002",
@@ -265,7 +272,7 @@ describe("POST /api/me/providers", () => {
     expect((await duplicate.json()) as { error: string }).toMatchObject({
       error: "provider_in_use",
     });
-    // Nothing was written for the refused connection.
+    // 被拒的那条连接没有留下任何行：库里仍然只有两条。
     expect(state.db.select().from(personalProviderDefinitions).all()).toHaveLength(2);
   });
 });
@@ -366,7 +373,7 @@ describe("PUT /api/me/providers/[providerId]", () => {
     const created = await createProvider();
     const providerId = (created.body.provider as { id: string }).id;
 
-    // Editor 1 saves.
+    // 编辑者一先保存，修订号推到 2。
     await PUT(
       jsonRequest(
         "http://localhost/api/me/providers/x",
@@ -375,7 +382,7 @@ describe("PUT /api/me/providers/[providerId]", () => {
       ),
       params(providerId),
     );
-    // Editor 2 still holds revision 1.
+    // 编辑者二手里还是修订号 1，属于过期写入。
     const stale = await PUT(
       jsonRequest(
         "http://localhost/api/me/providers/x",
@@ -456,7 +463,7 @@ describe("PUT /api/me/providers/[providerId]", () => {
       params("deepseek"),
     );
     expect(response.status).toBe(200);
-    // No personal definition row is created for a built-in id.
+    // 内置 id 不会因此多出一条个人定义行。
     expect(state.db.select().from(personalProviderDefinitions).all()).toHaveLength(0);
     const config = state.db.select().from(providerConfigs).where(eqConfig("deepseek")).get();
     expect(config?.userId).toBe("uA");
@@ -484,12 +491,12 @@ describe("DELETE /api/me/providers/[providerId]", () => {
     expect(state.db.select().from(providerConfigs).where(eqConfig("deepseek")).all()).toHaveLength(
       0,
     );
-    // Deleting an already-absent connection is still 204.
+    // 删一条本来就不存在的连接同样是 204，删除是幂等的。
     expect(
       (await DELETE(new Request("http://localhost", { method: "DELETE" }), params("deepseek")))
         .status,
     ).toBe(204);
-    // The built-in definition itself is untouched.
+    // 内置定义本身不受影响：删的只是这条个人连接。
     expect(BUILTIN_PROVIDERS.some((def) => def.id === "deepseek")).toBe(true);
   });
 
@@ -542,7 +549,7 @@ describe("DELETE /api/me/providers/[providerId]", () => {
     expect(body.error).toBe("provider_in_use");
     expect(body.references.map((r) => r.kind).sort()).toEqual(["default_model", "project_binding"]);
     expect(body.references.every((r) => r.href !== undefined)).toBe(true);
-    // Nothing was cascaded: neither the row nor the references were removed.
+    // 没有任何级联：定义行与那些引用都还在，用户得先去清理引用。
     expect(state.db.select().from(personalProviderDefinitions).all()).toHaveLength(1);
     expect(state.db.select().from(modelBindings).all()).toHaveLength(1);
   });
@@ -600,11 +607,9 @@ describe("DELETE /api/me/providers/[providerId]", () => {
       })
       .run();
 
-    // A failed row is terminal: the scheduler never dispatches it and restart
-    // recovery never resumes it. The only way back is the user's explicit
-    // 重试 — which for a text task re-resolves the CURRENT default model —
-    // so a tombstone task must not block removing the connection forever
-    // (there is no task delete to clear it with).
+    // 失败行是终态：调度器不会再派发它，重启恢复也不会接着跑。唯一出路是用户显式重试，
+    // 而文本任务重试时会重新解析「当前」默认模型——所以一条墓碑任务不该永久挡住删除连接
+    // （任务没有删除入口，挡着就再也解不开了）。
     const response = await DELETE(
       new Request("http://localhost", { method: "DELETE" }),
       params(providerId),
@@ -630,7 +635,7 @@ describe("DELETE /api/me/providers/[providerId]", () => {
       (await DELETE(new Request("http://localhost", { method: "DELETE" }), params(providerId)))
         .status,
     ).toBe(204);
-    // A repeat delete of the user's own, already-gone object is a no-op 204.
+    // 重复删自己那条已经不存在的对象：无副作用，仍是 204。
     expect(
       (await DELETE(new Request("http://localhost", { method: "DELETE" }), params(providerId)))
         .status,
@@ -668,7 +673,7 @@ describe("connection diagnostics", () => {
     );
     expect(response.status).toBe(404);
 
-    // A visible built-in with no personal row is a diagnosable state, not a 404.
+    // 内置 provider 可见但用户还没配过：这是「可诊断的状态」，回 400 而不是 404。
     const builtin = await POST_TEST(
       new Request("http://localhost", { method: "POST" }),
       params("deepseek"),
@@ -701,7 +706,7 @@ describe("connection diagnostics", () => {
     const body = (await response.json()) as { models: { modelName: string }[]; revision: string };
     expect(body.models.map((m) => m.modelName)).toContain("discovered-model");
     expect(state.fetchCalls).toBeGreaterThan(0);
-    // The revision token scopes the cache entry to this definition version.
+    // 修订令牌把缓存项钉在这个定义版本上（`<providerId>@<revision>`）。
     expect(body.revision.startsWith(`${providerId}@`)).toBe(true);
   });
 
@@ -714,10 +719,12 @@ describe("connection diagnostics", () => {
   });
 });
 
+/** 按定义 id 查个人定义行。 */
 function eqId(id: string) {
   return eq(personalProviderDefinitions.id, id);
 }
 
+/** 按 providerId + 固定用户 uA 查连接行；跨用户用例会把 `state.userId` 改成 uB 再断言查不到。 */
 function eqConfig(providerId: string) {
   return and(eq(providerConfigs.providerId, providerId), eq(providerConfigs.userId, "uA"));
 }

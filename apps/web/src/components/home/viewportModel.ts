@@ -1,32 +1,30 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
 /**
- * Viewport tier model for the creation home shell (首页会话式生成与项目选择
- * D-011, T-E06-F01-031; 20260912 修正：左栏沿用 D-011 原四档常驻几何).
+ * 创作首页的视口档位模型：断点值、左栏/检查器形态、三抽屉互斥与 SSR 安全的档位 hook。
  *
- * The four-tier layout table has exactly two owners: `creationHome.css` owns
- * the pixel layout via media queries, and this model owns the tier-driven
- * render decisions (drawer toggles, aria state, mutual exclusion). Components
- * must not re-derive breakpoints from `window.innerWidth` on their own.
- *
- * 20260912 最终修正：the session rail keeps the complete session list at every
- * non-mobile tier (248px on desktop, 232px on laptop/tablet; drawer below 768).
- * There is no 72px icon-only rail. Only the asset
- * inspector changed: it is an overlay slide-over at every tier now (default
- * collapsed), so `resolveInspectorMode` no longer returns "persistent".
+ * 数据通道：`creationHome.css` 的媒体查询负责像素布局，本模块负责随档位变的渲染决策（抽屉开关、aria 状态、
+ * 互斥）。两者是仅有的两个 owner，组件不得自己拿 `window.innerWidth` 再推一遍断点。
+ * 边界：不产出像素尺寸，也不改 DOM。
+ * 历史：2026-09-12 修正——左栏在各非手机档都保留完整会话列表（desktop 248px，laptop/tablet 232px，
+ * <768 变抽屉），不存在 72px 图标栏；资产检查器改为各档都是覆盖式滑出（默认折叠），
+ * `resolveInspectorMode` 不再返回 `persistent`。
+ * @see docs/designs/2026-09-11-首页会话式生成与项目选择.md（D-011 精确页面编排）
  */
 
+import { useEffect, useState } from "react";
+
+/** 四档视口；断点取值见 `VIEWPORT_TIERS`。 */
 export type ViewportTier = "desktop" | "laptop" | "tablet" | "mobile";
 
-/** Inclusive lower bounds per tier — must mirror the media queries in creationHome.css. */
+/** 各档位的闭区间下界（px），必须与 `creationHome.css` 的媒体查询逐字一致。 */
 export const VIEWPORT_TIERS = {
   desktop: 1440,
   laptop: 1024,
   tablet: 768,
 } as const;
 
+/** 按宽度定档：`>=1440` desktop、`>=1024` laptop、`>=768` tablet，其余 mobile。 */
 export function resolveViewportTier(width: number): ViewportTier {
   if (width >= VIEWPORT_TIERS.desktop) return "desktop";
   if (width >= VIEWPORT_TIERS.laptop) return "laptop";
@@ -34,36 +32,39 @@ export function resolveViewportTier(width: number): ViewportTier {
   return "mobile";
 }
 
+/** 左栏形态；`drawer` 只在手机档（<768）出现。 */
 export type RailMode = "persistent" | "drawer";
 
 /**
- * D-011 row 4: below 768 there is no persistent rail — it only exists as a
- * drawer. From 768 upward the complete session-list rail stays persistent.
+ * D-011 第 4 行：<768 没有常驻左栏，只有抽屉；768 起完整会话列表常驻。
  */
 export function resolveRailMode(tier: ViewportTier): RailMode {
   return tier === "mobile" ? "drawer" : "persistent";
 }
 
+/** 资产检查器形态；当前只用到 `overlay`。 */
 export type InspectorMode = "persistent" | "overlay";
 
 /**
- * 20260912: the asset inspector is an overlay slide-over (360px, default
- * collapsed) at every tier so the composer is never squeezed.
+ * 2026-09-12 起资产检查器各档位都是覆盖式滑出（360px，默认折叠），输入区不再被挤压。
+ *
+ * 返回值与档位无关（形参因此未使用），调用点按原签名调用即可。
  */
 export function resolveInspectorMode(_tier: ViewportTier): InspectorMode {
   return "overlay";
 }
 
-/** Whether the top bar must offer a history-drawer toggle (mobile only). */
+/** 顶栏要不要给历史抽屉入口；只有手机档需要。 */
 export function hasRailToggle(tier: ViewportTier): boolean {
   return tier === "mobile";
 }
 
-// ── Drawer mutual exclusion ──────────────────────────────────────────────
+// ── 抽屉互斥 ─────────────────────────────────────────────────────────────────
 
-/** The three exclusive drawer panels on mobile (<768). */
+/** 手机档（<768）上三个互斥的抽屉面板。 */
 export type DrawerId = "history" | "assets" | "account";
 
+/** 三个抽屉的开合状态；只能经 `resolveExclusiveDrawer` / `closeAllDrawers` 改写。 */
 export type DrawerState = {
   historyOpen: boolean;
   assetsOpen: boolean;
@@ -71,12 +72,7 @@ export type DrawerState = {
 };
 
 /**
- * Open or close a drawer. Opening one drawer closes the other two
- * (mutual exclusion per D-004). Returns a new DrawerState object.
- *
- * @example
- *   resolveExclusiveDrawer(state, "assets", true)
- *   // => { historyOpen: false, assetsOpen: true, accountOpen: false }
+ * 打开或关闭一个抽屉。打开任一个会关掉另外两个（D-004 的互斥）；始终返回新对象。
  */
 export function resolveExclusiveDrawer(
   state: DrawerState,
@@ -95,16 +91,14 @@ export function resolveExclusiveDrawer(
   };
 }
 
-/** Close every drawer — used on Escape keydown and resize-to-desktop. */
+/** 关掉所有抽屉；Escape 键与放大回桌面档时用。 */
 export function closeAllDrawers(): DrawerState {
   return { historyOpen: false, assetsOpen: false, accountOpen: false };
 }
 
 /**
- * SSR/static-render safe tier hook. The first render always claims
- * `initialTier` (default "desktop") so `renderToStaticMarkup` output and the
- * server HTML stay deterministic; the effect reconciles to the real viewport
- * after hydration and tracks resizes.
+ * SSR/静态渲染安全的档位 hook。首帧恒为 `initialTier`（缺省 desktop），让 `renderToStaticMarkup`
+ * 的输出与服务端 HTML 可复现；effect 在 hydration 之后才对齐真实视口，并跟随 resize。
  */
 export function useViewportTier(initialTier: ViewportTier = "desktop"): ViewportTier {
   const [tier, setTier] = useState<ViewportTier>(initialTier);

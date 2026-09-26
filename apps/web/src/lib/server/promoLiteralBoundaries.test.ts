@@ -1,3 +1,17 @@
+/**
+ * D-091 字面量边界守卫：前半是源码文本扫描，后半是运行时契约。
+ *
+ * 为何用源码断言：要守的规则是「判断逻辑不得锚定表示层字面量」——代码里不得出现
+ * 拿中文显示名做 `===` 比较的写法，数量与大小上限也不得写成裸数字。
+ * 这类约束落在文本层面，行为测试覆盖不到（漏改的地方常在别的分支或别的文件），扫源码
+ * 才能一次覆盖全部 14 个文件；上限常量与 schema 默认值这些能跑的就跑真实断言。
+ * 被扫描文件：`D091_SOURCE_FILES` 列出的 14 个源文件。改它们的注释时注意，扫描器不剥注释，
+ * 注释里不要写用 ASCII 引号包住中文再比 `===` 的示例。
+ * 守护的契约：片段数上限用 `PROMO_CLIP_PLAN_MIN_COUNT` / `PROMO_CLIP_PLAN_MAX_COUNT`，
+ * 上传上限用具名常量，画风/时长档用 id 或 schema 默认值，导出文件名模板保持配置项形态。
+ * 来源：`docs/designs/2026-08-06-游戏宣发视频制作流程设计.md`（D-091）。
+ */
+
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { BUILTIN_PROVIDERS, parseLtxTierConfigRows } from "@markartland/providers";

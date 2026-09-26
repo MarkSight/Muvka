@@ -1,3 +1,15 @@
+/**
+ * 「这个用户实际能看到哪些 provider 定义」的唯一 owner（D-005）。
+ *
+ * 在这个文件之前，运行时的每个消费方都直接读 `BUILTIN_PROVIDERS`，用户自己登记的连接对模型目录、
+ * 默认解析、调度器和 worker 都是不可见的。现在这个问题只在这里回答，新增一种 provider 定义不需要
+ * 在核心路由或 worker 里加任何品牌分支。
+ *
+ * 内置定义仍是内置 id 的真源：个人定义的 id 必须带 `personal_` 前缀，查表也先查内置列表，
+ * 所以个人定义永远不能遮蔽内置定义。
+ * `ownerId` 必须是内部可信身份（已鉴权用户，或任务所属项目的 owner），绝不能取自请求体。
+ * ownerId 为 null 时只返回内置定义，等同于系统层的视角。
+ */
 import { type MarkArtLandDb, personalProviderDefinitions } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import {
@@ -10,35 +22,18 @@ import {
 } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 
-/**
- * Owner of "which provider definitions can this user actually see" (D-005).
- *
- * Before this file, every runtime consumer read `BUILTIN_PROVIDERS` directly,
- * which made a user's own registered connection invisible to the model
- * catalog, the default resolver, the scheduler and the workers. This module is
- * the single place that answers the question, so adding a provider definition
- * needs no new brand branch anywhere in the core routes or workers.
- *
- * The built-in definitions stay the source of truth for built-in ids. A
- * personal definition can never shadow one: ids carry a `personal_` prefix and
- * the lookup consults the built-in list FIRST.
- *
- * `ownerId` must be an internally trusted identity (an authenticated user, or
- * a task's project owner) — never a value taken from a request body. A `null`
- * owner gets built-ins only, which is exactly the system tier's view.
- */
-
-/** Where a visible definition came from. */
+/** 定义来自哪里：内置，还是用户个人登记。 */
 export type ProviderDefinitionOrigin = "builtin" | "personal";
 
+/** 可见定义及其来源元数据：内置定义，或某个用户的个人行。 */
 export interface VisibleProviderDefinition {
   def: ProviderDef;
   origin: ProviderDefinitionOrigin;
-  /** The personal_provider_definitions row id; null for built-ins. */
+  /** 个人定义所在行的 id；内置定义是 null。 */
   personalDefinitionId: string | null;
-  /** Optimistic-lock counter for personal rows; null for built-ins. */
+  /** 个人行的乐观锁修订号；内置定义是 null。 */
   revision: number | null;
-  /** 1-based record id the definition was created under; null for built-ins. */
+  /** 定义创建时用的记录 id；内置定义是 null。 */
   requestId: string | null;
 }
 
@@ -52,14 +47,11 @@ interface PersonalRow {
 }
 
 /**
- * Parses the stored JSON back into a `ProviderDef`. A row whose payload does
- * not satisfy the closed provider schema is DROPPED rather than repaired: a
- * silently half-valid definition would fail much later, inside a generation
- * call, with a misleading error.
+ * 把存的 JSON 还原成 `ProviderDef`。不满足封闭 schema 的行直接丢弃而不是修补：半合法的定义会在
+ * 很久之后的生成调用里以误导性的错误暴露出来。
  *
- * `ownerId` is compared defensively even though every caller already scopes
- * its SQL by user, so a future careless query cannot leak another user's
- * definition into a catalog.
+ * 即便调用方的 SQL 已经按用户过滤，这里仍再比一次 `ownerId`，防止将来某个查询写漏了把别人的定义
+ * 带进目录。
  */
 function parsePersonalRow(row: PersonalRow, ownerId: string): ProviderDef | null {
   if (row.userId !== ownerId) return null;
@@ -69,7 +61,10 @@ function parsePersonalRow(row: PersonalRow, ownerId: string): ProviderDef | null
   return parsed.data;
 }
 
-/** Personal definition rows owned by `ownerId`, oldest first. */
+/**
+ * `ownerId` 拥有的个人定义行，按存储顺序返回（无显式 ORDER BY）。
+ * 只包含能通过 schema 校验、且行 id 与定义内 id 一致的行。
+ */
 export function personalProviderDefinitionRows(
   db: MarkArtLandDb,
   ownerId: string,
@@ -101,9 +96,8 @@ export function personalProviderDefinitionRows(
 }
 
 /**
- * Built-in definitions plus the owner's own, in that order. Built-ins come
- * first so an id collision can never resolve to a personal row, and the same
- * id is never returned twice.
+ * 内置定义 + 该用户自己的定义，按这个顺序。内置在前，所以 id 撞车时永远不会解析到个人行；
+ * 同一个 id 也不会出现两次。
  */
 export function visibleProviderDefinitions(
   db: MarkArtLandDb,
@@ -113,9 +107,8 @@ export function visibleProviderDefinitions(
 }
 
 /**
- * Same list as {@link visibleProviderDefinitions}, with the metadata the
- * settings view and the edit-conflict check need (origin / revision /
- * requestId).
+ * 与 {@link visibleProviderDefinitions} 同一份列表，另带设置页和编辑冲突检查需要的元数据
+ * （origin / revision / requestId）。
  */
 export function visibleProviderDefinitionEntries(
   db: MarkArtLandDb,
@@ -139,10 +132,10 @@ export function visibleProviderDefinitionEntries(
 }
 
 /**
- * Exact-id lookup across the built-ins and the owner's own definitions.
- * Returns null — never a different provider — when nothing matches, so callers
- * fail with a stable "unavailable" error instead of silently running on
- * someone else's connection.
+ * 按 id 精确查找内置定义或用户自己的定义。
+ *
+ * 找不到就返回 null，绝不返回另一个 provider，让调用方以稳定的「不可用」错误失败，
+ * 而不是悄悄跑在别人的连接上。
  */
 export function findVisibleProviderDefinition(
   db: MarkArtLandDb,
@@ -151,8 +144,7 @@ export function findVisibleProviderDefinition(
 ): ProviderDef | null {
   const builtin = BUILTIN_PROVIDERS.find((def) => def.id === providerId);
   if (builtin) return builtin;
-  // A malformed id can never name a row we minted, so refuse it before it
-  // reaches the database — the answer stays identical to "someone else's id".
+  // 格式不合法的 id 不可能命中我们生成过的行，先在库里查之前就拒绝——结果与「别人的 id」一致。
   if (!isPersonalProviderId(providerId)) return null;
   if (!ownerId) return null;
   const entry = visibleProviderDefinitionEntries(db, ownerId).find(
@@ -162,9 +154,8 @@ export function findVisibleProviderDefinition(
 }
 
 /**
- * Stable identity of a definition's STRUCTURE for cache keys (D-007): a
- * personal definition's revision or a built-in's declared id+version. Editing
- * a definition's models must not read a stale discovery listing.
+ * 定义一个结构在缓存 key 里的稳定标识（D-007）：个人定义取修订号，内置定义取声明里的 id + version。
+ * 改了定义的模型之后，不能再读到旧的发现清单。
  */
 export function providerDefinitionRevisionToken(
   db: MarkArtLandDb,
@@ -192,17 +183,14 @@ export function providerDefinitionRevisionToken(
 }
 
 /**
- * The kinds a definition offers, restricted to the capabilities the connection
- * actually DECLARED. A definition may declare a capability before it has any
- * model for it (that is a legal draft), in which case it simply offers nothing
- * for that kind yet — the classified view shows "待添加模型" from the declared
- * list, not from this one.
+ * 定义实际提供的 kind，取自连接已声明的能力。定义可以先声明能力、后补模型（合法草稿），
+ * 这种 kind 这里就什么也不提供——分类视图里的「待添加模型」来自声明列表，不是这个函数。
  */
 export function offeredKinds(def: ProviderDef): ConnectionKind[] {
   return connectionKindsForDefinition(def);
 }
 
-/** Whether an exact providerId/modelName pair is declared by a visible definition. */
+/** 某个精确的 providerId/modelName 是否被可见定义声明为该 kind（含传输方式是否支持该 kind）。 */
 export function visibleDefinitionDeclaresModel(
   defs: readonly ProviderDef[],
   providerId: string,
@@ -219,8 +207,9 @@ export function visibleDefinitionDeclaresModel(
   );
 }
 
-/* ── stable, redacted diagnostics (D-005) ──────────────────────────────── */
+/* ── 稳定且脱敏的诊断（D-005） ──────────────────────────────────────────── */
 
+/** 解析失败的稳定原因码；调用方用它选错误响应，不要解析 message。 */
 export type ProviderResolutionFailureCode =
   | "unknown_provider"
   | "model_not_available"
@@ -229,12 +218,11 @@ export type ProviderResolutionFailureCode =
   | "invalid_internal_owner";
 
 /**
- * A resolution failure that is safe to log and safe to show. It records the
- * user scope, provider id, model name, the layer that failed and a stable
- * code — and never a credential, a full request body or a URL with a
- * credential in it.
+ * 可以安全记日志、也可以安全展示的解析失败：只带用户范围、provider id、模型名、失败的层与稳定
+ * code，绝不带凭证、完整请求体或含凭证的 URL。
  */
 export class ProviderResolutionError extends Error {
+  /** 只接收已脱敏的结构化字段，避免调用方顺手把整个请求塞进来。 */
   constructor(
     readonly code: ProviderResolutionFailureCode,
     readonly layer: string,
@@ -249,7 +237,7 @@ export class ProviderResolutionError extends Error {
     super(message ?? code);
   }
 
-  /** Structured, redacted log line for the server log / stderr. */
+  /** 结构化的脱敏日志行，写服务端日志/stderr 用。 */
   toLogRecord(): Record<string, string | null> {
     return {
       code: this.code,
@@ -264,10 +252,8 @@ export class ProviderResolutionError extends Error {
 }
 
 /**
- * Guards an owner id that arrived from an internal boundary (a route's session,
- * a task's project row). A blank or non-string value is a programming error,
- * not a user error, so it throws instead of degrading to the system tier — a
- * silent degrade would run a user's generation on the official connection.
+ * 校验从内部边界（路由的会话、任务所属项目行）传进来的 owner id。空白或非字符串是编程错误而不是
+ * 用户错误，所以直接抛错，不降级到系统层——静默降级会让用户的生成跑在官方连接上。
  */
 export function assertInternalOwnerId(ownerId: string | null | undefined): string | null {
   if (ownerId === null || ownerId === undefined) return null;

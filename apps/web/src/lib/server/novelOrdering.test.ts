@@ -134,13 +134,12 @@ describe("novel ordering helpers", () => {
   });
 
   it("skips unwritten chapters instead of queuing doomed extractions", () => {
-    // Regression: extraction used to enqueue for any chapter id, so an unwritten
-    // chapter produced "Model returned no extractable events" and polluted the
-    // timeline. Unwritten chapters are now reported as skipped, never queued.
+    // 回归：抽取曾对任何章节 id 都排队，未写完的章节于是报「Model returned no extractable events」
+    // 并污染时间线。现在未写完的章节只报 skipped，绝不入队。
     const db = makeDb();
     seedChapter(db, "chp_1", 0, "succeeded");
-    seedChapter(db, "chp_2", 1, "idle"); // not yet written
-    seedChapter(db, "chp_3", 2, "generating"); // mid-write
+    seedChapter(db, "chp_2", 1, "idle"); // 还没写
+    seedChapter(db, "chp_3", 2, "generating"); // 正在写
 
     const { eligible, skipped } = selectChaptersForExtractionInStoryOrder(db, "prj_1", [
       "chp_1",

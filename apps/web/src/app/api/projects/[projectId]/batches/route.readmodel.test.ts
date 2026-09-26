@@ -1,15 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * Covers the two wiring gaps found during the delivery review of the promo
- * pipeline:
+ * 批次读模型与选角冻结的接线守卫：守住宣发链路交付评审时发现的两处断线。
  *
- * 1. `GET /batches` did not exist, so the batch console swallowed a 405 and
- *    rendered an empty skeleton forever — `promoBatchView` was implemented but
- *    unreachable (D-062 / D-137).
- * 2. `generateCastingSequence` had no production caller, so "3 characters per
- *    clip, one lead" never reached the real path and a run was not replayable
- *    from its seed (D-133).
+ * 1. `GET /batches` 当时根本不存在，批次控制台吞掉 405 后永远渲染空骨架——`promoBatchView` 写好了
+ *    却没人调（来源 docs/designs/2026-08-06-游戏宣发视频制作流程设计.md 的 D-062/D-137）。
+ * 2. `generateCastingSequence` 没有生产调用方，「每条片段 3 人、1 个主角」的规则走不到真实路径，
+ *    批次也无法按 seed 重放（同文档的 D-133）。
+ * 层内只打桩守卫、数据 owner、校验器与 `serverContext`（`select` 链返回 `mocks.rows`）；选角序列用
+ * 真实实现，所以「同一 seed 同一阵容」与「池子不足报错」验的是真代码。
+ * fixture 的 `seed: "seed-42"` 是固定种子，重放用例因此不依赖随机性。校验器被固定为通过，
+ * 第三个用例的 400 只可能来自真实的 `generateCastingSequence`。
  */
 
 const mocks = vi.hoisted(() => ({
@@ -78,6 +79,7 @@ const recipe = {
   },
 };
 
+/** 以 JSON 体调用真实 POST；参数是 `unknown`，方便塞畸形结构。 */
 function createRequest(body: unknown) {
   return new Request("http://localhost/api/projects/p/batches", {
     method: "POST",
@@ -96,6 +98,7 @@ describe("promo batch read model", () => {
   });
 
   it("lists the project's batches so the console is not permanently empty", async () => {
+    // `mocks.rows` 已按 `createdAt` 倒序给出，断言的就是路由原样返回这个顺序。
     const response = await GET(new Request("http://localhost/api/projects/p/batches"), ctx);
     expect(response.status).toBe(200);
     const body = (await response.json()) as { batches: Array<{ id: string }> };
@@ -139,6 +142,7 @@ describe("promo batch casting freeze", () => {
   });
 
   it("resolves the casting plan once and freezes it with the batch", async () => {
+    // 配方要 4 条片段、每条 3 人（1 主演 + 2 配角），所以冻结下来的 lineups 长度与人数都应如此。
     const response = await POST(
       createRequest({
         mode: "existing",
@@ -176,6 +180,7 @@ describe("promo batch casting freeze", () => {
   });
 
   it("replays an identical lineup sequence for the same seed", async () => {
+    // 同一份 body 提交两次，比较两次冻结进批次的 `resultDigest`：相同即证明选角可重放。
     const digests: string[] = [];
     for (let attempt = 0; attempt < 2; attempt += 1) {
       mocks.createPromoBatchRun.mockClear();
@@ -204,6 +209,7 @@ describe("promo batch casting freeze", () => {
   });
 
   it("rejects an impossible casting rule with its deterministic code", async () => {
+    // 池子只剩 1 人而规则要求每条 3 人：校验器被打桩为通过，冲突由真实选角实现抛出。
     const response = await POST(
       createRequest({
         mode: "existing",

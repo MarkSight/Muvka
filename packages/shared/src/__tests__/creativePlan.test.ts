@@ -1,3 +1,15 @@
+/**
+ * C1 创作计划（`creative_plan_v1`）的 schema 与 PlanPatch 守护。
+ *
+ * 守护的契约：format 与 schemaVersion 必填，未知版本按 `unsupported_version` 拒绝；
+ * scenario 块严格判别，混入别的场景的 story 直接失败；anchor 必须指向真实 revision 与非空
+ * contentHash，shots/groups/deliverables 引用的 id 必须能在 plan 内解析，否则
+ * `reference_unavailable`；时长为整数毫秒且必须为正，组时长有共享上限；edit/extend 组必须带
+ * frame 精确的 sourceMedia；real_gameplay_proof 必须给 proofAssetId，concept 反之不得有；
+ * attachment 交付物不得 gate 完成；PlanPatch 的 ops 非空，baseRevision 供命令层做 CAS，
+ * `planPatchAffectedIds` 输出可复现。
+ * fixture 取值（revision 3、`sha256_1111…`、`1757100000000` 等）是固定字面量，无随机与时钟依赖。
+ */
 import { describe, expect, it } from "vitest";
 import {
   CREATIVE_PLAN_FORMAT,
@@ -11,13 +23,9 @@ import { NovelSchema } from "../novel.js";
 import { scenarioSourceKind, scenarioSourceKindForPlanSource } from "../scenario.js";
 import { adSeriesPlan, comicDramaPlan, gamePromoPlan } from "./fixtures/creativePlanFixtures.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures — one positive per scenario
-// ---------------------------------------------------------------------------
+// ── fixture：每个场景一份正例 ────────────────────────────────────────────
 
-// ---------------------------------------------------------------------------
-// Positive cases
-// ---------------------------------------------------------------------------
+// ── 正例 ─────────────────────────────────────────────────────────────────
 
 describe("CreativePlanSchema", () => {
   it("accepts the comic_drama positive fixture with novel source", () => {
@@ -68,9 +76,7 @@ describe("CreativePlanSchema", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Version discipline — format/planVersion are mandatory, unknown is rejected
-// ---------------------------------------------------------------------------
+// ── 版本纪律：format/planVersion 必填，未知版本直接拒收 ──────────────────
 
 describe("creative plan version discipline", () => {
   it("rejects an unknown format version as unsupported_version", () => {
@@ -105,9 +111,7 @@ describe("creative plan version discipline", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Reference shapes — anchors cite real asset versions; ids resolve in-plan
-// ---------------------------------------------------------------------------
+// ── 引用完整性：anchor 指向真实资产版本，id 必须在 plan 内可解析 ──────────
 
 describe("creative plan reference integrity", () => {
   it("rejects anchors without a real revision or content hash", () => {
@@ -180,9 +184,7 @@ describe("creative plan reference integrity", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Time discipline — integer ms, no truncation, no negative durations
-// ---------------------------------------------------------------------------
+// ── 时间纪律：整数毫秒，不截断、不允许非正时长 ───────────────────────────
 
 describe("creative plan time discipline", () => {
   it("rejects negative and zero durations without truncating", () => {
@@ -232,9 +234,7 @@ describe("creative plan time discipline", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Scenario semantics — source is explicit; proof/concept never blur
-// ---------------------------------------------------------------------------
+// ── 场景语义：source 必须显式声明；实拍证明与概念画面不得混同 ────────────
 
 describe("creative plan scenario semantics", () => {
   it("lets an original idea plan exist without any novel", () => {
@@ -284,9 +284,7 @@ describe("creative plan scenario semantics", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// PlanPatch — typed ops, CAS base revision, deterministic affected ids
-// ---------------------------------------------------------------------------
+// ── PlanPatch：有类型的 ops、CAS baseRevision、可复现的受影响 id ─────────
 
 describe("PlanPatch", () => {
   const comicPatch = {

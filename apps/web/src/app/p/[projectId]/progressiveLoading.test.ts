@@ -1,3 +1,16 @@
+/**
+ * 项目页各阶段渐进加载的 tripwire：该加载的挡位只在内容区出现，缓存到期时间与
+ * 轮询口径全仓一致。
+ *
+ * 为什么读源码而不是渲染：这里要同时核对七八个页面与组件的加载姿势（有没有
+ * `loading.tsx` 兜底、Query 的 staleTime/refetchOnMount 写在哪、轮询 query key 是
+ * 哪一个），逐个渲染代价过高；这些是结构事实，源码文本断言更直接。
+ * 守护的契约：不得有项目级统一 fallback；工作区/剧本/任务表/Agent 历史都用共享
+ * `LoadingPanel`；`AppProviders` 保持长 staleTime + 默认 `refetchOnMount`；任务轮询
+ * 归 `ConnectionStatusLight` 的 `["tasks", projectId ?? null]`，页面里不得再出现
+ * `["active-tasks", ...]`；路由预热走延迟后台批处理。
+ */
+
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -19,9 +32,8 @@ const projectLayoutSource = readFileSync(
   fileURLToPath(new URL("./layout.tsx", import.meta.url)),
   "utf8",
 );
-// The tasks-polling query moved into the shared ConnectionStatusLight
-// (2026-09-13, reused on the creation home top bar too) — same query key,
-// same staleness contract, just no longer inlined in this page's layout.
+// 任务轮询 query 已移进共享的 ConnectionStatusLight（2026-09-13，首页顶栏也复用它）：
+// query key 与过期口径不变，只是不再内联在本页 layout 里。
 const connectionStatusLightSource = readFileSync(
   fileURLToPath(new URL("../../../components/ConnectionStatusLight.tsx", import.meta.url)),
   "utf8",
@@ -65,12 +77,10 @@ describe("project stage progressive loading", () => {
   });
 
   it("reuses cached data when switching back to an already opened stage", () => {
-    // A long staleTime keeps already-loaded pages "fresh", so switching back to
-    // an opened stage serves the cache without a refetch (no loading flash).
+    // 长 staleTime 让已加载页面保持「新鲜」，切回已打开阶段直接吃缓存、没有加载闪烁。
     expect(appProvidersSource).toContain("staleTime: 5 * 60_000");
-    // refetchOnMount stays at its default (true) on purpose: combined with the
-    // staleTime above, fresh pages are served from cache on mount while a query
-    // invalidated while unmounted refetches the moment its stage is reopened.
+    // refetchOnMount 故意保持默认值 true：配合上面的 staleTime，挂载时新鲜的页面
+    // 走缓存，而在卸载期间被失效的查询会在舞台重新打开的那一刻重新取数。
     expect(appProvidersSource).toContain("refetchOnMount: true");
     expect(appProvidersSource).not.toContain("refetchOnMount: false");
     expect(connectionStatusLightSource).toContain('queryKey: ["tasks", projectId ?? null]');

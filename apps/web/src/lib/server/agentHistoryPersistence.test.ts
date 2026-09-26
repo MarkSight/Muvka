@@ -1,9 +1,33 @@
+/**
+ * Agent 对话历史持久化的静态守卫：扫源码文本，确认几个跨文件的不变量仍然成立。
+ *
+ * 为什么用源码断言而不是运行时断言：这里守的是「某段调用形态在整个文件里都不存在」
+ * （例如路由不再把整包 messages 灌进会话、narrative 表的写入只走 `narrativeCommands`），
+ * 运行时没有任何调用点能观察到「某个文件没写某张表、某个旧函数已删除」。因此直接读文本比对。
+ *
+ * 守护的契约：
+ *   1. 会话恢复历史用 `restoreReplacingSystemPrompt`，冻结提示词改版后旧会话仍可续用；
+ *   2. 会话边界拒绝跨项目、已删除、不存在的会话 id；
+ *   3. 服务端会话是权威，路由只把最新一条用户文本交给会话；
+ *   4. 失败或半途中断的回合在抛错前先落盘；
+ *   5. 展示历史与 provider 上下文分离；新建会话立即置为活动；
+ *   6. 项目状态写入走带 action 的单一网关，版本化文档写入与叙事写入各自委托 owner。
+ * 来源：`docs/designs/2026-06-19-agent-interruption-transcript-recovery.md`、
+ * `docs/fixlog/20260701-技能注入与单发提示词稳定性.md`。
+ *
+ * 被扫文件（`agent.ts`、`agentConversations.ts`、`agentStreamWriter.ts`、`workers.ts`、
+ * `textGenerationStateRecovery.ts` 与 `agent`/`novel` 路由）的注释不得写出被否定断言的调用形态：
+ * 不要写「把整包 messages 送进会话」「按更新时间兜底取剧集」这类原样调用文本，
+ * 也不要在注释里出现表写入调用；用「插入一行 `novels`」这种说法。
+ * 注意本文件按 `indexOf` 切片取源码片段：锚点函数签名被改动会让切片落空，见 findings。
+ */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const root = process.cwd();
 
+/** 读仓库内相对路径的源文件全文；`process.cwd()` 是 `apps/web`。 */
 function source(path: string) {
   return readFileSync(join(root, path), "utf8");
 }
@@ -36,8 +60,7 @@ describe("agent history persistence contract", () => {
 
     expect(route).toContain("const last = [...parsed.data.messages].reverse().find");
     expect(route).toContain("getAgentSession(projectId, parsed.data.sessionId)");
-    // The turn runs inside the audit trace, but still sends exactly the latest
-    // extracted user text.
+    // 回合跑在审计 trace 里，但送出去的仍然只有最新提取到的那条用户文本。
     expect(route).toContain("session.send(text, {");
     expect(route).toContain("persistTurn()");
     expect(route).toContain("catch (err)");
@@ -63,10 +86,10 @@ describe("agent history persistence contract", () => {
       route.indexOf("session.subscribe(handler)"),
     );
 
-    // The turn is persisted (and thus titled) the instant it starts…
+    // 回合一开始就落盘（因而也就有了标题）……
     expect(handlerBlock).toContain('event.type === "turn_started"');
     expect(handlerBlock).toContain("persistTurn()");
-    // …and the shared writer tells the panel to refresh history + conversations.
+    // ……同时由共享 writer 通知面板刷新历史与会话列表。
     expect(writer).toContain('case "turn_started"');
     expect(writer).toContain('type: "data-sync"');
     expect(writer).toContain('domain: "agent_history"');
@@ -174,7 +197,7 @@ describe("agent history persistence contract", () => {
       agent.indexOf("return captured;"),
     );
 
-    // The retired XML capture path (Phase 3) is gone from captureStructured.
+    // 已退役的 XML 捕获路径（Phase 3）不得再出现在 captureStructured 里。
     expect(capture).not.toContain("parsed.storyboardItems");
     expect(capture).not.toContain("parsed.storyboardTable");
     expect(capture).not.toContain("syncStoryboardRowsFromTableDoc");
@@ -187,11 +210,11 @@ describe("agent history persistence contract", () => {
       agent.indexOf("return captured;"),
     );
 
-    // Both episode-scoped capture sites route through the guarded resolver.
+    // 两个按剧集作用域的捕获点都必须走带守卫的解析器。
     expect(capture).toContain("resolveCaptureEpisode(db, projectId, inferredRef)");
-    // The old silent fallback (write to the most-recently-updated episode) is gone.
+    // 旧的静默兜底（写进最近更新的剧集）必须消失。
     expect(capture).not.toContain("orderBy(desc(scriptEpisodes.updatedAt))");
-    // The guard only defaults when there is exactly one episode.
+    // 守卫只在恰好一个剧集时才兜底。
     expect(agent).toContain("return all.length === 1 ? all[0] : undefined;");
   });
 });

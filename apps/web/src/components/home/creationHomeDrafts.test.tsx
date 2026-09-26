@@ -12,7 +12,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { CreationHomeShell } from "./CreationHomeShell";
-import { DRAFT_STORAGE_PREFIX } from "./creationDraftStore";
+import { DRAFT_STORAGE_PREFIX, NEW_SESSION_DRAFT } from "./creationDraftStore";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -97,14 +97,21 @@ describe("draft system", () => {
   it("autosaves the new-session draft and restores it after a refresh", async () => {
     const first = renderShell();
     const prompt = await waitFor(() => screen.getByRole("textbox", { name: "Prompt" }));
+    // 目录先把草稿模型落到本地 H3 家族；等模型触发器读出目录（不再是空态占位）再输入。
     await waitFor(() =>
-      expect(first.container.querySelector('[data-chip="model"] button')).not.toBeNull(),
+      expect(
+        first.container.querySelector('[data-composer-trigger="model"]')?.textContent ?? "",
+      ).not.toContain("No models yet"),
     );
     fireEvent.change(prompt, { target: { value: "雨夜霓虹街头，少女回眸" } });
     await waitFor(() =>
       expect(window.localStorage.getItem(`${DRAFT_STORAGE_PREFIX}usr_1`)).toContain("少女回眸"),
     );
-    expect(first.container.querySelector('[data-draft-saved="true"]')).not.toBeNull();
+    // 20260925 输入卡重设计去掉了摘要行上的「Draft saved」chip（`data-draft-saved`、`props.draftSaved`
+    // 与 `.gc-draft-saved` 一并下线）；自动保存的契约改由落盘内容见证——槽位里是一条带这段提示词的
+    // 完整 recipe，而不是一段临时文本。
+    const stored = JSON.parse(window.localStorage.getItem(`${DRAFT_STORAGE_PREFIX}usr_1`) ?? "{}");
+    expect(stored[NEW_SESSION_DRAFT]?.recipe?.prompt?.text).toBe("雨夜霓虹街头，少女回眸");
     first.unmount();
 
     renderShell();

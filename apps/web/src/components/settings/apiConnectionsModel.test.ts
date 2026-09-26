@@ -25,13 +25,11 @@ import {
 } from "./apiConnectionsModel";
 
 /**
- * T-E01-F01-007 — classified connection view (D-001 / D-002 / D-007 / D-009).
+ * T-E01-F01-007 分类连接视图的派生层（D-001 / D-002 / D-007 / D-009）。
  *
- * These cases drive the derivation the UI renders, so the acceptance points
- * the objective names are pinned as behaviour rather than as source strings:
- * text never mixes with video, a draft with no model is still findable, the
- * search clears back to the CURRENT category, and an incomplete draft says
- * what is missing instead of silently refusing to save.
+ * 这些用例驱动界面渲染所依赖的派生结果，把验收点钉成行为而不是源码字符串：
+ * 文本不与视频混在一起；没填模型的草稿仍能被搜到；清空搜索会回到「当前分类」；
+ * 草稿不完整时说明缺什么，而不是默默拒绝保存。
  */
 
 function definition(
@@ -70,8 +68,8 @@ describe("category classification (D-002)", () => {
       offeredKindList: ["image"] as never,
       modelsByKind: { image: ["i1"], video: [] },
     });
-    // The connection claims video but has no model for it: it still belongs to
-    // the video page as a draft, and the view shows "待添加模型" from there.
+    // 这条连接声明了 video 却没有任何 video 模型：它仍以草稿身份归入视频分类页，
+    // 在那里显示「待添加模型」。
     expect(categoriesForDefinition(def)).toEqual(["image", "video"]);
   });
 
@@ -113,7 +111,7 @@ describe("category classification (D-002)", () => {
     for (const kind of ["text", "image", "video", "tts"] as const) {
       expect(buildConnectionCards(data, kind).map((card) => card.id)).toEqual(["personal_multi"]);
     }
-    // Same connection, same credential row — only one row exists.
+    // 同一条连接、同一行凭证——只存在一行。
     expect(data.definitions).toHaveLength(1);
   });
 
@@ -163,7 +161,7 @@ describe("card state (D-001)", () => {
     });
     const [connected, unconfigured] = buildConnectionCards(data, "text");
     expect(connected).toMatchObject({ configured: true, enabled: true, testOk: true });
-    // Configured and enabled are independent of a test verdict.
+    // 「已配置」和「已启用」与测试结论无关，各自独立。
     expect(unconfigured).toMatchObject({ configured: false, enabled: false, testOk: null });
   });
 
@@ -202,13 +200,13 @@ describe("card state (D-001)", () => {
       ],
     });
     const card = buildConnectionCards(data, "text")[0]!;
-    // The manage panel renders exactly the declared inputs — no more, no less.
+    // 管理面板只渲染声明过的输入项——不多不少。
     expect(card.inputs.map((input) => input.key)).toEqual(["baseUrl", "apiKey"]);
     expect(card.inputValues.baseUrl).toBe("https://api.deepseek.test/v1");
-    // The saved key echoes as the server's mask, never the secret itself.
+    // 已保存的密钥回显服务端下发的掩码，从不回显明文。
     expect(card.inputValues.apiKey).toBe("•••");
 
-    // A provider row without `inputs` still yields an editable-empty form.
+    // provider 行没有 `inputs` 时，表单依然可编辑但为空。
     const bare = response({
       providers: [{ id: "personal_a", name: "A", description: "" }],
       definitions: [definition({ id: "personal_a", name: "A" })],
@@ -231,7 +229,7 @@ describe("card state (D-001)", () => {
           offeredKindList: ["text", "image"] as never,
           modelsByKind: { text: ["m1", "m2"], image: ["i"] },
         }),
-        // Declared but NOT configured → not counted.
+        // 只声明、尚未配置 → 不计入。
         definition({ id: "personal_b", capabilities: ["text"] as never }),
       ],
       configs: [
@@ -246,7 +244,7 @@ describe("card state (D-001)", () => {
       ],
     });
     const counts = connectionCountsByKind(data);
-    // One configured connection serving text+image = 1 each, despite 3 models.
+    // 一条已配置连接同时服务 text 和 image：两个分类各计 1，尽管它有 3 个模型。
     expect(counts.text).toBe(1);
     expect(counts.image).toBe(1);
     expect(counts.video).toBe(0);
@@ -331,8 +329,8 @@ describe("search and status filter (D-001 / D-009)", () => {
   });
 
   it("never lets a search term pull in another category's connection", () => {
-    // The caller passes only the CURRENT category's cards; even so, a term
-    // matching the video card must not surface it from the text page.
+    // 调用方只传「当前分类」的卡片；即便如此，命中视频卡片的关键词
+    // 也不得把它从文本页带出来。
     const textOnly = [cards[0]!];
     expect(
       filterConnectionCards(textOnly, { kind: "text", search: "beta", status: "all" }),
@@ -378,7 +376,7 @@ describe("add drawer draft (D-003 / D-009)", () => {
   it("only offers capabilities the chosen protocol can serve", () => {
     expect(selectableCapabilities("openai_compatible")).toEqual(["text"]);
     expect(selectableCapabilities("generic_tts")).toEqual(["tts"]);
-    // ComfyUI serves image AND video off one connection.
+    // ComfyUI 一条连接同时提供 image 和 video。
     expect(selectableCapabilities("comfyui")).toEqual(["image", "video"]);
     expect(selectableCapabilities("not_a_transport")).toEqual([]);
   });
@@ -391,7 +389,7 @@ describe("add drawer draft (D-003 / D-009)", () => {
     expect(
       draftBlockReason({ ...base, name: "N", baseUrl: "https://x.test", capabilities: [] }),
     ).toBe("capabilities_required");
-    // A protocol that cannot serve a selected capability is named explicitly.
+    // 协议服务不了所选能力时，明确给出 `transport_kind_mismatch` 这个原因码。
     expect(
       draftBlockReason({
         ...base,
@@ -407,16 +405,16 @@ describe("add drawer draft (D-003 / D-009)", () => {
     draft.name = "N";
     draft.baseUrl = "https://x.test";
     draft.manualModels = [{ kind: "text", modelName: "shared" }];
-    // A zero-model draft is legal; this one has a model, so the reason is null.
+    // 零模型的草稿是合法的；这条草稿有模型，所以原因为 null。
     expect(draftBlockReason(draft)).toBeNull();
 
-    // The same id under a DIFFERENT category is refused (D-002).
+    // 同一 id 落在不同分类下会被拒绝（D-002）。
     expect(
       findDuplicateModel(draft, [
         { providerId: "personal_other", kind: "video", modelName: "shared" },
       ]),
     ).toEqual({ kind: "video", modelName: "shared" });
-    // The same id under the SAME category is fine.
+    // 同一 id 落在同一分类下没问题。
     expect(
       findDuplicateModel(draft, [
         { providerId: "personal_other", kind: "text", modelName: "shared" },
@@ -488,9 +486,9 @@ describe("model list textarea (ZCode provider form)", () => {
   it("seeds the draft from a template without sharing state across drafts", () => {
     const seeded = emptyDraft("text", "openai_compatible", [{ kind: "text", modelName: "m1" }]);
     expect(seeded.manualModels).toEqual([{ kind: "text", modelName: "m1" }]);
-    // A later empty draft never inherits the template's models.
+    // 之后再建的空白草稿不会继承模板的模型。
     expect(emptyDraft("text", "openai_compatible").manualModels).toEqual([]);
-    // The seed is a copy: mutating it cannot alias the template's array.
+    // 种子数据是副本：改它不会动到模板自己的数组。
     seeded.manualModels[0]!.modelName = "changed";
     expect(seeded.manualModels[0]!.modelName).toBe("changed");
   });
@@ -545,8 +543,7 @@ describe("scope rules (D-001 / D-004)", () => {
         },
       ],
     });
-    // "My connections" must be populated before "available presets" (D-001
-    // default-expands the configured area).
+    // 「我的连接」必须排在「可用预设」之前（D-001 默认展开已配置区）。
     expect(buildConnectionCards(data, "text").map((card) => card.id)).toEqual([
       "personal_a",
       "deepseek",
@@ -555,7 +552,7 @@ describe("scope rules (D-001 / D-004)", () => {
 });
 
 describe("personal models are edited as DECLARED models, never pulled (D-003)", () => {
-  /** The provider row the GET route returns for a personal connection. */
+  /** GET 路由为个人连接返回的 provider 行。 */
   const provider: ConnectionsResponse["providers"][number] = {
     id: "personal_a",
     name: "我的文本服务",
@@ -574,7 +571,7 @@ describe("personal models are edited as DECLARED models, never pulled (D-003)", 
     ],
   };
 
-  /** A personal connection whose definition declares two categories. */
+  /** 一条声明了两个分类的个人连接。 */
   const card = buildConnectionCards(
     response({
       providers: [provider],
@@ -598,7 +595,7 @@ describe("personal models are edited as DECLARED models, never pulled (D-003)", 
       "doubao-b",
       "seedream",
     ]);
-    // The per-model protocol override survives the round-trip verbatim.
+    // 单模型的协议覆盖原样往返，不会丢。
     expect(card.declaredModels[2]!.transport).toBe("openai_image");
   });
 
@@ -609,8 +606,7 @@ describe("personal models are edited as DECLARED models, never pulled (D-003)", 
       authHeader: "X-Key",
       authPrefix: "",
     });
-    // baseUrl/apiKey are re-declared by the builder, so echoing them would
-    // only risk a duplicate key.
+    // baseUrl/apiKey 由 builder 重新声明，再回显一遍只会多出一个重复键。
     expect(extraInputsOf(provider)).toEqual([
       { key: "orgId", label: "Org", type: "text", required: false, placeholder: "org" },
     ]);
@@ -628,20 +624,19 @@ describe("personal models are edited as DECLARED models, never pulled (D-003)", 
       "seedream",
       "doubao-c",
     ]);
-    // A blank display name falls back to the id — a nameless chip would render
-    // as an empty pill.
+    // 显示名为空时回退到 id：没有名字的 chip 会渲染成一个空药丸。
     expect(next[3]!.name).toBe("doubao-c");
   });
 
   it("refuses a duplicate within the category but allows the same id in another", () => {
     expect(isModelDeclared(card.declaredModels, "text", "doubao-a")).toBe(true);
     expect(isModelDeclared(card.declaredModels, "image", "doubao-a")).toBe(false);
-    // An id already declared for THIS category changes nothing, so the caller
-    // can explain instead of writing a list the validator would reject.
+    // 该分类下已声明的 id 不会带来任何变化，所以调用方可以给出解释，
+    // 而不是写出一份校验器会拒绝的列表。
     expect(
       withModelAdded(card.declaredModels, { kind: "text", modelName: "doubao-a", name: "dup" }),
     ).toHaveLength(3);
-    // The same id under another category is a different model (D-002).
+    // 同一 id 放在另一个分类下就是另一个模型（D-002）。
     expect(
       withModelAdded(card.declaredModels, { kind: "image", modelName: "doubao-a", name: "" }),
     ).toHaveLength(4);
@@ -651,7 +646,7 @@ describe("personal models are edited as DECLARED models, never pulled (D-003)", 
     expect(
       withModelRemoved(card.declaredModels, "text", "doubao-a").map((model) => model.modelName),
     ).toEqual(["doubao-b", "seedream"]);
-    // Removing the image model leaves text untouched.
+    // 删掉 image 模型后 text 不受影响。
     expect(
       withModelRemoved(card.declaredModels, "image", "seedream").map((model) => model.modelName),
     ).toEqual(["doubao-a", "doubao-b"]);
@@ -674,7 +669,7 @@ describe("personal models are edited as DECLARED models, never pulled (D-003)", 
     expect(body?.definition.inputs).toEqual([
       { key: "orgId", label: "Org", type: "text", required: false, placeholder: "org" },
     ]);
-    // The image model is still declared — a partial definition would drop it.
+    // image 模型仍在声明里——只提交局部定义会把它弄丢。
     expect(body?.definition.models.map((model) => model.modelName)).toEqual([
       "doubao-b",
       "seedream",
@@ -699,7 +694,7 @@ describe("personal models are edited as DECLARED models, never pulled (D-003)", 
       }),
       "text",
     )[0]!;
-    // A built-in definition is never edited through this path (D-004).
+    // 内置定义永远不走这条编辑路径（D-004）。
     expect(personalDefinitionUpdate(builtin, [])).toBeNull();
   });
 
@@ -711,8 +706,8 @@ describe("personal models are edited as DECLARED models, never pulled (D-003)", 
         description: "",
         models: [
           { kind: "text", modelName: "m1" },
-          // An unknown category can never be routed, so it is dropped rather
-          // than shown as a chip nothing can use.
+          // 未知分类永远无法路由，所以直接丢掉，
+          // 而不是显示成一个没人能用的 chip。
           { kind: "audio", modelName: "junk" },
         ],
       }),
@@ -728,19 +723,18 @@ describe("per-model enable switch (config.enabledModels)", () => {
   });
 
   it("enabling writes the whitelist only when it changes something", () => {
-    // Under the empty-list "all enabled" state there is nothing to enable.
+    // 空列表就是「全部启用」，此时没有可启用的东西。
     expect(nextEnabledModels([], ["m1", "m2"], "m1", true)).toBeNull();
     expect(nextEnabledModels(["m1"], ["m1", "m2"], "m1", true)).toBeNull();
     expect(nextEnabledModels(["m1"], ["m1", "m2"], "m2", true)).toEqual(["m1", "m2"]);
   });
 
   it("disabling writes the whitelist minus the model, and never an empty list", () => {
-    // An empty whitelist would flip the meaning back to "all enabled", so the
-    // last enabled model's switch must not write.
+    // 空白名单会把语义反转回「全部启用」，所以最后一个启用模型的开关不得写入。
     expect(nextEnabledModels([], ["m1"], "m1", false)).toBeNull();
     expect(nextEnabledModels(["m1"], ["m1"], "m1", false)).toBeNull();
     expect(nextEnabledModels(["m1", "m2"], ["m1", "m2"], "m1", false)).toEqual(["m2"]);
-    // Disabling a model that is already off (whitelist without it) is a no-op.
+    // 关闭一个本来就关着的模型（白名单里没有它）是空操作。
     expect(nextEnabledModels(["m1"], ["m1", "m2"], "m2", false)).toBeNull();
   });
 

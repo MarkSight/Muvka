@@ -1,3 +1,12 @@
+/**
+ * 剧本工作区（`ScriptWorkspace`）与 `creative_plan_v1` 的共存守护。
+ *
+ * 守护的契约：`ScriptWorkspaceKind` 保持既有顺序 `skeleton → strategy → clip_plan`，
+ * 未知 kind 抛错；旧 workspace 文档（任意 `structured` 载荷、`version: 7`）继续解析；
+ * 两种 schema 互不吸收——严格 plan schema 拒收 workspace 文档，旧 workspace schema 对
+ * plan 多余字段不报错。
+ * fixture 的 id 与时间戳 `1757100000000` 是固定字面量。
+ */
 import { describe, expect, it } from "vitest";
 import { validateCreativePlan } from "../creativePlan.js";
 import { ScriptWorkspaceKind } from "../enums.js";
@@ -40,7 +49,7 @@ describe("script workspace vs creative_plan_v1 coexistence", () => {
   });
 
   it("does not let the strict creative plan reject or absorb legacy workspaces", () => {
-    // A workspace document is not a plan: the strict plan schema refuses it…
+    // workspace 文档不是 plan：严格的 plan schema 会拒绝它……
     expect(
       validateCreativePlan({
         id: "workspace-1",
@@ -52,7 +61,7 @@ describe("script workspace vs creative_plan_v1 coexistence", () => {
         updatedAt: 1,
       }).ok,
     ).toBe(false);
-    // …and a plan is not a workspace: the legacy workspace stays unaware of it.
+    // ……反过来，plan 也不是 workspace：旧 workspace schema 不认识这些字段，只忽略它们。
     expect(
       ScriptWorkspaceSchema.safeParse({
         id: "plan-1",

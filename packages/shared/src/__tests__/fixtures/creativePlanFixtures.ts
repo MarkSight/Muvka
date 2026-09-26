@@ -1,7 +1,12 @@
 /**
- * Shared C1 plan fixtures — factories reused by contract and integration
- * tests. This is a fixture module, not a test file; each factory returns a
- * raw JSON-compatible plan candidate (not a parsed CreativePlan).
+ * C1 创作计划（`creative_plan_v1`）的共享 fixture 工厂，契约测试与集成测试共用。
+ *
+ * 这是 fixture 模块而不是测试文件：每个工厂返回 JSON 兼容的原始 plan 候选对象（不是解析后的
+ * `CreativePlan`），`overrides` 在顶层浅合并——测试改一个字段就得到一条反例。
+ *
+ * fixture 取值：`revision`、`sha256_***`、`assetId`、时长与分辨率都是固定字面量，只为满足
+ * schema 与引用完整性检查；三份正例（comic_drama / game_promo / ad_series）分别覆盖 novel、
+ * idea、mixed 三种来源，以及实拍证明与概念画面的区分。
  */
 
 export function comicDramaPlan(overrides?: Record<string, unknown>) {

@@ -1,9 +1,19 @@
+/**
+ * 安装子进程边界（`scripts/install-process.mjs`）的回归守卫。
+ *
+ * 为什么用真子进程：这里要守的正是 Node 的进程语义——输出边到边转发、超时按固定截止时间算、
+ * 取消要连子孙进程一起收掉、信号监听器不能泄漏。用假 spawn 就绕过了这些行为。
+ * 守护的契约：进度输出在结束前就开始转发；持续输出的子进程不能靠「有新输出」延长截止时间；
+ * 超时/取消后返回 `{ timedOut | cancelled }` 且 `error` 为 undefined；取消要清掉子孙进程并
+ * 复原 SIGINT 监听器数量。
+ * 来源：docs/fixlog/20260920-runtime-install-boundary.md。
+ */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { runInstallProcess } from "./install-process.mjs";
 
-// Regression: docs/fixlog/20260920-runtime-install-boundary.md
+// 回归来源：docs/fixlog/20260920-runtime-install-boundary.md
 test("progress arrives before completion; trickling output cannot extend the deadline", async () => {
   let progress = "";
   let finished = false;
@@ -31,6 +41,7 @@ test("cancellation kills descendants, returns control and removes signal handler
   const before = process.listenerCount("SIGINT");
   let descendant;
   let pending = "";
+  // 子进程先打印孙进程 pid 再自我挂起；拿到 pid 就断言它已被一起收掉。
   const result = await runInstallProcess(
     process.execPath,
     [
@@ -46,7 +57,7 @@ test("cancellation kills descendants, returns control and removes signal handler
       signal: controller.signal,
       timeoutMs: 5000,
       stdout: {
-        // A pipe may split "<pid>\r\n" across chunks; only a complete line is the pid.
+        // 管道可能把 `<pid>\r\n` 拆成两个 chunk，只有收到完整一行才算 pid。
         write: (chunk) => {
           if (descendant !== undefined) return;
           pending += String(chunk);
@@ -62,7 +73,7 @@ test("cancellation kills descendants, returns control and removes signal handler
   assert.equal(result.error, undefined);
   assert.equal(process.listenerCount("SIGINT"), before);
   assert.ok(descendant > 0);
-  // Windows process handles can remain observable briefly after termination.
+  // Windows 上进程句柄在终止后可能短暂仍可见，用 tasklist 确认；类 Unix 直接探活。
   if (process.platform === "win32") {
     const check = spawnSync("tasklist", ["/FI", `PID eq ${descendant}`, "/FO", "CSV", "/NH"], {
       encoding: "utf8",
@@ -74,6 +85,7 @@ test("cancellation kills descendants, returns control and removes signal handler
 });
 
 test("successful commands and spawn failures settle without leaving timers", async () => {
+  // 成功路径不转发输出（echoOutput: false），只回传捕获到的 stdout。
   const ok = await runInstallProcess(process.execPath, ["-e", "console.log('ready')"], {
     echoOutput: false,
   });

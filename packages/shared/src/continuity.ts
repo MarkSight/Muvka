@@ -1,17 +1,20 @@
+/**
+ * 连续性审计与生成准入结果的共享契约，统一页面、Agent 和批量入口的错误语义。
+ * 不可验证证据与确定性失败始终分开，避免把未知误报为通过。
+ */
 import { z } from "zod";
 
-/** Episode-level continuity behavior. Missing legacy values are interpreted by the owner as manual. */
+/** 剧集级连续性策略；遗留值缺失时由所属模块按 manual 解释。 */
 export const ContinuityPolicy = z.enum(["manual", "none", "inherit_previous_output"]);
 export type ContinuityPolicy = z.infer<typeof ContinuityPolicy>;
 
-/** How deterministic audit findings affect generation admission. */
+/** 确定性审计问题对生成准入的影响方式。 */
 export const ContinuityEnforcement = z.enum(["off", "warn", "block_deterministic"]);
 export type ContinuityEnforcement = z.infer<typeof ContinuityEnforcement>;
 
 /**
- * Audit outcomes intentionally keep unknown evidence separate from a pass.
- * `unverifiable` is reserved for semantic details that cannot be proven from
- * normalized relations; `unavailable` means the read model itself was not available.
+ * 审计结果将未知证据与通过状态分开。
+ * `unverifiable` 表示无法从规范化关系证明语义细节；`unavailable` 表示读取模型本身不可用。
  */
 export const ContinuityAuditStatus = z.enum([
   "pass",
@@ -23,12 +26,8 @@ export const ContinuityAuditStatus = z.enum([
 export type ContinuityAuditStatus = z.infer<typeof ContinuityAuditStatus>;
 
 /**
- * Stable rule codes returned by the deterministic audit read model.
- *
- * The first block is the original relation/file-existence vocabulary. The
- * second block is the visual-closure vocabulary (design 失败语义 table): those
- * codes keep the design's exact names so page, Agent and batch entrypoints
- * surface the same code without a translation layer.
+ * 确定性审计读取模型返回的稳定规则码。
+ * 前一组描述关系和文件存在性，后一组对应视觉闭环设计中的失败语义；名称保持一致，供各入口直接透传。
  */
 export const ContinuityAuditCode = z.enum([
   "continuity_missing_image",
@@ -55,18 +54,14 @@ export const ContinuityAuditCode = z.enum([
 export type ContinuityAuditCode = z.infer<typeof ContinuityAuditCode>;
 
 /**
- * Whether one finding is provable from normalized facts.
- *
- * `deterministic` findings are comparisons the audit can prove (content hashes,
- * relation rows, shot state, the carrier of a frozen request); `unverifiable`
- * findings are absence of trustworthy evidence (legacy rows, missing
- * snapshot/spec/join, gate states that need a human). The two are never merged:
- * an enforcement level may block on the deterministic set and must still
- * surface the unverifiable set as a confirmation, never as a pass.
+ * 表示一条问题能否由规范化事实证明。
+ * `deterministic` 是审计可验证的比较；`unverifiable` 表示缺少可信证据或需要人工确认。
+ * 两类始终分开：准入策略可阻断确定性问题，但不可验证项仍须作为确认要求返回，不能算作通过。
  */
 export const ContinuityAuditDeterminism = z.enum(["deterministic", "unverifiable"]);
 export type ContinuityAuditDeterminism = z.infer<typeof ContinuityAuditDeterminism>;
 
+/** 审计问题关联对象的类别。 */
 export const ContinuityObjectKind = z.enum([
   "episode",
   "storyboard",
@@ -78,7 +73,7 @@ export const ContinuityObjectKind = z.enum([
 ]);
 export type ContinuityObjectKind = z.infer<typeof ContinuityObjectKind>;
 
-/** One actionable audit finding. IDs remain explicit so consumers never parse `reason`. */
+/** 一条可执行处理的审计问题；调用方使用显式 id 定位，不应解析 `reason`。 */
 export const ContinuityAuditItemSchema = z.object({
   code: ContinuityAuditCode,
   status: ContinuityAuditStatus.exclude(["pass"]),
@@ -94,27 +89,29 @@ export const ContinuityAuditItemSchema = z.object({
   reason: z.string().min(1),
   remediation: z.string().min(1),
   /**
-   * How the finding was derived. The audit always emits it; it stays optional
-   * on the wire so pre-existing items and external fixtures remain valid.
-   * A missing tag is treated as not-proven, never as a pass.
+   * 问题的推导方式。审计始终产出此值；线上字段保持可选以兼容既有数据和外部夹具。
+   * 缺失时按未证明处理，不能当作通过。
    */
   determinism: ContinuityAuditDeterminism.optional(),
   /**
-   * Machine-readable facts for the UI/Agent: material ids, semantic roles,
-   * gate states, stale deltas. Never file paths, URLs, tokens or secrets.
+   * 提供给 UI/Agent 的机器可读事实，如素材 id、语义角色、门禁状态和过期差值。
+   * 不得包含文件路径、URL、token 或密钥。
    */
   details: z.record(z.unknown()).optional(),
 });
+/** 页面和 Agent 用 code/object 定位问题，并用 remediation 展示处置建议。 */
 export type ContinuityAuditItem = z.infer<typeof ContinuityAuditItemSchema>;
 
+/** 一个剧集的审计状态及其问题列表。 */
 export const ContinuityAuditResultSchema = z.object({
   episodeId: z.string().min(1),
   status: ContinuityAuditStatus,
   items: z.array(ContinuityAuditItemSchema),
 });
+/** 汇总单集状态及明细；旧问题缺少可验证性标签时仍按未证明处理。 */
 export type ContinuityAuditResult = z.infer<typeof ContinuityAuditResultSchema>;
 
-/** Stable API-facing error codes; routes map these codes to localized messages and HTTP status. */
+/** 稳定的 API 错误码；路由负责映射为本地化消息和 HTTP 状态。 */
 export const ContinuityErrorCode = z.enum([
   "continuity_blocked",
   "continuity_confirmation_required",
@@ -122,6 +119,7 @@ export const ContinuityErrorCode = z.enum([
 ]);
 export type ContinuityErrorCode = z.infer<typeof ContinuityErrorCode>;
 
+/** 生成准入可就绪、待确认、阻断或不可用；待确认须与硬阻断区分。 */
 export const ContinuityAdmissionDecision = z.enum([
   "ready",
   "requires_confirmation",
@@ -135,8 +133,7 @@ const ContinuityAdmissionBaseSchema = z.object({
 });
 
 /**
- * Admission is a discriminated result so confirmation and error semantics
- * cannot drift independently across page, Agent, and batch entry points.
+ * 准入结果使用判别联合，避免页面、Agent 和批量入口的确认及错误语义各自漂移。
  */
 export const ContinuityAdmissionResultSchema = z.discriminatedUnion("decision", [
   ContinuityAdmissionBaseSchema.extend({
@@ -160,4 +157,5 @@ export const ContinuityAdmissionResultSchema = z.discriminatedUnion("decision", 
     errorCode: z.literal("continuity_unavailable"),
   }),
 ]);
+/** 各决策对应固定的确认标记与错误码组合；调用方可按 decision 安全分支。 */
 export type ContinuityAdmissionResult = z.infer<typeof ContinuityAdmissionResultSchema>;

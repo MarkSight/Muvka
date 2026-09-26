@@ -1,3 +1,22 @@
+/**
+ * 剧集文档（`scriptEpisodes`）的命令口与连续性默认值：投影建行、状态更新、删除、配方提交、
+ * 连续性策略升级。
+ *
+ * 数据通道：生产计划投影 / `clip-plan` 提交路由 / `workers` → 本模块 → `scriptEpisodes`、
+ * `episodeProductionWorkspaces`、`scriptEpisodeAssets`；连续性设置由生成侧准入与审计消费。
+ * 边界：剧集正文的版本快照不在这里（`episodeRevisionCommands` 与 `episodeRevisionSnapshot`
+ * 负责）；本模块只管「新建时按场景取默认值」与「显式升级」，运行期判定交给
+ * `continuityAudit` 与 `continuityAdmission`。
+ * 幂等：连续性升级未确认或本来就无需变更时返回 `reused` 且不写行；重复提交同一配方行直接
+ * 返回已有剧集。
+ * 并发：升级用 `version` 列加 `context.expectedVersion` 做 CAS，冲突返回 `version_conflict`
+ * （`retryable`）；删除剧集先按项目收窄 id，再在一个事务里清关联行。
+ * 隔离：所有查询都带 `projectId`，别的项目的剧集按不存在处理。
+ * 被 `apps/web/src/lib/server/dataObjects/ownershipPolicy.test.ts` 按源码文本扫描：本文件是
+ * `scriptEpisodes`、`episodeProductionWorkspaces`、`scriptEpisodeAssets` 的写 owner 之一
+ * （删除剧集时还会解绑 `storyboards` 与 `videoTracks`），注释里不得出现调用形态的表写入。
+ */
+
 import {
   type MarkArtLandDb,
   assets,
@@ -32,39 +51,38 @@ import {
   domainSuccess,
 } from "./contracts";
 
-/** Scenario id every comic-drama project uses (`projects.projectType`). */
+/** 漫剧项目在 `projects.projectType` 里存的场景 id。 */
 export const COMIC_DRAMA_SCENARIO_ID = "comic_drama";
 
 /**
- * Pre-D-016 creation default. Both historical creation paths wrote exactly this
- * pair (the schema default and the production-plan projection), so it can never
- * be told apart from "the caller did not decide"; D-016 upgrades it for new
- * comic-drama episodes and leaves every other scenario byte-for-byte identical.
+ * D-016 之前的创建默认值。历史两条创建路径写的都是这一对（schema 默认值与生产计划投影），
+ * 因此无法和「调用方没做决定」区分开；D-016 只对新漫剧剧集升级，其他场景保持原样。
  */
 export const LEGACY_EPISODE_CONTINUITY = {
   policy: "manual",
   enforcement: "off",
 } satisfies EpisodeContinuitySetting;
 
-/** D-016 default for newly created comic-drama episodes. */
+/** D-016 给新建漫剧剧集的默认值：`warn` 下阻断项要用户确认才放行，确认即可继续。 */
 export const COMIC_DRAMA_EPISODE_CONTINUITY = {
   policy: "manual",
   enforcement: "warn",
 } satisfies EpisodeContinuitySetting;
 
+/** 剧集的连续性设置；两个值都来自 `packages/shared` 的取值域。 */
 export interface EpisodeContinuitySetting {
   policy: ContinuityPolicy;
   enforcement: ContinuityEnforcement;
 }
 
 export interface EpisodeContinuityDefaults extends EpisodeContinuitySetting {
-  /** Raw `projects.projectType`, or null when the project row is missing. */
+  /** 原始 `projects.projectType`；项目行不存在时为 null。 */
   scenario: string | null;
-  /** True when the project runs the comic-drama scenario. */
+  /** 项目是否跑漫剧场景，决定用哪套默认值。 */
   comicDrama: boolean;
 }
 
-/** Enforcement ordering; an upgrade may only strengthen, never weaken. */
+/** 执行强度的偏序：升级只允许变强，不允许变弱。 */
 const ENFORCEMENT_STRENGTH: Record<ContinuityEnforcement, number> = {
   off: 0,
   warn: 1,
@@ -72,10 +90,8 @@ const ENFORCEMENT_STRENGTH: Record<ContinuityEnforcement, number> = {
 };
 
 /**
- * The scenario spelling is verified against the registry, not guessed: the
- * builtin `comic_drama` id is what `projects.projectType` stores. Separator and
- * case variants are folded so a hand-written `comic-drama` cannot silently
- * escape the D-016 default.
+ * 场景 id 以注册表里的 `comic_drama` 为准，不靠猜。分隔符与大小写变体一并折叠，
+ * 手写的 `comic-drama` 不能绕过 D-016 默认值。
  */
 export function isComicDramaScenario(projectType: string | null | undefined): boolean {
   if (typeof projectType !== "string") return false;
@@ -88,9 +104,8 @@ export function isComicDramaScenario(projectType: string | null | undefined): bo
 }
 
 /**
- * Resolve the continuity defaults for a newly created episode from the owning
- * project's scenario. A missing or unknown project/scenario keeps the legacy
- * default so no legacy project is silently upgraded by reading it.
+ * 按所属项目的场景解析新剧集的连续性默认值。项目不存在或场景不认识时用旧默认值，
+ * 保证「读一下项目」不会顺手升级历史项目。
  */
 export function resolveEpisodeContinuityDefaults(
   db: Pick<MarkArtLandDb, "select">,
@@ -111,17 +126,17 @@ export function resolveEpisodeContinuityDefaults(
     : { scenario, comicDrama, ...LEGACY_EPISODE_CONTINUITY };
 }
 
+/** 创建请求里带过来的连续性字段；取自请求体，可能是任意串。 */
 export interface RequestedEpisodeContinuity {
   continuityPolicy?: string | null;
   continuityEnforcement?: string | null;
 }
 
 /**
- * Apply the scenario defaults to a creation request. A field keeps the caller's
- * value only when it is a valid, non-legacy choice (`block_deterministic`,
- * `inherit_previous_output`, …); unset fields and the legacy pair take the
- * scenario default, which is what makes comic-drama episodes default to warn.
- * Creation never rewrites an existing row: this only feeds insert values.
+ * 把场景默认值套到创建请求上。只有调用方给出的是合法且非旧默认值的选项时（如
+ * `block_deterministic`、`inherit_previous_output`）才保留原值；未给与恰好等于旧默认值的
+ * 字段都取场景默认值 —— 这正是漫剧剧集默认成 `warn` 的原因。
+ * 只用于组装插入值，不会回写任何既有行。
  */
 export function applyEpisodeContinuityDefaults(
   requested: RequestedEpisodeContinuity,
@@ -144,9 +159,10 @@ export function applyEpisodeContinuityDefaults(
   };
 }
 
-/** Projection-only episode writer. The caller owns the surrounding transaction
- * and revision policy; this command only inserts the episode aggregate row.
- * Continuity settings follow the owning project's scenario (D-016). */
+/**
+ * 投影专用建行：只插入剧集聚合行。外层事务与版本策略由调用方负责（生产计划投影要求一次
+ * 修订内保住所有行）。连续性设置按所属项目的场景取默认值（D-016）。
+ */
 export function createProjectedScriptEpisode(
   db: Pick<MarkArtLandDb, "select" | "insert">,
   input: typeof scriptEpisodes.$inferInsert,
@@ -169,9 +185,13 @@ export function createProjectedScriptEpisode(
     .get();
 }
 
-/** Keep the deterministic plan→projection index in the existing workspace
- * owner. This is metadata only; generated media and candidates remain intact
- * when a plan patch removes a segment. */
+/**
+ * 在既有的工作区 owner 里保住「计划 → 投影」的确定性索引。
+ *
+ * 只写 `structured.productionPlans[planId]` 这一格，内容没变就返回 `changed: false` 不写库；
+ * 写的时候带 `version` 条件做 CAS，并把 `version` 加一（CAS 落空时不报错，仍返回
+ * `changed: true`）。这是元数据：计划补丁删掉一个片段时，已生成的媒体与候选行保持不动。
+ */
 export function saveProductionProjectionIndex(
   db: Pick<MarkArtLandDb, "select" | "insert" | "update">,
   input: {
@@ -237,6 +257,10 @@ export function saveProductionProjectionIndex(
   return { id, changed: true };
 }
 
+/**
+ * 更新抽取状态（`extractState` / `errorReason`）。范围限定在 `context.projectId` 内，
+ * 查不到就是 `not_found`；成功后返回更新后的行并附 `script_episodes` 项目变更。
+ */
 export function updateScriptEpisodeState(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -257,6 +281,15 @@ export function updateScriptEpisodeState(
   return domainSuccess(value, [projectChange("script_episodes", { projectId, objectId: id })]);
 }
 
+/**
+ * 删除一批剧集，并在同一个事务里清掉它们的关系行。
+ *
+ * 只删属于 `context.projectId` 的 id（先查一次交集，别的项目的 id 直接忽略）；入参去重、
+ * 空数组返回 `count: 0`。事务内顺序固定：先删剧集生产工作区与剧集-资产关联，再把引用这些
+ * 剧集的 `storyboards` 与 `videoTracks` 的 `scriptEpisodeId` 置 null，最后删剧集行 ——
+ * 反向顺序会留下指向已删剧集的悬空引用。
+ * 已生成的媒体与候选行不动，只解绑。
+ */
 export function deleteScriptEpisodes(
   db: MarkArtLandDb,
   context: OperationContext,
@@ -313,12 +346,26 @@ export function deleteScriptEpisodes(
   ]);
 }
 
+/**
+ * 一次提交的结果；失败分支各自带证据：`not_found` 说明配方行不存在或坏了，
+ * `missing_assets` 列出已不在项目里的资产 id。
+ */
 export type ClipPlanCommitResult =
   | { ok: false; error: "not_found"; message: string }
   | { ok: false; error: "missing_assets"; ids: string[] }
   | { ok: true; reused: boolean; episodeId: string; episode: number };
 
-/** Atomically snapshots one recipe into a script episode and marks the row committed. */
+/**
+ * 把一个配方行原子地快照成剧集，并在工作区里把该行标成已提交。
+ *
+ * 幂等：配方行上已经有 `scriptEpisodeId` 且剧集还在时直接返回它（`reused: true`），
+ * 不新建剧集、不改工作区。
+ * 前置：配方行必须属于本项目的 `clip_plan` 工作区，且能通过 `ClipBriefSchema`；行内引用的
+ * 所有资产（基础资产与衍生资产）都必须在项目里，缺一个就整体失败（`missing_assets`）。
+ * 顺序：事务内先建剧集行，再按基础/衍生分别写剧集-资产关联行（重复关联静默跳过），最后用
+ * 工作区的 `version` 做 CAS 写回新行数组。CAS 落空（`changes` 为 0）不会被检查，仍按成功返回。
+ * 连续性设置取项目场景的默认值，新剧集版本从 0 起。
+ */
 export function commitClipPlanRow(
   db: MarkArtLandDb,
   projectId: string,
@@ -465,15 +512,15 @@ export function commitClipPlanRow(
   return { ok: true, reused: false, episodeId, episode: episodeNumber };
 }
 
-/** Non-pass findings kept in one upgrade preview; the count is always complete. */
+/** 升级预览里保留的非通过项上限；超出只截断列表，计数始终是完整的。 */
 export const UPGRADE_PREVIEW_ITEM_LIMIT = 25;
 
 export const UpgradeEpisodeContinuityPolicyInputSchema = z
   .object({
     scriptEpisodeId: z.string().trim().min(1),
     /**
-     * Strict boolean. Only an explicit `true` writes; there is no default and no
-     * string coercion, so no batch or orchestrator path can confirm implicitly.
+     * 严格布尔值。只有显式 `true` 才写库，没有默认值也不做字符串转换，
+     * 批量调用与编排路径不可能顺手「确认」掉。
      */
     confirmed: z.boolean().optional(),
   })
@@ -483,7 +530,7 @@ export type UpgradeEpisodeContinuityPolicyInput = z.input<
   typeof UpgradeEpisodeContinuityPolicyInputSchema
 >;
 
-/** Bounded view of what the upgraded enforcement would start enforcing. */
+/** 升级后会开始拦什么：按状态分桶的计数加有上限的非通过项列表。 */
 export interface EpisodeContinuityUpgradeAudit {
   status: ContinuityAuditStatus;
   counts: {
@@ -492,41 +539,41 @@ export interface EpisodeContinuityUpgradeAudit {
     unverifiable: number;
     unavailable: number;
   };
-  /** Non-pass findings in stable audit order, capped at UPGRADE_PREVIEW_ITEM_LIMIT. */
+  /** 按审计顺序排列的非通过项，最多 `UPGRADE_PREVIEW_ITEM_LIMIT` 条。 */
   items: ContinuityAuditItem[];
-  /** Findings omitted by the cap. */
+  /** 被上限截掉的数量。 */
   omitted: number;
 }
 
 export interface EpisodeContinuityUpgradePreview {
   scriptEpisodeId: string;
   projectId: string;
-  /** `projects.projectType`, or null when the project row is missing. */
+  /** `projects.projectType`；项目行不存在时为 null。 */
   scenario: string | null;
   comicDrama: boolean;
   current: EpisodeContinuitySetting & { version: number };
-  /** Scenario defaults, never weaker than `current` enforcement. */
+  /** 场景默认值，执行强度不会低于 `current`。 */
   target: EpisodeContinuitySetting;
-  /** `target` differs from `current`: confirming would write. */
+  /** `target` 与 `current` 不同：确认后才会写。 */
   changed: boolean;
-  /** This call wrote the episode. */
+  /** 本次调用写没写库。 */
   applied: boolean;
-  /** An explicit `confirmed: true` is still required before anything is written. */
+  /** 写之前还需要显式的 `confirmed: true`。 */
   requiresConfirmation: boolean;
-  /** Episode version after the call; unchanged unless `applied`. */
+  /** 调用结束后的剧集版本；未写入时保持原值。 */
   version: number;
   audit: EpisodeContinuityUpgradeAudit;
 }
 
 /**
- * Explicit, project-scoped upgrade of one episode's continuity enforcement to
- * the scenario default (D-016). The command is read-only until the caller
- * passes `confirmed: true`, always returns the audit preview of what the new
- * enforcement would cover, and is guarded by `expectedVersion` so a stale
- * preview or a concurrent confirm fails with `version_conflict` instead of
- * silently overwriting a newer decision. It never rewrites a policy and never
- * weakens an enforcement, so re-running it on an upgraded episode is a no-op
- * that does not mint a new version.
+ * 把一集的连续性执行强度升到场景默认值（D-016），一次只动一集、只在本项目内。
+ *
+ * 幂等与守卫：`expectedVersion` 必填，与行上 `version` 不一致返回 `version_conflict`
+ * （`retryable`），过期的预览不会覆盖更新的决定；未传 `confirmed: true` 或本来就无需变更时
+ * 返回 `reused`，不写行也不加版本。
+ * 只升不降：策略永不改写，执行强度只取 `current` 与场景默认值里更强的那个，所以对已升级过的
+ * 剧集再跑一次是空操作。
+ * 无论写没写都会返回审计预览：升级后会被拦下的项与计数。
  */
 export function upgradeEpisodeContinuityPolicy(
   db: MarkArtLandDb,
@@ -541,7 +588,7 @@ export function upgradeEpisodeContinuityPolicy(
       details: parsed.error.flatten(),
     });
   }
-  // Project-scoped lookup: an id owned by another project is simply not found.
+  // 查询带项目条件：别的项目的剧集在这里就是查不到。
   const current = db
     .select()
     .from(scriptEpisodes)
@@ -585,6 +632,8 @@ export function upgradeEpisodeContinuityPolicy(
     });
   }
 
+  // 上面读过一次版本，这里仍把版本写进条件：读与写之间的并发确认会在这里落空并返回冲突，
+  // 而不是把更新的决定覆盖掉。
   const updated = db
     .update(scriptEpisodes)
     .set({
@@ -630,7 +679,7 @@ export function upgradeEpisodeContinuityPolicy(
   );
 }
 
-/** `episode` is the pre-call snapshot the preview was computed against. */
+/** `episode` 是算这份预览时的调用前快照，写入成功后用它拼「改前值」。 */
 function buildUpgradePreview(
   db: MarkArtLandDb,
   projectId: string,

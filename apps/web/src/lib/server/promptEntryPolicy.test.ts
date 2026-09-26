@@ -1,3 +1,20 @@
+/**
+ * 提示词入口收编的 tripwire：前半只查源码文本，后半的快照授权跑真实现。
+ *
+ * 为何用源码断言：要守的是「还有哪个入口留着旁路」——被禁的 LLM 客户端、直接写库、已退役的
+ * task 类型、旧模板字符串，只要某个 route 或 worker 里残留一处就必须红；这些路径真要跑到
+ * 需要数据库、LLM 客户端与 Next 请求上下文，源码断言是单测里唯一能覆盖全部入口的形态。
+ * 被扫描文件（改它们注释前先读本文件）：四个旧 prompt route、`promptGenerationResponse.ts`、
+ * `promptGeneration.ts`、`agent.ts`、`workers.ts`、`canvas/node/route.ts`、`production/page.tsx`、
+ * `InfiniteCanvas.tsx`、`packages/shared/src/promptAuthoring.ts`。注释里不要写出被否定断言的
+ * 文本形态（退役 task 类型名、旧模板片段、直接写库调用）。
+ * 守护的契约：单对象与批量入口都走 `enqueueObjectPromptGeneration` / `respondToPromptGeneration`；
+ * 首次创建对象的三个 owner 都调 `autoEnqueueObjectPrompt`；退役的 `video_prompt_generation`
+ * 与 polish 函数不再出现；快照编译必须过指纹授权与人工锁。
+ * 来源：`docs/fixlog/20260622-提示词注入链统一收编所有入口.md`（新增本 tripwire 防 wiring 被移除）、
+ * `docs/designs/2026-06-22-unified-prompt-authoring-design.md`（C-05）。
+ */
+
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -27,8 +44,8 @@ describe("单对象提示词入口 policy tripwire", () => {
     ];
     for (const path of routes) {
       const source = read(path);
-      // Either the service directly, or the shared responder that wraps it and
-      // adds the standard task-submission shape + PromptGenerationError mapping.
+      // 要么直连标准服务，要么走共享 responder——它补上统一提交结构，并把
+      // PromptGenerationError 映射成稳定错误码
       expect(source).toMatch(/enqueueObjectPromptGeneration|respondToPromptGeneration/);
       expect(source).not.toContain("buildRecordingLlmClient");
       expect(source).not.toMatch(/db\.update\((assets|derivedAssets|storyboards)\)/);
@@ -66,8 +83,8 @@ describe("单对象提示词入口 policy tripwire", () => {
     // 每个会新建带 prompt 字段对象的 owner 都必须把首次产物交给标准服务授权，
     // 否则风格注入会在该入口静默缺失（gap #2/#3/#4 的复发面）。
     const owners = [
-      "src/lib/server/agent.ts", // write_project_state: 资产/衍生/分镜
-      "src/lib/server/workers.ts", // asset_extraction worker
+      "src/lib/server/agent.ts", // `write_project_state`：资产 / 衍生 / 分镜的首次创建入口
+      "src/lib/server/workers.ts", // `asset_extraction` worker：抽取后建资产行
       "src/app/api/projects/[projectId]/canvas/node/route.ts", // 画布建节点
     ];
     for (const path of owners) {

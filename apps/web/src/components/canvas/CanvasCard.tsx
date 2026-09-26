@@ -1,5 +1,21 @@
 "use client";
 
+/**
+ * 瀑布流的节点卡：固定身份/状态条 + 由布局决定的固定高度媒体区 + 一个主操作 + hover/选中才出现的次要操作。
+ *
+ * 数据通道：数据与动作全部走 props，写入 owner 是 `InfiniteCanvas.tsx`（query 与 mutation 都在那边）；
+ *   本文件不 import InfiniteCanvas.tsx（会成环），也不自己发请求或调 mutation（D-030）。
+ * 边界：媒体画框的唯一 owner 是 `MediaPreview`（`frame="card"`），卡片外层不再套 aspect-ratio；
+ *   卡片高度由瀑布布局引擎按 mediaHeight 给定，卡内内容不得改变它。
+ * 状态：没有 loading/error 分支；`item.state` 原样转给 `MediaPreview`，卡本身不解释状态含义。
+ * 响应式：宽度由 `width` prop 给定（密度档 compact/comfortable/spacious 见 `canvasViewModel.ts`），
+ *   卡内不再分档。
+ * 动画：只有次要操作层切 `opacity` + `transition-opacity`，不改布局高度（避免悬停时抖动）。
+ * 不变量：被 `CanvasVisualContract.test.tsx` 与 `InfiniteCanvasWaterfall.test.ts` 按源码文本扫描——
+ *   前者禁止非登记的 shadow 档（带尺寸后缀的 shadow 与任意值 shadow 都不得出现在源码里）、
+ *   禁止 sky/emerald 原色类，并要求源码保留 `rounded-xl`、`border-accent`、`frame="card"`；
+ *   后者只检查以 import 开头的行，这里不得引入 query 层（`@tanstack/react-query`、`@/lib/api`）。
+ */
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
@@ -8,46 +24,52 @@ import type { TrackAspectSource } from "@/lib/server/trackAspect";
 import { Film, Image as ImageIcon, Link2, Loader2, RefreshCw, Trash2, Wand2 } from "lucide-react";
 import { type CanvasNodeKind, nodeKindColor } from "./canvasGraph";
 
-/*
- * Waterfall card: fixed identity/status strip, fixed-height media (driven by
- * the layout, never by content), one primary action, and secondary actions
- * that only render on hover/selection without shifting layout height. All
- * actions surface as typed callbacks — this component never imports
- * InfiniteCanvas.tsx (to avoid a cycle) and never calls a mutation itself
- * (D-030); the caller (InfiniteCanvas.tsx) owns every write.
+/**
+ * 一张卡要展示的全部数据，由瀑布投影（`projectWaterfallItems` + 调用方补充）产生。
+ *
+ * 字段是只读快照：卡不会回写任何一项，改数据要回到调用方的状态。
  */
-
 export interface CanvasCardData {
+  /** 画布节点 id，格式 `${prefix}:${refId}`，与瀑布 item、图的节点 id 同一套。 */
   id: string;
   kind: CanvasNodeKind;
+  /** 身份条左侧的序号文本：分镜是「集-序」，视频轨是「#序」；其他种类缺省不显示。 */
   index?: string;
   title: string;
   subtitle?: string;
+  /** 生成/任务状态字符串，取值由后端候选与任务决定；卡原样转给 `MediaPreview`，由它渲染失败/生成中/过期三态。 */
   state: string;
+  /** 预览媒体；`src` 为 null 表示还没有产物，双击进灯箱与预览按钮都禁用。 */
   media: { kind: MediaKind; src: string | null };
+  /** 画幅字符串（如 `"16:9"`），决定媒体区高度，不是像素值。 */
   previewRatio: string;
-  /** >= 2 when the badge should render ("reused in N scenes") */
+  /** 被多个场景引用时的次数；>= 2 才渲染「在 N 个场景复用」徽标。 */
   reuseCount?: number;
-  /** promoMode only; null elsewhere */
+  /** 仅 promoMode 提供轨道画幅信息；其余场景为 null（或省略）。 */
   trackAspect?: { aspect: string; source: TrackAspectSource } | null;
 }
 
+/** 卡片高亮语义：选中态覆盖传入值（见 `effectiveHighlight`）；上游/下游来自关联高亮。 */
 export type CanvasCardHighlight = "none" | "focus" | "upstream" | "downstream";
 
+/** 主操作按钮的显示状态，由调用方按节点类型与任务状态算好。 */
 export interface CanvasCardButtonState {
+  /** 进行中：图标换成旋转指示，按钮仍可点击（点击行为由调用方决定）。 */
   busy: boolean;
   disabled: boolean;
   label: string;
 }
 
+/** 卡片 props：数据是只读快照，全部动作以回调交给调用方。 */
 export interface CanvasCardProps {
   projectId: string;
   item: CanvasCardData;
+  /** 卡片宽度（px），由瀑布布局按密度档给出。 */
   width: number;
   selected: boolean;
   highlight: CanvasCardHighlight;
   primary: CanvasCardButtonState;
-  /** modifiers let the caller decide single-select vs. add-to-selection, matching graph-view semantics */
+  /** 交给调用方决定是单选还是加选，语义与图视图一致。 */
   onSelect: (modifiers: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => void;
   onOpenLightbox: () => void;
   onPrimaryAction: () => void;
@@ -55,14 +77,13 @@ export interface CanvasCardProps {
   onGeneratePrompt: () => void;
   onConnect: () => void;
   onDelete: () => void;
+  /** 媒体自然尺寸回调（px），用于学习真实画幅；不传则不学习。 */
   onNaturalSize?: (width: number, height: number) => void;
 }
 
-// Duplicated (not imported) from InfiniteCanvas.tsx's TrackAspectBadge/
-// TRACK_ASPECT_SOURCE_BADGES: importing InfiniteCanvas.tsx here would create
-// a cycle (E05-F03 makes InfiniteCanvas.tsx import CanvasCard.tsx). Keep the
-// markup and depth mapping identical so the existing four-layer-depth
-// tripwire test passes unchanged for both call sites.
+// 故意复制（不 import）InfiniteCanvas.tsx 的 TrackAspectBadge/TRACK_ASPECT_SOURCE_BADGES：
+// 这里 import InfiniteCanvas.tsx 会成环（InfiniteCanvas.tsx 要 import 本文件）。
+// 标记与层级映射必须与那边一致——四层深度 tripwire 测试对两个调用点断言同一组值。
 const TRACK_ASPECT_SOURCE_LABEL: Record<TrackAspectSource, keyof Dict> = {
   request: "canvasAspectSource_request",
   track: "canvasAspectSource_track",
@@ -76,6 +97,12 @@ const TRACK_ASPECT_LOOKUP_DEPTH: Record<TrackAspectSource, number> = {
   default: 4,
 };
 
+/**
+ * 画幅徽标：显示画幅、来源层级名与深度数字。
+ *
+ * `source` 决定查找到第几层配置（request 1 → track 2 → project 3 → default 4）；
+ * `data-aspect-source` 与 `data-aspect-lookup-depth` 是对外契约，四层深度的断言依赖它们。
+ */
 function CardTrackAspectBadge({ aspect, source }: { aspect: string; source: TrackAspectSource }) {
   const { t } = useI18n();
   const depth = TRACK_ASPECT_LOOKUP_DEPTH[source];
@@ -105,6 +132,12 @@ const HIGHLIGHT_BORDER: Record<CanvasCardHighlight, string> = {
   downstream: "border-status-success-border ring-1 ring-status-success-border",
 };
 
+/**
+ * 渲染一张节点卡。
+ *
+ * 选中态优先于传入的关联高亮（`effectiveHighlight`）；主操作图标按节点类型与有无产物切换，
+ * 点击/键盘（Enter、空格）都走同一个 `onSelect`，并把修饰键透传给调用方。
+ */
 export function CanvasCard({
   projectId,
   item,
@@ -123,6 +156,7 @@ export function CanvasCard({
 }: CanvasCardProps) {
   const { t } = useI18n();
   const effectiveHighlight: CanvasCardHighlight = selected ? "focus" : highlight;
+  // 视频轨用胶片图标；有产物用「重新生成」；没有产物用图片图标（首次生成）。
   const PrimaryIcon = item.kind === "track" ? Film : item.media.src ? RefreshCw : ImageIcon;
 
   return (
@@ -144,7 +178,7 @@ export function CanvasCard({
       role="button"
       tabIndex={0}
     >
-      {/* fixed identity strip */}
+      {/* 身份/状态条：种类色点、可选序号、标题、轨道画幅徽标、复用徽标 */}
       <div className="flex items-center gap-1 px-2 py-1">
         <span className={["h-2 w-2 shrink-0 rounded-full", nodeKindColor(item.kind)].join(" ")} />
         {item.index && (
@@ -156,6 +190,7 @@ export function CanvasCard({
         {item.trackAspect && (
           <CardTrackAspectBadge aspect={item.trackAspect.aspect} source={item.trackAspect.source} />
         )}
+        {/* 阈值 2：只被一个场景引用不算复用，徽标会一直亮着反而变成噪声 */}
         {(item.reuseCount ?? 0) >= 2 && (
           <span
             data-testid="canvas-card-reuse-badge"
@@ -167,8 +202,7 @@ export function CanvasCard({
         )}
       </div>
 
-      {/* fixed-height media block; height is driven by the layout engine via the
-          card's aspect ratio, never by content */}
+      {/* 固定高度媒体区：高度由布局引擎按画幅算出，内容不参与撑高；双击有产物时开灯箱 */}
       <div
         className="relative block w-full"
         onDoubleClick={(event) => {
@@ -189,8 +223,7 @@ export function CanvasCard({
           className="w-full"
           onNaturalSize={onNaturalSize}
         />
-        {/* secondary actions: hover/selected only, absolutely positioned so they
-            never change the media block's height (no layout jump) */}
+        {/* 次要操作：只在 hover 或选中时出现，绝对定位盖在媒体区上，不改变媒体区高度 */}
         <div
           data-testid="canvas-card-secondary-actions"
           className={`pointer-events-none absolute right-1 top-1 flex gap-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 ${
@@ -249,7 +282,7 @@ export function CanvasCard({
         </div>
       </div>
 
-      {/* fixed primary action */}
+      {/* 固定主操作：高度恒定为一行，busy 时只换图标不换文案 */}
       <div className="px-2 py-1">
         <button
           type="button"

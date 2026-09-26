@@ -1,5 +1,29 @@
 "use client";
 
+/**
+ * 买量批次控制台：建批次、看两阶段进度与对账读数、按镜头矩阵重试单个阶段的失败任务。
+ *
+ * 数据通道：`GET /api/projects/{projectId}/batches` 取批次列表，带上 `batchId` 时同一个接口再返回该批次的
+ * `view`（镜头 × 阶段矩阵）与 `reconciliation`（对账读数）；任务行来自 `/api/projects/{projectId}/tasks`，
+ * 与任务页共用 `["tasks", projectId]` 这份缓存。写操作是 `/tasks/{id}/retry|cancel` 与
+ * `/batches/{id}/{stop|resume|retry-failed}`，成功后失效对应 query（含 `invalidateTasksQuery`）；
+ * 列表与详情每 2500ms 轮询一次，本页不另开 SSE 订阅。
+ *
+ * 状态集合：loading / permission_denied / error / empty / ready，由 `./pageState` 的 `promoBatchPageState`
+ * 折算；empty 只说明项目还没有任务行，此时照样渲染建批表单，只是多一条引导。
+ *
+ * 响应式：表单与进度块在 `md` 以上按 3～4 列铺开，窄屏退回单列；镜头矩阵（`min-w-[900px]`）与任务表
+ * （`min-w-[760px]`）放在 `overflow-x-auto` 里，移动端靠横向滚动而不是换卡片。
+ *
+ * 动画：只有加载图标的 `animate-spin` 和进度条的 `transition-colors`，没有自研 keyframes。
+ *
+ * 不变量：
+ *   1. 详情只取批次列表的第一条（`batches[0]`），历史批次不在本页展开；
+ *   2. 被 `promo_batch/page.test.ts`、`lib/i18n/dictionaries.test.ts` 与
+ *      `lib/server/promoLiteralBoundaries.test.ts` 按源码文本扫描：注释里不得出现生成提示词的接口路径、
+ *      `prompt` 后紧跟引号的写法、ASCII 引号包中文，以及中文字面量参与比较的写法。
+ */
+
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { api } from "@/lib/api";
@@ -28,39 +52,67 @@ import { useParams } from "next/navigation";
 import * as React from "react";
 import { type PromoTaskRow, promoBatchPageState, visiblePromoTasks } from "./pageState";
 
+/** 循环配方的变体轴：一个批次只允许沿一个维度做变体，冲突判定见 `validatePromoLoopRecipe`。 */
 export type PromoLoopVariantAxis = "hook" | "style" | "cast" | "cta" | "duration";
 
+/**
+ * 循环配方草稿：建批表单的本地状态，也是 `detectVariantAxisConflict` / `validatePromoLoopRecipe` 的输入。
+ *
+ * 只有一部分字段会随建批请求发出（见 `createBatch` 的 body）；其余字段只留在草稿里，其中一部分
+ * 参与变体轴校验与冲突提示。
+ */
 export interface PromoLoopRecipeDraft {
   name: string;
+  /** 买量目的，与项目创建时的同一枚举。 */
   purpose: "ua_creative" | "social_short" | "official_trailer";
   narrativeStyleIds: string[];
   sceneStyleIds: string[];
   formats: string[];
+  /**
+   * 选角规则。
+   *
+   * `total` 是每片出现的人数，`leadCount` + `supportCount` 应等于它（本页不校验）；
+   * `pool` 是候选位 id 列表，元素多于 `total` 时 `cast` 才成为可用的变体轴。
+   */
   casting: {
     total: number;
     leadCount: number;
     supportCount: number;
     pool: string[];
     rotation: "round_robin" | "random" | "weighted";
+    /** 选角随机种子；同一个种子重放出同一套阵容，空串在表单里折算为 `default`。 */
     seed: string;
+    /** 同一位面在连续多少片内不重复（服务端要求非负整数）；0 表示不做这项约束。 */
     noRepeatWithinN: number;
   };
+  /** 片段时长档位，单位秒；表单里以逗号分隔的文本编辑。 */
   durationTiers: Array<string | number>;
+  /** 画幅取值域（D-019）；只随请求发送，不参与变体轴判定。 */
   aspects: Array<"16:9" | "9:16">;
   locales: Array<"zh" | "en">;
+  /** 一次提交生成的片段数。 */
   count: number;
+  /** 本批次允许的变体轴。 */
   variantAxis: PromoLoopVariantAxis;
+  /** 每个镜头的候选数，随请求映射为 `candidatesPerTrack`。 */
   variantsPerClip: number;
   hookTypeIds: string[];
   ctaVariantIds: string[];
+  /** 玩法实证：`required` 为真时批次里必须有实证片段，素材从 `poolAssetIds` 里取。 */
   gameplayProof: { required: boolean; poolAssetIds: string[] };
+  /** 音频来源固定为 `ltx_sync`；`music` 只能是 `false`，配方不带背景音乐轨。 */
   audio: { source: "ltx_sync"; narration: boolean; music: false };
+  /** 烧录内容开关：字幕、游戏名、行动号召。 */
   overlay: { subtitles: boolean; gameName: boolean; cta: boolean };
+  /** 引擎档位，随请求映射为 `modelTier`。 */
   engineTier: string;
+  /** 单任务最大重试次数，0 表示不重试。 */
   maxRetries: number;
+  /** 批次内并发任务数。 */
   concurrency: number;
 }
 
+/** 新建批次的默认配方；表单初始化与「套用预设」两处都会把 `name` 换成当前语言的默认名。 */
 const DEFAULT_PROMO_LOOP_RECIPE: PromoLoopRecipeDraft = {
   name: "Character highlights loop",
   purpose: "ua_creative",
@@ -92,11 +144,17 @@ const DEFAULT_PROMO_LOOP_RECIPE: PromoLoopRecipeDraft = {
   concurrency: 1,
 };
 
+/** 任务行加上本页要用的两个可选字段；字段语义见 `./pageState` 的 `PromoTaskRow`。 */
 export type PromoLoopTaskRow = PromoTaskRow & {
   payload?: Record<string, unknown>;
   maxRetries?: number;
 };
 
+/**
+ * 列出配方里「有多个取值」的维度，顺序固定为 hook → style → cast → cta → duration。
+ *
+ * 顺序会被冲突提示直接拼进文案，所以不要调整判断次序。
+ */
 function variantDimensions(recipe: PromoLoopRecipeDraft): PromoLoopVariantAxis[] {
   const dimensions: PromoLoopVariantAxis[] = [];
   if (recipe.hookTypeIds.length > 1) dimensions.push("hook");
@@ -109,10 +167,17 @@ function variantDimensions(recipe: PromoLoopRecipeDraft): PromoLoopVariantAxis[]
   return dimensions;
 }
 
+/** `variantDimensions` 的同义入口，导出给页面测试断言「哪些维度冲突」。 */
 function detectVariantAxisConflict(recipe: PromoLoopRecipeDraft): PromoLoopVariantAxis[] {
   return variantDimensions(recipe);
 }
 
+/**
+ * 校验配方是否只沿一个变体轴取值。
+ *
+ * 规则：有多个维度可取多值时失败；只有一个维度可取多值时，它必须等于配方选中的 `variantAxis`。
+ * 失败返回 `variant_axis_conflict` 与冲突维度列表（顺序取自 `variantDimensions`），成功不保证服务端也接受。
+ */
 function validatePromoLoopRecipe(recipe: PromoLoopRecipeDraft):
   | { ok: true }
   | {
@@ -127,10 +192,12 @@ function validatePromoLoopRecipe(recipe: PromoLoopRecipeDraft):
   return { ok: true };
 }
 
+/** 把数组渲染成逗号加空格的文本，与 `csvStrings` 互逆（空项除外）。 */
 function csvValue(values: readonly (string | number)[]): string {
   return values.join(", ");
 }
 
+/** 解析输入框里的逗号分隔文本：去首尾空白、丢掉空项，不改大小写也不去重。 */
 function csvStrings(value: string): string[] {
   return value
     .split(",")
@@ -138,6 +205,12 @@ function csvStrings(value: string): string[] {
     .filter(Boolean);
 }
 
+/**
+ * 配方表单里的一行受控输入。
+ *
+ * 只把原始字符串交给调用方，不做数值校验：数字输入的空串由调用方的 `Number(value) || 默认值` 折算，
+ * 所以这里的 `min` 只是浏览器提示，不是下限保证。
+ */
 function RecipeInput({
   label,
   value,
@@ -168,6 +241,13 @@ function RecipeInput({
   );
 }
 
+/**
+ * 建批配方表单：收集草稿、就地校验变体轴冲突，通过后由调用方提交。
+ *
+ * 提交按钮在冲突未解决或请求在飞时禁用。画幅与语言是纯多选，取消到空不会被本页拦住——服务端
+ * `BatchParamsSchema` 要求 `aspects` 至少一项，那时请求以 `invalid_input` 失败。预设按钮用默认配方
+ * 覆盖整份草稿，只把名字换成当前语言。
+ */
 function PromoLoopRecipeEditor({
   recipe,
   onChange,
@@ -527,6 +607,13 @@ function PromoLoopRecipeEditor({
   );
 }
 
+/**
+ * 两阶段进度与屏障状态。
+ *
+ * `phaseProgress` 为空占位时渲染零进度，不会因为没有批次而消失；barrier 的三态映射到 `StateChip` 的
+ * blocked / succeeded / running，与阶段的 state 词表不同。阶段名走 `promoStage_<stage>` 查表，查不到
+ * 就显示原始 stage 名。
+ */
 function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgress }) {
   const { t } = useI18n();
   const phase = (summary: LoopReconciliationPhaseSummary) => {
@@ -614,6 +701,11 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
   );
 }
 
+/**
+ * 对账报告：六张计数卡 + 变体轴/种子/合成实证比例 + 逐片段明细表。
+ *
+ * 计数是服务端每次现算的读数，不是前端累加；明细为空只表示本批次还没有片段行。
+ */
 function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
   const { t } = useI18n();
   const tLabels = t as Record<string, string>;
@@ -644,8 +736,8 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
         ].map(([id, label, value]) => (
           <div key={id} className="panel p-3" data-testid={`promo-reconciliation-${id}`}>
             <p className="text-xs text-fg-subtle">{label}</p>
-            {/* §3.3 registers 600 for key statistics values only; §3.1 requires
-                tabular-nums so the stat cards do not shift as digits change. */}
+            {/* 关键统计值用 600 字重（`docs/designs/2026-09-25-视觉规范.md` §3.3），
+                并加 `tabular-nums`（§3.1），数字变化时卡片宽度不跳。 */}
             <p className="mt-1 text-lg font-semibold tabular-nums text-fg-heading">{value}</p>
           </div>
         ))}
@@ -712,6 +804,7 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
   );
 }
 
+/** 本页展示与重试判定要用的任务行字段：状态、失败原因、重试次数与上限。 */
 type PromoBatchTaskRow = Pick<
   PromoTaskRow,
   "id" | "state" | "failureReason" | "retryCount" | "createdAt"
@@ -720,13 +813,25 @@ type PromoBatchTaskRow = Pick<
   payload?: Record<string, unknown>;
 };
 
+/**
+ * 重试也不会好转的失败原因。
+ *
+ * 命中这些 code 说明是配置、鉴权、输入或额度的问题（由各 worker 归一化后写进 `failureReason`），
+ * 所以本页不显示重试按钮。匹配不分大小写、取子串，新增错误 code 时同步在这里补。
+ */
 const DETERMINISTIC_FAILURE =
   /model_not_configured|dependency_missing|missing_dependency|invalid_input|unauthorized|forbidden|authentication|auth_failed|invalid_credentials|quota_exceeded|insufficient_quota/i;
 
+/**
+ * 失败原因是否属于确定性失败。
+ *
+ * `reason` 为 null 一律当作可重试：没有记录到原因时不该替用户屏蔽掉重试。
+ */
 function isDeterministicFailure(reason: string | null): boolean {
   return reason !== null && DETERMINISTIC_FAILURE.test(reason);
 }
 
+/** 服务端阶段名到 i18n key 的映射；key 缺项时回退到 `promoStage_<stage>` 或原始阶段名。 */
 const stageLabels: Record<string, string> = {
   script: "promoStage_script",
   shooting_plan: "promoStage_shooting_plan",
@@ -736,6 +841,7 @@ const stageLabels: Record<string, string> = {
   video: "promoStage_video",
 };
 
+/** 批次列表行；`name` 为 null 时列表显示 id。 */
 interface PromoBatchRow {
   id: string;
   name?: string | null;
@@ -743,15 +849,23 @@ interface PromoBatchRow {
   createdAt?: number | null;
 }
 
+/** 批次列表响应；`batches` 缺失按空列表处理。 */
 interface PromoBatchResponse {
   batches?: PromoBatchRow[];
 }
 
+/** 带 `batchId` 的响应：多了镜头矩阵与对账读数，没有对账数据时 `reconciliation` 为 null。 */
 interface PromoBatchDetailResponse extends PromoBatchResponse {
   view: PromoBatchView;
   reconciliation: LoopReconciliation | null;
 }
 
+/**
+ * 没有对账数据时的占位读数。
+ *
+ * 第二阶段初始为 `waiting`、屏障为 `locked`，与「第一阶段还没跑完」一致；`label` 字段本页不渲染
+ * （标题走 `promoPhase1Label` / `promoPhase2Label`），这里是照着服务端类型形状补齐的。
+ */
 const EMPTY_LOOP_PHASE_PROGRESS: LoopReconciliationPhaseProgress = {
   phase1: {
     phase: "phase1",
@@ -776,10 +890,19 @@ const EMPTY_LOOP_PHASE_PROGRESS: LoopReconciliationPhaseProgress = {
   barrier: "locked",
 };
 
+/** 单条任务的重试/取消 mutation；`variables` 是任务 id，用于只给正在处理的那一行转圈。 */
 type TaskMutation = UseMutationResult<unknown, Error, string, unknown>;
+/** 批次级动作：停、续、重试该批次的失败任务。 */
 type BatchAction = "stop" | "resume" | "retry-failed";
+/** 页面任务行 = 展示字段 + 本页重试判定需要的字段。 */
 type ProjectPromoTaskRow = PromoTaskRow & PromoBatchTaskRow;
 
+/**
+ * 判断任务是否属于该批次且值得重试。
+ *
+ * 三个条件缺一不可：`payload.batchId` 等于该批次、`payload.stage` 是字符串（没有 stage 的任务行
+ * 不参与批次重试）、状态为 failed 且不是确定性失败且重试次数还没到上限。
+ */
 function isRetryablePromoTaskForBatch(task: ProjectPromoTaskRow, batchId: string): boolean {
   if (task.payload?.batchId !== batchId) return false;
   if (typeof task.payload.stage !== "string") return false;
@@ -790,13 +913,16 @@ function isRetryablePromoTaskForBatch(task: ProjectPromoTaskRow, batchId: string
   );
 }
 
+/**
+ * 读批次列表。
+ *
+ * 只对 405 做降级：批次读取的 owner 已经是 `GET /batches`（`promoBatchView`），405 只可能来自还在跑的
+ * 旧版本构建，这时给空列表而不是把整页撑成错误态；其他错误照常抛出。
+ */
 async function loadPromoBatches(projectId: string): Promise<PromoBatchResponse> {
   try {
     return await api<PromoBatchResponse>(`/api/projects/${projectId}/batches`);
   } catch (error) {
-    // `GET /batches` is the read owner (promoBatchView). A 405 can now only come
-    // from an older running build, so degrade to an empty console rather than
-    // blanking the whole page.
     if (error instanceof Error && error.message === "request_failed_405") {
       return { batches: [] };
     }
@@ -804,6 +930,12 @@ async function loadPromoBatches(projectId: string): Promise<PromoBatchResponse> 
   }
 }
 
+/**
+ * 读单个批次的阶段矩阵与对账读数。
+ *
+ * 返回 null 的含义是「这个批次看不到」：`not_found` 与 404 都归到这里（批次被删或不属于本项目）；
+ * 其他错误照样抛出，交给页面错误态处理。
+ */
 async function loadPromoBatchDetail(
   projectId: string,
   batchId: string,
@@ -823,6 +955,13 @@ async function loadPromoBatchDetail(
   }
 }
 
+/**
+ * 批次控制台页面：持有 `promo-batches`、`promo-batch-detail`、`tasks` 三份 query。
+ *
+ * `activeBatchId` 只取列表第一条；没有批次时不请求详情（`enabled` 关掉）。页面状态由任务行、加载
+ * 标记与错误一起折算，五个状态里只有 ready 渲染正文。四个写操作成功后统一失效批次与任务缓存，
+ * 页面不改本地行数据，等轮询或失效后的重新请求回来。
+ */
 function PromoBatchPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
@@ -899,6 +1038,7 @@ function PromoBatchPage() {
 
   const taskRows = visiblePromoTasks(tasks.data?.tasks ?? []);
   const batchView = batchDetail.data?.view;
+  // 详情还没到时也渲染对账区（全 0 读数），轮询刷新时不至于整块消失又出现。
   const reconciliation =
     batchDetail.data?.reconciliation ??
     ({
@@ -1015,9 +1155,11 @@ function PromoBatchPage() {
             {(batches.data?.batches ?? []).length > 0 ? (
               <ul className="divide-y divide-edge">
                 {batches.data?.batches?.map((batch) => {
+                  // 已完成但带失败的批次直接给整批重试入口；运行中的批次还要看有没有单条可重试的任务。
                   const hasRetryableFailure =
                     batch.state === "completed_with_failures" ||
                     taskRows.some((task) => isRetryablePromoTaskForBatch(task, batch.id));
+                  // 停与续按批次状态互斥，同一行不会同时出现两个按钮。
                   const canStop = batch.state === "pending" || batch.state === "running";
                   const canResume = batch.state === "stopping" || batch.state === "stopped";
                   return (
@@ -1096,12 +1238,24 @@ function PromoBatchPage() {
   );
 }
 
+/**
+ * 页面组件的导出形态。
+ *
+ * `Object.assign` 把默认配方与两个纯校验函数挂在页面上，页面测试据此直接断言配方语义，
+ * 不必渲染组件：`DEFAULT_PROMO_LOOP_RECIPE`、`detectVariantAxisConflict`、`validatePromoLoopRecipe`。
+ */
 export default Object.assign(PromoBatchPage, {
   DEFAULT_PROMO_LOOP_RECIPE,
   detectVariantAxisConflict,
   validatePromoLoopRecipe,
 });
 
+/**
+ * 镜头 × 阶段矩阵：列取第一条片段的 `stages` 键序，由服务端决定顺序，前端不排序也不裁剪。
+ *
+ * 单元格的重试条件与 `isRetryablePromoTaskForBatch` 同一套，只是字段来自单元格本身；重试按钮只给
+ * 正在重试的那一格显示转圈（比较 `retry.variables`）。
+ */
 function PromoBatchMatrix({
   clips,
   retry,
@@ -1197,6 +1351,7 @@ function PromoBatchMatrix({
   );
 }
 
+/** 权限或错误状态下的整页面板；`action` 传重试按钮，loading 与 empty 不走这里。 */
 function PromoBatchStatePanel({
   title,
   message,
@@ -1217,6 +1372,12 @@ function PromoBatchStatePanel({
   );
 }
 
+/**
+ * 项目任务表：本页只读列出全部任务，附单条的停止与重试。
+ *
+ * `empty` 由页面状态传入（项目一条任务都没有），此时显示引导文案而不是空表头；停止只在任务未结束
+ * 时出现，重试只在 failed 时出现。
+ */
 function PromoProjectTasks({
   tasks,
   empty,

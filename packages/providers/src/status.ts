@@ -1,8 +1,23 @@
+/**
+ * Provider 连接状态探测：回答「这个连接现在能不能用」，以及「用户手填的模型 id 服务端是否真的有」。
+ *
+ * 边界：只发查询类请求（`/models`、`/system_stats` 一类），不触发任何生成调用、不消耗额度。
+ * 两个入口分工不同——`checkConnection` 验凭证与主机，`probeProviderModel` 验具体模型 id（base URL 可达
+ * 但模型名拼错是常见故障）。`unknown` 表示没探测出结论，不是失败，两个 API 都按此语义处理。
+ * 凭证：本模块只读 `config.inputValues`，不解析 `secret://` 引用；调用方必须传解引用后的明文，
+ *   否则探测会用引用串当 bearer token，把正常连接判成断开（见 `apps/web/src/app/api/status/connections/route.test.ts`）。
+ */
+
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { providerBaseUrl } from "./baseUrl.js";
 
+/**
+ * 探测得到的三态。`unknown` 与 `disconnected` 不是一回事：配置齐全但故意不探测的远端
+ * provider 归 `unknown`，只有明确的失败证据才归 `disconnected`。
+ */
 export type ConnectionState = "connected" | "disconnected" | "unknown";
 
+/** 一次连接探测的结果；`detail` 是给人看的简短原因（HTTP 状态或传输错误文本）。 */
 export interface ConnectionStatus {
   providerId: string;
   providerName: string;
@@ -11,10 +26,10 @@ export interface ConnectionStatus {
 }
 
 /**
- * Stored `lastTestOk` verdict for a connection-test outcome. "unknown" is NOT
- * "disconnected": an inconclusive probe (configured remote we deliberately
- * don't ping) must persist as null — no verdict — never as a failure, or the
- * settings UI and status lights would report a working connection as broken.
+ * 把探测状态落库时用的 `lastTestOk` 判定：连接为 true，断开为 false，无法判定为 null。
+ *
+ * `unknown` 不等于失败：探测不到结论的远端若写成 false，设置页与状态灯会把一个正常连接
+ * 长期显示为故障。
  */
 export function storedTestOkForState(state: ConnectionState): boolean | null {
   if (state === "connected") return true;
@@ -33,24 +48,21 @@ export function storedTestOkForState(state: ConnectionState): boolean | null {
 const PROBE_SENTINEL_TASK_ID = "0";
 
 /**
- * Cheap reachability probe per transport.
+ * 按 transport 选一种廉价可达性探测。
  *
- * Where the vendor exposes a read-only endpoint on the generation host, the
- * probe is a REAL request: it proves the host resolves, the credential is
- * accepted, and — crucially for the settings card — produces a verdict
- * (`connected` / `disconnected`) instead of an inconclusive "unknown".
- * Only transports with no such endpoint fall back to the configured-key
- * guess, which deliberately persists as "no verdict" (see
- * `storedTestOkForState`).
+ * 厂商在生成同域暴露只读探测点时，探测发一次真实请求：证明域名可达、凭据被接受，
+ * 并给设置卡片一个明确结论（`connected` / `disconnected`），而不是含糊的 "unknown"。
+ * 没有探测点的 transport 才回退到「有没有 key」的推断，并保持 "未测试" 状态
+ * （见 `storedTestOkForState`）。
+ *
+ * 传入的 `config` 必须是凭证已解引用的副本，见文件头。`fetchImpl` 供测试注入；`timeoutMs` 只作用于单次请求。
  */
 export async function checkConnection(
   def: ProviderDef,
   config: ProviderConfig,
   fetchImpl: typeof fetch = fetch,
-  // Generous default: local servers may live on a slow/remote link (e.g. a
-  // ComfyUI box reached over Tailscale), where a 2s probe spuriously reports
-  // "disconnected". 10s tolerates a sluggish first response without hanging
-  // the sidebar indefinitely.
+  // 默认给得宽松：本机服务可能挂在慢链路上（例如经 Tailscale 访问的 ComfyUI），2 秒探测会误报断开；
+  // 10 秒能容忍慢响应，又不会把侧栏卡死。
   timeoutMs = 10000,
 ): Promise<ConnectionStatus> {
   const base = { providerId: def.id, providerName: def.name };
@@ -70,6 +82,7 @@ export async function checkConnection(
     return { [header]: `${prefix}${apiKey}` };
   }
 
+  // 单次探测：非 2xx 记 HTTP 状态，传输异常记异常消息；超时也走异常分支（AbortController 触发的 abort）。
   async function ping(
     url: string,
     headers?: Record<string, string>,
@@ -119,12 +132,10 @@ export async function checkConnection(
       return ping(`${baseUrl}/system_stats`);
     }
     case "generic_tts": {
-      // Self-hosted TTS servers (vLLM-Omni and similar) speak the same
-      // OpenAI-compatible surface as text models, so /v1/models is a real,
-      // audio-free reachability probe rather than the "configured" guess
-      // below — this is what the deployed Qwen3-TTS builtin actually is.
-      // Unlike openai_compatible, this transport's baseUrl input excludes
-      // /v1 (endpoints.submitPath carries it: "/v1/audio/speech").
+      // 自建 TTS 服务（vLLM-Omni 一类）与文本模型共用 OpenAI 兼容面，所以 /v1/models 是真实的去音频探测，
+      // 而不是下面那种「配好就算」的推断——内置的 Qwen3-TTS 就是这种部署。
+      // 与 openai_compatible 不同的是：这个 transport 的 baseUrl 输入不含 /v1（/v1 由
+      // endpoints.submitPath 带着，即 "/v1/audio/speech"）。
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
       return ping(`${baseUrl}/v1/models`, authHeaders());
     }
@@ -182,6 +193,7 @@ export async function checkConnection(
         ? { ...base, state: "unknown", detail: "configured" }
         : { ...base, state: "disconnected", detail: "not configured" };
     }
+    // 这两个 transport 没有便宜的探测端点：有 key 算待验证（unknown），没 key 才算断开。
     case "anthropic":
     case "minimax":
       // Deliberate no-probe: neither vendor documents a free read that would
@@ -191,44 +203,46 @@ export async function checkConnection(
         ? { ...base, state: "unknown", detail: "key configured" }
         : { ...base, state: "disconnected", detail: "no API key" };
     default:
+      // 其余 transport 只要能定位到主机或凭证就归 unknown，两者都没有才算断开。
       return config.inputValues.apiKey || baseUrl
         ? { ...base, state: "unknown", detail: "configured" }
         : { ...base, state: "disconnected", detail: "not configured" };
   }
 }
 
-/** How a model probe reached (or failed to reach) the model's own endpoint. */
+/**
+ * 模型探测失败的分类，供设置页给出可操作的提示。
+ * `no_endpoint` 是本地可判定的问题；`auth_failed`/`not_found` 来自 HTTP 状态；
+ * `unreachable` 覆盖传输异常与其余非 2xx。
+ */
 export type ModelProbeFailureCode =
   | "model_probe_no_endpoint"
   | "model_probe_auth_failed"
   | "model_probe_not_found"
   | "model_probe_unreachable";
 
+/** 一次模型探测的结果；成功时 `code` 为 null，失败时 `httpStatus` 可能为 null（没拿到响应）。 */
 export interface ModelProbeResult {
   ok: boolean;
-  /** Null on success. */
+  /** 成功时为 null。 */
   code: ModelProbeFailureCode | null;
-  /** HTTP status when the endpoint answered at all; null for transport failures. */
+  /** 端点有响应时的 HTTP 状态；传输层失败为 null。 */
   httpStatus: number | null;
-  /** Reachable, machine-readable detail (an HTTP status or a transport message). */
+  /** 可展示、可检索的原因文本（HTTP 状态或传输错误消息）。 */
   detail: string;
-  /** Models this endpoint advertised, when it answered with a listing. */
+  /** 端点返回模型清单时列出它实际提供的模型名。 */
   listedModelNames?: string[];
 }
 
 /**
- * Probe ONE model against the connection's endpoint.
+ * 探测单个模型是否由该连接的服务端提供。
  *
- * `checkConnection` proves the CREDENTIAL and the HOST; this proves that a model
- * the user typed by hand is really served there — the two questions the manual
- * model editor has to answer separately (a base URL can be perfectly reachable
- * while the model id is a typo).
+ * 与 `checkConnection` 的分工：后者证明凭证与主机可用，这里证明用户手填的模型 id 真的在服务端存在
+ * ——手工模型编辑器必须分别回答这两个问题（base URL 完全可达、模型 id 拼错，是很常见的组合）。
  *
- * Only a transport that actually exposes a model listing can be probed: HTTP
- * 404/405 is reported as `model_probe_not_found`, which covers both "the model
- * is not in the listing" and "this endpoint has no listing to check against",
- * and in the latter case the reachability of the host already answered
- * `ok: false` — never a fabricated success.
+ * 只有真的暴露模型清单的 transport 能探测：非清单型 transport 直接返回 `model_probe_not_found`，
+ * 因为此时「模型不在清单里」和「这个端点没有清单可查」无法区分；后一种情况下主机的可达性已经由
+ * `checkConnection` 回答，这里绝不伪造成功。同理，HTTP 404/405 也归 `model_probe_not_found`。
  */
 export async function probeProviderModel(
   def: ProviderDef,
@@ -254,8 +268,7 @@ export async function probeProviderModel(
       `${def.endpoints.authPrefix ?? "Bearer "}${apiKey}`;
   }
 
-  // Mirrors `discoverProviderModels`: only openai_compatible (and the
-  // self-hosted TTS transport, which speaks the same /v1 surface) list models.
+  // 与 `discoverProviderModels` 同一口径：只有 openai_compatible 与自建 TTS（同一套 /v1 面）会列出模型。
   const listingUrl = def.transport === "generic_tts" ? `${baseUrl}/v1/models` : `${baseUrl}/models`;
   const canList = def.transport === "openai_compatible" || def.transport === "generic_tts";
   if (!canList) {
