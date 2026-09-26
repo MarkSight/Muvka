@@ -9,10 +9,14 @@ import {
   CreatePersonalProviderBodySchema,
   PersonalProviderDefinitionInputSchema,
   UpdatePersonalProviderBodySchema,
+  auditConnectionInputValues,
+  baseUrlAlreadyContainsPath,
   buildPersonalProviderDefinition,
   conflictingPersonalModelRefs,
   connectionKindsForDefinition,
+  looksLikeUrl,
   personalProviderInputs,
+  suggestBaseUrlFromFullEndpoint,
   transportAllowsKind,
   validatePersonalProviderClearKeys,
   validatePersonalProviderDefinition,
@@ -379,6 +383,76 @@ describe("conflictingPersonalModelRefs (D-002 cross-category duplicate rule)", (
           ],
         },
         [{ providerId: "personal_a", kind: "text", modelName: "shared-id" }],
+      ),
+    ).toEqual([]);
+  });
+});
+
+/**
+ * Input-mistake detection: the two mis-fills that make a vendor answer with a
+ * uniform 401/404 and leave the user with no clue which FIELD was wrong. These
+ * are the exact values from the reported "豆包图片连不上" case — a URL in the
+ * API key field, and a base URL that already carries the submit path.
+ */
+describe("connection input advice", () => {
+  it("recognises a URL where a credential belongs", () => {
+    expect(looksLikeUrl("https://ark.cn-beijing.volces.com/api/plan/v3/images/generations")).toBe(
+      true,
+    );
+    expect(looksLikeUrl("  HTTP://example.test  ")).toBe(true);
+    expect(looksLikeUrl("ark-a5611b7c-1234-5678-90ab-cdef12345678")).toBe(false);
+    expect(looksLikeUrl("sk-39359f4fabcdef")).toBe(false);
+  });
+
+  it("flags a base URL that already ends with the submit path", () => {
+    expect(
+      baseUrlAlreadyContainsPath(
+        "https://ark.cn-beijing.volces.com/api/v3/images/generations",
+        "/images/generations",
+      ),
+    ).toBe(true);
+    expect(
+      baseUrlAlreadyContainsPath("https://ark.cn-beijing.volces.com/api/v3", "/images/generations"),
+    ).toBe(false);
+    // A path of "/" (or empty) is the transport's own concern, not a duplicate.
+    expect(baseUrlAlreadyContainsPath("https://x.test", "/")).toBe(false);
+    expect(baseUrlAlreadyContainsPath("https://x.test", "")).toBe(false);
+  });
+
+  it("derives the working base URL from a pasted full endpoint", () => {
+    expect(
+      suggestBaseUrlFromFullEndpoint(
+        "https://ark.cn-beijing.volces.com/api/v3/images/generations",
+        "/images/generations",
+      ),
+    ).toBe("https://ark.cn-beijing.volces.com/api/v3");
+    expect(suggestBaseUrlFromFullEndpoint("https://x.test/api/v3", "/images/generations")).toBe(null);
+  });
+
+  it("names both mistakes at once for the reported doubao configuration", () => {
+    const advice = auditConnectionInputValues(
+      { endpoints: { submitPath: "/images/generations" } },
+      {
+        baseUrl: "https://ark.cn-beijing.volces.com/api/plan/v3/images/generations",
+        apiKey: "https://ark.cn-beijing.volces.com/api/plan/v3/images/generations",
+      },
+    );
+    expect(advice.map((entry) => entry.reason).sort()).toEqual([
+      "api_key_is_url",
+      "base_url_repeats_submit_path",
+    ]);
+    const base = advice.find((entry) => entry.reason === "base_url_repeats_submit_path");
+    expect(base?.suggestion).toBe("https://ark.cn-beijing.volces.com/api/plan/v3");
+  });
+
+  it("stays silent for a correctly filled connection", () => {
+    expect(
+      auditConnectionInputValues(
+        { endpoints: { submitPath: "/images/generations" } },
+        {
+          baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+          apiKey: "ark-a5611b7c1234567890abcdef1234567890abcd",
+        },
       ),
     ).toEqual([]);
   });

@@ -58,26 +58,59 @@ describe("canonical ComfyUI workflows", () => {
 });
 
 describe("creation generation registry", () => {
-  it("connects the local ComfyUI profiles this round (cloud stays an extension point)", () => {
+  it("connects the local ComfyUI profiles plus the cloud image extension (20260926 Seedream)", () => {
     expect(new Set(CREATION_GENERATION_PROFILE_REGISTRY.map((p) => p.providerId))).toEqual(
-      new Set(["comfyui"]),
+      new Set(["comfyui", "doubao-seedream"]),
     );
   });
 
+  it("registers one Seedream image profile per declared builtin model", () => {
+    const seedream = CREATION_GENERATION_PROFILE_REGISTRY.filter(
+      (p) => p.providerId === "doubao-seedream",
+    );
+    expect(seedream.map((p) => p.modelName)).toEqual([
+      "doubao-seedream-5-0-pro-260628",
+      "doubao-seedream-5-0-260128",
+      "doubao-seedream-5-0-flash-260915",
+      "doubao-seedream-4-5-251128",
+      "doubao-seedream-4-0-250828",
+    ]);
+    // Flash declares 1K/2K only; the rest carry the full K ladder.
+    for (const profile of seedream) {
+      const textMode = profile.modes.find((mode) => mode.mode === "text");
+      expect(textMode).toBeDefined();
+      const tiers = (textMode?.resolutionDurations ?? []).map((entry) => entry.resolution);
+      const expected =
+        profile.modelName === "doubao-seedream-5-0-flash-260915"
+          ? ["1K", "2K"]
+          : ["1K", "2K", "4K"];
+      expect(tiers).toEqual(expected);
+      expect(profile.modes.map((mode) => mode.mode)).toEqual(["text", "first", "reference"]);
+    }
+  });
+
   it("keeps a recipe that is already legal untouched", () => {
-    const recipe = imageRecipe("9:16", "768P");
+    const recipe = imageRecipe("9:16", "2K");
     expect(conformLegacyCreationOutput(recipe)).toBe(recipe);
   });
 
-  it("moves legacy image specs onto the declared tiers (what the old compile rendered)", () => {
+  it("moves legacy image specs onto the declared K tiers (what the old compile rendered)", () => {
+    // `adaptive` became a legal image aspect (adaptive_or_fixed, 20260926);
+    // the legacy 1024x1024 tier snaps to the nearest K tier, 1.5K (1080).
     const upgraded = conformLegacyCreationOutput(
       imageRecipe("adaptive", "1024x1024"),
     ) as ReturnType<typeof imageRecipe>;
-    expect(upgraded.output.image).toMatchObject({ aspect: "9:16", resolution: "768P" });
+    expect(upgraded.output.image).toMatchObject({ aspect: "adaptive", resolution: "1.5K" });
+    // 2048x2048 (short edge 2048) is nearest to 4K (2160).
     const large = conformLegacyCreationOutput(imageRecipe("1:1", "2048x2048")) as ReturnType<
       typeof imageRecipe
     >;
-    expect(large.output.image).toMatchObject({ aspect: "1:1", resolution: "768P" });
+    expect(large.output.image).toMatchObject({ aspect: "1:1", resolution: "4K" });
+    // The retired 768P native tier snaps to 1.5K (short edge 768 → 1080).
+    const legacy = conformLegacyCreationOutput(imageRecipe("9:16", "768P")) as ReturnType<
+      typeof imageRecipe
+    >;
+    expect(legacy.output.image).toMatchObject({ aspect: "9:16", resolution: "1.5K" });
   });
 
   it("snaps an undeclared legacy tier to the nearest local tier and clamps the duration", () => {

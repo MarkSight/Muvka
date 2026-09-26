@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -95,5 +97,22 @@ describe("GlobalQueueWidget queue card contract", () => {
   it("falls back to an icon when a thumbnail is unavailable", () => {
     const html = renderToStaticMarkup(<QueueTaskCard task={task({ thumbnailPath: null })} />);
     expect(html).not.toContain("<img");
+  });
+
+  // The failed-tab batch bar is the only place a stuck failure can be cleared in
+  // bulk, so its HTTP wiring is pinned here: the retry path must stay batch-shaped
+  // and the delete path must hit the same route with its own action.
+  it("wires the failed-tab batch bar to both batch actions", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./GlobalQueueWidget.tsx", import.meta.url)),
+      "utf8",
+    );
+    expect(source).toContain('json: { action: "retry_batch", taskIds }');
+    expect(source).toContain('json: { action: "delete_batch", taskIds }');
+    // A batch delete is irreversible — it must be gated behind a destructive
+    // confirm and must reuse the shared count message.
+    expect(source).toContain("queueDeleteSelectedConfirm");
+    expect(source).toContain("destructive: true");
+    expect(source).toContain("t.queueDeleteSelected");
   });
 });

@@ -18,6 +18,7 @@ import {
   type ConnectionKind,
   CreatePersonalProviderBodySchema,
   type ProviderDef,
+  auditConnectionInputValues,
   buildPersonalProviderDefinition,
   connectionKindsForDefinition,
   personalProviderInputs,
@@ -144,6 +145,13 @@ export async function POST(req: Request) {
     );
   }
 
+  // Naming the two mis-fills that produce a misleading vendor 401/404 (a URL in
+  // the API key field, or a base URL that already contains the submit path) is
+  // returned WITH the created connection, not as a rejection: the connection is
+  // legitimately saved, but the card can now explain why its test will fail
+  // instead of showing a bare "credentials rejected".
+  const inputAdvice = auditConnectionInputValues(parsed.data.definition, parsed.data.inputValues);
+
   const { db } = serverContext();
   try {
     const result = createPersonalProviderDefinition(db, {
@@ -179,6 +187,7 @@ export async function POST(req: Request) {
         capabilities: stored?.capabilities ?? parsed.data.definition.capabilities,
         revision: result.revision,
         reused: result.reused,
+        ...(inputAdvice.length > 0 ? { inputAdvice } : {}),
         config: config
           ? {
               ...config,

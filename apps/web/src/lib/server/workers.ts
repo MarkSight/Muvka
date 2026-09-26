@@ -61,6 +61,7 @@ import {
   providerBaseUrl,
   resolveCapabilityProfile,
   runAsyncJobTransport,
+  runOpenAiImage,
   runVendorVideoJob,
   specializeDefForModel,
   submitVendorVideoJob,
@@ -128,7 +129,12 @@ import {
   type ContinuityVisionAnalyzer,
   createContinuityVisionAnalyzer,
 } from "./continuityQualityEvaluator";
-import { LOCAL_UPSCALED_TIERS, upscaleCreationVideo } from "./creationHdUpscale";
+import {
+  LOCAL_UPSCALED_IMAGE_TIERS,
+  LOCAL_UPSCALED_TIERS,
+  upscaleCreationImage,
+  upscaleCreationVideo,
+} from "./creationHdUpscale";
 import { runCreativeDocumentGeneration } from "./creativeDocumentTasks";
 import {
   createAsset,
@@ -2919,6 +2925,132 @@ async function submitAndPoll(
 }
 
 /**
+ * Run one SYNCHRONOUS image generation (OpenAI Images / Ark Seedream) and
+ * return the vendor's own image URL for the caller to mirror into local
+ * storage. There is no poll loop and no remote job id: these hosts answer the
+ * POST with the finished image, so the `onProviderSubmitted` observer is
+ * invoked with the returned URL to keep the caller's existing bookkeeping
+ * shape (it records "we handed this off to the provider") without pretending a
+ * resumable remote job exists.
+ */
+async function runOpenAiImageJob(
+  resolved: ResolvedJobProvider,
+  kind: "image" | "video",
+  intent: GenerationIntent,
+  signal?: AbortSignal,
+  onProviderSubmitted?: (remoteJobId: string) => void,
+): Promise<string> {
+  if (kind !== "image") {
+    throw new Error(`Provider ${resolved.def.id} serves images only`);
+  }
+  const model = resolved.def.models.find(
+    (m): m is Extract<ModelDef, { kind: "image" }> =>
+      m.kind === "image" && m.modelName === resolved.modelName,
+  );
+  if (!model) throw new Error(`Image model ${resolved.modelName} not found on ${resolved.def.id}`);
+
+  // The intent carries the aspect ratio and the resolution tier the user
+  // chose; Ark takes a size token or an explicit pixel pair rather than an
+  // aspect string, so translate rather than forward verbatim.
+  const size = imageSizeForAspect(
+    intent.aspect ?? undefined,
+    intent.resolution ?? undefined,
+    model.aspectRatios,
+  );
+
+  // Reference images ride the vendor's `image` parameter (Ark Seedream 4.0+
+  // i2i: a single URL or an array). Local material refs are inlined as data
+  // URIs — the same mechanism the vendor video transports use; remote URLs
+  // pass through untouched.
+  const referenceImages: string[] = [];
+  for (const item of intent.material) {
+    if (item.role !== "first_frame" && item.role !== "identity_ref") continue;
+    referenceImages.push(await imageToInlineUrl(item.value));
+  }
+
+  const result = await runOpenAiImage(
+    resolved.def,
+    { ...resolved.config, lastTestAt: null, lastTestOk: null },
+    {
+      model: resolved.modelName,
+      prompt: intent.content.text,
+      ...(size ? { size } : {}),
+      ...(referenceImages.length === 1
+        ? { image: referenceImages[0] }
+        : referenceImages.length > 1
+          ? { image: referenceImages }
+          : {}),
+      response_format: "url",
+      ...(intent.content.negative && model.supportsNegativePrompt
+        ? { negative_prompt: intent.content.negative }
+        : {}),
+    },
+    { signal },
+  );
+
+  const url = result.urls[0];
+  if (!url) {
+    // b64-only responses cannot be handed to `storeRemoteAsset`, which mirrors
+    // a URL. Fail loudly instead of writing a broken asset row.
+    throw new Error(
+      `Provider ${resolved.def.id} returned an inline base64 image, which this path cannot store yet`,
+    );
+  }
+  onProviderSubmitted?.(url);
+  return url;
+}
+
+/**
+ * Map the recipe's aspect ratio + resolution tier onto a vendor size token.
+ * Ark's Seedream accepts `1K`/`2K`/`4K` tokens (composition follows the
+ * prompt/references) AND explicit `WxH` pixel pairs; OpenAI accepts explicit
+ * `WxH`. A fixed aspect on a K-ladder model is converted to an explicit pixel
+ * pair at the tier's max edge (rounded to 16 px) so the composer's ratio
+ * choice is really sent — never a silently dropped control. Everything else
+ * falls back to a declared token; never invent a size the model never
+ * declared.
+ */
+const IMAGE_TIER_MAX_EDGE: ReadonlyMap<string, number> = new Map([
+  ["1K", 1024],
+  ["2K", 2048],
+  ["4K", 4096],
+]);
+
+function imageSizeForAspect(
+  aspect: string | undefined,
+  resolution: string | undefined,
+  declared: readonly string[],
+): string | undefined {
+  const pixelLike = declared.find((candidate) => /^\d+x\d+$/.test(candidate));
+  if (pixelLike) return pixelLike;
+  if (aspect && /^\d+x\d+$/.test(aspect)) return aspect;
+  const maxEdge = resolution ? IMAGE_TIER_MAX_EDGE.get(resolution) : undefined;
+  const [rawWidth, rawHeight] = (aspect ?? "")
+    .split(":")
+    .map((value) => Number.parseInt(value, 10));
+  const widthRatio = rawWidth !== undefined && Number.isFinite(rawWidth) ? rawWidth : 0;
+  const heightRatio = rawHeight !== undefined && Number.isFinite(rawHeight) ? rawHeight : 0;
+  if (maxEdge && widthRatio > 0 && heightRatio > 0) {
+    // Fixed ratio on a K-ladder model: explicit pixel pair whose long edge is
+    // the tier's max and whose short edge keeps the ratio on a 16 px grid —
+    // inside Ark's documented [512, 4096] per-edge window. Degenerate ratios
+    // below the window fall through to the tier token.
+    const longPx = maxEdge;
+    const shortPx =
+      Math.round(
+        (maxEdge * Math.min(widthRatio, heightRatio)) / Math.max(widthRatio, heightRatio) / 16,
+      ) * 16;
+    const sizePair = widthRatio > heightRatio ? `${longPx}x${shortPx}` : `${shortPx}x${longPx}`;
+    if (shortPx >= 512) return sizePair;
+  }
+  // Adaptive (or unrecognized): the tier the user chose when the model
+  // declares it, else the model's largest K tier — never a tier it doesn't.
+  if (resolution && declared.includes(resolution)) return resolution;
+  const kTiers = declared.filter((candidate) => /K$/i.test(candidate));
+  return kTiers[kTiers.length - 1] ?? "1K";
+}
+
+/**
  * Shape the outgoing job payload through the adaptation engine: derive the
  * model's input contract, project the gathered intent onto it (role mapping,
  * capability-correct capping, user-request ceiling), and prepend the model id.
@@ -3192,25 +3324,27 @@ export async function dispatchJob(
           signal,
           onProviderSubmitted,
         )
-      : await submitAndPoll(
-          resolved,
-          buildJobPayload(
+      : resolved.def.transport === "openai_image"
+        ? await runOpenAiImageJob(resolved, kind, providerIntent, signal, onProviderSubmitted)
+        : await submitAndPoll(
             resolved,
-            kind,
-            kind === "video"
-              ? {
-                  ...providerIntent,
-                  material: providerIntent.material.map((item) =>
-                    item.role === "first_frame" || item.role === "last_frame"
-                      ? { ...item, role: "identity_ref" as const }
-                      : item,
-                  ),
-                }
-              : providerIntent,
-          ),
-          signal,
-          onProviderSubmitted,
-        );
+            buildJobPayload(
+              resolved,
+              kind,
+              kind === "video"
+                ? {
+                    ...providerIntent,
+                    material: providerIntent.material.map((item) =>
+                      item.role === "first_frame" || item.role === "last_frame"
+                        ? { ...item, role: "identity_ref" as const }
+                        : item,
+                    ),
+                  }
+                : providerIntent,
+            ),
+            signal,
+            onProviderSubmitted,
+          );
   // Pull the result off the remote server into local object storage so previews
   // never depend on the provider staying up. Already-local paths pass through.
   return storeRemoteAsset(db, remoteUrl, kind === "video" ? "videos" : "images", signal, [
@@ -4996,51 +5130,56 @@ export async function runCreationGeneration(
 
   const recipe: GenerationRecipe = GenerationRecipeSchema.parse(request.recipe);
 
-  // Local ComfyUI dispatch (image AND video): the same connection the legacy
-  // project pages already use (resolveJobProviderForOwner + dispatchJob, see
-  // workers.ts above) — not the vendor REST poll machinery below, which only
-  // ever serves cloud providers. This is the ONLY dispatch path currently
-  // wired for image (the vendor path never supported image at all).
-  if (attempt.providerId === "comfyui") {
+  // Local ComfyUI dispatch (image AND video) and cloud image dispatch (the
+  // openai_image surface — Ark Seedream, 20260926): the same connection
+  // resolution the legacy project pages already use
+  // (resolveJobProviderForOwner + dispatchJob, see workers.ts above) — not the
+  // vendor REST poll machinery below, which only ever serves cloud VIDEO
+  // providers and never supported image at all.
+  if (attempt.providerId === "comfyui" || recipe.modality === "image") {
     if (signal?.aborted) {
       transitionGenerationAttempt(db, attempt.id, { state: "cancelled" });
       throw new CreationGenerationPermanentError("cancelled", "Generation cancelled");
     }
     transitionGenerationAttempt(db, attempt.id, { state: "dispatching" });
     try {
-      // D-004: verify the frozen workflow summary BEFORE any provider call —
-      // a re-registered or swapped workflow must never silently execute
-      // against a request frozen on the previous content. Legacy attempts
-      // without a frozen hash are still pinned by their model name: a dead
-      // binding is a typed failure, never a silent fallback to the latest row.
       const pinnedModelName =
         typeof attempt.wireSummary?.modelName === "string" ? attempt.wireSummary.modelName : null;
-      const parsedPin = pinnedModelName ? COMFY_MODEL_WORKFLOW_RE.exec(pinnedModelName) : null;
-      const frozenWorkflowHash =
-        typeof attempt.wireSummary?.workflowHash === "string"
-          ? attempt.wireSummary.workflowHash
-          : null;
-      const frozenWorkflowId =
-        typeof attempt.wireSummary?.workflowId === "string" ? attempt.wireSummary.workflowId : null;
-      const pinnedWorkflowId = frozenWorkflowId ?? parsedPin?.[2] ?? null;
-      if (pinnedWorkflowId) {
-        const pinned = db
-          .select({ json: comfyApiFiles.json })
-          .from(comfyApiFiles)
-          .where(eq(comfyApiFiles.id, pinnedWorkflowId))
-          .get();
-        if (!pinned) {
-          throw new CreationGenerationPermanentError(
-            "workflow_binding_missing",
-            `workflow_binding_missing: pinned workflow ${pinnedWorkflowId} no longer exists — re-register it or re-select in Settings → ComfyUI`,
-          );
-        }
-        if (frozenWorkflowHash) {
-          if (createHash("sha256").update(pinned.json).digest("hex") !== frozenWorkflowHash) {
+      if (attempt.providerId === "comfyui") {
+        // D-004: verify the frozen workflow summary BEFORE any provider call —
+        // a re-registered or swapped workflow must never silently execute
+        // against a request frozen on the previous content. Legacy attempts
+        // without a frozen hash are still pinned by their model name: a dead
+        // binding is a typed failure, never a silent fallback to the latest row.
+        const parsedPin = pinnedModelName ? COMFY_MODEL_WORKFLOW_RE.exec(pinnedModelName) : null;
+        const frozenWorkflowHash =
+          typeof attempt.wireSummary?.workflowHash === "string"
+            ? attempt.wireSummary.workflowHash
+            : null;
+        const frozenWorkflowId =
+          typeof attempt.wireSummary?.workflowId === "string"
+            ? attempt.wireSummary.workflowId
+            : null;
+        const pinnedWorkflowId = frozenWorkflowId ?? parsedPin?.[2] ?? null;
+        if (pinnedWorkflowId) {
+          const pinned = db
+            .select({ json: comfyApiFiles.json })
+            .from(comfyApiFiles)
+            .where(eq(comfyApiFiles.id, pinnedWorkflowId))
+            .get();
+          if (!pinned) {
             throw new CreationGenerationPermanentError(
-              "workflow_binding_stale",
-              `workflow_binding_stale: frozen workflow ${pinnedWorkflowId} changed since submission — re-select it in Settings → ComfyUI`,
+              "workflow_binding_missing",
+              `workflow_binding_missing: pinned workflow ${pinnedWorkflowId} no longer exists — re-register it or re-select in Settings → ComfyUI`,
             );
+          }
+          if (frozenWorkflowHash) {
+            if (createHash("sha256").update(pinned.json).digest("hex") !== frozenWorkflowHash) {
+              throw new CreationGenerationPermanentError(
+                "workflow_binding_stale",
+                `workflow_binding_stale: frozen workflow ${pinnedWorkflowId} changed since submission — re-select it in Settings → ComfyUI`,
+              );
+            }
           }
         }
       }
@@ -5050,6 +5189,19 @@ export async function runCreationGeneration(
         recipe.modality,
         pinnedModelName,
       );
+      if (
+        attempt.providerId !== "comfyui" &&
+        pinnedModelName &&
+        resolved.modelName !== pinnedModelName
+      ) {
+        // D-004 for cloud image: the frozen model must still be served by an
+        // enabled connection — the resolver would otherwise fall back to the
+        // first enabled image provider silently.
+        throw new CreationGenerationPermanentError(
+          "model_binding_missing",
+          `model_binding_missing: frozen image model ${pinnedModelName} is no longer served by an enabled connection — re-select it in the composer`,
+        );
+      }
       const intent = compileCreationGenerationIntent(db, recipe);
       transitionGenerationAttempt(db, attempt.id, { state: "polling" });
       const slots = db
@@ -5121,14 +5273,32 @@ export async function runCreationGeneration(
                 : undefined,
             );
           } else {
-            const bytes = await readFile(materializeForProvider(resultPath));
+            // 20260926 图片规格对齐即梦: every K tier (1.5K/2K/4K) is the
+            // native ~1 MP render + ffmpeg still upscale to the tier's real
+            // short edge. A failed upscale never discards the finished render
+            // — the native output is delivered and the reason recorded.
+            let imageDataRef = resultPath;
+            const imageResolution =
+              recipe.modality === "image" ? recipe.output.image.resolution : null;
+            if (imageResolution && LOCAL_UPSCALED_IMAGE_TIERS.has(imageResolution)) {
+              try {
+                imageDataRef = await upscaleCreationImage(resultPath, imageResolution);
+              } catch (error) {
+                appendGenerationEvent(db, request.id, "hd_upscale_failed", {
+                  attemptId: attempt.id,
+                  resolution: imageResolution,
+                  reason: error instanceof Error ? error.message : String(error),
+                });
+              }
+            }
+            const bytes = await readFile(materializeForProvider(imageDataRef));
             const version = materializeMediaVersion(db, {
               ownerUserId,
-              dataRef: resultPath,
+              dataRef: imageDataRef,
               sha256: createHash("sha256").update(bytes).digest("hex"),
               byteLength: bytes.byteLength,
               mediaKind: "image",
-              mediaType: imageMediaTypeForRef(resultPath),
+              mediaType: imageMediaTypeForRef(imageDataRef),
             });
             const lateResult =
               signal?.aborted ||
@@ -5218,16 +5388,8 @@ export async function runCreationGeneration(
     }
   }
 
-  // Image modality: only the local ComfyUI path above serves image today —
-  // the vendor REST poll machinery below never supported it.
-  if (recipe.modality === "image") {
-    const message =
-      "image_dispatch_not_wired: no local ComfyUI image connection is configured, and no cloud image provider is wired into creation-home yet";
-    transitionGenerationAttempt(db, attempt.id, { state: "dispatching" });
-    failAttempt("image_dispatch_not_wired", message);
-    throw new CreationGenerationPermanentError("image_dispatch_not_wired", message);
-  }
-
+  // After the branch above every image attempt has returned or thrown: what
+  // remains is video-only, dispatched through the vendor REST poll machinery.
   const transport = CREATION_VIDEO_TRANSPORT_BY_PROVIDER[attempt.providerId];
   // The definition is resolved for the attempt's OWN user (D-005), so a
   // personal connection that serves video runs here too. A definition the

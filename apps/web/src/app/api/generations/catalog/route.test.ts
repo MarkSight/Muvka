@@ -60,13 +60,55 @@ describe("GET /api/generations/catalog", () => {
       ).sort(),
     );
     const families = new Set(body.models.map((entry) => entry.familyId));
-    expect(families).toEqual(new Set(["minimax-h3-local", "comfyui-image-local"]));
-    expect(body.models.every((entry) => entry.deployment === "local")).toBe(true);
+    expect(families).toEqual(
+      new Set(["minimax-h3-local", "comfyui-image-local", "doubao-seedream-image"]),
+    );
+    // 20260926: the cloud image extension (Ark Seedream) rides alongside the
+    // local families — same registry, per-family deployment badges.
+    expect(
+      body.models
+        .filter((entry) => entry.familyId === "doubao-seedream-image")
+        .every((entry) => entry.deployment === "cloud"),
+    ).toBe(true);
+    expect(
+      body.models
+        .filter((entry) => entry.familyId !== "doubao-seedream-image")
+        .every((entry) => entry.deployment === "local"),
+    ).toBe(true);
+    // 20260926: every row carries the family's display name + backing provider,
+    // so the composer's model dropdown shows ONE row per family instead of a
+    // raw profile id (`comfyui:comfyui-minimax-h3-configa-ref2va:cwf_…`).
+    expect(body.models.every((entry) => entry.familyLabel.trim() !== "")).toBe(true);
+    expect(
+      body.models
+        .filter((entry) => entry.familyId !== "doubao-seedream-image")
+        .every((entry) => entry.familyProviderName === "ComfyUI"),
+    ).toBe(true);
+    expect(
+      body.models
+        .filter((entry) => entry.familyId === "doubao-seedream-image")
+        .every((entry) => entry.familyProviderName === "Doubao Image (Volcengine Ark)"),
+    ).toBe(true);
+    expect(
+      body.models
+        .filter((entry) => entry.familyId === "minimax-h3-local")
+        .every((entry) => entry.familyLabel === "MiniMax H3"),
+    ).toBe(true);
   });
 
   it("reports availability for the caller's own connection tier", async () => {
     const own = await catalogFor("usr_1");
-    expect(own.body.models.every((entry) => entry.availability === "connected")).toBe(true);
+    expect(
+      own.body.models
+        .filter((entry) => entry.capability.providerId === "comfyui")
+        .every((entry) => entry.availability === "connected"),
+    ).toBe(true);
+    // The cloud extension stays unavailable without a matching connection.
+    expect(
+      own.body.models
+        .filter((entry) => entry.capability.providerId === "doubao-seedream")
+        .every((entry) => entry.availability === "unavailable"),
+    ).toBe(true);
     const other = await catalogFor("usr_2");
     expect(other.body.models.every((entry) => entry.availability === "unavailable")).toBe(true);
   });

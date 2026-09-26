@@ -21,7 +21,7 @@ import {
 import { useI18n } from "@/lib/i18n/provider";
 import type { TaskType } from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Square } from "lucide-react";
+import { Loader2, Square, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Fragment, useMemo, useState } from "react";
@@ -41,11 +41,16 @@ interface TaskRow {
   endTime: number | null;
 }
 
+function interpolate(template: string, values: Record<string, number>): string {
+  return template.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? `{${key}}`));
+}
+
 export default function TasksPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState("all");
+  const { confirm, dialog } = useConfirm();
 
   const tasks = useQuery({
     queryKey: ["tasks", projectId],
@@ -80,6 +85,15 @@ export default function TasksPage() {
     onSuccess: () => invalidateTasksQuery(queryClient, projectId),
     onError: (err) => {
       console.error("Failed to cancel all tasks:", err);
+    },
+  });
+
+  const deleteTask = useMutation({
+    mutationFn: (taskId: string) =>
+      api(`/api/projects/${projectId}/tasks/${taskId}/delete`, { method: "POST" }),
+    onSuccess: () => invalidateTasksQuery(queryClient, projectId),
+    onError: (err) => {
+      console.error("Failed to delete task:", err);
     },
   });
 
@@ -236,6 +250,30 @@ export default function TasksPage() {
                           {t.retry}
                         </button>
                       )}
+                      {task.state === "failed" && (
+                        <button
+                          type="button"
+                          className="btn-ghost btn-xs inline-flex items-center gap-1 whitespace-nowrap text-status-danger-fg"
+                          aria-label={t.queueDelete}
+                          title={t.queueDelete}
+                          disabled={deleteTask.isPending}
+                          onClick={() =>
+                            void confirm({
+                              message: t.queueDeleteConfirm,
+                              confirmLabel: t.queueDelete,
+                              destructive: true,
+                            }).then((ok) => {
+                              if (ok) deleteTask.mutate(task.id);
+                            })
+                          }
+                        >
+                          {deleteTask.isPending && deleteTask.variables === task.id ? (
+                            <Loader2 size={11} className="animate-spin" />
+                          ) : (
+                            <Trash2 size={11} aria-hidden />
+                          )}
+                        </button>
+                      )}
                     </td>
                   </tr>
                   <TaskLiveStream projectId={projectId} task={task} />
@@ -275,6 +313,7 @@ export default function TasksPage() {
           </tbody>
         </table>
       </div>
+      {dialog}
     </div>
   );
 }
@@ -304,6 +343,7 @@ function FailedBatchActions({
   const { confirm, dialog } = useConfirm();
   const selectedIds = selectedTasks.map((task) => task.id);
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [failed, setFailed] = useState(false);
 
   if (tasks.length === 0) return null;
@@ -331,6 +371,31 @@ function FailedBatchActions({
     }
   };
 
+  const deleteSelected = async () => {
+    if (selectedIds.length === 0) return;
+    const approved = await confirm({
+      title: t.queueDeleteSelected,
+      message: interpolate(t.queueDeleteSelectedConfirm, { count: selectedIds.length }),
+      confirmLabel: t.queueDeleteSelected,
+      destructive: true,
+    });
+    if (!approved) return;
+    setDeleting(true);
+    setFailed(false);
+    try {
+      await api(`/api/projects/${projectId}/tasks`, {
+        method: "POST",
+        json: { action: "delete_batch", taskIds: selectedIds },
+      });
+      selection.clear();
+      await invalidateTasksQuery(queryClient, projectId);
+    } catch {
+      setFailed(true);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="flex flex-wrap items-center gap-3 border-b border-line px-3 py-2 text-xs">
       <label className="inline-flex items-center gap-2 text-fg-muted">
@@ -349,10 +414,23 @@ function FailedBatchActions({
       <button
         type="button"
         className="btn-ghost btn-xs"
-        disabled={busy || selectedIds.length === 0}
+        disabled={busy || deleting || selectedIds.length === 0}
         onClick={() => void retrySelected()}
       >
         {t.queueRetrySelected}
+      </button>
+      <button
+        type="button"
+        className="btn-ghost btn-xs inline-flex items-center gap-1 text-status-danger-fg"
+        disabled={busy || deleting || selectedIds.length === 0}
+        onClick={() => void deleteSelected()}
+      >
+        {deleting ? (
+          <Loader2 size={11} className="animate-spin" />
+        ) : (
+          <Trash2 size={11} aria-hidden />
+        )}
+        {t.queueDeleteSelected}
       </button>
       <span className="text-fg-subtle">{summary.loading ? t.loading : ""}</span>
       {failed && (

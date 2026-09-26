@@ -14,7 +14,7 @@ import { taskDescription } from "@/lib/client/taskDescription";
 import { type TaskQueueFilter, useTaskQueue } from "@/lib/client/taskQueueStore";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ListTodo, Loader2 } from "lucide-react";
+import { ChevronDown, ListTodo, Loader2, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 
@@ -27,6 +27,11 @@ type GlobalQueueWidgetProps = {
 
 type BatchRetryResponse = {
   retried: QueueTask[];
+  skipped: { id: string; reason: string }[];
+};
+
+type BatchDeleteResponse = {
+  deleted: string[];
   skipped: { id: string; reason: string }[];
 };
 
@@ -116,6 +121,24 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
       setFeedback(
         interpolate(t.queueRetryResult, {
           retried: result.retried.length,
+          skipped: result.skipped.length,
+        }),
+      );
+    },
+    onError: () => setFeedback(t.operationFailed),
+  });
+
+  const deleteBatch = useMutation({
+    mutationFn: (taskIds: string[]) =>
+      api<BatchDeleteResponse>(`/api/projects/${encodeURIComponent(projectId)}/tasks`, {
+        method: "POST",
+        json: { action: "delete_batch", taskIds },
+      }),
+    onSuccess: (result) => {
+      invalidateTasksQuery(queryClient, projectId);
+      setFeedback(
+        interpolate(t.queueDeleteResult, {
+          deleted: result.deleted.length,
           skipped: result.skipped.length,
         }),
       );
@@ -222,22 +245,49 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
                     checked={allFailedSelected}
                     onChange={() => (allFailedSelected ? clear() : replaceAll(failedIds))}
                   />
-                  <span>{t.queueRetrySelected}</span>
+                  <span>{t.selectAllRows}</span>
                   <span className="text-fg-subtle">
                     ({selectedTasks.length}/{failedTasks.length})
                   </span>
                 </label>
-                {selectedTasks.length > 0 && selectedTaskType && (
-                  <BatchRetryButton
-                    projectId={projectId}
-                    taskType={selectedTaskType}
-                    count={selectedTasks.length}
-                    disabled={retryBatch.isPending}
-                    onConfirm={async (message) => {
-                      if (!(await confirm(message))) return;
-                      retryBatch.mutate(selectedTasks.map((task) => task.id));
-                    }}
-                  />
+                {selectedTasks.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedTaskType && (
+                      <BatchRetryButton
+                        projectId={projectId}
+                        taskType={selectedTaskType}
+                        count={selectedTasks.length}
+                        disabled={retryBatch.isPending || deleteBatch.isPending}
+                        onConfirm={async (message) => {
+                          if (!(await confirm(message))) return;
+                          retryBatch.mutate(selectedTasks.map((task) => task.id));
+                        }}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm inline-flex items-center gap-1.5 text-status-danger-fg"
+                      disabled={retryBatch.isPending || deleteBatch.isPending}
+                      onClick={() => {
+                        void confirm({
+                          message: interpolate(t.queueDeleteSelectedConfirm, {
+                            count: selectedTasks.length,
+                          }),
+                          confirmLabel: t.queueDeleteSelected,
+                          destructive: true,
+                        }).then((ok) => {
+                          if (ok) deleteBatch.mutate(selectedTasks.map((task) => task.id));
+                        });
+                      }}
+                    >
+                      {deleteBatch.isPending ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <Trash2 size={12} aria-hidden />
+                      )}
+                      {t.queueDeleteSelected}
+                    </button>
+                  </div>
                 )}
               </div>
             )}
@@ -257,9 +307,9 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
                         type="checkbox"
                         checked={selected.has(task.id)}
                         onChange={() => toggle(task.id)}
-                        aria-label={`${t.queueRetry}: ${taskDescription(t, task) || task.type}`}
+                        aria-label={`${t.queueSelectForRetry}: ${taskDescription(t, task) || task.type}`}
                       />
-                      {t.queueRetry}
+                      {t.queueSelectForRetry}
                     </label>
                   )}
                   <QueueTaskCard

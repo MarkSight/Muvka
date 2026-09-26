@@ -78,16 +78,20 @@ export function assetSheetAspectForType(type: string | null | undefined): string
 /**
  * Short-edge pixel count for a resolution token. Beyond the project tiers
  * (480p/720p/1080p) this understands the tokens the generation capability
- * profiles actually declare — `768P` (MiniMax H3), `1K`/`2K`/`4K` and explicit
- * `WxH` sizes — so a chosen resolution is never silently collapsed onto the
- * 720p default. Unknown tokens keep the historical normalizeResolution fallback.
+ * profiles actually declare — `768P` (MiniMax H3), `1K`/`1.5K`/`2K`/`4K`
+ * (the 即梦 K ladder: 1.5K→1080, 2K→1440, 4K→2160) and explicit `WxH` sizes —
+ * so a chosen resolution is never silently collapsed onto the 720p default.
+ * Unknown tokens keep the historical normalizeResolution fallback.
  */
 export function resolutionShortEdge(resolution: string | null | undefined): number {
   const token = (resolution ?? "").trim();
   const progressive = /^(\d{3,4})p$/i.exec(token);
   if (progressive) return Number.parseInt(progressive[1] ?? "", 10);
-  const kilo = /^([124])k$/i.exec(token);
-  if (kilo) return { "1": 1024, "2": 1440, "4": 2160 }[kilo[1] as "1" | "2" | "4"];
+  const kilo = /^(\d+(?:\.\d+)?)k$/i.exec(token);
+  if (kilo) {
+    const shortEdge = { "1": 1024, "1.5": 1080, "2": 1440, "4": 2160 }[kilo[1] ?? ""];
+    if (shortEdge !== undefined) return shortEdge;
+  }
   const explicit = /^(\d{2,5})x(\d{2,5})$/i.exec(token);
   if (explicit) {
     return Math.min(Number.parseInt(explicit[1] ?? "", 10), Number.parseInt(explicit[2] ?? "", 10));

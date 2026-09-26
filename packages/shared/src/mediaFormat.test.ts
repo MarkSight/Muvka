@@ -11,16 +11,18 @@ import {
 } from "./mediaFormat.js";
 
 describe("MEDIA_ASPECT_CATALOG", () => {
-  it("declares exactly the six catalog aspects in spec order with even pixel dimensions", () => {
+  it("declares exactly the eight catalog aspects in spec order with even pixel dimensions", () => {
     expect(MEDIA_ASPECT_CATALOG.map((entry) => entry.value)).toEqual([
-      "9:16",
-      "16:9",
       "1:1",
       "3:4",
+      "16:9",
       "4:3",
+      "9:16",
+      "2:3",
+      "3:2",
       "21:9",
     ]);
-    expect(MEDIA_ASPECT_CATALOG.map((entry) => entry.order)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(MEDIA_ASPECT_CATALOG.map((entry) => entry.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     for (const entry of MEDIA_ASPECT_CATALOG) {
       expect(entry.labelKey).toBe(`mediaAspect_${entry.value.replace(":", "_")}`);
       for (const tier of ["480p", "720p", "1080p"] as const) {
@@ -31,18 +33,8 @@ describe("MEDIA_ASPECT_CATALOG", () => {
     }
   });
 
-  it("matches the exact pixel table from the spec (§7.1)", () => {
+  it("matches the exact pixel table from the spec (§7.1, 20260926 即梦 order)", () => {
     const byValue = Object.fromEntries(MEDIA_ASPECT_CATALOG.map((entry) => [entry.value, entry]));
-    expect(byValue["9:16"].pixels).toEqual({
-      "480p": { width: 480, height: 854 },
-      "720p": { width: 720, height: 1280 },
-      "1080p": { width: 1080, height: 1920 },
-    });
-    expect(byValue["16:9"].pixels).toEqual({
-      "480p": { width: 854, height: 480 },
-      "720p": { width: 1280, height: 720 },
-      "1080p": { width: 1920, height: 1080 },
-    });
     expect(byValue["1:1"].pixels).toEqual({
       "480p": { width: 480, height: 480 },
       "720p": { width: 720, height: 720 },
@@ -53,10 +45,30 @@ describe("MEDIA_ASPECT_CATALOG", () => {
       "720p": { width: 720, height: 960 },
       "1080p": { width: 1080, height: 1440 },
     });
+    expect(byValue["16:9"].pixels).toEqual({
+      "480p": { width: 854, height: 480 },
+      "720p": { width: 1280, height: 720 },
+      "1080p": { width: 1920, height: 1080 },
+    });
     expect(byValue["4:3"].pixels).toEqual({
       "480p": { width: 640, height: 480 },
       "720p": { width: 960, height: 720 },
       "1080p": { width: 1440, height: 1080 },
+    });
+    expect(byValue["9:16"].pixels).toEqual({
+      "480p": { width: 480, height: 854 },
+      "720p": { width: 720, height: 1280 },
+      "1080p": { width: 1080, height: 1920 },
+    });
+    expect(byValue["2:3"].pixels).toEqual({
+      "480p": { width: 480, height: 720 },
+      "720p": { width: 720, height: 1080 },
+      "1080p": { width: 1080, height: 1620 },
+    });
+    expect(byValue["3:2"].pixels).toEqual({
+      "480p": { width: 720, height: 480 },
+      "720p": { width: 1080, height: 720 },
+      "1080p": { width: 1620, height: 1080 },
     });
     expect(byValue["21:9"].pixels).toEqual({
       "480p": { width: 1120, height: 480 },
@@ -68,15 +80,20 @@ describe("MEDIA_ASPECT_CATALOG", () => {
 
 describe("sortAspects (B2)", () => {
   it("orders known aspects by catalog order", () => {
-    expect(sortAspects(["1:1", "9:16", "21:9", "16:9"])).toEqual(["9:16", "16:9", "1:1", "21:9"]);
+    expect(sortAspects(["1:1", "9:16", "21:9", "16:9"])).toEqual(["1:1", "16:9", "9:16", "21:9"]);
   });
 
   it("keeps unknown aspects after known ones, in original relative order", () => {
-    expect(sortAspects(["2:3", "16:9", "5:7", "9:16"])).toEqual(["9:16", "16:9", "2:3", "5:7"]);
+    expect(sortAspects(["5:7", "16:9", "2:3", "9:16"])).toEqual([
+      "16:9",
+      "9:16",
+      "2:3",
+      "5:7",
+    ]);
   });
 
   it("puts adaptive first when present, ahead of all known aspects", () => {
-    expect(sortAspects(["16:9", "adaptive", "9:16"])).toEqual(["adaptive", "9:16", "16:9"]);
+    expect(sortAspects(["16:9", "adaptive", "9:16"])).toEqual(["adaptive", "16:9", "9:16"]);
   });
 
   it("returns an empty array for an empty input", () => {
@@ -84,7 +101,7 @@ describe("sortAspects (B2)", () => {
   });
 
   it("does not dedupe beyond preserving input", () => {
-    expect(sortAspects(["9:16", "9:16", "16:9"])).toEqual(["9:16", "9:16", "16:9"]);
+    expect(sortAspects(["16:9", "16:9", "9:16"])).toEqual(["16:9", "16:9", "9:16"]);
   });
 });
 
@@ -92,6 +109,8 @@ describe("aspectPixels (B3)", () => {
   it("returns pixel dimensions for a known aspect and known tier", () => {
     expect(aspectPixels("9:16", "720p")).toEqual({ width: 720, height: 1280 });
     expect(aspectPixels("4:3", "1080p")).toEqual({ width: 1440, height: 1080 });
+    expect(aspectPixels("2:3", "720p")).toEqual({ width: 720, height: 1080 });
+    expect(aspectPixels("3:2", "1080p")).toEqual({ width: 1620, height: 1080 });
   });
 
   it("returns null for a vendor-native tier not in the pixel table", () => {
@@ -100,13 +119,13 @@ describe("aspectPixels (B3)", () => {
   });
 
   it("returns null for an unknown aspect", () => {
-    expect(aspectPixels("2:3", "720p")).toBeNull();
+    expect(aspectPixels("5:7", "720p")).toBeNull();
   });
 });
 
 describe("RESOLUTION_ORDER / sortResolutions", () => {
   it("declares the spec order", () => {
-    expect(RESOLUTION_ORDER).toEqual(["720p", "1080p", "768P", "480p", "2K", "4K"]);
+    expect(RESOLUTION_ORDER).toEqual(["720p", "1080p", "768P", "480p", "1.5K", "2K", "4K"]);
   });
 
   it("orders known resolutions by spec order", () => {

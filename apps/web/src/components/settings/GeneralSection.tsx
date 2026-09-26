@@ -4,7 +4,18 @@ import { LOCALES } from "@/lib/i18n/dictionaries";
 import type { Locale } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { useTheme } from "@/lib/theme/provider";
-import { Moon, Sun } from "lucide-react";
+import type { ThemeMode } from "@/lib/theme/themes";
+import { Monitor, Moon, Sun } from "lucide-react";
+
+const THEME_MODE_OPTIONS: {
+  mode: ThemeMode;
+  icon: typeof Sun;
+  labelKey: "themeSystem" | "themeDark" | "themeLight";
+}[] = [
+  { mode: "system", icon: Monitor, labelKey: "themeSystem" },
+  { mode: "dark", icon: Moon, labelKey: "themeDark" },
+  { mode: "light", icon: Sun, labelKey: "themeLight" },
+];
 
 /**
  * General preferences for every signed-in user: appearance (theme) and
@@ -14,7 +25,7 @@ import { Moon, Sun } from "lucide-react";
  */
 export function GeneralSection() {
   const { t, locale, setLocale } = useI18n();
-  const { theme, setTheme } = useTheme();
+  const { mode, setMode } = useTheme();
 
   return (
     <div className="space-y-4">
@@ -22,33 +33,29 @@ export function GeneralSection() {
       <div className="space-y-3">
         <div className="flex items-center gap-3">
           <span className="w-28 shrink-0 text-xs text-zinc-400">{t.theme}</span>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              aria-pressed={theme === "light"}
-              className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs ${
-                theme === "light"
-                  ? "border-accent bg-accent-soft text-white"
-                  : "border-line text-fg-muted hover:text-fg"
-              }`}
-              onClick={() => setTheme("light")}
-            >
-              <Sun size={14} aria-hidden="true" />
-              {t.themeLight}
-            </button>
-            <button
-              type="button"
-              aria-pressed={theme === "dark"}
-              className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs ${
-                theme === "dark"
-                  ? "border-accent bg-accent-soft text-white"
-                  : "border-line text-fg-muted hover:text-fg"
-              }`}
-              onClick={() => setTheme("dark")}
-            >
-              <Moon size={14} aria-hidden="true" />
-              {t.themeDark}
-            </button>
+          <div
+            role="radiogroup"
+            aria-label={t.theme}
+            className="flex items-center gap-0.5 rounded-full bg-chip p-0.5"
+          >
+            {THEME_MODE_OPTIONS.map(({ mode: optionMode, icon: Icon, labelKey }) => (
+              <button
+                key={optionMode}
+                type="button"
+                // biome-ignore lint/a11y/useSemanticElements: icon pills in an ARIA radiogroup; native radio inputs cannot render this way.
+                role="radio"
+                aria-checked={mode === optionMode}
+                aria-label={t[labelKey]}
+                title={t[labelKey]}
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs ${
+                  mode === optionMode ? "bg-raised text-fg-heading" : "text-fg-muted hover:text-fg"
+                }`}
+                onClick={() => setMode(optionMode)}
+              >
+                <Icon size={14} aria-hidden="true" />
+                {t[labelKey]}
+              </button>
+            ))}
           </div>
         </div>
         <div className="flex items-center gap-3">

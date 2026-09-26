@@ -324,6 +324,53 @@ function invalid(message: string, path: string[]): DefinitionValidationError {
 }
 
 /**
+ * True when a submitted credential value is really a URL. Users routinely paste
+ * the vendor's Base URL into the API Key field — and every vendor then answers
+ * the SAME opaque 401, so the settings card shows an un-actionable "credentials
+ * rejected" while the key itself was never the problem. Catching it at the
+ * boundary lets us name the actual mistake.
+ *
+ * Deliberately narrow: only a leading `http(s)://` counts. Real keys are
+ * `sk-…`, `ark-…`, or an opaque token, never a scheme, so there is no
+ * plausible credential this could reject by accident.
+ */
+export function looksLikeUrl(value: string): boolean {
+  return /^\s*https?:\/\//i.test(value);
+}
+
+/**
+ * True when a configured Base URL already CONTAINS the transport's submit
+ * path. Transports append `endpoints.submitPath` to the base URL, so a user who
+ * pastes the full generation endpoint
+ * (`https://ark.cn-beijing.volces.com/api/v3/images/generations`) into a
+ * `/images/generations` provider ends up requesting
+ * `…/images/generations/images/generations` — a 404 that reads like a vendor
+ * outage. The duplication is detected rather than silently normalized because
+ * only the user knows whether the trailing segment was their intent.
+ */
+export function baseUrlAlreadyContainsPath(baseUrl: string, submitPath: string): boolean {
+  const path = submitPath.trim();
+  if (!path || path === "/") return false;
+  const normalizedBase = baseUrl.trim().replace(/\/+$/, "");
+  const normalizedPath = path.replace(/\/+$/, "");
+  return normalizedBase.toLowerCase().endsWith(normalizedPath.toLowerCase());
+}
+
+/**
+ * Extract the origin + confirmed API base from a full endpoint URL, for the
+ * advice shown when a user has pasted a complete generation path into the base
+ * URL field: strip the known submit path back off so we can suggest the base
+ * that would actually work.
+ */
+export function suggestBaseUrlFromFullEndpoint(baseUrl: string, submitPath: string): string | null {
+  const path = submitPath.trim().replace(/\/+$/, "");
+  if (!path || path === "/") return null;
+  const trimmed = baseUrl.trim().replace(/\/+$/, "");
+  if (!trimmed.toLowerCase().endsWith(path.toLowerCase())) return null;
+  return trimmed.slice(0, trimmed.length - path.length).replace(/\/+$/, "");
+}
+
+/**
  * Checks the pieces a plain Zod shape cannot express, and returns the
  * assembled connection inputs (base URL + API key first, then declared extra
  * inputs) for the caller to feed into `providerInputValuesSchema`.
@@ -545,6 +592,62 @@ export function validatePersonalProviderClearKeys(
 ): { ok: true } | { ok: false; error: z.ZodError } {
   const parsed = providerClearKeysSchema(profile).safeParse(clearKeys);
   return parsed.success ? { ok: true } : { ok: false, error: parsed.error };
+}
+
+/** A mistake in submitted input values that a field-level schema cannot name. */
+export type ConnectionInputAdvice = {
+  /** The input the advice is about (`baseUrl`, `apiKey`, …). */
+  key: string;
+  /** Machine-readable reason so the UI can pick an icon/copy variant. */
+  reason: "api_key_is_url" | "base_url_repeats_submit_path";
+  /** Plain-language, actionable message for the user. */
+  message: string;
+  /** A corrected value we can offer as a one-click fix, when we can derive one. */
+  suggestion?: string;
+};
+
+/**
+ * Catches the two input mistakes that produce a MISLEADING failure — a vendor
+ * 401/404 that looks like the provider is down but is really a mis-filled
+ * field. Returning advice (rather than rejecting outright) lets the settings
+ * card explain the mistake and, where possible, offer the corrected value.
+ *
+ * These are warnings, not hard errors: a legitimate opaque credential could in
+ * principle start with `http`, and a vendor could in principle serve its
+ * generation route directly at a base URL with no path appended. Blocking the
+ * save would make such a provider unconfigurable; naming the suspicion does not.
+ */
+export function auditConnectionInputValues(
+  definition:
+    | Pick<PersonalProviderDefinitionInput, "endpoints">
+    | { endpoints: { submitPath: string } },
+  values: Record<string, string>,
+): ConnectionInputAdvice[] {
+  const advice: ConnectionInputAdvice[] = [];
+
+  const apiKey = values.apiKey?.trim();
+  if (apiKey && looksLikeUrl(apiKey)) {
+    advice.push({
+      key: "apiKey",
+      reason: "api_key_is_url",
+      message:
+        'This looks like a URL, not an API key. The API key field expects the credential the vendor issued (e.g. an `ark-…` or `sk-…` value), not the endpoint address — a URL here is why the provider answers "API key format is incorrect".',
+    });
+  }
+
+  const baseUrl = values.baseUrl?.trim();
+  const submitPath = definition.endpoints?.submitPath ?? "";
+  if (baseUrl && baseUrlAlreadyContainsPath(baseUrl, submitPath)) {
+    const suggestion = suggestBaseUrlFromFullEndpoint(baseUrl, submitPath);
+    advice.push({
+      key: "baseUrl",
+      reason: "base_url_repeats_submit_path",
+      message: `This already ends with the request path \`${submitPath}\`, which the connection appends again — requests would go to \`…${submitPath}${submitPath}\` and 404.`,
+      ...(suggestion ? { suggestion } : {}),
+    });
+  }
+
+  return advice;
 }
 
 /* ── D-002 duplicate model-name rule ───────────────────────────────────── */

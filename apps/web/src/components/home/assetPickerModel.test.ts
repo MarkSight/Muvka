@@ -11,6 +11,7 @@ import {
   pickerSelectionsFromRecipe,
   removePickerSelection,
   roleOptionsForAsset,
+  toComposerReferenceOption,
 } from "./assetPickerModel";
 
 /* D-014/C-007：role 推断、同版本同 role 去重、ordinal 重排、URL 构造与分页拼接。 */
@@ -185,5 +186,33 @@ describe("assetPickerModel.pickerSelectionsFromRecipe", () => {
     ]);
     expect(keys.has("mv_a:reference_image")).toBe(true);
     expect(keys.has("mv_a:edit_target")).toBe(false);
+  });
+});
+
+describe("assetPickerModel.toComposerReferenceOption (20260926 @ 菜单修复)", () => {
+  it("keeps the asset id and kind so the composer can render and re-add it", () => {
+    const option = toComposerReferenceOption(asset("mv_1", { displayName: "合影.png" }));
+    expect(option.id).toBe("mv_1");
+    expect(option.mediaKind).toBe("image");
+    expect(option.mediaType).toBe("image/png");
+    expect(option.displayName).toBe("合影.png");
+  });
+
+  it("falls back to the picker label when a generated output has no file name", () => {
+    const option = toComposerReferenceOption({
+      ...asset("mv_2", { mediaKind: "video", mediaType: "video/mp4", displayName: null }),
+      label: "分镜 2",
+    });
+    expect(option.displayName).toBe("分镜 2");
+  });
+
+  it("never emits a blank media type when the server row carries an empty string", () => {
+    expect(toComposerReferenceOption(asset("mv_3", { mediaType: "" })).mediaType).toBe("image/png");
+    expect(
+      toComposerReferenceOption(asset("mv_4", { mediaKind: "video", mediaType: "" })).mediaType,
+    ).toBe("video/mp4");
+    expect(
+      toComposerReferenceOption(asset("mv_5", { mediaKind: "audio", mediaType: "" })).mediaType,
+    ).toBe("audio/mpeg");
   });
 });

@@ -10,7 +10,7 @@ import {
 } from "@markartland/db";
 import { TaskCenter } from "@markartland/tasks";
 import { describe, expect, it } from "vitest";
-import { retryFailedBatch, retryTaskWithCurrentModel } from "./taskRetry";
+import { deleteTaskBatch, retryFailedBatch, retryTaskWithCurrentModel } from "./taskRetry";
 
 function makeDb() {
   const db = createDb(":memory:");
@@ -235,6 +235,85 @@ describe("retryTaskWithCurrentModel", () => {
     expect(second.skipped).toEqual([
       { id: "tsk_failed", reason: "not_failed_at_retry_time" },
       { id: "tsk_succeeded", reason: "not_failed_at_retry_time" },
+      { id: "tsk_other_project", reason: "not_found" },
+      { id: "tsk_missing", reason: "not_found" },
+    ]);
+  });
+});
+
+describe("deleteTaskBatch", () => {
+  it("deletes failed rows only, in the owning project, and is idempotent", () => {
+    const db = makeDb();
+    db.insert(tasks)
+      .values([
+        {
+          id: "tsk_failed_a",
+          projectId: "prj_1",
+          type: "export",
+          relatedObject: null,
+          state: "failed",
+          startTime: 1,
+          endTime: 2,
+          payload: {},
+          createdAt: 1,
+        },
+        {
+          id: "tsk_failed_b",
+          projectId: "prj_1",
+          type: "export",
+          relatedObject: null,
+          state: "failed",
+          startTime: 1,
+          endTime: 2,
+          payload: {},
+          createdAt: 2,
+        },
+        {
+          id: "tsk_running",
+          projectId: "prj_1",
+          type: "export",
+          relatedObject: null,
+          state: "running",
+          startTime: 1,
+          endTime: null,
+          payload: {},
+          createdAt: 3,
+        },
+        {
+          id: "tsk_other_project",
+          projectId: "prj_2",
+          type: "export",
+          relatedObject: null,
+          state: "failed",
+          startTime: 1,
+          endTime: 2,
+          payload: {},
+          createdAt: 4,
+        },
+      ])
+      .run();
+    const center = new TaskCenter(db);
+    const ids = ["tsk_failed_a", "tsk_failed_b", "tsk_running", "tsk_other_project", "tsk_missing"];
+
+    const first = deleteTaskBatch(center, ids, "prj_1");
+    expect(first.deleted).toEqual(["tsk_failed_a", "tsk_failed_b"]);
+    expect(first.skipped).toEqual([
+      { id: "tsk_running", reason: "not_deletable_at_delete_time" },
+      { id: "tsk_other_project", reason: "not_found" },
+      { id: "tsk_missing", reason: "not_found" },
+    ]);
+    // A running task still owns its execution — its row must survive the batch.
+    expect(center.get("tsk_running")).toBeDefined();
+    expect(center.get("tsk_other_project")).toBeDefined();
+    expect(center.get("tsk_failed_a")).toBeUndefined();
+    expect(center.get("tsk_failed_b")).toBeUndefined();
+
+    const second = deleteTaskBatch(center, ids, "prj_1");
+    expect(second.deleted).toEqual([]);
+    expect(second.skipped).toEqual([
+      { id: "tsk_failed_a", reason: "not_found" },
+      { id: "tsk_failed_b", reason: "not_found" },
+      { id: "tsk_running", reason: "not_deletable_at_delete_time" },
       { id: "tsk_other_project", reason: "not_found" },
       { id: "tsk_missing", reason: "not_found" },
     ]);

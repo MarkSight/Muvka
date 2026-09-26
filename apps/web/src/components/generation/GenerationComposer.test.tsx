@@ -1,3 +1,4 @@
+import { localCatalogFixture } from "@/lib/creationModelCatalog.fixture";
 import type {
   GenerationCapabilityConflict,
   GenerationInputRole,
@@ -176,11 +177,29 @@ describe("GenerationComposer core editor (D-002 #2/#3)", () => {
       />,
     );
     // 20260925 工具栏重设计: the dropdowns are real buttons + popovers; the
-    // mode (and, when optional, sound) stay native selects.
-    expect((html.match(/<select /g) ?? []).length).toBeGreaterThanOrEqual(1);
+    // sound control stays a native select when the route makes it a choice.
+    // 20260926: the mode chip is gone (红线要求), so a route with locked
+    // native audio (VIDEO_PROJECTION's text mode) renders no <select> at all —
+    // the toolbar is still nothing but real buttons.
     expect(html).toContain("<textarea");
     expect((html.match(/<button/g) ?? []).length).toBeGreaterThanOrEqual(4);
     expect((html.match(/<input /g) ?? []).length).toBeGreaterThanOrEqual(1);
+    // No route strip left behind.
+    expect(html).not.toContain('data-chip="mode"');
+  });
+
+  it("keeps the sound choice a native select where the route allows it", () => {
+    const html = renderToStaticMarkup(
+      <GenerationComposer
+        {...composerProps({
+          recipe: makeVideoRecipe((recipe) => ({ ...recipe, mode: "reference" as never })),
+          capability: VIDEO_PROJECTION,
+        })}
+      />,
+    );
+    // `reference` offers optional audio → the silent/native select is rendered.
+    expect((html.match(/<select /g) ?? []).length).toBeGreaterThanOrEqual(1);
+    expect(html).not.toContain('data-chip="mode"');
   });
 });
 
@@ -462,11 +481,13 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     expect(idempotent).toContain("already submitted");
   });
 
-  it("keeps an unsupported current route visible in the route strip", () => {
+  it("keeps an unsupported current route from gating the submit away (20260926 mode chip removed)", () => {
     const stale = makeImageRecipe((recipe) => ({ ...recipe, mode: "first" as never }));
     const html = renderToStaticMarkup(<GenerationComposer {...composerProps({ recipe: stale })} />);
-    expect(html).toContain('value="first"');
-    expect(html).toContain('value="text"');
+    // The route strip is gone: the mode is no longer user-editable, so nothing
+    // renders the mode value back at the user.
+    expect(html).not.toContain('data-chip="mode"');
+    expect(html).not.toContain('value="first"');
     // A structurally invalid draft no longer renders the diagnostics box
     // (20260925 反馈) — the gated submit is the only signal.
     expect(html).not.toContain('data-draft-issue="generation_first_frame_required"');
@@ -650,49 +671,57 @@ describe("GenerationComposer toolbar dropdowns (20260925 工具栏重设计)", (
     cleanup();
   });
 
-  it("lists configured models grouped by provider and pins the pick (#3)", () => {
-    const onRecipeChange = vi.fn();
-    const { container } = render(
-      <GenerationComposer {...composerProps({ onRecipeChange, modelOptions: CATALOG })} />,
-    );
-    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-composer-trigger="model"]')!);
-    const menu = document.querySelector('[data-composer-menu="model"]');
-    expect(menu?.textContent).toContain("Auto");
-    expect(menu?.textContent).toContain("ComfyUI");
-    expect(menu?.textContent).toContain("Local image workflow");
-    // The video-only preset is filtered out of the image draft's menu.
-    expect(menu?.textContent).not.toContain("Seedance 2.5");
-
-    const modelOptions = document.querySelectorAll<HTMLButtonElement>(
-      '[data-composer-menu="model"] [data-composer-option="true"]',
-    );
-    // Option 0 is Auto; option 1 is the first configured model (ComfyUI group).
-    fireEvent.click(modelOptions[1]!);
-    expect(onRecipeChange).toHaveBeenCalledTimes(1);
-    const updated = onRecipeChange.mock.calls[0]?.[0] as GenerationRecipe;
-    expect(updated.selection).toEqual({
-      policy: "pinned",
-      providerId: "comfyui",
-      modelName: "comfyui-image",
-    });
-    cleanup();
-  });
-
-  it("shows the official-preset tag on system-tier rows", () => {
-    const onRecipeChange = vi.fn();
+  it("lists ONE row per model family and reports the family pick (20260926)", () => {
+    const onSelectModelFamily = vi.fn();
     const { container } = render(
       <GenerationComposer
         {...composerProps({
           recipe: makeVideoRecipe(),
           capability: VIDEO_PROJECTION,
-          onRecipeChange,
-          modelOptions: CATALOG,
+          catalogFamilies: localCatalogFixture(),
+          onSelectModelFamily,
         })}
       />,
     );
+    // Trigger reads the family label, never a raw profile id.
+    expect(container.querySelector('[data-composer-trigger="model"]')?.textContent).toContain(
+      "MiniMax H3",
+    );
     fireEvent.click(container.querySelector<HTMLButtonElement>('[data-composer-trigger="model"]')!);
-    expect(document.querySelector('[data-model-preset="true"]')?.textContent).toBe(
-      "Official preset",
+    const menu = document.querySelector('[data-composer-menu="model"]');
+    // The local H3 family bundles three profiles (t2v / i2v / ref2va) — one row.
+    const options = document.querySelectorAll<HTMLButtonElement>(
+      '[data-composer-menu="model"] [data-composer-option="true"]',
+    );
+    expect(options.length).toBe(1);
+    expect(menu?.textContent).toContain("MiniMax H3");
+    expect(menu?.textContent).not.toContain("cwf_");
+    expect(menu?.textContent).not.toContain("comfyui:");
+    fireEvent.click(options[0]!);
+    expect(onSelectModelFamily).toHaveBeenCalledWith("minimax-h3-local");
+    cleanup();
+  });
+
+  it("shows the localized family label as the trigger after a family pin", () => {
+    const recipe = makeVideoRecipe((base) => ({
+      ...base,
+      selection: {
+        policy: "pinned",
+        providerId: "comfyui",
+        modelName: "comfyui-minimax-h3-configa-ref2va",
+      },
+    }));
+    const { container } = render(
+      <GenerationComposer
+        {...composerProps({
+          recipe,
+          capability: VIDEO_PROJECTION,
+          catalogFamilies: localCatalogFixture(),
+        })}
+      />,
+    );
+    expect(container.querySelector('[data-composer-trigger="model"]')?.textContent).toContain(
+      "MiniMax H3",
     );
     cleanup();
   });

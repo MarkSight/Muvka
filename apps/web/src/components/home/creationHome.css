@@ -1006,6 +1006,53 @@
   color: rgb(var(--color-accent));
 }
 
+/* 20260926 图片规格对齐即梦: the 尺寸 row — a read-only derived W/H pair with
+   the reference panel's link glyph and PX unit. */
+.generation-composer-size-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.generation-composer-size-field {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 12px;
+  height: 40px;
+  border-radius: 8px;
+  background: rgb(var(--mal-chip) / 0.5);
+}
+
+.generation-composer-size-axis {
+  flex: 0 0 auto;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-12);
+}
+
+.generation-composer-size-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
+  color: rgb(var(--mal-text-heading));
+  font-size: var(--text-13);
+  font-variant-numeric: tabular-nums;
+}
+
+.generation-composer-size-link {
+  flex: 0 0 auto;
+  color: rgb(var(--mal-text-tertiary));
+}
+
+.generation-composer-size-unit {
+  flex: 0 0 auto;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-11);
+  letter-spacing: 0.04em;
+}
+
 /* Spec chips row: one line of pill controls showing their current value. */
 .generation-composer-spec {
   display: flex;

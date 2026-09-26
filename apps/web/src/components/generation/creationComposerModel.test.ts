@@ -1,3 +1,5 @@
+import { visibleCreationCatalog } from "@/lib/creationModelCatalog";
+import { localCatalogFixture, seedreamCatalogFixture } from "@/lib/creationModelCatalog.fixture";
 import type {
   GenerationCapabilityConflict,
   GenerationInputRole,
@@ -13,8 +15,11 @@ import {
   audioControlState,
   buildGenerationSummary,
   capabilityProjectionToValidationProfile,
+  composerModelFamilyFallbackLabel,
+  composerModelFamilyLabel,
   conflictFieldKeys,
   conflictedReferenceKeys,
+  draftFamilyOptions,
   draftIssues,
   durationOptionsFor,
   initialGenerationRecipe,
@@ -28,6 +33,7 @@ import {
   removeReferenceInputs,
   resolutionOptionsFor,
   retargetRecipeModality,
+  selectedDraftFamily,
   suggestedRecipeFix,
   visibleComposerConflicts,
   visibleDraftIssues,
@@ -459,7 +465,7 @@ describe("select option helpers (invalid values stay visible)", () => {
       ...textMode,
       aspect: { kind: "fixed", values: ["21:9", "9:16", "1:1", "16:9", "4:3", "3:4"] },
     };
-    expect(aspectOptionsFor(mode)).toEqual(["9:16", "16:9", "1:1", "3:4", "4:3", "21:9"]);
+    expect(aspectOptionsFor(mode)).toEqual(["1:1", "3:4", "16:9", "4:3", "9:16", "21:9"]);
   });
 
   it("keeps an unknown aspect after the known ones, and adaptive always first", () => {
@@ -467,7 +473,7 @@ describe("select option helpers (invalid values stay visible)", () => {
       ...textMode,
       aspect: { kind: "adaptive_or_fixed", values: ["4:3", "2:3", "9:16"] },
     };
-    expect(aspectOptionsFor(mode)).toEqual(["adaptive", "9:16", "4:3", "2:3"]);
+    expect(aspectOptionsFor(mode)).toEqual(["adaptive", "4:3", "9:16", "2:3"]);
   });
 
   it("sorts resolution options per §7.1 tier order (720p, 1080p, 768P, 480p, 2K, 4K)", () => {
@@ -493,22 +499,22 @@ describe("select option helpers (invalid values stay visible)", () => {
 
   /* B2 full branch coverage (规范 §7.1 / 「逻辑分支」B2). */
 
-  it("B2 known aspects follow the §7.1 catalog order (9:16 → 16:9 → 1:1 → 3:4 → 4:3 → 21:9)", () => {
+  it("B2 known aspects follow the §7.1 catalog order (20260926 即梦 order: 1:1 → 3:4 → 16:9 → 4:3 → 9:16 → 21:9)", () => {
     const mode: UiModeCapability = {
       ...textMode,
       aspect: { kind: "fixed", values: ["4:3", "21:9", "1:1", "3:4", "16:9", "9:16"] },
     };
-    expect(aspectOptionsFor(mode)).toEqual(["9:16", "16:9", "1:1", "3:4", "4:3", "21:9"]);
+    expect(aspectOptionsFor(mode)).toEqual(["1:1", "3:4", "16:9", "4:3", "9:16", "21:9"]);
   });
 
   it("B2 unknown aspects are kept after the known ones in their original relative order", () => {
-    // "2:3" is outside the catalog: known values sort to the front, the
+    // "8:5"/"5:4" are outside the catalog: known values sort to the front, the
     // unknown ones keep the relative order they were given in.
     const mode: UiModeCapability = {
       ...textMode,
-      aspect: { kind: "fixed", values: ["2:3", "16:9", "8:5", "9:16", "5:4"] },
+      aspect: { kind: "fixed", values: ["8:5", "16:9", "2:3", "9:16", "5:4"] },
     };
-    expect(aspectOptionsFor(mode)).toEqual(["9:16", "16:9", "2:3", "8:5", "5:4"]);
+    expect(aspectOptionsFor(mode)).toEqual(["16:9", "9:16", "2:3", "8:5", "5:4"]);
   });
 
   it("B2 adaptive is always first when it is present (adaptive_or_fixed keeps its recommendation)", () => {
@@ -531,19 +537,28 @@ describe("select option helpers (invalid values stay visible)", () => {
     expect(aspectOptionsFor(mode)).toEqual([]);
   });
 
-  it("B2 resolution order is 720p → 1080p → 768P → 480p → 2K → 4K with vendor tiers verbatim", () => {
+  it("B2 resolution order is 720p → 1080p → 768P → 480p → 1.5K → 2K → 4K with vendor tiers verbatim", () => {
     const mode: UiModeCapability = {
       ...textMode,
       resolutionDurations: [
         { resolution: "4K", durationsSec: [4] },
         { resolution: "2K", durationsSec: [4] },
         { resolution: "480p", durationsSec: [4] },
+        { resolution: "1.5K", durationsSec: [4] },
         { resolution: "768P", durationsSec: [4] },
         { resolution: "1080p", durationsSec: [4] },
         { resolution: "720p", durationsSec: [4] },
       ],
     };
-    expect(resolutionOptionsFor(mode)).toEqual(["720p", "1080p", "768P", "480p", "2K", "4K"]);
+    expect(resolutionOptionsFor(mode)).toEqual([
+      "720p",
+      "1080p",
+      "768P",
+      "480p",
+      "1.5K",
+      "2K",
+      "4K",
+    ]);
   });
 });
 
@@ -614,7 +629,7 @@ describe("initialGenerationRecipe / retargetRecipeModality", () => {
       inputs: [],
       controls: { promptEnhancement: false },
       selection: { policy: "auto" },
-      output: { image: { count: 1, aspect: "1:1", resolution: "1024x1024", format: "png" } },
+      output: { image: { count: 1, aspect: "1:1", resolution: "1.5K", format: "png" } },
     });
   });
 
@@ -793,5 +808,85 @@ describe("visibleComposerConflicts (始终过滤远端 recipe_incomplete)", () =
   it("keeps every other conflict in any state", () => {
     const empty = makeImageRecipe((recipe) => ({ ...recipe, prompt: { text: "" } }));
     expect(visibleComposerConflicts(empty, [aspect])).toEqual([aspect]);
+  });
+});
+
+/* 20260926 模型选择器重设计：家族级下拉选项（只显示"MiniMax H3 / ComfyUI 图像"总称）。 */
+describe("draftFamilyOptions / selectedDraftFamily (20260926 模型栏只显示模型总称)", () => {
+  const IMAGE_RECIPE = makeImageRecipe();
+
+  it("groups every profile of a family into ONE row, in catalog order", () => {
+    const catalog = localCatalogFixture();
+    const imageRows = draftFamilyOptions(IMAGE_RECIPE, catalog);
+    expect(imageRows.map((family) => family.id)).toEqual(["comfyui-image-local"]);
+    // The image workflow is a single profile; the row still reads as a name.
+    expect(imageRows[0]?.label).toBe("ComfyUI 图像");
+
+    const videoRows = draftFamilyOptions(makeVideoRecipe(), catalog);
+    expect(videoRows.map((family) => family.id)).toEqual(["minimax-h3-local"]);
+    // Three local H3 profiles (t2v / i2v / ref2va) collapse into one row —
+    // never one dropdown entry per raw profile id.
+    expect(videoRows).toHaveLength(1);
+    expect(videoRows[0]?.options.length).toBeGreaterThan(1);
+  });
+
+  it("collects all local H3 profiles under the single MiniMax H3 family", () => {
+    const videoRows = draftFamilyOptions(makeVideoRecipe(), localCatalogFixture());
+    const h3 = videoRows.find((family) => family.id === "minimax-h3-local");
+    expect(h3).toBeDefined();
+    // The family row carries every profile, so the shell can re-pin the one
+    // serving the draft's current mode.
+    expect(h3?.options.map((option) => option.modelName)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("comfyui-minimax-h3-configa-t2v"),
+        expect.stringContaining("comfyui-minimax-h3-configa-i2v"),
+        expect.stringContaining("comfyui-minimax-h3-configa-ref2va"),
+      ]),
+    );
+  });
+
+  it("filters families by the draft's modality", () => {
+    const catalog = localCatalogFixture();
+    const imageIds = draftFamilyOptions(IMAGE_RECIPE, catalog).map((family) => family.id);
+    const videoIds = draftFamilyOptions(makeVideoRecipe(), catalog).map((family) => family.id);
+    expect(imageIds).toEqual(["comfyui-image-local"]);
+    expect(videoIds).toEqual(["minimax-h3-local"]);
+  });
+
+  it("resolves the trigger family from the pinned profile, else the mode, else the first", () => {
+    const catalog = localCatalogFixture();
+    const families = draftFamilyOptions(makeVideoRecipe(), catalog);
+    // Pinned profile wins.
+    const pinned = makeVideoRecipe((recipe) => ({
+      ...recipe,
+      selection: {
+        policy: "pinned",
+        providerId: "comfyui",
+        modelName: "comfyui-minimax-h3-configa-ref2va",
+      },
+    }));
+    expect(selectedDraftFamily(pinned, catalog, families)?.id).toBe("minimax-h3-local");
+    // Auto falls back to the first offered family of the modality.
+    expect(selectedDraftFamily(makeVideoRecipe(), catalog, families)?.id).toBe("minimax-h3-local");
+    // No catalog → no family (the trigger keeps its placeholder).
+    expect(selectedDraftFamily(makeVideoRecipe(), [], [])).toBeNull();
+  });
+
+  it("falls back to the raw family slug when the catalog ships no label", () => {
+    expect(composerModelFamilyFallbackLabel("minimax-h3-local")).toBe("minimax h3 local");
+    expect(composerModelFamilyFallbackLabel("acme:acme-video-v2")).toBe("acme acme video v2");
+    const unlabeled = localCatalogFixture().map((entry) => ({ ...entry, familyLabel: "" }));
+    const families = draftFamilyOptions(makeVideoRecipe(), unlabeled);
+    expect(composerModelFamilyLabel(families[0]!)).toBe("minimax h3 local");
+  });
+
+  it("over the shell's visible catalog only ENABLED families reach the dropdown (20260926 可见性规则)", () => {
+    // The raw API response: local ComfyUI disabled, cloud Seedream enabled.
+    const raw = [...localCatalogFixture("unavailable"), ...seedreamCatalogFixture()];
+    const visible = visibleCreationCatalog(raw); // what the shell feeds the composer
+    const imageIds = draftFamilyOptions(IMAGE_RECIPE, visible).map((family) => family.id);
+    expect(imageIds).toEqual(["doubao-seedream-image"]);
+    // A disabled family offers no video route either.
+    expect(draftFamilyOptions(makeVideoRecipe(), visible)).toEqual([]);
   });
 });

@@ -2,13 +2,22 @@ import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { withDisplayTaskModels } from "@/lib/server/taskPresentation";
-import { retryFailedBatch } from "@/lib/server/taskRetry";
+import { deleteTaskBatch, retryFailedBatch } from "@/lib/server/taskRetry";
 import { resolveTaskThumbnails } from "@/lib/server/taskThumbnail";
 import { videoTracks } from "@markartland/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
-const RETRY_BATCH_MAX_IDS = 50;
+const BATCH_ACTIONS_MAX_IDS = 50;
+
+/** Shared request guard for the id-list batch actions (retry_batch / delete_batch). */
+function readBatchTaskIds(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > BATCH_ACTIONS_MAX_IDS) {
+    return null;
+  }
+  const valid = value.filter((id): id is string => typeof id === "string" && id.trim().length > 0);
+  return valid.length === value.length ? valid : null;
+}
 
 export async function GET(_req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
@@ -54,21 +63,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
   const body = (await readJsonBodyOrNull(req)) as { action?: string; taskIds?: unknown };
-  if (body.action === "retry_batch") {
-    const taskIds = body.taskIds;
-    const validTaskIds = Array.isArray(taskIds)
-      ? taskIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
-      : [];
-    if (
-      !Array.isArray(taskIds) ||
-      taskIds.length < 1 ||
-      taskIds.length > RETRY_BATCH_MAX_IDS ||
-      validTaskIds.length !== taskIds.length
-    ) {
-      return NextResponse.json({ error: "invalid_input" }, { status: 400 });
-    }
+  if (body.action === "retry_batch" || body.action === "delete_batch") {
+    const taskIds = readBatchTaskIds(body.taskIds);
+    if (!taskIds) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
     const { db, taskCenter } = serverContext();
-    return NextResponse.json(retryFailedBatch(db, taskCenter, validTaskIds, projectId));
+    if (body.action === "delete_batch") {
+      return NextResponse.json(deleteTaskBatch(taskCenter, taskIds, projectId));
+    }
+    return NextResponse.json(retryFailedBatch(db, taskCenter, taskIds, projectId));
   }
   if (body.action !== "cancel_unfinished") {
     return NextResponse.json({ error: "unsupported_action" }, { status: 400 });

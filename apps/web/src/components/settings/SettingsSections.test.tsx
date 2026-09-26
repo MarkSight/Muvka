@@ -1,17 +1,31 @@
 import { COMMERCE_STRINGS } from "@/lib/i18n/commerce";
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
   queryState: { data: undefined as unknown },
+  setMode: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => ({ api: mocks.api }));
+vi.mock("@/lib/theme/provider", () => ({
+  useTheme: () => ({
+    mode: "dark",
+    resolved: "dark",
+    themeId: "mal-dark",
+    setMode: mocks.setMode,
+    theme: "dark",
+    setTheme: vi.fn(),
+    toggleTheme: vi.fn(),
+  }),
+}));
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
   // Data is handed out per query key: only the "me" query gets the user row.
@@ -43,7 +57,10 @@ function renderSettings(role: "user" | "admin"): string {
 
 beforeEach(() => {
   mocks.queryState.data = undefined;
+  mocks.setMode.mockClear();
 });
+
+afterEach(cleanup);
 
 describe("settings section gating and commerce i18n (D-003)", () => {
   it("keeps every commerce string consistent across en/zh/ja", () => {
@@ -87,6 +104,7 @@ describe("settings section gating and commerce i18n (D-003)", () => {
   it("renders theme choices and every locale inside the General section", () => {
     const html = renderToStaticMarkup(<GeneralSection />);
     expect(html).toContain(DICTIONARIES.zh.theme);
+    expect(html).toContain(DICTIONARIES.zh.themeSystem);
     expect(html).toContain(DICTIONARIES.zh.themeLight);
     expect(html).toContain(DICTIONARIES.zh.themeDark);
     expect(html).toContain(DICTIONARIES.zh.language);
@@ -94,5 +112,27 @@ describe("settings section gating and commerce i18n (D-003)", () => {
     expect(html).toContain("English");
     expect(html).toContain("中文");
     expect(html).toContain("日本語");
+  });
+
+  // T-E01-F03-003 moved here from the account dock (2026-09-26): the three-way
+  // system/dark/light control lives in Settings → 通用 as the single home.
+  it("offers a three-way system/dark/light theme control with the active mode checked", () => {
+    render(<GeneralSection />);
+
+    const radios = screen.getAllByRole("radio");
+    expect(radios).toHaveLength(3);
+
+    const system = screen.getByRole("radio", { name: DICTIONARIES.zh.themeSystem });
+    const dark = screen.getByRole("radio", { name: DICTIONARIES.zh.themeDark });
+    const light = screen.getByRole("radio", { name: DICTIONARIES.zh.themeLight });
+    expect(system).toHaveAttribute("aria-checked", "false");
+    expect(dark).toHaveAttribute("aria-checked", "true");
+    expect(light).toHaveAttribute("aria-checked", "false");
+
+    fireEvent.click(light);
+    expect(mocks.setMode).toHaveBeenCalledWith("light");
+
+    fireEvent.click(system);
+    expect(mocks.setMode).toHaveBeenCalledWith("system");
   });
 });

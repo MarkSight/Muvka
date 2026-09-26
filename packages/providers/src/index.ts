@@ -6,6 +6,7 @@ export * from "./vendorVideo.js";
 export * from "./textBridge.js";
 export * from "./videoPrompt.js";
 export * from "./asyncJob.js";
+export * from "./openaiImage.js";
 export * from "./tts.js";
 export * from "./project.js";
 export * from "./fit.js";

@@ -17,6 +17,7 @@
  * *proposes* fixes; applying them is a user action in the component.
  */
 
+import type { CreationModelCatalogEntry } from "@/lib/creationModelCatalog";
 import {
   type CreationGenerationMode,
   type GenerationAudioOutputPolicy,
@@ -519,7 +520,11 @@ export function newGenerationRequestId(random: () => string = () => crypto.rando
  * comes from props.capability (D-017, "不复制 capability 常量").
  */
 const FALLBACK_IMAGE_ASPECT = "1:1";
-const FALLBACK_IMAGE_RESOLUTION = "1024x1024";
+// 20260926 图片规格对齐即梦: named K tier (matches the server's legacy
+// 1024x1024 snap target) instead of a verbatim pixel string, so a first-paint
+// draft before the first validate round-trip already speaks the 1.5K/2K/4K
+// ladder.
+const FALLBACK_IMAGE_RESOLUTION = "1.5K";
 const FALLBACK_VIDEO_ASPECT = "16:9";
 const FALLBACK_VIDEO_RESOLUTION = "768P";
 const FALLBACK_VIDEO_DURATION_SEC = 5;
@@ -856,6 +861,121 @@ export function selectedModelOption(
   );
 }
 
+/* --- 20260926 模型选择器重设计：家族级选项 ---------------------------------- */
+
+/**
+ * One row of the composer's model dropdown: a whole model *family*
+ * ("MiniMax H3" / "ComfyUI 图像" / "Seedance 2.5"), never a single
+ * capability profile. The recipe still pins a concrete (providerId, modelName)
+ * — a family is resolved to the profile serving the draft's mode by
+ * `applyFamily` in creationCatalogModel — so the trigger never again shows a
+ * raw `comfyui:comfyui-minimax-h3-configa-ref2va:cwf_…` string (20260926
+ * 反馈: 模型一栏只显示一个模型总称).
+ */
+export interface ComposerModelFamilyOption {
+  /** Family id — opaque, also what `applyFamily` takes. */
+  id: string;
+  /** Localized family name (the catalog row's `familyLabel`). */
+  label: string;
+  /** Locale-neutral fallback used when `label` is empty. */
+  fallbackLabel: string;
+  /** Every profile of the family for the draft's modality. */
+  options: ComposerModelOption[];
+}
+
+/**
+ * Locale-independent fallback label for a family whose catalog row carries no
+ * `familyLabel`: named families read as their slug (`minimax-h3-local` →
+ * "minimax h3 local") and a self-registered profile (`providerId:modelName`)
+ * as its provider plus the profile's last slug segment. Never a fake brand.
+ */
+export function composerModelFamilyFallbackLabel(id: string): string {
+  const cleaned = id
+    .replace(/:/g, " ")
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean)
+    .join(" ");
+  return cleaned || id;
+}
+
+/** Applies a family option: the localized label when present, else the fallback. */
+export function composerModelFamilyLabel(family: ComposerModelFamilyOption): string {
+  return family.label.trim() || family.fallbackLabel;
+}
+
+/**
+ * The dropdown's rows: one per family serving the draft's modality, order
+ * preserved from the catalog. Everything a row needs is already resolved by
+ * the caller (the api catalog carries `familyId`/`familyProviderName`, and
+ * `familyLabel` is the localized family name), so this stays a pure
+ * projection the unit tests can drive directly.
+ */
+export function draftFamilyOptions(
+  recipe: GenerationRecipe,
+  catalog: readonly CreationModelCatalogEntry[],
+): ComposerModelFamilyOption[] {
+  const out: ComposerModelFamilyOption[] = [];
+  const byId = new Map<string, ComposerModelFamilyOption>();
+  for (const entry of catalog) {
+    if (entry.capability.modality !== recipe.modality) continue;
+    const option: ComposerModelOption = {
+      providerId: entry.capability.providerId,
+      providerName: entry.familyProviderName,
+      modelName: entry.capability.modelName,
+      name: entry.familyLabel,
+      kind: entry.capability.modality,
+      tier: "user",
+    };
+    const existing = byId.get(entry.familyId);
+    if (existing) {
+      existing.options.push(option);
+      continue;
+    }
+    const family: ComposerModelFamilyOption = {
+      id: entry.familyId,
+      label: entry.familyLabel,
+      fallbackLabel: composerModelFamilyFallbackLabel(entry.familyId),
+      options: [option],
+    };
+    out.push(family);
+    byId.set(entry.familyId, family);
+  }
+  return out;
+}
+
+/**
+ * The family the draft's selection or mode resolves to (the dropdown's checked
+ * row and its trigger label):
+ *   1. the family owning the pinned profile, when it is still offered;
+ *   2. otherwise the first family that can serve the draft's mode;
+ *   3. otherwise the first family of the modality.
+ * Mirrors `familyForRecipe` so the trigger and the menu never disagree.
+ */
+export function selectedDraftFamily(
+  recipe: GenerationRecipe,
+  catalog: readonly CreationModelCatalogEntry[],
+  families: readonly ComposerModelFamilyOption[],
+): ComposerModelFamilyOption | null {
+  const selection = recipe.selection;
+  if (selection.policy === "pinned") {
+    const pinned = families.find((family) =>
+      family.options.some(
+        (option) =>
+          option.providerId === selection.providerId && option.modelName === selection.modelName,
+      ),
+    );
+    if (pinned) return pinned;
+  }
+  const modesOf = (family: ComposerModelFamilyOption): string[] => [
+    ...new Set(
+      catalog
+        .filter((entry) => entry.familyId === family.id)
+        .flatMap((entry) => entry.capability.modes.map((mode) => mode.mode)),
+    ),
+  ];
+  return families.find((family) => modesOf(family).includes(recipe.mode)) ?? families[0] ?? null;
+}
+
 /**
  * Toolbar spec trigger text: `16:9 · 1024x1024 · ×2` (image) or
  * `16:9 · 768P · 6s` (video) — the one-line summary image 3's trigger shows.
@@ -875,6 +995,26 @@ export function composerSpecTriggerLabel(recipe: GenerationRecipe, adaptiveLabel
 export function countChoicesFor(current: number): number[] {
   const base = [1, 2, 3, 4];
   return base.includes(current) ? base : [...base, current].sort((a, b) => a - b);
+}
+
+/**
+ * 20260926 图片规格对齐即梦: quality prefix of the K ladder tiers —
+ * `标清 1.5K` / `高清 2K` / `超清 4K` in the reference panel. Tiers outside
+ * the ladder (768P, 1080p, 1024x1024, …) render verbatim with no prefix.
+ */
+export type ResolutionTierQuality = "standard" | "hd" | "uhd";
+
+export function resolutionTierQuality(resolution: string): ResolutionTierQuality | null {
+  switch (resolution.trim().toLowerCase()) {
+    case "1.5k":
+      return "standard";
+    case "2k":
+      return "hd";
+    case "4k":
+      return "uhd";
+    default:
+      return null;
+  }
 }
 
 /** `1024x1024 → {width: 1024, height: 1024}`; named sizes (768P, auto, 2K) return null. */

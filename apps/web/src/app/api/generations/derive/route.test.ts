@@ -191,7 +191,7 @@ function imageRecipe() {
     mode: "text",
     prompt: { text: "A scenic landscape" },
     inputs: [],
-    output: { image: { count: 1, aspect: "16:9", resolution: "768P", format: "png" } },
+    output: { image: { count: 1, aspect: "16:9", resolution: "2K", format: "png" } },
     controls: { promptEnhancement: false },
     selection: { policy: "auto" },
   };

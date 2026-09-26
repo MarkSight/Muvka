@@ -6,6 +6,7 @@ import { commerceText } from "@/lib/i18n/commerce";
 import { useI18n } from "@/lib/i18n/provider";
 import {
   CONNECTION_KINDS,
+  type ConnectionInputAdvice,
   type ConnectionKind,
   PersonalProviderDefinitionInputSchema,
   buildPersonalProviderDefinition,
@@ -261,16 +262,18 @@ function ConnectionCardRow({
   // a connection that does not exist yet.
   const test = useMutation({
     mutationFn: () =>
-      api<{ status: { state: "connected" | "disconnected" | "unknown"; detail: string } }>(
-        `${apiBase}/${card.id}/test`,
-        { method: "POST" },
-      ),
+      api<{
+        status: { state: "connected" | "disconnected" | "unknown"; detail: string };
+        inputAdvice?: ConnectionInputAdvice[];
+      }>(`${apiBase}/${card.id}/test`, { method: "POST" }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["connections-classified", "user"] });
       queryClient.invalidateQueries({ queryKey: ["connections"] });
     },
   });
   const [credentialsDirty, setCredentialsDirty] = useState(false);
+  /** Set by ConnectionCredentialsForm so a test advice can pre-fill the fix. */
+  const applyAdviceRef = useRef<((advice: ConnectionInputAdvice) => void) | null>(null);
 
   const remove = useMutation({
     mutationFn: async () => {
@@ -401,6 +404,7 @@ function ConnectionCardRow({
               <ConnectionCredentialsForm
                 card={card}
                 onDirtyChange={setCredentialsDirty}
+                applyRef={applyAdviceRef}
                 trailing={
                   // Model DISCOVERY stays a built-in affordance: a preset
                   // ships with a real vendor endpoint that lists models,
@@ -468,9 +472,30 @@ function ConnectionCardRow({
                   : test.data.status.state === "disconnected"
                     ? t.connectionsNotConnected
                     : t.connectionsTestUnknown}
-                {test.data.status.detail ? ` · ${test.data.status.detail}` : ""}
               </p>
             )}
+            {test.data?.inputAdvice?.map((advice) => (
+              <div
+                key={`${advice.key}-${advice.reason}`}
+                className="rounded-lg border border-status-warning-border bg-status-warning-soft px-2.5 py-1.5 text-xs text-status-warning-fg"
+              >
+                <span className="font-medium">{advice.key}</span>
+                {" · "}
+                {advice.message}
+                {advice.suggestion ? (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      className="underline underline-offset-2"
+                      onClick={() => applyAdviceRef.current?.(advice)}
+                    >
+                      {t.connectionsAdviceApply} {advice.suggestion}
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            ))}
             {test.isError && (
               <p className="rounded-lg border border-status-danger-border bg-status-danger-soft px-2.5 py-1.5 text-xs text-status-danger-fg">
                 {t.connectionsTestFailed}
@@ -559,6 +584,7 @@ function ConnectionCredentialsForm({
   card,
   trailing,
   onDirtyChange,
+  applyRef,
 }: {
   card: ConnectionCard;
   /** Rendered right after 保存连接 — 测试连接 / 拉取模型. */
@@ -569,6 +595,12 @@ function ConnectionCredentialsForm({
    * instead of returning a verdict for a connection that does not exist.
    */
   onDirtyChange?: (dirty: boolean) => void;
+  /**
+   * Lets a test-verdict advice (e.g. "your base URL already contains the
+   * submit path — use this") write the corrected value into the form, so the
+   * user can review and save it rather than retyping a URL by hand.
+   */
+  applyRef?: React.MutableRefObject<((advice: ConnectionInputAdvice) => void) | null>;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -587,6 +619,22 @@ function ConnectionCredentialsForm({
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
+
+  // Expose the advice applier to the card. Only fields this form actually
+  // renders are writable: a `fixed` input (a cloud vendor's official base URL)
+  // is definition-owned and has no field, so an advice about it is shown but
+  // never auto-applied.
+  useEffect(() => {
+    if (!applyRef) return;
+    applyRef.current = (advice) => {
+      const target = advice.suggestion ? advice.key : null;
+      if (!target || !editableInputs.some((input) => input.key === target)) return;
+      setValues((current) => ({ ...current, [target]: advice.suggestion as string }));
+    };
+    return () => {
+      applyRef.current = null;
+    };
+  }, [applyRef, editableInputs]);
 
   const save = useMutation({
     mutationFn: (inputValues: Record<string, string>) =>

@@ -4,9 +4,11 @@ import {
   sortCatalog,
 } from "@/lib/creationModelCatalog";
 import { enabledProviderConfigsForOwner } from "@/lib/server/providerConfigResolution";
+import { findVisibleProviderDefinition } from "@/lib/server/providerDefinitions";
 import type { MarkArtLandDb } from "@markartland/db";
 import {
   COMFYUI_LOCAL_GENERATION_PROFILES,
+  DOUBAO_SEEDREAM_GENERATION_PROFILES,
   type GenerationProviderAvailabilityInput,
 } from "@markartland/providers";
 import {
@@ -25,6 +27,12 @@ import {
  * 2026-09-24: this round connects the local MiniMax H3 ComfyUI deployment
  * (Config A I2V + Ref2VA workflows) and the local ComfyUI image workflow.
  *
+ * 2026-09-26: the cloud image extension connects the Ark Seedream models —
+ * the same `doubao-seedream` builtin the legacy project pages already dispatch
+ * through `dispatchJob` (openai_image synchronous surface). Availability is
+ * resolved per user below, the catalog labels/defaults live in
+ * lib/creationModelCatalog.ts, and the composer needs no change.
+ *
  * Cloud extension point: the vendor profiles already exist in
  * @markartland/providers and the creation worker already has their transports
  * (`CREATION_VIDEO_TRANSPORT_BY_PROVIDER`: hailuo-minimax → minimax_video,
@@ -33,7 +41,9 @@ import {
  * — availability is resolved per user below, the catalog labels/defaults live
  * in lib/creationModelCatalog.ts, and the composer needs no change.
  */
-const CREATION_CLOUD_PROFILE_EXTENSIONS: readonly GenerationCapabilityProfile[] = [];
+const CREATION_CLOUD_PROFILE_EXTENSIONS: readonly GenerationCapabilityProfile[] = [
+  ...DOUBAO_SEEDREAM_GENERATION_PROFILES,
+];
 
 export const CREATION_GENERATION_PROFILE_REGISTRY: readonly GenerationCapabilityProfile[] = [
   ...COMFYUI_LOCAL_GENERATION_PROFILES,
@@ -66,6 +76,11 @@ export function resolveCreationAvailability(
  * The composer's model catalog: every registry profile's UI projection plus
  * its family, deployment badge, per-user availability and recommended
  * defaults. Read-only; never probes providers.
+ *
+ * Each row carries the family's display label (and the backing provider's
+ * name) so the composer's model dropdown renders ONE row per family
+ * ("MiniMax H3", "ComfyUI 图像", "Seedance 2.5") instead of one row per raw
+ * profile id (20260926 反馈).
  */
 export function buildCreationModelCatalog(
   db: MarkArtLandDb,
@@ -77,10 +92,16 @@ export function buildCreationModelCatalog(
   return sortCatalog(
     CREATION_GENERATION_PROFILE_REGISTRY.map((profile) => {
       const capability = projectGenerationCapabilityForUi(profile);
-      const family = creationModelFamilyFor(capability);
+      // A provider the user registered themselves is "visible" to them only;
+      // an unknown id falls back to the raw id, never to a foreign name.
+      const providerName =
+        findVisibleProviderDefinition(db, userId, profile.providerId)?.name ?? profile.providerId;
+      const family = creationModelFamilyFor(capability, providerName);
       return {
         capability,
         familyId: family.id,
+        familyLabel: family.label,
+        familyProviderName: providerName,
         deployment: family.deployment,
         availability: availability.get(profile.providerId) ?? "unavailable",
         rank: family.rank,

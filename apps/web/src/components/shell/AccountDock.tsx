@@ -3,28 +3,16 @@
 import { AdminPreview } from "@/components/AdminPreview";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { clearCurrentUserCache, useCurrentUser } from "@/lib/client/currentUser";
-import { LOCALES, type Locale } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
-import { useTheme } from "@/lib/theme/provider";
-import type { ThemeMode } from "@/lib/theme/themes";
 import { useQueryClient } from "@tanstack/react-query";
-import { LogOut, Monitor, Moon, Settings, Sun } from "lucide-react";
+import { LogOut, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-
-type ThemeModeLabelKey = "themeSystem" | "themeDark" | "themeLight";
-
-const THEME_MODE_OPTIONS: { mode: ThemeMode; icon: typeof Sun; labelKey: ThemeModeLabelKey }[] = [
-  { mode: "system", icon: Monitor, labelKey: "themeSystem" },
-  { mode: "dark", icon: Moon, labelKey: "themeDark" },
-  { mode: "light", icon: Sun, labelKey: "themeLight" },
-];
 
 export function AccountDock({ projectId }: { projectId?: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { t, locale, setLocale } = useI18n();
-  const { mode, setMode } = useTheme();
+  const { t } = useI18n();
   const { data: userData, isLoading, isError } = useCurrentUser();
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -150,61 +138,10 @@ export function AccountDock({ projectId }: { projectId?: string }) {
 
             <AdminPreview />
 
-            {/* 2026-09-25: restored — language switch + theme mode,
-                the same standalone row this dock always had, at the same
-                level as Settings/Logout. A native <select> and the theme
-                radiogroup aren't valid `menuitem` content, so they stay
-                outside the `role="menu"` block below (D-014/axe), same
-                treatment as AdminPreview. */}
-            <div className="border-b border-line px-2 py-1.5">
-              <label className="flex items-center gap-2 px-1 text-sm text-fg-muted">
-                <span>{t.language}</span>
-                <select
-                  className="input ml-auto py-0.5 text-xs"
-                  value={locale}
-                  onChange={(e) => setLocale(e.target.value as Locale)}
-                  aria-label={t.language}
-                >
-                  {LOCALES.map((l) => (
-                    <option key={l.value} value={l.value}>
-                      {l.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            {/* Theme mode: 系统/深色/浅色 three-way segmented control (T-E01-F03-003). */}
-            <div className="border-b border-line px-2 py-1.5">
-              <div className="flex items-center gap-2 px-1 text-sm text-fg-muted">
-                <span>{t.theme}</span>
-                <div
-                  role="radiogroup"
-                  aria-label={t.theme}
-                  className="ml-auto flex items-center gap-0.5 rounded-full bg-chip p-0.5"
-                >
-                  {THEME_MODE_OPTIONS.map(({ mode: optionMode, icon: Icon, labelKey }) => (
-                    <button
-                      key={optionMode}
-                      type="button"
-                      // biome-ignore lint/a11y/useSemanticElements: icon-only pills in an ARIA radiogroup inside the account menu; native radio inputs cannot render this way.
-                      role="radio"
-                      aria-checked={mode === optionMode}
-                      aria-label={t[labelKey]}
-                      title={t[labelKey]}
-                      className={`flex h-6 w-6 items-center justify-center rounded-full ${
-                        mode === optionMode
-                          ? "bg-raised text-fg-heading"
-                          : "text-fg-muted hover:text-fg"
-                      }`}
-                      onClick={() => setMode(optionMode)}
-                    >
-                      <Icon size={13} aria-hidden="true" />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
+            {/* Language and theme intentionally live in Settings → 通用 only
+                (GeneralSection is their single home, by design); the dock menu
+                stays short — see the 2026-09-26 decision that reverted the
+                visual-spec-wave restoration of these rows here. */}
 
             <div role="menu" aria-label={t.accountMenu}>
               <button

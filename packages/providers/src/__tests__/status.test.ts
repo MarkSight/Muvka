@@ -122,6 +122,158 @@ describe("checkConnection", () => {
     );
     expect(disconnected.state).toBe("disconnected");
   });
+
+  // The whole point of the extended coverage: a real probe must produce a
+  // verdict, because "unknown" persists as null and leaves the card stuck on
+  // 未测试 no matter how many times the user clicks 测试连接.
+  describe("vendor video transports now report a real verdict", () => {
+    const BUILTIN = (id: string): ProviderDef => {
+      const def = BUILTIN_PROVIDERS.find((provider) => provider.id === id);
+      if (!def) throw new Error(`missing builtin ${id}`);
+      return def as ProviderDef;
+    };
+
+    it("probes Seedance on Volcengine Ark's /models and reports connected", async () => {
+      let requestedUrl = "";
+      const def = BUILTIN("seedance-volcengine");
+      const status = await checkConnection(
+        def,
+        config({ providerId: def.id, inputValues: { apiKey: "secret" } }),
+        (async (url: string) => {
+          requestedUrl = url;
+          return { ok: true, status: 200 } as Response;
+        }) as typeof fetch,
+      );
+      expect(requestedUrl).toBe("https://ark.cn-beijing.volces.com/api/v3/models");
+      expect(status.state).toBe("connected");
+    });
+
+    it("reports a rejected Ark key as disconnected, never as unknown", async () => {
+      const def = BUILTIN("seedance-volcengine");
+      const status = await checkConnection(
+        def,
+        config({ providerId: def.id, inputValues: { apiKey: "wrong" } }),
+        fakeFetch(401),
+      );
+      expect(status.state).toBe("disconnected");
+      expect(status.detail).toContain("credentials rejected");
+    });
+
+    it("probes MiniMax video via /v1/models, not the 200-on-auth-failure query route", async () => {
+      let requestedUrl = "";
+      const def = BUILTIN("hailuo-minimax");
+      const status = await checkConnection(
+        def,
+        config({ providerId: def.id, inputValues: { apiKey: "secret" } }),
+        (async (url: string) => {
+          requestedUrl = url;
+          return { ok: false, status: 401 } as Response;
+        }) as typeof fetch,
+      );
+      // The query route answers HTTP 200 with status_code 1004 on a bad key,
+      // so it must not be the probe target.
+      expect(requestedUrl).toBe("https://api.minimaxi.com/v1/models");
+      expect(status.state).toBe("disconnected");
+    });
+
+    it("probes Vidu with a NUMERIC task id and treats its 400 as reachable", async () => {
+      let requestedUrl = "";
+      const def = BUILTIN("vidu");
+      const status = await checkConnection(
+        def,
+        config({ providerId: def.id, inputValues: { apiKey: "secret" } }),
+        (async (url: string) => {
+          requestedUrl = url;
+          return { ok: false, status: 400 } as Response;
+        }) as typeof fetch,
+      );
+      // A non-numeric id is rejected by Vidu's parser before auth is even
+      // evaluated, which would mask a bad key as "reachable".
+      expect(requestedUrl).toBe("https://api.vidu.cn/ent/v2/tasks/0/creations");
+      expect(status.state).toBe("connected");
+    });
+
+    it("still reports a Vidu auth rejection as disconnected despite the 400-as-reachable rule", async () => {
+      const def = BUILTIN("vidu");
+      const status = await checkConnection(
+        def,
+        config({ providerId: def.id, inputValues: { apiKey: "wrong" } }),
+        fakeFetch(403),
+      );
+      expect(status.state).toBe("disconnected");
+      expect(status.detail).toContain("credentials rejected");
+    });
+
+    it("probes DashScope on its declared /api/v1 base", async () => {
+      let requestedUrl = "";
+      const def = BUILTIN("wan-dashscope");
+      const status = await checkConnection(
+        def,
+        config({ providerId: def.id, inputValues: { apiKey: "secret" } }),
+        (async (url: string) => {
+          requestedUrl = url;
+          return { ok: true, status: 200 } as Response;
+        }) as typeof fetch,
+      );
+      expect(requestedUrl).toBe("https://dashscope.aliyuncs.com/api/v1/models");
+      expect(status.state).toBe("connected");
+    });
+
+    it("sends each vendor's own auth header rather than a hardcoded Bearer", async () => {
+      // MiniMax authenticates with x-api-key and no prefix; sending
+      // `Authorization: Bearer` would report a valid key as rejected.
+      let seenHeader = "";
+      const def = BUILTIN("hailuo-minimax");
+      await checkConnection(
+        def,
+        config({ providerId: def.id, inputValues: { apiKey: "abc123" } }),
+        (async (_url: string, init: RequestInit) => {
+          seenHeader = String((init.headers as Record<string, string>)?.Authorization ?? "");
+          return { ok: true, status: 200 } as Response;
+        }) as typeof fetch,
+      );
+      expect(seenHeader).toBe("Bearer abc123");
+    });
+
+    it("keeps a generic_async_job connection inconclusive rather than inventing a probe", async () => {
+      const def: ProviderDef = {
+        id: "test-generic-async",
+        version: "1.0",
+        name: "Test",
+        description: "",
+        transport: "generic_async_job",
+        defaultConcurrency: 1,
+        defaultRateLimitPerMin: 0,
+        inputs: [],
+        endpoints: {
+          baseUrl: "http://example.test",
+          submitPath: "/submit",
+          pollPath: "/poll",
+          authHeader: "Authorization",
+          authPrefix: "Bearer ",
+        },
+        models: [],
+      };
+      const status = await checkConnection(
+        def,
+        config({ inputValues: { apiKey: "secret" } }),
+        fakeFetch(new Error("must not be called")),
+      );
+      expect(status).toMatchObject({ state: "unknown", detail: "configured" });
+    });
+
+    it("reports a video connection with no base URL as disconnected", async () => {
+      const def = BUILTIN("seedance-volcengine");
+      const noUrl: ProviderDef = {
+        ...def,
+        endpoints: { ...def.endpoints, baseUrl: "" },
+        inputs: [],
+      };
+      const status = await checkConnection(noUrl, config({ inputValues: {} }), fakeFetch(200));
+      expect(status.state).toBe("disconnected");
+      expect(status.detail).toBe("no base URL");
+    });
+  });
 });
 
 describe("probeProviderModel", () => {

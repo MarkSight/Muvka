@@ -38,12 +38,14 @@ import { ErrorPage } from "@/components/ErrorPage";
 import { GenerationComposer } from "@/components/generation/GenerationComposer";
 import {
   addReferences,
+  applyFamily,
   capabilityForRecipe,
   modesForModality,
   recommendedRecipe,
   reconcileWithCatalog,
 } from "@/components/generation/creationCatalogModel";
 import {
+  type ComposerReferenceOption,
   initialGenerationRecipe,
   isPristineDraft,
   withRecipeInputs,
@@ -78,6 +80,7 @@ import { clearCurrentUserCache, currentUserQueryOptions } from "@/lib/client/cur
 import { type DeriveOperation, createDerivation } from "@/lib/client/generationDeriveClient";
 import { projectSummariesQueryOptions, projectTypeDisplayName } from "@/lib/client/projects";
 import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
+import { visibleCreationCatalog } from "@/lib/creationModelCatalog";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
@@ -125,6 +128,7 @@ import {
   mergeAssetPage,
   pickerAssetsUrl,
   pickerSelectionsFromRecipe,
+  toComposerReferenceOption,
 } from "./assetPickerModel";
 import { findAssetVersionById } from "./creationAssetInspectorModel";
 import {
@@ -311,7 +315,6 @@ export function CreationHomeShell({
     enabled: !!me.data?.user,
     staleTime: 60_000,
   });
-  const catalog = catalogQuery.data ?? (catalogQuery.isError ? [] : null);
   /** Owner of the persisted last-opened-thread key (refresh restore, D-005). */
   const meUserId = me.data?.user?.id ?? null;
 
@@ -453,6 +456,10 @@ export function CreationHomeShell({
       ),
     [assetsQuery.data],
   );
+  // The @ menu and the picker read the SAME loaded page (20260926 fix): the
+  // composer previously received no `referenceOptions` at all, so the toolbar
+  // @ menu always claimed 还没有可引用的素材 even with a full private library.
+  const referenceOptions = useMemo(() => pickerItems.map(toComposerReferenceOption), [pickerItems]);
 
   // The inspector inspects whichever version the picker or the timeline
   // selected; it resolves through the loaded asset pages.
@@ -585,8 +592,15 @@ export function CreationHomeShell({
    * thread-selection event without intercepting it; internal state is
    * always updated regardless.
    */
+  // 20260926 可见性规则: the composer only ever sees ENABLED connections —
+  // the API still reports every registry family with its availability, the
+  // shell strips the disabled ones here so the dropdown, the boot defaults,
+  // the reconcile path and the capability projection all agree.
   /** A new draft starts from the catalog recommendation when it is loaded. */
-  const catalogModels = catalogQuery.data;
+  const catalogModels = useMemo(
+    () => (catalogQuery.data ? visibleCreationCatalog(catalogQuery.data) : undefined),
+    [catalogQuery.data],
+  );
   const freshDraft = useCallback(
     (modality: GenerationRecipe["modality"] = "video", base?: GenerationRecipe) =>
       catalogModels && catalogModels.length > 0
@@ -908,9 +922,38 @@ export function CreationHomeShell({
     [catalogModels],
   );
 
+  /**
+   * 20260926 模型选择器重设计: the composer's model dropdown offers ONE row per
+   * model family; applying one re-pins the profile that serves the draft's
+   * current mode and conforms the output spec to it (D-009: the mode, prompt
+   * and references are never touched).
+   */
+  const handleModelFamilySelect = useCallback(
+    (familyId: string) => {
+      if (!catalogModels || catalogModels.length === 0) return;
+      setDraftRecipe((current) => applyFamily(catalogModels, current, familyId));
+    },
+    [catalogModels],
+  );
+
   const handleAddToReferences = useCallback(
     (asset: AssetPickerItem, role: GenerationInputRole) => {
       addDraftReferences([{ id: asset.id, mediaType: asset.mediaType }], role);
+    },
+    [addDraftReferences],
+  );
+
+  /**
+   * 20260926 fix: the composer's @ menu picks an asset and the shell owns the
+   * role inference (D-012) — no explicit role means the picker's own
+   * media-kind default. Same `addDraftReferences` path the drawer picker uses.
+   */
+  const handleAddReferenceFromComposer = useCallback(
+    (asset: ComposerReferenceOption) => {
+      addDraftReferences(
+        [{ id: asset.id, mediaType: asset.mediaType }],
+        inferReferenceRole(asset.mediaKind),
+      );
     },
     [addDraftReferences],
   );
@@ -1289,6 +1332,10 @@ export function CreationHomeShell({
             onSubmit={submitDraft}
             onUpload={handleUploadFiles}
             uploadPending={uploadPending}
+            catalogFamilies={catalogModels ?? []}
+            onSelectModelFamily={handleModelFamilySelect}
+            referenceOptions={referenceOptions}
+            onAddReference={handleAddReferenceFromComposer}
           />
         }
         scopeShelf={

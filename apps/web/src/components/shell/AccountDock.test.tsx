@@ -44,26 +44,8 @@ vi.mock("@/lib/i18n/provider", () => ({
       admin: "Admin",
       member: "Member",
       previewMode: "preview",
-      theme: "Theme",
-      themeLight: "Light",
-      themeDark: "Dark",
-      themeSystem: "System",
-      language: "Language",
     },
     setLocale: mockSetLocale,
-  }),
-}));
-
-const mockSetMode = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/theme/provider", () => ({
-  useTheme: () => ({
-    mode: "dark",
-    resolved: "dark",
-    themeId: "mal-dark",
-    setMode: mockSetMode,
-    theme: "dark",
-    setTheme: vi.fn(),
-    toggleTheme: vi.fn(),
   }),
 }));
 
@@ -241,37 +223,17 @@ describe("AccountDock", () => {
       expect(screen.getByText("Settings")).toBeInTheDocument();
     });
 
-    it("offers theme and language controls as their own row, same level as Settings (2026-09-25)", () => {
+    // GeneralSection (Settings → 通用) is the single home for language and
+    // theme (2026-09-26 decision, reverting the 2026-09-25 wave restoration):
+    // the dock menu must not offer them again.
+    it("keeps language and theme out of the dock menu (single home: Settings)", () => {
       mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
       render(<AccountDock />);
 
       fireEvent.click(screen.getByRole("button", { name: /account/i }));
 
-      expect(screen.getByRole("combobox", { name: /language/i })).toBeInTheDocument();
-      expect(screen.getByRole("radiogroup", { name: /theme/i })).toBeInTheDocument();
-    });
-
-    it("offers a three-way system/dark/light theme control with the active mode checked (T-E01-F03-003)", () => {
-      mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
-      render(<AccountDock />);
-
-      fireEvent.click(screen.getByRole("button", { name: /account/i }));
-
-      const radios = screen.getAllByRole("radio");
-      expect(radios).toHaveLength(3);
-
-      const system = screen.getByRole("radio", { name: "System" });
-      const dark = screen.getByRole("radio", { name: "Dark" });
-      const light = screen.getByRole("radio", { name: "Light" });
-      expect(system).toHaveAttribute("aria-checked", "false");
-      expect(dark).toHaveAttribute("aria-checked", "true");
-      expect(light).toHaveAttribute("aria-checked", "false");
-
-      fireEvent.click(light);
-      expect(mockSetMode).toHaveBeenCalledWith("light");
-
-      fireEvent.click(system);
-      expect(mockSetMode).toHaveBeenCalledWith("system");
+      expect(screen.queryByRole("combobox", { name: /language/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("radiogroup", { name: /theme/i })).not.toBeInTheDocument();
     });
 
     it("closes menu on second trigger click", () => {

@@ -1813,7 +1813,10 @@ function ChatInput({
       data-agent-chat-form
       ref={formRef}
       onSubmit={onSubmit}
-      className="relative space-y-1.5 border-t border-edge p-2"
+      // Bottom padding keeps the controls row clear of the floating workspace
+      // support pill (fixed bottom-3 right-3, ~3.25rem tall) that overlaps the
+      // panel's bottom-right corner.
+      className="relative space-y-1.5 border-t border-edge px-2 pt-2 pb-16"
     >
       {matches.length > 0 && (
         <div className="panel-popover absolute bottom-full left-2 right-2 z-menu mb-1 overflow-hidden p-0">

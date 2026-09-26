@@ -30,11 +30,23 @@ describe("project production options", () => {
     expect(resolutionShortEdge("768P")).toBe(768);
     expect(resolutionShortEdge("2K")).toBe(1440);
     expect(resolutionShortEdge("1k")).toBe(1024);
+    expect(resolutionShortEdge("1.5K")).toBe(1080);
+    expect(resolutionShortEdge("4K")).toBe(2160);
     expect(resolutionShortEdge("1024x1536")).toBe(1024);
     expect(resolutionShortEdge("auto")).toBe(720);
     expect(resolutionShortEdge(null)).toBe(720);
     expect(calculateVideoDimensions("9:16", "768P")).toEqual({ width: 768, height: 1365 });
     expect(calculateVideoDimensions("1:1", "1K")).toEqual({ width: 1024, height: 1024 });
+  });
+
+  it("derives the 即梦 reference sizes from the K ladder (20260926 图片规格对齐)", () => {
+    // Reference panel: 16:9 + 高清 2K → W 2560 × H 1440.
+    expect(calculateVideoDimensions("16:9", "2K")).toEqual({ width: 2560, height: 1440 });
+    expect(calculateVideoDimensions("16:9", "1.5K")).toEqual({ width: 1920, height: 1080 });
+    expect(calculateVideoDimensions("16:9", "4K")).toEqual({ width: 3840, height: 2160 });
+    expect(calculateVideoDimensions("1:1", "1.5K")).toEqual({ width: 1080, height: 1080 });
+    expect(calculateVideoDimensions("2:3", "2K")).toEqual({ width: 1440, height: 2160 });
+    expect(calculateVideoDimensions("3:2", "2K")).toEqual({ width: 2160, height: 1440 });
   });
 
   it("snaps both dimensions down to a provider multiple when requested", () => {

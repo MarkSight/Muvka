@@ -660,6 +660,73 @@ export const BUILTIN_PROVIDERS = [
     ],
   },
   {
+    // Doubao Seedream / SeedEdit image generation on Volcengine Ark — the
+    // "豆包图片" model family. Shares Ark's credential and `/api/v3` host with
+    // the Seedance video provider above, but a DIFFERENT request shape:
+    // `/images/generations` is SYNCHRONOUS (it answers 200 with `data[0].url`
+    // and never mints a job id), which is why this is `openai_image` and not
+    // `generic_async_job` — a submit/poll transport pointed at this endpoint
+    // always dies with "Submit response missing job id".
+    //
+    // `officialBaseUrlInput` pins the host: `/api/v3` is the documented API
+    // base, and the commonly-mistyped `/api/plan/v3` (the Agent Plan console
+    // path) is NOT an API route and answers 404.
+    id: "doubao-seedream",
+    version: "1.0",
+    defaultConcurrency: 3,
+    defaultRateLimitPerMin: 0,
+    name: "Doubao Image (Volcengine Ark)",
+    description: "ByteDance Doubao Seedream/SeedEdit image generation via Volcengine Ark.",
+    transport: "openai_image",
+    inputs: [apiKeyInput, officialBaseUrlInput("https://ark.cn-beijing.volces.com/api/v3")],
+    endpoints: {
+      baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+      submitPath: "/images/generations",
+      pollPath: "",
+      authHeader: "Authorization",
+      authPrefix: "Bearer ",
+    },
+    models: [
+      {
+        kind: "image",
+        name: "Seedream 5.0 Pro",
+        modelName: "doubao-seedream-5-0-pro-260628",
+        modes: ["text", "single_image", "multi_reference"],
+        aspectRatios: ["1K", "2K", "4K"],
+      },
+      {
+        kind: "image",
+        name: "Seedream 5.0",
+        modelName: "doubao-seedream-5-0-260128",
+        modes: ["text", "single_image", "multi_reference"],
+        aspectRatios: ["1K", "2K", "4K"],
+      },
+      {
+        kind: "image",
+        name: "Seedream 5.0 Flash",
+        modelName: "doubao-seedream-5-0-flash-260915",
+        modes: ["text", "single_image", "multi_reference"],
+        aspectRatios: ["1K", "2K"],
+      },
+      {
+        kind: "image",
+        name: "Seedream 4.5",
+        modelName: "doubao-seedream-4-5-251128",
+        modes: ["text", "single_image", "multi_reference"],
+        aspectRatios: ["1K", "2K", "4K"],
+      },
+      {
+        // Verified live: this is the model that actually answered a real
+        // generation while 4.5 was flagged `Retiring` in the model listing.
+        kind: "image",
+        name: "Seedream 4.0",
+        modelName: "doubao-seedream-4-0-250828",
+        modes: ["text", "single_image", "multi_reference"],
+        aspectRatios: ["1K", "2K", "4K"],
+      },
+    ],
+  },
+  {
     // Hailuo (MiniMax) — Bearer auth; submit → query → files/retrieve for URL.
     id: "hailuo-minimax",
     version: "1.0",

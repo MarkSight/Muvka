@@ -72,6 +72,38 @@ export function retryFailedBatch(
   return { retried, skipped };
 }
 
+/**
+ * Remove a batch of settled task rows from the queue history. `remove` already
+ * refuses pending/running rows and rows owned by another project, so a task that
+ * moved on between selection and this call is skipped instead of deleted.
+ */
+export function deleteTaskBatch(
+  taskCenter: TaskCenter,
+  taskIds: string[],
+  projectId: string,
+): {
+  deleted: string[];
+  skipped: { id: string; reason: "not_found" | "not_deletable_at_delete_time" }[];
+} {
+  const deleted: string[] = [];
+  const skipped: { id: string; reason: "not_found" | "not_deletable_at_delete_time" }[] = [];
+
+  for (const id of taskIds) {
+    const task = taskCenter.get(id);
+    if (!task || task.projectId !== projectId) {
+      skipped.push({ id, reason: "not_found" });
+      continue;
+    }
+    if (taskCenter.remove(id, projectId)) {
+      deleted.push(id);
+    } else {
+      skipped.push({ id, reason: "not_deletable_at_delete_time" });
+    }
+  }
+
+  return { deleted, skipped };
+}
+
 function taskModelKind(task: TaskRow) {
   return modelKindForTask({
     type: task.type,

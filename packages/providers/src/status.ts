@@ -23,10 +23,25 @@ export function storedTestOkForState(state: ConnectionState): boolean | null {
 }
 
 /**
- * Cheap reachability probe per transport. Local servers (LM Studio, ComfyUI)
- * get a real HTTP ping; remote API providers report "unknown" rather than
- * burning quota — a configured key is treated as good enough for the
- * indicator until a real call proves otherwise.
+ * A task id that no real vendor job can collide with, for read-only probes.
+ * Strictly NUMERIC: Vidu parses the id with `strconv.ParseInt` in its request
+ * middleware, so a non-numeric sentinel is rejected as a body parse error
+ * (400 CODEC) before the credential is ever evaluated — which would hide a bad
+ * key behind a "reachable" verdict. `0` can never name a real task (ids start
+ * at 1) and satisfies every vendor's numeric contract.
+ */
+const PROBE_SENTINEL_TASK_ID = "0";
+
+/**
+ * Cheap reachability probe per transport.
+ *
+ * Where the vendor exposes a read-only endpoint on the generation host, the
+ * probe is a REAL request: it proves the host resolves, the credential is
+ * accepted, and — crucially for the settings card — produces a verdict
+ * (`connected` / `disconnected`) instead of an inconclusive "unknown".
+ * Only transports with no such endpoint fall back to the configured-key
+ * guess, which deliberately persists as "no verdict" (see
+ * `storedTestOkForState`).
  */
 export async function checkConnection(
   def: ProviderDef,
@@ -41,15 +56,50 @@ export async function checkConnection(
   const base = { providerId: def.id, providerName: def.name };
   const baseUrl = providerBaseUrl(def, config);
 
-  async function ping(url: string, headers?: Record<string, string>): Promise<ConnectionStatus> {
+  /**
+   * Build the auth header from the definition's own contract — vendors differ
+   * (Ark/Vidu use `Authorization` with a `Bearer `/`Token ` prefix, MiniMax
+   * uses `x-api-key` with none). Hard-coding `Authorization: Bearer` would
+   * report a perfectly valid MiniMax key as rejected.
+   */
+  function authHeaders(): Record<string, string> | undefined {
+    const apiKey = config.inputValues.apiKey?.replace(/^Bearer\s+/i, "").trim();
+    if (!apiKey) return undefined;
+    const header = def.endpoints.authHeader || "Authorization";
+    const prefix = def.endpoints.authPrefix ?? "Bearer ";
+    return { [header]: `${prefix}${apiKey}` };
+  }
+
+  async function ping(
+    url: string,
+    headers?: Record<string, string>,
+    options: { treatAsReachable?: boolean } = {},
+  ): Promise<ConnectionStatus> {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       const res = await fetchImpl(url, { headers, signal: controller.signal });
       clearTimeout(timer);
-      return res.ok
-        ? { ...base, state: "connected", detail: `${res.status}` }
-        : { ...base, state: "disconnected", detail: `HTTP ${res.status}` };
+      if (res.ok) return { ...base, state: "connected", detail: `${res.status}` };
+      // 401/403 means the host answered and REJECTED the credential — a
+      // genuine, actionable failure, not an unreachable server. This is
+      // checked BEFORE the reachable-anyway fallback, because a rejected key
+      // must never be reported as a working connection.
+      if (res.status === 401 || res.status === 403) {
+        return {
+          ...base,
+          state: "disconnected",
+          detail: `credentials rejected (HTTP ${res.status})`,
+        };
+      }
+      // Some read paths answer 4xx for "no such task" on a perfectly good
+      // credential (a probe can never name a REAL task, so this is the
+      // expected answer). The host resolved and did not reject the key, which
+      // is exactly what the indicator needs to know.
+      if (options.treatAsReachable) {
+        return { ...base, state: "connected", detail: `reachable (HTTP ${res.status})` };
+      }
+      return { ...base, state: "disconnected", detail: `HTTP ${res.status}` };
     } catch (err) {
       return {
         ...base,
@@ -62,10 +112,7 @@ export async function checkConnection(
   switch (def.transport) {
     case "openai_compatible": {
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
-      const headers = config.inputValues.apiKey
-        ? { Authorization: `Bearer ${config.inputValues.apiKey}` }
-        : undefined;
-      return ping(`${baseUrl}/models`, headers);
+      return ping(`${baseUrl}/models`, authHeaders());
     }
     case "comfyui": {
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
@@ -79,13 +126,67 @@ export async function checkConnection(
       // Unlike openai_compatible, this transport's baseUrl input excludes
       // /v1 (endpoints.submitPath carries it: "/v1/audio/speech").
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
-      const headers = config.inputValues.apiKey
-        ? { Authorization: `Bearer ${config.inputValues.apiKey}` }
-        : undefined;
-      return ping(`${baseUrl}/v1/models`, headers);
+      return ping(`${baseUrl}/v1/models`, authHeaders());
+    }
+    case "seedance_ark": {
+      // Volcengine Ark serves an OpenAI-compatible /models listing on the
+      // very same /api/v3 base the generation path uses. Verified live: 401
+      // unauthenticated, never 404 — so 200 proves the key is accepted.
+      if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
+      return ping(`${baseUrl}/models`, authHeaders());
+    }
+    case "dashscope_video": {
+      // The declared baseUrl is already `…/api/v1` (the generation surface),
+      // and DashScope answers 401 InvalidApiKey there unauthenticated —
+      // verified live. No /compatible-mode hop is needed.
+      if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
+      return ping(`${baseUrl}/models`, authHeaders());
+    }
+    case "vidu_video": {
+      // Vidu's read path is `GET {baseUrl}/tasks/{id}/creations` and its id is
+      // strictly numeric — a non-numeric sentinel fails body parsing with a
+      // 400 before auth is even evaluated, which would mask a bad key. Use a
+      // numeric sentinel. Verified live: an unknown id answers 400, a good
+      // key answers 400 too, so only 401/403 (rejected credential) counts as
+      // a failure and any other answer proves host + credential.
+      if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
+      return ping(`${baseUrl}/tasks/${PROBE_SENTINEL_TASK_ID}/creations`, authHeaders(), {
+        // Vidu's 400 for "no such task" is a SUCCESS for reachability, not a
+        // failure; only an auth rejection should read as disconnected.
+        treatAsReachable: true,
+      });
+    }
+    case "minimax_video": {
+      // MiniMax's video query endpoint answers HTTP **200 with a
+      // `base_resp.status_code: 1004` login failure** when the key is bad —
+      // verified live. HTTP status alone would report a bad key as connected,
+      // so probe `/v1/models` instead, which returns a real 401.
+      if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
+      return ping(`${baseUrl}/v1/models`, authHeaders());
+    }
+    case "openai_image": {
+      // OpenAI-style image hosts (OpenAI Images, Volcengine Ark Seedream)
+      // serve a model listing on the SAME base as the generation path, so this
+      // is a real credential probe rather than a "configured" guess. This
+      // matters for Ark especially: `/images/generations` is POST-only and
+      // answers every unauthenticated request with a uniform 401, so only the
+      // listing distinguishes "bad key" from "host reachable".
+      if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
+      return ping(`${baseUrl}/models`, authHeaders());
+    }
+    case "generic_async_job": {
+      // User-declared async endpoints advertise no listing and no read path
+      // that is safe to guess at, so this transport keeps the inconclusive
+      // verdict rather than inventing a probe.
+      return config.inputValues.apiKey || baseUrl
+        ? { ...base, state: "unknown", detail: "configured" }
+        : { ...base, state: "disconnected", detail: "not configured" };
     }
     case "anthropic":
     case "minimax":
+      // Deliberate no-probe: neither vendor documents a free read that would
+      // not either burn quota or return a deliberately opaque 404, and an
+      // authenticated ping would spend tokens. Stays inconclusive.
       return config.inputValues.apiKey
         ? { ...base, state: "unknown", detail: "key configured" }
         : { ...base, state: "disconnected", detail: "no API key" };

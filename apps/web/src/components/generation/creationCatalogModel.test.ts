@@ -1,4 +1,5 @@
-import { localCatalogFixture } from "@/lib/creationModelCatalog.fixture";
+import { visibleCreationCatalog } from "@/lib/creationModelCatalog";
+import { localCatalogFixture, seedreamCatalogFixture } from "@/lib/creationModelCatalog.fixture";
 import { COMFYUI_LOCAL_GENERATION_PROFILES } from "@markartland/providers";
 import { type GenerationRecipe, validateGenerationRecipeCapability } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
@@ -11,6 +12,7 @@ import {
   modelFamilies,
   recommendedRecipe,
   reconcileAfterRemoval,
+  reconcileWithCatalog,
   referenceSlotPlan,
   remapInputsForMode,
   switchModality,
@@ -60,11 +62,11 @@ describe("recommended defaults", () => {
     expect(legalOnPinned(recipe)).toBe(true);
   });
 
-  it("boots a legal image draft on the native 768P tier", () => {
+  it("boots a legal image draft on the 高清 2K tier (即梦 K ladder default)", () => {
     const recipe = withPromptText(recommendedRecipe(catalog, "image"), "角色设定");
     expect(recipe.modality === "image" && recipe.output.image).toMatchObject({
       aspect: "9:16",
-      resolution: "768P",
+      resolution: "2K",
     });
     expect(legalOnPinned(recipe)).toBe(true);
   });
@@ -146,5 +148,39 @@ describe("routes and references", () => {
       frames: [],
       pool: { kinds: ["image"], max: 9 },
     });
+  });
+});
+
+/*
+ * 20260926 可见性规则: the shell hands the composer only the enabled
+ * connections (`visibleCreationCatalog`), so a draft pinned to a family the
+ * user has since disabled must re-pin onto an enabled one — keeping the
+ * prompt — instead of targeting a model the dropdown no longer offers.
+ */
+describe("enabled-only visibility (已停用的模型不再被 pin)", () => {
+  it("reconcile re-pins a draft pinned to a disabled family onto the enabled one", () => {
+    // The draft was created while ComfyUI was enabled…
+    const stored = withPromptText(recommendedRecipe(localCatalogFixture(), "image"), "角色设定");
+    if (stored.selection.policy !== "pinned") throw new Error("expected a pinned draft");
+    expect(stored.selection.providerId).toBe("comfyui");
+    // …then ComfyUI was disabled and Seedream enabled: the shell passes only
+    // the visible (enabled) entries to the composer.
+    const visible = visibleCreationCatalog([
+      ...localCatalogFixture("unavailable"),
+      ...seedreamCatalogFixture(),
+    ]);
+    const reconciled = reconcileWithCatalog(visible, stored);
+    if (reconciled.selection.policy !== "pinned") throw new Error("expected a re-pinned draft");
+    expect(reconciled.selection.providerId).toBe("doubao-seedream");
+    expect(reconciled.prompt.text).toBe("角色设定");
+  });
+
+  it("an empty visible catalog leaves the draft untouched (loading/zero-enabled guard)", () => {
+    const stored = withPromptText(recommendedRecipe(localCatalogFixture(), "image"), "角色设定");
+    // The shell never calls reconcile with an empty list in the zero-enabled
+    // case (fresh drafts fall back to the unpinned initial recipe); the guard
+    // exists for the still-loading transient and must not unpin mid-load.
+    const reconciled = reconcileWithCatalog([], stored);
+    expect(reconciled).toBe(stored);
   });
 });

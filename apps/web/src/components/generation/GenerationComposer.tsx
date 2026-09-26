@@ -35,12 +35,15 @@
  */
 
 import { mediaVersionUrl } from "@/lib/client/creationHomeClient";
+import type { CreationModelCatalogEntry } from "@/lib/creationModelCatalog";
+import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import type {
   GenerationCapabilityConflict,
   GenerationRecipe,
   GenerationRecipeInput,
 } from "@markartland/shared";
+import { calculateVideoDimensions } from "@markartland/shared";
 import {
   ArrowUp,
   AtSign,
@@ -48,6 +51,7 @@ import {
   ChevronDown,
   Film,
   Image as ImageIcon,
+  Link2,
   Music,
   Plus,
   SlidersHorizontal,
@@ -60,6 +64,7 @@ import { ReferenceTray, referenceDeckStyle, referenceRoleLabel } from "./Referen
 import {
   type AudioControlState,
   type ComposerConflictField,
+  type ComposerModelFamilyOption,
   type ComposerModelOption,
   type ComposerReferenceOption,
   type UiCapabilityProjection,
@@ -67,32 +72,31 @@ import {
   VALIDATION_DEBOUNCE_MS,
   aspectOptionsFor,
   audioControlState,
-  buildGenerationSummary,
+  composerModelFamilyLabel,
   composerSpecTriggerLabel,
   conflictFieldKeys,
-  conformToModeCapability,
   countChoicesFor,
+  draftFamilyOptions,
   durationOptionsFor,
   insertMentionText,
   localCapabilityConflicts,
   mergeComposerConflicts,
-  modelOptionsByProvider,
   modelOptionsForModality,
   newGenerationRequestId,
   optionsWithCurrent,
   referenceInputKey,
   removeReferenceInputs,
   resolutionOptionsFor,
+  resolutionTierQuality,
   resolveMentionCaret,
   retargetRecipeModality,
-  selectedModelOption,
+  selectedDraftFamily,
   visibleComposerConflicts,
   visibleDraftIssues,
   withImageOutput,
   withPromptText,
   withRecipeControls,
   withRecipeInputs,
-  withRecipeMode,
   withRecipeSelection,
   withVideoOutput,
 } from "./creationComposerModel";
@@ -124,11 +128,28 @@ export interface GenerationComposerProps {
   uploadPending?: boolean;
   /**
    * 20260925 工具栏重设计: the parent-owned `GET /api/me/catalog` model rows.
-   * The dropdown lists the connections the user configured (`tier: "user"`)
-   * plus official presets (`tier: "system"`, none shipped yet); an empty list
-   * renders 暂无模型. Absent/empty never fabricates a choice.
+   * Retained for callers that still drive the dropdown from the raw model
+   * list; the owner of the model pick is `catalogFamilies` below.
    */
   modelOptions?: readonly ComposerModelOption[];
+  /**
+   * 20260926 模型选择器重设计: the parent-owned catalog entries, grouped by the
+   * composer into ONE row per model family ("MiniMax H3" / "ComfyUI 图像" /
+   * "Seedance 2.5"). A raw profile id never reaches the trigger. Present +
+   * `onSelectModelFamily` is the supported way to own the model pick; absent
+   * falls back to `modelOptions`.
+   *
+   * 20260926 可见性规则: pass the VISIBLE subset (`visibleCreationCatalog`) —
+   * enabled connections only. The same filtered list must feed the parent's
+   * recipe logic (boot/reconcile/capability), so the trigger and the menu
+   * never disagree and a disabled model is neither offered nor pinned.
+   */
+  catalogFamilies?: readonly CreationModelCatalogEntry[];
+  /**
+   * A family pick — the parent applies it (`applyFamily`) because only it can
+   * re-pin the profile serving the draft's mode and conform the output spec.
+   */
+  onSelectModelFamily?: (familyId: string) => void;
   /**
    * Parent-owned library assets (GET /api/creation/assets page) offered by the
    * toolbar's @ menu; absent hides the menu's options but never the button.
@@ -150,6 +171,19 @@ interface ComposerChipSelectProps {
    * triggers read as plain text until hovered (参考图3 top bar).
    */
   bare?: boolean;
+}
+
+/**
+ * 20260926 图片规格对齐即梦: K ladder tiers carry their quality prefix —
+ * `标清 1.5K` / `高清 2K` / `超清 4K` (reference panel); tiers outside the
+ * ladder render verbatim.
+ */
+function resolutionOptionLabel(resolution: string, t: Dict): string {
+  const quality = resolutionTierQuality(resolution);
+  if (quality === "standard") return `${t.generationComposerResolutionStandard} ${resolution}`;
+  if (quality === "hd") return `${t.generationComposerResolutionHd} ${resolution}`;
+  if (quality === "uhd") return `${t.generationComposerResolutionUhd} ${resolution}`;
+  return resolution;
 }
 
 /**
@@ -423,20 +457,26 @@ export function GenerationComposer(props: GenerationComposerProps) {
     () => conflictFieldKeys(conflicts),
     [conflicts],
   );
-  const summary = useMemo(() => buildGenerationSummary(recipe), [recipe]);
 
-  // 20260925 工具栏重设计: the model dropdown lists the parent-owned catalog
-  // entries for the draft's modality; the spec dropdown carries aspect /
-  // resolution / count / duration as one popover (image 3's bar). A conflict
-  // on any of those fields outlines the spec trigger instead of a gone chip.
+  // 20260926 模型选择器重设计: the model dropdown lists the parent-owned
+  // catalog grouped into ONE row per model family ("MiniMax H3" /
+  // "ComfyUI 图像" / "Seedance 2.5") — a family bundles the concrete profiles
+  // that serve the draft's modes, so the trigger reads as a model name, not as
+  // `comfyui:comfyui-minimax-h3-configa-ref2va:cwf_…`. The spec dropdown
+  // carries aspect / resolution / count / duration as one popover (image 3's
+  // bar). A conflict on any of those fields outlines the spec trigger instead
+  // of a gone chip.
   const catalogOptions = useMemo(
     () => modelOptionsForModality(props.modelOptions ?? [], recipe.modality),
     [props.modelOptions, recipe.modality],
   );
-  const catalogGroups = useMemo(() => modelOptionsByProvider(catalogOptions), [catalogOptions]);
-  const activeModelOption = useMemo(
-    () => selectedModelOption(recipe, catalogOptions),
-    [recipe, catalogOptions],
+  const catalogFamilies = useMemo(
+    () => draftFamilyOptions(recipe, props.catalogFamilies ?? []),
+    [recipe, props.catalogFamilies],
+  );
+  const activeFamily = useMemo(
+    () => selectedDraftFamily(recipe, props.catalogFamilies ?? [], catalogFamilies),
+    [recipe, props.catalogFamilies, catalogFamilies],
   );
   const specConflictField = useMemo<ComposerConflictField | null>(() => {
     for (const field of ["aspect", "resolution", "duration", "count"] as const) {
@@ -494,17 +534,6 @@ export function GenerationComposer(props: GenerationComposerProps) {
     if (props.submitPending) return;
     props.onSubmit(recipe, newGenerationRequestId());
   }
-
-  const summaryBits = [
-    summary.outputSpec,
-    summary.audioIntent
-      ? summary.audioIntent === "native"
-        ? t.generationComposerAudioNative
-        : t.generationComposerAudioSilent
-      : null,
-    `${t.generationComposerReferencesLabel}: ${summary.referenceCount}`,
-    summary.pinnedModel ?? t.generationComposerModelPolicyAuto,
-  ].filter((bit): bit is string => bit !== null);
 
   // 20260925 反馈（红框内容不能出现）: conflict/draft-issue diagnostics no
   // longer render as a message box; an invalid draft only outlines the
@@ -732,37 +761,14 @@ export function GenerationComposer(props: GenerationComposerProps) {
             )}
           </ComposerMenu>
 
-          {/* D-002 #1: generation mode stays a real select (borderless) — the
-              mode gates which reference roles the draft may carry. */}
-          <ComposerChipSelect
-            bare
-            ariaLabel={t.generationComposerModeLabel}
-            chip="mode"
-            conflict={chipConflict("mode")}
-            value={recipe.mode}
-            options={optionsWithCurrent(
-              capability?.modes.map((mode) => mode.mode) ?? [],
-              recipe.mode,
-            ).map((mode) => ({ value: mode, label: mode }))}
-            onChange={(mode) => {
-              const nextMode = mode as GenerationRecipe["mode"];
-              const updated = withRecipeMode(recipe, nextMode);
-              if (capability) {
-                const targetModeCap = capability.modes.find((m) => m.mode === nextMode);
-                if (targetModeCap) {
-                  const fixed = conformToModeCapability(updated, targetModeCap, true);
-                  props.onRecipeChange(fixed.recipe);
-                  return;
-                }
-              }
-              props.onRecipeChange(updated);
-            }}
-          />
-
           {/*
-           * #3: model dropdown — previously configured connections first, then
-           * official presets (none shipped yet); nothing configured renders
-           * 暂无模型 in the trigger and the menu.
+           * #3: model dropdown — ONE row per model family ("MiniMax H3",
+           * "ComfyUI 图像", "Seedance 2.5"), never one row per capability
+           * profile (20260926 反馈: 只有总称，不出现
+           * `comfyui:comfyui-minimax-h3-configa-…` 这种长串). Picking a family
+           * is the parent's job (`applyFamily`), which pins the family's
+           * profile for the current mode. Nothing configured renders 暂无模型
+           * in both the trigger and the menu.
            */}
           <ComposerMenu
             id="model"
@@ -771,17 +777,13 @@ export function GenerationComposer(props: GenerationComposerProps) {
             trigger={
               <>
                 <span
-                  className={
-                    activeModelOption ? undefined : "generation-composer-trigger-placeholder"
-                  }
+                  className={activeFamily ? undefined : "generation-composer-trigger-placeholder"}
                 >
-                  {activeModelOption
-                    ? activeModelOption.name || activeModelOption.modelName
-                    : recipe.selection.policy === "pinned"
-                      ? `${recipe.selection.providerId}:${recipe.selection.modelName}`
-                      : catalogOptions.length === 0
-                        ? t.generationComposerModelEmpty
-                        : t.generationComposerModelPolicyAuto}
+                  {activeFamily
+                    ? composerModelFamilyLabel(activeFamily)
+                    : catalogOptions.length === 0
+                      ? t.generationComposerModelEmpty
+                      : t.generationComposerModelPolicyAuto}
                 </span>
                 <ChevronDown size={14} aria-hidden="true" />
               </>
@@ -789,51 +791,38 @@ export function GenerationComposer(props: GenerationComposerProps) {
           >
             {(close) => (
               <>
-                <ComposerMenuOption
-                  selected={recipe.selection.policy === "auto"}
-                  onSelect={() => {
-                    props.onRecipeChange(withRecipeSelection(recipe, { policy: "auto" }));
-                    close();
-                  }}
-                >
-                  {t.generationComposerModelPolicyAuto}
-                </ComposerMenuOption>
-                {catalogGroups.length === 0 && (
+                {catalogFamilies.length === 0 && (
                   <ComposerMenuHint hint>{t.generationComposerModelEmpty}</ComposerMenuHint>
                 )}
-                {catalogGroups.map((group) => (
-                  <fieldset key={group.providerId} className="generation-composer-menu-group">
-                    <legend className="sr-only">{group.providerName}</legend>
-                    <ComposerMenuHint>{group.providerName}</ComposerMenuHint>
-                    {group.models.map((model) => (
-                      <ComposerMenuOption
-                        key={model.modelName}
-                        selected={
-                          activeModelOption?.providerId === group.providerId &&
-                          activeModelOption?.modelName === model.modelName
-                        }
-                        onSelect={() => {
-                          props.onRecipeChange(
-                            withRecipeSelection(recipe, {
-                              policy: "pinned",
-                              providerId: model.providerId,
-                              modelName: model.modelName,
-                            }),
-                          );
-                          close();
-                        }}
-                      >
-                        <span className="min-w-0 flex-1 truncate">
-                          {model.name || model.modelName}
-                        </span>
-                        {model.tier === "system" && (
-                          <span className="generation-composer-menu-tag" data-model-preset="true">
-                            {t.generationComposerModelPreset}
-                          </span>
-                        )}
-                      </ComposerMenuOption>
-                    ))}
-                  </fieldset>
+                {catalogFamilies.map((family) => (
+                  <ComposerMenuOption
+                    key={family.id}
+                    selected={activeFamily?.id === family.id}
+                    title={composerModelFamilyLabel(family)}
+                    onSelect={() => {
+                      close();
+                      // The family pick is the shell's to apply: it re-pins the
+                      // profile that serves the draft's current mode and
+                      // conforms the output spec to that profile.
+                      if (props.onSelectModelFamily) {
+                        props.onSelectModelFamily(family.id);
+                        return;
+                      }
+                      const first = family.options[0];
+                      if (!first) return;
+                      props.onRecipeChange(
+                        withRecipeSelection(recipe, {
+                          policy: "pinned",
+                          providerId: first.providerId,
+                          modelName: first.modelName,
+                        }),
+                      );
+                    }}
+                  >
+                    <span className="min-w-0 flex-1 truncate">
+                      {composerModelFamilyLabel(family)}
+                    </span>
+                  </ComposerMenuOption>
                 ))}
               </>
             )}
@@ -868,6 +857,16 @@ export function GenerationComposer(props: GenerationComposerProps) {
                 modeCapability ? resolutionOptionsFor(modeCapability) : [],
                 video ? video.resolution : (image?.resolution ?? ""),
               );
+              // 20260926 图片规格对齐即梦: the 尺寸 readout derives from the
+              // chosen ratio + tier (16:9 · 2K → W 2560 H 1440); 智能 has no
+              // concrete ratio, so its fields read as an em dash.
+              const size =
+                currentAspect !== "" && currentAspect !== "adaptive"
+                  ? calculateVideoDimensions(
+                      currentAspect,
+                      video ? video.resolution : (image?.resolution ?? ""),
+                    )
+                  : null;
               return (
                 <>
                   <fieldset className="generation-composer-spec-section">
@@ -943,7 +942,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
                             close();
                           }}
                         >
-                          {resolution}
+                          {resolutionOptionLabel(resolution, t)}
                         </button>
                       ))}
                     </div>
@@ -1004,6 +1003,44 @@ export function GenerationComposer(props: GenerationComposerProps) {
                       </div>
                     </fieldset>
                   ) : null}
+
+                  {/*
+                   * 20260926 图片规格对齐即梦: the 尺寸 section — a derived,
+                   * read-only W/H readout of the chosen ratio + tier (the
+                   * recipe has no free width/height axis). The link glyph and
+                   * PX unit mirror the reference panel's locked W↔H pair.
+                   */}
+                  <fieldset className="generation-composer-spec-section">
+                    <legend className="generation-composer-spec-legend">
+                      {t.generationComposerSizeSection}
+                    </legend>
+                    <div className="generation-composer-size-row" data-spec-size="true">
+                      <span className="generation-composer-size-field">
+                        <span className="generation-composer-size-axis" aria-hidden="true">
+                          W
+                        </span>
+                        <span className="generation-composer-size-value">
+                          {size ? size.width : "—"}
+                        </span>
+                      </span>
+                      <Link2
+                        size={14}
+                        aria-hidden="true"
+                        className="generation-composer-size-link"
+                      />
+                      <span className="generation-composer-size-field">
+                        <span className="generation-composer-size-axis" aria-hidden="true">
+                          H
+                        </span>
+                        <span className="generation-composer-size-value">
+                          {size ? size.height : "—"}
+                        </span>
+                      </span>
+                      <span className="generation-composer-size-unit" aria-hidden="true">
+                        PX
+                      </span>
+                    </div>
+                  </fieldset>
                 </>
               );
             }}
@@ -1239,11 +1276,6 @@ export function GenerationComposer(props: GenerationComposerProps) {
           <ArrowUp size={20} aria-hidden="true" />
         </button>
       </div>
-
-      {/* D-002 #5: expected-result summary before submit. */}
-      <p className="generation-composer-summary break-words" data-generation-summary="true">
-        {t.generationComposerSummaryLabel}: {summaryBits.join(" · ")}
-      </p>
 
       {/* D-009: submit outcomes render as compact inline alerts. */}
       {props.submitError === "failed" && (

@@ -7,7 +7,15 @@
  * hand-rolled orderings.
  */
 
-export type MediaAspect = "9:16" | "16:9" | "1:1" | "3:4" | "4:3" | "21:9";
+export type MediaAspect =
+  | "9:16"
+  | "16:9"
+  | "1:1"
+  | "3:4"
+  | "4:3"
+  | "21:9"
+  | "2:3"
+  | "3:2";
 export type MediaResolutionTier = "480p" | "720p" | "1080p";
 
 export interface MediaAspectCatalogEntry {
@@ -18,33 +26,15 @@ export interface MediaAspectCatalogEntry {
 }
 
 /**
- * §7.1 table: six catalog aspects in "常用 → 不常用" order. `adaptive` is
- * handled separately by `sortAspects` (it is not a fixed-pixel aspect).
+ * §7.1 table. 20260926: eight catalog aspects ordered after the 即梦 reference
+ * panel (常用 → 不常用: 1:1 → 3:4 → 16:9 → 4:3 → 9:16 → 2:3 → 3:2 → 21:9),
+ * which added 2:3 / 3:2 and reordered the former six. `adaptive` is handled
+ * separately by `sortAspects` (it is not a fixed-pixel aspect).
  */
 export const MEDIA_ASPECT_CATALOG: readonly MediaAspectCatalogEntry[] = [
   {
-    value: "9:16",
-    order: 1,
-    labelKey: "mediaAspect_9_16",
-    pixels: {
-      "480p": { width: 480, height: 854 },
-      "720p": { width: 720, height: 1280 },
-      "1080p": { width: 1080, height: 1920 },
-    },
-  },
-  {
-    value: "16:9",
-    order: 2,
-    labelKey: "mediaAspect_16_9",
-    pixels: {
-      "480p": { width: 854, height: 480 },
-      "720p": { width: 1280, height: 720 },
-      "1080p": { width: 1920, height: 1080 },
-    },
-  },
-  {
     value: "1:1",
-    order: 3,
+    order: 1,
     labelKey: "mediaAspect_1_1",
     pixels: {
       "480p": { width: 480, height: 480 },
@@ -54,7 +44,7 @@ export const MEDIA_ASPECT_CATALOG: readonly MediaAspectCatalogEntry[] = [
   },
   {
     value: "3:4",
-    order: 4,
+    order: 2,
     labelKey: "mediaAspect_3_4",
     pixels: {
       "480p": { width: 480, height: 640 },
@@ -63,8 +53,18 @@ export const MEDIA_ASPECT_CATALOG: readonly MediaAspectCatalogEntry[] = [
     },
   },
   {
+    value: "16:9",
+    order: 3,
+    labelKey: "mediaAspect_16_9",
+    pixels: {
+      "480p": { width: 854, height: 480 },
+      "720p": { width: 1280, height: 720 },
+      "1080p": { width: 1920, height: 1080 },
+    },
+  },
+  {
     value: "4:3",
-    order: 5,
+    order: 4,
     labelKey: "mediaAspect_4_3",
     pixels: {
       "480p": { width: 640, height: 480 },
@@ -73,8 +73,38 @@ export const MEDIA_ASPECT_CATALOG: readonly MediaAspectCatalogEntry[] = [
     },
   },
   {
-    value: "21:9",
+    value: "9:16",
+    order: 5,
+    labelKey: "mediaAspect_9_16",
+    pixels: {
+      "480p": { width: 480, height: 854 },
+      "720p": { width: 720, height: 1280 },
+      "1080p": { width: 1080, height: 1920 },
+    },
+  },
+  {
+    value: "2:3",
     order: 6,
+    labelKey: "mediaAspect_2_3",
+    pixels: {
+      "480p": { width: 480, height: 720 },
+      "720p": { width: 720, height: 1080 },
+      "1080p": { width: 1080, height: 1620 },
+    },
+  },
+  {
+    value: "3:2",
+    order: 7,
+    labelKey: "mediaAspect_3_2",
+    pixels: {
+      "480p": { width: 720, height: 480 },
+      "720p": { width: 1080, height: 720 },
+      "1080p": { width: 1620, height: 1080 },
+    },
+  },
+  {
+    value: "21:9",
+    order: 8,
     labelKey: "mediaAspect_21_9",
     pixels: {
       "480p": { width: 1120, height: 480 },
@@ -141,9 +171,11 @@ export function aspectPixels(
 
 /**
  * §7.1: resolution tier display order — 720p (default) -> 1080p -> 768P
- * (vendor-native tier, shown verbatim) -> 480p -> 2K -> 4K.
+ * (vendor-native tier, shown verbatim) -> 480p -> 1.5K -> 2K -> 4K. The K
+ * ladder (1.5K/2K/4K, 标清/高清/超清) follows the 即梦 reference panel
+ * (20260926 图片规格对齐).
  */
-export const RESOLUTION_ORDER = ["720p", "1080p", "768P", "480p", "2K", "4K"] as const;
+export const RESOLUTION_ORDER = ["720p", "1080p", "768P", "480p", "1.5K", "2K", "4K"] as const;
 
 const RESOLUTION_ORDER_BY_LOWER: ReadonlyMap<string, number> = new Map(
   RESOLUTION_ORDER.map((value, index) => [value.toLowerCase(), index]),

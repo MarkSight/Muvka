@@ -11,12 +11,21 @@ export interface ConfirmOptions {
   pending?: boolean;
 }
 
+/** The callable half of `useConfirm`, kept as an overload pair so a bare
+ * message still infers as text while an options object keeps its shape. */
+export interface ConfirmFn {
+  (message: string): Promise<boolean>;
+  (options: ConfirmOptions): Promise<boolean>;
+}
+
 /**
  * A promise-based confirmation gate for destructive (re)generation that would
  * overwrite existing good content. `confirm(message)` resolves true only after
  * the user accepts; render `dialog` once in the component tree. Callers gate
  * overwrites with `if (!(await confirm(msg))) return;` and skip it entirely for
- * first-time runs so a fresh generation never prompts.
+ * first-time runs so a fresh generation never prompts. Pass a `ConfirmOptions`
+ * object instead of a bare string when the prompt needs a title, a label, or
+ * the destructive treatment.
  */
 export function useConfirm() {
   const resolver = useRef<((ok: boolean) => void) | null>(null);
@@ -38,7 +47,7 @@ export function useConfirm() {
       resolver.current = resolve;
       setPending({ options: typeof input === "string" ? { message: input } : input, resolve });
     });
-  }, []);
+  }, []) as ConfirmFn;
   const settle = (ok: boolean) => {
     const resolve = resolver.current;
     resolver.current = null;

@@ -788,7 +788,10 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
         method: "POST",
       });
     });
-    expect(screen.getByText("t:connectionsTestOk · 200")).toBeVisible();
+    // The verdict renders as the bare state word — the probe's raw detail
+    // ("200", "credentials rejected (HTTP 401)") stays in the API payload and
+    // is deliberately NOT appended to the panel message.
+    expect(screen.getByText("t:connectionsTestOk")).toBeVisible();
   });
 
   it("blocks the probe while the URL form holds unsaved edits", () => {

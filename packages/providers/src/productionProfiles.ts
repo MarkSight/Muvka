@@ -959,6 +959,126 @@ export const SEEDANCE_GENERATION_PROFILES: readonly GenerationCapabilityProfile[
 ];
 
 // ---------------------------------------------------------------------------
+// Volcengine Ark Doubao Seedream — cloud image generation profiles
+// ---------------------------------------------------------------------------
+//
+// 2026-09-26: the creation-home composer's image modality only ever listed the
+// local ComfyUI image workflow. These profiles register the Ark Seedream
+// models (the same `doubao-seedream` builtin definition, `openai_image`
+// transport) so a connected personal Ark key serves the creation home exactly
+// like the legacy project pages already do via `dispatchJob` → runOpenAiImage.
+//
+// Honesty rules mirrored from the local image profile: the composer's fixed
+// ratios are REALLY sent (dispatch computes Ark's explicit `size` pixel pair
+// from aspect + tier), and the tier list is exactly what the model declares
+// (Flash tops at 2K, the rest at 4K) — a tier label never promises pixels the
+// endpoint does not produce.
+
+export const DOUBAO_SEEDREAM_GENERATION_PROVIDER_ID = "doubao-seedream";
+const SEEDREAM_IMAGE_CHANNEL = "ark_openai_image";
+const SEEDREAM_IMAGE_ENDPOINT = "https://ark.cn-beijing.volces.com/api/v3/images/generations";
+const SEEDREAM_IMAGE_RESPONSE_CONTRACT = "openai_image_sync";
+
+/** Ark Seedream 4.0+ accepts up to 10 reference images on /images/generations. */
+const SEEDREAM_MAX_REFERENCE_IMAGES = 10;
+
+const SEEDREAM_IMAGE_ASPECT_RATIOS = [
+  "1:1",
+  "3:4",
+  "16:9",
+  "4:3",
+  "9:16",
+  "2:3",
+  "3:2",
+  "21:9",
+] as const;
+
+const SEEDREAM_IMAGE_TIERS_4K = [
+  { resolution: "1K", durationsSec: [1] },
+  { resolution: "2K", durationsSec: [1] },
+  { resolution: "4K", durationsSec: [1] },
+];
+/** Seedream 5.0 Flash declares 1K/2K only (no 4K tier). */
+const SEEDREAM_IMAGE_TIERS_2K = SEEDREAM_IMAGE_TIERS_4K.slice(0, 2);
+
+function seedreamImageMode(
+  mode: "text" | "first" | "reference",
+  tiers: readonly { resolution: string; durationsSec: number[] }[],
+): GenerationCapabilityProfile["modes"][number] {
+  const inputs =
+    mode === "text"
+      ? []
+      : mode === "first"
+        ? [{ role: "first_frame" as const, min: 0, max: 1 }]
+        : [{ role: "reference_image" as const, min: 1, max: SEEDREAM_MAX_REFERENCE_IMAGES }];
+  return {
+    mode,
+    endpoint: SEEDREAM_IMAGE_ENDPOINT,
+    inputs,
+    maxMixedInputs: mode === "reference" ? SEEDREAM_MAX_REFERENCE_IMAGES : 1,
+    aspect: { kind: "adaptive_or_fixed", values: [...SEEDREAM_IMAGE_ASPECT_RATIOS] },
+    resolutionDurations: tiers.map((tier) => ({ ...tier, durationsSec: [1] })),
+    audioOutput: "none",
+    frameRatePolicies: ["provider_native"],
+    economyMode: false,
+  };
+}
+
+function seedreamProfile(
+  modelName: string,
+  tiers: readonly { resolution: string; durationsSec: number[] }[],
+): GenerationCapabilityProfile {
+  return GenerationCapabilityProfileSchema.parse({
+    providerId: DOUBAO_SEEDREAM_GENERATION_PROVIDER_ID,
+    modelName,
+    profileVersion: "2026-09-seedream-image-v1",
+    modality: "image",
+    channel: SEEDREAM_IMAGE_CHANNEL,
+    responseContract: SEEDREAM_IMAGE_RESPONSE_CONTRACT,
+    modes: [
+      seedreamImageMode("text", tiers),
+      seedreamImageMode("first", tiers),
+      seedreamImageMode("reference", tiers),
+    ],
+  });
+}
+
+/**
+ * One profile per declared builtin model (the recipe pins a concrete
+ * (providerId, modelName) — resolveJobProviderForOwner matches the frozen
+ * model name against the enabled connection's declared models).
+ */
+export const DOUBAO_SEEDREAM_5_0_PRO_GENERATION_PROFILE = seedreamProfile(
+  "doubao-seedream-5-0-pro-260628",
+  SEEDREAM_IMAGE_TIERS_4K,
+);
+export const DOUBAO_SEEDREAM_5_0_GENERATION_PROFILE = seedreamProfile(
+  "doubao-seedream-5-0-260128",
+  SEEDREAM_IMAGE_TIERS_4K,
+);
+export const DOUBAO_SEEDREAM_5_0_FLASH_GENERATION_PROFILE = seedreamProfile(
+  "doubao-seedream-5-0-flash-260915",
+  SEEDREAM_IMAGE_TIERS_2K,
+);
+export const DOUBAO_SEEDREAM_4_5_GENERATION_PROFILE = seedreamProfile(
+  "doubao-seedream-4-5-251128",
+  SEEDREAM_IMAGE_TIERS_4K,
+);
+export const DOUBAO_SEEDREAM_4_0_GENERATION_PROFILE = seedreamProfile(
+  "doubao-seedream-4-0-250828",
+  SEEDREAM_IMAGE_TIERS_4K,
+);
+
+/** All Doubao Seedream generation profiles for the creation-home resolver registry. */
+export const DOUBAO_SEEDREAM_GENERATION_PROFILES: readonly GenerationCapabilityProfile[] = [
+  DOUBAO_SEEDREAM_5_0_PRO_GENERATION_PROFILE,
+  DOUBAO_SEEDREAM_5_0_GENERATION_PROFILE,
+  DOUBAO_SEEDREAM_5_0_FLASH_GENERATION_PROFILE,
+  DOUBAO_SEEDREAM_4_5_GENERATION_PROFILE,
+  DOUBAO_SEEDREAM_4_0_GENERATION_PROFILE,
+];
+
+// ---------------------------------------------------------------------------
 // Local ComfyUI (MiniMax H3 Config A) — creation-home generation profiles
 // ---------------------------------------------------------------------------
 //
@@ -1029,15 +1149,29 @@ export const COMFYUI_LOCAL_WORKFLOW_IDS = {
 
 /**
  * Image modality has no duration axis — every resolution entry still carries a
- * structurally valid (functionally unused) duration. Images come from the H3
- * Config A text-to-image graph (5 frames rendered, frame 0 kept), so the tiers
- * are H3's own: 480P fast preview, 768P native (the ~1 MP trained area caps
- * anything larger — a "2K" image tier would silently render at 768P).
+ * structurally valid (functionally unused) duration. 20260926 图片规格对齐即梦
+ * (reference panel): the aspect set grows to the 即梦 ladder (adaptive 智能 +
+ * 8 fixed ratios incl. 2:3 / 3:2) and the tiers become the 即梦 K ladder
+ * 标清 1.5K / 高清 2K / 超清 4K. The local graph still renders at its trained
+ * pixel area (~1 MP, see comfy.ts H3_MAX_PIXELS), so EVERY tier is delivered
+ * through the ffmpeg still upscale to its real short edge
+ * (apps/web creationHdUpscale.ts LOCAL_UPSCALED_IMAGE_TIERS) — a tier label
+ * never promises pixels the pipeline does not produce.
  */
-const COMFYUI_IMAGE_ASPECT_RATIOS = ["9:16", "16:9", "1:1", "3:4", "4:3", "21:9"] as const;
+const COMFYUI_IMAGE_ASPECT_RATIOS = [
+  "1:1",
+  "3:4",
+  "16:9",
+  "4:3",
+  "9:16",
+  "2:3",
+  "3:2",
+  "21:9",
+] as const;
 const COMFYUI_IMAGE_RESOLUTION_DURATIONS = [
-  { resolution: "480P", durationsSec: [1] },
-  { resolution: "768P", durationsSec: [1] },
+  { resolution: "1.5K", durationsSec: [1] },
+  { resolution: "2K", durationsSec: [1] },
+  { resolution: "4K", durationsSec: [1] },
 ];
 
 function comfyuiImageMode(
@@ -1054,7 +1188,7 @@ function comfyuiImageMode(
     endpoint: COMFYUI_LOCAL_ENDPOINT,
     inputs,
     maxMixedInputs: 1,
-    aspect: { kind: "fixed", values: [...COMFYUI_IMAGE_ASPECT_RATIOS] },
+    aspect: { kind: "adaptive_or_fixed", values: [...COMFYUI_IMAGE_ASPECT_RATIOS] },
     resolutionDurations: COMFYUI_IMAGE_RESOLUTION_DURATIONS,
     audioOutput: "none",
     frameRatePolicies: ["provider_native"],

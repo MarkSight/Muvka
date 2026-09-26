@@ -9,6 +9,7 @@
  */
 
 import type { GenerationInputRole } from "@markartland/shared";
+import type { ComposerReferenceOption } from "@/components/generation/creationComposerModel";
 
 /**
  * The picker tabs (20260925: 上传/本会话 removed — upload lives in the
@@ -118,6 +119,60 @@ export interface PickerSelection {
   ordinal: number;
   label?: string;
   frozenHash: string;
+}
+
+/**
+ * Maps a `GET /api/creation/assets` row onto the composer's `@` menu / picker
+ * projection. Kept in this module so the shell never hand-rolls the field
+ * mapping at each of its two call sites.
+ *
+ * `displayName` falls back to the label when the stored version has no
+ * original file name (generated outputs), and the media type is derived from
+ * `mediaKind` when the server row carries an empty string — the composer
+ * renders `displayName ?? mediaType`, so an empty pair would print a blank row.
+ */
+export function toComposerReferenceOption(asset: {
+  id: string;
+  mediaKind: string;
+  mediaType: string;
+  byteLength: number;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  fps: number | null;
+  hasAudioTrack: boolean;
+  createdAt: number;
+  sourceKind: string | null;
+  displayName?: string | null;
+  label?: string | null;
+}): ComposerReferenceOption {
+  const displayName = asset.displayName?.trim() || asset.label?.trim() || null;
+  return {
+    id: asset.id,
+    mediaKind: asset.mediaKind,
+    mediaType: asset.mediaType?.trim() || defaultMediaTypeForKind(asset.mediaKind),
+    byteLength: asset.byteLength,
+    width: asset.width,
+    height: asset.height,
+    durationMs: asset.durationMs,
+    fps: asset.fps,
+    hasAudioTrack: asset.hasAudioTrack,
+    createdAt: asset.createdAt,
+    sourceKind: asset.sourceKind,
+    displayName,
+  };
+}
+
+/** Fallback mime for a version row whose `mediaType` came back empty. */
+function defaultMediaTypeForKind(mediaKind: string): string {
+  switch (mediaKind) {
+    case "video":
+      return "video/mp4";
+    case "audio":
+      return "audio/mpeg";
+    default:
+      return "image/png";
+  }
 }
 
 /** Reindexes ordinals to 0..n-1 preserving the given display order. */
