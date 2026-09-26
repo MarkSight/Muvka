@@ -63,31 +63,37 @@ export function CanvasConnectPicker({
   return (
     <div
       data-testid="canvas-connect-picker"
-      className="absolute z-40 w-64 space-y-2 rounded-md border border-edge bg-panel p-2 shadow-xl"
+      className="absolute z-40 w-64 space-y-2 rounded-xl border border-line bg-raised p-2 shadow-menu"
     >
       <div className="flex items-center justify-between gap-2">
-        <p className="truncate text-xs font-medium text-white" title={source.title}>
+        <p className="truncate text-13 font-medium text-fg-heading" title={source.title}>
           {t.canvasConnectTo}
         </p>
-        <button type="button" className="btn-ghost p-1" onClick={onClose} aria-label={t.close}>
+        <button
+          type="button"
+          className="btn-ghost btn-xs"
+          onClick={onClose}
+          aria-label={t.close}
+          title={t.close}
+        >
           ×
         </button>
       </div>
       <input
-        className="input text-xs"
+        className="input text-13"
         placeholder={t.canvasSearchPlaceholder}
         value={keyword}
         onChange={(event) => setKeyword(event.target.value)}
       />
       <div className="max-h-64 space-y-1 overflow-y-auto">
-        {filtered.length === 0 && <p className="px-1 text-[11px] text-zinc-500">{t.empty}</p>}
+        {filtered.length === 0 && <p className="px-1 text-11 text-fg-subtle">{t.empty}</p>}
         {filtered.map((candidate) => {
           const payload = connectionPayload(source, candidate);
           return (
             <button
               key={candidate.id}
               type="button"
-              className="btn-ghost w-full justify-start truncate px-2 py-1.5 text-xs"
+              className="btn-ghost btn-sm w-full justify-start truncate rounded-lg"
               onClick={() => payload && onConnect(payload)}
             >
               {candidate.title}

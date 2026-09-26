@@ -57,29 +57,36 @@ export interface CanvasNodeDimensions {
 export const CANVAS_NODE_BASE_WIDTH = 168;
 export const CANVAS_NODE_CHROME_HEIGHT = 64;
 
+/*
+ * §2.6 登记分类色：canvas 节点色编码的是「节点种类」（类别），不是状态，
+ * 因此消费 kind-* 分类色（唯一作用域：≤14px 的类型字形/轨道条），而非 Tailwind 原色。
+ * 四个旧管线种类保持互不相同（canvasConnectReason.test.ts 锁定 distinct），
+ * 按媒体主导类型映射：asset/derived = 参考素材，storyboard = 图片，
+ * track = 视频；方案种类复用同一组登记色。
+ */
 const NODE_KIND_COLORS: Record<CanvasNodeKind, string> = {
-  asset: "bg-sky-500",
-  derived: "bg-amber-500",
-  storyboard: "bg-emerald-500",
-  track: "bg-blue-500",
+  asset: "bg-kind-reference",
+  derived: "bg-kind-image",
+  storyboard: "bg-kind-text",
+  track: "bg-kind-video",
   // 视听创作方案 node kinds
-  resource: "bg-violet-500",
-  operation: "bg-fuchsia-500",
-  gate: "bg-rose-500",
-  group: "bg-teal-500",
-  note: "bg-zinc-500",
+  resource: "bg-kind-reference",
+  operation: "bg-kind-video",
+  gate: "bg-kind-text",
+  group: "bg-kind-audio",
+  note: "bg-fg-subtle",
 };
 
 const EDGE_KIND_COLORS: Record<CanvasNodeKind, string> = {
-  asset: "stroke-sky-400 text-sky-400",
-  derived: "stroke-amber-400 text-amber-400",
-  storyboard: "stroke-emerald-400 text-emerald-400",
-  track: "stroke-blue-400 text-blue-400",
-  resource: "stroke-violet-400 text-violet-400",
-  operation: "stroke-fuchsia-400 text-fuchsia-400",
-  gate: "stroke-rose-400 text-rose-400",
-  group: "stroke-teal-400 text-teal-400",
-  note: "stroke-zinc-400 text-zinc-400",
+  asset: "stroke-kind-reference text-kind-reference",
+  derived: "stroke-kind-image text-kind-image",
+  storyboard: "stroke-kind-text text-kind-text",
+  track: "stroke-kind-video text-kind-video",
+  resource: "stroke-kind-reference text-kind-reference",
+  operation: "stroke-kind-video text-kind-video",
+  gate: "stroke-kind-text text-kind-text",
+  group: "stroke-kind-audio text-kind-audio",
+  note: "stroke-fg-subtle text-fg-subtle",
 };
 
 export function nodeKindColor(kind: CanvasNodeKind): string {

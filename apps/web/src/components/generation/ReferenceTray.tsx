@@ -130,7 +130,11 @@ export function ReferenceTray(props: ReferenceTrayProps) {
               )}
               {/* 图3: non-interactive detail preview floating above the card
                   while it is hovered or keyboard-focused. */}
-              <span className="generation-composer-thumb-zoom" data-reference-zoom="true" aria-hidden="true">
+              <span
+                className="generation-composer-thumb-zoom"
+                data-reference-zoom="true"
+                aria-hidden="true"
+              >
                 {kind === "image" ? (
                   <img src={mediaVersionUrl(input.mediaVersionId)} alt="" loading="lazy" />
                 ) : (

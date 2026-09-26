@@ -66,10 +66,10 @@ export function WorkspaceSupport({
         <section
           hidden={!open}
           aria-label={t.workspaceSupport}
-          className="panel mb-2 flex max-h-[calc(100dvh-6rem)] w-[min(36rem,calc(100vw-1.5rem))] flex-col overflow-hidden shadow-2xl"
+          className="panel mb-2 flex max-h-[calc(100dvh-6rem)] w-[min(36rem,calc(100vw-1.5rem))] flex-col overflow-hidden shadow-drawer"
         >
-          <header className="flex shrink-0 items-center justify-between border-b border-edge p-3">
-            <h2 className="text-sm font-semibold">{t.workspaceSupport}</h2>
+          <header className="flex shrink-0 items-center justify-between border-b border-line p-3">
+            <h2 className="text-sm font-medium text-fg-heading">{t.workspaceSupport}</h2>
             <button
               type="button"
               className="btn-ghost"
@@ -80,7 +80,7 @@ export function WorkspaceSupport({
             </button>
           </header>
           <div
-            className="flex shrink-0 flex-wrap gap-1 border-b border-edge p-2"
+            className="flex shrink-0 flex-wrap gap-1 border-b border-line p-2"
             aria-label={t.workspaceSupport}
           >
             {panels.map((item) => (
@@ -88,7 +88,7 @@ export function WorkspaceSupport({
                 key={item.id}
                 type="button"
                 aria-pressed={panel === item.id}
-                className={panel === item.id ? "btn text-xs" : "btn-ghost text-xs"}
+                className={panel === item.id ? "btn btn-sm" : "btn-ghost btn-sm"}
                 onClick={() => setPanel(item.id)}
               >
                 {item.label}
@@ -100,7 +100,7 @@ export function WorkspaceSupport({
               <GlobalQueueWidget projectId={projectId} embedded />
             </div>
             <div hidden={panel !== "resume"} className="space-y-3">
-              <p className="text-xs text-zinc-500">{t.workspaceResumeEmpty}</p>
+              <p className="text-xs text-fg-subtle">{t.workspaceResumeEmpty}</p>
               <ContinueBanner projectId={projectId} entryStageId={entryStageId} />
               <ResumeRecapBanner projectId={projectId} />
             </div>
@@ -109,11 +109,11 @@ export function WorkspaceSupport({
             </div>
             <div hidden={panel !== "context"}>
               <div ref={setContextHost} className="support-continuity-slot" />
-              <p className="support-continuity-empty text-sm text-zinc-500">{t.empty}</p>
+              <p className="support-continuity-empty text-sm text-fg-subtle">{t.empty}</p>
             </div>
             <div hidden={panel !== "continuity"}>
               <div ref={setHost} className="support-continuity-slot" />
-              <p className="support-continuity-empty text-sm text-zinc-500">
+              <p className="support-continuity-empty text-sm text-fg-subtle">
                 {t.workspaceContinuityEmpty}
               </p>
             </div>
@@ -121,7 +121,7 @@ export function WorkspaceSupport({
         </section>
         <button
           type="button"
-          className="panel ml-auto flex items-center gap-2 rounded-full px-4 py-2 text-sm shadow-lg"
+          className="panel ml-auto flex items-center gap-2 rounded-full px-4 py-2 text-sm shadow-menu"
           aria-expanded={open}
           aria-label={t.workspaceSupport}
           onClick={() => setOpen(!open)}
@@ -129,12 +129,17 @@ export function WorkspaceSupport({
           <ListTodo size={16} />
           {t.workspaceSupport}
           {queue.activeCount === 0 && queue.byFilter("failed").length > 0 && (
-            <span className="chip bg-red-950 text-red-300" title={t.queueTabFailed}>
+            <span
+              className="chip bg-status-danger-soft tabular-nums text-status-danger-fg"
+              title={t.queueTabFailed}
+            >
               {queue.byFilter("failed").length}
             </span>
           )}
           {queue.activeCount > 0 && (
-            <span className="chip bg-blue-900 text-blue-200">{queue.activeCount}</span>
+            <span className="chip bg-status-running-soft tabular-nums text-status-running-fg">
+              {queue.activeCount}
+            </span>
           )}
         </button>
       </div>

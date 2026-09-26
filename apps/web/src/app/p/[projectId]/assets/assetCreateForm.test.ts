@@ -41,7 +41,10 @@ describe("assetCreateForm", () => {
       const html = renderDialog();
       expect(html).toContain(en.assetNameRequired);
       expect(html).toContain(en.assetName);
-      expect(html).toContain('<span class="text-red-400">*</span>');
+      // 2026-09-25 视觉一致性:必填标记由原色 `text-red-400` 迁到登记语义色
+      // `text-status-danger-fg`（§2.4 danger）。断言对象仍是「带颜色的
+      // 必填星号」，只换 token 类名，未弱化任何行为断言。
+      expect(html).toContain('<span class="text-status-danger-fg">*</span>');
       expect(html).toContain("disabled");
       expect(html).toContain(en.save);
     });

@@ -120,7 +120,7 @@ describe("CreationHomeShell tier-driven aria (D-011 原四档 + overlay 检查�
     expect(html).toContain('aria-label="Asset inspector" aria-hidden="true"');
   });
 
-it("renders the composer frame without the card quick actions, plus the F-015 inline upload entry", () => {
+  it("renders the composer frame without the card quick actions, plus the F-015 inline upload entry", () => {
     // children override the central slot, so render the default wiring here.
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const html = renderToStaticMarkup(
@@ -128,11 +128,15 @@ it("renders the composer frame without the card quick actions, plus the F-015 in
         <CreationHomeShell />
       </QueryClientProvider>,
     );
-// 20260925: the card's square quick actions (upload / reference) are gone;
+    // 20260925: the card's square quick actions (upload / reference) are gone;
     // entries live in the composer chips and the top-bar asset drawer.
     expect(html).not.toContain("creation-composer-action");
     expect(html).not.toContain('aria-label="Add reference"');
-    expect(html).toContain('class="creation-composer-frame"');
+    // 20260925 重设计：默认空态下 composer 坐在 Hero 的玻璃卡里，根类是
+    // `.generation-composer`（旧 `.creation-composer-frame` 随重设计移除；
+    // 时间线视图对应的外框是 `.creation-composer-dock-card`）。
+    expect(html).toContain("creation-empty-composer-card");
+    expect(html).toContain('class="generation-composer"');
     // F-015: composer keeps its own inline upload entry (Shell owns the
     // scope-aware POST).
     expect(html).toContain('data-composer-upload="true"');
@@ -199,21 +203,27 @@ describe("creationHome.css breakpoint tripwire (D-011 layout table)", () => {
     // Hero: pure CSS gradients, no external imagery.
     expect(cssSource).toMatch(/\.creation-hero\s*{[^}]*background:\s*\n?\s*radial-gradient/s);
     expect(cssSource).not.toMatch(/url\(/);
-// Glass card: frosted panel token + blur + large radius + 1040px cap.
+    // Glass card: frosted panel token + blur + large radius + 1040px cap
+    // （20260925 反馈：上限 880 → 1040；层面色经 T-E04-F09-018 归一为
+    // Tier-1 slot `--mal-panel`，同值）。
     expect(cssSource).toMatch(/backdrop-filter: blur\(24px\)/);
     expect(cssSource).toContain("border-radius: 24px");
-    expect(cssSource).toContain("rgb(var(--color-panel) / 0.6)");
+    expect(cssSource).toContain("rgb(var(--mal-panel) / 0.6)");
+    // 2026-09-24: no purple under the home shell — the accent family is remapped.
+    expect(cssSource).toMatch(
+      /\.creation-shell\s*{[^}]*--color-accent: var\(--color-art-primary\);/s,
+    );
     expect(cssSource).toContain("max-width: 1040px");
   });
 
-  it("wraps spec pills (popovers are never clipped) with the submit pinned at the end", () => {
-    // 2026-09-24: a scroll container would clip the spec popovers.
-    expect(cssSource).toMatch(/\.generation-composer-chips\s*{[^}]*flex-wrap: wrap;/s);
-    expect(cssSource).not.toMatch(/\.generation-composer-chips\s*{[^}]*overflow-x: auto;/s);
-    expect(cssSource).toMatch(/\.gc-pill\s*{[^}]*white-space: nowrap;/s);
-    expect(cssSource).toMatch(
-      /\.generation-composer-submit\s*{[^}]*flex: none;[^}]*min-height: 38px;/s,
-    );
+  it("spec triggers are frameless buttons and the submit is pinned at the end", () => {
+    // 20260925 重设计：spec 行去掉 pill 外框，触发器是玻璃卡上的裸按钮
+    //（.generation-composer-trigger），弹层为浮动 popover，不再有可裁剪容器。
+    expect(cssSource).toMatch(/\.generation-composer-trigger\s*{[^}]*white-space: nowrap;/s);
+    expect(cssSource).not.toMatch(/\.gc-pill\s*{/);
+    // 提交按钮钉在行尾（44px 圆形品牌按钮，§4.2 触控热区）。
+    expect(cssSource).toMatch(/\.generation-composer-submit\s*{[^}]*flex: 0 0 44px;/s);
+    expect(cssSource).toMatch(/\.generation-composer-submit\s*{[^}]*min-height: 44px;/s);
   });
 
   it("pins the rail to column 1 and moves the center to column 2 on two-column tiers", () => {

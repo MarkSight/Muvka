@@ -52,12 +52,12 @@ export function CanvasGenerationControls({
       ),
   });
   return (
-    <div className="space-y-2 rounded-lg border border-edge bg-surface p-2">
-      <div className="flex items-center justify-between text-xs">
+    <div className="space-y-2 rounded-xl border border-line bg-panel p-2">
+      <div className="flex items-center justify-between text-12">
         <span>
           {nodeKind === "track" ? t.generateVideo : t.generateImage} · {t.canvasModel}
         </span>
-        <button type="button" className="btn-ghost text-[10px]" onClick={() => onModel(null)}>
+        <button type="button" className="btn-ghost btn-xs" onClick={() => onModel(null)}>
           {t.canvasDefaultModel}
         </button>
       </div>
@@ -67,18 +67,18 @@ export function CanvasGenerationControls({
         value={parseCanvasModel(model)}
         onChange={(value) => onModel(canvasModelReference(value))}
       />
-      <p className="break-all text-[10px] text-zinc-400">{model ?? t.canvasDefaultModel}</p>
+      <p className="break-all text-10 text-fg-muted">{model ?? t.canvasDefaultModel}</p>
       {capabilities.data && (
-        <p className="text-[10px] text-zinc-500">
+        <p className="text-10 text-fg-subtle">
           {t.canvasPromptLanguage}: {capabilities.data.promptLanguage}
           {capabilities.data.supportsNegativePrompt && ` · ${t.canvasNegativeSupported}`}
           {capabilities.data.referenceStrengthSupported && ` · ${t.canvasReferenceSupported}`}
         </p>
       )}
-      {capabilities.isError && <p className="text-[10px] text-red-400">{t.operationFailed}</p>}
+      {capabilities.isError && <p className="text-10 text-status-danger-fg">{t.operationFailed}</p>}
       {nodeKind !== "track" && (
         <details>
-          <summary className="cursor-pointer text-xs text-zinc-400">
+          <summary className="cursor-pointer text-12 text-fg-muted">
             {t.canvasAuthoringModel}
           </summary>
           <ModelPicker
@@ -87,11 +87,7 @@ export function CanvasGenerationControls({
             value={parseCanvasModel(authoringModel)}
             onChange={(value) => onAuthoringModel(canvasModelReference(value))}
           />
-          <button
-            type="button"
-            className="btn-ghost text-[10px]"
-            onClick={() => onAuthoringModel(null)}
-          >
+          <button type="button" className="btn-ghost btn-xs" onClick={() => onAuthoringModel(null)}>
             {t.canvasDefaultModel}
           </button>
         </details>

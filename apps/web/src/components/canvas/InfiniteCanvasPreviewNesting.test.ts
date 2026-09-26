@@ -22,7 +22,9 @@ describe("InfiniteCanvas media previews", () => {
       source.indexOf("function groupMediaCandidates"),
     );
 
-    expect(lightbox).toContain('className="absolute inset-0 h-full w-full bg-black/80"');
+    expect(lightbox).toContain(
+      'className="absolute inset-0 h-full w-full bg-[var(--mal-overlay-lightbox)]"',
+    );
     expect(lightbox).toContain('className="relative z-10 max-h-full max-w-2xl"');
     expect(lightbox).not.toContain(
       '<button\n          type="button"\n          className="absolute inset-0 z-40 flex items-center',

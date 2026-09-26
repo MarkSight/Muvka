@@ -102,11 +102,11 @@ export const MarkdownView = memo(function MarkdownView({
           ),
           code: ({ className, children }) =>
             className?.includes("language-") ? (
-              <code className="block overflow-x-auto rounded bg-zinc-900 p-3 font-mono text-xs text-zinc-300">
+              <code className="block overflow-x-auto rounded-xl bg-zinc-900 p-3 font-mono text-xs text-zinc-300">
                 {children}
               </code>
             ) : (
-              <code className="rounded bg-zinc-800 px-1 py-0.5 font-mono text-[12px] text-zinc-300">
+              <code className="rounded-lg bg-zinc-800 px-1 py-0.5 font-mono text-12 text-zinc-300">
                 {children}
               </code>
             ),

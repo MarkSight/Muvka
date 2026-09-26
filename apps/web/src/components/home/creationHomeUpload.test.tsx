@@ -187,7 +187,7 @@ describe("CreationHomeShell scope-aware upload (F-015)", () => {
       scope: { kind: "private" },
       files: [file],
     });
-// The stored version becomes a draft reference (picker dedupe/role rules);
+    // The stored version becomes a draft reference (picker dedupe/role rules);
     // 20260925: the picked file name is the asset label — the reference
     // thumbnail carries it in its alt/title, the mention menu in its option.
     await waitFor(() =>

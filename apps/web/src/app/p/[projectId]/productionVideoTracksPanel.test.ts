@@ -57,7 +57,9 @@ describe("video tracks panel batch controls", () => {
 
     // The title row stays, but the manual "build tracks" action is gone:
     // storyboards project into tracks server-side the moment they're written.
-    expect(panel).toContain('<h2 className="text-sm font-medium text-white">{t.videoTracks}</h2>');
+    expect(panel).toContain(
+      '<h2 className="text-sm font-medium text-fg-heading">{t.videoTracks}</h2>',
+    );
     expect(panel).not.toContain("t.buildTracks");
     expect(panel).not.toContain("build.mutate()");
     expect(panel).not.toContain('method: "POST",\n        json: { scriptEpisodeId: episodeId }');

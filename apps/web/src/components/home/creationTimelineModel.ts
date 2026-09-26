@@ -21,6 +21,12 @@ export interface TimelineRequestRow {
   parentRequestId?: string | null;
   /** D-006 lineage operation: variant / extend / regenerate / … */
   operation?: string | null;
+  /**
+   * The recipe's frozen requested aspect (2026-09-25); null for "adaptive"
+   * video or a legacy row. Optional so every existing test fixture that
+   * builds a bare row still type-checks.
+   */
+  aspect?: string | null;
 }
 
 /** Fields the component needs from a `generation_request_outputs` row. */
@@ -95,6 +101,8 @@ export interface TimelineRequestView {
   promptText: string;
   parentRequestId: string | null;
   operation: string | null;
+  /** The recipe's frozen requested aspect (2026-09-25); null for "adaptive" video or a legacy row. */
+  aspect: string | null;
   outputs: TimelineOutputView[];
   /** D-006 partial failure: the succeeded and failed groups side by side. */
   succeeded: TimelineOutputView[];
@@ -217,6 +225,7 @@ export function timelineRequestView(
     promptText: request.promptText,
     parentRequestId: request.parentRequestId ?? null,
     operation: request.operation ?? null,
+    aspect: request.aspect ?? null,
     outputs: views,
     succeeded,
     failed,

@@ -246,13 +246,13 @@ export function MarkdownEditor({
                 .filter((h) => h.text.length > 0);
               if (headingMatches.length < 2) return null;
               return (
-                <div className="mb-3 flex flex-wrap items-center gap-1.5 rounded bg-surface/50 p-1.5 text-xs text-zinc-400">
+                <div className="mb-3 flex flex-wrap items-center gap-1.5 rounded-lg bg-surface/50 p-1.5 text-xs text-zinc-400">
                   <span className="text-zinc-500 font-medium px-1">{t.uiJumpToHeading}:</span>
                   {headingMatches.slice(0, 8).map((h) => (
                     <button
                       key={h.id + h.text}
                       type="button"
-                      className="rounded px-1.5 py-0.5 hover:bg-surface hover:text-zinc-200 transition-colors truncate max-w-[140px]"
+                      className="rounded-full px-1.5 py-0.5 hover:bg-surface hover:text-zinc-200 transition-colors truncate max-w-[140px]"
                       onClick={() => {
                         const el = document.getElementById(h.id);
                         el?.scrollIntoView({ behavior: "smooth" });

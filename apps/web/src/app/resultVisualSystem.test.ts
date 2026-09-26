@@ -62,7 +62,15 @@ describe("system-generated result visual system", () => {
   it("does not add font files or asynchronous runtime styling", () => {
     const fontFaces = css.match(/@font-face/g) ?? [];
     expect(fontFaces).toHaveLength(5);
-    expect(css).not.toContain("@import");
+    // T-E01-F01-001 (2026-09-25 视觉一致性改造): globals.css now
+    // `@import`s the local tokens.css token file — the single numeric
+    // source of truth per docs/designs/2026-09-25-视觉规范.md §11.2. That is
+    // a same-origin, build-time-inlined import, not the async/cross-origin
+    // stylesheet import (e.g. a remote Google Fonts @import) this assertion
+    // originally guarded against, so only that one form is allowed.
+    expect(css).toMatch(/^@import "\.\/tokens\.css";/m);
+    const otherImports = css.match(/@import(?! "\.\/tokens\.css")/g) ?? [];
+    expect(otherImports).toHaveLength(0);
   });
 });
 
@@ -85,7 +93,7 @@ describe("canonical generated prose consumers", () => {
 
   it("leaves user messages and transient execution disclosures neutral", () => {
     expect(agentConversation).toContain("bg-accent/30 px-3 py-2 text-sm text-white");
-    expect(agentConversation).toContain("rounded-md border border-edge bg-surface/40");
+    expect(agentConversation).toContain("rounded-lg border border-edge bg-surface/40");
     const chatInput = agentConversation.slice(agentConversation.indexOf("function ChatInput"));
     expect(chatInput).not.toContain("result-surface");
     expect(chatInput).not.toContain("result-content");
@@ -95,7 +103,7 @@ describe("canonical generated prose consumers", () => {
 describe("Novel generated results", () => {
   it("marks bible, chapter, memory, and event results by semantic role", () => {
     expect(novelPage).toContain("panel result-surface grid grid-cols-1");
-    expect(novelPage).toContain("result-surface mt-2 space-y-2 rounded p-3");
+    expect(novelPage).toContain("result-surface mt-2 space-y-2 rounded-xl p-3");
     expect(novelPage).toContain("result-content text-xs");
     expect(novelPage).toContain("result-content whitespace-pre-wrap text-sm");
     expect(novelPage).toContain("panel result-surface result-content space-y-3");
@@ -152,7 +160,7 @@ describe("asset and canvas generated results", () => {
   });
 
   it("marks generated canvas nodes and final inline answers", () => {
-    expect(canvas).toContain("result-surface result-structured shadow-sm");
+    expect(canvas).toContain("result-surface result-structured");
     expect(canvas).toContain("result-surface result-content mb-1 max-h-48");
   });
 

@@ -27,10 +27,10 @@ export function PromptBasisPreviewPanel({
 }) {
   const receiptByNode = new Map(manifest.receipts.map((receipt) => [receipt.nodeId, receipt]));
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-2 overflow-hidden rounded border border-edge/70 bg-surface/60 p-3">
+    <div className="mx-auto w-full max-w-5xl space-y-2 overflow-hidden rounded-xl border border-line bg-surface/60 p-3">
       <div className="flex items-center justify-between">
         <span className="font-sans text-xs font-medium text-zinc-300">{labels.title}</span>
-        <button type="button" className="btn-ghost px-2 py-0.5 text-[11px]" onClick={onClose}>
+        <button type="button" className="btn-ghost btn-xs" onClick={onClose}>
           {labels.close}
         </button>
       </div>
@@ -43,9 +43,9 @@ export function PromptBasisPreviewPanel({
             return (
               <li
                 key={node.id}
-                className="min-w-0 rounded border border-edge/50 bg-surface/40 px-2 py-1.5"
+                className="min-w-0 rounded-lg border border-line/50 bg-surface/40 px-2 py-1.5"
               >
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5 text-11">
                   <span className="font-sans font-medium text-zinc-300">
                     {receipt?.evidence || node.source}
                   </span>
@@ -54,15 +54,15 @@ export function PromptBasisPreviewPanel({
                   </span>
                 </div>
                 {node.detail ? (
-                  <p className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-zinc-400">
+                  <p className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-11 leading-5 text-zinc-400">
                     {node.detail}
                   </p>
                 ) : (
                   <details className="mt-1">
-                    <summary className="cursor-pointer text-[11px] text-zinc-500">
+                    <summary className="cursor-pointer text-11 text-zinc-500">
                       {labels.rawToggle}
                     </summary>
-                    <p className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-5 text-zinc-500">
+                    <p className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-10 leading-5 text-zinc-500">
                       {node.summary}
                     </p>
                   </details>

@@ -22,12 +22,23 @@
  */
 
 .creation-shell {
+  /*
+   * 2026-09-24 art palette: the home shell remaps the accent family onto the
+   * 科技蓝炫彩 set — electric blue (primary) · cyan (secondary, the highlight
+   * in every gradient) · aqua (tertiary) — for everything under the shell,
+   * including the shared sidebar. No purple. §11.5 局部主题化 + §12 登记品牌
+   * 三色，20260925 重构曾脱落，随合并恢复。
+   */
+  --color-accent: var(--color-art-primary);
+  --color-accent-foreground: var(--color-art-ink);
+  --color-accent-warm: var(--color-art-secondary);
+  --color-accent-cool: var(--color-art-tertiary);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 56px minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
-  background: rgb(var(--color-surface));
+  background: rgb(var(--mal-surface));
 }
 
 .creation-topbar {
@@ -39,14 +50,14 @@
   gap: 4px;
   height: 56px;
   padding: 0 8px;
-  border-bottom: 1px solid rgb(var(--color-edge));
-  background: rgb(var(--color-panel));
+  border-bottom: 1px solid rgb(var(--mal-border));
+  background: rgb(var(--mal-panel));
 }
 
 .creation-topbar-title {
-  font-size: 0.875rem;
+  font-size: var(--text-14);
   font-weight: 600;
-  color: rgb(var(--color-white));
+  color: rgb(var(--mal-text-heading));
 }
 
 .creation-topbar-link {
@@ -55,17 +66,17 @@
   min-height: 44px;
   padding: 0 10px;
   border-radius: 8px;
-  font-size: 0.8125rem;
+  font-size: var(--text-13);
   color: rgb(var(--color-zinc-300));
 }
 
 .creation-topbar-link {
-  transition: color 0.15s ease, background-color 0.15s ease;
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
 
 .creation-topbar-link:hover {
-  color: rgb(var(--color-white));
-  background: rgb(var(--color-zinc-800) / 0.6);
+  color: rgb(var(--mal-text-heading));
+  background: rgb(var(--mal-chip) / 0.6);
 }
 
 .creation-icon-btn {
@@ -75,13 +86,13 @@
   min-width: 44px;
   min-height: 44px;
   border-radius: 8px;
-  color: rgb(var(--color-zinc-400));
-  transition: color 0.15s ease, background-color 0.15s ease;
+  color: rgb(var(--mal-text-secondary));
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
 
 .creation-icon-btn:hover {
-  background: rgb(var(--color-zinc-800) / 0.6);
-  color: rgb(var(--color-zinc-100));
+  background: rgb(var(--mal-chip) / 0.6);
+  color: rgb(var(--mal-text-heading));
 }
 
 .creation-icon-btn[aria-expanded="true"],
@@ -141,10 +152,10 @@
   justify-content: center;
   min-height: 176px;
   padding: 24px;
-  border: 1px dashed rgb(var(--color-edge));
+  border: 1px dashed rgb(var(--mal-border));
   border-radius: 12px;
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.875rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-14);
   text-align: center;
 }
 
@@ -161,14 +172,14 @@
   display: flex;
   flex-direction: column;
   width: min(360px, calc(100vw - 32px));
-  background: rgb(var(--color-panel));
+  background: rgb(var(--mal-panel));
   transform: translateX(105%);
-  transition: transform 0.2s ease;
+  transition: transform var(--motion-base) var(--motion-ease-move);
 }
 
 .creation-shell[data-inspector-open="true"] .creation-inspector {
   transform: none;
-  box-shadow: -12px 0 32px rgb(0 0 0 / 0.35);
+  box-shadow: var(--mal-shadow-drawer);
 }
 
 @media (min-width: 768px) {
@@ -181,7 +192,7 @@
   position: fixed;
   inset: 56px 0 0 0;
   z-index: 20;
-  background: rgb(0 0 0 / 0.5);
+  background: var(--mal-overlay-modal);
 }
 
 /*
@@ -212,16 +223,16 @@
   z-index: 0;
   pointer-events: none;
   background: radial-gradient(52% 40% at 16% 6%, rgb(var(--color-accent) / 0.2), transparent 70%),
-    radial-gradient(44% 34% at 85% 12%, rgb(var(--color-zinc-400) / 0.12), transparent 72%),
-    radial-gradient(36% 30% at 62% 44%, rgb(var(--color-zinc-600) / 0.14), transparent 76%),
+    radial-gradient(44% 34% at 85% 12%, rgb(var(--mal-text-secondary) / 0.12), transparent 72%),
+    radial-gradient(36% 30% at 62% 44%, rgb(var(--mal-text-placeholder) / 0.14), transparent 76%),
     radial-gradient(70% 48% at 50% 112%, rgb(var(--color-accent) / 0.14), transparent 74%);
 }
 
 .creation-workspace-restore-state {
   margin: auto;
   padding: 24px;
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.875rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-14);
   text-align: center;
 }
 
@@ -232,15 +243,15 @@
   min-height: 44px;
   margin: -16px auto auto;
   padding: 0 16px;
-  border: 1px solid rgb(var(--color-edge));
+  border: 1px solid rgb(var(--mal-border));
   border-radius: 8px;
   color: rgb(var(--color-zinc-300));
-  font-size: 0.875rem;
+  font-size: var(--text-14);
 }
 
 .creation-workspace-retry:hover {
   border-color: rgb(var(--color-accent));
-  color: rgb(var(--color-white));
+  color: rgb(var(--mal-text-heading));
 }
 
 .creation-workspace-empty-main {
@@ -257,9 +268,9 @@
 
 .creation-hero-title {
   margin: 0;
-  color: rgb(var(--color-white));
+  color: rgb(var(--mal-text-heading));
   font-size: clamp(2rem, 4.2vw, 2.875rem); /* 32 → 46px hero headline */
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.02em;
   text-align: center;
 }
@@ -267,8 +278,8 @@
 .creation-hero-tagline {
   max-width: 560px;
   margin: 2px auto 0;
-  color: rgb(var(--color-zinc-400));
-  font-size: 0.9375rem;
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-15);
   text-align: center;
 }
 
@@ -281,9 +292,9 @@
   max-width: 1040px;
   margin: 0 auto;
   padding: 18px 20px 14px;
-  border: 1px solid rgb(var(--color-edge));
+  border: 1px solid rgb(var(--mal-border));
   border-radius: 24px;
-  background: rgb(var(--color-panel) / 0.6);
+  background: rgb(var(--mal-panel) / 0.6);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
   box-shadow: 0 18px 48px rgb(0 0 0 / 0.32);
@@ -300,10 +311,10 @@
   justify-content: center;
   min-height: 176px;
   padding: 24px;
-  border: 1px dashed rgb(var(--color-edge));
+  border: 1px dashed rgb(var(--mal-border));
   border-radius: 12px;
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.875rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-14);
   text-align: center;
 }
 
@@ -320,7 +331,7 @@
   align-items: center;
   gap: 8px;
   padding: 24px 0 4px;
-  background: linear-gradient(to top, rgb(var(--color-surface)) 62%, rgb(var(--color-surface) / 0));
+  background: linear-gradient(to top, rgb(var(--mal-surface)) 62%, rgb(var(--mal-surface) / 0));
 }
 
 /* --- Generation composer (T-E06-F03-033; 20260912 chips row) -------------- */
@@ -393,19 +404,20 @@
   width: 76px;
   min-height: 84px;
   padding: 6px;
-  border: 1px solid rgb(var(--color-edge));
+  border: 1px solid rgb(var(--mal-border));
   border-radius: 12px;
-  background: rgb(var(--color-zinc-800) / 0.45);
-  color: rgb(var(--color-zinc-400));
+  background: rgb(var(--mal-chip) / 0.45);
+  color: rgb(var(--mal-text-secondary));
   transform: rotate(-6deg);
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.16);
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, border-color
+    var(--motion-fast) ease;
 }
 
 .generation-composer-upload-box:hover:not([disabled]) {
   border-color: rgb(var(--color-accent) / 0.6);
-  background: rgb(var(--color-zinc-800) / 0.8);
-  color: rgb(var(--color-zinc-100));
+  background: rgb(var(--mal-chip) / 0.8);
+  color: rgb(var(--mal-text-heading));
 }
 
 .generation-composer-upload-box:focus-visible {
@@ -418,7 +430,7 @@
 }
 
 .generation-composer-upload-caption {
-  font-size: 0.6875rem;
+  font-size: var(--text-11);
   line-height: 1.2;
 }
 
@@ -441,13 +453,13 @@
   height: 30px;
   margin-top: -16px;
   margin-left: 42px;
-  border: 1px solid rgb(var(--color-edge));
-  border-radius: 9px;
+  border: 1px solid rgb(var(--mal-border));
+  border-radius: 8px;
   background: rgb(var(--color-chip-face));
   color: rgb(var(--color-chip-ink));
   box-shadow: 0 4px 12px rgb(0 0 0 / 0.18);
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease,
-    transform 0.16s ease;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, border-color
+    var(--motion-fast) ease, transform var(--motion-fast) ease;
 }
 
 /* 图3: while the deck is fanned the chip slides with the last card. */
@@ -510,11 +522,12 @@
   z-index: calc(50 - var(--ref-i, 0));
   width: var(--ref-tile);
   height: var(--ref-tile);
-  border: 1px solid rgb(var(--color-edge));
-  border-radius: 10px;
-  background: rgb(var(--color-zinc-800) / 0.6);
+  border: 1px solid rgb(var(--mal-border));
+  border-radius: 8px;
+  background: rgb(var(--mal-chip) / 0.6);
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.22);
-  transition: transform 0.16s ease, box-shadow 0.16s ease;
+  transition: transform var(--motion-fast) var(--motion-ease-move), box-shadow var(--motion-fast)
+    ease;
 }
 
 /* The sixth and later references stay hidden even while the deck is fanned. */
@@ -542,7 +555,7 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 9px;
+  border-radius: 8px;
 }
 
 .generation-composer-thumb-kind {
@@ -551,8 +564,8 @@
   justify-content: center;
   width: 100%;
   height: 100%;
-  border-radius: 9px;
-  color: rgb(var(--color-zinc-400));
+  border-radius: 8px;
+  color: rgb(var(--mal-text-secondary));
 }
 
 /* 图3: the hovered card's detail preview floats above the deck with the role
@@ -567,9 +580,9 @@
   width: 176px;
   height: 176px;
   overflow: hidden;
-  border: 1px solid rgb(var(--color-edge));
-  border-radius: 14px;
-  background: rgb(var(--color-zinc-800) / 0.6);
+  border: 1px solid rgb(var(--mal-border));
+  border-radius: 12px;
+  background: rgb(var(--mal-chip) / 0.6);
   box-shadow: 0 18px 44px rgb(0 0 0 / 0.42);
   pointer-events: none;
 }
@@ -587,7 +600,7 @@
   justify-content: center;
   width: 100%;
   height: 100%;
-  color: rgb(var(--color-zinc-400));
+  color: rgb(var(--mal-text-secondary));
 }
 
 .generation-composer-thumb-zoom-tag {
@@ -598,9 +611,9 @@
   overflow: hidden;
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgb(0 0 0 / 0.55);
-  color: rgb(var(--color-zinc-50));
-  font-size: 0.6875rem;
+  background: var(--mal-media-scrim);
+  color: rgb(var(--mal-media-overlay-fg));
+  font-size: var(--text-11);
   line-height: 1.2;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -623,12 +636,13 @@
   width: 24px;
   height: 24px;
   border-radius: 999px;
-  background: rgb(var(--color-zinc-950) / 0.72);
-  color: rgb(var(--color-zinc-200));
+  background: rgb(var(--mal-surface) / 0.72);
+  color: rgb(var(--mal-text-primary));
   /* 图2: the deck shows no chrome until a card is hovered/focused — buried
      buttons would only add noise to the overlap. */
   opacity: 0;
-  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+  transition: opacity var(--motion-fast) ease, background-color var(--motion-fast) ease, color
+    var(--motion-fast) ease;
 }
 
 .generation-composer-thumb:hover .generation-composer-thumb-remove,
@@ -638,8 +652,8 @@
 }
 
 .generation-composer-thumb-remove:hover {
-  background: rgb(var(--color-zinc-900));
-  color: rgb(var(--color-zinc-50));
+  background: rgb(var(--mal-panel));
+  color: rgb(var(--mal-text-heading));
 }
 
 .generation-composer-thumb-remove:focus-visible {
@@ -671,20 +685,20 @@
   min-height: 40px;
   padding: 0 10px;
   border-radius: 8px;
-  color: rgb(var(--color-zinc-200));
+  color: rgb(var(--mal-text-primary));
   text-align: left;
 }
 
 .generation-composer-mention-option:hover,
 .generation-composer-mention-option[aria-selected="true"] {
-  background: rgb(var(--color-zinc-800) / 0.7);
-  color: rgb(var(--color-zinc-100));
+  background: rgb(var(--mal-chip) / 0.7);
+  color: rgb(var(--mal-text-heading));
 }
 
 .generation-composer-mention-empty {
   padding: 10px 12px;
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.8125rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-13);
 }
 
 .generation-composer-prompt-input {
@@ -695,8 +709,8 @@
   border: 0;
   border-radius: 12px;
   background: transparent;
-  color: rgb(var(--color-zinc-100));
-  font-size: 1rem;
+  color: rgb(var(--mal-text-heading));
+  font-size: var(--text-16);
   line-height: 1.5;
   outline: none;
   resize: none;
@@ -704,11 +718,11 @@
 }
 
 .generation-composer-prompt-input::placeholder {
-  color: rgb(var(--color-zinc-500));
+  color: rgb(var(--mal-text-tertiary));
 }
 
 .generation-composer-prompt-input:focus {
-  background: rgb(var(--color-zinc-800) / 0.35);
+  background: rgb(var(--mal-chip) / 0.35);
 }
 
 .creation-composer-frame {
@@ -718,8 +732,8 @@
 .generation-composer-field-label,
 .creation-scope-field-label {
   display: block;
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.75rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-12);
 }
 
 /*
@@ -741,17 +755,18 @@
   min-height: 44px;
   padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
-  color: rgb(var(--color-zinc-200));
-  font-size: 0.8125rem;
+  color: rgb(var(--mal-text-primary));
+  font-size: var(--text-13);
   white-space: nowrap;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, border-color
+    var(--motion-fast) ease;
 }
 
 .generation-composer-trigger:hover {
-  background: rgb(var(--color-zinc-800) / 0.55);
-  color: rgb(var(--color-zinc-100));
+  background: rgb(var(--mal-chip) / 0.55);
+  color: rgb(var(--mal-text-heading));
 }
 
 .generation-composer-trigger:focus-visible {
@@ -760,8 +775,8 @@
 }
 
 .generation-composer-trigger[aria-expanded="true"] {
-  background: rgb(var(--color-zinc-800) / 0.7);
-  color: rgb(var(--color-zinc-100));
+  background: rgb(var(--mal-chip) / 0.7);
+  color: rgb(var(--mal-text-heading));
 }
 
 /* D-009: the trigger a conflict invalidates is outlined, never boxed away. */
@@ -775,12 +790,12 @@
 
 /* Model not configured yet (暂无模型) reads as placeholder text. */
 .generation-composer-trigger-placeholder {
-  color: rgb(var(--color-zinc-500));
+  color: rgb(var(--mal-text-tertiary));
 }
 
 .generation-composer-trigger svg {
   flex: 0 0 auto;
-  color: rgb(var(--color-zinc-400));
+  color: rgb(var(--mal-text-secondary));
 }
 
 /* Shared popover shell for the toolbar menus. Fixed positioning comes from
@@ -796,10 +811,10 @@
   max-height: 320px;
   overflow-y: auto;
   padding: 6px;
-  border: 1px solid rgb(var(--color-edge));
-  border-radius: 14px;
-  background: rgb(var(--color-panel));
-  box-shadow: 0 16px 40px rgb(0 0 0 / 0.5);
+  border: 1px solid rgb(var(--mal-border));
+  border-radius: 12px;
+  background: rgb(var(--mal-panel));
+  box-shadow: var(--mal-shadow-menu);
 }
 
 .generation-composer-menu-option {
@@ -809,16 +824,16 @@
   min-height: 40px;
   padding: 0 10px;
   border-radius: 8px;
-  color: rgb(var(--color-zinc-200));
-  font-size: 0.8125rem;
+  color: rgb(var(--mal-text-primary));
+  font-size: var(--text-13);
   text-align: left;
 }
 
 .generation-composer-menu-option:hover,
 .generation-composer-menu-option[aria-selected="true"],
 .generation-composer-menu-option[aria-pressed="true"] {
-  background: rgb(var(--color-zinc-800) / 0.7);
-  color: rgb(var(--color-zinc-100));
+  background: rgb(var(--mal-chip) / 0.7);
+  color: rgb(var(--mal-text-heading));
 }
 
 .generation-composer-menu-option:disabled {
@@ -840,12 +855,12 @@
 
 .generation-composer-menu-hint {
   padding: 6px 10px;
-  color: rgb(var(--color-zinc-400));
-  font-size: 0.75rem;
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-12);
 }
 
 .generation-composer-menu-empty {
-  color: rgb(var(--color-zinc-500));
+  color: rgb(var(--mal-text-tertiary));
 }
 
 .generation-composer-menu-tag {
@@ -854,19 +869,19 @@
   border-radius: 999px;
   background: rgb(var(--color-accent) / 0.16);
   color: rgb(var(--color-accent));
-  font-size: 0.6875rem;
+  font-size: var(--text-11);
 }
 
 .generation-composer-menu-meta {
   flex: 0 0 auto;
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.75rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-12);
 }
 
 .generation-composer-asset-icon {
   display: inline-flex;
   flex: 0 0 auto;
-  color: rgb(var(--color-zinc-400));
+  color: rgb(var(--mal-text-secondary));
 }
 
 /* 20260925 反馈: the @ asset menu rows show a small image thumbnail (same
@@ -876,9 +891,9 @@
   width: 32px;
   height: 32px;
   object-fit: cover;
-  border: 1px solid rgb(var(--color-edge));
+  border: 1px solid rgb(var(--mal-border));
   border-radius: 8px;
-  background: rgb(var(--color-zinc-800) / 0.6);
+  background: rgb(var(--mal-chip) / 0.6);
 }
 
 /* Spec popover (参考图3): wide panel with labelled choice sections. */
@@ -899,13 +914,13 @@
 }
 
 .generation-composer-spec-section + .generation-composer-spec-section {
-  border-top: 1px solid rgb(var(--color-edge));
+  border-top: 1px solid rgb(var(--mal-border));
 }
 
 .generation-composer-spec-legend {
   padding: 0;
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.75rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-12);
 }
 
 .generation-composer-menu-group {
@@ -930,14 +945,14 @@
   min-height: 44px;
   padding: 6px 4px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 8px;
   color: rgb(var(--color-zinc-300));
-  font-size: 0.6875rem;
+  font-size: var(--text-11);
 }
 
 .generation-composer-ratio-option:hover {
-  background: rgb(var(--color-zinc-800) / 0.7);
-  color: rgb(var(--color-zinc-100));
+  background: rgb(var(--mal-chip) / 0.7);
+  color: rgb(var(--mal-text-heading));
 }
 
 .generation-composer-ratio-option[aria-pressed="true"] {
@@ -973,16 +988,16 @@
   min-height: 40px;
   padding: 0 14px;
   border: 1px solid transparent;
-  border-radius: 10px;
-  background: rgb(var(--color-zinc-800) / 0.5);
-  color: rgb(var(--color-zinc-200));
-  font-size: 0.8125rem;
+  border-radius: 8px;
+  background: rgb(var(--mal-chip) / 0.5);
+  color: rgb(var(--mal-text-primary));
+  font-size: var(--text-13);
   white-space: nowrap;
 }
 
 .generation-composer-choice-option:hover {
-  background: rgb(var(--color-zinc-800) / 0.85);
-  color: rgb(var(--color-zinc-100));
+  background: rgb(var(--mal-chip) / 0.85);
+  color: rgb(var(--mal-text-heading));
 }
 
 .generation-composer-choice-option[aria-pressed="true"] {
@@ -1036,11 +1051,11 @@
   min-height: 44px;
   padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
-  color: rgb(var(--color-zinc-200));
-  font-size: 0.8125rem;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  color: rgb(var(--mal-text-primary));
+  font-size: var(--text-13);
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
 
 .generation-composer-chip select {
@@ -1051,7 +1066,7 @@
 
 .generation-composer-chip select:hover,
 .generation-composer-chip input:hover {
-  background-color: rgb(var(--color-zinc-800) / 0.55);
+  background-color: rgb(var(--mal-chip) / 0.55);
 }
 
 .generation-composer-chip select:focus-visible,
@@ -1072,7 +1087,7 @@
   position: absolute;
   right: 10px;
   pointer-events: none;
-  color: rgb(var(--color-zinc-400));
+  color: rgb(var(--mal-text-secondary));
 }
 
 .generation-composer-chip-static {
@@ -1080,9 +1095,9 @@
   align-items: center;
   min-height: 44px;
   padding: 0 10px;
-  border-radius: 10px;
-  color: rgb(var(--color-zinc-400));
-  font-size: 0.8125rem;
+  border-radius: 8px;
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-13);
 }
 
 .generation-composer-chip-static [data-audio-note="always"] {
@@ -1104,15 +1119,15 @@
   min-height: 44px;
   padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
-  color: rgb(var(--color-zinc-400));
-  font-size: 0.8125rem;
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-13);
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
   list-style: none;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
 .generation-composer-advanced summary.generation-composer-chip::-webkit-details-marker {
@@ -1120,13 +1135,13 @@
 }
 
 .generation-composer-advanced summary.generation-composer-chip:hover {
-  background: rgb(var(--color-zinc-800) / 0.55);
-  color: rgb(var(--color-zinc-100));
+  background: rgb(var(--mal-chip) / 0.55);
+  color: rgb(var(--mal-text-heading));
 }
 
 .generation-composer-advanced[open] summary.generation-composer-chip {
-  background: rgb(var(--color-zinc-800) / 0.7);
-  color: rgb(var(--color-zinc-100));
+  background: rgb(var(--mal-chip) / 0.7);
+  color: rgb(var(--mal-text-heading));
 }
 
 .generation-composer-advanced-panel {
@@ -1140,10 +1155,10 @@
   width: 320px;
   max-width: calc(100vw - 32px);
   padding: 14px;
-  border: 1px solid rgb(var(--color-edge));
-  border-radius: 16px;
-  background: rgb(var(--color-panel));
-  box-shadow: 0 16px 40px rgb(0 0 0 / 0.5);
+  border: 1px solid rgb(var(--mal-border));
+  border-radius: 12px;
+  background: rgb(var(--mal-panel));
+  box-shadow: var(--mal-shadow-menu);
 }
 
 .generation-composer-advanced:not([open]) .generation-composer-advanced-panel {
@@ -1155,11 +1170,11 @@
   min-height: 44px;
   width: 100%;
   padding: 0 10px;
-  border: 1px solid rgb(var(--color-edge));
+  border: 1px solid rgb(var(--mal-border));
   border-radius: 8px;
-  background: rgb(var(--color-surface));
-  color: rgb(var(--color-zinc-100));
-  font-size: 0.8125rem;
+  background: rgb(var(--mal-surface));
+  color: rgb(var(--mal-text-heading));
+  font-size: var(--text-13);
 }
 
 .generation-composer-check {
@@ -1167,8 +1182,8 @@
   align-items: center;
   gap: 10px;
   min-height: 32px;
-  color: rgb(var(--color-zinc-200));
-  font-size: 0.8125rem;
+  color: rgb(var(--mal-text-primary));
+  font-size: var(--text-13);
   cursor: pointer;
 }
 
@@ -1182,13 +1197,13 @@
 }
 
 .generation-composer-summary {
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.75rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-12);
 }
 
 .generation-composer-submit-error {
   margin: 0;
-  font-size: 0.8125rem;
+  font-size: var(--text-13);
 }
 
 /* 44px round accent submit (20260912): unavailable state is aria-disabled. */
@@ -1202,7 +1217,8 @@
   background: rgb(var(--color-accent));
   color: rgb(var(--color-accent-foreground));
   box-shadow: 0 8px 24px rgb(var(--color-accent) / 0.35);
-  transition: background-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+  transition: background-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease,
+    transform var(--motion-instant) ease;
 }
 
 .generation-composer-submit:hover {
@@ -1252,9 +1268,9 @@
   gap: 8px;
   width: 100%;
   padding: 8px 12px;
-  border: 1px solid rgb(var(--color-edge));
+  border: 1px solid rgb(var(--mal-border));
   border-radius: 12px;
-  background: rgb(var(--color-panel) / 0.7); /* 20260912 视觉打磨 */
+  background: rgb(var(--mal-panel) / 0.7); /* 20260912 视觉打磨 */
 }
 
 /* The card is a container holding two real actions: the scope-selection
@@ -1287,14 +1303,14 @@
   min-height: 44px;
   padding: 0 8px;
   border-radius: 8px;
-  color: rgb(var(--color-zinc-400));
-  font-size: 0.75rem;
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-12);
   white-space: nowrap;
 }
 
 .creation-scope-card-open:hover {
-  background: rgb(var(--color-zinc-800) / 0.6);
-  color: rgb(var(--color-zinc-100));
+  background: rgb(var(--mal-chip) / 0.6);
+  color: rgb(var(--mal-text-heading));
 }
 
 .creation-scope-card-open:focus-visible {
@@ -1304,8 +1320,8 @@
 
 .creation-scope-empty {
   padding: 8px 12px;
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.8125rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-13);
 }
 
 .creation-scope-chip {
@@ -1315,11 +1331,11 @@
   max-width: 100%;
   min-height: 32px;
   padding: 4px 10px;
-  border: 1px solid rgb(var(--color-edge));
+  border: 1px solid rgb(var(--mal-border));
   border-radius: 999px;
-  background: rgb(var(--color-panel) / 0.7);
-  color: rgb(var(--color-zinc-200));
-  font-size: 0.8125rem;
+  background: rgb(var(--mal-panel) / 0.7);
+  color: rgb(var(--mal-text-primary));
+  font-size: var(--text-13);
 }
 
 /* --- Asset picker (T-E06-F06-036, D-014) ----------------------------------- */
@@ -1343,13 +1359,13 @@
   min-height: 44px; /* D-010 touch target. */
   padding: 0 12px;
   border-radius: 8px;
-  color: rgb(var(--color-zinc-400));
-  font-size: 0.8125rem;
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-13);
 }
 
 .asset-picker-tab:hover {
-  background: rgb(var(--color-zinc-800) / 0.6);
-  color: rgb(var(--color-zinc-100));
+  background: rgb(var(--mal-chip) / 0.6);
+  color: rgb(var(--mal-text-heading));
 }
 
 .asset-picker-tab[aria-pressed="true"] {
@@ -1369,17 +1385,17 @@
   min-height: 44px;
   width: 100%;
   padding: 0 10px;
-  border: 1px solid rgb(var(--color-edge));
+  border: 1px solid rgb(var(--mal-border));
   border-radius: 8px;
-  background: rgb(var(--color-surface));
-  color: rgb(var(--color-zinc-100));
-  font-size: 0.8125rem;
+  background: rgb(var(--mal-surface));
+  color: rgb(var(--mal-text-heading));
+  font-size: var(--text-13);
 }
 
 .asset-picker-note,
 .asset-picker-empty {
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.8125rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-13);
 }
 
 /*
@@ -1406,9 +1422,9 @@
   gap: 6px;
   min-width: 0;
   padding: 8px;
-  border: 1px solid rgb(var(--color-edge));
-  border-radius: 10px;
-  background: rgb(var(--color-surface));
+  border: 1px solid rgb(var(--mal-border));
+  border-radius: 8px;
+  background: rgb(var(--mal-surface));
 }
 
 .asset-picker-card-head {
@@ -1419,8 +1435,8 @@
 }
 
 .asset-picker-card-meta {
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.75rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-12);
 }
 
 .asset-picker-card-role {
@@ -1438,7 +1454,7 @@
   border-radius: 999px;
   background: rgb(var(--color-accent) / 0.16);
   color: rgb(var(--color-accent));
-  font-size: 0.6875rem;
+  font-size: var(--text-11);
 }
 
 .asset-picker-add,
@@ -1449,17 +1465,17 @@
   justify-content: center;
   gap: 4px;
   min-height: 44px;
-  border: 1px solid rgb(var(--color-edge));
+  border: 1px solid rgb(var(--mal-border));
   border-radius: 8px;
-  color: rgb(var(--color-zinc-200));
-  font-size: 0.8125rem;
+  color: rgb(var(--mal-text-primary));
+  font-size: var(--text-13);
 }
 
 .asset-picker-add:hover,
 .asset-picker-load-more:hover,
 .creation-timeline-load-more:hover {
   border-color: rgb(var(--color-accent));
-  color: rgb(var(--color-white));
+  color: rgb(var(--mal-text-heading));
 }
 
 .asset-picker-add:disabled,
@@ -1484,10 +1500,10 @@
 
 .creation-timeline-empty {
   padding: 24px;
-  border: 1px dashed rgb(var(--color-edge));
+  border: 1px dashed rgb(var(--mal-border));
   border-radius: 12px;
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.875rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-14);
   text-align: center;
 }
 
@@ -1516,9 +1532,9 @@
   gap: 8px;
   min-width: 0;
   padding: 12px;
-  border: 1px solid rgb(var(--color-edge));
+  border: 1px solid rgb(var(--mal-border));
   border-radius: 12px;
-  background: rgb(var(--color-panel));
+  background: rgb(var(--mal-panel));
 }
 
 .creation-timeline-request-head {
@@ -1532,8 +1548,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: rgb(var(--color-white));
-  font-size: 0.8125rem;
+  color: rgb(var(--mal-text-heading));
+  font-size: var(--text-13);
   font-weight: 600;
 }
 
@@ -1546,8 +1562,9 @@
   width: 7px;
   height: 7px;
   border-radius: 999px;
-  background: rgb(var(--color-accent));
-  animation: creation-timeline-pulse 1.4s ease-in-out infinite;
+  /* §2.4：生成中状态点用 running 橙，accent 蓝不再兼作状态。 */
+  background: rgb(var(--mal-status-running));
+  animation: creation-timeline-pulse var(--motion-breathe-cycle) ease-in-out infinite;
 }
 
 @keyframes creation-timeline-pulse {
@@ -1566,25 +1583,25 @@
   /* D-014 / axe: zinc-500 (#71717a on the dark request card) is 3.65:1 at
    * 12px/400 and fails WCAG AA; the theme-aware zinc-400 tokens clear 4.5:1 in
    * both themes (dark #a1a1aa ≈ 6.9:1, light #6b6b76 ≈ 5.3:1). */
-  color: rgb(var(--color-zinc-400));
-  font-size: 0.75rem;
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-12);
 }
 
 .creation-timeline-prompt {
   margin: 0;
-  color: rgb(var(--color-zinc-200));
-  font-size: 0.875rem;
+  color: rgb(var(--mal-text-primary));
+  font-size: var(--text-14);
 }
 
 .creation-timeline-lineage {
   margin: 0;
   color: rgb(var(--color-accent));
-  font-size: 0.75rem;
+  font-size: var(--text-12);
 }
 
 .creation-timeline-note {
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.6875rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-11);
 }
 
 .creation-timeline-group {
@@ -1609,9 +1626,9 @@
   gap: 6px;
   min-width: 0;
   padding: 8px;
-  border: 1px solid rgb(var(--color-edge));
-  border-radius: 10px;
-  background: rgb(var(--color-surface));
+  border: 1px solid rgb(var(--mal-border));
+  border-radius: 8px;
+  background: rgb(var(--mal-surface));
 }
 
 .creation-candidate-state {
@@ -1620,7 +1637,7 @@
   align-items: center;
   gap: 6px;
   color: rgb(var(--color-zinc-300));
-  font-size: 0.75rem;
+  font-size: var(--text-12);
 }
 
 /* D-011: media preview or placeholder frame. Ready candidates with a stored
@@ -1634,14 +1651,14 @@
   overflow: hidden;
 }
 .creation-candidate-frame[data-candidate-has-media="true"] {
-  border: 1px solid rgb(var(--color-edge));
+  border: 1px solid rgb(var(--mal-border));
 }
 .creation-candidate-frame[data-candidate-has-media="false"] {
   align-items: flex-start;
   gap: 4px;
   padding: 8px;
-  border: 1px dashed rgb(var(--color-edge));
-  color: rgb(var(--color-zinc-400));
+  border: 1px dashed rgb(var(--mal-border));
+  color: rgb(var(--mal-text-secondary));
 }
 
 /* Media element inside the candidate frame. */
@@ -1673,8 +1690,8 @@
   align-items: center;
   gap: 6px;
   padding: 4px 8px 8px;
-  font-size: 0.75rem;
-  color: rgb(var(--color-zinc-400));
+  font-size: var(--text-12);
+  color: rgb(var(--mal-text-secondary));
 }
 
 .creation-candidate-actions {
@@ -1689,15 +1706,15 @@
   gap: 4px;
   min-height: 44px;
   padding: 0 10px;
-  border: 1px solid rgb(var(--color-edge));
+  border: 1px solid rgb(var(--mal-border));
   border-radius: 8px;
-  color: rgb(var(--color-zinc-200));
-  font-size: 0.75rem;
+  color: rgb(var(--mal-text-primary));
+  font-size: var(--text-12);
 }
 
 .creation-candidate-action:hover:not(:disabled) {
   border-color: rgb(var(--color-accent));
-  color: rgb(var(--color-white));
+  color: rgb(var(--mal-text-heading));
 }
 
 /* --- Asset inspector (T-E06-F08-038, D-008/D-013) -------------------------- */
@@ -1715,12 +1732,12 @@
 .creation-inspector-picker {
   min-width: 0;
   padding-bottom: 8px;
-  border-bottom: 1px solid rgb(var(--color-edge));
+  border-bottom: 1px solid rgb(var(--mal-border));
 }
 
 .creation-inspector-empty {
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.8125rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-13);
 }
 
 .creation-inspector-section {
@@ -1745,14 +1762,14 @@
 }
 
 .creation-inspector-meta dt {
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.75rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-12);
 }
 
 .creation-inspector-meta dd {
   margin: 0;
-  color: rgb(var(--color-zinc-100));
-  font-size: 0.75rem;
+  color: rgb(var(--mal-text-heading));
+  font-size: var(--text-12);
   text-align: right;
 }
 
@@ -1761,7 +1778,7 @@
   padding-left: 16px;
   list-style: disc;
   color: rgb(var(--color-zinc-300));
-  font-size: 0.75rem;
+  font-size: var(--text-12);
 }
 
 .creation-inspector-archive-plan {
@@ -1772,8 +1789,8 @@
   border: 1px solid rgb(var(--color-accent) / 0.4);
   border-radius: 8px;
   background: rgb(var(--color-accent) / 0.08);
-  color: rgb(var(--color-zinc-200));
-  font-size: 0.75rem;
+  color: rgb(var(--mal-text-primary));
+  font-size: var(--text-12);
 }
 
 .creation-inspector-archive-preview,
@@ -1787,17 +1804,17 @@
   min-height: 44px;
   padding: 0 12px;
   border-radius: 8px;
-  font-size: 0.8125rem;
+  font-size: var(--text-13);
 }
 
 .creation-inspector-archive-preview {
-  border: 1px solid rgb(var(--color-edge));
-  color: rgb(var(--color-zinc-200));
+  border: 1px solid rgb(var(--mal-border));
+  color: rgb(var(--mal-text-primary));
 }
 
 .creation-inspector-archive-preview:hover:not(:disabled) {
   border-color: rgb(var(--color-accent));
-  color: rgb(var(--color-white));
+  color: rgb(var(--mal-text-heading));
 }
 
 .creation-inspector-archive-confirm {
@@ -1813,22 +1830,22 @@
 
 .creation-inspector-danger {
   padding-top: 8px;
-  border-top: 1px solid rgb(var(--color-edge));
+  border-top: 1px solid rgb(var(--mal-border));
 }
 
 .creation-inspector-remove {
-  border: 1px solid rgb(var(--color-edge));
-  color: rgb(var(--color-zinc-200));
+  border: 1px solid rgb(var(--mal-border));
+  color: rgb(var(--mal-text-primary));
 }
 
 .creation-inspector-remove:hover:not(:disabled) {
   border-color: rgb(var(--color-zinc-300));
-  color: rgb(var(--color-white));
+  color: rgb(var(--mal-text-heading));
 }
 
 .creation-inspector-remove-cancel {
   border: 1px solid transparent;
-  color: rgb(var(--color-zinc-400));
+  color: rgb(var(--mal-text-secondary));
 }
 
 .creation-inspector-remove-confirm {
@@ -1838,8 +1855,8 @@
 }
 
 .creation-inspector-note {
-  color: rgb(var(--color-zinc-500));
-  font-size: 0.75rem;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-12);
 }
 
 /* Tablet: keep the complete ZCode/Codex-style session list persistent.
@@ -1901,12 +1918,12 @@
     width: min(280px, calc(100vw - 32px));
     height: auto;
     transform: translateX(-105%);
-    transition: transform 0.2s ease;
+    transition: transform var(--motion-base) ease;
   }
 
   .creation-shell[data-rail-drawer="true"] .creation-rail {
     transform: none;
-    box-shadow: 12px 0 32px rgb(0 0 0 / 0.35);
+    box-shadow: var(--mal-shadow-drawer);
   }
 }
 
@@ -1928,5 +1945,17 @@
   .creation-timeline-request[data-request-state="running"] .creation-timeline-state::before {
     animation: none;
     opacity: 1;
+  }
+}
+
+/* Spinner shared by in-panel loading states (CreationSpace 用 Loader2 时挂的
+ * 旋转类；20260925 重构时从本文件脱落，随合并按 motion token 恢复）。 */
+.gc-spin {
+  animation: gc-spin var(--motion-spinner-cycle) linear infinite;
+}
+
+@keyframes gc-spin {
+  to {
+    transform: rotate(360deg);
   }
 }

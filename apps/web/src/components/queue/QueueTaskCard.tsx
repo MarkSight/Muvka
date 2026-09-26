@@ -108,10 +108,10 @@ export function QueueTaskCard({
 
   return (
     <article
-      className="flex gap-3 rounded-lg border border-edge bg-surface/70 p-3"
+      className="flex gap-3 rounded-xl border border-line bg-surface/70 p-3"
       data-task-id={task.id}
     >
-      <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-md border border-edge bg-panel text-zinc-500">
+      <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-panel text-fg-muted">
         {showThumbnail ? (
           <img
             src={task.thumbnailPath ?? undefined}
@@ -130,13 +130,15 @@ export function QueueTaskCard({
 
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-xs text-zinc-300">
+          <span className="font-mono text-xs text-fg-muted">
             {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
           </span>
           <StateChip state={task.state} error={task.failureReason} showSpinner />
-          {duration !== null && <span className="ml-auto text-xs text-zinc-500">{duration}</span>}
+          {duration !== null && (
+            <span className="ml-auto text-xs tabular-nums text-fg-subtle">{duration}</span>
+          )}
         </div>
-        <p className="line-clamp-2 text-sm text-zinc-200">{taskDescription(t, task)}</p>
+        <p className="line-clamp-2 text-sm text-fg">{taskDescription(t, task)}</p>
         {task.failureReason && <TaskFailureDetails reason={task.failureReason} />}
         {stream && isStreaming(stream) && stream.text.length > 0 && (
           <StreamingTail text={stream.text} />
@@ -148,7 +150,7 @@ export function QueueTaskCard({
         {isUnfinished && onCancel && (
           <button
             type="button"
-            className="btn-ghost inline-flex items-center gap-1 px-2 py-1 text-xs"
+            className="btn-ghost btn-xs inline-flex items-center gap-1"
             disabled={pendingAction !== null}
             onClick={() => onCancel(task)}
           >
@@ -159,7 +161,7 @@ export function QueueTaskCard({
         {task.state === "failed" && onRetry && (
           <button
             type="button"
-            className="btn-ghost inline-flex items-center gap-1 px-2 py-1 text-xs"
+            className="btn-ghost btn-xs inline-flex items-center gap-1"
             disabled={pendingAction !== null}
             onClick={() => onRetry(task)}
           >
@@ -170,7 +172,7 @@ export function QueueTaskCard({
         {task.state === "failed" && onDelete && (
           <button
             type="button"
-            className="btn-ghost inline-flex items-center px-2 py-1 text-xs text-red-400 hover:text-red-300"
+            className="btn-ghost btn-xs inline-flex items-center text-status-danger-fg"
             disabled={pendingAction !== null}
             aria-label={t.queueDelete}
             title={t.queueDelete}
@@ -186,7 +188,7 @@ export function QueueTaskCard({
         {navigationPath && onNavigate && (
           <button
             type="button"
-            className="btn-ghost px-2 py-1 text-xs"
+            className="btn-ghost btn-xs"
             disabled={pendingAction !== null}
             onClick={() => onNavigate(task)}
           >
@@ -215,7 +217,7 @@ function StreamingTail({ text }: { text: string }) {
   return (
     <div
       ref={ref}
-      className="h-[3.6em] overflow-y-auto whitespace-pre-wrap break-words rounded border border-edge bg-panel/60 px-2 py-1 font-mono text-[11px] leading-[1.2em] text-zinc-400"
+      className="h-[3.6em] overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-panel/60 px-2 py-1 font-mono text-11 text-fg-muted"
     >
       {text}
     </div>

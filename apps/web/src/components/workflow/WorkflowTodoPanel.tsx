@@ -47,23 +47,23 @@ export function WorkflowTodoPanel({
   return (
     <section className="panel space-y-3 p-4" aria-label={t.workflowTodoTitle}>
       <div className="flex items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-          <ListChecks className="h-4 w-4 text-accent" />
+        <h2 className="flex items-center gap-2 text-sm font-medium text-fg-heading">
+          <ListChecks className="h-4 w-4 text-accent-fg" />
           {t.workflowTodoTitle}
         </h2>
         {onClose && (
-          <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={onClose}>
+          <button type="button" className="btn-ghost btn-xs" onClick={onClose}>
             {t.cancel}
           </button>
         )}
       </div>
-      <p className="text-xs text-zinc-500">{t.uiTodoPriority}</p>
+      <p className="text-xs text-fg-subtle">{t.uiTodoPriority}</p>
       {todo.isLoading ? (
-        <div className="flex items-center justify-center py-8 text-zinc-500">
+        <div className="flex items-center justify-center py-8 text-fg-subtle">
           <Loader2 className="h-4 w-4 animate-spin" />
         </div>
       ) : todo.isError ? (
-        <p className="rounded border border-amber-900/50 bg-amber-950/20 px-3 py-4 text-sm text-amber-300">
+        <p className="rounded-lg border border-status-warning-border bg-status-warning-soft px-3 py-4 text-sm text-status-warning-fg">
           {t.workflowTodoUnavailable}
         </p>
       ) : todo.data?.stage === "not_started" ? (
@@ -102,11 +102,11 @@ export function WorkflowTodoPanel({
             item.count > 0 || item.suppressedByTrackMode ? (
               <div key={item.kind} className="space-y-1">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-zinc-300">{label(TODO_LABELS[item.kind])}</span>
-                  <span className="chip text-zinc-400">{item.count}</span>
+                  <span className="text-fg-muted">{label(TODO_LABELS[item.kind])}</span>
+                  <span className="chip tabular-nums text-fg-muted">{item.count}</span>
                 </div>
                 {item.suppressedByTrackMode && (
-                  <p className="text-[11px] text-zinc-500">
+                  <p className="text-11 text-fg-subtle">
                     {label("workflowTodoSuppressed").replace(
                       "{count}",
                       String(item.suppressedCount),
@@ -117,7 +117,7 @@ export function WorkflowTodoPanel({
                   <button
                     key={sample.id}
                     type="button"
-                    className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+                    className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs text-fg-muted hover:bg-hover-on-panel hover:text-fg"
                     onClick={() => {
                       router.push(sample.route.replace("/p/:projectId/", `/p/${projectId}/`));
                       onClose?.();

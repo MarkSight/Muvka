@@ -253,10 +253,13 @@ function ProductionPageBody() {
       if (el) {
         window.clearInterval(interval);
         el.scrollIntoView({ behavior: "smooth", block: "center" });
-        el.style.boxShadow = "0 0 0 2px rgba(251, 191, 36, 0.7)";
-        el.style.transition = "box-shadow 0.25s ease";
+        // §10 focus ring: the locator flash is an outline (never a shadow) that
+        // consumes the registered focus-ring token, so it tracks the theme.
+        el.style.outline = "2px solid var(--mal-focus-ring)";
+        el.style.outlineOffset = "2px";
         window.setTimeout(() => {
-          el.style.boxShadow = "";
+          el.style.outline = "";
+          el.style.outlineOffset = "";
         }, 2600);
         return;
       }
@@ -328,7 +331,7 @@ function ProductionPageBody() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="shrink-0 whitespace-nowrap text-lg font-semibold text-white">
+        <h1 className="shrink-0 whitespace-nowrap text-lg font-medium text-fg-heading">
           {t.production}
         </h1>
         {rows.length > 0 && (
@@ -363,21 +366,21 @@ function ProductionPageBody() {
           for an EP that hasn't been fully persisted yet. */}
       {incomingShootingPlans.map((s) => (
         <div key={s.key} className="panel result-surface space-y-1 p-3">
-          <p className="text-xs font-medium text-zinc-400">{t.shootingPlan}</p>
+          <p className="text-xs font-medium text-fg-muted">{t.shootingPlan}</p>
           <StreamingTextView text={s.text} className="text-sm" plain />
         </div>
       ))}
       {incomingStoryboards.map((s) => (
         <div key={s.key} className="panel result-surface space-y-1 p-3">
-          <p className="text-xs font-medium text-zinc-400">{t.storyboardTable}</p>
+          <p className="text-xs font-medium text-fg-muted">{t.storyboardTable}</p>
           <StreamingItemList
             items={s.items}
             renderItem={(item, index) => {
               const preview = formatStoryboardStreamItem(item, index);
               return (
                 <div className="flex gap-2">
-                  <span className="shrink-0 text-zinc-500">{preview.title}</span>
-                  <span className="min-w-0 text-zinc-200">{preview.body}</span>
+                  <span className="shrink-0 text-fg-subtle">{preview.title}</span>
+                  <span className="min-w-0 text-fg">{preview.body}</span>
                 </div>
               );
             }}
@@ -391,12 +394,12 @@ function ProductionPageBody() {
         incomingShootingPlans.length === 0 &&
         incomingStoryboards.length === 0 ? (
         <div className="panel space-y-2 p-4">
-          <p className="text-sm text-zinc-400">{t.productionNeedsEpisode}</p>
-          <p className="text-sm text-zinc-500">{t.noEpisodes}</p>
+          <p className="text-sm text-fg-muted">{t.productionNeedsEpisode}</p>
+          <p className="text-sm text-fg-subtle">{t.noEpisodes}</p>
         </div>
       ) : !episodeId ? null : (
         <>
-          <div className="flex items-center gap-1 border-b border-edge">
+          <div className="flex items-center gap-1 border-b border-line">
             {tabs.map((tab) => (
               <button
                 type="button"
@@ -723,7 +726,7 @@ function EpisodeAssetsPanel({
             >
               {t.clearSelection}
             </button>
-            <span className="text-xs text-zinc-500">
+            <span className="text-xs text-fg-subtle">
               {selected.size} {t.selectedCount}
             </span>
             <button
@@ -746,7 +749,7 @@ function EpisodeAssetsPanel({
       </div>
 
       {operationMessage && (
-        <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
+        <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-sm text-status-danger-fg">
           {operationMessage}
         </div>
       )}
@@ -775,9 +778,9 @@ function EpisodeAssetsPanel({
               const row = item as { type?: string; name?: string; description?: string };
               return (
                 <div>
-                  {row.type && <span className="text-zinc-500">[{row.type}] </span>}
-                  <span className="text-zinc-200">{row.name}</span>
-                  {row.description && <span className="text-zinc-500"> — {row.description}</span>}
+                  {row.type && <span className="text-fg-subtle">[{row.type}] </span>}
+                  <span className="text-fg">{row.name}</span>
+                  {row.description && <span className="text-fg-subtle"> — {row.description}</span>}
                 </div>
               );
             }}
@@ -786,7 +789,7 @@ function EpisodeAssetsPanel({
       )}
 
       {assets.length === 0 && !isStreaming(extractStream) ? (
-        <p className="text-sm text-zinc-500">{t.empty}</p>
+        <p className="text-sm text-fg-subtle">{t.empty}</p>
       ) : (
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2 2xl:grid-cols-3">
           {assets.map((asset) => {
@@ -833,12 +836,12 @@ function EpisodeAssetsPanel({
                           onChange={() => toggle(asset.id)}
                           aria-label={asset.name}
                         />
-                        <h3 className="truncate font-medium text-white">{asset.name}</h3>
+                        <h3 className="truncate font-medium text-fg-heading">{asset.name}</h3>
                       </div>
                     }
                     headerMeta={
                       <>
-                        <span className="chip bg-zinc-800 text-zinc-400">{asset.type}</span>
+                        <span className="chip bg-chip text-fg-muted">{asset.type}</span>
                         <StateChip state={asset.generationState} />
                       </>
                     }
@@ -902,7 +905,7 @@ function EpisodeAssetsPanel({
                           kind: "derived_asset",
                           id: derived.id,
                         }) && (
-                          <span className="block text-xs text-red-400">
+                          <span className="block text-xs text-status-danger-fg">
                             {latestObjectPromptFailure(taskRows, {
                               kind: "derived_asset",
                               id: derived.id,
@@ -1130,8 +1133,8 @@ function EpisodeStoryboardTable({
           const preview = formatStoryboardStreamItem(item, index);
           return (
             <div className="flex gap-2">
-              <span className="shrink-0 text-zinc-500">{preview.title}</span>
-              <span className="min-w-0 text-zinc-200">{preview.body}</span>
+              <span className="shrink-0 text-fg-subtle">{preview.title}</span>
+              <span className="min-w-0 text-fg">{preview.body}</span>
             </div>
           );
         }}
@@ -1192,8 +1195,8 @@ function EpisodeStoryboardTable({
     </colgroup>
   );
   const header = (
-    <thead className="sticky top-0 z-10 bg-zinc-950 text-zinc-400">
-      <tr className="border-b border-edge">
+    <thead className="sticky top-0 z-10 bg-panel text-fg-muted">
+      <tr className="border-b border-line">
         <th className="px-2 py-2">
           <input
             type="checkbox"
@@ -1233,7 +1236,7 @@ function EpisodeStoryboardTable({
 
   if (data.isLoading) {
     return (
-      <div className="min-h-0 flex-1 overflow-hidden border border-edge bg-panel">
+      <div className="min-h-0 flex-1 overflow-hidden border border-line bg-panel">
         <div className="h-full overflow-auto">
           <table className="compact-table w-full min-w-[1380px] table-fixed border-collapse text-left text-xs">
             {columns}
@@ -1257,7 +1260,7 @@ function EpisodeStoryboardTable({
         {storyboardStreamPreview}
         {!storyboardStreamPreview && (
           <div className="flex flex-col items-start gap-2">
-            <p className="text-sm text-zinc-500">{t.empty}</p>
+            <p className="text-sm text-fg-subtle">{t.empty}</p>
             <CreativeDocumentGenerateButton
               projectId={projectId}
               episodeId={episodeId}
@@ -1274,7 +1277,7 @@ function EpisodeStoryboardTable({
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {storyboardStreamPreview}
       {operationMessage && (
-        <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
+        <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-sm text-status-danger-fg">
           {operationMessage}
         </div>
       )}
@@ -1300,7 +1303,7 @@ function EpisodeStoryboardTable({
         kind="storyboard"
         targetIds={rows.map((row) => row.id)}
       />
-      <div className="min-h-0 flex-1 overflow-hidden border border-edge bg-panel">
+      <div className="min-h-0 flex-1 overflow-hidden border border-line bg-panel">
         <div className="h-full overflow-auto">
           <table className="compact-table w-full min-w-[1380px] table-fixed border-collapse text-left text-xs">
             {columns}
@@ -1342,7 +1345,7 @@ function EpisodeStoryboardTable({
                   Boolean(row.audioPath);
                 return (
                   <Fragment key={row.id}>
-                    <tr className="align-top text-zinc-300" data-focus-id={row.id}>
+                    <tr className="align-top text-fg" data-focus-id={row.id}>
                       <td className="px-2 py-2">
                         <input
                           type="checkbox"
@@ -1353,14 +1356,19 @@ function EpisodeStoryboardTable({
                         />
                       </td>
                       <td className="px-2 py-2">
+                        {/* §7.3 F1 comparison cell: 72px 1:1 viewport, `contain` + letterbox
+                            (MediaPreview's own default fit), 8px inner radius.
+                            The dense storyboard table shares one square viewport
+                            so thumbnails of different ratios align edge-to-edge. */}
                         <MediaPreview
                           projectId={projectId}
                           src={row.imagePath}
                           kind="image"
                           ratio={ratio}
                           viewport="square"
+                          frame="compact"
                           state={row.generationState}
-                          className="w-16"
+                          className="w-[4.5rem]"
                           onClick={
                             row.imagePath
                               ? () =>
@@ -1377,17 +1385,17 @@ function EpisodeStoryboardTable({
                       <td className="px-2 py-2">
                         <button
                           type="button"
-                          className="chip bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                          className="chip bg-chip text-fg hover:bg-hover-panel"
                           onClick={() => onFocusStoryboard?.(row.id)}
                         >
                           {row.sceneNo}-{row.order + 1}
                         </button>
                       </td>
-                      <td className="px-2 py-2 text-zinc-400">{row.durationSec}s</td>
-                      <td className="px-2 py-2 text-zinc-400">
+                      <td className="px-2 py-2 text-fg-muted tabular-nums">{row.durationSec}s</td>
+                      <td className="px-2 py-2 text-fg-muted">
                         {shotSizeLabel(row.videoDesc?.shotSize, t)}
                       </td>
-                      <td className="px-2 py-2 text-zinc-400">
+                      <td className="px-2 py-2 text-fg-muted">
                         {cameraMovementLabel(row.videoDesc?.cameraMovement, t)}
                       </td>
                       <td className="px-2 py-2 leading-5">
@@ -1396,7 +1404,7 @@ function EpisodeStoryboardTable({
                           catalog={assetCatalog}
                         />
                       </td>
-                      <td className="px-2 py-2 leading-5 text-zinc-400">
+                      <td className="px-2 py-2 leading-5 text-fg-muted">
                         {row.subtitle || t.empty}
                       </td>
                       <td className="px-2 py-2">
@@ -1408,7 +1416,7 @@ function EpisodeStoryboardTable({
                           kind: "storyboard",
                           id: row.id,
                         }) && (
-                          <p className="mt-1 text-[11px] text-red-400">
+                          <p className="mt-1 text-11 text-status-danger-fg">
                             {latestObjectPromptFailure(taskRows, {
                               kind: "storyboard",
                               id: row.id,
@@ -1469,7 +1477,7 @@ function EpisodeStoryboardTable({
                       </td>
                     </tr>
                     {hasStrip && (
-                      <tr className="bg-zinc-950/40 text-zinc-300">
+                      <tr className="bg-hover text-fg">
                         <td />
                         <td colSpan={columnCount - 1} className="min-w-0 px-3 pb-3">
                           <div className="space-y-2">
@@ -1505,11 +1513,11 @@ function EpisodeStoryboardTable({
                       </tr>
                     )}
                     {previewStoryboardId === row.id && (
-                      <tr className="bg-zinc-950/40 text-zinc-300">
+                      <tr className="bg-hover text-fg">
                         <td />
                         <td colSpan={columnCount - 1} className="px-3 pb-3">
                           {basisPreviewQ.isLoading ? (
-                            <p className="text-xs text-zinc-500">{t.loading}</p>
+                            <p className="text-xs text-fg-subtle">{t.loading}</p>
                           ) : basisPreviewQ.data ? (
                             <PromptBasisPreviewPanel
                               manifest={basisPreviewQ.data.manifest}
@@ -1523,7 +1531,9 @@ function EpisodeStoryboardTable({
                               onClose={() => setPreviewStoryboardId(null)}
                             />
                           ) : (
-                            <p className="text-xs text-red-400">{t.promptBasisPreviewLoadFailed}</p>
+                            <p className="text-xs text-status-danger-fg">
+                              {t.promptBasisPreviewLoadFailed}
+                            </p>
                           )}
                         </td>
                       </tr>
@@ -1873,7 +1883,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
-        <h2 className="text-sm font-medium text-white">{t.videoTracks}</h2>
+        <h2 className="text-sm font-medium text-fg-heading">{t.videoTracks}</h2>
       </div>
       {tracks.length > 0 && (
         <VideoTrackBatchToolbar
@@ -1895,7 +1905,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
         />
       )}
       {operationMessage && (
-        <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
+        <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-sm text-status-danger-fg">
           {operationMessage}
         </div>
       )}
@@ -1908,7 +1918,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
       />
       {data.isLoading && <LoadingPanel label={t.loading} />}
       {!data.isLoading && tracks.length === 0 && (
-        <p className="text-sm text-zinc-500">{t.tracksAppearFromStoryboards}</p>
+        <p className="text-sm text-fg-subtle">{t.tracksAppearFromStoryboards}</p>
       )}
       {!data.isLoading &&
         tracks.map((track) => {
@@ -1997,7 +2007,9 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
               />
               <div className="min-w-0 flex-1 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="chip bg-zinc-800 text-zinc-400">#{track.order + 1}</span>
+                  <span className="chip bg-chip text-fg-muted tabular-nums">
+                    #{track.order + 1}
+                  </span>
                   <TrackSourceChips
                     storyboardIds={storyboardIdsByTrack.get(track.id) ?? []}
                     memberCount={memberCount.get(track.id) ?? 0}
@@ -2029,7 +2041,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                     </button>
                   )}
                   {videoStale && (
-                    <span className="text-xs text-amber-400" title={t.sourceImageUpdated}>
+                    <span className="text-xs text-status-warning-fg" title={t.sourceImageUpdated}>
                       {t.sourceImageUpdated}
                     </span>
                   )}
@@ -2045,12 +2057,10 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                 </div>
                 {track.prompt && (
                   <p
-                    className="max-h-24 overflow-auto whitespace-pre-wrap rounded border border-edge/70 bg-surface/60 px-2 py-1.5 font-mono text-[11px] leading-5 text-zinc-400"
+                    className="max-h-24 overflow-auto whitespace-pre-wrap rounded-lg border border-line/70 bg-surface/60 px-2 py-1.5 font-mono text-11 leading-5 text-fg-muted"
                     title={track.prompt}
                   >
-                    <span className="font-sans font-medium text-zinc-300">
-                      {t.assetPromptLabel}
-                    </span>
+                    <span className="font-sans font-medium text-fg">{t.assetPromptLabel}</span>
                     <AssetMentionText text={track.prompt} catalog={assetCatalog} />
                   </p>
                 )}
@@ -2153,7 +2163,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                         track.storyboardVideoDesc?.cameraMovement ?? "static",
                         track.storyboardVideoDesc?.cameraIntensity ?? "medium",
                       ).conflict && (
-                        <p className="text-xs text-amber-400">{t.blockingCameraConflict}</p>
+                        <p className="text-xs text-status-warning-fg">{t.blockingCameraConflict}</p>
                       )}
                     <BlockingEditor
                       value={track.storyboardBlocking ?? {}}
@@ -2165,13 +2175,13 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                   </div>
                 </CollapsibleConfigSection>
                 {track.failureReason && (
-                  <p className="text-xs text-red-400">{track.failureReason}</p>
+                  <p className="text-xs text-status-danger-fg">{track.failureReason}</p>
                 )}
                 {latestObjectPromptFailure(taskRows, {
                   kind: "video_track",
                   id: track.id,
                 }) && (
-                  <p className="text-xs text-red-400">
+                  <p className="text-xs text-status-danger-fg">
                     {latestObjectPromptFailure(taskRows, {
                       kind: "video_track",
                       id: track.id,
@@ -2179,7 +2189,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                   </p>
                 )}
                 {trackCands.length > 1 && (
-                  <div className="border-t border-edge pt-2">
+                  <div className="border-t border-line pt-2">
                     <MediaCandidateStrip
                       projectId={projectId}
                       candidates={trackCands.map((candidate) => ({
@@ -2258,7 +2268,7 @@ function CollapsibleConfigSection({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="border-t border-edge pt-2" data-testid="track-advanced-config">
+    <div className="border-t border-line pt-2" data-testid="track-advanced-config">
       <button
         type="button"
         className="btn-ghost text-xs"
@@ -2376,7 +2386,7 @@ function VideoTrackBatchToolbar({
         {t.downloadVideos}
         {downloadCount > 0 ? ` (${downloadCount})` : ""}
       </button>
-      <span className="ml-auto text-xs text-zinc-500">
+      <span className="ml-auto text-xs text-fg-subtle tabular-nums">
         {count} {t.selectedCount}
       </span>
       <button
@@ -2422,11 +2432,11 @@ function TrackSourceChips({
       : `${t.storyboardPanel}: ${memberCount}`;
   return (
     <>
-      <span className="chip bg-zinc-800/80 text-zinc-400">{sourceLabel}</span>
-      <span className="chip bg-zinc-800/80 text-zinc-400">
+      <span className="chip bg-chip text-fg-muted">{sourceLabel}</span>
+      <span className="chip bg-chip text-fg-muted tabular-nums">
         {t.duration}: {durationSec}s
       </span>
-      {model && <span className="chip bg-zinc-800/80 text-zinc-400">{model}</span>}
+      {model && <span className="chip bg-chip text-fg-muted">{model}</span>}
     </>
   );
 }
@@ -2524,7 +2534,7 @@ function StoryboardBatchToolbar({
       >
         {t.clearSelection}
       </button>
-      <span className="ml-auto text-xs text-zinc-500">
+      <span className="ml-auto text-xs text-fg-subtle tabular-nums">
         {selectedCount} {t.selectedCount}
       </span>
       <button
@@ -2608,7 +2618,9 @@ function AssetRefChips({
 }) {
   const { t } = useI18n();
   if (links.length === 0) {
-    return <span className="chip bg-red-950 text-red-300">{t.assets}: 0</span>;
+    return (
+      <span className="chip bg-status-warning-soft text-status-warning-fg">{t.assets}: 0</span>
+    );
   }
   return (
     <div className="flex max-w-72 flex-wrap gap-1">

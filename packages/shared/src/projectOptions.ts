@@ -27,7 +27,7 @@ export const PROJECT_ART_STYLE_OPTIONS = [
   "realpeople_urban_modern",
 ] as const;
 
-export const VIDEO_RATIO_OPTIONS = ["9:16", "16:9", "1:1", "4:3", "3:4"] as const;
+export const VIDEO_RATIO_OPTIONS = ["9:16", "16:9", "1:1", "3:4", "4:3"] as const;
 export const RESOLUTION_OPTIONS = ["1080p", "720p", "480p"] as const;
 export const DEFAULT_VIDEO_RATIO = "9:16";
 export const DEFAULT_RESOLUTION = "720p";

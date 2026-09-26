@@ -82,7 +82,7 @@ export function MemorySection({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-5">
-      <h2 className="text-base font-semibold text-white">{t.memorySection}</h2>
+      <h2 className="text-base font-medium text-white">{t.memorySection}</h2>
       <DecisionLog projectId={projectId} labels={decisionLogLabels} />
       {activeSessionId ? (
         <ContextRecallControls
@@ -91,7 +91,7 @@ export function MemorySection({ projectId }: { projectId: string }) {
           labels={contextRecallLabels}
         />
       ) : (
-        <div className="panel p-3 text-sm text-amber-200">
+        <div className="panel border-status-warning-border bg-status-warning-soft p-3 text-sm text-status-warning-fg">
           {t.agentMemoryArchiveSessionUnavailable}
         </div>
       )}

@@ -271,12 +271,12 @@ export function PersonalConnectionModels({
       {/* 模型列表 header with the add action on the right — the list is the
           section's subject and adding is its one obvious gesture. */}
       <div className="flex items-center justify-between">
-        <h4 className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+        <h4 className="text-11 font-medium uppercase tracking-wide text-zinc-500">
           {t.connectionsModelsTitle}
         </h4>
         <button
           type="button"
-          className="btn-ghost h-7 px-2 text-xs"
+          className="btn-ghost btn-xs"
           aria-expanded={adding}
           onClick={() => {
             setError(null);
@@ -290,12 +290,12 @@ export function PersonalConnectionModels({
       </div>
 
       {models.length === 0 && !adding ? (
-        <p className="rounded-md border border-dashed border-edge px-3 py-3 text-center text-xs text-zinc-500">
+        <p className="rounded-xl border border-dashed border-line px-3 py-3 text-center text-xs text-zinc-500">
           {t.connectionsModelsEmpty}
         </p>
       ) : (
         models.length > 0 && (
-          <ul className="divide-y divide-edge overflow-hidden rounded-md border border-edge">
+          <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
             {models.map((model) => {
               if (editingId === model.modelName && editDraft) {
                 const draft = editDraft;
@@ -349,7 +349,7 @@ export function PersonalConnectionModels({
                       <span className="flex shrink-0 items-center gap-1">
                         <button
                           type="button"
-                          className="btn h-8 px-2.5 text-xs"
+                          className="btn btn-sm px-2.5"
                           disabled={save.isPending || id.length === 0 || duplicate}
                           onClick={() => saveEdit(model)}
                         >
@@ -358,7 +358,7 @@ export function PersonalConnectionModels({
                         </button>
                         <button
                           type="button"
-                          className="btn-ghost h-8 px-2 text-xs"
+                          className="btn-ghost btn-sm px-2"
                           onClick={cancelEdit}
                         >
                           <X size={12} aria-hidden="true" />
@@ -368,16 +368,18 @@ export function PersonalConnectionModels({
                     </div>
                     <div className="flex items-center gap-2 text-xs">
                       {duplicate && (
-                        <span className="text-red-400">{t.connectionsModelAlreadyAdded}</span>
+                        <span className="text-status-danger-fg">
+                          {t.connectionsModelAlreadyAdded}
+                        </span>
                       )}
                       {isDefault ? (
-                        <span className="chip border border-accent/40 bg-accent/10 text-accent">
+                        <span className="chip border border-accent bg-accent-soft text-accent-fg">
                           {commerceText(locale, "isDefault")}
                         </span>
                       ) : (
                         <button
                           type="button"
-                          className="btn-ghost h-6 px-1.5 text-[11px]"
+                          className="btn-ghost btn-xs"
                           disabled={setDefault.isPending}
                           onClick={() =>
                             setDefault.mutate({
@@ -436,7 +438,7 @@ export function PersonalConnectionModels({
                       </button>
                       <button
                         type="button"
-                        className="btn-ghost h-7 w-7 p-0 text-zinc-500 hover:border-red-900 hover:text-red-300"
+                        className="btn-ghost btn-xs w-7 p-0 text-fg-subtle"
                         aria-label={`${t.connectionsModelRemove} ${model.modelName}`}
                         disabled={save.isPending}
                         onClick={() => removeModel(model.modelName)}
@@ -482,8 +484,8 @@ export function PersonalConnectionModels({
                   </div>
                   {test?.state === "verdict" && (
                     <p
-                      className={`mt-1 text-[11px] ${
-                        test.ok ? "text-emerald-300" : "text-red-400"
+                      className={`mt-1 text-11 ${
+                        test.ok ? "text-status-success-fg" : "text-status-danger-fg"
                       }`}
                     >
                       {test.text}
@@ -499,7 +501,7 @@ export function PersonalConnectionModels({
       {/* The add form opens from the header button: two fields and the action
           on one line, so adding a model is a single obvious gesture. */}
       {adding && (
-        <div className="rounded-md border border-edge bg-surface/40 p-2.5">
+        <div className="rounded-xl border border-line bg-panel p-2.5">
           <div className="flex flex-wrap items-end gap-2">
             <label className="min-w-36 flex-1 space-y-1">
               <span className="text-xs text-zinc-400">{t.connectionsManualModel}</span>
@@ -535,7 +537,7 @@ export function PersonalConnectionModels({
             )}
             <button
               type="button"
-              className="btn h-8 shrink-0 px-2.5 text-xs"
+              className="btn btn-sm shrink-0 px-2.5"
               disabled={save.isPending || modelName.trim().length === 0}
               onClick={addModel}
             >
@@ -544,7 +546,7 @@ export function PersonalConnectionModels({
             </button>
             <button
               type="button"
-              className="btn-ghost h-8 shrink-0 px-2 text-xs"
+              className="btn-ghost btn-sm shrink-0 px-2"
               onClick={() => {
                 setAdding(false);
                 setModelName("");
@@ -559,7 +561,7 @@ export function PersonalConnectionModels({
         </div>
       )}
 
-      {error && <p className="text-xs text-red-400">{error}</p>}
+      {error && <p className="text-xs text-status-danger-fg">{error}</p>}
     </div>
   );
 }

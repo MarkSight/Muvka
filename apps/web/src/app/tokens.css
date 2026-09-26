@@ -1,0 +1,243 @@
+/*
+ * MarkArtLand three-tier design token file.
+ * Owner: T-E01-F01-001 (docs/designs/2026-09-25-视觉规范.md §11).
+ * Values here are the single source of truth for numeric tokens; §11 of the
+ * spec is the source of truth for the *rules* around them. If the two ever
+ * disagree, fix both in the same PR.
+ *
+ * Tier-1 semantic slots (--mal-<category>-<sub>): layer / text / action
+ * colors from spec §2.1–2.3. Themes override this tier — values live in the
+ * `:root, .dark, [data-theme="mal-dark"]` block (default) and the
+ * `.light, [data-theme="mal-light"]` block. Both selector lists share the
+ * same specificity, so the light block is declared *after* the dark block on
+ * purpose: source order decides the tie, and `.light`/`[data-theme="mal-light"]`
+ * must win whenever it is present.
+ *
+ * Tier-2 compatibility aliases (--color-*, --result-*, --scrollbar-*): the
+ * pre-existing variable names every component already consumes. They are
+ * declared once on `:root` as `var(--mal-*)` references so they inherit
+ * whichever theme is active without needing their own light/dark blocks.
+ * `--color-zinc-300` has no dedicated Tier-1 role in the spec (it sits
+ * between primary and secondary text) so it keeps its own literal per-theme
+ * value instead of aliasing a slot — see the dark/light blocks below.
+ *
+ * Tier-3 singletons (--mal-status-*, --mal-media-*, --mal-overlay-*,
+ * --mal-shadow-*, --mal-kind-*, --motion-*, --text-<n>): protected values a
+ * theme must not override. Most live on `:root`; the few the spec explicitly
+ * calls out as differing per theme (status text-on-color, the soft-alpha
+ * multiplier, kind colors, diff colors, the modal overlay tint, and shadow
+ * alpha) are declared inside the dark/light blocks alongside Tier-1 — that is
+ * the documented exception, not a Tier-1 promotion.
+ */
+
+:root,
+.dark,
+[data-theme="mal-dark"] {
+  color-scheme: dark;
+
+  /* Tier-1 §2.1 layer system */
+  --mal-surface: 20 20 20;
+  --mal-panel: 28 28 28;
+  --mal-raised: 34 34 34;
+  --mal-hover: 38 38 38;
+  --mal-hover-on-panel: 42 42 42;
+  --mal-chip: 44 44 44;
+  --mal-border: 48 48 48;
+  --mal-border-strong: 64 64 64;
+
+  /* Tier-1 §2.2 text */
+  --mal-text-heading: 242 242 242;
+  --mal-text-primary: 212 212 212;
+  --mal-text-secondary: 163 163 163;
+  --mal-text-tertiary: 133 133 133;
+  --mal-text-placeholder: 92 92 92;
+  --mal-text-disabled: 74 74 74;
+
+  /* Tier-1 §2.3 action colors */
+  --mal-cta-bg: 242 242 242;
+  --mal-cta-fg: 20 20 20;
+  --mal-cta-hover: 224 224 224;
+  --mal-cta-pressed: 204 204 204;
+  --mal-accent: 65 124 221;
+  --mal-accent-fg: 122 167 238;
+  --mal-accent-soft: rgb(65 124 221 / 0.16);
+  --mal-focus-ring: rgb(65 124 221 / 0.6);
+
+  /* Tier-2 alias with no Tier-1 slot of its own (§ mapping table, dark #bdbdbd) */
+  --color-zinc-300: 189 189 189;
+
+  /* Tier-3 exceptions that differ per theme (fg-on-color, soft alpha) */
+  --mal-soft-alpha: 0.14;
+  --mal-status-running-fg: 240 138 69;
+  --mal-status-awaiting-fg: 47 211 196;
+  --mal-status-success-fg: 76 199 122;
+  --mal-status-warning-fg: 243 161 21;
+  --mal-status-danger-fg: 248 113 113;
+
+  /* Tier-3 exceptions that differ per theme (§2.6 classification colors) */
+  --mal-kind-video: 139 156 255;
+  --mal-kind-image: 198 155 255;
+  --mal-kind-audio: 79 201 166;
+  --mal-kind-text: 214 179 90;
+  --mal-kind-reference: 156 163 175;
+
+  /* Tier-3 exceptions that differ per theme (§2.4 diff colors) */
+  --mal-diff-add-fg: 126 231 135;
+  --mal-diff-add-bg: 3 58 22;
+  --mal-diff-del-fg: 255 123 114;
+  --mal-diff-del-bg: 103 6 12;
+
+  /* Tier-3 exceptions that differ per theme (§2.5 modal scrim tint) */
+  --mal-overlay-modal: rgb(0 0 0 / 0.6);
+
+  /* Tier-3 exceptions that differ per theme (§6.3 shadow alpha) */
+  --mal-shadow-menu: 0 8px 24px rgb(0 0 0 / 0.45);
+  --mal-shadow-modal: 0 24px 64px rgb(0 0 0 / 0.55);
+  --mal-shadow-drawer: -12px 0 32px rgb(0 0 0 / 0.35);
+}
+
+.light,
+[data-theme="mal-light"] {
+  color-scheme: light;
+
+  /* Tier-1 §2.1 layer system */
+  --mal-surface: 248 248 246;
+  --mal-panel: 255 255 255;
+  --mal-raised: 255 255 255;
+  --mal-hover: 239 239 236;
+  --mal-hover-on-panel: 244 244 241;
+  --mal-chip: 229 229 229;
+  --mal-border: 215 215 212;
+  --mal-border-strong: 189 189 184;
+
+  /* Tier-1 §2.2 text */
+  --mal-text-heading: 12 12 12;
+  --mal-text-primary: 38 38 38;
+  --mal-text-secondary: 82 82 82;
+  --mal-text-tertiary: 110 110 106;
+  --mal-text-placeholder: 163 163 160;
+  --mal-text-disabled: 196 196 192;
+
+  /* Tier-1 §2.3 action colors */
+  --mal-cta-bg: 26 26 26;
+  --mal-cta-fg: 250 250 250;
+  --mal-cta-hover: 46 46 46;
+  --mal-cta-pressed: 64 64 64;
+  --mal-accent: 65 124 221;
+  --mal-accent-fg: 47 99 189;
+  --mal-accent-soft: rgb(65 124 221 / 0.1);
+  --mal-focus-ring: rgb(65 124 221 / 0.5);
+
+  /* Tier-2 alias with no Tier-1 slot of its own — kept close to the light
+   * text scale (roughly midway between primary and secondary) since the
+   * spec only pins the dark value (#bdbdbd); no literal is given for light. */
+  --color-zinc-300: 60 60 60;
+
+  /* Tier-3 exceptions that differ per theme (fg-on-color, soft alpha) */
+  --mal-soft-alpha: 0.08;
+  --mal-status-running-fg: 184 82 15;
+  --mal-status-awaiting-fg: 11 114 107;
+  --mal-status-success-fg: 30 126 69;
+  --mal-status-warning-fg: 154 91 0;
+  --mal-status-danger-fg: 200 30 50;
+
+  /* Tier-3 exceptions that differ per theme (§2.6 classification colors) */
+  --mal-kind-video: 79 95 216;
+  --mal-kind-image: 138 79 214;
+  --mal-kind-audio: 31 138 109;
+  --mal-kind-text: 140 106 18;
+  --mal-kind-reference: 107 114 128;
+
+  /* Tier-3 exceptions that differ per theme (§2.4 diff colors) */
+  --mal-diff-add-fg: 34 134 58;
+  --mal-diff-add-bg: 240 255 244;
+  --mal-diff-del-fg: 179 29 40;
+  --mal-diff-del-bg: 255 238 240;
+
+  /* Tier-3 exceptions that differ per theme (§2.5 modal scrim tint) */
+  --mal-overlay-modal: rgb(20 20 20 / 0.32);
+
+  /* Tier-3 exceptions that differ per theme (§6.3 shadow alpha) */
+  --mal-shadow-menu: 0 8px 24px rgb(0 0 0 / 0.12);
+  --mal-shadow-modal: 0 24px 64px rgb(0 0 0 / 0.18);
+  --mal-shadow-drawer: -12px 0 32px rgb(0 0 0 / 0.1);
+}
+
+:root {
+  /* Tier-3 §2.4 status solids (theme-invariant) + derived soft/border */
+  --mal-status-running: 234 107 23;
+  --mal-status-awaiting: 25 210 193;
+  --mal-status-success: 42 174 91;
+  --mal-status-warning: 243 161 21;
+  --mal-status-danger: 217 31 55;
+
+  --mal-status-border-alpha: 0.45;
+  --mal-status-running-soft: rgb(var(--mal-status-running) / var(--mal-soft-alpha));
+  --mal-status-awaiting-soft: rgb(var(--mal-status-awaiting) / var(--mal-soft-alpha));
+  --mal-status-success-soft: rgb(var(--mal-status-success) / var(--mal-soft-alpha));
+  --mal-status-warning-soft: rgb(var(--mal-status-warning) / var(--mal-soft-alpha));
+  --mal-status-danger-soft: rgb(var(--mal-status-danger) / var(--mal-soft-alpha));
+  --mal-status-running-border: rgb(var(--mal-status-running) / var(--mal-status-border-alpha));
+  --mal-status-awaiting-border: rgb(var(--mal-status-awaiting) / var(--mal-status-border-alpha));
+  --mal-status-success-border: rgb(var(--mal-status-success) / var(--mal-status-border-alpha));
+  --mal-status-warning-border: rgb(var(--mal-status-warning) / var(--mal-status-border-alpha));
+  --mal-status-danger-border: rgb(var(--mal-status-danger) / var(--mal-status-border-alpha));
+
+  /* queued is intentionally neutral — no color of its own */
+  --mal-status-queued: var(--mal-text-tertiary);
+  --mal-status-queued-fg: var(--mal-text-tertiary);
+  --mal-status-queued-soft: var(--mal-chip);
+
+  /* destructive confirm buttons: fixed solid, not derived from -soft/-border */
+  --mal-status-destructive: 217 31 55;
+  --mal-status-destructive-fg: 255 255 255;
+  --mal-status-destructive-hover: 184 24 45;
+
+  /* Tier-3 §2.5 media colors (theme-invariant; overlay-modal is the exception,
+   * declared in the dark/light blocks above) */
+  --mal-media-letterbox: 10 10 10;
+  --mal-media-scrim: rgb(0 0 0 / 0.55);
+  --mal-media-scrim-strong: rgb(0 0 0 / 0.72);
+  --mal-media-control-bg: rgb(255 255 255 / 0.92);
+  --mal-media-control-fg: 20 20 20;
+  --mal-media-overlay-fg: 255 255 255;
+  --mal-media-overlay-muted: rgb(255 255 255 / 0.4);
+  --mal-overlay-lightbox: rgb(0 0 0 / 0.85);
+
+  /* Tier-3 §6.2 motion */
+  --motion-instant: 80ms;
+  --motion-fast: 150ms;
+  --motion-base: 200ms;
+  --motion-enter: 250ms;
+  --motion-exit: 150ms;
+  --motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --motion-ease-move: cubic-bezier(0.4, 0, 0.2, 1);
+  --motion-spinner-cycle: 1000ms;
+  --motion-breathe-cycle: 1600ms;
+  /* One-shot validation toast lifetime (fade included), not an interaction tier. */
+  --motion-toast-life: 5000ms;
+
+  /* Tier-3 §3.2 text sizes (unitless line-heights live in tailwind.config.ts) */
+  --text-10: 10px;
+  --text-11: 11px;
+  --text-12: 12px;
+  --text-13: 13px;
+  --text-14: 14px;
+  --text-15: 15px;
+  --text-16: 16px;
+  --text-18: 18px;
+  --text-20: 20px;
+  --text-24: 24px;
+  --text-28: 28px;
+}
+
+/*
+ * Tier-2 compatibility aliases (--color-surface/panel/edge/accent/zinc-100..950/
+ * white, --result-*, --scrollbar-*) are declared in globals.css, not here —
+ * per the task's file-owner note they may stay in globals.css as long as
+ * their values are `var(--mal-*)` references into this file. See
+ * apps/web/src/app/globals.css for that block; several component tests read
+ * globals.css by literal text and would otherwise need to be rewritten to
+ * read this file too.
+ */

@@ -16,8 +16,11 @@ describe("tasks page layout", () => {
 
     expect(source).toContain('className="w-28 px-3 py-2 font-medium"');
     expect(source).toContain('className="w-28 px-3 py-2 text-right"');
+    // T-E04-F08-017: the ad-hoc `px-2 py-0.5 text-xs` overrides moved to the
+    // shared `.btn-ghost.btn-xs` size primitive (§5.2); `whitespace-nowrap` —
+    // the actual "one line" guarantee this case locks — is unchanged.
     expect(source).toContain(
-      'className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 text-xs"',
+      'className="btn-ghost btn-xs inline-flex items-center gap-1 whitespace-nowrap"',
     );
   });
 

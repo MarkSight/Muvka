@@ -546,8 +546,10 @@ const renderShell = (() => {
 describe("D-012 — Core home functions preserved (CreationHomeShell)", () => {
   it("renders the composer frame in the central workspace", () => {
     const html = renderShell();
-// 20260925: 输入卡重设计 — composer frame + no quick actions.
-    expect(html).toContain("creation-composer-frame");
+    // 20260925: 输入卡重设计 — composer 坐进 Hero 玻璃卡（旧 frame 类已移除）
+    // + no quick actions.
+    expect(html).toContain("creation-empty-composer-card");
+    expect(html).toContain('class="generation-composer"');
     expect(html).not.toContain("creation-composer-action");
   });
 
@@ -738,7 +740,7 @@ describe("D-003 improvement — rail AccountDock and topbar minimality", () => {
     // The aside element has the `creation-rail` class among others
     expect(html).toContain("creation-rail");
     // AccountDock sits inside a shrink-0 container with a top border
-    expect(html).toContain("shrink-0 border-t border-edge");
+    expect(html).toContain("shrink-0 border-t border-line");
   });
 
   it("the topbar keeps only the asset inspector toggle", () => {

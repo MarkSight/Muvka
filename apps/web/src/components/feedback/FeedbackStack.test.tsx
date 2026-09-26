@@ -38,7 +38,11 @@ describe("FeedbackStack", () => {
     );
     expect(source).toContain("pointer-events-none");
     expect(source).toContain("bottom-16 right-4");
-    expect(source).toContain("z-40");
+    // §4.4: layers use the named .z-* ladder, not a raw numeric z-index. The
+    // assertion's intent (above the helper launcher, below modal layers) is
+    // unchanged — z-menu (50) still sits under z-modal (60).
+    expect(source).toContain("z-menu");
+    expect(source).not.toMatch(/\bz-\d/);
     expect(source).toContain("entry.dismissAt");
   });
 });

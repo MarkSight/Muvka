@@ -43,7 +43,13 @@ import type {
   TimelineRequestView,
 } from "./creationTimelineModel";
 import { timelineCandidateStateKey } from "./creationTimelineModel";
-import { frameOrientationRatio, mediaRatioForOutput } from "./mediaVersionFormat";
+import {
+  formatAspectRatioLabel,
+  formatDimensions,
+  formatDurationMs,
+  frameOrientationRatio,
+  mediaRatioForOutput,
+} from "./mediaVersionFormat";
 
 /**
  * Single-playback group: at most one candidate video plays at a time. This is
@@ -145,17 +151,27 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
   // boxes (4:3 landscape / 3:4 portrait) instead of letterboxing at its exact
   // pixel ratio. Stored metadata is frequently absent for local ComfyUI
   // outputs, so the client-observed natural size (reported once the media
-  // itself loads) fills the gap.
+  // itself loads) fills the gap. 2026-09-25: before either exists (the whole
+  // in-progress window), the recipe's own requested aspect is the only signal
+  // available — without it every placeholder defaulted to portrait regardless
+  // of what was actually asked for.
   const frameRatio = frameOrientationRatio(
     output.width ?? naturalSize?.width,
     output.height ?? naturalSize?.height,
+    request.aspect,
   );
   const lightboxRatio =
     naturalSize && naturalSize.width > 0 && naturalSize.height > 0
       ? `${naturalSize.width}:${naturalSize.height}`
-      : mediaRatioForOutput(output);
+      : mediaRatioForOutput(output, request.aspect);
 
   const failure = explainGenerationFailure(output.errorReason);
+  // 2026-09-25: technical-metadata badges alongside the ready/native-audio
+  // ones — same badge chrome, values only (no label prefix), matching the
+  // asset picker's existing bare-value convention (formatMediaExtent etc.).
+  const aspectLabel = formatAspectRatioLabel(output.width, output.height, request.aspect);
+  const resolutionLabel = formatDimensions(output.width, output.height);
+  const durationLabel = formatDurationMs(output.durationMs);
 
   const actionsByKind = useMemo(
     () => new Map(output.actions.map((a) => [a.kind, a])),
@@ -180,6 +196,21 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
         {output.hasNativeAudio && (
           <span className="creation-timeline-badge" data-badge="native-audio">
             {t.creationTimelineNativeAudio}
+          </span>
+        )}
+        {aspectLabel && (
+          <span className="creation-timeline-badge" data-badge="aspect-ratio">
+            {aspectLabel}
+          </span>
+        )}
+        {resolutionLabel && (
+          <span className="creation-timeline-badge" data-badge="resolution">
+            {resolutionLabel}
+          </span>
+        )}
+        {durationLabel && (
+          <span className="creation-timeline-badge" data-badge="duration">
+            {durationLabel}
           </span>
         )}
       </span>

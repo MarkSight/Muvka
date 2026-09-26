@@ -126,20 +126,20 @@ export function SettingsModal({
       />
       <dialog
         ref={dialogRef}
-        className="panel relative z-10 flex h-[80vh] w-[860px] max-w-[95vw] overflow-hidden max-md:h-[92vh] max-md:w-[98vw] max-md:flex-col"
+        className="panel relative z-10 flex h-[80vh] w-[min(640px,100vw-32px)] overflow-hidden max-md:h-[92vh] max-md:w-[98vw] max-md:flex-col"
         aria-label={t.settings}
       >
         <nav className="w-44 shrink-0 space-y-1 border-r border-edge bg-surface/50 p-3 max-md:flex max-md:w-full max-md:items-center max-md:gap-1 max-md:overflow-x-auto max-md:border-b max-md:border-r-0 max-md:p-2">
           <div className="mb-2 flex items-center justify-between px-2 max-md:mb-0 max-md:hidden">
-            <span className="text-sm font-semibold text-white">{t.settings}</span>
+            <span className="text-sm font-medium text-white">{t.settings}</span>
           </div>
           {sections.map(({ id, label, icon: Icon }) => (
             <button
               type="button"
               key={id}
-              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
+              className={`flex w-full items-center gap-2 rounded-full px-2 py-1.5 text-left text-sm ${
                 activeSection === id
-                  ? "bg-accent/20 text-white"
+                  ? "bg-accent-soft text-accent-fg"
                   : "text-zinc-400 hover:text-zinc-200"
               }`}
               onClick={() => setSection(id)}
@@ -152,7 +152,7 @@ export function SettingsModal({
         <div className="relative min-w-0 flex-1 overflow-y-auto p-5">
           <button
             type="button"
-            className="absolute right-3 top-3 rounded p-1.5 text-zinc-500 hover:bg-black/10 hover:text-white"
+            className="absolute right-3 top-3 rounded-full p-1.5 text-zinc-500 hover:bg-hover hover:text-white"
             onClick={onClose}
             aria-label={t.close}
           >
@@ -244,7 +244,7 @@ function ProjectSection({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-base font-semibold text-white">{t.projectSettings}</h2>
+      <h2 className="text-base font-medium text-white">{t.projectSettings}</h2>
       <div className="grid grid-cols-2 gap-x-4 gap-y-3">
         <Field label={t.projectName}>
           <input
@@ -424,7 +424,7 @@ function ServicesSection() {
 
   return (
     <div className="space-y-3">
-      <h2 className="text-base font-semibold text-white">{t.modelServices}</h2>
+      <h2 className="text-base font-medium text-white">{t.modelServices}</h2>
       <p className="text-xs text-zinc-500">{t.modelServicesHint}</p>
       <div className="space-y-2">
         {kinds.map(({ kind, label }) => {
@@ -467,10 +467,12 @@ function ServicesSection() {
         </div>
       </div>
       <p className="text-xs text-zinc-500">{t.subagentModelHint}</p>
-      <div className="rounded-md border border-edge bg-surface/40 p-3 text-xs">
+      <div className="rounded-xl border border-edge bg-surface/40 p-3 text-xs">
         <div className="flex items-center justify-between gap-3">
           <span className="text-zinc-400">{t.compositorStatus}</span>
-          <span className={ffmpeg.data?.available ? "text-emerald-400" : "text-amber-400"}>
+          <span
+            className={ffmpeg.data?.available ? "text-status-success-fg" : "text-status-warning-fg"}
+          >
             {ffmpeg.data?.available
               ? `${t.compositorAvailable} · ${ffmpeg.data.version}`
               : t.compositorUnavailable}
@@ -546,7 +548,7 @@ function StorageSection() {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-base font-semibold text-white">{t.storage}</h2>
+      <h2 className="text-base font-medium text-white">{t.storage}</h2>
 
       <Field label={t.storageRoot}>
         <div className="flex gap-2">
@@ -570,7 +572,7 @@ function StorageSection() {
         </p>
       </Field>
 
-      <div className="divide-y divide-edge rounded-md border border-edge">
+      <div className="divide-y divide-edge rounded-xl border border-edge">
         {(data.data?.categories ?? []).map((c) => (
           <div key={c.category} className="flex items-center gap-3 px-3 py-2 text-sm">
             <span className="w-32 shrink-0 font-medium text-zinc-200">{catLabel(c.category)}</span>
@@ -579,7 +581,7 @@ function StorageSection() {
             </span>
             <button
               type="button"
-              className="btn-ghost text-xs text-red-400 disabled:opacity-40"
+              className="btn-ghost btn-xs text-status-danger-fg disabled:opacity-40"
               disabled={c.files === 0 || clear.isPending}
               onClick={() => setConfirm(c.category)}
             >
@@ -629,15 +631,15 @@ function ConfirmDialog({
         aria-label={t.cancel}
       />
       <div className="panel relative z-10 w-80 space-y-3 p-4">
-        <h3 className="text-sm font-semibold text-white">{title}</h3>
+        <h3 className="text-sm font-medium text-white">{title}</h3>
         <p className="text-xs text-zinc-400">{body}</p>
         <div className="flex justify-end gap-2">
-          <button type="button" className="btn-ghost text-xs" onClick={onCancel}>
+          <button type="button" className="btn-ghost btn-xs" onClick={onCancel}>
             {t.cancel}
           </button>
           <button
             type="button"
-            className="btn bg-red-700 text-xs hover:bg-red-600"
+            className="btn btn-danger btn-xs"
             disabled={pending}
             onClick={onConfirm}
           >

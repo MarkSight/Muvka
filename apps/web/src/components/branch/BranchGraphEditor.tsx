@@ -135,38 +135,41 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
     saveGraph.mutate({ ...graph, nodes: updatedNodes });
   }
 
+  /**
+   * §2.4 登记语义色：DAG 节点按**分支角色**着色，不复用状态五态。
+   * `start` → success（起点，绿）；`decision` → warning（需决策，琥珀）；
+   * `segment` → accent（普通路径段，信息蓝）；`ending` → awaiting（结局，青）。
+   * 底一律用同语义 `-soft`，边用 `-border`，与「状态点 solid + 状态 chip」的
+   * 语义色用法一致。
+   */
   const nodeTypeStyles: Record<BranchNode["type"], string> = {
-    start: "border-green-500 bg-green-500/10",
-    decision: "border-amber-500 bg-amber-500/10 rotate-0",
-    segment: "border-blue-500 bg-blue-500/10",
-    ending: "border-purple-500 bg-purple-500/10",
+    start: "border-status-success-border bg-status-success-soft",
+    decision: "border-status-warning-border bg-status-warning-soft",
+    segment: "border-accent bg-accent-soft",
+    ending: "border-status-awaiting-border bg-status-awaiting-soft",
   };
 
   if (graphQuery.isLoading) {
-    return <div className="animate-pulse text-sm text-zinc-500">{t.loading}</div>;
+    return <div className="animate-pulse text-14 text-fg-subtle">{t.loading}</div>;
   }
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-sm text-zinc-400">
+        <div className="flex items-center gap-2 text-14 text-fg-muted">
           <GitBranch className="h-4 w-4" />
           <span>{t.branchGraphEditor}</span>
         </div>
-        <button
-          type="button"
-          onClick={addDecisionPoint}
-          className="flex items-center gap-1 rounded-md bg-amber-600/20 px-2.5 py-1.5 text-xs text-amber-300 hover:bg-amber-600/30"
-        >
+        <button type="button" onClick={addDecisionPoint} className="btn btn-secondary btn-sm">
           <Plus className="h-3 w-3" />
           {t.branchAddDecision}
         </button>
       </div>
 
       {/* DAG visualization */}
-      <div className="min-h-[300px] rounded-lg border border-zinc-800 bg-zinc-900/50 p-4">
+      <div className="min-h-[300px] rounded-xl border border-line bg-panel p-4">
         {graph.nodes.length === 0 ? (
-          <div className="flex h-64 items-center justify-center text-sm text-zinc-600">
+          <div className="flex h-64 items-center justify-center text-14 text-fg-subtle">
             {t.branchAddDecision}
           </div>
         ) : (
@@ -180,22 +183,22 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
                 // content, which keeps it focusable and keyboard-operable.
                 <div
                   key={node.id}
-                  className={`group relative rounded-lg border px-3 py-2 text-xs transition-colors ${
+                  className={`group relative rounded-xl border px-3 py-2 text-12 transition-colors ${
                     nodeTypeStyles[node.type]
-                  } ${selectedNode === node.id ? "ring-1 ring-white/40" : ""}`}
+                  } ${selectedNode === node.id ? "border-accent ring-1 ring-accent" : ""}`}
                 >
                   <button
                     type="button"
                     aria-pressed={selectedNode === node.id}
                     onClick={() => setSelectedNode(node.id)}
-                    className="absolute inset-0 cursor-pointer rounded-lg"
+                    className="absolute inset-0 cursor-pointer rounded-xl"
                   >
                     <span className="sr-only">{node.label}</span>
                   </button>
-                  <div className="pointer-events-none relative font-medium text-zinc-200">
+                  <div className="pointer-events-none relative font-medium text-fg">
                     {node.label}
                   </div>
-                  <div className="pointer-events-none relative mt-0.5 text-[10px] text-zinc-500">
+                  <div className="pointer-events-none relative mt-0.5 text-10 text-fg-subtle">
                     {node.type === "decision" && `${node.choices?.length ?? 0} choices`}
                     {node.type === "segment" && `${node.episodeIds?.length ?? 0} episodes`}
                     {node.type === "ending" && t.branchEnding}
@@ -209,7 +212,7 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
                           e.stopPropagation();
                           addPath(node.id);
                         }}
-                        className="rounded bg-blue-600/80 p-0.5 text-white hover:bg-blue-500"
+                        className="rounded-keycap bg-accent p-0.5 text-white"
                         title={t.branchAddPath}
                       >
                         <Plus className="h-2.5 w-2.5" />
@@ -222,7 +225,7 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
                           e.stopPropagation();
                           toggleEnding(node.id);
                         }}
-                        className="rounded bg-purple-600/80 p-0.5 text-white hover:bg-purple-500"
+                        className="rounded-keycap bg-status-awaiting p-0.5 text-white"
                         title={t.branchEnding}
                       >
                         <GitBranch className="h-2.5 w-2.5" />
@@ -234,7 +237,8 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
                         e.stopPropagation();
                         removeNode(node.id);
                       }}
-                      className="rounded bg-red-600/80 p-0.5 text-white hover:bg-red-500"
+                      className="rounded-keycap bg-status-destructive p-0.5 text-white"
+                      aria-label={t.delete}
                     >
                       <Trash2 className="h-2.5 w-2.5" />
                     </button>
@@ -247,7 +251,7 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
 
       {/* Edge list */}
       {graph.edges.length > 0 && (
-        <div className="text-xs text-zinc-500">
+        <div className="text-12 text-fg-subtle">
           {graph.edges.length} connections ·{" "}
           {graph.nodes.filter((n) => n.type === "decision").length}{" "}
           {t.branchAddDecision.toLowerCase()}

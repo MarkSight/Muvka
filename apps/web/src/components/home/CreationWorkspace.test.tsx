@@ -147,11 +147,13 @@ describe("creationHome.css workspace geometry tripwire (D-011, 20260912)", () =>
     );
   });
 
-  it("scrolls the active composer with the page instead of pinning it over results (2026-09-24)", () => {
+  it("pins the composer dock with sticky (2026-09-25 反馈) and never with fixed", () => {
     expect(cssSource).toContain(".creation-composer-dock");
     expect(cssSource).toMatch(/\.creation-composer-dock\s*{[^}]*}/s);
     const dockRule = cssSource.match(/\.creation-composer-dock\s*{([^}]*)}/s)?.[1] ?? "";
-    expect(dockRule).not.toContain("position: sticky");
+    // 20260925 反馈：composer 改为钉底（D-011 更新）——sticky 跟随页面滚动，
+    // 时间线在后面滑过；仍然禁止 fixed（脱离文档流会遮住结果列）。
+    expect(dockRule).toContain("position: sticky");
     expect(dockRule).not.toContain("position: fixed");
     expect(cssSource).toContain(".creation-timeline-slot");
   });

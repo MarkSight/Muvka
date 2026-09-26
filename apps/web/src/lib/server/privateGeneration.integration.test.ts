@@ -112,7 +112,7 @@ db.insert(comfyApiFiles)
   .run();
 
 // Text-only H3 drafts run on the dedicated Config A text-to-video workflow.
-const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-t2v:cwf_cb93f437dc5fd310";
+const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-t2v:cwf_9dd4d011930123fe";
 
 const THREADS_URL = "http://localhost/api/creation/threads";
 const GENERATIONS_URL = "http://localhost/api/generations";

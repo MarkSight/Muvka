@@ -184,9 +184,11 @@ function RequestState({
     );
   }
   if (isPermissionDenied(error)) {
-    return <div className="panel p-3 text-sm text-amber-200">{labels.permissionDenied}</div>;
+    return (
+      <div className="panel p-3 text-sm text-status-warning-fg">{labels.permissionDenied}</div>
+    );
   }
-  if (error) return <div className="panel p-3 text-sm text-red-300">{labels.error}</div>;
+  if (error) return <div className="panel p-3 text-sm text-status-danger-fg">{labels.error}</div>;
   if (empty) return <div className="panel p-3 text-sm text-zinc-400">{labels.empty}</div>;
   return null;
 }
@@ -260,7 +262,7 @@ export function ContextRecallControls({
   return (
     <section className="space-y-5" aria-label={labels.projectMemory}>
       <div className="space-y-3">
-        <h2 className="text-sm font-semibold text-white">{labels.projectMemory}</h2>
+        <h2 className="text-sm font-medium text-white">{labels.projectMemory}</h2>
         <section className="space-y-3" aria-label={labels.pinnedMessages}>
           <h3 className="text-sm font-medium text-zinc-200">{labels.pinnedMessages}</h3>
           <RequestState
@@ -271,18 +273,18 @@ export function ContextRecallControls({
           />
           {!pinsBlocked
             ? pins.data?.items.map((pin) => (
-                <article key={pin.id} className="rounded-md border border-edge bg-panel/60 p-3">
+                <article key={pin.id} className="rounded-xl border border-edge bg-panel/60 p-3">
                   {pin.message.state === "available" ? (
                     <p className="whitespace-pre-wrap text-sm text-zinc-300">
                       {pin.message.content}
                     </p>
                   ) : (
-                    <p className="text-sm text-amber-200">{labels.pinUnavailable}</p>
+                    <p className="text-sm text-status-warning-fg">{labels.pinUnavailable}</p>
                   )}
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      className="btn-ghost text-xs"
+                      className="btn-ghost btn-xs"
                       disabled={pinUpdate.isPending}
                       onClick={() => pinUpdate.mutate({ pinId: pin.id, enabled: !pin.enabled })}
                     >
@@ -304,7 +306,7 @@ export function ContextRecallControls({
                     {pin.enabled ? (
                       <button
                         type="button"
-                        className="btn-ghost text-xs"
+                        className="btn-ghost btn-xs"
                         disabled={pinUpdate.isPending}
                         onClick={() => pinUpdate.mutate({ pinId: pin.id, enabled: false })}
                       >
@@ -313,7 +315,7 @@ export function ContextRecallControls({
                     ) : null}
                     <button
                       type="button"
-                      className="btn-ghost text-xs text-red-300"
+                      className="btn-ghost btn-xs text-status-danger-fg"
                       disabled={pinDelete.isPending}
                       onClick={() => {
                         if (window.confirm(labels.deletePinConfirm)) pinDelete.mutate(pin.id);
@@ -330,12 +332,12 @@ export function ContextRecallControls({
           <section className="panel space-y-2 p-3" aria-label={labels.recallContext}>
             <h3 className="text-sm font-medium text-zinc-200">{labels.recallContext}</h3>
             {recall.truncatedCount > 0 ? (
-              <p className="text-sm text-amber-200">
+              <p className="text-sm text-status-warning-fg">
                 {labels.recallTruncated} {labels.recallTruncatedCount}: {recall.truncatedCount}
               </p>
             ) : null}
             {recall.unavailableCount > 0 ? (
-              <p className="text-sm text-amber-200">
+              <p className="text-sm text-status-warning-fg">
                 {labels.recallUnavailable} {labels.recallUnavailableCount}:{" "}
                 {recall.unavailableCount}
               </p>
@@ -345,7 +347,7 @@ export function ContextRecallControls({
       </div>
 
       <section className="space-y-3" aria-label={labels.archivedConversation}>
-        <h2 className="text-sm font-semibold text-white">{labels.archivedConversation}</h2>
+        <h2 className="text-sm font-medium text-white">{labels.archivedConversation}</h2>
         <form
           className="flex gap-2"
           onSubmit={(event) => {
@@ -362,7 +364,7 @@ export function ContextRecallControls({
             aria-label={labels.searchArchive}
             onChange={(event) => setDraftQuery(event.target.value)}
           />
-          <button type="submit" className="btn text-xs">
+          <button type="submit" className="btn btn-xs">
             {labels.searchArchive}
           </button>
         </form>
@@ -377,7 +379,7 @@ export function ContextRecallControls({
           ? archive.data?.items.map((chunk) => (
               <article
                 key={chunk.chunkId}
-                className="rounded-md border border-edge bg-panel/60 p-3"
+                className="rounded-xl border border-edge bg-panel/60 p-3"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -392,7 +394,7 @@ export function ContextRecallControls({
                   {chunk.availability === "available" ? (
                     <button
                       type="button"
-                      className="btn-ghost text-xs"
+                      className="btn-ghost btn-xs"
                       disabled={readArchive.isPending}
                       onClick={() => readArchive.mutate(chunk)}
                     >
@@ -401,7 +403,7 @@ export function ContextRecallControls({
                   ) : null}
                 </div>
                 {chunk.availability === "unavailable" ? (
-                  <p className="mt-2 text-sm text-amber-200">
+                  <p className="mt-2 text-sm text-status-warning-fg">
                     {unavailableLabel(labels, chunk.unavailableReason)}
                   </p>
                 ) : null}
@@ -413,7 +415,7 @@ export function ContextRecallControls({
             {read.availability === "available" ? (
               <p className="whitespace-pre-wrap text-sm text-zinc-300">{read.content}</p>
             ) : (
-              <p className="text-sm text-amber-200">
+              <p className="text-sm text-status-warning-fg">
                 {unavailableLabel(labels, read.unavailableReason)}
               </p>
             )}
@@ -423,7 +425,7 @@ export function ContextRecallControls({
           <div className="flex gap-2">
             <button
               type="button"
-              className="btn-ghost text-xs"
+              className="btn-ghost btn-xs"
               disabled={archive.data.offset === 0}
               onClick={() => {
                 setRead(null);
@@ -434,7 +436,7 @@ export function ContextRecallControls({
             </button>
             <button
               type="button"
-              className="btn-ghost text-xs"
+              className="btn-ghost btn-xs"
               disabled={!archive.data.hasMore || archive.data.nextOffset === null}
               onClick={() => {
                 setRead(null);

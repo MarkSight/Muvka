@@ -62,7 +62,7 @@ export function PromptEnhancePanel({
         onApplyText={(text) => void commitPrompt(text)}
       />
       {enhance.status === "error" && (
-        <p className="text-xs text-red-400">{enhance.error ?? t.operationFailed}</p>
+        <p className="text-xs text-status-danger-fg">{enhance.error ?? t.operationFailed}</p>
       )}
       {diffStatus && (
         <PromptDiffReview

@@ -25,6 +25,8 @@ import {
 } from "@/components/assets/AssetReferencePanel";
 import { AssetTagPanel } from "@/components/assets/AssetTagPanel";
 import { CreateAssetDialog } from "@/components/assets/CreateAssetDialog";
+import { useViewportTier } from "@/components/home/viewportModel";
+import { mediaGridMinColumn } from "@/components/mediaPreviewLayout";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
@@ -167,6 +169,13 @@ export default function AssetsPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
   const ratio = useProjectRatio(projectId);
+  // §7.4: the grid's minimum column width is derived per collection ratio and
+  // viewport tier by `mediaGridMinColumn` (the single numeric owner) — the page
+  // never hardcodes the §7.4 table. The project ratio is the collection ratio
+  // here because every card in the grid already previews at that ratio
+  // (`assetPreviewRatio`), which is §7.3's "one viewport ratio per collection".
+  const viewportTier = useViewportTier();
+  const gridColumn = mediaGridMinColumn(ratio, viewportTier);
   const [typeFilter, setTypeFilter] = useState<AssetType>("character");
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [keyword, setKeyword] = useState("");
@@ -433,24 +442,24 @@ export default function AssetsPage() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-lg font-semibold text-white">{t.assets}</h1>
+        <h1 className="text-20 font-medium text-fg-heading">{t.assets}</h1>
         <div className="flex items-center gap-2">
           <button
             type="button"
-            className={`btn-ghost text-xs ${showImport ? "bg-zinc-800 text-white" : ""}`}
+            className={`btn-ghost btn-sm ${showImport ? "bg-chip text-fg-heading" : ""}`}
             onClick={() => setShowImport((prev) => !prev)}
           >
             <Download size={14} />
             {t.importFromProject}
           </button>
-          <button type="button" className="btn text-xs" onClick={() => setCreateOpen(true)}>
+          <button type="button" className="btn btn-sm" onClick={() => setCreateOpen(true)}>
             <Plus size={14} />
             {t.newAsset}
           </button>
         </div>
       </div>
 
-      <div className="flex items-center gap-1 border-edge border-b">
+      <div className="flex items-center gap-1 border-b border-line">
         {visibleTypes.map((type) => (
           <button
             type="button"
@@ -471,7 +480,7 @@ export default function AssetsPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <select
-            className="input h-8 px-2 py-1 text-sm"
+            className="input h-8 w-auto"
             value={episodeFilter ?? ""}
             onChange={(event) => setEpisodeFilter(event.target.value || null)}
             aria-label={t.allEpisodes}
@@ -484,7 +493,7 @@ export default function AssetsPage() {
             ))}
           </select>
           <input
-            className="input h-8 w-52 px-2 py-1 text-sm"
+            className="input h-8 w-52"
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
             placeholder={t.searchAssets}
@@ -508,7 +517,7 @@ export default function AssetsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            className="btn-ghost text-xs"
+            className="btn-ghost btn-sm"
             disabled={selectableUngeneratedCount === 0}
             onClick={selectAllUngenerated}
           >
@@ -517,7 +526,7 @@ export default function AssetsPage() {
           </button>
           <button
             type="button"
-            className="btn text-xs"
+            className="btn btn-sm"
             disabled={batchState.disabled}
             onClick={generateSelected}
           >
@@ -526,12 +535,12 @@ export default function AssetsPage() {
           </button>
           {selected.size > 0 && (
             <>
-              <span className="text-xs text-zinc-500">
+              <span className="text-12 text-fg-subtle">
                 {selected.size} {t.selectedCount}
               </span>
               <button
                 type="button"
-                className="btn-ghost text-xs"
+                className="btn-ghost btn-sm"
                 onClick={() => setSelected(clearSelection())}
               >
                 {t.clearSelection}
@@ -542,7 +551,10 @@ export default function AssetsPage() {
       </div>
 
       {operationMessage && (
-        <div className="panel border-red-500/40 bg-red-950/30 p-3 text-sm text-red-200">
+        <div
+          role="alert"
+          className="rounded-xl border border-status-danger-border bg-status-danger-soft p-3 text-14 text-status-danger-fg"
+        >
           {operationMessage}
         </div>
       )}
@@ -554,9 +566,20 @@ export default function AssetsPage() {
           {gridSections.map((section) => (
             <div key={section.key} className="space-y-2">
               {section.label && (
-                <h2 className="text-sm font-medium text-zinc-400">{section.label}</h2>
+                <h2 className="text-14 font-medium text-fg-muted">{section.label}</h2>
               )}
-              <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+              <div
+                className="grid gap-4"
+                style={{
+                  // §7.4: 最小列宽只有一个 owner —— `mediaGridMinColumn(ratio, tier)`。
+                  // 页面不写死表值；`--asset-grid-min` 由该函数按集合比例与视口档位解析，
+                  // 16:9 / 21:9 在 mobile 档返回 singleColumn（表值「100%（单列）」）。
+                  ["--asset-grid-min" as string]: `${gridColumn.minPx}px`,
+                  gridTemplateColumns: gridColumn.singleColumn
+                    ? "minmax(0, 1fr)"
+                    : "repeat(auto-fill, minmax(var(--asset-grid-min), 1fr))",
+                }}
+              >
                 {section.assets.map((asset) => (
                   <AssetCard
                     key={asset.id}
@@ -740,15 +763,15 @@ function ImportRow({
   }
 
   return (
-    <section className="panel space-y-3 p-3" aria-label={t.importFromProject}>
+    <section className="panel space-y-3 p-4" aria-label={t.importFromProject}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-medium text-white">{t.importFromProject}</h2>
-          <p className="text-xs text-zinc-500">{t.importSelectAssetsHint}</p>
+          <h2 className="text-14 font-medium text-fg-heading">{t.importFromProject}</h2>
+          <p className="text-12 text-fg-subtle">{t.importSelectAssetsHint}</p>
         </div>
         <div className="flex items-center gap-2">
           <select
-            className="input min-h-8 min-w-44 py-1 text-xs"
+            className="input min-w-44"
             value={sourceProjectId}
             onChange={(e) => {
               setSourceProjectId(e.target.value);
@@ -768,7 +791,7 @@ function ImportRow({
           {onClose && (
             <button
               type="button"
-              className="btn-ghost p-1 text-zinc-400 hover:text-white"
+              className="btn-ghost btn-xs text-fg-muted"
               onClick={onClose}
               aria-label={t.close}
             >
@@ -782,7 +805,7 @@ function ImportRow({
         <>
           <div className="grid gap-2 md:grid-cols-[10rem_minmax(0,1fr)_auto]">
             <select
-              className="input min-h-8 py-1 text-xs"
+              className="input"
               value={importTypeFilter}
               onChange={(event) => setImportTypeFilter(event.target.value as AssetType | "all")}
               aria-label={t.importTypeAria}
@@ -795,7 +818,7 @@ function ImportRow({
               ))}
             </select>
             <input
-              className="input min-h-8 py-1 text-xs"
+              className="input"
               value={importNameFilter}
               onChange={(event) => setImportNameFilter(event.target.value)}
               placeholder={t.importNameFilterPlaceholder}
@@ -803,7 +826,7 @@ function ImportRow({
             />
             <button
               type="button"
-              className="btn min-h-8 px-3 text-xs"
+              className="btn"
               disabled={selectedImportIds.size === 0 || importMut.isPending}
               onClick={importSelectedAssets}
             >
@@ -818,8 +841,10 @@ function ImportRow({
               return (
                 <label
                   key={asset.id}
-                  className={`group cursor-pointer rounded-md border p-2 ${
-                    selectedImportIds.has(asset.id) ? "border-accent bg-accent/10" : "border-edge"
+                  className={`group cursor-pointer rounded-xl border p-2 transition-colors ${
+                    selectedImportIds.has(asset.id)
+                      ? "border-accent bg-accent-soft"
+                      : "border-line hover:border-line-strong"
                   }`}
                 >
                   <div className="relative">
@@ -830,6 +855,7 @@ function ImportRow({
                       ratio={assetPreviewRatio(asset, ratio)}
                       state={asset.generationState}
                       alt={asset.name}
+                      frame="card"
                       className="w-full"
                     />
                     <input
@@ -840,13 +866,13 @@ function ImportRow({
                       aria-label={asset.name}
                     />
                   </div>
-                  <p className="mt-1 truncate text-xs text-zinc-300">{asset.name}</p>
-                  <p className="truncate text-[10px] text-zinc-500">{asset.type}</p>
+                  <p className="mt-1 truncate text-12 text-fg">{asset.name}</p>
+                  <p className="truncate text-10 text-fg-subtle">{asset.type}</p>
                 </label>
               );
             })}
             {filteredSourceAssets.length === 0 && (
-              <p className="col-span-full text-xs text-zinc-500">{t.empty}</p>
+              <p className="col-span-full text-12 text-fg-subtle">{t.empty}</p>
             )}
           </div>
         </>
@@ -906,7 +932,7 @@ function AssetCard({
   return (
     <div
       id={`asset-${asset.id}`}
-      className="panel result-surface result-structured flex min-w-0 items-stretch gap-3 overflow-hidden p-3"
+      className="panel result-surface result-structured flex min-w-0 items-stretch gap-3 overflow-hidden rounded-xl p-4"
     >
       {media.kind !== "audio" && (
         <AdaptiveMediaRail
@@ -933,7 +959,7 @@ function AssetCard({
                 onChange={onToggle}
                 aria-label={asset.name}
               />
-              <h3 className="truncate font-medium text-white">{asset.name}</h3>
+              <h3 className="truncate font-medium text-fg-heading">{asset.name}</h3>
             </div>
           }
           headerMeta={
@@ -941,13 +967,13 @@ function AssetCard({
               <StateChip state={asset.generationState} />
               <button
                 type="button"
-                className="btn-ghost px-2 py-1 text-[11px]"
+                className="btn-ghost btn-xs"
                 onClick={onOpenReference}
                 aria-label={`${t.assetReferences}: ${asset.name}`}
               >
                 {t.assetReferences}
                 {referenceCount > 0 && (
-                  <span className="chip ml-1 bg-zinc-800 text-zinc-300">{referenceCount}</span>
+                  <span className="chip ml-1 bg-chip text-fg">{referenceCount}</span>
                 )}
               </button>
             </div>

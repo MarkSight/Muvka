@@ -52,7 +52,7 @@ export function TaskFailureDetails({ reason }: { reason: string }) {
   const { t } = useI18n();
   return (
     <details className="mt-1 text-xs">
-      <summary className="cursor-pointer text-red-400">{t.uiTaskFailure}</summary>
+      <summary className="cursor-pointer text-status-danger-fg">{t.uiTaskFailure}</summary>
       <p className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-all text-zinc-400">
         {reason}
       </p>

@@ -21,15 +21,15 @@ export function ContinueBanner({
   const continueHref = anchorHref(projectId, anchor);
   const removed = anchorTargetExists === false;
   return (
-    <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/10 px-4 py-3">
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent bg-accent-soft px-4 py-3">
       <div className="flex min-w-0 items-start gap-3">
-        <RotateCcw className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+        <RotateCcw className="mt-0.5 h-4 w-4 shrink-0 text-accent-fg" aria-hidden="true" />
         <div className="min-w-0">
-          <p className="text-sm font-medium text-white">
+          <p className="text-sm font-medium text-fg-heading">
             {removed ? t.workflowContinueRemoved : t.workflowContinueTitle}
           </p>
           {!removed && (
-            <p className="truncate text-xs text-zinc-400">
+            <p className="truncate text-xs text-fg-muted">
               {anchorDescription ?? `${anchor.objectKind} · ${anchor.objectId}`}
             </p>
           )}
@@ -39,7 +39,7 @@ export function ContinueBanner({
         {!removed && (
           <button
             type="button"
-            className="btn-ghost whitespace-nowrap px-2 py-1 text-xs"
+            className="btn-ghost btn-xs whitespace-nowrap"
             onClick={() =>
               void (async () => {
                 if (
@@ -59,7 +59,7 @@ export function ContinueBanner({
         )}
         <button
           type="button"
-          className="btn inline-flex items-center gap-1.5 whitespace-nowrap text-xs"
+          className="btn btn-sm inline-flex items-center gap-1.5 whitespace-nowrap"
           onClick={() => router.push(removed ? `/p/${projectId}/${entryStageId}` : continueHref)}
         >
           {removed ? t.workflowBackToProject : t.workflowContinueAction}

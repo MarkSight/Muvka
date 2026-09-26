@@ -100,31 +100,50 @@ export function visualContinuityText(t: Dict, name: VisualContinuityLabelName): 
 
 /**
  * The four gate states are visually distinct, and neither `unavailable` nor a
- * legacy row ever borrows the emerald pass treatment.
+ * legacy row ever borrows the success pass treatment.
+ *
+ * §2.4 / D-006: every state resolves to a registered status triple
+ * (`-soft`底 + `-fg` 文字 + `-border` 描边). `manual` and
+ * `legacy_unverifiable` are not five-state machine states — they are rows the
+ * user must still confirm or repair — so they take `awaiting` (青) and stay
+ * visually separate from the green `pass`.
  */
 export const GATE_CHIP_CLASS: Record<VisualContinuityGateStatus, string> = {
-  pass: "bg-emerald-900 text-emerald-300",
-  warn: "bg-amber-900 text-amber-300",
-  fail: "bg-red-900 text-red-300",
-  unavailable: "bg-zinc-700 text-zinc-300",
-  manual: "bg-sky-900 text-sky-300",
-  legacy_unverifiable: "bg-violet-950 text-violet-300",
-  none: "bg-zinc-800 text-zinc-400",
+  pass: "bg-status-success-soft text-status-success-fg border-status-success-border",
+  warn: "bg-status-warning-soft text-status-warning-fg border-status-warning-border",
+  fail: "bg-status-danger-soft text-status-danger-fg border-status-danger-border",
+  unavailable: "bg-chip text-fg-muted",
+  manual: "bg-status-awaiting-soft text-status-awaiting-fg border-status-awaiting-border",
+  legacy_unverifiable:
+    "bg-status-awaiting-soft text-status-awaiting-fg border-status-awaiting-border",
+  none: "bg-chip text-fg-subtle",
 };
 
+/**
+ * §2.4 queued/中性: `fresh` carries no risk signal, so it stays neutral;
+ * `stale` is the only actionable warning; `unverifiable` needs the user to
+ * confirm or repair, which is §7.8's `awaiting` reading (D-017).
+ */
 export const STALE_CHIP_CLASS: Record<ContinuityStalenessStatus, string> = {
-  fresh: "bg-zinc-800 text-zinc-300",
-  stale: "bg-amber-900 text-amber-300",
-  unverifiable: "bg-violet-950 text-violet-300",
+  fresh: "bg-chip text-fg-muted",
+  stale: "bg-status-warning-soft text-status-warning-fg border-status-warning-border",
+  unverifiable: "bg-status-awaiting-soft text-status-awaiting-fg border-status-awaiting-border",
 };
 
+/**
+ * §2.6 分类色 is reserved for 14px 以下的类型字形、时间线轨条与其图例 and may not
+ * be used for 行背景/按钮/状态/标题 — so the carrier chips use the §2.4 status
+ * triples by meaning instead: carried (success), unverified/absent
+ * (awaiting), not carried (danger), neutral text (queued).
+ */
 export const CARRIER_CHIP_CLASS: Record<VisualContinuityCarrierKind, string> = {
-  reference: "bg-sky-950 text-sky-300",
-  keyframe: "bg-indigo-950 text-indigo-300",
-  text: "bg-zinc-800 text-zinc-300",
-  keyframe_discharge_unverified: "bg-violet-950 text-violet-300",
-  not_carried: "bg-red-900 text-red-300",
-  unverifiable: "bg-zinc-700 text-zinc-300",
+  reference: "bg-status-success-soft text-status-success-fg border-status-success-border",
+  keyframe: "bg-status-success-soft text-status-success-fg border-status-success-border",
+  text: "bg-chip text-fg-muted",
+  keyframe_discharge_unverified:
+    "bg-status-awaiting-soft text-status-awaiting-fg border-status-awaiting-border",
+  not_carried: "bg-status-danger-soft text-status-danger-fg border-status-danger-border",
+  unverifiable: "bg-chip text-fg-muted",
 };
 
 export function gateStatusLabelName(status: VisualContinuityGateStatus): VisualContinuityLabelName {

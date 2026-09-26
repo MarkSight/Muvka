@@ -376,7 +376,6 @@ function ComposerMenuOption(props: {
   return (
     <button
       type="button"
-      // biome-ignore lint/a11y/useSemanticElements: the row hosts rich children (icons, meta, preset tag) a native <option> cannot render.
       role="option"
       aria-selected={props.selected === true}
       className="generation-composer-menu-option"
@@ -637,7 +636,6 @@ export function GenerationComposer(props: GenerationComposerProps) {
         {mention && (
           <div
             className="generation-composer-mention popover"
-            // biome-ignore lint/a11y/useSemanticElements: the popover lists the draft's uploaded assets with role labels a native <select> cannot render; keyboard nav lives in the textarea.
             role="listbox"
             aria-label={t.generationComposerMentionLabel}
             // Focus stays on the textarea (keyboard nav lives in its keydown);
@@ -654,7 +652,6 @@ export function GenerationComposer(props: GenerationComposerProps) {
                 <button
                   key={referenceInputKey(input)}
                   type="button"
-                  // biome-ignore lint/a11y/useSemanticElements: the row shows the label plus its role tag; a native <option> cannot host both.
                   role="option"
                   aria-selected={index === mentionActive}
                   className="generation-composer-mention-option"

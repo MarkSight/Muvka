@@ -46,17 +46,13 @@ export function CameraPresetControl({
   return (
     <section className="space-y-2" data-testid="camera-preset-control">
       <div className="flex items-center justify-between">
-        <h3 className="text-xs font-medium text-zinc-300">{t.cameraMovement}</h3>
+        <h3 className="text-xs font-medium text-fg-muted">{t.cameraMovement}</h3>
         <div className="flex gap-1">
           {(["low", "medium", "high"] as const).map((value) => (
             <button
               type="button"
               key={value}
-              className={
-                value === intensity
-                  ? "btn px-2 py-1 text-[11px]"
-                  : "btn-ghost px-2 py-1 text-[11px]"
-              }
+              className={value === intensity ? "btn btn-xs" : "btn-ghost btn-xs"}
               onClick={() => onChange({ movement, intensity: value })}
             >
               {t[`cameraIntensity_${value}`]}
@@ -69,9 +65,7 @@ export function CameraPresetControl({
           <button
             type="button"
             key={value}
-            className={
-              value === movement ? "btn px-2 py-1 text-[11px]" : "btn-ghost px-2 py-1 text-[11px]"
-            }
+            className={value === movement ? "btn btn-xs" : "btn-ghost btn-xs"}
             onClick={() => onChange({ movement: value, intensity })}
           >
             {t[`cameraMovement_${value}` as keyof typeof t] ?? value}

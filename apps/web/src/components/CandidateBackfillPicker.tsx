@@ -28,16 +28,16 @@ export function CandidateBackfillPicker({
   );
   return (
     <section className="space-y-2" data-testid="candidate-backfill-picker">
-      <h3 className="text-xs font-medium text-zinc-300">{t.backfillCandidate}</h3>
-      <p className="text-xs text-zinc-500">{t.backfillNoCompute}</p>
+      <h3 className="text-xs font-medium text-fg-muted">{t.backfillCandidate}</h3>
+      <p className="text-xs text-fg-subtle">{t.backfillNoCompute}</p>
       {available.length === 0 ? (
-        <p className="text-xs text-zinc-500">{t.empty}</p>
+        <p className="text-xs text-fg-subtle">{t.empty}</p>
       ) : (
         available.map((candidate) => (
           <button
             type="button"
             key={candidate.id}
-            className="btn-ghost block w-full px-2 py-1 text-left text-xs"
+            className="btn-ghost btn-xs block w-full text-left"
             onClick={() => onPick(candidate.id)}
           >
             {candidate.id}

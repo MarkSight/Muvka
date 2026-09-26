@@ -20,8 +20,13 @@ describe("AssetMentionText", () => {
     );
 
     expect(html).toContain("<mark");
-    expect(html).toContain("bg-sky-500/15");
-    expect(html).toContain("text-sky-300");
+    // §2.4 / §11.1: 提及高亮走信息蓝语义对（不是退役的 sky 原色）；
+    // §5.1: 行内标记用登记形状 rounded-mark(2px)，不是 pill。
+    expect(html).toContain("bg-accent-soft");
+    expect(html).toContain("text-accent-fg");
+    expect(html).toContain("rounded-mark");
+    expect(html).not.toContain("bg-sky-500/15");
+    expect(html).not.toContain("text-sky-300");
     expect(html).toContain("@王自如");
     expect(html).not.toContain("asset-1");
   });

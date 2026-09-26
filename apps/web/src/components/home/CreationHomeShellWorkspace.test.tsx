@@ -55,7 +55,7 @@ describe("CreationHomeShell default workspace wiring (T-E06-F02-032)", () => {
     expect(html).toContain('data-generation-submit="true"');
     expect(html).toContain("Generate");
     expect(html).toContain('aria-label="Prompt"');
-// 20260925 工具栏重设计: 图片/视频 is one dropdown trigger (default video).
+    // 20260925 工具栏重设计: 图片/视频 is one dropdown trigger (default video).
     expect(html).toContain('data-composer-trigger="modality"');
     expect(html).toContain("Video generation");
     // 20260925: the card's square quick actions are removed; the composer keeps

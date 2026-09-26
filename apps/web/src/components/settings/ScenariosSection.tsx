@@ -125,7 +125,7 @@ export function ScenariosSection() {
     <div className="space-y-3">
       {dialog}
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-white">{t.scenariosSection}</h3>
+        <h3 className="text-sm font-medium text-white">{t.scenariosSection}</h3>
         <button
           type="button"
           className="btn flex items-center gap-1"
@@ -171,12 +171,12 @@ export function ScenariosSection() {
                     {scenarioDisplayName(display, t as Record<string, string>)}
                   </span>
                   {scenario.builtin && (
-                    <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] text-zinc-400">
+                    <span className="rounded-full bg-chip px-1.5 py-0.5 text-10 text-fg-muted">
                       {t.scenarioBuiltin}
                     </span>
                   )}
                   {scenario.overridden && (
-                    <span className="rounded bg-accent/20 px-1.5 py-0.5 text-[10px] text-accent">
+                    <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-10 text-accent-fg">
                       {t.scenarioOverridden}
                     </span>
                   )}
@@ -248,7 +248,7 @@ export function ScenariosSection() {
               ) : (
                 <button
                   type="button"
-                  className="btn-ghost p-1.5 text-zinc-500 hover:text-red-300"
+                  className="btn-ghost btn-xs text-status-danger-fg"
                   title={t.delete}
                   aria-label={t.delete}
                   onClick={async () => {
@@ -405,13 +405,13 @@ function ScenarioEditor({
           {draft.stages.map((stage, index) => (
             <div
               key={stage.id}
-              className="flex items-center gap-2 rounded-md border border-edge px-2 py-1.5"
+              className="flex items-center gap-2 rounded-xl border border-line px-2 py-1.5"
             >
               <input type="checkbox" checked onChange={() => toggleStage(stage.id)} />
               <span className="flex-1 text-sm text-zinc-200">
                 {stageLabel(stage.id, t as Record<string, string>)}
               </span>
-              <label className="flex items-center gap-1 text-[11px] text-zinc-500">
+              <label className="flex items-center gap-1 text-11 text-fg-subtle">
                 <input
                   type="checkbox"
                   checked={stage.panel}
@@ -529,12 +529,12 @@ function ScenarioEditor({
         />
       </label>
 
-      <div className="space-y-3 rounded-md border border-edge p-3">
+      <div className="space-y-3 rounded-xl border border-line p-3">
         <div className="flex items-center justify-between">
           <span className="text-xs font-medium text-zinc-300">
             {tr.scenarioWorkflowObjects ?? t.scenarioWorkflowObjects}
           </span>
-          <span className="text-[11px] text-zinc-500">
+          <span className="text-11 text-fg-subtle">
             {draft.objectGraph.objects.length} / {CREATIVE_OBJECT_CAPABILITIES.length}
           </span>
         </div>
@@ -544,12 +544,12 @@ function ScenarioEditor({
             return (
               <label
                 key={object.id}
-                className="flex min-w-0 items-start gap-2 rounded border border-edge px-2 py-1.5 text-xs text-zinc-300"
+                className="flex min-w-0 items-start gap-2 rounded-lg border border-line px-2 py-1.5 text-xs text-zinc-300"
               >
                 <input type="checkbox" checked={checked} onChange={() => toggleObject(object.id)} />
                 <span className="min-w-0">
                   <span className="block truncate text-zinc-200">{object.label}</span>
-                  <span className="block truncate text-[10px] text-zinc-500">
+                  <span className="block truncate text-10 text-fg-subtle">
                     {object.id} · {object.defaultStageId ?? "stage"}
                   </span>
                 </span>
@@ -591,7 +591,9 @@ function ScenarioEditor({
         />
       </div>
 
-      {(localError || error) && <p className="text-xs text-red-400">{localError ?? error}</p>}
+      {(localError || error) && (
+        <p className="text-xs text-status-danger-fg">{localError ?? error}</p>
+      )}
 
       <div className="flex gap-2">
         <button

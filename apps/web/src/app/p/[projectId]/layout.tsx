@@ -133,7 +133,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
                   aria-label={t.appName}
                 >
                   <Home size={16} />
-                  <span className="font-semibold" data-rail-collapsible>
+                  <span className="font-medium" data-rail-collapsible>
                     {t.appName}
                   </span>
                 </Link>
@@ -141,7 +141,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
               primaryAction={
                 <button
                   type="button"
-                  className="sidebar-item flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
+                  className="sidebar-item flex w-full items-center gap-2 rounded-full px-2 py-1.5 text-sm text-fg-muted hover:text-fg"
                   onClick={() => setTodoOpen((open) => !open)}
                   title={t.workflowTodoTitle}
                   aria-label={t.workflowTodoTitle}
@@ -153,7 +153,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
               search={
                 <button
                   type="button"
-                  className="sidebar-item flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-zinc-400 hover:text-zinc-200"
+                  className="sidebar-item flex w-full items-center gap-2 rounded-full px-2 py-1.5 text-sm text-fg-muted hover:text-fg"
                   onClick={() => setPaletteOpen(true)}
                   title={t.workflowCommandOpen}
                   aria-label={t.workflowCommandOpen}
@@ -172,10 +172,10 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
                       onFocus={() => prefetchStage(id)}
                       title={label}
                       aria-label={label}
-                      className={`sidebar-item flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${
+                      className={`sidebar-item flex items-center gap-2 rounded-full px-2 py-1.5 text-sm ${
                         pathname.startsWith(href)
-                          ? "bg-accent/20 text-white"
-                          : "text-zinc-400 hover:text-zinc-200"
+                          ? "bg-accent-soft text-fg-heading"
+                          : "text-fg-muted hover:text-fg"
                       }`}
                     >
                       <Icon size={15} />

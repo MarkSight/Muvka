@@ -791,7 +791,7 @@ function ChatSession({
           )}
           {!streaming && turn && turn.state !== "running" && <TurnStatus turn={turn} />}
           {visibleError && (
-            <div className="rounded-md bg-red-950 px-3 py-2 text-xs text-red-300">
+            <div className="rounded-xl bg-status-danger-soft px-3 py-2 text-12 text-status-danger-fg">
               {visibleError.message}
             </div>
           )}
@@ -922,9 +922,9 @@ function TurnStatus({ turn }: { turn: AgentTurn }) {
   const errorCodeLabel = turn.errorCode ? errorCodeChipLabel(turn.errorCode) : null;
   return (
     <div
-      className={`rounded-md border px-2 py-1.5 text-xs ${
+      className={`rounded-xl border px-2 py-1.5 text-12 ${
         turn.state === "failed" || turn.state === "interrupted"
-          ? "border-red-900/60 bg-red-950/30 text-red-300"
+          ? "border-status-danger-border bg-status-danger-soft text-status-danger-fg"
           : "border-edge bg-surface/40 text-zinc-500"
       }`}
       data-turn-state={turn.state}
@@ -933,7 +933,7 @@ function TurnStatus({ turn }: { turn: AgentTurn }) {
       {label}
       {errorCodeLabel && (
         <span
-          className="ml-1.5 inline-flex items-center gap-0.5 rounded border border-edge px-1 py-0.5 font-mono text-[10px]"
+          className="ml-1.5 inline-flex items-center gap-0.5 rounded-lg border border-edge px-1 py-0.5 font-mono text-10"
           data-error-code-chip
         >
           {errorCodeLabel}
@@ -1007,7 +1007,7 @@ function MessageView({
           {text}
         </div>
         {files.map((att) => (
-          <div key={att.url.slice(0, 64)} className="truncate text-right text-[11px] text-zinc-500">
+          <div key={att.url.slice(0, 64)} className="truncate text-right text-11 text-zinc-500">
             📎 {att.filename ?? att.mediaType}
           </div>
         ))}
@@ -1118,12 +1118,12 @@ function TranscriptPinButton({
 function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
   const { t } = useI18n();
   return (
-    <div className="rounded-md border border-edge bg-surface/40">
-      <div className="flex items-center gap-1.5 px-2 py-1.5 text-xs text-zinc-400">
+    <div className="rounded-xl border border-edge bg-surface/40">
+      <div className="flex items-center gap-1.5 px-2 py-1.5 text-12 text-zinc-400">
         {live && <Loader2 size={12} className="animate-spin text-accent" />}
         {t.reasoning}
       </div>
-      <div className="max-h-48 overflow-y-auto whitespace-pre-wrap border-t border-edge px-2 py-1.5 text-xs italic text-zinc-500">
+      <div className="max-h-48 overflow-y-auto whitespace-pre-wrap border-t border-edge px-2 py-1.5 text-12 italic text-zinc-500">
         {text}
       </div>
     </div>
@@ -1164,8 +1164,8 @@ function StepsBlock({
     (sync) => completedToolNames.has(sync.toolName) && Date.now() - sync.ts < 60_000,
   );
   return (
-    <div className="rounded-md border border-edge bg-surface/40">
-      <div className="flex items-center gap-1.5 px-2 py-1.5 text-xs text-zinc-400">
+    <div className="rounded-xl border border-edge bg-surface/40">
+      <div className="flex items-center gap-1.5 px-2 py-1.5 text-12 text-zinc-400">
         {running && live ? (
           <Loader2 size={12} className="animate-spin text-accent" />
         ) : (
@@ -1174,7 +1174,7 @@ function StepsBlock({
         {t.steps} ({invocations.length})
         {relevantSyncs.length > 0 && (
           <span
-            className="ml-1 inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-300"
+            className="ml-1 inline-flex items-center gap-0.5 rounded-lg bg-status-success-soft px-1.5 py-0.5 text-10 text-status-success-fg"
             data-sync-chip
             data-sync-count={relevantSyncs.length}
           >
@@ -1189,18 +1189,18 @@ function StepsBlock({
           const durationMs = toolTimings[inv.toolCallId];
           const errorColorClass = errorCode
             ? errorCode === "unknown_tool"
-              ? "border-amber-500/40 text-amber-300"
+              ? "border-status-warning-border text-status-warning-fg"
               : errorCode === "invalid_tool_context"
-                ? "border-red-500/50 text-red-300"
-                : "border-orange-500/40 text-orange-300"
-            : "border-red-500/40 text-red-300";
+                ? "border-status-danger-border text-status-danger-fg"
+                : "border-status-running-border text-status-running-fg"
+            : "border-status-danger-border text-status-danger-fg";
           const errorMarkerClass = errorCode
             ? errorCode === "unknown_tool"
-              ? "text-amber-400"
+              ? "text-status-warning-fg"
               : errorCode === "invalid_tool_context"
-                ? "text-red-400"
-                : "text-orange-400"
-            : "text-red-400";
+                ? "text-status-danger-fg"
+                : "text-status-running-fg"
+            : "text-status-danger-fg";
           const proposal = isTextProposalInvocation(inv.toolName, inv.input)
             ? textProposalFromOutput(inv.output)
             : null;
@@ -1219,10 +1219,10 @@ function StepsBlock({
                   </span>
                 )}
                 <span className="font-mono">{inv.toolName}</span>
-                <span className="text-[10px] text-zinc-500">{inv.state}</span>
+                <span className="text-10 text-zinc-500">{inv.state}</span>
                 {typeof durationMs === "number" && (
                   <span
-                    className="inline-flex items-center gap-0.5 rounded bg-zinc-500/15 px-1 py-0.5 text-[9px] text-zinc-400"
+                    className="inline-flex items-center gap-0.5 rounded-lg bg-zinc-500/15 px-1 py-0.5 text-10 text-zinc-400"
                     data-tool-duration={durationMs}
                     data-tool-timing-chip
                   >
@@ -1231,7 +1231,7 @@ function StepsBlock({
                 )}
                 {errorCode && (
                   <span
-                    className={`inline-flex items-center gap-0.5 rounded border px-1 py-0.5 text-[9px] ${errorColorClass}`}
+                    className={`inline-flex items-center gap-0.5 rounded-lg border px-1 py-0.5 text-10 ${errorColorClass}`}
                     data-tool-error-code={errorCode}
                     data-tool-error-code-chip
                     title={errorCode}
@@ -1241,7 +1241,7 @@ function StepsBlock({
                 )}
                 {syncForTool && (
                   <span
-                    className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] text-emerald-300"
+                    className="inline-flex items-center gap-0.5 rounded-lg bg-status-success-soft px-1 py-0.5 text-10 text-status-success-fg"
                     data-sync-chip-tool={inv.toolName}
                     title={syncForTool.changes
                       .map(
@@ -1254,18 +1254,18 @@ function StepsBlock({
                   </span>
                 )}
               </div>
-              <div className="truncate font-mono text-[10px] text-zinc-600">
+              <div className="truncate font-mono text-10 text-zinc-600">
                 {JSON.stringify(inv.input)}
               </div>
               {inv.state === "output-available" && inv.output != null && (
-                <div className="mt-0.5 border-l border-edge pl-1.5 font-mono text-[10px] text-zinc-400">
+                <div className="mt-0.5 border-l border-edge pl-1.5 font-mono text-10 text-zinc-400">
                   <span className="text-zinc-500">{t.toolOutput}: </span>
                   {truncateForUi(inv.output)}
                 </div>
               )}
               {inv.state === "output-error" && (
                 <div
-                  className={`mt-0.5 border-l pl-1.5 font-mono text-[10px] ${errorColorClass}`}
+                  className={`mt-0.5 border-l pl-1.5 font-mono text-10 ${errorColorClass}`}
                   data-tool-error
                   data-tool-error-code={errorCode ?? "unknown"}
                 >
@@ -1322,7 +1322,7 @@ function EffortPicker({ value, onChange }: { value: string; onChange: (next: str
   const { t } = useI18n();
   return (
     <select
-      className="h-7 shrink-0 rounded-md border border-edge bg-surface px-1 text-[11px] text-zinc-300"
+      className="input h-7 w-auto shrink-0 rounded-full text-11 text-zinc-300"
       value={value}
       onChange={(e) => onChange(e.target.value)}
       data-effort-picker
@@ -1368,11 +1368,11 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
   // expand toggles.
   const terminalChip = isTerminal ? (
     <span
-      className="inline-flex items-center gap-1.5 rounded border border-edge bg-surface/60 px-1.5 py-0.5 text-[11px] text-zinc-300"
+      className="inline-flex items-center gap-1.5 rounded-full border border-edge bg-surface/60 px-1.5 py-0.5 text-11 text-zinc-300"
       data-approval-status-chip
     >
-      {status === "approved" && <span className="text-emerald-400">✓</span>}
-      {status === "denied" && <span className="text-red-400">✗</span>}
+      {status === "approved" && <span className="text-status-success-fg">✓</span>}
+      {status === "denied" && <span className="text-status-danger-fg">✗</span>}
       {(status === "expired" || status === "invalidated") && (
         <span className="text-zinc-500">⌛</span>
       )}
@@ -1382,13 +1382,13 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
 
   return (
     <div
-      className="rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-sm"
+      className="rounded-xl border border-status-awaiting-border bg-status-awaiting-soft px-3 py-2 text-14"
       data-approval-request-id={data.requestId}
       data-approval-status={status}
     >
       {isTerminal ? (
         <div className="flex items-center gap-2">
-          <span className="text-[10px] uppercase tracking-wide text-zinc-500">
+          <span className="text-10 uppercase tracking-wide text-zinc-500">
             {t.approvalTerminalLabel}
           </span>
           {terminalChip}
@@ -1396,10 +1396,10 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
       ) : (
         <>
           <div className="mb-1 flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium uppercase text-amber-300">
+            <span className="text-12 font-medium uppercase text-status-awaiting-fg">
               {t.approvalRequested}
             </span>
-            <span className="rounded border border-amber-500/30 px-1.5 py-0.5 font-mono text-[11px] text-amber-100">
+            <span className="rounded-lg border border-status-awaiting-border px-1.5 py-0.5 font-mono text-11 text-status-awaiting-fg">
               {data.toolName}
             </span>
           </div>
@@ -1409,8 +1409,10 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
           <p className="mt-1 text-xs text-zinc-400">{statusLabel}</p>
           {data.expiresAt && requested && (
             <p
-              className={`mt-1 text-[11px] ${
-                remaining && remaining < 30 ? "animate-pulse text-red-400" : "text-zinc-500"
+              className={`mt-1 text-11 ${
+                remaining && remaining < 30
+                  ? "animate-pulse text-status-danger-fg"
+                  : "text-zinc-500"
               }`}
               data-approval-countdown={remaining ?? null}
             >
@@ -1425,7 +1427,7 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
               data-approval-value={approvalActionValue(data, "approve")}
               disabled={!requested || submitting || localStatus !== null}
               onClick={() => void decide("approved")}
-              className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-xs text-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="btn btn-sm border border-status-success-border bg-status-success-soft text-status-success-fg"
             >
               {t.approvalApprove}
             </button>
@@ -1435,7 +1437,7 @@ function ApprovalCard({ data, projectId }: { data: AgentApprovalUiData; projectI
               data-approval-value={approvalActionValue(data, "deny")}
               disabled={!requested || submitting || localStatus !== null}
               onClick={() => void decide("denied")}
-              className="rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-xs text-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="btn btn-sm border border-status-danger-border bg-status-danger-soft text-status-danger-fg"
             >
               {t.approvalDeny}
             </button>
@@ -1518,8 +1520,8 @@ function UserQuestionCard({
   // is purely feedback.
   const [selected, setSelected] = useState<string | null>(null);
   return (
-    <div className="rounded-md border border-accent/40 bg-accent/10 px-3 py-2">
-      <p className="mb-2 text-sm text-zinc-100">{question.question}</p>
+    <div className="rounded-xl border border-accent/40 bg-accent/10 px-3 py-2">
+      <p className="mb-2 text-14 text-zinc-100">{question.question}</p>
       <div className="flex flex-wrap gap-1.5">
         {question.choices.length > 0 ? (
           question.choices.slice(0, 3).map((choice) => {
@@ -1528,7 +1530,7 @@ function UserQuestionCard({
               <button
                 key={`${question.id}:${choice.value}`}
                 type="button"
-                className={`rounded-md border px-2 py-1 text-xs text-white transition-colors ${
+                className={`rounded-full border px-2 py-1 text-12 text-white transition-colors ${
                   isSelected
                     ? "border-accent bg-accent text-white"
                     : "border-accent/40 bg-accent/20 hover:bg-accent/30"
@@ -1555,7 +1557,7 @@ function UserQuestionCard({
           // Dismissing the card focuses the textarea so they can reply freely.
           <button
             type="button"
-            className="rounded-md border border-accent/40 bg-accent/20 px-2 py-1 text-xs text-white hover:bg-accent/30"
+            className="rounded-full border border-accent/40 bg-accent/20 px-2 py-1 text-12 text-white hover:bg-accent/30"
             onClick={onDismiss}
           >
             Type a reply…
@@ -1650,7 +1652,7 @@ function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMe
     : "";
 
   return (
-    <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap text-[11px] leading-8 text-zinc-500">
+    <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap text-11 leading-8 text-zinc-500">
       <span className="shrink-0" title={t.cacheHits}>
         ⚡ {t.cacheHits}: {totals?.cacheHits ?? session.hits}
       </span>
@@ -1814,15 +1816,13 @@ function ChatInput({
       className="relative space-y-1.5 border-t border-edge p-2"
     >
       {matches.length > 0 && (
-        <div className="absolute bottom-full left-2 right-2 z-10 mb-1 overflow-hidden rounded-md border border-edge bg-panel shadow-lg">
-          <p className="px-2 pt-1 text-[10px] uppercase tracking-wide text-zinc-600">
-            {t.mentionHint}
-          </p>
+        <div className="panel-popover absolute bottom-full left-2 right-2 z-menu mb-1 overflow-hidden p-0">
+          <p className="px-2 pt-1 text-10 uppercase tracking-wide text-zinc-600">{t.mentionHint}</p>
           {matches.map((item) => (
             <button
               key={`${item.kind}:${item.name}`}
               type="button"
-              className="flex w-full items-center gap-2 px-2 py-1 text-left text-xs text-zinc-300 hover:bg-accent/20"
+              className="flex w-full items-center gap-2 px-2 py-1 text-left text-12 text-zinc-300 hover:bg-hover-panel"
               onClick={() => insertMention(item)}
             >
               <span className="chip bg-zinc-800 text-zinc-500">{item.kind}</span>

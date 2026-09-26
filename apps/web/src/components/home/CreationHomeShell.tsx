@@ -1091,7 +1091,11 @@ export function CreationHomeShell({
         const stored = versions.filter(isUploadedVersion);
         if (stored.length > 0) {
           addDraftReferences(
-            stored.map((version) => ({ id: version.id, mediaType: version.type, label: version.name })),
+            stored.map((version) => ({
+              id: version.id,
+              mediaType: version.type,
+              label: version.name,
+            })),
             slotRole,
           );
         }
@@ -1278,7 +1282,6 @@ export function CreationHomeShell({
             recipe={draftRecipe}
             onRecipeChange={setDraftRecipe}
             capability={composerCapability}
-            catalog={catalog}
             remoteConflicts={[...validateConflicts, ...submitConflicts]}
             submitPending={submitPending}
             submitError={submitError}
@@ -1286,9 +1289,6 @@ export function CreationHomeShell({
             onSubmit={submitDraft}
             onUpload={handleUploadFiles}
             uploadPending={uploadPending}
-            onOpenLibrary={() => openAssetsDrawer("private")}
-            onPolish={handlePolish}
-            draftSaved={isMeaningfulDraft(draftRecipe)}
           />
         }
         scopeShelf={
@@ -1297,7 +1297,6 @@ export function CreationHomeShell({
             selectedScope={draftScope}
             projects={scopeProjects}
             onScopeChange={setDraftScope}
-            onCreateProject={() => router.push("/projects")}
           />
         }
         scopeChip={

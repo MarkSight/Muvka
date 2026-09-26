@@ -159,7 +159,7 @@ export function BlockingEditor({ value, onChange }: BlockingEditorProps) {
 
       <div
         aria-label={t.blockingStageAria}
-        className="relative aspect-[5/4] w-full rounded border border-zinc-700 bg-zinc-900"
+        className="relative aspect-[5/4] w-full rounded-xl border border-line bg-panel"
         onPointerMove={(event) => {
           if (!draggingActorId) return;
           onChange(moveActor(blocking, draggingActorId, stagePointToMeters(event)));
@@ -173,7 +173,7 @@ export function BlockingEditor({ value, onChange }: BlockingEditorProps) {
             type="button"
             title={actor.label}
             aria-label={t.blockingActorAria.replace("{label}", actor.label)}
-            className="absolute h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full border border-emerald-400 bg-emerald-600/70 text-[10px] text-white"
+            className="absolute h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full border border-status-success-border bg-status-success/70 text-10 text-white"
             style={{
               left: `${percent(actor.x, widthM)}%`,
               top: `${percent(actor.y, depthM)}%`,
@@ -184,7 +184,7 @@ export function BlockingEditor({ value, onChange }: BlockingEditorProps) {
         ))}
         <div
           aria-label={t.blockingCameraAria}
-          className="absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-sm border border-sky-400 bg-sky-600/70"
+          className="absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-keycap border border-accent bg-accent/70"
           style={{
             left: `${percent(blocking.camera.x, widthM)}%`,
             top: `${percent(blocking.camera.y, depthM)}%`,
@@ -203,7 +203,7 @@ export function BlockingEditor({ value, onChange }: BlockingEditorProps) {
             {t.blockingAddActor}
           </button>
         </div>
-        {addActorError && <p className="text-xs text-red-400">{addActorError}</p>}
+        {addActorError && <p className="text-xs text-status-danger-fg">{addActorError}</p>}
         <ul className="space-y-1">
           {blocking.actors.map((actor) => (
             <li key={actor.id} className="flex items-center gap-2 text-xs text-zinc-300">

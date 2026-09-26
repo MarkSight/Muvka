@@ -20,15 +20,15 @@ export function EmptyState({ spec }: { spec: EmptyStateSpec }) {
   const text = (key: string) => (t as Record<string, string>)[key] ?? key;
   return (
     <div
-      className={`flex min-h-40 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-edge px-6 py-8 text-center ${spec.variant === "celebratory" ? "bg-emerald-950/10" : "bg-surface/30"}`}
+      className={`flex min-h-40 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-line px-6 py-8 text-center ${spec.variant === "celebratory" ? "bg-status-success-soft" : "bg-surface/30"}`}
     >
       <Icon
-        className={`h-7 w-7 ${spec.variant === "celebratory" ? "text-emerald-400" : "text-accent"}`}
+        className={`h-7 w-7 ${spec.variant === "celebratory" ? "text-status-success-fg" : "text-accent-fg"}`}
         aria-hidden="true"
       />
       <div className="space-y-1">
-        <h2 className="text-sm font-semibold text-zinc-200">{text(spec.titleKey)}</h2>
-        <p className="max-w-md text-xs leading-5 text-zinc-500">{text(spec.bodyKey)}</p>
+        <h2 className="text-sm font-medium text-fg">{text(spec.titleKey)}</h2>
+        <p className="max-w-md text-xs leading-5 text-fg-subtle">{text(spec.bodyKey)}</p>
       </div>
       {spec.variant === "template_gallery" && spec.templates && (
         <div className="grid w-full max-w-lg grid-cols-1 gap-2 sm:grid-cols-3">
@@ -36,14 +36,12 @@ export function EmptyState({ spec }: { spec: EmptyStateSpec }) {
             <button
               key={template.id}
               type="button"
-              className="rounded border border-edge p-2 text-left text-xs text-zinc-300 hover:border-accent/50"
+              className="rounded-xl border border-line p-2 text-left text-xs text-fg-muted hover:border-accent"
               onClick={template.onClick}
             >
               {text(template.titleKey)}
               {template.bodyKey && (
-                <span className="mt-1 block text-[11px] text-zinc-500">
-                  {text(template.bodyKey)}
-                </span>
+                <span className="mt-1 block text-11 text-fg-subtle">{text(template.bodyKey)}</span>
               )}
             </button>
           ))}

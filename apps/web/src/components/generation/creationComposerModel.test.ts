@@ -7,6 +7,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import {
   type UiCapabilityProjection,
+  type UiModeCapability,
   VALIDATION_DEBOUNCE_MS,
   aspectOptionsFor,
   audioControlState,
@@ -25,6 +26,7 @@ import {
   newGenerationRequestId,
   optionsWithCurrent,
   removeReferenceInputs,
+  resolutionOptionsFor,
   retargetRecipeModality,
   suggestedRecipeFix,
   visibleComposerConflicts,
@@ -444,9 +446,104 @@ describe("select option helpers (invalid values stay visible)", () => {
     expect(optionsWithCurrent(["16:9"], "16:9")).toEqual(["16:9"]);
   });
 
-  it("resolves durations per resolution with a first-entry fallback", () => {
+  it("resolves durations per resolution with a first-entry fallback, sorted per §7.1", () => {
     expect(durationOptionsFor(textMode, "1080p")).toEqual([6]);
-    expect(durationOptionsFor(textMode, "9:16-missing")).toEqual([4, 6, 8]);
+    // Falls back to the first listed resolution's durations ([4, 6, 8]),
+    // which sortDurations reorders to the catalog order 5,10,8,6,4 (5/10
+    // absent here, so 8,6,4).
+    expect(durationOptionsFor(textMode, "9:16-missing")).toEqual([8, 6, 4]);
+  });
+
+  it("sorts fixed aspect values per §7.1 catalog order regardless of capability order", () => {
+    const mode: UiModeCapability = {
+      ...textMode,
+      aspect: { kind: "fixed", values: ["21:9", "9:16", "1:1", "16:9", "4:3", "3:4"] },
+    };
+    expect(aspectOptionsFor(mode)).toEqual(["9:16", "16:9", "1:1", "3:4", "4:3", "21:9"]);
+  });
+
+  it("keeps an unknown aspect after the known ones, and adaptive always first", () => {
+    const mode: UiModeCapability = {
+      ...textMode,
+      aspect: { kind: "adaptive_or_fixed", values: ["4:3", "2:3", "9:16"] },
+    };
+    expect(aspectOptionsFor(mode)).toEqual(["adaptive", "9:16", "4:3", "2:3"]);
+  });
+
+  it("sorts resolution options per §7.1 tier order (720p, 1080p, 768P, 480p, 2K, 4K)", () => {
+    const mode: UiModeCapability = {
+      ...textMode,
+      resolutionDurations: [
+        { resolution: "1080p", durationsSec: [6] },
+        { resolution: "768p", durationsSec: [4, 6, 8] },
+        { resolution: "480p", durationsSec: [4] },
+        { resolution: "720p", durationsSec: [4, 6] },
+      ],
+    };
+    expect(resolutionOptionsFor(mode)).toEqual(["720p", "1080p", "768p", "480p"]);
+  });
+
+  it("sorts duration options per §7.1 chip order (5,10,8,6,4, then ascending)", () => {
+    const mode: UiModeCapability = {
+      ...textMode,
+      resolutionDurations: [{ resolution: "768p", durationsSec: [6, 4, 12, 8, 5, 10] }],
+    };
+    expect(durationOptionsFor(mode, "768p")).toEqual([5, 10, 8, 6, 4, 12]);
+  });
+
+  /* B2 full branch coverage (规范 §7.1 / 「逻辑分支」B2). */
+
+  it("B2 known aspects follow the §7.1 catalog order (9:16 → 16:9 → 1:1 → 3:4 → 4:3 → 21:9)", () => {
+    const mode: UiModeCapability = {
+      ...textMode,
+      aspect: { kind: "fixed", values: ["4:3", "21:9", "1:1", "3:4", "16:9", "9:16"] },
+    };
+    expect(aspectOptionsFor(mode)).toEqual(["9:16", "16:9", "1:1", "3:4", "4:3", "21:9"]);
+  });
+
+  it("B2 unknown aspects are kept after the known ones in their original relative order", () => {
+    // "2:3" is outside the catalog: known values sort to the front, the
+    // unknown ones keep the relative order they were given in.
+    const mode: UiModeCapability = {
+      ...textMode,
+      aspect: { kind: "fixed", values: ["2:3", "16:9", "8:5", "9:16", "5:4"] },
+    };
+    expect(aspectOptionsFor(mode)).toEqual(["9:16", "16:9", "2:3", "8:5", "5:4"]);
+  });
+
+  it("B2 adaptive is always first when it is present (adaptive_or_fixed keeps its recommendation)", () => {
+    const fixed = { ...textMode, aspect: { kind: "adaptive_or_fixed" as const, values: ["21:9"] } };
+    expect(aspectOptionsFor(fixed)).toEqual(["adaptive", "21:9"]);
+    // The adaptive branches themselves resolve to a single adaptive option.
+    expect(aspectOptionsFor({ ...textMode, aspect: { kind: "adaptive", values: [] } })).toEqual([
+      "adaptive",
+    ]);
+    expect(
+      aspectOptionsFor({ ...textMode, aspect: { kind: "input_derived", values: [] } }),
+    ).toEqual(["adaptive"]);
+  });
+
+  it("B2 an empty aspect set returns an empty set", () => {
+    const mode: UiModeCapability = {
+      ...textMode,
+      aspect: { kind: "fixed", values: [] },
+    };
+    expect(aspectOptionsFor(mode)).toEqual([]);
+  });
+
+  it("B2 resolution order is 720p → 1080p → 768P → 480p → 2K → 4K with vendor tiers verbatim", () => {
+    const mode: UiModeCapability = {
+      ...textMode,
+      resolutionDurations: [
+        { resolution: "4K", durationsSec: [4] },
+        { resolution: "2K", durationsSec: [4] },
+        { resolution: "480p", durationsSec: [4] },
+        { resolution: "768P", durationsSec: [4] },
+        { resolution: "1080p", durationsSec: [4] },
+        { resolution: "720p", durationsSec: [4] },
+      ],
+    };
+    expect(resolutionOptionsFor(mode)).toEqual(["720p", "1080p", "768P", "480p", "2K", "4K"]);
   });
 });
 
@@ -522,12 +619,16 @@ describe("initialGenerationRecipe / retargetRecipeModality", () => {
   });
 
   it("seeds video defaults from the capability projection", () => {
+    // §7.1 resolution order ranks 1080p ahead of 768p, so the fallback
+    // resolution (the mode doesn't offer the "768P" constant this file
+    // falls back to) is now the first sorted entry, 1080p, whose only
+    // duration is 6s.
     const recipe = initialGenerationRecipe("video", VIDEO_PROJECTION);
     expect(recipe.mode).toBe("text");
     expect(videoOutputOf(recipe)).toEqual({
-      durationSec: 4,
+      durationSec: 6,
       aspect: "16:9",
-      resolution: "768p",
+      resolution: "1080p",
       frameRatePolicy: "provider_native",
       audioIntent: "native",
       format: "mp4",

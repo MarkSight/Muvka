@@ -76,12 +76,10 @@ export function AccountSection() {
 
   return (
     <div className="space-y-3">
-      <h2 className="text-base font-semibold text-white">
-        {commerceText(locale, "accountSection")}
-      </h2>
+      <h2 className="text-base font-medium text-white">{commerceText(locale, "accountSection")}</h2>
       <div className="grid grid-cols-3 gap-2 text-xs">
         {(["plus", "pro", "ultra"] as const).map((tier) => (
-          <div key={tier} className="rounded-md border border-edge bg-surface/40 p-2">
+          <div key={tier} className="rounded-xl border border-line bg-panel p-2">
             <p className="text-zinc-400">{tier.toUpperCase()}</p>
             <p className="text-sm text-white">
               ${(me.data?.config.plans[tier]?.priceCents ?? 0) / 100} /{" "}
@@ -90,7 +88,7 @@ export function AccountSection() {
           </div>
         ))}
       </div>
-      <div className="rounded-md border border-edge bg-surface/40 p-3 text-xs">
+      <div className="rounded-xl border border-line bg-panel p-3 text-xs">
         <p>
           {commerceText(locale, "currentTier")}:{" "}
           <span className="text-white">{me.data?.account.tier ?? "free"}</span>
@@ -109,7 +107,9 @@ export function AccountSection() {
           </span>
         </p>
       </div>
-      <p className="text-xs text-amber-400">{commerceText(locale, "paymentReservedNote")}</p>
+      <p className="text-xs text-status-warning-fg">
+        {commerceText(locale, "paymentReservedNote")}
+      </p>
       <div className="space-y-1">
         <p className="text-xs font-semibold text-zinc-300">{commerceText(locale, "ledgerTitle")}</p>
         {(me.data?.ledger ?? []).map((row) => {
@@ -127,7 +127,7 @@ export function AccountSection() {
                 {" · "}
                 {row.reason || row.kind}
               </span>
-              <span className={row.delta < 0 ? "text-red-400" : "text-emerald-400"}>
+              <span className={row.delta < 0 ? "text-status-danger-fg" : "text-status-success-fg"}>
                 {row.delta > 0 ? "+" : ""}
                 {row.delta}
               </span>
@@ -167,7 +167,7 @@ export function CommerceSection() {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-base font-semibold text-white">
+      <h2 className="text-base font-medium text-white">
         {commerceText(locale, "commerceSection")}
       </h2>
       <UsersPanel
@@ -249,7 +249,7 @@ function UsersPanel({
         >
           {commerceText(locale, "addUser")}
         </button>
-        {addError && <span className="text-xs text-red-400">{addError}</span>}
+        {addError && <span className="text-xs text-status-danger-fg">{addError}</span>}
       </div>
       <table className="w-full text-xs">
         <thead>
@@ -399,7 +399,7 @@ function AdjustForm({ user }: { user: AdminUserRow }) {
       />
       <button
         type="button"
-        className="btn-ghost h-7 px-1.5 text-[10px]"
+        className="btn-ghost btn-xs"
         title={
           quota
             ? `${commerceText(locale, "willWrite")} ${quota.credits} ${commerceText(locale, "creditsUnit")}`
@@ -420,9 +420,9 @@ function AdjustForm({ user }: { user: AdminUserRow }) {
       >
         {t.save}
       </button>
-      {state.error && <span className="text-xs text-red-400">{state.error}</span>}
+      {state.error && <span className="text-xs text-status-danger-fg">{state.error}</span>}
       {state.saved && !state.error && (
-        <span className="text-xs text-emerald-400">
+        <span className="text-xs text-status-success-fg">
           {commerceText(locale, "willWrite")}: {state.targetBalance}{" "}
           {commerceText(locale, "creditsUnit")} ·{" "}
           {state.expiresAt || commerceText(locale, "neverExpires")}
@@ -594,7 +594,7 @@ function PlanTariffEditor() {
         >
           {t.save}
         </button>
-        {message && <span className="text-xs text-amber-400">{message}</span>}
+        {message && <span className="text-xs text-status-warning-fg">{message}</span>}
       </div>
     </div>
   );
@@ -641,12 +641,12 @@ function ReconciliationPanel() {
       <p className="text-xs font-semibold text-zinc-300">
         {commerceText(locale, "reconcileTitle")}
       </p>
-      {error && <p className="text-xs text-red-400">{error}</p>}
+      {error && <p className="text-xs text-status-danger-fg">{error}</p>}
       {(reservations.data?.reservations ?? []).map((row) => (
         <div key={row.id} className="flex flex-wrap items-center gap-1 text-xs">
           <span className="text-zinc-300">{row.user_id}</span>
           <span className="text-zinc-500">{row.reason}</span>
-          <span className="text-amber-400">
+          <span className="text-status-warning-fg">
             {row.delta} {commerceText(locale, "creditsUnit")}
           </span>
           <input

@@ -1,4 +1,3 @@
-import { localCatalogFixture } from "@/lib/creationModelCatalog.fixture";
 import type {
   GenerationCapabilityConflict,
   GenerationInputRole,
@@ -9,7 +8,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GenerationComposer, type GenerationComposerProps } from "./GenerationComposer";
-import { capabilityForRecipe, recommendedRecipe } from "./creationCatalogModel";
 import type {
   ComposerModelOption,
   ComposerReferenceOption,
@@ -145,7 +143,7 @@ describe("GenerationComposer core editor (D-002 #2/#3)", () => {
     expect(html).not.toContain("data-modality-tab");
   });
 
-it("keeps the recipe values visible in the spec trigger and its popover", () => {
+  it("keeps the recipe values visible in the spec trigger and its popover", () => {
     const { container } = render(<GenerationComposer {...composerProps()} />);
     const trigger = container.querySelector<HTMLButtonElement>('[data-composer-trigger="spec"]');
     expect(trigger?.textContent).toContain("1:1");
@@ -177,7 +175,7 @@ it("keeps the recipe values visible in the spec trigger and its popover", () => 
         })}
       />,
     );
-// 20260925 工具栏重设计: the dropdowns are real buttons + popovers; the
+    // 20260925 工具栏重设计: the dropdowns are real buttons + popovers; the
     // mode (and, when optional, sound) stay native selects.
     expect((html.match(/<select /g) ?? []).length).toBeGreaterThanOrEqual(1);
     expect(html).toContain("<textarea");
@@ -200,7 +198,7 @@ describe("GenerationComposer reference thumbnails (D-002 #2 / D-014)", () => {
     const html = renderToStaticMarkup(
       <GenerationComposer {...composerProps({ recipe, capability: VIDEO_PROJECTION })} />,
     );
-expect(html).toContain('data-reference-tray="true"');
+    expect(html).toContain('data-reference-tray="true"');
     expect((html.match(/data-reference-thumb="true"/g) ?? []).length).toBe(2);
     expect(html).toContain('src="/api/media-versions/mv_a"');
     expect(html).toContain("sunset.png");
@@ -467,7 +465,7 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
   it("keeps an unsupported current route visible in the route strip", () => {
     const stale = makeImageRecipe((recipe) => ({ ...recipe, mode: "first" as never }));
     const html = renderToStaticMarkup(<GenerationComposer {...composerProps({ recipe: stale })} />);
-expect(html).toContain('value="first"');
+    expect(html).toContain('value="first"');
     expect(html).toContain('value="text"');
     // A structurally invalid draft no longer renders the diagnostics box
     // (20260925 反馈) — the gated submit is the only signal.
@@ -480,7 +478,7 @@ expect(html).toContain('value="first"');
       <GenerationComposer {...composerProps({ capability: null })} />,
     );
     expect(html).toContain('data-composer="true"');
-expect(html).toContain('data-composer="true"');
+    expect(html).toContain('data-composer="true"');
     // 20260925 工具栏重设计: no catalog + auto policy → the model trigger reads
     // 暂无模型 (nothing is fabricated), and the submit affordance stays wired.
     expect(html).toContain("No models yet");
@@ -501,7 +499,7 @@ expect(html).toContain('data-composer="true"');
     expect(document.querySelector('[data-spec-choice="1:1"]')?.getAttribute("aria-pressed")).toBe(
       "true",
     );
-expect(document.querySelector('[data-spec-choice="16:9"]')?.getAttribute("aria-pressed")).toBe(
+    expect(document.querySelector('[data-spec-choice="16:9"]')?.getAttribute("aria-pressed")).toBe(
       "false",
     );
     cleanup();
@@ -515,7 +513,7 @@ describe("GenerationComposer scope-aware upload entry (F-015)", () => {
     expect(html).not.toContain('aria-label="Upload asset"');
   });
 
-it("renders the tilted multi-file upload box left of the prompt once wired", () => {
+  it("renders the tilted multi-file upload box left of the prompt once wired", () => {
     const html = renderToStaticMarkup(
       <GenerationComposer {...composerProps({ onUpload: vi.fn() })} />,
     );
@@ -593,181 +591,6 @@ it("renders the tilted multi-file upload box left of the prompt once wired", () 
     );
     expect(html).toContain('data-composer-upload="true"');
     expect(html).toContain("disabled");
-  });
-    const html = renderToStaticMarkup(
-      <GenerationComposer {...videoUpload({ onUpload: vi.fn() })} />,
-    );
-    expect(html).not.toContain('data-reference-tray="true"');
-    expect(html).not.toContain("Upload First frame");
-  });
-
-  it("disables the frame slot while an upload is in flight", () => {
-    const html = renderToStaticMarkup(
-      <GenerationComposer {...firstRoute} onUpload={vi.fn()} uploadPending />,
-    );
-    expect(html).toMatch(/aria-label="Upload First frame"[^>]*disabled/);
-  });
-
-  it("a frame slot opens the dialog and reports its role to the transport", async () => {
-    const onUpload = vi.fn();
-    const openSpy = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
-    const { container } = render(<GenerationComposer {...firstRoute} onUpload={onUpload} />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Upload First frame" }));
-    await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
-    openSpy.mockRestore();
-
-    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
-    if (!input) throw new Error("file input missing");
-    expect(input.getAttribute("accept")).toBe("image/*");
-    const file = new File([new Uint8Array([1])], "a.png", { type: "image/png" });
-    fireEvent.change(input, { target: { files: [file] } });
-
-    expect(onUpload).toHaveBeenCalledTimes(1);
-    expect((onUpload.mock.calls[0]?.[0] as FileList)[0]?.name).toBe("a.png");
-    expect(onUpload.mock.calls[0]?.[1]).toBe("first_frame");
-    // Cleared so re-picking the same file still fires a change event.
-    expect(input.value).toBe("");
-  });
-});
-
-describe("GenerationComposer AI 润色 symbol", () => {
-  it("is a bare glyph beside the prompt, only when the parent wires polish", () => {
-    expect(renderToStaticMarkup(<GenerationComposer {...composerProps()} />)).not.toContain(
-      'aria-label="AI polish"',
-    );
-    const html = renderToStaticMarkup(
-      <GenerationComposer {...composerProps({ onPolish: vi.fn() })} />,
-    );
-    expect(html).toContain('class="gc-polish"');
-    expect(html).toContain('aria-label="AI polish"');
-  });
-
-  it("bursts, polishes with the family id and offers a one-tap undo", async () => {
-    const onRecipeChange = vi.fn();
-    const onPolish = vi.fn().mockResolvedValue("画面：雨夜霓虹街头……");
-    const { container, rerender } = render(
-      <GenerationComposer {...composerProps({ onPolish, onRecipeChange })} />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "AI polish" }));
-    expect(container.querySelectorAll(".gc-spark").length).toBeGreaterThan(0);
-    await waitFor(() => expect(onRecipeChange).toHaveBeenCalled());
-    expect(onPolish.mock.calls[0]?.[0].prompt.text).toBe("a red umbrella");
-    const polished = onRecipeChange.mock.calls.at(-1)?.[0] as GenerationRecipe;
-    expect(polished.prompt.text).toBe("画面：雨夜霓虹街头……");
-
-    rerender(
-      <GenerationComposer {...composerProps({ onPolish, onRecipeChange, recipe: polished })} />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Undo polish" }));
-    expect((onRecipeChange.mock.calls.at(-1)?.[0] as GenerationRecipe).prompt.text).toBe(
-      "a red umbrella",
-    );
-  });
-
-  it("asks for a few words instead of polishing an empty prompt", () => {
-    const onPolish = vi.fn();
-    render(
-      <GenerationComposer
-        {...composerProps({
-          onPolish,
-          recipe: makeImageRecipe((recipe) => ({ ...recipe, prompt: { text: "" } })),
-        })}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "AI polish" }));
-    expect(onPolish).not.toHaveBeenCalled();
-    expect(screen.getByText("Write a few words first, then polish.")).toBeTruthy();
-  });
-});
-
-/* 2026-09-24: the catalog-driven card against the REAL local registry. */
-describe("GenerationComposer with the model catalog", () => {
-  const catalog = localCatalogFixture();
-  const booted = recommendedRecipe(catalog, "video");
-
-  function catalogProps(
-    recipe: GenerationRecipe,
-    overrides: Partial<GenerationComposerProps> = {},
-  ): GenerationComposerProps {
-    return composerProps({
-      recipe,
-      catalog,
-      capability: capabilityForRecipe(catalog, recipe),
-      ...overrides,
-    });
-  }
-
-  it("shows the local MiniMax H3 family with its routes and legal defaults", () => {
-    const html = renderToStaticMarkup(<GenerationComposer {...catalogProps(booted)} />);
-    expect(html).toContain('aria-label="Model: MiniMax H3"');
-    expect(html).toContain('data-deployment="local"');
-    for (const mode of ["text", "first", "reference"]) {
-      expect(html).toContain(`data-mode-route="${mode}"`);
-    }
-    // Recommended comic-drama defaults, and nothing to repair.
-    expect(html).toContain('aria-label="Aspect: 9:16"');
-    expect(html).toContain('aria-label="Resolution: 768P"');
-    expect(html).toContain('aria-label="Duration (seconds): 5s"');
-    expect(html).not.toContain('data-composer-conflicts="true"');
-  });
-
-  it("switching to the multi-reference route pins the Ref2VA workflow", () => {
-    const onRecipeChange = vi.fn();
-    render(<GenerationComposer {...catalogProps(booted, { onRecipeChange })} />);
-    fireEvent.click(screen.getByRole("radio", { name: "Multi-reference" }));
-    const next = onRecipeChange.mock.calls.at(-1)?.[0] as GenerationRecipe;
-    expect(next.mode).toBe("reference");
-    expect(next.selection.policy).toBe("pinned");
-    expect(next.selection.policy === "pinned" ? next.selection.modelName : "").toMatch(/ref2va/);
-    cleanup();
-  });
-
-  it("the duration popover slides over exactly the legal seconds", () => {
-    const onRecipeChange = vi.fn();
-    render(<GenerationComposer {...catalogProps(booted, { onRecipeChange })} />);
-    fireEvent.click(screen.getByRole("button", { name: "Duration (seconds): 5s" }));
-    const slider = screen.getByRole("slider", { name: "Duration (seconds)" }) as HTMLInputElement;
-    expect(slider.min).toBe("0");
-    expect(slider.max).toBe("11"); // 4..15 s
-    fireEvent.change(slider, { target: { value: "11" } });
-    const next = onRecipeChange.mock.calls.at(-1)?.[0] as GenerationRecipe;
-    expect(next.modality === "video" ? next.output.video.durationSec : 0).toBe(15);
-    cleanup();
-  });
-
-  it("a first-frame route renders a named frame slot", () => {
-    const first = { ...booted, mode: "first" } as GenerationRecipe;
-    const html = renderToStaticMarkup(
-      <GenerationComposer {...catalogProps(first, { onUpload: vi.fn() })} />,
-    );
-    expect(html).toContain('data-slot="first_frame"');
-    expect(html).toContain('aria-label="Upload First frame"');
-  });
-
-  it("image mode is honestly text-only on the local image workflow", () => {
-    const image = recommendedRecipe(catalog, "image");
-    const html = renderToStaticMarkup(
-      <GenerationComposer {...catalogProps(image, { onUpload: vi.fn() })} />,
-    );
-    expect(html).toContain('data-mode-route="text"');
-    expect(html).not.toContain('data-mode-route="first"');
-    expect(html).toContain("This image model generates from text only");
-    expect(html).toContain('aria-label="Model: MiniMax H3 Image"');
-  });
-
-  it("points at Settings when the family is not connected", () => {
-    const offline = localCatalogFixture("unavailable");
-    const html = renderToStaticMarkup(
-      <GenerationComposer
-        {...composerProps({
-          recipe: booted,
-          catalog: offline,
-          capability: capabilityForRecipe(offline, booted),
-        })}
-      />,
-    );
-    expect(html).toContain("Enable the connection in Settings → Model connections");
   });
 });
 

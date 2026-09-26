@@ -34,18 +34,18 @@ export default function BranchMapPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-lg font-semibold text-white">{t.branchMapTitle}</h1>
+      <h1 className="text-20 font-medium text-fg-heading">{t.branchMapTitle}</h1>
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="space-y-6">
           <BranchGraphEditor projectId={projectId} />
         </div>
 
         <div className="space-y-6">
-          <div className="rounded-lg border border-zinc-800 bg-zinc-900/30 p-4">
+          <div className="rounded-xl border border-line bg-panel p-4">
             <BranchSimulator graph={graph} />
           </div>
-          <div className="rounded-lg border border-zinc-800 bg-zinc-900/30 p-4">
+          <div className="rounded-xl border border-line bg-panel p-4">
             <BranchIntegrityPanel graph={graph} />
           </div>
         </div>

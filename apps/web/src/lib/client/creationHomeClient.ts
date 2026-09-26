@@ -83,11 +83,38 @@ export type PromptPolishResult =
   | { ok: true; text: string }
   | { ok: false; reason: "text_model_unavailable" | "failed" };
 
+/**
+ * 2026-09-25: `status === 0` from `requestJson` means the `fetch` itself
+ * rejected — the request never reached the server (see `api.ts`'s network
+ * catch block) — as opposed to a real HTTP response the server chose to send
+ * (409/502/etc). In this app's local-first runtime (Next dev HMR recompiling
+ * after any file save, or the pinned Electron window's backend restarting),
+ * that's the single most common failure this call actually hits: caught live
+ * via the network inspector as a literal `net::ERR_CONNECTION_REFUSED` on one
+ * attempt, with the identical next attempt succeeding milliseconds later.
+ * Retrying is safe specifically BECAUSE status 0 means nothing executed
+ * server-side yet (nothing to duplicate) and polish itself is uncharged and
+ * side-effect-free (see the module docstring above `polishSkillFor`).
+ */
+const POLISH_NETWORK_RETRY_DELAYS_MS = [300, 700];
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function polishPromptText(input: PromptPolishInput): Promise<PromptPolishResult> {
-  const result = await requestJson<{ text: string }, { error?: string }>(
+  let result = await requestJson<{ text: string }, { error?: string }>(
     "/api/creation/prompt-polish",
     { method: "POST", json: input },
   );
+  for (const retryDelayMs of POLISH_NETWORK_RETRY_DELAYS_MS) {
+    if (result.ok || result.failure.status !== 0) break;
+    await delay(retryDelayMs);
+    result = await requestJson<{ text: string }, { error?: string }>(
+      "/api/creation/prompt-polish",
+      { method: "POST", json: input },
+    );
+  }
   if (result.ok && typeof result.data?.text === "string" && result.data.text.trim()) {
     return { ok: true, text: result.data.text };
   }
@@ -269,6 +296,8 @@ export interface CreationRequestSummaryRow {
   createdAt: number;
   parentRequestId: string | null;
   operation: string | null;
+  /** The recipe's frozen requested aspect; null for "adaptive" video or a legacy row. */
+  aspect: string | null;
   outputs: CreationRequestOutputRow[];
 }
 

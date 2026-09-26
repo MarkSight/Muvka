@@ -135,8 +135,8 @@ describe("AgentConversation dynamic tool message parts", () => {
 
     expect(source).toContain("t.toolError");
     expect(source).toContain("t.invalidToolCall");
-    expect(source).toContain("border-red-500/40");
-    expect(source).toContain("text-red-300");
+    expect(source).toContain("border-status-danger-border");
+    expect(source).toContain("text-status-danger-fg");
   });
 
   it("B2: StepsBlock color-codes tool errors by errorCode (unknown_tool=amber, invalid_tool_context=red, other=orange)", () => {
@@ -147,9 +147,9 @@ describe("AgentConversation dynamic tool message parts", () => {
 
     expect(source).toContain('errorCode === "unknown_tool"');
     expect(source).toContain('errorCode === "invalid_tool_context"');
-    expect(source).toContain("border-amber-500/40");
-    expect(source).toContain("border-red-500/50");
-    expect(source).toContain("border-orange-500/40");
+    expect(source).toContain("border-status-warning-border");
+    expect(source).toContain("border-status-danger-border");
+    expect(source).toContain("border-status-running-border");
     expect(source).toContain("data-tool-error-code-chip");
     expect(source).toContain("errorCodeChipLabel");
   });

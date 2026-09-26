@@ -82,8 +82,8 @@ function AssetMultiSelect({
   const paged = useMemo(() => paginateClipPlanAssets(filtered, page, 24), [filtered, page]);
 
   return (
-    <fieldset className="space-y-2 rounded border border-edge bg-surface/40 p-2">
-      <legend className="px-1 text-xs font-medium text-zinc-300">
+    <fieldset className="space-y-2 rounded-lg border border-line bg-surface/40 p-2">
+      <legend className="px-1 text-xs font-medium text-fg-muted">
         {interpolateMessage(t.clipPlanAssetFieldset, { label })}
       </legend>
       <input
@@ -104,15 +104,17 @@ function AssetMultiSelect({
               type="button"
               key={asset.id}
               aria-pressed={selected}
-              className={`flex min-w-0 items-center gap-1 rounded border p-1 text-left text-[11px] ${
-                selected ? "border-accent bg-accent/10 text-white" : "border-edge text-zinc-400"
+              className={`flex min-w-0 items-center gap-1 rounded-lg border p-1 text-left text-11 ${
+                selected
+                  ? "border-accent bg-accent-soft text-fg-heading"
+                  : "border-line text-fg-muted"
               }`}
               onClick={() => onChange(toggleId(selectedIds, asset.id))}
             >
               {asset.thumbnailUrl ? (
-                <img src={asset.thumbnailUrl} alt="" className="h-7 w-7 rounded object-cover" />
+                <img src={asset.thumbnailUrl} alt="" className="h-7 w-7 rounded-lg object-cover" />
               ) : (
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-zinc-800 text-zinc-500">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-chip text-fg-subtle">
                   {asset.name.slice(0, 1)}
                 </span>
               )}
@@ -123,7 +125,7 @@ function AssetMultiSelect({
           );
         })}
       </div>
-      <div className="flex items-center justify-between text-[11px] text-zinc-500">
+      <div className="flex items-center justify-between text-11 text-fg-subtle">
         <span>
           {interpolateMessage(t.clipPlanAssetCount, {
             total: paged.total,
@@ -179,17 +181,17 @@ export function ClipPlanTable({
   return (
     <div className="space-y-3" data-testid="clip-plan-table">
       {rows.map((row, index) => (
-        <article key={row.id} className="space-y-3 rounded-lg border border-edge bg-panel p-3">
+        <article key={row.id} className="space-y-3 rounded-xl border border-line bg-panel p-3">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-white">
+            <h2 className="text-sm font-medium text-fg-heading">
               {interpolateMessage(t.clipPlanClipTitle, { index: index + 1 })}
             </h2>
-            <span className="text-xs text-zinc-500">
+            <span className="text-xs text-fg-subtle">
               {(t as Record<string, string>)[`clipPlanStatus_${row.status}`] ?? row.status}
             </span>
           </div>
           <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-4">
-            <label className="space-y-1 text-xs text-zinc-400">
+            <label className="space-y-1 text-xs text-fg-muted">
               {t.clipPlanColTitle}
               <input
                 className="input w-full"
@@ -197,7 +199,7 @@ export function ClipPlanTable({
                 onChange={(event) => updateRow(index, { title: event.target.value })}
               />
             </label>
-            <label className="space-y-1 text-xs text-zinc-400">
+            <label className="space-y-1 text-xs text-fg-muted">
               {t.clipPlanColNarrativeStyle}
               <select
                 className="input w-full"
@@ -211,7 +213,7 @@ export function ClipPlanTable({
                 ))}
               </select>
             </label>
-            <label className="space-y-1 text-xs text-zinc-400">
+            <label className="space-y-1 text-xs text-fg-muted">
               {t.clipPlanColSceneStyle}
               <select
                 className="input w-full"
@@ -225,7 +227,7 @@ export function ClipPlanTable({
                 ))}
               </select>
             </label>
-            <label className="space-y-1 text-xs text-zinc-400">
+            <label className="space-y-1 text-xs text-fg-muted">
               {t.clipPlanColHookType}
               <select
                 className="input w-full"
@@ -240,7 +242,7 @@ export function ClipPlanTable({
               </select>
             </label>
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-fg-muted">
             <label className="flex items-center gap-1">
               {t.clipPlanColDuration}
               <input
@@ -287,7 +289,7 @@ export function ClipPlanTable({
             />
           </div>
           <div className="grid gap-2 md:grid-cols-2">
-            <label className="space-y-1 text-xs text-zinc-400">
+            <label className="space-y-1 text-xs text-fg-muted">
               {t.clipPlanColNewSettingNote}
               <textarea
                 className="input min-h-20 w-full resize-y"
@@ -295,7 +297,7 @@ export function ClipPlanTable({
                 onChange={(event) => updateRow(index, { newSettingNote: event.target.value })}
               />
             </label>
-            <label className="space-y-1 text-xs text-zinc-400">
+            <label className="space-y-1 text-xs text-fg-muted">
               {t.clipPlanColCta}
               <textarea
                 className="input min-h-20 w-full resize-y"

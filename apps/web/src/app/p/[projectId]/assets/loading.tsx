@@ -9,10 +9,10 @@ export default function AssetsLoading() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-lg font-semibold text-white">{t.assets}</h1>
+        <h1 className="text-20 font-medium text-fg-heading">{t.assets}</h1>
         <div className="btn opacity-50">{t.newAsset}</div>
       </div>
-      <div className="flex items-center gap-1 border-b border-edge">
+      <div className="flex items-center gap-1 border-b border-line">
         {tabs.map((label, index) => (
           <span key={label} className={`tab ${index === 0 ? "tab-active" : ""}`}>
             {label}

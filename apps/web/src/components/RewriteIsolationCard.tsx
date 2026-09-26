@@ -140,7 +140,7 @@ export function RewriteIsolationCard({
 
   return (
     <section
-      className="rounded-lg border border-edge bg-panel p-3"
+      className="rounded-xl border border-line bg-panel p-3"
       aria-label={t.rewriteScopeParagraph}
     >
       <div className="whitespace-pre-wrap" aria-live="polite">
@@ -148,7 +148,7 @@ export function RewriteIsolationCard({
           token.changed ? (
             <mark
               key={`${token.value}-${index}`}
-              className="rounded bg-amber-300/25 text-amber-100"
+              className="rounded-mark bg-status-warning-soft text-status-warning-fg"
             >
               {token.value}
             </mark>
@@ -159,7 +159,7 @@ export function RewriteIsolationCard({
       </div>
       {editing && (
         <textarea
-          className="mt-2 min-h-24 w-full rounded border border-edge bg-transparent p-2"
+          className="mt-2 min-h-24 w-full rounded-lg border border-line bg-transparent p-2"
           aria-label={t.edit}
           value={editedText}
           onChange={(event) => handleEdit(event.target.value)}
@@ -206,7 +206,7 @@ export function RewriteIsolationCard({
             <button
               key={historyCandidate.id}
               type="button"
-              className="block w-full truncate rounded px-2 py-1 text-left text-xs hover:bg-accent/10"
+              className="block w-full truncate rounded-full px-2 py-1 text-left text-xs hover:bg-accent/10"
               aria-current={historyCandidate.id === selectedCandidate.id ? "true" : undefined}
               onClick={() => selectCandidate(historyCandidate)}
             >

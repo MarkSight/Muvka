@@ -1,0 +1,9 @@
+{
+  "app/globals.css": {
+    "gradient": 5,
+    "shadow": 4
+  },
+  "components/home/mediaVersionFormat.ts": {
+    "radius": 4
+  }
+}

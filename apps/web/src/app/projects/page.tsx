@@ -436,7 +436,7 @@ function ProjectsPage() {
         brand={
           <Link
             href="/"
-            className="sidebar-item flex items-center gap-2 px-2 text-sm font-semibold text-white"
+            className="sidebar-item flex items-center gap-2 px-2 text-sm font-medium text-fg-heading"
             title={t.appName}
             aria-label={t.appName}
           >
@@ -484,7 +484,7 @@ function ProjectsPage() {
         }
         status={
           me.isError ? (
-            <div className="rounded-md border border-red-500/30 bg-red-500/10 px-2 py-2 text-xs text-red-200">
+            <div className="rounded-lg border border-status-danger-border bg-status-danger-soft px-2 py-2 text-xs text-status-danger-fg">
               {t.errNetwork}
             </div>
           ) : null
@@ -494,7 +494,7 @@ function ProjectsPage() {
       <main className="min-w-0 flex-1 overflow-y-auto p-4 md:p-8">
         <div className="mx-auto max-w-4xl space-y-6">
           <header className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-xl font-semibold text-white">{t.projects}</h1>
+            <h1 className="text-20 font-medium text-white">{t.projects}</h1>
             <div className="flex flex-wrap gap-2">
               {/* D-001: the project list is no longer the app entry; the creation
                   home lives at `/` and this page must stay reachable from it. */}
@@ -511,7 +511,7 @@ function ProjectsPage() {
           </header>
 
           {me.isError && (
-            <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+            <div className="rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-sm text-status-danger-fg">
               <div>{t.errNetwork}</div>
               <button type="button" className="btn-ghost mt-2" onClick={() => void me.refetch()}>
                 {t.retry}
@@ -533,16 +533,16 @@ function ProjectsPage() {
                         key={scenario.id}
                         disabled={!scenario.available}
                         onClick={() => setProjectType(scenario.id)}
-                        className={`rounded-md border p-2 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50 ${
+                        className={`rounded-xl border p-2 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50 ${
                           selected
-                            ? "border-accent bg-accent/20 text-white"
-                            : "border-edge text-zinc-300 hover:border-accent"
+                            ? "border-accent bg-accent-soft text-white"
+                            : "border-line text-zinc-300 hover:border-accent"
                         }`}
                       >
                         <span className="block font-medium">
                           {scenarioDisplayName(display, t as Record<string, string>)}
                         </span>
-                        <span className="mt-0.5 block text-[11px] text-zinc-500">
+                        <span className="mt-0.5 block text-11 text-zinc-500">
                           {scenario.available
                             ? scenarioDisplayDescription(display, t as Record<string, string>)
                             : t.comingSoon}
@@ -568,12 +568,12 @@ function ProjectsPage() {
                             type="button"
                             key={scenario.id}
                             disabled
-                            className="rounded-md border border-edge p-2 text-left text-xs opacity-60"
+                            className="rounded-xl border border-line p-2 text-left text-xs opacity-60"
                           >
                             <span className="block font-medium text-zinc-300">
                               {scenarioDisplayName(display, t as Record<string, string>)}
                             </span>
-                            <span className="mt-0.5 block text-[11px] text-zinc-500">
+                            <span className="mt-0.5 block text-11 text-zinc-500">
                               {(t as Record<string, string | undefined>).scenarioTemplateLocked ??
                                 t.scenarioTemplateLocked}{" "}
                               · {scenario.objectGraph.objects.length} objects ·{" "}
@@ -680,7 +680,7 @@ function ProjectsPage() {
               {projectType === "game_promo" && (
                 <div className="flex gap-3">
                   <Field label={t.promoDefaultAspectSet}>
-                    <div className="flex min-h-10 items-center gap-3 rounded-md border border-edge px-3">
+                    <div className="flex min-h-10 items-center gap-3 rounded-lg border border-line px-3">
                       {PROMO_ASPECT_OPTIONS.map((aspect) => (
                         <label key={aspect} className="inline-flex items-center gap-1.5 text-sm">
                           <input
@@ -695,7 +695,7 @@ function ProjectsPage() {
                     </div>
                   </Field>
                   <Field label={t.promoDefaultLocales}>
-                    <div className="flex min-h-10 items-center gap-3 rounded-md border border-edge px-3">
+                    <div className="flex min-h-10 items-center gap-3 rounded-lg border border-line px-3">
                       {PROMO_LOCALE_OPTIONS.map((locale) => (
                         <label key={locale} className="inline-flex items-center gap-1.5 text-sm">
                           <input
@@ -729,7 +729,7 @@ function ProjectsPage() {
                       ))}
                     </select>
                     {promoPurpose === "official_trailer" && (
-                      <span className="mt-1 block text-xs text-amber-400">
+                      <span className="mt-1 block text-xs text-status-warning-fg">
                         {t.promoPurposeOfficialWarning}
                       </span>
                     )}
@@ -758,7 +758,7 @@ function ProjectsPage() {
           )}
 
           {releasedBytes !== null && (
-            <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">
+            <div className="rounded-lg border border-status-success-border bg-status-success-soft px-3 py-2 text-sm text-status-success-fg">
               {t.projectReleasedSpace}: {formatBytes(releasedBytes)}
             </div>
           )}
@@ -766,7 +766,7 @@ function ProjectsPage() {
           {(projects.data?.trashedProjects.length ?? 0) > 0 && (
             <section className="space-y-2">
               <h2 className="text-sm font-medium text-zinc-300">{t.projectTrash}</h2>
-              <div className="space-y-2 rounded-md border border-edge bg-panel/60 p-3">
+              <div className="space-y-2 rounded-xl border border-line bg-panel/60 p-3">
                 {projects.data?.trashedProjects.map((project) => (
                   <div key={project.id} className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
@@ -785,7 +785,7 @@ function ProjectsPage() {
                       </button>
                       <button
                         type="button"
-                        className="btn-ghost inline-flex items-center gap-1 text-red-300 hover:text-red-200"
+                        className="btn-ghost inline-flex items-center gap-1 text-status-danger-fg"
                         onClick={() => openDeleteDialog(project, "purge")}
                       >
                         <Trash2 size={14} />
@@ -802,7 +802,7 @@ function ProjectsPage() {
             // D-012: a failed list read is NOT an empty list — show the error
             // with retry instead of "no projects".
             <div
-              className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200"
+              className="rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-sm text-status-danger-fg"
               data-testid="projects-load-error"
               role="alert"
             >
@@ -832,7 +832,7 @@ function ProjectsPage() {
                 </Link>
                 <button
                   type="button"
-                  className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-500 hover:bg-red-500/10 hover:text-red-300"
+                  className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-full text-zinc-500 hover:bg-status-danger-soft hover:text-status-danger-fg"
                   aria-label={t.deleteProject}
                   title={t.deleteProject}
                   onClick={(event) => {
@@ -858,18 +858,18 @@ function ProjectsPage() {
         </div>
       </main>
       {deleteProject && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-lg rounded-lg border border-edge bg-panel p-4 shadow-xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--mal-overlay-modal)] p-4">
+          <div className="w-full max-w-lg rounded-xl border border-line bg-panel p-4 shadow-modal">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold text-white">{t.deleteProject}</h2>
+                <h2 className="text-18 font-medium text-fg-heading">{t.deleteProject}</h2>
                 <p className="mt-1 text-sm text-zinc-400">
                   {t.deleteProjectConfirm}: {deleteProject.name}
                 </p>
               </div>
               <button
                 type="button"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-zinc-500 hover:bg-hover hover:text-zinc-200"
                 onClick={closeDeleteDialog}
                 aria-label={t.cancel}
               >
@@ -880,10 +880,10 @@ function ProjectsPage() {
             <div className="mt-4 grid grid-cols-2 gap-2">
               <button
                 type="button"
-                className={`rounded-md border px-3 py-2 text-left text-sm ${
+                className={`rounded-lg border px-3 py-2 text-left text-sm ${
                   deleteMode === "trash"
-                    ? "border-accent bg-accent/15 text-white"
-                    : "border-edge text-zinc-300"
+                    ? "border-accent bg-accent-soft text-white"
+                    : "border-line text-zinc-300"
                 }`}
                 onClick={() => setDeleteMode("trash")}
                 disabled={deleteProject.deletedAt > 0}
@@ -892,10 +892,10 @@ function ProjectsPage() {
               </button>
               <button
                 type="button"
-                className={`rounded-md border px-3 py-2 text-left text-sm ${
+                className={`rounded-lg border px-3 py-2 text-left text-sm ${
                   deleteMode === "purge"
-                    ? "border-red-400 bg-red-500/10 text-red-100"
-                    : "border-edge text-zinc-300"
+                    ? "border-status-danger-border bg-status-danger-soft text-status-danger-fg"
+                    : "border-line text-zinc-300"
                 }`}
                 onClick={() => setDeleteMode("purge")}
               >
@@ -914,7 +914,7 @@ function ProjectsPage() {
               {previewError && !deletePreview && (
                 <div className="space-y-2">
                   <p
-                    className="rounded border border-amber-900/50 bg-amber-950/20 px-3 py-2 text-sm text-amber-300"
+                    className="rounded-lg border border-status-warning-border bg-status-warning-soft px-3 py-2 text-sm text-status-warning-fg"
                     data-testid="delete-preview-error"
                     role="alert"
                   >
@@ -941,7 +941,7 @@ function ProjectsPage() {
                   .map(([kind, summary]) => (
                     <label
                       key={kind}
-                      className="flex items-center justify-between rounded-md border border-edge px-3 py-2 text-sm text-zinc-300"
+                      className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-sm text-zinc-300"
                     >
                       <span>
                         {mediaKindLabel(t, kind)} · {summary.count} · {formatBytes(summary.bytes)}
@@ -965,7 +965,7 @@ function ProjectsPage() {
               </button>
               <button
                 type="button"
-                className={deleteMode === "purge" ? "btn bg-red-600 hover:bg-red-500" : "btn"}
+                className={deleteMode === "purge" ? "btn-danger" : "btn"}
                 data-testid="delete-submit"
                 disabled={
                   !deletePreview ||

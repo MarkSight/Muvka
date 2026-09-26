@@ -154,7 +154,7 @@ function RecipeInput({
   testId?: string;
 }) {
   return (
-    <label className="space-y-1 text-xs text-zinc-400">
+    <label className="space-y-1 text-xs text-fg-muted">
       <span>{label}</span>
       <input
         className="input w-full"
@@ -207,10 +207,10 @@ function PromoLoopRecipeEditor({
       data-testid="promo-loop-recipe"
     >
       <div>
-        <h2 id="promo-loop-recipe-heading" className="text-base font-semibold text-white">
+        <h2 id="promo-loop-recipe-heading" className="text-base font-medium text-fg-heading">
           {t.promoLoopRecipeTitle}
         </h2>
-        <p className="mt-1 text-xs text-zinc-500">{t.promoLoopRecipeHint}</p>
+        <p className="mt-1 text-xs text-fg-subtle">{t.promoLoopRecipeHint}</p>
       </div>
       <form
         className="panel grid gap-4 p-4"
@@ -226,7 +226,7 @@ function PromoLoopRecipeEditor({
             onChange={(value) => update({ name: value })}
             testId="promo-loop-name"
           />
-          <label className="space-y-1 text-xs text-zinc-400">
+          <label className="space-y-1 text-xs text-fg-muted">
             <span>{t.promoPurpose}</span>
             <select
               className="input w-full"
@@ -268,8 +268,8 @@ function PromoLoopRecipeEditor({
           />
         </div>
 
-        <fieldset className="grid gap-3 rounded border border-edge p-3 md:grid-cols-4">
-          <legend className="px-1 text-xs text-zinc-400">{t.promoLoopCastingLegend}</legend>
+        <fieldset className="grid gap-3 rounded-xl border border-line p-3 md:grid-cols-4">
+          <legend className="px-1 text-xs text-fg-muted">{t.promoLoopCastingLegend}</legend>
           <RecipeInput
             label={t.promoLoopCastingTotal}
             type="number"
@@ -310,7 +310,7 @@ function PromoLoopRecipeEditor({
               updateCasting({ noRepeatWithinN: Math.max(0, Number(value) || 0) })
             }
           />
-          <label className="space-y-1 text-xs text-zinc-400">
+          <label className="space-y-1 text-xs text-fg-muted">
             <span>{t.promoLoopRotation}</span>
             <select
               className="input w-full"
@@ -356,7 +356,7 @@ function PromoLoopRecipeEditor({
         </div>
 
         <div className="grid gap-3 md:grid-cols-4">
-          <label className="space-y-1 text-xs text-zinc-400">
+          <label className="space-y-1 text-xs text-fg-muted">
             <span>{t.promoLoopVariantAxisLabel}</span>
             <select
               className="input w-full"
@@ -393,7 +393,7 @@ function PromoLoopRecipeEditor({
         </div>
         {conflict.length > 0 && (
           <p
-            className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300"
+            className="rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-sm text-status-danger-fg"
             role="alert"
             data-testid="promo-loop-variant-conflict"
           >
@@ -415,7 +415,7 @@ function PromoLoopRecipeEditor({
               })
             }
           />
-          <div className="space-y-2 text-xs text-zinc-400">
+          <div className="space-y-2 text-xs text-fg-muted">
             <span className="block">{t.videoRatio}</span>
             <label className="mr-3 inline-flex items-center gap-1">
               <input
@@ -434,7 +434,7 @@ function PromoLoopRecipeEditor({
               9:16
             </label>
           </div>
-          <div className="space-y-2 text-xs text-zinc-400">
+          <div className="space-y-2 text-xs text-fg-muted">
             <span className="block">{t.language}</span>
             <label className="mr-3 inline-flex items-center gap-1">
               <input
@@ -455,7 +455,7 @@ function PromoLoopRecipeEditor({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-fg-muted">
           <span>{t.promoLoopAudioNote}</span>
           <span>{t.promoLoopOverlayNote}</span>
           <label className="inline-flex items-center gap-1">
@@ -502,7 +502,7 @@ function PromoLoopRecipeEditor({
           </label>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-edge pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
           <button
             type="button"
             className="btn-ghost"
@@ -511,7 +511,7 @@ function PromoLoopRecipeEditor({
             {t.promoLoopApplyPreset}
           </button>
           <div className="flex items-center gap-3">
-            {error && <span className="text-sm text-red-300">{error}</span>}
+            {error && <span className="text-sm text-status-danger-fg">{error}</span>}
             <button
               type="submit"
               className="btn"
@@ -533,15 +533,15 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
     const label = summary.phase === "phase1" ? t.promoPhase1Label : t.promoPhase2Label;
     return (
       <div
-        className="space-y-2 rounded border border-edge p-3"
+        className="space-y-2 rounded-lg border border-line p-3"
         data-testid={`promo-loop-${summary.phase}`}
       >
         <div className="flex items-center justify-between gap-2">
-          <h3 className="font-medium text-zinc-200">{label}</h3>
+          <h3 className="font-medium text-fg">{label}</h3>
           <StateChip state={summary.state} />
         </div>
         <div
-          className="h-2 overflow-hidden rounded bg-zinc-800"
+          className="h-2 overflow-hidden rounded-full bg-chip"
           role="progressbar"
           tabIndex={0}
           aria-valuenow={summary.percent}
@@ -550,11 +550,11 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
           aria-label={interpolateMessage(t.promoPhaseProgressAria, { label })}
         >
           <div
-            className="h-full bg-accent transition-all"
+            className="h-full bg-accent transition-colors"
             style={{ width: `${summary.percent}%` }}
           />
         </div>
-        <p className="text-xs text-zinc-500">
+        <p className="text-xs text-fg-subtle">
           {interpolateMessage(t.promoPhaseProgress, {
             completed: summary.completed,
             total: summary.total,
@@ -562,9 +562,9 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
             blocked: summary.blocked,
           })}
         </p>
-        <div className="flex flex-wrap gap-1 text-[11px] text-zinc-500">
+        <div className="flex flex-wrap gap-1 text-11 text-fg-subtle">
           {summary.stages.map((stage) => (
-            <span key={stage} className="rounded bg-zinc-900 px-1.5 py-0.5">
+            <span key={stage} className="rounded-lg bg-chip px-1.5 py-0.5">
               {(t as Record<string, string>)[`promoStage_${stage}`] ?? stage}
             </span>
           ))}
@@ -579,10 +579,10 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
       data-testid="promo-loop-phases"
     >
       <div>
-        <h2 id="promo-loop-phases-heading" className="text-base font-semibold text-white">
+        <h2 id="promo-loop-phases-heading" className="text-base font-medium text-fg-heading">
           {t.promoPhasesTitle}
         </h2>
-        <p className="mt-1 text-xs text-zinc-500">{t.promoPhasesHint}</p>
+        <p className="mt-1 text-xs text-fg-subtle">{t.promoPhasesHint}</p>
       </div>
       <div className="grid gap-3 md:grid-cols-2">
         {phase(progress.phase1)}
@@ -592,7 +592,7 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
         className="panel flex items-center justify-center gap-2 p-3 text-sm"
         data-testid="promo-loop-barrier"
       >
-        <span className="text-zinc-400">{t.promoBarrierLabel}</span>
+        <span className="text-fg-muted">{t.promoBarrierLabel}</span>
         <StateChip
           state={
             progress.barrier === "locked"
@@ -602,7 +602,7 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
                 : "running"
           }
         />
-        <span className="text-zinc-500">
+        <span className="text-fg-subtle">
           {progress.barrier === "locked"
             ? t.promoBarrierWaiting
             : progress.barrier === "complete"
@@ -625,10 +625,13 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
       data-testid="promo-loop-reconciliation"
     >
       <div>
-        <h2 id="promo-loop-reconciliation-heading" className="text-base font-semibold text-white">
+        <h2
+          id="promo-loop-reconciliation-heading"
+          className="text-base font-medium text-fg-heading"
+        >
           {t.promoReconciliationTitle}
         </h2>
-        <p className="mt-1 text-xs text-zinc-500">{t.promoReconciliationHint}</p>
+        <p className="mt-1 text-xs text-fg-subtle">{t.promoReconciliationHint}</p>
       </div>
       <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
         {[
@@ -640,26 +643,28 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
           ["lowConfidence", t.promoReconLowConfidence, report.lowConfidenceFeatureCards],
         ].map(([id, label, value]) => (
           <div key={id} className="panel p-3" data-testid={`promo-reconciliation-${id}`}>
-            <p className="text-xs text-zinc-500">{label}</p>
-            <p className="mt-1 text-lg font-semibold text-white">{value}</p>
+            <p className="text-xs text-fg-subtle">{label}</p>
+            {/* §3.3 registers 600 for key statistics values only; §3.1 requires
+                tabular-nums so the stat cards do not shift as digits change. */}
+            <p className="mt-1 text-lg font-semibold tabular-nums text-fg-heading">{value}</p>
           </div>
         ))}
       </div>
-      <div className="panel flex flex-wrap gap-4 p-3 text-xs text-zinc-400">
+      <div className="panel flex flex-wrap gap-4 p-3 text-xs text-fg-muted">
         <span>
           {t.promoReconVariantAxis}
-          <strong className="text-zinc-200">
+          <strong className="text-fg">
             {(report.variantAxis &&
               (tLabels[`promoAxis_${report.variantAxis}`] ?? report.variantAxis)) ||
               "—"}
           </strong>
         </span>
         <span>
-          seed：<strong className="text-zinc-200">{report.seed ?? "—"}</strong>
+          seed：<strong className="text-fg">{report.seed ?? "—"}</strong>
         </span>
         <span>
           {t.promoReconSyntheticProof}
-          <strong className="text-zinc-200">
+          <strong className="text-fg">
             {Math.round(report.syntheticGameplayProofRatio * 100)}%
           </strong>
         </span>
@@ -669,10 +674,10 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
       </div>
       <div className="panel overflow-x-auto">
         {report.items.length === 0 ? (
-          <p className="px-3 py-5 text-sm text-zinc-500">{t.promoReconEmpty}</p>
+          <p className="px-3 py-5 text-sm text-fg-subtle">{t.promoReconEmpty}</p>
         ) : (
           <table className="w-full min-w-[760px] text-left text-xs">
-            <thead className="text-zinc-500">
+            <thead className="text-fg-subtle">
               <tr>
                 <th className="px-3 py-2">{t.promoReconColClip}</th>
                 <th className="px-3 py-2">{t.status}</th>
@@ -685,7 +690,7 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
             <tbody className="divide-y divide-edge">
               {report.items.map((item) => (
                 <tr key={item.clipId} data-testid={`promo-reconciliation-item-${item.clipId}`}>
-                  <td className="px-3 py-2 font-mono text-zinc-300">{item.clipId}</td>
+                  <td className="px-3 py-2 font-mono text-fg">{item.clipId}</td>
                   <td className="px-3 py-2">
                     <StateChip state={item.state} />
                   </td>
@@ -693,10 +698,10 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
                     {item.deliveryGate ? gateLabel(item.deliveryGate) : "—"}
                   </td>
                   <td className="px-3 py-2">{item.featureCardConfidence ?? "—"}</td>
-                  <td className="max-w-60 px-3 py-2 text-zinc-500">
+                  <td className="max-w-60 px-3 py-2 text-fg-subtle">
                     {item.tagVector ? JSON.stringify(item.tagVector) : "—"}
                   </td>
-                  <td className="px-3 py-2 text-red-300">{item.blockedReason ?? "—"}</td>
+                  <td className="px-3 py-2 text-status-danger-fg">{item.blockedReason ?? "—"}</td>
                 </tr>
               ))}
             </tbody>
@@ -922,7 +927,7 @@ function PromoBatchPage() {
   if (state === "loading") {
     return (
       <div className="space-y-4">
-        <h1 className="text-lg font-semibold text-white">{t.promoBatchPageTitle}</h1>
+        <h1 className="text-lg font-medium text-fg-heading">{t.promoBatchPageTitle}</h1>
         <LoadingPanel label={t.loading} />
       </div>
     );
@@ -961,8 +966,8 @@ function PromoBatchPage() {
         <header className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="text-xs uppercase tracking-wide text-accent">promo_batch</p>
-            <h1 className="text-lg font-semibold text-white">{t.promoBatchPageTitle}</h1>
-            <p className="mt-1 text-sm text-zinc-500">{t.promoBatchPageHint}</p>
+            <h1 className="text-lg font-medium text-fg-heading">{t.promoBatchPageTitle}</h1>
+            <p className="mt-1 text-sm text-fg-subtle">{t.promoBatchPageHint}</p>
           </div>
           <Link
             href={`/p/${projectId}/script#clip-plan`}
@@ -976,11 +981,10 @@ function PromoBatchPage() {
 
         {state === "empty" && (
           <div
-            className="panel border-accent/30 p-4 text-sm text-zinc-400"
+            className="panel border border-accent/30 p-4 text-sm text-fg-muted"
             data-testid="promo-batch-empty"
           >
-            <strong className="text-zinc-200">{t.promoBatchEmptyTitle}</strong>{" "}
-            {t.promoBatchEmptyNext}
+            <strong className="text-fg">{t.promoBatchEmptyTitle}</strong> {t.promoBatchEmptyNext}
           </div>
         )}
 
@@ -998,10 +1002,10 @@ function PromoBatchPage() {
 
         <section className="space-y-3" aria-labelledby="promo-batch-list-heading">
           <div className="flex items-center justify-between gap-3">
-            <h2 id="promo-batch-list-heading" className="text-base font-semibold text-white">
+            <h2 id="promo-batch-list-heading" className="text-base font-medium text-fg-heading">
               {t.promoBatchListTitle}
             </h2>
-            <span className="text-xs text-zinc-500">
+            <span className="text-xs text-fg-subtle tabular-nums">
               {interpolateMessage(t.promoBatchCount, {
                 count: batches.data?.batches?.length ?? 0,
               })}
@@ -1022,8 +1026,8 @@ function PromoBatchPage() {
                       className="flex items-center justify-between gap-3 px-3 py-2.5"
                     >
                       <div className="min-w-0">
-                        <p className="truncate text-sm text-zinc-200">{batch.name ?? batch.id}</p>
-                        <p className="text-xs text-zinc-500">{batch.id}</p>
+                        <p className="truncate text-sm text-fg">{batch.name ?? batch.id}</p>
+                        <p className="text-xs text-fg-subtle">{batch.id}</p>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         <StateChip state={batch.state} />
@@ -1073,7 +1077,7 @@ function PromoBatchPage() {
                 })}
               </ul>
             ) : (
-              <div className="px-3 py-5 text-sm text-zinc-500">{t.promoBatchListEmpty}</div>
+              <div className="px-3 py-5 text-sm text-fg-subtle">{t.promoBatchListEmpty}</div>
             )}
           </div>
         </section>
@@ -1112,21 +1116,21 @@ function PromoBatchMatrix({
     <section className="space-y-3" aria-labelledby="promo-batch-matrix-heading">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 id="promo-batch-matrix-heading" className="text-base font-semibold text-white">
+          <h2 id="promo-batch-matrix-heading" className="text-base font-medium text-fg-heading">
             {t.promoMatrixTitle}
           </h2>
-          <p className="mt-1 text-xs text-zinc-500">{t.promoMatrixHint}</p>
+          <p className="mt-1 text-xs text-fg-subtle">{t.promoMatrixHint}</p>
         </div>
-        <span className="text-xs text-zinc-500">
+        <span className="text-xs text-fg-subtle tabular-nums">
           {interpolateMessage(t.promoMatrixClipCount, { count: clips.length })}
         </span>
       </div>
       <div className="panel overflow-x-auto" data-testid="promo-batch-matrix">
         {clips.length === 0 ? (
-          <div className="px-3 py-5 text-sm text-zinc-500">{t.promoMatrixEmpty}</div>
+          <div className="px-3 py-5 text-sm text-fg-subtle">{t.promoMatrixEmpty}</div>
         ) : (
           <table className="w-full min-w-[900px] text-left text-xs">
-            <thead className="text-zinc-500">
+            <thead className="text-fg-subtle">
               <tr>
                 <th className="px-3 py-2 font-medium">{t.promoReconColClip}</th>
                 {stages.map((stage) => (
@@ -1139,7 +1143,7 @@ function PromoBatchMatrix({
             <tbody className="divide-y divide-edge">
               {clips.map((row) => (
                 <tr key={row.clipId} data-testid={`promo-batch-clip-${row.clipId}`}>
-                  <th className="px-3 py-2 font-mono font-medium text-zinc-300">{row.clipId}</th>
+                  <th className="px-3 py-2 font-mono font-medium text-fg">{row.clipId}</th>
                   {stages.map((stage) => {
                     const cell = row.stages[stage];
                     const retryable = Boolean(
@@ -1162,12 +1166,12 @@ function PromoBatchMatrix({
                         <div className="flex min-w-24 flex-col items-start gap-1">
                           <StateChip state={cell.state} error={reason} />
                           {cell.state === "blocked" && reason && (
-                            <span className="max-w-32 text-[11px] text-red-400">{reason}</span>
+                            <span className="max-w-32 text-11 text-status-danger-fg">{reason}</span>
                           )}
                           {retryable && cell.taskId && (
                             <button
                               type="button"
-                              className="btn-ghost inline-flex items-center gap-1 px-2 py-0.5 text-[11px]"
+                              className="btn-ghost btn-xs inline-flex items-center gap-1"
                               disabled={retry.isPending}
                               onClick={() => retry.mutate(cell.taskId as string)}
                             >
@@ -1204,9 +1208,9 @@ function PromoBatchStatePanel({
 }) {
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-semibold text-white">{title}</h1>
+      <h1 className="text-lg font-medium text-fg-heading">{title}</h1>
       <div className="panel space-y-3 p-5" data-testid="promo-batch-state">
-        <p className="text-sm text-zinc-400">{message}</p>
+        <p className="text-sm text-fg-muted">{message}</p>
         {action}
       </div>
     </div>
@@ -1235,24 +1239,24 @@ function PromoProjectTasks({
     >
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 id="promo-project-tasks-heading" className="text-base font-semibold text-white">
+          <h2 id="promo-project-tasks-heading" className="text-base font-medium text-fg-heading">
             {title}
           </h2>
-          <p className="mt-1 text-xs text-zinc-500">{t.promoProjectTasksHint}</p>
+          <p className="mt-1 text-xs text-fg-subtle">{t.promoProjectTasksHint}</p>
         </div>
-        <span className="text-xs text-zinc-500">
+        <span className="text-xs text-fg-subtle tabular-nums">
           {interpolateMessage(t.promoProjectTasksCount, { count: tasks.length })}
         </span>
       </div>
       <div className="panel overflow-x-auto">
         {empty ? (
-          <div className="space-y-2 px-3 py-6 text-center text-sm text-zinc-500">
+          <div className="space-y-2 px-3 py-6 text-center text-sm text-fg-subtle">
             <p>{t.promoProjectTasksEmptyTitle}</p>
             <p>{t.promoProjectTasksEmptyNext}</p>
           </div>
         ) : (
           <table className="w-full min-w-[760px] text-left text-xs">
-            <thead className="text-zinc-500">
+            <thead className="text-fg-subtle">
               <tr>
                 <th className="px-3 py-2 font-medium">{t.taskType}</th>
                 <th className="px-3 py-2 font-medium">{t.promoProjectColTask}</th>
@@ -1264,16 +1268,16 @@ function PromoProjectTasks({
             <tbody className="divide-y divide-edge">
               {tasks.map((task) => (
                 <tr key={task.id} data-task-id={task.id}>
-                  <td className="px-3 py-2 font-mono text-zinc-400">
+                  <td className="px-3 py-2 font-mono text-fg-muted">
                     {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
                   </td>
-                  <td className="px-3 py-2 text-zinc-200">
+                  <td className="px-3 py-2 text-fg">
                     {taskDescription(t, task)}
                     {task.failureReason && (
-                      <span className="block text-red-400">{task.failureReason}</span>
+                      <span className="block text-status-danger-fg">{task.failureReason}</span>
                     )}
                   </td>
-                  <td className="px-3 py-2 text-zinc-400">{task.model ?? "—"}</td>
+                  <td className="px-3 py-2 text-fg-muted">{task.model ?? "—"}</td>
                   <td className="px-3 py-2">
                     <StateChip state={task.state} error={task.failureReason} />
                   </td>

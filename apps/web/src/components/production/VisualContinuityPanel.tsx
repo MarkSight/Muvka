@@ -65,7 +65,7 @@ function CarrierRow({ carrier }: { carrier: VisualContinuityCarrierView }) {
   const sent = carrier.sent;
   return (
     <li
-      className="flex flex-wrap items-center gap-x-2 gap-y-1 break-words text-xs text-zinc-300"
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 break-words text-xs text-fg"
       data-carrier={carrier.carrier}
       data-required={carrier.required ? "true" : "false"}
       data-material-id={carrier.materialId}
@@ -73,24 +73,24 @@ function CarrierRow({ carrier }: { carrier: VisualContinuityCarrierView }) {
       <span className={`chip ${CARRIER_CHIP_CLASS[carrier.carrier]}`}>
         {visualContinuityText(t, carrierLabelName(carrier.carrier))}
       </span>
-      <span className="text-zinc-500">
+      <span className="text-fg-subtle">
         {visualContinuityText(t, carrier.required ? "required" : "optional")}
       </span>
-      <span className="text-zinc-500">{carrier.semanticRole}</span>
+      <span className="text-fg-subtle">{carrier.semanticRole}</span>
       <code className="break-all">{carrier.materialId}</code>
       <span>
         {visualContinuityText(t, "subjects")}:{" "}
         {carrier.subjectIds.length > 0 ? carrier.subjectIds.join(", ") : "—"}
       </span>
       {sent && (
-        <span className="text-zinc-400">
+        <span className="text-fg-muted">
           {visualContinuityText(t, "carrier")}: {sent.providerRole ?? sent.semanticRole}
           {" · "}
           <code>{shortFingerprint(sent.contentHash)}</code>
         </span>
       )}
       {carrier.reduced && (
-        <span className="text-amber-300">
+        <span className="text-status-warning-fg">
           {codeText(t, carrier.reductionReason ?? "reduction_reason_unrecorded")}
         </span>
       )}
@@ -113,7 +113,7 @@ function CandidateRow({
   const blocked = candidate.selection === "blocked" || candidate.selection === "already_selected";
   return (
     <li
-      className="flex flex-wrap items-center gap-x-2 gap-y-1 break-words border-t border-edge py-1 text-xs text-zinc-300 first:border-t-0"
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 break-words border-t border-line py-1 text-xs text-fg first:border-t-0"
       data-candidate-id={candidate.candidateId}
       data-selection={candidate.selection}
     >
@@ -121,25 +121,25 @@ function CandidateRow({
         {visualContinuityText(t, gateStatusLabelName(candidate.gateStatus))}
       </span>
       <code className="break-all">{candidate.candidateId}</code>
-      <span className="text-zinc-500">{candidate.state}</span>
-      <span className="text-zinc-500">
+      <span className="text-fg-subtle">{candidate.state}</span>
+      <span className="text-fg-subtle">
         {visualContinuityText(t, selectionLabelName(candidate.selection))}
       </span>
-      {candidate.mode && <span className="text-zinc-500">{candidate.mode}</span>}
+      {candidate.mode && <span className="text-fg-subtle">{candidate.mode}</span>}
       {candidate.sentCarrierCount !== null && (
-        <span className="text-zinc-500">
+        <span className="text-fg-subtle">
           {visualContinuityText(t, "carrier")}: {candidate.sentCarrierCount}
         </span>
       )}
       {shortFingerprint(candidate.expectedFingerprint) && (
-        <span className="text-zinc-500">
+        <span className="text-fg-subtle">
           <code>{shortFingerprint(candidate.expectedFingerprint)}</code>
         </span>
       )}
       {candidate.codes.length > 0 && (
         <span className="flex flex-wrap gap-1">
           {candidate.codes.map((code) => (
-            <code key={code} data-code={code} className="text-zinc-400">
+            <code key={code} data-code={code} className="text-fg-muted">
               {codeText(t, code)}
             </code>
           ))}
@@ -147,7 +147,7 @@ function CandidateRow({
       )}
       <button
         type="button"
-        className="btn-ghost ml-auto px-2 py-0.5 text-xs disabled:opacity-50"
+        className="btn-ghost btn-xs ml-auto"
         disabled={disabled || blocked || pending}
         aria-label={`${visualContinuityText(t, "selectCandidate")} ${candidate.candidateId}`}
         onClick={onSelect}
@@ -155,7 +155,10 @@ function CandidateRow({
         {visualContinuityText(t, "selectCandidate")}
       </button>
       {blocked && (
-        <p className="w-full text-xs text-red-300" data-select-blocked={candidate.selection}>
+        <p
+          className="w-full text-xs text-status-danger-fg"
+          data-select-blocked={candidate.selection}
+        >
           {visualContinuityText(t, "selectionBlocked")}
         </p>
       )}
@@ -231,10 +234,13 @@ export function VisualContinuityItemCard({
       data-legacy={item.legacy ? "true" : "false"}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <h3 id={headingId} className="mr-auto min-w-0 break-words text-sm font-medium text-white">
+        <h3
+          id={headingId}
+          className="mr-auto min-w-0 break-words text-sm font-medium text-fg-heading"
+        >
           {item.label}
         </h3>
-        <span className="chip bg-zinc-800 text-zinc-400">{kindToken(item.targetKind)}</span>
+        <span className="chip bg-chip text-fg-muted">{kindToken(item.targetKind)}</span>
         <span
           className={`chip ${GATE_CHIP_CLASS[item.gateStatus]}`}
           data-gate-chip={item.gateStatus}
@@ -257,7 +263,7 @@ export function VisualContinuityItemCard({
 
       {item.legacy && (
         <p
-          className="rounded border border-edge p-2 text-xs text-violet-300"
+          className="rounded-lg border border-status-awaiting-border bg-status-awaiting-soft p-2 text-xs text-status-awaiting-fg"
           data-legacy-note="true"
         >
           {visualContinuityText(t, "legacyNote")}
@@ -266,7 +272,7 @@ export function VisualContinuityItemCard({
 
       {item.blocked && (
         <p
-          className="rounded border border-red-500/40 bg-red-950/30 p-2 text-xs text-red-200"
+          className="rounded-lg border border-status-danger-border bg-status-danger-soft p-2 text-xs text-status-danger-fg"
           role="alert"
           data-blocked-code={item.blocked.code}
         >
@@ -277,7 +283,7 @@ export function VisualContinuityItemCard({
       )}
 
       {item.closureCode && (
-        <p className="text-xs text-amber-300" data-closure-code={item.closureCode}>
+        <p className="text-xs text-status-warning-fg" data-closure-code={item.closureCode}>
           <code>{codeText(t, item.closureCode)}</code>
         </p>
       )}
@@ -286,7 +292,7 @@ export function VisualContinuityItemCard({
         <ul className="flex flex-wrap gap-1" aria-label={visualContinuityText(t, "gateHeading")}>
           {item.codes.map((code) => (
             <li key={code}>
-              <code data-code={code} className="chip bg-zinc-800 text-zinc-300">
+              <code data-code={code} className="chip bg-chip text-fg">
                 {codeText(t, code)}
               </code>
             </li>
@@ -295,11 +301,11 @@ export function VisualContinuityItemCard({
       )}
 
       <div className="space-y-1">
-        <h4 className="text-xs font-medium text-zinc-200">
+        <h4 className="text-xs font-medium text-fg">
           {visualContinuityText(t, "subjects")} / {visualContinuityText(t, "carrier")}
         </h4>
         {item.carriers.length === 0 ? (
-          <p className="text-xs text-zinc-500" data-carriers-empty="true">
+          <p className="text-xs text-fg-subtle" data-carriers-empty="true">
             {visualContinuityText(t, "noCandidates")}
           </p>
         ) : (
@@ -312,28 +318,26 @@ export function VisualContinuityItemCard({
       </div>
 
       {item.uncheckedRequiredSubjectIds.length > 0 && (
-        <p className="text-xs text-red-300" data-unchecked-subjects="true">
+        <p className="text-xs text-status-danger-fg" data-unchecked-subjects="true">
           {visualContinuityText(t, "uncheckedSubjects")}:{" "}
           {item.uncheckedRequiredSubjectIds.join(", ")}
         </p>
       )}
 
       <div className="space-y-1">
-        <h4 className="text-xs font-medium text-zinc-200">
-          {visualContinuityText(t, "reductions")}
-        </h4>
+        <h4 className="text-xs font-medium text-fg">{visualContinuityText(t, "reductions")}</h4>
         {item.reductions.length === 0 ? (
-          <p className="text-xs text-zinc-500">{visualContinuityText(t, "noReductions")}</p>
+          <p className="text-xs text-fg-subtle">{visualContinuityText(t, "noReductions")}</p>
         ) : (
           <ul className="space-y-1">
             {item.reductions.map((reduction) => (
               <li
                 key={reduction.materialId}
-                className="flex flex-wrap items-center gap-2 break-words text-xs text-amber-300"
+                className="flex flex-wrap items-center gap-2 break-words text-xs text-status-warning-fg"
                 data-reduction-material-id={reduction.materialId}
               >
                 <code className="break-all">{reduction.materialId}</code>
-                <span className="text-zinc-500">{reduction.semanticRole}</span>
+                <span className="text-fg-subtle">{reduction.semanticRole}</span>
                 <code>{codeText(t, reduction.reason ?? "reduction_reason_unrecorded")}</code>
               </li>
             ))}
@@ -343,17 +347,17 @@ export function VisualContinuityItemCard({
 
       {item.stale && (
         <details
-          className="rounded border border-edge p-2 text-xs"
+          className="rounded-lg border border-line p-2 text-xs"
           open={item.stale.status === "stale"}
         >
-          <summary className="cursor-pointer text-zinc-200">
+          <summary className="cursor-pointer text-fg">
             {visualContinuityText(t, "staleHeading")}:{" "}
             {visualContinuityText(t, staleStatusLabelName(item.stale.status))}
           </summary>
-          <div className="mt-2 space-y-1 text-zinc-300">
+          <div className="mt-2 space-y-1 text-fg">
             {item.stale.reasons.length > 0 && (
               <p className="flex flex-wrap gap-1">
-                <span className="text-zinc-500">{visualContinuityText(t, "staleReasons")}:</span>
+                <span className="text-fg-subtle">{visualContinuityText(t, "staleReasons")}:</span>
                 {item.stale.reasons.map((reason) => (
                   <code key={reason} data-stale-reason={reason}>
                     {codeText(t, reason)}
@@ -363,7 +367,7 @@ export function VisualContinuityItemCard({
             )}
             {item.stale.changedMaterialIds.length > 0 && (
               <p className="break-words" data-changed-materials="true">
-                <span className="text-zinc-500">
+                <span className="text-fg-subtle">
                   {visualContinuityText(t, "changedMaterials")}:
                 </span>{" "}
                 <code className="break-all">{item.stale.changedMaterialIds.join(", ")}</code>
@@ -385,21 +389,19 @@ export function VisualContinuityItemCard({
 
       {item.regeneration.length > 0 && (
         <div className="space-y-1" data-regeneration="true">
-          <h4 className="text-xs font-medium text-zinc-200">
-            {visualContinuityText(t, "regeneration")}
-          </h4>
+          <h4 className="text-xs font-medium text-fg">{visualContinuityText(t, "regeneration")}</h4>
           <ul className="space-y-1">
             {item.regeneration.map((node) => (
               <li
                 key={`${node.kind}:${node.id}`}
-                className="flex flex-wrap items-center gap-2 break-words text-xs text-zinc-300"
+                className="flex flex-wrap items-center gap-2 break-words text-xs text-fg"
               >
                 <code className="break-all">
                   {node.kind}:{node.id}
                 </code>
-                <span className="text-zinc-500">{node.reason}</span>
+                <span className="text-fg-subtle">{node.reason}</span>
                 {node.materialIds.map((materialId) => (
-                  <code key={materialId} className="break-all text-zinc-400">
+                  <code key={materialId} className="break-all text-fg-muted">
                     {materialId}
                   </code>
                 ))}
@@ -409,12 +411,12 @@ export function VisualContinuityItemCard({
         </div>
       )}
 
-      <details className="rounded border border-edge p-2 text-xs">
-        <summary className="cursor-pointer text-zinc-200">
+      <details className="rounded-lg border border-line p-2 text-xs">
+        <summary className="cursor-pointer text-fg">
           {visualContinuityText(t, "candidates")}: {item.candidates.length}
         </summary>
         {item.candidates.length === 0 ? (
-          <p className="mt-2 text-zinc-500">{visualContinuityText(t, "noCandidates")}</p>
+          <p className="mt-2 text-fg-subtle">{visualContinuityText(t, "noCandidates")}</p>
         ) : (
           <ul className="mt-1">
             {item.candidates.map((candidate) => (
@@ -435,7 +437,7 @@ export function VisualContinuityItemCard({
           <>
             <button
               type="button"
-              className="btn px-2 py-1 text-xs"
+              className="btn btn-xs"
               disabled={pending !== null}
               onClick={onPreserve}
               title={visualContinuityText(t, "preserveIdentity")}
@@ -444,8 +446,7 @@ export function VisualContinuityItemCard({
             </button>
             <button
               type="button"
-              className="btn bg-red-600 px-2 py-1 text-xs text-white hover:bg-red-500
-                disabled:opacity-50"
+              className="btn btn-danger btn-xs"
               disabled={pending !== null || !canReplace}
               onClick={onReplace}
               title={visualContinuityText(t, "replaceIdentity")}
@@ -457,7 +458,7 @@ export function VisualContinuityItemCard({
         {!isAsset && (
           <button
             type="button"
-            className="btn px-2 py-1 text-xs"
+            className="btn btn-xs"
             disabled={pending !== null}
             onClick={onRegenerate}
           >
@@ -467,7 +468,7 @@ export function VisualContinuityItemCard({
         {item.repair.available && (
           <button
             type="button"
-            className="btn-ghost px-2 py-1 text-xs"
+            className="btn-ghost btn-xs"
             disabled={pending !== null || item.repair.kind === null}
             onClick={onRepair}
           >
@@ -478,7 +479,7 @@ export function VisualContinuityItemCard({
 
       {outcome && !outcome.ok && (
         <p
-          className="text-xs text-red-300"
+          className="text-xs text-status-danger-fg"
           role="alert"
           data-action-error={outcome.code ?? "action_failed"}
         >
@@ -614,7 +615,7 @@ export function VisualContinuityPanel({
   if (query.isLoading) {
     return (
       <section
-        className={`panel p-3 text-sm text-zinc-500 ${className}`}
+        className={`panel p-3 text-sm text-fg-subtle ${className}`}
         aria-label={t.continuityPanelAria}
       >
         {t.continuityLoading}
@@ -624,7 +625,7 @@ export function VisualContinuityPanel({
   if (query.isError) {
     return (
       <section
-        className={`panel p-3 text-sm text-red-300 ${className}`}
+        className={`panel p-3 text-sm text-status-danger-fg ${className}`}
         aria-label={t.continuityPanelAria}
       >
         {t.continuityUnavailable}
@@ -636,7 +637,7 @@ export function VisualContinuityPanel({
   if (items.length === 0) return null;
   return (
     <section className={`space-y-3 ${className}`} aria-label={t.continuityPanelAria}>
-      <h2 className="text-sm font-medium text-white">{t.continuityTitle}</h2>
+      <h2 className="text-sm font-medium text-fg-heading">{t.continuityTitle}</h2>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {items.map((item) => (
           <VisualContinuityItemCard

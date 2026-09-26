@@ -206,7 +206,7 @@ export function TrackAspectBadge({
       data-testid="track-aspect-badge"
       data-aspect-source={source}
       data-aspect-lookup-depth={depth}
-      className="chip shrink-0 bg-surface px-1 py-0 text-[10px] text-zinc-300"
+      className="chip shrink-0 bg-surface px-1 py-0 text-10 text-fg-muted"
       title={interpolateMessage(t.canvasAspectBadgeTitle, { depth })}
     >
       {aspect} · {t[TRACK_ASPECT_SOURCE_BADGES[source]]} · {depth}
@@ -2297,7 +2297,7 @@ export function InfiniteCanvas({
           </button>
           <button
             type="button"
-            className="btn-ghost bg-panel px-2 py-1.5 text-xs text-red-400"
+            className="btn-ghost btn-sm bg-panel text-status-danger-fg"
             disabled={busy}
             onClick={removeSelected}
           >
@@ -2331,10 +2331,13 @@ export function InfiniteCanvas({
   );
 
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden rounded-lg border border-edge bg-surface">
+    <div className="relative flex h-full w-full flex-col overflow-hidden rounded-xl border border-line bg-surface">
       {confirmDialog}
       {operationMessage && (
-        <div className="absolute left-3 top-3 z-30 max-w-sm rounded-md border border-red-500/40 bg-red-950/90 p-3 text-xs text-red-100 shadow-lg">
+        <div
+          role="alert"
+          className="absolute left-3 top-3 z-30 max-w-sm rounded-xl border border-status-danger-border bg-status-danger-soft p-3 text-12 text-status-danger-fg shadow-menu"
+        >
           {operationMessage}
         </div>
       )}
@@ -2361,12 +2364,12 @@ export function InfiniteCanvas({
           {viewPrefs.mode === "graph" && (
             <>
               {connectFrom && (
-                <div className="absolute left-3 top-3 z-20 rounded-md bg-panel px-2 py-1 text-[11px] text-zinc-400">
+                <div className="absolute left-3 top-3 z-20 rounded-lg bg-raised px-2 py-1 text-11 text-fg-muted shadow-menu">
                   {t.connectHint}
                 </div>
               )}
               {graphNodes.length === 0 && (
-                <p className="absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 px-6 text-center text-sm text-zinc-500">
+                <p className="absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 px-6 text-center text-14 text-fg-subtle">
                   {t.canvasEmpty}
                 </p>
               )}
@@ -2409,7 +2412,7 @@ export function InfiniteCanvas({
                   {promoMode && (
                     <div
                       data-testid="canvas-track-columns"
-                      className="pointer-events-none absolute left-0 top-0 z-10 text-[11px] font-semibold uppercase tracking-wide text-zinc-500"
+                      className="pointer-events-none absolute left-0 top-0 z-10 text-11 font-medium uppercase tracking-wide text-fg-subtle"
                     >
                       <div
                         data-testid="canvas-track-column-16-9"
@@ -2459,7 +2462,7 @@ export function InfiniteCanvas({
                           fill="none"
                           className={
                             variation
-                              ? "stroke-amber-500 text-amber-500"
+                              ? "stroke-status-awaiting text-status-awaiting"
                               : edgeKindColor(nodeById.get(e.to)?.kind ?? "storyboard")
                           }
                           strokeWidth={2}
@@ -2485,7 +2488,7 @@ export function InfiniteCanvas({
                   {/* marquee */}
                   {marquee && (
                     <div
-                      className="pointer-events-none absolute border border-accent bg-accent/10"
+                      className="pointer-events-none absolute border border-accent bg-accent-soft"
                       style={{
                         left: Math.min(marquee.a.x, marquee.b.x),
                         top: Math.min(marquee.a.y, marquee.b.y),
@@ -2532,12 +2535,12 @@ export function InfiniteCanvas({
                       <div
                         key={node.id}
                         data-canvas-node={node.id}
-                        className={`absolute select-none rounded-md border result-surface result-structured shadow-sm ${
+                        className={`absolute select-none rounded-xl border result-surface result-structured ${
                           isSel
-                            ? "border-accent ring-1 ring-accent"
+                            ? "border-accent bg-accent-soft ring-1 ring-accent"
                             : isRelated
-                              ? "border-sky-400 ring-1 ring-sky-400/60"
-                              : "border-edge"
+                              ? "border-status-awaiting-border ring-1 ring-status-awaiting-border"
+                              : "border-line"
                         }`}
                         style={{
                           left: p.x,
@@ -2562,11 +2565,13 @@ export function InfiniteCanvas({
                                 ? connectReasonText(connectTarget.reason)
                                 : t.canvasInputPort
                             }
-                            className={`absolute -left-2 z-10 h-3.5 w-3.5 -translate-y-1/2 rounded-full border border-panel transition hover:scale-125 hover:bg-teal-400 ${
+                            /* §2.4 连线合法性三态：合法 = success，非法 = danger，尚未判定（hover 待定）
+                             = awaiting。退役的 teal/red 原色已全部替换为登记 token。 */
+                            className={`absolute -left-2 z-10 h-3.5 w-3.5 -translate-y-1/2 rounded-full border border-panel transition hover:scale-125 hover:bg-status-awaiting ${
                               connectTarget?.id === node.id
                                 ? connectTarget.valid
-                                  ? "scale-125 bg-teal-500 ring-2 ring-teal-500/40"
-                                  : "scale-125 bg-red-500 ring-2 ring-red-500/40"
+                                  ? "scale-125 bg-status-success ring-2 ring-status-success-border"
+                                  : "scale-125 bg-status-danger ring-2 ring-status-danger-border"
                                 : nodeKindColor(node.kind)
                             }`}
                             style={{ top: dimensions.height / 2 }}
@@ -2577,12 +2582,12 @@ export function InfiniteCanvas({
                             <div className="flex items-center gap-1 px-2 py-1">
                               <NodeKindDot kind={node.kind} />
                               {node.index && (
-                                <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                                <span className="shrink-0 font-mono text-10 text-fg-subtle">
                                   {node.index}
                                 </span>
                               )}
                               <span
-                                className="flex-1 truncate text-xs font-medium text-white"
+                                className="flex-1 truncate text-12 font-medium text-fg-heading"
                                 title={node.subtitle ?? node.title}
                               >
                                 {node.title}
@@ -2591,7 +2596,7 @@ export function InfiniteCanvas({
                               {node.kind === "asset" &&
                                 (variationCount.get(node.refId) ?? 0) > 0 && (
                                   <span
-                                    className="chip bg-amber-900 px-1 py-0 text-[10px] text-amber-300"
+                                    className="chip bg-status-warning-soft px-1 py-0 text-10 text-status-warning-fg"
                                     title={t.variations}
                                   >
                                     ◇ {variationCount.get(node.refId)}
@@ -2599,7 +2604,7 @@ export function InfiniteCanvas({
                                 )}
                               {node.hasNativeAudio && (
                                 <span
-                                  className="chip bg-fuchsia-900 px-1 py-0 text-[10px] text-fuchsia-300"
+                                  className="chip bg-kind-audio/20 px-1 py-0 text-10 text-kind-audio"
                                   title={t.nativeAudioIndicator}
                                 >
                                   {t.nativeAudioLabel}
@@ -2607,7 +2612,7 @@ export function InfiniteCanvas({
                               )}
                               {node.legacyOnly && (
                                 <span
-                                  className="chip bg-zinc-800 px-1 py-0 text-[10px] text-zinc-500"
+                                  className="chip bg-chip px-1 py-0 text-10 text-fg-subtle"
                                   title={t.legacyNodeIndicator}
                                 >
                                   {t.legacyNodeLabel}
@@ -2626,6 +2631,8 @@ export function InfiniteCanvas({
                                   });
                               }}
                             >
+                              {/* §7.3 F2 卡片档：媒体画框唯一 owner 是 MediaPreview，
+                                  外层不再套 aspect-ratio。 */}
                               <MediaPreview
                                 projectId={projectId}
                                 src={node.media.src}
@@ -2633,14 +2640,15 @@ export function InfiniteCanvas({
                                 ratio={previewRatio}
                                 state={node.state}
                                 alt={node.title}
-                                className="w-full rounded-none border-x-0"
+                                frame="card"
+                                className="w-full"
                               />
                             </div>
                             {isSel && selected.size === 1 && (
                               <div className="space-y-1 px-2 py-1">
                                 <button
                                   type="button"
-                                  className="btn-ghost flex-1 justify-center px-1 py-1 text-[11px]"
+                                  className="btn-ghost btn-xs flex-1 justify-center"
                                   disabled={nodeGenerateState.disabled}
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -2668,7 +2676,7 @@ export function InfiniteCanvas({
                         ) : lod === "label" ? (
                           <div
                             className={[
-                              "flex min-h-10 items-center gap-2 px-2 py-1 text-xs text-white",
+                              "flex min-h-10 items-center gap-2 px-2 py-1 text-12 text-fg-heading",
                               nodeKindColor(node.kind),
                             ].join(" ")}
                             title={node.title}
@@ -2678,7 +2686,7 @@ export function InfiniteCanvas({
                           </div>
                         ) : (
                           <div
-                            className={["h-10 w-full rounded-md", nodeKindColor(node.kind)].join(
+                            className={["h-10 w-full rounded-lg", nodeKindColor(node.kind)].join(
                               " ",
                             )}
                             aria-label={node.title}
@@ -2691,7 +2699,8 @@ export function InfiniteCanvas({
                             aria-label={t.canvasOutputPort}
                             title={t.canvasOutputPort}
                             className={[
-                              "absolute -right-2 z-10 h-3 w-3 -translate-y-1/2 rotate-45 rounded-sm border border-panel transition hover:scale-125",
+                              /* 输出端口是 3×3 的旋转方块（菱形），属小格 → inner 8 档 */
+                              "absolute -right-2 z-10 h-3 w-3 -translate-y-1/2 rotate-45 rounded-lg border border-panel transition hover:scale-125",
                               nodeKindColor(node.kind),
                             ].join(" ")}
                             style={{ top: dimensions.height / 2 }}
@@ -2795,7 +2804,7 @@ export function InfiniteCanvas({
             role="menu"
             tabIndex={-1}
             data-testid="canvas-context-menu"
-            className="absolute z-40 flex w-52 flex-col gap-1 rounded-lg border border-edge bg-panel p-2 shadow-xl"
+            className="absolute z-40 flex w-52 flex-col gap-1 rounded-xl border border-line bg-raised p-2 shadow-menu"
             style={{ left: contextMenu.x, top: contextMenu.y }}
           >
             <button
@@ -2836,7 +2845,7 @@ export function InfiniteCanvas({
                 <button
                   role="menuitem"
                   type="button"
-                  className="btn-ghost justify-start text-xs"
+                  className="btn-ghost btn-sm justify-start"
                   disabled={busy}
                   onClick={() => {
                     const node = nodeById.get(contextMenu.nodeId ?? "");
@@ -2849,7 +2858,7 @@ export function InfiniteCanvas({
                 <button
                   role="menuitem"
                   type="button"
-                  className="btn-ghost justify-start text-xs text-red-400"
+                  className="btn-ghost btn-sm justify-start text-status-danger-fg"
                   disabled={busy}
                   onClick={() => {
                     void removeSelected();
@@ -2864,7 +2873,7 @@ export function InfiniteCanvas({
               <button
                 role="menuitem"
                 type="button"
-                className="btn-ghost justify-start text-xs"
+                className="btn-ghost btn-sm justify-start"
                 disabled={busy}
                 onClick={() => {
                   createStoryboard.mutate();
@@ -2979,20 +2988,21 @@ export function InfiniteCanvas({
       {/* agent command bar — acts on the current selection */}
       <div className="absolute bottom-3 left-3 z-20 w-80 max-w-[calc(100%-1.5rem)]">
         {agentOpen && (lastAssistant || agentBusy) && (
-          <div className="result-surface result-content mb-1 max-h-48 overflow-y-auto rounded-md border border-edge p-2 text-[11px] shadow-lg">
-            <div className="mb-1 flex items-center gap-1 text-zinc-500">
+          <div className="result-surface result-content mb-1 max-h-48 overflow-y-auto rounded-xl border border-line p-2 text-11 shadow-menu">
+            <div className="mb-1 flex items-center gap-1 text-fg-subtle">
               <Sparkles size={11} className={agentBusy ? "animate-pulse text-accent" : ""} />
               <span className="flex-1 font-medium">{t.agent}</span>
               {agentBusy && (
-                <button type="button" className="btn-ghost px-1 py-0.5" onClick={cancelAgentTurn}>
+                <button type="button" className="btn-ghost btn-xs" onClick={cancelAgentTurn}>
                   {t.cancel}
                 </button>
               )}
               <button
                 type="button"
-                className="btn-ghost px-1 py-0.5"
+                className="btn-ghost btn-xs"
                 onClick={() => setAgentOpen(false)}
                 aria-label={t.close}
+                title={t.close}
               >
                 <X size={11} />
               </button>
@@ -3002,10 +3012,10 @@ export function InfiniteCanvas({
             </p>
           </div>
         )}
-        <div className="flex items-center gap-1 rounded-md border border-edge bg-panel p-1 shadow-lg">
+        <div className="flex items-center gap-1 rounded-full border border-line bg-raised p-1 shadow-menu">
           <Sparkles size={14} className="ml-1 shrink-0 text-accent" />
           <input
-            className="input flex-1 border-0 bg-transparent px-1 py-1 text-xs focus:ring-0"
+            className="input flex-1 border-0 bg-transparent px-1 py-1 text-12 focus:ring-0"
             placeholder={t.askAgent}
             value={agentInput}
             onChange={(e) => setAgentInput(e.target.value)}
@@ -3031,9 +3041,11 @@ export function InfiniteCanvas({
       {/* media lightbox */}
       {lightbox && (
         <div className="absolute inset-0 z-40 flex items-center justify-center p-8">
+          {/* §2.5 / D-007：媒体放大预览遮罩用登记的 --mal-overlay-lightbox（两模式同值），
+           不使用未登记的 bg-black/80 黑底透明度。 */}
           <button
             type="button"
-            className="absolute inset-0 h-full w-full bg-black/80"
+            className="absolute inset-0 h-full w-full bg-[var(--mal-overlay-lightbox)]"
             onClick={() => setLightbox(null)}
             aria-label={t.close}
           />
@@ -3044,6 +3056,7 @@ export function InfiniteCanvas({
               kind={lightbox.kind}
               ratio={lightbox.ratio}
               state="succeeded"
+              frame="stage"
               className="max-h-full max-w-2xl"
             />
           </div>
@@ -3217,9 +3230,9 @@ function Inspector({
       <div className="flex items-center gap-2">
         <NodeKindDot kind={node.kind} />
         {node.index && (
-          <span className="shrink-0 font-mono text-[11px] text-zinc-500">{node.index}</span>
+          <span className="shrink-0 font-mono text-11 text-fg-subtle">{node.index}</span>
         )}
-        <span className="flex-1 truncate text-sm font-semibold text-white" title={node.title}>
+        <span className="flex-1 truncate text-14 font-medium text-fg-heading" title={node.title}>
           {node.title}
         </span>
         <button
@@ -3251,6 +3264,7 @@ function Inspector({
             kind={node.media.kind}
             ratio={ratio}
             state={node.state}
+            frame="card"
             className="w-full"
           />
         </div>
@@ -3283,30 +3297,30 @@ function Inspector({
         onApply={setPrompt}
       />
       {saveError && (
-        <p role="alert" className="text-xs text-red-400">
+        <p role="alert" className="text-12 text-status-danger-fg">
           {saveError}
         </p>
       )}
       {editableName && (
         <label className="block space-y-1">
-          <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.nameLabel}</span>
+          <span className="text-11 uppercase tracking-wide text-fg-subtle">{t.nameLabel}</span>
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
       )}
 
       <div className="block space-y-1">
-        <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.prompt}</span>
+        <span className="text-11 uppercase tracking-wide text-fg-subtle">{t.prompt}</span>
         <MentionTextarea
           projectId={projectId}
           className={`input min-h-24 w-full resize-y font-mono ${
-            node.kind === "asset" || node.kind === "derived" ? "text-[10px]" : "text-[11px]"
+            node.kind === "asset" || node.kind === "derived" ? "text-10" : "text-11"
           }`}
           value={prompt}
           onChange={setPrompt}
         />
       </div>
       <details>
-        <summary className="cursor-pointer text-xs text-zinc-400">
+        <summary className="cursor-pointer text-12 text-fg-muted">
           {t.canvasStructuredPrompt}
         </summary>
         <PromptSlotEditor text={prompt} onApply={setPrompt} />
@@ -3321,13 +3335,13 @@ function Inspector({
           {t.save}
         </button>
       </div>
-      {promptError && <p className="text-xs text-red-400">{promptError}</p>}
+      {promptError && <p className="text-12 text-status-danger-fg">{promptError}</p>}
 
       {canEdit && (
-        <label className="block space-y-1 border-t border-edge pt-3">
-          <span className="text-[11px] uppercase tracking-wide text-zinc-500">{t.editImage}</span>
+        <label className="block space-y-1 border-t border-line pt-3">
+          <span className="text-11 uppercase tracking-wide text-fg-subtle">{t.editImage}</span>
           <textarea
-            className="input min-h-12 resize-y text-[11px]"
+            className="input min-h-12 resize-y text-11"
             placeholder={t.editImageHint}
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
@@ -3425,7 +3439,7 @@ function Inspector({
         )}
         <button
           type="button"
-          className="btn-ghost bg-surface px-2 py-1.5 text-xs text-red-400"
+          className="btn-ghost btn-sm bg-surface text-status-danger-fg"
           disabled={busy}
           onClick={onDelete}
         >
@@ -3445,6 +3459,7 @@ function Inspector({
           kind="audio"
           ratio={ratio}
           state={node.audioState ?? "succeeded"}
+          frame="card"
           className="w-full"
         />
       )}
@@ -3460,21 +3475,21 @@ function Inspector({
       )}
 
       {edges.length > 0 && (
-        <div className="space-y-1 border-t border-edge pt-3">
-          <p className="text-[11px] uppercase tracking-wide text-zinc-500">{t.connect}</p>
+        <div className="space-y-1 border-t border-line pt-3">
+          <p className="text-11 uppercase tracking-wide text-fg-subtle">{t.connect}</p>
           {edges.map((e) => {
             const otherId = e.from === node.id ? e.to : e.from;
             const other = nodeById.get(otherId);
             const isAsset = other?.kind === "asset" || other?.kind === "derived";
             const asset = isAsset ? resolveAssetConnectionDisplay(otherId, nodeById) : null;
             return (
-              <div key={e.id} className="flex items-center gap-2 rounded bg-surface px-2 py-1">
-                <span className="flex-1 truncate text-[11px] text-zinc-300">
+              <div key={e.id} className="flex items-center gap-2 rounded-lg bg-surface px-2 py-1">
+                <span className="flex-1 truncate text-11 text-fg-muted">
                   {asset ? <CanvasAssetConnectionLabel {...asset} /> : (other?.title ?? otherId)}
                 </span>
                 <button
                   type="button"
-                  className="btn-ghost px-1 py-0.5 text-red-400"
+                  className="btn-ghost btn-xs text-status-danger-fg"
                   title={t.unlink}
                   disabled={busy}
                   onClick={() => e.payload && onUnlink(e.payload)}
@@ -3659,19 +3674,19 @@ function VariationCreator({
   const [prompt, setPrompt] = useState("");
 
   return (
-    <div className="space-y-2 border-t border-edge pt-3">
+    <div className="space-y-2 border-t border-line pt-3">
       <button
         type="button"
-        className="btn-ghost w-full justify-start bg-surface px-2 py-1.5 text-xs"
+        className="btn-ghost btn-sm w-full justify-start bg-surface"
         onClick={() => setOpen((v) => !v)}
       >
         <Plus size={13} />
         {t.addDerived}
-        {count > 0 && <span className="ml-auto text-amber-300">◇ {count}</span>}
+        {count > 0 && <span className="ml-auto text-status-warning-fg">◇ {count}</span>}
       </button>
       {open && (
-        <div className="space-y-2 rounded-md bg-surface p-2">
-          <select className="input text-xs" value={kind} onChange={(e) => setKind(e.target.value)}>
+        <div className="space-y-2 rounded-xl bg-surface p-2">
+          <select className="input text-12" value={kind} onChange={(e) => setKind(e.target.value)}>
             {VARIATION_KINDS.map((k) => (
               <option key={k} value={k}>
                 {(t as Record<string, string>)[`variationKind_${k}`] ?? k}
@@ -3679,20 +3694,20 @@ function VariationCreator({
             ))}
           </select>
           <input
-            className="input text-xs"
+            className="input text-12"
             placeholder={t.nameLabel}
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
           <textarea
-            className="input text-xs min-h-16 resize-y"
+            className="input text-12 min-h-16 resize-y"
             placeholder={t.prompt}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
           />
           <button
             type="button"
-            className="btn w-full justify-center text-xs"
+            className="btn w-full justify-center text-12"
             disabled={busy || !name.trim()}
             onClick={() => {
               onCreate(kind, name.trim(), prompt.trim());
@@ -3739,18 +3754,24 @@ function ConnectedNodeMenu({
   const [variationKind, setVariationKind] = useState("other");
   return (
     <div
-      className="absolute z-40 max-h-[calc(100%-1rem)] w-56 space-y-2 overflow-y-auto rounded-md border border-edge bg-panel p-2 shadow-xl"
+      className="absolute z-40 max-h-[calc(100%-1rem)] w-56 space-y-2 overflow-y-auto rounded-xl border border-line bg-raised p-2 shadow-menu"
       style={{ left: screen.x, top: screen.y }}
       onPointerDown={(event) => event.stopPropagation()}
     >
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-medium text-white">{t.createConnectedNode}</p>
-          <p className="truncate text-[10px] text-zinc-500" title={sourceTitle}>
+          <p className="text-12 font-medium text-fg-heading">{t.createConnectedNode}</p>
+          <p className="truncate text-10 text-fg-subtle" title={sourceTitle}>
             {sourceTitle}
           </p>
         </div>
-        <button type="button" className="btn-ghost p-1" onClick={onClose} aria-label={t.close}>
+        <button
+          type="button"
+          className="btn-ghost btn-xs"
+          onClick={onClose}
+          aria-label={t.close}
+          title={t.close}
+        >
           <X size={12} />
         </button>
       </div>
@@ -3760,7 +3781,7 @@ function ConnectedNodeMenu({
             <button
               key={option}
               type="button"
-              className="btn-ghost w-full justify-start px-2 py-1.5 text-xs"
+              className="btn-ghost btn-sm w-full justify-start"
               disabled={busy}
               onClick={() => {
                 if (option === "derived") setVariationOpen(true);
@@ -3807,7 +3828,7 @@ function ConnectedNodeMenu({
           </select>
           <button
             type="button"
-            className="btn w-full justify-center text-xs"
+            className="btn w-full justify-center text-12"
             disabled={busy || !name.trim()}
             onClick={() => onCreate("derived", { name: name.trim(), variationKind })}
           >
@@ -3816,7 +3837,7 @@ function ConnectedNodeMenu({
           </button>
         </div>
       )}
-      {failed && <p className="text-[11px] text-red-400">{t.state_failed}</p>}
+      {failed && <p className="text-11 text-status-danger-fg">{t.state_failed}</p>}
     </div>
   );
 }
@@ -3845,7 +3866,7 @@ function NewAssetButton({
         {t.newAsset}
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-30 mt-1 w-56 space-y-2 rounded-md border border-edge bg-panel p-2 shadow-lg">
+        <div className="absolute right-0 top-full z-30 mt-1 w-56 space-y-2 rounded-xl border border-line bg-raised p-2 shadow-menu">
           <input
             className="input"
             placeholder={t.nameLabel}

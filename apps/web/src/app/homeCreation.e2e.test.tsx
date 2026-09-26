@@ -1037,9 +1037,9 @@ test("素材入口: 打开选择器并上传私有图片", async ({ page }) => {
   // 20260925: the F-015 scope-aware upload has no success toast — the uploaded
   // file lands in the composer's reference tray (asserted instead of the stale
   // "Uploaded N file(s)" toast, which no upload path ever renders).
-  await expect(
-    page.locator('[data-reference-tray="true"] .generation-composer-thumb'),
-  ).toHaveCount(1);
+  await expect(page.locator('[data-reference-tray="true"] .generation-composer-thumb')).toHaveCount(
+    1,
+  );
 });
 
 /**

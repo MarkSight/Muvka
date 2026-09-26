@@ -147,7 +147,7 @@ export function EpisodeScriptsPanel({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-medium text-white">{t.episodeScripts}</h2>
+        <h2 className="text-sm font-medium text-fg-heading">{t.episodeScripts}</h2>
         <div className="flex items-start gap-2">
           {incoming.length === 0 && (
             <CreativeDocumentGenerateButton
@@ -191,18 +191,18 @@ export function EpisodeScriptsPanel({
             <button
               type="button"
               key={ep.id}
-              className={`flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-zinc-800/50 ${
-                selectedId === ep.id ? "bg-zinc-800/70" : ""
+              className={`flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-hover ${
+                selectedId === ep.id ? "bg-chip" : ""
               }`}
               onClick={() => {
                 onFocusEpisode?.(ep.id);
                 setSelectedId(selectedId === ep.id ? null : ep.id);
               }}
             >
-              <span className="chip bg-zinc-800 text-zinc-400">EP{ep.episode}</span>
-              <span className="flex-1 truncate text-zinc-200">{ep.name || t.empty}</span>
-              <span className="text-xs text-zinc-500">v{ep.version}</span>
-              <span className="text-xs text-zinc-500">
+              <span className="chip bg-chip text-fg-muted">EP{ep.episode}</span>
+              <span className="flex-1 truncate text-fg">{ep.name || t.empty}</span>
+              <span className="text-xs text-fg-subtle">v{ep.version}</span>
+              <span className="text-xs text-fg-subtle">
                 {new Date(ep.updatedAt).toLocaleString()}
               </span>
             </button>
@@ -229,7 +229,7 @@ export function EpisodeScriptsPanel({
               toolbar={
                 <button
                   type="button"
-                  className="btn-ghost text-red-400"
+                  className="btn-ghost text-status-danger-fg"
                   disabled={remove.isPending}
                   onClick={removeSelectedEpisode}
                 >

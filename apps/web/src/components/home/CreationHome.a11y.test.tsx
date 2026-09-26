@@ -212,13 +212,12 @@ describe("CreationHome a11y: creationHome.css contracts (D-010/D-011)", () => {
   it("declares 44px touch targets for the new controls", () => {
     const count = (cssSource.match(/min-height: 44px/g) ?? []).length;
     expect(count).toBeGreaterThanOrEqual(12);
-    // 2026-09-24 flat controls: the visible pill is 30–36px, an invisible
-    // pseudo layer keeps each composer target 44px tall.
-    const hitLayer = /(\.gc-pill::after[\s\S]*?)\{([^}]*)\}/.exec(cssSource);
-    expect(hitLayer?.[1]).toContain(".gc-route::after");
-    expect(hitLayer?.[1]).toContain(".gc-choice::after");
-    expect(hitLayer?.[1]).toContain(".generation-composer-submit::after");
-    expect(hitLayer?.[2]).toContain("min-height: 44px");
+    // 20260925 重设计：spec 触发器与提交按钮本身即 44px（min-height 直接声明），
+    // 不再走 2026-09-24 的 ::after 隐形热区层（gc-pill/gc-route 随 pill 行移除）。
+    const triggerRule = cssSource.match(/\.generation-composer-trigger\s*{([^}]*)}/s)?.[1] ?? "";
+    const submitRule = cssSource.match(/\.generation-composer-submit\s*{([^}]*)}/s)?.[1] ?? "";
+    expect(triggerRule).toContain("min-height: 44px");
+    expect(submitRule).toContain("min-height: 44px");
   });
 
   it("keeps the reduced-motion block for animated drawers", () => {

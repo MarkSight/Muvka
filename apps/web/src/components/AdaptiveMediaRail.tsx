@@ -29,7 +29,7 @@ export function AdaptiveMediaRail({
 
   return (
     <div
-      className="asset-preview-rail shrink-0 self-start overflow-hidden"
+      className="asset-preview-rail shrink-0 self-start overflow-hidden rounded-lg"
       style={assetPreviewRailStyle(displayRatio)}
     >
       <MediaPreview
@@ -39,6 +39,9 @@ export function AdaptiveMediaRail({
         ratio={displayRatio}
         state={state}
         alt={alt}
+        // §7.3 F2: the asset card's frame lives inside a `container` card, so
+        // it carries the registered inner 8px radius (the default).
+        frame="card"
         className="h-auto w-full"
         onClick={onClick}
         onNaturalSize={(width, height) => setActualRatio(`${width}:${height}`)}

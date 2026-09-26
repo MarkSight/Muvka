@@ -42,7 +42,7 @@ interface VideoRecipeOverrides {
 }
 
 // Text-only H3 drafts run on the dedicated Config A text-to-video workflow.
-const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-t2v:cwf_cb93f437dc5fd310";
+const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-t2v:cwf_9dd4d011930123fe";
 
 /**
  * 768P is the local ComfyUI MiniMax H3 Config A deployment's resolution, and

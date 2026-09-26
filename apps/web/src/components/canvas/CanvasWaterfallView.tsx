@@ -240,7 +240,7 @@ export function CanvasWaterfallView({
   if (totalItemCount === 0) {
     return (
       <div className="flex h-full w-full items-center justify-center">
-        <p className="px-6 text-center text-sm text-zinc-500">{t.canvasEmpty}</p>
+        <p className="px-6 text-center text-14 text-fg-subtle">{t.canvasEmpty}</p>
       </div>
     );
   }
@@ -248,9 +248,9 @@ export function CanvasWaterfallView({
   if (groups.length === 0) {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-2">
-        <p className="px-6 text-center text-sm text-zinc-500">{t.canvasNoMatchingCards}</p>
+        <p className="px-6 text-center text-14 text-fg-subtle">{t.canvasNoMatchingCards}</p>
         {hasActiveFilter && (
-          <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={onClearFilters}>
+          <button type="button" className="btn-ghost btn-sm" onClick={onClearFilters}>
             {t.canvasClearFilters}
           </button>
         )}
@@ -287,7 +287,7 @@ export function CanvasWaterfallView({
                   y1={from.y}
                   x2={to.x}
                   y2={to.y}
-                  className={isHighlighted ? "stroke-accent" : "stroke-zinc-600"}
+                  className={isHighlighted ? "stroke-accent" : "stroke-line-strong"}
                   strokeOpacity={isHighlighted ? 0.9 : EDGE_DIM_OPACITY}
                   strokeWidth={1.5}
                 />
@@ -304,7 +304,7 @@ export function CanvasWaterfallView({
             >
               <div
                 data-testid="canvas-waterfall-section-header"
-                className="sticky top-0 z-10 bg-panel/95 px-2 py-1.5 text-xs font-medium text-zinc-300 backdrop-blur-sm"
+                className="sticky top-0 z-10 bg-panel/95 px-2 py-1.5 text-12 font-medium text-fg-muted backdrop-blur-sm"
                 style={{ height: SECTION_HEADER_HEIGHT }}
               >
                 {sceneLabel(section.key, t.canvasUngroupedScene)}

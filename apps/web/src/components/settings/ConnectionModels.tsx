@@ -132,12 +132,12 @@ export function ConnectionModels({
           return (
             <span
               key={model.modelName}
-              className="chip flex items-center gap-1 bg-zinc-800 text-zinc-400"
+              className="chip flex items-center gap-1 bg-chip text-fg-muted"
             >
               {modelDisplayName(model.modelName, model.name, t)}
               {model.source === "remote" && <span title="remote">·</span>}
               {price?.creditsPerUnit != null ? (
-                <span className="text-emerald-400">
+                <span className="text-status-success-fg">
                   {price.creditsPerUnit}{" "}
                   {commerceText(locale, "creditsPerUnit").replace("{unit}", price.unit ?? kind)}
                 </span>
@@ -146,7 +146,7 @@ export function ConnectionModels({
               )}
               <button
                 type="button"
-                className="btn-ghost h-5 px-1 text-[10px]"
+                className="btn-ghost btn-xs"
                 disabled={setDefault.isPending}
                 onClick={() => setDefault.mutate({ providerId, modelName: model.modelName })}
               >
@@ -156,7 +156,7 @@ export function ConnectionModels({
           );
         })}
         {(visibleModels?.models ?? []).length === 0 && !models.isError && (
-          <span className="chip bg-zinc-800 text-zinc-400">{commerceText(locale, "unpriced")}</span>
+          <span className="chip bg-chip text-fg-muted">{commerceText(locale, "unpriced")}</span>
         )}
       </div>
     </div>

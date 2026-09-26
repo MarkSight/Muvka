@@ -84,7 +84,7 @@ function CardTrackAspectBadge({ aspect, source }: { aspect: string; source: Trac
       data-testid="track-aspect-badge"
       data-aspect-source={source}
       data-aspect-lookup-depth={depth}
-      className="chip shrink-0 bg-surface px-1 py-0 text-[10px] text-zinc-300"
+      className="chip shrink-0 bg-surface px-1 py-0 text-10 text-fg-muted"
       title={interpolateMessage(t.canvasAspectBadgeTitle, { depth })}
     >
       {aspect} · {t[TRACK_ASPECT_SOURCE_LABEL[source]]} · {depth}
@@ -93,11 +93,16 @@ function CardTrackAspectBadge({ aspect, source }: { aspect: string; source: Trac
   );
 }
 
+/*
+ * §5.7 / §2.4：选中 = accent 描边 + accent-soft 底；关联高亮用登记语义色
+ * （上游 = awaiting 青，下游 = success 绿），不再使用 sky/emerald 原色。
+ * 描边类保持与迁移前同构，测试断言的 border-accent 语义不变。
+ */
 const HIGHLIGHT_BORDER: Record<CanvasCardHighlight, string> = {
-  none: "border-edge",
-  focus: "border-accent ring-1 ring-accent",
-  upstream: "border-sky-400 ring-1 ring-sky-400/60",
-  downstream: "border-emerald-400 ring-1 ring-emerald-400/60",
+  none: "border-line",
+  focus: "border-accent bg-accent-soft ring-1 ring-accent",
+  upstream: "border-status-awaiting-border ring-1 ring-status-awaiting-border",
+  downstream: "border-status-success-border ring-1 ring-status-success-border",
 };
 
 export function CanvasCard({
@@ -125,7 +130,7 @@ export function CanvasCard({
       data-testid="canvas-card"
       data-canvas-card={item.id}
       data-highlight={effectiveHighlight}
-      className={`group relative select-none rounded-md border result-surface result-structured shadow-sm ${HIGHLIGHT_BORDER[effectiveHighlight]}`}
+      className={`group relative select-none rounded-xl border result-surface result-structured ${HIGHLIGHT_BORDER[effectiveHighlight]}`}
       style={{ width }}
       onClick={(event) =>
         onSelect({ shiftKey: event.shiftKey, metaKey: event.metaKey, ctrlKey: event.ctrlKey })
@@ -143,9 +148,9 @@ export function CanvasCard({
       <div className="flex items-center gap-1 px-2 py-1">
         <span className={["h-2 w-2 shrink-0 rounded-full", nodeKindColor(item.kind)].join(" ")} />
         {item.index && (
-          <span className="shrink-0 font-mono text-[10px] text-zinc-500">{item.index}</span>
+          <span className="shrink-0 font-mono text-10 text-fg-subtle">{item.index}</span>
         )}
-        <span className="flex-1 truncate text-xs font-medium text-white" title={item.title}>
+        <span className="flex-1 truncate text-12 font-medium text-fg-heading" title={item.title}>
           {item.title}
         </span>
         {item.trackAspect && (
@@ -154,7 +159,7 @@ export function CanvasCard({
         {(item.reuseCount ?? 0) >= 2 && (
           <span
             data-testid="canvas-card-reuse-badge"
-            className="chip shrink-0 bg-amber-900 px-1 py-0 text-[10px] text-amber-300"
+            className="chip shrink-0 bg-status-warning-soft px-1 py-0 text-10 text-status-warning-fg"
             title={t.canvasReusedInScenes.replace("{count}", String(item.reuseCount))}
           >
             {t.canvasReusedInScenes.replace("{count}", String(item.reuseCount))}
@@ -171,6 +176,8 @@ export function CanvasCard({
           if (item.media.src) onOpenLightbox();
         }}
       >
+        {/* §7.3 F2 卡片档：唯一画框 owner 是 MediaPreview，外层不另套 aspect-ratio。
+            卡内画框用 inner 8（§5.1「12 的容器里放 8 的媒体画框」）。 */}
         <MediaPreview
           projectId={projectId}
           src={item.media.src}
@@ -178,7 +185,8 @@ export function CanvasCard({
           ratio={item.previewRatio}
           state={item.state}
           alt={item.title}
-          className="w-full rounded-none border-x-0"
+          frame="card"
+          className="w-full"
           onNaturalSize={onNaturalSize}
         />
         {/* secondary actions: hover/selected only, absolutely positioned so they
@@ -191,7 +199,7 @@ export function CanvasCard({
         >
           <button
             type="button"
-            className="btn-ghost bg-panel/90 p-1"
+            className="btn-ghost btn-xs bg-panel/90"
             title={t.previewLabel}
             aria-label={t.previewLabel}
             disabled={!item.media.src}
@@ -204,7 +212,7 @@ export function CanvasCard({
           </button>
           <button
             type="button"
-            className="btn-ghost bg-panel/90 p-1"
+            className="btn-ghost btn-xs bg-panel/90"
             title={t.generatePrompt}
             aria-label={t.generatePrompt}
             onClick={(event) => {
@@ -216,7 +224,7 @@ export function CanvasCard({
           </button>
           <button
             type="button"
-            className="btn-ghost bg-panel/90 p-1"
+            className="btn-ghost btn-xs bg-panel/90"
             title={t.canvasConnectTo}
             aria-label={t.canvasConnectTo}
             onClick={(event) => {
@@ -228,7 +236,7 @@ export function CanvasCard({
           </button>
           <button
             type="button"
-            className="btn-ghost bg-panel/90 p-1 text-red-400"
+            className="btn-ghost btn-xs bg-panel/90 text-status-danger-fg"
             title={t.delete}
             aria-label={t.delete}
             onClick={(event) => {
@@ -245,7 +253,7 @@ export function CanvasCard({
       <div className="px-2 py-1">
         <button
           type="button"
-          className="btn-ghost w-full justify-center px-1 py-1 text-[11px]"
+          className="btn-ghost btn-xs w-full justify-center"
           disabled={primary.disabled}
           onClick={(event) => {
             event.stopPropagation();

@@ -745,7 +745,33 @@ export interface GenerationRequestSummaryDto {
   createdAt: number;
   parentRequestId: string | null;
   operation: string | null;
+  /**
+   * The recipe's frozen `output.video.aspect` / `output.image.aspect`
+   * (2026-09-25) — `null` for a legacy/malformed stored recipe or a video's
+   * `"adaptive"` choice (no fixed shape promised). The one aspect signal
+   * available BEFORE any output has pixel dimensions, so an in-progress
+   * candidate's placeholder can match the requested orientation instead of
+   * defaulting to portrait regardless of what was actually asked for.
+   */
+  aspect: string | null;
   outputs: GenerationRequestOutputDto[];
+}
+
+/** Reads the frozen aspect off a stored recipe row; never throws on bad JSON. */
+function aspectFromStoredRecipe(recipe: unknown): string | null {
+  if (!recipe || typeof recipe !== "object") return null;
+  const output = (recipe as { output?: unknown }).output;
+  if (!output || typeof output !== "object") return null;
+  const modality = (recipe as { modality?: unknown }).modality;
+  const branch =
+    modality === "image"
+      ? (output as { image?: unknown }).image
+      : modality === "video"
+        ? (output as { video?: unknown }).video
+        : null;
+  if (!branch || typeof branch !== "object") return null;
+  const aspect = (branch as { aspect?: unknown }).aspect;
+  return typeof aspect === "string" && aspect !== "adaptive" ? aspect : null;
 }
 
 export interface GenerationRequestListPage {
@@ -831,6 +857,7 @@ export function listGenerationRequestsForThread(
       createdAt: generationRequests.createdAt,
       parentRequestId: generationRequests.parentRequestId,
       operation: generationRequests.operation,
+      recipe: generationRequests.recipe,
     })
     .from(generationRequests)
     .where(and(...conditions))
@@ -846,10 +873,14 @@ export function listGenerationRequestsForThread(
     db,
     pageRows.map((row) => row.id),
   );
-  const page: GenerationRequestSummaryDto[] = pageRows.map((row) => ({
-    ...row,
-    outputs: outputs.get(row.id) ?? [],
-  }));
+  const page: GenerationRequestSummaryDto[] = pageRows.map((row) => {
+    const { recipe, ...rest } = row;
+    return {
+      ...rest,
+      aspect: aspectFromStoredRecipe(recipe),
+      outputs: outputs.get(row.id) ?? [],
+    };
+  });
   const last = page[page.length - 1];
   return {
     ok: true,
@@ -950,6 +981,7 @@ export function listPrivateGenerationRecords(
       operation: generationRequests.operation,
       threadId: generationRequests.threadId,
       threadTitle: creationThreads.title,
+      recipe: generationRequests.recipe,
     })
     .from(generationRequests)
     .innerJoin(creationThreads, eq(creationThreads.id, generationRequests.threadId))
@@ -963,10 +995,14 @@ export function listPrivateGenerationRecords(
     db,
     pageRows.map((row) => row.id),
   );
-  const items: GenerationRecordDto[] = pageRows.map((row) => ({
-    ...row,
-    outputs: outputs.get(row.id) ?? [],
-  }));
+  const items: GenerationRecordDto[] = pageRows.map((row) => {
+    const { recipe, ...rest } = row;
+    return {
+      ...rest,
+      aspect: aspectFromStoredRecipe(recipe),
+      outputs: outputs.get(row.id) ?? [],
+    };
+  });
   const last = items[items.length - 1];
   return {
     ok: true,

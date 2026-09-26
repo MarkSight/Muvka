@@ -26,14 +26,14 @@ export function KeyframeEditor({
     onChange([...keyframes, { sourceKind: "asset", sourceId: "", holdSec: 1, segmentNote: "" }]);
   return (
     <section className="space-y-2" data-testid="keyframe-editor">
-      <h3 className="text-xs font-medium text-zinc-300">{t.keyframes}</h3>
+      <h3 className="text-xs font-medium text-fg-muted">{t.keyframes}</h3>
       {!modelSupportsMultiKeyframe && (
-        <p className="text-xs text-amber-400">{t.modelDoesNotSupportKeyframes}</p>
+        <p className="text-xs text-status-warning-fg">{t.modelDoesNotSupportKeyframes}</p>
       )}
       <div className="space-y-2">
         {keyframes.map((frame, index) => (
           <div
-            className="grid gap-2 rounded border border-edge p-2 sm:grid-cols-[8rem_1fr_5rem]"
+            className="grid gap-2 rounded-lg border border-line p-2 sm:grid-cols-[8rem_1fr_5rem]"
             key={`${frame.sourceId}-${index}`}
           >
             <select
@@ -79,7 +79,7 @@ export function KeyframeEditor({
                 }
               />
             </div>
-            <label className="text-[11px] text-zinc-500">
+            <label className="text-11 text-fg-subtle">
               {t.holdDuration}
               <input
                 className="input mt-1 w-full"
@@ -107,7 +107,7 @@ export function KeyframeEditor({
       <div className="flex gap-2">
         <button
           type="button"
-          className="btn-ghost px-2 py-1 text-xs"
+          className="btn-ghost btn-xs"
           disabled={keyframes.length >= 10}
           onClick={add}
         >
@@ -115,7 +115,7 @@ export function KeyframeEditor({
         </button>
         <button
           type="button"
-          className="btn px-2 py-1 text-xs"
+          className="btn btn-xs"
           disabled={keyframes.length < 2 || keyframes.length > 10}
           onClick={onSave}
         >

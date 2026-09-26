@@ -69,15 +69,15 @@ export function ClassifiedConnections() {
     // Loading skeleton — never a blank panel (D-009).
     return (
       <div className="space-y-3">
-        <div className="h-9 w-64 animate-pulse rounded bg-surface/60" />
-        <div className="h-24 animate-pulse rounded-md border border-edge bg-surface/40" />
+        <div className="h-9 w-64 animate-pulse rounded-lg bg-surface/60" />
+        <div className="h-24 animate-pulse rounded-xl border border-edge bg-surface/40" />
       </div>
     );
   }
   if (query.isError) {
     return (
       <div className="space-y-2">
-        <p className="text-sm text-red-400">{t.connectionsLoadFailed}</p>
+        <p className="text-sm text-status-danger-fg">{t.connectionsLoadFailed}</p>
         <button type="button" className="btn-ghost" onClick={() => void query.refetch()}>
           {t.connectionsRetry}
         </button>
@@ -87,9 +87,7 @@ export function ClassifiedConnections() {
 
   return (
     <div className="space-y-3">
-      <h2 className="text-base font-semibold text-white">
-        {commerceText(locale, "apiConnections")}
-      </h2>
+      <h2 className="text-base font-medium text-white">{commerceText(locale, "apiConnections")}</h2>
       <p className="text-xs text-zinc-500">{t.connectionsScopeHint}</p>
 
       {/* Four equal-weight category tabs (D-001). */}
@@ -124,8 +122,8 @@ export function ClassifiedConnections() {
       {kind === "tts" && <p className="text-xs text-zinc-500">{t.connectionsTabHint}</p>}
 
       <div className="flex flex-wrap items-center gap-2">
-        <label className="flex min-w-52 flex-1 items-center gap-2 rounded-md border border-edge bg-surface/40 px-2">
-          <Search size={13} className="shrink-0 text-zinc-500" aria-hidden="true" />
+        <label className="flex min-w-52 flex-1 items-center gap-2 rounded-full border border-line bg-panel px-2">
+          <Search size={13} className="shrink-0 text-fg-subtle" aria-hidden="true" />
           <input
             className="w-full bg-transparent py-1.5 text-sm text-zinc-200 outline-none"
             placeholder={t.connectionsSearchPlaceholder}
@@ -149,7 +147,7 @@ export function ClassifiedConnections() {
       </div>
 
       {visible.length === 0 && (
-        <p className="rounded-md border border-dashed border-edge px-3 py-6 text-center text-sm text-zinc-500">
+        <p className="rounded-xl border border-dashed border-line px-3 py-6 text-center text-sm text-zinc-500">
           {filtered ? t.connectionsSearchEmpty : t.connectionsEmptyKind}
         </p>
       )}
@@ -314,7 +312,7 @@ function ConnectionCardRow({
   };
 
   return (
-    <div className="rounded-md border border-edge">
+    <div className="rounded-xl border border-line">
       <div className="flex w-full items-center gap-3 px-3 py-2">
         {/* The enable switch is a property of the connection — it lives in the
             row header before the name and saves immediately on toggle. The
@@ -342,7 +340,7 @@ function ConnectionCardRow({
         {card.origin === "personal" && (
           <button
             type="button"
-            className="btn-ghost h-7 shrink-0 px-1.5 text-red-400 hover:text-red-300"
+            className="btn-ghost btn-xs shrink-0 text-status-danger-fg"
             title={t.connectionsDelete}
             aria-label={t.connectionsDelete}
             disabled={remove.isPending}
@@ -355,14 +353,16 @@ function ConnectionCardRow({
         {/* Three independent state labels, always textual. */}
         <span
           className={`chip shrink-0 ${
-            card.configured ? "bg-emerald-900 text-emerald-300" : "bg-zinc-800 text-zinc-400"
+            card.configured
+              ? "bg-status-success-soft text-status-success-fg"
+              : "bg-chip text-fg-muted"
           }`}
         >
           {card.configured ? t.connectionsStatusConfigured : t.connectionsStatusNotConfigured}
         </span>
         <span
           className={`chip shrink-0 ${
-            card.enabled ? "bg-emerald-900 text-emerald-300" : "bg-zinc-800 text-zinc-400"
+            card.enabled ? "bg-status-success-soft text-status-success-fg" : "bg-chip text-fg-muted"
           }`}
         >
           {card.enabled ? t.enabled : t.notEnabledLabel}
@@ -370,10 +370,10 @@ function ConnectionCardRow({
         <span
           className={`chip shrink-0 ${
             card.testOk === null
-              ? "bg-zinc-800 text-zinc-400"
+              ? "bg-chip text-fg-muted"
               : card.testOk
-                ? "bg-emerald-900 text-emerald-300"
-                : "bg-red-900 text-red-300"
+                ? "bg-status-success-soft text-status-success-fg"
+                : "bg-status-danger-soft text-status-danger-fg"
           }`}
         >
           {card.testOk === null
@@ -386,7 +386,7 @@ function ConnectionCardRow({
         {/* The declared-model count used to sit here ("2 个文本模型" / "待添加模型").
             It duplicated information the expanded panel already shows as a real
             model list, so the row now ends at the three state labels. */}
-        <button type="button" className="btn-ghost h-7 px-2 text-xs" onClick={onToggle}>
+        <button type="button" className="btn-ghost btn-xs" onClick={onToggle}>
           {t.connectionsManage}
         </button>
       </div>
@@ -410,7 +410,7 @@ function ConnectionCardRow({
                     {card.configured && (
                       <button
                         type="button"
-                        className="btn-ghost h-8 px-2.5 text-xs"
+                        className="btn-ghost btn-sm px-2.5"
                         disabled={test.isPending || credentialsDirty}
                         title={credentialsDirty ? t.connectionsSaveFirst : undefined}
                         onClick={() => test.mutate()}
@@ -426,7 +426,7 @@ function ConnectionCardRow({
                     {card.configured && card.origin === "builtin" ? (
                       <button
                         type="button"
-                        className="btn-ghost h-8 px-2.5 text-xs"
+                        className="btn-ghost btn-sm px-2.5"
                         title={commerceText(locale, "discoverModels")}
                         disabled={pullingModels || !card.capabilities.includes(kind)}
                         onClick={() => setAutoFetchKey((key) => key + 1)}
@@ -445,20 +445,22 @@ function ConnectionCardRow({
                   off 未测试. It probes the SAVED version, so unsaved edits
                   block it with a reason rather than a stale verdict. */}
             {!card.configured && card.inputs.length === 0 && card.origin === "personal" && (
-              <p className="rounded-md border border-dashed border-edge px-3 py-2 text-xs text-zinc-500">
+              <p className="rounded-lg border border-dashed border-line px-3 py-2 text-xs text-zinc-500">
                 {t.connectionsStatusNotConfigured}
               </p>
             )}
-            {credentialsDirty && <p className="text-xs text-amber-300">{t.connectionsSaveFirst}</p>}
+            {credentialsDirty && (
+              <p className="text-xs text-status-warning-fg">{t.connectionsSaveFirst}</p>
+            )}
 
             {test.data && (
               <p
-                className={`rounded-md border px-2.5 py-1.5 text-xs ${
+                className={`rounded-lg border px-2.5 py-1.5 text-xs ${
                   test.data.status.state === "connected"
-                    ? "border-emerald-900 bg-emerald-950/40 text-emerald-300"
+                    ? "border-status-success-border bg-status-success-soft text-status-success-fg"
                     : test.data.status.state === "disconnected"
-                      ? "border-red-900 bg-red-950/40 text-red-400"
-                      : "border-edge text-zinc-500"
+                      ? "border-status-danger-border bg-status-danger-soft text-status-danger-fg"
+                      : "border-line text-zinc-500"
                 }`}
               >
                 {test.data.status.state === "connected"
@@ -470,7 +472,7 @@ function ConnectionCardRow({
               </p>
             )}
             {test.isError && (
-              <p className="rounded-md border border-red-900 bg-red-950/40 px-2.5 py-1.5 text-xs text-red-400">
+              <p className="rounded-lg border border-status-danger-border bg-status-danger-soft px-2.5 py-1.5 text-xs text-status-danger-fg">
                 {t.connectionsTestFailed}
                 {test.error instanceof Error && test.error.message
                   ? ` · ${test.error.message}`
@@ -494,7 +496,7 @@ function ConnectionCardRow({
                   <PersonalConnectionModels card={card} kind={kind} />
                 ) : (
                   <>
-                    <h4 className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+                    <h4 className="text-11 font-medium uppercase tracking-wide text-zinc-500">
                       {t.connectionsStepModels}
                     </h4>
                     <ConnectionModels
@@ -512,12 +514,12 @@ function ConnectionCardRow({
                 reports failures — a blocked delete (409) opened the panel to
                 show WHY via the reference summary below. */}
             {(save.isError || remove.isError) && (
-              <div className="flex flex-wrap items-center gap-2 border-t border-edge pt-3">
+              <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
                 {save.isError && (
-                  <p className="text-xs text-red-400">{t.connectionsSaveKeepDraft}</p>
+                  <p className="text-xs text-status-danger-fg">{t.connectionsSaveKeepDraft}</p>
                 )}
                 {remove.isError && (
-                  <div className="space-y-1 text-xs text-amber-300">
+                  <div className="space-y-1 text-xs text-status-warning-fg">
                     <span>{t.connectionsDeleteBlocked}</span>
                     {blockedBy.length > 0 && (
                       <ul className="list-disc space-y-0.5 pl-4 text-zinc-400">
@@ -649,10 +651,10 @@ function ConnectionCredentialsForm({
         </button>
         {trailing}
         {save.isSuccess && (
-          <output className="text-xs text-emerald-300">{t.connectionsSaved}</output>
+          <output className="text-xs text-status-success-fg">{t.connectionsSaved}</output>
         )}
         {save.isError && (
-          <span className="text-xs text-red-400">{t.connectionsCredentialsFailed}</span>
+          <span className="text-xs text-status-danger-fg">{t.connectionsCredentialsFailed}</span>
         )}
       </div>
     </div>
@@ -772,7 +774,7 @@ function AddConnectionDrawer({
       {/* Clicking the dimmed backdrop closes, same as the other settings modals. */}
       <button
         type="button"
-        className="absolute inset-0 h-full w-full bg-black/60"
+        className="absolute inset-0 h-full w-full bg-media-scrim"
         onClick={onClose}
         aria-label={t.connectionsCancel}
       />
@@ -784,13 +786,13 @@ function AddConnectionDrawer({
       <dialog
         open
         aria-label={t.connectionsDrawerTitle}
-        className="panel relative z-10 m-0 flex max-h-[90vh] w-full max-w-md flex-col overflow-y-auto p-4 text-zinc-200 shadow-2xl"
+        className="panel relative z-10 m-0 flex max-h-[90vh] w-full max-w-md flex-col overflow-y-auto p-4 text-zinc-200 shadow-modal"
         onCancel={(event) => {
           event.preventDefault();
           onClose();
         }}
       >
-        <h3 className="mb-3 text-sm font-semibold text-white">{t.connectionsDrawerTitle}</h3>
+        <h3 className="mb-3 text-sm font-medium text-white">{t.connectionsDrawerTitle}</h3>
 
         <div className="space-y-3">
           <label className="block space-y-1">
@@ -848,7 +850,7 @@ function AddConnectionDrawer({
               <span className="text-xs text-zinc-500">{t.connectionsStepModels}</span>
               <button
                 type="button"
-                className="btn-ghost h-7 px-2 text-xs"
+                className="btn-ghost btn-xs"
                 onClick={() =>
                   setModelRows((rows) => [...rows, { id: nextRowId.current++, value: "" }])
                 }
@@ -876,9 +878,9 @@ function AddConnectionDrawer({
             ))}
           </div>
 
-          {error && <p className="text-xs text-red-400">{error}</p>}
+          {error && <p className="text-xs text-status-danger-fg">{error}</p>}
 
-          <div className="flex items-center justify-end gap-2 border-t border-edge pt-3">
+          <div className="flex items-center justify-end gap-2 border-t border-line pt-3">
             <button type="button" className="btn-ghost" onClick={onClose}>
               {t.connectionsCancel}
             </button>
@@ -930,7 +932,7 @@ function AddConnectionDrawer({
           <p
             key={toast.key}
             role="alert"
-            className="validation-toast max-w-sm rounded-md border border-red-400/70 bg-red-600/95 px-4 py-3 text-sm text-white shadow-2xl"
+            className="validation-toast max-w-sm rounded-xl border border-status-danger-border bg-status-destructive px-4 py-3 text-sm text-white shadow-menu"
           >
             {toast.message}
           </p>

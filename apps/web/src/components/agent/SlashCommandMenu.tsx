@@ -15,7 +15,7 @@ export function SlashCommandMenu({
   if (commands.length === 0) return null;
   return (
     <div
-      className="absolute bottom-full left-2 right-2 z-10 mb-1 rounded border border-edge bg-panel p-1 shadow-lg"
+      className="panel-popover absolute bottom-full left-2 right-2 z-menu mb-1 p-1.5"
       aria-label={t.slashCommand}
       data-command-menu
     >
@@ -23,7 +23,7 @@ export function SlashCommandMenu({
         <button
           key={command.id}
           type="button"
-          className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent/20"
+          className="block w-full rounded-lg px-2.5 py-1 text-left text-13 text-fg hover:bg-hover-panel"
           onClick={() => onSelect(command)}
         >
           /{command.id}

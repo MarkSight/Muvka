@@ -77,7 +77,7 @@ export function TrackReferenceMentionChips({
         return (
           <span
             key={`${ref.sourceKind}:${ref.sourceId}:${ref.role}:${ref.order}`}
-            className="chip bg-zinc-800/80 text-zinc-400"
+            className="chip rounded-keycap bg-zinc-800/80 text-zinc-400"
             title={title}
           >
             {role}{" "}
@@ -86,7 +86,7 @@ export function TrackReferenceMentionChips({
             ) : (
               display.label
             )}
-            {warning && <span className="ml-1 text-amber-300">{warning}</span>}
+            {warning && <span className="ml-1 text-status-warning-fg">{warning}</span>}
           </span>
         );
       })}

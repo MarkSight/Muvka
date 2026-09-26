@@ -32,14 +32,14 @@ export function MentionParseFeedback({
   return (
     <div className="flex flex-wrap items-center gap-2 px-1 text-xs">
       {problemCount > 0 && (
-        <span className="chip bg-red-500/15 text-red-300">
+        <span className="chip bg-status-danger-soft text-status-danger-fg">
           {t.mentionNUnrecognized.replace("{count}", String(problemCount))}
         </span>
       )}
       {unresolved.map((token) => (
         <span
           key={`u-${token}`}
-          className="chip bg-red-500/15 text-red-300"
+          className="chip bg-status-danger-soft text-status-danger-fg"
           title={t.mentionUnresolved}
         >
           @{token}
@@ -49,7 +49,7 @@ export function MentionParseFeedback({
         <button
           key={`m-${token}`}
           type="button"
-          className="chip bg-amber-400/10 text-amber-300 hover:bg-amber-400/20"
+          className="chip bg-status-warning-soft text-status-warning-fg hover:bg-status-warning-border"
           title={t.mentionLooksLikeMissed}
           onClick={() => onTurnIntoMention?.(token)}
         >

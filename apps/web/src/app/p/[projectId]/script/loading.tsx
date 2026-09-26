@@ -7,9 +7,9 @@ export default function ScriptLoading() {
   const { t } = useI18n();
   return (
     <div className="space-y-6">
-      <h1 className="text-lg font-semibold text-white">{t.script}</h1>
+      <h1 className="text-18 font-medium text-fg-heading">{t.script}</h1>
       <div className="space-y-3">
-        <div className="flex items-center gap-1 border-b border-edge">
+        <div className="flex items-center gap-1 border-b border-line">
           {[t.skeleton, t.strategy, t.episodeScripts].map((label, index) => (
             <span key={label} className={`tab ${index === 0 ? "tab-active" : ""}`}>
               {label}

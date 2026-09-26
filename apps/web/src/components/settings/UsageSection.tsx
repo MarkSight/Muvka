@@ -41,7 +41,7 @@ export function UsageSection({ projectId }: { projectId: string }) {
   const isAdmin = me.data?.user?.role === "admin";
   return (
     <div className="space-y-6">
-      <h2 className="text-base font-semibold text-white">{t.usage}</h2>
+      <h2 className="text-base font-medium text-white">{t.usage}</h2>
       <UsageScope
         title={t.usageProject}
         url={`/api/usage?projectId=${projectId}&days=90`}
@@ -97,9 +97,9 @@ function UsageScope({
 
       <div className="grid grid-cols-4 gap-2">
         {stats.map((stat) => (
-          <div key={stat.label} className="rounded-md border border-edge bg-surface/40 px-3 py-2">
-            <p className="text-[10px] uppercase tracking-wide text-zinc-500">{stat.label}</p>
-            <p className="text-sm font-semibold text-white">{stat.value}</p>
+          <div key={stat.label} className="rounded-xl border border-line bg-panel px-3 py-2">
+            <p className="text-10 uppercase tracking-wide text-zinc-500">{stat.label}</p>
+            <p className="text-sm font-semibold tabular-nums text-white">{stat.value}</p>
           </div>
         ))}
       </div>
@@ -143,14 +143,14 @@ function DotMatrix({ daily }: { daily: Summary["daily"] }) {
   };
 
   return (
-    <div className="rounded-md border border-edge bg-surface/40 p-3">
-      <p className="mb-2 text-[10px] uppercase tracking-wide text-zinc-500">{t.usageHistory}</p>
+    <div className="rounded-xl border border-line bg-panel p-3">
+      <p className="mb-2 text-10 uppercase tracking-wide text-zinc-500">{t.usageHistory}</p>
       <div className="grid grid-flow-col grid-rows-7 gap-[3px]" style={{ width: "fit-content" }}>
         {grid.map((d) => (
           <span
             key={d.day}
             title={`${d.day} — ${t.requests}: ${d.requests}, ${t.tokens}: ${formatTokens(d.tokens)}, ${t.estCost}: ${formatCost(d.costUsd)}`}
-            className={`h-[10px] w-[10px] rounded-[2px] ${level(d.tokens)}`}
+            className={`h-[10px] w-[10px] rounded-mark ${level(d.tokens)}`}
           />
         ))}
       </div>
@@ -168,7 +168,7 @@ function ServiceTable({ summary }: { summary: Summary }) {
   );
 
   return (
-    <div className="overflow-hidden rounded-md border border-edge">
+    <div className="overflow-hidden rounded-xl border border-line">
       <table className="w-full text-left text-xs">
         <thead className="bg-surface/60 text-zinc-500">
           <tr>
@@ -218,7 +218,7 @@ function ServiceRows({
         <td className="px-3 py-1.5 font-medium text-zinc-200">
           {label}
           {service.units > 0 && (
-            <span className="ml-1 text-[10px] text-zinc-500">
+            <span className="ml-1 text-10 text-zinc-500">
               {service.units} {service.unit ?? ""}
             </span>
           )}
@@ -230,7 +230,7 @@ function ServiceRows({
         <td className="px-3 py-1.5 text-zinc-300">
           {formatCost(service.costUsd)}
           {service.unknownCosts > 0 && (
-            <span className="ml-1 text-[10px] text-amber-400">
+            <span className="ml-1 text-10 text-status-warning-fg">
               +{service.unknownCosts} {commerceText(locale, "stateUnknown")}
             </span>
           )}
@@ -238,7 +238,7 @@ function ServiceRows({
       </tr>
       {models.map((m) => (
         <tr key={`${m.providerId}/${m.model}`}>
-          <td className="px-3 py-1.5 pl-6 font-mono text-[11px] text-zinc-500">
+          <td className="px-3 py-1.5 pl-6 font-mono text-11 text-zinc-500">
             {m.providerId} / {m.model}
           </td>
           <td className="px-3 py-1.5 text-zinc-500">{m.requests}</td>

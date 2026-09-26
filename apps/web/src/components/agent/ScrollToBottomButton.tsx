@@ -5,9 +5,18 @@ import React from "react";
 
 export function ScrollToBottomButton({ onClick }: { onClick: () => void }) {
   const { t } = useI18n();
+  const label = t.scrollToBottom;
   return (
-    <button type="button" className="btn-ghost text-xs" onClick={onClick} data-scroll-to-bottom>
-      {t.scrollToBottom}
+    <button
+      type="button"
+      // §5.2 icon button: a localized accessible name AND a visible tooltip.
+      title={label}
+      aria-label={label}
+      className="btn-ghost btn-xs shadow-menu"
+      onClick={onClick}
+      data-scroll-to-bottom
+    >
+      {label}
     </button>
   );
 }

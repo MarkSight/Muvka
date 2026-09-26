@@ -72,12 +72,12 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       // Default fallback UI
       return (
         <div className="flex min-h-[40vh] items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-lg border border-red-500/30 bg-panel p-6 shadow-xl">
+          <div className="w-full max-w-md rounded-xl border border-status-danger-border bg-panel p-6">
             <div className="mb-4 flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-red-500/10">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-status-danger-soft">
                 <svg
                   aria-hidden="true"
-                  className="h-5 w-5 text-red-400"
+                  className="h-5 w-5 text-status-danger-fg"
                   fill="none"
                   viewBox="0 0 24 24"
                   stroke="currentColor"
@@ -90,15 +90,15 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                   />
                 </svg>
               </div>
-              <h1 className="text-lg font-semibold text-white">{errorTitle}</h1>
+              <h1 className="text-18 font-medium text-fg-heading">{errorTitle}</h1>
             </div>
-            <p className="mb-4 text-sm text-zinc-400">{errorMessage}</p>
+            <p className="mb-4 text-14 text-fg-muted">{errorMessage}</p>
             {error.message && (
-              <details className="mb-4 rounded-md bg-black/20 px-3 py-2">
-                <summary className="cursor-pointer text-xs font-medium text-zinc-500 hover:text-zinc-300">
+              <details className="mb-4 rounded-lg bg-chip px-3 py-2">
+                <summary className="cursor-pointer text-12 font-medium text-fg-muted hover:text-fg">
                   {detailsLabel}
                 </summary>
-                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all text-xs text-red-300">
+                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all text-12 text-status-danger-fg">
                   {error.message}
                   {"\n"}
                   {error.stack}

@@ -157,7 +157,7 @@ function CandidateCard({
 }) {
   const editable = candidate.status === "provisional";
   return (
-    <article className="rounded-md border border-edge bg-panel/60 p-3">
+    <article className="rounded-xl border border-edge bg-panel/60 p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           {candidate.title ? (
@@ -188,7 +188,7 @@ function CandidateCard({
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
-            className="btn-ghost text-xs"
+            className="btn-ghost btn-xs"
             disabled={pending}
             onClick={() => onEdit(candidate)}
           >
@@ -196,7 +196,7 @@ function CandidateCard({
           </button>
           <button
             type="button"
-            className="btn text-xs"
+            className="btn btn-xs"
             disabled={pending}
             onClick={() => onConfirm(candidate.id)}
           >
@@ -204,7 +204,7 @@ function CandidateCard({
           </button>
           <button
             type="button"
-            className="btn-ghost text-xs text-red-300"
+            className="btn-ghost btn-xs text-status-danger-fg"
             disabled={pending}
             onClick={() => onReject(candidate.id)}
           >
@@ -301,7 +301,7 @@ export function DecisionLog({
 
   return (
     <section className="space-y-3" aria-label={labels.title}>
-      <h2 className="text-sm font-semibold text-white">{labels.title}</h2>
+      <h2 className="text-sm font-medium text-white">{labels.title}</h2>
       {decisions.isLoading ? (
         <div className="panel flex items-center gap-2 p-3 text-sm text-zinc-400">
           <Loader2 size={14} className="animate-spin" />
@@ -309,10 +309,10 @@ export function DecisionLog({
         </div>
       ) : null}
       {permissionDenied ? (
-        <div className="panel p-3 text-sm text-amber-200">{labels.permissionDenied}</div>
+        <div className="panel p-3 text-sm text-status-warning-fg">{labels.permissionDenied}</div>
       ) : null}
       {error && !permissionDenied && !conflict ? (
-        <div className="panel p-3 text-sm text-red-300">{labels.error}</div>
+        <div className="panel p-3 text-sm text-status-danger-fg">{labels.error}</div>
       ) : null}
       {showContent && editing ? (
         <form
@@ -341,12 +341,12 @@ export function DecisionLog({
             aria-label={labels.edit}
           />
           <div className="flex gap-2">
-            <button type="submit" className="btn text-xs" disabled={update.isPending}>
+            <button type="submit" className="btn btn-xs" disabled={update.isPending}>
               {labels.save}
             </button>
             <button
               type="button"
-              className="btn-ghost text-xs"
+              className="btn-ghost btn-xs"
               disabled={update.isPending}
               onClick={() => setEditing(null)}
             >
@@ -356,20 +356,23 @@ export function DecisionLog({
         </form>
       ) : null}
       {showContent && conflict ? (
-        <div className="panel space-y-3 border-amber-500/40 p-3">
-          <p className="text-sm text-amber-100">{labels.conflict}</p>
+        <div className="panel space-y-3 border-status-warning-border p-3">
+          <p className="text-sm text-status-warning-fg">{labels.conflict}</p>
           <p className="text-xs text-zinc-400">
             {labels.decisionKey}: <span className="font-mono">{conflict.decisionKey}</span>
           </p>
           {conflict.existing.map((decision) => (
-            <div key={decision.id} className="rounded border border-edge p-2 text-sm text-zinc-300">
+            <div
+              key={decision.id}
+              className="rounded-lg border border-edge p-2 text-sm text-zinc-300"
+            >
               {decision.title || decision.content}
             </div>
           ))}
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="btn-ghost text-xs"
+              className="btn-ghost btn-xs"
               disabled={update.isPending}
               onClick={() => {
                 setEditing(conflict.candidate);
@@ -380,7 +383,7 @@ export function DecisionLog({
             </button>
             <button
               type="button"
-              className="btn text-xs"
+              className="btn btn-xs"
               disabled={update.isPending}
               onClick={() =>
                 update.mutate({
@@ -438,7 +441,7 @@ export function DecisionLog({
             />
           ))}
           {decisions.data?.confirmed.map((decision) => (
-            <article key={decision.id} className="rounded-md border border-edge bg-panel/60 p-3">
+            <article key={decision.id} className="rounded-xl border border-edge bg-panel/60 p-3">
               <h3 className="text-sm font-medium text-white">{decision.title}</h3>
               <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-300">{decision.content}</p>
               {source(labels, decision.sourceSessionId, decision.sourceTurnId)}
