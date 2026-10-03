@@ -208,6 +208,55 @@ describe("video remote recovery", () => {
     rmSync(storageRoot, { recursive: true, force: true });
   });
 
+  // docs/fixlog/2026-09-30-audit-media-poll.md
+  it.each([503, 429, "network"] as const)(
+    "regression: 回收查询 %s 保留回执并退避，下一次 200 收回同一结果（2026-09-30）",
+    async (failure) => {
+      const db = makeDb();
+      const timestamp = now();
+      seedProject(db, timestamp);
+      seedTrack(db);
+      seedRecoverableCandidate(db);
+      let polls = 0;
+      const calls: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (input, init) => {
+          calls.push(`${init?.method ?? "GET"} ${input}`);
+          if (String(input) === "https://cdn.test/recovered.mp4")
+            return new Response(Buffer.from("mp4"));
+          if (++polls === 1) {
+            if (failure === "network") throw new TypeError("temporary disconnect");
+            return new Response("unavailable", { status: failure });
+          }
+          return Response.json({ status: "succeeded", url: "https://cdn.test/recovered.mp4" });
+        }),
+      );
+      const first = await recoverVideoRemoteResults(db, { nowMs: timestamp });
+      expect(first).toMatchObject({ pending: 1, failed: 0, recovered: 0 });
+      const pending = db
+        .select()
+        .from(videoCandidates)
+        .where(eq(videoCandidates.id, "cnd_recover"))
+        .get()!;
+      expect(pending).toMatchObject({
+        state: "remote_pending",
+        remoteJobId: "remote_1",
+        recoveryState: "pending",
+        filePath: null,
+      });
+      expect(pending.recoverAfter).toBeGreaterThan(timestamp);
+      const second = await recoverVideoRemoteResults(db, { nowMs: pending.recoverAfter! });
+      expect(second).toMatchObject({ recovered: 1, failed: 0 });
+      expect(
+        db.select().from(videoCandidates).where(eq(videoCandidates.id, "cnd_recover")).get(),
+      ).toMatchObject({ state: "succeeded", remoteJobId: "remote_1" });
+      expect(calls.every((call) => call.startsWith("GET"))).toBe(true);
+      expect(calls.filter((call) => call.includes("/tasks/remote_1"))).toHaveLength(2);
+      db.$client.close();
+    },
+  );
+
   it.each([
     'x" & echo AUDIT_MARKER & rem "',
     "storage/videos/existing.mp4",

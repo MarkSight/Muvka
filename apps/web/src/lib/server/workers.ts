@@ -78,6 +78,8 @@ import {
   worldbuilding,
 } from "@markartland/db";
 import {
+  AsyncJobGenerationFailedError,
+  AsyncJobPendingError,
   BUILTIN_PROVIDERS,
   type CompiledRequest,
   LTX_ARTIFACT_NEGATIVE,
@@ -88,6 +90,7 @@ import {
   createAsyncJobTransport,
   createTtsTransport,
   inputContractFromModel,
+  isAsyncJobSubmissionRejected,
   isVendorVideoTransport,
   mapCompiledVideoRequestToParams,
   matchVoice,
@@ -261,6 +264,10 @@ import {
   synopsisNeedsCompression,
 } from "./novelMemory";
 import { selectChapterEventsInStoryOrder } from "./novelOrdering";
+import {
+  claimProductionOperationSubmission,
+  clearRejectedProductionSubmission,
+} from "./operationRuns";
 import { providerPolicyFetch } from "./outboundPolicy";
 import { ownerDefaultModelSource } from "./personalModels";
 import {
@@ -311,8 +318,11 @@ import {
   discardVideoCandidate,
   failVideoCandidate,
   markVideoRemoteAwaitingRecovery,
+  markVideoRemoteSubmissionStarted,
   markVideoRemoteSubmitted,
+  markVideoRemoteUnknownReceipt,
   recordVideoLipsyncCandidate,
+  recoverVideoCandidateForTask,
   videoTrackInputFingerprint,
 } from "./videoRemoteRecovery";
 
@@ -534,11 +544,13 @@ export async function runProductionOperationTask(
       `production_operation_not_found: ${payload.operationKey} attempt ${payload.attempt}`,
     );
   }
+  if (operationRow.state === "succeeded") return;
 
   // D-006：带远端回执的操作说明 provider 已接受这次提交——在这里重跑会再付一次费。
   // 恢复要走回执（远端恢复或人工对账），绝不盲目重提。
   if (operationRow.remoteHandle && operationRow.state !== "succeeded") {
-    throw new Error(
+    throw new AsyncJobPendingError(
+      operationRow.remoteHandle,
       `remote_receipt_exists: operation ${payload.operationKey} attempt ${payload.attempt} was already accepted by the provider (${operationRow.remoteHandle}) — recover via the receipt instead of re-submitting`,
     );
   }
@@ -584,14 +596,35 @@ export async function runProductionOperationTask(
     servicesOverride ??
     buildProductionServices(db, operationRow.projectId, {
       signal,
+      onSubmitting: () => {
+        const claimed = claimProductionOperationSubmission(db, {
+          operationId: operationRow.id,
+          projectId: operationRow.projectId,
+          taskId: operationRow.taskId,
+        });
+        if (!claimed)
+          throw new AsyncJobPendingError(
+            operationRow.id,
+            "remote_receipt_exists: submission was already started or operation is terminal",
+          );
+      },
+      onSubmissionRejected: () => {
+        clearRejectedProductionSubmission(db, {
+          operationId: operationRow.id,
+          projectId: operationRow.projectId,
+          taskId: operationRow.taskId,
+        });
+      },
       onSubmitted: (remoteHandle) => {
-        recordProductionOperationReceipt(db, {
+        const recorded = recordProductionOperationReceipt(db, {
           runId: operationRow.runId,
           projectId: operationRow.projectId,
           operationKey: operationRow.operationKey,
           attempt: operationRow.attempt,
           remoteHandle,
         });
+        if (!recorded)
+          throw new AsyncJobPendingError(remoteHandle, "Remote receipt persistence failed");
       },
     });
 
@@ -611,6 +644,16 @@ export async function runProductionOperationTask(
   const result = await executeProductionOperation(operationRecord, services);
 
   if (!result.ok) {
+    const receipt = db
+      .select({ remoteHandle: productionOperations.remoteHandle })
+      .from(productionOperations)
+      .where(eq(productionOperations.id, operationRow.id))
+      .get();
+    if (receipt?.remoteHandle)
+      throw new AsyncJobPendingError(
+        receipt.remoteHandle,
+        `production_operation_failed: ${result.code} — ${result.message}`,
+      );
     throw new Error(
       `production_operation_failed: ${result.code ?? "unknown"} — ${result.message ?? String(result)}`,
     );
@@ -3453,6 +3496,8 @@ interface CompiledVideoDispatch {
   compiled: CompiledRequest;
   profile: CapabilityProfile;
   materialLocations: Readonly<Record<string, string>>;
+  /** 仅旧视频检查点使用：完成载荷准备后、非幂等提交前持久化未知受理状态。 */
+  onSubmitting?: () => void;
 }
 
 /** 把首帧/尾帧/参考图统一换成内联 data URL；没有这些素材的作业原样返回。 */
@@ -3501,11 +3546,13 @@ async function dispatchCompiledVendorVideo(
       generateAudio: snapshot.parameters.generateAudio,
     },
   } satisfies CompiledVideoJobInput);
+  const inlinedParams = await inlineVendorVideoParams(params);
+  dispatch.onSubmitting?.();
   return runVendorVideoJob(
     resolved.def.transport,
     resolved.def,
     { ...resolved.config, lastTestAt: null, lastTestOk: null },
-    await inlineVendorVideoParams(params),
+    inlinedParams,
     { signal, onSubmitted: onProviderSubmitted, fetchImpl: providerPolicyFetch },
   );
 }
@@ -3537,36 +3584,43 @@ export async function dispatchJob(
       new URL(providerBaseUrl(resolved.def, resolved.config, resolvedModel(resolved))).origin,
     ]);
   }
-  const remoteUrl =
-    resolved.def.transport === "comfyui"
-      ? await runComfyJob(
-          providerBaseUrl(resolved.def, resolved.config, resolvedModel(resolved)),
-          resolveComfyWorkflow(db, kind, resolved.workflowFileId).json,
-          providerIntent,
-          signal,
-          onProviderSubmitted,
-        )
-      : resolved.def.transport === "openai_image"
-        ? await runOpenAiImageJob(resolved, kind, providerIntent, signal, onProviderSubmitted)
-        : await submitAndPoll(
-            resolved,
-            buildJobPayload(
-              resolved,
-              kind,
-              kind === "video"
-                ? {
-                    ...providerIntent,
-                    material: providerIntent.material.map((item) =>
-                      item.role === "first_frame" || item.role === "last_frame"
-                        ? { ...item, role: "identity_ref" as const }
-                        : item,
-                    ),
-                  }
-                : providerIntent,
+  let remoteUrl: string;
+  if (resolved.def.transport === "comfyui") {
+    const workflow = resolveComfyWorkflow(db, kind, resolved.workflowFileId);
+    compiledVideo?.onSubmitting?.();
+    remoteUrl = await runComfyJob(
+      providerBaseUrl(resolved.def, resolved.config, resolvedModel(resolved)),
+      workflow.json,
+      providerIntent,
+      signal,
+      onProviderSubmitted,
+    );
+  } else if (resolved.def.transport === "openai_image") {
+    remoteUrl = await runOpenAiImageJob(
+      resolved,
+      kind,
+      providerIntent,
+      signal,
+      onProviderSubmitted,
+    );
+  } else {
+    const payload = buildJobPayload(
+      resolved,
+      kind,
+      kind === "video"
+        ? {
+            ...providerIntent,
+            material: providerIntent.material.map((item) =>
+              item.role === "first_frame" || item.role === "last_frame"
+                ? { ...item, role: "identity_ref" as const }
+                : item,
             ),
-            signal,
-            onProviderSubmitted,
-          );
+          }
+        : providerIntent,
+    );
+    compiledVideo?.onSubmitting?.();
+    remoteUrl = await submitAndPoll(resolved, payload, signal, onProviderSubmitted);
+  }
   // 把远端结果拉回本地对象存储，让预览不依赖 provider 是否在线；已经是本地路径的原样返回。
   return storeRemoteAsset(db, remoteUrl, kind === "video" ? "videos" : "images", signal, [
     new URL(providerBaseUrl(resolved.def, resolved.config, resolvedModel(resolved))).origin,
@@ -4598,6 +4652,44 @@ export async function runVideoGeneration(
     .where(and(eq(videoTracks.projectId, task.projectId), eq(videoTracks.id, trackId)))
     .get();
   if (!track) throw new Error(`Video track not found: ${trackId}`);
+  // 先处理受理身份，再读当前提示词或重新编译。恢复只使用原候选快照与原回执。
+  const checkpoints = db
+    .select()
+    .from(videoCandidates)
+    .where(
+      and(
+        eq(videoCandidates.projectId, task.projectId),
+        eq(videoCandidates.taskId, task.id),
+        eq(videoCandidates.trackId, trackId),
+      ),
+    )
+    .all();
+  for (const checkpoint of checkpoints) {
+    if (
+      checkpoint.state === "succeeded" ||
+      (!checkpoint.remoteJobId && checkpoint.remoteState !== "unknown")
+    )
+      continue;
+    if (signal?.aborted)
+      throw new AsyncJobPendingError(checkpoint.remoteJobId ?? checkpoint.id, "cancelled");
+    const recovered = await recoverVideoCandidateForTask(db, {
+      candidateId: checkpoint.id,
+      projectId: task.projectId,
+      taskId: task.id,
+    });
+    if (signal?.aborted)
+      throw new AsyncJobPendingError(checkpoint.remoteJobId ?? checkpoint.id, "cancelled");
+    if (recovered === "failed")
+      throw new AsyncJobGenerationFailedError(
+        checkpoint.remoteJobId ?? checkpoint.id,
+        checkpoint.errorReason ?? "generation failed",
+      );
+    if (recovered !== "recovered")
+      throw new AsyncJobPendingError(
+        checkpoint.remoteJobId ?? checkpoint.id,
+        "remote_receipt_exists: recover the original shot before retrying",
+      );
+  }
   if (!track.prompt.trim())
     throw new Error("Track has no video prompt — generate the prompt first");
   const resolved = resolveJobProvider(db, task.projectId, "video", task.model ?? track.model);
@@ -4624,7 +4716,11 @@ export async function runVideoGeneration(
 
   const shotPlan = decodePerShotPromptDocument(track.prompt, track.durationSec);
   const succeededCandidates = db
-    .select({ id: videoCandidates.id, filePath: videoCandidates.filePath })
+    .select({
+      id: videoCandidates.id,
+      filePath: videoCandidates.filePath,
+      billingReference: videoCandidates.billingReference,
+    })
     .from(videoCandidates)
     .where(
       and(
@@ -4635,7 +4731,25 @@ export async function runVideoGeneration(
     )
     .orderBy(asc(videoCandidates.createdAt))
     .all();
-  const pendingShots = pendingPromoShots(shotPlan, succeededCandidates.length);
+  const pendingShots = pendingPromoShots(
+    shotPlan,
+    succeededCandidates.filter((candidate) => !candidate.billingReference).length,
+  ).filter(
+    (shot) =>
+      !succeededCandidates.some(
+        (candidate) => candidate.billingReference === `video:${task.id}:shot:${shot.index}`,
+      ),
+  );
+  if (shotPlan.length === 1 && pendingShots.length === 0) {
+    if (track.state !== "succeeded")
+      transitionTrackGeneration(
+        db,
+        { projectId: task.projectId, actor: "worker", source: "recovery", operationId: task.id },
+        trackId,
+        "recover",
+      );
+    return;
+  }
   const envelope = buildGenerationEnvelope(db, task.projectId, "video");
   const activeStyleFragment = directorStyleFragment(db, task.projectId);
   const resolution = track.resolution ?? profile.constraints.resolutions[0] ?? DEFAULT_RESOLUTION;
@@ -4793,7 +4907,17 @@ export async function runVideoGeneration(
                 onProviderSubmitted?.(remoteJobId);
               }
             },
-            { compiled, profile, materialLocations: continuity.value.locations },
+            {
+              compiled,
+              profile,
+              materialLocations: continuity.value.locations,
+              onSubmitting: () =>
+                markVideoRemoteSubmissionStarted(db, {
+                  candidateId: currentCandidateId,
+                  providerId: resolved.def.id,
+                  model: modelRef,
+                }),
+            },
           ),
       );
       completeVideoCandidate(db, currentCandidateId, { filePath: resultUrl, remoteSubmitted });
@@ -4920,7 +5044,10 @@ export async function runVideoGeneration(
   } catch (err) {
     const currentCandidate = candidateId
       ? db
-          .select({ remoteJobId: videoCandidates.remoteJobId })
+          .select({
+            remoteJobId: videoCandidates.remoteJobId,
+            remoteState: videoCandidates.remoteState,
+          })
           .from(videoCandidates)
           .where(eq(videoCandidates.id, candidateId))
           .get()
@@ -4931,6 +5058,11 @@ export async function runVideoGeneration(
           candidateId,
           state: "abandoned_pending",
           reason: "Local task was cancelled after the remote API accepted the video job.",
+        });
+      } else if (candidateId && currentCandidate?.remoteState === "unknown") {
+        markVideoRemoteUnknownReceipt(db, {
+          candidateId,
+          reason: "Cancelled while remote submission outcome is unknown.",
         });
       } else if (candidateId) {
         discardVideoCandidate(db, candidateId);
@@ -4944,12 +5076,22 @@ export async function runVideoGeneration(
       throw err;
     }
     const reason = err instanceof Error ? err.message : String(err);
-    if (candidateId && currentCandidate?.remoteJobId && /timed out/i.test(reason)) {
+    const acceptedPending =
+      candidateId &&
+      currentCandidate?.remoteJobId &&
+      !(err instanceof AsyncJobGenerationFailedError);
+    const submissionUnknown =
+      candidateId &&
+      currentCandidate?.remoteState === "unknown" &&
+      !isAsyncJobSubmissionRejected(err);
+    if (candidateId && acceptedPending) {
       markVideoRemoteAwaitingRecovery(db, {
         candidateId,
         state: "remote_pending",
         reason,
       });
+    } else if (candidateId && submissionUnknown) {
+      markVideoRemoteUnknownReceipt(db, { candidateId, reason });
     } else if (candidateId) {
       failVideoCandidate(db, candidateId, reason);
     }
@@ -4960,6 +5102,8 @@ export async function runVideoGeneration(
       "fail",
       { failureReason: reason },
     );
+    if (candidateId && (acceptedPending || submissionUnknown))
+      throw new AsyncJobPendingError(currentCandidate?.remoteJobId ?? candidateId, reason, err);
     throw err;
   }
 }

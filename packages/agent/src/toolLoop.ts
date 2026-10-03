@@ -7,11 +7,11 @@
  * 本模块只管轮次上限和「必需工具」完成条件。
  *
  * 退出路径：
- *   1. 模型不再调工具：返回它的文本；缺必需工具时先追加一句提醒再给一轮，提醒用完即返回。
+ *   1. 模型不再调工具：返回它的文本；缺必需工具时有界提醒，耗尽仍未提交则 incomplete。
  *   2. `completion === "tool_commit"` 且必需工具全部成功：直接返回固定完成语，不再问模型。
  *   3. 本轮工具调用与上一轮「名字 + 参数 + 结果」完全一致：还缺必需工具则抛 `stalled`；
  *      否则跳出循环，走第 4 条收尾。
- *   4. 轮次用尽：缺必需工具抛 `tool_round_limit`；否则去掉工具再问一次，逼模型用已有信息收尾。
+ *   4. 轮次用尽：缺必需工具抛 `incomplete`；否则去掉工具再问一次，逼模型用已有信息收尾。
  */
 import { stableStringify } from "@markartland/shared";
 import { REQUIRED_TOOL_NUDGE } from "./continuation.js";
@@ -30,8 +30,7 @@ import type {
 /**
  * 必需工具提醒的注入上限（每个子循环）。
  *
- * 数字没查到来历，效果是：提醒用完后即使仍缺必需工具也按正常完成返回，不再追加提醒，
- * 避免模型反复忽略提醒时无限续轮。
+ * 提醒用满后仍缺提交则失败，避免无限续轮，也不能把未保存结果报为成功。
  */
 const MAX_REQUIRED_TOOL_NUDGES = 2;
 
@@ -69,7 +68,7 @@ export interface ToolLoopOptions {
  * 每次调用的输出上限、超时与总预算也由调用方的执行策略决定，本模块不设这些值。
  *
  * 失败语义：`stalled`（重复同样的工具调用且毫无进展，且仍缺必需工具）和
- * `tool_round_limit:<scope>:<maxRounds>`（轮次用尽仍缺必需工具）都以抛错结束，不返回半成品；
+ * `incomplete`（轮次用尽仍缺必需工具）都以抛错结束，不返回半成品；
  * 轮次用尽但必需工具齐全时会额外做一次无工具调用，取出最终文本。
  */
 export async function runToolLoop(
@@ -82,10 +81,11 @@ export async function runToolLoop(
   let requiredToolNudgeCount = 0;
 
   for (let round = 0; round < options.maxRounds; round++) {
+    const offeredTools = options.registry.serialize(options.policy);
     const response = await options.call({
       system: options.system,
       messages,
-      tools: options.registry.serialize(options.policy),
+      tools: offeredTools,
       model: options.model,
       effort: options.effort,
       purpose: "isolated_skill",
@@ -111,7 +111,10 @@ export async function runToolLoop(
           });
           continue;
         }
-        // 提醒额度用完，按正常完成返回，不再续轮。
+        throw new LlmExecutionError(
+          "incomplete",
+          `required_tools_incomplete:${options.scope}:${missingRequiredTools.join(",")}`,
+        );
       }
       return { text: response.text, messages };
     }
@@ -128,6 +131,8 @@ export async function runToolLoop(
       const result = normalizeToolResult(
         await options.registry.execute(toolCall.name, toolCall.arguments, options.context, {
           toolCallId: toolCall.id,
+          policy: options.policy,
+          toolNames: offeredTools.map((tool) => tool.name),
         }),
       );
       if (!isToolResultError(result)) successfulTools.add(toolCall.name);
@@ -177,7 +182,10 @@ export async function runToolLoop(
 
   const missingRequiredTools = requiredTools.filter((toolName) => !successfulTools.has(toolName));
   if (missingRequiredTools.length > 0) {
-    throw new Error(`tool_round_limit:${options.scope}:${options.maxRounds}`);
+    throw new LlmExecutionError(
+      "incomplete",
+      `required_tools_incomplete:${options.scope}:${missingRequiredTools.join(",")}`,
+    );
   }
 
   // 轮次预算用尽。轮次上限是防跑飞的护栏，不该变成硬失败把子 agent 已经做出来的东西全丢掉。

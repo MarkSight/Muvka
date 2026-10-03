@@ -151,6 +151,13 @@ import {
   timelineRequestViewModels,
 } from "./creationTimelineModel";
 import {
+  type GenerationSubmissionIntent,
+  clearSubmissionIntent,
+  readSubmissionIntent,
+  saveSubmissionIntent,
+  submissionIntentKey,
+} from "./generationSubmissionIntent";
+import {
   type DrawerId,
   type DrawerState,
   appendSessionPage,
@@ -324,6 +331,17 @@ export function CreationHomeShell({
   const [submitConflicts, setSubmitConflicts] = useState<GenerationCapabilityConflict[]>([]);
   /** 提交请求在飞；composer 据此禁用提交。 */
   const [submitPending, setSubmitPending] = useState(false);
+  const submitInFlightRef = useRef(false);
+  const submissionIntentsRef = useRef(new Map<string, GenerationSubmissionIntent>());
+  const draftContextEpochRef = useRef(0);
+  useEffect(() => {
+    const intents = submissionIntentsRef.current;
+    return () => {
+      // 保留 storage 中未确认的意图供新实例恢复，旧实例停止写入或切换上下文。
+      draftContextEpochRef.current += 1;
+      intents.clear();
+    };
+  }, []);
   /** 提交失败分类；null = 没有失败，`idempotency` 表示这次提交被判为重复。 */
   const [submitError, setSubmitError] = useState<"failed" | "idempotency" | null>(null);
 
@@ -674,12 +692,18 @@ export function CreationHomeShell({
   // 这样一个会话里敲的 prompt 不会漏进另一个会话，也不会丢东西。
   const [draftsVersion, setDraftsVersion] = useState(0);
   const liveDraftRef = useRef({
+    userId: meUserId,
     threadId: activeThreadId,
     recipe: draftRecipe,
     scope: draftScope,
   });
   // 每次渲染都同步一次：flushDraft / loadDraft 经 ref 读到最新三元组，不必把回调绑死在旧闭包上。
-  liveDraftRef.current = { threadId: activeThreadId, recipe: draftRecipe, scope: draftScope };
+  liveDraftRef.current = {
+    userId: meUserId,
+    threadId: activeThreadId,
+    recipe: draftRecipe,
+    scope: draftScope,
+  };
   /** SSR 与首帧没有 `window`，此时为 undefined，草稿读写整体降级成「不落盘」。 */
   const draftStorage = typeof window === "undefined" ? undefined : window.localStorage;
 
@@ -764,6 +788,7 @@ export function CreationHomeShell({
   const openThread = useCallback(
     (threadId: string, options: { keepDraft?: boolean } = {}) => {
       if (!options.keepDraft && threadId !== liveDraftRef.current.threadId) {
+        draftContextEpochRef.current += 1;
         flushDraft();
         loadDraft(threadId);
       }
@@ -782,6 +807,14 @@ export function CreationHomeShell({
    * 在这里建会在每次放弃草稿时留下孤儿行，还会让上一个时间线一直显示成活动状态。
    */
   const startNewDraft = useCallback(() => {
+    draftContextEpochRef.current += 1;
+    if (meUserId) {
+      const key = submissionIntentKey(meUserId, null);
+      const previous =
+        submissionIntentsRef.current.get(key) ?? readSubmissionIntent(draftStorage, key);
+      submissionIntentsRef.current.delete(key);
+      if (previous) clearSubmissionIntent(draftStorage, key, previous.requestId);
+    }
     flushDraft();
     setActiveThreadId(null);
     setCenterView("workspace");
@@ -794,7 +827,7 @@ export function CreationHomeShell({
     if (meUserId && typeof window !== "undefined") {
       writeLastOpenedThreadId(window.localStorage, meUserId, null);
     }
-  }, [meUserId, flushDraft, loadDraft]);
+  }, [meUserId, draftStorage, flushDraft, loadDraft]);
 
   /** 会话改名（PATCH `/api/creation/threads/[id]`）；成功后失效会话列表，失败发反馈。 */
   const renameThread = useMutation({
@@ -930,14 +963,53 @@ export function CreationHomeShell({
    */
   const submitDraft = useCallback(
     async (recipe: GenerationRecipe, requestId: string) => {
+      if (submitInFlightRef.current || !meUserId) return;
+      submitInFlightRef.current = true;
+      const contextEpoch = draftContextEpochRef.current;
+      const stillInContext = () =>
+        liveDraftRef.current.userId === meUserId &&
+        liveDraftRef.current.threadId === activeThreadId &&
+        draftContextEpochRef.current === contextEpoch &&
+        JSON.stringify(liveDraftRef.current.scope) === JSON.stringify(draftScope);
+      const key = submissionIntentKey(meUserId, activeThreadId);
+      const previous =
+        submissionIntentsRef.current.get(key) ?? readSubmissionIntent(draftStorage, key);
+      const fingerprint = JSON.stringify({ recipe, scope: draftScope });
+      const intent: GenerationSubmissionIntent =
+        previous &&
+        previous.sourceThreadId === activeThreadId &&
+        JSON.stringify({ recipe: previous.recipe, scope: previous.scope }) === fingerprint
+          ? previous
+          : {
+              requestId,
+              sourceThreadId: activeThreadId,
+              threadId: activeThreadId,
+              recipe: structuredClone(recipe),
+              scope: structuredClone(draftScope),
+            };
+      submissionIntentsRef.current.set(key, intent);
+      saveSubmissionIntent(draftStorage, key, intent);
+      // 不依赖自动保存的延迟：刷新后同一配方才能与未确认的意图重新配对。
+      saveDraft(draftStorage, meUserId, activeThreadId, recipe, draftScope);
       setSubmitPending(true);
       setSubmitError(null);
       setSubmitConflicts([]);
       try {
-        let threadId = activeThreadId;
-        if (!threadId) threadId = (await createCreationThread(draftScope)).id;
-        const outcome = await submitGeneration({ threadId, recipe, requestId });
+        if (!intent.threadId) {
+          intent.threadId = (await createCreationThread(intent.scope, intent.requestId)).id;
+          // 显式新建会话会清除槽位；晚到的旧创建回执不能把它重新存回去。
+          if (submissionIntentsRef.current.get(key)?.requestId === intent.requestId) {
+            saveSubmissionIntent(draftStorage, key, intent);
+          }
+        }
+        const threadId = intent.threadId;
+        const outcome = await submitGeneration({
+          threadId,
+          recipe: intent.recipe,
+          requestId: intent.requestId,
+        });
         if (!outcome.ok) {
+          if (!stillInContext()) return;
           if (outcome.failure.kind === "capability_conflict") {
             setSubmitConflicts(outcome.failure.conflicts);
           } else if (outcome.failure.kind === "idempotency_conflict") {
@@ -951,21 +1023,33 @@ export function CreationHomeShell({
         // 只有会话的第一次提交会改变 `activeThreadId`（因而触发时间线重取）；同一会话里后续每次发送
         // 都复用同一个 query key，不主动失效就会一直停在旧数据上，直到下一次轮询或刷新。
         void queryClient.invalidateQueries({ queryKey: ["creationTimeline", threadId] });
+        if (submissionIntentsRef.current.get(key)?.requestId === intent.requestId) {
+          submissionIntentsRef.current.delete(key);
+          clearSubmissionIntent(draftStorage, key, intent.requestId);
+        }
         // 发出去的草稿使命结束：先清掉它所在的槽位（首提交清的是新会话槽位），再落到会话上，
         // 带出下一轮的卡。
-        if (meUserId) {
-          removeDraft(draftStorage, meUserId, activeThreadId);
+        const current = liveDraftRef.current;
+        const sameContext = stillInContext();
+        if (sameContext) {
+          const nextRecipe =
+            JSON.stringify(current.recipe) === JSON.stringify(intent.recipe)
+              ? nextTurnDraft(intent.recipe)
+              : current.recipe;
+          removeDraft(draftStorage, meUserId, intent.sourceThreadId);
+          saveDraft(draftStorage, meUserId, threadId, nextRecipe, current.scope);
           setDraftsVersion((version) => version + 1);
+          openThread(threadId, { keepDraft: true });
+          setDraftRecipe(nextRecipe);
         }
-        openThread(threadId, { keepDraft: true });
         // 已发送：像聊天输入框一样把 composer 清空——否则刚提交的 prompt 与引用还挂着，
         // 看起来像「点了发送但什么都没发生」。
         // 模型、与路由无关的规格和负向提示继续沿用（同一场景的多个镜头共用它们）；
         // prompt、引用与 seed 重置。
-        setDraftRecipe(nextTurnDraft(recipe));
       } catch {
-        setSubmitError("failed");
+        if (stillInContext()) setSubmitError("failed");
       } finally {
+        submitInFlightRef.current = false;
         setSubmitPending(false);
       }
     },

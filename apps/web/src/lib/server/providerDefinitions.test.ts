@@ -94,6 +94,33 @@ beforeEach(() => {
 });
 
 describe("visibleProviderDefinitions", () => {
+  // 回归来源：docs/fixlog/2026-10-01-media-connections.md。
+  it("regression: 旧媒体连接读出完整路径且不修改原数据库（2026-10-01）", () => {
+    const def = makeDefinition(
+      PersonalProviderDefinitionInputSchema.parse({
+        name: "旧语音",
+        transport: "generic_tts",
+        capabilities: ["tts"],
+        models: [{ kind: "tts", modelName: "speech" }],
+      }),
+      "personal_old",
+    );
+    const legacy = { ...def, endpoints: { ...def.endpoints, submitPath: "", pollPath: "" } };
+    insertPersonal({ id: legacy.id, userId: "uA", requestId: "req-old", definition: legacy });
+    expect(findVisibleProviderDefinition(db, "uA", legacy.id)?.endpoints.submitPath).toBe(
+      "/audio/speech",
+    );
+    expect(findVisibleProviderDefinition(db, "uB", legacy.id)).toBeNull();
+    const stored = db
+      .select()
+      .from(personalProviderDefinitions)
+      .where(eq(personalProviderDefinitions.id, legacy.id))
+      .get();
+    expect((stored?.definition as { endpoints: { submitPath: string } }).endpoints.submitPath).toBe(
+      "",
+    );
+    expect(stored?.revision).toBe(1);
+  });
   it("returns built-ins only for a null (system / signed-out) owner", () => {
     insertPersonal({
       id: "personal_alice",

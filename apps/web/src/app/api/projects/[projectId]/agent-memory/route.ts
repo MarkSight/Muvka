@@ -98,6 +98,7 @@ const ArchiveReadQuery = z
     view: z.literal("read"),
     sessionId: Id,
     chunkIndex: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    offsetChars: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
     maxChars: z.coerce.number().int().min(1).max(MAX_ARCHIVE_READ_CHARS).default(12_000),
   })
   .strict();
@@ -357,6 +358,7 @@ export async function GET(request: Request, context: Params) {
           projectId,
           sessionId: input.sessionId,
           chunkIndex: input.chunkIndex,
+          offsetChars: input.offsetChars,
           maxChars: input.maxChars,
         }),
       });

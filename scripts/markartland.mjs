@@ -291,7 +291,7 @@ export function resolvePnpmCommand(
     }
   }
   throw new Error(
-    "pnpm is required. Explicitly prepare pnpm@10.6.2 with Corepack first; startup will not download it.",
+    "pnpm is required. Explicitly prepare pnpm@10.34.5 with Corepack first; startup will not download it.",
   );
 }
 
@@ -953,12 +953,9 @@ async function askTopic() {
   return topic;
 }
 
-/** 询问发布标签并校验 `v<major>.<minor>.<patch>`（可带预发布后缀）；不合法抛错。 */
+/** 询问标签；CLI 参数与交互输入由 releaseVersion 统一按严格 vSemVer 校验。 */
 async function askReleaseTag() {
   const tag = await ask("发布标签，例如 v0.1.1：");
-  if (!/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(tag)) {
-    throw new Error("Release tag must look like v0.1.1.");
-  }
   return tag;
 }
 
@@ -1231,7 +1228,7 @@ async function createWorkBranch(topicArg) {
  * 提交/发布前的完整校验：依赖齐 → 行尾归一（仓库策略，改了会打印条数）→ lint → typecheck
  * → test → build。任一步非零退出都会抛错，不会继续往下走。
  */
-function validateWorkspace() {
+function validateWorkspace({ forceBuild = false } = {}) {
   ensureDependencies();
   const normalized = normalizeTrackedTextFileLineEndings({ rootDir: ROOT_DIR });
   if (normalized.length) {
@@ -1240,7 +1237,7 @@ function validateWorkspace() {
   pnpm(["lint"]);
   pnpm(["typecheck"]);
   pnpm(["test"]);
-  pnpm(["build"]);
+  pnpm(forceBuild ? ["build", "--force"] : ["build"]);
 }
 
 /**
@@ -1604,26 +1601,110 @@ After rebase finishes, choose option 5 again.`);
  * 菜单 6「执行集成/发布」：给 latest main 打一个附注标签并推送。
  *
  * 前置条件：工作区干净、本地 main 与 origin/main 一致（不一致直接抛错，不允许在落后或领先的
- * main 上发版）；推送前跑一遍全量校验。CI/CD 由标签触发。
+ * main 上发版）；严格标签与全部 workspace 包版本一致，校验后的 Web 构建标记属于本次干净 main。
+ * 不自动提升版本；推送标签不代表已有 CI/CD，产物打包/分发仍须显式执行。
  */
-async function releaseVersion(tagArg) {
-  ensureGitAndGh();
-  const tag = tagArg ?? (await askReleaseTag());
-  if (hasWorkingTreeChanges()) {
+function releaseTagVersion(tag) {
+  const numeric = "(?:0|[1-9][0-9]*)";
+  const identifier = `(?:${numeric}|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)`;
+  const pattern = new RegExp(
+    `^v${numeric}\\.${numeric}\\.${numeric}(?:-${identifier}(?:\\.${identifier})*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$`,
+  );
+  const match = typeof tag === "string" ? pattern.exec(tag) : null;
+  if (!match || match[0] !== tag)
+    throw new Error("Release tag must be strict vSemVer (for example v0.2.74).");
+  return tag.slice(1);
+}
+
+function verifyReleasePackageVersions(rootDir, tag) {
+  const version = releaseTagVersion(tag);
+  const files = [join(rootDir, "package.json")];
+  for (const group of ["apps", "packages"]) {
+    const directory = join(rootDir, group);
+    if (!existsSync(directory)) continue;
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const file = join(directory, entry.name, "package.json");
+      if (existsSync(file)) files.push(file);
+    }
+  }
+  for (const file of files) {
+    const actual = JSON.parse(readFileSync(file, "utf8")).version;
+    if (actual !== version)
+      throw new Error(
+        `Release version mismatch: ${file} has ${actual}; ${tag} requires ${version}.`,
+      );
+  }
+}
+
+function verifyReleaseBuild(rootDir, head) {
+  const directory = join(rootDir, "apps", "web", ".next");
+  let metadata;
+  try {
+    if (!readFileSync(join(directory, "BUILD_ID"), "utf8").trim())
+      throw new Error("missing build ID");
+    metadata = JSON.parse(readFileSync(join(directory, "markartland-build.json"), "utf8"));
+  } catch {
+    throw new Error(
+      "Release build metadata is missing or invalid; rebuild this main before tagging.",
+    );
+  }
+  // version 是构建标记格式版本，产品版本来自本次已核验的 package 文件和同一 Git commit。
+  if (
+    metadata.version !== 1 ||
+    metadata.gitHead !== head ||
+    metadata.workingTree !== "clean" ||
+    typeof metadata.builtAt !== "string" ||
+    !Number.isFinite(Date.parse(metadata.builtAt))
+  ) {
+    throw new Error(
+      "Release build metadata must describe this clean main commit; rebuild before tagging.",
+    );
+  }
+}
+
+export async function releaseVersion(
+  tagArg,
+  {
+    rootDir = ROOT_DIR,
+    ensureTools = ensureGitAndGh,
+    requestTag = askReleaseTag,
+    hasChanges = hasWorkingTreeChanges,
+    gitCommand = git,
+    captureCommand = capture,
+    alignMain = alignMainWithOrigin,
+    getRemoteMain = originMainSha,
+    validate = validateWorkspace,
+    log = console.log,
+  } = {},
+) {
+  const tag = tagArg ?? (await requestTag());
+  releaseTagVersion(tag);
+  ensureTools();
+  if (hasChanges()) {
     throw new Error("Release requires a clean working tree.");
   }
 
-  git(["fetch", "--prune", "origin"]);
-  git(["switch", "main"]);
-  alignMainWithOrigin();
-  const local = capture("git", ["rev-parse", "main"]);
-  const remote = originMainSha();
+  gitCommand(["fetch", "--prune", "origin"]);
+  gitCommand(["switch", "main"]);
+  alignMain();
+  const local = captureCommand("git", ["rev-parse", "main"]);
+  const remote = getRemoteMain();
   if (local !== remote) throw new Error("Local main is not equal to origin/main.");
 
-  validateWorkspace();
-  git(["tag", "-a", tag, "-m", `Release ${tag}`]);
-  git(["push", "origin", tag]);
-  console.log(`Pushed ${tag}. Release CI/CD will run from the tag.`);
+  verifyReleasePackageVersions(rootDir, tag);
+  // PR 的同内容缓存可能带 pre-squash HEAD；发布必须生成本次 main 的干净构建身份。
+  await validate({ forceBuild: true });
+  if (hasChanges()) throw new Error("Release requires a clean working tree after validation.");
+  if (captureCommand("git", ["rev-parse", "HEAD"]) !== local)
+    throw new Error("Validated main is not equal to the current HEAD.");
+  verifyReleasePackageVersions(rootDir, tag);
+  verifyReleaseBuild(rootDir, local);
+  gitCommand(["tag", "-a", tag, local, "-m", `Release ${tag}`]);
+  gitCommand(["push", "origin", tag]);
+  log(
+    `Pushed ${tag}. Local validation passed for ${local}. Package and distribute release artifacts explicitly; this repository has no CI/CD pipeline.`,
+  );
 }
 
 /**

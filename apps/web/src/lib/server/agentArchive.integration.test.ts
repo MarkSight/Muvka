@@ -1,6 +1,13 @@
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { ProjectStateAccess, ToolContext, ToolRegistry } from "@markartland/agent";
+import {
+  type ProjectStateAccess,
+  type ToolContext,
+  type ToolRegistry,
+  buildAgentToolRegistry,
+  runToolLoop,
+  skillActivationOptions,
+} from "@markartland/agent";
 import {
   type MarkArtLandDb,
   agentContextPins,
@@ -12,9 +19,21 @@ import {
   runMigrations,
   users,
 } from "@markartland/db";
+import { FileSkillSource, builtinLibraryDir } from "@markartland/skills";
 import { TaskCenter } from "@markartland/tasks";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+const archiveWriteFault = vi.hoisted(() => ({ rename: false }));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...fs,
+    renameSync: (...args: Parameters<typeof fs.renameSync>) => {
+      if (archiveWriteFault.rename) throw new Error("archive rename fixture failure");
+      return fs.renameSync(...args);
+    },
+  };
+});
 
 // Data Root 必须在 agent/audit owner 首次加载前隔离，防止测试触及真实用户归档。
 const isolated = await vi.hoisted(async () => {
@@ -22,13 +41,18 @@ const isolated = await vi.hoisted(async () => {
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
-  const root = mkdtempSync(join(tmpdir(), "agent-archive-integration-"));
+  const root = mkdtempSync(join(tmpdir(), "agent archive integration "));
   process.env.MARKARTLAND_DATA_DIR = root;
   return { previousDataDir, root };
 });
 
-import { getAgentSession } from "./agent";
-import { listAgentArchiveChunks, readAgentArchiveChunk, searchAgentArchive } from "./agentArchive";
+import { getAgentSession, registerProductionAgentTools, saveAgentSession } from "./agent";
+import {
+  listAgentArchiveChunks,
+  readAgentArchiveChunk,
+  searchAgentArchive,
+  writeAgentArchiveChunk,
+} from "./agentArchive";
 import { purgeProject } from "./projectDeletion";
 
 const migrations = join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle");
@@ -145,6 +169,7 @@ function toolContext(projectId: string, sessionId: string, state: ProjectStateAc
 }
 
 afterEach(() => {
+  archiveWriteFault.rename = false;
   serverGlobal.__markartland = previousServerContext;
 });
 
@@ -156,6 +181,152 @@ afterAll(() => {
 });
 
 describe("Agent 归档集中行为契约", () => {
+  it("regression: 全部26个内置tool_commit技能没有提交证据不能完成（2026-09-30）", async () => {
+    const source = new FileSkillSource([builtinLibraryDir()]);
+    const registry = buildAgentToolRegistry(source);
+    registerProductionAgentTools(registry);
+    const commits = source
+      .all()
+      .filter((skill) => skill.enabled && skill.completion === "tool_commit");
+    expect(commits).toHaveLength(26);
+    const state: ProjectStateAccess = {
+      read: async () => ({}),
+      write: async () => ({}),
+      searchMemory: async () => [],
+      createTask: async () => ({}),
+      cancelTask: async () => ({}),
+      cancelAllTasks: async () => ({}),
+    };
+    for (const skill of commits) {
+      expect(skill.requiredTools?.length, skill.name).toBeGreaterThan(0);
+      await expect(
+        runToolLoop({
+          system: skill.instructions,
+          messages: [],
+          registry,
+          context: toolContext("audit-project", "audit-session", state),
+          policy: skillActivationOptions(skill)?.tools,
+          requiredTools: skill.requiredTools,
+          completion: skill.completion,
+          maxRounds: 4,
+          scope: skill.name,
+          call: async () => ({
+            text: "未提交草稿",
+            toolCalls: [],
+            usage: { promptTokens: 1, completionTokens: 1 },
+          }),
+        }),
+        skill.name,
+      ).rejects.toMatchObject({ code: "incomplete" });
+    }
+  });
+
+  // 事故与验收：docs/fixlog/2026-09-30-audit-agent-chain.md（F-E2-003）。
+  it("regression: 超过1MiB中文原文压缩后仍可分片回查（2026-09-30）", async () => {
+    const { db } = makeDb();
+    const projectId = "prj_archive_large_audit";
+    const sessionId = "ses-large-audit";
+    seedUserAndProjects(db, [projectId]);
+    seedSession(db, { id: sessionId, projectId, title: "large", chunks: [] });
+    const { session } = getAgentSession(projectId, sessionId);
+    const host = session as unknown as {
+      llm: import("@markartland/agent").LlmClient;
+      keepRecent: number;
+    };
+    host.keepRecent = 1;
+    host.llm = {
+      call: async (input) => ({
+        text:
+          input.purpose === "compression"
+            ? "<topics>archive</topics><summary>compressed</summary>"
+            : "ack",
+        toolCalls: [],
+        usage: { promptTokens: 1, completionTokens: 1 },
+      }),
+    };
+    const original = `${"中文🙂".repeat(220_000)}跨块唯一回查词`;
+    await session.send(original);
+    await session.compress();
+    saveAgentSession(projectId, sessionId);
+    expect(session.archivedChunks).toHaveLength(1);
+    expect(listAgentArchiveChunks(db, { projectId }).items[0]?.availability).toBe("available");
+    let offsetChars = 0;
+    let recalled = "";
+    for (let index = 0; index < 100; index++) {
+      const page = readAgentArchiveChunk(db, {
+        projectId,
+        sessionId,
+        chunkIndex: 0,
+        offsetChars,
+        maxChars: 24_000,
+      });
+      expect(page.availability).toBe("available");
+      if (page.availability !== "available") throw new Error("archive unavailable");
+      expect(page.content).not.toContain("�");
+      recalled += page.content;
+      if (page.nextOffsetChars === null) break;
+      expect(page.nextOffsetChars).toBeGreaterThan(offsetChars);
+      offsetChars = page.nextOffsetChars;
+    }
+    expect(recalled).toContain(original);
+    expect(
+      searchAgentArchive(db, { projectId, query: "跨块唯一回查词" }).items[0]?.snippet,
+    ).toContain("跨块唯一回查词");
+  });
+
+  it("regression: 归档发布失败保留正文和旧chunk，UTF8跨块路径脱敏（2026-09-30）", async () => {
+    const { db } = makeDb();
+    const projectId = "prj_archive_atomic_audit";
+    const sessionId = "ses-atomic-audit";
+    seedUserAndProjects(db, [projectId]);
+    const body = `${"🙂中文".repeat(8000)} ${isolated.root}/source.txt ${"x".repeat(70_000)} C:\\private\\${"x".repeat(70_000)} end`;
+    const old = writeChunk(projectId, "old-large.md", archiveMarkdown(body));
+    seedSession(db, {
+      id: sessionId,
+      projectId,
+      title: "old",
+      chunks: [{ path: old.ref, topics: "old", createdAt: 1 }],
+    });
+    const { session } = getAgentSession(projectId, sessionId);
+    const host = session as unknown as {
+      llm: import("@markartland/agent").LlmClient;
+      keepRecent: number;
+    };
+    host.keepRecent = 1;
+    host.llm = {
+      call: async (input) => ({
+        text: input.purpose === "compression" ? "<summary>summary</summary>" : "ack",
+        toolCalls: [],
+        usage: { promptTokens: 1, completionTokens: 1 },
+      }),
+    };
+    await session.send("保留原始草稿");
+    const before = JSON.stringify(session.serialize());
+    archiveWriteFault.rename = true;
+    await expect(session.compress()).rejects.toThrow("archive rename fixture failure");
+    expect(JSON.stringify(session.serialize())).toBe(before);
+    expect(existsSync(old.full)).toBe(true);
+    archiveWriteFault.rename = false;
+    const read = readAgentArchiveChunk(db, {
+      projectId,
+      sessionId,
+      chunkIndex: 0,
+      offsetChars: 31_990,
+      maxChars: 24000,
+    });
+    expect(read.availability).toBe("available");
+    if (read.availability === "available") {
+      expect(read.content).toContain("[local-path-redacted]");
+      expect(read.content).not.toContain(isolated.root);
+      expect(read.content).not.toContain("�");
+    }
+    const pathMatch = searchAgentArchive(db, { projectId, query: "end" });
+    expect(pathMatch.items[0]?.snippet).not.toContain("C:\\private");
+    // 格式验证失败没有引用可发布，也不会覆盖任何旧正文。
+    expect(() => writeAgentArchiveChunk(projectId, "not an archive")).toThrow("legacy_format");
+    expect(existsSync(old.full)).toBe(true);
+  });
+
   it("按 session、title、topic、content substring 列举和检索，并执行稳定分页与读取限长", () => {
     const { db } = makeDb();
     const projectId = "prj_archive_metadata";

@@ -24,6 +24,7 @@ release/
 .worktrees/
 .qoder/
 .workbuddy/
+.workbuddy-ai/
 
 # Retired desktop shell (removed from the tree in b29eee7 — the browser runtime
 # is the only supported entrypoint). Build residue can linger on a machine that

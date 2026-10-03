@@ -214,6 +214,8 @@ export function computeReconcilePlan(input: {
   inFlightKeys: ReadonlySet<string>;
   blockedByDecision: ReadonlySet<string>;
   exhaustedKeys?: ReadonlySet<string>;
+  /** 已受理或未知提交的失败操作只能恢复，不得自动登记新的付费尝试。 */
+  remoteReceiptKeys?: ReadonlySet<string>;
 }): Pick<ReconcileOutcome, "enqueued" | "reused" | "inFlight" | "blocked"> {
   const enqueued: ReconcileOutcome["enqueued"] = [];
   const reused: string[] = [];
@@ -228,6 +230,10 @@ export function computeReconcilePlan(input: {
     }
     if (input.inFlightKeys.has(keyString)) {
       inFlight.push(keyString);
+      continue;
+    }
+    if (input.remoteReceiptKeys?.has(keyString)) {
+      blocked.push({ operationKey: keyString, reason: "remote_receipt_pending" });
       continue;
     }
     if (input.exhaustedKeys?.has(keyString)) {
@@ -349,6 +355,11 @@ export function reconcileRun(
     succeededKeys,
     inFlightKeys,
     blockedByDecision: new Set<string>(),
+    remoteReceiptKeys: new Set(
+      opRows
+        .filter((row) => row.remoteHandle && row.state !== "succeeded")
+        .map((row) => row.operationKey),
+    ),
     exhaustedKeys: new Set(
       opRows.filter((row) => row.state === "exhausted").map((row) => row.operationKey),
     ),
@@ -375,6 +386,25 @@ export function reconcileRun(
         (candidate) => operationKeyString(candidate.key) === pending.operationKey,
       );
       if (!spec) continue;
+      // 事务内重读：决策快照之后才落下的受理回执也必须阻止新的 attempt。
+      const receipt = txDb
+        .select({ remoteHandle: productionOperations.remoteHandle })
+        .from(productionOperations)
+        .where(
+          and(
+            eq(productionOperations.runId, run.id),
+            eq(productionOperations.operationKey, pending.operationKey),
+          ),
+        )
+        .all()
+        .find((row) => row.remoteHandle);
+      if (receipt) {
+        outcome.blocked.push({
+          operationKey: pending.operationKey,
+          reason: "remote_receipt_pending",
+        });
+        continue;
+      }
       const registered = registerOperation(txDb, run, {
         operationKey: spec.key,
         // 原生音画运行的 generate_media 产出音画合一结果，记下标记供下游判断。
@@ -403,6 +433,7 @@ export function reconcileRun(
   });
 
   if (!commit.ok && commit.failure) return commit.failure;
+  outcome.enqueued = outcome.enqueued.filter((operation) => operation.attempt > 0);
   return domainSuccess(outcome);
 }
 

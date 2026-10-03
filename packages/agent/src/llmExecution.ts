@@ -19,6 +19,7 @@ export type LlmExecutionErrorCode =
   | "provider_error"
   | "output_limit"
   | "invalid_output"
+  | "incomplete"
   | "budget_exhausted"
   | "stalled"
   | "tool_contract_error"
@@ -156,6 +157,7 @@ export function retryDecision(code: LlmExecutionErrorCode): LlmRetryDecision {
     case "cancelled":
     case "budget_exhausted":
     case "stalled":
+    case "incomplete":
     case "deterministic_input_error":
       return { retry: false, maxRetries: 0, nextAction: "stop" };
   }

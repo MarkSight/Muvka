@@ -1,5 +1,203 @@
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+  assets,
+  createDb,
+  creationScopes,
+  mediaAssetMemberships,
+  mediaAssetVersions,
+  projects,
+  runMigrations,
+  users,
+} from "@markartland/db";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { isProjectMediaRef, parseSingleByteRangeHeader } from "./mediaPathPolicy";
+
+const mocks = vi.hoisted(() => ({ requireProject: vi.fn(), serverContext: vi.fn() }));
+vi.mock("@/lib/server/guard", () => ({ requireProject: mocks.requireProject }));
+vi.mock("@/lib/server/context", () => ({ serverContext: mocks.serverContext }));
+import { GET } from "../../app/api/projects/[projectId]/media/route";
+
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), "mal-media-authority-")));
+const previousDataDir = process.env.MARKARTLAND_DATA_DIR;
+const foreignRef = "storage/images/private.png";
+const ownRef = "storage/images/own.png";
+const legacyRef = "storage/images/legacy.png";
+let db: ReturnType<typeof createDb>;
+
+function read(ref: string, headers: HeadersInit = {}) {
+  return GET(
+    new Request(`http://localhost/api/projects/prj_a/media?path=${encodeURIComponent(ref)}`, {
+      headers,
+    }),
+    { params: Promise.resolve({ projectId: "prj_a" }) },
+  );
+}
+
+describe("旧媒体入口的真实授权", () => {
+  beforeEach(() => {
+    db?.$client.close();
+    process.env.MARKARTLAND_DATA_DIR = scratch;
+    db = createDb(":memory:");
+    runMigrations(db, join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle"));
+    for (const id of ["usr_a", "usr_b"])
+      db.insert(users).values({ id, name: id, passwordHash: "hash", createdAt: 1 }).run();
+    for (const [id, userId] of [
+      ["prj_a", "usr_a"],
+      ["prj_b", "usr_b"],
+    ] as const)
+      db.insert(projects).values({ id, userId, name: id, createdAt: 1, updatedAt: 1 }).run();
+    db.insert(creationScopes)
+      .values({
+        id: "scope_a",
+        ownerUserId: "usr_a",
+        projectId: "prj_a",
+        kind: "project",
+        createdAt: 1,
+      })
+      .run();
+    for (const [id, ownerUserId, dataRef] of [
+      ["version_a", "usr_a", ownRef],
+      ["version_b", "usr_b", foreignRef],
+    ] as const) {
+      db.insert(mediaAssetVersions)
+        .values({
+          id,
+          ownerUserId,
+          dataRef,
+          sha256: id,
+          byteLength: 12,
+          mediaKind: "image",
+          mediaType: "image/png",
+          createdAt: 1,
+        })
+        .run();
+    }
+    for (const [ref, contents] of [
+      [foreignRef, "private-byte"],
+      [ownRef, "own-byte"],
+      [legacyRef, "legacy-byte"],
+      ["storage/images/orphan.png", "orphan"],
+      ["projects/prj_a/uploads/input.png", "upload-byte"],
+      ["projects/prj_b/uploads/input.png", "other-upload"],
+    ] as const) {
+      const full = join(scratch, ref);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, contents);
+    }
+    mocks.requireProject.mockResolvedValue({ id: "prj_a", userId: "usr_a" });
+    mocks.serverContext.mockReturnValue({ db });
+  });
+
+  afterAll(() => {
+    db?.$client.close();
+    if (previousDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
+    else process.env.MARKARTLAND_DATA_DIR = previousDataDir;
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  // 复盘：docs/fixlog/2026-09-30-audit-auth-media-access.md
+  it("regression: 已知外部私有版本路径不能读取字节或命中缓存（2026-09-30）", async () => {
+    for (const headers of [
+      new Headers(),
+      new Headers({ range: "bytes=0-3" }),
+      new Headers({ "if-none-match": '"12-1"' }),
+    ]) {
+      const response = await read(foreignRef, headers);
+      expect(response.status).toBe(403);
+      expect(await response.text()).not.toContain("private-byte");
+      expect(response.headers.get("etag")).toBeNull();
+    }
+  });
+
+  it("regression: 原有项目路径字段不能覆盖私有版本的权威归属（2026-09-30）", async () => {
+    db.insert(assets)
+      .values({
+        id: "spoof",
+        projectId: "prj_a",
+        type: "character",
+        name: "伪引用",
+        generatedImagePath: foreignRef,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    expect((await read(foreignRef)).status).toBe(403);
+  });
+
+  it("regression: 没有真实项目引用的旧 storage 与上传不能全量读取（2026-09-30）", async () => {
+    for (const ref of [
+      "storage/images/orphan.png",
+      "projects/prj_a/uploads/input.png",
+      "projects/prj_b/uploads/input.png",
+    ])
+      expect((await read(ref)).status).toBe(403);
+  });
+
+  it("自有版本和项目有效持有版本可读取，移除持有后拒绝", async () => {
+    expect(await (await read(ownRef)).text()).toBe("own-byte");
+    db.insert(mediaAssetMemberships)
+      .values({
+        id: "membership",
+        scopeId: "scope_a",
+        mediaVersionId: "version_b",
+        sourceKind: "archive",
+        sourceId: "source",
+        createdAt: 1,
+      })
+      .run();
+    expect(await (await read(foreignRef)).text()).toBe("private-byte");
+    db.update(mediaAssetMemberships)
+      .set({ state: "removed", removedAt: 2 })
+      .where(eq(mediaAssetMemberships.id, "membership"))
+      .run();
+    expect((await read(foreignRef)).status).toBe(403);
+  });
+
+  it("项目真实历史引用兼容绝对路径，Range 和缓存行为保留", async () => {
+    db.insert(assets)
+      .values({
+        id: "legacy",
+        projectId: "prj_a",
+        type: "character",
+        name: "历史",
+        generatedImagePath: join(scratch, legacyRef),
+        referenceImagePath: "projects/prj_a/uploads/input.png",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    const full = await read(legacyRef);
+    expect(full.status).toBe(200);
+    expect(await full.text()).toBe("legacy-byte");
+    const range = await read(legacyRef, { range: "bytes=0-5" });
+    expect(range.status).toBe(206);
+    expect(await range.text()).toBe("legacy");
+    expect((await read(legacyRef, { "if-none-match": full.headers.get("etag")! })).status).toBe(
+      304,
+    );
+    expect(await (await read("projects/prj_a/uploads/input.png")).text()).toBe("upload-byte");
+  });
+
+  it("regression: 老绝对版本路径也阻止外部账号读取（2026-09-30）", async () => {
+    db.update(mediaAssetVersions)
+      .set({ dataRef: join(scratch, foreignRef) })
+      .where(eq(mediaAssetVersions.id, "version_b"))
+      .run();
+    expect((await read(foreignRef)).status).toBe(403);
+  });
+
+  it("拒绝未授权及已删除项目，非媒体文件仍不可读", async () => {
+    mocks.requireProject.mockResolvedValueOnce(null);
+    expect((await read(ownRef)).status).toBe(404);
+    db.update(projects).set({ deletedAt: 2 }).where(eq(projects.id, "prj_a")).run();
+    expect((await read(ownRef)).status).toBe(403);
+    writeFileSync(join(scratch, "markartland.sqlite"), "database");
+    expect((await read("markartland.sqlite")).status).toBe(403);
+  });
+});
 
 describe("project media path policy", () => {
   it("allows shared storage and only the current project's uploads", () => {

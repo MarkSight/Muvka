@@ -144,8 +144,8 @@ export function auditedStateAccess(
       }
       return result;
     },
-    async write(kind, data, action) {
-      const result = await state.write(kind, data, action);
+    async write(kind, data, action, options) {
+      const result = await state.write(kind, data, action, options);
       try {
         audit.event("state_write", { kind, action: action ?? null, result });
       } catch {

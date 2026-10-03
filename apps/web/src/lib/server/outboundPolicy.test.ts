@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import { getDefaultAutoSelectFamily, setDefaultAutoSelectFamily } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import {
   type OutboundPolicyError,
@@ -8,6 +10,67 @@ import {
 } from "./outboundPolicy";
 
 const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
+
+// 只在最终 TCP 连接边界把经策略验证的公网 IP 接到本地 fixture；DNS、Node 地址族选择、
+// lookup 回调和 HTTP 流均使用真实实现。不会访问公网。复盘：2026-09-30-audit-media-dns.md。
+type TcpConnect = (this: unknown, request: unknown, address: string, port: number) => number;
+type TcpBinding = { TCP: { prototype: { connect: TcpConnect; connect6: TcpConnect } } };
+
+describe("regression: Node 默认地址族选择下公网固定下载失败（2026-09-30）", () => {
+  it.each([
+    { family: 4, address: "93.184.216.34", loopback: "127.0.0.1", auto: true },
+    { family: 6, address: "2001:4860:4860::8888", loopback: "::1", auto: true },
+    { family: 4, address: "93.184.216.34", loopback: "127.0.0.1", auto: false },
+    { family: 6, address: "2001:4860:4860::8888", loopback: "::1", auto: false },
+  ])("真实 IPv$family transport 在 autoSelectFamily=$auto 时只连接已验证IP", async (fixture) => {
+    const server = createServer((request, response) => {
+      response.end(JSON.stringify({ path: request.url, host: request.headers.host }));
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, fixture.loopback, resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("fixture 未监听 TCP 端口");
+    const port = address.port;
+    const previousAuto = getDefaultAutoSelectFamily();
+    const binding = (process as unknown as { binding(name: string): TcpBinding }).binding(
+      "tcp_wrap",
+    );
+    const method = fixture.family === 4 ? "connect" : "connect6";
+    const original = binding.TCP.prototype[method];
+    const connectedAddresses: string[] = [];
+    const connect = vi.spyOn(binding.TCP.prototype, method).mockImplementation(function (
+      this: unknown,
+      req,
+      ip,
+      targetPort,
+    ) {
+      connectedAddresses.push(ip);
+      // 未经预期验证的连接直接拒绝，fixture 不可能代测真实外部请求。
+      if (ip !== fixture.address || targetPort !== port)
+        throw new Error("unexpected outbound connect");
+      return original.call(this, req, fixture.loopback, targetPort);
+    });
+    const lookupFn = vi.fn(async () => [{ address: fixture.address, family: fixture.family }]);
+    try {
+      setDefaultAutoSelectFamily(fixture.auto);
+      const result = await fetchWithOutboundPolicy(`http://pinned.audit.invalid:${port}/media`, {
+        purpose: "remote_media",
+        lookupFn,
+        timeoutMs: 2_000,
+      });
+      expect(await result.json()).toEqual({ path: "/media", host: `pinned.audit.invalid:${port}` });
+      expect(lookupFn).toHaveBeenCalledExactlyOnceWith("pinned.audit.invalid");
+      expect(connectedAddresses).toEqual([fixture.address]);
+    } finally {
+      connect.mockRestore();
+      setDefaultAutoSelectFamily(previousAuto);
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
 
 describe("outbound URL policy", () => {
   it.each([302, 307, 308])(

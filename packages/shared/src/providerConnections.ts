@@ -232,9 +232,9 @@ export const PersonalProviderDefinitionInputSchema = z
         /** 查询路径最多 4096 个字符。 */
         pollPath: z.string().max(PROVIDER_INPUT_VALUE_MAX_LENGTH).default(""),
         /** 认证头名称最多 200 个字符。 */
-        authHeader: z.string().max(200).default("Authorization"),
+        authHeader: z.string().max(200).optional(),
         /** 认证头前缀最多 200 个字符。 */
-        authPrefix: z.string().max(200).default("Bearer "),
+        authPrefix: z.string().max(200).optional(),
       })
       .strict()
       .default({}),
@@ -508,28 +508,107 @@ export function buildPersonalProviderDefinition(
         return { kind: "tts", name, modelName, ...transport };
     }
   });
-  return ProviderDefSchema.parse({
-    id,
-    version: "1.0",
-    name: input.name.trim(),
-    description: input.description.trim(),
-    transport: input.transport,
-    inputs: personalProviderInputs(input),
-    endpoints: {
-      baseUrl: "",
-      submitPath: input.endpoints.submitPath,
-      pollPath: input.endpoints.pollPath,
-      authHeader: input.endpoints.authHeader,
-      authPrefix: input.endpoints.authPrefix,
-    },
-    models,
-    ...(input.defaultConcurrency === undefined
-      ? {}
-      : { defaultConcurrency: input.defaultConcurrency }),
-    ...(input.defaultRateLimitPerMin === undefined
-      ? {}
-      : { defaultRateLimitPerMin: input.defaultRateLimitPerMin }),
-  } as unknown as ProviderDef);
+  const defaults = personalProviderEndpointDefaults(input.transport, input.capabilities[0]);
+  return withPersonalProviderEndpointDefaults(
+    ProviderDefSchema.parse({
+      id,
+      version: "1.0",
+      name: input.name.trim(),
+      description: input.description.trim(),
+      transport: input.transport,
+      inputs: personalProviderInputs(input),
+      endpoints: {
+        baseUrl: "",
+        submitPath: input.endpoints.submitPath,
+        pollPath: input.endpoints.pollPath,
+        authHeader: input.endpoints.authHeader ?? defaults.authHeader,
+        authPrefix: input.endpoints.authPrefix ?? defaults.authPrefix,
+      },
+      models,
+      ...(input.defaultConcurrency === undefined
+        ? {}
+        : { defaultConcurrency: input.defaultConcurrency }),
+      ...(input.defaultRateLimitPerMin === undefined
+        ? {}
+        : { defaultRateLimitPerMin: input.defaultRateLimitPerMin }),
+    } as unknown as ProviderDef),
+    input.capabilities[0],
+  );
+}
+
+/** 个人接入的默认路径相对于 API Base URL；同一份配置供表单、保存和旧定义读取使用。 */
+export function personalProviderEndpointDefaults(
+  transport: TransportKind,
+  kind: ConnectionKind = "text",
+): PersonalEndpointOverrides {
+  const auth = {
+    authHeader: "Authorization",
+    authPrefix: transport === "vidu_video" ? "Token " : "Bearer ",
+  };
+  switch (transport) {
+    case "openai_image":
+      return { submitPath: "/images/generations", pollPath: "", ...auth };
+    case "generic_tts":
+      return { submitPath: "/audio/speech", pollPath: "", ...auth };
+    case "generic_async_job": {
+      const resource = kind === "video" ? "videos" : "images";
+      return {
+        submitPath: `/${resource}/generations`,
+        pollPath: `/${resource}/tasks/{id}`,
+        ...auth,
+      };
+    }
+    case "comfyui":
+      return { submitPath: "/prompt", pollPath: "/history/{id}", ...auth };
+    default:
+      return { submitPath: "", pollPath: "", ...auth };
+  }
+}
+
+/** 方舟 Coding Plan 是独立的文字服务入口，媒体接入必须使用对应服务地址和授权。 */
+export function isCodingPlanMediaUrl(baseUrl: string, kind: ConnectionKind): boolean {
+  if (kind === "text") return false;
+  try {
+    const url = new URL(baseUrl);
+    return (
+      url.hostname === "ark.cn-beijing.volces.com" && /^\/api\/coding(?:\/|$)/.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** 只补缺失媒体路径，不写库、不覆盖显式配置；模型级协议覆盖获得自己的默认路径。 */
+export function withPersonalProviderEndpointDefaults(
+  def: ProviderDef,
+  fallbackKind: ConnectionKind = "text",
+): ProviderDef {
+  const primaryKind =
+    def.models.find((model) => (model.transport ?? def.transport) === def.transport)?.kind ??
+    fallbackKind;
+  const defaults = personalProviderEndpointDefaults(def.transport, primaryKind);
+  const endpoints = {
+    ...def.endpoints,
+    submitPath: def.endpoints.submitPath.trim() || defaults.submitPath,
+    pollPath: def.endpoints.pollPath.trim() || defaults.pollPath,
+  };
+  const models = def.models.map((model) => {
+    const transport = model.transport ?? def.transport;
+    if (transport === def.transport && model.kind === primaryKind) return model;
+    const own = personalProviderEndpointDefaults(transport, model.kind);
+    const inherited = transport === def.transport ? def.endpoints : own;
+    return {
+      ...model,
+      endpoints: {
+        submitPath: inherited.submitPath.trim() || own.submitPath,
+        pollPath: inherited.pollPath.trim() || own.pollPath,
+        authHeader: def.endpoints.authHeader,
+        authPrefix: transport === "vidu_video" ? own.authPrefix : def.endpoints.authPrefix,
+        ...model.endpoints,
+      },
+    };
+  });
+  return { ...def, endpoints, models };
 }
 
 /** 输入值与清空 key 校验共用的 provider 能力摘要。 */

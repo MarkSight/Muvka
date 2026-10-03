@@ -397,7 +397,16 @@ export class TaskCenter {
   cancelAll(projectId: string): { cancelled: number } {
     const unfinished = this.list(projectId, ["pending", "running"]);
     for (const task of unfinished) this.cancel(task.id);
-    return { cancelled: unfinished.length };
+    const cancelled = new Set(unfinished.map((task) => task.id));
+    // purge 先提交数据库清理，任务行此时可能已不存在；内存执行仍由项目归属中止。
+    // 不依赖已删行回查，也不影响其他项目的 worker。
+    for (const [id, running] of this.inFlight) {
+      if (running.project !== projectId || running.controller.signal.aborted) continue;
+      running.controller.abort();
+      this.releaseSchedulingSlot(id);
+      cancelled.add(id);
+    }
+    return { cancelled: cancelled.size };
   }
 
   /**

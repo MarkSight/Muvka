@@ -24,9 +24,60 @@ import {
 } from "@markartland/db";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { resolveAssetReferences } from "./assetReverseLookup";
+import { resolveAssetReferences as lookup } from "./assetReverseLookup";
 import { deleteScriptEpisodes } from "./dataObjects/scriptEpisodeCommands";
 import { expectInvalidInputDto } from "./invalidInputDto";
+
+function resolveAssetReferences(
+  db: ReturnType<typeof makeDb>,
+  input: {
+    projectId: string;
+    assetId: string;
+    assetKind: "asset" | "derived_asset";
+    userId?: string;
+  },
+) {
+  return lookup(db, { userId: "usr_1", ...input });
+}
+
+function addOtherUser(db: ReturnType<typeof makeDb>) {
+  db.insert(users).values({ id: "usr_2", name: "Other", passwordHash: "hash", createdAt: 1 }).run();
+  db.insert(projects)
+    .values({ id: "prj_private", userId: "usr_2", name: "私有项目", createdAt: 1, updatedAt: 1 })
+    .run();
+  db.insert(scriptEpisodes)
+    .values({
+      id: "ep_private",
+      projectId: "prj_private",
+      episode: 99,
+      name: "私有剧集",
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+  db.insert(storyboards)
+    .values({
+      id: "sb_private",
+      projectId: "prj_private",
+      scriptEpisodeId: "ep_private",
+      subtitle: "私有分镜",
+      order: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+  db.insert(videoTracks)
+    .values({
+      id: "track_private",
+      projectId: "prj_private",
+      scriptEpisodeId: "ep_private",
+      prompt: "私有轨道",
+      order: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+}
 
 /** 两个项目（`prj_1` 是查询目标，`prj_2` 供跨项目用例）+ 三个剧集；时间戳固定为 1。 */
 function makeDb() {
@@ -83,6 +134,121 @@ const ctx = (projectId = "prj_1") => ({
 });
 
 describe("resolveAssetReferences pure function", () => {
+  // 复盘：docs/fixlog/2026-09-30-audit-auth-asset-lookup.md
+  it("regression: 外部账号的资产和派生资产均不暴露存在性（2026-09-30）", () => {
+    const db = makeDb();
+    addOtherUser(db);
+    insertAsset(db, "private_asset", "私有角色", "prj_private");
+    db.insert(derivedAssets)
+      .values({
+        id: "private_derived",
+        projectId: "prj_private",
+        baseAssetId: "private_asset",
+        kind: "pose",
+        name: "私有派生",
+        createdAt: 1,
+      })
+      .run();
+    for (const [assetId, assetKind] of [
+      ["private_asset", "asset"],
+      ["private_derived", "derived_asset"],
+    ] as const) {
+      expect(resolveAssetReferences(db, { projectId: "prj_1", assetId, assetKind })).toEqual({
+        found: false,
+      });
+    }
+  });
+
+  it("regression: 三类关系及其展示字段均限制在当前用户可见项目（2026-09-30）", () => {
+    for (const projectId of ["prj_private", "prj_1"]) {
+      const db = makeDb();
+      addOtherUser(db);
+      insertAsset(db, "A_private_links", "自有角色");
+      // 第二组模拟历史脏 join：join 在自有项目，引用实体实际属于另一个用户。
+      db.insert(scriptEpisodeAssets)
+        .values({
+          id: `sea_${projectId}`,
+          projectId,
+          scriptEpisodeId: "ep_private",
+          assetId: "A_private_links",
+          assetKind: "asset",
+          createdAt: 1,
+        })
+        .run();
+      db.insert(storyboardAssets)
+        .values({
+          id: `sba_${projectId}`,
+          projectId,
+          storyboardId: "sb_private",
+          assetId: "A_private_links",
+          assetKind: "asset",
+          order: 0,
+        })
+        .run();
+      db.insert(videoTrackReferences)
+        .values({
+          id: `vtr_${projectId}`,
+          projectId,
+          videoTrackId: "track_private",
+          sourceId: "A_private_links",
+          sourceKind: "asset",
+          role: "identity_ref",
+          order: 0,
+        })
+        .run();
+      expect(
+        resolveAssetReferences(db, {
+          projectId: "prj_1",
+          assetId: "A_private_links",
+          assetKind: "asset",
+        }),
+      ).toEqual({ found: true, byEpisode: [] });
+    }
+  });
+
+  it("regression: 分组剧集不能通过自有分镜或轨道泄露外部账号（2026-09-30）", () => {
+    const db = makeDb();
+    addOtherUser(db);
+    insertAsset(db, "A_group", "自有角色");
+    insertStoryboard(db, "SB_group", "ep_private");
+    insertTrack(db, "VT_group", "ep_private");
+    db.insert(storyboardAssets)
+      .values({
+        id: "sba_group",
+        projectId: "prj_1",
+        storyboardId: "SB_group",
+        assetId: "A_group",
+        assetKind: "asset",
+        order: 0,
+      })
+      .run();
+    db.insert(videoTrackReferences)
+      .values({
+        id: "vtr_group",
+        projectId: "prj_1",
+        videoTrackId: "VT_group",
+        sourceId: "A_group",
+        sourceKind: "asset",
+        role: "identity_ref",
+        order: 0,
+      })
+      .run();
+    expect(
+      resolveAssetReferences(db, { projectId: "prj_1", assetId: "A_group", assetKind: "asset" }),
+    ).toEqual({ found: true, byEpisode: [] });
+  });
+
+  it("已软删除项目和未授权调用方项目不参与反查", () => {
+    const db = makeDb();
+    insertAsset(db, "A_deleted", "已删除", "prj_2");
+    db.update(projects).set({ deletedAt: 2 }).where(eq(projects.id, "prj_2")).run();
+    expect(
+      resolveAssetReferences(db, { projectId: "prj_1", assetId: "A_deleted", assetKind: "asset" }),
+    ).toEqual({ found: false });
+    expect(
+      resolveAssetReferences(db, { projectId: "prj_2", assetId: "A_deleted", assetKind: "asset" }),
+    ).toEqual({ found: false });
+  });
   it("active + multi-episode reuse: groups by episode, storyboard and video_track sources both active", () => {
     const db = makeDb();
     insertAsset(db, "A1", "Hero");
@@ -359,7 +525,9 @@ describe("resolveAssetReferences pure function", () => {
  * `serverContext` 返回 `{ db: {} }` 只是占位，路由用例里再换成真实内存库。
  */
 const mocks = vi.hoisted(() => ({
-  requireProject: vi.fn(async (): Promise<{ id: string } | null> => ({ id: "prj_1" })),
+  requireProject: vi.fn(
+    async (): Promise<{ id: string; userId: string } | null> => ({ id: "prj_1", userId: "usr_1" }),
+  ),
   serverContext: vi.fn(() => ({ db: {} })),
 }));
 
@@ -377,7 +545,7 @@ function getRequest(url: string) {
 describe("asset-references route contract", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.requireProject.mockResolvedValue({ id: "prj_1" });
+    mocks.requireProject.mockResolvedValue({ id: "prj_1", userId: "usr_1" });
   });
 
   it("404 when the project is missing", async () => {
@@ -439,6 +607,19 @@ describe("asset-references route contract", () => {
     mocks.serverContext.mockReturnValue({ db });
     const response = await GET(
       getRequest("/api/projects/prj_1/asset-references?assetId=ghost&assetKind=asset"),
+      { params: Promise.resolve({ projectId: "prj_1" }) },
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ found: false });
+  });
+
+  it("regression: 真实路由使用已授权项目的用户域拒绝外部资产（2026-09-30）", async () => {
+    const db = makeDb();
+    addOtherUser(db);
+    insertAsset(db, "private_asset", "私有角色", "prj_private");
+    mocks.serverContext.mockReturnValue({ db });
+    const response = await GET(
+      getRequest("/api/projects/prj_1/asset-references?assetId=private_asset&assetKind=asset"),
       { params: Promise.resolve({ projectId: "prj_1" }) },
     );
     expect(response.status).toBe(200);

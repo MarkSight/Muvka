@@ -14,8 +14,9 @@
  * 注释里不得出现调用形态的表写入。
  */
 
+import { createHash } from "node:crypto";
 import type { MarkArtLandDb } from "@markartland/db";
-import { creationScopes, creationThreads } from "@markartland/db";
+import { creationScopes, creationThreads, settings } from "@markartland/db";
 import { type CreationScopeSelection, newId, now } from "@markartland/shared";
 import { and, desc, eq, inArray, like, or, sql } from "drizzle-orm";
 import { type DomainResult, domainFailure, domainSuccess } from "./contracts.js";
@@ -158,6 +159,8 @@ export interface CreateCreationThreadInput {
   title?: string;
   /** 跨作用域续聊的来源会话 id。 */
   forkedFromThreadId?: string;
+  /** 同一用户的创建意图键；省略时保留每次新建行为。 */
+  requestId?: string;
 }
 
 /**
@@ -165,18 +168,81 @@ export interface CreateCreationThreadInput {
  *
  * 作用域先经 {@link resolveCreationScope} 解析（可能顺带建出作用域行），因此私人作用域
  * 是一人一条、项目作用域是一项目一条。
- * 分叉校验：来源会话必须存在，其作用域也必须存在；来源是私人作用域时必须属于同一用户，
- * 否则按 `not_found` 返回——不泄漏别人的会话是否存在。
+ * 分叉校验：来源会话、作用域及所属未删除项目必须对当前用户可见；不可见按 `not_found`
+ * 返回——不泄漏别人的会话是否存在。
  * 标题去空白后截断到 200 字，非空即记为 `user`。返回的 DTO 里 `lastSubmittedAt` 为 0。
+ * requestId 存在时，认证用户/请求键派生固定线程身份，settings 只保存不可变创建指纹和线程 ID。
+ * 指纹与线程行同一 immediate 事务提交；同键异内容拒绝，原会话删除后保留墓碑不重建。
  */
 export function createCreationThread(
   db: MarkArtLandDb,
   input: CreateCreationThreadInput,
 ): DomainResult<CreationThreadDto> {
+  if (input.requestId === undefined) return insertCreationThread(db, input);
+  const requestId = input.requestId.trim();
+  if (!requestId || requestId.length > 128 || !input.userId) {
+    return domainFailure("invalid_input", "非法会话创建请求键");
+  }
+  const identity = createHash("sha256")
+    .update(JSON.stringify([input.userId, requestId]))
+    .digest("hex");
+  const threadId = `thr_${identity}`;
+  const key = `creation.thread.request.${identity}`;
+  const payloadHash = createHash("sha256")
+    .update(
+      JSON.stringify({
+        selection:
+          input.selection.kind === "private"
+            ? { kind: "private" }
+            : { kind: "project", projectId: input.selection.projectId },
+        title: (input.title ?? "").trim().slice(0, 200),
+        forkedFromThreadId: input.forkedFromThreadId ?? null,
+      }),
+    )
+    .digest("hex");
+  try {
+    return db.$client
+      .transaction(() => {
+        const previous = db.select().from(settings).where(eq(settings.key, key)).get();
+        if (previous) {
+          const record = JSON.parse(previous.value) as { threadId?: string; payloadHash?: string };
+          if (record.threadId !== threadId || record.payloadHash !== payloadHash) {
+            return domainFailure("version_conflict", "会话创建请求键已绑定其他内容");
+          }
+          // 指纹与线程身份不可变；标题、收藏或提交后的当前视图可变。墓碑保留，删除不重建。
+          const replay = getCreationThreadForUser(db, input.userId, threadId);
+          return replay.ok ? domainSuccess(replay.value, [], { reused: true }) : replay;
+        }
+        const created = insertCreationThread(db, input, threadId);
+        if (!created.ok) return created;
+        db.insert(settings)
+          .values({ key, value: JSON.stringify({ threadId, payloadHash }) })
+          .run();
+        return created;
+      })
+      .immediate();
+  } catch {
+    return domainFailure("operation_failed", "无法创建创作会话", { retryable: true });
+  }
+}
+
+/** 线程行与幂等指纹在调用方事务中一起提交；无键调用仍生成随机 ID。 */
+function insertCreationThread(
+  db: MarkArtLandDb,
+  input: CreateCreationThreadInput,
+  id = newId("thr"),
+): DomainResult<CreationThreadDto> {
+  if (input.selection.kind === "project") {
+    const project = db.$client
+      .prepare("SELECT user_id, deleted_at FROM projects WHERE id = ?")
+      .get(input.selection.projectId) as { user_id: string; deleted_at: number } | undefined;
+    if (!project || project.user_id !== input.userId || project.deleted_at !== 0) {
+      return domainFailure("not_found", "项目不存在");
+    }
+  }
   const scope = resolveCreationScope(db, input.userId, input.selection);
   if (!scope.ok) return scope;
   const timestamp = now();
-  const id = newId("thr");
   let forkedFromThreadId: string | null = null;
   if (input.forkedFromThreadId) {
     const source = db
@@ -184,8 +250,7 @@ export function createCreationThread(
       .from(creationThreads)
       .where(eq(creationThreads.id, input.forkedFromThreadId))
       .get();
-    // 分叉来源必须对同一用户可见：私人作用域看 ownerUserId，项目会话由调用方在上游
-    // 已做过项目校验，这里只保证来源行存在。
+    // 缺失关系保留原错误口径；真实行随后经共享读取 owner 核验私人/项目归属。
     if (!source) {
       return domainFailure("invalid_relation", "fork 来源会话不存在");
     }
@@ -197,9 +262,8 @@ export function createCreationThread(
     if (!sourceScope) {
       return domainFailure("invalid_relation", "fork 来源会话作用域缺失");
     }
-    if (sourceScope.kind === "private" && sourceScope.ownerUserId !== input.userId) {
-      return domainFailure("not_found", "fork 来源会话不存在");
-    }
+    const visibleSource = getCreationThreadForUser(db, input.userId, source.id);
+    if (!visibleSource.ok) return visibleSource;
     forkedFromThreadId = source.id;
   }
   const title = (input.title ?? "").trim().slice(0, 200);

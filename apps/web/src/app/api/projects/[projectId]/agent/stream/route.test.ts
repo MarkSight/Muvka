@@ -31,7 +31,7 @@ vi.mock("@/lib/server/context", () => ({
 }));
 
 vi.mock("@/lib/server/guard", () => ({
-  requireProject: async (projectId: string) => ({ id: projectId }),
+  requireProject: async (projectId: string) => ({ id: projectId, userId: "authenticated-owner" }),
 }));
 
 vi.mock("@/lib/server/agent", () => ({
@@ -57,8 +57,29 @@ vi.mock("@/lib/server/agent", () => ({
     roundHasAssistantDelta: false,
   }),
   saveAgentTranscript: () => {},
+  recordAgentApprovalDecision: () => {},
   ensureEpisodeSkeleton: () => ({}),
   resolveEpisodeId: () => "ep_1",
+}));
+
+vi.mock("@/lib/server/auth", () => ({ currentUserId: async () => "authenticated-owner" }));
+vi.mock("@/lib/server/approvalHost", () => ({
+  ApprovalDecisionError: class extends Error {
+    constructor(
+      readonly code: string,
+      readonly status: number,
+    ) {
+      super(code);
+    }
+  },
+  decideApproval: (_db: unknown, requestId: string, projectId: string) => ({
+    requestId,
+    projectId,
+    sessionId: "ses_cross_entry",
+    toolCallId: "audit-call",
+    turnId: "audit-turn",
+  }),
+  consumeApproval: () => {},
 }));
 
 vi.mock("@/lib/server/llm", () => ({
@@ -149,6 +170,8 @@ vi.mock("@/lib/server/skills", () => ({
 }));
 
 import { agentTurnRegistry } from "@/lib/server/agentConversationRuntime";
+import { POST as approvalPOST } from "../approvals/[requestId]/route";
+import { POST as synchronousPOST } from "../route";
 import { POST } from "./route";
 
 function makeSession(sessionId: string) {
@@ -162,7 +185,12 @@ function makeSession(sessionId: string) {
         listeners.delete(listener);
       };
     },
-    send: vi.fn(async () => {}),
+    send: vi.fn(
+      async (_text: string, _options?: { signal?: AbortSignal; authenticatedActorId?: string }) =>
+        "",
+    ),
+    executeApprovedTool: vi.fn(async (): Promise<unknown> => ({})),
+    clearPendingApproval: vi.fn(),
     // FakeSession 契约要求携带引用：断言用它与 subscribe 的注销副作用对账。
     listeners,
   };
@@ -201,6 +229,101 @@ async function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
 }
 
 describe("agent stream turn settlement", () => {
+  it("regression: 批准执行被版本检查拒绝后不再调用模型或工具（2026-09-30）", async () => {
+    const { session } = makeSession("ses_cross_entry");
+    h.state.session = session;
+    h.state.saveAgentSessionError = null;
+    session.executeApprovedTool.mockResolvedValue({ error: "approval_replay" });
+    const rejected = await approvalPOST(
+      new Request("http://localhost/api/projects/prj_replay/agent/approvals/request", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ decision: "approved" }),
+      }),
+      { params: Promise.resolve({ projectId: "prj_replay", requestId: "request" }) },
+    );
+    expect(rejected.status).toBe(409);
+    expect(await rejected.json()).toMatchObject({
+      status: "failed",
+      result: { error: "approval_replay" },
+    });
+    expect(session.send).not.toHaveBeenCalled();
+    expect(session.clearPendingApproval).toHaveBeenCalledWith("audit-call", "audit-turn");
+    expect(agentTurnRegistry.snapshot("prj_replay", "ses_cross_entry")).toBeNull();
+    h.state.session = null;
+  });
+
+  it("POST 与流式共用租约：同步忙时返回409，流式取消同步并等待其结算", async () => {
+    const { session, listeners } = makeSession("ses_cross_entry");
+    h.state.session = session;
+    h.state.saveAgentSessionError = null;
+    let entered!: () => void;
+    let failFirst!: () => void;
+    const firstEntered = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let calls = 0;
+    session.send.mockImplementation(async (_text, options) => {
+      if (!options?.signal) throw new Error("missing turn signal");
+      const signal = options.signal;
+      calls++;
+      if (calls === 1) {
+        entered();
+        await new Promise<void>((_resolve, reject) => {
+          failFirst = () => reject(new Error("cancelled fixture"));
+          signal.addEventListener(
+            "abort",
+            () => {
+              // 刻意不立刻结算：替代流必须等已失败轮的回滚/持久化收口。
+              expect(calls).toBe(1);
+            },
+            { once: true },
+          );
+        });
+      }
+      return "second completed";
+    });
+    const makePost = () =>
+      new Request("http://localhost/api/projects/prj_cross/agent", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "sync" }),
+      });
+    const first = synchronousPOST(makePost(), requestContext("prj_cross"));
+    await firstEntered;
+    const busyApproval = await approvalPOST(
+      new Request("http://localhost/api/projects/prj_cross/agent/approvals/audit-request", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ decision: "approved" }),
+      }),
+      { params: Promise.resolve({ projectId: "prj_cross", requestId: "audit-request" }) },
+    );
+    expect(busyApproval.status).toBe(409);
+    expect(session.executeApprovedTool).not.toHaveBeenCalled();
+    const busy = await synchronousPOST(makePost(), requestContext("prj_cross"));
+    expect(busy.status).toBe(409);
+    expect(await busy.json()).toMatchObject({ error: "agent_turn_busy" });
+    expect(session.send.mock.calls[0]?.[1]).toMatchObject({
+      authenticatedActorId: "authenticated-owner",
+    });
+    const stream = await POST(
+      postRequest("prj_cross", "ses_cross_entry"),
+      requestContext("prj_cross"),
+    );
+    const completion = stream.text();
+    await Promise.resolve();
+    expect(session.send.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(calls).toBe(1);
+    failFirst();
+    expect((await first).status).toBe(500);
+    await withTimeout(completion, "stream replaces synchronous POST");
+    expect(calls).toBe(2);
+    expect(agentTurnRegistry.snapshot("prj_cross", "ses_cross_entry")).toBeNull();
+    expect(listeners.size).toBe(0);
+    h.state.session = null;
+  });
+
   it("settles the registry turn and unsubscribes listeners when persistTurn throws before the inner try", async () => {
     const { session, listeners } = makeSession("ses_crash");
     h.state.session = session;

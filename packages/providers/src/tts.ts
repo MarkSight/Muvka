@@ -7,6 +7,7 @@
  */
 
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import { providerBaseUrl, providerEndpointUrl } from "./baseUrl.js";
 
 /** 一次语音合成的结果。 */
 export interface TtsResult {
@@ -33,7 +34,7 @@ export function createTtsTransport(
   config: ProviderConfig,
   fetchImpl: typeof fetch = fetch,
 ): TtsTransport {
-  const baseUrl = (config.inputValues.baseUrl || def.endpoints.baseUrl).replace(/\/$/, "");
+  const baseUrl = providerBaseUrl(def, config);
   if (!baseUrl) throw new Error(`Provider ${def.id} requires a base URL`);
   const headers = {
     "Content-Type": "application/json",
@@ -42,7 +43,7 @@ export function createTtsTransport(
 
   return {
     async synthesize({ text, voiceId, model }) {
-      const res = await fetchImpl(baseUrl + def.endpoints.submitPath, {
+      const res = await fetchImpl(providerEndpointUrl(def, config, def.endpoints.submitPath), {
         method: "POST",
         headers,
         // OpenAI 兼容的语音请求体；服务端会忽略多余的字段。

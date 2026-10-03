@@ -2,8 +2,8 @@
  * 资产引用反查入口：查一个资产（或衍生资产）被哪些剧集、分镜、视频轨引用。
  *
  * 数据通道：`assetReverseLookup` 按三张 join 表聚合、按剧集分组 → 本路由 → 资产库的引用面板。
- * 隔离：`requireProject` 先挡项目可见性；反查本身刻意不按项目过滤 join 行，跨项目引用必须能被
- * 看见（见 `assetReverseLookup` 文件头的不变量 2）。
+ * 隔离：`requireProject` 先挡项目可见性；将其可信 userId 传给反查 owner，仅保留同用户可见项目
+ * 的跨项目引用（见 `assetReverseLookup` 文件头的不变量 2）。
  * 边界：只读，不修 join 行，也不判定引用该不该存在。
  */
 
@@ -24,8 +24,8 @@ const Query = z.object({
 /**
  * 反查一个资产的引用关系，按剧集分组。
  *
- * 鉴权与隔离：`requireProject`；`assetId` 与 join 行都按 id 全局查，所以结果里可能带别的项目的
- * 引用（`cross_project` 状态）——这是有意的。
+ * 鉴权与隔离：`requireProject`；目标、关系和展示信息限制在当前用户未删除的项目域，结果可以带
+ * 同用户别的项目的引用（`cross_project` 状态）。
  * 输入：query 由 `Query` 校验：`assetId` 非空，`assetKind` 取 `asset` 或 `derived_asset`。
  * 成功：`{found: true, byEpisode}`；`found: false` 表示资产根本不存在，与「存在但没有引用」不同，
  * 后者返回空的分组列表，两者都是 200。
@@ -52,7 +52,11 @@ export async function GET(req: Request, ctx: Params) {
   try {
     // `found: false`（资产不存在）是合法的 200 答案，与「确认没有任何引用」不是一回事。
     // 读库抛错则是真失败，绝不能吞成空列表。
-    const result = resolveAssetReferences(db, { projectId, ...parsed.data });
+    const result = resolveAssetReferences(db, {
+      projectId,
+      userId: project.userId,
+      ...parsed.data,
+    });
     return NextResponse.json(result);
   } catch {
     return NextResponse.json({ error: "lookup_failed" }, { status: 500 });

@@ -362,7 +362,74 @@ describe("probeProviderModel", () => {
       "anything",
       fakeFetch(200),
     );
-    expect(result.ok).toBe(false);
-    expect(result.code).toBe("model_probe_not_found");
+    expect(result.ok).toBeNull();
+    expect(result.code).toBe("model_probe_unsupported");
+  });
+  it("畸形远端列表显示响应错误，不声称模型不存在", async () => {
+    const cfg = config({ inputValues: { baseUrl: "https://example.test/v1" } });
+    for (const body of ["not-json", JSON.stringify({ models: [] })]) {
+      const fetchImpl: typeof fetch = async () => new Response(body);
+      expect((await probeProviderModel(openaiDef, cfg, "m", fetchImpl)).code).toBe(
+        "model_probe_invalid_response",
+      );
+    }
+  });
+
+  // 回归来源：docs/fixlog/2026-10-01-media-connections.md。
+  it.each(["openai_image", "seedance_ark"] as const)(
+    "%s 媒体模型从远端清单验证",
+    async (transport) => {
+      expect(
+        (
+          await probeProviderModel(
+            { ...openaiDef, transport },
+            config({ inputValues: { baseUrl: "https://example.test/api/v3" } }),
+            "media-1",
+            listingFetch(["media-1"]),
+          )
+        ).ok,
+      ).toBe(true);
+    },
+  );
+  it.each([404, 405])("模型列表 HTTP %s 只能标记未验证", async (status) => {
+    expect(
+      await probeProviderModel(
+        openaiDef,
+        config({ inputValues: { baseUrl: "https://example.test/v1" } }),
+        "m",
+        fakeFetch(status),
+      ),
+    ).toMatchObject({ ok: null, code: "model_probe_unsupported" });
+  });
+  it("语音 API 前缀用于请求和探测，不重复 v1，根主机也可接入", async () => {
+    const def: ProviderDef = {
+      ...openaiDef,
+      transport: "generic_tts",
+      endpoints: { ...openaiDef.endpoints, submitPath: "/audio/speech" },
+    };
+    for (const baseUrl of ["https://example.test/v1", "https://example.test"]) {
+      const calls: string[] = [];
+      const fetchImpl: typeof fetch = async (url) => {
+        calls.push(String(url));
+        return new Response(JSON.stringify({ data: [{ id: "m" }] }));
+      };
+      expect(
+        (await checkConnection(def, config({ inputValues: { baseUrl } }), fetchImpl)).state,
+      ).toBe("connected");
+      expect(
+        (await probeProviderModel(def, config({ inputValues: { baseUrl } }), "m", fetchImpl)).ok,
+      ).toBe(true);
+      expect(calls).toEqual(["https://example.test/v1/models", "https://example.test/v1/models"]);
+    }
+  });
+  it("语音没有列表时未验证，拒绝凭证时仍失败", async () => {
+    const def: ProviderDef = {
+      ...openaiDef,
+      transport: "generic_tts",
+      endpoints: { ...openaiDef.endpoints, submitPath: "/audio/speech" },
+    };
+    const cfg = config({ inputValues: { baseUrl: "https://example.test/v1" } });
+    expect((await checkConnection(def, cfg, fakeFetch(404))).state).toBe("unknown");
+    expect((await checkConnection(def, cfg, fakeFetch(401))).state).toBe("disconnected");
   });
 });

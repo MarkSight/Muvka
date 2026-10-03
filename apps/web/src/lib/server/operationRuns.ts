@@ -45,7 +45,7 @@ import {
   now,
 } from "@markartland/shared";
 import { OperationEdgeSchema, detectCycle, isExecutionEdge } from "@markartland/shared";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import {
   type DomainResult,
@@ -68,6 +68,61 @@ const WORKFLOW_SCENARIO = "workflow" as const;
 
 /** 节点失败后的最大尝试次数，超过即判 `exhausted`。 */
 const DEFAULT_MAX_ATTEMPTS = 3;
+
+const ProductionSubmissionIdentitySchema = z
+  .object({
+    operationId: z.string().min(1),
+    projectId: z.string().min(1),
+    taskId: z.string().min(1).nullable(),
+  })
+  .strict();
+
+/** 提交前持久化未知标记；同操作、项目、任务及活动状态 CAS 只准入一次。 */
+export function claimProductionOperationSubmission(db: MarkArtLandDb, raw: unknown): boolean {
+  const parsed = ProductionSubmissionIdentitySchema.safeParse(raw);
+  if (!parsed.success) return false;
+  const input = parsed.data;
+  return (
+    db
+      .update(productionOperations)
+      .set({ remoteHandle: `submission_unknown:${input.operationId}`, updatedAt: now() })
+      .where(
+        and(
+          eq(productionOperations.id, input.operationId),
+          eq(productionOperations.projectId, input.projectId),
+          input.taskId === null
+            ? isNull(productionOperations.taskId)
+            : eq(productionOperations.taskId, input.taskId),
+          isNull(productionOperations.remoteHandle),
+          inArray(productionOperations.state, ["queued", "running"]),
+        ),
+      )
+      .run().changes === 1
+  );
+}
+
+/** 只有明确未受理才清除原未知标记；真实回执与其它任务身份不受影响。 */
+export function clearRejectedProductionSubmission(db: MarkArtLandDb, raw: unknown): boolean {
+  const parsed = ProductionSubmissionIdentitySchema.safeParse(raw);
+  if (!parsed.success) return false;
+  const input = parsed.data;
+  return (
+    db
+      .update(productionOperations)
+      .set({ remoteHandle: null, updatedAt: now() })
+      .where(
+        and(
+          eq(productionOperations.id, input.operationId),
+          eq(productionOperations.projectId, input.projectId),
+          input.taskId === null
+            ? isNull(productionOperations.taskId)
+            : eq(productionOperations.taskId, input.taskId),
+          eq(productionOperations.remoteHandle, `submission_unknown:${input.operationId}`),
+        ),
+      )
+      .run().changes === 1
+  );
+}
 
 // ── note 节点辅助：不参与 DAG 的自由批注（E04） ───────────────────────────────────────────
 

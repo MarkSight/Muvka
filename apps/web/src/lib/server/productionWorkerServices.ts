@@ -30,6 +30,7 @@ import {
   type VideoJobParams,
   createAsyncJobTransport,
   inputContractFromModel,
+  isAsyncJobSubmissionRejected,
   isVendorVideoTransport,
   project,
   providerBaseUrl,
@@ -419,6 +420,11 @@ async function submitFrozenGeneration(
   // 副作用检查点（D-006）：一旦观察到取消，就不再启动后续任何阻塞步骤（提交、下载、落盘）。
   const aborted = () => ctx.signal?.aborted ?? false;
   if (aborted()) return fail("cancelled before the provider submit");
+  let accepted = false;
+  const onSubmitted = (remoteHandle: string) => {
+    accepted = true;
+    ctx.onSubmitted?.(remoteHandle);
+  };
   try {
     let storedPath: string;
     if (isVendorVideoTransport(provider.def.transport)) {
@@ -444,7 +450,7 @@ async function submitFrozenGeneration(
           fetchImpl: providerPolicyFetch,
           signal: ctx.signal,
           // 回执在任何轮询/下载之前就落盘，崩溃后重试能看到这次已受理的提交（D-006）。
-          onSubmitted: ctx.onSubmitted,
+          onSubmitted,
         },
       );
       if (aborted()) return fail("cancelled after the provider submit");
@@ -480,7 +486,7 @@ async function submitFrozenGeneration(
         workflow.json,
         intent,
         ctx.signal,
-        ctx.onSubmitted,
+        onSubmitted,
       );
       if (aborted()) return fail("cancelled after the provider submit");
       storedPath = remote;
@@ -504,13 +510,15 @@ async function submitFrozenGeneration(
         { ...provider.config, lastTestAt: null, lastTestOk: null },
         providerPolicyFetch,
       );
+      // 在非幂等 POST 之前先持久化未知状态；即使进程死在响应或回执写入之间也不能重发。
+      ctx.onSubmitting?.();
       const remote = await runAsyncJobTransport(
         transport,
         {
           model: provider.model.modelName,
           ...projected.payload,
         },
-        { signal: ctx.signal },
+        { signal: ctx.signal, onSubmitted },
       );
       if (aborted()) return fail("cancelled after the provider submit");
       storedPath = await storeRemoteAsset(db, remote, "videos", ctx.signal, [
@@ -546,6 +554,13 @@ async function submitFrozenGeneration(
     });
     return productionOk({ outcome: { state: "succeeded", media } });
   } catch (error) {
+    if (
+      !accepted &&
+      provider.def.transport === "generic_async_job" &&
+      isAsyncJobSubmissionRejected(error)
+    ) {
+      ctx.onSubmissionRejected?.();
+    }
     return fail(
       `provider generation failed: ${error instanceof Error ? error.message : String(error)}`,
       {},
@@ -561,6 +576,10 @@ export interface ProductionExecutionContext {
   signal?: AbortSignal;
   /** provider 接受提交时立刻回调，参数是远端 job id/句柄；用于落一份崩溃后可见的回执。 */
   onSubmitted?: (remoteHandle: string) => void;
+  /** generic POST 之前持久化未知状态；失败必须在发送前中止。 */
+  onSubmitting?: () => void;
+  /** 只有明确未受理的响应允许清除本次未知提交标记。 */
+  onSubmissionRejected?: () => void;
 }
 
 /**

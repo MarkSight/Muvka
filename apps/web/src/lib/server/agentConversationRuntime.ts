@@ -131,4 +131,10 @@ export function createAgentTurnRegistry() {
 }
 
 /** 进程级单例；agent 路由、画布与删除会话的接口共用同一个注册表。 */
-export const agentTurnRegistry = createAgentTurnRegistry();
+const runtimeGlobal = globalThis as typeof globalThis & {
+  __markartlandAgentTurnRegistry?: ReturnType<typeof createAgentTurnRegistry>;
+};
+if (!runtimeGlobal.__markartlandAgentTurnRegistry) {
+  runtimeGlobal.__markartlandAgentTurnRegistry = createAgentTurnRegistry();
+}
+export const agentTurnRegistry = runtimeGlobal.__markartlandAgentTurnRegistry;

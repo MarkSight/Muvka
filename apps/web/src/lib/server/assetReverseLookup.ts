@@ -5,8 +5,8 @@
  * 为准，按剧集分组返回。不写库，也不改输入。
  * 不变量：
  *   1. 判定顺序固定：dangling → unlinked_episode → cross_project → active。
- *   2. 目标资产与 join 行都按资产 id 全局查，不按查询项目过滤——跨项目引用必须能被找到，否则
- *      四态里的 `cross_project` 永远出不来。
+ *   2. 目标资产、join 行、引用实体与分组剧集都限制在当前用户未删除的项目中；同用户跨项目引用
+ *      仍返回 `cross_project`，外部账户不能通过存在性、标题或悬空占位泄露。
  *   3. 目标资产不存在时返回 `found: false`，与「存在但没有引用」区分开。
  * 命名注意：join 行来自哪张表用 `source` 表示，与「来源资产」无关。
  */
@@ -15,6 +15,7 @@ import {
   type MarkArtLandDb,
   assets,
   derivedAssets,
+  projects,
   scriptEpisodeAssets,
   scriptEpisodes,
   storyboardAssets,
@@ -73,9 +74,10 @@ export type AssetReferenceResult =
   | { found: true; byEpisode: EpisodeReferenceGroup[] }
   | { found: false };
 
-/** 反查入参：目标资产的 id 与类型；`projectId` 只作调用方上下文。 */
+/** 反查入参：已授权调用方用户、上下文项目与目标资产。 */
 export interface AssetReferenceLookupInput {
-  /** 调用方上下文项目；本函数不按它过滤（见文件头不变量 2）。 */
+  userId: string;
+  /** 调用方上下文项目也必须属于当前用户且未删除。 */
   projectId: string;
   assetId: string;
   assetKind: "asset" | "derived_asset";
@@ -87,11 +89,23 @@ export function resolveAssetReferences(
   input: AssetReferenceLookupInput,
 ): AssetReferenceResult {
   const { assetId, assetKind } = input;
+  if (!input.userId) return { found: false };
+  const visibleProjectIds = db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.userId, input.userId), eq(projects.deletedAt, 0)))
+    .all()
+    .map((row) => row.id);
+  const visibleProjects = new Set(visibleProjectIds);
+  if (!visibleProjects.has(input.projectId)) return { found: false };
 
-  // 目标与 join 行都按资产 id 全局查（不按查询项目过滤）：资产可跨项目复用，四态判定要拿每条 join
-  // 行自己的 projectId 与目标资产比，跨项目引用在被查项目之外也必须能找到。
+  // 按用户域而非单个项目查，保留合法的跨项目复用。
   const targetTable = assetKind === "asset" ? assets : derivedAssets;
-  const target = db.select().from(targetTable).where(eq(targetTable.id, assetId)).get();
+  const target = db
+    .select()
+    .from(targetTable)
+    .where(and(eq(targetTable.id, assetId), inArray(targetTable.projectId, visibleProjectIds)))
+    .get();
   if (!target) return { found: false };
 
   const items: AssetReferenceItem[] = [];
@@ -100,7 +114,11 @@ export function resolveAssetReferences(
     .select()
     .from(scriptEpisodeAssets)
     .where(
-      and(eq(scriptEpisodeAssets.assetId, assetId), eq(scriptEpisodeAssets.assetKind, assetKind)),
+      and(
+        eq(scriptEpisodeAssets.assetId, assetId),
+        eq(scriptEpisodeAssets.assetKind, assetKind),
+        inArray(scriptEpisodeAssets.projectId, visibleProjectIds),
+      ),
     )
     .all();
   const episodeIdSet = new Set(episodeLinks.map((link) => link.scriptEpisodeId));
@@ -114,6 +132,7 @@ export function resolveAssetReferences(
   const episodeById = new Map(episodeRows.map((row) => [row.id, row]));
   for (const link of episodeLinks) {
     const episode = episodeById.get(link.scriptEpisodeId);
+    if (episode && !visibleProjects.has(episode.projectId)) continue;
     if (!episode) {
       items.push(
         item(
@@ -158,7 +177,13 @@ export function resolveAssetReferences(
   const storyboardLinks = db
     .select()
     .from(storyboardAssets)
-    .where(and(eq(storyboardAssets.assetId, assetId), eq(storyboardAssets.assetKind, assetKind)))
+    .where(
+      and(
+        eq(storyboardAssets.assetId, assetId),
+        eq(storyboardAssets.assetKind, assetKind),
+        inArray(storyboardAssets.projectId, visibleProjectIds),
+      ),
+    )
     .all();
   const storyboardIdSet = new Set(storyboardLinks.map((link) => link.storyboardId));
   const storyboardRows = storyboardIdSet.size
@@ -171,6 +196,7 @@ export function resolveAssetReferences(
   const storyboardById = new Map(storyboardRows.map((row) => [row.id, row]));
   for (const link of storyboardLinks) {
     const storyboard = storyboardById.get(link.storyboardId);
+    if (storyboard && !visibleProjects.has(storyboard.projectId)) continue;
     if (!storyboard) {
       items.push(
         item(
@@ -237,6 +263,7 @@ export function resolveAssetReferences(
       and(
         eq(videoTrackReferences.sourceId, assetId),
         eq(videoTrackReferences.sourceKind, assetKind),
+        inArray(videoTrackReferences.projectId, visibleProjectIds),
       ),
     )
     .all();
@@ -264,6 +291,7 @@ export function resolveAssetReferences(
   }
   for (const link of trackRefLinks) {
     const track = trackById.get(link.videoTrackId);
+    if (track && !visibleProjects.has(track.projectId)) continue;
     if (!track) {
       items.push(
         item(
@@ -329,6 +357,9 @@ export function resolveAssetReferences(
     : [];
   const episodeNumberById = new Map(groupEpisodes.map((row) => [row.id, row.episode]));
   const episodeNameById = new Map(groupEpisodes.map((row) => [row.id, row.name]));
+  const hiddenEpisodeIds = new Set(
+    groupEpisodes.filter((row) => !visibleProjects.has(row.projectId)).map((row) => row.id),
+  );
 
   /**
    * 分组顺序是发现顺序（剧集 → 分镜 → 轨道），不按剧集号排序；没有剧集上下文的引用单独成组
@@ -336,6 +367,8 @@ export function resolveAssetReferences(
    */
   const groups = new Map<string, EpisodeReferenceGroup>();
   for (const it of items) {
+    // 脏历史关系指向真实外部剧集时整体隐藏，不能伪装为 dangling 后仍输出其 ID。
+    if (it.scriptEpisodeId && hiddenEpisodeIds.has(it.scriptEpisodeId)) continue;
     const key = it.scriptEpisodeId ?? "__none__";
     let group = groups.get(key);
     if (!group) {

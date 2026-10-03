@@ -21,6 +21,36 @@ function request(headers: Record<string, string> = {}, body = "{}") {
 }
 
 describe("mutation request metadata", () => {
+  it("regression: allowlist 不授予兄弟域向目标 Host 写入的权限（2026-09-30-audit-origin）", () => {
+    // docs/fixlog/2026-09-30-audit-request-origin.md
+    const previous = process.env.MARKARTLAND_ALLOWED_HOSTS;
+    process.env.MARKARTLAND_ALLOWED_HOSTS = "app.audit.test,sibling.audit.test";
+    try {
+      const target = "https://app.audit.test/api/projects/fixture/assets/upload";
+      const make = (origin: string) =>
+        new Request(target, {
+          method: "POST",
+          headers: {
+            host: "app.audit.test",
+            origin,
+            "content-type": "multipart/form-data; boundary=fixture",
+            "content-length": "2",
+          },
+          body: "{}",
+        });
+      expect(validateMutationMetadata(make("https://app.audit.test"))).toBeNull();
+      expect(validateMutationMetadata(make("https://sibling.audit.test"))).toEqual({
+        code: "invalid_origin",
+        status: 403,
+      });
+      expect(validateMutationMetadata(make("https://untrusted.audit.test"))?.code).toBe(
+        "invalid_origin",
+      );
+    } finally {
+      if (previous === undefined) delete process.env.MARKARTLAND_ALLOWED_HOSTS;
+      else process.env.MARKARTLAND_ALLOWED_HOSTS = previous;
+    }
+  });
   it("accepts the app origin and rejects foreign host, origin, and content type", () => {
     expect(validateMutationMetadata(request({ origin: "http://127.0.0.1:4520" }))).toBeNull();
     expect(validateMutationMetadata(request({ host: "attacker.test" }))?.code).toBe("invalid_host");

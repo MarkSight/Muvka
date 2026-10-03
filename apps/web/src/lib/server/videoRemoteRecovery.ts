@@ -12,7 +12,7 @@
  * 丢弃，也不覆盖用户后来选中或更新的版本。
  * 失败的用户可见后果：候选落到 failed/expired 后不再自动恢复，只能等用户重试；blocked 的候选每轮
  * 重试，轨道保持原来的选中态。
- * 重试分类：网络类瞬时错误在 provider 层归一成 running，隔一轮再查；provider 定义不可见或凭证解析
+ * 重试分类：generic 查询错误保留回执并退避一轮；provider 定义不可见或凭证解析
  * 不到直接判 failed；下载失败与非法 URL 落 blocked 继续重试。
  * 隔离：owner 由 `resolveOwnerIdForProject` 从候选所属项目反查，凭证按 owner 解析；解析不到就失败，
  * 不换别人的端点（D-024）。
@@ -32,6 +32,8 @@ import {
   videoTracks,
 } from "@markartland/db";
 import {
+  AsyncJobPendingError,
+  AsyncJobPollError,
   createAsyncJobTransport,
   isVendorVideoTransport,
   pollVendorVideoJob,
@@ -43,7 +45,7 @@ import {
   newId,
   now,
 } from "@markartland/shared";
-import { desc, inArray, isNotNull, isNull } from "drizzle-orm";
+import { desc, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { pollComfyJobResult } from "./comfyClient";
 import { settleRecoveredRequest } from "./commerce";
 import { transitionTrackGeneration } from "./dataObjects/generationStateTransitions";
@@ -314,6 +316,66 @@ export function verifyFrozenVideoSnapshot(
  * 同时把 `recoveryState` 归零、清空 `recoverAfter`（下一轮扫描立刻可见），并用入参覆盖
  * `generationSnapshotRef`——传 undefined 时不改写，传 null 会把旧快照清掉，所以只在首次提交时调。
  */
+export function markVideoRemoteSubmissionStarted(
+  db: MarkArtLandDb,
+  input: { candidateId: string; providerId: string; model: string },
+): void {
+  db.transaction((tx) => {
+    const candidate = tx
+      .select()
+      .from(videoCandidates)
+      .where(eq(videoCandidates.id, input.candidateId))
+      .get();
+    if (!candidate?.taskId || !candidate.billingReference)
+      throw new Error("video_submission_checkpoint_missing");
+    const previous = tx
+      .select({ id: videoCandidates.id })
+      .from(videoCandidates)
+      .where(
+        and(
+          eq(videoCandidates.projectId, candidate.projectId),
+          eq(videoCandidates.taskId, candidate.taskId),
+          eq(videoCandidates.trackId, candidate.trackId),
+          eq(videoCandidates.billingReference, candidate.billingReference),
+          ne(videoCandidates.id, candidate.id),
+          or(isNotNull(videoCandidates.remoteJobId), eq(videoCandidates.remoteState, "unknown")),
+        ),
+      )
+      .get();
+    if (previous)
+      throw new AsyncJobPendingError(
+        previous.id,
+        "remote_receipt_exists: recover the existing shot checkpoint",
+      );
+    const timestamp = now();
+    const changed = tx
+      .update(videoCandidates)
+      .set({
+        state: "submission_unknown",
+        remoteState: "unknown",
+        recoveryState: "pending",
+        remoteProviderId: input.providerId,
+        remoteModel: input.model,
+        remoteSubmittedAt: timestamp,
+        lastPolledAt: timestamp,
+      })
+      .where(
+        and(
+          eq(videoCandidates.id, candidate.id),
+          eq(videoCandidates.state, "generating"),
+          isNull(videoCandidates.remoteJobId),
+        ),
+      )
+      .run();
+    if (changed.changes !== 1)
+      throw new AsyncJobPendingError(
+        candidate.id,
+        "remote_receipt_exists: shot submission was already started",
+      );
+  });
+}
+
+/** 将提交前的未知检查点推进到已受理；迟到回执保留其他终态，不复活取消的候选。 */
 export function markVideoRemoteSubmitted(
   db: MarkArtLandDb,
   input: {
@@ -330,8 +392,10 @@ export function markVideoRemoteSubmitted(
   },
 ): void {
   const timestamp = input.timestamp ?? now();
-  db.update(videoCandidates)
+  const changed = db
+    .update(videoCandidates)
     .set({
+      state: sql`CASE WHEN ${videoCandidates.state} = 'submission_unknown' THEN 'generating' ELSE ${videoCandidates.state} END`,
       taskId: input.taskId,
       remoteProviderId: input.providerId,
       remoteModel: input.model,
@@ -346,6 +410,8 @@ export function markVideoRemoteSubmitted(
     })
     .where(eq(videoCandidates.id, input.candidateId))
     .run();
+  if (changed.changes !== 1)
+    throw new AsyncJobPendingError(input.remoteJobId, "Remote receipt persistence failed");
 }
 
 /**
@@ -568,6 +634,7 @@ async function recoverOneVideoCandidate(
   db: MarkArtLandDb,
   candidate: Candidate,
   timestamp: number,
+  updateTrackLifecycle = true,
 ): Promise<"recovered" | "pending" | "failed" | "blocked" | "ignored"> {
   const track = db
     .select()
@@ -610,13 +677,27 @@ async function recoverOneVideoCandidate(
   }
   // 用候选自己记的 provider/model 查：远端任务是用当时那份提交的，不跟着轨道当前模型走。
   const ownerId = resolveOwnerIdForProject(db, candidate.projectId);
-  const polled = await pollRemoteCandidate(
-    db,
-    providerId,
-    ownerId,
-    candidate.remoteModel,
-    remoteJobId,
-  );
+  let polled: Awaited<ReturnType<typeof pollRemoteCandidate>>;
+  try {
+    polled = await pollRemoteCandidate(db, providerId, ownerId, candidate.remoteModel, remoteJobId);
+  } catch (error) {
+    if (!(error instanceof AsyncJobPollError)) throw error;
+    // HTTP/网络查询失败无法证明远端失败。保留同一回执，恢复循环下一轮再查。
+    db.update(videoCandidates)
+      .set({
+        recoveryState: "pending",
+        lastPolledAt: timestamp,
+        recoverAfter: timestamp + RECOVERY_INTERVAL_MS,
+      })
+      .where(
+        and(
+          eq(videoCandidates.projectId, candidate.projectId),
+          eq(videoCandidates.id, candidate.id),
+        ),
+      )
+      .run();
+    return "pending";
+  }
   if (polled.state === "running") {
     db.update(videoCandidates)
       .set({
@@ -770,6 +851,7 @@ async function recoverOneVideoCandidate(
   // 恢复出来的结果仍是未评估的候选：选哪个由候选选择流程按连续性质量证据决定，恢复只负责把轨道生命
   // 周期推到 recover，且不覆盖已有的人工/质量选择；用户取消过的轨道也不在这里被自动选中。
   if (
+    updateTrackLifecycle &&
     !taskWasCancelled &&
     !currentTrack.selectedCandidateId &&
     currentTrack.state !== "succeeded"
@@ -789,14 +871,38 @@ async function recoverOneVideoCandidate(
   return "recovered";
 }
 
+/** 旧 worker 重跑只查询自己持久化的候选，不扫描其他任务，也不创建新的远端作业。 */
+export async function recoverVideoCandidateForTask(
+  db: MarkArtLandDb,
+  input: { candidateId: string; projectId: string; taskId: string },
+): Promise<"recovered" | "pending" | "failed" | "blocked" | "ignored"> {
+  const candidate = db
+    .select()
+    .from(videoCandidates)
+    .where(
+      and(
+        eq(videoCandidates.id, input.candidateId),
+        eq(videoCandidates.projectId, input.projectId),
+        eq(videoCandidates.taskId, input.taskId),
+      ),
+    )
+    .get();
+  if (!candidate) throw new Error("video_recovery_checkpoint_missing");
+  if (candidate.state === "succeeded") return "recovered";
+  if (["failed", "expired"].includes(candidate.state)) return "failed";
+  if (candidate.state === "ignored") return "ignored";
+  if (!candidate.remoteJobId) return "blocked";
+  return recoverOneVideoCandidate(db, candidate, now(), false);
+}
+
 /**
  * 向 provider 查一次远端任务，把各家状态归一成 running/succeeded/failed/cancelled/expired 与结果地址。
  *
  * 定义与凭证按「候选所属项目的 owner」重新解析（重启后也要用自己的 base URL、密钥和协议继续查）；
  * 解析不到定义或凭证时返回 failed，绝不复用别人的端点。按 transport 分三条：
  * `generic_async_job`（MiniMax/H3 云、Seedance/BytePlus/Ark）、厂商视频 transport、comfyui（本地
- * 工作流）。瞬时网络错误在 provider 层就归一成 running（厂商 transport 自己还会重试几次），本模块
- * 不额外重试。`hasNativeAudio` 是「结果里应有音轨」的预期，见各分支注释。
+ * 工作流）。generic 查询故障由本模块保留回执退避，厂商 transport 按自身契约处理。
+ * `hasNativeAudio` 是「结果里应有音轨」的预期，见各分支注释。
  */
 async function pollRemoteCandidate(
   db: MarkArtLandDb,

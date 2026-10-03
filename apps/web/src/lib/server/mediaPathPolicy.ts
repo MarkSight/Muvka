@@ -1,22 +1,178 @@
 /**
- * 媒体读取路径的两个纯策略：哪些入库引用允许出网，以及 `Range` 头怎么解析。
+ * 媒体路径形状、读取授权与 `Range` 头解析。
  *
  * 传进来的都是 data-root 相对引用（`storage/...` 或 `projects/<id>/uploads/...`）。
- * 调用方先按 `allowedMediaRoots` 做 realpath 校验，再用这里的文本判定收窄到项目范围；
- * 本模块不读文件系统，也不决定 Data Root 的位置（那是 `packages/db/src/dataRoot.ts` 的职责）。
+ * 调用方先按 `allowedMediaRoots` 做 realpath 校验，再用权威版本/持有关系或旧项目真实引用授权。
+ * 本模块只读数据库，不读文件系统，也不决定 Data Root 的位置。
  */
+import {
+  type MarkArtLandDb,
+  assets,
+  creationScopes,
+  derivedAssets,
+  imageFlows,
+  mediaAssetMemberships,
+  mediaAssetVersions,
+  mediaCandidates,
+  normalizeStoredRef,
+  projects,
+  storyboards,
+  videoCandidates,
+  videoTracks,
+} from "@markartland/db";
+import { and, eq, inArray, like, or } from "drizzle-orm";
 
 /** 闭区间字节范围，单位 bytes，首尾都含；`end` 已按文件大小裁过。 */
 export type ByteRange = { start: number; end: number };
 
 /**
- * 这个引用是否允许在当前项目下预览：共享的生成媒体（`storage/` 前缀）或本项目自己的上传目录。
+ * 纯路径形状判定：生成媒体（`storage/` 前缀）或本项目自己的上传目录，不代表读取权限。
  *
  * 别的项目上传、Data Root 根下的非媒体文件（例如 `markartland.sqlite`）都返回 false。
  * 只做前缀比较，不解析路径；真实路径与符号链接校验由 `resolveLocalMedia` 负责。
  */
 export function isProjectMediaRef(dataRef: string, projectId: string): boolean {
   return dataRef.startsWith("storage/") || dataRef.startsWith(`projects/${projectId}/uploads/`);
+}
+
+/** 已解析 realpath 的规范 data ref；用户身份必须来自 requireProject 等可信服务端上下文。 */
+export function canReadProjectMediaRef(
+  db: MarkArtLandDb,
+  input: {
+    dataRef: string;
+    projectId: string;
+    userId: string;
+  },
+): boolean {
+  const { dataRef, projectId, userId } = input;
+  if (
+    !userId ||
+    !db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(
+        and(eq(projects.id, projectId), eq(projects.userId, userId), eq(projects.deletedAt, 0)),
+      )
+      .get()
+  )
+    return false;
+  if (!dataRef.startsWith("storage/") && !/^projects\/[^/]+\/uploads\//.test(dataRef)) return false;
+
+  // 现代 ref 走索引；找不到时兼容旧绝对路径。已有版本不能降级成旧字段授权。
+  let versions = db
+    .select({ id: mediaAssetVersions.id, ownerUserId: mediaAssetVersions.ownerUserId })
+    .from(mediaAssetVersions)
+    .where(eq(mediaAssetVersions.dataRef, dataRef))
+    .all();
+  if (!versions.length) {
+    versions = db
+      .select({
+        id: mediaAssetVersions.id,
+        ownerUserId: mediaAssetVersions.ownerUserId,
+        dataRef: mediaAssetVersions.dataRef,
+      })
+      .from(mediaAssetVersions)
+      .where(
+        or(
+          like(mediaAssetVersions.dataRef, "%:/%"),
+          like(mediaAssetVersions.dataRef, "%:\\%"),
+          like(mediaAssetVersions.dataRef, "/%"),
+          like(mediaAssetVersions.dataRef, "\\\\%"),
+        ),
+      )
+      .all()
+      .filter((row) => sameRef(row.dataRef, dataRef));
+  }
+  if (versions.length) {
+    if (versions.some((version) => version.ownerUserId === userId)) return true;
+    return Boolean(
+      db
+        .select({ id: mediaAssetMemberships.id })
+        .from(mediaAssetMemberships)
+        .innerJoin(creationScopes, eq(creationScopes.id, mediaAssetMemberships.scopeId))
+        .where(
+          and(
+            inArray(
+              mediaAssetMemberships.mediaVersionId,
+              versions.map((version) => version.id),
+            ),
+            eq(mediaAssetMemberships.state, "active"),
+            eq(creationScopes.kind, "project"),
+            eq(creationScopes.projectId, projectId),
+            eq(creationScopes.ownerUserId, userId),
+          ),
+        )
+        .get(),
+    );
+  }
+  // 旧上传路径仍只允许当前项目目录，旧 storage 必须实际出现在本项目媒体字段。
+  return (
+    isProjectMediaRef(dataRef, projectId) &&
+    legacyProjectRefs(db, projectId).some((ref) => sameRef(ref, dataRef))
+  );
+}
+
+function sameRef(value: string | null | undefined, dataRef: string): boolean {
+  try {
+    return normalizeStoredRef(value) === dataRef;
+  } catch {
+    return false;
+  }
+}
+
+/** 旧模型的媒体列：与项目媒体删除预览同口径；不把任意 JSON/文本当成访问授权。 */
+function legacyProjectRefs(db: MarkArtLandDb, projectId: string): (string | null)[] {
+  return [
+    ...db
+      .select({
+        reference: assets.referenceImagePath,
+        generated: assets.generatedImagePath,
+        file: assets.filePath,
+      })
+      .from(assets)
+      .where(eq(assets.projectId, projectId))
+      .all()
+      .flatMap((row) => [row.reference, row.generated, row.file]),
+    ...db
+      .select({
+        reference: derivedAssets.referenceImagePath,
+        generated: derivedAssets.generatedImagePath,
+      })
+      .from(derivedAssets)
+      .where(eq(derivedAssets.projectId, projectId))
+      .all()
+      .flatMap((row) => [row.reference, row.generated]),
+    ...db
+      .select({ references: imageFlows.referenceImagePaths, result: imageFlows.resultImagePath })
+      .from(imageFlows)
+      .where(eq(imageFlows.projectId, projectId))
+      .all()
+      .flatMap((row) => [...row.references, row.result]),
+    ...db
+      .select({ image: storyboards.imagePath, audio: storyboards.audioPath })
+      .from(storyboards)
+      .where(eq(storyboards.projectId, projectId))
+      .all()
+      .flatMap((row) => [row.image, row.audio]),
+    ...db
+      .select({ first: videoTracks.storyboardImagePath, last: videoTracks.lastFrameImagePath })
+      .from(videoTracks)
+      .where(eq(videoTracks.projectId, projectId))
+      .all()
+      .flatMap((row) => [row.first, row.last]),
+    ...db
+      .select({ file: videoCandidates.filePath })
+      .from(videoCandidates)
+      .where(eq(videoCandidates.projectId, projectId))
+      .all()
+      .map((row) => row.file),
+    ...db
+      .select({ file: mediaCandidates.filePath })
+      .from(mediaCandidates)
+      .where(eq(mediaCandidates.projectId, projectId))
+      .all()
+      .map((row) => row.file),
+  ];
 }
 
 /**

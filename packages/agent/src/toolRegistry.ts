@@ -103,11 +103,7 @@ export class ToolRegistry {
    */
   serialize(policy?: ToolVisibilityPolicy): SerializedTool[] {
     return this.catalog()
-      .filter(
-        (tool) =>
-          ALWAYS_AVAILABLE_TOOLS.has(tool.name) ||
-          (isToolVisible(tool.name, policy) && !isSkillScopedHidden(tool.name, policy)),
-      )
+      .filter((tool) => isToolAllowed(tool.name, policy))
       .map(({ executable: _executable, ...tool }) => tool);
   }
 
@@ -135,11 +131,23 @@ export class ToolRegistry {
         },
       };
     }
+    if (
+      !isToolAllowed(name, options.policy) ||
+      (options.toolNames && !options.toolNames.includes(name) && !ALWAYS_AVAILABLE_TOOLS.has(name))
+    ) {
+      return { error: { code: "forbidden_tool", tool: name } };
+    }
     const parsed = tool.parameters.safeParse(args);
     if (!parsed.success) return invalidToolArgumentsResult(name, args, parsed.error, tool);
-    const approvalError = await validateApprovalBeforeExecute(tool, parsed.data, ctx, options);
+    const executionCtx = { ...ctx, writeApprovalVersion: undefined };
+    const approvalError = await validateApprovalBeforeExecute(
+      tool,
+      parsed.data,
+      executionCtx,
+      options,
+    );
     if (approvalError) return approvalError;
-    const minimizedCtx = minimizeToolContext(tool, ctx);
+    const minimizedCtx = minimizeToolContext(tool, executionCtx);
     if ("error" in minimizedCtx) return minimizedCtx;
     try {
       return await tool.execute(parsed.data, minimizedCtx.ctx);
@@ -207,10 +215,19 @@ async function validateApprovalBeforeExecute(
   options: ToolExecutionOptions,
 ): Promise<unknown | undefined> {
   if (!tool.approval) return undefined;
+  let resolved: import("./types.js").StateWriteApproval | undefined;
+  try {
+    resolved = await tool.approval.resolve?.(parsedArgs, ctx);
+  } catch {
+    return { error: { code: "approval_assessment_failed", tool: tool.name } };
+  }
   const approvalRequired =
-    typeof tool.approval.required === "function"
+    resolved?.required ??
+    (typeof tool.approval.required === "function"
       ? tool.approval.required(parsedArgs)
-      : tool.approval.required;
+      : tool.approval.required);
+  const policyVersion = resolved?.policyVersion ?? tool.approval.policyVersion;
+  ctx.writeApprovalVersion = resolved?.stateVersion;
   if (!approvalRequired) return undefined;
   const credential = options.approvalCredential ?? ctx.approval?.credential;
   const hmacSecret = ctx.approval?.hmacSecret;
@@ -228,7 +245,7 @@ async function validateApprovalBeforeExecute(
         toolName: tool.name,
         toolArgs: parsedArgs as Record<string, unknown>,
         toolArgsHash: argsHash,
-        policyVersion: tool.approval.policyVersion,
+        policyVersion,
       });
       return { ...approvalError(APPROVAL_ERROR_CODES.required, tool.name), approval };
     }
@@ -249,7 +266,7 @@ async function validateApprovalBeforeExecute(
     credential.turnId === turnId &&
     credential.toolCallId === toolCallId &&
     credential.toolName === tool.name &&
-    credential.policyVersion === tool.approval.policyVersion;
+    credential.policyVersion === policyVersion;
   if (!bindingMatches) return approvalError(APPROVAL_ERROR_CODES.replay, tool.name);
 
   if (credential.toolArgsHash !== argsHash) {
@@ -428,6 +445,14 @@ const ALWAYS_AVAILABLE_TOOLS = new Set(["request_user_feedback"]);
  */
 const SKILL_SCOPED_TOOLS = new Set(["write_storyboard_rows"]);
 
+/** 下发与执行共用判据；唯一基础例外是无写入副作用的用户提问。 */
+function isToolAllowed(name: string, policy?: ToolVisibilityPolicy): boolean {
+  return (
+    ALWAYS_AVAILABLE_TOOLS.has(name) ||
+    (isToolVisible(name, policy) && !isSkillScopedHidden(name, policy))
+  );
+}
+
 /** 技能专属工具除非策略显式允许，否则一律隐藏。 */
 function isSkillScopedHidden(name: string, policy: ToolVisibilityPolicy | undefined): boolean {
   if (!SKILL_SCOPED_TOOLS.has(name)) return false;
@@ -552,11 +577,34 @@ export function buildCoreTools(): ToolDef<any>[] {
           return action === "replace" || action === "delete" || action === "unlink";
         },
         policyVersion: "security-dangerous-v1",
+        resolve: async (args, ctx) => {
+          const input = args as { kind: string; action: string; data: Record<string, unknown> };
+          const assessed = await ctx.state.describeWriteApproval?.(
+            input.kind,
+            input.data,
+            input.action,
+          );
+          const explicit = ["replace", "delete", "unlink"].includes(input.action);
+          if (assessed) return { ...assessed, required: explicit || assessed.required };
+          const rows = input.data.rows;
+          const implicitReplacement =
+            input.kind === "storyboards" &&
+            Array.isArray(rows) &&
+            rows.length > 0 &&
+            rows.every((row) => typeof row?.id !== "string");
+          return {
+            required: explicit || implicitReplacement || input.kind === "storyboard_assets",
+            policyVersion: "security-dangerous-v1",
+          };
+        },
       },
       execute: (args, ctx) =>
         executeGuardedStateWrite(
           ctx,
-          () => ctx.state.write(args.kind, args.data, args.action),
+          () =>
+            ctx.state.write(args.kind, args.data, args.action, {
+              expectedApprovalVersion: ctx.writeApprovalVersion,
+            }),
           stateWriteSatisfiedPrerequisites(args.data),
         ),
     },
@@ -568,6 +616,20 @@ export function buildCoreTools(): ToolDef<any>[] {
         scriptEpisodeId: z.string(),
         rows: z.array(StoryboardRowInputSchema).min(1),
       }),
+      approval: {
+        required: true,
+        policyVersion: "storyboard-effects-v2",
+        resolve: async (args, ctx) => {
+          const input = args as { scriptEpisodeId: string; rows: unknown[] };
+          return (
+            (await ctx.state.describeWriteApproval?.(
+              "storyboards",
+              { ...input, storyboardSchemaVersion: 1 },
+              "replace",
+            )) ?? { required: true, policyVersion: "storyboard-effects-v2" }
+          );
+        },
+      },
       execute: (args, ctx) =>
         executeGuardedStateWrite(
           ctx,
@@ -582,6 +644,7 @@ export function buildCoreTools(): ToolDef<any>[] {
                 rows: args.rows,
               },
               "replace",
+              { expectedApprovalVersion: ctx.writeApprovalVersion },
             ),
           ["scriptEpisodeId"],
         ),
@@ -608,10 +671,11 @@ export function buildCoreTools(): ToolDef<any>[] {
     {
       name: "read_agent_archive_chunk",
       description:
-        "Read one archived conversation chunk by its source session and chunk index. Content is length-bounded and unavailable legacy or missing chunks remain explicit.",
+        "Read one archived conversation chunk by its source session and chunk index. Follow nextOffsetChars using offsetChars to read further bounded pages. Unavailable legacy or missing chunks remain explicit.",
       parameters: z.object({
         sessionId: z.string().min(1),
         chunkIndex: z.number().int().nonnegative(),
+        offsetChars: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
         /** 单次读取上限 24,000 字符；不传由宿主决定，截断与否则由宿主实现。 */
         maxChars: z.number().int().positive().max(24_000).optional(),
       }),

@@ -25,9 +25,8 @@ const CreateThreadBodySchema = z
     scope: CreationScopeSelectionSchema,
     title: z.string().optional(),
     forkedFromThreadId: z.string().min(1).max(128).optional(),
-    // 只作契约兼容与客户端关联：请求身份与幂等重放归统一提交 API（T-E05-F03-028），
-    // 本路由不按它去重。
-    requestId: z.string().min(1).max(128).optional(),
+    // 创建意图键由命令 owner 绑定认证 userId、作用域和归一创建内容。
+    requestId: z.string().trim().min(1).max(128).optional(),
   })
   .strict();
 
@@ -35,9 +34,16 @@ const LIST_DEFAULT_LIMIT = 30;
 /** 与命令层的夹取上限一致，超过即 400，而不是静默截断。 */
 const LIST_MAX_LIMIT = 50;
 
-/** 域失败码到 HTTP 状态的统一映射：`not_found` 404，`operation_failed` 500，其余 400。 */
+/** 域失败码到 HTTP 状态：not_found 404，operation_failed 500，version_conflict 409，其余 400。 */
 function domainErrorResponse(result: DomainFailure) {
-  const status = result.code === "not_found" ? 404 : result.code === "operation_failed" ? 500 : 400;
+  const status =
+    result.code === "not_found"
+      ? 404
+      : result.code === "operation_failed"
+        ? 500
+        : result.code === "version_conflict"
+          ? 409
+          : 400;
   return NextResponse.json({ error: result.code }, { status });
 }
 
@@ -47,8 +53,9 @@ function domainErrorResponse(result: DomainFailure) {
  * 鉴权与隔离：当前用户；项目 scope 先过 `requireProject`，项目不可见返回 404 `not_found`。
  * 输入：body 为 `CreateThreadBodySchema`（strict）。
  * 成功返回 `{ thread }`；非法输入 400 `invalid_input`（带 `fields`）；命令失败按
- * `not_found` 404、`operation_failed` 500、其余 400 映射。
- * 副作用：写入线程行，scope 由服务端解析；不创建生成任务，也不按 `requestId` 去重。
+ * `not_found` 404、`operation_failed` 500、`version_conflict` 409、其余 400 映射。
+ * 副作用：写入线程行，scope 由服务端解析；同用户 requestId 原样重放复用线程，内容变化返回 409；
+ * 无 requestId 保留每次新建行为。已删除线程不会因重放复活。
  */
 export async function POST(req: Request) {
   const userId = await currentUserId();
@@ -60,7 +67,7 @@ export async function POST(req: Request) {
       { status: 400 },
     );
 
-  const { scope, title, forkedFromThreadId } = parsed.data;
+  const { scope, title, forkedFromThreadId, requestId } = parsed.data;
   // D-004/D-022：项目选择必须先过 requireProject 归属校验，才轮到 resolveCreationScope。
   // 项目 scope 行以 projectId 为键，这道校验是调用方与别人项目 scope 之间唯一的屏障；
   // 已删、他人与不存在的项目三者不可区分，一律 404。
@@ -75,6 +82,7 @@ export async function POST(req: Request) {
     selection: scope,
     title,
     forkedFromThreadId,
+    requestId,
   });
   if (!result.ok) return domainErrorResponse(result);
   return NextResponse.json({ thread: result.value });

@@ -20,7 +20,7 @@
  * 缺件清单与引导产物由 `scripts/package-portable.test.mjs` 守住。
  */
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   copyFileSync,
   cpSync,
@@ -81,6 +81,38 @@ function pnpm(args, options = {}) {
 }
 
 /**
+ * 新 deploy 将共享锁转换为隔离冻结锁；hoisted 依赖是实体目录，目录移动后仍可解析。
+ * legacy 的 hoisted 分支会禁用锁文件，不能使用。注入选项只作用于 deploy，不修改工作区安装。
+ */
+export function deployPortableDependencies(webRoot, { runDeploy = pnpm } = {}) {
+  runDeploy([
+    "--filter",
+    "@markartland/web",
+    "deploy",
+    "--prod",
+    "--ignore-scripts",
+    "--config.inject-workspace-packages=true",
+    "--config.node-linker=hoisted",
+    webRoot,
+  ]);
+  assertPortableTreeHasNoLinks(webRoot);
+}
+
+/** 拒绝任何残留符号链接/junction；不递归解引用依赖环，也不依赖启动时改写链接。 */
+export function assertPortableTreeHasNoLinks(root) {
+  const visit = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isSymbolicLink() || lstatSync(path).isSymbolicLink()) {
+        throw new Error(`Portable package is not relocatable: linked path ${path}`);
+      }
+      if (entry.isDirectory()) visit(path);
+    }
+  };
+  visit(root);
+}
+
+/**
  * 快照并恢复 `node_modules` 的安装元数据，包住 `pnpm deploy`。
  *
  * `pnpm deploy` 会改写仓库 node_modules 的这几个元数据文件，进而让后续开发构建认为依赖状态变了；
@@ -110,9 +142,15 @@ function withPreservedInstallMetadata(callback) {
  */
 export function assertInside(parent, child) {
   const value = relative(resolve(parent), resolve(child));
-  if (value.startsWith("..") || isAbsolute(value)) {
+  if (!value || value === ".." || value.startsWith(`..${sep}`) || isAbsolute(value)) {
     throw new Error(`Unsafe portable path: ${child}`);
   }
+}
+
+/** 递归删除只作用于显式父目录的严格子路径，删除前重新核验计算结果。 */
+function removeTree(parent, child, remove = rmSync) {
+  assertInside(parent, child);
+  remove(child, { recursive: true, force: true });
 }
 
 /** 递归复制目录；源目录不存在直接抛错，缺件要在打包时暴露而不是产出一个缺文件的包。 */
@@ -134,7 +172,7 @@ function replaceWorkspacePackages(webRoot) {
   for (const name of WORKSPACE_PACKAGES) {
     const source = join(ROOT, "packages", name);
     const target = join(scopeRoot, name);
-    rmSync(target, { recursive: true, force: true });
+    removeTree(webRoot, target);
     mkdirSync(target, { recursive: true });
     copyFileSync(join(source, "package.json"), join(target, "package.json"));
     copyDirectory(join(source, "dist"), join(target, "dist"));
@@ -145,13 +183,10 @@ function replaceWorkspacePackages(webRoot) {
   if (existsSync(virtualStore)) {
     for (const entry of readdirSync(virtualStore)) {
       if (entry.startsWith("@markartland+")) {
-        rmSync(join(virtualStore, entry), { recursive: true, force: true });
+        removeTree(virtualStore, join(virtualStore, entry));
       }
     }
-    rmSync(join(virtualStore, "node_modules", "@markartland"), {
-      recursive: true,
-      force: true,
-    });
+    removeTree(virtualStore, join(virtualStore, "node_modules", "@markartland"));
   }
 }
 
@@ -171,7 +206,7 @@ const PRUNED_DIRECTORY_NAMES = new Set([
 /**
  * 精简生产依赖树：删测试/文档/示例目录，以及 `.d.ts`、sourcemap、readme/changelog 等文件。
  *
- * 符号链接不跟进去（稍后由 `collectPortableJunctions` 单独处理）；`license*` 文件保留，
+ * 符号链接不跟进去（新部署树会拒绝残留链接）；`license*` 文件保留，
  * 避免删掉随依赖分发的许可证。
  */
 function pruneProductionTree(root) {
@@ -180,7 +215,7 @@ function pruneProductionTree(root) {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) {
         if (PRUNED_DIRECTORY_NAMES.has(entry.name)) {
-          rmSync(path, { recursive: true, force: true });
+          removeTree(root, path);
         } else {
           visit(path);
         }
@@ -401,6 +436,7 @@ function collectPortableJunctions(root) {
  *   5. 用包内 node.exe 实跑一次内存 SQLite 查询，验证原生模块 ABI 与目标 Node 匹配。
  */
 function verifyPortableTree(stageRoot) {
+  assertPortableTreeHasNoLinks(stageRoot);
   const missing = requiredPortablePaths().filter(
     (path) => !existsSync(join(stageRoot, ...path.split("/"))),
   );
@@ -483,27 +519,79 @@ function writeManifest(stageRoot) {
  * 把 staging 目录发布成正式发布目录：旧目录先改名备份，成功后再删备份，失败则回滚。
  *
  * 步骤：备份旧目录 → staging 改名为正式目录 → 重建 junction（指向新的绝对路径）→ 复验发布目录 →
- * 删备份。任一步失败且正式目录没建起来时，把备份改回正式目录，保证 release 下始终有一份可用产物。
- * 备份名带 pid，重复运行不会互相覆盖。
+ * 发布或复验失败：将新正式目录隔离为 failed，再原子恢复备份；恢复失败保留诊断并明确报错。
+ * 备份/失败目录名带 pid 与唯一运行 ID，重试不会覆盖先前故障的旧包。复验成功后才清备份；
+ * 清理备份失败保留已经复验的新包并抛错，不用可能已部分删除的备份替换好包。
  */
-function publishStage(stageRoot) {
-  const backup = join(RELEASE_ROOT, `.${RELEASE_NAME}-previous-${process.pid}`);
+export function publishStage(
+  stageRoot,
+  {
+    releaseRoot = RELEASE_ROOT,
+    releaseName = RELEASE_NAME,
+    verify = verifyPortableTree,
+    fileSystem = { renameSync, rmSync, unlinkSync, symlinkSync },
+  } = {},
+) {
+  const finalDir = join(releaseRoot, releaseName);
+  const runId = `${process.pid}-${randomUUID()}`;
+  const backup = join(releaseRoot, `.${releaseName}-previous-${runId}`);
+  const failed = join(releaseRoot, `.${releaseName}-failed-${runId}`);
+  assertInside(releaseRoot, stageRoot);
+  assertInside(releaseRoot, finalDir);
+  assertInside(releaseRoot, backup);
+  assertInside(releaseRoot, failed);
   const junctions = collectPortableJunctions(stageRoot);
-  rmSync(backup, { recursive: true, force: true });
-  if (existsSync(FINAL_DIR)) renameSync(FINAL_DIR, backup);
+  let previousSaved = false;
+  let published = false;
   try {
-    renameSync(stageRoot, FINAL_DIR);
-    for (const junction of junctions) {
-      const path = join(FINAL_DIR, junction.path);
-      unlinkSync(path);
-      symlinkSync(join(FINAL_DIR, junction.target), path, "junction");
+    if (existsSync(finalDir)) {
+      fileSystem.renameSync(finalDir, backup);
+      previousSaved = true;
     }
-    verifyPortableTree(FINAL_DIR);
-    rmSync(backup, { recursive: true, force: true });
+    fileSystem.renameSync(stageRoot, finalDir);
+    published = true;
+    for (const junction of junctions) {
+      const path = join(finalDir, junction.path);
+      const target = join(finalDir, junction.target);
+      assertInside(finalDir, path);
+      assertInside(finalDir, target);
+      fileSystem.unlinkSync(path);
+      fileSystem.symlinkSync(target, path, "junction");
+    }
+    verify(finalDir);
   } catch (error) {
-    if (existsSync(backup) && !existsSync(FINAL_DIR)) renameSync(backup, FINAL_DIR);
-    throw error;
+    const recoveryErrors = [];
+    if (published) {
+      try {
+        fileSystem.renameSync(finalDir, failed);
+      } catch (failure) {
+        recoveryErrors.push(failure);
+      }
+    }
+    if (previousSaved && !recoveryErrors.length) {
+      try {
+        fileSystem.renameSync(backup, finalDir);
+      } catch (failure) {
+        recoveryErrors.push(failure);
+      }
+    }
+    if (recoveryErrors.length) {
+      const failure = new AggregateError(
+        [error, ...recoveryErrors],
+        `Portable publish rollback failed: ${[error, ...recoveryErrors].map((value) => value.message).join("; ")}. Previous: ${backup}; failed: ${failed}; final: ${finalDir}`,
+        { cause: error },
+      );
+      failure.code = "PORTABLE_PUBLISH_ROLLBACK_FAILED";
+      throw failure;
+    }
+    const failure = new Error(
+      `Portable publish failed: ${error.message}. ${previousSaved ? "Previous package restored." : "No final package published."}${published ? ` Failed tree: ${failed}` : ""}`,
+      { cause: error },
+    );
+    failure.code = "PORTABLE_PUBLISH_FAILED";
+    throw failure;
   }
+  if (previousSaved) removeTree(releaseRoot, backup, fileSystem.rmSync);
 }
 
 /**
@@ -525,7 +613,7 @@ export function packagePortable() {
   mkdirSync(RELEASE_ROOT, { recursive: true });
   const stageRoot = join(RELEASE_ROOT, `.${RELEASE_NAME}-building-${process.pid}`);
   assertInside(RELEASE_ROOT, stageRoot);
-  rmSync(stageRoot, { recursive: true, force: true });
+  removeTree(RELEASE_ROOT, stageRoot);
   mkdirSync(join(stageRoot, "app", "apps"), { recursive: true });
   const webRoot = join(stageRoot, "app", "apps", "web");
   try {
@@ -533,12 +621,10 @@ export function packagePortable() {
     const buildEnv = { ...process.env, NEXT_PUBLIC_MARKARTLAND_EDITION: TRIAL_BUILD_ENV };
     pnpm(["--filter", "./packages/*", "build"]);
     pnpm(["--filter", "@markartland/web", "build"], { env: buildEnv });
-    withPreservedInstallMetadata(() =>
-      pnpm(["--filter", "@markartland/web", "deploy", "--prod", "--legacy", webRoot]),
-    );
+    withPreservedInstallMetadata(() => deployPortableDependencies(webRoot));
     copyDirectory(join(ROOT, "apps", "web", ".next"), join(webRoot, ".next"));
     copyDirectory(join(ROOT, "apps", "web", "public"), join(webRoot, "public"));
-    rmSync(join(webRoot, "src"), { recursive: true, force: true });
+    removeTree(webRoot, join(webRoot, "src"));
     // 开发配置文件一律不进包；next 只留下面这个手写的最小配置。
     for (const name of [
       "next.config.ts",
@@ -557,7 +643,7 @@ export function packagePortable() {
     replaceWorkspacePackages(webRoot);
     installNativeSqlite(webRoot);
     pruneProductionTree(join(webRoot, "node_modules"));
-    rmSync(join(webRoot, ".next", "cache"), { recursive: true, force: true });
+    removeTree(webRoot, join(webRoot, ".next", "cache"));
     // sourcemap 会把源码带回包里，逐个删掉而不是只删目录（.next 里散落各处）。
     for (const path of collectFiles(join(webRoot, ".next"))) {
       if (path.endsWith(".map")) rmSync(path, { force: true });
@@ -569,10 +655,10 @@ export function packagePortable() {
     writeManifest(stageRoot);
     publishStage(stageRoot);
     // 打包用完就清仓库里的 .next，避免它与开发构建共用目录后互相覆盖清单。
-    rmSync(join(ROOT, "apps", "web", ".next"), { recursive: true, force: true });
+    removeTree(ROOT, join(ROOT, "apps", "web", ".next"));
   } catch (error) {
-    rmSync(stageRoot, { recursive: true, force: true });
-    rmSync(join(ROOT, "apps", "web", ".next"), { recursive: true, force: true });
+    removeTree(RELEASE_ROOT, stageRoot);
+    removeTree(ROOT, join(ROOT, "apps", "web", ".next"));
     throw error;
   }
   const manifest = JSON.parse(readFileSync(join(FINAL_DIR, "manifest.json"), "utf8"));

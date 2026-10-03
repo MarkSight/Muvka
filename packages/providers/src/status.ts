@@ -9,7 +9,7 @@
  */
 
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
-import { providerBaseUrl } from "./baseUrl.js";
+import { providerBaseUrl, providerModelListingUrl } from "./baseUrl.js";
 
 /**
  * 探测得到的三态。`unknown` 与 `disconnected` 不是一回事：配置齐全但故意不探测的远端
@@ -86,7 +86,7 @@ export async function checkConnection(
   async function ping(
     url: string,
     headers?: Record<string, string>,
-    options: { treatAsReachable?: boolean } = {},
+    options: { treatAsReachable?: boolean; optionalListing?: boolean } = {},
   ): Promise<ConnectionStatus> {
     try {
       const controller = new AbortController();
@@ -103,6 +103,13 @@ export async function checkConnection(
           ...base,
           state: "disconnected",
           detail: `credentials rejected (HTTP ${res.status})`,
+        };
+      }
+      if (options.optionalListing && (res.status === 404 || res.status === 405)) {
+        return {
+          ...base,
+          state: "unknown",
+          detail: `model listing unavailable (HTTP ${res.status})`,
         };
       }
       // Some read paths answer 4xx for "no such task" on a perfectly good
@@ -132,12 +139,11 @@ export async function checkConnection(
       return ping(`${baseUrl}/system_stats`);
     }
     case "generic_tts": {
-      // 自建 TTS 服务（vLLM-Omni 一类）与文本模型共用 OpenAI 兼容面，所以 /v1/models 是真实的去音频探测，
-      // 而不是下面那种「配好就算」的推断——内置的 Qwen3-TTS 就是这种部署。
-      // 与 openai_compatible 不同的是：这个 transport 的 baseUrl 输入不含 /v1（/v1 由
-      // endpoints.submitPath 带着，即 "/v1/audio/speech"）。
+      // 兼容根主机 + /v1/audio/speech 和 API Base URL + /audio/speech 两种声明。
+      // 没有模型列表的语音服务只能标为未验证，不能以404判生成接口不可用。
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
-      return ping(`${baseUrl}/v1/models`, authHeaders());
+      const listingUrl = providerModelListingUrl(def, config);
+      return ping(listingUrl ?? `${baseUrl}/models`, authHeaders(), { optionalListing: true });
     }
     case "seedance_ark": {
       // Volcengine Ark serves an OpenAI-compatible /models listing on the
@@ -183,7 +189,7 @@ export async function checkConnection(
       // answers every unauthenticated request with a uniform 401, so only the
       // listing distinguishes "bad key" from "host reachable".
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
-      return ping(`${baseUrl}/models`, authHeaders());
+      return ping(`${baseUrl}/models`, authHeaders(), { optionalListing: true });
     }
     case "generic_async_job": {
       // User-declared async endpoints advertise no listing and no read path
@@ -216,6 +222,8 @@ export async function checkConnection(
  * `unreachable` 覆盖传输异常与其余非 2xx。
  */
 export type ModelProbeFailureCode =
+  | "model_probe_unsupported"
+  | "model_probe_invalid_response"
   | "model_probe_no_endpoint"
   | "model_probe_auth_failed"
   | "model_probe_not_found"
@@ -223,7 +231,7 @@ export type ModelProbeFailureCode =
 
 /** 一次模型探测的结果；成功时 `code` 为 null，失败时 `httpStatus` 可能为 null（没拿到响应）。 */
 export interface ModelProbeResult {
-  ok: boolean;
+  ok: boolean | null;
   /** 成功时为 null。 */
   code: ModelProbeFailureCode | null;
   /** 端点有响应时的 HTTP 状态；传输层失败为 null。 */
@@ -240,9 +248,8 @@ export interface ModelProbeResult {
  * 与 `checkConnection` 的分工：后者证明凭证与主机可用，这里证明用户手填的模型 id 真的在服务端存在
  * ——手工模型编辑器必须分别回答这两个问题（base URL 完全可达、模型 id 拼错，是很常见的组合）。
  *
- * 只有真的暴露模型清单的 transport 能探测：非清单型 transport 直接返回 `model_probe_not_found`，
- * 因为此时「模型不在清单里」和「这个端点没有清单可查」无法区分；后一种情况下主机的可达性已经由
- * `checkConnection` 回答，这里绝不伪造成功。同理，HTTP 404/405 也归 `model_probe_not_found`。
+ * 无模型列表的协议和HTTP404/405返回 ok:null / model_probe_unsupported。
+ * 只有有效的远端列表缺少目标模型时，才返回 model_probe_not_found；登记记录不能证明远端可用。
  */
 export async function probeProviderModel(
   def: ProviderDef,
@@ -268,13 +275,12 @@ export async function probeProviderModel(
       `${def.endpoints.authPrefix ?? "Bearer "}${apiKey}`;
   }
 
-  // 与 `discoverProviderModels` 同一口径：只有 openai_compatible 与自建 TTS（同一套 /v1 面）会列出模型。
-  const listingUrl = def.transport === "generic_tts" ? `${baseUrl}/v1/models` : `${baseUrl}/models`;
-  const canList = def.transport === "openai_compatible" || def.transport === "generic_tts";
-  if (!canList) {
+  // 探测列表来自协议owner，普通发现仍可提供静态候选，但静态候选不能当探测证据。
+  const listingUrl = providerModelListingUrl(def, config);
+  if (!listingUrl) {
     return {
-      ok: false,
-      code: "model_probe_not_found",
+      ok: null,
+      code: "model_probe_unsupported",
       httpStatus: null,
       detail: `${def.transport} exposes no model listing`,
     };
@@ -305,8 +311,8 @@ export async function probeProviderModel(
   }
   if (response.status === 404 || response.status === 405) {
     return {
-      ok: false,
-      code: "model_probe_not_found",
+      ok: null,
+      code: "model_probe_unsupported",
       httpStatus: response.status,
       detail: `HTTP ${response.status}`,
     };
@@ -326,21 +332,26 @@ export async function probeProviderModel(
   } catch {
     return {
       ok: false,
-      code: "model_probe_not_found",
+      code: "model_probe_invalid_response",
       httpStatus: response.status,
       detail: "listing is not JSON",
     };
   }
 
-  const listed = Array.isArray(body?.data)
-    ? body.data
-        .map((entry) =>
-          entry && typeof entry === "object" && typeof (entry as { id?: unknown }).id === "string"
-            ? (entry as { id: string }).id.trim()
-            : "",
-        )
-        .filter((id) => id.length > 0)
-    : [];
+  if (!Array.isArray(body?.data))
+    return {
+      ok: false,
+      code: "model_probe_invalid_response",
+      httpStatus: response.status,
+      detail: "listing has no data array",
+    };
+  const listed = body.data
+    .map((entry) =>
+      entry && typeof entry === "object" && typeof (entry as { id?: unknown }).id === "string"
+        ? (entry as { id: string }).id.trim()
+        : "",
+    )
+    .filter((id) => id.length > 0);
   const target = modelName.trim();
   if (!listed.includes(target)) {
     return {

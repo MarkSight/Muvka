@@ -63,6 +63,8 @@ export class AsyncJobRejectedError extends Error {
  * 确认远端没有这个任务之后才允许重新提交。
  */
 export class AsyncJobSubmissionUnknownError extends Error {
+  readonly code = "submission_unknown";
+  readonly retry = { retry: false, nextAction: "recover_remote" } as const;
   /** 提交发起时刻，epoch 毫秒。 */
   readonly submittedAtMs: number;
   /** 调用方给的幂等键；缺省时无法用它查回执。 */
@@ -78,6 +80,65 @@ export class AsyncJobSubmissionUnknownError extends Error {
     this.requestKey = requestKey;
     (this as { cause?: unknown }).cause = cause;
   }
+}
+
+/** 查询失败不是远端生成失败；只有可恢复的 HTTP/网络错误可在原回执上退避。 */
+export class AsyncJobPollError extends Error {
+  readonly code = "provider_poll_unavailable";
+  constructor(
+    readonly httpStatus?: number,
+    readonly retryable = true,
+    cause?: unknown,
+  ) {
+    super(
+      httpStatus === undefined
+        ? "Provider status query unavailable"
+        : `Poll failed (${httpStatus})`,
+    );
+    this.name = "AsyncJobPollError";
+    (this as { cause?: unknown }).cause = cause;
+  }
+}
+
+/** 已经受理但本次执行未收回结果；jobId 保留，禁止把 whole-job 重试当成再次提交。 */
+export class AsyncJobPendingError extends Error {
+  readonly code = "remote_result_pending";
+  readonly retry = { retry: false, nextAction: "recover_remote" } as const;
+  constructor(
+    readonly jobId: string,
+    message: string,
+    cause?: unknown,
+  ) {
+    super(message);
+    this.name = "AsyncJobPendingError";
+    (this as { cause?: unknown }).cause = cause;
+  }
+}
+
+/** 仅由成功查询返回的 failed/error/cancelled 业务状态产生。 */
+export class AsyncJobGenerationFailedError extends Error {
+  readonly code = "remote_generation_failed";
+  readonly retry = { retry: false, nextAction: "inspect_failure" } as const;
+  constructor(
+    readonly jobId: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "AsyncJobGenerationFailedError";
+  }
+}
+
+/** 兼容旧 transport 的结构化状态和历史错误前缀；不把未知状态猜作拒绝。 */
+export function isAsyncJobSubmissionRejected(error: unknown): boolean {
+  const status =
+    error instanceof AsyncJobRejectedError
+      ? error.httpStatus
+      : Number(
+          (error instanceof Error ? error.message : String(error)).match(
+            /^Submit failed \((\d+)\)/i,
+          )?.[1],
+        );
+  return status !== undefined && status >= 400 && status < 500;
 }
 
 /** `submitAsyncJobTransport` 的可选项。 */
@@ -120,11 +181,7 @@ export async function submitAsyncJobTransport(
     return { state: "accepted", jobId };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const httpStatus =
-      error instanceof AsyncJobRejectedError
-        ? error.httpStatus
-        : Number(message.match(/^Submit failed \((\d+)\)/i)?.[1]);
-    if (httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500) {
+    if (isAsyncJobSubmissionRejected(error)) {
       return { state: "failed", code: "provider_rejected", accepted: false, message };
     }
     // 通用传输层拿不到可靠的「受理」标记，所以保持结果可恢复：
@@ -172,12 +229,9 @@ const DEFAULT_POLL_TIMEOUT_MS = 5 * 60_000;
  * 异常分类：
  *   - `AsyncJobRejectedError`（或消息形如 `Submit failed (4xx)`）原样抛出，重提无用；
  *   - 其余提交异常包装成 `AsyncJobSubmissionUnknownError`，远端可能已接单；
- *   - 轮询到 `succeeded` 却没有 resultUrl、或轮询到 `failed`，抛普通错误；
- *   - 超过 `pollTimeoutMs` 抛 `Generation timed out`，只说明本进程不再等。
- * `onSubmitted` 在第一次轮询前触发；它抛错不影响返回结果，回执已经拿到。
- *
- * 注意：`createAsyncJobTransport.submit` 对 5xx 也抛 `AsyncJobRejectedError`，这里不区分状态码，
- * 一律原样抛出；`submitAsyncJobTransport` 才会把 5xx 判成「受理未知」。
+ *   - 查询抖动在原 id 上退避；业务 failed 抛 `AsyncJobGenerationFailedError`；
+ *   - 超时、取消、无法查询或落回执失败抛 `AsyncJobPendingError`，携带受理 id。
+ * `onSubmitted` 在第一次轮询前触发；它失败时停止等待，不能丢掉回执后重新提交。
  */
 export async function runAsyncJobTransport(
   transport: AsyncJobTransport,
@@ -190,10 +244,7 @@ export async function runAsyncJobTransport(
     const receipt = await transport.submit(payload);
     jobId = receipt.jobId;
   } catch (error) {
-    if (
-      error instanceof AsyncJobRejectedError ||
-      /^Submit failed \(4\d\d\)/i.test(error instanceof Error ? error.message : String(error))
-    ) {
+    if (isAsyncJobSubmissionRejected(error)) {
       throw error;
     }
     throw new AsyncJobSubmissionUnknownError(submittedAtMs, options.requestKey, error);
@@ -207,24 +258,10 @@ export async function runAsyncJobTransport(
   }
   try {
     options.onSubmitted?.(jobId);
-  } catch {
-    // 远端身份已经返回；观察者失败不能抹掉它，也不能让调用方再提交一次。
+  } catch (error) {
+    throw new AsyncJobPendingError(jobId, "Remote receipt persistence failed", error);
   }
-  const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
-  const intervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
-  const timeoutMs = options.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (options.signal?.aborted) throw new Error("cancelled");
-    await sleep(intervalMs);
-    const result = await transport.poll(jobId);
-    if (result.state === "succeeded") {
-      if (!result.resultUrl) throw new Error("Provider reported success without a result URL");
-      return result.resultUrl;
-    }
-    if (result.state === "failed") throw new Error(result.error ?? "generation failed");
-  }
-  throw new Error(`Generation timed out after ${Math.round(timeoutMs / 60_000)} minutes`);
+  return resumeAsyncJobTransport(transport, jobId, options);
 }
 
 /**
@@ -236,21 +273,39 @@ export async function resumeAsyncJobTransport(
   jobId: string,
   options: Omit<RunAsyncJobOptions, "onSubmitted"> = {},
 ): Promise<string> {
+  if (typeof jobId !== "string" || jobId.trim().length === 0)
+    throw new Error("Missing remote job id");
   const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const intervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const timeoutMs = options.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (options.signal?.aborted) throw new Error("cancelled");
+    if (options.signal?.aborted) throw new AsyncJobPendingError(jobId, "cancelled");
     await sleep(intervalMs);
-    const result = await transport.poll(jobId);
+    if (options.signal?.aborted) throw new AsyncJobPendingError(jobId, "cancelled");
+    let result: AsyncJobResult;
+    try {
+      result = await transport.poll(jobId);
+    } catch (error) {
+      if (error instanceof AsyncJobPollError && error.retryable) continue;
+      throw new AsyncJobPendingError(
+        jobId,
+        "Remote status query failed; recover the saved receipt",
+        error,
+      );
+    }
     if (result.state === "succeeded") {
-      if (!result.resultUrl) throw new Error("Provider reported success without a result URL");
+      if (!result.resultUrl)
+        throw new AsyncJobPendingError(jobId, "Provider reported success without a result URL");
       return result.resultUrl;
     }
-    if (result.state === "failed") throw new Error(result.error ?? "generation failed");
+    if (result.state === "failed")
+      throw new AsyncJobGenerationFailedError(jobId, result.error ?? "generation failed");
   }
-  throw new Error(`Generation timed out after ${Math.round(timeoutMs / 60_000)} minutes`);
+  throw new AsyncJobPendingError(
+    jobId,
+    `Generation timed out after ${Math.round(timeoutMs / 60_000)} minutes`,
+  );
 }
 
 /**
@@ -258,8 +313,8 @@ export async function resumeAsyncJobTransport(
  *
  * baseUrl 只取 `config.inputValues.baseUrl`，缺省落到 `def.endpoints.baseUrl`；不走
  * `providerBaseUrl` 的 model 级端点合并（generic 传输没有 model 级 baseUrl）。
- * `submit` 收到非 2xx 一律抛 `AsyncJobRejectedError` 并带状态码；`poll` 的非 2xx 返回
- * `failed`——这一层分不出 5xx 抖动和真正的生成失败。
+ * `submit` 非 2xx 带状态码交提交分类器；`poll` 非 2xx/网络故障抛查询错误，
+ * 只有 2xx 响应中的业务终态才返回 failed。
  */
 export function createAsyncJobTransport(
   def: ProviderDef,
@@ -295,9 +350,16 @@ export function createAsyncJobTransport(
 
     async poll(jobId) {
       const path = def.endpoints.pollPath.replace("{id}", encodeURIComponent(jobId));
-      const res = await fetchImpl(baseUrl + path, { headers });
-      if (!res.ok) return { state: "failed", error: `Poll failed (${res.status})` };
-      const data = (await res.json()) as Record<string, unknown>;
+      let data: Record<string, unknown>;
+      try {
+        const res = await fetchImpl(baseUrl + path, { headers });
+        if (!res.ok)
+          throw new AsyncJobPollError(res.status, res.status === 429 || res.status >= 500);
+        data = (await res.json()) as Record<string, unknown>;
+      } catch (error) {
+        if (error instanceof AsyncJobPollError) throw error;
+        throw new AsyncJobPollError(undefined, true, error);
+      }
       // 状态词表按厂商常见拼写归并：成功 succeeded/success/completed/done，终态失败
       // failed/error/cancelled（cancelled 没有单独的取消态，也走 failed），其余一律按运行中。
       const status = String(data.status ?? data.state ?? "running").toLowerCase();

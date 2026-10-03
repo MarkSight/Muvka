@@ -197,6 +197,15 @@ export interface ApprovalSessionEvent {
 export interface ToolApprovalRequirement {
   required: true | ((args: unknown) => boolean);
   policyVersion: string;
+  /** 宿主按归一化后的实际效果与作者版本评估；覆盖仅按动作名判断的默认值。 */
+  resolve?: (args: unknown, ctx: ToolContext) => StateWriteApproval | Promise<StateWriteApproval>;
+}
+
+export interface StateWriteApproval {
+  required: boolean;
+  policyVersion: string;
+  /** 有版本绑定的写 owner 在执行入口同步复核；静态审批策略不提供此值。 */
+  stateVersion?: string;
 }
 
 /**
@@ -246,6 +255,10 @@ export interface ToolApprovalContext {
 
 /** 注册表执行一次工具时的可选入参。 */
 export interface ToolExecutionOptions {
+  /** 与本次下发工具表同源的执行策略；缺省应用基础工具策略。 */
+  policy?: ToolVisibilityPolicy;
+  /** 宿主实际下发的工具名快照；缺省只检查政策。 */
+  toolNames?: readonly string[];
   /** 本次工具调用的 id；审批必需的绑定项之一。 */
   toolCallId?: string;
   turnId?: string;
@@ -258,6 +271,10 @@ export interface ToolContext {
   /** 隔离键之一：审批凭证与状态读写都按它归属，工具不得跨项目取数。 */
   projectId: string;
   sessionId: string;
+  /** 本轮认证用户，由宿主注入；后台调用缺省，不能从工具参数推导。 */
+  authenticatedActorId?: string;
+  /** 注册表完成审批后填写的作者版本；工具参数不能指定。 */
+  writeApprovalVersion?: string;
   approval?: ToolApprovalContext;
   /** 结构化项目状态入口——由宿主应用实现，工具不直接碰数据库。 */
   state: ProjectStateAccess;
@@ -348,7 +365,17 @@ export interface FlowGuardHook {
  */
 export interface ProjectStateAccess {
   read(kind: string, query?: Record<string, unknown>): Promise<unknown>;
-  write(kind: string, data: Record<string, unknown>, action?: string): Promise<unknown>;
+  write(
+    kind: string,
+    data: Record<string, unknown>,
+    action?: string,
+    options?: { expectedApprovalVersion?: string },
+  ): Promise<unknown>;
+  describeWriteApproval?(
+    kind: string,
+    data: Record<string, unknown>,
+    action?: string,
+  ): StateWriteApproval | undefined | Promise<StateWriteApproval | undefined>;
   searchMemory(query: string): Promise<unknown>;
   createTask(input: Record<string, unknown>): Promise<unknown>;
   generateObjectPrompt?(input: Record<string, unknown>): Promise<unknown>;

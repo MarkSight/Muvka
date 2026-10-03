@@ -45,13 +45,17 @@ export function providerBaseUrl(
  * 收尾处理：去掉首尾空白与结尾斜杠。空串保持空串，调用方据此判断「没配 base URL」。
  *
  * LM Studio 走 OpenAI 兼容路由，baseUrl 需要带 `/v1`（`builtin.ts` 的默认值就是
- * `…:1234/v1`），所以用户只填主机、路径为空或 `/` 时在这里补上；其他 OpenAI 兼容服务
+ * `…:1234/v1`），所以用户只填主机、路径为空或 `/` 时在这里补上；默认 /audio/speech 的语音服务同样
+ * 在根主机上补 /v1。其他 OpenAI 兼容服务
  * （含自建网关）的前缀各不相同，不替用户猜。
  */
 export function normalizeProviderBaseUrl(def: ProviderDef, raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed) return "";
-  if (def.transport === "openai_compatible" && def.id === "lmstudio") {
+  if (
+    (def.transport === "openai_compatible" && def.id === "lmstudio") ||
+    (def.transport === "generic_tts" && def.endpoints.submitPath === "/audio/speech")
+  ) {
     try {
       const url = new URL(trimmed);
       if (url.pathname === "" || url.pathname === "/") {
@@ -63,4 +67,41 @@ export function normalizeProviderBaseUrl(def: ProviderDef, raw: string): string 
     }
   }
   return trimmed;
+}
+
+/** 模型列表与 TTS 提交共享 API 前缀；不把用户已填的 /v1 再追加一次。 */
+export function providerModelListingUrl(
+  def: ProviderDef,
+  config: ProviderConfig | null | undefined,
+): string | null {
+  const baseUrl = providerBaseUrl(def, config);
+  if (!baseUrl) return null;
+  switch (def.transport) {
+    case "openai_compatible":
+    case "openai_image":
+    case "seedance_ark":
+      return `${baseUrl}/models`;
+    case "generic_tts": {
+      const speechUrl = providerEndpointUrl(def, config, def.endpoints.submitPath);
+      if (speechUrl.endsWith("/audio/speech"))
+        return `${speechUrl.slice(0, -"/audio/speech".length)}/models`;
+      return `${baseUrl}/models`;
+    }
+    default:
+      return null;
+  }
+}
+
+/** TTS 的历史定义可能自带 /v1；用户填写 API 前缀时只拼接一次版本路径。 */
+export function providerEndpointUrl(
+  def: ProviderDef,
+  config: ProviderConfig | null | undefined,
+  path: string,
+): string {
+  const baseUrl = providerBaseUrl(def, config);
+  const effectivePath =
+    def.transport === "generic_tts" && baseUrl.endsWith("/v1") && path.startsWith("/v1/")
+      ? path.slice("/v1".length)
+      : path;
+  return `${baseUrl}${effectivePath}`;
 }

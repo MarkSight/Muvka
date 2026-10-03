@@ -23,8 +23,6 @@
  * `scripts/security-policy.test.mjs`，以及目录扫描的 `dataObjects/ownershipPolicy.test.ts`。
  * 构成约束：注释里不得出现调用形态的表写入或退役的 task 类型名。
  */
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { resolveProjectScenario } from "@/lib/server/scenarios";
 import {
   AgentSession,
@@ -45,7 +43,6 @@ import {
   chapters,
   characterBios,
   creativeMemory,
-  dataPath,
   derivedAssets,
   directorStyles,
   episodeOutlines,
@@ -61,7 +58,6 @@ import {
   storyBible,
   storyboardAssets,
   storyboards,
-  toDataRef,
   videoCandidates,
   videoTrackReferences,
   videoTrackStoryboards,
@@ -70,6 +66,7 @@ import {
 } from "@markartland/db";
 import {
   type AssetMentionCatalogItem,
+  DecisionAnswerSchema,
   ProductionWorkspaceKind,
   ScriptWorkspaceKind,
   StoryboardRowInputSchema,
@@ -91,7 +88,7 @@ import {
 } from "@markartland/shared";
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
 import { z } from "zod";
-import { readAgentArchiveChunk, searchAgentArchive } from "./agentArchive";
+import { readAgentArchiveChunk, searchAgentArchive, writeAgentArchiveChunk } from "./agentArchive";
 import { type EpisodeCaptureRef, inferEpisodeCaptureRef } from "./agentCapture";
 import {
   clearActiveAgentSessionId as clearPersistedActiveSessionId,
@@ -178,6 +175,7 @@ import {
   updateTrack,
 } from "./dataObjects/trackCommands";
 import { defaultModelRefForTaskType } from "./defaultModels";
+import { serializeEpisodeRevision } from "./episodeRevisionSerializer";
 import { createProjectFlowGuard } from "./flowGuardConfig";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { deleteAssetRows, deleteDerivedAssetRows, deleteStoryboardRows } from "./mediaMutations";
@@ -205,6 +203,7 @@ import {
   assetMentionCatalog,
   replaceStoryboardAssets,
   shouldReplaceStoryboardSet,
+  storyboardWriteApproval,
   validateAssetRefs,
   writeEpisodeStoryboardRows,
 } from "./storyboardWrite";
@@ -232,7 +231,7 @@ const sessions = agentSessionGlobal.__malAgentSessions;
  * 后台分镜脚本（`promo-clip-plan`）技能的轮数下限。远端子 Agent 要多轮读项目状态才能提交
  * 一份结构化结果，而设置里 `maxToolRounds` 的默认值（24）往往不够，所以给这条后台路径设个
  * 下限，生效取值为 `max(全局设置, 48)`；其他会话仍用配置值。
- * 轮数到顶时：硬性完成契约（必须写库的工具）还没满足就抛 `tool_round_limit` 整轮失败；
+ * 轮数到顶时：硬性完成契约（必须写库的工具）还没满足就抛 `incomplete`，保留草稿并标记未完成；
  * 否则补一次不带工具的收尾调用，保留已产出的内容（见 `packages/agent/src/session.ts`）。
  */
 const BACKGROUND_PROMO_CLIP_MAX_TOOL_ROUNDS = 48;
@@ -681,7 +680,57 @@ function deleteChapterRows(db: Db, projectId: string, ids: string[]): number {
  */
 export function stateAccess(projectId: string): ProjectStateAccess {
   const { db, taskCenter } = serverContext();
+  const describeWriteApproval: NonNullable<ProjectStateAccess["describeWriteApproval"]> = (
+    kind,
+    data,
+    action = "upsert",
+  ) => {
+    if (kind === "storyboards") {
+      const episode = resolveEpisode(db, projectId, data);
+      if (!episode) return undefined;
+      const normalized = normalizeAgentStoryboardRows(
+        Array.isArray(data.rows) ? data.rows : [],
+        data.storyboardSchemaVersion,
+      );
+      const snapshot = serializeEpisodeRevision(db, projectId, episode.id);
+      const replacing = normalized.ok && shouldReplaceStoryboardSet(action, normalized.rows);
+      return storyboardWriteApproval(
+        projectId,
+        episode.id,
+        snapshot,
+        Boolean(replacing && snapshot?.storyboards.length),
+      );
+    }
+    if (kind === "storyboard_assets") {
+      const storyboardId = String(data.storyboardId ?? data.id ?? "");
+      const row = db
+        .select()
+        .from(storyboards)
+        .where(and(eq(storyboards.id, storyboardId), eq(storyboards.projectId, projectId)))
+        .get();
+      if (!row) return undefined;
+      const refs = db
+        .select()
+        .from(storyboardAssets)
+        .where(
+          and(eq(storyboardAssets.projectId, projectId), eq(storyboardAssets.storyboardId, row.id)),
+        )
+        .orderBy(asc(storyboardAssets.order), asc(storyboardAssets.id))
+        .all();
+      const next = resolveStoryboardAssetRefs(data, assetMentionCatalog(db, projectId)).refs;
+      const removing = refs.some(
+        (ref) =>
+          !next.some((item) => item.assetId === ref.assetId && item.assetKind === ref.assetKind),
+      );
+      const snapshot = row.scriptEpisodeId
+        ? serializeEpisodeRevision(db, projectId, row.scriptEpisodeId)
+        : { row, refs };
+      return storyboardWriteApproval(projectId, row.scriptEpisodeId, snapshot, removing);
+    }
+    return undefined;
+  };
   return {
+    describeWriteApproval,
     /**
      * 按 kind 读一段项目状态。返回行、概要或 `{ error }`；读失败不抛错。
      * `query` 的含义随 kind 变化，剧集相关的 kind 统一接受 `{ scriptEpisodeId | episode | name }`。
@@ -702,6 +751,7 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             sessionId: typeof query?.sessionId === "string" ? query.sessionId : "",
             chunkIndex: typeof query?.chunkIndex === "number" ? query.chunkIndex : -1,
             maxChars: typeof query?.maxChars === "number" ? query.maxChars : undefined,
+            offsetChars: typeof query?.offsetChars === "number" ? query.offsetChars : undefined,
           });
         case "novels":
           return db.select().from(novels).where(eq(novels.projectId, projectId)).all();
@@ -963,7 +1013,15 @@ export function stateAccess(projectId: string): ProjectStateAccess {
      * `{ error: code }`。`action` 先经 `stateAction` 收敛；行数组字段名随 kind 变化
      * （各分支用 `rowsFromData` 取），可以是 `rows`、`bios`、`entries`、`outlines` 等。
      */
-    async write(kind, data, action) {
+    async write(kind, data, action, options) {
+      // 同步复核紧邻真实写入，不能在审批检查和副作用之间让其他请求改掉目标作者态。
+      if (options?.expectedApprovalVersion) {
+        const current = describeWriteApproval(kind, data, action);
+        if (current && "then" in current) return { error: "approval_assessment_failed" };
+        if (current?.stateVersion !== options.expectedApprovalVersion) {
+          return { error: "approval_replay" };
+        }
+      }
       const timestamp = now();
       const op = stateAction(action);
       switch (kind) {
@@ -3056,59 +3114,10 @@ export function getAgentSession(
   return entry;
 }
 
-/**
- * 造一个绑定到项目的 `AgentSession`：冻结提示词、装配工具与技能、解析模型、接上审计与准入。
- *
- * LLM 调用：`llm` 用 `buildRecordingLlmClient` 包了记账与审计，`agent_chat` 是来源标签；
- * provider/model 由 `resolveTextLlm` 解析——全局默认文本模型绑定 → 首个启用的 provider，
- * 凭证按个人连接 → 系统连接回退；模型选择保持全局，不得再引入项目级层（见
- * `docs/fixlog/20260622-模型解析折叠为单一全局默认.md`）。`resolveModel` 每个用户回合重解析，
- * 设置页一改就生效。回合输出是自由文本加工具调用，没有 response schema，结构化产物只由
- * 工具参数的 zod schema 约束；单次输出上限、墙钟超时与总调用预算是 `llmExecution.ts` 里
- * `DEFAULT_LLM_POLICIES` 按 purpose 给的（聊天回合 `agent_turn`，技能内 `isolated_skill`），
- * 这里只设轮数下限与空闲超时；取消信号由调用方传入（前台 SSE 的 `turn.signal`、后台任务
- * worker 的 `signal`）。
- *
- * `persisted` 有消息时才恢复历史；系统提示词文本不一致时走 `restoreReplacingSystemPrompt`，
- * 让提示词升级后同一个会话还能续用，而不是把历史整体作废。
- * `writeGuard` 是后台技能的写状态闸门（见 `runBackgroundAgentSkill`），并会关掉聊天正文的
- * 捕获路径。`maxToolRoundsFloor` 抬高轮数下限，生效值为 `max(全局设置, 下限)`。
- *
- * 回合护栏都在会话内部：连续两轮的（工具名、参数、结果）指纹完全相同算打转——硬性完成契约
- * 没满足就抛 `stalled` 回滚整轮，否则跳出循环补一次无工具收尾；轮数或调用次数到顶时同理，
- * 有未完成的必写工具才硬失败。调用次数预算不会低于 `maxToolRounds + 2`（给收尾留余量），
- * 而输出 token 预算与墙钟超时仍是固定的真实成本上限，不随轮数放大；
- * 见 docs/fixlog/20260622-agent空转死循环与预算硬失败.md。
- */
-function createProjectAgentSession(
-  projectId: string,
-  resolvedSessionId: string,
-  persisted?: AgentSessionRow,
-  writeGuard?: (kind: string, data: Record<string, unknown>, action?: string) => string | null,
-  maxToolRoundsFloor?: number,
-): { session: AgentSession; idle: IdleManager } {
-  // 全局编排设置在这里读一次；模型按项目所有者解析凭证层级，选择本身是全局的。
-  // 提示词刻意不含这些值，前缀缓存才能稳定命中。
-  const agentSettings = readAgentSettings();
-  const { db } = serverContext();
-  const projectRow = db
-    .select({
-      projectType: projects.projectType,
-      genre: projects.genre,
-      artStyle: projects.artStyle,
-    })
-    .from(projects)
-    .where(eq(projects.id, projectId))
-    .get();
-  const model = defaultTextModelName(db, projectId);
-
-  // 场景（`projects.projectType`，管理员可配）决定 Agent 的角色提示词与技能集。默认的
-  // comic_drama 场景 rolePrompt 为 null、技能过滤器为空，`scopedSkillSource` 原样返回
-  // 技能源，冻结提示词（以及前缀缓存）逐字节不变。
-  const scenario = resolveProjectScenario(db, projectRow?.projectType);
-  const skills = scopedSkillSource(skillSource(), scenario.skills);
-  const tools = buildAgentToolRegistry(skills);
-
+/** 生产工具注册 owner；执行时只使用可信 ToolContext，供宿主与隔离集成测试共用。 */
+export function registerProductionAgentTools(
+  tools: ReturnType<typeof buildAgentToolRegistry>,
+): void {
   // 注册直接调 E 命令层的生产工具（设计 C-04），Agent 由此能走制作流水线：
   // `create_run` 起一次生产运行；`submit_action` 暂停/恢复/取消，其中 cancel 需人工批准
   // （策略版本 production-control-v1）；`resolve_decision` 代用户回答待决事项，答案必须
@@ -3162,20 +3171,20 @@ function createProjectAgentSession(
       required: (args) => (args as { action?: string }).action === "cancel",
       policyVersion: "production-control-v1",
     },
-    execute: async (args) => {
+    execute: async (args, ctx) => {
       const { db } = serverContext();
       const result = controlRun(
         db,
         {
-          projectId: "",
-          actor: "user",
+          projectId: ctx.projectId,
+          actor: "agent",
           source: "agent_tool",
           operationId: `op-${Date.now()}`,
         },
         {
           runId: args.runId,
           action: args.action,
-          reason: args.reason ?? null,
+          reason: args.reason,
           actor: "agent",
         },
       );
@@ -3191,10 +3200,10 @@ function createProjectAgentSession(
     parameters: z.object({
       runId: z.string(),
       decisionId: z.string(),
-      answer: z.object({
-        selected: z.string(),
-        answeredBy: z.string(),
-        note: z.string().optional(),
+      answer: DecisionAnswerSchema.omit({ answeredBy: true, answeredAtMs: true }).extend({
+        // 兼容回放中已有的字段，但身份和时间始终由服务端覆盖。
+        answeredBy: z.string().optional(),
+        answeredAtMs: z.number().optional(),
       }),
       displayedSnapshotHash: z.string(),
     }),
@@ -3211,14 +3220,75 @@ function createProjectAgentSession(
         {
           runId: args.runId,
           decisionId: args.decisionId,
-          answer: args.answer,
+          answer: {
+            ...args.answer,
+            answeredBy: ctx.authenticatedActorId ?? "",
+            answeredAtMs: Date.now(),
+          },
           displayedSnapshotHash: args.displayedSnapshotHash,
         },
+        ctx.authenticatedActorId,
       );
       if (!result.ok) return { error: result.code, details: result.details };
       return { decisionId: result.value.decision.decisionId, status: result.value.decision.status };
     },
   });
+}
+
+/**
+ * 造一个绑定到项目的 `AgentSession`：冻结提示词、装配工具与技能、解析模型、接上审计与准入。
+ *
+ * LLM 调用：`llm` 用 `buildRecordingLlmClient` 包了记账与审计，`agent_chat` 是来源标签；
+ * provider/model 由 `resolveTextLlm` 解析——全局默认文本模型绑定 → 首个启用的 provider，
+ * 凭证按个人连接 → 系统连接回退；模型选择保持全局，不得再引入项目级层（见
+ * `docs/fixlog/20260622-模型解析折叠为单一全局默认.md`）。`resolveModel` 每个用户回合重解析，
+ * 设置页一改就生效。回合输出是自由文本加工具调用，没有 response schema，结构化产物只由
+ * 工具参数的 zod schema 约束；单次输出上限、墙钟超时与总调用预算是 `llmExecution.ts` 里
+ * `DEFAULT_LLM_POLICIES` 按 purpose 给的（聊天回合 `agent_turn`，技能内 `isolated_skill`），
+ * 这里只设轮数下限与空闲超时；取消信号由调用方传入（前台 SSE 的 `turn.signal`、后台任务
+ * worker 的 `signal`）。
+ *
+ * `persisted` 有消息时才恢复历史；系统提示词文本不一致时走 `restoreReplacingSystemPrompt`，
+ * 让提示词升级后同一个会话还能续用，而不是把历史整体作废。
+ * `writeGuard` 是后台技能的写状态闸门（见 `runBackgroundAgentSkill`），并会关掉聊天正文的
+ * 捕获路径。`maxToolRoundsFloor` 抬高轮数下限，生效值为 `max(全局设置, 下限)`。
+ *
+ * 回合护栏都在会话内部：连续两轮的（工具名、参数、结果）指纹完全相同算打转——硬性完成契约
+ * 没满足就抛 `stalled` 回滚整轮，否则跳出循环补一次无工具收尾；轮数或调用次数到顶时同理，
+ * 有未完成的必写工具才硬失败。调用次数预算不会低于 `maxToolRounds + 2`（给收尾留余量），
+ * 而输出 token 预算与墙钟超时仍是固定的真实成本上限，不随轮数放大；
+ * 见 docs/fixlog/20260622-agent空转死循环与预算硬失败.md。
+ */
+function createProjectAgentSession(
+  projectId: string,
+  resolvedSessionId: string,
+  persisted?: AgentSessionRow,
+  writeGuard?: (kind: string, data: Record<string, unknown>, action?: string) => string | null,
+  maxToolRoundsFloor?: number,
+): { session: AgentSession; idle: IdleManager } {
+  // 全局编排设置在这里读一次；模型按项目所有者解析凭证层级，选择本身是全局的。
+  // 提示词刻意不含这些值，前缀缓存才能稳定命中。
+  const agentSettings = readAgentSettings();
+  const { db } = serverContext();
+  const projectRow = db
+    .select({
+      projectType: projects.projectType,
+      genre: projects.genre,
+      artStyle: projects.artStyle,
+    })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get();
+  const model = defaultTextModelName(db, projectId);
+
+  // 场景（`projects.projectType`，管理员可配）决定 Agent 的角色提示词与技能集。默认的
+  // comic_drama 场景 rolePrompt 为 null、技能过滤器为空，`scopedSkillSource` 原样返回
+  // 技能源，冻结提示词（以及前缀缓存）逐字节不变。
+  const scenario = resolveProjectScenario(db, projectRow?.projectType);
+  const skills = scopedSkillSource(skillSource(), scenario.skills);
+  const tools = buildAgentToolRegistry(skills);
+
+  registerProductionAgentTools(tools);
 
   // 提示词在这里冻结——项目标题、风格、模型选择都刻意不进提示词（前缀缓存要稳定）。
   const prompt = new FrozenPrompt({
@@ -3226,15 +3296,14 @@ function createProjectAgentSession(
     basePrompt: DEFAULT_BASE_PROMPT,
     skillsIndex: skills.index(),
   });
-  const chunkDir = dataPath("projects", projectId, "chunks");
   const baseState = auditedStateAccess(auditOwner, stateAccess(projectId));
   const guardedState: ProjectStateAccess = writeGuard
     ? {
         ...baseState,
-        write: async (kind, data, action) => {
+        write: async (kind, data, action, options) => {
           const error = writeGuard(kind, data, action);
           if (error) return { error };
-          return baseState.write(kind, data, action);
+          return baseState.write(kind, data, action, options);
         },
         // 后台生成只能经自己的受守卫工具落库，不得再通过旧的标签捕获路径存第二份。
         captureStructured: undefined,
@@ -3278,12 +3347,7 @@ function createProjectAgentSession(
     },
     // 压缩分块写成 markdown 存到项目 data root 的 chunks 目录，返回 data-root 相对引用；
     // 引用记进 `agentSessions.chunks`，事后用 `agent_archive_read` 按（会话, 分块序号）回查原文。
-    archiveChunk: async (markdown) => {
-      mkdirSync(chunkDir, { recursive: true });
-      const path = join(chunkDir, `chunk-${Date.now()}.md`);
-      writeFileSync(path, markdown, "utf8");
-      return toDataRef(path);
-    },
+    archiveChunk: async (markdown) => writeAgentArchiveChunk(projectId, markdown),
   });
   if (persisted?.messages?.[0]) {
     const messages = persisted.messages as Parameters<typeof session.restore>[0];
@@ -3313,9 +3377,15 @@ export async function executeApprovedAgentTool(input: {
   turnId: string;
   toolCallId: string;
   credential: import("@markartland/agent").ToolApprovalCredential;
+  authenticatedActorId?: string;
 }): Promise<unknown> {
   const { session } = getAgentSession(input.projectId, input.sessionId);
-  return session.executeApprovedTool(input.toolCallId, input.turnId, input.credential);
+  return session.executeApprovedTool(
+    input.toolCallId,
+    input.turnId,
+    input.credential,
+    input.authenticatedActorId,
+  );
 }
 
 /**

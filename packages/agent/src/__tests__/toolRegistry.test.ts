@@ -198,6 +198,7 @@ describe("ToolRegistry catalog", () => {
         "write_storyboard_rows",
         { scriptEpisodeId: "sep_1", rows: [] },
         context(),
+        { policy: { allowed: ["write_storyboard_rows"] } },
       ),
     ).resolves.toMatchObject({
       error: {
@@ -483,7 +484,8 @@ describe("ToolRegistry catalog", () => {
     await expect(tools.execute("cancel_all_tasks", {}, context())).resolves.toEqual({
       error: { code: "approval_required", tool: "cancel_all_tasks" },
     });
-    expect(tools.get("write_storyboard_rows")?.approval).toBeUndefined();
+    // D-007：专用整集写入也必须评估宿主的实际破坏效果，不再豁免审批。
+    expect(tools.get("write_storyboard_rows")?.approval).toBeDefined();
   });
 
   it("executes an approval-required tool only with a matching approved credential", async () => {

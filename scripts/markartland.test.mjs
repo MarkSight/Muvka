@@ -17,10 +17,10 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -41,6 +41,7 @@ import {
   prepareWorkspaceDependencies,
   pushPrAndMerge,
   registryEnv,
+  releaseVersion,
   resolveGhCommand,
   resolvePnpmCommand,
   runMenuAction,
@@ -51,6 +52,169 @@ import {
 } from "./markartland.mjs";
 import { openSystemBrowser } from "./markartland.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
+
+function releaseFixture(t) {
+  const rootDir = mkdtempSync(join(tmpdir(), "mal-release-version-"));
+  t.after(() => {
+    assert.ok(!relative(resolve(tmpdir()), resolve(rootDir)).startsWith(".."));
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+  const packageFiles = [
+    "package.json",
+    "apps/web/package.json",
+    "apps/secondary/package.json",
+    "packages/shared/package.json",
+    "packages/db/package.json",
+    "packages/providers/package.json",
+  ];
+  for (const file of packageFiles) {
+    mkdirSync(dirname(join(rootDir, file)), { recursive: true });
+    writeFileSync(join(rootDir, file), JSON.stringify({ name: file, version: "0.2.74" }));
+  }
+  const buildDir = join(rootDir, "apps", "web", ".next");
+  const writeBuild = (
+    metadata = {
+      version: 1,
+      builtAt: "2026-09-30T00:00:00.000Z",
+      gitHead: "release-sha",
+      workingTree: "clean",
+    },
+  ) => {
+    mkdirSync(buildDir, { recursive: true });
+    writeFileSync(join(buildDir, "BUILD_ID"), "build-id");
+    writeFileSync(join(buildDir, "markartland-build.json"), JSON.stringify(metadata));
+  };
+  const calls = [];
+  const logs = [];
+  const options = {
+    rootDir,
+    ensureTools: () => calls.push("tools"),
+    hasChanges: () => false,
+    gitCommand: (args) => calls.push(args),
+    captureCommand: () => "release-sha",
+    alignMain: () => calls.push("align"),
+    getRemoteMain: () => "release-sha",
+    validate: async (options) => {
+      assert.deepEqual(options, { forceBuild: true });
+      calls.push("validate");
+      writeBuild();
+    },
+    log: (message) => logs.push(message),
+  };
+  return { rootDir, packageFiles, calls, logs, options, writeBuild };
+}
+
+// 复盘：docs/fixlog/2026-09-30-audit-auth-release-version.md
+test("regression: 发布CLI标签严格校验vSemVer并在任何tag/push前拒绝非法输入（2026-09-30）", async (t) => {
+  for (const tag of [
+    "--delete",
+    "0.2.74",
+    "v00.2.74",
+    "v0.02.74",
+    "v0.2.074",
+    "v0.2.74-01",
+    "v0.2.74-beta..1",
+    "v0.2.74+build..1",
+    "v0.2.74 ",
+  ]) {
+    const value = releaseFixture(t);
+    await assert.rejects(
+      () => releaseVersion(tag, value.options),
+      /Release tag must be strict vSemVer/,
+    );
+    assert.ok(
+      !value.calls.some((call) => Array.isArray(call) && ["tag", "push"].includes(call[0])),
+    );
+  }
+});
+
+test("regression: 标签与任一root/apps/packages版本不一致都禁止发布（2026-09-30）", async (t) => {
+  for (const file of [
+    null,
+    "package.json",
+    "apps/web/package.json",
+    "apps/secondary/package.json",
+    "packages/shared/package.json",
+    "packages/db/package.json",
+    "packages/providers/package.json",
+  ]) {
+    const value = releaseFixture(t);
+    if (file) writeFileSync(join(value.rootDir, file), JSON.stringify({ version: "0.2.75" }));
+    await assert.rejects(
+      () => releaseVersion(file ? "v0.2.74" : "v0.2.75", value.options),
+      /Release version mismatch/,
+    );
+    assert.ok(!value.calls.includes("validate"));
+    assert.ok(
+      !value.calls.some((call) => Array.isArray(call) && ["tag", "push"].includes(call[0])),
+    );
+  }
+});
+
+test("regression: 构建元数据不是当前干净main时不创建或推送发布标签（2026-09-30）", async (t) => {
+  for (const metadata of [
+    null,
+    { version: 1, gitHead: "old-sha", workingTree: "clean" },
+    { version: 1, gitHead: "release-sha", workingTree: "dirty" },
+    { version: 2, gitHead: "release-sha", workingTree: "clean" },
+  ]) {
+    const value = releaseFixture(t);
+    value.options.validate = async () => {
+      value.calls.push("validate");
+      if (metadata) value.writeBuild(metadata);
+    };
+    await assert.rejects(() => releaseVersion("v0.2.74", value.options), /Release build metadata/);
+    assert.ok(
+      !value.calls.some((call) => Array.isArray(call) && ["tag", "push"].includes(call[0])),
+    );
+  }
+});
+
+test("发布只验证一致版本并推送指定main标签，不改MINOR或承诺不存在CI", async (t) => {
+  const value = releaseFixture(t);
+  await releaseVersion("v0.2.74", value.options);
+  assert.ok(value.calls.includes("validate"));
+  assert.deepEqual(value.calls.filter(Array.isArray).slice(-2), [
+    ["tag", "-a", "v0.2.74", "release-sha", "-m", "Release v0.2.74"],
+    ["push", "origin", "v0.2.74"],
+  ]);
+  assert.match(value.logs[0], /Pushed v0\.2\.74.*Local validation passed/);
+  assert.doesNotMatch(value.logs.join("\n"), /CI\/CD will run/);
+  for (const file of value.packageFiles)
+    assert.equal(JSON.parse(await readFile(join(value.rootDir, file), "utf8")).version, "0.2.74");
+});
+
+test("严格SemVer保留合法预发布及build标识，完整版本仍须一致", async (t) => {
+  for (const version of ["0.2.74-beta.1", "0.2.74-0.alpha01+build.001", "0.2.74+build.001"]) {
+    const value = releaseFixture(t);
+    for (const file of value.packageFiles)
+      writeFileSync(join(value.rootDir, file), JSON.stringify({ version }));
+    await releaseVersion(`v${version}`, value.options);
+    assert.deepEqual(value.calls.filter(Array.isArray).at(-1), ["push", "origin", `v${version}`]);
+  }
+});
+
+test("发布保留脏工作区、main不一致和validation失败的阻断", async (t) => {
+  for (const failure of ["dirty", "main", "validate", "after_validate"]) {
+    const value = releaseFixture(t);
+    if (failure === "dirty") value.options.hasChanges = () => true;
+    if (failure === "main") value.options.getRemoteMain = () => "other-sha";
+    if (failure === "validate")
+      value.options.validate = () => {
+        throw new Error("validation_failed");
+      };
+    if (failure === "after_validate") {
+      value.options.hasChanges = () => value.calls.includes("validate");
+    }
+    await assert.rejects(
+      () => releaseVersion("v0.2.74", value.options),
+      /clean working tree|not equal|validation_failed/,
+    );
+    assert.ok(
+      !value.calls.some((call) => Array.isArray(call) && ["tag", "push"].includes(call[0])),
+    );
+  }
+});
 
 // 回归来源：docs/fixlog/2026-09-23-一键启动导入错误.md
 test("regression: 一键入口无效导入不再阻断帮助命令（2026-09-23）", () => {

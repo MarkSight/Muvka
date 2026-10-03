@@ -9,3 +9,19 @@ Object.defineProperty(globalThis, "URL", {
   writable: true,
   value: NodeUrl,
 });
+
+// jsdom缺少原生dialog生命周期；只模拟属性/事件，键盘焦点圈定另由浏览器验证。
+if (typeof HTMLDialogElement !== "undefined") {
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+  }
+  if (!HTMLDialogElement.prototype.close) {
+    HTMLDialogElement.prototype.close = function () {
+      if (!this.open) return;
+      this.open = false;
+      this.dispatchEvent(new Event("close"));
+    };
+  }
+}

@@ -1,7 +1,12 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   type MarkArtLandDb,
   createDb,
+  creationScopes,
+  creationThreads,
   generationAttempts,
   generationEvents,
   generationRequestInputs,
@@ -9,6 +14,7 @@ import {
   mediaAssetVersions,
   projects,
   runMigrations,
+  settings,
   users,
 } from "@markartland/db";
 import { MINIMAX_GENERATION_PROFILES, MINIMAX_H3_GENERATION_PROFILE } from "@markartland/providers";
@@ -104,6 +110,166 @@ function availability() {
 }
 
 describe("creation scope/thread commands (T019)", () => {
+  it("线程与创建指纹同时提交，指纹写入失败不留下半成品", () => {
+    const db = makeDb();
+    seedUserAndProject(db);
+    db.$client.exec(
+      "CREATE TRIGGER fail_creation_identity BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, 'fixture'); END;",
+    );
+    expect(
+      createCreationThread(db, {
+        userId: "usr_1",
+        selection: { kind: "private" },
+        requestId: "atomic",
+      }),
+    ).toMatchObject({ ok: false, code: "operation_failed" });
+    expect(db.select().from(creationThreads).all()).toEqual([]);
+    expect(db.select().from(creationScopes).all()).toEqual([]);
+    expect(db.select().from(settings).all()).toEqual([]);
+    db.$client.close();
+  });
+
+  it("持久指纹跨 SQLite 连接和关闭重开仍复用原会话", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "mal-thread-idempotency-"));
+    const file = join(scratch, "fixture.sqlite");
+    let a = createDb(file);
+    let b: MarkArtLandDb | undefined;
+    try {
+      runMigrations(a, DRIZZLE_DIR);
+      seedUserAndProject(a);
+      const input = {
+        userId: "usr_1",
+        selection: { kind: "private" as const },
+        requestId: "persisted",
+      };
+      const first = createCreationThread(a, input);
+      if (!first.ok) throw new Error("setup failed");
+      b = createDb(file);
+      const fromOtherConnection = createCreationThread(b, input);
+      expect(fromOtherConnection.ok && fromOtherConnection.value.id).toBe(first.value.id);
+      a.$client.close();
+      a = createDb(file);
+      const reopened = createCreationThread(a, input);
+      expect(reopened.ok && reopened.value.id).toBe(first.value.id);
+      expect(a.select().from(creationThreads).all()).toHaveLength(1);
+    } finally {
+      a.$client.close();
+      b?.$client.close();
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("命令本身拒绝外部项目及外部项目fork来源", () => {
+    const db = makeDb();
+    seedUserAndProject(db);
+    expect(
+      createCreationThread(db, {
+        userId: "usr_1",
+        selection: { kind: "project", projectId: "prj_2" },
+        requestId: "foreign-project",
+      }),
+    ).toMatchObject({ ok: false, code: "not_found" });
+    const other = createCreationThread(db, {
+      userId: "usr_2",
+      selection: { kind: "project", projectId: "prj_2" },
+    });
+    if (!other.ok) throw new Error("setup failed");
+    expect(
+      createCreationThread(db, {
+        userId: "usr_1",
+        selection: { kind: "private" },
+        requestId: "foreign-fork",
+        forkedFromThreadId: other.value.id,
+      }),
+    ).toMatchObject({ ok: false, code: "not_found" });
+    expect(db.select().from(creationThreads).all()).toHaveLength(1);
+    db.$client.close();
+  });
+  // 复盘：docs/fixlog/2026-09-30-audit-auth-thread-idempotency.md
+  it("regression: 创建响应丢失后重放返回同一会话，改名不改变原创建身份（2026-09-30）", () => {
+    const db = makeDb();
+    seedUserAndProject(db);
+    const input = {
+      userId: "usr_1",
+      selection: { kind: "private" as const },
+      title: "原始标题",
+      requestId: "lost-response",
+    };
+    const first = createCreationThread(db, input);
+    if (!first.ok) throw new Error("setup failed");
+    patchCreationThread(db, "usr_1", first.value.id, { title: "用户改名" });
+    const replay = createCreationThread(db, input);
+    expect(replay.ok && replay.value.id).toBe(first.value.id);
+    expect(replay.ok && replay.value.title).toBe("用户改名");
+    expect(db.select().from(creationThreads).all()).toHaveLength(1);
+    db.$client.close();
+  });
+
+  it("regression: 同一创建键改变作用域、标题或fork均拒绝而不产生新会话（2026-09-30）", () => {
+    const db = makeDb();
+    seedUserAndProject(db);
+    const source = createCreationThread(db, { userId: "usr_1", selection: { kind: "private" } });
+    if (!source.ok) throw new Error("setup failed");
+    const input = {
+      userId: "usr_1",
+      selection: { kind: "private" as const },
+      requestId: "bound-payload",
+    };
+    expect(createCreationThread(db, input).ok).toBe(true);
+    for (const changed of [
+      { ...input, title: "changed" },
+      { ...input, selection: { kind: "project" as const, projectId: "prj_1" } },
+      { ...input, forkedFromThreadId: source.value.id },
+    ]) {
+      expect(createCreationThread(db, changed)).toMatchObject({
+        ok: false,
+        code: "version_conflict",
+      });
+    }
+    expect(db.select().from(creationThreads).all()).toHaveLength(2);
+    db.$client.close();
+  });
+
+  it("regression: 删除后的创建键不复活会话，跨用户相同键保持隔离（2026-09-30）", () => {
+    const db = makeDb();
+    seedUserAndProject(db);
+    const input = {
+      userId: "usr_1",
+      selection: { kind: "private" as const },
+      requestId: "scoped-key",
+    };
+    const first = createCreationThread(db, input);
+    if (!first.ok) throw new Error("setup failed");
+    const other = createCreationThread(db, { ...input, userId: "usr_2" });
+    expect(other.ok && other.value.id).not.toBe(first.value.id);
+    softDeleteCreationThread(db, "usr_1", first.value.id);
+    expect(createCreationThread(db, input)).toMatchObject({ ok: false, code: "not_found" });
+    db.delete(creationThreads).where(eq(creationThreads.id, first.value.id)).run();
+    expect(createCreationThread(db, input)).toMatchObject({ ok: false, code: "not_found" });
+    expect(db.select().from(creationThreads).all()).toHaveLength(1);
+    db.$client.close();
+  });
+
+  it("有键请求采用归一创建内容，无键仍每次创建，非法键不产生行", () => {
+    const db = makeDb();
+    seedUserAndProject(db);
+    const input = {
+      userId: "usr_1",
+      selection: { kind: "private" as const },
+      requestId: "normalize",
+      title: "  标题  ",
+    };
+    const a = createCreationThread(db, input);
+    const b = createCreationThread(db, { ...input, title: "标题" });
+    expect(a.ok && b.ok && a.value.id === b.value.id).toBe(true);
+    for (const requestId of ["", " ", "x".repeat(129)])
+      expect(createCreationThread(db, { ...input, requestId }).ok).toBe(false);
+    const fresh1 = createCreationThread(db, { userId: "usr_1", selection: { kind: "private" } });
+    const fresh2 = createCreationThread(db, { userId: "usr_1", selection: { kind: "private" } });
+    expect(fresh1.ok && fresh2.ok && fresh1.value.id !== fresh2.value.id).toBe(true);
+    expect(db.select().from(creationThreads).all()).toHaveLength(3);
+    db.$client.close();
+  });
   it("resolves one stable private scope per user and creates threads under it", () => {
     const db = makeDb();
     seedUserAndProject(db);

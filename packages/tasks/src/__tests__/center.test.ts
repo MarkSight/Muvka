@@ -391,6 +391,28 @@ describe("TaskCenter", () => {
   });
 
   // 回归前置：docs/fixlog/2026-09-21-eight-fixes.md（F7：短期重启漏过租约回收）
+  it("regression: purge 提交删行后按项目中止内存 worker（2026-09-30-audit-purge）", async () => {
+    const db = makeDb();
+    const center = new TaskCenter(db);
+    const signals = new Map<string, AbortSignal>();
+    const gates = new Map<string, () => void>();
+    center.registerWorker("export", (task, signal) => {
+      signals.set(task.id, signal);
+      return new Promise<void>((resolve) => gates.set(task.id, resolve));
+    });
+    const first = center.create({ projectId: "p1", type: "export" });
+    const other = center.create({ projectId: "p2", type: "export" });
+    const running = center.tick();
+    await flush();
+    expect(signals.size).toBe(2);
+    db.delete(tasks).where(eq(tasks.projectId, "p1")).run();
+    expect(center.cancelAll("p1").cancelled).toBe(1);
+    expect(signals.get(first.id)?.aborted).toBe(true);
+    expect(signals.get(other.id)?.aborted).toBe(false);
+    for (const resolve of gates.values()) resolve();
+    await running;
+  });
+
   it("快速重启后在空闲轮询中回收过期租约，并保留持续续租的其他实例任务", async () => {
     vi.useFakeTimers();
     const db = makeDb();

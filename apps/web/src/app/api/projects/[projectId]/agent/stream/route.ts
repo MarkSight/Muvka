@@ -452,6 +452,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         try {
           await auditOwner.runInTrace(auditTrace, () =>
             session.send(text, {
+              authenticatedActorId: project.userId,
               signal: turn.signal,
               context: projectContext.value.text,
               files: agentFiles,

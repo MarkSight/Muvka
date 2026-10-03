@@ -122,7 +122,8 @@ describe("agent storyboard stream bridge", () => {
 });
 
 describe("write_storyboard_rows host contract", () => {
-  it("keeps the complete typed row and episode scope across the tool boundary", async () => {
+  // 事故与验收：docs/fixlog/2026-09-30-audit-agent-chain.md（F-B2-003/F-E5-001）。
+  it("regression: 分镜host只在有效技能策略下完整写入（2026-09-30）", async () => {
     const writes: Array<{ kind: string; data: Record<string, unknown>; action?: string }> = [];
     const state: ProjectStateAccess = {
       read: async () => null,
@@ -134,6 +135,8 @@ describe("write_storyboard_rows host contract", () => {
       createTask: async () => null,
       cancelTask: async () => null,
       cancelAllTasks: async () => null,
+      // 此host夹具表示首次创建；已有内容替换的真实审批由audit集成覆盖。
+      describeWriteApproval: () => ({ required: false, policyVersion: "first-create" }),
     };
     const context: ToolContext = {
       projectId: "project_1",
@@ -143,11 +146,23 @@ describe("write_storyboard_rows host contract", () => {
       runSubagent: async () => "",
     };
 
-    await buildAgentToolRegistry().execute(
-      "write_storyboard_rows",
-      { scriptEpisodeId: "episode_2", rows: [fullStoryboardRow] },
-      context,
-    );
+    const tools = buildAgentToolRegistry();
+    const args = { scriptEpisodeId: "episode_2", rows: [fullStoryboardRow] };
+    expect(await tools.execute("write_storyboard_rows", args, context)).toMatchObject({
+      error: { code: "forbidden_tool" },
+    });
+    expect(
+      await tools.execute("write_storyboard_rows", args, context, {
+        policy: { allowed: ["write_storyboard_rows"] },
+        toolNames: ["read_project_state"],
+      }),
+    ).toMatchObject({ error: { code: "forbidden_tool" } });
+    expect(writes).toEqual([]);
+
+    await tools.execute("write_storyboard_rows", args, context, {
+      policy: { allowed: ["write_storyboard_rows"] },
+      toolNames: ["write_storyboard_rows"],
+    });
 
     expect(writes).toEqual([
       {
@@ -192,6 +207,7 @@ describe("write_storyboard_rows host contract", () => {
         enqueueInjection: () => {},
         runSubagent: async () => "",
       },
+      { policy: { allowed: ["write_storyboard_rows"] }, toolNames: ["write_storyboard_rows"] },
     );
 
     expect(result).toMatchObject({

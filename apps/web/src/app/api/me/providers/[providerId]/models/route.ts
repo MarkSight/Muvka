@@ -24,8 +24,12 @@ import {
   providerDefinitionRevisionToken,
 } from "@/lib/server/providerDefinitions";
 import { hydrateProviderConfig } from "@/lib/server/secrets";
-import { discoverProviderModels } from "@markartland/providers";
-import { ModelKind, transportAllowsKind } from "@markartland/shared";
+import {
+  discoverProviderModels,
+  probeProviderModel,
+  specializeDefForModel,
+} from "@markartland/providers";
+import { ConnectionModelNameSchema, ModelKind, transportAllowsKind } from "@markartland/shared";
 import { NextResponse } from "next/server";
 
 /**
@@ -66,6 +70,25 @@ export async function GET(req: Request, ctx: { params: Promise<{ providerId: str
       },
       { status: 400 },
     );
+  }
+
+  // 模型测试必须询问远端，不能用静态登记清单给自己发成功结论。
+  if (url.searchParams.has("verify")) {
+    const target = ConnectionModelNameSchema.safeParse(url.searchParams.get("verify"));
+    if (!target.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+    const model = def.models.find(
+      (entry) => entry.kind === kind.data && entry.modelName === target.data.trim(),
+    );
+    if (!model) return NextResponse.json({ error: "model_not_available" }, { status: 400 });
+    if (!providerConfig) return NextResponse.json({ error: "not_configured" }, { status: 400 });
+    const effective = specializeDefForModel({ ...def, models: [model] }, model.modelName);
+    const probe = await probeProviderModel(
+      effective,
+      providerConfig,
+      model.modelName,
+      providerPolicyFetch,
+    );
+    return NextResponse.json({ probe });
   }
 
   try {

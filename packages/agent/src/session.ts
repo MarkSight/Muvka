@@ -174,6 +174,7 @@ interface PendingApprovalTurn {
   turnId: string;
   toolCallId: string;
   userText: string;
+  authenticatedActorId?: string;
   context?: string;
   scriptEpisodeId?: string;
   surface?: WorkflowSurface;
@@ -183,9 +184,11 @@ interface PendingApprovalTurn {
   effort?: string;
   activeSkillOptions?: SkillActivationOptions;
   activeSkill?: Skill;
+  successfulTools?: string[];
+  toolNames?: string[];
 }
 
-/** 一轮里最多注入几次「必需工具还没调用」催促；用满后按普通完成处理。 */
+/** 必需工具提醒有界；耗尽仍未提交就以 incomplete 失败并保留草稿。 */
 const MAX_REQUIRED_TOOL_NUDGES = 2;
 
 /**
@@ -306,6 +309,7 @@ export class AgentSession {
   private turnWorkflowRoute: WorkflowRoute | null = null;
   /** 宿主传入的取消信号；本回合内所有子调用都由它派生（见 `createTurnTimeout`）。 */
   private turnSignal?: AbortSignal;
+  private turnAuthenticatedActorId?: string;
   /** 本回合的调用次数与 token 预算计数，每轮重置。 */
   private turnBudget?: LlmExecutionBudget;
   /** 本回合已激活的技能名，用于注入去重与多技能提醒。 */
@@ -318,6 +322,9 @@ export class AgentSession {
   private maintenance: { controller: AbortController; settled: Promise<void> } | null = null;
   /** 等审批而暂停的回合快照，续跑成功或明确拒绝后清空。 */
   private pendingApproval: PendingApprovalTurn | null = null;
+  /** 同一实例所有历史变更入口在首个 await 前占用；防止另一轮被失败回滚截掉。 */
+  private operationActive = false;
+  private lastCallToolNames?: string[];
 
   /**
    * 建会话并写入冻结后的系统提示词；存续期间不再重建提示词。
@@ -482,6 +489,8 @@ export class AgentSession {
   async send(
     userText: string,
     opts: {
+      /** 可信宿主认证的用户；不来自消息正文或模型工具参数。 */
+      authenticatedActorId?: string;
       /** 宿主请求的取消信号；派生本回合所有子调用。 */
       signal?: AbortSignal;
       /** 界面上下文文本，作为 systemInjected 消息插在历史最前，不进用户可见对话。 */
@@ -506,334 +515,397 @@ export class AgentSession {
       hostRoutedSkill?: boolean;
     } = {},
   ): Promise<string> {
-    const resumeAfterApproval = opts.resumeAfterApproval === true;
-    const pendingApproval = resumeAfterApproval ? this.pendingApproval : null;
-    if (resumeAfterApproval && !pendingApproval) {
-      throw new Error("approval_continuation_unavailable");
-    }
-    await this.stopMaintenance();
-    // 本回合用哪个模型以这次调用为准：显式覆盖优先，其次沿用续跑快照，再问实时解析器
-    // （这样长驻会话也能看到建会话之后改过的设置），最后才回到构造时的默认模型。
-    this.model = opts.model ?? pendingApproval?.model ?? this.resolveModel?.() ?? this.defaultModel;
-    this.turnEffort = opts.effort ?? pendingApproval?.effort;
-    if (!resumeAfterApproval) await this.maybeCompress(opts.signal);
-    // 状态读缓存只在回合内有效：回合外的写入拿不到通知，跨回合复用会给出过期结论。
-    this.stateReadCache.clear();
-    this.turnBudget = { calls: 0, repairCalls: 0, outputTokens: 0 };
-    this.turnContext = resumeAfterApproval
-      ? pendingApproval?.context
-        ? { role: "user", content: pendingApproval.context, systemInjected: true }
-        : null
-      : opts.context?.trim()
-        ? { role: "user", content: opts.context.trim(), systemInjected: true }
-        : null;
-    this.turnUserText = resumeAfterApproval ? (pendingApproval?.userText ?? userText) : userText;
-    this.turnScriptEpisodeId = resumeAfterApproval
-      ? (pendingApproval?.scriptEpisodeId ?? null)
-      : opts.scriptEpisodeId?.trim() || null;
-    this.turnWorkflowRoute = resumeAfterApproval
-      ? (pendingApproval?.workflowRoute ?? null)
-      : this.resolveTurnWorkflowRoute(userText, opts);
-    this.turnSignal = opts.signal;
-    this.currentTurnId =
-      opts.turnId ?? pendingApproval?.turnId ?? `${this.sessionId}:${Date.now()}`;
-    this.turnInvokedSkills.clear();
-    this.turnFlowGuardRewrites.clear();
-    this.currentTurnScope = pendingApproval?.activeSkillOptions;
-    this.activeSkill = pendingApproval?.activeSkill;
-    this.requiredToolNudgeCount = 0;
-    if (!resumeAfterApproval) {
-      this.messages.push({
-        role: "user",
-        content: userText,
-        ...(opts.files?.length ? { files: opts.files } : {}),
-      });
-      // 工作流路由说明紧跟用户消息，作为 systemInjected 文本一起进 provider 请求。
-      this.messages.push({
-        role: "user",
-        content: this.renderTurnWorkflowInstructions(),
-        systemInjected: true,
-      });
-      if (this.turnWorkflowRoute) {
-        this.emit({ type: "workflow_route", route: this.turnWorkflowRoute });
-      }
-    }
-    this.emit({ type: "turn_started" });
-
-    let lastValidLength = this.messages.length;
-    /** 正在流式显示的助手文本；失败回滚时只保留它的 trim 结果。 */
-    let activeAssistantText = "";
-    let pausedForApproval = false;
+    if (this.operationActive) throw new Error("agent_turn_busy");
+    this.operationActive = true;
     try {
-      if (!resumeAfterApproval) {
-        await this.activateUserInvokedSkill(userText, opts.hostRoutedSkill === true);
+      const resumeAfterApproval = opts.resumeAfterApproval === true;
+      const pendingApproval = resumeAfterApproval ? this.pendingApproval : null;
+      if (resumeAfterApproval && !pendingApproval) {
+        throw new Error("approval_continuation_unavailable");
       }
-      lastValidLength = this.messages.length;
-
-      let finalText = "";
-      let completed = false;
-      let toolCallsThisTurn = 0;
-      let continuationUsed = false;
-      // 连续两轮的工具调用指纹：调用名、参数、结果全都一致即判为原地打转。
-      let lastToolRoundFingerprint = "";
-      let prevToolRoundFingerprint = "";
-      /** 本回合成功执行过的工具名，用于判断技能要求的必需工具是否已满足。 */
-      const successfulToolsThisTurn = new Set<string>();
-      for (let round = 0; round < this.maxToolRounds; round++) {
-        throwIfAborted(opts.signal);
-        activeAssistantText = "";
-        const response = await this.callLlm(true, opts.signal, (text) => {
-          activeAssistantText += text;
-        });
-        activeAssistantText = "";
-
-        if (response.toolCalls.length === 0) {
-          this.messages.push({
-            role: "assistant",
-            content: response.text,
-            reasoning: response.reasoning,
-            reasoningDetails: response.reasoningDetails,
-          });
-          this.emit({ type: "assistant_text", text: response.text });
-          await this.captureAssistantText(response.text);
-          lastValidLength = this.messages.length;
-
-          const missingRequiredTools = requiredCompletionTools(this.currentTurnScope).filter(
-            (toolName) => !successfulToolsThisTurn.has(toolName),
-          );
-          if (missingRequiredTools.length > 0) {
-            if (this.requiredToolNudgeCount < MAX_REQUIRED_TOOL_NUDGES) {
-              this.requiredToolNudgeCount++;
-              this.messages.push({
-                role: "user",
-                content: `${REQUIRED_TOOL_NUDGE}\nMissing required tool(s): ${missingRequiredTools.join(", ")}`,
-                systemInjected: true,
-              });
-              lastValidLength = this.messages.length;
-              continue;
-            }
-            // 催促次数用尽——不再拦，直接按普通完成走。
-          }
-
-          // 截断守卫：模型在工作流中途宣告了下一步却没调用任何工具。催它一次去真正执行；
-          // 再停住就按正常完成结束（不无限循环，也不无限烧钱）。
-          if (!continuationUsed && isStalledAnnouncement(response.text, toolCallsThisTurn)) {
-            continuationUsed = true;
-            this.messages.push({
-              role: "user",
-              content: CONTINUATION_NUDGE,
-              systemInjected: true,
-            });
-            lastValidLength = this.messages.length;
-            continue;
-          }
-
-          finalText = response.text;
-          completed = true;
-          break;
-        }
-        toolCallsThisTurn += response.toolCalls.length;
-
+      await this.stopMaintenance();
+      // 本回合用哪个模型以这次调用为准：显式覆盖优先，其次沿用续跑快照，再问实时解析器
+      // （这样长驻会话也能看到建会话之后改过的设置），最后才回到构造时的默认模型。
+      this.model =
+        opts.model ?? pendingApproval?.model ?? this.resolveModel?.() ?? this.defaultModel;
+      this.turnEffort = opts.effort ?? pendingApproval?.effort;
+      if (!resumeAfterApproval) await this.maybeCompress(opts.signal);
+      // 状态读缓存只在回合内有效：回合外的写入拿不到通知，跨回合复用会给出过期结论。
+      this.stateReadCache.clear();
+      this.turnBudget = { calls: 0, repairCalls: 0, outputTokens: 0 };
+      this.turnContext = resumeAfterApproval
+        ? pendingApproval?.context
+          ? { role: "user", content: pendingApproval.context, systemInjected: true }
+          : null
+        : opts.context?.trim()
+          ? { role: "user", content: opts.context.trim(), systemInjected: true }
+          : null;
+      this.turnUserText = resumeAfterApproval ? (pendingApproval?.userText ?? userText) : userText;
+      this.turnScriptEpisodeId = resumeAfterApproval
+        ? (pendingApproval?.scriptEpisodeId ?? null)
+        : opts.scriptEpisodeId?.trim() || null;
+      this.turnWorkflowRoute = resumeAfterApproval
+        ? (pendingApproval?.workflowRoute ?? null)
+        : this.resolveTurnWorkflowRoute(userText, opts);
+      this.turnSignal = opts.signal;
+      this.turnAuthenticatedActorId =
+        opts.authenticatedActorId ?? pendingApproval?.authenticatedActorId;
+      this.currentTurnId =
+        opts.turnId ?? pendingApproval?.turnId ?? `${this.sessionId}:${Date.now()}`;
+      this.turnInvokedSkills.clear();
+      this.turnFlowGuardRewrites.clear();
+      this.currentTurnScope = pendingApproval?.activeSkillOptions;
+      this.activeSkill = pendingApproval?.activeSkill;
+      this.requiredToolNudgeCount = 0;
+      if (!resumeAfterApproval) {
         this.messages.push({
-          role: "assistant",
-          content: response.text,
-          reasoning: response.reasoning,
-          reasoningDetails: response.reasoningDetails,
-          toolCalls: response.toolCalls,
+          role: "user",
+          content: userText,
+          ...(opts.files?.length ? { files: opts.files } : {}),
         });
-        await this.captureAssistantText(response.text);
-
-        const roundResults: Array<{ call: ToolCall; result: unknown }> = [];
-        for (const call of response.toolCalls) {
-          const toolStartedAtMs = Date.now();
-          this.emit({ type: "tool_call", call, startedAtMs: toolStartedAtMs });
-          const result = normalizeToolResult(
-            await this.tools.execute(call.name, call.arguments, this.toolContext(), {
-              toolCallId: call.id,
-              turnId: this.currentTurnId ?? undefined,
-            }),
-          );
-          if (!isToolResultError(result)) successfulToolsThisTurn.add(call.name);
-          roundResults.push({ call, result });
-          this.emit({
-            type: "tool_result",
-            callId: call.id,
-            result,
-            durationMs: Math.max(0, Date.now() - toolStartedAtMs),
-          });
-          this.messages.push({
-            role: "tool",
-            content: typeof result === "string" ? result : JSON.stringify(result),
-            toolCallId: call.id,
-            toolName: call.name,
-            toolError: isToolResultError(result),
-          });
-
-          const approval = pendingApprovalFromResult(result);
-          if (approval) {
-            // 暂停一轮等人工批准：把续跑需要的一切存进快照，历史保持在一半的状态，
-            // 宿主批准后走 executeApprovedTool + send({ resumeAfterApproval: true })。
-            this.pendingApproval = {
-              turnId: this.currentTurnId ?? `${this.sessionId}:${Date.now()}`,
-              toolCallId: call.id,
-              userText: this.turnUserText ?? userText,
-              ...(typeof this.turnContext?.content === "string"
-                ? { context: this.turnContext.content }
-                : {}),
-              ...(this.turnScriptEpisodeId ? { scriptEpisodeId: this.turnScriptEpisodeId } : {}),
-              workflowRoute: this.turnWorkflowRoute ?? this.resolveTurnWorkflowRoute(userText, {}),
-              model: this.model,
-              effort: this.turnEffort,
-              activeSkillOptions: this.currentTurnScope,
-              activeSkill: this.activeSkill,
-            };
-            pausedForApproval = true;
-            this.flushPendingInjections();
-            this.emit({ type: "approval", approval });
-            return "";
-          }
-
-          const question = pendingQuestionFromResult(result, call.id);
-          if (question) {
-            // 同一轮里可能已经排了技能注入（invoke_skill 在提问工具之前返回了「说明已展开」）。
-            // 现在立刻 flush，让用户回答进来的那份历史里就有这些说明；否则它们会漂到
-            // 之后某个不相关回合的第一轮工具调用里。
-            this.flushPendingInjections();
-            this.emit({ type: "user_question", question });
-            return "";
-          }
+        // 工作流路由说明紧跟用户消息，作为 systemInjected 文本一起进 provider 请求。
+        this.messages.push({
+          role: "user",
+          content: this.renderTurnWorkflowInstructions(),
+          systemInjected: true,
+        });
+        if (this.turnWorkflowRoute) {
+          this.emit({ type: "workflow_route", route: this.turnWorkflowRoute });
         }
+      }
+      this.emit({ type: "turn_started" });
 
-        // 本轮工具调用全部成功，把这里记为检查点。
-        lastValidLength = this.messages.length;
-        const toolRoundFingerprint = stableStringify(
-          roundResults.map(({ call, result }) => ({
-            name: call.name,
-            arguments: call.arguments,
-            result,
-          })),
-        );
-        if (
-          toolRoundFingerprint === lastToolRoundFingerprint ||
-          toolRoundFingerprint === prevToolRoundFingerprint
-        ) {
-          // 真的在打转：连续两轮的调用、参数、结果完全一致（弱模型反复读同一份状态）。
-          // 此时若硬性完成契约还没满足，就是真失败，直接抛出来。
-          // 否则不要回滚整轮：跳出循环去走下面的「无工具收尾调用」，让用户拿到已经做出来的东西
-          // 和一段收尾说明，而不是一句「执行失败」。
-          const stalledMissingRequired = requiredCompletionTools(this.currentTurnScope).filter(
-            (toolName) => !successfulToolsThisTurn.has(toolName),
-          );
-          if (stalledMissingRequired.length > 0) {
-            throw new LlmExecutionError(
-              "stalled",
-              "Agent repeated the same tool calls with unchanged results and made no progress.",
-            );
-          }
-          break;
+      let lastValidLength = this.messages.length;
+      /** 正在流式显示的助手文本；失败回滚时只保留它的 trim 结果。 */
+      let activeAssistantText = "";
+      let pausedForApproval = false;
+      try {
+        if (!resumeAfterApproval) {
+          await this.activateUserInvokedSkill(userText, opts.hostRoutedSkill === true);
         }
-        prevToolRoundFingerprint = lastToolRoundFingerprint;
-        lastToolRoundFingerprint = toolRoundFingerprint;
-
-        // 延后的技能注入在工具结果之后 flush，保证消息顺序是
-        // assistant(toolCalls) → tool(结果) → assistant(文本)。
-        this.flushPendingInjections();
         lastValidLength = this.messages.length;
 
-        // 多个技能同时激活时，提醒模型哪些已经调用过，免得它重调或在多轮工具调用后跟丢。
-        if (this.turnInvokedSkills.size > 1 && round >= 3) {
-          const skillsSummary = [...this.turnInvokedSkills].join(", ");
-          this.messages.push({
-            role: "user",
-            content: `[SYSTEM] Skills already invoked this turn: ${skillsSummary}. Do not re-invoke them unless explicitly needed.`,
-            systemInjected: true,
-          });
-          lastValidLength = this.messages.length;
-        }
-
-        const requiredTools = requiredCompletionTools(this.currentTurnScope);
-        // 快照到局部变量，绕开 TS 5.9 在 for 循环体里对 `this.*` 字段的过度收窄
-        // （方法调用之后字段可能已被改过，类型却还停在旧值）。
-        const snap: SkillActivationOptions | undefined = this.currentTurnScope as
-          | SkillActivationOptions
-          | undefined;
+        let finalText = "";
+        let completed = false;
+        let toolCallsThisTurn = 0;
+        let continuationUsed = false;
+        // 连续两轮的工具调用指纹：调用名、参数、结果全都一致即判为原地打转。
+        let lastToolRoundFingerprint = "";
+        let prevToolRoundFingerprint = "";
+        /** 本回合成功执行过的工具名，用于判断技能要求的必需工具是否已满足。 */
+        const successfulToolsThisTurn = new Set<string>(pendingApproval?.successfulTools ?? []);
         if (
-          snap?.completion === "tool_commit" &&
-          requiredTools.length > 0 &&
-          requiredTools.every((toolName) => successfulToolsThisTurn.has(toolName))
+          resumeAfterApproval &&
+          this.currentTurnScope?.completion === "tool_commit" &&
+          requiredCompletionTools(this.currentTurnScope).length > 0 &&
+          requiredCompletionTools(this.currentTurnScope).every((name) =>
+            successfulToolsThisTurn.has(name),
+          )
         ) {
-          // 契约是「必须落库」而不是「必须说一句总结」：必需工具都成功后直接收尾，
-          // 由这里补一句确认语，不再多花一次模型调用。
           const confirmation = "已完成并保存。";
           this.messages.push({ role: "assistant", content: confirmation });
           this.emit({ type: "assistant_text", text: confirmation });
           lastValidLength = this.messages.length;
           return confirmation;
         }
+        for (let round = 0; round < this.maxToolRounds; round++) {
+          throwIfAborted(opts.signal);
+          activeAssistantText = "";
+          const response = await this.callLlm(true, opts.signal, (text) => {
+            activeAssistantText += text;
+          });
+          activeAssistantText = "";
+
+          if (response.toolCalls.length === 0) {
+            this.messages.push({
+              role: "assistant",
+              content: response.text,
+              reasoning: response.reasoning,
+              reasoningDetails: response.reasoningDetails,
+            });
+            this.emit({ type: "assistant_text", text: response.text });
+            await this.captureAssistantText(response.text);
+            lastValidLength = this.messages.length;
+
+            const missingRequiredTools = requiredCompletionTools(this.currentTurnScope).filter(
+              (toolName) => !successfulToolsThisTurn.has(toolName),
+            );
+            if (missingRequiredTools.length > 0) {
+              if (this.requiredToolNudgeCount < MAX_REQUIRED_TOOL_NUDGES) {
+                this.requiredToolNudgeCount++;
+                this.messages.push({
+                  role: "user",
+                  content: `${REQUIRED_TOOL_NUDGE}\nMissing required tool(s): ${missingRequiredTools.join(", ")}`,
+                  systemInjected: true,
+                });
+                lastValidLength = this.messages.length;
+                continue;
+              }
+              throw new LlmExecutionError(
+                "incomplete",
+                `required_tools_incomplete:main-agent:${missingRequiredTools.join(",")}`,
+              );
+            }
+
+            // 截断守卫：模型在工作流中途宣告了下一步却没调用任何工具。催它一次去真正执行；
+            // 再停住就按正常完成结束（不无限循环，也不无限烧钱）。
+            if (!continuationUsed && isStalledAnnouncement(response.text, toolCallsThisTurn)) {
+              continuationUsed = true;
+              this.messages.push({
+                role: "user",
+                content: CONTINUATION_NUDGE,
+                systemInjected: true,
+              });
+              lastValidLength = this.messages.length;
+              continue;
+            }
+
+            finalText = response.text;
+            completed = true;
+            break;
+          }
+          toolCallsThisTurn += response.toolCalls.length;
+
+          const assistantToolMessage: AgentMessage = {
+            role: "assistant",
+            content: response.text,
+            reasoning: response.reasoning,
+            reasoningDetails: response.reasoningDetails,
+            toolCalls: response.toolCalls,
+          };
+          this.messages.push(assistantToolMessage);
+          await this.captureAssistantText(response.text);
+
+          const roundResults: Array<{ call: ToolCall; result: unknown }> = [];
+          for (const call of response.toolCalls) {
+            throwIfAborted(opts.signal);
+            const toolStartedAtMs = Date.now();
+            this.emit({ type: "tool_call", call, startedAtMs: toolStartedAtMs });
+            const result = normalizeToolResult(
+              await this.tools.execute(call.name, call.arguments, this.toolContext(), {
+                toolCallId: call.id,
+                turnId: this.currentTurnId ?? undefined,
+                policy: this.currentTurnScope?.tools,
+                toolNames: this.lastCallToolNames,
+              }),
+            );
+            if (!isToolResultError(result)) successfulToolsThisTurn.add(call.name);
+            roundResults.push({ call, result });
+            this.emit({
+              type: "tool_result",
+              callId: call.id,
+              result,
+              durationMs: Math.max(0, Date.now() - toolStartedAtMs),
+            });
+            this.messages.push({
+              role: "tool",
+              content: typeof result === "string" ? result : JSON.stringify(result),
+              toolCallId: call.id,
+              toolName: call.name,
+              toolError: isToolResultError(result),
+            });
+
+            const approval = pendingApprovalFromResult(result);
+            if (approval) {
+              // 暂停一轮等人工批准：把续跑需要的一切存进快照，历史保持在一半的状态，
+              // 宿主批准后走 executeApprovedTool + send({ resumeAfterApproval: true })。
+              this.pendingApproval = {
+                turnId: this.currentTurnId ?? `${this.sessionId}:${Date.now()}`,
+                toolCallId: call.id,
+                userText: this.turnUserText ?? userText,
+                authenticatedActorId: this.turnAuthenticatedActorId,
+                ...(typeof this.turnContext?.content === "string"
+                  ? { context: this.turnContext.content }
+                  : {}),
+                ...(this.turnScriptEpisodeId ? { scriptEpisodeId: this.turnScriptEpisodeId } : {}),
+                workflowRoute:
+                  this.turnWorkflowRoute ?? this.resolveTurnWorkflowRoute(userText, {}),
+                model: this.model,
+                effort: this.turnEffort,
+                activeSkillOptions: this.currentTurnScope,
+                activeSkill: this.activeSkill,
+                successfulTools: [...successfulToolsThisTurn],
+                toolNames: this.lastCallToolNames,
+              };
+              // 宿主生成并持久化的续跑元数据；重启后重新加载技能政策，凭证本身不扩权。
+              const pendingResult = this.messages[this.messages.length - 1];
+              if (pendingResult)
+                pendingResult.content = JSON.stringify({
+                  ...(result as Record<string, unknown>),
+                  approvalContinuation: {
+                    skillNames: [
+                      ...new Set([
+                        ...this.turnInvokedSkills,
+                        ...(this.activeSkill ? [this.activeSkill.name] : []),
+                      ]),
+                    ],
+                    scriptEpisodeId: this.turnScriptEpisodeId,
+                    context:
+                      typeof this.turnContext?.content === "string"
+                        ? this.turnContext.content
+                        : undefined,
+                    model: this.model,
+                    effort: this.turnEffort,
+                    toolNames: this.lastCallToolNames,
+                  },
+                });
+              pausedForApproval = true;
+              // 未执行的尾调用没有结果，也没有授权；从历史中移除，绝不为配对补执行。
+              assistantToolMessage.toolCalls = response.toolCalls.slice(0, roundResults.length);
+              this.flushPendingInjections();
+              this.emit({ type: "approval", approval });
+              return "";
+            }
+
+            const question = pendingQuestionFromResult(result, call.id);
+            if (question) {
+              assistantToolMessage.toolCalls = response.toolCalls.slice(0, roundResults.length);
+              // 同一轮里可能已经排了技能注入（invoke_skill 在提问工具之前返回了「说明已展开」）。
+              // 现在立刻 flush，让用户回答进来的那份历史里就有这些说明；否则它们会漂到
+              // 之后某个不相关回合的第一轮工具调用里。
+              this.flushPendingInjections();
+              this.emit({ type: "user_question", question });
+              return "";
+            }
+          }
+
+          // 本轮工具调用全部成功，把这里记为检查点。
+          lastValidLength = this.messages.length;
+          const toolRoundFingerprint = stableStringify(
+            roundResults.map(({ call, result }) => ({
+              name: call.name,
+              arguments: call.arguments,
+              result,
+            })),
+          );
+          if (
+            toolRoundFingerprint === lastToolRoundFingerprint ||
+            toolRoundFingerprint === prevToolRoundFingerprint
+          ) {
+            // 真的在打转：连续两轮的调用、参数、结果完全一致（弱模型反复读同一份状态）。
+            // 此时若硬性完成契约还没满足，就是真失败，直接抛出来。
+            // 否则不要回滚整轮：跳出循环去走下面的「无工具收尾调用」，让用户拿到已经做出来的东西
+            // 和一段收尾说明，而不是一句「执行失败」。
+            const stalledMissingRequired = requiredCompletionTools(this.currentTurnScope).filter(
+              (toolName) => !successfulToolsThisTurn.has(toolName),
+            );
+            if (stalledMissingRequired.length > 0) {
+              throw new LlmExecutionError(
+                "stalled",
+                "Agent repeated the same tool calls with unchanged results and made no progress.",
+              );
+            }
+            break;
+          }
+          prevToolRoundFingerprint = lastToolRoundFingerprint;
+          lastToolRoundFingerprint = toolRoundFingerprint;
+
+          // 延后的技能注入在工具结果之后 flush，保证消息顺序是
+          // assistant(toolCalls) → tool(结果) → assistant(文本)。
+          this.flushPendingInjections();
+          lastValidLength = this.messages.length;
+
+          // 多个技能同时激活时，提醒模型哪些已经调用过，免得它重调或在多轮工具调用后跟丢。
+          if (this.turnInvokedSkills.size > 1 && round >= 3) {
+            const skillsSummary = [...this.turnInvokedSkills].join(", ");
+            this.messages.push({
+              role: "user",
+              content: `[SYSTEM] Skills already invoked this turn: ${skillsSummary}. Do not re-invoke them unless explicitly needed.`,
+              systemInjected: true,
+            });
+            lastValidLength = this.messages.length;
+          }
+
+          const requiredTools = requiredCompletionTools(this.currentTurnScope);
+          // 快照到局部变量，绕开 TS 5.9 在 for 循环体里对 `this.*` 字段的过度收窄
+          // （方法调用之后字段可能已被改过，类型却还停在旧值）。
+          const snap: SkillActivationOptions | undefined = this.currentTurnScope as
+            | SkillActivationOptions
+            | undefined;
+          if (
+            snap?.completion === "tool_commit" &&
+            requiredTools.length > 0 &&
+            requiredTools.every((toolName) => successfulToolsThisTurn.has(toolName))
+          ) {
+            // 契约是「必须落库」而不是「必须说一句总结」：必需工具都成功后直接收尾，
+            // 由这里补一句确认语，不再多花一次模型调用。
+            const confirmation = "已完成并保存。";
+            this.messages.push({ role: "assistant", content: confirmation });
+            this.emit({ type: "assistant_text", text: confirmation });
+            lastValidLength = this.messages.length;
+            return confirmation;
+          }
+        }
+        if (completed) return finalText;
+        // 有硬性完成契约（例如必须写库）的技能始终没满足，是真失败，不是轮数上限的问题——
+        // 抛错，而不是编一句收尾话糊过去。
+        const stillMissingRequired = requiredCompletionTools(this.currentTurnScope).filter(
+          (toolName) => !successfulToolsThisTurn.has(toolName),
+        );
+        if (stillMissingRequired.length > 0) {
+          throw new LlmExecutionError(
+            "incomplete",
+            `required_tools_incomplete:main-agent:${stillMissingRequired.join(",")}`,
+          );
+        }
+        // 否则轮数上限只是一道通用护栏，不该让整轮失败并回滚 Agent 做过的所有事。
+        // 这里补一次不带工具的调用，让模型基于已有进展给一段收尾回答。
+        throwIfAborted(opts.signal);
+        activeAssistantText = "";
+        const finalResponse = await this.callLlm(
+          true,
+          opts.signal,
+          (text) => {
+            activeAssistantText += text;
+          },
+          true,
+        );
+        activeAssistantText = "";
+        this.messages.push({
+          role: "assistant",
+          content: finalResponse.text,
+          reasoning: finalResponse.reasoning,
+          reasoningDetails: finalResponse.reasoningDetails,
+        });
+        this.emit({ type: "assistant_text", text: finalResponse.text });
+        await this.captureAssistantText(finalResponse.text);
+        lastValidLength = this.messages.length;
+        return finalResponse.text;
+      } catch (err) {
+        const validHistory = this.messages.slice(0, lastValidLength);
+        // 回滚到最后一个一致检查点，只保留模型失败/中止时正在流出的那段文本。
+        // 刻意不保留某轮工具调用没跑完时写下的前言：那种前言常常在宣告这一轮即将做的事
+        // （如「我现在写分镜表」），而工具调用已被回滚，留下的历史会声称一次从未提交的写入。
+        const assistantText = activeAssistantText.trim();
+        this.messages = [
+          ...validHistory,
+          ...(assistantText ? [{ role: "assistant" as const, content: assistantText }] : []),
+        ];
+        this.pendingInjections = [];
+        this.stateReadCache.clear();
+        throw err;
+      } finally {
+        this.turnContext = null;
+        this.turnUserText = null;
+        this.turnScriptEpisodeId = null;
+        this.turnSignal = undefined;
+        this.turnAuthenticatedActorId = undefined;
+        this.currentTurnId = null;
+        this.turnBudget = undefined;
+        this.turnInvokedSkills.clear();
+        this.turnFlowGuardRewrites.clear();
+        this.stateReadCache.clear();
+        if (!pausedForApproval) {
+          this.pendingApproval = null;
+          this.currentTurnScope = undefined;
+          this.activeSkill = undefined;
+        }
+        // 注入严格属于本回合。剩下的尾巴（停滞跳出、轮数上限、发问暂停）不能让它们
+        // 漂进之后某一轮的中途。
+        this.pendingInjections = [];
       }
-      if (completed) return finalText;
-      // 有硬性完成契约（例如必须写库）的技能始终没满足，是真失败，不是轮数上限的问题——
-      // 抛错，而不是编一句收尾话糊过去。
-      const stillMissingRequired = requiredCompletionTools(this.currentTurnScope).filter(
-        (toolName) => !successfulToolsThisTurn.has(toolName),
-      );
-      if (stillMissingRequired.length > 0) {
-        throw new Error(`tool_round_limit:main-agent:${this.maxToolRounds}`);
-      }
-      // 否则轮数上限只是一道通用护栏，不该让整轮失败并回滚 Agent 做过的所有事。
-      // 这里补一次不带工具的调用，让模型基于已有进展给一段收尾回答。
-      throwIfAborted(opts.signal);
-      activeAssistantText = "";
-      const finalResponse = await this.callLlm(
-        true,
-        opts.signal,
-        (text) => {
-          activeAssistantText += text;
-        },
-        true,
-      );
-      activeAssistantText = "";
-      this.messages.push({
-        role: "assistant",
-        content: finalResponse.text,
-        reasoning: finalResponse.reasoning,
-        reasoningDetails: finalResponse.reasoningDetails,
-      });
-      this.emit({ type: "assistant_text", text: finalResponse.text });
-      await this.captureAssistantText(finalResponse.text);
-      lastValidLength = this.messages.length;
-      return finalResponse.text;
-    } catch (err) {
-      const validHistory = this.messages.slice(0, lastValidLength);
-      // 回滚到最后一个一致检查点，只保留模型失败/中止时正在流出的那段文本。
-      // 刻意不保留某轮工具调用没跑完时写下的前言：那种前言常常在宣告这一轮即将做的事
-      // （如「我现在写分镜表」），而工具调用已被回滚，留下的历史会声称一次从未提交的写入。
-      const assistantText = activeAssistantText.trim();
-      this.messages = [
-        ...validHistory,
-        ...(assistantText ? [{ role: "assistant" as const, content: assistantText }] : []),
-      ];
-      this.pendingInjections = [];
-      this.stateReadCache.clear();
-      throw err;
     } finally {
-      this.turnContext = null;
-      this.turnUserText = null;
-      this.turnScriptEpisodeId = null;
-      this.turnSignal = undefined;
-      this.currentTurnId = null;
-      this.turnBudget = undefined;
-      this.turnInvokedSkills.clear();
-      this.turnFlowGuardRewrites.clear();
-      this.stateReadCache.clear();
-      if (!pausedForApproval) {
-        this.pendingApproval = null;
-        this.currentTurnScope = undefined;
-        this.activeSkill = undefined;
-      }
-      // 注入严格属于本回合。剩下的尾巴（停滞跳出、轮数上限、发问暂停）不能让它们
-      // 漂进之后某一轮的中途。
-      this.pendingInjections = [];
+      this.operationActive = false;
     }
   }
 
@@ -1044,6 +1116,7 @@ export class AgentSession {
       purpose,
     };
     input = this.applyFlowGuard(input);
+    this.lastCallToolNames = input.tools.map((tool) => tool.name);
     let active = true;
     try {
       const providerCall =
@@ -1297,6 +1370,7 @@ export class AgentSession {
       projectId: this.projectId,
       sessionId: this.sessionId,
       approval: this.approval,
+      authenticatedActorId: this.turnAuthenticatedActorId,
       state,
       enqueueInjection: (instructions, task, options, skill) => {
         this.pendingInjections.push({ instructions, task, options, skill });
@@ -1337,79 +1411,130 @@ export class AgentSession {
     toolCallId: string,
     turnId: string,
     credential: import("./types.js").ToolApprovalCredential,
+    authenticatedActorId?: string,
   ): Promise<unknown> {
-    const call = [...this.messages]
-      .reverse()
-      .flatMap((message) => message.toolCalls ?? [])
-      .find((candidate) => candidate.id === toolCallId);
-    if (!call) return { error: { code: "approval_tool_call_missing", toolCallId } };
-    const existingResultIndex = [...this.messages]
-      .map((message, index) => ({ message, index }))
-      .reverse()
-      .find(({ message }) => message.role === "tool" && message.toolCallId === toolCallId)?.index;
-    if (existingResultIndex === undefined) {
-      return { error: { code: "approval_tool_result_missing", toolCallId } };
-    }
-    const existingResult = this.messages[existingResultIndex];
-    const requestedApproval = existingResult
-      ? pendingApprovalFromResult(existingResult.content)
-      : null;
-    if (
-      !requestedApproval ||
-      requestedApproval.projectId !== this.projectId ||
-      requestedApproval.sessionId !== this.sessionId ||
-      requestedApproval.toolCallId !== toolCallId ||
-      requestedApproval.toolName !== call.name
-    ) {
-      return { error: { code: "approval_request_missing", toolCallId } };
-    }
-
-    if (!this.pendingApproval || this.pendingApproval.toolCallId !== toolCallId) {
-      const userMessage = [...this.messages]
+    if (this.operationActive) return { error: { code: "agent_turn_busy" } };
+    this.operationActive = true;
+    try {
+      const call = [...this.messages]
         .reverse()
-        .find((message) => message.role === "user" && !message.systemInjected);
-      const userText = userMessage ? agentMessageText(userMessage.content) : "";
-      this.pendingApproval = {
-        turnId,
-        toolCallId,
-        userText,
-        workflowRoute: this.resolveTurnWorkflowRoute(userText, {}),
-        model: this.model,
+        .flatMap((message) => message.toolCalls ?? [])
+        .find((candidate) => candidate.id === toolCallId);
+      if (!call) return { error: { code: "approval_tool_call_missing", toolCallId } };
+      const existingResultIndex = [...this.messages]
+        .map((message, index) => ({ message, index }))
+        .reverse()
+        .find(({ message }) => message.role === "tool" && message.toolCallId === toolCallId)?.index;
+      if (existingResultIndex === undefined) {
+        return { error: { code: "approval_tool_result_missing", toolCallId } };
+      }
+      const existingResult = this.messages[existingResultIndex];
+      if (!existingResult) return { error: { code: "approval_tool_result_missing", toolCallId } };
+      const requestedApproval = existingResult
+        ? pendingApprovalFromResult(existingResult.content)
+        : null;
+      if (
+        !requestedApproval ||
+        requestedApproval.projectId !== this.projectId ||
+        requestedApproval.sessionId !== this.sessionId ||
+        requestedApproval.toolCallId !== toolCallId ||
+        requestedApproval.toolName !== call.name
+      ) {
+        return { error: { code: "approval_request_missing", toolCallId } };
+      }
+
+      if (!this.pendingApproval || this.pendingApproval.toolCallId !== toolCallId) {
+        const userMessage = [...this.messages]
+          .reverse()
+          .find((message) => message.role === "user" && !message.systemInjected);
+        const userText = userMessage ? agentMessageText(userMessage.content) : "";
+        const metadata = approvalContinuationFromResult(existingResult.content);
+        const explicitSkill = /^\/([\w-]+)/.exec(userText.trim())?.[1];
+        const legacyInvocations = this.messages
+          .slice(userMessage ? this.messages.indexOf(userMessage) : 0, existingResultIndex)
+          .flatMap((message) => message.toolCalls ?? [])
+          .filter(
+            (candidate) =>
+              candidate.name === "invoke_skill" &&
+              this.messages.some(
+                (message) =>
+                  message.role === "tool" &&
+                  message.toolCallId === candidate.id &&
+                  !message.toolError,
+              ),
+          )
+          .map((candidate) => candidate.arguments.skill_name)
+          .filter((name): name is string => typeof name === "string");
+        const skillNames = metadata?.skillNames ?? [
+          ...new Set([...(explicitSkill ? [explicitSkill] : []), ...legacyInvocations]),
+        ];
+        const restoredSkills: Skill[] = [];
+        for (const name of skillNames) {
+          const skill = this.skills.find(name);
+          if (!skill?.enabled)
+            return { error: { code: "approval_skill_unavailable", skill: name } };
+          assertSkillToolContract(skill, this.tools);
+          restoredSkills.push(skill);
+        }
+        this.pendingApproval = {
+          turnId,
+          toolCallId,
+          userText,
+          authenticatedActorId,
+          workflowRoute: this.resolveTurnWorkflowRoute(userText, {
+            scriptEpisodeId: metadata?.scriptEpisodeId,
+          }),
+          context: metadata?.context,
+          scriptEpisodeId: metadata?.scriptEpisodeId,
+          model: metadata?.model ?? this.model,
+          effort: metadata?.effort,
+          activeSkillOptions: compositeScope(restoredSkills.map(skillActivationOptions)),
+          activeSkill: restoredSkills.at(-1),
+          toolNames: metadata?.toolNames,
+        };
+      }
+      if (this.pendingApproval.turnId !== turnId) {
+        return { error: { code: "approval_turn_mismatch", toolCallId } };
+      }
+      const pending = this.pendingApproval;
+      this.turnUserText = pending.userText;
+      this.turnAuthenticatedActorId = authenticatedActorId ?? pending.authenticatedActorId;
+      pending.authenticatedActorId = this.turnAuthenticatedActorId;
+      this.turnScriptEpisodeId = pending.scriptEpisodeId ?? null;
+      this.turnWorkflowRoute = pending.workflowRoute;
+      this.currentTurnId = turnId;
+      this.currentTurnScope = pending.activeSkillOptions;
+      this.activeSkill = pending.activeSkill;
+      const startedAtMs = Date.now();
+      const result = normalizeToolResult(
+        await this.tools.execute(call.name, call.arguments, this.toolContext(), {
+          toolCallId,
+          turnId,
+          approvalCredential: credential,
+          policy: this.currentTurnScope?.tools,
+          toolNames: pending.toolNames,
+        }),
+      );
+      if (!existingResult) {
+        return { error: { code: "approval_tool_result_missing", toolCallId } };
+      }
+      this.messages[existingResultIndex] = {
+        ...existingResult,
+        content: typeof result === "string" ? result : JSON.stringify(result),
+        toolError: isToolResultError(result),
       };
+      if (!isToolResultError(result))
+        pending.successfulTools = [...new Set([...(pending.successfulTools ?? []), call.name])];
+      this.emit({
+        type: "tool_result",
+        callId: toolCallId,
+        result,
+        durationMs: Math.max(0, Date.now() - startedAtMs),
+      });
+      return result;
+    } finally {
+      this.operationActive = false;
     }
-    if (this.pendingApproval.turnId !== turnId) {
-      return { error: { code: "approval_turn_mismatch", toolCallId } };
-    }
-    const pending = this.pendingApproval;
-    this.turnUserText = pending.userText;
-    this.turnScriptEpisodeId = pending.scriptEpisodeId ?? null;
-    this.turnWorkflowRoute = pending.workflowRoute;
-    this.currentTurnId = turnId;
-    this.currentTurnScope = pending.activeSkillOptions;
-    this.activeSkill = pending.activeSkill;
-    const startedAtMs = Date.now();
-    const result = normalizeToolResult(
-      await this.tools.execute(call.name, call.arguments, this.toolContext(), {
-        toolCallId,
-        turnId,
-        approvalCredential: credential,
-      }),
-    );
-    if (!existingResult) {
-      return { error: { code: "approval_tool_result_missing", toolCallId } };
-    }
-    this.messages[existingResultIndex] = {
-      ...existingResult,
-      content: typeof result === "string" ? result : JSON.stringify(result),
-      toolError: isToolResultError(result),
-    };
-    this.emit({
-      type: "tool_result",
-      callId: toolCallId,
-      result,
-      durationMs: Math.max(0, Date.now() - startedAtMs),
-    });
-    return result;
   }
 
   /** 清掉被拒绝或已过期的待审批快照，避免留下过期的续跑状态。 */
@@ -1525,8 +1650,8 @@ export class AgentSession {
         this.stateReadCache.set(key, { fingerprint });
         return result;
       },
-      write: async (kind, data, action) => {
-        const result = await this.state.write(kind, data, action);
+      write: async (kind, data, action, options) => {
+        const result = await this.state.write(kind, data, action, options);
         // 只有成功写入才失效对应 kind 的读缓存；失败的结果不代表状态变了。
         if (!isToolResultError(result)) this.invalidateStateReadCache(kind);
         return result;
@@ -1548,6 +1673,46 @@ export class AgentSession {
         return result;
       },
     };
+  }
+}
+
+/** 只读取宿主写在工具结果里的续跑元数据；不接收模型工具参数里的政策。 */
+function approvalContinuationFromResult(content: AgentMessage["content"]):
+  | {
+      skillNames: string[];
+      toolNames?: string[];
+      scriptEpisodeId?: string;
+      context?: string;
+      model?: string;
+      effort?: string;
+    }
+  | undefined {
+  try {
+    const decoded: unknown = JSON.parse(agentMessageText(content));
+    if (!decoded || typeof decoded !== "object") return undefined;
+    const value = (decoded as Record<string, unknown>).approvalContinuation;
+    if (!value || typeof value !== "object") return undefined;
+    const record = value as Record<string, unknown>;
+    if (
+      !Array.isArray(record.skillNames) ||
+      !record.skillNames.every((name) => typeof name === "string")
+    )
+      return undefined;
+    return {
+      skillNames: record.skillNames,
+      ...(Array.isArray(record.toolNames) &&
+      record.toolNames.every((name) => typeof name === "string")
+        ? { toolNames: record.toolNames }
+        : {}),
+      ...(typeof record.scriptEpisodeId === "string"
+        ? { scriptEpisodeId: record.scriptEpisodeId }
+        : {}),
+      ...(typeof record.context === "string" ? { context: record.context } : {}),
+      ...(typeof record.model === "string" ? { model: record.model } : {}),
+      ...(typeof record.effort === "string" ? { effort: record.effort } : {}),
+    };
+  } catch {
+    return undefined;
   }
 }
 

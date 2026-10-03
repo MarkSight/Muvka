@@ -3,6 +3,14 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
+      "env": [
+        "MARKARTLAND_DEPLOYMENT",
+        "MARKARTLAND_NEXT_DIST_DIR",
+        "MARKARTLAND_PORT",
+        "MARKARTLAND_ALLOWED_HOSTS",
+        "NEXT_PUBLIC_MARKARTLAND_*"
+      ],
+      "passThroughEnv": ["MARKARTLAND_DATA_DIR"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
     },
     "typecheck": {
@@ -13,6 +21,7 @@
     },
     "dev": {
       "cache": false,
+      "passThroughEnv": ["MARKARTLAND_*", "NEXT_PUBLIC_MARKARTLAND_*"],
       "persistent": true
     }
   }

@@ -29,7 +29,7 @@ import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
 import { LOGIN_BODY_MAX_BYTES, RequestBodyError, readJsonBody } from "@/lib/server/requestSecurity";
-import type { SessionEvent } from "@markartland/agent";
+import { type SessionEvent, isToolResultError } from "@markartland/agent";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -151,13 +151,24 @@ export async function POST(
           credential.toolCallId,
           credential.turnId,
           credential,
+          actorId,
         );
       } finally {
         // 即使工具在部分副作用之后抛错，审批凭证也是一次性的。
         consumeApproval(db, credential);
       }
       saveAgentSession(projectId, session.sessionId, { makeActive: true });
+      if (isToolResultError(result)) {
+        session.clearPendingApproval(credential.toolCallId, credential.turnId);
+        transcriptPersistence.finish({
+          state: "failed",
+          error: "approved_tool_rejected",
+          finishedAt: Date.now(),
+        });
+        return NextResponse.json({ status: "failed", result }, { status: 409 });
+      }
       continuation = await session.send("", {
+        authenticatedActorId: actorId,
         signal: controller.signal,
         turnId: credential.turnId,
         resumeAfterApproval: true,

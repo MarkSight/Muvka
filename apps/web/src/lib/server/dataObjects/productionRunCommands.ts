@@ -365,6 +365,9 @@ export function controlRun(
   context: OperationContext,
   input: unknown,
 ): DomainResult<{ run: RunRow }> {
+  if (!context.projectId?.trim()) {
+    return domainFailure("invalid_input", "projectId is required");
+  }
   const parsed = validateRunCommand("control", input);
   if (!parsed.ok) {
     return domainFailure("invalid_input", "invalid controlRun command", {
@@ -373,10 +376,16 @@ export function controlRun(
     });
   }
   const command: ControlRunInput = parsed.value;
-  const run = db.select().from(productionRuns).where(eq(productionRuns.id, command.runId)).get();
+  const run = db
+    .select()
+    .from(productionRuns)
+    .where(
+      and(eq(productionRuns.id, command.runId), eq(productionRuns.projectId, context.projectId)),
+    )
+    .get();
   if (!run) return domainFailure("not_found", "run not found");
   // 跨项目访问按「不存在」返回：调用方不该从错误码分辨 run 是否真的存在。
-  if (context.projectId && context.projectId !== run.projectId) {
+  if (context.projectId !== run.projectId) {
     return domainFailure("not_found", "run not found");
   }
   if (run.status === "completed" || run.status === "cancelled") {
@@ -408,7 +417,13 @@ export function controlRun(
       revision: run.revision + 1,
       updatedAt: now(),
     })
-    .where(and(eq(productionRuns.id, run.id), eq(productionRuns.revision, run.revision)))
+    .where(
+      and(
+        eq(productionRuns.id, run.id),
+        eq(productionRuns.projectId, context.projectId),
+        eq(productionRuns.revision, run.revision),
+      ),
+    )
     .run();
   if (updated.changes === 0) {
     return domainFailure("version_conflict", "run revision moved during control", {

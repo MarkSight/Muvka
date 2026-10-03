@@ -29,6 +29,7 @@
 import { AccountDock } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
 import { CollapsibleSearch } from "@/components/shell/CollapsibleSearch";
+import { useModalDialog } from "@/components/useModalDialog";
 import { api } from "@/lib/api";
 import { useCurrentUser } from "@/lib/client/currentUser";
 import {
@@ -445,6 +446,7 @@ function ProjectsPage() {
 
   /** 关闭对话框：先递增请求序号作废在途预览，再把对话框状态清回初始值。 */
   function closeDeleteDialog() {
+    if (trashProject.isPending || purgeProject.isPending) return;
     previewRequestRef.current += 1;
     setDeleteProject(null);
     setDeletePreview(null);
@@ -498,6 +500,11 @@ function ProjectsPage() {
       purgeProject.mutate({ projectId: deleteProject.id, mediaKinds: selectedMediaKinds });
     }
   }
+
+  const deleteCancelRef = useRef<HTMLButtonElement>(null);
+  const deleteModalRef = useModalDialog(Boolean(deleteProject), closeDeleteDialog, deleteCancelRef);
+  const deleteModalTitleId = useId();
+  const deleteModalDescriptionId = useId();
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -927,12 +934,23 @@ function ProjectsPage() {
         </div>
       </main>
       {deleteProject && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--mal-overlay-modal)] p-4">
+        <dialog
+          ref={deleteModalRef}
+          aria-modal="true"
+          aria-labelledby={deleteModalTitleId}
+          aria-describedby={deleteModalDescriptionId}
+          onCancel={(event) => {
+            if (trashProject.isPending || purgeProject.isPending) event.preventDefault();
+          }}
+          className="fixed inset-0 z-50 m-0 flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-[var(--mal-overlay-modal)] p-4 backdrop:bg-transparent"
+        >
           <div className="w-full max-w-lg rounded-xl border border-line bg-panel p-4 shadow-modal">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-18 font-medium text-fg-heading">{t.deleteProject}</h2>
-                <p className="mt-1 text-sm text-zinc-400">
+                <h2 id={deleteModalTitleId} className="text-18 font-medium text-fg-heading">
+                  {t.deleteProject}
+                </h2>
+                <p id={deleteModalDescriptionId} className="mt-1 text-sm text-zinc-400">
                   {t.deleteProjectConfirm}: {deleteProject.name}
                 </p>
               </div>
@@ -1029,7 +1047,12 @@ function ProjectsPage() {
             </div>
 
             <div className="mt-5 flex justify-end gap-2">
-              <button type="button" className="btn-ghost" onClick={closeDeleteDialog}>
+              <button
+                ref={deleteCancelRef}
+                type="button"
+                className="btn-ghost"
+                onClick={closeDeleteDialog}
+              >
                 {t.cancel}
               </button>
               <button
@@ -1048,7 +1071,7 @@ function ProjectsPage() {
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

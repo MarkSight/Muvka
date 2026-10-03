@@ -409,6 +409,72 @@ describe("row-header enable toggle failure feedback", () => {
 });
 
 describe("add drawer (D-003, direct custom-endpoint form)", () => {
+  // 回归来源：docs/fixlog/2026-10-01-media-connections.md。
+  it.each(["image", "video", "tts"])(
+    "regression: %s 接入保存可编辑的媒体路径（2026-10-01）",
+    async (kind) => {
+      render(<ClassifiedConnections />);
+      fireEvent.click(screen.getByRole("tab", { name: new RegExp(`t:connectionKind_${kind}`) }));
+      fireEvent.click(screen.getByRole("button", { name: "t:connectionsAdd" }));
+      const drawer = screen.getByRole("dialog", { name: "t:connectionsDrawerTitle" });
+      const field = (key: string) => within(drawer).getByLabelText(`t:${key}`);
+      expect(field("connectionsSubmitPath")).toHaveValue(
+        kind === "image"
+          ? "/images/generations"
+          : kind === "video"
+            ? "/videos/generations"
+            : "/audio/speech",
+      );
+      fireEvent.change(field("connectionsDisplayName"), { target: { value: "媒体服务" } });
+      fireEvent.change(field("connectionsBaseUrl"), { target: { value: "https://media.test/v1" } });
+      if (kind !== "tts")
+        fireEvent.change(field("connectionsApiKey"), { target: { value: "fixture-key" } });
+      fireEvent.change(field("connectionsManualModel"), { target: { value: "media-1" } });
+      fireEvent.change(field("connectionsSubmitPath"), { target: { value: "/custom/generate" } });
+      if (kind === "video")
+        fireEvent.change(field("connectionsPollPath"), { target: { value: "/custom/{id}" } });
+      fireEvent.click(within(drawer).getByRole("button", { name: "t:connectionsSave" }));
+      await waitFor(() =>
+        expect(mocks.api).toHaveBeenCalledWith(
+          "/api/me/providers",
+          expect.objectContaining({
+            method: "POST",
+            json: expect.objectContaining({
+              definition: expect.objectContaining({
+                endpoints: expect.objectContaining({
+                  submitPath: "/custom/generate",
+                  ...(kind === "video" ? { pollPath: "/custom/{id}" } : {}),
+                }),
+              }),
+            }),
+          }),
+        ),
+      );
+    },
+  );
+  it("本地 ComfyUI 不填写可选密钥也能保存，切换协议会换正确默认值", async () => {
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getByRole("tab", { name: /t:connectionKind_video/ }));
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsAdd" }));
+    const drawer = screen.getByRole("dialog", { name: "t:connectionsDrawerTitle" });
+    fireEvent.change(within(drawer).getByRole("combobox"), { target: { value: "vidu_video" } });
+    expect(within(drawer).getByLabelText("t:connectionsAuthPrefix")).toHaveValue("Token ");
+    fireEvent.change(within(drawer).getByRole("combobox"), { target: { value: "comfyui" } });
+    expect(within(drawer).getByLabelText("t:connectionsSubmitPath")).toHaveValue("/prompt");
+    for (const [label, value] of [
+      ["connectionsDisplayName", "本地"],
+      ["connectionsBaseUrl", "http://localhost:8188"],
+      ["connectionsManualModel", "workflow-1"],
+    ])
+      fireEvent.change(within(drawer).getByLabelText(`t:${label}`), { target: { value } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "t:connectionsSave" }));
+    await waitFor(() =>
+      expect(mocks.api).toHaveBeenCalledWith(
+        "/api/me/providers",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+  });
   it("opens the custom-endpoint form directly and saves a legal draft as DISABLED", async () => {
     const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
     render(<ClassifiedConnections />);
@@ -787,6 +853,103 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
       ],
     });
 
+  // 回归来源：docs/fixlog/2026-10-01-media-connections.md。
+  it("媒体模型没有列表时显示未验证，不假报成功或不存在", async () => {
+    const fixture = response({
+      providers: [
+        {
+          id: "personal_media",
+          name: "媒体",
+          transport: "generic_async_job",
+          inputs: [{ key: "baseUrl", type: "url" }],
+          endpoints: {
+            submitPath: "/videos/generations",
+            pollPath: "/videos/tasks/{id}",
+            authHeader: "Authorization",
+            authPrefix: "Bearer ",
+          },
+          models: [{ kind: "video", modelName: "v/1" }],
+        },
+      ],
+      definitions: [
+        definition({
+          id: "personal_media",
+          name: "媒体",
+          transport: "generic_async_job",
+          capabilities: ["video"],
+          offeredKindList: ["video"],
+          modelsByKind: { video: ["v/1"] },
+        }),
+      ],
+      configs: [
+        {
+          providerId: "personal_media",
+          enabled: true,
+          inputValues: { baseUrl: "https://media.test/v1" },
+          enabledModels: [],
+          lastTestOk: null,
+        },
+      ],
+    });
+    mocks.queryState.data = fixture;
+    mocks.api.mockImplementation((path: string) =>
+      Promise.resolve(
+        path.includes("verify=")
+          ? { probe: { ok: null, code: "model_probe_unsupported" } }
+          : fixture,
+      ),
+    );
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getByRole("tab", { name: /t:connectionKind_video/ }));
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsManage" }));
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsModelLinkTest v/1" }));
+    await waitFor(() => expect(screen.getByText("t:connectionsModelTestUnknown")).toBeVisible());
+    expect(mocks.api).toHaveBeenCalledWith(
+      "/api/me/providers/personal_media/models?kind=video&verify=v%2F1",
+    );
+    expect(screen.queryByText("t:connectionsModelTestOk")).toBeNull();
+    expect(screen.queryByText("t:connectionsModelTestMissing")).toBeNull();
+  });
+
+  it("管理页端点修改与凭证同次保存，携带revision并拦未保存测试", async () => {
+    const fixture = personalFixture();
+    mocks.queryState.data = fixture;
+    mocks.api.mockImplementation((path: string, init?: { method?: string }) =>
+      Promise.resolve(
+        init?.method === "PUT"
+          ? { config: { inputValues: fixture.configs[0]?.inputValues } }
+          : fixture,
+      ),
+    );
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+    fireEvent.change(screen.getByLabelText("t:connectionsAuthPrefix"), {
+      target: { value: "Custom " },
+    });
+    expect(screen.getByRole("button", { name: "t:connectionsTest" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsSave" }));
+    await waitFor(() =>
+      expect(mocks.api).toHaveBeenCalledWith(
+        "/api/me/providers/personal_a",
+        expect.objectContaining({
+          method: "PUT",
+          json: expect.objectContaining({
+            expectedRevision: 1,
+            definition: expect.objectContaining({
+              endpoints: expect.objectContaining({ authPrefix: "Custom " }),
+              models: expect.arrayContaining([
+                expect.objectContaining({ modelName: "doubao-seed-1-6" }),
+              ]),
+            }),
+          }),
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "t:connectionsTest" })).toBeEnabled(),
+    );
+  });
+
   it("offers 测试连接 and a manual model form, and never 拉取模型", () => {
     const fixture = personalFixture();
     mocks.api.mockResolvedValue(fixture);
@@ -1103,7 +1266,7 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
     apiMock.mockImplementation((path: string) =>
       typeof path === "string" && path.includes("/models?")
-        ? Promise.resolve({ models: [{ modelName: "doubao-seed-1-6" }] })
+        ? Promise.resolve({ probe: { ok: true, code: null } })
         : Promise.resolve(fixture),
     );
     mocks.queryState.data = fixture;
@@ -1116,7 +1279,7 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
 
     await waitFor(() => {
       expect(apiMock).toHaveBeenCalledWith(
-        "/api/me/providers/personal_a/models?kind=text&refresh=1",
+        "/api/me/providers/personal_a/models?kind=text&verify=doubao-seed-1-6",
       );
     });
     await waitFor(() => {

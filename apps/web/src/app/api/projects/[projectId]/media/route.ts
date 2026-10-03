@@ -3,7 +3,7 @@
  * 供 `<img>`/`<video>` 预览。
  *
  * 安全检查三连，缺一不可：realpath 后必须落在允许的媒体根内（顺带挡掉符号链接逃逸）→ 必须能转成
- * Data Root 相对引用 → 该引用必须属于本项目（共享的 `storage/` 或本项目的上传目录）。
+ * Data Root 相对引用 → 权威版本 owner/项目有效持有授权，或旧项目确有媒体引用。
  * 边界：只读文件，不写、不删、不落库；Data Root 的位置只由 `packages/db/src/dataRoot.ts` 决定。
  * 性能/时序：流式读盘，不把整个文件读进内存；支持单段 `Range`，让 `<video>` 能拖动进度而不重下。
  * 响应头：SVG 按活动内容处理（改回 `application/octet-stream`、加 `Content-Disposition: attachment`、
@@ -15,7 +15,7 @@ import { extname, sep } from "node:path";
 import { Readable } from "node:stream";
 import { serverContext } from "@/lib/server/context";
 import { requireProject } from "@/lib/server/guard";
-import { isProjectMediaRef, parseSingleByteRangeHeader } from "@/lib/server/mediaPathPolicy";
+import { canReadProjectMediaRef, parseSingleByteRangeHeader } from "@/lib/server/mediaPathPolicy";
 import { measured, measuredAsync } from "@/lib/server/perf";
 import { allowedMediaRoots } from "@/lib/server/storage";
 import { materializeForProvider, toDataRef } from "@markartland/db";
@@ -75,7 +75,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   } catch {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
-  if (!isProjectMediaRef(dataRef, projectId)) {
+  if (!canReadProjectMediaRef(db, { dataRef, projectId, userId: project.userId })) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
   const stat = measured("media:stat", () => (existsSync(full) ? statSync(full) : null));

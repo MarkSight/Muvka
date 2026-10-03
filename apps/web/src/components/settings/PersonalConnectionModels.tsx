@@ -48,7 +48,7 @@ interface Defaults {
 }
 
 /** 一行链接测试的结果：进行中，或一个带文案的判定（`ok` 只反映这次探测）。 */
-type ModelTestState = { state: "running" } | { state: "verdict"; ok: boolean; text: string };
+type ModelTestState = { state: "running" } | { state: "verdict"; ok: boolean | null; text: string };
 
 /** 编辑态的草稿；对应哪一行由 `editingId` 记着。 */
 interface ModelEditDraft {
@@ -165,23 +165,29 @@ export function PersonalConnectionModels({
     onError: (mutationError) => setError(saveErrorText(mutationError)),
   });
 
-  // 链接测试回答的是「端点列不列这个模型」——强制重拉一次这条连接自己的发现结果，只查这一个 id。
+  // 链接测试回答的是「端点列不列这个模型」——对保存版本发只读远端探针，只查这一个 id。
   // 发现是辅助手段（失败从不挡生成），所以判定只说探测到了什么，不承诺更多。
   const testModel = useMutation({
     mutationFn: async (id: string) => {
       setTests((current) => ({ ...current, [id]: { state: "running" } }));
       try {
-        const listing = await api<{ models: { modelName: string }[] }>(
-          `/api/me/providers/${card.id}/models?kind=${kind}&refresh=1`,
-        );
-        const found =
-          Array.isArray(listing.models) && listing.models.some((m) => m.modelName === id);
+        const result = await api<{
+          probe: { ok: boolean | null; code?: string | null; detail?: string };
+        }>(`/api/me/providers/${card.id}/models?kind=${kind}&verify=${encodeURIComponent(id)}`);
+        const found = result.probe.ok;
         setTests((current) => ({
           ...current,
           [id]: {
             state: "verdict",
             ok: found,
-            text: found ? t.connectionsModelTestOk : t.connectionsModelTestMissing,
+            text:
+              found === null
+                ? t.connectionsModelTestUnknown
+                : found
+                  ? t.connectionsModelTestOk
+                  : result.probe.code === "model_probe_not_found"
+                    ? t.connectionsModelTestMissing
+                    : `${t.connectionsModelTestFailed} · ${result.probe.detail ?? ""}`,
           },
         }));
       } catch (mutationError) {
@@ -532,7 +538,11 @@ export function PersonalConnectionModels({
                   {test?.state === "verdict" && (
                     <p
                       className={`mt-1 text-11 ${
-                        test.ok ? "text-status-success-fg" : "text-status-danger-fg"
+                        test.ok === null
+                          ? "text-fg-muted"
+                          : test.ok
+                            ? "text-status-success-fg"
+                            : "text-status-danger-fg"
                       }`}
                     >
                       {test.text}

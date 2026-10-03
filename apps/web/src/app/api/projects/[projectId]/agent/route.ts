@@ -106,7 +106,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
  * 错误：body 不合法 400 `invalid_input`（带 `fields`）；读取超限按 `RequestBodyError` 的状态返回；
  * 轮次失败 500 `{error}`，code 由 `normalizeSdkErrorCode` 归一。
  * 副作用：写转写与会话行，开一条审计 trace；轮次里的工具可能创建任务或改业务数据。
- * 并发：本路由不查轮次注册表，同一会话与流式轮次并发提交时的行为未核实。
+ * 并发：与流式/审批共享同一会话租约；忙时返回 409，取消后等结算才能开始下一轮。
  */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
@@ -130,38 +130,72 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   const { db } = serverContext();
   const { session, idle } = getAgentSession(projectId);
-  const auditTrace = auditOwner.openTrace({
-    kind: "chat_turn",
+  const controller = new AbortController();
+  let release!: () => void;
+  const settled = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const lease = agentTurnRegistry.beginIfIdle({
     projectId,
     sessionId: session.sessionId,
-    userText: parsed.data.message,
-    // 记下本轮解析出来的单一全局默认模型（与 session.send 内部 resolveModel 的结果一致），
-    // 让审计与运行对得上。
-    model: defaultTextModelName(db, projectId) ?? undefined,
+    controller,
+    settled,
   });
-  const auditTurn = createAuditTurnListener(auditOwner, auditTrace);
-  const unsubscribeAudit = session.subscribe(auditTurn.listener);
+  if (!lease) return NextResponse.json({ error: "agent_turn_busy" }, { status: 409 });
+  let unsubscribeAudit: (() => void) | undefined;
   try {
-    const reply = await auditOwner.runInTrace(auditTrace, () =>
-      session.send(parsed.data.message, {
-        context: buildProjectAgentTurnContext(db, projectId),
-      }),
-    );
-    saveAgentSession(projectId, session.sessionId, {
-      makeActive: true,
-      firstUserText: parsed.data.message,
+    const auditTrace = auditOwner.openTrace({
+      kind: "chat_turn",
+      projectId,
+      sessionId: session.sessionId,
+      userText: parsed.data.message,
+      // 记下本轮解析出来的单一全局默认模型（与 session.send 内部 resolveModel 的结果一致），
+      // 让审计与运行对得上。
+      model: defaultTextModelName(db, projectId) ?? undefined,
     });
-    idle.touch(); // 重置空闲计时，压缩与预热留到安静期做
-    auditTurn.finalizeStreamedText();
-    auditOwner.closeTrace(auditTrace, { status: "completed" });
-    return NextResponse.json({ reply });
-  } catch (err) {
-    console.error("[agent-turn] agent turn failed:", err);
-    const message = normalizeSdkErrorCode(err, false);
-    auditTurn.finalizeStreamedText();
-    auditOwner.closeTrace(auditTrace, { status: "failed", error: message });
-    return NextResponse.json({ error: message }, { status: 500 });
+    const auditTurn = createAuditTurnListener(auditOwner, auditTrace);
+    unsubscribeAudit = session.subscribe((event) => {
+      agentTurnRegistry.record(projectId, session.sessionId, event);
+      auditTurn.listener(event);
+    });
+    try {
+      const reply = await auditOwner.runInTrace(auditTrace, () =>
+        session.send(parsed.data.message, {
+          authenticatedActorId: project.userId,
+          signal: controller.signal,
+          turnId: `${session.sessionId}:${lease.startedAt}`,
+          context: buildProjectAgentTurnContext(db, projectId),
+        }),
+      );
+      saveAgentSession(projectId, session.sessionId, {
+        makeActive: true,
+        firstUserText: parsed.data.message,
+      });
+      idle.touch(); // 重置空闲计时，压缩与预热留到安静期做
+      auditTurn.finalizeStreamedText();
+      auditOwner.closeTrace(auditTrace, { status: "completed" });
+      return NextResponse.json({ reply });
+    } catch (err) {
+      console.error("[agent-turn] agent turn failed:", err);
+      const message = normalizeSdkErrorCode(err, false);
+      // 已持有会话租约：落下失败检查点与草稿后才允许替代者开始，避免后续保存截掉新历史。
+      try {
+        saveAgentSession(projectId, session.sessionId, {
+          makeActive: true,
+          firstUserText: parsed.data.message,
+        });
+      } catch (saveError) {
+        console.error("[agent-turn] failed to save interrupted history:", saveError);
+      }
+      auditTurn.finalizeStreamedText();
+      auditOwner.closeTrace(auditTrace, { status: "failed", error: message });
+      return NextResponse.json({ error: message }, { status: 500 });
+    } finally {
+      unsubscribeAudit?.();
+    }
   } finally {
-    unsubscribeAudit();
+    // 初始化/审计同步失败也必须释放租约，流式替代者才能等到 settled。
+    agentTurnRegistry.finish(projectId, session.sessionId, controller);
+    release();
   }
 }

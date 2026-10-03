@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { ELECTRON_UPDATES_ALLOWED, ELECTRON_VERSION } from "./electron-runtime.mjs";
+import { pnpmArgsWithInstallDefaults } from "./markartland.mjs";
 const read = (path) => readFileSync(path, "utf8");
 
 test("Electron has one immutable exact pin and no updater/rebuild dependencies", () => {
@@ -90,13 +91,36 @@ test("startup and source updates cannot repair or install dependencies", () => {
     const body = launcher.slice(start, end);
     assert.doesNotMatch(
       body,
-      /prepareWorkspaceDependencies\(|prepareElectronOnce\(|installSqlitePrebuild\(|pnpmWithRegistryFallback\(|["']install["']|repairElectron|ensureElectron/,
+      /prepareWorkspaceDependencies\(|prepareElectronOnce\(|installSqlitePrebuild\(|pnpmWithRegistryFallback\(|["']install["']|["']--force["']|repairElectron|ensureElectron/,
       name,
     );
   }
-  assert.doesNotMatch(launcher, /["']--force["']|quarantineIncompleteNodeModules/);
+  assert.doesNotMatch(launcher, /quarantineIncompleteNodeModules/);
+  // 强制重建 Turbo 缓存只允许存在于显式发布校验中；不得混入依赖安装或启动链。
+  const validationStart = launcher.indexOf("function validateWorkspace(");
+  assert.ok(validationStart >= 0);
+  const validationEnd = launcher.indexOf("\n}", validationStart) + 2;
+  const validation = launcher.slice(validationStart, validationEnd);
+  assert.match(validation, /forceBuild \? \["build", "--force"\] : \["build"\]/);
+  assert.doesNotMatch(
+    launcher.slice(0, validationStart) + launcher.slice(validationEnd),
+    /["']--force["']/,
+  );
   assert.match(launcher, /COREPACK_ENABLE_NETWORK: "0"/);
   assert.doesNotMatch(launcher, /["']dlx["']|autoFixBiome|["']--write["']/);
+});
+
+// 复盘：docs/fixlog/2026-09-30-audit-auth-release-version.md
+test("regression: 发布强制重建不放开安装force与解锁参数（2026-09-30）", () => {
+  assert.deepEqual(pnpmArgsWithInstallDefaults(["build", "--force"]), ["build", "--force"]);
+  for (const arg of ["--force", "--force=true", "--no-frozen-lockfile", "--ignore-scripts=false"]) {
+    assert.throws(() => pnpmArgsWithInstallDefaults(["install", arg]), /force repair|unlocked/);
+  }
+  const install = pnpmArgsWithInstallDefaults(["install"]);
+  for (const arg of ["--frozen-lockfile", "--ignore-scripts", "--offline"]) {
+    assert.ok(install.includes(arg));
+  }
+  assert.ok(!install.includes("--force"));
 });
 
 test("production build metadata reads Git state from the repository root", () => {

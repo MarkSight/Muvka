@@ -3,14 +3,28 @@
  * 本模块把会话的 chunk 元数据（`agentSessions.chunks`）与实际文件对上，供列表、搜索、读取三条路径使用。
  *
  * 数据通道：归档 owner 写 chunk 文件与元数据 → 本模块 → agent recall 上下文。
- * 边界：只读，不改库也不改文件；正文的生成与元数据维护不在这里。
+ * 边界：检索不改库；同一 owner 提供原子归档文件写入，元数据由会话维护。
  * 安全：引用路径必须落在 `projects/<projectId>/chunks/` 内并通过 realpath 复核，防目录穿越与跨项目读取；
- * 单文件超过 `MAX_ARCHIVE_BYTES` 判为 `file_too_large`，读出的宿主绝对路径统一替换成 `[local-path-redacted]`。
+ * 大文件按有界 UTF-8 片段读取，宿主绝对路径统一替换成 `[local-path-redacted]`。
  * 不变量：任何失败都不抛给调用方，统一降级为 `availability: "unavailable"` 加原因码。
  */
 
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
 import { isAbsolute, relative, sep, win32 } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import {
   type MarkArtLandDb,
   agentSessions,
@@ -18,6 +32,7 @@ import {
   dataRoot,
   normalizeStoredRef,
   resolveDataPath,
+  toDataRef,
 } from "@markartland/db";
 import { and, desc, eq } from "drizzle-orm";
 
@@ -31,8 +46,8 @@ const DEFAULT_READ_CHARS = 12_000;
 const MAX_READ_CHARS = 24_000;
 /** 搜索命中摘要的最大字符数。 */
 const MAX_SNIPPET_CHARS = 800;
-/** 单个归档文件的字节上限，超过按 `file_too_large` 处理。 */
-const MAX_ARCHIVE_BYTES = 1024 * 1024;
+/** 读盘缓冲区有界；文件总大小不影响可用性，旧大 chunk 同样按页读取。 */
+const ARCHIVE_READ_BUFFER_BYTES = 64 * 1024;
 /** 宿主绝对路径的替换文本，避免把本机路径带进模型上下文。 */
 const LOCAL_PATH_REDACTION = "[local-path-redacted]";
 
@@ -91,6 +106,8 @@ export type AgentArchiveReadResult =
       content: string;
       /** 正文超过 maxChars 被截断时为 true，调用方需据此判断内容不完整。 */
       truncated: boolean;
+      offsetChars: number;
+      nextOffsetChars: number | null;
     })
   | {
       availability: "unavailable";
@@ -267,7 +284,6 @@ function resolveArchiveFile(projectId: string, stored: StoredChunk): string {
 
   const stat = statSync(full);
   if (!stat.isFile()) throw new ArchiveUnavailableError("not_a_file");
-  if (stat.size > MAX_ARCHIVE_BYTES) throw new ArchiveUnavailableError("file_too_large");
   return full;
 }
 
@@ -275,12 +291,107 @@ function resolveArchiveFile(projectId: string, stored: StoredChunk): string {
  * 读取并脱敏归档正文；没有 `### user|assistant|tool` 分段的文件视为旧格式，抛 `legacy_format`。
  * 这个格式检查也是「文件是归档而不是随便一个文本文件」的最低校验。
  */
-function readArchiveContent(projectId: string, stored: StoredChunk): string {
-  const content = readFileSync(resolveArchiveFile(projectId, stored), "utf8");
-  if (!/^### (?:user|assistant|tool)\s*$/m.test(content)) {
-    throw new ArchiveUnavailableError("legacy_format");
+function* archiveSegments(full: string): Generator<string> {
+  const fd = openSync(full, "r");
+  const buffer = Buffer.alloc(ARCHIVE_READ_BUFFER_BYTES);
+  const decoder = new StringDecoder("utf8");
+  let token = "";
+  let discardPath = false;
+  const roots = [...new Set([dataRoot(), dataRoot().replace(/\\/g, "/")])];
+  const hold = Math.max(512, ...roots.map((root) => root.length + 16));
+  let rawCarry = "";
+  function* consume(text: string): Generator<string> {
+    for (const part of text.split(/([\s"'<>`]+)/)) {
+      if (!part) continue;
+      if (/^[\s"'<>`]+$/.test(part)) {
+        if (token) yield redactLocalPaths(token);
+        token = "";
+        discardPath = false;
+        yield part;
+      } else if (!discardPath) {
+        token += part;
+        if (token.length > hold) {
+          const redacted = redactLocalPaths(token);
+          if (redacted !== token) {
+            yield redacted;
+            token = "";
+            discardPath = true;
+          } else {
+            yield token.slice(0, -hold);
+            token = token.slice(-hold);
+          }
+        }
+      }
+    }
   }
-  return redactLocalPaths(content);
+  function* consumeRaw(text: string, final = false): Generator<string> {
+    rawCarry += text;
+    let cut = final ? rawCarry.length : Math.max(0, rawCarry.length - hold);
+    // root 中可以有空格；先跨读盘片段做字面脱敏，再按分隔符处理其他路径。
+    for (const root of roots) {
+      const at = rawCarry.lastIndexOf(root, cut);
+      if (at >= 0 && at < cut && at + root.length > cut) cut = at;
+    }
+    let emitted = rawCarry.slice(0, cut);
+    rawCarry = rawCarry.slice(cut);
+    for (const root of roots) emitted = emitted.replaceAll(root, LOCAL_PATH_REDACTION);
+    yield* consume(emitted);
+  }
+  try {
+    for (;;) {
+      const bytes = readSync(fd, buffer, 0, buffer.length, null);
+      if (!bytes) break;
+      yield* consumeRaw(decoder.write(buffer.subarray(0, bytes)));
+    }
+    yield* consumeRaw(decoder.end(), true);
+    if (token) yield redactLocalPaths(token);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** 遍历有界正文片段；找到归档格式后即可按调用方窗口停止，不分配整文件字符串。 */
+function scanArchive(
+  projectId: string,
+  stored: StoredChunk,
+  visit: (part: string) => boolean,
+): void {
+  let hasFormat = false;
+  let tail = "";
+  let first = true;
+  let complete = false;
+  for (const part of archiveSegments(resolveArchiveFile(projectId, stored))) {
+    const probe = (first ? "" : "x") + tail + part;
+    if (/^### (?:user|assistant|tool)\s*$/m.test(probe)) hasFormat = true;
+    tail = probe.slice(-64);
+    first = false;
+    if (!complete) complete = !visit(part);
+    if (hasFormat && complete) return;
+  }
+  if (!hasFormat) throw new ArchiveUnavailableError("legacy_format");
+}
+
+/** 原子写临时文件，验证可读后重命名并返回引用；调用方随后才能移除活动历史。 */
+export function writeAgentArchiveChunk(projectId: string, markdown: string): string {
+  if (!isSinglePathSegment(projectId)) throw new ArchiveUnavailableError("invalid_reference");
+  const dir = dataPath("projects", projectId, "chunks");
+  mkdirSync(dir, { recursive: true });
+  if (!isInside(realpathSync(dataRoot()), realpathSync(dir)))
+    throw new ArchiveUnavailableError("project_mismatch");
+  const name = `chunk-${randomUUID()}.md`;
+  const full = join(dir, name);
+  const temporary = `${full}.tmp`;
+  try {
+    writeFileSync(temporary, markdown, { encoding: "utf8", flag: "wx" });
+    const stored = { path: toDataRef(temporary), topics: "", createdAt: Date.now() };
+    if (statSync(temporary).size !== Buffer.byteLength(markdown, "utf8"))
+      throw new Error("archive_write_incomplete");
+    scanArchive(projectId, stored, () => false);
+    renameSync(temporary, full);
+    return toDataRef(full);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
 
 /**
@@ -292,7 +403,7 @@ function inspectEntry(projectId: string, entry: ArchiveEntry): AgentArchiveChunk
     return { ...entry.source, availability: "unavailable", unavailableReason: "metadata_missing" };
   }
   try {
-    readArchiveContent(projectId, entry.stored);
+    scanArchive(projectId, entry.stored, () => false);
     return { ...entry.source, availability: "available" };
   } catch (error) {
     return {
@@ -387,12 +498,24 @@ export function searchAgentArchive(
       continue;
     }
     try {
-      const content = readArchiveContent(input.projectId, entry.stored);
-      if (!metadataMatch && !content.toLowerCase().includes(queryLower)) continue;
+      let content = "";
+      let snippet = "";
+      let matched = false;
+      scanArchive(input.projectId, entry.stored, (part) => {
+        content += part;
+        if (content.toLowerCase().includes(queryLower)) {
+          matched = true;
+          snippet = excerpt(content, query);
+          return false;
+        }
+        content = content.slice(-(MAX_SNIPPET_CHARS + query.length));
+        return true;
+      });
+      if (!metadataMatch && !matched) continue;
       matches.push({
         ...entry.source,
         availability: "available",
-        snippet: excerpt(content, query),
+        snippet: snippet || excerpt(content, query),
       });
     } catch (error) {
       if (!metadataMatch) continue;
@@ -413,7 +536,13 @@ export function searchAgentArchive(
  */
 export function readAgentArchiveChunk(
   db: MarkArtLandDb,
-  input: { projectId: string; sessionId: string; chunkIndex: number; maxChars?: number },
+  input: {
+    projectId: string;
+    sessionId: string;
+    chunkIndex: number;
+    maxChars?: number;
+    offsetChars?: number;
+  },
 ): AgentArchiveReadResult {
   const unavailable = (reason: AgentArchiveUnavailableReason): AgentArchiveReadResult => ({
     availability: "unavailable",
@@ -448,12 +577,40 @@ export function readAgentArchiveChunk(
   const stored = normalizeStoredChunk(session.chunks[input.chunkIndex]);
   if (!stored) return unavailable("metadata_missing");
   try {
-    const content = readArchiveContent(input.projectId, stored);
     const requested =
       typeof input.maxChars === "number" && Number.isInteger(input.maxChars) && input.maxChars > 0
         ? input.maxChars
         : DEFAULT_READ_CHARS;
     const maxChars = Math.min(requested, MAX_READ_CHARS);
+    let offsetChars =
+      typeof input.offsetChars === "number" &&
+      Number.isSafeInteger(input.offsetChars) &&
+      input.offsetChars >= 0
+        ? input.offsetChars
+        : 0;
+    let position = 0;
+    let window = "";
+    scanArchive(input.projectId, stored, (part) => {
+      const end = position + part.length;
+      if (end > offsetChars && window.length <= maxChars) {
+        window += part.slice(
+          Math.max(0, offsetChars - position),
+          Math.max(0, offsetChars + maxChars + 2 - position),
+        );
+      }
+      position = end;
+      return position <= offsetChars + maxChars;
+    });
+    let content = window.slice(0, maxChars);
+    // 页末不能切断 emoji 的 UTF-16 surrogate pair；下一页从同一完整字符继续。
+    if (/^[\uDC00-\uDFFF]/.test(content)) {
+      content = content.slice(1);
+      offsetChars++;
+    }
+    if (/[\uD800-\uDBFF]$/.test(content)) content = content.slice(0, -1);
+    // maxChars=1 遇到 emoji 时返回完整字符，确保分页前进而不返回孤立 surrogate。
+    if (!content && /^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(window)) content = window.slice(0, 2);
+    const truncated = position > offsetChars + content.length;
     return {
       chunkId: `${input.sessionId}:${input.chunkIndex}`,
       chunkIndex: input.chunkIndex,
@@ -462,8 +619,10 @@ export function readAgentArchiveChunk(
       topics: redactLocalPaths(stored.topics),
       createdAt: stored.createdAt,
       availability: "available",
-      content: content.slice(0, maxChars),
-      truncated: content.length > maxChars,
+      content,
+      truncated,
+      offsetChars,
+      nextOffsetChars: truncated ? offsetChars + content.length : null,
     };
   } catch (error) {
     return unavailable(error instanceof ArchiveUnavailableError ? error.reason : "file_missing");

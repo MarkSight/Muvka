@@ -73,9 +73,33 @@ export default defineConfig({
     // Server-side suites (real SQLite, workers, dataObjects, API routes) never
     // touch the DOM and keep running under plain Node by default; component
     // tests keep jsdom. This replaces per-file environment workarounds.
-    environmentMatchGlobs: ["src/lib/server/**", "src/app/api/**"].map(
-      (glob) => [glob, "node"] as const,
-    ),
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "server",
+          environment: "node",
+          include: [
+            "src/lib/server/**/*.{test,spec}.{ts,tsx}",
+            "src/app/api/**/*.{test,spec}.{ts,tsx}",
+          ],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "ui",
+          environment: "jsdom",
+          exclude: [
+            ...configDefaults.exclude,
+            "src/lib/server/**",
+            "src/app/api/**",
+            "**/*.e2e.test.tsx",
+            "**/dist/**",
+          ],
+        },
+      },
+    ],
     setupFiles: ["./vitest.setup.ts"],
     // Real-browser tests are owned by Playwright; importing them into Vitest
     // would execute the wrong runner and turn browser coverage into a false red.

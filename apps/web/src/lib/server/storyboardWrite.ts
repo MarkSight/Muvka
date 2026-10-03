@@ -11,6 +11,7 @@
  * 用同一套解析与校验。
  */
 
+import { createHash } from "node:crypto";
 import {
   type MarkArtLandDb,
   assets,
@@ -173,6 +174,20 @@ function withStoryboardRelationTransaction<T>(
 export function shouldReplaceStoryboardSet(op: string, rows: Record<string, unknown>[]): boolean {
   if (op === "replace") return true;
   return rows.length > 0 && rows.every((row) => typeof row.id !== "string");
+}
+
+/** 审批绑定已解析的目标与当前作者态；参数哈希由工具注册表另行绑定。 */
+export function storyboardWriteApproval(
+  projectId: string,
+  scriptEpisodeId: string | null,
+  authorState: unknown,
+  required: boolean,
+): { required: boolean; policyVersion: string; stateVersion: string } {
+  const hash = createHash("sha256")
+    .update(JSON.stringify({ projectId, scriptEpisodeId, authorState }))
+    .digest("hex");
+  const policyVersion = `storyboard-effects-v2:${hash}`;
+  return { required, policyVersion, stateVersion: policyVersion };
 }
 
 /** 成功结果：`storyboardIds` 与入参行同序，供调用方继续建关联或回给前端。 */

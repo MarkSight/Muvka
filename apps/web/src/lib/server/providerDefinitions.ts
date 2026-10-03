@@ -13,12 +13,14 @@
 import { type MarkArtLandDb, personalProviderDefinitions } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import {
+  CONNECTION_KINDS,
   type ConnectionKind,
   type ProviderDef,
   ProviderDefSchema,
   connectionKindsForDefinition,
   isPersonalProviderId,
   transportAllowsKind,
+  withPersonalProviderEndpointDefaults,
 } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 
@@ -58,7 +60,10 @@ function parsePersonalRow(row: PersonalRow, ownerId: string): ProviderDef | null
   const parsed = ProviderDefSchema.safeParse(row.definition);
   if (!parsed.success) return null;
   if (parsed.data.id !== row.id) return null;
-  return parsed.data;
+  const fallbackKind = CONNECTION_KINDS.find(
+    (kind) => Array.isArray(row.capabilities) && row.capabilities.includes(kind),
+  );
+  return withPersonalProviderEndpointDefaults(parsed.data, fallbackKind);
 }
 
 /**
@@ -74,6 +79,7 @@ export function personalProviderDefinitionRows(
       id: personalProviderDefinitions.id,
       userId: personalProviderDefinitions.userId,
       definition: personalProviderDefinitions.definition,
+      capabilities: personalProviderDefinitions.capabilities,
       revision: personalProviderDefinitions.revision,
       requestId: personalProviderDefinitions.requestId,
     })
@@ -82,7 +88,7 @@ export function personalProviderDefinitionRows(
     .all();
   const out: VisibleProviderDefinition[] = [];
   for (const row of rows) {
-    const def = parsePersonalRow({ ...row, capabilities: [] }, ownerId);
+    const def = parsePersonalRow(row, ownerId);
     if (!def) continue;
     out.push({
       def,

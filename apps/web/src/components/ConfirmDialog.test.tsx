@@ -4,9 +4,10 @@
  * `--mal-shadow-modal`、内边距 20；按钮行顺序「次要 → 主要」，取消是 `btn-outline`，破坏性确认是
  * `btn-danger`（登记的破坏性按钮，不得用裸 `bg-red-600`）。
  * token 单一来源：`apps/web/src/app/tokens.css`；遮罩取 `--mal-overlay-modal`。
+ * 模态行为回归复盘：docs/fixlog/2026-09-30-audit-ui-modal.md（2026-09-30）。
  */
-import { render } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 /** 渲染一个带默认标题/正文的确认框，并把两个回调 spy 一并回传。 */
@@ -24,6 +25,57 @@ function renderDialog(props: Partial<React.ComponentProps<typeof ConfirmDialog>>
   );
   return { ...utils, onCancel, onConfirm };
 }
+
+beforeEach(() => {
+  // jsdom不实现原生模态；只模拟open/close，焦点圈定由浏览器回归裁决。
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      writable: true,
+      value() {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      writable: true,
+      value() {
+        this.open = false;
+        this.dispatchEvent(new Event("close"));
+      },
+    },
+  });
+});
+afterEach(cleanup);
+
+describe("regression: 破坏性确认有模态语义（2026-09-30-audit-ui）", () => {
+  it("以原生对话框关联标题正文并聚焦安全取消按钮", () => {
+    const ui = renderDialog();
+    const dialog = ui.getByRole("dialog", { name: "Overwrite?" });
+    expect(dialog.tagName).toBe("DIALOG");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(dialog.getAttribute("aria-describedby")).toBeTruthy();
+    expect(document.activeElement?.textContent).toBe("Cancel");
+  });
+
+  it("Escape发出的cancel关闭走取消，提交中不接受取消", () => {
+    const ui = renderDialog();
+    fireEvent(ui.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+    expect(ui.onCancel).toHaveBeenCalledTimes(1);
+    ui.rerender(
+      <ConfirmDialog
+        title="Overwrite?"
+        message="Pending"
+        pending
+        onCancel={ui.onCancel}
+        onConfirm={ui.onConfirm}
+      />,
+    );
+    fireEvent(ui.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+    expect(ui.onCancel).toHaveBeenCalledTimes(1);
+    expect(ui.onConfirm).not.toHaveBeenCalled();
+  });
+});
 
 describe("ConfirmDialog §5.6 contract", () => {
   it("uses the registered confirm width min(400px, 100vw - 32px)", () => {

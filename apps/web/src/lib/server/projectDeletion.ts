@@ -22,13 +22,17 @@ import {
   chapters,
   characterBios,
   creativeMemory,
+  deliveryTimelineItems,
+  deliveryTimelines,
   derivedAssets,
   directorStyles,
+  episodeCharacterBindings,
   episodeOutlines,
   episodeProductionWorkspaces,
   episodeRevisionHeads,
   imageFlows,
   materializeForProvider,
+  mediaAssetVersions,
   mediaCandidates,
   modelBindings,
   novelMemory,
@@ -190,12 +194,13 @@ export function purgeProject(
   );
   const auxiliaryRefs = collectProjectAuxiliaryFileRefs(db, projectId);
 
-  taskCenter.cancelAll(projectId);
   db.transaction((tx) => {
     cancelProjectProductionRuns(tx, projectId);
     purgeProjectProductionRuns(tx, projectId);
     deleteProjectRows(tx, projectId);
   });
+  // 数据提交后才中止内存 worker；数据库失败不能取消仍保留项目的任务。
+  taskCenter.cancelAll(projectId);
 
   const fileResult = deleteLocalFiles(db, [...refs.map((ref) => ref.path), ...auxiliaryRefs]);
   console.info("[project-deletion] purged", {
@@ -285,6 +290,11 @@ function collectProjectAuxiliaryFileRefs(db: MarkArtLandDb, projectId: string): 
  * 反过来会留下悬挂引用。`settings` 里只删该项目的活动会话键，不动全局配置。
  */
 function deleteProjectRows(db: ProjectDeletionDb, projectId: string): void {
+  db.delete(deliveryTimelineItems).where(eq(deliveryTimelineItems.projectId, projectId)).run();
+  db.delete(deliveryTimelines).where(eq(deliveryTimelines.projectId, projectId)).run();
+  db.delete(episodeCharacterBindings)
+    .where(eq(episodeCharacterBindings.projectId, projectId))
+    .run();
   db.delete(videoTrackReferences).where(eq(videoTrackReferences.projectId, projectId)).run();
   db.delete(videoTrackStoryboards).where(eq(videoTrackStoryboards.projectId, projectId)).run();
   db.delete(storyboardAssets).where(eq(storyboardAssets.projectId, projectId)).run();
@@ -345,6 +355,33 @@ function deleteLocalFiles(
   let releasedBytes = 0;
   let deletedFiles = 0;
   const failedFiles: { path: string; reason: string }[] = [];
+  // 项目删除不拥有全局版本的生命周期。版本行由媒体 GC 判断零引用和保留期；
+  // 本入口只收回既没有存活项目引用、也没有版本持有者的旧媒体。
+  const retainedPaths = new Set<string>();
+  try {
+    const retainedRefs = db
+      .select({ path: mediaAssetVersions.dataRef })
+      .from(mediaAssetVersions)
+      .all()
+      .map((row) => row.path);
+    for (const project of db.select({ id: projects.id }).from(projects).all()) {
+      retainedRefs.push(
+        ...collectProjectMediaRefs(db, project.id).map((ref) => ref.path),
+        ...collectProjectAuxiliaryFileRefs(db, project.id),
+      );
+    }
+    for (const ref of retainedRefs) {
+      const inspected = inspectLocalFile(db, ref);
+      if (inspected.fullPath) retainedPaths.add(inspected.fullPath);
+    }
+  } catch {
+    // 无法证明没有持有者时保留文件，并让调用方看到未执行回收的原因。
+    return {
+      releasedBytes: 0,
+      deletedFiles: 0,
+      failedFiles: uniqueStrings(paths).map((path) => ({ path, reason: "reference_check_failed" })),
+    };
+  }
   for (const path of uniqueStrings(paths)) {
     const inspected = inspectLocalFile(db, path);
     if (inspected.remote || !inspected.exists) continue;
@@ -352,6 +389,7 @@ function deleteLocalFiles(
       failedFiles.push({ path, reason: "outside_data_root" });
       continue;
     }
+    if (retainedPaths.has(inspected.fullPath)) continue;
     try {
       rmSync(inspected.fullPath, { force: true });
       releasedBytes += inspected.bytes;

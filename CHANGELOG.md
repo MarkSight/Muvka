@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-10-01
+
+### Fixed
+
+- 修复自定义图片、视频、语音接入的空路径和语音重复 API 前缀；支持编辑路径与鉴权，并区分真实模型测试和未验证状态。（[复盘](docs/fixlog/2026-10-01-media-connections.md)）
+
+## 2026-09-30
+
+### Fixed
+
+- 修复管理员引导/改密预算、跨账号资产与媒体读取、可信生产控制/决策身份，以及允许兄弟域的跨源变更；合法自有和同用户跨项目行为保留。（[认证复盘](docs/fixlog/2026-09-30-audit-auth-bootstrap.md)、[Origin复盘](docs/fixlog/2026-09-30-audit-request-origin.md)）
+- 修复 Agent实际审批、并发准入/失败历史、工具策略、必需提交证据、暂停调用配对与大归档可回查。（[Agent复盘](docs/fixlog/2026-09-30-audit-agent-chain.md)）
+- 修复固定DNS Node传输、临时查询错误、生产与旧视频的回执恢复；永久清理保留所有其他媒体持有者并按外键顺序删除。（[媒体回执](docs/fixlog/2026-09-30-audit-media-production.md)、[清理](docs/fixlog/2026-09-30-audit-project-media-purge.md)）
+- 修复生成响应丢失/刷新重试的稳定意图、晚响应覆盖新稿和晚建会话回执；破坏性确认采用原生模态、安全初焦点及关闭焦点恢复。（[提交意图](docs/fixlog/2026-09-30-audit-ui-generation-replay.md)、[模态](docs/fixlog/2026-09-30-audit-ui-modal.md)）
+- 更新 pnpm10.34.5、sharp0.35.4、Vitest4.1.11及传递补丁，修复Turbo构建模式哈希/透传、发布失败恢复、标签/版本契约及Windows便携包搬移依赖。（[依赖](docs/fixlog/2026-09-30-audit-dependencies.md)、[搬移](docs/fixlog/2026-09-30-audit-auth-portable-relocation.md)）
+- 完成30项发现的27项修复及候选裁决/根级验收；5921测试、两模式构建、零依赖公告、实际Chrome与完整包移位通过。平台/规则进化限制见[修复报告](audit/2026-09-30-full-repo-audit/REPAIR-REPORT.md)。
+
+
 ## 2026-09-26
 
 ### Added

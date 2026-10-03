@@ -148,7 +148,10 @@ describe("agent history persistence contract", () => {
   it("keeps agent project-state mutations behind one action-aware gateway", () => {
     const agent = source("src/lib/server/agent.ts");
 
-    expect(agent).toContain("async write(kind, data, action)");
+    // 事故与真实版本竞争回归：docs/fixlog/2026-09-30-audit-agent-chain.md。
+    // 此处仅守接线形态；agentStoryboardApproval.audit.test.ts 验证实际拒绝与零写入。
+    expect(agent).toContain("async write(kind, data, action, options)");
+    expect(agent).toContain("current?.stateVersion !== options.expectedApprovalVersion");
     expect(agent).toContain("const op = stateAction(action)");
     expect(agent).toContain('case "novels"');
     expect(agent).toContain('case "chapters"');

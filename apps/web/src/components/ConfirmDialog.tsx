@@ -5,14 +5,14 @@
  *
  * 用途：给「会覆盖已有好内容」的重生成/删除类动作守一道门。首次生成不弹确认——调用方对首次运行直接
  * 跳过，只有确认过才继续。
- * 边界：只管一次「是/否」，不承载表单与输入；没有焦点陷阱、自动聚焦与 Esc 关闭，遮罩按钮是取消入口。
- * 需要完整对话语义（焦点锁在弹层内、Esc 关闭、`aria-modal`）的场景要另找 owner。
+ * 边界：只管一次「是/否」，不承载表单与输入；原生dialog负责模态、焦点圈定和关闭后恢复。
  * 状态集合：待决（显示对话框）、提交中（`pending` 置真，所有出口禁用）、无待决（不渲染）。
  * 响应式：弹层宽 `min(400px, calc(100vw - 32px))`，窄屏留 16px 边距。动画：无。
  */
 
 import { useI18n } from "@/lib/i18n/provider";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useModalDialog } from "./useModalDialog";
 
 /** 一次确认的文案与状态；`message` 必填，其余可省。 */
 export interface ConfirmOptions {
@@ -85,7 +85,7 @@ export function useConfirm() {
  * 确认弹层本体：遮罩 + 标题 + 消息 + 取消/确认两个按钮。
  *
  * 取消出口有两个（取消按钮与整屏遮罩按钮），都走 `onCancel`；`pending` 为真时三者都禁用，只留提交
- * 完成后的自然关闭。焦点不锁在弹层内，也没有 Esc 关闭——调用方若需要请自行处理。
+ * 完成后的自然关闭；Escape同样走受pending保护的取消出口。
  */
 export function ConfirmDialog({
   title,
@@ -106,8 +106,29 @@ export function ConfirmDialog({
 }) {
   const { t } = useI18n();
   const actionLabel = confirmLabel ?? t.confirmAction;
+  const titleId = useId();
+  const messageId = useId();
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useModalDialog(
+    true,
+    () => {
+      if (!pending) onCancel();
+    },
+    cancelRef,
+  );
   return (
-    <div className="fixed inset-0 z-modal flex items-center justify-center p-6">
+    <dialog
+      ref={dialogRef}
+      aria-modal="true"
+      aria-labelledby={title ? titleId : undefined}
+      aria-label={title ? undefined : actionLabel}
+      aria-describedby={messageId}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!pending) onCancel();
+      }}
+      className="fixed inset-0 z-modal m-0 flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-transparent p-6 backdrop:bg-transparent"
+    >
       <button
         type="button"
         className="absolute inset-0 h-full w-full bg-[var(--mal-overlay-modal)]"
@@ -120,11 +141,23 @@ export function ConfirmDialog({
         style={{ maxWidth: "min(400px, calc(100vw - 32px))" }}
       >
         <div className="space-y-3">
-          {title && <h2 className="text-18 font-medium text-fg-heading">{title}</h2>}
-          <p className="whitespace-pre-wrap text-14 text-fg-muted">{message}</p>
+          {title && (
+            <h2 id={titleId} className="text-18 font-medium text-fg-heading">
+              {title}
+            </h2>
+          )}
+          <p id={messageId} className="whitespace-pre-wrap text-14 text-fg-muted">
+            {message}
+          </p>
         </div>
         <div className="flex justify-end gap-2">
-          <button type="button" className="btn btn-outline" disabled={pending} onClick={onCancel}>
+          <button
+            ref={cancelRef}
+            type="button"
+            className="btn btn-outline"
+            disabled={pending}
+            onClick={onCancel}
+          >
             {t.cancel}
           </button>
           <button
@@ -137,6 +170,6 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

@@ -14,6 +14,8 @@ import {
 import { serverContext } from "./context";
 
 beforeEach(() => {
+  vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_NAME", "");
+  vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD", "");
   serverContext().db.delete(authSessions).run();
   serverContext().db.delete(users).run();
   serverContext().db.delete(settings).run();
@@ -61,17 +63,32 @@ describe("session cookies", () => {
   });
 });
 
-describe("local account initialization", () => {
-  it("regression: only the designated Mark account is initialized implicitly as admin", () => {
-    const first = loginOrRegister("Mark", "Mark123");
-    expect(first.role).toBe("admin");
+describe("管理员显式初始化", () => {
+  // 复盘：docs/fixlog/2026-09-30-audit-auth-bootstrap.md
+  it("regression: 干净 server 未配置凭据时不创建固定管理员（2026-09-30）", () => {
+    initializeAccounts();
+    expect(serverContext().db.select().from(users).all()).toEqual([]);
+    expect(() => loginOrRegister("Mark", "Mark123")).toThrow("invalid_credentials");
+    expect(serverContext().db.select().from(settings).all()).toEqual([]);
+  });
 
-    expect(() => loginOrRegister("visitor", "strong-password")).toThrow("invalid_credentials");
+  it("显式凭据只初始化一次且不会覆盖已建立的密码", () => {
+    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_NAME", "Operator");
+    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-password-9");
+    initializeAccounts();
+    const first = loginOrRegister("Operator", "bootstrap-password-9");
+    expect(first.role).toBe("admin");
+    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD", "different-password-9");
+    initializeAccounts();
+    expect(loginOrRegister("Operator", "bootstrap-password-9")).toMatchObject({
+      id: first.id,
+      passwordHash: first.passwordHash,
+      role: "admin",
+    });
     expect(serverContext().db.select().from(users).all()).toHaveLength(1);
   });
 
   it("allows an explicit administrator-owned helper to create a non-admin account", () => {
-    loginOrRegister("Mark", "Mark123");
     const user = createUserByAdmin("member", "strong-password");
 
     expect(user.role).toBe("user");
@@ -89,20 +106,51 @@ describe("local account initialization", () => {
     expect(() => registerUser({ name: "short", password: "123" })).toThrow();
     expect(loginOrRegister("alice", "strong-password").id).toBe(first.id);
   });
-  it("promotes existing Mark once while preserving its password and ID", () => {
+  it("regression: 同名普通账号保留角色而不会隐式提权（2026-09-30）", () => {
     const previous = createUserByAdmin("Mark", "existing-password");
     initializeAccounts();
     initializeAccounts();
     expect(loginOrRegister("Mark", "existing-password")).toMatchObject({
       id: previous.id,
-      role: "admin",
+      role: "user",
       passwordHash: previous.passwordHash,
     });
     expect(() => loginOrRegister("Mark", "Mark123")).toThrow("invalid_credentials");
     expect(serverContext().db.select().from(users).all()).toHaveLength(1);
   });
+
+  it("配置的引导名称已属于普通账号时拒绝初始化且不改密码或角色", () => {
+    const previous = createUserByAdmin("Operator", "existing-password");
+    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_NAME", "ＯＰＥＲＡＴＯＲ");
+    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-password-9");
+    expect(() => initializeAccounts()).toThrow("admin_bootstrap_account_exists");
+    expect(serverContext().db.select().from(users).all()).toEqual([previous]);
+    expect(serverContext().db.select().from(settings).all()).toEqual([]);
+  });
+
+  it("已有管理员或旧引导标记均不重建账号", () => {
+    const previous = createUserByAdmin("existing-admin", "existing-password", "admin");
+    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_NAME", "Operator");
+    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-password-9");
+    initializeAccounts();
+    expect(serverContext().db.select().from(users).all()).toEqual([previous]);
+    serverContext().db.delete(users).run();
+    initializeAccounts();
+    expect(serverContext().db.select().from(users).all()).toEqual([]);
+  });
+
+  it("不完整或过短的引导凭据拒绝且没有部分写入", () => {
+    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_NAME", "Operator");
+    expect(() => initializeAccounts()).toThrow("invalid_admin_bootstrap");
+    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD", "short");
+    expect(() => initializeAccounts()).toThrow("invalid_admin_bootstrap");
+    expect(serverContext().db.select().from(users).all()).toEqual([]);
+    expect(serverContext().db.select().from(settings).all()).toEqual([]);
+  });
   it("local edition does not create or accept a new administrator", () => {
     vi.stubEnv("NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT", "local");
+    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_NAME", "Operator");
+    vi.stubEnv("MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD", "bootstrap-password-9");
     initializeAccounts();
     expect(serverContext().db.select().from(users).all()).toEqual([]);
     expect(registerUser({ name: "local", password: "strong-password" }).role).toBe("user");

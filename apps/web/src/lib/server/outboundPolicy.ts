@@ -176,8 +176,14 @@ async function fetchPinnedAddress(
         headers,
         signal: init.signal ?? undefined,
         ...(url.protocol === "https:" ? { servername: url.hostname } : {}),
-        lookup: (_hostname, _options, callback) => {
-          callback(null, pinned.address, pinned.family as 4 | 6);
+        lookup: (_hostname, options, callback) => {
+          // Node 的自动地址族选择要求 all=true 的 lookup 返回地址数组。
+          // 两种契约都只返回已经验证的固定地址，不能再次解析域名。
+          if (options.all) {
+            callback(null, [{ address: pinned.address, family: pinned.family as 4 | 6 }]);
+          } else {
+            callback(null, pinned.address, pinned.family as 4 | 6);
+          }
         },
       },
       (incoming) => {

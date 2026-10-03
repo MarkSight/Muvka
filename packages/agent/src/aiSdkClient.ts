@@ -25,6 +25,7 @@ import {
   streamText,
   tool,
 } from "ai";
+import { LlmExecutionError } from "./llmExecution.js";
 import { agentMessageText } from "./types.js";
 import type {
   AgentMessage,
@@ -573,7 +574,13 @@ function lifecycleErrorCode(error: unknown, aborted?: boolean): string {
 // ── SDK 错误归一化 ──────────────────────────────────────────────────────────────
 
 /** AI SDK 失败的稳定错误码，用于审计与遥测分类。 */
-export type SdkErrorCode = "cancelled" | "timeout" | "unknown_tool" | "provider_error" | "unknown";
+export type SdkErrorCode =
+  | "cancelled"
+  | "timeout"
+  | "unknown_tool"
+  | "provider_error"
+  | "unknown"
+  | "incomplete";
 
 /**
  * 把 SDK 五花八门的错误归一成稳定码，供审计与遥测分类。
@@ -583,6 +590,7 @@ export type SdkErrorCode = "cancelled" | "timeout" | "unknown_tool" | "provider_
  */
 export function normalizeSdkErrorCode(error: unknown, aborted?: boolean): SdkErrorCode {
   if (aborted) return "cancelled";
+  if (error instanceof LlmExecutionError && error.code === "incomplete") return "incomplete";
   if (NoSuchToolError.isInstance(error)) return "unknown_tool";
   if (isAbortError(error)) return "cancelled";
   if (isTimeoutError(error)) return "timeout";
@@ -1266,7 +1274,7 @@ function anthropicThinkingBudget(effort: string): number | null {
 /** 把内部消息映射成 AI SDK 的 ModelMessage，同时剥掉内部标记。 */
 export function toModelMessages(messages: AgentMessage[]): ModelMessage[] {
   const out: ModelMessage[] = [];
-  for (const m of messages) {
+  for (const [index, m] of messages.entries()) {
     if (m.role === "system") continue; // system 单独走 instructions 传
     // 思考内容带签名与加密数据原样回放，供 provider 校验历史一致性。
     const reasoningPart = reasoningPartsForMessage(m);
@@ -1275,12 +1283,24 @@ export function toModelMessages(messages: AgentMessage[]): ModelMessage[] {
     const fileParts = filePartsForMessage(m.files);
 
     if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+      // 兼容旧暂停快照：只有随后已落结果的调用进入 SDK；缺结果的余项保持未执行。
+      const resultIds = new Set<string>();
+      for (
+        let next = index + 1;
+        next < messages.length && messages[next]?.role === "tool";
+        next++
+      ) {
+        const id = messages[next]?.toolCallId;
+        if (id) resultIds.add(id);
+      }
+      const pairedCalls =
+        resultIds.size > 0 ? m.toolCalls.filter((call) => resultIds.has(call.id)) : m.toolCalls;
       out.push({
         role: "assistant",
         content: [
           ...reasoningPart,
           ...contentParts,
-          ...m.toolCalls.map((c) => ({
+          ...pairedCalls.map((c) => ({
             type: "tool-call" as const,
             toolCallId: c.id,
             toolName: c.name,

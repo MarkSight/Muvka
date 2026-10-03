@@ -2430,6 +2430,14 @@ const en = {
   connectionsModelTestOk: "The endpoint lists this model.",
   connectionsModelTestMissing: "The endpoint did not return this model.",
   connectionsModelTestFailed: "Link test failed",
+  connectionsModelTestUnknown:
+    "This service has no free model listing. The model is saved; availability must be checked through generation.",
+  connectionsEndpointHint:
+    "Base URL includes the API prefix (such as /v1 or /api/v3). Paths are appended to it. Keep the space after Bearer or Token.",
+  connectionsAsyncHint:
+    "Use the service's submit and poll paths ({id} is the task ID). This protocol expects a task ID followed by a status/result URL; native video APIs need their matching protocol.",
+  connectionsCodingPlanMedia:
+    "This is a Volcengine Coding Plan address. Media generation needs the corresponding media service URL and authorization; changing the address alone does not grant access.",
   connectionsModelConfirmAdd: "Add",
   connectionsModelSave: "Save",
   connectionsModelAlreadyAdded: "That model is already in this category's list.",
@@ -2867,6 +2875,13 @@ const zh: Dict = {
   connectionsModelTestOk: "接口已返回该模型。",
   connectionsModelTestMissing: "接口未返回该模型。",
   connectionsModelTestFailed: "链接测试失败",
+  connectionsModelTestUnknown: "此服务没有免费的模型列表。模型已保存，是否可用需通过实际生成确认。",
+  connectionsEndpointHint:
+    "Base URL 应包含 API 前缀（如 /v1 或 /api/v3），路径会追加在其后。Bearer 或 Token 末尾的空格请保留。",
+  connectionsAsyncHint:
+    "请按服务文档填写提交和查询路径（{id} 表示任务 ID）。此协议要求先返回任务 ID，再查询状态和结果 URL；厂商视频 API 需选择对应协议。",
+  connectionsCodingPlanMedia:
+    "这是火山 Coding Plan 地址。媒体生成需要对应媒体服务的地址和授权，仅修改地址无法获得媒体权限。",
   connectionsModelConfirmAdd: "添加",
   connectionsModelSave: "保存",
   connectionsModelAlreadyAdded: "该模型已在本分类列表中。",
@@ -7726,6 +7741,14 @@ const ja: Dict = {
   connectionsModelTestOk: "エンドポイントがこのモデルを返しました。",
   connectionsModelTestMissing: "エンドポイントがこのモデルを返しませんでした。",
   connectionsModelTestFailed: "接続テストに失敗しました",
+  connectionsModelTestUnknown:
+    "このサービスには無料のモデル一覧がありません。モデルは保存済みです。利用可否は実際の生成で確認してください。",
+  connectionsEndpointHint:
+    "Base URL には /v1 や /api/v3 などの API プレフィックスを含めます。パスはその後に追加されます。Bearer や Token の末尾の空白を残してください。",
+  connectionsAsyncHint:
+    "サービス仕様に合わせて送信・照会パスを設定してください（{id} はタスク ID）。この方式はタスク ID と状態・結果 URL を使用します。動画 API は対応する方式を選択してください。",
+  connectionsCodingPlanMedia:
+    "これは Volcengine Coding Plan のアドレスです。メディア生成には対応するサービスの URL と権限が必要です。アドレスの変更だけでは権限は得られません。",
   connectionsModelConfirmAdd: "追加",
   connectionsModelSave: "保存",
   connectionsModelAlreadyAdded: "そのモデルはこのカテゴリの一覧に既にあります。",

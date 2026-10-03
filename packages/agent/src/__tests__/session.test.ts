@@ -967,6 +967,8 @@ describe("AgentSession", () => {
     const writes: unknown[] = [];
     const state: ProjectStateAccess = {
       ...fakeState(),
+      // D007: 本 fixture 没有既有分镜，宿主评估首建无破坏。
+      describeWriteApproval: () => ({ required: false, policyVersion: "fixture-first-create" }),
       write: async (kind, data, action) => {
         writes.push({ kind, data, action });
         return { ok: true };
@@ -1549,7 +1551,7 @@ describe("AgentSession", () => {
     });
 
     await expect(session.send("build story skeleton")).rejects.toThrow(
-      "tool_round_limit:main-agent:3",
+      "required_tools_incomplete:main-agent:write_project_state",
     );
   });
 

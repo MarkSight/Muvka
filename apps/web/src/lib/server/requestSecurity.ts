@@ -6,7 +6,7 @@
  * 显式配置 `MARKARTLAND_ALLOWED_HOSTS` 才放宽，而且不能变成默认值——一旦默认放开，这道边界就不成立了。
  * 判据（`validateMutationMetadata`，只对 POST/PUT/PATCH/DELETE 生效）：
  *   1. Host 头（缺失时退回请求 URL）必须是 loopback，否则 403 `invalid_host`；
- *   2. 带 Origin 时必须与请求同源（hostname 为 loopback、端口与协议一致），否则 403 `invalid_origin`；
+ *   2. 带 Origin 时必须与目标 Host 同源（允许的 hostname、端口与协议一致），否则 403 `invalid_origin`；
  *      没有 Origin 却有 `sec-fetch-site` 也拒绝——浏览器跨站请求会带它，缺 Origin 是可疑形态；
  *   3. `content-length` 必须是非负安全整数且不超过 `API_MUTATION_MAX_BYTES`，否则 413 `payload_too_large`；
  *   4. 声明了 body（`content-length > 0` 或有 `transfer-encoding`）时 Content-Type 必须是
@@ -127,6 +127,7 @@ export function validateMutationMetadata(request: Request): RequestSecurityError
     }
     if (
       !isLoopbackHost(parsedOrigin.hostname) ||
+      parsedOrigin.hostname !== parsedHost.hostname ||
       parsedOrigin.port !== requestUrl.port ||
       parsedOrigin.protocol !== requestUrl.protocol
     ) {

@@ -131,6 +131,61 @@ beforeEach(() => {
 });
 
 describe("POST /api/me/providers", () => {
+  // 回归来源：docs/fixlog/2026-10-01-media-connections.md。
+  it.each(["image", "video", "tts"])(
+    "regression: %s 模型测试询问远端且无列表时未验证（2026-10-01）",
+    async (kind) => {
+      const transport =
+        kind === "image" ? "openai_image" : kind === "video" ? "generic_async_job" : "generic_tts";
+      const created = await createProvider({
+        capabilities: [kind],
+        transport,
+        endpoints: {},
+        models: [{ kind, modelName: "media-model" }],
+      });
+      expect(created.status).toBe(201);
+      const providerId = (created.body.provider as { id: string }).id;
+      state.fetchBody = { data: [{ id: "media-model" }] };
+      const request = () =>
+        new Request(
+          `http://localhost/api/me/providers/${providerId}/models?kind=${kind}&verify=media-model`,
+        );
+      const response = await GET_ONE_MODELS(request(), params(providerId));
+      const { probe } = await response.json();
+      expect(probe.ok).toBe(kind === "video" ? null : true);
+      expect(state.fetchCalls).toBe(kind === "video" ? 0 : 1);
+      if (kind !== "video") {
+        state.fetchBody = { data: [] };
+        expect(
+          (await (await GET_ONE_MODELS(request(), params(providerId))).json()).probe,
+        ).toMatchObject({ ok: false, code: "model_probe_not_found" });
+        state.fetchStatus = 401;
+        expect(
+          (await (await GET_ONE_MODELS(request(), params(providerId))).json()).probe.code,
+        ).toBe("model_probe_auth_failed");
+        state.fetchStatus = 404;
+        expect(
+          (await (await GET_ONE_MODELS(request(), params(providerId))).json()).probe.ok,
+        ).toBeNull();
+      }
+      state.userId = "uB";
+      expect((await GET_ONE_MODELS(request(), params(providerId))).status).toBe(404);
+      state.userId = null;
+      expect((await GET_ONE_MODELS(request(), params(providerId))).status).toBe(401);
+    },
+  );
+  it("模型测试拒绝未声明和恶意目标，不发外部请求", async () => {
+    const created = await createProvider();
+    const providerId = (created.body.provider as { id: string }).id;
+    for (const target of ["missing", "%00", "x".repeat(201)]) {
+      const response = await GET_ONE_MODELS(
+        new Request(`http://localhost/api/me/providers/x/models?kind=text&verify=${target}`),
+        params(providerId),
+      );
+      expect(response.status).toBe(400);
+    }
+    expect(state.fetchCalls).toBe(0);
+  });
   it("requires a signed-in user", async () => {
     state.userId = null;
     const response = await POST(

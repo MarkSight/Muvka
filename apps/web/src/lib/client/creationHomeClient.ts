@@ -255,10 +255,13 @@ export async function submitGeneration(input: {
 }
 
 /** C-001：按选定的草稿作用域创建一条未提交的会话；失败抛 `create_thread_failed_<status>`。 */
-export async function createCreationThread(scope: CreationScopeSelection): Promise<{ id: string }> {
+export async function createCreationThread(
+  scope: CreationScopeSelection,
+  requestId?: string,
+): Promise<{ id: string }> {
   const result = await requestJson<{ thread: { id: string } }>("/api/creation/threads", {
     method: "POST",
-    json: { scope },
+    json: { scope, ...(requestId ? { requestId } : {}) },
   });
   if (!result.ok) throw new Error(`create_thread_failed_${result.failure.status}`);
   return { id: result.data.thread.id };

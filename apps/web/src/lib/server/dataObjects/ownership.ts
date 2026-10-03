@@ -119,6 +119,12 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     writeExceptions: [
       purgeException,
       {
+        kind: "maintenance",
+        path: "apps/web/src/lib/server/dataObjects/creationThreadCommands.ts",
+        reason:
+          "Persists immutable creation.thread.request.<authenticated-user/request-hash> idempotency fingerprints and tombstones atomically with thread creation.",
+      },
+      {
         kind: "migration",
         path: "apps/web/src/lib/server/storageMigration.ts",
         reason:

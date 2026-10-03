@@ -15,9 +15,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
 vi.mock("@/lib/server/auth", () => ({ currentUserId: mocks.currentUserId }));
 
-const { createDb, runMigrations, creationScopes, creationThreads, projects, users } = await import(
-  "@markartland/db"
-);
+const { createDb, runMigrations, creationScopes, creationThreads, projects, settings, users } =
+  await import("@markartland/db");
 const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));
 
@@ -90,9 +89,48 @@ beforeEach(() => {
   mocks.currentUserId.mockResolvedValue("usr_1");
   db.delete(creationThreads).run();
   db.delete(creationScopes).run();
+  db.delete(settings).run();
 });
 
 describe("POST /api/creation/threads", () => {
+  // 复盘：docs/fixlog/2026-09-30-audit-auth-thread-idempotency.md
+  it("regression: 同一意图的并发首建和回包丢失重试只产生一条会话（2026-09-30）", async () => {
+    const body = { scope: { kind: "private" }, requestId: "same-intent", title: "我的创作" };
+    const responses = await Promise.all([post(body), post(body)]);
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    const returned = await Promise.all(responses.map((response) => response.json()));
+    expect(returned[0].thread.id).toBe(returned[1].thread.id);
+    expect(await createThread(body)).toBe(returned[0].thread.id);
+    expect(db.select().from(creationThreads).all()).toHaveLength(1);
+  });
+
+  it("regression: 不同创建内容不能复用请求键，删除后重放不新建（2026-09-30）", async () => {
+    const body = { scope: { kind: "project", projectId: "prj_1" }, requestId: "bound-intent" };
+    const id = await createThread(body);
+    const conflict = await post({ ...body, title: "不同标题" });
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({ error: "version_conflict" });
+    await remove(id);
+    expect((await post(body)).status).toBe(404);
+    expect(db.select().from(creationThreads).all()).toHaveLength(1);
+  });
+
+  it("同一请求键按认证用户隔离，客户端不能指定线程身份", async () => {
+    const body = { scope: { kind: "private" }, requestId: "shared-string" };
+    const own = await createThread(body);
+    mocks.currentUserId.mockResolvedValue("usr_2");
+    const other = await createThread(body);
+    expect(other).not.toBe(own);
+    expect(await createThread(body)).toBe(other);
+    expect((await post({ ...body, threadId: own })).status).toBe(400);
+    expect(db.select().from(creationThreads).all()).toHaveLength(2);
+  });
+
+  it("空白或过长请求键作为输入错误拒绝", async () => {
+    for (const requestId of ["", "  ", "x".repeat(129)])
+      expect((await post({ scope: { kind: "private" }, requestId })).status).toBe(400);
+    expect(db.select().from(creationThreads).all()).toHaveLength(0);
+  });
   it("creates a private thread and reuses the single private scope (D-022)", async () => {
     const first = await post({ scope: { kind: "private" } });
     expect(first.status).toBe(200);

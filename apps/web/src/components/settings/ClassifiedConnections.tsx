@@ -33,14 +33,17 @@ import {
   type ConnectionInputAdvice,
   type ConnectionKind,
   PersonalProviderDefinitionInputSchema,
+  type TransportKind,
   buildPersonalProviderDefinition,
   connectionKindsForDefinition,
+  personalProviderEndpointDefaults,
   personalProviderInputs,
   transportsForKinds,
 } from "@markartland/shared";
 import { useIsFetching, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PlugZap, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ConnectionEndpointFields } from "./ConnectionEndpointFields";
 import { ConnectionModels } from "./ConnectionModels";
 import { PersonalConnectionModels } from "./PersonalConnectionModels";
 import {
@@ -54,6 +57,7 @@ import {
   emptyDraft,
   filterConnectionCards,
   parseModelLines,
+  personalDefinitionUpdate,
   transportLabel,
   useConnectionsQuery,
 } from "./apiConnectionsModel";
@@ -418,6 +422,7 @@ function ConnectionCardRow({
             {card.inputs.length > 0 && (
               <ConnectionCredentialsForm
                 card={card}
+                kind={kind}
                 onDirtyChange={setCredentialsDirty}
                 applyRef={applyAdviceRef}
                 trailing={
@@ -588,11 +593,13 @@ function ConnectionCardRow({
  */
 function ConnectionCredentialsForm({
   card,
+  kind,
   trailing,
   onDirtyChange,
   applyRef,
 }: {
   card: ConnectionCard;
+  kind: ConnectionKind;
   /** 渲染在 保存连接 之后——测试连接 / 拉取模型 两个次级动作。 */
   trailing?: React.ReactNode;
   /**
@@ -616,11 +623,15 @@ function ConnectionCredentialsForm({
       editableInputs.map((input) => [input.key, card.inputValues[input.key] ?? ""]),
     );
   const [values, setValues] = useState<Record<string, string>>(savedValues);
+  const [endpoints, setEndpoints] = useState(card.endpoints);
+  const [savedEndpoints, setSavedEndpoints] = useState(card.endpoints);
+  const endpointsDirty =
+    card.origin === "personal" && JSON.stringify(endpoints) !== JSON.stringify(savedEndpoints);
 
   const saved = savedValues();
-  const dirty = editableInputs.some(
-    (input) => (values[input.key] ?? "") !== (saved[input.key] ?? ""),
-  );
+  const dirty =
+    endpointsDirty ||
+    editableInputs.some((input) => (values[input.key] ?? "") !== (saved[input.key] ?? ""));
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
@@ -642,8 +653,16 @@ function ConnectionCredentialsForm({
   }, [applyRef, editableInputs]);
 
   const save = useMutation({
-    mutationFn: (inputValues: Record<string, string>) =>
-      api(`${apiBase}/${card.id}`, { method: "PUT", json: { inputValues } }),
+    mutationFn: (inputValues: Record<string, string>) => {
+      const definitionUpdate = endpointsDirty
+        ? personalDefinitionUpdate({ ...card, endpoints }, card.declaredModels)
+        : null;
+      if (endpointsDirty && !definitionUpdate) throw new Error("invalid_input");
+      return api(`${apiBase}/${card.id}`, {
+        method: "PUT",
+        json: { inputValues, ...definitionUpdate },
+      });
+    },
     onSuccess: (data) => {
       // 用服务端返回的新掩码重置本地表单：否则刚输入的明文与新掩码恒不相等，
       // dirty 永远卡 true，把「测试连接」永久禁用（2026-09-26 全仓审查）；
@@ -652,6 +671,7 @@ function ConnectionCredentialsForm({
         data as { config?: { inputValues?: Record<string, string> } | null } | undefined
       )?.config?.inputValues;
       if (masked) setValues({ ...savedValues(), ...masked });
+      setSavedEndpoints(endpoints);
       queryClient.invalidateQueries({ queryKey: ["connections-classified", "user"] });
       queryClient.invalidateQueries({ queryKey: ["me-catalog"] });
       queryClient.invalidateQueries({ queryKey: ["connections"] });
@@ -690,6 +710,17 @@ function ConnectionCredentialsForm({
           );
         })}
       </div>
+
+      {card.origin === "personal" && (
+        <ConnectionEndpointFields
+          transport={card.transport}
+          endpoints={endpoints}
+          onChange={setEndpoints}
+          baseUrl={values.baseUrl ?? ""}
+          kind={kind}
+          disabled={save.isPending}
+        />
+      )}
 
       {/* 主动作行：保存连接 是主按钮，测试连接 / 拉取模型 作为次级动作并排，结论挂在右侧。 */}
       <div className="flex flex-wrap items-center gap-2">
@@ -751,6 +782,9 @@ function AddConnectionDrawer({
   const [error, setError] = useState<string | null>(null);
   const firstTransport = transportsForKinds([kind])[0] ?? "";
   const [draft, setDraft] = useState(() => emptyDraft(kind, firstTransport));
+  const [endpoints, setEndpoints] = useState(() =>
+    personalProviderEndpointDefaults(firstTransport as TransportKind, kind),
+  );
   // 每个模型一个单行输入框；空行在保存时丢弃。初始正好一行，添加模型 再追加一行。
   // 行 key 用自增 id 而不是下标，输入时 key 不随内容变化，输入框不会被重挂。
   const [modelRows, setModelRows] = useState<{ id: number; value: string }[]>([
@@ -817,7 +851,7 @@ function AddConnectionDrawer({
       description: "",
       capabilities: draft.capabilities,
       transport: draft.transport,
-      endpoints: {},
+      endpoints,
       inputs: [],
       models,
     });
@@ -876,7 +910,12 @@ function AddConnectionDrawer({
             <select
               className="input w-full"
               value={draft.transport}
-              onChange={(event) => setDraft({ ...draft, transport: event.target.value })}
+              onChange={(event) => {
+                setDraft({ ...draft, transport: event.target.value });
+                setEndpoints(
+                  personalProviderEndpointDefaults(event.target.value as TransportKind, kind),
+                );
+              }}
             >
               {[...new Set(transportsForKinds([kind]))].map((transport) => (
                 <option key={transport} value={transport}>
@@ -908,6 +947,15 @@ function AddConnectionDrawer({
               />
             </label>
           ))}
+
+          <ConnectionEndpointFields
+            transport={draft.transport}
+            endpoints={endpoints}
+            onChange={setEndpoints}
+            baseUrl={draft.baseUrl}
+            kind={kind}
+            disabled={save.isPending}
+          />
 
           {/* 每个模型一个单行输入框，添加模型 在分节右上角追加空行；空行保存时丢弃。 */}
           <div className="space-y-1">
@@ -964,7 +1012,10 @@ function AddConnectionDrawer({
                 if (draft.baseUrl.trim().length === 0) {
                   missing.push(t.connectionsDraftReason_base_url_required);
                 }
-                if (draft.apiKey.trim().length === 0) {
+                if (
+                  !["comfyui", "generic_tts"].includes(draft.transport) &&
+                  draft.apiKey.trim().length === 0
+                ) {
                   missing.push(t.connectionsDraftReason_api_key_required);
                 }
                 if (models.length === 0) {

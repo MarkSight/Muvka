@@ -14,13 +14,16 @@ import {
   buildPersonalProviderDefinition,
   conflictingPersonalModelRefs,
   connectionKindsForDefinition,
+  isCodingPlanMediaUrl,
   looksLikeUrl,
+  personalProviderEndpointDefaults,
   personalProviderInputs,
   suggestBaseUrlFromFullEndpoint,
   transportAllowsKind,
   validatePersonalProviderClearKeys,
   validatePersonalProviderDefinition,
   validatePersonalProviderInputValues,
+  withPersonalProviderEndpointDefaults,
 } from "../providerConnections.js";
 
 /**
@@ -43,6 +46,115 @@ const textOnly = {
   inputs: [],
   models: [{ kind: "text" as const, modelName: "my-text-model", name: "My text model" }],
 };
+
+// 回归来源：docs/fixlog/2026-10-01-media-connections.md。
+describe("regression: 媒体接入路径和鉴权缺失（2026-10-01）", () => {
+  it("未登记模型的视频草稿仍使用视频端点", () => {
+    const def = buildPersonalProviderDefinition(
+      PersonalProviderDefinitionInputSchema.parse({
+        name: "视频草稿",
+        capabilities: ["video"],
+        transport: "generic_async_job",
+        models: [],
+      }),
+      "personal_draft",
+    );
+    expect(def.endpoints.submitPath).toBe("/videos/generations");
+  });
+  it.each([
+    ["image", "openai_image", "/images/generations", ""],
+    ["tts", "generic_tts", "/audio/speech", ""],
+    ["video", "generic_async_job", "/videos/generations", "/videos/tasks/{id}"],
+    ["image", "generic_async_job", "/images/generations", "/images/tasks/{id}"],
+    ["video", "comfyui", "/prompt", "/history/{id}"],
+  ] as const)("%s/%s 的空配置得到完整媒体路径", (kind, transport, submitPath, pollPath) => {
+    const def = buildPersonalProviderDefinition(
+      PersonalProviderDefinitionInputSchema.parse({
+        name: "服务",
+        capabilities: [kind],
+        transport,
+        models: [{ kind, modelName: "media-1" }],
+      }),
+      "personal_media",
+    );
+    expect(def.endpoints).toMatchObject({ submitPath, pollPath });
+  });
+  it("显式路径和鉴权覆盖在规范化后原样保留", () => {
+    const def = buildPersonalProviderDefinition(
+      PersonalProviderDefinitionInputSchema.parse({
+        name: "服务",
+        capabilities: ["video"],
+        transport: "generic_async_job",
+        endpoints: {
+          submitPath: "/jobs",
+          pollPath: "/jobs/{id}",
+          authHeader: "x-key",
+          authPrefix: "",
+        },
+        models: [{ kind: "video", modelName: "v" }],
+      }),
+      "personal_media",
+    );
+    expect(def.endpoints).toMatchObject({
+      submitPath: "/jobs",
+      pollPath: "/jobs/{id}",
+      authHeader: "x-key",
+      authPrefix: "",
+    });
+    expect(withPersonalProviderEndpointDefaults(def)).toEqual(def);
+  });
+  it("Vidu 缺省使用 Token，显式自定义前缀保持有效", () => {
+    const input = PersonalProviderDefinitionInputSchema.parse({
+      name: "服务",
+      capabilities: ["video"],
+      transport: "vidu_video",
+      models: [{ kind: "video", modelName: "v" }],
+    });
+    expect(buildPersonalProviderDefinition(input, "personal_v").endpoints.authPrefix).toBe(
+      "Token ",
+    );
+    expect(
+      buildPersonalProviderDefinition(
+        { ...input, endpoints: { ...input.endpoints, authPrefix: "Custom " } },
+        "personal_v",
+      ).endpoints.authPrefix,
+    ).toBe("Custom ");
+  });
+  it("同一连接的模型覆盖拥有各自的媒体路径", () => {
+    const def = buildPersonalProviderDefinition(
+      PersonalProviderDefinitionInputSchema.parse({
+        name: "多模态",
+        capabilities: ["text", "image", "video", "tts"],
+        transport: "openai_compatible",
+        models: [
+          { kind: "text", modelName: "t" },
+          { kind: "image", modelName: "i", transport: "openai_image" },
+          { kind: "video", modelName: "v", transport: "generic_async_job" },
+          { kind: "tts", modelName: "s", transport: "generic_tts" },
+        ],
+      }),
+      "personal_mix",
+    );
+    expect(def.endpoints.submitPath).toBe("");
+    expect(def.models.slice(1).map((model) => model.endpoints?.submitPath)).toEqual([
+      "/images/generations",
+      "/videos/generations",
+      "/audio/speech",
+    ]);
+    expect(personalProviderEndpointDefaults("generic_async_job", "video").pollPath).toContain(
+      "{id}",
+    );
+  });
+  it("只提示真实 Coding Plan 媒体地址，保留文字和其他主机", () => {
+    expect(isCodingPlanMediaUrl("https://ark.cn-beijing.volces.com/api/coding/v3", "image")).toBe(
+      true,
+    );
+    expect(isCodingPlanMediaUrl("https://ark.cn-beijing.volces.com/api/coding/v3", "text")).toBe(
+      false,
+    );
+    expect(isCodingPlanMediaUrl("https://custom.test/api/coding/v3", "video")).toBe(false);
+  });
+});
 
 describe("connection category contract", () => {
   it("uses the four stable keys and keeps ModelKind in step", () => {

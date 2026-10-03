@@ -5,7 +5,7 @@
  * 边界：本模块只回答「当前是谁」；权限判定在 `adminGuard.ts`（系统管理员）与 `guard.ts`（项目归属）。
  * 不变量：
  *   1. 会话 token 只在签发时返回明文，库里只存 sha256；密码用 scrypt，存 `salt:hash` 形式。
- *   2. `initializeAccounts` 在 settings 里登记后只引导一次，绝不覆盖已有密码。
+ *   2. 管理员只以显式配置引导一次；已有角色、密码与旧引导标记保持不变。
  *   3. local/trial 发行不引导默认管理员，也拒绝创建 admin 角色。
  * 性能/时序：`resolveSessionToken` 每个请求都跑；`lastSeenAt` 每小时最多写一次。
  */
@@ -92,11 +92,12 @@ function matchingAccounts(name: string) {
     .filter((user) => normalizedAccountName(user.name) === key);
 }
 /**
- * 首次引导服务端管理员，整个引导在一个 immediate 事务里；local/trial 发行直接返回。
+ * 以显式环境凭据首次引导服务端管理员；local/trial 发行直接返回。
  *
  * settings 里的 `accounts.bootstrap.server.v1` 是「只引导一次」的标记：标记已存在就什么都不做，
- * 所以后续启动不会把用户改过的密码重置回初始值。已有 Mark 只提升角色、保留 ID/密码/项目；
- * 同名账号多于一个时抛 `ambiguous_account_name`，不猜是哪一个。
+ * 所以后续启动不会改写角色或密码。没有标记但已有管理员时只补标记。
+ * 空白配置不初始化；只有同时提供 MARKARTLAND_BOOTSTRAP_ADMIN_NAME/PASSWORD 才创建管理员。
+ * 配置不完整/无效或归一名称已被占用时拒绝，绝不把普通账号提升为管理员，也不记录明文凭据。
  */
 export function initializeAccounts() {
   const { db } = serverContext();
@@ -105,21 +106,27 @@ export function initializeAccounts() {
     .transaction(() => {
       const key = "accounts.bootstrap.server.v1";
       if (db.select().from(settings).where(eq(settings.key, key)).get()) return;
-      const existing = matchingAccounts("Mark");
-      if (existing.length > 1) throw new Error("ambiguous_account_name");
-      if (existing[0])
-        db.update(users).set({ role: "admin" }).where(eq(users.id, existing[0].id)).run();
-      else
-        db.insert(users)
-          .values({
-            id: newId("usr"),
-            name: "Mark",
-            passwordHash: hashPassword("Mark123"),
-            role: "admin",
-            locale: "zh",
-            createdAt: now(),
-          })
-          .run();
+      if (db.select({ id: users.id }).from(users).where(eq(users.role, "admin")).get()) {
+        db.insert(settings).values({ key, value: "initialized" }).run();
+        return;
+      }
+      const name = process.env.MARKARTLAND_BOOTSTRAP_ADMIN_NAME ?? "";
+      const password = process.env.MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD ?? "";
+      if (!name && !password) return;
+      const input = registrationBody.safeParse({ name, password });
+      if (!input.success) throw new Error("invalid_admin_bootstrap");
+      if (matchingAccounts(input.data.name).length)
+        throw new Error("admin_bootstrap_account_exists");
+      db.insert(users)
+        .values({
+          id: newId("usr"),
+          name: input.data.name,
+          passwordHash: hashPassword(input.data.password),
+          role: "admin",
+          locale: "zh",
+          createdAt: now(),
+        })
+        .run();
       db.insert(settings).values({ key, value: "initialized" }).run();
     })
     .immediate();
