@@ -17,26 +17,26 @@
  *   2. 空草稿（提示词为空且无参考）是卡片的静止态，任何状态下都不渲染错误文案，由 placeholder 暗示；
  *   3. 20260925 反馈「红框内容不能出现」：冲突与草稿问题只描边 chip、不给修复按钮，内联提示框与待移除
  *      面板都不再渲染——不可用角色的参考由各自缩略图上的 X 移除。
- * 状态集合：没有 loading 态，可用性全由投影决定。`capability` 为 null 时走兜底（模型触发器显示
- * `t.generationComposerModelEmpty`，规格弹层只列当前值）；`submitPending` 时提交按钮转 `aria-disabled`；
+ * 状态集合：没有 loading 态，可用性全由投影决定。`capability` 为 null 时走通用首屏规格（模型触发器显示
+ * `t.generationComposerModelEmpty`，profile 到达后按能力过滤）；`submitPending` 时提交按钮转 `aria-disabled`；
  * `submitError` 为 `failed` / `idempotency` 时渲染 `role="alert"` 行内提示；草稿问题或冲突非空时提交
  * 不可用，但按钮仍可聚焦、可朗读（D-010）。
  * 响应式：组件自身不带断点；`creationHome.css` 的 768/1024/1440 与 <768 断点只调整外层 shell（栏位、
- * 内边距、抽屉），输入卡在这些档位下结构一致，工具条超宽时在 `generation-composer-chips` 里横向滚动。
+ * 内边距、抽屉），输入卡结构一致，工具条在可用宽度不足时换行。
  * 动画：只用 CSS 的 `transform`/`opacity`（提交按钮的 hover/active），`prefers-reduced-motion: reduce`
  * 下由 `creationHome.css` 关掉；组件没有 JS 动画。
  */
 
 import { mediaVersionUrl } from "@/lib/client/creationHomeClient";
-import type { CreationModelCatalogEntry } from "@/lib/creationModelCatalog";
+import type { CreationModelCatalogEntry, ResolutionTierNote } from "@/lib/creationModelCatalog";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import type {
   GenerationCapabilityConflict,
+  GenerationInputRole,
   GenerationRecipe,
   GenerationRecipeInput,
 } from "@markartland/shared";
-import { calculateVideoDimensions } from "@markartland/shared";
 import {
   ArrowUp,
   AtSign,
@@ -44,22 +44,39 @@ import {
   ChevronDown,
   Film,
   Image as ImageIcon,
-  Link2,
   Music,
   Plus,
   SlidersHorizontal,
+  Sparkles,
   Video as VideoIcon,
+  X,
 } from "lucide-react";
 import { type ChangeEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { formatMediaExtent, formatVersionDate } from "../home/mediaVersionFormat";
-import { ReferenceTray, inputMediaKind, referenceDeckStyle, referenceRoleLabel } from "./ReferenceTray";
+import { ComposerReferenceStage } from "./ComposerReferenceStage";
+import {
+  ReferenceTray,
+  inputMediaKind,
+  referenceDeckStyle,
+  referenceRoleLabel,
+} from "./ReferenceTray";
+import {
+  type VideoComposerRoute,
+  acceptForKinds,
+  applyVideoComposerRoute,
+  referenceSlotPlan,
+  videoComposerRouteAvailable,
+  videoComposerRouteOf,
+} from "./creationCatalogModel";
 import {
   type AudioControlState,
   type ComposerConflictField,
   type ComposerModelFamilyOption,
   type ComposerModelOption,
   type ComposerReferenceOption,
+  FALLBACK_CREATION_ASPECT_OPTIONS,
+  FALLBACK_CREATION_RESOLUTION_OPTIONS,
   type UiCapabilityProjection,
   type UiModeCapability,
   VALIDATION_DEBOUNCE_MS,
@@ -68,6 +85,7 @@ import {
   composerModelFamilyLabel,
   composerSpecTriggerLabel,
   conflictFieldKeys,
+  conflictedReferenceKeys,
   countChoicesFor,
   draftFamilyOptions,
   durationOptionsFor,
@@ -75,6 +93,7 @@ import {
   localCapabilityConflicts,
   mergeComposerConflicts,
   modelOptionsForModality,
+  moveReferenceInput,
   newGenerationRequestId,
   optionsWithCurrent,
   ratioIconBoxSize,
@@ -116,7 +135,7 @@ export interface GenerationComposerProps {
    * F-015：按 scope 的上传通道，归父级所有（shell 带着草稿 scope POST
    * `/api/creation/assets/upload`）。没有它时上传入口整块不渲染——不可用的能力宁可不显示，也不做假的。
    */
-  onUpload?: (files: FileList | null) => void;
+  onUpload?: (files: FileList | null, slotRole?: GenerationInputRole) => void;
   /** 父级的上传进行中——等待期间禁用选择器。 */
   uploadPending?: boolean;
   /**
@@ -139,6 +158,8 @@ export interface GenerationComposerProps {
    * 并让输出规格随族收敛。
    */
   onSelectModelFamily?: (familyId: string) => void;
+  /** 视频参考路线选择；由父级按模型目录应用 profile 和输入角色映射。 */
+  onSelectVideoRoute?: (route: VideoComposerRoute) => void;
   /**
    * 父级持有的库素材（`GET /api/creation/assets` 分页），由工具条的 @ 菜单提供；缺失时菜单里只有空态
    * 提示，按钮仍在。
@@ -147,6 +168,34 @@ export interface GenerationComposerProps {
   /** 把一个库素材加成草稿参考；角色推断留在父级。 */
   onAddReference?: (asset: ComposerReferenceOption) => void;
 }
+
+function videoComposerRouteLabel(route: VideoComposerRoute, t: Dict): string {
+  switch (route) {
+    case "text":
+      return t.generationComposerModeVideoText;
+    case "omni_reference":
+      return t.generationComposerModeReference;
+    case "first_last":
+      return t.generationComposerModeFirstLast;
+    case "smart_multi_frame":
+      return t.generationComposerModeSmartMultiFrame;
+    case "first":
+      return t.generationComposerModeFirst;
+    case "last":
+      return t.generationComposerModeLast;
+    case "edit":
+      return t.generationComposerModeEdit;
+    case "extend":
+      return t.generationComposerModeExtend;
+  }
+}
+
+const VIDEO_COMPOSER_ROUTES: readonly VideoComposerRoute[] = [
+  "text",
+  "omni_reference",
+  "first_last",
+  "smart_multi_frame",
+];
 
 interface ComposerChipSelectProps {
   ariaLabel: string;
@@ -171,7 +220,17 @@ function resolutionOptionLabel(resolution: string, t: Dict): string {
   if (quality === "standard") return `${t.generationComposerResolutionStandard} ${resolution}`;
   if (quality === "hd") return `${t.generationComposerResolutionHd} ${resolution}`;
   if (quality === "uhd") return `${t.generationComposerResolutionUhd} ${resolution}`;
-  return resolution;
+  return resolution.toUpperCase();
+}
+
+function resolutionTierNoteLabel(note: ResolutionTierNote, t: Dict): string {
+  const labels: Record<ResolutionTierNote, string> = {
+    draft: t.generationComposerTierDraft,
+    native: t.generationComposerTierNative,
+    hd: t.generationComposerTierHd,
+    upscaled: t.generationComposerTierUpscaled,
+  };
+  return labels[note];
 }
 
 /**
@@ -260,11 +319,12 @@ function ComposerUploadBox({
 
 /**
  * 20260925 工具栏重设计：触发器 + 弹层的公共实现。触发器是带 `aria-expanded` 的真实 button；弹层在
- * 外部 pointerdown、Escape（焦点回到触发器）以及选中一项之后关闭。选项由调用方通过 children 回调渲染成
+ * 外部 pointerdown、Escape（焦点回到触发器）或调用方 close 回调后关闭。单选菜单选后关闭，规格面板连续调整。
+ * 选项由调用方通过 children 回调渲染成
  * 真实 button（D-010）。
  *
- * 弹层用 portal 挂到 `document.body` 并带 fixed 坐标：chip 的滚动容器是 `overflow-x: auto`，留在文档流里
- * 会被裁掉（高级面板同样因为这点放在该容器外）。坐标会夹回视口，宽面板与贴底的 composer 都不越界。
+ * 弹层用 portal 挂到 `document.body` 并带 fixed 坐标，避免被工作区滚动容器裁掉。
+ * 坐标会夹回视口，宽面板与贴底的 composer 都不越界。
  */
 function ComposerMenu(props: {
   /** 稳定的 data 钩子，同时是被冲突描边的 chip 名（`data-chip`）。 */
@@ -346,7 +406,7 @@ function ComposerMenu(props: {
         data-composer-trigger={props.id}
         data-chip={props.id}
         data-conflict={props.conflict ? "true" : undefined}
-        aria-haspopup="listbox"
+        aria-haspopup={props.listbox === false ? "dialog" : "listbox"}
         aria-expanded={open}
         aria-label={props.ariaLabel}
         title={props.ariaLabel}
@@ -361,12 +421,15 @@ function ComposerMenu(props: {
             ref={popoverRef}
             className={`generation-composer-menu popover${props.popoverClassName ? ` ${props.popoverClassName}` : ""}`}
             style={{ top: pos.top, left: pos.left }}
-            role={props.listbox === false ? undefined : "listbox"}
+            role={props.listbox === false ? "dialog" : "listbox"}
             aria-label={props.ariaLabel}
             tabIndex={-1}
             data-composer-menu={props.id}
           >
-            {props.children(() => setOpen(false))}
+            {props.children(() => {
+              setOpen(false);
+              triggerRef.current?.focus();
+            })}
           </div>,
           document.body,
         )}
@@ -443,7 +506,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
   );
 
   // 20260925 工具栏重设计：模型下拉列父级目录里本模态的条目；规格下拉把画幅/分辨率/张数/时长收进一个
-  // 弹层（参考图3 的工具条）。这些字段任一出冲突都描边规格触发器，而不是已经不存在的 chip。
+  // 弹层。时长另外提供一级 chip，冲突同时描边时长 chip 与规格触发器。
   const catalogOptions = useMemo(
     () => modelOptionsForModality(props.modelOptions ?? [], recipe.modality),
     [props.modelOptions, recipe.modality],
@@ -456,6 +519,17 @@ export function GenerationComposer(props: GenerationComposerProps) {
     () => selectedDraftFamily(recipe, props.catalogFamilies ?? [], catalogFamilies),
     [recipe, props.catalogFamilies, catalogFamilies],
   );
+  function catalogEntryForFamily(family: ComposerModelFamilyOption) {
+    const entries = (props.catalogFamilies ?? []).filter(
+      (entry) => entry.familyId === family.id && entry.capability.modality === recipe.modality,
+    );
+    return (
+      entries.find((entry) => entry.capability.profileRef === capability?.profileRef) ??
+      entries.find((entry) => entry.capability.modes.some((mode) => mode.mode === recipe.mode)) ??
+      entries[0]
+    );
+  }
+  const activeCatalogFamily = activeFamily ? catalogEntryForFamily(activeFamily) : undefined;
   // 规格弹层只有一个触发器，多项冲突时按下面的固定顺序取第一个命中的字段描边（顺序即优先级）。
   const specConflictField = useMemo<ComposerConflictField | null>(() => {
     for (const field of ["aspect", "resolution", "duration", "count"] as const) {
@@ -468,6 +542,9 @@ export function GenerationComposer(props: GenerationComposerProps) {
   // （340px，creationHome.css）为止，更长就在框内滚动。每次渲染后重新量高，任何草稿变化
   //（含 hydration）都能调整到正确高度。
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
+  const firstLastUploadRef = useRef<HTMLInputElement | null>(null);
+  const smartMultiUploadRef = useRef<HTMLInputElement | null>(null);
+  const pendingFrameRoleRef = useRef<GenerationInputRole | null>(null);
   useEffect(() => {
     const element = promptRef.current;
     if (!element) return;
@@ -485,6 +562,12 @@ export function GenerationComposer(props: GenerationComposerProps) {
   }, [recipe, onValidateRequest]);
 
   const video = recipe.modality === "video" ? recipe.output.video : null;
+  const durationChoices = video
+    ? optionsWithCurrent(
+        modeCapability ? durationOptionsFor(modeCapability, video.resolution).map(String) : [],
+        String(video.durationSec),
+      )
+    : [];
   const image = recipe.modality === "image" ? recipe.output.image : null;
   const audio: AudioControlState | null = video
     ? audioControlState(
@@ -492,6 +575,46 @@ export function GenerationComposer(props: GenerationComposerProps) {
         video.audioIntent,
       )
     : null;
+  const videoRoute = videoComposerRouteOf(recipe);
+  const isFirstLastVideo = video !== null && recipe.mode === "first_last";
+  const isSmartMultiFrame =
+    video !== null &&
+    recipe.mode === "reference" &&
+    recipe.controls.videoReferenceStrategy === "smart_multi_frame";
+  const catalogRoutesKnown = (props.catalogFamilies?.length ?? 0) > 0;
+  const currentLegacyRoute = ["first", "last", "edit", "extend"].includes(recipe.mode)
+    ? ([recipe.mode] as VideoComposerRoute[])
+    : [];
+  const videoRouteOptions = [...VIDEO_COMPOSER_ROUTES, ...currentLegacyRoute].filter(
+    (route) =>
+      route === videoRoute ||
+      !catalogRoutesKnown ||
+      videoComposerRouteAvailable(props.catalogFamilies ?? [], route),
+  );
+  const capabilityReferencePlan = referenceSlotPlan(modeCapability);
+  const frameStagePlan = {
+    frames: ["first_frame", "last_frame"] as GenerationInputRole[],
+    pool: { kinds: [] as ("image" | "video" | "audio")[], max: 0 },
+  };
+  const smartImageMax = modeCapability
+    ? Math.min(
+        modeCapability.maxMixedInputs,
+        modeCapability.inputRoles.find((input) => input.role === "reference_image")?.max ?? 0,
+      )
+    : 10;
+  const smartMultiStagePlan = {
+    frames: [],
+    pool: { kinds: ["image"] as ("image" | "video" | "audio")[], max: smartImageMax },
+  };
+  const referenceStagePlan = isFirstLastVideo
+    ? frameStagePlan
+    : isSmartMultiFrame
+      ? smartMultiStagePlan
+      : capabilityReferencePlan;
+  const stageConflictKeys = useMemo(
+    () => new Set(conflictedReferenceKeys(recipe, conflicts)),
+    [recipe, conflicts],
+  );
 
   /** 冲突否掉的规格 chip 描边（D-009 的字段映射）。 */
   function chipConflict(field: ComposerConflictField): string | undefined {
@@ -598,23 +721,98 @@ export function GenerationComposer(props: GenerationComposerProps) {
       <div className="generation-composer-body" data-composer-body="true">
         {/* 附件列带牌堆几何变量（见 `referenceDeckStyle`），上传 chip 才能跟着牌堆展开；列宽是
             `creationHome.css` 里冻结的 gutter——牌堆在预留空间内生长，加参考不会推动右侧提示词。 */}
-        <div className="generation-composer-attachments" style={referenceDeckStyle(recipe.inputs)}>
-          {/* D-002 #2：参考缩略图——标签、角色、显式移除（T-E06-F06-036 抽到 `ReferenceTray`）。 */}
-          <ReferenceTray
-            inputs={recipe.inputs}
-            onRemove={(key) =>
-              props.onRecipeChange(
-                withRecipeInputs(recipe, removeReferenceInputs(recipe.inputs, [key])),
-              )
-            }
-          />
-          {props.onUpload && (
-            <ComposerUploadBox
-              onUpload={props.onUpload}
-              pending={props.uploadPending}
-              caption={recipe.modality === "video" ? t.generationComposerUploadBoxHint : null}
-              compact={recipe.inputs.length > 0}
-            />
+        <div
+          className="generation-composer-attachments"
+          data-reference-stage={
+            isFirstLastVideo ? "first-last" : isSmartMultiFrame ? "smart-multi-frame" : undefined
+          }
+          style={referenceDeckStyle(recipe.inputs)}
+        >
+          {isFirstLastVideo || isSmartMultiFrame ? (
+            <>
+              <ComposerReferenceStage
+                inputs={recipe.inputs}
+                plan={referenceStagePlan}
+                variant={isFirstLastVideo ? "first-last" : "smart-multi-frame"}
+                conflictKeys={stageConflictKeys}
+                uploadPending={props.uploadPending}
+                onPick={
+                  props.onUpload
+                    ? (role) => {
+                        if (role) {
+                          pendingFrameRoleRef.current = role;
+                          firstLastUploadRef.current?.click();
+                        } else {
+                          smartMultiUploadRef.current?.click();
+                        }
+                      }
+                    : undefined
+                }
+                onRemove={(key) =>
+                  props.onRecipeChange(
+                    withRecipeInputs(recipe, removeReferenceInputs(recipe.inputs, [key])),
+                  )
+                }
+                onMove={(ordinal, delta) =>
+                  props.onRecipeChange(
+                    withRecipeInputs(recipe, moveReferenceInput(recipe.inputs, ordinal, delta)),
+                  )
+                }
+              />
+              {isSmartMultiFrame && (
+                <p className="gc-stage-hint">{t.generationComposerSmartMultiFrameHint}</p>
+              )}
+              {props.onUpload && isFirstLastVideo && (
+                <input
+                  ref={firstLastUploadRef}
+                  type="file"
+                  accept={acceptForKinds(["image"])}
+                  className="sr-only"
+                  tabIndex={-1}
+                  aria-label={t.generationComposerUploadBoxHint}
+                  onChange={(event) => {
+                    props.onUpload?.(event.target.files, pendingFrameRoleRef.current ?? undefined);
+                    pendingFrameRoleRef.current = null;
+                    event.target.value = "";
+                  }}
+                />
+              )}
+              {props.onUpload && isSmartMultiFrame && (
+                <input
+                  ref={smartMultiUploadRef}
+                  type="file"
+                  multiple
+                  accept={acceptForKinds(["image"])}
+                  className="sr-only"
+                  tabIndex={-1}
+                  aria-label={t.generationComposerPoolAdd}
+                  onChange={(event) => {
+                    props.onUpload?.(event.target.files);
+                    event.target.value = "";
+                  }}
+                />
+              )}
+            </>
+          ) : (
+            <>
+              {/* D-002 #2：参考缩略图——标签、角色、显式移除。 */}
+              <ReferenceTray
+                inputs={recipe.inputs}
+                onRemove={(key) =>
+                  props.onRecipeChange(
+                    withRecipeInputs(recipe, removeReferenceInputs(recipe.inputs, [key])),
+                  )
+                }
+              />
+              {props.onUpload && (
+                <ComposerUploadBox
+                  onUpload={props.onUpload}
+                  pending={props.uploadPending}
+                  caption={recipe.modality === "video" ? t.generationComposerUploadBoxHint : null}
+                  compact={recipe.inputs.length > 0}
+                />
+              )}
+            </>
           )}
         </div>
 
@@ -754,6 +952,45 @@ export function GenerationComposer(props: GenerationComposerProps) {
             )}
           </ComposerMenu>
 
+          {recipe.modality === "video" && (
+            <ComposerMenu
+              id="mode"
+              ariaLabel={t.generationComposerModeLabel}
+              popoverClassName="generation-composer-mode-menu"
+              trigger={
+                <>
+                  <Sparkles size={16} aria-hidden="true" />
+                  <span>{videoComposerRouteLabel(videoRoute, t)}</span>
+                  <ChevronDown size={14} aria-hidden="true" />
+                </>
+              }
+            >
+              {(close) => (
+                <>
+                  {videoRouteOptions.map((route) => (
+                    <ComposerMenuOption
+                      key={route}
+                      selected={route === videoRoute}
+                      onSelect={() => {
+                        close();
+                        if (props.onSelectVideoRoute) {
+                          props.onSelectVideoRoute(route);
+                        } else {
+                          props.onRecipeChange(
+                            applyVideoComposerRoute(props.catalogFamilies ?? [], recipe, route),
+                          );
+                        }
+                      }}
+                    >
+                      <Sparkles size={16} aria-hidden="true" />
+                      {videoComposerRouteLabel(route, t)}
+                    </ComposerMenuOption>
+                  ))}
+                </>
+              )}
+            </ComposerMenu>
+          )}
+
           {/*
            * #3：模型下拉——每个模型族一行（"MiniMax H3"、"ComfyUI 图像"、"Seedance 2.5"），
            * 绝不按能力 profile 一行（20260926 反馈：只有总称，不出现
@@ -784,43 +1021,61 @@ export function GenerationComposer(props: GenerationComposerProps) {
                 {catalogFamilies.length === 0 && (
                   <ComposerMenuHint hint>{t.generationComposerModelEmpty}</ComposerMenuHint>
                 )}
-                {catalogFamilies.map((family) => (
-                  <ComposerMenuOption
-                    key={family.id}
-                    selected={activeFamily?.id === family.id}
-                    title={composerModelFamilyLabel(family)}
-                    onSelect={() => {
-                      close();
-                      // The family pick is the shell's to apply: it re-pins the
-                      // profile that serves the draft's current mode and
-                      // conforms the output spec to that profile.
-                      if (props.onSelectModelFamily) {
-                        props.onSelectModelFamily(family.id);
-                        return;
-                      }
-                      const first = family.options[0];
-                      if (!first) return;
-                      props.onRecipeChange(
-                        withRecipeSelection(recipe, {
-                          policy: "pinned",
-                          providerId: first.providerId,
-                          modelName: first.modelName,
-                        }),
-                      );
-                    }}
-                  >
-                    <span className="min-w-0 flex-1 truncate">
-                      {composerModelFamilyLabel(family)}
-                    </span>
-                  </ComposerMenuOption>
-                ))}
+                {catalogFamilies.map((family) => {
+                  const entry = catalogEntryForFamily(family);
+                  const status =
+                    entry?.availability === "connected"
+                      ? t.generationComposerModelAvailable
+                      : entry?.availability === "degraded"
+                        ? t.generationComposerModelDegraded
+                        : t.generationComposerModelUnavailable;
+                  return (
+                    <ComposerMenuOption
+                      key={family.id}
+                      selected={activeFamily?.id === family.id}
+                      title={composerModelFamilyLabel(family)}
+                      onSelect={() => {
+                        close();
+                        // The family pick is the shell's to apply: it re-pins the
+                        // profile that serves the draft's current mode and
+                        // conforms the output spec to that profile.
+                        if (props.onSelectModelFamily) {
+                          props.onSelectModelFamily(family.id);
+                          return;
+                        }
+                        const first = family.options[0];
+                        if (!first) return;
+                        props.onRecipeChange(
+                          withRecipeSelection(recipe, {
+                            policy: "pinned",
+                            providerId: first.providerId,
+                            modelName: first.modelName,
+                          }),
+                        );
+                      }}
+                    >
+                      <span className="generation-composer-model-copy">
+                        <span className="truncate">{composerModelFamilyLabel(family)}</span>
+                        {entry && (
+                          <span className="generation-composer-model-meta">
+                            {entry.familyProviderName} ·{" "}
+                            {entry.deployment === "local"
+                              ? t.generationComposerModelLocal
+                              : t.generationComposerModelCloud}{" "}
+                            · {status}
+                          </span>
+                        )}
+                      </span>
+                    </ComposerMenuOption>
+                  );
+                })}
               </>
             )}
           </ComposerMenu>
 
           {/*
-           * #4：规格弹层（参考图3）——画幅、分辨率，然后图片给张数、视频给时长，共用一个触发器，
-           * 读数形如 `16:9 · 1024x1024 · ×2`。每个选项都是真实按钮；这些字段任一冲突都描边触发器。
+           * #4：规格弹层（目标图）——画幅、分辨率、生成数量共用一个触发器，图片与视频都可选 1–4 个。
+           * 每个选项都是真实按钮；这些字段任一冲突都描边触发器。
            */}
           <ComposerMenu
             id="spec"
@@ -838,25 +1093,30 @@ export function GenerationComposer(props: GenerationComposerProps) {
             {(close) => {
               const currentAspect = video ? video.aspect : (image?.aspect ?? "");
               const aspectChoices = optionsWithCurrent(
-                modeCapability ? aspectOptionsFor(modeCapability) : [],
+                modeCapability
+                  ? aspectOptionsFor(modeCapability)
+                  : FALLBACK_CREATION_ASPECT_OPTIONS,
                 currentAspect,
               );
               const resolutionChoices = optionsWithCurrent(
-                modeCapability ? resolutionOptionsFor(modeCapability) : [],
+                modeCapability
+                  ? resolutionOptionsFor(modeCapability)
+                  : FALLBACK_CREATION_RESOLUTION_OPTIONS,
                 video ? video.resolution : (image?.resolution ?? ""),
               );
-              // 20260926 图片规格对齐即梦: the 尺寸 readout derives from the
-              // chosen ratio + tier (16:9 · 2K → W 2560 H 1440); 智能 has no
-              // concrete ratio, so its fields read as an em dash.
-              const size =
-                currentAspect !== "" && currentAspect !== "adaptive"
-                  ? calculateVideoDimensions(
-                      currentAspect,
-                      video ? video.resolution : (image?.resolution ?? ""),
-                    )
-                  : null;
               return (
                 <>
+                  <div className="generation-composer-spec-header">
+                    <strong>{t.generationComposerSpecLabel}</strong>
+                    <button
+                      type="button"
+                      className="creation-icon-btn"
+                      aria-label={t.close}
+                      onClick={close}
+                    >
+                      <X size={16} aria-hidden="true" />
+                    </button>
+                  </div>
                   <fieldset className="generation-composer-spec-section">
                     <legend className="generation-composer-spec-legend">
                       {t.generationComposerRatioSection}
@@ -875,7 +1135,6 @@ export function GenerationComposer(props: GenerationComposerProps) {
                                 ? withVideoOutput(recipe, { aspect })
                                 : withImageOutput(recipe, { aspect }),
                             );
-                            close();
                           }}
                         >
                           <span
@@ -883,8 +1142,8 @@ export function GenerationComposer(props: GenerationComposerProps) {
                             aria-hidden="true"
                             style={
                               // 20261004 视频规格对齐即梦：方框尺寸按画幅比例算出来（`ratioIconBoxSize`），
-                              // 21:9 是宽扁条、9:16 是竖长条；`adaptive` 等没有固定比例的值回退默认方块。
-                              ratioIconBoxSize(aspect) ?? { width: 26, height: 18 }
+                              // 21:9 是宽扁条、9:16 是竖长条；`adaptive` 等没有固定比例的值回退方块。
+                              ratioIconBoxSize(aspect) ?? { width: 14, height: 14 }
                             }
                           >
                             {aspect === "adaptive" ? <SlidersHorizontal size={12} /> : null}
@@ -901,120 +1160,82 @@ export function GenerationComposer(props: GenerationComposerProps) {
                     <legend className="generation-composer-spec-legend">
                       {t.generationComposerResolutionSection}
                     </legend>
-                    <div className="generation-composer-choice-row">
-                      {resolutionChoices.map((resolution) => (
-                        <button
-                          key={resolution}
-                          type="button"
-                          className="generation-composer-choice-option"
-                          data-spec-choice={resolution}
-                          aria-pressed={
-                            resolution === (video ? video.resolution : image?.resolution)
-                          }
-                          onClick={() => {
-                            if (video) {
-                              // 各分辨率允许的时长不同：新分辨率不接受当前时长时退到它的第一档，
-                              // 否则保留原时长，避免把用户选的时长悄悄换成非法值。
-                              const nextDurations = modeCapability
-                                ? durationOptionsFor(modeCapability, resolution)
-                                : [];
-                              const nextDuration =
-                                nextDurations.length > 0 &&
-                                !nextDurations.includes(video.durationSec)
-                                  ? nextDurations[0]
-                                  : video.durationSec;
-                              props.onRecipeChange(
-                                withVideoOutput(recipe, { resolution, durationSec: nextDuration }),
-                              );
-                            } else {
-                              props.onRecipeChange(withImageOutput(recipe, { resolution }));
+                    <div className="generation-composer-segment-row generation-composer-resolution-row">
+                      {resolutionChoices.map((resolution) => {
+                        const tierNote = activeCatalogFamily?.tierNotes[resolution];
+                        return (
+                          <button
+                            key={resolution}
+                            type="button"
+                            className="generation-composer-choice-option"
+                            data-spec-choice={resolution}
+                            aria-pressed={
+                              resolution === (video ? video.resolution : image?.resolution)
                             }
-                            close();
-                          }}
-                        >
-                          {resolutionOptionLabel(resolution, t)}
-                        </button>
-                      ))}
+                            onClick={() => {
+                              if (video) {
+                                // 各分辨率允许的时长不同：新分辨率不接受当前时长时退到它的第一档，
+                                // 否则保留原时长，避免把用户选的时长悄悄换成非法值。
+                                const nextDurations = modeCapability
+                                  ? durationOptionsFor(modeCapability, resolution)
+                                  : [];
+                                const nextDuration =
+                                  nextDurations.length > 0 &&
+                                  !nextDurations.includes(video.durationSec)
+                                    ? nextDurations[0]
+                                    : video.durationSec;
+                                props.onRecipeChange(
+                                  withVideoOutput(recipe, {
+                                    resolution,
+                                    durationSec: nextDuration,
+                                  }),
+                                );
+                              } else {
+                                props.onRecipeChange(withImageOutput(recipe, { resolution }));
+                              }
+                            }}
+                          >
+                            <span className="generation-composer-resolution-copy">
+                              <span className="generation-composer-resolution-label">
+                                {resolutionOptionLabel(resolution, t)}
+                                <Sparkles
+                                  size={12}
+                                  aria-hidden="true"
+                                  className="generation-composer-resolution-sparkle"
+                                />
+                              </span>
+                              {tierNote && (
+                                <span className="generation-composer-tier-note">
+                                  {resolutionTierNoteLabel(tierNote, t)}
+                                </span>
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </fieldset>
 
-                  {video ? (
-                    <fieldset className="generation-composer-spec-section">
-                      <legend className="generation-composer-spec-legend">
-                        {t.generationComposerDurationSection}
-                      </legend>
-                      <div className="generation-composer-choice-row">
-                        {optionsWithCurrent(
-                          (modeCapability
-                            ? durationOptionsFor(modeCapability, video.resolution)
-                            : []
-                          ).map(String),
-                          String(video.durationSec),
-                        ).map((duration) => (
-                          <button
-                            key={duration}
-                            type="button"
-                            className="generation-composer-choice-option"
-                            data-spec-choice={duration}
-                            aria-pressed={duration === String(video.durationSec)}
-                            onClick={() => {
-                              props.onRecipeChange(
-                                withVideoOutput(recipe, { durationSec: Number(duration) }),
-                              );
-                              close();
-                            }}
-                          >
-                            {duration}s
-                          </button>
-                        ))}
-                      </div>
-                    </fieldset>
-                  ) : image ? (
+                  {(image || video) && (
                     <fieldset className="generation-composer-spec-section">
                       <legend className="generation-composer-spec-legend">
                         {t.generationComposerCountSection}
                       </legend>
-                      <div className="generation-composer-choice-row">
-                        {countChoicesFor(image.count).map((count) => (
+                      <div className="generation-composer-segment-row generation-composer-count-row">
+                        {countChoicesFor(video?.count ?? image?.count ?? 1).map((count) => (
                           <button
                             key={count}
                             type="button"
                             className="generation-composer-choice-option"
                             data-spec-choice={String(count)}
-                            aria-pressed={count === image.count}
-                            onClick={() => {
-                              props.onRecipeChange(withImageOutput(recipe, { count }));
-                              close();
-                            }}
-                          >
-                            {count}
-                          </button>
-                        ))}
-                      </div>
-                    </fieldset>
-                  ) : null}
-
-                  {/*
-                   * 20261004 视频规格对齐即梦（参考图红框）：视频也有「选择生成数量」——1-4 档，
-                   * 每条视频是服务端独立派发的远端作业（输出槽位按 count 建）。旧草稿没有 count，
-                   * 一律按 1 处理。
-                   */}
-                  {video && (
-                    <fieldset className="generation-composer-spec-section">
-                      <legend className="generation-composer-spec-legend">
-                        {t.generationComposerCountSection}
-                      </legend>
-                      <div className="generation-composer-choice-row">
-                        {countChoicesFor(video.count ?? 1).map((count) => (
-                          <button
-                            key={count}
-                            type="button"
-                            className="generation-composer-choice-option"
                             data-spec-count={String(count)}
-                            aria-pressed={count === (video.count ?? 1)}
+                            aria-pressed={count === (video?.count ?? image?.count ?? 1)}
                             onClick={() => {
-                              props.onRecipeChange(withVideoOutput(recipe, { count }));
-                              close();
+                              props.onRecipeChange(
+                                video
+                                  ? withVideoOutput(recipe, { count })
+                                  : withImageOutput(recipe, { count }),
+                              );
                             }}
                           >
                             {count}
@@ -1023,48 +1244,24 @@ export function GenerationComposer(props: GenerationComposerProps) {
                       </div>
                     </fieldset>
                   )}
-
-                  {/*
-                   * 20260926 图片规格对齐即梦: the 尺寸 section — a derived,
-                   * read-only W/H readout of the chosen ratio + tier (the
-                   * recipe has no free width/height axis). The link glyph and
-                   * PX unit mirror the reference panel's locked W↔H pair.
-                   */}
-                  <fieldset className="generation-composer-spec-section">
-                    <legend className="generation-composer-spec-legend">
-                      {t.generationComposerSizeSection}
-                    </legend>
-                    <div className="generation-composer-size-row" data-spec-size="true">
-                      <span className="generation-composer-size-field">
-                        <span className="generation-composer-size-axis" aria-hidden="true">
-                          W
-                        </span>
-                        <span className="generation-composer-size-value">
-                          {size ? size.width : "—"}
-                        </span>
-                      </span>
-                      <Link2
-                        size={14}
-                        aria-hidden="true"
-                        className="generation-composer-size-link"
-                      />
-                      <span className="generation-composer-size-field">
-                        <span className="generation-composer-size-axis" aria-hidden="true">
-                          H
-                        </span>
-                        <span className="generation-composer-size-value">
-                          {size ? size.height : "—"}
-                        </span>
-                      </span>
-                      <span className="generation-composer-size-unit" aria-hidden="true">
-                        PX
-                      </span>
-                    </div>
-                  </fieldset>
                 </>
               );
             }}
           </ComposerMenu>
+
+          {video && (
+            <ComposerChipSelect
+              bare
+              ariaLabel={t.generationComposerDurationLabel}
+              chip="duration"
+              conflict={chipConflict("duration")}
+              value={String(video.durationSec)}
+              options={durationChoices.map((value) => ({ value, label: `${value}s` }))}
+              onChange={(value) =>
+                props.onRecipeChange(withVideoOutput(recipe, { durationSec: Number(value) }))
+              }
+            />
+          )}
 
           {/* D-009 L-006：声音控件跟随模式的音频输出策略（见 `audioControlState`）。 */}
           {audio && audio.kind === "choice" && (
@@ -1116,48 +1313,52 @@ export function GenerationComposer(props: GenerationComposerProps) {
           >
             {(close) => (
               <>
-                {(props.referenceOptions ?? []).length === 0 && (
+                {(props.referenceOptions ?? []).filter(
+                  (asset) => !isSmartMultiFrame || asset.mediaKind === "image",
+                ).length === 0 && (
                   <ComposerMenuHint hint>{t.generationComposerMentionEmpty}</ComposerMenuHint>
                 )}
-                {(props.referenceOptions ?? []).map((asset) => {
-                  const extent = formatMediaExtent(asset);
-                  const date = formatVersionDate(asset.createdAt);
-                  const name = asset.displayName ?? asset.mediaType;
-                  return (
-                    <ComposerMenuOption
-                      key={asset.id}
-                      title={name}
-                      onSelect={() => {
-                        props.onAddReference?.(asset);
-                        close();
-                      }}
-                    >
-                      {asset.mediaKind === "image" ? (
-                        // 与参考牌堆同一个授权媒体入口；浏览器缩放，lazy 加载避免长列表变贵。
-                        <img
-                          className="generation-composer-asset-thumb"
-                          src={mediaVersionUrl(asset.id)}
-                          alt=""
-                          loading="lazy"
-                        />
-                      ) : (
-                        <span className="generation-composer-asset-icon" aria-hidden="true">
-                          {asset.mediaKind === "video" ? (
-                            <Film size={16} />
-                          ) : asset.mediaKind === "audio" ? (
-                            <Music size={16} />
-                          ) : (
-                            <ImageIcon size={16} />
-                          )}
+                {(props.referenceOptions ?? [])
+                  .filter((asset) => !isSmartMultiFrame || asset.mediaKind === "image")
+                  .map((asset) => {
+                    const extent = formatMediaExtent(asset);
+                    const date = formatVersionDate(asset.createdAt);
+                    const name = asset.displayName ?? asset.mediaType;
+                    return (
+                      <ComposerMenuOption
+                        key={asset.id}
+                        title={name}
+                        onSelect={() => {
+                          props.onAddReference?.(asset);
+                          close();
+                        }}
+                      >
+                        {asset.mediaKind === "image" ? (
+                          // 与参考牌堆同一个授权媒体入口；浏览器缩放，lazy 加载避免长列表变贵。
+                          <img
+                            className="generation-composer-asset-thumb"
+                            src={mediaVersionUrl(asset.id)}
+                            alt=""
+                            loading="lazy"
+                          />
+                        ) : (
+                          <span className="generation-composer-asset-icon" aria-hidden="true">
+                            {asset.mediaKind === "video" ? (
+                              <Film size={16} />
+                            ) : asset.mediaKind === "audio" ? (
+                              <Music size={16} />
+                            ) : (
+                              <ImageIcon size={16} />
+                            )}
+                          </span>
+                        )}
+                        <span className="min-w-0 flex-1 truncate">{name}</span>
+                        <span className="generation-composer-menu-meta">
+                          {[extent, date].filter((bit) => bit !== null).join(" · ")}
                         </span>
-                      )}
-                      <span className="min-w-0 flex-1 truncate">{name}</span>
-                      <span className="generation-composer-menu-meta">
-                        {[extent, date].filter((bit) => bit !== null).join(" · ")}
-                      </span>
-                    </ComposerMenuOption>
-                  );
-                })}
+                      </ComposerMenuOption>
+                    );
+                  })}
               </>
             )}
           </ComposerMenu>
@@ -1172,6 +1373,29 @@ export function GenerationComposer(props: GenerationComposerProps) {
             <span>{t.generationComposerAdvancedLabel}</span>
           </summary>
           <div className="generation-composer-advanced-panel popover">
+            {video && (
+              <label>
+                <span className="generation-composer-field-label">
+                  {t.generationComposerDurationLabel}
+                </span>
+                <select
+                  className="input"
+                  aria-label={t.generationComposerDurationLabel}
+                  value={String(video.durationSec)}
+                  onChange={(event) =>
+                    props.onRecipeChange(
+                      withVideoOutput(recipe, { durationSec: Number(event.target.value) }),
+                    )
+                  }
+                >
+                  {durationChoices.map((value) => (
+                    <option key={value} value={value}>
+                      {value}s
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
               <span className="generation-composer-field-label">
                 {t.generationComposerSeedLabel}
@@ -1283,7 +1507,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
         {/* D-010：不可用状态用 `aria-disabled` 表达，仍可聚焦、可解释。 */}
         <button
           type="submit"
-          className="generation-composer-submit btn-icon"
+          className="generation-composer-submit"
           data-generation-submit="true"
           data-unavailable={submitUnavailable ? "true" : undefined}
           aria-disabled={submitUnavailable ? "true" : undefined}
@@ -1292,6 +1516,9 @@ export function GenerationComposer(props: GenerationComposerProps) {
           }
         >
           <ArrowUp size={20} aria-hidden="true" />
+          <span>
+            {props.submitPending ? t.generationComposerSubmitting : t.generationComposerSubmit}
+          </span>
         </button>
       </div>
 

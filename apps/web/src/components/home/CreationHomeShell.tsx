@@ -40,8 +40,10 @@ import { ConnectionStatusLight } from "@/components/ConnectionStatusLight";
 import { ErrorPage } from "@/components/ErrorPage";
 import { GenerationComposer } from "@/components/generation/GenerationComposer";
 import {
+  type VideoComposerRoute,
   addReferences,
   applyFamily,
+  applyVideoComposerRoute,
   capabilityForRecipe,
   modesForModality,
   recommendedRecipe,
@@ -74,6 +76,7 @@ import {
   listCreationAssets,
   polishPromptText,
   previewMediaArchive,
+  removePrivateCreationAsset,
   submitGeneration,
   triggerMediaVersionDownload,
   uploadCreationAssets,
@@ -517,6 +520,18 @@ export function CreationHomeShell({
     initialPageParam: "",
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: canFetchAssets,
+  });
+
+  /** 移出私人资产只结束 private membership；项目副本、已选自有引用和底层媒体都保留。 */
+  const removePrivateAsset = useMutation({
+    mutationFn: removePrivateCreationAsset,
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["creationAssets"] }),
+        queryClient.invalidateQueries({ queryKey: ["creationSpaceAssets"] }),
+      ]);
+    },
+    onError: () => notifyHomeOperationError(t.assetPickerRemoveFailed, "private-asset-remove"),
   });
 
   /** 已加载的资产页合并成选择器条目；`mergeAssetPage` 按版本去重。 */
@@ -1112,6 +1127,14 @@ export function CreationHomeShell({
     [catalogModels],
   );
 
+  /** 视频模式策略仍写入受控 recipe；路由 owner 为目录模型。 */
+  const handleVideoComposerRouteSelect = useCallback(
+    (route: VideoComposerRoute) => {
+      setDraftRecipe((current) => applyVideoComposerRoute(catalogModels ?? [], current, route));
+    },
+    [catalogModels],
+  );
+
   /** 选择器里点「加入引用」：单条资产 + 用户选的角色。 */
   const handleAddToReferences = useCallback(
     (asset: AssetPickerItem, role: GenerationInputRole) => {
@@ -1536,6 +1559,7 @@ export function CreationHomeShell({
             uploadPending={uploadPending}
             catalogFamilies={catalogModels ?? []}
             onSelectModelFamily={handleModelFamilySelect}
+            onSelectVideoRoute={handleVideoComposerRouteSelect}
             referenceOptions={referenceOptions}
             onAddReference={handleAddReferenceFromComposer}
           />
@@ -1604,6 +1628,10 @@ export function CreationHomeShell({
           hasMore={assetsQuery.hasNextPage ?? false}
           loadMorePending={assetsQuery.isFetchingNextPage}
           onLoadMore={() => void assetsQuery.fetchNextPage().catch(() => {})}
+          onRemoveFromPrivate={(mediaVersionId) => removePrivateAsset.mutate(mediaVersionId)}
+          removePendingId={
+            removePrivateAsset.isPending ? (removePrivateAsset.variables ?? null) : null
+          }
           availableProjects={pickerProjects}
           selectedProjectId={pickerProjectId}
           onProjectChange={(projectId) => {

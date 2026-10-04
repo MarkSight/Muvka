@@ -10,8 +10,8 @@
  * 状态集合：
  *   - empty：整屏 CSS hero 背景（深色底 + 柔和径向光斑，不用外部图片）+ 本地化标题 +
  *     居中的玻璃输入卡，项目架在卡片下方 20px；
- *   - timeline：composer 停在可滚动列的顶部（玻璃卡片、纯深色底、不渲染 hero），请求时间线
- *     在其下随页面滚动，不吸顶盖住结果（2026-09-24 D-011 修订）；
+ *   - timeline：请求时间线在前，composer 在后，按 CSS sticky 底部停靠；
+ *     两者均留在文档流，最后一条结果可完整滚出输入区；
  *   - restore-loading / restore-failed：由 `restorePhase` 驱动（D-002 #7），失败态在传了
  *     `onRetryRestore` 时给重试按钮。
  * 响应式档位：布局与断点在 creationHome.css，本组件不判定档位。
@@ -92,12 +92,12 @@ export function CreationWorkspace(props: CreationWorkspaceProps) {
   if (view === "timeline") {
     return (
       <div className="creation-workspace" data-workspace-view="timeline">
+        <div className="creation-workspace-timeline">
+          {props.timeline ?? <CreationTimelineSlot />}
+        </div>
         <div className="creation-composer-dock">
           {props.scopeChip}
           <div className="creation-composer-dock-card">{props.composer}</div>
-        </div>
-        <div className="creation-workspace-timeline">
-          {props.timeline ?? <CreationTimelineSlot />}
         </div>
       </div>
     );

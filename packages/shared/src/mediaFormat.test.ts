@@ -13,14 +13,14 @@ import {
 describe("MEDIA_ASPECT_CATALOG", () => {
   it("declares exactly the eight catalog aspects in spec order with even pixel dimensions", () => {
     expect(MEDIA_ASPECT_CATALOG.map((entry) => entry.value)).toEqual([
-      "1:1",
-      "3:4",
+      "21:9",
       "16:9",
       "4:3",
+      "1:1",
+      "3:4",
       "9:16",
       "2:3",
       "3:2",
-      "21:9",
     ]);
     expect(MEDIA_ASPECT_CATALOG.map((entry) => entry.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     for (const entry of MEDIA_ASPECT_CATALOG) {
@@ -80,11 +80,11 @@ describe("MEDIA_ASPECT_CATALOG", () => {
 
 describe("sortAspects (B2)", () => {
   it("orders known aspects by catalog order", () => {
-    expect(sortAspects(["1:1", "9:16", "21:9", "16:9"])).toEqual(["1:1", "16:9", "9:16", "21:9"]);
+    expect(sortAspects(["1:1", "9:16", "21:9", "16:9"])).toEqual(["21:9", "16:9", "1:1", "9:16"]);
   });
 
   it("keeps unknown aspects after known ones, in original relative order", () => {
-    expect(sortAspects(["5:7", "16:9", "2:3", "9:16"])).toEqual(["16:9", "9:16", "2:3", "5:7"]);
+    expect(sortAspects(["5:7", "16:9", "6:5", "9:16"])).toEqual(["16:9", "9:16", "5:7", "6:5"]);
   });
 
   it("puts adaptive first when present, ahead of all known aspects", () => {
@@ -120,11 +120,11 @@ describe("aspectPixels (B3)", () => {
 
 describe("RESOLUTION_ORDER / sortResolutions", () => {
   it("declares the spec order", () => {
-    expect(RESOLUTION_ORDER).toEqual(["720p", "1080p", "768P", "480p", "1.5K", "2K", "4K"]);
+    expect(RESOLUTION_ORDER).toEqual(["480p", "720p", "1080p", "768P", "1.5K", "2K", "4K"]);
   });
 
   it("orders known resolutions by spec order", () => {
-    expect(sortResolutions(["480p", "1080p", "720p"])).toEqual(["720p", "1080p", "480p"]);
+    expect(sortResolutions(["480p", "1080p", "720p"])).toEqual(["480p", "720p", "1080p"]);
   });
 
   it("matches known resolutions case-insensitively while preserving original casing in output", () => {

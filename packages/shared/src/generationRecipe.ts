@@ -96,6 +96,8 @@ export const GenerationRecipeControlsSchema = z
     watermark: z.boolean().optional(),
     /** 是否允许成本优先的生成路径。 */
     economyMode: z.boolean().optional(),
+    /** 视频多帧参考把图片按 ordinal 顺序作为连续画面；缺省沿用通用全能参考。 */
+    videoReferenceStrategy: z.literal("smart_multi_frame").optional(),
   })
   .strict();
 
@@ -205,6 +207,32 @@ export const GenerationRecipeSchema = StructurallyValidGenerationRecipeSchema.su
         path: ["inputs"],
         message: "generation_reference_required",
       });
+    }
+    if (recipe.controls.videoReferenceStrategy === "smart_multi_frame") {
+      if (recipe.modality !== "video" || recipe.mode !== "reference") {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["controls", "videoReferenceStrategy"],
+          message: "generation_smart_multi_frame_route_mismatch",
+        });
+      }
+      const imageReferences = recipe.inputs.filter((input) => input.role === "reference_image");
+      for (const [index, input] of recipe.inputs.entries()) {
+        if (input.role !== "reference_image") {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["inputs", index, "role"],
+            message: "generation_smart_multi_frame_requires_images",
+          });
+        }
+      }
+      if (imageReferences.length < 2) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["controls", "videoReferenceStrategy"],
+          message: "generation_smart_multi_frame_requires_two_images",
+        });
+      }
     }
     if (["edit", "regenerate"].includes(recipe.mode)) {
       requireRole("edit_target", "generation_edit_target_required");

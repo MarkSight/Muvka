@@ -24,9 +24,9 @@ import {
   capabilityProjectionToValidationProfile,
   composerModelFamilyFallbackLabel,
   composerModelFamilyLabel,
+  composerSpecTriggerLabel,
   conflictFieldKeys,
   conflictedReferenceKeys,
-  composerSpecTriggerLabel,
   countChoicesFor,
   draftFamilyOptions,
   draftIssues,
@@ -474,18 +474,18 @@ describe("select option helpers (invalid values stay visible)", () => {
       ...textMode,
       aspect: { kind: "fixed", values: ["21:9", "9:16", "1:1", "16:9", "4:3", "3:4"] },
     };
-    expect(aspectOptionsFor(mode)).toEqual(["1:1", "3:4", "16:9", "4:3", "9:16", "21:9"]);
+    expect(aspectOptionsFor(mode)).toEqual(["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]);
   });
 
   it("keeps an unknown aspect after the known ones, and adaptive always first", () => {
     const mode: UiModeCapability = {
       ...textMode,
-      aspect: { kind: "adaptive_or_fixed", values: ["4:3", "2:3", "9:16"] },
+      aspect: { kind: "adaptive_or_fixed", values: ["4:3", "6:5", "9:16"] },
     };
-    expect(aspectOptionsFor(mode)).toEqual(["adaptive", "4:3", "9:16", "2:3"]);
+    expect(aspectOptionsFor(mode)).toEqual(["adaptive", "4:3", "9:16", "6:5"]);
   });
 
-  it("sorts resolution options per §7.1 tier order (720p, 1080p, 768P, 480p, 2K, 4K)", () => {
+  it("sorts resolution options per §7.1 tier order (480p, 720p, 1080p, 768P, 2K, 4K)", () => {
     const mode: UiModeCapability = {
       ...textMode,
       resolutionDurations: [
@@ -495,7 +495,7 @@ describe("select option helpers (invalid values stay visible)", () => {
         { resolution: "720p", durationsSec: [4, 6] },
       ],
     };
-    expect(resolutionOptionsFor(mode)).toEqual(["720p", "1080p", "768p", "480p"]);
+    expect(resolutionOptionsFor(mode)).toEqual(["480p", "720p", "1080p", "768p"]);
   });
 
   it("sorts duration options per §7.1 chip order (5,10,8,6,4, then ascending)", () => {
@@ -508,21 +508,21 @@ describe("select option helpers (invalid values stay visible)", () => {
 
   /* B2 全分支覆盖（视觉规范 §7.1 的目录顺序 / 逻辑分支 B2）。 */
 
-  it("B2 known aspects follow the §7.1 catalog order (20260926 即梦 order: 1:1 → 3:4 → 16:9 → 4:3 → 9:16 → 21:9)", () => {
+  it("B2 known aspects follow the §7.1 catalog order (21:9 → 16:9 → 4:3 → 1:1 → 3:4 → 9:16)", () => {
     const mode: UiModeCapability = {
       ...textMode,
       aspect: { kind: "fixed", values: ["4:3", "21:9", "1:1", "3:4", "16:9", "9:16"] },
     };
-    expect(aspectOptionsFor(mode)).toEqual(["1:1", "3:4", "16:9", "4:3", "9:16", "21:9"]);
+    expect(aspectOptionsFor(mode)).toEqual(["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]);
   });
 
   it("B2 unknown aspects are kept after the known ones in their original relative order", () => {
-    // `2:3` 不在目录里：已知值排前面，未知值保持传入时的相对顺序。
+    // `6:5` 不在目录里：已知值排前面，未知值保持传入时的相对顺序。
     const mode: UiModeCapability = {
       ...textMode,
-      aspect: { kind: "fixed", values: ["8:5", "16:9", "2:3", "9:16", "5:4"] },
+      aspect: { kind: "fixed", values: ["8:5", "16:9", "6:5", "9:16", "5:4"] },
     };
-    expect(aspectOptionsFor(mode)).toEqual(["16:9", "9:16", "2:3", "8:5", "5:4"]);
+    expect(aspectOptionsFor(mode)).toEqual(["16:9", "9:16", "8:5", "6:5", "5:4"]);
   });
 
   it("B2 adaptive is always first when it is present (adaptive_or_fixed keeps its recommendation)", () => {
@@ -545,7 +545,7 @@ describe("select option helpers (invalid values stay visible)", () => {
     expect(aspectOptionsFor(mode)).toEqual([]);
   });
 
-  it("B2 resolution order is 720p → 1080p → 768P → 480p → 1.5K → 2K → 4K with vendor tiers verbatim", () => {
+  it("B2 resolution order is 480p → 720p → 1080p → 768P → 1.5K → 2K → 4K with vendor tiers verbatim", () => {
     const mode: UiModeCapability = {
       ...textMode,
       resolutionDurations: [
@@ -559,10 +559,10 @@ describe("select option helpers (invalid values stay visible)", () => {
       ],
     };
     expect(resolutionOptionsFor(mode)).toEqual([
+      "480p",
       "720p",
       "1080p",
       "768P",
-      "480p",
       "1.5K",
       "2K",
       "4K",
@@ -606,7 +606,7 @@ describe("newGenerationRequestId (C-005 idempotency key)", () => {
 });
 
 describe("initialGenerationRecipe / retargetRecipeModality", () => {
-  it("defaults to a video/text draft matching primary provider (MiniMax) fallbacks", () => {
+  it("defaults to a video/text draft with generic first-paint fallbacks", () => {
     const recipe = initialGenerationRecipe();
     expect(recipe).toEqual({
       modality: "video",
@@ -619,7 +619,7 @@ describe("initialGenerationRecipe / retargetRecipeModality", () => {
         video: {
           durationSec: 5,
           aspect: "16:9",
-          resolution: "768P",
+          resolution: "720p",
           frameRatePolicy: "provider_native",
           audioIntent: "native",
           format: "mp4",
@@ -638,7 +638,7 @@ describe("initialGenerationRecipe / retargetRecipeModality", () => {
       inputs: [],
       controls: { promptEnhancement: false },
       selection: { policy: "auto" },
-      output: { image: { count: 1, aspect: "1:1", resolution: "1.5K", format: "png" } },
+      output: { image: { count: 1, aspect: "1:1", resolution: "720p", format: "png" } },
     });
   });
 
@@ -908,13 +908,13 @@ describe("draftFamilyOptions / selectedDraftFamily (20260926 模型栏只显示�
 
 describe("ratioIconBoxSize (画幅方框随比例变形)", () => {
   it("fits each ratio into the shared bounding box, keeping the shape", () => {
-    // 21:9 贴满宽（26×11），9:16 贴满高（10×18），1:1 是正方块（18×18）。
-    expect(ratioIconBoxSize("21:9")).toEqual({ width: 26, height: 11 });
-    expect(ratioIconBoxSize("16:9")).toEqual({ width: 26, height: 15 });
-    expect(ratioIconBoxSize("4:3")).toEqual({ width: 24, height: 18 });
-    expect(ratioIconBoxSize("1:1")).toEqual({ width: 18, height: 18 });
-    expect(ratioIconBoxSize("3:4")).toEqual({ width: 14, height: 18 });
-    expect(ratioIconBoxSize("9:16")).toEqual({ width: 10, height: 18 });
+    // 21:9 贴满宽（14×6），9:16 贴满高（8×14），1:1 是正方块（14×14）。
+    expect(ratioIconBoxSize("21:9")).toEqual({ width: 14, height: 6 });
+    expect(ratioIconBoxSize("16:9")).toEqual({ width: 14, height: 8 });
+    expect(ratioIconBoxSize("4:3")).toEqual({ width: 14, height: 11 });
+    expect(ratioIconBoxSize("1:1")).toEqual({ width: 14, height: 14 });
+    expect(ratioIconBoxSize("3:4")).toEqual({ width: 11, height: 14 });
+    expect(ratioIconBoxSize("9:16")).toEqual({ width: 8, height: 14 });
   });
 
   it("returns null for values without a fixed ratio (adaptive fallback)", () => {

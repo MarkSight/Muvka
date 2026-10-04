@@ -79,6 +79,8 @@ function ReferenceThumb({ input }: { input: GenerationRecipeInput }) {
 export interface ComposerReferenceStageProps {
   inputs: readonly GenerationRecipeInput[];
   plan: ReferenceSlotPlan;
+  /** 首尾帧按双槽展示；智能多帧按有序图片池展示。 */
+  variant?: "first-last" | "smart-multi-frame";
   /** 被冲突流程标记的输入身份键（`versionId:role`），命中的槽位/缩略图描边。 */
   conflictKeys: ReadonlySet<string>;
   uploadPending?: boolean;
@@ -117,7 +119,7 @@ export function ComposerReferenceStage(props: ComposerReferenceStageProps) {
   );
 
   return (
-    <div className="gc-stage" data-reference-tray="true">
+    <div className="gc-stage" data-reference-tray="true" data-stage-mode={props.variant}>
       {props.plan.frames.map((role, index) => {
         const filled = ordered.find((input) => input.role === role);
         const name = frameSlotLabel(t, role);
@@ -159,6 +161,7 @@ export function ComposerReferenceStage(props: ComposerReferenceStageProps) {
         <ul className="gc-pool" aria-label={t.generationComposerReferencesLabel}>
           {pool.map((input, index) => {
             const name = `${referenceRoleLabel(t, input.role)} #${input.ordinal + 1}`;
+            const kindNotAllowed = !props.plan.pool.kinds.includes(referenceKindOf(input));
             return (
               <li
                 key={referenceInputKey(input)}
@@ -168,7 +171,9 @@ export function ComposerReferenceStage(props: ComposerReferenceStageProps) {
                 // 确认移除流程解释它们（D-009）。
                 data-orphan={props.plan.pool.max === 0 ? "true" : undefined}
                 data-conflict={
-                  props.conflictKeys.has(referenceInputKey(input)) ? "true" : undefined
+                  props.conflictKeys.has(referenceInputKey(input)) || kindNotAllowed
+                    ? "true"
+                    : undefined
                 }
               >
                 <ReferenceThumb input={input} />

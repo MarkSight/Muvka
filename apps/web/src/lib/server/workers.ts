@@ -5246,6 +5246,23 @@ const CREATION_INPUT_ROLE_TO_SLOT_ROLE: Record<GenerationRecipe["inputs"][number
     edit_target: "identity_ref",
   };
 
+const CREATION_SMART_MULTI_FRAME_DIRECTIVE =
+  "Interpret the reference images in the order provided as consecutive moments in one video. Infer natural motion and transitions between them while preserving visual continuity.";
+
+/** Provider-only instruction: keep the saved prompt intact while making the smart frame order explicit. */
+function creationVideoPromptText(recipe: GenerationRecipe): string {
+  if (
+    recipe.modality !== "video" ||
+    recipe.mode !== "reference" ||
+    recipe.controls.videoReferenceStrategy !== "smart_multi_frame"
+  ) {
+    return recipe.prompt.text;
+  }
+  return recipe.prompt.text
+    ? `${CREATION_SMART_MULTI_FRAME_DIRECTIVE}\n\n${recipe.prompt.text}`
+    : CREATION_SMART_MULTI_FRAME_DIRECTIVE;
+}
+
 /**
  * 把冻结的 recipe 编译成本地 ComfyUI dispatch 路径（`resolveJobProviderForOwner` + `dispatchJob`）
  * 用的 `GenerationIntent`——与旧项目图片/视频 worker 相同的意图形状与素材化方式。
@@ -5257,7 +5274,8 @@ function compileCreationGenerationIntent(
   recipe: GenerationRecipe,
 ): GenerationIntent {
   const material: { role: string; value: string }[] = [];
-  for (const input of recipe.inputs) {
+  const orderedInputs = [...recipe.inputs].sort((a, b) => a.ordinal - b.ordinal);
+  for (const input of orderedInputs) {
     const version = db
       .select({ dataRef: mediaAssetVersions.dataRef })
       .from(mediaAssetVersions)
@@ -5277,7 +5295,7 @@ function compileCreationGenerationIntent(
   const output = recipe.modality === "video" ? recipe.output.video : recipe.output.image;
   return GenerationIntentSchema.parse({
     modality: recipe.modality,
-    content: { text: recipe.prompt.text, negative: recipe.prompt.negative },
+    content: { text: creationVideoPromptText(recipe), negative: recipe.prompt.negative },
     material,
     aspect: "aspect" in output && output.aspect !== "adaptive" ? output.aspect : null,
     durationSec: recipe.modality === "video" ? recipe.output.video.durationSec : null,
@@ -5314,7 +5332,8 @@ async function compileCreationVideoParams(
   const referenceImages: { url: string; role: string }[] = [];
   const referenceVideos: { url: string; role?: string }[] = [];
   const referenceAudios: { url: string; role?: string }[] = [];
-  for (const input of recipe.inputs) {
+  const orderedInputs = [...recipe.inputs].sort((a, b) => a.ordinal - b.ordinal);
+  for (const input of orderedInputs) {
     const version = db
       .select({ dataRef: mediaAssetVersions.dataRef, mediaKind: mediaAssetVersions.mediaKind })
       .from(mediaAssetVersions)
@@ -5370,7 +5389,7 @@ async function compileCreationVideoParams(
   }
   return {
     modelName: wireModelName,
-    prompt: recipe.prompt.text,
+    prompt: creationVideoPromptText(recipe),
     // D-016：只有模型声明了负向提示能力才发送，否则用户输入会被静默丢弃。
     ...(recipe.prompt.negative && supportsNegativePrompt
       ? { negativePrompt: recipe.prompt.negative }

@@ -75,6 +75,7 @@ describe("CreationWorkspace active timeline state (D-001/D-002)", () => {
     expect(html).toContain("timeline-stub");
     expect(html).toContain("composer-stub");
     expect(html).toContain("scope-chip-stub");
+    expect(html.indexOf("timeline-stub")).toBeLessThan(html.indexOf("composer-stub"));
     // 范围还没提交时才有项目架，活动会话里不出现。
     expect(html).not.toContain("scope-shelf-stub");
     expect(html).toContain('class="creation-composer-dock"');

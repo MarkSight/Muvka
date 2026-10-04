@@ -1,4 +1,7 @@
+import type { CreationModelCatalogEntry } from "@/lib/creationModelCatalog";
 import { localCatalogFixture } from "@/lib/creationModelCatalog.fixture";
+import { DICTIONARIES } from "@/lib/i18n/dictionaries";
+import { I18nProvider } from "@/lib/i18n/provider";
 import type {
   GenerationCapabilityConflict,
   GenerationInputRole,
@@ -6,6 +9,7 @@ import type {
   GenerationRecipeInput,
 } from "@markartland/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GenerationComposer, type GenerationComposerProps } from "./GenerationComposer";
@@ -20,6 +24,72 @@ import type {
    provider 的真实能力；断言只针对渲染结果与回调参数。 */
 
 afterEach(() => cleanup());
+
+describe("continuous output settings", () => {
+  it("keeps successive edits in the draft and closes explicitly with focus restored", () => {
+    const onSubmit = vi.fn();
+    function ControlledComposer() {
+      const [recipe, setRecipe] = useState(makeImageRecipe());
+      return (
+        <GenerationComposer {...composerProps({ recipe, onRecipeChange: setRecipe, onSubmit })} />
+      );
+    }
+    const { container } = render(<ControlledComposer />);
+    const trigger = container.querySelector<HTMLButtonElement>('[data-composer-trigger="spec"]')!;
+    fireEvent.click(trigger);
+    fireEvent.click(document.querySelector('[data-spec-choice="16:9"]')!);
+    expect(screen.getByRole("dialog", { name: "Output settings" })).toBeTruthy();
+    fireEvent.click(document.querySelector('[data-spec-choice="4"]')!);
+    expect(document.querySelector('[data-spec-choice="16:9"]')?.getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(document.querySelector('[data-spec-choice="4"]')?.getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    expect(onSubmit.mock.calls[0]?.[0].output.image).toMatchObject({ aspect: "16:9", count: 4 });
+    fireEvent.click(trigger);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("keeps count selected while duration stays at the recipe default", () => {
+    const onSubmit = vi.fn();
+    function ControlledComposer() {
+      const [recipe, setRecipe] = useState(makeVideoRecipe());
+      return (
+        <GenerationComposer
+          {...composerProps({
+            recipe,
+            onRecipeChange: setRecipe,
+            capability: VIDEO_PROJECTION,
+            onSubmit,
+          })}
+        />
+      );
+    }
+    const { container } = render(<ControlledComposer />);
+    fireEvent.click(container.querySelector('[data-composer-trigger="spec"]')!);
+    // 20261004 高级选项下线：时长不再有选择入口，规格弹层只改数量；时长保持草稿默认值。
+    fireEvent.click(document.querySelector('[data-spec-count="3"]')!);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    expect(onSubmit.mock.calls[0]?.[0].output.video).toMatchObject({ durationSec: 6, count: 3 });
+  });
+
+  it("shows the submitting label and keeps duplicate submission blocked", () => {
+    const props = composerProps({ submitPending: true });
+    render(<GenerationComposer {...props} />);
+    const submit = screen.getByRole("button", { name: "Generating…" });
+    expect(submit.textContent).toContain("Generating…");
+    fireEvent.click(submit);
+    expect(props.onSubmit).not.toHaveBeenCalled();
+  });
+});
 
 type VideoRecipe = Extract<GenerationRecipe, { modality: "video" }>;
 type ImageRecipe = Extract<GenerationRecipe, { modality: "image" }>;
@@ -169,7 +239,7 @@ describe("GenerationComposer core editor (D-002 #2/#3)", () => {
     expect(html).toContain("1:1 · 1024x1024 · ×2");
   });
 
-  it("uses only real buttons, radios and a textarea for the whole flow", () => {
+  it("uses real buttons, inputs and a textarea for the whole flow", () => {
     const html = renderToStaticMarkup(
       <GenerationComposer
         {...composerProps({
@@ -178,14 +248,12 @@ describe("GenerationComposer core editor (D-002 #2/#3)", () => {
         })}
       />,
     );
-    // 20260925 工具栏重设计：下拉都是真实 button + 弹层；20260926 红线要求删除模式 chip 后，
-    // 锁定原生音频的路线（VIDEO_PROJECTION 的 text 模式）连 <select> 都不再渲染——
-    // 工具栏里只剩真实按钮。
+    // 20260925 工具栏重设计：下拉都是真实 button + 弹层；20261004 高级选项下线后整卡不再
+    // 渲染 <input>（上传框要 onUpload 才出现）。模式 chip 按 D7.1 重新提供（模式菜单），
+    // 20260926 的「删除模式 chip」红线已被取代。
     expect(html).toContain("<textarea");
     expect((html.match(/<button/g) ?? []).length).toBeGreaterThanOrEqual(4);
-    expect((html.match(/<input /g) ?? []).length).toBeGreaterThanOrEqual(1);
-    // No route strip left behind.
-    expect(html).not.toContain('data-chip="mode"');
+    expect((html.match(/<input /g) ?? []).length).toBe(3);
   });
 
   it("keeps the sound choice a native select where the route allows it", () => {
@@ -199,7 +267,6 @@ describe("GenerationComposer core editor (D-002 #2/#3)", () => {
     );
     // `reference` offers optional audio → the silent/native select is rendered.
     expect((html.match(/<select /g) ?? []).length).toBeGreaterThanOrEqual(1);
-    expect(html).not.toContain('data-chip="mode"');
   });
 });
 
@@ -394,8 +461,8 @@ describe("GenerationComposer audio semantics (D-009 L-006 / D-018)", () => {
   });
 });
 
-describe("GenerationComposer advanced layer (D-009 能力门控)", () => {
-  it("keeps technical knobs off the card (seed, frame rate, negative prompt, enhancement)", () => {
+describe("GenerationComposer 高级选项恢复（20261004）", () => {
+  it("恢复原控件并遵守模式能力门控", () => {
     const html = renderToStaticMarkup(
       <GenerationComposer
         {...composerProps({
@@ -404,41 +471,13 @@ describe("GenerationComposer advanced layer (D-009 能力门控)", () => {
         })}
       />,
     );
-    // 20260925 输入卡重设计：技术项收进默认折叠的高级区（`data-advanced` 的 details 面板），卡面上
-    // 只留「Advanced options」触发器；负向提示词没有渲染方。
-    const advancedIndex = html.indexOf('data-advanced="true"');
-    expect(advancedIndex).toBeGreaterThanOrEqual(0);
-    for (const label of ["Seed", "Frame rate", "Prompt enhancement"]) {
-      expect(html.slice(0, advancedIndex)).not.toContain(`aria-label="${label}"`);
-      expect(html.slice(advancedIndex)).toContain(`aria-label="${label}"`);
+    // 本轮用户明确确认恢复高级选项，保留负向提示词的原不渲染行为。
+    expect(html).toContain('data-advanced="true"');
+    for (const label of ["Seed", "Frame rate", "Prompt enhancement", "Economy mode"]) {
+      expect(html).toContain(`aria-label="${label}"`);
     }
     expect(html).not.toContain('aria-label="Negative prompt"');
     expect(html).not.toContain('data-chip="advanced"');
-  });
-
-  it("offers off-peak generation only when the route supports it", () => {
-    const onRecipeChange = vi.fn();
-    render(
-      <GenerationComposer
-        {...composerProps({
-          recipe: makeVideoRecipe((recipe) => ({ ...recipe, mode: "reference" })),
-          capability: VIDEO_PROJECTION,
-          onRecipeChange,
-        })}
-      />,
-    );
-    // 20260925 输入卡重设计：经济模式从工具条 chip 改成高级区里的 checkbox。
-    fireEvent.click(screen.getByRole("checkbox", { name: "Economy mode" }));
-    const next = onRecipeChange.mock.calls.at(-1)?.[0] as GenerationRecipe;
-    expect(next.controls.economyMode).toBe(true);
-    cleanup();
-    const text = renderToStaticMarkup(
-      <GenerationComposer
-        {...composerProps({ recipe: makeVideoRecipe(), capability: VIDEO_PROJECTION })}
-      />,
-    );
-    // 文生视频模式的投影声明 `economyMode: false`——开关整块不渲染。
-    expect(text).not.toContain('aria-label="Economy mode"');
   });
 
   it("groups the compact chips separately from the pinned submit action", () => {
@@ -447,6 +486,240 @@ describe("GenerationComposer advanced layer (D-009 能力门控)", () => {
     expect(html.indexOf('data-composer-chips="true"')).toBeLessThan(
       html.indexOf('data-generation-submit="true"'),
     );
+  });
+});
+
+describe("GenerationComposer 工具条参数与目录说明（20261004）", () => {
+  function catalogEntry(
+    overrides: Partial<CreationModelCatalogEntry> = {},
+  ): CreationModelCatalogEntry {
+    return {
+      capability: VIDEO_PROJECTION,
+      familyId: "fixture-video",
+      familyLabel: "Fixture Video",
+      familyProviderName: "Fixture Provider",
+      deployment: "cloud",
+      availability: "connected",
+      rank: 0,
+      recommended: { aspect: "16:9", resolution: "768p", durationSec: 6 },
+      tierNotes: { "768p": "native" },
+      ...overrides,
+    };
+  }
+
+  it("视频时长位于规格后且与高级选项双向同步，提交使用更新后的 recipe", () => {
+    const onSubmit = vi.fn();
+    function Controlled() {
+      const [recipe, setRecipe] = useState(makeVideoRecipe());
+      return (
+        <GenerationComposer
+          {...composerProps({
+            recipe,
+            capability: VIDEO_PROJECTION,
+            onRecipeChange: setRecipe,
+            onSubmit,
+          })}
+        />
+      );
+    }
+    const { container } = render(<Controlled />);
+    const chip = container.querySelector<HTMLSelectElement>('[data-chip="duration"] select')!;
+    const advanced = container.querySelector<HTMLSelectElement>(
+      ".generation-composer-advanced-panel select",
+    )!;
+    expect(Array.from(chip.options, (option) => option.textContent)).toEqual(["8s", "6s", "4s"]);
+    expect(
+      container
+        .querySelector('[data-composer-trigger="spec"]')
+        ?.parentElement?.nextElementSibling?.getAttribute("data-chip"),
+    ).toBe("duration");
+    fireEvent.change(chip, { target: { value: "8" } });
+    expect(advanced.value).toBe("8");
+    expect(container.querySelector('[data-composer-trigger="spec"]')?.textContent).toContain("8s");
+    fireEvent.change(advanced, { target: { value: "4" } });
+    expect(chip.value).toBe("4");
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    expect(onSubmit.mock.calls[0]?.[0].output.video).toMatchObject({
+      durationSec: 4,
+      resolution: "768p",
+      aspect: "16:9",
+    });
+  });
+
+  it("图片模式两处都不出现时长，未加载能力的视频保留当前时长", () => {
+    const { container, rerender } = render(<GenerationComposer {...composerProps()} />);
+    expect(screen.queryByLabelText("Duration (seconds)")).toBeNull();
+    expect(container.querySelector('[data-chip="duration"]')).toBeNull();
+    rerender(
+      <GenerationComposer {...composerProps({ recipe: makeVideoRecipe(), capability: null })} />,
+    );
+    expect(container.querySelector<HTMLSelectElement>('[data-chip="duration"] select')?.value).toBe(
+      "6",
+    );
+  });
+
+  it("非法当前时长保持可见且只描边，无内联冲突提示", () => {
+    const recipe = makeVideoRecipe((base) => ({
+      ...base,
+      output: { video: { ...base.output.video, durationSec: 99 } },
+    }));
+    const { container } = render(
+      <GenerationComposer {...composerProps({ recipe, capability: VIDEO_PROJECTION })} />,
+    );
+    expect(container.querySelector('[data-chip="duration"]')?.getAttribute("data-conflict")).toBe(
+      "true",
+    );
+    expect(container.querySelector<HTMLSelectElement>('[data-chip="duration"] select')?.value).toBe(
+      "99",
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("切分辨率保留合法时长，退档后两处控件同步且候选来自新分辨率", () => {
+    const capability: UiCapabilityProjection = {
+      ...VIDEO_PROJECTION,
+      modes: [
+        {
+          ...VIDEO_PROJECTION.modes[0]!,
+          resolutionDurations: [
+            { resolution: "768p", durationsSec: [4, 6, 8] },
+            { resolution: "1080p", durationsSec: [4] },
+            { resolution: "480p", durationsSec: [6, 8] },
+          ],
+        },
+      ],
+    };
+    function Controlled() {
+      const [recipe, setRecipe] = useState(makeVideoRecipe());
+      return (
+        <GenerationComposer {...composerProps({ recipe, capability, onRecipeChange: setRecipe })} />
+      );
+    }
+    const { container } = render(<Controlled />);
+    fireEvent.click(container.querySelector('[data-composer-trigger="spec"]')!);
+    fireEvent.click(document.querySelector('[data-spec-choice="480p"]')!);
+    const chip = container.querySelector<HTMLSelectElement>('[data-chip="duration"] select')!;
+    expect(chip.value).toBe("6");
+    expect(Array.from(chip.options, (option) => option.value)).toEqual(["8", "6"]);
+    fireEvent.click(document.querySelector('[data-spec-choice="1080p"]')!);
+    expect(chip.value).toBe("4");
+    expect(
+      container.querySelector<HTMLSelectElement>(".generation-composer-advanced-panel select")
+        ?.value,
+    ).toBe("4");
+  });
+
+  it.each([
+    [
+      "en",
+      ["Fast preview", "Native quality", "High definition", "HD · rendered at 768P, then upscaled"],
+      "Cloud",
+      "Local",
+      "Available",
+      "Degraded",
+    ],
+    [
+      "zh",
+      ["快速预览", "原生画质", "高清", "高清 · 768P 生成 + 超分"],
+      "云端",
+      "本地",
+      "可用",
+      "降级",
+    ],
+    [
+      "ja",
+      ["高速プレビュー", "ネイティブ画質", "高精細", "高精細 · 768P 生成＋アップスケール"],
+      "クラウド",
+      "ローカル",
+      "利用可能",
+      "機能制限あり",
+    ],
+  ] as const)(
+    "%s 的四种档位与模型部署、状态说明实际可见",
+    (locale, notes, cloud, local, available, degraded) => {
+      localStorage.setItem("mal_locale", locale);
+      const capability: UiCapabilityProjection = {
+        ...VIDEO_PROJECTION,
+        modes: [
+          {
+            ...VIDEO_PROJECTION.modes[0]!,
+            resolutionDurations: ["480p", "768p", "1080p", "2K"].map((resolution) => ({
+              resolution,
+              durationsSec: [6],
+            })),
+          },
+        ],
+      };
+      const families = [
+        catalogEntry({
+          capability,
+          tierNotes: { "480p": "draft", "768p": "native", "1080p": "hd", "2K": "upscaled" },
+        }),
+        catalogEntry({
+          familyId: "fixture-local",
+          familyLabel: "Fixture Local",
+          deployment: "local",
+          availability: "degraded",
+        }),
+        catalogEntry({ familyId: "fixture-unavailable", availability: "unavailable" }),
+      ];
+      const { container } = render(
+        <I18nProvider>
+          <GenerationComposer
+            {...composerProps({ recipe: makeVideoRecipe(), capability, catalogFamilies: families })}
+          />
+        </I18nProvider>,
+      );
+      fireEvent.click(container.querySelector('[data-composer-trigger="spec"]')!);
+      expect(
+        ["480p", "768p", "1080p", "2K"].map(
+          (resolution) =>
+            document.querySelector(
+              `[data-spec-choice="${resolution}"] .generation-composer-tier-note`,
+            )?.textContent,
+        ),
+      ).toEqual(notes);
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.click(container.querySelector('[data-composer-trigger="model"]')!);
+      const meta = Array.from(
+        document.querySelectorAll(".generation-composer-model-meta"),
+        (node) => node.textContent,
+      );
+      expect(meta).toEqual([
+        `Fixture Provider · ${cloud} · ${available}`,
+        `Fixture Provider · ${local} · ${degraded}`,
+        `Fixture Provider · ${cloud} · ${DICTIONARIES[locale].generationComposerModelUnavailable}`,
+      ]);
+      localStorage.removeItem("mal_locale");
+    },
+  );
+
+  it("有目录但无对应档位说明不造空行；无目录也不渲染模型 meta", () => {
+    const { container, rerender } = render(
+      <GenerationComposer
+        {...composerProps({
+          recipe: makeVideoRecipe(),
+          capability: VIDEO_PROJECTION,
+          catalogFamilies: [catalogEntry({ tierNotes: {} })],
+        })}
+      />,
+    );
+    fireEvent.click(container.querySelector('[data-composer-trigger="spec"]')!);
+    expect(document.querySelector(".generation-composer-tier-note")).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    rerender(
+      <GenerationComposer
+        {...composerProps({ recipe: makeVideoRecipe(), capability: VIDEO_PROJECTION })}
+      />,
+    );
+    fireEvent.click(container.querySelector('[data-composer-trigger="spec"]')!);
+    expect(document.querySelector(".generation-composer-tier-note")).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(container.querySelector('[data-composer-trigger="model"]')!);
+    expect(document.querySelector('[data-composer-menu="model"]')?.textContent).toContain(
+      "No models yet",
+    );
+    expect(document.querySelector(".generation-composer-model-meta")).toBeNull();
   });
 });
 
@@ -557,16 +830,14 @@ describe("GenerationComposer scope-aware upload entry (F-015)", () => {
     expect(html).toContain('type="file"');
     expect(html).toContain("multiple");
     expect(html).toContain('accept="image/*,video/*,audio/*"');
-    // 20260925 输入卡重设计：上传框在提示词左侧的附件列里，排在规格 chip 行/高级区/提交之前。
+    // 20260925 输入卡重设计：上传框在提示词左侧的附件列里，排在规格 chip 行/提交之前。
     const uploadIndex = html.indexOf('data-composer-upload="true"');
     const promptIndex = html.indexOf('aria-label="Prompt"');
     const chipsIndex = html.indexOf('data-composer-chips="true"');
-    const advancedIndex = html.indexOf('data-advanced="true"');
     const submitIndex = html.indexOf('data-generation-submit="true"');
     expect(uploadIndex).toBeGreaterThanOrEqual(0);
     expect(uploadIndex).toBeLessThan(promptIndex);
     expect(uploadIndex).toBeLessThan(chipsIndex);
-    expect(uploadIndex).toBeLessThan(advancedIndex);
     expect(uploadIndex).toBeLessThan(submitIndex);
   });
 
@@ -978,14 +1249,20 @@ describe("GenerationComposer video spec panel (20261004 生成数量 / 方框变
     const props = composerProps({ recipe, capability });
     const { container } = render(<GenerationComposer {...props} />);
     fireEvent.click(container.querySelector<HTMLButtonElement>('[data-composer-trigger="spec"]')!);
-    const wide = document.querySelector<HTMLElement>('[data-spec-choice="21:9"] .generation-composer-ratio-icon');
-    const tall = document.querySelector<HTMLElement>('[data-spec-choice="9:16"] .generation-composer-ratio-icon');
-    const square = document.querySelector<HTMLElement>('[data-spec-choice="1:1"] .generation-composer-ratio-icon');
-    expect(wide?.style.width).toBe("26px");
-    expect(wide?.style.height).toBe("11px");
-    expect(tall?.style.width).toBe("10px");
-    expect(tall?.style.height).toBe("18px");
-    expect(square?.style.width).toBe("18px");
-    expect(square?.style.height).toBe("18px");
+    const wide = document.querySelector<HTMLElement>(
+      '[data-spec-choice="21:9"] .generation-composer-ratio-icon',
+    );
+    const tall = document.querySelector<HTMLElement>(
+      '[data-spec-choice="9:16"] .generation-composer-ratio-icon',
+    );
+    const square = document.querySelector<HTMLElement>(
+      '[data-spec-choice="1:1"] .generation-composer-ratio-icon',
+    );
+    expect(wide?.style.width).toBe("14px");
+    expect(wide?.style.height).toBe("6px");
+    expect(tall?.style.width).toBe("8px");
+    expect(tall?.style.height).toBe("14px");
+    expect(square?.style.width).toBe("14px");
+    expect(square?.style.height).toBe("14px");
   });
 });

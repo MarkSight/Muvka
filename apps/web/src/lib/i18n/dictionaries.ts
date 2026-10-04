@@ -2004,7 +2004,6 @@ const en = {
   generationComposerRatioSection: "Select aspect",
   generationComposerResolutionSection: "Select resolution",
   generationComposerCountSection: "Select count",
-  generationComposerDurationSection: "Select duration",
   // 20260926 图片规格对齐即梦: K ladder quality prefixes + the 尺寸 readout.
   generationComposerResolutionStandard: "SD",
   generationComposerResolutionHd: "HD",
@@ -2015,12 +2014,6 @@ const en = {
   generationComposerAspectAdaptive: "Auto",
   generationComposerResolutionLabel: "Resolution",
   generationComposerDurationLabel: "Duration (seconds)",
-  generationComposerCountLabel: "Image count",
-  generationComposerAudioLabel: "Sound",
-  generationComposerAudioSilent: "Silent",
-  generationComposerAudioNative: "Native audio",
-  generationComposerAudioAlwaysNote:
-    "This model always outputs native sound and picture; it cannot be turned off.",
   generationComposerAdvancedLabel: "Advanced options",
   generationComposerSeedLabel: "Seed",
   generationComposerSeedPlaceholder: "Random when empty",
@@ -2028,6 +2021,12 @@ const en = {
   generationComposerWatermarkLabel: "Watermark",
   generationComposerEconomyModeLabel: "Economy mode",
   generationComposerFrameRateLabel: "Frame rate",
+  generationComposerCountLabel: "Image count",
+  generationComposerAudioLabel: "Sound",
+  generationComposerAudioSilent: "Silent",
+  generationComposerAudioNative: "Native audio",
+  generationComposerAudioAlwaysNote:
+    "This model always outputs native sound and picture; it cannot be turned off.",
   generationComposerSummaryLabel: "Expected result",
   generationComposerSubmit: "Generate",
   generationComposerSubmitting: "Generating…",
@@ -2046,6 +2045,7 @@ const en = {
     "Reference audio total duration exceeds the limit.",
   "generation.capability.aspect_unsupported": "This aspect is not available here.",
   "generation.capability.resolution_unsupported": "This resolution is not available here.",
+  "generation.capability.output_count_exceeded": "Choose no more than 4 outputs.",
   "generation.capability.duration_unsupported":
     "This duration is not available for the chosen resolution.",
   "generation.capability.audio_output_unsupported": "This sound setting is not available here.",
@@ -2056,6 +2056,11 @@ const en = {
   generation_first_frame_required: "This mode requires a first-frame reference.",
   generation_last_frame_required: "This mode requires a last-frame reference.",
   generation_reference_required: "This mode requires at least one reference.",
+  generation_smart_multi_frame_route_mismatch:
+    "Smart multi-frame reference is only available for video references.",
+  generation_smart_multi_frame_requires_images: "Smart multi-frame reference accepts images only.",
+  generation_smart_multi_frame_requires_two_images:
+    "Add at least two ordered images for smart multi-frame reference.",
   generation_edit_target_required: "This mode requires an edit-target reference.",
   generation_extend_source_required: "Extend needs an edit target or a reference video.",
 
@@ -2147,6 +2152,8 @@ const en = {
   generationComposerModelLabel: "Model",
   generationComposerModelLocal: "Local",
   generationComposerModelCloud: "Cloud",
+  generationComposerModelAvailable: "Available",
+  generationComposerModelDegraded: "Degraded",
   generationComposerModelConnected: "Connected",
   generationComposerModelUnavailable: "Not connected",
   generationComposerModelConnectHint: "Enable the connection in Settings → Model connections",
@@ -2165,7 +2172,8 @@ const en = {
   generationComposerModeFirst: "First frame",
   generationComposerModeLast: "Last frame",
   generationComposerModeFirstLast: "First + last",
-  generationComposerModeReference: "Multi-reference",
+  generationComposerModeReference: "Omni reference",
+  generationComposerModeSmartMultiFrame: "Smart multi-frame reference",
   generationComposerModeEdit: "Edit video",
   generationComposerModeExtend: "Extend video",
   generationComposerModeTextHint: "Describe the shot, action and camera move in words",
@@ -2173,6 +2181,8 @@ const en = {
   generationComposerModeLastHint: "One image closes the shot",
   generationComposerModeFirstLastHint: "Pin both the opening and the closing frame",
   generationComposerModeReferenceHint: "Character / scene sheets keep identity consistent",
+  generationComposerSmartMultiFrameHint:
+    "Add at least two images in shot order; the model infers the sequence between them.",
   generationComposerModeEditHint: "Rework an existing clip",
   generationComposerModeExtendHint: "Continue an existing clip",
   generationComposerSlotFirstFrame: "First frame",
@@ -2234,6 +2244,9 @@ const en = {
   assetPickerRoleLabel: "Role",
   assetPickerRoleSelectAria: "Reference role for {id}",
   assetPickerAddReference: "Add as reference",
+  assetPickerRemovePrivateAction: "Delete",
+  assetPickerRemovePending: "Deleting…",
+  assetPickerRemoveFailed: "Could not delete this private asset. Try again.",
 
   // ── 创作时间线与候选卡（T-E06-F07-037） ─────────────────────────────────────────────
 
@@ -4813,7 +4826,6 @@ const zh: Dict = {
   generationComposerRatioSection: "选择比例",
   generationComposerResolutionSection: "选择分辨率",
   generationComposerCountSection: "选择生成数量",
-  generationComposerDurationSection: "选择时长",
   // 20260926 图片规格对齐即梦：K 档位画质前缀 + 「尺寸」只读行。
   generationComposerResolutionStandard: "标清",
   generationComposerResolutionHd: "高清",
@@ -4824,11 +4836,6 @@ const zh: Dict = {
   generationComposerAspectAdaptive: "智能",
   generationComposerResolutionLabel: "分辨率",
   generationComposerDurationLabel: "时长（秒）",
-  generationComposerCountLabel: "图片数量",
-  generationComposerAudioLabel: "声音",
-  generationComposerAudioSilent: "静音",
-  generationComposerAudioNative: "原生音频",
-  generationComposerAudioAlwaysNote: "该模型总是输出原生音画，无法关闭。",
   generationComposerAdvancedLabel: "高级选项",
   generationComposerSeedLabel: "种子",
   generationComposerSeedPlaceholder: "留空则随机",
@@ -4836,6 +4843,11 @@ const zh: Dict = {
   generationComposerWatermarkLabel: "水印",
   generationComposerEconomyModeLabel: "经济模式",
   generationComposerFrameRateLabel: "帧率",
+  generationComposerCountLabel: "图片数量",
+  generationComposerAudioLabel: "声音",
+  generationComposerAudioSilent: "静音",
+  generationComposerAudioNative: "原生音频",
+  generationComposerAudioAlwaysNote: "该模型总是输出原生音画，无法关闭。",
   generationComposerSummaryLabel: "预计结果",
   generationComposerSubmit: "生成",
   generationComposerSubmitting: "生成中…",
@@ -4851,6 +4863,7 @@ const zh: Dict = {
   "generation.capability.audio_input_duration_exceeded": "参考音频总时长超出限制。",
   "generation.capability.aspect_unsupported": "这里不支持该画幅。",
   "generation.capability.resolution_unsupported": "这里不支持该分辨率。",
+  "generation.capability.output_count_exceeded": "生成数量最多为 4。",
   "generation.capability.duration_unsupported": "所选分辨率不支持该时长。",
   "generation.capability.audio_output_unsupported": "这里不支持该声音设置。",
   "generation.capability.frame_rate_unsupported": "这里不支持该帧率策略。",
@@ -4860,6 +4873,9 @@ const zh: Dict = {
   generation_first_frame_required: "这种模式需要首帧引用。",
   generation_last_frame_required: "这种模式需要尾帧引用。",
   generation_reference_required: "这种模式至少需要一个引用。",
+  generation_smart_multi_frame_route_mismatch: "智能多帧参考仅适用于视频参考模式。",
+  generation_smart_multi_frame_requires_images: "智能多帧参考仅支持图片。",
+  generation_smart_multi_frame_requires_two_images: "智能多帧参考至少需要两张按顺序排列的图片。",
   generation_edit_target_required: "这种模式需要编辑目标引用。",
   generation_extend_source_required: "延长需要编辑目标或参考视频。",
 
@@ -4944,6 +4960,8 @@ const zh: Dict = {
   generationComposerModelLabel: "模型",
   generationComposerModelLocal: "本地",
   generationComposerModelCloud: "云端",
+  generationComposerModelAvailable: "可用",
+  generationComposerModelDegraded: "降级",
   generationComposerModelConnected: "已连接",
   generationComposerModelUnavailable: "未连接",
   generationComposerModelConnectHint: "在 设置 → 模型连接 中启用该连接",
@@ -4962,7 +4980,8 @@ const zh: Dict = {
   generationComposerModeFirst: "首帧生视频",
   generationComposerModeLast: "尾帧生视频",
   generationComposerModeFirstLast: "首尾帧",
-  generationComposerModeReference: "多图参考",
+  generationComposerModeReference: "全能参考",
+  generationComposerModeSmartMultiFrame: "智能多帧参考",
   generationComposerModeEdit: "视频编辑",
   generationComposerModeExtend: "视频延长",
   generationComposerModeTextHint: "只用文字描述画面、动作与运镜",
@@ -4970,6 +4989,7 @@ const zh: Dict = {
   generationComposerModeLastHint: "一张图作为收尾画面",
   generationComposerModeFirstLastHint: "同时锁定开场与收尾画面",
   generationComposerModeReferenceHint: "用角色/场景设定图锁定一致性",
+  generationComposerSmartMultiFrameHint: "至少添加两张图片并按镜头顺序排列；模型会推演连续画面。",
   generationComposerModeEditHint: "在已有视频上重新演绎",
   generationComposerModeExtendHint: "从已有视频继续往下拍",
   generationComposerSlotFirstFrame: "首帧",
@@ -5026,6 +5046,9 @@ const zh: Dict = {
   assetPickerRoleLabel: "角色",
   assetPickerRoleSelectAria: "{id} 的引用角色",
   assetPickerAddReference: "加入引用",
+  assetPickerRemovePrivateAction: "删除",
+  assetPickerRemovePending: "删除中…",
+  assetPickerRemoveFailed: "删除失败，请重试。",
 
   // ── 创作时间线与候选卡（T-E06-F07-037） ─────────────────────────────────────────────
 
@@ -7327,7 +7350,6 @@ const ja: Dict = {
   generationComposerRatioSection: "比率を選択",
   generationComposerResolutionSection: "解像度を選択",
   generationComposerCountSection: "生成枚数を選択",
-  generationComposerDurationSection: "長さを選択",
   // 20260926 图片规格对齐即梦: K 段位の画質プレフィックス + 「サイズ」行。
   generationComposerResolutionStandard: "標準",
   generationComposerResolutionHd: "高画質",
@@ -7338,12 +7360,6 @@ const ja: Dict = {
   generationComposerAspectAdaptive: "自動",
   generationComposerResolutionLabel: "分辨率",
   generationComposerDurationLabel: "長さ（秒）",
-  generationComposerCountLabel: "图片数量",
-  generationComposerAudioLabel: "声音",
-  generationComposerAudioSilent: "静音",
-  generationComposerAudioNative: "ネイティブ音声",
-  generationComposerAudioAlwaysNote:
-    "このモデルは常にネイティブな音と映像を出力します。オフにはできません。",
   generationComposerAdvancedLabel: "詳細オプション",
   generationComposerSeedLabel: "シード",
   generationComposerSeedPlaceholder: "空欄でランダム",
@@ -7351,6 +7367,12 @@ const ja: Dict = {
   generationComposerWatermarkLabel: "透かし",
   generationComposerEconomyModeLabel: "エコノミーモード",
   generationComposerFrameRateLabel: "フレームレート",
+  generationComposerCountLabel: "图片数量",
+  generationComposerAudioLabel: "声音",
+  generationComposerAudioSilent: "静音",
+  generationComposerAudioNative: "ネイティブ音声",
+  generationComposerAudioAlwaysNote:
+    "このモデルは常にネイティブな音と映像を出力します。オフにはできません。",
   generationComposerSummaryLabel: "预计结果",
   generationComposerSubmit: "生成",
   generationComposerSubmitting: "生成中…",
@@ -7369,6 +7391,7 @@ const ja: Dict = {
   "generation.capability.audio_input_duration_exceeded": "参照音声の合計時間が上限を超えています。",
   "generation.capability.aspect_unsupported": "ここではそのアスペクト比を利用できません。",
   "generation.capability.resolution_unsupported": "ここではその解像度を利用できません。",
+  "generation.capability.output_count_exceeded": "生成数は最大 4 です。",
   "generation.capability.duration_unsupported": "選択した解像度ではその長さを利用できません。",
   "generation.capability.audio_output_unsupported": "ここではその音声設定を利用できません。",
   "generation.capability.frame_rate_unsupported":
@@ -7380,6 +7403,11 @@ const ja: Dict = {
   generation_first_frame_required: "このモードには開始フレームの参照が必要です。",
   generation_last_frame_required: "このモードには終了フレームの参照が必要です。",
   generation_reference_required: "このモードには少なくとも1つの参照が必要です。",
+  generation_smart_multi_frame_route_mismatch:
+    "スマートマルチフレーム参照は動画参照でのみ使えます。",
+  generation_smart_multi_frame_requires_images: "スマートマルチフレーム参照は画像のみ対応です。",
+  generation_smart_multi_frame_requires_two_images:
+    "スマートマルチフレーム参照には順序付き画像が2枚以上必要です。",
   generation_edit_target_required: "このモードには編集対象の参照が必要です。",
   generation_extend_source_required: "延長には編集対象か参照動画が必要です。",
 
@@ -7469,6 +7497,8 @@ const ja: Dict = {
   generationComposerModelLabel: "モデル",
   generationComposerModelLocal: "ローカル",
   generationComposerModelCloud: "クラウド",
+  generationComposerModelAvailable: "利用可能",
+  generationComposerModelDegraded: "機能制限あり",
   generationComposerModelConnected: "接続済み",
   generationComposerModelUnavailable: "未接続",
   generationComposerModelConnectHint: "設定 → モデル接続 で有効にしてください",
@@ -7487,7 +7517,8 @@ const ja: Dict = {
   generationComposerModeFirst: "先頭フレーム",
   generationComposerModeLast: "末尾フレーム",
   generationComposerModeFirstLast: "先頭＋末尾",
-  generationComposerModeReference: "マルチ参照",
+  generationComposerModeReference: "全能参照",
+  generationComposerModeSmartMultiFrame: "スマートマルチフレーム参照",
   generationComposerModeEdit: "動画編集",
   generationComposerModeExtend: "動画延長",
   generationComposerModeTextHint: "言葉だけでショット・動き・カメラワークを指定",
@@ -7495,6 +7526,8 @@ const ja: Dict = {
   generationComposerModeLastHint: "1 枚の画像で締めくくる",
   generationComposerModeFirstLastHint: "最初と最後のフレームを固定",
   generationComposerModeReferenceHint: "キャラ・シーン設定画で一貫性を保つ",
+  generationComposerSmartMultiFrameHint:
+    "2 枚以上の画像をショット順に追加してください。モデルが連続する場面を推測します。",
   generationComposerModeEditHint: "既存の動画を作り直す",
   generationComposerModeExtendHint: "既存の動画の続きを生成",
   generationComposerSlotFirstFrame: "先頭",
@@ -7555,6 +7588,9 @@ const ja: Dict = {
   assetPickerRoleLabel: "角色",
   assetPickerRoleSelectAria: "{id} の参照役割",
   assetPickerAddReference: "参照として追加",
+  assetPickerRemovePrivateAction: "削除",
+  assetPickerRemovePending: "削除中…",
+  assetPickerRemoveFailed: "プライベート資産を削除できませんでした。再試行してください。",
 
   // ── 创作时间线与候选卡（T-E06-F07-037） ─────────────────────────────────────────────
 

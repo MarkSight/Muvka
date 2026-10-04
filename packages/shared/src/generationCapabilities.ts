@@ -181,11 +181,14 @@ export const GenerationCapabilityConflictCodeSchema = z.enum([
   "audio_input_duration_exceeded",
   "aspect_unsupported",
   "resolution_unsupported",
+  "output_count_exceeded",
   "duration_unsupported",
   "audio_output_unsupported",
   "frame_rate_unsupported",
   "economy_mode_unsupported",
 ]);
+/** 创作首页每次请求最多生成的输出数量；旧冻结配方仍由 recipe schema 读取。 */
+export const CREATION_GENERATION_OUTPUT_COUNT_MAX = 4;
 /** validator 返回并由界面翻译的冲突码联合。 */
 export type GenerationCapabilityConflictCode = z.infer<
   typeof GenerationCapabilityConflictCodeSchema
@@ -244,6 +247,16 @@ export function validateGenerationRecipeCapability(input: {
   }
 
   const conflicts: GenerationCapabilityConflict[] = [];
+  const outputCount =
+    recipe.modality === "image" ? recipe.output.image.count : (recipe.output.video.count ?? 1);
+  if (outputCount > CREATION_GENERATION_OUTPUT_COUNT_MAX) {
+    conflicts.push(
+      conflict("output_count_exceeded", ["output", recipe.modality, "count"], {
+        actual: outputCount,
+        allowed: [CREATION_GENERATION_OUTPUT_COUNT_MAX],
+      }),
+    );
+  }
   const counts = new Map<string, number>();
   for (const recipeInput of recipe.inputs) {
     counts.set(recipeInput.role, (counts.get(recipeInput.role) ?? 0) + 1);

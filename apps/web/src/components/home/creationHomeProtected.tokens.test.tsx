@@ -156,7 +156,6 @@ describe("creationHome.css 圆角归一（§5.1 三档 8/12/pill）", () => {
   it("卡片/面板容器归 12，内层媒体画框与小格归 8", () => {
     expect(ruleBody(".creation-timeline-request")).toContain("border-radius: 12px");
     expect(ruleBody(".generation-composer-menu")).toContain("border-radius: 12px");
-    expect(ruleBody(".generation-composer-advanced-panel")).toContain("border-radius: 12px");
     expect(ruleBody(".asset-picker-card")).toContain("border-radius: 8px");
     expect(ruleBody(".generation-composer-thumb img")).toContain("border-radius: 8px");
   });

@@ -10,7 +10,7 @@
  */
 
 /** 目录内的八个固定画幅，形如 `"16:9"`（宽:高）。`adaptive` 不在其中：它是模型能力标记，由 `sortAspects` 单独置顶。 */
-export type MediaAspect = "9:16" | "16:9" | "1:1" | "3:4" | "4:3" | "21:9" | "2:3" | "3:2";
+export type MediaAspect = "21:9" | "16:9" | "4:3" | "1:1" | "3:4" | "9:16" | "2:3" | "3:2";
 /** 像素表覆盖的三档分辨率；`RESOLUTION_ORDER` 里的厂商原生档（`768P`、`1K`、`2K`、`4K`）不在此列。 */
 export type MediaResolutionTier = "480p" | "720p" | "1080p";
 
@@ -27,34 +27,24 @@ export interface MediaAspectCatalogEntry {
 }
 
 /**
- * §7.1 表：六个目录画幅，按「常用 → 不常用」排列，`order` 即展示序号。
+ * §7.1 表：六个常用画幅先按创作面板顺序排列，其余目录画幅保留在后，`order` 即展示序号。
  *
  * `adaptive` 不在这里——它不是固定像素比例，由 `sortAspects` 单独处理。
  */
 export const MEDIA_ASPECT_CATALOG: readonly MediaAspectCatalogEntry[] = [
   {
-    value: "1:1",
+    value: "21:9",
     order: 1,
-    labelKey: "mediaAspect_1_1",
+    labelKey: "mediaAspect_21_9",
     pixels: {
-      "480p": { width: 480, height: 480 },
-      "720p": { width: 720, height: 720 },
-      "1080p": { width: 1080, height: 1080 },
-    },
-  },
-  {
-    value: "3:4",
-    order: 2,
-    labelKey: "mediaAspect_3_4",
-    pixels: {
-      "480p": { width: 480, height: 640 },
-      "720p": { width: 720, height: 960 },
-      "1080p": { width: 1080, height: 1440 },
+      "480p": { width: 1120, height: 480 },
+      "720p": { width: 1680, height: 720 },
+      "1080p": { width: 2520, height: 1080 },
     },
   },
   {
     value: "16:9",
-    order: 3,
+    order: 2,
     labelKey: "mediaAspect_16_9",
     pixels: {
       "480p": { width: 854, height: 480 },
@@ -64,7 +54,7 @@ export const MEDIA_ASPECT_CATALOG: readonly MediaAspectCatalogEntry[] = [
   },
   {
     value: "4:3",
-    order: 4,
+    order: 3,
     labelKey: "mediaAspect_4_3",
     pixels: {
       "480p": { width: 640, height: 480 },
@@ -73,8 +63,28 @@ export const MEDIA_ASPECT_CATALOG: readonly MediaAspectCatalogEntry[] = [
     },
   },
   {
-    value: "9:16",
+    value: "1:1",
+    order: 4,
+    labelKey: "mediaAspect_1_1",
+    pixels: {
+      "480p": { width: 480, height: 480 },
+      "720p": { width: 720, height: 720 },
+      "1080p": { width: 1080, height: 1080 },
+    },
+  },
+  {
+    value: "3:4",
     order: 5,
+    labelKey: "mediaAspect_3_4",
+    pixels: {
+      "480p": { width: 480, height: 640 },
+      "720p": { width: 720, height: 960 },
+      "1080p": { width: 1080, height: 1440 },
+    },
+  },
+  {
+    value: "9:16",
+    order: 6,
     labelKey: "mediaAspect_9_16",
     pixels: {
       "480p": { width: 480, height: 854 },
@@ -84,7 +94,7 @@ export const MEDIA_ASPECT_CATALOG: readonly MediaAspectCatalogEntry[] = [
   },
   {
     value: "2:3",
-    order: 6,
+    order: 7,
     labelKey: "mediaAspect_2_3",
     pixels: {
       "480p": { width: 480, height: 720 },
@@ -94,22 +104,12 @@ export const MEDIA_ASPECT_CATALOG: readonly MediaAspectCatalogEntry[] = [
   },
   {
     value: "3:2",
-    order: 7,
+    order: 8,
     labelKey: "mediaAspect_3_2",
     pixels: {
       "480p": { width: 720, height: 480 },
       "720p": { width: 1080, height: 720 },
       "1080p": { width: 1620, height: 1080 },
-    },
-  },
-  {
-    value: "21:9",
-    order: 8,
-    labelKey: "mediaAspect_21_9",
-    pixels: {
-      "480p": { width: 1120, height: 480 },
-      "720p": { width: 1680, height: 720 },
-      "1080p": { width: 2520, height: 1080 },
     },
   },
 ] as const;
@@ -121,7 +121,7 @@ const ASPECT_ORDER_BY_VALUE: ReadonlyMap<string, number> = new Map(
 const ADAPTIVE_ASPECT = "adaptive";
 
 /**
- * B2：按目录序排列画幅。目录外的画幅（如 `"2:3"`）保留，排在已知画幅之后并保持输入中的相对先后；
+ * B2：按目录序排列画幅。目录外的画幅保留，排在已知画幅之后并保持输入中的相对先后；
  * `adaptive` 若存在恒在首位。只排序，不去重，重复值原样保留。
  */
 export function sortAspects(values: readonly string[]): string[] {
@@ -168,10 +168,10 @@ export function aspectPixels(
 }
 
 /**
- * §7.1：分辨率档位的展示顺序——720p（默认）→ 1080p → 768P（厂商原生档，按厂商原文显示）
- * → 480p → 2K → 4K。
+ * §7.1：分辨率档位的展示顺序——480p → 720p → 1080p → 768P（厂商原生档，按厂商原文显示）
+ * → 1.5K → 2K → 4K。
  */
-export const RESOLUTION_ORDER = ["720p", "1080p", "768P", "480p", "1.5K", "2K", "4K"] as const;
+export const RESOLUTION_ORDER = ["480p", "720p", "1080p", "768P", "1.5K", "2K", "4K"] as const;
 
 const RESOLUTION_ORDER_BY_LOWER: ReadonlyMap<string, number> = new Map(
   RESOLUTION_ORDER.map((value, index) => [value.toLowerCase(), index]),

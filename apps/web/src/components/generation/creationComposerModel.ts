@@ -17,6 +17,7 @@
 
 import type { CreationModelCatalogEntry } from "@/lib/creationModelCatalog";
 import {
+  CREATION_GENERATION_OUTPUT_COUNT_MAX,
   type CreationGenerationMode,
   type GenerationAudioOutputPolicy,
   type GenerationCapabilityConflict,
@@ -26,6 +27,8 @@ import {
   type GenerationRecipe,
   type GenerationRecipeInput,
   GenerationRecipeSchema,
+  MEDIA_ASPECT_CATALOG,
+  RESOLUTION_ORDER,
   type projectGenerationCapabilityForUi,
   sortAspects,
   sortDurations,
@@ -518,14 +521,16 @@ export function newGenerationRequestId(random: () => string = () => crypto.rando
  * 这里的取值不构成能力断言。
  */
 const FALLBACK_IMAGE_ASPECT = "1:1";
-// 20260926 图片规格对齐即梦: named K tier (matches the server's legacy
-// 1024x1024 snap target) instead of a verbatim pixel string, so a first-paint
-// draft before the first validate round-trip already speaks the 1.5K/2K/4K
-// ladder.
-const FALLBACK_IMAGE_RESOLUTION = "1.5K";
+const FALLBACK_IMAGE_RESOLUTION = "720p";
 const FALLBACK_VIDEO_ASPECT = "16:9";
-const FALLBACK_VIDEO_RESOLUTION = "768P";
+const FALLBACK_VIDEO_RESOLUTION = "720p";
 const FALLBACK_VIDEO_DURATION_SEC = 5;
+
+/** 首轮 capability 尚未返回时，设置面板仍展示目标图中的通用选择；真实投影到达后由 profile 收窄。 */
+export const FALLBACK_CREATION_ASPECT_OPTIONS = MEDIA_ASPECT_CATALOG.slice(0, 6).map(
+  ({ value }) => value,
+);
+export const FALLBACK_CREATION_RESOLUTION_OPTIONS = RESOLUTION_ORDER.slice(0, 3);
 
 /** 投影的 modality 与目标不一致时按无投影处理，避免拿图片能力去建视频草稿。 */
 function projectionForModality(
@@ -1008,9 +1013,12 @@ export function composerSpecTriggerLabel(recipe: GenerationRecipe, adaptiveLabel
   return `${aspect} · ${video.resolution} · ${video.durationSec}s${countSuffix}`;
 }
 
-/** 图片张数按钮：1–4 四档；当前值超出范围时也列出来（D-009：非法值保持可见）。 */
+/** 创作输出数量按钮：1–4 四档；当前值超出范围时也列出来（D-009：非法值保持可见）。 */
 export function countChoicesFor(current: number): number[] {
-  const base = [1, 2, 3, 4];
+  const base = Array.from(
+    { length: CREATION_GENERATION_OUTPUT_COUNT_MAX },
+    (_, index) => index + 1,
+  );
   return base.includes(current) ? base : [...base, current].sort((a, b) => a - b);
 }
 
@@ -1051,10 +1059,10 @@ export function parseResolutionSize(resolution: string): { width: number; height
  */
 
 /** 画幅方框的包围盒：比例按此盒等比缩放（21:9 贴满宽、9:16 贴满高）。 */
-export const RATIO_ICON_BOX = { maxWidth: 26, maxHeight: 18 } as const;
+export const RATIO_ICON_BOX = { maxWidth: 14, maxHeight: 14 } as const;
 
 /**
- * `21:9` → 贴进包围盒的方框像素尺寸（26×11）；`adaptive`、`auto` 这类没有固定比例的值返回 null，
+ * `21:9` → 贴进包围盒的方框像素尺寸（14×6）；`adaptive`、`auto` 这类没有固定比例的值返回 null，
  * 由调用方渲染回退形状。
  */
 export function ratioIconBoxSize(aspect: string): { width: number; height: number } | null {

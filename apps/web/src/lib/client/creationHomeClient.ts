@@ -19,6 +19,8 @@ import type {
   CreationModelCatalogResponse,
 } from "../creationModelCatalog";
 
+const CREATION_ASSETS_ENDPOINT = "/api/creation/assets";
+
 /** 能力矩阵的展示投影；由 `projectGenerationCapabilityForUi` 的返回类型推导。 */
 export type UiCapabilityProjection = ReturnType<typeof projectGenerationCapabilityForUi>;
 
@@ -315,8 +317,22 @@ export async function listCreationAssets(input: {
   if (input.projectId) params.set("projectId", input.projectId);
   if (input.cursor) params.set("cursor", input.cursor);
   params.set("limit", String(input.limit ?? 40));
-  const result = await requestJson<CreationAssetPage>(`/api/creation/assets?${params.toString()}`);
+  const result = await requestJson<CreationAssetPage>(
+    `${CREATION_ASSETS_ENDPOINT}?${params.toString()}`,
+  );
   if (!result.ok) throw new Error(`assets_failed_${result.failure.status}`);
+  return result.data;
+}
+
+/** 只移出私人库，不删除媒体版本或底层文件；失败抛带 HTTP 状态的错误。 */
+export async function removePrivateCreationAsset(
+  mediaVersionId: string,
+): Promise<{ removed: boolean }> {
+  const result = await requestJson<{ removed: boolean }>(CREATION_ASSETS_ENDPOINT, {
+    method: "DELETE",
+    json: { mediaVersionId },
+  });
+  if (!result.ok) throw new Error(`private_asset_remove_failed_${result.failure.status}`);
   return result.data;
 }
 

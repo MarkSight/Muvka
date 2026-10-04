@@ -79,6 +79,17 @@ export interface ModelFamily {
   modes: CreationGenerationMode[];
 }
 
+/** composer 视频模式菜单；全能参考与智能多帧共用 reference 能力，但策略语义不同。 */
+export type VideoComposerRoute =
+  | "text"
+  | "omni_reference"
+  | "first_last"
+  | "smart_multi_frame"
+  | "first"
+  | "last"
+  | "edit"
+  | "extend";
+
 /** 参考媒体的种类；只用于选图标、`accept` 与角色推断，不参与能力判定。 */
 export type ReferenceKind = "image" | "video" | "audio";
 
@@ -483,6 +494,60 @@ export function applyMode(
   return family ? settle(remapped, family) : remapped;
 }
 
+/** 视频模式菜单写回唯一配方：帧与参考角色仍由 `applyMode` 负责重映射。 */
+export function applyVideoComposerRoute(
+  catalog: readonly CreationModelCatalogEntry[],
+  recipe: GenerationRecipe,
+  route: VideoComposerRoute,
+): GenerationRecipe {
+  if (recipe.modality !== "video") return recipe;
+  const mode: CreationGenerationMode =
+    route === "omni_reference" || route === "smart_multi_frame" ? "reference" : route;
+  const remapped = applyMode(catalog, recipe, mode);
+  const { videoReferenceStrategy: _previousStrategy, ...controls } = remapped.controls;
+  return {
+    ...remapped,
+    controls:
+      route === "smart_multi_frame"
+        ? { ...controls, videoReferenceStrategy: "smart_multi_frame" }
+        : controls,
+  } as GenerationRecipe;
+}
+
+/** 是否至少有一个视频 profile 声明了此菜单路线；智能多帧至少要能收两张 reference_image。 */
+export function videoComposerRouteAvailable(
+  catalog: readonly CreationModelCatalogEntry[],
+  route: VideoComposerRoute,
+): boolean {
+  const requiredMode: CreationGenerationMode =
+    route === "omni_reference" || route === "smart_multi_frame" ? "reference" : route;
+  const entries = catalog.filter((entry) => entry.capability.modality === "video");
+  if (route !== "smart_multi_frame") {
+    return entries.some((entry) =>
+      usableModesOf(entry.capability).some((mode) => mode.mode === requiredMode),
+    );
+  }
+  return entries.some((entry) => {
+    const reference = usableModesOf(entry.capability).find((mode) => mode.mode === "reference");
+    const imageLimit = reference?.inputRoles.find((input) => input.role === "reference_image")?.max;
+    return reference !== undefined && reference.maxMixedInputs >= 2 && (imageLimit ?? 0) >= 2;
+  });
+}
+
+/** 从草稿得到视频模式菜单中的选择值；未显式保存策略的旧 reference 配方沿用全能参考语义。 */
+export function videoComposerRouteOf(recipe: GenerationRecipe): VideoComposerRoute {
+  if (recipe.modality !== "video") return "text";
+  if (recipe.mode === "reference") {
+    return recipe.controls.videoReferenceStrategy === "smart_multi_frame"
+      ? "smart_multi_frame"
+      : "omni_reference";
+  }
+  if (["text", "first", "last", "first_last", "edit", "extend"].includes(recipe.mode)) {
+    return recipe.mode as VideoComposerRoute;
+  }
+  return "text";
+}
+
 /**
  * 给定参考集合，挑最合适的模式：有非图片参考优先 `reference` / `edit` / `extend`；一张图 → `first`；
  * 两张图 → `first_last`；多张图 → `reference`。候选都不可用时保持原模式。
@@ -563,6 +628,10 @@ export function addReferences(
     const fits =
       modeCapability !== undefined && probe.inputs.length <= modeCapability.maxMixedInputs;
     if (fits) return probe;
+  }
+  // 用户已从模式菜单显式进入通用参考路线时，继续增加图片不应再被数量启发式切成首尾帧。
+  if (recipe.modality === "video" && recipe.mode === "reference") {
+    return applyMode(catalog, { ...recipe, inputs: merged } as GenerationRecipe, "reference");
   }
   const mode = inferModeForInputs(catalog, recipe, merged);
   return applyMode(catalog, { ...recipe, inputs: merged } as GenerationRecipe, mode);

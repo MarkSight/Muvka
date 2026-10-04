@@ -1,5 +1,6 @@
 /**
- * 首页创作空间的资产列表出口：会话产物 / 私人库 / 项目库三个可见性标签页共用一个读接口。
+ * 首页创作空间的资产列表与私人 membership 移除出口：会话产物 / 私人库 / 项目库共用列表读取，
+ * 私人条目通过 DELETE 结束当前用户的 membership。
  *
  * 数据通道：首页资产面板 → 本模块（作用域与归属校验）→ `mediaMembershipCommands` 的三个列表
  * owner（按 membership 关系读 `mediaAssetVersions`）→ `MediaVersionPage` DTO。
@@ -15,6 +16,7 @@ import {
   getCreationThreadForUser,
   resolveCreationScope,
 } from "@/lib/server/dataObjects/creationThreadCommands";
+import { removeScopeMembership } from "@/lib/server/dataObjects/mediaVersionCommands";
 import {
   listPrivateMediaVersions,
   listProjectMediaVersions,
@@ -38,6 +40,11 @@ const AssetsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
   mediaKind: z.enum(["image", "video", "audio"]).optional(),
 });
+
+const MEDIA_VERSION_ID_MAX_LENGTH = 128;
+const RemovePrivateAssetBodySchema = z
+  .object({ mediaVersionId: z.string().min(1).max(MEDIA_VERSION_ID_MAX_LENGTH) })
+  .strict();
 
 /**
  * 项目是否属于该用户且未删（统一 404 判据的一部分）。
@@ -116,4 +123,33 @@ export async function GET(req: Request) {
   }
 
   return NextResponse.json(listPrivateMediaVersions(db, { userId, cursor, limit, mediaKind }));
+}
+
+/**
+ * 结束当前用户私人库中的一个 membership（D-015）：不删除媒体版本或 Data Root 字节。
+ * scopeId 始终从登录用户解析，body 只接受 mediaVersionId；不存在或不属于该 private scope 的条目统一 404。
+ * 私人 scope 不存在时由既有 resolver 惰性创建；这不会创建 membership，目标仍返回 404。
+ */
+export async function DELETE(req: Request) {
+  const userId = await currentUserId();
+  if (!userId) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+
+  const parsed = RemovePrivateAssetBodySchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
+  }
+
+  const { db } = serverContext();
+  const scope = resolveCreationScope(db, userId, { kind: "private" });
+  if (!scope.ok) return NextResponse.json({ error: "operation_failed" }, { status: 500 });
+
+  const result = removeScopeMembership(db, {
+    scopeId: scope.value.id,
+    mediaVersionId: parsed.data.mediaVersionId,
+  });
+  if (!result.ok) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  return NextResponse.json({ removed: result.removed });
 }

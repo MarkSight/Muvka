@@ -142,11 +142,12 @@ export function conformLegacyCreationOutput(
   });
   const first = modeCapabilities[0];
   if (!first) return recipe;
-  // 只处理三类输出冲突；其他冲突（输入、模式等）说明配方本身不适用于当前 profile，不在这里硬改。
+  // 只处理输出格式冲突；输出数量是新请求限制，旧配方按原样保留。
   const outputCodes = new Set([
     "aspect_unsupported",
     "resolution_unsupported",
     "duration_unsupported",
+    "output_count_exceeded",
   ]);
   const legalSomewhere = modeCapabilities.some(({ profile }) =>
     validateGenerationRecipeCapability({ recipe: draft, profile }).every(

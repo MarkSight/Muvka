@@ -9,7 +9,7 @@
  * `timelineRequestViewModels` 再排一次序（D-011 倒序），不解析服务端响应。
  * 状态集合：空列表给 `creationTimelineEmpty`；`isPartial` 的请求把成功与失败两组并排渲染
  * （D-006：局部失败保留成功候选）；有下一页时显示「加载更多」。没有 loading/error 态。
- * 响应式档位：结果网格 ≥1440 三列、≥1024 两列、更低一列，几何在 creationHome.css（D-011）；
+ * 桌面结果每轮一行、同轮候选横向并排，几何在 creationHome.css（D-011）；
  * 组件不判定档位。
  * 动画：树里没有任何 `<video>`/`<img>` 元素，列表不会自动播放视频（D-011）；本组件不产生动画。
  *

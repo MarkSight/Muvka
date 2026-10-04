@@ -9,7 +9,7 @@
  * 2026-09-25 调整：上传与本会话两个页签已移除——上传在输入框的 chips 里，本会话产物在时间线里。
  * 数据通道：Shell 的 react-query 取数并持有全部状态 → 本组件；`items`、当前页签、项目页签的目标项目、
  * 已加参考的身份键都靠 props 传入，「加为参考」只上报 `(asset, role)`。
- * 边界：不发请求、不持有选择状态（D-012）。
+ * 边界：不发请求、不持有选择状态（D-012）；卡片只局部持有两步移除确认状态。
  * 状态集合：locked（项目页签未选项目）/ empty（加载中显示加载文案）/ 列表 / hasMore（「加载更多」按钮）。
  * 项目页签必须先选有权项目，未选时下拉禁用并给提示；卡片显示种类 / 时长或尺寸 / 音轨徽标 / 版本日期 /
  * 来源，角色下拉默认按资产种类推断（图片→`reference_image`、视频→`reference_video`、音频→`reference_audio`），
@@ -23,7 +23,8 @@ import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { GenerationInputRole } from "@markartland/shared";
-import { Film, Image as ImageIcon, Music, Plus } from "lucide-react";
+import { Film, Image as ImageIcon, Music, Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
 import {
   type AssetPickerItem,
   type AssetPickerTab,
@@ -71,6 +72,72 @@ export interface AssetPickerProps {
   selectedKeys?: ReadonlySet<string>;
   /** 上报选中的资产与角色；去重追加由父级执行。 */
   onAddToReferences: (asset: AssetPickerItem, role: GenerationInputRole) => void;
+  /** 私有页签的移除操作；项目页签不会渲染此操作。 */
+  onRemoveFromPrivate?: (mediaVersionId: string) => void;
+  removePendingId?: string | null;
+}
+
+function PrivateAssetRemovalControl({
+  mediaVersionId,
+  pendingId,
+  onRemove,
+}: {
+  mediaVersionId: string;
+  pendingId: string | null;
+  onRemove: (mediaVersionId: string) => void;
+}) {
+  const { t } = useI18n();
+  const [armed, setArmed] = useState(false);
+  const pending = pendingId === mediaVersionId;
+  const locked = pendingId !== null;
+
+  return (
+    <span className="asset-picker-remove-controls">
+      {armed ? (
+        <>
+          <button
+            type="button"
+            className="asset-picker-remove-confirm"
+            data-remove-step="confirm"
+            disabled={locked}
+            onClick={() => {
+              setArmed(false);
+              onRemove(mediaVersionId);
+            }}
+          >
+            {t.creationInspectorRemoveConfirm}
+          </button>
+          <button
+            type="button"
+            className="asset-picker-remove-cancel"
+            data-remove-step="cancel"
+            disabled={locked}
+            onClick={() => setArmed(false)}
+          >
+            {t.creationInspectorRemoveCancel}
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          className="asset-picker-remove-button"
+          aria-label={t.creationInspectorRemovePrivate}
+          title={t.creationInspectorRemoveHint}
+          data-remove-private={mediaVersionId}
+          disabled={locked}
+          onClick={() => setArmed(true)}
+        >
+          <Trash2 size={14} aria-hidden="true" />
+          <span>{t.assetPickerRemovePrivateAction}</span>
+        </button>
+      )}
+      {pending && (
+        <span className="asset-picker-remove-status" role="status">
+          {t.assetPickerRemovePending}
+        </span>
+      )}
+    </span>
+  );
 }
 
 /** 渲染页签、上传/项目选择、卡片网格与「加载更多」；页签锁定与空态都在这里一次性判定。 */
@@ -179,12 +246,21 @@ export function AssetPicker(props: AssetPickerProps) {
                         </span>
                       )}
                     </span>
-                    <span className="asset-picker-card-meta break-words">
-                      {/* `formatMediaExtent` 缺数据时返回 null，这里退到种类名而不是显示 "null"。 */}
-                      {extent ?? asset.mediaKind}
-                      {formatVersionDate(asset.createdAt)
-                        ? ` · ${formatVersionDate(asset.createdAt)}`
-                        : ""}
+                    <span className="asset-picker-card-meta-row">
+                      <span className="asset-picker-card-meta break-words">
+                        {/* `formatMediaExtent` 缺数据时返回 null，这里退到种类名而不是显示 "null"。 */}
+                        {extent ?? asset.mediaKind}
+                        {formatVersionDate(asset.createdAt)
+                          ? ` · ${formatVersionDate(asset.createdAt)}`
+                          : ""}
+                      </span>
+                      {props.tab === "private" && props.onRemoveFromPrivate && (
+                        <PrivateAssetRemovalControl
+                          mediaVersionId={asset.id}
+                          pendingId={props.removePendingId ?? null}
+                          onRemove={props.onRemoveFromPrivate}
+                        />
+                      )}
                     </span>
                     <button
                       type="button"
