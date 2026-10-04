@@ -527,6 +527,27 @@ describe("PUT /api/me/providers/[providerId]", () => {
     expect(builtin).toHaveLength(0);
     expect(BUILTIN_PROVIDERS.some((def) => def.id === "deepseek")).toBe(true);
   });
+
+  it("returns the masked config from a built-in PUT so the form can drop the plaintext", async () => {
+    // 与个人路径对称的响应契约：设置页保存成功后用 config.inputValues 把表单里的明文
+    // 重置成掩码；缺了它凭证 dirty 永远卡 true，「测试连接」保存后仍然被禁。
+    const response = await PUT(
+      jsonRequest(
+        "http://localhost/api/me/providers/x",
+        { inputValues: { apiKey: "sk-builtin" } },
+        "PUT",
+      ),
+      params("deepseek"),
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      config: { inputValues: Record<string, string>; setKeys: string[] } | null;
+    };
+    expect(body.config).not.toBeNull();
+    expect(body.config?.inputValues.apiKey).toBe("•••");
+    expect(JSON.stringify(body.config)).not.toContain("sk-builtin");
+    expect(body.config?.setKeys).toContain("apiKey");
+  });
 });
 
 describe("DELETE /api/me/providers/[providerId]", () => {

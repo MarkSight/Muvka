@@ -844,6 +844,13 @@ describe("GenerationComposer @ mention (20260925 输入卡重设计)", () => {
     expect(menu).not.toBeNull();
     expect(menu?.getAttribute("aria-label")).toBe("Reference assets");
     expect(container.querySelectorAll('[data-mention-option="true"]').length).toBe(2);
+    // 20261004 反馈：菜单行在文件名旁配缩略图——图片走授权媒体入口，视频行渲染种类图标不产破图。
+    const options = container.querySelectorAll<HTMLButtonElement>('[data-mention-option="true"]');
+    const imageThumb = options[0]?.querySelector("img");
+    expect(imageThumb).not.toBeNull();
+    expect(imageThumb?.getAttribute("src")).toBe("/api/media-versions/mv_a");
+    expect(options[1]?.querySelector("img")).toBeNull();
+    expect(options[1]?.querySelector(".generation-composer-asset-icon")).not.toBeNull();
     cleanup();
   });
 
@@ -902,5 +909,83 @@ describe("GenerationComposer @ mention (20260925 输入卡重设计)", () => {
     type(textarea, "no mention here");
     expect(container.querySelector('[data-mention-menu="true"]')).toBeNull();
     cleanup();
+  });
+});
+
+/* 20261004 视频规格对齐即梦（参考图红框）：规格弹层的「选择生成数量」段 + 画幅方框随比例变形。 */
+
+describe("GenerationComposer video spec panel (20261004 生成数量 / 方框变形)", () => {
+  function renderVideoSpec(recipe = makeVideoRecipe()) {
+    const onRecipeChange = vi.fn();
+    const props = composerProps({ recipe, capability: VIDEO_PROJECTION, onRecipeChange });
+    const { container } = render(<GenerationComposer {...props} />);
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-composer-trigger="spec"]')!);
+    const menu = document.querySelector('[data-composer-menu="spec"]');
+    if (!menu) throw new Error("spec menu missing");
+    return { onRecipeChange, menu };
+  }
+
+  it("offers the 生成数量 section with 1-4 for video drafts and marks the current count", () => {
+    const { menu } = renderVideoSpec();
+    expect(menu.textContent).toContain("Select count");
+    const counts = [1, 2, 3, 4].map(
+      (count) => document.querySelector(`[data-spec-count="${count}"]`)!,
+    );
+    expect(counts.length).toBe(4);
+    expect(counts[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect(counts[3]?.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("writes the picked count back into the video output block", () => {
+    const { onRecipeChange } = renderVideoSpec();
+    fireEvent.click(document.querySelector('[data-spec-count="3"]')!);
+    expect(onRecipeChange).toHaveBeenCalledTimes(1);
+    const next = onRecipeChange.mock.calls[0]?.[0] as GenerationRecipe;
+    if (next.modality !== "video") throw new Error("expected a video recipe");
+    expect(next.output.video.count).toBe(3);
+    // 数量切换不惊动其它规格轴。
+    expect(next.output.video.durationSec).toBe(6);
+    expect(next.output.video.aspect).toBe("16:9");
+  });
+
+  it("treats a legacy draft without count as count 1 (aria-pressed on the 1 chip)", () => {
+    // 旧草稿没有 count 字段；面板按 1 处理而不是报错。
+    const { onRecipeChange } = renderVideoSpec();
+    const one = document.querySelector('[data-spec-count="1"]')!;
+    expect(one.getAttribute("aria-pressed")).toBe("true");
+    expect(onRecipeChange).not.toHaveBeenCalled();
+  });
+
+  it("sizes the ratio boxes from the ratio (21:9 wide, 9:16 tall) instead of one fixed box", () => {
+    const recipe = makeVideoRecipe((recipe) => ({
+      ...recipe,
+      output: {
+        video: {
+          ...recipe.output.video,
+          aspect: "16:9",
+        },
+      },
+    }));
+    const capability: UiCapabilityProjection = {
+      ...VIDEO_PROJECTION,
+      modes: [
+        {
+          ...VIDEO_PROJECTION.modes[0]!,
+          aspect: { kind: "fixed", values: ["21:9", "16:9", "1:1", "9:16"] },
+        },
+      ],
+    };
+    const props = composerProps({ recipe, capability });
+    const { container } = render(<GenerationComposer {...props} />);
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-composer-trigger="spec"]')!);
+    const wide = document.querySelector<HTMLElement>('[data-spec-choice="21:9"] .generation-composer-ratio-icon');
+    const tall = document.querySelector<HTMLElement>('[data-spec-choice="9:16"] .generation-composer-ratio-icon');
+    const square = document.querySelector<HTMLElement>('[data-spec-choice="1:1"] .generation-composer-ratio-icon');
+    expect(wide?.style.width).toBe("26px");
+    expect(wide?.style.height).toBe("11px");
+    expect(tall?.style.width).toBe("10px");
+    expect(tall?.style.height).toBe("18px");
+    expect(square?.style.width).toBe("18px");
+    expect(square?.style.height).toBe("18px");
   });
 });

@@ -1108,7 +1108,8 @@ describe("D-006 production 取消贯通与远端 receipt", () => {
         method === "POST" &&
         (url.endsWith("/v2/video_generation") || url.endsWith("/v1/video_generation"))
       ) {
-        return jsonResponse({ task_id: "job-d006-1", base_resp: { status_code: 0 } });
+        // 官方 v2 契约：成功响应只带 task_id，没有 base_resp。
+        return jsonResponse({ task_id: "job-d006-1" });
       }
       if (method === "GET" && url.includes("/v2/query/video_generation/")) {
         const step =

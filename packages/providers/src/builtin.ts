@@ -890,4 +890,74 @@ export const BUILTIN_PROVIDERS = [
       },
     ],
   },
+  {
+    // 可灵（快手）——新统一契约：Bearer API Key 鉴权（JWT 双密钥只用于 legacy /v1 接口）；
+    // 提交按模式分 /text-to-video/{model} 与 /image-to-video/{model}，查询统一 /tasks。
+    // 官方域名 2026-10 已从 api.klingai.com 切到 api-singapore.klingai.com（鉴权页注明）。
+    // 在售型号与档位见 productionProfiles.ts 的 Kling profile；flat durations/resolutions
+    // 只服务于旧目录兼容，与 Vidu/LTX 同一口径。
+    id: "kling",
+    version: "1.0",
+    defaultConcurrency: 2,
+    defaultRateLimitPerMin: 0,
+    name: "Kling",
+    description: "Kling AI video generation (text/image-to-video, first-last frame, audio).",
+    transport: "kling_video",
+    inputs: [apiKeyInput, officialBaseUrlInput("https://api-singapore.klingai.com")],
+    endpoints: {
+      baseUrl: "https://api-singapore.klingai.com",
+      submitPath: "",
+      pollPath: "",
+      authHeader: "Authorization",
+      authPrefix: "Bearer ",
+    },
+    models: [
+      {
+        kind: "video",
+        name: "Kling 3.0",
+        modelName: "kling-3.0",
+        promptFormat: "first_frame",
+        maxReferenceImages: 2,
+        supportsAudio: true,
+        durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        resolutions: ["720p", "1080p", "4k"],
+        aspectRatios: ["16:9", "9:16", "1:1"],
+      },
+      {
+        kind: "video",
+        name: "Kling 3.0 Turbo",
+        modelName: "kling-3.0-turbo",
+        promptFormat: "first_frame",
+        maxReferenceImages: 2,
+        supportsAudio: false,
+        durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        resolutions: ["720p", "1080p"],
+        aspectRatios: ["16:9", "9:16", "1:1"],
+      },
+      {
+        kind: "video",
+        name: "Kling 2.6",
+        modelName: "kling-2.6",
+        promptFormat: "first_frame",
+        maxReferenceImages: 2,
+        // audio=native 官方只允许 1080p，且首尾帧同出时也只支持 1080p；该交叉约束
+        // 会在 profile 层保守声明，这里只标裸能力。
+        supportsAudio: true,
+        durations: [5, 10],
+        resolutions: ["720p", "1080p"],
+        aspectRatios: ["16:9", "9:16", "1:1"],
+      },
+      {
+        kind: "video",
+        name: "Kling 2.5 Turbo",
+        modelName: "kling-2.5-turbo",
+        promptFormat: "first_frame",
+        maxReferenceImages: 2,
+        supportsAudio: false,
+        durations: [5, 10],
+        resolutions: ["720p", "1080p"],
+        aspectRatios: ["16:9", "9:16", "1:1"],
+      },
+    ],
+  },
 ] as ProviderDef[];

@@ -181,6 +181,17 @@ export async function checkConnection(
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
       return ping(`${baseUrl}/v1/models`, authHeaders());
     }
+    case "kling_video": {
+      // Kling's unified read path is `GET {baseUrl}/tasks?task_ids={id}` and
+      // task ids are numeric — a sentinel id answers a business-level "no such
+      // task" (HTTP 200, non-zero code) with a good key. Only 401/403 (a
+      // rejected credential) counts as disconnected; anything else proves the
+      // host + key reached the API. Sentinel value not verified live (canary).
+      if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
+      return ping(`${baseUrl}/tasks?task_ids=0`, authHeaders(), {
+        treatAsReachable: true,
+      });
+    }
     case "openai_image": {
       // OpenAI-style image hosts (OpenAI Images, Volcengine Ark Seedream)
       // serve a model listing on the SAME base as the generation path, so this

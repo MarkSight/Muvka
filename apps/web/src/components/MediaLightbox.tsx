@@ -17,7 +17,7 @@
  */
 import { useI18n } from "@/lib/i18n/provider";
 import { X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type MediaKind, MediaPreview, resolveMediaSrc } from "./MediaPreview";
 import { previewAspect, stageFrameSize } from "./mediaPreviewLayout";
 import { useModalDialog } from "./useModalDialog";
@@ -68,6 +68,8 @@ export function MediaLightbox({
   title,
   prompt,
   authorizedSrc = false,
+  meta,
+  actions,
   onClose,
 }: {
   projectId?: string;
@@ -78,6 +80,13 @@ export function MediaLightbox({
   prompt?: string | null;
   /** `src` 已是受权站点 URL（如 `/api/media-versions/[id]`）时置真：原样使用，不再当项目内相对路径解析。 */
   authorizedSrc?: boolean;
+  /**
+   * 画框下方的元数据区（状态行、技术徽标等），渲染在提示词折叠区之前。
+   * 纯插槽：创作时间线的详情弹层用它承载状态与徽标，资产面板不传则不渲染。
+   */
+  meta?: ReactNode;
+  /** 元数据区下方的动作区（下载/引用/归档/删除等）。同为纯插槽。 */
+  actions?: ReactNode;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -161,6 +170,8 @@ export function MediaLightbox({
           />
         )}
       </div>
+      {meta}
+      {actions}
       {prompt && (
         // §7.5：信息区在画框下方、独立滚动，高度上限 18dvh，文字压不动画面。
         <details className="mt-3">

@@ -192,6 +192,7 @@ import {
 } from "./dataObjects/generationStateTransitions";
 import {
   claimGenerationOutput,
+  clearGenerationAttemptRemoteJob,
   completeGenerationOutput,
   failGenerationOutput,
   materializeMediaVersion,
@@ -3085,10 +3086,14 @@ export function resolveJobProviderForOwner(
   );
   const enabled = new Map(configs.map((c) => [c.providerId, c]));
 
-  // owner 的显式默认排在所有候选之前。它的来源连接失效时必须报稳定错误，
-  // 不得静默改用付费的官方系统连接（D-004）。
+  // owner 的显式默认与请求冻结的 pin 都在候选之前解析，两者的先后是语义问题：
+  // 带 pin 的请求（作曲器选过模型、生产任务冻结过 model）必须先按 pin 解析——
+  // 默认模型只是「没有 pin 时」的偏好。默认先于 pin 会让 dispatch 点的
+  // 「冻结模型必须仍被服务」校验把每个 pin ≠ 默认的合法请求都判成 model_binding_missing。
+  // pin 已失效才落回默认/绑定/首个，此时 dispatch 点的比对仍给出类型化失败，绝不静默回退（D-004）。
   const explicit = ownerDefaultModelSource(db, ownerId, kind);
-  if (explicit?.unavailable) {
+  const sel = parseModelSelection(modelRef);
+  if (!sel.modelName && explicit?.unavailable) {
     throw new Error(
       `connection_unavailable: the connection for your default ${kind} model is disabled or deleted — re-enable it or pick another default in Settings`,
     );
@@ -3117,6 +3122,18 @@ export function resolveJobProviderForOwner(
     );
   }
 
+  if (sel.modelName) {
+    const match = candidates.find(
+      (c) => c.modelName === sel.modelName && (!sel.providerId || c.def.id === sel.providerId),
+    );
+    if (match) return { ...match, workflowFileId: sel.workflowFileId };
+  }
+
+  if (explicit?.unavailable) {
+    throw new Error(
+      `connection_unavailable: the connection for your default ${kind} model is disabled or deleted — re-enable it or pick another default in Settings`,
+    );
+  }
   if (explicit) {
     const exact = candidates.find(
       (c) => c.def.id === explicit.default.providerId && c.modelName === explicit.default.modelName,
@@ -3125,14 +3142,6 @@ export function resolveJobProviderForOwner(
     throw new Error(
       `connection_unavailable: your default ${kind} model is no longer served by its connection — pick another default in Settings`,
     );
-  }
-
-  const sel = parseModelSelection(modelRef);
-  if (sel.modelName) {
-    const match = candidates.find(
-      (c) => c.modelName === sel.modelName && (!sel.providerId || c.def.id === sel.providerId),
-    );
-    if (match) return { ...match, workflowFileId: sel.workflowFileId };
   }
   const binding = db
     .select()
@@ -3376,14 +3385,41 @@ function resolveComfyWorkflow(
   return file;
 }
 
-/** 把本地图片引用转成内联 base64 data URL（给接受 base64/URL 的厂商）；
- * 已经是远端 URL 的原样返回。 */
-async function imageToInlineUrl(value: string): Promise<string> {
+/** 内联媒体引用的扩展名 → MIME；集合与 storage 落盘允许的 content-type 对应。 */
+const INLINE_MIME_BY_EXT: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
+  ogg: "audio/ogg",
+};
+
+/**
+ * 把本地媒体引用读成内联 base64 data URL；http(s)/data 引用原样返回。
+ *
+ * 厂商 multimodal content 的 url 只认 http(s):// 或 `data:...;base64`——本地 data ref 物化出的
+ * 宿主路径直接发给厂商会被异步拒绝（MiniMax 2013 invalid param），所以本地文件必须先内联。
+ * 扩展名推断不出时按 `fallbackMime` 兜底，调用方按素材模态给出。
+ */
+async function mediaToInlineUrl(value: string, fallbackMime: string): Promise<string> {
   if (/^(https?:|data:)/i.test(value)) return value;
   const buf = await readFile(value);
   const ext = value.split(".").pop()?.toLowerCase();
-  const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
+  const mime = (ext !== undefined && INLINE_MIME_BY_EXT[ext]) || fallbackMime;
   return `data:${mime};base64,${buf.toString("base64")}`;
+}
+
+/** 把本地图片引用转成内联 base64 data URL（给接受 base64/URL 的厂商）；
+ * 已经是远端 URL 的原样返回。 */
+async function imageToInlineUrl(value: string): Promise<string> {
+  return mediaToInlineUrl(value, "image/jpeg");
 }
 
 /**
@@ -5127,6 +5163,7 @@ const CREATION_VIDEO_TRANSPORT_BY_PROVIDER: Record<string, VendorVideoTransport 
   "seedance-volcengine": "seedance_ark",
   vidu: "vidu_video",
   "wan-dashscope": "dashscope_video",
+  kling: "kling_video",
 };
 
 /** 两次轮询之间的间隔，单位毫秒。 */
@@ -5257,13 +5294,13 @@ function compileCreationGenerationIntent(
  * 每个引用都经 Data Root 的 provider 绑定素材化（不用签名 URL，也不用裸存储路径）。
  * 不做 provider 名分支——厂商差异留在 transport 层。
  */
-function compileCreationVideoParams(
+async function compileCreationVideoParams(
   db: MarkArtLandDb,
   recipe: GenerationRecipe,
   wireModelName: string,
   requestKey: string,
   supportsNegativePrompt: boolean,
-): VideoJobParams {
+): Promise<VideoJobParams> {
   if (recipe.modality !== "video") {
     throw new CreationGenerationPermanentError(
       "modality_unsupported",
@@ -5289,7 +5326,16 @@ function compileCreationVideoParams(
         `generation input media version is gone: ${input.mediaVersionId}`,
       );
     }
-    const ref = materializeForProvider(version.dataRef);
+    // 厂商 content[].url 只认 http(s)/data：本地 data ref 物化出的宿主路径必须内联成
+    // base64 data URL（按素材模态兜底 MIME），否则提交会被厂商异步拒绝且本地看来一切正常。
+    const ref = await mediaToInlineUrl(
+      materializeForProvider(version.dataRef),
+      version.mediaKind === "video"
+        ? "video/mp4"
+        : version.mediaKind === "audio"
+          ? "audio/mpeg"
+          : "image/jpeg",
+    );
     switch (input.role) {
       case "first_frame":
         firstFrame = ref;
@@ -5459,7 +5505,8 @@ export async function runCreationGeneration(
 
   /**
    * 下载进 Data Root，再建不可变媒体版本与输出；`lateResult` 为真（或期间被取消）时
-   * 额外追加 late_result 事件。
+   * 额外追加 late_result 事件。`ordinal` 是这次交付命中的输出槽位——图片多张与视频多条
+   * （20261004 生成数量）都按槽位逐个物化，不再固定写 0 号槽。
    */
   const materializeOutput = async (
     remoteUrl: string,
@@ -5467,6 +5514,7 @@ export async function runCreationGeneration(
     lateResult: boolean,
     hasNativeAudio: boolean,
     upscaleTo?: string,
+    ordinal = 0,
   ): Promise<void> => {
     let storedRef = await storeRemoteAsset(db, remoteUrl, "videos", signal, allowedOrigins);
     if (upscaleTo) {
@@ -5504,7 +5552,7 @@ export async function runCreationGeneration(
     const complete = completeGenerationOutput(db, {
       requestId: request.id,
       attemptId: attempt.id,
-      ordinal: 0,
+      ordinal,
       mediaVersionId: version.id,
       hasNativeAudio,
       lateResult: resultIsLate,
@@ -5525,7 +5573,7 @@ export async function runCreationGeneration(
       appendGenerationEvent(db, request.id, "late_result", {
         attemptId: attempt.id,
         outputId: complete.outputId,
-        ordinal: 0,
+        ordinal,
         mediaVersionId: complete.mediaVersionId,
       });
     }
@@ -5672,6 +5720,8 @@ export async function runCreationGeneration(
               LOCAL_UPSCALED_TIERS.has(recipe.output.video.resolution)
                 ? recipe.output.video.resolution
                 : undefined,
+              // 多条视频（生成数量 > 1）按槽位逐个物化；单条时 ordinal 就是 0。
+              slot.ordinal,
             );
           } else {
             // 20260926 图片规格对齐即梦: every K tier (1.5K/2K/4K) is the
@@ -5820,7 +5870,6 @@ export async function runCreationGeneration(
   const sleep =
     options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const pollIntervalMs = options.pollIntervalMs ?? CREATION_POLL_INTERVAL_MS;
-  const pollDeadline = Date.now() + (options.pollBudgetMs ?? CREATION_POLL_BUDGET_MS);
 
   const pollOnce = async (remoteJobId: string): Promise<VendorPollResult> =>
     pollVendorVideoJob(transport, def, config, remoteJobId, {
@@ -5829,8 +5878,23 @@ export async function runCreationGeneration(
       modelName: wireModelName,
     });
 
-  /** 轮询一个已被接受的远端作业，直到出现终态。 */
-  const pollPhase = async (remoteJobId: string): Promise<void> => {
+  /**
+   * 轮询一个已被接受的远端作业直到终态，并把结果交付给 `ordinal` 槽位（20261004 生成数量：
+   * 同一次尝试顺序提交多个作业，每个作业认领自己的槽位）。返回槽位的定案结果；
+   * 轮询超时与本地取消按异常抛出——attempt 保持非终态（或转 cancelled），槽位停在 materializing，
+   * 恢复执行按未消费回执续跑。回执（`remoteJobId`）在槽位定案后保留在 attempt 上，派发循环在
+   * 开始下一个提交前清掉——恢复路径用「回执非空 + 唯一 materializing 槽位」精确配对。
+   */
+  const pollPhase = async (
+    remoteJobId: string,
+    ordinal: number,
+  ): Promise<
+    | { kind: "delivered" }
+    | { kind: "cancelled" }
+    | { kind: "failed"; code: string; message: string }
+  > => {
+    // 每个作业自己的轮询预算：多条视频顺序派发，共用一个截止点会让后面的作业越跑越短。
+    const pollDeadline = Date.now() + (options.pollBudgetMs ?? CREATION_POLL_BUDGET_MS);
     for (;;) {
       if (signal?.aborted) {
         // 本地取消：远端作业继续跑（不在这里收割——由恢复流程决定），
@@ -5859,21 +5923,28 @@ export async function runCreationGeneration(
       }
       if (result.state === "succeeded") {
         if (!result.resultUrl) {
-          failAttempt("poll_missing_url", "provider reported success without a result URL");
-          throw new CreationGenerationPermanentError(
-            "poll_missing_url",
-            `remote job ${remoteJobId} succeeded without a result URL`,
-          );
+          failGenerationOutput(db, {
+            requestId: request.id,
+            attemptId: attempt.id,
+            ordinal,
+            reason: "provider reported success without a result URL",
+          });
+          return {
+            kind: "failed",
+            code: "poll_missing_url",
+            message: `remote job ${remoteJobId} succeeded without a result URL`,
+          };
         }
         await materializeOutput(
           result.resultUrl,
           allowedOrigins,
           false,
           result.hasNativeAudio ?? false,
+          undefined,
+          ordinal,
         );
-        transitionGenerationAttempt(db, attempt.id, { state: "succeeded" });
-        settleGenerationRequestOutputs(db, request.id);
-        return;
+        // 回执保留在 attempt 上（审计/recovery 用）；下一个作业提交前由派发循环清掉。
+        return { kind: "delivered" };
       }
       if (result.state === "cancelled") {
         // provider 侧的取消。完成可能抢在取消标记之前（上传已经结束），所以定案前再确认一次——
@@ -5887,82 +5958,194 @@ export async function runCreationGeneration(
             allowedOrigins,
             true,
             confirm.hasNativeAudio ?? false,
+            undefined,
+            ordinal,
           );
-          return;
+          return { kind: "cancelled" };
         }
         throw new CreationGenerationPermanentError(
           "vendor_cancelled",
           `remote job ${remoteJobId} was cancelled by the provider`,
         );
       }
-      // failed / expired（其余终态）
+      // failed / expired（其余终态）：只废掉这个作业的槽位，其余槽位继续派发（D-006 逐槽位独立）。
+      // 回执保留（recovery 用），下一个作业提交前由派发循环清掉。
       const reason = result.error ?? `provider reported ${result.state}`;
-      failAttempt(`provider_${result.state}`, reason);
-      throw new CreationGenerationPermanentError(
-        `provider_${result.state}`,
-        `remote job ${remoteJobId} failed: ${reason}`,
-      );
+      const code = `provider_${result.state}`;
+      failGenerationOutput(db, {
+        requestId: request.id,
+        attemptId: attempt.id,
+        ordinal,
+        reason,
+      });
+      return {
+        kind: "failed",
+        code,
+        message: `remote job ${remoteJobId} failed: ${reason}`,
+      };
     }
   };
 
-  // 有 provider 回执说明作业已经提交（任务续跑或执行恢复）：恢复轮询，绝不再次 dispatch。
+  // 入口时的输出槽位快照：恢复判定与逐槽位派发都用它定位，槽位的最新状态按需重读。
+  const slots = db
+    .select()
+    .from(generationRequestOutputs)
+    .where(
+      and(
+        eq(generationRequestOutputs.requestId, request.id),
+        eq(generationRequestOutputs.attemptId, attempt.id),
+      ),
+    )
+    .orderBy(asc(generationRequestOutputs.ordinal))
+    .all();
+
+  // ── 恢复：有未消费的 provider 回执（任务续跑或执行恢复）时先把它收割掉，绝不再次 dispatch。──
+  // 配对规则：提交前先认领（claim → materializing），所以「materializing 槽位」就是回执的主人；
+  // 已定案作业的回执保留到下一个提交前才清，因此「无 materializing 且已有 ready/failed 槽位」说明
+  // 回执属于已定案的旧作业，不再轮询；「槽位全是 placeholder」只出现在旧版 worker 的行上（旧厂商
+  // 路径从不认领槽位），回执必然对应最低的 placeholder 槽位。
   if (attempt.remoteJobId) {
-    transitionGenerationAttempt(db, attempt.id, { state: "polling" });
-    await pollPhase(attempt.remoteJobId);
-    return;
+    const owner = slots.find((slot) => slot.state === "materializing");
+    if (owner) {
+      transitionGenerationAttempt(db, attempt.id, { state: "polling" });
+      await pollPhase(attempt.remoteJobId, owner.ordinal);
+    } else if (slots.every((slot) => slot.state === "placeholder")) {
+      const legacyOrdinal =
+        slots.find((slot) => slot.state === "placeholder")?.ordinal ?? slots[0]?.ordinal ?? 0;
+      transitionGenerationAttempt(db, attempt.id, { state: "polling" });
+      await pollPhase(attempt.remoteJobId, legacyOrdinal);
+    }
   }
-  if (attempt.state !== "created") {
-    // dispatching/acceptance_unknown 且没有回执：厂商可能已经接受了请求。禁止自动重新 dispatch
-    //（重复扣费风险）——恢复是显式的 provider 查询（C-005/T028）。
+  // 冻结的「提交结果未知」边界（C-005/T028）：dispatching/acceptance_unknown 且没有回执——厂商可能
+  // 已经接受了请求，禁止自动重新 dispatch（重复扣费风险），恢复是显式的 provider 查询。
+  // 新版流程先认领后提交，未知边界必然伴随一个 materializing 槽位；全 placeholder 的形态只出现在
+  // 旧版 worker 的行上。两者都停。
+  if (
+    !attempt.remoteJobId &&
+    ["dispatching", "acceptance_unknown"].includes(attempt.state) &&
+    (slots.some((slot) => slot.state === "materializing") ||
+      slots.every((slot) => slot.state === "placeholder"))
+  ) {
     throw new CreationGenerationPermanentError(
       "submission_outcome_unknown",
       `generation attempt ${attempt.id} is ${attempt.state} without a provider receipt; recover via provider lookup before any retry`,
     );
   }
 
-  const params = compileCreationVideoParams(
-    db,
-    recipe,
-    wireModelName,
-    attempt.id,
-    modelDef?.supportsNegativePrompt ?? false,
-  );
-  transitionGenerationAttempt(db, attempt.id, { state: "dispatching" });
-
+  // ── 逐槽位派发：每个 placeholder 槽位提交一个远端作业并轮询到终态（20261004 生成数量，
+  // 每条视频都是独立计费的远端作业）。厂商参数对所有槽位相同，懒编译一次（纯恢复执行不碰输入）。──
+  let paramsPromise: Promise<VideoJobParams> | null = null;
+  const getParams = (): Promise<VideoJobParams> => {
+    paramsPromise ??= compileCreationVideoParams(
+      db,
+      recipe,
+      wireModelName,
+      attempt.id,
+      modelDef?.supportsNegativePrompt ?? false,
+    );
+    return paramsPromise;
+  };
   // 这里刻意不包计费：`withCreditCharge` 从 projects 表解析账本 owner，而私有域没有项目行。
   // 接受提交时仍把稳定的 billingReference 落库，好让 C-005 的装配无需重新报价即可预留/结算。
   const billingReference = `creation:${request.id}:${attempt.id}`;
-  const outcome = await submitVendorVideoJob(transport, def, config, params, {
-    fetchImpl,
-    signal,
-  });
-  if (outcome.state === "accepted") {
-    transitionGenerationAttempt(db, attempt.id, {
-      state: "accepted",
-      remoteJobId: outcome.jobId,
-      billingReference,
-    });
-    if (shouldReleaseSchedulingSlotAfterProviderSubmission(def.id)) {
-      options.onProviderSubmitted?.(outcome.jobId);
+  let lastFailure: { code: string; message: string } | null = null;
+  for (const slot of slots) {
+    // 本执行的前几个槽位可能已经定案（或被取消级联标失败），按库里的最新状态判断，不用入口快照。
+    const current =
+      db
+        .select()
+        .from(generationRequestOutputs)
+        .where(eq(generationRequestOutputs.id, slot.id))
+        .get() ?? slot;
+    if (["ready", "failed", "quarantined", "deleted"].includes(current.state)) continue;
+    if (signal?.aborted) {
+      transitionGenerationAttempt(db, attempt.id, { state: "cancelled" });
+      throw new Error("cancelled");
     }
-    transitionGenerationAttempt(db, attempt.id, { state: "polling" });
-    await pollPhase(outcome.jobId);
-    return;
+    if (current.state === "materializing") {
+      // 认领先于提交：停在 materializing 又没有未消费回执，说明提交结果未知。按 C-005/T028
+      // 绝不自动重新 dispatch——只废掉这个槽位，其余槽位继续。
+      failGenerationOutput(db, {
+        requestId: request.id,
+        attemptId: attempt.id,
+        ordinal: current.ordinal,
+        reason: "Previous submission outcome is unknown; check the provider before retrying",
+      });
+      continue;
+    }
+    // 上一作业已定案、回执已消费：开始新提交前清掉它，恢复路径的
+    // 「回执非空 ↔ 唯一 materializing 槽位」配对才精确（先清后认领，两步之间崩溃只会落在
+    // 已覆盖的窗口里——无回执的 materializing 槽位按「提交结果未知」处理）。
+    clearGenerationAttemptRemoteJob(db, attempt.id);
+    if (
+      !claimGenerationOutput(db, {
+        requestId: request.id,
+        attemptId: attempt.id,
+        ordinal: current.ordinal,
+      })
+    ) {
+      continue;
+    }
+    transitionGenerationAttempt(db, attempt.id, { state: "dispatching" });
+    const params = await getParams();
+    const outcome = await submitVendorVideoJob(transport, def, config, params, {
+      fetchImpl,
+      signal,
+    });
+    if (outcome.state === "accepted") {
+      transitionGenerationAttempt(db, attempt.id, {
+        state: "accepted",
+        remoteJobId: outcome.jobId,
+        billingReference,
+      });
+      if (shouldReleaseSchedulingSlotAfterProviderSubmission(def.id)) {
+        options.onProviderSubmitted?.(outcome.jobId);
+      }
+      transitionGenerationAttempt(db, attempt.id, { state: "polling" });
+      const pollOutcome = await pollPhase(outcome.jobId, current.ordinal);
+      if (pollOutcome.kind === "failed") lastFailure = pollOutcome;
+      if (pollOutcome.kind === "cancelled") return;
+      continue;
+    }
+    if (outcome.state === "submission_unknown") {
+      // 厂商可能已经接受：记录「结果未知」边界后停住整个 attempt。绝不从这里重新提交——
+      // 恢复先向 provider 查询（C-005/T028）；认领过的槽位停在 materializing，等恢复裁决。
+      transitionGenerationAttempt(db, attempt.id, { state: "acceptance_unknown" });
+      throw new CreationGenerationPermanentError(
+        "vendor_submission_unknown",
+        `video submission outcome is unknown (attempt ${attempt.id}); recover with provider lookup before retrying`,
+      );
+    }
+    // 提交被拒：废掉这个槽位并继续其余槽位；全部失败时在下面的结算里整体判 failed。
+    failGenerationOutput(db, {
+      requestId: request.id,
+      attemptId: attempt.id,
+      ordinal: current.ordinal,
+      reason: outcome.message,
+    });
+    lastFailure = { code: outcome.code, message: outcome.message };
   }
-  if (outcome.state === "submission_unknown") {
-    // 厂商可能已经接受：记录「结果未知」这个边界后停下。
-    // 绝不从这里重新提交——恢复先向 provider 查询。
-    transitionGenerationAttempt(db, attempt.id, { state: "acceptance_unknown" });
-    throw new CreationGenerationPermanentError(
-      "vendor_submission_unknown",
-      `video submission outcome is unknown (attempt ${attempt.id}); recover with provider lookup before retrying`,
-    );
+
+  const ready = db
+    .select({ id: generationRequestOutputs.id })
+    .from(generationRequestOutputs)
+    .where(
+      and(
+        eq(generationRequestOutputs.attemptId, attempt.id),
+        eq(generationRequestOutputs.state, "ready"),
+      ),
+    )
+    .get();
+  if (!ready) {
+    const failure = lastFailure ?? {
+      code: "provider_failed",
+      message: "All generation outputs failed",
+    };
+    failAttempt(failure.code, failure.message);
+    throw new CreationGenerationPermanentError(failure.code, failure.message);
   }
-  failAttempt(outcome.code, outcome.message);
-  throw new CreationGenerationPermanentError(
-    outcome.code,
-    `provider rejected the submission: ${outcome.message}`,
-  );
+  transitionGenerationAttempt(db, attempt.id, { state: "succeeded" });
+  settleGenerationRequestOutputs(db, request.id);
 }
 
 // ── 视频对口型 ──────────────────────────────────────────────────────────────

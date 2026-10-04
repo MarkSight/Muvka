@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
@@ -950,6 +950,61 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     );
   });
 
+  it("内置连接保存后用响应里的掩码重置表单，测试连接恢复可用", async () => {
+    // 回归来源：docs/fixlog/2026-10-03-builtin-save-test-disabled.md。内置 PUT 曾只回
+    // { ok: true }，表单里的明文没被重置成掩码，凭证 dirty 永远卡 true，保存成功后
+    // 测试连接仍然被禁、点击无反应。
+    const fixture = builtinFixture();
+    // 首次保存密钥的场景：重取前卡片里还没有 apiKey。
+    mocks.queryState.data = fixture;
+    const savedFixture = {
+      ...fixture,
+      configs: [
+        {
+          ...fixture.configs[0]!,
+          inputValues: { baseUrl: "https://api.deepseek.test/v1", apiKey: "•••" },
+        },
+      ],
+    };
+    mocks.api.mockImplementation((_path: string, init?: { method?: string }) =>
+      init?.method === "PUT"
+        ? // 修复后的服务端契约：与个人路径同一份掩码 config。
+          Promise.resolve({
+            ok: true,
+            config: { inputValues: { baseUrl: "https://api.deepseek.test/v1", apiKey: "•••" } },
+          })
+        : Promise.resolve(mocks.queryState.data),
+    );
+    const view = render(<ClassifiedConnections />);
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+    fireEvent.change(screen.getByLabelText("t:connectionsApiKey"), {
+      target: { value: "sk-brand-new" },
+    });
+    expect(screen.getByRole("button", { name: "t:connectionsTest" })).toBeDisabled();
+    expect(screen.getByText("t:connectionsSaveFirst")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsSave" }));
+    await waitFor(() =>
+      expect(mocks.api).toHaveBeenCalledWith(
+        "/api/me/providers/deepseek",
+        expect.objectContaining({ method: "PUT" }),
+      ),
+    );
+    // onSuccess 用响应里的掩码重置了表单明文。
+    await waitFor(() => expect(screen.getByLabelText("t:connectionsApiKey")).toHaveValue("•••"));
+
+    // 模拟 invalidateQueries 后的重取：卡片带来掩码形态的新数据并触发重渲染
+    // （真实 react-query 会做这一步；mock 里 invalidate 是 no-op，需要显式驱动）。
+    act(() => {
+      mocks.queryState.data = savedFixture;
+    });
+    view.rerender(<ClassifiedConnections />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "t:connectionsTest" })).toBeEnabled(),
+    );
+    expect(screen.queryByText("t:connectionsSaveFirst")).not.toBeInTheDocument();
+  });
+
   it("offers 测试连接 and a manual model form, and never 拉取模型", () => {
     const fixture = personalFixture();
     mocks.api.mockResolvedValue(fixture);
@@ -1003,6 +1058,67 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     // ("200", "credentials rejected (HTTP 401)") stays in the API payload and
     // is deliberately NOT appended to the panel message.
     expect(screen.getByText("t:connectionsTestOk")).toBeVisible();
+  });
+
+  it("reports test-route input advice as a bottom-right toast, not an inline panel box", async () => {
+    const fixture = personalFixture();
+    const message = "This looks like a URL, not an API key.";
+    mocks.api.mockImplementation((path: string, init?: { method?: string }) =>
+      Promise.resolve(
+        init?.method === "POST"
+          ? {
+              status: { state: "disconnected", detail: "credentials rejected (HTTP 401)" },
+              inputAdvice: [{ key: "apiKey", reason: "api_key_is_url", message }],
+            }
+          : fixture,
+      ),
+    );
+    mocks.queryState.data = fixture;
+    // 判定横幅读的是替身的静态 data（与上一条用例同机制）。
+    mocks.mutationState.data = { status: { state: "disconnected", detail: "HTTP 401" } };
+
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsTest" }));
+
+    // 诊断挪出面板：右下角 toast（role=alert）承载解释，面板里只留 未连接 的结论。
+    await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+    expect(screen.getByRole("alert").textContent).toContain(message);
+    expect(screen.getByText("t:connectionsNotConnected")).toBeVisible();
+    // 全文档里这段诊断只出现一次——面板里没有再渲染一份内嵌警告框。
+    expect((document.body.textContent ?? "").split(message).length - 1).toBe(1);
+  });
+
+  it("applies a toast suggestion back into the form and retires the toast", async () => {
+    const fixture = personalFixture();
+    mocks.api.mockImplementation((path: string, init?: { method?: string }) =>
+      Promise.resolve(
+        init?.method === "POST"
+          ? {
+              status: { state: "disconnected", detail: "HTTP 404" },
+              inputAdvice: [
+                {
+                  key: "baseUrl",
+                  reason: "base_url_repeats_submit_path",
+                  message: "This already ends with the request path.",
+                  suggestion: "https://a.example.test",
+                },
+              ],
+            }
+          : fixture,
+      ),
+    );
+    mocks.queryState.data = fixture;
+
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsTest" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+
+    // toast 里的 改用 按钮把建议值写回表单（走原来内嵌框的同一回填通道），然后收掉 toast。
+    fireEvent.click(screen.getByRole("button", { name: /t:connectionsAdviceApply/ }));
+    expect(screen.getByLabelText("t:connectionsBaseUrl")).toHaveValue("https://a.example.test");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("blocks the probe while the URL form holds unsaved edits", () => {

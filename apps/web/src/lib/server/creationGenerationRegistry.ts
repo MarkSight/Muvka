@@ -20,6 +20,8 @@ import {
   COMFYUI_LOCAL_GENERATION_PROFILES,
   DOUBAO_SEEDREAM_GENERATION_PROFILES,
   type GenerationProviderAvailabilityInput,
+  KLING_GENERATION_PROFILES,
+  MINIMAX_GENERATION_PROFILES,
 } from "@markartland/providers";
 import {
   type GenerationCapabilityProfile,
@@ -34,7 +36,8 @@ import {
  *
  * 厂商 profile 已经在 `@markartland/providers` 里，创作 worker 也有对应传输
  * （`workers.ts` 的 `CREATION_VIDEO_TRANSPORT_BY_PROVIDER`：hailuo-minimax → minimax_video、
- * seedance-volcengine → seedance_ark、vidu → vidu_video、wan-dashscope → dashscope_video）。
+ * seedance-volcengine → seedance_ark、vidu → vidu_video、wan-dashscope → dashscope_video、
+ * kling → kling_video）。
  * 启用一个云 provider 就是在下面展开它的 profile；可用性按用户解析，目录标签与默认值在
  * `creationModelCatalog.ts`，composer 不用改。
  * 2026-09-24：把本地 MiniMax H3 的 ComfyUI 部署（Config A 的 I2V 与 Ref2VA 工作流）和本地
@@ -42,6 +45,8 @@ import {
  */
 const CREATION_CLOUD_PROFILE_EXTENSIONS: readonly GenerationCapabilityProfile[] = [
   ...DOUBAO_SEEDREAM_GENERATION_PROFILES,
+  ...MINIMAX_GENERATION_PROFILES,
+  ...KLING_GENERATION_PROFILES,
 ];
 
 /** 创作首页实际生效的能力清单：本地 profile 加上面登记的云端扩展。 */

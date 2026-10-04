@@ -26,6 +26,8 @@ import {
   composerModelFamilyLabel,
   conflictFieldKeys,
   conflictedReferenceKeys,
+  composerSpecTriggerLabel,
+  countChoicesFor,
   draftFamilyOptions,
   draftIssues,
   durationOptionsFor,
@@ -37,6 +39,7 @@ import {
   moveReferenceInput,
   newGenerationRequestId,
   optionsWithCurrent,
+  ratioIconBoxSize,
   removeReferenceInputs,
   resolutionOptionsFor,
   retargetRecipeModality,
@@ -620,6 +623,7 @@ describe("initialGenerationRecipe / retargetRecipeModality", () => {
           frameRatePolicy: "provider_native",
           audioIntent: "native",
           format: "mp4",
+          count: 1,
         },
       },
     });
@@ -650,6 +654,7 @@ describe("initialGenerationRecipe / retargetRecipeModality", () => {
       frameRatePolicy: "provider_native",
       audioIntent: "native",
       format: "mp4",
+      count: 1,
     });
   });
 
@@ -883,9 +888,71 @@ describe("draftFamilyOptions / selectedDraftFamily (20260926 模型栏只显示�
     // The raw API response: local ComfyUI disabled, cloud Seedream enabled.
     const raw = [...localCatalogFixture("unavailable"), ...seedreamCatalogFixture()];
     const visible = visibleCreationCatalog(raw); // what the shell feeds the composer
+    // 20261003 反馈: the five declared Seedream models are five dropdown rows
+    // (the old bundled "Seedream 图像" family hid what the API actually offers),
+    // in the settings order — Pro, 5.0, Flash, 4.5, 4.0.
     const imageIds = draftFamilyOptions(IMAGE_RECIPE, visible).map((family) => family.id);
-    expect(imageIds).toEqual(["doubao-seedream-image"]);
+    expect(imageIds).toEqual([
+      "doubao-seedream-5-0-pro",
+      "doubao-seedream-5-0",
+      "doubao-seedream-5-0-flash",
+      "doubao-seedream-4-5",
+      "doubao-seedream-4-0",
+    ]);
     // A disabled family offers no video route either.
     expect(draftFamilyOptions(makeVideoRecipe(), visible)).toEqual([]);
+  });
+});
+
+/* 20261004 视频规格对齐即梦：比例方框按比例变形、视频生成数量（1-4 档）。 */
+
+describe("ratioIconBoxSize (画幅方框随比例变形)", () => {
+  it("fits each ratio into the shared bounding box, keeping the shape", () => {
+    // 21:9 贴满宽（26×11），9:16 贴满高（10×18），1:1 是正方块（18×18）。
+    expect(ratioIconBoxSize("21:9")).toEqual({ width: 26, height: 11 });
+    expect(ratioIconBoxSize("16:9")).toEqual({ width: 26, height: 15 });
+    expect(ratioIconBoxSize("4:3")).toEqual({ width: 24, height: 18 });
+    expect(ratioIconBoxSize("1:1")).toEqual({ width: 18, height: 18 });
+    expect(ratioIconBoxSize("3:4")).toEqual({ width: 14, height: 18 });
+    expect(ratioIconBoxSize("9:16")).toEqual({ width: 10, height: 18 });
+  });
+
+  it("returns null for values without a fixed ratio (adaptive fallback)", () => {
+    expect(ratioIconBoxSize("adaptive")).toBeNull();
+    expect(ratioIconBoxSize("auto")).toBeNull();
+    expect(ratioIconBoxSize("")).toBeNull();
+  });
+
+  it("rejects malformed or degenerate ratios", () => {
+    expect(ratioIconBoxSize("16")).toBeNull();
+    expect(ratioIconBoxSize("0:9")).toBeNull();
+    expect(ratioIconBoxSize("16:0")).toBeNull();
+    expect(ratioIconBoxSize("-16:9")).toBeNull();
+  });
+});
+
+describe("video 生成数量 (20261004 即梦对齐)", () => {
+  it("composerSpecTriggerLabel keeps video triggers free of ×1 noise but shows multi-count", () => {
+    expect(composerSpecTriggerLabel(makeVideoRecipe(), "智能")).toBe("16:9 · 768p · 6s");
+    const multi = makeVideoRecipe((recipe) => ({
+      ...recipe,
+      output: { video: { ...recipe.output.video, count: 3 } },
+    }));
+    expect(composerSpecTriggerLabel(multi, "智能")).toBe("16:9 · 768p · 6s · ×3");
+  });
+
+  it("buildGenerationSummary appends the count to the video spec only when it is above 1", () => {
+    expect(buildGenerationSummary(makeVideoRecipe()).outputSpec).toBe("6s · 16:9 · 768p");
+    const multi = makeVideoRecipe((recipe) => ({
+      ...recipe,
+      output: { video: { ...recipe.output.video, count: 4 } },
+    }));
+    expect(buildGenerationSummary(multi).outputSpec).toBe("6s · 16:9 · 768p · ×4");
+  });
+
+  it("countChoicesFor offers 1-4 and keeps an out-of-range current value visible (D-009)", () => {
+    expect(countChoicesFor(1)).toEqual([1, 2, 3, 4]);
+    expect(countChoicesFor(3)).toEqual([1, 2, 3, 4]);
+    expect(countChoicesFor(6)).toEqual([1, 2, 3, 4, 6]);
   });
 });

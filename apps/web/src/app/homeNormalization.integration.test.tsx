@@ -1901,7 +1901,7 @@ describe("D-011/D-012 — candidate media renders through the authorized route",
     expect(html).not.toContain("autoplay");
   });
 
-  it("offers the wired derive actions and explains a gated download", () => {
+  it("keeps the candidate surface to media only; actions moved into the detail dialog", () => {
     const html = renderTimeline({
       requests: [requestWithOutputs({ state: "placeholder", mediaVersionId: null })],
       onDownload: vi.fn(),
@@ -1909,20 +1909,11 @@ describe("D-011/D-012 — candidate media renders through the authorized route",
       onExtend: vi.fn(),
       onRegenerate: vi.fn(),
     });
-    expect(html).toContain('data-candidate-action="download"');
-    // 2026-09-24：这个界面上只剩 download/use_reference/archive 是按钮 ——
-    // variant/extend/regenerate 仍是真实的服务端动作（creationTimelineModel 照旧
-    // 计算它们），只是不再在这里渲染。
-    expect(html).not.toContain('data-candidate-action="variant"');
-    expect(html).not.toContain('data-candidate-action="extend"');
-    expect(html).not.toContain('data-candidate-action="regenerate"');
-    // D-013：受限动作要把原因说出来，而不是悄悄消失。
-    expect(html).toContain('aria-disabled="true"');
-    expect(html).toContain("Download needs a stored media version.");
-    // F-017：首页界面还没有接 archive 回调，因此 archive 渲染为禁用并给出说明，
-    // 而不是从动作行里消失。
-    expect(html).toContain('data-candidate-action="archive" data-candidate-action-wired="false"');
-    expect(html).toContain("This action is not available on this surface.");
+    // 2026-10-03 卡面收敛：动作行与下钻角标都不再渲染在卡面上——动作（含 F-017 的
+    // 未接线禁用说明）随详情弹层下钻，契约见 `creationCandidateDetail.test.tsx`；
+    // 占位候选没有媒体可看，连下钻入口也不给。
+    expect(html).not.toContain("data-candidate-action=");
+    expect(html).not.toContain("data-candidate-detail=");
   });
 });
 

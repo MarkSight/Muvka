@@ -11,7 +11,7 @@
  * 源文件的注释措辞。数据库用内存库，媒体落盘到每个用例自建的临时 Data Root。
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -233,6 +233,8 @@ function outputRows(db: MarkArtLandDb, requestId: string) {
 interface FakeCall {
   method: string;
   url: string;
+  /** POST 请求体（已解析）；厂商契约断言用，比如 content[] 里的内联 data URL。 */
+  body?: Record<string, unknown>;
 }
 
 /** 把 `fetch` 的三种入参形态统一成字符串 URL，供假传输层分支匹配。 */
@@ -263,12 +265,16 @@ function makeVendorFetch(options: {
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = requestUrl(input);
     const method = init?.method ?? "GET";
-    calls.push({ method, url });
+    const bodyText = typeof init?.body === "string" ? init.body : undefined;
+    calls.push({
+      method,
+      url,
+      ...(bodyText ? { body: JSON.parse(bodyText) as Record<string, unknown> } : {}),
+    });
     if (method === "POST" && url.endsWith("/v2/video_generation")) {
       if (options.submitError) throw options.submitError;
-      return jsonResponse(
-        options.submitBody ?? { task_id: "job-h3-1", base_resp: { status_code: 0 } },
-      );
+      // 官方 v2 契约：成功响应只带 task_id，没有 base_resp。
+      return jsonResponse(options.submitBody ?? { task_id: "job-h3-1" });
     }
     if (method === "POST" && url.endsWith("/contents/generations/tasks")) {
       if (options.submitError) throw options.submitError;
@@ -447,14 +453,25 @@ describe("creation_generation worker over a fake vendor transport", () => {
     db.$client.close();
   });
 
-  it("fails attempt, outputs and request when the poll reports Fail", async () => {
+  it("fails attempt, outputs and request when the poll reports vendor failure", async () => {
     const db = makeDb();
     seedUsersAndProject(db);
     seedProviderConfig(db, "hailuo-minimax", "https://vendor.test");
     const ids = seedPrivateRequest(db);
     const task = createTaskRow(db, ids);
+    // v2 实测形态：小写 failed + task.error.message（2026-10-04 MiniMax 2013 invalid param）。
     const vendor = makeVendorFetch({
-      pollSequence: [{ status: "Fail", task: { content: { message: "policy blocked" } } }],
+      pollSequence: [
+        {
+          task: {
+            status: "failed",
+            error: {
+              code: "2013",
+              message: "content[1].image_url: invalid param: image url must be http(s):// or data:...;base64",
+            },
+          },
+        },
+      ],
     });
     vi.stubGlobal("fetch", vendor.fetchImpl);
 
@@ -463,7 +480,7 @@ describe("creation_generation worker over a fake vendor transport", () => {
         fetchImpl: vendor.fetchImpl,
         sleep: async () => {},
       }),
-    ).rejects.toThrow(/policy blocked/);
+    ).rejects.toThrow(/content\[1\]\.image_url/);
 
     const attempt = attemptRow(db, ids.attemptId);
     expect(attempt.state).toBe("failed");
@@ -471,7 +488,9 @@ describe("creation_generation worker over a fake vendor transport", () => {
     expect(requestRow(db, ids.requestId).state).toBe("failed");
     const outputs = outputRows(db, ids.requestId);
     expect(outputs[0]?.state).toBe("failed");
-    expect(outputs[0]?.errorReason).toBe("policy blocked");
+    expect(outputs[0]?.errorReason).toBe(
+      "content[1].image_url: invalid param: image url must be http(s):// or data:...;base64",
+    );
     expect(eventTypes(db, "usr_1", ids.requestId)).toEqual([
       "accepted",
       "dispatching",
@@ -483,6 +502,73 @@ describe("creation_generation worker over a fake vendor transport", () => {
     ]);
     vi.unstubAllGlobals();
     db.$client.close();
+  });
+
+  it("inlines a local first-frame input as a base64 data URL in the vendor submit body (2026-10-04)", async () => {
+    // 回归：creation 视频编译路径曾把 materializeForProvider 出的宿主绝对路径直接塞进
+    // content[].image_url，MiniMax 异步拒绝（2013 image url must be http(s):// or data:...;base64），
+    // 本地却显示正常提交。本地文件必须先内联成 data URL。
+    const db = makeDb();
+    seedUsersAndProject(db);
+    seedProviderConfig(db, "hailuo-minimax", "https://vendor.test");
+    mkdirSync(join(dataDir, "storage", "inputs"), { recursive: true });
+    const pngBytes = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    writeFileSync(join(dataDir, "storage", "inputs", "fixture.png"), pngBytes);
+    db.insert(mediaAssetVersions)
+      .values({
+        id: "mdv_fixture_png",
+        ownerUserId: "usr_1",
+        dataRef: "storage/inputs/fixture.png",
+        sha256: "sha256-fixture-png",
+        byteLength: pngBytes.byteLength,
+        mediaKind: "image",
+        mediaType: "image/png",
+        displayName: "fixture.png",
+        createdAt: 1,
+      })
+      .run();
+    const recipe = {
+      ...videoRecipe(),
+      mode: "first",
+      inputs: [
+        {
+          mediaVersionId: "mdv_fixture_png",
+          role: "first_frame",
+          ordinal: 0,
+          frozenHash: "sha256-fixture-png",
+          label: "fixture.png",
+        },
+      ],
+    };
+    const ids = seedPrivateRequest(db, { recipe });
+    const task = createTaskRow(db, ids);
+    const vendor = makeVendorFetch({
+      pollSequence: [{ task: { status: "succeeded", content: { url: MEDIA_URL } } }],
+    });
+    vi.stubGlobal("fetch", vendor.fetchImpl);
+
+    try {
+      await runCreationGeneration(db, task, undefined, {
+        fetchImpl: vendor.fetchImpl,
+        sleep: async () => {},
+      });
+
+      const submit = vendor.calls.find(
+        (call) => call.method === "POST" && call.url.endsWith("/v2/video_generation"),
+      );
+      expect(submit).toBeDefined();
+      const content = submit?.body?.content as Array<Record<string, unknown>>;
+      expect(content[0]).toMatchObject({ type: "text" });
+      expect(content[1]).toMatchObject({ type: "image_url", role: "first_frame" });
+      const imageUrl = (content[1]?.image_url as { url: string } | undefined)?.url ?? "";
+      expect(imageUrl.startsWith("data:image/png;base64,")).toBe(true);
+      // 宿主路径绝不能泄进厂商请求体：内联前的路径形态一旦出现，就是这次回归的原始 bug。
+      expect(imageUrl).not.toContain("storage");
+      expect(attemptRow(db, ids.attemptId).state).toBe("succeeded");
+    } finally {
+      vi.unstubAllGlobals();
+      db.$client.close();
+    }
   });
 
   it("records acceptance_unknown on a network failure and never resubmits the paid job", async () => {

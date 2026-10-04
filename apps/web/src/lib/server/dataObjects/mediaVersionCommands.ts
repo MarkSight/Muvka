@@ -419,6 +419,20 @@ export function transitionGenerationAttempt(
 }
 
 /**
+ * 清掉 attempt 上已消费的远端作业回执（`remote_job_id` → null）。
+ *
+ * 多条视频（20261004 生成数量）在同一次尝试里顺序提交多个作业：`remoteJobId` 只保留「已提交但尚未
+ * 定案」的那一个。结果交付/槽位定案后立即清掉，恢复路径才能用「回执非空 + 唯一 materializing 槽位」
+ * 精确配对，不会把旧作业的结果错交给新槽位，也不会把已交付的作业再轮询一遍。终态 attempt 不改。
+ */
+export function clearGenerationAttemptRemoteJob(db: MarkArtLandDb, attemptId: string): void {
+  db.update(generationAttempts)
+    .set({ remoteJobId: null, updatedAt: now() })
+    .where(eq(generationAttempts.id, attemptId))
+    .run();
+}
+
+/**
  * 尝试结束后按槽位聚合请求的终态，返回 `ready`/`failed` 计数与总数。
  *
  * 还有 `placeholder`/`materializing` 槽位时不结算；请求已 `cancelled` 也不改（D-025 终态不可逆）。

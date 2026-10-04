@@ -53,7 +53,7 @@ import {
 import { type ChangeEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { formatMediaExtent, formatVersionDate } from "../home/mediaVersionFormat";
-import { ReferenceTray, referenceDeckStyle, referenceRoleLabel } from "./ReferenceTray";
+import { ReferenceTray, inputMediaKind, referenceDeckStyle, referenceRoleLabel } from "./ReferenceTray";
 import {
   type AudioControlState,
   type ComposerConflictField,
@@ -77,6 +77,7 @@ import {
   modelOptionsForModality,
   newGenerationRequestId,
   optionsWithCurrent,
+  ratioIconBoxSize,
   referenceInputKey,
   removeReferenceInputs,
   resolutionOptionsFor,
@@ -655,25 +656,42 @@ export function GenerationComposer(props: GenerationComposerProps) {
                 {t.generationComposerMentionEmpty}
               </p>
             ) : (
-              mentionItems.map((input, index) => (
-                <button
-                  key={referenceInputKey(input)}
-                  type="button"
-                  role="option"
-                  aria-selected={index === mentionActive}
-                  className="generation-composer-mention-option"
-                  data-mention-option="true"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => selectMention(input)}
-                >
-                  <span className="min-w-0 flex-1 truncate">
-                    {input.label ?? input.mediaVersionId}
-                  </span>
-                  <span className="shrink-0 text-xs text-zinc-400">
-                    {referenceRoleLabel(t, input.role)}
-                  </span>
-                </button>
-              ))
+              mentionItems.map((input, index) => {
+                // 20261004 反馈：菜单行与页脚 @ 素材菜单一样配小预览图——图片走授权媒体入口，
+                // 视频/音频渲染种类磁贴，别让文件名裸排在行里。
+                const kind = inputMediaKind(input.role);
+                return (
+                  <button
+                    key={referenceInputKey(input)}
+                    type="button"
+                    role="option"
+                    aria-selected={index === mentionActive}
+                    className="generation-composer-mention-option"
+                    data-mention-option="true"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => selectMention(input)}
+                  >
+                    {kind === "image" ? (
+                      <img
+                        className="generation-composer-asset-thumb"
+                        src={mediaVersionUrl(input.mediaVersionId)}
+                        alt=""
+                        loading="lazy"
+                      />
+                    ) : (
+                      <span className="generation-composer-asset-icon" aria-hidden="true">
+                        {kind === "video" ? <Film size={16} /> : <Music size={16} />}
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate">
+                      {input.label ?? input.mediaVersionId}
+                    </span>
+                    <span className="shrink-0 text-xs text-zinc-400">
+                      {referenceRoleLabel(t, input.role)}
+                    </span>
+                  </button>
+                );
+              })
             )}
           </div>
         )}
@@ -864,10 +882,9 @@ export function GenerationComposer(props: GenerationComposerProps) {
                             className="generation-composer-ratio-icon"
                             aria-hidden="true"
                             style={
-                              // 画幅图标用 CSS `aspect-ratio`，值要写成 `16 / 9`；`adaptive` 没有固定比例。
-                              aspect === "adaptive"
-                                ? undefined
-                                : { aspectRatio: aspect.replace(":", " / ") }
+                              // 20261004 视频规格对齐即梦：方框尺寸按画幅比例算出来（`ratioIconBoxSize`），
+                              // 21:9 是宽扁条、9:16 是竖长条；`adaptive` 等没有固定比例的值回退默认方块。
+                              ratioIconBoxSize(aspect) ?? { width: 26, height: 18 }
                             }
                           >
                             {aspect === "adaptive" ? <SlidersHorizontal size={12} /> : null}
@@ -976,6 +993,36 @@ export function GenerationComposer(props: GenerationComposerProps) {
                       </div>
                     </fieldset>
                   ) : null}
+
+                  {/*
+                   * 20261004 视频规格对齐即梦（参考图红框）：视频也有「选择生成数量」——1-4 档，
+                   * 每条视频是服务端独立派发的远端作业（输出槽位按 count 建）。旧草稿没有 count，
+                   * 一律按 1 处理。
+                   */}
+                  {video && (
+                    <fieldset className="generation-composer-spec-section">
+                      <legend className="generation-composer-spec-legend">
+                        {t.generationComposerCountSection}
+                      </legend>
+                      <div className="generation-composer-choice-row">
+                        {countChoicesFor(video.count ?? 1).map((count) => (
+                          <button
+                            key={count}
+                            type="button"
+                            className="generation-composer-choice-option"
+                            data-spec-count={String(count)}
+                            aria-pressed={count === (video.count ?? 1)}
+                            onClick={() => {
+                              props.onRecipeChange(withVideoOutput(recipe, { count }));
+                              close();
+                            }}
+                          >
+                            {count}
+                          </button>
+                        ))}
+                      </div>
+                    </fieldset>
+                  )}
 
                   {/*
                    * 20260926 图片规格对齐即梦: the 尺寸 section — a derived,

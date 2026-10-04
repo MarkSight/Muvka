@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { BUILTIN_PROVIDERS } from "../builtin";
 import { inputContractFromModel } from "../contractFromModel";
-import { buildHailuoBody, buildSeedanceBody, buildViduRequest, buildWanBody } from "../vendorVideo";
+import {
+  buildHailuoBody,
+  buildKlingRequest,
+  buildSeedanceBody,
+  buildViduRequest,
+  buildWanBody,
+} from "../vendorVideo";
 import type { VideoJobParams } from "../vendorVideo";
 
 /**
@@ -34,6 +40,9 @@ function negativePayload(modelName: string, providerId: string): Record<string, 
       return buildWanBody(params);
     case "hailuo-minimax":
       return buildHailuoBody(params);
+    case "kling":
+      // Kling 的负面描述按官方口径混写进 prompt contents，body 里没有独立负面字段。
+      return buildKlingRequest(params).body;
     default:
       throw new Error(`no payload builder fixture for provider ${providerId}`);
   }
@@ -70,6 +79,8 @@ function withoutNegative(modelName: string, providerId: string): Record<string, 
       return buildWanBody(params);
     case "hailuo-minimax":
       return buildHailuoBody(params);
+    case "kling":
+      return buildKlingRequest(params).body;
     default:
       throw new Error(`no payload builder fixture for provider ${providerId}`);
   }

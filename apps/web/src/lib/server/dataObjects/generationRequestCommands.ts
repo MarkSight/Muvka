@@ -406,9 +406,11 @@ export function createGenerationRequest(
         })
         .run();
 
-      // 首尝试预期产出的占位行：图片按配方里的张数，视频固定 1 条。
+      // 首尝试预期产出的占位行：图片按配方里的张数，视频按生成数量（旧配方没有 count，按 1 条）。
       const expectedOutputs =
-        normalized.modality === "image" ? (normalized.output.image?.count ?? 1) : 1;
+        normalized.modality === "image"
+          ? (normalized.output.image?.count ?? 1)
+          : (normalized.output.video?.count ?? 1);
       for (let ordinal = 0; ordinal < expectedOutputs; ordinal++) {
         tx.insert(generationRequestOutputs)
           .values({

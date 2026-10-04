@@ -895,6 +895,8 @@ const en = {
   providerDesc_seedance_volcengine: "ByteDance Seedance video generation through Volcengine Ark.",
   providerDesc_hailuo_minimax: "MiniMax Hailuo video generation.",
   providerDesc_vidu: "Vidu video generation with text/image-to-video and audio support.",
+  providerDesc_kling:
+    "Kling AI video generation via the unified API (text/image-to-video, first-last frame, audio).",
   providerDesc_wan_dashscope: "Alibaba Wan video generation through DashScope.",
   modelLabel_custom: "Custom model",
   modelLabel_local: "Loaded local model",
@@ -2274,6 +2276,7 @@ const en = {
   creationTimelineCandidateFailed: "Failed",
   creationTimelineCandidateQuarantined: "Quarantined",
   creationTimelineCandidateDeleted: "Deleted",
+  creationTimelineCandidateDetail: "View details",
 
   // ── 资产检查器（T-E06-F08-038） ─────────────────────────────────────────────────
 
@@ -2473,6 +2476,7 @@ const en = {
   connectionsTransport_minimax_video: "MiniMax Video",
   connectionsTransport_vidu_video: "Vidu",
   connectionsTransport_dashscope_video: "DashScope Video",
+  connectionsTransport_kling_video: "Kling",
   connectionsTransport_generic_tts: "Generic TTS",
   // ── 连续性错误码与补救动作 ──────────────────────────────────────────────────────────
 
@@ -2916,6 +2920,7 @@ const zh: Dict = {
   connectionsTransport_minimax_video: "MiniMax 视频",
   connectionsTransport_vidu_video: "Vidu 视频",
   connectionsTransport_dashscope_video: "通义万相视频",
+  connectionsTransport_kling_video: "可灵视频",
   connectionsTransport_generic_tts: "通用语音合成",
   // ── 任务描述模板（早期三条） ─────────────────────────────────────────────────────────
 
@@ -3748,6 +3753,7 @@ const zh: Dict = {
   providerDesc_seedance_volcengine: "通过火山引擎 Ark 调用字节 Seedance 视频生成。",
   providerDesc_hailuo_minimax: "MiniMax 海螺视频生成。",
   providerDesc_vidu: "Vidu 视频生成，支持文生/图生视频与音频。",
+  providerDesc_kling: "可灵 AI 视频生成，统一 API 接入，支持文生/图生视频、首尾帧与音频。",
   providerDesc_wan_dashscope: "通过 DashScope 调用阿里 Wan 视频生成。",
   modelLabel_custom: "自定义模型",
   modelLabel_local: "已加载本地模型",
@@ -5062,6 +5068,7 @@ const zh: Dict = {
   creationTimelineCandidateFailed: "失败",
   creationTimelineCandidateQuarantined: "已隔离",
   creationTimelineCandidateDeleted: "已删除",
+  creationTimelineCandidateDetail: "查看详情",
 
   // ── 资产检查器（T-E06-F08-038） ─────────────────────────────────────────────────
 
@@ -6221,6 +6228,8 @@ const ja: Dict = {
   providerDesc_seedance_volcengine: "Volcengine Ark 経由の ByteDance Seedance 動画生成。",
   providerDesc_hailuo_minimax: "MiniMax 海螺视频生成。",
   providerDesc_vidu: "テキスト/画像から動画と音声に対応した Vidu 動画生成。",
+  providerDesc_kling:
+    "統一 API で接続する可灵AI（Kling）動画生成。テキスト/画像から動画、最初と最後のフレーム、音声に対応。",
   providerDesc_wan_dashscope: "DashScope 経由の Alibaba Wan 動画生成。",
   modelLabel_custom: "カスタムモデル",
   modelLabel_local: "読み込み済みローカルモデル",
@@ -7588,6 +7597,7 @@ const ja: Dict = {
   creationTimelineCandidateFailed: "失败",
   creationTimelineCandidateQuarantined: "隔離済み",
   creationTimelineCandidateDeleted: "削除済み",
+  creationTimelineCandidateDetail: "詳細を見る",
 
   // ── 资产检查器（T-E06-F08-038） ─────────────────────────────────────────────────
 
@@ -7784,6 +7794,7 @@ const ja: Dict = {
   connectionsTransport_minimax_video: "MiniMax 视频",
   connectionsTransport_vidu_video: "Vidu 视频",
   connectionsTransport_dashscope_video: "通义万相视频",
+  connectionsTransport_kling_video: "可灵视频",
   connectionsTransport_generic_tts: "通用语音合成",
   // ── 连续性错误码与补救动作 ──────────────────────────────────────────────────────────
 

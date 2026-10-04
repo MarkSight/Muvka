@@ -30,6 +30,7 @@ export const TransportKind = z.enum([
   "minimax_video",
   "vidu_video",
   "dashscope_video",
+  "kling_video",
 ]);
 /** 与 `packages/providers` 里按 `transport` 分派的 adapter 分支一一对应，新增取值必须同时加实现。 */
 export type TransportKind = z.infer<typeof TransportKind>;

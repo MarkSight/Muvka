@@ -1056,6 +1056,157 @@ export const SEEDANCE_GENERATION_PROFILES: readonly GenerationCapabilityProfile[
   SEEDANCE_2_5_GENERATION_PROFILE,
 ];
 
+// ── Kling（可灵）统一契约组合能力 profile（20261003 视频接入可灵）──────────────
+//
+// 官方契约 2026-10-03 对 kling.ai/document-api 各端点页核实（鉴权页、
+// text-to-video/image-to-video × 3.0-omni/3.0-turbo/2.6/2.5-turbo、统一查询页）：
+// - 鉴权 `Authorization: Bearer {API Key}`，基础地址 api-singapore.klingai.com（鉴权页
+//   明确从 api.klingai.com 切换）；JWT access/secret 双密钥只用于 legacy /v1 接口，不走。
+// - 提交按模式分路径：text → /text-to-video/{model}（顶层 prompt + settings.aspect_ratio），
+//   first/first_last → /image-to-video/{model}（contents[]，首帧必填末帧可选，官方明确
+//   不支持只给尾帧）。图生端点页没有 aspect_ratio 参数 → input_derived。
+// - 查询统一 GET /tasks?task_ids={id} → data[]，status submitted/processing/succeeded/failed，
+//   产物在 outputs[] 中 type=video 的 url。
+// - 档位（各端点页枚举值）：kling-3.0 与 kling-3.0-turbo 时长 3–15 整秒，其余 5/10；
+//   4K 仅 kling-3.0（t2v/i2v 端点页都列出）；aspect_ratio 三档 16:9/9:16/1:1（仅文生）。
+// - audio native/off：kling-3.0 与 kling-2.6 的端点页列出该参数，turbo 两型号没有。
+//   kling-2.6 官方注明 audio=native 只支持 1080p、首尾帧同出也只支持 1080p——本 schema
+//   无法表达音频×分辨率的交叉约束，保守声明 audioOutput none，canary 复核后再放开。
+// - multi_shot 只有 kling-3.0 支持；创作管线单请求单镜头，transport 层固定发 false。
+// - O1（/omni-video/kling-o1）、多元素、动作控制、Avatar、音频生成不在本次接入范围。
+// - 全部档位取自公开端点页，未用真实凭据验证账号侧接受值，canary 复核。
+
+/** 生成侧 provider id（与 builtin 的 provider id 一致）。 */
+export const KLING_GENERATION_PROVIDER_ID = "kling";
+/** 传输层通道名，对应可灵新统一 API。 */
+export const KLING_UNIFIED_CHANNEL = "kling_unified";
+/** 统一查询契约的响应契约名。 */
+export const KLING_VIDEO_RESPONSE_CONTRACT = "kling_video_unified";
+
+/** 文生模式端点：`{model}` 为 builtin 的 wire id（如 kling-3.0-turbo）。 */
+export const klingText2VideoEndpoint = (model: string) => `/text-to-video/${model}`;
+/** 图生模式端点（首帧必填、末帧可选；无 aspect_ratio 参数）。 */
+export const klingImage2VideoEndpoint = (model: string) => `/image-to-video/${model}`;
+
+/** 可灵官方三档画幅（仅文生端点可指定；图生输出跟随输入帧）。 */
+const KLING_ASPECT_RATIOS = ["16:9", "9:16", "1:1"] as const;
+/** kling-3.0 / kling-3.0-turbo 的整秒时长 3–15。 */
+const KLING_LONG_DURATIONS_SEC = Array.from({ length: 13 }, (_, index) => index + 3); // 3..15
+/** kling-2.6 / kling-2.5-turbo 的时长枚举。 */
+const KLING_SHORT_DURATIONS_SEC = [5, 10];
+
+interface KlingModelSpec {
+  modelName: string;
+  durationsSec: number[];
+  resolutions: string[];
+  /** 端点页 settings 列出 audio 参数（native/off）。profile 是否声明 optional 见模块注释。 */
+  audio: boolean;
+}
+
+const KLING_MODEL_SPECS: readonly KlingModelSpec[] = [
+  {
+    modelName: "kling-3.0",
+    durationsSec: KLING_LONG_DURATIONS_SEC,
+    resolutions: ["720p", "1080p", "4k"],
+    audio: true,
+  },
+  {
+    modelName: "kling-3.0-turbo",
+    durationsSec: KLING_LONG_DURATIONS_SEC,
+    resolutions: ["720p", "1080p"],
+    audio: false,
+  },
+  {
+    modelName: "kling-2.6",
+    durationsSec: KLING_SHORT_DURATIONS_SEC,
+    resolutions: ["720p", "1080p"],
+    // audio=native 与 1080p 强耦合（且首尾帧同出仅 1080p），保守声明 none，canary 复核。
+    audio: false,
+  },
+  {
+    modelName: "kling-2.5-turbo",
+    durationsSec: KLING_SHORT_DURATIONS_SEC,
+    resolutions: ["720p", "1080p"],
+    audio: false,
+  },
+];
+
+function klingResolutionDurations(spec: KlingModelSpec) {
+  return spec.resolutions.map((resolution) => ({
+    resolution,
+    durationsSec: spec.durationsSec,
+  }));
+}
+
+/**
+ * 可灵三模式的声明：text→/text-to-video、first→/image-to-video、first_last→/image-to-video。
+ * first/first_last 的画幅跟随输入帧（官方图生端点无 aspect_ratio 参数）。
+ */
+function klingModes(spec: KlingModelSpec): GenerationCapabilityProfile["modes"] {
+  const audioOutput: GenerationCapabilityProfile["modes"][number]["audioOutput"] = spec.audio
+    ? "optional"
+    : "none";
+  return [
+    {
+      mode: "text",
+      endpoint: klingText2VideoEndpoint(spec.modelName),
+      inputs: [],
+      maxMixedInputs: 0,
+      aspect: { kind: "fixed", values: [...KLING_ASPECT_RATIOS] },
+      resolutionDurations: klingResolutionDurations(spec),
+      audioOutput,
+      frameRatePolicies: ["provider_native"],
+      economyMode: false,
+    },
+    {
+      mode: "first",
+      endpoint: klingImage2VideoEndpoint(spec.modelName),
+      inputs: [{ role: "first_frame", min: 1, max: 1 }],
+      maxMixedInputs: 1,
+      aspect: { kind: "input_derived", values: [] },
+      resolutionDurations: klingResolutionDurations(spec),
+      audioOutput,
+      frameRatePolicies: ["provider_native"],
+      economyMode: false,
+    },
+    {
+      mode: "first_last",
+      endpoint: klingImage2VideoEndpoint(spec.modelName),
+      inputs: [
+        { role: "first_frame", min: 1, max: 1 },
+        { role: "last_frame", min: 1, max: 1 },
+      ],
+      maxMixedInputs: 2,
+      aspect: { kind: "input_derived", values: [] },
+      resolutionDurations: klingResolutionDurations(spec),
+      audioOutput,
+      frameRatePolicies: ["provider_native"],
+      economyMode: false,
+    },
+  ];
+}
+
+/** 按型号规格造一个可灵 profile；同型号的三个模式共用同一份档位表。 */
+function klingProfile(spec: KlingModelSpec): GenerationCapabilityProfile {
+  return GenerationCapabilityProfileSchema.parse({
+    providerId: KLING_GENERATION_PROVIDER_ID,
+    modelName: spec.modelName,
+    profileVersion: "2026-10-kling-unified",
+    modality: "video",
+    channel: KLING_UNIFIED_CHANNEL,
+    responseContract: KLING_VIDEO_RESPONSE_CONTRACT,
+    modes: klingModes(spec),
+  });
+}
+
+/**
+ * 可灵全部 profile，注册给 resolver 使用；wire id 与 builtin 的小写连字符一致。
+ * 账号/地区侧的实际接受值未用真实凭据验证（未核实），canary 复核。
+ * 契约证据：`__tests__/vendorVideo.kling.test.ts` 的 golden body 与轮询矩阵。
+ */
+export const KLING_GENERATION_PROFILES: readonly GenerationCapabilityProfile[] =
+  KLING_MODEL_SPECS.map(klingProfile);
+
 // ---------------------------------------------------------------------------
 // Volcengine Ark Doubao Seedream — cloud image generation profiles
 // ---------------------------------------------------------------------------

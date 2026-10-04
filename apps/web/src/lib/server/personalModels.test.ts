@@ -155,6 +155,62 @@ describe("personal default model resolution (D-004)", () => {
     expect(() => resolveJobProvider(db, "prj_a", "image", null)).toThrow(/connection_unavailable/);
   });
 
+  it("regression: 请求冻结的 pin 优先于 owner 默认模型（2026-10-03）", () => {
+    const db = makeDb();
+    // 个人图片连接提供两个模型，默认指向其中一个；composer/生产任务冻结的是另一个。
+    // 旧的解析顺序（默认先于 pin）会把每个 pin ≠ 默认的请求在 dispatch 点判成
+    // model_binding_missing，用户换任何非默认模型生成都必然失败。
+    const definition = buildPersonalProviderDefinition(
+      PersonalProviderDefinitionInputSchema.parse({
+        name: "Pinned image service",
+        capabilities: ["image"],
+        transport: "generic_async_job",
+        models: [
+          { kind: "image", modelName: "custom-img-a", name: "A" },
+          { kind: "image", modelName: "custom-img-b", name: "B" },
+        ],
+      }),
+      "personal_test_img_pin1",
+    );
+    db.insert(personalProviderDefinitions)
+      .values({
+        id: definition.id,
+        userId: "usr_a",
+        definition,
+        capabilities: ["image"],
+        revision: 1,
+        requestId: "req-img-pin",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(providerConfigs)
+      .values({
+        id: "pcf_a_img",
+        providerId: definition.id,
+        userId: "usr_a",
+        enabled: true,
+        inputValues: { apiKey: "k", baseUrl: "https://img.example.test" },
+        enabledModels: [],
+      })
+      .run();
+    setPersonalModelDefault(db, "usr_a", {
+      kind: "image",
+      providerId: definition.id,
+      modelName: "custom-img-a",
+      scope: "user",
+    });
+
+    // pin 赢过默认：冻结的请求按冻结的模型派发。
+    const pinned = resolveJobProvider(db, "prj_a", "image", `${definition.id}::custom-img-b`);
+    expect(pinned?.modelName).toBe("custom-img-b");
+    expect(pinned?.def.id).toBe(definition.id);
+
+    // 没有 pin 时才落回 owner 默认。
+    const byDefault = resolveJobProvider(db, "prj_a", "image", null);
+    expect(byDefault?.modelName).toBe("custom-img-a");
+  });
+
   it("keeps defaults scoped per user", () => {
     const db = makeDb();
     setPersonalModelDefault(db, "usr_a", {

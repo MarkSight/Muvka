@@ -487,7 +487,9 @@ export function buildGenerationSummary(recipe: GenerationRecipe): GenerationSumm
   const outputSpec =
     recipe.modality === "image"
       ? `${recipe.output.image.count} × ${recipe.output.image.aspect} · ${recipe.output.image.resolution}`
-      : `${recipe.output.video.durationSec}s · ${recipe.output.video.aspect} · ${recipe.output.video.resolution}`;
+      : `${recipe.output.video.durationSec}s · ${recipe.output.video.aspect} · ${recipe.output.video.resolution}${
+          (recipe.output.video.count ?? 1) > 1 ? ` · ×${recipe.output.video.count}` : ""
+        }`;
   return {
     modality: recipe.modality,
     mode: recipe.mode,
@@ -604,6 +606,7 @@ export function outputForModality(
       frameRatePolicy: modeCapability?.frameRatePolicies[0] ?? "provider_native",
       audioIntent: audio.intent,
       format: "mp4",
+      count: 1,
     },
   };
 }
@@ -989,9 +992,9 @@ export function selectedDraftFamily(
   return families.find((family) => modesOf(family).includes(recipe.mode)) ?? families[0] ?? null;
 }
 
-/**
- * 工具条规格触发器的文案：图片是 `16:9 · 1024x1024 · ×2`，视频是 `16:9 · 768P · 6s`。
- * `adaptive` 画幅换成调用方给的本地化文案（`t.generationComposerAspectAdaptive`）。
+/** 工具条规格触发器的文案：图片是 `16:9 · 1024x1024 · ×2`，视频是 `16:9 · 768P · 6s`。
+ * 视频选了多条（`count > 1`）时追加 `· ×N`；单条不带，避免常驻噪音。`adaptive` 画幅换成调用方给
+ * 的本地化文案（`t.generationComposerAspectAdaptive`）。
  */
 export function composerSpecTriggerLabel(recipe: GenerationRecipe, adaptiveLabel: string): string {
   if (recipe.modality === "image") {
@@ -1001,7 +1004,8 @@ export function composerSpecTriggerLabel(recipe: GenerationRecipe, adaptiveLabel
   }
   const video = recipe.output.video;
   const aspect = video.aspect === "adaptive" ? adaptiveLabel : video.aspect;
-  return `${aspect} · ${video.resolution} · ${video.durationSec}s`;
+  const countSuffix = (video.count ?? 1) > 1 ? ` · ×${video.count}` : "";
+  return `${aspect} · ${video.resolution} · ${video.durationSec}s${countSuffix}`;
 }
 
 /** 图片张数按钮：1–4 四档；当前值超出范围时也列出来（D-009：非法值保持可见）。 */
@@ -1038,4 +1042,27 @@ export function parseResolutionSize(resolution: string): { width: number; height
   const height = Number.parseInt(match[2] ?? "", 10);
   if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
   return { width, height };
+}
+
+/*
+ * 20261004 视频规格对齐即梦：画幅选项的小方框必须跟着比例变形（参考图红框）。纯 CSS 的
+ * `aspect-ratio` 会被固定宽高覆盖，所以这里按比例算出适配到固定包围盒里的实际像素尺寸，
+ * 组件以内联 width/height 落地。
+ */
+
+/** 画幅方框的包围盒：比例按此盒等比缩放（21:9 贴满宽、9:16 贴满高）。 */
+export const RATIO_ICON_BOX = { maxWidth: 26, maxHeight: 18 } as const;
+
+/**
+ * `21:9` → 贴进包围盒的方框像素尺寸（26×11）；`adaptive`、`auto` 这类没有固定比例的值返回 null，
+ * 由调用方渲染回退形状。
+ */
+export function ratioIconBoxSize(aspect: string): { width: number; height: number } | null {
+  const match = /^(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)$/.exec(aspect.trim());
+  if (!match) return null;
+  const width = Number.parseFloat(match[1] ?? "");
+  const height = Number.parseFloat(match[2] ?? "");
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+  const scale = Math.min(RATIO_ICON_BOX.maxWidth / width, RATIO_ICON_BOX.maxHeight / height);
+  return { width: Math.round(width * scale), height: Math.round(height * scale) };
 }

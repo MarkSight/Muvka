@@ -258,7 +258,24 @@ async function putBuiltin(req: Request, providerId: string, userId: string): Pro
     }
     throw error;
   }
-  return NextResponse.json({ ok: true });
+  // 与个人路径返回同一份掩码 config：设置页保存成功后靠它把表单里的明文重置成掩码，
+  // 否则刚输入的值和刷新后的掩码恒不相等，凭证 dirty 永远卡 true，「测试连接」被
+  // 一直禁用（2026-10-03 用户报告：内置连接保存后点测试无反应）。
+  const config = db
+    .select()
+    .from(providerConfigs)
+    .where(and(eq(providerConfigs.providerId, providerId), eq(providerConfigs.userId, userId)))
+    .get();
+  return NextResponse.json({
+    ok: true,
+    config: config
+      ? {
+          ...config,
+          inputValues: maskedProviderInputValues(config, provider),
+          setKeys: providerSetKeys(config, provider),
+        }
+      : null,
+  });
 }
 
 /**

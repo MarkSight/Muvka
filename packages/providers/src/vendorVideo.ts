@@ -1,5 +1,5 @@
 /**
- * 第一方各家视频 transport：Seedance / Hailuo / Vidu / Wan，各自对齐一家 provider 的最新请求与响应形状。
+ * 第一方各家视频 transport：Seedance / Hailuo / Vidu / Wan / Kling，各自对齐一家 provider 的最新请求与响应形状。
  *
  * 边界：这些代码随仓库发布，不是用户提供的代码，「不执行 vendor 代码」的沙箱原则仍然成立，同时满足各家
  *   API 严格的格式要求。图片输入由调用方解析成 base64 data URL 或公网 URL 再传入；本层是纯 HTTP，
@@ -21,12 +21,13 @@ import type {
 import { providerBaseUrl } from "./baseUrl.js";
 import type { CompiledRequest } from "./productionPromptCompiler.js";
 
-/** 四家第一方视频 transport 的标识，取值即 `RUNNERS`/`POLLERS` 的键。 */
+/** 五家第一方视频 transport 的标识，取值即 `RUNNERS`/`POLLERS` 的键。 */
 export type VendorVideoTransport =
   | "seedance_ark"
   | "minimax_video"
   | "vidu_video"
-  | "dashscope_video";
+  | "dashscope_video"
+  | "kling_video";
 
 /**
  * 一次 vendor 视频请求的参数。这是 transport 层的形状，与 provider profile 的声明分开：
@@ -571,21 +572,39 @@ export function validateVendorVideoParams(
       `MiniMax transport cannot send model ${p.modelName}`,
     );
   }
-  if (transport === "seedance_ark" && /^(?:MiniMax|Hailuo|Vidu|wan-)/i.test(p.modelName)) {
+  if (transport === "seedance_ark" && /^(?:MiniMax|Hailuo|Vidu|wan-|kling-)/i.test(p.modelName)) {
     throw new VendorRequestError(
       "wrong_service_model",
       `Ark transport cannot send model ${p.modelName}`,
     );
   }
+  if (
+    transport === "kling_video" &&
+    /^(?:MiniMax|Hailuo|Vidu|wan-|doubao|seedance)/i.test(p.modelName)
+  ) {
+    throw new VendorRequestError(
+      "wrong_service_model",
+      `Kling transport cannot send model ${p.modelName}`,
+    );
+  }
 
   if (
-    (transport === "vidu_video" || transport === "dashscope_video") &&
+    (transport === "vidu_video" ||
+      transport === "dashscope_video" ||
+      transport === "kling_video") &&
     (imageRefs.length > 0 || videoRefs.length > 0 || audioRefs.length > 0) &&
     !(transport === "vidu_video" && p.mode === "reference")
   ) {
     throw new VendorRequestError(
       "unsupported_reference_modality",
       `${transport} accepts only explicit first/last frame inputs; generic references cannot be sent`,
+    );
+  }
+  if (transport === "kling_video" && p.mode === "last") {
+    // 可灵官方契约：支持首帧生视频与首尾帧生视频，明确不支持只给尾帧。
+    throw new VendorRequestError(
+      "unsupported_mode",
+      "Kling cannot generate from a last frame alone; use first or first_last mode",
     );
   }
   if (
@@ -821,7 +840,8 @@ export function withBlockingCompositionReference(
 // V1：POST /v1/video_generation { model, prompt, duration, resolution, first_frame_image,
 // last_frame_image } → { task_id, base_resp }；GET /v1/query/video_generation?task_id= →
 // { status, file_id }；再 GET /v1/files/retrieve?file_id= → { file:{ download_url } }。鉴权 Bearer。
-// H3 v2（D-018）：POST /v2/video_generation，多模态 content[]（text/image_url/video_url/audio_url + role）；
+// H3 v2（D-018）：POST /v2/video_generation，多模态 content[]（text/image_url/video_url/audio_url + role），
+// 成功响应只带 task_id（没有 v1 那样的 base_resp，业务错误一律 HTTP 4xx）；
 // 查询走路径式 /v2/query/video_generation/{taskId}，最终 URL 取 task.content.url——V1 的
 // file_id → files/retrieve 流程绝不混进来。
 // 官方 V2 契约里 H3 没有音频开关（原生音频常开），所以这里永远不发 generate_audio。
@@ -922,7 +942,8 @@ export function buildHailuoBody(p: VideoJobParams): Record<string, unknown> {
  * 提交并轮询一次 Hailuo 任务，返回产物 URL。
  *
  * 提交路径按模型分叉：H3 走 /v2/video_generation，其余走 /v1/video_generation。
- * `base_resp.status_code` 非 0 视为 provider 已拒绝并抛出；拿不到 task_id 按「提交结果未知」处理。
+ * v1 的 `base_resp.status_code` 非 0（且字段真实存在）视为 provider 已拒绝并抛出；v2 成功响应
+ * 只有 task_id、没有 base_resp，拒绝一律走 HTTP 4xx。拿不到 task_id 按「提交结果未知」处理。
  * V1 需要两跳（file_id → files/retrieve），V2 的最终 URL 直接在 task.content.url。
  */
 async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
@@ -941,8 +962,12 @@ async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
   } catch (error) {
     return uncertainSubmitError(error, submittedAtMs, p.requestKey);
   }
-  if (Number(obj(created.base_resp).status_code) !== 0)
-    throw new Error(`Hailuo: ${str(obj(created.base_resp).status_msg) ?? "submit failed"}`);
+  // v1 把业务错误包在 2xx + base_resp 里；v2 成功响应只带 task_id、没有 base_resp（错误走
+  // HTTP 4xx）。所以「status_code 字段真实存在且非 0」才算拒绝——字段缺失经 Number() 变 NaN，
+  // 把缺失当非 0 会把每次成功的 v2 提交都误判成失败。
+  const baseResp = obj(created.base_resp);
+  if (baseResp.status_code !== undefined && Number(baseResp.status_code) !== 0)
+    throw new Error(`Hailuo: ${str(baseResp.status_msg) ?? "submit failed"}`);
   const taskId = str(created.task_id);
   if (!taskId)
     return uncertainSubmitError(
@@ -953,20 +978,14 @@ async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
   notifySubmitted(r, taskId);
   if (h3) {
     // V2 的最终 URL 已在 task.content.url 里，绝不回退到 V1 的 file_id → files/retrieve 两跳。
+    // 状态解析与 pollHailuo 共用 parseHailuoV2Query（大小写归一 + task.error.message）。
     return pollUntil(r, async () => {
-      const t = await getJson(
-        r,
-        `/v2/query/video_generation/${encodeURIComponent(taskId)}`,
-        headers,
+      const parsed = parseHailuoV2Query(
+        await getJson(r, `/v2/query/video_generation/${encodeURIComponent(taskId)}`, headers),
       );
-      const status = str(t.status) || str(obj(t.task).status);
-      if (status === "Success") {
-        const url = str(obj(obj(t.task).content).url);
-        if (!url) return { done: true, error: "Hailuo: success returned no content url" };
-        return { done: true, url };
-      }
-      if (status === "Fail") return { done: true, error: "Hailuo: video generation failed" };
-      return { done: false };
+      if (parsed.state === "running") return { done: false };
+      if (parsed.state === "succeeded") return { done: true, url: parsed.resultUrl };
+      return { done: true, error: parsed.error };
     });
   }
   const fileId = await pollUntil(r, async () => {
@@ -975,9 +994,13 @@ async function runHailuo(r: Resolved, p: VideoJobParams): Promise<string> {
       `/v1/query/video_generation?task_id=${encodeURIComponent(taskId)}`,
       headers,
     );
-    const status = str(t.status);
-    if (status === "Success") return { done: true, url: str(t.file_id) };
-    if (status === "Fail") return { done: true, error: "Hailuo: video generation failed" };
+    const status = (str(t.status) || "").toLowerCase();
+    if (status === "success" || status === "succeeded") return { done: true, url: str(t.file_id) };
+    if (status === "fail" || status === "failed")
+      return {
+        done: true,
+        error: str(obj(t.base_resp).status_msg) ?? "Hailuo: video generation failed",
+      };
     return { done: false };
   });
   // V1 还要再跳一步：file_id 换成下载 URL
@@ -1152,12 +1175,154 @@ async function runWan(r: Resolved, p: VideoJobParams): Promise<string> {
   });
 }
 
+// ── Kling（可灵开放平台） ─────────────────────────────────────────────────────
+// 统一新契约（2026-10 官方文档核实，kling.ai/document-api）：基础地址
+// api-singapore.klingai.com，鉴权 `Authorization: Bearer {API Key}`（JWT access/secret
+// 只用于 legacy /v1 接口，这里不使用）。提交按模式分路径：文生 POST
+// /text-to-video/{model}、图生 POST /image-to-video/{model}（首帧必填、末帧可选，
+// 官方明确不支持只给尾帧）；图生没有 aspect_ratio 参数，输出画幅跟随输入图。
+// 查询统一 GET /tasks?task_ids={id} → data[]，status 枚举 submitted/processing/
+// succeeded/failed，产物在 outputs[] 里 type=video 的 url。
+// settings.audio 只有 kling-3.0 与 kling-2.6 支持（native/off）；multi_shot 只有
+// kling-3.0 支持。4K 只有 kling-3.0 声明。
+/** 可灵各型号的能力差异都集中在这一张表里，body 构造按它裁剪字段。 */
+const KLING_MODEL_CAPABILITIES: Record<
+  string,
+  { audio: boolean; multiShot: boolean; fourK: boolean }
+> = {
+  "kling-3.0": { audio: true, multiShot: true, fourK: true },
+  "kling-3.0-turbo": { audio: false, multiShot: false, fourK: false },
+  "kling-2.6": { audio: true, multiShot: false, fourK: false },
+  "kling-2.5-turbo": { audio: false, multiShot: false, fourK: false },
+};
+
+/**
+ * 拼可灵的提交请求（路径 + 请求体）。
+ *
+ * 文生走 /text-to-video/{model}，请求体顶层 prompt + settings.aspect_ratio；图生走
+ * /image-to-video/{model}，输入收进 contents[]（prompt + 首帧 + 可选末帧），且不带
+ * aspect_ratio。settings 只发该型号支持的字段：audio、multi_shot 按型号表裁剪，
+ * multi_shot 固定发 false——创作管线一次请求产出单镜头，不能让官方默认的 true 把
+ * 一条提示词拆成多镜头叙事。
+ */
+export function buildKlingRequest(p: VideoJobParams): {
+  path: string;
+  body: Record<string, unknown>;
+} {
+  validateVendorVideoParams("kling_video", p);
+  const caps = KLING_MODEL_CAPABILITIES[p.modelName];
+  if (!caps) {
+    throw new VendorRequestError(
+      "wrong_service_model",
+      `Kling transport has no capability declaration for model ${p.modelName}`,
+    );
+  }
+  if (p.durationSec <= 0) {
+    throw new VendorRequestError("invalid_duration", "Kling requires a positive duration");
+  }
+  const settings: Record<string, unknown> = {
+    resolution: p.resolution,
+    duration: p.durationSec,
+  };
+  if (caps.audio) {
+    settings.audio = p.generateAudio ? "native" : "off";
+  }
+  if (caps.multiShot) {
+    settings.multi_shot = false;
+  }
+  if (p.mode === "text" || (!p.firstFrame && !p.lastFrame)) {
+    settings.aspect_ratio = p.aspect;
+    return {
+      path: `/text-to-video/${encodeURIComponent(p.modelName)}`,
+      body: { prompt: p.prompt, settings },
+    };
+  }
+  const contents: Record<string, unknown>[] = [{ type: "prompt", text: p.prompt }];
+  contents.push({ type: "first_frame", url: p.firstFrame });
+  if (p.lastFrame) contents.push({ type: "last_frame", url: p.lastFrame });
+  return {
+    path: `/image-to-video/${encodeURIComponent(p.modelName)}`,
+    body: { contents, settings },
+  };
+}
+
+/**
+ * 提交并轮询一次可灵任务，返回产物 URL。
+ *
+ * 提交响应取 data.id，拿不到按「提交结果未知」处理；轮询走统一 GET /tasks?task_ids=，
+ * data 为空数组视为还没查到（下一轮再查）。HTTP 200 但业务 code 非 0 时按失败读 message。
+ */
+async function runKling(r: Resolved, p: VideoJobParams): Promise<string> {
+  validateVendorVideoParams("kling_video", p);
+  const headers = { Authorization: `Bearer ${r.apiKey}` };
+  const { path, body } = buildKlingRequest(p);
+  const submittedAtMs = Date.now();
+  let created: Record<string, unknown>;
+  try {
+    created = await postJson(r, path, body, headers);
+  } catch (error) {
+    return uncertainSubmitError(error, submittedAtMs, p.requestKey);
+  }
+  const id = str(obj(created.data).id);
+  if (!id)
+    return uncertainSubmitError(
+      new Error("Kling: submit returned no task id"),
+      submittedAtMs,
+      p.requestKey,
+    );
+  notifySubmitted(r, id);
+  return pollUntil(r, async () => {
+    const t = await pollKlingTask(r, id, headers);
+    if (t.status === "succeeded") return { done: true, url: t.videoUrl };
+    if (t.status === "failed") return { done: true, error: t.message };
+    return { done: false };
+  });
+}
+
+/** 单次查询的内部形状：归一化的任务状态 + 失败文案 + 产物 URL。 */
+interface KlingTaskView {
+  status: "running" | "succeeded" | "failed";
+  message?: string;
+  videoUrl?: string;
+}
+
+/** 查一次可灵任务并归一化：GET /tasks?task_ids={id}，产物取 outputs[] 里 type=video 的 url。 */
+async function pollKlingTask(
+  r: Resolved,
+  id: string,
+  headers: Record<string, string>,
+): Promise<KlingTaskView> {
+  const t = await getJson(r, `/tasks?task_ids=${encodeURIComponent(id)}`, headers);
+  // 业务错误：HTTP 200 但 code 非 0（如任务不存在）。
+  const code = t.code;
+  if (typeof code === "number" && code !== 0) {
+    return { status: "failed", message: str(t.message) ?? `Kling task query failed (${code})` };
+  }
+  const data = Array.isArray(t.data) ? t.data : [];
+  if (data.length === 0) {
+    // 查询不到也按继续轮询处理：提交已确认受理过（有 id），缺失是最终一致性的暂时状态。
+    return { status: "running" };
+  }
+  const task = obj(data[0]);
+  const status = str(task.status);
+  if (status === "succeeded") {
+    const outputs = Array.isArray(task.outputs) ? task.outputs : [];
+    const video = outputs.map((item) => obj(item)).find((item) => item.type === "video");
+    return { status: "succeeded", videoUrl: str(video?.url) };
+  }
+  if (status === "failed") {
+    return { status: "failed", message: str(task.message) ?? "Kling: video generation failed" };
+  }
+  return { status: "running" };
+}
+
 /** transport → 提交加轮询的实现；`isVendorVideoTransport` 用它的键做类型判定。 */
 const RUNNERS: Record<VendorVideoTransport, (r: Resolved, p: VideoJobParams) => Promise<string>> = {
   seedance_ark: runSeedance,
   minimax_video: runHailuo,
   vidu_video: runVidu,
   dashscope_video: runWan,
+  kling_video: runKling,
 };
 
 /**
@@ -1212,6 +1377,31 @@ function p_hasAudio(t: Record<string, unknown>): boolean {
 }
 
 /**
+ * Hailuo v2 查询响应的统一解析（`runHailuo` 内联轮询与 `pollHailuo` 共用，绝不各写一份）。
+ * 终态是小写 succeeded/failed/cancelled（2026-10-04 实测 failed + task.error.{code,message}），
+ * 大小写归一后比较，兼容 v1 风格的 Success/Fail；失败原因取 task.error.message，
+ * content.message/task.message 是 v1 形态的兜底。成功项不带 hasNativeAudio，由调用方补。
+ */
+function parseHailuoV2Query(t: Record<string, unknown>): VendorPollResult {
+  const task = obj(t.task);
+  const status = (str(t.status) || str(task.status) || "").toLowerCase();
+  if (status === "success" || status === "succeeded") {
+    const url = str(obj(task.content).url);
+    if (!url) return { state: "failed", error: "Hailuo: success returned no content url" };
+    return { state: "succeeded", resultUrl: url };
+  }
+  if (status === "fail" || status === "failed") {
+    const message =
+      str(obj(task.error).message) ?? str(obj(task.content).message) ?? str(task.message);
+    return { state: "failed", error: message ?? "Hailuo: video generation failed" };
+  }
+  if (status === "cancelled" || status === "canceled") {
+    return { state: "cancelled", error: "Hailuo task cancelled" };
+  }
+  return { state: "running" };
+}
+
+/**
  * 单次查询 Hailuo 任务。传了 H3 模型名走 v2 查询（且 `hasNativeAudio` 恒为 true——v2 的原生音频常开）；
  * 其余走 V1 查询，且 V1 需要在拿到 file_id 后再查一次下载 URL（本函数内完成这一跳）。
  */
@@ -1224,30 +1414,19 @@ async function pollHailuo(
   const headers = { Authorization: `Bearer ${r.apiKey}` };
   if (h3) {
     // V2 查询（D-018）：路径式 taskId，最终 URL 在 task.content.url，原生音频常开；
-    // 不走 V1 的 file_id → files/retrieve 两跳。
+    // 不走 V1 的 file_id → files/retrieve 两跳。状态解析见 parseHailuoV2Query。
     const t = await getJson(r, `/v2/query/video_generation/${encodeURIComponent(taskId)}`, headers);
-    const status = str(t.status) || str(obj(t.task).status);
-    if (status === "Success") {
-      const url = str(obj(obj(t.task).content).url);
-      if (!url) return { state: "failed", error: "Hailuo: success returned no content url" };
-      return { state: "succeeded", resultUrl: url, hasNativeAudio: true };
-    }
-    if (status === "Fail") {
-      const message = str(obj(obj(t.task).content).message) ?? obj(t.task).message;
-      return {
-        state: "failed",
-        error: str(message) ?? "Hailuo: video generation failed",
-      };
-    }
-    return { state: "running" };
+    const parsed = parseHailuoV2Query(t);
+    if (parsed.state === "succeeded") return { ...parsed, hasNativeAudio: true };
+    return parsed;
   }
   const t = await getJson(
     r,
     `/v1/query/video_generation?task_id=${encodeURIComponent(taskId)}`,
     headers,
   );
-  const status = str(t.status);
-  if (status === "Success") {
+  const status = (str(t.status) || "").toLowerCase();
+  if (status === "success" || status === "succeeded") {
     const fileId = str(t.file_id);
     if (!fileId) return { state: "failed", error: "Hailuo: success returned no file id" };
     const file = await getJson(
@@ -1257,7 +1436,12 @@ async function pollHailuo(
     );
     return { state: "succeeded", resultUrl: str(obj(file.file).download_url) };
   }
-  if (status === "Fail") return { state: "failed", error: "Hailuo: video generation failed" };
+  if (status === "fail" || status === "failed") {
+    return {
+      state: "failed",
+      error: str(obj(t.base_resp).status_msg) ?? "Hailuo: video generation failed",
+    };
+  }
   return { state: "running" };
 }
 
@@ -1294,6 +1478,17 @@ async function pollWan(r: Resolved, id: string): Promise<VendorPollResult> {
   return { state: "running" };
 }
 
+/**
+ * 单次查询可灵任务。与 runner 内联轮询共用 `pollKlingTask`；「成功但没有 video url」仍返回
+ * `succeeded` 且 `resultUrl` 为 undefined——调用方必须判空后按失败处理（与 Vidu 同一约定）。
+ */
+async function pollKling(r: Resolved, id: string): Promise<VendorPollResult> {
+  const task = await pollKlingTask(r, id, { Authorization: `Bearer ${r.apiKey}` });
+  if (task.status === "succeeded") return { state: "succeeded", resultUrl: task.videoUrl };
+  if (task.status === "failed") return { state: "failed", error: task.message };
+  return { state: "running" };
+}
+
 /** transport → 单次查询实现；`pollVendorVideoJob` 用它按 transport 分发。 */
 const POLLERS: Record<
   VendorVideoTransport,
@@ -1303,6 +1498,7 @@ const POLLERS: Record<
   minimax_video: pollHailuo,
   vidu_video: pollVidu,
   dashscope_video: pollWan,
+  kling_video: pollKling,
 };
 
 /** 类型守卫：字符串是否属于四家 transport 之一（用 `RUNNERS` 的键判定，与实现表保持一致）。 */
@@ -1346,7 +1542,7 @@ export function pollVendorVideoJob(
  * 只提交不轮询。调用方（E）要先把拿到的 id 落库，再做别的事。
  *
  * 返回三态：`accepted` 带远端 id（此时 provider 回执是权威，即使 `onSubmitted` 抛错也仍然 accepted）；
- * `failed` 带稳定 code（HTTP 4xx 或 Hailuo 的 base_resp 非 0，说明 provider 明确拒绝）；
+ * `failed` 带稳定 code（HTTP 4xx，或 v1 响应里真实存在的 base_resp.status_code 非 0，说明 provider 明确拒绝）；
  * `submission_unknown` 表示传输超时/中断或 2xx 但没回执——provider 可能已经收下，调用方必须先按
  * requestKey 或向 provider 查询确认，再决定是否重发。
  */
@@ -1376,12 +1572,17 @@ export async function submitVendorVideoJob(
         buildHailuoBody(params),
         { Authorization: `Bearer ${resolved.apiKey}` },
       );
-      if (Number(obj(created.base_resp).status_code) !== 0) {
+      // v1 把业务错误包在 2xx + base_resp 里；v2 成功响应只带 task_id、根本没有 base_resp，
+      // 错误一律走 HTTP 4xx。所以只有 status_code 字段真实存在且非 0 才算明确拒绝——
+      // 字段缺失经 Number() 会变 NaN，把「缺失」当「非 0」会把每次成功的 v2 提交都误判成
+      // "Hailuo rejected submission"，而厂商那边其实已受理并开始计费。
+      const baseResp = obj(created.base_resp);
+      if (baseResp.status_code !== undefined && Number(baseResp.status_code) !== 0) {
         return {
           state: "failed",
           code: "provider_rejected",
           accepted: false,
-          message: str(obj(created.base_resp).status_msg) ?? "Hailuo rejected submission",
+          message: str(baseResp.status_msg) ?? "Hailuo rejected submission",
         };
       }
       id = str(created.task_id);

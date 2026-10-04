@@ -31,7 +31,7 @@ import { runCreationGeneration } from "./workers";
 const migrations = fileURLToPath(new URL("../../../../../packages/db/drizzle", import.meta.url));
 const bytes = new Uint8Array([1, 2, 3, 4]);
 
-function fixture(providerId: "comfyui" | "hailuo-minimax", baseUrl: string) {
+function fixture(providerId: "comfyui" | "hailuo-minimax", baseUrl: string, videoCount = 1) {
   const db = createDb(":memory:");
   runMigrations(db, migrations);
   db.insert(users)
@@ -82,6 +82,7 @@ function fixture(providerId: "comfyui" | "hailuo-minimax", baseUrl: string) {
           frameRatePolicy: "provider_native",
           audioIntent: "native",
           format: "mp4",
+          ...(videoCount > 1 ? { count: videoCount } : {}),
         },
       },
       controls: { promptEnhancement: false },
@@ -144,7 +145,8 @@ describe("私人生成验收补证 TU01", () => {
       const url = String(input);
       if (init?.method === "POST" && url.endsWith("/v2/video_generation")) {
         submits += 1;
-        return Response.json({ task_id: "private-remote-receipt", base_resp: { status_code: 0 } });
+        // 官方 v2 契约：成功响应只带 task_id，没有 base_resp。
+        return Response.json({ task_id: "private-remote-receipt" });
       }
       if (url.includes("/v2/query/video_generation/private-remote-receipt")) {
         polls.push(url);
@@ -176,7 +178,9 @@ describe("私人生成验收补证 TU01", () => {
         state: "polling",
         remoteJobId: "private-remote-receipt",
       });
-      expect(f.output()?.state).toBe("placeholder");
+      // 20261004 生成数量：厂商路径也在提交前认领槽位（claim = 提交边界），所以等待中的
+      // 槽位停在 materializing 而不是 placeholder；仍未交付、也绝未重新提交。
+      expect(f.output()?.state).toBe("materializing");
       const previousPolls = polls.length;
       ready = true;
       await runCreationGeneration(f.db, f.task, new AbortController().signal, {
@@ -191,6 +195,68 @@ describe("私人生成验收补证 TU01", () => {
         remoteJobId: "private-remote-receipt",
       });
       expect(f.output()?.state).toBe("ready");
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("U12 生成数量>1：同一尝试顺序派发多个厂商作业并逐槽位交付", async () => {
+    const f = fixture("hailuo-minimax", "https://private-vendor.test", 2);
+    // 提交时即按 count 建 2 个输出槽位（与图片张数同一条占位行路径）。
+    const slots = () =>
+      f.db
+        .select()
+        .from(generationRequestOutputs)
+        .where(eq(generationRequestOutputs.attemptId, f.request.attemptId))
+        .all();
+    expect(slots().length).toBe(2);
+    const submits: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (init?.method === "POST" && url.endsWith("/v2/video_generation")) {
+        // 每个槽位一个独立远端作业：顺序提交，拿到各自的 task_id。
+        const taskId = `multi-remote-${submits.length + 1}`;
+        submits.push(taskId);
+        return Response.json({ task_id: taskId });
+      }
+      const query = /\/v2\/query\/video_generation\/(.+)$/.exec(url);
+      if (query) {
+        const taskId = query[1] ?? "";
+        return Response.json({
+          status: "Success",
+          task: {
+            content: { url: `https://private-media.test/${taskId}.mp4` },
+          },
+        });
+      }
+      // 存储层按内容 hash 去重：两条产物必须字节不同，才会物化成两个媒体版本。
+      const payload = url.endsWith("multi-remote-1.mp4") ? [1, 2, 3, 4] : [5, 6, 7, 8];
+      if (url.endsWith(".mp4"))
+        return new Response(new Uint8Array(payload), {
+          headers: { "content-type": "video/mp4" },
+        });
+      throw new Error(`Unexpected fixture URL: ${url}`);
+    };
+    vi.stubGlobal("fetch", fetchImpl);
+    try {
+      await runCreationGeneration(f.db, f.task, new AbortController().signal, {
+        fetchImpl,
+        sleep: async () => {},
+      });
+      // 两条视频 = 两次独立提交；先交付槽位 0 再派发槽位 1（顺序派发）。
+      expect(submits).toEqual(["multi-remote-1", "multi-remote-2"]);
+      const ordered = slots().sort((a, b) => a.ordinal - b.ordinal);
+      expect(ordered.map((slot) => slot.state)).toEqual(["ready", "ready"]);
+      // 每个槽位有自己的不可变媒体版本（两条独立产物，不是同一版本复用）。
+      expect(new Set(ordered.map((slot) => slot.mediaVersionId)).size).toBe(2);
+      expect(f.attempt()).toMatchObject({ state: "succeeded" });
+      expect(
+        f.db
+          .select()
+          .from(generationRequests)
+          .where(eq(generationRequests.id, f.request.requestId))
+          .get()?.state,
+      ).toBe("succeeded");
     } finally {
       f.db.$client.close();
     }

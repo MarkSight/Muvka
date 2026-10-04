@@ -16,7 +16,6 @@
  * D-010：列表容器是 `aria-live="polite"` 区域，列表内的状态变化会被朗读。
  */
 
-import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import {
   CreationCandidateCard,
@@ -27,9 +26,7 @@ import {
   type TimelineRequestView,
   type TimelineRequestWithOutputs,
   timelineRequestViewModels,
-  timelineStateKey,
 } from "./creationTimelineModel";
-import { formatVersionDate } from "./mediaVersionFormat";
 
 /** 时间线 props：父级装配的请求行 + 分页状态；动作回调继承 `TimelineActionCallbacks`。 */
 export interface CreationTimelineProps extends TimelineActionCallbacks {
@@ -41,8 +38,10 @@ export interface CreationTimelineProps extends TimelineActionCallbacks {
 }
 
 /**
- * 单个请求的卡片：状态与日期表头、冻结的 prompt 快照、可选的 D-006 血缘行，
- * 以及候选输出——整体成功时一张平铺列表，`isPartial` 时拆成成功/失败两组。
+ * 单个请求的卡：卡面只有冻结的 prompt 快照与候选输出（2026-10-03 反馈：卡面只显示
+ * 提示词与图片）。状态表头、模态/日期、局部失败徽标与血缘行都随候选的详情弹层下钻
+ * （`CreationCandidateCard` 的 meta 槽位）；生成中的反馈由候选占位帧的波动加载器承担。
+ * `isPartial` 时把成功与失败两组并排渲染（D-006：局部失败保留成功候选）。
  */
 function RequestCard({
   request,
@@ -52,36 +51,13 @@ function RequestCard({
   actions: TimelineActionCallbacks;
 }) {
   const { t } = useI18n();
-  const date = formatVersionDate(request.createdAt);
   return (
     <article
       className="creation-timeline-request"
       data-request-id={request.id}
       data-request-state={request.state}
     >
-      <header className="creation-timeline-request-head">
-        <span className="creation-timeline-state" data-request-state-label={request.state}>
-          {translateTimelineKey(t, timelineStateKey(request.state))}
-        </span>
-        <span className="creation-timeline-meta">
-          {request.modality}
-          {date ? ` · ${date}` : ""}
-        </span>
-        {request.isPartial && (
-          <span className="creation-timeline-badge" data-badge="partial">
-            {t.creationTimelinePartialNotice}
-          </span>
-        )}
-      </header>
-
       <p className="creation-timeline-prompt break-words">{request.promptText}</p>
-
-      {request.parentRequestId && (
-        <p className="creation-timeline-lineage break-words" data-lineage="true">
-          {interpolateMessage(t.creationTimelineLineage, { id: request.parentRequestId })}
-          {request.operation ? ` · ${request.operation}` : ""}
-        </p>
-      )}
 
       {request.outputs.length > 0 &&
         (request.isPartial ? (

@@ -2,23 +2,31 @@
 
 /**
  * 时间线里的单张候选卡（首页会话式生成与项目选择 D-006/D-025/D-013, T-E06-F07-037）：
- * 渲染一个 output 的状态徽标、媒体帧与下一步动作。
+ * 卡面只保留媒体帧本身（2026-10-03 反馈：卡面收干净，只显示提示词与图片），
+ * 状态行、技术徽标、动作与删除全部收进点击后的详情弹层。
  *
  * 数据通道：`CreationTimeline` 把父级聚合好的 `TimelineRequestView` / `TimelineOutputView` 与
  * 动作回调一起传进来；媒体统一走共享的 `MediaPreview` owner（授权入口
  * `GET /api/media-versions/[id]`，URL 只由 `mediaVersionUrl` 生成），本组件不发请求、不碰存储路径（D-011）。
  *
+ * 详情入口：图片候选整幅可点（`MediaPreview` 的 overlay 按钮）；视频候选的画面点击仍是
+ * 播放/暂停，音频候选是原生播放器，两者另给一枚「查看详情」角标。点开的是共享
+ * `MediaLightbox`（画框几何、模态生命周期归它），本组件经 `meta`/`actions` 槽位注入
+ * 请求状态、徽标与动作行。
+ *
  * 状态集合：`ready`（有媒体版本就渲染媒体，没有则占位帧 + 待出图提示）、
  * `placeholder`/`materializing`（生成中，波动加载器）、`failed`/`quarantined`/`deleted`
- * （渲染归类后的失败说明，原始 reason 收在「技术细节」折叠里）。
+ * （渲染归类后的失败说明，原始 reason 收在「技术细节」折叠里）。后三类没有媒体可看，
+ * 不提供详情弹层——失败说明与告警就留在卡面上。
  *
  * 边界：动作可点与否由服务端给的 `actions` 与父级是否接线共同决定（F-017），
- * 本组件不自己判断模型能力；放大与删除二次确认是卡片自己的局部状态，卸载即丢。
+ * 本组件不自己判断模型能力；详情弹层里的删除二次确认是卡片自己的局部状态，卸载即丢。
  *
  * 响应式：宽度由 `creationHome.css` 的结果网格决定（1 列 mobile、≥1024 两列、≥1440 三列）。
  * 动画：生成中的波动加载器在 CSS 里实现，`prefers-reduced-motion` 下退化为透明度变化。
  *
- * 历史：2026-09-22 起 ready 候选不再自建媒体元素，统一委托 `MediaPreview`（F-016/F-017 收口）。
+ * 历史：2026-09-22 起 ready 候选不再自建媒体元素，统一委托 `MediaPreview`（F-016/F-017 收口）；
+ * 2026-10-03 起卡面收敛为「提示词 + 媒体」，原状态行/动作行移入详情弹层。
  */
 
 import { MediaLightbox } from "@/components/MediaLightbox";
@@ -27,6 +35,7 @@ import { GLOBAL_VIDEO_PLAYBACK_GROUP } from "@/components/mediaPlaybackGroup";
 import { previewAspect } from "@/components/mediaPreviewLayout";
 import { mediaVersionUrl } from "@/lib/client/creationHomeClient";
 import type { Dict } from "@/lib/i18n/dictionaries";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import {
   Archive,
@@ -49,11 +58,12 @@ import type {
   TimelineOutputView,
   TimelineRequestView,
 } from "./creationTimelineModel";
-import { timelineCandidateStateKey } from "./creationTimelineModel";
+import { timelineCandidateStateKey, timelineStateKey } from "./creationTimelineModel";
 import {
   formatAspectRatioLabel,
   formatDimensions,
   formatDurationMs,
+  formatVersionDate,
   frameOrientationRatio,
   mediaRatioForOutput,
 } from "./mediaVersionFormat";
@@ -61,7 +71,7 @@ import {
 /**
  * 单播放组：同一时刻只允许一个候选视频在播。这里用的是 `MediaPreview` 自己的全站默认组
  * （2026-09-24），只是换个名字导出以兼容既有引用；它不是时间线独享的组，
- * 因此候选视频和（比如）放大后的 lightbox 视频也不会同时播。
+ * 因此候选视频和（比如）详情弹层里的视频也不会同时播。
  */
 export const TIMELINE_PLAYBACK_GROUP = GLOBAL_VIDEO_PLAYBACK_GROUP;
 
@@ -99,8 +109,9 @@ interface ActionDef {
   labelKey: string;
 }
 
-// 2026-09-24：动作条只留三个属于这里的动作——下载、用作参考、存到项目。
-// 删除有自己的角落按钮；变体/续写/重生成仍是真实的服务端动作，但不在本面渲染。
+// 2026-09-24：动作条只留三个属于这里的动作——下载、用作参考、存到项目；删除排在其后。
+// 2026-10-03：整条动作行随详情弹层下钻，卡面上不再出现按钮。
+// 变体/续写/重生成仍是真实的服务端动作，但不在本面渲染。
 const ACTION_DEFS: readonly (ActionDef & { run: keyof TimelineActionCallbacks })[] = [
   { kind: "download", labelKey: "creationTimelineActionDownload", run: "onDownload" },
   {
@@ -142,8 +153,81 @@ function ActionIcon({ kind }: { kind: TimelineActionKind }) {
 }
 
 /**
- * 渲染一张候选卡。纯展示 + 局部交互（放大 lightbox、删除二次确认），
- * 所有会改服务端状态的动作都经 props 回调交给父级。
+ * 详情弹层 meta 槽位：请求状态与出处（状态、模态、日期、局部失败、血缘）加上
+ * 候选自身的状态徽标（就绪、画幅、分辨率、时长、原生音画、晚到）。
+ * 卡面上不再出现这些信息，这里是它们唯一的展示处。
+ */
+function CandidateDetailMeta({
+  request,
+  output,
+}: {
+  request: TimelineRequestView;
+  output: TimelineOutputView;
+}) {
+  const { t } = useI18n();
+  const date = formatVersionDate(request.createdAt);
+  // 2026-09-25：与 ready/native-audio 徽标同款外壳的技术元数据徽标，只显示数值、不带标签前缀，
+  // 与资产 picker 既有的裸值约定一致（`formatMediaExtent` 等）。
+  const aspectLabel = formatAspectRatioLabel(output.width, output.height, request.aspect);
+  const resolutionLabel = formatDimensions(output.width, output.height);
+  const durationLabel = formatDurationMs(output.durationMs);
+  return (
+    <div className="creation-candidate-detail-meta">
+      <div className="creation-timeline-request-head">
+        <span className="creation-timeline-state" data-request-state-label={request.state}>
+          {translateTimelineKey(t, timelineStateKey(request.state))}
+        </span>
+        <span className="creation-timeline-meta">
+          {request.modality}
+          {date ? ` · ${date}` : ""}
+        </span>
+        {request.isPartial && (
+          <span className="creation-timeline-badge" data-badge="partial">
+            {t.creationTimelinePartialNotice}
+          </span>
+        )}
+      </div>
+      <p className="creation-candidate-state" data-candidate-state-label={output.state}>
+        <span>{translateTimelineKey(t, timelineCandidateStateKey(output.state))}</span>
+        {output.lateResult && (
+          <span className="creation-timeline-badge" data-badge="late-result">
+            {t.creationTimelineLateResult}
+          </span>
+        )}
+        {output.hasNativeAudio && (
+          <span className="creation-timeline-badge" data-badge="native-audio">
+            {t.creationTimelineNativeAudio}
+          </span>
+        )}
+        {aspectLabel && (
+          <span className="creation-timeline-badge" data-badge="aspect-ratio">
+            {aspectLabel}
+          </span>
+        )}
+        {resolutionLabel && (
+          <span className="creation-timeline-badge" data-badge="resolution">
+            {resolutionLabel}
+          </span>
+        )}
+        {durationLabel && (
+          <span className="creation-timeline-badge" data-badge="duration">
+            {durationLabel}
+          </span>
+        )}
+      </p>
+      {request.parentRequestId && (
+        <p className="creation-timeline-lineage break-words" data-lineage="true">
+          {interpolateMessage(t.creationTimelineLineage, { id: request.parentRequestId })}
+          {request.operation ? ` · ${request.operation}` : ""}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 渲染一张候选卡。卡面纯展示（媒体帧 + 占位/失败说明）；详情弹层里的删除二次确认
+ * 与所有会改服务端状态的动作都经 props 回调交给父级。
  *
  * 失败态的显示优先级：能归类就用分类文案，归类不了就用 `generic` 文案，原始原因串始终可以在
  * 「技术细节」里展开——分类只影响标题句和 `data-failure-category`，不吞掉原文。
@@ -152,7 +236,7 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
   const { t } = useI18n();
   const { output, request } = props;
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
-  const [expanded, setExpanded] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
   const [deletePending, setDeletePending] = useState(false);
   const ready = output.state === "ready";
   const failed =
@@ -184,11 +268,6 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
       : mediaRatioForOutput(output, request.aspect);
 
   const failure = explainGenerationFailure(output.errorReason);
-  // 2026-09-25：与 ready/native-audio 徽标同款外壳的技术元数据徽标，只显示数值、不带标签前缀，
-  // 与资产 picker 既有的裸值约定一致（`formatMediaExtent` 等）。
-  const aspectLabel = formatAspectRatioLabel(output.width, output.height, request.aspect);
-  const resolutionLabel = formatDimensions(output.width, output.height);
-  const durationLabel = formatDurationMs(output.durationMs);
 
   const actionsByKind = useMemo(
     () => new Map(output.actions.map((a) => [a.kind, a])),
@@ -197,41 +276,15 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
   const deleteAction = actionsByKind.get("delete");
   const canDelete = Boolean(props.onDelete) && deleteAction?.enabled === true;
 
+  /** 详情弹层的打开条件：有媒体可看（失败/占位候选没有可下钻的内容）。 */
+  const detailAvailable = hasMedia && mediaUrl !== null;
+
   return (
     <li
       className="creation-candidate-card"
       data-candidate-state={output.state}
       data-candidate-id={output.id}
     >
-      <span className="creation-candidate-state">
-        {translateTimelineKey(t, timelineCandidateStateKey(output.state))}
-        {output.lateResult && (
-          <span className="creation-timeline-badge" data-badge="late-result">
-            {t.creationTimelineLateResult}
-          </span>
-        )}
-        {output.hasNativeAudio && (
-          <span className="creation-timeline-badge" data-badge="native-audio">
-            {t.creationTimelineNativeAudio}
-          </span>
-        )}
-        {aspectLabel && (
-          <span className="creation-timeline-badge" data-badge="aspect-ratio">
-            {aspectLabel}
-          </span>
-        )}
-        {resolutionLabel && (
-          <span className="creation-timeline-badge" data-badge="resolution">
-            {resolutionLabel}
-          </span>
-        )}
-        {durationLabel && (
-          <span className="creation-timeline-badge" data-badge="duration">
-            {durationLabel}
-          </span>
-        )}
-      </span>
-
       {/* F-016：共享的 `MediaPreview` owner 负责所有类型的渲染——授权入口、
           失败重试、先只取元数据且保持暂停的视频、以及每个时间线只播一个（`playbackGroup`）。
           没有存下媒体版本的候选保留可解释的占位帧。 */}
@@ -243,49 +296,59 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
         // 这样波动加载器有真实画框可填，结果到达时卡片高度也不会跳。
         style={inProgress ? { aspectRatio: previewAspect(frameRatio) } : undefined}
       >
-        {hasMedia && mediaUrl && (
+        {hasMedia && mediaUrl && previewKind === "audio" && (
+          // 音频没有画面：原生播放器就是卡面本体，详情角标排在播放器右侧。
+          <span className="creation-candidate-audio">
+            <MediaPreview
+              authorizedSrc
+              className="creation-candidate-media min-w-0 flex-1"
+              playbackGroup={TIMELINE_PLAYBACK_GROUP}
+              src={mediaUrl}
+              kind="audio"
+              ratio={frameRatio}
+              state="succeeded"
+              alt={request.promptText || output.id}
+            />
+            <button
+              type="button"
+              className="creation-candidate-expand"
+              data-candidate-detail="open"
+              aria-label={t.creationTimelineCandidateDetail}
+              title={t.creationTimelineCandidateDetail}
+              onClick={() => setDetailOpen(true)}
+            >
+              <Maximize2 size={14} aria-hidden="true" />
+            </button>
+          </span>
+        )}
+        {hasMedia && mediaUrl && previewKind !== "audio" && (
           <MediaPreview
             authorizedSrc
             fit="cover"
+            frame="compact"
             playbackGroup={TIMELINE_PLAYBACK_GROUP}
             src={mediaUrl}
             kind={previewKind}
             ratio={frameRatio}
             state="succeeded"
-            alt={output.id}
+            alt={request.promptText || output.id}
             className="creation-candidate-media"
+            // 图片候选整幅可点，直接下钻详情；视频候选保持画面点击=播放/暂停，
+            // 详情入口让给右上角标。
+            onClick={previewKind === "image" ? () => setDetailOpen(true) : undefined}
             onNaturalSize={(width, height) => setNaturalSize({ width, height })}
           />
         )}
-        {hasMedia && mediaUrl && previewKind !== "audio" && (
+        {hasMedia && mediaUrl && previewKind === "video" && (
           <button
             type="button"
             className="creation-candidate-expand"
-            aria-label={t.previewLabel}
-            title={t.previewLabel}
-            onClick={() => setExpanded(true)}
+            data-candidate-detail="open"
+            aria-label={t.creationTimelineCandidateDetail}
+            title={t.creationTimelineCandidateDetail}
+            onClick={() => setDetailOpen(true)}
           >
             <Maximize2 size={14} aria-hidden="true" />
-          </button>
-        )}
-        {deleteAction && (
-          <button
-            type="button"
-            className="creation-candidate-delete"
-            data-candidate-action="delete"
-            data-candidate-action-wired={props.onDelete ? "true" : "false"}
-            disabled={!canDelete}
-            aria-label={t.creationTimelineActionDelete}
-            title={
-              !props.onDelete
-                ? t.creationTimelineActionUnavailable
-                : deleteAction.disabledReasonKey
-                  ? translateTimelineKey(t, deleteAction.disabledReasonKey)
-                  : t.creationTimelineActionDelete
-            }
-            onClick={() => setDeletePending(true)}
-          >
-            <Trash2 size={14} aria-hidden="true" />
           </button>
         )}
         {!hasMedia && (
@@ -318,71 +381,7 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
         )}
       </span>
 
-      {deletePending && (
-        <div className="creation-candidate-delete-confirm">
-          <span className="min-w-0 flex-1 text-xs">{t.creationTimelineDeleteConfirm}</span>
-          <button
-            type="button"
-            className="creation-candidate-action"
-            data-candidate-action="delete-confirm"
-            disabled={!canDelete}
-            onClick={() => {
-              if (canDelete) props.onDelete?.(output, request);
-              setDeletePending(false);
-            }}
-          >
-            {t.creationTimelineDeleteConfirmAction}
-          </button>
-          <button
-            type="button"
-            className="creation-candidate-action"
-            data-candidate-action="delete-cancel"
-            onClick={() => setDeletePending(false)}
-          >
-            {t.cancel}
-          </button>
-        </div>
-      )}
-
-      <span className="creation-candidate-actions">
-        {ACTION_DEFS.map((def) => {
-          const callback = props[def.run] as
-            | ((output: TimelineOutputView, request: TimelineRequestView) => void)
-            | undefined;
-          const action = actionsByKind.get(def.kind);
-          if (!action) return null;
-          // F-017：本面没有回应的动作保持可见、禁用并给出解释——绝不静默消失，
-          // 那样会把「未接线」伪装成「没有这个功能」。
-          const reason = !callback
-            ? t.creationTimelineActionUnavailable
-            : action.disabledReasonKey
-              ? translateTimelineKey(t, action.disabledReasonKey)
-              : null;
-          const enabled = Boolean(callback) && action.enabled;
-          return (
-            <button
-              key={def.kind}
-              type="button"
-              className="creation-candidate-action"
-              data-candidate-action={def.kind}
-              data-candidate-action-wired={callback ? "true" : "false"}
-              disabled={!enabled}
-              title={reason ?? undefined}
-              aria-disabled={enabled ? undefined : "true"}
-              onClick={() => {
-                if (!enabled || !callback) return;
-                callback(output, request);
-              }}
-            >
-              <ActionIcon kind={def.kind} />
-              {failed && def.kind === "regenerate"
-                ? t.creationTimelineRetry
-                : translateTimelineKey(t, def.labelKey)}
-            </button>
-          );
-        })}
-      </span>
-      {expanded && hasMedia && mediaUrl && previewKind !== "audio" && (
+      {detailAvailable && detailOpen && mediaUrl && (
         <MediaLightbox
           authorizedSrc
           src={mediaUrl}
@@ -390,7 +389,100 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
           ratio={lightboxRatio}
           title={request.promptText}
           prompt={request.promptText}
-          onClose={() => setExpanded(false)}
+          onClose={() => {
+            setDetailOpen(false);
+            // 收起弹层时把删除二次确认一并复位，下次打开不残留上膛状态。
+            setDeletePending(false);
+          }}
+          meta={<CandidateDetailMeta request={request} output={output} />}
+          actions={
+            <>
+              {deletePending && (
+                <div className="creation-candidate-delete-confirm">
+                  <span className="min-w-0 flex-1 text-xs">{t.creationTimelineDeleteConfirm}</span>
+                  <button
+                    type="button"
+                    className="creation-candidate-action"
+                    data-candidate-action="delete-confirm"
+                    disabled={!canDelete}
+                    onClick={() => {
+                      if (canDelete) props.onDelete?.(output, request);
+                      setDeletePending(false);
+                    }}
+                  >
+                    {t.creationTimelineDeleteConfirmAction}
+                  </button>
+                  <button
+                    type="button"
+                    className="creation-candidate-action"
+                    data-candidate-action="delete-cancel"
+                    onClick={() => setDeletePending(false)}
+                  >
+                    {t.cancel}
+                  </button>
+                </div>
+              )}
+              <span className="creation-candidate-actions">
+                {ACTION_DEFS.map((def) => {
+                  const callback = props[def.run] as
+                    | ((output: TimelineOutputView, request: TimelineRequestView) => void)
+                    | undefined;
+                  const action = actionsByKind.get(def.kind);
+                  if (!action) return null;
+                  // F-017：详情弹层里没有回应的动作保持可见、禁用并给出解释——绝不静默消失，
+                  // 那样会把「未接线」伪装成「没有这个功能」。
+                  const reason = !callback
+                    ? t.creationTimelineActionUnavailable
+                    : action.disabledReasonKey
+                      ? translateTimelineKey(t, action.disabledReasonKey)
+                      : null;
+                  const enabled = Boolean(callback) && action.enabled;
+                  return (
+                    <button
+                      key={def.kind}
+                      type="button"
+                      className="creation-candidate-action"
+                      data-candidate-action={def.kind}
+                      data-candidate-action-wired={callback ? "true" : "false"}
+                      disabled={!enabled}
+                      title={reason ?? undefined}
+                      aria-disabled={enabled ? undefined : "true"}
+                      onClick={() => {
+                        if (!enabled || !callback) return;
+                        callback(output, request);
+                      }}
+                    >
+                      <ActionIcon kind={def.kind} />
+                      {failed && def.kind === "regenerate"
+                        ? t.creationTimelineRetry
+                        : translateTimelineKey(t, def.labelKey)}
+                    </button>
+                  );
+                })}
+                {deleteAction && (
+                  <button
+                    type="button"
+                    className="creation-candidate-action"
+                    data-candidate-action="delete"
+                    data-candidate-action-wired={props.onDelete ? "true" : "false"}
+                    disabled={!canDelete}
+                    aria-label={t.creationTimelineActionDelete}
+                    title={
+                      !props.onDelete
+                        ? t.creationTimelineActionUnavailable
+                        : deleteAction.disabledReasonKey
+                          ? translateTimelineKey(t, deleteAction.disabledReasonKey)
+                          : t.creationTimelineActionDelete
+                    }
+                    onClick={() => setDeletePending(true)}
+                  >
+                    <ActionIcon kind="delete" />
+                    {t.creationTimelineActionDelete}
+                  </button>
+                )}
+              </span>
+            </>
+          }
         />
       )}
     </li>

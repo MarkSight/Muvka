@@ -100,6 +100,16 @@ beforeEach(() => {
   triggerMediaVersionDownload.mockReset();
   apiMock.mockReset();
   requestJsonMock.mockReset();
+  // jsdom 实现了 dialog 元素但没有 showModal/close 语义；候选动作住在详情弹层里
+  // （2026-10-03 卡面收敛），装最小 shim 让下钻入口可点（同 useModalDialog.test）。
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement & { open: boolean }) {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement & { open: boolean }) {
+    if (!this.open) return;
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  };
   requestJsonMock.mockImplementation((url: string) => {
     if (url === "/api/generations/catalog") {
       return Promise.resolve({ ok: true, data: { models: localCatalogFixture() } });
@@ -247,12 +257,18 @@ describe("CreationHomeShell scope-aware upload (F-015)", () => {
 });
 
 /**
- * F-017：首页接上共享的下载命令；卡片里没有实际接线的动作（归档）由候选卡
- * 自己说明去处。
+ * F-017：首页接上共享的下载命令；详情弹层里没有实际接线的动作（归档）由候选卡
+ * 自己说明去处。2026-10-03 起动作随详情弹层下钻：先点角标开弹层，再点动作。
  */
 describe("CreationHomeShell candidate download (F-017)", () => {
   it("downloads a ready candidate through the authorized media entry", async () => {
     const { container } = renderShell("thr_1");
+
+    await waitFor(() =>
+      expect(container.querySelector('[data-candidate-detail="open"]')).not.toBeNull(),
+    );
+    // 视频候选的画面点击是播放/暂停，详情入口是画框右上角标。
+    fireEvent.click(container.querySelector('[data-candidate-detail="open"]')!);
 
     await waitFor(() =>
       expect(container.querySelector('[data-candidate-action="download"]')).not.toBeNull(),
@@ -270,6 +286,11 @@ describe("CreationHomeShell candidate download (F-017)", () => {
 
   it("wires the archive action to open the asset inspector on that version", async () => {
     const { container } = renderShell("thr_1");
+
+    await waitFor(() =>
+      expect(container.querySelector('[data-candidate-detail="open"]')).not.toBeNull(),
+    );
+    fireEvent.click(container.querySelector('[data-candidate-detail="open"]')!);
 
     await waitFor(() =>
       expect(container.querySelector('[data-candidate-action="archive"]')).not.toBeNull(),

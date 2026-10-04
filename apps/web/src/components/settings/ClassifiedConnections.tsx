@@ -78,6 +78,35 @@ export function ClassifiedConnections() {
   const [editing, setEditing] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
 
+  // 测试连接 的输入诊断（把 URL 粘进了密钥框之类）挂在视口右下的 toast 里，不占卡片面板——
+  // 面板里只留 未连接 这一句结论。toast 归本组件所有（同一时间只有一条，新的顶掉旧的），
+  // 因为全局反馈栈按设计位于 modal 层之下，而这张卡片活在原生 <dialog> 的 top layer 里，
+  // 全局 toast 会被压在弹窗下面看不见；这里的 z-[70] 与添加抽屉的校验 toast 同阶。
+  // `apply` 带回发起测试那张卡片的表单回填器，供 suggestion 的 改用 按钮调用。
+  const [adviceToast, setAdviceToast] = useState<{
+    key: number;
+    advice: ConnectionInputAdvice[];
+    apply: (advice: ConnectionInputAdvice) => void;
+  } | null>(null);
+  const adviceToastKey = useRef(0);
+  const adviceToastTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (adviceToastTimer.current !== null) window.clearTimeout(adviceToastTimer.current);
+    },
+    [],
+  );
+  const showAdviceToast = (
+    advice: ConnectionInputAdvice[],
+    apply: (advice: ConnectionInputAdvice) => void,
+  ) => {
+    // 新诊断顶掉上一条：先清旧定时器，否则旧的到点会把新提示一起关掉。
+    if (adviceToastTimer.current !== null) window.clearTimeout(adviceToastTimer.current);
+    adviceToastKey.current += 1;
+    setAdviceToast({ key: adviceToastKey.current, advice, apply });
+    adviceToastTimer.current = window.setTimeout(() => setAdviceToast(null), VALIDATION_TOAST_MS);
+  };
+
   const query = useConnectionsQuery();
   const data = query.data;
 
@@ -189,6 +218,7 @@ export function ClassifiedConnections() {
               onToggle={() => setEditing(editing === card.id ? null : card.id)}
               onExpand={() => setEditing(card.id)}
               onDeleted={() => setEditing(null)}
+              onTestAdvice={showAdviceToast}
             />
           ))}
         </section>
@@ -205,6 +235,7 @@ export function ClassifiedConnections() {
               onToggle={() => setEditing(editing === card.id ? null : card.id)}
               onExpand={() => setEditing(card.id)}
               onDeleted={() => setEditing(null)}
+              onTestAdvice={showAdviceToast}
             />
           ))}
         </section>
@@ -216,6 +247,40 @@ export function ClassifiedConnections() {
           onClose={() => setAdding(false)}
           onSaved={() => setAdding(false)}
         />
+      )}
+
+      {/* 诊断 toast 钉在视口右下、设置弹窗内容之上；CSS 动画先保持约 3.5s 再淡出，5s 内消失。 */}
+      {adviceToast && (
+        <div className="pointer-events-none fixed right-4 bottom-4 z-[70]">
+          <div
+            key={adviceToast.key}
+            role="alert"
+            className="validation-toast pointer-events-auto max-w-sm space-y-1.5 rounded-xl border border-status-warning-border bg-status-warning-soft px-4 py-3 text-xs text-status-warning-fg shadow-menu"
+          >
+            {adviceToast.advice.map((advice) => (
+              <p key={`${advice.key}-${advice.reason}`}>
+                <span className="font-medium">{advice.key}</span>
+                {" · "}
+                {advice.message}
+                {advice.suggestion ? (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      className="underline underline-offset-2"
+                      onClick={() => {
+                        adviceToast.apply(advice);
+                        setAdviceToast(null);
+                      }}
+                    >
+                      {t.connectionsAdviceApply} {advice.suggestion}
+                    </button>
+                  </>
+                ) : null}
+              </p>
+            ))}
+          </div>
+        </div>
       )}
     </div>
   );
@@ -245,6 +310,7 @@ function ConnectionCardRow({
   onToggle,
   onExpand,
   onDeleted,
+  onTestAdvice,
 }: {
   card: ConnectionCard;
   kind: ConnectionKind;
@@ -253,6 +319,14 @@ function ConnectionCardRow({
   /** 只展开面板、不切换开关：被拦下的删除需要展开面板才能显示引用列表。 */
   onExpand: () => void;
   onDeleted: () => void;
+  /**
+   * 测试连接给出的输入诊断（advice）交给宿主组件的右下角 toast 呈现；`apply` 是本卡片
+   * 表单的回填器，供 suggestion 的 改用 按钮把建议值写进输入框。
+   */
+  onTestAdvice: (
+    advice: ConnectionInputAdvice[],
+    apply: (advice: ConnectionInputAdvice) => void,
+  ) => void;
 }) {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
@@ -292,9 +366,13 @@ function ConnectionCardRow({
         status: { state: "connected" | "disconnected" | "unknown"; detail: string };
         inputAdvice?: ConnectionInputAdvice[];
       }>(`${apiBase}/${card.id}/test`, { method: "POST" }),
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["connections-classified", "user"] });
       queryClient.invalidateQueries({ queryKey: ["connections"] });
+      // 诊断（为什么连不上：字段填错了什么）走右下角 toast；面板里只保留 未连接 的结论。
+      if (result.inputAdvice?.length) {
+        onTestAdvice(result.inputAdvice, (advice) => applyAdviceRef.current?.(advice));
+      }
     },
   });
   const [credentialsDirty, setCredentialsDirty] = useState(false);
@@ -491,28 +569,6 @@ function ConnectionCardRow({
                     : t.connectionsTestUnknown}
               </p>
             )}
-            {test.data?.inputAdvice?.map((advice) => (
-              <div
-                key={`${advice.key}-${advice.reason}`}
-                className="rounded-lg border border-status-warning-border bg-status-warning-soft px-2.5 py-1.5 text-xs text-status-warning-fg"
-              >
-                <span className="font-medium">{advice.key}</span>
-                {" · "}
-                {advice.message}
-                {advice.suggestion ? (
-                  <>
-                    {" "}
-                    <button
-                      type="button"
-                      className="underline underline-offset-2"
-                      onClick={() => applyAdviceRef.current?.(advice)}
-                    >
-                      {t.connectionsAdviceApply} {advice.suggestion}
-                    </button>
-                  </>
-                ) : null}
-              </div>
-            ))}
             {test.isError && (
               <p className="rounded-lg border border-status-danger-border bg-status-danger-soft px-2.5 py-1.5 text-xs text-status-danger-fg">
                 {t.connectionsTestFailed}
@@ -751,8 +807,9 @@ function ConnectionCredentialsForm({
 }
 
 /**
- * 校验 toast 从挂载到卸载的生存时长，单位 ms。CSS 动画在 70% 处（约 3.5s）开始淡出，
- * `app/tokens.css` 的 `--motion-toast-life` 也是 5000ms，两处必须一致；提前卸载会看到动画被切断。
+ * 右下角 toast 从挂载到卸载的生存时长，单位 ms；添加抽屉的校验提示与测试连接的诊断提示共用。
+ * CSS 动画在 70% 处（约 3.5s）开始淡出，`app/tokens.css` 的 `--motion-toast-life` 也是 5000ms，
+ * 两处必须一致；提前卸载会看到动画被切断。
  * 另外 `prefers-reduced-motion` 下动画被关掉、toast 停在首帧，移除就只靠这个定时器。
  */
 const VALIDATION_TOAST_MS = 5000;

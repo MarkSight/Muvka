@@ -78,6 +78,11 @@ export const VideoGenerationOutputSchema = z
     frameRatePolicy: VideoFrameRatePolicySchema,
     audioIntent: VideoAudioIntentSchema,
     format: z.enum(["mp4", "webm", "mov"]),
+    /**
+     * 一次请求生成的视频条数（对应规格弹层的「选择生成数量」）。可选：旧配方没有该字段，按 1 条解释；
+     * 每条视频是独立派发的远端作业，落库为同 attempt 下的多个输出槽位。
+     */
+    count: z.number().int().min(1).max(4).optional(),
   })
   .strict();
 

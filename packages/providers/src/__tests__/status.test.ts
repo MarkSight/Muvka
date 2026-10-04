@@ -219,6 +219,34 @@ describe("checkConnection", () => {
       expect(status.state).toBe("connected");
     });
 
+    it("probes Kling with a numeric sentinel task id on the unified /tasks read path", async () => {
+      let requestedUrl = "";
+      const def = BUILTIN("kling");
+      // A business-level "no such task" (non-2xx in this fake) must read as
+      // reachable — only a 401/403 credential rejection counts as disconnected.
+      const status = await checkConnection(
+        def,
+        config({ providerId: def.id, inputValues: { apiKey: "secret" } }),
+        (async (url: string) => {
+          requestedUrl = url;
+          return { ok: false, status: 400 } as Response;
+        }) as typeof fetch,
+      );
+      expect(requestedUrl).toBe("https://api-singapore.klingai.com/tasks?task_ids=0");
+      expect(status.state).toBe("connected");
+    });
+
+    it("still reports a Kling auth rejection as disconnected despite the sentinel rule", async () => {
+      const def = BUILTIN("kling");
+      const status = await checkConnection(
+        def,
+        config({ providerId: def.id, inputValues: { apiKey: "wrong" } }),
+        fakeFetch(401),
+      );
+      expect(status.state).toBe("disconnected");
+      expect(status.detail).toContain("credentials rejected");
+    });
+
     it("sends each vendor's own auth header rather than a hardcoded Bearer", async () => {
       // MiniMax authenticates with x-api-key and no prefix; sending
       // `Authorization: Bearer` would report a valid key as rejected.

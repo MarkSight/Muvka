@@ -58,10 +58,88 @@ describe("canonical ComfyUI workflows", () => {
 });
 
 describe("creation generation registry", () => {
-  it("connects the local ComfyUI profiles plus the cloud image extension (20260926 Seedream)", () => {
+  it("connects the local ComfyUI profiles plus the cloud extensions (20260926 Seedream, 20261003 MiniMax Hailuo + Kling)", () => {
     expect(new Set(CREATION_GENERATION_PROFILE_REGISTRY.map((p) => p.providerId))).toEqual(
-      new Set(["comfyui", "doubao-seedream"]),
+      new Set(["comfyui", "doubao-seedream", "hailuo-minimax", "kling"]),
     );
+  });
+
+  it("registers the MiniMax Hailuo cloud video profiles with the official tiers", () => {
+    const hailuo = CREATION_GENERATION_PROFILE_REGISTRY.filter(
+      (p) => p.providerId === "hailuo-minimax",
+    );
+    expect(hailuo.map((p) => p.modelName)).toEqual(["MiniMax-H3", "MiniMax-H3-Max"]);
+    const expectedTiers: Record<string, { resolutions: string[]; durationsSec: number[] }> = {
+      "MiniMax-H3": {
+        resolutions: ["768P", "2K"],
+        durationsSec: Array.from({ length: 12 }, (_, index) => index + 4), // 4..15
+      },
+      "MiniMax-H3-Max": {
+        resolutions: ["480P", "768P"],
+        durationsSec: Array.from({ length: 11 }, (_, index) => index + 5), // 5..15
+      },
+    };
+    for (const profile of hailuo) {
+      const expected = expectedTiers[profile.modelName];
+      if (!expected) throw new Error(`unexpected Hailuo profile ${profile.modelName}`);
+      // H3 声明 Ref2VA 参考模式；H3-Max 明确不支持多模态参考，两者不得混用。
+      const expectedModes =
+        profile.modelName === "MiniMax-H3"
+          ? ["text", "first", "last", "first_last", "reference"]
+          : ["text", "first", "last", "first_last"];
+      expect(profile.modes.map((mode) => mode.mode)).toEqual(expectedModes);
+      for (const mode of profile.modes) {
+        expect(mode.resolutionDurations.map((entry) => entry.resolution)).toEqual(
+          expected.resolutions,
+        );
+        for (const entry of mode.resolutionDurations) {
+          expect(entry.durationsSec).toEqual(expected.durationsSec);
+        }
+        // 文本模式必须给固定画幅（D-018）；帧/参考模式接受 adaptive 或固定档。
+        expect(mode.aspect.kind).toBe(mode.mode === "text" ? "fixed" : "adaptive_or_fixed");
+      }
+    }
+  });
+
+  it("registers one Kling video profile per declared builtin wire id with the official tiers", () => {
+    const kling = CREATION_GENERATION_PROFILE_REGISTRY.filter((p) => p.providerId === "kling");
+    expect(kling.map((p) => p.modelName)).toEqual([
+      "kling-3.0",
+      "kling-3.0-turbo",
+      "kling-2.6",
+      "kling-2.5-turbo",
+    ]);
+    const expectedTiers: Record<string, { resolutions: string[]; durationsSec: number[] }> = {
+      "kling-3.0": {
+        resolutions: ["720p", "1080p", "4k"],
+        durationsSec: Array.from({ length: 13 }, (_, index) => index + 3),
+      },
+      "kling-3.0-turbo": {
+        resolutions: ["720p", "1080p"],
+        durationsSec: Array.from({ length: 13 }, (_, index) => index + 3),
+      },
+      "kling-2.6": { resolutions: ["720p", "1080p"], durationsSec: [5, 10] },
+      "kling-2.5-turbo": { resolutions: ["720p", "1080p"], durationsSec: [5, 10] },
+    };
+    for (const profile of kling) {
+      const expected = expectedTiers[profile.modelName];
+      if (!expected) throw new Error(`unexpected Kling profile ${profile.modelName}`);
+      expect(profile.modes.map((mode) => mode.mode)).toEqual(["text", "first", "first_last"]);
+      for (const mode of profile.modes) {
+        expect(mode.resolutionDurations.map((entry) => entry.resolution)).toEqual(
+          expected.resolutions,
+        );
+        for (const entry of mode.resolutionDurations) {
+          expect(entry.durationsSec).toEqual(expected.durationsSec);
+        }
+        // 图生端点官方没有 aspect_ratio 参数：first/first_last 必须声明为输入派生。
+        const expectedAspectKind = mode.mode === "text" ? "fixed" : "input_derived";
+        expect(mode.aspect.kind).toBe(expectedAspectKind);
+        if (mode.mode === "text") {
+          expect(mode.aspect.values).toEqual(["16:9", "9:16", "1:1"]);
+        }
+      }
+    }
   });
 
   it("registers one Seedream image profile per declared builtin model", () => {

@@ -14,6 +14,9 @@
  * 牌堆（图2/图3）：磁贴叠成牌堆（顶张完整可见、后面的向右露一条边），悬停或聚焦时展开成一行，
  * 悬停单张时在角色标签上方浮出不可交互的详情预览。牌堆最多五张，第 6 张起由 CSS 用 `visibility`
  * 隐藏，所以牌堆与展开行都不随参考数量增长；几何参数（`--ref-*`）在本文件设置、在 `creationHome.css` 消费。
+ * 20261004 反馈：composer 停靠在时间线列顶（`.creation-center` 滚动容器）时上方放不下 186px
+ * 预览，向上浮出会被滚动容器上缘裁掉——悬停/聚焦时测量可用空间，不够就把预览沿
+ * `--ref-zoom-shift` 向下压回可视区（空间充足时为 0，设计稿观感不变）。
  * 状态集合：空列表返回 null，不渲染空容器。响应式：由外层容器控制。动画：无。
  */
 
@@ -22,7 +25,7 @@ import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import type { GenerationInputRole, GenerationRecipeInput } from "@markartland/shared";
 import { Film, Music, X } from "lucide-react";
-import type { CSSProperties } from "react";
+import { type CSSProperties, useCallback, useEffect, useRef } from "react";
 import { referenceInputKey } from "./creationComposerModel";
 
 /** 参考角色的 i18n 名称（与资产选择卡共用同一套文案）。 */
@@ -51,8 +54,11 @@ export interface ReferenceTrayProps {
   onRemove: (key: string) => void;
 }
 
-/** 磁贴的展示种类，由参考角色推出。 */
-function inputMediaKind(role: GenerationInputRole): "image" | "video" | "audio" {
+/**
+ * 磁贴的展示种类，由参考角色推出；composer 的 @ 提及菜单（20261004 反馈：菜单行也要配缩略图）
+ * 共用同一套规则，图片之外的种类渲染种类图标而不是破图。
+ */
+export function inputMediaKind(role: GenerationInputRole): "image" | "video" | "audio" {
   if (role === "reference_video") return "video";
   if (role === "reference_audio") return "audio";
   return "image";
@@ -86,6 +92,14 @@ export function referenceDeckStyle(inputs: readonly GenerationRecipeInput[]): CS
     "--ref-fan": "72px",
   } as CSSProperties;
 }
+
+/*
+ * 详情预览的浮出几何，与 creationHome.css 的 `.generation-composer-thumb-zoom` 保持同步：
+ * 176px 见方、`bottom: calc(100% + 10px)` 的 10px 间隙。钳制量按这两个常数折算，
+ * 改 CSS 几何时必须一起改。
+ */
+const ZOOM_SIZE = 176;
+const ZOOM_GAP = 10;
 /**
  * 渲染参考牌堆：缩略图按 `ordinal` 排序，顶张完整可见、后面的向右露一条边；悬停或聚焦时展开成一行，
  * 悬停单张时在角色标签上方浮出不可交互的详情预览。空列表返回 null，不渲染空容器。
@@ -93,6 +107,38 @@ export function referenceDeckStyle(inputs: readonly GenerationRecipeInput[]): CS
  */
 export function ReferenceTray(props: ReferenceTrayProps) {
   const { t } = useI18n();
+  const armedThumbRef = useRef<HTMLElement | null>(null);
+
+  /**
+   * 把被指牌面的详情预览钳进可视区（20261004 反馈）。测量牌面到裁剪边界的可用空间：
+   * 视口上缘是兜底边界，所有 overflow ≠ visible 的祖先（时间线列 `.creation-center` 等）
+   * 的上缘各是一道边界，取所需的最大下移量写入牌面的 `--ref-zoom-shift`；空间充足时为 0。
+   * 只在悬停/聚焦时触发，纯展示层不参与布局。
+   */
+  const clampZoomIntoView = useCallback((thumb: Element): void => {
+    const li = thumb.closest<HTMLElement>("[data-reference-thumb]");
+    if (!li) return;
+    armedThumbRef.current = li;
+    const zoomTop = li.getBoundingClientRect().top - ZOOM_GAP - ZOOM_SIZE;
+    let shift = Math.max(0, -zoomTop);
+    for (let node = li.parentElement; node; node = node.parentElement) {
+      if (window.getComputedStyle(node).overflowY === "visible") continue;
+      shift = Math.max(shift, node.getBoundingClientRect().top - zoomTop);
+    }
+    li.style.setProperty("--ref-zoom-shift", `${Math.round(shift)}px`);
+  }, []);
+
+  useEffect(() => {
+    // 悬停期间时间线列仍在滚动（牌面相对上缘移动），钳制量随之失效；capture 才能收到
+    // 滚动容器的 scroll 事件，对最近一次点亮的牌面重算。
+    const onScroll = (): void => {
+      const li = armedThumbRef.current;
+      if (li) clampZoomIntoView(li);
+    };
+    document.addEventListener("scroll", onScroll, true);
+    return () => document.removeEventListener("scroll", onScroll, true);
+  }, [clampZoomIntoView]);
+
   const ordered = [...props.inputs].sort((a, b) => a.ordinal - b.ordinal);
   if (ordered.length === 0) return null;
 
@@ -101,6 +147,8 @@ export function ReferenceTray(props: ReferenceTrayProps) {
       className="generation-composer-references"
       data-reference-tray="true"
       style={referenceDeckStyle(props.inputs)}
+      onPointerOver={(event) => clampZoomIntoView(event.target as Element)}
+      onFocus={(event) => clampZoomIntoView(event.target as Element)}
     >
       <ul className="generation-composer-thumb-list">
         {ordered.map((input, index) => {
@@ -127,7 +175,8 @@ export function ReferenceTray(props: ReferenceTrayProps) {
                   {kind === "video" ? <Film size={20} /> : <Music size={20} />}
                 </span>
               )}
-              {/* 图3：牌被悬停或键盘聚焦时，在卡片上方浮出的不可交互详情预览。 */}
+              {/* 图3：牌被悬停或键盘聚焦时，在卡片上方浮出的不可交互详情预览；
+                  上方放不下时由 clampZoomIntoView 的 `--ref-zoom-shift` 压回可视区。 */}
               <span
                 className="generation-composer-thumb-zoom"
                 data-reference-zoom="true"

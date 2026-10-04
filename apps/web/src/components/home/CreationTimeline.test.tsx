@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { CreationTimeline, type CreationTimelineProps } from "./CreationTimeline";
 import type { TimelineOutputRow, TimelineRequestWithOutputs } from "./creationTimelineModel";
 
-/* D-006/D-011/D-025：请求卡、partial 分组、候选卡占位、晚到标记、动作能力门控、无自动播放。 */
+/* D-006/D-011/D-025：请求卡、partial 分组、候选卡占位、无自动播放。
+ * 2026-10-03 起卡面收敛为「提示词 + 媒体」：状态表头、日期、血缘、候选徽标与动作
+ * 全部随详情弹层下钻，弹层内容契约见 `creationCandidateDetail.test.tsx`。 */
 
 function output(id: string, overrides: Partial<TimelineOutputRow> = {}): TimelineOutputRow {
   return {
@@ -36,16 +38,17 @@ function timelineProps(overrides: Partial<CreationTimelineProps> = {}): Creation
 }
 
 describe("CreationTimeline requests (D-006/D-025)", () => {
-  it("renders the frozen prompt, state label, modality and created date", () => {
+  it("renders only the frozen prompt on the request card surface (2026-10-03)", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline {...timelineProps({ requests: [request()] })} />,
     );
     expect(html).toContain('data-creation-timeline="true"');
     expect(html).toContain("a lighthouse in the storm");
-    expect(html).toContain('data-request-state-label="succeeded"');
-    expect(html).toContain("Succeeded");
-    expect(html).toContain("video");
-    expect(html).toContain("2026-01-01");
+    expect(html).toContain('data-request-state="succeeded"');
+    // 状态表头、模态/日期与徽标不再出现在卡面上——它们在候选的详情弹层里。
+    expect(html).not.toContain("data-request-state-label=");
+    expect(html).not.toContain('data-badge="partial"');
+    expect(html).not.toContain("2026-01-01");
   });
 
   it("renders the empty state when no requests exist", () => {
@@ -62,7 +65,7 @@ describe("CreationTimeline requests (D-006/D-025)", () => {
     expect(html).toContain('data-timeline-live="true"');
   });
 
-  it("renders the lineage line when the request derived from another one", () => {
+  it("keeps the lineage line off the card surface (it moved into the detail dialog)", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline
         {...timelineProps({
@@ -70,16 +73,8 @@ describe("CreationTimeline requests (D-006/D-025)", () => {
         })}
       />,
     );
-    expect(html).toContain('data-lineage="true"');
-    expect(html).toContain("Derived from request req_0");
-    expect(html).toContain("extend");
-  });
-
-  it("hides the lineage line for root requests", () => {
-    const html = renderToStaticMarkup(
-      <CreationTimeline {...timelineProps({ requests: [request()] })} />,
-    );
     expect(html).not.toContain("data-lineage");
+    expect(html).not.toContain("Derived from request req_0");
   });
 
   it("offers load-more only when a cursor page remains", () => {
@@ -95,7 +90,7 @@ describe("CreationTimeline requests (D-006/D-025)", () => {
 });
 
 describe("CreationTimeline partial failure (D-006 局部失败)", () => {
-  it("splits partial results into succeeded and failed groups with a badge", () => {
+  it("splits partial results into succeeded and failed groups", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline
         {...timelineProps({
@@ -115,8 +110,8 @@ describe("CreationTimeline partial failure (D-006 局部失败)", () => {
         })}
       />,
     );
-    expect(html).toContain('data-badge="partial"');
-    expect(html).toContain("Partial failure");
+    // partial 徽标随详情弹层下钻；卡面上由分组标签承担「哪半失败了」。
+    expect(html).not.toContain('data-badge="partial"');
     expect(html).toContain('data-output-group="succeeded"');
     expect(html).toContain('data-output-group="failed"');
     expect(html).toContain("Succeeded");
@@ -174,9 +169,11 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     expect(html).toContain('data-candidate-error="true"');
     expect(html).toContain("policy: real-person");
     expect(html).not.toContain('data-media-pending-note="true"');
+    // 失败候选没有媒体可看，不提供详情下钻入口。
+    expect(html).not.toContain("data-candidate-detail=");
   });
 
-  it("badges late results and native audio", () => {
+  it("keeps candidate state badges off the card surface (detail dialog only)", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline
         {...timelineProps({
@@ -188,10 +185,9 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
         })}
       />,
     );
-    expect(html).toContain('data-badge="late-result"');
-    expect(html).toContain("Late result");
-    expect(html).toContain('data-badge="native-audio"');
-    expect(html).toContain("Native audio");
+    expect(html).not.toContain('data-badge="late-result"');
+    expect(html).not.toContain('data-badge="native-audio"');
+    expect(html).not.toContain("Late result");
   });
 
   it("renders video candidates through the shared MediaPreview, paused and metadata-only (F-016)", () => {
@@ -219,7 +215,18 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     expect(html).not.toContain('data-media-pending-note="true"');
   });
 
-  it("renders an img element for ready image candidates (D-011)", () => {
+  it("opens details from a corner chip for videos and keeps the play surface intact", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline {...timelineProps({ requests: [request()] })} />,
+    );
+    // 视频的画面点击仍是播放/暂停，详情入口是画框右上角的角标按钮。
+    expect(html).toContain('data-candidate-detail="open"');
+    expect(html).toContain('aria-label="View details"');
+    // 动作按钮不再渲染在卡面上。
+    expect(html).not.toContain("data-candidate-action=");
+  });
+
+  it("renders an img element for ready image candidates, whole-frame clickable (D-011)", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline
         {...timelineProps({
@@ -239,6 +246,10 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     // 1024x768 是横向，落进 4:3（这里恰好等于它自身的比例）；非 4:3/3:4 的情况由
     // `mediaVersionFormat.test.ts` 直接覆盖 `frameOrientationRatio`。
     expect(html).toContain(`aspect-ratio:${4 / 3}`);
+    // 图片候选整幅可点：MediaPreview 的 overlay 预览按钮就是详情入口，无需角标。
+    expect(html).toContain('aria-label="Preview: a lighthouse in the storm"');
+    expect(html).not.toContain("data-candidate-detail=");
+    expect(html).not.toContain("data-candidate-action=");
   });
 
   it("falls back to the portrait box when a candidate has no dimensions (F-016)", () => {
@@ -259,7 +270,7 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     expect(html).toContain(`aspect-ratio:${3 / 4}`);
   });
 
-  it("renders an audio element for ready audio candidates (D-011)", () => {
+  it("renders an audio element with a detail chip for ready audio candidates (D-011)", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline
         {...timelineProps({
@@ -274,6 +285,7 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     );
     expect(html).toContain("<audio");
     expect(html).toContain("controls");
+    expect(html).toContain('data-candidate-detail="open"');
   });
 
   it("shows a placeholder frame for ready candidates without a media version", () => {
@@ -313,92 +325,5 @@ describe("CreationCandidateCard (D-011/D-025/D-013)", () => {
     expect(html).not.toContain("animate-spin");
     expect(html).not.toContain("<video");
     expect(html).not.toContain("<img");
-  });
-
-  it("keeps every declared action visible and marks the unwired ones disabled with an explanation (F-017)", () => {
-    const html = renderToStaticMarkup(
-      <CreationTimeline
-        {...timelineProps({
-          requests: [request()],
-          onUseAsReference: vi.fn(),
-          onArchive: vi.fn(),
-        })}
-      />,
-    );
-    // 已接线且能力允许的动作保持可用。
-    expect(html).toContain(
-      'data-candidate-action="use_reference" data-candidate-action-wired="true"',
-    );
-    expect(html).toContain('data-candidate-action="archive" data-candidate-action-wired="true"');
-    // 未接线动作不再静默消失：渲染为禁用并说明本界面不提供。
-    expect(html).toContain('data-candidate-action="download" data-candidate-action-wired="false"');
-    expect(html).toContain("This action is not available on this surface.");
-  });
-
-  it("never renders variant/extend/regenerate — only download/use_reference/archive stay buttons (2026-09-24)", () => {
-    const html = renderToStaticMarkup(
-      <CreationTimeline
-        {...timelineProps({
-          requests: [request()],
-          onDownload: vi.fn(),
-          onUseAsReference: vi.fn(),
-          onArchive: vi.fn(),
-          onVariant: vi.fn(),
-          onExtend: vi.fn(),
-          onRegenerate: vi.fn(),
-        })}
-      />,
-    );
-    expect(html).toContain('data-candidate-action="download"');
-    expect(html).toContain('data-candidate-action="use_reference"');
-    expect(html).toContain('data-candidate-action="archive"');
-    expect(html).not.toContain('data-candidate-action="variant"');
-    expect(html).not.toContain('data-candidate-action="extend"');
-    expect(html).not.toContain('data-candidate-action="regenerate"');
-  });
-
-  it("enables the download action once the parent wires it (F-017)", () => {
-    const html = renderToStaticMarkup(
-      <CreationTimeline {...timelineProps({ requests: [request()], onDownload: vi.fn() })} />,
-    );
-    expect(html).toContain('data-candidate-action="download" data-candidate-action-wired="true"');
-    expect(html).not.toContain(
-      'data-candidate-action="download" data-candidate-action-wired="false"',
-    );
-  });
-
-  it("disables actions on failed candidates and states the reason", () => {
-    const html = renderToStaticMarkup(
-      <CreationTimeline
-        {...timelineProps({
-          requests: [
-            request({
-              outputs: [
-                output("out_1", { state: "failed", errorReason: "boom", mediaVersionId: null }),
-              ],
-            }),
-          ],
-          onDownload: vi.fn(),
-          onUseAsReference: vi.fn(),
-        })}
-      />,
-    );
-    expect(html).toMatch(/data-candidate-action="download"[^>]* disabled/);
-    expect(html).toContain('aria-disabled="true"');
-    expect(html).toContain("Failed candidates have no actions.");
-  });
-
-  it("keeps capability-gated actions enabled for ready candidates", () => {
-    const html = renderToStaticMarkup(
-      <CreationTimeline
-        {...timelineProps({
-          requests: [request()],
-          onDownload: vi.fn(),
-          onArchive: vi.fn(),
-        })}
-      />,
-    );
-    expect(html).toContain('data-candidate-action="download"');
-    expect(html).not.toMatch(/data-candidate-action="download"[^>]* disabled/);
   });
 });

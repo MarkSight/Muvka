@@ -5,9 +5,10 @@
  * 具体 profile。本地 H3 一族由三个 ComfyUI 工作流组成（t2v/i2v/ref2va，见
  * `COMFYUI_LOCAL_GENERATION_PROFILES`），composer 按族分组 profile、从族的并集推出模式列表，再把当前
  * 模式钉到该族里服务它的 profile（契约测试 `creationCatalogModel.test.ts`）。
- * 云端族（MiniMax H3/H3-Max 云、Seedance 2.x）先在这里声明好标签、部署徽标与推荐默认值，启用它们只需在
- * `lib/server/creationGenerationRegistry.ts` 登记 profile，composer 不用加分支——注意
- * `MiniMax-H3-Max` 未在 providers 登记，该族暂时命中不了。
+ * 云端族（Seedream 五型、MiniMax H3/H3-Max 云、可灵四型）先在这里声明好标签、部署徽标与推荐
+ * 默认值，启用它们只需在 `lib/server/creationGenerationRegistry.ts` 登记 profile，composer 不用加分支。
+ * Seedance 2.x 的族声明仍在这里待命（providers 里 `SEEDANCE_GENERATION_PROFILES` 是现成的），
+ * 登记进注册表前目录不会出现它们。
  * 边界：本模块只声明族与排序，不判定某家 provider 当前能不能用（按用户解析可用性在
  * `creationGenerationRegistry.ts`）；推荐值只是草稿起点，profile 不接受时 composer 会回落到首个合法值。
  * 能力断言一律以 `packages/providers/src/productionProfiles.ts` 的 profile 条目与上面那个契约测试为准。
@@ -113,17 +114,64 @@ const FAMILY_DECLARATIONS: readonly FamilyDeclaration[] = [
     matches: (providerId, modelName) =>
       providerId === "comfyui" && modelName.startsWith("comfyui-image"),
   },
+  /*
+   * 20260926: the Ark Seedream builtin (openai_image) joined the creation
+   * registry. 20261003 反馈: the bundled "Seedream 图像" family collapsed the
+   * five declared Seedream models into ONE dropdown row — but these are
+   * distinct creator-facing choices (the settings screen lists them as five
+   * models, 即梦 picks between them the same way), so each profile is its own
+   * family, labeled with the builtin's display name. Ranks keep the settings
+   * order (Pro first); Flash tops at 2K so its tierNotes omit 4K.
+   */
   {
-    // 20260926: the Ark Seedream builtin (openai_image) joined the creation
-    // registry — the family bundles every declared Seedream model profile.
-    id: "doubao-seedream-image",
-    label: "Seedream 图像",
+    id: "doubao-seedream-5-0-pro",
+    label: "Seedream 5.0 Pro",
     deployment: "cloud",
     rank: 20,
     recommended: { aspect: "9:16", resolution: "2K" },
     tierNotes: { "1K": "draft", "2K": "native", "4K": "hd" },
     matches: (providerId, modelName) =>
-      providerId === "doubao-seedream" && modelName.startsWith("doubao-seedream-"),
+      providerId === "doubao-seedream" && modelName === "doubao-seedream-5-0-pro-260628",
+  },
+  {
+    id: "doubao-seedream-5-0",
+    label: "Seedream 5.0",
+    deployment: "cloud",
+    rank: 21,
+    recommended: { aspect: "9:16", resolution: "2K" },
+    tierNotes: { "1K": "draft", "2K": "native", "4K": "hd" },
+    matches: (providerId, modelName) =>
+      providerId === "doubao-seedream" && modelName === "doubao-seedream-5-0-260128",
+  },
+  {
+    id: "doubao-seedream-5-0-flash",
+    label: "Seedream 5.0 Flash",
+    deployment: "cloud",
+    rank: 22,
+    recommended: { aspect: "9:16", resolution: "2K" },
+    tierNotes: { "1K": "draft", "2K": "native" },
+    matches: (providerId, modelName) =>
+      providerId === "doubao-seedream" && modelName === "doubao-seedream-5-0-flash-260915",
+  },
+  {
+    id: "doubao-seedream-4-5",
+    label: "Seedream 4.5",
+    deployment: "cloud",
+    rank: 23,
+    recommended: { aspect: "9:16", resolution: "2K" },
+    tierNotes: { "1K": "draft", "2K": "native", "4K": "hd" },
+    matches: (providerId, modelName) =>
+      providerId === "doubao-seedream" && modelName === "doubao-seedream-4-5-251128",
+  },
+  {
+    id: "doubao-seedream-4-0",
+    label: "Seedream 4.0",
+    deployment: "cloud",
+    rank: 24,
+    recommended: { aspect: "9:16", resolution: "2K" },
+    tierNotes: { "1K": "draft", "2K": "native", "4K": "hd" },
+    matches: (providerId, modelName) =>
+      providerId === "doubao-seedream" && modelName === "doubao-seedream-4-0-250828",
   },
   {
     id: "minimax-h3-cloud",
@@ -164,6 +212,50 @@ const FAMILY_DECLARATIONS: readonly FamilyDeclaration[] = [
     tierNotes: { "480p": "draft", "720p": "native", "1080p": "hd" },
     matches: (providerId, modelName) =>
       providerId === "seedance-volcengine" && modelName.startsWith("doubao-seedance-2-0"),
+  },
+  /*
+   * 20261003 反馈: Kling joins the official cloud video integrations. The
+   * unified contract declares four distinct creator-facing models (settings
+   * screen + official docs list them separately), so each wire id is its own
+   * family — same rule as the Seedream split above. Tier ladder is 720p
+   * native / 1080p hd, with 4K on the flagship only; 5s sits inside every
+   * declared duration window.
+   */
+  {
+    id: "kling-3-0",
+    label: "Kling 3.0",
+    deployment: "cloud",
+    rank: 40,
+    recommended: { aspect: "9:16", resolution: "720p", durationSec: 5 },
+    tierNotes: { "720p": "native", "1080p": "hd", "4k": "hd" },
+    matches: (providerId, modelName) => providerId === "kling" && modelName === "kling-3.0",
+  },
+  {
+    id: "kling-3-0-turbo",
+    label: "Kling 3.0 Turbo",
+    deployment: "cloud",
+    rank: 41,
+    recommended: { aspect: "9:16", resolution: "720p", durationSec: 5 },
+    tierNotes: { "720p": "native", "1080p": "hd" },
+    matches: (providerId, modelName) => providerId === "kling" && modelName === "kling-3.0-turbo",
+  },
+  {
+    id: "kling-2-6",
+    label: "Kling 2.6",
+    deployment: "cloud",
+    rank: 42,
+    recommended: { aspect: "9:16", resolution: "720p", durationSec: 5 },
+    tierNotes: { "720p": "native", "1080p": "hd" },
+    matches: (providerId, modelName) => providerId === "kling" && modelName === "kling-2.6",
+  },
+  {
+    id: "kling-2-5-turbo",
+    label: "Kling 2.5 Turbo",
+    deployment: "cloud",
+    rank: 43,
+    recommended: { aspect: "9:16", resolution: "720p", durationSec: 5 },
+    tierNotes: { "720p": "native", "1080p": "hd" },
+    matches: (providerId, modelName) => providerId === "kling" && modelName === "kling-2.5-turbo",
   },
 ];
 

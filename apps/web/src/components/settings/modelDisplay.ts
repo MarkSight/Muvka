@@ -26,6 +26,7 @@ const PROVIDER_DESCRIPTION_KEYS: Record<string, keyof Dict> = {
   "seedance-volcengine": "providerDesc_seedance_volcengine",
   "hailuo-minimax": "providerDesc_hailuo_minimax",
   vidu: "providerDesc_vidu",
+  kling: "providerDesc_kling",
   "wan-dashscope": "providerDesc_wan_dashscope",
 };
 
