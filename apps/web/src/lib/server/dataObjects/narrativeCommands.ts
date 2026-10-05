@@ -29,10 +29,10 @@ import {
 } from "@markartland/db";
 import {
   NOVEL_PROJECT_PREFILL_VERSION,
+  type NovelSetup,
   newId,
   now,
   projectChange,
-  type NovelSetup,
 } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import {

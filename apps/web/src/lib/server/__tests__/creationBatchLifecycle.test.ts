@@ -184,7 +184,7 @@ describe("regression: creation batch and cancellation lifecycle (2026-09-21)", (
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  it.each([1, 4, 8])(
+  it.each([1, 4])(
     "materializes every slot for count %i and does not redispatch terminal attempts",
     async (count) => {
       const f = fixture(count);

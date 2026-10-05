@@ -148,24 +148,24 @@ describe("regression: 项目资料未进入小说原创设定（2026-10-05-novel
     expect(screen.getByLabelText("Words per chapter")).toHaveProperty("value", "2000");
     expect(screen.getByLabelText("Total chapters")).toHaveProperty("value", "12");
     expect(screen.getByLabelText("Tone (optional)")).toHaveProperty("value", "");
-    expect((screen.getByRole("button", { name: "Generate story bible" }) as HTMLButtonElement).disabled).toBe(
-      false,
-    );
+    expect(
+      (screen.getByRole("button", { name: "Generate story bible" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
 
     fireEvent.change(field("Title"), { target: { value: "用户标题" } });
     fireEvent.change(field("Story idea"), { target: { value: "" } });
-    expect((screen.getByRole("button", { name: "Generate story bible" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(
+      (screen.getByRole("button", { name: "Generate story bible" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Save setup" }));
     await waitFor(() =>
-      expect(browser.calls.some((call) => call.method === "PUT" && call.path.endsWith("/novel"))).toBe(
-        true,
-      ),
+      expect(
+        browser.calls.some((call) => call.method === "PUT" && call.path.endsWith("/novel")),
+      ).toBe(true),
     );
-    expect(browser.calls.some((call) => call.method === "POST" && call.path.endsWith("/novel/bible"))).toBe(
-      false,
-    );
+    expect(
+      browser.calls.some((call) => call.method === "POST" && call.path.endsWith("/novel/bible")),
+    ).toBe(false);
 
     cleanup();
     renderPage();
@@ -213,9 +213,9 @@ describe("regression: 项目资料未进入小说原创设定（2026-10-05-novel
     expect(screen.getByLabelText("Words per chapter")).toHaveProperty("value", "");
     expect(screen.getByLabelText("Total chapters")).toHaveProperty("value", "");
     expect(screen.getByLabelText("Tone (optional)")).toHaveProperty("value", "");
-    expect((screen.getByRole("button", { name: "Generate story bible" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(
+      (screen.getByRole("button", { name: "Generate story bible" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 
   it("regression: 旧未命名空白草稿首次读取补齐项目资料（2026-10-05-novel-project-prefill）", async () => {

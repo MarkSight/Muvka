@@ -19,6 +19,7 @@ import {
   buildKlingRequest,
   pollVendorVideoJob,
   runVendorVideoJob,
+  submitVendorVideoJob,
   validateVendorVideoParams,
 } from "../vendorVideo.js";
 
@@ -227,5 +228,18 @@ describe("Kling submit and poll", () => {
       fetchImpl: (async () => Response.json({ code: 0, data: [] })) as typeof fetch,
     });
     expect(empty.state).toBe("running");
+  });
+
+  it("submit-only path posts to the Kling endpoint and reads data.id (not the Wan shape)", async () => {
+    const urls: string[] = [];
+    const fetchImpl = async (input: string | URL | Request) => {
+      urls.push(String(input));
+      return Response.json({ code: 0, data: { id: "kl-9", status: "submitted" } });
+    };
+    const outcome = await submitVendorVideoJob("kling_video", def, config, base, {
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    expect(urls).toEqual(["https://api-singapore.klingai.com/text-to-video/kling-3.0"]);
+    expect(outcome).toEqual({ state: "accepted", jobId: "kl-9" });
   });
 });

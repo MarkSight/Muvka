@@ -2,11 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "target": "ES2022",
-    "lib": [
-      "dom",
-      "dom.iterable",
-      "esnext"
-    ],
+    "lib": ["dom", "dom.iterable", "esnext"],
     "allowJs": true,
     "noEmit": true,
     "module": "esnext",
@@ -22,27 +18,13 @@
       }
     ],
     "paths": {
-      "@/*": [
-        "./src/*"
-      ],
-      "@markartland/agent": [
-        "../../packages/agent/src/index.ts"
-      ],
-      "@markartland/db": [
-        "../../packages/db/src/index.ts"
-      ],
-      "@markartland/providers": [
-        "../../packages/providers/src/index.ts"
-      ],
-      "@markartland/shared": [
-        "../../packages/shared/src/index.ts"
-      ],
-      "@markartland/skills": [
-        "../../packages/skills/src/index.ts"
-      ],
-      "@markartland/tasks": [
-        "../../packages/tasks/src/index.ts"
-      ]
+      "@/*": ["./src/*"],
+      "@markartland/agent": ["../../packages/agent/src/index.ts"],
+      "@markartland/db": ["../../packages/db/src/index.ts"],
+      "@markartland/providers": ["../../packages/providers/src/index.ts"],
+      "@markartland/shared": ["../../packages/shared/src/index.ts"],
+      "@markartland/skills": ["../../packages/skills/src/index.ts"],
+      "@markartland/tasks": ["../../packages/tasks/src/index.ts"]
     },
     "tsBuildInfoFile": ".next/cache/tsconfig.tsbuildinfo"
   },
@@ -55,7 +37,5 @@
     "next-env.d.ts",
     ".next-throwaway-4578/types/**/*.ts"
   ],
-  "exclude": [
-    "node_modules"
-  ]
+  "exclude": ["node_modules"]
 }

@@ -16,9 +16,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
-const require = createRequire(
-  new URL("../apps/web/package.json", import.meta.url),
-);
+const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const Database = require("better-sqlite3");
 
 const DB_PATH = `${process.env.USERPROFILE}\\.markartland\\markartland.sqlite`;
@@ -119,7 +117,9 @@ const rows = db
 console.log(`comfy_api_files now has ${rows.length} row(s):`);
 for (const row of rows) console.log(`  ${row.id} ${row.kind} ${row.status} ${row.name}`);
 const bindings = db
-  .prepare("SELECT kind, model_name FROM model_bindings WHERE project_id IS NULL AND slot = 'default'")
+  .prepare(
+    "SELECT kind, model_name FROM model_bindings WHERE project_id IS NULL AND slot = 'default'",
+  )
   .all();
 for (const binding of bindings) console.log(`default ${binding.kind}: ${binding.model_name}`);
 console.log(`${inserted} inserted, ${skipped} skipped, ${rebound} binding(s) updated`);

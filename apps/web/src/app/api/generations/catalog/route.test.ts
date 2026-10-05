@@ -39,24 +39,19 @@ db.insert(users)
 // 每条本地 profile 钉住的 workflow id 都有对应行（占位 JSON 即可，目录只查存在性）。
 db.insert(comfyApiFiles)
   .values(
-    (
-      [
-        ["image", COMFYUI_LOCAL_WORKFLOW_IDS.image],
-        ["video", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAI2v],
-        ["video", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAT2v],
-        ["video", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigARef2va],
-      ] as const
-    ).map(([kind, id], index) => ({
-      id,
-      name: `flow-${index}`,
-      kind,
-      json: JSON.stringify({
-        "1": { class_type: "CLIPTextEncode", inputs: { text: "prompt" } },
-        "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } },
-      }),
-      status: "ready",
-      createdAt: index + 1,
-    })),
+    (Object.entries(COMFYUI_LOCAL_WORKFLOW_IDS) as [string, string][])
+      .map(([key, id]) => [/image/i.test(key) ? "image" : "video", id] as const)
+      .map(([kind, id], index) => ({
+        id,
+        name: `flow-${index}`,
+        kind,
+        json: JSON.stringify({
+          "1": { class_type: "CLIPTextEncode", inputs: { text: "prompt" } },
+          "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } },
+        }),
+        status: "ready",
+        createdAt: index + 1,
+      })),
   )
   .run();
 db.insert(providerConfigs)
@@ -111,6 +106,7 @@ describe("GET /api/generations/catalog", () => {
       new Set([
         "minimax-h3-local",
         "comfyui-image-local",
+        "qwen-image-studio",
         "doubao-seedream-5-0-pro",
         "doubao-seedream-5-0",
         "doubao-seedream-5-0-flash",

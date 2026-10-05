@@ -25,9 +25,7 @@ const randomId = () =>
 const insert = db.transaction(() => {
   const created = [];
   for (const attemptId of ATTEMPT_IDS) {
-    const attempt = db
-      .prepare("SELECT state FROM generation_attempts WHERE id = ?")
-      .get(attemptId);
+    const attempt = db.prepare("SELECT state FROM generation_attempts WHERE id = ?").get(attemptId);
     if (!attempt) {
       console.log(`skip ${attemptId}: attempt row missing`);
       continue;

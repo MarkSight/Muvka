@@ -133,7 +133,8 @@ describe("MiniMax V2 query and recovery (T013, D-018)", () => {
             status: "failed",
             error: {
               code: "2013",
-              message: "content[1].image_url: invalid param: image url must be http(s):// or data:...;base64",
+              message:
+                "content[1].image_url: invalid param: image url must be http(s):// or data:...;base64",
             },
           },
         });
@@ -244,9 +245,7 @@ describe("MiniMax V2 query and recovery (T013, D-018)", () => {
     const result = await submitVendorVideoJob("minimax_video", def, config(), base, {
       fetchImpl,
     });
-    expect(result).toEqual(
-      expect.objectContaining({ state: "failed", code: "provider_rejected" }),
-    );
+    expect(result).toEqual(expect.objectContaining({ state: "failed", code: "provider_rejected" }));
     expect(result.state === "failed" && result.message).toContain("prompt required");
   });
 

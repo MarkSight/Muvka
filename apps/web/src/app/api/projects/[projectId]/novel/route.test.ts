@@ -82,7 +82,11 @@ describe("regression: 原创设定保存只持久化不生成（2026-10-05-novel
     expect(saveAuthoredNovelSetup).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ projectId: "prj_1" }),
-      { title: "山海录", idea: "", setup: { chapterTargetWords: 2000, targetChapters: null, tone: "" } },
+      {
+        title: "山海录",
+        idea: "",
+        setup: { chapterTargetWords: 2000, targetChapters: null, tone: "" },
+      },
     );
     expect(mocks.enqueueStoryBibleGenerationResult).not.toHaveBeenCalled();
   });

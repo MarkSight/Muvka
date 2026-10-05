@@ -1652,6 +1652,13 @@ describe("D-009/D-011 — creation client failure-injection matrix", () => {
   });
 
   it("submitGeneration maps each field-level failure to its own kind", async () => {
+    const durationConflict = {
+      code: "duration_unsupported",
+      path: ["output", "video", "durationSec"],
+      messageKey: "generation.capability.duration_unsupported",
+      actual: 99,
+      allowed: [5, 10],
+    };
     const cases: {
       label: string;
       status: number;
@@ -1661,8 +1668,8 @@ describe("D-009/D-011 — creation client failure-injection matrix", () => {
       {
         label: "capability_conflict (422)",
         status: 422,
-        body: { error: "capability_conflict", conflicts: [{ field: "durationSec" }] },
-        expected: { kind: "capability_conflict", conflicts: [{ field: "durationSec" }] },
+        body: { error: "capability_conflict", conflicts: [durationConflict] },
+        expected: { kind: "capability_conflict", conflicts: [durationConflict] },
       },
       {
         label: "invalid_recipe (422)",

@@ -1750,9 +1750,7 @@ async function runChapterOutlineGeneration(
   }
 
   const requested =
-    Number(task.payload?.count) ||
-    Number(setup.targetChapters) ||
-    DEFAULT_NOVEL_TARGET_CHAPTERS;
+    Number(task.payload?.count) || Number(setup.targetChapters) || DEFAULT_NOVEL_TARGET_CHAPTERS;
   const target = Math.max(1, Math.min(200, requested));
   const baseIndex = append ? existing.reduce((max, c) => Math.max(max, c.index + 1), 0) : 0;
 

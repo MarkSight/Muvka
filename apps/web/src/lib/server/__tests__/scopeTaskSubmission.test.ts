@@ -467,7 +467,8 @@ describe("creation_generation worker over a fake vendor transport", () => {
             status: "failed",
             error: {
               code: "2013",
-              message: "content[1].image_url: invalid param: image url must be http(s):// or data:...;base64",
+              message:
+                "content[1].image_url: invalid param: image url must be http(s):// or data:...;base64",
             },
           },
         },

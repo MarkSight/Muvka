@@ -132,9 +132,7 @@ function PrivateAssetRemovalControl({
         </button>
       )}
       {pending && (
-        <span className="asset-picker-remove-status" role="status">
-          {t.assetPickerRemovePending}
-        </span>
+        <output className="asset-picker-remove-status">{t.assetPickerRemovePending}</output>
       )}
     </span>
   );

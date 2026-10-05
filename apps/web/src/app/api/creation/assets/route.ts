@@ -16,12 +16,12 @@ import {
   getCreationThreadForUser,
   resolveCreationScope,
 } from "@/lib/server/dataObjects/creationThreadCommands";
-import { removeScopeMembership } from "@/lib/server/dataObjects/mediaVersionCommands";
 import {
   listPrivateMediaVersions,
   listProjectMediaVersions,
   listThreadMediaVersions,
 } from "@/lib/server/dataObjects/mediaMembershipCommands";
+import { removeScopeMembership } from "@/lib/server/dataObjects/mediaVersionCommands";
 import { syncProjectProductionMedia } from "@/lib/server/dataObjects/projectProductionMedia";
 import type { MarkArtLandDb } from "@markartland/db";
 import { NextResponse } from "next/server";

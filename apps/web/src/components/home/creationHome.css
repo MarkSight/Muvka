@@ -438,7 +438,7 @@
   width: 14px;
   place-items: center;
   color: rgb(var(--mal-text-secondary));
-  font-size: 13px;
+  font-size: var(--text-13);
   line-height: 1;
 }
 
@@ -467,7 +467,6 @@
   border-radius: 4px;
   background: rgb(var(--mal-chip) / 0.5);
   color: rgb(var(--mal-text-secondary));
-  box-shadow: 0 3px 8px rgb(0 0 0 / 0.12);
   transform: rotate(-6deg);
   transition: border-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
@@ -491,7 +490,7 @@
 }
 
 .gc-slot[data-filled="true"] .gc-slot-button {
-  border-radius: 6px;
+  border-radius: 8px;
   background: rgb(var(--mal-panel));
 }
 
@@ -538,7 +537,6 @@
   border-radius: 50%;
   background: rgb(var(--mal-panel));
   color: rgb(var(--mal-text-secondary));
-  box-shadow: 0 2px 6px rgb(0 0 0 / 0.15);
 }
 
 .gc-ref-remove:focus-visible,
@@ -568,14 +566,13 @@
   height: 58px;
   overflow: visible;
   border: 1px solid rgb(var(--mal-border));
-  border-radius: 6px;
+  border-radius: 8px;
   background: rgb(var(--mal-chip) / 0.5);
-  box-shadow: 0 3px 8px rgb(0 0 0 / 0.12);
 }
 
 .gc-ref .gc-ref-media {
   overflow: hidden;
-  border-radius: 5px;
+  border-radius: 4px;
 }
 
 .gc-ref-add {
@@ -615,7 +612,7 @@
   display: flex;
   gap: 1px;
   border: 1px solid rgb(var(--mal-border));
-  border-radius: 6px;
+  border-radius: 8px;
   background: rgb(var(--mal-panel));
 }
 
@@ -1231,7 +1228,7 @@
   min-height: 64px;
   padding: 6px 2px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 8px;
   color: rgb(var(--mal-text-secondary));
   font-size: var(--text-11);
 }
@@ -1289,7 +1286,7 @@
   min-height: 40px;
   padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
   color: rgb(var(--mal-text-primary));
   font-size: var(--text-13);
@@ -1800,7 +1797,7 @@
   min-height: 44px;
   padding: 0 7px;
   border: 1px solid rgb(var(--mal-border));
-  border-radius: 7px;
+  border-radius: 8px;
   background: rgb(var(--mal-surface));
   color: rgb(var(--mal-text-primary));
   font-size: var(--text-12);

@@ -308,8 +308,7 @@ export default function NovelPage() {
 
   const project = useQuery({
     queryKey: ["project", projectId],
-    queryFn: () =>
-      api<{ project: NovelProjectSetupSource }>(`/api/projects/${projectId}`),
+    queryFn: () => api<{ project: NovelProjectSetupSource }>(`/api/projects/${projectId}`),
   });
 
   const novels = useQuery({
@@ -407,9 +406,7 @@ export default function NovelPage() {
             projectId={projectId}
             project={project.data.project}
             novel={novel}
-            queryError={
-              project.isError ? project.error : novels.isError ? novels.error : null
-            }
+            queryError={project.isError ? project.error : novels.isError ? novels.error : null}
             onRetry={() => {
               void project.refetch();
               void novels.refetch();
@@ -612,7 +609,7 @@ function SetupSheet({
       {currentNovel || mode === "authored" ? (
         <div className="panel space-y-3 p-4">
           {queryError && (
-            <div className="rounded border border-line p-3 text-sm" role="alert">
+            <div className="rounded-lg border border-line p-3 text-sm" role="alert">
               <p>{t.novelSetupLoadFailed}</p>
               <p className="text-fg-muted">{queryError.message}</p>
               <button type="button" className="btn mt-2" onClick={onRetry}>
@@ -671,7 +668,8 @@ function SetupSheet({
           </div>
           {(saveSetup.isError || generateBible.isError) && (
             <p className="text-sm text-danger" role="alert">
-              {t.novelSetupSaveFailed}: {String(saveSetup.error?.message ?? generateBible.error?.message)}
+              {t.novelSetupSaveFailed}:{" "}
+              {String(saveSetup.error?.message ?? generateBible.error?.message)}
             </p>
           )}
           <div className="flex flex-wrap gap-2">

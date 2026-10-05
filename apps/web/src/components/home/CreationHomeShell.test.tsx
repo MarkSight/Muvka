@@ -222,8 +222,9 @@ describe("creationHome.css breakpoint tripwire (D-011 layout table)", () => {
     //（.generation-composer-trigger），弹层为浮动 popover，不再有可裁剪容器。
     expect(cssSource).toMatch(/\.generation-composer-trigger\s*{[^}]*white-space: nowrap;/s);
     expect(cssSource).not.toMatch(/\.gc-pill\s*{/);
-    // 提交按钮钉在行尾（44px 圆形品牌按钮，§4.2 触控热区）。
-    expect(cssSource).toMatch(/\.generation-composer-submit\s*{[^}]*flex: 0 0 44px;/s);
+    // 提交按钮钉在行尾（带文字的品牌按钮，宽度随文案，§4.2 触控热区保持 44px）。
+    expect(cssSource).toMatch(/\.generation-composer-submit\s*{[^}]*margin-left: auto;/s);
+    expect(cssSource).toMatch(/\.generation-composer-submit\s*{[^}]*min-width: 44px;/s);
     expect(cssSource).toMatch(/\.generation-composer-submit\s*{[^}]*min-height: 44px;/s);
   });
 

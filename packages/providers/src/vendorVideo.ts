@@ -1501,7 +1501,7 @@ const POLLERS: Record<
   kling_video: pollKling,
 };
 
-/** 类型守卫：字符串是否属于四家 transport 之一（用 `RUNNERS` 的键判定，与实现表保持一致）。 */
+/** 类型守卫：字符串是否属于五家 transport 之一（用 `RUNNERS` 的键判定，与实现表保持一致）。 */
 export function isVendorVideoTransport(t: string): t is VendorVideoTransport {
   return t in RUNNERS;
 }
@@ -1592,6 +1592,12 @@ export async function submitVendorVideoJob(
         Authorization: `Token ${resolved.apiKey}`,
       });
       id = str(created.task_id);
+    } else if (transport === "kling_video") {
+      const request = buildKlingRequest(params);
+      created = await postJson(resolved, request.path, request.body, {
+        Authorization: `Bearer ${resolved.apiKey}`,
+      });
+      id = str(obj(created.data).id);
     } else {
       created = await postJson(
         resolved,
