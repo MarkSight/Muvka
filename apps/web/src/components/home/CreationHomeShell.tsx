@@ -251,7 +251,7 @@ function HomeRailBrand() {
     );
   }
   return (
-    <Link href="/" className="rail-brand-name">
+    <Link href="/" className="rail-brand-name font-display">
       {t.appName}
     </Link>
   );

@@ -210,8 +210,8 @@
       "instance": {
         "wght": 400
       },
-      "subset": ["sc-common", "dictionary", "cjk-punct"],
-      "unicodeRange": "U+3000-303F, U+4E00-9FFF, U+FF00-FFEF"
+      "subset": ["sc-common", "jp-common", "dictionary", "cjk-punct"],
+      "unicodeRange": "U+3000-30FF, U+4E00-9FFF, U+FF00-FFEF"
     },
     {
       "output": "jetbrains-mono-regular.woff2",

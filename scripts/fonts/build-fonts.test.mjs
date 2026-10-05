@@ -109,22 +109,24 @@ test("jp-common 含假名与半角片假名，sc-common 含常用字", () => {
   assert.ok(charsets["sc-common"].has(cp("的")) && charsets["sc-common"].has(cp("啊")));
 });
 
-test("思源宋体子集 = sc-common + dictionary + cjk-punct", () => {
+test("思源宋体子集 = sc-common + jp-common + dictionary + cjk-punct", () => {
   const serif = manifest.fonts.find((r) => r.output === "noto-serif-sc-regular.woff2");
-  assert.deepEqual(serif.subset, ["sc-common", "dictionary", "cjk-punct"]);
+  assert.deepEqual(serif.subset, ["sc-common", "jp-common", "dictionary", "cjk-punct"]);
   const cps = resolveSubset(serif.subset, charsets);
   assert.ok(cps.includes(cp("项")) && cps.includes(0x3002) && cps.includes(0xff01));
+  assert.ok(cps.includes(cp("を")) && cps.includes(cp("語")));
   assert.throws(() => resolveSubset(["nope"], charsets), /未知字符集/);
 });
 
-test("拉丁码位不落在任何 CJK 文件的 unicodeRange 内，假名只指向 JP 文件", () => {
+test("拉丁码位不落在任何 CJK 文件的 unicodeRange 内，假名只指向 JP 与思源宋体文件", () => {
   const cjk = manifest.fonts.filter((r) => /^noto-/.test(r.output));
   assert.ok(cjk.length > 0);
   for (const rec of cjk) {
     const ranges = parseUnicodeRange(rec.unicodeRange);
     for (const probe of [cp("A"), 0xe9, 0x20ac]) assert.ok(!inRanges(probe, ranges), rec.output);
     assert.ok(inRanges(0x4e00, ranges) && inRanges(0x9fff, ranges), rec.output);
-    const isJp = rec.output.startsWith("noto-sans-jp");
+    // 思源宋体是展示字族的 CJK 侧，日文标题的假名也要落到它（设计 §0.2）
+    const isJp = rec.output.startsWith("noto-sans-jp") || rec.output.startsWith("noto-serif-sc");
     assert.equal(inRanges(cp("あ"), ranges), isJp, `${rec.output} 假名归属`);
     assert.equal(inRanges(cp("ア"), ranges), isJp, `${rec.output} 片假名归属`);
   }

@@ -19,6 +19,7 @@
 ### Improved
 
 - API 连接设置拓宽为工作台，文本、图像、视频与语音统一分类导航、供应商卡片、凭证分区及独立模型列表；深浅主题与窄屏布局同步调整。（[设计](docs/designs/2026-10-05-model-connections-ui.md)）
+- 字体统一与展示字族：Inter / EB Garamond 补齐 500 / 600 真实字重，不再合成粗体；中日文界面字体改用子集化 Noto Sans SC / JP；新增展示字族 `--font-display`，只用于页面级标题、字标与创作首页品牌面，控件统一 `font: inherit`；字体产物由 `scripts/fonts/manifest.json` 驱动、`pnpm fonts:build` 生成，`designSystemDiscipline` 新增 `raw-font-family` 守卫（基线 0）并加 `fontManifest.test.ts` 校验产物与清单一致。（[设计](docs/designs/2026-10-05-字体统一与展示字族.md)）
 
 ### Fixed
 

@@ -12,11 +12,13 @@ vi.mock("next/link", () => ({
     href,
     children,
     title,
+    className,
   }: {
     href: string;
     children: React.ReactNode;
     title?: string;
-  }) => React.createElement("a", { href, title }, children),
+    className?: string;
+  }) => React.createElement("a", { href, title, className }, children),
 }));
 
 /* T-E06-F02-032 集成：Shell 默认中央接线 CreationWorkspace + Composer + Shelf；
@@ -42,6 +44,7 @@ describe("CreationHomeShell default workspace wiring (T-E06-F02-032)", () => {
     expect(html).toContain('data-workspace-view="empty"');
     expect(html).toContain('class="creation-hero"');
     expect(html).toContain('class="creation-hero-title"');
+    expect(html).toContain('class="rail-brand-name font-display"');
     expect(html).toContain("Turn stories into moving pictures.");
     expect(html).toContain('data-composer="true"');
     // 2026-09-25 货架重设计：只剩已有项目卡片，没有私人卡，也没有草稿保留提示。

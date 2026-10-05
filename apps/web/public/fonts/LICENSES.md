@@ -65,7 +65,7 @@
 
 | 文件 | 字重 | 子集 |
 | --- | --- | --- |
-| `noto-serif-sc-regular.woff2` | 400 | sc-common + dictionary + cjk-punct |
+| `noto-serif-sc-regular.woff2` | 400 | sc-common + jp-common + dictionary + cjk-punct |
 
 ## JetBrains Mono
 

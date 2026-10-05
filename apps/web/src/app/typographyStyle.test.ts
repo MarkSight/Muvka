@@ -15,7 +15,7 @@ import { describe, expect, it } from "vitest";
 const css = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
 const manifest = JSON.parse(
   readFileSync(new URL("../../../../scripts/fonts/manifest.json", import.meta.url), "utf8"),
-) as { fonts: { output: string }[] };
+) as { fonts: { output: string; unicodeRange: string }[] };
 
 const fontFaces = css.match(/(?:\/\*[^*]*\*\/\s*)?@font-face\s*\{[^}]*\}/g) ?? [];
 const token = (name: string) => css.match(new RegExp(`${name}:\s*([^;]+);`))?.[1] ?? "";
@@ -103,6 +103,15 @@ describe("font pipeline wiring", () => {
         fontFaces.some((face) => face.includes(`/fonts/${output}"`)),
         output,
       ).toBe(true);
+    }
+  });
+
+  it("keeps each @font-face unicode-range identical to its manifest record", () => {
+    const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
+    for (const { output, unicodeRange } of manifest.fonts) {
+      const face = fontFaces.find((item) => item.includes(`/fonts/${output}"`)) ?? "";
+      const range = face.match(/unicode-range:\s*([^;]+);/)?.[1] ?? "";
+      expect(normalize(range), output).toBe(normalize(unicodeRange));
     }
   });
 });
