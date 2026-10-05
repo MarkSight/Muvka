@@ -3,7 +3,9 @@
  * 规则不自相矛盾，且专有场景（漫画剧/游戏推广/商品推广）的关键约束仍在文本里。
  *
  * 断言对象是 `packages/skills/dist/library`（`pnpm build` 中 copy-skill-library 的产物），
- * 先构建再跑，否则读到的是上一次构建的旧文本。
+ * 先构建再跑，否则读到的是上一次构建的旧文本；构建与本测试并发时会读到被删中的目录（ENOENT）。
+ * 这个先后顺序由 turbo.json 的 `@markartland/skills#test` dependsOn `build` 保证，
+ * 守护测试在 scripts/turbo-task-graph.test.mjs。
  * 来源：C-03（docs/backlogs/2026-09-06-unified-creation/integration-state.md）。
  */
 import { resolve } from "node:path";

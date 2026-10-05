@@ -19,6 +19,9 @@
     "test": {
       "dependsOn": ["^build"]
     },
+    "@markartland/skills#test": {
+      "dependsOn": ["^build", "build"]
+    },
     "dev": {
       "cache": false,
       "passThroughEnv": ["MARKARTLAND_*", "NEXT_PUBLIC_MARKARTLAND_*"],

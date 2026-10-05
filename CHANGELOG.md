@@ -23,6 +23,7 @@
 
 ### Fixed
 
+- 修复 `TURBO_FORCE=true pnpm validate` 偶发 `@markartland/skills:test` 读 `dist/library` 报 ENOENT 的问题：skills 测试改为在本包构建完成后才运行，不再与 dist 重建并发。（[复盘](docs/fixlog/2026-10-05-skills-test-dist-race.md)）
 - 修复设置页内置 OpenAI 兼容连接（LM Studio 等）对「拉取模型」发现的模型点「设为默认」必然报 `model_not_available` 的问题；保存校验与目录、生成链统一为 in-service 口径，逐模型开关停用的名字仍会被拒绝。（[复盘](docs/fixlog/2026-10-05-model-default-discovered-models.md)）
 - 修复生成设置里 ComfyUI 图像三个清晰度档位下方重复显示同一句「768P 生成 + 超分」实现细节的问题；档位下不再渲染该说明，视频档位说明保留。（反馈）
 - 修复自定义模型连接删除成功后误报「存在引用」且卡片未刷新；实际引用提供处理链接，其他删除错误显示重试提示。（[复盘](docs/fixlog/2026-10-05-personal-model-delete.md)）
