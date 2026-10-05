@@ -63,7 +63,7 @@ export function TrackModeSelector({
         {(["full", "fast"] as const).map((mode) => (
           <label
             key={mode}
-            className={`flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2 py-1 text-xs ${current === mode ? "border-accent bg-accent-soft text-fg-heading" : "border-line text-fg-subtle hover:text-fg"}`}
+            className={`flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2 py-1 text-12 ${current === mode ? "border-accent bg-accent-soft text-fg-heading" : "border-line text-fg-subtle hover:text-fg"}`}
           >
             <input
               type="radio"

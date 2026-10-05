@@ -50,7 +50,7 @@ export function LipsyncEntry({
     return null;
   return (
     <section className="space-y-2" data-testid="lipsync-entry">
-      <h3 className="text-xs font-medium text-fg-muted">{t.lipsync}</h3>
+      <h3 className="text-12 font-medium text-fg-muted">{t.lipsync}</h3>
       <div className="flex gap-2">
         <select
           className="input min-w-0 flex-1"

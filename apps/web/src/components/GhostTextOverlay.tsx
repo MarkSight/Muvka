@@ -71,7 +71,7 @@ export function GhostTextOverlay({
   return (
     <output
       aria-label={ariaLabel ?? t.rewriteHistory}
-      className="pointer-events-none absolute whitespace-pre-wrap text-zinc-500"
+      className="pointer-events-none absolute whitespace-pre-wrap text-fg-subtle"
       style={{ left: anchorRect.left, top }}
     >
       {suggestionText}

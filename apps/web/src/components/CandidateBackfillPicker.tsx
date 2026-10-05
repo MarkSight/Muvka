@@ -50,10 +50,10 @@ export function CandidateBackfillPicker({
   );
   return (
     <section className="space-y-2" data-testid="candidate-backfill-picker">
-      <h3 className="text-xs font-medium text-fg-muted">{t.backfillCandidate}</h3>
-      <p className="text-xs text-fg-subtle">{t.backfillNoCompute}</p>
+      <h3 className="text-12 font-medium text-fg-muted">{t.backfillCandidate}</h3>
+      <p className="text-12 text-fg-subtle">{t.backfillNoCompute}</p>
       {available.length === 0 ? (
-        <p className="text-xs text-fg-subtle">{t.empty}</p>
+        <p className="text-12 text-fg-subtle">{t.empty}</p>
       ) : (
         available.map((candidate) => (
           <button

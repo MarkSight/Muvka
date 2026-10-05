@@ -139,14 +139,14 @@ export function ClassifiedConnections() {
     return (
       <div className="space-y-3">
         <div className="h-9 w-64 animate-pulse rounded-lg bg-surface/60" />
-        <div className="h-24 animate-pulse rounded-xl border border-edge bg-surface/40" />
+        <div className="h-24 animate-pulse rounded-xl border border-line bg-surface/40" />
       </div>
     );
   }
   if (query.isError) {
     return (
       <div className="space-y-2">
-        <p className="text-sm text-status-danger-fg">{t.connectionsLoadFailed}</p>
+        <p className="text-13 text-status-danger-fg">{t.connectionsLoadFailed}</p>
         <button type="button" className="btn-ghost" onClick={() => void query.refetch()}>
           {t.connectionsRetry}
         </button>
@@ -157,10 +157,10 @@ export function ClassifiedConnections() {
   return (
     <div className="connections-workspace space-y-6">
       <header className="space-y-2 pr-8">
-        <h2 className="text-18 font-semibold tracking-tight text-white">
+        <h2 className="text-18 font-medium tracking-tight text-fg-heading">
           {commerceText(locale, "apiConnections")}
         </h2>
-        <p className="text-sm leading-relaxed text-fg-muted">{t.connectionsScopeHint}</p>
+        <p className="text-14 leading-relaxed text-fg-muted">{t.connectionsScopeHint}</p>
       </header>
 
       {/* 四个等权类别页签；计数挂在页签名后面（D-001）。 */}
@@ -179,9 +179,9 @@ export function ClassifiedConnections() {
               role="tab"
               aria-selected={active}
               tabIndex={active ? 0 : -1}
-              className={`flex min-w-0 items-center justify-center gap-2 rounded-lg px-2 py-3 text-sm transition-colors ${
+              className={`flex min-w-0 items-center justify-center gap-2 rounded-lg px-2 py-3 text-13 transition-colors ${
                 active
-                  ? "bg-panel font-semibold text-accent-fg"
+                  ? "bg-panel font-medium text-accent-fg"
                   : "text-fg-muted hover:bg-hover hover:text-fg"
               }`}
               onClick={() => setKind(entry)}
@@ -218,13 +218,13 @@ export function ClassifiedConnections() {
           );
         })}
       </div>
-      {kind === "tts" && <p className="text-xs text-zinc-500">{t.connectionsTabHint}</p>}
+      {kind === "tts" && <p className="text-12 text-fg-subtle">{t.connectionsTabHint}</p>}
 
       <div className="connection-toolbar flex flex-wrap items-center gap-3">
         <label className="connection-search flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-panel px-3">
           <Search size={16} className="shrink-0 text-fg-subtle" aria-hidden="true" />
           <input
-            className="min-w-0 w-full bg-transparent py-2.5 text-sm text-fg outline-none"
+            className="min-w-0 w-full bg-transparent py-2.5 text-13 text-fg outline-none"
             aria-label={t.connectionsSearchPlaceholder}
             placeholder={t.connectionsSearchPlaceholder}
             value={search}
@@ -241,14 +241,14 @@ export function ClassifiedConnections() {
           <option value="configured">{t.connectionsFilterConfigured}</option>
           <option value="enabled">{t.connectionsFilterEnabled}</option>
         </select>
-        <button type="button" className="btn" onClick={() => setAdding(true)}>
+        <button type="button" className="btn btn-secondary" onClick={() => setAdding(true)}>
           <Plus size={15} aria-hidden="true" />
           {t.connectionsAdd}
         </button>
       </div>
 
       {visible.length === 0 && (
-        <p className="rounded-xl border border-dashed border-line px-3 py-6 text-center text-sm text-zinc-500">
+        <p className="rounded-xl border border-dashed border-line px-3 py-6 text-center text-13 text-fg-subtle">
           {filtered ? t.connectionsSearchEmpty : t.connectionsEmptyKind}
         </p>
       )}
@@ -301,7 +301,7 @@ export function ClassifiedConnections() {
           <div
             key={adviceToast.key}
             role="alert"
-            className="validation-toast pointer-events-auto max-w-sm space-y-1.5 rounded-xl border border-status-warning-border bg-status-warning-soft px-4 py-3 text-xs text-status-warning-fg shadow-menu"
+            className="validation-toast pointer-events-auto max-w-sm space-y-1.5 rounded-xl border border-status-warning-border bg-status-warning-soft px-4 py-3 text-12 text-status-warning-fg shadow-menu"
           >
             {adviceToast.advice.map((advice) => (
               <p key={`${advice.key}-${advice.reason}`}>
@@ -488,8 +488,8 @@ function ConnectionCardRow({
           onClick={onToggle}
           aria-expanded={expanded}
         >
-          <span className="block truncate text-sm font-semibold text-white">{card.name}</span>
-          <span className="mt-1 block truncate text-xs text-fg-subtle">
+          <span className="block truncate text-14 font-medium text-fg-heading">{card.name}</span>
+          <span className="mt-1 block truncate text-12 text-fg-subtle">
             {transportLabel(card.transport, (key) => t[key as keyof typeof t])}
           </span>
         </button>
@@ -611,22 +611,22 @@ function ConnectionCardRow({
                   从 未测试 挪走。它探测已保存的版本，所以未保存的改动会带理由地拦住它，
                   而不是给出一个过期的结论。 */}
             {!card.configured && card.inputs.length === 0 && card.origin === "personal" && (
-              <p className="rounded-lg border border-dashed border-line px-3 py-2 text-xs text-zinc-500">
+              <p className="rounded-lg border border-dashed border-line px-3 py-2 text-12 text-fg-subtle">
                 {t.connectionsStatusNotConfigured}
               </p>
             )}
             {credentialsDirty && (
-              <p className="text-xs text-status-warning-fg">{t.connectionsSaveFirst}</p>
+              <p className="text-12 text-status-warning-fg">{t.connectionsSaveFirst}</p>
             )}
 
             {test.data && (
               <p
-                className={`rounded-lg border px-2.5 py-1.5 text-xs ${
+                className={`rounded-lg border px-2.5 py-1.5 text-12 ${
                   test.data.status.state === "connected"
                     ? "border-status-success-border bg-status-success-soft text-status-success-fg"
                     : test.data.status.state === "disconnected"
                       ? "border-status-danger-border bg-status-danger-soft text-status-danger-fg"
-                      : "border-line text-zinc-500"
+                      : "border-line text-fg-subtle"
                 }`}
               >
                 {test.data.status.state === "connected"
@@ -637,7 +637,7 @@ function ConnectionCardRow({
               </p>
             )}
             {test.isError && (
-              <p className="rounded-lg border border-status-danger-border bg-status-danger-soft px-2.5 py-1.5 text-xs text-status-danger-fg">
+              <p className="rounded-lg border border-status-danger-border bg-status-danger-soft px-2.5 py-1.5 text-12 text-status-danger-fg">
                 {t.connectionsTestFailed}
                 {test.error instanceof Error && test.error.message
                   ? ` · ${test.error.message}`
@@ -646,7 +646,7 @@ function ConnectionCardRow({
             )}
 
             {card.capabilities.length > 1 && (
-              <p className="text-xs text-zinc-500">
+              <p className="text-12 text-fg-subtle">
                 {t.connectionsCapabilities}:{" "}
                 {card.capabilities.map((entry) => t[`connectionKind_${entry}`]).join("、")}
               </p>
@@ -660,7 +660,7 @@ function ConnectionCardRow({
                   <PersonalConnectionModels card={card} kind={kind} />
                 ) : (
                   <>
-                    <h4 className="text-sm font-semibold text-fg">{t.connectionsStepModels}</h4>
+                    <h4 className="text-14 font-medium text-fg">{t.connectionsStepModels}</h4>
                     <ConnectionModels
                       providerId={card.id}
                       supportedKinds={card.capabilities}
@@ -677,17 +677,17 @@ function ConnectionCardRow({
             {(save.isError || remove.isError) && (
               <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
                 {save.isError && (
-                  <p className="text-xs text-status-danger-fg">{t.connectionsSaveKeepDraft}</p>
+                  <p className="text-12 text-status-danger-fg">{t.connectionsSaveKeepDraft}</p>
                 )}
                 {remove.isError && (
-                  <div className="space-y-1 text-xs text-status-warning-fg">
+                  <div className="space-y-1 text-12 text-status-warning-fg">
                     <span>
                       {blockedBy.length > 0
                         ? t.connectionsDeleteBlocked
                         : t.connectionsDeleteFailed}
                     </span>
                     {blockedBy.length > 0 && (
-                      <ul className="list-disc space-y-0.5 pl-4 text-zinc-400">
+                      <ul className="list-disc space-y-0.5 pl-4 text-fg-muted">
                         {blockedBy.map((ref) => (
                           <li key={`${ref.kind}-${ref.id}`}>
                             {ref.href ? (
@@ -821,13 +821,13 @@ function ConnectionCredentialsForm({
 
   return (
     <div className="connection-credentials space-y-4">
-      <h4 className="text-sm font-semibold text-fg">{t.connectionsStepDetails}</h4>
+      <h4 className="text-14 font-medium text-fg">{t.connectionsStepDetails}</h4>
       {/* 两列网格，面板因此是自上而下读的，而不是五条通栏行叠起来；长 URL 单独占一整行。 */}
       <div className="grid gap-4">
         {editableInputs.map((input) => {
           return (
             <label key={input.key} className="block min-w-0 space-y-2">
-              <span className="text-xs font-medium text-fg-muted">
+              <span className="text-12 font-medium text-fg-muted">
                 {inputLabel(input.key, input.label)}
               </span>
               <input
@@ -874,10 +874,10 @@ function ConnectionCredentialsForm({
         </button>
         {trailing}
         {save.isSuccess && (
-          <output className="text-xs text-status-success-fg">{t.connectionsSaved}</output>
+          <output className="text-12 text-status-success-fg">{t.connectionsSaved}</output>
         )}
         {save.isError && (
-          <span className="text-xs text-status-danger-fg">{t.connectionsCredentialsFailed}</span>
+          <span className="text-12 text-status-danger-fg">{t.connectionsCredentialsFailed}</span>
         )}
       </div>
     </div>
@@ -1021,17 +1021,17 @@ function AddConnectionDrawer({
       <dialog
         open
         aria-label={t.connectionsDrawerTitle}
-        className="panel relative z-10 m-0 flex max-h-[90vh] w-full max-w-md flex-col overflow-y-auto p-4 text-zinc-200 shadow-modal"
+        className="panel relative z-10 m-0 flex max-h-[90vh] w-full max-w-md flex-col overflow-y-auto p-4 text-fg shadow-modal"
         onCancel={(event) => {
           event.preventDefault();
           void requestClose();
         }}
       >
-        <h3 className="mb-3 text-sm font-medium text-white">{t.connectionsDrawerTitle}</h3>
+        <h3 className="mb-3 text-14 font-medium text-fg-heading">{t.connectionsDrawerTitle}</h3>
 
         <div className="space-y-3">
           <label className="block space-y-1">
-            <span className="text-xs text-zinc-500">{t.connectionsDisplayName}</span>
+            <span className="text-12 text-fg-subtle">{t.connectionsDisplayName}</span>
             <input
               className="input w-full"
               autoComplete="off"
@@ -1041,7 +1041,7 @@ function AddConnectionDrawer({
           </label>
 
           <label className="block space-y-1">
-            <span className="text-xs text-zinc-500">{t.connectionsProtocol}</span>
+            <span className="text-12 text-fg-subtle">{t.connectionsProtocol}</span>
             <select
               className="input w-full"
               value={draft.transport}
@@ -1064,7 +1064,7 @@ function AddConnectionDrawer({
               （并接受校验）。 */}
           {declaredInputs.map((input) => (
             <label key={input.key} className="block space-y-1">
-              <span className="text-xs text-zinc-500">
+              <span className="text-12 text-fg-subtle">
                 {input.key === "baseUrl" ? t.connectionsBaseUrl : t.connectionsApiKey}
               </span>
               <input
@@ -1095,7 +1095,7 @@ function AddConnectionDrawer({
           {/* 每个模型一个单行输入框，添加模型 在分节右上角追加空行；空行保存时丢弃。 */}
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-zinc-500">{t.connectionsStepModels}</span>
+              <span className="text-12 text-fg-subtle">{t.connectionsStepModels}</span>
               <button
                 type="button"
                 className="btn-ghost btn-xs"
@@ -1110,7 +1110,7 @@ function AddConnectionDrawer({
             {modelRows.map((row) => (
               <input
                 key={row.id}
-                className="input w-full font-mono text-xs"
+                className="input w-full font-mono text-12"
                 aria-label={t.connectionsManualModel}
                 placeholder={t.connectionsModelInputPlaceholder}
                 autoComplete="off"
@@ -1126,7 +1126,7 @@ function AddConnectionDrawer({
             ))}
           </div>
 
-          {error && <p className="text-xs text-status-danger-fg">{error}</p>}
+          {error && <p className="text-12 text-status-danger-fg">{error}</p>}
 
           <div className="flex items-center justify-end gap-2 border-t border-line pt-3">
             <button type="button" className="btn-ghost" onClick={() => void requestClose()}>
@@ -1184,7 +1184,7 @@ function AddConnectionDrawer({
           <p
             key={toast.key}
             role="alert"
-            className="validation-toast max-w-sm rounded-xl border border-status-danger-border bg-status-destructive px-4 py-3 text-sm text-white shadow-menu"
+            className="validation-toast max-w-sm rounded-xl border border-status-danger-border bg-status-destructive px-4 py-3 text-13 text-destructive-fg shadow-menu"
           >
             {toast.message}
           </p>

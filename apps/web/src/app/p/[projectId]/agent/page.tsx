@@ -20,6 +20,7 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { formatRecordTime } from "@/components/TaskMetadata";
 import { AgentConversation, type AgentConversationApi } from "@/components/agent/AgentConversation";
 import { useAgentConversations } from "@/components/agent/useAgentConversations";
+import { PageToolbar } from "@/components/shell/PageToolbar";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { scenarioDisplayDescription, scenarioDisplayName } from "@/lib/scenarios/display";
@@ -39,6 +40,9 @@ interface ProjectInfo {
 
 type OverviewCounts = Record<OverviewCountKey, number>;
 
+/** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，用负外边距抵掉。 */
+const PAGE_TOOLBAR_BLEED = "-mx-3 -mt-3 sm:-mx-6 sm:-mt-6";
+
 /**
  * 场景级 Agent 控制台整页（与 stage 侧面板 `AgentChatPanel` 不同，不挂在某一阶段上）。
  *
@@ -46,6 +50,7 @@ type OverviewCounts = Record<OverviewCountKey, number>;
  * 会话对象在 `onReady` 时落到 `chat`，rail 里的快捷动作在流进行中禁用。
  */
 export default function AgentPage() {
+  const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const searchParams = useSearchParams();
   const [chat, setChat] = useState<AgentConversationApi | null>(null);
@@ -76,16 +81,19 @@ export default function AgentPage() {
   }, [agentConversations.selectedSessionId, searchParams, sessionParam]);
 
   return (
-    <div className="flex h-[calc(100vh-3rem)] gap-4">
-      <section className="panel flex min-w-0 flex-1 flex-col overflow-hidden">
-        <AgentConversation
-          projectId={projectId}
-          context={{ stage: "agent" }}
-          sessionId={agentConversations.activeSessionId}
-          onReady={setChat}
-        />
-      </section>
-      <ConsoleRail projectId={projectId} chat={chat} agentConversations={agentConversations} />
+    <div className="flex h-[calc(100vh-3rem)] flex-col">
+      <PageToolbar title={t.agent} className={`shrink-0 ${PAGE_TOOLBAR_BLEED}`} />
+      <div className="mt-3 flex min-h-0 flex-1 gap-4">
+        <section className="panel flex min-w-0 flex-1 flex-col overflow-hidden">
+          <AgentConversation
+            projectId={projectId}
+            context={{ stage: "agent" }}
+            sessionId={agentConversations.activeSessionId}
+            onReady={setChat}
+          />
+        </section>
+        <ConsoleRail projectId={projectId} chat={chat} agentConversations={agentConversations} />
+      </div>
     </div>
   );
 }
@@ -139,7 +147,7 @@ function ConsoleRail({
     <aside className="w-72 shrink-0 space-y-4 overflow-y-auto">
       <div className="panel space-y-2 p-3">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-10 uppercase tracking-wide text-zinc-500">{t.conversationHistory}</p>
+          <p className="text-10 uppercase tracking-wide text-fg-subtle">{t.conversationHistory}</p>
           <button
             type="button"
             className="btn-ghost p-1.5"
@@ -161,16 +169,16 @@ function ConsoleRail({
               <div key={conversation.id} className="flex items-center gap-1">
                 <button
                   type="button"
-                  className={`min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
+                  className={`min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left text-12 transition-colors ${
                     selected
                       ? "bg-accent-soft text-accent-fg"
-                      : "text-zinc-400 hover:bg-hover-panel hover:text-zinc-200"
+                      : "text-fg-muted hover:bg-hover-panel hover:text-fg"
                   }`}
                   title={conversation.title}
                   onClick={() => selectSession(conversation.id)}
                 >
                   <span className="block truncate">{conversation.title}</span>
-                  <span className="block text-10 text-zinc-500">
+                  <span className="block text-10 text-fg-subtle">
                     {formatRecordTime(
                       // 没有消息时间（如空会话）就退回记录更新时间
                       conversation.lastMessageAt || conversation.updatedAt,
@@ -181,7 +189,7 @@ function ConsoleRail({
                 </button>
                 <button
                   type="button"
-                  className="btn-ghost p-1 text-zinc-500 hover:text-status-danger-fg"
+                  className="btn-ghost p-1 text-fg-subtle hover:text-status-danger-fg"
                   title={t.deleteConversation}
                   aria-label={t.deleteConversation}
                   disabled={deleteConversation.isPending}
@@ -205,7 +213,7 @@ function ConsoleRail({
           {conversations.data?.hasMore && (
             <button
               type="button"
-              className="btn-ghost w-full justify-center text-xs"
+              className="btn-ghost w-full justify-center text-12"
               onClick={agentConversations.loadMore}
             >
               {/* 历史分页：首屏只取 5 条，点一次多取 5 条 */}
@@ -216,17 +224,17 @@ function ConsoleRail({
       </div>
 
       <div className="panel space-y-1 p-3">
-        <span className="text-10 uppercase tracking-wide text-zinc-500">{t.scenarioLabel}</span>
-        <p className="text-sm font-medium text-white">
+        <span className="text-10 uppercase tracking-wide text-fg-subtle">{t.scenarioLabel}</span>
+        <p className="text-14 font-medium text-fg-heading">
           {scenarioDisplayName(scenario, t as Record<string, string>)}
         </p>
-        <p className="text-xs text-zinc-400">
+        <p className="text-12 text-fg-muted">
           {scenarioDisplayDescription(scenario, t as Record<string, string>)}
         </p>
       </div>
 
       <div className="panel space-y-2 p-3">
-        <p className="text-10 uppercase tracking-wide text-zinc-500">{t.roadmap}</p>
+        <p className="text-10 uppercase tracking-wide text-fg-subtle">{t.roadmap}</p>
         <div className="space-y-0.5">
           {scenario.stages
             // 不列 agent（就是本页）与 skills（没有 countKey，在进度列表里只能显示灰点）
@@ -239,21 +247,21 @@ function ConsoleRail({
                 <Link
                   key={stage.id}
                   href={`${base}/${stage.id}`}
-                  className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-zinc-400 transition-colors hover:bg-hover-panel hover:text-zinc-200"
+                  className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-14 text-fg-muted transition-colors hover:bg-hover-panel hover:text-fg"
                 >
                   <span
                     className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                       started === null
-                        ? "bg-zinc-700"
+                        ? "bg-line"
                         : started
                           ? "bg-status-success"
-                          : "bg-zinc-600"
+                          : "bg-line-strong"
                     }`}
                   />
                   <Icon size={14} />
                   <span className="flex-1 truncate">{t[stage.labelKey as keyof typeof t]}</span>
                   {stage.countKey && counts ? (
-                    <span className="text-10 text-zinc-500">{counts[stage.countKey]}</span>
+                    <span className="text-10 text-fg-subtle">{counts[stage.countKey]}</span>
                   ) : null}
                 </Link>
               );
@@ -262,14 +270,14 @@ function ConsoleRail({
       </div>
 
       <div className="panel space-y-2 p-3">
-        <p className="text-10 uppercase tracking-wide text-zinc-500">{t.quickActions}</p>
+        <p className="text-10 uppercase tracking-wide text-fg-subtle">{t.quickActions}</p>
         <div className="space-y-1.5">
           {quickActions.map((action) => (
             <button
               key={action.label}
               type="button"
               disabled={!chat || chat.isStreaming}
-              className="btn-ghost w-full justify-start text-left text-xs disabled:opacity-50"
+              className="btn-ghost w-full justify-start text-left text-12 disabled:opacity-50"
               onClick={() => chat?.ask(action.prompt)}
             >
               <Sparkles size={13} />

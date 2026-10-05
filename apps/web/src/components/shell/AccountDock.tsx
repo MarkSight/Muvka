@@ -90,7 +90,7 @@ export function AccountDock({ projectId }: { projectId?: string }) {
   if (isError || !user) {
     // 与菜单里的角色行同一对比度档位：zinc-500 在浅色主题 3.0:1、深色 3.65:1，都不够 AA；
     // zinc-400 在两种主题下都过 4.5:1。
-    return <div className="px-2 text-xs text-fg-muted">{t.notSignedIn}</div>;
+    return <div className="px-2 text-12 text-fg-muted">{t.notSignedIn}</div>;
   }
 
   const initials = user.name?.slice(0, 2) ?? "??";
@@ -101,7 +101,7 @@ export function AccountDock({ projectId }: { projectId?: string }) {
         <button
           ref={triggerRef}
           type="button"
-          className="flex w-full items-center gap-2 rounded-full px-2 py-1.5 text-sm text-fg-muted hover:bg-hover-on-panel hover:text-fg-heading"
+          className="flex w-full items-center gap-2 rounded-full px-2 py-1.5 text-13 text-fg-muted hover:bg-hover-on-panel hover:text-fg-heading"
           onClick={() => setMenuOpen(!menuOpen)}
           aria-expanded={menuOpen}
           // D-013：触发器打开的是账户菜单浮层，标 `aria-haspopup="menu"` 让辅助技术与首页 e2e 的
@@ -109,7 +109,7 @@ export function AccountDock({ projectId }: { projectId?: string }) {
           aria-haspopup="menu"
           aria-label={t.account}
         >
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-chip text-xs font-medium text-fg-muted">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-chip text-12 font-medium text-fg-muted">
             {initials}
           </span>
           <span className="flex-1 truncate text-left" data-rail-collapsible>
@@ -139,9 +139,9 @@ export function AccountDock({ projectId }: { projectId?: string }) {
           >
             {/* 用户信息头 */}
             <div className="border-b border-line px-3 py-2">
-              <p className="text-sm font-medium text-fg-heading">{user.name}</p>
+              <p className="text-13 font-medium text-fg-heading">{user.name}</p>
               {/* zinc-500 只有 3.65:1；换 zinc-400，两种主题下都过 4.5:1。 */}
-              <p className="text-xs text-fg-muted">
+              <p className="text-12 text-fg-subtle">
                 {user.role === "admin" ? t.admin : t.member}
                 {user.preview ? ` (${t.previewMode})` : ""}
               </p>
@@ -157,7 +157,7 @@ export function AccountDock({ projectId }: { projectId?: string }) {
             <div role="menu" aria-label={t.accountMenu}>
               <button
                 type="button"
-                className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-fg-muted hover:bg-hover-on-panel hover:text-fg-heading"
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-13 text-fg-muted hover:bg-hover-on-panel hover:text-fg-heading"
                 role="menuitem"
                 onClick={() => {
                   setSettingsOpen(true);
@@ -170,7 +170,7 @@ export function AccountDock({ projectId }: { projectId?: string }) {
 
               <button
                 type="button"
-                className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-status-danger-fg hover:bg-status-danger-soft"
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-13 text-status-danger-fg hover:bg-status-danger-soft"
                 role="menuitem"
                 onClick={handleLogout}
               >

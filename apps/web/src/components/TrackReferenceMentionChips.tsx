@@ -113,7 +113,7 @@ export function TrackReferenceMentionChips({
         return (
           <span
             key={`${ref.sourceKind}:${ref.sourceId}:${ref.role}:${ref.order}`}
-            className="chip rounded-keycap bg-zinc-800/80 text-zinc-400"
+            className="chip rounded-keycap bg-chip text-fg-muted"
             title={title}
           >
             {role}{" "}

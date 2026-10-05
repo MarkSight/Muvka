@@ -71,11 +71,11 @@
 
   /* Tier-3 随主题变化的例外：状态文字色与 soft 底的透明度系数 */
   --mal-soft-alpha: 0.14;
-  --mal-status-running-fg: 240 138 69;
-  --mal-status-awaiting-fg: 47 211 196;
-  --mal-status-success-fg: 76 199 122;
-  --mal-status-warning-fg: 243 161 21;
-  --mal-status-danger-fg: 248 113 113;
+  --mal-status-running-fg: 236 162 102;
+  --mal-status-awaiting-fg: 92 202 187;
+  --mal-status-success-fg: 99 185 138;
+  --mal-status-warning-fg: 227 181 90;
+  --mal-status-danger-fg: 232 128 124;
 
   /* Tier-3 随主题变化的例外（§2.6 分类色） */
   --mal-kind-video: 139 156 255;
@@ -137,11 +137,14 @@
 
   /* Tier-3 随主题变化的例外：状态文字色与 soft 底的透明度系数 */
   --mal-soft-alpha: 0.08;
-  --mal-status-running-fg: 184 82 15;
-  --mal-status-awaiting-fg: 11 114 107;
-  --mal-status-success-fg: 30 126 69;
-  --mal-status-warning-fg: 154 91 0;
-  --mal-status-danger-fg: 200 30 50;
+  --mal-status-running-fg: 154 90 30;
+  --mal-status-awaiting-fg: 28 122 110;
+  --mal-status-success-fg: 37 122 77;
+  --mal-status-warning-fg: 138 100 19;
+  --mal-status-danger-fg: 180 64 63;
+  /* 危险按钮底色按主题覆写（D-041 决定点 M）：Light 深一档让白字达到 AA 4.5:1，Dark 沿用 :root 的 214 90 90 */
+  --mal-status-destructive: 201 79 79;
+  --mal-status-destructive-hover: 178 66 66;
 
   /* Tier-3 随主题变化的例外（§2.6 分类色） */
   --mal-kind-video: 79 95 216;
@@ -168,11 +171,11 @@
 :root {
   /* Tier-3 §2.4 状态实色（不分主题）+ 由实色与两个 alpha 派生的 soft 底、border 描边。
      状态五态统一：queued 中性、running 橙、awaiting 青、success 绿、danger 红。 */
-  --mal-status-running: 234 107 23;
-  --mal-status-awaiting: 25 210 193;
-  --mal-status-success: 42 174 91;
-  --mal-status-warning: 243 161 21;
-  --mal-status-danger: 217 31 55;
+  --mal-status-running: 224 137 62;
+  --mal-status-awaiting: 60 184 168;
+  --mal-status-success: 62 156 106;
+  --mal-status-warning: 217 164 65;
+  --mal-status-danger: 214 90 90;
 
   --mal-status-border-alpha: 0.45;
   --mal-status-running-soft: rgb(var(--mal-status-running) / var(--mal-soft-alpha));
@@ -192,9 +195,9 @@
   --mal-status-queued-soft: var(--mal-chip);
 
   /* 危险操作确认按钮：固定实色，不由 -soft/-border 派生 */
-  --mal-status-destructive: 217 31 55;
+  --mal-status-destructive: 214 90 90;
   --mal-status-destructive-fg: 255 255 255;
-  --mal-status-destructive-hover: 184 24 45;
+  --mal-status-destructive-hover: 190 74 74;
 
   /* Tier-3 §2.5 媒体专用色（不分主题；overlay-modal 是例外，见上面的深/浅色块）。
      叠在画面上的角标、控制条、遮罩都用这一组：画面不随主题变，叠加层也不变。 */

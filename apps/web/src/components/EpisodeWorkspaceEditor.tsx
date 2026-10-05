@@ -169,7 +169,7 @@ export function EpisodeWorkspaceEditor({
         )
       }
       toolbar={
-        <span className="text-xs text-fg-subtle">v{workspace.data?.workspace?.version ?? 0}</span>
+        <span className="text-12 text-fg-subtle">v{workspace.data?.workspace?.version ?? 0}</span>
       }
     />
   );

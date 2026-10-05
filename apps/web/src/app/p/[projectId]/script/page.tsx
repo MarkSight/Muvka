@@ -22,6 +22,7 @@ import { ProductBriefPanel } from "@/components/ad/ProductBriefPanel";
 import { SellingPointsPanel } from "@/components/ad/SellingPointsPanel";
 import { BranchGraphEditor } from "@/components/branch/BranchGraphEditor";
 import { PromoPlanningFlow } from "@/components/promo/PromoPlanningFlow";
+import { PageToolbar } from "@/components/shell/PageToolbar";
 import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
@@ -53,7 +54,7 @@ export default function ScriptPage() {
   if (isGamePromo) {
     return (
       <div className="space-y-6">
-        <h1 className="text-lg font-semibold text-white">{t.script}</h1>
+        <PageToolbar title={t.script} className="-mx-3 -mt-3 sm:-mx-6 sm:-mt-6" />
         <PromoPlanningFlow projectId={projectId} />
       </div>
     );
@@ -108,7 +109,7 @@ export default function ScriptPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-lg font-semibold text-white">{t.script}</h1>
+      <PageToolbar title={t.script} className="-mx-3 -mt-3 sm:-mx-6 sm:-mt-6" />
       <WorkspaceTabs projectId={projectId} tabs={[...baseTabs, ...adTabs]} />
       <PromoPlanningFlow projectId={projectId} clipPlanOnly />
     </div>

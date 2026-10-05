@@ -204,7 +204,7 @@ export function GenerationBar({
   }
 
   return (
-    <div className="space-y-2 rounded-xl border border-line bg-panel p-3 text-xs">
+    <div className="space-y-2 rounded-xl border border-line bg-panel p-3 text-12">
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1">
           <span className="text-fg-subtle">{t.genBarAspect}</span>

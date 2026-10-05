@@ -83,7 +83,7 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
   return (
     <aside
       aria-label={t.queueTitle}
-      className="panel border-accent bg-accent-soft p-3 text-sm shadow-menu"
+      className="panel border-accent bg-accent-soft p-3 text-14 shadow-menu"
     >
       <div className="flex items-start justify-between gap-3">
         <p className="font-medium text-fg-heading">
@@ -91,7 +91,7 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
         </p>
         <button
           type="button"
-          className="-m-1 shrink-0 rounded-full p-1 text-lg leading-none text-fg-muted hover:bg-accent-soft hover:text-fg-heading"
+          className="-m-1 shrink-0 rounded-full p-1 text-18 leading-none text-fg-muted hover:bg-accent-soft hover:text-fg-heading"
           aria-label={t.resumeRecapDismiss}
           title={t.resumeRecapDismiss}
           onClick={dismiss}
@@ -108,7 +108,7 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
               className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-fg hover:bg-accent-soft hover:text-fg-heading"
             >
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-medium text-fg">
+                <span className="block truncate text-12 font-medium text-fg">
                   {taskDescription(t, task) ||
                     (t as Record<string, string>)[`taskType_${task.type}`] ||
                     task.type}
@@ -118,14 +118,14 @@ export function ResumeRecapBanner({ projectId }: { projectId: string }) {
                 </span>
               </span>
               <StateChip state={task.state} error={task.failureReason} />
-              <span className="shrink-0 text-xs text-accent-fg">{t.resumeRecapView}</span>
+              <span className="shrink-0 text-12 text-accent-fg">{t.resumeRecapView}</span>
             </Link>
           </li>
         ))}
       </ul>
 
       {recap.overflow > 0 && (
-        <p className="mt-2 text-xs text-fg-muted">
+        <p className="mt-2 text-12 text-fg-muted">
           {interpolate(t.resumeRecapOverflow, { count: recap.overflow })}
         </p>
       )}

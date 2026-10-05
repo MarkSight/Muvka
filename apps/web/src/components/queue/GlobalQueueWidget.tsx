@@ -200,7 +200,7 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
       {!expanded && !embedded ? (
         <button
           type="button"
-          className="panel flex items-center gap-2 rounded-full border border-line px-4 py-3 text-sm text-fg-heading shadow-menu"
+          className="panel flex items-center gap-2 rounded-full border border-line px-4 py-3 text-13 text-fg-heading shadow-menu"
           aria-expanded={false}
           aria-label={t.queueTitle}
           onClick={() => setExpanded(true)}
@@ -225,9 +225,9 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
           <div className="flex items-center justify-between gap-3 border-b border-line p-3">
             <div className="flex items-center gap-2">
               <ListTodo size={18} aria-hidden className="text-fg-muted" />
-              <h2 className="text-sm font-medium text-fg-heading">{t.queueTitle}</h2>
+              <h2 className="text-14 font-medium text-fg-heading">{t.queueTitle}</h2>
               {queue.activeCount > 0 && (
-                <span className="text-xs tabular-nums text-status-running-fg">
+                <span className="text-12 tabular-nums text-status-running-fg">
                   {queue.activeCount}
                 </span>
               )}
@@ -245,8 +245,8 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
           </div>
 
           <div className="space-y-3 p-3">
-            <p className="text-xs text-fg-subtle">{t.queueTabCloseHint}</p>
-            <p className="text-xs text-fg-subtle">{t.queueServiceRestartHint}</p>
+            <p className="text-12 text-fg-subtle">{t.queueTabCloseHint}</p>
+            <p className="text-12 text-fg-subtle">{t.queueServiceRestartHint}</p>
 
             <div className="flex gap-1" role="tablist" aria-label={t.queueTitle}>
               {FILTERS.map((nextFilter) => (
@@ -272,7 +272,7 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
 
             {filter === "failed" && failedTasks.length > 0 && (
               <div className="space-y-2 rounded-xl border border-line bg-panel/60 p-2">
-                <label className="flex items-center gap-2 text-xs text-fg-muted">
+                <label className="flex items-center gap-2 text-12 text-fg-muted">
                   <input
                     type="checkbox"
                     checked={allFailedSelected}
@@ -300,7 +300,7 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
                     )}
                     <button
                       type="button"
-                      className="btn btn-sm inline-flex items-center gap-1.5 text-status-danger-fg"
+                      className="btn btn-outline btn-sm inline-flex items-center gap-1.5 text-status-danger-fg"
                       disabled={retryBatch.isPending || deleteBatch.isPending}
                       onClick={() => {
                         void confirm({
@@ -327,7 +327,7 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
             )}
 
             {feedback && (
-              <output className="rounded-lg border border-line bg-panel px-2 py-1.5 text-xs text-fg-muted">
+              <output className="rounded-lg border border-line bg-panel px-2 py-1.5 text-12 text-fg-muted">
                 {feedback}
               </output>
             )}
@@ -337,7 +337,7 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
                 <div key={task.id} className="space-y-1">
                   {/* pendingAction 只认当前任务自己的 mutation，其他卡片不受影响 */}
                   {filter === "failed" && (
-                    <label className="flex items-center gap-2 px-1 text-xs text-fg-subtle">
+                    <label className="flex items-center gap-2 px-1 text-12 text-fg-subtle">
                       <input
                         type="checkbox"
                         checked={selected.has(task.id)}
@@ -374,7 +374,7 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
                 </div>
               ))}
               {visibleTasks.length === 0 && (
-                <p className="px-2 py-8 text-center text-xs text-fg-subtle">
+                <p className="px-2 py-8 text-center text-12 text-fg-subtle">
                   {emptyLabels[filter]}
                 </p>
               )}
@@ -421,7 +421,7 @@ function BatchRetryButton({
   return (
     <button
       type="button"
-      className="btn btn-sm inline-flex items-center gap-1.5"
+      className="btn btn-secondary btn-sm inline-flex items-center gap-1.5"
       disabled={disabled}
       onClick={() => void onConfirm(message)}
     >

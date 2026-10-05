@@ -1,6 +1,6 @@
 /**
  * 设计系统源码守卫（`docs/design-rules/DESIGN.md` §13.1）：扫描 `apps/web/src` 下所有
- * `.ts/.tsx/.css`，按十条禁用规则统计每个文件的违规数，与
+ * `.ts/.tsx/.css`，按十三条禁用规则统计每个文件的违规数，与
  * `apps/web/src/app/designSystemBaseline.json` 的基线比对。
  *
  * 为什么用源码文本断言：这些违规（Tailwind 原色类、字面量色值、非法圆角与字号、`transition-all`、
@@ -11,6 +11,10 @@
  * 基线来源：`apps/web/src/app/designSystemBaseline.json`，由本测试在 `UPDATE_DESIGN_BASELINE=1`
  * 时按「只能下调」重写；某个迁移任务把文件某规则的计数清零后，要同步下调基线。
  * 规则清单与豁免登记见规范 §13.1、§12。
+ *
+ * 2026-10-05 在原十条之外新增三条：`legacy-text-scale`（`text-xs/sm/base/lg`）、`legacy-alias`
+ * （`zinc-*` 与 `border-edge` 兼容名）、`raw-white`（`text-white`），来源是规范 §13.1 与 D-020/D-039。
+ * 它们的基线初值就是存量计数，由统一 UI 视觉规范改造 backlog 逐步迁移归零；归零前同样只降不升。
  *
  * 注释剥离：`stripComments` 是手写的小扫描器（不引新依赖），把行注释与块注释连正文一起换成空格，
  * 字符串与模板字面量里的内容不动；用空格而不是删除，是为了保住行号。只有处于「代码」状态时才把
@@ -387,6 +391,12 @@ const FORBIDDEN_TEXT_SCALE_RE = /\btext-(?:xl|[2-9]xl)\b/g;
 const TEXT_SIZE_CLASS_RE = /\btext-(?:\d+|xs|sm|base|lg)\b/;
 const FIXED_LEADING_RE = /\bleading-\[\d+px\]/;
 
+// 2026-10-05 新增三条（§13.1）：旧字号档、Tier-2 兼容别名、裸 text-white；存量由改造 backlog 归零。
+const LEGACY_TEXT_SCALE_RE = /\btext-(?:xs|sm|base|lg)\b/g;
+const LEGACY_ALIAS_RE =
+  /\b(?:text|bg|border|ring|divide|placeholder|outline)-zinc-\d+\b|\bborder-edge\b/g;
+const RAW_WHITE_RE = /\btext-white\b/g;
+
 const FONT_WEIGHT_CLASS_RE = /font-(?:bold|extrabold|black|light|thin|extralight)\b|font-\[/g;
 const FONT_WEIGHT_CSS_RE = /font-weight:\s*(700|800|900|bold|bolder|[1-3]00)\b/g;
 
@@ -467,7 +477,7 @@ const GRADIENT_STOP_RE = /\b(?:from|via|to)-[\w./[\]%-]+/g;
 const GRADIENT_CSS_RE = /(?:linear|radial|conic|repeating-linear|repeating-radial)-gradient\(/g;
 
 /**
- * 对一个已剥注释的文件跑全部十条规则，返回「规则 id → 命中列表」。
+ * 对一个已剥注释的文件跑全部十三条规则，返回「规则 id → 命中列表」。
  *
  * 豁免都在这里统一处理：整文件豁免直接丢弃该规则的全部命中；CSS 的选择器区间豁免只丢落在登记
  * 品牌规则声明块内的命中（豁免区间按规则缓存，同一文件的多次 add 不重复算）。
@@ -632,6 +642,25 @@ function detectRules(rel: string, stripped: string, isCss: boolean): Map<string,
     add("gradient", scanRegexPerLine(lines, GRADIENT_CSS_RE));
   }
 
+  // legacy-text-scale：CSS 里 `.markdown-view` / `.result-content` 块内的 Markdown 规则不计
+  // （复用上面 font-weight 同一套选择器上下文）；其余位置按字面命中计。
+  const legacyScaleHits = scanRegexPerLine(lines, LEGACY_TEXT_SCALE_RE);
+  if (isCss) {
+    const contexts = cssContexts(lines);
+    add(
+      "legacy-text-scale",
+      legacyScaleHits.filter(
+        (hit) => !/(\.markdown-view|\.result-content)/.test(contexts[hit.line - 1] ?? ""),
+      ),
+    );
+  } else {
+    add("legacy-text-scale", legacyScaleHits);
+  }
+
+  // legacy-alias 与 raw-white：纯字面命中，按文件计数，没有块级豁免。
+  add("legacy-alias", scanRegexPerLine(lines, LEGACY_ALIAS_RE));
+  add("raw-white", scanRegexPerLine(lines, RAW_WHITE_RE));
+
   return result;
 }
 
@@ -695,6 +724,14 @@ function serializeBaseline(counts: BaselineShape): string {
   return `${JSON.stringify(obj, null, 2)}\n`;
 }
 
+/**
+ * 一次性「首次建立基线」登记：新增规则第一次落基线时存量计数就是初值，没有旧值可比，
+ * 所以把规则 id 临时登记在这里，让 `UPDATE_DESIGN_BASELINE=1` 放行它的「上涨」。
+ * 建好基线后立刻清空这个集合——常态下它为空，十三条规则都只降不升；
+ * 2026-10-05 三条新规则已播种完毕，集合已清空。
+ */
+const SEEDING_RULE_IDS = new Set<string>();
+
 const scans = scanAll();
 const counts = currentCounts(scans);
 const baselineFileExisted = existsSync(BASELINE_PATH);
@@ -713,6 +750,7 @@ describe("design system discipline guard (docs/design-rules/DESIGN.md §13.1)", 
         for (const [file, rules] of Object.entries(counts)) {
           for (const [rule, count] of Object.entries(rules)) {
             const previous = baseline[file]?.[rule] ?? 0;
+            if (SEEDING_RULE_IDS.has(rule)) continue;
             if (count > previous) {
               increases.push(`${file} ${rule}: ${previous} -> ${count}`);
             }

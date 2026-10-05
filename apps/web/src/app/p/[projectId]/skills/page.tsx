@@ -24,6 +24,7 @@
  */
 
 import { useConfirm } from "@/components/ConfirmDialog";
+import { PageToolbar } from "@/components/shell/PageToolbar";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -94,6 +95,9 @@ interface SkillTreeNode {
   builtin?: boolean;
   children: SkillTreeNode[];
 }
+
+/** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，用负外边距抵掉。 */
+const PAGE_TOOLBAR_BLEED = "-mx-3 -mt-3 sm:-mx-6 sm:-mt-6";
 
 /**
  * 技能管理页面：持有技能列表与技能资源两份查询。
@@ -292,181 +296,190 @@ export default function SkillsPage() {
 
   return (
     <div className="space-y-4">
-      {(openFailed ||
-        toggle.isError ||
-        save.isError ||
-        saveResource.isError ||
-        deleteResource.isError ||
-        create.isError) && (
-        <p role="alert" className="text-sm text-status-danger-fg">
-          {openFailed ? t.skillOpenFailed : t.operationFailed}
-        </p>
-      )}
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="shrink-0 text-20 font-medium text-fg-heading">{t.skills}</h1>
-        <div className="flex min-w-0 flex-1 justify-end gap-2">
-          <input
-            className="input min-w-0 max-w-72 flex-1"
-            placeholder={t.searchSkills}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
-          <button type="button" className="btn shrink-0 whitespace-nowrap" onClick={openCreate}>
-            {t.newSkill}
-          </button>
-        </div>
-      </div>
-
-      {diagnostics.length > 0 && (
-        <div className="panel px-4 py-3 text-xs text-fg-muted">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-fg-heading">{t.skillDiagnostics}</span>
-            <span className="chip bg-status-warning-soft text-status-warning-fg">
-              {diagnostics.filter((diagnostic) => diagnostic.severity === "warning").length}{" "}
-              {t.warningsCount}
-            </span>
-            <span className="chip bg-status-danger-soft text-status-danger-fg">
-              {diagnostics.filter((diagnostic) => diagnostic.severity === "error").length}{" "}
-              {t.errorsCount}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {creating && (
-        <div className="panel space-y-2 p-3">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-fg-heading">{t.newSkill}</span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                className="btn"
-                disabled={save.isPending || create.isPending}
-                onClick={() => create.mutate()}
-              >
-                {t.save}
-              </button>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => {
-                  setEditing(null);
-                  setCreating(false);
-                }}
-              >
-                {t.cancel}
-              </button>
-            </div>
-          </div>
-          <textarea
-            className="input h-[50vh] w-full font-mono text-xs leading-relaxed"
-            value={raw}
-            onChange={(e) => setRaw(e.target.value)}
-          />
-        </div>
-      )}
-
-      <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
-        <div className="panel p-2">
-          <div className="px-2 pb-2 text-xs font-medium text-fg-muted">{t.skillPackages}</div>
-          {visibleTree.length > 0 ? (
-            <SkillTree
-              nodes={visibleTree}
-              selectedSkill={editing}
-              selectedFilePath={selectedFilePath}
-              skillByName={skillByName}
-              expandedNodes={expandedNodes}
-              filtering={normalizedFilter.length > 0}
-              onSelect={selectTreeNode}
-              onToggleExpanded={(nodeId) =>
-                setExpandedNodes((current: Set<string>) => {
-                  const next = new Set(current);
-                  if (next.has(nodeId)) next.delete(nodeId);
-                  else next.add(nodeId);
-                  return next;
-                })
-              }
-              onToggleEnabled={(name, enabled) => toggle.mutate({ name, enabled })}
-              togglePending={toggle.isPending}
+      <PageToolbar
+        title={t.skills}
+        className={PAGE_TOOLBAR_BLEED}
+        actions={
+          <>
+            <input
+              className="input w-64 max-w-full"
+              placeholder={t.searchSkills}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
             />
-          ) : (
-            <p className="px-2 py-6 text-sm text-fg-subtle">{t.empty}</p>
-          )}
-        </div>
+            <button
+              type="button"
+              className="btn btn-secondary shrink-0 whitespace-nowrap"
+              onClick={openCreate}
+            >
+              {t.newSkill}
+            </button>
+          </>
+        }
+      />
+      <div className="mx-auto w-full max-w-[1040px] space-y-4">
+        {(openFailed ||
+          toggle.isError ||
+          save.isError ||
+          saveResource.isError ||
+          deleteResource.isError ||
+          create.isError) && (
+          <p role="alert" className="text-14 text-status-danger-fg">
+            {openFailed ? t.skillOpenFailed : t.operationFailed}
+          </p>
+        )}
 
-        <div className="panel min-w-0 p-3">
-          {selectedSkill ? (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-sm font-medium text-fg-heading">
-                      {selectedSkill.name}
-                    </span>
-                    <span className="chip bg-chip text-fg-muted">
-                      {selectedSkill.isOverview
-                        ? "overview"
-                        : skillExecutionLabel(selectedSkill.execution, locale)}
-                    </span>
-                    <span className="chip bg-chip text-fg-muted">
-                      {selectedSkill.builtin ? t.builtin : t.custom}
-                    </span>
-                  </div>
-                  <p className="mt-1 truncate text-xs text-fg-subtle">
-                    {skillDescription(selectedSkill.name, locale, selectedSkill.description)}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={save.isPending}
-                    onClick={() => save.mutate()}
-                  >
-                    {t.save}
-                  </button>
-                </div>
+        {diagnostics.length > 0 && (
+          <div className="panel px-4 py-3 text-12 text-fg-muted">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-fg-heading">{t.skillDiagnostics}</span>
+              <span className="chip bg-status-warning-soft text-status-warning-fg">
+                {diagnostics.filter((diagnostic) => diagnostic.severity === "warning").length}{" "}
+                {t.warningsCount}
+              </span>
+              <span className="chip bg-status-danger-soft text-status-danger-fg">
+                {diagnostics.filter((diagnostic) => diagnostic.severity === "error").length}{" "}
+                {t.errorsCount}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {creating && (
+          <div className="panel space-y-2 p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-14 font-medium text-fg-heading">{t.newSkill}</span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={save.isPending || create.isPending}
+                  onClick={() => create.mutate()}
+                >
+                  {t.save}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => {
+                    setEditing(null);
+                    setCreating(false);
+                  }}
+                >
+                  {t.cancel}
+                </button>
               </div>
-              <details>
-                <summary className="cursor-pointer text-xs text-fg-muted">
-                  {t.uiTechnicalDetails}
-                </summary>
-                <SkillMetadata skill={selectedSkill} diagnostics={selectedDiagnostics} />
-              </details>
-              <SkillResourcesPanel
-                resources={resources.data?.resources ?? []}
-                selectedPath={selectedResource}
-                resourcePath={resourcePath}
-                resourceContent={resourceContent}
-                loading={resources.isFetching}
-                saving={saveResource.isPending}
-                deleting={deleteResource.isPending}
-                onOpen={openResource}
-                onPathChange={setResourcePath}
-                onContentChange={setResourceContent}
-                onSave={() => saveResource.mutate()}
-                onDelete={(path) => {
-                  void confirm({ message: t.skillResourceDeleteConfirm, destructive: true }).then(
-                    (ok) => {
-                      if (ok) deleteResource.mutate(path);
-                    },
-                  );
-                }}
-              />
-              <textarea
-                className="input h-[50vh] w-full font-mono text-xs leading-relaxed"
-                value={raw}
-                onChange={(e) => setRaw(e.target.value)}
-              />
             </div>
-          ) : selectedFilePath ? (
-            <div className="space-y-2 text-sm">
-              <h2 className="font-medium text-fg-heading">{selectedFilePath}</h2>
-              <p className="text-xs text-fg-subtle">{t.skillsFileTreeHint}</p>
-            </div>
-          ) : (
-            <p className="px-2 py-6 text-sm text-fg-subtle">{t.skillsFileTreeSelectPackage}</p>
-          )}
+            <textarea
+              className="input h-[50vh] w-full font-mono text-12 leading-relaxed"
+              value={raw}
+              onChange={(e) => setRaw(e.target.value)}
+            />
+          </div>
+        )}
+
+        <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+          <div className="panel p-2">
+            <div className="px-2 pb-2 text-12 font-medium text-fg-muted">{t.skillPackages}</div>
+            {visibleTree.length > 0 ? (
+              <SkillTree
+                nodes={visibleTree}
+                selectedSkill={editing}
+                selectedFilePath={selectedFilePath}
+                skillByName={skillByName}
+                expandedNodes={expandedNodes}
+                filtering={normalizedFilter.length > 0}
+                onSelect={selectTreeNode}
+                onToggleExpanded={(nodeId) =>
+                  setExpandedNodes((current: Set<string>) => {
+                    const next = new Set(current);
+                    if (next.has(nodeId)) next.delete(nodeId);
+                    else next.add(nodeId);
+                    return next;
+                  })
+                }
+                onToggleEnabled={(name, enabled) => toggle.mutate({ name, enabled })}
+                togglePending={toggle.isPending}
+              />
+            ) : (
+              <p className="px-2 py-6 text-14 text-fg-subtle">{t.empty}</p>
+            )}
+          </div>
+
+          <div className="panel min-w-0 p-3">
+            {selectedSkill ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-14 font-medium text-fg-heading">
+                        {selectedSkill.name}
+                      </span>
+                      <span className="chip bg-chip text-fg-muted">
+                        {selectedSkill.isOverview
+                          ? "overview"
+                          : skillExecutionLabel(selectedSkill.execution, locale)}
+                      </span>
+                      <span className="chip bg-chip text-fg-muted">
+                        {selectedSkill.builtin ? t.builtin : t.custom}
+                      </span>
+                    </div>
+                    <p className="mt-1 truncate text-12 text-fg-subtle">
+                      {skillDescription(selectedSkill.name, locale, selectedSkill.description)}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={save.isPending}
+                      onClick={() => save.mutate()}
+                    >
+                      {t.save}
+                    </button>
+                  </div>
+                </div>
+                <details>
+                  <summary className="cursor-pointer text-12 text-fg-muted">
+                    {t.uiTechnicalDetails}
+                  </summary>
+                  <SkillMetadata skill={selectedSkill} diagnostics={selectedDiagnostics} />
+                </details>
+                <SkillResourcesPanel
+                  resources={resources.data?.resources ?? []}
+                  selectedPath={selectedResource}
+                  resourcePath={resourcePath}
+                  resourceContent={resourceContent}
+                  loading={resources.isFetching}
+                  saving={saveResource.isPending}
+                  deleting={deleteResource.isPending}
+                  onOpen={openResource}
+                  onPathChange={setResourcePath}
+                  onContentChange={setResourceContent}
+                  onSave={() => saveResource.mutate()}
+                  onDelete={(path) => {
+                    void confirm({ message: t.skillResourceDeleteConfirm, destructive: true }).then(
+                      (ok) => {
+                        if (ok) deleteResource.mutate(path);
+                      },
+                    );
+                  }}
+                />
+                <textarea
+                  className="input h-[50vh] w-full font-mono text-12 leading-relaxed"
+                  value={raw}
+                  onChange={(e) => setRaw(e.target.value)}
+                />
+              </div>
+            ) : selectedFilePath ? (
+              <div className="space-y-2 text-14">
+                <h2 className="font-medium text-fg-heading">{selectedFilePath}</h2>
+                <p className="text-12 text-fg-subtle">{t.skillsFileTreeHint}</p>
+              </div>
+            ) : (
+              <p className="px-2 py-6 text-14 text-fg-subtle">{t.skillsFileTreeSelectPackage}</p>
+            )}
+          </div>
         </div>
       </div>
       {dialog}
@@ -557,7 +570,7 @@ function SkillTree({
           <div key={node.id}>
             <div
               data-skill-tree-row="true"
-              className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs ${
+              className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-12 ${
                 selected
                   ? "bg-accent-soft text-accent-fg"
                   : "text-fg-muted hover:bg-hover-on-panel hover:text-fg-heading"
@@ -657,7 +670,7 @@ function SkillMetadata({
 }) {
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap gap-2 text-xs text-fg-muted">
+      <div className="flex flex-wrap gap-2 text-12 text-fg-muted">
         {skill.disableModelInvocation && (
           <span className="chip bg-chip text-fg-muted">model invocation disabled</span>
         )}
@@ -674,7 +687,7 @@ function SkillMetadata({
         ))}
       </div>
       {diagnostics.length > 0 && (
-        <div className="space-y-1 rounded-lg border border-line bg-surface p-2 text-xs">
+        <div className="space-y-1 rounded-lg border border-line bg-surface p-2 text-12">
           {diagnostics.map((diagnostic) => (
             <div key={`${diagnostic.code}:${diagnostic.path}`} className="text-fg-muted">
               <span
@@ -732,7 +745,7 @@ function SkillResourcesPanel({
   return (
     <div className="grid gap-3 rounded-xl border border-line bg-surface p-3 lg:grid-cols-[minmax(0,260px)_1fr]">
       <div className="space-y-2">
-        <div className="flex items-center justify-between text-xs">
+        <div className="flex items-center justify-between text-12">
           <span className="font-medium text-fg-heading">{t.bundledResources}</span>
           {loading && <span className="text-fg-subtle">{t.loading}</span>}
         </div>
@@ -741,7 +754,7 @@ function SkillResourcesPanel({
             <div key={resource.path} className="flex items-center gap-2">
               <button
                 type="button"
-                className={`min-w-0 flex-1 truncate rounded-lg px-2 py-1 text-left text-xs ${
+                className={`min-w-0 flex-1 truncate rounded-lg px-2 py-1 text-left text-12 ${
                   selectedPath === resource.path
                     ? "bg-accent-soft text-accent-fg"
                     : "text-fg-muted hover:bg-hover-on-panel hover:text-fg-heading"
@@ -761,23 +774,28 @@ function SkillResourcesPanel({
               </button>
             </div>
           ))}
-          {resources.length === 0 && <p className="text-xs text-fg-subtle">{t.noResourcesYet}</p>}
+          {resources.length === 0 && <p className="text-12 text-fg-subtle">{t.noResourcesYet}</p>}
         </div>
       </div>
       <div className="space-y-2">
         <div className="flex flex-wrap gap-2">
           <input
-            className="input min-w-0 flex-1 font-mono text-xs"
+            className="input min-w-0 flex-1 font-mono text-12"
             value={resourcePath}
             onChange={(e) => onPathChange(e.target.value)}
             placeholder="references/guide.md"
           />
-          <button type="button" className="btn shrink-0" disabled={saving} onClick={onSave}>
+          <button
+            type="button"
+            className="btn btn-secondary shrink-0"
+            disabled={saving}
+            onClick={onSave}
+          >
             {t.saveResource}
           </button>
         </div>
         <textarea
-          className="input h-40 w-full font-mono text-xs leading-relaxed"
+          className="input h-40 w-full font-mono text-12 leading-relaxed"
           value={resourceContent}
           onChange={(e) => onContentChange(e.target.value)}
           placeholder={t.resourceContent}

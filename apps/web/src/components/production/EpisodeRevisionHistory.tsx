@@ -138,9 +138,9 @@ export function EpisodeRevisionHistory({
   return (
     <section className="space-y-3 rounded-xl border border-line bg-panel p-4">
       <header>
-        <h2 className="text-sm font-medium text-fg-heading">{labels.title}</h2>
+        <h2 className="text-14 font-medium text-fg-heading">{labels.title}</h2>
         {history.data ? (
-          <p className="text-xs text-fg-muted">
+          <p className="text-12 text-fg-muted">
             {labels.retention(history.data.retention.automaticLimit)}
           </p>
         ) : null}
@@ -155,7 +155,7 @@ export function EpisodeRevisionHistory({
           value={note}
         />
         <button
-          className="btn"
+          className="btn btn-secondary"
           disabled={!note.trim() || save.isPending}
           onClick={() => save.mutate()}
           type="button"
@@ -163,14 +163,14 @@ export function EpisodeRevisionHistory({
           {labels.createSavePoint}
         </button>
       </div>
-      {history.isLoading ? <p className="text-sm text-fg-muted">{labels.loading}</p> : null}
-      {history.error ? <p className="text-sm text-status-danger-fg">{labels.loadFailed}</p> : null}
+      {history.isLoading ? <p className="text-14 text-fg-muted">{labels.loading}</p> : null}
+      {history.error ? <p className="text-14 text-status-danger-fg">{labels.loadFailed}</p> : null}
       <ol className="space-y-2">
         {history.data?.revisions.map((row) => (
           <li className="rounded-lg border border-line p-2" key={row.id}>
             <div className="flex items-center justify-between gap-2">
               <button
-                className="text-left text-sm text-fg"
+                className="text-left text-14 text-fg"
                 onClick={() => setSelected(row.id)}
                 type="button"
               >
@@ -220,10 +220,10 @@ export function EpisodeRevisionHistory({
         </button>
       </div>
       {selected && diff ? (
-        <p className="text-xs text-fg-muted">{labels.diffSummary(changed, diff.opaque.length)}</p>
+        <p className="text-12 text-fg-muted">{labels.diffSummary(changed, diff.opaque.length)}</p>
       ) : null}
       {restore.error ? (
-        <p className="text-sm text-status-danger-fg">{labels.restoreFailed}</p>
+        <p className="text-14 text-status-danger-fg">{labels.restoreFailed}</p>
       ) : null}
     </section>
   );

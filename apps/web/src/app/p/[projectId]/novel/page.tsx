@@ -23,6 +23,7 @@ import { OutlineSidebar } from "@/components/OutlineSidebar";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
+import { PageToolbar } from "@/components/shell/PageToolbar";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { WorkspaceAuxiliary } from "@/components/workflow/WorkspaceSupport";
 import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
@@ -372,20 +373,24 @@ export default function NovelPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-20 font-medium text-fg-heading">{t.novel}</h1>
-
-      <div className="flex items-center gap-1 border-b border-line">
-        {tabs.map((tb) => (
-          <button
-            key={tb.id}
-            type="button"
-            className={`tab ${tab === tb.id ? "tab-active" : ""}`}
-            onClick={() => handleTabChange(tb.id)}
-          >
-            {tb.label}
-          </button>
-        ))}
-      </div>
+      <PageToolbar
+        title={t.novel}
+        className="-mx-3 -mt-3 sm:-mx-6 sm:-mt-6"
+        tabs={
+          <div className="flex items-center gap-1">
+            {tabs.map((tb) => (
+              <button
+                key={tb.id}
+                type="button"
+                className={`tab ${tab === tb.id ? "tab-active" : ""}`}
+                onClick={() => handleTabChange(tb.id)}
+              >
+                {tb.label}
+              </button>
+            ))}
+          </div>
+        }
+      />
 
       {tab === "setup" &&
         (!project.data || !novels.data ? (
@@ -481,10 +486,10 @@ export default function NovelPage() {
 function NovelSetupLoadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
   const { t } = useI18n();
   return (
-    <div className="panel space-y-2 p-4 text-sm" role="alert" data-testid="novel-setup-load-error">
+    <div className="panel space-y-2 p-4 text-14" role="alert" data-testid="novel-setup-load-error">
       <p>{t.novelSetupLoadFailed}</p>
       <p className="text-fg-muted">{error.message}</p>
-      <button type="button" className="btn" onClick={onRetry}>
+      <button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
         {t.retry}
       </button>
     </div>
@@ -575,7 +580,7 @@ function SetupSheet({
 
   if (currentNovel?.mode === "import") {
     return (
-      <div className="panel space-y-2 p-4 text-sm">
+      <div className="panel space-y-2 p-4 text-14">
         <Row label={t.novelTitle}>
           {currentNovel.title === UNTITLED_NOVEL ? t.untitledNovel : currentNovel.title}
         </Row>
@@ -609,10 +614,10 @@ function SetupSheet({
       {currentNovel || mode === "authored" ? (
         <div className="panel space-y-3 p-4">
           {queryError && (
-            <div className="rounded-lg border border-line p-3 text-sm" role="alert">
+            <div className="rounded-lg border border-line p-3 text-14" role="alert">
               <p>{t.novelSetupLoadFailed}</p>
               <p className="text-fg-muted">{queryError.message}</p>
-              <button type="button" className="btn mt-2" onClick={onRetry}>
+              <button type="button" className="btn btn-secondary btn-sm mt-2" onClick={onRetry}>
                 {t.retry}
               </button>
             </div>
@@ -632,7 +637,7 @@ function SetupSheet({
             onChange={(e) => setIdea(e.target.value)}
           />
           <div className="grid grid-cols-2 gap-3">
-            <label className="text-xs text-fg-muted">
+            <label className="text-12 text-fg-muted">
               {t.novelTone}
               <input
                 className="input mt-1"
@@ -641,7 +646,7 @@ function SetupSheet({
                 onChange={(e) => setTone(e.target.value)}
               />
             </label>
-            <label className="text-xs text-fg-muted">
+            <label className="text-12 text-fg-muted">
               {t.wordsPerChapter}
               <input
                 type="number"
@@ -653,7 +658,7 @@ function SetupSheet({
                 onChange={(e) => setWords(e.target.value === "" ? "" : Number(e.target.value))}
               />
             </label>
-            <label className="text-xs text-fg-muted">
+            <label className="text-12 text-fg-muted">
               {t.totalChapters}
               <input
                 type="number"
@@ -667,7 +672,7 @@ function SetupSheet({
             </label>
           </div>
           {(saveSetup.isError || generateBible.isError) && (
-            <p className="text-sm text-danger" role="alert">
+            <p className="text-13 text-status-danger-fg" role="alert">
               {t.novelSetupSaveFailed}:{" "}
               {String(saveSetup.error?.message ?? generateBible.error?.message)}
             </p>
@@ -675,7 +680,7 @@ function SetupSheet({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="btn"
+              className="btn btn-secondary"
               disabled={!validNumberSettings || saveSetup.isPending || generateBible.isPending}
               onClick={() => saveSetup.mutate()}
             >
@@ -706,7 +711,7 @@ function SetupSheet({
             onChange={(e) => setTitle(e.target.value)}
           />
           <textarea
-            className="input h-48 font-mono text-xs"
+            className="input h-48 font-mono text-12"
             placeholder={t.pasteNovel}
             value={importText}
             onChange={(e) => setImportText(e.target.value)}
@@ -864,22 +869,31 @@ function BibleSheet({
       submitting: regen.isPending,
     });
     return (
-      <div className="panel space-y-3 p-6 text-center text-sm text-fg-subtle">
-        <p>{t.noBibleYet}</p>
+      <div className="space-y-3">
         {operationMessage && (
-          <div className="rounded-lg border border-status-danger-border bg-status-danger-soft p-2 text-status-danger-fg">
+          <div className="rounded-lg border border-status-danger-border bg-status-danger-soft p-2 text-13 text-status-danger-fg">
             {operationMessage}
           </div>
         )}
-        <button
-          type="button"
-          className="btn mx-auto"
-          disabled={generateState.disabled}
-          onClick={() => regen.mutate()}
-        >
-          {generateState.busy && <Loader2 size={13} className="animate-spin" />}
-          {generateState.label}
-        </button>
+        <EmptyState
+          spec={{
+            variant: "action",
+            iconKey: "action",
+            titleKey: "workflowGuideEmptyActionTitle",
+            bodyKey: "noBibleYet",
+          }}
+          action={
+            <button
+              type="button"
+              className="btn"
+              disabled={generateState.disabled}
+              onClick={() => regen.mutate()}
+            >
+              {generateState.busy && <Loader2 size={13} className="animate-spin" />}
+              {generateState.label}
+            </button>
+          }
+        />
       </div>
     );
   }
@@ -935,7 +949,7 @@ function BibleSheet({
         <StateChip state={bible.state} error={bible.errorReason} showSpinner />
         <button
           type="button"
-          className="btn"
+          className="btn btn-secondary"
           disabled={regenerateState.disabled}
           onClick={async () => {
             // 重新生成会覆盖当前这份设定集（含手工改动），所以先确认。
@@ -948,7 +962,7 @@ function BibleSheet({
         </button>
         <button
           type="button"
-          className="btn"
+          className="btn btn-secondary"
           disabled={saveState.disabled}
           onClick={() => save.mutate()}
         >
@@ -967,14 +981,14 @@ function BibleSheet({
       </div>
 
       {operationMessage && (
-        <div className="panel border-status-danger-border bg-status-danger-soft p-3 text-sm text-status-danger-fg">
+        <div className="panel border-status-danger-border bg-status-danger-soft p-3 text-13 text-status-danger-fg">
           {operationMessage}
         </div>
       )}
 
       {isStreaming(bibleStream) ? (
         <div className="panel result-surface p-4">
-          <StreamingTextView text={bibleStream?.text ?? ""} className="text-sm" plain />
+          <StreamingTextView text={bibleStream?.text ?? ""} className="text-14" plain />
         </div>
       ) : (
         <div className="panel result-surface grid grid-cols-1 gap-x-4 gap-y-3 p-4 sm:grid-cols-2">
@@ -982,14 +996,14 @@ function BibleSheet({
             <label
               key={key}
               htmlFor={`bible-${key}`}
-              className={`flex h-full flex-col text-xs text-fg-muted ${wide ? "sm:col-span-2" : ""}`}
+              className={`flex h-full flex-col text-12 text-fg-muted ${wide ? "sm:col-span-2" : ""}`}
             >
               {t[labelKey as keyof typeof t]}
               <AutoGrowTextarea
                 id={`bible-${key}`}
                 minRows={wide ? 3 : 2}
                 charsPerLine={wide ? 118 : 56}
-                className="mt-1 min-w-0 flex-1 text-sm"
+                className="mt-1 min-w-0 flex-1 text-14"
                 value={typeof draft[key] === "string" ? (draft[key] as string) : ""}
                 onChange={(e) => setField(key, e.target.value)}
               />
@@ -999,7 +1013,7 @@ function BibleSheet({
             <label
               key={key}
               htmlFor={`bible-${key}`}
-              className="flex h-full flex-col text-xs text-fg-muted sm:col-span-2"
+              className="flex h-full flex-col text-12 text-fg-muted sm:col-span-2"
             >
               {t[labelKey as keyof typeof t]}{" "}
               <span className="text-fg-subtle">({t.biblePerLine})</span>
@@ -1007,16 +1021,16 @@ function BibleSheet({
                 id={`bible-${key}`}
                 minRows={2}
                 charsPerLine={118}
-                className="mt-1 min-w-0 flex-1 text-sm"
+                className="mt-1 min-w-0 flex-1 text-14"
                 value={Array.isArray(draft[key]) ? (draft[key] as string[]).join("\n") : ""}
                 onChange={(e) => setField(key, e.target.value.split("\n").filter(Boolean))}
               />
             </label>
           ))}
-          <div className="text-xs text-fg-muted sm:col-span-2">
+          <div className="text-12 text-fg-muted sm:col-span-2">
             <div className="mb-1 flex items-center justify-between">
               <span>{t.bibleCharacters}</span>
-              <button type="button" className="btn-ghost" onClick={addChar}>
+              <button type="button" className="btn-ghost btn-xs" onClick={addChar}>
                 {t.addCharacter}
               </button>
             </div>
@@ -1038,14 +1052,18 @@ function BibleSheet({
                       value={String(c.role ?? "")}
                       onChange={(e) => updateChar(i, "role", e.target.value)}
                     />
-                    <button type="button" className="btn-ghost" onClick={() => removeChar(i)}>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      onClick={() => removeChar(i)}
+                    >
                       {t.delete}
                     </button>
                   </div>
                   <AutoGrowTextarea
                     minRows={2}
                     charsPerLine={110}
-                    className="text-sm"
+                    className="text-14"
                     placeholder={t.charBio}
                     value={String(c.bio ?? "")}
                     onChange={(e) => updateChar(i, "bio", e.target.value)}
@@ -1053,7 +1071,7 @@ function BibleSheet({
                   <AutoGrowTextarea
                     minRows={2}
                     charsPerLine={110}
-                    className="text-sm"
+                    className="text-14"
                     placeholder={t.charArc}
                     value={String(c.arc ?? "")}
                     onChange={(e) => updateChar(i, "arc", e.target.value)}
@@ -1225,24 +1243,33 @@ function ChaptersSheet({
       submitting: outline.isPending,
     });
     return (
-      <div className="panel space-y-3 p-6 text-center text-sm text-fg-subtle">
-        <p>{canWrite ? t.noOutlineYet : t.empty}</p>
+      <div className="space-y-3">
         {operationMessage && (
-          <div className="rounded-lg border border-status-danger-border bg-status-danger-soft p-2 text-status-danger-fg">
+          <div className="rounded-lg border border-status-danger-border bg-status-danger-soft p-2 text-13 text-status-danger-fg">
             {operationMessage}
           </div>
         )}
-        {canWrite && (
-          <button
-            type="button"
-            className="btn mx-auto"
-            disabled={outlineState.disabled}
-            onClick={() => outline.mutate()}
-          >
-            {outlineState.busy && <Loader2 size={13} className="animate-spin" />}
-            {outlineState.label}
-          </button>
-        )}
+        <EmptyState
+          spec={{
+            variant: "action",
+            iconKey: "action",
+            titleKey: "workflowGuideEmptyActionTitle",
+            bodyKey: canWrite ? "noOutlineYet" : "empty",
+          }}
+          action={
+            canWrite && (
+              <button
+                type="button"
+                className="btn"
+                disabled={outlineState.disabled}
+                onClick={() => outline.mutate()}
+              >
+                {outlineState.busy && <Loader2 size={13} className="animate-spin" />}
+                {outlineState.label}
+              </button>
+            )
+          }
+        />
       </div>
     );
   }
@@ -1294,7 +1321,7 @@ function ChaptersSheet({
         {canWrite && (
           <button
             type="button"
-            className="btn"
+            className="btn btn-secondary"
             disabled={writeAllState.disabled}
             onClick={() => write.mutate({ all: true })}
           >
@@ -1303,7 +1330,7 @@ function ChaptersSheet({
           </button>
         )}
         {canWrite && (
-          <div className="flex items-center gap-1.5 text-xs text-fg-muted">
+          <div className="flex items-center gap-1.5 text-12 text-fg-muted">
             <span>{t.uiExtendChaptersCount}</span>
             <input
               type="number"
@@ -1315,7 +1342,7 @@ function ChaptersSheet({
             <span className="mr-0.5">{t.uiExtendChaptersUnit}</span>
             <button
               type="button"
-              className="btn"
+              className="btn btn-secondary"
               disabled={extendState.disabled}
               onClick={() => extend.mutate()}
             >
@@ -1326,7 +1353,7 @@ function ChaptersSheet({
         )}
         <button
           type="button"
-          className="btn ml-auto"
+          className="btn btn-secondary ml-auto"
           disabled={extractState.disabled}
           onClick={async () => {
             // 抽取会把该章已有事件整章替换（含用户确认或编辑过的），所以有已确认事件时先弹确认。
@@ -1344,7 +1371,7 @@ function ChaptersSheet({
       </div>
 
       {operationMessage && (
-        <div className="panel border-status-danger-border bg-status-danger-soft p-3 text-sm text-status-danger-fg">
+        <div className="panel border-status-danger-border bg-status-danger-soft p-3 text-13 text-status-danger-fg">
           {operationMessage}
         </div>
       )}
@@ -1352,7 +1379,7 @@ function ChaptersSheet({
       <WorkspaceAuxiliary panel="context">
         {/* 记忆面板只在展开时挂载并拉取，收起后卸载；portal 到项目壳的 context 槽位。 */}
         <details onToggle={(event) => setShowMemory(event.currentTarget.open)}>
-          <summary className="cursor-pointer text-sm">{t.storyMemory}</summary>
+          <summary className="cursor-pointer text-13">{t.storyMemory}</summary>
           {showMemory && <MemoryPanel projectId={projectId} />}
         </details>
       </WorkspaceAuxiliary>
@@ -1399,8 +1426,8 @@ function ChaptersSheet({
           }}
         />
         <div className="panel min-w-0 overflow-x-auto">
-          <div className="min-w-[660px] divide-y divide-edge">
-            <div className="flex items-center gap-3 bg-surface px-4 py-2 text-xs text-fg-muted">
+          <div className="min-w-[660px] divide-y divide-line">
+            <div className="flex items-center gap-3 bg-surface px-4 py-2 text-12 text-fg-muted">
               <span className="w-4" aria-label={t.selectAllRows} />
               <span className="w-10">#</span>
               <span className="min-w-0 flex-1">{t.uiChapterTitle}</span>
@@ -1430,7 +1457,7 @@ function ChaptersSheet({
                 disabled: !reworkText.trim(),
               });
               return (
-                <div key={c.id} id={`chapter-${c.id}`} className="px-4 py-2 text-sm">
+                <div key={c.id} id={`chapter-${c.id}`} className="px-4 py-2 text-14">
                   <div className="flex items-center gap-3">
                     <input
                       type="checkbox"
@@ -1458,7 +1485,7 @@ function ChaptersSheet({
                     >
                       {c.title}
                     </button>
-                    <span className="w-12 shrink-0 text-right text-xs text-fg-subtle">
+                    <span className="w-12 shrink-0 text-right text-12 text-fg-subtle">
                       {c.wordCount ?? 0}
                     </span>
                     {canWrite && (
@@ -1475,7 +1502,7 @@ function ChaptersSheet({
                       (c.writeState === "succeeded" ? (
                         <button
                           type="button"
-                          className="btn-ghost w-24 shrink-0"
+                          className="btn-ghost btn-xs w-24 shrink-0"
                           disabled={write.isPending || chapterWriteActive}
                           onClick={() => {
                             setReworkText("");
@@ -1487,7 +1514,7 @@ function ChaptersSheet({
                       ) : (
                         <button
                           type="button"
-                          className="btn w-24 shrink-0"
+                          className="btn btn-secondary btn-xs w-24 shrink-0"
                           disabled={writeChapterState.disabled}
                           onClick={() => write.mutate({ chapterIds: [c.id] })}
                         >
@@ -1506,7 +1533,7 @@ function ChaptersSheet({
                       />
                       <button
                         type="button"
-                        className="btn"
+                        className="btn btn-secondary btn-sm"
                         disabled={reworkSubmitState.disabled}
                         onClick={() =>
                           write.mutate({ chapterIds: [c.id], instruction: reworkText.trim() })
@@ -1515,7 +1542,11 @@ function ChaptersSheet({
                         {reworkSubmitState.busy && <Loader2 size={12} className="animate-spin" />}
                         {reworkSubmitState.label}
                       </button>
-                      <button type="button" className="btn-ghost" onClick={() => setReworkId(null)}>
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        onClick={() => setReworkId(null)}
+                      >
                         {t.cancel}
                       </button>
                     </div>
@@ -1523,7 +1554,7 @@ function ChaptersSheet({
                   {open === c.id && (
                     <div className="result-surface mt-2 space-y-2 rounded-xl p-3">
                       {c.outline && (
-                        <p className="result-content text-xs">
+                        <p className="result-content text-12">
                           <span className="text-fg-subtle">{t.chapterOutline}: </span>
                           {c.outline}
                         </p>
@@ -1608,13 +1639,13 @@ function ChapterContent({
   }, [content, sourceFocus]);
   // worker 正在输出时直接展示流（只读），别让用户看到过期或空的已提交正文；流结束后回到已提交文本。
   if (isStreaming(stream)) {
-    return <StreamingTextView text={stream?.text ?? ""} className="text-sm" plain />;
+    return <StreamingTextView text={stream?.text ?? ""} className="text-15" plain />;
   }
   if (chapter.isLoading && !content) {
     return <LoadingPanel label={t.loading} className="min-h-24" />;
   }
   return (
-    <p ref={contentRef} className="result-content whitespace-pre-wrap text-sm">
+    <p ref={contentRef} className="result-content whitespace-pre-wrap text-15">
       {content ? (
         renderSourceFocus(content, sourceFocus)
       ) : (
@@ -1660,7 +1691,7 @@ function MemoryPanel({ projectId }: { projectId: string }) {
     queryFn: () => api<{ memory: MemoryRow | null }>(`/api/projects/${projectId}/novel/memory`),
   });
   const m = memory.data?.memory;
-  if (!m) return <div className="panel p-3 text-xs text-fg-subtle">-</div>;
+  if (!m) return <div className="panel p-3 text-12 text-fg-subtle">-</div>;
   const kf = (m.keyFacts ?? {}) as {
     characters?: Record<string, string>;
     openThreads?: string[];
@@ -1676,7 +1707,7 @@ function MemoryPanel({ projectId }: { projectId: string }) {
     [t.memoryCanon, kf.canon ?? []],
   ];
   return (
-    <div className="panel result-surface result-content space-y-3 p-3 text-xs">
+    <div className="panel result-surface result-content space-y-3 p-3 text-12">
       <div>
         <div className="mb-1 text-fg-subtle">{t.memorySynopsis}</div>
         <p className="whitespace-pre-wrap break-words text-fg-muted">{m.rollingSynopsis || "-"}</p>
@@ -1882,7 +1913,7 @@ function EventsSheet({
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3">
         {pendingIds.length > 0 ? (
-          <label className="flex items-center gap-2 text-xs text-fg-muted">
+          <label className="flex items-center gap-2 text-12 text-fg-muted">
             <input type="checkbox" checked={allPendingSelected} onChange={toggleSelectAll} />
             <span>
               {t.eventSelectAll} ({selectedPendingIds.length}/{pendingIds.length})
@@ -1905,10 +1936,10 @@ function EventsSheet({
           </button>
         </div>
       </div>
-      {message && <output className="text-xs text-fg-subtle">{message}</output>}
+      {message && <output className="text-12 text-fg-subtle">{message}</output>}
       {/* 表格外层负责横向滚动：列多，窄屏靠它兜住，不折行。 */}
       <div className="panel result-surface result-structured overflow-x-auto">
-        <table className="compact-table w-full text-left text-xs">
+        <table className="compact-table w-full text-left text-12">
           <thead className="text-fg-subtle">
             <tr>
               <th className="px-3 py-2 font-medium" aria-label={t.eventSelectAll} />
@@ -1931,7 +1962,7 @@ function EventsSheet({
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-edge">
+          <tbody className="divide-y divide-line">
             {events.map((event) => (
               <tr key={event.id}>
                 <td className="px-3 py-2">
@@ -1956,7 +1987,7 @@ function EventsSheet({
                 <td className="px-3 py-2 text-fg">
                   {editingEventId === event.id ? (
                     <input
-                      className="input min-w-48 px-2 py-1 text-xs"
+                      className="input min-w-48 px-2 py-1 text-12"
                       value={editedCoreEvent}
                       onChange={(inputEvent) => setEditedCoreEvent(inputEvent.target.value)}
                     />

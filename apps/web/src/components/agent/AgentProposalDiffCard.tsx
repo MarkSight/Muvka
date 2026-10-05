@@ -35,7 +35,7 @@ export function AgentProposalDiffCard({
   if (dismissed) return null;
   return (
     <section
-      className="space-y-2 rounded-xl border border-edge bg-panel p-3"
+      className="space-y-2 rounded-xl border border-line bg-panel p-3"
       aria-label={t.agentProposalAccept}
     >
       {/* §2.4 diff 单例：`--mal-diff-*` 在 tailwind.config.ts 里没有语义名，而 §2.7 禁止

@@ -44,7 +44,7 @@ export function PersonaSection({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-base font-semibold text-white">{t.personaSection}</h2>
+      <h2 className="text-18 font-medium text-fg-heading">{t.personaSection}</h2>
       <div className="grid grid-cols-2 gap-x-4 gap-y-3">
         <Field label={t.genre}>
           <select className="input disabled:opacity-60" disabled value={genre}>
@@ -65,7 +65,7 @@ export function PersonaSection({ projectId }: { projectId: string }) {
           </select>
         </Field>
       </div>
-      <p className="text-xs text-zinc-500">{t.lockedAfterCreate}</p>
+      <p className="text-12 text-fg-subtle">{t.lockedAfterCreate}</p>
     </div>
   );
 }
@@ -79,7 +79,7 @@ export function PersonaSection({ projectId }: { projectId: string }) {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="block space-y-1">
-      <span className="text-xs text-zinc-400">{label}</span>
+      <span className="text-12 text-fg-muted">{label}</span>
       {children}
     </div>
   );

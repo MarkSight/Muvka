@@ -83,7 +83,7 @@ function CarrierRow({ carrier }: { carrier: VisualContinuityCarrierView }) {
   const sent = carrier.sent;
   return (
     <li
-      className="flex flex-wrap items-center gap-x-2 gap-y-1 break-words text-xs text-fg"
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 break-words text-12 text-fg"
       data-carrier={carrier.carrier}
       data-required={carrier.required ? "true" : "false"}
       data-material-id={carrier.materialId}
@@ -138,7 +138,7 @@ function CandidateRow({
   // blocked 只用来禁用按钮与说明原因；confirmation_required 先确认，不算 blocked
   return (
     <li
-      className="flex flex-wrap items-center gap-x-2 gap-y-1 break-words border-t border-line py-1 text-xs text-fg first:border-t-0"
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 break-words border-t border-line py-1 text-12 text-fg first:border-t-0"
       data-candidate-id={candidate.candidateId}
       data-selection={candidate.selection}
     >
@@ -181,7 +181,7 @@ function CandidateRow({
       </button>
       {blocked && (
         <p
-          className="w-full text-xs text-status-danger-fg"
+          className="w-full text-12 text-status-danger-fg"
           data-select-blocked={candidate.selection}
         >
           {visualContinuityText(t, "selectionBlocked")}
@@ -264,7 +264,7 @@ export function VisualContinuityItemCard({
       <div className="flex flex-wrap items-center gap-2">
         <h3
           id={headingId}
-          className="mr-auto min-w-0 break-words text-sm font-medium text-fg-heading"
+          className="mr-auto min-w-0 break-words text-14 font-medium text-fg-heading"
         >
           {item.label}
         </h3>
@@ -291,7 +291,7 @@ export function VisualContinuityItemCard({
 
       {item.legacy && (
         <p
-          className="rounded-lg border border-status-awaiting-border bg-status-awaiting-soft p-2 text-xs text-status-awaiting-fg"
+          className="rounded-lg border border-status-awaiting-border bg-status-awaiting-soft p-2 text-12 text-status-awaiting-fg"
           data-legacy-note="true"
         >
           {visualContinuityText(t, "legacyNote")}
@@ -300,7 +300,7 @@ export function VisualContinuityItemCard({
 
       {item.blocked && (
         <p
-          className="rounded-lg border border-status-danger-border bg-status-danger-soft p-2 text-xs text-status-danger-fg"
+          className="rounded-lg border border-status-danger-border bg-status-danger-soft p-2 text-12 text-status-danger-fg"
           role="alert"
           data-blocked-code={item.blocked.code}
         >
@@ -311,7 +311,7 @@ export function VisualContinuityItemCard({
       )}
 
       {item.closureCode && (
-        <p className="text-xs text-status-warning-fg" data-closure-code={item.closureCode}>
+        <p className="text-12 text-status-warning-fg" data-closure-code={item.closureCode}>
           <code>{codeText(t, item.closureCode)}</code>
         </p>
       )}
@@ -329,11 +329,11 @@ export function VisualContinuityItemCard({
       )}
 
       <div className="space-y-1">
-        <h4 className="text-xs font-medium text-fg">
+        <h4 className="text-12 font-medium text-fg">
           {visualContinuityText(t, "subjects")} / {visualContinuityText(t, "carrier")}
         </h4>
         {item.carriers.length === 0 ? (
-          <p className="text-xs text-fg-subtle" data-carriers-empty="true">
+          <p className="text-12 text-fg-subtle" data-carriers-empty="true">
             {visualContinuityText(t, "noCandidates")}
           </p>
         ) : (
@@ -347,22 +347,22 @@ export function VisualContinuityItemCard({
 
       {/* 必填材料没有可证明载体的主体：这是需要人工确认的缺口，不是失败结论 */}
       {item.uncheckedRequiredSubjectIds.length > 0 && (
-        <p className="text-xs text-status-danger-fg" data-unchecked-subjects="true">
+        <p className="text-12 text-status-danger-fg" data-unchecked-subjects="true">
           {visualContinuityText(t, "uncheckedSubjects")}:{" "}
           {item.uncheckedRequiredSubjectIds.join(", ")}
         </p>
       )}
 
       <div className="space-y-1">
-        <h4 className="text-xs font-medium text-fg">{visualContinuityText(t, "reductions")}</h4>
+        <h4 className="text-12 font-medium text-fg">{visualContinuityText(t, "reductions")}</h4>
         {item.reductions.length === 0 ? (
-          <p className="text-xs text-fg-subtle">{visualContinuityText(t, "noReductions")}</p>
+          <p className="text-12 text-fg-subtle">{visualContinuityText(t, "noReductions")}</p>
         ) : (
           <ul className="space-y-1">
             {item.reductions.map((reduction) => (
               <li
                 key={reduction.materialId}
-                className="flex flex-wrap items-center gap-2 break-words text-xs text-status-warning-fg"
+                className="flex flex-wrap items-center gap-2 break-words text-12 text-status-warning-fg"
                 data-reduction-material-id={reduction.materialId}
               >
                 <code className="break-all">{reduction.materialId}</code>
@@ -377,7 +377,7 @@ export function VisualContinuityItemCard({
       {/* 只有 stale 默认展开；unverifiable 折叠着，避免把「读不出」当成告警推给用户 */}
       {item.stale && (
         <details
-          className="rounded-lg border border-line p-2 text-xs"
+          className="rounded-lg border border-line p-2 text-12"
           open={item.stale.status === "stale"}
         >
           <summary className="cursor-pointer text-fg">
@@ -419,12 +419,12 @@ export function VisualContinuityItemCard({
 
       {item.regeneration.length > 0 && (
         <div className="space-y-1" data-regeneration="true">
-          <h4 className="text-xs font-medium text-fg">{visualContinuityText(t, "regeneration")}</h4>
+          <h4 className="text-12 font-medium text-fg">{visualContinuityText(t, "regeneration")}</h4>
           <ul className="space-y-1">
             {item.regeneration.map((node) => (
               <li
                 key={`${node.kind}:${node.id}`}
-                className="flex flex-wrap items-center gap-2 break-words text-xs text-fg"
+                className="flex flex-wrap items-center gap-2 break-words text-12 text-fg"
               >
                 <code className="break-all">
                   {node.kind}:{node.id}
@@ -441,7 +441,7 @@ export function VisualContinuityItemCard({
         </div>
       )}
 
-      <details className="rounded-lg border border-line p-2 text-xs">
+      <details className="rounded-lg border border-line p-2 text-12">
         <summary className="cursor-pointer text-fg">
           {visualContinuityText(t, "candidates")}: {item.candidates.length}
         </summary>
@@ -468,7 +468,7 @@ export function VisualContinuityItemCard({
           <>
             <button
               type="button"
-              className="btn btn-xs"
+              className="btn btn-secondary btn-xs"
               disabled={pending !== null}
               onClick={onPreserve}
               title={visualContinuityText(t, "preserveIdentity")}
@@ -489,7 +489,7 @@ export function VisualContinuityItemCard({
         {!isAsset && (
           <button
             type="button"
-            className="btn btn-xs"
+            className="btn btn-secondary btn-xs"
             disabled={pending !== null}
             onClick={onRegenerate}
           >
@@ -511,7 +511,7 @@ export function VisualContinuityItemCard({
       {/* 只在失败时给反馈；成功不弹提示，靠失效后重新取到的卡片反映结果 */}
       {outcome && !outcome.ok && (
         <p
-          className="text-xs text-status-danger-fg"
+          className="text-12 text-status-danger-fg"
           role="alert"
           data-action-error={outcome.code ?? "action_failed"}
         >
@@ -659,7 +659,7 @@ export function VisualContinuityPanel({
   if (query.isLoading) {
     return (
       <section
-        className={`panel p-3 text-sm text-fg-subtle ${className}`}
+        className={`panel p-3 text-14 text-fg-subtle ${className}`}
         aria-label={t.continuityPanelAria}
       >
         {t.continuityLoading}
@@ -669,7 +669,7 @@ export function VisualContinuityPanel({
   if (query.isError) {
     return (
       <section
-        className={`panel p-3 text-sm text-status-danger-fg ${className}`}
+        className={`panel p-3 text-13 text-status-danger-fg ${className}`}
         aria-label={t.continuityPanelAria}
       >
         {t.continuityUnavailable}
@@ -681,7 +681,7 @@ export function VisualContinuityPanel({
   if (items.length === 0) return null;
   return (
     <section className={`space-y-3 ${className}`} aria-label={t.continuityPanelAria}>
-      <h2 className="text-sm font-medium text-fg-heading">{t.continuityTitle}</h2>
+      <h2 className="text-14 font-medium text-fg-heading">{t.continuityTitle}</h2>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {items.map((item) => (
           <VisualContinuityItemCard

@@ -147,10 +147,10 @@ export function ScenariosSection() {
     <div className="space-y-3">
       {dialog}
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-medium text-white">{t.scenariosSection}</h3>
+        <h3 className="text-14 font-medium text-fg-heading">{t.scenariosSection}</h3>
         <button
           type="button"
-          className="btn flex items-center gap-1"
+          className="btn btn-secondary flex items-center gap-1"
           onClick={() =>
             setEditing({
               id: null,
@@ -181,7 +181,7 @@ export function ScenariosSection() {
       </div>
 
       {/* 列表态的行内错误条：删除 / 发布切换失败都落在这里（编辑态则经 ScenarioEditor 显示）。 */}
-      {saveError && <p className="text-xs text-status-danger-fg">{saveError}</p>}
+      {saveError && <p className="text-12 text-status-danger-fg">{saveError}</p>}
 
       <div className="space-y-2">
         {(scenarios.data?.scenarios ?? []).map((scenario) => {
@@ -189,10 +189,10 @@ export function ScenariosSection() {
           const display = summaryDisplay(scenario);
           return (
             <div key={scenario.id} className="panel flex items-center gap-3 p-3">
-              <Icon size={18} className="shrink-0 text-zinc-400" />
+              <Icon size={18} className="shrink-0 text-fg-muted" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="truncate text-sm font-medium text-white">
+                  <span className="truncate text-13 font-medium text-fg-heading">
                     {scenarioDisplayName(display, t as Record<string, string>)}
                   </span>
                   {scenario.builtin && (
@@ -206,7 +206,7 @@ export function ScenariosSection() {
                     </span>
                   )}
                 </div>
-                <p className="truncate text-xs text-zinc-500">
+                <p className="truncate text-12 text-fg-subtle">
                   {scenarioDisplayDescription(display, t as Record<string, string>) || "—"}
                   {" · "}
                   {scenario.stages.length > 0
@@ -216,7 +216,7 @@ export function ScenariosSection() {
                     : t.comingSoon}
                 </p>
               </div>
-              <label className="flex shrink-0 items-center gap-1.5 text-xs text-zinc-400">
+              <label className="flex shrink-0 items-center gap-1.5 text-12 text-fg-muted">
                 <input
                   type="checkbox"
                   checked={scenario.published}
@@ -404,7 +404,7 @@ function ScenarioEditor({
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3">
         <label className="block space-y-1">
-          <span className="text-xs text-zinc-400">{t.scenarioName}</span>
+          <span className="text-12 text-fg-muted">{t.scenarioName}</span>
           <input
             className="input"
             value={draft.name}
@@ -412,7 +412,7 @@ function ScenarioEditor({
           />
         </label>
         <label className="block space-y-1">
-          <span className="text-xs text-zinc-400">{t.scenarioIcon}</span>
+          <span className="text-12 text-fg-muted">{t.scenarioIcon}</span>
           <select
             className="input"
             value={draft.icon}
@@ -427,7 +427,7 @@ function ScenarioEditor({
         </label>
       </div>
       <label className="block space-y-1">
-        <span className="text-xs text-zinc-400">{t.scenarioDescriptionLabel}</span>
+        <span className="text-12 text-fg-muted">{t.scenarioDescriptionLabel}</span>
         <input
           className="input"
           value={draft.description}
@@ -436,7 +436,7 @@ function ScenarioEditor({
       </label>
 
       <div className="space-y-1">
-        <span className="text-xs text-zinc-400">{t.scenarioStagesLabel}</span>
+        <span className="text-12 text-fg-muted">{t.scenarioStagesLabel}</span>
         <div className="space-y-1">
           {draft.stages.map((stage, index) => (
             <div
@@ -444,7 +444,7 @@ function ScenarioEditor({
               className="flex items-center gap-2 rounded-xl border border-line px-2 py-1.5"
             >
               <input type="checkbox" checked onChange={() => toggleStage(stage.id)} />
-              <span className="flex-1 text-sm text-zinc-200">
+              <span className="flex-1 text-13 text-fg">
                 {stageLabel(stage.id, t as Record<string, string>)}
               </span>
               <label className="flex items-center gap-1 text-11 text-fg-subtle">
@@ -481,7 +481,7 @@ function ScenarioEditor({
                 <button
                   type="button"
                   key={capability.id}
-                  className="btn-ghost flex items-center gap-1 text-xs"
+                  className="btn-ghost flex items-center gap-1 text-12"
                   onClick={() => toggleStage(capability.id)}
                 >
                   <Plus size={12} />
@@ -495,7 +495,7 @@ function ScenarioEditor({
 
       <div className="grid grid-cols-2 gap-3">
         <label className="block space-y-1">
-          <span className="text-xs text-zinc-400">{t.scenarioEntryStage}</span>
+          <span className="text-12 text-fg-muted">{t.scenarioEntryStage}</span>
           <select
             className="input"
             value={draft.entryStageId ?? ""}
@@ -511,7 +511,7 @@ function ScenarioEditor({
             ))}
           </select>
         </label>
-        <label className="flex items-end gap-2 pb-2 text-sm text-zinc-300">
+        <label className="flex items-end gap-2 pb-2 text-13 text-fg-muted">
           <input
             type="checkbox"
             checked={draft.published}
@@ -522,8 +522,8 @@ function ScenarioEditor({
       </div>
 
       <div className="space-y-1">
-        <span className="text-xs text-zinc-400">{t.scenarioSkills}</span>
-        <label className="flex items-center gap-2 text-sm text-zinc-300">
+        <span className="text-12 text-fg-muted">{t.scenarioSkills}</span>
+        <label className="flex items-center gap-2 text-13 text-fg-muted">
           <input
             type="checkbox"
             checked={allSkills}
@@ -536,7 +536,7 @@ function ScenarioEditor({
           {skills.map((skill) => {
             const checked = draft.skills.includes(skill.name);
             return (
-              <label key={skill.name} className="flex items-center gap-2 text-xs text-zinc-400">
+              <label key={skill.name} className="flex items-center gap-2 text-12 text-fg-muted">
                 <input
                   type="checkbox"
                   checked={checked}
@@ -557,7 +557,7 @@ function ScenarioEditor({
       </div>
 
       <label className="block space-y-1">
-        <span className="text-xs text-zinc-400">{t.scenarioRolePrompt}</span>
+        <span className="text-12 text-fg-muted">{t.scenarioRolePrompt}</span>
         <textarea
           className="input min-h-24 resize-y"
           value={draft.rolePrompt ?? ""}
@@ -567,7 +567,7 @@ function ScenarioEditor({
 
       <div className="space-y-3 rounded-xl border border-line p-3">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-zinc-300">
+          <span className="text-12 font-medium text-fg-muted">
             {tr.scenarioWorkflowObjects ?? t.scenarioWorkflowObjects}
           </span>
           <span className="text-11 text-fg-subtle">
@@ -580,11 +580,11 @@ function ScenarioEditor({
             return (
               <label
                 key={object.id}
-                className="flex min-w-0 items-start gap-2 rounded-lg border border-line px-2 py-1.5 text-xs text-zinc-300"
+                className="flex min-w-0 items-start gap-2 rounded-lg border border-line px-2 py-1.5 text-12 text-fg-muted"
               >
                 <input type="checkbox" checked={checked} onChange={() => toggleObject(object.id)} />
                 <span className="min-w-0">
-                  <span className="block truncate text-zinc-200">{object.label}</span>
+                  <span className="block truncate text-fg">{object.label}</span>
                   <span className="block truncate text-10 text-fg-subtle">
                     {object.id} · {object.defaultStageId ?? "stage"}
                   </span>
@@ -628,7 +628,7 @@ function ScenarioEditor({
       </div>
 
       {(localError || error) && (
-        <p className="text-xs text-status-danger-fg">{localError ?? error}</p>
+        <p className="text-12 text-status-danger-fg">{localError ?? error}</p>
       )}
 
       <div className="flex gap-2">
@@ -667,9 +667,9 @@ function WorkflowTextArea({
 }) {
   return (
     <label className="block space-y-1">
-      <span className="text-xs text-zinc-400">{label}</span>
+      <span className="text-12 text-fg-muted">{label}</span>
       <textarea
-        className="input resize-y font-mono text-xs"
+        className="input resize-y font-mono text-12"
         rows={rows}
         value={value}
         placeholder={placeholder}

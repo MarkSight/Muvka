@@ -122,7 +122,7 @@ export function AssetCardProcessing({
           {headerMeta}
           <button
             type="button"
-            className="btn-ghost px-1.5 py-1 text-xs"
+            className="btn-ghost px-1.5 py-1 text-12"
             title={t.editPrompt}
             onClick={editing ? () => setEditing(false) : startEdit}
           >
@@ -130,7 +130,7 @@ export function AssetCardProcessing({
           </button>
           <button
             type="button"
-            className="btn-ghost px-1.5 py-1 text-xs"
+            className="btn-ghost px-1.5 py-1 text-12"
             title={regenerateState.label}
             disabled={regenerateState.disabled}
             onClick={() => process.mutate({ promptMode: "regenerate" })}
@@ -143,7 +143,7 @@ export function AssetCardProcessing({
           </button>
           <button
             type="button"
-            className="btn-ghost px-2 py-1 text-xs"
+            className="btn-ghost px-2 py-1 text-12"
             title={generateState.label}
             disabled={generateState.disabled}
             onClick={() => process.mutate({ promptMode: "reuse" })}
@@ -154,8 +154,8 @@ export function AssetCardProcessing({
       </div>
 
       {asset.description && (
-        <p className="break-words result-content text-xs">
-          <span className="font-medium text-zinc-300">{t.assetDescriptionLabel}</span>
+        <p className="break-words result-content text-12">
+          <span className="font-medium text-fg-muted">{t.assetDescriptionLabel}</span>
           {asset.description}
         </p>
       )}
@@ -172,7 +172,7 @@ export function AssetCardProcessing({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              className="btn flex items-center gap-1 px-2 py-1 text-xs"
+              className="btn flex items-center gap-1 px-2 py-1 text-12"
               disabled={regenerateState.disabled}
               onClick={saveAndRegenerate}
             >
@@ -185,7 +185,7 @@ export function AssetCardProcessing({
             </button>
             <button
               type="button"
-              className="btn-ghost flex items-center gap-1 px-2 py-1 text-xs"
+              className="btn-ghost flex items-center gap-1 px-2 py-1 text-12"
               onClick={() => setEditing(false)}
             >
               <X size={12} />
@@ -195,7 +195,7 @@ export function AssetCardProcessing({
         </div>
       ) : (
         asset.prompt && (
-          <details className="text-xs text-zinc-500">
+          <details className="text-12 text-fg-subtle">
             <summary className="cursor-pointer">{t.assetPromptLabel}</summary>
             <p className="mt-2 max-h-36 overflow-y-auto whitespace-pre-wrap break-words">
               {asset.prompt}
@@ -205,7 +205,7 @@ export function AssetCardProcessing({
       )}
 
       {asset.errorReason && (
-        <p className="break-words text-xs text-status-danger-fg">{asset.errorReason}</p>
+        <p className="break-words text-12 text-status-danger-fg">{asset.errorReason}</p>
       )}
     </>
   );

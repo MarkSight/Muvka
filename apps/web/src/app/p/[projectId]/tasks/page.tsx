@@ -29,6 +29,7 @@ import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
 import { TaskFailureDetails, TaskMetadata, formatTaskModel } from "@/components/TaskMetadata";
 import { useBatchActionSummary } from "@/components/queue/BatchActionSummary";
+import { PageToolbar } from "@/components/shell/PageToolbar";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
@@ -49,6 +50,9 @@ import { Loader2, Square, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Fragment, useMemo, useState } from "react";
+
+/** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，用负外边距抵掉。 */
+const PAGE_TOOLBAR_BLEED = "-mx-3 -mt-3 sm:-mx-6 sm:-mt-6";
 
 /** 任务行在本页用到的字段；`endTime` 为 null 表示任务还没结束。 */
 interface TaskRow {
@@ -142,24 +146,27 @@ export default function TasksPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-20 font-medium text-fg-heading">{t.tasks}</h1>
-        {hasUnfinished && (
-          <button
-            type="button"
-            className="btn-ghost btn-sm inline-flex items-center gap-1.5 whitespace-nowrap"
-            disabled={cancelAll.isPending}
-            onClick={() => cancelAll.mutate()}
-          >
-            {cancelAll.isPending ? (
-              <Loader2 size={12} className="animate-spin" />
-            ) : (
-              <Square size={12} />
-            )}
-            {t.stopAllTasks}
-          </button>
-        )}
-      </div>
+      <PageToolbar
+        title={t.tasks}
+        className={PAGE_TOOLBAR_BLEED}
+        actions={
+          hasUnfinished ? (
+            <button
+              type="button"
+              className="btn-ghost btn-sm inline-flex items-center gap-1.5 whitespace-nowrap"
+              disabled={cancelAll.isPending}
+              onClick={() => cancelAll.mutate()}
+            >
+              {cancelAll.isPending ? (
+                <Loader2 size={12} className="animate-spin" />
+              ) : (
+                <Square size={12} />
+              )}
+              {t.stopAllTasks}
+            </button>
+          ) : undefined
+        }
+      />
       <div className="flex flex-wrap gap-2">
         {/* 档位名与任务状态同名，只有 active 特殊：它按「未结束」判断，不是一个真实的状态值。 */}
         {[
@@ -173,7 +180,7 @@ export default function TasksPage() {
             key={value}
             type="button"
             aria-pressed={filter === value}
-            className={filter === value ? "btn btn-sm" : "btn-ghost btn-sm"}
+            className={filter === value ? "btn btn-secondary btn-sm" : "btn-ghost btn-sm"}
             onClick={() => setFilter(value ?? "all")}
           >
             {label}
@@ -181,13 +188,13 @@ export default function TasksPage() {
         ))}
       </div>
       {(tasks.isError || retry.isError || cancelTask.isError || cancelAll.isError) && (
-        <p role="alert" className="text-sm text-status-danger-fg">
+        <p role="alert" className="text-14 text-status-danger-fg">
           {t.operationFailed}
         </p>
       )}
       <div className="panel overflow-x-auto">
         <FailedBatchActions projectId={projectId} tasks={failedTasks} selection={failedSelection} />
-        <table className="w-full min-w-[800px] text-left text-xs">
+        <table className="w-full min-w-[800px] text-left text-12">
           <thead className="text-fg-subtle">
             <tr>
               <th className="w-8 px-3 py-2" />
@@ -436,7 +443,7 @@ function FailedBatchActions({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-3 border-b border-line px-3 py-2 text-xs">
+    <div className="flex flex-wrap items-center gap-3 border-b border-line px-3 py-2 text-12">
       <label className="inline-flex items-center gap-2 text-fg-muted">
         <input
           type="checkbox"
@@ -503,11 +510,11 @@ function TaskLiveStream({ projectId, task }: { projectId: string; task: TaskRow 
           {stream.items.length > 0 ? (
             <StreamingItemList
               items={stream.items}
-              className="text-xs"
+              className="text-12"
               renderItem={(item) => <TaskStreamItem item={item} />}
             />
           ) : (
-            <StreamingTextView text={stream.text} className="text-xs" plain />
+            <StreamingTextView text={stream.text} className="text-12" plain />
           )}
         </div>
       </td>

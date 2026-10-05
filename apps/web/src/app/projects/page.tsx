@@ -29,7 +29,9 @@
 import { AccountDock } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
 import { CollapsibleSearch } from "@/components/shell/CollapsibleSearch";
+import { PageToolbar } from "@/components/shell/PageToolbar";
 import { useModalDialog } from "@/components/useModalDialog";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { useCurrentUser } from "@/lib/client/currentUser";
 import {
@@ -516,7 +518,7 @@ function ProjectsPage() {
         brand={
           <Link
             href="/"
-            className="sidebar-item flex items-center gap-2 px-2 text-sm font-medium text-fg-heading"
+            className="sidebar-item flex items-center gap-2 px-2 text-13 font-medium text-fg-heading"
             title={t.appName}
             aria-label={t.appName}
           >
@@ -527,7 +529,7 @@ function ProjectsPage() {
         primaryAction={
           <button
             type="button"
-            className="sidebar-item btn w-full gap-2"
+            className="sidebar-item btn btn-secondary w-full gap-2"
             onClick={() => setShowCreate(true)}
             title={t.newProject}
             aria-label={t.newProject}
@@ -542,7 +544,7 @@ function ProjectsPage() {
               {/* D-008/F-010：搜索框放在侧栏的 `search` 槽里，它就是首页书架 `search` 意图的聚焦目标。 */}
               <input
                 ref={searchInputRef}
-                className="input min-h-9 w-full text-xs"
+                className="input min-h-9 w-full text-13"
                 type="search"
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
@@ -550,386 +552,407 @@ function ProjectsPage() {
                 aria-label={t.projectsSearchPlaceholder}
                 data-testid="projects-search"
               />
-              <Link href="/" className="btn-ghost min-h-9 w-full justify-start px-2 text-xs">
+              <Link href="/" className="btn-ghost min-h-9 w-full justify-start px-2 text-13">
                 {t.creationHomeBackToCreate}
               </Link>
             </div>
           </CollapsibleSearch>
         }
         navigation={
-          <p className="px-2 text-xs text-zinc-500" data-rail-collapsible>
+          <p className="px-2 text-12 text-fg-subtle" data-rail-collapsible>
             {t.projects}
           </p>
         }
         status={
           me.isError ? (
-            <div className="rounded-lg border border-status-danger-border bg-status-danger-soft px-2 py-2 text-xs text-status-danger-fg">
+            <div className="rounded-lg border border-status-danger-border bg-status-danger-soft px-2 py-2 text-12 text-status-danger-fg">
               {t.errNetwork}
             </div>
           ) : null
         }
         account={<AccountDock />}
       />
-      <main className="min-w-0 flex-1 overflow-y-auto p-4 md:p-8">
-        <div className="mx-auto max-w-4xl space-y-6">
-          <header className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-20 font-medium text-white">{t.projects}</h1>
-            <div className="flex flex-wrap gap-2">
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <PageToolbar
+          title={t.projects}
+          actions={
+            <>
               {/* D-001：项目列表不再是应用入口，创建首页在 `/`，本页必须仍能从那里到达。 */}
               <Link href="/" className="btn-ghost">
                 {t.creationHomeBackToCreate}
               </Link>
-              <button type="button" className="btn" onClick={() => setShowCreate(true)}>
-                {t.newProject}
-              </button>
               <button type="button" className="btn-ghost" onClick={logout} disabled={loggingOut}>
                 {t.logout}
               </button>
-            </div>
-          </header>
-
-          {me.isError && (
-            <div className="rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-sm text-status-danger-fg">
-              <div>{t.errNetwork}</div>
-              <button type="button" className="btn-ghost mt-2" onClick={() => void me.refetch()}>
-                {t.retry}
+              <button type="button" className="btn" onClick={() => setShowCreate(true)}>
+                {t.newProject}
               </button>
-            </div>
-          )}
+            </>
+          }
+        />
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-8">
+          <div className="mx-auto max-w-4xl space-y-6">
+            {me.isError && (
+              <div className="rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-13 text-status-danger-fg">
+                <div>{t.errNetwork}</div>
+                <button type="button" className="btn-ghost mt-2" onClick={() => void me.refetch()}>
+                  {t.retry}
+                </button>
+              </div>
+            )}
 
-          {showCreate && (
-            <div className="panel space-y-3 p-4">
-              <div className="space-y-1">
-                <span className="text-xs text-zinc-400">{t.scenarioLabel}</span>
-                <div className="grid grid-cols-3 gap-2">
-                  {publishedScenarios.map((scenario) => {
-                    const selected = projectType === scenario.id;
-                    const display = summaryDisplay(scenario);
-                    return (
-                      <button
-                        type="button"
-                        key={scenario.id}
-                        disabled={!scenario.available}
-                        onClick={() => setProjectType(scenario.id)}
-                        className={`rounded-xl border p-2 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50 ${
-                          selected
-                            ? "border-accent bg-accent-soft text-white"
-                            : "border-line text-zinc-300 hover:border-accent"
-                        }`}
-                      >
-                        <span className="block font-medium">
-                          {scenarioDisplayName(display, t as Record<string, string>)}
-                        </span>
-                        <span className="mt-0.5 block text-11 text-zinc-500">
-                          {scenario.available
-                            ? scenarioDisplayDescription(display, t as Record<string, string>)
-                            : t.comingSoon}
-                        </span>
-                      </button>
-                    );
-                  })}
-                  {scenarios.data && selectable.length === 0 && (
-                    <p className="col-span-3 text-xs text-zinc-500">{t.noScenarioAvailable}</p>
+            {showCreate && (
+              <div className="panel space-y-3 p-4">
+                <div className="space-y-1">
+                  <span className="text-12 font-medium text-fg-muted">{t.scenarioLabel}</span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {publishedScenarios.map((scenario) => {
+                      const selected = projectType === scenario.id;
+                      const display = summaryDisplay(scenario);
+                      return (
+                        <button
+                          type="button"
+                          key={scenario.id}
+                          disabled={!scenario.available}
+                          onClick={() => setProjectType(scenario.id)}
+                          className={`rounded-xl border p-2 text-left text-12 disabled:cursor-not-allowed disabled:opacity-50 ${
+                            selected
+                              ? "border-accent bg-accent-soft text-fg-heading"
+                              : "border-line text-fg hover:border-accent"
+                          }`}
+                        >
+                          <span className="block font-medium">
+                            {scenarioDisplayName(display, t as Record<string, string>)}
+                          </span>
+                          <span className="mt-0.5 block text-11 text-fg-subtle">
+                            {scenario.available
+                              ? scenarioDisplayDescription(display, t as Record<string, string>)
+                              : t.comingSoon}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {scenarios.data && selectable.length === 0 && (
+                      <p className="col-span-3 text-12 text-fg-subtle">{t.noScenarioAvailable}</p>
+                    )}
+                  </div>
+                  {templateScenarios.length > 0 && (
+                    <div className="space-y-1 pt-2">
+                      <span className="text-12 text-fg-subtle">
+                        {(t as Record<string, string | undefined>).scenarioTemplates ??
+                          t.scenarioTemplates}
+                      </span>
+                      <div className="grid grid-cols-3 gap-2">
+                        {templateScenarios.map((scenario) => {
+                          const display = summaryDisplay(scenario);
+                          return (
+                            <button
+                              type="button"
+                              key={scenario.id}
+                              disabled
+                              className="rounded-xl border border-line p-2 text-left text-12 opacity-60"
+                            >
+                              <span className="block font-medium text-fg">
+                                {scenarioDisplayName(display, t as Record<string, string>)}
+                              </span>
+                              <span className="mt-0.5 block text-11 text-fg-subtle">
+                                {(t as Record<string, string | undefined>).scenarioTemplateLocked ??
+                                  t.scenarioTemplateLocked}{" "}
+                                · {scenario.objectGraph.objects.length} objects ·{" "}
+                                {scenario.stageGraph.nodes.length} nodes
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
                 </div>
-                {templateScenarios.length > 0 && (
-                  <div className="space-y-1 pt-2">
-                    <span className="text-xs text-zinc-500">
-                      {(t as Record<string, string | undefined>).scenarioTemplates ??
-                        t.scenarioTemplates}
-                    </span>
-                    <div className="grid grid-cols-3 gap-2">
-                      {templateScenarios.map((scenario) => {
-                        const display = summaryDisplay(scenario);
-                        return (
-                          <button
-                            type="button"
-                            key={scenario.id}
-                            disabled
-                            className="rounded-xl border border-line p-2 text-left text-xs opacity-60"
-                          >
-                            <span className="block font-medium text-zinc-300">
-                              {scenarioDisplayName(display, t as Record<string, string>)}
-                            </span>
-                            <span className="mt-0.5 block text-11 text-zinc-500">
-                              {(t as Record<string, string | undefined>).scenarioTemplateLocked ??
-                                t.scenarioTemplateLocked}{" "}
-                              · {scenario.objectGraph.objects.length} objects ·{" "}
-                              {scenario.stageGraph.nodes.length} nodes
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                <Field label={t.projectName}>
+                  <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
+                </Field>
+                <Field label={briefRequired ? `${t.projectIntro} *` : t.projectIntro}>
+                  <textarea
+                    className="input min-h-24 resize-y"
+                    value={intro}
+                    onChange={(e) => setIntro(e.target.value)}
+                  />
+                </Field>
+                {briefRequired && (
+                  <p className="-mt-2 text-12 text-fg-subtle">{t.projectBriefRequired}</p>
                 )}
-              </div>
-              <Field label={t.projectName}>
-                <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
-              </Field>
-              <Field label={briefRequired ? `${t.projectIntro} *` : t.projectIntro}>
-                <textarea
-                  className="input min-h-24 resize-y"
-                  value={intro}
-                  onChange={(e) => setIntro(e.target.value)}
-                />
-              </Field>
-              {briefRequired && (
-                <p className="-mt-2 text-xs text-zinc-500">{t.projectBriefRequired}</p>
-              )}
-              <div className="flex gap-3">
-                <Field label={t.genre}>
-                  <select
-                    className="input"
-                    value={genre}
-                    onChange={(e) => setGenre(e.target.value as typeof genre)}
-                  >
-                    {PROJECT_GENRE_OPTIONS.map((option) => (
-                      <option key={option} value={option}>
-                        {t[`genre_${option}` as keyof typeof t]}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label={t.artStyle}>
-                  <select
-                    className="input"
-                    value={artStyle}
-                    onChange={(e) => setArtStyle(e.target.value as typeof artStyle)}
-                  >
-                    {PROJECT_ART_STYLE_OPTIONS.map((option) => (
-                      <option key={option} value={option}>
-                        {t[`artStyle_${option}` as keyof typeof t]}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              </div>
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                <Field label={projectType === "game_promo" ? t.promoPlanClipCount : t.episodeCount}>
-                  <input
-                    className="input"
-                    type="number"
-                    min={1}
-                    value={episodeCount}
-                    onChange={(e) => setEpisodeCount(Number(e.target.value))}
-                  />
-                </Field>
-                <Field
-                  label={
-                    projectType === "game_promo" ? t.promoDefaultClipDuration : t.episodeDurationSec
-                  }
-                >
-                  <input
-                    className="input"
-                    type="number"
-                    min={1}
-                    value={episodeDurationSec}
-                    onChange={(e) => setEpisodeDurationSec(Number(e.target.value))}
-                  />
-                </Field>
-                <Field label={t.videoRatio}>
-                  <select
-                    className="input"
-                    value={videoRatio}
-                    onChange={(e) => setVideoRatio(e.target.value)}
-                  >
-                    {VIDEO_RATIO_OPTIONS.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label={t.resolution}>
-                  <select
-                    className="input"
-                    value={normalizeResolution(imageQuality)}
-                    onChange={(e) => setImageQuality(e.target.value)}
-                  >
-                    {RESOLUTION_OPTIONS.map((q) => (
-                      <option key={q} value={q}>
-                        {q}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              </div>
-              {projectType === "game_promo" && (
                 <div className="flex gap-3">
-                  <Field label={t.promoDefaultAspectSet}>
-                    <div className="flex min-h-10 items-center gap-3 rounded-lg border border-line px-3">
-                      {PROMO_ASPECT_OPTIONS.map((aspect) => (
-                        <label key={aspect} className="inline-flex items-center gap-1.5 text-sm">
-                          <input
-                            type="checkbox"
-                            checked={aspectSet.includes(aspect)}
-                            disabled={aspectSet.length === 1 && aspectSet.includes(aspect)}
-                            onChange={(event) => updateAspectSet(aspect, event.target.checked)}
-                          />
-                          {aspect}
-                        </label>
-                      ))}
-                    </div>
-                  </Field>
-                  <Field label={t.promoDefaultLocales}>
-                    <div className="flex min-h-10 items-center gap-3 rounded-lg border border-line px-3">
-                      {PROMO_LOCALE_OPTIONS.map((locale) => (
-                        <label key={locale} className="inline-flex items-center gap-1.5 text-sm">
-                          <input
-                            type="checkbox"
-                            checked={localeSet.includes(locale)}
-                            disabled={localeSet.length === 1 && localeSet.includes(locale)}
-                            onChange={(event) => updateLocaleSet(locale, event.target.checked)}
-                          />
-                          {t[`promoLocale_${locale}` as keyof typeof t]}
-                        </label>
-                      ))}
-                    </div>
-                  </Field>
-                </div>
-              )}
-              <p className="text-xs text-zinc-500">
-                {t.outputSize}: {formatDimensions(videoRatio, imageQuality)}
-              </p>
-              {projectType === "game_promo" && (
-                <Field label={t.promoPurpose}>
-                  <div>
+                  <Field label={t.genre}>
                     <select
                       className="input"
-                      value={promoPurpose}
-                      onChange={(e) => setPromoPurpose(e.target.value as typeof promoPurpose)}
+                      value={genre}
+                      onChange={(e) => setGenre(e.target.value as typeof genre)}
                     >
-                      {PromoPurposeSchema.options.map((purpose) => (
-                        <option key={purpose} value={purpose}>
-                          {t[`promoPurpose_${purpose}` as keyof typeof t]}
+                      {PROJECT_GENRE_OPTIONS.map((option) => (
+                        <option key={option} value={option}>
+                          {t[`genre_${option}` as keyof typeof t]}
                         </option>
                       ))}
                     </select>
-                    {promoPurpose === "official_trailer" && (
-                      <span className="mt-1 block text-xs text-status-warning-fg">
-                        {t.promoPurposeOfficialWarning}
-                      </span>
-                    )}
+                  </Field>
+                  <Field label={t.artStyle}>
+                    <select
+                      className="input"
+                      value={artStyle}
+                      onChange={(e) => setArtStyle(e.target.value as typeof artStyle)}
+                    >
+                      {PROJECT_ART_STYLE_OPTIONS.map((option) => (
+                        <option key={option} value={option}>
+                          {t[`artStyle_${option}` as keyof typeof t]}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                  <Field
+                    label={projectType === "game_promo" ? t.promoPlanClipCount : t.episodeCount}
+                  >
+                    <input
+                      className="input"
+                      type="number"
+                      min={1}
+                      value={episodeCount}
+                      onChange={(e) => setEpisodeCount(Number(e.target.value))}
+                    />
+                  </Field>
+                  <Field
+                    label={
+                      projectType === "game_promo"
+                        ? t.promoDefaultClipDuration
+                        : t.episodeDurationSec
+                    }
+                  >
+                    <input
+                      className="input"
+                      type="number"
+                      min={1}
+                      value={episodeDurationSec}
+                      onChange={(e) => setEpisodeDurationSec(Number(e.target.value))}
+                    />
+                  </Field>
+                  <Field label={t.videoRatio}>
+                    <select
+                      className="input"
+                      value={videoRatio}
+                      onChange={(e) => setVideoRatio(e.target.value)}
+                    >
+                      {VIDEO_RATIO_OPTIONS.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label={t.resolution}>
+                    <select
+                      className="input"
+                      value={normalizeResolution(imageQuality)}
+                      onChange={(e) => setImageQuality(e.target.value)}
+                    >
+                      {RESOLUTION_OPTIONS.map((q) => (
+                        <option key={q} value={q}>
+                          {q}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+                {projectType === "game_promo" && (
+                  <div className="flex gap-3">
+                    <Field label={t.promoDefaultAspectSet}>
+                      <div className="flex min-h-10 items-center gap-3 rounded-lg border border-line px-3">
+                        {PROMO_ASPECT_OPTIONS.map((aspect) => (
+                          <label key={aspect} className="inline-flex items-center gap-1.5 text-13">
+                            <input
+                              type="checkbox"
+                              checked={aspectSet.includes(aspect)}
+                              disabled={aspectSet.length === 1 && aspectSet.includes(aspect)}
+                              onChange={(event) => updateAspectSet(aspect, event.target.checked)}
+                            />
+                            {aspect}
+                          </label>
+                        ))}
+                      </div>
+                    </Field>
+                    <Field label={t.promoDefaultLocales}>
+                      <div className="flex min-h-10 items-center gap-3 rounded-lg border border-line px-3">
+                        {PROMO_LOCALE_OPTIONS.map((locale) => (
+                          <label key={locale} className="inline-flex items-center gap-1.5 text-13">
+                            <input
+                              type="checkbox"
+                              checked={localeSet.includes(locale)}
+                              disabled={localeSet.length === 1 && localeSet.includes(locale)}
+                              onChange={(event) => updateLocaleSet(locale, event.target.checked)}
+                            />
+                            {t[`promoLocale_${locale}` as keyof typeof t]}
+                          </label>
+                        ))}
+                      </div>
+                    </Field>
                   </div>
-                </Field>
-              )}
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={
-                    !name ||
-                    (briefRequired && !intro.trim()) ||
-                    createProject.isPending ||
-                    !selectable.some((s) => s.id === projectType)
-                  }
-                  onClick={() => createProject.mutate()}
-                >
-                  {t.create}
-                </button>
-                <button type="button" className="btn-ghost" onClick={() => setShowCreate(false)}>
-                  {t.cancel}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {releasedBytes !== null && (
-            <div className="rounded-lg border border-status-success-border bg-status-success-soft px-3 py-2 text-sm text-status-success-fg">
-              {t.projectReleasedSpace}: {formatBytes(releasedBytes)}
-            </div>
-          )}
-
-          {(projects.data?.trashedProjects.length ?? 0) > 0 && (
-            <section className="space-y-2">
-              <h2 className="text-sm font-medium text-zinc-300">{t.projectTrash}</h2>
-              <div className="space-y-2 rounded-xl border border-line bg-panel/60 p-3">
-                {projects.data?.trashedProjects.map((project) => (
-                  <div key={project.id} className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="truncate text-sm text-white">{project.name}</div>
-                      <div className="text-xs text-zinc-500">{formatDate(project.deletedAt)}</div>
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        className="btn-ghost inline-flex items-center gap-1"
-                        disabled={restoreProject.isPending}
-                        onClick={() => restoreProject.mutate(project.id)}
+                )}
+                <p className="text-12 text-fg-subtle">
+                  {t.outputSize}: {formatDimensions(videoRatio, imageQuality)}
+                </p>
+                {projectType === "game_promo" && (
+                  <Field label={t.promoPurpose}>
+                    <div>
+                      <select
+                        className="input"
+                        value={promoPurpose}
+                        onChange={(e) => setPromoPurpose(e.target.value as typeof promoPurpose)}
                       >
-                        <RotateCcw size={14} />
-                        {t.restore}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-ghost inline-flex items-center gap-1 text-status-danger-fg"
-                        onClick={() => openDeleteDialog(project, "purge")}
-                      >
-                        <Trash2 size={14} />
-                        {t.deletePermanently}
-                      </button>
+                        {PromoPurposeSchema.options.map((purpose) => (
+                          <option key={purpose} value={purpose}>
+                            {t[`promoPurpose_${purpose}` as keyof typeof t]}
+                          </option>
+                        ))}
+                      </select>
+                      {promoPurpose === "official_trailer" && (
+                        <span className="mt-1 block text-12 text-status-warning-fg">
+                          {t.promoPurposeOfficialWarning}
+                        </span>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  </Field>
+                )}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={
+                      !name ||
+                      (briefRequired && !intro.trim()) ||
+                      createProject.isPending ||
+                      !selectable.some((s) => s.id === projectType)
+                    }
+                    onClick={() => createProject.mutate()}
+                  >
+                    {t.create}
+                  </button>
+                  <button type="button" className="btn-ghost" onClick={() => setShowCreate(false)}>
+                    {t.cancel}
+                  </button>
+                </div>
               </div>
-            </section>
-          )}
+            )}
 
-          {projects.isError && (
-            // D-012：读失败不等于没有项目——给错误条与重试，而不是显示「空」。
-            <div
-              className="rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-sm text-status-danger-fg"
-              data-testid="projects-load-error"
-              role="alert"
-            >
-              <div>{t.errNetwork}</div>
-              <button
-                type="button"
-                className="btn-ghost mt-2"
-                onClick={() => void projects.refetch()}
+            {releasedBytes !== null && (
+              <div className="rounded-lg border border-status-success-border bg-status-success-soft px-3 py-2 text-13 text-status-success-fg">
+                {t.projectReleasedSpace}: {formatBytes(releasedBytes)}
+              </div>
+            )}
+
+            {(projects.data?.trashedProjects.length ?? 0) > 0 && (
+              <section className="space-y-2">
+                <h2 className="text-14 font-medium text-fg">{t.projectTrash}</h2>
+                <div className="space-y-2 rounded-xl border border-line bg-panel/60 p-3">
+                  {projects.data?.trashedProjects.map((project) => (
+                    <div key={project.id} className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="truncate text-14 text-fg-heading">{project.name}</div>
+                        <div className="text-12 text-fg-subtle">
+                          {formatDate(project.deletedAt)}
+                        </div>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          className="btn-ghost inline-flex items-center gap-1"
+                          disabled={restoreProject.isPending}
+                          onClick={() => restoreProject.mutate(project.id)}
+                        >
+                          <RotateCcw size={14} />
+                          {t.restore}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost inline-flex items-center gap-1"
+                          onClick={() => openDeleteDialog(project, "purge")}
+                        >
+                          <Trash2 size={14} />
+                          {t.deletePermanently}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {projects.isError && (
+              // D-012：读失败不等于没有项目——给错误条与重试，而不是显示「空」。
+              <div
+                className="rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-13 text-status-danger-fg"
+                data-testid="projects-load-error"
+                role="alert"
               >
-                {t.retry}
-              </button>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {visibleProjects.map((project) => (
-              <div key={project.id} className="panel relative p-0 text-left hover:border-accent">
-                <Link
-                  href={`/p/${project.id}/${entryStageFor(project.projectType)}`}
-                  className="block p-4 pr-12"
-                >
-                  <h2 className="font-medium text-white">{project.name}</h2>
-                  <p className="mt-1 text-sm text-zinc-400">
-                    {project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
-                    {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
-                  </p>
-                </Link>
+                <div>{t.errNetwork}</div>
                 <button
                   type="button"
-                  className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-full text-zinc-500 hover:bg-status-danger-soft hover:text-status-danger-fg"
-                  aria-label={t.deleteProject}
-                  title={t.deleteProject}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    openDeleteDialog(project);
-                  }}
+                  className="btn-ghost mt-2"
+                  onClick={() => void projects.refetch()}
                 >
-                  <Trash2 size={15} />
+                  {t.retry}
                 </button>
               </div>
-            ))}
-            {projects.data?.projects.length === 0 && (
-              <p className="col-span-2 text-sm text-zinc-500">{t.empty}</p>
             )}
-            {/* D-012：过滤后为空不等于账号里没有项目——用户仍有项目，只是没有一条匹配搜索词。 */}
-            {(projects.data?.projects.length ?? 0) > 0 && visibleProjects.length === 0 && (
-              <p className="col-span-2 text-sm text-zinc-500" data-testid="projects-search-empty">
-                {t.projectsSearchEmpty}
-              </p>
-            )}
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {visibleProjects.map((project) => (
+                <div key={project.id} className="panel relative p-0 text-left hover:border-accent">
+                  <Link
+                    href={`/p/${project.id}/${entryStageFor(project.projectType)}`}
+                    className="block p-4 pr-12"
+                  >
+                    <h2 className="font-medium text-fg-heading">{project.name}</h2>
+                    <p className="mt-1 text-12 text-fg-subtle">
+                      {project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
+                      {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
+                    </p>
+                  </Link>
+                  <button
+                    type="button"
+                    className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-subtle hover:bg-hover hover:text-fg-heading"
+                    aria-label={t.deleteProject}
+                    title={t.deleteProject}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      openDeleteDialog(project);
+                    }}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              ))}
+              {projects.data?.projects.length === 0 && (
+                <div className="col-span-2">
+                  <EmptyState
+                    spec={{
+                      variant: "action",
+                      iconKey: "action",
+                      titleKey: "empty",
+                      bodyKey: "workflowGuideEmptyActionBody",
+                    }}
+                  />
+                </div>
+              )}
+              {/* D-012：过滤后为空不等于账号里没有项目——用户仍有项目，只是没有一条匹配搜索词。 */}
+              {(projects.data?.projects.length ?? 0) > 0 && visibleProjects.length === 0 && (
+                <p
+                  className="empty-state-text col-span-2 py-12 text-center"
+                  data-testid="projects-search-empty"
+                >
+                  {t.projectsSearchEmpty}
+                </p>
+              )}
+            </div>
           </div>
         </div>
       </main>
@@ -950,13 +973,13 @@ function ProjectsPage() {
                 <h2 id={deleteModalTitleId} className="text-18 font-medium text-fg-heading">
                   {t.deleteProject}
                 </h2>
-                <p id={deleteModalDescriptionId} className="mt-1 text-sm text-zinc-400">
+                <p id={deleteModalDescriptionId} className="mt-1 text-14 text-fg-muted">
                   {t.deleteProjectConfirm}: {deleteProject.name}
                 </p>
               </div>
               <button
                 type="button"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-zinc-500 hover:bg-hover hover:text-zinc-200"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-subtle hover:bg-hover hover:text-fg-heading"
                 onClick={closeDeleteDialog}
                 aria-label={t.cancel}
               >
@@ -967,10 +990,10 @@ function ProjectsPage() {
             <div className="mt-4 grid grid-cols-2 gap-2">
               <button
                 type="button"
-                className={`rounded-lg border px-3 py-2 text-left text-sm ${
+                className={`rounded-lg border px-3 py-2 text-left text-13 ${
                   deleteMode === "trash"
-                    ? "border-accent bg-accent-soft text-white"
-                    : "border-line text-zinc-300"
+                    ? "border-accent bg-accent-soft text-fg-heading"
+                    : "border-line text-fg"
                 }`}
                 onClick={() => setDeleteMode("trash")}
                 disabled={deleteProject.deletedAt > 0}
@@ -979,10 +1002,10 @@ function ProjectsPage() {
               </button>
               <button
                 type="button"
-                className={`rounded-lg border px-3 py-2 text-left text-sm ${
+                className={`rounded-lg border px-3 py-2 text-left text-13 ${
                   deleteMode === "purge"
                     ? "border-status-danger-border bg-status-danger-soft text-status-danger-fg"
-                    : "border-line text-zinc-300"
+                    : "border-line text-fg"
                 }`}
                 onClick={() => setDeleteMode("purge")}
               >
@@ -991,17 +1014,17 @@ function ProjectsPage() {
             </div>
 
             <div className="mt-4 space-y-2">
-              <div className="text-sm font-medium text-zinc-200">{t.deleteMediaFiles}</div>
+              <div className="text-13 font-medium text-fg">{t.deleteMediaFiles}</div>
               {deleteMode === "trash" && (
-                <div className="text-xs text-zinc-500">{t.mediaDeleteOnPermanentHint}</div>
+                <div className="text-12 text-fg-subtle">{t.mediaDeleteOnPermanentHint}</div>
               )}
               {!deletePreview && !previewError && previewLoading && (
-                <div className="text-sm text-zinc-500">{t.loading}</div>
+                <div className="text-13 text-fg-subtle">{t.loading}</div>
               )}
               {previewError && !deletePreview && (
                 <div className="space-y-2">
                   <p
-                    className="rounded-lg border border-status-warning-border bg-status-warning-soft px-3 py-2 text-sm text-status-warning-fg"
+                    className="rounded-lg border border-status-warning-border bg-status-warning-soft px-3 py-2 text-13 text-status-warning-fg"
                     data-testid="delete-preview-error"
                     role="alert"
                   >
@@ -1009,7 +1032,7 @@ function ProjectsPage() {
                   </p>
                   <button
                     type="button"
-                    className="btn-ghost px-3 py-1.5 text-xs"
+                    className="btn-ghost px-3 py-1.5 text-12"
                     data-testid="delete-preview-retry"
                     onClick={retryDeletePreview}
                   >
@@ -1028,7 +1051,7 @@ function ProjectsPage() {
                   .map(([kind, summary]) => (
                     <label
                       key={kind}
-                      className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-sm text-zinc-300"
+                      className="flex items-center justify-between rounded-lg border border-line px-3 py-2 text-13 text-fg"
                     >
                       <span>
                         {mediaKindLabel(t, kind)} · {summary.count} · {formatBytes(summary.bytes)}
@@ -1042,7 +1065,7 @@ function ProjectsPage() {
                   ))}
               {deletePreview &&
                 Object.values(deletePreview.media).every((summary) => summary.count === 0) && (
-                  <div className="text-sm text-zinc-500">{t.noProjectMediaFiles}</div>
+                  <div className="text-13 text-fg-subtle">{t.noProjectMediaFiles}</div>
                 )}
             </div>
 
@@ -1050,7 +1073,7 @@ function ProjectsPage() {
               <button
                 ref={deleteCancelRef}
                 type="button"
-                className="btn-ghost"
+                className="btn btn-outline"
                 onClick={closeDeleteDialog}
               >
                 {t.cancel}
@@ -1088,7 +1111,7 @@ function Field({ label, children }: { label: string; children: ReactElement<{ id
   const controlId = children.props.id ?? generatedId;
   return (
     <label className="block flex-1 space-y-1" htmlFor={controlId}>
-      <span className="text-xs text-zinc-400">{label}</span>
+      <span className="text-12 font-medium text-fg-muted">{label}</span>
       {cloneElement(children, { id: controlId })}
     </label>
   );

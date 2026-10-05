@@ -46,7 +46,7 @@ export function MotionRegionBrush({
   return (
     <section className="space-y-2" data-testid="motion-region-brush">
       <div className="flex items-center justify-between">
-        <h3 className="text-xs font-medium text-zinc-300">{t.motionRegions}</h3>
+        <h3 className="text-12 font-medium text-fg-muted">{t.motionRegions}</h3>
         <button
           type="button"
           className="btn-ghost px-2 py-1 text-11"
@@ -81,7 +81,7 @@ export function MotionRegionBrush({
           </div>
           <div className="mt-2 grid grid-cols-3 gap-2">
             {(["horizontal", "vertical", "proximity"] as const).map((axis) => (
-              <label className="text-11 text-zinc-500" key={axis}>
+              <label className="text-11 text-fg-subtle" key={axis}>
                 {t[axis]}
                 <select
                   className="input mt-1 w-full"

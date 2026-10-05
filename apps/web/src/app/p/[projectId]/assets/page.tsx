@@ -44,6 +44,7 @@ import { AssetTagPanel } from "@/components/assets/AssetTagPanel";
 import { CreateAssetDialog } from "@/components/assets/CreateAssetDialog";
 import { useViewportTier } from "@/components/home/viewportModel";
 import { mediaGridMinColumn } from "@/components/mediaPreviewLayout";
+import { PageToolbar } from "@/components/shell/PageToolbar";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { assetMedia, assetPreviewRatio, groupMediaCandidates } from "@/lib/client/assetProjection";
@@ -499,30 +500,36 @@ export default function AssetsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-20 font-medium text-fg-heading">{t.assets}</h1>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className={`btn-ghost btn-sm ${showImport ? "bg-chip text-fg-heading" : ""}`}
-            onClick={() => setShowImport((prev) => !prev)}
-          >
-            <Download size={14} />
-            {t.importFromProject}
-          </button>
-          <button type="button" className="btn btn-sm" onClick={() => setCreateOpen(true)}>
-            <Plus size={14} />
-            {t.newAsset}
-          </button>
-        </div>
-      </div>
+      <PageToolbar
+        title={t.assets}
+        className="-mx-3 -mt-3 sm:-mx-6 sm:-mt-6"
+        actions={
+          <>
+            <button
+              type="button"
+              className={`btn-ghost btn-sm ${showImport ? "bg-chip text-fg-heading" : ""}`}
+              onClick={() => setShowImport((prev) => !prev)}
+            >
+              <Download size={14} />
+              {t.importFromProject}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => setCreateOpen(true)}>
+              <Plus size={14} />
+              {t.newAsset}
+            </button>
+          </>
+        }
+      />
 
-      <div className="flex items-center gap-1 border-b border-line">
+      {/* 资产类型分类：分段控件，选中态由 aria-selected 驱动。 */}
+      <div className="segmented" role="tablist">
         {visibleTypes.map((type) => (
           <button
             type="button"
+            role="tab"
+            aria-selected={typeFilter === type}
             key={type}
-            className={`tab ${typeFilter === type ? "tab-active" : ""}`}
+            className="segmented-option"
             onClick={() => setTypeFilter(type)}
           >
             {typeLabels[type]}
@@ -584,7 +591,7 @@ export default function AssetsPage() {
           </button>
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-secondary btn-sm"
             disabled={batchState.disabled}
             onClick={generateSelected}
           >

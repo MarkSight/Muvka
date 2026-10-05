@@ -56,7 +56,7 @@ export function PromptSlotEditor({
   }, [text]);
 
   if (!parsed.ok) {
-    return <p className="text-xs text-zinc-500">{t.genBarSlotsUnparseable}</p>;
+    return <p className="text-12 text-fg-subtle">{t.genBarSlotsUnparseable}</p>;
   }
 
   const preview = slotsToText(slots);
@@ -65,27 +65,23 @@ export function PromptSlotEditor({
     <div className="space-y-2 rounded-xl border border-line bg-panel p-3">
       <div className="grid grid-cols-2 gap-2">
         {PROMPT_SLOT_KEYS.map((key) => (
-          <label key={key} className="flex flex-col gap-1 text-xs">
-            <span className="text-zinc-500">{t[SLOT_LABEL_KEY[key]]}</span>
+          <label key={key} className="flex flex-col gap-1 text-12">
+            <span className="text-fg-subtle">{t[SLOT_LABEL_KEY[key]]}</span>
             <input
-              className="input w-full rounded-full border border-line bg-black/20 px-2 py-1 text-zinc-200"
+              className="input w-full rounded-full border border-line bg-black/20 px-2 py-1 text-fg"
               value={slots[key] ?? ""}
               onChange={(event) => setSlots((prev) => ({ ...prev, [key]: event.target.value }))}
             />
           </label>
         ))}
       </div>
-      <div className="text-xs text-zinc-400">
-        <p className="mb-1 text-zinc-500">{t.genBarEnhanceLabel}:</p>
-        <pre className="max-h-24 overflow-auto whitespace-pre-wrap text-zinc-300">
+      <div className="text-12 text-fg-muted">
+        <p className="mb-1 text-fg-subtle">{t.genBarEnhanceLabel}:</p>
+        <pre className="max-h-24 overflow-auto whitespace-pre-wrap text-fg-muted">
           {preview || "—"}
         </pre>
       </div>
-      <button
-        type="button"
-        className="w-full rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
-        onClick={() => onApply(preview)}
-      >
+      <button type="button" className="btn btn-sm w-full" onClick={() => onApply(preview)}>
         {t.genBarApplySlots}
       </button>
     </div>

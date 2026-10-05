@@ -11,6 +11,7 @@
 "use client";
 
 import { StateChip } from "@/components/StateChip";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
@@ -45,35 +46,39 @@ export function DeliveryChecklist({ projectId }: { projectId: string }) {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
-        <CheckCircle2 size={16} className="text-zinc-400" />
-        <h2 className="text-sm font-medium text-white">{t.adDelivery}</h2>
-        <span className="text-xs text-zinc-500">{t.adDelivery_desc}</span>
+        <CheckCircle2 size={16} className="text-fg-muted" />
+        <h2 className="text-14 font-medium text-fg-heading">{t.adDelivery}</h2>
+        <span className="text-12 text-fg-subtle">{t.adDelivery_desc}</span>
       </div>
 
       {data.isLoading ? (
-        <div className="panel p-4 text-sm text-zinc-500">{t.loading}</div>
+        <div className="panel p-4 text-14 text-fg-subtle">{t.loading}</div>
       ) : data.isError ? (
         <div className="panel flex items-center justify-between gap-2 p-4">
-          <span className="text-sm text-status-danger-fg">{t.operationFailed}</span>
+          <span className="text-13 text-status-danger-fg">{t.operationFailed}</span>
           <button type="button" className="btn-ghost btn-xs" onClick={() => void data.refetch()}>
             {t.retry}
           </button>
         </div>
       ) : items.length === 0 ? (
-        <div className="panel space-y-3 p-4">
-          <p className="text-sm text-zinc-500">{t.empty}</p>
-          <p className="text-xs text-zinc-600">{t.adDelivery_desc}</p>
-        </div>
+        <EmptyState
+          spec={{
+            variant: "action",
+            iconKey: "action",
+            titleKey: "empty",
+            bodyKey: "adDelivery_desc",
+          }}
+        />
       ) : (
         <>
           <div className="flex items-center gap-3">
-            <span className="text-xs text-zinc-500">
+            <span className="text-12 tabular-nums text-fg-subtle">
               {approvedCount}/{items.length} approved
             </span>
             {approvedCount > 0 && (
               <button
                 type="button"
-                className="btn text-xs"
+                className="btn btn-secondary btn-sm"
                 disabled
                 title={t.deliveryExportNotAvailable}
               >
@@ -90,23 +95,23 @@ export function DeliveryChecklist({ projectId }: { projectId: string }) {
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <h3 className="truncate text-sm font-medium text-white">{item.name}</h3>
-                    <span className="chip bg-zinc-800 text-zinc-400">
+                    <h3 className="truncate text-14 font-medium text-fg-heading">{item.name}</h3>
+                    <span className="chip bg-chip text-fg">
                       {item.kind === "variant" ? t.adDeliveryVariant : t.adDeliveryAsset}
                     </span>
                   </div>
                   <div className="mt-1 flex flex-wrap gap-2">
                     {item.platform && (
-                      <span className="chip bg-zinc-800/80 text-zinc-500">{item.platform}</span>
+                      <span className="chip bg-chip text-fg-subtle">{item.platform}</span>
                     )}
-                    <span className="chip bg-zinc-800/80 text-zinc-500">{item.format}</span>
+                    <span className="chip bg-chip text-fg-subtle">{item.format}</span>
                   </div>
                 </div>
                 <StateChip state={item.state} />
                 {item.state === "approved" && item.outputPath && (
                   <button
                     type="button"
-                    className="btn-ghost shrink-0 text-xs"
+                    className="btn-ghost btn-xs shrink-0"
                     disabled
                     title={t.deliveryExportNotAvailable}
                   >

@@ -11,6 +11,7 @@
 "use client";
 
 import { StateChip } from "@/components/StateChip";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
@@ -43,44 +44,48 @@ export function ChannelVariantMatrix({ projectId }: { projectId: string }) {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
-        <Monitor size={16} className="text-zinc-400" />
-        <h2 className="text-sm font-medium text-white">{t.adChannelVariants}</h2>
-        <span className="text-xs text-zinc-500">{t.adChannelVariants_desc}</span>
+        <Monitor size={16} className="text-fg-muted" />
+        <h2 className="text-14 font-medium text-fg-heading">{t.adChannelVariants}</h2>
+        <span className="text-12 text-fg-subtle">{t.adChannelVariants_desc}</span>
       </div>
 
       {data.isLoading ? (
-        <div className="panel p-4 text-sm text-zinc-500">{t.loading}</div>
+        <div className="panel p-4 text-14 text-fg-subtle">{t.loading}</div>
       ) : data.isError ? (
         <div className="panel flex items-center justify-between gap-2 p-4">
-          <span className="text-sm text-status-danger-fg">{t.operationFailed}</span>
+          <span className="text-13 text-status-danger-fg">{t.operationFailed}</span>
           <button type="button" className="btn-ghost btn-xs" onClick={() => void data.refetch()}>
             {t.retry}
           </button>
         </div>
       ) : items.length === 0 ? (
-        <div className="panel space-y-3 p-4">
-          <p className="text-sm text-zinc-500">{t.empty}</p>
-          <p className="text-xs text-zinc-600">{t.adChannelVariants_desc}</p>
-        </div>
+        <EmptyState
+          spec={{
+            variant: "action",
+            iconKey: "action",
+            titleKey: "empty",
+            bodyKey: "adChannelVariants_desc",
+          }}
+        />
       ) : (
-        <div className="overflow-hidden border border-edge bg-panel">
-          <table className="compact-table w-full border-collapse text-left text-xs">
-            <thead className="bg-zinc-950 text-zinc-400">
-              <tr className="border-b border-edge">
+        <div className="overflow-hidden border border-line bg-panel">
+          <table className="compact-table w-full border-collapse text-left text-12">
+            <thead className="bg-surface text-11 uppercase text-fg-subtle">
+              <tr className="border-b border-line">
                 <th className="px-3 py-2 font-medium">{t.adPlatform}</th>
                 <th className="px-3 py-2 font-medium">{t.adAspectRatio}</th>
                 <th className="px-3 py-2 font-medium">{t.adDuration}</th>
                 <th className="px-3 py-2 font-medium">{t.adRenderState}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-edge">
+            <tbody className="divide-y divide-line">
               {items.map((variant) => (
-                <tr key={variant.id} className="text-zinc-300">
+                <tr key={variant.id} className="text-fg">
                   <td className="px-3 py-2">
-                    <span className="chip bg-zinc-800 text-zinc-300">{variant.platform}</span>
+                    <span className="chip bg-chip text-fg">{variant.platform}</span>
                   </td>
-                  <td className="px-3 py-2 text-zinc-400">{variant.aspectRatio}</td>
-                  <td className="px-3 py-2 text-zinc-400">{variant.durationSec}s</td>
+                  <td className="px-3 py-2 text-fg-muted">{variant.aspectRatio}</td>
+                  <td className="px-3 py-2 tabular-nums text-fg-muted">{variant.durationSec}s</td>
                   <td className="px-3 py-2">
                     <StateChip state={variant.renderState} />
                   </td>

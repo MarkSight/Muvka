@@ -65,10 +65,10 @@ export function PromptPresetPanel({
   }
 
   return (
-    <div className="space-y-3 text-xs">
+    <div className="space-y-3 text-12">
       <div className="flex items-center gap-2">
         <input
-          className="input min-w-0 flex-1 rounded-full border border-line bg-black/20 px-2 py-1 text-zinc-200"
+          className="input min-w-0 flex-1 rounded-full border border-line bg-black/20 px-2 py-1 text-fg"
           placeholder={t.genBarPresetName}
           value={presetName}
           onChange={(event) => setPresetName(event.target.value)}
@@ -84,16 +84,16 @@ export function PromptPresetPanel({
       </div>
 
       <div>
-        <p className="mb-1 uppercase tracking-wide text-zinc-500">{t.genBarPresets}</p>
+        <p className="mb-1 uppercase tracking-wide text-fg-subtle">{t.genBarPresets}</p>
         {presets.length === 0 ? (
-          <p className="text-zinc-600">{t.genBarHistoryEmpty}</p>
+          <p className="text-fg-subtle">{t.genBarHistoryEmpty}</p>
         ) : (
           <ul className="space-y-1">
             {presets.map((preset) => (
               <li key={preset.name} className="flex items-center gap-2">
                 <button
                   type="button"
-                  className="flex-1 truncate rounded-full border border-line bg-black/20 px-2 py-1 text-left text-zinc-300 hover:bg-accent/10"
+                  className="flex-1 truncate rounded-full border border-line bg-black/20 px-2 py-1 text-left text-fg-muted hover:bg-accent/10"
                   title={preset.text}
                   onClick={() => onUseText(preset.text)}
                 >
@@ -101,7 +101,7 @@ export function PromptPresetPanel({
                 </button>
                 <button
                   type="button"
-                  className="text-zinc-600 hover:text-status-danger-fg"
+                  className="text-fg-subtle hover:text-status-danger-fg"
                   onClick={() => {
                     deletePreset(projectId, preset.name);
                     reload();
@@ -116,9 +116,9 @@ export function PromptPresetPanel({
       </div>
 
       <div>
-        <p className="mb-1 uppercase tracking-wide text-zinc-500">{t.genBarHistory}</p>
+        <p className="mb-1 uppercase tracking-wide text-fg-subtle">{t.genBarHistory}</p>
         {history.length === 0 ? (
-          <p className="text-zinc-600">{t.genBarHistoryEmpty}</p>
+          <p className="text-fg-subtle">{t.genBarHistoryEmpty}</p>
         ) : (
           <ul className="space-y-1">
             {history.map((entry, index) => (
@@ -126,7 +126,7 @@ export function PromptPresetPanel({
               <li key={`${index}-${entry.slice(0, 8)}`}>
                 <button
                   type="button"
-                  className="w-full truncate rounded-full border border-line bg-black/20 px-2 py-1 text-left text-zinc-300 hover:bg-accent/10"
+                  className="w-full truncate rounded-full border border-line bg-black/20 px-2 py-1 text-left text-fg-muted hover:bg-accent/10"
                   title={entry}
                   onClick={() => onUseText(entry)}
                 >

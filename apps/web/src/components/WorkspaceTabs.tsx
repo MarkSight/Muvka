@@ -129,7 +129,7 @@ export function WorkspaceTabs({
             data-testid="workspace-load-error"
             role="alert"
           >
-            <p className="text-sm text-status-warning-fg">{t.failedToLoadWorkspace}</p>
+            <p className="text-14 text-status-warning-fg">{t.failedToLoadWorkspace}</p>
             <button
               type="button"
               className="btn-ghost btn-sm"
@@ -182,7 +182,7 @@ export function WorkspaceTabs({
             }
             toolbar={
               // 展示乐观锁版本号，让用户看到保存是否推进了版本。
-              <span className="text-xs text-zinc-500">
+              <span className="text-12 text-fg-subtle">
                 v{workspace.data?.workspace?.version ?? 0}
               </span>
             }

@@ -39,7 +39,7 @@ export function GenerationContextPanel({
     setIncluded((current) => ({ ...current, [key]: !current[key] }));
   if (!visible) {
     return (
-      <button type="button" className="btn-ghost text-xs" onClick={() => onVisibleChange?.(true)}>
+      <button type="button" className="btn-ghost text-12" onClick={() => onVisibleChange?.(true)}>
         {t.contextVisible}
       </button>
     );
@@ -69,11 +69,11 @@ export function GenerationContextPanel({
       aria-label={t.pinnedContext}
     >
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-medium">{t.pinnedContext}</h2>
+        <h2 className="text-14 font-medium">{t.pinnedContext}</h2>
         {onVisibleChange && (
           <button
             type="button"
-            className="btn-ghost px-1 text-xs"
+            className="btn-ghost px-1 text-12"
             onClick={() => onVisibleChange(false)}
           >
             {t.contextHidden}
@@ -81,14 +81,14 @@ export function GenerationContextPanel({
         )}
       </div>
       <div className="rounded-lg border border-line p-2">
-        <div className="flex items-center justify-between text-xs text-zinc-500">
+        <div className="flex items-center justify-between text-12 text-fg-subtle">
           <span>{memLabel}</span>
           {toggleButton("mem")}
         </div>
         {memItems.length > 0 && (
-          <ul className={`mt-1 space-y-1 text-xs ${included.mem ? "" : "opacity-50"}`}>
+          <ul className={`mt-1 space-y-1 text-12 ${included.mem ? "" : "opacity-50"}`}>
             {memItems.map((item) => (
-              <li key={JSON.stringify(item)} className="whitespace-pre-wrap text-zinc-300">
+              <li key={JSON.stringify(item)} className="whitespace-pre-wrap text-fg-muted">
                 {typeof item === "string" ? item : JSON.stringify(item)}
               </li>
             ))}
@@ -97,7 +97,7 @@ export function GenerationContextPanel({
       </div>
       <div className="rounded-lg border border-line p-2">
         <div className="flex items-center justify-between">
-          <span className="text-xs text-zinc-500">{t.pinnedContext}</span>
+          <span className="text-12 text-fg-subtle">{t.pinnedContext}</span>
           {toggleButton("pinned")}
         </div>
         <div className={included.pinned ? "" : "opacity-50"}>
@@ -106,7 +106,7 @@ export function GenerationContextPanel({
           />
         </div>
       </div>
-      <div className="flex items-center justify-between text-xs text-zinc-500">
+      <div className="flex items-center justify-between text-12 text-fg-subtle">
         <span>
           {view.defaultBoundary.includesChapterSummary ? t.chapterOutline : t.rewriteScopeParagraph}
         </span>

@@ -121,7 +121,7 @@ export function ConnectionModels({
   return (
     <div className="space-y-2">
       {currentDefault && (
-        <p className="text-xs text-zinc-500">
+        <p className="text-12 text-fg-subtle">
           {commerceText(locale, "isDefault")}: {currentDefault.providerId} ·{" "}
           {currentDefault.modelName}
         </p>
@@ -152,16 +152,16 @@ export function ConnectionModels({
                 <Box size={16} />
               </span>
               <div className="min-w-0 flex-1">
-                <span className="block break-words text-sm font-medium text-fg">
+                <span className="block break-words text-13 font-medium text-fg">
                   {modelDisplayName(model.modelName, model.name, t)}
                 </span>
                 {price?.creditsPerUnit != null ? (
-                  <span className="mt-1 block text-xs text-fg-muted">
+                  <span className="mt-1 block text-12 text-fg-muted">
                     {price.creditsPerUnit}{" "}
                     {commerceText(locale, "creditsPerUnit").replace("{unit}", price.unit ?? kind)}
                   </span>
                 ) : (
-                  <span className="mt-1 block text-xs text-fg-subtle">
+                  <span className="mt-1 block text-12 text-fg-subtle">
                     {commerceText(locale, "personalNoCharge")}
                   </span>
                 )}
@@ -179,7 +179,7 @@ export function ConnectionModels({
           );
         })}
         {(visibleModels?.models ?? []).length === 0 && !models.isError && (
-          <li className="rounded-lg border border-dashed border-line py-5 text-center text-sm text-fg-subtle">
+          <li className="rounded-lg border border-dashed border-line py-5 text-center text-13 text-fg-subtle">
             {commerceText(locale, "unpriced")}
           </li>
         )}

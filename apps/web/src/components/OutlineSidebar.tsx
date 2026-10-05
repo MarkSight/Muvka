@@ -49,7 +49,7 @@ export function OutlineSidebar({
 
   return (
     <aside className="space-y-2" aria-label={t.chapterOutline}>
-      <h2 className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+      <h2 className="text-12 font-medium uppercase tracking-wide text-fg-subtle">
         {t.chapterOutline}
       </h2>
       <ol className="space-y-1">
@@ -72,8 +72,8 @@ export function OutlineSidebar({
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                className={`min-w-0 flex-1 truncate rounded-full px-2 py-1 text-left text-sm ${
-                  chapter.id === activeChapterId ? "bg-accent/15 text-accent" : "text-zinc-300"
+                className={`min-w-0 flex-1 truncate rounded-full px-2 py-1 text-left text-14 ${
+                  chapter.id === activeChapterId ? "bg-accent/15 text-accent" : "text-fg-muted"
                 }`}
                 aria-current={chapter.id === activeChapterId ? "page" : undefined}
                 title={chapter.title}

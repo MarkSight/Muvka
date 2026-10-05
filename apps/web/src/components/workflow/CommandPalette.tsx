@@ -221,7 +221,7 @@ export function CommandPalette({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={text("workflowSearchPlaceholder", "Search this project")}
-            className="min-w-0 flex-1 bg-transparent text-sm text-fg-heading outline-none placeholder:text-fg-placeholder"
+            className="min-w-0 flex-1 bg-transparent text-14 text-fg-heading outline-none placeholder:text-fg-placeholder"
             aria-label={text("workflowSearchPlaceholder", "Search this project")}
           />
           <kbd className="hidden items-center gap-1 rounded-keycap border border-line px-1.5 py-0.5 text-10 text-fg-subtle sm:flex">
@@ -231,7 +231,7 @@ export function CommandPalette({
 
         <div className="max-h-[55vh] overflow-y-auto p-2">
           {failed ? (
-            <p className="px-3 py-8 text-center text-sm text-status-warning-fg">
+            <p className="px-3 py-8 text-center text-13 text-status-warning-fg">
               {text("workflowGuideCommandPaletteUnavailable", "Search is temporarily unavailable.")}
             </p>
           ) : query.trim().length < MIN_QUERY_LENGTH ? (
@@ -252,7 +252,7 @@ export function CommandPalette({
                   />
                 ))
               ) : (
-                <p className="px-3 py-8 text-center text-sm text-fg-subtle">
+                <p className="px-3 py-8 text-center text-13 text-fg-subtle">
                   {text(
                     "workflowGuideCommandPaletteNoQuery",
                     "Start typing to search this project.",
@@ -261,7 +261,7 @@ export function CommandPalette({
               )}
             </>
           ) : !items.length ? (
-            <p className="px-3 py-8 text-center text-sm text-fg-subtle">
+            <p className="px-3 py-8 text-center text-13 text-fg-subtle">
               {text("workflowGuideCommandPaletteEmpty", "No results. Try another search term.")}
             </p>
           ) : (
@@ -339,9 +339,9 @@ function SearchResultButton({
     >
       <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
       <span className="min-w-0">
-        <span className="block truncate text-sm text-fg-heading">{item.title}</span>
+        <span className="block truncate text-13 text-fg-heading">{item.title}</span>
         {item.subtitle ? (
-          <span className="block truncate text-xs text-fg-subtle">{item.subtitle}</span>
+          <span className="block truncate text-12 text-fg-subtle">{item.subtitle}</span>
         ) : null}
       </span>
     </button>

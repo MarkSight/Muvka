@@ -100,11 +100,11 @@ export function PromptDiffReview({
   if (status === "generating") {
     return (
       <div className="rounded-xl border border-line bg-panel p-3">
-        <div className="flex items-center gap-2 text-xs text-zinc-400">
-          <span className="h-3 w-3 animate-spin rounded-full border border-zinc-600 border-t-zinc-300" />
+        <div className="flex items-center gap-2 text-12 text-fg-muted">
+          <span className="h-3 w-3 animate-spin rounded-full border border-line-strong border-t-fg-muted" />
           <span>{t.genBarEnhanceLabel}…</span>
         </div>
-        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap text-xs text-zinc-300">
+        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap text-12 text-fg">
           {after}
         </pre>
       </div>
@@ -121,7 +121,7 @@ export function PromptDiffReview({
   return (
     <div className="rounded-xl border border-line bg-panel p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <p className="text-xs uppercase tracking-wide text-zinc-500">{t.genBarEnhanceLabel}</p>
+        <p className="text-12 uppercase tracking-wide text-fg-subtle">{t.genBarEnhanceLabel}</p>
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -136,7 +136,7 @@ export function PromptDiffReview({
           </button>
           <button
             type="button"
-            className="chip bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+            className="chip bg-chip text-fg-muted hover:bg-hover"
             onClick={onDiscard}
           >
             {t.reviewKeepAll}
@@ -159,11 +159,7 @@ export function PromptDiffReview({
         ))}
       </div>
 
-      <button
-        type="button"
-        className="mt-3 w-full rounded-full bg-accent px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
-        onClick={() => onAccept(finalText)}
-      >
+      <button type="button" className="btn btn-sm mt-3 w-full" onClick={() => onAccept(finalText)}>
         {t.reviewAccept}
       </button>
     </div>
@@ -198,7 +194,7 @@ function SegmentRow({
       <div className="mb-1 flex items-center gap-3">
         <button
           type="button"
-          className={`text-xs ${checked ? "text-accent" : "text-zinc-500"}`}
+          className={`text-12 ${checked ? "text-accent" : "text-fg-subtle"}`}
           onClick={onToggle}
         >
           <span className="mr-1">{checked ? "☑" : "☐"}</span>
@@ -206,13 +202,13 @@ function SegmentRow({
         </button>
         <button
           type="button"
-          className={`text-xs ${keepChecked ? "text-zinc-300" : "text-zinc-500"}`}
+          className={`text-12 ${keepChecked ? "text-fg-muted" : "text-fg-subtle"}`}
           onClick={onKeep}
         >
           {keepLabel}
         </button>
       </div>
-      <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-xs text-zinc-300">{text}</pre>
+      <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-12 text-fg">{text}</pre>
     </div>
   );
 }

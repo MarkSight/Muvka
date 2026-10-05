@@ -97,7 +97,7 @@ export function CreativeDocumentGenerateButton({
         {state.busy && <Loader2 size={13} className="animate-spin" />}
         {state.label}
       </button>
-      {error && <p className="max-w-xl text-xs text-status-danger-fg">{error}</p>}
+      {error && <p className="max-w-xl text-12 text-status-danger-fg">{error}</p>}
     </div>
   );
 }

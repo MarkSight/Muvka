@@ -134,7 +134,7 @@ export function BlockingEditor({ value, onChange }: BlockingEditorProps) {
 
   if (!isPopulated(value)) {
     return (
-      <div className="panel space-y-3 p-4 text-sm text-zinc-300">
+      <div className="panel space-y-3 p-4 text-14 text-fg-muted">
         <p>{t.blockingEmptyHint}</p>
         <button type="button" className="btn" onClick={() => onChange(defaultBlocking())}>
           {t.blockingAdd}
@@ -174,7 +174,7 @@ export function BlockingEditor({ value, onChange }: BlockingEditorProps) {
 
   return (
     <div className="panel space-y-4 p-4">
-      <div className="flex items-center justify-between text-sm text-zinc-300">
+      <div className="flex items-center justify-between text-13 text-fg-muted">
         <span>
           {t.blockingStageLabel
             .replace("{width}", String(widthM))
@@ -205,7 +205,7 @@ export function BlockingEditor({ value, onChange }: BlockingEditorProps) {
             type="button"
             title={actor.label}
             aria-label={t.blockingActorAria.replace("{label}", actor.label)}
-            className="absolute h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full border border-status-success-border bg-status-success/70 text-10 text-white"
+            className="absolute h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full border border-status-success-border bg-status-success/70 text-10 text-overlay-fg"
             style={{
               left: `${percent(actor.x, widthM)}%`,
               top: `${percent(actor.y, depthM)}%`,
@@ -226,7 +226,7 @@ export function BlockingEditor({ value, onChange }: BlockingEditorProps) {
 
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-sm text-zinc-300">
+          <span className="text-13 text-fg-muted">
             {t.blockingActorsCount
               .replace("{count}", String(blocking.actors.length))
               .replace("{max}", String(BLOCKING_MAX_ACTORS))}
@@ -235,10 +235,10 @@ export function BlockingEditor({ value, onChange }: BlockingEditorProps) {
             {t.blockingAddActor}
           </button>
         </div>
-        {addActorError && <p className="text-xs text-status-danger-fg">{addActorError}</p>}
+        {addActorError && <p className="text-12 text-status-danger-fg">{addActorError}</p>}
         <ul className="space-y-1">
           {blocking.actors.map((actor) => (
-            <li key={actor.id} className="flex items-center gap-2 text-xs text-zinc-300">
+            <li key={actor.id} className="flex items-center gap-2 text-12 text-fg-muted">
               <span className="min-w-0 flex-1 truncate">{actor.label}</span>
               <span>
                 ({actor.x.toFixed(1)}, {actor.y.toFixed(1)})
@@ -256,8 +256,8 @@ export function BlockingEditor({ value, onChange }: BlockingEditorProps) {
         </ul>
       </div>
 
-      <div className="space-y-2 text-xs text-zinc-300">
-        <p className="text-sm text-zinc-200">{t.blockingCameraSectionTitle}</p>
+      <div className="space-y-2 text-12 text-fg-muted">
+        <p className="text-13 text-fg">{t.blockingCameraSectionTitle}</p>
         <label className="flex items-center gap-2">
           {t.blockingShotSizeLabel}
           <select

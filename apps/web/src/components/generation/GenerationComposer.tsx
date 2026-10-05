@@ -887,7 +887,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
                     <span className="min-w-0 flex-1 truncate">
                       {input.label ?? input.mediaVersionId}
                     </span>
-                    <span className="shrink-0 text-xs text-zinc-400">
+                    <span className="shrink-0 text-12 text-fg-muted">
                       {referenceRoleLabel(t, input.role)}
                     </span>
                   </button>
@@ -1295,7 +1295,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
               title={t.generationComposerAudioAlwaysNote}
             >
               <span className="break-words">{t.generationComposerAudioNative}</span>
-              <span className="block break-words text-xs text-zinc-400" data-audio-note="always">
+              <span className="block break-words text-12 text-fg-muted" data-audio-note="always">
                 {t.generationComposerAudioAlwaysNote}
               </span>
             </div>

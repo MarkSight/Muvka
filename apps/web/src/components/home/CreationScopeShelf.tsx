@@ -111,18 +111,21 @@ export function CreationScopeShelf(props: CreationScopeShelfProps) {
                 }}
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm text-zinc-100" title={project.name}>
+                  <span className="block truncate text-13 text-fg-heading" title={project.name}>
                     {project.name}
                   </span>
-                  <span className="block truncate text-xs text-zinc-500" title={project.sceneLabel}>
+                  <span
+                    className="block truncate text-12 text-fg-subtle"
+                    title={project.sceneLabel}
+                  >
                     {project.sceneLabel}
                   </span>
-                  <span className="block truncate text-xs text-zinc-500">{label}</span>
+                  <span className="block truncate text-12 text-fg-subtle">{label}</span>
                 </span>
                 {/* 2026-09-25 按需求去掉「可选/已选」状态标签：选中态由卡片高亮 +
                     aria-pressed 表达，只有不可访问的卡片还留一行状态说明。 */}
                 {!project.accessible && (
-                  <span className="text-xs text-zinc-400">{t.creationScopeInaccessible}</span>
+                  <span className="text-12 text-fg-muted">{t.creationScopeInaccessible}</span>
                 )}
               </button>
               {project.accessible && (

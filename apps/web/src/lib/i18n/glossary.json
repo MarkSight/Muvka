@@ -11,7 +11,7 @@
     { "pattern": "\\bdomestic\\b", "reason": "对外口径用 Mainland China，不用 domestic" },
     { "pattern": "\\bchin(a|ese) (edition|version)\\b", "reason": "对外口径用 Mainland China" }
   ],
-  "exempt": [],
+  "exempt": ["dictionaries:bibleCharacterArcs:character"],
   "terms": [
     {
       "id": "asset",
@@ -107,7 +107,7 @@
       "whenEn": "\\bcharacter",
       "translations": { "zh": "角色", "ja": "キャラクター" },
       "forbidden": { "zh": ["人物"] },
-      "note": "故事圣经与资产分类统一用「角色」；「人物」只在引用小说原文或文学术语（人物弧光）时保留——这类 key 按语境加 exempt。"
+      "note": "故事圣经与资产分类统一用「角色」；「人物」只在引用小说原文或文学术语（人物弧光）时保留——这类 key 按语境加 exempt。已豁免：dictionaries:bibleCharacterArcs（Character Arcs 的「人物弧光」是编剧领域的固定术语，换成「角色弧光」反而生硬）。"
     },
     {
       "id": "session",

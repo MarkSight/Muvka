@@ -96,7 +96,7 @@ export function MemorySection({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-5">
-      <h2 className="text-base font-medium text-white">{t.memorySection}</h2>
+      <h2 className="text-18 font-medium text-fg-heading">{t.memorySection}</h2>
       <DecisionLog projectId={projectId} labels={decisionLogLabels} />
       {/* 没有活动会话就没有召回作用域：明确说明，而不是渲染一个空面板。 */}
       {activeSessionId ? (
@@ -106,7 +106,7 @@ export function MemorySection({ projectId }: { projectId: string }) {
           labels={contextRecallLabels}
         />
       ) : (
-        <div className="panel border-status-warning-border bg-status-warning-soft p-3 text-sm text-status-warning-fg">
+        <div className="panel border-status-warning-border bg-status-warning-soft p-3 text-13 text-status-warning-fg">
           {t.agentMemoryArchiveSessionUnavailable}
         </div>
       )}

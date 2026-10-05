@@ -68,7 +68,7 @@ export function WorkflowTodoPanel({
   return (
     <section className="panel space-y-3 p-4" aria-label={t.workflowTodoTitle}>
       <div className="flex items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-sm font-medium text-fg-heading">
+        <h2 className="flex items-center gap-2 text-14 font-medium text-fg-heading">
           <ListChecks className="h-4 w-4 text-accent-fg" />
           {t.workflowTodoTitle}
         </h2>
@@ -78,13 +78,13 @@ export function WorkflowTodoPanel({
           </button>
         )}
       </div>
-      <p className="text-xs text-fg-subtle">{t.uiTodoPriority}</p>
+      <p className="text-12 text-fg-subtle">{t.uiTodoPriority}</p>
       {todo.isLoading ? (
         <div className="flex items-center justify-center py-8 text-fg-subtle">
           <Loader2 className="h-4 w-4 animate-spin" />
         </div>
       ) : todo.isError ? (
-        <p className="rounded-lg border border-status-warning-border bg-status-warning-soft px-3 py-4 text-sm text-status-warning-fg">
+        <p className="rounded-lg border border-status-warning-border bg-status-warning-soft px-3 py-4 text-13 text-status-warning-fg">
           {t.workflowTodoUnavailable}
         </p>
       ) : todo.data?.stage === "not_started" ? (
@@ -123,7 +123,7 @@ export function WorkflowTodoPanel({
           {kinds.map((item) =>
             item.count > 0 || item.suppressedByTrackMode ? (
               <div key={item.kind} className="space-y-1">
-                <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center justify-between gap-2 text-12">
                   <span className="text-fg-muted">{label(TODO_LABELS[item.kind])}</span>
                   <span className="chip tabular-nums text-fg-muted">{item.count}</span>
                 </div>
@@ -139,7 +139,7 @@ export function WorkflowTodoPanel({
                   <button
                     key={sample.id}
                     type="button"
-                    className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs text-fg-muted hover:bg-hover-on-panel hover:text-fg"
+                    className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-12 text-fg-muted hover:bg-hover-on-panel hover:text-fg"
                     onClick={() => {
                       router.push(sample.route.replace("/p/:projectId/", `/p/${projectId}/`));
                       onClose?.();

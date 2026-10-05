@@ -230,8 +230,8 @@ export function MarkdownEditor({
     return (
       <div className={`panel result-surface p-4 ${heightClass}`}>
         {headingText && (
-          <div className="mb-3 border-b border-edge pb-2">
-            <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-white">
+          <div className="mb-3 border-b border-line pb-2">
+            <h2 className="min-w-0 flex-1 truncate text-16 font-medium text-fg-heading">
               {headingText}
             </h2>
           </div>
@@ -247,16 +247,16 @@ export function MarkdownEditor({
 
     return (
       <div className={`panel result-surface p-4 ${heightClass}`}>
-        <div className="mb-3 flex items-center gap-3 border-b border-edge pb-2">
+        <div className="mb-3 flex items-center gap-3 border-b border-line pb-2">
           {headingText && (
-            <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-white">
+            <h2 className="min-w-0 flex-1 truncate text-16 font-medium text-fg-heading">
               {headingText}
             </h2>
           )}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <button
               type="button"
-              className="btn-ghost flex items-center gap-1 px-2 py-1 text-xs text-zinc-500"
+              className="btn-ghost flex items-center gap-1 px-2 py-1 text-13 text-fg-subtle"
               onClick={enterEdit}
             >
               <Pencil size={12} />
@@ -284,13 +284,13 @@ export function MarkdownEditor({
                 .filter((h) => h.text.length > 0);
               if (headingMatches.length < 2) return null;
               return (
-                <div className="mb-3 flex flex-wrap items-center gap-1.5 rounded-lg bg-surface/50 p-1.5 text-xs text-zinc-400">
-                  <span className="text-zinc-500 font-medium px-1">{t.uiJumpToHeading}:</span>
+                <div className="mb-3 flex flex-wrap items-center gap-1.5 rounded-lg bg-surface/50 p-1.5 text-12 text-fg-muted">
+                  <span className="text-fg-subtle font-medium px-1">{t.uiJumpToHeading}:</span>
                   {headingMatches.slice(0, 8).map((h) => (
                     <button
                       key={h.id + h.text}
                       type="button"
-                      className="rounded-full px-1.5 py-0.5 hover:bg-surface hover:text-zinc-200 transition-colors truncate max-w-[140px]"
+                      className="rounded-full px-1.5 py-0.5 hover:bg-surface hover:text-fg transition-colors truncate max-w-[140px]"
                       onClick={() => {
                         const el = document.getElementById(h.id);
                         el?.scrollIntoView({ behavior: "smooth" });
@@ -305,7 +305,7 @@ export function MarkdownEditor({
             <MarkdownView content={displayContent} />
           </>
         ) : (
-          <p className="text-sm text-zinc-500">
+          <p className="text-14 text-fg-subtle">
             {t.empty} - {t.clickToEdit}
           </p>
         )}
@@ -330,7 +330,7 @@ export function MarkdownEditor({
           />
         ) : (
           headingText && (
-            <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-white">
+            <h2 className="min-w-0 flex-1 truncate text-16 font-medium text-fg-heading">
               {headingText}
             </h2>
           )
@@ -357,7 +357,7 @@ export function MarkdownEditor({
           onChange={setDraft}
           onSelect={updateSelection}
           onKeyUp={updateSelection}
-          className={`input w-full font-mono text-xs leading-relaxed ${heightClass}`}
+          className={`input w-full font-mono text-13 leading-relaxed ${heightClass}`}
           placeholder={t.empty}
           onKeyDown={(e) => {
             if (e.key === "Escape") setEditing(false);
@@ -366,7 +366,7 @@ export function MarkdownEditor({
       ) : (
         <textarea
           ref={textareaRef}
-          className={`input w-full font-mono text-xs leading-relaxed ${heightClass}`}
+          className={`input w-full font-mono text-13 leading-relaxed ${heightClass}`}
           placeholder={t.empty}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}

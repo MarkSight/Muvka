@@ -12,6 +12,7 @@
 
 import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import { MediaPreview } from "@/components/MediaPreview";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
@@ -44,22 +45,29 @@ export function CampaignConceptBoard({ projectId }: { projectId: string }) {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
-        <Lightbulb size={16} className="text-zinc-400" />
-        <h2 className="text-sm font-medium text-white">{t.adCampaignConcept}</h2>
-        <span className="text-xs text-zinc-500">{t.adCampaignConcept_desc}</span>
+        <Lightbulb size={16} className="text-fg-muted" />
+        <h2 className="text-14 font-medium text-fg-heading">{t.adCampaignConcept}</h2>
+        <span className="text-12 text-fg-subtle">{t.adCampaignConcept_desc}</span>
       </div>
 
       {data.isLoading ? (
-        <div className="panel p-4 text-sm text-zinc-500">{t.loading}</div>
+        <div className="panel p-4 text-14 text-fg-subtle">{t.loading}</div>
       ) : items.length === 0 ? (
-        <div className="panel space-y-3 p-4">
-          <p className="text-sm text-zinc-500">{t.empty}</p>
-          <CreativeDocumentGenerateButton
-            projectId={projectId}
-            target="strategy"
-            label={t.adGenerateConcept}
-          />
-        </div>
+        <EmptyState
+          spec={{
+            variant: "action",
+            iconKey: "action",
+            titleKey: "empty",
+            bodyKey: "adCampaignConcept_desc",
+          }}
+          action={
+            <CreativeDocumentGenerateButton
+              projectId={projectId}
+              target="strategy"
+              label={t.adGenerateConcept}
+            />
+          }
+        />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {items.map((concept) => (
@@ -68,7 +76,7 @@ export function CampaignConceptBoard({ projectId }: { projectId: string }) {
               className="panel result-surface result-structured flex flex-col overflow-hidden"
             >
               {concept.referenceImagePath && (
-                <div className="border-b border-edge">
+                <div className="border-b border-line">
                   <MediaPreview
                     projectId={projectId}
                     src={concept.referenceImagePath}
@@ -80,20 +88,20 @@ export function CampaignConceptBoard({ projectId }: { projectId: string }) {
                 </div>
               )}
               <div className="flex-1 space-y-2 p-3">
-                <h3 className="font-medium text-white">{concept.title}</h3>
+                <h3 className="text-14 font-medium text-fg-heading">{concept.title}</h3>
                 {concept.description && (
-                  <p className="line-clamp-3 text-xs leading-5 text-zinc-400">
+                  <p className="line-clamp-3 text-12 leading-relaxed text-fg-muted">
                     {concept.description}
                   </p>
                 )}
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {concept.visualTone && (
-                    <span className="chip bg-zinc-800 text-zinc-400">
+                    <span className="chip bg-chip text-fg">
                       {t.adVisualTone}: {concept.visualTone}
                     </span>
                   )}
                   {concept.narrativeDirection && (
-                    <span className="chip bg-zinc-800 text-zinc-400">
+                    <span className="chip bg-chip text-fg">
                       {t.adNarrativeDirection}: {concept.narrativeDirection}
                     </span>
                   )}

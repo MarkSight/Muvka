@@ -26,6 +26,7 @@
 
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
+import { PageToolbar } from "@/components/shell/PageToolbar";
 import { api } from "@/lib/api";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { taskDescription } from "@/lib/client/taskDescription";
@@ -52,6 +53,9 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import * as React from "react";
 import { type PromoTaskRow, promoBatchPageState, visiblePromoTasks } from "./pageState";
+
+/** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，所以用负外边距抵掉，并保持与内容的间距。 */
+const PAGE_TOOLBAR_BLEED = "-mx-3 -mt-3 sm:-mx-6 sm:-mt-6";
 
 /** 循环配方的变体轴：一个批次只允许沿一个维度做变体，冲突判定见 `validatePromoLoopRecipe`。 */
 export type PromoLoopVariantAxis = "hook" | "style" | "cast" | "cta" | "duration";
@@ -228,7 +232,7 @@ function RecipeInput({
   testId?: string;
 }) {
   return (
-    <label className="space-y-1 text-xs text-fg-muted">
+    <label className="space-y-1 text-12 text-fg-muted">
       <span>{label}</span>
       <input
         className="input w-full"
@@ -288,10 +292,10 @@ function PromoLoopRecipeEditor({
       data-testid="promo-loop-recipe"
     >
       <div>
-        <h2 id="promo-loop-recipe-heading" className="text-base font-medium text-fg-heading">
+        <h2 id="promo-loop-recipe-heading" className="text-18 font-medium text-fg-heading">
           {t.promoLoopRecipeTitle}
         </h2>
-        <p className="mt-1 text-xs text-fg-subtle">{t.promoLoopRecipeHint}</p>
+        <p className="mt-1 text-12 text-fg-subtle">{t.promoLoopRecipeHint}</p>
       </div>
       <form
         className="panel grid gap-4 p-4"
@@ -307,7 +311,7 @@ function PromoLoopRecipeEditor({
             onChange={(value) => update({ name: value })}
             testId="promo-loop-name"
           />
-          <label className="space-y-1 text-xs text-fg-muted">
+          <label className="space-y-1 text-12 text-fg-muted">
             <span>{t.promoPurpose}</span>
             <select
               className="input w-full"
@@ -350,7 +354,7 @@ function PromoLoopRecipeEditor({
         </div>
 
         <fieldset className="grid gap-3 rounded-xl border border-line p-3 md:grid-cols-4">
-          <legend className="px-1 text-xs text-fg-muted">{t.promoLoopCastingLegend}</legend>
+          <legend className="px-1 text-12 text-fg-muted">{t.promoLoopCastingLegend}</legend>
           <RecipeInput
             label={t.promoLoopCastingTotal}
             type="number"
@@ -391,7 +395,7 @@ function PromoLoopRecipeEditor({
               updateCasting({ noRepeatWithinN: Math.max(0, Number(value) || 0) })
             }
           />
-          <label className="space-y-1 text-xs text-fg-muted">
+          <label className="space-y-1 text-12 text-fg-muted">
             <span>{t.promoLoopRotation}</span>
             <select
               className="input w-full"
@@ -437,7 +441,7 @@ function PromoLoopRecipeEditor({
         </div>
 
         <div className="grid gap-3 md:grid-cols-4">
-          <label className="space-y-1 text-xs text-fg-muted">
+          <label className="space-y-1 text-12 text-fg-muted">
             <span>{t.promoLoopVariantAxisLabel}</span>
             <select
               className="input w-full"
@@ -474,7 +478,7 @@ function PromoLoopRecipeEditor({
         </div>
         {conflict.length > 0 && (
           <p
-            className="rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-sm text-status-danger-fg"
+            className="rounded-lg border border-status-danger-border bg-status-danger-soft px-3 py-2 text-14 text-status-danger-fg"
             role="alert"
             data-testid="promo-loop-variant-conflict"
           >
@@ -496,7 +500,7 @@ function PromoLoopRecipeEditor({
               })
             }
           />
-          <div className="space-y-2 text-xs text-fg-muted">
+          <div className="space-y-2 text-12 text-fg-muted">
             <span className="block">{t.videoRatio}</span>
             <label className="mr-3 inline-flex items-center gap-1">
               <input
@@ -515,7 +519,7 @@ function PromoLoopRecipeEditor({
               9:16
             </label>
           </div>
-          <div className="space-y-2 text-xs text-fg-muted">
+          <div className="space-y-2 text-12 text-fg-muted">
             <span className="block">{t.language}</span>
             <label className="mr-3 inline-flex items-center gap-1">
               <input
@@ -536,7 +540,7 @@ function PromoLoopRecipeEditor({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs text-fg-muted">
+        <div className="flex flex-wrap items-center gap-3 text-12 text-fg-muted">
           <span>{t.promoLoopAudioNote}</span>
           <span>{t.promoLoopOverlayNote}</span>
           <label className="inline-flex items-center gap-1">
@@ -592,7 +596,7 @@ function PromoLoopRecipeEditor({
             {t.promoLoopApplyPreset}
           </button>
           <div className="flex items-center gap-3">
-            {error && <span className="text-sm text-status-danger-fg">{error}</span>}
+            {error && <span className="text-14 text-status-danger-fg">{error}</span>}
             <button
               type="submit"
               className="btn"
@@ -642,7 +646,7 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
             style={{ width: `${summary.percent}%` }}
           />
         </div>
-        <p className="text-xs text-fg-subtle">
+        <p className="text-12 text-fg-subtle">
           {interpolateMessage(t.promoPhaseProgress, {
             completed: summary.completed,
             total: summary.total,
@@ -667,17 +671,17 @@ function PromoLoopPhases({ progress }: { progress: LoopReconciliationPhaseProgre
       data-testid="promo-loop-phases"
     >
       <div>
-        <h2 id="promo-loop-phases-heading" className="text-base font-medium text-fg-heading">
+        <h2 id="promo-loop-phases-heading" className="text-18 font-medium text-fg-heading">
           {t.promoPhasesTitle}
         </h2>
-        <p className="mt-1 text-xs text-fg-subtle">{t.promoPhasesHint}</p>
+        <p className="mt-1 text-12 text-fg-subtle">{t.promoPhasesHint}</p>
       </div>
       <div className="grid gap-3 md:grid-cols-2">
         {phase(progress.phase1)}
         {phase(progress.phase2)}
       </div>
       <div
-        className="panel flex items-center justify-center gap-2 p-3 text-sm"
+        className="panel flex items-center justify-center gap-2 p-3 text-14"
         data-testid="promo-loop-barrier"
       >
         <span className="text-fg-muted">{t.promoBarrierLabel}</span>
@@ -718,13 +722,10 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
       data-testid="promo-loop-reconciliation"
     >
       <div>
-        <h2
-          id="promo-loop-reconciliation-heading"
-          className="text-base font-medium text-fg-heading"
-        >
+        <h2 id="promo-loop-reconciliation-heading" className="text-18 font-medium text-fg-heading">
           {t.promoReconciliationTitle}
         </h2>
-        <p className="mt-1 text-xs text-fg-subtle">{t.promoReconciliationHint}</p>
+        <p className="mt-1 text-12 text-fg-subtle">{t.promoReconciliationHint}</p>
       </div>
       <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
         {[
@@ -736,14 +737,14 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
           ["lowConfidence", t.promoReconLowConfidence, report.lowConfidenceFeatureCards],
         ].map(([id, label, value]) => (
           <div key={id} className="panel p-3" data-testid={`promo-reconciliation-${id}`}>
-            <p className="text-xs text-fg-subtle">{label}</p>
+            <p className="text-12 text-fg-subtle">{label}</p>
             {/* 关键统计值用 600 字重（`docs/design-rules/DESIGN.md` §3.3），
                 并加 `tabular-nums`（§3.1），数字变化时卡片宽度不跳。 */}
-            <p className="mt-1 text-lg font-semibold tabular-nums text-fg-heading">{value}</p>
+            <p className="mt-1 text-24 font-semibold tabular-nums text-fg-heading">{value}</p>
           </div>
         ))}
       </div>
-      <div className="panel flex flex-wrap gap-4 p-3 text-xs text-fg-muted">
+      <div className="panel flex flex-wrap gap-4 p-3 text-12 text-fg-muted">
         <span>
           {t.promoReconVariantAxis}
           <strong className="text-fg">
@@ -767,9 +768,9 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
       </div>
       <div className="panel overflow-x-auto">
         {report.items.length === 0 ? (
-          <p className="px-3 py-5 text-sm text-fg-subtle">{t.promoReconEmpty}</p>
+          <p className="px-3 py-5 text-14 text-fg-subtle">{t.promoReconEmpty}</p>
         ) : (
-          <table className="w-full min-w-[760px] text-left text-xs">
+          <table className="w-full min-w-[760px] text-left text-12">
             <thead className="text-fg-subtle">
               <tr>
                 <th className="px-3 py-2">{t.promoReconColClip}</th>
@@ -1068,7 +1069,7 @@ function PromoBatchPage() {
   if (state === "loading") {
     return (
       <div className="space-y-4">
-        <h1 className="text-lg font-medium text-fg-heading">{t.promoBatchPageTitle}</h1>
+        <PageToolbar title={t.promoBatchPageTitle} className={PAGE_TOOLBAR_BLEED} />
         <LoadingPanel label={t.loading} />
       </div>
     );
@@ -1104,25 +1105,25 @@ function PromoBatchPage() {
   return (
     <React.Fragment>
       <div className="space-y-6">
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="text-xs uppercase tracking-wide text-accent">promo_batch</p>
-            <h1 className="text-lg font-medium text-fg-heading">{t.promoBatchPageTitle}</h1>
-            <p className="mt-1 text-sm text-fg-subtle">{t.promoBatchPageHint}</p>
-          </div>
-          <Link
-            href={`/p/${projectId}/script#clip-plan`}
-            className="btn inline-flex items-center gap-1.5"
-            data-testid="promo-batch-create"
-          >
-            <Plus size={15} />
-            {t.promoBatchCreateNew}
-          </Link>
-        </header>
+        <PageToolbar
+          title={t.promoBatchPageTitle}
+          className={PAGE_TOOLBAR_BLEED}
+          actions={
+            <Link
+              href={`/p/${projectId}/script#clip-plan`}
+              className="btn btn-secondary inline-flex items-center gap-1.5"
+              data-testid="promo-batch-create"
+            >
+              <Plus size={15} />
+              {t.promoBatchCreateNew}
+            </Link>
+          }
+        />
+        <p className="text-14 text-fg-subtle">{t.promoBatchPageHint}</p>
 
         {state === "empty" && (
           <div
-            className="panel border border-accent/30 p-4 text-sm text-fg-muted"
+            className="panel border border-accent/30 p-4 text-14 text-fg-muted"
             data-testid="promo-batch-empty"
           >
             <strong className="text-fg">{t.promoBatchEmptyTitle}</strong> {t.promoBatchEmptyNext}
@@ -1143,10 +1144,10 @@ function PromoBatchPage() {
 
         <section className="space-y-3" aria-labelledby="promo-batch-list-heading">
           <div className="flex items-center justify-between gap-3">
-            <h2 id="promo-batch-list-heading" className="text-base font-medium text-fg-heading">
+            <h2 id="promo-batch-list-heading" className="text-18 font-medium text-fg-heading">
               {t.promoBatchListTitle}
             </h2>
-            <span className="text-xs text-fg-subtle tabular-nums">
+            <span className="text-12 text-fg-subtle tabular-nums">
               {interpolateMessage(t.promoBatchCount, {
                 count: batches.data?.batches?.length ?? 0,
               })}
@@ -1169,15 +1170,15 @@ function PromoBatchPage() {
                       className="flex items-center justify-between gap-3 px-3 py-2.5"
                     >
                       <div className="min-w-0">
-                        <p className="truncate text-sm text-fg">{batch.name ?? batch.id}</p>
-                        <p className="text-xs text-fg-subtle">{batch.id}</p>
+                        <p className="truncate text-14 text-fg">{batch.name ?? batch.id}</p>
+                        <p className="text-12 text-fg-subtle">{batch.id}</p>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         <StateChip state={batch.state} />
                         {hasRetryableFailure && (
                           <button
                             type="button"
-                            className="btn-ghost inline-flex items-center gap-1 px-2 py-0.5 text-xs"
+                            className="btn-ghost inline-flex items-center gap-1 px-2 py-0.5 text-12"
                             disabled={batchAction.isPending}
                             onClick={() =>
                               batchAction.mutate({ batchId: batch.id, action: "retry-failed" })
@@ -1191,7 +1192,7 @@ function PromoBatchPage() {
                         {canStop && (
                           <button
                             type="button"
-                            className="btn-ghost inline-flex items-center gap-1 px-2 py-0.5 text-xs"
+                            className="btn-ghost inline-flex items-center gap-1 px-2 py-0.5 text-12"
                             disabled={batchAction.isPending}
                             onClick={() =>
                               batchAction.mutate({ batchId: batch.id, action: "stop" })
@@ -1204,7 +1205,7 @@ function PromoBatchPage() {
                         {canResume && (
                           <button
                             type="button"
-                            className="btn-ghost inline-flex items-center gap-1 px-2 py-0.5 text-xs"
+                            className="btn-ghost inline-flex items-center gap-1 px-2 py-0.5 text-12"
                             disabled={batchAction.isPending}
                             onClick={() =>
                               batchAction.mutate({ batchId: batch.id, action: "resume" })
@@ -1220,7 +1221,7 @@ function PromoBatchPage() {
                 })}
               </ul>
             ) : (
-              <div className="px-3 py-5 text-sm text-fg-subtle">{t.promoBatchListEmpty}</div>
+              <div className="px-3 py-5 text-14 text-fg-subtle">{t.promoBatchListEmpty}</div>
             )}
           </div>
         </section>
@@ -1271,20 +1272,20 @@ function PromoBatchMatrix({
     <section className="space-y-3" aria-labelledby="promo-batch-matrix-heading">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 id="promo-batch-matrix-heading" className="text-base font-medium text-fg-heading">
+          <h2 id="promo-batch-matrix-heading" className="text-18 font-medium text-fg-heading">
             {t.promoMatrixTitle}
           </h2>
-          <p className="mt-1 text-xs text-fg-subtle">{t.promoMatrixHint}</p>
+          <p className="mt-1 text-12 text-fg-subtle">{t.promoMatrixHint}</p>
         </div>
-        <span className="text-xs text-fg-subtle tabular-nums">
+        <span className="text-12 text-fg-subtle tabular-nums">
           {interpolateMessage(t.promoMatrixClipCount, { count: clips.length })}
         </span>
       </div>
       <div className="panel overflow-x-auto" data-testid="promo-batch-matrix">
         {clips.length === 0 ? (
-          <div className="px-3 py-5 text-sm text-fg-subtle">{t.promoMatrixEmpty}</div>
+          <div className="px-3 py-5 text-14 text-fg-subtle">{t.promoMatrixEmpty}</div>
         ) : (
-          <table className="w-full min-w-[900px] text-left text-xs">
+          <table className="w-full min-w-[900px] text-left text-12">
             <thead className="text-fg-subtle">
               <tr>
                 <th className="px-3 py-2 font-medium">{t.promoReconColClip}</th>
@@ -1364,9 +1365,9 @@ function PromoBatchStatePanel({
 }) {
   return (
     <div className="space-y-4">
-      <h1 className="text-lg font-medium text-fg-heading">{title}</h1>
+      <PageToolbar title={title} className={PAGE_TOOLBAR_BLEED} />
       <div className="panel space-y-3 p-5" data-testid="promo-batch-state">
-        <p className="text-sm text-fg-muted">{message}</p>
+        <p className="text-14 text-fg-muted">{message}</p>
         {action}
       </div>
     </div>
@@ -1401,23 +1402,23 @@ function PromoProjectTasks({
     >
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 id="promo-project-tasks-heading" className="text-base font-medium text-fg-heading">
+          <h2 id="promo-project-tasks-heading" className="text-18 font-medium text-fg-heading">
             {title}
           </h2>
-          <p className="mt-1 text-xs text-fg-subtle">{t.promoProjectTasksHint}</p>
+          <p className="mt-1 text-12 text-fg-subtle">{t.promoProjectTasksHint}</p>
         </div>
-        <span className="text-xs text-fg-subtle tabular-nums">
+        <span className="text-12 text-fg-subtle tabular-nums">
           {interpolateMessage(t.promoProjectTasksCount, { count: tasks.length })}
         </span>
       </div>
       <div className="panel overflow-x-auto">
         {empty ? (
-          <div className="space-y-2 px-3 py-6 text-center text-sm text-fg-subtle">
+          <div className="space-y-2 px-3 py-6 text-center text-14 text-fg-subtle">
             <p>{t.promoProjectTasksEmptyTitle}</p>
             <p>{t.promoProjectTasksEmptyNext}</p>
           </div>
         ) : (
-          <table className="w-full min-w-[760px] text-left text-xs">
+          <table className="w-full min-w-[760px] text-left text-12">
             <thead className="text-fg-subtle">
               <tr>
                 <th className="px-3 py-2 font-medium">{t.taskType}</th>

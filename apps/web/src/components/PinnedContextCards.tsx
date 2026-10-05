@@ -39,11 +39,11 @@ export function PinnedContextCards({
   };
   return (
     <section className="space-y-1" aria-label={t.pinnedContext}>
-      <h3 className="text-xs font-medium text-zinc-400">{t.pinnedContext}</h3>
+      <h3 className="text-12 font-medium text-fg-muted">{t.pinnedContext}</h3>
       {onSearchAndPin && (
         <div className="flex gap-1">
           <input
-            className="input min-w-0 flex-1 px-2 py-1 text-xs"
+            className="input min-w-0 flex-1 px-2 py-1 text-12"
             value={query}
             placeholder={t.pinSearchPlaceholder}
             onChange={(event) => setQuery(event.target.value)}
@@ -56,7 +56,7 @@ export function PinnedContextCards({
           />
           <button
             type="button"
-            className="btn-ghost px-2 text-xs"
+            className="btn-ghost px-2 text-12"
             onClick={pin}
             disabled={!query.trim()}
           >
@@ -65,12 +65,12 @@ export function PinnedContextCards({
         </div>
       )}
       {cards.length === 0 ? (
-        <p className="text-xs text-zinc-600">{t.contextEmpty}</p>
+        <p className="text-12 text-fg-subtle">{t.contextEmpty}</p>
       ) : (
         cards.map((card) => (
           <div
             key={card.id}
-            className="flex items-center gap-2 rounded-lg border border-line px-2 py-1 text-xs"
+            className="flex items-center gap-2 rounded-lg border border-line px-2 py-1 text-12"
           >
             <span className="min-w-0 flex-1 truncate">{card.label}</span>
             {onRemove && (

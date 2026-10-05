@@ -42,11 +42,11 @@ export function ContinueBanner({
       <div className="flex min-w-0 items-start gap-3">
         <RotateCcw className="mt-0.5 h-4 w-4 shrink-0 text-accent-fg" aria-hidden="true" />
         <div className="min-w-0">
-          <p className="text-sm font-medium text-fg-heading">
+          <p className="text-14 font-medium text-fg-heading">
             {removed ? t.workflowContinueRemoved : t.workflowContinueTitle}
           </p>
           {!removed && (
-            <p className="truncate text-xs text-fg-muted">
+            <p className="truncate text-12 text-fg-muted">
               {anchorDescription ?? `${anchor.objectKind} · ${anchor.objectId}`}
             </p>
           )}
@@ -76,7 +76,7 @@ export function ContinueBanner({
         )}
         <button
           type="button"
-          className="btn btn-sm inline-flex items-center gap-1.5 whitespace-nowrap"
+          className="btn btn-secondary btn-sm inline-flex items-center gap-1.5 whitespace-nowrap"
           onClick={() => router.push(removed ? `/p/${projectId}/${entryStageId}` : continueHref)}
         >
           {removed ? t.workflowBackToProject : t.workflowContinueAction}

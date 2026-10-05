@@ -195,7 +195,7 @@ export function AssetDerivedRows({
           return (
             <div
               key={d.id}
-              className="asset-derived-card rounded-lg border border-line bg-panel p-2 text-xs text-fg-muted"
+              className="asset-derived-card rounded-lg border border-line bg-panel p-2 text-12 text-fg-muted"
             >
               <div className="flex min-w-0 items-start gap-2">
                 <div

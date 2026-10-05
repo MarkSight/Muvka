@@ -208,27 +208,27 @@ export function RewriteIsolationCard({
       <div className="mt-2 flex flex-wrap gap-1">
         <button
           type="button"
-          className="btn-ghost text-xs"
+          className="btn-ghost text-12"
           onClick={() => setEditing((value) => !value)}
         >
           {editLabel}
         </button>
-        <button type="button" className="btn text-xs" onClick={handleAccept}>
+        <button type="button" className="btn btn-sm" onClick={handleAccept}>
           {acceptLabel}
         </button>
         <button
           type="button"
-          className="btn-ghost text-xs"
+          className="btn-ghost text-12"
           onClick={() => onStoreOnly?.(displayedText)}
         >
           {storeOnlyLabel}
         </button>
-        <button type="button" className="btn-ghost text-xs" onClick={() => onDiscard?.()}>
+        <button type="button" className="btn-ghost text-12" onClick={() => onDiscard?.()}>
           {discardLabel}
         </button>
         <button
           type="button"
-          className="btn-ghost text-xs"
+          className="btn-ghost text-12"
           aria-expanded={historyOpen}
           aria-controls="rewrite-candidate-history"
           onClick={() => setHistoryOpen((value) => !value)}
@@ -246,7 +246,7 @@ export function RewriteIsolationCard({
             <button
               key={historyCandidate.id}
               type="button"
-              className="block w-full truncate rounded-full px-2 py-1 text-left text-xs hover:bg-accent/10"
+              className="block w-full truncate rounded-full px-2 py-1 text-left text-12 hover:bg-accent/10"
               aria-current={historyCandidate.id === selectedCandidate.id ? "true" : undefined}
               onClick={() => selectCandidate(historyCandidate)}
             >

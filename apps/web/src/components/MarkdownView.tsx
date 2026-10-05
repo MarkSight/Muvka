@@ -29,7 +29,7 @@ export const MarkdownView = memo(function MarkdownView({
 }: { content: string; "data-streaming"?: boolean }) {
   return (
     <div
-      className="markdown-view result-content space-y-3 text-sm leading-relaxed break-words overflow-x-hidden"
+      className="markdown-view result-content space-y-3 text-14 leading-relaxed break-words overflow-x-hidden"
       {...rest}
     >
       <ReactMarkdown
@@ -43,7 +43,7 @@ export const MarkdownView = memo(function MarkdownView({
             return (
               <h1
                 id={id}
-                className="border-b border-edge pb-1 text-lg font-semibold text-white scroll-mt-4"
+                className="border-b border-line pb-1 text-18 font-medium text-fg-heading scroll-mt-4"
               >
                 {children}
               </h1>
@@ -55,7 +55,7 @@ export const MarkdownView = memo(function MarkdownView({
                 ? children.toLowerCase().replace(/\s+/g, "-")
                 : undefined;
             return (
-              <h2 id={id} className="mt-4 text-base font-semibold text-white scroll-mt-4">
+              <h2 id={id} className="mt-4 text-16 font-medium text-fg-heading scroll-mt-4">
                 {children}
               </h2>
             );
@@ -66,28 +66,22 @@ export const MarkdownView = memo(function MarkdownView({
                 ? children.toLowerCase().replace(/\s+/g, "-")
                 : undefined;
             return (
-              <h3 id={id} className="mt-3 text-sm font-semibold text-white scroll-mt-4">
+              <h3 id={id} className="mt-3 text-14 font-medium text-fg-heading scroll-mt-4">
                 {children}
               </h3>
             );
           },
-          h4: ({ children }) => (
-            <h4 className="mt-2 text-sm font-medium text-zinc-100">{children}</h4>
-          ),
-          p: ({ children }) => <p className="text-zinc-200">{children}</p>,
-          ul: ({ children }) => (
-            <ul className="list-disc space-y-1 pl-5 text-zinc-200">{children}</ul>
-          ),
-          ol: ({ children }) => (
-            <ol className="list-decimal space-y-1 pl-5 text-zinc-200">{children}</ol>
-          ),
-          li: ({ children }) => <li className="marker:text-zinc-500">{children}</li>,
+          h4: ({ children }) => <h4 className="mt-2 text-14 font-medium text-fg">{children}</h4>,
+          p: ({ children }) => <p className="text-fg">{children}</p>,
+          ul: ({ children }) => <ul className="list-disc space-y-1 pl-5 text-fg">{children}</ul>,
+          ol: ({ children }) => <ol className="list-decimal space-y-1 pl-5 text-fg">{children}</ol>,
+          li: ({ children }) => <li className="marker:text-fg-subtle">{children}</li>,
           blockquote: ({ children }) => (
-            <blockquote className="border-l-2 border-accent/60 pl-3 text-zinc-400">
+            <blockquote className="border-l-2 border-accent/60 pl-3 text-fg-muted">
               {children}
             </blockquote>
           ),
-          hr: () => <hr className="border-edge" />,
+          hr: () => <hr className="border-line" />,
           a: ({ href, children }) => {
             if (href) {
               try {
@@ -95,9 +89,9 @@ export const MarkdownView = memo(function MarkdownView({
                 const url = new URL(href);
                 const allowed = ["http:", "https:", "mailto:"];
                 if (!allowed.includes(url.protocol))
-                  return <span className="text-zinc-400">{children}</span>;
+                  return <span className="text-fg-muted">{children}</span>;
               } catch {
-                return <span className="text-zinc-400">{children}</span>;
+                return <span className="text-fg-muted">{children}</span>;
               }
             }
             return (
@@ -112,34 +106,34 @@ export const MarkdownView = memo(function MarkdownView({
             );
           },
           strong: ({ children }) => (
-            <strong className="font-semibold text-white">{children}</strong>
+            <strong className="font-semibold text-fg-heading">{children}</strong>
           ),
           code: ({ className, children }) =>
             className?.includes("language-") ? (
-              <code className="block overflow-x-auto rounded-xl bg-zinc-900 p-3 font-mono text-xs text-zinc-300">
+              <code className="block overflow-x-auto rounded-xl bg-panel p-3 font-mono text-12 text-fg-muted">
                 {children}
               </code>
             ) : (
-              <code className="rounded-lg bg-zinc-800 px-1 py-0.5 font-mono text-12 text-zinc-300">
+              <code className="rounded-lg bg-chip px-1 py-0.5 font-mono text-12 text-fg-muted">
                 {children}
               </code>
             ),
           pre: ({ children }) => <pre className="overflow-x-auto">{children}</pre>,
           table: ({ children }) => (
             <div className="overflow-x-auto">
-              <table className="compact-table result-structured w-full border-collapse text-xs">
+              <table className="compact-table result-structured w-full border-collapse text-12">
                 {children}
               </table>
             </div>
           ),
-          thead: ({ children }) => <thead className="bg-zinc-800/70">{children}</thead>,
+          thead: ({ children }) => <thead className="bg-chip">{children}</thead>,
           th: ({ children }) => (
-            <th className="border border-edge px-2 py-1.5 text-left font-medium text-zinc-100">
+            <th className="border border-line px-2 py-1.5 text-left font-medium text-fg">
               {children}
             </th>
           ),
           td: ({ children }) => (
-            <td className="border border-edge px-2 py-1.5 align-top text-zinc-300">{children}</td>
+            <td className="border border-line px-2 py-1.5 align-top text-fg-muted">{children}</td>
           ),
         }}
       >

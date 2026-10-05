@@ -117,11 +117,11 @@ function AssetMultiSelect({
 
   return (
     <fieldset className="space-y-2 rounded-lg border border-line bg-surface/40 p-2">
-      <legend className="px-1 text-xs font-medium text-fg-muted">
+      <legend className="px-1 text-12 font-medium text-fg-muted">
         {interpolateMessage(t.clipPlanAssetFieldset, { label })}
       </legend>
       <input
-        className="input w-full text-xs"
+        className="input w-full text-12"
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);
@@ -224,15 +224,15 @@ export function ClipPlanTable({
       {rows.map((row, index) => (
         <article key={row.id} className="space-y-3 rounded-xl border border-line bg-panel p-3">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-medium text-fg-heading">
+            <h2 className="text-14 font-medium text-fg-heading">
               {interpolateMessage(t.clipPlanClipTitle, { index: index + 1 })}
             </h2>
-            <span className="text-xs text-fg-subtle">
+            <span className="text-12 text-fg-subtle">
               {(t as Record<string, string>)[`clipPlanStatus_${row.status}`] ?? row.status}
             </span>
           </div>
           <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-4">
-            <label className="space-y-1 text-xs text-fg-muted">
+            <label className="space-y-1 text-12 text-fg-muted">
               {t.clipPlanColTitle}
               <input
                 className="input w-full"
@@ -240,7 +240,7 @@ export function ClipPlanTable({
                 onChange={(event) => updateRow(index, { title: event.target.value })}
               />
             </label>
-            <label className="space-y-1 text-xs text-fg-muted">
+            <label className="space-y-1 text-12 text-fg-muted">
               {t.clipPlanColNarrativeStyle}
               <select
                 className="input w-full"
@@ -254,7 +254,7 @@ export function ClipPlanTable({
                 ))}
               </select>
             </label>
-            <label className="space-y-1 text-xs text-fg-muted">
+            <label className="space-y-1 text-12 text-fg-muted">
               {t.clipPlanColSceneStyle}
               <select
                 className="input w-full"
@@ -268,7 +268,7 @@ export function ClipPlanTable({
                 ))}
               </select>
             </label>
-            <label className="space-y-1 text-xs text-fg-muted">
+            <label className="space-y-1 text-12 text-fg-muted">
               {t.clipPlanColHookType}
               <select
                 className="input w-full"
@@ -283,7 +283,7 @@ export function ClipPlanTable({
               </select>
             </label>
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-xs text-fg-muted">
+          <div className="flex flex-wrap items-center gap-3 text-12 text-fg-muted">
             <label className="flex items-center gap-1">
               {t.clipPlanColDuration}
               <input
@@ -331,7 +331,7 @@ export function ClipPlanTable({
             />
           </div>
           <div className="grid gap-2 md:grid-cols-2">
-            <label className="space-y-1 text-xs text-fg-muted">
+            <label className="space-y-1 text-12 text-fg-muted">
               {t.clipPlanColNewSettingNote}
               <textarea
                 className="input min-h-20 w-full resize-y"
@@ -339,7 +339,7 @@ export function ClipPlanTable({
                 onChange={(event) => updateRow(index, { newSettingNote: event.target.value })}
               />
             </label>
-            <label className="space-y-1 text-xs text-fg-muted">
+            <label className="space-y-1 text-12 text-fg-muted">
               {t.clipPlanColCta}
               <textarea
                 className="input min-h-20 w-full resize-y"

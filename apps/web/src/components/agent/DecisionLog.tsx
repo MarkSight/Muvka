@@ -159,7 +159,7 @@ function isConflict(value: unknown): value is DecisionConflict {
 /** 决策的来源出处（会话 id + 轮次 id）；两者都可能缺失，缺失时显示 `—`。 */
 function source(labels: DecisionLogLabels, sessionId: string | null, turnId: string | null) {
   return (
-    <dl className="mt-2 text-xs text-zinc-500">
+    <dl className="mt-2 text-12 text-fg-subtle">
       <div className="flex flex-wrap gap-x-3 gap-y-1">
         <dt>{labels.source}</dt>
         <dd className="flex flex-wrap gap-x-3 gap-y-1">
@@ -198,15 +198,15 @@ function CandidateCard({
 }) {
   const editable = candidate.status === "provisional";
   return (
-    <article className="rounded-xl border border-edge bg-panel/60 p-3">
+    <article className="rounded-xl border border-line bg-panel/60 p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           {candidate.title ? (
-            <h3 className="text-sm font-medium text-white">{candidate.title}</h3>
+            <h3 className="text-14 font-medium text-fg-heading">{candidate.title}</h3>
           ) : null}
-          <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-300">{candidate.content}</p>
+          <p className="mt-1 whitespace-pre-wrap text-14 text-fg">{candidate.content}</p>
         </div>
-        <span className="chip bg-zinc-800 text-zinc-300">
+        <span className="chip bg-chip text-fg">
           {candidate.status === "provisional"
             ? labels.provisional
             : candidate.status === "confirmed"
@@ -214,7 +214,7 @@ function CandidateCard({
               : labels.rejected}
         </span>
       </div>
-      <dl className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-500">
+      <dl className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-12 text-fg-subtle">
         <div className="flex gap-1">
           <dt>{labels.decisionKey}</dt>
           <dd className="font-mono">{candidate.decisionKey}</dd>
@@ -237,7 +237,7 @@ function CandidateCard({
           </button>
           <button
             type="button"
-            className="btn btn-xs"
+            className="btn btn-secondary btn-xs"
             disabled={pending}
             onClick={() => onConfirm(candidate.id)}
           >
@@ -245,7 +245,7 @@ function CandidateCard({
           </button>
           <button
             type="button"
-            className="btn-ghost btn-xs text-status-danger-fg"
+            className="btn-ghost btn-xs"
             disabled={pending}
             onClick={() => onReject(candidate.id)}
           >
@@ -350,18 +350,18 @@ export function DecisionLog({
 
   return (
     <section className="space-y-3" aria-label={labels.title}>
-      <h2 className="text-sm font-medium text-white">{labels.title}</h2>
+      <h2 className="text-14 font-medium text-fg-heading">{labels.title}</h2>
       {decisions.isLoading ? (
-        <div className="panel flex items-center gap-2 p-3 text-sm text-zinc-400">
+        <div className="panel flex items-center gap-2 p-3 text-13 text-fg-muted">
           <Loader2 size={14} className="animate-spin" />
           {labels.loading}
         </div>
       ) : null}
       {permissionDenied ? (
-        <div className="panel p-3 text-sm text-status-warning-fg">{labels.permissionDenied}</div>
+        <div className="panel p-3 text-13 text-status-warning-fg">{labels.permissionDenied}</div>
       ) : null}
       {error && !permissionDenied && !conflict ? (
-        <div className="panel p-3 text-sm text-status-danger-fg">{labels.error}</div>
+        <div className="panel p-3 text-13 text-status-danger-fg">{labels.error}</div>
       ) : null}
       {showContent && editing ? (
         <form
@@ -406,15 +406,12 @@ export function DecisionLog({
       ) : null}
       {showContent && conflict ? (
         <div className="panel space-y-3 border-status-warning-border p-3">
-          <p className="text-sm text-status-warning-fg">{labels.conflict}</p>
-          <p className="text-xs text-zinc-400">
+          <p className="text-13 text-status-warning-fg">{labels.conflict}</p>
+          <p className="text-12 text-fg-muted">
             {labels.decisionKey}: <span className="font-mono">{conflict.decisionKey}</span>
           </p>
           {conflict.existing.map((decision) => (
-            <div
-              key={decision.id}
-              className="rounded-lg border border-edge p-2 text-sm text-zinc-300"
-            >
+            <div key={decision.id} className="rounded-lg border border-line p-2 text-14 text-fg">
               {decision.title || decision.content}
             </div>
           ))}
@@ -433,7 +430,7 @@ export function DecisionLog({
             </button>
             <button
               type="button"
-              className="btn btn-xs"
+              className="btn btn-secondary btn-xs"
               disabled={update.isPending}
               onClick={() =>
                 // 两者并存：显式告诉服务端按 keep_both 落一条，不再走冲突分支。
@@ -454,11 +451,11 @@ export function DecisionLog({
       !decisions.error &&
       candidates.length === 0 &&
       (decisions.data?.confirmed.length ?? 0) === 0 ? (
-        <div className="panel p-3 text-sm text-zinc-500">{labels.empty}</div>
+        <div className="panel p-3 text-13 text-fg-subtle">{labels.empty}</div>
       ) : null}
       {showContent && provisional.length > 0 ? (
         <div className="space-y-2">
-          <h3 className="text-xs font-medium text-zinc-400">{labels.provisional}</h3>
+          <h3 className="text-12 font-medium text-fg-muted">{labels.provisional}</h3>
           {provisional.map((candidate) => (
             <CandidateCard
               key={candidate.id}
@@ -477,7 +474,7 @@ export function DecisionLog({
       {showContent &&
       (confirmedCandidates.length > 0 || (decisions.data?.confirmed.length ?? 0) > 0) ? (
         <div className="space-y-2">
-          <h3 className="text-xs font-medium text-zinc-400">{labels.confirmed}</h3>
+          <h3 className="text-12 font-medium text-fg-muted">{labels.confirmed}</h3>
           {confirmedCandidates.map((candidate) => (
             <CandidateCard
               key={candidate.id}
@@ -492,9 +489,9 @@ export function DecisionLog({
             />
           ))}
           {decisions.data?.confirmed.map((decision) => (
-            <article key={decision.id} className="rounded-xl border border-edge bg-panel/60 p-3">
-              <h3 className="text-sm font-medium text-white">{decision.title}</h3>
-              <p className="mt-1 whitespace-pre-wrap text-sm text-zinc-300">{decision.content}</p>
+            <article key={decision.id} className="rounded-xl border border-line bg-panel/60 p-3">
+              <h3 className="text-14 font-medium text-fg-heading">{decision.title}</h3>
+              <p className="mt-1 whitespace-pre-wrap text-14 text-fg">{decision.content}</p>
               {source(labels, decision.sourceSessionId, decision.sourceTurnId)}
             </article>
           ))}
@@ -502,7 +499,7 @@ export function DecisionLog({
       ) : null}
       {showContent && rejected.length > 0 ? (
         <div className="space-y-2">
-          <h3 className="text-xs font-medium text-zinc-400">{labels.rejected}</h3>
+          <h3 className="text-12 font-medium text-fg-muted">{labels.rejected}</h3>
           {rejected.map((candidate) => (
             <CandidateCard
               key={candidate.id}

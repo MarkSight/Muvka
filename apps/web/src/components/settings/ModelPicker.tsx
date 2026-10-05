@@ -241,7 +241,7 @@ export function ModelPicker({
     ? "input h-9 min-w-0 flex-1 px-2 !py-0 text-10 leading-none text-fg-muted"
     : "input min-w-0 flex-1";
   const refreshClassName = compact
-    ? "btn-ghost h-9 w-9 justify-center px-0 text-zinc-500"
+    ? "btn-ghost h-9 w-9 justify-center px-0 text-fg-subtle"
     : "btn-ghost h-10 w-10 justify-center px-0";
   const iconSize = compact ? 12 : 16;
 

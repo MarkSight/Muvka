@@ -209,18 +209,18 @@ export function ProductionRunWorkspace(props: {
 
   // 顺序要紧：先等加载，再报错，最后才判「没有计划」——plan 仍在加载时不能先闪缺失提示
   if (runs.isLoading || (selectedRunId && run.isLoading)) {
-    return <p className="text-sm text-fg-muted">{t.loading}</p>;
+    return <p className="text-14 text-fg-muted">{t.loading}</p>;
   }
   if (error || run.error || plan.error) {
     return (
-      <p className="rounded-lg border border-status-danger-border bg-status-danger-soft p-3 text-sm text-status-danger-fg">
+      <p className="rounded-lg border border-status-danger-border bg-status-danger-soft p-3 text-13 text-status-danger-fg">
         {error ?? (run.error as Error | null)?.message ?? (plan.error as Error | null)?.message}
       </p>
     );
   }
-  if (!runView && plan.isLoading) return <p className="text-sm text-fg-muted">{t.loading}</p>;
+  if (!runView && plan.isLoading) return <p className="text-14 text-fg-muted">{t.loading}</p>;
   if (!runView && !planData)
-    return <p className="text-sm text-fg-muted">{t.production_plan_missing}</p>;
+    return <p className="text-14 text-fg-muted">{t.production_plan_missing}</p>;
 
   return (
     <div className="space-y-4" data-testid="production-run-workspace">
@@ -273,7 +273,7 @@ function PlanHeader(props: {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-medium text-fg-heading">{planTitle}</h2>
-          <p className="text-xs text-fg-subtle">
+          <p className="text-12 text-fg-subtle">
             {props.planId} · {t.production_plan_revision} {props.plan.revision}
           </p>
         </div>
@@ -286,12 +286,12 @@ function PlanHeader(props: {
           {props.startPending ? t.production_start_pending : t.production_start}
         </button>
       </div>
-      <p className="text-sm text-fg-muted">
+      <p className="text-14 text-fg-muted">
         {t.production_plan_counts}: {props.plan.counts.scenes} / {props.plan.counts.shots} /{" "}
         {props.plan.counts.deliverables}
       </p>
       {props.plan.gaps.length > 0 ? (
-        <p className="text-sm text-status-warning-fg">{t.production_plan_gaps}</p>
+        <p className="text-14 text-status-warning-fg">{t.production_plan_gaps}</p>
       ) : null}
       {/* 视听创作方案按操作类别给条数；为 0 的类别不占位置 */}
       {planKind === "creative_plan" &&

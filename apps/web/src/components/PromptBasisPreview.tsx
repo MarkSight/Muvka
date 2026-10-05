@@ -42,13 +42,13 @@ export function PromptBasisPreviewPanel({
   return (
     <div className="mx-auto w-full max-w-5xl space-y-2 overflow-hidden rounded-xl border border-line bg-surface/60 p-3">
       <div className="flex items-center justify-between">
-        <span className="font-sans text-xs font-medium text-zinc-300">{labels.title}</span>
+        <span className="font-sans text-12 font-medium text-fg-muted">{labels.title}</span>
         <button type="button" className="btn-ghost btn-xs" onClick={onClose}>
           {labels.close}
         </button>
       </div>
       {manifest.nodes.length === 0 ? (
-        <p className="text-xs text-zinc-500">{labels.empty}</p>
+        <p className="text-12 text-fg-subtle">{labels.empty}</p>
       ) : (
         <ul className="grid min-w-0 gap-2 md:grid-cols-2">
           {manifest.nodes.map((node) => {
@@ -59,23 +59,23 @@ export function PromptBasisPreviewPanel({
                 className="min-w-0 rounded-lg border border-line/50 bg-surface/40 px-2 py-1.5"
               >
                 <div className="flex flex-wrap items-center gap-1.5 text-11">
-                  <span className="font-sans font-medium text-zinc-300">
+                  <span className="font-sans font-medium text-fg-muted">
                     {receipt?.evidence || node.source}
                   </span>
-                  <span className="chip bg-zinc-800 text-zinc-400">
+                  <span className="chip bg-chip text-fg-muted">
                     {labels.requirement[node.requirement]}
                   </span>
                 </div>
                 {node.detail ? (
-                  <p className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-11 leading-5 text-zinc-400">
+                  <p className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-11 leading-5 text-fg-muted">
                     {node.detail}
                   </p>
                 ) : (
                   <details className="mt-1">
-                    <summary className="cursor-pointer text-11 text-zinc-500">
+                    <summary className="cursor-pointer text-11 text-fg-subtle">
                       {labels.rawToggle}
                     </summary>
-                    <p className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-10 leading-5 text-zinc-500">
+                    <p className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-10 leading-5 text-fg-subtle">
                       {node.summary}
                     </p>
                   </details>

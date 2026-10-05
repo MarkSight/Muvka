@@ -807,9 +807,9 @@ function ChatSession({
             <GenerationContextPanel view={context.generationContext} />
           )}
           {messages.length === 0 && (
-            <div className="rounded-lg border border-edge bg-surface/40 p-4 text-left">
-              <p className="text-sm font-medium text-white">{t.uiAgentWelcomeHeading}</p>
-              <p className="mt-1 text-xs text-zinc-400">{t.uiAgentWelcomeDescription}</p>
+            <div className="rounded-lg border border-line bg-surface/40 p-4 text-left">
+              <p className="text-14 font-medium text-fg-heading">{t.uiAgentWelcomeHeading}</p>
+              <p className="mt-1 text-12 text-fg-muted">{t.uiAgentWelcomeDescription}</p>
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {[
                   t.uiStarterStoryBible,
@@ -820,7 +820,7 @@ function ChatSession({
                   <button
                     key={starter}
                     type="button"
-                    className="chip hover:border-accent hover:text-white transition-colors text-xs py-1"
+                    className="chip hover:border-accent hover:text-fg-heading transition-colors text-12 py-1"
                     onClick={() => setInput(starter)}
                   >
                     {starter}
@@ -863,7 +863,7 @@ function ChatSession({
           ))}
           {thinking && (
             <div
-              className="flex items-center gap-2 text-xs text-zinc-500"
+              className="flex items-center gap-2 text-12 text-fg-subtle"
               data-agent-status={resuming ? "resuming" : "thinking"}
             >
               <Loader2 size={14} className="animate-spin text-accent" />
@@ -1022,7 +1022,7 @@ function TurnStatus({ turn }: { turn: AgentTurn }) {
       className={`rounded-xl border px-2 py-1.5 text-12 ${
         turn.state === "failed" || turn.state === "interrupted"
           ? "border-status-danger-border bg-status-danger-soft text-status-danger-fg"
-          : "border-edge bg-surface/40 text-zinc-500"
+          : "border-line bg-surface/40 text-fg-subtle"
       }`}
       data-turn-state={turn.state}
       data-turn-error-code={turn.errorCode ?? undefined}
@@ -1030,7 +1030,7 @@ function TurnStatus({ turn }: { turn: AgentTurn }) {
       {label}
       {errorCodeLabel && (
         <span
-          className="ml-1.5 inline-flex items-center gap-0.5 rounded-lg border border-edge px-1 py-0.5 font-mono text-10"
+          className="ml-1.5 inline-flex items-center gap-0.5 rounded-lg border border-line px-1 py-0.5 font-mono text-10"
           data-error-code-chip
         >
           {errorCodeLabel}
@@ -1155,11 +1155,11 @@ function MessageView({
     );
     return (
       <div className="ml-auto max-w-[85%] space-y-1">
-        <div className="whitespace-pre-wrap rounded-lg bg-accent/30 px-3 py-2 text-sm text-white">
+        <div className="whitespace-pre-wrap rounded-lg bg-accent/30 px-3 py-2 text-14 text-fg-heading">
           {text}
         </div>
         {files.map((att) => (
-          <div key={att.url.slice(0, 64)} className="truncate text-right text-11 text-zinc-500">
+          <div key={att.url.slice(0, 64)} className="truncate text-right text-11 text-fg-subtle">
             📎 {att.filename ?? att.mediaType}
           </div>
         ))}
@@ -1232,7 +1232,7 @@ function MessageView({
         return (
           <div
             key={`text-${message.id}-${i}`}
-            className="result-surface rounded-lg px-3 py-2 text-sm"
+            className="result-surface rounded-lg px-3 py-2 text-14"
           >
             {group.part.type === "text" && (
               <MarkdownView
@@ -1259,7 +1259,7 @@ function TranscriptPinButton({
   return (
     <button
       type="button"
-      className="btn-ghost text-xs"
+      className="btn-ghost text-12"
       disabled={pin.pending || pin.disabled}
       onClick={pin.onToggle}
     >
@@ -1275,12 +1275,12 @@ function TranscriptPinButton({
 function ReasoningBlock({ text, live }: { text: string; live: boolean }) {
   const { t } = useI18n();
   return (
-    <div className="rounded-xl border border-edge bg-surface/40">
-      <div className="flex items-center gap-1.5 px-2 py-1.5 text-12 text-zinc-400">
+    <div className="rounded-xl border border-line bg-surface/40">
+      <div className="flex items-center gap-1.5 px-2 py-1.5 text-12 text-fg-muted">
         {live && <Loader2 size={12} className="animate-spin text-accent" />}
         {t.reasoning}
       </div>
-      <div className="max-h-48 overflow-y-auto whitespace-pre-wrap border-t border-edge px-2 py-1.5 text-12 italic text-zinc-500">
+      <div className="max-h-48 overflow-y-auto whitespace-pre-wrap border-t border-line px-2 py-1.5 text-12 italic text-fg-subtle">
         {text}
       </div>
     </div>
@@ -1325,8 +1325,8 @@ function StepsBlock({
     (sync) => completedToolNames.has(sync.toolName) && Date.now() - sync.ts < 60_000,
   );
   return (
-    <div className="rounded-xl border border-edge bg-surface/40">
-      <div className="flex items-center gap-1.5 px-2 py-1.5 text-12 text-zinc-400">
+    <div className="rounded-xl border border-line bg-surface/40">
+      <div className="flex items-center gap-1.5 px-2 py-1.5 text-12 text-fg-muted">
         {running && live ? (
           <Loader2 size={12} className="animate-spin text-accent" />
         ) : (
@@ -1343,7 +1343,7 @@ function StepsBlock({
           </span>
         )}
       </div>
-      <div className="space-y-1 border-t border-edge px-2 py-1.5">
+      <div className="space-y-1 border-t border-line px-2 py-1.5">
         {invocations.map((inv) => {
           const syncForTool = relevantSyncs.find((sync) => sync.toolName === inv.toolName);
           const errorCode = toolErrorCodes[inv.toolCallId];
@@ -1368,8 +1368,8 @@ function StepsBlock({
             ? textProposalFromOutput(inv.output)
             : null;
           return (
-            <div key={inv.toolCallId} className="text-xs" data-tool-call-id={inv.toolCallId}>
-              <div className="flex items-center gap-1.5 text-zinc-300">
+            <div key={inv.toolCallId} className="text-12" data-tool-call-id={inv.toolCallId}>
+              <div className="flex items-center gap-1.5 text-fg">
                 {inv.state !== "output-available" && inv.state !== "output-error" && (
                   <Loader2 size={10} className="animate-spin text-accent" />
                 )}
@@ -1382,10 +1382,10 @@ function StepsBlock({
                   </span>
                 )}
                 <span className="font-mono">{inv.toolName}</span>
-                <span className="text-10 text-zinc-500">{inv.state}</span>
+                <span className="text-10 text-fg-subtle">{inv.state}</span>
                 {typeof durationMs === "number" && (
                   <span
-                    className="inline-flex items-center gap-0.5 rounded-lg bg-zinc-500/15 px-1 py-0.5 text-10 text-zinc-400"
+                    className="inline-flex items-center gap-0.5 rounded-lg bg-chip px-1 py-0.5 text-10 text-fg-muted"
                     data-tool-duration={durationMs}
                     data-tool-timing-chip
                   >
@@ -1417,12 +1417,12 @@ function StepsBlock({
                   </span>
                 )}
               </div>
-              <div className="truncate font-mono text-10 text-zinc-600">
+              <div className="truncate font-mono text-10 text-fg-subtle">
                 {JSON.stringify(inv.input)}
               </div>
               {inv.state === "output-available" && inv.output != null && (
-                <div className="mt-0.5 border-l border-edge pl-1.5 font-mono text-10 text-zinc-400">
-                  <span className="text-zinc-500">{t.toolOutput}: </span>
+                <div className="mt-0.5 border-l border-line pl-1.5 font-mono text-10 text-fg-muted">
+                  <span className="text-fg-subtle">{t.toolOutput}: </span>
                   {truncateForUi(inv.output)}
                 </div>
               )}
@@ -1495,7 +1495,7 @@ function EffortPicker({ value, onChange }: { value: string; onChange: (next: str
   const { t } = useI18n();
   return (
     <select
-      className="input h-7 w-auto shrink-0 rounded-full text-11 text-zinc-300"
+      className="input h-7 w-auto shrink-0 rounded-full text-11 text-fg"
       value={value}
       onChange={(e) => onChange(e.target.value)}
       data-effort-picker
@@ -1572,13 +1572,13 @@ function ApprovalCard({
   // 终态卡片就地显示状态，不折叠——消息一律不做展开/收起。
   const terminalChip = isTerminal ? (
     <span
-      className="inline-flex items-center gap-1.5 rounded-full border border-edge bg-surface/60 px-1.5 py-0.5 text-11 text-zinc-300"
+      className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface/60 px-1.5 py-0.5 text-11 text-fg"
       data-approval-status-chip
     >
       {status === "approved" && <span className="text-status-success-fg">✓</span>}
       {status === "denied" && <span className="text-status-danger-fg">✗</span>}
       {(status === "expired" || status === "invalidated") && (
-        <span className="text-zinc-500">⌛</span>
+        <span className="text-fg-subtle">⌛</span>
       )}
       <span className="font-mono">{data.toolName}</span>
     </span>
@@ -1592,7 +1592,7 @@ function ApprovalCard({
     >
       {isTerminal ? (
         <div className="flex items-center gap-2">
-          <span className="text-10 uppercase tracking-wide text-zinc-500">
+          <span className="text-10 uppercase tracking-wide text-fg-subtle">
             {t.approvalTerminalLabel}
           </span>
           {terminalChip}
@@ -1607,17 +1607,17 @@ function ApprovalCard({
               {data.toolName}
             </span>
           </div>
-          <p className="text-xs text-zinc-300">
+          <p className="text-12 text-fg">
             {t.approvalToolLabel}: <span className="font-mono">{data.toolCallId}</span>
           </p>
-          <p className="mt-1 text-xs text-zinc-400">{statusLabel}</p>
+          <p className="mt-1 text-12 text-fg-muted">{statusLabel}</p>
           {/* 只剩不到 30 秒时倒计时转成危险色并脉冲提示，催用户尽快决策。 */}
           {data.expiresAt && requested && (
             <p
               className={`mt-1 text-11 ${
                 remaining && remaining < 30
                   ? "animate-pulse text-status-danger-fg"
-                  : "text-zinc-500"
+                  : "text-fg-subtle"
               }`}
               data-approval-countdown={remaining ?? null}
             >
@@ -1632,7 +1632,7 @@ function ApprovalCard({
               data-approval-value={approvalActionValue(data, "approve")}
               disabled={!requested || submitting || localStatus !== null}
               onClick={() => void decide("approved")}
-              className="btn btn-sm border border-status-success-border bg-status-success-soft text-status-success-fg"
+              className="btn btn-sm"
             >
               {t.approvalApprove}
             </button>
@@ -1642,7 +1642,7 @@ function ApprovalCard({
               data-approval-value={approvalActionValue(data, "deny")}
               disabled={!requested || submitting || localStatus !== null}
               onClick={() => void decide("denied")}
-              className="btn btn-sm border border-status-danger-border bg-status-danger-soft text-status-danger-fg"
+              className="btn btn-secondary btn-sm"
             >
               {t.approvalDeny}
             </button>
@@ -1658,14 +1658,14 @@ function ApprovalCard({
         </>
       )}
       {isTerminal && (
-        <div className="mt-1.5 space-y-1 border-t border-edge pt-1.5 text-xs text-zinc-400">
+        <div className="mt-1.5 space-y-1 border-t border-line pt-1.5 text-12 text-fg-muted">
           <p>
             {t.approvalToolLabel}: <span className="font-mono">{data.toolCallId}</span>
           </p>
           <p>{statusLabel}</p>
           {data.reason && (
-            <p className="text-zinc-500" data-approval-reason>
-              {t.approvalReason}: <span className="text-zinc-300">{data.reason}</span>
+            <p className="text-fg-subtle" data-approval-reason>
+              {t.approvalReason}: <span className="text-fg">{data.reason}</span>
             </p>
           )}
         </div>
@@ -1745,7 +1745,7 @@ function UserQuestionCard({
   const [selected, setSelected] = useState<string | null>(null);
   return (
     <div className="rounded-xl border border-accent/40 bg-accent/10 px-3 py-2">
-      <p className="mb-2 text-14 text-zinc-100">{question.question}</p>
+      <p className="mb-2 text-14 text-fg">{question.question}</p>
       <div className="flex flex-wrap gap-1.5">
         {/* 有预设选项时最多列三个：与服务端建议追问的上限一致，再多输入框上方放不下。 */}
         {question.choices.length > 0 ? (
@@ -1755,10 +1755,10 @@ function UserQuestionCard({
               <button
                 key={`${question.id}:${choice.value}`}
                 type="button"
-                className={`rounded-full border px-2 py-1 text-12 text-white transition-colors ${
+                className={`rounded-full border px-2 py-1 text-12 transition-colors ${
                   isSelected
-                    ? "border-accent bg-accent text-white"
-                    : "border-accent/40 bg-accent/20 hover:bg-accent/30"
+                    ? "border-accent bg-accent-soft text-accent-fg"
+                    : "border-line bg-chip text-fg hover:bg-hover-panel"
                 }`}
                 data-choice-selected={isSelected ? "true" : undefined}
                 data-choice-value={choice.value}
@@ -1782,7 +1782,7 @@ function UserQuestionCard({
           // 不会自动聚焦输入框。
           <button
             type="button"
-            className="rounded-full border border-accent/40 bg-accent/20 px-2 py-1 text-12 text-white hover:bg-accent/30"
+            className="rounded-full border border-line bg-chip px-2 py-1 text-12 text-fg transition-colors hover:bg-hover-panel"
             onClick={onDismiss}
           >
             Type a reply…
@@ -1884,7 +1884,7 @@ function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMe
     : "";
 
   return (
-    <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap text-11 leading-8 text-zinc-500">
+    <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap text-11 leading-8 text-fg-subtle">
       <span className="shrink-0" title={t.cacheHits}>
         ⚡ {t.cacheHits}: {totals?.cacheHits ?? session.hits}
       </span>
@@ -2068,19 +2068,21 @@ function ChatInput({
       // Bottom padding keeps the controls row clear of the floating workspace
       // support pill (fixed bottom-3 right-3, ~3.25rem tall) that overlaps the
       // panel's bottom-right corner.
-      className="relative space-y-1.5 border-t border-edge px-2 pt-2 pb-16"
+      className="relative space-y-1.5 border-t border-line px-2 pt-2 pb-16"
     >
       {matches.length > 0 && (
         <div className="panel-popover absolute bottom-full left-2 right-2 z-menu mb-1 overflow-hidden p-0">
-          <p className="px-2 pt-1 text-10 uppercase tracking-wide text-zinc-600">{t.mentionHint}</p>
+          <p className="px-2 pt-1 text-10 uppercase tracking-wide text-fg-subtle">
+            {t.mentionHint}
+          </p>
           {matches.map((item) => (
             <button
               key={`${item.kind}:${item.name}`}
               type="button"
-              className="flex w-full items-center gap-2 px-2 py-1 text-left text-12 text-zinc-300 hover:bg-hover-panel"
+              className="flex w-full items-center gap-2 px-2 py-1 text-left text-12 text-fg hover:bg-hover-panel"
               onClick={() => insertMention(item)}
             >
-              <span className="chip bg-zinc-800 text-zinc-500">{item.kind}</span>
+              <span className="chip bg-chip text-fg-subtle">{item.kind}</span>
               <span className="truncate">{item.name}</span>
             </button>
           ))}
@@ -2092,7 +2094,7 @@ function ChatInput({
           {Array.from(files).map((file) => (
             <span
               key={file.name}
-              className="chip inline-flex items-center gap-1 bg-zinc-800 text-zinc-400"
+              className="chip inline-flex items-center gap-1 bg-chip text-fg-muted"
             >
               📎 {file.name}
               <button
@@ -2128,7 +2130,7 @@ function ChatInput({
           （composition 期间与 keyCode 229 都表示候选框吃掉了这次回车）。 */}
       <textarea
         ref={textRef}
-        className="input h-16 w-full resize-none text-sm"
+        className="input h-16 w-full resize-none text-13"
         placeholder={t.askAgent}
         value={input}
         onChange={handleChange}

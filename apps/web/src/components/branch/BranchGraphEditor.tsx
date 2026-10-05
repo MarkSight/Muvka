@@ -254,7 +254,7 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
                           e.stopPropagation();
                           addPath(node.id);
                         }}
-                        className="rounded-keycap bg-accent p-0.5 text-white"
+                        className="rounded-keycap bg-accent p-0.5 text-overlay-fg"
                         title={t.branchAddPath}
                       >
                         <Plus className="h-2.5 w-2.5" />
@@ -267,7 +267,7 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
                           e.stopPropagation();
                           toggleEnding(node.id);
                         }}
-                        className="rounded-keycap bg-status-awaiting p-0.5 text-white"
+                        className="rounded-keycap bg-status-awaiting p-0.5 text-overlay-fg"
                         title={t.branchEnding}
                       >
                         <GitBranch className="h-2.5 w-2.5" />
@@ -279,7 +279,7 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
                         e.stopPropagation();
                         removeNode(node.id);
                       }}
-                      className="rounded-keycap bg-status-destructive p-0.5 text-white"
+                      className="rounded-keycap bg-status-destructive p-0.5 text-destructive-fg"
                       aria-label={t.delete}
                     >
                       <Trash2 className="h-2.5 w-2.5" />

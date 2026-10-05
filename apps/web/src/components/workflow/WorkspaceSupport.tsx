@@ -86,7 +86,7 @@ export function WorkspaceSupport({
           className="panel mb-2 flex max-h-[calc(100dvh-6rem)] w-[min(36rem,calc(100vw-1.5rem))] flex-col overflow-hidden shadow-drawer"
         >
           <header className="flex shrink-0 items-center justify-between border-b border-line p-3">
-            <h2 className="text-sm font-medium text-fg-heading">{t.workspaceSupport}</h2>
+            <h2 className="text-14 font-medium text-fg-heading">{t.workspaceSupport}</h2>
             <button
               type="button"
               className="btn-ghost"
@@ -117,7 +117,7 @@ export function WorkspaceSupport({
               <GlobalQueueWidget projectId={projectId} embedded />
             </div>
             <div hidden={panel !== "resume"} className="space-y-3">
-              <p className="text-xs text-fg-subtle">{t.workspaceResumeEmpty}</p>
+              <p className="text-12 text-fg-subtle">{t.workspaceResumeEmpty}</p>
               <ContinueBanner projectId={projectId} entryStageId={entryStageId} />
               <ResumeRecapBanner projectId={projectId} />
             </div>
@@ -126,11 +126,11 @@ export function WorkspaceSupport({
             </div>
             <div hidden={panel !== "context"}>
               <div ref={setContextHost} className="support-continuity-slot" />
-              <p className="support-continuity-empty text-sm text-fg-subtle">{t.empty}</p>
+              <p className="support-continuity-empty text-14 text-fg-subtle">{t.empty}</p>
             </div>
             <div hidden={panel !== "continuity"}>
               <div ref={setHost} className="support-continuity-slot" />
-              <p className="support-continuity-empty text-sm text-fg-subtle">
+              <p className="support-continuity-empty text-14 text-fg-subtle">
                 {t.workspaceContinuityEmpty}
               </p>
             </div>
@@ -138,7 +138,7 @@ export function WorkspaceSupport({
         </section>
         <button
           type="button"
-          className="panel ml-auto flex items-center gap-2 rounded-full px-4 py-2 text-sm shadow-menu"
+          className="panel ml-auto flex items-center gap-2 rounded-full px-4 py-2 text-13 shadow-menu"
           aria-expanded={open}
           aria-label={t.workspaceSupport}
           onClick={() => setOpen(!open)}

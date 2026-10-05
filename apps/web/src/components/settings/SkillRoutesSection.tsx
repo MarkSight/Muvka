@@ -104,7 +104,7 @@ export function SkillRoutesSection() {
   if (data.isError) {
     return (
       <div className="space-y-2 p-1">
-        <p className="text-sm text-status-danger-fg">{t.skillRoutesLoadFailed}</p>
+        <p className="text-13 text-status-danger-fg">{t.skillRoutesLoadFailed}</p>
         <button type="button" className="btn-ghost" onClick={() => void data.refetch()}>
           {t.retry}
         </button>
@@ -112,7 +112,7 @@ export function SkillRoutesSection() {
     );
   }
   if (!data.data) {
-    return <div className="p-4 text-sm text-fg-muted">{t.loading}</div>;
+    return <div className="p-4 text-13 text-fg-muted">{t.loading}</div>;
   }
   const slots = Object.values(data.data.slots);
   const routes = data.data.routes;
@@ -122,17 +122,17 @@ export function SkillRoutesSection() {
     const dimensionSet = new Set(declaration.ladder.flat());
     return (
       <div className="space-y-3 p-1" data-testid="skill-route-editor">
-        <h3 className="text-sm font-medium">
+        <h3 className="text-14 font-medium">
           {editing.id ? t.skillRouteEdit : t.skillRouteNew} · {slotLabel(t, editing.slot)}
         </h3>
-        <p className="text-xs text-fg-muted">
+        <p className="text-12 text-fg-muted">
           {t.skillRouteLadder}：
           {declaration.ladder.map((level) => `[${level.join(" + ")}]`).join(" → ")}
         </p>
         <div className="grid grid-cols-2 gap-2">
           {SKILL_ROUTE_DIMENSIONS.filter((dimension) => dimensionSet.has(dimension)).map(
             (dimension) => (
-              <label key={dimension} className="text-xs">
+              <label key={dimension} className="text-12">
                 <span className="mb-1 block text-fg-muted">{dimensionLabel(t, dimension)}</span>
                 <input
                   className="input"
@@ -144,7 +144,7 @@ export function SkillRoutesSection() {
               </label>
             ),
           )}
-          <label className="text-xs">
+          <label className="text-12">
             <span className="mb-1 block text-fg-muted">{t.skillRouteSkill}</span>
             <input
               className="input"
@@ -158,7 +158,7 @@ export function SkillRoutesSection() {
               ))}
             </datalist>
           </label>
-          <label className="text-xs">
+          <label className="text-12">
             <span className="mb-1 block text-fg-muted">{t.skillRoutePriority}</span>
             <input
               type="number"
@@ -169,7 +169,7 @@ export function SkillRoutesSection() {
               }
             />
           </label>
-          <label className="flex items-center gap-2 text-xs">
+          <label className="flex items-center gap-2 text-12">
             <input
               type="checkbox"
               checked={editing.enabled}
@@ -179,7 +179,7 @@ export function SkillRoutesSection() {
           </label>
         </div>
         {saveError && (
-          <p className="text-xs text-status-danger-fg" data-testid="skill-route-save-error">
+          <p className="text-12 text-status-danger-fg" data-testid="skill-route-save-error">
             {saveError}
           </p>
         )}
@@ -209,16 +209,16 @@ export function SkillRoutesSection() {
 
   return (
     <div className="space-y-5 p-1" data-testid="skill-routes-section">
-      <p className="text-xs text-fg-muted">{t.skillRoutesIntro}</p>
+      <p className="text-12 text-fg-muted">{t.skillRoutesIntro}</p>
       {/* 列表态的行内错误条：重置/删除失败落在这里（编辑态里另有带 data-testid 的一份）。 */}
-      {saveError && <p className="text-xs text-status-danger-fg">{saveError}</p>}
+      {saveError && <p className="text-12 text-status-danger-fg">{saveError}</p>}
       {slots.map((declaration) => {
         const slotRoutes = routes.filter((item) => item.row.slot === declaration.slot);
         return (
           <section key={declaration.slot} className="space-y-2">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-medium">{slotLabel(t, declaration.slot)}</h3>
+                <h3 className="text-14 font-medium">{slotLabel(t, declaration.slot)}</h3>
                 <p className="text-11 text-fg-subtle">
                   {t.skillRouteLadder}：
                   {declaration.ladder.map((level) => `[${level.join(" + ")}]`).join(" → ")}
@@ -247,7 +247,7 @@ export function SkillRoutesSection() {
                 <Plus size={12} /> {t.skillRouteNew}
               </button>
             </div>
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-12">
               <thead className="text-fg-subtle">
                 <tr>
                   <th className="py-1 pr-2">{t.skillRouteConditions}</th>

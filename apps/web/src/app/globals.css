@@ -459,6 +459,15 @@ body {
     @apply mt-1 text-12 text-status-danger-fg;
   }
 
+  /* ── 页面工具行（§4.5 / §5.11）：高 48、下边 1px；mobile 档（< 640px）收窄左右内边距。 */
+  .toolbar {
+    @apply flex h-12 items-center justify-between border-b border-line px-4 sm:px-6;
+  }
+
+  .page-title {
+    @apply text-20 font-medium text-fg-heading;
+  }
+
   /* ── 空态（§5.8）─────────────────────────────────────── */
   .empty-state {
     @apply flex flex-col items-center justify-center gap-2 py-12 text-center;
@@ -471,7 +480,11 @@ body {
   }
 
   .empty-state-title {
-    @apply text-14 font-medium text-fg;
+    @apply text-16 font-medium text-fg-heading;
+  }
+
+  .empty-state-desc {
+    @apply max-w-[360px] text-13 text-fg-muted;
   }
 
   .empty-state-text {

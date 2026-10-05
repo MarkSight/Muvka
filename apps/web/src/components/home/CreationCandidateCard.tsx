@@ -399,7 +399,7 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
             <>
               {deletePending && (
                 <div className="creation-candidate-delete-confirm">
-                  <span className="min-w-0 flex-1 text-xs">{t.creationTimelineDeleteConfirm}</span>
+                  <span className="min-w-0 flex-1 text-12">{t.creationTimelineDeleteConfirm}</span>
                   <button
                     type="button"
                     className="creation-candidate-action"

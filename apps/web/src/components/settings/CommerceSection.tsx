@@ -119,48 +119,50 @@ export function AccountSection() {
 
   return (
     <div className="space-y-3">
-      <h2 className="text-base font-medium text-white">{commerceText(locale, "accountSection")}</h2>
-      <div className="grid grid-cols-3 gap-2 text-xs">
+      <h2 className="text-18 font-medium text-fg-heading">
+        {commerceText(locale, "accountSection")}
+      </h2>
+      <div className="grid grid-cols-3 gap-2 text-12">
         {(["plus", "pro", "ultra"] as const).map((tier) => (
           <div key={tier} className="rounded-xl border border-line bg-panel p-2">
-            <p className="text-zinc-400">{tier.toUpperCase()}</p>
-            <p className="text-sm text-white">
+            <p className="text-fg-muted">{tier.toUpperCase()}</p>
+            <p className="text-14 text-fg-heading">
               ${(me.data?.config.plans[tier]?.priceCents ?? 0) / 100} /{" "}
               {me.data?.config.plans[tier]?.credits ?? 0} {commerceText(locale, "planCredits")}
             </p>
           </div>
         ))}
       </div>
-      <div className="rounded-xl border border-line bg-panel p-3 text-xs">
+      <div className="rounded-xl border border-line bg-panel p-3 text-12">
         <p>
           {commerceText(locale, "currentTier")}:{" "}
-          <span className="text-white">{me.data?.account.tier ?? "free"}</span>
+          <span className="text-fg-heading">{me.data?.account.tier ?? "free"}</span>
         </p>
         <p>
           {commerceText(locale, "currentBalance")}:{" "}
-          <span className="text-white">{me.data?.account.balance ?? 0}</span>{" "}
+          <span className="text-fg-heading">{me.data?.account.balance ?? 0}</span>{" "}
           {commerceText(locale, "creditsUnit")}
         </p>
         <p>
           {commerceText(locale, "expiresAt")}:{" "}
-          <span className="text-white">
+          <span className="text-fg-heading">
             {me.data?.account.expiresAt
               ? new Date(me.data.account.expiresAt).toLocaleDateString()
               : commerceText(locale, "neverExpires")}
           </span>
         </p>
       </div>
-      <p className="text-xs text-status-warning-fg">
+      <p className="text-12 text-status-warning-fg">
         {commerceText(locale, "paymentReservedNote")}
       </p>
       <div className="space-y-1">
-        <p className="text-xs font-semibold text-zinc-300">{commerceText(locale, "ledgerTitle")}</p>
+        <p className="text-12 font-medium text-fg-muted">{commerceText(locale, "ledgerTitle")}</p>
         {(me.data?.ledger ?? []).map((row) => {
           // 预占行带被计费的模型与配置版本，结算行带实际用量——两者合起来能解释钱的来去，
           // 又不暴露任何凭证（D-007 / D-009）。
           const meta = safeLedgerMetadata(row.metadata);
           return (
-            <div key={row.id} className="flex items-center justify-between text-xs text-zinc-400">
+            <div key={row.id} className="flex items-center justify-between text-12 text-fg-muted">
               <span>
                 {commerceText(locale, KIND_LABELS[row.kind] ?? "ledgerAdjustment")}
                 {meta?.model ? ` · ${meta.model}` : ""}
@@ -217,7 +219,7 @@ export function CommerceSection() {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-base font-medium text-white">
+      <h2 className="text-18 font-medium text-fg-heading">
         {commerceText(locale, "commerceSection")}
       </h2>
       <UsersPanel
@@ -272,8 +274,8 @@ function UsersPanel({
 
   return (
     <div className="space-y-2">
-      <p className="text-xs font-semibold text-zinc-300">{commerceText(locale, "usersTitle")}</p>
-      <div className="flex flex-wrap items-center gap-2 text-xs">
+      <p className="text-12 font-medium text-fg-muted">{commerceText(locale, "usersTitle")}</p>
+      <div className="flex flex-wrap items-center gap-2 text-12">
         <input
           className="input w-40"
           placeholder={t.username}
@@ -297,17 +299,17 @@ function UsersPanel({
         </select>
         <button
           type="button"
-          className="btn h-8 text-xs"
+          className="btn btn-secondary h-8 text-12"
           disabled={create.isPending || !newName.trim() || newPassword.length < 8}
           onClick={() => create.mutate()}
         >
           {commerceText(locale, "addUser")}
         </button>
-        {addError && <span className="text-xs text-status-danger-fg">{addError}</span>}
+        {addError && <span className="text-12 text-status-danger-fg">{addError}</span>}
       </div>
-      <table className="w-full text-xs">
+      <table className="w-full text-12">
         <thead>
-          <tr className="text-left text-zinc-500">
+          <tr className="text-left text-fg-subtle">
             <th className="py-1">{t.username}</th>
             <th>role</th>
             <th>{commerceText(locale, "currentTier")}</th>
@@ -318,8 +320,8 @@ function UsersPanel({
         </thead>
         <tbody>
           {users.map((user) => (
-            <tr key={user.id} className="border-t border-edge">
-              <td className="py-1 text-white">{user.name}</td>
+            <tr key={user.id} className="border-t border-line">
+              <td className="py-1 text-fg-heading">{user.name}</td>
               <td>{user.role}</td>
               <td>{user.tier}</td>
               <td>{user.balance}</td>
@@ -331,7 +333,7 @@ function UsersPanel({
           ))}
         </tbody>
       </table>
-      <div className="flex gap-2 text-xs text-zinc-400">
+      <div className="flex gap-2 text-12 text-fg-muted">
         <button
           type="button"
           className="btn-ghost h-7 px-2"
@@ -428,7 +430,7 @@ function AdjustForm({ user }: { user: AdminUserRow }) {
   return (
     <div className="flex flex-wrap items-center gap-1">
       <select
-        className="input h-7 w-20 !py-0 text-xs"
+        className="input h-7 w-20 !py-0 text-12"
         value={state.tier}
         onChange={(e) => patch({ tier: e.target.value as AdjustState["tier"], saved: false })}
       >
@@ -439,19 +441,19 @@ function AdjustForm({ user }: { user: AdminUserRow }) {
         ))}
       </select>
       <input
-        className="input h-7 w-24 text-xs"
+        className="input h-7 w-24 text-12"
         type="number"
         value={state.targetBalance}
         onChange={(e) => patch({ targetBalance: e.target.value, saved: false })}
       />
       <input
-        className="input h-7 w-32 text-xs"
+        className="input h-7 w-32 text-12"
         type="date"
         value={state.expiresAt}
         onChange={(e) => patch({ expiresAt: e.target.value, saved: false })}
       />
       <input
-        className="input h-7 w-40 text-xs"
+        className="input h-7 w-40 text-12"
         placeholder={commerceText(locale, "reasonRequired")}
         value={state.reason}
         onChange={(e) => patch({ reason: e.target.value, saved: false })}
@@ -471,7 +473,7 @@ function AdjustForm({ user }: { user: AdminUserRow }) {
       </button>
       <button
         type="button"
-        className="btn h-7 px-2 text-xs"
+        className="btn btn-secondary h-7 px-2 text-12"
         disabled={
           adjust.isPending || !state.reason.trim() || !Number.isInteger(Number(state.targetBalance))
         }
@@ -479,9 +481,9 @@ function AdjustForm({ user }: { user: AdminUserRow }) {
       >
         {t.save}
       </button>
-      {state.error && <span className="text-xs text-status-danger-fg">{state.error}</span>}
+      {state.error && <span className="text-12 text-status-danger-fg">{state.error}</span>}
       {state.saved && !state.error && (
-        <span className="text-xs text-status-success-fg">
+        <span className="text-12 text-status-success-fg">
           {commerceText(locale, "willWrite")}: {state.targetBalance}{" "}
           {commerceText(locale, "creditsUnit")} ·{" "}
           {state.expiresAt || commerceText(locale, "neverExpires")}
@@ -538,20 +540,20 @@ function PlanTariffEditor() {
     },
   });
 
-  if (!current) return <p className="text-xs text-zinc-500">…</p>;
+  if (!current) return <p className="text-12 text-fg-subtle">…</p>;
 
   return (
     <div className="space-y-2">
-      <p className="text-xs font-semibold text-zinc-300">
+      <p className="text-12 font-medium text-fg-muted">
         {commerceText(locale, "planEditor")} · {commerceText(locale, "configVersion")}{" "}
         {current.version}
       </p>
       {(["plus", "pro", "ultra"] as const).map((tier) => (
-        <div key={tier} className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="w-14 text-zinc-400">{tier}</span>
-          <span className="text-zinc-500">$</span>
+        <div key={tier} className="flex flex-wrap items-center gap-2 text-12">
+          <span className="w-14 text-fg-muted">{tier}</span>
+          <span className="text-fg-subtle">$</span>
           <input
-            className="input h-7 w-24 text-xs"
+            className="input h-7 w-24 text-12"
             type="number"
             value={current.plans[tier].priceCents / 100}
             onChange={(e) =>
@@ -567,7 +569,7 @@ function PlanTariffEditor() {
             }
           />
           <input
-            className="input h-7 w-28 text-xs"
+            className="input h-7 w-28 text-12"
             type="number"
             value={current.plans[tier].credits}
             onChange={(e) =>
@@ -579,16 +581,16 @@ function PlanTariffEditor() {
               })
             }
           />
-          <span className="text-zinc-500">{commerceText(locale, "planCredits")}</span>
+          <span className="text-fg-subtle">{commerceText(locale, "planCredits")}</span>
         </div>
       ))}
       {current.tariffs.map((tariff, index) => (
         <div
           key={`${tariff.providerId}-${tariff.model}-${tariff.kind}-${index}`}
-          className="flex flex-wrap items-center gap-1 text-xs"
+          className="flex flex-wrap items-center gap-1 text-12"
         >
           <input
-            className="input h-7 w-32 text-xs"
+            className="input h-7 w-32 text-12"
             value={tariff.providerId}
             onChange={(e) => {
               const tariffs = current.tariffs.slice();
@@ -597,7 +599,7 @@ function PlanTariffEditor() {
             }}
           />
           <input
-            className="input h-7 w-40 text-xs"
+            className="input h-7 w-40 text-12"
             value={tariff.model}
             onChange={(e) => {
               const tariffs = current.tariffs.slice();
@@ -606,7 +608,7 @@ function PlanTariffEditor() {
             }}
           />
           <select
-            className="input h-7 w-20 !py-0 text-xs"
+            className="input h-7 w-20 !py-0 text-12"
             value={tariff.kind}
             onChange={(e) => {
               const tariffs = current.tariffs.slice();
@@ -621,7 +623,7 @@ function PlanTariffEditor() {
             ))}
           </select>
           <input
-            className="input h-7 w-24 text-xs"
+            className="input h-7 w-24 text-12"
             type="number"
             step="0.0001"
             value={tariff.creditsPerUnit}
@@ -631,14 +633,14 @@ function PlanTariffEditor() {
               patch({ tariffs });
             }}
           />
-          <span className="text-zinc-500">
+          <span className="text-fg-subtle">
             {commerceText(locale, "creditsPerUnit").replace("{unit}", tariff.unit)}
           </span>
         </div>
       ))}
       <button
         type="button"
-        className="btn-ghost h-7 px-2 text-xs"
+        className="btn-ghost h-7 px-2 text-12"
         onClick={() =>
           patch({
             tariffs: [
@@ -653,13 +655,13 @@ function PlanTariffEditor() {
       <div className="flex items-center gap-2">
         <button
           type="button"
-          className="btn h-8 text-xs"
+          className="btn h-8 text-12"
           disabled={save.isPending}
           onClick={() => save.mutate()}
         >
           {t.save}
         </button>
-        {message && <span className="text-xs text-status-warning-fg">{message}</span>}
+        {message && <span className="text-12 text-status-warning-fg">{message}</span>}
       </div>
     </div>
   );
@@ -709,25 +711,23 @@ function ReconciliationPanel() {
 
   return (
     <div className="space-y-2">
-      <p className="text-xs font-semibold text-zinc-300">
-        {commerceText(locale, "reconcileTitle")}
-      </p>
-      {error && <p className="text-xs text-status-danger-fg">{error}</p>}
+      <p className="text-12 font-medium text-fg-muted">{commerceText(locale, "reconcileTitle")}</p>
+      {error && <p className="text-12 text-status-danger-fg">{error}</p>}
       {(reservations.data?.reservations ?? []).map((row) => (
-        <div key={row.id} className="flex flex-wrap items-center gap-1 text-xs">
-          <span className="text-zinc-300">{row.user_id}</span>
-          <span className="text-zinc-500">{row.reason}</span>
+        <div key={row.id} className="flex flex-wrap items-center gap-1 text-12">
+          <span className="text-fg-muted">{row.user_id}</span>
+          <span className="text-fg-subtle">{row.reason}</span>
           <span className="text-status-warning-fg">
             {row.delta} {commerceText(locale, "creditsUnit")}
           </span>
           <input
-            className="input h-7 w-20 text-xs"
+            className="input h-7 w-20 text-12"
             type="number"
             placeholder="units"
             value={units[row.id] ?? ""}
             onChange={(e) => setUnits((prev) => ({ ...prev, [row.id]: e.target.value }))}
           />
-          <label className="flex items-center gap-1 text-zinc-400">
+          <label className="flex items-center gap-1 text-fg-muted">
             <input
               type="checkbox"
               checked={failed[row.id] ?? false}
@@ -736,14 +736,14 @@ function ReconciliationPanel() {
             failed
           </label>
           <input
-            className="input h-7 w-40 text-xs"
+            className="input h-7 w-40 text-12"
             placeholder={commerceText(locale, "reasonRequired")}
             value={reasons[row.id] ?? ""}
             onChange={(e) => setReasons((prev) => ({ ...prev, [row.id]: e.target.value }))}
           />
           <button
             type="button"
-            className="btn h-7 px-2 text-xs"
+            className="btn btn-secondary h-7 px-2 text-12"
             disabled={reconcile.isPending || !(reasons[row.id] ?? "").trim()}
             onClick={() => reconcile.mutate(row)}
           >
@@ -752,7 +752,7 @@ function ReconciliationPanel() {
         </div>
       ))}
       {(reservations.data?.reservations ?? []).length === 0 && (
-        <p className="text-xs text-zinc-500">—</p>
+        <p className="text-12 text-fg-subtle">—</p>
       )}
     </div>
   );

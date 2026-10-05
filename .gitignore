@@ -17,6 +17,12 @@ release/
 .markgate/traces/
 .markgate/state/
 .markgate/runtime/
+.markgate/backlogs/.lock/
+.markgate/backlogs/.lock.stale.*
+.markgate/backlogs/*/_index.tsv.bak
+.markgate/backlogs/*/_index.tsv.tmp.*
+.markgate/backlogs/*/_board.html
+.markgate/backlogs/*/_board.html.tmp.*
 .claude/
 .codex/
 .codex-bin/

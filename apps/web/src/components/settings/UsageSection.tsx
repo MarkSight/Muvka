@@ -62,7 +62,7 @@ export function UsageSection({ projectId }: { projectId: string }) {
   const isAdmin = me.data?.user?.role === "admin";
   return (
     <div className="space-y-6">
-      <h2 className="text-base font-medium text-white">{t.usage}</h2>
+      <h2 className="text-18 font-medium text-fg-heading">{t.usage}</h2>
       <UsageScope
         title={t.usageProject}
         url={`/api/usage?projectId=${projectId}&days=90`}
@@ -101,8 +101,8 @@ function UsageScope({
   if (!summary)
     return (
       <section className="space-y-3">
-        <h3 className="text-sm font-medium text-zinc-300">{title}</h3>
-        <p className="text-xs text-zinc-600">…</p>
+        <h3 className="text-14 font-medium text-fg-muted">{title}</h3>
+        <p className="text-12 text-fg-subtle">…</p>
       </section>
     );
 
@@ -119,13 +119,13 @@ function UsageScope({
 
   return (
     <section className="space-y-3">
-      <h3 className="text-sm font-medium text-zinc-300">{title}</h3>
+      <h3 className="text-14 font-medium text-fg-muted">{title}</h3>
 
       <div className="grid grid-cols-4 gap-2">
         {stats.map((stat) => (
           <div key={stat.label} className="rounded-xl border border-line bg-panel px-3 py-2">
-            <p className="text-10 uppercase tracking-wide text-zinc-500">{stat.label}</p>
-            <p className="text-sm font-semibold tabular-nums text-white">{stat.value}</p>
+            <p className="text-10 uppercase tracking-wide text-fg-subtle">{stat.label}</p>
+            <p className="text-14 font-semibold tabular-nums text-fg-heading">{stat.value}</p>
           </div>
         ))}
       </div>
@@ -167,7 +167,7 @@ function DotMatrix({ daily }: { daily: Summary["daily"] }) {
 
   const max = Math.max(1, ...grid.map((d) => d.tokens));
   const level = (tokens: number) => {
-    if (tokens === 0) return "bg-zinc-800";
+    if (tokens === 0) return "bg-chip";
     const ratio = tokens / max;
     if (ratio > 0.66) return "bg-accent";
     if (ratio > 0.33) return "bg-accent/60";
@@ -176,7 +176,7 @@ function DotMatrix({ daily }: { daily: Summary["daily"] }) {
 
   return (
     <div className="rounded-xl border border-line bg-panel p-3">
-      <p className="mb-2 text-10 uppercase tracking-wide text-zinc-500">{t.usageHistory}</p>
+      <p className="mb-2 text-10 uppercase tracking-wide text-fg-subtle">{t.usageHistory}</p>
       <div className="grid grid-flow-col grid-rows-7 gap-[3px]" style={{ width: "fit-content" }}>
         {grid.map((d) => (
           <span
@@ -207,8 +207,8 @@ function ServiceTable({ summary }: { summary: Summary }) {
 
   return (
     <div className="overflow-hidden rounded-xl border border-line">
-      <table className="w-full text-left text-xs">
-        <thead className="bg-surface/60 text-zinc-500">
+      <table className="w-full text-left text-12">
+        <thead className="bg-surface/60 text-fg-subtle">
           <tr>
             <th className="px-3 py-1.5 font-medium">{t.usageByModel}</th>
             <th className="px-3 py-1.5 font-medium">{t.requests}</th>
@@ -218,7 +218,7 @@ function ServiceTable({ summary }: { summary: Summary }) {
             <th className="px-3 py-1.5 font-medium">{t.estCost}</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-edge">
+        <tbody className="divide-y divide-line">
           {services.map((service) => (
             <ServiceRows
               key={service.serviceKind}
@@ -229,7 +229,7 @@ function ServiceTable({ summary }: { summary: Summary }) {
           ))}
           {services.length === 0 && (
             <tr>
-              <td colSpan={6} className="px-3 py-4 text-center text-zinc-600">
+              <td colSpan={6} className="px-3 py-4 text-center text-fg-subtle">
                 {t.empty}
               </td>
             </tr>
@@ -254,19 +254,19 @@ function ServiceRows({
   return (
     <>
       <tr className="bg-surface/30">
-        <td className="px-3 py-1.5 font-medium text-zinc-200">
+        <td className="px-3 py-1.5 font-medium text-fg">
           {label}
           {service.units > 0 && (
-            <span className="ml-1 text-10 text-zinc-500">
+            <span className="ml-1 text-10 text-fg-subtle">
               {service.units} {service.unit ?? ""}
             </span>
           )}
         </td>
-        <td className="px-3 py-1.5 text-zinc-400">{service.requests}</td>
-        <td className="px-3 py-1.5 text-zinc-400">{formatTokens(service.promptTokens)}</td>
-        <td className="px-3 py-1.5 text-zinc-400">{formatTokens(service.completionTokens)}</td>
-        <td className="px-3 py-1.5 text-zinc-400">{formatTokens(service.cacheReadTokens)}</td>
-        <td className="px-3 py-1.5 text-zinc-300">
+        <td className="px-3 py-1.5 text-fg-muted">{service.requests}</td>
+        <td className="px-3 py-1.5 text-fg-muted">{formatTokens(service.promptTokens)}</td>
+        <td className="px-3 py-1.5 text-fg-muted">{formatTokens(service.completionTokens)}</td>
+        <td className="px-3 py-1.5 text-fg-muted">{formatTokens(service.cacheReadTokens)}</td>
+        <td className="px-3 py-1.5 text-fg-muted">
           {formatCost(service.costUsd)}
           {service.unknownCosts > 0 && (
             <span className="ml-1 text-10 text-status-warning-fg">
@@ -277,14 +277,14 @@ function ServiceRows({
       </tr>
       {models.map((m) => (
         <tr key={`${m.providerId}/${m.model}`}>
-          <td className="px-3 py-1.5 pl-6 font-mono text-11 text-zinc-500">
+          <td className="px-3 py-1.5 pl-6 font-mono text-11 text-fg-subtle">
             {m.providerId} / {m.model}
           </td>
-          <td className="px-3 py-1.5 text-zinc-500">{m.requests}</td>
-          <td className="px-3 py-1.5 text-zinc-500">{formatTokens(m.promptTokens)}</td>
-          <td className="px-3 py-1.5 text-zinc-500">{formatTokens(m.completionTokens)}</td>
-          <td className="px-3 py-1.5 text-zinc-500">{formatTokens(m.cacheReadTokens)}</td>
-          <td className="px-3 py-1.5 text-zinc-500">{formatCost(m.costUsd)}</td>
+          <td className="px-3 py-1.5 text-fg-subtle">{m.requests}</td>
+          <td className="px-3 py-1.5 text-fg-subtle">{formatTokens(m.promptTokens)}</td>
+          <td className="px-3 py-1.5 text-fg-subtle">{formatTokens(m.completionTokens)}</td>
+          <td className="px-3 py-1.5 text-fg-subtle">{formatTokens(m.cacheReadTokens)}</td>
+          <td className="px-3 py-1.5 text-fg-subtle">{formatCost(m.costUsd)}</td>
         </tr>
       ))}
     </>

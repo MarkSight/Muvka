@@ -58,7 +58,7 @@ export function AgentChatPanel({ projectId }: { projectId: string }) {
         type="button"
         title={t.openAgentPanel}
         aria-label={t.openAgentPanel}
-        className="fixed right-3 top-3 z-overlay rounded-full border border-edge bg-panel p-2 text-zinc-400 transition-colors hover:text-white"
+        className="fixed right-3 top-3 z-overlay rounded-full border border-line bg-panel p-2 text-fg-muted transition-colors hover:text-fg-heading"
         onClick={() => toggle(true)}
       >
         <DoorClosed size={16} />
@@ -67,14 +67,14 @@ export function AgentChatPanel({ projectId }: { projectId: string }) {
   }
 
   return (
-    <aside className="fixed inset-y-0 right-0 z-drawer flex h-dvh w-[min(380px,100vw)] shrink-0 xl:static flex-col border-l border-edge bg-panel">
-      <header className="flex items-center justify-between border-b border-edge px-3 py-2">
-        <span className="text-14 font-medium text-white">{t.agentPanel}</span>
+    <aside className="fixed inset-y-0 right-0 z-drawer flex h-dvh w-[min(380px,100vw)] shrink-0 xl:static flex-col border-l border-line bg-panel">
+      <header className="flex items-center justify-between border-b border-line px-3 py-2">
+        <span className="text-14 font-medium text-fg-heading">{t.agentPanel}</span>
         <button
           type="button"
           title={t.closeAgentPanel}
           aria-label={t.closeAgentPanel}
-          className="text-zinc-400 transition-colors hover:text-white"
+          className="text-fg-muted transition-colors hover:text-fg-heading"
           onClick={() => toggle(false)}
         >
           <DoorOpen size={16} />

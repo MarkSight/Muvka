@@ -104,7 +104,7 @@ export function ReviewAnnotations(props: {
   const annotations = query.data?.annotations ?? [];
 
   return (
-    <div className="border-t border-line/70 pt-2 text-xs">
+    <div className="border-t border-line/70 pt-2 text-12">
       <button
         type="button"
         className="btn-ghost btn-xs"
@@ -172,7 +172,7 @@ export function ReviewAnnotations(props: {
             }}
           >
             <textarea
-              className="input min-h-16 w-full resize-y text-xs"
+              className="input min-h-16 w-full resize-y text-12"
               maxLength={10_000}
               value={body}
               placeholder={labels.placeholder}
@@ -186,7 +186,7 @@ export function ReviewAnnotations(props: {
               </span>
               <button
                 type="submit"
-                className="btn btn-xs"
+                className="btn btn-secondary btn-xs"
                 disabled={!body.trim() || create.isPending}
               >
                 {create.isPending && <Loader2 size={12} className="animate-spin" />} {labels.add}

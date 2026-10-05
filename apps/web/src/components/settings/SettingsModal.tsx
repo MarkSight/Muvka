@@ -142,7 +142,7 @@ export function SettingsModal({
       {/* 遮罩是一颗铺满的 button（用原生对话框时这里是 ::backdrop）：点击即关闭，键盘也能聚焦。 */}
       <button
         type="button"
-        className="absolute inset-0 h-full w-full bg-black/60"
+        className="absolute inset-0 h-full w-full bg-[var(--mal-overlay-modal)]"
         onClick={onClose}
         aria-label={t.close}
       />
@@ -153,18 +153,18 @@ export function SettingsModal({
         className="panel relative z-10 flex h-[85dvh] w-[min(1040px,100vw-32px)] overflow-hidden shadow-modal max-md:h-[92dvh] max-md:flex-col"
         aria-label={t.settings}
       >
-        <nav className="w-52 shrink-0 space-y-1 border-r border-edge bg-surface/50 p-4 max-md:flex max-md:w-full max-md:items-center max-md:gap-1 max-md:overflow-x-auto max-md:border-b max-md:border-r-0 max-md:p-2">
+        <nav className="w-[200px] shrink-0 space-y-1 border-r border-line bg-surface/50 p-4 max-md:flex max-md:w-full max-md:items-center max-md:gap-1 max-md:overflow-x-auto max-md:border-b max-md:border-r-0 max-md:p-2">
           <div className="mb-2 flex items-center justify-between px-2 max-md:mb-0 max-md:hidden">
-            <span className="text-sm font-medium text-white">{t.settings}</span>
+            <span className="text-14 font-medium text-fg-heading">{t.settings}</span>
           </div>
           {sections.map(({ id, label, icon: Icon }) => (
             <button
               type="button"
               key={id}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm max-md:w-auto max-md:shrink-0 max-md:whitespace-nowrap ${
+              className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-13 max-md:w-auto max-md:shrink-0 max-md:whitespace-nowrap ${
                 activeSection === id
                   ? "bg-accent-soft text-accent-fg"
-                  : "text-zinc-400 hover:text-zinc-200"
+                  : "text-fg-muted hover:text-fg"
               }`}
               onClick={() => setSection(id)}
             >
@@ -176,7 +176,7 @@ export function SettingsModal({
         <div className="relative min-h-0 min-w-0 flex-1 overflow-y-auto p-7 max-sm:p-4">
           <button
             type="button"
-            className="absolute right-3 top-3 rounded-full p-1.5 text-zinc-500 hover:bg-hover hover:text-white"
+            className="absolute right-3 top-3 rounded-full p-1.5 text-fg-subtle hover:bg-hover hover:text-fg-heading"
             onClick={onClose}
             aria-label={t.close}
           >
@@ -283,7 +283,7 @@ function ProjectSection({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-base font-medium text-white">{t.projectSettings}</h2>
+      <h2 className="text-18 font-medium text-fg-heading">{t.projectSettings}</h2>
       <div className="grid grid-cols-2 gap-x-4 gap-y-3">
         <Field label={t.projectName}>
           <input
@@ -355,23 +355,23 @@ function ProjectSection({ projectId }: { projectId: string }) {
           <div className="col-span-2">
             <Field label={t.settingsExportFilenameTemplate}>
               <input
-                className="input w-full font-mono text-xs"
+                className="input w-full font-mono text-12"
                 aria-label={t.settingsExportFilenameTemplate}
                 value={exportFilenameTemplate}
                 placeholder={DEFAULT_PROMO_EXPORT_FILENAME_TEMPLATE}
                 onChange={(e) => setExportFilenameTemplate(e.target.value)}
               />
-              <p className="mt-1 text-xs text-zinc-500">
+              <p className="mt-1 text-12 text-fg-subtle">
                 {t.settingsExportFilenameHint.replace("{gameName}", "{gameName}")}
               </p>
             </Field>
           </div>
         )}
       </div>
-      <p className="text-xs text-zinc-500">
+      <p className="text-12 text-fg-subtle">
         {t.lockedAfterCreate} {t.outputSize}: {formatDimensions(form.videoRatio, form.imageQuality)}
       </p>
-      <p className="text-xs text-zinc-500">{t.projectModelsMovedHint}</p>
+      <p className="text-12 text-fg-subtle">{t.projectModelsMovedHint}</p>
 
       {form.projectType === "game_promo" && (
         <Link className="btn-ghost inline-flex" href={`/p/${projectId}/skills`}>
@@ -477,8 +477,8 @@ function ServicesSection() {
 
   return (
     <div className="space-y-3">
-      <h2 className="text-base font-medium text-white">{t.modelServices}</h2>
-      <p className="text-xs text-zinc-500">{t.modelServicesHint}</p>
+      <h2 className="text-18 font-medium text-fg-heading">{t.modelServices}</h2>
+      <p className="text-12 text-fg-subtle">{t.modelServicesHint}</p>
       <div className="space-y-2">
         {kinds.map(({ kind, label }) => {
           const current = bindings.data?.bindings.find(
@@ -486,7 +486,7 @@ function ServicesSection() {
           );
           return (
             <div key={kind} className="flex items-center gap-3">
-              <span className="w-28 shrink-0 text-xs text-zinc-400">{label}</span>
+              <span className="w-28 shrink-0 text-12 text-fg-muted">{label}</span>
               <div className="flex-1">
                 <ModelPicker
                   kind={kind}
@@ -509,7 +509,7 @@ function ServicesSection() {
           );
         })}
         <div className="flex items-center gap-3">
-          <span className="w-28 shrink-0 text-xs text-zinc-400">{t.subagentModel}</span>
+          <span className="w-28 shrink-0 text-12 text-fg-muted">{t.subagentModel}</span>
           <div className="flex-1">
             <ModelPicker
               kind="text"
@@ -519,10 +519,10 @@ function ServicesSection() {
           </div>
         </div>
       </div>
-      <p className="text-xs text-zinc-500">{t.subagentModelHint}</p>
-      <div className="rounded-xl border border-edge bg-surface/40 p-3 text-xs">
+      <p className="text-12 text-fg-subtle">{t.subagentModelHint}</p>
+      <div className="rounded-xl border border-line bg-surface/40 p-3 text-12">
         <div className="flex items-center justify-between gap-3">
-          <span className="text-zinc-400">{t.compositorStatus}</span>
+          <span className="text-fg-muted">{t.compositorStatus}</span>
           <span
             className={ffmpeg.data?.available ? "text-status-success-fg" : "text-status-warning-fg"}
           >
@@ -531,7 +531,9 @@ function ServicesSection() {
               : t.compositorUnavailable}
           </span>
         </div>
-        {!ffmpeg.data?.available && <p className="mt-1 text-zinc-500">{t.compositorInstallHint}</p>}
+        {!ffmpeg.data?.available && (
+          <p className="mt-1 text-fg-subtle">{t.compositorInstallHint}</p>
+        )}
       </div>
     </div>
   );
@@ -612,12 +614,12 @@ function StorageSection() {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-base font-medium text-white">{t.storage}</h2>
+      <h2 className="text-18 font-medium text-fg-heading">{t.storage}</h2>
 
       <Field label={t.storageRoot}>
         <div className="flex gap-2">
           <input
-            className="input flex-1 font-mono text-xs"
+            className="input flex-1 font-mono text-12"
             value={rootValue}
             placeholder={data.data?.default}
             onChange={(e) => setRoot(e.target.value)}
@@ -631,16 +633,16 @@ function StorageSection() {
             {t.save}
           </button>
         </div>
-        <p className="text-xs text-zinc-500">
+        <p className="text-12 text-fg-subtle">
           {t.storageRootHint} <span className="font-mono">{data.data?.default}</span>
         </p>
       </Field>
 
-      <div className="divide-y divide-edge rounded-xl border border-edge">
+      <div className="divide-y divide-line rounded-xl border border-line">
         {(data.data?.categories ?? []).map((c) => (
-          <div key={c.category} className="flex items-center gap-3 px-3 py-2 text-sm">
-            <span className="w-32 shrink-0 font-medium text-zinc-200">{catLabel(c.category)}</span>
-            <span className="flex-1 text-xs text-zinc-500">
+          <div key={c.category} className="flex items-center gap-3 px-3 py-2 text-13">
+            <span className="w-32 shrink-0 font-medium text-fg">{catLabel(c.category)}</span>
+            <span className="flex-1 text-12 text-fg-subtle">
               {c.files} {t.files} · {formatBytes(c.bytes)}
             </span>
             <button
@@ -695,13 +697,13 @@ function ConfirmDialog({
     <div className="fixed inset-0 z-[60] flex items-center justify-center">
       <button
         type="button"
-        className="absolute inset-0 h-full w-full bg-black/60"
+        className="absolute inset-0 h-full w-full bg-[var(--mal-overlay-modal)]"
         onClick={onCancel}
         aria-label={t.cancel}
       />
       <div className="panel relative z-10 w-80 space-y-3 p-4">
-        <h3 className="text-sm font-medium text-white">{title}</h3>
-        <p className="text-xs text-zinc-400">{body}</p>
+        <h3 className="text-14 font-medium text-fg-heading">{title}</h3>
+        <p className="text-12 text-fg-muted">{body}</p>
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-ghost btn-xs" onClick={onCancel}>
             {t.cancel}
@@ -724,7 +726,7 @@ function ConfirmDialog({
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="block space-y-1">
-      <span className="text-xs text-zinc-400">{label}</span>
+      <span className="text-12 text-fg-muted">{label}</span>
       {children}
     </div>
   );

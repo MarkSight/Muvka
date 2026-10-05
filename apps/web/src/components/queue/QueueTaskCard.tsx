@@ -167,15 +167,15 @@ export function QueueTaskCard({
 
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-xs text-fg-muted">
+          <span className="font-mono text-12 text-fg-muted">
             {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
           </span>
           <StateChip state={task.state} error={task.failureReason} showSpinner />
           {duration !== null && (
-            <span className="ml-auto text-xs tabular-nums text-fg-subtle">{duration}</span>
+            <span className="ml-auto text-12 tabular-nums text-fg-subtle">{duration}</span>
           )}
         </div>
-        <p className="line-clamp-2 text-sm text-fg">{taskDescription(t, task)}</p>
+        <p className="line-clamp-2 text-14 text-fg">{taskDescription(t, task)}</p>
         {task.failureReason && <TaskFailureDetails reason={task.failureReason} />}
         {stream && isStreaming(stream) && stream.text.length > 0 && (
           <StreamingTail text={stream.text} />

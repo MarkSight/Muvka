@@ -185,7 +185,7 @@ export function EpisodeScriptsPanel({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-medium text-fg-heading">{t.episodeScripts}</h2>
+        <h2 className="text-14 font-medium text-fg-heading">{t.episodeScripts}</h2>
         <div className="flex items-start gap-2">
           {/* Agent 正在写新集时先收起派发入口，避免同一时间再派一集。 */}
           {incoming.length === 0 && (
@@ -208,7 +208,7 @@ export function EpisodeScriptsPanel({
 
       {incoming.map((s) => (
         <div key={s.key} className="panel result-surface p-3">
-          <StreamingTextView text={s.text} className="text-sm" plain />
+          <StreamingTextView text={s.text} className="text-14" plain />
         </div>
       ))}
 
@@ -225,12 +225,12 @@ export function EpisodeScriptsPanel({
           }}
         />
       ) : (
-        <div className="panel divide-y divide-edge">
+        <div className="panel divide-y divide-line">
           {rows.map((ep) => (
             <button
               type="button"
               key={ep.id}
-              className={`flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-hover ${
+              className={`flex w-full items-center gap-3 px-3 py-2 text-left text-13 hover:bg-hover ${
                 selectedId === ep.id ? "bg-chip" : ""
               }`}
               onClick={() => {
@@ -241,8 +241,8 @@ export function EpisodeScriptsPanel({
             >
               <span className="chip bg-chip text-fg-muted">EP{ep.episode}</span>
               <span className="flex-1 truncate text-fg">{ep.name || t.empty}</span>
-              <span className="text-xs text-fg-subtle">v{ep.version}</span>
-              <span className="text-xs text-fg-subtle">
+              <span className="text-12 text-fg-subtle">v{ep.version}</span>
+              <span className="text-12 text-fg-subtle">
                 {new Date(ep.updatedAt).toLocaleString()}
               </span>
             </button>

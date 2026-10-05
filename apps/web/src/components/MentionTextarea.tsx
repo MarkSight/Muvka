@@ -329,15 +329,17 @@ export function MentionTextarea({
     <div className="relative">
       {matches.length > 0 && (
         <div className="absolute bottom-full left-0 right-0 z-30 mb-1 overflow-hidden rounded-xl border border-line bg-raised shadow-menu">
-          <p className="px-2 pt-1 text-10 uppercase tracking-wide text-zinc-600">{t.mentionHint}</p>
+          <p className="px-2 pt-1 text-10 uppercase tracking-wide text-fg-subtle">
+            {t.mentionHint}
+          </p>
           {matches.map((asset) => (
             <button
               key={asset.id}
               type="button"
-              className="flex w-full items-center gap-2 px-2 py-1 text-left text-xs text-zinc-300 hover:bg-accent/20"
+              className="flex w-full items-center gap-2 px-2 py-1 text-left text-12 text-fg-muted hover:bg-accent/20"
               onClick={() => insert(asset)}
             >
-              <span className="chip bg-zinc-800 text-zinc-500">{asset.type}</span>
+              <span className="chip bg-chip text-fg-subtle">{asset.type}</span>
               <span className="truncate">{asset.name}</span>
             </button>
           ))}
@@ -353,7 +355,7 @@ export function MentionTextarea({
         </div>
         <textarea
           ref={ref}
-          className="absolute inset-0 h-full w-full resize-none bg-transparent px-3 py-2 text-transparent caret-zinc-100 outline-none placeholder:text-zinc-500"
+          className="absolute inset-0 h-full w-full resize-none bg-transparent px-3 py-2 text-transparent caret-fg outline-none placeholder:text-fg-placeholder"
           placeholder={placeholder}
           value={value}
           onChange={(event) => handleChange(event.target.value, event.target.selectionStart)}

@@ -130,11 +130,12 @@ const TIER1_NON_TRIPLET_SLOTS = ["accent-soft", "focus-ring"];
 const TIER1_SLOTS = [...TIER1_TRIPLET_SLOTS, ...TIER1_NON_TRIPLET_SLOTS];
 
 // 必须不随主题变化的 Tier-3 名字（规范 §11.1、§13.1）：状态实色（不含 tokens.css 里登记为
-// 分主题例外的 -fg）、destructive、media-*、overlay-lightbox、motion-*，以及数字字号
+// 分主题例外的 -fg）、destructive-fg（底色与 hover 是登记的分主题例外）、media-*、overlay-lightbox、motion-*，以及数字字号
 // text-<n>（没有 `mal-` 前缀，与上面的 Tier-1 `--mal-text-*` 槽位不是一回事）。
 const INVARIANT_PATTERNS: RegExp[] = [
   /^mal-status-(?:running|awaiting|success|warning|danger)$/,
-  /^mal-status-destructive(?:-fg|-hover)?$/,
+  // destructive 底色与 hover 自 2026-10-05（D-041）起登记为分主题例外（Light 深一档保证白字 AA），只有 -fg 保持不变
+  /^mal-status-destructive-fg$/,
   /^mal-media-/,
   /^mal-overlay-lightbox$/,
   /^motion-/,

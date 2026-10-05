@@ -94,13 +94,15 @@ describe("Agent surface consumes registered §2.4 status tokens", () => {
     expect(turnStatus).toContain("text-status-danger-fg");
   });
 
-  it("approval actions are status-styled, not palette-styled", () => {
+  it("approval card keeps the awaiting status, actions follow button tiers (D-032 / D-033)", () => {
     const src = source("./AgentConversation.tsx");
 
     expect(src).toContain("border-status-awaiting-border");
     expect(src).toContain("bg-status-awaiting-soft");
-    expect(src).toContain("border-status-success-border");
-    expect(src).toContain("border-status-danger-border");
+    // 状态色不用于按钮（D-033）：批准是唯一 CTA，拒绝降为 secondary（D-032）。
+    expect(src).toMatch(/data-approval-action="approve"[\s\S]*?className="btn btn-sm"/);
+    expect(src).toMatch(/data-approval-action="deny"[\s\S]*?className="btn btn-secondary btn-sm"/);
+    expect(src).not.toContain("border border-status-success-border bg-status-success-soft");
     // 审批动作按钮属于按钮：按 §5.1 / §5.2 用 pill 圆角。
     expect(src).not.toContain("rounded-md border border-status-success-border");
   });

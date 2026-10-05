@@ -50,9 +50,9 @@ export function KeyframeEditor({
     onChange([...keyframes, { sourceKind: "asset", sourceId: "", holdSec: 1, segmentNote: "" }]);
   return (
     <section className="space-y-2" data-testid="keyframe-editor">
-      <h3 className="text-xs font-medium text-fg-muted">{t.keyframes}</h3>
+      <h3 className="text-12 font-medium text-fg-muted">{t.keyframes}</h3>
       {!modelSupportsMultiKeyframe && (
-        <p className="text-xs text-status-warning-fg">{t.modelDoesNotSupportKeyframes}</p>
+        <p className="text-12 text-status-warning-fg">{t.modelDoesNotSupportKeyframes}</p>
       )}
       <div className="space-y-2">
         {keyframes.map((frame, index) => (

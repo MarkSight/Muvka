@@ -183,7 +183,7 @@ describe("CreationSessionRail", () => {
   it("renders the empty state when no sessions exist", () => {
     const html = renderToStaticMarkup(<CreationSessionRail {...railProps()} />);
     expect(html).toContain("No sessions yet");
-    expect(html).toContain("text-zinc-400");
+    expect(html).toContain("text-fg-muted");
   });
 
   // ── D-012 查询状态契约：父容器传入 pending/error/empty/cached-stale ────────────────

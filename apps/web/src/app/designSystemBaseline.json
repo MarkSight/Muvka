@@ -1,9 +1,354 @@
 {
   "app/globals.css": {
     "gradient": 5,
+    "legacy-alias": 1,
+    "raw-white": 1,
     "shadow": 4
+  },
+  "app/login/page.tsx": {
+    "legacy-alias": 6,
+    "legacy-text-scale": 5,
+    "raw-white": 3
+  },
+  "app/p/[projectId]/agent/page.tsx": {
+    "legacy-alias": 14,
+    "legacy-text-scale": 6,
+    "raw-white": 1
+  },
+  "app/p/[projectId]/delivery/page.tsx": {
+    "legacy-text-scale": 48
+  },
+  "app/p/[projectId]/layout.tsx": {
+    "legacy-text-scale": 3,
+    "raw-white": 1
+  },
+  "app/p/[projectId]/novel/page.tsx": {
+    "legacy-text-scale": 34
+  },
+  "app/p/[projectId]/production/loading.tsx": {
+    "legacy-text-scale": 1
+  },
+  "app/p/[projectId]/production/page.tsx": {
+    "legacy-text-scale": 45
+  },
+  "app/p/[projectId]/promo_batch/page.tsx": {
+    "legacy-text-scale": 48
+  },
+  "app/p/[projectId]/script/page.tsx": {
+    "legacy-text-scale": 2,
+    "raw-white": 2
+  },
+  "app/p/[projectId]/skills/page.tsx": {
+    "legacy-text-scale": 21
+  },
+  "app/p/[projectId]/tasks/page.tsx": {
+    "legacy-text-scale": 5
+  },
+  "app/projects/page.tsx": {
+    "legacy-alias": 27,
+    "legacy-text-scale": 35,
+    "raw-white": 5
+  },
+  "components/AdminPreview.tsx": {
+    "legacy-text-scale": 1
+  },
+  "components/AssetCardProcessing.tsx": {
+    "legacy-alias": 2,
+    "legacy-text-scale": 8
+  },
+  "components/AssetDerivedRows.tsx": {
+    "legacy-text-scale": 1
+  },
+  "components/BlockingEditor.tsx": {
+    "legacy-alias": 6,
+    "legacy-text-scale": 7,
+    "raw-white": 1
+  },
+  "components/CameraPresetControl.tsx": {
+    "legacy-text-scale": 1
+  },
+  "components/CandidateBackfillPicker.tsx": {
+    "legacy-text-scale": 3
+  },
+  "components/ContinuityPanel.tsx": {
+    "legacy-alias": 1,
+    "legacy-text-scale": 12
+  },
+  "components/CreativeDocumentGenerateButton.tsx": {
+    "legacy-text-scale": 1
+  },
+  "components/EpisodeScriptsPanel.tsx": {
+    "legacy-text-scale": 5
+  },
+  "components/EpisodeWorkspaceEditor.tsx": {
+    "legacy-text-scale": 1
+  },
+  "components/GenerationBar.tsx": {
+    "legacy-text-scale": 1
+  },
+  "components/GhostTextOverlay.tsx": {
+    "legacy-alias": 1
+  },
+  "components/InlineDiffSpan.tsx": {
+    "legacy-text-scale": 2
+  },
+  "components/KeyframeEditor.tsx": {
+    "legacy-text-scale": 2
+  },
+  "components/LipsyncEntry.tsx": {
+    "legacy-text-scale": 1
+  },
+  "components/MarkdownEditor.tsx": {
+    "legacy-alias": 7,
+    "legacy-text-scale": 8,
+    "raw-white": 3
+  },
+  "components/MarkdownView.tsx": {
+    "legacy-alias": 19,
+    "legacy-text-scale": 7,
+    "raw-white": 4
+  },
+  "components/MentionParseFeedback.tsx": {
+    "legacy-text-scale": 1
+  },
+  "components/MentionTextarea.tsx": {
+    "legacy-alias": 5,
+    "legacy-text-scale": 1
+  },
+  "components/MotionRegionBrush.tsx": {
+    "legacy-alias": 2,
+    "legacy-text-scale": 1
+  },
+  "components/OutlineSidebar.tsx": {
+    "legacy-alias": 2,
+    "legacy-text-scale": 2
+  },
+  "components/PinnedContextCards.tsx": {
+    "legacy-alias": 2,
+    "legacy-text-scale": 5
+  },
+  "components/PromptBasisPreview.tsx": {
+    "legacy-alias": 8,
+    "legacy-text-scale": 2
+  },
+  "components/PromptDiffReview.tsx": {
+    "legacy-alias": 11,
+    "legacy-text-scale": 7,
+    "raw-white": 1
+  },
+  "components/PromptEnhancePanel.tsx": {
+    "legacy-text-scale": 1
+  },
+  "components/PromptPresetPanel.tsx": {
+    "legacy-alias": 8,
+    "legacy-text-scale": 1
+  },
+  "components/PromptSlotEditor.tsx": {
+    "legacy-alias": 6,
+    "legacy-text-scale": 4,
+    "raw-white": 1
+  },
+  "components/RewriteIsolationCard.tsx": {
+    "legacy-text-scale": 6
+  },
+  "components/SelectionToolbar.tsx": {
+    "legacy-alias": 1,
+    "legacy-text-scale": 1
+  },
+  "components/StreamingOutput.tsx": {
+    "legacy-alias": 2,
+    "legacy-text-scale": 4
+  },
+  "components/TaskMetadata.tsx": {
+    "legacy-alias": 2,
+    "legacy-text-scale": 2
+  },
+  "components/TrackReferenceMentionChips.tsx": {
+    "legacy-alias": 2
+  },
+  "components/WorkspaceTabs.tsx": {
+    "legacy-alias": 1,
+    "legacy-text-scale": 2
+  },
+  "components/ad/CampaignConceptBoard.tsx": {
+    "legacy-alias": 10,
+    "legacy-text-scale": 5,
+    "raw-white": 2
+  },
+  "components/ad/ChannelVariantMatrix.tsx": {
+    "legacy-alias": 14,
+    "legacy-text-scale": 7,
+    "raw-white": 1
+  },
+  "components/ad/DeliveryChecklist.tsx": {
+    "legacy-alias": 12,
+    "legacy-text-scale": 10,
+    "raw-white": 2
+  },
+  "components/ad/ProductBriefPanel.tsx": {
+    "legacy-alias": 9,
+    "legacy-text-scale": 7,
+    "raw-white": 2
+  },
+  "components/ad/SellingPointsPanel.tsx": {
+    "legacy-alias": 9,
+    "legacy-text-scale": 6,
+    "raw-white": 2
+  },
+  "components/agent/AgentChatPanel.tsx": {
+    "legacy-alias": 5,
+    "raw-white": 3
+  },
+  "components/agent/AgentConversation.tsx": {
+    "legacy-alias": 43,
+    "legacy-text-scale": 12,
+    "raw-white": 6
+  },
+  "components/agent/AgentProposalDiffCard.tsx": {
+    "legacy-alias": 1
+  },
+  "components/agent/ContextRecallControls.tsx": {
+    "legacy-alias": 12,
+    "legacy-text-scale": 20,
+    "raw-white": 2
+  },
+  "components/agent/DecisionLog.tsx": {
+    "legacy-alias": 16,
+    "legacy-text-scale": 17,
+    "raw-white": 3
+  },
+  "components/branch/BranchGraphEditor.tsx": {
+    "raw-white": 3
+  },
+  "components/canvas/InfiniteCanvas.tsx": {
+    "legacy-alias": 1,
+    "legacy-text-scale": 18
+  },
+  "components/generation/GenerationComposer.tsx": {
+    "legacy-alias": 2,
+    "legacy-text-scale": 2
+  },
+  "components/generationContextPanelUI.tsx": {
+    "legacy-alias": 4,
+    "legacy-text-scale": 7
+  },
+  "components/home/CreationCandidateCard.tsx": {
+    "legacy-text-scale": 1
+  },
+  "components/home/CreationScopeShelf.tsx": {
+    "legacy-alias": 4,
+    "legacy-text-scale": 4
+  },
+  "components/home/CreationSessionRail.tsx": {
+    "legacy-alias": 6,
+    "legacy-text-scale": 5
   },
   "components/home/mediaVersionFormat.ts": {
     "radius": 4
+  },
+  "components/production/EpisodeRevisionHistory.tsx": {
+    "legacy-text-scale": 7
+  },
+  "components/production/ProductionRunWorkspace.tsx": {
+    "legacy-text-scale": 7
+  },
+  "components/production/ReviewAnnotations.tsx": {
+    "legacy-text-scale": 2
+  },
+  "components/production/VisualContinuityPanel.tsx": {
+    "legacy-text-scale": 21
+  },
+  "components/promo/ClipPlanTable.tsx": {
+    "legacy-text-scale": 11
+  },
+  "components/promo/PromoPlanningFlow.tsx": {
+    "legacy-text-scale": 5
+  },
+  "components/queue/GlobalQueueWidget.tsx": {
+    "legacy-text-scale": 9
+  },
+  "components/queue/QueueTaskCard.tsx": {
+    "legacy-text-scale": 3
+  },
+  "components/queue/ResumeRecapBanner.tsx": {
+    "legacy-text-scale": 5
+  },
+  "components/settings/ClassifiedConnections.tsx": {
+    "legacy-alias": 12,
+    "legacy-text-scale": 29,
+    "raw-white": 4
+  },
+  "components/settings/CommerceSection.tsx": {
+    "legacy-alias": 18,
+    "legacy-text-scale": 41,
+    "raw-white": 7
+  },
+  "components/settings/ConnectionEndpointFields.tsx": {
+    "legacy-alias": 3,
+    "legacy-text-scale": 5
+  },
+  "components/settings/ConnectionModels.tsx": {
+    "legacy-alias": 1,
+    "legacy-text-scale": 5
+  },
+  "components/settings/GeneralSection.tsx": {
+    "legacy-alias": 2,
+    "legacy-text-scale": 5,
+    "raw-white": 1
+  },
+  "components/settings/MemorySection.tsx": {
+    "legacy-text-scale": 2,
+    "raw-white": 1
+  },
+  "components/settings/ModelPicker.tsx": {
+    "legacy-alias": 1
+  },
+  "components/settings/PersonaSection.tsx": {
+    "legacy-alias": 2,
+    "legacy-text-scale": 3,
+    "raw-white": 1
+  },
+  "components/settings/PersonalConnectionModels.tsx": {
+    "legacy-alias": 9,
+    "legacy-text-scale": 14
+  },
+  "components/settings/ScenariosSection.tsx": {
+    "legacy-alias": 18,
+    "legacy-text-scale": 22,
+    "raw-white": 2
+  },
+  "components/settings/SettingsModal.tsx": {
+    "legacy-alias": 20,
+    "legacy-text-scale": 21,
+    "raw-white": 6
+  },
+  "components/settings/SkillRoutesSection.tsx": {
+    "legacy-text-scale": 13
+  },
+  "components/settings/UsageSection.tsx": {
+    "legacy-alias": 21,
+    "legacy-text-scale": 6,
+    "raw-white": 2
+  },
+  "components/shell/AccountDock.tsx": {
+    "legacy-text-scale": 7
+  },
+  "components/workflow/CommandPalette.tsx": {
+    "legacy-text-scale": 6
+  },
+  "components/workflow/ContinueBanner.tsx": {
+    "legacy-text-scale": 2
+  },
+  "components/workflow/EmptyState.tsx": {
+    "legacy-text-scale": 3
+  },
+  "components/workflow/TrackModeSelector.tsx": {
+    "legacy-text-scale": 1
+  },
+  "components/workflow/WorkflowTodoPanel.tsx": {
+    "legacy-text-scale": 5
+  },
+  "components/workflow/WorkspaceSupport.tsx": {
+    "legacy-text-scale": 5
   }
 }

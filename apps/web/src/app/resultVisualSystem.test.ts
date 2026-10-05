@@ -89,13 +89,13 @@ describe("canonical generated prose consumers", () => {
     expect(markdownView).toContain('className="markdown-view result-content');
     expect(markdownView).toContain('className="compact-table result-structured');
     expect(markdownEditor).toContain("className={`panel result-surface p-4");
-    expect(agentConversation).toContain('className="result-surface rounded-lg px-3 py-2 text-sm"');
+    expect(agentConversation).toContain('className="result-surface rounded-lg px-3 py-2 text-14"');
     // 2026-09-21 裁定（ST-05/D-016）：断言过期——最终 Agent 回答已改经 MarkdownView
     // 渲染（markdown-view result-content 提供语义排版与 leading-relaxed），
     // 原始 whitespace-pre-wrap 包装层不再用于最终答案。行为等价性由 MarkdownView
     // 自身的 result-content 类保证。
     const answerStart = agentConversation.indexOf(
-      'className="result-surface rounded-lg px-3 py-2 text-sm"',
+      'className="result-surface rounded-lg px-3 py-2 text-14"',
     );
     const answerBlock = agentConversation.slice(
       answerStart,
@@ -105,8 +105,8 @@ describe("canonical generated prose consumers", () => {
   });
 
   it("leaves user messages and transient execution disclosures neutral", () => {
-    expect(agentConversation).toContain("bg-accent/30 px-3 py-2 text-sm text-white");
-    expect(agentConversation).toContain("rounded-lg border border-edge bg-surface/40");
+    expect(agentConversation).toContain("bg-accent/30 px-3 py-2 text-14 text-fg-heading");
+    expect(agentConversation).toContain("rounded-lg border border-line bg-surface/40");
     const chatInput = agentConversation.slice(agentConversation.indexOf("function ChatInput"));
     expect(chatInput).not.toContain("result-surface");
     expect(chatInput).not.toContain("result-content");
@@ -117,8 +117,8 @@ describe("Novel generated results", () => {
   it("marks bible, chapter, memory, and event results by semantic role", () => {
     expect(novelPage).toContain("panel result-surface grid grid-cols-1");
     expect(novelPage).toContain("result-surface mt-2 space-y-2 rounded-xl p-3");
-    expect(novelPage).toContain("result-content text-xs");
-    expect(novelPage).toContain("result-content whitespace-pre-wrap text-sm");
+    expect(novelPage).toContain("result-content text-12");
+    expect(novelPage).toContain("result-content whitespace-pre-wrap text-15");
     expect(novelPage).toContain("panel result-surface result-content space-y-3");
     expect(novelPage).toContain("panel result-surface result-structured overflow-x-auto");
   });
@@ -145,7 +145,7 @@ describe("script and production generated results", () => {
     expect(productionPage).toMatch(
       /className="panel result-surface result-structured flex [^"]*items-stretch[^"]*"/,
     );
-    expect(assetCardProcessing).toMatch(/className="[^"]*result-content text-xs/);
+    expect(assetCardProcessing).toMatch(/className="[^"]*result-content text-12/);
     // 分镜镜头现在渲染成结构化表格，而不再是 result-surface 面板；轨道卡片和
     // lightbox 仍保留角色标记。
     expect(productionPage).toContain("panel result-surface result-structured flex gap-3 p-3");
@@ -165,7 +165,7 @@ describe("asset and canvas generated results", () => {
     expect(assetsPage).toContain(
       "panel result-surface result-structured flex min-w-0 items-stretch",
     );
-    expect(assetCardProcessing).toMatch(/className="[^"]*result-content text-xs/);
+    expect(assetCardProcessing).toMatch(/className="[^"]*result-content text-12/);
     expect(assetsPage).toContain("<SharedMediaLightbox");
     expect(lightbox).toContain("panel result-surface result-structured");
   });

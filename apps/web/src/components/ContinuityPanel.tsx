@@ -168,9 +168,9 @@ export function ContinuityPanel({
 
   // 先判 loading 再判 error：两个查询都就绪前不渲染半个面板。
   if (continuity.isLoading || audit.isLoading)
-    return <div className="panel p-3 text-sm text-zinc-500">{t.continuityLoading}</div>;
+    return <div className="panel p-3 text-13 text-fg-subtle">{t.continuityLoading}</div>;
   if (continuity.isError || audit.isError) {
-    return <div className="panel p-3 text-sm text-status-danger-fg">{t.continuityUnavailable}</div>;
+    return <div className="panel p-3 text-13 text-status-danger-fg">{t.continuityUnavailable}</div>;
   }
 
   const data = continuity.data?.continuity;
@@ -185,7 +185,7 @@ export function ContinuityPanel({
   return (
     <section className="panel space-y-4 p-3" aria-label={t.continuityPanelAria}>
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto text-sm font-medium text-fg-heading">{t.continuityTitle}</h2>
+        <h2 className="mr-auto text-14 font-medium text-fg-heading">{t.continuityTitle}</h2>
         <span className={`chip ${STATUS_CLASS[result.status]}`}>
           {t[STATUS_LABEL[result.status]]}
         </span>
@@ -199,12 +199,12 @@ export function ContinuityPanel({
       </div>
 
       {(saveSettings.isError || createBinding.isError || deleteBinding.isError) && (
-        <p role="alert" className="text-sm text-status-danger-fg">
+        <p role="alert" className="text-13 text-status-danger-fg">
           {saveVersionConflict ? t.versionConflict : t.operationFailed}
         </p>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-xs text-fg-muted">
+        <label className="space-y-1 text-12 text-fg-muted">
           {t.continuityEpisodePolicy}
           <select
             className="input w-full"
@@ -221,7 +221,7 @@ export function ContinuityPanel({
             </option>
           </select>
         </label>
-        <label className="space-y-1 text-xs text-fg-muted">
+        <label className="space-y-1 text-12 text-fg-muted">
           {t.continuityAuditEnforcement}
           <select
             className="input w-full"
@@ -239,7 +239,7 @@ export function ContinuityPanel({
       </div>
       <button
         type="button"
-        className="btn-primary"
+        className="btn"
         disabled={!isDirty || saveSettings.isPending}
         onClick={() => saveSettings.mutate()}
       >
@@ -247,14 +247,14 @@ export function ContinuityPanel({
       </button>
 
       <div className="space-y-2 border-t border-line pt-3">
-        <h3 className="text-sm font-medium text-fg-heading">{t.continuityCharacterBindings}</h3>
+        <h3 className="text-14 font-medium text-fg-heading">{t.continuityCharacterBindings}</h3>
         {data.bindings.length === 0 ? (
-          <p className="text-xs text-fg-subtle">{t.continuityNoCharacterBindings}</p>
+          <p className="text-12 text-fg-subtle">{t.continuityNoCharacterBindings}</p>
         ) : (
           data.bindings.map((binding) => (
             <div
               key={binding.characterAssetId}
-              className="flex items-center gap-2 text-xs text-fg-muted"
+              className="flex items-center gap-2 text-12 text-fg-muted"
             >
               <span className="truncate">
                 {binding.characterAssetId} → {binding.boundAssetKind}:{binding.boundAssetId}
@@ -314,13 +314,13 @@ export function ContinuityPanel({
       </div>
 
       <div className="space-y-2 border-t border-line pt-3">
-        <h3 className="text-sm font-medium text-fg-heading">{t.continuityAuditFindings}</h3>
+        <h3 className="text-14 font-medium text-fg-heading">{t.continuityAuditFindings}</h3>
         {result.status === "pass" ? (
-          <p className="text-xs text-status-success-fg">{t.continuityAllChecksPassed}</p>
+          <p className="text-12 text-status-success-fg">{t.continuityAllChecksPassed}</p>
         ) : (
           // 同 code + 同 status 的发现合成一组，只显示组标题与影响对象数，明细在展开区里。
           groupContinuityFindings(result.items).map(({ key, item, items }) => (
-            <div key={key} className="rounded-lg border border-line p-2 text-xs">
+            <div key={key} className="rounded-lg border border-line p-2 text-12">
               <div className="flex items-center gap-2">
                 <span className={`chip ${STATUS_CLASS[item.status]}`}>
                   {t[STATUS_LABEL[item.status]]}

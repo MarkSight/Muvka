@@ -39,10 +39,10 @@ export function GeneralSection() {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-base font-medium text-white">{t.generalSection}</h2>
+      <h2 className="text-18 font-medium text-fg-heading">{t.generalSection}</h2>
       <div className="space-y-3">
         <div className="flex items-center gap-3">
-          <span className="w-28 shrink-0 text-xs text-zinc-400">{t.theme}</span>
+          <span className="w-28 shrink-0 text-12 text-fg-muted">{t.theme}</span>
           <div
             role="radiogroup"
             aria-label={t.theme}
@@ -57,7 +57,7 @@ export function GeneralSection() {
                 aria-checked={mode === optionMode}
                 aria-label={t[labelKey]}
                 title={t[labelKey]}
-                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs ${
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-12 ${
                   mode === optionMode ? "bg-raised text-fg-heading" : "text-fg-muted hover:text-fg"
                 }`}
                 onClick={() => setMode(optionMode)}
@@ -69,9 +69,9 @@ export function GeneralSection() {
           </div>
         </div>
         <div className="flex items-center gap-3">
-          <span className="w-28 shrink-0 text-xs text-zinc-400">{t.language}</span>
+          <span className="w-28 shrink-0 text-12 text-fg-muted">{t.language}</span>
           <select
-            className="input w-40 py-1 text-xs"
+            className="input w-40 py-1 text-12"
             value={locale}
             onChange={(e) => setLocale(e.target.value as Locale)}
             aria-label={t.language}

@@ -48,7 +48,7 @@ export function TaskMetadata({
 }: { task: { createdAt: number; startTime: number | null; endTime: number | null } }) {
   const { t, locale } = useI18n();
   return (
-    <dl className="text-xs text-zinc-500">
+    <dl className="text-12 text-fg-subtle">
       <div className="flex flex-wrap gap-x-4">
         <dt className="inline">
           {t.uiCreatedAt}{" "}
@@ -71,9 +71,9 @@ export function TaskMetadata({
 export function TaskFailureDetails({ reason }: { reason: string }) {
   const { t } = useI18n();
   return (
-    <details className="mt-1 text-xs">
+    <details className="mt-1 text-12">
       <summary className="cursor-pointer text-status-danger-fg">{t.uiTaskFailure}</summary>
-      <p className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-all text-zinc-400">
+      <p className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-all text-fg-muted">
         {reason}
       </p>
     </details>

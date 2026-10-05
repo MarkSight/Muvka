@@ -325,7 +325,7 @@ export function PersonalConnectionModels({
     <div className="connection-personal-models space-y-3">
       {/* 模型列表标题，新增动作放右侧——列表是这段的主体，新增是它唯一明显的手势。 */}
       <div className="flex items-center justify-between">
-        <h4 className="text-sm font-semibold text-fg">{t.connectionsModelsTitle}</h4>
+        <h4 className="text-14 font-medium text-fg">{t.connectionsModelsTitle}</h4>
         <button
           type="button"
           className="btn-ghost btn-sm"
@@ -342,7 +342,7 @@ export function PersonalConnectionModels({
       </div>
 
       {models.length === 0 && !adding ? (
-        <p className="rounded-xl border border-dashed border-line px-3 py-3 text-center text-xs text-zinc-500">
+        <p className="rounded-xl border border-dashed border-line px-3 py-3 text-center text-12 text-fg-subtle">
           {t.connectionsModelsEmpty}
         </p>
       ) : (
@@ -361,9 +361,9 @@ export function PersonalConnectionModels({
                   <li key={model.modelName} className="space-y-2 bg-surface/40 px-2.5 py-2">
                     <div className="flex flex-wrap items-end gap-2">
                       <label className="min-w-36 flex-1 space-y-1">
-                        <span className="text-xs text-zinc-400">{t.connectionsManualModel}</span>
+                        <span className="text-12 text-fg-muted">{t.connectionsManualModel}</span>
                         <input
-                          className="input w-full font-mono text-xs"
+                          className="input w-full font-mono text-12"
                           value={draft.modelName}
                           onChange={(event) =>
                             setEditDraft({ ...draft, modelName: event.target.value })
@@ -371,7 +371,7 @@ export function PersonalConnectionModels({
                         />
                       </label>
                       <label className="min-w-36 flex-1 space-y-1">
-                        <span className="text-xs text-zinc-400">
+                        <span className="text-12 text-fg-muted">
                           {t.connectionsManualModelName}
                         </span>
                         <input
@@ -382,7 +382,7 @@ export function PersonalConnectionModels({
                       </label>
                       {!inherits && (
                         <label className="space-y-1">
-                          <span className="text-xs text-zinc-400">{t.connectionsProtocol}</span>
+                          <span className="text-12 text-fg-muted">{t.connectionsProtocol}</span>
                           <select
                             className="input"
                             value={draft.transport}
@@ -401,7 +401,7 @@ export function PersonalConnectionModels({
                       <span className="flex shrink-0 items-center gap-1">
                         <button
                           type="button"
-                          className="btn btn-sm px-2.5"
+                          className="btn btn-secondary btn-sm px-2.5"
                           disabled={save.isPending || id.length === 0 || duplicate}
                           onClick={() => saveEdit(model)}
                         >
@@ -418,7 +418,7 @@ export function PersonalConnectionModels({
                         </button>
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 text-xs">
+                    <div className="flex items-center gap-2 text-12">
                       {duplicate && (
                         <span className="text-status-danger-fg">
                           {t.connectionsModelAlreadyAdded}
@@ -459,7 +459,7 @@ export function PersonalConnectionModels({
                 <li key={model.modelName} className="connection-personal-row bg-panel px-4 py-3">
                   <div className="flex min-w-0 flex-wrap items-center gap-3">
                     {/* 行上只显示声明的模型 id——正是端点期望的那个字符串，不加任何后缀。 */}
-                    <span className="min-w-0 flex-1 break-words text-sm font-medium text-fg">
+                    <span className="min-w-0 flex-1 break-words text-13 font-medium text-fg">
                       {model.modelName}
                     </span>
                     <span className="connection-model-tools flex shrink-0 items-center gap-1">
@@ -521,7 +521,7 @@ export function PersonalConnectionModels({
                           if (next) toggleEnabled.mutate(next);
                         }}
                         className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full px-0.5 transition-colors disabled:opacity-50 ${
-                          enabled ? "bg-accent" : "bg-zinc-700"
+                          enabled ? "bg-accent" : "bg-line-strong"
                         }`}
                       >
                         <span
@@ -558,15 +558,15 @@ export function PersonalConnectionModels({
         <div className="rounded-xl border border-line bg-panel p-2.5">
           <div className="flex flex-wrap items-end gap-2">
             <label className="min-w-36 flex-1 space-y-1">
-              <span className="text-xs text-zinc-400">{t.connectionsManualModel}</span>
+              <span className="text-12 text-fg-muted">{t.connectionsManualModel}</span>
               <input
-                className="input w-full font-mono text-xs"
+                className="input w-full font-mono text-12"
                 value={modelName}
                 onChange={(event) => setModelName(event.target.value)}
               />
             </label>
             <label className="min-w-36 flex-1 space-y-1">
-              <span className="text-xs text-zinc-400">{t.connectionsManualModelName}</span>
+              <span className="text-12 text-fg-muted">{t.connectionsManualModelName}</span>
               <input
                 className="input w-full"
                 value={displayName}
@@ -575,7 +575,7 @@ export function PersonalConnectionModels({
             </label>
             {!inherits && (
               <label className="space-y-1">
-                <span className="text-xs text-zinc-400">{t.connectionsProtocol}</span>
+                <span className="text-12 text-fg-muted">{t.connectionsProtocol}</span>
                 <select
                   className="input"
                   value={transport}
@@ -591,7 +591,7 @@ export function PersonalConnectionModels({
             )}
             <button
               type="button"
-              className="btn btn-sm shrink-0 px-2.5"
+              className="btn btn-secondary btn-sm shrink-0 px-2.5"
               disabled={save.isPending || modelName.trim().length === 0}
               onClick={addModel}
             >
@@ -611,11 +611,11 @@ export function PersonalConnectionModels({
               {t.connectionsCancel}
             </button>
           </div>
-          <p className="mt-2 text-xs text-zinc-600">{t.connectionsAddModelHint}</p>
+          <p className="mt-2 text-12 text-fg-subtle">{t.connectionsAddModelHint}</p>
         </div>
       )}
 
-      {error && <p className="text-xs text-status-danger-fg">{error}</p>}
+      {error && <p className="text-12 text-status-danger-fg">{error}</p>}
     </div>
   );
 }

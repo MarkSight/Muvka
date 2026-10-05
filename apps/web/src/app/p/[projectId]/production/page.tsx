@@ -64,6 +64,8 @@ import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionH
 import { ProductionRunWorkspace } from "@/components/production/ProductionRunWorkspace";
 import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
 import { VisualContinuityPanel } from "@/components/production/VisualContinuityPanel";
+import { PageToolbar } from "@/components/shell/PageToolbar";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { TrackModeSelector } from "@/components/workflow/TrackModeSelector";
 import { WorkspaceAuxiliary } from "@/components/workflow/WorkspaceSupport";
 import { useBatchedExpand } from "@/components/workflow/useBatchedExpand";
@@ -377,50 +379,77 @@ function ProductionPageBody() {
     );
   }
 
+  // 页签与下方内容区共用同一个可见条件：有集、选中了集、且不在加载 / 缺前置的分支里。
+  const showStageTabs =
+    !episodes.isLoading &&
+    !(
+      rows.length === 0 &&
+      incomingShootingPlans.length === 0 &&
+      incomingStoryboards.length === 0
+    ) &&
+    Boolean(episodeId);
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="shrink-0 whitespace-nowrap text-lg font-medium text-fg-heading">
-          {t.production}
-        </h1>
-        {rows.length > 0 && (
-          <EpisodeSelect
-            value={episodeId ?? ""}
-            onChange={(nextEpisodeId) => {
-              setEpisodeId(nextEpisodeId);
-              // 切集同时更新工作流锚点，Agent 与续作提示才有正确的落点。
-              workflowAnchor.setAnchor({
-                stageId: "production",
-                objectKind: "script_episode",
-                objectId: nextEpisodeId,
-                episodeId: nextEpisodeId,
-                subTab: active,
-              });
-            }}
-            ariaLabel={t.selectEpisode}
-            episodes={rows}
-          />
-        )}
-        {selected && (
-          <TrackModeSelector
-            projectId={projectId}
-            episodeId={selected.id}
-            hasPendingStoryboardTodo={(pendingStoryboardTodo?.count ?? 0) > 0}
-            pendingCount={pendingStoryboardTodo?.count ?? 0}
-          />
-        )}
-      </div>
+      <PageToolbar
+        title={t.production}
+        tabs={
+          showStageTabs ? (
+            <div className="flex items-center gap-1">
+              {tabs.map((tab) => (
+                <button
+                  type="button"
+                  key={tab.kind}
+                  className={`tab ${active === tab.kind ? "tab-active" : ""}`}
+                  onClick={() => setActive(tab.kind)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          ) : undefined
+        }
+      >
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {rows.length > 0 && (
+            <EpisodeSelect
+              value={episodeId ?? ""}
+              onChange={(nextEpisodeId) => {
+                setEpisodeId(nextEpisodeId);
+                // 切集同时更新工作流锚点，Agent 与续作提示才有正确的落点。
+                workflowAnchor.setAnchor({
+                  stageId: "production",
+                  objectKind: "script_episode",
+                  objectId: nextEpisodeId,
+                  episodeId: nextEpisodeId,
+                  subTab: active,
+                });
+              }}
+              ariaLabel={t.selectEpisode}
+              episodes={rows}
+            />
+          )}
+          {selected && (
+            <TrackModeSelector
+              projectId={projectId}
+              episodeId={selected.id}
+              hasPendingStoryboardTodo={(pendingStoryboardTodo?.count ?? 0) > 0}
+              pendingCount={pendingStoryboardTodo?.count ?? 0}
+            />
+          )}
+        </div>
+      </PageToolbar>
 
       {/* incoming 流预览：与当前页签、当前集无关，只要有流就显示。 */}
       {incomingShootingPlans.map((s) => (
         <div key={s.key} className="panel result-surface space-y-1 p-3">
-          <p className="text-xs font-medium text-fg-muted">{t.shootingPlan}</p>
-          <StreamingTextView text={s.text} className="text-sm" plain />
+          <p className="text-12 font-medium text-fg-muted">{t.shootingPlan}</p>
+          <StreamingTextView text={s.text} className="text-14" plain />
         </div>
       ))}
       {incomingStoryboards.map((s) => (
         <div key={s.key} className="panel result-surface space-y-1 p-3">
-          <p className="text-xs font-medium text-fg-muted">{t.storyboardTable}</p>
+          <p className="text-12 font-medium text-fg-muted">{t.storyboardTable}</p>
           <StreamingItemList
             items={s.items}
             renderItem={(item, index) => {
@@ -442,25 +471,16 @@ function ProductionPageBody() {
         incomingShootingPlans.length === 0 &&
         incomingStoryboards.length === 0 ? (
         // 完全没有集、也没有任何 incoming 流：这里不是空页签，而是缺前置数据，说明下一步该做什么。
-        <div className="panel space-y-2 p-4">
-          <p className="text-sm text-fg-muted">{t.productionNeedsEpisode}</p>
-          <p className="text-sm text-fg-subtle">{t.noEpisodes}</p>
-        </div>
+        <EmptyState
+          spec={{
+            variant: "action",
+            iconKey: "action",
+            titleKey: "workflowEmptyScriptTitle",
+            bodyKey: "noEpisodes",
+          }}
+        />
       ) : !episodeId ? null : (
         <>
-          <div className="flex items-center gap-1 border-b border-line">
-            {tabs.map((tab) => (
-              <button
-                type="button"
-                key={tab.kind}
-                className={`tab ${active === tab.kind ? "tab-active" : ""}`}
-                onClick={() => setActive(tab.kind)}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
           {/* 连贯性面板挂在项目壳的辅助区，按集重建；key 用 episodeId 保证换集时状态不串。 */}
           <WorkspaceAuxiliary>
             <ContinuityPanel key={episodeId} projectId={projectId} episodeId={episodeId} />
@@ -772,7 +792,7 @@ function EpisodeAssetsPanel({
           <>
             <button
               type="button"
-              className="btn-ghost text-xs"
+              className="btn-ghost text-12"
               disabled={ungenerated.length === 0}
               onClick={() => replaceAll(ungenerated)}
             >
@@ -781,18 +801,18 @@ function EpisodeAssetsPanel({
             </button>
             <button
               type="button"
-              className="btn-ghost text-xs"
+              className="btn-ghost text-12"
               disabled={selected.size === 0}
               onClick={clear}
             >
               {t.clearSelection}
             </button>
-            <span className="text-xs text-fg-subtle">
+            <span className="text-12 text-fg-subtle">
               {selected.size} {t.selectedCount}
             </span>
             <button
               type="button"
-              className="btn text-xs"
+              className="btn text-12"
               disabled={selectedIds.length === 0 || generate.isPending}
               onClick={() =>
                 runGenerate(
@@ -810,7 +830,7 @@ function EpisodeAssetsPanel({
       </div>
 
       {operationMessage && (
-        <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-sm text-status-danger-fg">
+        <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-13 text-status-danger-fg">
           {operationMessage}
         </div>
       )}
@@ -849,7 +869,7 @@ function EpisodeAssetsPanel({
       )}
 
       {assets.length === 0 && !isStreaming(extractStream) ? (
-        <p className="text-sm text-fg-subtle">{t.empty}</p>
+        <p className="text-13 text-fg-subtle">{t.empty}</p>
       ) : (
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2 2xl:grid-cols-3">
           {assets.map((asset) => {
@@ -946,7 +966,7 @@ function EpisodeAssetsPanel({
                       <>
                         <button
                           type="button"
-                          className="btn-ghost w-full justify-center bg-surface px-2 py-1 text-xs"
+                          className="btn-ghost w-full justify-center bg-surface px-2 py-1 text-12"
                           disabled={
                             isObjectPromptTaskActive(taskRows, "derived_asset", derived.id) ||
                             generatePrompt.isPending
@@ -965,7 +985,7 @@ function EpisodeAssetsPanel({
                           kind: "derived_asset",
                           id: derived.id,
                         }) && (
-                          <span className="block text-xs text-status-danger-fg">
+                          <span className="block text-12 text-status-danger-fg">
                             {latestObjectPromptFailure(taskRows, {
                               kind: "derived_asset",
                               id: derived.id,
@@ -1308,7 +1328,7 @@ function EpisodeStoryboardTable({
     return (
       <div className="min-h-0 flex-1 overflow-hidden border border-line bg-panel">
         <div className="h-full overflow-auto">
-          <table className="compact-table w-full min-w-[1380px] table-fixed border-collapse text-left text-xs">
+          <table className="compact-table w-full min-w-[1380px] table-fixed border-collapse text-left text-12">
             {columns}
             {header}
             <tbody>
@@ -1331,7 +1351,7 @@ function EpisodeStoryboardTable({
         {storyboardStreamPreview}
         {!storyboardStreamPreview && (
           <div className="flex flex-col items-start gap-2">
-            <p className="text-sm text-fg-subtle">{t.empty}</p>
+            <p className="text-13 text-fg-subtle">{t.empty}</p>
             <CreativeDocumentGenerateButton
               projectId={projectId}
               episodeId={episodeId}
@@ -1348,7 +1368,7 @@ function EpisodeStoryboardTable({
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {storyboardStreamPreview}
       {operationMessage && (
-        <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-sm text-status-danger-fg">
+        <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-13 text-status-danger-fg">
           {operationMessage}
         </div>
       )}
@@ -1376,10 +1396,10 @@ function EpisodeStoryboardTable({
       />
       <div className="min-h-0 flex-1 overflow-hidden border border-line bg-panel">
         <div className="h-full overflow-auto">
-          <table className="compact-table w-full min-w-[1380px] table-fixed border-collapse text-left text-xs">
+          <table className="compact-table w-full min-w-[1380px] table-fixed border-collapse text-left text-12">
             {columns}
             {header}
-            <tbody className="divide-y divide-edge">
+            <tbody className="divide-y divide-line">
               {rows.map((row) => {
                 const links = linksByStoryboard.get(row.id) ?? [];
                 const imageCandidates = candidatesByTarget.get(`storyboard:${row.id}:image`) ?? [];
@@ -1503,7 +1523,7 @@ function EpisodeStoryboardTable({
                           <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                             <button
                               type="button"
-                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-12"
                               disabled={promptState.disabled}
                               onClick={() => runPrompt(row)}
                             >
@@ -1512,7 +1532,7 @@ function EpisodeStoryboardTable({
                             </button>
                             <button
                               type="button"
-                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-12"
                               onClick={() =>
                                 setPreviewStoryboardId(
                                   previewStoryboardId === row.id ? null : row.id,
@@ -1523,7 +1543,7 @@ function EpisodeStoryboardTable({
                             </button>
                             <button
                               type="button"
-                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-12"
                               disabled={imageState.disabled}
                               onClick={() => runImages([row.id])}
                             >
@@ -1532,7 +1552,7 @@ function EpisodeStoryboardTable({
                             </button>
                             <button
                               type="button"
-                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-xs"
+                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-12"
                               disabled={audioState.disabled}
                               title={row.subtitle?.trim() ? undefined : t.empty}
                               onClick={() => runAudio([row.id])}
@@ -1595,7 +1615,7 @@ function EpisodeStoryboardTable({
                         <td />
                         <td colSpan={columnCount - 1} className="px-3 pb-3">
                           {basisPreviewQ.isLoading ? (
-                            <p className="text-xs text-fg-subtle">{t.loading}</p>
+                            <p className="text-12 text-fg-subtle">{t.loading}</p>
                           ) : basisPreviewQ.data ? (
                             <PromptBasisPreviewPanel
                               manifest={basisPreviewQ.data.manifest}
@@ -1609,7 +1629,7 @@ function EpisodeStoryboardTable({
                               onClose={() => setPreviewStoryboardId(null)}
                             />
                           ) : (
-                            <p className="text-xs text-status-danger-fg">
+                            <p className="text-12 text-status-danger-fg">
                               {t.promptBasisPreviewLoadFailed}
                             </p>
                           )}
@@ -1997,7 +2017,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
-        <h2 className="text-sm font-medium text-fg-heading">{t.videoTracks}</h2>
+        <h2 className="text-14 font-medium text-fg-heading">{t.videoTracks}</h2>
       </div>
       {tracks.length > 0 && (
         <VideoTrackBatchToolbar
@@ -2019,7 +2039,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
         />
       )}
       {operationMessage && (
-        <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-sm text-status-danger-fg">
+        <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-13 text-status-danger-fg">
           {operationMessage}
         </div>
       )}
@@ -2031,7 +2051,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
       />
       {data.isLoading && <LoadingPanel label={t.loading} />}
       {!data.isLoading && tracks.length === 0 && (
-        <p className="text-sm text-fg-subtle">{t.tracksAppearFromStoryboards}</p>
+        <p className="text-13 text-fg-subtle">{t.tracksAppearFromStoryboards}</p>
       )}
       {!data.isLoading &&
         tracks.map((track) => {
@@ -2152,13 +2172,13 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                     </button>
                   )}
                   {videoStale && (
-                    <span className="text-xs text-status-warning-fg" title={t.sourceImageUpdated}>
+                    <span className="text-12 text-status-warning-fg" title={t.sourceImageUpdated}>
                       {t.sourceImageUpdated}
                     </span>
                   )}
                   <button
                     type="button"
-                    className="btn"
+                    className="btn btn-secondary"
                     disabled={videoState.disabled}
                     onClick={() => runVideos([track.id])}
                   >
@@ -2274,7 +2294,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                         track.storyboardVideoDesc?.cameraMovement ?? "static",
                         track.storyboardVideoDesc?.cameraIntensity ?? "medium",
                       ).conflict && (
-                        <p className="text-xs text-status-warning-fg">{t.blockingCameraConflict}</p>
+                        <p className="text-12 text-status-warning-fg">{t.blockingCameraConflict}</p>
                       )}
                     <BlockingEditor
                       value={track.storyboardBlocking ?? {}}
@@ -2286,13 +2306,13 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
                   </div>
                 </CollapsibleConfigSection>
                 {track.failureReason && (
-                  <p className="text-xs text-status-danger-fg">{track.failureReason}</p>
+                  <p className="text-12 text-status-danger-fg">{track.failureReason}</p>
                 )}
                 {latestObjectPromptFailure(taskRows, {
                   kind: "video_track",
                   id: track.id,
                 }) && (
-                  <p className="text-xs text-status-danger-fg">
+                  <p className="text-12 text-status-danger-fg">
                     {latestObjectPromptFailure(taskRows, {
                       kind: "video_track",
                       id: track.id,
@@ -2384,7 +2404,7 @@ function CollapsibleConfigSection({
     <div className="border-t border-line pt-2" data-testid="track-advanced-config">
       <button
         type="button"
-        className="btn-ghost text-xs"
+        className="btn-ghost text-12"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
@@ -2478,7 +2498,7 @@ function VideoTrackBatchToolbar({
     <div className="flex flex-wrap items-center gap-2">
       <button
         type="button"
-        className="btn-ghost text-xs"
+        className="btn-ghost text-12"
         disabled={promptUngeneratedCount === 0}
         onClick={onSelectPromptUngenerated}
       >
@@ -2487,20 +2507,20 @@ function VideoTrackBatchToolbar({
       </button>
       <button
         type="button"
-        className="btn-ghost text-xs"
+        className="btn-ghost text-12"
         disabled={videoUngeneratedCount === 0}
         onClick={onSelectVideoUngenerated}
       >
         {t.selectAllVideoUngenerated}
         {videoUngeneratedCount > 0 ? ` (${videoUngeneratedCount})` : ""}
       </button>
-      <button type="button" className="btn-ghost text-xs" disabled={count === 0} onClick={onClear}>
+      <button type="button" className="btn-ghost text-12" disabled={count === 0} onClick={onClear}>
         {t.clearSelection}
       </button>
       <button
         type="button"
         data-testid="download-selected-videos"
-        className="btn-ghost text-xs"
+        className="btn-ghost text-12"
         disabled={downloadCount === 0}
         title={downloadScopeIsSelection ? t.downloadVideosSelected : t.downloadVideosAll}
         onClick={onDownloadVideos}
@@ -2509,12 +2529,12 @@ function VideoTrackBatchToolbar({
         {t.downloadVideos}
         {downloadCount > 0 ? ` (${downloadCount})` : ""}
       </button>
-      <span className="ml-auto text-xs text-fg-subtle tabular-nums">
+      <span className="ml-auto text-12 text-fg-subtle tabular-nums">
         {count} {t.selectedCount}
       </span>
       <button
         type="button"
-        className="btn-ghost bg-surface text-xs"
+        className="btn-ghost bg-surface text-12"
         disabled={promptState.disabled}
         onClick={onGeneratePrompts}
       >
@@ -2523,7 +2543,7 @@ function VideoTrackBatchToolbar({
       </button>
       <button
         type="button"
-        className="btn text-xs"
+        className="btn text-12"
         disabled={videoState.disabled}
         onClick={onGenerateVideos}
       >
@@ -2640,7 +2660,7 @@ function StoryboardBatchToolbar({
     <div className="flex flex-wrap items-center gap-2">
       <button
         type="button"
-        className="btn-ghost text-xs"
+        className="btn-ghost text-12"
         disabled={imageUngeneratedCount === 0}
         onClick={onSelectImageUngenerated}
       >
@@ -2649,7 +2669,7 @@ function StoryboardBatchToolbar({
       </button>
       <button
         type="button"
-        className="btn-ghost text-xs"
+        className="btn-ghost text-12"
         disabled={audioUngeneratedCount === 0}
         onClick={onSelectAudioUngenerated}
       >
@@ -2658,18 +2678,18 @@ function StoryboardBatchToolbar({
       </button>
       <button
         type="button"
-        className="btn-ghost text-xs"
+        className="btn-ghost text-12"
         disabled={selectedCount === 0}
         onClick={onClear}
       >
         {t.clearSelection}
       </button>
-      <span className="ml-auto text-xs text-fg-subtle tabular-nums">
+      <span className="ml-auto text-12 text-fg-subtle tabular-nums">
         {selectedCount} {t.selectedCount}
       </span>
       <button
         type="button"
-        className="btn-ghost bg-surface text-xs"
+        className="btn-ghost bg-surface text-12"
         disabled={imageState.disabled}
         onClick={() => void imageBatch.triggerNext()}
       >
@@ -2678,7 +2698,7 @@ function StoryboardBatchToolbar({
       </button>
       <button
         type="button"
-        className="btn text-xs"
+        className="btn text-12"
         disabled={audioState.disabled}
         onClick={() => void audioBatch.triggerNext()}
       >
@@ -2824,7 +2844,7 @@ function ExtractAssetsButton({
   return (
     <button
       type="button"
-      className="btn shrink-0 whitespace-nowrap"
+      className={`btn shrink-0 whitespace-nowrap ${disabled ? "btn-secondary" : ""}`}
       disabled={state.disabled || disabled}
       title={disabled ? disabledHint : undefined}
       onClick={() => extract.mutate()}

@@ -180,9 +180,9 @@ function PromoPlanningCard({
     <section className="panel result-surface space-y-3 p-4" data-state={state}>
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-xs uppercase tracking-wide text-accent-fg">{spec.kind}</p>
-          <h2 className="text-base font-medium text-fg-heading">{t[spec.titleKey]}</h2>
-          {state === "empty" && <p className="mt-1 text-xs text-fg-subtle">{t[spec.nextKey]}</p>}
+          <p className="text-12 uppercase tracking-wide text-fg-subtle">{spec.kind}</p>
+          <h2 className="text-18 font-medium text-fg-heading">{t[spec.titleKey]}</h2>
+          {state === "empty" && <p className="mt-1 text-12 text-fg-subtle">{t[spec.nextKey]}</p>}
         </div>
         {state === "empty" && spec.kind !== "clip_plan" && (
           <CreativeDocumentGenerateButton
@@ -192,9 +192,9 @@ function PromoPlanningCard({
           />
         )}
       </div>
-      {state === "loading" && <p className="text-sm text-fg-subtle">{t.loading}</p>}
+      {state === "loading" && <p className="text-14 text-fg-subtle">{t.loading}</p>}
       {state === "error" && (
-        <p className="text-sm text-status-danger-fg">{t.promoPlanningLoadError}</p>
+        <p className="text-13 text-status-danger-fg">{t.promoPlanningLoadError}</p>
       )}
       {state === "empty" && spec.kind === "clip_plan" && <ClipPlanEmpty projectId={projectId} />}
       {state === "ready" && spec.kind !== "clip_plan" && (
@@ -236,7 +236,7 @@ function ClipPlanEmpty({ projectId }: { projectId: string }) {
   return (
     <button
       type="button"
-      className="btn"
+      className="btn btn-secondary"
       disabled={generate.isPending}
       onClick={() => generate.mutate()}
     >

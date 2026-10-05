@@ -44,7 +44,7 @@ export function MentionParseFeedback({
   if (problemCount === 0) return null;
 
   return (
-    <div className="flex flex-wrap items-center gap-2 px-1 text-xs">
+    <div className="flex flex-wrap items-center gap-2 px-1 text-12">
       {problemCount > 0 && (
         <span className="chip bg-status-danger-soft text-status-danger-fg">
           {t.mentionNUnrecognized.replace("{count}", String(problemCount))}

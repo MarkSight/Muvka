@@ -72,7 +72,7 @@ describe("video tracks panel batch controls", () => {
 
     // 标题行保留，但手动「建轨」动作已删除：分镜一写库就由服务端投影成轨道。
     expect(panel).toContain(
-      '<h2 className="text-sm font-medium text-fg-heading">{t.videoTracks}</h2>',
+      '<h2 className="text-14 font-medium text-fg-heading">{t.videoTracks}</h2>',
     );
     expect(panel).not.toContain("t.buildTracks");
     expect(panel).not.toContain("build.mutate()");

@@ -2402,7 +2402,7 @@ export function InfiniteCanvas({
           </button>
           <button
             type="button"
-            className="btn-ghost px-1 text-xs"
+            className="btn-ghost px-1 text-12"
             onClick={() => zoomCenter(1 / view.scale)}
           >
             {Math.round(view.scale * 100)}%
@@ -2420,7 +2420,7 @@ export function InfiniteCanvas({
       {soleNode && closedInspector === soleNode.id && (
         <button
           type="button"
-          className="btn-ghost text-xs"
+          className="btn-ghost text-12"
           onClick={() => setClosedInspector(null)}
         >
           {t.canvasEditNode}
@@ -2428,7 +2428,7 @@ export function InfiniteCanvas({
       )}
       <button
         type="button"
-        className="btn-ghost bg-panel px-2 py-1.5 text-xs"
+        className="btn-ghost bg-panel px-2 py-1.5 text-12"
         disabled={!historyRef.current?.canUndo}
         onClick={undoCanvas}
         title={t.canvasUndo}
@@ -2438,7 +2438,7 @@ export function InfiniteCanvas({
       </button>
       <button
         type="button"
-        className="btn-ghost bg-panel px-2 py-1.5 text-xs"
+        className="btn-ghost bg-panel px-2 py-1.5 text-12"
         disabled={!historyRef.current?.canRedo}
         onClick={redoCanvas}
         title={t.canvasRedo}
@@ -2450,7 +2450,7 @@ export function InfiniteCanvas({
         <>
           <button
             type="button"
-            className="btn px-2 py-1.5 text-xs"
+            className="btn btn-secondary px-2 py-1.5 text-12"
             disabled={selectedGenerateState.disabled}
             onClick={runGenerateSelected}
           >
@@ -2463,7 +2463,7 @@ export function InfiniteCanvas({
           </button>
           <button
             type="button"
-            className="btn-ghost btn-sm bg-panel text-status-danger-fg"
+            className="btn-ghost btn-sm bg-panel"
             disabled={busy}
             onClick={removeSelected}
           >
@@ -2474,7 +2474,7 @@ export function InfiniteCanvas({
       <NewAssetButton onCreate={(v) => createAsset.mutate(v)} disabled={busy} />
       <button
         type="button"
-        className="btn-ghost bg-panel px-2 py-1.5 text-xs"
+        className="btn-ghost bg-panel px-2 py-1.5 text-12"
         disabled={busy}
         onClick={() => createStoryboard.mutate()}
         title={t.newStoryboard}
@@ -2485,7 +2485,7 @@ export function InfiniteCanvas({
       {viewPrefs.mode === "graph" && (
         <button
           type="button"
-          className="btn-ghost bg-panel px-2 py-1.5 text-xs"
+          className="btn-ghost bg-panel px-2 py-1.5 text-12"
           onClick={() => arrange(layoutMode === "type" ? "scene" : "type")}
           title={layoutMode === "type" ? t.arrangeByScene : t.arrangeByType}
         >
@@ -2976,7 +2976,7 @@ export function InfiniteCanvas({
             <button
               role="menuitem"
               type="button"
-              className="btn-ghost justify-start text-xs"
+              className="btn-ghost justify-start text-13"
               onClick={() => {
                 fitView();
                 setContextMenu(null);
@@ -2987,7 +2987,7 @@ export function InfiniteCanvas({
             <button
               role="menuitem"
               type="button"
-              className="btn-ghost justify-start text-xs"
+              className="btn-ghost justify-start text-13"
               onClick={() => {
                 arrange(layoutMode);
                 setContextMenu(null);
@@ -3000,7 +3000,7 @@ export function InfiniteCanvas({
                 <button
                   role="menuitem"
                   type="button"
-                  className="btn-ghost justify-start text-xs"
+                  className="btn-ghost justify-start text-13"
                   onClick={() => {
                     setClosedInspector(null);
                     setContextMenu(null);
@@ -3498,7 +3498,7 @@ function Inspector({
       <div className="flex gap-2">
         <button
           type="button"
-          className="btn flex-1 justify-center text-xs"
+          className="btn flex-1 justify-center text-12"
           disabled={busy || saving || !dirty}
           onClick={() => void saveThen()}
         >
@@ -3518,7 +3518,7 @@ function Inspector({
           />
           <button
             type="button"
-            className="btn w-full justify-center text-xs"
+            className="btn btn-secondary w-full justify-center text-12"
             disabled={editState.disabled}
             onClick={() => {
               onEdit(instruction.trim());
@@ -3531,10 +3531,10 @@ function Inspector({
         </label>
       )}
 
-      <div className="flex flex-wrap gap-2 border-t border-edge pt-3">
+      <div className="flex flex-wrap gap-2 border-t border-line pt-3">
         <button
           type="button"
-          className="btn-ghost bg-surface px-2 py-1.5 text-xs"
+          className="btn-ghost bg-surface px-2 py-1.5 text-12"
           disabled={generateState.disabled || saving}
           onClick={() => void saveThen(onGenerate)}
         >
@@ -3555,7 +3555,7 @@ function Inspector({
           node.kind === "storyboard") && (
           <button
             type="button"
-            className="btn-ghost bg-surface px-2 py-1.5 text-xs"
+            className="btn-ghost bg-surface px-2 py-1.5 text-12"
             disabled={promptState.disabled || saving}
             onClick={onGeneratePrompt}
           >
@@ -3571,7 +3571,7 @@ function Inspector({
           <>
             <button
               type="button"
-              className="btn-ghost bg-surface px-2 py-1.5 text-xs"
+              className="btn-ghost bg-surface px-2 py-1.5 text-12"
               disabled={busy}
               onClick={onResync}
               title={t.resyncReference}
@@ -3581,7 +3581,7 @@ function Inspector({
             </button>
             <button
               type="button"
-              className="btn-ghost bg-surface px-2 py-1.5 text-xs"
+              className="btn-ghost bg-surface px-2 py-1.5 text-12"
               disabled={busy || !node.media.src}
               onClick={onPromote}
               title={t.promoteVariation}
@@ -3594,7 +3594,7 @@ function Inspector({
         {node.kind === "storyboard" && (
           <button
             type="button"
-            className="btn-ghost bg-surface px-2 py-1.5 text-xs"
+            className="btn-ghost bg-surface px-2 py-1.5 text-12"
             disabled={audioState.disabled}
             title={node.dialogue?.trim() ? undefined : t.empty}
             onClick={onGenerateAudio}
@@ -4033,7 +4033,7 @@ function NewAssetButton({
     <div className="relative">
       <button
         type="button"
-        className="btn px-2 py-1.5 text-xs"
+        className="btn px-2 py-1.5 text-12"
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
       >

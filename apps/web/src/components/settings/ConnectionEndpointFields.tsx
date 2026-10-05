@@ -37,21 +37,21 @@ export function ConnectionEndpointFields({
   ];
   return (
     <div className="space-y-2">
-      {hasPaths && <p className="text-xs text-zinc-400">{t.connectionsEndpointHint}</p>}
+      {hasPaths && <p className="text-12 text-fg-muted">{t.connectionsEndpointHint}</p>}
       {transport === "generic_async_job" && (
-        <p className="text-xs text-zinc-400">{t.connectionsAsyncHint}</p>
+        <p className="text-12 text-fg-muted">{t.connectionsAsyncHint}</p>
       )}
       {isCodingPlanMediaUrl(baseUrl, kind) && (
-        <p role="alert" className="text-xs text-status-warning-fg">
+        <p role="alert" className="text-12 text-status-warning-fg">
           {t.connectionsCodingPlanMedia}
         </p>
       )}
       <div className="grid gap-2 sm:grid-cols-2">
         {fields.map(({ key, label }) => (
           <label key={key} className="block space-y-1">
-            <span className="text-xs text-zinc-400">{label}</span>
+            <span className="text-12 text-fg-muted">{label}</span>
             <input
-              className="input w-full font-mono text-xs"
+              className="input w-full font-mono text-12"
               autoComplete="off"
               value={endpoints[key]}
               disabled={disabled}

@@ -83,7 +83,7 @@ describe("rewrite writeback state and presentation contracts", () => {
       }),
     );
     expect(html).toContain("Inline rewrite suggestion");
-    expect(html).toContain("text-zinc-500");
+    expect(html).toContain("text-fg-subtle");
     expect(html).toContain("suggestion");
   });
 

@@ -126,10 +126,10 @@ export function CreationSessionSearch(props: {
   }
   return (
     <div className="rail-search">
-      <Search size={14} aria-hidden="true" className="shrink-0 text-zinc-500" />
+      <Search size={14} aria-hidden="true" className="shrink-0 text-fg-subtle" />
       <input
         type="search"
-        className="w-full min-w-0 bg-transparent text-sm text-zinc-200 outline-none placeholder:text-zinc-500"
+        className="w-full min-w-0 bg-transparent text-13 text-fg outline-none placeholder:text-fg-placeholder"
         value={props.query}
         placeholder={t.creationHomeSearchPlaceholder}
         aria-label={t.creationHomeSearchPlaceholder}
@@ -279,7 +279,7 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
                 </form>
               ) : deleting ? (
                 <div className="flex min-h-11 flex-wrap items-center gap-1 rounded-lg border border-status-danger-border bg-status-danger-soft px-2 py-1">
-                  <span className="min-w-0 flex-1 text-xs text-status-danger-fg">
+                  <span className="min-w-0 flex-1 text-12 text-status-danger-fg">
                     {t.creationHomeDeleteConfirm}
                   </span>
                   <RailIconButton
@@ -363,13 +363,13 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
         })}
         {props.items.length === 0 && props.loadError && (
           <li className="px-2 py-3" data-rail-load-error="true">
-            <div className="rounded-lg border border-status-warning-border bg-status-warning-soft px-2 py-2 text-xs text-status-warning-fg">
+            <div className="rounded-lg border border-status-warning-border bg-status-warning-soft px-2 py-2 text-12 text-status-warning-fg">
               {t.creationHomeRailUnavailable}
             </div>
             {props.onRetryLoad && (
               <button
                 type="button"
-                className="mt-1 w-full rounded-lg border border-line px-2 py-1 text-xs text-fg hover:bg-hover-on-panel"
+                className="mt-1 w-full rounded-lg border border-line px-2 py-1 text-12 text-fg hover:bg-hover-on-panel"
                 onClick={props.onRetryLoad}
               >
                 {t.retry}
@@ -378,7 +378,7 @@ export function CreationSessionRail(props: CreationSessionRailProps) {
           </li>
         )}
         {props.items.length === 0 && !props.loadError && (
-          <li className="px-2 py-3 text-xs text-zinc-400" data-rail-collapsible>
+          <li className="px-2 py-3 text-12 text-fg-muted" data-rail-collapsible>
             {t.creationHomeSessionEmpty}
           </li>
         )}
@@ -419,7 +419,7 @@ function SessionScopeBadge({ item }: { item: SessionRailItem }): ReactNode {
   const label = interpolateMessage(t.creationHomeProjectBadge, { id: tail });
   return (
     <span
-      className="inline-flex items-center rounded-full bg-zinc-800 px-1.5 py-px text-zinc-400"
+      className="inline-flex items-center rounded-full bg-chip px-1.5 py-px text-fg-muted"
       role="img"
       aria-label={label}
       title={label}

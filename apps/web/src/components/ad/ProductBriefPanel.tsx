@@ -10,6 +10,7 @@
 "use client";
 
 import { MediaPreview } from "@/components/MediaPreview";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
@@ -39,18 +40,22 @@ export function ProductBriefPanel({ projectId }: { projectId: string }) {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
-        <Package size={16} className="text-zinc-400" />
-        <h2 className="text-sm font-medium text-white">{t.adProductBrief}</h2>
-        <span className="text-xs text-zinc-500">{t.adProductBrief_desc}</span>
+        <Package size={16} className="text-fg-muted" />
+        <h2 className="text-14 font-medium text-fg-heading">{t.adProductBrief}</h2>
+        <span className="text-12 text-fg-subtle">{t.adProductBrief_desc}</span>
       </div>
 
       {product.isLoading ? (
-        <div className="panel p-4 text-sm text-zinc-500">{t.loading}</div>
+        <div className="panel p-4 text-14 text-fg-subtle">{t.loading}</div>
       ) : items.length === 0 ? (
-        <div className="panel space-y-3 p-4">
-          <p className="text-sm text-zinc-500">{t.empty}</p>
-          <p className="text-xs text-zinc-600">{t.adProductBrief_desc}</p>
-        </div>
+        <EmptyState
+          spec={{
+            variant: "action",
+            iconKey: "action",
+            titleKey: "empty",
+            bodyKey: "adProductBrief_desc",
+          }}
+        />
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {items.map((item) => (
@@ -68,13 +73,15 @@ export function ProductBriefPanel({ projectId }: { projectId: string }) {
                 </div>
               )}
               <div className="min-w-0 flex-1 space-y-1.5">
-                <h3 className="truncate font-medium text-white">{item.name}</h3>
-                {item.category && (
-                  <span className="chip bg-zinc-800 text-zinc-400">{item.category}</span>
+                <h3 className="truncate text-14 font-medium text-fg-heading">{item.name}</h3>
+                {item.category && <span className="chip bg-chip text-fg">{item.category}</span>}
+                {item.specs && (
+                  <p className="text-12 leading-relaxed text-fg-muted">{item.specs}</p>
                 )}
-                {item.specs && <p className="text-xs leading-5 text-zinc-400">{item.specs}</p>}
                 {item.description && (
-                  <p className="line-clamp-3 text-xs leading-5 text-zinc-500">{item.description}</p>
+                  <p className="line-clamp-3 text-12 leading-relaxed text-fg-subtle">
+                    {item.description}
+                  </p>
                 )}
               </div>
             </div>

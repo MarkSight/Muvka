@@ -43,7 +43,7 @@ export function InlineDiffSpan({ before, after, onAccept, onReject, labels }: In
       <span className="ml-1 inline-flex gap-1">
         <button
           type="button"
-          className="btn-ghost text-xs"
+          className="btn-ghost text-12"
           aria-label={acceptLabel}
           onClick={onAccept}
         >
@@ -51,7 +51,7 @@ export function InlineDiffSpan({ before, after, onAccept, onReject, labels }: In
         </button>
         <button
           type="button"
-          className="btn-ghost text-xs"
+          className="btn-ghost text-12"
           aria-label={rejectLabel}
           onClick={onReject}
         >

@@ -7,7 +7,7 @@
  * 任何 query key；成功后由 `completeLoginNavigation` 整页跳到首页。语言切换写 `useI18n().setLocale`。
  * 状态集合：`busy`（提交中禁用按钮）与 `error`（表单内红字，含本地校验的两次密码不一致）；
  * 没有加载骨架、空态与权限态——页面本身不需要数据。
- * 响应式：单列居中卡片（`min-h-screen` + 固定 `w-80`），没有断点分支，也没有触控专有分支。
+ * 响应式：单列居中卡片（`min-h-screen` + `max-w-[420px]`，§4.5 居中卡），没有断点分支，也没有触控专有分支。
  * 动画：只有标签按钮的 `transition-colors`，无常驻动画。
  */
 
@@ -62,50 +62,46 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center">
-      <form onSubmit={submit} className="panel w-80 space-y-4 p-6">
-        <div className="flex items-center justify-between">
-          <h1 className="text-lg font-semibold text-white">{t.appName}</h1>
-          <select
-            className="input w-auto py-1"
-            value={locale}
-            onChange={(e) => setLocale(e.target.value as Locale)}
-          >
+    <main className="flex min-h-screen items-center justify-center bg-surface p-4">
+      <form onSubmit={submit} className="panel w-full max-w-[420px] space-y-4 p-6">
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="text-20 font-medium text-fg-heading">{t.appName}</h1>
+          {/* 语言切换：分段控件，选项即 `LOCALES`，选中态由 aria-selected 驱动。 */}
+          <div className="segmented" role="tablist" aria-label={t.language}>
             {LOCALES.map((l) => (
-              <option key={l.value} value={l.value}>
+              <button
+                key={l.value}
+                type="button"
+                role="tab"
+                aria-selected={locale === l.value}
+                className="segmented-option"
+                onClick={() => setLocale(l.value)}
+              >
                 {l.label}
-              </option>
+              </button>
             ))}
-          </select>
+          </div>
         </div>
 
         {/* 登录 / 注册标签条 */}
-        <div className="flex border-b border-edge">
+        <div className="flex gap-1 border-b border-line pb-2">
           <button
             type="button"
-            className={`flex-1 pb-2 text-sm font-medium transition-colors ${
-              tab === "login"
-                ? "border-b-2 border-accent text-white"
-                : "text-zinc-500 hover:text-zinc-300"
-            }`}
+            className={`tab flex-1 ${tab === "login" ? "tab-active" : ""}`}
             onClick={() => switchTab("login")}
           >
             {t.login}
           </button>
           <button
             type="button"
-            className={`flex-1 pb-2 text-sm font-medium transition-colors ${
-              tab === "register"
-                ? "border-b-2 border-accent text-white"
-                : "text-zinc-500 hover:text-zinc-300"
-            }`}
+            className={`tab flex-1 ${tab === "register" ? "tab-active" : ""}`}
             onClick={() => switchTab("register")}
           >
             {t.register}
           </button>
         </div>
 
-        <p className="text-xs text-zinc-500">{t.loginHint}</p>
+        <p className="text-12 text-fg-subtle">{t.loginHint}</p>
 
         <input
           className="input"
@@ -131,7 +127,7 @@ export default function LoginPage() {
           />
         )}
 
-        {error && <p className="text-xs text-status-danger-fg">{error}</p>}
+        {error && <p className="text-13 text-status-danger-fg">{error}</p>}
 
         <button type="submit" className="btn w-full justify-center" disabled={busy}>
           {tab === "login" ? t.login : t.register}

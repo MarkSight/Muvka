@@ -68,7 +68,7 @@ export function FeedbackToast({ entry, onDismiss }: FeedbackToastProps) {
           <button
             type="button"
             data-feedback-action-kind={entry.action.kind}
-            className="btn btn-sm mt-2"
+            className="btn-ghost btn-xs mt-2"
             onClick={() => {
               void entry.action?.onAction();
             }}

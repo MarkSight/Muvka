@@ -46,7 +46,7 @@ export function AdminPreview() {
     <div className="space-y-1">
       <button
         type="button"
-        className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm ${
+        className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-13 ${
           previewing
             ? "bg-status-warning-soft text-status-warning-fg"
             : "text-fg-muted hover:text-fg"

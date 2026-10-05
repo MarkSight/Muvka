@@ -23,7 +23,7 @@ import { MarkdownView } from "./MarkdownView";
 export function StreamingBadge({ label }: { label?: string }) {
   const { t } = useI18n();
   return (
-    <span className="inline-flex items-center gap-1 text-xs text-accent">
+    <span className="inline-flex items-center gap-1 text-12 text-accent">
       <Loader2 size={12} className="animate-spin" />
       {label ?? t.generating}
     </span>
@@ -58,7 +58,7 @@ export function StreamingTextView({
       </div>
       {text.trim() ? (
         plain ? (
-          <p className="result-content whitespace-pre-wrap text-sm">
+          <p className="result-content whitespace-pre-wrap text-14">
             {text}
             <StreamingCaret />
           </p>
@@ -97,11 +97,11 @@ export function StreamingItemList({
         {items.map((item, index) => (
           // 流式条目没有稳定 id，用下标作 key，顺序即揭示顺序（只追加，不重排）。
           // biome-ignore lint/suspicious/noArrayIndexKey: append-only reveal list
-          <li key={index} className="text-sm text-zinc-200">
+          <li key={index} className="text-14 text-fg">
             {renderItem(item, index)}
           </li>
         ))}
-        <li className="flex items-center gap-1 text-xs text-zinc-500">
+        <li className="flex items-center gap-1 text-12 text-fg-subtle">
           <Loader2 size={11} className="animate-spin" />
           {t.generating}
         </li>
