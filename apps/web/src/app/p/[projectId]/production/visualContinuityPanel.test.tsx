@@ -625,10 +625,11 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     );
     const preserve = screen.getByRole("button", { name: label("preserveIdentity") });
     const replace = screen.getByRole("button", { name: label("replaceIdentity") });
-    // §5.2：破坏性动作改用登记过的 `.btn-danger` 变体（它取代了写死的 `bg-red-600`），
-    // 所以「危险色」指这个变体，而不是 `red` 调色板类名。
+    // D-033：状态色不用于按钮，`.btn-danger` 只给确认删除；替换动作本身是普通动作，与保持同为 secondary，
+    // 危险性由二次确认对话框承载。
     expect(preserve.className).not.toContain("btn-danger");
-    expect(replace.className).toContain("btn-danger");
+    expect(replace.className).not.toContain("btn-danger");
+    expect(replace.className).toContain("btn-secondary");
     fireEvent.click(preserve);
     expect(preserveIdentity).toHaveBeenCalledTimes(1);
     expect(replaceIdentity).not.toHaveBeenCalled();

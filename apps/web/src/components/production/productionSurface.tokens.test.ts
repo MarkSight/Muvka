@@ -109,9 +109,10 @@ describe("制作 / 交付 / 宣发 surface 的视觉契约（T-E04-F04-013）", 
       expect(carrier).toMatch(/not_carried:\s*"[^"]*status-danger-fg/);
     });
 
-    it("连续性面板的批注用 danger/awaiting token，替换按钮用 .btn-danger", () => {
-      // §2.4 危险操作 / 待确认 语义分别落到 danger 与 awaiting。
-      expect(PANEL).toContain("btn btn-danger btn-xs");
+    it("连续性面板的批注用 danger/awaiting token，替换按钮是 secondary 而非 .btn-danger", () => {
+      // §2.4 危险操作 / 待确认 语义分别落到 danger 与 awaiting；D-033 状态色不用于按钮。
+      expect(PANEL).not.toMatch(/className="[^"]*btn-danger/);
+      expect(PANEL).toContain("btn btn-secondary btn-xs");
       expect(PANEL).not.toMatch(/bg-red-600/);
       expect(PANEL).toMatch(/text-status-danger-fg/);
       expect(PANEL).toMatch(/text-status-awaiting-fg/);

@@ -513,7 +513,13 @@ export default function AssetsPage() {
               <Download size={14} />
               {t.importFromProject}
             </button>
-            <button type="button" className="btn btn-sm" onClick={() => setCreateOpen(true)}>
+            {/* D-032 一视图一 CTA：空态（下方 EmptyState 的 primaryCta）出现时它是唯一 `.btn`，
+                工具行的「New asset」降为 secondary；列表非空时恢复为 CTA。 */}
+            <button
+              type="button"
+              className={`btn btn-sm ${!data.isLoading && filtered.length === 0 ? "btn-secondary" : ""}`}
+              onClick={() => setCreateOpen(true)}
+            >
               <Plus size={14} />
               {t.newAsset}
             </button>

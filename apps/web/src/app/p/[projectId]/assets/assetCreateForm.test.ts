@@ -74,10 +74,10 @@ describe("assetCreateForm", () => {
       expect(html).toContain(en.assetNameRequired);
     });
 
-    it("renders cancel + close affordances", () => {
+    it("closes via the cancel button (and Esc / backdrop), with no top-right × (§5.6)", () => {
       const html = renderDialog();
       expect(html).toContain(en.cancel);
-      expect(html).toContain(en.close);
+      expect(html).not.toContain(`aria-label="${en.close}"`);
     });
   });
 

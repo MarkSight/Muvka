@@ -72,6 +72,65 @@
   color: rgb(var(--mal-text-heading));
 }
 
+/*
+ * 顶栏视图切换分段控件（§5.5 segmented）：pill 轨道 + pill 选项，选中项抬升为
+ * raised 底加 1px 边框。品牌三色不进入这里（D-038），草稿点用信息蓝 accent。
+ * 视觉高度 32px，热区由伪元素外扩到 44px（D-018），不撑高 56px 顶栏。
+ */
+.creation-view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+  padding: 2px;
+  border-radius: 9999px;
+  background: rgb(var(--mal-chip));
+}
+
+.creation-view-option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  background: transparent;
+  font-size: var(--text-13);
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: rgb(var(--mal-text-secondary));
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease, border-color
+    var(--motion-fast) ease;
+}
+
+/* 热区外扩：32px 视觉高度 + 上下各 6px = 44px。 */
+.creation-view-option::before {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
+}
+
+.creation-view-option:hover {
+  color: rgb(var(--mal-text-primary));
+}
+
+.creation-view-option[aria-selected="true"] {
+  background: rgb(var(--mal-raised));
+  border-color: rgb(var(--mal-border));
+  color: rgb(var(--mal-text-heading));
+}
+
+.creation-view-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: rgb(var(--mal-accent));
+}
+
 .creation-topbar-link {
   display: inline-flex;
   align-items: center;

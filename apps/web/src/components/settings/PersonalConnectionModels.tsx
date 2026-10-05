@@ -526,7 +526,7 @@ export function PersonalConnectionModels({
                       >
                         <span
                           aria-hidden="true"
-                          className={`inline-block h-3 w-3 rounded-full bg-white transition-transform ${
+                          className={`inline-block h-3 w-3 rounded-full bg-control-fg transition-transform ${
                             enabled ? "translate-x-3" : "translate-x-0"
                           }`}
                         />

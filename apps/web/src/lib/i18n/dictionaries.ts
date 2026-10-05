@@ -144,6 +144,8 @@ const en = {
 
   projects: "Projects",
   newProject: "New project",
+  projectsEmptyTitle: "No projects yet",
+  projectsEmptyBody: "Create a project to start turning a novel into episodes.",
   projectsSearchPlaceholder: "Search projects",
   projectsSearchEmpty: "No projects match this search.",
   projectName: "Project name",
@@ -3044,6 +3046,8 @@ const zh: Dict = {
 
   projects: "项目",
   newProject: "新建项目",
+  projectsEmptyTitle: "还没有项目",
+  projectsEmptyBody: "新建一个项目，开始把小说改编成分集。",
   projectsSearchPlaceholder: "搜索项目",
   projectsSearchEmpty: "没有匹配的项目。",
   projectName: "项目名称",
@@ -5525,6 +5529,8 @@ const ja: Dict = {
 
   projects: "プロジェクト",
   newProject: "新規プロジェクト",
+  projectsEmptyTitle: "プロジェクトはまだありません",
+  projectsEmptyBody: "プロジェクトを作成して、小説をエピソードに変えていきましょう。",
   projectsSearchPlaceholder: "プロジェクトを検索",
   projectsSearchEmpty: "一致するプロジェクトがありません。",
   projectName: "プロジェクト名",

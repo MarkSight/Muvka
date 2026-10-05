@@ -52,7 +52,6 @@ import { useParams } from "next/navigation";
 import { Fragment, useMemo, useState } from "react";
 
 /** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，用负外边距抵掉。 */
-const PAGE_TOOLBAR_BLEED = "-mx-3 -mt-3 sm:-mx-6 sm:-mt-6";
 
 /** 任务行在本页用到的字段；`endTime` 为 null 表示任务还没结束。 */
 interface TaskRow {
@@ -148,7 +147,7 @@ export default function TasksPage() {
     <div className="space-y-4">
       <PageToolbar
         title={t.tasks}
-        className={PAGE_TOOLBAR_BLEED}
+        bleed
         actions={
           hasUnfinished ? (
             <button

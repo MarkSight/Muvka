@@ -16,6 +16,7 @@
 import { type BranchGraphData, BranchGraphEditor } from "@/components/branch/BranchGraphEditor";
 import { BranchIntegrityPanel } from "@/components/branch/BranchIntegrityPanel";
 import { BranchSimulator } from "@/components/branch/BranchSimulator";
+import { PageToolbar } from "@/components/shell/PageToolbar";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQuery } from "@tanstack/react-query";
@@ -52,7 +53,7 @@ export default function BranchMapPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-20 font-medium text-fg-heading">{t.branchMapTitle}</h1>
+      <PageToolbar title={t.branchMapTitle} bleed />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="space-y-6">

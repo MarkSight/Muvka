@@ -584,7 +584,14 @@ function ProjectsPage() {
               <button type="button" className="btn-ghost" onClick={logout} disabled={loggingOut}>
                 {t.logout}
               </button>
-              <button type="button" className="btn" onClick={() => setShowCreate(true)}>
+              {/* D-032 一视图一 CTA：空态卡片或创建表单已经持有 CTA 时，工具行的入口降为次级。 */}
+              <button
+                type="button"
+                className={
+                  showCreate || projects.data?.projects.length === 0 ? "btn btn-secondary" : "btn"
+                }
+                onClick={() => setShowCreate(true)}
+              >
                 {t.newProject}
               </button>
             </>
@@ -937,9 +944,18 @@ function ProjectsPage() {
                     spec={{
                       variant: "action",
                       iconKey: "action",
-                      titleKey: "empty",
-                      bodyKey: "workflowGuideEmptyActionBody",
+                      titleKey: "projectsEmptyTitle",
+                      bodyKey: "projectsEmptyBody",
                     }}
+                    action={
+                      <button
+                        type="button"
+                        className={showCreate ? "btn btn-secondary" : "btn"}
+                        onClick={() => setShowCreate(true)}
+                      >
+                        {t.newProject}
+                      </button>
+                    }
                   />
                 </div>
               )}

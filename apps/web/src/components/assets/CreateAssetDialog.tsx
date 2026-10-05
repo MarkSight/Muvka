@@ -9,12 +9,12 @@
  * 边界：同名资产由服务端复用，不作为错误（组件不查重）；资产列表与网格的刷新逻辑不在本文件。
  * 状态：`busy` 提交中（禁用保存）、`error`（`role="alert"` 一行错误文案）、
  *   `precheck` 参考图质量预检 pass/warn/undetected 三态、`advancedOpen` 提示词折叠。
- * 响应式：宽度用 `min(480px, calc(100vw - 32px))` 保证小屏不溢出；字段网格 `sm:grid-cols-2`——
+ * 响应式：宽度用 `min(460px, calc(100vw - 32px))` 保证小屏不溢出；字段网格 `sm:grid-cols-2`——
  *   Tailwind `sm`（640px）以下单列，以上两列，断点由 Tailwind 默认值提供。
  * 动画：唯一的常驻动画是提交中的旋转图标；`globals.css` 的 `prefers-reduced-motion` 块只覆盖
  *   侧栏与校验提示，未包含它。
  * 不变量：被 `apps/web/src/app/p/[projectId]/assets/visualConsistencyAssets.test.ts` 按源码文本扫描：
- *   必须保留 `useModalDialog`、§5.6 的 `min(480px, calc(100vw - 32px))` 宽度表达式与 `rounded-xl`，
+ *   必须保留 `useModalDialog`、§5.6 的 `min(460px, calc(100vw - 32px))` 宽度表达式与 `rounded-xl`，
  *   且源码不得出现其它圆角档。
  */
 import { MentionTextarea } from "@/components/MentionTextarea";
@@ -27,14 +27,14 @@ import {
 } from "@/lib/client/assetQualityPrecheck";
 import { useI18n } from "@/lib/i18n/provider";
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import React, { useState } from "react";
 
 /**
  * 渲染对话框本体；`defaultType` 只接受 character/scene/prop，其余值按 character 处理。
  *
  * 提交入口只有一个（保存按钮）：参考图走 multipart 上传，否则走 JSON 建资产。
- * 关闭由 `onClose` 单一路径：`useModalDialog` 桥接原生 `close`/Esc 与取消按钮。
+ * 关闭由 `onClose` 单一路径：`useModalDialog` 桥接原生 `close`/Esc/遮罩与取消按钮；按 §5.6 不放右上角 ×。
  */
 export function CreateAssetDialog({
   projectId,
@@ -146,21 +146,11 @@ export function CreateAssetDialog({
       onCancel={onClose}
       aria-label={t.newAsset}
       className="relative z-10 m-auto max-h-[85dvh] w-full space-y-4 overflow-y-auto rounded-xl border border-line bg-raised p-5 shadow-modal backdrop:bg-[var(--mal-overlay-modal)]"
-      style={{ maxWidth: "min(480px, calc(100vw - 32px))" }}
+      style={{ maxWidth: "min(460px, calc(100vw - 32px))" }}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="text-18 font-medium text-fg-heading">{t.newAsset}</h2>
-          <p className="text-14 text-fg-muted">{t.assetNameRequired}</p>
-        </div>
-        <button
-          type="button"
-          className="btn-ghost btn-xs shrink-0 text-fg-muted"
-          onClick={onClose}
-          aria-label={t.close}
-        >
-          <X size={16} />
-        </button>
+      <div>
+        <h2 className="text-18 font-medium text-fg-heading">{t.newAsset}</h2>
+        <p className="text-14 text-fg-muted">{t.assetNameRequired}</p>
       </div>
 
       <div className="grid gap-2 sm:grid-cols-2">

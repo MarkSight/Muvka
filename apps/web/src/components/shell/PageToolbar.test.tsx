@@ -37,6 +37,20 @@ describe("PageToolbar", () => {
     expect(container.querySelectorAll("header > div")).toHaveLength(1);
   });
 
+  it("adds the layout-cancelling negative margins only when bleed is set", () => {
+    const { container, rerender } = render(<PageToolbar title="Plain" className="extra" />);
+    expect(container.querySelector("header")).not.toHaveClass("-mx-3");
+    rerender(<PageToolbar title="Plain" bleed className="extra" />);
+    expect(container.querySelector("header")).toHaveClass(
+      "toolbar",
+      "-mx-3",
+      "-mt-3",
+      "sm:-mx-6",
+      "sm:-mt-6",
+      "extra",
+    );
+  });
+
   it("warns once when actions hold more than one CTA", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     render(

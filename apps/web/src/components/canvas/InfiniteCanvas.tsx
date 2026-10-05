@@ -3194,7 +3194,7 @@ export function InfiniteCanvas({
           />
           <button
             type="button"
-            className="btn px-2 py-1"
+            className="btn btn-secondary px-2 py-1"
             disabled={agentBusy || !agentInput.trim()}
             onClick={askAgent}
             aria-label={t.askAgent}
@@ -3879,7 +3879,7 @@ function VariationCreator({
           />
           <button
             type="button"
-            className="btn w-full justify-center text-12"
+            className="btn btn-secondary w-full justify-center text-12"
             disabled={busy || !name.trim()}
             onClick={() => {
               onCreate(kind, name.trim(), prompt.trim());
@@ -4033,7 +4033,7 @@ function NewAssetButton({
     <div className="relative">
       <button
         type="button"
-        className="btn px-2 py-1.5 text-12"
+        className="btn btn-secondary px-2 py-1.5 text-12"
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
       >

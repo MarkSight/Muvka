@@ -12,8 +12,8 @@
  * 为 null 表示这个目标一条候选都没有。
  * 不变量：失败的候选照样显示，不会因为选了别的候选被藏起来；被
  * `apps/web/src/components/production/productionSurface.tokens.test.ts` 按源码文本扫描——不得出现
- * Tailwind 原色类、hex/rgb 颜色字面量、任意值字号、非法圆角档、禁用字重与未登记阴影，替换按钮的
- * `btn btn-danger btn-xs` 组合原样保留。
+ * Tailwind 原色类、hex/rgb 颜色字面量、任意值字号、非法圆角档、禁用字重与未登记阴影，替换按钮是普通动作，
+ * 与保持按钮同为 `btn btn-secondary btn-xs`（D-033：状态色不用于按钮，`btn-danger` 只给确认删除）。
  */
 
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -477,7 +477,7 @@ export function VisualContinuityItemCard({
             </button>
             <button
               type="button"
-              className="btn btn-danger btn-xs"
+              className="btn btn-secondary btn-xs"
               disabled={pending !== null || !canReplace}
               onClick={onReplace}
               title={visualContinuityText(t, "replaceIdentity")}

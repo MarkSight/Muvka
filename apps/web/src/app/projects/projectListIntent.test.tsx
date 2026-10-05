@@ -159,7 +159,7 @@ describe("/projects URL intent", () => {
     });
     renderPage();
 
-    expect(await screen.findByText(t.empty)).toBeDefined();
+    expect(await screen.findByText(t.projectsEmptyTitle)).toBeDefined();
     expect(screen.queryByTestId("projects-search-empty")).toBeNull();
   });
 });

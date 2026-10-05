@@ -30,7 +30,6 @@ import { useParams } from "next/navigation";
 import React, { type ReactNode, useMemo, useState } from "react";
 
 /** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，用负外边距抵掉。 */
-const PAGE_TOOLBAR_BLEED = "-mx-3 -mt-3 sm:-mx-6 sm:-mt-6";
 
 /** 交付只支持横竖两种画幅；其它比例（如 1:1、4:3）的 track 不进矩阵。 */
 const DELIVERY_ASPECTS = ["16:9", "9:16"] as const;
@@ -285,7 +284,7 @@ export default function DeliveryPage() {
 
   return (
     <div className="space-y-6">
-      <PageToolbar title={t.delivery} className={PAGE_TOOLBAR_BLEED} />
+      <PageToolbar title={t.delivery} bleed />
       <p className="text-14 text-fg-subtle">{t.deliveryPageHint}</p>
 
       {candidateSelection.error && (
@@ -1372,7 +1371,7 @@ function DeliveryStatePanel({
 }) {
   return (
     <div className="space-y-4">
-      <PageToolbar title={title} className={PAGE_TOOLBAR_BLEED} />
+      <PageToolbar title={title} bleed />
       <div className="panel space-y-3 p-5" data-testid="delivery-state">
         {children}
         {message && <p className="text-14 text-fg-muted">{message}</p>}

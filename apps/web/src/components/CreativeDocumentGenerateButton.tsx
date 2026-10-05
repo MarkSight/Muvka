@@ -35,6 +35,12 @@ export type CreativeDocumentTarget =
   | "derived_assets";
 
 /**
+ * 按钮分级（D-032 一视图一 CTA）：默认 `secondary`，同屏多个消费点不会各自成为主 CTA；
+ * 只有面板自身唯一主动作的消费点显式传 `primary`（每个可见视图最多一个）。
+ */
+export type CreativeDocumentButtonVariant = "primary" | "secondary";
+
+/**
  * 派发一次创作文档生成，并把任务状态映射到按钮。
  *
  * 同一目标（有 `episodeId` 时按目标 + 集）已有活动任务时按钮禁用并显示「生成中」，所以连点不会重复
@@ -45,11 +51,13 @@ export function CreativeDocumentGenerateButton({
   target,
   episodeId,
   label,
+  variant = "secondary",
 }: {
   projectId: string;
   target: CreativeDocumentTarget;
   episodeId?: string;
   label?: string;
+  variant?: CreativeDocumentButtonVariant;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -90,7 +98,7 @@ export function CreativeDocumentGenerateButton({
     <div className="flex flex-col items-start gap-1">
       <button
         type="button"
-        className="btn"
+        className={variant === "primary" ? "btn" : "btn btn-secondary"}
         disabled={state.disabled}
         onClick={() => submit.mutate()}
       >

@@ -116,9 +116,16 @@ describe("T-E04-F05-014 §5.1 资产卡 container 12 / 画框 inner 8", () => {
 
   it("create dialog uses the §5.6 form width and the shared modal owner", () => {
     expect(createDialog).toContain("useModalDialog");
-    expect(createDialog).toMatch(/min\(480px,\s*(?:calc\()?100vw - 32px/);
+    expect(createDialog).toMatch(/min\(460px,\s*(?:calc\()?100vw - 32px/);
     expect(createDialog).toContain("rounded-xl");
     expect(createDialog).not.toMatch(/\brounded-(?:sm|md|2xl|3xl)\b/);
+  });
+
+  it("create dialog stays closable by Esc and cancel without a top-right × (§5.6)", () => {
+    expect(createDialog).toContain("onCancel={onClose}");
+    expect(createDialog).toMatch(/useModalDialog\(true,\s*onClose\)/);
+    expect(createDialog).toMatch(/className="btn btn-outline" onClick=\{onClose\}/);
+    expect(createDialog).not.toMatch(/aria-label=\{t\.close\}/);
   });
 
   it("reference panel reuses the shared modal owner and §5.6 width, no raw dialog", () => {

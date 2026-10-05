@@ -9,7 +9,7 @@
  * 数据通道：项目查询决定走哪条分支，剧集查询供两边的选择器；promo 模式再按片段各开一个
  * summary 查询，一次并发取 storyboards 与 tracks 的摘要。本页不订 SSE——画布节点的实时内容由
  * `InfiniteCanvas` 自己订阅。
- * 状态集合：loading（`LoadingPanel`）、empty（没有剧集时给 `t.noEpisodes` 面板）、等待自动选中
+ * 状态集合：loading（`LoadingPanel`）、empty（没有剧集时给 `EmptyState`，文案 `t.noEpisodes`）、等待自动选中
  * （`episodeId` 还为空时渲染 `null`，避免闪一下空画布）。
  * 响应式：没有断点分支。表头用 `flex-wrap` 保证窄视口换行而不是被裁掉，画布吃掉剩余高度
  * （`h-[calc(100vh-3rem)]`）；promo 模式的左栏固定 16rem。
@@ -24,6 +24,8 @@ import { EpisodeSelect } from "@/components/EpisodeSelect";
 import { MediaPreview, useProjectRatio } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { InfiniteCanvas } from "@/components/canvas/InfiniteCanvas";
+import { PageToolbar } from "@/components/shell/PageToolbar";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import type { Dict } from "@/lib/i18n/dictionaries";
@@ -129,8 +131,7 @@ function LegacyCanvasPage({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex h-[calc(100vh-3rem)] flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="shrink-0 text-18 font-medium text-fg-heading">{t.canvas}</h1>
+      <PageToolbar title={t.canvas} bleed className="shrink-0">
         {rows.length > 0 && (
           <EpisodeSelect
             value={episodeId ?? ""}
@@ -139,12 +140,19 @@ function LegacyCanvasPage({ projectId }: { projectId: string }) {
             episodes={rows}
           />
         )}
-      </div>
+      </PageToolbar>
 
       {episodes.isLoading ? (
         <LoadingPanel label={t.loading} className="min-h-0 flex-1" />
       ) : rows.length === 0 ? (
-        <div className="panel p-4 text-14 text-fg-subtle">{t.noEpisodes}</div>
+        <EmptyState
+          spec={{
+            variant: "action",
+            iconKey: "action",
+            titleKey: "workflowEmptyScriptTitle",
+            bodyKey: "noEpisodes",
+          }}
+        />
       ) : !episodeId ? null : (
         // key 用剧集 id：换剧集时整块重建画布，不残留上一集的选中与视口
         <div className="min-h-0 flex-1">
@@ -207,11 +215,18 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
   const text = t as unknown as Record<string, string>;
   return (
     <div className="flex h-[calc(100vh-3rem)] min-h-0 flex-col gap-3">
-      <h1 className="shrink-0 text-18 font-medium text-fg-heading">{t.canvas}</h1>
+      <PageToolbar title={t.canvas} bleed className="shrink-0" />
       {episodes.isLoading ? (
         <LoadingPanel label={t.loading} className="min-h-0 flex-1" />
       ) : rows.length === 0 ? (
-        <div className="panel p-4 text-14 text-fg-subtle">{t.noEpisodes}</div>
+        <EmptyState
+          spec={{
+            variant: "action",
+            iconKey: "action",
+            titleKey: "workflowEmptyScriptTitle",
+            bodyKey: "noEpisodes",
+          }}
+        />
       ) : (
         <div className="flex min-h-0 flex-1 gap-3">
           {/* 选择栏固定 16rem，画布吃剩余宽度并允许横向收缩（min-w-0） */}

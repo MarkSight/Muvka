@@ -41,7 +41,6 @@ interface ProjectInfo {
 type OverviewCounts = Record<OverviewCountKey, number>;
 
 /** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，用负外边距抵掉。 */
-const PAGE_TOOLBAR_BLEED = "-mx-3 -mt-3 sm:-mx-6 sm:-mt-6";
 
 /**
  * 场景级 Agent 控制台整页（与 stage 侧面板 `AgentChatPanel` 不同，不挂在某一阶段上）。
@@ -82,7 +81,7 @@ export default function AgentPage() {
 
   return (
     <div className="flex h-[calc(100vh-3rem)] flex-col">
-      <PageToolbar title={t.agent} className={`shrink-0 ${PAGE_TOOLBAR_BLEED}`} />
+      <PageToolbar title={t.agent} bleed className="shrink-0" />
       <div className="mt-3 flex min-h-0 flex-1 gap-4">
         <section className="panel flex min-w-0 flex-1 flex-col overflow-hidden">
           <AgentConversation

@@ -146,7 +146,7 @@
 }
 
 body {
-  @apply bg-surface text-zinc-200 antialiased;
+  @apply bg-surface text-fg antialiased;
   font-family: var(--font-ui);
   text-rendering: optimizeLegibility;
 }
@@ -292,7 +292,7 @@ body {
   }
 
   .btn-danger {
-    @apply text-white;
+    @apply text-destructive-fg;
     background-color: rgb(var(--mal-status-destructive));
   }
 

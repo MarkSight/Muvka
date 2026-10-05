@@ -11,11 +11,15 @@
  * 视为 CTA，超过一个就 `console.warn`；生产环境不统计，也不改变渲染结果。
  * 响应式：< 640px 左右内边距收窄为 16px（`px-4`），≥ 640px 为 24px；标题区与操作区各自 `flex`
  * 横排，不折行，窄屏的取舍交给宿主页面。动画：无。
+ * 通栏（`bleed`）：项目布局主区带 `p-3 sm:p-6` 内边距（`app/p/[projectId]/layout.tsx`），全窗工作台
+ * 模板的工具行要顶到主区边缘，就由本组件统一加负外边距抵消；布局内边距若改，只改这里的常量。
  */
 import { type ReactNode, useEffect, useRef } from "react";
 
 /** 不算 CTA 的按钮变体：带任一个就是次要操作。 */
 const NON_CTA_SELECTOR = ".btn-secondary, .btn-outline, .btn-ghost, .btn-danger";
+/** 抵消项目布局主区 `p-3 sm:p-6` 内边距的负外边距；数值必须与 layout.tsx 保持一致。 */
+const TOOLBAR_BLEED = "-mx-3 -mt-3 sm:-mx-6 sm:-mt-6";
 
 export interface PageToolbarProps {
   /** 页面标题，唯一必填；用 `text-20` 渲染。 */
@@ -28,6 +32,8 @@ export interface PageToolbarProps {
   children?: ReactNode;
   className?: string;
   ariaLabel?: string;
+  /** 为 true 时工具行顶到项目布局主区边缘（抵消 `p-3 sm:p-6`）；非项目布局的页面不要传。 */
+  bleed?: boolean;
 }
 
 /**
@@ -43,6 +49,7 @@ export function PageToolbar({
   children,
   className,
   ariaLabel,
+  bleed = false,
 }: PageToolbarProps) {
   const actionsRef = useRef<HTMLDivElement>(null);
 
@@ -60,8 +67,11 @@ export function PageToolbar({
     }
   });
 
+  const classes = ["toolbar", bleed ? TOOLBAR_BLEED : null, className ?? null]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <header className={className ? `toolbar ${className}` : "toolbar"} aria-label={ariaLabel}>
+    <header className={classes} aria-label={ariaLabel}>
       <div className="flex items-center gap-4">
         <h1 className="page-title">{title}</h1>
         {children}

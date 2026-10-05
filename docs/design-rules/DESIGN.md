@@ -777,12 +777,12 @@ toolbar（顶部工具行）
 | 层 | 命名 | 内容 | 主题可否覆盖 |
 | --- | --- | --- | --- |
 | Tier-1 语义 slot | `--mal-<类别>-<子类>` | §2.1–2.3 的层面、文字、操作色 | 可以：主题主要覆盖这一层 |
-| Tier-2 兼容 alias | 历史名 `--color-surface / panel / edge / accent / zinc-* / white`、`--result-*`、`--scrollbar-*` | 值为 `var(--mal-*)` 引用 | 不直接覆盖；随 Tier-1 自动变化 |
+| Tier-2 兼容 alias | 历史名 `--color-surface / panel / edge / accent / zinc-* / white`、`--result-*`、`--scrollbar-*`（仅 CSS 变量；Tailwind 色名 `zinc-*` / `edge` / `white` 已于 2026-10-05 退役，`surface` / `panel` / `accent` 仍可用） | 值为 `var(--mal-*)` 引用 | 不直接覆盖；随 Tier-1 自动变化 |
 | Tier-3 singleton | `--mal-status-*`、`--mal-media-*`、`--mal-overlay-*`、`--mal-shadow-*`、`--mal-kind-*`、`--motion-*`、`--text-<n>` | 语义/媒体/分类/阴影/动效/字号 | **不可覆盖**（受保护，守卫测试拦截） |
 
 - 颜色值以空格分隔的 RGB 三元组存储（`20 20 20`），Tailwind 用 `rgb(var(--x) / <alpha-value>)` 消费，保留 `bg-x/20` 透明度修饰能力。
 - Tailwind 语义色名：`surface`、`panel`、`raised`、`hover`、`hover-panel`、`chip`、`line`、`line-strong`、`fg`（primary）、`fg-heading`、`fg-muted`（secondary）、`fg-subtle`（tertiary）、`fg-placeholder`、`fg-disabled`、`cta`、`cta-fg`、`cta-hover`、`accent`、`accent-fg`、`accent-soft`、`status-{running,awaiting,success,warning,danger}`（及 `-fg` / `-soft` / `-border`）、`status-destructive`、`destructive-fg`、`kind-{video,image,audio,text,reference}`、`letterbox`、`media-scrim`（旧名，与 `scrim` 等值，保留）；媒体叠加层语义名（D-007 固定色）：`overlay-fg`、`overlay-muted`、`scrim`、`scrim-strong`、`control-bg`、`control-fg`。
-- **D-039 Tier-2 alias 只读不写**：新代码不得使用 `zinc-*`、`edge`、`white`（媒体叠加层除外）等兼容名，只用上行语义名；存量在 §16 迁移中退役（守卫规则 `legacy-alias`、`raw-white`）。迁移完成并从 `tailwind.config.ts` 删除 Tier-2 色名之前，alias 本身不删除、不改名（[design-governance.md](design-governance.md) §3）。
+- **D-039 Tier-2 alias 只读不写**：新代码不得使用 `zinc-*`、`edge`、`white`（媒体叠加层除外）等兼容名，只用上行语义名；存量已在 §16 迁移中退役（守卫规则 `legacy-alias`、`raw-white`，基线为 0）；`tailwind.config.ts` 自 2026-10-05 起不再导出 `zinc-*`、`edge`、`white`，对应 `--color-*` CSS 变量保留在 `globals.css` / `tokens.css` 供存量 CSS 选择器与 `--result-*` 引用，alias 变量本身不删除、不改名（[design-governance.md](design-governance.md) §3）。
 
 ### 11.2 文件与 owner
 
@@ -953,23 +953,23 @@ toolbar（顶部工具行）
 
 ## 16. 迁移状态（v2 新增）
 
-盘点口径：`apps/web/src/components` + `apps/web/src/app` 的 `className` 字面量（2026-10-05）。迁移按 `designSystemDiscipline` 棘轮与 surface 台账推进，每个 surface 一个任务，Dark / Light 视觉证据随任务记录提交；台账见 `.markgate/backlogs/2026-10-05-统一UI视觉规范改造/`。
+盘点口径：`apps/web/src/components` + `apps/web/src/app` 的 `className` 字面量（2026-10-05 改造前）。改造按 `designSystemDiscipline` 棘轮与 backlog 节点推进，Dark / Light 视觉证据记在任务记录 `.markgate/tasks/2026-10-05-统一UI视觉规范改造.md`；节点台账见 `.markgate/backlogs/2026-10-05-统一UI视觉规范改造/`。状态为「未开始」的项不在本轮 backlog 范围内，另立任务处理。
 
-| 项 | 现状 | 规则 | 迁移动作 | 状态 |
+| 项 | 现状（2026-10-05 改造后） | 规则 | 迁移动作 | 状态 |
 | --- | --- | --- | --- | --- |
-| 状态色降饱和 | `tokens.css` 仍为旧高饱和值 | D-041、§2.4 | 按 §2.4 新值同步 `tokens.css`，`themeTokens.test.ts` 须仍通过 | 进行中（backlog 2026-10-05-统一UI视觉规范改造） |
-| 字号语义档 | `text-xs` 458、`text-sm` 221、`text-base` 22 处 | §3.2 只用 `text-<n>` | 按角色表逐文件替换为 `text-12/13/14/16`（不是机械映射：`text-xs` 可能该是 11 或 12 按角色定） | 进行中（backlog 2026-10-05-统一UI视觉规范改造） |
-| 兼容色名 | `text-zinc-*` 304、`bg-zinc-*` 22、`border-edge` 35 | D-039 | 替换为 `fg-muted/fg-subtle/chip/line` 等语义名；完成后从 `tailwind.config.ts` 删除 Tier-2 色名并更新 `resultVisualSystem.test.ts` | 进行中（backlog 2026-10-05-统一UI视觉规范改造） |
-| `text-white` | 66 处 | §2.7 | 媒体叠加层改 `text-overlay-fg`（`--mal-media-overlay-fg` 映射为 `overlay-fg`）；按钮改 `cta-fg`；其余改 `fg-heading` | 进行中（backlog 2026-10-05-统一UI视觉规范改造） |
-| `font-semibold` | 26 处 | §3.3 限量 | 逐处核对是否关键数值 / 徽标 / 角标；否则降 500；保留的加注释 | 进行中（backlog 2026-10-05-统一UI视觉规范改造） |
-| 圆角 | `rounded-lg` 100、`rounded-xl` 78、`rounded-full` 56；`rounded-md` 0 | §5.1 | 复核 `rounded-lg` 是否都是 inner（textarea / 菜单行 / 容器内画框）；控件误用改 pill | 进行中（backlog 2026-10-05-统一UI视觉规范改造） |
-| 按钮原语 | `btn-ghost` 228、`btn` 76、`btn-secondary` 少、`btn-outline` 9 | §5.2 | ghost 过多：工具栏主要动作应为 secondary；逐页核对「一视图一 CTA」 | 进行中（backlog 2026-10-05-统一UI视觉规范改造） |
-| 阴影 | `shadow-menu` 18、`shadow-modal` 8 | §6.1 | 核对只在 popover / dialog / drawer；卡片 hover 不加影 | 进行中（backlog 2026-10-05-统一UI视觉规范改造） |
-| 页面模板 | 各阶段页顶部工具行高度与标题字号不一 | §4.5 | 统一 toolbar 48 / `text-20`；提取 `PageToolbar` 原语 | 进行中（backlog 2026-10-05-统一UI视觉规范改造） |
-| 空态 | `EmptyState` 组件已存在但部分页面自绘 | §5.8 | 统一走组件；文案指向第一个动作 | 进行中（backlog 2026-10-05-统一UI视觉规范改造） |
-| 图标按钮 Tip | 多数 `btn-icon` 只有 `aria-label` 无 Tip | §15.4 | 补共享 `Tip`；守卫扫描 `btn-icon` 必须带 `title` 或 `Tip` | 进行中（backlog 2026-10-05-统一UI视觉规范改造） |
-| 日文字典中文残留 | ja 块存在中文值（如 `script: "剧本"`） | §14.3、D-042 | 补译；守卫：ja 值不得只含汉字无假名（待设计）；术语基线清偿为空 | 进行中（backlog 2026-10-05-统一UI视觉规范改造） |
-| 表格 mobile | 多数表格无卡片化分支 | §5.7 / §9 | 逐表补 mobile 卡片列表 | 进行中（backlog 2026-10-05-统一UI视觉规范改造） |
+| 状态色降饱和 | `tokens.css` 为 §2.4 降饱和值；Light destructive 分主题例外已登记 | D-041、§2.4 | 按 §2.4 新值同步 `tokens.css`，`themeTokens.test.ts` 通过 | 已完成（T-E01-F02-002） |
+| 字号语义档 | `text-xs/sm/base/lg` 全仓 0 处（守卫 `legacy-text-scale` 基线 0） | §3.2 只用 `text-<n>` | 按角色表逐文件替换为 `text-12/13/14/16` | 已完成（E03 / E04 全部节点） |
+| 兼容色名 | `text|bg|border|divide-zinc-*`、`border-edge` 全仓 0 处；`tailwind.config.ts` 已删除 `zinc-*` / `edge` / `white` | D-039 | 替换为 `fg-muted/fg-subtle/chip/line` 等语义名；CSS 变量保留 | 已完成（T-E05-F01-024） |
+| `text-white` | 全仓 0 处（守卫 `raw-white` 基线 0）；`.btn-danger` 改 `text-destructive-fg` | §2.7 | 媒体叠加层改 `text-overlay-fg`；按钮改 `cta-fg`；其余改 `fg-heading` | 已完成（T-E05-F01-024） |
+| `font-semibold` | 26 处 | §3.3 限量 | 逐处核对是否关键数值 / 徽标 / 角标；否则降 500；保留的加注释 | 未开始（不在 2026-10-05 改造 backlog 范围内） |
+| 圆角 | `rounded-lg` 100、`rounded-xl` 78、`rounded-full` 56；`rounded-md` 0 | §5.1 | 复核 `rounded-lg` 是否都是 inner（textarea / 菜单行 / 容器内画框）；控件误用改 pill | 未开始（不在 2026-10-05 改造 backlog 范围内） |
+| 按钮原语 | 页面级按 §6.1 分级；`PageToolbar` 对多 CTA 发出开发期警告 | §5.2 | ghost 过多：工具栏主要动作应为 secondary；逐页核对「一视图一 CTA」 | 已完成（E03 / E04；残留差距见 backlog 第 1 轮演进） |
+| 阴影 | `shadow-menu` 18、`shadow-modal` 8 | §6.1 | 核对只在 popover / dialog / drawer；卡片 hover 不加影 | 未开始（不在 2026-10-05 改造 backlog 范围内） |
+| 页面模板 | `PageToolbar` 原语已落地并接入 novel / script / production / assets / delivery / promo_batch / agent / skills / tasks | §4.5 | 统一 toolbar 48 / `text-20` | 已完成（E03；canvas / branch_map 见 backlog 第 1 轮演进） |
+| 空态 | `EmptyState` 增 `action` 插槽，页面级空态统一走组件 | §5.8 | 统一走组件；文案指向第一个动作 | 已完成（E03 / E04；组件内联空态见 backlog 第 1 轮演进） |
+| 图标按钮 Tip | 多数 `btn-icon` 只有 `aria-label` 无 Tip | §15.4 | 补共享 `Tip`；守卫扫描 `btn-icon` 必须带 `title` 或 `Tip` | 未开始（不在 2026-10-05 改造 backlog 范围内） |
+| 日文字典中文残留 | ja 块补译 363 key，`dictionariesJapanese.test.ts` 守卫；术语基线为 `{}` | §14.3、D-042 | 补译；守卫；术语基线清偿为空 | 已完成（T-E02-F01-006、T-E02-F02-007） |
+| 表格 mobile | 多数表格无卡片化分支 | §5.7 / §9 | 逐表补 mobile 卡片列表 | 未开始（不在 2026-10-05 改造 backlog 范围内） |
 
 ## 附录 A：Refactoring UI 原则到本规范的映射
 

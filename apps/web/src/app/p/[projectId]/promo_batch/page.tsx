@@ -55,7 +55,6 @@ import * as React from "react";
 import { type PromoTaskRow, promoBatchPageState, visiblePromoTasks } from "./pageState";
 
 /** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，所以用负外边距抵掉，并保持与内容的间距。 */
-const PAGE_TOOLBAR_BLEED = "-mx-3 -mt-3 sm:-mx-6 sm:-mt-6";
 
 /** 循环配方的变体轴：一个批次只允许沿一个维度做变体，冲突判定见 `validatePromoLoopRecipe`。 */
 export type PromoLoopVariantAxis = "hook" | "style" | "cast" | "cta" | "duration";
@@ -781,7 +780,7 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
                 <th className="px-3 py-2">{t.promoReconColReason}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-edge">
+            <tbody className="divide-y divide-line">
               {report.items.map((item) => (
                 <tr key={item.clipId} data-testid={`promo-reconciliation-item-${item.clipId}`}>
                   <td className="px-3 py-2 font-mono text-fg">{item.clipId}</td>
@@ -1069,7 +1068,7 @@ function PromoBatchPage() {
   if (state === "loading") {
     return (
       <div className="space-y-4">
-        <PageToolbar title={t.promoBatchPageTitle} className={PAGE_TOOLBAR_BLEED} />
+        <PageToolbar title={t.promoBatchPageTitle} bleed />
         <LoadingPanel label={t.loading} />
       </div>
     );
@@ -1107,7 +1106,7 @@ function PromoBatchPage() {
       <div className="space-y-6">
         <PageToolbar
           title={t.promoBatchPageTitle}
-          className={PAGE_TOOLBAR_BLEED}
+          bleed
           actions={
             <Link
               href={`/p/${projectId}/script#clip-plan`}
@@ -1155,7 +1154,7 @@ function PromoBatchPage() {
           </div>
           <div className="panel" data-testid="promo-batch-list">
             {(batches.data?.batches ?? []).length > 0 ? (
-              <ul className="divide-y divide-edge">
+              <ul className="divide-y divide-line">
                 {batches.data?.batches?.map((batch) => {
                   // 已完成但带失败的批次直接给整批重试入口；运行中的批次还要看有没有单条可重试的任务。
                   const hasRetryableFailure =
@@ -1296,7 +1295,7 @@ function PromoBatchMatrix({
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-edge">
+            <tbody className="divide-y divide-line">
               {clips.map((row) => (
                 <tr key={row.clipId} data-testid={`promo-batch-clip-${row.clipId}`}>
                   <th className="px-3 py-2 font-mono font-medium text-fg">{row.clipId}</th>
@@ -1365,7 +1364,7 @@ function PromoBatchStatePanel({
 }) {
   return (
     <div className="space-y-4">
-      <PageToolbar title={title} className={PAGE_TOOLBAR_BLEED} />
+      <PageToolbar title={title} bleed />
       <div className="panel space-y-3 p-5" data-testid="promo-batch-state">
         <p className="text-14 text-fg-muted">{message}</p>
         {action}
@@ -1428,7 +1427,7 @@ function PromoProjectTasks({
                 <th className="w-32 px-3 py-2 font-medium" />
               </tr>
             </thead>
-            <tbody className="divide-y divide-edge">
+            <tbody className="divide-y divide-line">
               {tasks.map((task) => (
                 <tr key={task.id} data-task-id={task.id}>
                   <td className="px-3 py-2 font-mono text-fg-muted">

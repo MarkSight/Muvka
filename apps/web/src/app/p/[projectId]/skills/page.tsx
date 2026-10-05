@@ -97,7 +97,6 @@ interface SkillTreeNode {
 }
 
 /** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，用负外边距抵掉。 */
-const PAGE_TOOLBAR_BLEED = "-mx-3 -mt-3 sm:-mx-6 sm:-mt-6";
 
 /**
  * 技能管理页面：持有技能列表与技能资源两份查询。
@@ -298,7 +297,7 @@ export default function SkillsPage() {
     <div className="space-y-4">
       <PageToolbar
         title={t.skills}
-        className={PAGE_TOOLBAR_BLEED}
+        bleed
         actions={
           <>
             <input
