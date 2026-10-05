@@ -53,6 +53,8 @@ describe("novel generation schemas", () => {
 
   it("normalizes loose setup and memory delta values", () => {
     expect(NovelSetupSchema.parse({ chapterTargetWords: 2500 }).chapterTargetWords).toBe(2500);
+    expect(NovelSetupSchema.parse({ targetChapters: null }).targetChapters).toBeNull();
+    expect(NovelSetupSchema.safeParse({ targetChapters: 0 }).success).toBe(false);
     expect(
       ChapterMemoryDeltaSchema.parse({ summary: "A", openThreads: ["B"] }).openThreads,
     ).toEqual(["B"]);

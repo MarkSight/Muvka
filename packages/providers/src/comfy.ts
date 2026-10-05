@@ -140,7 +140,10 @@ export const H3_IMAGE_TO_VIDEO = "MiniMaxH3ImageToVideo";
 export const H3_REFERENCE_TO_VIDEO = "MiniMaxH3ReferenceToVideo";
 /** H3 的音视频空 latent 节点（video 与 audio 两路 latent）。 */
 export const H3_EMPTY_LATENT = "EmptyMiniMaxH3LatentAV";
-/** H3 的加引导节点；它挂的 image/audio 加载器不算通用参考槽位。 */
+/**
+ * H3 的加引导节点；它挂的 image 加载器不算通用参考槽位，`audio` 输入本身按 audio_follow
+ * 边槽暴露（studio 口型模板把配音音轨挂在这里）。
+ */
 export const H3_ADD_GUIDE = "MiniMaxH3AddGuide";
 
 /**
@@ -819,6 +822,23 @@ function detectMiniMaxH3(graph: ComfyGraph, nodeId: string): H3Detection {
         );
       }
     }
+  }
+
+  // studio 口型模板把配音音轨挂在 AddGuide 的 `audio` 输入上（LoadAudio → AddGuide）：
+  // 它是引擎要接的边而不是模板自带的样音，所以按 audio_follow 边槽暴露，注入端没给值时会删边。
+  let audioGuideIndex = 0;
+  for (const id of Object.keys(graph)) {
+    const node = graph[id];
+    if (node?.class_type !== H3_ADD_GUIDE || !("audio" in (node.inputs ?? {}))) continue;
+    slots.push(
+      linkSlot(graph, {
+        path: `${id}.inputs.audio`,
+        field: `audio_guide_${audioGuideIndex}`,
+        role: "audio_follow",
+        kind: "audio",
+      }),
+    );
+    audioGuideIndex += 1;
   }
 
   // 作者留在节点上的字面量 widget 就地写；由 primitive 节点喂的 widget 写到上游源节点，

@@ -99,7 +99,24 @@ const FAMILY_DECLARATIONS: readonly FamilyDeclaration[] = [
     recommended: { aspect: "9:16", resolution: "768P", durationSec: 5 },
     tierNotes: { "480P": "draft", "768P": "native", "2K": "upscaled" },
     matches: (providerId, modelName) =>
-      providerId === "comfyui" && modelName.startsWith("comfyui-minimax-h3"),
+      providerId === "comfyui" &&
+      (modelName.startsWith("comfyui-minimax-h3-configa") ||
+        modelName.startsWith("comfyui-minimax-h3-studio")),
+  },
+  /*
+   * 20261005 studio 切换：Qwen-Image 2.1 的两张图片工作流（文生图 + 单参考）自成一族，
+   * 与旧 Config A 的 H3 图片档分开。原生竖屏 768×1344 ≈ 1 MP；2K/4K 未在服务器上
+   * 单独核实，档位下不显示说明（与 20261005 反馈一致）。
+   */
+  {
+    id: "qwen-image-studio",
+    label: "Qwen-Image 2.1",
+    deployment: "local",
+    rank: 10,
+    recommended: { aspect: "9:16", resolution: "2K" },
+    tierNotes: {},
+    matches: (providerId, modelName) =>
+      providerId === "comfyui" && modelName.startsWith("comfyui-studio-image"),
   },
   {
     id: "comfyui-image-local",
@@ -107,10 +124,11 @@ const FAMILY_DECLARATIONS: readonly FamilyDeclaration[] = [
     deployment: "local",
     rank: 10,
     // 20260926 图片规格对齐即梦: K ladder 标清 1.5K / 高清 2K / 超清 4K, default
-    // 高清 2K (the reference panel's selected tier); every tier is the native
-    // render + ffmpeg still upscale (LOCAL_UPSCALED_IMAGE_TIERS).
+    // 高清 2K (the reference panel's selected tier). 20261005 反馈: 每档都渲染
+    // 同一句「768P 生成 + 超分」读起来是实现细节噪音，档位下不再显示说明
+    // （`tierNotes` 留空；服务端管线仍是 768P 渲染 + ffmpeg 静帧超分）。
     recommended: { aspect: "9:16", resolution: "2K" },
-    tierNotes: { "1.5K": "upscaled", "2K": "upscaled", "4K": "upscaled" },
+    tierNotes: {},
     matches: (providerId, modelName) =>
       providerId === "comfyui" && modelName.startsWith("comfyui-image"),
   },

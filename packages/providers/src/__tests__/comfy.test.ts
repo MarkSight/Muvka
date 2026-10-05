@@ -1121,3 +1121,91 @@ describe("MiniMax H3 — keyframe (fl2va) graphs", () => {
     expect(submitted["6"]?.inputs).not.toHaveProperty("first_frame");
   });
 });
+
+describe("MiniMax H3 — studio lipsync AddGuide audio slot (2026-10-05)", () => {
+  // 2026-10-05 studio 口型模板的真实形状：配音音轨挂在 AddGuide 的 audio 输入上，
+  // 不是 MiniMaxH3ImageToVideo 的 autogrow 参考组。
+  const h3LipsyncGraph: ComfyGraph = {
+    "1": {
+      class_type: "CLIPLoader",
+      inputs: { clip_name: "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", type: "minimax" },
+    },
+    "2": { class_type: "VAELoader", inputs: { vae_name: "minimax_h3_video_vae_fp16.safetensors" } },
+    "3": { class_type: "VAELoader", inputs: { vae_name: "minimax_h3_audio_vae_fp32.safetensors" } },
+    "4": { class_type: "LoadImage", inputs: { image: "first.png" } },
+    "5": {
+      class_type: "MiniMaxH3ImageToVideo",
+      inputs: {
+        clip: ["1", 0],
+        vae: ["2", 0],
+        prompt: "old prompt",
+        width: 768,
+        height: 1344,
+        length: 124,
+        first_frame: ["4", 0],
+      },
+    },
+    "6": { class_type: "RandomNoise", inputs: { noise_seed: 1 } },
+    "7": { class_type: "BasicGuider", inputs: { model: ["1", 0], conditioning: ["8", 0] } },
+    "8": {
+      class_type: "MiniMaxH3AddGuide",
+      inputs: {
+        positive: ["5", 0],
+        latent: ["5", 1],
+        frame_idx: 0,
+        audio_vae: ["3", 0],
+        audio: ["9", 0],
+      },
+    },
+    "9": { class_type: "LoadAudio", inputs: { audio: "baked_tts.wav" } },
+    "10": {
+      class_type: "SamplerCustomAdvanced",
+      inputs: {
+        noise: ["6", 0],
+        guider: ["7", 0],
+        sampler: ["6", 0],
+        sigmas: ["6", 0],
+        latent_image: ["5", 1],
+      },
+    },
+    "11": { class_type: "VAEDecode", inputs: { samples: ["10", 0], vae: ["2", 0] } },
+    "12": { class_type: "VAEDecodeAudio", inputs: { samples: ["10", 1], vae: ["3", 0] } },
+    "13": { class_type: "CreateVideo", inputs: { images: ["11", 0], audio: ["12", 0], fps: 24 } },
+    "14": {
+      class_type: "SaveVideo",
+      inputs: { video: ["13", 0], filename_prefix: "studio/video" },
+    },
+  };
+
+  const mapping = analyzeComfyWorkflow(h3LipsyncGraph);
+
+  it("exposes the AddGuide audio input as an audio_follow link slot reusing the LoadAudio", () => {
+    const audioSlots = (mapping.linkSlots ?? []).filter((slot) => slot.kind === "audio");
+    expect(audioSlots).toHaveLength(1);
+    expect(audioSlots[0]).toMatchObject({
+      path: "8.inputs.audio",
+      role: "audio_follow",
+      kind: "audio",
+      loader: { nodeId: "9", widgetKey: "audio" },
+    });
+    // 音轨加载节点不算通用参考位，也不会再出现在经典 audioPaths 里。
+    expect(mapping.audioPaths).toEqual([]);
+  });
+
+  it("wires a supplied driving track into the existing LoadAudio", () => {
+    const submitted = applyWorkflowInputs(h3LipsyncGraph, mapping, {
+      linkValues: { first_frame: ["frame.png"], audio_guide_0: ["voice.mp3"] },
+    });
+    expect(submitted["8"]?.inputs.audio).toEqual(["9", 0]);
+    expect(submitted["9"]?.inputs.audio).toBe("voice.mp3");
+    expect(submitted["5"]?.inputs.prompt).toBe("old prompt");
+    expect(submitted["5"]?.inputs.first_frame).toEqual(["4", 0]);
+  });
+
+  it("severs the audio edge when no track is supplied so the baked sample cannot leak", () => {
+    const submitted = applyWorkflowInputs(h3LipsyncGraph, mapping, {
+      linkValues: { first_frame: ["frame.png"] },
+    });
+    expect(submitted["8"]?.inputs).not.toHaveProperty("audio");
+  });
+});

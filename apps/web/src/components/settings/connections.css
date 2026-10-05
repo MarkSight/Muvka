@@ -1,0 +1,160 @@
+/* 连接工作台局部控件：复用主题语义色，不改变其它页面的控件。 */
+.connections-workspace .input {
+  height: 2.625rem;
+  border-radius: 8px;
+}
+
+.connections-workspace .btn,
+.connections-workspace .connection-form-actions .btn-ghost {
+  min-height: 2.5rem;
+  border-radius: 8px;
+}
+
+.connection-search:focus-within {
+  border-color: rgb(var(--mal-accent));
+  outline: 2px solid var(--mal-focus-ring);
+  outline-offset: 1px;
+}
+
+.connection-count {
+  display: inline-flex;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+}
+
+.connection-card {
+  overflow: hidden;
+  background: rgb(var(--mal-panel));
+}
+
+.connection-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+}
+
+.connection-avatar {
+  display: flex;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(var(--mal-border) / 0.5);
+  border-radius: 12px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.connection-identity {
+  flex: 1;
+  min-width: 6rem;
+}
+
+.connection-card-actions,
+.connection-statuses {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.connection-statuses .chip {
+  padding: 0.2rem 0.5rem;
+  border-radius: 8px;
+  font-size: 0.6875rem;
+}
+
+.connection-manage {
+  gap: 0.375rem;
+}
+
+.connection-enable {
+  appearance: none;
+  position: relative;
+  width: 1.875rem;
+  height: 1.125rem;
+  border: 1px solid rgb(var(--mal-border-strong));
+  border-radius: 999px;
+  background: rgb(var(--mal-chip));
+  cursor: pointer;
+}
+
+.connection-enable::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  background: rgb(var(--mal-text-heading));
+}
+
+.connection-enable:checked {
+  border-color: rgb(var(--mal-accent));
+  background: rgb(var(--mal-accent));
+}
+
+.connection-enable:checked::after {
+  left: auto;
+  right: 2px;
+  background: rgb(var(--mal-panel));
+}
+
+.connection-enable:focus-visible {
+  outline: 2px solid rgb(var(--mal-accent));
+  outline-offset: 3px;
+}
+
+.connection-enable:disabled {
+  cursor: wait;
+  opacity: 0.5;
+}
+
+.connection-model-row,
+.connection-personal-row {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .connection-card-header {
+    padding: 0.875rem;
+  }
+
+  .connection-card-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .connection-statuses {
+    flex: 1;
+  }
+
+  .connection-card-body {
+    padding: 1rem;
+  }
+
+  .connection-toolbar .connection-search {
+    flex-basis: 100%;
+  }
+
+  .connection-toolbar > .btn {
+    margin-left: auto;
+  }
+
+  .connection-model-row {
+    flex-wrap: wrap;
+  }
+
+  .connection-model-tools {
+    flex-wrap: wrap;
+  }
+}

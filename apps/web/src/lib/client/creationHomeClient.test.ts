@@ -1,4 +1,10 @@
 import { requestJson } from "@/lib/api";
+import {
+  COMFYUI_IMAGE_GENERATION_PROFILE,
+  DOUBAO_SEEDREAM_GENERATION_PROFILES,
+  resolveGenerationProfile,
+} from "@markartland/providers";
+import type { GenerationRecipe } from "@markartland/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   candidateDownloadFilename,
@@ -78,6 +84,138 @@ describe("submitGeneration", () => {
     requestId: "req_1",
   };
 
+  const imageRecipe: GenerationRecipe = {
+    modality: "image",
+    mode: "text",
+    prompt: { text: "月光下的城堡" },
+    inputs: [],
+    output: { image: { count: 1, aspect: "16:9", resolution: "1.5K", format: "png" } },
+    controls: { promptEnhancement: false },
+    selection: {
+      policy: "pinned",
+      providerId: COMFYUI_IMAGE_GENERATION_PROFILE.providerId,
+      modelName: COMFYUI_IMAGE_GENERATION_PROFILE.modelName,
+    },
+  };
+
+  // 真实resolver形状对应服务端422；复盘：docs/fixlog/2026-10-06-generation-conflict-crash.md。
+  it("regression: 图片生成拒绝对象不能使首页冲突列表不可迭代（2026-10-06）", async () => {
+    const recipe: GenerationRecipe = {
+      ...imageRecipe,
+      output: { image: { ...imageRecipe.output.image, resolution: "unsupported" } },
+    };
+    const resolution = resolveGenerationProfile({
+      recipe,
+      profiles: [COMFYUI_IMAGE_GENERATION_PROFILE],
+      availability: [],
+    });
+    expect(resolution.ok).toBe(false);
+    mockRequestJson.mockResolvedValue({
+      ok: false,
+      failure: { status: 422, body: { error: "capability_conflict", conflicts: resolution } },
+    });
+    const outcome = await submitGeneration({ ...input, recipe });
+    expect(outcome).toMatchObject({
+      ok: false,
+      failure: { kind: "capability_conflict", conflicts: [{ code: "resolution_unsupported" }] },
+    });
+    if (outcome.ok || outcome.failure.kind !== "capability_conflict")
+      throw new Error("wrong branch");
+    expect([...outcome.failure.conflicts]).toHaveLength(1);
+  });
+
+  it("regression: 图片连接不可用时提供提交失败而非空冲突（2026-10-06）", async () => {
+    const resolution = resolveGenerationProfile({
+      recipe: imageRecipe,
+      profiles: [COMFYUI_IMAGE_GENERATION_PROFILE],
+      availability: [],
+    });
+    expect(resolution).toMatchObject({ ok: false, conflicts: [] });
+    mockRequestJson.mockResolvedValue({
+      ok: false,
+      failure: { status: 422, body: { error: "capability_conflict", conflicts: resolution } },
+    });
+    expect(await submitGeneration({ ...input, recipe: imageRecipe })).toEqual({
+      ok: false,
+      failure: { kind: "request_failed", status: 422 },
+    });
+  });
+
+  it("regression: 自动图片模型连接不可用时不展示其他厂商规格冲突（2026-10-06）", async () => {
+    const recipe: GenerationRecipe = { ...imageRecipe, selection: { policy: "auto" } };
+    const resolution = resolveGenerationProfile({
+      recipe,
+      profiles: [COMFYUI_IMAGE_GENERATION_PROFILE, ...DOUBAO_SEEDREAM_GENERATION_PROFILES],
+      availability: [],
+    });
+    expect(resolution).toMatchObject({ ok: false, conflicts: expect.any(Array) });
+    if (resolution.ok) throw new Error("expected a connection failure");
+    expect(resolution.conflicts.length).toBeGreaterThan(0);
+    expect(resolution.trace).toContainEqual(
+      expect.objectContaining({ stage: "capability", outcome: "accepted" }),
+    );
+    mockRequestJson.mockResolvedValue({
+      ok: false,
+      failure: { status: 422, body: { error: "capability_conflict", conflicts: resolution } },
+    });
+    expect(await submitGeneration({ ...input, recipe })).toEqual({
+      ok: false,
+      failure: { kind: "request_failed", status: 422 },
+    });
+  });
+
+  it("regression: 只展示当前目标模型冲突并合并重复字段（2026-10-06）", async () => {
+    const conflict = {
+      code: "resolution_unsupported",
+      path: ["output", "image", "resolution"],
+      messageKey: "generation.capability.resolution_unsupported",
+    };
+    const unrelated = {
+      code: "modality_unsupported",
+      path: ["modality"],
+      messageKey: "generation.capability.modality_unsupported",
+    };
+    mockRequestJson.mockResolvedValue({
+      ok: false,
+      failure: {
+        status: 422,
+        body: {
+          error: "capability_conflict",
+          conflicts: {
+            ok: false,
+            conflicts: [
+              { profileRef: "other:video:v1", conflicts: [unrelated] },
+              {
+                profileRef: `${COMFYUI_IMAGE_GENERATION_PROFILE.providerId}:${COMFYUI_IMAGE_GENERATION_PROFILE.modelName}:v1`,
+                conflicts: [conflict, conflict],
+              },
+            ],
+          },
+        },
+      },
+    });
+    for (const selection of [imageRecipe.selection, { policy: "auto" as const }]) {
+      expect(await submitGeneration({ ...input, recipe: { ...imageRecipe, selection } })).toEqual({
+        ok: false,
+        failure: { kind: "capability_conflict", conflicts: [conflict] },
+      });
+    }
+  });
+
+  it.each([undefined, null, "bad", {}, { conflicts: "bad" }, [{ code: "resolution_unsupported" }]])(
+    "regression: 畸形生成冲突%s不进入页面渲染（2026-10-06）",
+    async (conflicts) => {
+      mockRequestJson.mockResolvedValue({
+        ok: false,
+        failure: { status: 422, body: { error: "capability_conflict", conflicts } },
+      });
+      expect(await submitGeneration({ ...input, recipe: imageRecipe })).toEqual({
+        ok: false,
+        failure: { kind: "request_failed", status: 422 },
+      });
+    },
+  );
+
   it("returns ok with data on successful submission", async () => {
     const data = {
       requestId: "req_1",
@@ -120,18 +258,23 @@ describe("submitGeneration", () => {
   });
 
   it("returns capability_conflict on 422 capability_conflict", async () => {
+    const conflict = {
+      code: "resolution_unsupported",
+      path: ["output", "video", "resolution"],
+      messageKey: "generation.capability.resolution_unsupported",
+    };
     mockRequestJson.mockResolvedValue({
       ok: false,
       failure: {
         status: 422,
-        body: { error: "capability_conflict", conflicts: [{ code: "incompatible" }] },
+        body: { error: "capability_conflict", conflicts: [conflict] },
       },
     });
 
     const outcome = await submitGeneration(input);
     expect(outcome).toEqual({
       ok: false,
-      failure: { kind: "capability_conflict", conflicts: [{ code: "incompatible" }] },
+      failure: { kind: "capability_conflict", conflicts: [conflict] },
     });
   });
 
@@ -177,6 +320,25 @@ describe("submitGeneration", () => {
     expect(outcome).toEqual({
       ok: false,
       failure: { kind: "idempotency_conflict" },
+    });
+  });
+
+  // 20261005 回归：服务端 422 `workflow_missing`（D-004 冻结绑定拒绝）此前落进 default
+  // 分支变成笼统的 request_failed，界面只剩「提交失败，草稿已保留」——现在按专名分类，
+  // 让作曲器显示「重新登记工作流或改选模型」的专属提示。
+  it("returns workflow_missing on 422 workflow_missing", async () => {
+    mockRequestJson.mockResolvedValue({
+      ok: false,
+      failure: {
+        status: 422,
+        body: { error: "workflow_missing", modelName: "comfyui-image:cwf_9f4be9f18d185bba" },
+      },
+    });
+
+    const outcome = await submitGeneration(input);
+    expect(outcome).toEqual({
+      ok: false,
+      failure: { kind: "workflow_missing", modelName: "comfyui-image:cwf_9f4be9f18d185bba" },
     });
   });
 

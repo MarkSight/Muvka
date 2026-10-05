@@ -13,13 +13,14 @@
  *   docs/fixlog/20260622-模型解析折叠为单一全局默认.md。
  * 渲染状态：无 loading 占位（拉取进行态由卡片上的按钮转圈表达），清单为空时显示 `unpriced`
  *   标签；目录里查不到价格行时用 `personalNoCharge` 兜底；拉取失败保留上一次成功的清单且不报错。
- * 响应式：chip 行 `flex-wrap`，窄屏自动折行；无动画分支以外的响应式差异。
+ * 响应式：模型独立列表行，名称可换行，默认操作在窄屏自动折行。
  */
 
 import { api } from "@/lib/api";
 import { commerceText } from "@/lib/i18n/commerce";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Box, Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { modelDisplayName } from "./modelDisplay";
 
@@ -127,7 +128,7 @@ export function ConnectionModels({
       )}
       {/* 不设加载占位：保存连接 旁边的 拉取模型 按钮已经在转圈，这里再放一个「…」
           会被读成坏掉的行。界面上留的是上一次成功的清单（或空的 chip 行）。 */}
-      <div className="flex flex-wrap gap-1.5">
+      <ul className="connection-model-list space-y-2">
         {(visibleModels?.models ?? []).map((model) => {
           const price = catalog.data?.models.find(
             (c) =>
@@ -140,35 +141,49 @@ export function ConnectionModels({
             currentDefault?.providerId === providerId &&
             currentDefault?.modelName === model.modelName;
           return (
-            <span
+            <li
               key={model.modelName}
-              className="chip flex items-center gap-1 bg-chip text-fg-muted"
+              className={`connection-model-row flex min-w-0 items-center gap-3 rounded-lg border p-3 ${isDefault ? "border-accent/30 bg-accent-soft" : "border-line bg-panel"}`}
             >
-              {modelDisplayName(model.modelName, model.name, t)}
-              {model.source === "remote" && <span title="remote">·</span>}
-              {price?.creditsPerUnit != null ? (
-                <span className="text-status-success-fg">
-                  {price.creditsPerUnit}{" "}
-                  {commerceText(locale, "creditsPerUnit").replace("{unit}", price.unit ?? kind)}
+              <span
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface text-fg-subtle"
+                aria-hidden="true"
+              >
+                <Box size={16} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <span className="block break-words text-sm font-medium text-fg">
+                  {modelDisplayName(model.modelName, model.name, t)}
                 </span>
-              ) : (
-                <span>{commerceText(locale, "personalNoCharge")}</span>
-              )}
+                {price?.creditsPerUnit != null ? (
+                  <span className="mt-1 block text-xs text-fg-muted">
+                    {price.creditsPerUnit}{" "}
+                    {commerceText(locale, "creditsPerUnit").replace("{unit}", price.unit ?? kind)}
+                  </span>
+                ) : (
+                  <span className="mt-1 block text-xs text-fg-subtle">
+                    {commerceText(locale, "personalNoCharge")}
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
-                className="btn-ghost btn-xs"
-                disabled={setDefault.isPending}
+                className={`btn-ghost btn-sm shrink-0 ${isDefault ? "text-accent-fg" : ""}`}
+                disabled={setDefault.isPending || isDefault}
                 onClick={() => setDefault.mutate({ providerId, modelName: model.modelName })}
               >
+                {isDefault && <Check size={14} aria-hidden="true" />}
                 {isDefault ? commerceText(locale, "isDefault") : commerceText(locale, "setDefault")}
               </button>
-            </span>
+            </li>
           );
         })}
         {(visibleModels?.models ?? []).length === 0 && !models.isError && (
-          <span className="chip bg-chip text-fg-muted">{commerceText(locale, "unpriced")}</span>
+          <li className="rounded-lg border border-dashed border-line py-5 text-center text-sm text-fg-subtle">
+            {commerceText(locale, "unpriced")}
+          </li>
         )}
-      </div>
+      </ul>
     </div>
   );
 }

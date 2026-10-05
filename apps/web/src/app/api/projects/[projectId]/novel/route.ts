@@ -8,13 +8,17 @@
  */
 import { splitChapters } from "@/lib/server/chapterSplit";
 import { serverContext } from "@/lib/server/context";
-import { createNovel, replaceChapters } from "@/lib/server/dataObjects/narrativeCommands";
+import {
+  createNovel,
+  replaceChapters,
+  saveAuthoredNovelSetup,
+} from "@/lib/server/dataObjects/narrativeCommands";
 import { requireProject } from "@/lib/server/guard";
 import { enqueueStoryBibleGenerationResult } from "@/lib/server/novelTasks";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { novels } from "@markartland/db";
-import { NovelSetupSchema, newId } from "@markartland/shared";
+import { NOVEL_PROJECT_PREFILL_VERSION, NovelSetupSchema, newId } from "@markartland/shared";
 import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -78,7 +82,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
         mode: "authored",
         idea: parsed.data.idea,
         styleId: parsed.data.styleId,
-        setup: parsed.data.setup,
+        setup: {
+          ...parsed.data.setup,
+          projectPrefillVersion: NOVEL_PROJECT_PREFILL_VERSION,
+        },
         status: "draft",
       },
     );
@@ -119,6 +126,55 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     })),
   );
   return NextResponse.json({ novel, chapterCount: split.length });
+}
+
+/** 保存原创小说设定；只写入项目数据，不创建故事圣经生成任务。 */
+const SaveAuthoredSetupBody = z.object({
+  mode: z.literal("authored"),
+  title: z.string(),
+  idea: z.string(),
+  setup: NovelSetupSchema,
+});
+
+/**
+ * 创建或更新项目的原创设定草稿，不触发模型。
+ *
+ * 鉴权与隔离：`requireProject`；`saveAuthoredNovelSetup` 在同一事务内按 projectId 更新或新建。
+ * 输入：原创 mode、可为空的 title/idea（供显式清空后保存）、可选正整数或 null 的字数/章节数及 tone。
+ * 输出：`{ novel }`；重复提交更新同一行，不新建重复小说。
+ * 错误：404 `not_found`；409 `novel_mode_conflict`（项目当前小说为导入模式）；400 `invalid_input`。
+ * 副作用：持久化 `novels` 行并失效领域变更；不入队、不调用大模型。
+ */
+export async function PUT(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await ctx.params;
+  const project = await requireProject(projectId);
+  if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  const parsed = SaveAuthoredSetupBody.safeParse(await readJsonBodyOrNull(req));
+  if (!parsed.success)
+    return NextResponse.json(
+      { error: "invalid_input", fields: parsed.error.flatten() },
+      { status: 400 },
+    );
+
+  const { db } = serverContext();
+  const result = saveAuthoredNovelSetup(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    {
+      title: parsed.data.title,
+      idea: parsed.data.idea,
+      setup: parsed.data.setup,
+    },
+  );
+  if (!result.ok) {
+    if (result.code === "invalid_relation")
+      return NextResponse.json({ error: "novel_mode_conflict" }, { status: 409 });
+    if (result.code === "not_found")
+      return NextResponse.json({ error: "not_found" }, { status: 404 });
+    return NextResponse.json({ error: result.code }, { status: 400 });
+  }
+  return NextResponse.json({ novel: result.value });
 }
 
 /**

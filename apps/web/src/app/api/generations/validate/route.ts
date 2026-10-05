@@ -5,7 +5,8 @@
  * `getCreationThreadForUser` 校验可见性，不可见一律 404。
  * 边界：绝不写库、传文件或创建生成请求——所有答案只从能力注册表推导。`availability` 刻意传空，
  * 让账号与连接健康状态影响不到预检；也不返回选定的 profile，选型归提交时的解析器
- * （T-E05-F03-028）。
+ * （T-E05-F03-028）。唯一例外（20261005）：钉选 profile 的 ComfyUI workflow 绑定按
+ * `comfy_api_files` 核对存在性——只读一行，绑定缺失的草稿提交必然被拒，预检提前回答。
  * 取舍：非法控件以字段级冲突返回，不做静默修正（D-009「未经确认不静默降级」），
  * 所以 `automaticAdjustments` 恒为空数组。
  */
@@ -14,6 +15,7 @@ import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import { CREATION_GENERATION_PROFILE_REGISTRY } from "@/lib/server/creationGenerationRegistry";
 import { getCreationThreadForUser } from "@/lib/server/dataObjects/creationThreadCommands";
+import { comfyWorkflowRowExists } from "@/lib/server/dataObjects/generationRequestCommands";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { resolveGenerationProfile } from "@markartland/providers";
@@ -147,6 +149,28 @@ export async function POST(req: Request) {
   const allCapabilities = GENERATION_PROFILE_REGISTRY.map((profile) =>
     projectGenerationCapabilityForUi(profile),
   );
+
+  // 20261005：草稿钉选的 profile 钉绑的 ComfyUI workflow 行已被删除时，提交必定被
+  // `workflow_missing` 拒掉——预检直接按冲突回答，冲突指到 `selection` 让模型 chip 描边。
+  // 只看 pinned：auto 草稿的选型归提交时的解析器（可用性在预检刻意不参与，这里的
+  // resolution 结果不代表提交会选谁），不在这里替它做决定。只读查询，仍不写库、不建任务
+  // （文件头的「无副作用」边界不变）。
+  const pinnedSelection =
+    parsedRecipe.data.selection.policy === "pinned" ? parsedRecipe.data.selection : null;
+  if (pinnedSelection && !comfyWorkflowRowExists(db, pinnedSelection.modelName)) {
+    return NextResponse.json({
+      valid: false,
+      normalizedRecipe: resolution.normalizedRecipe,
+      conflicts: [
+        {
+          code: "workflow_missing",
+          path: ["selection"],
+          messageKey: "generation.capability.workflow_missing",
+        },
+      ],
+      allCapabilities,
+    });
+  }
 
   if (legalProfiles.length === 0) {
     // 摊平后的冲突列表要解释草稿真正瞄准的那些 profile：先看钉住的，再看支持草稿

@@ -503,6 +503,55 @@ function h3CameraSentence(desc: VideoDesc): string {
 }
 
 /**
+ * Studio BasicGuider 运镜只使用经过 24 小时实测的轻量运镜；复杂摇臂、环绕和手持动作
+ * 一律收敛为静态镜头，避免模型把提示词里的强烈运动画出来。
+ */
+const STUDIO_H3_CAMERA_VERB: Partial<Record<VideoDesc["cameraMovement"], string>> = {
+  static: "holds a static shot",
+  push_in: "pushes in",
+  pull_out: "pulls out",
+  tilt_up: "tilts up",
+  tilt_down: "tilts down",
+  tracking: "tracks the subject",
+};
+
+/** 将 studio H3 的镜头运动钉为一个动作，并显式给出幅度与速度。 */
+function studioH3CameraSentence(desc: VideoDesc, forceSlowPushIn: boolean): string {
+  const requestedMovement = forceSlowPushIn ? "push_in" : desc.cameraMovement;
+  const supportedVerb = STUDIO_H3_CAMERA_VERB[requestedMovement];
+  const movement = supportedVerb ? requestedMovement : "static";
+  if (movement === "static") {
+    return "The camera holds a static shot with zero amplitude at zero speed.";
+  }
+  const verb = supportedVerb ?? STUDIO_H3_CAMERA_VERB.static;
+  const qualifier =
+    forceSlowPushIn || desc.cameraIntensity === "low"
+      ? "with small amplitude at slow speed"
+      : "with moderate amplitude at steady speed";
+  return `The camera ${verb} ${qualifier}.`;
+}
+
+/**
+ * MiniMax H3 studio BasicGuider 的简洁正向提示词：只读取可见主体、场景、一个动作和一个运镜，
+ * 不序列化台词/旁白、不附加风格或负向提示。空镜与大远景必须带首帧，并改为小幅慢速缓推。
+ */
+export function renderMinimaxH3Basic(input: VideoPromptInput): VideoPromptRenderResult {
+  const wideShot = input.desc.shotSize === "wide" || input.desc.shotSize === "extreme_wide";
+  if (wideShot && !input.firstFramePath) {
+    throw new Error("minimax_h3_basic_wide_shot_requires_first_frame");
+  }
+
+  const subject = h3Clause(input.assetNames[0] ?? input.desc.visual, "the visible subject");
+  const scene = h3Clause(input.desc.scene || input.desc.visual, "the scene");
+  const action = h3Clause(input.desc.characterAction, "holds a natural pose");
+  const prompt = `${subject} ${action} in ${scene}. ${studioH3CameraSentence(input.desc, wideShot)}`;
+  const images = input.firstFramePath
+    ? [input.firstFramePath]
+    : (input.referenceImagePaths ?? []).slice(0, 1);
+  return { prompt, images, durationSec: input.durationSec };
+}
+
+/**
  * 猜台词的语言标签：含 CJK 统一表意文字就标 `Chinese`，否则 `English`。
  * 混合语言（中英夹用）按含中文处理，只影响 `<d>[Language]` 标签，不改台词正文。
  */
@@ -666,6 +715,7 @@ export function renderMinimaxH3(input: VideoPromptInput): VideoPromptRenderResul
 
 registerVideoPromptRenderer("ltx_paragraph", renderLtxParagraph);
 registerVideoPromptRenderer("minimax_h3_reference", renderMinimaxH3);
+registerVideoPromptRenderer("minimax_h3_basic", renderMinimaxH3Basic);
 registerVideoPromptRenderer("multi_reference", renderMultiReference);
 registerVideoPromptRenderer("first_frame", renderFirstFrame);
 registerVideoPromptRenderer("first_last_frame", renderFirstLastFrame);

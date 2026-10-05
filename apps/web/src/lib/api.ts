@@ -11,7 +11,7 @@
  *   1. 不吞错误：网络失败、非 2xx、响应体解析失败都会变成调用方看得见的结果（抛错或 `ok: false`）。
  *   2. 错误形态稳定：`api` 抛出的 `Error.message` 优先取响应体的 `error` code，没有时是
  *      `request_failed_<状态码>`；fetch 本身失败固定为 `network_unreachable`。
- *   3. 成功路径只做 JSON 解析，不做 schema 校验——字段级校验属于服务端与调用方。
+ *   3. requestJson 的 HTTP 204 返回 null；其他成功路径解析 JSON，不做 schema 校验——字段级校验属于服务端与调用方。
  */
 
 import { activityKindForRequest, beginActivity } from "./client/activity";
@@ -119,7 +119,8 @@ export function categorizeHttpStatus(status: number): HttpErrorCategory {
 /**
  * 与 `api()` 相同，但不抛错，用 `Result` 表达成功与失败。
  *
- * - 2xx → `{ ok: true, data: <解析后的 JSON，按 T> }`
+ * - 204 → `{ ok: true, data: null }`；无内容接口的调用方使用 `T = null`
+ * - 其他 2xx → `{ ok: true, data: <解析后的 JSON，按 T> }`
  * - 非 2xx → `{ ok: false, failure: { status, body: <解析后的 JSON，按 E | null> } }`
  * - fetch 失败（网络不可达）→ `{ ok: false, failure: { status: 0, body: null } }`
  * - AbortError → 主动取消，按网络失败处理，不抛错
@@ -155,6 +156,9 @@ export async function requestJson<T, E = unknown>(
       // 网络不可达：fetch 在没有响应的情况下抛错。
       return { ok: false, failure: { status: 0, body: null } };
     }
+
+    // 删除接口用 204 表达成功，按 HTTP 契约没有响应体，不能把 JSON 解析失败当作删除失败。
+    if (res.status === 204) return { ok: true, data: null as T };
 
     // 尝试把响应体解析成 JSON。
     let body: unknown;

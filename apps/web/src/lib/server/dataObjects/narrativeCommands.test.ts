@@ -23,6 +23,7 @@ import {
   replaceCharacterBios,
   replaceEpisodeOutlines,
   replaceWorldbuilding,
+  saveAuthoredNovelSetup,
   updateNovel,
   upsertNovelMemory,
   upsertStoryBible,
@@ -59,6 +60,58 @@ describe("narrative commands", () => {
       value: { title: "Changed" },
     });
     expect(db.select().from(novels).where(eq(novels.projectId, "prj_1")).all()).toHaveLength(2);
+  });
+
+  it("saves project-prefilled setup once and preserves explicitly cleared values", () => {
+    const db = makeDb();
+    const first = saveAuthoredNovelSetup(db, context(), {
+      title: "Project title",
+      idea: "Project brief\nsecond line",
+      setup: { chapterTargetWords: 2000, targetChapters: 12, tone: "", extra: "keep me" },
+    });
+    expect(first).toMatchObject({ ok: true, value: { mode: "authored" } });
+
+    const cleared = saveAuthoredNovelSetup(db, context(), {
+      title: "Edited title",
+      idea: "",
+      setup: { chapterTargetWords: null, targetChapters: null, tone: "" },
+    });
+    expect(cleared).toMatchObject({
+      ok: true,
+      value: {
+        title: "Edited title",
+        idea: "",
+        setup: {
+          chapterTargetWords: null,
+          targetChapters: null,
+          tone: "",
+          extra: "keep me",
+          projectPrefillVersion: 1,
+        },
+      },
+    });
+
+    const repeated = saveAuthoredNovelSetup(db, context(), {
+      title: "Edited title",
+      idea: "",
+      setup: { chapterTargetWords: null, targetChapters: null, tone: "" },
+    });
+    expect(repeated).toMatchObject({ ok: true, reused: true });
+    expect(db.select().from(novels).where(eq(novels.projectId, "prj_1")).all()).toHaveLength(1);
+  });
+
+  it("does not replace an imported novel with an authored setup", () => {
+    const db = makeDb();
+    createNovel(db, context(), { id: "nov_import", title: "Imported", mode: "import" });
+
+    expect(
+      saveAuthoredNovelSetup(db, context(), {
+        title: "Project title",
+        idea: "Project brief",
+        setup: {},
+      }),
+    ).toMatchObject({ ok: false, code: "invalid_relation" });
+    expect(db.select().from(novels).where(eq(novels.projectId, "prj_1")).all()).toHaveLength(1);
   });
 
   it("rejects a foreign novel and cascades chapter children", () => {

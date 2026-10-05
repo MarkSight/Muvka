@@ -19,7 +19,7 @@
  *      面板都不再渲染——不可用角色的参考由各自缩略图上的 X 移除。
  * 状态集合：没有 loading 态，可用性全由投影决定。`capability` 为 null 时走通用首屏规格（模型触发器显示
  * `t.generationComposerModelEmpty`，profile 到达后按能力过滤）；`submitPending` 时提交按钮转 `aria-disabled`；
- * `submitError` 为 `failed` / `idempotency` 时渲染 `role="alert"` 行内提示；草稿问题或冲突非空时提交
+ * `submitError` 为 `failed` / `idempotency` / `workflow_missing` 时渲染 `role="alert"` 行内提示；草稿问题或冲突非空时提交
  * 不可用，但按钮仍可聚焦、可朗读（D-010）。
  * 响应式：组件自身不带断点；`creationHome.css` 的 768/1024/1440 与 <768 断点只调整外层 shell（栏位、
  * 内边距、抽屉），输入卡结构一致，工具条在可用宽度不足时换行。
@@ -125,8 +125,11 @@ export interface GenerationComposerProps {
   remoteConflicts?: GenerationCapabilityConflict[];
   /** 父级的提交进行中——提交按钮显示为不可用。 */
   submitPending?: boolean;
-  /** 父级的提交结果（除字段冲突外）：`failed` 通用失败、`idempotency` 幂等键冲突。 */
-  submitError?: "failed" | "idempotency" | null;
+  /**
+   * 父级的提交结果（除字段冲突外）：`failed` 通用失败、`idempotency` 幂等键冲突、
+   * `workflow_missing` 所选模型钉住的 ComfyUI workflow 已不存在。
+   */
+  submitError?: "failed" | "idempotency" | "workflow_missing" | null;
   /** 防抖后的远端校验请求；真正的 fetch 在父级。 */
   onValidateRequest?: (recipe: GenerationRecipe) => void;
   /** 父级执行提交；第二个参数是客户端请求 id（C-005 幂等键）。 */
@@ -1530,6 +1533,15 @@ export function GenerationComposer(props: GenerationComposerProps) {
           data-submit-error="failed"
         >
           {t.generationComposerSubmitFailed}
+        </p>
+      )}
+      {props.submitError === "workflow_missing" && (
+        <p
+          className="generation-composer-submit-error field-error"
+          role="alert"
+          data-submit-error="workflow_missing"
+        >
+          {t.generationComposerWorkflowMissing}
         </p>
       )}
       {props.submitError === "idempotency" && (

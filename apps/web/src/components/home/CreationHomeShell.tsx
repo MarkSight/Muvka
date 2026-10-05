@@ -345,8 +345,13 @@ export function CreationHomeShell({
       intents.clear();
     };
   }, []);
-  /** 提交失败分类；null = 没有失败，`idempotency` 表示这次提交被判为重复。 */
-  const [submitError, setSubmitError] = useState<"failed" | "idempotency" | null>(null);
+  /**
+   * 提交失败分类；null = 没有失败，`idempotency` 表示这次提交被判为重复，
+   * `workflow_missing` 表示所选模型钉住的 ComfyUI workflow 已不存在（要重登记或重选模型）。
+   */
+  const [submitError, setSubmitError] = useState<
+    "failed" | "idempotency" | "workflow_missing" | null
+  >(null);
 
   // ── 资产选择器 / 检查器状态（T-E06-F06-036 / T-E06-F08-038）─────────────────
   /** 选择器当前标签；项目标签要等目标项目选定后才开始取数（见 `canFetchAssets`）。 */
@@ -974,7 +979,7 @@ export function CreationHomeShell({
    * 冻结这次请求，然后原地切到时间线——不跳页。
    *
    * 失败只分类不抛：能力冲突进 `submitConflicts`（在字段旁显示），幂等冲突记 `idempotency`，
-   * 其余记 `failed`。
+   * workflow 绑定丢失记 `workflow_missing`（专属文案），其余记 `failed`。
    */
   const submitDraft = useCallback(
     async (recipe: GenerationRecipe, requestId: string) => {
@@ -1029,6 +1034,8 @@ export function CreationHomeShell({
             setSubmitConflicts(outcome.failure.conflicts);
           } else if (outcome.failure.kind === "idempotency_conflict") {
             setSubmitError("idempotency");
+          } else if (outcome.failure.kind === "workflow_missing") {
+            setSubmitError("workflow_missing");
           } else {
             setSubmitError("failed");
           }

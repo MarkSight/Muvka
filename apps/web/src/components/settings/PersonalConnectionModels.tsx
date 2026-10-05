@@ -322,15 +322,13 @@ export function PersonalConnectionModels({
   };
 
   return (
-    <div className="space-y-2">
+    <div className="connection-personal-models space-y-3">
       {/* 模型列表标题，新增动作放右侧——列表是这段的主体，新增是它唯一明显的手势。 */}
       <div className="flex items-center justify-between">
-        <h4 className="text-11 font-medium uppercase tracking-wide text-zinc-500">
-          {t.connectionsModelsTitle}
-        </h4>
+        <h4 className="text-sm font-semibold text-fg">{t.connectionsModelsTitle}</h4>
         <button
           type="button"
-          className="btn-ghost btn-xs"
+          className="btn-ghost btn-sm"
           aria-expanded={adding}
           onClick={() => {
             setError(null);
@@ -458,13 +456,13 @@ export function PersonalConnectionModels({
               );
               const test = tests[model.modelName];
               return (
-                <li key={model.modelName} className="bg-surface/40 px-2.5 py-2">
-                  <div className="flex items-center gap-2">
+                <li key={model.modelName} className="connection-personal-row bg-panel px-4 py-3">
+                  <div className="flex min-w-0 flex-wrap items-center gap-3">
                     {/* 行上只显示声明的模型 id——正是端点期望的那个字符串，不加任何后缀。 */}
-                    <span className="min-w-0 flex-1 truncate text-sm text-zinc-100">
+                    <span className="min-w-0 flex-1 break-words text-sm font-medium text-fg">
                       {model.modelName}
                     </span>
-                    <span className="flex shrink-0 items-center gap-0.5">
+                    <span className="connection-model-tools flex shrink-0 items-center gap-1">
                       <button
                         type="button"
                         className="btn-ghost h-7 w-7 p-0"

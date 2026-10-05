@@ -27,6 +27,35 @@ function makeDb() {
 const context = { actor: "user" as const, source: "api" as const, operationId: "op" };
 
 describe("project commands", () => {
+  it("regression: 新建项目保存小说回填来源及视频参数（2026-10-05-novel-project-prefill）", () => {
+    const db = makeDb();
+    const result = createProject(db, context, {
+      id: "p_settings",
+      userId: "u1",
+      name: "山海录",
+      intro: "第一行\n第二行",
+      projectType: "comic_drama",
+      genre: "fantasy",
+      artStyle: "2d_chinese_guofeng",
+      episodeCount: 60,
+      episodeDurationSec: 90,
+      videoRatio: "9:16",
+      imageQuality: "1080p",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(db.select().from(projects).where(eq(projects.id, "p_settings")).get()).toMatchObject({
+      name: "山海录",
+      intro: "第一行\n第二行",
+      genre: "fantasy",
+      artStyle: "2d_chinese_guofeng",
+      episodeCount: 60,
+      episodeDurationSec: 90,
+      videoRatio: "9:16",
+      imageQuality: "1080p",
+    });
+  });
+
   it("atomically creates the project and fixed planning workspaces", () => {
     const db = makeDb();
     const result = createProject(db, context, {

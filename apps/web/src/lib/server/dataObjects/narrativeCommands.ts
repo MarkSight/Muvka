@@ -27,7 +27,13 @@ import {
   storyBible,
   worldbuilding,
 } from "@markartland/db";
-import { newId, now, projectChange } from "@markartland/shared";
+import {
+  NOVEL_PROJECT_PREFILL_VERSION,
+  newId,
+  now,
+  projectChange,
+  type NovelSetup,
+} from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   type ChapterEventWriteInput,
@@ -248,6 +254,53 @@ export function updateNovel(
   const value = ownedNovel(db, projectId, novelId);
   if (!value) return domainFailure("operation_failed", "Novel disappeared after update");
   return domainSuccess(value, [projectChange("novels", { projectId, objectId: novelId })]);
+}
+
+/**
+ * 保存原创小说设定：同一事务内按项目更新现有原创小说或创建草稿，保证重复提交不会新增小说。
+ * 保留调用方未提交的 setup 扩展字段，并写入项目 seed 版本，之后空值也按用户值处理。
+ */
+export function saveAuthoredNovelSetup(
+  db: MarkArtLandDb,
+  context: OperationContext,
+  input: {
+    title: string;
+    idea: string;
+    setup: Omit<NovelSetup, "projectPrefillVersion">;
+  },
+) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+
+  return db.transaction((tx) => {
+    const current = tx.select().from(novels).where(eq(novels.projectId, projectId)).get();
+    if (current && current.mode !== "authored")
+      return domainFailure("invalid_relation", "Project already has an imported novel");
+
+    const setup = {
+      ...(current?.setup ?? {}),
+      ...input.setup,
+      projectPrefillVersion: NOVEL_PROJECT_PREFILL_VERSION,
+    };
+    if (current) {
+      if (
+        current.title === input.title &&
+        current.idea === input.idea &&
+        JSON.stringify(current.setup) === JSON.stringify(setup)
+      )
+        return domainSuccess(current, [], { reused: true });
+      return updateNovel(tx, context, current.id, { title: input.title, idea: input.idea, setup });
+    }
+
+    return createNovel(tx, context, {
+      id: newId("nvl"),
+      title: input.title,
+      idea: input.idea,
+      mode: "authored",
+      setup,
+      status: "draft",
+    });
+  });
 }
 
 /**

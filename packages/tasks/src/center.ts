@@ -380,7 +380,14 @@ export class TaskCenter {
     if (!task || task.state === "succeeded" || task.state === "cancelled") return;
     this.db
       .update(tasks)
-      .set({ state: "cancelled", endTime: now(), workerOwner: null, workerHeartbeatAt: null })
+      // failureReason 在取消时只可能是自动重排留下的旧尝试原因，随终态清掉。
+      .set({
+        state: "cancelled",
+        endTime: now(),
+        failureReason: null,
+        workerOwner: null,
+        workerHeartbeatAt: null,
+      })
       .where(eq(tasks.id, id))
       .run();
     const updated = this.get(id);
@@ -472,7 +479,13 @@ export class TaskCenter {
     for (const task of stale) {
       const updated = this.db
         .update(tasks)
-        .set({ state: "cancelled", endTime: now(), workerOwner: null, workerHeartbeatAt: null })
+        .set({
+          state: "cancelled",
+          endTime: now(),
+          failureReason: null,
+          workerOwner: null,
+          workerHeartbeatAt: null,
+        })
         // 读完之后可能有别的 worker 续租或抢占这一行，
         // 因此只回收与刚才观察到的一模一样的租约。
         .where(
@@ -718,9 +731,17 @@ export class TaskCenter {
         this.markCancelled(task.id);
       } else if (this.get(task.id)?.state === "running") {
         // worker 可能自己把任务取消或置失败了；只有行还在 running 才记成功。
+        // failureReason 一并清掉：它可能是上次失败自动重排时留下的，
+        // 留到成功行上会让前端在「已完成」下面渲染「任务失败」。
         this.db
           .update(tasks)
-          .set({ state: "succeeded", endTime: now(), workerOwner: null, workerHeartbeatAt: null })
+          .set({
+            state: "succeeded",
+            endTime: now(),
+            failureReason: null,
+            workerOwner: null,
+            workerHeartbeatAt: null,
+          })
           .where(and(eq(tasks.id, task.id), eq(tasks.workerOwner, this.workerOwner)))
           .run();
         const succeeded = this.get(task.id);
@@ -777,7 +798,13 @@ export class TaskCenter {
     if (!current || current.state === "succeeded") return;
     this.db
       .update(tasks)
-      .set({ state: "cancelled", endTime: now(), workerOwner: null, workerHeartbeatAt: null })
+      .set({
+        state: "cancelled",
+        endTime: now(),
+        failureReason: null,
+        workerOwner: null,
+        workerHeartbeatAt: null,
+      })
       .where(and(eq(tasks.id, id), eq(tasks.workerOwner, this.workerOwner)))
       .run();
     const updated = this.get(id);

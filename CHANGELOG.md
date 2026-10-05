@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-10-06
+
+### Fixed
+
+- 修复主界面图片生成被拒后 `eu is not iterable` 导致页面崩溃的问题；正确解释当前模型的字段冲突，无字段冲突时显示提交失败并保留草稿。（[复盘](docs/fixlog/2026-10-06-generation-conflict-crash.md)）
+- 修复图片/视频派发在长文本任务（章节写作）运行期间必然 `local_endpoint_lease_timeout` 的问题：ComfyUI 派发对本地端点租约的等待从 60 秒放宽到 15 分钟，与文本端点互斥排队而不是直接失败。
+
+## 2026-10-05
+
+### Improved
+
+- API 连接设置拓宽为工作台，文本、图像、视频与语音统一分类导航、供应商卡片、凭证分区及独立模型列表；深浅主题与窄屏布局同步调整。（[设计](docs/designs/2026-10-05-model-connections-ui.md)）
+
+### Fixed
+
+- 修复设置页内置 OpenAI 兼容连接（LM Studio 等）对「拉取模型」发现的模型点「设为默认」必然报 `model_not_available` 的问题；保存校验与目录、生成链统一为 in-service 口径，逐模型开关停用的名字仍会被拒绝。（[复盘](docs/fixlog/2026-10-05-model-default-discovered-models.md)）
+- 修复生成设置里 ComfyUI 图像三个清晰度档位下方重复显示同一句「768P 生成 + 超分」实现细节的问题；档位下不再渲染该说明，视频档位说明保留。（反馈）
+- 修复自定义模型连接删除成功后误报「存在引用」且卡片未刷新；实际引用提供处理链接，其他删除错误显示重试提示。（[复盘](docs/fixlog/2026-10-05-personal-model-delete.md)）
+- 修复任务自动重试成功或取消后仍显示上次失败原因的问题；终态一律清空失败原因，存量数据启动时收敛。（[复盘](docs/fixlog/2026-10-05-task-failure-reason-residue.md)）
+- 修复小说原创设定未从项目资料初始化及保存后不持久化的问题；项目标题、介绍按 projectId 回填，空值保存后保持不变。（[复盘](docs/fixlog/2026-10-05-novel-project-prefill.md)）
+
+### Changed
+
+- 新增 RTX 6000D studio Qwen 文本模型、ComfyUI 8191 图片/视频模型与 Qwen3-TTS endpoint 默认值；H3 BasicGuider 提示词改为只描述画面内主体、动作与单一运镜。（[设计](docs/designs/2026-10-05-studio供应商切换.md)）
+- 创建页接入 studio ComfyUI 工作流：Qwen-Image 2.1 文生图/单参考与 MiniMax H3 文生视频/图生视频/首尾帧/口型配音，默认图片与视频切到 studio t2i / i2v；口型模板的配音音轨经 `MiniMaxH3AddGuide.audio` 边槽注入，未提供音轨时删边防泄漏模板样音。旧 Config A 工作流保留供已冻结任务重试。（[设计](docs/designs/2026-10-05-studio供应商切换.md)）
+
 ## 2026-10-04
 
 ### Added

@@ -343,6 +343,91 @@ describe("personal default model resolution (D-004)", () => {
       }),
     ).toThrow(/unknown_provider/);
   });
+
+  // 内置 openai 兼容连接（LM Studio 等）的「模型」面板列出的是远端发现的名字（remote 条目
+  // 不进定义的静态 models），设为默认必须放行，否则设置页必然 400 model_not_available。
+  it("accepts a remote-discovered model that the static definition does not declare", () => {
+    const db = makeDb();
+    db.insert(providerConfigs)
+      .values({
+        id: "pcf_a_lmstudio",
+        providerId: "lmstudio",
+        userId: "usr_a",
+        enabled: true,
+        inputValues: { baseUrl: "http://127.0.0.1:1234/v1" },
+        // 空 = 全部启用：发现的模型不在白名单里也照常放行。
+        enabledModels: [],
+      })
+      .run();
+
+    expect(() =>
+      setPersonalModelDefault(db, "usr_a", {
+        kind: "text",
+        providerId: "lmstudio",
+        modelName: "Qwen3-8-27B-FP8",
+        scope: "user",
+      }),
+    ).not.toThrow();
+    expect(ownerDefaultModelSource(db, "usr_a", "text")?.ref).toBe("lmstudio::Qwen3-8-27B-FP8");
+    expect(defaultModelRefForKind(db, "prj_a", "text")).toBe("lmstudio::Qwen3-8-27B-FP8");
+  });
+
+  it("rejects an undeclared model that the per-model whitelist has disabled", () => {
+    const db = makeDb();
+    db.insert(providerConfigs)
+      .values({
+        id: "pcf_a_lmstudio_wl",
+        providerId: "lmstudio",
+        userId: "usr_a",
+        enabled: true,
+        inputValues: { baseUrl: "http://127.0.0.1:1234/v1" },
+        enabledModels: ["local-model"],
+      })
+      .run();
+
+    // 白名单非空且不含这个名字——目录会把它藏起来，默认也不该绕过逐模型开关。
+    expect(() =>
+      setPersonalModelDefault(db, "usr_a", {
+        kind: "text",
+        providerId: "lmstudio",
+        modelName: "Qwen3-8-27B-FP8",
+        scope: "user",
+      }),
+    ).toThrow(/model_not_available/);
+    // 已声明的名字不受白名单影响（既有口径）。
+    expect(() =>
+      setPersonalModelDefault(db, "usr_a", {
+        kind: "text",
+        providerId: "lmstudio",
+        modelName: "local-model",
+        scope: "user",
+      }),
+    ).not.toThrow();
+  });
+
+  it("rejects an undeclared model on a connection whose transport has no discovery", () => {
+    const db = makeDb();
+    db.insert(providerConfigs)
+      .values({
+        id: "pcf_a_comfyui",
+        providerId: "comfyui",
+        userId: "usr_a",
+        enabled: true,
+        inputValues: { baseUrl: "http://127.0.0.1:8191" },
+        enabledModels: [],
+      })
+      .run();
+
+    // ComfyUI 这类非 openai 兼容传输的面板清单只含静态声明；未声明的名字不能成为默认。
+    expect(() =>
+      setPersonalModelDefault(db, "usr_a", {
+        kind: "image",
+        providerId: "comfyui",
+        modelName: "some-workflow-not-declared",
+        scope: "user",
+      }),
+    ).toThrow(/model_not_available/);
+  });
 });
 
 function eqProvider(id: string) {

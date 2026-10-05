@@ -1,4 +1,5 @@
 import type { CreationModelCatalogResponse } from "@/lib/creationModelCatalog";
+import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 
 /**
@@ -8,13 +9,17 @@ import { describe, expect, it, vi } from "vitest";
  * 自己的连接层级判定；推荐默认值对其 profile 的每一种 mode 都合法。
  * fixture：给 `usr_1` 建了启用的 comfyui 与 hailuo-minimax 连接（本地族 + 云端视频族各一），
  * 于是 `usr_1` 这两族 connected、其余 unavailable，`usr_2` 全为 unavailable，一次覆盖各分支。
+ * 本地 profile 钉住了 workflow id（D-004），所以还要把每条钉住的行登记进 `comfy_api_files`
+ * （20261005 起，行缺失的 profile 在目录里降为 unavailable——见「钉绑 workflow 行删除」用例）。
  */
 
 const mocks = vi.hoisted(() => ({ currentUserId: vi.fn() }));
 vi.mock("@/lib/server/auth", () => ({ currentUserId: mocks.currentUserId }));
 
 // route 必须动态载入：mock 工厂闭包引用了下一行的 `db`，静态 import 会在 `db` 初始化前求值它。
-const { createDb, runMigrations, providerConfigs, users } = await import("@markartland/db");
+const { createDb, runMigrations, comfyApiFiles, providerConfigs, users } = await import(
+  "@markartland/db"
+);
 const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));
 
@@ -22,6 +27,7 @@ const { GET } = await import("./route");
 const { CREATION_GENERATION_PROFILE_REGISTRY } = await import(
   "@/lib/server/creationGenerationRegistry"
 );
+const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@markartland/providers");
 
 runMigrations(db);
 db.insert(users)
@@ -29,6 +35,29 @@ db.insert(users)
     { id: "usr_1", name: "creator", passwordHash: "test-only", createdAt: 1 },
     { id: "usr_2", name: "other", passwordHash: "test-only", createdAt: 2 },
   ])
+  .run();
+// 每条本地 profile 钉住的 workflow id 都有对应行（占位 JSON 即可，目录只查存在性）。
+db.insert(comfyApiFiles)
+  .values(
+    (
+      [
+        ["image", COMFYUI_LOCAL_WORKFLOW_IDS.image],
+        ["video", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAI2v],
+        ["video", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAT2v],
+        ["video", COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigARef2va],
+      ] as const
+    ).map(([kind, id], index) => ({
+      id,
+      name: `flow-${index}`,
+      kind,
+      json: JSON.stringify({
+        "1": { class_type: "CLIPTextEncode", inputs: { text: "prompt" } },
+        "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } },
+      }),
+      status: "ready",
+      createdAt: index + 1,
+    })),
+  )
   .run();
 db.insert(providerConfigs)
   .values([
@@ -219,5 +248,42 @@ describe("GET /api/generations/catalog", () => {
         }
       }
     }
+  });
+
+  // 20261005 回归：提交在钉绑 workflow 行缺失时必被 `workflow_missing` 拒掉
+  // （`freezeWorkflowBinding`，D-004），所以目录不能把这样的 profile 摆成 connected。
+  // 复现的是真实故障链：库里没有 workflow 行、comfyui 连接仍启用 → composer 照常提供
+  // 「ComfyUI 图像」→ 提交失败只剩一句笼统的「提交失败」。
+  it("downgrades profiles whose pinned workflow row is gone to unavailable", async () => {
+    // 删掉图片 workflow 行：只有 comfyui-image-local 族受影响，其余本地族照旧 connected。
+    db.delete(comfyApiFiles).where(eq(comfyApiFiles.id, COMFYUI_LOCAL_WORKFLOW_IDS.image)).run();
+
+    const { body } = await catalogFor("usr_1");
+    const image = body.models.filter((entry) => entry.familyId === "comfyui-image-local");
+    expect(image.length).toBeGreaterThan(0);
+    expect(image.every((entry) => entry.availability === "unavailable")).toBe(true);
+    expect(
+      body.models
+        .filter((entry) => entry.familyId === "minimax-h3-local")
+        .every((entry) => entry.availability === "connected"),
+    ).toBe(true);
+
+    // 行恢复后目录立即回到 connected——目录是每次请求现算的，不需要重启或失效。
+    db.insert(comfyApiFiles)
+      .values({
+        id: COMFYUI_LOCAL_WORKFLOW_IDS.image,
+        name: "flow-image",
+        kind: "image",
+        json: JSON.stringify({ "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } } }),
+        status: "ready",
+        createdAt: 99,
+      })
+      .run();
+    const restored = await catalogFor("usr_1");
+    expect(
+      restored.body.models
+        .filter((entry) => entry.familyId === "comfyui-image-local")
+        .every((entry) => entry.availability === "connected"),
+    ).toBe(true);
   });
 });

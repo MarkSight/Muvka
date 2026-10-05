@@ -1,6 +1,24 @@
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
-import { providerForModelRef } from "./connectionStatus";
+import { probeLocalDependencies, providerForModelRef } from "./connectionStatus";
+
+describe("probeLocalDependencies", () => {
+  it("uses the production studio gateway as the ComfyUI default", async () => {
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      urls.push(String(input));
+      return new Response(null, { status: 200 });
+    };
+    const result = await probeLocalDependencies({
+      lmstudioBaseUrl: "http://lmstudio.test/v1",
+      fetchImpl,
+      runCommand: async () => undefined,
+    });
+
+    expect(result.comfyui).toEqual({ ok: true });
+    expect(urls).toContain("http://192.0.2.10:8191/system_stats");
+  });
+});
 
 const defs: ProviderDef[] = [
   provider("remote", "Remote", "remote-model"),

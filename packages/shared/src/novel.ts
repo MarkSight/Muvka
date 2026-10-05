@@ -5,6 +5,13 @@ import { GenerationState } from "./enums.js";
 /** 未提供标题时持久化的哨兵值；客户端通过 i18n 展示本地化标题。 */
 export const UNTITLED_NOVEL = "__untitled_novel__";
 
+/** 标记小说设定已完成项目资料初始化；此后的空值属于用户保存值。 */
+export const NOVEL_PROJECT_PREFILL_VERSION = 1;
+/** 小说设定未提供时使用的每章目标字数。 */
+export const DEFAULT_NOVEL_CHAPTER_TARGET_WORDS = 2000;
+/** 小说设定未提供时使用的目标章节数；与项目总集数独立。 */
+export const DEFAULT_NOVEL_TARGET_CHAPTERS = 12;
+
 /** 小说项目及其导入来源、创作设定与生命周期状态。 */
 export const NovelSchema = z.object({
   id: z.string(),
@@ -25,10 +32,11 @@ export type Novel = z.infer<typeof NovelSchema>;
 /** 小说生成设定；目标章节数与字数仅在用户配置时存在。 */
 export const NovelSetupSchema = z
   .object({
-    chapterTargetWords: z.number().int().positive().optional(),
-    targetChapters: z.number().int().positive().optional(),
+    chapterTargetWords: z.number().int().positive().nullable().optional(),
+    targetChapters: z.number().int().positive().nullable().optional(),
     tone: z.string().optional(),
     extra: z.string().optional(),
+    projectPrefillVersion: z.literal(NOVEL_PROJECT_PREFILL_VERSION).optional(),
   })
   .default({});
 /** 可选约束字数、章节数、语气及额外写作要求的生成设定。 */

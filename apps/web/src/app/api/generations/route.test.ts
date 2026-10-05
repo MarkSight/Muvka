@@ -1,6 +1,7 @@
+import { submitGeneration } from "@/lib/client/creationHomeClient";
 import { expectInvalidInputDto } from "@/lib/server/invalidInputDto";
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * `/api/generations` 的提交契约测试（任务 T-E05-F03-028，契约 C-005，设计来源 D-002/D-024）。
@@ -183,7 +184,89 @@ beforeEach(() => {
   db.delete(creationScopes).run();
 });
 
+afterEach(() => vi.unstubAllGlobals());
+
 describe("POST /api/generations", () => {
+  it("regression: 图片连接不可用拒绝有反馈且正常连接仍能提交（2026-10-06）", async () => {
+    const { COMFYUI_IMAGE_GENERATION_PROFILE } = await import("@markartland/providers");
+    const recipe = {
+      modality: "image" as const,
+      mode: "text" as const,
+      prompt: { text: "月光下的城堡" },
+      inputs: [],
+      output: { image: { count: 1, aspect: "16:9", resolution: "1.5K", format: "png" as const } },
+      controls: { promptEnhancement: false },
+      selection: {
+        policy: "pinned" as const,
+        providerId: "comfyui",
+        modelName: COMFYUI_IMAGE_GENERATION_PROFILE.modelName,
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) => POST(new Request(GENERATIONS_URL, init))),
+    );
+    const input = { threadId: createPrivateThread(), requestId: "req-image-availability", recipe };
+    db.update(providerConfigs)
+      .set({ enabled: false })
+      .where(eq(providerConfigs.id, "pcf_test_comfyui"))
+      .run();
+    try {
+      expect(await submitGeneration(input)).toEqual({
+        ok: false,
+        failure: { kind: "request_failed", status: 422 },
+      });
+      expect(taskRows()).toHaveLength(0);
+      expect(requestRows()).toHaveLength(0);
+    } finally {
+      db.update(providerConfigs)
+        .set({ enabled: true })
+        .where(eq(providerConfigs.id, "pcf_test_comfyui"))
+        .run();
+    }
+    const result = await submitGeneration(input);
+    expect(result).toMatchObject({ ok: true, data: { threadId: input.threadId, reused: false } });
+    expect(taskRows()).toHaveLength(1);
+    expect(requestRows()).toHaveLength(1);
+  });
+
+  // route → 真实requestJson → 客户端；复盘：docs/fixlog/2026-10-06-generation-conflict-crash.md。
+  it("regression: 真实图片422响应必须转为首页可渲染的字段冲突（2026-10-06）", async () => {
+    const { COMFYUI_IMAGE_GENERATION_PROFILE } = await import("@markartland/providers");
+    const recipe = {
+      modality: "image" as const,
+      mode: "text" as const,
+      prompt: { text: "月光下的城堡" },
+      inputs: [],
+      output: {
+        image: { count: 1, aspect: "16:9", resolution: "unsupported", format: "png" as const },
+      },
+      controls: { promptEnhancement: false },
+      selection: {
+        policy: "pinned" as const,
+        providerId: "comfyui",
+        modelName: COMFYUI_IMAGE_GENERATION_PROFILE.modelName,
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) => POST(new Request(GENERATIONS_URL, init))),
+    );
+    const outcome = await submitGeneration({
+      threadId: createPrivateThread(),
+      requestId: "req-image-rejection",
+      recipe,
+    });
+    expect(outcome).toMatchObject({
+      ok: false,
+      failure: { kind: "capability_conflict", conflicts: [{ code: "resolution_unsupported" }] },
+    });
+    if (outcome.ok || outcome.failure.kind !== "capability_conflict")
+      throw new Error("wrong branch");
+    expect([...outcome.failure.conflicts]).toHaveLength(1);
+    expect(taskRows()).toHaveLength(0);
+    expect(requestRows()).toHaveLength(0);
+  });
   it("freezes a private submission and enqueues exactly one task with the private scope projection", async () => {
     const threadId = createPrivateThread();
     const scope = resolveCreationScope(db, "usr_1", { kind: "private" });

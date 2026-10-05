@@ -516,6 +516,30 @@ function operationForRecipe(recipe: GenerationRecipe): string {
 const COMFY_MODEL_WORKFLOW_RE = /^(comfyui-[a-z0-9-]+):(.+)$/;
 
 /**
+ * comfy 模型名里钉住的 workflow id；非 comfy 画像或没有钉 id 时返回 null。
+ *
+ * 目录、预检与提交冻结共用这一个解析（同一个绑定格式），别处不要再写正则。
+ */
+export function pinnedComfyWorkflowId(modelName: string): string | null {
+  const parsed = COMFY_MODEL_WORKFLOW_RE.exec(modelName);
+  if (!parsed || !parsed[2]) return null;
+  return parsed[2];
+}
+
+/** 模型名钉住的 workflow 行现在是否还在库里；无绑定的画像恒为 true。 */
+export function comfyWorkflowRowExists(db: MarkArtLandDb, modelName: string): boolean {
+  const workflowId = pinnedComfyWorkflowId(modelName);
+  if (!workflowId) return true;
+  return Boolean(
+    db
+      .select({ id: comfyApiFiles.id })
+      .from(comfyApiFiles)
+      .where(eq(comfyApiFiles.id, workflowId))
+      .get(),
+  );
+}
+
+/**
  * 解析 comfy 画像绑定的 workflow，并对内容取 hash 写进冻结的 wireSummary；非 comfy 画像不绑定。
  *
  * 模型名里钉了 workflow id 但仓库里没有这一行时返回 `workflow_missing`——调用方让用户重选，
@@ -527,9 +551,7 @@ function freezeWorkflowBinding(
 ):
   | { ok: true; workflowId: string | null; workflowHash: string | null }
   | { ok: false; kind: "workflow_missing"; modelName: string } {
-  const parsed = COMFY_MODEL_WORKFLOW_RE.exec(chosenModelName);
-  if (!parsed) return { ok: true, workflowId: null, workflowHash: null };
-  const workflowId = parsed[2];
+  const workflowId = pinnedComfyWorkflowId(chosenModelName);
   if (!workflowId) return { ok: true, workflowId: null, workflowHash: null };
   const row = db
     .select({ json: comfyApiFiles.json })

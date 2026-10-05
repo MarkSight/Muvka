@@ -6,7 +6,8 @@
  *   2. `ensureLegacyBaselineTables` 幂等重放 baseline 中缺失的建表与索引语句；
  *   3. `migrate()` 执行 `drizzle/**` 下的 SQL 迁移；
  *   4. 其余 `ensure*` 钩子按功能补列、建表与回填。
- * 所有钩子幂等且只增结构，不改写既有行；中断后重跑安全。
+ * 所有钩子幂等；除 `clearStaleTaskFailureReasons`（只清终态任务行残留的失败原因，不改其他列）
+ * 外只增结构、不改写既有行；中断后重跑安全。
  * 结构真相在 `schema.ts`，`drizzle/**` 是冻结的生成物（零注释、不手改）。
  */
 import { createHash } from "node:crypto";
@@ -53,6 +54,25 @@ export function ensureTaskExecutionLeaseSchema(db: MarkArtLandDb): void {
 }
 
 /**
+ * 清掉终态任务行残留的 `failure_reason`（docs/fixlog/2026-10-05-task-failure-reason-residue.md）。
+ *
+ * 自动重试会把上次失败的原因写在行上供排队期展示；旧写入侧在任务随后成功/取消时不清它，
+ * 前端按「failure_reason 非空就渲染失败详情」在已完成/已取消卡片下显示「任务失败」。
+ * 写入侧已由任务中心修复（终态迁移一律清空），这里收敛存量行：只把 succeeded/cancelled
+ * 行的 `failure_reason` 置 NULL，failed 与 pending（重试提示）的原因保留，其余列一概不动。
+ * 幂等：清过之后 WHERE 条件不再命中。表或列缺失的旧库直接跳过——兼容钩子不能把
+ * 本来可用的库弄失败（与 `ensureTaskExecutionLeaseSchema` 的空表约定一致）。
+ */
+export function clearStaleTaskFailureReasons(db: MarkArtLandDb): void {
+  if (!columnExists(db, "tasks", "failure_reason")) return;
+  db.$client
+    .prepare(
+      "UPDATE tasks SET failure_reason = NULL WHERE failure_reason IS NOT NULL AND state IN ('succeeded', 'cancelled')",
+    )
+    .run();
+}
+
+/**
  * 应用打包的 SQL 迁移并在其后补齐兼容结构；每次启动都可调用。
  *
  * `migrationsFolder` 省略时用包内的 `drizzle` 目录（`dist` 同级）。已应用的迁移由 drizzle
@@ -88,6 +108,7 @@ export function runMigrations(db: MarkArtLandDb, migrationsFolder?: string) {
   ensureCommerceSchema(db);
   ensureAgentMemorySchema(db);
   ensureTaskExecutionLeaseSchema(db);
+  clearStaleTaskFailureReasons(db);
   ensurePerformanceIndexes(db);
   ensureRevisionReviewSchema(db);
   ensurePersonalProviderSchema(db);

@@ -1380,6 +1380,42 @@ export const COMFYUI_LOCAL_WORKFLOW_FILES = [
     name: "MiniMax H3 Config A · 多参考",
     file: "h3-configA-ref2va-api.json",
   },
+  {
+    key: "studioImageT2i",
+    kind: "image",
+    name: "Qwen-Image Studio · 文生图",
+    file: "studio_image_t2i_qwenimage21.json",
+  },
+  {
+    key: "studioImageRef1",
+    kind: "image",
+    name: "Qwen-Image Studio · 单参考",
+    file: "studio_image_ref1_qwenimage21.json",
+  },
+  {
+    key: "studioVideoT2v",
+    kind: "video",
+    name: "MiniMax H3 Studio · 文生视频",
+    file: "studio_video_t2v_h3.json",
+  },
+  {
+    key: "studioVideoI2v",
+    kind: "video",
+    name: "MiniMax H3 Studio · 图生视频",
+    file: "studio_video_i2v_h3.json",
+  },
+  {
+    key: "studioVideoFl2v",
+    kind: "video",
+    name: "MiniMax H3 Studio · 首尾帧",
+    file: "studio_video_fl2v_h3.json",
+  },
+  {
+    key: "studioVideoLipsync",
+    kind: "video",
+    name: "MiniMax H3 Studio · 口型配音",
+    file: "studio_video_lipsync_h3.json",
+  },
 ] as const;
 
 /**
@@ -1392,6 +1428,12 @@ export const COMFYUI_LOCAL_WORKFLOW_IDS = {
   h3ConfigAT2v: "cwf_9dd4d011930123fe",
   h3ConfigAI2v: "cwf_ac71479c7b68ba6c",
   h3ConfigARef2va: "cwf_bedf35b0276603a7",
+  studioImageT2i: "cwf_31b95b90196be00e",
+  studioImageRef1: "cwf_c6dd00b1e94257a0",
+  studioVideoT2v: "cwf_e4eb49ece97c0b8d",
+  studioVideoI2v: "cwf_c14692cde5f9b063",
+  studioVideoFl2v: "cwf_9b70edcdcf76583a",
+  studioVideoLipsync: "cwf_b41553acb0ccaf17",
 } as const;
 
 /**
@@ -1552,6 +1594,203 @@ export const COMFYUI_H3_CONFIG_A_REF2VA_GENERATION_PROFILE: GenerationCapability
     ],
   });
 
+// ── studio ComfyUI（2026-10-05 RTX 6000D studio 布局）创建页生成 profile ──────
+//
+// 图片 = Qwen-Image 2.1（t2i 带 CLIP 负向、ref1 单参考图锁身份）；视频 = MiniMax H3
+// studio 模型链（fused refdelta turbo8 基座，BasicGuider + SigmaShift，无负向提示词）。
+// 模板 provenance 见 packages/providers/comfy-workflows/README.md：按 2026-10-05 服务器
+// 上已成功执行的网关图恢复，注入端会在提交时覆盖全部执行期值（提示词/种子/尺寸/时长/参考）。
+
+/** studio 图片与 Config A 图片共用同一档位梯（1.5K 起步，时长轴结构性必填但功能不用）。 */
+const COMFYUI_STUDIO_IMAGE_RESOLUTION_DURATIONS = [
+  { resolution: "1.5K", durationsSec: [1] },
+  { resolution: "2K", durationsSec: [1] },
+  { resolution: "4K", durationsSec: [1] },
+];
+
+/**
+ * Qwen-Image 2.1 studio 文生图：只有 text 模式（图上没有参考位）；负向提示词经
+ * 模板自带的 Negative CLIP 节点生效（cfg 4）。
+ */
+export const COMFYUI_STUDIO_IMAGE_T2I_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: COMFYUI_GENERATION_PROVIDER_ID,
+    modelName: `comfyui-studio-image-t2i:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i}`,
+    profileVersion: "2026-10-comfyui-studio-image-t2i",
+    modality: "image",
+    channel: COMFYUI_LOCAL_CHANNEL,
+    responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
+    modes: [
+      {
+        mode: "text",
+        endpoint: COMFYUI_LOCAL_ENDPOINT,
+        inputs: [],
+        maxMixedInputs: 0,
+        aspect: { kind: "adaptive_or_fixed", values: [...COMFYUI_IMAGE_ASPECT_RATIOS] },
+        resolutionDurations: COMFYUI_STUDIO_IMAGE_RESOLUTION_DURATIONS,
+        audioOutput: "none",
+        frameRatePolicies: ["provider_native"],
+        economyMode: false,
+      },
+    ],
+  });
+
+/**
+ * Qwen-Image 2.1 studio 单参考图：ReferenceLatent 挂在正向条件上（cfg 1）。图的分析器
+ * 没认出加性梯子（负向链没有对应 ReferenceLatent），参考位走经典 LoadImage 槽——
+ * 参考图必填（min 1），不给模式声明 text，避免 0 参考提交静默复用模板烤图。
+ */
+export const COMFYUI_STUDIO_IMAGE_REF1_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: COMFYUI_GENERATION_PROVIDER_ID,
+    modelName: `comfyui-studio-image-ref1:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageRef1}`,
+    profileVersion: "2026-10-comfyui-studio-image-ref1",
+    modality: "image",
+    channel: COMFYUI_LOCAL_CHANNEL,
+    responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
+    modes: [
+      {
+        mode: "reference",
+        endpoint: COMFYUI_LOCAL_ENDPOINT,
+        inputs: [{ role: "reference_image", min: 1, max: 1 }],
+        maxMixedInputs: 1,
+        aspect: { kind: "adaptive_or_fixed", values: [...COMFYUI_IMAGE_ASPECT_RATIOS] },
+        resolutionDurations: COMFYUI_STUDIO_IMAGE_RESOLUTION_DURATIONS,
+        audioOutput: "none",
+        frameRatePolicies: ["provider_native"],
+        economyMode: false,
+      },
+    ],
+  });
+
+/**
+ * studio H3 视频共用 Config A 的时长/分辨率/音频声明：同一个 24 fps 的 17k+5 帧网格
+ * （124–362 帧），像素面积上限 768×1344，一次渲染同出画面与同期声。
+ */
+const COMFYUI_STUDIO_VIDEO_RESOLUTION_DURATIONS = H3_CONFIG_A_RESOLUTION_DURATIONS;
+
+/** MiniMax H3 studio 文生视频（无参考输入）。 */
+export const COMFYUI_STUDIO_VIDEO_T2V_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: COMFYUI_GENERATION_PROVIDER_ID,
+    modelName: `comfyui-minimax-h3-studio-t2v:${COMFYUI_LOCAL_WORKFLOW_IDS.studioVideoT2v}`,
+    profileVersion: "2026-10-comfyui-studio-video-t2v",
+    modality: "video",
+    channel: COMFYUI_LOCAL_CHANNEL,
+    responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
+    modes: [
+      {
+        mode: "text",
+        endpoint: COMFYUI_LOCAL_ENDPOINT,
+        inputs: [],
+        maxMixedInputs: 0,
+        aspect: { kind: "adaptive_or_fixed", values: [...MINIMAX_ASPECT_RATIOS] },
+        resolutionDurations: COMFYUI_STUDIO_VIDEO_RESOLUTION_DURATIONS,
+        audioOutput: H3_CONFIG_A_AUDIO_OUTPUT,
+        frameRatePolicies: ["provider_native", "24fps"],
+        economyMode: false,
+      },
+    ],
+  });
+
+/**
+ * MiniMax H3 studio 图生视频（首帧主力）；只声明 first——图上没有尾帧位，文本草稿
+ * 走上面的专用 t2v 图。
+ */
+export const COMFYUI_STUDIO_VIDEO_I2V_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: COMFYUI_GENERATION_PROVIDER_ID,
+    modelName: `comfyui-minimax-h3-studio-i2v:${COMFYUI_LOCAL_WORKFLOW_IDS.studioVideoI2v}`,
+    profileVersion: "2026-10-comfyui-studio-video-i2v",
+    modality: "video",
+    channel: COMFYUI_LOCAL_CHANNEL,
+    responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
+    modes: [
+      {
+        mode: "first",
+        endpoint: COMFYUI_LOCAL_ENDPOINT,
+        inputs: [{ role: "first_frame", min: 1, max: 1 }],
+        maxMixedInputs: 1,
+        aspect: { kind: "adaptive_or_fixed", values: [...MINIMAX_ASPECT_RATIOS] },
+        resolutionDurations: COMFYUI_STUDIO_VIDEO_RESOLUTION_DURATIONS,
+        audioOutput: H3_CONFIG_A_AUDIO_OUTPUT,
+        frameRatePolicies: ["provider_native", "24fps"],
+        economyMode: false,
+      },
+    ],
+  });
+
+/**
+ * MiniMax H3 studio 首尾帧：first 单独可用（尾帧边由注入端删除，图优雅退化成 i2v），
+ * first_last 双帧都必填。
+ */
+export const COMFYUI_STUDIO_VIDEO_FL2V_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: COMFYUI_GENERATION_PROVIDER_ID,
+    modelName: `comfyui-minimax-h3-studio-fl2v:${COMFYUI_LOCAL_WORKFLOW_IDS.studioVideoFl2v}`,
+    profileVersion: "2026-10-comfyui-studio-video-fl2v",
+    modality: "video",
+    channel: COMFYUI_LOCAL_CHANNEL,
+    responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
+    modes: [
+      {
+        mode: "first",
+        endpoint: COMFYUI_LOCAL_ENDPOINT,
+        inputs: [{ role: "first_frame", min: 1, max: 1 }],
+        maxMixedInputs: 1,
+        aspect: { kind: "adaptive_or_fixed", values: [...MINIMAX_ASPECT_RATIOS] },
+        resolutionDurations: COMFYUI_STUDIO_VIDEO_RESOLUTION_DURATIONS,
+        audioOutput: H3_CONFIG_A_AUDIO_OUTPUT,
+        frameRatePolicies: ["provider_native", "24fps"],
+        economyMode: false,
+      },
+      {
+        mode: "first_last",
+        endpoint: COMFYUI_LOCAL_ENDPOINT,
+        inputs: [
+          { role: "first_frame", min: 1, max: 1 },
+          { role: "last_frame", min: 1, max: 1 },
+        ],
+        maxMixedInputs: 2,
+        aspect: { kind: "adaptive_or_fixed", values: [...MINIMAX_ASPECT_RATIOS] },
+        resolutionDurations: COMFYUI_STUDIO_VIDEO_RESOLUTION_DURATIONS,
+        audioOutput: H3_CONFIG_A_AUDIO_OUTPUT,
+        frameRatePolicies: ["provider_native", "24fps"],
+        economyMode: false,
+      },
+    ],
+  });
+
+/**
+ * MiniMax H3 studio 口型配音：首帧 + 驱动音轨（AddGuide 的 audio 边槽，注入端写进
+ * 模板的 LoadAudio）。音轨必填——没有音轨的口型提交没有意义。
+ */
+export const COMFYUI_STUDIO_VIDEO_LIPSYNC_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: COMFYUI_GENERATION_PROVIDER_ID,
+    modelName: `comfyui-minimax-h3-studio-lipsync:${COMFYUI_LOCAL_WORKFLOW_IDS.studioVideoLipsync}`,
+    profileVersion: "2026-10-comfyui-studio-video-lipsync",
+    modality: "video",
+    channel: COMFYUI_LOCAL_CHANNEL,
+    responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
+    modes: [
+      {
+        mode: "first",
+        endpoint: COMFYUI_LOCAL_ENDPOINT,
+        inputs: [
+          { role: "first_frame", min: 1, max: 1 },
+          { role: "reference_audio", min: 1, max: 1 },
+        ],
+        maxMixedInputs: 2,
+        aspect: { kind: "adaptive_or_fixed", values: [...MINIMAX_ASPECT_RATIOS] },
+        resolutionDurations: COMFYUI_STUDIO_VIDEO_RESOLUTION_DURATIONS,
+        audioOutput: H3_CONFIG_A_AUDIO_OUTPUT,
+        frameRatePolicies: ["provider_native", "24fps"],
+        economyMode: false,
+      },
+    ],
+  });
+
 /**
  * 本地 ComfyUI 全部生成 profile，注册给创建页 resolver 使用。
  * 契约证据：`apps/web/src/components/generation/creationCatalogModel.test.ts`（草稿合法性）、
@@ -1562,4 +1801,10 @@ export const COMFYUI_LOCAL_GENERATION_PROFILES: readonly GenerationCapabilityPro
   COMFYUI_H3_CONFIG_A_T2V_GENERATION_PROFILE,
   COMFYUI_H3_CONFIG_A_I2V_GENERATION_PROFILE,
   COMFYUI_H3_CONFIG_A_REF2VA_GENERATION_PROFILE,
+  COMFYUI_STUDIO_IMAGE_T2I_GENERATION_PROFILE,
+  COMFYUI_STUDIO_IMAGE_REF1_GENERATION_PROFILE,
+  COMFYUI_STUDIO_VIDEO_T2V_GENERATION_PROFILE,
+  COMFYUI_STUDIO_VIDEO_I2V_GENERATION_PROFILE,
+  COMFYUI_STUDIO_VIDEO_FL2V_GENERATION_PROFILE,
+  COMFYUI_STUDIO_VIDEO_LIPSYNC_GENERATION_PROFILE,
 ];

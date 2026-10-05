@@ -13,6 +13,7 @@ import type {
   GenerationRecipe,
   projectGenerationCapabilityForUi,
 } from "@markartland/shared";
+import { GenerationCapabilityConflictCodeSchema } from "@markartland/shared";
 import { requestJson } from "../api";
 import type {
   CreationModelCatalogEntry,
@@ -193,6 +194,8 @@ export type GenerationSubmitFailure =
   | { kind: "input_version"; mediaVersionId?: string }
   /** 幂等键相同但内容不同。 */
   | { kind: "idempotency_conflict" }
+  /** profile 钉住的 ComfyUI workflow 行已被删除；`modelName` 是钉住它的那个模型名。 */
+  | { kind: "workflow_missing"; modelName?: string }
   /** 其他 HTTP 失败；`status` 是响应码。 */
   | { kind: "request_failed"; status: number };
 
@@ -200,6 +203,71 @@ export type GenerationSubmitFailure =
 export type GenerationSubmitOutcome =
   | { ok: true; data: GenerationSubmitOk }
   | { ok: false; failure: GenerationSubmitFailure };
+
+/** 提交接口的 conflicts 是完整resolver对象；旧平面数组也按字段契约读取。 */
+function submissionCapabilityConflicts(
+  value: unknown,
+  recipe: GenerationRecipe,
+): GenerationCapabilityConflict[] {
+  const isFieldConflict = (item: unknown): item is GenerationCapabilityConflict => {
+    if (!item || typeof item !== "object") return false;
+    const field = item as Record<string, unknown>;
+    return (
+      GenerationCapabilityConflictCodeSchema.safeParse(field.code).success &&
+      Array.isArray(field.path) &&
+      field.path.every((part) => typeof part === "string" || typeof part === "number") &&
+      typeof field.messageKey === "string"
+    );
+  };
+  const isConflictList = (items: unknown): items is GenerationCapabilityConflict[] =>
+    Array.isArray(items) && items.every(isFieldConflict);
+  let fields: GenerationCapabilityConflict[];
+  if (Array.isArray(value)) {
+    if (!isConflictList(value)) return [];
+    fields = value;
+  } else {
+    if (!value || typeof value !== "object") return [];
+    const groups = (value as Record<string, unknown>).conflicts;
+    if (!Array.isArray(groups)) return [];
+    const isGroup = (
+      group: unknown,
+    ): group is { profileRef: string; conflicts: GenerationCapabilityConflict[] } => {
+      if (!group || typeof group !== "object") return false;
+      const entry = group as Record<string, unknown>;
+      return typeof entry.profileRef === "string" && isConflictList(entry.conflicts);
+    };
+    if (!groups.every(isGroup)) return [];
+    const selection = recipe.selection;
+    const trace = (value as Record<string, unknown>).trace;
+    // 自动选择已有能力匹配项却仍解析失败，原因在连接可用性；不能展示其他模型的字段冲突。
+    if (
+      selection.policy === "auto" &&
+      Array.isArray(trace) &&
+      trace.some((step) => step?.stage === "capability" && step?.outcome === "accepted")
+    )
+      return [];
+    const relevant =
+      selection.policy === "pinned"
+        ? groups.filter((entry) =>
+            entry.profileRef.startsWith(`${selection.providerId}:${selection.modelName}:`),
+          )
+        : groups.filter(
+            (entry) =>
+              !entry.conflicts.some(
+                (field) =>
+                  field.code === "modality_unsupported" || field.code === "mode_unsupported",
+              ),
+          );
+    fields = relevant.flatMap((entry) => entry.conflicts);
+  }
+  const seen = new Set<string>();
+  return fields.filter((field) => {
+    const key = JSON.stringify([field.code, field.path]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 /**
  * C-005：创建请求、尝试与任务；422 带回字段级冲突，其余非 2xx 按响应体的 `error` 分流成上面的失败类型。
@@ -231,16 +299,23 @@ export async function submitGeneration(input: {
   const status = result.failure.status;
   const errorBody = (result.failure.body ?? {}) as {
     error?: string;
-    conflicts?: GenerationCapabilityConflict[];
+    conflicts?: unknown;
     mediaVersionId?: string;
+    modelName?: string;
   };
 
   switch (errorBody.error) {
-    case "capability_conflict":
+    case "capability_conflict": {
+      const conflicts = submissionCapabilityConflicts(errorBody.conflicts, input.recipe);
+      // 可用性或钉选失败可能没有字段冲突；仍要让Shell给出失败反馈并保留草稿。
+      if (conflicts.length === 0) {
+        return { ok: false, failure: { kind: "request_failed", status } };
+      }
       return {
         ok: false,
-        failure: { kind: "capability_conflict", conflicts: errorBody.conflicts ?? [] },
+        failure: { kind: "capability_conflict", conflicts },
       };
+    }
     case "invalid_recipe":
       return { ok: false, failure: { kind: "invalid_recipe" } };
     case "input_version_missing":
@@ -251,6 +326,8 @@ export async function submitGeneration(input: {
       };
     case "idempotency_conflict":
       return { ok: false, failure: { kind: "idempotency_conflict" } };
+    case "workflow_missing":
+      return { ok: false, failure: { kind: "workflow_missing", modelName: errorBody.modelName } };
     default:
       return { ok: false, failure: { kind: "request_failed", status } };
   }

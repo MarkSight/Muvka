@@ -125,6 +125,57 @@ describe("POST /api/generations/validate", () => {
     expect(body.automaticAdjustments).toEqual([]);
   });
 
+  // 20261005 回归：钉选 profile 钉绑的 workflow 行被删后，提交必被 `workflow_missing` 拒掉
+  // （D-004 冻结绑定），预检要提前按冲突回答，冲突指向 `selection` 让模型 chip 描边。
+  // auto 草稿不受影响——选型归提交时的解析器，预检不替它做决定。
+  it("reports workflow_missing for a pinned draft whose comfy workflow row is gone", async () => {
+    const pinned = {
+      ...videoRecipe(),
+      selection: {
+        policy: "pinned",
+        providerId: "comfyui",
+        modelName: COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME,
+      },
+    };
+    const missing = await post({ scope: { kind: "private" }, recipe: pinned });
+    expect(missing.status).toBe(200);
+    const missingBody = (await missing.json()) as {
+      valid: boolean;
+      conflicts: { code: string; path: (string | number)[]; messageKey: string }[];
+    };
+    expect(missingBody.valid).toBe(false);
+    expect(missingBody.conflicts).toEqual([
+      {
+        code: "workflow_missing",
+        path: ["selection"],
+        messageKey: "generation.capability.workflow_missing",
+      },
+    ]);
+
+    // 行登记后同一份草稿立即回到合法——与提交路径共享 `comfyWorkflowRowExists` 的同一结论。
+    const { comfyApiFiles } = await import("@markartland/db");
+    db.insert(comfyApiFiles)
+      .values({
+        id: "cwf_9dd4d011930123fe",
+        name: "flow-t2v",
+        kind: "video",
+        json: JSON.stringify({ "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } } }),
+        status: "ready",
+        createdAt: 1,
+      })
+      .run();
+    const present = await post({ scope: { kind: "private" }, recipe: pinned });
+    expect(present.status).toBe(200);
+    expect(((await present.json()) as { valid: boolean }).valid).toBe(true);
+  });
+
+  it("ignores the workflow binding for auto drafts even when no comfy row exists", async () => {
+    // fixture 库里没有任何 comfy_api_files 行：auto 草稿照样合法，选型归提交时的解析器。
+    const response = await post({ scope: { kind: "private" }, recipe: videoRecipe() });
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { valid: boolean }).valid).toBe(true);
+  });
+
   it("aggregates field-level conflicts for a recipe no profile can run", async () => {
     const response = await post({
       scope: { kind: "private" },

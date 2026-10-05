@@ -372,6 +372,15 @@ async function pollHistory(
 }
 
 /**
+ * ComfyUI 派发对本地端点互斥租约的等待预算。文本端点（lmstudio 连接）与 ComfyUI 共用同一把
+ * 租约：换种要等 60 秒冷却，而章节写作一类的长文本调用整程持锁（实测 45–300 秒、背靠背连发），
+ * 默认 60 秒等待必然 `local_endpoint_lease_timeout`。设计文档的排队基线是 15 分钟以上
+ * （docs/designs/2026-10-05-studio供应商切换.md 的失败与恢复节），H3 首次冷加载也要约 5 分钟，
+ * 所以派发宁可排队也不失败。
+ */
+const COMFYUI_LEASE_WAIT = { timeoutMs: 15 * 60_000 };
+
+/**
  * 跑一次 ComfyUI 生成。先把意图投影到 workflow 探测到的能力上（参考图数量按 LoadImage 位数量收窄），
  * 再执行；整个过程占一条 `comfyui` 本地端点租约，同一端点同时只有一次执行。
  *
@@ -385,8 +394,10 @@ export async function runComfyJob(
   signal?: AbortSignal,
   onSubmitted?: (promptId: string) => void,
 ): Promise<string> {
-  return runWithLocalEndpointLease("comfyui", () =>
-    runComfyJobInternal(baseUrl, workflowJson, intent, signal, onSubmitted),
+  return runWithLocalEndpointLease(
+    "comfyui",
+    () => runComfyJobInternal(baseUrl, workflowJson, intent, signal, onSubmitted),
+    COMFYUI_LEASE_WAIT,
   );
 }
 
@@ -567,8 +578,10 @@ export async function pollComfyJobResult(
   promptId: string,
   signal?: AbortSignal,
 ): Promise<{ state: "running" | "succeeded" | "failed"; resultUrl?: string; error?: string }> {
-  return runWithLocalEndpointLease("comfyui", () =>
-    pollComfyJobResultInternal(baseUrl, workflowJson, promptId, signal),
+  return runWithLocalEndpointLease(
+    "comfyui",
+    () => pollComfyJobResultInternal(baseUrl, workflowJson, promptId, signal),
+    COMFYUI_LEASE_WAIT,
   );
 }
 

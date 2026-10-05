@@ -121,6 +121,8 @@ import {
   ChapterEventSchema,
   ChapterOutlineItemSchema,
   ChapterOutlineSchema,
+  DEFAULT_NOVEL_CHAPTER_TARGET_WORDS,
+  DEFAULT_NOVEL_TARGET_CHAPTERS,
   DEFAULT_RESOLUTION,
   DEFAULT_VIDEO_RATIO,
   type GenerationIntent,
@@ -1607,7 +1609,7 @@ async function runStoryBibleGeneration(
       novelPromptStyleIds(db, novel.projectId, novel.styleId),
     );
     const setup = (novel.setup ?? {}) as Record<string, unknown>;
-    const targetChapters = Number(setup.targetChapters) || 12;
+    const targetChapters = Number(setup.targetChapters) || DEFAULT_NOVEL_TARGET_CHAPTERS;
     const maxOutputTokens = storyBibleOutputTokenBudget(targetChapters);
     // 有创意的小说按创意生成；导入或没写创意的小说，用已有正文节选反推设定。
     const source = novel.idea.trim()
@@ -1747,7 +1749,10 @@ async function runChapterOutlineGeneration(
     }
   }
 
-  const requested = Number(task.payload?.count) || Number(setup.targetChapters) || 12;
+  const requested =
+    Number(task.payload?.count) ||
+    Number(setup.targetChapters) ||
+    DEFAULT_NOVEL_TARGET_CHAPTERS;
   const target = Math.max(1, Math.min(200, requested));
   const baseIndex = append ? existing.reduce((max, c) => Math.max(max, c.index + 1), 0) : 0;
 
@@ -1763,7 +1768,7 @@ async function runChapterOutlineGeneration(
     ? `\n\n已写到的章节（请在其之后继续，不要重复）：\n${chapterContextSoFar(db, task.projectId, novelId)}\n\n请从第 ${
         baseIndex + 1
       } 章开始，新增 ${target} 章的大纲。`
-    : `\n\n目标章节数：${target}，每章约 ${setup.chapterTargetWords || 2000} 字。`;
+    : `\n\n目标章节数：${target}，每章约 ${setup.chapterTargetWords || DEFAULT_NOVEL_CHAPTER_TARGET_WORDS} 字。`;
   const streamKey = generationStreamKey.outline(novelId);
   generationStream.begin(task.projectId, streamKey);
   try {
@@ -1942,7 +1947,7 @@ async function runChapterWriting(
     const llm = buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
     const memory = loadMemory(db, chapter.novelId);
     const setup = (novel.setup ?? {}) as Record<string, unknown>;
-    const targetWords = Number(setup.chapterTargetWords) || 2000;
+    const targetWords = Number(setup.chapterTargetWords) || DEFAULT_NOVEL_CHAPTER_TARGET_WORDS;
     const instruction = String(task.payload?.instruction ?? "").trim();
     // 记忆只随向前推进更新。返工/重写已记录过的章节会替换正文，但不能再往梗概里追加一次
     //（会重复），所以这种情况跳过记忆这一趟。

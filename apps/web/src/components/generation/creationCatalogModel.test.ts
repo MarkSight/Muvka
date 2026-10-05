@@ -38,17 +38,23 @@ function legalOnPinned(recipe: GenerationRecipe): boolean {
 }
 
 describe("model families", () => {
-  it("groups the three local H3 workflows (t2v, i2v, ref2va) into ONE family", () => {
+  it("groups the local H3 workflows (3 Config A + 4 studio) into ONE family", () => {
     const video = modelFamilies(catalog, "video");
     expect(video.map((family) => family.id)).toEqual(["minimax-h3-local"]);
-    expect(video[0]?.entries).toHaveLength(3);
-    expect(video[0]?.modes).toEqual(["text", "first", "reference"]);
+    expect(video[0]?.entries).toHaveLength(7);
+    expect(video[0]?.modes).toEqual(["text", "first", "first_last", "reference"]);
   });
 
   it("hides image routes the recipe schema can never satisfy (first/last frame on images)", () => {
     const [family] = modelFamilies(catalog, "image");
     expect(family?.id).toBe("comfyui-image-local");
     expect(family?.modes).toEqual(["text"]);
+  });
+
+  it("shows no per-tier notes under the image family's K ladder (20261005 反馈)", () => {
+    // 三个档位全是同一条「768P 生成 + 超分」，读起来是实现细节噪音——档位下不显示说明。
+    const [family] = modelFamilies(catalog, "image");
+    expect(family?.tierNotes).toEqual({});
   });
 });
 
@@ -92,12 +98,12 @@ describe("routes and references", () => {
     expect(legalOnPinned(next)).toBe(true);
   });
 
-  it("a second image moves to multi-reference on Ref2VA (no first+last locally)", () => {
+  it("a second image moves to first+last on the studio FL2V workflow (20261005 studio 切换)", () => {
     const first = addReferences(catalog, base, [image("mv_a")]);
     const next = addReferences(catalog, first, [image("mv_b")]);
-    expect(next.mode).toBe("reference");
-    expect(next.inputs.map((input) => input.role)).toEqual(["reference_image", "reference_image"]);
-    expect(next.selection.policy === "pinned" && next.selection.modelName).toMatch(/ref2va/);
+    expect(next.mode).toBe("first_last");
+    expect(next.inputs.map((input) => input.role)).toEqual(["first_frame", "last_frame"]);
+    expect(next.selection.policy === "pinned" && next.selection.modelName).toMatch(/fl2v/);
     expect(legalOnPinned(next)).toBe(true);
   });
 

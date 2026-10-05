@@ -13,9 +13,10 @@ import {
   creationModelFamilyFor,
   sortCatalog,
 } from "@/lib/creationModelCatalog";
+import { comfyWorkflowRowExists } from "@/lib/server/dataObjects/generationRequestCommands";
 import { enabledProviderConfigsForOwner } from "@/lib/server/providerConfigResolution";
 import { findVisibleProviderDefinition } from "@/lib/server/providerDefinitions";
-import type { MarkArtLandDb } from "@markartland/db";
+import { type MarkArtLandDb, comfyApiFiles } from "@markartland/db";
 import {
   COMFYUI_LOCAL_GENERATION_PROFILES,
   DOUBAO_SEEDREAM_GENERATION_PROFILES,
@@ -30,6 +31,7 @@ import {
   resolutionShortEdge,
   validateGenerationRecipeCapability,
 } from "@markartland/shared";
+import { eq } from "drizzle-orm";
 
 /**
  * 云端 profile 的追加点，默认空数组。
@@ -80,6 +82,9 @@ export function resolveCreationAvailability(
 /**
  * composer 的模型目录：每个注册表 profile 的 UI 投影，加模型族、部署徽标、按用户的可用性与推荐默认值。
  * 只读，不探测 provider。
+ *
+ * 20261005：连接已启用但 profile 钉住的 ComfyUI workflow 行已被删除时降为 `unavailable`——
+ * 提交会在冻结绑定时被 `workflow_missing` 拒掉，目录不再把提交不了的模型摆成可选。
  */
 export function buildCreationModelCatalog(
   db: MarkArtLandDb,
@@ -96,13 +101,17 @@ export function buildCreationModelCatalog(
       const providerName =
         findVisibleProviderDefinition(db, userId, profile.providerId)?.name ?? profile.providerId;
       const family = creationModelFamilyFor(capability, providerName);
+      const connected = availability.get(profile.providerId) ?? "unavailable";
       return {
         capability,
         familyId: family.id,
         familyLabel: family.label,
         familyProviderName: providerName,
         deployment: family.deployment,
-        availability: availability.get(profile.providerId) ?? "unavailable",
+        availability:
+          connected === "connected" && !comfyWorkflowRowExists(db, profile.modelName)
+            ? "unavailable"
+            : connected,
         rank: family.rank,
         recommended: family.recommended,
         tierNotes: family.tierNotes,

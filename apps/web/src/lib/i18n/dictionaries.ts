@@ -232,6 +232,9 @@ const en = {
   wordsPerChapter: "Words per chapter",
   totalChapters: "Total chapters",
   novelTone: "Tone (optional)",
+  saveNovelSetup: "Save setup",
+  novelSetupLoadFailed: "Could not load the project or novel setup.",
+  novelSetupSaveFailed: "Could not save the novel setup.",
   generateBible: "Generate story bible",
   storyBible: "Settings (Bible)",
   regenerateBible: "Regenerate",
@@ -2031,7 +2034,11 @@ const en = {
   generationComposerSubmit: "Generate",
   generationComposerSubmitting: "Generating…",
   generationComposerSubmitFailed: "Submission failed. Your draft is kept — try again.",
+  generationComposerWorkflowMissing:
+    "The workflow behind this model is gone. Register it again in Settings → ComfyUI or pick another model.",
   generationComposerIdempotencyConflict: "This request was already submitted.",
+  "generation.capability.workflow_missing":
+    "The workflow this model is pinned to has been removed. Register it again or pick another model.",
   "generation.capability.modality_unsupported":
     "This modality is not available for the resolved model.",
   "generation.capability.mode_unsupported": "This mode is not available for the resolved model.",
@@ -2386,6 +2393,7 @@ const en = {
   connectionsRenamed: "Rename",
   connectionsDelete: "Delete",
   connectionsDeleteBlocked: "In use — resolve the references first",
+  connectionsDeleteFailed: "Deletion failed. Refresh the list and try again.",
   connectionsDeleteConfirm: "Delete this connection? Its key is removed too.",
   connectionRef_default_model: "Saved default model",
   connectionRef_project_binding: "Model binding",
@@ -2834,6 +2842,7 @@ const zh: Dict = {
   connectionsRenamed: "重命名",
   connectionsDelete: "删除",
   connectionsDeleteBlocked: "存在引用，请先处理",
+  connectionsDeleteFailed: "删除失败，请刷新列表后重试。",
   connectionsDeleteConfirm: "删除该连接？其密钥也会一并删除。",
   connectionRef_default_model: "默认模型",
   connectionRef_project_binding: "模型绑定",
@@ -3120,6 +3129,9 @@ const zh: Dict = {
   wordsPerChapter: "每章字数",
   totalChapters: "总章节数",
   novelTone: "基调（可选）",
+  saveNovelSetup: "保存设定",
+  novelSetupLoadFailed: "无法读取项目或小说设定。",
+  novelSetupSaveFailed: "无法保存小说设定。",
   generateBible: "生成故事设定",
   storyBible: "设定圣经",
   regenerateBible: "重新生成",
@@ -4852,7 +4864,11 @@ const zh: Dict = {
   generationComposerSubmit: "生成",
   generationComposerSubmitting: "生成中…",
   generationComposerSubmitFailed: "提交失败，草稿已保留，请重试。",
+  generationComposerWorkflowMissing:
+    "该模型绑定的工作流已不存在，请在设置里重新登记工作流或改选其他模型。",
   generationComposerIdempotencyConflict: "该请求已经提交过。",
+  "generation.capability.workflow_missing":
+    "该模型钉住的 workflow 已被移除，请重新登记或改选其他模型。",
   "generation.capability.modality_unsupported": "当前解析的模型不支持这种模态。",
   "generation.capability.mode_unsupported": "当前解析的模型不支持这种模式。",
   "generation.capability.input_role_unsupported": "这种模式不允许该引用角色。",
@@ -5594,6 +5610,9 @@ const ja: Dict = {
   wordsPerChapter: "1章あたりの文字数",
   totalChapters: "总章节数",
   novelTone: "トーン（任意）",
+  saveNovelSetup: "設定を保存",
+  novelSetupLoadFailed: "プロジェクトまたは小説の設定を読み込めません。",
+  novelSetupSaveFailed: "小説の設定を保存できません。",
   generateBible: "設定資料を生成",
   storyBible: "設定（バイブル）",
   regenerateBible: "重新生成",
@@ -7378,7 +7397,11 @@ const ja: Dict = {
   generationComposerSubmitting: "生成中…",
   generationComposerSubmitFailed:
     "送信に失敗しました。下書きは保持されています。再試行してください。",
+  generationComposerWorkflowMissing:
+    "このモデルに紐づくワークフローが見つかりません。設定でワークフローを再登録するか、別のモデルを選択してください。",
   generationComposerIdempotencyConflict: "このリクエストは既に送信済みです。",
+  "generation.capability.workflow_missing":
+    "このモデルが固定しているワークフローは削除されました。再登録するか、別のモデルを選択してください。",
   "generation.capability.modality_unsupported":
     "解決されたモデルではこのモダリティは利用できません。",
   "generation.capability.mode_unsupported": "解決されたモデルではこのモードは利用できません。",
@@ -7727,6 +7750,7 @@ const ja: Dict = {
   connectionsRenamed: "名前を変更",
   connectionsDelete: "删除",
   connectionsDeleteBlocked: "使用中のため、先に参照を解消してください",
+  connectionsDeleteFailed: "削除に失敗しました。一覧を更新して再試行してください。",
   connectionsDeleteConfirm: "この接続を削除しますか？キーも削除されます。",
   connectionRef_default_model: "既定モデル",
   connectionRef_project_binding: "モデルバインディング",

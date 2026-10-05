@@ -54,6 +54,7 @@ describe("buildVideoPrompt", () => {
       "wan_2_6_single_image",
       "ltx_paragraph",
       "minimax_h3_reference",
+      "minimax_h3_basic",
     ]);
   });
 
@@ -195,6 +196,70 @@ describe("buildVideoPrompt", () => {
     expect(built.prompt).not.toContain("NEGATIVE");
     expect(built.negativePrompt).toBeUndefined();
     expect(built.prompt.length).toBeLessThanOrEqual(7000);
+  });
+
+  it("minimax_h3_basic sends one positive subject, action, and gentle camera move", () => {
+    const built = buildVideoPrompt("minimax_h3_basic", {
+      ...base,
+      firstFramePath: "/img/studio-first.png",
+      styleFragment: "no people or text",
+      desc: {
+        ...desc,
+        cameraIntensity: "low",
+        dialogue: [
+          {
+            characterAssetId: null,
+            speaker: "visitor",
+            line: "Look toward the visitor outside the frame.",
+            kind: "narration",
+          },
+        ],
+      },
+    });
+
+    expect(built.images).toEqual(["/img/studio-first.png"]);
+    expect(built.prompt).toBe(
+      "Lin Yan turns slowly toward the door in city rooftop at night, heavy rain. The camera pushes in with small amplitude at slow speed.",
+    );
+    expect(built.prompt).not.toMatch(/\bno (?:people|text)\b|不要|visitor|off-screen|voiceover/i);
+    expect(built.negativePrompt).toBeUndefined();
+  });
+
+  it("minimax_h3_basic routes wide frames through a first-frame slow push-in", () => {
+    const wide = {
+      ...base,
+      desc: { ...desc, shotSize: "wide" as const, cameraMovement: "tracking" as const },
+    };
+    expect(() => buildVideoPrompt("minimax_h3_basic", wide)).toThrow(
+      "minimax_h3_basic_wide_shot_requires_first_frame",
+    );
+    const built = buildVideoPrompt("minimax_h3_basic", {
+      ...wide,
+      firstFramePath: "/img/wide-first.png",
+    });
+    expect(built.images).toEqual(["/img/wide-first.png"]);
+    expect(built.prompt).toContain("pushes in with small amplitude at slow speed");
+    expect(built.prompt).not.toContain("tracks the subject");
+    expect(built.negativePrompt).toBeUndefined();
+  });
+
+  it("minimax_h3_basic gives every supported camera move an explicit amplitude and speed", () => {
+    const movements = [
+      "static",
+      "push_in",
+      "pull_out",
+      "tilt_up",
+      "tilt_down",
+      "tracking",
+    ] as const;
+    for (const cameraMovement of movements) {
+      const built = buildVideoPrompt("minimax_h3_basic", {
+        ...base,
+        desc: { ...desc, cameraMovement, cameraIntensity: "high" },
+      });
+      expect(built.prompt).toMatch(/amplitude.*speed/);
+      expect(built.negativePrompt).toBeUndefined();
+    }
   });
 
   it("minimax_h3_reference renders Chinese dialogue verbatim with a matching language tag", () => {

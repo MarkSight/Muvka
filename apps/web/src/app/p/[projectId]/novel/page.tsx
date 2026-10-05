@@ -43,7 +43,12 @@ import {
 import { estimateTextareaRows } from "@/lib/client/textareaRows";
 import { evaluateSourceAnchor } from "@/lib/eventSourceAnchor";
 import { useI18n } from "@/lib/i18n/provider";
-import { UNTITLED_NOVEL } from "@markartland/shared";
+import {
+  DEFAULT_NOVEL_CHAPTER_TARGET_WORDS,
+  DEFAULT_NOVEL_TARGET_CHAPTERS,
+  NOVEL_PROJECT_PREFILL_VERSION,
+  UNTITLED_NOVEL,
+} from "@markartland/shared";
 import { isActiveGenerationState } from "@markartland/shared/enums";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
@@ -61,6 +66,54 @@ interface NovelRow {
   status: string;
   /** 建稿参数，键名见 `NovelSetupSchema`：`chapterTargetWords` / `targetChapters` / `tone`。 */
   setup: Record<string, unknown>;
+}
+
+/** 项目详情接口中用于首次初始化小说原创设定的字段。 */
+interface NovelProjectSetupSource {
+  name: string;
+  intro: string;
+  genre: string;
+  artStyle: string;
+  episodeCount: number;
+  episodeDurationSec: number;
+  videoRatio: string;
+  imageQuality: string;
+}
+
+interface NovelSetupDraft {
+  title: string;
+  idea: string;
+  tone: string;
+  words: number | "";
+  total: number | "";
+}
+
+function savedSetupInteger(value: unknown, fallback: number): number | "" {
+  if (value === null) return "";
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
+/** 给没有小说的新项目或可识别的旧空白草稿初次 seed；version=1 后所有空值都属于用户。 */
+function initialNovelSetupDraft(
+  project: NovelProjectSetupSource,
+  novel: NovelRow | null,
+): NovelSetupDraft {
+  const setup = novel?.setup ?? {};
+  const projectPrefillApplied = setup.projectPrefillVersion === NOVEL_PROJECT_PREFILL_VERSION;
+  const legacyBlankDraft =
+    !!novel &&
+    !projectPrefillApplied &&
+    (!novel.title || novel.title === UNTITLED_NOVEL) &&
+    !novel.idea;
+  const titleNeedsLegacySeed = legacyBlankDraft;
+  const ideaNeedsLegacySeed = legacyBlankDraft;
+  return {
+    title: novel ? (titleNeedsLegacySeed ? project.name : novel.title) : project.name,
+    idea: novel ? (ideaNeedsLegacySeed ? project.intro : novel.idea) : project.intro,
+    tone: typeof setup.tone === "string" ? setup.tone : "",
+    words: savedSetupInteger(setup.chapterTargetWords, DEFAULT_NOVEL_CHAPTER_TARGET_WORDS),
+    total: savedSetupInteger(setup.targetChapters, DEFAULT_NOVEL_TARGET_CHAPTERS),
+  };
 }
 
 /** 故事设定集行；没生成过时接口返回 null，而不是空对象。 */
@@ -253,6 +306,12 @@ export default function NovelPage() {
   /** 按 key 前缀失效项目级查询，key 的第二段固定是 `projectId`。 */
   const invalidate = (key: string) => queryClient.invalidateQueries({ queryKey: [key, projectId] });
 
+  const project = useQuery({
+    queryKey: ["project", projectId],
+    queryFn: () =>
+      api<{ project: NovelProjectSetupSource }>(`/api/projects/${projectId}`),
+  });
+
   const novels = useQuery({
     queryKey: ["novels", projectId],
     queryFn: () => api<{ novels: NovelRow[] }>(`/api/projects/${projectId}/novel`),
@@ -330,10 +389,36 @@ export default function NovelPage() {
       </div>
 
       {tab === "setup" &&
-        (novels.isLoading ? (
-          <LoadingPanel label={t.loading} />
+        (!project.data || !novels.data ? (
+          project.isError || novels.isError ? (
+            <NovelSetupLoadError
+              error={project.error ?? novels.error ?? new Error("not_found")}
+              onRetry={() => {
+                void project.refetch();
+                void novels.refetch();
+              }}
+            />
+          ) : (
+            <LoadingPanel label={t.loading} />
+          )
         ) : (
-          <SetupSheet novel={novel} onChanged={() => invalidate("novels")} />
+          <SetupSheet
+            key={projectId}
+            projectId={projectId}
+            project={project.data.project}
+            novel={novel}
+            queryError={
+              project.isError ? project.error : novels.isError ? novels.error : null
+            }
+            onRetry={() => {
+              void project.refetch();
+              void novels.refetch();
+            }}
+            onChanged={() => {
+              userTabRef.current = true;
+              invalidate("novels");
+            }}
+          />
         ))}
       {tab === "bible" &&
         (bible.isLoading ? (
@@ -396,35 +481,91 @@ export default function NovelPage() {
  * 两种模式打的是同一个 `POST /novel`，只用 `mode` 区分；成功后由父组件失效 `["novels", projectId]`。
  * 建稿是一次性动作，没有编辑入口，所以这里不需要确认弹窗。
  */
-function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: () => void }) {
+function NovelSetupLoadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
   const { t } = useI18n();
-  const { projectId } = useParams<{ projectId: string }>();
-  const [mode, setMode] = useState<"authored" | "import">("authored");
+  return (
+    <div className="panel space-y-2 p-4 text-sm" role="alert" data-testid="novel-setup-load-error">
+      <p>{t.novelSetupLoadFailed}</p>
+      <p className="text-fg-muted">{error.message}</p>
+      <button type="button" className="btn" onClick={onRetry}>
+        {t.retry}
+      </button>
+    </div>
+  );
+}
 
-  // 作者新建用的字段
-  const [title, setTitle] = useState("");
-  const [idea, setIdea] = useState("");
-  /** 每章目标字数，作为 `setup.chapterTargetWords` 提交。 */
-  const [words, setWords] = useState(2000);
-  /** 目标章节数，作为 `setup.targetChapters` 提交；只是大纲规划的目标，不是硬上限。 */
-  const [total, setTotal] = useState(12);
-  const [tone, setTone] = useState("");
-
-  // 导入成稿用的字段
+function SetupSheet({
+  projectId,
+  project,
+  novel,
+  queryError,
+  onRetry,
+  onChanged,
+}: {
+  projectId: string;
+  project: NovelProjectSetupSource;
+  novel: NovelRow | null;
+  queryError: Error | null;
+  onRetry: () => void;
+  onChanged: () => void;
+}) {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const [mode, setMode] = useState<"authored" | "import">(
+    novel?.mode === "import" ? "import" : "authored",
+  );
+  const [savedNovel, setSavedNovel] = useState<NovelRow | null>(null);
+  const currentNovel = novel ?? savedNovel;
+  const initial = initialNovelSetupDraft(project, novel);
+  const [title, setTitle] = useState(() => initial.title);
+  const [idea, setIdea] = useState(() => initial.idea);
+  /** 空串表示用户主动清空该可选数值；保存为 null。 */
+  const [words, setWords] = useState<number | "">(() => initial.words);
+  const [total, setTotal] = useState<number | "">(() => initial.total);
+  const [tone, setTone] = useState(() => initial.tone);
   const [importText, setImportText] = useState("");
-
-  const createAuthored = useMutation({
-    mutationFn: () =>
-      api(`/api/projects/${projectId}/novel`, {
-        method: "POST",
-        json: {
-          mode: "authored",
-          title,
-          idea,
-          setup: { chapterTargetWords: words, targetChapters: total, tone },
-        },
-      }),
-    onSuccess: onChanged,
+  const setupPayload = () => ({
+    mode: "authored" as const,
+    title,
+    idea,
+    setup: {
+      chapterTargetWords: words === "" ? null : words,
+      targetChapters: total === "" ? null : total,
+      tone,
+    },
+  });
+  const validNumberSettings = [words, total].every(
+    (value) => value === "" || (Number.isInteger(value) && value > 0),
+  );
+  const saveSetup = useMutation({
+    mutationFn: async () => {
+      const response = await api<{ novel: NovelRow }>(`/api/projects/${projectId}/novel`, {
+        method: "PUT",
+        json: setupPayload(),
+      });
+      return response.novel;
+    },
+    onSuccess: (saved) => {
+      setSavedNovel(saved);
+      onChanged();
+    },
+  });
+  const generateBible = useMutation({
+    mutationFn: async () => {
+      const response = await api<{ novel: NovelRow }>(`/api/projects/${projectId}/novel`, {
+        method: "PUT",
+        json: setupPayload(),
+      });
+      await api(`/api/projects/${projectId}/novel/bible`, { method: "POST" });
+      return response.novel;
+    },
+    onSuccess: (saved) => {
+      setSavedNovel(saved);
+      onChanged();
+      void queryClient.invalidateQueries({ queryKey: ["bible", projectId] });
+      void queryClient.invalidateQueries({ queryKey: tasksQueryKey(projectId) });
+    },
+    onSettled: onChanged,
   });
   const createImport = useMutation({
     mutationFn: () =>
@@ -435,56 +576,60 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
     onSuccess: onChanged,
   });
 
-  if (novel) {
-    const setup = novel.setup ?? {};
+  if (currentNovel?.mode === "import") {
     return (
       <div className="panel space-y-2 p-4 text-sm">
         <Row label={t.novelTitle}>
-          {/* 未命名小说在库里存的是哨兵值，展示时换成字典文案。 */}
-          {novel.title === UNTITLED_NOVEL ? t.untitledNovel : novel.title}
+          {currentNovel.title === UNTITLED_NOVEL ? t.untitledNovel : currentNovel.title}
         </Row>
-        <Row label={t.novelMode}>{novel.mode === "authored" ? t.authorNew : t.importExisting}</Row>
-        {novel.mode === "authored" && (
-          <>
-            <Row label={t.novelIdea}>{novel.idea}</Row>
-            <Row label={t.wordsPerChapter}>{String(setup.chapterTargetWords ?? "-")}</Row>
-            <Row label={t.totalChapters}>{String(setup.targetChapters ?? "-")}</Row>
-          </>
-        )}
-        <Row label={t.status}>{novel.status}</Row>
+        <Row label={t.novelMode}>{t.importExisting}</Row>
+        <Row label={t.status}>{currentNovel.status}</Row>
       </div>
     );
   }
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-1">
-        <button
-          type="button"
-          className={`tab ${mode === "authored" ? "tab-active" : ""}`}
-          onClick={() => setMode("authored")}
-        >
-          {t.authorNew}
-        </button>
-        <button
-          type="button"
-          className={`tab ${mode === "import" ? "tab-active" : ""}`}
-          onClick={() => setMode("import")}
-        >
-          {t.importExisting}
-        </button>
-      </div>
+      {!currentNovel && (
+        <div className="flex gap-1">
+          <button
+            type="button"
+            className={`tab ${mode === "authored" ? "tab-active" : ""}`}
+            onClick={() => setMode("authored")}
+          >
+            {t.authorNew}
+          </button>
+          <button
+            type="button"
+            className={`tab ${mode === "import" ? "tab-active" : ""}`}
+            onClick={() => setMode("import")}
+          >
+            {t.importExisting}
+          </button>
+        </div>
+      )}
 
-      {mode === "authored" ? (
+      {currentNovel || mode === "authored" ? (
         <div className="panel space-y-3 p-4">
+          {queryError && (
+            <div className="rounded border border-line p-3 text-sm" role="alert">
+              <p>{t.novelSetupLoadFailed}</p>
+              <p className="text-fg-muted">{queryError.message}</p>
+              <button type="button" className="btn mt-2" onClick={onRetry}>
+                {t.retry}
+              </button>
+            </div>
+          )}
           <input
             className="input"
+            aria-label={t.novelTitle}
             placeholder={t.novelTitle}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
           <textarea
-            className="input h-32"
+            className="input h-32 whitespace-pre-wrap"
+            aria-label={t.novelIdea}
             placeholder={t.novelIdea}
             value={idea}
             onChange={(e) => setIdea(e.target.value)}
@@ -494,6 +639,7 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
               {t.novelTone}
               <input
                 className="input mt-1"
+                aria-label={t.novelTone}
                 value={tone}
                 onChange={(e) => setTone(e.target.value)}
               />
@@ -502,29 +648,56 @@ function SetupSheet({ novel, onChanged }: { novel: NovelRow | null; onChanged: (
               {t.wordsPerChapter}
               <input
                 type="number"
+                min={1}
+                step={1}
                 className="input mt-1"
+                aria-label={t.wordsPerChapter}
                 value={words}
-                onChange={(e) => setWords(Number(e.target.value))}
+                onChange={(e) => setWords(e.target.value === "" ? "" : Number(e.target.value))}
               />
             </label>
             <label className="text-xs text-fg-muted">
               {t.totalChapters}
               <input
                 type="number"
+                min={1}
+                step={1}
                 className="input mt-1"
+                aria-label={t.totalChapters}
                 value={total}
-                onChange={(e) => setTotal(Number(e.target.value))}
+                onChange={(e) => setTotal(e.target.value === "" ? "" : Number(e.target.value))}
               />
             </label>
           </div>
-          <button
-            type="button"
-            className="btn"
-            disabled={!title || !idea || createAuthored.isPending}
-            onClick={() => createAuthored.mutate()}
-          >
-            {t.generateBible}
-          </button>
+          {(saveSetup.isError || generateBible.isError) && (
+            <p className="text-sm text-danger" role="alert">
+              {t.novelSetupSaveFailed}: {String(saveSetup.error?.message ?? generateBible.error?.message)}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn"
+              disabled={!validNumberSettings || saveSetup.isPending || generateBible.isPending}
+              onClick={() => saveSetup.mutate()}
+            >
+              {t.saveNovelSetup}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={
+                !title.trim() ||
+                !idea.trim() ||
+                !validNumberSettings ||
+                saveSetup.isPending ||
+                generateBible.isPending
+              }
+              onClick={() => generateBible.mutate()}
+            >
+              {t.generateBible}
+            </button>
+          </div>
         </div>
       ) : (
         <div className="panel space-y-3 p-4">

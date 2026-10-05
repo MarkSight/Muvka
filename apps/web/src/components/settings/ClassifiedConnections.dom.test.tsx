@@ -1,3 +1,4 @@
+import { DICTIONARIES, type Locale } from "@/lib/i18n/dictionaries";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   api: vi.fn(),
   requestJson: vi.fn(),
   invalidateQueries: vi.fn(),
+  locale: "zh" as Locale,
+  useDictionary: false,
   queryState: {
     data: undefined as unknown,
     isLoading: false,
@@ -92,18 +95,20 @@ vi.mock("@tanstack/react-query", () => ({
 
 vi.mock("@/lib/i18n/provider", () => ({
   useI18n: () => ({
-    locale: "zh",
+    locale: mocks.locale,
     setLocale: vi.fn(),
     // 回显 key 的 `t` 能证明请求的是正确的 key；下面那条校验消息保留真实文案，
     // 失败时能直接读出内容。
-    t: new Proxy(
-      {
-        connectionsDraftReason_name_required: "请填写显示名称。",
-      },
-      {
-        get: (target: Record<string, string>, key: string) => target[key] ?? `t:${key}`,
-      },
-    ),
+    t: mocks.useDictionary
+      ? DICTIONARIES[mocks.locale]
+      : new Proxy(
+          {
+            connectionsDraftReason_name_required: "请填写显示名称。",
+          },
+          {
+            get: (target: Record<string, string>, key: string) => target[key] ?? `t:${key}`,
+          },
+        ),
   }),
 }));
 
@@ -173,6 +178,8 @@ function response(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
+  mocks.locale = "zh";
+  mocks.useDictionary = false;
   mocks.api.mockReset();
   mocks.requestJson.mockReset();
   mocks.invalidateQueries.mockReset();
@@ -191,6 +198,24 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("category tabs render and switch (D-001/D-002)", () => {
+  it("分类导航支持方向键循环与 Home/End，并保留单一键盘入口", () => {
+    render(<ClassifiedConnections />);
+    const text = screen.getByRole("tab", { name: /t:connectionKind_text/ });
+    text.focus();
+    fireEvent.keyDown(text, { key: "ArrowLeft" });
+    const speech = screen.getByRole("tab", { name: /t:connectionKind_tts/ });
+    expect(speech).toHaveFocus();
+    expect(speech).toHaveAttribute("aria-selected", "true");
+    expect(text).toHaveAttribute("tabindex", "-1");
+    fireEvent.keyDown(speech, { key: "Home" });
+    expect(text).toHaveFocus();
+    fireEvent.keyDown(text, { key: "ArrowRight" });
+    const image = screen.getByRole("tab", { name: /t:connectionKind_image/ });
+    expect(image).toHaveFocus();
+    fireEvent.keyDown(image, { key: "End" });
+    expect(speech).toHaveFocus();
+  });
+
   it("renders all four category tabs and shows only the text category's connections", () => {
     render(<ClassifiedConnections />);
 
@@ -306,6 +331,66 @@ describe("single personal scope (the scope switch was removed)", () => {
 });
 
 describe("expand, edit and delete (D-003/D-006)", () => {
+  it.each(["zh", "en", "ja"] as const)(
+    "regression: %s删除错误显示本地化失败提示（2026-10-05）",
+    async (locale) => {
+      mocks.locale = locale;
+      mocks.useDictionary = true;
+      mocks.requestJson.mockResolvedValue({ ok: false, failure: { status: 0, body: null } });
+      mocks.mutationState.isError = true;
+      const t = DICTIONARIES[locale];
+      render(<ClassifiedConnections />);
+      fireEvent.click(screen.getAllByRole("button", { name: t.connectionsDelete })[0]!);
+      fireEvent.click(await screen.findByRole("button", { name: t.confirmAction }));
+      await waitFor(() => expect(screen.getByText(t.connectionsDeleteFailed)).toBeVisible());
+      expect(screen.queryByText(t.connectionsDeleteBlocked)).not.toBeInTheDocument();
+    },
+  );
+
+  // 回归来源：docs/fixlog/2026-10-05-personal-model-delete.md。
+  it("regression: 删除204成功后收起卡片并刷新目录（2026-10-05）", async () => {
+    const { requestJson } = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+    mocks.requestJson.mockImplementation(requestJson);
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      render(<ClassifiedConnections />);
+      fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+      fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsDelete" })[0]!);
+      fireEvent.click(await screen.findByRole("button", { name: "t:confirmAction" }));
+      await waitFor(() => {
+        expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+          queryKey: ["connections-classified", "user"],
+        });
+        expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["me-catalog"] });
+      });
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/me/providers/personal_a",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+      expect(screen.queryByText("t:connectionsDeleteBlocked")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "t:connectionsSave" })).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([404, 0, 500])(
+    "regression: 删除失败%s不能误报为存在引用（2026-10-05）",
+    async (status) => {
+      mocks.requestJson.mockResolvedValue({
+        ok: false,
+        failure: { status, body: status === 404 ? { error: "unknown_provider" } : null },
+      });
+      mocks.mutationState.isError = true;
+      render(<ClassifiedConnections />);
+      fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsDelete" })[0]!);
+      fireEvent.click(await screen.findByRole("button", { name: "t:confirmAction" }));
+      await waitFor(() => expect(screen.getByText("t:connectionsDeleteFailed")).toBeVisible());
+      expect(screen.queryByText("t:connectionsDeleteBlocked")).not.toBeInTheDocument();
+    },
+  );
+
   it("expands a personal card, confirms the delete, then calls DELETE", async () => {
     render(<ClassifiedConnections />);
 
@@ -363,6 +448,9 @@ describe("expand, edit and delete (D-003/D-006)", () => {
     // 409 摘要按具名引用渲染，而不是一句笼统的「占用中」。
     expect(screen.getByText("t:connectionRef_default_model：text")).toBeVisible();
     expect(screen.getByText("t:connectionRef_active_task：story_bible_generation")).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "t:connectionRef_active_task：story_bible_generation" }),
+    ).toHaveAttribute("href", "/p/prj_a/tasks");
   });
 
   it("toggles the provider-wide enable switch through PUT and invalidates the views", async () => {

@@ -20,6 +20,33 @@ function provider(id: string) {
 }
 
 describe("promo video provider declarations", () => {
+  it("declares the studio Qwen text connection and the requested local endpoints", () => {
+    expect(provider("qwen-studio")).toMatchObject({
+      defaultConcurrency: 1,
+      transport: "openai_compatible",
+      endpoints: { baseUrl: "http://192.0.2.10:8400/v1" },
+      models: [
+        {
+          kind: "text",
+          name: "Qwen3.8 27B FP8",
+          modelName: "qwen",
+          supportsThinking: false,
+          contextWindow: 262_144,
+        },
+      ],
+    });
+    expect(provider("comfyui")).toMatchObject({
+      defaultConcurrency: 2,
+      endpoints: { baseUrl: "http://192.0.2.10:8191" },
+    });
+    expect(provider("qwen3-tts-customvoice-local")).toMatchObject({
+      defaultConcurrency: 1,
+      endpoints: { baseUrl: "http://192.0.2.10:8003" },
+    });
+    const qwenVoices = provider("qwen3-tts-customvoice-local").models[0];
+    expect(qwenVoices?.kind === "tts" ? qwenVoices.voices : []).toHaveLength(9);
+  });
+
   it("registers the official MiniMax text provider separately from Hailuo video", () => {
     const minimax = provider("minimax");
     expect(minimax.transport).toBe("minimax");
@@ -144,6 +171,45 @@ describe("promo video provider declarations", () => {
       supportsAudio: true,
       durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
       resolutions: ["768P", "2K"],
+      endpoints: { baseUrl: "http://192.0.2.10:8191" },
+    });
+    expect(models).toContainEqual({
+      kind: "image",
+      name: "ComfyUI Studio Qwen-Image (text-to-image)",
+      modelName: "comfyui-studio-image-t2i",
+      modes: ["text"],
+      supportsNegativePrompt: true,
+      endpoints: { baseUrl: "http://192.0.2.10:8191" },
+    });
+    expect(models).toContainEqual({
+      kind: "image",
+      name: "ComfyUI Studio Qwen-Image (single reference)",
+      modelName: "comfyui-studio-image-ref1",
+      modes: ["multi_reference"],
+      maxReferenceImages: 1,
+      endpoints: { baseUrl: "http://192.0.2.10:8191" },
+    });
+    expect(models).toContainEqual({
+      kind: "video",
+      name: "ComfyUI MiniMax H3 Studio (image-to-video)",
+      modelName: "comfyui-minimax-h3-studio-i2v",
+      promptFormat: "minimax_h3_basic",
+      maxReferenceImages: 1,
+      supportsAudio: true,
+      durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      resolutions: ["480P", "768P", "2K"],
+      endpoints: { baseUrl: "http://192.0.2.10:8191" },
+    });
+    expect(models).toContainEqual({
+      kind: "video",
+      name: "ComfyUI MiniMax H3 Studio (lipsync)",
+      modelName: "comfyui-minimax-h3-studio-lipsync",
+      promptFormat: "minimax_h3_basic",
+      maxReferenceImages: 1,
+      supportsAudio: true,
+      supportsLipsync: true,
+      durations: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      resolutions: ["480P", "768P", "2K"],
       endpoints: { baseUrl: "http://192.0.2.10:8191" },
     });
   });

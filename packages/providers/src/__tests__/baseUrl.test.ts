@@ -37,6 +37,19 @@ describe("providerBaseUrl", () => {
     expect(providerBaseUrl(def, cfg, model)).toBe("http://192.0.2.10:8188");
   });
 
+  it("defaults studio Qwen and ComfyUI models to the configured production gateways", () => {
+    const qwenDef = BUILTIN_PROVIDERS.find((p) => p.id === "qwen-studio") as ProviderDef;
+    const qwen = qwenDef.models.find((m) => m.modelName === "qwen");
+    expect(providerBaseUrl(qwenDef, config({ providerId: "qwen-studio" }), qwen)).toBe(
+      "http://192.0.2.10:8400/v1",
+    );
+
+    const studioH3 = comfyDef.models.find((m) => m.modelName === "comfyui-studio-h3");
+    expect(providerBaseUrl(comfyDef, config({ inputValues: {} }), studioH3)).toBe(
+      "http://192.0.2.10:8191",
+    );
+  });
+
   it("splices the ref2va model's own port onto the connection's configured host, rather than using either alone", () => {
     const modelName = "comfyui-minimax-h3-configa-ref2va";
     const def = specializeDefForModel(comfyDef, modelName);

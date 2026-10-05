@@ -764,6 +764,17 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     expect(idempotent).toContain("already submitted");
   });
 
+  // 20261005 回归：workflow 绑定丢失要有专属提示，而不是笼统的「提交失败，草稿已保留」。
+  it("renders a dedicated alert when the pinned comfy workflow is gone", () => {
+    const html = renderToStaticMarkup(
+      <GenerationComposer {...composerProps({ submitError: "workflow_missing" })} />,
+    );
+    expect(html).toContain('data-submit-error="workflow_missing"');
+    expect(html).toContain("The workflow behind this model is gone");
+    // 通用失败文案不得再出现，避免两句提示打架。
+    expect(html).not.toContain('data-submit-error="failed"');
+  });
+
   it("keeps an unsupported current route from gating the submit away (20260926 mode chip removed)", () => {
     const stale = makeImageRecipe((recipe) => ({ ...recipe, mode: "first" as never }));
     const html = renderToStaticMarkup(<GenerationComposer {...composerProps({ recipe: stale })} />);

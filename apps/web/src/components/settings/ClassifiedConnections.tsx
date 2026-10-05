@@ -17,8 +17,8 @@
  *   3. 密钥只在编辑表单里以服务端掩码形态出现，本组件拿不到明文，也不缓存明文。
  * 渲染状态：loading（骨架屏）、error（加载失败加重试）、empty（空类别与空搜索结果两种文案）、
  *   draft（声明了类别但还没有模型）都有；没有 permission_denied 态，范围本来就是本人。
- * 响应式：只用 Tailwind 默认断点，没有自定义 media query。页签行、过滤行、卡片头部靠
- *   `flex-wrap` 在窄屏折行；抽屉 `max-w-md` + `max-h-[90vh]` 内部滚动。没有触控专有分支。
+ * 响应式：分类导航保持四列，卡片状态与操作在窄屏折行；connections.css 使用与 Tailwind md
+ *   一致的断点。抽屉 `max-w-md` + `max-h-[90vh]` 内部滚动。
  * 动画：只有校验 toast 的 CSS 淡出；`prefers-reduced-motion` 下 globals.css 会关掉该动画，
  *   此时 toast 的移除完全靠这里的 5 秒定时器。`animate-pulse` / `animate-spin` 只用于加载指示，
  *   不在 globals.css 的减少动态块里（该块只覆盖侧栏过渡与 toast）。
@@ -41,7 +41,18 @@ import {
   transportsForKinds,
 } from "@markartland/shared";
 import { useIsFetching, useMutation, useQueryClient } from "@tanstack/react-query";
-import { PlugZap, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import {
+  AudioLines,
+  ChevronDown,
+  Film,
+  Image,
+  PlugZap,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  Type,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ConnectionEndpointFields } from "./ConnectionEndpointFields";
 import { ConnectionModels } from "./ConnectionModels";
@@ -62,6 +73,9 @@ import {
   useConnectionsQuery,
 } from "./apiConnectionsModel";
 import { providerInputAttributes } from "./providerInputState";
+import "./connections.css";
+
+const KIND_ICONS = { text: Type, image: Image, video: Film, tts: AudioLines };
 
 /**
  * 分类连接视图的主体：页签切类别，过滤行收窄，已配置的连接排在前面，未配置的作为预设另起一段，
@@ -141,34 +155,64 @@ export function ClassifiedConnections() {
   }
 
   return (
-    <div className="space-y-3">
-      <h2 className="text-base font-medium text-white">{commerceText(locale, "apiConnections")}</h2>
-      <p className="text-xs text-zinc-500">{t.connectionsScopeHint}</p>
+    <div className="connections-workspace space-y-6">
+      <header className="space-y-2 pr-8">
+        <h2 className="text-18 font-semibold tracking-tight text-white">
+          {commerceText(locale, "apiConnections")}
+        </h2>
+        <p className="text-sm leading-relaxed text-fg-muted">{t.connectionsScopeHint}</p>
+      </header>
 
       {/* 四个等权类别页签；计数挂在页签名后面（D-001）。 */}
       <div
         role="tablist"
         aria-label={commerceText(locale, "apiConnections")}
-        className="flex flex-wrap gap-1 border-b border-edge"
+        className="connection-tabs grid grid-cols-4 gap-1 rounded-xl border border-line bg-surface/60 p-1"
       >
         {CONNECTION_KINDS.map((entry) => {
           const active = entry === kind;
+          const Icon = KIND_ICONS[entry];
           return (
             <button
               key={entry}
               type="button"
               role="tab"
               aria-selected={active}
-              className={`-mb-px border-b-2 px-3 py-2 text-sm ${
+              tabIndex={active ? 0 : -1}
+              className={`flex min-w-0 items-center justify-center gap-2 rounded-lg px-2 py-3 text-sm transition-colors ${
                 active
-                  ? "border-accent font-medium text-white"
-                  : "border-transparent text-zinc-400 hover:text-zinc-200"
+                  ? "bg-panel font-semibold text-accent-fg"
+                  : "text-fg-muted hover:bg-hover hover:text-fg"
               }`}
               onClick={() => setKind(entry)}
+              onKeyDown={(event) => {
+                const index = CONNECTION_KINDS.indexOf(entry);
+                const nextIndex =
+                  event.key === "ArrowRight"
+                    ? (index + 1) % CONNECTION_KINDS.length
+                    : event.key === "ArrowLeft"
+                      ? (index + CONNECTION_KINDS.length - 1) % CONNECTION_KINDS.length
+                      : event.key === "Home"
+                        ? 0
+                        : event.key === "End"
+                          ? CONNECTION_KINDS.length - 1
+                          : null;
+                if (nextIndex === null) return;
+                event.preventDefault();
+                setKind(CONNECTION_KINDS[nextIndex] ?? entry);
+                event.currentTarget.parentElement
+                  ?.querySelectorAll<HTMLButtonElement>("[role=tab]")
+                  [nextIndex]?.focus();
+              }}
             >
+              <Icon size={16} className="shrink-0 max-sm:hidden" aria-hidden="true" />
               {t[`connectionKind_${entry}`]}
               {counts ? (
-                <span className="ml-1.5 text-xs text-zinc-500">{counts[entry]}</span>
+                <span
+                  className={`connection-count ${active ? "bg-accent-soft text-accent-fg" : "bg-panel text-fg-subtle"}`}
+                >
+                  {counts[entry]}
+                </span>
               ) : null}
             </button>
           );
@@ -176,18 +220,19 @@ export function ClassifiedConnections() {
       </div>
       {kind === "tts" && <p className="text-xs text-zinc-500">{t.connectionsTabHint}</p>}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="flex min-w-52 flex-1 items-center gap-2 rounded-full border border-line bg-panel px-2">
-          <Search size={13} className="shrink-0 text-fg-subtle" aria-hidden="true" />
+      <div className="connection-toolbar flex flex-wrap items-center gap-3">
+        <label className="connection-search flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-panel px-3">
+          <Search size={16} className="shrink-0 text-fg-subtle" aria-hidden="true" />
           <input
-            className="w-full bg-transparent py-1.5 text-sm text-zinc-200 outline-none"
+            className="min-w-0 w-full bg-transparent py-2.5 text-sm text-fg outline-none"
+            aria-label={t.connectionsSearchPlaceholder}
             placeholder={t.connectionsSearchPlaceholder}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
         </label>
         <select
-          className="input h-8 w-28"
+          className="input w-28 shrink-0"
           value={status}
           onChange={(event) => setStatus(event.target.value as ConnectionStatusFilter)}
           aria-label={t.connectionsFilterAll}
@@ -197,6 +242,7 @@ export function ClassifiedConnections() {
           <option value="enabled">{t.connectionsFilterEnabled}</option>
         </select>
         <button type="button" className="btn" onClick={() => setAdding(true)}>
+          <Plus size={15} aria-hidden="true" />
           {t.connectionsAdd}
         </button>
       </div>
@@ -208,7 +254,7 @@ export function ClassifiedConnections() {
       )}
 
       {mine.length > 0 && (
-        <section className="space-y-2">
+        <section className="space-y-3">
           {mine.map((card) => (
             <ConnectionCardRow
               key={card.id}
@@ -225,7 +271,7 @@ export function ClassifiedConnections() {
       )}
 
       {presets.length > 0 && (
-        <section className="space-y-2">
+        <section className="space-y-3">
           {presets.map((card) => (
             <ConnectionCardRow
               key={card.id}
@@ -416,13 +462,21 @@ function ConnectionCardRow({
   };
 
   return (
-    <div className="rounded-xl border border-line">
-      <div className="flex w-full items-center gap-3 px-3 py-2">
+    <div
+      className={`connection-card rounded-xl border ${expanded ? "border-line-strong" : "border-line"}`}
+    >
+      <div className="connection-card-header">
+        <span
+          className={`connection-avatar ${card.enabled ? "bg-accent-soft text-accent-fg" : "bg-surface text-fg-muted"}`}
+          aria-hidden="true"
+        >
+          {card.name.slice(0, 2)}
+        </span>
         {/* 启用开关是连接自身的属性，放在行头名字前面，一拨就保存。右侧的
             已启用/未启用 文字状态照旧保留；aria-label 让裸勾选框在屏幕阅读器里有名字。 */}
         <input
           type="checkbox"
-          className="shrink-0"
+          className="connection-enable shrink-0"
           aria-label={t.connectionsEnable}
           checked={card.enabled}
           disabled={save.isPending}
@@ -430,73 +484,86 @@ function ConnectionCardRow({
         />
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          className="connection-identity min-w-0 text-left"
           onClick={onToggle}
           aria-expanded={expanded}
         >
-          <span className="truncate text-sm font-medium text-white">{card.name}</span>
+          <span className="block truncate text-sm font-semibold text-white">{card.name}</span>
+          <span className="mt-1 block truncate text-xs text-fg-subtle">
+            {transportLabel(card.transport, (key) => t[key as keyof typeof t])}
+          </span>
         </button>
 
-        {/* 个人连接可以直接从行上删除；内置连接永远不显示这个图标，它的配置只能
+        <div className="connection-card-actions">
+          {/* 个人连接可以直接从行上删除；内置连接永远不显示这个图标，它的配置只能
             清空不能删。 */}
-        {card.origin === "personal" && (
+          {card.origin === "personal" && (
+            <button
+              type="button"
+              className="btn-ghost btn-xs shrink-0 text-status-danger-fg"
+              title={t.connectionsDelete}
+              aria-label={t.connectionsDelete}
+              disabled={remove.isPending}
+              onClick={handleDelete}
+            >
+              <Trash2 size={13} aria-hidden="true" />
+            </button>
+          )}
+
+          <div className="connection-statuses">
+            {/* 三个互相独立的状态标签，一律用文字。 */}
+            <span
+              className={`chip shrink-0 ${
+                card.configured
+                  ? "bg-status-success-soft text-status-success-fg"
+                  : "bg-chip text-fg-muted"
+              }`}
+            >
+              {card.configured ? t.connectionsStatusConfigured : t.connectionsStatusNotConfigured}
+            </span>
+            <span
+              className={`chip shrink-0 ${
+                card.enabled
+                  ? "bg-status-success-soft text-status-success-fg"
+                  : "bg-chip text-fg-muted"
+              }`}
+            >
+              {card.enabled ? t.enabled : t.notEnabledLabel}
+            </span>
+            <span
+              className={`chip shrink-0 ${
+                card.testOk === null
+                  ? "bg-chip text-fg-muted"
+                  : card.testOk
+                    ? "bg-status-success-soft text-status-success-fg"
+                    : "bg-status-danger-soft text-status-danger-fg"
+              }`}
+            >
+              {card.testOk === null
+                ? t.connectionsUntested
+                : card.testOk
+                  ? t.connectionsTestOk
+                  : t.connectionsNotConnected}
+            </span>
+
+            {/* 原来这里放已声明模型数（「2 个文本模型」/「待添加模型」）。它和展开面板里的
+            真实模型列表重复，所以行尾现在只到三个状态标签为止。 */}
+          </div>
           <button
             type="button"
-            className="btn-ghost btn-xs shrink-0 text-status-danger-fg"
-            title={t.connectionsDelete}
-            aria-label={t.connectionsDelete}
-            disabled={remove.isPending}
-            onClick={handleDelete}
+            className="connection-manage btn-ghost btn-sm"
+            onClick={onToggle}
+            aria-expanded={expanded}
           >
-            <Trash2 size={13} aria-hidden="true" />
+            {t.connectionsManage}
+            <ChevronDown size={14} aria-hidden="true" className={expanded ? "rotate-180" : ""} />
           </button>
-        )}
-
-        {/* 三个互相独立的状态标签，一律用文字。 */}
-        <span
-          className={`chip shrink-0 ${
-            card.configured
-              ? "bg-status-success-soft text-status-success-fg"
-              : "bg-chip text-fg-muted"
-          }`}
-        >
-          {card.configured ? t.connectionsStatusConfigured : t.connectionsStatusNotConfigured}
-        </span>
-        <span
-          className={`chip shrink-0 ${
-            card.enabled ? "bg-status-success-soft text-status-success-fg" : "bg-chip text-fg-muted"
-          }`}
-        >
-          {card.enabled ? t.enabled : t.notEnabledLabel}
-        </span>
-        <span
-          className={`chip shrink-0 ${
-            card.testOk === null
-              ? "bg-chip text-fg-muted"
-              : card.testOk
-                ? "bg-status-success-soft text-status-success-fg"
-                : "bg-status-danger-soft text-status-danger-fg"
-          }`}
-        >
-          {card.testOk === null
-            ? t.connectionsUntested
-            : card.testOk
-              ? t.connectionsTestOk
-              : t.connectionsNotConnected}
-        </span>
-
-        {/* 原来这里放已声明模型数（「2 个文本模型」/「待添加模型」）。它和展开面板里的
-            真实模型列表重复，所以行尾现在只到三个状态标签为止。 */}
-        <button type="button" className="btn-ghost btn-xs" onClick={onToggle}>
-          {t.connectionsManage}
-        </button>
+        </div>
       </div>
 
       {expanded && (
-        <div className="bg-surface/40 px-4 py-4">
-          {/* 面板限宽而不是撑满 860px 的弹窗：全宽时每行输入后面会留下 300-400px 空白，
-              读起来像被拉伸的表单，而不是紧凑的面板。 */}
-          <div className="max-w-xl space-y-4">
+        <div className="connection-card-body border-t border-line bg-surface/40 p-5">
+          <div className="space-y-5">
             {card.inputs.length > 0 && (
               <ConnectionCredentialsForm
                 card={card}
@@ -586,16 +653,14 @@ function ConnectionCardRow({
             )}
 
             {card.configured && (
-              <section className="space-y-2">
+              <section className="connection-models-section space-y-3 border-t border-line pt-5">
                 {/* 个人连接的面板自带「模型列表」标题，添加动作在右侧；内置连接的发现列表
                     只用普通标题。 */}
                 {card.origin === "personal" ? (
                   <PersonalConnectionModels card={card} kind={kind} />
                 ) : (
                   <>
-                    <h4 className="text-11 font-medium uppercase tracking-wide text-zinc-500">
-                      {t.connectionsStepModels}
-                    </h4>
+                    <h4 className="text-sm font-semibold text-fg">{t.connectionsStepModels}</h4>
                     <ConnectionModels
                       providerId={card.id}
                       supportedKinds={card.capabilities}
@@ -616,13 +681,26 @@ function ConnectionCardRow({
                 )}
                 {remove.isError && (
                   <div className="space-y-1 text-xs text-status-warning-fg">
-                    <span>{t.connectionsDeleteBlocked}</span>
+                    <span>
+                      {blockedBy.length > 0
+                        ? t.connectionsDeleteBlocked
+                        : t.connectionsDeleteFailed}
+                    </span>
                     {blockedBy.length > 0 && (
                       <ul className="list-disc space-y-0.5 pl-4 text-zinc-400">
                         {blockedBy.map((ref) => (
                           <li key={`${ref.kind}-${ref.id}`}>
-                            {t[`connectionRef_${ref.kind}`]}
-                            {ref.label ? `：${ref.label}` : ""}
+                            {ref.href ? (
+                              <a className="underline" href={ref.href}>
+                                {t[`connectionRef_${ref.kind}`]}
+                                {ref.label ? `：${ref.label}` : ""}
+                              </a>
+                            ) : (
+                              <>
+                                {t[`connectionRef_${ref.kind}`]}
+                                {ref.label ? `：${ref.label}` : ""}
+                              </>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -742,14 +820,14 @@ function ConnectionCredentialsForm({
         : (fallback ?? key);
 
   return (
-    <div className="space-y-3">
+    <div className="connection-credentials space-y-4">
+      <h4 className="text-sm font-semibold text-fg">{t.connectionsStepDetails}</h4>
       {/* 两列网格，面板因此是自上而下读的，而不是五条通栏行叠起来；长 URL 单独占一整行。 */}
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-4">
         {editableInputs.map((input) => {
-          const wide = input.type === "url" || input.key === "baseUrl";
           return (
-            <label key={input.key} className={`block space-y-1 ${wide ? "sm:col-span-2" : ""}`}>
-              <span className="text-xs font-medium text-zinc-400">
+            <label key={input.key} className="block min-w-0 space-y-2">
+              <span className="text-xs font-medium text-fg-muted">
                 {inputLabel(input.key, input.label)}
               </span>
               <input
@@ -779,7 +857,7 @@ function ConnectionCredentialsForm({
       )}
 
       {/* 主动作行：保存连接 是主按钮，测试连接 / 拉取模型 作为次级动作并排，结论挂在右侧。 */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="connection-form-actions flex flex-wrap items-center gap-2 pt-1">
         <button
           type="button"
           className="btn"

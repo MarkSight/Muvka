@@ -131,6 +131,79 @@ describe("TaskCenter", () => {
     expect(retried?.state).toBe("pending");
   });
 
+  // 回归：docs/fixlog/2026-10-05-task-failure-reason-residue.md
+  // 自动重试成功后，成功分支曾不清上次失败写下的 failureReason，
+  // 前端按「failureReason 非空就渲染失败详情」在「已完成」卡片下显示「任务失败」。
+  it("regression: 自动重试成功后清掉上次失败留下的 failureReason（2026-10-05-task-failure-reason-residue）", async () => {
+    const center = new TaskCenter(makeDb());
+    let attempts = 0;
+    center.registerWorker("asset_image_generation", async () => {
+      attempts++;
+      if (attempts === 1) throw new Error("provider exploded");
+    });
+
+    const task = center.create({
+      projectId: "p1",
+      type: "asset_image_generation",
+    });
+
+    await center.tick(); // 第 1 次尝试失败 → 可重试，退回 pending 并记下原因
+    const requeued = center.get(task.id);
+    expect(requeued?.state).toBe("pending");
+    expect(requeued?.failureReason).toBe("provider exploded");
+
+    await center.tick(); // 第 2 次尝试成功 → 终态不得残留旧失败原因
+    const succeeded = center.get(task.id);
+    expect(attempts).toBe(2);
+    expect(succeeded?.state).toBe("succeeded");
+    expect(succeeded?.failureReason).toBeNull();
+  });
+
+  // 同源回归：取消路径（排队中取消走 cancel，运行中取消走 markCancelled）也要清掉残留。
+  it("regression: 取消清掉重排期间留下的 failureReason（2026-10-05-task-failure-reason-residue）", async () => {
+    // 排队中被取消：cancel 直接落终态。
+    {
+      const center = new TaskCenter(makeDb());
+      center.registerWorker("asset_image_generation", async () => {
+        throw new Error("provider exploded");
+      });
+      const task = center.create({ projectId: "p1", type: "asset_image_generation" });
+
+      await center.tick(); // 失败 → 退回 pending，原因已写
+      expect(center.get(task.id)?.failureReason).toBe("provider exploded");
+
+      center.cancel(task.id);
+      const cancelled = center.get(task.id);
+      expect(cancelled?.state).toBe("cancelled");
+      expect(cancelled?.failureReason).toBeNull();
+    }
+
+    // 运行中被取消：worker 放行后由 markCancelled 收尾。
+    {
+      const center = new TaskCenter(makeDb());
+      const gates = new Map<string, () => void>();
+      let attempts = 0;
+      center.registerWorker("asset_image_generation", async (running) => {
+        attempts++;
+        if (attempts === 1) throw new Error("provider exploded");
+        return new Promise<void>((resolve) => gates.set(running.id, resolve));
+      });
+      const task = center.create({ projectId: "p1", type: "asset_image_generation" });
+
+      await center.tick(); // 第 1 次失败 → 退回 pending
+      void center.tick(); // 第 2 次运行，按住不放
+      await flush();
+      expect(center.get(task.id)?.state).toBe("running");
+
+      center.cancel(task.id); // 先写 cancelled，再中止 worker
+      gates.get(task.id)?.(); // 放行 worker，让 run() 走 markCancelled
+      await flush();
+      const cancelled = center.get(task.id);
+      expect(cancelled?.state).toBe("cancelled");
+      expect(cancelled?.failureReason).toBeNull();
+    }
+  });
+
   it("does not restart a whole task when the execution error forbids retry", async () => {
     const center = new TaskCenter(makeDb());
     let attempts = 0;

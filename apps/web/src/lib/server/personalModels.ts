@@ -126,7 +126,9 @@ export class OwnerModelSourceError extends Error {
  * 保存（或替换）用户某类模型的默认选择。
  *
  * 校验三件事：目标定义对这个用户可见；选定的层里该连接已启用；模型在这条连接上合法——
- * 定义声明过，或出现在连接的 `enabledModels` 里且定义把它声明为该 kind。
+ * 名字被定义声明过（按声明的 kind 归类），或名字未声明但来自 openai 兼容端点的远端发现
+ * （`discoverProviderModels` 的 remote 条目不进定义；此时要求定义服务该 kind 且逐模型
+ * 白名单放行，空 = 全部启用，与目录与生成链的 in-service 口径一致）。
  * 通过后整行改写：只动这一个 kind，其余 kind 的原值保留。
  */
 export function setPersonalModelDefault(
@@ -157,12 +159,17 @@ export function setPersonalModelDefault(
   const row = configRowForScope(db, input.providerId, scopeOwner);
   if (!row || !row.enabled) throw new OwnerModelSourceError("connection_not_enabled");
   const config = ProviderConfigSchema.parse(row);
-  // `enabledModels` 只是一串 modelName，没有 kind 列（D-002 保留这个遗留语义），所以手工登记的
-  // 模型只要定义把它声明在目标 kind 下就算合法。
+  // 名字被定义声明 → 按声明的 kind 归类（`enabledModels` 是没有 kind 列的裸名，不能靠它定归属）。
+  // 名字未被声明 → 只可能来自 openai 兼容端点的远端发现（面板「拉取模型」列出的就是这些 remote
+  // 条目），沿用 registry 的 in-service 口径放行：定义服务该 kind，且逐模型白名单放行
+  // （空 = 全部启用）。其余 transport 的面板清单只含静态声明，未声明的名字一律拒绝。
+  const declaredKinds = declaredKindsFor(def, input.modelName);
   const modelLegal =
-    def.models.some((model) => model.kind === kind && model.modelName === input.modelName) ||
-    (config.enabledModels.includes(input.modelName) &&
-      declaredKindsFor(def, input.modelName).has(kind));
+    declaredKinds.has(kind) ||
+    (declaredKinds.size === 0 &&
+      def.transport === "openai_compatible" &&
+      def.models.some((model) => model.kind === kind) &&
+      (config.enabledModels.length === 0 || config.enabledModels.includes(input.modelName)));
   if (!modelLegal) throw new OwnerModelSourceError("model_not_available");
 
   const defaults = readDefaults(db, userId);

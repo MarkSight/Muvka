@@ -822,13 +822,17 @@ describe("draftFamilyOptions / selectedDraftFamily (20260926 模型栏只显示�
   it("groups every profile of a family into ONE row, in catalog order", () => {
     const catalog = localCatalogFixture();
     const imageRows = draftFamilyOptions(IMAGE_RECIPE, catalog);
-    expect(imageRows.map((family) => family.id)).toEqual(["comfyui-image-local"]);
-    // The image workflow is a single profile; the row still reads as a name.
+    expect(imageRows.map((family) => family.id)).toEqual([
+      "comfyui-image-local",
+      "qwen-image-studio",
+    ]);
+    // Each family row reads as a name, never a raw profile id.
     expect(imageRows[0]?.label).toBe("ComfyUI 图像");
+    expect(imageRows[1]?.label).toBe("Qwen-Image 2.1");
 
     const videoRows = draftFamilyOptions(makeVideoRecipe(), catalog);
     expect(videoRows.map((family) => family.id)).toEqual(["minimax-h3-local"]);
-    // Three local H3 profiles (t2v / i2v / ref2va) collapse into one row —
+    // Local H3 profiles (3 Config A + 4 studio) collapse into one row —
     // never one dropdown entry per raw profile id.
     expect(videoRows).toHaveLength(1);
     expect(videoRows[0]?.options.length).toBeGreaterThan(1);
@@ -853,7 +857,7 @@ describe("draftFamilyOptions / selectedDraftFamily (20260926 模型栏只显示�
     const catalog = localCatalogFixture();
     const imageIds = draftFamilyOptions(IMAGE_RECIPE, catalog).map((family) => family.id);
     const videoIds = draftFamilyOptions(makeVideoRecipe(), catalog).map((family) => family.id);
-    expect(imageIds).toEqual(["comfyui-image-local"]);
+    expect(imageIds).toEqual(["comfyui-image-local", "qwen-image-studio"]);
     expect(videoIds).toEqual(["minimax-h3-local"]);
   });
 

@@ -10,7 +10,7 @@ import "@testing-library/jest-dom/vitest";
  * 只钉两条带具体数值的迁移规则，断言对象是真实渲染出的 DOM，不是源码快照：
  *   1. §2.4 / D-006：测试连接的结论段与行级状态 chip 用登记语义色（`status-success-*` /
  *      `status-danger-*`），不得出现 Tailwind 原色；探测进行中要有可辨认的进行中反馈。
- *   2. §5.6：设置弹窗属「复杂表单/选择器」，宽度契约正好是 `min(640px, 100vw - 32px)`。
+ *   2. §5.6：设置工作台使用 1040px 宽度上限，为导航、凭证与模型列表保留空间。
  *
  * 这两条都是 className 契约，而 className 正是本次迁移允许改的部分（只改 className / CSS /
  * token），钉住它们不会削弱行为断言——行为断言在 `ClassifiedConnections.dom.test.tsx` 与
@@ -321,12 +321,13 @@ describe("connection status uses registered status tokens (§2.4, D-006)", () =>
 });
 
 describe("settings dialog width contract (§5.6)", () => {
-  it("sizes the settings dialog for a complex form: min(640px, 100vw - 32px)", () => {
+  it("设置工作台使用 min(1040px, 100vw - 32px) 并保留移动端纵向布局", () => {
     const { container } = render(<SettingsModal open onClose={() => {}} />);
     const dialog = container.querySelector("dialog");
     expect(dialog).not.toBeNull();
     const cls = dialog?.className ?? "";
-    expect(cls).toContain("min(640px,100vw-32px)");
+    expect(cls).toContain("min(1040px,100vw-32px)");
+    expect(cls).toContain("max-md:flex-col");
     // 迁移前固定 860px 的外框必须已经消失。
     expect(cls).not.toContain("860px");
   });

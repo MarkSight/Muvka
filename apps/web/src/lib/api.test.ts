@@ -73,6 +73,18 @@ describe("categorizeHttpStatus", () => {
 });
 
 describe("requestJson", () => {
+  // 回归来源：docs/fixlog/2026-10-05-personal-model-delete.md。
+  it("regression: 自定义连接删除204空响应应视为成功（2026-10-05）", async () => {
+    const response = new Response(null, { status: 204 });
+    const parse = vi.spyOn(response, "json");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+
+    await expect(
+      requestJson<null>("/api/me/providers/personal_ark", { method: "DELETE" }),
+    ).resolves.toEqual({ ok: true, data: null });
+    expect(parse).not.toHaveBeenCalled();
+  });
+
   afterEach(() => {
     clearActivitiesForTest();
     vi.unstubAllGlobals();

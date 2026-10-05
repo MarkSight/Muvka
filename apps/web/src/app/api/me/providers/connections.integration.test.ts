@@ -591,6 +591,38 @@ describe("DELETE /api/me/providers/[providerId]", () => {
     );
   });
 
+  // 回归来源：docs/fixlog/2026-10-05-personal-model-delete.md。
+  it("regression: 真实删除路由的204应在客户端成功且刷新后消失（2026-10-05）", async () => {
+    const { requestJson } = await import("@/lib/api");
+    const created = await createProvider();
+    const providerId = (created.body.provider as { id: string }).id;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        DELETE(new Request("http://localhost", { method: "DELETE" }), params(providerId)),
+      ),
+    );
+    try {
+      await expect(
+        requestJson<null>(`/api/me/providers/${providerId}`, { method: "DELETE" }),
+      ).resolves.toEqual({ ok: true, data: null });
+      const list = await GET_ALL();
+      const body = await list.json();
+      expect(body.providers.some((provider: { id: string }) => provider.id === providerId)).toBe(
+        false,
+      );
+      expect(
+        state.db.select().from(providerConfigs).where(eqConfig(providerId)).all(),
+      ).toHaveLength(0);
+      // 响应丢失后的重试仍沿用服务端幂等204。
+      await expect(
+        requestJson<null>(`/api/me/providers/${providerId}`, { method: "DELETE" }),
+      ).resolves.toEqual({ ok: true, data: null });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("blocks deletion while the definition is still referenced, with an actionable summary", async () => {
     const created = await createProvider();
     const providerId = (created.body.provider as { id: string }).id;

@@ -143,6 +143,7 @@ export const VideoPromptFormat = z.enum([
   "wan_2_6_single_image",
   "ltx_paragraph",
   "minimax_h3_reference",
+  "minimax_h3_basic",
 ]);
 export type VideoPromptFormat = z.infer<typeof VideoPromptFormat>;
 

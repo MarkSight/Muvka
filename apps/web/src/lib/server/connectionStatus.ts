@@ -31,9 +31,9 @@ export type LocalDependencyProbeOptions = {
   runCommand?: (command: string, args: string[]) => Promise<unknown>;
 };
 
-// LM Studio 与 ComfyUI 的出厂监听地址（端口由各自应用默认决定）。
+// LM Studio 与 ComfyUI 的出厂监听地址（ComfyUI 指向 studio 生产网关）。
 const DEFAULT_LMSTUDIO_BASE_URL = "http://127.0.0.1:1234/v1";
-const DEFAULT_COMFYUI_BASE_URL = "http://127.0.0.1:8188";
+const DEFAULT_COMFYUI_BASE_URL = "http://192.0.2.10:8191";
 
 /** 按 baseUrl 拼出某个相对路径的绝对 URL；baseUrl 末尾有没有斜杠都能拼对。 */
 function endpointUrl(baseUrl: string, path: string): string {
