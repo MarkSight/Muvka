@@ -108,7 +108,7 @@ function drawFaviconBadge(count: number, originalHref: string, isCancelled: () =
         context.arc(centerX, centerY, radius, 0, Math.PI * 2);
         context.fill();
         context.fillStyle = resolveCssColor("--mal-media-overlay-fg", "white");
-        context.font = `700 ${Math.max(9, Math.round(size * 0.38))}px sans-serif`;
+        context.font = `700 ${Math.max(9, Math.round(size * 0.38))}px ${resolveBadgeFontFamily()}`;
         context.textAlign = "center";
         context.textBaseline = "middle";
         context.fillText(badgeText, centerX, centerY);
@@ -139,6 +139,22 @@ function resolveCssColor(varName: string, fallbackKeyword: string): string {
     return raw ? `rgb(${raw})` : fallbackKeyword;
   } catch {
     return fallbackKeyword;
+  }
+}
+
+/**
+ * 角标数字用的字族：读文档根的 `--font-ui` 计算值（去首尾空白），与界面正文同族。
+ * canvas 的 `font` 不认 `var()`，所以要在绘制时取值；读不到（SSR、变量为空、取值抛错）退回 `sans-serif`。
+ */
+export function resolveBadgeFontFamily(): string {
+  if (typeof window === "undefined" || typeof getComputedStyle !== "function") {
+    return "sans-serif";
+  }
+  try {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue("--font-ui").trim();
+    return raw || "sans-serif";
+  } catch {
+    return "sans-serif";
   }
 }
 

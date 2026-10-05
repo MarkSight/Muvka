@@ -1,0 +1,234 @@
+{
+  "version": 1,
+  "limits": {
+    "maxFileBytes": 1200000,
+    "maxTotalBytes": 5000000
+  },
+  "fonts": [
+    {
+      "output": "inter-regular.woff2",
+      "family": "Inter",
+      "weight": 400,
+      "source": {
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz,wght%5D.ttf",
+        "license": "SIL Open Font License 1.1",
+        "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt",
+        "version": "4.001",
+        "sha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
+      },
+      "instance": {
+        "wght": 400,
+        "opsz": 14
+      },
+      "subset": ["latin"],
+      "unicodeRange": "U+0000-00FF, U+2000-206F, U+20AC, U+2122"
+    },
+    {
+      "output": "inter-medium.woff2",
+      "family": "Inter",
+      "weight": 500,
+      "source": {
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz,wght%5D.ttf",
+        "license": "SIL Open Font License 1.1",
+        "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt",
+        "version": "4.001",
+        "sha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
+      },
+      "instance": {
+        "wght": 500,
+        "opsz": 14
+      },
+      "subset": ["latin"],
+      "unicodeRange": "U+0000-00FF, U+2000-206F, U+20AC, U+2122"
+    },
+    {
+      "output": "inter-semibold.woff2",
+      "family": "Inter",
+      "weight": 600,
+      "source": {
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz,wght%5D.ttf",
+        "license": "SIL Open Font License 1.1",
+        "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt",
+        "version": "4.001",
+        "sha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
+      },
+      "instance": {
+        "wght": 600,
+        "opsz": 14
+      },
+      "subset": ["latin"],
+      "unicodeRange": "U+0000-00FF, U+2000-206F, U+20AC, U+2122"
+    },
+    {
+      "output": "inter-ext.woff2",
+      "family": "Inter",
+      "weight": 400,
+      "source": {
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz,wght%5D.ttf",
+        "license": "SIL Open Font License 1.1",
+        "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt",
+        "version": "4.001",
+        "sha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
+      },
+      "instance": {
+        "wght": 400,
+        "opsz": 14
+      },
+      "subset": ["latin-ext"],
+      "unicodeRange": "U+0100-02BA, U+02BD-02FF, U+0300-036F, U+1E00-1EFF"
+    },
+    {
+      "output": "eb-garamond-regular.woff2",
+      "family": "EB Garamond",
+      "weight": 400,
+      "source": {
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/ebgaramond/EBGaramond%5Bwght%5D.ttf",
+        "license": "SIL Open Font License 1.1",
+        "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/ebgaramond/OFL.txt",
+        "version": "1.003",
+        "sha256": "ef9512f92f6d579e5dc75af59a5a4b1b8b47d2eda89e00b954d44520e5369027"
+      },
+      "instance": {
+        "wght": 400
+      },
+      "subset": ["latin"],
+      "unicodeRange": "U+0000-00FF, U+2000-206F, U+20AC, U+2122"
+    },
+    {
+      "output": "eb-garamond-medium.woff2",
+      "family": "EB Garamond",
+      "weight": 500,
+      "source": {
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/ebgaramond/EBGaramond%5Bwght%5D.ttf",
+        "license": "SIL Open Font License 1.1",
+        "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/ebgaramond/OFL.txt",
+        "version": "1.003",
+        "sha256": "ef9512f92f6d579e5dc75af59a5a4b1b8b47d2eda89e00b954d44520e5369027"
+      },
+      "instance": {
+        "wght": 500
+      },
+      "subset": ["latin"],
+      "unicodeRange": "U+0000-00FF, U+2000-206F, U+20AC, U+2122"
+    },
+    {
+      "output": "eb-garamond-semibold.woff2",
+      "family": "EB Garamond",
+      "weight": 600,
+      "source": {
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/ebgaramond/EBGaramond%5Bwght%5D.ttf",
+        "license": "SIL Open Font License 1.1",
+        "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/ebgaramond/OFL.txt",
+        "version": "1.003",
+        "sha256": "ef9512f92f6d579e5dc75af59a5a4b1b8b47d2eda89e00b954d44520e5369027"
+      },
+      "instance": {
+        "wght": 600
+      },
+      "subset": ["latin"],
+      "unicodeRange": "U+0000-00FF, U+2000-206F, U+20AC, U+2122"
+    },
+    {
+      "output": "noto-sans-sc-regular.woff2",
+      "family": "Noto Sans SC",
+      "weight": 400,
+      "source": {
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf",
+        "license": "SIL Open Font License 1.1",
+        "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/OFL.txt",
+        "version": "2.004",
+        "sha256": "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da"
+      },
+      "instance": {
+        "wght": 400
+      },
+      "subset": ["sc-common", "dictionary", "cjk-punct"],
+      "unicodeRange": "U+3000-303F, U+4E00-9FFF, U+FF00-FFEF"
+    },
+    {
+      "output": "noto-sans-sc-medium.woff2",
+      "family": "Noto Sans SC",
+      "weight": 500,
+      "source": {
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf",
+        "license": "SIL Open Font License 1.1",
+        "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssc/OFL.txt",
+        "version": "2.004",
+        "sha256": "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da"
+      },
+      "instance": {
+        "wght": 500
+      },
+      "subset": ["sc-common", "dictionary", "cjk-punct"],
+      "unicodeRange": "U+3000-303F, U+4E00-9FFF, U+FF00-FFEF"
+    },
+    {
+      "output": "noto-sans-jp-regular.woff2",
+      "family": "Noto Sans JP",
+      "weight": 400,
+      "source": {
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf",
+        "license": "SIL Open Font License 1.1",
+        "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansjp/OFL.txt",
+        "version": "2.004",
+        "sha256": "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f"
+      },
+      "instance": {
+        "wght": 400
+      },
+      "subset": ["jp-common", "dictionary", "cjk-punct"],
+      "unicodeRange": "U+3000-30FF, U+4E00-9FFF, U+FF00-FFEF"
+    },
+    {
+      "output": "noto-sans-jp-medium.woff2",
+      "family": "Noto Sans JP",
+      "weight": 500,
+      "source": {
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf",
+        "license": "SIL Open Font License 1.1",
+        "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansjp/OFL.txt",
+        "version": "2.004",
+        "sha256": "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f"
+      },
+      "instance": {
+        "wght": 500
+      },
+      "subset": ["jp-common", "dictionary", "cjk-punct"],
+      "unicodeRange": "U+3000-30FF, U+4E00-9FFF, U+FF00-FFEF"
+    },
+    {
+      "output": "noto-serif-sc-regular.woff2",
+      "family": "Noto Serif SC",
+      "weight": 400,
+      "source": {
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/notoserifsc/NotoSerifSC%5Bwght%5D.ttf",
+        "license": "SIL Open Font License 1.1",
+        "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/notoserifsc/OFL.txt",
+        "version": "2.003",
+        "sha256": "050080d9255a86808f2945bffac582b31ef32bc36411ce29563b4961670c66f9"
+      },
+      "instance": {
+        "wght": 400
+      },
+      "subset": ["sc-common", "dictionary", "cjk-punct"],
+      "unicodeRange": "U+3000-303F, U+4E00-9FFF, U+FF00-FFEF"
+    },
+    {
+      "output": "jetbrains-mono-regular.woff2",
+      "family": "JetBrains Mono",
+      "weight": 400,
+      "source": {
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf",
+        "license": "SIL Open Font License 1.1",
+        "licenseUrl": "https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/OFL.txt",
+        "version": "2.211",
+        "sha256": "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda"
+      },
+      "instance": {
+        "wght": 400
+      },
+      "subset": ["latin"],
+      "unicodeRange": "U+0000-00FF, U+2000-206F, U+20AC, U+2122"
+    }
+  ]
+}

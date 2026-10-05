@@ -160,16 +160,26 @@ Token 命名：`--mal-status-<语义>`（solid）、`--mal-status-<语义>-fg`�
 
 ## 3. 字体与文字
 
-### 3.1 字族（沿用本地字体文件，不新增字体）
+### 3.1 字族（四角色，D-043～D-049）
 
-| 角色 | Token | 字族 | 用途 |
+> 2026-10-05 修订：字体统一与展示字族。完整设计、批复与决定点见 [设计记录](../designs/2026-10-05-字体统一与展示字族.md)；下列条文与其逐条对应，数值与文件清单以 `scripts/fonts/manifest.json` 与 `globals.css` 为准。
+
+| 角色 | Token | 字族栈 | 用途 |
 | --- | --- | --- | --- |
-| UI | `--font-ui` | MAL Inter → 系统 sans → PingFang SC / Microsoft YaHei | 全部 chrome、表格、控件、状态、数值 |
+| UI | `--font-ui` | MAL Inter → MAL Noto Sans SC → MAL Noto Sans JP → 系统 sans → PingFang SC / Microsoft YaHei | 全部 chrome、表格、控件、状态、数值、组件标题（h2 / h3）、对话框标题 |
+| 展示 | `--font-display` | MAL EB Garamond → MAL Noto Serif SC → 系统衬线 | 仅限 D-043 封闭清单的 6 个位置 |
 | 内容 | `--font-content` | MAL EB Garamond → MAL Noto Serif SC → 系统宋体 | 生成的叙事文本：小说正文、剧本、故事圣经、章节摘要、Agent 长回答（经 `.result-content`） |
 | 等宽 | `--font-mono` | MAL JetBrains Mono → 系统等宽 | 代码、提示词原文、路径、ID、时间码 |
 
-- 内容字族只用于「阅读型生成内容」；标题、表格、控件、提示词编辑器一律 UI 字族。
+- 内容字族只用于「阅读型生成内容」；标题、表格、控件、提示词编辑器一律 UI 字族（D-043 清单内的展示位置除外）。
 - 数值（时长、分辨率、计数、价格、时间码）一律加 `tabular-nums`。
+- **D-043 展示字族只用于登记位置**：设计 §1「展示」行登记的 6 个位置是封闭清单——创作首页 hero 标题与空间标题、字标（rail / 侧栏 / 登录页 `MarkArtLand`）、`.page-title`、`.empty-state-title`；组件标题、卡片标题、表格表头、按钮、输入框一律不得使用 `--font-display`（守卫 `raw-font-family` + 自审）。品牌面（§12）内 `.creation-hero-title` 保留既有渐变字与字距，只换字族。展示字重只用 500 / 600，不用 700。展示字族与内容字族共用文件，`@font-face` 的 `font-family` 名不新增。
+- **D-044 CJK 子集与回退**：Noto Sans SC / JP 与思源宋体按 manifest 子集化——必含字典（`dictionaries.ts` 三语块）、`glossary.json`、`packages/shared` 枚举展示名的全部字符；SC 加 GB2312 一级汉字与 CJK / 全角标点，JP 加常用汉字与假名；`unicode-range` 分流（假名只指向 JP 文件，汉字块 SC 在前、JP 兜底，拉丁码位不进 CJK 文件）。体积上限：单文件 ≤ 1.2MB、`public/fonts` 总计 ≤ 5MB，超限先缩子集。子集之外的字符（用户项目名、小说正文的生僻字）回退系统字体，是有意取舍，不视为缺陷。
+- **D-045 一文件一字重**：`@font-face` 一份文件对应一个 `font-weight` 单值，不再用 `300 600` 范围伪加粗。文件：Inter 400 / 500 / 600（另有 400 扩展拉丁补充）、EB Garamond 400 / 500 / 600、Noto Sans SC / JP 400 / 500、思源宋体 400、JetBrains Mono 400；没有真实文件的字重（如 CJK 600）由相邻字重伪加粗，范围声明只允许用于此并必须注释说明。
+- **D-046 字体管线**：`scripts/fonts/manifest.json`（每份输出的来源、授权、`sha256`、子集、`unicodeRange`）+ `scripts/fonts/build-fonts.mjs`（`pnpm fonts:build`）+ 生成的 `apps/web/public/fonts/LICENSES.md`。依赖 Python 3 + `fonttools` + `brotli`（见 `docs/dev-rules/environment-setup.md`）。产物入库，字体构建只在改 manifest 时手动运行，**不进** `pnpm validate`。
+- **D-047 字体守卫**：`typographyStyle.test.ts`（四个 token 存在、栈内每个 `MAL *` 字族有 `@font-face`、`@font-face` 只引 `/fonts/*.woff2` 且带 `font-display: swap`、`font-weight` 单值、`.page-title` / `.empty-state-title` 用 `var(--font-display)`）；`resultVisualSystem.test.ts` 的 `@font-face` 份数由 manifest 驱动；`fontManifest.test.ts`；`designSystemDiscipline.test.ts` 的 `raw-font-family` 规则（基线 0）。见 §13.1。
+- **D-048 控件与残留**：`globals.css` 基线层 `button, input, select, textarea, optgroup { font: inherit; }`，原语类不得写出与 token 不同的字族值；`apps/web/src/lib/client/documentBadge.ts` 的 canvas 文字读取 `--font-ui` 计算值，取不到才回退 `sans-serif`；`apps/web/src/middleware.ts` 试用期结束页的 `system-ui` 登记豁免（§13.3）；Tailwind `font-sans`（映射 `--font-ui`，语义为「等宽块里切回 UI 字族」）保留。
+- **D-049 字体视觉证据**：字体相关改动的验收对登录页、创作首页、项目列表、任一阶段页（PageToolbar 标题 + 空态标题）采集 Dark / Light × en / zh / ja 截图，并在 playwright 里断言 `document.fonts.check` 四项为 true（`500 16px "MAL Inter"`、`400 16px "MAL Noto Sans SC"`、`400 16px "MAL Noto Sans JP"`、`600 20px "MAL EB Garamond"`），记录 `getComputedStyle(h1).fontFamily`。采集方式见设计记录 §7。
 
 ### 3.2 字号白名单（D-008）与角色表（D-034）
 
@@ -847,6 +857,8 @@ toolbar（顶部工具行）
 | `legacy-text-scale`（2026-10-05 新增） | `\btext-(xs|sm|base|lg)\b` | `.markdown-view` / `.result-content` 内的 Markdown 规则；基线由改造 backlog 归零 |
 | `legacy-alias`（2026-10-05 新增） | `\b(text|bg|border|ring|divide|placeholder|outline)-zinc-\d+\b|\bborder-edge\b` | 无；基线由改造 backlog 归零 |
 | `raw-white`（2026-10-05 新增） | `\btext-white\b`（媒体叠加层改用 `text-overlay-fg`） | destructive 按钮登记例外；基线由改造 backlog 归零 |
+| `raw-font-family`（D-047） | `font-family\s*:` 且值不是 `var(--font-` / `inherit` 开头；基线 0 | `globals.css` 的 `@font-face` 块与 `--font-*:` 定义行；`middleware.ts`（§13.3 登记豁免） |
+| `fontManifest.test.ts`（D-047，文件级守卫，非逐行规则） | `scripts/fonts/manifest.json` 每条 `output` 在 `apps/web/public/fonts/` 存在、单文件 ≤ 1.2MB、总计 ≤ 5MB、`source.license` 非空、`LICENSES.md` 含该文件名；`public/fonts` 下无 manifest 之外的 `.woff2 / .ttf / .otf` | 无 |
 
 - **棘轮基线**：`apps/web/src/app/designSystemBaseline.json` 记录每个文件每条规则的存量计数；测试要求当前计数 ≤ 基线（新文件基线为 0）；迁移任务完成后同 PR 下调基线。基线只能下调，上调视为违规（需先改本规范登记豁免）。
 - 三条 2026-10-05 新增规则（`legacy-text-scale`、`legacy-alias`、`raw-white`）首次建立基线时以存量计数为初值，之后同样只降不升；迁移进度见 §16。
@@ -887,6 +899,15 @@ toolbar（顶部工具行）
 | D-040 新规则必须有裁决方式 | SELF |
 | D-041 状态色降饱和组 | HARD（`themeTokens.test.ts` 对比度 / ΔL；数值真相 `tokens.css`） |
 | D-042 日文无中文残留、术语基线清偿 | HARD（`glossary.test.ts` 术语基线清偿为空）+ SELF（日文字典无中文残留，守卫待设计） |
+| D-043 展示字族封闭清单 | HARD（`raw-font-family`、`typographyStyle.test.ts`）+ SELF（6 个位置之外不用 `--font-display`） |
+| D-044 CJK 子集与回退 | HARD（`fontManifest.test.ts` 体积上限）+ SELF（子集范围由 manifest 登记） |
+| D-045 一文件一字重 | HARD（`typographyStyle.test.ts` 单值 `font-weight`） |
+| D-046 字体管线 | HARD（`fontManifest.test.ts` 产物存在、授权清单） |
+| D-047 字体守卫 | HARD（上列测试本身） |
+| D-048 控件与残留 | HARD（`raw-font-family`、`typographyStyle.test.ts`）+ SELF（`documentBadge` 读 token） |
+| D-049 字体视觉证据 | SELF（任务记录「视觉证据」节，`ui-evidence-check` 核验） |
+
+- **豁免登记（D-048）**：`apps/web/src/middleware.ts` 试用期结束页内联 HTML 的 `font-family: system-ui` 豁免 `raw-font-family`——原因：该页无样式表、不加载 token，无法引用 `var(--font-*)`。
 
 改值路径、证据合同、任务风险分类见 [design-governance.md](design-governance.md)。
 

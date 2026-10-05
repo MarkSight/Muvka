@@ -72,8 +72,13 @@ describe("system-generated result visual system", () => {
   });
 
   it("does not add font files or asynchronous runtime styling", () => {
+    // 份数由 manifest 驱动：一条记录一份 @font-face，另加以 `/* 回退 */` 注释标记的回退声明。
+    const manifest = JSON.parse(read("../../../../scripts/fonts/manifest.json")) as {
+      fonts: unknown[];
+    };
     const fontFaces = css.match(/@font-face/g) ?? [];
-    expect(fontFaces).toHaveLength(5);
+    const fallbacks = css.match(/\/\* 回退 \*\/\s*@font-face/g) ?? [];
+    expect(fontFaces).toHaveLength(manifest.fonts.length + fallbacks.length);
     // T-E01-F01-001（2026-09-25 视觉一致性改造）：globals.css 现在 `@import` 本地
     // 的 tokens.css token 文件 —— 按 docs/design-rules/DESIGN.md §11.2，
     // 它是数值的唯一来源。这是同源、构建期内联的 import，不是本条原本要防的

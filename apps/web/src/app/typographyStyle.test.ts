@@ -13,6 +13,12 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const css = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
+const manifest = JSON.parse(
+  readFileSync(new URL("../../../../scripts/fonts/manifest.json", import.meta.url), "utf8"),
+) as { fonts: { output: string }[] };
+
+const fontFaces = css.match(/(?:\/\*[^*]*\*\/\s*)?@font-face\s*\{[^}]*\}/g) ?? [];
+const token = (name: string) => css.match(new RegExp(`${name}:\s*([^;]+);`))?.[1] ?? "";
 
 describe("global typography system", () => {
   it("loads local OpenHanako-inspired font families", () => {
@@ -39,5 +45,64 @@ describe("global typography system", () => {
     expect(css).toContain("table.compact-table");
     expect(css).toContain(".panel-popover");
     expect(css).toContain("padding: var(--control-padding-y) var(--control-padding-x)");
+  });
+});
+
+describe("font pipeline wiring", () => {
+  it("defines the four role tokens with CJK fallbacks and a display stack", () => {
+    for (const name of ["--font-ui", "--font-display", "--font-content", "--font-mono"]) {
+      expect(token(name), name).not.toBe("");
+    }
+    const ui = token("--font-ui");
+    const inter = ui.indexOf('"MAL Inter"');
+    expect(inter).toBeGreaterThanOrEqual(0);
+    expect(ui.indexOf('"MAL Noto Sans SC"')).toBeGreaterThan(inter);
+    expect(ui.indexOf('"MAL Noto Sans JP"')).toBeGreaterThan(inter);
+    expect(token("--font-display").trim()).toMatch(/^"MAL EB Garamond", "MAL Noto Serif SC"/);
+  });
+
+  it("declares every MAL family used by a token", () => {
+    const used = new Set(
+      ["--font-ui", "--font-display", "--font-content", "--font-mono"].flatMap(
+        (name) => token(name).match(/"MAL [^"]+"/g) ?? [],
+      ),
+    );
+    expect(used.size).toBeGreaterThan(0);
+    for (const family of used) {
+      expect(
+        fontFaces.some((face) => face.includes(`font-family: ${family}`)),
+        family,
+      ).toBe(true);
+    }
+  });
+
+  it("keeps each @font-face local, swap-loaded and single-weight", () => {
+    expect(fontFaces.length).toBeGreaterThan(0);
+    for (const face of fontFaces) {
+      const urls = face.match(/url\("[^"]+"\)/g) ?? [];
+      expect(urls.length, face).toBe(1);
+      expect(urls[0], face).toMatch(/^url\("\/fonts\/[^"/]+\.woff2"\)$/);
+      expect(face, face).toContain("font-display: swap");
+      const weight = face.match(/font-weight:\s*([^;]+);/)?.[1]?.trim() ?? "";
+      if (/^\d+$/.test(weight)) continue;
+      expect(face, `范围字重必须标注回退：${face}`).toContain("/* 回退 */");
+    }
+  });
+
+  it("sets the display family on page and empty-state titles", () => {
+    for (const selector of [".page-title", ".empty-state-title"]) {
+      const body =
+        css.match(new RegExp(`${selector.replace(".", "\\.")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+      expect(body, selector).toContain("font-family: var(--font-display)");
+    }
+  });
+
+  it("references every manifest output from some @font-face", () => {
+    for (const { output } of manifest.fonts) {
+      expect(
+        fontFaces.some((face) => face.includes(`/fonts/${output}"`)),
+        output,
+      ).toBe(true);
+    }
   });
 });

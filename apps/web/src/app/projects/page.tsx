@@ -523,7 +523,9 @@ function ProjectsPage() {
             aria-label={t.appName}
           >
             <Home size={16} aria-hidden="true" />
-            <span data-rail-collapsible>{t.appName}</span>
+            <span className="font-display" data-rail-collapsible>
+              {t.appName}
+            </span>
           </Link>
         }
         primaryAction={

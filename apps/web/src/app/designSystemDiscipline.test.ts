@@ -1,6 +1,6 @@
 /**
  * 设计系统源码守卫（`docs/design-rules/DESIGN.md` §13.1）：扫描 `apps/web/src` 下所有
- * `.ts/.tsx/.css`，按十三条禁用规则统计每个文件的违规数，与
+ * `.ts/.tsx/.css`，按十四条禁用规则统计每个文件的违规数，与
  * `apps/web/src/app/designSystemBaseline.json` 的基线比对。
  *
  * 为什么用源码文本断言：这些违规（Tailwind 原色类、字面量色值、非法圆角与字号、`transition-all`、
@@ -148,6 +148,9 @@ function stripComments(src: string, isCss: boolean): string {
 /** 整文件豁免：只有整份内容都是品牌面的文件才登记在这里。 */
 const RULE_EXEMPT_FILES: Record<string, Set<string>> = {
   gradient: new Set(["components/home/creationHome.css", "app/login/page.tsx"]),
+  // middleware.ts 的试用期结束页是无样式表的内联 HTML，加载不到 @font-face 与 token，
+  // 只能写字面 `system-ui`（docs/design-rules/DESIGN.md §13.3 裁决表）。
+  "raw-font-family": new Set(["middleware.ts"]),
 };
 
 /**
@@ -308,6 +311,7 @@ const __testing = {
   CSS_SELECTOR_EXEMPTIONS,
   exemptLineRanges,
   isExempt,
+  detectRawFontFamily,
 };
 
 // ── 共用助手 ───────────────────────────────────────────────────────────────────
@@ -373,6 +377,36 @@ function cssContexts(lines: string[]): string[] {
 }
 
 // ── 规则探测器：每个函数返回一个文件的命中列表 ──────────────────────────────────────────────────
+
+const FONT_FAMILY_DECL_RE = /font-family\s*:/g;
+const FONT_FAMILY_ALLOWED_VALUE_RE = /^(?:var\(\s*--font-|inherit\b)/;
+
+/**
+ * raw-font-family：`font-family:` 的值必须以 `var(--font-` 或 `inherit` 开头（字族只经 token 引用，
+ * 见设计 D-047）。豁免两类声明：`@font-face` 块内的 `font-family`（那是在定义字族名），以及
+ * `--font-*:` 变量定义（含多行定义的续行，一直到分号为止）。入参是已剥注释的文本行。
+ */
+function detectRawFontFamily(lines: string[], isCss: boolean): Hit[] {
+  const contexts = isCss ? cssContexts(lines) : [];
+  const hits: Hit[] = [];
+  let inTokenDefinition = false;
+  lines.forEach((line, idx) => {
+    const wasInDefinition = inTokenDefinition;
+    if (wasInDefinition || /^\s*--font-[\w-]*\s*:/.test(line)) {
+      // 定义行与它的续行：分号出现之前一直处于定义内。
+      inTokenDefinition = !line.includes(";");
+      return;
+    }
+    if (isCss && (contexts[idx] ?? "").includes("@font-face")) return;
+    for (const m of line.matchAll(new RegExp(FONT_FAMILY_DECL_RE.source, "g"))) {
+      const value = line.slice((m.index ?? 0) + m[0].length).trimStart();
+      // 值在下一行（`font-family:` 后换行）时取不到值，保守地算违规。
+      if (FONT_FAMILY_ALLOWED_VALUE_RE.test(value)) continue;
+      hits.push({ line: idx + 1, snippet: line.trim().slice(0, 60) });
+    }
+  });
+  return hits;
+}
 
 const PALETTE_COLORS =
   "red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|neutral|stone";
@@ -477,7 +511,7 @@ const GRADIENT_STOP_RE = /\b(?:from|via|to)-[\w./[\]%-]+/g;
 const GRADIENT_CSS_RE = /(?:linear|radial|conic|repeating-linear|repeating-radial)-gradient\(/g;
 
 /**
- * 对一个已剥注释的文件跑全部十三条规则，返回「规则 id → 命中列表」。
+ * 对一个已剥注释的文件跑全部十四条规则，返回「规则 id → 命中列表」。
  *
  * 豁免都在这里统一处理：整文件豁免直接丢弃该规则的全部命中；CSS 的选择器区间豁免只丢落在登记
  * 品牌规则声明块内的命中（豁免区间按规则缓存，同一文件的多次 add 不重复算）。
@@ -661,6 +695,9 @@ function detectRules(rel: string, stripped: string, isCss: boolean): Map<string,
   add("legacy-alias", scanRegexPerLine(lines, LEGACY_ALIAS_RE));
   add("raw-white", scanRegexPerLine(lines, RAW_WHITE_RE));
 
+  // raw-font-family：字族只能经 `var(--font-*)` 引用
+  add("raw-font-family", detectRawFontFamily(lines, isCss));
+
   return result;
 }
 
@@ -727,7 +764,7 @@ function serializeBaseline(counts: BaselineShape): string {
 /**
  * 一次性「首次建立基线」登记：新增规则第一次落基线时存量计数就是初值，没有旧值可比，
  * 所以把规则 id 临时登记在这里，让 `UPDATE_DESIGN_BASELINE=1` 放行它的「上涨」。
- * 建好基线后立刻清空这个集合——常态下它为空，十三条规则都只降不升；
+ * 建好基线后立刻清空这个集合——常态下它为空，十四条规则都只降不升；
  * 2026-10-05 三条新规则已播种完毕，集合已清空。
  */
 const SEEDING_RULE_IDS = new Set<string>();
@@ -819,6 +856,31 @@ describe("design system discipline guard (docs/design-rules/DESIGN.md §13.1)", 
     const wronglyAllowed = forbidden.filter((token) => !radiusSizeIsViolation(token));
 
     expect({ wronglyFlagged, wronglyAllowed }).toEqual({ wronglyFlagged: [], wronglyAllowed: [] });
+  });
+
+  it("raw-font-family counts only font-family values that bypass the --font-* tokens", () => {
+    const count = (lines: string[], isCss = true) =>
+      __testing.detectRawFontFamily(lines, isCss).length;
+    // 违规：字面字族、system-ui、值换行。
+    expect(count(["a { font-family: Arial; }"])).toBe(1);
+    expect(count(['a { font-family:"Inter", sans-serif; }'])).toBe(1);
+    expect(count(["a { font-family: system-ui; }"])).toBe(1);
+    expect(count(['<p style="font-family:system-ui">'], false)).toBe(1);
+    expect(count(["a {", "  font-family:", "    Arial;", "}"])).toBe(1);
+    // 放行：经 token 引用、继承。
+    expect(count(["a { font-family: var(--font-ui); }"])).toBe(0);
+    expect(count(["a { font-family: inherit; }"])).toBe(0);
+    // 放行：@font-face 块内定义字族名，块外同样的写法仍违规。
+    const face = ["@font-face {", '  font-family: "MAL Inter";', "}"];
+    expect(count(face)).toBe(0);
+    expect(count([...face, "a { font-family: Arial; }"])).toBe(1);
+    // 放行：--font-* 变量定义，含多行续行；定义结束后的违规照常计数。
+    expect(count(['  --font-ui: "MAL Inter", sans-serif;'])).toBe(0);
+    const multi = ["  --font-family-x:", '    "MAL Inter",', "    sans-serif;"];
+    expect(count(multi)).toBe(0);
+    expect(count([...multi, "  font-family: Arial;"])).toBe(1);
+    // middleware.ts 整文件豁免已登记。
+    expect(__testing.isExempt("raw-font-family", "middleware.ts")).toBe(true);
   });
 
   it("does not exceed the ratcheted baseline for any file/rule", () => {

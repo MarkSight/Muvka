@@ -65,7 +65,7 @@ export default function LoginPage() {
     <main className="flex min-h-screen items-center justify-center bg-surface p-4">
       <form onSubmit={submit} className="panel w-full max-w-[420px] space-y-4 p-6">
         <div className="flex items-center justify-between gap-3">
-          <h1 className="text-20 font-medium text-fg-heading">{t.appName}</h1>
+          <h1 className="font-display text-20 font-medium text-fg-heading">{t.appName}</h1>
           {/* 语言切换：分段控件，选项即 `LOCALES`，选中态由 aria-selected 驱动。 */}
           <div className="segmented" role="tablist" aria-label={t.language}>
             {LOCALES.map((l) => (

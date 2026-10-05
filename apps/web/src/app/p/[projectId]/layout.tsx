@@ -165,7 +165,7 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
                   aria-label={t.appName}
                 >
                   <Home size={16} />
-                  <span className="font-medium" data-rail-collapsible>
+                  <span className="font-display font-medium" data-rail-collapsible>
                     {t.appName}
                   </span>
                 </Link>

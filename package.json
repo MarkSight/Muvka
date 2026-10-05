@@ -20,7 +20,8 @@
     "postinstall": "git config merge.markartland-document.driver 'node scripts/document-merge-driver.mjs %O %A %B %P'",
     "desktop:prepare": "node scripts/electron-runtime.mjs prepare",
     "desktop": "node scripts/markartland.mjs start-desktop",
-    "check:ui-evidence": "node scripts/ui-evidence-check.mjs"
+    "check:ui-evidence": "node scripts/ui-evidence-check.mjs",
+    "fonts:build": "node scripts/fonts/build-fonts.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

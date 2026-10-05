@@ -3,6 +3,7 @@ import {
   FAVICON_BADGE_MAX_DIGIT,
   formatDocumentBadgeTitle,
   formatFaviconBadgeCount,
+  resolveBadgeFontFamily,
 } from "./documentBadge";
 import {
   requestNotificationPermissionIfNeeded,
@@ -67,6 +68,30 @@ describe("task notifications and document badges", () => {
     expect(formatDocumentBadgeTitle("アプリ", 2, { queueTitleBadge: "({count}) アプリ" })).toBe(
       "(2) アプリ",
     );
+  });
+
+  it("reads the badge font family from --font-ui and trims it", () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("document", { documentElement: {} });
+    vi.stubGlobal("getComputedStyle", () => ({
+      getPropertyValue: (name: string) =>
+        name === "--font-ui" ? '  "MAL Inter", sans-serif ' : "",
+    }));
+    expect(resolveBadgeFontFamily()).toBe('"MAL Inter", sans-serif');
+    vi.unstubAllGlobals();
+  });
+
+  it("falls back to sans-serif when --font-ui is empty or unreadable", () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("document", { documentElement: {} });
+    vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
+    expect(resolveBadgeFontFamily()).toBe("sans-serif");
+    vi.stubGlobal("getComputedStyle", () => {
+      throw new Error("blocked");
+    });
+    expect(resolveBadgeFontFamily()).toBe("sans-serif");
+    vi.unstubAllGlobals();
+    expect(resolveBadgeFontFamily()).toBe("sans-serif");
   });
 
   it("does not request permission when the browser API is absent", () => {

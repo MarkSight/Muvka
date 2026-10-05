@@ -8,6 +8,7 @@
 - Node.js 与 pnpm 版本以根 `package.json` 的 `engines`（Node >= 22.12.0）和 `packageManager`（pnpm 10.34.5）为准；文档里出现的版本号与之冲突时以 `package.json` 为准并修正文档。
 - Git；`gh` CLI（`submit-merge` 开 PR 与合并需要）。
 - 系统 `ffmpeg` / `ffprobe`（视频合成、抽帧与交付探测；缺失时 `ffmpeg.ts` 抛 `FfmpegNotFoundError`，不自动安装）。
+- Python 3 + `pip install fonttools brotli`：只在改字体（`scripts/fonts/manifest.json`、字符集）并重跑 `pnpm fonts:build` 时需要，日常开发、测试与 `pnpm validate` 不依赖。
 
 ## 安装
 
@@ -34,6 +35,7 @@ pnpm typecheck                            # turbo run typecheck
 pnpm test                                 # 根级政策测试 + 各包 vitest
 pnpm validate                             # 行尾规范化 → lint → typecheck → test → build（合入前唯一门禁）
 pnpm package:portable                     # Windows x64 绿色试用包
+pnpm fonts:build                          # 按 scripts/fonts/manifest.json 重建 public/fonts（需 Python 3 + fonttools，不属于 validate）
 ```
 
 - 数据默认在 `~/.markartland`，用 `MARKARTLAND_DATA_DIR` 覆盖；Data Root 唯一 owner 是 `packages/db/src/dataRoot.ts`，测试与脚本不得自己拼默认路径。

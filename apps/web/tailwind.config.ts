@@ -7,6 +7,7 @@ export default {
     extend: {
       fontFamily: {
         sans: ["var(--font-ui)"],
+        display: ["var(--font-display)"],
         content: ["var(--font-content)"],
         mono: ["var(--font-mono)"],
       },

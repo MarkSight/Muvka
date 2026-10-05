@@ -67,6 +67,7 @@
 }
 
 .creation-topbar-title {
+  font-family: var(--font-display);
   font-size: var(--text-14);
   font-weight: 600;
   color: rgb(var(--mal-text-heading));
@@ -337,11 +338,16 @@
 
 .creation-hero-title {
   margin: 0;
+  font-family: var(--font-display);
   color: rgb(var(--mal-text-heading));
   font-size: clamp(2rem, 4.2vw, 2.875rem); /* Hero 标题 32 → 46px 自适应 */
   font-weight: 600;
   letter-spacing: -0.02em;
   text-align: center;
+}
+
+.creation-space-title {
+  font-family: var(--font-display); /* 空间页标题：D-043 展示字族，仅换字族 */
 }
 
 .creation-hero-tagline {
