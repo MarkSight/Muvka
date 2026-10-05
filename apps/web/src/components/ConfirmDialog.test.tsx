@@ -1,5 +1,5 @@
 /**
- * ConfirmDialog 的 §5.6 对话框契约（`docs/designs/2026-09-25-视觉规范.md`）：确认框宽
+ * ConfirmDialog 的 §5.6 对话框契约（`docs/design-rules/DESIGN.md`）：确认框宽
  * `min(400px, 100vw - 32px)`，容器 container 12（`rounded-xl`）、底 `--mal-raised`、
  * `--mal-shadow-modal`、内边距 20；按钮行顺序「次要 → 主要」，取消是 `btn-outline`，破坏性确认是
  * `btn-danger`（登记的破坏性按钮，不得用裸 `bg-red-600`）。

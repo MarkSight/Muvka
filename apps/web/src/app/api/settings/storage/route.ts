@@ -6,7 +6,7 @@
  * 403 `forbidden`。Data Root 整机只有一份，没有按用户隔离的口径。
  * 边界：这里不搬文件。切换只把新目录写进引导配置，既有文件留在原处；生效值的唯一 owner 是
  * `packages/db/src/dataRoot.ts`，环境变量优先于引导配置，所以写入后当前生效目录未必随之改变。
- * @see docs/designs/2026-09-25-编码注释规范.md（D-026 路径与存储）
+ * @see docs/dev-rules/code-comments.md（D-026 路径与存储）
  */
 
 import { requireSystemAdmin } from "@/lib/server/adminGuard";

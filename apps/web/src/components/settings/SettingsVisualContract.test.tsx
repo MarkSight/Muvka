@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 
 /**
- * 设置弹窗与连接列表的 className 契约（T-E04-F01-010，`docs/designs/2026-09-25-视觉规范.md`
+ * 设置弹窗与连接列表的 className 契约（T-E04-F01-010，`docs/design-rules/DESIGN.md`
  * §2.4 / §2.7 / §5.6）。
  *
  * 只钉两条带具体数值的迁移规则，断言对象是真实渲染出的 DOM，不是源码快照：

@@ -7,7 +7,7 @@
  * 守护的契约：三个 result 原语只负责上色（不得写 padding/width/display 这类布局属性）；
  * 只有生成结果的消费者挂语义角色，设置、任务页、项目 layout 与画布 inspector 必须保持
  * 中立；不新增字体文件、不同步引入跨源 `@import`。来源
- * docs/designs/2026-09-25-视觉规范.md（§11.2 token 唯一数值来源）。
+ * docs/design-rules/DESIGN.md（§11.2 token 唯一数值来源）。
  */
 
 import { readFileSync } from "node:fs";
@@ -75,7 +75,7 @@ describe("system-generated result visual system", () => {
     const fontFaces = css.match(/@font-face/g) ?? [];
     expect(fontFaces).toHaveLength(5);
     // T-E01-F01-001（2026-09-25 视觉一致性改造）：globals.css 现在 `@import` 本地
-    // 的 tokens.css token 文件 —— 按 docs/designs/2026-09-25-视觉规范.md §11.2，
+    // 的 tokens.css token 文件 —— 按 docs/design-rules/DESIGN.md §11.2，
     // 它是数值的唯一来源。这是同源、构建期内联的 import，不是本条原本要防的
     // 异步/跨源样式表 import（例如远程 Google Fonts），所以只放行这一种形式。
     expect(css).toMatch(/^@import "\.\/tokens\.css";/m);

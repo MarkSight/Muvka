@@ -110,7 +110,7 @@ describe("TrackReferenceMentionChips", () => {
   });
 
   /*
-   * F0 微缩略（docs/designs/2026-09-25-视觉规范.md §5.1 登记形状 +
+   * F0 微缩略（docs/design-rules/DESIGN.md §5.1 登记形状 +
    * §7.3 档位表）：引用 token / @提及 chip 内的媒体微缩略图（≤40px）圆角固定
    * 4px，由登记形状承载；不得落到三档普通控件（pill/container/inner），也不得
    * 保留被禁止的 `rounded-md`。

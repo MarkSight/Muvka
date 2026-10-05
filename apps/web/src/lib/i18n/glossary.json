@@ -1,0 +1,166 @@
+{
+  "version": 1,
+  "locales": ["en", "zh", "ja"],
+  "sourceLocale": "en",
+  "forbiddenSourceTerms": [
+    {
+      "pattern": "\\boverseas\\b",
+      "reason": "对外口径用 Global；overseas 暗示存在本土主场版本（core-product-principles §6）"
+    },
+    { "pattern": "international (edition|version)", "reason": "对外口径用 Global" },
+    { "pattern": "\\bdomestic\\b", "reason": "对外口径用 Mainland China，不用 domestic" },
+    { "pattern": "\\bchin(a|ese) (edition|version)\\b", "reason": "对外口径用 Mainland China" }
+  ],
+  "exempt": [],
+  "terms": [
+    {
+      "id": "asset",
+      "status": "decided",
+      "en": "Asset",
+      "whenEn": "\\basset",
+      "translations": { "zh": "资产", "ja": "アセット" },
+      "forbidden": { "zh": ["素材"] },
+      "note": "产品对象「资产」（角色 / 场景 / 道具的设定图与参考）译「资产」；英文源是 media / footage / creative 时「素材」是正确译法，不在此限。"
+    },
+    {
+      "id": "derived-asset",
+      "status": "decided",
+      "en": "Derived asset",
+      "whenEn": "\\bderiv",
+      "translations": { "zh": "衍生资产", "ja": "派生アセット" },
+      "forbidden": { "zh": ["派生"] },
+      "note": "由资产派生出的定妆照 / 姿态图等统一译「衍生」；日文「派生」是正确用法。"
+    },
+    {
+      "id": "variant",
+      "status": "decided",
+      "en": "Variant / Variation",
+      "whenEn": "\\bvariant|\\bvariation",
+      "translations": { "zh": "变体", "ja": "バリエーション" },
+      "forbidden": { "zh": ["衍生", "派生"] },
+      "note": "画布与广告系列里的 variant / variation 译「变体」，与「衍生资产」（derived asset）是两个概念。"
+    },
+    {
+      "id": "agent",
+      "status": "decided",
+      "en": "Agent",
+      "whenEn": "\\bagent",
+      "translations": { "zh": "智能体", "ja": "エージェント" },
+      "forbidden": { "zh": ["代理"] },
+      "note": "主智能体与子智能体；「代理」留给网络代理（proxy）。"
+    },
+    {
+      "id": "candidate",
+      "status": "decided",
+      "en": "Candidate",
+      "whenEn": "candidate",
+      "translations": { "zh": "候选", "ja": "候補" },
+      "forbidden": { "zh": ["备选", "候选项"] },
+      "note": "生成产出的候选结果（generation-behavior §2）。"
+    },
+    {
+      "id": "storyboard",
+      "status": "decided",
+      "en": "Storyboard",
+      "whenEn": "storyboard",
+      "translations": { "zh": "分镜", "ja": "絵コンテ" },
+      "forbidden": { "zh": ["故事板"] }
+    },
+    {
+      "id": "prompt",
+      "status": "decided",
+      "en": "Prompt",
+      "whenEn": "\\bprompt",
+      "translations": { "zh": "提示词", "ja": "プロンプト" },
+      "forbidden": { "zh": ["提示语"] }
+    },
+    {
+      "id": "provider",
+      "status": "decided",
+      "en": "Provider",
+      "whenEn": "provider",
+      "translations": { "zh": "供应商", "ja": "プロバイダー" },
+      "forbidden": { "zh": ["提供商", "服务商"] },
+      "note": "模型 / 媒体 provider；UI 里也用「连接」指一条已配置的 provider 连接，两者并存不冲突。"
+    },
+    {
+      "id": "credits",
+      "status": "decided",
+      "en": "Credits",
+      "whenEn": "\\bcredit",
+      "translations": { "zh": "积分", "ja": "クレジット" },
+      "forbidden": { "zh": ["点数", "额度"], "ja": ["ポイント"] },
+      "note": "平台积分（1 积分 = $0.01 零售标尺）。"
+    },
+    {
+      "id": "balance",
+      "status": "decided",
+      "en": "Balance",
+      "whenEn": "\\bbalance",
+      "translations": { "zh": "余额", "ja": "残高" },
+      "forbidden": { "zh": ["额度"] }
+    },
+    {
+      "id": "character",
+      "status": "decided",
+      "en": "Character",
+      "whenEn": "\\bcharacter",
+      "translations": { "zh": "角色", "ja": "キャラクター" },
+      "forbidden": { "zh": ["人物"] },
+      "note": "故事圣经与资产分类统一用「角色」；「人物」只在引用小说原文或文学术语（人物弧光）时保留——这类 key 按语境加 exempt。"
+    },
+    {
+      "id": "session",
+      "status": "decided",
+      "en": "Session",
+      "whenEn": "\\bsession",
+      "translations": { "zh": "会话", "ja": "セッション" },
+      "forbidden": { "zh": ["对话"] },
+      "note": "创作首页的 session（创作会话）译「会话」；Agent 面板的 conversation 译「对话」，两者各有英文源。"
+    },
+    {
+      "id": "conversation",
+      "status": "decided",
+      "en": "Conversation",
+      "whenEn": "conversation",
+      "translations": { "zh": "对话", "ja": "会話" },
+      "forbidden": { "zh": ["会话"] }
+    },
+    {
+      "id": "video-track",
+      "status": "decided",
+      "en": "Video track",
+      "whenEn": "video track",
+      "translations": { "zh": "视频轨道", "ja": "動画トラック" },
+      "forbidden": { "ja": ["ビデオトラック"] }
+    },
+    {
+      "id": "region-global",
+      "status": "decided",
+      "en": "Global",
+      "translations": { "zh": "国际版", "ja": "グローバル版" },
+      "note": "对外口径（core-product-principles §6）；英文禁用词见 forbiddenSourceTerms。无 whenEn 与 forbidden，只作参考。"
+    },
+    {
+      "id": "region-mainland-china",
+      "status": "decided",
+      "en": "Mainland China",
+      "translations": { "zh": "中国大陆版", "ja": "中国本土版" },
+      "note": "只标注中国大陆版，国际版不加标签。"
+    },
+    {
+      "id": "script",
+      "status": "proposed",
+      "en": "Script",
+      "translations": { "zh": "剧本", "ja": "脚本" },
+      "note": "漫剧场景译「剧本」；课程 / 广告 / 玩法片段场景按产品语义译「脚本」，是有意差异，不统一。待裁决是否按场景拆成两条术语。"
+    },
+    {
+      "id": "shot",
+      "status": "proposed",
+      "en": "Shot",
+      "translations": { "zh": "镜头", "ja": "ショット" },
+      "note": "Shot 与 Camera（运镜槽位）在中文都可译「镜头」，由 key 语境决定；待裁决是否给 Camera 另定译法。"
+    }
+  ]
+}

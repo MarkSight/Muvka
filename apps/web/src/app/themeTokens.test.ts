@@ -1,5 +1,5 @@
 /**
- * 主题 token 守卫（`docs/designs/2026-09-25-视觉规范.md` §11.4、§13.1）：按源码文本读 `tokens.css`，
+ * 主题 token 守卫（`docs/design-rules/DESIGN.md` §11.4、§13.1）：按源码文本读 `tokens.css`，
  * 断言两套主题的 Tier-1 槽位齐全、值合法、Tier-3 未被主题覆盖，并校验对比度与层级明度差。
  *
  * 为什么按源码文本断言：这些规则守的是 CSS 变量表本身（深浅两套值），出问题只会体现在渲染上，
@@ -141,7 +141,7 @@ const INVARIANT_PATTERNS: RegExp[] = [
   /^text-\d+$/,
 ];
 
-describe("theme token guard (docs/designs/2026-09-25-视觉规范.md §11.4)", () => {
+describe("theme token guard (docs/design-rules/DESIGN.md §11.4)", () => {
   it("finds the mal-dark and mal-light theme blocks in tokens.css", () => {
     expect(darkBlock, "mal-dark block not found").toBeTruthy();
     expect(lightBlock, "mal-light block not found").toBeTruthy();

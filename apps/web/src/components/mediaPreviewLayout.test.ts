@@ -1,7 +1,7 @@
 /**
  * `mediaPreviewLayout` 的几何 golden 对照测试：比例解析、卡片栏宽度、网格最小列宽与舞台画框尺寸。
  *
- * golden 来源：`docs/designs/2026-09-25-视觉规范.md` §7.4（各比例网格最小列宽表）与 §7.5
+ * golden 来源：`docs/design-rules/DESIGN.md` §7.4（各比例网格最小列宽表）与 §7.5
  * （舞台画框公式），数值同时落在 `mediaPreviewLayout.ts` 的 `MEDIA_GRID_TABLE` 里；本文件是那张表
  * 的对照断言，改数值要先改规范。只测纯函数的输入输出，不测 DOM 尺寸；真实渲染见
  * `MediaPreviewFrame.test.tsx`。

@@ -1,5 +1,5 @@
 /**
- * AppSidebar 的 token 迁移契约（T-E04-F08-017，`docs/designs/2026-09-25-视觉规范.md`
+ * AppSidebar 的 token 迁移契约（T-E04-F08-017，`docs/design-rules/DESIGN.md`
  * §2.1 / §5.7 / §9）。
  *
  * 侧栏是全站外框的 owner：分隔线必须走 Tier-1 的 `border-line` 槽，不得再用已退役的 `border-edge`

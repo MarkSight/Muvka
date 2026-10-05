@@ -63,7 +63,7 @@
 }
 
 /*
- * Tier-2 兼容别名（docs/designs/2026-09-25-视觉规范.md §11.1）。组件一直在用的历史变量名
+ * Tier-2 兼容别名（docs/design-rules/DESIGN.md §11.1）。组件一直在用的历史变量名
  * 全部保留，值改成指向 `apps/web/src/app/tokens.css`（首行引入）里的 `var(--mal-*)`，
  * 于是它们跟着当前生效的 Tier-1 主题块（`mal-dark` / `mal-light`）走，不再自带字面量。
  *
@@ -193,7 +193,7 @@ body {
  */
 @layer components {
   /*
- * 下面的基元类只消费 token（docs/designs/2026-09-25-视觉规范.md §5；三级圆角 §5.1：
+ * 下面的基元类只消费 token（docs/design-rules/DESIGN.md §5；三级圆角 §5.1：
  * 胶囊 9999px / 容器 12px / 内层 8px）。T-E03-F01-008（2026-09-25 视觉一致性改造）。
  */
   .panel {

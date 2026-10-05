@@ -5,7 +5,7 @@
  *
  * UI owner：画框几何、占位/失败/生成中三态与 §7.6 叠加层；渲染决策不在这里，归
  * `mediaFailureView.ts`（本组件是它的唯一调用方），叠加层与控件条的 token 见
- * `docs/designs/2026-09-25-视觉规范.md` §7.3～§7.8。
+ * `docs/design-rules/DESIGN.md` §7.3～§7.8。
  * 数据通道：`src` 是项目内路径或已受权 URL，经 `resolveMediaSrc` 拼成 `/api/projects/{projectId}/media?path=`
  * 取用；项目比例另有查询键 `["project", projectId]`（`useProjectRatio`）。本组件不写数据、不缓存内容。
  * 渲染状态：媒体、占位（未生成/排队/生成中，生成中带呼吸点与进度条）、失败（失败提示，且不挂载任何

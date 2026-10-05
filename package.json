@@ -1,6 +1,6 @@
 {
   "name": "markartland",
-  "version": "0.2.74",
+  "version": "0.2.75",
   "private": true,
   "description": "MarkArtLand — local, cache-first AI comic-drama creation agent workspace",
   "packageManager": "pnpm@10.34.5",
@@ -19,7 +19,8 @@
     "lint:fix": "biome check --write .",
     "postinstall": "git config merge.markartland-document.driver 'node scripts/document-merge-driver.mjs %O %A %B %P'",
     "desktop:prepare": "node scripts/electron-runtime.mjs prepare",
-    "desktop": "node scripts/markartland.mjs start-desktop"
+    "desktop": "node scripts/markartland.mjs start-desktop",
+    "check:ui-evidence": "node scripts/ui-evidence-check.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

@@ -151,7 +151,7 @@ describe("WorkspaceTabs unsaved draft protection (D-008)", () => {
  * 视觉规范 §5.5 Tab 与分段控件：页面级 tab（`WorkspaceTabs`）是 pill tab——激活态用 `.tab-active`
  * （底色 `--mal-chip`、文字 `--mal-text-heading`），未激活透明加 `--mal-text-secondary`，且不用底边
  * 下划线表达激活（存量下划线样式已迁移）。§5.1：pill 圆角固定 `rounded-full`，不得退回 `rounded-md`。
- * 来源：`docs/designs/2026-09-25-视觉规范.md`。
+ * 来源：`docs/design-rules/DESIGN.md`。
  */
 describe("WorkspaceTabs pill tab（§5.5 / §5.1）", () => {
   beforeEach(() => {

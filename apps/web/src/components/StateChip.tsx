@@ -10,7 +10,7 @@
  * 响应式：内联 chip，跟随所在容器，无断点分支。
  * 动画：仅在选择显示 spinner 时用一个 `animate-spin` 圆环；`globals.css` 的
  * `prefers-reduced-motion` 块未覆盖它，减少动态偏好下仍会转；纯装饰，不影响功能。
- * 视觉契约见 `docs/designs/2026-09-25-视觉规范.md` §2.4（D-006 状态五态统一）。
+ * 视觉契约见 `docs/design-rules/DESIGN.md` §2.4（D-006 状态五态统一）。
  */
 
 import { useI18n } from "@/lib/i18n/provider";

@@ -737,7 +737,7 @@ function PromoLoopReconciliation({ report }: { report: LoopReconciliation }) {
         ].map(([id, label, value]) => (
           <div key={id} className="panel p-3" data-testid={`promo-reconciliation-${id}`}>
             <p className="text-xs text-fg-subtle">{label}</p>
-            {/* 关键统计值用 600 字重（`docs/designs/2026-09-25-视觉规范.md` §3.3），
+            {/* 关键统计值用 600 字重（`docs/design-rules/DESIGN.md` §3.3），
                 并加 `tabular-nums`（§3.1），数字变化时卡片宽度不跳。 */}
             <p className="mt-1 text-lg font-semibold tabular-nums text-fg-heading">{value}</p>
           </div>

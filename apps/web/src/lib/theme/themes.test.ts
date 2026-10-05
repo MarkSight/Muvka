@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BUILTIN_THEMES, parseThemeMode, resolveThemeMode, themeIdFor } from "./themes";
 
-// B1 主题解析 (docs/designs/2026-09-25-视觉规范.md 逻辑分支):
+// B1 主题解析 (docs/design-rules/DESIGN.md 逻辑分支):
 // mal_theme = "dark" -> mal-dark; "light" -> mal-light; "system" -> 按
 // prefers-color-scheme (dark -> mal-dark, light -> mal-light); 缺失/非法 -> dark.
 describe("resolveThemeMode (B1)", () => {

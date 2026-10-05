@@ -17,7 +17,7 @@ function functionSlice(source: string, declaration: string): string {
 /**
  * T-E04-F05-014 视觉一致性守卫（资产与分支图）。
  *
- * 锁住 docs/designs/2026-09-25-视觉规范.md 里三条由页面自己负责的规则：
+ * 锁住 docs/design-rules/DESIGN.md 里三条由页面自己负责的规则：
  *
  * 1. §7.4 末行「数值由 `mediaPreviewLayout.ts` 暴露 `mediaGridMinColumn(ratio, tier)`，
  *    页面不写死」——资产网格的最小列宽只能来自 `mediaGridMinColumn`，不得出现

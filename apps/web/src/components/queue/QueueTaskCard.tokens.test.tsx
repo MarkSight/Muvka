@@ -1,13 +1,13 @@
 /**
  * QueueTaskCard 的状态五态渲染与 token 迁移契约（T-E04-F08-017，
- * `docs/designs/2026-09-25-视觉规范.md` §2.4 / §5.1 / §5.2）。
+ * `docs/design-rules/DESIGN.md` §2.4 / §5.1 / §5.2）。
  *
  * D-006 把每个生成对象的状态呈现收敛到五态（queued 中性 / running 橙 / awaiting 青 /
  * succeeded 绿 / failed 红），`cancelled` 按中性三级处理。队列卡是用户读状态的地方，所以本文件
  * 钉住每个状态落在哪一组 token 上。
  * 渲染方式与 `GlobalQueueWidget.test.tsx` 一致，用 `renderToStaticMarkup`：断言打在输出的类名上，
  * 行为契约（哪个状态出现哪些动作）留在 `GlobalQueueWidget.test.tsx`。
- * 来源：`docs/designs/2026-09-25-视觉规范.md`；token 单一来源 `apps/web/src/app/tokens.css`。
+ * 来源：`docs/design-rules/DESIGN.md`；token 单一来源 `apps/web/src/app/tokens.css`。
  * fixture：`task()` 给一份最小可用任务行，`startTime`/`createdAt` 固定 1000（epoch 毫秒）让渲染
  * 结果稳定；断言只读类名，不依赖这些取值。
  */

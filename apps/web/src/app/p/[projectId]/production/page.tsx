@@ -1430,7 +1430,7 @@ function EpisodeStoryboardTable({
                         />
                       </td>
                       <td className="px-2 py-2">
-                        {/* 分镜图缩略图按 `docs/designs/2026-09-25-视觉规范.md` §7.3 的 F1 对比格来做：
+                        {/* 分镜图缩略图按 `docs/design-rules/DESIGN.md` §7.3 的 F1 对比格来做：
                             密集表格用 72px 正方形视口（`w-[4.5rem]`）、`contain` 加黑边、
                             圆角 8px（`frame="compact"` 对应 `rounded-lg`）。整张表共用同一方形视口，
                             不同画幅的缩略图才能左右对齐。 */}

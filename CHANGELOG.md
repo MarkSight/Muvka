@@ -9,6 +9,12 @@
 
 ## 2026-10-05
 
+### Changed
+
+- 重建开发规范体系：根 `AGENTS.md` 为 Claude Code 与 Codex 共用正本（`CLAUDE.md` 改为 `@AGENTS.md`），规则按 `docs/dev-rules/`（15 份：仓库地图、环境、工作流、工程规范、注释规范、测试标准、架构不变量，以及 provider / 任务中心 / 媒体存储 / Agent 与 Skill / 数据库 / 启动器与桌面壳 / 计费账本 / 移动端预设八个专题）、`docs/product-rules/`（核心产品原则含国际版为主体的区域口径、生成行为）、`docs/design-rules/`（`DESIGN.md` + 治理合同）三目录组织；旧 `docs/rules/` 退役删除，视觉规范与注释规范由 `docs/designs/` 迁入规则目录（D 编号不变，原路径留设计记录）；强制力改为 HARD / GATE / SELF 三级。
+- 新增两项机械检查：术语表门禁（`apps/web/src/lib/i18n/glossary.json` + `glossary.test.ts`，存量违规冻结在 `glossaryBaseline.json` 只减不增；同时阻断 overseas / international edition 等英文口径词）与 UI 双模式视觉证据检查（`scripts/ui-evidence-check.mjs`，改动命中 UI 路径时任务记录必须有「视觉证据」节，`pnpm check:ui-evidence`）。
+- 计费账本规范 `docs/dev-rules/commerce-and-ledger.md` 登记五项待收敛项（私有创建域官方生成未计费、无项目文本调用不计费、支付与同步未接入、对账依赖任务行、文本调用引用不稳定），修改计费路径前先读。
+
 ### Improved
 
 - API 连接设置拓宽为工作台，文本、图像、视频与语音统一分类导航、供应商卡片、凭证分区及独立模型列表；深浅主题与窄屏布局同步调整。（[设计](docs/designs/2026-10-05-model-connections-ui.md)）

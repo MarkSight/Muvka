@@ -6,7 +6,7 @@
  * token 来源分两级：Tier-1 语义槽位 `--mal-*` 只在 `apps/web/src/app/tokens.css`
  * 定义，主题块覆盖的就是这一层；Tier-2 兼容别名 `--color-*` 在 `globals.css` 声明
  * 并指向 `--mal-*`。本文件只消费 token，不写字面色值（D-010）。品牌例外见
- * `docs/designs/2026-09-25-视觉规范.md` §11.5/§12：`.creation-shell` 在局部把 Tier-2
+ * `docs/design-rules/DESIGN.md` §11.5/§12：`.creation-shell` 在局部把 Tier-2
  * accent 家族重映射到登记的品牌三色（`--color-art-*`，定义在 `globals.css`），
  * 作用域不得泄漏到 shell 之外。
  *

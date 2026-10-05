@@ -353,7 +353,7 @@ export function conformToModeCapability(
 /**
  * 画幅控件的候选值，按模式的画幅策略取：`fixed` 用 §7.1 目录序（`sortAspects`）；
  * `adaptive` / `input_derived` 只有 `adaptive` 一个值；`adaptive_or_fixed` 把 `adaptive` 排在最前。
- * @see docs/designs/2026-09-25-视觉规范.md（§7.1）
+ * @see docs/design-rules/DESIGN.md（§7.1）
  */
 export function aspectOptionsFor(modeCapability: UiModeCapability): string[] {
   switch (modeCapability.aspect.kind) {

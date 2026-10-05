@@ -9,7 +9,7 @@
  * `provider.tsx`；这里只出纯函数，单测能直接覆盖规则。`app/layout.tsx` 的首帧内联脚本不能
  * import 本模块，它按同一套规则另写了一份，改解析规则时两处必须同步。
  *
- * @see docs/designs/2026-09-25-视觉规范.md（§11.2–§11.4、逻辑分支 B1）
+ * @see docs/design-rules/DESIGN.md（§11.2–§11.4、逻辑分支 B1）
  */
 
 /** 用户可选的主题模式；`system` 表示跟随操作系统偏好。 */
@@ -40,7 +40,7 @@ export const BUILTIN_THEMES: readonly ThemeDefinition[] = [
 /**
  * 解析持久化的主题模式。
  *
- * 缺失或非法值的回退（`docs/designs/2026-09-25-视觉规范.md` 逻辑分支 B1）：只认三个已知字符串，
+ * 缺失或非法值的回退（`docs/design-rules/DESIGN.md` 逻辑分支 B1）：只认三个已知字符串，
  * 其余（`null`、`undefined`、旧值残留、非字符串）一律回退 `dark`；`provider.tsx` 的默认值与
  * `app/layout.tsx` 的首帧脚本按同一口径处理。
  */

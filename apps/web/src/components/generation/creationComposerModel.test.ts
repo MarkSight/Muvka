@@ -2,7 +2,7 @@
  * 生成卡模型层的纯函数契约：能力校验、结构问题、音频三态、引用排序与确认移除、选项排序与摘要、冲突→chip 映射。
  *
  * fixture：`VIDEO_PROJECTION` / `IMAGE_PROJECTION` 是最小的能力投影样本；选项顺序的期望值来自
- * `docs/designs/2026-09-25-视觉规范.md` §7.1 的目录顺序（画幅、分辨率档、时长 chip），能力投影与配方的
+ * `docs/design-rules/DESIGN.md` §7.1 的目录顺序（画幅、分辨率档、时长 chip），能力投影与配方的
  * D-009/D-016/D-017 出处见 `docs/designs/2026-09-11-首页会话式生成与项目选择.md`。
  */
 import { visibleCreationCatalog } from "@/lib/creationModelCatalog";

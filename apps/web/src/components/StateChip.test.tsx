@@ -1,5 +1,5 @@
 /**
- * D-006（`docs/designs/2026-09-25-视觉规范.md` §2.4）：生成对象的状态只有五态语义色——
+ * D-006（`docs/design-rules/DESIGN.md` §2.4）：生成对象的状态只有五态语义色——
  * queued（中性）/ running（橙）/ awaiting（青）/ succeeded（绿）/ failed（红）——`cancelled` 与
  * `stale` 按中性三级处理。断言打在真实 DOM 的 className 上，退回原色调色板字面量（`bg-amber-900`
  * 之类）或落错语义组都会在这里失败，而不是悄悄上线。

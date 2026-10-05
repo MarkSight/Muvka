@@ -1,12 +1,12 @@
 /**
- * Agent 会话面的 token 迁移契约（T-E04-F02-011，`docs/designs/2026-09-25-视觉规范.md`
+ * Agent 会话面的 token 迁移契约（T-E04-F02-011，`docs/design-rules/DESIGN.md`
  * §2.4 / §2.7 / §5.1 / §5.4）。
  *
  * 为什么用源码文本断言而不是运行时断言：本次迁移只改 className，要守的恰是「原色类已经消失」
  * 这类纯样式事实，扫源码比渲染 DOM 更直接，也与 `designSystemDiscipline.test.ts` 同一路数。
  * 守护的契约：Agent 控制台的每种状态色都走 §2.4 登记的五态 token；提案 diff 卡片消费登记的
  * `--mal-diff-*` 单例，不得出现原色调色板类（§2.7 禁止 hex/rgb 字面量、Tailwind 原色类）。
- * 来源：`docs/designs/2026-09-25-视觉规范.md`；token 单一来源 `apps/web/src/app/tokens.css`。
+ * 来源：`docs/design-rules/DESIGN.md`；token 单一来源 `apps/web/src/app/tokens.css`。
  * 对被扫描文件（`AgentConversation.tsx`、`AgentProposalDiffCard.tsx`、`ScrollToBottomButton.tsx`）
  * 注释的限制：不得出现 Tailwind 原色类、hex/rgb 字面量、任意值字号与非法圆角档。
  *

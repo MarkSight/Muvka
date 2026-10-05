@@ -1,44 +1,29 @@
 # 贡献指南
 
+开发规则正本在 [AGENTS.md](AGENTS.md) 与 `docs/dev-rules/`、`docs/product-rules/`、`docs/design-rules/`；本文只给出最短上手路径。
+
 ## 开发环境要求
-- Node.js >= 22.12.0
-- pnpm 10.6.2
+
+- Node.js 与 pnpm 版本以根 `package.json` 的 `engines` 与 `packageManager` 为准（当前 Node >= 22.12.0、pnpm 10.34.5）。
+- 详细安装、离线依赖准备、固定版 Electron 与便携包见 [docs/dev-rules/environment-setup.md](docs/dev-rules/environment-setup.md)。
 
 ## 快速开始
 
 ```bash
-git clone <repo>
+git clone https://github.com/MarkSight/MarkArtLand.git
 cd MarkArtLand
-corepack prepare pnpm@10.6.2 --activate # 显式准备包管理器
-node scripts/markartland.mjs install   # 按锁文件准备缓存、离线安装与构建
-pnpm dev           # 启动开发服务
+corepack prepare pnpm@10.34.5 --activate   # 显式准备包管理器，启动器禁止 Corepack 隐式联网
+node scripts/markartland.mjs install        # 按锁文件准备缓存、离线安装与构建
+pnpm --filter @markartland/web dev          # http://127.0.0.1:4520
 ```
 
 ## 项目结构
-见 [CLAUDE.md](CLAUDE.md) 的 Monorepo layout 章节。
 
-## 分支策略
-- `main` — 稳定发布分支
-- `work/*` — 功能开发分支
-- 通过 `pnpm validate` 后合并到 main
+见 [docs/dev-rules/repo-map.md](docs/dev-rules/repo-map.md)。
 
-## 提交流程
-```bash
-node scripts/markartland.mjs submit-merge
-```
-此命令自动执行：保护变更 → 更新main → rebase → 验证 → 推送 → PR → squash-merge
+## 分支与提交
 
-## 代码规范
-- TypeScript strict 模式
-- Biome 格式化 + lint (`pnpm lint:fix` 自动修复)
-- 所有文件行尾 LF（.cmd 文件使用 CRLF）
-- 命名导出优先
-
-## 测试
-```bash
-pnpm test          # 运行所有测试
-pnpm typecheck     # 类型检查
-```
-
-## 设计文档
-新功能需先在 `docs/designs/` 创建设计文档，超过200行代码的变更应有对应的 fixlog 和测试。
+- `main` 是唯一真相；所有改动在 `work/*` 分支上开发，经 PR squash 合并。
+- 提交一律用启动器：`node scripts/markartland.mjs submit-merge`（或一键菜单「提交当前工作到 main」），它负责 rebase、`pnpm validate`、PR 与合并。
+- 本仓不运行 CI，commit 与 PR 标题带 `[skip ci]`；合入前唯一门禁是本机 `pnpm validate`。
+- 流程细节见 [docs/dev-rules/development-workflow.md](docs/dev-rules/development-workflow.md) 与 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。

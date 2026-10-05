@@ -31,7 +31,7 @@ export default {
           900: "rgb(var(--color-zinc-900) / <alpha-value>)",
           950: "rgb(var(--color-zinc-950) / <alpha-value>)",
         },
-        // Semantic color names (docs/designs/2026-09-25-视觉规范.md §11.1),
+        // Semantic color names (docs/design-rules/DESIGN.md §11.1),
         // all backed by the Tier-1/Tier-3 --mal-* tokens in
         // apps/web/src/app/tokens.css. Existing surface/panel/edge/accent/
         // zinc/white names above keep working via the Tier-2 aliases.

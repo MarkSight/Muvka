@@ -7,7 +7,7 @@
  * 被扫描文件：`FeedbackStack.tsx`，其文件头登记了注释禁区。
  * 守护的契约：容器 `pointer-events-none` 且定位 `bottom-16 right-4`；层级取 `z-menu`（高于帮助入口、低于
  * `z-modal`）；全文件不得出现数字 z-index；渲染读 `entry.dismissAt` 控制自动消失。
- * 来源：`docs/designs/2026-09-25-视觉规范.md` §4.4（六档 z 令牌）与
+ * 来源：`docs/design-rules/DESIGN.md` §4.4（六档 z 令牌）与
  * `docs/designs/2026-08-12-交互反馈与撤销原语.md`。
  */
 import { readFileSync } from "node:fs";

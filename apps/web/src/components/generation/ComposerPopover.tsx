@@ -21,7 +21,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 /**
  * 视觉规范 §7.2/§7.10：chip 与比例菜单项前的示意框用共享的精确几何（外接 14×14 盒，`adaptive`
  * 与非法值画虚线方块），不在本地另画一个等比盒子。这里再导出一次，让 composer 侧只依赖本模块。
- * @see docs/designs/2026-09-25-视觉规范.md
+ * @see docs/design-rules/DESIGN.md
  */
 export { AspectGlyph };
 

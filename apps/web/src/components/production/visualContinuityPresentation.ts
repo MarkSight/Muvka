@@ -9,7 +9,7 @@
  * 状态表只能用登记的 status token（`-soft` 底、`-fg` 文字、`-border` 描边），不得出现原色类、hex 颜色
  * 字面量或任意颜色值；`pass` 用 success 三元组、`fail` 用 danger 三元组、未核实态用 awaiting 的现状
  * 原样保留。
- * @see docs/designs/2026-09-25-视觉规范.md（§2.4 登记语义色、§2.6 登记分类色、D-006 状态五态）
+ * @see docs/design-rules/DESIGN.md（§2.4 登记语义色、§2.6 登记分类色、D-006 状态五态）
  */
 
 import type { Dict } from "@/lib/i18n/dictionaries";

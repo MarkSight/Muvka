@@ -1,5 +1,5 @@
 /**
- * 设计系统源码守卫（`docs/designs/2026-09-25-视觉规范.md` §13.1）：扫描 `apps/web/src` 下所有
+ * 设计系统源码守卫（`docs/design-rules/DESIGN.md` §13.1）：扫描 `apps/web/src` 下所有
  * `.ts/.tsx/.css`，按十条禁用规则统计每个文件的违规数，与
  * `apps/web/src/app/designSystemBaseline.json` 的基线比对。
  *
@@ -702,11 +702,11 @@ const baselineFileExisted = existsSync(BASELINE_PATH);
 // 后面跑的棘轮用例必须看到刚写好的计数，而不是本模块加载时磁盘上的旧值。
 let baseline = loadBaseline();
 
-describe("design system discipline guard (docs/designs/2026-09-25-视觉规范.md §13.1)", () => {
+describe("design system discipline guard (docs/design-rules/DESIGN.md §13.1)", () => {
   if (process.env.UPDATE_DESIGN_BASELINE === "1") {
     it("regenerates designSystemBaseline.json without allowing any count to rise", () => {
       // 首次生成（磁盘上还没有基线文件）时按现状记下存量债，不受下面的「不得上涨」约束——
-      // 没有可比的对象。之后的每次重建都只能下调（`docs/designs/2026-09-25-视觉规范.md` §13.1：
+      // 没有可比的对象。之后的每次重建都只能下调（`docs/design-rules/DESIGN.md` §13.1：
       // 基线只能下调，上调视为违规）。
       if (baselineFileExisted) {
         const increases: string[] = [];
@@ -747,7 +747,7 @@ describe("design system discipline guard (docs/designs/2026-09-25-视觉规范.m
   // `rounded-full`（9999px），只禁 `rounded`、`rounded-sm`、`rounded-md`、`rounded-2xl` 及以上
   // 与任意值。第一个可选组的 `{1,2}` 上限让 `rounded-full` 解析成 g1=undefined、g2="full"，
   // 所以分类器必须退回到 g2 当尺寸。
-  it("classifies radius tokens per docs/designs/2026-09-25-视觉规范.md §5.1", () => {
+  it("classifies radius tokens per docs/design-rules/DESIGN.md §5.1", () => {
     const allowed = [
       "rounded-full",
       "rounded-xl",
