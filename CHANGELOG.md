@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- 修复 `submit-merge` 在分支有多个提交时 PR 标题退化成分支名、squash 合并标题缺少 `[skip ci]` 的问题：启动器现在显式用首个用户提交主题（自动补 `[skip ci]`）作为 PR 标题与合并标题，版本提升与行尾归一化提交也带该标记。（[复盘](docs/fixlog/2026-10-05-submit-merge-skip-ci标题.md)）
 - 修复主界面图片生成被拒后 `eu is not iterable` 导致页面崩溃的问题；正确解释当前模型的字段冲突，无字段冲突时显示提交失败并保留草稿。（[复盘](docs/fixlog/2026-10-06-generation-conflict-crash.md)）
 - 修复图片/视频派发在长文本任务（章节写作）运行期间必然 `local_endpoint_lease_timeout` 的问题：ComfyUI 派发对本地端点租约的等待从 60 秒放宽到 15 分钟，与文本端点互斥排队而不是直接失败。
 

@@ -35,6 +35,7 @@ import {
   installSqlitePrebuild,
   isRegistryNetworkFailure,
   launchRuntime,
+  launcherPrTitle,
   pnpmArgsWithInstallDefaults,
   pnpmSpawnOptions,
   pnpmWithRegistryFallback,
@@ -49,6 +50,7 @@ import {
   sqlitePrebuildCommand,
   stageWorkspaceChanges,
   terminateProcessTree,
+  withSkipCi,
 } from "./markartland.mjs";
 import { openSystemBrowser } from "./markartland.mjs";
 import { normalizeTrackedTextFileLineEndings } from "./repository-policy.mjs";
@@ -1035,6 +1037,7 @@ test("skips remote branch deletion when the merge already removed it", () => {
       return { status: 0, stdout: "" };
     },
     alignMain: () => events.push(["align-main"]),
+    commitSubjects: () => ["feat: work [skip ci]", "chore: bump patch version [skip ci]"],
     log: (message) => events.push(["log", message]),
   });
 
@@ -1046,7 +1049,12 @@ test("skips remote branch deletion when the merge already removed it", () => {
       { capture: true, allowFailure: true },
     ],
     ["log", "PR already exists: https://example.invalid/pr/1"],
-    ["gh", ["pr", "merge", "work/test", "--squash"], undefined],
+    ["gh", ["pr", "edit", "work/test", "--title", "feat: work [skip ci]"], undefined],
+    [
+      "gh",
+      ["pr", "merge", "work/test", "--squash", "--subject", "feat: work [skip ci]"],
+      undefined,
+    ],
     [
       "git",
       ["ls-remote", "--exit-code", "--heads", "origin", "refs/heads/work/test"],
@@ -1074,10 +1082,11 @@ test("silently deletes a remote work branch that remains after merge", () => {
       return { status: 0, stdout: "" };
     },
     alignMain: () => events.push(["align-main"]),
+    commitSubjects: () => ["feat: work [skip ci]"],
     log: (message) => events.push(["log", message]),
   });
 
-  assert.deepEqual(events.slice(4, 6), [
+  assert.deepEqual(events.slice(5, 7), [
     [
       "git",
       ["ls-remote", "--exit-code", "--heads", "origin", "refs/heads/work/test"],
@@ -1085,6 +1094,44 @@ test("silently deletes a remote work branch that remains after merge", () => {
     ],
     ["git", ["push", "origin", "--delete", "work/test"], { capture: true, allowFailure: true }],
   ]);
+});
+
+test("regression: a new PR gets an explicit [skip ci] title from the first user commit, not the branch name（2026-10-05 submit-merge 标题缺 skip ci）", () => {
+  const ghCalls = [];
+
+  pushPrAndMerge("work/skills-test-dist-race", {
+    gitCommand: () => ({ status: 0, stdout: "", stderr: "" }),
+    ghCommand: (args) => {
+      ghCalls.push(args);
+      if (args[1] === "view") return { status: 1, stdout: "" };
+      return { status: 0, stdout: "" };
+    },
+    alignMain: () => {},
+    commitSubjects: () => ["fix: skills test dist race", "chore: bump patch version [skip ci]"],
+    log: () => {},
+  });
+
+  const create = ghCalls.find((args) => args[1] === "create");
+  assert.equal(create[create.indexOf("--title") + 1], "fix: skills test dist race [skip ci]");
+  assert.ok(create.includes("--body"));
+  assert.ok(!create.includes("--fill"));
+  const merge = ghCalls.find((args) => args[1] === "merge");
+  assert.equal(merge[merge.indexOf("--subject") + 1], "fix: skills test dist race [skip ci]");
+});
+
+test("launcherPrTitle skips launcher-owned commits, keeps an existing tag, and falls back to the branch", () => {
+  assert.equal(withSkipCi("feat: x"), "feat: x [skip ci]");
+  assert.equal(withSkipCi("feat: x [skip ci]"), "feat: x [skip ci]");
+  assert.equal(withSkipCi("feat: x\n\nbody"), "feat: x [skip ci]\n\nbody");
+  assert.equal(
+    launcherPrTitle(["chore: bump patch version", "feat: real [skip ci]"], "work/a"),
+    "feat: real [skip ci]",
+  );
+  assert.equal(
+    launcherPrTitle(["chore: bump patch version [skip ci]"], "work/a"),
+    "work/a [skip ci]",
+  );
+  assert.equal(launcherPrTitle([], "work/a"), "work/a [skip ci]");
 });
 
 test("normalizes tracked text files to the repository line-ending policy", async () => {
@@ -1144,7 +1191,7 @@ test("patch version bump is committed locally so it rides in the pull request", 
   assert.deepEqual(events, [
     ["bump", "patch"],
     ["git", ["add", "/repo/package.json", "/repo/apps/web/package.json"]],
-    ["git", ["commit", "-m", "chore: bump patch version"]],
+    ["git", ["commit", "-m", "chore: bump patch version [skip ci]"]],
     ["log", "Bumped version 0.2.21 -> 0.2.22"],
   ]);
 });
@@ -1154,7 +1201,7 @@ test("a stale version bump is dropped before rebasing so it cannot conflict", ()
 
   const dropped = dropOwnVersionBumpCommit({
     gitCommand: (args) => events.push(args),
-    headSubject: () => "chore: bump patch version",
+    headSubject: () => "chore: bump patch version [skip ci]",
     headSha: () => "launcher-commit",
     commitSha: "launcher-commit",
   });

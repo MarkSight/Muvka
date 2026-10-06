@@ -1400,11 +1400,43 @@ async function commitPendingChanges(messageArg) {
 
   const defaultMessage = `Work from ${hostSlug()} ${timestamp()}`;
   const message = messageArg ?? (await askCommitMessage(defaultMessage));
-  git(["commit", "-m", message]);
+  git(["commit", "-m", withSkipCi(message)]);
 }
 
+/** 本仓不跑 CI：启动器造出的每个 commit、PR 标题与 squash 合并标题都必须带这个标记。 */
+const SKIP_CI_TAG = "[skip ci]";
+
 /** 版本提升提交的固定说明，用于识别「这是本流程自己造的提交」。 */
-const VERSION_BUMP_SUBJECT = "chore: bump patch version";
+const VERSION_BUMP_SUBJECT = `chore: bump patch version ${SKIP_CI_TAG}`;
+const NORMALIZE_SUBJECT = `chore: normalize line endings ${SKIP_CI_TAG}`;
+/** 加标记前的旧写法：旧分支重试时仍要识别，否则会叠出第二个 bump 或把它当成用户提交。 */
+const LEGACY_VERSION_BUMP_SUBJECT = "chore: bump patch version";
+
+/** 启动器自造提交的主题，用来从 PR 标题候选里排除。 */
+const LAUNCHER_SUBJECTS = new Set([
+  VERSION_BUMP_SUBJECT,
+  LEGACY_VERSION_BUMP_SUBJECT,
+  NORMALIZE_SUBJECT,
+  "chore: normalize line endings",
+]);
+
+/** 保证提交说明首行带 `[skip ci]`；多行说明只改首行，已带标记（不分大小写）则原样返回。 */
+export function withSkipCi(message) {
+  const [first, ...rest] = String(message).split("\n");
+  if (/\[skip ci\]/i.test(first)) return message;
+  return [`${first.trimEnd()} ${SKIP_CI_TAG}`, ...rest].join("\n");
+}
+
+/**
+ * PR 标题 / squash 合并标题：取首个非启动器自造的提交主题并补 `[skip ci]`。
+ * 分支上有多个提交时 `gh pr create --fill` 会退化成分支名，所以必须显式传标题。
+ */
+export function launcherPrTitle(subjects, branch) {
+  const userSubject = subjects
+    .map((subject) => subject.trim())
+    .find((subject) => subject && !LAUNCHER_SUBJECTS.has(subject));
+  return withSkipCi(userSubject ?? branch);
+}
 
 /**
  * 生成 patch 版本提升提交，返回 `{ previousVersion, nextVersion, commitSha? }`。
@@ -1456,7 +1488,9 @@ export function hasVersionBumpAhead({
   captureCommand = (command, args) => capture(command, args),
 } = {}) {
   const subjects = captureCommand("git", ["log", "--format=%s", "origin/main..HEAD"]);
-  return subjects.split(/\r?\n/).some((subject) => subject === VERSION_BUMP_SUBJECT);
+  return subjects
+    .split(/\r?\n/)
+    .some((subject) => subject === VERSION_BUMP_SUBJECT || subject === LEGACY_VERSION_BUMP_SUBJECT);
 }
 
 /**
@@ -1487,7 +1521,7 @@ async function validateAgainstMovingMain(branch) {
     if (hasWorkingTreeChanges()) {
       console.log("Committing automatic line ending normalization changes...");
       stageWorkspaceChanges();
-      git(["commit", "-m", "chore: normalize line endings"]);
+      git(["commit", "-m", NORMALIZE_SUBJECT]);
     }
     git(["fetch", "--prune", "origin"]);
     const baseAfterValidation = originMainSha();
@@ -1501,26 +1535,48 @@ async function validateAgainstMovingMain(branch) {
 
 /**
  * 推送分支并合并 PR：`--force-with-lease` 推送（rebase 过，需要覆盖远端）→ 已有 PR 就复用、
- * 否则 `gh pr create --fill` → squash 合并 → 远端分支已被合并删除时跳过删除 → 切回 main 对齐
+ * 否则 `gh pr create --title <含 [skip ci] 的标题>` → squash 合并（`--subject` 同标题） → 远端分支已被合并删除时跳过删除 → 切回 main 对齐
  * 并删掉本地工作分支。`alignMain` 供测试注入。
  */
 export function pushPrAndMerge(
   branch,
-  { gitCommand = git, ghCommand = gh, alignMain = alignMainWithOrigin, log = console.log } = {},
+  {
+    gitCommand = git,
+    ghCommand = gh,
+    alignMain = alignMainWithOrigin,
+    commitSubjects = () =>
+      capture("git", ["log", "--reverse", "--format=%s", "origin/main..HEAD"]).split(/\r?\n/),
+    log = console.log,
+  } = {},
 ) {
   gitCommand(["push", "-u", "origin", `HEAD:${branch}`, "--force-with-lease"]);
+  const subjects = commitSubjects().filter(Boolean);
+  const title = launcherPrTitle(subjects, branch);
 
   const prView = ghCommand(["pr", "view", branch, "--json", "url", "-q", ".url"], {
     capture: true,
     allowFailure: true,
   });
   if (prView.status !== 0 || !prView.stdout.trim()) {
-    ghCommand(["pr", "create", "--base", "main", "--head", branch, "--fill"]);
+    const body = subjects.map((subject) => `- ${subject}`).join("\n");
+    ghCommand([
+      "pr",
+      "create",
+      "--base",
+      "main",
+      "--head",
+      branch,
+      "--title",
+      title,
+      "--body",
+      body,
+    ]);
   } else {
     log(`PR already exists: ${prView.stdout.trim()}`);
+    ghCommand(["pr", "edit", branch, "--title", title]);
   }
 
-  ghCommand(["pr", "merge", branch, "--squash"]);
+  ghCommand(["pr", "merge", branch, "--squash", "--subject", title]);
   const remoteBranch = gitCommand(
     ["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`],
     { capture: true, allowFailure: true },
