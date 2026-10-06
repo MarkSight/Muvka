@@ -65,7 +65,7 @@ export interface LlmRetryDecision {
  *
  * 输出上限统一取 `TEXT_GENERATION_TOKEN_LIMIT`（256k）：共用同一个天花板，避免某个用途的策略
  * 把本身合法的结果截断（回归用例见 `llmExecution.test.ts` 的 20260622 一条）；真正的失控保护
- * 靠调用次数与墙钟时间。超时按用途分档，交互轮 300s、压缩/修复 180s、预热 30s。
+ * 靠调用次数与墙钟时间。超时按用途分档，交互轮 300s、隔离技能子循环 900s、压缩/修复 180s、预热 30s。
  *
  * 用途与调用点的对应：`agent_turn` 是主 Agent 一轮，`isolated_skill` 是隔离子循环（`toolLoop.ts`），
  * `compression`/`prewarm` 是会话压缩与缓存预热（`session.ts`），其余五个
@@ -74,7 +74,8 @@ export interface LlmRetryDecision {
  */
 export const DEFAULT_LLM_POLICIES: Record<LlmPurpose, LlmExecutionPolicy> = {
   agent_turn: policy("agent_turn", 300_000, 12, 1),
-  isolated_skill: policy("isolated_skill", 300_000, 8, 1),
+  // 本地模型生成长文档（分镜表、导演计划）一轮要产出上万 token，300s 不够；放宽到 900s。
+  isolated_skill: policy("isolated_skill", 900_000, 8, 1),
   compression: policy("compression", 180_000, 1, 0),
   prewarm: policy("prewarm", 30_000, 1, 0),
   structured_generation: policy("structured_generation", 300_000, 2, 1),

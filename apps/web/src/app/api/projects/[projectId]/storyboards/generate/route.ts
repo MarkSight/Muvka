@@ -1,3 +1,8 @@
+import { serverContext } from "@/lib/server/context";
+import { admitGenerationConsumer } from "@/lib/server/continuityGenerationConsumers";
+import { transitionStoryboardGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
+import { defaultModelRefForKind } from "@/lib/server/defaultModels";
+import { requireProject } from "@/lib/server/guard";
 /**
  * 分镜图片生成入口：给一批分镜行排队图片重生成。
  *
@@ -8,11 +13,7 @@
  * 被 `apps/web/src/lib/server/taskCreationPolicy.test.ts` 按源码文本扫描：任务创建必须仍过入口门禁
  * `assertTaskEntrypoint` 与去重闸门 `createOrReuseActive`。
  */
-import { serverContext } from "@/lib/server/context";
-import { admitGenerationConsumer } from "@/lib/server/continuityGenerationConsumers";
-import { transitionStoryboardGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
-import { defaultModelRefForKind } from "@/lib/server/defaultModels";
-import { requireProject } from "@/lib/server/guard";
+import { ensureProjectProductionMediaVersions } from "@/lib/server/projectMediaSync";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
@@ -62,6 +63,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     );
 
   const { db, taskCenter } = serverContext();
+  // 准入读的是媒体版本里的内容哈希：先把项目现有的资产图补登记（幂等），
+  // 历史项目或出图时没登记的资产图也能当必需引用。
+  try {
+    ensureProjectProductionMediaVersions(db, projectId);
+  } catch {
+    // best-effort：补登记失败只会让准入按「无哈希」处理，不拦生成请求本身
+  }
   const model = parsed.data.model ?? defaultModelRefForKind(db, projectId, "image");
   if (!model) {
     return NextResponse.json({ error: "model_not_configured", kind: "image" }, { status: 409 });
