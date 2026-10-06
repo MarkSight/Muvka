@@ -1,7 +1,8 @@
 /**
- * 分镜图模型路由：按每个镜头的参考图数量选 studio 图片档位，并校验显式模型的参考位容量。
+ * 图片模型路由：按每个生成目标（分镜镜头、资产、衍生资产）的参考图数量选 studio 图片档位，
+ * 并校验显式模型的参考位容量。
  *
- * 数据通道：`storyboards/generate` 路由 → 本模块（纯决策）→ 任务 `model` 字段。
+ * 数据通道：`storyboards/generate` 与 `assets/generate` 路由 → 本模块（纯决策）→ 任务 `model` 字段。
  * 边界：只在 studio 图片家族（`comfyui-studio-image-*`）内路由与校验，它们的参考位容量有
  * `productionProfiles.ts` 的 profile 佐证；其他 provider 的容量未核实，原样放行。
  * 为什么存在：studio 三档各自只接固定数量的参考图，0 引用提交到参考档会静默复用模板烤图，
@@ -9,6 +10,7 @@
  */
 import type { MarkArtLandDb } from "@markartland/db";
 import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+import type { AssetGenerationPlan } from "./assetGenerationPolicy";
 import { compileImageGenerationRequest } from "./promptInjectionPolicy";
 
 const STUDIO_IMAGE_PREFIX = "comfyui-studio-image-";
@@ -43,6 +45,9 @@ export type StoryboardImageRoute =
       ok: false;
       code: "model_not_configured" | "too_many_references" | "reference_count_mismatch";
       message: string;
+      /** 供客户端按语言组句的数值参数；`model_not_configured` 不带。 */
+      referenceCount?: number;
+      max?: number;
     };
 
 /**
@@ -52,7 +57,7 @@ export type StoryboardImageRoute =
  * 2 → ref2，更多拒绝）；默认是其他 provider 的模型则原样沿用，不替用户换厂商。
  * 显式模型属于 studio 家族时校验 `refCount` 落在该档容量内。
  */
-export function routeStoryboardImageModel(input: {
+export function routeImageModelByReferenceCount(input: {
   requestedModel: string | null;
   defaultModel: string | null;
   refCount: number;
@@ -65,6 +70,8 @@ export function routeStoryboardImageModel(input: {
         ok: false,
         code: "reference_count_mismatch",
         message: `当前模型需要 ${tier.max} 张参考图，该镜头有 ${refCount} 张`,
+        referenceCount: refCount,
+        max: tier.max,
       };
     }
     return { ok: true, model: requestedModel };
@@ -78,12 +85,28 @@ export function routeStoryboardImageModel(input: {
       ok: false,
       code: "too_many_references",
       message: `引用过多（${refCount} 个），请精简到 ${MAX_STORYBOARD_IMAGE_REFERENCES} 个以内`,
+      referenceCount: refCount,
+      max: MAX_STORYBOARD_IMAGE_REFERENCES,
     };
   }
   const tier = STUDIO_TIERS.find(
     (candidate) => refCount >= candidate.min && refCount <= candidate.max,
   );
   return tier ? { ok: true, model: tierModelRef(tier) } : { ok: true, model: defaultModel };
+}
+
+/** 旧名保留：分镜入口最初独占这套路由，现在资产入口共用同一实现。 */
+export const routeStoryboardImageModel = routeImageModelByReferenceCount;
+
+/**
+ * 数出资产 / 衍生资产一次出图必需的参考图张数：准入冻结的身份计划清单里的必需非文本素材
+ * （保留身份的重生成带当前选中图，首次生成只有文本证据则为 0）。worker 的参考图来自这份清单与载体规划，
+ * 不是旧材料投影；直接读计划也让路由不依赖出图时才解析的文件信任状态。
+ */
+export function countAssetImageReferences(plan: AssetGenerationPlan): number {
+  return plan.manifest.materials.filter(
+    (material) => material.required && material.modality !== "text",
+  ).length;
 }
 
 /**

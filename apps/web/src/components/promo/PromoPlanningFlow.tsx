@@ -23,6 +23,7 @@ import {
   ClipPlanTable,
 } from "@/components/promo/ClipPlanTable";
 import { api } from "@/lib/api";
+import { useWorkspaceTaskRefresh } from "@/lib/client/workspaceTaskRefresh";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { type ClipBrief, ClipBriefSchema } from "@markartland/shared";
@@ -96,6 +97,8 @@ export function PromoPlanningFlow({
   projectId: string;
   clipPlanOnly?: boolean;
 }) {
+  // 骨架 / 策略生成任务结束后失效文档查询，页面不再停在 v0。
+  useWorkspaceTaskRefresh(projectId);
   const visibleKinds = clipPlanOnly ? kinds.filter((spec) => spec.kind === "clip_plan") : kinds;
   return (
     <div className="space-y-4" data-testid="promo-planning-flow">

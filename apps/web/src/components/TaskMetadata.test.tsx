@@ -3,6 +3,7 @@
  * 不能嵌在 `<dt>` 里（HTML 描述列表的内容模型不允许）。用 `renderToStaticMarkup` 解析输出再检查层级。
  */
 
+import { diagnosticCodeText } from "@/lib/client/diagnosticCodeText";
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -65,6 +66,15 @@ describe("TaskFailureDetails", () => {
     );
     expect(html).toMatch(/<summary[^>]*>Provider rejected the request\.<\/summary>/);
     expect(html).toContain("Provider rejected the request. Retry later.");
+  });
+
+  it("maps a known diagnostic code in the first sentence to plain language", () => {
+    const html = renderToStaticMarkup(
+      <TaskFailureDetails reason="reference_capacity_insufficient" />,
+    );
+    const summary = html.match(/<summary[^>]*>([^<]*)<\/summary>/)?.[1] ?? "";
+    expect(summary).toBe(diagnosticCodeText("reference_capacity_insufficient", DICTIONARIES.en));
+    expect(summary).not.toContain("reference_capacity_insufficient");
   });
 
   it("falls back to the generic label only when the reason is blank", () => {

@@ -13,6 +13,7 @@
  * 布局：卡片自适应宽度，无断点分叉。
  */
 
+import { resolveMediaSrc } from "@/components/MediaPreview";
 import { StateChip } from "@/components/StateChip";
 import { TaskFailureDetails, TaskMetadata } from "@/components/TaskMetadata";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
@@ -145,13 +146,15 @@ export function QueueTaskCard({
 
   return (
     <article
-      className="flex gap-3 rounded-xl border border-line bg-surface/70 p-3"
+      // flex-wrap：窄屏下动作列落到内容下方，而不是把内容列挤成一字宽。
+      className="flex flex-wrap gap-3 rounded-xl border border-line bg-surface/70 p-3"
       data-task-id={task.id}
     >
       <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-panel text-fg-muted">
         {showThumbnail ? (
           <img
-            src={task.thumbnailPath ?? undefined}
+            // thumbnailPath 是项目内存储相对路径，必须经媒体路由解析；直接当 src 会按页面路径 404。
+            src={resolveMediaSrc(task.projectId, task.thumbnailPath) ?? undefined}
             alt={
               taskDescription(t, task) ||
               (t as Record<string, string>)[`taskType_${task.type}`] ||
@@ -165,7 +168,7 @@ export function QueueTaskCard({
         )}
       </div>
 
-      <div className="min-w-0 flex-1 space-y-1.5">
+      <div className="min-w-0 flex-1 basis-40 space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-12 text-fg-muted">
             {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
@@ -175,15 +178,19 @@ export function QueueTaskCard({
             <span className="ml-auto text-12 tabular-nums text-fg-subtle">{duration}</span>
           )}
         </div>
-        <p className="line-clamp-2 text-14 text-fg">{taskDescription(t, task)}</p>
-        {task.failureReason && <TaskFailureDetails reason={task.failureReason} />}
+        <p className="line-clamp-2 break-words text-14 text-fg">{taskDescription(t, task)}</p>
+        {task.failureReason && (
+          <div className="min-w-0 break-words">
+            <TaskFailureDetails reason={task.failureReason} />
+          </div>
+        )}
         {stream && isStreaming(stream) && stream.text.length > 0 && (
           <StreamingTail text={stream.text} />
         )}
         <TaskMetadata task={task} />
       </div>
 
-      <div className="flex shrink-0 flex-wrap content-start justify-end gap-1">
+      <div className="flex shrink-0 flex-wrap content-start justify-end gap-1 max-sm:w-full max-sm:justify-start">
         {/* 按状态收窄动作：未结束给取消，失败给重试与删除，有目标路径才给查看 */}
         {isUnfinished && onCancel && (
           <button

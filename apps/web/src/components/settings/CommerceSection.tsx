@@ -14,7 +14,7 @@
  *      `<数量>u` 直接显示，具体单位看价目表的 `unit` 列（文本模型是 `token`）；`plans[].priceCents`
  *      单位是分，展示时除以 100；`expiresAt` 是 epoch ms，null = 永不过期；
  *   3. 调账与对账都带 `requestId` / 稳定去重键，重复提交幂等，不会重复计费。
- * 渲染状态：账户区没有 loading 占位，未取到时按 0 积分 / free 兜底；价格与额度均为 0 的套餐卡显示「未开放」，账本无记录显示空态（数据未到时两者都不下结论）；配置区未就绪显示一个省略号；
+ * 渲染状态：账户区取数中三张套餐卡画骨架、当前档位与余额显示省略号，取数失败才按 0 积分 / free 兜底；价格与额度均为 0 的套餐卡显示「未开放」，账本无记录显示空态（数据未到时两者都不下结论）；配置区未就绪显示一个省略号；
  *   失败以行内红字呈现，不做整页错误态。
  * 响应式：套餐卡片固定三列，用户表 `w-full` 且没有横向滚动容器；无断点分支、无动画。
  */
@@ -117,6 +117,9 @@ export function AccountSection() {
       }>("/api/me/commerce"),
   });
 
+  // 取数失败时仍走兜底展示；只有「还在取」才画骨架，避免加载瞬间闪出 $0 / 0 的占位卡。
+  const loading = !me.data && !me.isError;
+
   return (
     <div className="space-y-3">
       <h2 className="text-18 font-medium text-fg-heading">
@@ -124,6 +127,16 @@ export function AccountSection() {
       </h2>
       <div className="grid grid-cols-3 gap-2 text-12">
         {(["plus", "pro", "ultra"] as const).map((tier) => {
+          if (loading) {
+            return (
+              <div
+                key={tier}
+                data-testid="plan-skeleton"
+                aria-hidden="true"
+                className="h-[3.25rem] rounded-xl border border-line bg-chip"
+              />
+            );
+          }
           const plan = me.data?.config.plans[tier];
           // 价格与额度都是 0 的是占位套餐（配置未开放）：保留配置，只在展示上降级；
           // 配置还没取到时不下结论，避免加载瞬间闪出「未开放」。
@@ -155,11 +168,13 @@ export function AccountSection() {
       <div className="rounded-xl border border-line bg-panel p-3 text-12">
         <p>
           {commerceText(locale, "currentTier")}:{" "}
-          <span className="text-fg-heading">{me.data?.account.tier ?? "free"}</span>
+          <span className="text-fg-heading">
+            {loading ? "…" : (me.data?.account.tier ?? "free")}
+          </span>
         </p>
         <p>
           {commerceText(locale, "currentBalance")}:{" "}
-          <span className="text-fg-heading">{me.data?.account.balance ?? 0}</span>{" "}
+          <span className="text-fg-heading">{loading ? "…" : (me.data?.account.balance ?? 0)}</span>{" "}
           {commerceText(locale, "creditsUnit")}
         </p>
         <p>

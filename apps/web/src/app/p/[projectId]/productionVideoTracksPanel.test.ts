@@ -40,9 +40,7 @@ describe("video tracks panel batch controls", () => {
     expect(panel).toContain("const promptUngenerated = tracks");
     expect(panel).toContain(".filter((tr) => !tr.prompt && !trackBusy(tr))");
     expect(panel).toContain("const videoUngenerated = tracks");
-    expect(panel).toContain(
-      ".filter((tr) => tr.prompt && !tr.selectedCandidateId && !trackBusy(tr))",
-    );
+    expect(panel).toContain("isTrackVideoUngenerated(tr, candidatesByTrack.get(tr.id) ?? [])");
     expect(panel).toContain("const selectedPromptIds = tracks");
     expect(panel).toContain("const selectedVideoIds = tracks");
     expect(panel).toContain("onGeneratePrompts={() => runPrompt(selectedPromptIds)}");

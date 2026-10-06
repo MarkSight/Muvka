@@ -1,0 +1,124 @@
+/**
+ * 诊断码到三语白话的统一映射：服务端返回稳定机器码（可带数值参数），客户端在这里翻译成当前语言的一句话。
+ *
+ * 数据通道：任务提交失败（`taskSubmission.failureMessage` / `taskSubmissionErrorMessage`）、连续性面板
+ * （`visualContinuityPresentation.humanCodeText`）、资产卡 / 候选条 / 任务页的失败原因 → 本模块 → 字典 `t`。
+ * 边界：只翻译，不判定也不改写服务端码；服务端不再把中文 message 当展示文案，所以本模块也不信任
+ * 含 CJK 字符的 message——它们在 en 界面里不可读，宁可回退到通用「生成失败」。
+ * 不变量：无词条的码永远不原样展示（回退 `mediaGenerationFailed`，字典缺它时再退 `operationFailed`）。
+ */
+
+import type { Dict } from "@/lib/i18n/dictionaries";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
+
+/** 服务端随码返回的数值参数；缺省时用不带数字的通用句。 */
+export interface DiagnosticParams {
+  referenceCount?: number;
+  max?: number;
+}
+
+/** 一个码对应的字典 key：`key` 为通用句，`countKey` 为带 `{count}` / `{max}` 的句子。 */
+interface DiagnosticEntry {
+  key: string;
+  countKey?: string;
+}
+
+/** 已登记的诊断码；既复用连续性面板与提交失败已有的字典 key，也承载本节点新增的词条。 */
+const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
+  continuity_blocked: { key: "errContinuityBlocked" },
+  continuity_confirmation_required: { key: "errContinuityRequiresConfirmation" },
+  continuity_unavailable: { key: "errContinuityUnavailable" },
+  model_not_configured: { key: "errModelNotConfigured" },
+  reference_unavailable: { key: "visualContinuityCode_reference_unavailable" },
+  ambiguous_identity: { key: "visualContinuityCode_ambiguous_identity" },
+  reference_capacity_insufficient: { key: "visualContinuityCode_reference_capacity_insufficient" },
+  continuity_state_conflict: { key: "visualContinuityCode_continuity_state_conflict" },
+  visual_gate_confirmation_required: {
+    key: "visualContinuityCode_visual_gate_confirmation_required",
+  },
+  candidate_visual_mismatch: { key: "visualContinuityCode_candidate_visual_mismatch" },
+  unverifiable_legacy: { key: "visualContinuityCode_unverifiable_legacy" },
+  too_many_references: {
+    key: "diagnosticCode_too_many_references",
+    countKey: "diagnosticCodeCount_too_many_references",
+  },
+  reference_count_mismatch: {
+    key: "diagnosticCode_reference_count_mismatch",
+    countKey: "diagnosticCodeCount_reference_count_mismatch",
+  },
+  visual_spec_unavailable: { key: "diagnosticCode_visual_spec_unavailable" },
+  prompt_concurrent_change: { key: "diagnosticCode_prompt_concurrent_change" },
+  unverifiable_attributes: { key: "diagnosticCode_unverifiable_attributes" },
+  preserve_identity: { key: "diagnosticCode_preserve_identity" },
+};
+
+/** 已登记的全部诊断码，测试据此逐个核对三语词条。 */
+export const DIAGNOSTIC_CODES: readonly string[] = Object.keys(DIAGNOSTIC_ENTRIES);
+
+function dictText(t: Dict, key: string): string | null {
+  const value = (t as unknown as Record<string, unknown>)[key];
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+/** 已知码的白话；码未登记或字典缺词条返回 null，调用方决定如何兜底。 */
+export function knownDiagnosticCodeText(
+  code: string,
+  t: Dict,
+  params?: DiagnosticParams,
+): string | null {
+  const entry = DIAGNOSTIC_ENTRIES[code];
+  if (!entry) return null;
+  if (
+    entry.countKey &&
+    typeof params?.referenceCount === "number" &&
+    typeof params?.max === "number"
+  ) {
+    const template = dictText(t, entry.countKey);
+    if (template) {
+      return interpolateMessage(template, { count: params.referenceCount, max: params.max });
+    }
+  }
+  return dictText(t, entry.key);
+}
+
+/** 通用兜底：不显示原码，宁可说「生成失败」。 */
+export function genericDiagnosticText(t: Dict): string {
+  return dictText(t, "mediaGenerationFailed") ?? t.operationFailed;
+}
+
+/** 码的白话；无词条时回退通用「生成失败」而不是原码。 */
+export function diagnosticCodeText(code: string, t: Dict, params?: DiagnosticParams): string {
+  return knownDiagnosticCodeText(code, t, params) ?? genericDiagnosticText(t);
+}
+
+/** 在一段文本里找第一个已登记的码（按词边界，`foo_reference_unavailable_bar` 不算命中）。 */
+export function findDiagnosticCode(text: string): string | null {
+  for (const code of DIAGNOSTIC_CODES) {
+    const at = text.indexOf(code);
+    if (at === -1) continue;
+    const before = at === 0 ? "" : (text[at - 1] ?? "");
+    const after = text[at + code.length] ?? "";
+    if (!/[a-z0-9_]/i.test(before) && !/[a-z0-9_]/i.test(after)) return code;
+  }
+  return null;
+}
+
+/**
+ * 失败原因文本的展示形态：原因里含已登记的码就换成白话，否则原样返回。
+ * 供失败原因本来就是自由文本的位置使用（任务摘要、行内失败提示），不替未知原因编造文案。
+ */
+export function diagnosticReasonText(reason: string, t: Dict, params?: DiagnosticParams): string {
+  const code = findDiagnosticCode(reason);
+  return (code ? knownDiagnosticCodeText(code, t, params) : null) ?? reason;
+}
+
+// 中日文字符：服务端历史上硬编码的中文 message 会落在这里；用转义写，客户端模块不放中文字面量。
+const CJK_PATTERN = /[぀-ヿ㐀-鿿]/;
+// 形如 snake_case 的机器码（无空格）。
+const MACHINE_CODE_PATTERN = /^[a-z][a-z0-9_.:-]*$/i;
+
+/** 一段服务端文本是否适合直接展示给用户：不是机器码，也不含中日文字符。 */
+export function isDisplayableServerText(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed !== "" && !MACHINE_CODE_PATTERN.test(trimmed) && !CJK_PATTERN.test(trimmed);
+}

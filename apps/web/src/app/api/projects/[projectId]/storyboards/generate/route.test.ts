@@ -83,13 +83,24 @@ describe("POST storyboards/generate 参考档位路由", () => {
     expect(state.created.map((t) => t.model)).toEqual([T2I, REF1, REF2]);
   });
 
-  it("3 个引用整批拒绝且不建任务", async () => {
-    state.refCounts = { a: 0, b: 3 };
+  it("批内混入 3 引用镜头时其余照常建任务，超限镜头进 failures 且只带 code 与参数", async () => {
+    state.refCounts = { a: 0, b: 3, c: 1 };
+    const res = await call({ storyboardIds: ["a", "b", "c"] });
+    expect(res.status).toBe(200);
+    expect(state.created.map((t) => t.model)).toEqual([T2I, REF1]);
+    const body = await res.json();
+    expect(body.failures).toEqual([
+      { storyboardId: "b", code: "too_many_references", referenceCount: 3, max: 2 },
+    ]);
+  });
+
+  it("整批镜头都不可生成时返回 409 且不建任务", async () => {
+    state.refCounts = { a: 3, b: 4 };
     const res = await call({ storyboardIds: ["a", "b"] });
     expect(res.status).toBe(409);
     const body = await res.json();
     expect(body.code).toBe("too_many_references");
-    expect(body.failures[0]).toMatchObject({ storyboardId: "b", code: "too_many_references" });
+    expect(body.failures).toHaveLength(2);
     expect(state.created).toHaveLength(0);
   });
 
@@ -99,7 +110,12 @@ describe("POST storyboards/generate 参考档位路由", () => {
     expect(res.status).toBe(409);
     const body = await res.json();
     expect(body.code).toBe("reference_count_mismatch");
-    expect(body.failures[0].message).toBe("当前模型需要 1 张参考图，该镜头有 2 张");
+    expect(body.failures[0]).toEqual({
+      storyboardId: "a",
+      code: "reference_count_mismatch",
+      referenceCount: 2,
+      max: 1,
+    });
     expect(state.created).toHaveLength(0);
   });
 });

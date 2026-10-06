@@ -888,7 +888,7 @@ describe("分镜任务按目标集时长约束镜头数（F-080）", () => {
     expect(storyboardMaxShots(0)).toBe(1);
   });
 
-  it("总时长超出目标 20% 以上时在任务诊断里提示，未超出则不提示", async () => {
+  it("总时长超过目标（35s > 30s）即在任务诊断里提示，不超过则不提示", async () => {
     const overrun = async (totalSec: number, shots: number) => {
       const db = makeDb();
       makeStoryboardFixture(db, 30);
@@ -941,7 +941,12 @@ describe("分镜任务按目标集时长约束镜头数（F-080）", () => {
       totalSec: 60,
       shotCount: 12,
     });
-    // 超出比例按 20% 阈值算（36 秒为界），35 秒不提示。
-    expect((await overrun(35, 7))?.storyboardDurationOverrun).toBeUndefined();
+    // 不再有容差：35 秒 > 30 秒即提示，恰好等于目标不提示。
+    expect((await overrun(35, 7))?.storyboardDurationOverrun).toMatchObject({
+      targetSec: 30,
+      totalSec: 35,
+      shotCount: 7,
+    });
+    expect((await overrun(30, 6))?.storyboardDurationOverrun).toBeUndefined();
   });
 });

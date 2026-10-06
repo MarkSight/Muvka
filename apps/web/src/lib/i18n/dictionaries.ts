@@ -236,6 +236,9 @@ const en = {
   novelEventRestore: "Restore",
   novelEventsMoreActions: "More actions",
   novelEventsConfirmedToast: "{count} events confirmed",
+  novelEventConfirmedToast: "Event confirmed",
+  novelEventUndoneToast: "Confirmation undone",
+  novelEventRestoredToast: "Event restored",
   novelEventsGroupSummary: "{confirmed}/{total} confirmed",
   novelSetup: "Setup",
   novelMode: "Mode",
@@ -596,6 +599,10 @@ const en = {
   branchAddDecision: "Add decision point",
   branchAddPath: "Add path",
   branchChoiceLabel: "Choice label",
+  branchDecisionName: "Decision",
+  branchSaveConflict:
+    "The branch graph was changed elsewhere. Reloaded the latest version; please redo your edit.",
+  branchSaveFailed: "Could not save the branch graph.",
   branchDepth: "Branch depth",
   branchConvergence: "Convergence",
   branchEnding: "Ending",
@@ -991,6 +998,23 @@ const en = {
   assetsUngeneratedAria: "ungenerated",
   assetsDeriveMenu: "Derive",
   assetsRetryGeneration: "Retry",
+  assetRegenerationFailedPrefix: "Regeneration failed: ",
+  diagnosticCode_too_many_references:
+    "Too many references for the current model. Remove some and try again.",
+  diagnosticCodeCount_too_many_references:
+    "This item has {count} references, but the model takes at most {max}. Remove some and try again.",
+  diagnosticCode_reference_count_mismatch:
+    "The selected model takes a different number of reference images than this item has.",
+  diagnosticCodeCount_reference_count_mismatch:
+    "The selected model takes {max} reference image(s), but this item has {count}.",
+  diagnosticCode_visual_spec_unavailable:
+    "This asset has no usable visual spec yet. Fill it in or regenerate it first.",
+  diagnosticCode_prompt_concurrent_change:
+    "The prompt changed while it was being generated. Try again.",
+  diagnosticCode_unverifiable_attributes:
+    "Some attributes cannot be checked automatically. Review them before generating.",
+  diagnosticCode_preserve_identity:
+    "Keeping the current look needs a selected image. Select one or choose to replace the identity.",
   candidateAdopt: "Adopt",
   visualContinuitySelectCandidate: "Adopt",
   visualContinuityGateConfirmAdopt:
@@ -1200,6 +1224,8 @@ const en = {
   sourceImageUpdated: "Source image changed — regenerate to refresh the video.",
   scenarioTemplates: "Templates",
   scenarioTemplateLocked: "Template only",
+  projectsEpisodeCount: "{count} episodes",
+  projectsTemplateGraphSize: "{objects} objects · {nodes} nodes",
   scenarioWorkflowObjects: "Workflow objects",
   scenarioObjectRelations: "Object relations",
   scenarioStageNodes: "Workflow nodes",
@@ -3295,6 +3321,9 @@ const zh: Dict = {
   novelEventRestore: "恢复",
   novelEventsMoreActions: "更多操作",
   novelEventsConfirmedToast: "已确认 {count} 个事件",
+  novelEventConfirmedToast: "已确认该事件",
+  novelEventUndoneToast: "已撤销确认",
+  novelEventRestoredToast: "已恢复该事件",
   novelEventsGroupSummary: "已确认 {confirmed}/{total}",
   novelSetup: "设定",
   novelMode: "模式",
@@ -3644,6 +3673,9 @@ const zh: Dict = {
   branchAddDecision: "添加决策点",
   branchAddPath: "添加路径",
   branchChoiceLabel: "选项文本",
+  branchDecisionName: "决策",
+  branchSaveConflict: "分支图已在别处被修改，已重新载入最新版本，请重新操作。",
+  branchSaveFailed: "无法保存分支图。",
   branchDepth: "分支深度",
   branchConvergence: "汇聚",
   branchEnding: "结局",
@@ -4026,6 +4058,16 @@ const zh: Dict = {
   assetsUngeneratedAria: "个未生成",
   assetsDeriveMenu: "衍生",
   assetsRetryGeneration: "重试",
+  assetRegenerationFailedPrefix: "重新生成失败：",
+  diagnosticCode_too_many_references: "当前模型的参考图放不下这么多引用，请精简后重试。",
+  diagnosticCodeCount_too_many_references:
+    "该项有 {count} 个引用，当前模型最多接受 {max} 个，请精简后重试。",
+  diagnosticCode_reference_count_mismatch: "所选模型接受的参考图数量与该项的引用数不一致。",
+  diagnosticCodeCount_reference_count_mismatch: "所选模型需要 {max} 张参考图，该项有 {count} 张。",
+  diagnosticCode_visual_spec_unavailable: "该资产还没有可用的视觉规范，请先补全或重新生成。",
+  diagnosticCode_prompt_concurrent_change: "生成提示词期间内容被改动，请重试。",
+  diagnosticCode_unverifiable_attributes: "部分属性无法自动核验，请在生成前人工检查。",
+  diagnosticCode_preserve_identity: "保持当前形象需要一张已选中的图片，请先选择，或改为替换身份。",
   candidateAdopt: "采用",
   visualContinuitySelectCandidate: "采用",
   visualContinuityGateConfirmAdopt: "这张图没有通过自动视觉检查，仍要采用吗？",
@@ -4213,6 +4255,8 @@ const zh: Dict = {
   sourceImageUpdated: "源图已更新 —— 重新生成可刷新视频。",
   scenarioTemplates: "模板",
   scenarioTemplateLocked: "仅模板",
+  projectsEpisodeCount: "{count} 集",
+  projectsTemplateGraphSize: "{objects} 个对象 · {nodes} 个节点",
   scenarioWorkflowObjects: "工作流对象",
   scenarioObjectRelations: "对象关系",
   scenarioStageNodes: "工作流节点",
@@ -5899,6 +5943,9 @@ const ja: Dict = {
   novelEventRestore: "元に戻す",
   novelEventsMoreActions: "その他の操作",
   novelEventsConfirmedToast: "{count} 件のイベントを確認しました",
+  novelEventConfirmedToast: "イベントを確認しました",
+  novelEventUndoneToast: "確認を取り消しました",
+  novelEventRestoredToast: "イベントを元に戻しました",
   novelEventsGroupSummary: "確認済み {confirmed}/{total}",
   novelSetup: "セットアップ",
   novelMode: "モード",
@@ -6256,6 +6303,10 @@ const ja: Dict = {
   branchAddDecision: "分岐点を追加",
   branchAddPath: "パスを追加",
   branchChoiceLabel: "選択肢ラベル",
+  branchDecisionName: "分岐",
+  branchSaveConflict:
+    "分岐グラフが別の場所で変更されました。最新版を再読み込みしたので、もう一度操作してください。",
+  branchSaveFailed: "分岐グラフを保存できませんでした。",
   branchDepth: "分岐の深さ",
   branchConvergence: "合流",
   branchEnding: "エンディング",
@@ -6646,6 +6697,23 @@ const ja: Dict = {
   assetsUngeneratedAria: "件が未生成",
   assetsDeriveMenu: "派生",
   assetsRetryGeneration: "再試行",
+  assetRegenerationFailedPrefix: "再生成に失敗しました：",
+  diagnosticCode_too_many_references:
+    "現在のモデルでは参照が多すぎます。減らしてからやり直してください。",
+  diagnosticCodeCount_too_many_references:
+    "この項目には参照が {count} 件ありますが、モデルが受け付けるのは最大 {max} 件です。減らしてやり直してください。",
+  diagnosticCode_reference_count_mismatch:
+    "選択したモデルが受け付ける参照画像の数が、この項目の参照数と一致しません。",
+  diagnosticCodeCount_reference_count_mismatch:
+    "選択したモデルは参照画像 {max} 枚が必要ですが、この項目は {count} 枚です。",
+  diagnosticCode_visual_spec_unavailable:
+    "このアセットには使える視覚仕様がまだありません。先に補うか再生成してください。",
+  diagnosticCode_prompt_concurrent_change:
+    "プロンプトの生成中に内容が変更されました。もう一度お試しください。",
+  diagnosticCode_unverifiable_attributes:
+    "一部の属性は自動で確認できません。生成前に確認してください。",
+  diagnosticCode_preserve_identity:
+    "現在の見た目を保つには選択済みの画像が必要です。選択するか、同一性の置き換えを選んでください。",
   candidateAdopt: "採用",
   visualContinuitySelectCandidate: "採用",
   visualContinuityGateConfirmAdopt:
@@ -6850,6 +6918,8 @@ const ja: Dict = {
   sourceImageUpdated: "元画像が更新されました — 動画を再生成してください。",
   scenarioTemplates: "テンプレート",
   scenarioTemplateLocked: "テンプレートのみ",
+  projectsEpisodeCount: "{count} 話",
+  projectsTemplateGraphSize: "{objects} オブジェクト · {nodes} ノード",
   scenarioWorkflowObjects: "ワークフローオブジェクト",
   scenarioObjectRelations: "オブジェクト関係",
   scenarioStageNodes: "ワークフローノード",

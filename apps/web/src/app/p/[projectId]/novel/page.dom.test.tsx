@@ -79,6 +79,9 @@ vi.mock("@/lib/i18n/provider", () => ({
       novelEventRestore: "Restore",
       novelEventsMoreActions: "More actions",
       novelEventsConfirmedToast: "{count} events confirmed",
+      novelEventConfirmedToast: "Event confirmed",
+      novelEventUndoneToast: "Confirmation undone",
+      novelEventRestoredToast: "Event restored",
       novelEventsGroupSummary: "{confirmed}/{total} confirmed",
       novelSetupLoadFailed: "Could not load novel setup",
     },
@@ -502,6 +505,22 @@ describe("E2E 修复：事件确认反馈与按章分组（F-016 / F-017）", ()
       "confirm",
       "unreject",
     ]);
+  });
+
+  it("F-096: 单条确认、撤销、恢复后各出现简短提示", async () => {
+    renderPage();
+    await openEvents();
+    await screen.findByText("事件甲");
+    const row = () => screen.getByText("事件甲").closest("tr") as HTMLElement;
+    fireEvent.click(within(row()).getByRole("button", { name: "Confirm event" }));
+    await waitFor(() => expect(screen.getByText("Event confirmed")).toBeTruthy());
+    fireEvent.click(within(row()).getByRole("button", { name: "Undo confirmation" }));
+    await waitFor(() => expect(screen.getByText("Confirmation undone")).toBeTruthy());
+    fireEvent.click(within(row()).getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Reject event" }));
+    await waitFor(() => expect(within(row()).getByText("Rejected")).toBeTruthy());
+    fireEvent.click(within(row()).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(screen.getByText("Event restored")).toBeTruthy());
   });
 
   it("F-016: 批量确认后给出成功提示", async () => {

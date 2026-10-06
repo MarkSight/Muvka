@@ -60,6 +60,7 @@ import { TrackReferenceMentionChips } from "@/components/TrackReferenceMentionCh
 import { ChannelVariantMatrix } from "@/components/ad/ChannelVariantMatrix";
 import { DeliveryChecklist } from "@/components/ad/DeliveryChecklist";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
+import { assetFailureView } from "@/components/assetCardProcessingAction";
 import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionHistory";
 import { ProductionRunWorkspace } from "@/components/production/ProductionRunWorkspace";
 import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
@@ -72,6 +73,7 @@ import { useBatchedExpand } from "@/components/workflow/useBatchedExpand";
 import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
 import { api } from "@/lib/api";
 import { assetMedia, assetPreviewRatio, groupMediaCandidates } from "@/lib/client/assetProjection";
+import { diagnosticReasonText } from "@/lib/client/diagnosticCodeText";
 import {
   isStreaming,
   useGenerationStream,
@@ -92,8 +94,9 @@ import {
 } from "@/lib/client/taskButtons";
 import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import {
+  type TaskSubmissionFailure,
   type TaskSubmissionResponse,
-  failureMessage,
+  failureMessage as failureMessageForLocale,
   invalidateTaskSubmissionQueries,
   summarizeTaskSubmission,
   taskSubmissionErrorMessage,
@@ -105,7 +108,10 @@ import { useI18n } from "@/lib/i18n/provider";
 import { mergeCameraDirectives } from "@/lib/server/promptBlockingProjection";
 import { downloadableTrackIds } from "@/lib/server/trackArchiveSelection";
 import type { PromptDependencyManifest } from "@markartland/shared";
-import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
+import {
+  type AssetMentionCatalogItem,
+  renderAssetMentionParts,
+} from "@markartland/shared/assetMentions";
 import { isActiveGenerationState } from "@markartland/shared/enums";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Download, Loader2, X } from "lucide-react";
@@ -114,6 +120,7 @@ import { Fragment, Suspense, useEffect, useMemo, useState } from "react";
 import {
   adoptCandidateWithGateConfirm,
   durationAdjustmentCount,
+  isTrackVideoUngenerated,
   storyboardReferencedExtraAssets,
 } from "./candidateAdoption";
 import {
@@ -582,6 +589,16 @@ function ProductionPageBody() {
 // ── 资产 ─────────────────────────────────────────────────────────────────────
 
 /** 项目资产行；`type` 决定用哪个媒体字段预览（见 `assetMedia`）。 */
+/**
+ * 预览弹窗里的提示词纯文本：把 `@ast_…` 这类资产 token 换成资产名，不让内部 id 露给用户。
+ * 认不出的 token 按 `renderAssetMentionParts` 的口径保留为普通文本。
+ */
+function promptWithAssetNames(text: string, catalog: AssetMentionCatalogItem[]): string {
+  const parts = renderAssetMentionParts(text, catalog);
+  if (parts.length === 0) return text;
+  return parts.map((part) => (part.type === "mention" ? `@${part.text}` : part.text)).join("");
+}
+
 interface Asset {
   id: string;
   /** 资产类型（角色、场景、道具、片段、音频等），也决定预览画幅。 */
@@ -685,6 +702,8 @@ function EpisodeAssetsPanel({
   episode?: EpisodeSummary;
 }) {
   const { t } = useI18n();
+  // 带当前语言的包装：批量失败走统一诊断码映射；`.map(failureMessage)` 的下标参数不能当字典传。
+  const failureMessage = (failure: TaskSubmissionFailure) => failureMessageForLocale(failure, t);
   const ratio = useProjectRatio(projectId);
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirm();
@@ -926,6 +945,10 @@ function EpisodeAssetsPanel({
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2 2xl:grid-cols-3">
           {assets.map((asset) => {
             const media = assetMedia(asset);
+            // 有采纳结果时最新失败只作附加提示，chip 与遮罩不标失败。
+            const displayState = assetFailureView(asset, false)?.hasAdoptedResult
+              ? "succeeded"
+              : asset.generationState;
             const active =
               isActiveGenerationState(asset.generationState) ||
               isAssetImageTaskActive(taskRows, asset.id);
@@ -942,7 +965,7 @@ function EpisodeAssetsPanel({
                     src={media.src}
                     kind={media.kind}
                     ratio={assetRatio}
-                    state={asset.generationState}
+                    state={displayState}
                     alt={asset.name}
                     // 资产图按设定图契约固定 16:9（F-059 by design）：角标说「设定图 16:9」，
                     // 不露出实测像素比 `1280:720`。
@@ -979,7 +1002,7 @@ function EpisodeAssetsPanel({
                     headerMeta={
                       <>
                         <span className="chip bg-chip text-fg-muted">{asset.type}</span>
-                        <StateChip state={asset.generationState} />
+                        <StateChip state={displayState} />
                       </>
                     }
                   />
@@ -1148,6 +1171,8 @@ function EpisodeStoryboardTable({
   onFocusStoryboard?: (storyboardId: string) => void;
 }) {
   const { t } = useI18n();
+  // 带当前语言的包装：批量失败走统一诊断码映射；`.map(failureMessage)` 的下标参数不能当字典传。
+  const failureMessage = (failure: TaskSubmissionFailure) => failureMessageForLocale(failure, t);
   const ratio = useProjectRatio(projectId);
   const queryClient = useQueryClient();
   const data = useQuery({
@@ -1579,7 +1604,7 @@ function EpisodeStoryboardTable({
                                     kind: "image",
                                     src: row.imagePath as string,
                                     title: `${row.sceneNo}-${row.order + 1}`,
-                                    prompt: row.visualPrompt,
+                                    prompt: promptWithAssetNames(row.visualPrompt, assetCatalog),
                                   })
                               : undefined
                           }
@@ -1619,7 +1644,9 @@ function EpisodeStoryboardTable({
                         <StateChip state={row.generationState} />
                         {promptFailure && (
                           <div className="mt-1 space-y-1">
-                            <p className="text-11 text-status-danger-fg">{promptFailure}</p>
+                            <p className="text-11 text-status-danger-fg">
+                              {diagnosticReasonText(promptFailure, t)}
+                            </p>
                             <button
                               type="button"
                               className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-12"
@@ -1710,7 +1737,7 @@ function EpisodeStoryboardTable({
                                     kind: "image",
                                     src: candidate.filePath as string,
                                     title: `${row.sceneNo}-${row.order + 1}`,
-                                    prompt: row.visualPrompt,
+                                    prompt: promptWithAssetNames(row.visualPrompt, assetCatalog),
                                   })
                                 }
                               />
@@ -1859,6 +1886,8 @@ interface TrackReference {
  */
 function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episodeId: string }) {
   const { t } = useI18n();
+  // 带当前语言的包装：批量失败走统一诊断码映射；`.map(failureMessage)` 的下标参数不能当字典传。
+  const failureMessage = (failure: TaskSubmissionFailure) => failureMessageForLocale(failure, t);
   const ratio = useProjectRatio(projectId);
   const queryClient = useQueryClient();
   const data = useQuery({
@@ -1950,7 +1979,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
       const summary = summarizeTaskSubmission(response);
       setOperationMessage(
         summary.hasFailures
-          ? summary.failures.map((failure) => failureMessage(failure, t)).join("\n")
+          ? summary.failures.map((failure) => failureMessageForLocale(failure, t)).join("\n")
           : null,
       );
       // 服务端把越界时长夹取到模型允许范围后随响应带回清单；这是提示而不是失败，单独显示。
@@ -2100,7 +2129,9 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     isVideoTaskActive(taskRows, tr.id);
   const promptUngenerated = tracks.filter((tr) => !tr.prompt && !trackBusy(tr)).map((tr) => tr.id);
   const videoUngenerated = tracks
-    .filter((tr) => tr.prompt && !tr.selectedCandidateId && !trackBusy(tr))
+    .filter(
+      (tr) => isTrackVideoUngenerated(tr, candidatesByTrack.get(tr.id) ?? []) && !trackBusy(tr),
+    )
     .map((tr) => tr.id);
   const selectedIds = tracks.filter((tr) => selected.has(tr.id)).map((tr) => tr.id);
   const selectedPromptIds = tracks

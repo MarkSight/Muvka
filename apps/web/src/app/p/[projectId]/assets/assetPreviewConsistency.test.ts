@@ -180,6 +180,20 @@ describe("assets media preview consistency", () => {
     expect(source).toContain("summary.failures.map(failureMessage)");
   });
 
+  it("G-1-2: failure lists go through the t-aware local wrapper, not the raw 2-arg mapper", () => {
+    expect(source).toContain("failureMessage as failureMessageForLocale");
+    expect(source).toContain(
+      "const failureMessage = (failure: TaskSubmissionFailure) => failureMessageForLocale(failure, t);",
+    );
+  });
+
+  it("G-1-1: card chip and media rail use the adopted-result aware display state", () => {
+    const card = functionSlice(source, "function AssetCard");
+    expect(card).toContain("assetFailureView(asset, false)?.hasAdoptedResult");
+    expect(card).toContain("<StateChip state={displayState} />");
+    expect(card).not.toContain("<StateChip state={asset.generationState} />");
+  });
+
   it("D-043: grid columns are at least 260px and the card stacks media above the text", () => {
     const card = functionSlice(source, "function AssetCard");
     expect(source).toContain("ASSET_GRID_MIN_PX = 260");

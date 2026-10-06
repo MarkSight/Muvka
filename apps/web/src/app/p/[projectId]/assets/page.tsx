@@ -36,6 +36,7 @@ import {
 } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
+import { assetFailureView } from "@/components/assetCardProcessingAction";
 import {
   AssetReferencePanel,
   useAssetReferenceResult,
@@ -64,8 +65,9 @@ import {
 } from "@/lib/client/taskButtons";
 import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import {
+  type TaskSubmissionFailure,
   type TaskSubmissionResponse,
-  failureMessage,
+  failureMessage as failureMessageForLocale,
   invalidateTaskSubmissionQueries,
   summarizeTaskSubmission,
   taskSubmissionErrorMessage,
@@ -214,6 +216,8 @@ type AssetType = (typeof TYPES)[number];
  */
 export default function AssetsPage() {
   const { t } = useI18n();
+  // 带当前语言的包装：批量失败走统一诊断码映射；`.map(failureMessage)` 的下标参数不能当字典传。
+  const failureMessage = (failure: TaskSubmissionFailure) => failureMessageForLocale(failure, t);
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
   const ratio = useProjectRatio(projectId);
@@ -1046,6 +1050,10 @@ function AssetCard({
 }) {
   const { t } = useI18n();
   const media = assetMedia(asset);
+  // 有采纳结果时最新失败只作附加提示，chip 与遮罩不标失败。
+  const displayState = assetFailureView(asset, false)?.hasAdoptedResult
+    ? "succeeded"
+    : asset.generationState;
   // base 资产与它的派生资产共用资产本体的画幅（派生行不另算比例）
   const ratio = assetPreviewRatio(asset, projectRatio);
 
@@ -1070,7 +1078,7 @@ function AssetCard({
             src={media.src}
             kind={media.kind}
             ratio={ratio}
-            state={asset.generationState}
+            state={displayState}
             alt={asset.name}
             onClick={media.src ? () => onOpenPreview() : undefined}
           />
@@ -1095,7 +1103,7 @@ function AssetCard({
           }
           headerMeta={
             <div className="flex items-center gap-1.5">
-              <StateChip state={asset.generationState} />
+              <StateChip state={displayState} />
               <button
                 type="button"
                 className="btn-ghost btn-xs"

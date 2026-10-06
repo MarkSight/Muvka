@@ -169,6 +169,14 @@ describe("Account & Plan placeholders (E2E F-037)", () => {
     expect(screen.queryByText(/\$0 \/ 0/)).toBeNull();
   });
 
+  it("账户数据未到时显示骨架，不闪出 $0 / 0 占位卡与 0 余额", () => {
+    mocks.commerceData = undefined;
+    render(<AccountSection />);
+    expect(screen.queryByText(/\$0 \/ 0/)).toBeNull();
+    expect(screen.queryByText(COMMERCE_STRINGS.planUnavailable.zh)).toBeNull();
+    expect(screen.getAllByTestId("plan-skeleton")).toHaveLength(3);
+  });
+
   it("does not mark a plan unavailable when it has a price or credits", () => {
     seed([], plan(0, 100));
     render(<AccountSection />);

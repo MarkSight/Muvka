@@ -31,7 +31,7 @@ import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import { isActiveGenerationState } from "@markartland/shared/enums";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -83,6 +83,23 @@ function clipCompletionLabel(t: Dict, state: ClipCompletionState): string {
 
 /** 加载超过此时长仍未返回，就提示「仍在加载」并给重试入口（毫秒）。 */
 const SLOW_LOADING_MS = 10_000;
+
+/**
+ * 重试剧集查询：先取消仍挂起的请求再强制重取。
+ * 挂起中的 `refetch()` 会复用同一个 promise，不会发出新请求，重试按钮就成了摆设；
+ * 先 `cancelQueries` 丢弃旧请求，`cancelRefetch: true` 保证随后一定发新请求。
+ */
+function useRetryEpisodes(
+  projectId: string,
+  refetch: (opts: { cancelRefetch: boolean }) => unknown,
+) {
+  const queryClient = useQueryClient();
+  return () => {
+    void queryClient
+      .cancelQueries({ queryKey: ["episodes", projectId] })
+      .then(() => refetch({ cancelRefetch: true }));
+  };
+}
 
 /**
  * 剧集列表加载占位：先给骨架，超过 `SLOW_LOADING_MS` 仍未返回时追加说明与重试按钮。
@@ -152,6 +169,7 @@ function LegacyCanvasPage({ projectId }: { projectId: string }) {
       (data) => data?.episodes,
     ),
   });
+  const retryEpisodes = useRetryEpisodes(projectId, episodes.refetch);
   const rows = episodes.data?.episodes ?? [];
 
   useEffect(() => {
@@ -173,7 +191,7 @@ function LegacyCanvasPage({ projectId }: { projectId: string }) {
       </PageToolbar>
 
       {episodes.isLoading ? (
-        <CanvasLoadingPanel onRetry={() => episodes.refetch()} />
+        <CanvasLoadingPanel onRetry={retryEpisodes} />
       ) : rows.length === 0 ? (
         <EmptyState
           spec={{
@@ -218,6 +236,7 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
       (data) => data?.episodes,
     ),
   });
+  const retryEpisodes = useRetryEpisodes(projectId, episodes.refetch);
   const rows = episodes.data?.episodes ?? [];
   const summaries = useQueries({
     // 每片段一个查询，`view=summary` 只取缩略图与完成度需要的字段；结果顺序与 rows 对齐
@@ -247,7 +266,7 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
     <div className="flex h-[calc(100vh-3rem)] min-h-0 flex-col gap-3">
       <PageToolbar title={t.canvas} bleed className="shrink-0" />
       {episodes.isLoading ? (
-        <CanvasLoadingPanel onRetry={() => episodes.refetch()} />
+        <CanvasLoadingPanel onRetry={retryEpisodes} />
       ) : rows.length === 0 ? (
         <EmptyState
           spec={{

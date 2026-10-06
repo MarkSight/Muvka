@@ -38,6 +38,9 @@ interface ProcessableAsset {
   generationState?: string;
   /** `null` 或缺失表示这张资产没失败过；非空时作为失败块里的原因，经 `failureMessage` 映射。 */
   errorReason?: string | null;
+  /** 已采纳的生成图 / 结果媒体路径；非空时失败只作附加提示，见 `assetFailureView`。 */
+  generatedImagePath?: string | null;
+  filePath?: string | null;
 }
 
 /**
@@ -212,13 +215,20 @@ export function AssetCardProcessing({
       {failure && (
         // 失败块：内联错误样式（§2.4 -soft 底 + -border + -fg 文字）；重试沿用「重新生成」口径，
         // 让提示词重写一次，因为失败多半来自提示词校验（如画幅词）而不是网络。
+        // 已有采纳结果时降为警告档的附加提示（前缀「重新生成失败：」），不按整体失败呈现。
         <div
-          role="alert"
+          role={failure.hasAdoptedResult ? "status" : "alert"}
           data-testid="asset-failure-block"
-          className="flex flex-wrap items-center gap-2 rounded-lg border border-status-danger-border bg-status-danger-soft px-2 py-1 text-12 text-status-danger-fg"
+          data-additive={failure.hasAdoptedResult ? "true" : undefined}
+          className={
+            failure.hasAdoptedResult
+              ? "flex flex-wrap items-center gap-2 rounded-lg border border-status-warning-border bg-status-warning-soft px-2 py-1 text-12 text-status-warning-fg"
+              : "flex flex-wrap items-center gap-2 rounded-lg border border-status-danger-border bg-status-danger-soft px-2 py-1 text-12 text-status-danger-fg"
+          }
         >
           <AlertTriangle size={12} aria-hidden="true" className="shrink-0" />
           <span className="min-w-0 flex-1 break-words">
+            {failure.hasAdoptedResult ? t.assetRegenerationFailedPrefix : ""}
             {failure.reason ? failureMessage({ message: failure.reason }, t) : t.operationFailed}
           </span>
           <button

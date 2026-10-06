@@ -118,3 +118,36 @@ describe("QueueTaskCard card chrome token migration (§5.1 / §5.2)", () => {
     expect(html).not.toMatch(/text-red-\d/);
   });
 });
+
+describe("QueueTaskCard 窄屏失败卡布局（D-094）", () => {
+  const failed = () =>
+    renderToStaticMarkup(
+      <QueueTaskCard
+        task={task({
+          state: "failed",
+          description: "Generate storyboard image: 1-1",
+          failureReason: "reference_capacity_insufficient",
+        })}
+        onRetry={() => undefined}
+        onDelete={() => undefined}
+        onNavigate={() => undefined}
+      />,
+    );
+
+  it("卡片允许换行，动作列在窄屏落到内容下方，不把内容挤成一字宽", () => {
+    const html = failed();
+    expect(html).toMatch(/<article[^>]*class="[^"]*\bflex-wrap\b/);
+    expect(html).toContain("max-sm:w-full");
+  });
+
+  it("内容列有最小基准宽度（basis），失败原因正常断行", () => {
+    const html = failed();
+    expect(html).toMatch(/class="min-w-0 flex-1 basis-[^"]*"/);
+    expect(html).toMatch(/class="[^"]*\bbreak-words\b[^"]*"[^>]*>\s*<details/);
+  });
+
+  it("标题允许两行 line-clamp-2 且长词可断开", () => {
+    const html = failed();
+    expect(html).toMatch(/class="[^"]*line-clamp-2[^"]*break-words[^"]*"/);
+  });
+});

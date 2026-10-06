@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   adoptCandidateWithGateConfirm,
   durationAdjustmentCount,
+  isTrackVideoUngenerated,
   storyboardReferencedExtraAssets,
 } from "./candidateAdoption";
 
@@ -143,5 +144,28 @@ describe("candidate list gateStatus reaches the card strip", () => {
         hasUnadopted: needsAdoption(list),
       }),
     ).toBe(true);
+  });
+});
+
+describe("isTrackVideoUngenerated", () => {
+  const track = { id: "t1", prompt: "a prompt", selectedCandidateId: null as string | null };
+
+  it("counts a track with a prompt but no selected or succeeded candidate", () => {
+    expect(isTrackVideoUngenerated(track, [])).toBe(true);
+    expect(isTrackVideoUngenerated(track, [{ state: "failed" }, { state: "running" }])).toBe(true);
+  });
+
+  it("excludes a track that has a succeeded candidate even if none is selected", () => {
+    expect(isTrackVideoUngenerated(track, [{ state: "failed" }, { state: "succeeded" }])).toBe(
+      false,
+    );
+  });
+
+  it("excludes a track with a selected candidate", () => {
+    expect(isTrackVideoUngenerated({ ...track, selectedCandidateId: "c1" }, [])).toBe(false);
+  });
+
+  it("excludes a track without a prompt", () => {
+    expect(isTrackVideoUngenerated({ ...track, prompt: "" }, [])).toBe(false);
   });
 });

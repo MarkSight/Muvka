@@ -167,6 +167,33 @@ describe("card state (D-001)", () => {
     expect(unconfigured).toMatchObject({ configured: false, enabled: false, testOk: null });
   });
 
+  it("缺必填密钥的启用行不算已配置（Kimi 未填 key 点启用）", () => {
+    const keyInput = { key: "apiKey", type: "password", required: true };
+    const data = response({
+      providers: [{ id: "kimi", name: "Kimi", description: "", inputs: [keyInput] }],
+      definitions: [definition({ id: "kimi", name: "Kimi", origin: "builtin" })],
+      configs: [
+        {
+          providerId: "kimi",
+          enabled: true,
+          setKeys: [],
+          inputValues: {},
+          lastTestOk: null,
+          enabledModels: [],
+        },
+      ],
+    });
+    expect(buildConnectionCards(data, "text")[0]).toMatchObject({
+      configured: false,
+      enabled: true,
+    });
+    // 补上 key 之后才算已配置。
+    const [config] = data.configs;
+    if (!config) throw new Error("missing config");
+    config.setKeys = ["apiKey"];
+    expect(buildConnectionCards(data, "text")[0]).toMatchObject({ configured: true });
+  });
+
   it("shows only the credential-free hostname", () => {
     expect(connectionHostLabel("https://user:pass@api.example.test:8443/v1")).toBe(
       "api.example.test:8443",

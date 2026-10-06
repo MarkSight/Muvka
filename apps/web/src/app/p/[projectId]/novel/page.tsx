@@ -1955,11 +1955,14 @@ function EventsSheet({
     eventId: string,
     action: "confirm" | "reject" | "unreject" | "edit",
     changes?: { coreEvent?: string },
+    successMessage?: string,
   ) {
     if (pendingEventAction !== null || confirmingAll) return;
     setPendingEventAction(eventId);
     try {
       await updateEvent(eventId, action, changes);
+      // 与批量确认共用 message 通道；编辑 / 驳回有行内状态变化，不额外提示。
+      if (successMessage) setMessage(successMessage);
     } catch (error) {
       setMessage(taskSubmissionErrorMessage(error, t));
     } finally {
@@ -2195,7 +2198,14 @@ function EventsSheet({
                                       type="button"
                                       className="btn-ghost btn-xs"
                                       disabled={busy}
-                                      onClick={() => void runEventAction(event.id, "confirm")}
+                                      onClick={() =>
+                                        void runEventAction(
+                                          event.id,
+                                          "confirm",
+                                          undefined,
+                                          t.novelEventConfirmedToast,
+                                        )
+                                      }
                                     >
                                       {t.eventConfirm}
                                     </button>
@@ -2206,7 +2216,14 @@ function EventsSheet({
                                       type="button"
                                       className="btn-ghost btn-xs"
                                       disabled={busy}
-                                      onClick={() => void runEventAction(event.id, "unreject")}
+                                      onClick={() =>
+                                        void runEventAction(
+                                          event.id,
+                                          "unreject",
+                                          undefined,
+                                          t.novelEventUndoneToast,
+                                        )
+                                      }
                                     >
                                       {t.novelEventUnconfirm}
                                     </button>
@@ -2216,7 +2233,14 @@ function EventsSheet({
                                       type="button"
                                       className="btn-ghost btn-xs"
                                       disabled={busy}
-                                      onClick={() => void runEventAction(event.id, "unreject")}
+                                      onClick={() =>
+                                        void runEventAction(
+                                          event.id,
+                                          "unreject",
+                                          undefined,
+                                          t.novelEventRestoredToast,
+                                        )
+                                      }
                                     >
                                       {t.novelEventRestore}
                                     </button>

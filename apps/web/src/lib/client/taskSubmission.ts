@@ -13,6 +13,12 @@
 
 import type { Dict } from "@/lib/i18n/dictionaries";
 import type { QueryClient } from "@tanstack/react-query";
+import {
+  findDiagnosticCode,
+  genericDiagnosticText,
+  isDisplayableServerText,
+  knownDiagnosticCodeText,
+} from "./diagnosticCodeText";
 import { invalidateTasksQuery } from "./queryInvalidation";
 
 /** 批量提交接口的响应形状；各字段都可缺，老接口不一定都返回。 */
@@ -36,6 +42,9 @@ export interface TaskSubmissionFailure {
   message?: string;
   code?: string;
   error?: string;
+  /** 路由分流类失败随码返回的数值参数（引用数 / 档位容量），用于组句，不是展示文案。 */
+  referenceCount?: number;
+  max?: number;
 }
 
 /** 折算后的提交摘要，供提示条与计数展示。 */
@@ -102,12 +111,10 @@ export function invalidateTaskSubmissionQueries(
  */
 export function taskSubmissionErrorMessage(error: unknown, t: Dict): string {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  if (message.includes("continuity_blocked")) return t.errContinuityBlocked;
-  if (message.includes("continuity_confirmation_required")) {
-    return t.errContinuityRequiresConfirmation;
-  }
-  if (message.includes("continuity_unavailable")) return t.errContinuityUnavailable;
-  if (message.includes("model_not_configured")) return t.errModelNotConfigured;
+  // 统一诊断码映射（连续性三类、模型未配置、引用容量等）；owner 见 `diagnosticCodeText`。
+  const diagnosticCode = findDiagnosticCode(message);
+  const diagnostic = diagnosticCode ? knownDiagnosticCodeText(diagnosticCode, t) : null;
+  if (diagnostic) return diagnostic;
   if (message.includes("invalid_input")) return t.errInvalidInput;
   // 派生（variant/extend/regenerate）与模板派生路由的 owner 失败码；码表见对应 route 的错误注释。
   if (message.includes("source_not_found")) return t.errSourceNotFound;
@@ -124,7 +131,9 @@ export function taskSubmissionErrorMessage(error: unknown, t: Dict): string {
   }
   if (message.includes("source_media_missing")) return t.errSourceMediaMissing;
   if (message.includes("network_unreachable")) return t.errNetwork;
-  return message || t.operationFailed;
+  if (!message) return t.operationFailed;
+  // 没有词条的机器码或中文原文不原样露给用户。
+  return isDisplayableServerText(message) ? message : genericDiagnosticText(t);
 }
 
 /** 单条失败的原因文案；重载：省略 `t` 时只回落到服务端原文。 */
@@ -132,32 +141,38 @@ export function failureMessage(failure: TaskSubmissionFailure): string;
 /** 单条失败的原因文案；给了 `t` 时优先按稳定 code 取本地化提示。 */
 export function failureMessage(failure: TaskSubmissionFailure, t: Dict): string;
 /**
- * 实现：`code` / `error` / `message` 里第一个有值的当判定依据，命中连续性三类 code 时用字典文案；
- * 否则按 `message` → `error` → `code` → `targetId` → `id` 顺序回落，全空时给 `operationFailed`
+ * 实现：`code` / `error` / `message` 依次交给统一诊断码映射（`diagnosticCodeText`，含原因文本里夹带的码）；
+ * 没有词条时能读的服务端原文照旧展示，机器码与中文原文回退通用「生成失败」，不露原码；
+ * 都没有才按 `targetId` → `id` 回落，全空时给 `operationFailed`
  * 字典兜底（省略 `t` 的旧形状回落 `"Failed"`，仅供既有测试形状使用，生产调用方均传 `t`）。
  * 第二个参数容忍传数字（既有调用形状的兼容），此时一律走回落文案。
  */
 export function failureMessage(failure: TaskSubmissionFailure, t?: Dict | number): string {
-  const code = failure.code ?? failure.error ?? failure.message;
   if (typeof t === "number" || !t) {
     // 兼容旧调用形状（生产调用方均传 t）：无字典上下文时只回落原文链。
     return (
       failure.message ?? failure.error ?? failure.code ?? failure.targetId ?? failure.id ?? "Failed"
     );
   }
-  if (code === "continuity_blocked") return t.errContinuityBlocked;
-  if (code === "continuity_confirmation_required") {
-    return t.errContinuityRequiresConfirmation;
+  const params = { referenceCount: failure.referenceCount, max: failure.max };
+  // 先认码本身，再认原因文本里夹带的码；翻译归 `diagnosticCodeText`。
+  for (const candidate of [failure.code, failure.error, failure.message]) {
+    if (!candidate) continue;
+    const known =
+      knownDiagnosticCodeText(candidate, t, params) ??
+      (() => {
+        const embedded = findDiagnosticCode(candidate);
+        return embedded ? knownDiagnosticCodeText(embedded, t, params) : null;
+      })();
+    if (known) return known;
   }
-  if (code === "continuity_unavailable") {
-    return t.errContinuityUnavailable;
+  // 没有词条：能读的服务端原文照旧展示；机器码与中文原文不露给用户，回退通用「生成失败」。
+  let sawUnreadable = false;
+  for (const candidate of [failure.message, failure.error, failure.code]) {
+    if (!candidate) continue;
+    if (isDisplayableServerText(candidate)) return candidate;
+    sawUnreadable = true;
   }
-  return (
-    failure.message ??
-    failure.error ??
-    failure.code ??
-    failure.targetId ??
-    failure.id ??
-    t.operationFailed
-  );
+  if (sawUnreadable) return genericDiagnosticText(t);
+  return failure.targetId ?? failure.id ?? t.operationFailed;
 }

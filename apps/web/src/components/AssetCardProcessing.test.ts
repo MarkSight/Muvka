@@ -64,13 +64,33 @@ describe("资产卡失败块（D-045）", () => {
         { generationState: "failed", errorReason: "prompt_invalid_asset_aspect" },
         false,
       ),
-    ).toEqual({ reason: "prompt_invalid_asset_aspect" });
+    ).toEqual({ reason: "prompt_invalid_asset_aspect", hasAdoptedResult: false });
   });
 
   it("失败但原因为空时仍给重试入口，原因为 null", () => {
     expect(assetFailureView({ generationState: "failed", errorReason: "  " }, false)).toEqual({
       reason: null,
+      hasAdoptedResult: false,
     });
+  });
+
+  it("已有采纳结果时最新失败只是附加提示：标记 hasAdoptedResult，原图不被遮住", () => {
+    expect(
+      assetFailureView(
+        {
+          generationState: "failed",
+          errorReason: "reference_capacity_insufficient",
+          generatedImagePath: "images/a.png",
+        },
+        false,
+      ),
+    ).toEqual({ reason: "reference_capacity_insufficient", hasAdoptedResult: true });
+    expect(
+      assetFailureView(
+        { generationState: "failed", errorReason: "x", filePath: "videos/a.mp4" },
+        false,
+      ),
+    ).toMatchObject({ hasAdoptedResult: true });
   });
 
   it("任务在跑或没有失败时不显示失败块", () => {

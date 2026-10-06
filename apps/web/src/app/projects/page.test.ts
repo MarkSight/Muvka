@@ -4,7 +4,13 @@ import { describe, expect, it } from "vitest";
 import { DICTIONARIES } from "../../lib/i18n/dictionaries";
 import ProjectsPage from "./page";
 
-const { getProjectCreateDefaults, projectGenreLabel, showHeaderNewProject } = ProjectsPage;
+const {
+  getProjectCreateDefaults,
+  projectGenreLabel,
+  showHeaderNewProject,
+  projectEpisodeCountLabel,
+  templateGraphSizeLabel,
+} = ProjectsPage;
 
 describe("project creation defaults", () => {
   it("uses the five game promo defaults and restores comic drama values", () => {
@@ -81,5 +87,36 @@ describe("narrow-screen drawer (D-034)", () => {
   it("hosts the sidebar in SidebarDrawer", () => {
     const source = readFileSync(join(__dirname, "page.tsx"), "utf8");
     expect(source).toContain("<SidebarDrawer");
+  });
+});
+
+describe("project card episode count unit (F-093)", () => {
+  it("renders a counted phrase instead of number + unit-name", () => {
+    expect(projectEpisodeCountLabel(20, DICTIONARIES.en)).toBe("20 episodes");
+    expect(projectEpisodeCountLabel(20, DICTIONARIES.zh)).toBe("20 集");
+    expect(projectEpisodeCountLabel(20, DICTIONARIES.ja)).toBe("20 話");
+  });
+});
+
+describe("template card graph size (F-093)", () => {
+  it("is localized in every dictionary", () => {
+    expect(templateGraphSizeLabel(12, 8, DICTIONARIES.zh)).toBe("12 个对象 · 8 个节点");
+    expect(templateGraphSizeLabel(12, 8, DICTIONARIES.ja)).toBe("12 オブジェクト · 8 ノード");
+    expect(templateGraphSizeLabel(12, 8, DICTIONARIES.en)).toBe("12 objects · 8 nodes");
+  });
+
+  it("no longer hardcodes the English words in the card", () => {
+    const source = readFileSync(join(__dirname, "page.tsx"), "utf8");
+    expect(source).not.toContain("objects ·");
+  });
+});
+
+describe("narrow-screen header button (F-093)", () => {
+  it("collapses the header New project label on narrow viewports but keeps an aria-label", () => {
+    const source = readFileSync(join(__dirname, "page.tsx"), "utf8");
+    const start = source.indexOf("showHeaderNewProject(projects.data");
+    const block = source.slice(start, start + 900);
+    expect(block).toContain("aria-label={t.newProject}");
+    expect(block).toContain("hidden sm:inline");
   });
 });

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -8,10 +9,19 @@ vi.mock("@/lib/i18n/provider", async () => {
   return { useI18n: () => ({ t: DICTIONARIES.en }) };
 });
 
+const rq = vi.hoisted(() => ({
+  tasks: undefined as undefined | { tasks: Array<Record<string, unknown>> },
+  invalidate: vi.fn(),
+}));
+
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ isLoading: true, isError: false, data: undefined }),
+  // 任务查询返回可控数据，其余查询保持加载中。
+  useQuery: (options: { queryKey: readonly unknown[] }) =>
+    options.queryKey[0] === "tasks"
+      ? { isLoading: false, isError: false, data: rq.tasks }
+      : { isLoading: true, isError: false, data: undefined },
   useMutation: () => ({ isPending: false, mutate: vi.fn() }),
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useQueryClient: () => ({ invalidateQueries: rq.invalidate }),
 }));
 
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";

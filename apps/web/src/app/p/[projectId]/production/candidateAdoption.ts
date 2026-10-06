@@ -73,3 +73,16 @@ export function durationAdjustmentCount(response: unknown): number {
   const adjustments = (response as { durationAdjustments?: unknown } | null)?.durationAdjustments;
   return Array.isArray(adjustments) ? adjustments.length : 0;
 }
+
+/**
+ * 轨道是否仍算「无视频」（批量「选择全部未生成视频」的依据）：有提示词，且既没有选中候选、
+ * 也没有任何已成功的候选。成功候选不会自动成为选中（候选不覆盖、采用是显式动作），
+ * 只看 `selectedCandidateId` 会让已有成品的轨道被反复重新提交。
+ */
+export function isTrackVideoUngenerated(
+  track: { prompt: string; selectedCandidateId: string | null },
+  candidates: ReadonlyArray<{ state: string }>,
+): boolean {
+  if (!track.prompt || track.selectedCandidateId) return false;
+  return !candidates.some((candidate) => candidate.state === "succeeded");
+}

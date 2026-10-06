@@ -12,6 +12,7 @@
  * @see docs/design-rules/DESIGN.md（§2.4 登记语义色、§2.6 登记分类色、D-006 状态五态）
  */
 
+import { knownDiagnosticCodeText } from "@/lib/client/diagnosticCodeText";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import type { ContinuityStalenessStatus } from "@/lib/server/continuityStaleness";
 import type {
@@ -211,6 +212,9 @@ export const SUMMARY_CHIP_CLASS: Record<VisualContinuitySummaryState, string> = 
  * 默认可见区不能退回显示原始码，调用方拿到 null 就用通用文案。
  */
 export function humanCodeText(t: Dict, code: string): string | null {
+  // 统一诊断码映射优先（连续性、引用容量等的白话归 `diagnosticCodeText`），再回落面板自己的词条。
+  const unified = knownDiagnosticCodeText(code, t);
+  if (unified) return unified;
   const table = t as unknown as Record<string, unknown>;
   const value = table[codeKey(code)];
   return typeof value === "string" && value.trim() ? value : null;

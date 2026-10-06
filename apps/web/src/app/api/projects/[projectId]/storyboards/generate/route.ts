@@ -17,7 +17,7 @@ import { ensureProjectProductionMediaVersions } from "@/lib/server/projectMediaS
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import {
   countStoryboardImageReferences,
-  routeStoryboardImageModel,
+  routeImageModelByReferenceCount,
 } from "@/lib/server/storyboardImageModelRouting";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
@@ -51,7 +51,8 @@ const Body = z.object({
  * 输出：标准任务提交结构（`taskIds` / `createdTaskIds` / `reusedTaskIds` / `deduped`）。
  * 错误：404 `not_found`；400 `invalid_input`；409 `model_not_configured`（带 `kind: "image"`）、
  * `too_many_references`（studio 家族引用数超过 2）、`reference_count_mismatch`（显式 studio 模型的
- * 参考位容量与镜头引用数不符，均整批拒绝，`failures` 逐行给出可读原因）与
+ * 参考位容量与镜头引用数不符）按镜头分流：可生成的镜头照常建任务，不可生成的进响应的 `failures`
+ * （`code` + `referenceCount` / `max`，不带中文文案），所有镜头都不可生成时才整批 409；另有
  * 连续性准入的错误码（`continuity_confirmation_required` / `continuity_blocked` /
  * `continuity_unavailable`），准入失败体里 `failures` 逐行给出原因与待补确认。
  * 副作用：逐行建任务并在新建时把该行生成状态置 `queue`；复用时不改状态，避免把正在跑的行再推一版。
@@ -121,19 +122,32 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     const code = denials[0]?.code ?? "continuity_unavailable";
     return NextResponse.json({ error: code, code, failures: denials }, { status: 409 });
   }
-  // 按镜头引用数选模型（或校验显式模型的参考位容量）；任一镜头不通过则整批不建任务。
+  // 按镜头引用数选模型（或校验显式模型的参考位容量）；不通过的镜头单独进 failures，
+  // 其余镜头照常建任务，整批都不可生成时才 409。failures 只带 code 与数值参数，文案由客户端按语言组句。
   const routed = new Map<string, string>();
-  const routeFailures = [];
+  const routeFailures: {
+    storyboardId: string;
+    code: string;
+    referenceCount?: number;
+    max?: number;
+  }[] = [];
   for (const row of rows) {
-    const route = routeStoryboardImageModel({
+    const route = routeImageModelByReferenceCount({
       requestedModel: parsed.data.model,
       defaultModel,
       refCount: countStoryboardImageReferences(db, projectId, row.id),
     });
     if (route.ok) routed.set(row.id, route.model);
-    else routeFailures.push({ storyboardId: row.id, code: route.code, message: route.message });
+    else {
+      routeFailures.push({
+        storyboardId: row.id,
+        code: route.code,
+        ...(route.referenceCount === undefined ? {} : { referenceCount: route.referenceCount }),
+        ...(route.max === undefined ? {} : { max: route.max }),
+      });
+    }
   }
-  if (routeFailures.length > 0) {
+  if (routeFailures.length > 0 && routed.size === 0) {
     const code = routeFailures[0]?.code ?? "model_not_configured";
     return NextResponse.json({ error: code, code, failures: routeFailures }, { status: 409 });
   }
@@ -163,5 +177,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     }
     addTaskSubmission(submission, result);
   }
-  return NextResponse.json(submission);
+  return NextResponse.json(
+    routeFailures.length > 0 ? { ...submission, failures: routeFailures } : submission,
+  );
 }

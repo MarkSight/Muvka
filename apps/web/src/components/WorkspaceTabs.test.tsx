@@ -196,3 +196,46 @@ describe("WorkspaceTabs pill tab（§5.5 / §5.1）", () => {
     expect(strategy.className).not.toContain("underline");
   });
 });
+
+describe("WorkspaceTabs skeleton task refresh", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("invalidates the workspace query after the skeleton task succeeds", async () => {
+    let taskState = "running";
+    let workspaceFetches = 0;
+    let taskFetches = 0;
+    apiMock.mockReset();
+    apiMock.mockImplementation((input: string) => {
+      if (input.endsWith("/tasks")) {
+        taskFetches += 1;
+        return Promise.resolve({
+          tasks: [
+            {
+              id: "t1",
+              type: "creative_document_generation",
+              state: taskState,
+              payload: { target: "skeleton" },
+            },
+          ],
+        });
+      }
+      workspaceFetches += 1;
+      return Promise.resolve({ workspace: null });
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <WorkspaceTabs projectId="prj_1" tabs={TABS} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(workspaceFetches).toBe(1));
+    await waitFor(() => expect(taskFetches).toBe(1));
+    // 等任务快照进入查询缓存（hook 的 effect 随该次渲染提交）后再翻转状态，不用固定时长等待。
+    await waitFor(() => expect(queryClient.getQueryData(["tasks", "prj_1"])).toBeTruthy());
+    taskState = "succeeded";
+    await queryClient.invalidateQueries({ queryKey: ["tasks", "prj_1"] });
+    await waitFor(() => expect(workspaceFetches).toBe(2));
+  });
+});

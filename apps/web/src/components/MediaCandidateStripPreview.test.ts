@@ -7,7 +7,7 @@
  * `function VideoTrackBatchToolbar` 切出面板段落再匹配；锚点是 `production/page.tsx` 的函数声明原文，改函数
  * 名会连带改断言，改不动就说明断言失配。
  * 守护的契约：`MediaCandidateStrip` 只在 `candidate.filePath` 有值且传了 `onPreview` 时才给点击回调；
- * 分镜接线 `src` 取 `candidate.filePath as string`、`prompt` 取 `row.visualPrompt`；视频轨接线带
+ * 分镜接线 `src` 取 `candidate.filePath as string`、`prompt` 取 `row.visualPrompt` 经资产名替换（`promptWithAssetNames`）；视频轨接线带
  * `kind: "video"`、标题取 `#${track.order + 1}`、`prompt` 取 `track.prompt`。
  * 被扫描文件：`MediaCandidateStrip.tsx` 与 `app/p/[projectId]/production/page.tsx` 的文件头登记了各自的
  * 注释禁区。
@@ -41,7 +41,7 @@ describe("MediaCandidateStrip preview behavior", () => {
 
     expect(panel).toContain("onPreview={(candidate) =>");
     expect(panel).toContain("src: candidate.filePath as string");
-    expect(panel).toContain("prompt: row.visualPrompt");
+    expect(panel).toContain("prompt: promptWithAssetNames(row.visualPrompt, assetCatalog)");
   });
 
   it("wires video track candidates to the production lightbox", () => {

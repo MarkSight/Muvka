@@ -44,6 +44,7 @@ import {
   projectSummariesQueryOptions,
 } from "@/lib/client/projects";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import {
   type ScenarioSummaryDto,
@@ -598,8 +599,12 @@ function ProjectsPage() {
                   type="button"
                   className={showCreate ? "btn btn-secondary" : "btn"}
                   onClick={() => setShowCreate(true)}
+                  aria-label={t.newProject}
+                  title={t.newProject}
                 >
-                  {t.newProject}
+                  {/* F-093：390px 下页头已有两个文字按钮，新建项目收成图标，不再被截断。 */}
+                  <Plus size={15} aria-hidden="true" className="sm:hidden" />
+                  <span className="hidden sm:inline">{t.newProject}</span>
                 </button>
               )}
             </>
@@ -673,8 +678,12 @@ function ProjectsPage() {
                               <span className="mt-0.5 block text-11 text-fg-subtle">
                                 {(t as Record<string, string | undefined>).scenarioTemplateLocked ??
                                   t.scenarioTemplateLocked}{" "}
-                                · {scenario.objectGraph.objects.length} objects ·{" "}
-                                {scenario.stageGraph.nodes.length} nodes
+                                ·{" "}
+                                {templateGraphSizeLabel(
+                                  scenario.objectGraph.objects.length,
+                                  scenario.stageGraph.nodes.length,
+                                  t,
+                                )}
                               </span>
                             </button>
                           );
@@ -928,7 +937,8 @@ function ProjectsPage() {
                   >
                     <h2 className="font-medium text-fg-heading">{project.name}</h2>
                     <p className="mt-1 text-12 text-fg-subtle">
-                      {projectGenreLabel(project.genre, t)} · {project.episodeCount} {t.episodes} ·{" "}
+                      {projectGenreLabel(project.genre, t)} ·{" "}
+                      {projectEpisodeCountLabel(project.episodeCount, t)} ·{" "}
                       {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
                     </p>
                   </Link>
@@ -1194,6 +1204,23 @@ function showHeaderNewProject(projectCount: number | undefined): boolean {
   return projectCount !== 0;
 }
 
+/** 项目卡的集数：用带占位的整句（`{count} 集`），避免「20 集数」这种数字叠单位名。 */
+function projectEpisodeCountLabel(count: number, t: Record<string, string | undefined>): string {
+  return interpolateMessage(t.projectsEpisodeCount ?? "{count}", { count });
+}
+
+/** 模板卡的「对象 / 节点」规模说明，三语走词条。 */
+function templateGraphSizeLabel(
+  objects: number,
+  nodes: number,
+  t: Record<string, string | undefined>,
+): string {
+  return interpolateMessage(t.projectsTemplateGraphSize ?? "{objects} · {nodes}", {
+    objects,
+    nodes,
+  });
+}
+
 /**
  * 页面组件的导出形态。
  *
@@ -1204,4 +1231,6 @@ export default Object.assign(ProjectsPage, {
   getProjectCreateDefaults,
   projectGenreLabel,
   showHeaderNewProject,
+  projectEpisodeCountLabel,
+  templateGraphSizeLabel,
 });

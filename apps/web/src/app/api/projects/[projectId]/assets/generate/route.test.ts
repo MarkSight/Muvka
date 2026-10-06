@@ -8,7 +8,11 @@ import {
   runMigrations,
   users,
 } from "@markartland/db";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const STUDIO_T2I = `comfyui::comfyui-studio-image-t2i:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i}`;
+const STUDIO_REF1 = `comfyui::comfyui-studio-image-ref1:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageRef1}`;
 
 const state = vi.hoisted(() => ({
   db: null as unknown,
@@ -16,6 +20,7 @@ const state = vi.hoisted(() => ({
   created: [] as Record<string, unknown>[],
   transitions: [] as unknown[][],
   nextTask: 0,
+  defaultModel: "provider::image-model",
 }));
 
 vi.mock("@/lib/server/context", () => ({
@@ -34,7 +39,7 @@ vi.mock("@/lib/server/guard", () => ({
   requireProject: async () => (state.authorized ? { id: "project", userId: "user" } : null),
 }));
 vi.mock("@/lib/server/defaultModels", () => ({
-  defaultModelRefForKind: () => "provider::image-model",
+  defaultModelRefForKind: () => state.defaultModel,
 }));
 vi.mock("@/lib/server/taskCreationPolicy", () => ({ assertTaskEntrypoint: vi.fn() }));
 vi.mock("@/lib/server/dataObjects/generationStateTransitions", () => ({
@@ -166,6 +171,23 @@ describe("asset generation continuity admission route", () => {
     state.created = [];
     state.transitions = [];
     state.nextTask = 0;
+    state.defaultModel = "provider::image-model";
+  });
+
+  it("默认是 studio 模型时，有选中图的资产重生成路由到单参考档，无图资产走文生图", async () => {
+    state.defaultModel = STUDIO_T2I;
+    const response = await POST(
+      request({ assetIds: ["canonical", "initial"], confirmed: true }),
+      context,
+    );
+    expect(response.status).toBe(200);
+    const modelByAsset = Object.fromEntries(
+      state.created.map((task) => [
+        (task.relatedObject as { id: string }).id,
+        task.model as string,
+      ]),
+    );
+    expect(modelByAsset).toEqual({ canonical: STUDIO_REF1, initial: STUDIO_T2I });
   });
 
   it("keeps legacy request bodies and defaults no-image targets to initial", async () => {

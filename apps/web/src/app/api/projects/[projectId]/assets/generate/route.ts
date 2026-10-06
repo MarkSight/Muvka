@@ -19,6 +19,10 @@ import { transitionAssetGeneration } from "@/lib/server/dataObjects/generationSt
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
+import {
+  countAssetImageReferences,
+  routeImageModelByReferenceCount,
+} from "@/lib/server/storyboardImageModelRouting";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { assets, derivedAssets } from "@markartland/db";
@@ -77,7 +81,8 @@ function admissionResponse(code: string, message: string, targetId?: string) {
  * 错误：body 不合法 400 `invalid_input`（带 `fields`）；id 不属于项目 404 `not_found`；资产类型不支持
  * 出图 400 `invalid_asset_type`；连续性准入未通过 409，code 取
  * `identityPolicyFailure` / `errorCode` / `continuity_unavailable`；没有启用的图像模型 409
- * `model_not_configured`。
+ * `model_not_configured`；studio 家族下引用数放不进任何档位 / 显式模型容量不符 409
+ * `too_many_references` / `reference_count_mismatch`（带 `referenceCount`、`max`，无中文文案）。
  * 副作用与幂等：每个目标写一行任务；去重键是「项目 + type + model + 关联对象 + payload 排序 JSON」
  * 全等的活动任务，命中复用时不改生成状态，重复提交不会重复出图。
  */
@@ -220,10 +225,33 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     admitted.push({ ...target, plan: continuity.value.identityPlan });
   }
 
-  const model = parsed.data.model ?? defaultModelRefForKind(db, projectId, "image");
+  const defaultModel = parsed.data.model ? null : defaultModelRefForKind(db, projectId, "image");
   // 预检：没有启用的图像 provider 就别建注定空转失败的任务，先让用户去配模型。
-  if (!model) {
+  if (!parsed.data.model && !defaultModel) {
     return NextResponse.json({ error: "model_not_configured", kind: "image" }, { status: 409 });
+  }
+  // 与分镜入口同一套引用数路由：带身份参考的重生成不能落到 0 参考的文生图档。
+  // 资产入口保持整批准入语义：任一目标放不下就整批 409，不留下半批在跑。
+  const modelByTarget = new Map<string, string>();
+  for (const target of admitted) {
+    const route = routeImageModelByReferenceCount({
+      requestedModel: parsed.data.model,
+      defaultModel,
+      refCount: countAssetImageReferences(target.plan),
+    });
+    if (!route.ok) {
+      return NextResponse.json(
+        {
+          error: route.code,
+          code: route.code,
+          targetId: target.id,
+          ...(route.referenceCount === undefined ? {} : { referenceCount: route.referenceCount }),
+          ...(route.max === undefined ? {} : { max: route.max }),
+        },
+        { status: 409 },
+      );
+    }
+    modelByTarget.set(`${target.kind}:${target.id}`, route.model);
   }
   const submission = emptyTaskSubmission();
 
@@ -231,6 +259,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (admittedAssets.length > 0) {
     assertTaskEntrypoint("asset_image_generation", "page_route");
     for (const row of admittedAssets) {
+      const model = modelByTarget.get(`asset:${row.id}`) as string;
       const result = taskCenter.createOrReuseActive({
         projectId,
         type: "asset_image_generation",
@@ -259,6 +288,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   if (admittedDerived.length > 0) {
     assertTaskEntrypoint("derived_asset_generation", "page_route");
     for (const row of admittedDerived) {
+      const model = modelByTarget.get(`derived_asset:${row.id}`) as string;
       const result = taskCenter.createOrReuseActive({
         projectId,
         type: "derived_asset_generation",

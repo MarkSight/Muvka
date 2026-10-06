@@ -67,6 +67,9 @@ const MAX_DOMAIN_PAGE_SIZE = 100;
 /** 分页 offset 上限，避免用超大 offset 反复扫表。 */
 const MAX_DOMAIN_OFFSET = 10_000;
 
+/** `contextPinCommands` 在会话行缺失时返回的文案；pins 读取靠它与项目 / 剧集缺失区分。 */
+const SESSION_NOT_FOUND_MESSAGE = "Agent session not found";
+
 const Id = z.string().trim().min(1).max(MAX_ID_CHARS);
 const Offset = z.coerce.number().int().min(0).max(MAX_DOMAIN_OFFSET).default(0);
 const ArchiveLimit = z.coerce.number().int().min(1).max(MAX_ARCHIVE_PAGE_SIZE).default(20);
@@ -399,7 +402,14 @@ export async function GET(request: Request, context: Params) {
     sessionId: input.sessionId,
     ...(input.episodeId ? { episodeId: input.episodeId } : {}),
   });
-  if (!result.ok) return domainFailureResponse(result);
+  if (!result.ok) {
+    // 新会话的会话行在首轮落库前不存在，面板此时读钉属正常时序：按「还没有钉」返回空页。
+    // 只放行 owner 的会话缺失失败；项目、剧集缺失等其他 not_found 仍是 404。
+    if (result.code === "not_found" && result.message === SESSION_NOT_FOUND_MESSAGE) {
+      return NextResponse.json({ pins: page([], input.offset, input.limit) });
+    }
+    return domainFailureResponse(result);
+  }
   return NextResponse.json({ pins: page(result.value, input.offset, input.limit) });
 }
 

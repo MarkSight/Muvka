@@ -1,5 +1,6 @@
 "use client";
 
+import { diagnosticReasonText } from "@/lib/client/diagnosticCodeText";
 /**
  * 任务与记录时间字段的展示件：时间格式化、任务的三段时间、失败详情、模型名脱敏。
  *
@@ -93,7 +94,7 @@ export function TaskFailureDetails({ reason }: { reason: string }) {
   return (
     <details className="mt-1 text-12">
       <summary className="cursor-pointer text-status-danger-fg">
-        {failureFirstSentence(reason) || t.uiTaskFailure}
+        {diagnosticReasonText(failureFirstSentence(reason), t) || t.uiTaskFailure}
       </summary>
       <p className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-all text-fg-muted">
         {reason}

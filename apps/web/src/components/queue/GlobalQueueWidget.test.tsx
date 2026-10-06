@@ -87,11 +87,19 @@ describe("GlobalQueueWidget queue card contract", () => {
     expect(withoutHandlerHtml).not.toContain('aria-label="Delete"');
   });
 
-  it("uses a thumbnail when one is available", () => {
+  it("相对 thumbnailPath 渲染为媒体路由地址，而不是相对页面解析的 404 路径", () => {
     const html = renderToStaticMarkup(
-      <QueueTaskCard task={task({ thumbnailPath: "/media/thumbnail.png" })} />,
+      <QueueTaskCard task={task({ thumbnailPath: "storage/images/a b.png" })} />,
     );
-    expect(html).toContain('src="/media/thumbnail.png"');
+    expect(html).toContain('src="/api/projects/project-1/media?path=storage%2Fimages%2Fa%20b.png"');
+    expect(html).not.toContain('src="storage/');
+  });
+
+  it("绝对 URL 的缩略图原样使用", () => {
+    const html = renderToStaticMarkup(
+      <QueueTaskCard task={task({ thumbnailPath: "https://cdn.example.com/t.png" })} />,
+    );
+    expect(html).toContain('src="https://cdn.example.com/t.png"');
   });
 
   it("falls back to an icon when a thumbnail is unavailable", () => {

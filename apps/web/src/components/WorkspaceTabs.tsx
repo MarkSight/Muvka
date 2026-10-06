@@ -19,6 +19,7 @@ import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
+import { useWorkspaceTaskRefresh } from "@/lib/client/workspaceTaskRefresh";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -63,6 +64,8 @@ export function WorkspaceTabs({
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
+  // 骨架 / 策略生成任务结束后失效文档查询，页面不再停在旧版本。
+  useWorkspaceTaskRefresh(projectId);
   const first = tabs[0]?.kind ?? "";
   const [active, setActive] = useState(first);
   const activeTab = tabs.find((tab) => tab.kind === active) ?? tabs[0];

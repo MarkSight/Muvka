@@ -298,6 +298,25 @@ export function missingRequiredInputKeys(
 }
 
 /**
+ * 必填的密钥型输入里是否还有没存值的：启用开关会在没有凭证时就建出配置行，行存在不等于已配置，
+ * 缺必填 key 的连接不得显示「已配置」。只看 password 型输入——URL 类输入有内置默认端点兜底，
+ * 留空合法；`fixed` 输入由定义固定取值，不需要用户填。
+ */
+function missingRequiredSecret(
+  inputs: ConnectionProviderDto["inputs"],
+  setKeys: readonly string[] | undefined,
+): boolean {
+  const saved = new Set(setKeys);
+  return (inputs ?? []).some(
+    (input) =>
+      input.type === "password" &&
+      (input.required ?? true) &&
+      !input.fixed &&
+      !saved.has(input.key),
+  );
+}
+
+/**
  * 把 GET 响应组装成当前类别的卡片列表。
  *
  * 只有同时有定义行与类别归属的连接才成卡：定义缺失时跳过（配置行还在但定义已不可见的
@@ -332,7 +351,7 @@ export function buildConnectionCards(
       name: def.name,
       description: def.description,
       origin: def.origin,
-      configured: Boolean(config),
+      configured: Boolean(config) && !missingRequiredSecret(provider.inputs, config?.setKeys),
       enabled: config?.enabled ?? false,
       testOk: config?.lastTestOk ?? null,
       enabledModels: config?.enabledModels ?? [],
