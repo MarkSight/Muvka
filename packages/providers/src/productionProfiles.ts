@@ -1393,6 +1393,12 @@ export const COMFYUI_LOCAL_WORKFLOW_FILES = [
     file: "studio_image_ref1_qwenimage21.json",
   },
   {
+    key: "studioImageRef2",
+    kind: "image",
+    name: "Qwen-Image Studio · 双参考",
+    file: "studio_image_ref2_qwenimage21.json",
+  },
+  {
     key: "studioVideoT2v",
     kind: "video",
     name: "MiniMax H3 Studio · 文生视频",
@@ -1428,12 +1434,13 @@ export const COMFYUI_LOCAL_WORKFLOW_IDS = {
   h3ConfigAT2v: "cwf_9dd4d011930123fe",
   h3ConfigAI2v: "cwf_ac71479c7b68ba6c",
   h3ConfigARef2va: "cwf_bedf35b0276603a7",
-  studioImageT2i: "cwf_31b95b90196be00e",
-  studioImageRef1: "cwf_c6dd00b1e94257a0",
-  studioVideoT2v: "cwf_e4eb49ece97c0b8d",
-  studioVideoI2v: "cwf_c14692cde5f9b063",
-  studioVideoFl2v: "cwf_9b70edcdcf76583a",
-  studioVideoLipsync: "cwf_b41553acb0ccaf17",
+  studioImageT2i: "cwf_f817693253ecf259",
+  studioImageRef1: "cwf_297fca0714da74cd",
+  studioImageRef2: "cwf_6c44ccc51663012c",
+  studioVideoT2v: "cwf_e50510508dc7e55e",
+  studioVideoI2v: "cwf_1581cded21e80cd9",
+  studioVideoFl2v: "cwf_9e5a1c497185d1bb",
+  studioVideoLipsync: "cwf_85a4295c9b6302f1",
 } as const;
 
 /**
@@ -1664,6 +1671,34 @@ export const COMFYUI_STUDIO_IMAGE_REF1_GENERATION_PROFILE: GenerationCapabilityP
   });
 
 /**
+ * Qwen-Image 2.1 studio 双参考图：与单参考同一条 ReferenceLatent 梯，多接一张 LoadImage，
+ * 同样只用于「同一人物的变体」，不当按指令改图用。参考图必填（min 1）、至多 2 张。
+ * 部署证据：2026-10-05 服务器 `/data/studio/workflows/` 原件，经 8191 网关实跑验收。
+ */
+export const COMFYUI_STUDIO_IMAGE_REF2_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: COMFYUI_GENERATION_PROVIDER_ID,
+    modelName: `comfyui-studio-image-ref2:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageRef2}`,
+    profileVersion: "2026-10-comfyui-studio-image-ref2",
+    modality: "image",
+    channel: COMFYUI_LOCAL_CHANNEL,
+    responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
+    modes: [
+      {
+        mode: "reference",
+        endpoint: COMFYUI_LOCAL_ENDPOINT,
+        inputs: [{ role: "reference_image", min: 1, max: 2 }],
+        maxMixedInputs: 2,
+        aspect: { kind: "adaptive_or_fixed", values: [...COMFYUI_IMAGE_ASPECT_RATIOS] },
+        resolutionDurations: COMFYUI_STUDIO_IMAGE_RESOLUTION_DURATIONS,
+        audioOutput: "none",
+        frameRatePolicies: ["provider_native"],
+        economyMode: false,
+      },
+    ],
+  });
+
+/**
  * studio H3 视频共用 Config A 的时长/分辨率/音频声明：同一个 24 fps 的 17k+5 帧网格
  * （124–362 帧），像素面积上限 768×1344，一次渲染同出画面与同期声。
  */
@@ -1803,6 +1838,7 @@ export const COMFYUI_LOCAL_GENERATION_PROFILES: readonly GenerationCapabilityPro
   COMFYUI_H3_CONFIG_A_REF2VA_GENERATION_PROFILE,
   COMFYUI_STUDIO_IMAGE_T2I_GENERATION_PROFILE,
   COMFYUI_STUDIO_IMAGE_REF1_GENERATION_PROFILE,
+  COMFYUI_STUDIO_IMAGE_REF2_GENERATION_PROFILE,
   COMFYUI_STUDIO_VIDEO_T2V_GENERATION_PROFILE,
   COMFYUI_STUDIO_VIDEO_I2V_GENERATION_PROFILE,
   COMFYUI_STUDIO_VIDEO_FL2V_GENERATION_PROFILE,

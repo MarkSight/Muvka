@@ -426,6 +426,14 @@ export const BUILTIN_PROVIDERS = [
         endpoints: { baseUrl: "http://192.0.2.10:8191" },
       },
       {
+        kind: "image",
+        name: "ComfyUI Studio Qwen-Image (dual reference)",
+        modelName: "comfyui-studio-image-ref2",
+        modes: ["multi_reference"],
+        maxReferenceImages: 2,
+        endpoints: { baseUrl: "http://192.0.2.10:8191" },
+      },
+      {
         kind: "video",
         name: "ComfyUI MiniMax H3 Studio (text-to-video)",
         modelName: "comfyui-minimax-h3-studio-t2v",

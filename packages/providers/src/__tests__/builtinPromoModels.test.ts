@@ -190,6 +190,14 @@ describe("promo video provider declarations", () => {
       endpoints: { baseUrl: "http://192.0.2.10:8191" },
     });
     expect(models).toContainEqual({
+      kind: "image",
+      name: "ComfyUI Studio Qwen-Image (dual reference)",
+      modelName: "comfyui-studio-image-ref2",
+      modes: ["multi_reference"],
+      maxReferenceImages: 2,
+      endpoints: { baseUrl: "http://192.0.2.10:8191" },
+    });
+    expect(models).toContainEqual({
       kind: "video",
       name: "ComfyUI MiniMax H3 Studio (image-to-video)",
       modelName: "comfyui-minimax-h3-studio-i2v",

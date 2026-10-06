@@ -1,9 +1,9 @@
 /**
- * 一次性收敛脚本（2026-10-05）：把 6 份 studio ComfyUI 工作流注册进 `comfy_api_files`，
+ * 一次性收敛脚本（2026-10-05）：把 7 份 studio ComfyUI 工作流注册进 `comfy_api_files`，
  * 并把系统默认 image/video 绑定切到 studio t2i / i2v。
  *
  * 背景见 docs/designs/2026-10-05-studio供应商切换.md 与 packages/providers/comfy-workflows/README.md
- * 的 provenance 说明：模板从后端已执行图恢复（用户确认走远程通道），ID 与
+ * 的 provenance 说明：模板为服务器 /data/studio/workflows/ 原件（scp 只读取回，字节原样），ID 与
  * `packages/providers/src/productionProfiles.ts` 的 `COMFYUI_LOCAL_WORKFLOW_IDS` 钉住值一致，
  * 由 `apps/web/src/lib/server/creationGenerationRegistry.test.ts` 契约测试锁定。
  *
@@ -27,44 +27,50 @@ const WORKFLOWS = [
     kind: "image",
     name: "Qwen-Image Studio · 文生图",
     file: "studio_image_t2i_qwenimage21.json",
-    id: "cwf_31b95b90196be00e",
+    id: "cwf_f817693253ecf259",
   },
   {
     kind: "image",
     name: "Qwen-Image Studio · 单参考",
     file: "studio_image_ref1_qwenimage21.json",
-    id: "cwf_c6dd00b1e94257a0",
+    id: "cwf_297fca0714da74cd",
+  },
+  {
+    kind: "image",
+    name: "Qwen-Image Studio · 双参考",
+    file: "studio_image_ref2_qwenimage21.json",
+    id: "cwf_6c44ccc51663012c",
   },
   {
     kind: "video",
     name: "MiniMax H3 Studio · 文生视频",
     file: "studio_video_t2v_h3.json",
-    id: "cwf_e4eb49ece97c0b8d",
+    id: "cwf_e50510508dc7e55e",
   },
   {
     kind: "video",
     name: "MiniMax H3 Studio · 图生视频",
     file: "studio_video_i2v_h3.json",
-    id: "cwf_c14692cde5f9b063",
+    id: "cwf_1581cded21e80cd9",
   },
   {
     kind: "video",
     name: "MiniMax H3 Studio · 首尾帧",
     file: "studio_video_fl2v_h3.json",
-    id: "cwf_9b70edcdcf76583a",
+    id: "cwf_9e5a1c497185d1bb",
   },
   {
     kind: "video",
     name: "MiniMax H3 Studio · 口型配音",
     file: "studio_video_lipsync_h3.json",
-    id: "cwf_b41553acb0ccaf17",
+    id: "cwf_85a4295c9b6302f1",
   },
 ];
 
 /** 默认绑定切换：kind → 钉住的工作流行 id 的模型名（与 productionProfiles 的 modelName 一致）。 */
 const DEFAULT_BINDING_UPDATES = [
-  { kind: "image", modelName: "comfyui-studio-image-t2i:cwf_31b95b90196be00e" },
-  { kind: "video", modelName: "comfyui-minimax-h3-studio-i2v:cwf_c14692cde5f9b063" },
+  { kind: "image", modelName: "comfyui-studio-image-t2i:cwf_f817693253ecf259" },
+  { kind: "video", modelName: "comfyui-minimax-h3-studio-i2v:cwf_1581cded21e80cd9" },
 ];
 
 const stableId = (kind, name, json) =>

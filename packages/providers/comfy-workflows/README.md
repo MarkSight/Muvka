@@ -16,17 +16,16 @@
 
 模板源位于服务器 `/data/studio/workflows/`。按列出的文件名只读拉取到本目录，再由 Settings → ComfyUI 导入。JSON 保持服务器原文，MarkArtLand 通过节点图分析并注入提示词、尺寸、帧数、参考图、音频和种子。
 
-> **2026-10-05 provenance 说明**：SSH 仍被 tailnet policy 拒绝，本目录的 6 份 studio JSON 是从
-> 后端（8201 图片 / 8211 视频）`/history` 里**已成功执行**的真实图恢复的（用户确认走远程通道继续）。
-> 恢复时只做了三处消毒：执行期提示词换成仓库占位符、种子重置为 `20260911`；其余节点
-> （模型链、步数、cfg、采样器、输出前缀）与执行图逐字节一致，注入端在每次提交时覆盖全部执行期值。
-> `studio_image_ref2_qwenimage21.json` 缺失——服务器从未执行过双参考图，待服务器跑一次或提供原件后补。
+> **2026-10-05 provenance 说明**：本目录 7 份 studio JSON 是 `scp root@192.0.2.10:/data/studio/workflows/*.json`
+> 只读取回的服务器原件（模板里的提示词、种子、图片名占位值原样保留，注入端在每次提交时覆盖执行期值）。
+> 早先从 8201 / 8211 `/history` 已执行图恢复的版本已被替换，工作流行 id 随之改变，钉住值见
+> `productionProfiles.ts` 的 `COMFYUI_LOCAL_WORKFLOW_IDS`，由 `creationGenerationRegistry.test.ts` 锁定。
 
 | 文件 | 类型 | 用途 |
 |---|---|---|
 | `studio_image_t2i_qwenimage21.json` | image | Qwen-Image 2.1 文生图，竖屏 768×1344，CFG 4，负向提示词有效 |
 | `studio_image_ref1_qwenimage21.json` | image | 单参考图的同一人物变体 |
-| `studio_image_ref2_qwenimage21.json` | image | 两张参考图的同一人物变体（**待补**，见上） |
+| `studio_image_ref2_qwenimage21.json` | image | 两张参考图的同一人物变体 |
 | `studio_video_t2v_h3.json` | video | MiniMax H3 文生视频，原生同期声 |
 | `studio_video_i2v_h3.json` | video | H3 首帧图生视频，推荐主力 |
 | `studio_video_fl2v_h3.json` | video | H3 首帧 + 尾帧 |
