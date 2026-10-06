@@ -8,8 +8,8 @@
  * 成功后失效 `assets`、`episode-assets`、`tasks` 三个查询键——这三个键的 owner 是资产页与生产页，
  * 本组件只按约定触发失效，不改它们的取数方式。
  * 边界：卡片外壳与画框归资产页（`AdaptiveMediaRail`），任务进度与失败原因由页面轮询后经 props 传入。
- * 状态集合：查看态 / 编辑态（`editing`）、mutation 提交中（按钮转圈并禁用）、失败时显示
- * `asset.errorReason`；没有自有 loading 骨架与空态。
+ * 状态集合：查看态 / 编辑态（`editing`）、mutation 提交中（按钮转圈并禁用）、失败态显示失败块
+ * （原因取 `asset.errorReason` 经 `failureMessage` 映射，并带「重试」）；没有自有 loading 骨架与空态。
  * 响应式：头部动作条 `flex-wrap`，窄屏换行不裁切。动画：仅按钮内的旋转图标（HTML 元素的
  * `animate-spin`）。
  */
@@ -17,14 +17,16 @@
 import { MentionTextarea } from "@/components/MentionTextarea";
 import {
   type AssetProcessingInput,
+  assetFailureView,
   runAssetCardProcessing,
 } from "@/components/assetCardProcessingAction";
 import { api } from "@/lib/api";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { taskButtonState } from "@/lib/client/taskButtons";
+import { failureMessage } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Loader2, Pencil, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, Check, Loader2, Pencil, RefreshCw, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 
@@ -32,7 +34,9 @@ interface ProcessableAsset {
   id: string;
   prompt: string;
   description?: string;
-  /** `null` 或缺失表示这张资产没失败过；非空时显示为红色原因行，由页面轮询任务得出。 */
+  /** 生成状态名；`failed` 时显示失败块（原因 + 重试），见 `assetFailureView`。 */
+  generationState?: string;
+  /** `null` 或缺失表示这张资产没失败过；非空时作为失败块里的原因，经 `failureMessage` 映射。 */
   errorReason?: string | null;
 }
 
@@ -85,6 +89,7 @@ export function AssetCardProcessing({
   });
 
   const taskActive = active;
+  const failure = assetFailureView(asset, taskActive);
   const regenerateState = taskButtonState({
     label: t.regenerate,
     activeLabel: t.generating,
@@ -204,8 +209,32 @@ export function AssetCardProcessing({
         )
       )}
 
-      {asset.errorReason && (
-        <p className="break-words text-12 text-status-danger-fg">{asset.errorReason}</p>
+      {failure && (
+        // 失败块：内联错误样式（§2.4 -soft 底 + -border + -fg 文字）；重试沿用「重新生成」口径，
+        // 让提示词重写一次，因为失败多半来自提示词校验（如画幅词）而不是网络。
+        <div
+          role="alert"
+          data-testid="asset-failure-block"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-status-danger-border bg-status-danger-soft px-2 py-1 text-12 text-status-danger-fg"
+        >
+          <AlertTriangle size={12} aria-hidden="true" className="shrink-0" />
+          <span className="min-w-0 flex-1 break-words">
+            {failure.reason ? failureMessage({ message: failure.reason }, t) : t.operationFailed}
+          </span>
+          <button
+            type="button"
+            className="btn-ghost shrink-0 px-2 py-0.5 text-12"
+            disabled={regenerateState.disabled}
+            onClick={() => process.mutate({ promptMode: "regenerate" })}
+          >
+            {regenerateState.busy ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <RefreshCw size={12} />
+            )}
+            {t.assetsRetryGeneration}
+          </button>
+        </div>
       )}
     </>
   );

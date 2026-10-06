@@ -21,8 +21,8 @@
  * `continuityPanel.test.tsx`、`visualContinuityPanel.test.tsx`、`resultVisualSystem.test.ts`、
  * `workflowAnchorWiring.test.tsx`、`MediaCandidateStripPreview.test.ts`、`trackPreviewMedia.test.ts`、
  * `promptEntryPolicy.test.ts`、`agentContextContract.test.ts`、`dictionaries.test.ts` 按源码文本扫描：
- * 不得出现横向滚动容器与固定宽度那几组旧类名（它们在 `episodeSelectLayout.test.ts` 里被否定断言锁定，
- * 注释里也不能写原文）、ASCII 引号包裹的中文文案；`/prompts/generate` 至少 3 处。
+ * 不得出现固定宽度那几组旧类名（它们在 `episodeSelectLayout.test.ts` 里被否定断言锁定，注释里也不能写原文；
+ * 页签行为不折行而横向滚动，是被该测试要求的唯一横向滚动容器）、ASCII 引号包裹的中文文案；`/prompts/generate` 至少 3 处。
  */
 
 import { AdaptiveMediaRail } from "@/components/AdaptiveMediaRail";
@@ -100,6 +100,7 @@ import {
 } from "@/lib/client/taskSubmission";
 import { trackPreviewMedia } from "@/lib/client/trackPreviewMedia";
 import type { Dict } from "@/lib/i18n/dictionaries";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import { mergeCameraDirectives } from "@/lib/server/promptBlockingProjection";
 import { downloadableTrackIds } from "@/lib/server/trackArchiveSelection";
@@ -111,9 +112,19 @@ import { ChevronDown, ChevronRight, Download, Loader2, X } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useMemo, useState } from "react";
 import {
+  adoptCandidateWithGateConfirm,
+  durationAdjustmentCount,
+  storyboardReferencedExtraAssets,
+} from "./candidateAdoption";
+import {
   invalidateEpisodeTrackGeneration,
   retryContinuityConfirmationFailures,
 } from "./continuityPanelActions";
+
+/** 提交失败是否是「连贯性准入要求确认」（`api()` 把响应体的 `error` code 原样抛成 message）。 */
+function isContinuityConfirmationRequired(error: unknown): boolean {
+  return error instanceof Error && error.message.includes("continuity_confirmation_required");
+}
 
 /** 放大预览浮层要显示的内容：媒体本身加它的提示词。 */
 interface PreviewItem {
@@ -391,17 +402,22 @@ function ProductionPageBody() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
+      {/* 页头分两行（F-019）：第一行标题 + 四个视图页签（不折行，窄时横向滚动），第二行集数下拉 +
+          制作模式；集数下拉因此总能完整可见，不与页签争宽。 */}
       <PageToolbar
         title={t.production}
         bleed
         tabs={
           showStageTabs ? (
-            <div className="flex items-center gap-1">
+            <div
+              className="flex min-w-0 items-center gap-1 overflow-x-auto"
+              data-testid="stage-tabs"
+            >
               {tabs.map((tab) => (
                 <button
                   type="button"
                   key={tab.kind}
-                  className={`tab ${active === tab.kind ? "tab-active" : ""}`}
+                  className={`tab shrink-0 whitespace-nowrap ${active === tab.kind ? "tab-active" : ""}`}
                   onClick={() => setActive(tab.kind)}
                 >
                   {tab.label}
@@ -410,8 +426,12 @@ function ProductionPageBody() {
             </div>
           ) : undefined
         }
-      >
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      />
+      {(rows.length > 0 || selected) && (
+        <div
+          className="flex flex-wrap items-center gap-x-3 gap-y-2"
+          data-testid="production-episode-row"
+        >
           {rows.length > 0 && (
             <EpisodeSelect
               value={episodeId ?? ""}
@@ -439,7 +459,7 @@ function ProductionPageBody() {
             />
           )}
         </div>
-      </PageToolbar>
+      )}
 
       {/* incoming 流预览：与当前页签、当前集无关，只要有流就显示。 */}
       {incomingShootingPlans.map((s) => (
@@ -677,15 +697,43 @@ function EpisodeAssetsPanel({
       ),
     refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
+  // 分镜引用与分镜表共用同一份缓存：本集分镜引用到、却没挂进本集资产清单的资产也要能被「选择全部未生成」选中。
+  const storyboardRefs = useQuery({
+    queryKey: ["episode-storyboard-table", projectId, episodeId],
+    queryFn: () =>
+      api<{
+        storyboards: StoryboardRow[];
+        storyboardAssets: StoryboardAssetLink[];
+        mediaCandidates: MediaCandidate[];
+      }>(`/api/projects/${projectId}/storyboards?scriptEpisodeId=${episodeId}`),
+    refetchInterval: activeOnlyQueryRefetchInterval(5000),
+  });
+  const referencedLinks = storyboardRefs.data?.storyboardAssets ?? [];
+  const episodeAssetIds = new Set((data.data?.assets ?? []).map((asset) => asset.id));
+  const hasMissingReferences = referencedLinks.some(
+    (link) => (link.assetKind ?? "asset") === "asset" && !episodeAssetIds.has(link.assetId),
+  );
+  // 只在确有缺口时才读项目全量资产（只读接口，`view=summary` 不带候选）。
+  const projectAssetsQ = useQuery({
+    queryKey: ["project-assets-summary", projectId],
+    queryFn: () => api<{ assets: Asset[] }>(`/api/projects/${projectId}/assets?view=summary`),
+    enabled: hasMissingReferences,
+  });
   const tasks = useQuery({
     queryKey: tasksQueryKey(projectId),
     queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
     refetchInterval: (query) => ((query.state.data?.tasks ?? []).some(isActiveTask) ? 1500 : false),
   });
   const invalidate = invalidateQuery(queryClient, ["episode-assets", projectId, episodeId]);
+  // 采用先走免确认 PATCH；视觉门要求确认时弹确认框，确认后带 `confirmed` 走 select 路由（同候选条的批量采用）。
   const selectCandidate = useMutation({
     mutationFn: (candidateId: string) =>
-      api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
+      adoptCandidateWithGateConfirm({
+        request: (path, init) => api(path, init),
+        projectId,
+        candidateId,
+        confirm: () => confirm(t.visualContinuityGateConfirmAdopt),
+      }),
     onSuccess: () => {
       setOperationMessage(null);
       invalidate();
@@ -740,7 +788,14 @@ function EpisodeAssetsPanel({
   // 资产抽取的流按项目切分（key 用 projectId）：worker 在项目范围内去重资产，不按集隔离。
   const extractStream = useGenerationStream(`assets:${projectId}`);
   const assets = data.data?.assets ?? [];
-  const { selected, toggle, replaceAll, clear } = useSelection(assets.map((a) => a.id));
+  const extraAssets = storyboardReferencedExtraAssets(
+    assets,
+    projectAssetsQ.data?.assets ?? [],
+    referencedLinks,
+  );
+  // 选择与批量生成的候选集 = 本集清单 + 分镜引用到的额外资产；卡片网格仍只画本集清单。
+  const selectableAssets = [...assets, ...extraAssets];
+  const { selected, toggle, replaceAll, clear } = useSelection(selectableAssets.map((a) => a.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
   const derivedByBase = new Map<string, DerivedAsset[]>();
   for (const d of data.data?.derivedAssets ?? []) {
@@ -750,16 +805,16 @@ function EpisodeAssetsPanel({
   const taskRows = tasks.data?.tasks ?? [];
 
   // 「未生成」= 没有结果媒体、也没有在跑的图片任务；批量快捷键挑的就是这批。
-  const ungenerated = assets
+  const ungenerated = selectableAssets
     .filter((a) => isUngeneratedAsset(a) && !isAssetImageTaskActive(taskRows, a.id))
     .map((a) => a.id);
   const selectedIds = readyIds(
-    assets,
+    selectableAssets,
     selected,
     (asset) => asset.id,
     (asset) => !isAssetImageTaskActive(taskRows, asset.id),
   );
-  const selectedReady = assets.filter((a) => selectedIds.includes(a.id));
+  const selectedReady = selectableAssets.filter((a) => selectedIds.includes(a.id));
 
   // 首次生成直接过；只要选中项里有一个已有结果（覆盖）就先弹确认。
   const runGenerate = async (ids: string[], overwrites: boolean) => {
@@ -836,20 +891,6 @@ function EpisodeAssetsPanel({
         </div>
       )}
 
-      {/* 视觉一致性面板：显示最近一次请求实际送出的引用、每张载体覆盖的对象、闸门状态与陈旧原因。 */}
-      <VisualContinuityPanel
-        projectId={projectId}
-        kind="asset"
-        targetIds={assets.map((asset) => asset.id)}
-      />
-      {(data.data?.derivedAssets ?? []).length > 0 && (
-        <VisualContinuityPanel
-          projectId={projectId}
-          kind="derived_asset"
-          targetIds={(data.data?.derivedAssets ?? []).map((derived) => derived.id)}
-        />
-      )}
-
       {/* 抽取过程中的资产行实时列表；抽完由查询失效换回数据库里的正式行。 */}
       {isStreaming(extractStream) && (
         <div className="panel result-surface p-3">
@@ -869,7 +910,17 @@ function EpisodeAssetsPanel({
         </div>
       )}
 
-      {assets.length === 0 && !isStreaming(extractStream) ? (
+      {data.isLoading ? (
+        // 首次加载：用与资产卡同网格的骨架占位，而不是空文案或纯黑画框（F-075）。
+        <div
+          className="grid grid-cols-1 gap-3 xl:grid-cols-2 2xl:grid-cols-3"
+          data-testid="assets-skeleton"
+        >
+          {[0, 1, 2].map((index) => (
+            <div key={index} className="skeleton-block h-40" />
+          ))}
+        </div>
+      ) : assets.length === 0 && !isStreaming(extractStream) ? (
         <p className="text-13 text-fg-subtle">{t.empty}</p>
       ) : (
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2 2xl:grid-cols-3">
@@ -893,6 +944,11 @@ function EpisodeAssetsPanel({
                     ratio={assetRatio}
                     state={asset.generationState}
                     alt={asset.name}
+                    // 资产图按设定图契约固定 16:9（F-059 by design）：角标说「设定图 16:9」，
+                    // 不露出实测像素比 `1280:720`。
+                    ratioLabel={
+                      media.kind === "image" ? `${t.assetSheetBadge} ${assetRatio}` : undefined
+                    }
                     onClick={
                       media.src
                         ? () => {
@@ -1002,6 +1058,23 @@ function EpisodeAssetsPanel({
           })}
         </div>
       )}
+      {/* 视觉一致性诊断：排在资产卡之后并默认折叠，首屏是资产图（F-041）。 */}
+      <CollapsibleDiagnostics label={t.productionContinuityDetails}>
+        <div className="space-y-3">
+          <VisualContinuityPanel
+            projectId={projectId}
+            kind="asset"
+            targetIds={assets.map((asset) => asset.id)}
+          />
+          {(data.data?.derivedAssets ?? []).length > 0 && (
+            <VisualContinuityPanel
+              projectId={projectId}
+              kind="derived_asset"
+              targetIds={(data.data?.derivedAssets ?? []).map((derived) => derived.id)}
+            />
+          )}
+        </div>
+      </CollapsibleDiagnostics>
       {preview && (
         <MediaLightbox
           projectId={projectId}
@@ -1107,9 +1180,15 @@ function EpisodeStoryboardTable({
     projectId,
     episodeId,
   ]);
+  // 采用先走免确认 PATCH；视觉门要求确认时弹确认框，确认后带 `confirmed` 走 select 路由（同候选条的批量采用）。
   const selectCandidate = useMutation({
     mutationFn: (candidateId: string) =>
-      api(`/api/projects/${projectId}/media-candidates/${candidateId}`, { method: "PATCH" }),
+      adoptCandidateWithGateConfirm({
+        request: (path, init) => api(path, init),
+        projectId,
+        candidateId,
+        confirm: () => confirm(t.visualContinuityGateConfirmAdopt),
+      }),
     onSuccess: () => {
       setOperationMessage(null);
       invalidate();
@@ -1133,21 +1212,35 @@ function EpisodeStoryboardTable({
         ["episode-storyboard-table", projectId, episodeId],
       ]);
     },
-    onError: async (error, request) => {
-      // 连贯性准入要求确认（警告不阻止生成，但必须确认）：用户确认后带 `confirmed: true` 重提一次，
-      // 否则这条路径永远停在红色提示上。已确认过的请求不再弹窗，避免循环。
-      const needsConfirmation =
-        !request.confirmed &&
-        error instanceof Error &&
-        error.message.includes("continuity_confirmation_required");
-      if (needsConfirmation && (await confirm(t.errContinuityRequiresConfirmation))) {
-        setOperationMessage(null);
-        generateImages.mutate({ ...request, confirmed: true });
-        return;
+    // 需要确认的 409 不在这里处理：确认框与带 `confirmed: true` 的重提由 `submitImages` 的显式
+    // `mutateAsync` 路径持有（同 tracks 面板的口径），不依赖 mutation 回调里的异步 UI 时序。
+    onError: (error) => {
+      if (!isContinuityConfirmationRequired(error)) {
+        setOperationMessage(taskSubmissionErrorMessage(error, t));
       }
-      setOperationMessage(taskSubmissionErrorMessage(error, t));
     },
   });
+  /**
+   * 提交一批分镜图生成：409 `continuity_confirmation_required` 时弹确认框，确认后以
+   * `confirmed: true` 重提一次；取消则保留红色提示且不再请求。已确认过的请求不会再次弹框，避免循环。
+   */
+  const submitImages = async (storyboardIds: string[]) => {
+    try {
+      await generateImages.mutateAsync({ storyboardIds, confirmed: false });
+    } catch (error) {
+      if (!isContinuityConfirmationRequired(error)) return;
+      if (!(await confirm(t.errContinuityRequiresConfirmation))) {
+        setOperationMessage(taskSubmissionErrorMessage(error, t));
+        return;
+      }
+      setOperationMessage(null);
+      try {
+        await generateImages.mutateAsync({ storyboardIds, confirmed: true });
+      } catch {
+        // 失败文案已由 mutation 的 onError 写入 `operationMessage`。
+      }
+    }
+  };
   const generateAudio = useMutation({
     mutationFn: (storyboardIds: string[]) =>
       api<TaskSubmissionResponse>(`/api/projects/${projectId}/storyboards/tts`, {
@@ -1268,7 +1361,7 @@ function EpisodeStoryboardTable({
     if (ids.length === 0) return false;
     const overwrites = ids.some((id) => byId.get(id)?.imagePath);
     if (overwrites && !(await confirm(t.regenerateConfirm))) return false;
-    generateImages.mutate({ storyboardIds: ids, confirmed: false });
+    await submitImages(ids);
     return true;
   };
   const runAudio = async (ids: string[]) => {
@@ -1298,9 +1391,9 @@ function EpisodeStoryboardTable({
     </colgroup>
   );
   const header = (
-    <thead className="sticky top-0 z-10 bg-panel text-fg-muted">
+    <thead className="sticky top-0 z-sticky bg-panel text-fg-muted">
       <tr className="border-b border-line">
-        <th className="px-2 py-2">
+        <th className="sticky left-0 z-content bg-panel px-2 py-2">
           <input
             type="checkbox"
             className="h-4 w-4 accent-accent"
@@ -1309,7 +1402,7 @@ function EpisodeStoryboardTable({
             aria-label={t.selectAllRows}
           />
         </th>
-        <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
+        <th className="sticky left-9 z-content truncate overflow-hidden whitespace-nowrap bg-panel px-2 py-2 font-medium">
           {t.storyboardPanel}
         </th>
         <th className="truncate overflow-hidden whitespace-nowrap px-2 py-2 font-medium">
@@ -1399,14 +1492,8 @@ function EpisodeStoryboardTable({
         onSelectImageUngenerated={() => replaceAll(imageUngenerated)}
         onSelectAudioUngenerated={() => replaceAll(audioUngenerated)}
         onClear={clear}
-        onGenerateImages={(batchSize) => runImages(selectedImageIds.slice(0, batchSize))}
+        onGenerateImages={() => runImages(selectedImageIds)}
         onGenerateAudio={(batchSize) => runAudio(selectedAudioIds.slice(0, batchSize))}
-      />
-      {/* 视觉一致性面板：逐行给出引用覆盖、闸门状态与陈旧原因。 */}
-      <VisualContinuityPanel
-        projectId={projectId}
-        kind="storyboard"
-        targetIds={rows.map((row) => row.id)}
       />
       <div className="min-h-0 flex-1 overflow-hidden border border-line bg-panel">
         <div className="h-full overflow-auto">
@@ -1446,6 +1533,11 @@ function EpisodeStoryboardTable({
                   active: isObjectPromptTaskActive(taskRows, "storyboard", row.id),
                   submitting: generatePrompt.isPending,
                 });
+                // 提示词生成失败的镜头：行内高亮并给「重试此镜」，不必去任务页找。
+                const promptFailure = latestObjectPromptFailure(taskRows, {
+                  kind: "storyboard",
+                  id: row.id,
+                });
                 const hasStrip =
                   imageCandidates.length > 0 ||
                   audioCandidates.length > 0 ||
@@ -1453,8 +1545,11 @@ function EpisodeStoryboardTable({
                 // 行与候选条分成两个 `tr`：候选条占满剩余列，整行不可选中。
                 return (
                   <Fragment key={row.id}>
-                    <tr className="align-top text-fg" data-focus-id={row.id}>
-                      <td className="px-2 py-2">
+                    <tr
+                      className={`align-top text-fg ${promptFailure ? "bg-status-danger-soft" : ""}`}
+                      data-focus-id={row.id}
+                    >
+                      <td className="sticky left-0 z-content bg-panel px-2 py-2">
                         <input
                           type="checkbox"
                           className="mt-1 h-4 w-4 accent-accent"
@@ -1463,11 +1558,11 @@ function EpisodeStoryboardTable({
                           aria-label={`${row.sceneNo}-${row.order + 1}`}
                         />
                       </td>
-                      <td className="px-2 py-2">
+                      <td className="sticky left-9 z-content bg-panel px-2 py-2">
                         {/* 分镜图缩略图按 `docs/design-rules/DESIGN.md` §7.3 的 F1 对比格来做：
                             密集表格用 72px 正方形视口（`w-[4.5rem]`）、`contain` 加黑边、
                             圆角 8px（`frame="compact"` 对应 `rounded-lg`）。整张表共用同一方形视口，
-                            不同画幅的缩略图才能左右对齐。 */}
+                            不同画幅的缩略图才能左右对齐；档位由 `productionSurface.tokens.test.ts` 锁定。 */}
                         <MediaPreview
                           projectId={projectId}
                           src={row.imagePath}
@@ -1507,9 +1602,11 @@ function EpisodeStoryboardTable({
                         {cameraMovementLabel(row.videoDesc?.cameraMovement, t)}
                       </td>
                       <td className="px-2 py-2 leading-5">
-                        <AssetMentionText
+                        <ClampedPrompt
                           text={row.visualPrompt || row.videoDesc?.characterAction || t.empty}
                           catalog={assetCatalog}
+                          expandLabel={t.expandNode}
+                          collapseLabel={t.collapseNode}
                         />
                       </td>
                       <td className="px-2 py-2 leading-5 text-fg-muted">
@@ -1520,16 +1617,18 @@ function EpisodeStoryboardTable({
                       </td>
                       <td className="px-2 py-2">
                         <StateChip state={row.generationState} />
-                        {latestObjectPromptFailure(taskRows, {
-                          kind: "storyboard",
-                          id: row.id,
-                        }) && (
-                          <p className="mt-1 text-11 text-status-danger-fg">
-                            {latestObjectPromptFailure(taskRows, {
-                              kind: "storyboard",
-                              id: row.id,
-                            })}
-                          </p>
+                        {promptFailure && (
+                          <div className="mt-1 space-y-1">
+                            <p className="text-11 text-status-danger-fg">{promptFailure}</p>
+                            <button
+                              type="button"
+                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-12"
+                              disabled={promptState.disabled}
+                              onClick={() => generatePrompt.mutate(row)}
+                            >
+                              {t.storyboardRetryShot}
+                            </button>
+                          </div>
                         )}
                       </td>
                       <td className="px-2 py-2">
@@ -1568,7 +1667,13 @@ function EpisodeStoryboardTable({
                               type="button"
                               className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-12"
                               disabled={audioState.disabled}
-                              title={row.subtitle?.trim() ? undefined : t.empty}
+                              title={
+                                audioState.disabled
+                                  ? row.subtitle?.trim()
+                                    ? t.generateAudioDisabledBusy
+                                    : t.generateAudioDisabledNoDialogue
+                                  : undefined
+                              }
                               onClick={() => runAudio([row.id])}
                             >
                               {audioState.busy && <Loader2 size={12} className="animate-spin" />}
@@ -1657,6 +1762,14 @@ function EpisodeStoryboardTable({
           </table>
         </div>
       </div>
+      {/* 视觉一致性诊断：逐行给出引用覆盖、闸门状态与陈旧原因。首屏是分镜表，诊断排在表后并默认折叠（F-048）。 */}
+      <CollapsibleDiagnostics label={t.productionContinuityDetails}>
+        <VisualContinuityPanel
+          projectId={projectId}
+          kind="storyboard"
+          targetIds={rows.map((row) => row.id)}
+        />
+      </CollapsibleDiagnostics>
       {preview && (
         <MediaLightbox
           projectId={projectId}
@@ -1775,6 +1888,7 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
 
   const { confirm, dialog } = useConfirm();
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
+  const [durationNotice, setDurationNotice] = useState<string | null>(null);
   const invalidate = invalidateQuery(queryClient, ["episode-tracks", projectId, episodeId]);
 
   // 声明式能力（负向提示、翻译、参考强度）与可用视频模型，供增强生成条使用。
@@ -1838,6 +1952,11 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
         summary.hasFailures
           ? summary.failures.map((failure) => failureMessage(failure, t)).join("\n")
           : null,
+      );
+      // 服务端把越界时长夹取到模型允许范围后随响应带回清单；这是提示而不是失败，单独显示。
+      const adjusted = durationAdjustmentCount(response);
+      setDurationNotice(
+        adjusted > 0 ? interpolateMessage(t.productionDurationAdjusted, { count: adjusted }) : null,
       );
       invalidateEpisodeTrackGeneration(queryClient, projectId, episodeId);
       // 服务端对未带确认的提交会逐轨回 `continuity_confirmation_required`；
@@ -2055,6 +2174,11 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
       {operationMessage && (
         <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-13 text-status-danger-fg">
           {operationMessage}
+        </div>
+      )}
+      {durationNotice && (
+        <div className="panel border border-status-warning-border bg-status-warning-soft p-3 text-13 text-status-warning-fg">
+          {durationNotice}
         </div>
       )}
       {/* 视觉一致性面板：逐轨给必需对象、实际载体（参考图或已校验关键帧）、降级与陈旧原因。 */}
@@ -2399,6 +2523,75 @@ function reviewAnnotationLabels(t: Dict) {
 }
 
 /**
+ * 默认收起的诊断区：标题行是一个展开按钮，展开后才挂载子内容（连续性面板此时才发起查询）。
+ *
+ * 用于把创作者读不懂的内部诊断排到主内容之后，首屏留给表格 / 卡片。
+ */
+function CollapsibleDiagnostics({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="shrink-0 border-t border-line pt-2" data-testid="collapsible-diagnostics">
+      <button
+        type="button"
+        className="btn-ghost text-12"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        {label}
+      </button>
+      {open && <div className="mt-2">{children}</div>}
+    </div>
+  );
+}
+
+/**
+ * 分镜表里的提示词单元：默认只显示 3 行（`line-clamp-3`），长文本给展开按钮，避免一行撑到数百像素。
+ *
+ * 阈值按字符数估算（列宽约 35 字 × 3 行），不测量 DOM，所以短文本不出现多余的按钮。
+ */
+function ClampedPrompt({
+  text,
+  catalog,
+  expandLabel,
+  collapseLabel,
+}: {
+  text: string;
+  catalog: AssetMentionCatalogItem[];
+  expandLabel: string;
+  collapseLabel: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > PROMPT_CLAMP_CHARS;
+  return (
+    <div>
+      <div className={open || !long ? "" : "line-clamp-3"}>
+        <AssetMentionText text={text} catalog={catalog} />
+      </div>
+      {long && (
+        <button
+          type="button"
+          className="btn-ghost mt-1 px-1 py-0.5 text-11"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? collapseLabel : expandLabel}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 超过这个字符数的提示词才折叠并给展开按钮。 */
+const PROMPT_CLAMP_CHARS = 100;
+
+/**
  * 默认收起的高级配置容器：操作行（提示词 / 生成 / 候选条）仍是卡片的主界面，
  * 导演类编辑器收在点一下才展开的区域里，不常驻占屏。
  *
@@ -2607,8 +2800,9 @@ function TrackSourceChips({
  * 分镜表的批量工具条。图片与配音是两个独立任务，各自有「选中未生成」快捷键与生成动作，
  * 两者的选中集合含义不共用。
  *
- * 生成按钮走批量展开：每点一次只提交一批，`onGenerateImages` / `onGenerateAudio` 返回 false
- * （用户取消了覆盖确认）时不推进进度，避免把没提交的数量记成已处理。
+ * 图片按钮「生成所选图片（N）」一次提交全部所选（服务端没有批量上限），文案固定、不随批次变化；
+ * 配音按钮仍走批量展开：每点一次只提交一批，`onGenerateAudio` 返回 false（用户取消了覆盖确认）时
+ * 不推进进度，避免把没提交的数量记成已处理。主按钮样式跟随最近一次「选中未生成」的类型。
  */
 function StoryboardBatchToolbar({
   selectedCount,
@@ -2634,20 +2828,15 @@ function StoryboardBatchToolbar({
   onSelectImageUngenerated: () => void;
   onSelectAudioUngenerated: () => void;
   onClear: () => void;
-  onGenerateImages: (batchSize: number) => Promise<boolean>;
+  onGenerateImages: () => Promise<boolean>;
   onGenerateAudio: (batchSize: number) => Promise<boolean>;
 }) {
   const { t } = useI18n();
-  const [imageAlreadyDone, setImageAlreadyDone] = useState(0);
   const [audioAlreadyDone, setAudioAlreadyDone] = useState(0);
-  const imageBatch = useBatchedExpand({
-    total: imageActionCount,
-    alreadyDone: imageAlreadyDone,
-    expandNext: async (batchSize) => {
-      const accepted = await onGenerateImages(batchSize);
-      if (accepted !== false) setImageAlreadyDone((done) => done + batchSize);
-    },
-  });
+  // 主按钮跟随用户刚选的类型；没选过快捷键时有可生成图片就以图片为主。
+  const [focusKind, setFocusKind] = useState<"image" | "audio" | null>(null);
+  const primaryKind: "image" | "audio" =
+    focusKind ?? (imageActionCount > 0 || audioActionCount === 0 ? "image" : "audio");
   const audioBatch = useBatchedExpand({
     total: audioActionCount,
     alreadyDone: audioAlreadyDone,
@@ -2676,7 +2865,10 @@ function StoryboardBatchToolbar({
         type="button"
         className="btn-ghost text-12"
         disabled={imageUngeneratedCount === 0}
-        onClick={onSelectImageUngenerated}
+        onClick={() => {
+          setFocusKind("image");
+          onSelectImageUngenerated();
+        }}
       >
         {t.selectUngeneratedImages}
         {imageUngeneratedCount > 0 ? ` (${imageUngeneratedCount})` : ""}
@@ -2685,7 +2877,10 @@ function StoryboardBatchToolbar({
         type="button"
         className="btn-ghost text-12"
         disabled={audioUngeneratedCount === 0}
-        onClick={onSelectAudioUngenerated}
+        onClick={() => {
+          setFocusKind("audio");
+          onSelectAudioUngenerated();
+        }}
       >
         {t.selectUngeneratedAudio}
         {audioUngeneratedCount > 0 ? ` (${audioUngeneratedCount})` : ""}
@@ -2694,7 +2889,10 @@ function StoryboardBatchToolbar({
         type="button"
         className="btn-ghost text-12"
         disabled={selectedCount === 0}
-        onClick={onClear}
+        onClick={() => {
+          setFocusKind(null);
+          onClear();
+        }}
       >
         {t.clearSelection}
       </button>
@@ -2703,16 +2901,16 @@ function StoryboardBatchToolbar({
       </span>
       <button
         type="button"
-        className="btn-ghost bg-surface text-12"
+        className={primaryKind === "image" ? "btn text-12" : "btn-ghost bg-surface text-12"}
         disabled={imageState.disabled}
-        onClick={() => void imageBatch.triggerNext()}
+        onClick={() => void onGenerateImages()}
       >
         {imageState.busy && <Loader2 size={12} className="animate-spin" />}
-        {imageBatch.hasMore ? t.workflowGuideBatchContinue : imageState.label}
+        {imageState.label}
       </button>
       <button
         type="button"
-        className="btn text-12"
+        className={primaryKind === "audio" ? "btn text-12" : "btn-ghost bg-surface text-12"}
         disabled={audioState.disabled}
         onClick={() => void audioBatch.triggerNext()}
       >

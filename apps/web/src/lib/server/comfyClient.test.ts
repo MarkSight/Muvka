@@ -284,6 +284,58 @@ describe("runComfyJob", () => {
     expect(submitted?.["5"]?.inputs.length).toBe(65);
   });
 
+  it("submits a different SaveVideo filename_prefix for every run of the same workflow", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    const imagePath = join(dir, "ref.png");
+    writeFileSync(imagePath, Buffer.from("png-bytes"));
+    const prefixes: unknown[] = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/upload/image")) return Response.json({ name: "ref.png" });
+        if (url.endsWith("/prompt")) {
+          const graph = JSON.parse(String(init?.body)).prompt as ComfyGraph;
+          prefixes.push(graph["110"]?.inputs.filename_prefix);
+          return Response.json({ prompt_id: "prompt-1" });
+        }
+        if (url.endsWith("/history/prompt-1")) {
+          return Response.json({
+            "prompt-1": {
+              status: { status_str: "success" },
+              outputs: {
+                "110": { videos: [{ filename: "out.mp4", subfolder: "", type: "output" }] },
+              },
+            },
+          });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+
+    try {
+      for (let run = 0; run < 2; run += 1) {
+        await runComfyJob(
+          "http://workflow.test",
+          JSON.stringify(videoGraph),
+          GenerationIntentSchema.parse({
+            modality: "video",
+            content: { text: "move" },
+            material: [{ role: "identity_ref", value: imagePath }],
+          }),
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    // 网关多后端共用输出目录时，同名文件会被互相覆盖，所以每次提交的前缀都不同。
+    expect(prefixes).toHaveLength(2);
+    expect(prefixes[0]).not.toBe(prefixes[1]);
+    for (const prefix of prefixes) expect(String(prefix)).toMatch(/^OUT_[A-Za-z0-9-]+$/);
+  });
+
   it("reports remote submission immediately after ComfyUI accepts the prompt", async () => {
     const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
     const imagePath = join(dir, "ref.png");

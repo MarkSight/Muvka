@@ -27,11 +27,13 @@
 import { useConfirm } from "@/components/ConfirmDialog";
 import { api, requestJson } from "@/lib/api";
 import { commerceText } from "@/lib/i18n/commerce";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import {
   CONNECTION_KINDS,
   type ConnectionInputAdvice,
   type ConnectionKind,
+  PROVIDER_CONCURRENCY_MAX,
   PersonalProviderDefinitionInputSchema,
   type TransportKind,
   buildPersonalProviderDefinition,
@@ -54,6 +56,7 @@ import {
   Type,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ComfyWorkflowImport } from "./ComfyWorkflowImport";
 import { ConnectionEndpointFields } from "./ConnectionEndpointFields";
 import { ConnectionModels } from "./ConnectionModels";
 import { PersonalConnectionModels } from "./PersonalConnectionModels";
@@ -67,8 +70,10 @@ import {
   connectionCountsByKind,
   emptyDraft,
   filterConnectionCards,
+  missingRequiredInputKeys,
   parseModelLines,
   personalDefinitionUpdate,
+  resolveSubmittedInputs,
   transportLabel,
   useConnectionsQuery,
 } from "./apiConnectionsModel";
@@ -652,6 +657,10 @@ function ConnectionCardRow({
               </p>
             )}
 
+            {card.configured &&
+              card.transport === "comfyui" &&
+              (kind === "image" || kind === "video") && <ComfyWorkflowImport kind={kind} />}
+
             {card.configured && (
               <section className="connection-models-section space-y-3 border-t border-line pt-5">
                 {/* 个人连接的面板自带「模型列表」标题，添加动作在右侧；内置连接的发现列表
@@ -666,6 +675,7 @@ function ConnectionCardRow({
                       supportedKinds={card.capabilities}
                       kind={kind}
                       autoFetchKey={autoFetchKey}
+                      visionByModel={card.visionByModel}
                     />
                   </>
                 )}
@@ -718,6 +728,13 @@ function ConnectionCardRow({
   );
 }
 
+/** 并发输入框文本 → 覆盖值：空串或非法值都视为「不覆盖」(null)，范围收敛到 1..上限。 */
+function parseConcurrency(text: string): number | null {
+  const value = Number.parseInt(text, 10);
+  if (!Number.isFinite(value) || value < 1) return null;
+  return Math.min(value, PROVIDER_CONCURRENCY_MAX);
+}
+
 /**
  * 管理面板里的 URL / 密钥编辑器。只渲染定义声明过的输入项，所以提交时不可能带上 API 会拒的 key。
  * 标了 `fixed` 的项（内置厂商的官方 baseUrl）归定义所有——既不渲染也不随提交发出，运行时从定义
@@ -757,6 +774,12 @@ function ConnectionCredentialsForm({
       editableInputs.map((input) => [input.key, card.inputValues[input.key] ?? ""]),
     );
   const [values, setValues] = useState<Record<string, string>>(savedValues);
+  // 并发覆盖：空串 = 沿用 provider 默认；只在用户改动后才随提交发出。
+  const [savedConcurrency, setSavedConcurrency] = useState(
+    card.concurrencyOverride === null ? "" : String(card.concurrencyOverride),
+  );
+  const [concurrency, setConcurrency] = useState(savedConcurrency);
+  const concurrencyDirty = concurrency !== savedConcurrency;
   const [endpoints, setEndpoints] = useState(card.endpoints);
   const [savedEndpoints, setSavedEndpoints] = useState(card.endpoints);
   const endpointsDirty =
@@ -765,6 +788,7 @@ function ConnectionCredentialsForm({
   const saved = savedValues();
   const dirty =
     endpointsDirty ||
+    concurrencyDirty ||
     editableInputs.some((input) => (values[input.key] ?? "") !== (saved[input.key] ?? ""));
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -787,17 +811,24 @@ function ConnectionCredentialsForm({
   }, [applyRef, editableInputs]);
 
   const save = useMutation({
-    mutationFn: (inputValues: Record<string, string>) => {
+    mutationFn: (variables: {
+      inputValues: Record<string, string>;
+      concurrency?: number | null;
+    }) => {
       const definitionUpdate = endpointsDirty
         ? personalDefinitionUpdate({ ...card, endpoints }, card.declaredModels)
         : null;
       if (endpointsDirty && !definitionUpdate) throw new Error("invalid_input");
       return api(`${apiBase}/${card.id}`, {
         method: "PUT",
-        json: { inputValues, ...definitionUpdate },
+        json: {
+          inputValues: variables.inputValues,
+          ...(variables.concurrency !== undefined ? { concurrency: variables.concurrency } : {}),
+          ...definitionUpdate,
+        },
       });
     },
-    onSuccess: (data) => {
+    onSuccess: (data, variables) => {
       // 用服务端返回的新掩码重置本地表单：否则刚输入的明文与新掩码恒不相等，
       // dirty 永远卡 true，把「测试连接」永久禁用（2026-09-26 全仓审查）；
       // 明文也不应滞留在组件 state 里。
@@ -805,6 +836,9 @@ function ConnectionCredentialsForm({
         data as { config?: { inputValues?: Record<string, string> } | null } | undefined
       )?.config?.inputValues;
       if (masked) setValues({ ...savedValues(), ...masked });
+      if (variables.concurrency !== undefined) {
+        setSavedConcurrency(variables.concurrency === null ? "" : String(variables.concurrency));
+      }
       setSavedEndpoints(endpoints);
       queryClient.invalidateQueries({ queryKey: ["connections-classified", "user"] });
       queryClient.invalidateQueries({ queryKey: ["me-catalog"] });
@@ -833,7 +867,13 @@ function ConnectionCredentialsForm({
               <input
                 className="input w-full"
                 type={input.type === "password" ? "password" : "text"}
-                placeholder={input.type === "password" ? t.connectionsSecretKeep : ""}
+                placeholder={
+                  input.type === "password"
+                    ? t.connectionsSecretKeep
+                    : input.key === "baseUrl"
+                      ? card.defaultBaseUrl
+                      : ""
+                }
                 value={values[input.key] ?? ""}
                 onChange={(event) =>
                   setValues((current) => ({ ...current, [input.key]: event.target.value }))
@@ -844,6 +884,36 @@ function ConnectionCredentialsForm({
           );
         })}
       </div>
+
+      <label className="block min-w-0 space-y-2">
+        <span className="text-12 font-medium text-fg-muted">{t.connectionsConcurrency}</span>
+        <input
+          className="input w-full"
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={PROVIDER_CONCURRENCY_MAX}
+          step={1}
+          placeholder={String(card.defaultConcurrency)}
+          value={concurrency}
+          onChange={(event) => setConcurrency(event.target.value)}
+        />
+      </label>
+      {/* 生效值放在 label 之外，避免污染输入框的可访问名称。 */}
+      <p className="-mt-2 text-12 text-fg-subtle">
+        {interpolateMessage(t.connectionsConcurrencyEffective, {
+          n: concurrencyDirty
+            ? (parseConcurrency(concurrency) ?? card.defaultConcurrency)
+            : card.effectiveConcurrency,
+          source: (
+            concurrencyDirty
+              ? parseConcurrency(concurrency) !== null
+              : card.concurrencySource === "personal"
+          )
+            ? t.connectionsConcurrencySourcePersonal
+            : t.connectionsConcurrencySourceDefault,
+        })}
+      </p>
 
       {card.origin === "personal" && (
         <ConnectionEndpointFields
@@ -863,11 +933,15 @@ function ConnectionCredentialsForm({
           className="btn"
           disabled={save.isPending}
           onClick={() =>
-            save.mutate(
-              Object.fromEntries(
-                editableInputs.map((input) => [input.key, values[input.key] ?? ""]),
+            save.mutate({
+              inputValues: resolveSubmittedInputs(
+                Object.fromEntries(
+                  editableInputs.map((input) => [input.key, values[input.key] ?? ""]),
+                ),
+                card.defaultBaseUrl,
               ),
-            )
+              ...(concurrencyDirty ? { concurrency: parseConcurrency(concurrency) } : {}),
+            })
           }
         >
           {save.isPending ? t.connectionsSaving : t.connectionsSave}
@@ -1144,13 +1218,15 @@ function AddConnectionDrawer({
                 if (draft.name.trim().length === 0) {
                   missing.push(t.connectionsDraftReason_name_required);
                 }
-                if (draft.baseUrl.trim().length === 0) {
+                // 必填与否取自输入声明，与服务端 assertRequiredInputs 同一口径。
+                const missingKeys = missingRequiredInputKeys(declaredInputs, {
+                  baseUrl: draft.baseUrl,
+                  apiKey: draft.apiKey,
+                });
+                if (missingKeys.includes("baseUrl")) {
                   missing.push(t.connectionsDraftReason_base_url_required);
                 }
-                if (
-                  !["comfyui", "generic_tts"].includes(draft.transport) &&
-                  draft.apiKey.trim().length === 0
-                ) {
+                if (missingKeys.includes("apiKey")) {
                   missing.push(t.connectionsDraftReason_api_key_required);
                 }
                 if (models.length === 0) {

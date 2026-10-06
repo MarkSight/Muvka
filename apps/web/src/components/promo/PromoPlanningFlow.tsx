@@ -56,24 +56,28 @@ interface WorkspaceResponse {
   } | null;
 }
 
-/** 三段创作文档；数组顺序即界面顺序，`titleKey` / `nextKey` 是标题与下一步提示的字典 key。 */
+/** 三段创作文档；数组顺序即界面顺序，`titleKey` / `eyebrowKey` / `nextKey` 是标题、眉题与下一步提示的字典 key。 */
 const kinds: Array<{
   kind: PlanningKind;
   titleKey: keyof Dict;
+  eyebrowKey: keyof Dict;
   nextKey: keyof Dict;
 }> = [
   {
     kind: "skeleton",
+    eyebrowKey: "promoPlanningEyebrowSkeleton",
     titleKey: "docGamePromoWorldBible",
     nextKey: "promoPlanningSkeletonNext",
   },
   {
     kind: "strategy",
+    eyebrowKey: "promoPlanningEyebrowStrategy",
     titleKey: "docGamePromoNarrativeStrategy",
     nextKey: "promoPlanningStrategyNext",
   },
   {
     kind: "clip_plan",
+    eyebrowKey: "promoPlanningEyebrowClipPlan",
     titleKey: "docGamePromoClipPlan",
     nextKey: "promoPlanningClipPlanNext",
   },
@@ -180,7 +184,7 @@ function PromoPlanningCard({
     <section className="panel result-surface space-y-3 p-4" data-state={state}>
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-12 uppercase tracking-wide text-fg-subtle">{spec.kind}</p>
+          <p className="text-12 uppercase tracking-wide text-fg-subtle">{t[spec.eyebrowKey]}</p>
           <h2 className="text-18 font-medium text-fg-heading">{t[spec.titleKey]}</h2>
           {state === "empty" && <p className="mt-1 text-12 text-fg-subtle">{t[spec.nextKey]}</p>}
         </div>

@@ -7,7 +7,7 @@
  * 本地端点（LM Studio / ComfyUI）共用本机算力，由进程级的 `LocalEndpointLease` 串行化。
  */
 import { type MarkArtLandDb, chapters, modelBindings, providerConfigs } from "@markartland/db";
-import type { ProviderDef } from "@markartland/shared";
+import { type ProviderDef, resolveEffectiveConcurrency } from "@markartland/shared";
 import type { PoolPolicy, TaskRow } from "@markartland/tasks";
 import { and, eq, isNull } from "drizzle-orm";
 import {
@@ -335,7 +335,8 @@ export function effectiveConcurrency(db: MarkArtLandDb, poolKey: string): number
     ? db.select().from(providerConfigs).where(eq(providerConfigs.id, configId)).get()
     : undefined;
   const def = connectionDefinitionForPool(db, providerId, cfg?.userId ?? null);
-  return cfg?.concurrency ?? def?.defaultConcurrency ?? 1;
+  // 与设置页共用同一个解析函数，界面显示的生效值就是这里的结果。
+  return resolveEffectiveConcurrency(cfg?.concurrency, def?.defaultConcurrency).value;
 }
 
 /** 生效速率，单位 请求/分钟；0 表示不限速。 */

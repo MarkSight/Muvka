@@ -149,8 +149,9 @@ export function SettingsModal({
       <dialog
         ref={dialogRef}
         // 设置工作台宽度上限 1040px；窄屏把导航横置，内容独立滚动。
-        // 这两个值与内容列的 `overflow-y-auto` 被 SettingsVisualContract.test.tsx 锁定。
-        className="panel relative z-10 flex h-[85dvh] w-[min(1040px,100vw-32px)] overflow-hidden shadow-modal max-md:h-[92dvh] max-md:flex-col"
+        // 高度只设上限（max-h），内容少的页签随内容收缩，不再一律撑满；内容列用 scrollbar-gutter 预留
+        // 滚动条槽位，切页签时宽度不因滚动条出现 / 消失而跳动。这些值被 SettingsVisualContract.test.tsx 锁定。
+        className="panel relative z-10 flex max-h-[85dvh] w-[min(1040px,100vw-32px)] overflow-hidden shadow-modal max-md:max-h-[92dvh] max-md:flex-col"
         aria-label={t.settings}
       >
         <nav className="w-[200px] shrink-0 space-y-1 border-r border-line bg-surface/50 p-4 max-md:flex max-md:w-full max-md:items-center max-md:gap-1 max-md:overflow-x-auto max-md:border-b max-md:border-r-0 max-md:p-2">
@@ -173,7 +174,7 @@ export function SettingsModal({
             </button>
           ))}
         </nav>
-        <div className="relative min-h-0 min-w-0 flex-1 overflow-y-auto p-7 max-sm:p-4">
+        <div className="relative min-h-0 min-w-0 flex-1 overflow-y-auto p-7 [scrollbar-gutter:stable] max-sm:p-4">
           <button
             type="button"
             className="absolute right-3 top-3 rounded-full p-1.5 text-fg-subtle hover:bg-hover hover:text-fg-heading"

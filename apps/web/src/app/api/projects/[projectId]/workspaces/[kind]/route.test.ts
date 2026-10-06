@@ -52,6 +52,28 @@ describe("project clip plan workspace route", () => {
     );
   });
 
+  it("reads and saves branch_graph through the same script workspace owner", async () => {
+    const getResponse = await GET(new Request("http://localhost"), {
+      params: Promise.resolve({ projectId: "p", kind: "branch_graph" }),
+    });
+    expect(getResponse.status).toBe(200);
+
+    const putResponse = await PUT(
+      new Request("http://localhost", {
+        method: "PUT",
+        body: JSON.stringify({ content: '{"nodes":[],"edges":[]}' }),
+        headers: { "Content-Type": "application/json" },
+      }),
+      { params: Promise.resolve({ projectId: "p", kind: "branch_graph" }) },
+    );
+    expect(putResponse.status).toBe(200);
+    expect(mocks.saveScriptWorkspace).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ kind: "branch_graph" }),
+    );
+  });
+
   it("keeps unknown workspace kinds rejected", async () => {
     const response = await GET(new Request("http://localhost"), {
       params: Promise.resolve({ projectId: "p", kind: "unknown" }),

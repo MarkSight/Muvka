@@ -419,7 +419,8 @@ export const BUILTIN_PROVIDERS = [
       },
       {
         kind: "image",
-        name: "ComfyUI Studio Qwen-Image (single reference)",
+        // 参考档位只锁身份，按文字改背景 / 动作不可靠，名称里直接标明以免误选。
+        name: "ComfyUI Studio Qwen-Image (single reference, identity lock only)",
         modelName: "comfyui-studio-image-ref1",
         modes: ["multi_reference"],
         maxReferenceImages: 1,
@@ -427,7 +428,7 @@ export const BUILTIN_PROVIDERS = [
       },
       {
         kind: "image",
-        name: "ComfyUI Studio Qwen-Image (dual reference)",
+        name: "ComfyUI Studio Qwen-Image (dual reference, identity lock only)",
         modelName: "comfyui-studio-image-ref2",
         modes: ["multi_reference"],
         maxReferenceImages: 2,

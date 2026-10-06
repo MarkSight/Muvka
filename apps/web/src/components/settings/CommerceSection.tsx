@@ -14,7 +14,7 @@
  *      `<数量>u` 直接显示，具体单位看价目表的 `unit` 列（文本模型是 `token`）；`plans[].priceCents`
  *      单位是分，展示时除以 100；`expiresAt` 是 epoch ms，null = 永不过期；
  *   3. 调账与对账都带 `requestId` / 稳定去重键，重复提交幂等，不会重复计费。
- * 渲染状态：账户区没有 loading 占位，未取到时按 0 积分 / free 兜底；配置区未就绪显示一个省略号；
+ * 渲染状态：账户区没有 loading 占位，未取到时按 0 积分 / free 兜底；价格与额度均为 0 的套餐卡显示「未开放」，账本无记录显示空态（数据未到时两者都不下结论）；配置区未就绪显示一个省略号；
  *   失败以行内红字呈现，不做整页错误态。
  * 响应式：套餐卡片固定三列，用户表 `w-full` 且没有横向滚动容器；无断点分支、无动画。
  */
@@ -123,15 +123,34 @@ export function AccountSection() {
         {commerceText(locale, "accountSection")}
       </h2>
       <div className="grid grid-cols-3 gap-2 text-12">
-        {(["plus", "pro", "ultra"] as const).map((tier) => (
-          <div key={tier} className="rounded-xl border border-line bg-panel p-2">
-            <p className="text-fg-muted">{tier.toUpperCase()}</p>
-            <p className="text-14 text-fg-heading">
-              ${(me.data?.config.plans[tier]?.priceCents ?? 0) / 100} /{" "}
-              {me.data?.config.plans[tier]?.credits ?? 0} {commerceText(locale, "planCredits")}
-            </p>
-          </div>
-        ))}
+        {(["plus", "pro", "ultra"] as const).map((tier) => {
+          const plan = me.data?.config.plans[tier];
+          // 价格与额度都是 0 的是占位套餐（配置未开放）：保留配置，只在展示上降级；
+          // 配置还没取到时不下结论，避免加载瞬间闪出「未开放」。
+          const unavailable = plan != null && plan.priceCents === 0 && plan.credits === 0;
+          return (
+            <div
+              key={tier}
+              className={
+                unavailable
+                  ? "rounded-xl border border-dashed border-line p-2"
+                  : "rounded-xl border border-line bg-panel p-2"
+              }
+            >
+              <p className={unavailable ? "text-fg-subtle" : "text-fg-muted"}>
+                {tier.toUpperCase()}
+              </p>
+              {unavailable ? (
+                <p className="text-13 text-fg-subtle">{commerceText(locale, "planUnavailable")}</p>
+              ) : (
+                <p className="text-14 text-fg-heading">
+                  ${(plan?.priceCents ?? 0) / 100} / {plan?.credits ?? 0}{" "}
+                  {commerceText(locale, "planCredits")}
+                </p>
+              )}
+            </div>
+          );
+        })}
       </div>
       <div className="rounded-xl border border-line bg-panel p-3 text-12">
         <p>
@@ -152,11 +171,12 @@ export function AccountSection() {
           </span>
         </p>
       </div>
-      <p className="text-12 text-status-warning-fg">
-        {commerceText(locale, "paymentReservedNote")}
-      </p>
+      <p className="text-12 text-fg-subtle">{commerceText(locale, "paymentReservedNote")}</p>
       <div className="space-y-1">
         <p className="text-12 font-medium text-fg-muted">{commerceText(locale, "ledgerTitle")}</p>
+        {me.data && me.data.ledger.length === 0 && (
+          <p className="text-12 text-fg-subtle">{commerceText(locale, "ledgerEmpty")}</p>
+        )}
         {(me.data?.ledger ?? []).map((row) => {
           // 预占行带被计费的模型与配置版本，结算行带实际用量——两者合起来能解释钱的来去，
           // 又不暴露任何凭证（D-007 / D-009）。

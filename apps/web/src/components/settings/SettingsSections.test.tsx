@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
   queryState: { data: undefined as unknown },
+  commerceData: undefined as unknown,
   setMode: vi.fn(),
 }));
 
@@ -30,7 +31,12 @@ vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
   // 按 query key 分发数据：只有 `me` 查询拿到用户行，其余查询都当没数据。
   useQuery: (options: Record<string, unknown> & { queryKey: unknown[] }) => ({
-    data: options.queryKey[0] === "me" ? mocks.queryState.data : undefined,
+    data:
+      options.queryKey[0] === "me"
+        ? mocks.queryState.data
+        : options.queryKey[0] === "me-commerce"
+          ? mocks.commerceData
+          : undefined,
     isLoading: false,
     isError: false,
     ...options,
@@ -45,6 +51,7 @@ vi.mock("@/lib/i18n/provider", () => ({
   useI18n: () => ({ t: DICTIONARIES.zh, locale: "zh", setLocale: vi.fn() }),
 }));
 
+import { AccountSection } from "./CommerceSection";
 import { GeneralSection } from "./GeneralSection";
 import { SettingsModal } from "./SettingsModal";
 
@@ -58,6 +65,7 @@ function renderSettings(role: "user" | "admin"): string {
 
 beforeEach(() => {
   mocks.queryState.data = undefined;
+  mocks.commerceData = undefined;
   mocks.setMode.mockClear();
 });
 
@@ -134,5 +142,54 @@ describe("settings section gating and commerce i18n (D-003)", () => {
 
     fireEvent.click(system);
     expect(mocks.setMode).toHaveBeenCalledWith("system");
+  });
+});
+
+describe("Account & Plan placeholders (E2E F-037)", () => {
+  const plan = (priceCents: number, credits: number) => ({ priceCents, credits });
+  function seed(ledger: unknown[], plus = plan(0, 0)) {
+    mocks.commerceData = {
+      account: { balance: 0, tier: "free", expiresAt: null },
+      config: {
+        version: 1,
+        plans: { free: plan(0, 0), plus, pro: plan(2000, 5000), ultra: plan(0, 0) },
+        tariffs: [],
+      },
+      ledger,
+    };
+  }
+
+  it("shows 未开放 on zero-price zero-credit plan cards and keeps real plans intact", () => {
+    seed([]);
+    render(<AccountSection />);
+    // plus 与 ultra 都是 0/0 占位。
+    expect(screen.getAllByText(COMMERCE_STRINGS.planUnavailable.zh)).toHaveLength(2);
+    // 有价格的套餐照常显示价格与额度。
+    expect(screen.getByText(/\$20 \/ 5000/)).toBeInTheDocument();
+    expect(screen.queryByText(/\$0 \/ 0/)).toBeNull();
+  });
+
+  it("does not mark a plan unavailable when it has a price or credits", () => {
+    seed([], plan(0, 100));
+    render(<AccountSection />);
+    expect(screen.getAllByText(COMMERCE_STRINGS.planUnavailable.zh)).toHaveLength(1);
+  });
+
+  it("shows an empty state when the ledger has no rows, but not before data arrives", () => {
+    seed([]);
+    const { unmount } = render(<AccountSection />);
+    expect(screen.getByText(COMMERCE_STRINGS.ledgerEmpty.zh)).toBeInTheDocument();
+    unmount();
+    mocks.commerceData = undefined;
+    render(<AccountSection />);
+    expect(screen.queryByText(COMMERCE_STRINGS.ledgerEmpty.zh)).toBeNull();
+  });
+
+  it("renders the admin-only grant note in a neutral tone, not a warning", () => {
+    seed([]);
+    render(<AccountSection />);
+    const note = screen.getByText(COMMERCE_STRINGS.paymentReservedNote.zh);
+    expect(note.className).not.toContain("status-warning");
+    expect(note.className).toContain("text-fg-subtle");
   });
 });

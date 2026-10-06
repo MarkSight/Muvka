@@ -608,8 +608,10 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     );
     const alert = screen.getByRole("alert");
     expect(alert.getAttribute("data-blocked-code")).toBe("reference_capacity_insufficient");
+    // 摘要里是人话；原始 code 与服务端 detail 在「高级」折叠区
     expect(alert.textContent).toContain(code("reference_capacity_insufficient"));
-    expect(alert.textContent).toContain("does not fit reference mode");
+    const detail = document.querySelector("details[data-advanced='true'] [data-blocked-detail]");
+    expect(detail?.textContent).toContain("does not fit reference mode");
   });
 
   // ── 动作：保持是默认，替换属危险操作并需二次确认 ────────────────────────
@@ -827,6 +829,170 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     expect(card.querySelector("ul.flex-wrap")).not.toBeNull();
     expect(card.querySelectorAll("[class*='break-all']").length).toBeGreaterThan(0);
     expect(section.querySelector("[class*='flex-wrap']")).not.toBeNull();
+  });
+
+  // ── T-E05-F02-027：默认人话摘要，诊断收进「高级」 ─────────────────────────
+
+  /** 去掉所有 <details>（含「高级」折叠区）后剩下的默认可见文本。 */
+  function visibleTextOutsideDetails(container: HTMLElement): string {
+    const clone = container.cloneNode(true) as HTMLElement;
+    for (const node of clone.querySelectorAll("details")) node.remove();
+    return clone.textContent ?? "";
+  }
+
+  it("默认不渲染原始诊断码与 id：它们只在「高级」折叠区里", () => {
+    const { container } = render(
+      <VisualContinuityItemCard
+        item={view({
+          blocked: {
+            code: "reference_capacity_insufficient",
+            detail: "reference_capacity_insufficient: required closure does not fit",
+          },
+        })}
+        actions={actions()}
+      />,
+    );
+    const visible = visibleTextOutsideDetails(container);
+    for (const raw of [
+      "sent_carrier_missing",
+      "unverifiable_legacy",
+      "visual_gate_stale",
+      "no_visual_evidence",
+      "reference_capacity_insufficient",
+      "candidate-selected",
+      "candidate-failed",
+      "mat_lin",
+      "does not fit",
+    ]) {
+      expect(visible).not.toContain(raw);
+    }
+    const advanced = container.querySelector("details[data-advanced='true']");
+    expect(advanced).not.toBeNull();
+    expect(advanced?.hasAttribute("open")).toBe(false);
+    expect(advanced?.textContent).toContain("candidate-selected");
+    expect(advanced?.textContent).toContain("does not fit");
+    const badge = container.querySelector("[data-summary-badge]");
+    expect(badge?.getAttribute("data-summary-badge")).toBe("blocked");
+    expect(badge?.textContent?.trim()).not.toBe("");
+  });
+
+  it("新建对象显示「待验证」与下一步，不出现 legacy 说明和修复入口", () => {
+    const { container } = render(
+      <VisualContinuityItemCard
+        item={view({
+          candidates: [],
+          effectiveCandidateId: null,
+          legacy: false,
+          pendingEvidence: true,
+          repair: { available: false, kind: null },
+          carriers: [],
+          stale: null,
+          gateStatus: "none",
+          blocked: null,
+          codes: ["pending_evidence"],
+        })}
+        actions={actions()}
+      />,
+    );
+    const badge = container.querySelector("[data-summary-badge]");
+    expect(badge?.getAttribute("data-summary-badge")).toBe("pending");
+    expect(badge?.textContent).toContain(DICTIONARIES.en.visualContinuitySummaryPending);
+    expect(container.querySelector("[data-next-step='true']")?.textContent).toContain(
+      DICTIONARIES.en.visualContinuityNextPending,
+    );
+    expect(container.querySelector("[data-legacy-note='true']")).toBeNull();
+    expect(screen.queryByRole("button", { name: label("repairLegacy") })).toBeNull();
+    expect(visibleTextOutsideDetails(container)).not.toContain("pending_evidence");
+  });
+
+  it("最新结果覆盖旧失败：成功后不再有阻断提示，旧失败只出现在「高级」的历史里", () => {
+    const { container } = render(
+      <VisualContinuityItemCard
+        item={view({
+          blocked: null,
+          blockedHistory: {
+            code: "prompt_invalid_asset_aspect",
+            detail: "prompt_invalid_asset_aspect: stale aspect words",
+          },
+          stale: null,
+          candidates: [],
+          effectiveCandidateId: null,
+          pendingEvidence: true,
+          legacy: false,
+          repair: { available: false, kind: null },
+          gateStatus: "none",
+          codes: ["pending_evidence"],
+        })}
+        actions={actions()}
+      />,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      container.querySelector("[data-summary-badge]")?.getAttribute("data-summary-badge"),
+    ).not.toBe("blocked");
+    expect(visibleTextOutsideDetails(container)).not.toContain("prompt_invalid_asset_aspect");
+    const history = container.querySelector("details[data-advanced='true'] [data-history='true']");
+    expect(history?.textContent).toContain("prompt_invalid_asset_aspect");
+    expect(history?.textContent).toContain(DICTIONARIES.en.visualContinuityHistory);
+  });
+
+  it("缺视觉模型导致门禁 unavailable 时提示去设置里配置带视觉能力的文本模型", () => {
+    const { container } = render(
+      <VisualContinuityItemCard
+        item={view({
+          gateStatus: "unavailable",
+          stale: null,
+          blocked: null,
+          candidates: SERVICE_VIEW.candidates.slice(0, 1).map((entry) => ({
+            ...entry,
+            selected: true,
+            selection: "already_selected" as const,
+            stale: false,
+            gateStatus: "unavailable" as const,
+          })),
+          codes: ["visual_gate_confirmation_required", "visual_gate_unavailable"],
+        })}
+        actions={actions()}
+      />,
+    );
+    const hint = container.querySelector("[data-vision-hint='true']");
+    expect(hint?.textContent).toContain(DICTIONARIES.en.visualContinuityVisionHint);
+    expect(visibleTextOutsideDetails(container)).not.toContain("visual_gate_unavailable");
+  });
+
+  it("候选还没被采用时摘要给出「采用候选」按钮，并走既有选择动作", async () => {
+    const selectCandidate = vi.fn(async () => ({ ok: true as const }));
+    const base = SERVICE_VIEW.candidates[0] as VisualContinuityItemView["candidates"][number];
+    const adoptable = {
+      ...base,
+      candidateId: "candidate-adopt",
+      selected: false,
+      selection: "allowed" as const,
+      stale: false,
+      gateStatus: "pass" as const,
+      codes: [],
+    };
+    const { container } = render(
+      <VisualContinuityItemCard
+        item={view({
+          candidates: [adoptable],
+          effectiveCandidateId: "candidate-adopt",
+          gateStatus: "pass",
+          stale: null,
+          blocked: null,
+          legacy: false,
+          pendingEvidence: false,
+          codes: [],
+        })}
+        actions={actions({ selectCandidate })}
+      />,
+    );
+    expect(
+      container.querySelector("[data-summary-badge]")?.getAttribute("data-summary-badge"),
+    ).toBe("adopt");
+    fireEvent.click(screen.getByRole("button", { name: DICTIONARIES.en.visualContinuityAdopt }));
+    await Promise.resolve();
+    expect(selectCandidate).toHaveBeenCalledWith("candidate-adopt", { confirmed: false });
   });
 
   it("加载与不可用分支使用既有 task feedback 原语文案", () => {

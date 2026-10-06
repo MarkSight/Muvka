@@ -54,16 +54,16 @@ describe("novel events sheet i18n", () => {
     expect(eventsSheet).not.toContain('"Value"');
   });
 
-  it("renders chapter and in-chapter event positions as separate ordered columns", () => {
+  it("renders chapter position in the group header and in-chapter event position as its own column", () => {
     const source = readFileSync(
       fileURLToPath(new URL("./novel/page.tsx", import.meta.url)),
       "utf8",
     );
     const eventsSheet = functionSlice(source, "function EventsSheet");
 
-    expect(eventsSheet).toContain("t.chapters");
+    // 章节序号改在按章分组的标题里显示（T-E03-F02-017），章内事件序号仍是独立的 `t.events` 列。
     expect(eventsSheet).toContain("t.events");
-    expect(eventsSheet).toContain("event.chapterIndex + 1");
+    expect(eventsSheet).toContain("head.chapterIndex + 1");
     expect(eventsSheet).toContain("event.eventIndex + 1");
     expect(eventsSheet).not.toContain("{i + 1}");
   });

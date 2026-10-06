@@ -50,3 +50,63 @@ export function splitEpisodeAssetIds(
     },
   };
 }
+
+/** 跨类别选择只需要的资产字段：类型与「有没有产物」的两个路径。 */
+export interface UngeneratedCandidate {
+  id: string;
+  type: string;
+  generatedImagePath: string | null;
+  filePath: string | null;
+}
+
+/** 未生成判定：既没有生成图也没有结果文件，两个字段都为 `null` 才算。 */
+export function isUngeneratedAsset(
+  asset: Pick<UngeneratedCandidate, "generatedImagePath" | "filePath">,
+) {
+  return asset.generatedImagePath == null && asset.filePath == null;
+}
+
+/**
+ * 跨类别「选择全部未生成」的候选 id：只看 `types` 里的类别（标签条当前可见的类别），
+ * 已有活动生成任务的资产（`isBusy`）不选，避免重复派发。顺序保持传入顺序。
+ */
+export function selectableUngeneratedIds(
+  assets: readonly UngeneratedCandidate[],
+  isBusy: (assetId: string) => boolean,
+  types: readonly string[],
+): string[] {
+  return assets
+    .filter((asset) => types.includes(asset.type) && isUngeneratedAsset(asset) && !isBusy(asset.id))
+    .map((asset) => asset.id);
+}
+
+/** 每个可见类别里可选的未生成数量，标签条据此显示数量徽标；没有未生成的类别也给 0。 */
+export function ungeneratedCountsByType(
+  assets: readonly UngeneratedCandidate[],
+  isBusy: (assetId: string) => boolean,
+  types: readonly string[],
+): Record<string, number> {
+  const counts: Record<string, number> = Object.fromEntries(types.map((type) => [type, 0]));
+  for (const asset of assets) {
+    if (types.includes(asset.type) && isUngeneratedAsset(asset) && !isBusy(asset.id)) {
+      counts[asset.type] = (counts[asset.type] ?? 0) + 1;
+    }
+  }
+  return counts;
+}
+
+/** 「选择全部未生成」不可用的原因：全部类别都已生成，或剩下的未生成资产都已有任务在跑。 */
+export type SelectAllDisabledReason = "none_ungenerated" | "all_busy";
+
+/** 可用时返回 null；不可用时说明原因，让界面不再沉默禁用。 */
+export function selectAllUngeneratedDisabledReason(
+  assets: readonly UngeneratedCandidate[],
+  isBusy: (assetId: string) => boolean,
+  types: readonly string[],
+): SelectAllDisabledReason | null {
+  if (selectableUngeneratedIds(assets, isBusy, types).length > 0) return null;
+  const anyUngenerated = assets.some(
+    (asset) => types.includes(asset.type) && isUngeneratedAsset(asset),
+  );
+  return anyUngenerated ? "all_busy" : "none_ungenerated";
+}

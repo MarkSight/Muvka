@@ -22,13 +22,21 @@ import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Box, Check } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ModelVisionBadge } from "./PersonalConnectionModels";
 import { modelDisplayName } from "./modelDisplay";
 
 const KINDS = ["text", "image", "video", "tts"] as const;
 type Kind = (typeof KINDS)[number];
 
 interface ModelsResponse {
-  models: { modelName: string; name: string; source: string }[];
+  models: { modelName: string; name: string; source: string; status?: string }[];
+}
+
+/** 网关通告为不可用的模型状态；其余状态（含缺省）都当可用，不凭空猜测。 */
+const UNAVAILABLE_MODEL_STATUSES = new Set(["unreachable", "unavailable"]);
+
+function isModelUnavailable(status: string | undefined): boolean {
+  return status !== undefined && UNAVAILABLE_MODEL_STATUSES.has(status.toLowerCase());
 }
 
 interface CatalogModel {
@@ -57,6 +65,7 @@ export function ConnectionModels({
   supportedKinds,
   kind,
   autoFetchKey = 0,
+  visionByModel = {},
 }: {
   providerId: string;
   supportedKinds: string[];
@@ -64,6 +73,8 @@ export function ConnectionModels({
   kind: Kind;
   /** 加一即可不带手动点击地重新向服务端拉取清单。 */
   autoFetchKey?: number;
+  /** 文本模型的视觉能力（modelName → supportsVision，未声明为 undefined）；只在 text 类别使用。 */
+  visionByModel?: Record<string, boolean | undefined>;
 }) {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
@@ -92,6 +103,11 @@ export function ConnectionModels({
     if (models.data) setLastGood({ kind, models: models.data });
   }, [models.data, kind]);
   const visibleModels = models.data ?? (lastGood?.kind === kind ? lastGood.models : undefined);
+  // 不可用模型沉到列表末尾（稳定排序，其余保持网关给的顺序），且不允许设为默认。
+  const listedModels = [...(visibleModels?.models ?? [])].sort(
+    (left, right) =>
+      Number(isModelUnavailable(left.status)) - Number(isModelUnavailable(right.status)),
+  );
 
   const catalog = useQuery({
     queryKey: ["me-catalog"],
@@ -129,7 +145,8 @@ export function ConnectionModels({
       {/* 不设加载占位：保存连接 旁边的 拉取模型 按钮已经在转圈，这里再放一个「…」
           会被读成坏掉的行。界面上留的是上一次成功的清单（或空的 chip 行）。 */}
       <ul className="connection-model-list space-y-2">
-        {(visibleModels?.models ?? []).map((model) => {
+        {listedModels.map((model) => {
+          const unavailable = isModelUnavailable(model.status);
           const price = catalog.data?.models.find(
             (c) =>
               c.providerId === providerId &&
@@ -152,8 +169,16 @@ export function ConnectionModels({
                 <Box size={16} />
               </span>
               <div className="min-w-0 flex-1">
-                <span className="block break-words text-13 font-medium text-fg">
-                  {modelDisplayName(model.modelName, model.name, t)}
+                <span className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="break-words text-13 font-medium text-fg">
+                    {modelDisplayName(model.modelName, model.name, t)}
+                  </span>
+                  {kind === "text" && <ModelVisionBadge support={visionByModel[model.modelName]} />}
+                  {unavailable && (
+                    <span className="chip shrink-0 border border-status-warning-border bg-status-warning-soft text-status-warning-fg">
+                      {t.connectionsModelUnavailable}
+                    </span>
+                  )}
                 </span>
                 {price?.creditsPerUnit != null ? (
                   <span className="mt-1 block text-12 text-fg-muted">
@@ -169,7 +194,7 @@ export function ConnectionModels({
               <button
                 type="button"
                 className={`btn-ghost btn-sm shrink-0 ${isDefault ? "text-accent-fg" : ""}`}
-                disabled={setDefault.isPending || isDefault}
+                disabled={setDefault.isPending || isDefault || unavailable}
                 onClick={() => setDefault.mutate({ providerId, modelName: model.modelName })}
               >
                 {isDefault && <Check size={14} aria-hidden="true" />}
@@ -178,7 +203,7 @@ export function ConnectionModels({
             </li>
           );
         })}
-        {(visibleModels?.models ?? []).length === 0 && !models.isError && (
+        {listedModels.length === 0 && !models.isError && (
           <li className="rounded-lg border border-dashed border-line py-5 text-center text-13 text-fg-subtle">
             {commerceText(locale, "unpriced")}
           </li>

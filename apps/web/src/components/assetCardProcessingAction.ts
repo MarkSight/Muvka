@@ -44,3 +44,18 @@ export async function runAssetCardProcessing(
     json: { assetIds: [assetId], promptMode: input.promptMode },
   });
 }
+
+/**
+ * 资产卡失败块的取值：失败态且没有任务在跑才显示；原因去掉首尾空白，空串当作没有原因。
+ *
+ * 失败态以 `generationState === "failed"` 为准；`errorReason` 可能在状态回到别的值后残留，
+ * 此时不显示（避免旧失败压住新一轮生成）。返回 null 表示不显示失败块。
+ */
+export function assetFailureView(
+  asset: { generationState?: string; errorReason?: string | null },
+  active: boolean,
+): { reason: string | null } | null {
+  if (active || asset.generationState !== "failed") return null;
+  const reason = asset.errorReason?.trim();
+  return { reason: reason ? reason : null };
+}

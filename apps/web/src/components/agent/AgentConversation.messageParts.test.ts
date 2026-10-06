@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
 import { describe, expect, it } from "vitest";
-import { toUIMessages } from "./AgentConversation";
+import { recallNoticeFromData, resolveAgentTextModel, toUIMessages } from "./AgentConversation";
 
 describe("AgentConversation approval message parts", () => {
   it("restores approval transcript parts as data-approval UI parts", () => {
@@ -509,6 +509,102 @@ describe("AgentConversation user question selected feedback (E2)", () => {
   it("keeps selected choice copy available in English Chinese and Japanese", () => {
     for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
       expect(dict.selectedChoice).toBeTruthy();
+    }
+  });
+});
+
+describe("AgentConversation default model, collapsed metrics and recall failure", () => {
+  const source = readFileSync(
+    fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+    "utf8",
+  );
+  const providers = [
+    { id: "p1", models: [{ kind: "text", modelName: "m1" }] },
+    { id: "p2", models: [{ kind: "image", modelName: "img" }] },
+  ];
+  const configs = [
+    { providerId: "p1", enabled: true },
+    { providerId: "p2", enabled: true },
+  ];
+
+  it("picks the stored model first, then the explicit default, then the first enabled text model", () => {
+    expect(
+      resolveAgentTextModel({
+        stored: "px::mx",
+        explicitDefault: { providerId: "pd", modelName: "md" },
+        providers,
+        configs,
+      }),
+    ).toBe("px::mx");
+    expect(
+      resolveAgentTextModel({
+        stored: "",
+        explicitDefault: { providerId: "pd", modelName: "md" },
+        providers,
+        configs,
+      }),
+    ).toBe("pd::md");
+    expect(resolveAgentTextModel({ stored: "", explicitDefault: null, providers, configs })).toBe(
+      "p1::m1",
+    );
+  });
+
+  it("returns an empty model when nothing is configured so the composer can ask for one", () => {
+    expect(
+      resolveAgentTextModel({ stored: "", explicitDefault: null, providers: [], configs: [] }),
+    ).toBe("");
+    expect(
+      resolveAgentTextModel({
+        stored: "",
+        explicitDefault: null,
+        providers,
+        configs: [{ providerId: "p1", enabled: false }],
+      }),
+    ).toBe("");
+  });
+
+  it("disables send and explains why when no model can be resolved", () => {
+    expect(source).toContain("t.agentModelRequired");
+    expect(source).toContain("modelMissing");
+    expect(source).toContain('labelKey: "agentEffortProviderDefault"');
+  });
+
+  it("keeps the four usage metrics collapsed behind a details toggle by default", () => {
+    expect(source).toContain("data-usage-details-toggle");
+    expect(source).toContain("useState(false)");
+    expect(source).toContain("t.agentUsageDetails");
+    expect(source).toContain("usageOpen &&");
+  });
+
+  it("surfaces a failed recall as a visible notice, and fatal recall errors as readable text", () => {
+    expect(recallNoticeFromData({ status: "failed", code: "db_error", degraded: true })).toEqual({
+      code: "db_error",
+      degraded: true,
+    });
+    expect(recallNoticeFromData({ status: "failed", code: "not_found" })).toEqual({
+      code: "not_found",
+      degraded: false,
+    });
+    expect(recallNoticeFromData({ status: "ready" })).toBeNull();
+    expect(recallNoticeFromData(null)).toBeNull();
+    expect(source).toContain('dataPart.type === "data-agent_recall"');
+    expect(source).toContain("t.agentRecallFailedNotice");
+    expect(source).toContain("t.agentRecallFailedError");
+  });
+
+  it("does not show a recall notice for degraded not_found (expected on a new session's first turn)", () => {
+    expect(
+      recallNoticeFromData({ status: "failed", code: "not_found", degraded: true }),
+    ).toBeNull();
+  });
+
+  it("has the new i18n keys in all three locales", () => {
+    for (const dict of [DICTIONARIES.en, DICTIONARIES.zh, DICTIONARIES.ja]) {
+      expect(dict.agentEffortProviderDefault).toBeTruthy();
+      expect(dict.agentUsageDetails).toBeTruthy();
+      expect(dict.agentModelRequired).toBeTruthy();
+      expect(dict.agentRecallFailedNotice).toBeTruthy();
+      expect(dict.agentRecallFailedError).toContain("{code}");
     }
   });
 });

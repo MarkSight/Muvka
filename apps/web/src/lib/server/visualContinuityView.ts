@@ -41,7 +41,7 @@ import {
   type MaterialSemanticRole,
   type SnapshotContinuity,
 } from "@markartland/shared";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { planAssetGeneration } from "./assetGenerationPolicy";
 import { compileContinuityMaterials } from "./continuityMaterialCompiler";
 import {
@@ -58,7 +58,8 @@ import {
 } from "./mediaCandidates";
 
 /**
- * 所有生成入口共享的七个稳定设计码，取自设计文档「失败语义」表与 D-017（页面 / Agent / 批量同码同据）。
+ * 所有生成入口共享的稳定设计码，取自设计文档「失败语义」表与 D-017（页面 / Agent / 批量同码同据）。
+ * 前七个是准入判定码；`pending_evidence` 只出现在读模型里（新建对象待验证），准入从不以它阻断或要求确认。
  * 路由、Agent 与批处理返回同一批码；界面按 `visualContinuityCode_<code>` 查本地化文案，缺 key 时
  * 原样显示码本身。
  */
@@ -70,6 +71,11 @@ export const VISUAL_CONTINUITY_DESIGN_CODES = [
   "visual_gate_confirmation_required",
   "candidate_visual_mismatch",
   "unverifiable_legacy",
+  /**
+   * 当前策略下新建、但还没有产出视觉证据的对象：不是旧数据、不要求确认、不阻断生成；
+   * 界面引导用户生成或采用候选。与 `unverifiable_legacy` 互斥。
+   */
+  "pending_evidence",
 ] as const;
 /** 设计码；取值域即上方数组，与 `VisualContinuityReadCode` 一起构成 `VisualContinuityCode`。 */
 export type VisualContinuityDesignCode = (typeof VISUAL_CONTINUITY_DESIGN_CODES)[number];
@@ -235,6 +241,8 @@ export interface VisualContinuityItemFacts {
   candidates: VisualContinuityCandidateFact[];
   /** 该目标上一次尝试被服务端拒绝的稳定 code（容量、缺引用、需确认等）；没有则为 null。 */
   blocked: { code: string; detail: string } | null;
+  /** 被之后成功结果取代的最近一次失败；缺省等同 null。 */
+  blockedHistory?: { code: string; detail: string } | null;
 }
 
 /** 一个材料最终怎么被带到 provider：载体种类 + 实际发送的引用 + 降级 / 新增标记。 */
@@ -298,11 +306,18 @@ export interface VisualContinuityItemView {
   uncheckedRequiredSubjectIds: string[];
   /** 生效候选的失效事实；没做比较时为 null。 */
   stale: VisualContinuityStaleFact | null;
-  /** 旧数据：gate 标 legacy 或快照读不出且不可比。 */
+  /**
+   * 旧数据：gate 标 legacy、快照读不出且不可比，或资产的 visualSpec 不是当前版本。
+   * 没有候选的新建对象不是旧数据，见 `pendingEvidence`。
+   */
   legacy: boolean;
+  /** 当前策略下新建、还没有任何候选证据：待验证，既不要求确认也不提供 legacy 修复入口。 */
+  pendingEvidence: boolean;
   /** 修复入口：`available` 时界面给显式 backfill，而不是当通过。 */
   repair: { available: boolean; kind: "legacy_backfill" | null };
   blocked: { code: string; detail: string } | null;
+  /** 已被之后一次成功结果取代的最近一次失败；界面折叠为「历史」，不再当作当前阻断。 */
+  blockedHistory: { code: string; detail: string } | null;
   /** 去重后的全部 code，界面按顺序展示。 */
   codes: VisualContinuityCode[];
   /** 闭包编译失败时 owner 给的 code；闭包可用时为 null。 */
@@ -466,12 +481,17 @@ export function projectVisualContinuityItem(
 
   const stale = effective?.stale ?? null;
   // 三种情况都按旧数据处理：没有候选、gate 自己标了 legacy、快照读不出且失效比较不可信。
+  // 没有候选时要看闭包：当前策略下建出来的对象（闭包可算）只是还没有证据，属待验证；
+  // 只有 visualSpec 缺失 / 版本不受支持（`visual_spec_unavailable`）这类证明它早于当前策略的才是 legacy；
+  // 因别的原因（缺图、类型不支持）算不出闭包的对象既不冒充旧数据也不冒充待验证，由闭包码说明。
   const legacy =
     effective === null
-      ? true
+      ? facts.closure.status === "unavailable" && facts.closure.code === "visual_spec_unavailable"
       : effective.gate.status === "legacy_unverifiable" ||
         (effective.sent === null && stale?.status === "unverifiable");
+  const pendingEvidence = effective === null && facts.closure.status === "available";
   if (legacy) codes.push("unverifiable_legacy");
+  if (pendingEvidence) codes.push("pending_evidence");
   // 材料失效也共用这条码：对界面都是「证据不再对得上」。
   if (stale?.status === "stale") codes.push("visual_gate_stale");
   if (facts.closure.status === "unavailable") {
@@ -515,8 +535,10 @@ export function projectVisualContinuityItem(
     uncheckedRequiredSubjectIds: [...new Set(uncheckedRequiredSubjectIds)],
     stale,
     legacy,
+    pendingEvidence,
     repair: { available: legacy, kind: legacy ? "legacy_backfill" : null },
     blocked: facts.blocked,
+    blockedHistory: facts.blockedHistory ?? null,
     codes: uniqueCodes,
     closureCode: facts.closure.status === "unavailable" ? facts.closure.code : null,
     regeneration: stale?.frontier ?? [],
@@ -594,10 +616,14 @@ function staleFacts(
 }
 
 /**
- * 找该目标最近一次失败的生成任务，取 `failureReason` 里 `:` 之前的稳定 code。
+ * 找该目标生成任务的最近结果，取 `failureReason` 里 `:` 之前的稳定 code。
  *
- * 先把本项目所有失败任务按创建时间倒序读进内存，再按类型 + 关联对象过滤：读放大随项目历史增长，
- * 面板每个目标都会调一次。没有失败记录、没有关联对象或不带 code 时返回 null。
+ * 以最近一次终态（`succeeded` / `failed`）为准：最近一次是失败才算当前阻断；最近一次是成功时，
+ * 更早的失败只折叠进 `blockedHistory`，不再当成现状（D-062）。排队 / 运行中 / 已取消的任务没有结果，
+ * 不参与判定。
+ *
+ * 先把本项目所有终态任务按创建时间倒序读进内存，再按类型 + 关联对象过滤：读放大随项目历史增长，
+ * 面板每个目标都会调一次。没有失败记录、没有关联对象或不带 code 时对应字段为 null。
  */
 function blockedForTarget(
   db: MarkArtLandDb,
@@ -605,7 +631,10 @@ function blockedForTarget(
   kind: string,
   id: string,
   types: readonly string[],
-): { code: string; detail: string } | null {
+): {
+  blocked: { code: string; detail: string } | null;
+  blockedHistory: { code: string; detail: string } | null;
+} {
   const rows = db
     .select({
       type: tasks.type,
@@ -615,20 +644,25 @@ function blockedForTarget(
       createdAt: tasks.createdAt,
     })
     .from(tasks)
-    .where(and(eq(tasks.projectId, projectId), eq(tasks.state, "failed")))
+    .where(and(eq(tasks.projectId, projectId), inArray(tasks.state, ["failed", "succeeded"])))
     .orderBy(desc(tasks.createdAt))
-    .all();
-  const row = rows.find(
-    (candidate) =>
-      types.includes(candidate.type) &&
-      candidate.relatedObject?.kind === kind &&
-      candidate.relatedObject.id === id,
-  );
-  const failureReason = row?.failureReason?.trim();
-  if (!failureReason) return null;
-  const code = failureReason.split(":", 1)[0]?.trim() ?? "";
-  if (!code) return null;
-  return { code, detail: failureReason };
+    .all()
+    .filter(
+      (candidate) =>
+        types.includes(candidate.type) &&
+        candidate.relatedObject?.kind === kind &&
+        candidate.relatedObject.id === id,
+    );
+  const failureOf = (row: (typeof rows)[number] | undefined) => {
+    const failureReason = row?.failureReason?.trim();
+    if (!failureReason) return null;
+    const code = failureReason.split(":", 1)[0]?.trim() ?? "";
+    return code ? { code, detail: failureReason } : null;
+  };
+  const latest = rows[0];
+  if (latest?.state === "failed") return { blocked: failureOf(latest), blockedHistory: null };
+  // 最近一次是成功：它之前最近的失败折叠成历史。
+  return { blocked: null, blockedHistory: failureOf(rows.find((row) => row.state === "failed")) };
 }
 
 /**
@@ -961,7 +995,7 @@ function loadOneItem(
       label: loaded.label,
       closure: loaded.closure,
       candidates,
-      blocked: blockedForTarget(db, projectId, target.kind, target.id, [
+      ...blockedForTarget(db, projectId, target.kind, target.id, [
         target.kind === "asset" ? "asset_image_generation" : "derived_asset_generation",
       ]),
     });
@@ -992,9 +1026,7 @@ function loadOneItem(
       label: `${row.sceneNo}-${row.order + 1}`,
       closure: closureFactsFromCompiler(db, projectId, { kind: "storyboard", id: target.id }),
       candidates,
-      blocked: blockedForTarget(db, projectId, "storyboard", target.id, [
-        "storyboard_image_generation",
-      ]),
+      ...blockedForTarget(db, projectId, "storyboard", target.id, ["storyboard_image_generation"]),
     });
   }
 
@@ -1022,6 +1054,6 @@ function loadOneItem(
     label: `#${track.order + 1}`,
     closure: closureFactsFromCompiler(db, projectId, { kind: "video_track", id: target.id }),
     candidates,
-    blocked: blockedForTarget(db, projectId, "video_track", target.id, ["video_generation"]),
+    ...blockedForTarget(db, projectId, "video_track", target.id, ["video_generation"]),
   });
 }

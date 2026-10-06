@@ -297,6 +297,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
             ? { episodeId: parsed.data.context.scriptEpisodeId }
             : {}),
         });
+        // 召回失败不能吞掉整轮。`not_found` 是新会话还没落库（`persistTurn` 在召回之后才建会话行）的
+        // 常态，不是故障：降级为不带召回的项目上下文继续本轮，并写一条可见的失败说明；其余失败才是
+        // 真错误，输出 error part 后结束。
+        const recallDegraded = !projectContext.ok && projectContext.code === "not_found";
         if (!projectContext.ok) {
           writer.write({
             type: "data-agent_recall",
@@ -307,36 +311,47 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
               turnId,
               code: projectContext.code,
               retryable: projectContext.retryable,
+              degraded: recallDegraded,
             },
           });
           console.error(
-            `[agent-recall] operation=${recallOperationId} code=${projectContext.code} retryable=${projectContext.retryable}`,
+            `[agent-recall] operation=${recallOperationId} code=${projectContext.code} retryable=${projectContext.retryable} degraded=${recallDegraded}`,
           );
-          agentTurnRegistry.finish(projectId, session.sessionId, turn);
-          release();
-          return;
+          if (!recallDegraded) {
+            writer.write({
+              type: "error",
+              errorText: `agent_recall_failed:${projectContext.code}`,
+            });
+            agentTurnRegistry.finish(projectId, session.sessionId, turn);
+            release();
+            return;
+          }
+        } else {
+          writer.write({
+            type: "data-agent_recall",
+            transient: true,
+            data: {
+              status: "ready",
+              operationId: recallOperationId,
+              turnId,
+              tokenBudget: projectContext.value.recall.tokenBudget,
+              estimatedTokens: projectContext.value.recall.estimatedTokens,
+              truncatedCount: projectContext.value.recall.truncatedCount,
+              unavailableCount: projectContext.value.recall.unavailableCount,
+              counts: projectContext.value.recall.counts,
+              archiveState: projectContext.value.recall.archiveState,
+              sources: projectContext.value.recall.entries.map((entry) => ({
+                source: entry.source,
+                sourceId: entry.sourceId,
+                sourceLabel: entry.sourceLabel,
+                estimatedTokens: entry.estimatedTokens,
+              })),
+            },
+          });
         }
-        writer.write({
-          type: "data-agent_recall",
-          transient: true,
-          data: {
-            status: "ready",
-            operationId: recallOperationId,
-            turnId,
-            tokenBudget: projectContext.value.recall.tokenBudget,
-            estimatedTokens: projectContext.value.recall.estimatedTokens,
-            truncatedCount: projectContext.value.recall.truncatedCount,
-            unavailableCount: projectContext.value.recall.unavailableCount,
-            counts: projectContext.value.recall.counts,
-            archiveState: projectContext.value.recall.archiveState,
-            sources: projectContext.value.recall.entries.map((entry) => ({
-              source: entry.source,
-              sourceId: entry.sourceId,
-              sourceLabel: entry.sourceLabel,
-              estimatedTokens: entry.estimatedTokens,
-            })),
-          },
-        });
+        const turnContextText = projectContext.ok
+          ? projectContext.value.text
+          : buildProjectAgentTurnContext(db, projectId, parsed.data.context);
         // 为这一轮开审计 trace：本轮做的一切（llm.ts 的模型调用、经审计状态访问的读写、下面的会话
         // 事件）都汇到这一个 traceId 上。
         const auditTrace = auditOwner.openTrace({
@@ -454,7 +469,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
             session.send(text, {
               authenticatedActorId: project.userId,
               signal: turn.signal,
-              context: projectContext.value.text,
+              context: turnContextText,
               files: agentFiles,
               model: effectiveModel ?? undefined,
               effort: parsed.data.effort,

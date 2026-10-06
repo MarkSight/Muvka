@@ -12,6 +12,7 @@
 import { serverContext } from "@/lib/server/context";
 import { createStoryboard } from "@/lib/server/dataObjects/storyboardCommands";
 import { requireProject } from "@/lib/server/guard";
+import { withMediaCandidateGateStatus } from "@/lib/server/mediaCandidates";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { buildEpisodeTracks } from "@/lib/server/trackBuild";
 import { mediaCandidates, scriptEpisodes, storyboardAssets, storyboards } from "@markartland/db";
@@ -25,7 +26,7 @@ import { z } from "zod";
  *
  * 输入：query `scriptEpisodeId` 限定某一分集（不给则返回项目全部）；`view=summary` 只返回分镜行本身，
  * 跳过资产链接与媒体候选两个附加查询——无限画布页用它取每个镜头的缩略图路径，不需要附加表。
- * 输出：`{storyboards, storyboardAssets, mediaCandidates}`；summary 模式下后两个是空数组，不是省略字段。
+ * 输出：`{storyboards, storyboardAssets, mediaCandidates}`（候选带 `gateStatus`）；summary 模式下后两个是空数组，不是省略字段。
  * 排序：分镜按 `episode`、`sceneNo`、`order` 升序；资产链接按自身 `order` 升序，媒体候选没有显式排序。
  * 错误：404 `not_found`。
  * 副作用：无。
@@ -71,20 +72,24 @@ export async function GET(req: Request, ctx: { params: Promise<{ projectId: stri
   const candidates = summary
     ? []
     : rows.length > 0
-      ? db
-          .select()
-          .from(mediaCandidates)
-          .where(
-            and(
-              eq(mediaCandidates.projectId, projectId),
-              eq(mediaCandidates.targetKind, "storyboard"),
-              inArray(
-                mediaCandidates.targetId,
-                rows.map((r) => r.id),
+      ? withMediaCandidateGateStatus(
+          db,
+          projectId,
+          db
+            .select()
+            .from(mediaCandidates)
+            .where(
+              and(
+                eq(mediaCandidates.projectId, projectId),
+                eq(mediaCandidates.targetKind, "storyboard"),
+                inArray(
+                  mediaCandidates.targetId,
+                  rows.map((r) => r.id),
+                ),
               ),
-            ),
-          )
-          .all()
+            )
+            .all(),
+        )
       : [];
 
   return NextResponse.json({

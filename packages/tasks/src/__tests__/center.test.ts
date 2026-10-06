@@ -486,13 +486,16 @@ describe("TaskCenter", () => {
     await running;
   });
 
-  it("快速重启后在空闲轮询中回收过期租约，并保留持续续租的其他实例任务", async () => {
+  it("运行期空闲轮询只按 TTL 回收过期租约，并保留持续续租的其他 owner 任务", async () => {
     vi.useFakeTimers();
     const db = makeDb();
     const events: TaskRow[] = [];
     const center = new TaskCenter(db, {
       onTaskChange: ({ task }) => events.push(task),
     });
+    // 启动时会立即回收他 owner 的 running 行（T-E04-F01-019），所以这两行在 start() 之后才出现，
+    // 用来验证运行期扫描仍只认 TTL
+    center.start();
     const orphan = center.create({ projectId: "p1", type: "export" });
     const live = center.create({ projectId: "p2", type: "export" });
     for (const task of [orphan, live]) {
@@ -505,7 +508,6 @@ describe("TaskCenter", () => {
       db.update(tasks).set({ workerHeartbeatAt: now() }).where(eq(tasks.id, live.id)).run();
     }, 5_000);
     try {
-      center.start();
       await vi.advanceTimersByTimeAsync(20_000);
       expect(center.get(orphan.id)?.state).toBe("running");
       await vi.advanceTimersByTimeAsync(21_000);
@@ -568,30 +570,43 @@ describe("TaskCenter", () => {
     },
   );
 
-  it("does not reclaim a live execution lease from another process", () => {
+  it("start() 立即回收他 owner 的 running 行（心跳新鲜也回收），不动 pending 行", () => {
     const db = makeDb();
-    const center = new TaskCenter(db);
-    const live = center.create({ projectId: "p1", type: "export" });
-    const stale = center.create({ projectId: "p1", type: "export" });
+    const events: TaskRow[] = [];
+    const center = new TaskCenter(db, { onTaskChange: ({ task }) => events.push(task) });
+    const freshForeign = center.create({ projectId: "p1", type: "export" });
+    const staleForeign = center.create({ projectId: "p1", type: "export" });
+    const noOwner = center.create({ projectId: "p1", type: "export" });
+    const queued = center.create({ projectId: "p1", type: "export" });
 
     db.update(tasks)
-      .set({ state: "running", workerOwner: "worker-live", workerHeartbeatAt: now() })
-      .where(eq(tasks.id, live.id))
+      .set({ state: "running", workerOwner: "worker-prev", workerHeartbeatAt: now() })
+      .where(eq(tasks.id, freshForeign.id))
       .run();
     db.update(tasks)
-      .set({
-        state: "running",
-        workerOwner: "worker-dead",
-        workerHeartbeatAt: now() - 60_000,
-      })
-      .where(eq(tasks.id, stale.id))
+      .set({ state: "running", workerOwner: "worker-dead", workerHeartbeatAt: now() - 60_000 })
+      .where(eq(tasks.id, staleForeign.id))
       .run();
+    db.update(tasks)
+      .set({ state: "running", workerOwner: null, workerHeartbeatAt: null })
+      .where(eq(tasks.id, noOwner.id))
+      .run();
+    events.length = 0;
 
     center.start();
     center.stop();
 
-    expect(center.get(live.id)?.state).toBe("running");
-    expect(center.get(stale.id)?.state).toBe("cancelled");
+    for (const task of [freshForeign, staleForeign, noOwner]) {
+      expect(center.get(task.id)).toMatchObject({
+        state: "cancelled",
+        workerOwner: null,
+        workerHeartbeatAt: null,
+      });
+      expect(
+        events.filter((event) => event.id === task.id && event.state === "cancelled"),
+      ).toHaveLength(1);
+    }
+    expect(center.get(queued.id)?.state).toBe("pending");
   });
 });
 

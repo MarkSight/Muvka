@@ -11,6 +11,7 @@
  */
 
 import { currentUserId } from "@/lib/server/auth";
+import { ensureBuiltinStudioWorkflows } from "@/lib/server/comfyStudioWorkflowSeed";
 import { serverContext } from "@/lib/server/context";
 import {
   MissingRequiredProviderInputs,
@@ -32,6 +33,7 @@ import { maskedProviderInputValues, providerSetKeys } from "@/lib/server/secrets
 import { and, eq, providerConfigs } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import {
+  ProviderConcurrencyOverrideSchema,
   UpdatePersonalProviderBodySchema,
   buildPersonalProviderDefinition,
   providerClearKeysSchema,
@@ -41,6 +43,31 @@ import {
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+/**
+ * 个人连接 PUT 的 body：共享的 `UpdatePersonalProviderBodySchema`（strict）加上并发覆盖。
+ * 并发只落到当前用户自己的配置行，因此在路由层扩展，不改共享 schema。
+ */
+const PersonalPutBody = UpdatePersonalProviderBodySchema.extend({
+  concurrency: ProviderConcurrencyOverrideSchema.optional(),
+});
+
+/**
+ * ComfyUI 连接被启用时登记内置 studio 工作流（幂等，F-046）。注册失败不能让启用失败，所以吞掉
+ * 异常；跳过的条目由 `ensureBuiltinStudioWorkflows` 的返回值记录，界面仍可手工导入。
+ */
+function seedStudioWorkflowsOnEnable(
+  db: ReturnType<typeof serverContext>["db"],
+  def: { transport: string },
+  enabled: boolean | undefined,
+) {
+  if (enabled !== true || def.transport !== "comfyui") return;
+  try {
+    ensureBuiltinStudioWorkflows(db);
+  } catch {
+    // 登记是尽力而为：启用连接的主流程优先。
+  }
+}
+
 /** 内置连接的 body：与引入个人连接之前完全一致（D-004 保留契约）。 */
 const BuiltinBody = z
   .object({
@@ -48,6 +75,8 @@ const BuiltinBody = z
     inputValues: z.record(z.string()).optional(),
     clearKeys: z.array(z.string()).optional(),
     enabledModels: z.array(z.string()).optional(),
+    /** 并发覆盖，只落到当前用户自己的行；null 回到 provider 默认。 */
+    concurrency: ProviderConcurrencyOverrideSchema.optional(),
   })
   .strict();
 
@@ -81,7 +110,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
     visibleProviderDefinitionEntries(db, userId).find((entry) => entry.def.id === providerId)
       ?.revision ?? 1;
 
-  const parsed = UpdatePersonalProviderBodySchema.safeParse(await readJsonBodyOrNull(req));
+  const parsed = PersonalPutBody.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success) {
     return NextResponse.json(
       { error: "invalid_input", fields: parsed.error.flatten() },
@@ -156,7 +185,8 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
         parsed.data.enabled !== undefined ||
         parsed.data.inputValues !== undefined ||
         parsed.data.clearKeys !== undefined ||
-        parsed.data.enabledModels !== undefined;
+        parsed.data.enabledModels !== undefined ||
+        parsed.data.concurrency !== undefined;
       if (writesConfig) {
         upsertProviderConfig(
           tx as never,
@@ -170,6 +200,9 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
             ...(parsed.data.enabledModels !== undefined
               ? { enabledModels: parsed.data.enabledModels }
               : {}),
+            ...(parsed.data.concurrency !== undefined
+              ? { concurrency: parsed.data.concurrency }
+              : {}),
           },
           userId,
         );
@@ -177,6 +210,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
       return { revision };
     });
 
+    seedStudioWorkflowsOnEnable(db, nextDefinition, parsed.data.enabled);
     const config = db
       .select()
       .from(providerConfigs)
@@ -258,6 +292,7 @@ async function putBuiltin(req: Request, providerId: string, userId: string): Pro
     }
     throw error;
   }
+  seedStudioWorkflowsOnEnable(db, provider, parsed.data.enabled);
   // 与个人路径返回同一份掩码 config：设置页保存成功后靠它把表单里的明文重置成掩码，
   // 否则刚输入的值和刷新后的掩码恒不相等，凭证 dirty 永远卡 true，「测试连接」被
   // 一直禁用（2026-10-03 用户报告：内置连接保存后点测试无反应）。

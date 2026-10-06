@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { StrictMode, act } from "react";
 import { useState } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -165,5 +165,44 @@ describe("useModalDialog (D-010)", () => {
     const dialog = harness.dialog;
     act(() => root.unmount());
     expect(dialog.open).toBe(false);
+  });
+
+  it("StrictMode double-effect: the queued close event of the first cleanup is not a user close", async () => {
+    // 真实浏览器的 close 事件是排队异步派发的（在 showModal 重开之后才到），jsdom shim 默认同步派发，
+    // 复现不出来；这里把 close 改成「同步关、事件排队」。
+    HTMLDialogElement.prototype.close = function (this: HTMLDialogElement & { open: boolean }) {
+      if (!this.open) return;
+      this.open = false;
+      setTimeout(() => this.dispatchEvent(new Event("close")), 0);
+    };
+    const onClose = vi.fn();
+    function Strict() {
+      const ref = useModalDialog(true, onClose);
+      return <dialog ref={ref} data-test-dialog="true" />;
+    }
+    act(() =>
+      root.render(
+        <StrictMode>
+          <Strict />
+        </StrictMode>,
+      ),
+    );
+    const dialog = document.querySelector<HTMLDialogElement>("[data-test-dialog]")!;
+    expect(dialog.open).toBe(true);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(dialog.open).toBe(true);
+  });
+
+  it("Escape (queued close event after the dialog is already closed) still reports onClose", async () => {
+    const onClose = vi.fn();
+    const harness = mountHarness(onClose);
+    harness.dialog.open = false;
+    act(() => {
+      harness.dialog.dispatchEvent(new Event("close"));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

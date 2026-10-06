@@ -3,7 +3,7 @@
  *
  * 数据通道：制作页脚本文档面板 → 本模块 → `documentCommands.saveScriptWorkspace`（写 `scriptWorkspaces`
  * 并在覆盖前把旧内容追加到 `versionSnapshots`）；版本历史由同级的 `versions/route.ts` 提供。
- * 不变量：`kind` 只认 `skeleton` / `strategy` / `clip_plan`，三类共用一张表、按 `projectId + kind` 唯一；
+ * 不变量：`kind` 只认 `skeleton` / `strategy` / `clip_plan` / `branch_graph`（分支图的 JSON 文本），四类共用一张表、按 `projectId + kind` 唯一；
  * 其它 kind 一律 400，不落库。
  */
 import { serverContext } from "@/lib/server/context";
@@ -18,9 +18,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 /** 允许的工作区种类；与表里 `kind` 列的取值域一致。 */
-const SCRIPT_KINDS = new Set(["skeleton", "strategy", "clip_plan"]);
+const SCRIPT_KINDS = new Set(["skeleton", "strategy", "clip_plan", "branch_graph"]);
 
-/** 三类工作区同表存放，按 `kind` 分派；不认识的 kind 返回 null，由调用方回 400。 */
+/** 四类工作区同表存放，按 `kind` 分派；不认识的 kind 返回 null，由调用方回 400。 */
 function tableFor(kind: string) {
   if (SCRIPT_KINDS.has(kind)) return scriptWorkspaces;
   return null;

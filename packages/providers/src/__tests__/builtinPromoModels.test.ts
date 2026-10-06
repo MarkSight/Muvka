@@ -183,7 +183,7 @@ describe("promo video provider declarations", () => {
     });
     expect(models).toContainEqual({
       kind: "image",
-      name: "ComfyUI Studio Qwen-Image (single reference)",
+      name: "ComfyUI Studio Qwen-Image (single reference, identity lock only)",
       modelName: "comfyui-studio-image-ref1",
       modes: ["multi_reference"],
       maxReferenceImages: 1,
@@ -191,7 +191,7 @@ describe("promo video provider declarations", () => {
     });
     expect(models).toContainEqual({
       kind: "image",
-      name: "ComfyUI Studio Qwen-Image (dual reference)",
+      name: "ComfyUI Studio Qwen-Image (dual reference, identity lock only)",
       modelName: "comfyui-studio-image-ref2",
       modes: ["multi_reference"],
       maxReferenceImages: 2,

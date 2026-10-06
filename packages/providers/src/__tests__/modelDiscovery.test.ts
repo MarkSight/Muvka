@@ -146,6 +146,35 @@ describe("discoverProviderModels", () => {
     });
   });
 
+  it("透传网关返回的 status（如 unreachable），缺省或非字符串不带该字段（F-006）", async () => {
+    const fetchFn: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: "m-ok", status: "ready" },
+            { id: "m-down", status: "unreachable" },
+            { id: "m-none" },
+            { id: "m-bad", status: 42 },
+            { id: "m-blank", status: "  " },
+          ],
+        }),
+        { status: 200 },
+      );
+    const models = await discoverProviderModels(openaiCompatibleDef, config, "text", fetchFn);
+    const byId = Object.fromEntries(models.map((model) => [model.modelName, model]));
+    expect(byId["m-ok"]?.status).toBe("ready");
+    expect(byId["m-down"]?.status).toBe("unreachable");
+    expect("status" in byId["m-none"]!).toBe(false);
+    expect("status" in byId["m-bad"]!).toBe(false);
+    expect("status" in byId["m-blank"]!).toBe(false);
+  });
+
+  it("static fallback entries never carry a status (F-006)", async () => {
+    const fetchFn: typeof fetch = async () => new Response("{}", { status: 404 });
+    const models = await discoverProviderModels(openaiCompatibleDef, config, "text", fetchFn);
+    expect(models.every((model) => !("status" in model))).toBe(true);
+  });
+
   it("uses a configured baseUrl and reports explicit failure on server errors (D-004)", async () => {
     const fetchFn: typeof fetch = async () => new Response("nope", { status: 500 });
 

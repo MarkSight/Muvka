@@ -117,6 +117,16 @@ function useViewportWidth(initial: number): number {
   return width;
 }
 
+/**
+ * 当前视口是否窄到该用抽屉承载侧栏（< `DRAWER_BELOW`）。
+ *
+ * 首次渲染按桌面宽度算（SSR 与水合一致），挂载后用真实宽度纠正；抽屉宿主（`SidebarDrawer`）与
+ * 需要给页头让位的布局共用这一个判定，不各写一套断点。
+ */
+export function useIsDrawerViewport(initialWidth = AUTO_COLLAPSE_BELOW): boolean {
+  return useViewportWidth(initialWidth) < DRAWER_BELOW;
+}
+
 /** `useSidebarCollapse` 的返回值，也是 `SidebarCollapseContext` 的载荷。 */
 export interface SidebarCollapseState {
   /** 偏好与视口合取后的结果；抽屉宽度下恒为 false。 */

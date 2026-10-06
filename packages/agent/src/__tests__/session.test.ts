@@ -26,6 +26,7 @@ import {
   parseTopics,
   rebuildWithCompression,
 } from "../compressor.js";
+import { LlmExecutionError } from "../llmExecution.js";
 import { AgentSession, type SessionEvent } from "../session.js";
 import type { Skill, SkillSource } from "../skills.js";
 import { renderSkillPackageInstructions, renderSkillPackageInstructionsAsync } from "../skills.js";
@@ -3389,8 +3390,119 @@ describe("AgentSession", () => {
 
       const turn = session.send("hello");
       const assertion = expect(turn).rejects.toThrow(/idle/i);
-      await vi.advanceTimersByTimeAsync(1_000 + 30_000 + 1_000);
+      // 空闲中止会在原步骤重试一次，重试再卡住才真正失败，所以要走满两个空闲窗口。
+      await vi.advanceTimersByTimeAsync((1_000 + 30_000 + 1_000) * 2);
       await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /** 第 n 次流式调用先吐一个增量再永久静默（触发空闲中止），其余次数按脚本返回。 */
+  function idleThenScripted(script: Array<LlmResponse | "stall">) {
+    const state = { calls: 0 };
+    const llm: LlmClient = {
+      async call(): Promise<LlmResponse> {
+        throw new Error("expected the session to stream, not call");
+      },
+      stream(_input, handlers) {
+        const step = script[state.calls++];
+        if (step === undefined) return Promise.reject(new Error("script exhausted"));
+        if (step === "stall") {
+          return new Promise<LlmResponse>(() => {
+            setTimeout(() => handlers.onTextDelta?.("partial "), 100);
+          });
+        }
+        return Promise.resolve(step);
+      },
+    };
+    return { llm, state };
+  }
+
+  it("classifies an idle stream abort as a retryable timeout and retries the same step once", async () => {
+    vi.useFakeTimers();
+    try {
+      const { llm, state } = idleThenScripted([
+        "stall",
+        { text: "recovered", toolCalls: [], usage: noUsage },
+      ]);
+      const session = new AgentSession({
+        sessionId: "s1",
+        projectId: "p1",
+        prompt: makePrompt(),
+        llm,
+        tools: makeRegistry(),
+        skills: fakeSkills([]),
+        state: fakeState(),
+      });
+      const turn = session.send("hello");
+      await vi.advanceTimersByTimeAsync(40_000);
+      await expect(turn).resolves.toBe("recovered");
+      expect(state.calls).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("surfaces a timeout-coded LlmExecutionError when the retry also goes idle", async () => {
+    vi.useFakeTimers();
+    try {
+      const { llm, state } = idleThenScripted(["stall", "stall"]);
+      const session = new AgentSession({
+        sessionId: "s1",
+        projectId: "p1",
+        prompt: makePrompt(),
+        llm,
+        tools: makeRegistry(),
+        skills: fakeSkills([]),
+        state: fakeState(),
+      });
+      const turn = session.send("hello");
+      const assertion = expect(turn).rejects.toMatchObject({
+        name: "LlmExecutionError",
+        code: "timeout",
+      });
+      await vi.advanceTimersByTimeAsync(80_000);
+      await assertion;
+      expect(state.calls).toBe(2);
+      await expect(turn).rejects.toBeInstanceOf(LlmExecutionError);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not retry an idle abort once the turn has written project state", async () => {
+    vi.useFakeTimers();
+    try {
+      const { llm, state } = idleThenScripted([
+        {
+          text: "",
+          toolCalls: [
+            {
+              id: "w1",
+              name: "write_project_state",
+              arguments: { kind: "assets", data: { name: "hero" } },
+            },
+          ],
+          usage: noUsage,
+        },
+        "stall",
+        { text: "must not be reached", toolCalls: [], usage: noUsage },
+      ]);
+      const session = new AgentSession({
+        sessionId: "s1",
+        projectId: "p1",
+        prompt: makePrompt(),
+        llm,
+        tools: makeRegistry(),
+        skills: fakeSkills([]),
+        state: fakeState(),
+      });
+      const turn = session.send("write something");
+      const assertion = expect(turn).rejects.toMatchObject({ code: "timeout" });
+      await vi.advanceTimersByTimeAsync(40_000);
+      await assertion;
+      expect(state.calls).toBe(2);
     } finally {
       vi.useRealTimers();
     }
@@ -3929,6 +4041,93 @@ describe("regression: 技能注入生命周期不稳定（20260701-提示词与�
     );
     expect(injected).toHaveLength(1);
     expect(injected[0]?.systemInjected).toBe(true);
+  });
+
+  /** 一个只读工具轮：参数各不相同，绕开「连续相同调用」的指纹停滞检测。 */
+  function readRound(n: number, text = "", usage = noUsage): LlmResponse {
+    return {
+      text,
+      toolCalls: [
+        { id: `r${n}`, name: "read_project_state", arguments: { kind: "assets", query: { n } } },
+      ],
+      usage,
+    };
+  }
+
+  it("连续 3 个工具轮既无成功写入也无新文本时停止，并给出可读原因", async () => {
+    const llm = new FakeLlm([
+      readRound(1),
+      readRound(2),
+      readRound(3),
+      { text: "整理已有进展", toolCalls: [], usage: noUsage },
+      { text: "must not be reached", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    await expect(session.send("干点事")).resolves.toBe("整理已有进展");
+
+    // 3 个空转轮 + 1 次无工具收尾，第 4 个只读轮没有机会发生。
+    expect(llm.calls).toHaveLength(4);
+    expect(llm.calls[3]?.tools).toEqual([]);
+    const notice = session.history.find(
+      (m) => m.systemInjected && agentMessageText(m.content).includes("no progress"),
+    );
+    expect(notice).toBeDefined();
+  });
+
+  it("有新文本或成功写入的轮次会重置无进展计数", async () => {
+    const llm = new FakeLlm([
+      readRound(1),
+      readRound(2),
+      readRound(3, "我先看了一圈，下面开始整理。"),
+      readRound(4),
+      readRound(5),
+      { text: "done", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+    });
+
+    await expect(session.send("干点事")).resolves.toBe("done");
+    expect(llm.calls).toHaveLength(6);
+  });
+
+  it("输入与输出合计 token 超过会话上限时停止并说明原因", async () => {
+    const llm = new FakeLlm([
+      readRound(1, "", { promptTokens: 80, completionTokens: 30 }),
+      { text: "must not be reached", toolCalls: [], usage: noUsage },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([]),
+      state: fakeState(),
+      maxTotalTokens: 100,
+    });
+
+    await expect(session.send("干点事")).rejects.toMatchObject({
+      name: "LlmExecutionError",
+      code: "budget_exhausted",
+      message: expect.stringMatching(/total token/i),
+    });
+    expect(llm.calls).toHaveLength(1);
   });
 
   it("停滞打断时未冲刷的注入不得泄漏到下一轮对话中途", async () => {

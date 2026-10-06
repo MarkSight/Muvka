@@ -203,17 +203,23 @@ export function BranchGraphEditor({ projectId }: { projectId: string }) {
           <GitBranch className="h-4 w-4" />
           <span>{t.branchGraphEditor}</span>
         </div>
-        <button type="button" onClick={addDecisionPoint} className="btn btn-secondary btn-sm">
-          <Plus className="h-3 w-3" />
-          {t.branchAddDecision}
-        </button>
+        {/* 空图时画布占位是唯一的主入口，页头不再重复。 */}
+        {graph.nodes.length > 0 && (
+          <button type="button" onClick={addDecisionPoint} className="btn btn-secondary btn-sm">
+            <Plus className="h-3 w-3" />
+            {t.branchAddDecision}
+          </button>
+        )}
       </div>
 
-      {/* 节点区：按 depth 升序展示；空图显示新增引导 */}
+      {/* 节点区：按 depth 升序展示；空图显示唯一的新增入口 */}
       <div className="min-h-[300px] rounded-xl border border-line bg-panel p-4">
         {graph.nodes.length === 0 ? (
-          <div className="flex h-64 items-center justify-center text-14 text-fg-subtle">
-            {t.branchAddDecision}
+          <div className="flex h-64 items-center justify-center">
+            <button type="button" onClick={addDecisionPoint} className="btn btn-secondary btn-sm">
+              <Plus className="h-3 w-3" />
+              {t.branchAddDecision}
+            </button>
           </div>
         ) : (
           <div className="flex flex-wrap gap-3">

@@ -43,7 +43,7 @@ import {
 import { AssetTagPanel } from "@/components/assets/AssetTagPanel";
 import { CreateAssetDialog } from "@/components/assets/CreateAssetDialog";
 import { useViewportTier } from "@/components/home/viewportModel";
-import { mediaGridMinColumn } from "@/components/mediaPreviewLayout";
+import { mediaGridMinColumn, previewAspect } from "@/components/mediaPreviewLayout";
 import { PageToolbar } from "@/components/shell/PageToolbar";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
@@ -76,7 +76,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Loader2, Plus, X } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type EpisodeAssetLink, splitEpisodeAssetIds } from "./assetDefaultVisibilityModel";
+import {
+  type EpisodeAssetLink,
+  selectAllUngeneratedDisabledReason,
+  selectableUngeneratedIds,
+  splitEpisodeAssetIds,
+  ungeneratedCountsByType,
+} from "./assetDefaultVisibilityModel";
 
 interface Asset {
   id: string;
@@ -155,11 +161,6 @@ function candidateLightboxPreview(
   };
 }
 
-/** 未生成判定：既没有生成图也没有结果文件，两个字段都为 `null` 才算。 */
-function isUngenerated(asset: Asset): boolean {
-  return asset.generatedImagePath == null && asset.filePath == null;
-}
-
 /** 把派生资产行给出的预览项换成页面内部的预览结构，字段一一对应。 */
 function fromDerivedPreviewItem(item: DerivedAssetPreviewItem): AssetPreviewItem {
   return {
@@ -184,6 +185,9 @@ function isAssetImageTaskActive(tasks: TaskLike[], assetId: string): boolean {
     relatedObject: { kind: "asset", id: assetId },
   });
 }
+
+/** 卡片网格的最小列宽（px）：§7.4 的比例表对竖幅最低只有 168，读不了卡片里的名称与简介，页面再抬一档。 */
+const ASSET_GRID_MIN_PX = 260;
 
 /**
  * 资产类型全集，顺序就是标签条顺序。
@@ -217,7 +221,12 @@ export default function AssetsPage() {
   // 页面不写死 §7.4 的函数表。这里集合画幅就是项目画幅，因为卡片已经按它预览
   // （`assetPreviewRatio`），符合 §7.3「一个集合一个视口画幅」。
   const viewportTier = useViewportTier();
-  const gridColumn = mediaGridMinColumn(ratio, viewportTier);
+  const baseGridColumn = mediaGridMinColumn(ratio, viewportTier);
+  // 页面在 §7.4 表值之上再抬一档下限；`singleColumn` 原样保留。
+  const gridColumn = {
+    ...baseGridColumn,
+    minPx: Math.max(baseGridColumn.minPx, ASSET_GRID_MIN_PX),
+  };
   const [typeFilter, setTypeFilter] = useState<AssetType>("character");
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [keyword, setKeyword] = useState("");
@@ -367,8 +376,9 @@ export default function AssetsPage() {
     return [...set].sort();
   }, [data.data?.assets, data.data?.derivedAssets]);
 
-  const filtered = useMemo(() => {
-    const pool = data.data?.assets.filter((a) => a.type === typeFilter) ?? [];
+  // 标签与关键字筛选后的全部类别资产：跨类别选择与批量生成读它，当前标签页的网格再按类型裁一次。
+  const filteredAllTypes = useMemo(() => {
+    const pool = data.data?.assets ?? [];
     const tagSet = new Set(tagFilter);
     const kw = keyword.trim().toLowerCase();
     return pool.filter(
@@ -380,7 +390,11 @@ export default function AssetsPage() {
           a.name.toLowerCase().includes(kw) ||
           a.description.toLowerCase().includes(kw)),
     );
-  }, [data.data?.assets, typeFilter, tagFilter, keyword]);
+  }, [data.data?.assets, tagFilter, keyword]);
+  const filtered = useMemo(
+    () => filteredAllTypes.filter((a) => a.type === typeFilter),
+    [filteredAllTypes, typeFilter],
+  );
   const searchParams = useSearchParams();
   const requestedId = searchParams.get("objectId");
   const requestedKind = searchParams.get("objectKind");
@@ -459,21 +473,27 @@ export default function AssetsPage() {
   function toggle(id: string) {
     setSelected((prev) => toggleSelection(prev, id));
   }
-  /** 全选当前筛选结果里「未生成且没有活动任务」的资产，已有任务的不会被选中。 */
+  /**
+   * 全选所有可见类别里「未生成且没有活动任务」的资产（不止当前标签页），已有任务的不会被选中。
+   * 跨类别是有意的：生成完一个类别后用户容易忘了其他标签页还有未生成的（D-044）。
+   */
   function selectAllUngenerated() {
     setSelected((prev) =>
       addManySelection(
         prev,
-        filtered
-          .filter((a) => isUngenerated(a) && !isAssetImageTaskActive(tasks.data?.tasks ?? [], a.id))
-          .map((a) => a.id),
+        selectableUngeneratedIds(
+          filteredAllTypes,
+          (id) => isAssetImageTaskActive(tasks.data?.tasks ?? [], id),
+          visibleTypes,
+        ),
       ),
     );
   }
-  /** 提交批量生成；`readyIds` 再过一遍活动任务，全部被剔掉时直接返回，不发空请求。提交后清空勾选。 */
+  /** 提交批量生成；`readyIds` 再过一遍活动任务，全部被剔掉时直接返回，不发空请求。提交后清空勾选。
+   *  勾选可能跨标签页，所以按全部类别的筛选结果算，而不是只看当前标签页。 */
   function generateSelected() {
     const ids = readyIds(
-      filtered,
+      filteredAllTypes,
       selected,
       (asset) => asset.id,
       (asset) => !isAssetImageTaskActive(tasks.data?.tasks ?? [], asset.id),
@@ -483,9 +503,24 @@ export default function AssetsPage() {
     setSelected(clearSelection());
   }
   const taskRows = tasks.data?.tasks ?? [];
-  const selectableUngeneratedCount = filtered.filter(
-    (asset) => isUngenerated(asset) && !isAssetImageTaskActive(taskRows, asset.id),
+  const isBusyAsset = (assetId: string) => isAssetImageTaskActive(taskRows, assetId);
+  const selectableUngeneratedCount = selectableUngeneratedIds(
+    filteredAllTypes,
+    isBusyAsset,
+    visibleTypes,
   ).length;
+  const ungeneratedCounts = ungeneratedCountsByType(filteredAllTypes, isBusyAsset, visibleTypes);
+  const selectAllDisabledReason = selectAllUngeneratedDisabledReason(
+    filteredAllTypes,
+    isBusyAsset,
+    visibleTypes,
+  );
+  const selectAllReasonText =
+    selectAllDisabledReason === "all_busy"
+      ? t.assetsSelectAllUngeneratedBusy
+      : selectAllDisabledReason === "none_ungenerated"
+        ? t.assetsSelectAllUngeneratedNone
+        : null;
   const selectedReadyCount = [...selected].filter(
     (id) => !isAssetImageTaskActive(taskRows, id),
   ).length;
@@ -539,6 +574,15 @@ export default function AssetsPage() {
             onClick={() => setTypeFilter(type)}
           >
             {typeLabels[type]}
+            {(ungeneratedCounts[type] ?? 0) > 0 && (
+              // 未生成数量徽标：其他类别还有未生成时不必逐个切标签才发现（D-044）。
+              <span
+                className="chip ml-1.5 bg-chip text-fg-muted tabular-nums"
+                title={`${ungeneratedCounts[type]} ${t.assetsUngeneratedAria}`}
+              >
+                {ungeneratedCounts[type]}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -590,11 +634,16 @@ export default function AssetsPage() {
             type="button"
             className="btn-ghost btn-sm"
             disabled={selectableUngeneratedCount === 0}
+            title={selectAllReasonText ?? undefined}
             onClick={selectAllUngenerated}
           >
             {t.selectAllUngenerated}
             {selectableUngeneratedCount > 0 ? ` (${selectableUngeneratedCount})` : ""}
           </button>
+          {selectAllReasonText && (
+            // 禁用原因直接写在按钮旁，不只靠 title（触屏看不到）。
+            <span className="text-12 text-fg-subtle">{selectAllReasonText}</span>
+          )}
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -1011,18 +1060,21 @@ function AssetCard({
   return (
     <div
       id={`asset-${asset.id}`}
-      className="panel result-surface result-structured flex min-w-0 items-stretch gap-3 overflow-hidden rounded-xl p-4"
+      // 窄网格列里左右并排会把简介挤成每行几个字：媒体在上、文字在下，横幅画框占满卡宽（D-043）。
+      className="panel result-surface result-structured flex min-w-0 flex-col items-stretch gap-3 overflow-hidden rounded-xl p-4"
     >
       {media.kind !== "audio" && (
-        <AdaptiveMediaRail
-          projectId={projectId}
-          src={media.src}
-          kind={media.kind}
-          ratio={ratio}
-          state={asset.generationState}
-          alt={asset.name}
-          onClick={media.src ? () => onOpenPreview() : undefined}
-        />
+        <div className={previewAspect(ratio) >= 1 ? "[&>.asset-preview-rail]:!w-full" : ""}>
+          <AdaptiveMediaRail
+            projectId={projectId}
+            src={media.src}
+            kind={media.kind}
+            ratio={ratio}
+            state={asset.generationState}
+            alt={asset.name}
+            onClick={media.src ? () => onOpenPreview() : undefined}
+          />
+        </div>
       )}
       <div className="min-w-0 flex-1 space-y-2">
         <AssetCardProcessing

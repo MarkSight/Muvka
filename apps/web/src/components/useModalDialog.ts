@@ -39,7 +39,13 @@ export function useModalDialog(
       if (target && dialog.contains(target)) target.focus({ preventScroll: true });
     }
     if (!open && dialog.open) dialog.close();
-    const handleClose = () => onCloseRef.current?.();
+    // 原生 `close` 事件是排队异步派发的：StrictMode 双跑 effect 时，第一遍清理 `dialog.close()` 排队的事件
+    // 会在第二遍 `showModal()` 之后才到。此时弹窗已重新打开，不是用户关闭，必须忽略；
+    // 真正的 Escape / 点遮罩到达时弹窗已处于关闭状态，仍正常上报。
+    const handleClose = () => {
+      if (dialog.open) return;
+      onCloseRef.current?.();
+    };
     dialog.addEventListener("close", handleClose);
     return () => {
       dialog.removeEventListener("close", handleClose);

@@ -37,6 +37,7 @@ import {
   enqueueCreativeDocumentGeneration,
   parseProductionPlanProposal,
   runCreativeDocumentGeneration,
+  storyboardMaxShots,
   validateProductionPlanProposal,
 } from "./creativeDocumentTasks";
 import { createOperationContext } from "./dataObjects/contracts";
@@ -820,5 +821,127 @@ describe("background creative workflow targets", () => {
     );
 
     expect(workflowTarget).toEqual({ kind: "production_workspace", id: "sep_1" });
+  });
+});
+
+describe("分镜任务按目标集时长约束镜头数（F-080）", () => {
+  function makeStoryboardFixture(db: ReturnType<typeof makeDb>, episodeDurationSec: number) {
+    db.update(projects).set({ episodeDurationSec }).where(eq(projects.id, "prj_1")).run();
+    insertEpisode(db, "sep_1", 1, "主角进入车站并发现目标。");
+    db.insert(episodeProductionWorkspaces)
+      .values({
+        id: "epw_plan",
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_1",
+        kind: "shooting_plan",
+        content: "plan",
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(scriptEpisodeAssets)
+      .values({
+        id: "sea_1",
+        projectId: "prj_1",
+        scriptEpisodeId: "sep_1",
+        assetId: "ast_1",
+        assetKind: "asset",
+        createdAt: 1,
+      })
+      .run();
+  }
+
+  it("30 秒集的任务文本含目标时长与最大镜头数，不碰 system prompt", () => {
+    const db = makeDb();
+    makeStoryboardFixture(db, 30);
+    const result = enqueueCreativeDocumentGeneration(db, new TaskCenter(db), "prj_1", {
+      target: "storyboard_table",
+      episodeId: "sep_1",
+    });
+    const text = String(result.task.payload?.task);
+    expect(text).toContain("scriptEpisodeId=sep_1");
+    expect(text).toContain("30 秒");
+    expect(text).toContain(`最多 ${storyboardMaxShots(30)} 个镜头`);
+    expect(storyboardMaxShots(30)).toBe(6);
+  });
+
+  it("导演计划任务文本含目标集时长；未设置时不加约束", () => {
+    const enqueuePlan = (episodeDurationSec: number) => {
+      const db = makeDb();
+      db.update(projects).set({ episodeDurationSec }).where(eq(projects.id, "prj_1")).run();
+      insertEpisode(db, "sep_1", 1, "主角进入车站并发现目标。");
+      return String(
+        enqueueCreativeDocumentGeneration(db, new TaskCenter(db), "prj_1", {
+          target: "shooting_plan",
+          episodeId: "sep_1",
+        }).task.payload?.task,
+      );
+    };
+    const withTarget = enqueuePlan(30);
+    expect(withTarget).toContain("scriptEpisodeId=sep_1");
+    expect(withTarget).toContain("30 秒");
+    expect(enqueuePlan(0)).not.toContain("秒");
+  });
+
+  it("最大镜头数向下取整且至少为 1", () => {
+    expect(storyboardMaxShots(47)).toBe(9);
+    expect(storyboardMaxShots(3)).toBe(1);
+    expect(storyboardMaxShots(0)).toBe(1);
+  });
+
+  it("总时长超出目标 20% 以上时在任务诊断里提示，未超出则不提示", async () => {
+    const overrun = async (totalSec: number, shots: number) => {
+      const db = makeDb();
+      makeStoryboardFixture(db, 30);
+      const center = new TaskCenter(db);
+      const result = enqueueCreativeDocumentGeneration(db, center, "prj_1", {
+        target: "storyboard_table",
+        episodeId: "sep_1",
+      });
+      await runCreativeDocumentGeneration(
+        db,
+        result.task,
+        new AbortController().signal,
+        async () => {
+          for (let i = 0; i < shots; i += 1) {
+            db.insert(storyboards)
+              .values({
+                id: `stb_${i}`,
+                projectId: "prj_1",
+                scriptEpisodeId: "sep_1",
+                episode: 1,
+                order: i,
+                durationSec: totalSec / shots,
+                visualPrompt: "shot",
+                createdAt: 1,
+                updatedAt: 1,
+              })
+              .run();
+          }
+          db.insert(episodeProductionWorkspaces)
+            .values({
+              id: "epw_sb",
+              projectId: "prj_1",
+              scriptEpisodeId: "sep_1",
+              kind: "storyboard_table",
+              content: "table",
+              updatedAt: 1,
+            })
+            .run();
+        },
+      );
+      const payload = center.get(result.task.id)?.payload as Record<string, unknown>;
+      return payload.outputDiagnostics as
+        | { storyboardDurationOverrun?: Record<string, number> }
+        | undefined;
+    };
+
+    const over = await overrun(60, 12);
+    expect(over?.storyboardDurationOverrun).toMatchObject({
+      targetSec: 30,
+      totalSec: 60,
+      shotCount: 12,
+    });
+    // 超出比例按 20% 阈值算（36 秒为界），35 秒不提示。
+    expect((await overrun(35, 7))?.storyboardDurationOverrun).toBeUndefined();
   });
 });

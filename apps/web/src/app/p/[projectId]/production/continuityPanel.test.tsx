@@ -158,6 +158,23 @@ describe("Production 连贯性闭环集中验证", () => {
     expect(html).toContain(DICTIONARIES[locale].continuityRemediationLabel);
   });
 
+  it("默认折叠：状态摘要在外，策略 / 绑定 / 审计明细和原始码都收进 details", () => {
+    harness.status = "blocked";
+    const html = renderToStaticMarkup(
+      <ContinuityPanel projectId="project-a" episodeId="episode-a" />,
+    );
+    const detailsStart = html.indexOf("<details");
+    expect(detailsStart).toBeGreaterThan(-1);
+    const outside = html.slice(0, detailsStart);
+    expect(outside).toContain(DICTIONARIES.en.continuityStatusBlocked);
+    expect(outside).not.toContain("continuity_blocked");
+    expect(outside).not.toContain("character-a");
+    // 默认不展开
+    expect(html.slice(detailsStart, html.indexOf(">", detailsStart))).not.toContain("open");
+    // 原始码仍在折叠区内可查
+    expect(html.slice(detailsStart)).toContain("continuity_blocked");
+  });
+
   it("从稳定字典渲染加载与不可用分支", () => {
     harness.queryState = "loading";
     expect(

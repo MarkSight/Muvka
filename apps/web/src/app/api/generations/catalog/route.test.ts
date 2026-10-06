@@ -282,4 +282,26 @@ describe("GET /api/generations/catalog", () => {
         .every((entry) => entry.availability === "connected"),
     ).toBe(true);
   });
+
+  // F-033 复现：新数据目录没有视频 workflow 行时，连接再启用，H3 本地视频族也是 unavailable，
+  // 首页 composer（只显示非 unavailable）会读成「暂无模型」。这是有意的过滤（提交必被 workflow_missing 拒掉），
+  // 空态说明由 composer 负责；工作流自动登记属于 F-046。
+  it("reports the local video family as unavailable when its workflow rows are missing", async () => {
+    const videoIds: string[] = Object.entries(COMFYUI_LOCAL_WORKFLOW_IDS)
+      .filter(([key]) => !/image/i.test(key))
+      .map(([, id]) => id);
+    const saved = db
+      .select()
+      .from(comfyApiFiles)
+      .all()
+      .filter((row) => videoIds.includes(row.id));
+    for (const id of videoIds) db.delete(comfyApiFiles).where(eq(comfyApiFiles.id, id)).run();
+
+    const { body } = await catalogFor("usr_1");
+    const video = body.models.filter((entry) => entry.familyId === "minimax-h3-local");
+    expect(video.length).toBeGreaterThan(0);
+    expect(video.every((entry) => entry.availability === "unavailable")).toBe(true);
+
+    db.insert(comfyApiFiles).values(saved).run();
+  });
 });

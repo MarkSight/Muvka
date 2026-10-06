@@ -7,6 +7,7 @@
  * 写操作走同一路由的 PATCH（策略）/ POST（新增绑定）/ DELETE（删除绑定），成功后失效这两个键。
  * 审计判定与 finding 文案全在服务端，本组件只负责分组展示，不自己推导结论。
  * 边界：绑定目标（资产/衍生资产）目前是手工输入 id，没有选择器；审计的判定规则归服务端 owner。
+ * 默认折叠：标题行（整体状态 + 重新审计）之外的内容都在 `details` 里，原始诊断码不进默认视图。
  * 状态集合：任一查询 loading → 加载文案；任一查询 error → 不可用文案；两者都有数据后，按审计 status
  * 分「全部通过」与分组列表两种；绑定为空显示空态。
  * 响应式：策略两列、绑定三列从 `sm` 断点起生效，窄屏堆叠。动画：无。
@@ -198,156 +199,170 @@ export function ContinuityPanel({
         </button>
       </div>
 
-      {(saveSettings.isError || createBinding.isError || deleteBinding.isError) && (
-        <p role="alert" className="text-13 text-status-danger-fg">
-          {saveVersionConflict ? t.versionConflict : t.operationFailed}
-        </p>
-      )}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-12 text-fg-muted">
-          {t.continuityEpisodePolicy}
-          <select
-            className="input w-full"
-            value={policy}
-            onChange={(event) => {
-              setIsEditing(true);
-              setPolicy(event.target.value as Policy);
-            }}
-          >
-            <option value="manual">{t.continuityPolicyManual}</option>
-            <option value="none">{t.continuityPolicyNone}</option>
-            <option value="inherit_previous_output">
-              {t.continuityPolicyInheritPreviousOutput}
-            </option>
-          </select>
-        </label>
-        <label className="space-y-1 text-12 text-fg-muted">
-          {t.continuityAuditEnforcement}
-          <select
-            className="input w-full"
-            value={enforcement}
-            onChange={(event) => {
-              setIsEditing(true);
-              setEnforcement(event.target.value as Enforcement);
-            }}
-          >
-            <option value="off">{t.continuityEnforcementOff}</option>
-            <option value="warn">{t.continuityEnforcementWarn}</option>
-            <option value="block_deterministic">{t.continuityEnforcementBlockDeterministic}</option>
-          </select>
-        </label>
-      </div>
-      <button
-        type="button"
-        className="btn"
-        disabled={!isDirty || saveSettings.isPending}
-        onClick={() => saveSettings.mutate()}
-      >
-        {t.continuitySavePolicy}
-      </button>
-
-      <div className="space-y-2 border-t border-line pt-3">
-        <h3 className="text-14 font-medium text-fg-heading">{t.continuityCharacterBindings}</h3>
-        {data.bindings.length === 0 ? (
-          <p className="text-12 text-fg-subtle">{t.continuityNoCharacterBindings}</p>
-        ) : (
-          data.bindings.map((binding) => (
-            <div
-              key={binding.characterAssetId}
-              className="flex items-center gap-2 text-12 text-fg-muted"
-            >
-              <span className="truncate">
-                {binding.characterAssetId} → {binding.boundAssetKind}:{binding.boundAssetId}
-              </span>
-              <button
-                type="button"
-                className="btn-ghost ml-auto text-status-danger-fg"
-                disabled={deleteBinding.isPending}
-                onClick={async () => {
-                  // 删绑定是破坏性动作：确认后才发请求，取消则什么都不做。
-                  if (
-                    await confirm({
-                      title: t.continuityRemoveBindingTitle,
-                      message: t.continuityRemoveBindingMessage,
-                      confirmLabel: t.continuityRemoveBindingAction,
-                      destructive: true,
-                    })
-                  )
-                    deleteBinding.mutate(binding.characterAssetId);
+      {/* 默认折叠：外面只留标题与整体状态，策略、绑定与审计明细（含原始码）都在展开区里 */}
+      <details data-continuity-collapsed="true">
+        <summary className="cursor-pointer text-12 text-fg-muted">
+          {t.visualContinuityAdvanced}
+        </summary>
+        <div className="mt-3 space-y-4">
+          {(saveSettings.isError || createBinding.isError || deleteBinding.isError) && (
+            <p role="alert" className="text-13 text-status-danger-fg">
+              {saveVersionConflict ? t.versionConflict : t.operationFailed}
+            </p>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1 text-12 text-fg-muted">
+              {t.continuityEpisodePolicy}
+              <select
+                className="input w-full"
+                value={policy}
+                onChange={(event) => {
+                  setIsEditing(true);
+                  setPolicy(event.target.value as Policy);
                 }}
               >
-                {t.continuityRemoveBindingAction}
-              </button>
-            </div>
-          ))
-        )}
-        <div className="grid gap-2 sm:grid-cols-3">
-          <input
-            className="input"
-            value={characterAssetId}
-            onChange={(event) => setCharacterAssetId(event.target.value)}
-            placeholder={t.continuityCharacterAssetIdPlaceholder}
-          />
-          <select
-            className="input"
-            value={boundAssetKind}
-            onChange={(event) => setBoundAssetKind(event.target.value as Binding["boundAssetKind"])}
+                <option value="manual">{t.continuityPolicyManual}</option>
+                <option value="none">{t.continuityPolicyNone}</option>
+                <option value="inherit_previous_output">
+                  {t.continuityPolicyInheritPreviousOutput}
+                </option>
+              </select>
+            </label>
+            <label className="space-y-1 text-12 text-fg-muted">
+              {t.continuityAuditEnforcement}
+              <select
+                className="input w-full"
+                value={enforcement}
+                onChange={(event) => {
+                  setIsEditing(true);
+                  setEnforcement(event.target.value as Enforcement);
+                }}
+              >
+                <option value="off">{t.continuityEnforcementOff}</option>
+                <option value="warn">{t.continuityEnforcementWarn}</option>
+                <option value="block_deterministic">
+                  {t.continuityEnforcementBlockDeterministic}
+                </option>
+              </select>
+            </label>
+          </div>
+          <button
+            type="button"
+            className="btn"
+            disabled={!isDirty || saveSettings.isPending}
+            onClick={() => saveSettings.mutate()}
           >
-            <option value="asset">{t.continuityBaseAsset}</option>
-            <option value="derived_asset">{t.continuityDerivedAsset}</option>
-          </select>
-          <input
-            className="input"
-            value={boundAssetId}
-            onChange={(event) => setBoundAssetId(event.target.value)}
-            placeholder={t.continuityBoundAssetIdPlaceholder}
-          />
-        </div>
-        <button
-          type="button"
-          className="btn-ghost"
-          disabled={!characterAssetId.trim() || !boundAssetId.trim() || createBinding.isPending}
-          onClick={() => createBinding.mutate()}
-        >
-          {t.continuitySaveBinding}
-        </button>
-      </div>
+            {t.continuitySavePolicy}
+          </button>
 
-      <div className="space-y-2 border-t border-line pt-3">
-        <h3 className="text-14 font-medium text-fg-heading">{t.continuityAuditFindings}</h3>
-        {result.status === "pass" ? (
-          <p className="text-12 text-status-success-fg">{t.continuityAllChecksPassed}</p>
-        ) : (
-          // 同 code + 同 status 的发现合成一组，只显示组标题与影响对象数，明细在展开区里。
-          groupContinuityFindings(result.items).map(({ key, item, items }) => (
-            <div key={key} className="rounded-lg border border-line p-2 text-12">
-              <div className="flex items-center gap-2">
-                <span className={`chip ${STATUS_CLASS[item.status]}`}>
-                  {t[STATUS_LABEL[item.status]]}
-                </span>
-                <span className="text-fg-muted">
-                  {t.uiContinuityObjects}: {items.length}
-                </span>
-              </div>
-              <p className="mt-1 text-fg">{continuityFindingLabel(t, item.code)}</p>
-              <details className="mt-2">
-                <summary className="cursor-pointer text-fg-muted">{t.uiTechnicalDetails}</summary>
-                <ul className="mt-2 max-h-48 space-y-2 overflow-y-auto break-words">
-                  {items.map((finding, index) => (
-                    <li key={`${finding.shotId ?? ""}:${finding.trackId ?? ""}:${index}`}>
-                      <code>{finding.code}</code> · {finding.shotId ?? finding.trackId ?? "—"}
-                      <p>{finding.reason}</p>
-                      <p>
-                        {t.continuityRemediationLabel}: {finding.remediation}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              </details>
+          <div className="space-y-2 border-t border-line pt-3">
+            <h3 className="text-14 font-medium text-fg-heading">{t.continuityCharacterBindings}</h3>
+            {data.bindings.length === 0 ? (
+              <p className="text-12 text-fg-subtle">{t.continuityNoCharacterBindings}</p>
+            ) : (
+              data.bindings.map((binding) => (
+                <div
+                  key={binding.characterAssetId}
+                  className="flex items-center gap-2 text-12 text-fg-muted"
+                >
+                  <span className="truncate">
+                    {binding.characterAssetId} → {binding.boundAssetKind}:{binding.boundAssetId}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-ghost ml-auto text-status-danger-fg"
+                    disabled={deleteBinding.isPending}
+                    onClick={async () => {
+                      // 删绑定是破坏性动作：确认后才发请求，取消则什么都不做。
+                      if (
+                        await confirm({
+                          title: t.continuityRemoveBindingTitle,
+                          message: t.continuityRemoveBindingMessage,
+                          confirmLabel: t.continuityRemoveBindingAction,
+                          destructive: true,
+                        })
+                      )
+                        deleteBinding.mutate(binding.characterAssetId);
+                    }}
+                  >
+                    {t.continuityRemoveBindingAction}
+                  </button>
+                </div>
+              ))
+            )}
+            <div className="grid gap-2 sm:grid-cols-3">
+              <input
+                className="input"
+                value={characterAssetId}
+                onChange={(event) => setCharacterAssetId(event.target.value)}
+                placeholder={t.continuityCharacterAssetIdPlaceholder}
+              />
+              <select
+                className="input"
+                value={boundAssetKind}
+                onChange={(event) =>
+                  setBoundAssetKind(event.target.value as Binding["boundAssetKind"])
+                }
+              >
+                <option value="asset">{t.continuityBaseAsset}</option>
+                <option value="derived_asset">{t.continuityDerivedAsset}</option>
+              </select>
+              <input
+                className="input"
+                value={boundAssetId}
+                onChange={(event) => setBoundAssetId(event.target.value)}
+                placeholder={t.continuityBoundAssetIdPlaceholder}
+              />
             </div>
-          ))
-        )}
-      </div>
+            <button
+              type="button"
+              className="btn-ghost"
+              disabled={!characterAssetId.trim() || !boundAssetId.trim() || createBinding.isPending}
+              onClick={() => createBinding.mutate()}
+            >
+              {t.continuitySaveBinding}
+            </button>
+          </div>
+
+          <div className="space-y-2 border-t border-line pt-3">
+            <h3 className="text-14 font-medium text-fg-heading">{t.continuityAuditFindings}</h3>
+            {result.status === "pass" ? (
+              <p className="text-12 text-status-success-fg">{t.continuityAllChecksPassed}</p>
+            ) : (
+              // 同 code + 同 status 的发现合成一组，只显示组标题与影响对象数，明细在展开区里。
+              groupContinuityFindings(result.items).map(({ key, item, items }) => (
+                <div key={key} className="rounded-lg border border-line p-2 text-12">
+                  <div className="flex items-center gap-2">
+                    <span className={`chip ${STATUS_CLASS[item.status]}`}>
+                      {t[STATUS_LABEL[item.status]]}
+                    </span>
+                    <span className="text-fg-muted">
+                      {t.uiContinuityObjects}: {items.length}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-fg">{continuityFindingLabel(t, item.code)}</p>
+                  <details className="mt-2">
+                    <summary className="cursor-pointer text-fg-muted">
+                      {t.uiTechnicalDetails}
+                    </summary>
+                    <ul className="mt-2 max-h-48 space-y-2 overflow-y-auto break-words">
+                      {items.map((finding, index) => (
+                        <li key={`${finding.shotId ?? ""}:${finding.trackId ?? ""}:${index}`}>
+                          <code>{finding.code}</code> · {finding.shotId ?? finding.trackId ?? "—"}
+                          <p>{finding.reason}</p>
+                          <p>
+                            {t.continuityRemediationLabel}: {finding.remediation}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </details>
       {dialog}
     </section>
   );

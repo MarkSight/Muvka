@@ -171,3 +171,51 @@ describe("episode assets panel operations", () => {
     expect(lightbox).toContain("t.assetPromptLabel");
   });
 });
+
+describe("episode assets panel readability (F-041 / F-075 / F-076)", () => {
+  it("renders the asset cards before the continuity diagnostics, which start collapsed", () => {
+    const panel = assetsPanelSource();
+    const cards = panel.indexOf("<AdaptiveMediaRail");
+    const diagnostics = panel.indexOf("<CollapsibleDiagnostics");
+    expect(cards).toBeGreaterThan(0);
+    expect(diagnostics).toBeGreaterThan(cards);
+    // 两个连续性面板都在折叠容器之后出现，首屏不再是诊断。
+    expect(panel.indexOf('kind="asset"')).toBeGreaterThan(diagnostics);
+    expect(panel.indexOf('kind="derived_asset"')).toBeGreaterThan(diagnostics);
+    expect(source).toContain("const [open, setOpen] = useState(false);");
+  });
+
+  it("shows skeleton cards while the asset list loads and badges sheets as design sheets", () => {
+    const panel = assetsPanelSource();
+    expect(panel).toContain("data.isLoading");
+    expect(panel).toContain("skeleton-block");
+    expect(panel).toContain("ratioLabel={");
+    expect(panel).toContain("t.assetSheetBadge");
+  });
+});
+
+describe("candidate adoption, cross-storyboard selection and duration notice (T-E05-F12-001)", () => {
+  const storyboardPanel = () => functionSlice(source, "function EpisodeStoryboardTable");
+
+  it("adopts candidates through the shared gate-confirming flow in both candidate panels", () => {
+    expect(source).toContain('from "./candidateAdoption"');
+    for (const panel of [assetsPanelSource(), storyboardPanel()]) {
+      expect(panel).toContain("adoptCandidateWithGateConfirm");
+      // 旧写法：裸 PATCH，遇到视觉门警告只能显示错误、没有确认路径。
+      expect(panel).not.toMatch(
+        /selectCandidate = useMutation\(\{\s*mutationFn: \(candidateId: string\) =>\s*api\(/,
+      );
+    }
+  });
+
+  it("counts storyboard-referenced assets outside the episode list in select-all-ungenerated", () => {
+    const panel = assetsPanelSource();
+    expect(panel).toContain("storyboardReferencedExtraAssets");
+    expect(panel).toContain('["episode-storyboard-table", projectId, episodeId]');
+  });
+
+  it("shows a notice when track generation adjusted durations", () => {
+    expect(source).toContain("durationAdjustmentCount");
+    expect(source).toContain("productionDurationAdjusted");
+  });
+});

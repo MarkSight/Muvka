@@ -15,6 +15,10 @@ import { requireProject } from "@/lib/server/guard";
  */
 import { ensureProjectProductionMediaVersions } from "@/lib/server/projectMediaSync";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
+import {
+  countStoryboardImageReferences,
+  routeStoryboardImageModel,
+} from "@/lib/server/storyboardImageModelRouting";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
 import { storyboards } from "@markartland/db";
@@ -25,7 +29,10 @@ import { z } from "zod";
 
 const Body = z.object({
   storyboardIds: z.array(z.string()).min(1),
-  /** null = 用项目的默认图片模型；解析不出模型时返回 409 `model_not_configured`。 */
+  /**
+   * null = 用项目的默认图片模型；解析不出模型时返回 409 `model_not_configured`。默认模型属于 studio
+   * 图片家族时按每个镜头的引用数自动选档（见 `routeStoryboardImageModel`）。
+   */
   model: z.string().nullable().default(null),
   // regenerate：派发前先走标准提示词服务写一版新提示词（见
   // docs/designs/2026-09-05-提示词生成与媒体生成原子化.md）。默认 reuse 是旧行为，
@@ -42,7 +49,9 @@ const Body = z.object({
  * 静默忽略，不报错——批量入口按实际命中的行返回。
  * 输入：body 为上方 `Body`。
  * 输出：标准任务提交结构（`taskIds` / `createdTaskIds` / `reusedTaskIds` / `deduped`）。
- * 错误：404 `not_found`；400 `invalid_input`；409 `model_not_configured`（带 `kind: "image"`）与
+ * 错误：404 `not_found`；400 `invalid_input`；409 `model_not_configured`（带 `kind: "image"`）、
+ * `too_many_references`（studio 家族引用数超过 2）、`reference_count_mismatch`（显式 studio 模型的
+ * 参考位容量与镜头引用数不符，均整批拒绝，`failures` 逐行给出可读原因）与
  * 连续性准入的错误码（`continuity_confirmation_required` / `continuity_blocked` /
  * `continuity_unavailable`），准入失败体里 `failures` 逐行给出原因与待补确认。
  * 副作用：逐行建任务并在新建时把该行生成状态置 `queue`；复用时不改状态，避免把正在跑的行再推一版。
@@ -70,8 +79,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   } catch {
     // best-effort：补登记失败只会让准入按「无哈希」处理，不拦生成请求本身
   }
-  const model = parsed.data.model ?? defaultModelRefForKind(db, projectId, "image");
-  if (!model) {
+  const defaultModel = parsed.data.model ? null : defaultModelRefForKind(db, projectId, "image");
+  if (!parsed.data.model && !defaultModel) {
     return NextResponse.json({ error: "model_not_configured", kind: "image" }, { status: 409 });
   }
   const rows = db
@@ -112,8 +121,26 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     const code = denials[0]?.code ?? "continuity_unavailable";
     return NextResponse.json({ error: code, code, failures: denials }, { status: 409 });
   }
+  // 按镜头引用数选模型（或校验显式模型的参考位容量）；任一镜头不通过则整批不建任务。
+  const routed = new Map<string, string>();
+  const routeFailures = [];
+  for (const row of rows) {
+    const route = routeStoryboardImageModel({
+      requestedModel: parsed.data.model,
+      defaultModel,
+      refCount: countStoryboardImageReferences(db, projectId, row.id),
+    });
+    if (route.ok) routed.set(row.id, route.model);
+    else routeFailures.push({ storyboardId: row.id, code: route.code, message: route.message });
+  }
+  if (routeFailures.length > 0) {
+    const code = routeFailures[0]?.code ?? "model_not_configured";
+    return NextResponse.json({ error: code, code, failures: routeFailures }, { status: 409 });
+  }
   assertTaskEntrypoint("storyboard_image_generation", "page_route");
   for (const row of rows) {
+    const model = routed.get(row.id);
+    if (!model) continue;
     const result = taskCenter.createOrReuseActive({
       projectId,
       type: "storyboard_image_generation",

@@ -1,0 +1,95 @@
+/**
+ * TaskMetadata 描述列表结构契约（T-E02-F05-013）：`<dd>` 必须与 `<dt>` 同级成对出现，
+ * 不能嵌在 `<dt>` 里（HTML 描述列表的内容模型不允许）。用 `renderToStaticMarkup` 解析输出再检查层级。
+ */
+
+import { DICTIONARIES } from "@/lib/i18n/dictionaries";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import {
+  TaskFailureDetails,
+  TaskMetadata,
+  failureFirstSentence,
+  taskStepLabel,
+} from "./TaskMetadata";
+
+describe("TaskMetadata", () => {
+  const html = renderToStaticMarkup(
+    <TaskMetadata task={{ createdAt: 1_000, startTime: null, endTime: null }} />,
+  );
+  const doc = new DOMParser().parseFromString(html, "text/html");
+
+  it("dd 不是 dt 的后代", () => {
+    // HTML 解析器会自动把嵌套的 dd 纠正成同级，所以必须检查原始标记而不是解析后的 DOM
+    expect(html).not.toMatch(/<dt(?:(?!<\/dt>)[\s\S])*<dd/);
+  });
+
+  it("三个字段各有一对同级 dt / dd", () => {
+    const dts = doc.querySelectorAll("dt");
+    const dds = doc.querySelectorAll("dd");
+    expect(dts).toHaveLength(3);
+    expect(dds).toHaveLength(3);
+    for (const dt of Array.from(dts)) {
+      expect(dt.nextElementSibling?.tagName).toBe("DD");
+    }
+  });
+});
+
+describe("failureFirstSentence", () => {
+  it("returns the first sentence of the failure reason", () => {
+    expect(failureFirstSentence("Provider rejected the request. Retry later. trace=abc")).toBe(
+      "Provider rejected the request.",
+    );
+    expect(failureFirstSentence("模型额度不足。请充值后重试。")).toBe("模型额度不足。");
+    expect(failureFirstSentence("first line\nsecond line")).toBe("first line");
+  });
+
+  it("does not cut inside dotted tokens and truncates very long single sentences", () => {
+    expect(failureFirstSentence("model gpt-4.1 not found")).toBe("model gpt-4.1 not found");
+    const long = "x".repeat(400);
+    const out = failureFirstSentence(long);
+    expect(out.length).toBeLessThanOrEqual(161);
+    expect(out.endsWith("…")).toBe(true);
+  });
+
+  it("returns an empty string for blank reasons so the caller can use the generic fallback", () => {
+    expect(failureFirstSentence("  \n ")).toBe("");
+  });
+});
+
+describe("TaskFailureDetails", () => {
+  it("shows the first sentence in the summary and keeps the full reason in the body", () => {
+    const html = renderToStaticMarkup(
+      <TaskFailureDetails reason="Provider rejected the request. Retry later." />,
+    );
+    expect(html).toMatch(/<summary[^>]*>Provider rejected the request\.<\/summary>/);
+    expect(html).toContain("Provider rejected the request. Retry later.");
+  });
+
+  it("falls back to the generic label only when the reason is blank", () => {
+    const html = renderToStaticMarkup(<TaskFailureDetails reason="   " />);
+    expect(html).toMatch(/<summary[^>]*>[^<]+<\/summary>/);
+  });
+});
+
+describe("taskStepLabel", () => {
+  const en = DICTIONARIES.en;
+  const zh = DICTIONARIES.zh;
+
+  it("names the concrete step of a creative document task", () => {
+    const task = { type: "creative_document_generation", payload: { target: "storyboard_table" } };
+    expect(taskStepLabel(zh, task)).toBe("分镜表");
+    expect(taskStepLabel(en, task)).toBe("Storyboard table");
+  });
+
+  it("returns null for other task types, missing or unknown targets", () => {
+    expect(taskStepLabel(en, { type: "creative_document_generation", payload: {} })).toBeNull();
+    expect(
+      taskStepLabel(en, { type: "chapter_writing", payload: { target: "storyboard_table" } }),
+    ).toBeNull();
+    expect(
+      taskStepLabel(en, { type: "creative_document_generation", payload: { target: "nope" } }),
+    ).toBeNull();
+  });
+});

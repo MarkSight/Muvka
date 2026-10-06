@@ -49,7 +49,7 @@ export function BranchSimulator({ graph }: { graph: BranchGraphData }) {
   }
 
   if (graph.nodes.length === 0) {
-    return <div className="text-14 text-fg-subtle">{t.branchAddDecision}</div>;
+    return <div className="text-14 text-fg-subtle">{t.branchSimulatorEmpty}</div>;
   }
 
   return (

@@ -21,11 +21,13 @@ import {
   runMigrations,
   users,
 } from "@markartland/db";
+import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import type { TaskRow } from "@markartland/tasks";
 import { describe, expect, it, vi } from "vitest";
 import { probeLocalDependencies } from "./connectionStatus";
 import {
   buildPoolPolicy,
+  effectiveConcurrency,
   getLocalEndpointLease,
   localEndpointLease,
   shouldReleaseSchedulingSlotAfterProviderSubmission,
@@ -368,6 +370,37 @@ describe("buildPoolPolicy", () => {
     expect(policy.serialKey?.(mediaTask("video_generation", "video_track", "trk_1"))).toBe(
       "media:video:prj_1:video_track:trk_1",
     );
+  });
+});
+
+describe("effectiveConcurrency（F-070：与设置页共用 resolveEffectiveConcurrency）", () => {
+  it("个人覆盖 → provider 默认 → 1", () => {
+    const db = makeDb();
+    db.insert(users)
+      .values({ id: "usr_a", name: "A", passwordHash: "h", locale: "en", createdAt: 1 })
+      .run();
+    db.insert(providerConfigs)
+      .values({
+        id: "cfg_o",
+        providerId: "deepseek",
+        userId: "usr_a",
+        enabled: true,
+        concurrency: 4,
+        rateLimitPerMin: null,
+        inputValues: {},
+        enabledModels: [],
+        lastTestAt: null,
+        lastTestOk: null,
+      })
+      .run();
+    expect(effectiveConcurrency(db, "deepseek::cfg_o")).toBe(4);
+    db.update(providerConfigs).set({ concurrency: null }).run();
+    const defaultConcurrency = BUILTIN_PROVIDERS.find(
+      (row) => row.id === "deepseek",
+    )?.defaultConcurrency;
+    expect(effectiveConcurrency(db, "deepseek::cfg_o")).toBe(defaultConcurrency);
+    // 无配置行时至少允许一个。
+    expect(effectiveConcurrency(db, "unknown_provider")).toBe(1);
   });
 });
 

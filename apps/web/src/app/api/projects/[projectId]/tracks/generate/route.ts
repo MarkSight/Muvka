@@ -1,6 +1,7 @@
 import { serverContext } from "@/lib/server/context";
 import { admitGenerationConsumer } from "@/lib/server/continuityGenerationConsumers";
 import { transitionTrackGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
+import { clampTracksDurationToModel } from "@/lib/server/dataObjects/trackCommands";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
 /**
@@ -17,6 +18,7 @@ import { ensureProjectProductionMediaVersions } from "@/lib/server/projectMediaS
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
+import { resolveJobProvider } from "@/lib/server/workers";
 import { storyboards, videoTracks } from "@markartland/db";
 import { newId } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
@@ -32,12 +34,43 @@ const Body = z.object({
 });
 
 /**
+ * 所选视频模型声明的时长范围（秒），与 worker 的视频能力画像同口径：下限取最短声明时长
+ * （通用异步 provider 放宽到 1 秒），上限取最长。模型解析不出或没声明时长时返回 null，
+ * 此时不夹取，交给 worker 的既有校验。
+ */
+function videoDurationLimits(
+  db: ReturnType<typeof serverContext>["db"],
+  projectId: string,
+  modelRef: string | null,
+): { minSec: number; maxSec: number } | null {
+  try {
+    const resolved = resolveJobProvider(db, projectId, "video", modelRef);
+    const model = resolved.def.models.find(
+      (candidate) => candidate.kind === "video" && candidate.modelName === resolved.modelName,
+    );
+    const durations =
+      model?.kind === "video"
+        ? (model.durations ?? []).filter((value) => Number.isFinite(value) && value > 0)
+        : [];
+    if (durations.length === 0) return null;
+    return {
+      minSec: resolved.def.transport === "generic_async_job" ? 1 : Math.min(...durations),
+      maxSec: Math.max(...durations),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * 为选中的视频轨提交生成任务，一条轨一个任务。
  *
  * 鉴权与隔离：`requireProject`；轨的查询带 `projectId`，别家项目的 id 查不出行、不会建任务。
  * 输入：body 为 `Body`（本文件内定义，不导出）。
  * 输出：任务提交结构（`taskIds` / `createdTaskIds` / `reusedTaskIds` / `deduped`）外加 `failures`
- * 数组，每项含 `trackId`、`code`、`message` 与可选 `admission`。
+ * 数组，每项含 `trackId`、`code`、`message` 与可选 `admission`；以及 `durationAdjustments`
+ * （入队前被夹进模型时长范围的轨：`trackId` / `fromSec` / `toSec`，没有调整时为空数组）。
+ * 时长夹取发生在连续性整批准入通过之后、建任务之前，被拒的批次不改轨道。
  * 错误：404 `not_found`；400 `invalid_input`（body 不合法，附 `fields`）；409
  * `model_not_configured`（任一选中轨解析不出模型）。连续性拒绝不返回 HTTP 错误，而是放进 `failures`
  * 让界面按轨展示。
@@ -134,7 +167,22 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
 
   // 一次请求按整体准入：后面的轨被拒时，前面的轨也不建任务，避免半批提交。
   // submission 此时恒为空，返回它只为让客户端拿到统一形状。
-  if (failures.length > 0) return NextResponse.json({ ...submission, failures });
+  if (failures.length > 0)
+    return NextResponse.json({ ...submission, failures, durationAdjustments: [] });
+
+  // 时长按每条轨最终使用的模型夹进该模型的时长范围，不再让越界时长在 worker 里以 out_of_range 失败。
+  const durationAdjustments = clampTracksDurationToModel(
+    db,
+    { projectId, actor: "user", source: "api", operationId: newId("op") },
+    rows.flatMap((row) => {
+      const limits = videoDurationLimits(
+        db,
+        projectId,
+        parsed.data.model ?? row.model ?? defaultModel,
+      );
+      return limits ? [{ trackId: row.id, ...limits }] : [];
+    }),
+  );
 
   for (const row of rows) {
     if (!admitted.has(row.id)) continue;
@@ -162,5 +210,5 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     addTaskSubmission(submission, result);
   }
 
-  return NextResponse.json({ ...submission, failures });
+  return NextResponse.json({ ...submission, failures, durationAdjustments });
 }

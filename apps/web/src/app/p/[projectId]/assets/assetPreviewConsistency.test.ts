@@ -179,4 +179,25 @@ describe("assets media preview consistency", () => {
     expect(source).toContain("taskSubmissionErrorMessage(error, t)");
     expect(source).toContain("summary.failures.map(failureMessage)");
   });
+
+  it("D-043: grid columns are at least 260px and the card stacks media above the text", () => {
+    const card = functionSlice(source, "function AssetCard");
+    expect(source).toContain("ASSET_GRID_MIN_PX = 260");
+    expect(source).toContain("Math.max(baseGridColumn.minPx, ASSET_GRID_MIN_PX)");
+    expect(card).toContain("flex-col");
+  });
+
+  it("D-044: select-all spans every visible category and tabs carry an ungenerated badge", () => {
+    expect(source).toContain("selectableUngeneratedIds(");
+    expect(source).toContain("ungeneratedCountsByType(");
+    expect(source).toContain("selectAllUngeneratedDisabledReason(");
+    expect(source).toContain("t.assetsSelectAllUngeneratedNone");
+    expect(source).toContain("t.assetsSelectAllUngeneratedBusy");
+  });
+
+  it("D-045: the processing owner renders a failure block with a retry button", () => {
+    expect(processingSource).toContain("assetFailureView(");
+    expect(processingSource).toContain("failureMessage(");
+    expect(processingSource).toContain("t.assetsRetryGeneration");
+  });
 });

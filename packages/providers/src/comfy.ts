@@ -1209,6 +1209,31 @@ export interface ComfyInjectValues {
   seed?: number;
   /** D-005 帧率策略：`24fps` 强制帧率换算与 fps widget 都用 24；`provider_native` 保留 workflow 的值。 */
   frameRatePolicy?: "provider_native" | "24fps";
+  /**
+   * 本次提交的唯一后缀，追加到每个输出保存节点（SaveImage / SaveVideo 等）的 `filename_prefix`。
+   * 多后端网关上不同提交若写同名文件，`/view` 会互相覆盖，结果就串到别的任务上；
+   * 只改提交副本，不改 workflow 文件。缺省时每次调用自动生成一个随机后缀（每次提交都唯一，
+   * 不需要调用方记得传）；传入值用于需要可复现文件名的场合，传空串关闭注入。
+   * 非 `[A-Za-z0-9_-]` 的字符会被去掉，清空后等于不注入。
+   */
+  outputSuffix?: string;
+}
+
+/** 带 `filename_prefix` 的输出保存节点类别。 */
+const OUTPUT_SAVE_CLASSES = new Set(["SaveImage", "SaveVideo", "VHS_VideoCombine", "SaveAudio"]);
+
+/** 给副本图里所有输出保存节点的字符串前缀追加 `_<suffix>`；连线形态的前缀（来自别的节点）不动。 */
+function suffixOutputFilenamePrefixes(graph: ComfyGraph, suffix: string): void {
+  const safe = suffix.replace(/[^A-Za-z0-9_-]/g, "");
+  if (!safe) return;
+  for (const node of Object.values(graph)) {
+    if (!OUTPUT_SAVE_CLASSES.has(node.class_type)) continue;
+    const current = node.inputs.filename_prefix;
+    if (typeof current === "string") node.inputs.filename_prefix = `${current}_${safe}`;
+    else if (current === undefined || current === null) {
+      node.inputs.filename_prefix = `ComfyUI_${safe}`;
+    }
+  }
 }
 
 /** widget 值是否缺失（缺省、null 或空串）；H3 默认值补齐只处理这些位置。 */
@@ -1412,6 +1437,10 @@ export function applyWorkflowInputs(
       }
     }
   }
+  suffixOutputFilenamePrefixes(
+    clone,
+    values.outputSuffix ?? globalThis.crypto.randomUUID().replaceAll("-", "").slice(0, 16),
+  );
   // 最后再剪枝：保留采样器（连同它的 seed），删掉已孤立的参考组——与外部参考厂商
   // 构造出来的最小图一致。
   if (chain || mapping.linkSlots?.length) pruneUnreachable(clone, mapping.outputNodeId);

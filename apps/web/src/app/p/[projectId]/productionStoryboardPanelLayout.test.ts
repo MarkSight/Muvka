@@ -35,6 +35,35 @@ describe("merged storyboard table", () => {
     expect(table).toContain("{t.shotSize}");
   });
 
+  it("owns the continuity confirmation in an explicit mutateAsync path (F-055)", () => {
+    const table = storyboardTableSource();
+    // 确认框与 confirmed:true 重提由显式调用路径持有，不放在 mutation 的 onError 里做异步 UI。
+    expect(table).toContain("const submitImages = async");
+    expect(table).toContain("generateImages.mutateAsync({ storyboardIds, confirmed: true })");
+    expect(table).not.toContain("onError: async");
+    // 「生成所选图片」一次提交全部所选，不再切 4 个一批。
+    expect(table).toContain("runImages(selectedImageIds)");
+    expect(table).not.toContain("selectedImageIds.slice(");
+  });
+
+  it("keeps the table readable and puts continuity diagnostics after it, collapsed (F-054 / F-048)", () => {
+    const table = storyboardTableSource();
+    const source = productionSource();
+    // 提示词默认 3 行并可展开；缩略图保持 §7.3 F1 的 72px 档（由 productionSurface.tokens.test 锁定）；前两列吸左。
+    expect(table).toContain("<ClampedPrompt");
+    expect(source).toContain('"line-clamp-3"');
+    expect(table).toContain('className="w-[4.5rem]"');
+    expect(table).toContain("sticky left-0 z-content");
+    expect(table).toContain("sticky left-9 z-content");
+    // 诊断面板在表格之后，并包在默认折叠的容器里（首屏是分镜表）。
+    const panel = table.indexOf('kind="storyboard"');
+    expect(panel).toBeGreaterThan(table.indexOf("</table>"));
+    expect(table.lastIndexOf("<CollapsibleDiagnostics", panel)).toBeGreaterThan(
+      table.indexOf("</table>"),
+    );
+    expect(source).toContain("const [open, setOpen] = useState(false);");
+  });
+
   it("exposes the storyboard panel operations inline on the table rows", () => {
     const table = storyboardTableSource();
     // 批量工具栏带两套互不相干的「选中未生成」集合：图片与音频。

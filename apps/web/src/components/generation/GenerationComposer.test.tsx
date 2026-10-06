@@ -805,6 +805,34 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     expect(html).not.toContain('data-composer-option="true"');
   });
 
+  // F-033：已启用的连接会因工作流行缺失 / 能力未核实被首页目录过滤，菜单里只剩「暂无模型」会让用户
+  // 误以为连接没配好；空态必须带上原因与去处。
+  it("explains why the model menu is empty instead of only saying no models", () => {
+    const { container } = render(
+      <GenerationComposer {...composerProps({ capability: null, catalogFamilies: [] })} />,
+    );
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-composer-trigger="model"]')!);
+    const menu = document.querySelector('[data-composer-menu="model"]');
+    expect(menu?.textContent).toContain(DICTIONARIES.en.generationComposerModelEmptyReason);
+    cleanup();
+  });
+
+  // F-033 第 2 轮：全部模型被过滤时，空态要说出被过滤的数量与原因，且不把它们标成可用。
+  it("shows how many models were filtered and why when none are available", () => {
+    const { container } = render(
+      <GenerationComposer
+        {...composerProps({ capability: null, catalogFamilies: [], unavailableModelCount: 3 })}
+      />,
+    );
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-composer-trigger="model"]')!);
+    const menu = document.querySelector('[data-composer-menu="model"]');
+    expect(menu?.textContent).toContain(
+      DICTIONARIES.en.generationComposerModelUnavailableCount.replace("{n}", "3"),
+    );
+    expect(document.querySelectorAll('[data-composer-option="true"]').length).toBe(0);
+    cleanup();
+  });
+
   it("renders the ratio popover choices for image modality", () => {
     const { container } = render(<GenerationComposer {...composerProps()} />);
     fireEvent.click(container.querySelector<HTMLButtonElement>('[data-composer-trigger="spec"]')!);

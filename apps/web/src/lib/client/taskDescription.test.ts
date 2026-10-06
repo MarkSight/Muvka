@@ -70,4 +70,45 @@ describe("taskDescription", () => {
       }
     }
   });
+
+  it("derives step + object from payload.target and episodeNumber when the handle is missing (agent tasks)", () => {
+    const task = {
+      description: "",
+      type: "creative_document_generation",
+      payload: { target: "storyboard_table", episodeNumber: 3 },
+    };
+    expect(taskDescription(zh, task)).toBe("生成 EP3 分镜表");
+    expect(taskDescription(en, task)).toBe("Generate EP3 storyboard");
+  });
+
+  it("prefers the stored description over target derivation when it is non-empty", () => {
+    expect(
+      taskDescription(en, {
+        description: "Custom agent text",
+        type: "creative_document_generation",
+        payload: { target: "storyboard_table", episodeNumber: 3 },
+      }),
+    ).toBe("Custom agent text");
+  });
+
+  it("falls back to the task type label instead of an empty line", () => {
+    expect(
+      taskDescription(zh, {
+        description: "  ",
+        type: "creative_document_generation",
+        payload: {},
+      }),
+    ).toBe("创意文档生成");
+    expect(taskDescription(en, { description: "", type: "video_generation", payload: null })).toBe(
+      "Video generation",
+    );
+  });
+
+  it("has a localized template for the audio_visual_plan handle", () => {
+    const task = {
+      description: "Generate EP2 audio-visual creative plan",
+      payload: { desc: { key: "audio_visual_plan", params: { episode: 2 } } },
+    };
+    expect(taskDescription(zh, task)).not.toBe(task.description);
+  });
 });

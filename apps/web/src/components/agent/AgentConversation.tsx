@@ -397,6 +397,8 @@ function ChatSession({
   // A2：从 `data-tool_timing` 数据块取出的 per-toolCallId 耗时，单位 ms；步骤块用它显示工具耗时，
   // 不依赖本地墙钟（本地计时会把排队等待也算进去）。
   const [toolTimings, setToolTimings] = useState<Record<string, number>>({});
+  // 本轮的召回失败说明（`data-agent_recall` failed）：新会话首轮召回不到记忆时降级继续，必须让用户看到。
+  const [recallNotice, setRecallNotice] = useState<RecallNotice | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const programmaticScrollRef = useRef(false);
   // E1：把「重连上一轮」与「刚提交」分开，状态行才能显示「正在恢复会话」而不是笼统的「思考中」。
@@ -405,15 +407,41 @@ function ChatSession({
   // 本项目内的文本模型覆盖，按项目持久化。空串＝用项目默认文本模型（服务端解析）；
   // 会话中途改，只影响之后的轮次（已发出的请求体已冻结）。
   const modelStorageKey = `agentModel:${projectId}`;
-  const [model, setModel] = useState("");
+  const [storedModel, setStoredModel] = useState("");
   useEffect(() => {
-    setModel(localStorage.getItem(modelStorageKey) ?? "");
+    setStoredModel(localStorage.getItem(modelStorageKey) ?? "");
   }, [modelStorageKey]);
+  // 本地没有选择时取「已配置的默认文本模型」：与设置页、模型选择器共用同两条既有查询（不新增服务端），
+  // 这样选择器显示的就是实际会用的模型，而不是一个看不出含义的空值。
+  const modelDefaults = useQuery({
+    queryKey: ["model-defaults"],
+    queryFn: () =>
+      api<{ defaults: { text?: { providerId: string; modelName: string } | null } }>(
+        "/api/me/model-defaults",
+      ),
+    retry: false,
+  });
+  const providerCatalog = useQuery({
+    queryKey: ["providers"],
+    queryFn: () =>
+      api<{
+        providers: AgentProviderDef[];
+        configs: { providerId: string; enabled: boolean }[];
+      }>("/api/providers"),
+  });
+  const model = resolveAgentTextModel({
+    stored: storedModel,
+    explicitDefault: modelDefaults.data?.defaults.text ?? null,
+    providers: providerCatalog.data?.providers ?? [],
+    configs: providerCatalog.data?.configs ?? [],
+  });
+  // 两条查询都落定（成功或失败）仍解析不出模型，才提示「请先选择模型」；加载中不闪提示。
+  const modelMissing = !model && !providerCatalog.isPending && !modelDefaults.isPending;
   const modelRef = useRef(model);
   modelRef.current = model;
   const changeModel = useCallback(
     (next: string) => {
-      setModel(next);
+      setStoredModel(next);
       if (next) localStorage.setItem(modelStorageKey, next);
       else localStorage.removeItem(modelStorageKey);
     },
@@ -498,6 +526,8 @@ function ChatSession({
       } else if (dataPart.type === "data-user_question") {
         const question = questionFromData(dataPart.data);
         if (question) setPendingQuestion(question);
+      } else if (dataPart.type === "data-agent_recall") {
+        setRecallNotice(recallNoticeFromData(dataPart.data));
       } else if (dataPart.type === "data-tool_error") {
         // B2：记下 toolCallId → 稳定错误码，供按错误类型上色。
         const payload = dataPart.data as { toolCallId?: unknown; code?: unknown };
@@ -591,6 +621,7 @@ function ChatSession({
   const ask = useCallback(
     (text: string) => {
       setSubmissionError(null);
+      setRecallNotice(null);
       // 记下这轮开始时的修订号：服务端修订号超过它才说明这轮已落库，可以覆盖本地消息。
       localTurnStartedRevisionRef.current = historyRevision;
       setPendingQuestion(null);
@@ -752,8 +783,9 @@ function ChatSession({
    */
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (streaming || (!input.trim() && !files?.length)) return;
+    if (streaming || modelMissing || (!input.trim() && !files?.length)) return;
     setSubmissionError(null);
+    setRecallNotice(null);
     localTurnStartedRevisionRef.current = historyRevision;
     setPendingQuestion(null);
     const pendingFiles = files;
@@ -770,6 +802,15 @@ function ChatSession({
   }
 
   const visibleError = error ? coerceChatError(error) : submissionError;
+  // 服务端召回致命失败写成 `agent_recall_failed:<code>` 的 error part，这里换成本地化说明。
+  const visibleErrorText = visibleError
+    ? visibleError.message.startsWith(RECALL_FAILED_ERROR_PREFIX)
+      ? t.agentRecallFailedError.replace(
+          "{code}",
+          visibleError.message.slice(RECALL_FAILED_ERROR_PREFIX.length),
+        )
+      : visibleError.message
+    : "";
   // 钉按会话查；sessionId 为 null（项目还没有会话）时不发请求，也就没有可钉的消息。
   const pinsKey = ["agent-memory-pins", projectId, sessionId] as const;
   const pins = useQuery({
@@ -874,7 +915,15 @@ function ChatSession({
           {!streaming && turn && turn.state !== "running" && <TurnStatus turn={turn} />}
           {visibleError && (
             <div className="rounded-xl bg-status-danger-soft px-3 py-2 text-12 text-status-danger-fg">
-              {visibleError.message}
+              {visibleErrorText}
+            </div>
+          )}
+          {recallNotice && !visibleError && (
+            <div
+              className="rounded-xl bg-status-warning-soft px-3 py-2 text-12 text-status-warning-fg"
+              data-agent-recall-notice={recallNotice.code}
+            >
+              {t.agentRecallFailedNotice}
             </div>
           )}
           {pendingQuestion && (
@@ -909,6 +958,7 @@ function ChatSession({
         setFiles={setFiles}
         fileRef={fileRef}
         usageStrip={<UsageStrip projectId={projectId} messages={messages} />}
+        modelMissing={modelMissing}
         onStop={cancelAgentTurn}
         stopping={stopping}
         modelPicker={
@@ -1479,9 +1529,69 @@ function formatDurationMs(ms: number): string {
   return `${minutes}m${remainder}s`;
 }
 
+/** `/api/providers` 里 provider 定义中本组件用到的部分。 */
+interface AgentProviderDef {
+  id: string;
+  models: { kind: string; modelName: string }[];
+}
+
+/**
+ * 解析这一轮对话实际使用的文本模型引用（`providerId::modelName`）。
+ *
+ * 顺序：本地已选 → 用户显式设置的默认文本模型 → 第一个已启用且声明了文本模型的 provider
+ * （与服务端「全局默认 → 首个启用 provider」同向，让选择器显示的不是空值）。三者都没有返回空串，
+ * 由调用方禁用发送并提示「请先选择模型」。服务端最终仍会按自己的解析链裁决。
+ */
+export function resolveAgentTextModel(input: {
+  stored: string;
+  explicitDefault: { providerId: string; modelName: string } | null;
+  providers: AgentProviderDef[];
+  configs: { providerId: string; enabled: boolean }[];
+}): string {
+  if (input.stored) return input.stored;
+  if (input.explicitDefault) {
+    return pickerValueToStoredTextModel(input.explicitDefault) ?? "";
+  }
+  const enabled = new Set(input.configs.filter((c) => c.enabled).map((c) => c.providerId));
+  for (const provider of input.providers) {
+    if (!enabled.has(provider.id)) continue;
+    const textModel = provider.models.find((m) => m.kind === "text");
+    if (textModel) {
+      return (
+        pickerValueToStoredTextModel({
+          providerId: provider.id,
+          modelName: textModel.modelName,
+        }) ?? ""
+      );
+    }
+  }
+  return "";
+}
+
+/** 服务端召回致命失败时 error part 文本的前缀，后面跟域错误码。 */
+const RECALL_FAILED_ERROR_PREFIX = "agent_recall_failed:";
+
+/** 一次召回失败的可展示信息；`degraded` 表示服务端已降级继续本轮（助手仍会回复）。 */
+interface RecallNotice {
+  code: string;
+  degraded: boolean;
+}
+
+/** 从 `data-agent_recall` 载荷取出失败说明；`ready` 或形状不对返回 null。 */
+export function recallNoticeFromData(data: unknown): RecallNotice | null {
+  if (typeof data !== "object" || data === null) return null;
+  const payload = data as { status?: unknown; code?: unknown; degraded?: unknown };
+  if (payload.status !== "failed") return null;
+  const code = typeof payload.code === "string" ? payload.code : "unknown";
+  const degraded = payload.degraded === true;
+  // 新会话首轮的会话行在召回之后才建，降级的 not_found 是预期情形，不是失败。
+  if (degraded && code === "not_found") return null;
+  return { code, degraded };
+}
+
 /** 推理强度档位的取值与字典键；空串是「用 provider 默认」，其余与 provider 的档位名一一对应。 */
 const EFFORT_LEVELS = [
-  { value: "", labelKey: "effortProviderDefault" as const },
+  { value: "", labelKey: "agentEffortProviderDefault" as const },
   { value: "none", labelKey: "effortNone" as const },
   { value: "minimal", labelKey: "effortMinimal" as const },
   { value: "low", labelKey: "effortLow" as const },
@@ -1803,6 +1913,7 @@ function UserQuestionCard({
  */
 function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMessage[] }) {
   const { t } = useI18n();
+  const [usageOpen, setUsageOpen] = useState(false);
   const summary = useQuery({
     queryKey: ["usage", projectId],
     queryFn: () =>
@@ -1885,18 +1996,32 @@ function UsageStrip({ projectId, messages }: { projectId: string; messages: UIMe
 
   return (
     <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap text-11 leading-8 text-fg-subtle">
-      <span className="shrink-0" title={t.cacheHits}>
-        ⚡ {t.cacheHits}: {totals?.cacheHits ?? session.hits}
-      </span>
-      <span className="shrink-0" title={t.cacheHitRatio} data-cache-hit-ratio={cacheRatio}>
-        ◳ {t.cacheHitRatio}: {cacheRatio}%
-      </span>
-      <span className="shrink-0" title={breakdownTitle} data-usage-breakdown="session">
-        ◌ {t.tokens}: {formatTokens(totals?.totalTokens ?? session.tokens)}
-      </span>
-      <span className="shrink-0" title={t.estCost}>
-        $ {t.estCost}: {formatCost(totals?.costUsd ?? session.cost)}
-      </span>
+      {/* 缓存命中、命中率、Token、估算费用对创作者是噪音，默认收起，点「详情」才展开。 */}
+      <button
+        type="button"
+        className="shrink-0 text-fg-subtle hover:text-fg"
+        aria-expanded={usageOpen}
+        data-usage-details-toggle
+        onClick={() => setUsageOpen((open) => !open)}
+      >
+        {usageOpen ? "▾" : "▸"} {t.agentUsageDetails}
+      </button>
+      {usageOpen && (
+        <>
+          <span className="shrink-0" title={t.cacheHits}>
+            ⚡ {t.cacheHits}: {totals?.cacheHits ?? session.hits}
+          </span>
+          <span className="shrink-0" title={t.cacheHitRatio} data-cache-hit-ratio={cacheRatio}>
+            ◳ {t.cacheHitRatio}: {cacheRatio}%
+          </span>
+          <span className="shrink-0" title={breakdownTitle} data-usage-breakdown="session">
+            ◌ {t.tokens}: {formatTokens(totals?.totalTokens ?? session.tokens)}
+          </span>
+          <span className="shrink-0" title={t.estCost}>
+            $ {t.estCost}: {formatCost(totals?.costUsd ?? session.cost)}
+          </span>
+        </>
+      )}
       {perTurn && (
         <span className="shrink-0" title={perTurnTitle} data-usage-per-turn>
           ↻ {t.perTurnUsage}: {formatTokens(perTurn.tokens)} · {formatCost(perTurn.cost)}
@@ -1965,6 +2090,7 @@ function ChatInput({
   fileRef,
   usageStrip,
   modelPicker,
+  modelMissing,
 }: {
   projectId: string;
   input: string;
@@ -1978,6 +2104,8 @@ function ChatInput({
   fileRef: React.RefObject<HTMLInputElement | null>;
   usageStrip?: React.ReactNode;
   modelPicker?: React.ReactNode;
+  /** 没有可用的文本模型：发送按钮禁用并给出原因。 */
+  modelMissing?: boolean;
 }) {
   const { t } = useI18n();
   const formRef = useRef<HTMLFormElement>(null);
@@ -2209,7 +2337,8 @@ function ChatInput({
           <button
             type="submit"
             className="btn min-w-16 shrink-0 whitespace-nowrap"
-            disabled={!input.trim() && !files?.length}
+            disabled={modelMissing || (!input.trim() && !files?.length)}
+            title={modelMissing ? t.agentModelRequired : undefined}
           >
             {t.send}
           </button>

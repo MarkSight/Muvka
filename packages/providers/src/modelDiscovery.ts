@@ -27,6 +27,11 @@ export interface DiscoveredProviderModel {
   source: "remote" | "static";
   /** 仅文本模型会带：镜像静态声明的 `supportsVision`。 */
   supportsVision?: boolean;
+  /**
+   * 网关在 `/models` 条目里自带的状态串（如 `unreachable`），原样透传给界面标注；网关没给或不是
+   * 非空字符串时不带该字段。静态条目永远没有。
+   */
+  status?: string;
 }
 
 /** 单次远端发现的条数上限，防止超大列表撑爆缓存与界面。 */
@@ -129,9 +134,17 @@ export async function discoverProviderModels(
         ? (entry as { id: string }).id.trim()
         : "";
     if (!id || id.length > MAX_DISCOVERED_MODEL_ID_LENGTH) continue;
+    const rawStatus = (entry as { status?: unknown }).status;
+    const status = typeof rawStatus === "string" ? rawStatus.trim() : "";
     if (crossModal.has(id) || seen.has(id)) continue;
     seen.add(id);
-    remote.push({ kind, name: id, modelName: id, source: "remote" });
+    remote.push({
+      kind,
+      name: id,
+      modelName: id,
+      source: "remote",
+      ...(status ? { status } : {}),
+    });
     if (remote.length >= MAX_DISCOVERED_MODELS) break;
   }
 

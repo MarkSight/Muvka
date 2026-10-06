@@ -42,6 +42,21 @@ describe("episode selectors", () => {
     for (const source of [production(), canvas()]) {
       expect(source).toContain("flex flex-wrap items-center gap-x-3 gap-y-2");
     }
-    expect(production()).not.toContain("overflow-x-auto");
+  });
+
+  it("splits the production header into a tab row and an episode/mode row (F-019)", () => {
+    const source = production();
+    const toolbarStart = source.indexOf("<PageToolbar");
+    const toolbarEnd = source.indexOf("/>", source.indexOf("tabs={", toolbarStart));
+    const toolbar = source.slice(toolbarStart, toolbarEnd);
+    // 页签行：不折行、不收缩，窄时横向滚动；集数下拉与模式选择不再塞进工具栏同一行。
+    expect(toolbar).toContain("overflow-x-auto");
+    expect(toolbar).toContain("shrink-0 whitespace-nowrap");
+    expect(toolbar).not.toContain("<EpisodeSelect");
+    expect(toolbar).not.toContain("<TrackModeSelector");
+    const row = source.indexOf('data-testid="production-episode-row"');
+    expect(row).toBeGreaterThan(toolbarEnd);
+    expect(source.indexOf("<EpisodeSelect", row)).toBeGreaterThan(row);
+    expect(source.indexOf("<TrackModeSelector", row)).toBeGreaterThan(row);
   });
 });

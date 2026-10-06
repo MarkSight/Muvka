@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   type MarkArtLandDb,
   assets,
@@ -10,6 +10,7 @@ import {
   mediaAssetVersions,
   mediaCandidates,
   providerConfigs,
+  resolveDataPath,
   scriptEpisodes,
   storyboardAssets,
   storyboards,
@@ -153,7 +154,14 @@ import { resolveEffectiveCharacterBinding } from "./dataObjects/continuityComman
 import { transitionTrackGeneration } from "./dataObjects/generationStateTransitions";
 import { replaceProjectedStoryboardAssets } from "./dataObjects/storyboardCommands";
 import { encodeModelRef } from "./llm";
-import { resolveMediaCandidateGateEvidence, selectMediaCandidate } from "./mediaCandidates";
+import {
+  CONTINUITY_SELECTION_POLICY_VERSION,
+  mediaCandidateBodyHash,
+  mediaCandidateEvidenceFingerprint,
+  readMediaCandidateSnapshotHash,
+  resolveMediaCandidateGateEvidence,
+  selectMediaCandidate,
+} from "./mediaCandidates";
 import { validateShotContinuitySequence } from "./shotContinuityValidator";
 import {
   markVideoRemoteAwaitingRecovery,
@@ -263,10 +271,20 @@ function addReferenceOnlyTrack(db: MarkArtLandDb, model = "MiniMax-H3"): void {
 
 /**
  * 视频 worker 真正执行的关键帧资格审查（`workers.ts` 的 `qualifiedTrackKeyframe`）：分镜有选中且成功的
- * 图片候选，并且有 `pass` 的门记录。候选经生产写入路径登记，所以门证据的指纹不是手拼出来的。
+ * 图片候选，并且门证据合格。候选是受连续性门管理的真实文件候选：冻结快照 + 数据根下的真实字节 +
+ * 与二者匹配的门指纹，否则无法验证的旧候选即使 gate pass 也不合格。
  */
 function addQualifiedKeyframe(db: MarkArtLandDb, storyboardId: string): string {
   const candidateId = `cnd_keyframe_${storyboardId}`;
+  const filePath = `storage/images/${candidateId}.png`;
+  const fullPath = resolveDataPath(filePath);
+  mkdirSync(dirname(fullPath), { recursive: true });
+  writeFileSync(fullPath, `keyframe bytes ${storyboardId}`);
+  const generationSnapshotRef = JSON.stringify({
+    snapshotId: `snap_${storyboardId}`,
+    canonicalHash: `canonical_${storyboardId}`,
+  });
+  const inputFingerprint = `fingerprint_${storyboardId}`;
   db.insert(mediaCandidates)
     .values({
       id: candidateId,
@@ -274,21 +292,29 @@ function addQualifiedKeyframe(db: MarkArtLandDb, storyboardId: string): string {
       targetKind: "storyboard",
       targetId: storyboardId,
       mediaKind: "image",
-      filePath: VISUAL_CONTINUITY_FIXTURE.images.shotEp1_01,
+      filePath,
       state: "succeeded",
       selected: true,
+      generationSnapshotRef,
+      inputFingerprint,
       selectedAt: 1,
       createdAt: 1,
     })
     .run();
+  const bodyHash = mediaCandidateBodyHash({ filePath });
+  const snapshotHash = readMediaCandidateSnapshotHash({
+    generationSnapshotRef,
+    inputFingerprint,
+  }).snapshotHash;
+  if (!bodyHash || !snapshotHash) throw new Error("fixture candidate identity missing");
   db.insert(deliveryGateRuns)
     .values({
       id: `gate_${candidateId}`,
       projectId: PROJECT_ID,
       candidateKind: "media_candidate",
       candidateId,
-      policyVersion: "continuity-policy-v1",
-      sourceFingerprint: "frame-body-and-snapshot",
+      policyVersion: CONTINUITY_SELECTION_POLICY_VERSION,
+      sourceFingerprint: mediaCandidateEvidenceFingerprint({ bodyHash, snapshotHash }),
       status: "pass",
       createdAt: 1,
       updatedAt: 1,

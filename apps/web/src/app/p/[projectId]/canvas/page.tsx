@@ -9,11 +9,11 @@
  * 数据通道：项目查询决定走哪条分支，剧集查询供两边的选择器；promo 模式再按片段各开一个
  * summary 查询，一次并发取 storyboards 与 tracks 的摘要。本页不订 SSE——画布节点的实时内容由
  * `InfiniteCanvas` 自己订阅。
- * 状态集合：loading（`LoadingPanel`）、empty（没有剧集时给 `EmptyState`，文案 `t.noEpisodes`）、等待自动选中
+ * 状态集合：loading（骨架，超过 10 秒追加「仍在加载」与重试）、empty（没有剧集时给 `EmptyState`，文案 `t.noEpisodes`）、等待自动选中
  * （`episodeId` 还为空时渲染 `null`，避免闪一下空画布）。
  * 响应式：没有断点分支。表头用 `flex-wrap` 保证窄视口换行而不是被裁掉，画布吃掉剩余高度
  * （`h-[calc(100vh-3rem)]`）；promo 模式的左栏固定 16rem。
- * 动画：`transition-colors` 与 `LoadingPanel` 的旋转指示器，无常驻动画。
+ * 动画：`transition-colors` 与 骨架的 `animate-pulse`，无其它常驻动画。
  * 不变量：被 `apps/web/src/app/p/[projectId]/episodeSelectLayout.test.ts` 按源码文本扫描——表头必须
  * 保留 `flex flex-wrap items-center gap-x-3 gap-y-2`，必须渲染 `<EpisodeSelect>`，且不得手写剧集
  * 选择器的固定宽度（历史 tripwire 锁过的两个宽度类名都已废弃，宽度归 `EpisodeSelect` 自己）。
@@ -22,7 +22,6 @@
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
 import { EpisodeSelect } from "@/components/EpisodeSelect";
 import { MediaPreview, useProjectRatio } from "@/components/MediaPreview";
-import { LoadingPanel } from "@/components/StageLoadingShell";
 import { InfiniteCanvas } from "@/components/canvas/InfiniteCanvas";
 import { PageToolbar } from "@/components/shell/PageToolbar";
 import { EmptyState } from "@/components/workflow/EmptyState";
@@ -80,6 +79,37 @@ function clipCompletionLabel(t: Dict, state: ClipCompletionState): string {
   if (state === "processing") return t.state_generating;
   if (state === "done") return t.state_succeeded;
   return t.ready;
+}
+
+/** 加载超过此时长仍未返回，就提示「仍在加载」并给重试入口（毫秒）。 */
+const SLOW_LOADING_MS = 10_000;
+
+/**
+ * 剧集列表加载占位：先给骨架，超过 `SLOW_LOADING_MS` 仍未返回时追加说明与重试按钮。
+ * 重试只重新触发剧集查询（`onRetry`），不改查询本身；计时随组件卸载清理。
+ */
+function CanvasLoadingPanel({ onRetry }: { onRetry: () => void }) {
+  const { t } = useI18n();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), SLOW_LOADING_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div className="panel flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6">
+      <div
+        data-testid="canvas-loading-skeleton"
+        className="h-full min-h-24 w-full animate-pulse rounded-xl bg-surface"
+        aria-hidden="true"
+      />
+      <p className="text-14 text-fg-muted">{slow ? t.canvasStillLoading : t.loading}</p>
+      {slow && (
+        <button type="button" className="btn btn-secondary" onClick={onRetry}>
+          {t.retry}
+        </button>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -143,7 +173,7 @@ function LegacyCanvasPage({ projectId }: { projectId: string }) {
       </PageToolbar>
 
       {episodes.isLoading ? (
-        <LoadingPanel label={t.loading} className="min-h-0 flex-1" />
+        <CanvasLoadingPanel onRetry={() => episodes.refetch()} />
       ) : rows.length === 0 ? (
         <EmptyState
           spec={{
@@ -217,7 +247,7 @@ function PromoCanvasPage({ projectId }: { projectId: string }) {
     <div className="flex h-[calc(100vh-3rem)] min-h-0 flex-col gap-3">
       <PageToolbar title={t.canvas} bleed className="shrink-0" />
       {episodes.isLoading ? (
-        <LoadingPanel label={t.loading} className="min-h-0 flex-1" />
+        <CanvasLoadingPanel onRetry={() => episodes.refetch()} />
       ) : rows.length === 0 ? (
         <EmptyState
           spec={{

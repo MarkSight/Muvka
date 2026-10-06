@@ -6,7 +6,9 @@
  * 数据来源：只读 `useTaskQueue(projectId)` 的计数做角标；面板里的队列组件、续接横幅、待办面板各自取数。
  * 边界：宿主只管开关、分页与挂载点，不取业务数据；`WorkspaceAuxiliary` 把子节点送进挂载点。
  * 状态集合：收起与展开；五个分页 `tasks`/`resume`/`todo`/`context`/`continuity`。
- * 角标一次只显示一类：有任务在跑显示运行数，全都跑完且还有失败才显示失败数。
+ * 角标一次只显示一类：有任务在跑显示运行数（`queue.activeCount`，带「N 个进行中的任务」说明），全都跑完且
+ * 还有失败才显示失败数。可折叠成右下角的小圆点（有进行中任务时圆点带运行色），折叠状态记在
+ * localStorage（读写都包 try/catch），折叠后不占页面底部空间。
  * 响应式：面板宽 `min(36rem, 100vw - 1.5rem)`、高不超过 `100dvh - 6rem`，窄屏不溢出。动画：无。
  * 被 `apps/web/src/app/p/[projectId]/layout.integration.test.tsx` 按源码文本扫描：必须保留
  * `<GlobalQueueWidget … embedded />` 与 `<ResumeRecapBanner … />` 的调用形态。
@@ -14,12 +16,16 @@
 import { GlobalQueueWidget } from "@/components/queue/GlobalQueueWidget";
 import { ResumeRecapBanner } from "@/components/queue/ResumeRecapBanner";
 import { useTaskQueue } from "@/lib/client/taskQueueStore";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
-import { ListTodo, X } from "lucide-react";
+import { ListTodo, Minus, X } from "lucide-react";
 import { type ReactNode, createContext, useContext, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ContinueBanner } from "./ContinueBanner";
 import { WorkflowTodoPanel } from "./WorkflowTodoPanel";
+
+/** 折叠状态的 per-viewer 记忆键；只是个人偏好，读写失败（隐私模式、被屏蔽）时按未折叠处理。 */
+const COLLAPSED_STORAGE_KEY = "mal.workspaceSupport.collapsed";
 
 type Panel = "resume" | "tasks" | "todo" | "continuity" | "context";
 /** 两个 portal 挂载点：页面把连续性面板与「页面信息」内容投递到这里。 */
@@ -50,11 +56,30 @@ export function WorkspaceSupport({
   const { t } = useI18n();
   const queue = useTaskQueue(projectId);
   const [open, setOpen] = useState(false);
+  // 初始值固定为未折叠，挂载后再读存储，避免服务端渲染与客户端首帧不一致。
+  const [collapsed, setCollapsed] = useState(false);
   const [panel, setPanel] = useState<Panel>("tasks");
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [contextHost, setContextHost] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
+    try {
+      setCollapsed(window.localStorage.getItem(COLLAPSED_STORAGE_KEY) === "1");
+    } catch {
+      // 存储不可用：保持未折叠。
+    }
+  }, []);
+  const changeCollapsed = (next: boolean) => {
+    setCollapsed(next);
+    try {
+      window.localStorage.setItem(COLLAPSED_STORAGE_KEY, next ? "1" : "0");
+    } catch {
+      // 存储不可用：本次会话内仍然生效，只是不记住。
+    }
+  };
+  useEffect(() => {
     if (requestedTodo) {
+      // 待办入口要求打开面板时必须可见，顺带展开（不改写记住的偏好）。
+      setCollapsed(false);
       setOpen(true);
       setPanel("todo");
       onTodoHandled();
@@ -136,29 +161,70 @@ export function WorkspaceSupport({
             </div>
           </div>
         </section>
-        <button
-          type="button"
-          className="panel ml-auto flex items-center gap-2 rounded-full px-4 py-2 text-13 shadow-menu"
-          aria-expanded={open}
-          aria-label={t.workspaceSupport}
-          onClick={() => setOpen(!open)}
-        >
-          <ListTodo size={16} />
-          {t.workspaceSupport}
-          {queue.activeCount === 0 && queue.byFilter("failed").length > 0 && (
-            <span
-              className="chip bg-status-danger-soft tabular-nums text-status-danger-fg"
-              title={t.queueTabFailed}
+        {collapsed && !open ? (
+          <button
+            type="button"
+            className="ml-auto flex h-11 w-11 items-center justify-center rounded-full"
+            aria-label={t.workspaceSupportExpand}
+            title={t.workspaceSupportExpand}
+            onClick={() => changeCollapsed(false)}
+          >
+            {/* 按钮本体是 44px 透明热区（DESIGN D-018），可见的 24px 圆点由内层承担。 */}
+            <span className="panel flex h-6 w-6 items-center justify-center rounded-full shadow-menu">
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${
+                  queue.activeCount > 0 ? "bg-status-running" : "bg-fg-subtle"
+                }`}
+              />
+            </span>
+          </button>
+        ) : (
+          <div className="flex items-center justify-end gap-1">
+            <button
+              type="button"
+              className="btn-ghost btn-sm rounded-full"
+              aria-label={t.workspaceSupportCollapse}
+              title={t.workspaceSupportCollapse}
+              onClick={() => {
+                setOpen(false);
+                changeCollapsed(true);
+              }}
             >
-              {queue.byFilter("failed").length}
-            </span>
-          )}
-          {queue.activeCount > 0 && (
-            <span className="chip bg-status-running-soft tabular-nums text-status-running-fg">
-              {queue.activeCount}
-            </span>
-          )}
-        </button>
+              <Minus size={14} />
+            </button>
+            <button
+              type="button"
+              className="panel flex items-center gap-2 rounded-full px-4 py-2 text-13 shadow-menu"
+              aria-expanded={open}
+              aria-label={t.workspaceSupport}
+              onClick={() => setOpen(!open)}
+            >
+              <ListTodo size={16} />
+              {t.workspaceSupport}
+              {queue.activeCount === 0 && queue.byFilter("failed").length > 0 && (
+                <span
+                  className="chip bg-status-danger-soft tabular-nums text-status-danger-fg"
+                  title={t.queueTabFailed}
+                >
+                  {queue.byFilter("failed").length}
+                </span>
+              )}
+              {queue.activeCount > 0 && (
+                <span
+                  className="chip bg-status-running-soft tabular-nums text-status-running-fg"
+                  title={interpolateMessage(t.workspaceSupportActiveTasks, {
+                    count: queue.activeCount,
+                  })}
+                  aria-label={interpolateMessage(t.workspaceSupportActiveTasks, {
+                    count: queue.activeCount,
+                  })}
+                >
+                  {queue.activeCount}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
       </div>
     </SupportContext.Provider>
   );

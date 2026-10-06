@@ -2,14 +2,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireProject: vi.fn<() => Promise<{ id: string } | null>>(async () => ({ id: "project-1" })),
+  taskList: vi.fn<(projectId: string) => unknown[]>(() => []),
   serverContext: vi.fn(() => ({
     db: { marker: "db" },
-    taskCenter: { marker: "taskCenter" },
+    taskCenter: { marker: "taskCenter", list: (projectId: string) => mocks.taskList(projectId) },
   })),
   retryFailedBatch: vi.fn(() => ({ retried: [], skipped: [] })),
   deleteTaskBatch: vi.fn(() => ({ deleted: [], skipped: [] })),
 }));
 
+vi.mock("@/lib/server/taskPresentation", () => ({
+  withDisplayTaskModels: (_db: unknown, _projectId: string, rows: unknown[]) => rows,
+}));
+vi.mock("@/lib/server/taskThumbnail", () => ({
+  resolveTaskThumbnails: () => new Map(),
+}));
 vi.mock("@/lib/server/guard", () => ({ requireProject: mocks.requireProject }));
 vi.mock("@/lib/server/context", () => ({ serverContext: mocks.serverContext }));
 vi.mock("@/lib/server/taskRetry", () => ({
@@ -17,7 +24,7 @@ vi.mock("@/lib/server/taskRetry", () => ({
   deleteTaskBatch: mocks.deleteTaskBatch,
 }));
 
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 const ctx = { params: Promise.resolve({ projectId: "project-1" }) };
 
@@ -36,7 +43,7 @@ describe("task batch action route", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ deleted: [], skipped: [] });
     expect(mocks.deleteTaskBatch).toHaveBeenCalledWith(
-      mocks.serverContext.mock.results[0]?.value.taskCenter,
+      expect.objectContaining({ marker: "taskCenter" }),
       ["t1", "t2"],
       "project-1",
     );
@@ -48,7 +55,7 @@ describe("task batch action route", () => {
     expect(response.status).toBe(200);
     expect(mocks.retryFailedBatch).toHaveBeenCalledWith(
       mocks.serverContext.mock.results[0]?.value.db,
-      mocks.serverContext.mock.results[0]?.value.taskCenter,
+      expect.objectContaining({ marker: "taskCenter" }),
       ["t1"],
       "project-1",
     );
@@ -80,5 +87,59 @@ describe("task batch action route", () => {
     expect(response.status).toBe(404);
     expect(mocks.serverContext).not.toHaveBeenCalled();
     expect(mocks.deleteTaskBatch).not.toHaveBeenCalled();
+  });
+});
+
+function taskRow(id: string, state: string, createdAt: number) {
+  return { id, state, createdAt, projectId: "project-1", type: "script_episode", payload: {} };
+}
+
+function listRequest(query = ""): Request {
+  return new Request(`http://localhost/api/projects/project-1/tasks${query}`);
+}
+
+describe("task list route", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireProject.mockResolvedValue({ id: "project-1" });
+  });
+
+  it("keeps old pending and running tasks even when 600 newer finished tasks exist", async () => {
+    const rows = [
+      taskRow("old-pending", "pending", 1),
+      taskRow("old-running", "running", 2),
+      ...Array.from({ length: 600 }, (_, i) => taskRow(`done-${i}`, "succeeded", 100 + i)),
+    ];
+    mocks.taskList.mockReturnValue(rows);
+    const body = await (await GET(listRequest(), ctx)).json();
+    const ids = body.tasks.map((task: { id: string }) => task.id);
+    expect(ids).toContain("old-pending");
+    expect(ids).toContain("old-running");
+    expect(ids.length).toBe(202);
+    expect(body.nextCursor).toEqual(expect.any(String));
+  });
+
+  it("pages finished tasks by limit and cursor without repeating active tasks", async () => {
+    const rows = [
+      taskRow("active", "running", 1),
+      ...Array.from({ length: 5 }, (_, i) => taskRow(`done-${i}`, "failed", 10 + i)),
+    ];
+    mocks.taskList.mockReturnValue(rows);
+    const first = await (await GET(listRequest("?limit=2"), ctx)).json();
+    expect(first.tasks.map((t: { id: string }) => t.id)).toEqual(["done-4", "done-3", "active"]);
+    const second = await (
+      await GET(listRequest(`?limit=2&cursor=${encodeURIComponent(first.nextCursor)}`), ctx)
+    ).json();
+    expect(second.tasks.map((t: { id: string }) => t.id)).toEqual(["done-2", "done-1"]);
+    const third = await (
+      await GET(listRequest(`?limit=2&cursor=${encodeURIComponent(second.nextCursor)}`), ctx)
+    ).json();
+    expect(third.tasks.map((t: { id: string }) => t.id)).toEqual(["done-0"]);
+    expect(third.nextCursor).toBeNull();
+  });
+
+  it("rejects an unreadable cursor", async () => {
+    const response = await GET(listRequest("?cursor=garbage"), ctx);
+    expect(response.status).toBe(400);
   });
 });

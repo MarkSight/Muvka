@@ -343,3 +343,15 @@ describe("CreationHomeShell operation feedback (F-019)", () => {
     expect(shellSource).not.toContain("Failed to load user.");
   });
 });
+
+describe("filtered model explanation (F-033)", () => {
+  it("passes the unavailable family count to the composer without admitting them into the visible catalog", () => {
+    const shellSource = readFileSync(
+      join(process.cwd(), "src/components/home/CreationHomeShell.tsx"),
+      "utf8",
+    );
+    expect(shellSource).toContain("unavailableModelCount={unavailableModelCount}");
+    expect(shellSource).toContain('entry.availability === "unavailable"');
+    expect(shellSource).toContain("catalogFamilies={catalogModels ?? []}");
+  });
+});

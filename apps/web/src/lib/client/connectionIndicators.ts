@@ -68,3 +68,32 @@ export function busyKindsFromTasks(tasks: TaskLike[]): Set<ModelKind> {
   }
   return busy;
 }
+
+/** 接口返回的连接状态；`null` 表示该模态没有配置任何连接。 */
+export interface ConnectionIndicatorState {
+  providerName: string;
+  state: "connected" | "disconnected" | "unknown";
+}
+
+/**
+ * 状态点 tooltip / aria-label 的人话说明：把「已连接 / 失败 / 未测试 / 忙碌 / 未配置」各自的含义写清楚，
+ * 不再向用户露出字面 `?`。忙碌优先于连接态——忙时圆点本身就换成了旋转圈，说明也得跟着变。
+ */
+export function connectionStatusDescription(
+  dict: Dict,
+  label: string,
+  conn: ConnectionIndicatorState | null,
+  busy: boolean,
+): string {
+  if (busy) {
+    return `${label}${conn ? `: ${conn.providerName}` : ""} — ${dict.connStatusBusy}`;
+  }
+  if (!conn) return `${label} — ${dict.connStatusNotConfigured}`;
+  const meaning =
+    conn.state === "connected"
+      ? dict.connStatusConnected
+      : conn.state === "disconnected"
+        ? dict.connStatusDisconnected
+        : dict.connStatusUntested;
+  return `${label}: ${conn.providerName} — ${meaning}`;
+}

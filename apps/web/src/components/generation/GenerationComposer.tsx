@@ -157,6 +157,10 @@ export interface GenerationComposerProps {
    */
   catalogFamilies?: readonly CreationModelCatalogEntry[];
   /**
+   * 被可见性规则滤掉（unavailable）的模型族数；只用于空态说明原因，这些模型仍不可选、不会被标成可用。
+   */
+  unavailableModelCount?: number;
+  /**
    * 选中一个模型族——由父级应用（`applyFamily`）：只有父级能重新钉住服务当前模式的 profile，
    * 并让输出规格随族收敛。
    */
@@ -584,6 +588,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
     video !== null &&
     recipe.mode === "reference" &&
     recipe.controls.videoReferenceStrategy === "smart_multi_frame";
+  const unavailableModelCount = props.unavailableModelCount ?? 0;
   const catalogRoutesKnown = (props.catalogFamilies?.length ?? 0) > 0;
   const currentLegacyRoute = ["first", "last", "edit", "extend"].includes(recipe.mode)
     ? ([recipe.mode] as VideoComposerRoute[])
@@ -1022,7 +1027,19 @@ export function GenerationComposer(props: GenerationComposerProps) {
             {(close) => (
               <>
                 {catalogFamilies.length === 0 && (
-                  <ComposerMenuHint hint>{t.generationComposerModelEmpty}</ComposerMenuHint>
+                  <>
+                    <ComposerMenuHint hint>{t.generationComposerModelEmpty}</ComposerMenuHint>
+                    {/* 目录只放已可运行的模型；空时说明可能的原因，避免把「被过滤」读成「没配置」。 */}
+                    <ComposerMenuHint hint>{t.generationComposerModelEmptyReason}</ComposerMenuHint>
+                    {unavailableModelCount > 0 && (
+                      <ComposerMenuHint hint>
+                        {t.generationComposerModelUnavailableCount.replace(
+                          "{n}",
+                          String(unavailableModelCount),
+                        )}
+                      </ComposerMenuHint>
+                    )}
+                  </>
                 )}
                 {catalogFamilies.map((family) => {
                   const entry = catalogEntryForFamily(family);

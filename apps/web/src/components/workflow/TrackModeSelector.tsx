@@ -6,6 +6,7 @@
  * 数据来源：`useWorkflowAnchor` 的 `trackModeByEpisode` 与 `setTrackMode`（写 `PUT /workflow/session`）；
  * 本组件不发请求。
  * 状态集合：读会话时缺键按 `full` 处理；保存中（`isSaving`）两个选项都禁用，防止连点改出中间态。
+ * 错误：写入失败时单选回退并显示 `workflowTrackSaveFailed`（`role=alert`），不再静默。
  * 边界：只改偏好，不碰已生成的分镜与轨；`fast` 下服务端会把被隐藏的待办标成 suppressed（见 `@markartland/shared`）。
  * 响应式：`flex-wrap` 加 `whitespace-nowrap`，窄屏折行但不截断标题。动画：无。
  */
@@ -32,7 +33,8 @@ export function TrackModeSelector({
   pendingCount?: number;
 }) {
   const { t } = useI18n();
-  const { trackModeByEpisode, setTrackMode, isSaving } = useWorkflowAnchor(projectId);
+  const { trackModeByEpisode, setTrackMode, isSaving, trackModeError } =
+    useWorkflowAnchor(projectId);
   const { confirm, dialog } = useConfirmWorkflowAction();
   const current: WorkflowTrackMode = trackModeByEpisode[episodeId] ?? "full";
 
@@ -78,6 +80,11 @@ export function TrackModeSelector({
           </label>
         ))}
       </div>
+      {trackModeError && (
+        <span role="alert" className="text-12 text-status-danger-fg">
+          {t.workflowTrackSaveFailed}
+        </span>
+      )}
       {dialog}
     </div>
   );

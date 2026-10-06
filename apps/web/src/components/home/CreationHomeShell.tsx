@@ -699,6 +699,18 @@ export function CreationHomeShell({
     () => (catalogQuery.data ? visibleCreationCatalog(catalogQuery.data) : undefined),
     [catalogQuery.data],
   );
+  // 被滤掉的 unavailable 模型族数（按族去重）：只传给 composer 说明原因，不进入可选目录。
+  const unavailableModelCount = useMemo(
+    () =>
+      catalogQuery.data
+        ? new Set(
+            catalogQuery.data
+              .filter((entry) => entry.availability === "unavailable")
+              .map((entry) => entry.familyId),
+          ).size
+        : 0,
+    [catalogQuery.data],
+  );
   const freshDraft = useCallback(
     (modality: GenerationRecipe["modality"] = "video", base?: GenerationRecipe) =>
       catalogModels && catalogModels.length > 0
@@ -1565,6 +1577,7 @@ export function CreationHomeShell({
             onUpload={handleUploadFiles}
             uploadPending={uploadPending}
             catalogFamilies={catalogModels ?? []}
+            unavailableModelCount={unavailableModelCount}
             onSelectModelFamily={handleModelFamilySelect}
             onSelectVideoRoute={handleVideoComposerRouteSelect}
             referenceOptions={referenceOptions}

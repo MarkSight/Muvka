@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { runAssetCardProcessing } from "./assetCardProcessingAction";
+import { assetFailureView, runAssetCardProcessing } from "./assetCardProcessingAction";
 
 describe("资产卡片统一处理入口", () => {
   it("手动编辑保存：PATCH 用户原文，dispatch 不重新授权（promptMode: reuse）", async () => {
@@ -54,5 +54,27 @@ describe("资产卡片统一处理入口", () => {
       }),
     ).rejects.toThrow("save failed");
     expect(request).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("资产卡失败块（D-045）", () => {
+  it("失败且没有任务在跑时给出原因与重试入口", () => {
+    expect(
+      assetFailureView(
+        { generationState: "failed", errorReason: "prompt_invalid_asset_aspect" },
+        false,
+      ),
+    ).toEqual({ reason: "prompt_invalid_asset_aspect" });
+  });
+
+  it("失败但原因为空时仍给重试入口，原因为 null", () => {
+    expect(assetFailureView({ generationState: "failed", errorReason: "  " }, false)).toEqual({
+      reason: null,
+    });
+  });
+
+  it("任务在跑或没有失败时不显示失败块", () => {
+    expect(assetFailureView({ generationState: "failed", errorReason: "x" }, true)).toBeNull();
+    expect(assetFailureView({ generationState: "succeeded", errorReason: null }, false)).toBeNull();
   });
 });

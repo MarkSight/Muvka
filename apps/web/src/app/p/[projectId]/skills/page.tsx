@@ -25,6 +25,7 @@
 
 import { useConfirm } from "@/components/ConfirmDialog";
 import { PageToolbar } from "@/components/shell/PageToolbar";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -34,6 +35,7 @@ import {
   skillExecutionLabel,
   skillItemTitle,
   skillPackageLabel,
+  skillRowLabels,
 } from "./skillDisplay";
 import { isSkillToggleVisible, visibleSkillTreeChildren } from "./skillTree";
 
@@ -316,7 +318,7 @@ export default function SkillsPage() {
           </>
         }
       />
-      <div className="mx-auto w-full max-w-[1040px] space-y-4">
+      <div className="w-full space-y-4">
         {(openFailed ||
           toggle.isError ||
           save.isError ||
@@ -476,7 +478,14 @@ export default function SkillsPage() {
                 <p className="text-12 text-fg-subtle">{t.skillsFileTreeHint}</p>
               </div>
             ) : (
-              <p className="px-2 py-6 text-14 text-fg-subtle">{t.skillsFileTreeSelectPackage}</p>
+              <EmptyState
+                spec={{
+                  variant: "action",
+                  iconKey: "action",
+                  titleKey: "skillsDetailEmptyTitle",
+                  bodyKey: "skillsSelectToViewDetail",
+                }}
+              />
             )}
           </div>
         </div>
@@ -561,6 +570,7 @@ function SkillTree({
           (node.skillName && node.skillName === selectedSkill) ||
           (node.type === "file" && node.path === selectedFilePath);
         const hasChildren = node.children.length > 0;
+        const rowLabels = skillRowLabels(node.skillName ?? "", node.label, locale);
         const expanded = visibleSkillTreeChildren(node.id, expandedNodes, filtering);
         const showToggle =
           !!skill &&
@@ -598,8 +608,12 @@ function SkillTree({
               >
                 {node.skillName ? (
                   <>
-                    <span className="truncate">{skillItemTitle(node.skillName, locale)}</span>
-                    <span className="shrink-0 text-10 text-fg-subtle font-mono">{node.label}</span>
+                    <span className="truncate">{rowLabels.title}</span>
+                    {rowLabels.id && (
+                      <span className="shrink-0 text-10 text-fg-subtle font-mono">
+                        {rowLabels.id}
+                      </span>
+                    )}
                   </>
                 ) : (
                   <span>{skillPackageLabel(node.label, locale)}</span>

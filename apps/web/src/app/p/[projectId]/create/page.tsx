@@ -7,32 +7,33 @@
  * `create-with-plan`（建项目 + 建计划）；两者都以挂载时生成的 `requestId` 为幂等键，重放不会
  * 建第二份。成功后就跳到 `production` 并带上 `planId`，本页不发查询、不消费 SSE。
  * 状态集合：`error`（服务端消息原样显示）与 pending（提交期间禁用按钮并显示创建中）；没有加载
- * 骨架、空态与权限态。文案（场景名、提示语）目前是中文字面量，不在 i18n 字典里。
+ * 骨架、空态与权限态。全部可见文案走 i18n 字典（en / zh / ja）。
  * 响应式：样式靠 `create-page*` 一组语义类名，本文件没有断点分支。
  * 动画：本页没有动画，也没有常驻动画。
  */
 
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n/provider";
 import { useMutation } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 
-/** 可选场景，顺序就是界面上的展示顺序；`id` 与项目类型、场景目录里的 id 同值。 */
+/** 可选场景，顺序就是界面上的展示顺序；`id` 与项目类型、场景目录里的 id 同值；标题与说明走字典。 */
 const SCENARIOS = [
   {
     id: "ad_series" as const,
-    title: "广告系列",
-    description: "为产品创建宣传视频，支持商品展示和品牌推广",
+    titleKey: "scenario_ad_series" as const,
+    descKey: "createScenarioDescAdSeries" as const,
   },
   {
     id: "game_promo" as const,
-    title: "游戏宣发",
-    description: "为游戏创建宣传片，支持实机演示和概念展示",
+    titleKey: "scenario_game_promo" as const,
+    descKey: "createScenarioDescGamePromo" as const,
   },
   {
     id: "comic_drama" as const,
-    title: "漫剧",
-    description: "创作漫画风格的叙事短片，支持原创和小说改编",
+    titleKey: "scenario_comic_drama" as const,
+    descKey: "createScenarioDescComicDrama" as const,
   },
 ];
 
@@ -53,6 +54,7 @@ interface CreateResponse {
  * 建出第二份计划。
  */
 export default function CreatePage() {
+  const { t } = useI18n();
   const router = useRouter();
   const { projectId } = useParams<{ projectId: string }>();
 
@@ -101,14 +103,14 @@ export default function CreatePage() {
   return (
     <div className="create-page">
       <header className="create-page-header">
-        <h1 className="create-page-title">快速创建</h1>
-        <p className="create-page-subtitle">选择场景并输入创意简介，一键进入制作流程</p>
+        <h1 className="create-page-title">{t.createPageTitle}</h1>
+        <p className="create-page-subtitle">{t.createPageSubtitle}</p>
       </header>
 
       <form className="create-page-form" onSubmit={handleSubmit}>
         {/* 场景选择 */}
         <fieldset className="create-scenario-fieldset">
-          <legend className="create-fieldset-label">选择场景类型</legend>
+          <legend className="create-fieldset-label">{t.createScenarioLegend}</legend>
           <div className="create-scenario-options">
             {SCENARIOS.map((s) => (
               <label
@@ -123,8 +125,8 @@ export default function CreatePage() {
                   onChange={() => setScenario(s.id)}
                   className="create-scenario-radio"
                 />
-                <strong>{s.title}</strong>
-                <span className="create-scenario-desc">{s.description}</span>
+                <strong>{t[s.titleKey]}</strong>
+                <span className="create-scenario-desc">{t[s.descKey]}</span>
               </label>
             ))}
           </div>
@@ -133,20 +135,18 @@ export default function CreatePage() {
         {/* 创意简介输入 */}
         <fieldset className="create-brief-fieldset">
           <label htmlFor="create-brief" className="create-fieldset-label">
-            创意简介
+            {t.createBriefLabel}
           </label>
           <textarea
             id="create-brief"
             className="create-brief-input"
             value={brief}
             onChange={(e) => setBrief(e.target.value)}
-            placeholder="描述你的创意，一句话或详细说明都可以……"
+            placeholder={t.createBriefPlaceholder}
             rows={4}
             maxLength={20000}
           />
-          <span className="create-brief-hint">
-            提供故事类型、角色设定或关键情节。AI 将辅助你完善创作计划。
-          </span>
+          <span className="create-brief-hint">{t.createBriefHint}</span>
         </fieldset>
 
         {/* 提交失败时的错误提示 */}
@@ -162,7 +162,7 @@ export default function CreatePage() {
           className="create-submit"
           disabled={!brief.trim() || createMutation.isPending}
         >
-          {createMutation.isPending ? "创建中…" : "开始创建"}
+          {createMutation.isPending ? t.createSubmitting : t.createSubmit}
         </button>
       </form>
     </div>

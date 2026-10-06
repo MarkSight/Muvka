@@ -386,3 +386,16 @@ const SKILL_TITLES: Record<string, Record<Locale, string>> = {
 export function skillItemTitle(name: string, locale: Locale): string {
   return SKILL_TITLES[name]?.[locale] ?? name;
 }
+
+/**
+ * 技能行的主标题与次级 id：标题与 id 相同（自定义技能回退成技能名）时 id 为 null，避免同一串文字显示两遍；
+ * 节点缺 id 时同样不显示次级 id。
+ */
+export function skillRowLabels(
+  name: string,
+  id: string,
+  locale: Locale,
+): { title: string; id: string | null } {
+  const title = skillItemTitle(name, locale);
+  return { title, id: id && id !== title ? id : null };
+}

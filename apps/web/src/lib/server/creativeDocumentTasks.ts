@@ -42,7 +42,12 @@ import {
   scenarioSourceKind,
   validateCreativePlan,
 } from "@markartland/shared";
-import type { CreateTaskResult, TaskCenter, TaskRow } from "@markartland/tasks";
+import {
+  type CreateTaskResult,
+  type TaskCenter,
+  type TaskRow,
+  recordTaskOutputDiagnostic,
+} from "@markartland/tasks";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -676,6 +681,9 @@ export async function runCreativeDocumentGeneration(
   if (!isCreativeDocumentComplete(db, task.projectId, resolved, skillOutcome)) {
     throw new CreativeDocumentTaskError("generated_content_missing", 500);
   }
+  if (resolved.target === "storyboard_table") {
+    recordStoryboardDurationOverrun(db, task, resolved.episodeId);
+  }
 }
 
 /** 从任务 payload 解析目标；缺失或非法返回 `undefined`（展示层判断用，不抛错）。 */
@@ -806,7 +814,7 @@ function resolveCreativeDocumentTarget(
       episodeNumber: episode.episode,
       relatedObject: { kind: "episode_workspace", id: `${episode.id}:shooting_plan` },
       skill: workflowSkillFor(db, projectId, "shooting_plan"),
-      task: `为 EP${episode.episode} 生成并保存导演计划。只处理 scriptEpisodeId=${episode.id}。`,
+      task: shootingPlanTaskText(episode, projectEpisodeDurationSec(db, projectId)),
       description: `Generate EP${episode.episode} director plan`,
       desc: { key: "director_plan", params: { episode: episode.episode } },
     };
@@ -847,10 +855,94 @@ function resolveCreativeDocumentTarget(
     episodeNumber: episode.episode,
     relatedObject: { kind: "storyboard_table", id: episode.id },
     skill: workflowSkillFor(db, projectId, "storyboard_table"),
-    task: `为 EP${episode.episode} 生成并保存完整分镜表。只处理 scriptEpisodeId=${episode.id}。`,
+    task: storyboardTaskText(episode, projectEpisodeDurationSec(db, projectId)),
     description: `Generate EP${episode.episode} storyboard`,
     desc: { key: "storyboard", params: { episode: episode.episode } },
   };
+}
+
+/**
+ * 单个镜头的最短秒数：视频档位的保守下限，只用来推导镜头数上限。
+ * 未核实：各 provider 的实际档位不同（见 `packages/providers` 的 productionProfiles），这里取常见最短档位 5 秒，
+ * 偏保守（上限偏小）；若要按所选视频模型精确推导，需要先有项目级的「当前视频档位」owner。
+ */
+const STORYBOARD_MIN_SHOT_SECONDS = 5;
+
+/** 总时长超出目标这个比例以上才在任务诊断里提示（镜头时长取整会带来小幅溢出，不算异常）。 */
+const STORYBOARD_OVERRUN_RATIO = 1.2;
+
+/** 目标集时长下最多能排的镜头数：`floor(target / 最短镜头秒数)`，至少 1 个。 */
+export function storyboardMaxShots(targetSec: number): number {
+  if (!Number.isFinite(targetSec) || targetSec <= 0) return 1;
+  return Math.max(1, Math.floor(targetSec / STORYBOARD_MIN_SHOT_SECONDS));
+}
+
+/**
+ * 分镜表任务的指令文本。目标时长与镜头数上限放在任务文本里，不进 system prompt（冻结前缀不得带项目参数，
+ * 见 `docs/dev-rules/agent-sessions-and-skills.md` §1）；技能约束只说「不超过任务给出的目标」。
+ */
+export function storyboardTaskText(
+  episode: { id: string; episode: number },
+  targetSec: number | null,
+): string {
+  const base = `为 EP${episode.episode} 生成并保存完整分镜表。只处理 scriptEpisodeId=${episode.id}。`;
+  if (!targetSec || targetSec <= 0) return base;
+  return `${base}本集目标时长 ${targetSec} 秒，分镜总时长不得超过 ${targetSec} 秒；按每镜至少 ${STORYBOARD_MIN_SHOT_SECONDS} 秒计，最多 ${storyboardMaxShots(targetSec)} 个镜头，合并或删减次要镜头来满足。`;
+}
+
+/**
+ * 导演计划任务的指令文本。目标集时长走任务文本而不进 system prompt（冻结前缀不得带项目参数）；
+ * 文案不新增「分镜」类关键词，避免 FlowGuard 误触（契约测试钉住）。
+ */
+export function shootingPlanTaskText(
+  episode: { id: string; episode: number },
+  targetSec: number | null,
+): string {
+  const base = `为 EP${episode.episode} 生成并保存导演计划。只处理 scriptEpisodeId=${episode.id}。`;
+  if (!targetSec || targetSec <= 0) return base;
+  return `${base}本集目标时长 ${targetSec} 秒，计划的总时长不得超过该目标。`;
+}
+
+/** 项目设置的每集目标时长（秒）；项目不存在或值非正时返回 null（不加约束）。 */
+function projectEpisodeDurationSec(db: MarkArtLandDb, projectId: string): number | null {
+  const value = db
+    .select({ episodeDurationSec: projects.episodeDurationSec })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get()?.episodeDurationSec;
+  return typeof value === "number" && value > 0 ? value : null;
+}
+
+/**
+ * 分镜生成完成后核对总时长：超出目标 20% 以上时把事实写进任务诊断
+ * （`payload.outputDiagnostics.storyboardDurationOverrun`）。best-effort，写诊断失败不影响已完成的生成。
+ */
+function recordStoryboardDurationOverrun(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  episodeId: string | undefined,
+): void {
+  try {
+    const targetSec = projectEpisodeDurationSec(db, task.projectId);
+    if (!episodeId || !targetSec) return;
+    const rows = db
+      .select({ durationSec: storyboards.durationSec })
+      .from(storyboards)
+      .where(
+        and(eq(storyboards.projectId, task.projectId), eq(storyboards.scriptEpisodeId, episodeId)),
+      )
+      .all();
+    const totalSec = rows.reduce((sum, row) => sum + row.durationSec, 0);
+    if (totalSec <= targetSec * STORYBOARD_OVERRUN_RATIO) return;
+    recordTaskOutputDiagnostic(db, task, "storyboardDurationOverrun", {
+      targetSec,
+      totalSec,
+      shotCount: rows.length,
+      maxShots: storyboardMaxShots(targetSec),
+    });
+  } catch {
+    // 诊断是附加信息，不能让已经完成的生成失败。
+  }
 }
 
 /**

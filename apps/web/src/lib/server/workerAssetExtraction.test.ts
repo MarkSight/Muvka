@@ -283,4 +283,81 @@ describe("asset extraction worker", () => {
       },
     });
   });
+
+  it("drops an alias owned by another asset, still succeeds and reports the conflict", async () => {
+    db.insert(scriptEpisodes)
+      .values({
+        id: "episode-1",
+        projectId: "project-1",
+        episode: 1,
+        name: "第一集",
+        content: "两人在咖啡馆见面，窗外是白屿画室。",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(assets)
+      .values({
+        id: "scene-studio",
+        projectId: "project-1",
+        type: "scene",
+        name: "白屿画室",
+        structured: { visualSpec: visualSpec("scene", "白屿画室", ["画室"]) },
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    const task = insertTask(db, "task-conflict");
+    const llm: LlmClient = {
+      call: async (input) => {
+        const chunks = JSON.parse(String(input.messages[0]?.content)) as Array<{ chunkId: string }>;
+        return response(
+          JSON.stringify([
+            {
+              type: "scene",
+              canonicalName: "咖啡馆",
+              aliases: ["画室", "街角咖啡馆"],
+              description: "临街咖啡馆",
+              prompt: "临街咖啡馆",
+              episodes: [1],
+              sourceChunkIds: [chunks[0]!.chunkId],
+              visualSpec: visualSpec("scene", "咖啡馆", ["画室"]),
+            },
+          ]),
+        );
+      },
+    };
+
+    await runAssetExtraction(db, null as never, task, undefined, {
+      llm,
+      enqueuePrompts: false,
+      streamRegistry: createGenerationStreamRegistry({ retainMs: 60_000 }),
+    });
+
+    const cafe = db
+      .select()
+      .from(assets)
+      .all()
+      .find((row) => row.name === "咖啡馆")!;
+    expect(cafe).toBeDefined();
+    const cafeSpec = readAssetVisualSpec(cafe.structured);
+    expect(cafeSpec).toMatchObject({
+      status: "available",
+      value: { aliases: ["街角咖啡馆"] },
+    });
+    const savedTask = db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
+    expect(savedTask.payload).toMatchObject({
+      assetExtractionDiagnostics: {
+        identityConflicts: [
+          {
+            canonicalName: "咖啡馆",
+            conflictingName: "画室",
+            existingAssetId: "scene-studio",
+            existingAssetName: "白屿画室",
+            resolution: "alias_dropped",
+          },
+        ],
+      },
+    });
+  });
 });

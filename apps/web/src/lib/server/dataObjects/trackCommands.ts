@@ -324,6 +324,51 @@ export function createTrack(
   return domainSuccess(row, [projectChange("video_tracks", { projectId, objectId: row.id })]);
 }
 
+/** 轨道时长（秒）夹到 `[minSec, maxSec]`；上下限来自所选视频模型声明的时长。 */
+export function clampTrackDurationSec(
+  durationSec: number,
+  limits: { minSec: number; maxSec: number },
+): number {
+  return Math.min(limits.maxSec, Math.max(limits.minSec, durationSec));
+}
+
+export interface TrackDurationAdjustment {
+  trackId: string;
+  fromSec: number;
+  toSec: number;
+}
+
+/**
+ * 提交视频生成前，把每条轨的时长夹进所选模型的时长范围，返回真正被改动的轨（调整清单）。
+ *
+ * 为什么在这里：时长越界原先要到 worker 编译请求时才以 `out_of_range` 失败，用户只看到一条
+ * 失败任务；入队前夹取并把调整告知界面，轨道自己的 `durationSec` 也随之对齐，重试不再越界。
+ * 范围内的轨道不写库、不出现在清单里；不存在的轨道静默跳过。
+ */
+export function clampTracksDurationToModel(
+  db: RelationDb,
+  context: OperationContext,
+  entries: ReadonlyArray<{ trackId: string; minSec: number; maxSec: number }>,
+): TrackDurationAdjustment[] {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return [];
+  const adjustments: TrackDurationAdjustment[] = [];
+  for (const entry of entries) {
+    const current = db
+      .select({ durationSec: videoTracks.durationSec })
+      .from(videoTracks)
+      .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, entry.trackId)))
+      .get();
+    if (!current) continue;
+    const toSec = clampTrackDurationSec(current.durationSec, entry);
+    if (toSec === current.durationSec) continue;
+    const result = updateTrack(db, context, entry.trackId, { durationSec: toSec });
+    if (result.ok)
+      adjustments.push({ trackId: entry.trackId, fromSec: current.durationSec, toSec });
+  }
+  return adjustments;
+}
+
 /**
  * 更新一条轨道。id、`projectId`、`createdAt` 不参与更新（从 patch 里剔除）。
  *

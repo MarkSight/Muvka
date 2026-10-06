@@ -3,8 +3,10 @@ import { GET as GET_ONE_MODELS } from "@/app/api/me/providers/[providerId]/model
 import { DELETE, PUT } from "@/app/api/me/providers/[providerId]/route";
 import { POST as POST_TEST } from "@/app/api/me/providers/[providerId]/test/route";
 import { GET as GET_ALL, POST } from "@/app/api/me/providers/route";
+import { effectiveConcurrency } from "@/lib/server/schedulerPolicy";
 import {
   type MarkArtLandDb,
+  comfyApiFiles,
   createDb,
   modelBindings,
   personalProviderDefinitions,
@@ -13,6 +15,7 @@ import {
   settings,
   users,
 } from "@markartland/db";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,6 +45,8 @@ const state: {
 };
 
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db: state.db }) }));
+// 注册后的后台适配会碰 LLM；这里只验证注册，适配由 comfyAdapt 自己的测试覆盖。
+vi.mock("@/lib/server/comfyAdapt", () => ({ adaptComfyWorkflow: vi.fn(async () => undefined) }));
 vi.mock("@/lib/server/auth", () => ({ currentUserId: async () => state.userId }));
 vi.mock("@/lib/server/outboundPolicy", () => ({
   providerPolicyFetch: (async () => {
@@ -547,6 +552,127 @@ describe("PUT /api/me/providers/[providerId]", () => {
     expect(body.config?.inputValues.apiKey).toBe("•••");
     expect(JSON.stringify(body.config)).not.toContain("sk-builtin");
     expect(body.config?.setKeys).toContain("apiKey");
+  });
+});
+
+describe("PUT /api/me/providers/[providerId] concurrency (F-070)", () => {
+  const putConcurrency = (providerId: string, body: Record<string, unknown>) =>
+    PUT(jsonRequest("http://localhost/api/me/providers/x", body, "PUT"), params(providerId));
+
+  it("内置连接：个人 PUT concurrency 只写自己的行，并生效于调度池", async () => {
+    // 他人已有同 provider 的行：不得被改动。
+    state.db
+      .insert(providerConfigs)
+      .values({
+        id: "cfg_b",
+        providerId: "deepseek",
+        userId: "uB",
+        enabled: true,
+        concurrency: 7,
+        rateLimitPerMin: null,
+        inputValues: { apiKey: "b-key" },
+        enabledModels: [],
+        lastTestAt: null,
+        lastTestOk: null,
+      })
+      .run();
+
+    const response = await putConcurrency("deepseek", {
+      inputValues: { apiKey: "sk-a" },
+      concurrency: 4,
+    });
+    expect(response.status).toBe(200);
+    const mine = state.db.select().from(providerConfigs).where(eqConfig("deepseek")).get();
+    expect(mine?.concurrency).toBe(4);
+    expect(effectiveConcurrency(state.db, `deepseek::${mine?.id}`)).toBe(4);
+    const theirs = state.db
+      .select()
+      .from(providerConfigs)
+      .where(eq(providerConfigs.id, "cfg_b"))
+      .get();
+    expect(theirs?.concurrency).toBe(7);
+    expect(effectiveConcurrency(state.db, "deepseek::cfg_b")).toBe(7);
+
+    // null 清掉覆盖，回落到 provider 默认。
+    const cleared = await putConcurrency("deepseek", { concurrency: null });
+    expect(cleared.status).toBe(200);
+    const after = state.db
+      .select()
+      .from(providerConfigs)
+      .where(eq(providerConfigs.id, mine!.id))
+      .get();
+    expect(after?.concurrency).toBeNull();
+    const def = BUILTIN_PROVIDERS.find((row) => row.id === "deepseek")!;
+    expect(effectiveConcurrency(state.db, `deepseek::${mine?.id}`)).toBe(def.defaultConcurrency);
+  });
+
+  it("个人定义连接同样可调并发", async () => {
+    const created = await createProvider();
+    const providerId = (created.body.provider as { id: string }).id;
+    const response = await putConcurrency(providerId, { concurrency: 3 });
+    expect(response.status).toBe(200);
+    const config = state.db.select().from(providerConfigs).where(eqConfig(providerId)).get();
+    expect(config?.concurrency).toBe(3);
+    expect(config?.userId).toBe("uA");
+  });
+
+  it("拒绝 0、负数、小数与超上限", async () => {
+    for (const value of [0, -1, 1.5, 65, "3"]) {
+      const response = await putConcurrency("deepseek", { concurrency: value });
+      expect(response.status).toBe(400);
+    }
+    expect(state.db.select().from(providerConfigs).all()).toHaveLength(0);
+  });
+
+  it("不能借此写他人的个人连接", async () => {
+    state.userId = "uB";
+    const created = await createProvider();
+    const providerId = (created.body.provider as { id: string }).id;
+    state.userId = "uA";
+    const response = await putConcurrency(providerId, { concurrency: 9 });
+    expect(response.status).toBe(404);
+    const row = state.db
+      .select()
+      .from(providerConfigs)
+      .where(eq(providerConfigs.providerId, providerId))
+      .get();
+    expect(row?.userId).toBe("uB");
+    expect(row?.concurrency).toBeNull();
+  });
+});
+
+describe("ComfyUI 连接首次启用时注册内置 studio 工作流（F-046）", () => {
+  const enable = (providerId: string, body: Record<string, unknown>) =>
+    PUT(jsonRequest("http://localhost/api/me/providers/x", body, "PUT"), params(providerId));
+  const studioIds = () =>
+    Object.entries(COMFYUI_LOCAL_WORKFLOW_IDS)
+      .filter(([key]) => key.startsWith("studio"))
+      .map(([, id]) => id)
+      .sort();
+
+  it("启用 comfyui 后空库注册 7 个 studio 工作流；重复启用不增行", async () => {
+    expect(state.db.select().from(comfyApiFiles).all()).toHaveLength(0);
+    const first = await enable("comfyui", { enabled: true });
+    expect(first.status).toBe(200);
+    expect(
+      state.db
+        .select()
+        .from(comfyApiFiles)
+        .all()
+        .map((row) => row.id)
+        .sort(),
+    ).toEqual(studioIds());
+
+    await enable("comfyui", { enabled: false });
+    await enable("comfyui", { enabled: true });
+    expect(state.db.select().from(comfyApiFiles).all()).toHaveLength(7);
+  });
+
+  it("只在启用时注册：保存地址或停用不触发；非 ComfyUI 连接不触发", async () => {
+    await enable("comfyui", { inputValues: { baseUrl: "http://127.0.0.1:8188" } });
+    await enable("comfyui", { enabled: false });
+    await enable("deepseek", { enabled: true, inputValues: { apiKey: "k" } });
+    expect(state.db.select().from(comfyApiFiles).all()).toHaveLength(0);
   });
 });
 

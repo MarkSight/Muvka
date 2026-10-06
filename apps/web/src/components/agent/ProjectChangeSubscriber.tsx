@@ -9,6 +9,7 @@
  */
 "use client";
 
+import { keepStreamWhileVisible } from "@/lib/client/projectStreamVisibility";
 import type { ProjectChange } from "@markartland/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -35,22 +36,31 @@ export function ProjectChangeSubscriber({ projectId }: { projectId: string }) {
       invalidateProjectChanges(queryClient, projectId, batch);
     };
 
-    const source = new EventSource(`/api/projects/${projectId}/changes/stream`);
-    source.addEventListener("project_changes", (event) => {
-      const changes = parseProjectChanges(event);
-      if (!changes) return;
-      pendingChanges.push(...changes);
-      // 微任务级去抖：一轮同步里连续到达的事件合并成一次失效。
-      if (!flushScheduled) {
-        flushScheduled = true;
-        queueMicrotask(flush);
-      }
-    });
-    source.onerror = () => {
-      // 断线期间的事件不会补发，按 tasks 域失效一次把状态补齐（自动重连由 EventSource 负责）。
+    const backfill = () => {
+      // 断线 / 隐藏断流期间的事件不会补发，按 tasks 域失效一次把状态补齐。
       invalidateProjectChanges(queryClient, projectId, [{ domain: "tasks", projectId }]);
     };
-    return () => source.close();
+
+    // 页面隐藏超过宽限期会断流，避免多标签页占满同源 6 连接；重新可见时重连并补一次失效。
+    return keepStreamWhileVisible({
+      open: () => {
+        const source = new EventSource(`/api/projects/${projectId}/changes/stream`);
+        source.addEventListener("project_changes", (event) => {
+          const changes = parseProjectChanges(event);
+          if (!changes) return;
+          pendingChanges.push(...changes);
+          // 微任务级去抖：一轮同步里连续到达的事件合并成一次失效。
+          if (!flushScheduled) {
+            flushScheduled = true;
+            queueMicrotask(flush);
+          }
+        });
+        // 自动重连由 EventSource 负责。
+        source.onerror = backfill;
+        return source;
+      },
+      onReconnect: backfill,
+    });
   }, [projectId, queryClient]);
 
   return null;

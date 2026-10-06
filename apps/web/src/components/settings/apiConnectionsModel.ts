@@ -27,6 +27,7 @@ import {
   type PersonalProviderDefinitionInput,
   transportAllowsKind,
 } from "@markartland/shared";
+import { resolveEffectiveConcurrency } from "@markartland/shared";
 import { useQuery } from "@tanstack/react-query";
 
 /** GET 返回的一条连接定义，只列了分类视图会用的字段。 */
@@ -58,6 +59,8 @@ export interface ConnectionProviderDto {
   id: string;
   name: string;
   description: string;
+  /** 定义声明的默认并发；覆盖值为空时调度器用它。 */
+  defaultConcurrency?: number;
   inputs?: {
     key: string;
     type?: string;
@@ -87,6 +90,8 @@ export interface ConnectionProviderDto {
     transport?: string;
     /** 只有视频模型用到的提示词方言。 */
     promptFormat?: string;
+    /** 文本模型是否支持图像输入；未声明 = 无证据（界面标「未核实」）。 */
+    supportsVision?: boolean;
   }[];
 }
 
@@ -137,6 +142,8 @@ export interface ConnectionConfigDto {
   lastTestAt?: number | null;
   /** 空数组 = 该连接的全部模型都启用；非空时是白名单。 */
   enabledModels: string[];
+  /** 个人并发覆盖；null / 缺省 = 沿用 provider 默认。 */
+  concurrency?: number | null;
 }
 
 /** `/api/me/providers` GET 的响应体。 */
@@ -218,6 +225,19 @@ export interface ConnectionCard {
   inputs: { key: string; type: string; label?: string; required: boolean; fixed: boolean }[];
   /** 已保存值的掩码形态：URL 原样，密码字段是掩码。 */
   inputValues: Record<string, string>;
+  /** 个人并发覆盖（null = 未设置）。 */
+  concurrencyOverride: number | null;
+  /** 调度器实际使用的并发（覆盖 → 定义默认 → 1）。 */
+  effectiveConcurrency: number;
+  /** 生效值的来源：个人设置或 provider 默认。 */
+  concurrencySource: "personal" | "default";
+  /** provider 默认并发，供输入框 placeholder。 */
+  defaultConcurrency: number;
+  /**
+   * 文本模型的视觉能力：modelName → `supportsVision`，没声明的值为 undefined。单独成表而不进
+   * `declaredModels`，因为后者会原样回写到个人定义更新（strict schema 不收该字段）。
+   */
+  visionByModel: Record<string, boolean | undefined>;
 }
 
 /**
@@ -253,6 +273,31 @@ export function providerDefaultBaseUrl(provider: ConnectionProviderDto): string 
 }
 
 /**
+ * 管理面板提交的输入值：baseUrl 留空且定义带内置端点时，提交内置默认值——表单以它作 placeholder，
+ * 用户没改就等于接受它（F-002）。已有非空值原样保留。
+ */
+export function resolveSubmittedInputs(
+  values: Record<string, string>,
+  defaultBaseUrl: string,
+): Record<string, string> {
+  if (!defaultBaseUrl || !("baseUrl" in values) || values.baseUrl?.trim()) return values;
+  return { ...values, baseUrl: defaultBaseUrl };
+}
+
+/**
+ * 按输入声明的 `required` 找出尚未填写的键，添加抽屉与服务端 `assertRequiredInputs` 同一口径；
+ * 不再用协议名单硬编码「哪些连接可以不填 key」（F-003）。
+ */
+export function missingRequiredInputKeys(
+  inputs: readonly { key: string; required?: boolean }[],
+  values: Record<string, string>,
+): string[] {
+  return inputs
+    .filter((input) => (input.required ?? true) && !values[input.key]?.trim())
+    .map((input) => input.key);
+}
+
+/**
  * 把 GET 响应组装成当前类别的卡片列表。
  *
  * 只有同时有定义行与类别归属的连接才成卡：定义缺失时跳过（配置行还在但定义已不可见的
@@ -278,6 +323,10 @@ export function buildConnectionCards(
     // 只有模型落在合法协议上才算「这个类别有模型」，否则视为待添加。
     const declaredForKind = def.offeredKindList.includes(kind);
     const modelsInCurrentKind = declaredForKind ? (def.modelsByKind?.[kind] ?? []) : [];
+    const concurrency = resolveEffectiveConcurrency(
+      config?.concurrency,
+      provider.defaultConcurrency,
+    );
     cards.push({
       id: def.id,
       name: def.name,
@@ -305,6 +354,11 @@ export function buildConnectionCards(
         fixed: input.fixed ?? false,
       })),
       inputValues: config?.inputValues ?? {},
+      concurrencyOverride: config?.concurrency ?? null,
+      effectiveConcurrency: concurrency.value,
+      concurrencySource: concurrency.source,
+      defaultConcurrency: resolveEffectiveConcurrency(null, provider.defaultConcurrency).value,
+      visionByModel: visionByModelOf(provider),
     });
   }
 
@@ -374,6 +428,17 @@ export function declaredModelsOf(provider: ConnectionProviderDto): DeclaredConne
       ...(model.transport ? { transport: model.transport } : {}),
       ...(model.promptFormat ? { promptFormat: model.promptFormat } : {}),
     });
+  }
+  return out;
+}
+
+/** 文本模型的视觉能力表（只收 text 类别）；来源是定义里的 `supportsVision`。 */
+export function visionByModelOf(
+  provider: ConnectionProviderDto,
+): Record<string, boolean | undefined> {
+  const out: Record<string, boolean | undefined> = {};
+  for (const model of provider.models ?? []) {
+    if (model.kind === "text") out[model.modelName] = model.supportsVision;
   }
   return out;
 }

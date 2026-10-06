@@ -12,7 +12,8 @@
  * 响应式：头部与内容都是 `flex-wrap`，窄屏换行；无专有断点。动画：无。
  */
 
-import type { CSSProperties, ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n/provider";
 import { type MediaCandidate, MediaCandidateStrip } from "./MediaCandidateStrip";
 import { MediaPreview } from "./MediaPreview";
@@ -93,6 +94,26 @@ export function derivationTemplateStates(asset: ThreeViewDerivationAsset): Deriv
 }
 
 /**
+ * 派生菜单触发器的可用性：全部模板都不可用、或有派生任务提交中时整体禁用。
+ *
+ * 全部不可用时带上第一个原因键，让触发器的 `title` 在点击前就说明缺什么；
+ * 提交中禁用不带原因（按钮自己显示忙态）。
+ */
+export function deriveMenuTrigger(
+  states: DerivedTemplateState[],
+  derivePendingKind: string | null | undefined,
+): { disabled: boolean; reasonKey: string | null } {
+  if (derivePendingKind != null) return { disabled: true, reasonKey: null };
+  if (states.every((entry) => entry.disabled)) {
+    return {
+      disabled: true,
+      reasonKey: states.find((entry) => entry.reasonKey)?.reasonKey ?? null,
+    };
+  }
+  return { disabled: false, reasonKey: null };
+}
+
+/**
  * 三视图 sheet 该给哪条提示：已有姿态图给 `derived_pose_reference`，没有姿态图给
  * `three_view_sheet_reference_warning`；其它 sheet 类型返回 null。
  *
@@ -160,26 +181,12 @@ export function AssetDerivedRows({
         <span className="text-11 uppercase tracking-wide text-fg-subtle">{t.derived}</span>
         <span className="text-11 text-fg-subtle">{derived.length}</span>
         {templateStates && (
-          <div className="ml-auto flex flex-wrap items-center gap-1">
-            {templateStates.map((entry) => {
-              const reason = entry.reasonKey
-                ? (t as Record<string, string>)[entry.reasonKey]
-                : undefined;
-              return (
-                <button
-                  key={entry.kind}
-                  type="button"
-                  className="btn-ghost px-2 py-1 text-11"
-                  // 有任一模板在生成时全部禁用，避免同一资产并发派发多个衍生任务。
-                  disabled={entry.disabled || derivePendingKind != null}
-                  title={reason}
-                  onClick={() => onDeriveTemplate?.(entry.kind)}
-                >
-                  {templateLabel[entry.kind]}
-                </button>
-              );
-            })}
-          </div>
+          <DeriveMenu
+            states={templateStates}
+            labels={templateLabel}
+            pendingKind={derivePendingKind ?? null}
+            onPick={(kind) => onDeriveTemplate?.(kind)}
+          />
         )}
       </div>
       {baseAsset &&
@@ -254,6 +261,99 @@ export function AssetDerivedRows({
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/**
+ * 「派生」菜单：三个派生模板收进一个触发器，避免窄卡片里三个按钮被截断溢出（D-043）。
+ *
+ * 行为：点触发器开合；Esc 或点菜单外关闭并把焦点还给触发器；选中一项即关闭。不可用的模板在菜单里
+ * 禁用并用 `title` 说明原因。触发器整体禁用的条件见 `deriveMenuTrigger`。
+ */
+function DeriveMenu({
+  states,
+  labels,
+  pendingKind,
+  onPick,
+}: {
+  states: DerivedTemplateState[];
+  labels: Record<DerivedTemplateKind, string>;
+  pendingKind: string | null;
+  onPick: (kind: DerivedTemplateKind) => void;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const trigger = deriveMenuTrigger(states, pendingKind);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
+    const onPointer = (event: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onPointer);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onPointer);
+    };
+  }, [open]);
+
+  const triggerReason = trigger.reasonKey
+    ? (t as Record<string, string>)[trigger.reasonKey]
+    : undefined;
+
+  return (
+    <div ref={rootRef} className="relative ml-auto">
+      <button
+        ref={triggerRef}
+        type="button"
+        className="btn-ghost px-2 py-1 text-11"
+        disabled={trigger.disabled}
+        title={triggerReason}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        {t.assetsDeriveMenu}
+        <ChevronDown size={12} aria-hidden="true" />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label={t.assetsDeriveMenu}
+          className="popover absolute right-0 top-full z-20 mt-1 min-w-44"
+        >
+          {states.map((entry) => {
+            const reason = entry.reasonKey
+              ? (t as Record<string, string>)[entry.reasonKey]
+              : undefined;
+            return (
+              <button
+                key={entry.kind}
+                type="button"
+                role="menuitem"
+                className="flex w-full items-center rounded-lg px-2 py-1.5 text-left text-12 text-fg hover:bg-hover-panel hover:text-fg-heading disabled:text-fg-disabled disabled:hover:bg-transparent"
+                disabled={entry.disabled}
+                title={reason}
+                onClick={() => {
+                  setOpen(false);
+                  onPick(entry.kind);
+                }}
+              >
+                {labels[entry.kind]}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

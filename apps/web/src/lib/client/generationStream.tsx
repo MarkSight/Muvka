@@ -21,6 +21,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { keepStreamWhileVisible } from "./projectStreamVisibility";
 
 /** 单条流的状态；`generating` 是唯一可继续写入的状态，`done` 与 `error` 都是终态。 */
 export type GenerationStreamStatus = "generating" | "done" | "error";
@@ -208,20 +209,26 @@ export function GenerationStreamProvider({
   const [store] = useState(() => new GenerationStreamStore());
 
   useEffect(() => {
-    const source = new EventSource(`/api/projects/${projectId}/generation/stream`);
-    source.addEventListener("snapshot", (event) => {
-      const data = parse<{ streams?: ServerSnapshot[] }>(event);
-      if (data?.streams) store.applySnapshot(data.streams);
+    // 页面隐藏超过宽限期会断流（避免多标签页占满同源 6 连接）；重新可见时重连，
+    // 服务端在连接建立后重发完整快照，store 随之对齐，无需额外补偿。
+    return keepStreamWhileVisible({
+      open: () => {
+        const source = new EventSource(`/api/projects/${projectId}/generation/stream`);
+        source.addEventListener("snapshot", (event) => {
+          const data = parse<{ streams?: ServerSnapshot[] }>(event);
+          if (data?.streams) store.applySnapshot(data.streams);
+        });
+        source.addEventListener("generation", (event) => {
+          const data = parse<ServerEvent>(event);
+          if (data && "type" in data) store.applyEvent(data);
+        });
+        source.onerror = (event) => {
+          console.error("Generation stream EventSource error:", event);
+          // EventSource 会自动重连；服务端在重连后重发一份新快照，store 随之对齐。
+        };
+        return source;
+      },
     });
-    source.addEventListener("generation", (event) => {
-      const data = parse<ServerEvent>(event);
-      if (data && "type" in data) store.applyEvent(data);
-    });
-    source.onerror = (event) => {
-      console.error("Generation stream EventSource error:", event);
-      // EventSource 会自动重连；服务端在重连后重发一份新快照，store 随之对齐。
-    };
-    return () => source.close();
   }, [projectId, store]);
 
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;

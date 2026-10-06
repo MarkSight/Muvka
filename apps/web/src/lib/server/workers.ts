@@ -148,7 +148,7 @@ import {
   taskCapability,
 } from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import {
   type AssetExtractionChunk,
@@ -241,7 +241,9 @@ import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import {
   type MediaCandidateGateEvidence,
   assessGeneratedCandidateContinuity,
+  mediaCandidateBodyHash,
   recordMediaCandidate,
+  resolveMediaCandidateGateEvidence,
   selectMediaCandidate,
 } from "./mediaCandidates";
 import {
@@ -1709,13 +1711,15 @@ const OUTLINE_FALLBACK_SYSTEM = `你是小说分章大纲设计师。基于"故�
  * 追加从现有最大 index 之后续写，不覆盖既有章节。
  * 重试：入口 `enqueueChapterOutlineGenerationResult` 传 `maxRetries: 0`，失败不自动重排——
  * 重跑会重复追加章节，重试只走用户手动入口。
+ * 解析失败：主解析与修复调用都失败时，写库前整体重新生成一次；仍失败则错误带模型原文前 200 字。
  * 流：键为 `generationStreamKey.outline(novelId)`；成功后小说状态推到 `outlined`
  *（向已完成的书追加时回到 `writing`）。
  */
-async function runChapterOutlineGeneration(
+export async function runChapterOutlineGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
   signal?: AbortSignal,
+  options: { llm?: LlmClient; streamRegistry?: GenerationStreamRegistry } = {},
 ): Promise<void> {
   const novelId = task.relatedObject?.id;
   if (!novelId) throw new Error("Task has no related novel");
@@ -1756,7 +1760,7 @@ async function runChapterOutlineGeneration(
   const baseIndex = append ? existing.reduce((max, c) => Math.max(max, c.index + 1), 0) : 0;
 
   const model = task.model ?? defaultTextModelName(db, task.projectId);
-  const llm = buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
+  const llm = options.llm ?? buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
   const system = composeSystem(
     "novel-chapter-outline",
     OUTLINE_FALLBACK_SYSTEM,
@@ -1769,57 +1773,76 @@ async function runChapterOutlineGeneration(
       } 章开始，新增 ${target} 章的大纲。`
     : `\n\n目标章节数：${target}，每章约 ${setup.chapterTargetWords || DEFAULT_NOVEL_CHAPTER_TARGET_WORDS} 字。`;
   const streamKey = generationStreamKey.outline(novelId);
-  generationStream.begin(task.projectId, streamKey);
+  const streamRegistry = options.streamRegistry ?? generationStream;
+  streamRegistry.begin(task.projectId, streamKey);
   try {
-    const response = await streamGeneration(
-      llm,
-      {
-        system,
-        messages: [
-          {
-            role: "user",
-            content: `故事设定圣经：\n${JSON.stringify(bible.structured)}${continuation}\n\n请产出分章大纲 JSON 数组。`,
-          },
-        ],
-        tools: [],
-        model: model ?? undefined,
-        purpose: "structured_generation",
-        ...(maxOutputTokens ? { maxOutputTokens } : {}),
-        abortSignal: signal,
-      },
-      generationHandlers(
-        generationStream,
-        task.projectId,
-        streamKey,
-        createJsonArrayStreamer(ChapterOutlineItemSchema),
-      ),
-    );
+    const generateOnce = async () => {
+      const response = await streamGeneration(
+        llm,
+        {
+          system,
+          messages: [
+            {
+              role: "user",
+              content: `故事设定圣经：\n${JSON.stringify(bible.structured)}${continuation}\n\n请产出分章大纲 JSON 数组。`,
+            },
+          ],
+          tools: [],
+          model: model ?? undefined,
+          purpose: "structured_generation",
+          ...(maxOutputTokens ? { maxOutputTokens } : {}),
+          abortSignal: signal,
+        },
+        generationHandlers(
+          streamRegistry,
+          task.projectId,
+          streamKey,
+          createJsonArrayStreamer(ChapterOutlineItemSchema),
+        ),
+      );
+      try {
+        return parseJsonArrayWithSchema(response.text, ChapterOutlineSchema, "chapter outline");
+      } catch (err) {
+        const repaired = await llm.call({
+          system,
+          messages: [
+            {
+              role: "user",
+              content: [
+                "上一版分章大纲不是合法 JSON 数组或字段不完整。",
+                `错误：${err instanceof Error ? err.message : String(err)}`,
+                "请只返回符合原 schema 的合法 JSON 数组，不要解释、不要 markdown。",
+                "上一版输出：",
+                repairResponseExcerpt(response.text),
+              ].join("\n\n"),
+            },
+          ],
+          tools: [],
+          model: model ?? undefined,
+          purpose: "structured_repair",
+          ...(maxOutputTokens ? { maxOutputTokens } : {}),
+          abortSignal: signal,
+        });
+        try {
+          return parseJsonArrayWithSchema(repaired.text, ChapterOutlineSchema, "chapter outline");
+        } catch (repairErr) {
+          // 错误里带模型原文前 200 字，便于区分「空回复」与「格式跑偏」。
+          const excerpt = (repaired.text.trim() || response.text.trim()).slice(0, 200);
+          throw new Error(
+            `${repairErr instanceof Error ? repairErr.message : String(repairErr)} (model output starts: ${JSON.stringify(excerpt)})`,
+          );
+        }
+      }
+    };
 
+    // 解析与修复都失败时，在任何写库之前整体重新生成一次（任务 maxRetries 为 0，不能靠任务级重试）。
     let outlines: ReturnType<typeof ChapterOutlineSchema.parse>;
     try {
-      outlines = parseJsonArrayWithSchema(response.text, ChapterOutlineSchema, "chapter outline");
-    } catch (err) {
-      const repaired = await llm.call({
-        system,
-        messages: [
-          {
-            role: "user",
-            content: [
-              "上一版分章大纲不是合法 JSON 数组或字段不完整。",
-              `错误：${err instanceof Error ? err.message : String(err)}`,
-              "请只返回符合原 schema 的合法 JSON 数组，不要解释、不要 markdown。",
-              "上一版输出：",
-              repairResponseExcerpt(response.text),
-            ].join("\n\n"),
-          },
-        ],
-        tools: [],
-        model: model ?? undefined,
-        purpose: "structured_repair",
-        ...(maxOutputTokens ? { maxOutputTokens } : {}),
-        abortSignal: signal,
-      });
-      outlines = parseJsonArrayWithSchema(repaired.text, ChapterOutlineSchema, "chapter outline");
+      outlines = await generateOnce();
+    } catch (firstErr) {
+      if (signal?.aborted) throw firstErr;
+      streamRegistry.begin(task.projectId, streamKey);
+      outlines = await generateOnce();
     }
     if (outlines.length === 0) throw new Error("Model returned no chapter outline");
 
@@ -1856,9 +1879,9 @@ async function runChapterOutlineGeneration(
       novelId,
       { status: append && novel.status === "done" ? "writing" : "outlined" },
     );
-    generationStream.finish(task.projectId, streamKey);
+    streamRegistry.finish(task.projectId, streamKey);
   } catch (err) {
-    generationStream.fail(
+    streamRegistry.fail(
       task.projectId,
       streamKey,
       err instanceof Error ? err.message : String(err),
@@ -2668,6 +2691,26 @@ interface AssetExtractionWorkerDiagnostics {
   usageUnresolved: Array<{ canonicalName: string; sourceChunkIds: string[] }>;
   /** 同名多候选、无法确定身份而被跳过的条目。 */
   ambiguous: Array<{ canonicalName: string; candidateAssetIds: string[] }>;
+  /** 别名已属于其他资产的条目：`alias_dropped` 去掉冲突别名后已写入，`row_skipped` 整行跳过。 */
+  identityConflicts: Array<{
+    canonicalName: string;
+    conflictingName: string | null;
+    existingAssetId: string | null;
+    existingAssetName: string | null;
+    resolution: "alias_dropped" | "row_skipped";
+  }>;
+}
+
+/**
+ * 从 `identity_conflict` 失败消息取冲突名与已有资产 id（`Name <名> already identifies asset <id>`）。
+ * 命令层只在消息里带这两项；别的冲突形态（显式 id 与规范身份不符）不匹配，返回 null，调用方跳过该行。
+ */
+function readIdentityConflict(message: string): {
+  conflictingName: string | null;
+  existingAssetId: string | null;
+} {
+  const match = /^Name (.+) already identifies asset (\S+)$/.exec(message);
+  return { conflictingName: match?.[1] ?? null, existingAssetId: match?.[2] ?? null };
 }
 
 /**
@@ -2855,6 +2898,7 @@ export async function runAssetExtraction(
     enrichedAssetIds: [],
     usageUnresolved: [],
     ambiguous: [],
+    identityConflicts: [],
   };
   streamRegistry.pushItem(task.projectId, streamKey, {
     type: "asset_extraction_coverage",
@@ -2931,26 +2975,68 @@ export async function runAssetExtraction(
             sourceChunkIds: row.sourceChunkIds,
           });
         }
-        const enrichment = enrichAssetVisualSpec(
-          db,
-          {
-            projectId: task.projectId,
-            actor: "worker",
-            source: "task",
-            operationId: `asset-extract:${task.id}:${row.type}:${row.canonicalName}`,
-          },
-          {
-            type: row.type,
-            visualSpec,
-            sourceRefs,
-            description: row.description,
-            prompt: compileAssetImagePrompt(
-              row.type,
-              row.prompt.trim() || row.description.trim() || row.canonicalName,
-            ),
-            scriptEpisodeIds,
-          },
-        );
+        // 别名已属于其他资产（identity_conflict）时不让整任务失败：逐个去掉冲突别名后重试该行，
+        // 冲突名不是可去掉的别名（或别名都去光仍冲突）则跳过该行，其余行继续。
+        let rowAliases = visualSpec.aliases;
+        let enrichment: ReturnType<typeof enrichAssetVisualSpec>;
+        for (;;) {
+          enrichment = enrichAssetVisualSpec(
+            db,
+            {
+              projectId: task.projectId,
+              actor: "worker",
+              source: "task",
+              operationId: `asset-extract:${task.id}:${row.type}:${row.canonicalName}`,
+            },
+            {
+              type: row.type,
+              visualSpec: { ...visualSpec, aliases: rowAliases },
+              sourceRefs,
+              description: row.description,
+              prompt: compileAssetImagePrompt(
+                row.type,
+                row.prompt.trim() || row.description.trim() || row.canonicalName,
+              ),
+              scriptEpisodeIds,
+            },
+          );
+          if (enrichment.ok || enrichment.code !== "identity_conflict") break;
+          const conflict = readIdentityConflict(enrichment.message);
+          const record = {
+            canonicalName: row.canonicalName,
+            conflictingName: conflict.conflictingName,
+            existingAssetId: conflict.existingAssetId,
+            existingAssetName: conflict.existingAssetId
+              ? (db
+                  .select({ name: assets.name })
+                  .from(assets)
+                  .where(
+                    and(
+                      eq(assets.projectId, task.projectId),
+                      eq(assets.id, conflict.existingAssetId),
+                    ),
+                  )
+                  .get()?.name ?? null)
+              : null,
+          };
+          const droppable =
+            conflict.conflictingName !== null && rowAliases.includes(conflict.conflictingName);
+          diagnostics.identityConflicts.push({
+            ...record,
+            resolution: droppable ? "alias_dropped" : "row_skipped",
+          });
+          streamRegistry.pushItem(task.projectId, streamKey, {
+            type: "asset_identity_conflict",
+            ...record,
+            resolution: droppable ? "alias_dropped" : "row_skipped",
+          });
+          if (!droppable) break;
+          rowAliases = rowAliases.filter((alias) => alias !== conflict.conflictingName);
+        }
+        if (!enrichment.ok && enrichment.code === "identity_conflict") {
+          // 去别名后仍冲突：跳过本行（已记入诊断），继续后面的行。
+          continue;
+        }
         if (!enrichment.ok) {
           if (enrichment.code === "ambiguous_identity") {
             const candidateAssetIds =
@@ -3358,18 +3444,21 @@ function buildJobPayload(
 }
 
 /**
- * 解析要跑的 ComfyUI 工作流：给了 `fileId` 且存在就用它，否则用该 kind 最近注册的一份。
+ * 解析要跑的 ComfyUI 工作流：给了 `fileId` 且存在就用它；没给时在该 kind 的候选里按确定规则选一份：
+ * 已适配完成（`ready`）优先，其次注册时间新者优先，最后按 id 升序打破同时间戳——
+ * 同一批注册的多份工作流不能因 SQLite 行顺序而时而选这份时而选那份。没有任何 `ready` 时才退回
+ * 其他状态的工作流（保持旧行为）。有多个候选时把选中的工作流 id 记进审计轨迹，便于事后对账。
  * D-004：指定的 id 解析不到是类型化失败——冻结引用已死，必须由调用方重新选择；静默换成最新工作流
  * 会执行请求从未选过的东西。
  */
-function resolveComfyWorkflow(
+export function resolveComfyWorkflow(
   db: MarkArtLandDb,
   kind: "image" | "video",
   fileId?: string,
-): { json: string } {
+): { id: string; json: string } {
   if (fileId) {
     const selected = db
-      .select({ json: comfyApiFiles.json })
+      .select({ id: comfyApiFiles.id, json: comfyApiFiles.json })
       .from(comfyApiFiles)
       .where(eq(comfyApiFiles.id, fileId))
       .get();
@@ -3378,18 +3467,129 @@ function resolveComfyWorkflow(
       `workflow_binding_missing: the selected workflow (${fileId}) no longer exists — re-register it or pick another workflow in Settings → ComfyUI`,
     );
   }
-  const file = db
-    .select({ json: comfyApiFiles.json })
+  const candidates = db
+    .select({
+      id: comfyApiFiles.id,
+      json: comfyApiFiles.json,
+      status: comfyApiFiles.status,
+      createdAt: comfyApiFiles.createdAt,
+    })
     .from(comfyApiFiles)
     .where(eq(comfyApiFiles.kind, kind))
-    .orderBy(desc(comfyApiFiles.createdAt))
-    .get();
+    .all();
+  const ordered = [...candidates].sort(
+    (left, right) =>
+      Number(right.status === "ready") - Number(left.status === "ready") ||
+      right.createdAt - left.createdAt ||
+      (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+  );
+  const file = ordered[0];
   if (!file) {
     throw new Error(
       `No ComfyUI ${kind} workflow registered. Add an API-format workflow in Settings → ComfyUI first.`,
     );
   }
-  return file;
+  if (candidates.length > 1) {
+    auditOwner.event("provider_reference", {
+      phase: "comfy_workflow_resolution",
+      kind,
+      workflowId: file.id,
+      candidateCount: candidates.length,
+      pinned: false,
+    });
+  }
+  return { id: file.id, json: file.json };
+}
+
+/** 判重时「同批」的时间窗：同一项目在这段时间内出的图互相比较字节。 */
+const DUPLICATE_OUTPUT_WINDOW_MS = 30 * 60_000;
+/** 判重最多比较的近期候选数，避免大项目里每张图都哈希几百个文件。 */
+const DUPLICATE_OUTPUT_MAX_COMPARED = 50;
+
+/**
+ * 出图入库后找同批里字节完全相同的其他目标的图（提示词不同却出同一张图，常见于网关串结果，D-058）。
+ *
+ * 只比较同项目、近 `windowMs` 内、已成功、目标不同（`targetKind + targetId`）的图片候选，
+ * 最多 {@link DUPLICATE_OUTPUT_MAX_COMPARED} 条；本图算不出哈希（远端引用、读不到）时返回 null，
+ * 绝不因判重失败影响出图。只读，不改库。
+ */
+export function detectDuplicateImageOutput(
+  db: MarkArtLandDb,
+  input: { projectId: string; candidateId: string; nowMs?: number; windowMs?: number },
+): {
+  sha256: string;
+  duplicates: Array<{ candidateId: string; targetKind: string; targetId: string }>;
+} | null {
+  const current = db
+    .select()
+    .from(mediaCandidates)
+    .where(
+      and(
+        eq(mediaCandidates.id, input.candidateId),
+        eq(mediaCandidates.projectId, input.projectId),
+      ),
+    )
+    .get();
+  if (!current?.filePath) return null;
+  const sha256 = mediaCandidateBodyHash({ filePath: current.filePath });
+  if (!sha256) return null;
+  const since = (input.nowMs ?? Date.now()) - (input.windowMs ?? DUPLICATE_OUTPUT_WINDOW_MS);
+  const recent = db
+    .select()
+    .from(mediaCandidates)
+    .where(
+      and(
+        eq(mediaCandidates.projectId, input.projectId),
+        eq(mediaCandidates.mediaKind, "image"),
+        eq(mediaCandidates.state, "succeeded"),
+        gte(mediaCandidates.createdAt, since),
+      ),
+    )
+    .orderBy(desc(mediaCandidates.createdAt))
+    .limit(DUPLICATE_OUTPUT_MAX_COMPARED)
+    .all();
+  const duplicates = recent
+    .filter(
+      (other) =>
+        other.id !== current.id &&
+        other.filePath &&
+        !(other.targetKind === current.targetKind && other.targetId === current.targetId) &&
+        mediaCandidateBodyHash({ filePath: other.filePath }) === sha256,
+    )
+    .map((other) => ({
+      candidateId: other.id,
+      targetKind: other.targetKind,
+      targetId: other.targetId,
+    }));
+  return duplicates.length > 0 ? { sha256, duplicates } : null;
+}
+
+/**
+ * 把重复出图告警写进任务诊断（`payload.outputDiagnostics.duplicateOutput`）并记审计事件；
+ * best-effort，判重或写诊断失败都不影响这张图的交付。
+ */
+function recordDuplicateImageOutput(db: MarkArtLandDb, task: TaskRow, candidateId: string): void {
+  try {
+    const duplicate = detectDuplicateImageOutput(db, { projectId: task.projectId, candidateId });
+    if (!duplicate) return;
+    auditOwner.event("provider_reference", {
+      phase: "duplicate_image_output",
+      candidateId,
+      sha256: duplicate.sha256,
+      duplicateCount: duplicate.duplicates.length,
+    });
+    db.update(tasks)
+      .set({
+        payload: {
+          ...task.payload,
+          outputDiagnostics: { duplicateOutput: { candidateId, ...duplicate } },
+        },
+      })
+      .where(and(eq(tasks.id, task.id), eq(tasks.projectId, task.projectId)))
+      .run();
+  } catch {
+    // 告警是附加信息，不能让已经成功的生成失败。
+  }
 }
 
 /** 内联媒体引用的扩展名 → MIME；集合与 storage 落盘允许的 content-type 对应。 */
@@ -3904,8 +4104,8 @@ function selectedVideoIntent(
 
 /**
  * 找出该视频轨可以当首帧用的关键帧，供载体规划选用。四个条件缺一不可：连续性素材里存在
- * 带内容 hash 的 `first_frame`；轨引用的分镜图 candidate 已成功且被选中；该 candidate 过了交付门禁
- * （`status: "pass"`）；素材有本地位置。任何一条不满足都返回 `undefined`，
+ * 带内容 hash 的 `first_frame`；轨引用的分镜图 candidate 已成功且被选中；该 candidate 的门证据合格
+ *（自动 `pass`，或未过期的人工批准 `manual`；驳回不算）；素材有本地位置。任何一条不满足都返回 `undefined`，
  * 由 `planContinuityCarriers` 退回到没有关键帧的规划。
  */
 function qualifiedTrackKeyframe(
@@ -3935,7 +4135,7 @@ function qualifiedTrackKeyframe(
     .get();
   if (!trackRef) return undefined;
   const candidate = db
-    .select({ id: mediaCandidates.id })
+    .select()
     .from(mediaCandidates)
     .where(
       and(
@@ -3949,20 +4149,18 @@ function qualifiedTrackKeyframe(
     )
     .get();
   if (!candidate) return undefined;
-  const gate = db
-    .select({ id: deliveryGateRuns.id })
-    .from(deliveryGateRuns)
-    .where(
-      and(
-        eq(deliveryGateRuns.projectId, projectId),
-        eq(deliveryGateRuns.candidateKind, "media_candidate"),
-        eq(deliveryGateRuns.candidateId, candidate.id),
-        eq(deliveryGateRuns.status, "pass"),
-      ),
-    )
-    .orderBy(desc(deliveryGateRuns.updatedAt))
-    .get();
-  if (!gate) return undefined;
+  // 与选中 owner 同一口径读门证据：`pass`，或未过期且决定为批准的人工决定（`manual`）合格；
+  // 驳回、指纹过期、未检查与无法验证的旧候选都不合格。
+  const gate = resolveMediaCandidateGateEvidence(db, {
+    projectId,
+    candidateKind: "media_candidate",
+    candidateId: candidate.id,
+    filePath: candidate.filePath,
+    generationSnapshotRef: candidate.generationSnapshotRef,
+    inputFingerprint: candidate.inputFingerprint,
+    legacyErrorReason: candidate.errorReason,
+  });
+  if (gate.stale || (gate.status !== "pass" && gate.status !== "manual")) return undefined;
   return {
     storyboardId: trackRef.storyboardId,
     contentHash: frame.contentHash,
@@ -4421,6 +4619,7 @@ export async function runImageGeneration(
         // best-effort
       }
     }
+    recordDuplicateImageOutput(db, task, candidate.id);
   } catch (err) {
     if (signal?.aborted) {
       target.setState("idle");

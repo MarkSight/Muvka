@@ -30,8 +30,10 @@ import {
   mediaCandidateEvidenceFingerprint,
   readMediaCandidateSnapshotHash,
   recordMediaCandidate,
+  recordMediaCandidateGateDecision,
   resolveMediaCandidateGateEvidence,
   selectMediaCandidate,
+  withMediaCandidateGateStatus,
 } from "./mediaCandidates";
 
 type Db = ReturnType<typeof makeDb>;
@@ -646,5 +648,172 @@ describe("media candidate quality gate selection", () => {
     expect(second.candidate.selectedAt).toBe(20);
     expect(second.provenance.kind).toBe("already_selected");
     expect(storyboardAfterSecond?.updatedAt).toBe(storyboardAfterFirst?.updatedAt);
+  });
+});
+
+describe("media candidate manual gate decision", () => {
+  it("records an approval on an unavailable gate so the candidate counts as manually approved", () => {
+    const db = makeDb();
+    seedProject(db);
+    seedStoryboard(db);
+    const candidate = managedCandidate(db);
+    expect(persistGate(db, candidate.id, "unavailable").ok).toBe(true);
+    expect(gateEvidenceFor(db, candidate.id).status).toBe("unavailable");
+
+    const result = recordMediaCandidateGateDecision(db, {
+      projectId: "prj_1",
+      candidateId: candidate.id,
+      decision: "approve",
+      reviewerId: "usr_1",
+      reason: "identity checked by eye",
+    });
+
+    if ("error" in result) throw new Error(`unexpected error: ${result.error}`);
+    expect(result.gate).toMatchObject({
+      status: "manual",
+      stale: false,
+      manual: { decision: "approve", reviewerId: "usr_1" },
+    });
+    expect(gateEvidenceFor(db, candidate.id).status).toBe("manual");
+  });
+
+  it("creates a current gate run when the candidate was never evaluated", () => {
+    const db = makeDb();
+    seedProject(db);
+    seedStoryboard(db);
+    const candidate = managedCandidate(db);
+
+    const result = recordMediaCandidateGateDecision(db, {
+      projectId: "prj_1",
+      candidateId: candidate.id,
+      decision: "approve",
+      reviewerId: "usr_1",
+      reason: "no vision model configured",
+    });
+
+    if ("error" in result) throw new Error(`unexpected error: ${result.error}`);
+    expect(result.gate.status).toBe("manual");
+  });
+
+  it("keeps a rejection unqualified", () => {
+    const db = makeDb();
+    seedProject(db);
+    seedStoryboard(db);
+    const candidate = managedCandidate(db);
+    expect(persistGate(db, candidate.id, "unavailable").ok).toBe(true);
+
+    const result = recordMediaCandidateGateDecision(db, {
+      projectId: "prj_1",
+      candidateId: candidate.id,
+      decision: "reject",
+      reviewerId: "usr_1",
+      reason: "wrong face",
+    });
+
+    if ("error" in result) throw new Error(`unexpected error: ${result.error}`);
+    expect(result.gate.status).not.toBe("manual");
+    expect(result.gate.status).not.toBe("pass");
+  });
+
+  it("decides on a fresh run bound to the current bytes when the old evidence is stale", () => {
+    const db = makeDb();
+    seedProject(db);
+    seedStoryboard(db);
+    const candidate = managedCandidate(db, { filePath: "storage/images/stale.png" });
+    expect(persistGate(db, candidate.id, "unavailable").ok).toBe(true);
+    // 候选字节在评估后被换掉：旧运行的指纹不再匹配，批准不能沿用旧运行。
+    writeCandidateBody("storage/images/stale.png", "different bytes");
+    expect(gateEvidenceFor(db, candidate.id).stale).toBe(true);
+
+    const result = recordMediaCandidateGateDecision(db, {
+      projectId: "prj_1",
+      candidateId: candidate.id,
+      decision: "approve",
+      reviewerId: "usr_1",
+      reason: "reviewed the replaced image",
+    });
+
+    if ("error" in result) throw new Error(`unexpected error: ${result.error}`);
+    expect(result.gate).toMatchObject({ status: "manual", stale: false });
+    expect(db.select().from(deliveryGateRuns).all()).toHaveLength(2);
+  });
+
+  it("does not see candidates of another project", () => {
+    const db = makeDb();
+    seedProject(db);
+    seedStoryboard(db);
+    const candidate = managedCandidate(db);
+
+    const result = recordMediaCandidateGateDecision(db, {
+      projectId: "prj_other",
+      candidateId: candidate.id,
+      decision: "approve",
+      reviewerId: "usr_1",
+      reason: "cross project",
+    });
+
+    expect(result).toMatchObject({ error: "candidate_not_found" });
+    expect(db.select().from(deliveryGateRuns).all()).toHaveLength(0);
+  });
+});
+
+describe("media candidate list gateStatus", () => {
+  it("attaches the same gate status as the selection path, including manual approval", () => {
+    const db = makeDb();
+    seedProject(db);
+    seedStoryboard(db);
+    const passed = managedCandidate(db, { filePath: "storage/images/pass.png" });
+    const unchecked = managedCandidate(db, {
+      filePath: "storage/images/unchecked.png",
+      snapshotRef: JSON.stringify({ snapshotId: "snap_2", canonicalHash: "snapshot-canonical-b" }),
+      inputFingerprint: "snapshot-canonical-b",
+    });
+    const approved = managedCandidate(db, {
+      filePath: "storage/images/approved.png",
+      snapshotRef: JSON.stringify({ snapshotId: "snap_3", canonicalHash: "snapshot-canonical-c" }),
+      inputFingerprint: "snapshot-canonical-c",
+    });
+    const legacy = legacyCandidate(db, "storage/images/legacy-list.png");
+    expect(persistGate(db, passed.id, "pass").ok).toBe(true);
+    const approval = recordMediaCandidateGateDecision(db, {
+      projectId: "prj_1",
+      candidateId: approved.id,
+      decision: "approve",
+      reviewerId: "usr_1",
+      reason: "checked by eye",
+    });
+    expect("error" in approval).toBe(false);
+
+    const rows = db.select().from(mediaCandidates).all();
+    const listed = withMediaCandidateGateStatus(db, "prj_1", rows);
+    const statusOf = (id: string) => listed.find((row) => row.id === id)?.gateStatus;
+
+    expect(listed).toHaveLength(rows.length);
+    expect(statusOf(passed.id)).toBe("pass");
+    expect(statusOf(approved.id)).toBe("manual");
+    expect(statusOf(unchecked.id)).toBe("unavailable");
+    expect(statusOf(legacy.id)).toBe("legacy_unverifiable");
+    // 与选择路径同一口径：逐个候选取到的证据状态必须一致。
+    for (const row of rows) {
+      expect(statusOf(row.id)).toBe(gateEvidenceFor(db, row.id).status);
+    }
+  });
+
+  it("leaves non-succeeded candidates without a gateStatus", () => {
+    const db = makeDb();
+    seedProject(db);
+    seedStoryboard(db);
+    const failed = recordMediaCandidate(db, {
+      projectId: "prj_1",
+      targetKind: "storyboard",
+      targetId: "sb_1",
+      mediaKind: "image",
+      filePath: null,
+      state: "failed",
+      select: false,
+      createdAt: 10,
+    });
+    const listed = withMediaCandidateGateStatus(db, "prj_1", [failed]);
+    expect(listed[0]?.gateStatus).toBeUndefined();
   });
 });

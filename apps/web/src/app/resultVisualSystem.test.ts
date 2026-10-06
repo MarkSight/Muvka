@@ -167,8 +167,9 @@ describe("script and production generated results", () => {
 
 describe("asset and canvas generated results", () => {
   it("marks asset cards and enlarged previews by semantic role", () => {
+    // 语义角色类必须紧挨在 panel 后；卡片布局（flex-col）随 T-E06-F01-032 的横幅画框结构更新
     expect(assetsPage).toContain(
-      "panel result-surface result-structured flex min-w-0 items-stretch",
+      "panel result-surface result-structured flex min-w-0 flex-col items-stretch",
     );
     expect(assetCardProcessing).toMatch(/className="[^"]*result-content text-12/);
     expect(assetsPage).toContain("<SharedMediaLightbox");

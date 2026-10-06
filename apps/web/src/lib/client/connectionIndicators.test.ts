@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { DICTIONARIES } from "../i18n/dictionaries";
-import { busyKindsFromTasks, connectionEntries } from "./connectionIndicators";
+import {
+  busyKindsFromTasks,
+  connectionEntries,
+  connectionStatusDescription,
+} from "./connectionIndicators";
 
 describe("connection indicators", () => {
   it("uses two-character Chinese labels for each model kind", () => {
@@ -43,5 +47,36 @@ describe("connection indicators", () => {
     const busy = busyKindsFromTasks([{ type: "video_generation", state: "succeeded" }]);
 
     expect(busy.has("video")).toBe(false);
+  });
+});
+
+describe("connection status descriptions (F-035)", () => {
+  const dict = DICTIONARIES.zh;
+  const conn = (state: "connected" | "disconnected" | "unknown") => ({
+    providerName: "OpenAI",
+    state,
+  });
+
+  it("explains each of the four states in plain words and never shows a bare question mark", () => {
+    const connected = connectionStatusDescription(dict, "文本", conn("connected"), false);
+    const failed = connectionStatusDescription(dict, "文本", conn("disconnected"), false);
+    const untested = connectionStatusDescription(dict, "文本", conn("unknown"), false);
+    const busy = connectionStatusDescription(dict, "文本", conn("connected"), true);
+    expect(connected).toContain(dict.connStatusConnected);
+    expect(failed).toContain(dict.connStatusDisconnected);
+    expect(untested).toContain(dict.connStatusUntested);
+    expect(busy).toContain(dict.connStatusBusy);
+    expect(new Set([connected, failed, untested, busy]).size).toBe(4);
+    for (const text of [connected, failed, untested, busy]) {
+      expect(text).not.toMatch(/ — \?$/);
+      expect(text).toContain("OpenAI");
+    }
+  });
+
+  it("describes a missing connection and a busy modality without a connection", () => {
+    expect(connectionStatusDescription(dict, "视频", null, false)).toContain(
+      dict.connStatusNotConfigured,
+    );
+    expect(connectionStatusDescription(dict, "视频", null, true)).toContain(dict.connStatusBusy);
   });
 });

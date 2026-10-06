@@ -2445,6 +2445,351 @@
   }
 }
 
+/* 我的空间 — private creation space（F-036：2026-09-25 首页重构合并时整段规则脱落，按现行
+ * token 从 a732c00b 恢复；`.creation-space-title` 的字族在上面已单独登记，这里不重复）。 */
+.creation-space {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 28px 20px 48px;
+}
+
+.creation-space-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.creation-space-title {
+  margin: 0;
+  color: rgb(var(--mal-text-heading));
+  font-size: var(--text-28);
+  font-weight: 600;
+}
+
+.creation-space-tagline {
+  margin: 4px 0 0;
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-13);
+}
+
+.creation-space-tabs,
+.creation-space-filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.creation-space-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.creation-space-tab,
+.creation-space-filter {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid rgb(var(--mal-border));
+  border-radius: 999px;
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-13);
+  transition: color var(--motion-fast) ease, border-color var(--motion-fast) ease, background-color
+    var(--motion-fast) ease;
+}
+
+/* 触控热区：可见高度 32 / 30px，透明伪元素撑到 44px。 */
+.creation-space-tab::after,
+.creation-space-filter::after,
+.space-action::after,
+.space-more::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  min-height: 44px;
+  transform: translateY(-50%);
+}
+
+.creation-space-tab:hover,
+.creation-space-filter:hover {
+  border-color: rgb(var(--color-accent) / 0.5);
+  color: rgb(var(--mal-text-heading));
+}
+
+.creation-space-tab[aria-selected="true"],
+.creation-space-filter[aria-checked="true"] {
+  border-color: rgb(var(--color-accent));
+  background: rgb(var(--color-accent) / 0.16);
+  color: rgb(var(--mal-text-heading));
+}
+
+.creation-space-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgb(var(--color-accent-warm));
+  color: rgb(var(--color-art-ink));
+  font-size: var(--text-11);
+  font-weight: 600;
+  text-align: center;
+}
+
+.creation-space-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.creation-space-search {
+  display: inline-flex;
+  flex: 0 1 280px;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid rgb(var(--mal-border));
+  border-radius: 999px;
+  background: rgb(var(--mal-raised));
+  color: rgb(var(--mal-text-tertiary));
+}
+
+.creation-space-search:focus-within {
+  border-color: rgb(var(--color-accent));
+}
+
+.creation-space-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: rgb(var(--mal-text-heading));
+  font-size: var(--text-13);
+}
+
+.creation-space-records {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.space-record {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--mal-border));
+  border-radius: 12px;
+  background: rgb(var(--mal-panel));
+  transition: border-color var(--motion-fast) ease;
+}
+
+.space-record:hover {
+  border-color: rgb(var(--color-accent) / 0.35);
+}
+
+.space-thumb-media {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: rgb(var(--mal-chip));
+}
+
+.space-thumb-placeholder {
+  display: grid;
+  place-items: center;
+  color: rgb(var(--mal-text-tertiary));
+}
+
+.space-record-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.space-record-prompt {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: rgb(var(--mal-text-heading));
+  font-size: var(--text-14);
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.space-record-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 4px 0 0;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-11);
+}
+
+.space-state {
+  color: rgb(var(--mal-text-secondary));
+}
+
+.space-state[data-state="succeeded"] {
+  color: rgb(var(--mal-status-success-fg));
+}
+
+.space-state[data-state="failed"],
+.space-state[data-state="partially_succeeded"] {
+  color: rgb(var(--mal-status-danger-fg));
+}
+
+.space-state[data-state="running"],
+.space-state[data-state="queued"],
+.space-state[data-state="accepted"] {
+  color: rgb(var(--mal-status-running-fg));
+}
+
+.space-record-failure {
+  margin: 4px 0 0;
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-12);
+}
+
+.space-record-actions,
+.space-asset-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.space-action,
+.space-more {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid rgb(var(--mal-border));
+  border-radius: 999px;
+  color: rgb(var(--mal-text-primary));
+  font-size: var(--text-12);
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, color
+    var(--motion-fast) ease;
+}
+
+.space-action:hover,
+.space-more:hover {
+  border-color: rgb(var(--color-accent) / 0.6);
+  color: rgb(var(--mal-text-heading));
+}
+
+.space-action[data-tone="accent"] {
+  border-color: rgb(var(--color-accent));
+  background: rgb(var(--color-accent) / 0.16);
+}
+
+.space-more {
+  align-self: center;
+}
+
+.space-icon-action {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  color: rgb(var(--mal-text-secondary));
+}
+
+.space-icon-action::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+
+.space-icon-action:hover {
+  background: rgb(var(--mal-hover-on-panel));
+  color: rgb(var(--mal-text-heading));
+}
+
+.creation-space-assets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.space-asset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid rgb(var(--mal-border));
+  border-radius: 12px;
+  background: rgb(var(--mal-panel));
+}
+
+.space-asset-media {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  object-fit: cover;
+  background: rgb(var(--mal-chip));
+}
+
+.space-asset-meta {
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-11);
+}
+
+.space-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 120px;
+  margin: 0;
+  color: rgb(var(--mal-text-tertiary));
+  font-size: var(--text-13);
+  text-align: center;
+}
+
+.space-link {
+  color: rgb(var(--color-accent));
+  text-decoration: underline;
+}
+
+@media (max-width: 640px) {
+  .space-record {
+    flex-wrap: wrap;
+  }
+
+  .space-record-actions {
+    justify-content: flex-start;
+    width: 100%;
+  }
+}
+
 /* Spinner shared by in-panel loading states (CreationSpace 用 Loader2 时挂的
  * 旋转类；20260925 重构时从本文件脱落，随合并按 motion token 恢复）。 */
 .gc-spin {

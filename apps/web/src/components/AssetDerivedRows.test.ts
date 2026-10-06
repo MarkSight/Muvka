@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { threeViewDerivationEntry, threeViewReferenceHint } from "./AssetDerivedRows";
+import {
+  derivationTemplateStates,
+  deriveMenuTrigger,
+  threeViewDerivationEntry,
+  threeViewReferenceHint,
+} from "./AssetDerivedRows";
 import {
   type DerivedAssetRow,
   derivedAssetPreviewItem,
@@ -71,5 +76,29 @@ describe("AssetDerivedRows preview contract", () => {
   it("regression: missing derived images do not open empty previews（2026-06-29）", () => {
     expect(derivedAssetPreviewItem({ ...derived, generatedImagePath: null }, "16:9")).toBeNull();
     expect(derivedCandidatePreviewItem({ filePath: null }, derived, "16:9")).toBeNull();
+  });
+});
+
+describe("派生菜单触发器（D-043）", () => {
+  it("没有任何模板可用时禁用并带上第一个原因", () => {
+    const states = derivationTemplateStates({
+      type: "prop",
+      sheetKind: null,
+      referenceImagePath: null,
+    });
+    expect(deriveMenuTrigger(states, null)).toEqual({
+      disabled: true,
+      reasonKey: "deriveNeedsReference",
+    });
+  });
+
+  it("至少一个模板可用时菜单可开；有派生任务提交中时整体禁用", () => {
+    const states = derivationTemplateStates({
+      type: "prop",
+      sheetKind: null,
+      referenceImagePath: "media/ref.png",
+    });
+    expect(deriveMenuTrigger(states, null)).toEqual({ disabled: false, reasonKey: null });
+    expect(deriveMenuTrigger(states, "expression_grid").disabled).toBe(true);
   });
 });

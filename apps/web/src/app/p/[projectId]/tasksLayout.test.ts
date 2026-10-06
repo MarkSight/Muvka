@@ -122,4 +122,51 @@ describe("tasks page layout", () => {
     expect(taskLiveStreamKey(failed, "p1")).toBeNull();
     expect(taskLiveStreamKey(running, "p1")).toBe("chapter:chp_1");
   });
+
+  // T-E04-F03-021：失败原因首句、全选语义、窄屏卡片、分页与失败分组。
+  describe("T-E04-F03-021 contract", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./tasks/page.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    it("renders a card list below md by reusing QueueTaskCard, and keeps the table from md up", () => {
+      expect(source).toContain('from "@/components/queue/QueueTaskCard"');
+      expect(source).toContain("<QueueTaskCard");
+      expect(source).toContain('className="space-y-2 md:hidden"');
+      expect(source).toContain("hidden w-full min-w-[800px]");
+      expect(source).toContain("md:table");
+    });
+
+    it("puts the select-all-failed checkbox in the table header with an explicit label", () => {
+      const head = source.slice(source.indexOf("<thead"), source.indexOf("</thead>"));
+      expect(source).toContain("interpolate(t.tasksSelectAllFailed");
+      expect(head).toContain("aria-label={selectAllFailedLabel}");
+      expect(head).toContain('type="checkbox"');
+      // 旧文案「Failed (N)」那种像筛选的标签不再作为全选标签
+      expect(source).not.toContain("{t.queueTabFailed} ({tasks.length})");
+    });
+
+    it("keeps Stop all unfinished from being truncated on narrow screens", () => {
+      expect(source).toContain("t.stopAllTasks");
+      expect(source).toContain(
+        'className="btn-ghost btn-sm inline-flex w-full items-center justify-center gap-1.5 md:hidden"',
+      );
+    });
+
+    it("consumes the task API pagination via nextCursor and a load-more button", () => {
+      expect(source).toContain("nextCursor");
+      expect(source).toContain("cursor=");
+      expect(source).toContain("t.queueLoadMore");
+    });
+
+    it("folds failed tasks with the same description into a counted group", () => {
+      expect(source).toContain("groupFailedTasks");
+      expect(source).toContain("t.tasksFailedGroupShowMore");
+    });
+
+    it("shows the concrete step of creative document tasks in the type column", () => {
+      expect(source).toContain("taskStepLabel(t, task)");
+    });
+  });
 });

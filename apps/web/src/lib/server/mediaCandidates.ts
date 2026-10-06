@@ -38,7 +38,9 @@ import {
 import {
   type DeliveryGateRunStatus,
   continuityGateSourceFingerprint,
+  createOrReuseDeliveryGateRun,
   recordContinuityQualityEvaluation,
+  recordManualDeliveryGateDecision,
   resolveDeliveryGate,
 } from "./dataObjects/deliveryGateCommands.js";
 import { projectScopeIdForProject } from "./dataObjects/mediaVersionCommands.js";
@@ -439,6 +441,136 @@ export function resolveMediaCandidateGateEvidence(
     (result) => result.checkId === "continuity:availability",
   );
   return { ...base, status: unavailable ? "unavailable" : "warn" };
+}
+
+/**
+ * 给候选列表逐行附 `gateStatus`（与选择路径的 `resolveMediaCandidateGateEvidence` 同一口径），
+ * 让页面卡片直接显示门禁 chip 与「人工批准」入口，不必逐个候选再问一次。
+ *
+ * 只对 `succeeded` 且有文件的行取证据；其余行原样返回（不带 `gateStatus`）。取证只读，不写任何表。
+ * 门运行与字节哈希仍是逐候选读取，只是集中在一次列表请求里完成而不是由前端 N 次往返。
+ */
+export function withMediaCandidateGateStatus<
+  Row extends {
+    id: string;
+    state: string;
+    filePath: string | null;
+    generationSnapshotRef: string | null;
+    inputFingerprint: string | null;
+    errorReason: string | null;
+  },
+>(
+  db: MarkArtLandDb,
+  projectId: string,
+  rows: readonly Row[],
+): Array<Row & { gateStatus?: MediaCandidateGateStatus }> {
+  return rows.map((row) => {
+    if (row.state !== "succeeded" || !row.filePath) return row;
+    const gate = resolveMediaCandidateGateEvidence(db, {
+      projectId,
+      candidateKind: "media_candidate",
+      candidateId: row.id,
+      filePath: row.filePath,
+      generationSnapshotRef: row.generationSnapshotRef,
+      inputFingerprint: row.inputFingerprint,
+      legacyErrorReason: row.errorReason,
+    });
+    return { ...row, gateStatus: gate.status };
+  });
+}
+
+/** 人工门禁决定的入参；`reviewerId` 由路由从会话取，不信任请求体。 */
+export interface RecordMediaCandidateGateDecisionInput {
+  projectId: string;
+  candidateId: string;
+  decision: "approve" | "reject";
+  reviewerId: string;
+  reason: string;
+}
+
+/** 人工门禁决定的失败码：不存在/不属于本项目、不受门管理或算不出字节身份、已有不同的人工决定、其余写入失败。 */
+export type MediaCandidateGateDecisionErrorCode =
+  | "candidate_not_found"
+  | "candidate_not_decidable"
+  | "gate_decision_conflict"
+  | "gate_decision_failed";
+
+export type MediaCandidateGateDecisionResult =
+  | { candidate: typeof mediaCandidates.$inferSelect; gate: MediaCandidateGateEvidence }
+  | { error: MediaCandidateGateDecisionErrorCode; gate: MediaCandidateGateEvidence | null };
+
+/**
+ * 给一条受连续性门管理的候选记人工批准或驳回，并返回决定后的门证据。
+ *
+ * 决定写在「当前字节 + 冻结快照」对应的门运行上：已有当前运行就复用；从未评估（如缺视觉模型）
+ * 或旧运行指纹已过期时，先建一条绑定当前指纹的运行再记决定，所以批准永远只对用户眼前这份字节生效。
+ * 批准 → 证据 `manual`（可当关键帧、可选中）；驳回 → 运行记 `fail`，不放行。
+ * 不选中候选——选中仍走 {@link selectMediaCandidate}。
+ * 前置：候选属于 `projectId`（否则 `candidate_not_found`，不泄露他项目候选）、已 `succeeded` 且带
+ * 冻结快照（旧候选没有门可批准）、能算出字节哈希。同一运行已有不同的人工决定报 `gate_decision_conflict`。
+ */
+export function recordMediaCandidateGateDecision(
+  db: MarkArtLandDb,
+  input: RecordMediaCandidateGateDecisionInput,
+): MediaCandidateGateDecisionResult {
+  const candidate = db
+    .select()
+    .from(mediaCandidates)
+    .where(
+      and(
+        eq(mediaCandidates.id, input.candidateId),
+        eq(mediaCandidates.projectId, input.projectId),
+      ),
+    )
+    .get();
+  if (!candidate) return { error: "candidate_not_found", gate: null };
+  const evidenceInput = {
+    projectId: input.projectId,
+    candidateKind: "media_candidate" as const,
+    candidateId: candidate.id,
+    filePath: candidate.filePath,
+    generationSnapshotRef: candidate.generationSnapshotRef,
+    inputFingerprint: candidate.inputFingerprint,
+    legacyErrorReason: candidate.errorReason,
+  };
+  const before = resolveMediaCandidateGateEvidence(db, evidenceInput);
+  if (
+    candidate.state !== "succeeded" ||
+    !candidate.filePath ||
+    before.status === "legacy_unverifiable" ||
+    !before.expectedFingerprint
+  ) {
+    return { error: "candidate_not_decidable", gate: before };
+  }
+  const context = {
+    projectId: input.projectId,
+    actor: "user" as const,
+    source: "api" as const,
+    operationId: `manual-gate:${candidate.id}`,
+  };
+  let runId = before.stale ? null : before.runId;
+  if (!runId) {
+    const run = createOrReuseDeliveryGateRun(db, context, {
+      candidateKind: "media_candidate",
+      candidateId: candidate.id,
+      policyVersion: before.policyVersion,
+      sourceFingerprint: before.expectedFingerprint,
+    });
+    if (!run.ok) return { error: "gate_decision_failed", gate: before };
+    runId = run.value.id;
+  }
+  const decided = recordManualDeliveryGateDecision(db, context, runId, {
+    decision: input.decision,
+    reviewerId: input.reviewerId,
+    reason: input.reason,
+  });
+  if (!decided.ok) {
+    return {
+      error: decided.code === "already_exists" ? "gate_decision_conflict" : "gate_decision_failed",
+      gate: before,
+    };
+  }
+  return { candidate, gate: resolveMediaCandidateGateEvidence(db, evidenceInput) };
 }
 
 /**

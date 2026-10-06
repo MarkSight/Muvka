@@ -32,12 +32,15 @@ import {
   CARRIER_CHIP_CLASS,
   GATE_CHIP_CLASS,
   STALE_CHIP_CLASS,
+  SUMMARY_CHIP_CLASS,
   carrierLabelName,
   codeText,
   gateStatusLabelName,
+  humanCodeText,
   selectionLabelName,
   shortFingerprint,
   staleStatusLabelName,
+  summarizeVisualContinuity,
   visualContinuityText,
 } from "./visualContinuityPresentation";
 
@@ -252,6 +255,11 @@ export function VisualContinuityItemCard({
     void run("select", () => actions.selectCandidate(candidate.candidateId, { confirmed: false }));
   };
 
+  const summary = summarizeVisualContinuity(item);
+  const adoptCandidate = summary.adoptCandidateId
+    ? item.candidates.find((candidate) => candidate.candidateId === summary.adoptCandidateId)
+    : undefined;
+
   return (
     <article
       className="panel min-w-0 space-y-2 p-3"
@@ -260,6 +268,7 @@ export function VisualContinuityItemCard({
       data-target-id={item.targetId}
       data-gate-status={item.gateStatus}
       data-legacy={item.legacy ? "true" : "false"}
+      data-pending-evidence={item.pendingEvidence ? "true" : "false"}
     >
       <div className="flex flex-wrap items-center gap-2">
         <h3
@@ -268,198 +277,254 @@ export function VisualContinuityItemCard({
         >
           {item.label}
         </h3>
-        <span className="chip bg-chip text-fg-muted">{kindToken(item.targetKind)}</span>
         <span
-          className={`chip ${GATE_CHIP_CLASS[item.gateStatus]}`}
-          data-gate-chip={item.gateStatus}
-          aria-label={`${visualContinuityText(t, "gateHeading")}: ${visualContinuityText(
-            t,
-            gateStatusLabelName(item.gateStatus),
-          )}`}
+          className={`chip ${SUMMARY_CHIP_CLASS[summary.state]}`}
+          data-summary-badge={summary.state}
         >
-          {visualContinuityText(t, gateStatusLabelName(item.gateStatus))}
+          {visualContinuityText(t, summary.labelName)}
         </span>
-        {item.stale && (
-          <span
-            className={`chip ${STALE_CHIP_CLASS[item.stale.status]}`}
-            data-stale-chip={item.stale.status}
-          >
-            {visualContinuityText(t, staleStatusLabelName(item.stale.status))}
-          </span>
-        )}
       </div>
 
-      {item.legacy && (
-        <p
-          className="rounded-lg border border-status-awaiting-border bg-status-awaiting-soft p-2 text-12 text-status-awaiting-fg"
-          data-legacy-note="true"
-        >
-          {visualContinuityText(t, "legacyNote")}
-        </p>
-      )}
-
-      {item.blocked && (
+      {/* 默认只给一句人话：当前状态下一步该做什么；原始诊断码与 id 都在下面的「高级」里 */}
+      {summary.state === "blocked" && item.blocked && (
         <p
           className="rounded-lg border border-status-danger-border bg-status-danger-soft p-2 text-12 text-status-danger-fg"
           role="alert"
           data-blocked-code={item.blocked.code}
         >
-          <span className="font-medium">{visualContinuityText(t, "blocked")}: </span>
-          <code className="break-all">{codeText(t, item.blocked.code)}</code>
-          {item.blocked.detail && <span className="block break-words">{item.blocked.detail}</span>}
+          {humanCodeText(t, item.blocked.code) ?? visualContinuityText(t, "summaryBlocked")}
         </p>
       )}
-
-      {item.closureCode && (
-        <p className="text-12 text-status-warning-fg" data-closure-code={item.closureCode}>
-          <code>{codeText(t, item.closureCode)}</code>
-        </p>
-      )}
-
-      {item.codes.length > 0 && (
-        <ul className="flex flex-wrap gap-1" aria-label={visualContinuityText(t, "gateHeading")}>
-          {item.codes.map((code) => (
-            <li key={code}>
-              <code data-code={code} className="chip bg-chip text-fg">
-                {codeText(t, code)}
-              </code>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="space-y-1">
-        <h4 className="text-12 font-medium text-fg">
-          {visualContinuityText(t, "subjects")} / {visualContinuityText(t, "carrier")}
-        </h4>
-        {item.carriers.length === 0 ? (
-          <p className="text-12 text-fg-subtle" data-carriers-empty="true">
-            {visualContinuityText(t, "noCandidates")}
-          </p>
-        ) : (
-          <ul className="space-y-1">
-            {item.carriers.map((carrier) => (
-              <CarrierRow key={carrier.materialId} carrier={carrier} />
-            ))}
-          </ul>
-        )}
-      </div>
-
-      {/* 必填材料没有可证明载体的主体：这是需要人工确认的缺口，不是失败结论 */}
-      {item.uncheckedRequiredSubjectIds.length > 0 && (
-        <p className="text-12 text-status-danger-fg" data-unchecked-subjects="true">
-          {visualContinuityText(t, "uncheckedSubjects")}:{" "}
-          {item.uncheckedRequiredSubjectIds.join(", ")}
-        </p>
-      )}
-
-      <div className="space-y-1">
-        <h4 className="text-12 font-medium text-fg">{visualContinuityText(t, "reductions")}</h4>
-        {item.reductions.length === 0 ? (
-          <p className="text-12 text-fg-subtle">{visualContinuityText(t, "noReductions")}</p>
-        ) : (
-          <ul className="space-y-1">
-            {item.reductions.map((reduction) => (
-              <li
-                key={reduction.materialId}
-                className="flex flex-wrap items-center gap-2 break-words text-12 text-status-warning-fg"
-                data-reduction-material-id={reduction.materialId}
-              >
-                <code className="break-all">{reduction.materialId}</code>
-                <span className="text-fg-subtle">{reduction.semanticRole}</span>
-                <code>{codeText(t, reduction.reason ?? "reduction_reason_unrecorded")}</code>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      {/* 只有 stale 默认展开；unverifiable 折叠着，避免把「读不出」当成告警推给用户 */}
-      {item.stale && (
-        <details
-          className="rounded-lg border border-line p-2 text-12"
-          open={item.stale.status === "stale"}
+      {summary.nextStepName && (
+        <p
+          className="text-12 text-fg-muted"
+          data-next-step="true"
+          data-legacy-note={item.legacy ? "true" : undefined}
         >
-          <summary className="cursor-pointer text-fg">
-            {visualContinuityText(t, "staleHeading")}:{" "}
-            {visualContinuityText(t, staleStatusLabelName(item.stale.status))}
-          </summary>
-          <div className="mt-2 space-y-1 text-fg">
-            {item.stale.reasons.length > 0 && (
-              <p className="flex flex-wrap gap-1">
-                <span className="text-fg-subtle">{visualContinuityText(t, "staleReasons")}:</span>
-                {item.stale.reasons.map((reason) => (
-                  <code key={reason} data-stale-reason={reason}>
-                    {codeText(t, reason)}
-                  </code>
-                ))}
-              </p>
-            )}
-            {item.stale.changedMaterialIds.length > 0 && (
-              <p className="break-words" data-changed-materials="true">
-                <span className="text-fg-subtle">
-                  {visualContinuityText(t, "changedMaterials")}:
-                </span>{" "}
-                <code className="break-all">{item.stale.changedMaterialIds.join(", ")}</code>
-              </p>
-            )}
-            {item.stale.addedMaterialIds.length > 0 && (
-              <p className="break-words" data-added-materials="true">
-                <code className="break-all">{item.stale.addedMaterialIds.join(", ")}</code>
-              </p>
-            )}
-            {item.stale.removedMaterialIds.length > 0 && (
-              <p className="break-words" data-removed-materials="true">
-                <code className="break-all">{item.stale.removedMaterialIds.join(", ")}</code>
-              </p>
-            )}
-          </div>
-        </details>
+          {visualContinuityText(t, summary.nextStepName)}
+        </p>
       )}
-
-      {item.regeneration.length > 0 && (
-        <div className="space-y-1" data-regeneration="true">
-          <h4 className="text-12 font-medium text-fg">{visualContinuityText(t, "regeneration")}</h4>
-          <ul className="space-y-1">
-            {item.regeneration.map((node) => (
-              <li
-                key={`${node.kind}:${node.id}`}
-                className="flex flex-wrap items-center gap-2 break-words text-12 text-fg"
-              >
-                <code className="break-all">
-                  {node.kind}:{node.id}
-                </code>
-                <span className="text-fg-subtle">{node.reason}</span>
-                {node.materialIds.map((materialId) => (
-                  <code key={materialId} className="break-all text-fg-muted">
-                    {materialId}
-                  </code>
-                ))}
-              </li>
-            ))}
-          </ul>
+      {summary.visionHint && (
+        <p className="text-12 text-status-awaiting-fg" data-vision-hint="true">
+          {visualContinuityText(t, "visionHint")}
+        </p>
+      )}
+      {adoptCandidate && (
+        <div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-xs"
+            disabled={pending !== null}
+            onClick={() => onSelect(adoptCandidate)}
+          >
+            {visualContinuityText(t, "adopt")}
+          </button>
         </div>
       )}
 
-      <details className="rounded-lg border border-line p-2 text-12">
-        <summary className="cursor-pointer text-fg">
-          {visualContinuityText(t, "candidates")}: {item.candidates.length}
-        </summary>
-        {item.candidates.length === 0 ? (
-          <p className="mt-2 text-fg-subtle">{visualContinuityText(t, "noCandidates")}</p>
-        ) : (
-          <ul className="mt-1">
-            {item.candidates.map((candidate) => (
-              <CandidateRow
-                key={candidate.candidateId}
-                candidate={candidate}
-                disabled={pending !== null}
-                pending={pending === "select"}
-                onSelect={() => onSelect(candidate)}
-              />
-            ))}
-          </ul>
-        )}
+      <details className="rounded-lg border border-line p-2 text-12" data-advanced="true">
+        <summary className="cursor-pointer text-fg">{visualContinuityText(t, "advanced")}</summary>
+        <div className="mt-2 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="chip bg-chip text-fg-muted">{kindToken(item.targetKind)}</span>
+            <span
+              className={`chip ${GATE_CHIP_CLASS[item.gateStatus]}`}
+              data-gate-chip={item.gateStatus}
+              aria-label={`${visualContinuityText(t, "gateHeading")}: ${visualContinuityText(
+                t,
+                gateStatusLabelName(item.gateStatus),
+              )}`}
+            >
+              {visualContinuityText(t, gateStatusLabelName(item.gateStatus))}
+            </span>
+            {item.stale && (
+              <span
+                className={`chip ${STALE_CHIP_CLASS[item.stale.status]}`}
+                data-stale-chip={item.stale.status}
+              >
+                {visualContinuityText(t, staleStatusLabelName(item.stale.status))}
+              </span>
+            )}
+          </div>
+
+          {item.blocked && (
+            <p className="break-words text-status-danger-fg" data-blocked-detail="true">
+              <span className="font-medium">{visualContinuityText(t, "blocked")}: </span>
+              <code className="break-all">{item.blocked.code}</code>
+              {item.blocked.detail && <span className="block">{item.blocked.detail}</span>}
+            </p>
+          )}
+
+          {/* 已被之后一次成功结果取代的旧失败：只作历史留底，不再是现状 */}
+          {item.blockedHistory && (
+            <p className="break-words text-fg-subtle" data-history="true">
+              <span className="font-medium">{visualContinuityText(t, "history")}: </span>
+              <code className="break-all">{item.blockedHistory.code}</code>
+              {item.blockedHistory.detail && (
+                <span className="block">{item.blockedHistory.detail}</span>
+              )}
+            </p>
+          )}
+
+          {item.closureCode && (
+            <p className="text-12 text-status-warning-fg" data-closure-code={item.closureCode}>
+              <code>{codeText(t, item.closureCode)}</code>
+            </p>
+          )}
+
+          {item.codes.length > 0 && (
+            <ul
+              className="flex flex-wrap gap-1"
+              aria-label={visualContinuityText(t, "gateHeading")}
+            >
+              {item.codes.map((code) => (
+                <li key={code}>
+                  <code data-code={code} className="chip bg-chip text-fg">
+                    {codeText(t, code)}
+                  </code>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="space-y-1">
+            <h4 className="text-12 font-medium text-fg">
+              {visualContinuityText(t, "subjects")} / {visualContinuityText(t, "carrier")}
+            </h4>
+            {item.carriers.length === 0 ? (
+              <p className="text-12 text-fg-subtle" data-carriers-empty="true">
+                {visualContinuityText(t, "noCandidates")}
+              </p>
+            ) : (
+              <ul className="space-y-1">
+                {item.carriers.map((carrier) => (
+                  <CarrierRow key={carrier.materialId} carrier={carrier} />
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* 必填材料没有可证明载体的主体：这是需要人工确认的缺口，不是失败结论 */}
+          {item.uncheckedRequiredSubjectIds.length > 0 && (
+            <p className="text-12 text-status-danger-fg" data-unchecked-subjects="true">
+              {visualContinuityText(t, "uncheckedSubjects")}:{" "}
+              {item.uncheckedRequiredSubjectIds.join(", ")}
+            </p>
+          )}
+
+          <div className="space-y-1">
+            <h4 className="text-12 font-medium text-fg">{visualContinuityText(t, "reductions")}</h4>
+            {item.reductions.length === 0 ? (
+              <p className="text-12 text-fg-subtle">{visualContinuityText(t, "noReductions")}</p>
+            ) : (
+              <ul className="space-y-1">
+                {item.reductions.map((reduction) => (
+                  <li
+                    key={reduction.materialId}
+                    className="flex flex-wrap items-center gap-2 break-words text-12 text-status-warning-fg"
+                    data-reduction-material-id={reduction.materialId}
+                  >
+                    <code className="break-all">{reduction.materialId}</code>
+                    <span className="text-fg-subtle">{reduction.semanticRole}</span>
+                    <code>{codeText(t, reduction.reason ?? "reduction_reason_unrecorded")}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* 只有 stale 默认展开；unverifiable 折叠着，避免把「读不出」当成告警推给用户 */}
+          {item.stale && (
+            <details
+              className="rounded-lg border border-line p-2 text-12"
+              open={item.stale.status === "stale"}
+            >
+              <summary className="cursor-pointer text-fg">
+                {visualContinuityText(t, "staleHeading")}:{" "}
+                {visualContinuityText(t, staleStatusLabelName(item.stale.status))}
+              </summary>
+              <div className="mt-2 space-y-1 text-fg">
+                {item.stale.reasons.length > 0 && (
+                  <p className="flex flex-wrap gap-1">
+                    <span className="text-fg-subtle">
+                      {visualContinuityText(t, "staleReasons")}:
+                    </span>
+                    {item.stale.reasons.map((reason) => (
+                      <code key={reason} data-stale-reason={reason}>
+                        {codeText(t, reason)}
+                      </code>
+                    ))}
+                  </p>
+                )}
+                {item.stale.changedMaterialIds.length > 0 && (
+                  <p className="break-words" data-changed-materials="true">
+                    <span className="text-fg-subtle">
+                      {visualContinuityText(t, "changedMaterials")}:
+                    </span>{" "}
+                    <code className="break-all">{item.stale.changedMaterialIds.join(", ")}</code>
+                  </p>
+                )}
+                {item.stale.addedMaterialIds.length > 0 && (
+                  <p className="break-words" data-added-materials="true">
+                    <code className="break-all">{item.stale.addedMaterialIds.join(", ")}</code>
+                  </p>
+                )}
+                {item.stale.removedMaterialIds.length > 0 && (
+                  <p className="break-words" data-removed-materials="true">
+                    <code className="break-all">{item.stale.removedMaterialIds.join(", ")}</code>
+                  </p>
+                )}
+              </div>
+            </details>
+          )}
+
+          {item.regeneration.length > 0 && (
+            <div className="space-y-1" data-regeneration="true">
+              <h4 className="text-12 font-medium text-fg">
+                {visualContinuityText(t, "regeneration")}
+              </h4>
+              <ul className="space-y-1">
+                {item.regeneration.map((node) => (
+                  <li
+                    key={`${node.kind}:${node.id}`}
+                    className="flex flex-wrap items-center gap-2 break-words text-12 text-fg"
+                  >
+                    <code className="break-all">
+                      {node.kind}:{node.id}
+                    </code>
+                    <span className="text-fg-subtle">{node.reason}</span>
+                    {node.materialIds.map((materialId) => (
+                      <code key={materialId} className="break-all text-fg-muted">
+                        {materialId}
+                      </code>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <details className="rounded-lg border border-line p-2 text-12">
+            <summary className="cursor-pointer text-fg">
+              {visualContinuityText(t, "candidates")}: {item.candidates.length}
+            </summary>
+            {item.candidates.length === 0 ? (
+              <p className="mt-2 text-fg-subtle">{visualContinuityText(t, "noCandidates")}</p>
+            ) : (
+              <ul className="mt-1">
+                {item.candidates.map((candidate) => (
+                  <CandidateRow
+                    key={candidate.candidateId}
+                    candidate={candidate}
+                    disabled={pending !== null}
+                    pending={pending === "select"}
+                    onSelect={() => onSelect(candidate)}
+                  />
+                ))}
+              </ul>
+            )}
+          </details>
+        </div>
       </details>
 
       <div className="flex flex-wrap items-center gap-2" data-actions="true">

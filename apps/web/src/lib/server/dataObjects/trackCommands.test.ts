@@ -14,6 +14,8 @@ import {
 import { asc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
+  clampTrackDurationSec,
+  clampTracksDurationToModel,
   createTrack,
   deleteTracks,
   repairSelectedVideoTrackStates,
@@ -305,5 +307,32 @@ describe("track relation commands", () => {
     expect(db.select().from(videoTracks).all()).toHaveLength(0);
     expect(db.select().from(videoTrackStoryboards).all()).toHaveLength(0);
     expect(db.select().from(videoTrackReferences).all()).toHaveLength(0);
+  });
+
+  it("把低于模型下限的轨道时长夹到最短值并返回调整", () => {
+    const db = fixture();
+    updateTrack(db, context, "trk_1", { durationSec: 4 });
+    const adjustments = clampTracksDurationToModel(db, context, [
+      { trackId: "trk_1", minSec: 5, maxSec: 15 },
+    ]);
+    expect(adjustments).toEqual([{ trackId: "trk_1", fromSec: 4, toSec: 5 }]);
+    expect(db.select().from(videoTracks).get()).toMatchObject({ durationSec: 5 });
+  });
+
+  it("高于模型上限同样夹取，范围内的轨道不变也不报告", () => {
+    const db = fixture();
+    updateTrack(db, context, "trk_1", { durationSec: 20 });
+    expect(
+      clampTracksDurationToModel(db, context, [{ trackId: "trk_1", minSec: 5, maxSec: 15 }]),
+    ).toEqual([{ trackId: "trk_1", fromSec: 20, toSec: 15 }]);
+    expect(
+      clampTracksDurationToModel(db, context, [{ trackId: "trk_1", minSec: 5, maxSec: 15 }]),
+    ).toEqual([]);
+  });
+
+  it("clampTrackDurationSec 在上下限之间取值", () => {
+    expect(clampTrackDurationSec(4, { minSec: 5, maxSec: 15 })).toBe(5);
+    expect(clampTrackDurationSec(9, { minSec: 5, maxSec: 15 })).toBe(9);
+    expect(clampTrackDurationSec(99, { minSec: 5, maxSec: 15 })).toBe(15);
   });
 });

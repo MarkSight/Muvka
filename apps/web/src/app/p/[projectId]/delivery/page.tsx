@@ -10,7 +10,7 @@
  * `DeliveryTimelinePanel`）。质量墙是只读适配层，时间线与变体的生命周期变更仍在各自的服务端
  * owner，不在客户端重建。
  * 状态集合：loading、permission_denied（401/403 走单独的文案，不给重试）、error（可重试）、
- * empty（没有 track 也没有质量记录）、筛选后为空、候选选择失败（顶部提示条）。
+ * empty（没有任何已落盘的候选视频，只显示一个引导去 Production 的空态，质量墙收起）、筛选后为空、候选选择失败（顶部提示条）。
  * 响应式：筛选栏 `sm` 两列、`xl` 五列；剧集内两画幅 `md` 起并排；质量面板 `xl` 起两列；变体表
  * 横向滚动并保底 620px 宽。断点都用 Tailwind 默认值（sm 640 / md 768 / xl 1280）。
  * 动画：本页没有动画，也没有常驻动画。
@@ -21,6 +21,7 @@
 import { MediaPreview } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { PageToolbar } from "@/components/shell/PageToolbar";
+import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
@@ -216,8 +217,7 @@ type CandidateSelection = {
 /**
  * 交付页：一个查询驱动矩阵与质量墙，筛选与候选选择是本地状态。
  *
- * 矩阵的完整性判定只看两个必需画幅是否都有选中候选；质量墙的数据即使没有成片也会渲染，
- * 所以「一条 track 都没有但有质量记录」不算空页。
+ * 矩阵的完整性判定只看两个必需画幅是否都有选中候选；没有任何已落盘候选视频时整页只剩空态，质量墙随之收起。
  */
 export default function DeliveryPage() {
   const { t } = useI18n();
@@ -273,9 +273,46 @@ export default function DeliveryPage() {
   }
 
   const data = normalizeDeliveryData(tracks.data);
-  // 空页判定要同时看 tracks 与质量记录：只有质量数据的项目仍然有内容可看
-  if (data.tracks.length === 0 && !hasDeliveryQualityRecords(data.deliveryQuality)) {
-    return <DeliveryStatePanel title={t.delivery} message={t.deliveryEmptyMessage} />;
+  // 空页判定看有没有任何已落盘的候选视频：没有视频时矩阵与质量墙都无内容可看，
+  // 只给一个说明下一步（先去 Production 生成视频）的空态，不再摆出一排空区块
+  if (!data.candidates.some((candidate) => candidate.filePath)) {
+    const profiles = data.deliveryQuality?.profiles ?? [];
+    // 交付档案是配置而不是结果：旧项目没有视频时也要能看到并确认，所以只收起结果区块，
+    // 空态降为顶部一条引导（不带整页说明正文，避免把档案卡挤出首屏）
+    if (profiles.length > 0) {
+      return (
+        <div className="space-y-4">
+          <PageToolbar title={t.delivery} bleed />
+          <div
+            className="panel flex flex-wrap items-center justify-between gap-3 p-4"
+            data-testid="delivery-empty-guide"
+          >
+            <h2 className="text-14 font-medium text-fg">{t.deliveryEmptyTitle}</h2>
+            <a className="btn" href={`/p/${projectId}/production`}>
+              {t.deliveryEmptyCta}
+            </a>
+          </div>
+          <DeliveryProfilePanel profiles={profiles} />
+        </div>
+      );
+    }
+    return (
+      <div className="space-y-4">
+        <PageToolbar title={t.delivery} bleed />
+        <EmptyState
+          spec={{
+            variant: "action",
+            iconKey: "action",
+            titleKey: "deliveryEmptyTitle",
+            bodyKey: "deliveryEmptyMessage",
+            primaryCta: {
+              labelKey: "deliveryEmptyCta",
+              href: `/p/${projectId}/production`,
+            },
+          }}
+        />
+      </div>
+    );
   }
 
   const groups = buildDeliveryGroups(data);
@@ -395,18 +432,6 @@ function normalizeDeliveryQuality(value: unknown): DeliveryQualityData | undefin
     profiles: Array.isArray(quality.profiles) ? quality.profiles : [],
     variants: Array.isArray(quality.variants) ? quality.variants : [],
   };
-}
-
-/** 四类质量记录任意一类非空即算有内容；用来区分「真的没数据」与「只有质量墙有数据」。 */
-function hasDeliveryQualityRecords(quality: DeliveryQualityData | undefined): boolean {
-  return Boolean(
-    quality &&
-      (quality.gates?.length ?? 0) +
-        (quality.timelines?.length ?? 0) +
-        (quality.profiles?.length ?? 0) +
-        (quality.variants?.length ?? 0) >
-        0,
-  );
 }
 
 /**
@@ -838,7 +863,7 @@ function DeliveryQualityWall({
   return (
     <section className="space-y-4" aria-labelledby="delivery-quality-heading">
       <div>
-        <p className="text-12 uppercase tracking-wide text-accent-fg">quality lifecycle</p>
+        <p className="text-12 uppercase tracking-wide text-accent-fg">{t.deliveryQualityEyebrow}</p>
         <h2 id="delivery-quality-heading" className="mt-1 text-18 font-medium text-fg-heading">
           {t.deliveryQualityTitle}
         </h2>
@@ -1093,7 +1118,7 @@ function DeliveryProfilePanel({ profiles }: { profiles: DeliveryProfileView[] })
         <h3 id="delivery-profile-heading" className="text-14 font-medium text-fg">
           {t.deliveryProfileTitle}
         </h3>
-        <p className="mt-1 text-12 text-fg-subtle">{t.deliveryProfileHint}</p>
+        <p className="mt-1 text-12 text-fg-subtle">{t.deliveryProfileHintPlain}</p>
       </div>
       {profiles.length === 0 ? (
         <QualityEmpty label={t.deliveryProfileEmpty} />

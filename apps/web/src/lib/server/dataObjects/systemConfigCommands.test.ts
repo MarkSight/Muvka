@@ -36,6 +36,7 @@ import {
   createComfyWorkflowFile,
   deleteComfyWorkflowFile,
   deleteProviderConfig,
+  ensureComfyWorkflowFile,
   failComfyWorkflowFile,
   upsertGlobalModelBinding,
   upsertProviderConfig,
@@ -84,7 +85,7 @@ describe("system config commands", () => {
     expect(row.concurrency).toBe(2);
   });
   it.each([null, "usr_test"])(
-    "regression: 修改连接后旧检测失效，调度配置保留检测（2026-09-11，%s）",
+    "regression: 修改凭证后旧检测失效，调度配置与启用开关保留检测（2026-09-11 / F-004，%s）",
     (owner) => {
       const db = makeDb();
       if (owner)
@@ -114,10 +115,16 @@ describe("system config commands", () => {
         lastTestAt: null,
       });
       mark();
+      // 单纯切启用开关不改凭证，测试结论保留（F-004）。
       upsertProviderConfig(db, provider, { enabled: true }, owner);
       expect(db.select().from(providerConfigs).get()).toMatchObject({
-        lastTestOk: null,
-        lastTestAt: null,
+        lastTestOk: true,
+        lastTestAt: 1000,
+      });
+      upsertProviderConfig(db, provider, { enabled: false }, owner);
+      expect(db.select().from(providerConfigs).get()).toMatchObject({
+        lastTestOk: true,
+        lastTestAt: 1000,
       });
     },
   );
@@ -271,6 +278,18 @@ describe("system config commands", () => {
     expect(row().lastTestOk).toBeNull();
   });
 
+  it("按 provider 输入声明的 required 判定：本地网关无 key 可保存，缺 baseUrl 被拒（F-003）", () => {
+    const db = makeDb();
+    const provider = BUILTIN_PROVIDERS.find((row) => row.id === "lmstudio")!;
+    expect(() => upsertProviderConfig(db, provider, { inputValues: { apiKey: "" } })).toThrow(
+      MissingRequiredProviderInputs,
+    );
+    upsertProviderConfig(db, provider, { inputValues: { baseUrl: "http://127.0.0.1:1234/v1" } });
+    const row = db.select().from(providerConfigs).get()!;
+    expect(row.inputValues.baseUrl).toBe("http://127.0.0.1:1234/v1");
+    expect(row.inputValues.apiKey).toBeUndefined();
+  });
+
   it("applies explicit clearKeys even when a draft re-submits the masked value (D-003)", () => {
     const db = makeDb();
     const provider = BUILTIN_PROVIDERS.find((row) => row.id === "deepseek")!;
@@ -286,6 +305,22 @@ describe("system config commands", () => {
     expect(row.inputValues.apiKey).toBeUndefined();
     expect(row.inputValues.baseUrl).toBe("https://a.test/v1");
     expect(row.lastTestOk).toBeNull();
+  });
+
+  it("ensureComfyWorkflowFile 已存在时不重置状态，新行才走 create（F-046）", () => {
+    const db = makeDb();
+    const input = { name: "Flow", kind: "video" as const, json: "{}" };
+    const first = ensureComfyWorkflowFile(db, input);
+    expect(first.created).toBe(true);
+    db.update(comfyApiFiles)
+      .set({ status: "ready" })
+      .where(eq(comfyApiFiles.id, first.row.id))
+      .run();
+    const second = ensureComfyWorkflowFile(db, input);
+    expect(second.created).toBe(false);
+    expect(second.row.id).toBe(first.row.id);
+    expect(db.select().from(comfyApiFiles).all()).toHaveLength(1);
+    expect(db.select().from(comfyApiFiles).get()?.status).toBe("ready");
   });
 
   it("owns workflow create, failure and delete", () => {

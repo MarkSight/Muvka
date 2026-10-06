@@ -148,6 +148,7 @@ export function MediaPreview({
   frame = DEFAULT_FRAME,
   duration,
   selected = false,
+  ratioLabel,
   onRetry,
 }: {
   projectId?: string;
@@ -184,6 +185,11 @@ export function MediaPreview({
   duration?: number | null;
   /** 画 §7.6 右上角选中勾（F1～F4）。 */
   selected?: boolean;
+  /**
+   * 覆盖左上角比例角标的文案（如「设定图 16:9」）；省略时显示 `ratio`。
+   * 只改角标文字，不影响画框比例与布局；资产卡用它避免角标露出实测像素比 `1280:720`。
+   */
+  ratioLabel?: string;
   /** §7.8 的「重试」入口参数。当前实现没有渲染任何重试控件，传入不会有效果。 */
   onRetry?: () => void;
 }) {
@@ -195,6 +201,8 @@ export function MediaPreview({
   // §7.6 左下时长胶囊：显式的 `duration` prop 优先，没有才用 `<video>` 自己的元数据；
   // 音频与图片两者都没有，因此不画胶囊。
   const [mediaDuration, setMediaDuration] = useState<number | null>(null);
+  // 图片尚未解码完成：此时画框背后是黑色 letterbox 底，用骨架占位而不是一块纯黑；换 URL 时重置。
+  const [imageLoaded, setImageLoaded] = useState(false);
   const url = authorizedSrc ? (src ?? null) : projectId ? resolveSrc(projectId, src) : null;
   /** 已上报过尺寸的 URL，保证每个 URL 只上报一次。 */
   const naturalSizeReportedForUrlRef = useRef<string | null>(null);
@@ -203,6 +211,7 @@ export function MediaPreview({
   useEffect(() => {
     setFailed(false);
     setRetryKey(0);
+    setImageLoaded(false);
     naturalSizeReportedForUrlRef.current = null;
   }, [url]);
   // 加载失败的自动重试：已知失败的生成不重试（`shouldRetryMediaLoad` 挡掉），没有媒体也不重试。
@@ -311,7 +320,18 @@ export function MediaPreview({
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <>
+            {!imageLoaded && (
+              <span
+                data-testid="media-skeleton"
+                aria-hidden="true"
+                className="skeleton absolute inset-0"
+              />
+            )}
             <img
+              ref={(element) => {
+                // 缓存命中时 `load` 可能早于 React 挂上监听，这里补一次已完成判断，避免骨架卡住。
+                if (element?.complete && element.naturalWidth > 0) setImageLoaded(true);
+              }}
               src={mediaUrl}
               alt={alt ?? ""}
               // 栅格（资产、制作、画布）可能有几十张大图。懒加载 + 异步解码，避免屏幕外的缩略图
@@ -321,6 +341,7 @@ export function MediaPreview({
               className={`absolute inset-0 h-full w-full ${fitClass} ${onClick ? "cursor-zoom-in" : ""}`}
               onLoad={(event) => {
                 handleLoad();
+                setImageLoaded(true);
                 reportNaturalSize(
                   event.currentTarget.naturalWidth,
                   event.currentTarget.naturalHeight,
@@ -380,7 +401,7 @@ export function MediaPreview({
       {overlayTier !== "none" && (
         <FrameOverlays
           kind={kind}
-          ratio={ratio}
+          ratio={ratioLabel ?? ratio}
           tier={overlayTier}
           durationLabel={durationLabel}
           selected={selected}

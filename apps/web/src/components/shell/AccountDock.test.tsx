@@ -1,7 +1,7 @@
 /**
  * AccountDock 的行为契约：加载、未登录、已登录三种状态；菜单的展开/收起与 Escape、
  * 点击外部关闭；退出登录要清当前用户缓存与 query cache 并跳转 `/login`；设置入口打开
- * `SettingsModal`；主题与语言控件与设置同排。
+ * `SettingsModal`；账号下拉里的语言与主题快捷项调用共享 setter。
  *
  * 两点 fixture 说明：界面文案来自 `locale: "en"` 的 `t` mock，所以断言里出现的是那批英文值；
  * `mockUseCurrentUserReturn` 补齐 react-query 结果对象的全部字段，避免只 mock 用到的属性时
@@ -24,6 +24,7 @@ const mockUseQueryClient = vi.hoisted(() =>
   vi.fn(() => ({ removeQueries: vi.fn(), clear: mockQueryClientClear })),
 );
 const mockFetch = vi.hoisted(() => vi.fn());
+const mockSetMode = vi.hoisted(() => vi.fn());
 
 // ── 模块 mock ────────────────────────────────────────────────────────────────
 
@@ -53,9 +54,18 @@ vi.mock("@/lib/i18n/provider", () => ({
       admin: "Admin",
       member: "Member",
       previewMode: "preview",
+      theme: "Theme",
+      themeSystem: "System",
+      themeDark: "Dark",
+      themeLight: "Light",
+      language: "Language",
     },
     setLocale: mockSetLocale,
   }),
+}));
+
+vi.mock("@/lib/theme/provider", () => ({
+  useTheme: () => ({ mode: "system", setMode: mockSetMode }),
 }));
 
 vi.mock("@/components/AdminPreview", () => ({
@@ -229,17 +239,31 @@ describe("AccountDock", () => {
       expect(screen.getByText("Settings")).toBeInTheDocument();
     });
 
-    // GeneralSection (Settings → 通用) is the single home for language and
-    // theme (2026-09-26 decision, reverting the 2026-09-25 wave restoration):
-    // the dock menu must not offer them again.
-    it("keeps language and theme out of the dock menu (single home: Settings)", () => {
+    // 2026-10-06 用户裁决：账号下拉恢复语言与主题快捷项（Settings → 通用保留副本，
+    // 两处共用同一个 setLocale / setMode，不新增状态源）。
+    it("offers language and theme quick toggles that call the shared setters", () => {
       mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
       render(<AccountDock />);
 
       fireEvent.click(screen.getByRole("button", { name: /account/i }));
 
-      expect(screen.queryByRole("combobox", { name: /language/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole("radiogroup", { name: /theme/i })).not.toBeInTheDocument();
+      const language = screen.getByRole("combobox", { name: /language/i });
+      fireEvent.change(language, { target: { value: "zh" } });
+      expect(mockSetLocale).toHaveBeenCalledWith("zh");
+
+      const theme = screen.getByRole("radiogroup", { name: /theme/i });
+      expect(theme).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
+      expect(mockSetMode).toHaveBeenCalledWith("dark");
+    });
+
+    it("keeps role=menu limited to menu items (toggles live outside it)", () => {
+      mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
+      render(<AccountDock />);
+
+      fireEvent.click(screen.getByRole("button", { name: /account/i }));
+      const menu = screen.getByRole("menu", { name: "Account menu" });
+      expect(menu).not.toContainElement(screen.getByRole("combobox", { name: /language/i }));
     });
 
     it("closes menu on second trigger click", () => {

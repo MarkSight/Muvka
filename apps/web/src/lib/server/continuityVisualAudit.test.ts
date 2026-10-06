@@ -14,6 +14,7 @@ import {
   scriptEpisodes,
   storyboardAssets,
   storyboards,
+  tasks,
   users,
   videoCandidates,
   videoTrackReferences,
@@ -36,6 +37,13 @@ import {
   mediaCandidateEvidenceFingerprint,
   readMediaCandidateSnapshotHash,
 } from "./mediaCandidates";
+import {
+  VISUAL_CONTINUITY_DESIGN_CODES,
+  type VisualContinuityItemFacts,
+  isVisualContinuityDesignCode,
+  loadVisualContinuityItems,
+  projectVisualContinuityItem,
+} from "./visualContinuityView";
 
 /**
  * T-E05-F05-032 —— 视觉闭环审计与准入的强制矩阵。
@@ -877,5 +885,184 @@ describe("视觉闭包 audit / admission enforcement 矩阵", () => {
         });
       }
     }
+  });
+});
+
+// ── T-E05-F03-029：读模型里「待验证」与 legacy 的区分、最新结果为准 ──
+
+function seedViewCharacter(
+  db: MarkArtLandDb,
+  id: string,
+  structured: Record<string, unknown>,
+): void {
+  db.insert(assets)
+    .values({
+      id,
+      projectId: "prj_1",
+      type: "character",
+      name: `Name ${id}`,
+      structured,
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+}
+
+const viewCurrentVisualSpec = {
+  version: 1,
+  kind: "character",
+  canonicalName: "Lin",
+  aliases: [],
+  sourceRefs: [],
+  lockedFields: [],
+  negativeTraits: [],
+  immutableTraits: ["scar over the left brow"],
+  defaultCostume: ["grey travel coat"],
+  signatureMarks: ["silver earring"],
+};
+
+function seedViewTask(
+  db: MarkArtLandDb,
+  input: {
+    id: string;
+    state: "failed" | "succeeded";
+    createdAt: number;
+    assetId: string;
+    failureReason?: string;
+  },
+): void {
+  db.insert(tasks)
+    .values({
+      id: input.id,
+      projectId: "prj_1",
+      type: "asset_image_generation",
+      relatedObject: { kind: "asset", id: input.assetId },
+      state: input.state,
+      failureReason: input.failureReason ?? null,
+      createdAt: input.createdAt,
+    })
+    .run();
+}
+
+function loadViewItem(db: MarkArtLandDb, assetId: string) {
+  const items = loadVisualContinuityItems(db, {
+    projectId: "prj_1",
+    targets: [{ kind: "asset", id: assetId }],
+  });
+  const item = items[0];
+  if (!item) throw new Error("expected one item");
+  return item;
+}
+
+describe("新对象待验证与旧数据 legacy（D-042 / D-056）", () => {
+  it("新提取资产（当前版本 visualSpec、还没有候选）是待验证而不是 legacy", () => {
+    const db = makeDb();
+    seedViewCharacter(db, "asset_new", { visualSpec: viewCurrentVisualSpec });
+
+    const item = loadViewItem(db, "asset_new");
+
+    expect(item.pendingEvidence).toBe(true);
+    expect(item.legacy).toBe(false);
+    expect(item.repair).toEqual({ available: false, kind: null });
+    expect(item.codes).toContain("pending_evidence");
+    expect(item.codes).not.toContain("unverifiable_legacy");
+    expect(item.codes).not.toContain("repair_available");
+  });
+
+  it("旧版本 / 缺失的 visualSpec 仍是 legacy，并保留修复入口", () => {
+    const db = makeDb();
+    seedViewCharacter(db, "asset_v2", { visualSpec: { ...viewCurrentVisualSpec, version: 2 } });
+    seedViewCharacter(db, "asset_missing", {});
+
+    for (const id of ["asset_v2", "asset_missing"]) {
+      const item = loadViewItem(db, id);
+      expect(item.legacy).toBe(true);
+      expect(item.pendingEvidence).toBe(false);
+      expect(item.repair).toEqual({ available: true, kind: "legacy_backfill" });
+      expect(item.codes).toContain("unverifiable_legacy");
+      expect(item.codes).not.toContain("pending_evidence");
+    }
+  });
+
+  it("纯投影：闭包可用且没有候选为待验证；闭包因别的原因不可用既不是待验证也不是 legacy", () => {
+    const base: Omit<VisualContinuityItemFacts, "closure"> = {
+      targetKind: "storyboard",
+      targetId: "sb_1",
+      label: "1-1",
+      candidates: [],
+      blocked: null,
+    };
+    const pending = projectVisualContinuityItem({
+      ...base,
+      closure: { status: "available", materials: [] },
+    });
+    expect(pending.pendingEvidence).toBe(true);
+    expect(pending.legacy).toBe(false);
+
+    const unrelated = projectVisualContinuityItem({
+      ...base,
+      closure: { status: "unavailable", code: "reference_unavailable", message: "no image" },
+    });
+    expect(unrelated.pendingEvidence).toBe(false);
+    expect(unrelated.legacy).toBe(false);
+    expect(unrelated.codes).toContain("closure_unavailable");
+    expect(unrelated.codes).toContain("reference_unavailable");
+
+    const legacy = projectVisualContinuityItem({
+      ...base,
+      closure: { status: "unavailable", code: "visual_spec_unavailable", message: "old" },
+    });
+    expect(legacy.legacy).toBe(true);
+    expect(legacy.repair.available).toBe(true);
+  });
+
+  it("pending_evidence 登记在设计码词表里", () => {
+    expect(VISUAL_CONTINUITY_DESIGN_CODES).toContain("pending_evidence");
+    expect(isVisualContinuityDesignCode("pending_evidence")).toBe(true);
+  });
+});
+
+describe("最新一次结果为准，旧失败折叠为历史（D-062）", () => {
+  it("失败之后又成功：不再显示阻断，旧失败进入 blockedHistory", () => {
+    const db = makeDb();
+    seedViewCharacter(db, "asset_a", { visualSpec: viewCurrentVisualSpec });
+    seedViewTask(db, {
+      id: "tsk_old_fail",
+      state: "failed",
+      createdAt: 10,
+      assetId: "asset_a",
+      failureReason: "prompt_invalid_asset_aspect: stale aspect words",
+    });
+    seedViewTask(db, { id: "tsk_new_ok", state: "succeeded", createdAt: 20, assetId: "asset_a" });
+
+    const item = loadViewItem(db, "asset_a");
+
+    expect(item.blocked).toBeNull();
+    expect(item.blockedHistory).toEqual({
+      code: "prompt_invalid_asset_aspect",
+      detail: "prompt_invalid_asset_aspect: stale aspect words",
+    });
+    expect(item.codes).not.toContain("prompt_invalid_asset_aspect");
+  });
+
+  it("成功之后又失败：最新失败仍是当前阻断，没有历史", () => {
+    const db = makeDb();
+    seedViewCharacter(db, "asset_b", { visualSpec: viewCurrentVisualSpec });
+    seedViewTask(db, { id: "tsk_ok", state: "succeeded", createdAt: 10, assetId: "asset_b" });
+    seedViewTask(db, {
+      id: "tsk_fail",
+      state: "failed",
+      createdAt: 20,
+      assetId: "asset_b",
+      failureReason: "reference_unavailable: missing scene image",
+    });
+
+    const item = loadViewItem(db, "asset_b");
+
+    expect(item.blocked).toEqual({
+      code: "reference_unavailable",
+      detail: "reference_unavailable: missing scene image",
+    });
+    expect(item.blockedHistory).toBeNull();
   });
 });

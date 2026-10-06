@@ -29,6 +29,7 @@ export function AdaptiveMediaRail({
   state,
   alt,
   onClick,
+  ratioLabel,
 }: {
   projectId: string;
   src: string | null | undefined;
@@ -37,6 +38,8 @@ export function AdaptiveMediaRail({
   state?: string;
   alt?: string;
   onClick?: () => void;
+  /** 角标文案；省略时角标显示实测比例（如 `1280:720`）。设定图传「设定图 16:9」这类固定说法。 */
+  ratioLabel?: string;
 }) {
   const [actualRatio, setActualRatio] = useState<string | null>(null);
   // src 换了就得重新等元数据，清掉上一张的比例；与任何表单值无关，依赖只放 src。
@@ -56,6 +59,7 @@ export function AdaptiveMediaRail({
         ratio={displayRatio}
         state={state}
         alt={alt}
+        ratioLabel={ratioLabel}
         // §7.3 F2：资产卡的画框嵌在一层 `container` 卡片里，用登记的内侧 8px 圆角（即默认值）。
         frame="card"
         className="h-auto w-full"

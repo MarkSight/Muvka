@@ -129,13 +129,12 @@ export function upsertProviderConfig(
           clearKeys: patch.clearKeys,
         })
       : undefined;
-    // 凭证变了、或调用方动了启用开关，都要作废已存的连通性测试结论：旧结论不能继续给
-    // 新值或新状态背书。
+    // 只有凭证真的变了才作废已存的连通性测试结论：旧结论不能继续给新值背书。启用开关不改
+    // 凭证，切换它保留结论（F-004：此前切启用会让 Connected 回到 Not tested）。
     const credentialsChanged =
-      (inputValues !== undefined &&
-        providerInputValuesFingerprint(hydrateProviderConfig({ inputValues }).inputValues) !==
-          beforeFingerprint) ||
-      patch.enabled !== undefined;
+      inputValues !== undefined &&
+      providerInputValuesFingerprint(hydrateProviderConfig({ inputValues }).inputValues) !==
+        beforeFingerprint;
     db.update(providerConfigs)
       .set({
         ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
@@ -270,6 +269,21 @@ export function createComfyWorkflowFile(
   const row = { id, ...input, status: "adapting" as const, errorReason: null, createdAt: now() };
   db.insert(comfyApiFiles).values(row).run();
   return row;
+}
+
+/**
+ * 确保一个 workflow 行存在：已存在原样返回（不重置状态，区别于 {@link createComfyWorkflowFile}
+ * 的重新导入语义），不存在才新建。内置工作流的自动注册走这里，重复调用既不增行也不把已适配的行
+ * 打回 `adapting`。`created` 告诉调用方是否需要为新行发起适配。
+ */
+export function ensureComfyWorkflowFile(
+  db: MarkArtLandDb,
+  input: { name: string; kind: "image" | "video" | "audio"; json: string },
+) {
+  const id = comfyWorkflowStableId(input.kind, input.name, input.json);
+  const existing = db.select().from(comfyApiFiles).where(eq(comfyApiFiles.id, id)).get();
+  if (existing) return { row: existing, created: false as const };
+  return { row: createComfyWorkflowFile(db, input), created: true as const };
 }
 
 /** 把 workflow 行标成适配失败并记下原因；供适配流程在解析或试跑失败时调用。 */

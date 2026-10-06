@@ -851,7 +851,7 @@ async function authorPromptOutput(
     purpose: "asset_prompt",
   });
   const rawOutput = response.text;
-  let output = compilePromptOutput(before, rawOutput);
+  let output = normalizeAssetAspect(before, rawOutput, compilePromptOutput(before, rawOutput));
   try {
     validatePromptOutput(before, output);
   } catch (error) {
@@ -874,7 +874,11 @@ async function authorPromptOutput(
       model: model ?? undefined,
       purpose: "asset_prompt",
     });
-    output = compilePromptOutput(before, repairResponse.text);
+    output = normalizeAssetAspect(
+      before,
+      repairResponse.text,
+      compilePromptOutput(before, repairResponse.text),
+    );
     try {
       validatePromptOutput(before, output);
     } catch (repairError) {
@@ -1169,7 +1173,7 @@ export function resolveObjectPrompt(
       currentPrompt = row.prompt;
       assetType = row.type as "character" | "scene" | "prop";
       // 16:9 是资产管理口径的固定画布；4:1/3:1/16:4/1:1 都曾被模型顺手写进正文，
-      // `validatePromptOutput` 会把含这些画幅指令的输出判为 `prompt_invalid_asset_aspect`。
+      // `normalizeAssetAspect` 会剥掉这些画幅片段，整段都是画幅指令时 `validatePromptOutput` 才判为 `prompt_invalid_asset_aspect`。
       system = promptSystem(section, profile);
       source = `为以下可复用${row.type}资产生成图片提示词。不得加入任何剧集剧情、使用场景或衍生变化。图片画布必须是 16:9；不得要求 4:1、3:1、16:4 或 1:1 画幅。\n${stableJson(pickAsset(row))}`;
     } else if (row.type === "clip") {
@@ -2160,16 +2164,52 @@ function repairInstruction(resolved: ResolvedPrompt, error: PromptGenerationErro
   return lines.join("\n");
 }
 
+/** 旧画幅比例（4:1、3:1、16:4、1:1）；前后断言排掉 `14:1`、`1:1.5` 这类被更长数字包含的情况。 */
+const LEGACY_ASSET_RATIO = /(?<![\d.])(?:4:1|3:1|16:4|1:1)(?![\d.])/;
+const ASPECT_WORD = /画面比例|画幅|画布|aspect ratio|canvas/i;
+
+/**
+ * 把含旧画幅指令的片段从资产/衍生资产输出里剥掉，其余保留。
+ *
+ * 片段按换行、句号、分号与逗号（含顿号）切开：模型常把「1:1 画幅」夹在逗号分隔的描述中间，只剥这一小段
+ * 比整条拒绝更贴近用户要的结果；片段同时命中画幅词与旧比例才剥，与 {@link containsLegacyAssetAspectInstruction}
+ * 同一口径。剥掉的片段连同它后面的分隔符一起去掉，首尾残留的分隔符一并清理。
+ */
+function stripLegacyAssetAspectInstructions(output: string): string {
+  const pieces = output.split(/(\n|[。；;，,、]+)/);
+  let kept = "";
+  for (let i = 0; i < pieces.length; i += 2) {
+    const part = pieces[i] ?? "";
+    const separator = pieces[i + 1] ?? "";
+    if (ASPECT_WORD.test(part) && LEGACY_ASSET_RATIO.test(part)) continue;
+    kept += part + separator;
+  }
+  return kept.replace(/^[\s。；;，,、]+|[\s；;，,、]+$/g, "").trim();
+}
+
+/**
+ * 资产/衍生资产输出的画幅归一：含旧画幅指令时剥离这些片段再交给校验。
+ *
+ * 判空以模型原文为准——编译会给原文套上设定图骨架，骨架本身永不为空；原文剥离后没有任何有效内容
+ * （整段都是画幅指令）就保留原输出，让 `validatePromptOutput` 抛 `prompt_invalid_asset_aspect` 走修复轮。
+ * 其他目标类型与不含旧画幅指令的输出原样返回。
+ */
+function normalizeAssetAspect(resolved: ResolvedPrompt, rawText: string, compiled: string): string {
+  if (resolved.target.kind !== "asset" && resolved.target.kind !== "derived_asset") return compiled;
+  if (!containsLegacyAssetAspectInstruction(compiled)) return compiled;
+  if (!stripLegacyAssetAspectInstructions(sanitizePrompt(rawText))) return compiled;
+  return stripLegacyAssetAspectInstructions(compiled);
+}
+
 /**
  * 资产/衍生资产输出里是否混进了旧画幅指令。按行与句号/分号切段后逐段判断：
  * 该段同时提到画幅类词（画面比例/画幅/画布/aspect ratio/canvas）与 4:1、3:1、16:4、1:1 之一才算命中，
  * 用前后断言排掉 `14:1`、`1:1.5` 这类被更长数字包含的情况。
  */
 function containsLegacyAssetAspectInstruction(output: string): boolean {
-  const legacyRatio = /(?<![\d.])(?:4:1|3:1|16:4|1:1)(?![\d.])/;
   return output
     .split(/\n|[。；;]/)
-    .some((part) => /画面比例|画幅|画布|aspect ratio|canvas/i.test(part) && legacyRatio.test(part));
+    .some((part) => ASPECT_WORD.test(part) && LEGACY_ASSET_RATIO.test(part));
 }
 
 /**

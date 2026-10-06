@@ -83,7 +83,8 @@ import { contentHashForLocation } from "./mediaContentHash";
 // ── 稳定判定码与阶段 ───────────────────────────────────────────────────────────────
 
 /**
- * 设计「失败语义」表里的七个稳定判定码，页面、Agent 与批处理对外说同一个字符串（D-017）。
+ * 设计「失败语义」表里的七个稳定判定码，外加 `unverifiable_attributes`（天气 / 时间 / 服装 / 伤势等属性无法核验，
+ * 与遗留数据 `unverifiable_legacy` 区分，2026-10-06 用户裁决只修标注不改确认要求），页面、Agent 与批处理对外说同一个字符串（D-017）。
  * 审计层更细的规则码（`continuity_missing_image`、`continuity_weather_unverifiable` 等）在
  * `projectAuditCode` 里投影到这个封闭集合，不再对外露出第二套词汇。
  */
@@ -94,6 +95,7 @@ export const CONTINUITY_GENERATION_DECISION_CODES = [
   "ambiguous_identity",
   "continuity_state_conflict",
   "visual_gate_confirmation_required",
+  "unverifiable_attributes",
   "unverifiable_legacy",
 ] as const;
 /** 七个判定码的字面量联合，来自上面的常量数组。 */
@@ -113,6 +115,7 @@ const DECISION_CODE_PRIORITY: readonly ContinuityGenerationDecisionCode[] = [
   "ambiguous_identity",
   "continuity_state_conflict",
   "visual_gate_confirmation_required",
+  "unverifiable_attributes",
   "unverifiable_legacy",
 ];
 
@@ -413,6 +416,9 @@ function buildResult(input: BuildResultInput): ContinuityGenerationAdmissionResu
     details.readModelReason = "audit_unavailable";
   }
   if (input.primaryFinding) Object.assign(details, input.primaryFinding.details);
+  if (input.code === "unverifiable_attributes") {
+    details.unverifiableAttributes = collectUnverifiableAttributes(input.episode?.audit ?? null);
+  }
 
   return {
     projectId: input.projectId,
@@ -817,6 +823,8 @@ function admitIdentity(
     };
   }
   if (planned.code === "visual_spec_unavailable") {
+    // 只有 visualSpec 缺失 / 版本不受支持（早于当前策略）才是 legacy；当前版本 visualSpec 的新资产
+    // 没有候选时 `planAssetGeneration` 成功、不会走到这里（读模型里记为 `pending_evidence`）。
     return {
       plan: null,
       findings: [
@@ -1351,6 +1359,41 @@ function dominantItem(items: readonly ContinuityAuditItem[]): ContinuityAuditIte
   return best;
 }
 
+/** 审计里「属性无法核验」规则码到人话属性名的映射；清单只给属性与位置，不含路径或密钥。 */
+const UNVERIFIABLE_ATTRIBUTE_BY_CODE: Partial<Record<ContinuityAuditCode, string>> = {
+  continuity_weather_unverifiable: "weather",
+  continuity_time_unverifiable: "time",
+  continuity_clothing_unverifiable: "clothing",
+  continuity_injury_unverifiable: "injury",
+};
+
+/** 收集审计中全部不可验证属性项（按审计顺序，同属性同分镜去重），供 409 响应与确认框列出。 */
+function collectUnverifiableAttributes(
+  audit: ContinuityAuditResult | null,
+): Array<{ attribute: string; code: ContinuityAuditCode; shotId?: string; trackId?: string }> {
+  const seen = new Set<string>();
+  const out: Array<{
+    attribute: string;
+    code: ContinuityAuditCode;
+    shotId?: string;
+    trackId?: string;
+  }> = [];
+  for (const item of audit?.items ?? []) {
+    const attribute = UNVERIFIABLE_ATTRIBUTE_BY_CODE[item.code];
+    if (!attribute) continue;
+    const key = `${attribute}|${item.shotId ?? ""}|${item.trackId ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      attribute,
+      code: item.code,
+      ...(item.shotId ? { shotId: item.shotId } : {}),
+      ...(item.trackId ? { trackId: item.trackId } : {}),
+    });
+  }
+  return out;
+}
+
 /** 审计读不出来时返回 `null`；否则取该审计的主导项。 */
 function dominantAuditItem(audit: ContinuityAuditResult | null): ContinuityAuditItem | null {
   return audit ? dominantItem(audit.items) : null;
@@ -1379,11 +1422,12 @@ function projectAuditCode(code: ContinuityAuditCode): ContinuityGenerationDecisi
       return "visual_gate_confirmation_required";
     case "candidate_visual_mismatch":
       return "candidate_visual_mismatch";
-    case "continuity_stale":
     case "continuity_weather_unverifiable":
     case "continuity_time_unverifiable":
     case "continuity_clothing_unverifiable":
     case "continuity_injury_unverifiable":
+      return "unverifiable_attributes";
+    case "continuity_stale":
     case "continuity_audit_unavailable":
     case "unverifiable_legacy":
       return "unverifiable_legacy";

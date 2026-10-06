@@ -27,26 +27,70 @@ function readBatchTaskIds(value: unknown): string[] | null {
   return valid.length === value.length ? valid : null;
 }
 
+/** 单页终态任务条数：默认值保持旧版 200 的兼容，上限防止一次拖空整张表。 */
+const DEFAULT_PAGE_LIMIT = 200;
+const MAX_PAGE_LIMIT = 500;
+
+/** 游标是上一页最后一条终态任务的 `createdAt:id`（base64url），按 (createdAt, id) 倒序严格取其后。 */
+function encodeCursor(task: { createdAt: number; id: string }): string {
+  return Buffer.from(`${task.createdAt}:${task.id}`).toString("base64url");
+}
+
+function decodeCursor(value: string): { createdAt: number; id: string } | null {
+  const text = Buffer.from(value, "base64url").toString("utf8");
+  const split = text.indexOf(":");
+  if (split < 1) return null;
+  const createdAt = Number(text.slice(0, split));
+  const id = text.slice(split + 1);
+  return Number.isFinite(createdAt) && id ? { createdAt, id } : null;
+}
+
+function isActive(state: string): boolean {
+  return state === "pending" || state === "running";
+}
+
+/** 倒序比较：createdAt 大的在前，同时间戳按 id 倒序，保证分页顺序稳定。 */
+function compareDesc(a: { createdAt: number; id: string }, b: { createdAt: number; id: string }) {
+  return b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+}
+
 /**
  * 读任务列表，最新的在前。
  *
- * 输出：`{tasks}`，每行是任务行加 `payload` 与 `thumbnailPath`。列表最多 200 条（按 `createdAt` 倒序截断），
- * 更早的历史不在这里返回。
- * 行级处理：`model` 为空的行补上按项目与类型解析出的默认模型（解析不出保持 `null`）；`thumbnailPath` 取
- * 目标对象的预览图，没有该类型缩略图时为 `null`。轨任务（`relatedObject.kind` 为 `video_track`）在
- * payload 缺 `scriptEpisodeId` 时用轨上的分集补一个，只补展示字段，不回写 payload。
- * 错误：404 `not_found`。
+ * 输入：查询参数 `limit`（终态任务每页条数，默认 200、最大 500）与 `cursor`（上一页返回的 `nextCursor`）。
+ * 输出：`{tasks, nextCursor}`。排队 / 运行中的任务永远全部返回（只在第一页，不随翻页重复，不占 `limit`）；
+ * 终态任务按 `createdAt` 倒序分页，`nextCursor` 为 `null` 表示没有更早的历史。
+ * 行级处理：每行是任务行加 `payload` 与 `thumbnailPath`；`model` 为空的行补上按项目与类型解析出的默认模型
+ * （解析不出保持 `null`）；轨任务（`relatedObject.kind` 为 `video_track`）在 payload 缺 `scriptEpisodeId`
+ * 时用轨上的分集补一个，只补展示字段，不回写 payload。单任务端点 `[taskId]/route.ts` 用同一套装饰规则。
+ * 错误：404 `not_found`；400 `invalid_input`（`limit` 或 `cursor` 无法解析）。
  * 副作用：无。
  */
-export async function GET(_req: Request, ctx: { params: Promise<{ projectId: string }> }) {
+export async function GET(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await ctx.params;
   const project = await requireProject(projectId);
   if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  const url = new URL(req.url);
+  const limitParam = url.searchParams.get("limit");
+  const limit = limitParam === null ? DEFAULT_PAGE_LIMIT : Number(limitParam);
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_LIMIT) {
+    return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  }
+  const cursorParam = url.searchParams.get("cursor");
+  const cursor = cursorParam === null ? null : decodeCursor(cursorParam);
+  if (cursorParam !== null && !cursor) {
+    return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+  }
   const { db, taskCenter } = serverContext();
-  const rows = taskCenter
-    .list(projectId)
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, 200);
+  const all = taskCenter.list(projectId).sort(compareDesc);
+  const active = cursor ? [] : all.filter((task) => isActive(task.state));
+  const finished = all
+    .filter((task) => !isActive(task.state))
+    .filter((task) => !cursor || compareDesc(cursor, task) < 0);
+  const page = finished.slice(0, limit);
+  const last = page[page.length - 1];
+  const nextCursor = finished.length > limit && last ? encodeCursor(last) : null;
+  const rows = [...active, ...page].sort(compareDesc);
   const decorated = withDisplayTaskModels(db, projectId, rows);
   const thumbnails = resolveTaskThumbnails(db, rows);
   const trackIds = rows
@@ -74,6 +118,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ projectId: str
           : task.payload;
       return { ...task, payload, thumbnailPath: thumbnails.get(task.id) ?? null };
     }),
+    nextCursor,
   });
 }
 

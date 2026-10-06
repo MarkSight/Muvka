@@ -10,6 +10,7 @@
  * 状态集合：不渲染加载骨架与空态——页面内容由子段负责；`WorkspaceSupport` 带 `key={projectId}`，
  * 切项目时它的子树（含工作流待办面板）整体重建，不复用上一个项目的内部状态。
  * 响应式：桌面外壳固定 `h-screen`，主区留白 `p-3 pb-20 sm:p-6 sm:pb-20`（底部留白给反馈条让位）；
+ * 窄屏（< 768px）侧栏收进 `SidebarDrawer`（页头汉堡按钮打开），正文用满宽并给固定页头让出 `pt-14`；
  * 侧栏折叠态是 64px 图标列，折叠状态与宽度归 `components/shell/sidebarCollapse.ts` 与
  * `AppSidebar`，本文件只把 `data-rail-collapsible` 这类标记交给插槽。
  * 动画：本文件不含动画；侧栏宽度过渡写在 `globals.css`，那里同时尊重 `prefers-reduced-motion`。
@@ -26,6 +27,8 @@ import { AgentSurfaceProvider } from "@/components/agent/AgentSurfaceContext";
 import { ProjectChangeSubscriber } from "@/components/agent/ProjectChangeSubscriber";
 import { AccountDock } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
+import { SidebarDrawer } from "@/components/shell/SidebarDrawer";
+import { useIsDrawerViewport } from "@/components/shell/sidebarCollapse";
 import { CommandPalette } from "@/components/workflow/CommandPalette";
 import { WorkspaceSupport } from "@/components/workflow/WorkspaceSupport";
 import { api } from "@/lib/api";
@@ -56,6 +59,8 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   const queryClient = useQueryClient();
   const [todoOpen, setTodoOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // 窄屏侧栏收进抽屉；固定页头占 h-11，正文要让位
+  const drawerMode = useIsDrawerViewport();
   const base = `/p/${params.projectId}`;
   useTaskNotifications(params.projectId);
   useDocumentBadge(params.projectId);
@@ -156,75 +161,80 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
           onTodoHandled={() => setTodoOpen(false)}
         >
           <div className="flex h-screen overflow-hidden">
-            <AppSidebar
-              brand={
-                <Link
-                  href="/"
-                  className="sidebar-item flex items-center gap-2 text-fg-heading"
-                  title={t.appName}
-                  aria-label={t.appName}
-                >
-                  <Home size={16} />
-                  <span className="font-display font-medium" data-rail-collapsible>
-                    {t.appName}
-                  </span>
-                </Link>
-              }
-              primaryAction={
-                <button
-                  type="button"
-                  className="sidebar-item flex w-full items-center gap-2 rounded-full px-2 py-1.5 text-14 text-fg-muted hover:text-fg"
-                  onClick={() => setTodoOpen((open) => !open)}
-                  title={t.workflowTodoTitle}
-                  aria-label={t.workflowTodoTitle}
-                >
-                  <ListChecks size={15} />
-                  <span data-rail-collapsible>{t.workflowTodoTitle}</span>
-                </button>
-              }
-              search={
-                <button
-                  type="button"
-                  className="sidebar-item flex w-full items-center gap-2 rounded-full px-2 py-1.5 text-14 text-fg-muted hover:text-fg"
-                  onClick={() => setPaletteOpen(true)}
-                  title={t.workflowCommandOpen}
-                  aria-label={t.workflowCommandOpen}
-                >
-                  <Search size={15} />
-                  <span data-rail-collapsible>{t.workflowCommandOpen}</span>
-                </button>
-              }
-              navigation={
-                <nav className="space-y-1">
-                  {nav.map(({ id, href, label, icon: Icon }) => (
-                    <Link
-                      key={href}
-                      href={href}
-                      onMouseEnter={() => prefetchStage(id)}
-                      onFocus={() => prefetchStage(id)}
-                      title={label}
-                      aria-label={label}
-                      className={`sidebar-item flex items-center gap-2 rounded-full px-2 py-1.5 text-14 ${
-                        pathname.startsWith(href)
-                          ? "bg-accent-soft text-fg-heading"
-                          : "text-fg-muted hover:text-fg"
-                      }`}
-                    >
-                      <Icon size={15} />
-                      <span
-                        className="truncate overflow-hidden whitespace-nowrap"
-                        data-rail-collapsible
+            <SidebarDrawer resetKey={pathname}>
+              <AppSidebar
+                collapsible={!drawerMode}
+                brand={
+                  <Link
+                    href="/"
+                    className="sidebar-item flex items-center gap-2 text-fg-heading"
+                    title={t.appName}
+                    aria-label={t.appName}
+                  >
+                    <Home size={16} />
+                    <span className="font-display font-medium" data-rail-collapsible>
+                      {t.appName}
+                    </span>
+                  </Link>
+                }
+                primaryAction={
+                  <button
+                    type="button"
+                    className="sidebar-item flex w-full items-center gap-2 rounded-full px-2 py-1.5 text-14 text-fg-muted hover:text-fg"
+                    onClick={() => setTodoOpen((open) => !open)}
+                    title={t.workflowTodoTitle}
+                    aria-label={t.workflowTodoTitle}
+                  >
+                    <ListChecks size={15} />
+                    <span data-rail-collapsible>{t.workflowTodoTitle}</span>
+                  </button>
+                }
+                search={
+                  <button
+                    type="button"
+                    className="sidebar-item flex w-full items-center gap-2 rounded-full px-2 py-1.5 text-14 text-fg-muted hover:text-fg"
+                    onClick={() => setPaletteOpen(true)}
+                    title={t.workflowCommandOpen}
+                    aria-label={t.workflowCommandOpen}
+                  >
+                    <Search size={15} />
+                    <span data-rail-collapsible>{t.workflowCommandOpen}</span>
+                  </button>
+                }
+                navigation={
+                  <nav className="space-y-1">
+                    {nav.map(({ id, href, label, icon: Icon }) => (
+                      <Link
+                        key={href}
+                        href={href}
+                        onMouseEnter={() => prefetchStage(id)}
+                        onFocus={() => prefetchStage(id)}
+                        title={label}
+                        aria-label={label}
+                        className={`sidebar-item flex items-center gap-2 rounded-full px-2 py-1.5 text-14 ${
+                          pathname.startsWith(href)
+                            ? "bg-accent-soft text-fg-heading"
+                            : "text-fg-muted hover:text-fg"
+                        }`}
                       >
-                        {label}
-                      </span>
-                    </Link>
-                  ))}
-                </nav>
-              }
-              status={<ConnectionStatusLight projectId={params.projectId} />}
-              account={<AccountDock projectId={params.projectId} />}
-            />
-            <main className="min-w-0 flex-1 overflow-y-auto p-3 pb-20 sm:p-6 sm:pb-20">
+                        <Icon size={15} />
+                        <span
+                          className="truncate overflow-hidden whitespace-nowrap"
+                          data-rail-collapsible
+                        >
+                          {label}
+                        </span>
+                      </Link>
+                    ))}
+                  </nav>
+                }
+                status={<ConnectionStatusLight projectId={params.projectId} />}
+                account={<AccountDock projectId={params.projectId} />}
+              />
+            </SidebarDrawer>
+            <main
+              className={`min-w-0 flex-1 overflow-y-auto p-3 pb-20 sm:p-6 sm:pb-20 ${drawerMode ? "pt-14" : ""}`}
+            >
               {children}
             </main>
             {scenario.stages

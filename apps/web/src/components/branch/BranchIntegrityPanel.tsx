@@ -6,7 +6,7 @@
  *
  * 数据通道：只读 `BranchGraphEditor` 传进来的图，不发请求、不写库；导出在浏览器里生成 Blob。
  * 边界：不修改图；校验规则只覆盖结构性错误（见 `checkIntegrity`），不查剧情或时长。
- * 状态：空图显示占位符；有 error 判为不通过（danger），否则通过（success）；warning 单独列出。
+ * 状态：空图显示「暂无数据」（三项检查也不显示 ✓）；有 error 判为不通过（danger），否则通过（success）；warning 单独列出。
  * 响应式：不分档，随所在面板宽度收缩。
  * 动画：无（状态切换只换类名）。
  */
@@ -18,6 +18,8 @@ import type { BranchGraphData } from "./BranchGraphEditor";
 
 interface IntegrityIssue {
   level: "error" | "warning";
+  /** 所属检查项；翻译后的文案不再参与回判。 */
+  code?: "dead" | "orphan" | "ending";
   message: string;
   /** 问题所属节点；「没有结局」这类整图问题不带节点 id。 */
   nodeId?: string;
@@ -33,6 +35,12 @@ export function BranchIntegrityPanel({ graph }: { graph: BranchGraphData }) {
   const errors = issues.filter((i) => i.level === "error");
   const warnings = issues.filter((i) => i.level === "warning");
   const passed = errors.length === 0;
+  const empty = graph.nodes.length === 0;
+  const checks = [
+    { code: "dead", label: t.branchNoDeadEnds },
+    { code: "orphan", label: t.branchNoOrphans },
+    { code: "ending", label: t.branchAllEndings },
+  ].map((c) => ({ ...c, failed: errors.some((e) => e.code === c.code) }));
 
   /**
    * 下载 `branch-graph.json`：包一层 `{ version: 1, exportedAt, graph }`，version 供引擎侧做兼容判断。
@@ -70,8 +78,8 @@ export function BranchIntegrityPanel({ graph }: { graph: BranchGraphData }) {
       </div>
 
       {/* 状态行：空图占位、通过、不通过三选一 */}
-      {graph.nodes.length === 0 ? (
-        <div className="text-12 text-fg-subtle">—</div>
+      {empty ? (
+        <div className="text-12 text-fg-subtle">{t.branchNoData}</div>
       ) : passed ? (
         <output className="flex items-center gap-2 rounded-lg border border-status-success-border bg-status-success-soft px-3 py-2 text-12 text-status-success-fg">
           <CheckCircle2 className="h-3.5 w-3.5" />
@@ -87,36 +95,23 @@ export function BranchIntegrityPanel({ graph }: { graph: BranchGraphData }) {
         </div>
       )}
 
-      {/* 三项固定检查：✓/✗ 靠 error 文案里的英文关键词回判（dead/orphan/ending），
-          换成中文或日文词典时不会命中。 */}
+      {/* 三项固定检查：空图没有可检查的对象，显示「暂无数据」而不是绿色 ✓。 */}
       <ul className="space-y-1.5 text-12">
-        <li
-          className={
-            errors.some((e) => e.message.includes("dead"))
-              ? "text-status-danger-fg"
-              : "text-status-success-fg"
-          }
-        >
-          {errors.some((e) => e.message.includes("dead")) ? "✗" : "✓"} {t.branchNoDeadEnds}
-        </li>
-        <li
-          className={
-            errors.some((e) => e.message.includes("orphan"))
-              ? "text-status-danger-fg"
-              : "text-status-success-fg"
-          }
-        >
-          {errors.some((e) => e.message.includes("orphan")) ? "✗" : "✓"} {t.branchNoOrphans}
-        </li>
-        <li
-          className={
-            errors.some((e) => e.message.includes("ending"))
-              ? "text-status-danger-fg"
-              : "text-status-success-fg"
-          }
-        >
-          {errors.some((e) => e.message.includes("ending")) ? "✗" : "✓"} {t.branchAllEndings}
-        </li>
+        {checks.map((c) => (
+          <li
+            key={c.code}
+            className={
+              empty
+                ? "text-fg-subtle"
+                : c.failed
+                  ? "text-status-danger-fg"
+                  : "text-status-success-fg"
+            }
+          >
+            {empty ? "—" : c.failed ? "✗" : "✓"} {c.label}
+            {empty && <span className="ml-1">· {t.branchNoData}</span>}
+          </li>
+        ))}
       </ul>
 
       {/* 提醒项：不影响通过与否，逐条列出 */}
@@ -178,6 +173,7 @@ function checkIntegrity(graph: BranchGraphData, t: Dict): IntegrityIssue[] {
     if (node.type !== "ending" && node.type !== "start" && outgoing === 0) {
       issues.push({
         level: "error",
+        code: "dead",
         message: `${t.branchDeadEnd}: "${node.label}"`,
         nodeId: node.id,
       });
@@ -187,6 +183,7 @@ function checkIntegrity(graph: BranchGraphData, t: Dict): IntegrityIssue[] {
     if (node.id !== startNode?.id && incoming === 0 && node.type !== "start") {
       issues.push({
         level: "error",
+        code: "orphan",
         message: `${t.branchOrphanNode}: "${node.label}"`,
         nodeId: node.id,
       });
@@ -198,6 +195,7 @@ function checkIntegrity(graph: BranchGraphData, t: Dict): IntegrityIssue[] {
   if (endings.length === 0 && graph.nodes.length > 1) {
     issues.push({
       level: "error",
+      code: "ending",
       message: t.branchNoEndings,
     });
   }

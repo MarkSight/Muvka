@@ -396,3 +396,57 @@ describe("delivery page", () => {
     }
   });
 });
+
+const qualityProfiles = {
+  profiles: [
+    {
+      id: "delivery-landscape-hd",
+      aspectRatio: "16:9",
+      resolution: { width: 1920, height: 1080 },
+      mode: "native_generate",
+    },
+  ],
+};
+
+describe("delivery page: empty wall and enum localization (D-028)", () => {
+  it("shows only the EmptyState when no clip video exists and no delivery profile", () => {
+    const html = renderPage({
+      isLoading: false,
+      data: { ...deliveryData, candidates: [], deliveryQuality: undefined },
+      error: null,
+    });
+
+    expect(html).toContain("empty-state");
+    expect(html).toContain("No deliverable clips yet");
+    expect(html).not.toContain("delivery-quality-heading");
+    expect(html).not.toContain('data-testid="delivery-grid"');
+  });
+
+  it("keeps delivery profile cards under a compact guide when tracks exist but no video does", () => {
+    const html = renderPage({
+      isLoading: false,
+      data: { ...deliveryData, candidates: [], deliveryQuality: qualityProfiles },
+      error: null,
+    });
+
+    expect(html).toContain('data-testid="delivery-empty-guide"');
+    expect(html).toContain("delivery-profile-list");
+    expect(html).toContain("/p/project-1/production");
+    expect(html).not.toContain("No deliverable clips yet");
+    expect(html).not.toContain("delivery-quality-heading");
+    expect(html).not.toContain('data-testid="delivery-grid"');
+  });
+
+  it("does not render raw delivery enums or English eyebrows in the quality wall", () => {
+    const html = renderPage({
+      isLoading: false,
+      data: { ...deliveryData, deliveryQuality: qualityProfiles },
+      error: null,
+    });
+
+    expect(html).toContain("delivery-quality-heading");
+    expect(html).not.toContain("native_generate");
+    expect(html).not.toContain("master_reframe");
+    expect(html).not.toContain("quality lifecycle");
+  });
+});

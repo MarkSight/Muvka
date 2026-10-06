@@ -11,9 +11,10 @@
  * 同一 tick 内按「优先级 → 项目公平 → 创建时间」挑任务，策略每次调度现读，改限额只影响
  * 新派发，不动已在跑的任务。`serialKey` 相同的任务不得同时运行。
  *
- * 租约：派发时写 `workerOwner` 与 `workerHeartbeatAt`，worker 每 10 秒续租；超过 30 秒
- * 没续上的 running 行才会被判为孤儿并取消——进程重启本身不是回收依据（可能还有另一实例
- * 持有活动任务）。重启时 pending 任务保留（可继续跑），只有失主的 running 行被回收。
+ * 租约：派发时写 `workerOwner` 与 `workerHeartbeatAt`，worker 每 10 秒续租；运行期超过
+ * 30 秒没续上的 running 行才会被判为孤儿并取消。启动时例外：启动器的 Data Root 锁保证同一
+ * 数据根只有一个进程，所以 `start()` 立即回收 `workerOwner` 不是本实例的 running 行（心跳新鲜
+ * 也回收）。重启时 pending 任务保留（可继续跑），只有遗留的 running 行被回收。
  *
  * 重试：错误对象带 `retry: { retry: false }` 时不重试，最多重试 `maxRetries` 次；不带
  * `retry` 字段的普通异常一律按可重试处理，所以鉴权、预算、非法输入这类不该重试的错误必须由
@@ -431,14 +432,14 @@ export class TaskCenter {
 
   /**
    * 启动兜底定时器并立刻触发一次派发；已有定时器时重复调用无效果。
-   * 启动前先回收失主租约：进程重启不足以证明别的 worker 已经死了，可能有第二个实例
-   * 还持有活动任务，所以只回收心跳缺失或早于租约上限的 running 行。
+   * 启动前先回收遗留租约：启动器持有 Data Root 锁，同一数据根同一时刻只有一个应用进程，
+   * 所以此刻库里 `workerOwner` 不是本实例的 running 行必然是上一个进程留下的，
+   * 即使心跳还新鲜也立即回收，不再等 30 秒 TTL 与 10 秒扫描。
+   * 运行期的周期扫描仍只按 TTL 回收（见 `tick`），不改租约语义。
    */
   start(): void {
     if (this.timer) return;
-    // 进程重启不足以证明别的 worker 已经死了：第二个应用实例可能还持有活动任务。
-    // 只回收心跳缺失或早于执行租约上限的那些。
-    this.cancelPersistedUnfinished();
+    this.cancelPersistedUnfinished({ reclaimForeignOwners: true });
     this.timer = setInterval(() => this.safeTick(), this.options.pollMs ?? 1000);
     this.requestTick();
   }
@@ -450,14 +451,15 @@ export class TaskCenter {
   }
 
   /**
-   * 回收失主的租约：把本进程没有在跑、且心跳缺失或超时的 running 行改成 cancelled。
+   * 回收失主的租约：把本进程没有在跑、且心跳缺失或超时的 running 行改成 cancelled；
+   * `reclaimForeignOwners`（仅 `start` 传入）时，`workerOwner` 不等于本实例的 running 行不看心跳一律回收。
    * 排队中的任务不动——它是持久工作，重启后可以继续跑；只有 running 行代表一次可能
    * 已经丢失 owner 的执行（远端 provider 任务也许还在进行）。
    *
    * 写回时按读到的 owner 与心跳值做条件更新：别的 worker 可能在这中间续租或抢占，
    * 只有与观察到的一模一样的租约才允许被回收。
    */
-  private cancelPersistedUnfinished(): void {
+  private cancelPersistedUnfinished(options: { reclaimForeignOwners?: boolean } = {}): void {
     const timestamp = Date.now();
     const staleBefore = timestamp - TASK_LEASE_TTL_MS;
     const stale = this.db
@@ -474,7 +476,10 @@ export class TaskCenter {
       .filter(
         (t) =>
           !this.inFlight.has(t.id) &&
-          (!t.workerOwner || !t.workerHeartbeatAt || t.workerHeartbeatAt < staleBefore),
+          ((options.reclaimForeignOwners && t.workerOwner !== this.workerOwner) ||
+            !t.workerOwner ||
+            !t.workerHeartbeatAt ||
+            t.workerHeartbeatAt < staleBefore),
       );
     for (const task of stale) {
       const updated = this.db
@@ -923,6 +928,29 @@ function lessThan(a: readonly number[], b: readonly number[]): boolean {
     if (a[i] !== b[i]) return (a[i] ?? 0) < (b[i] ?? 0);
   }
   return false;
+}
+
+/**
+ * 把一条输出诊断并入任务行的 `payload.outputDiagnostics[key]`（保留既有诊断与其它 payload 字段）。
+ * `tasks` 表只有任务中心一个写者，worker 侧要留诊断只能经这里；不改状态列，也不参与去重判定
+ * （去重只看创建时的 payload，已入队的任务不会再被匹配）。
+ */
+export function recordTaskOutputDiagnostic(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  key: string,
+  value: unknown,
+): void {
+  const previous =
+    task.payload?.outputDiagnostics && typeof task.payload.outputDiagnostics === "object"
+      ? (task.payload.outputDiagnostics as Record<string, unknown>)
+      : {};
+  db.update(tasks)
+    .set({
+      payload: { ...task.payload, outputDiagnostics: { ...previous, [key]: value } },
+    })
+    .where(and(eq(tasks.id, task.id), eq(tasks.projectId, task.projectId)))
+    .run();
 }
 
 /** 取某个（池，项目）当前的活动数并加一，用于本轮已挑中任务的预估值。 */

@@ -42,4 +42,9 @@ describe("project queue integration wiring", () => {
     expect(source).not.toContain("new EventSource");
     expect(tasksPage).not.toContain("new EventSource");
   });
+
+  it("hosts the sidebar in the narrow-screen drawer (D-034)", () => {
+    expect(source).toContain("<SidebarDrawer");
+    expect(source).toContain("useIsDrawerViewport");
+  });
 });

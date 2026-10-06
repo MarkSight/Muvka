@@ -11,7 +11,11 @@
  * 状态集合：表格壳常驻（加载中在 tbody 里放 `LoadingPanel`）；项目一条任务都没有时显示 `EmptyState`
  * 引导，过滤无命中显示另一句提示，读或写失败只追加一条 `t.operationFailed` 提示条，不清已有行。
  *
- * 响应式：表格固定 `min-w-[800px]` 并放在 `overflow-x-auto` 里，窄屏靠横向滚动；页头按钮按需换行。
+ * 响应式：≥ md 用表格（`min-w-[800px]`，放在 `overflow-x-auto` 里）；< md 改为卡片列表（复用 `QueueTaskCard`），
+ * 「全部停止」在窄屏移到页内整行按钮，不挤在工具行里被截断。
+ * 分页：任务 API 的首页永远含全部活动任务，终态任务按 `nextCursor` 翻页；「加载更多」把后续页追加在
+ * 本页本地，任何写操作成功后丢弃追加页并回到首页（行状态已变，旧页不可信）。
+ * 失败分组：同类型同描述的失败任务折叠成一组，显示次数，可展开；全选仍覆盖全部失败项。
  *
  * 动画：只有处理中按钮上的 `animate-spin`。
  *
@@ -27,8 +31,14 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
 import { StreamingItemList, StreamingTextView } from "@/components/StreamingOutput";
-import { TaskFailureDetails, TaskMetadata, formatTaskModel } from "@/components/TaskMetadata";
+import {
+  TaskFailureDetails,
+  TaskMetadata,
+  formatTaskModel,
+  taskStepLabel,
+} from "@/components/TaskMetadata";
 import { useBatchActionSummary } from "@/components/queue/BatchActionSummary";
+import { QueueTaskCard, getTaskNavigationPath } from "@/components/queue/QueueTaskCard";
 import { PageToolbar } from "@/components/shell/PageToolbar";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
@@ -36,8 +46,7 @@ import { isStreaming, useGenerationStream } from "@/lib/client/generationStream"
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { useSelection } from "@/lib/client/selection";
 import { taskDescription } from "@/lib/client/taskDescription";
-import { taskNavigationPath } from "@/lib/client/taskNavigation";
-import { tasksQueryKey } from "@/lib/client/taskQueueStore";
+import { type TaskRow, tasksQueryKey } from "@/lib/client/taskQueueStore";
 import {
   formatTaskStreamItem,
   isTaskUnfinished,
@@ -47,30 +56,56 @@ import { useI18n } from "@/lib/i18n/provider";
 import type { TaskType } from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Square, Trash2 } from "lucide-react";
-import Link from "next/link";
-import { useParams } from "next/navigation";
-import { Fragment, useMemo, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { Fragment, useCallback, useMemo, useState } from "react";
 
 /** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，用负外边距抵掉。 */
 
-/** 任务行在本页用到的字段；`endTime` 为 null 表示任务还没结束。 */
-interface TaskRow {
-  id: string;
-  type: string;
-  description: string;
-  model: string | null;
-  state: string;
-  /** 开始时间，单位 ms（epoch）；null 表示还没有 worker 接手。 */
-  startTime: number | null;
-  /** 失败原因原文；null 表示没有失败记录。 */
-  failureReason: string | null;
-  /** 已重试次数，表格里显示为 `retryCount + 1`（第几次执行）。 */
-  retryCount: number;
-  createdAt: number;
-  payload?: Record<string, unknown>;
-  relatedObject: { kind: string; id: string } | null;
-  endTime: number | null;
+/** 任务列表响应：`nextCursor` 非空表示还有更早的终态任务可翻页。 */
+interface TasksResponse {
+  tasks: TaskRow[];
+  nextCursor?: string | null;
 }
+
+/** 失败分组：`leader` 是组内最新的一条，`rest` 是同类型同描述的其余失败项。 */
+interface TaskGroup {
+  key: string;
+  leader: TaskRow;
+  rest: TaskRow[];
+}
+
+/**
+ * 把失败任务按「类型 + 描述」折叠成组，其余任务各自成组；组顺序跟随各组首条出现的位置。
+ *
+ * 同一操作反复失败会留下一长串内容相同的行，折叠后只显示最新一条和次数。非失败任务不分组，
+ * 否则一条重试成功的任务会被并进失败组里看不见。
+ */
+function groupFailedTasks(
+  tasks: readonly TaskRow[],
+  describe: (task: TaskRow) => string,
+): TaskGroup[] {
+  const groups: TaskGroup[] = [];
+  const failedByKey = new Map<string, TaskGroup>();
+  for (const task of tasks) {
+    if (task.state !== "failed") {
+      groups.push({ key: task.id, leader: task, rest: [] });
+      continue;
+    }
+    const key = `failed:${task.type}:${describe(task)}`;
+    const existing = failedByKey.get(key);
+    if (existing) {
+      existing.rest.push(task);
+      continue;
+    }
+    const group: TaskGroup = { key, leader: task, rest: [] };
+    failedByKey.set(key, group);
+    groups.push(group);
+  }
+  return groups;
+}
+
+/** 表头全选框的 id：批量栏在 md 以上用 `<label htmlFor>` 指向它，给表头那个窄框一个可见文案。 */
+const SELECT_ALL_FAILED_ID = "tasks-select-all-failed";
 
 function interpolate(template: string, values: Record<string, number>): string {
   return template.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? `{${key}}`));
@@ -85,20 +120,34 @@ function interpolate(template: string, values: Record<string, number>): string {
 export default function TasksPage() {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState("all");
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
+  // 「加载更多」追加的后续页；`moreCursor` 为 undefined 表示还没翻过页，沿用首页响应里的 nextCursor。
+  const [extraTasks, setExtraTasks] = useState<TaskRow[]>([]);
+  const [moreCursor, setMoreCursor] = useState<string | null | undefined>(undefined);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const { confirm, dialog } = useConfirm();
 
   const tasks = useQuery({
     queryKey: tasksQueryKey(projectId),
-    queryFn: () => api<{ tasks: TaskRow[] }>(`/api/projects/${projectId}/tasks`),
+    queryFn: () => api<TasksResponse>(`/api/projects/${projectId}/tasks`),
     refetchInterval: 2500,
   });
+
+  // 写操作成功：失效首页缓存，并丢弃追加页（行状态已变，旧页不可信）
+  const refreshAfterWrite = useCallback(async () => {
+    setExtraTasks([]);
+    setMoreCursor(undefined);
+    await invalidateTasksQuery(queryClient, projectId);
+  }, [queryClient, projectId]);
 
   const retry = useMutation({
     mutationFn: (taskId: string) =>
       api(`/api/projects/${projectId}/tasks/${taskId}/retry`, { method: "POST" }),
-    onSuccess: () => invalidateTasksQuery(queryClient, projectId),
+    onSuccess: refreshAfterWrite,
     onError: (err) => {
       console.error("Failed to retry task:", err);
     },
@@ -107,7 +156,7 @@ export default function TasksPage() {
   const cancelTask = useMutation({
     mutationFn: (taskId: string) =>
       api(`/api/projects/${projectId}/tasks/${taskId}/cancel`, { method: "POST" }),
-    onSuccess: () => invalidateTasksQuery(queryClient, projectId),
+    onSuccess: refreshAfterWrite,
     onError: (err) => {
       console.error("Failed to cancel task:", err);
     },
@@ -119,7 +168,7 @@ export default function TasksPage() {
         method: "POST",
         json: { action: "cancel_unfinished" },
       }),
-    onSuccess: () => invalidateTasksQuery(queryClient, projectId),
+    onSuccess: refreshAfterWrite,
     onError: (err) => {
       console.error("Failed to cancel all tasks:", err);
     },
@@ -128,20 +177,116 @@ export default function TasksPage() {
   const deleteTask = useMutation({
     mutationFn: (taskId: string) =>
       api(`/api/projects/${projectId}/tasks/${taskId}/delete`, { method: "POST" }),
-    onSuccess: () => invalidateTasksQuery(queryClient, projectId),
+    onSuccess: refreshAfterWrite,
     onError: (err) => {
       console.error("Failed to delete task:", err);
     },
   });
 
-  const hasUnfinished = tasks.data?.tasks.some(isUnfinished) ?? false;
-  const failedTasks = useMemo(
-    () => tasks.data?.tasks.filter((task) => task.state === "failed") ?? [],
-    [tasks.data?.tasks],
-  );
+  const confirmDelete = (task: TaskRow) =>
+    void confirm({
+      message: t.queueDeleteConfirm,
+      confirmLabel: t.queueDelete,
+      destructive: true,
+    }).then((ok) => {
+      if (ok) deleteTask.mutate(task.id);
+    });
+
+  // 首页（每 2.5s 刷新）优先，追加页只补首页里没有的行
+  const allTasks = useMemo(() => {
+    const firstPage = tasks.data?.tasks ?? [];
+    const seen = new Set(firstPage.map((task) => task.id));
+    return [...firstPage, ...extraTasks.filter((task) => !seen.has(task.id))];
+  }, [tasks.data?.tasks, extraTasks]);
+  const nextCursor = moreCursor === undefined ? (tasks.data?.nextCursor ?? null) : moreCursor;
+
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setLoadMoreFailed(false);
+    try {
+      const page = await api<TasksResponse>(
+        `/api/projects/${projectId}/tasks?cursor=${encodeURIComponent(nextCursor)}`,
+      );
+      setExtraTasks((prev) => [...prev, ...page.tasks]);
+      setMoreCursor(page.nextCursor ?? null);
+    } catch {
+      setLoadMoreFailed(true);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const hasUnfinished = allTasks.some(isUnfinished);
+  const failedTasks = useMemo(() => allTasks.filter((task) => task.state === "failed"), [allTasks]);
   // 失败任务的勾选状态放在页面这一层（不在 `FailedBatchActions` 里）：勾选框要贴在被选中的表格行上，
   // 批量栏只放全选与重试。
   const failedSelection = useSelection(failedTasks.map((task) => task.id));
+  const allFailedSelected =
+    failedTasks.length > 0 && failedTasks.every((task) => failedSelection.selected.has(task.id));
+  const selectAllFailedLabel = interpolate(t.tasksSelectAllFailed, { count: failedTasks.length });
+
+  const matchesFilter = (task: TaskRow) =>
+    filter === "all" || (filter === "active" ? isUnfinished(task) : task.state === filter);
+  const visibleTasks = allTasks.filter(matchesFilter);
+  // 平铺成「要显示的行」：每组只显示最新一条，展开后才显示组内其余失败项
+  const rows = groupFailedTasks(visibleTasks, (task) => taskDescription(t, task)).flatMap(
+    (group) => {
+      const expanded = expandedGroups.has(group.key);
+      return [
+        { task: group.leader, group: group.rest.length > 0 ? group : null, expanded },
+        ...(expanded ? group.rest.map((task) => ({ task, group: null, expanded })) : []),
+      ];
+    },
+  );
+  const toggleGroup = (key: string) =>
+    setExpandedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const showEmpty = !tasks.isLoading && allTasks.length === 0;
+  const showNoMatch = !tasks.isLoading && allTasks.length > 0 && visibleTasks.length === 0;
+
+  const emptyState = (
+    <EmptyState
+      spec={{
+        variant: "action",
+        iconKey: "plus",
+        titleKey: "workflowEmptyTasksTitle",
+        bodyKey: "workflowEmptyTasksBody",
+        primaryCta: {
+          labelKey: "workflowEmptyTasksCta",
+          href: `/p/${projectId}/production`,
+        },
+      }}
+    />
+  );
+
+  const groupToggle = (group: TaskGroup, expanded: boolean) => (
+    <span className="mt-1 flex flex-wrap items-center gap-2 text-12">
+      <span className="chip text-fg-subtle">
+        {interpolate(t.tasksFailedGroupCount, { count: group.rest.length + 1 })}
+      </span>
+      <button
+        type="button"
+        className="btn-ghost btn-xs"
+        aria-expanded={expanded}
+        onClick={() => toggleGroup(group.key)}
+      >
+        {interpolate(expanded ? t.tasksFailedGroupHide : t.tasksFailedGroupShowMore, {
+          count: group.rest.length,
+        })}
+      </button>
+    </span>
+  );
+
+  const stopAllIcon = cancelAll.isPending ? (
+    <Loader2 size={12} className="animate-spin" />
+  ) : (
+    <Square size={12} />
+  );
 
   return (
     <div className="space-y-4">
@@ -152,20 +297,28 @@ export default function TasksPage() {
           hasUnfinished ? (
             <button
               type="button"
-              className="btn-ghost btn-sm inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="btn-ghost btn-sm hidden items-center gap-1.5 whitespace-nowrap md:inline-flex"
               disabled={cancelAll.isPending}
               onClick={() => cancelAll.mutate()}
             >
-              {cancelAll.isPending ? (
-                <Loader2 size={12} className="animate-spin" />
-              ) : (
-                <Square size={12} />
-              )}
+              {stopAllIcon}
               {t.stopAllTasks}
             </button>
           ) : undefined
         }
       />
+      {hasUnfinished && (
+        // 窄屏工具行放不下完整文案，整行按钮放进页内，避免「Stop all unfinished」被截断
+        <button
+          type="button"
+          className="btn-ghost btn-sm inline-flex w-full items-center justify-center gap-1.5 md:hidden"
+          disabled={cancelAll.isPending}
+          onClick={() => cancelAll.mutate()}
+        >
+          {stopAllIcon}
+          {t.stopAllTasks}
+        </button>
+      )}
       <div className="flex flex-wrap gap-2">
         {/* 档位名与任务状态同名，只有 active 特殊：它按「未结束」判断，不是一个真实的状态值。 */}
         {[
@@ -192,11 +345,33 @@ export default function TasksPage() {
         </p>
       )}
       <div className="panel overflow-x-auto">
-        <FailedBatchActions projectId={projectId} tasks={failedTasks} selection={failedSelection} />
-        <table className="w-full min-w-[800px] text-left text-12">
+        <FailedBatchActions
+          projectId={projectId}
+          tasks={failedTasks}
+          selection={failedSelection}
+          selectAllLabel={selectAllFailedLabel}
+          selectAllInputId={SELECT_ALL_FAILED_ID}
+          onChanged={refreshAfterWrite}
+        />
+        <table className="hidden w-full min-w-[800px] text-left text-12 md:table">
           <thead className="text-fg-subtle">
             <tr>
-              <th className="w-8 px-3 py-2" />
+              <th className="w-8 px-3 py-2">
+                {failedTasks.length > 0 && (
+                  <input
+                    id={SELECT_ALL_FAILED_ID}
+                    type="checkbox"
+                    aria-label={selectAllFailedLabel}
+                    title={selectAllFailedLabel}
+                    checked={allFailedSelected}
+                    onChange={() =>
+                      allFailedSelected
+                        ? failedSelection.clear()
+                        : failedSelection.replaceAll(failedTasks.map((task) => task.id))
+                    }
+                  />
+                )}
+              </th>
               <th className="truncate overflow-hidden min-w-[110px] whitespace-nowrap px-3 py-2 font-medium">
                 {t.taskType}
               </th>
@@ -221,13 +396,9 @@ export default function TasksPage() {
                 </td>
               </tr>
             )}
-            {tasks.data?.tasks
-              .filter(
-                (task) =>
-                  filter === "all" ||
-                  (filter === "active" ? isUnfinished(task) : task.state === filter),
-              )
-              .map((task) => (
+            {rows.map(({ task, group, expanded }) => {
+              const step = taskStepLabel(t, task);
+              return (
                 <Fragment key={task.id}>
                   <tr>
                     <td className="px-3 py-2">
@@ -242,10 +413,12 @@ export default function TasksPage() {
                     </td>
                     <td className="truncate min-w-[110px] whitespace-nowrap px-3 py-2 text-fg-muted">
                       {(t as Record<string, string>)[`taskType_${task.type}`] ?? task.type}
+                      {step && <span className="block truncate text-fg-subtle">{step}</span>}
                     </td>
                     <td className="px-3 py-2 text-fg">
                       {taskDescription(t, task)}
                       {task.failureReason && <TaskFailureDetails reason={task.failureReason} />}
+                      {group && groupToggle(group, expanded)}
                     </td>
                     <td className="max-w-40 px-3 py-2 text-fg-muted">
                       <span className="block truncate" title={task.model ?? undefined}>
@@ -297,15 +470,7 @@ export default function TasksPage() {
                           aria-label={t.queueDelete}
                           title={t.queueDelete}
                           disabled={deleteTask.isPending}
-                          onClick={() =>
-                            void confirm({
-                              message: t.queueDeleteConfirm,
-                              confirmLabel: t.queueDelete,
-                              destructive: true,
-                            }).then((ok) => {
-                              if (ok) deleteTask.mutate(task.id);
-                            })
-                          }
+                          onClick={() => confirmDelete(task)}
                         >
                           {deleteTask.isPending && deleteTask.variables === task.id ? (
                             <Loader2 size={11} className="animate-spin" />
@@ -318,41 +483,83 @@ export default function TasksPage() {
                   </tr>
                   <TaskLiveStream projectId={projectId} task={task} />
                 </Fragment>
-              ))}
-            {!tasks.isLoading &&
-              (tasks.data?.tasks.length ?? 0) > 0 &&
-              !tasks.data?.tasks.some(
-                (task) =>
-                  filter === "all" ||
-                  (filter === "active" ? isUnfinished(task) : task.state === filter),
-              ) && (
-                <tr>
-                  <td colSpan={7} className="p-6 text-center text-fg-subtle">
-                    {t.uiNoMatchingTasks}
-                  </td>
-                </tr>
-              )}
-            {!tasks.isLoading && tasks.data?.tasks.length === 0 && (
+              );
+            })}
+            {showNoMatch && (
+              <tr>
+                <td colSpan={7} className="p-6 text-center text-fg-subtle">
+                  {t.uiNoMatchingTasks}
+                </td>
+              </tr>
+            )}
+            {showEmpty && (
               <tr>
                 <td colSpan={7} className="p-3">
-                  <EmptyState
-                    spec={{
-                      variant: "action",
-                      iconKey: "plus",
-                      titleKey: "workflowEmptyTasksTitle",
-                      bodyKey: "workflowEmptyTasksBody",
-                      primaryCta: {
-                        labelKey: "workflowEmptyTasksCta",
-                        href: `/p/${projectId}/production`,
-                      },
-                    }}
-                  />
+                  {emptyState}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
+      <div className="space-y-2 md:hidden">
+        {tasks.isLoading && <LoadingPanel label={t.loading} className="min-h-32" />}
+        {rows.map(({ task, group, expanded }) => (
+          <div key={task.id} className="space-y-1">
+            {task.state === "failed" && (
+              <label className="flex items-center gap-2 px-1 text-12 text-fg-subtle">
+                <input
+                  type="checkbox"
+                  checked={failedSelection.selected.has(task.id)}
+                  onChange={() => failedSelection.toggle(task.id)}
+                  aria-label={`${t.queueRetry}: ${taskDescription(t, task) || task.type}`}
+                />
+                {t.queueSelectForRetry}
+              </label>
+            )}
+            <QueueTaskCard
+              task={task}
+              onCancel={(next) => cancelTask.mutate(next.id)}
+              onRetry={(next) => retry.mutate(next.id)}
+              onDelete={confirmDelete}
+              onNavigate={(next) => {
+                const path = getTaskNavigationPath(next);
+                if (path) router.push(path);
+              }}
+              pendingAction={
+                cancelTask.isPending && cancelTask.variables === task.id
+                  ? "cancel"
+                  : retry.isPending && retry.variables === task.id
+                    ? "retry"
+                    : deleteTask.isPending && deleteTask.variables === task.id
+                      ? "delete"
+                      : null
+              }
+            />
+            {group && groupToggle(group, expanded)}
+          </div>
+        ))}
+        {showNoMatch && <p className="p-6 text-center text-fg-subtle">{t.uiNoMatchingTasks}</p>}
+        {showEmpty && emptyState}
+      </div>
+      {nextCursor && (
+        <div className="space-y-2">
+          <button
+            type="button"
+            className="btn-ghost btn-sm inline-flex w-full items-center justify-center gap-1.5"
+            disabled={loadingMore}
+            onClick={() => void loadMore()}
+          >
+            {loadingMore ? <Loader2 size={12} className="animate-spin" /> : null}
+            {t.queueLoadMore}
+          </button>
+          {loadMoreFailed && (
+            <p role="alert" className="text-center text-12 text-status-danger-fg">
+              {t.operationFailed}
+            </p>
+          )}
+        </div>
+      )}
       {dialog}
     </div>
   );
@@ -368,13 +575,21 @@ function FailedBatchActions({
   projectId,
   tasks,
   selection,
+  selectAllLabel,
+  selectAllInputId,
+  onChanged,
 }: {
   projectId: string;
   tasks: TaskRow[];
   selection: ReturnType<typeof useSelection>;
+  /** 「选择全部失败项（N）」文案，由页面按失败总数拼好。 */
+  selectAllLabel: string;
+  /** 表头全选框的 id；md 以上本栏的文案标签指向它。 */
+  selectAllInputId: string;
+  /** 批量写操作成功后的刷新回调（页面负责失效缓存并丢弃追加页）。 */
+  onChanged: () => Promise<void>;
 }) {
   const { t } = useI18n();
-  const queryClient = useQueryClient();
   // 报价与耗时是按任务类型给的：从选中的任务推导（不是取第一条失败行），类型混杂时只报数量，
   // 确认弹窗才不会把整批说成另一种类型。
   const selectedTasks = tasks.filter((task) => selection.selected.has(task.id));
@@ -408,7 +623,7 @@ function FailedBatchActions({
         method: "POST",
         json: { action: "retry_batch", taskIds: selectedIds },
       });
-      await invalidateTasksQuery(queryClient, projectId);
+      await onChanged();
     } catch {
       setFailed(true);
     } finally {
@@ -433,7 +648,7 @@ function FailedBatchActions({
         json: { action: "delete_batch", taskIds: selectedIds },
       });
       selection.clear();
-      await invalidateTasksQuery(queryClient, projectId);
+      await onChanged();
     } catch {
       setFailed(true);
     } finally {
@@ -443,10 +658,14 @@ function FailedBatchActions({
 
   return (
     <div className="flex flex-wrap items-center gap-3 border-b border-line px-3 py-2 text-12">
-      <label className="inline-flex items-center gap-2 text-fg-muted">
+      {/* 全选框的主位置在表头（md 以上）；这里 md 以上只给表头那个框配可见文案，窄屏没有表头，自带一个框 */}
+      <label htmlFor={selectAllInputId} className="hidden text-fg-muted md:inline">
+        {selectAllLabel}
+      </label>
+      <label className="inline-flex items-center gap-2 text-fg-muted md:hidden">
         <input
           type="checkbox"
-          aria-label={t.selectAllRows}
+          aria-label={selectAllLabel}
           checked={selectedIds.length === tasks.length}
           onChange={() =>
             selectedIds.length === tasks.length
@@ -454,7 +673,7 @@ function FailedBatchActions({
               : selection.replaceAll(tasks.map((task) => task.id))
           }
         />
-        {t.queueTabFailed} ({tasks.length})
+        {selectAllLabel}
       </label>
       <button
         type="button"

@@ -855,7 +855,11 @@ describe("生成入口共享的 continuity admission", () => {
       });
 
       expect(pending.decision).toBe("requires_confirmation");
-      expect(pending.code).toBe("unverifiable_legacy");
+      // warn 新分镜只是天气 / 时间等属性无法核验，不是遗留数据：码与清单必须如实标注。
+      expect(pending.code).toBe("unverifiable_attributes");
+      expect(pending.details.unverifiableAttributes).toEqual(
+        expect.arrayContaining([expect.objectContaining({ attribute: "weather" })]),
+      );
       expect(pending.details.stage).toBe("episode_audit");
       expect(pending.episode?.decision).toBe("requires_confirmation");
       expect(pending.episode?.errorCode).toBe("continuity_confirmation_required");
@@ -1204,6 +1208,47 @@ describe("生成入口共享的 continuity admission", () => {
   });
 
   describe("unavailable 与 legacy 旧数据", () => {
+    it("新提取资产（当前版本 visualSpec、没有图片与候选）是待验证：准入不要求 confirmed", () => {
+      const db = makeDb();
+      seedAsset(db, {
+        id: "asset_fresh",
+        type: "character",
+        name: "Lin",
+        imagePath: null,
+        visualSpec: characterSpec(),
+      });
+
+      const result = admit(db, {
+        projectId: "prj_1",
+        target: { kind: "asset", assetId: "asset_fresh" },
+      });
+
+      expect(result.decision).toBe("ready");
+      expect(result.code).toBeNull();
+      expect(result.requiresConfirmation).toBe(false);
+      expect(result.findings).toEqual([]);
+    });
+
+    it("旧版本 visualSpec 的资产仍是 legacy：要求确认并给出 unverifiable_legacy", () => {
+      const db = makeDb();
+      seedAsset(db, {
+        id: "asset_old",
+        type: "character",
+        name: "Lin",
+        imagePath: null,
+        visualSpec: { ...characterSpec(), version: 2 } as unknown as AssetVisualSpec,
+      });
+
+      const result = admit(db, {
+        projectId: "prj_1",
+        target: { kind: "asset", assetId: "asset_old" },
+      });
+
+      expect(result.decision).toBe("requires_confirmation");
+      expect(result.code).toBe("unverifiable_legacy");
+      expect(result.details.identityPolicyFailure).toBe("visual_spec_unavailable");
+    });
+
     it("track 没有 episode 时 unavailable，确认也不会 ready", () => {
       const db = makeDb();
       seedTrack(db, { id: "track_orphan", episodeId: null });

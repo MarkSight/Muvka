@@ -332,6 +332,17 @@ describe("settings dialog width contract (§5.6)", () => {
     expect(cls).not.toContain("860px");
   });
 
+  it("高度随内容收缩（max-h 上限）且内容列预留滚动条槽位避免切页签时宽度跳动", () => {
+    const { container } = render(<SettingsModal open onClose={() => {}} />);
+    const cls = container.querySelector("dialog")?.className ?? "";
+    // 固定 h-[85dvh] 会让内容少的页签也撑满；改为只设上限。
+    expect(cls).not.toMatch(/(^|\s)h-\[85dvh\]/);
+    expect(cls).toContain("max-h-[85dvh]");
+    expect(cls).toContain("max-md:max-h-[92dvh]");
+    const column = container.querySelector(".overflow-y-auto");
+    expect(column?.className ?? "").toContain("[scrollbar-gutter:stable]");
+  });
+
   it("keeps the settings shell scrollable so a 12-section panel is not clipped", () => {
     const { container } = render(<SettingsModal open onClose={() => {}} />);
     // §5.6「主体可滚动」：滚动容器是分区列。

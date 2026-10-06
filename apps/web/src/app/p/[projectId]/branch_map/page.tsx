@@ -54,6 +54,7 @@ export default function BranchMapPage() {
   return (
     <div className="space-y-6">
       <PageToolbar title={t.branchMapTitle} bleed />
+      <p className="text-14 text-fg-muted">{t.branchMapPurpose}</p>
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="space-y-6">

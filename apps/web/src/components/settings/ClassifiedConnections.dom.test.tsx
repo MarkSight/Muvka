@@ -659,7 +659,8 @@ describe("add drawer (D-003, direct custom-endpoint form)", () => {
     // i18n 替身只让这一条保留真实文案（见 provider 的 mock），其余都回显 key。
     expect(toast.textContent).toContain("请填写显示名称。");
     expect(toast.textContent).toContain("t:connectionsDraftReason_base_url_required");
-    expect(toast.textContent).toContain("t:connectionsDraftReason_api_key_required");
+    // API key 按输入声明为可选（本地网关无 key），不再出现在缺项提示里（F-003）。
+    expect(toast.textContent).not.toContain("t:connectionsDraftReason_api_key_required");
     expect(toast.textContent).toContain("t:connectionsDraftReason_model_required");
     // 这条提示是淡出的校验浮层，不是保存失败通知。
     expect(toast).toHaveClass("validation-toast");
@@ -852,6 +853,238 @@ describe("manage panel credentials (URL/key form)", () => {
         json: { inputValues: { apiKey: "•••" } },
       });
     });
+  });
+});
+
+describe("内置本地供应商：Base URL 预填与 key 可选（F-002 / F-003）", () => {
+  const localFixture = () =>
+    response({
+      providers: [
+        {
+          id: "lmstudio",
+          name: "LM Studio",
+          description: "",
+          transport: "openai_compatible",
+          endpoints: { baseUrl: "http://127.0.0.1:1234/v1" },
+          inputs: [
+            { key: "baseUrl", type: "url", label: "Base URL", required: true },
+            { key: "apiKey", type: "password", label: "API Key", required: false },
+          ],
+        },
+      ],
+      definitions: [definition({ id: "lmstudio", name: "LM Studio", origin: "builtin" })],
+      configs: [],
+    });
+
+  it("无用户值时以内置 endpoints.baseUrl 作 placeholder，留空保存提交默认值", async () => {
+    const fixture = localFixture();
+    mocks.api.mockResolvedValue(fixture);
+    mocks.queryState.data = fixture;
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+
+    const url = screen.getByLabelText("t:connectionsBaseUrl") as HTMLInputElement;
+    expect(url.value).toBe("");
+    expect(url.placeholder).toBe("http://127.0.0.1:1234/v1");
+
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsSave" }));
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith("/api/me/providers/lmstudio", {
+        method: "PUT",
+        json: { inputValues: { baseUrl: "http://127.0.0.1:1234/v1", apiKey: "" } },
+      });
+    });
+  });
+
+  it("添加抽屉：本地网关不填 API key 也能保存", async () => {
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsAdd" }));
+    const drawer = screen.getByRole("dialog", { name: "t:connectionsDrawerTitle" });
+    fireEvent.change(within(drawer).getByLabelText("t:connectionsDisplayName"), {
+      target: { value: "本地网关" },
+    });
+    fireEvent.change(within(drawer).getByLabelText("t:connectionsBaseUrl"), {
+      target: { value: "http://127.0.0.1:8080/v1" },
+    });
+    fireEvent.change(within(drawer).getAllByLabelText("t:connectionsManualModel")[0]!, {
+      target: { value: "local-1" },
+    });
+    fireEvent.click(within(drawer).getByRole("button", { name: "t:connectionsSave" }));
+    await waitFor(() =>
+      expect(mocks.api).toHaveBeenCalledWith(
+        "/api/me/providers",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+  });
+});
+
+describe("连接并发可调并显示生效值（F-070）", () => {
+  const concurrencyFixture = (override: number | null) =>
+    response({
+      providers: [
+        {
+          id: "deepseek",
+          name: "DeepSeek",
+          description: "",
+          transport: "openai_compatible",
+          defaultConcurrency: 3,
+          inputs: [{ key: "apiKey", type: "password", label: "API Key" }],
+        },
+      ],
+      definitions: [definition({ id: "deepseek", name: "DeepSeek", origin: "builtin" })],
+      configs: [
+        {
+          providerId: "deepseek",
+          enabled: true,
+          setKeys: ["apiKey"],
+          inputValues: { apiKey: "•••" },
+          lastTestOk: null,
+          enabledModels: [],
+          concurrency: override,
+        },
+      ],
+    });
+
+  function open(override: number | null) {
+    const fixture = concurrencyFixture(override);
+    mocks.api.mockResolvedValue(fixture);
+    mocks.queryState.data = fixture;
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+    return screen.getByLabelText("t:connectionsConcurrency") as HTMLInputElement;
+  }
+
+  it("显示生效值与来源；改值保存发出 concurrency", async () => {
+    const input = open(null);
+    expect(input.value).toBe("");
+    expect(input.placeholder).toBe("3");
+    expect(screen.getByText(/t:connectionsConcurrencyEffective/)).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsSave" }));
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith("/api/me/providers/deepseek", {
+        method: "PUT",
+        json: { inputValues: { apiKey: "•••" }, concurrency: 5 },
+      });
+    });
+  });
+
+  it("已有个人值回显；清空保存发出 null 回到默认", async () => {
+    const input = open(4);
+    expect(input.value).toBe("4");
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsSave" }));
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith("/api/me/providers/deepseek", {
+        method: "PUT",
+        json: { inputValues: { apiKey: "•••" }, concurrency: null },
+      });
+    });
+  });
+
+  it("未改并发时保存不携带 concurrency 字段", async () => {
+    open(4);
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsSave" }));
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith("/api/me/providers/deepseek", {
+        method: "PUT",
+        json: { inputValues: { apiKey: "•••" } },
+      });
+    });
+  });
+});
+
+describe("ComfyUI 卡片的导入工作流入口（F-046）", () => {
+  const comfyFixture = () =>
+    response({
+      providers: [
+        {
+          id: "comfyui",
+          name: "ComfyUI",
+          description: "",
+          transport: "comfyui",
+          inputs: [{ key: "baseUrl", type: "url", label: "Base URL", required: true }],
+        },
+        { id: "deepseek", name: "DeepSeek", description: "", transport: "openai_compatible" },
+      ],
+      definitions: [
+        definition({
+          id: "comfyui",
+          name: "ComfyUI",
+          origin: "builtin",
+          transport: "comfyui",
+          capabilities: ["image", "video"],
+          offeredKindList: ["image", "video"],
+          modelsByKind: { image: ["wf"], video: ["wf"] },
+        }),
+        definition({ id: "deepseek", name: "DeepSeek", origin: "builtin" }),
+      ],
+      configs: [
+        {
+          providerId: "comfyui",
+          enabled: true,
+          setKeys: [],
+          inputValues: { baseUrl: "http://127.0.0.1:8188" },
+          lastTestOk: null,
+          enabledModels: [],
+        },
+        {
+          providerId: "deepseek",
+          enabled: true,
+          setKeys: [],
+          inputValues: {},
+          lastTestOk: null,
+          enabledModels: [],
+        },
+      ],
+    });
+
+  function openComfy() {
+    const fixture = comfyFixture();
+    mocks.api.mockResolvedValue(fixture);
+    mocks.queryState.data = fixture;
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getByRole("tab", { name: /t:connectionKind_image/ }));
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+  }
+
+  it("ComfyUI 展开面板有导入入口，选文件后以 name/kind/json 调用 /api/comfy-files", async () => {
+    openComfy();
+    const input = screen.getByLabelText("t:connectionsImportWorkflow") as HTMLInputElement;
+    const file = new File(['{"1":{"class_type":"X","inputs":{}}}'], "my-flow.json", {
+      type: "application/json",
+    });
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith("/api/comfy-files", {
+        method: "POST",
+        json: { name: "my-flow", kind: "image", json: '{"1":{"class_type":"X","inputs":{}}}' },
+      });
+    });
+    await screen.findByText(/t:connectionsImportWorkflowDone/);
+  });
+
+  it("导入失败（如非管理员 403）显示失败提示", async () => {
+    openComfy();
+    mocks.api.mockImplementation(async (path: string) => {
+      if (path === "/api/comfy-files") throw new Error("forbidden");
+      return comfyFixture();
+    });
+    const input = screen.getByLabelText("t:connectionsImportWorkflow") as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(["{}"], "a.json")] } });
+    await screen.findByText("t:connectionsImportWorkflowFailed");
+  });
+
+  it("非 ComfyUI 连接没有导入入口", () => {
+    const fixture = comfyFixture();
+    mocks.api.mockResolvedValue(fixture);
+    mocks.queryState.data = fixture;
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getByRole("tab", { name: /t:connectionKind_text/ }));
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+    expect(screen.queryByLabelText("t:connectionsImportWorkflow")).not.toBeInTheDocument();
   });
 });
 

@@ -1,7 +1,16 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { partitionCandidates, shouldRenderCandidateStrip } from "./mediaCandidateStripModel";
+import {
+  adoptCandidatesSequentially,
+  approveCandidateGate,
+  canManuallyApprove,
+  candidateGateLabelKey,
+  latestUnadoptedPerTarget,
+  needsAdoption,
+  partitionCandidates,
+  shouldRenderCandidateStrip,
+} from "./mediaCandidateStripModel";
 
 /**
  * 候选条的分区与渲染门（设计 docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md 分支表 6–8 行）。
@@ -111,9 +120,10 @@ describe("candidate partitioning", () => {
 
 describe("MediaCandidateStrip wiring (source tripwire)", () => {
   it("renders tiles from the visible set only", () => {
-    expect(stripSource).toContain(
-      'import { partitionCandidates, shouldRenderCandidateStrip } from "./mediaCandidateStripModel"',
-    );
+    // 两个决策函数仍从模型模块导入（导入列表随采用 / 门禁判据扩展为多行）。
+    expect(stripSource).toContain("  partitionCandidates,");
+    expect(stripSource).toContain("  shouldRenderCandidateStrip,");
+    expect(stripSource).toContain('} from "./mediaCandidateStripModel"');
     expect(stripSource).not.toContain("sorted.map");
     expect(stripSource.match(/visible\.map\(\(candidate\) => \{/g)?.length).toBe(2);
     expect(stripSource).toContain('data-testid="candidate-failure-summary"');
@@ -122,7 +132,148 @@ describe("MediaCandidateStrip wiring (source tripwire)", () => {
   it("keeps the existing selection, backfill and selected-badge affordances", () => {
     expect(stripSource).toContain("onSelect(candidate.id)");
     expect(stripSource).toContain("{t.backfillCandidate}");
-    expect(stripSource).toContain("{t.useCandidate}");
+    // 「Use」改名为「采用」：按钮文案走 candidateAdopt，并带说明 title。
+    expect(stripSource).toContain("{t.candidateAdopt}");
+    expect(stripSource).toContain("t.candidateAdoptHint");
     expect(stripSource).toContain("{t.selected}");
+  });
+});
+
+function row(
+  id: string,
+  over: Partial<{
+    state: string;
+    createdAt: number;
+    selected: boolean;
+    filePath: string | null;
+    targetKind: string;
+    targetId: string;
+    gateStatus: string;
+  }> = {},
+) {
+  return { id, state: "succeeded", createdAt: 1, filePath: `media/${id}.png`, ...over };
+}
+
+describe("adoption guidance (D-063)", () => {
+  it("asks for an adoption when there is a usable candidate and none is selected", () => {
+    expect(needsAdoption([row("a"), row("b")])).toBe(true);
+  });
+
+  it("stays quiet once one candidate is selected, or when nothing is usable yet", () => {
+    expect(needsAdoption([row("a", { selected: true }), row("b")])).toBe(false);
+    expect(needsAdoption([row("a", { state: "generating", filePath: null })])).toBe(false);
+    expect(needsAdoption([])).toBe(false);
+  });
+
+  it("a lone unadopted candidate still opens the strip (the host preview shows only the adopted one)", () => {
+    expect(
+      shouldRenderCandidateStrip({
+        visibleCount: 1,
+        failedCount: 0,
+        isAudio: false,
+        hasBackfillEntry: false,
+        hasUnadopted: true,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("batch adopt (D-063)", () => {
+  it("picks the newest usable candidate of every target that has no adopted one", () => {
+    const ids = latestUnadoptedPerTarget([
+      row("a1", { targetKind: "storyboard", targetId: "s1", createdAt: 1 }),
+      row("a2", { targetKind: "storyboard", targetId: "s1", createdAt: 5 }),
+      row("b1", { targetKind: "storyboard", targetId: "s2", createdAt: 2, selected: true }),
+      row("b2", { targetKind: "storyboard", targetId: "s2", createdAt: 9 }),
+      row("c1", { targetKind: "storyboard", targetId: "s3", createdAt: 3, state: "failed" }),
+      row("d1", { targetKind: "asset", targetId: "s1", createdAt: 4 }),
+    ]);
+    expect(ids).toEqual(["a2", "d1"]);
+  });
+
+  it("calls the existing select route one candidate at a time with confirmed:true", async () => {
+    const calls: Array<[string, unknown]> = [];
+    const request = async (
+      path: string,
+      init: { method: "POST"; json: Record<string, unknown> },
+    ) => {
+      calls.push([path, init.json]);
+      if (path.includes("/bad/")) throw new Error("visual_gate_confirmation_required");
+      return {};
+    };
+    const result = await adoptCandidatesSequentially(request, "p1", ["a", "bad", "c"]);
+    expect(calls.map(([path]) => path)).toEqual([
+      "/api/projects/p1/media-candidates/a/select",
+      "/api/projects/p1/media-candidates/bad/select",
+      "/api/projects/p1/media-candidates/c/select",
+    ]);
+    expect(calls[0]?.[1]).toMatchObject({ confirmed: true, actor: "user" });
+    expect(calls[0]?.[1]).toHaveProperty("reason");
+    expect(result.adopted).toEqual(["a", "c"]);
+    expect(result.failed.map((f) => f.id)).toEqual(["bad"]);
+  });
+});
+
+describe("manual keyframe approval (D-066)", () => {
+  it("only offers the button for an adopted storyboard image whose gate is unavailable/unchecked", () => {
+    const base = { selected: true, targetKind: "storyboard" };
+    expect(canManuallyApprove(row("a", { ...base, gateStatus: "unavailable" }))).toBe(true);
+    expect(canManuallyApprove(row("a", { ...base, gateStatus: "unchecked" }))).toBe(true);
+    expect(canManuallyApprove(row("a", { ...base, gateStatus: "pass" }))).toBe(false);
+    expect(canManuallyApprove(row("a", { ...base, gateStatus: "manual" }))).toBe(false);
+    expect(canManuallyApprove(row("a", { ...base }))).toBe(false);
+    expect(
+      canManuallyApprove(row("a", { ...base, gateStatus: "unchecked", selected: false })),
+    ).toBe(false);
+    expect(
+      canManuallyApprove(
+        row("a", { selected: true, targetKind: "asset", gateStatus: "unchecked" }),
+      ),
+    ).toBe(false);
+    expect(
+      canManuallyApprove(row("a", { ...base, gateStatus: "unchecked", state: "failed" })),
+    ).toBe(false);
+  });
+
+  it("posts approve with a reason to the gate-decision route", async () => {
+    const calls: Array<[string, Record<string, unknown>]> = [];
+    await approveCandidateGate(
+      async (path, init) => {
+        calls.push([path, init.json]);
+        return {};
+      },
+      "p1",
+      "cand_1",
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[0]).toBe("/api/projects/p1/media-candidates/cand_1/gate-decision");
+    expect(calls[0]?.[1]).toMatchObject({ decision: "approve" });
+    expect(String(calls[0]?.[1].reason).length).toBeGreaterThan(0);
+  });
+
+  it("labels the gate state as passed / manually approved / unchecked", () => {
+    expect(candidateGateLabelKey("pass")).toBe("candidateGatePass");
+    expect(candidateGateLabelKey("manual")).toBe("candidateGateManual");
+    expect(candidateGateLabelKey("unavailable")).toBe("candidateGateUnchecked");
+    expect(candidateGateLabelKey("unchecked")).toBe("candidateGateUnchecked");
+    expect(candidateGateLabelKey(undefined)).toBeNull();
+  });
+});
+
+describe("strip wiring for adoption, batch adopt and manual approval (source tripwire)", () => {
+  it("shows the adoption guidance, the batch button and the gated approve button", () => {
+    expect(stripSource).toContain("needsAdoption(");
+    expect(stripSource).toContain("t.candidateAdoptGuide");
+    expect(stripSource).toContain("latestUnadoptedPerTarget(");
+    expect(stripSource).toContain("adoptCandidatesSequentially(");
+    expect(stripSource).toContain("t.candidateAdoptAllLatest");
+    expect(stripSource).toContain("canManuallyApprove(");
+    expect(stripSource).toContain("approveCandidateGate(");
+    expect(stripSource).toContain("t.candidateApproveKeyframe");
+  });
+
+  it("D-045: the failure summary spells out the reason and offers an optional retry", () => {
+    expect(stripSource).toContain("onRetryFailed");
+    expect(stripSource).toContain("failureMessage(");
   });
 });

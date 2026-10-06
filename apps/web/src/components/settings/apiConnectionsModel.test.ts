@@ -15,10 +15,12 @@ import {
   isLastEnabledModel,
   isModelDeclared,
   isModelEnabled,
+  missingRequiredInputKeys,
   nextEnabledModels,
   parseModelLines,
   personalDefinitionUpdate,
   providerDefaultBaseUrl,
+  resolveSubmittedInputs,
   selectableCapabilities,
   withModelAdded,
   withModelRemoved,
@@ -282,6 +284,11 @@ describe("search and status filter (D-001 / D-009)", () => {
         { key: "apiKey", type: "password", required: true, fixed: false },
       ],
       inputValues: { baseUrl: "https://a.example.test/v1", apiKey: "•••" },
+      concurrencyOverride: null,
+      effectiveConcurrency: 3,
+      concurrencySource: "default",
+      defaultConcurrency: 3,
+      visionByModel: {},
     },
     {
       id: "personal_video",
@@ -312,6 +319,11 @@ describe("search and status filter (D-001 / D-009)", () => {
         { key: "apiKey", type: "password", required: true, fixed: false },
       ],
       inputValues: {},
+      concurrencyOverride: null,
+      effectiveConcurrency: 3,
+      concurrencySource: "default",
+      defaultConcurrency: 3,
+      visionByModel: {},
     },
   ];
 
@@ -469,6 +481,138 @@ describe("add-template picker data (ZCode-style catalog)", () => {
       }),
     ).toBe("https://api.real.test/v1");
     expect(providerDefaultBaseUrl({ id: "c", name: "C", description: "" })).toBe("");
+  });
+});
+
+describe("内置本地供应商的 Base URL 默认值与 key 必填判定（F-002 / F-003）", () => {
+  const inputs = [
+    { key: "baseUrl", type: "url", required: true, fixed: false },
+    { key: "apiKey", type: "password", required: false, fixed: false },
+  ];
+
+  it("本地内置卡片携带内置 endpoints.baseUrl 供表单当 placeholder", () => {
+    const data = response({
+      providers: [
+        {
+          id: "lmstudio",
+          name: "LM Studio",
+          description: "",
+          transport: "openai_compatible",
+          endpoints: { baseUrl: "http://127.0.0.1:1234/v1" },
+          inputs: [
+            { key: "baseUrl", type: "url", required: true },
+            { key: "apiKey", type: "password", required: false },
+          ],
+        },
+      ],
+      definitions: [definition({ id: "lmstudio", name: "LM Studio", origin: "builtin" })],
+    });
+    expect(buildConnectionCards(data, "text")[0]?.defaultBaseUrl).toBe("http://127.0.0.1:1234/v1");
+  });
+
+  it("baseUrl 留空时提交内置默认值，已有值不被覆盖", () => {
+    const values = { baseUrl: "  ", apiKey: "" };
+    expect(resolveSubmittedInputs(values, "http://127.0.0.1:1234/v1")).toEqual({
+      baseUrl: "http://127.0.0.1:1234/v1",
+      apiKey: "",
+    });
+    expect(
+      resolveSubmittedInputs({ baseUrl: "http://h:9/v1" }, "http://127.0.0.1:1234/v1"),
+    ).toEqual({ baseUrl: "http://h:9/v1" });
+    // 没有内置默认值时原样返回。
+    expect(resolveSubmittedInputs(values, "")).toEqual(values);
+  });
+
+  it("按输入声明的 required 判定缺项：key 声明可选就不缺", () => {
+    expect(missingRequiredInputKeys(inputs, { baseUrl: "http://x", apiKey: "" })).toEqual([]);
+    expect(missingRequiredInputKeys(inputs, { baseUrl: "", apiKey: "" })).toEqual(["baseUrl"]);
+    const required = inputs.map((input) =>
+      input.key === "apiKey" ? { ...input, required: true } : input,
+    );
+    expect(missingRequiredInputKeys(required, { baseUrl: "http://x", apiKey: " " })).toEqual([
+      "apiKey",
+    ]);
+  });
+});
+
+describe("连接并发：覆盖值与生效值（F-070）", () => {
+  const withConcurrency = (override: number | null | undefined) =>
+    buildConnectionCards(
+      response({
+        providers: [
+          {
+            id: "deepseek",
+            name: "DeepSeek",
+            description: "",
+            transport: "openai_compatible",
+            defaultConcurrency: 3,
+          },
+        ],
+        definitions: [definition({ id: "deepseek", name: "DeepSeek", origin: "builtin" })],
+        configs: [
+          {
+            providerId: "deepseek",
+            enabled: true,
+            setKeys: [],
+            inputValues: {},
+            lastTestOk: null,
+            enabledModels: [],
+            ...(override === undefined ? {} : { concurrency: override }),
+          },
+        ],
+      }),
+      "text",
+    )[0]!;
+
+  it("个人覆盖优先，来源标为 personal", () => {
+    const card = withConcurrency(5);
+    expect(card.concurrencyOverride).toBe(5);
+    expect(card.effectiveConcurrency).toBe(5);
+    expect(card.concurrencySource).toBe("personal");
+  });
+
+  it("没有覆盖时显示 provider 默认，来源标为 default", () => {
+    for (const none of [null, undefined]) {
+      const card = withConcurrency(none);
+      expect(card.concurrencyOverride).toBeNull();
+      expect(card.effectiveConcurrency).toBe(3);
+      expect(card.concurrencySource).toBe("default");
+    }
+  });
+});
+
+describe("文本模型视觉能力来源（F-071）", () => {
+  it("visionByModel 只收文本模型，取自定义里的 supportsVision，未声明保持 undefined", () => {
+    const data = response({
+      providers: [
+        {
+          id: "lmstudio",
+          name: "LM Studio",
+          description: "",
+          transport: "openai_compatible",
+          models: [
+            { kind: "text", modelName: "vl", supportsVision: true },
+            { kind: "text", modelName: "plain" },
+            { kind: "text", modelName: "no-vision", supportsVision: false },
+            { kind: "image", modelName: "img" },
+          ],
+        },
+      ],
+      definitions: [definition({ id: "lmstudio", name: "LM Studio", origin: "builtin" })],
+    });
+    const card = buildConnectionCards(data, "text")[0]!;
+    expect(card.visionByModel).toEqual({ vl: true, plain: undefined, "no-vision": false });
+    expect("img" in card.visionByModel).toBe(false);
+  });
+
+  it("declaredModels 回写不带 supportsVision，避免被个人更新的 strict schema 拒绝", () => {
+    const provider = {
+      id: "p",
+      name: "P",
+      description: "",
+      models: [{ kind: "text", modelName: "vl", supportsVision: true }],
+    };
+    expect(declaredModelsOf(provider)[0]).not.toHaveProperty("supportsVision");
   });
 });
 

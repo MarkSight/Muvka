@@ -1209,3 +1209,59 @@ describe("MiniMax H3 — studio lipsync AddGuide audio slot (2026-10-05)", () =>
     expect(submitted["8"]?.inputs).not.toHaveProperty("audio");
   });
 });
+
+describe("applyWorkflowInputs — per-submission output file names", () => {
+  // 多后端网关上同名输出会在 /view 被互相覆盖：每次提交都要给输出节点带唯一前缀（D-058）。
+  const imageGraph: ComfyGraph = {
+    "6": {
+      class_type: "CLIPTextEncode",
+      inputs: { text: "old prompt", clip: ["4", 1] },
+      _meta: { title: "CLIP Text Encode (Prompt)" },
+    },
+    "3": { class_type: "KSampler", inputs: { seed: 1, positive: ["6", 0] } },
+    "8": { class_type: "VAEDecode", inputs: { samples: ["3", 0], vae: ["4", 2] } },
+    "9": {
+      class_type: "SaveImage",
+      inputs: { images: ["8", 0], filename_prefix: "studio/image" },
+      _meta: { title: "Save Image" },
+    },
+  };
+
+  it("gives two submissions of the same image workflow different SaveImage prefixes", () => {
+    const mapping = analyzeComfyWorkflow(imageGraph);
+    const first = applyWorkflowInputs(imageGraph, mapping, { outputSuffix: "task-a1" });
+    const second = applyWorkflowInputs(imageGraph, mapping, { outputSuffix: "task-b2" });
+
+    expect(first["9"]?.inputs.filename_prefix).toBe("studio/image_task-a1");
+    expect(second["9"]?.inputs.filename_prefix).toBe("studio/image_task-b2");
+    // 只改提交副本，模板图不变。
+    expect(imageGraph["9"]?.inputs.filename_prefix).toBe("studio/image");
+  });
+
+  it("suffixes SaveVideo prefixes too", () => {
+    const mapping = analyzeComfyWorkflow(videoGraph);
+    const out = applyWorkflowInputs(videoGraph, mapping, { outputSuffix: "run42" });
+    expect(out["110"]?.inputs.filename_prefix).toBe("OUT_run42");
+    expect(videoGraph["110"]?.inputs.filename_prefix).toBe("OUT");
+  });
+
+  it("generates a distinct suffix per call when none is given", () => {
+    const mapping = analyzeComfyWorkflow(imageGraph);
+    const first = applyWorkflowInputs(imageGraph, mapping, {})["9"]?.inputs.filename_prefix;
+    const second = applyWorkflowInputs(imageGraph, mapping, {})["9"]?.inputs.filename_prefix;
+
+    expect(String(first)).toMatch(/^studio\/image_[A-Za-z0-9]{16}$/);
+    expect(first).not.toBe(second);
+  });
+
+  it("strips unsafe suffix characters and lets an empty suffix switch injection off", () => {
+    const mapping = analyzeComfyWorkflow(imageGraph);
+    expect(
+      applyWorkflowInputs(imageGraph, mapping, { outputSuffix: "../x y" })["9"]?.inputs
+        .filename_prefix,
+    ).toBe("studio/image_xy");
+    expect(
+      applyWorkflowInputs(imageGraph, mapping, { outputSuffix: "" })["9"]?.inputs.filename_prefix,
+    ).toBe("studio/image");
+  });
+});

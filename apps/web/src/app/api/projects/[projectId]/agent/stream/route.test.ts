@@ -19,9 +19,11 @@ const h = vi.hoisted(() => {
   const state: {
     saveAgentSessionError: Error | null;
     session: FakeSession | null;
+    recallFailure: { code: string; retryable: boolean } | null;
   } = {
     saveAgentSessionError: null,
     session: null,
+    recallFailure: null,
   };
   return { state };
 });
@@ -102,21 +104,35 @@ vi.mock("@/lib/server/agentReferenceInputs", () => ({
 }));
 
 vi.mock("@/lib/server/promptInjectionPolicy", () => ({
-  buildProjectAgentTurnContext: () => ({
-    ok: true,
-    value: {
-      text: "recall-context",
-      recall: {
-        tokenBudget: 1000,
-        estimatedTokens: 10,
-        truncatedCount: 0,
-        unavailableCount: 0,
-        counts: {},
-        archiveState: null,
-        entries: [],
-      },
+  buildProjectAgentTurnContext: (
+    _db: unknown,
+    _projectId: string,
+    _surface: unknown,
+    recallInput?: unknown,
+  ) => {
+    // 无 recall 入参的重载只返回项目上下文纯文本（召回失败降级时用）。
+    if (!recallInput) return "base-context";
+    if (h.state.recallFailure) {
+      return { ok: false, message: "recall failed", ...h.state.recallFailure };
+    }
+    return RECALL_OK;
+  },
+}));
+
+const RECALL_OK = vi.hoisted(() => ({
+  ok: true,
+  value: {
+    text: "recall-context",
+    recall: {
+      tokenBudget: 1000,
+      estimatedTokens: 10,
+      truncatedCount: 0,
+      unavailableCount: 0,
+      counts: {},
+      archiveState: null,
+      entries: [],
     },
-  }),
+  },
 }));
 
 vi.mock("@/lib/server/audit/auditOwner", () => ({
@@ -367,6 +383,50 @@ describe("agent stream turn settlement", () => {
     expect(agentTurnRegistry.snapshot("prj_settle", "ses_reuse")).toBeNull();
     expect(healthy.listeners.size).toBe(0);
 
+    h.state.session = null;
+  });
+
+  it("continues the turn without recall when a fresh session has no row yet (not_found)", async () => {
+    const { session } = makeSession("ses_fresh");
+    h.state.session = session;
+    h.state.recallFailure = { code: "not_found", retryable: false };
+
+    const response = await POST(
+      postRequest("prj_recall", "ses_fresh"),
+      requestContext("prj_recall"),
+    );
+    const body = await withTimeout(response.text(), "recall not_found stream");
+
+    // 仍产生助手回复：模型被调用，且带的是不含召回的项目上下文。
+    expect(session.send).toHaveBeenCalledTimes(1);
+    expect(session.send.mock.calls[0]?.[1]).toMatchObject({ context: "base-context" });
+    // 失败说明对客户端可见，并标明这一轮是降级继续。
+    expect(body).toContain('"status":"failed"');
+    expect(body).toContain('"code":"not_found"');
+    expect(body).toContain('"degraded":true');
+    expect(agentTurnRegistry.snapshot("prj_recall", "ses_fresh")).toBeNull();
+
+    h.state.recallFailure = null;
+    h.state.session = null;
+  });
+
+  it("surfaces a real error part and stops when recall fails fatally", async () => {
+    const { session } = makeSession("ses_fatal");
+    h.state.session = session;
+    h.state.recallFailure = { code: "invalid_relation", retryable: false };
+
+    const response = await POST(
+      postRequest("prj_recall", "ses_fatal"),
+      requestContext("prj_recall"),
+    );
+    const body = await withTimeout(response.text(), "recall fatal stream");
+
+    expect(session.send).not.toHaveBeenCalled();
+    expect(body).toContain('"type":"error"');
+    expect(body).toContain("invalid_relation");
+    expect(agentTurnRegistry.snapshot("prj_recall", "ses_fatal")).toBeNull();
+
+    h.state.recallFailure = null;
     h.state.session = null;
   });
 });

@@ -16,9 +16,9 @@
  * 抽帧时间戳 `[0, 3000, 5950]` 对 6 秒素材取首/中/尾，末帧留 50 ms 余量避免越界；
  * Data Root 指向 `mkdtempSync` 的临时目录，`afterAll` 恢复原环境变量与清理。
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   assets,
   comfyApiFiles,
@@ -28,6 +28,7 @@ import {
   mediaCandidates,
   projects,
   providerConfigs,
+  resolveDataPath,
   runMigrations,
   storyboardAssets,
   storyboards,
@@ -45,6 +46,12 @@ import type {
   ContinuityVisionAnalyzer,
 } from "./continuityQualityEvaluator";
 import { encodeModelRef } from "./llm";
+import {
+  CONTINUITY_SELECTION_POLICY_VERSION,
+  mediaCandidateBodyHash,
+  mediaCandidateEvidenceFingerprint,
+  readMediaCandidateSnapshotHash,
+} from "./mediaCandidates";
 
 /**
  * 三个捕获数组在模块加载前就建好（`vi.hoisted`），让 `vi.mock` 的工厂函数能直接引用；
@@ -298,7 +305,13 @@ function addContinuityTrack(
  */
 function addQualifiedFrame(
   db: ReturnType<typeof makeDb>,
-  input: { storyboardId: string; role: "first_frame" | "last_frame"; order: number },
+  input: {
+    storyboardId: string;
+    role: "first_frame" | "last_frame";
+    order: number;
+    /** 关键帧的门禁证据形态；缺省 `pass`。`stale_manual` 是指纹对不上当前字节的人工批准。 */
+    gate?: "pass" | "manual_approve" | "manual_reject" | "stale_manual";
+  },
 ) {
   const path = `https://assets.test/${input.storyboardId}.png`;
   if (input.storyboardId === "shot_1") {
@@ -339,6 +352,17 @@ function addQualifiedFrame(
     })
     .run();
   if (input.role === "first_frame") {
+    // 候选是受连续性门管理的真实文件候选：门证据绑定字节哈希 + 冻结快照，
+    // 否则选中 owner 只会把它当作无法验证的旧候选。
+    const filePath = `storage/images/${input.storyboardId}.png`;
+    const fullPath = resolveDataPath(filePath);
+    mkdirSync(dirname(fullPath), { recursive: true });
+    writeFileSync(fullPath, `keyframe bytes ${input.storyboardId}`);
+    const generationSnapshotRef = JSON.stringify({
+      snapshotId: `snap_${input.storyboardId}`,
+      canonicalHash: `canonical_${input.storyboardId}`,
+    });
+    const inputFingerprint = `fingerprint_${input.storyboardId}`;
     db.insert(mediaCandidates)
       .values({
         id: "media_candidate_first",
@@ -346,22 +370,44 @@ function addQualifiedFrame(
         targetKind: "storyboard",
         targetId: input.storyboardId,
         mediaKind: "image",
-        filePath: path,
+        filePath,
         state: "succeeded",
         selected: true,
+        generationSnapshotRef,
+        inputFingerprint,
         createdAt: 1,
         selectedAt: 1,
       })
       .run();
+    const bodyHash = mediaCandidateBodyHash({ filePath });
+    const snapshotHash = readMediaCandidateSnapshotHash({
+      generationSnapshotRef,
+      inputFingerprint,
+    }).snapshotHash;
+    if (!bodyHash || !snapshotHash) throw new Error("fixture candidate identity missing");
+    const gate = input.gate ?? "pass";
+    const manualDecision =
+      gate === "pass"
+        ? null
+        : {
+            decision: gate === "manual_reject" ? "reject" : "approve",
+            reviewerId: "usr_1",
+            reason: "reviewed by eye",
+            decidedAt: 1,
+          };
     db.insert(deliveryGateRuns)
       .values({
         id: "gate_first",
         projectId: "prj_1",
         candidateKind: "media_candidate",
         candidateId: "media_candidate_first",
-        policyVersion: "continuity-v1",
-        sourceFingerprint: "frame-body-and-snapshot",
-        status: "pass",
+        policyVersion: CONTINUITY_SELECTION_POLICY_VERSION,
+        sourceFingerprint:
+          gate === "stale_manual"
+            ? "fingerprint-of-replaced-bytes"
+            : mediaCandidateEvidenceFingerprint({ bodyHash, snapshotHash }),
+        status: gate === "pass" ? "pass" : gate === "manual_reject" ? "fail" : "manual",
+        manualDecision,
         createdAt: 1,
         updatedAt: 1,
         completedAt: 1,
@@ -575,6 +621,62 @@ describe("video worker carrier admission", () => {
     });
     expect(capture.vendor[0]?.referenceImages).toBeUndefined();
     expect(frozenSnapshot(db).mode).toBe("first_last");
+  });
+
+  it("treats an unexpired manual approval as a qualified keyframe", async () => {
+    const model = encodeModelRef("hailuo-minimax", "MiniMax-H3");
+    const db = makeDb("hailuo-minimax");
+    addContinuityTrack(db, { model });
+    addQualifiedFrame(db, {
+      storyboardId: "shot_1",
+      role: "first_frame",
+      order: 0,
+      gate: "manual_approve",
+    });
+
+    await runVideoGeneration(db, task(model));
+
+    expect(capture.vendor[0]).toMatchObject({
+      mode: "first",
+      firstFrame: "https://assets.test/shot_1.png",
+    });
+    expect(frozenSnapshot(db).mode).toBe("first");
+  });
+
+  it("does not qualify a manually rejected keyframe", async () => {
+    const model = encodeModelRef("hailuo-minimax", "MiniMax-H3");
+    const db = makeDb("hailuo-minimax");
+    addContinuityTrack(db, { model });
+    addQualifiedFrame(db, {
+      storyboardId: "shot_1",
+      role: "first_frame",
+      order: 0,
+      gate: "manual_reject",
+    });
+
+    // 没有合格关键帧时必需引用闭包装不进帧位，准入在提交前就拒绝。
+    await expect(runVideoGeneration(db, task(model))).rejects.toThrow(
+      "reference_capacity_insufficient",
+    );
+    expect(capture.vendor).toHaveLength(0);
+  });
+
+  it("does not qualify a manual approval whose fingerprint is stale", async () => {
+    const model = encodeModelRef("hailuo-minimax", "MiniMax-H3");
+    const db = makeDb("hailuo-minimax");
+    addContinuityTrack(db, { model });
+    addQualifiedFrame(db, {
+      storyboardId: "shot_1",
+      role: "first_frame",
+      order: 0,
+      gate: "stale_manual",
+    });
+
+    // 没有合格关键帧时必需引用闭包装不进帧位，准入在提交前就拒绝。
+    await expect(runVideoGeneration(db, task(model))).rejects.toThrow(
+      "reference_capacity_insufficient",
+    );
+    expect(capture.vendor).toHaveLength(0);
   });
 
   it("plans the same qualified keyframe on a frame-only profile", async () => {

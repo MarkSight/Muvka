@@ -40,6 +40,29 @@ import {
   withModelRemoved,
 } from "./apiConnectionsModel";
 
+/**
+ * 文本模型行的视觉（图像输入）能力标注，内置与个人两处模型列表共用（`ConnectionModels` 从这里引入）。
+ * 来源只有定义里的 `supportsVision`：true 显示「视觉」；显式 false 不标；没声明过（自定义网关的
+ * 手写模型、发现得到而定义里没有的模型）显示「未核实」——能力标注必须有契约证据，缺证据不得标成
+ * 已支持（docs/dev-rules/provider-and-model-connections.md §2）。不提供用户切换开关。
+ */
+export function ModelVisionBadge({ support }: { support: boolean | undefined }) {
+  const { t } = useI18n();
+  if (support === false) return null;
+  const verified = support === true;
+  return (
+    <span
+      className={`chip shrink-0 border ${
+        verified
+          ? "border-accent bg-accent-soft text-accent-fg"
+          : "border-line bg-surface text-fg-subtle"
+      }`}
+    >
+      {verified ? t.connectionsModelVision : t.connectionsModelVisionUnverified}
+    </span>
+  );
+}
+
 /** `GET /api/me/model-defaults` 的返回：按类别给出当前用户的默认绑定。 */
 interface Defaults {
   defaults: Partial<
@@ -459,8 +482,13 @@ export function PersonalConnectionModels({
                 <li key={model.modelName} className="connection-personal-row bg-panel px-4 py-3">
                   <div className="flex min-w-0 flex-wrap items-center gap-3">
                     {/* 行上只显示声明的模型 id——正是端点期望的那个字符串，不加任何后缀。 */}
-                    <span className="min-w-0 flex-1 break-words text-13 font-medium text-fg">
-                      {model.modelName}
+                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                      <span className="break-words text-13 font-medium text-fg">
+                        {model.modelName}
+                      </span>
+                      {kind === "text" && (
+                        <ModelVisionBadge support={card.visionByModel[model.modelName]} />
+                      )}
                     </span>
                     <span className="connection-model-tools flex shrink-0 items-center gap-1">
                       <button

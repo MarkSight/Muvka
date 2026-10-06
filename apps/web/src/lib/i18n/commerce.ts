@@ -61,7 +61,15 @@ export const COMMERCE_STRINGS = {
   planPrices: { en: "Monthly plans", zh: "月度套餐", ja: "月額プラン" },
   /** 套餐额度单位：积分 / 月。 */
   planCredits: { en: "credits / month", zh: "积分 / 月", ja: "クレジット / 月" },
+  /** 价格与额度均为 0 的占位套餐卡：配置保留，只在展示上标为未开放。 */
+  planUnavailable: { en: "Not available yet", zh: "未开放", ja: "未提供" },
   ledgerTitle: { en: "Credit ledger", zh: "积分账本", ja: "クレジット台帳" },
+  /** 账本一条记录都没有时的空态。 */
+  ledgerEmpty: {
+    en: "No ledger entries yet.",
+    zh: "暂无账本记录。",
+    ja: "台帳の記録はまだありません。",
+  },
   /** 凭证类型标签；与账本行的 `kind` 一一对应：预占、结算、释放、待核对、管理员调账。 */
   ledgerReserve: { en: "Reserved", zh: "预占", ja: "予約" },
   ledgerSettle: { en: "Settled", zh: "结算", ja: "精算" },

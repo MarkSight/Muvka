@@ -52,9 +52,9 @@ import {
 } from "@markartland/shared";
 import { isActiveGenerationState } from "@markartland/shared/enums";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2, MoreHorizontal } from "lucide-react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 /** 小说主表行；每个项目取其第一行（`novels.data.novels[0]`）作为当前小说。 */
 interface NovelRow {
@@ -94,7 +94,8 @@ function savedSetupInteger(value: unknown, fallback: number): number | "" {
   return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
-/** 给没有小说的新项目或可识别的旧空白草稿初次 seed；version=1 后所有空值都属于用户。 */
+/** 给没有小说的新项目或可识别的旧空白草稿初次 seed；version=1 后所有空值都属于用户。
+ * 章节数缺省时跟随项目总集数（一集一章的默认对应），无有效集数才回退常量。 */
 function initialNovelSetupDraft(
   project: NovelProjectSetupSource,
   novel: NovelRow | null,
@@ -113,7 +114,12 @@ function initialNovelSetupDraft(
     idea: novel ? (ideaNeedsLegacySeed ? project.intro : novel.idea) : project.intro,
     tone: typeof setup.tone === "string" ? setup.tone : "",
     words: savedSetupInteger(setup.chapterTargetWords, DEFAULT_NOVEL_CHAPTER_TARGET_WORDS),
-    total: savedSetupInteger(setup.targetChapters, DEFAULT_NOVEL_TARGET_CHAPTERS),
+    total: savedSetupInteger(
+      setup.targetChapters,
+      Number.isInteger(project.episodeCount) && project.episodeCount > 0
+        ? project.episodeCount
+        : DEFAULT_NOVEL_TARGET_CHAPTERS,
+    ),
   };
 }
 
@@ -355,6 +361,21 @@ export default function NovelPage() {
   // 有设定集可依才能写正文：作者新建的小说始终可写，导入的小说要先生成设定集。
   const canWrite = novel?.mode === "authored" || hasBible;
   const taskRows = tasks.data?.tasks ?? [];
+
+  // 章节查询只在列表里已有活动行时才轮询；大纲任务本身生成的是新章节，列表为空时不会触发轮询。
+  // 所以用任务查询兜底：上一轮还活动的大纲任务这一轮不再活动（成功、失败或消失）时失效章节查询。
+  const activeOutlineTaskIds = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const now = new Set<string>();
+    for (const task of tasks.data?.tasks ?? []) {
+      if (task.id && task.type === "chapter_outline_generation" && isActiveTask(task)) {
+        now.add(task.id);
+      }
+    }
+    const finished = [...activeOutlineTaskIds.current].some((id) => !now.has(id));
+    activeOutlineTaskIds.current = now;
+    if (finished) void queryClient.invalidateQueries({ queryKey: ["chapters", projectId] });
+  }, [tasks.data, queryClient, projectId]);
 
   // 拿到数据后落到最有用的 sheet；用户手动切过 tab 就不再覆盖。
   useEffect(() => {
@@ -629,8 +650,10 @@ function SetupSheet({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
-          <textarea
-            className="input h-32 whitespace-pre-wrap"
+          <AutoGrowTextarea
+            minRows={5}
+            charsPerLine={60}
+            className="text-14"
             aria-label={t.novelIdea}
             placeholder={t.novelIdea}
             value={idea}
@@ -1234,6 +1257,36 @@ function ChaptersSheet({
     selectedReadyForExtraction.length === 0 &&
     selected.some((id) => isChapterEventExtractionTaskActive(tasks, id));
 
+  // 可勾选 = 没有抽取任务在跑；表头全选只覆盖这些行。
+  const selectableIds = chapters
+    .filter(
+      (chapter) =>
+        !isActiveGenerationState(chapter.eventState) &&
+        !isChapterEventExtractionTaskActive(tasks, chapter.id),
+    )
+    .map((chapter) => chapter.id);
+  const allSelected =
+    selectableIds.length > 0 && selectableIds.every((id) => selected.includes(id));
+  // 「未提取」= 正文已写完且事件状态为 idle / failed；服务端会跳过未写完的章，这里先过滤掉免得误导。
+  const unextractedReadyIds = chapters
+    .filter(
+      (chapter) =>
+        chapter.writeState === "succeeded" &&
+        (chapter.eventState === "idle" || chapter.eventState === "failed") &&
+        !isChapterEventExtractionTaskActive(tasks, chapter.id),
+    )
+    .map((chapter) => chapter.id);
+  const submitExtraction = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    // 抽取会把该章已有事件整章替换（含用户确认或编辑过的），所以有已确认事件时先弹确认。
+    const hasConfirmedEvent = (existingEvents.data?.events ?? []).some(
+      (event) => event.confirmState === "confirmed" || event.confirmState === "edited",
+    );
+    if (hasConfirmedEvent && !(await confirm(t.regenerateConfirm))) return;
+    // 只提交还没有抽取任务在跑的章节，避免重复建任务。
+    extract.mutate(ids);
+  };
+
   // 还没有章节：写作无从下手，直接把真正的第一步（生成大纲）摆在这里，而不是给一个死胡同。
   if (chapters.length === 0) {
     const outlineState = taskButtonState({
@@ -1355,18 +1408,19 @@ function ChaptersSheet({
           type="button"
           className="btn btn-secondary ml-auto"
           disabled={extractState.disabled}
-          onClick={async () => {
-            // 抽取会把该章已有事件整章替换（含用户确认或编辑过的），所以有已确认事件时先弹确认。
-            const hasConfirmedEvent = (existingEvents.data?.events ?? []).some(
-              (event) => event.confirmState === "confirmed" || event.confirmState === "edited",
-            );
-            if (hasConfirmedEvent && !(await confirm(t.regenerateConfirm))) return;
-            // 只提交还没有抽取任务在跑的章节，避免重复建任务。
-            extract.mutate(selectedReadyForExtraction);
-          }}
+          onClick={() => void submitExtraction(selectedReadyForExtraction)}
         >
           {extractState.busy && <Loader2 size={13} className="animate-spin" />}
           {extractState.label}
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          disabled={unextractedReadyIds.length === 0 || extract.isPending}
+          onClick={() => void submitExtraction(unextractedReadyIds)}
+        >
+          {t.novelChaptersExtractAll}
+          {unextractedReadyIds.length > 0 && ` (${unextractedReadyIds.length})`}
         </button>
       </div>
 
@@ -1428,7 +1482,14 @@ function ChaptersSheet({
         <div className="panel min-w-0 overflow-x-auto">
           <div className="min-w-[660px] divide-y divide-line">
             <div className="flex items-center gap-3 bg-surface px-4 py-2 text-12 text-fg-muted">
-              <span className="w-4" aria-label={t.selectAllRows} />
+              <input
+                type="checkbox"
+                aria-label={t.selectAllRows}
+                className="w-4 shrink-0"
+                checked={allSelected}
+                disabled={selectableIds.length === 0}
+                onChange={(e) => setSelected(e.target.checked ? selectableIds : [])}
+              />
               <span className="w-10">#</span>
               <span className="min-w-0 flex-1">{t.uiChapterTitle}</span>
               <span className="w-12 text-right">{t.uiWordCount}</span>
@@ -1746,6 +1807,14 @@ function MemoryPanel({ projectId }: { projectId: string }) {
 
 // ── 事件 ─────────────────────────────────────────────────────────────────────
 
+/** 事件确认状态徽标的底色与字色，只用语义 token（Dark / Light 同时成立）。 */
+const EVENT_STATE_CLASSES: Record<EventRow["confirmState"], string> = {
+  pending: "bg-chip text-fg-subtle",
+  confirmed: "bg-status-success-soft text-status-success-fg",
+  edited: "bg-status-awaiting-soft text-status-awaiting-fg",
+  rejected: "bg-status-danger-soft text-status-danger-fg",
+};
+
 /**
  * 「事件」sheet：逐条或批量确认、驳回抽取出来的改编事件，并把已确认（含编辑过）的事件送去剧本页。
  *
@@ -1775,6 +1844,43 @@ function EventsSheet({
   // 记反选项而不是选中项，这样新抽出来的 pending 事件默认选中，不必在加载时同步 id。
   const [deselectedIds, setDeselectedIds] = useState<Set<string>>(new Set());
   const [confirmingAll, setConfirmingAll] = useState(false);
+  /** 折叠的章节分组；默认全部展开。 */
+  const [collapsedChapterIds, setCollapsedChapterIds] = useState<Set<string>>(new Set());
+  /** 溢出菜单：打开的事件 id 与按触发器位置算出的 fixed 坐标（表格外层 overflow 会裁掉绝对定位）。 */
+  const [menu, setMenu] = useState<{ eventId: string; top: number; right: number } | null>(null);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    // 只在菜单与触发器之外按下才关，菜单项自己的点击要先于关闭生效；滚动与缩放会让 fixed 坐标失效，直接关。
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as Element | null)?.closest?.("[data-event-menu]")) close();
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [menu]);
+
+  /** 按章节分组，保持事件原顺序；同章事件即使不相邻也并入同一组。 */
+  const eventGroups = (() => {
+    const groups = new Map<string, EventRow[]>();
+    for (const event of events) {
+      const list = groups.get(event.chapterId);
+      if (list) list.push(event);
+      else groups.set(event.chapterId, [event]);
+    }
+    return [...groups.entries()].map(([chapterId, list]) => ({ chapterId, events: list }));
+  })();
 
   const pendingIds = events
     .filter((event) => event.confirmState === "pending")
@@ -1809,6 +1915,7 @@ function EventsSheet({
     try {
       await Promise.all(selectedPendingIds.map((eventId) => updateEvent(eventId, "confirm")));
       setDeselectedIds(new Set());
+      setMessage(t.novelEventsConfirmedToast.replace("{count}", String(selectedPendingIds.length)));
     } catch (error) {
       setMessage(taskSubmissionErrorMessage(error, t));
     } finally {
@@ -1909,6 +2016,8 @@ function EventsSheet({
     router.push(`/p/${projectId}/script?novelEvents=confirmed`);
   }
 
+  const menuEvent = menu ? (events.find((event) => event.id === menu.eventId) ?? null) : null;
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3">
@@ -1943,9 +2052,9 @@ function EventsSheet({
           <thead className="text-fg-subtle">
             <tr>
               <th className="px-3 py-2 font-medium" aria-label={t.eventSelectAll} />
-              {/* 表头全部来自字典（`eventCore` 等），不得改成硬编码文案；列顺序要与下面的单元格一致。 */}
+              {/* 表头全部来自字典（`eventCore` 等），不得改成硬编码文案；列顺序要与下面的单元格一致。
+                  章节序号在分组标题里，这里的 `t.events` 列是章内事件序号。 */}
               {[
-                t.chapters,
                 t.events,
                 t.characters,
                 t.eventCore,
@@ -1955,6 +2064,7 @@ function EventsSheet({
                 t.emotionalIntensity,
                 t.adaptationValue,
                 t.status,
+                t.uiActions,
               ].map((h) => (
                 <th key={h} className="px-3 py-2 font-medium">
                   {h}
@@ -1963,125 +2073,186 @@ function EventsSheet({
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
-            {events.map((event) => (
-              <tr key={event.id}>
-                <td className="px-3 py-2">
-                  {/* 只有待确认的行可勾选；已确认/已驳回的行不放勾选框。 */}
-                  {event.confirmState === "pending" && (
-                    <input
-                      type="checkbox"
-                      checked={!deselectedIds.has(event.id)}
-                      onChange={() => toggleEventSelected(event.id)}
-                      aria-label={`${t.eventConfirm}: ${event.coreEvent}`}
-                    />
-                  )}
-                </td>
-                <td className="px-3 py-2">
-                  {event.chapterIndex !== undefined ? `#${event.chapterIndex + 1} ` : ""}
-                  {event.chapterTitle}
-                </td>
-                <td className="px-3 py-2 text-fg-subtle">
-                  {event.eventIndex !== undefined ? event.eventIndex + 1 : ""}
-                </td>
-                <td className="px-3 py-2">{event.characters.join(", ")}</td>
-                <td className="px-3 py-2 text-fg">
-                  {editingEventId === event.id ? (
-                    <input
-                      className="input min-w-48 px-2 py-1 text-12"
-                      value={editedCoreEvent}
-                      onChange={(inputEvent) => setEditedCoreEvent(inputEvent.target.value)}
-                    />
-                  ) : (
-                    event.coreEvent
-                  )}
-                </td>
-                <td className="px-3 py-2">{event.mainPlotRelevance}</td>
-                <td className="px-3 py-2">{event.informationDensity}</td>
-                <td className="px-3 py-2">{event.estimatedDurationSec}</td>
-                <td className="px-3 py-2">{event.emotionalIntensity}</td>
-                <td className="px-3 py-2">{event.adaptationValue}</td>
-                <td className="px-3 py-2">
-                  <div className="flex flex-wrap gap-1">
-                    {event.confirmState === "pending" && (
+            {eventGroups.map((group) => {
+              const head = group.events[0];
+              const collapsed = collapsedChapterIds.has(group.chapterId);
+              const confirmedCount = group.events.filter(
+                (item) => item.confirmState === "confirmed" || item.confirmState === "edited",
+              ).length;
+              return (
+                <Fragment key={group.chapterId}>
+                  <tr className="bg-surface">
+                    <td colSpan={11} className="px-3 py-1.5">
                       <button
                         type="button"
-                        className="btn-ghost btn-xs"
-                        disabled={pendingEventAction !== null || confirmingAll}
-                        onClick={() => void runEventAction(event.id, "confirm")}
+                        className="flex w-full items-center gap-2 text-left text-13 text-fg"
+                        aria-expanded={!collapsed}
+                        aria-label={`${collapsed ? t.expandNode : t.collapseNode} #${
+                          (head?.chapterIndex ?? 0) + 1
+                        } ${head?.chapterTitle ?? ""}`}
+                        onClick={() =>
+                          setCollapsedChapterIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(group.chapterId)) next.delete(group.chapterId);
+                            else next.add(group.chapterId);
+                            return next;
+                          })
+                        }
                       >
-                        {t.eventConfirm}
+                        {collapsed ? (
+                          <ChevronRight size={14} aria-hidden />
+                        ) : (
+                          <ChevronDown size={14} aria-hidden />
+                        )}
+                        <span className="font-medium">
+                          {head?.chapterIndex !== undefined ? `#${head.chapterIndex + 1} ` : ""}
+                          {head?.chapterTitle}
+                        </span>
+                        <span className="text-12 text-fg-subtle">
+                          {t.novelEventsGroupSummary
+                            .replace("{confirmed}", String(confirmedCount))
+                            .replace("{total}", String(group.events.length))}
+                        </span>
                       </button>
-                    )}
-                    {editingEventId === event.id ? (
-                      <>
-                        <button
-                          type="button"
-                          className="btn-ghost btn-xs"
-                          onClick={() =>
-                            void runEventAction(event.id, "edit", {
-                              coreEvent: editedCoreEvent.trim(),
-                            })
-                          }
-                          disabled={
-                            !editedCoreEvent.trim() || pendingEventAction !== null || confirmingAll
-                          }
-                        >
-                          {t.eventEditSave}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-ghost btn-xs"
-                          onClick={() => setEditingEventId(null)}
-                        >
-                          {t.cancel}
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn-ghost btn-xs"
-                        onClick={() => {
-                          setEditingEventId(event.id);
-                          setEditedCoreEvent(event.coreEvent);
-                        }}
-                      >
-                        {t.eventEdit}
-                      </button>
-                    )}
-                    {event.confirmState !== "rejected" && (
-                      <button
-                        type="button"
-                        className="btn-ghost btn-xs"
-                        disabled={pendingEventAction !== null || confirmingAll}
-                        onClick={() => void runEventAction(event.id, "reject")}
-                      >
-                        {t.eventReject}
-                      </button>
-                    )}
-                    {/* 驳回后的「恢复」实际是把状态改回 pending（服务端的 `unreject`）。 */}
-                    {event.confirmState === "rejected" && (
-                      <button
-                        type="button"
-                        className="btn-ghost btn-xs"
-                        disabled={pendingEventAction !== null || confirmingAll}
-                        onClick={() => void runEventAction(event.id, "unreject")}
-                      >
-                        {t.eventConfirm}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn-ghost btn-xs"
-                      // 没有原文区间就没法定位，直接禁用。
-                      disabled={event.sourceStart === null || event.sourceEnd === null}
-                      onClick={() => showSource(event)}
-                    >
-                      {t.sourceAnchorJump}
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
+                    </td>
+                  </tr>
+                  {!collapsed &&
+                    group.events.map((event) => {
+                      const busy = pendingEventAction !== null || confirmingAll;
+                      const stateKey = `novelEventState_${event.confirmState}` as const;
+                      return (
+                        <tr key={event.id}>
+                          <td className="px-3 py-2">
+                            {/* 只有待确认的行可勾选；已确认/已驳回的行不放勾选框。 */}
+                            {event.confirmState === "pending" && (
+                              <input
+                                type="checkbox"
+                                checked={!deselectedIds.has(event.id)}
+                                onChange={() => toggleEventSelected(event.id)}
+                                aria-label={`${t.eventConfirm}: ${event.coreEvent}`}
+                              />
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-fg-subtle">
+                            {event.eventIndex !== undefined ? event.eventIndex + 1 : ""}
+                          </td>
+                          <td className="px-3 py-2">{event.characters.join(", ")}</td>
+                          <td className="px-3 py-2 text-fg">
+                            {editingEventId === event.id ? (
+                              <input
+                                className="input min-w-48 px-2 py-1 text-12"
+                                value={editedCoreEvent}
+                                onChange={(inputEvent) =>
+                                  setEditedCoreEvent(inputEvent.target.value)
+                                }
+                              />
+                            ) : (
+                              event.coreEvent
+                            )}
+                          </td>
+                          <td className="px-3 py-2">{event.mainPlotRelevance}</td>
+                          <td className="px-3 py-2">{event.informationDensity}</td>
+                          <td className="px-3 py-2">{event.estimatedDurationSec}</td>
+                          <td className="px-3 py-2">{event.emotionalIntensity}</td>
+                          <td className="px-3 py-2">{event.adaptationValue}</td>
+                          <td className="px-3 py-2">
+                            <span
+                              className={`inline-flex rounded-full px-2 py-0.5 text-12 ${EVENT_STATE_CLASSES[event.confirmState]}`}
+                            >
+                              {t[stateKey]}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-1">
+                              {editingEventId === event.id ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn-ghost btn-xs"
+                                    onClick={() =>
+                                      void runEventAction(event.id, "edit", {
+                                        coreEvent: editedCoreEvent.trim(),
+                                      })
+                                    }
+                                    disabled={!editedCoreEvent.trim() || busy}
+                                  >
+                                    {t.eventEditSave}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-ghost btn-xs"
+                                    onClick={() => setEditingEventId(null)}
+                                  >
+                                    {t.cancel}
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  {/* 唯一的主操作随状态切换；「撤销确认」与「恢复」都走服务端 `unreject`
+                                      （回到 pending 并清空 confirmedAt），不新增事件 API。 */}
+                                  {event.confirmState === "pending" && (
+                                    <button
+                                      type="button"
+                                      className="btn-ghost btn-xs"
+                                      disabled={busy}
+                                      onClick={() => void runEventAction(event.id, "confirm")}
+                                    >
+                                      {t.eventConfirm}
+                                    </button>
+                                  )}
+                                  {(event.confirmState === "confirmed" ||
+                                    event.confirmState === "edited") && (
+                                    <button
+                                      type="button"
+                                      className="btn-ghost btn-xs"
+                                      disabled={busy}
+                                      onClick={() => void runEventAction(event.id, "unreject")}
+                                    >
+                                      {t.novelEventUnconfirm}
+                                    </button>
+                                  )}
+                                  {event.confirmState === "rejected" && (
+                                    <button
+                                      type="button"
+                                      className="btn-ghost btn-xs"
+                                      disabled={busy}
+                                      onClick={() => void runEventAction(event.id, "unreject")}
+                                    >
+                                      {t.novelEventRestore}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="btn-ghost btn-xs"
+                                    aria-label={t.novelEventsMoreActions}
+                                    aria-haspopup="menu"
+                                    aria-expanded={menu?.eventId === event.id}
+                                    data-event-menu
+                                    onClick={(clickEvent) => {
+                                      if (menu?.eventId === event.id) {
+                                        setMenu(null);
+                                        return;
+                                      }
+                                      const rect = clickEvent.currentTarget.getBoundingClientRect();
+                                      setMenu({
+                                        eventId: event.id,
+                                        top: rect.bottom + 4,
+                                        right: window.innerWidth - rect.right,
+                                      });
+                                    }}
+                                  >
+                                    <MoreHorizontal size={14} aria-hidden />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </Fragment>
+              );
+            })}
             {events.length === 0 && (
               <tr>
                 {/* 表头 10 列 + 勾选列 = 11。 */}
@@ -2093,6 +2264,54 @@ function EventsSheet({
           </tbody>
         </table>
       </div>
+      {menuEvent && menu && (
+        <div
+          role="menu"
+          data-event-menu
+          className="popover z-menu fixed flex min-w-40 flex-col"
+          style={{ top: menu.top, right: menu.right }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="btn-ghost btn-xs justify-start"
+            onClick={() => {
+              setMenu(null);
+              setEditingEventId(menuEvent.id);
+              setEditedCoreEvent(menuEvent.coreEvent);
+            }}
+          >
+            {t.eventEdit}
+          </button>
+          {menuEvent.confirmState !== "rejected" && (
+            <button
+              type="button"
+              role="menuitem"
+              className="btn-ghost btn-xs justify-start"
+              disabled={pendingEventAction !== null || confirmingAll}
+              onClick={() => {
+                setMenu(null);
+                void runEventAction(menuEvent.id, "reject");
+              }}
+            >
+              {t.eventReject}
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            className="btn-ghost btn-xs justify-start"
+            // 没有原文区间就没法定位，直接禁用。
+            disabled={menuEvent.sourceStart === null || menuEvent.sourceEnd === null}
+            onClick={() => {
+              setMenu(null);
+              showSource(menuEvent);
+            }}
+          >
+            {t.sourceAnchorJump}
+          </button>
+        </div>
+      )}
       {dialog}
     </div>
   );

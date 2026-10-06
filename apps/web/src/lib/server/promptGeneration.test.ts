@@ -220,7 +220,7 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
     ).toThrowError(PromptGenerationError);
   });
 
-  it("regression: 资产和衍生资产提示词拒绝保存旧画幅指令（2026-06-23）", async () => {
+  it("regression: 资产和衍生资产提示词剥离旧画幅指令，剥离后无内容才拒绝（2026-06-23）", async () => {
     const db = makeDb();
     db.insert(assets)
       .values({
@@ -250,14 +250,30 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
       target: { kind: "asset", id: "ast_1" },
       mode: "generate",
     });
-    // 违约输出会触发一次修复轮（20260701），两次都违约才允许整任务失败。
+    // 旧画幅片段会被剥离，其余内容保留（不再整条拒绝）。
     llmCall.mockResolvedValue({
       text: "character design sheet, aspect ratio 4:1, front side back views, no text",
       toolCalls: [],
       usage: { promptTokens: 1, completionTokens: 1 },
     });
+    await runObjectPromptGeneration(db, assetTask.task, async () => undefined);
+    const savedAssetPrompt = db.select().from(assets).where(eq(assets.id, "ast_1")).get()?.prompt;
+    expect(savedAssetPrompt).toContain("front side back views");
+    expect(savedAssetPrompt).not.toMatch(/(?<![\d.])4:1/);
+    expect(llmCall).toHaveBeenCalledTimes(1);
+    // 全是画幅指令、剥离后没有任何有效内容时仍拒绝（两次都违约才允许整任务失败）。
+    db.update(assets).set({ prompt: "" }).where(eq(assets.id, "ast_1")).run();
+    llmCall.mockResolvedValue({
+      text: "aspect ratio 4:1",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+    const rejectedTask = enqueueObjectPromptGeneration(db, center, "prj_1", {
+      target: { kind: "asset", id: "ast_1" },
+      mode: "generate",
+    });
     await expect(
-      runObjectPromptGeneration(db, assetTask.task, async () => undefined),
+      runObjectPromptGeneration(db, rejectedTask.task, async () => undefined),
     ).rejects.toMatchObject({ code: "prompt_invalid_asset_aspect" });
     expect(db.select().from(assets).where(eq(assets.id, "ast_1")).get()?.prompt).toBe("");
 
@@ -270,12 +286,14 @@ describe("regression: 单对象提示词统一入口与依赖闭包（2026-06-22
       toolCalls: [],
       usage: { promptTokens: 1, completionTokens: 1 },
     });
-    await expect(
-      runObjectPromptGeneration(db, derivedTask.task, async () => undefined),
-    ).rejects.toMatchObject({ code: "prompt_invalid_asset_aspect" });
-    expect(db.select().from(derivedAssets).where(eq(derivedAssets.id, "drv_1")).get()?.prompt).toBe(
-      "",
-    );
+    await runObjectPromptGeneration(db, derivedTask.task, async () => undefined);
+    const savedDerivedPrompt = db
+      .select()
+      .from(derivedAssets)
+      .where(eq(derivedAssets.id, "drv_1"))
+      .get()?.prompt;
+    expect(savedDerivedPrompt).toContain("yellow rain coat");
+    expect(savedDerivedPrompt).not.toContain("1:1");
   });
 
   it("分镜闭包吸收当前剧情事实、父剧本、同场连续性、工作区、风格和全部有序引用", () => {
@@ -757,9 +775,9 @@ describe("regression: 提示词生成与媒体生成原子化 authorObjectPrompt
         updatedAt: 1,
       })
       .run();
-    // 两次调用都返回违规画幅指令，触发一次修复轮后仍失败。
+    // 两次调用都只返回画幅指令（剥离后无有效内容），触发一次修复轮后仍失败。
     llmCall.mockResolvedValue({
-      text: "character design sheet, aspect ratio 4:1, front side back views, no text",
+      text: "aspect ratio 4:1",
       toolCalls: [],
       usage: { promptTokens: 1, completionTokens: 1 },
     });

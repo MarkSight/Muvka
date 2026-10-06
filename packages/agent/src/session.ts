@@ -103,6 +103,11 @@ export interface SessionOptions {
   llmTimeoutMs?: number;
   /** 流式请求多久没有新输出就算卡住，单位 ms。 */
   llmIdleTimeoutMs?: number;
+  /**
+   * 一个回合内所有 agent_turn 调用的输入 + 输出 token 合计上限，超出即停止。
+   * 缺省取 `DEFAULT_LLM_POLICIES.agent_turn` 的单轮输出上限 × 调用次数上限：只兜住失控，不提前收尾。
+   */
+  maxTotalTokens?: number;
   /** 可配置的预发送守卫，能改写或阻断路由不合规的调用。 */
   flowGuard?: FlowGuardHook;
   onEvent?: (event: SessionEvent) => void;
@@ -274,6 +279,7 @@ export class AgentSession {
   private readonly maxToolRounds: number;
   private readonly llmTimeoutMs: number;
   private readonly llmIdleTimeoutMs: number;
+  private readonly maxTotalTokens: number;
   private readonly approval?: ToolContext["approval"];
   /** 当前回合 id；不在回合中时为 null。审批续跑与工具调用都带上它做归属校验。 */
   private currentTurnId: string | null = null;
@@ -312,6 +318,8 @@ export class AgentSession {
   private turnAuthenticatedActorId?: string;
   /** 本回合的调用次数与 token 预算计数，每轮重置。 */
   private turnBudget?: LlmExecutionBudget;
+  /** 本回合 agent_turn 调用累计的输入 + 输出 token；`LlmExecutionBudget` 只记输出，输入侧在这里补。 */
+  private turnTotalTokens = 0;
   /** 本回合已激活的技能名，用于注入去重与多技能提醒。 */
   private turnInvokedSkills = new Set<string>();
   /** 本回合已被 flow guard 改写过的规则 id，随判定上下文传回守卫（守卫当前不读它，见 `flowGuard.ts`）。 */
@@ -352,6 +360,10 @@ export class AgentSession {
     // 空闲窗口。上限留得宽，只为兜住病态调用（例如一条流永远在吐增量）。
     this.llmTimeoutMs = opts.llmTimeoutMs ?? 1_800_000;
     this.llmIdleTimeoutMs = opts.llmIdleTimeoutMs ?? DEFAULT_LLM_IDLE_TIMEOUT_MS;
+    const turnPolicy = DEFAULT_LLM_POLICIES.agent_turn;
+    this.maxTotalTokens =
+      opts.maxTotalTokens ??
+      turnPolicy.maxTotalOutputTokens * Math.max(turnPolicy.maxCalls, this.maxToolRounds + 2);
     this.flowGuard = opts.flowGuard;
     this.scenarioModel = opts.scenarioModel;
     this.onEvent = opts.onEvent;
@@ -533,6 +545,7 @@ export class AgentSession {
       // 状态读缓存只在回合内有效：回合外的写入拿不到通知，跨回合复用会给出过期结论。
       this.stateReadCache.clear();
       this.turnBudget = { calls: 0, repairCalls: 0, outputTokens: 0 };
+      this.turnTotalTokens = 0;
       this.turnContext = resumeAfterApproval
         ? pendingApproval?.context
           ? { role: "user", content: pendingApproval.context, systemInjected: true }
@@ -591,6 +604,8 @@ export class AgentSession {
         let continuationUsed = false;
         // 连续两轮的工具调用指纹：调用名、参数、结果全都一致即判为原地打转。
         let lastToolRoundFingerprint = "";
+        /** 连续「无成功写入、无新文本」的工具轮数。 */
+        let noProgressRounds = 0;
         let prevToolRoundFingerprint = "";
         /** 本回合成功执行过的工具名，用于判断技能要求的必需工具是否已满足。 */
         const successfulToolsThisTurn = new Set<string>(pendingApproval?.successfulTools ?? []);
@@ -608,12 +623,46 @@ export class AgentSession {
           lastValidLength = this.messages.length;
           return confirmation;
         }
+        /** 本回合是否已为空闲超时重试过（`retryDecision("timeout").maxRetries` 为 1）。 */
+        let idleRetryUsed = false;
+        /**
+         * 主回合的 LLM 调用：流空闲中止（`timeout` 码）在尚无任何状态写入时原步骤重试一次。
+         * 已写入过项目状态就不重试：重试会让模型在已变化的状态上重放同一步，留给用户判断更稳。
+         */
+        const callTurnLlm = async (forceNoTools: boolean) => {
+          for (;;) {
+            activeAssistantText = "";
+            try {
+              return await this.callLlm(
+                true,
+                opts.signal,
+                (text) => {
+                  activeAssistantText += text;
+                },
+                forceNoTools,
+              );
+            } catch (err) {
+              const decision =
+                err instanceof LlmExecutionError && err.code === "timeout" ? err.retry : null;
+              const wroteState = STATE_WRITE_TOOLS.some((name) =>
+                successfulToolsThisTurn.has(name),
+              );
+              if (
+                !decision?.retry ||
+                decision.nextAction !== "retry_same_step" ||
+                idleRetryUsed ||
+                wroteState ||
+                opts.signal?.aborted
+              ) {
+                throw err;
+              }
+              idleRetryUsed = true;
+            }
+          }
+        };
         for (let round = 0; round < this.maxToolRounds; round++) {
           throwIfAborted(opts.signal);
-          activeAssistantText = "";
-          const response = await this.callLlm(true, opts.signal, (text) => {
-            activeAssistantText += text;
-          });
+          const response = await callTurnLlm(false);
           activeAssistantText = "";
 
           if (response.toolCalls.length === 0) {
@@ -800,6 +849,32 @@ export class AgentSession {
           prevToolRoundFingerprint = lastToolRoundFingerprint;
           lastToolRoundFingerprint = toolRoundFingerprint;
 
+          // 无进展停止：参数各不相同的纯读取轮绕得过上面的指纹检测，这里按「有没有产出」再兜一道。
+          // 产出 = 本轮有新文本，或有非只读工具成功执行。
+          const madeProgress =
+            response.text.trim().length > 0 ||
+            roundResults.some(
+              ({ call, result }) => !isToolResultError(result) && !READ_ONLY_TOOLS.has(call.name),
+            );
+          noProgressRounds = madeProgress ? 0 : noProgressRounds + 1;
+          if (noProgressRounds >= MAX_NO_PROGRESS_ROUNDS) {
+            const stalledMissingRequired = requiredCompletionTools(this.currentTurnScope).filter(
+              (toolName) => !successfulToolsThisTurn.has(toolName),
+            );
+            const reason = `Agent made no progress for ${noProgressRounds} consecutive tool rounds (no successful write and no new text).`;
+            if (stalledMissingRequired.length > 0) {
+              throw new LlmExecutionError("stalled", reason);
+            }
+            // 与重复调用停滞同一处理：不回滚已做出的东西，注入原因后跳出去走无工具收尾。
+            this.messages.push({
+              role: "user",
+              content: `[SYSTEM] ${reason} Stop calling tools and tell the user what was done and what is blocking you.`,
+              systemInjected: true,
+            });
+            lastValidLength = this.messages.length;
+            break;
+          }
+
           // 延后的技能注入在工具结果之后 flush，保证消息顺序是
           // assistant(toolCalls) → tool(结果) → assistant(文本)。
           this.flushPendingInjections();
@@ -851,15 +926,7 @@ export class AgentSession {
         // 否则轮数上限只是一道通用护栏，不该让整轮失败并回滚 Agent 做过的所有事。
         // 这里补一次不带工具的调用，让模型基于已有进展给一段收尾回答。
         throwIfAborted(opts.signal);
-        activeAssistantText = "";
-        const finalResponse = await this.callLlm(
-          true,
-          opts.signal,
-          (text) => {
-            activeAssistantText += text;
-          },
-          true,
-        );
+        const finalResponse = await callTurnLlm(true);
         activeAssistantText = "";
         this.messages.push({
           role: "assistant",
@@ -1151,6 +1218,13 @@ export class AgentSession {
           throw new LlmExecutionError(
             "budget_exhausted",
             `Agent turn output budget exceeded: ${this.turnBudget.outputTokens}/${policy.maxTotalOutputTokens} tokens.`,
+          );
+        }
+        this.turnTotalTokens += response.usage.promptTokens + response.usage.completionTokens;
+        if (this.turnTotalTokens > this.maxTotalTokens) {
+          throw new LlmExecutionError(
+            "budget_exhausted",
+            `Agent turn total token budget exceeded: ${this.turnTotalTokens}/${this.maxTotalTokens} tokens (input + output).`,
           );
         }
       }
@@ -1823,6 +1897,20 @@ function throwIfAborted(signal?: AbortSignal): void {
   }
 }
 
+/** 连续多少个无产出的工具轮后停止。 */
+const MAX_NO_PROGRESS_ROUNDS = 3;
+
+/** 只读取、不产生产出的核心工具；其成功调用不算「进展」。 */
+const READ_ONLY_TOOLS = new Set([
+  "read_project_state",
+  "search_creative_memory",
+  "search_agent_archive",
+  "read_agent_archive_chunk",
+]);
+
+/** 写入项目状态的核心工具；本回合其中任何一个成功过，空闲超时就不再自动重试。 */
+const STATE_WRITE_TOOLS = ["write_project_state", "write_storyboard_rows"];
+
 /** 流式请求多久没有新输出即判卡住，单位 ms；`llmIdleTimeoutMs` 的默认值。 */
 const DEFAULT_LLM_IDLE_TIMEOUT_MS = 30_000;
 
@@ -1833,6 +1921,8 @@ const DEFAULT_LLM_IDLE_TIMEOUT_MS = 30_000;
  * 非流式 provider 卡死）。正常情况下真正触发的是空闲窗口：每收到一个流式增量就调一次 `kick()`，
  * 只要新输出间隔不超过 `idleTimeoutMs`，能触发的只有硬上限。从不用流式（不调 `kick()`）的调用方
  * 就只依赖硬上限，行为与固定超时一致。
+ *
+ * 空闲中止抛 `LlmExecutionError("timeout")`；硬上限仍是普通 `Error`（病态调用，不值得重试）。
  *
  * 上游信号已中止时立刻按上游原因中止；否则挂上监听，上游中止即同步中止。`dispose()` 必须调用，
  * 否则定时器与监听会一直挂着。
@@ -1884,7 +1974,13 @@ function createTurnTimeout(
       if (settled) return;
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
-        abort(new Error(`LLM stream idle for ${idleTimeoutMs}ms with no output activity`));
+        // 带 `timeout` 码，让会话按 `retryDecision("timeout")` 在原步骤重试，而不是解析 message。
+        abort(
+          new LlmExecutionError(
+            "timeout",
+            `LLM stream idle for ${idleTimeoutMs}ms with no output activity`,
+          ),
+        );
       }, idleTimeoutMs);
     },
     dispose() {

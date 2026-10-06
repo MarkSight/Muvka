@@ -10,7 +10,10 @@
  * `ConfirmDialog`（走组件内 `useConfirm`，不用浏览器原生确认框）。
  * 状态集合：列表 loading、列表空（含 Agent 正在写的「incoming」流卡片）、详情 loading、详情错误（不额外
  * 渲染）、保存中（编辑器禁用）、删除中。空列表且有 incoming 流时不显示空态，先让流内容占位。
- * 响应式：单列纵向堆叠，行内元素 `truncate`；无专有断点。动画：仅加载面板与按钮的既有动画。
+ * 刷新与进度：任务查询（`tasksQueryKey`）里分集剧本任务离开活动态时失效 episodes 查询（新集在列表里还没
+ * 有行，列表自己的轮询不会触发）；生成中显示已用时与「取消」（`tasks/{id}/cancel`）；已有集数达到项目总集数
+ * （项目摘要的 `episodeCount`）时禁用「生成下一集」并提示。
+ * 响应式：窄屏单列纵向堆叠，`lg` 起选中某集后列表在左、编辑器在右（不必滚过整张列表）；行内元素 `truncate`。动画：仅加载面板与按钮的既有动画。
  * 不变量：写回带 `expectedVersion`（选中的版本号），并发改动会被服务端拒绝而不是覆盖；删除必须先过确认。
  * 被 `EpisodeScriptsPanel.test.ts`、`progressiveLoading.test.ts`、`EmptyState.test.tsx` 按源码文本扫描：
  * 不得出现浏览器原生确认框调用，必须保留 `episodes.isLoading`、`selected.isLoading` 与 `EmptyState`。
@@ -30,11 +33,21 @@ import {
   useGenerationStreamsByPrefix,
 } from "@/lib/client/generationStream";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
+import { projectSummariesQueryOptions } from "@/lib/client/projects";
+import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
+import { type TaskRow, tasksQueryKey } from "@/lib/client/taskQueueStore";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { episodeEditorKey } from "./EpisodeScriptsPanel.logic";
+import { useEffect, useRef, useState } from "react";
+import {
+  activeEpisodeScriptTask,
+  diffEpisodeScriptTasks,
+  episodeEditorKey,
+  formatElapsed,
+  isEpisodeLimitReached,
+} from "./EpisodeScriptsPanel.logic";
 
 /** 列表行所需的剧集字段（不含正文，正文按需单独拉）。 */
 export interface EpisodeSummary {
@@ -89,6 +102,51 @@ export function EpisodeScriptsPanel({
     queryFn: () =>
       api<{ episode: EpisodeFull }>(`/api/projects/${projectId}/episodes/${selectedId}`),
     enabled: !!selectedId,
+  });
+
+  // 任务查询：与生成按钮共用同一个 key，轮询策略也相同（有活动任务才 1.5s 一次）；这里只读行。
+  const tasks = useQuery({
+    queryKey: tasksQueryKey(projectId),
+    queryFn: () => api<{ tasks: TaskRow[] }>(`/api/projects/${projectId}/tasks`),
+    refetchInterval: (query) =>
+      (query.state.data?.tasks ?? []).some(
+        (task) => task.state === "pending" || task.state === "running",
+      )
+        ? 1500
+        : false,
+  });
+  const projects = useQuery(projectSummariesQueryOptions());
+  const totalEpisodes = projects.data?.projects.find((p) => p.id === projectId)?.episodeCount;
+  const activeTask = activeEpisodeScriptTask(tasks.data?.tasks ?? []);
+
+  // 分集剧本任务离开活动态（成功、失败、取消）时失效剧集列表：列表只在含活动行时轮询，新集还没有行。
+  const activeTaskIds = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const diff = diffEpisodeScriptTasks(activeTaskIds.current, tasks.data?.tasks ?? []);
+    activeTaskIds.current = diff.activeIds;
+    if (diff.finished) {
+      void queryClient.invalidateQueries({ queryKey: ["episodes", projectId] });
+    }
+  }, [tasks.data, queryClient, projectId]);
+
+  // 已用时每秒重算一次；只在有活动任务时起定时器。
+  const [now, setNow] = useState(() => Date.now());
+  const activeTaskId = activeTask?.id ?? null;
+  useEffect(() => {
+    if (!activeTaskId) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [activeTaskId]);
+
+  const cancelTask = useMutation({
+    mutationFn: (taskId: string) =>
+      api(`/api/projects/${projectId}/tasks/${taskId}/cancel`, { method: "POST" }),
+    onSuccess: () => invalidateTasksQuery(queryClient, projectId),
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : t.episodeScriptsCancelFailed;
+      useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "episode-cancel" });
+    },
   });
 
   const invalidate = () => {
@@ -182,19 +240,32 @@ export function EpisodeScriptsPanel({
     (s) => isStreaming(s) && !rows.some((ep) => s.key === `episode_script:${ep.id}`),
   );
 
+  const limitReached = isEpisodeLimitReached(rows.length, totalEpisodes);
+  const elapsedFrom = activeTask?.startTime ?? activeTask?.createdAt ?? now;
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <h2 className="text-14 font-medium text-fg-heading">{t.episodeScripts}</h2>
         <div className="flex items-start gap-2">
           {/* Agent 正在写新集时先收起派发入口，避免同一时间再派一集。 */}
-          {incoming.length === 0 && (
-            <CreativeDocumentGenerateButton
-              projectId={projectId}
-              target="episode_script"
-              label={t.generateNextEpisode}
-            />
-          )}
+          {incoming.length === 0 &&
+            (limitReached ? (
+              <div className="flex flex-col items-start gap-1">
+                <button type="button" className="btn btn-secondary" disabled>
+                  {t.generateNextEpisode}
+                </button>
+                <p className="max-w-xs text-12 text-fg-subtle">
+                  {interpolateMessage(t.episodeScriptsLimitReached, { count: totalEpisodes ?? 0 })}
+                </p>
+              </div>
+            ) : (
+              <CreativeDocumentGenerateButton
+                projectId={projectId}
+                target="episode_script"
+                label={t.generateNextEpisode}
+              />
+            ))}
           <button
             type="button"
             className="btn-ghost"
@@ -206,80 +277,101 @@ export function EpisodeScriptsPanel({
         </div>
       </div>
 
+      {activeTask && (
+        <div className="flex items-center gap-3 text-12 text-fg-muted">
+          <span className="tabular-nums">
+            {interpolateMessage(t.episodeScriptsElapsed, {
+              time: formatElapsed(now - elapsedFrom),
+            })}
+          </span>
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={cancelTask.isPending}
+            onClick={() => cancelTask.mutate(activeTask.id)}
+          >
+            {t.cancel}
+          </button>
+        </div>
+      )}
+
       {incoming.map((s) => (
         <div key={s.key} className="panel result-surface p-3">
           <StreamingTextView text={s.text} className="text-14" plain />
         </div>
       ))}
 
-      {episodes.isLoading ? (
-        <LoadingPanel label={t.loading} className="min-h-32" />
-      ) : rows.length === 0 && incoming.length === 0 ? (
-        <EmptyState
-          spec={{
-            variant: "action",
-            iconKey: "action",
-            titleKey: "workflowGuideEmptyActionTitle",
-            bodyKey: "noEpisodes",
-            primaryCta: { labelKey: "newEpisode", onClick: () => create.mutate() },
-          }}
-        />
-      ) : (
-        <div className="panel divide-y divide-line">
-          {rows.map((ep) => (
-            <button
-              type="button"
-              key={ep.id}
-              className={`flex w-full items-center gap-3 px-3 py-2 text-left text-13 hover:bg-hover ${
-                selectedId === ep.id ? "bg-chip" : ""
-              }`}
-              onClick={() => {
-                // 点已选中的行取消选中；同时把选中变化告诉宿主页面。
-                onFocusEpisode?.(ep.id);
-                setSelectedId(selectedId === ep.id ? null : ep.id);
-              }}
-            >
-              <span className="chip bg-chip text-fg-muted">EP{ep.episode}</span>
-              <span className="flex-1 truncate text-fg">{ep.name || t.empty}</span>
-              <span className="text-12 text-fg-subtle">v{ep.version}</span>
-              <span className="text-12 text-fg-subtle">
-                {new Date(ep.updatedAt).toLocaleString()}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {selectedId &&
-        (selected.isLoading ? (
-          <LoadingPanel label={t.loading} className="min-h-[50vh]" />
+      <div className={selectedId ? "grid gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : ""}>
+        {episodes.isLoading ? (
+          <LoadingPanel label={t.loading} className="min-h-32" />
+        ) : rows.length === 0 && incoming.length === 0 ? (
+          <EmptyState
+            spec={{
+              variant: "action",
+              iconKey: "action",
+              titleKey: "workflowGuideEmptyActionTitle",
+              bodyKey: "noEpisodes",
+              primaryCta: { labelKey: "newEpisode", onClick: () => create.mutate() },
+            }}
+          />
         ) : (
-          episode && (
-            <MarkdownEditor
-              // key 随版本变化重建编辑器（草稿随后端版本走），见 `episodeEditorKey`。
-              key={episodeEditorKey(episode)}
-              content={episode.content}
-              title={episode.name}
-              titlePlaceholder={t.episodeTitle}
-              saving={save.isPending}
-              onSave={({ content, title }) =>
-                save.mutateAsync({ name: title ?? episode.name, content })
-              }
-              heightClass="min-h-[50vh]"
-              streaming={stream ? { text: stream.text, active: isStreaming(stream) } : undefined}
-              toolbar={
-                <button
-                  type="button"
-                  className="btn-ghost text-status-danger-fg"
-                  disabled={remove.isPending}
-                  onClick={removeSelectedEpisode}
-                >
-                  {t.delete}
-                </button>
-              }
-            />
-          )
-        ))}
+          <div className="panel divide-y divide-line self-start">
+            {rows.map((ep) => (
+              <button
+                type="button"
+                key={ep.id}
+                className={`flex w-full items-center gap-3 px-3 py-2 text-left text-13 hover:bg-hover ${
+                  selectedId === ep.id ? "bg-chip" : ""
+                }`}
+                onClick={() => {
+                  // 点已选中的行取消选中；同时把选中变化告诉宿主页面。
+                  onFocusEpisode?.(ep.id);
+                  setSelectedId(selectedId === ep.id ? null : ep.id);
+                }}
+              >
+                <span className="chip w-12 shrink-0 justify-center bg-chip tabular-nums text-fg-muted">
+                  EP{ep.episode}
+                </span>
+                <span className="flex-1 truncate text-fg">{ep.name || t.empty}</span>
+                <span className="text-12 text-fg-subtle">v{ep.version}</span>
+                <span className="text-12 text-fg-subtle">
+                  {new Date(ep.updatedAt).toLocaleString()}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        {selectedId &&
+          (selected.isLoading ? (
+            <LoadingPanel label={t.loading} className="min-h-[50vh]" />
+          ) : (
+            episode && (
+              <MarkdownEditor
+                // key 随版本变化重建编辑器（草稿随后端版本走），见 `episodeEditorKey`。
+                key={episodeEditorKey(episode)}
+                content={episode.content}
+                title={episode.name}
+                titlePlaceholder={t.episodeTitle}
+                saving={save.isPending}
+                onSave={({ content, title }) =>
+                  save.mutateAsync({ name: title ?? episode.name, content })
+                }
+                heightClass="min-h-[50vh]"
+                streaming={stream ? { text: stream.text, active: isStreaming(stream) } : undefined}
+                toolbar={
+                  <button
+                    type="button"
+                    className="btn-ghost text-status-danger-fg"
+                    disabled={remove.isPending}
+                    onClick={removeSelectedEpisode}
+                  >
+                    {t.delete}
+                  </button>
+                }
+              />
+            )
+          ))}
+      </div>
       {dialog}
     </div>
   );

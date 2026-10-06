@@ -19,7 +19,11 @@
 
 import { api } from "@/lib/api";
 import { activitySnapshot, isActivityBusy, subscribeActivity } from "@/lib/client/activity";
-import { busyKindsFromTasks, connectionEntries } from "@/lib/client/connectionIndicators";
+import {
+  busyKindsFromTasks,
+  connectionEntries,
+  connectionStatusDescription,
+} from "@/lib/client/connectionIndicators";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import { useI18n } from "@/lib/i18n/provider";
@@ -104,17 +108,16 @@ export function ConnectionStatusLight({ projectId, className }: ConnectionStatus
               : conn?.state === "unknown"
                 ? "bg-status-warning"
                 : "bg-fg-subtle";
-        const title = conn
-          ? `${label}: ${conn.providerName} — ${
-              conn.state === "connected"
-                ? t.connected
-                : conn.state === "disconnected"
-                  ? t.disconnected
-                  : "?"
-            }`
-          : `${label}: ${t.notConfigured}`;
+        // 说明文案映射归 connectionIndicators；title 与 aria-label 用同一句，读屏也能听到状态含义。
+        const title = connectionStatusDescription(t, label, conn, busy);
         return (
-          <span key={key} className="flex items-center gap-1" title={title}>
+          <span
+            key={key}
+            className="flex items-center gap-1"
+            title={title}
+            aria-label={title}
+            role="img"
+          >
             <ConnectionDot busy={busy} color={color} />
             <span
               className="whitespace-nowrap text-10 text-fg-muted truncate max-w-[100px]"

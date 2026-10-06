@@ -17,6 +17,7 @@ import type { ContinuityStalenessStatus } from "@/lib/server/continuityStaleness
 import type {
   VisualContinuityCarrierKind,
   VisualContinuityGateStatus,
+  VisualContinuityItemView,
   VisualContinuitySelection,
 } from "@/lib/server/visualContinuityView";
 
@@ -98,6 +99,27 @@ export const VISUAL_CONTINUITY_LABELS = {
   legacyNote: label("visualContinuityLegacyNote", "unverifiable_legacy"),
   noCandidates: label("visualContinuityNoCandidates", "no_candidate"),
   failedAction: label("visualContinuityActionFailed", "action_failed"),
+  summaryReady: label("visualContinuitySummaryReady", "verified"),
+  summaryPending: label("visualContinuitySummaryPending", "pending_evidence"),
+  summaryAdopt: label("visualContinuitySummaryAdopt", "pending_adoption"),
+  summaryAwaitingGate: label("visualContinuitySummaryAwaitingGate", "visual_gate_unavailable"),
+  summaryBlocked: label("visualContinuitySummaryBlocked", "blocked"),
+  summaryLegacy: label("visualContinuitySummaryLegacy", "unverifiable_legacy"),
+  summaryStale: label("visualContinuitySummaryStale", "stale"),
+  summaryFailed: label("visualContinuitySummaryFailed", "candidate_visual_mismatch"),
+  summaryUnavailable: label("visualContinuitySummaryUnavailable", "closure_unavailable"),
+  nextPending: label("visualContinuityNextPending", "generate_then_select"),
+  nextAdopt: label("visualContinuityNextAdopt", "select_candidate"),
+  nextAwaitingGate: label("visualContinuityNextAwaitingGate", "review_then_select"),
+  nextBlocked: label("visualContinuityNextBlocked", "see_advanced"),
+  nextLegacy: label("visualContinuityNextLegacy", "repair_legacy"),
+  nextStale: label("visualContinuityNextStale", "regenerate_from_frontier"),
+  nextFailed: label("visualContinuityNextFailed", "regenerate"),
+  nextUnavailable: label("visualContinuityNextUnavailable", "generate_missing_references"),
+  visionHint: label("visualContinuityVisionHint", "configure_vision_model"),
+  adopt: label("visualContinuityAdopt", "select_candidate"),
+  advanced: label("visualContinuityAdvanced", "advanced"),
+  history: label("visualContinuityHistory", "history"),
 } as const satisfies Record<string, VisualContinuityLabel>;
 
 /** 标签概念名；界面按名字取标签，不直接读 `VISUAL_CONTINUITY_LABELS`。 */
@@ -107,6 +129,91 @@ export type VisualContinuityLabelName = keyof typeof VISUAL_CONTINUITY_LABELS;
 export function visualContinuityText(t: Dict, name: VisualContinuityLabelName): string {
   const entry = VISUAL_CONTINUITY_LABELS[name];
   return visualContinuityLabel(t, entry.key, entry.token);
+}
+
+/** 摘要徽标的状态；`ready` 之外都是「还差一步」或需要处理。 */
+export type VisualContinuitySummaryState =
+  | "blocked"
+  | "legacy"
+  | "failed"
+  | "stale"
+  | "pending"
+  | "adopt"
+  | "awaiting_gate"
+  | "unavailable"
+  | "ready";
+
+/** 一张卡片默认只显示的内容：一个状态徽标、一句下一步，以及可选的视觉模型提示与「采用」入口。 */
+export interface VisualContinuitySummary {
+  state: VisualContinuitySummaryState;
+  labelName: VisualContinuityLabelName;
+  nextStepName: VisualContinuityLabelName | null;
+  /** 门禁因缺视觉模型而 unavailable：提示去设置里配置带视觉能力的文本模型。 */
+  visionHint: boolean;
+  /** 摘要里直接给「采用」的候选 id；没有可采用的候选时为 null。 */
+  adoptCandidateId: string | null;
+}
+
+/**
+ * 把读模型一张卡的事实压成默认可见的一行摘要（D-041 / D-062）：不暴露机器码与 id，只回答「现在是什么状态、
+ * 下一步做什么」。优先级固定：当前阻断 > 旧数据 > 门禁失败 > 已过期 > 待验证（新建、无候选）> 候选待采用 >
+ * 门禁暂无法校验 > 闭包算不出 > 已验证。旧失败（`blockedHistory`）不参与判定，只在「高级」里显示。
+ */
+export function summarizeVisualContinuity(item: VisualContinuityItemView): VisualContinuitySummary {
+  const effective = item.candidates.find(
+    (candidate) => candidate.candidateId === item.effectiveCandidateId,
+  );
+  const adoptable =
+    effective !== undefined &&
+    (effective.selection === "allowed" || effective.selection === "confirmation_required");
+  // 视觉门禁没法出结论（缺视觉模型 / 没跑）：只对已有候选的目标提示，新建对象还没到这一步。
+  const visionHint =
+    item.gateStatus === "unavailable" || item.codes.includes("visual_gate_unavailable");
+  const make = (
+    state: VisualContinuitySummaryState,
+    labelName: VisualContinuityLabelName,
+    nextStepName: VisualContinuityLabelName | null,
+  ): VisualContinuitySummary => ({
+    state,
+    labelName,
+    nextStepName,
+    visionHint,
+    adoptCandidateId: state === "adopt" && effective ? effective.candidateId : null,
+  });
+  if (item.blocked) return make("blocked", "summaryBlocked", "nextBlocked");
+  if (item.legacy) return make("legacy", "summaryLegacy", "nextLegacy");
+  if (item.gateStatus === "fail") return make("failed", "summaryFailed", "nextFailed");
+  if (item.stale?.status === "stale") return make("stale", "summaryStale", "nextStale");
+  if (item.pendingEvidence) return make("pending", "summaryPending", "nextPending");
+  if (adoptable) return make("adopt", "summaryAdopt", "nextAdopt");
+  if (item.gateStatus === "unavailable" || item.gateStatus === "warn") {
+    return make("awaiting_gate", "summaryAwaitingGate", "nextAwaitingGate");
+  }
+  if (item.closureCode) return make("unavailable", "summaryUnavailable", "nextUnavailable");
+  return make("ready", "summaryReady", null);
+}
+
+/** 摘要徽标配色：只用登记的 status 三元组，`ready` 用 success，需要处理的用 awaiting / warning / danger。 */
+export const SUMMARY_CHIP_CLASS: Record<VisualContinuitySummaryState, string> = {
+  ready: "bg-status-success-soft text-status-success-fg border-status-success-border",
+  pending: "bg-status-awaiting-soft text-status-awaiting-fg border-status-awaiting-border",
+  adopt: "bg-status-awaiting-soft text-status-awaiting-fg border-status-awaiting-border",
+  awaiting_gate: "bg-status-awaiting-soft text-status-awaiting-fg border-status-awaiting-border",
+  legacy: "bg-status-awaiting-soft text-status-awaiting-fg border-status-awaiting-border",
+  stale: "bg-status-warning-soft text-status-warning-fg border-status-warning-border",
+  unavailable: "bg-chip text-fg-muted",
+  failed: "bg-status-danger-soft text-status-danger-fg border-status-danger-border",
+  blocked: "bg-status-danger-soft text-status-danger-fg border-status-danger-border",
+};
+
+/**
+ * 机器码的人话：只在字典里登记了 `visualContinuityCode_<code>` 才返回，否则返回 null——
+ * 默认可见区不能退回显示原始码，调用方拿到 null 就用通用文案。
+ */
+export function humanCodeText(t: Dict, code: string): string | null {
+  const table = t as unknown as Record<string, unknown>;
+  const value = table[codeKey(code)];
+  return typeof value === "string" && value.trim() ? value : null;
 }
 
 /**

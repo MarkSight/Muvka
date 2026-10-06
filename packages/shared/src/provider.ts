@@ -285,6 +285,29 @@ export function providerClearKeysSchema(def: { inputs: ProviderInputDef[] }) {
   });
 }
 
+/** 用户可设的连接并发上限；与个人定义的 `defaultConcurrency` 上限同值。 */
+export const PROVIDER_CONCURRENCY_MAX = 64;
+
+/** 连接并发覆盖值：正整数，null 表示清掉覆盖回到 provider 默认。 */
+export const ProviderConcurrencyOverrideSchema = z
+  .number()
+  .int()
+  .positive()
+  .max(PROVIDER_CONCURRENCY_MAX)
+  .nullable();
+
+/**
+ * 连接的生效并发：配置行覆盖 → provider 定义默认 → 1。调度池（`schedulerPolicy`）与设置页
+ * 展示共用这一个口径，界面上看到的数就是调度器实际用的数。
+ */
+export function resolveEffectiveConcurrency(
+  override: number | null | undefined,
+  defaultConcurrency: number | null | undefined,
+): { value: number; source: "personal" | "default" } {
+  if (override != null) return { value: override, source: "personal" };
+  return { value: defaultConcurrency ?? 1, source: "default" };
+}
+
 /** 用户级 provider 连接状态、凭证引用和模型启用配置。 */
 export const ProviderConfigSchema = z.object({
   id: z.string(),

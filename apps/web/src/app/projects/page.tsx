@@ -14,7 +14,7 @@
  * 状态集合：列表加载中没有骨架，先渲染空网格；读失败给一条可重试的错误条（与「没有项目」分开），
  * 搜索无命中再给另一句提示；`me` 读失败在侧栏与主区各给一条重试提示；未登录跳 `/login`。
  *
- * 响应式：侧栏 + 主区是 flex 行（`h-screen overflow-hidden`），只有主区滚动，尺寸按视口高度算
+ * 响应式：窄屏（< 768px）侧栏收进 `SidebarDrawer`，主区给固定页头让出 `pt-11`。侧栏 + 主区是 flex 行（`h-screen overflow-hidden`），只有主区滚动，尺寸按视口高度算
  * （原因见 `AppSidebar` 上方的注释）。项目卡 `grid-cols-1 sm:grid-cols-2`，创建表单的字段网格在
  * `md` 以上分 4 列。
  *
@@ -30,6 +30,8 @@ import { AccountDock } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
 import { CollapsibleSearch } from "@/components/shell/CollapsibleSearch";
 import { PageToolbar } from "@/components/shell/PageToolbar";
+import { SidebarDrawer } from "@/components/shell/SidebarDrawer";
+import { useIsDrawerViewport } from "@/components/shell/sidebarCollapse";
 import { useModalDialog } from "@/components/useModalDialog";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
@@ -505,6 +507,7 @@ function ProjectsPage() {
 
   const deleteCancelRef = useRef<HTMLButtonElement>(null);
   const deleteModalRef = useModalDialog(Boolean(deleteProject), closeDeleteDialog, deleteCancelRef);
+  const drawerMode = useIsDrawerViewport();
   const deleteModalTitleId = useId();
   const deleteModalDescriptionId = useId();
 
@@ -513,68 +516,71 @@ function ProjectsPage() {
       {/* 这里用视口高度而不是容器高度：本外壳是 flex 行（与 /p/[projectId]/layout.tsx 同构），
           而容器高度配的是 `w-full shrink-0`——在 flex 行里会让侧栏吃掉整个视口、把 <main> 挤出屏幕。
           容器高度只适用于网格拥有的侧栏，例如首页的 .creation-rail。 */}
-      <AppSidebar
-        ariaLabel={t.appName}
-        brand={
-          <Link
-            href="/"
-            className="sidebar-item flex items-center gap-2 px-2 text-13 font-medium text-fg-heading"
-            title={t.appName}
-            aria-label={t.appName}
-          >
-            <Home size={16} aria-hidden="true" />
-            <span className="font-display" data-rail-collapsible>
-              {t.appName}
-            </span>
-          </Link>
-        }
-        primaryAction={
-          <button
-            type="button"
-            className="sidebar-item btn btn-secondary w-full gap-2"
-            onClick={() => setShowCreate(true)}
-            title={t.newProject}
-            aria-label={t.newProject}
-          >
-            <Plus size={15} aria-hidden="true" />
-            <span data-rail-collapsible>{t.newProject}</span>
-          </button>
-        }
-        search={
-          <CollapsibleSearch label={t.projectsSearchPlaceholder}>
-            <div className="space-y-2">
-              {/* D-008/F-010：搜索框放在侧栏的 `search` 槽里，它就是首页书架 `search` 意图的聚焦目标。 */}
-              <input
-                ref={searchInputRef}
-                className="input min-h-9 w-full text-13"
-                type="search"
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder={t.projectsSearchPlaceholder}
-                aria-label={t.projectsSearchPlaceholder}
-                data-testid="projects-search"
-              />
-              <Link href="/" className="btn-ghost min-h-9 w-full justify-start px-2 text-13">
-                {t.creationHomeBackToCreate}
-              </Link>
-            </div>
-          </CollapsibleSearch>
-        }
-        navigation={
-          <p className="px-2 text-12 text-fg-subtle" data-rail-collapsible>
-            {t.projects}
-          </p>
-        }
-        status={
-          me.isError ? (
-            <div className="rounded-lg border border-status-danger-border bg-status-danger-soft px-2 py-2 text-12 text-status-danger-fg">
-              {t.errNetwork}
-            </div>
-          ) : null
-        }
-        account={<AccountDock />}
-      />
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <SidebarDrawer>
+        <AppSidebar
+          collapsible={!drawerMode}
+          ariaLabel={t.appName}
+          brand={
+            <Link
+              href="/"
+              className="sidebar-item flex items-center gap-2 px-2 text-13 font-medium text-fg-heading"
+              title={t.appName}
+              aria-label={t.appName}
+            >
+              <Home size={16} aria-hidden="true" />
+              <span className="font-display" data-rail-collapsible>
+                {t.appName}
+              </span>
+            </Link>
+          }
+          primaryAction={
+            <button
+              type="button"
+              className="sidebar-item btn btn-secondary w-full gap-2"
+              onClick={() => setShowCreate(true)}
+              title={t.newProject}
+              aria-label={t.newProject}
+            >
+              <Plus size={15} aria-hidden="true" />
+              <span data-rail-collapsible>{t.newProject}</span>
+            </button>
+          }
+          search={
+            <CollapsibleSearch label={t.projectsSearchPlaceholder}>
+              <div className="space-y-2">
+                {/* D-008/F-010：搜索框放在侧栏的 `search` 槽里，它就是首页书架 `search` 意图的聚焦目标。 */}
+                <input
+                  ref={searchInputRef}
+                  className="input min-h-9 w-full text-13"
+                  type="search"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder={t.projectsSearchPlaceholder}
+                  aria-label={t.projectsSearchPlaceholder}
+                  data-testid="projects-search"
+                />
+                <Link href="/" className="btn-ghost min-h-9 w-full justify-start px-2 text-13">
+                  {t.creationHomeBackToCreate}
+                </Link>
+              </div>
+            </CollapsibleSearch>
+          }
+          navigation={
+            <p className="px-2 text-12 text-fg-subtle" data-rail-collapsible>
+              {t.projects}
+            </p>
+          }
+          status={
+            me.isError ? (
+              <div className="rounded-lg border border-status-danger-border bg-status-danger-soft px-2 py-2 text-12 text-status-danger-fg">
+                {t.errNetwork}
+              </div>
+            ) : null
+          }
+          account={<AccountDock />}
+        />
+      </SidebarDrawer>
+      <main className={`flex min-w-0 flex-1 flex-col overflow-hidden ${drawerMode ? "pt-11" : ""}`}>
         <PageToolbar
           title={t.projects}
           actions={
@@ -586,16 +592,16 @@ function ProjectsPage() {
               <button type="button" className="btn-ghost" onClick={logout} disabled={loggingOut}>
                 {t.logout}
               </button>
-              {/* D-032 一视图一 CTA：空态卡片或创建表单已经持有 CTA 时，工具行的入口降为次级。 */}
-              <button
-                type="button"
-                className={
-                  showCreate || projects.data?.projects.length === 0 ? "btn btn-secondary" : "btn"
-                }
-                onClick={() => setShowCreate(true)}
-              >
-                {t.newProject}
-              </button>
+              {/* D-008：空态时入口在侧栏与空态卡片 CTA，页头这一个隐藏，避免三处并列。 */}
+              {showHeaderNewProject(projects.data?.projects.length) && (
+                <button
+                  type="button"
+                  className={showCreate ? "btn btn-secondary" : "btn"}
+                  onClick={() => setShowCreate(true)}
+                >
+                  {t.newProject}
+                </button>
+              )}
             </>
           }
         />
@@ -922,7 +928,7 @@ function ProjectsPage() {
                   >
                     <h2 className="font-medium text-fg-heading">{project.name}</h2>
                     <p className="mt-1 text-12 text-fg-subtle">
-                      {project.genre || "—"} · {project.episodeCount} {t.episodes} ·{" "}
+                      {projectGenreLabel(project.genre, t)} · {project.episodeCount} {t.episodes} ·{" "}
                       {project.videoRatio ?? DEFAULT_VIDEO_RATIO}
                     </p>
                   </Link>
@@ -941,7 +947,7 @@ function ProjectsPage() {
                 </div>
               ))}
               {projects.data?.projects.length === 0 && (
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <EmptyState
                     spec={{
                       variant: "action",
@@ -964,7 +970,7 @@ function ProjectsPage() {
               {/* D-012：过滤后为空不等于账号里没有项目——用户仍有项目，只是没有一条匹配搜索词。 */}
               {(projects.data?.projects.length ?? 0) > 0 && visibleProjects.length === 0 && (
                 <p
-                  className="empty-state-text col-span-2 py-12 text-center"
+                  className="empty-state-text sm:col-span-2 py-12 text-center"
                   data-testid="projects-search-empty"
                 >
                   {t.projectsSearchEmpty}
@@ -1172,9 +1178,30 @@ function mediaKindLabel(t: Record<string, string>, kind: MediaKind): string {
 }
 
 /**
+ * 项目卡副标题里的题材名：存的是题材 id（如 `urban_workplace_drama`），按当前语言取词条；
+ * 没有词条（自定义或旧数据）回退原值，空值显示破折号。
+ */
+function projectGenreLabel(genre: string, t: Record<string, string | undefined>): string {
+  if (!genre) return "—";
+  return t[`genre_${genre}`] ?? genre;
+}
+
+/**
+ * 页头的「新建项目」是否显示：空态下入口只保留侧栏与空态 CTA 两处（D-008，一视图一 CTA），
+ * 列表尚未加载（`undefined`）时保留，避免加载期闪烁。
+ */
+function showHeaderNewProject(projectCount: number | undefined): boolean {
+  return projectCount !== 0;
+}
+
+/**
  * 页面组件的导出形态。
  *
- * `Object.assign` 把 `getProjectCreateDefaults` 挂在页面上，同目录的 `page.test.ts` 据此直接断言
- * 两种场景的默认值，不必渲染组件。
+ * `Object.assign` 把 `getProjectCreateDefaults` 与两个纯展示判定挂在页面上，同目录的 `page.test.ts`
+ * 据此直接断言默认值、题材名与空态入口规则，不必渲染组件。
  */
-export default Object.assign(ProjectsPage, { getProjectCreateDefaults });
+export default Object.assign(ProjectsPage, {
+  getProjectCreateDefaults,
+  projectGenreLabel,
+  showHeaderNewProject,
+});

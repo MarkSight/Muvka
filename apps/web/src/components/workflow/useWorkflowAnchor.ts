@@ -41,7 +41,7 @@ type WorkflowSessionResponse = WorkflowSession & {
  * 返回里 `anchor` 与 `trackModeByEpisode` 是本地态（写得进、马上看得见），`isLoading` 只反映首次读会话，
  * `anchorTargetExists` 缺省 true、`anchorDescription` 缺省 null，含义是「服务端没给判定」而不是「不存在」。
  * `setAnchor` 合并 patch 后过 `WorkflowAnchorSchema`，校验不过返回 false 且不写；`clearAnchor` 显式传
- * null 让服务端清空；`setTrackMode` 不防抖，写失败只静默（本地保留乐观值，下次读会话时回退）。
+ * null 让服务端清空；`setTrackMode` 不防抖，写失败回退到服务端值并置 `trackModeError`。
  */
 export function useWorkflowAnchor(projectId: string) {
   const queryClient = useQueryClient();
@@ -52,6 +52,10 @@ export function useWorkflowAnchor(projectId: string) {
   });
   const [localAnchor, setLocalAnchor] = useState<WorkflowAnchor | null>(null);
   const [localTrackModes, setLocalTrackModes] = useState<Record<string, WorkflowTrackMode>>({});
+  const [trackModeError, setTrackModeError] = useState(false);
+  // 写入中的轨道模式：服务端快照（例如更早发出的锚点写入的迟到回包）不得覆盖它们，
+  // 否则用户点了单选却被旧快照打回，表现为「点了没反应」。
+  const pendingModes = useRef<Record<string, WorkflowTrackMode>>({});
   const timer = useRef<number | null>(null);
   const lastSaved = useRef<string>("");
   const save = useMutation({
@@ -62,7 +66,15 @@ export function useWorkflowAnchor(projectId: string) {
       }),
     onSuccess: (next) => {
       lastSaved.current = JSON.stringify(next.anchor);
-      queryClient.setQueryData(["workflowSession", projectId], next);
+      // 锚点写入只拥有锚点：回包里的模式表是写入当时的快照，可能比刚完成的模式写入更旧，
+      // 所以缓存里已有的模式表优先，不让迟到的回包把单选打回去。
+      queryClient.setQueryData<WorkflowSessionResponse>(
+        ["workflowSession", projectId],
+        (previous) => ({
+          ...next,
+          trackModeByEpisode: previous?.trackModeByEpisode ?? next.trackModeByEpisode,
+        }),
+      );
     },
   });
 
@@ -71,7 +83,10 @@ export function useWorkflowAnchor(projectId: string) {
   useEffect(() => {
     if (!session.data) return;
     setLocalAnchor(session.data.anchor ?? null);
-    setLocalTrackModes(session.data.trackModeByEpisode ?? {});
+    setLocalTrackModes({
+      ...(session.data.trackModeByEpisode ?? {}),
+      ...pendingModes.current,
+    });
     lastSaved.current = JSON.stringify(session.data.anchor ?? null);
   }, [session.data]);
 
@@ -138,21 +153,37 @@ export function useWorkflowAnchor(projectId: string) {
   /**
    * 改一集的轨道模式：先乐观更新本地，再立刻 PUT（不防抖，这是低频点击）。
    *
-   * 服务端按键合并，只发这一集的键，其他集不受影响。写失败静默丢弃——本地仍显示用户选的值，
-   * 下次读会话时被服务端的真实值覆盖。
+   * 服务端按键合并，只发这一集的键，其他集不受影响。写入期间该集的值被钉在 `pendingModes`，
+   * 迟到的旧快照不会覆盖它。写失败时回退到缓存里的服务端值，并置 `trackModeError`
+   * 让界面说明失败，而不是静默停在原值。
    */
   const setTrackMode = useCallback(
     (episodeId: string, mode: WorkflowTrackMode) => {
+      pendingModes.current = { ...pendingModes.current, [episodeId]: mode };
+      setTrackModeError(false);
       setLocalTrackModes((previous) => ({ ...previous, [episodeId]: mode }));
+      const settle = () => {
+        const { [episodeId]: _done, ...rest } = pendingModes.current;
+        pendingModes.current = rest;
+      };
       api<WorkflowSessionResponse>(`/api/projects/${projectId}/workflow/session`, {
         method: "PUT",
         json: { trackModeByEpisode: { [episodeId]: mode } },
       })
         .then((next) => {
-          setLocalTrackModes(next.trackModeByEpisode ?? {});
+          settle();
+          setLocalTrackModes({ ...(next.trackModeByEpisode ?? {}), ...pendingModes.current });
           queryClient.setQueryData(["workflowSession", projectId], next);
         })
-        .catch(() => undefined);
+        .catch(() => {
+          settle();
+          const known = queryClient.getQueryData<WorkflowSessionResponse>([
+            "workflowSession",
+            projectId,
+          ]);
+          setLocalTrackModes({ ...(known?.trackModeByEpisode ?? {}), ...pendingModes.current });
+          setTrackModeError(true);
+        });
     },
     [projectId, queryClient],
   );
@@ -168,5 +199,7 @@ export function useWorkflowAnchor(projectId: string) {
     setAnchor,
     clearAnchor,
     setTrackMode,
+    /** 最近一次轨道模式写入失败；下一次切换开始时清除。 */
+    trackModeError,
   };
 }

@@ -56,6 +56,16 @@ describe("i18n dictionaries", () => {
     for (const keys of locales) expect(keys).toEqual(reference);
   });
 
+  it("contains no literal escape sequences such as \\xd7 in any value (F-064)", () => {
+    for (const [locale, dict] of Object.entries(DICTIONARIES)) {
+      for (const [key, value] of Object.entries(dict)) {
+        if (typeof value !== "string") continue;
+        expect(/\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4})/.test(value), `${locale}.${key}`).toBe(false);
+      }
+    }
+    expect(DICTIONARIES.en.blockingStageLabel).toContain("{width}×{depth}");
+  });
+
   it("uses the concise Chinese label for the first agent quick action", () => {
     expect(DICTIONARIES.zh.qaNext).toBe("下一步");
   });
