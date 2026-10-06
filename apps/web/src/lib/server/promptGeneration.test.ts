@@ -1194,6 +1194,34 @@ describe("regression: 单发提示词违约整任务硬失败，无修复轮（2
     expect(llmCall).toHaveBeenCalledTimes(2);
   });
 
+  it("短台词只是画面描述里的子串时不判泄漏（「总经理？」vs「总经理任命书」）", async () => {
+    const db = makeStoryboardFixture();
+    db.update(storyboards)
+      .set({
+        videoDesc: {
+          visual: "林岚走入大厅",
+          characterAction: "向前走",
+          dialogue: [{ speaker: "前台", line: "总经理？" }],
+        },
+      })
+      .run();
+    const center = new TaskCenter(db);
+    const result = enqueueObjectPromptGeneration(db, center, "prj_1", {
+      target: { kind: "storyboard", id: "sb_1" },
+      mode: "regenerate",
+    });
+    llmCall.mockResolvedValue({
+      text: "wide shot, @图1 receives the 总经理任命书 in the hall",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+
+    await runObjectPromptGeneration(db, result.task, async () => undefined);
+
+    expect(db.select().from(storyboards).get()?.visualPrompt).toContain("总经理任命书");
+    expect(llmCall).toHaveBeenCalledTimes(1);
+  });
+
   it("首次输出合规时不触发修复轮，只调用一次", async () => {
     const db = makeStoryboardFixture();
     const center = new TaskCenter(db);

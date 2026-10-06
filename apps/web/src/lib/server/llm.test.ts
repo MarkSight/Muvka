@@ -28,6 +28,7 @@ import {
   encodeModelRef,
   prepareProviderSkillUploadOptions,
   resolveTextModelCandidate,
+  withResolvedModelRef,
 } from "./llm";
 
 const defs: ProviderDef[] = [
@@ -359,5 +360,19 @@ describe("A1: response.performance aggregation", () => {
     // 冒烟：`buildRecordingLlmClient` 可调用；完整链路由会话级测试覆盖
     // （断言 performance 传到 usage SessionEvent）。
     expect(typeof buildRecordingLlmClient).toBe("function");
+  });
+});
+
+describe("withResolvedModelRef", () => {
+  const resolved = { providerId: "qwen-studio", modelName: "Qwen3.8-27B-FP8" } as never;
+  const input = { system: "s", messages: [], tools: [] } as never;
+
+  it("fills the resolved provider::model when the caller named no model", () => {
+    expect(withResolvedModelRef(input, resolved).model).toBe("qwen-studio::Qwen3.8-27B-FP8");
+  });
+
+  it("keeps an explicit model untouched", () => {
+    const explicit = { ...(input as object), model: "deepseek::deepseek-v4-flash" } as never;
+    expect(withResolvedModelRef(explicit, resolved)).toBe(explicit);
   });
 });

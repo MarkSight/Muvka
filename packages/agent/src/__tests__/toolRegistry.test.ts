@@ -209,6 +209,33 @@ describe("ToolRegistry catalog", () => {
     });
   });
 
+  it("repairs object parameters sent as JSON text and still rejects text that is not JSON", async () => {
+    const executed: unknown[] = [];
+    const tools = new ToolRegistry();
+    tools.register({
+      name: "write_state",
+      description: "Write state",
+      parameters: z.object({ kind: z.string(), data: z.record(z.unknown()) }),
+      execute: async (args) => {
+        executed.push(args);
+        return { ok: true };
+      },
+    });
+
+    await expect(
+      tools.execute("write_state", { kind: "story", data: '{"title": "demo"}' }, context()),
+    ).resolves.toEqual({ ok: true });
+    expect(executed).toEqual([{ kind: "story", data: { title: "demo" } }]);
+
+    await expect(
+      tools.execute("write_state", { kind: "story", data: "not json" }, context()),
+    ).resolves.toMatchObject({ error: { code: "invalid_tool_arguments" } });
+    await expect(
+      tools.execute("write_state", { kind: "story", data: "[1, 2]" }, context()),
+    ).resolves.toMatchObject({ error: { code: "invalid_tool_arguments" } });
+    expect(executed).toHaveLength(1);
+  });
+
   it("returns a structured repair hint when read_project_state receives empty arguments", async () => {
     await expect(
       buildAgentToolRegistry().execute("read_project_state", {}, context()),

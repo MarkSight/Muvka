@@ -2077,6 +2077,9 @@ function validatePromptOutput(resolved: ResolvedPrompt, output: string) {
   }
   if (resolved.target.kind === "storyboard") {
     for (const forbidden of resolved.forbiddenTexts) {
+      // 去掉标点空白后不足 4 个字的短台词（如「总经理？」）会在正常画面描述里作为子串出现
+      //（「总经理任命书」），按子串判泄漏必然误伤；只对足够长、足以指认原句的台词做泄漏判定。
+      if (Array.from(forbidden.replace(/[\s\p{P}]/gu, "")).length < 4) continue;
       if (forbidden && output.includes(forbidden)) {
         throw new PromptGenerationError("prompt_dialogue_leak", "分镜提示词包含对白或字幕正文。");
       }

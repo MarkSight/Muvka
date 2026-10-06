@@ -62,6 +62,17 @@ describe("Qwen OpenAI-compatible compatibility", () => {
     });
   });
 
+  it("also sets the no-thinking option under the camel-cased provider key", () => {
+    const options = qwenCompatibilityOptions(
+      baseLifecycleInput({ model: "qwen-studio::Qwen3.8-27B-FP8", tools: [] }),
+    );
+
+    expect(options.providerOptions).toEqual({
+      openaiCompatible: { chat_template_kwargs: { enable_thinking: false } },
+      qwenStudio: { chat_template_kwargs: { enable_thinking: false } },
+    });
+  });
+
   it("only adds the no-thinking provider option for Qwen calls without tools", () => {
     const options = qwenCompatibilityOptions(
       baseLifecycleInput({ model: "Qwen3.8-27B-FP8", tools: [], maxOutputTokens: 262144 }),
@@ -910,5 +921,49 @@ describe("normalizeSdkErrorCode", () => {
     expect(() =>
       emitter.emitError(Object.assign(new Error("provider failed"), { code: "provider_error" })),
     ).not.toThrow();
+  });
+});
+
+describe("DSML argument coercion", () => {
+  const tools = [
+    {
+      name: "read_project_state",
+      description: "read",
+      parameters: {
+        type: "object",
+        properties: { kind: { type: "string" }, query: { type: "object" } },
+      },
+    },
+  ] as never;
+  const block = (body: string) =>
+    `<｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="read_project_state">${body}</｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>`;
+  const param = (name: string, string: string, value: string) =>
+    `<｜｜DSML｜｜parameter name="${name}" string="${string}">${value}</｜｜DSML｜｜parameter>`;
+
+  it("parses object parameters written as string JSON and unquotes quoted strings", () => {
+    const { toolCalls } = normalizeTextProtocolToolCalls(
+      block(
+        param("kind", "true", '"script_workspace"') + param("query", "true", '{"kind":"strategy"}'),
+      ),
+      [],
+      tools,
+    );
+
+    expect(toolCalls[0]?.arguments).toEqual({
+      kind: "script_workspace",
+      query: { kind: "strategy" },
+    });
+  });
+
+  it("drops null object parameters and leaves unknown tools untouched", () => {
+    const dropped = normalizeTextProtocolToolCalls(
+      block(param("kind", "true", "novels") + param("query", "true", "null")),
+      [],
+      tools,
+    );
+    expect(dropped.toolCalls[0]?.arguments).toEqual({ kind: "novels" });
+
+    const untouched = normalizeTextProtocolToolCalls(block(param("kind", "true", '"x"')), [], []);
+    expect(untouched.toolCalls[0]?.arguments).toEqual({ kind: '"x"' });
   });
 });

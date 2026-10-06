@@ -1,3 +1,8 @@
+import { serverContext } from "@/lib/server/context";
+import { admitGenerationConsumer } from "@/lib/server/continuityGenerationConsumers";
+import { transitionTrackGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
+import { defaultModelRefForKind } from "@/lib/server/defaultModels";
+import { requireProject } from "@/lib/server/guard";
 /**
  * 视频轨生成入口（单条或批量），每条轨建一个 `video_generation` 任务。
  *
@@ -8,11 +13,7 @@
  * 被 `apps/web/src/lib/server/taskCreationPolicy.test.ts` 按源码文本扫描：必须保留
  * `assertTaskEntrypoint`、`resolveProjectTaskBinding` 与 `workflowBinding` 的调用形态。
  */
-import { serverContext } from "@/lib/server/context";
-import { admitGenerationConsumer } from "@/lib/server/continuityGenerationConsumers";
-import { transitionTrackGeneration } from "@/lib/server/dataObjects/generationStateTransitions";
-import { defaultModelRefForKind } from "@/lib/server/defaultModels";
-import { requireProject } from "@/lib/server/guard";
+import { ensureProjectProductionMediaVersions } from "@/lib/server/projectMediaSync";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
@@ -56,6 +57,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     );
 
   const { db, taskCenter } = serverContext();
+  // 准入读的是媒体版本里的内容哈希：先把项目现有的资产图 / 分镜图补登记（幂等），
+  // 历史项目或出图时没登记的图片也能当引用与首帧关键帧。
+  try {
+    ensureProjectProductionMediaVersions(db, projectId);
+  } catch {
+    // best-effort：补登记失败只会让准入按「无哈希」处理，不拦生成请求本身
+  }
   const defaultModel = defaultModelRefForKind(db, projectId, "video");
   const rows = db
     .select({

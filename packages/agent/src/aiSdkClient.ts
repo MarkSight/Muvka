@@ -82,7 +82,11 @@ export class AiSdkClient implements LlmClient {
           ? withTextProtocolToolFallback(input.system, input.tools)
           : requestOptions.instructions,
         messages: toModelMessages(input.messages),
-        ...(input.tools.length > 0 ? { tools } : {}),
+        // 文本协议下工具说明已写进 instructions；再把 tools 发给网关会让 Qwen 模板改走原生格式，
+        // 输出被网关吞掉，正文只剩空白。
+        ...(input.tools.length > 0 && !textProtocolFallback && !requestOptions.toolChoice
+          ? { tools }
+          : {}),
         ...(textProtocolFallback || requestOptions.toolChoice
           ? { toolChoice: "none" as const }
           : {}),
@@ -125,7 +129,7 @@ export class AiSdkClient implements LlmClient {
         arguments: normalizeToolCallArguments(c.input),
       }));
       for (const call of toolCalls) lifecycle.emitToolSummary(call);
-      const normalized = normalizeTextProtocolToolCalls(result.text, toolCalls);
+      const normalized = normalizeTextProtocolToolCalls(result.text, toolCalls, input.tools);
 
       const cache = extractCacheUsage(result.usage, result.providerMetadata);
       const response = {
@@ -173,7 +177,11 @@ export class AiSdkClient implements LlmClient {
           ? withTextProtocolToolFallback(input.system, input.tools)
           : requestOptions.instructions,
         messages: toModelMessages(input.messages),
-        ...(input.tools.length > 0 ? { tools } : {}),
+        // 文本协议下工具说明已写进 instructions；再把 tools 发给网关会让 Qwen 模板改走原生格式，
+        // 输出被网关吞掉，正文只剩空白。
+        ...(input.tools.length > 0 && !textProtocolFallback && !requestOptions.toolChoice
+          ? { tools }
+          : {}),
         ...(textProtocolFallback || requestOptions.toolChoice
           ? { toolChoice: "none" as const }
           : {}),
@@ -262,7 +270,7 @@ export class AiSdkClient implements LlmClient {
       const finalText = stripInlineReasoningBlocks(
         selectCompleteStreamText(streamedText, await Promise.resolve(result.text).catch(() => "")),
       );
-      const normalized = normalizeTextProtocolToolCalls(finalText, toolCalls);
+      const normalized = normalizeTextProtocolToolCalls(finalText, toolCalls, input.tools);
       const usage = await result.usage;
       const reasoning = await result.reasoningText;
       const reasoningDetails = normalizeReasoningDetails(await result.reasoning);
@@ -355,13 +363,20 @@ export function qwenCompatibilityOptions(input: LlmCallInput): {
   }
 
   const useNativeTools = qwenNativeToolsEnabled();
+  const qwenOptions = {
+    ...(input.providerOptions?.openaiCompatible ?? {}),
+    chat_template_kwargs: { enable_thinking: false },
+    ...(useNativeTools ? { parallel_tool_calls: false } : {}),
+  };
+  // `@ai-sdk/openai-compatible` 只把「非标准字段」从以 provider 名（驼峰）命名的键透传进请求体，
+  // `openaiCompatible` 键下的 `chat_template_kwargs` 会被丢掉，思考就关不掉；所以同样的选项也挂到驼峰 provider 键下。
+  const providerKey = providerOptionsKeyFromModel(input.model);
   const providerOptions = {
     ...(input.providerOptions ?? {}),
-    openaiCompatible: {
-      ...(input.providerOptions?.openaiCompatible ?? {}),
-      chat_template_kwargs: { enable_thinking: false },
-      ...(useNativeTools ? { parallel_tool_calls: false } : {}),
-    },
+    openaiCompatible: qwenOptions,
+    ...(providerKey && providerKey !== "openaiCompatible"
+      ? { [providerKey]: { ...(input.providerOptions?.[providerKey] ?? {}), ...qwenOptions } }
+      : {}),
   } satisfies NonNullable<LlmCallInput["providerOptions"]>;
 
   // 把整个上下文上限当 max_tokens 发出去，prompt 本身就没地方放了。
@@ -388,6 +403,13 @@ export function qwenCompatibilityOptions(input: LlmCallInput): {
     providerOptions,
     ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
   };
+}
+
+/** `provider::model` 的 provider 部分转驼峰，与 AI SDK 解析 providerOptions 的键一致；没有前缀返回 undefined。 */
+function providerOptionsKeyFromModel(model?: string): string | undefined {
+  const separator = model?.indexOf("::") ?? -1;
+  if (!model || separator <= 0) return undefined;
+  return model.slice(0, separator).replace(/[_-]([a-z])/g, (_, c: string) => c.toUpperCase());
 }
 
 /** Qwen 判定只认模型名里有没有 `qwen`（大小写不敏感），与 provider 无关。 */
@@ -750,6 +772,7 @@ function isMissingToolParserError(error: unknown): boolean {
 export function normalizeTextProtocolToolCalls(
   text: string,
   existingToolCalls: ToolCall[],
+  tools: LlmCallInput["tools"] = [],
 ): { text: string; toolCalls: ToolCall[] } {
   if (!text.includes(DSML_TOOL_CALLS_START)) return { text, toolCalls: existingToolCalls };
 
@@ -770,7 +793,7 @@ export function normalizeTextProtocolToolCalls(
     if (end < 0) break;
 
     const block = text.slice(contentStart, end);
-    parsed.push(...parseTextProtocolToolCalls(block, blockIndex));
+    parsed.push(...parseTextProtocolToolCalls(block, blockIndex, tools));
     blockIndex += 1;
     cursor = end + DSML_TOOL_CALLS_END.length;
   }
@@ -909,7 +932,11 @@ export function createTextProtocolDeltaFilter(onVisibleText: (text: string) => v
 }
 
 /** 解析一个 DSML 工具块里的所有 `invoke`；调用 id 由块序号与调用序号拼出来（DSML 本身不带 id）。 */
-function parseTextProtocolToolCalls(block: string, blockIndex: number): ToolCall[] {
+function parseTextProtocolToolCalls(
+  block: string,
+  blockIndex: number,
+  tools: LlmCallInput["tools"],
+): ToolCall[] {
   const calls: ToolCall[] = [];
   const invokePattern = /<｜｜DSML｜｜invoke\s+name="([^"]+)">([\s\S]*?)<\/｜｜DSML｜｜invoke>/g;
   let invokeMatch: RegExpExecArray | null;
@@ -923,7 +950,10 @@ function parseTextProtocolToolCalls(block: string, blockIndex: number): ToolCall
     calls.push({
       id: `dsml_${blockIndex}_${callIndex}`,
       name,
-      arguments: parseTextProtocolArguments(body),
+      arguments: coerceArgumentsToSchema(
+        parseTextProtocolArguments(body),
+        tools.find((tool) => tool.name === name)?.parameters,
+      ),
     });
     callIndex += 1;
   }
@@ -952,6 +982,41 @@ function parseTextProtocolArguments(body: string): Record<string, unknown> {
     args[name] = stringAttr === "false" ? parseProtocolJsonValue(rawValue) : rawValue;
   }
   return Object.keys(args).length > 0 ? args : normalizeToolCallArguments(body);
+}
+
+/**
+ * 按工具参数的 JSON Schema 纠正本地模型常见的 DSML 手误：
+ * 对象 / 数组参数被写成 `string="true"` 的 JSON 文本（如 `query` 传了 `"{\"kind\":\"x\"}"`）、
+ * 字符串参数被多包了一层引号（`"novels"`）。只在 schema 明确要求对象 / 数组 / 字符串时才改，
+ * 其余一律原样交给工具层校验；解析不了就保持原值。
+ */
+function coerceArgumentsToSchema(
+  args: Record<string, unknown>,
+  schema: unknown,
+): Record<string, unknown> {
+  const properties =
+    isPlainRecord(schema) && isPlainRecord(schema.properties) ? schema.properties : null;
+  if (!properties) return args;
+  const coerced: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args)) {
+    const property = properties[key];
+    const type = isPlainRecord(property) ? property.type : undefined;
+    if (typeof value !== "string") {
+      coerced[key] = value;
+      continue;
+    }
+    if (type === "object" || type === "array") {
+      const parsed = parseProtocolJsonValue(value.trim());
+      // 对象参数写成 null 等价于没传：丢掉，让可选参数走默认值。
+      if (parsed !== null) coerced[key] = typeof parsed === "string" ? value : parsed;
+    } else if (type === "string" && /^".*"$/s.test(value.trim())) {
+      const parsed = parseProtocolJsonValue(value.trim());
+      coerced[key] = typeof parsed === "string" ? parsed : value;
+    } else {
+      coerced[key] = value;
+    }
+  }
+  return coerced;
 }
 
 /** JSON 解析失败就把原文当字符串返回；协议参数里出现裸字符串是常见的模型手误。 */

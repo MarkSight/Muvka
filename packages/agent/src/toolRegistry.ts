@@ -137,7 +137,15 @@ export class ToolRegistry {
     ) {
       return { error: { code: "forbidden_tool", tool: name } };
     }
-    const parsed = tool.parameters.safeParse(args);
+    let parsed = tool.parameters.safeParse(args);
+    if (!parsed.success) {
+      // 本地模型常把对象 / 数组参数写成 JSON 文本：能解析就改写后重验一次，解析不了仍按原参数报错。
+      const repaired = repairJsonTextArguments(args, parsed.error);
+      if (repaired) {
+        const retried = tool.parameters.safeParse(repaired);
+        if (retried.success) parsed = retried;
+      }
+    }
     if (!parsed.success) return invalidToolArgumentsResult(name, args, parsed.error, tool);
     const executionCtx = { ...ctx, writeApprovalVersion: undefined };
     const approvalError = await validateApprovalBeforeExecute(
@@ -156,6 +164,35 @@ export class ToolRegistry {
       return { error: err instanceof Error ? err.message : String(err) };
     }
   }
+}
+
+/**
+ * 把「期望对象 / 数组却收到字符串」的顶层参数按 JSON 解析；没有可改的参数、或解析结果类型不对时返回 null。
+ * 只看顶层键：嵌套位置的类型错误保持原样，交给模型按错误提示自己改。
+ */
+function repairJsonTextArguments(
+  args: Record<string, unknown>,
+  error: z.ZodError,
+): Record<string, unknown> | null {
+  let repaired: Record<string, unknown> | null = null;
+  for (const issue of error.issues) {
+    if (issue.code !== "invalid_type" || issue.received !== "string" || issue.path.length !== 1) {
+      continue;
+    }
+    const key = issue.path[0];
+    if (typeof key !== "string") continue;
+    const value = args[key];
+    if (typeof value !== "string") continue;
+    try {
+      const parsedValue: unknown = JSON.parse(value.trim());
+      const isObject = typeof parsedValue === "object" && parsedValue !== null;
+      if (!isObject || Array.isArray(parsedValue) !== (issue.expected === "array")) continue;
+      repaired = { ...(repaired ?? args), [key]: parsedValue };
+    } catch {
+      // 不是合法 JSON 文本：保持原样
+    }
+  }
+  return repaired;
 }
 
 /**

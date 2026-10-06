@@ -23,6 +23,7 @@ import {
   mediaAssetMemberships,
   mediaAssetVersions,
   normalizeStoredRef,
+  storyboards,
 } from "@markartland/db";
 import { and, eq, inArray } from "drizzle-orm";
 import {
@@ -189,4 +190,51 @@ export function syncProjectProductionMedia(
     imported += 1;
   }
   return { imported };
+}
+
+/**
+ * 给项目分镜的当前图片登记媒体版本（只登记版本，不挂素材库 membership）。
+ *
+ * 连贯性准入把分镜图当关键帧（首帧）用时要读它的内容哈希，哈希只能来自媒体版本；资产图有首页素材库同步
+ * 兜底，分镜图没有，导致图生视频永远拿不到关键帧。幂等：同内容复用已有版本；路径越界 / 后缀不认 /
+ * 文件不存在只跳过这一张。返回本次新登记（含复用命中）的分镜图数。
+ */
+export function registerStoryboardImageVersions(
+  db: MarkArtLandDb,
+  input: { projectId: string; ownerUserId: string },
+): { registered: number } {
+  let registered = 0;
+  for (const row of db
+    .select({ id: storyboards.id, imagePath: storyboards.imagePath })
+    .from(storyboards)
+    .where(eq(storyboards.projectId, input.projectId))
+    .all()) {
+    if (!row.imagePath) continue;
+    let dataRef: string | null;
+    try {
+      dataRef = normalizeStoredRef(row.imagePath);
+    } catch {
+      continue;
+    }
+    const mediaType = dataRef ? imageMediaType(dataRef) : null;
+    if (!dataRef || !mediaType) continue;
+    let bytes: Buffer;
+    try {
+      const path = materializeForProvider(dataRef);
+      if (!existsSync(path) || !statSync(path).isFile()) continue;
+      bytes = readFileSync(path);
+    } catch {
+      continue;
+    }
+    materializeMediaVersion(db, {
+      ownerUserId: input.ownerUserId,
+      dataRef,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      byteLength: bytes.byteLength,
+      mediaKind: "image",
+      mediaType,
+    });
+    registered += 1;
+  }
+  return { registered };
 }

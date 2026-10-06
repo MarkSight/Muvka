@@ -537,7 +537,11 @@ export function buildRecordingLlmClient(
       const resolved = resolveOverride
         ? resolveOverride(input.model)
         : resolveTextLlm(db, projectId, input.model);
-      const prepared = await prepareProviderSkillUploadOptions(db, input, resolved);
+      const prepared = await prepareProviderSkillUploadOptions(
+        db,
+        withResolvedModelRef(input, resolved),
+        resolved,
+      );
       const collector = createLifecyclePerformanceCollector();
       const audited = withLifecycleAudit(prepared, resolved, source, collector);
       const timing = createModelTelemetryTiming();
@@ -562,7 +566,11 @@ export function buildRecordingLlmClient(
     },
     async stream(input, handlers) {
       const resolved = resolveTextLlm(db, projectId, input.model);
-      const prepared = await prepareProviderSkillUploadOptions(db, input, resolved);
+      const prepared = await prepareProviderSkillUploadOptions(
+        db,
+        withResolvedModelRef(input, resolved),
+        resolved,
+      );
       const collector = createLifecyclePerformanceCollector();
       const audited = withLifecycleAudit(prepared, resolved, source, collector);
       const timing = createModelTelemetryTiming();
@@ -847,6 +855,15 @@ function recordModelTelemetry(input: {
         : {}),
     },
   });
+}
+
+/**
+ * 调用方没指定模型时，把实际解析到的 `provider::model` 写回 input。
+ * 下游（`AiSdkClient` 的 Qwen 兼容分支、提供方能力判定）只看 `input.model`；不回填的话，
+ * 走项目默认文本模型的调用会被当成「非 Qwen」，不关思考、也不夹输出上限，请求被服务端拒绝。
+ */
+export function withResolvedModelRef(input: LlmCallInput, resolved: ResolvedText): LlmCallInput {
+  return input.model ? input : { ...input, model: `${resolved.providerId}::${resolved.modelName}` };
 }
 
 /**

@@ -283,6 +283,7 @@ import {
   createProductionWorkerServices,
   parseProductionSnapshot,
 } from "./productionWorkerServices";
+import { ensureProjectProductionMediaVersions } from "./projectMediaSync";
 import {
   decodePerShotPromptDocument,
   encodePerShotPromptDocument,
@@ -2594,7 +2595,10 @@ Rules:
 - Base every field strictly on the supplied chunks. Never invent.
 - Use the exact chunkId values that support the asset; do not fabricate source ids or hashes.
 - canonicalName is the stable identity. Put alternate names in aliases.
-- visualSpec must be a version-1 character, scene, or prop specification matching type.
+- visualSpec must be exactly one of the version-1 specifications below, with kind equal to type and canonicalName equal to the row canonicalName. Use only the listed keys; omit any key you cannot support from the chunks (never output empty strings). Do not put sourceRefs, lockedFields, or aliases inside visualSpec.
+  character: {"version":1,"kind":"character","canonicalName":string,"immutableTraits":string[],"silhouette":string,"face":string,"bodyProportions":string,"defaultCostume":string[],"signatureMarks":string[],"negativeTraits":string[]}
+  scene: {"version":1,"kind":"scene","canonicalName":string,"topology":string,"anchors":string[],"zones":string[],"entrances":string[],"cameraAxes":string[],"defaultTimeOfDay":string,"defaultWeather":string,"negativeTraits":string[]}
+  prop: {"version":1,"kind":"prop","canonicalName":string,"geometry":string,"material":string,"palette":string[],"scale":string,"ownerCharacterIds":string[],"interactionConstraints":string[],"negativeTraits":string[]}
 - episodes contains only explicitly supported episode numbers. Project-level sources alone do not imply every episode.
 - Respond with ONLY a JSON array. Each element:
 {
@@ -4408,6 +4412,15 @@ export async function runImageGeneration(
       model: resolved.modelName,
       units: 1,
     });
+    // 资产 / 派生资产 / 分镜图出图后立刻登记媒体版本：后续分镜与视频（分镜图当首帧关键帧）的连贯性编译要读它的内容哈希，
+    // 不能靠用户碰巧打开首页素材库才补登记。失败只会少登记，不影响这张图的交付。
+    if (targetKind === "asset" || targetKind === "derived_asset" || targetKind === "storyboard") {
+      try {
+        ensureProjectProductionMediaVersions(db, task.projectId);
+      } catch {
+        // best-effort
+      }
+    }
   } catch (err) {
     if (signal?.aborted) {
       target.setState("idle");

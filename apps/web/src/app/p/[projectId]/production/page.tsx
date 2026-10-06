@@ -1117,12 +1117,12 @@ function EpisodeStoryboardTable({
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const generateImages = useMutation({
-    mutationFn: (storyboardIds: string[]) =>
+    mutationFn: ({ storyboardIds, confirmed }: { storyboardIds: string[]; confirmed: boolean }) =>
       api<TaskSubmissionResponse>(`/api/projects/${projectId}/storyboards/generate`, {
         method: "POST",
         // 与资产面板同一口径，见 `docs/designs/2026-09-05-提示词生成与媒体生成原子化.md`（D-005）：
         // 派发前先重写提示词，不区分首次与覆盖。
-        json: { storyboardIds, promptMode: "regenerate" },
+        json: { storyboardIds, promptMode: "regenerate", confirmed },
       }),
     onSuccess: (response) => {
       const summary = summarizeTaskSubmission(response);
@@ -1133,7 +1133,20 @@ function EpisodeStoryboardTable({
         ["episode-storyboard-table", projectId, episodeId],
       ]);
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+    onError: async (error, request) => {
+      // 连贯性准入要求确认（警告不阻止生成，但必须确认）：用户确认后带 `confirmed: true` 重提一次，
+      // 否则这条路径永远停在红色提示上。已确认过的请求不再弹窗，避免循环。
+      const needsConfirmation =
+        !request.confirmed &&
+        error instanceof Error &&
+        error.message.includes("continuity_confirmation_required");
+      if (needsConfirmation && (await confirm(t.errContinuityRequiresConfirmation))) {
+        setOperationMessage(null);
+        generateImages.mutate({ ...request, confirmed: true });
+        return;
+      }
+      setOperationMessage(taskSubmissionErrorMessage(error, t));
+    },
   });
   const generateAudio = useMutation({
     mutationFn: (storyboardIds: string[]) =>
@@ -1255,7 +1268,7 @@ function EpisodeStoryboardTable({
     if (ids.length === 0) return false;
     const overwrites = ids.some((id) => byId.get(id)?.imagePath);
     if (overwrites && !(await confirm(t.regenerateConfirm))) return false;
-    generateImages.mutate(ids);
+    generateImages.mutate({ storyboardIds: ids, confirmed: false });
     return true;
   };
   const runAudio = async (ids: string[]) => {

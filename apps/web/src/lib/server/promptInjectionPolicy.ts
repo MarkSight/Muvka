@@ -55,6 +55,7 @@ import {
   domainFailure,
   domainSuccess,
 } from "./dataObjects/contracts";
+import { contentHashForLocation } from "./mediaContentHash";
 import { buildProjectTurnContext } from "./projectContext";
 import { artStyleAnchors, projectVideoRatio } from "./styleManual";
 
@@ -246,26 +247,6 @@ export interface CompileImageGenerationInput {
   generationPlan?: AssetGenerationPlan;
   /** worker 在计费/提交前置为 true：连续性编译失败直接抛错，不再降级；旧 UI 调用方可以省略。 */
   strictContinuity?: boolean;
-}
-
-/**
- * 按媒体引用查它的内容 hash：`mediaAssetVersions` 里同一 `dataRef` 恰好只有一个不同 sha256 时返回它，
- * 否则返回 `null`。多个版本或零版本都算「无法证明内容」；材料带 `null` hash 时下游审计按
- * `reference_unavailable` 处理，不当真值用。
- */
-function contentHashForLocation(db: MarkArtLandDb, location: string | null): string | null {
-  if (!location) return null;
-  const hashes = [
-    ...new Set(
-      db
-        .select({ sha256: mediaAssetVersions.sha256 })
-        .from(mediaAssetVersions)
-        .where(eq(mediaAssetVersions.dataRef, location))
-        .all()
-        .map((row) => row.sha256),
-    ),
-  ];
-  return hashes.length === 1 ? (hashes[0] ?? null) : null;
 }
 
 /**

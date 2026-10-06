@@ -78,6 +78,7 @@ import {
   type MediaCandidateGateStatus,
   resolveMediaCandidateGateEvidence,
 } from "./mediaCandidates";
+import { contentHashForLocation } from "./mediaContentHash";
 
 // ── 稳定判定码与阶段 ───────────────────────────────────────────────────────────────
 
@@ -893,27 +894,6 @@ function canonicalImageFor(
   }
   const hash = contentHashForLocation(db, currentPath);
   return hash ? { candidateId: null, contentHash: hash } : null;
-}
-
-/**
- * 按位置反查媒体版本登记的 sha256。
- *
- * 同一位置有多个不同 hash 时返回 `null`（不猜是哪一个）：hash 是内容身份，猜错等于给素材挂上别人的字节。
- * 查询只按 `dataRef`（Data Root 内的位置）匹配、不带 `projectId`：这里取的是内容摘要，不是项目数据。
- */
-function contentHashForLocation(db: MarkArtLandDb, location: string | null): string | null {
-  if (!location) return null;
-  const hashes = [
-    ...new Set(
-      db
-        .select({ sha256: mediaAssetVersions.sha256 })
-        .from(mediaAssetVersions)
-        .where(eq(mediaAssetVersions.dataRef, location))
-        .all()
-        .map((row) => row.sha256),
-    ),
-  ];
-  return hashes.length === 1 ? (hashes[0] ?? null) : null;
 }
 
 // ── D-009 预检载体计划 ───────────────────────────────────────────────────────────

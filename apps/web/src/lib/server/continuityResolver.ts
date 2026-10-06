@@ -31,6 +31,7 @@ import {
 import type { IntentMaterial, MaterialModality, MaterialSemanticRole } from "@markartland/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { resolveEffectiveCharacterBinding } from "./dataObjects/continuityCommands";
+import { contentHashForLocation } from "./mediaContentHash";
 
 /** 资产族来源：基础资产与衍生资产。 */
 type AssetKind = "asset" | "derived_asset";
@@ -199,27 +200,6 @@ function finish(
 }
 
 /**
- * 按位置反查媒体版本登记的 sha256。
- *
- * 同一位置有多个不同 hash 时返回 `null`（不猜是哪一个）：hash 是内容身份，猜错等于把别人的字节认成这条
- * 素材。查询只按 `dataRef` 匹配、不带 `projectId`——取的是内容摘要，不是项目数据。
- */
-function contentHashFor(db: MarkArtLandDb, location: string | null): string | null {
-  if (!location) return null;
-  const hashes = [
-    ...new Set(
-      db
-        .select({ sha256: mediaAssetVersions.sha256 })
-        .from(mediaAssetVersions)
-        .where(eq(mediaAssetVersions.dataRef, location))
-        .all()
-        .map((row) => row.sha256),
-    ),
-  ];
-  return hashes.length === 1 ? (hashes[0] ?? null) : null;
-}
-
-/**
  * 建项目内的资产目录：基础资产 + 衍生资产，键是行 id。
  *
  * 两个查询都带 `projectId`，跨项目行进不来。`revision` 基础资产取 `updatedAt`、衍生资产取 `createdAt`，
@@ -280,7 +260,7 @@ function assetFact(
   order: number,
   verification: ContinuityReferenceFact["verification"] = "verified",
 ): ContinuityReferenceFact {
-  const contentHash = contentHashFor(db, record.location);
+  const contentHash = contentHashForLocation(db, record.location);
   return {
     sourceKind: record.assetKind,
     sourceId: record.id,
@@ -528,7 +508,7 @@ function frameFact(
   order: number,
   subjectIds: string[],
 ): ContinuityReferenceFact {
-  const contentHash = contentHashFor(db, row.imagePath);
+  const contentHash = contentHashForLocation(db, row.imagePath);
   return {
     sourceKind: "storyboard_image",
     sourceId: row.id,
@@ -716,7 +696,7 @@ export function resolveVideoTrackContinuityReferences(
         required: true,
         order: sourceOrder++,
         location,
-        contentHash: contentHashFor(db, location),
+        contentHash: contentHashForLocation(db, location),
         verification: "legacy_unverifiable",
       });
     }
