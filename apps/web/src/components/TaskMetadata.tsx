@@ -90,11 +90,11 @@ export function failureFirstSentence(reason: string): string {
  * 限高滚动且 `break-all` 防止长 token 撑破行宽。
  */
 export function TaskFailureDetails({ reason }: { reason: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return (
     <details className="mt-1 text-12">
       <summary className="cursor-pointer text-status-danger-fg">
-        {diagnosticReasonText(failureFirstSentence(reason), t) || t.uiTaskFailure}
+        {diagnosticReasonText(failureFirstSentence(reason), t, { locale }) || t.uiTaskFailure}
       </summary>
       <p className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-all text-fg-muted">
         {reason}

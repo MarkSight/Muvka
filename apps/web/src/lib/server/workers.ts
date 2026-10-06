@@ -317,6 +317,7 @@ import { storageRoot, storeBytes, storeRemoteAsset } from "./storage";
 import { createJsonArrayStreamer } from "./streamingJsonArray";
 import { artManualForProject, artStyleVideoTags, directorStyleFragment } from "./styleManual";
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
+import { computeTrackReferences } from "./trackReferenceSync";
 import { recordUnitUsage } from "./usage";
 import {
   completeVideoCandidate,
@@ -6763,27 +6764,10 @@ async function buildTrackVideoPrompt(
     },
   );
 
-  // 把收集到的输入持久化成归一化的轨引用（保留音频绑定——这里只重建视觉引用）。
-  const refs = db
-    .select()
-    .from(videoTrackReferences)
-    .where(
-      and(
-        eq(videoTrackReferences.videoTrackId, trackId),
-        eq(videoTrackReferences.sourceKind, "audio"),
-      ),
-    )
-    .orderBy(videoTrackReferences.order)
-    .all()
-    .map((ref) => ({ sourceKind: ref.sourceKind, sourceId: ref.sourceId, role: ref.role }));
-  for (const [i, row] of rows.entries()) {
-    if (!row.imagePath) continue;
-    const role = i === 0 ? "first_frame" : i === rows.length - 1 ? "last_frame" : "reference_image";
-    refs.push({ sourceKind: "storyboard_image", sourceId: row.id, role });
-  }
-  for (const assetId of referencedAssetIds) {
-    refs.push({ sourceKind: "asset", sourceId: assetId, role: "reference_image" });
-  }
+  // 把收集到的输入持久化成归一化的轨引用；组装口径只在 `computeTrackReferences`（保留音频绑定，
+  // 其余视觉引用重建）。
+  const refs = computeTrackReferences(db, task.projectId, trackId, { dropForeignKinds: true });
+  if (!refs) throw new Error("Track is not linked to any storyboard");
   const replaced = replaceTrackReferences(
     db,
     { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },

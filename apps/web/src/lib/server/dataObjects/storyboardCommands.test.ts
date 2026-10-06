@@ -292,6 +292,28 @@ describe("storyboard relation commands", () => {
     ).toEqual(["das_1", "ast_1"]);
   });
 
+  it("writes the scene first so the first two joins are the required visual references", () => {
+    const db = fixture();
+    const refs = [
+      { assetId: "prop_1", assetKind: "asset" as const },
+      { assetId: "das_1", assetKind: "derived_asset" as const },
+      { assetId: "scene_1", assetKind: "asset" as const },
+    ];
+    expect(replaceStoryboardAssetRefs(db, context, "stb_1", refs)).toMatchObject({ ok: true });
+    const ordered = ["scene_1", "das_1", "prop_1"];
+    expect(
+      db
+        .select({ assetId: storyboardAssets.assetId })
+        .from(storyboardAssets)
+        .orderBy(asc(storyboardAssets.order))
+        .all()
+        .map((row) => row.assetId),
+    ).toEqual(ordered);
+    expect(
+      db.select().from(storyboards).where(eq(storyboards.id, "stb_1")).get()?.relatedAssetIds,
+    ).toEqual(ordered);
+  });
+
   it("supports reorder and empty replace", () => {
     const db = fixture();
     replaceStoryboardAssetRefs(db, context, "stb_1", [

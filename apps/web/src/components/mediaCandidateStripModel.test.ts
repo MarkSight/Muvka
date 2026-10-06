@@ -10,6 +10,7 @@ import {
   needsAdoption,
   partitionCandidates,
   shouldRenderCandidateStrip,
+  splitMissingKeyframeFailures,
 } from "./mediaCandidateStripModel";
 
 /**
@@ -275,5 +276,74 @@ describe("strip wiring for adoption, batch adopt and manual approval (source tri
   it("D-045: the failure summary spells out the reason and offers an optional retry", () => {
     expect(stripSource).toContain("onRetryFailed");
     expect(stripSource).toContain("failureMessage(");
+  });
+});
+
+describe("F-105: manual approval entry stays reachable for a lone adopted candidate", () => {
+  it("opens the strip for a single adopted candidate whose gate is unchecked", () => {
+    expect(
+      shouldRenderCandidateStrip({
+        visibleCount: 1,
+        failedCount: 0,
+        isAudio: false,
+        hasBackfillEntry: false,
+        hasApprovable: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps hiding the strip for a lone adopted candidate whose gate already passed", () => {
+    expect(
+      shouldRenderCandidateStrip({
+        visibleCount: 1,
+        failedCount: 0,
+        isAudio: false,
+        hasBackfillEntry: false,
+        hasApprovable: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("derives the flag from canManuallyApprove on the visible candidates", () => {
+    const adopted = {
+      id: "a",
+      state: "succeeded",
+      filePath: "x.png",
+      selected: true,
+      targetKind: "storyboard",
+    };
+    expect(canManuallyApprove({ ...adopted, gateStatus: "unchecked" })).toBe(true);
+    expect(canManuallyApprove({ ...adopted, gateStatus: "pass" })).toBe(false);
+    expect(stripSource).toContain("hasApprovable");
+  });
+});
+
+describe("D-109: tracks missing an approved keyframe get one actionable notice", () => {
+  it("splits reference_capacity_insufficient failures out of the generic failure list", () => {
+    const result = splitMissingKeyframeFailures([
+      { targetId: "trk_1", code: "reference_capacity_insufficient" },
+      { id: "trk_2", error: "reference_capacity_insufficient" },
+      { targetId: "trk_3", code: "model_not_configured" },
+    ]);
+    expect(result.missingKeyframeTrackIds).toEqual(["trk_1", "trk_2"]);
+    expect(result.otherFailures).toEqual([{ targetId: "trk_3", code: "model_not_configured" }]);
+  });
+
+  it("is a no-op when nothing is missing a keyframe", () => {
+    const failures = [{ targetId: "trk_9", code: "timeout" }];
+    expect(splitMissingKeyframeFailures(failures)).toEqual({
+      missingKeyframeTrackIds: [],
+      otherFailures: failures,
+    });
+  });
+
+  it("wires the notice and the jump to the storyboard table in the tracks panel", () => {
+    const page = readFileSync(
+      fileURLToPath(new URL("../app/p/[projectId]/production/page.tsx", import.meta.url)),
+      "utf8",
+    );
+    expect(page).toContain("splitMissingKeyframeFailures(");
+    expect(page).toContain("t.trackMissingApprovedKeyframe");
+    expect(page).toContain("onGoToStoryboardTable");
   });
 });

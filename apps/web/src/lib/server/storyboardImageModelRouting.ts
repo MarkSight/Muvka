@@ -10,6 +10,7 @@
  */
 import type { MarkArtLandDb } from "@markartland/db";
 import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+import { MAX_STORYBOARD_VISUAL_REFERENCES } from "../storyboardVisualReferences";
 import type { AssetGenerationPlan } from "./assetGenerationPolicy";
 import { compileImageGenerationRequest } from "./promptInjectionPolicy";
 
@@ -23,7 +24,7 @@ const STUDIO_TIERS = [
 ] as const;
 
 /** 路由出的参考档位最多接受的引用数；再多就让用户精简而不是静默丢图。 */
-export const MAX_STORYBOARD_IMAGE_REFERENCES = 2;
+export const MAX_STORYBOARD_IMAGE_REFERENCES = MAX_STORYBOARD_VISUAL_REFERENCES;
 
 function tierModelRef(tier: (typeof STUDIO_TIERS)[number]): string {
   return `comfyui::${STUDIO_IMAGE_PREFIX}${tier.key}:${tier.workflowId}`;

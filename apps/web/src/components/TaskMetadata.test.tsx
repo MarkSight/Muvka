@@ -77,6 +77,13 @@ describe("TaskFailureDetails", () => {
     expect(summary).not.toContain("reference_capacity_insufficient");
   });
 
+  it("en 界面里未登记码带中文原文只显示通用文案，原文留在详情", () => {
+    const html = renderToStaticMarkup(<TaskFailureDetails reason="[mystery_code] 中文原因" />);
+    const summary = html.match(/<summary[^>]*>([^<]*)<\/summary>/)?.[1] ?? "";
+    expect(summary).toBe(DICTIONARIES.en.mediaGenerationFailed);
+    expect(html).toContain("中文原因");
+  });
+
   it("falls back to the generic label only when the reason is blank", () => {
     const html = renderToStaticMarkup(<TaskFailureDetails reason="   " />);
     expect(html).toMatch(/<summary[^>]*>[^<]+<\/summary>/);

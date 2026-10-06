@@ -450,10 +450,10 @@ describe("video worker continuity manifest", () => {
     await runVideoGeneration(db, task(model));
 
     expect(capture.generic).toHaveLength(1);
+    // 分镜必需视觉参考限 2 个（场景 + 主角色），道具只作文字提及。
     expect(capture.generic[0]?.images).toEqual([
       "https://assets.test/station.png",
       "https://assets.test/hero.png",
-      "https://assets.test/key.png",
     ]);
     const candidate = db.select().from(videoCandidates).get()!;
     const track = db.select().from(videoTracks).where(eq(videoTracks.id, "track_1")).get()!;
@@ -464,13 +464,12 @@ describe("video worker continuity manifest", () => {
       references: [
         { semanticRole: "scene", contentHash: "sha256_station" },
         { semanticRole: "identity", contentHash: "sha256_hero" },
-        { semanticRole: "prop", contentHash: "sha256_key" },
       ],
     });
     expect(track.selectedCandidateId).toBeNull();
   });
 
-  it("keeps the full scene/identity/prop closure on every multi-shot request", async () => {
+  it("keeps the scene/identity required closure on every multi-shot request", async () => {
     const model = encodeModelRef("generic-video", "seedance-2-0");
     const db = makeDb("generic-video");
     addContinuityTrack(db, {
@@ -483,16 +482,8 @@ describe("video worker continuity manifest", () => {
 
     expect(capture.generic).toHaveLength(2);
     expect(capture.generic.map((body) => body.images)).toEqual([
-      [
-        "https://assets.test/station.png",
-        "https://assets.test/hero.png",
-        "https://assets.test/key.png",
-      ],
-      [
-        "https://assets.test/station.png",
-        "https://assets.test/hero.png",
-        "https://assets.test/key.png",
-      ],
+      ["https://assets.test/station.png", "https://assets.test/hero.png"],
+      ["https://assets.test/station.png", "https://assets.test/hero.png"],
     ]);
   });
 
@@ -506,7 +497,6 @@ describe("video worker continuity manifest", () => {
       referenceImages: [
         { url: "https://assets.test/station.png", role: "scene" },
         { url: "https://assets.test/hero.png", role: "identity" },
-        { url: "https://assets.test/key.png", role: "prop" },
       ],
     });
     // 引用计划绝不占帧位：H3 上这两种载体互斥（D-009/D-018）。
@@ -524,7 +514,6 @@ describe("video worker continuity manifest", () => {
     expect(materialValues(capture.comfy[0]?.material)).toEqual([
       "https://assets.test/station.png",
       "https://assets.test/hero.png",
-      "https://assets.test/key.png",
     ]);
   });
 
@@ -545,15 +534,33 @@ describe("video worker continuity manifest", () => {
     expect(capture.vendor[0]?.referenceImages).toBeUndefined();
   });
 
-  it("rejects required capacity before candidate creation, billing or submission", async () => {
+  it("caps required references at two so five attached assets stay within capacity", async () => {
     const model = encodeModelRef("generic-video", "seedance-2-0");
     const db = makeDb("generic-video");
+    addContinuityTrack(db, { model, assetCount: 5 });
+
+    await runVideoGeneration(db, task(model));
+
+    // 其余 3 个挂接只作文字提及，不再触发 reference_capacity_insufficient。
+    expect(capture.generic).toHaveLength(1);
+    expect(capture.generic[0]?.images).toEqual([
+      "https://assets.test/station.png",
+      "https://assets.test/hero.png",
+    ]);
+  });
+
+  it("rejects required capacity before candidate creation, billing or submission", async () => {
+    // 纯帧位 profile 没有引用槽（容量 0）：必需的场景 + 角色引用封顶为 2 个后仍装不下，
+    // 又没有合格关键帧承接，准入必须在建候选、扣费、提交远端前 fail-closed。
+    const model = encodeModelRef("vidu", "viduq3-turbo");
+    const db = makeDb("vidu");
     addContinuityTrack(db, { model, assetCount: 5 });
 
     await expect(runVideoGeneration(db, task(model))).rejects.toThrow(
       "reference_capacity_insufficient",
     );
 
+    expect(capture.vendor).toHaveLength(0);
     expect(capture.generic).toHaveLength(0);
     expect(db.select().from(videoCandidates).all()).toHaveLength(0);
     expect(db.select().from(videoTracks).get()?.state).toBe("idle");

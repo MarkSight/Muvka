@@ -61,6 +61,7 @@ import { ChannelVariantMatrix } from "@/components/ad/ChannelVariantMatrix";
 import { DeliveryChecklist } from "@/components/ad/DeliveryChecklist";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
 import { assetFailureView } from "@/components/assetCardProcessingAction";
+import { splitMissingKeyframeFailures } from "@/components/mediaCandidateStripModel";
 import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionHistory";
 import { ProductionRunWorkspace } from "@/components/production/ProductionRunWorkspace";
 import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
@@ -71,7 +72,7 @@ import { TrackModeSelector } from "@/components/workflow/TrackModeSelector";
 import { WorkspaceAuxiliary } from "@/components/workflow/WorkspaceSupport";
 import { useBatchedExpand } from "@/components/workflow/useBatchedExpand";
 import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
-import { api } from "@/lib/api";
+import { api, requestJson } from "@/lib/api";
 import { assetMedia, assetPreviewRatio, groupMediaCandidates } from "@/lib/client/assetProjection";
 import { diagnosticReasonText } from "@/lib/client/diagnosticCodeText";
 import {
@@ -119,8 +120,13 @@ import { useParams, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useMemo, useState } from "react";
 import {
   adoptCandidateWithGateConfirm,
+  adoptTrackCandidateWithConfirm,
+  canonicalizeBareAssetIds,
+  classifyStoryboardAssetLinks,
   durationAdjustmentCount,
   isTrackVideoUngenerated,
+  mergeAssetMentionCatalogs,
+  promoteStoryboardAssetToImageReference,
   storyboardReferencedExtraAssets,
 } from "./candidateAdoption";
 import {
@@ -542,7 +548,11 @@ function ProductionPageBody() {
             <EpisodeAssetsPanel projectId={projectId} episodeId={episodeId} episode={selected} />
           )}
           {active === "video_tracks" && (
-            <EpisodeTracksPanel projectId={projectId} episodeId={episodeId} />
+            <EpisodeTracksPanel
+              projectId={projectId}
+              episodeId={episodeId}
+              onGoToStoryboardTable={() => setActive("storyboard_table")}
+            />
           )}
           {active === "channel_variants" && <ChannelVariantMatrix projectId={projectId} />}
           {active === "delivery" && <DeliveryChecklist projectId={projectId} />}
@@ -594,7 +604,7 @@ function ProductionPageBody() {
  * 认不出的 token 按 `renderAssetMentionParts` 的口径保留为普通文本。
  */
 function promptWithAssetNames(text: string, catalog: AssetMentionCatalogItem[]): string {
-  const parts = renderAssetMentionParts(text, catalog);
+  const parts = renderAssetMentionParts(canonicalizeBareAssetIds(text, catalog), catalog);
   if (parts.length === 0) return text;
   return parts.map((part) => (part.type === "mention" ? `@${part.text}` : part.text)).join("");
 }
@@ -704,6 +714,11 @@ function EpisodeAssetsPanel({
   const { t } = useI18n();
   // 带当前语言的包装：批量失败走统一诊断码映射；`.map(failureMessage)` 的下标参数不能当字典传。
   const failureMessage = (failure: TaskSubmissionFailure) => failureMessageForLocale(failure, t);
+  // 批量生成的失败行：服务端按资产分流并附带资产名，提示里点名失败的是哪一个。
+  const failureLine = (failure: TaskSubmissionFailure & { name?: string }) => {
+    const reason = failureMessage(failure);
+    return failure.name ? `${failure.name}: ${reason}` : reason;
+  };
   const ratio = useProjectRatio(projectId);
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirm();
@@ -760,17 +775,30 @@ function EpisodeAssetsPanel({
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
   const generate = useMutation({
-    mutationFn: (assetIds: string[]) =>
-      api<TaskSubmissionResponse>(`/api/projects/${projectId}/assets/generate`, {
+    // 全部资产不可生成时服务端回 409 且体里带 `failures`，用 requestJson 读体才能点名失败资产，
+    // 别让 api() 把它压成一个不点名的 code（与资产页同法）。
+    mutationFn: async (assetIds: string[]): Promise<TaskSubmissionResponse> => {
+      const result = await requestJson<
+        TaskSubmissionResponse,
+        { error?: string; failures?: TaskSubmissionFailure[] }
+      >(`/api/projects/${projectId}/assets/generate`, {
         method: "POST",
         // 一律先重写提示词再派发，见 `docs/designs/2026-09-05-提示词生成与媒体生成原子化.md`（D-005、4.3 调用方表）：
         // 这个按钮不区分首次与覆盖，两条路径统一按 `regenerate` 走「授权提示词 → 派任务」的原子流程。
         json: { assetIds, promptMode: "regenerate" },
-      }),
+      });
+      if (result.ok) return result.data;
+      const { failure } = result;
+      if (failure.status === 0) throw new Error("network_unreachable");
+      if (failure.status === 409 && failure.body?.failures?.length) {
+        return { failures: failure.body.failures };
+      }
+      throw new Error(failure.body?.error ?? `request_failed_${failure.status}`);
+    },
     onSuccess: (response) => {
       const summary = summarizeTaskSubmission(response);
       setOperationMessage(
-        summary.hasFailures ? summary.failures.map(failureMessage).join("\n") : null,
+        summary.hasFailures ? summary.failures.map(failureLine).join("\n") : null,
       );
       invalidateTaskSubmissionQueries(queryClient, projectId, [
         ["episode-assets", projectId, episodeId],
@@ -1170,7 +1198,7 @@ function EpisodeStoryboardTable({
   episodeNumber?: number;
   onFocusStoryboard?: (storyboardId: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   // 带当前语言的包装：批量失败走统一诊断码映射；`.map(failureMessage)` 的下标参数不能当字典传。
   const failureMessage = (failure: TaskSubmissionFailure) => failureMessageForLocale(failure, t);
   const ratio = useProjectRatio(projectId);
@@ -1299,6 +1327,19 @@ function EpisodeStoryboardTable({
     },
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
+  // 「设为图参考」：只调整挂接顺序，走既有分镜编辑 PATCH（服务端按场景 > 角色重排并写回 ord）。
+  const promoteAsset = useMutation({
+    mutationFn: ({ storyboardId, assetIds }: { storyboardId: string; assetIds: string[] }) =>
+      api(`/api/projects/${projectId}/storyboards/${storyboardId}`, {
+        method: "PATCH",
+        json: { associatedAssetsIds: assetIds },
+      }),
+    onSuccess: () => {
+      setOperationMessage(null);
+      invalidate();
+    },
+    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+  });
   const runPrompt = async (row: StoryboardRow) => {
     if (!(await confirmRegenerate(!!row.visualPrompt.trim(), () => confirm(t.regenerateConfirm))))
       return;
@@ -1325,9 +1366,30 @@ function EpisodeStoryboardTable({
   const rows = data.data?.storyboards ?? [];
   const { selected, toggle, replaceAll, clear } = useSelection(rows.map((r) => r.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
-  const assetCatalog = buildAssetMentionCatalog(
+  const episodeCatalog = buildAssetMentionCatalog(
     assetsQ.data?.assets ?? [],
     assetsQ.data?.derivedAssets ?? [],
+  );
+  // 分镜可以挂接其他集的资产：本集清单之外的资产名取项目资产只读查询（`view=summary` 不带候选），
+  // 否则资产列与提示词会把 `ast_…` 原样露给用户（F-102）。只在确有缺口时才发请求。
+  const catalogKeys = new Set(episodeCatalog.map((item) => `${item.assetKind}:${item.assetId}`));
+  const hasUnnamedLinks = (data.data?.storyboardAssets ?? []).some(
+    (link) => !catalogKeys.has(`${link.assetKind ?? "asset"}:${link.assetId}`),
+  );
+  const projectAssetsQ = useQuery({
+    queryKey: ["project-assets-summary", projectId],
+    queryFn: () =>
+      api<{ assets: Asset[]; derivedAssets?: DerivedAsset[] }>(
+        `/api/projects/${projectId}/assets?view=summary`,
+      ),
+    enabled: hasUnnamedLinks,
+  });
+  const assetCatalog = mergeAssetMentionCatalogs(
+    episodeCatalog,
+    buildAssetMentionCatalog(
+      projectAssetsQ.data?.assets ?? [],
+      projectAssetsQ.data?.derivedAssets ?? [],
+    ),
   );
   const linksByStoryboard = new Map<string, StoryboardAssetLink[]>();
   for (const link of data.data?.storyboardAssets ?? []) {
@@ -1638,14 +1700,26 @@ function EpisodeStoryboardTable({
                         {row.subtitle || t.empty}
                       </td>
                       <td className="px-2 py-2">
-                        <AssetRefChips links={links} catalog={assetCatalog} />
+                        <AssetRefChips
+                          links={links}
+                          catalog={assetCatalog}
+                          busy={promoteAsset.isPending}
+                          onPromote={(assetId) => {
+                            const assetIds = promoteStoryboardAssetToImageReference(
+                              links,
+                              assetId,
+                              assetCatalog,
+                            );
+                            if (assetIds) promoteAsset.mutate({ storyboardId: row.id, assetIds });
+                          }}
+                        />
                       </td>
                       <td className="px-2 py-2">
                         <StateChip state={row.generationState} />
                         {promptFailure && (
                           <div className="mt-1 space-y-1">
                             <p className="text-11 text-status-danger-fg">
-                              {diagnosticReasonText(promptFailure, t)}
+                              {diagnosticReasonText(promptFailure, t, { locale })}
                             </p>
                             <button
                               type="button"
@@ -1884,7 +1958,16 @@ interface TrackReference {
  * 生成提交走单轨的 `/prompts/generate` 或批量的 `tracks/prompt`、`tracks/generate`；
  * 生成结束后统一失效 `episode-tracks`、`tasks` 与连贯性审计，并按需重试需确认的轨道。
  */
-function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episodeId: string }) {
+function EpisodeTracksPanel({
+  projectId,
+  episodeId,
+  onGoToStoryboardTable,
+}: {
+  projectId: string;
+  episodeId: string;
+  /** 缺已批准关键帧提示上的跳转：切到分镜表页签（采用 / 批准分镜图的地方）。 */
+  onGoToStoryboardTable?: () => void;
+}) {
   const { t } = useI18n();
   // 带当前语言的包装：批量失败走统一诊断码映射；`.map(failureMessage)` 的下标参数不能当字典传。
   const failureMessage = (failure: TaskSubmissionFailure) => failureMessageForLocale(failure, t);
@@ -1918,6 +2001,8 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
   const { confirm, dialog } = useConfirm();
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const [durationNotice, setDurationNotice] = useState<string | null>(null);
+  // 提交被「缺已批准关键帧」挡下的轨道：合并成一条带跳转的提示，不逐轨显示原始码（F-109）。
+  const [missingKeyframeTrackIds, setMissingKeyframeTrackIds] = useState<string[]>([]);
   const invalidate = invalidateQuery(queryClient, ["episode-tracks", projectId, episodeId]);
 
   // 声明式能力（负向提示、翻译、参考强度）与可用视频模型，供增强生成条使用。
@@ -1977,9 +2062,13 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
       }),
     onSuccess: async (response, request) => {
       const summary = summarizeTaskSubmission(response);
+      const { missingKeyframeTrackIds: missingIds, otherFailures } = splitMissingKeyframeFailures(
+        summary.failures,
+      );
+      setMissingKeyframeTrackIds(missingIds);
       setOperationMessage(
-        summary.hasFailures
-          ? summary.failures.map((failure) => failureMessageForLocale(failure, t)).join("\n")
+        otherFailures.length > 0
+          ? otherFailures.map((failure) => failureMessageForLocale(failure, t)).join("\n")
           : null,
       );
       // 服务端把越界时长夹取到模型允许范围后随响应带回清单；这是提示而不是失败，单独显示。
@@ -2001,11 +2090,16 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
+  // 采用走专用路由：PATCH tracks 的守卫有意拒绝人工直接换选中候选；门没过时弹确认框，
+  // 确认后由服务端记成人工决定再采用（F-106）。
   const select = useMutation({
     mutationFn: (input: { trackId: string; candidateId: string }) =>
-      api(`/api/projects/${projectId}/tracks/${input.trackId}`, {
-        method: "PATCH",
-        json: { selectedCandidateId: input.candidateId },
+      adoptTrackCandidateWithConfirm({
+        request: (path, init) => api(path, init),
+        projectId,
+        trackId: input.trackId,
+        candidateId: input.candidateId,
+        confirm: () => confirm(t.trackVideoGateConfirmAdopt),
       }),
     onSuccess: () => {
       setOperationMessage(null);
@@ -2205,6 +2299,29 @@ function EpisodeTracksPanel({ projectId, episodeId }: { projectId: string; episo
       {operationMessage && (
         <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-13 text-status-danger-fg">
           {operationMessage}
+        </div>
+      )}
+      {missingKeyframeTrackIds.length > 0 && (
+        <div
+          role="alert"
+          className="panel flex flex-wrap items-center gap-2 border border-status-warning-border bg-status-warning-soft p-3 text-13 text-status-warning-fg"
+        >
+          <span className="min-w-0 flex-1">
+            {interpolateMessage(t.trackMissingApprovedKeyframe, {
+              count: missingKeyframeTrackIds.length,
+              tracks: missingKeyframeTrackIds
+                .map((id) => {
+                  const order = trackById.get(id)?.order;
+                  return order == null ? id : `#${order + 1}`;
+                })
+                .join(", "),
+            })}
+          </span>
+          {onGoToStoryboardTable && (
+            <button type="button" className="btn-ghost shrink-0" onClick={onGoToStoryboardTable}>
+              {t.trackMissingKeyframeGoToStoryboard}
+            </button>
+          )}
         </div>
       )}
       {durationNotice && (
@@ -2603,7 +2720,7 @@ function ClampedPrompt({
   return (
     <div>
       <div className={open || !long ? "" : "line-clamp-3"}>
-        <AssetMentionText text={text} catalog={catalog} />
+        <AssetMentionText text={canonicalizeBareAssetIds(text, catalog)} catalog={catalog} />
       </div>
       {long && (
         <button
@@ -3004,14 +3121,19 @@ function MediaLightbox({
 /**
  * 分镜表的资产引用列：把挂接行渲染成可读的资产提及标签。
  *
- * 没有引用时给一个警告色角标提示，而不是留空。
+ * 每个标签标注「图参考」或「提及」；提及可「设为图参考」。没有引用时给一个警告色角标提示，而不是留空。
  */
 function AssetRefChips({
   links,
   catalog,
+  busy = false,
+  onPromote,
 }: {
   links: StoryboardAssetLink[];
   catalog: AssetMentionCatalogItem[];
+  busy?: boolean;
+  /** 把某个提及设为图参考；不传时不显示按钮。 */
+  onPromote?: (assetId: string) => void;
 }) {
   const { t } = useI18n();
   if (links.length === 0) {
@@ -3019,18 +3141,40 @@ function AssetRefChips({
       <span className="chip bg-status-warning-soft text-status-warning-fg">{t.assets}: 0</span>
     );
   }
+  // 前 2 个是必需视觉参考（图参考），其余只以文字进入提示词（提及）；划分与服务端解析同一函数。
   return (
-    <div className="flex max-w-72 flex-wrap gap-1">
-      {[...links]
-        .sort((a, b) => a.order - b.order)
-        .map((link) => (
+    <div className="flex max-w-72 flex-col gap-1">
+      {classifyStoryboardAssetLinks(links, catalog).map(({ link, role }) => (
+        <div
+          key={`${link.assetKind ?? "asset"}:${link.assetId}`}
+          className="flex min-w-0 items-center gap-1"
+        >
           <AssetMentionText
-            key={`${link.assetKind ?? "asset"}:${link.assetId}`}
             text={`@[asset:${link.assetId}]`}
             catalog={catalog}
-            className="truncate whitespace-nowrap"
+            className="min-w-0 truncate whitespace-nowrap"
           />
-        ))}
+          <span
+            className={`chip shrink-0 whitespace-nowrap ${
+              role === "image" ? "bg-accent-soft text-accent-fg" : "bg-chip text-fg-muted"
+            }`}
+          >
+            {role === "image" ? t.storyboardAssetImageRef : t.storyboardAssetMention}
+          </span>
+          {role === "mention" &&
+            onPromote &&
+            promoteStoryboardAssetToImageReference(links, link.assetId, catalog) && (
+              <button
+                type="button"
+                className="btn-ghost shrink-0 whitespace-nowrap px-1 py-0.5 text-11"
+                disabled={busy}
+                onClick={() => onPromote(link.assetId)}
+              >
+                {t.storyboardAssetSetImageRef}
+              </button>
+            )}
+        </div>
+      ))}
     </div>
   );
 }

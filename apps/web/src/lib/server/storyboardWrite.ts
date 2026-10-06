@@ -34,6 +34,7 @@ import {
 } from "@markartland/shared";
 import type { TaskCenter } from "@markartland/tasks";
 import { and, eq } from "drizzle-orm";
+import { orderForStoryboardWrite } from "../storyboardVisualReferences";
 import {
   checkEpisodeRevisionVersion,
   snapshotEpisodeBeforeMutation,
@@ -80,6 +81,20 @@ export function assetMentionCatalog(
       type: baseById.get(row.baseAssetId)?.type ?? "character",
     })),
   ];
+}
+
+/**
+ * 按「场景优先，其次角色，其余保持原序」排列挂接，前 2 位即界面与解析层认定的必需视觉参考。
+ * 只排序不增删；目录里查不到的引用类型视为未知，排在场景与角色之后（校验由调用方另做）。
+ */
+export function orderStoryboardAssetRefs(
+  refs: readonly AssetRef[],
+  catalog: readonly AssetMentionCatalogItem[],
+): AssetRef[] {
+  const typeById = new Map(catalog.map((item) => [`${item.assetKind}:${item.assetId}`, item.type]));
+  return orderForStoryboardWrite(
+    refs.map((ref) => ({ ref, type: typeById.get(`${ref.assetKind}:${ref.assetId}`) ?? null })),
+  ).map(({ ref }) => ref);
 }
 
 /**
@@ -317,7 +332,10 @@ export function writeEpisodeStoryboardRows(
     const resolved = shouldReplaceRefs
       ? resolveStoryboardAssetRefs(row, catalog)
       : { refs: [], unresolved: [] };
-    const refs = resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind }));
+    const refs = orderStoryboardAssetRefs(
+      resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind })),
+      catalog,
+    );
     const blocking = StoryboardBlockingSchema.safeParse(row.blocking ?? {});
     if (!blocking.success) return { error: "Invalid storyboard blocking" };
     const invalid = [...resolved.unresolved, ...validateAssetRefs(refs, catalog)];
@@ -504,7 +522,10 @@ export function applyStoryboardEdit(
       { associatedAssetsIds: patch.associatedAssetsIds },
       catalog,
     );
-    const refs = resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind }));
+    const refs = orderStoryboardAssetRefs(
+      resolved.refs.map(({ assetId, assetKind }) => ({ assetId, assetKind })),
+      catalog,
+    );
     const invalid = [...resolved.unresolved, ...validateAssetRefs(refs, catalog)];
     if (invalid.length > 0) {
       return { error: `Invalid storyboard asset reference(s): ${invalid.join(", ")}` };

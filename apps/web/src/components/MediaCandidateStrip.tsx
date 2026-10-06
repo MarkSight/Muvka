@@ -8,7 +8,7 @@
  * 数据通道：`candidates` 由调用方从候选查询或流式接口拿到，不缓存；单张「采用」交给 `onSelect`，
  * 只有两个动作由本组件自己发请求——「全部采用最新候选」（逐个 POST `select`，带 confirmed）与
  * 「人工批准为关键帧」（POST `gate-decision`），成功后失效带本项目 id 的查询让宿主重取。
- * 渲染状态：整条可能不渲染（单个成片已采用、无失败、无回填入口时）；失败候选不占格子，折成一行摘要
+ * 渲染状态：整条可能不渲染（单个成片已采用且门禁已有证据、无失败、无回填入口时；已采用但门禁未检查的分镜图仍开条，给出人工批准入口）；失败候选不占格子，折成一行摘要
  * （条数 + 原因，宿主给了 `onRetryFailed` 时带「重试」）；有可采用候选但都未采用时顶部显示「选择一张采用」引导；
  * 候选带 `gateStatus` 时每张下方显示门禁状态（通过 / 人工批准 / 未检查）。
  * 响应式：缩略图固定宽度（`SIZES`）并横向滚动，不随宿主变宽；音频档改成整宽纵向列表。无动画。
@@ -142,6 +142,7 @@ export function MediaCandidateStrip({
       isAudio: kind === "audio",
       hasBackfillEntry: !!onBackfillEntry,
       hasUnadopted: unadopted,
+      hasApprovable: kind === "image" && visible.some(canManuallyApprove),
     })
   )
     return null;

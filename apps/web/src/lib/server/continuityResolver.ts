@@ -30,6 +30,7 @@ import {
 } from "@markartland/db";
 import type { IntentMaterial, MaterialModality, MaterialSemanticRole } from "@markartland/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
+import { selectRequiredVisualReferences } from "../storyboardVisualReferences";
 import { resolveEffectiveCharacterBinding } from "./dataObjects/continuityCommands";
 import { contentHashForLocation } from "./mediaContentHash";
 
@@ -286,6 +287,34 @@ function assetFact(
   };
 }
 
+/**
+ * 「提及」事实：挂接了但不占参考图位的资产，只以名称进入文字，不要求图片位置与 hash（`required: false`），
+ * 所以它缺图不会让解析变成 `unavailable`。`modality: "text"` 让下游不会把它当图片参考计数或传输。
+ */
+function mentionFact(
+  record: AssetRecord,
+  role: "identity" | "scene" | "prop",
+  order: number,
+  verification: ContinuityReferenceFact["verification"],
+): ContinuityReferenceFact {
+  return {
+    sourceKind: record.assetKind,
+    sourceId: record.id,
+    assetId: record.baseAssetId,
+    assetKind: record.assetKind,
+    revision: record.revision,
+    semanticRole: role,
+    modality: "text",
+    subjectIds: [record.baseAssetId],
+    required: false,
+    order,
+    location: null,
+    contentHash: null,
+    verification,
+    ...(record.name ? { label: record.name } : {}),
+  };
+}
+
 /** `reference_unavailable` 诊断的统一构造。 */
 function missingDiagnostic(sourceId: string, message: string): ContinuityResolutionDiagnostic {
   return { code: "reference_unavailable", sourceId, message };
@@ -387,6 +416,17 @@ function resolveStoryboardRows(
       });
     }
 
+    // 必需视觉参考按类型优先级选（场景 + 主角色，共 2 个）；其余可识别类型的挂接只做提及。
+    // 悬空 / 不支持类型的挂接不参与选择，仍走下面原有的诊断分支。
+    const selectable = joins.flatMap((join) => {
+      const record = catalog.get(join.assetId);
+      return record && semanticRoleForAsset(record.type)
+        ? [{ assetId: join.assetId, type: record.type, ord: join.order }]
+        : [];
+    });
+    const mentionIds = new Set(
+      selectRequiredVisualReferences(selectable).mentions.map((item) => item.assetId),
+    );
     const seenCharacters = new Set<string>();
     for (const join of joins) {
       const record = catalog.get(join.assetId);
@@ -401,6 +441,12 @@ function resolveStoryboardRows(
           sourceId: record.id,
           message: `asset type ${record.type} is not a visual continuity role`,
         });
+        continue;
+      }
+      if (mentionIds.has(join.assetId)) {
+        references.push(
+          mentionFact(record, role, sourceOrder++, legacy ? "legacy_unverifiable" : "verified"),
+        );
         continue;
       }
       if (role !== "identity") {

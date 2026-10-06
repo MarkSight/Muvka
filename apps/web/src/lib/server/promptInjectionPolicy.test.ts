@@ -484,14 +484,14 @@ describe("prompt injection policy", () => {
       "identity",
       "prop",
     ]);
+    // 必需视觉参考限 2 个（场景 + 主角色）；道具只作文字提及，不进图片参考。
     expect(result.intent.material.map((item) => item.value)).toEqual([
       "https://assets.test/lobby.png",
       "https://assets.test/lead.png",
-      "https://assets.test/briefcase.png",
     ]);
     expect(result.projectionDiagnostics).toEqual([
       expect.objectContaining({ code: "semantic_role_projected", semanticRole: "scene" }),
-      expect.objectContaining({ code: "semantic_role_projected", semanticRole: "prop" }),
+      expect.objectContaining({ code: "text_material_not_transportable", semanticRole: "prop" }),
     ]);
   });
 

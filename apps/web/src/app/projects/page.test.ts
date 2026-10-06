@@ -120,3 +120,14 @@ describe("narrow-screen header button (F-093)", () => {
     expect(block).toContain("hidden sm:inline");
   });
 });
+
+describe("narrow-screen header overflow (F-103)", () => {
+  it("collapses the back-to-creation link to an icon below sm so the header fits 390px", () => {
+    const source = readFileSync(join(__dirname, "page.tsx"), "utf8");
+    const start = source.indexOf("D-001：项目列表不再是应用入口");
+    const block = source.slice(start, source.indexOf("t.logout", start));
+    expect(block).toContain("aria-label={t.creationHomeBackToCreate}");
+    expect(block).toContain("<Home");
+    expect(block).toContain("hidden sm:inline");
+  });
+});

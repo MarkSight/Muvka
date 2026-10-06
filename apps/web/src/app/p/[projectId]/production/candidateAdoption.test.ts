@@ -1,10 +1,17 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { needsAdoption, shouldRenderCandidateStrip } from "@/components/mediaCandidateStripModel";
 import { groupMediaCandidates } from "@/lib/client/assetProjection";
 import { describe, expect, it, vi } from "vitest";
 import {
   adoptCandidateWithGateConfirm,
+  adoptTrackCandidateWithConfirm,
+  canonicalizeBareAssetIds,
+  classifyStoryboardAssetLinks,
   durationAdjustmentCount,
   isTrackVideoUngenerated,
+  mergeAssetMentionCatalogs,
+  promoteStoryboardAssetToImageReference,
   storyboardReferencedExtraAssets,
 } from "./candidateAdoption";
 
@@ -167,5 +174,163 @@ describe("isTrackVideoUngenerated", () => {
 
   it("excludes a track without a prompt", () => {
     expect(isTrackVideoUngenerated({ ...track, prompt: "" }, [])).toBe(false);
+  });
+});
+
+describe("storyboard asset roles (F-099 / F-102)", () => {
+  const catalog = [
+    { assetId: "ast_hero", assetKind: "asset" as const, name: "Hero", type: "character" },
+    { assetId: "ast_side", assetKind: "asset" as const, name: "Sidekick", type: "character" },
+    { assetId: "ast_room", assetKind: "asset" as const, name: "Room", type: "scene" },
+    { assetId: "ast_cup", assetKind: "asset" as const, name: "Cup", type: "prop" },
+    { assetId: "ast_hat", assetKind: "asset" as const, name: "Hat", type: "prop" },
+  ];
+  const link = (assetId: string, order: number) => ({
+    storyboardId: "sb1",
+    assetId,
+    assetKind: "asset",
+    order,
+  });
+  const links = [
+    link("ast_room", 0),
+    link("ast_hero", 1),
+    link("ast_side", 2),
+    link("ast_cup", 3),
+    link("ast_hat", 4),
+  ];
+
+  it("marks only the first two (scene + lead character) as image references, the rest as mentions", () => {
+    const roles = classifyStoryboardAssetLinks(links, catalog);
+    expect(roles.map((entry) => [entry.link.assetId, entry.role])).toEqual([
+      ["ast_room", "image"],
+      ["ast_hero", "image"],
+      ["ast_side", "mention"],
+      ["ast_cup", "mention"],
+      ["ast_hat", "mention"],
+    ]);
+  });
+
+  it("marks every link as an image reference when there are at most two", () => {
+    const roles = classifyStoryboardAssetLinks(links.slice(0, 2), catalog);
+    expect(roles.every((entry) => entry.role === "image")).toBe(true);
+  });
+
+  it("promoting a mention writes the new order back with that asset first among its type", () => {
+    const ids = promoteStoryboardAssetToImageReference(links, "ast_side", catalog);
+    // 同类型被替换：场景保持，被点的角色排到角色首位。
+    expect(ids).toEqual(["ast_room", "ast_side", "ast_hero", "ast_cup", "ast_hat"]);
+  });
+
+  it("returns null when promoting would not change the image references", () => {
+    expect(promoteStoryboardAssetToImageReference(links, "ast_cup", catalog)).toBeNull();
+    expect(promoteStoryboardAssetToImageReference(links, "ast_hero", catalog)).toBeNull();
+  });
+});
+
+describe("asset names instead of ast_ ids (F-102)", () => {
+  const catalog = [
+    { assetId: "ast_hero", assetKind: "asset" as const, name: "Hero", type: "character" },
+  ];
+
+  it("turns bare ast ids (with or without @) into canonical mention tokens", () => {
+    expect(canonicalizeBareAssetIds("@ast_hero walks, ast_hero waves", catalog)).toBe(
+      "@[asset:ast_hero] walks, @[asset:ast_hero] waves",
+    );
+  });
+
+  it("leaves already canonical tokens and unknown ids untouched", () => {
+    const text = "@[asset:ast_hero] meets ast_unknown";
+    expect(canonicalizeBareAssetIds(text, catalog)).toBe(text);
+  });
+
+  it("merges catalogs without duplicating the same asset", () => {
+    const merged = mergeAssetMentionCatalogs(catalog, [
+      ...catalog,
+      { assetId: "ast_far", assetKind: "asset" as const, name: "Far", type: "scene" },
+    ]);
+    expect(merged.map((item) => item.assetId)).toEqual(["ast_hero", "ast_far"]);
+  });
+});
+
+describe("adoptTrackCandidateWithConfirm (F-106)", () => {
+  const base = "/api/projects/p1/tracks/trk_1/candidates/cnd_1/select";
+
+  it("adopts with one plain POST when the gate lets it through", async () => {
+    const request = vi.fn(async () => ({}));
+    const confirm = vi.fn(async () => true);
+
+    const outcome = await adoptTrackCandidateWithConfirm({
+      request,
+      projectId: "p1",
+      trackId: "trk_1",
+      candidateId: "cnd_1",
+      confirm,
+    });
+
+    expect(outcome).toBe("adopted");
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith(base, { method: "POST", json: {} });
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("confirms on 409 and resubmits with confirmed and a reason", async () => {
+    const request = vi.fn(async (_path: string, init?: { json?: unknown }) => {
+      if (!(init?.json as { confirmed?: boolean } | undefined)?.confirmed)
+        throw new Error("visual_gate_confirmation_required");
+      return {};
+    });
+    const confirm = vi.fn(async () => true);
+
+    const outcome = await adoptTrackCandidateWithConfirm({
+      request,
+      projectId: "p1",
+      trackId: "trk_1",
+      candidateId: "cnd_1",
+      confirm,
+    });
+
+    expect(outcome).toBe("adopted");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    const second = request.mock.calls[1] as unknown as [string, { json: Record<string, unknown> }];
+    expect(second[0]).toBe(base);
+    expect(second[1].json).toMatchObject({ confirmed: true });
+    expect(String(second[1].json.reason).length).toBeGreaterThan(0);
+  });
+
+  it("stops when the user declines and rethrows other errors", async () => {
+    const declined = vi.fn(async () => {
+      throw new Error("visual_gate_confirmation_required");
+    });
+    expect(
+      await adoptTrackCandidateWithConfirm({
+        request: declined,
+        projectId: "p1",
+        trackId: "trk_1",
+        candidateId: "cnd_1",
+        confirm: async () => false,
+      }),
+    ).toBe("cancelled");
+    expect(declined).toHaveBeenCalledTimes(1);
+
+    await expect(
+      adoptTrackCandidateWithConfirm({
+        request: async () => {
+          throw new Error("candidate_visual_mismatch");
+        },
+        projectId: "p1",
+        trackId: "trk_1",
+        candidateId: "cnd_1",
+        confirm: async () => true,
+      }),
+    ).rejects.toThrow("candidate_visual_mismatch");
+  });
+});
+
+describe("video track adoption wiring (source tripwire)", () => {
+  it("adopts video candidates through the dedicated route, never PATCH tracks", () => {
+    const page = readFileSync(fileURLToPath(new URL("./page.tsx", import.meta.url)), "utf8");
+    expect(page).toContain("adoptTrackCandidateWithConfirm({");
+    expect(page).toContain("t.trackVideoGateConfirmAdopt");
+    expect(page).not.toContain("json: { selectedCandidateId: input.candidateId }");
   });
 });

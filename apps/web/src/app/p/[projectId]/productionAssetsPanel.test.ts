@@ -228,3 +228,17 @@ describe("asset card state with an adopted result (T-E01-F10-001)", () => {
     expect(panel).not.toContain("<StateChip state={asset.generationState} />");
   });
 });
+
+describe("asset generation failure naming and locale (T-E03-F10-001)", () => {
+  it("reads the 409 failures body and names the failed assets like the assets page", () => {
+    const panel = assetsPanelSource();
+    expect(panel).toContain("requestJson");
+    expect(panel).toContain("failure.body?.failures?.length");
+    expect(panel).toContain("failure.name");
+    expect(panel).toContain("summary.failures.map(failureLine)");
+  });
+
+  it("passes the locale to diagnosticReasonText for storyboard prompt failures", () => {
+    expect(source).toMatch(/diagnosticReasonText\(promptFailure, t, \{ locale \}\)/);
+  });
+});

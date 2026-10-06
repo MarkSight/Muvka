@@ -5,7 +5,8 @@
  * `asset_image_generation` / `derived_asset_generation` worker。
  * 隔离：`requireProject`；资产与衍生资产都按 `projectId` 读，有一个 id 不属于项目就整批 404。
  * 不变量：
- *   1. 整批目标先过完准入再建任何任务——一个非法目标拒掉整个请求，任务侧零副作用；
+ *   1. 整批目标先逐个过完准入再建任何任务；准入失败的目标进响应 `failures`（带资产名），其余照常建任务，
+ *      全部不可生成才整批 409（失败体附完整 `failures`）；类型不支持仍整批 400；
  *   2. 没有启用的图像模型时直接 409，不建注定失败的任务；
  *   3. 任务命中复用时不动生成状态，免得把正在跑的状态打回 `queue`。
  * 被 `apps/web/src/lib/server/taskCreationPolicy.test.ts` 按源码文本扫描：本文件必须保留
@@ -62,6 +63,19 @@ type GenerationTarget = {
 /** 过了连续性准入、带上身份计划的目标。 */
 type AdmittedTarget = GenerationTarget & { plan: AssetGenerationPlan };
 
+/** 单个目标的准入失败；`name` 是资产名，客户端据此点名，文案仍由客户端按 `code` 与语言组句。 */
+type AdmissionFailure = {
+  assetId?: string;
+  derivedAssetId?: string;
+  targetId: string;
+  name: string;
+  code: string;
+  error: string;
+  message: string;
+  details?: unknown;
+  confirmation?: unknown;
+};
+
 /** 准入失败的统一响应：`error` 与 `code` 同值（老客户端只读 `error`）；`invalid_asset_type` 400，其余 409。 */
 function admissionResponse(code: string, message: string, targetId?: string) {
   const status = code === "invalid_asset_type" ? 400 : 409;
@@ -79,7 +93,7 @@ function admissionResponse(code: string, message: string, targetId?: string) {
  * 成功：直接返回 `TaskSubmissionResponse`（`taskIds` / `createdTaskIds` / `reusedTaskIds` /
  * `deduped`），没有外层包装。
  * 错误：body 不合法 400 `invalid_input`（带 `fields`）；id 不属于项目 404 `not_found`；资产类型不支持
- * 出图 400 `invalid_asset_type`；连续性准入未通过 409，code 取
+ * 出图 400 `invalid_asset_type`；连续性准入逐目标分流，全部未通过才 409，code 取
  * `identityPolicyFailure` / `errorCode` / `continuity_unavailable`；没有启用的图像模型 409
  * `model_not_configured`；studio 家族下引用数放不进任何档位 / 显式模型容量不符 409
  * `too_many_references` / `reference_count_mismatch`（带 `referenceCount`、`max`，无中文文案）。
@@ -171,8 +185,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     });
   }
 
-  // 整批先过完准入，再建或迁移任何任务。一个非法目标就拒掉整个请求，任务侧零副作用。
+  // 逐目标过准入：通过的照常建任务，不通过的进 `failures`（带资产名，供客户端点名提示）；
+  // 全部不通过才 409，失败体沿用首个失败的字段并附带完整 `failures`。
   const admitted: AdmittedTarget[] = [];
+  const failures: AdmissionFailure[] = [];
   for (const target of targets) {
     const continuity = admitGenerationConsumer(db, {
       projectId,
@@ -202,27 +218,35 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       const code = continuity.ok
         ? (identityPolicyFailure ?? continuity.value.errorCode ?? "continuity_unavailable")
         : continuity.code;
-      return NextResponse.json(
-        {
-          error: code,
-          code,
-          message: continuity.ok ? code : continuity.message,
-          targetId: target.id,
-          ...(continuity.ok
-            ? { details: continuity.value.details, confirmation: continuity.value.confirmation }
-            : {}),
-        },
-        { status: 409 },
-      );
+      failures.push({
+        ...(target.kind === "asset" ? { assetId: target.id } : { derivedAssetId: target.id }),
+        targetId: target.id,
+        name: target.name,
+        code,
+        error: code,
+        message: continuity.ok ? code : continuity.message,
+        ...(continuity.ok
+          ? { details: continuity.value.details, confirmation: continuity.value.confirmation }
+          : {}),
+      });
+      continue;
     }
     if (!continuity.value.identityPlan) {
-      return admissionResponse(
-        "continuity_unavailable",
-        "Identity plan was not admitted",
-        target.id,
-      );
+      failures.push({
+        ...(target.kind === "asset" ? { assetId: target.id } : { derivedAssetId: target.id }),
+        targetId: target.id,
+        name: target.name,
+        code: "continuity_unavailable",
+        error: "continuity_unavailable",
+        message: "Identity plan was not admitted",
+      });
+      continue;
     }
     admitted.push({ ...target, plan: continuity.value.identityPlan });
+  }
+  if (admitted.length === 0 && failures.length > 0) {
+    const first = failures[0] as AdmissionFailure;
+    return NextResponse.json({ ...first, failures }, { status: 409 });
   }
 
   const defaultModel = parsed.data.model ? null : defaultModelRefForKind(db, projectId, "image");
@@ -313,5 +337,5 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     }
   }
 
-  return NextResponse.json(submission);
+  return NextResponse.json(failures.length > 0 ? { ...submission, failures } : submission);
 }

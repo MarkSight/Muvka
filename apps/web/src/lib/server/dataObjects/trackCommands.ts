@@ -384,6 +384,68 @@ export function updateTrack(
   id: string,
   patch: Partial<typeof videoTracks.$inferInsert>,
 ) {
+  return applyTrackUpdate(db, context, id, patch, false);
+}
+
+/** 采用视频候选的依据：门自动通过 / 旧候选无证据可查 / 人工批准（必须带审核人与理由）。 */
+export type TrackAdoptionBasis =
+  | { kind: "gate_pass" }
+  | { kind: "legacy_unverifiable" }
+  | { kind: "manual_gate_decision"; reviewerId: string; reason: string };
+
+/**
+ * 人工采用一个视频候选（换 `selectedCandidateId`）。这是 `updateTrack` 守卫之外唯一放行的通道：
+ * 守卫本身不放宽（`api` 来源直接 PATCH 仍是 `invalid_transition`），本命令要求调用方给出采用依据——
+ * 门已通过，或门没通过但人工批准已记入门运行（`manual_gate_decision` 必须带审核人与理由）。
+ * 前置：actor 为 `user`；候选属于该轨、成功且有文件。门判定与人工决定的写入归调用路由，本命令只验依据非空。
+ */
+export function adoptTrackCandidate(
+  db: RelationDb,
+  context: OperationContext,
+  trackId: string,
+  candidateId: string,
+  basis: TrackAdoptionBasis,
+) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  if (context.actor !== "user")
+    return domainFailure("invalid_input", "Adopting a video candidate requires a user actor");
+  if (basis.kind === "manual_gate_decision" && (!basis.reviewerId.trim() || !basis.reason.trim()))
+    return domainFailure("invalid_input", "A manual adoption requires reviewerId and reason");
+  const candidate = db
+    .select({ state: videoCandidates.state, filePath: videoCandidates.filePath })
+    .from(videoCandidates)
+    .where(
+      and(
+        eq(videoCandidates.projectId, projectId),
+        eq(videoCandidates.trackId, trackId),
+        eq(videoCandidates.id, candidateId),
+      ),
+    )
+    .get();
+  if (!candidate) {
+    // 轨道本身不存在（或属于别的项目）优先报 not_found，与 updateTrack 一致。
+    const track = db
+      .select({ id: videoTracks.id })
+      .from(videoTracks)
+      .where(and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, trackId)))
+      .get();
+    return track
+      ? domainFailure("invalid_relation", "Candidate does not belong to track")
+      : domainFailure("not_found", "Video track not found");
+  }
+  if (candidate.state !== "succeeded" || !candidate.filePath)
+    return domainFailure("invalid_input", "Candidate is not adoptable");
+  return applyTrackUpdate(db, context, trackId, { selectedCandidateId: candidateId }, true);
+}
+
+function applyTrackUpdate(
+  db: RelationDb,
+  context: OperationContext,
+  id: string,
+  patch: Partial<typeof videoTracks.$inferInsert>,
+  selectionAuthorized: boolean,
+) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   let current = db
@@ -395,6 +457,7 @@ export function updateTrack(
   if (
     patch.selectedCandidateId &&
     patch.selectedCandidateId !== current.selectedCandidateId &&
+    !selectionAuthorized &&
     context.source !== "task" &&
     context.source !== "recovery"
   ) {

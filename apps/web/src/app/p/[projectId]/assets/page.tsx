@@ -47,7 +47,7 @@ import { useViewportTier } from "@/components/home/viewportModel";
 import { mediaGridMinColumn, previewAspect } from "@/components/mediaPreviewLayout";
 import { PageToolbar } from "@/components/shell/PageToolbar";
 import { EmptyState } from "@/components/workflow/EmptyState";
-import { api } from "@/lib/api";
+import { api, requestJson } from "@/lib/api";
 import { assetMedia, assetPreviewRatio, groupMediaCandidates } from "@/lib/client/assetProjection";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { projectSummariesQueryOptions } from "@/lib/client/projects";
@@ -218,6 +218,11 @@ export default function AssetsPage() {
   const { t } = useI18n();
   // 带当前语言的包装：批量失败走统一诊断码映射；`.map(failureMessage)` 的下标参数不能当字典传。
   const failureMessage = (failure: TaskSubmissionFailure) => failureMessageForLocale(failure, t);
+  // 批量生成的失败行：服务端按资产分流并附带资产名，提示里点名失败的是哪一个。
+  function failureLine(failure: TaskSubmissionFailure & { name?: string }) {
+    const reason = failureMessage(failure);
+    return failure.name ? `${failure.name}: ${reason}` : reason;
+  }
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
   const ratio = useProjectRatio(projectId);
@@ -285,16 +290,28 @@ export default function AssetsPage() {
   });
 
   const generate = useMutation({
-    // 服务端按 assetIds 批量建任务；失败明细通过 summarizeTaskSubmission 逐条显示
-    mutationFn: (assetIds: string[]) =>
-      api<TaskSubmissionResponse>(`/api/projects/${projectId}/assets/generate`, {
+    // 服务端按 assetIds 逐资产分流建任务；全部不可生成时 409 体也带 `failures`，
+    // 所以用 requestJson 读体，别让 api() 把它压成一个不点名的 code。
+    mutationFn: async (assetIds: string[]): Promise<TaskSubmissionResponse> => {
+      const result = await requestJson<
+        TaskSubmissionResponse,
+        { error?: string; failures?: TaskSubmissionFailure[] }
+      >(`/api/projects/${projectId}/assets/generate`, {
         method: "POST",
         json: { assetIds },
-      }),
+      });
+      if (result.ok) return result.data;
+      const { failure } = result;
+      if (failure.status === 0) throw new Error("network_unreachable");
+      if (failure.status === 409 && failure.body?.failures?.length) {
+        return { failures: failure.body.failures };
+      }
+      throw new Error(failure.body?.error ?? `request_failed_${failure.status}`);
+    },
     onSuccess: (response) => {
       const summary = summarizeTaskSubmission(response);
       setOperationMessage(
-        summary.hasFailures ? summary.failures.map(failureMessage).join("\n") : null,
+        summary.hasFailures ? summary.failures.map(failureLine).join("\n") : null,
       );
       invalidateTaskSubmissionQueries(queryClient, projectId, [["assets", projectId]]);
     },

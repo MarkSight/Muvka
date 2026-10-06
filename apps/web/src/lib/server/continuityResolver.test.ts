@@ -1,4 +1,10 @@
-import { assets, mediaAssetVersions, storyboards, videoTracks } from "@markartland/db";
+import {
+  assets,
+  mediaAssetVersions,
+  storyboardAssets,
+  storyboards,
+  videoTracks,
+} from "@markartland/db";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
@@ -65,14 +71,14 @@ describe("full-semantic continuity resolver", () => {
         role: "identity",
         sourceId: "char_qiao",
         subjectIds: ["char_qiao"],
-        required: true,
+        required: false,
         order: 2,
       },
       {
         role: "prop",
         sourceId: "prop_brass_key",
         subjectIds: ["prop_brass_key"],
-        required: true,
+        required: false,
         order: 3,
       },
     ]);
@@ -108,9 +114,8 @@ describe("full-semantic continuity resolver", () => {
     expect(result.status).toBe("unavailable");
     expect(result.references).toHaveLength(4);
     expect(result.references.every((reference) => reference.contentHash === null)).toBe(true);
+    // 只有前 2 位必需参考缺图会 fail-closed；其余是只进文字的提及。
     expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
-      "reference_unavailable",
-      "reference_unavailable",
       "reference_unavailable",
       "reference_unavailable",
     ]);
@@ -153,6 +158,8 @@ describe("full-semantic continuity resolver", () => {
       .set({ generatedImagePath: VISUAL_CONTINUITY_FIXTURE.images.linRaincoat })
       .where(eq(assets.id, "char_qiao"))
       .run();
+    // 场景挪到队尾，前 2 位必需参考就是两个角色（无场景时取前两个角色）。
+    db.delete(storyboardAssets).where(eq(storyboardAssets.id, "sba_shot_ep1_01_scene")).run();
     const result = resolveStoryboardContinuityReferences(db, {
       projectId: VISUAL_CONTINUITY_FIXTURE.projectId,
       storyboardId: "shot_ep1_01",
@@ -212,5 +219,78 @@ describe("full-semantic continuity resolver", () => {
     expect(result.diagnostics).toContainEqual(
       expect.objectContaining({ code: "legacy_track_references" }),
     );
+  });
+});
+
+describe("storyboard required visual references are capped at two", () => {
+  const projectId = VISUAL_CONTINUITY_FIXTURE.projectId;
+  const resolve = (db: ReturnType<typeof createVisualContinuityNovelFixture>, id: string) =>
+    resolveStoryboardContinuityReferences(db, { projectId, storyboardId: id });
+
+  function attachFive(db: ReturnType<typeof createVisualContinuityNovelFixture>) {
+    db.delete(storyboardAssets).where(eq(storyboardAssets.storyboardId, "shot_ep1_01")).run();
+    // 旧数据：角色在前，场景排第三。
+    const order = [
+      "char_lin",
+      "char_qiao",
+      "scene_station_day",
+      "prop_brass_key",
+      "prop_red_lantern",
+    ];
+    db.insert(storyboardAssets)
+      .values(
+        order.map((assetId, index) => ({
+          id: `sba_five_${index}`,
+          projectId,
+          storyboardId: "shot_ep1_01",
+          assetId,
+          assetKind: "asset",
+          order: index,
+        })),
+      )
+      .run();
+  }
+
+  it("keeps only scene plus first character required and the rest as text mentions", () => {
+    const db = createVisualContinuityNovelFixture();
+    registerFixtureMedia(db);
+    attachFive(db);
+    const result = resolve(db, "shot_ep1_01");
+    const required = result.references.filter((reference) => reference.required);
+    expect(required.map((reference) => reference.subjectIds[0])).toEqual([
+      "scene_station_day",
+      "char_lin",
+    ]);
+    const mentions = result.references.filter((reference) => !reference.required);
+    expect(mentions).toHaveLength(3);
+    expect(mentions.every((reference) => reference.modality === "text")).toBe(true);
+    expect(mentions.every((reference) => reference.location === null)).toBe(true);
+    expect(result.status).toBe("ready");
+  });
+
+  it("still fails closed when one of the two required references has no image", () => {
+    const db = createVisualContinuityNovelFixture();
+    registerFixtureMedia(db);
+    attachFive(db);
+    db.update(assets)
+      .set({ generatedImagePath: null, referenceImagePath: null, filePath: null })
+      .where(eq(assets.id, "scene_station_day"))
+      .run();
+    const result = resolve(db, "shot_ep1_01");
+    expect(result.status).toBe("unavailable");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "reference_unavailable", sourceId: "scene_station_day" }),
+    );
+  });
+
+  it("does not fail when only a mentioned asset has no image", () => {
+    const db = createVisualContinuityNovelFixture();
+    registerFixtureMedia(db);
+    attachFive(db);
+    db.update(assets)
+      .set({ generatedImagePath: null, referenceImagePath: null, filePath: null })
+      .where(eq(assets.id, "prop_red_lantern"))
+      .run();
+    expect(resolve(db, "shot_ep1_01").status).toBe("ready");
   });
 });

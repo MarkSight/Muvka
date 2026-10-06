@@ -968,11 +968,18 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
         "identity",
         "prop",
       ]);
+      // 前 2 位（场景 + 主角色）是必需图参考；其余挂接只作文字提及，不带哈希。
       expect(
-        resolution.value.manifest.materials.every(
-          (material) => material.required && typeof material.contentHash === "string",
-        ),
-      ).toBe(true);
+        resolution.value.manifest.materials.map((material) => [
+          material.required,
+          typeof material.contentHash === "string",
+        ]),
+      ).toEqual([
+        [true, true],
+        [true, true],
+        [false, false],
+        [false, false],
+      ]);
     }
     const episodeOneClosure = compileContinuityMaterials(db, {
       projectId: PROJECT_ID,
@@ -1090,11 +1097,10 @@ describe("D-018 两集小说一致性闭环：三种 provider 画像的实发载
     expect(params.mode).toBe("reference");
     expect(params.firstFrame).toBeUndefined();
     expect(params.lastFrame).toBeUndefined();
+    // 分镜必需视觉参考限 2 个：场景 + 主角色发图，其余挂接只作文字提及。
     expect(bodySlots(params)).toEqual([
       { url: VISUAL_CONTINUITY_FIXTURE.images.stationDay, role: "scene" },
       { url: VISUAL_CONTINUITY_FIXTURE.images.linRaincoat, role: "identity" },
-      { url: VISUAL_CONTINUITY_FIXTURE.images.qiao, role: "identity" },
-      { url: VISUAL_CONTINUITY_FIXTURE.images.brassKey, role: "prop" },
     ]);
 
     const continuity = trackMaterials(db, REFERENCE_TRACK_ID);
@@ -1114,8 +1120,6 @@ describe("D-018 两集小说一致性闭环：三种 provider 画像的实发载
     ).toEqual([
       ["scene", "reference_image"],
       ["identity", "reference_image"],
-      ["identity", "reference_image"],
-      ["prop", "reference_image"],
     ]);
     expect(
       requiredDropped({
@@ -1311,8 +1315,6 @@ describe("D-018 两集小说一致性闭环：生成后视觉证据", () => {
     expect(state.imageBodies[0]?.images).toEqual([
       VISUAL_CONTINUITY_FIXTURE.images.stationDay,
       VISUAL_CONTINUITY_FIXTURE.images.linRaincoat,
-      VISUAL_CONTINUITY_FIXTURE.images.qiao,
-      VISUAL_CONTINUITY_FIXTURE.images.brassKey,
     ]);
     const candidate = db.select().from(mediaCandidates).all().at(-1)!;
     expect(candidate).toMatchObject({ selected: true, targetId: "shot_ep1_02" });

@@ -751,4 +751,29 @@ describe("i18n dictionaries", () => {
       }
     });
   });
+
+  it("uses 采用 / Adopt / 採用 for candidate adoption wording (D-109)", () => {
+    const adoptionKeys = [
+      "selected",
+      "useCandidate",
+      "backfillCandidate",
+      "backfillNoCompute",
+      "visualContinuityNextPending",
+      "visualContinuityNextAdopt",
+      "visualContinuityNextAwaitingGate",
+      "visualContinuityAdopt",
+      "deliverySelected",
+      "deliveryMediaPending",
+      "deliverySelectFailed",
+      "deliveryNoCandidate",
+    ] as const;
+    for (const key of adoptionKeys) {
+      expect(DICTIONARIES.zh[key], `zh ${key}`).not.toContain("选用");
+      expect(DICTIONARIES.zh[key], `zh ${key}`).not.toContain("已选候选");
+      expect(DICTIONARIES.zh[key], `zh ${key}`).not.toContain("选定");
+      expect(DICTIONARIES.zh[key], `zh ${key}`).toMatch(/采用|已采用/);
+      expect(DICTIONARIES.en[key], `en ${key}`).toMatch(/Adopt|adopt/);
+      expect(DICTIONARIES.ja[key], `ja ${key}`).toContain("採用");
+    }
+  });
 });

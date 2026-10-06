@@ -830,9 +830,9 @@ describe("生成入口共享的 continuity admission", () => {
       expect(result.code).toBeNull();
       expect(result.carrierPlan?.mode).toBe("reference");
       expect(result.carrierPlan?.keyframeCarrierUsed).toBe(false);
+      // 必需视觉参考限 2 个（场景 + 主角色），道具只作文字提及，不占载体。
       expect(Object.keys(result.carrierPlan?.coverage ?? {}).sort()).toEqual([
         "asset_char",
-        "asset_prop",
         "asset_scene",
       ]);
       expect(result.carrierPlan?.optionalReductions).toEqual([]);

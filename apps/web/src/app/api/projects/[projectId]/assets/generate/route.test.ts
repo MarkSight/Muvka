@@ -289,12 +289,30 @@ describe("asset generation continuity admission route", () => {
     expect(state.transitions).toHaveLength(0);
   });
 
-  it("admits a batch atomically before creating any task", async () => {
+  it("批内 1 个准入失败时其余资产照常建任务，失败进 failures 并带资产名", async () => {
     const response = await POST(request({ assetIds: ["initial", "invalid"] }), context);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.createdTaskIds).toHaveLength(1);
+    expect(body.failures).toHaveLength(1);
+    expect(body.failures[0]).toMatchObject({
+      assetId: "invalid",
+      targetId: "invalid",
+      name: "Missing visual spec",
+      code: "visual_spec_unavailable",
+    });
+    expect(state.created).toHaveLength(1);
+    expect(state.created[0]).toMatchObject({ relatedObject: { kind: "asset", id: "initial" } });
+    expect(state.transitions).toHaveLength(1);
+  });
+
+  it("整批都不可生成时才 409，失败体仍带逐资产 failures", async () => {
+    const response = await POST(request({ assetIds: ["invalid"] }), context);
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toMatchObject({
       error: "visual_spec_unavailable",
       targetId: "invalid",
+      failures: [{ assetId: "invalid", name: "Missing visual spec" }],
     });
     expect(state.created).toHaveLength(0);
     expect(state.transitions).toHaveLength(0);

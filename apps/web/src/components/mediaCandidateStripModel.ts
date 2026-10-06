@@ -72,8 +72,14 @@ export function shouldRenderCandidateStrip(input: {
   hasBackfillEntry: boolean;
   /** 有可采用的候选但还没采用：宿主主预览只显示已采用的那张，所以单张也要开条给出采用入口。 */
   hasUnadopted?: boolean;
+  /**
+   * 有已采用、门禁无自动证据（unavailable / unchecked）的分镜图：人工批准入口只在候选条里渲染，
+   * 唯一候选已采用时条若被隐藏，用户就找不到批准入口（F-105），所以单张也要开条。
+   */
+  hasApprovable?: boolean;
 }): boolean {
-  if (input.hasBackfillEntry || input.failedCount > 0 || input.hasUnadopted) return true;
+  if (input.hasBackfillEntry || input.failedCount > 0 || input.hasUnadopted || input.hasApprovable)
+    return true;
   return input.isAudio ? input.visibleCount > 0 : input.visibleCount > 1;
 }
 
@@ -204,4 +210,26 @@ export async function approveCandidateGate(
     method: "POST",
     json: { decision: "approve", reason: MANUAL_APPROVE_REASON },
   });
+}
+
+/**
+ * 视频批量提交的失败里，把「缺已批准关键帧」（服务端码 `reference_capacity_insufficient`：轨道参考装不进
+ * 载体）单独拎出来，页面据此给一条带跳转的提示，不再逐轨显示原始码（F-109）。
+ * 按 `targetId`（缺省取 `id`）去重并保序；其余失败原样返回。
+ */
+export function splitMissingKeyframeFailures<
+  F extends { id?: string; targetId?: string; code?: string; error?: string; message?: string },
+>(failures: readonly F[]): { missingKeyframeTrackIds: string[]; otherFailures: F[] } {
+  const missingKeyframeTrackIds: string[] = [];
+  const otherFailures: F[] = [];
+  for (const failure of failures) {
+    const raw = `${failure.code ?? ""} ${failure.error ?? ""} ${failure.message ?? ""}`;
+    const trackId = failure.targetId ?? failure.id;
+    if (raw.includes("reference_capacity_insufficient") && trackId) {
+      if (!missingKeyframeTrackIds.includes(trackId)) missingKeyframeTrackIds.push(trackId);
+    } else {
+      otherFailures.push(failure);
+    }
+  }
+  return { missingKeyframeTrackIds, otherFailures };
 }

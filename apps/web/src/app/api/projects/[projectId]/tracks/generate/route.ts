@@ -18,6 +18,7 @@ import { ensureProjectProductionMediaVersions } from "@/lib/server/projectMediaS
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
+import { syncTrackReferences } from "@/lib/server/trackReferenceSync";
 import { resolveJobProvider } from "@/lib/server/workers";
 import { storyboards, videoTracks } from "@markartland/db";
 import { newId } from "@markartland/shared";
@@ -74,7 +75,8 @@ function videoDurationLimits(
  * 错误：404 `not_found`；400 `invalid_input`（body 不合法，附 `fields`）；409
  * `model_not_configured`（任一选中轨解析不出模型）。连续性拒绝不返回 HTTP 错误，而是放进 `failures`
  * 让界面按轨展示。
- * 副作用：新建 `video_generation` 任务并把对应轨迁到 `queue`；`createOrReuseActive` 按轨 id 判重，
+ * 副作用：准入前按分镜当前选中图与挂接资产重算轨道参考（`syncTrackReferences`，内容不变不写库）；
+ * 新建 `video_generation` 任务并把对应轨迁到 `queue`；`createOrReuseActive` 按轨 id 判重，
  * 命中活动任务时复用、不再迁移状态。
  */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
@@ -140,6 +142,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   });
   const admitted = new Set<string>();
   for (const row of rows) {
+    // 采用 / 批准分镜图或改挂接都发生在提示词生成之后，轨道参考会过期；准入前按分镜当前状态重算（幂等）。
+    // 重算失败不拦请求，由随后的连续性准入给出权威结论。
+    try {
+      syncTrackReferences(db, projectId, row.id);
+    } catch {
+      // best-effort
+    }
     const admission = admitGenerationConsumer(db, {
       projectId,
       target: { kind: "video_track", videoTrackId: row.id },

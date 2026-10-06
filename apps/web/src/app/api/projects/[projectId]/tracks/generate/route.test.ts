@@ -4,6 +4,8 @@ const state = vi.hoisted(() => ({
   created: [] as Record<string, unknown>[],
   clamped: [] as unknown[],
   adjustments: [] as unknown[],
+  synced: [] as string[],
+  order: [] as string[],
   rows: [
     { id: "trk_1", order: 0, model: null, scriptEpisodeId: null, legacyScriptEpisodeId: null },
   ],
@@ -32,7 +34,10 @@ vi.mock("@/lib/server/guard", () => ({
 vi.mock("@/lib/server/defaultModels", () => ({ defaultModelRefForKind: () => "p::video-model" }));
 vi.mock("@/lib/server/projectMediaSync", () => ({ ensureProjectProductionMediaVersions: vi.fn() }));
 vi.mock("@/lib/server/continuityGenerationConsumers", () => ({
-  admitGenerationConsumer: () => ({ ok: true, value: { decision: "ready" } }),
+  admitGenerationConsumer: () => {
+    state.order.push("admit");
+    return { ok: true, value: { decision: "ready" } };
+  },
 }));
 vi.mock("@/lib/server/dataObjects/generationStateTransitions", () => ({
   transitionTrackGeneration: vi.fn(),
@@ -49,6 +54,13 @@ vi.mock("@/lib/server/workers", () => ({
     },
     modelName: "video-model",
   }),
+}));
+vi.mock("@/lib/server/trackReferenceSync", () => ({
+  syncTrackReferences: (_db: unknown, _projectId: string, trackId: string) => {
+    state.synced.push(trackId);
+    state.order.push("sync");
+    return { changed: true };
+  },
 }));
 vi.mock("@/lib/server/dataObjects/trackCommands", () => ({
   clampTracksDurationToModel: (_db: unknown, _ctx: unknown, entries: unknown[]) => {
@@ -75,6 +87,14 @@ describe("POST tracks/generate 时长夹取", () => {
     state.created = [];
     state.clamped = [];
     state.adjustments = [];
+    state.synced = [];
+    state.order = [];
+  });
+
+  it("准入前先按分镜当前状态重算每条轨的参考", async () => {
+    await call({ trackIds: ["trk_1"] });
+    expect(state.synced).toEqual(["trk_1"]);
+    expect(state.order).toEqual(["sync", "admit"]);
   });
 
   it("提交前按所选模型夹取轨道时长并在响应里返回调整清单", async () => {

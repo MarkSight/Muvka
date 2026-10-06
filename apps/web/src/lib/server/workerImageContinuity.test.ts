@@ -207,10 +207,10 @@ describe("image worker continuity manifest", () => {
 
     await runImageGeneration(db, task("shot_1"), "storyboard");
 
+    // 必需视觉参考限 2 个（场景 + 主角色）；道具只作文字提及，不发图、不进快照。
     expect(submitBody()?.images).toEqual([
       "https://assets.test/scene.png",
       "https://assets.test/hero.png",
-      "https://assets.test/key.png",
     ]);
     const candidate = db.select().from(mediaCandidates).get()!;
     expect(candidate.inputFingerprint).toBeTruthy();
@@ -218,10 +218,10 @@ describe("image worker continuity manifest", () => {
     expect(frozen.canonicalHash).toBe(candidate.inputFingerprint);
     expect(
       (frozen.references as Array<Record<string, unknown>>).map((ref) => ref.semanticRole),
-    ).toEqual(["scene", "identity", "prop"]);
+    ).toEqual(["scene", "identity"]);
     expect(frozen.projectionDiagnostics).toEqual([
       expect.objectContaining({ code: "semantic_role_projected", semanticRole: "scene" }),
-      expect.objectContaining({ code: "semantic_role_projected", semanticRole: "prop" }),
+      expect.objectContaining({ code: "text_material_not_transportable", semanticRole: "prop" }),
     ]);
   });
 
@@ -304,7 +304,7 @@ describe("image worker continuity manifest", () => {
     expect(submitBody()).toBeUndefined();
   });
 
-  it("fails reference capacity before provider submission", async () => {
+  it("caps the image references at two when nine assets are attached", async () => {
     const db = makeDb();
     const values = Array.from({ length: 9 }, (_, index) => ({
       id: `prop_${index}`,
@@ -333,10 +333,12 @@ describe("image worker continuity manifest", () => {
       )
       .run();
 
-    await expect(runImageGeneration(db, task("shot_capacity"), "storyboard")).rejects.toThrow(
-      "reference_capacity_insufficient",
-    );
-    expect(submitBody()).toBeUndefined();
+    // 超出容量不再让整镜失败：前 2 位是必需图参考，其余 7 个只作文字提及。
+    await runImageGeneration(db, task("shot_capacity"), "storyboard");
+    expect(submitBody()?.images).toEqual([
+      "https://assets.test/prop-0.png",
+      "https://assets.test/prop-1.png",
+    ]);
   });
 });
 

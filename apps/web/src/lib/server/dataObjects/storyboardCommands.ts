@@ -42,6 +42,8 @@ import { deleteStoryboardRows } from "../mediaMutations";
 import {
   type StoryboardEditPatch,
   applyStoryboardEdit,
+  assetMentionCatalog,
+  orderStoryboardAssetRefs,
   replaceStoryboardAssets,
   writeEpisodeStoryboardRows,
 } from "../storyboardWrite";
@@ -107,8 +109,10 @@ export function replaceProjectedStoryboardAssets(
   db: RelationDb,
   projectId: string,
   storyboardId: string,
-  refs: Array<{ assetId: string; assetKind: "asset" | "derived_asset" }>,
+  desiredRefs: Array<{ assetId: string; assetKind: "asset" | "derived_asset" }>,
 ) {
+  // 与手动写入同序（场景优先、其次角色），前 2 位才是必需视觉参考。
+  const refs = orderStoryboardAssetRefs(desiredRefs, assetMentionCatalog(db, projectId));
   const current = db
     .select({ assetId: storyboardAssets.assetId, assetKind: storyboardAssets.assetKind })
     .from(storyboardAssets)
@@ -412,11 +416,15 @@ export function replaceStoryboardAssetRefs(
   return withRelationTransaction(db, (tx) => {
     const invalid = validate(tx, projectId, storyboardId, refs);
     if (invalid) return invalid;
-    const unique = refs.filter(
-      (ref, index) =>
-        refs.findIndex(
-          (candidate) => candidate.assetId === ref.assetId && candidate.assetKind === ref.assetKind,
-        ) === index,
+    const unique = orderStoryboardAssetRefs(
+      refs.filter(
+        (ref, index) =>
+          refs.findIndex(
+            (candidate) =>
+              candidate.assetId === ref.assetId && candidate.assetKind === ref.assetKind,
+          ) === index,
+      ),
+      assetMentionCatalog(tx, projectId),
     );
     replaceStoryboardAssets(tx, projectId, storyboardId, unique);
     tx.update(storyboards)

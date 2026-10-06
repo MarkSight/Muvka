@@ -587,8 +587,15 @@ function ProjectsPage() {
           actions={
             <>
               {/* D-001：项目列表不再是应用入口，创建首页在 `/`，本页必须仍能从那里到达。 */}
-              <Link href="/" className="btn-ghost">
-                {t.creationHomeBackToCreate}
+              {/* F-103：窄屏下三个文字按钮加标题超出 390px 视口，返回入口收成图标，右侧留满 16px 边距。 */}
+              <Link
+                href="/"
+                className="btn-ghost max-sm:px-2"
+                aria-label={t.creationHomeBackToCreate}
+                title={t.creationHomeBackToCreate}
+              >
+                <Home size={15} aria-hidden="true" className="sm:hidden" />
+                <span className="hidden sm:inline">{t.creationHomeBackToCreate}</span>
               </Link>
               <button type="button" className="btn-ghost" onClick={logout} disabled={loggingOut}>
                 {t.logout}

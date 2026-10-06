@@ -15,6 +15,8 @@ import { interpolateMessage } from "@/lib/i18n/interpolate";
 export interface DiagnosticParams {
   referenceCount?: number;
   max?: number;
+  /** 当前界面语言；传了才会对「未登记码 + 与界面语种不符的原文」做通用文案兜底。 */
+  locale?: string;
 }
 
 /** 一个码对应的字典 key：`key` 为通用句，`countKey` 为带 `{count}` / `{max}` 的句子。 */
@@ -50,6 +52,12 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   prompt_concurrent_change: { key: "diagnosticCode_prompt_concurrent_change" },
   unverifiable_attributes: { key: "diagnosticCode_unverifiable_attributes" },
   preserve_identity: { key: "diagnosticCode_preserve_identity" },
+  prompt_invalid_asset_aspect: { key: "diagnosticCode_prompt_invalid_asset_aspect" },
+  required_tools_incomplete: { key: "diagnosticCode_required_tools_incomplete" },
+  incomplete: { key: "diagnosticCode_incomplete" },
+  chapter_events_required: { key: "diagnosticCode_chapter_events_required" },
+  stalled: { key: "diagnosticCode_stalled" },
+  timeout: { key: "diagnosticCode_timeout" },
 };
 
 /** 已登记的全部诊断码，测试据此逐个核对三语词条。 */
@@ -104,12 +112,26 @@ export function findDiagnosticCode(text: string): string | null {
 }
 
 /**
- * 失败原因文本的展示形态：原因里含已登记的码就换成白话，否则原样返回。
- * 供失败原因本来就是自由文本的位置使用（任务摘要、行内失败提示），不替未知原因编造文案。
+ * 失败原因文本的展示形态：原因里含已登记的码就换成白话；没有词条时原样返回，
+ * 唯一例外是调用方传了 `params.locale` 且原文含中日文字符而界面不是 zh——服务端历史上的中文原文
+ * 在 en / ja 界面里不可读，此时只显示通用文案（原文由调用方放在详情里）。
+ * 供失败原因本来就是自由文本的位置使用（任务摘要、行内失败提示、反馈提示），不替未知原因编造文案。
  */
 export function diagnosticReasonText(reason: string, t: Dict, params?: DiagnosticParams): string {
   const code = findDiagnosticCode(reason);
-  return (code ? knownDiagnosticCodeText(code, t, params) : null) ?? reason;
+  const known = code ? knownDiagnosticCodeText(code, t, params) : null;
+  if (known) return known;
+  if (isForeignScript(reason, params?.locale)) return genericDiagnosticText(t);
+  return reason;
+}
+
+// 假名：日文界面文案必含假名，纯汉字原文才视为服务端遗留的中文。
+const KANA_PATTERN = /[぀-ヿ]/;
+
+/** 原文含中日文字符、且与界面语种不符；没传 locale 时一律不算（旧调用保持原样）。 */
+function isForeignScript(text: string, locale: string | undefined): boolean {
+  if (!locale || locale === "zh" || !CJK_PATTERN.test(text)) return false;
+  return locale === "ja" ? !KANA_PATTERN.test(text) : true;
 }
 
 // 中日文字符：服务端历史上硬编码的中文 message 会落在这里；用转义写，客户端模块不放中文字面量。

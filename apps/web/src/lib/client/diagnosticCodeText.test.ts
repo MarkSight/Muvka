@@ -101,4 +101,44 @@ describe("diagnosticCodeText 统一诊断码白话", () => {
     expect(CJK.test(onlyZh)).toBe(false);
     expect(failureMessage({ code: "mystery_code" }, t)).toBe(t.mediaGenerationFailed);
   });
+
+  it("F-102：en 下 `[prompt_invalid_asset_aspect] 中文` 显示英文白话，不露中文与原码", () => {
+    const t = DICTIONARIES.en;
+    const text = diagnosticReasonText("[prompt_invalid_asset_aspect] 提示词只剩画幅指令", t, {
+      locale: "en",
+    });
+    expect(text).toBe(diagnosticCodeText("prompt_invalid_asset_aspect", t));
+    expect(CJK.test(text)).toBe(false);
+    expect(text).not.toContain("prompt_invalid_asset_aspect");
+  });
+
+  it.each([
+    "required_tools_incomplete",
+    "incomplete",
+    "chapter_events_required",
+    "stalled",
+    "timeout",
+  ])("F-102：残留码 %s 三语均有白话", (code) => {
+    expect(DIAGNOSTIC_CODES).toContain(code);
+    for (const locale of LOCALES) {
+      const text = diagnosticReasonText(`[${code}] 中文原文`, DICTIONARIES[locale], { locale });
+      expect(text).toBe(diagnosticCodeText(code, DICTIONARIES[locale]));
+      expect(text).not.toBe(DICTIONARIES[locale].mediaGenerationFailed);
+    }
+  });
+
+  it("F-102：未登记码 + 中文原文在 en / ja 下只显示通用文案，zh 下保留原文", () => {
+    const raw = "[mystery_code] 某个中文原因";
+    for (const locale of ["en", "ja"] as const) {
+      const t = DICTIONARIES[locale];
+      expect(diagnosticReasonText(raw, t, { locale })).toBe(t.mediaGenerationFailed);
+    }
+    expect(diagnosticReasonText(raw, DICTIONARIES.zh, { locale: "zh" })).toBe(raw);
+    // 没传 locale 的旧调用保持原样返回
+    expect(diagnosticReasonText(raw, DICTIONARIES.en)).toBe(raw);
+    // 英文原文不受影响
+    expect(
+      diagnosticReasonText("[mystery_code] Something odd", DICTIONARIES.en, { locale: "en" }),
+    ).toBe("[mystery_code] Something odd");
+  });
 });

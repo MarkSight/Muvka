@@ -340,6 +340,32 @@ describe("video remote recovery", () => {
     },
   );
 
+  it("私有网关结果 URL 恢复时带白名单，不再 url_forbidden", async () => {
+    const db = makeDb();
+    const timestamp = now();
+    seedProject(db, timestamp);
+    seedTrack(db);
+    seedRecoverableCandidate(db);
+    // 局域网网关：provider 源站是私网地址，结果 URL 与它同源，其余出站目标仍受策略限制
+    db.update(providerConfigs)
+      .set({ inputValues: { baseUrl: "http://192.168.50.7:8191", apiKey: "key" } })
+      .run();
+    const resultUrl = "http://192.168.50.7:8191/files/out.mp4";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (input) => {
+        if (String(input) === resultUrl) return new Response(Buffer.from("mp4"));
+        return Response.json({ status: "succeeded", url: resultUrl });
+      }),
+    );
+    const result = await recoverVideoRemoteResults(db, { nowMs: timestamp });
+    expect(result).toMatchObject({ recovered: 1, failed: 0, blocked: 0 });
+    expect(
+      db.select().from(videoCandidates).where(eq(videoCandidates.id, "cnd_recover")).get(),
+    ).toMatchObject({ state: "succeeded" });
+    db.$client.close();
+  });
+
   it("recovers a legacy timed-out video as an unselected, explicitly unverifiable candidate", async () => {
     const db = makeDb();
     const timestamp = now();

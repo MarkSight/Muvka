@@ -37,6 +37,7 @@ import {
   createAsyncJobTransport,
   isVendorVideoTransport,
   pollVendorVideoJob,
+  providerBaseUrl,
 } from "@markartland/providers";
 import type { ProviderConfig } from "@markartland/shared";
 import {
@@ -774,6 +775,7 @@ async function recoverOneVideoCandidate(
   const { filePath, audioValidated, audioMissing } = await storeRemoteAssetWithAudioValidation(
     db,
     remoteResultUrl,
+    polled.allowedPrivateOrigins ?? [],
     polled.hasNativeAudio,
     candidate.id,
     candidate.projectId,
@@ -916,6 +918,8 @@ async function pollRemoteCandidate(
   error?: string;
   /** 结果里是否应有音轨（H3/Seedance 这类原生音画输出）。 */
   hasNativeAudio?: boolean;
+  /** 允许下载结果的私有源站：provider 自己的 base URL 源站，与 workers.ts 的提交路径同口径。 */
+  allowedPrivateOrigins?: string[];
 }> {
   // 恢复要在重启后重读定义（D-010）：个人连接上的远端任务还在跑时，恢复必须用它自己的 base URL、
   // 密钥和协议继续；owner 已经看不到这个定义时判失败，而不是去查别人的端点。
@@ -936,6 +940,16 @@ async function pollRemoteCandidate(
     lastTestOk: null,
   } satisfies ProviderConfig;
 
+  // 与 workers.ts / productionWorkerServices.ts 提交路径一致：结果只允许从 provider 自己的源站下载
+  // （局域网网关、本地 ComfyUI 的源站是私网地址，不带白名单会被出站策略拒绝）。
+  const modelDef = def.models.find((candidate) => candidate.modelName === model);
+  const allowedPrivateOrigins: string[] = [];
+  try {
+    allowedPrivateOrigins.push(new URL(providerBaseUrl(def, providerConfig, modelDef)).origin);
+  } catch {
+    // base URL 不合法时不放行任何私有源站
+  }
+
   if (def.transport === "generic_async_job") {
     // 通用异步任务 transport：MiniMax/H3 云任务和 Seedance/BytePlus/Ark 任务都走这里。
     const result = await createAsyncJobTransport(def, providerConfig, providerPolicyFetch).poll(
@@ -944,6 +958,7 @@ async function pollRemoteCandidate(
     return {
       ...result,
       hasNativeAudio: isNativeAVProvider || result.hasNativeAudio,
+      allowedPrivateOrigins,
     };
   }
 
@@ -954,6 +969,7 @@ async function pollRemoteCandidate(
     return {
       ...result,
       hasNativeAudio: isNativeAVProvider || result.hasNativeAudio,
+      allowedPrivateOrigins,
     };
   }
 
@@ -971,6 +987,7 @@ async function pollRemoteCandidate(
       // latent 解出音频和视频（能力声明见 packages/providers 的 H3 profile 契约测试），
       // 但非 H3 的本地视频 workflow 会被一并当成应有音轨。
       hasNativeAudio: true,
+      allowedPrivateOrigins,
     };
   }
 
@@ -987,12 +1004,19 @@ async function pollRemoteCandidate(
 async function storeRemoteAssetWithAudioValidation(
   db: MarkArtLandDb,
   resultUrl: string,
+  allowedPrivateOrigins: string[],
   hasNativeAudio: boolean | undefined,
   candidateId: string,
   projectId: string,
   timestamp: number,
 ): Promise<{ filePath: string; audioValidated: boolean; audioMissing: boolean }> {
-  const filePath = await storeRemoteAsset(db, resultUrl, "videos");
+  const filePath = await storeRemoteAsset(
+    db,
+    resultUrl,
+    "videos",
+    undefined,
+    allowedPrivateOrigins,
+  );
 
   if (!hasNativeAudio) {
     return { filePath, audioValidated: false, audioMissing: false };

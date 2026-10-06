@@ -132,4 +132,23 @@ describe("merged storyboard table", () => {
     expect(table).toContain("invalidateTaskSubmissionQueries(queryClient, projectId");
     expect(table).toContain("summary.failures.map(failureMessage)");
   });
+
+  it("labels image references vs mentions and resolves asset names beyond the episode list (F-099 / F-102)", () => {
+    const source = productionSource();
+    const table = storyboardTableSource();
+    const assetRefs = source.slice(
+      source.indexOf("function AssetRefChips"),
+      source.indexOf("function ExtractAssetsButton"),
+    );
+    expect(assetRefs).toContain("classifyStoryboardAssetLinks(");
+    expect(assetRefs).toContain("t.storyboardAssetImageRef");
+    expect(assetRefs).toContain("t.storyboardAssetMention");
+    expect(assetRefs).toContain("t.storyboardAssetSetImageRef");
+    // 设为图参考走既有分镜编辑 PATCH，按新顺序写回 associatedAssetsIds。
+    expect(table).toContain("promoteStoryboardAssetToImageReference(");
+    expect(table).toContain("associatedAssetsIds");
+    // 本集清单之外的资产名来自项目资产只读查询，并规范化裸 ast_ id。
+    expect(table).toContain("mergeAssetMentionCatalogs(");
+    expect(source).toContain("canonicalizeBareAssetIds(");
+  });
 });

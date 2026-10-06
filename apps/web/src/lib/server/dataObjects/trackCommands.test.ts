@@ -14,6 +14,7 @@ import {
 import { asc, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
+  adoptTrackCandidate,
   clampTrackDurationSec,
   clampTracksDurationToModel,
   createTrack,
@@ -334,5 +335,80 @@ describe("track relation commands", () => {
     expect(clampTrackDurationSec(4, { minSec: 5, maxSec: 15 })).toBe(5);
     expect(clampTrackDurationSec(9, { minSec: 5, maxSec: 15 })).toBe(9);
     expect(clampTrackDurationSec(99, { minSec: 5, maxSec: 15 })).toBe(15);
+  });
+});
+
+describe("adoptTrackCandidate (F-106)", () => {
+  function withCandidates() {
+    const db = fixture();
+    db.insert(videoCandidates)
+      .values([
+        {
+          id: "candidate_ok",
+          projectId: "prj_1",
+          trackId: "trk_1",
+          filePath: "storage/videos/ok.mp4",
+          state: "succeeded",
+          createdAt: 1,
+        },
+        {
+          id: "candidate_failed",
+          projectId: "prj_1",
+          trackId: "trk_1",
+          filePath: null,
+          state: "failed",
+          createdAt: 2,
+        },
+      ])
+      .run();
+    return db;
+  }
+  const basis = { kind: "manual_gate_decision" as const, reviewerId: "usr_1", reason: "eyeballed" };
+
+  it("selects the candidate only with a recorded basis, while the api guard stays closed", () => {
+    const db = withCandidates();
+    // 守卫未放开：同样的人工选择经 updateTrack（api 来源）仍被拒。
+    expect(
+      updateTrack(db, context, "trk_1", { selectedCandidateId: "candidate_ok" }),
+    ).toMatchObject({ ok: false, code: "invalid_transition" });
+    expect(db.select().from(videoTracks).get()?.selectedCandidateId).toBeNull();
+
+    const adopted = adoptTrackCandidate(db, context, "trk_1", "candidate_ok", basis);
+    expect(adopted).toMatchObject({ ok: true });
+    expect(db.select().from(videoTracks).get()?.selectedCandidateId).toBe("candidate_ok");
+    // 采用后轨道可导出：状态被推到成功。
+    expect(db.select().from(videoTracks).get()?.state).toBe("succeeded");
+  });
+
+  it("refuses a basis without reviewer or reason, and a non-user actor", () => {
+    const db = withCandidates();
+    expect(
+      adoptTrackCandidate(db, context, "trk_1", "candidate_ok", {
+        kind: "manual_gate_decision",
+        reviewerId: "usr_1",
+        reason: "  ",
+      }),
+    ).toMatchObject({ ok: false, code: "invalid_input" });
+    expect(adoptTrackCandidate(db, taskContext, "trk_1", "candidate_ok", basis)).toMatchObject({
+      ok: false,
+      code: "invalid_input",
+    });
+    expect(db.select().from(videoTracks).get()?.selectedCandidateId).toBeNull();
+  });
+
+  it("rejects candidates that are not succeeded or do not belong to the track", () => {
+    const db = withCandidates();
+    expect(adoptTrackCandidate(db, context, "trk_1", "candidate_failed", basis)).toMatchObject({
+      ok: false,
+      code: "invalid_input",
+    });
+    expect(adoptTrackCandidate(db, context, "trk_1", "candidate_missing", basis)).toMatchObject({
+      ok: false,
+      code: "invalid_relation",
+    });
+    expect(
+      adoptTrackCandidate(db, { ...context, projectId: "prj_2" }, "trk_1", "candidate_ok", basis),
+    ).toMatchObject({ ok: false, code: "not_found" });
+    expect(db.select().from(videoTracks).get()?.selectedCandidateId).toBeNull();
   });
 });

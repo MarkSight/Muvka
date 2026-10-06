@@ -155,7 +155,14 @@ describe("continuity material compiler", () => {
       "prop",
     ]);
     expect(first.value.slice.shotIds).toEqual(["shot_ep1_01"]);
-    expect(Object.keys(first.value.locations)).toHaveLength(4);
+    // 只有前 2 位必需视觉参考带位置；后两个挂接是文字提及。
+    expect(Object.keys(first.value.locations)).toHaveLength(2);
+    expect(first.value.manifest.materials.map((item) => [item.required, item.modality])).toEqual([
+      [true, "image"],
+      [true, "image"],
+      [false, "text"],
+      [false, "text"],
+    ]);
     expect(JSON.stringify(first.value.manifest)).not.toContain("https://");
   });
 
@@ -172,7 +179,7 @@ describe("continuity material compiler", () => {
     expect(result.value.slice.shotIds.length).toBeGreaterThan(1);
     expect(result.value.manifest.materials.at(-1)?.semanticRole).toBe("first_frame");
     expect(Object.keys(result.value.locations)).toHaveLength(
-      result.value.manifest.materials.length,
+      result.value.manifest.materials.filter((item) => item.modality !== "text").length,
     );
   });
 

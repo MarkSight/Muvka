@@ -1,6 +1,15 @@
+import { assets, mediaAssetVersions, storyboardAssets } from "@markartland/db";
 import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { routeStoryboardImageModel } from "./storyboardImageModelRouting";
+import {
+  VISUAL_CONTINUITY_FIXTURE,
+  createVisualContinuityNovelFixture,
+} from "./__fixtures__/visualContinuityNovel";
+import {
+  countStoryboardImageReferences,
+  routeStoryboardImageModel,
+} from "./storyboardImageModelRouting";
 
 const T2I = `comfyui::comfyui-studio-image-t2i:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i}`;
 const REF1 = `comfyui::comfyui-studio-image-ref1:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageRef1}`;
@@ -93,5 +102,57 @@ describe("routeStoryboardImageModel 显式指定模型", () => {
         refCount: 5,
       }),
     ).toEqual({ ok: true, model: "openai::gpt-image-1" });
+  });
+});
+
+describe("挂接超过 2 个资产的分镜", () => {
+  it("只数前 2 个必需视觉参考，路由到 ref2 而不是 too_many_references", () => {
+    const db = createVisualContinuityNovelFixture();
+    db.insert(mediaAssetVersions)
+      .values(
+        Object.values(VISUAL_CONTINUITY_FIXTURE.images).map((dataRef, index) => ({
+          id: `media-${index}`,
+          ownerUserId: "usr_visual",
+          dataRef,
+          sha256: `sha256-${index}`,
+          byteLength: 100 + index,
+          mediaKind: "image",
+          mediaType: "image/png",
+          createdAt: 1,
+        })),
+      )
+      .run();
+    // 夹具里该镜已挂 场景 / 两个角色 / 道具；再补一个道具凑成 5 个挂接。
+    db.insert(storyboardAssets)
+      .values({
+        id: "sba_extra_prop",
+        projectId: VISUAL_CONTINUITY_FIXTURE.projectId,
+        storyboardId: "shot_ep1_01",
+        assetId: "prop_red_lantern",
+        assetKind: "asset",
+        order: 4,
+      })
+      .run();
+    expect(
+      db
+        .select()
+        .from(storyboardAssets)
+        .where(eq(storyboardAssets.storyboardId, "shot_ep1_01"))
+        .all(),
+    ).toHaveLength(5);
+    expect(db.select().from(assets).all().length).toBeGreaterThan(4);
+
+    const refCount = countStoryboardImageReferences(
+      db,
+      VISUAL_CONTINUITY_FIXTURE.projectId,
+      "shot_ep1_01",
+    );
+    expect(refCount).toBe(2);
+    const route = routeStoryboardImageModel({
+      requestedModel: null,
+      defaultModel: `comfyui::comfyui-studio-image-ref2:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageRef2}`,
+      refCount,
+    });
+    expect(route).toMatchObject({ ok: true });
   });
 });

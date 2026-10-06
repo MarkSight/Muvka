@@ -22,7 +22,7 @@ import {
   videoTracks,
 } from "@markartland/db";
 import { type GenerationSnapshot, computeSnapshotCanonicalHash } from "@markartland/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, not } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
   VISUAL_CONTINUITY_FIXTURE,
@@ -228,12 +228,15 @@ function storeVideoCandidate(
     .run();
 }
 
-function setup(options: { candidateId?: string | null } = {}): {
+function setup(
+  options: { candidateId?: string | null; prepare?: (db: MarkArtLandDb) => void } = {},
+): {
   db: MarkArtLandDb;
   snapshot: GenerationSnapshot;
 } {
   const db = createVisualContinuityNovelFixture();
   registerFixtureMedia(db);
+  options.prepare?.(db);
   const snapshot = freezeStoryboardSnapshot(db, SHOT_ID);
   if (options.candidateId !== null) {
     storeStoryboardCandidate(db, {
@@ -307,7 +310,8 @@ describe("continuity staleness read model", () => {
     expect(result.regenerationFrontier).toEqual([]);
     expect(result.unverifiableMaterialIds).toEqual([]);
     expect(result.requestIdentityCompared).toBe(false);
-    expect(result.comparedReferenceHashes).toHaveLength(4);
+    // 必需视觉参考限 2 个（场景 + 主角色），其余挂接只作文字提及。
+    expect(result.comparedReferenceHashes).toHaveLength(2);
     expect(result.currentComparisonFingerprint).toBe(result.comparisonFingerprint);
   });
 
@@ -406,8 +410,36 @@ describe("continuity staleness read model", () => {
     });
   });
 
-  it("marks the storyboard stale when a prop body changes", () => {
+  it("stays fresh when only a mentioned prop body changes", () => {
     const { db } = setup();
+    replaceAssetImage(
+      db,
+      { kind: "asset", id: "prop_brass_key" },
+      "https://assets.test/brass-key-v2.png",
+      "sha256-brass-key-v2",
+    );
+
+    const result = storyboardResult(db);
+
+    // 道具排在前 2 位之外，只以文字进入提示词，换图不让分镜图过期。
+    expect(result.status).toBe("fresh");
+    expect(result.deltas).toEqual([]);
+  });
+
+  it("marks the storyboard stale when a required prop body changes", () => {
+    const { db } = setup({
+      prepare: (prepared) => {
+        prepared
+          .delete(storyboardAssets)
+          .where(
+            and(
+              eq(storyboardAssets.storyboardId, SHOT_ID),
+              inArray(storyboardAssets.assetId, ["scene_station_day", "char_qiao"]),
+            ),
+          )
+          .run();
+      },
+    });
     replaceAssetImage(
       db,
       { kind: "asset", id: "prop_brass_key" },
@@ -462,7 +494,20 @@ describe("continuity staleness read model", () => {
   });
 
   it("marks a required material added to the closure stale", () => {
-    const { db } = setup();
+    // 冻结时只挂一个角色（必需参考不足 2 个），之后补挂场景才算新增必需素材。
+    const { db } = setup({
+      prepare: (prepared) => {
+        prepared
+          .delete(storyboardAssets)
+          .where(
+            and(
+              eq(storyboardAssets.storyboardId, SHOT_ID),
+              not(eq(storyboardAssets.assetId, "char_lin")),
+            ),
+          )
+          .run();
+      },
+    });
     db.insert(storyboardAssets)
       .values({
         id: "sba_shot_ep1_01_extra",
@@ -497,13 +542,23 @@ describe("continuity staleness read model", () => {
   });
 
   it("marks a material removed from the closure stale and points the frontier at the target", () => {
-    const { db } = setup();
+    // 冻结时必需参考是 场景 + 林；移走林后没有别的角色顶上，才是纯移除。
+    const { db } = setup({
+      prepare: (prepared) => {
+        prepared
+          .delete(storyboardAssets)
+          .where(
+            and(
+              eq(storyboardAssets.storyboardId, SHOT_ID),
+              inArray(storyboardAssets.assetId, ["char_qiao", "prop_brass_key"]),
+            ),
+          )
+          .run();
+      },
+    });
     db.delete(storyboardAssets)
       .where(
-        and(
-          eq(storyboardAssets.storyboardId, SHOT_ID),
-          eq(storyboardAssets.assetId, "prop_brass_key"),
-        ),
+        and(eq(storyboardAssets.storyboardId, SHOT_ID), eq(storyboardAssets.assetId, "char_lin")),
       )
       .run();
 
@@ -516,7 +571,7 @@ describe("continuity staleness read model", () => {
     expect(result.deltas).toEqual([
       expect.objectContaining({
         kind: "removed",
-        semanticRole: "prop",
+        semanticRole: "identity",
         currentMaterialId: null,
         snapshotContentHash: expect.any(String),
         source: null,
@@ -869,9 +924,12 @@ describe("continuity staleness read model", () => {
     expect(closure.map((material) => material.materialId)).toEqual(
       compiled.value.manifest.materials.map((material) => material.materialId),
     );
-    expect(closure.map((material) => material.materialId)).toEqual(
-      snapshot.references.map((reference) => reference.materialId),
-    );
+    // 快照只冻结发出去的图参考；提及（文字素材）不进快照。
+    expect(
+      closure
+        .filter((material) => material.modality !== "text")
+        .map((material) => material.materialId),
+    ).toEqual(snapshot.references.map((reference) => reference.materialId));
     expect(
       continuityMaterialId({
         sourceKind: "asset",

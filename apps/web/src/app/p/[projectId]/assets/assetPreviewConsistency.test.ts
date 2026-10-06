@@ -187,6 +187,14 @@ describe("assets media preview consistency", () => {
     );
   });
 
+  it("F-099：批量生成的失败提示点名失败资产，409 全失败体也能读到逐资产 failures", () => {
+    const generate = functionSlice(source, "const generate = useMutation");
+    expect(generate).toContain("requestJson<");
+    expect(generate).toContain("failure.body?.failures");
+    expect(generate).toContain("summary.failures.map(failureLine)");
+    expect(source).toContain("function failureLine");
+  });
+
   it("G-1-1: card chip and media rail use the adopted-result aware display state", () => {
     const card = functionSlice(source, "function AssetCard");
     expect(card).toContain("assetFailureView(asset, false)?.hasAdoptedResult");

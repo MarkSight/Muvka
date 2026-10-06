@@ -10,6 +10,7 @@
  * 响应式：固定布局，窄屏由栈容器的宽度约束。动画：无（改色靠 class，不做入场动画）。
  */
 
+import { findDiagnosticCode, knownDiagnosticCodeText } from "@/lib/client/diagnosticCodeText";
 import type { FeedbackEntry } from "@/lib/feedback/types";
 import { useI18n } from "@/lib/i18n/provider";
 import React from "react";
@@ -42,6 +43,15 @@ const TONE_ICONS = {
 } as const;
 
 /**
+ * 只翻译已登记的诊断码（含句中夹带的码）；没命中的文本一律原样，toast 文案常是调用方给的用户内容，
+ * 不能套通用失败文案吞掉（与 `diagnosticReasonText` 的通用兜底不同，所以这里不用它）。
+ */
+function toastMessageText(message: string, t: Parameters<typeof knownDiagnosticCodeText>[1]) {
+  const code = findDiagnosticCode(message);
+  return (code ? knownDiagnosticCodeText(code, t) : null) ?? message;
+}
+
+/**
  * 渲染一条反馈。`entry.action` 的按钮点击后直接调用 `onAction`（可异步，结果不回写本组件）；
  * `onDismiss` 只报告关闭请求，真正的移除在 store。
  */
@@ -60,7 +70,7 @@ export function FeedbackToast({ entry, onDismiss }: FeedbackToastProps) {
         {TONE_ICONS[entry.tone]}
       </span>
       <div className="min-w-0 flex-1 text-13 text-fg">
-        <p>{entry.message}</p>
+        <p>{toastMessageText(entry.message, t)}</p>
         {entry.count > 1 ? (
           <span aria-label={`${entry.count} occurrences`}>×{entry.count}</span>
         ) : null}
