@@ -107,3 +107,16 @@ describe("video tracks panel batch controls", () => {
     expect(panel.indexOf("<VisualContinuityPanel")).toBeGreaterThan(collapsedAt);
   });
 });
+
+describe("video tracks continuity asset names (F-124)", () => {
+  it("连续性主体名补项目级资产名：主角等跨集资产不在本集清单里", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./production/page.tsx", import.meta.url)),
+      "utf8",
+    );
+    const panel = functionSlice(source, "function EpisodeTracksPanel");
+
+    expect(panel).toContain("/assets?view=summary");
+    expect(panel).toContain("mergeAssetMentionCatalogs(");
+  });
+});

@@ -222,11 +222,76 @@ describe("delivery page", () => {
     expect(html).toContain('data-testid="delivery-episode-episode-1"');
     expect(html).toContain("Landscape 16:9");
     expect(html).toContain("Portrait 9:16");
-    expect(html).toContain("/clips/one-wide.mp4");
-    expect(html).toContain("/clips/one-vertical.mp4");
+    expect(html).toContain("media?path=%2Fclips%2Fone-wide.mp4");
+    expect(html).toContain("media?path=%2Fclips%2Fone-vertical.mp4");
     expect(html).toContain("Complete");
     expect(html).toContain("Missing portrait");
     expect(html).toContain("Blocked");
+  });
+
+  it("F-122: 9:16 项目轨道已采用时竖屏为已交付、横屏为可选", () => {
+    // 真实形态：轨道 aspectRatio 为 null（沿用项目画幅），简介没写 aspects
+    const nativeData = {
+      projectAspectRatio: "9:16",
+      tracks: [
+        {
+          id: "track-native-1",
+          scriptEpisodeId: "episode-n",
+          order: 0,
+          aspectRatio: null,
+          durationSec: 5,
+          state: "succeeded",
+          failureReason: null,
+          selectedCandidateId: "candidate-native-1",
+        },
+      ],
+      candidates: [
+        {
+          id: "candidate-native-1",
+          trackId: "track-native-1",
+          filePath: "/clips/native.mp4",
+          state: "succeeded",
+        },
+      ],
+      episodes: [{ id: "episode-n", episode: 1, name: "EPN", structured: {} }],
+    };
+    const html = renderPage({ isLoading: false, data: nativeData, error: null });
+
+    expect(html).toContain('data-delivery-status="complete"');
+    expect(html).toContain("media?path=%2Fclips%2Fnative.mp4");
+    expect(html).not.toContain("Missing portrait");
+    expect(html).not.toContain("Missing landscape");
+    expect(html).toMatch(
+      /data-testid="delivery-cell-9:16"[^>]*data-delivery-cell-status="selected"/,
+    );
+    expect(html).toMatch(
+      /data-testid="delivery-cell-16:9"[^>]*data-delivery-cell-status="missing"/,
+    );
+    expect(html).toContain("Optional");
+  });
+
+  it("F-122: 加载交付数据时读取项目画幅，读取失败时按未知处理", async () => {
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/projects/project-1") {
+        return Promise.resolve({ project: { videoRatio: "9:16" } });
+      }
+      if (path === "/api/projects/project-1/tracks") {
+        return Promise.resolve({ tracks: [], candidates: [] });
+      }
+      throw new Error(`unexpected_api_path:${path}`);
+    });
+    renderPage({ isLoading: false, data: deliveryData, error: null });
+    const loaded = (await queryState.queryFn?.()) as { projectAspectRatio?: string | null };
+    expect(loaded.projectAspectRatio).toBe("9:16");
+
+    apiMock.mockImplementation((path: string) => {
+      if (path === "/api/projects/project-1/tracks") {
+        return Promise.resolve({ tracks: [], candidates: [] });
+      }
+      throw new Error(`unexpected_api_path:${path}`);
+    });
+    const failed = (await queryState.queryFn?.()) as { projectAspectRatio?: string | null };
+    expect(failed.projectAspectRatio ?? null).toBeNull();
   });
 
   it("renders the five required filters and exposes the delivery status choices", () => {
@@ -448,5 +513,140 @@ describe("delivery page: empty wall and enum localization (D-028)", () => {
     expect(html).not.toContain("native_generate");
     expect(html).not.toContain("master_reframe");
     expect(html).not.toContain("quality lifecycle");
+  });
+});
+
+describe("delivery page: R6 选片口径与证据折叠", () => {
+  const baseEpisode = [{ id: "episode-s", episode: 1, name: "EPS", structured: {} }];
+  const trackOf = (selectedCandidateId: string | null) => ({
+    id: "track-s",
+    scriptEpisodeId: "episode-s",
+    order: 0,
+    aspectRatio: null,
+    durationSec: 5,
+    state: "succeeded",
+    failureReason: null,
+    selectedCandidateId,
+  });
+  const candidate = (id: string, state = "succeeded") => ({
+    id,
+    trackId: "track-s",
+    filePath: `/clips/${id}.mp4`,
+    state,
+  });
+
+  it("单个成功候选未采用时按批量 ZIP 口径视为已交付", () => {
+    const html = renderPage({
+      isLoading: false,
+      data: {
+        projectAspectRatio: "9:16",
+        tracks: [trackOf(null)],
+        candidates: [candidate("only-one"), candidate("broken", "failed")],
+        episodes: baseEpisode,
+      },
+      error: null,
+    });
+
+    expect(html).toContain('data-delivery-status="complete"');
+    expect(html).toContain("media?path=%2Fclips%2Fonly-one.mp4");
+    expect(html).toContain("Delivered · only successful candidate");
+    expect(html).not.toContain("Missing portrait");
+    expect(html).not.toContain('data-testid="delivery-needs-adoption"');
+  });
+
+  it("预览走项目媒体路由：真实形态的项目相对路径不能原样当作站点 URL", () => {
+    const html = renderPage({
+      isLoading: false,
+      data: {
+        projectAspectRatio: "9:16",
+        tracks: [trackOf(null)],
+        candidates: [{ ...candidate("real"), filePath: "storage/videos/obj_real.mp4" }],
+        episodes: baseEpisode,
+      },
+      error: null,
+    });
+
+    expect(html).toContain("/api/projects/project-1/media?path=storage%2Fvideos%2Fobj_real.mp4");
+    expect(html).not.toContain('src="storage/videos/obj_real.mp4"');
+  });
+
+  it("多个成功候选都未采用时不猜，提示去制作页采用", () => {
+    const html = renderPage({
+      isLoading: false,
+      data: {
+        projectAspectRatio: "9:16",
+        tracks: [trackOf(null)],
+        candidates: [candidate("one"), candidate("two")],
+        episodes: baseEpisode,
+      },
+      error: null,
+    });
+
+    expect(html).toContain('data-delivery-status="missing"');
+    expect(html).toContain('data-testid="delivery-needs-adoption"');
+    expect(html).toContain("Adopt one in Production");
+    expect(html).toContain("/p/project-1/production");
+    expect(html).not.toContain("/clips/one.mp4");
+  });
+
+  it("门禁证据默认折叠成一行摘要，且不显示内部 id 与原始码", () => {
+    const html = renderPage({
+      isLoading: false,
+      data: {
+        ...deliveryData,
+        deliveryQuality: {
+          gates: [
+            {
+              id: "dgr_1",
+              candidateId: "mcd_b1759b47bffa4e29a730",
+              status: "manual",
+              applicability: "current",
+              manualDecision: {
+                reviewer: "usr_0bc120debd7a4c3d9f77",
+                reason: "candidate_strip_manual_keyframe_approval",
+              },
+              checks: [
+                {
+                  id: "dgc_fdb4ed5c61c24a3a84e5",
+                  source: "visual",
+                  status: "unchecked",
+                  detail: "vision_model_unavailable",
+                },
+              ],
+            },
+            {
+              id: "dgr_2",
+              candidateId: "cnd_f5cde76483594eb2b327",
+              status: "unchecked",
+              applicability: "current",
+              checks: [
+                {
+                  id: "dgc_ed4657405aa2453085ce",
+                  source: "visual",
+                  status: "unchecked",
+                  detail: "frame_extraction_unavailable",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      error: null,
+    });
+
+    expect(html).toContain("1 manually approved");
+    expect(html).toContain("1 unchecked");
+    expect(html).not.toContain('data-testid="delivery-gate-list"');
+    for (const raw of [
+      "cnd_",
+      "mcd_",
+      "dgc_",
+      "usr_",
+      "frame_extraction_unavailable",
+      "vision_model_unavailable",
+      "candidate_strip_manual_keyframe_approval",
+    ]) {
+      expect(html, raw).not.toContain(raw);
+    }
   });
 });

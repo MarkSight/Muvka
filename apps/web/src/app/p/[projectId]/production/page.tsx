@@ -1118,12 +1118,18 @@ function EpisodeAssetsPanel({
             projectId={projectId}
             kind="asset"
             targetIds={assets.map((asset) => asset.id)}
+            assetNames={assetNamesFromCatalog(
+              buildAssetMentionCatalog(assets, data.data?.derivedAssets ?? []),
+            )}
           />
           {(data.data?.derivedAssets ?? []).length > 0 && (
             <VisualContinuityPanel
               projectId={projectId}
               kind="derived_asset"
               targetIds={(data.data?.derivedAssets ?? []).map((derived) => derived.id)}
+              assetNames={assetNamesFromCatalog(
+                buildAssetMentionCatalog(assets, data.data?.derivedAssets ?? []),
+              )}
             />
           )}
         </div>
@@ -1900,6 +1906,7 @@ function EpisodeStoryboardTable({
           projectId={projectId}
           kind="storyboard"
           targetIds={rows.map((row) => row.id)}
+          assetNames={assetNamesFromCatalog(assetCatalog)}
         />
       </CollapsibleDiagnostics>
       {preview && (
@@ -2218,6 +2225,24 @@ function EpisodeTracksPanel({
   const assetCatalog = buildAssetMentionCatalog(
     assetsQ.data?.assets ?? [],
     assetsQ.data?.derivedAssets ?? [],
+  );
+  // 连续性主体常是跨集资产（主角、常驻场景），不在本集清单里；只读项目资产摘要补名，
+  // 否则连续性详情把主角显示成「未命名资产」（F-124）。
+  const projectAssetsQ = useQuery({
+    queryKey: ["project-assets-names", projectId, "tracks"],
+    queryFn: () =>
+      api<{ assets: Asset[]; derivedAssets?: DerivedAsset[] }>(
+        `/api/projects/${projectId}/assets?view=summary`,
+      ),
+  });
+  const continuityAssetNames = assetNamesFromCatalog(
+    mergeAssetMentionCatalogs(
+      assetCatalog,
+      buildAssetMentionCatalog(
+        projectAssetsQ.data?.assets ?? [],
+        projectAssetsQ.data?.derivedAssets ?? [],
+      ),
+    ),
   );
   const { selected, toggle, replaceAll, clear } = useSelection(tracks.map((tr) => tr.id));
   const [preview, setPreview] = useState<PreviewItem | null>(null);
@@ -2669,6 +2694,7 @@ function EpisodeTracksPanel({
           projectId={projectId}
           kind="video_track"
           targetIds={tracks.map((track) => track.id)}
+          assetNames={continuityAssetNames}
         />
       </CollapsibleDiagnostics>
       {preview && (
@@ -3100,6 +3126,14 @@ function StoryboardBatchToolbar({
       </button>
     </div>
   );
+}
+
+/**
+ * 提及目录 → 资产 id 到名字的表，交给视觉一致性面板把主体 id 显示成资产名（F-124）；
+ * 目录里没有的 id 由面板显示「未命名资产」，不露 `ast_…`。
+ */
+function assetNamesFromCatalog(catalog: AssetMentionCatalogItem[]): Map<string, string> {
+  return new Map(catalog.map((item) => [item.assetId, item.name]));
 }
 
 /**

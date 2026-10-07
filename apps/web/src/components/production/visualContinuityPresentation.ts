@@ -346,3 +346,51 @@ export function shortFingerprint(value: string | null, length = 12): string | nu
   if (!value) return null;
   return value.length <= length ? value : value.slice(0, length);
 }
+
+/**
+ * 「高级」区里枚举值的本地化：按 `<prefix><值>` 取字典，取不到（含将来新增的取值）一律退回通用的「其他」，
+ * 绝不显示原始 token；token 本身只允许留在 `data-*` 里供测试与排障。
+ */
+function enumText(t: Dict, prefix: string, value: string | null | undefined): string {
+  const other = visualContinuityLabel(t, "visualContinuityOther", "—");
+  if (!value) return other;
+  return visualContinuityLabel(t, `${prefix}${value}`, other);
+}
+
+/** 目标 / 重生成节点种类（资产、分镜、视频轨……）。 */
+export function targetKindText(t: Dict, kind: string): string {
+  return enumText(t, "visualContinuityKind_", kind);
+}
+
+/** 材料语义角色（首帧、场景、身份……），复用 `continuityMaterialRole_*` 的既有译文。 */
+export function materialRoleText(t: Dict, role: string | null | undefined): string {
+  return enumText(t, "continuityMaterialRole_", role);
+}
+
+/** 重生成节点的原因（`material_source` / `target`）。 */
+export function regenerationReasonText(t: Dict, reason: string): string {
+  return enumText(t, "visualContinuityRegenReason_", reason);
+}
+
+/** 候选的生成状态。 */
+export function candidateStateText(t: Dict, state: string): string {
+  return enumText(t, "visualContinuityCandidateState_", state);
+}
+
+/** 候选快照里的请求模式，复用 `continuityCarrierMode_*` 的既有译文。 */
+export function candidateModeText(t: Dict, mode: string | null): string {
+  return enumText(t, "continuityCarrierMode_", mode);
+}
+
+/**
+ * 主体（资产 id）显示成资产名：名字目录里没有就显示本地化的「未命名资产」，不退回 `ast_…`。
+ * 名字目录由制作页传入（本集资产加项目资产名查询），面板自己不取数。
+ */
+export function subjectNameText(
+  t: Dict,
+  subjectId: string,
+  assetNames: ReadonlyMap<string, string> | undefined,
+): string {
+  const name = assetNames?.get(subjectId)?.trim();
+  return name || visualContinuityLabel(t, "visualContinuityUnnamedAsset", "—");
+}

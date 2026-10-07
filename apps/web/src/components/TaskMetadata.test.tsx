@@ -95,6 +95,28 @@ describe("TaskFailureDetails", () => {
     expect(html).not.toContain("chunk_42");
   });
 
+  it("容量不足缺关键帧时摘要与详情显示缺关键帧文案，其余显示超容量文案", () => {
+    const missing = renderToStaticMarkup(
+      <TaskFailureDetails reason="reference_capacity_insufficient:the required reference closure cannot be carried by this profile and no qualified keyframe carrier exists" />,
+    );
+    const over = renderToStaticMarkup(
+      <TaskFailureDetails reason="reference_capacity_insufficient" />,
+    );
+    const summaryOf = (html: string) => html.match(/<summary[^>]*>([^<]*)<\/summary>/)?.[1] ?? "";
+    expect(summaryOf(missing)).not.toBe(summaryOf(over));
+    expect(summaryOf(missing).toLowerCase()).toContain("keyframe");
+    expect(missing).not.toContain("reference_capacity_insufficient");
+  });
+
+  it("asset_visual_spec_invalid 带字段路径时显示白话，不露出路径", () => {
+    const html = renderToStaticMarkup(
+      <TaskFailureDetails reason="asset_visual_spec_invalid:visualSpec.defaultTimeOfDay" />,
+    );
+    expect(html).toContain(diagnosticCodeText("asset_visual_spec_invalid", DICTIONARIES.en));
+    expect(html).not.toContain("defaultTimeOfDay");
+    expect(html).not.toContain("asset_visual_spec_invalid");
+  });
+
   it("falls back to the generic label only when the reason is blank", () => {
     const html = renderToStaticMarkup(<TaskFailureDetails reason="   " />);
     expect(html).toMatch(/<summary[^>]*>[^<]+<\/summary>/);

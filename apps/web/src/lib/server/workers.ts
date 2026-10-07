@@ -2700,6 +2700,35 @@ interface AssetExtractionWorkerDiagnostics {
     existingAssetName: string | null;
     resolution: "alias_dropped" | "row_skipped";
   }>;
+  /** 行校验失败时的 Zod 问题（路径 + 码 + 原文消息，截断）；任务失败原因只带码与路径。 */
+  validationIssues?: Array<{ path: string; code: string; message: string }>;
+}
+
+const ASSET_VALIDATION_ISSUE_LIMIT = 8;
+
+/**
+ * 校验模型输出的资产行：失败时把问题记入诊断，并抛出「码 + 字段路径」的短错误，
+ * 避免整段 Zod 问题数组 JSON 成为任务失败原因。路径全在 `visualSpec` 下用 `asset_visual_spec_invalid`，
+ * 否则用 `asset_row_invalid`。
+ */
+function parseAssetRowOrThrowCoded<T>(
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+  raw: unknown,
+  diagnostics: AssetExtractionWorkerDiagnostics,
+): T {
+  const result = schema.safeParse(raw);
+  if (result.success) return result.data;
+  const issues = result.error.issues.slice(0, ASSET_VALIDATION_ISSUE_LIMIT).map((issue) => ({
+    path: issue.path.join("."),
+    code: issue.code,
+    message: truncate(issue.message, 200),
+  }));
+  diagnostics.validationIssues = issues;
+  const paths = [...new Set(issues.map((issue) => issue.path).filter(Boolean))];
+  const code = issues.every((issue) => issue.path.startsWith("visualSpec"))
+    ? "asset_visual_spec_invalid"
+    : "asset_row_invalid";
+  throw new Error(paths.length > 0 ? `${code}:${paths.join(",")}` : code);
 }
 
 /**
@@ -2935,7 +2964,7 @@ export async function runAssetExtraction(
       );
       const chunkById = new Map(batch.chunks.map((chunk) => [chunk.chunkId, chunk]));
       const parsedRows = parseJsonArray(response.text).map((raw) => {
-        const row = ExtractedAssetRowSchema.parse(raw);
+        const row = parseAssetRowOrThrowCoded(ExtractedAssetRowSchema, raw, diagnostics);
         const sourceChunks = row.sourceChunkIds.map((chunkId) => {
           const chunk = chunkById.get(chunkId);
           if (!chunk) throw new Error(`asset_extract_unknown_source_chunk:${chunkId}`);
@@ -2950,11 +2979,11 @@ export async function runAssetExtraction(
       for (const { row, chunks: sourceChunks } of parsedRows) {
         const sourceRefs = sourceChunks.map((chunk) => chunk.sourceRef);
         const aliases = [...new Set([...row.visualSpec.aliases, ...row.aliases])].sort();
-        const visualSpec = AssetVisualSpecSchema.parse({
-          ...row.visualSpec,
-          aliases,
-          sourceRefs,
-        });
+        const visualSpec = parseAssetRowOrThrowCoded(
+          AssetVisualSpecSchema,
+          { ...row.visualSpec, aliases, sourceRefs },
+          diagnostics,
+        );
         const supportedEpisodes = new Set([
           ...row.episodes,
           ...sourceChunks

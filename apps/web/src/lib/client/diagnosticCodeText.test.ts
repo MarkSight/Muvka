@@ -161,3 +161,65 @@ describe("连续性卡片的 regeneration_from 白话", () => {
     expect(text).not.toContain("_");
   });
 });
+
+describe("容量不足两种原因分开文案", () => {
+  const MISSING =
+    "reference_capacity_insufficient:the required reference closure cannot be carried by this profile and no qualified keyframe carrier exists";
+
+  it.each(LOCALES)("%s 下缺关键帧与超容量映射到不同白话", (locale) => {
+    const t = DICTIONARIES[locale];
+    const missing = diagnosticReasonText(MISSING, t, { locale });
+    const over = diagnosticReasonText("reference_capacity_insufficient", t, { locale });
+    expect(missing).not.toBe(over);
+    expect(missing).not.toContain("reference_capacity_insufficient");
+    expect(over).toBe(diagnosticCodeText("reference_capacity_insufficient", t));
+    expect(knownDiagnosticCodeText("reference_capacity_insufficient", t, { detail: MISSING })).toBe(
+      missing,
+    );
+  });
+
+  it("缺关键帧文案指向分镜表采用并批准分镜图", () => {
+    const text = diagnosticReasonText(MISSING, DICTIONARIES.en);
+    expect(text.toLowerCase()).toContain("keyframe");
+    expect(text.toLowerCase()).toContain("approve");
+  });
+
+  it("同一原因的其他细节仍显示超容量文案", () => {
+    const t = DICTIONARIES.en;
+    expect(
+      diagnosticReasonText("reference_capacity_insufficient:too many refs for profile", t),
+    ).toBe(diagnosticCodeText("reference_capacity_insufficient", t));
+  });
+});
+
+describe("asset_visual_spec_invalid / asset_row_invalid 白话", () => {
+  it.each(LOCALES)("%s 下带字段路径后缀的码显示白话且不露出路径", (locale) => {
+    const t = DICTIONARIES[locale];
+    for (const code of ["asset_visual_spec_invalid", "asset_row_invalid"]) {
+      const plain = knownDiagnosticCodeText(code, t);
+      expect(plain, code).not.toBeNull();
+      const raw = `${code}:visualSpec.defaultTimeOfDay`;
+      expect(knownDiagnosticCodeText(raw, t)).toBe(plain);
+      const shown = diagnosticReasonText(raw, t, { locale });
+      expect(shown).toBe(plain);
+      expect(shown).not.toContain("defaultTimeOfDay");
+      expect(shown).not.toContain(code);
+    }
+  });
+});
+
+describe("交付墙质量门理由码白话", () => {
+  it.each(LOCALES)("%s：三个理由码换成白话，不露原码", (locale) => {
+    const t = DICTIONARIES[locale];
+    for (const code of [
+      "frame_extraction_unavailable",
+      "vision_model_unavailable",
+      "candidate_strip_manual_keyframe_approval",
+    ]) {
+      expect(DIAGNOSTIC_CODES).toContain(code);
+      const text = diagnosticReasonText(code, t, { locale });
+      expect(text, code).not.toBe(code);
+      expect(text, code).not.toContain("_");
+    }
+  });
+});

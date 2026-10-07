@@ -235,6 +235,11 @@ export class AiSdkClient implements LlmClient {
         inlineReasoningFilter.flush();
       };
       for await (const part of result.stream) {
+        // 工具参数逐块生成期间没有文本 / 推理增量，宿主靠这个信号判断请求仍然活着。
+        // 只认工具输入类分片：start 之类的生命周期分片可能在首字节前就到，不能提前起空闲计时。
+        if (part.type === "tool-input-start" || part.type === "tool-input-delta") {
+          handlers.onActivity?.();
+        }
         if (part.type === "text-delta") {
           streamedText += part.text;
           textDeltaFilter.push(part.text);

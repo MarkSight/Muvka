@@ -12,6 +12,10 @@
  *   3. 本轮工具调用与上一轮「名字 + 参数 + 结果」完全一致：还缺必需工具则抛 `stalled`；
  *      否则跳出循环，走第 4 条收尾。
  *   4. 轮次用尽：缺必需工具抛 `incomplete`；否则去掉工具再问一次，逼模型用已有信息收尾。
+ *
+ * 整体重跑：第 1、4 条的 `incomplete` 出口若发生在「本遍没有任何必需工具成功写入」时，
+ * 清空本遍对话从初始消息重跑一次（每次调用最多一次）；仍失败则抛第二遍的错误。
+ * 已有写入时不重跑，否则会重复写库。`stalled` 不重跑。
  */
 import { stableStringify } from "@markartland/shared";
 import { REQUIRED_TOOL_NUDGE } from "./continuation.js";
@@ -74,6 +78,47 @@ export interface ToolLoopOptions {
 export async function runToolLoop(
   options: ToolLoopOptions,
 ): Promise<{ text: string; messages: AgentMessage[] }> {
+  try {
+    return await runToolLoopPass(options);
+  } catch (error) {
+    if (!(error instanceof NoWriteIncompleteError)) throw error;
+    // 模型两次提醒后仍没调用任何写入工具：本遍没有产生副作用，从头再来一遍比直接失败划算。
+    try {
+      return await runToolLoopPass(options);
+    } catch (retryError) {
+      if (retryError instanceof NoWriteIncompleteError) throw retryError.toExecutionError();
+      throw retryError;
+    }
+  }
+}
+
+/** 「缺必需工具且本遍没有任何必需工具成功」的内部标记，只在 `runToolLoop` 内部流转。 */
+class NoWriteIncompleteError extends Error {
+  constructor(private readonly detail: string) {
+    super(detail);
+  }
+  toExecutionError(): LlmExecutionError {
+    return new LlmExecutionError("incomplete", this.detail);
+  }
+}
+
+/** 抛出 `incomplete`；本遍没有任何必需工具成功时换成可重跑的内部标记。 */
+function incompleteError(
+  scope: string,
+  missingRequiredTools: string[],
+  requiredTools: string[],
+  successfulTools: Set<string>,
+): Error {
+  const detail = `required_tools_incomplete:${scope}:${missingRequiredTools.join(",")}`;
+  const wroteRequired = requiredTools.some((toolName) => successfulTools.has(toolName));
+  return wroteRequired
+    ? new LlmExecutionError("incomplete", detail)
+    : new NoWriteIncompleteError(detail);
+}
+
+async function runToolLoopPass(
+  options: ToolLoopOptions,
+): Promise<{ text: string; messages: AgentMessage[] }> {
   const messages = [...options.messages];
   const successfulTools = new Set<string>();
   const requiredTools = [...new Set(options.requiredTools ?? [])];
@@ -111,10 +156,7 @@ export async function runToolLoop(
           });
           continue;
         }
-        throw new LlmExecutionError(
-          "incomplete",
-          `required_tools_incomplete:${options.scope}:${missingRequiredTools.join(",")}`,
-        );
+        throw incompleteError(options.scope, missingRequiredTools, requiredTools, successfulTools);
       }
       return { text: response.text, messages };
     }
@@ -182,10 +224,7 @@ export async function runToolLoop(
 
   const missingRequiredTools = requiredTools.filter((toolName) => !successfulTools.has(toolName));
   if (missingRequiredTools.length > 0) {
-    throw new LlmExecutionError(
-      "incomplete",
-      `required_tools_incomplete:${options.scope}:${missingRequiredTools.join(",")}`,
-    );
+    throw incompleteError(options.scope, missingRequiredTools, requiredTools, successfulTools);
   }
 
   // 轮次预算用尽。轮次上限是防跑飞的护栏，不该变成硬失败把子 agent 已经做出来的东西全丢掉。

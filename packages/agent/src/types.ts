@@ -511,6 +511,11 @@ export interface LlmLifecycleEvent {
 export interface LlmStreamHandlers {
   onTextDelta?: (delta: string) => void;
   onReasoningDelta?: (delta: string) => void;
+  /**
+   * 流上出现任何不属于文本 / 推理增量的活动（典型是工具调用参数在逐块生成）。
+   * 只用于刷新宿主的空闲计时，不携带内容。
+   */
+  onActivity?: () => void;
 }
 
 /**

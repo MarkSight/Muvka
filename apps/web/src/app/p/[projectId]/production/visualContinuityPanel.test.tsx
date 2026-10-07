@@ -541,8 +541,10 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     const list = screen.getByRole("article");
     expect(within(list).getAllByText(label("required")).length).toBe(2);
     expect(within(list).getAllByText(label("optional")).length).toBe(1);
-    expect(list.textContent).toContain("reference_image_1");
-    expect(list.textContent).toContain("reference_image_2");
+    // provider 角色是内部 token：可见文字走语义角色译文，原值只留在 data 属性
+    expect(list.querySelector("[data-provider-role='reference_image_1']")).not.toBeNull();
+    expect(list.querySelector("[data-provider-role='reference_image_2']")).not.toBeNull();
+    expect(list.textContent).not.toContain("reference_image_");
     const reduction = list.querySelector("[data-reduction-material-id='mat_key']");
     expect(reduction).not.toBeNull();
     expect(reduction?.textContent).toContain(code("reduction_reason_unrecorded"));
@@ -558,10 +560,13 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     expect(card.querySelector("[data-stale-chip='stale']")).not.toBeNull();
     expect(card.querySelector("[data-stale-reason='material_changed']")).not.toBeNull();
     const changed = card.querySelector("[data-changed-materials='true']");
-    expect(changed?.textContent).toContain("mat_lin");
+    // id 不作可见文字，留在 data 属性并可一键复制（F-124）
+    expect(changed?.getAttribute("data-material-ids")).toBe("mat_lin");
+    expect(changed?.textContent).not.toContain("mat_lin");
     const frontier = card.querySelector("[data-regeneration='true']");
-    expect(frontier?.textContent).toContain("asset:asset-lin");
-    expect(frontier?.textContent).toContain("mat_lin");
+    const node = frontier?.querySelector("[data-regeneration-node='asset:asset-lin']");
+    expect(node?.getAttribute("data-material-ids")).toBe("mat_lin");
+    expect(frontier?.textContent).not.toContain("asset-lin");
   });
 
   it("失败 candidate 保持可见、显示 mismatch code 且不可选", () => {
@@ -571,7 +576,9 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     expect(row).not.toBeNull();
     expect(row?.getAttribute("data-selection")).toBe("blocked");
     expect(row?.textContent).toContain(code("candidate_visual_mismatch"));
-    const select = within(row as HTMLElement).getByRole("button");
+    const select = within(row as HTMLElement).getByRole("button", {
+      name: new RegExp(label("selectCandidate")),
+    });
     expect(select).toBeDisabled();
     expect(row?.querySelector("[data-select-blocked='blocked']")).not.toBeNull();
   });
@@ -673,7 +680,7 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
       ],
     });
     render(<VisualContinuityItemCard item={warnView} actions={actions({ selectCandidate })} />);
-    const select = screen.getByLabelText(`${label("selectCandidate")} candidate-selected`);
+    const select = screen.getByLabelText(`${label("selectCandidate")} 1`);
     fireEvent.click(select);
     expect(selectCandidate).not.toHaveBeenCalled();
     fireEvent.click(confirmDialogCancel());
@@ -815,11 +822,13 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     const selectedRow = card.querySelector(
       "[data-candidate-id='candidate-selected']",
     ) as HTMLElement;
-    const select = within(selectedRow).getByRole("button");
-    expect(select.getAttribute("aria-label")).toContain("candidate-selected");
+    const select = within(selectedRow).getByRole("button", {
+      name: new RegExp(label("selectCandidate")),
+    });
+    expect(select.getAttribute("aria-label")).toContain(label("selectCandidate"));
   });
 
-  it("移动窄屏：单列网格、可换行芯片、长 id 断行且无固定宽度", () => {
+  it("移动窄屏：单列网格、可换行芯片、长文本断行且无固定宽度", () => {
     render(<VisualContinuityPanel projectId="project-a" kind="asset" targetIds={["asset-a"]} />);
     const section = screen.getByRole("region", { name: DICTIONARIES.en.continuityPanelAria });
     const grid = section.querySelector("div.grid");
@@ -829,7 +838,8 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     expect(card.className).toContain("min-w-0");
     expect(card.className).not.toMatch(/w-\[/);
     expect(card.querySelector("ul.flex-wrap")).not.toBeNull();
-    expect(card.querySelectorAll("[class*='break-all']").length).toBeGreaterThan(0);
+    // 长 id 已不作可见文字；剩下的长名字 / 服务端说明靠 break-words 断行
+    expect(card.querySelectorAll("[class*='break-words']").length).toBeGreaterThan(0);
     expect(section.querySelector("[class*='flex-wrap']")).not.toBeNull();
   });
 
@@ -871,7 +881,9 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     const advanced = container.querySelector("details[data-advanced='true']");
     expect(advanced).not.toBeNull();
     expect(advanced?.hasAttribute("open")).toBe(false);
-    expect(advanced?.textContent).toContain("candidate-selected");
+    // 候选 id 不再是可见文字，只在 data 属性里
+    expect(advanced?.textContent).not.toContain("candidate-selected");
+    expect(advanced?.querySelector("[data-candidate-id='candidate-selected']")).not.toBeNull();
     expect(advanced?.textContent).toContain("does not fit");
     const badge = container.querySelector("[data-summary-badge]");
     expect(badge?.getAttribute("data-summary-badge")).toBe("blocked");
@@ -1024,6 +1036,161 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     expect(source).toContain("targetIds={rows.map((row) => row.id)}");
     expect(source).toContain("targetIds={tracks.map((track) => track.id)}");
   });
+});
+
+describe("「高级」区不露内部枚举与 id（F-124 / D-124）", () => {
+  const RAW_TOKENS = [
+    "video_track",
+    "first_frame",
+    "material_source",
+    "identity",
+    "ast_",
+    "mat_",
+    "succeeded",
+  ];
+
+  function advancedView(): VisualContinuityItemView {
+    const base = view();
+    return {
+      ...base,
+      targetKind: "video_track",
+      carriers: [
+        {
+          materialId: "mat_first",
+          semanticRole: "first_frame",
+          modality: "image",
+          subjectIds: ["ast_lin", "ast_ghost"],
+          required: true,
+          contentHash: "hash-first",
+          carrier: "reference",
+          sent: {
+            materialId: "mat_first",
+            semanticRole: "first_frame",
+            providerRole: "first_frame",
+            contentHash: "hash-first",
+            order: 0,
+          },
+          reduced: false,
+          reductionReason: null,
+          addedSinceFreeze: false,
+        },
+        {
+          materialId: "mat_future",
+          semanticRole: "future_role" as never,
+          modality: "image",
+          subjectIds: [],
+          required: false,
+          contentHash: null,
+          carrier: "not_carried",
+          sent: null,
+          reduced: true,
+          reductionReason: null,
+          addedSinceFreeze: false,
+        },
+      ] as unknown as VisualContinuityItemView["carriers"],
+      reductions: [
+        { materialId: "mat_future", semanticRole: "future_role" as never, reason: null },
+      ],
+      uncheckedRequiredSubjectIds: ["ast_ghost"],
+      stale: {
+        status: "stale",
+        reasons: ["material_changed"],
+        frozen: false,
+        changedMaterialIds: ["mat_first"],
+        removedMaterialIds: ["mat_gone"],
+        addedMaterialIds: ["mat_new"],
+        unverifiableMaterialIds: [],
+        frontier: [],
+      } as unknown as VisualContinuityItemView["stale"],
+      regeneration: [
+        {
+          kind: "asset",
+          id: "ast_lin",
+          reason: "material_source",
+          materialIds: ["mat_first"],
+          reasons: ["material_changed"],
+        },
+      ] as unknown as VisualContinuityItemView["regeneration"],
+      candidates: base.candidates.map((entry, index) => ({
+        ...entry,
+        state: index === 0 ? "succeeded" : "future_state",
+        mode: index === 0 ? "first" : "future_mode",
+      })),
+    };
+  }
+
+  function renderAdvanced() {
+    const result = render(
+      <VisualContinuityItemCard
+        item={advancedView()}
+        actions={actions()}
+        assetNames={new Map([["ast_lin", "林岚"]])}
+      />,
+    );
+    const advanced = result.container.querySelector("details[data-advanced='true']");
+    expect(advanced).not.toBeNull();
+    return advanced as HTMLElement;
+  }
+
+  it("枚举与 id 都不作为可见文字出现，主体显示资产名，未知资产显示「未命名资产」", () => {
+    const advanced = renderAdvanced();
+    const text = advanced.textContent ?? "";
+    for (const raw of RAW_TOKENS) expect(text).not.toContain(raw);
+    expect(text).not.toContain("future_");
+    expect(text).toContain("林岚");
+    expect(text).toContain(DICTIONARIES.en.visualContinuityUnnamedAsset);
+    expect(text).toContain(DICTIONARIES.en.continuityMaterialRole_first_frame);
+    expect(text).toContain(DICTIONARIES.en.visualContinuityKind_video_track);
+    expect(text).toContain(DICTIONARIES.en.visualContinuityRegenReason_material_source);
+    expect(text).toContain(DICTIONARIES.en.visualContinuityOther);
+  });
+
+  it("id 只留在 data-* 里，并提供「复制 ID」按钮写入剪贴板", async () => {
+    const advanced = renderAdvanced();
+    expect(advanced.querySelector("[data-material-id='mat_first']")).not.toBeNull();
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const buttons = within(advanced).getAllByRole("button", {
+      name: DICTIONARIES.en.visualContinuityCopyId,
+    });
+    expect(buttons.length).toBeGreaterThan(0);
+    const first = advanced.querySelector("[data-material-id='mat_first'] [data-copy-id]");
+    expect(first).not.toBeNull();
+    fireEvent.click(first as HTMLElement);
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("mat_first"));
+  });
+
+  for (const locale of ["en", "zh", "ja"] as const) {
+    it(`${locale}：新增标签 key 齐全且不是原始枚举`, () => {
+      const table = DICTIONARIES[locale] as unknown as Record<string, string>;
+      const keys = [
+        "visualContinuityOther",
+        "visualContinuityUnnamedAsset",
+        "visualContinuityCopyId",
+        "visualContinuityCopied",
+        "visualContinuityCandidate",
+        "visualContinuityAddedMaterials",
+        "visualContinuityRemovedMaterials",
+        ...["asset", "derived_asset", "storyboard", "video_track", "image_flow", "candidate"].map(
+          (kind) => `visualContinuityKind_${kind}`,
+        ),
+        ...["material_source", "target"].map((r) => `visualContinuityRegenReason_${r}`),
+        ...["succeeded", "failed", "running", "queued"].map(
+          (s) => `visualContinuityCandidateState_${s}`,
+        ),
+      ];
+      for (const key of keys) {
+        const value = table[key];
+        expect(typeof value === "string" && value.trim() !== "", key).toBe(true);
+        expect((value ?? "").includes("_"), key).toBe(false);
+      }
+      if (locale !== "en") {
+        for (const key of keys) {
+          expect(table[key], key).not.toBe((DICTIONARIES.en as Record<string, string>)[key]);
+        }
+      }
+    });
+  }
 });
 
 describe("连续性面板标签与机器码三语守卫（T-E02-F10-001）", () => {

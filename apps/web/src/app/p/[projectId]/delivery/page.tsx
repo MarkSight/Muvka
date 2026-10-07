@@ -23,9 +23,11 @@ import { LoadingPanel } from "@/components/StageLoadingShell";
 import { PageToolbar } from "@/components/shell/PageToolbar";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
+import { diagnosticReasonText } from "@/lib/client/diagnosticCodeText";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
+import { resolveTrackTake } from "@/lib/server/trackArchiveSelection";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
 import React, { type ReactNode, useMemo, useState } from "react";
@@ -89,6 +91,11 @@ interface DeliveryData {
   episodes: DeliveryEpisode[];
   /** 质量生命周期数据；服务端没返回时为 `undefined`。 */
   deliveryQuality?: DeliveryQualityData;
+  /**
+   * 项目原生画幅（`project.videoRatio`）；读取失败或不是交付画幅时为 `null`。
+   * 轨道的 `aspectRatio` 在真实数据里常为 `null`（沿用项目画幅），原生画幅是判定「已交付」的依据。
+   */
+  projectAspectRatio?: string | null;
 }
 
 /** 质量门状态；`stale` 与 `unchecked` 也算独立状态，不是「失败」。 */
@@ -180,8 +187,15 @@ interface DeliveryCell {
   candidate: DeliveryCandidate | null;
   /** 该轨的全部候选，用于「候选版本」列表。 */
   candidates: DeliveryCandidate[];
-  /** 缺片判定：没有轨、没选候选、或候选行已不在响应里，三者任一成立。 */
+  /**
+   * 缺片判定：没有轨、候选行已不在响应里，或既没显式采用也没有唯一成功候选，三者任一成立。
+   * 判定口径与批量 ZIP 一致（`resolveTrackTake`）：显式采用优先，没采用时唯一的成功候选即交付。
+   */
   missing: boolean;
+  /** 候选是按「唯一成功候选」回退得到的，而不是用户显式采用的。 */
+  implicit: boolean;
+  /** 没有显式采用且成功候选不止一个：不猜，提示去制作页采用。 */
+  needsAdoption: boolean;
 }
 
 interface DeliveryGroup {
@@ -387,6 +401,17 @@ async function loadDeliveryData(projectId: string): Promise<DeliveryData> {
     deliveryQuality?: DeliveryQualityData;
   }>(`/api/projects/${projectId}/tracks`);
   const tracks = response.tracks ?? [];
+  // 项目画幅只用来判定原生画幅；读不到就当未知，不让整页进入 error
+  const projectAspectRatio = await (async () => {
+    try {
+      const result = await api<{ project?: { videoRatio?: string | null } }>(
+        `/api/projects/${projectId}`,
+      );
+      return result.project?.videoRatio ?? null;
+    } catch {
+      return null;
+    }
+  })();
   const episodeIds = [
     ...new Set(tracks.map((track) => track.scriptEpisodeId).filter(Boolean)),
   ] as string[];
@@ -400,6 +425,7 @@ async function loadDeliveryData(projectId: string): Promise<DeliveryData> {
     tracks,
     candidates: response.candidates ?? [],
     deliveryQuality: response.deliveryQuality,
+    projectAspectRatio,
     episodes: episodeResponses
       .map((response) => response.episode)
       .filter((episode): episode is DeliveryEpisode => Boolean(episode)),
@@ -419,6 +445,8 @@ function normalizeDeliveryData(value: unknown): DeliveryData {
     candidates: Array.isArray(data.candidates) ? data.candidates : [],
     episodes: Array.isArray(data.episodes) ? data.episodes : [],
     deliveryQuality: normalizeDeliveryQuality(data.deliveryQuality),
+    projectAspectRatio:
+      typeof data.projectAspectRatio === "string" ? data.projectAspectRatio : null,
   };
 }
 
@@ -437,7 +465,9 @@ function normalizeDeliveryQuality(value: unknown): DeliveryQualityData | undefin
 /**
  * 按剧集聚合出矩阵分组，一条 track 一个画幅格。
  *
- * 三条规则：
+ * 四条规则：
+ * 0. 项目原生画幅已知时，`aspectRatio` 为空的轨沿用原生画幅；简介没写画幅要求时只要求原生画幅，
+ *    另一画幅是「可选」而不是「缺失」；
  * 1. 没有 `scriptEpisodeId` 的 track 直接跳过（不属于任何剧集，矩阵没有它的位置）；
  * 2. 同一剧集同一画幅有多条 track 时，优先选已经有选中候选的那条，否则取 `order` 最小的；
  * 3. 找不到剧集详情（被删或列表接口没返回）的整组丢弃——没有片段简介就无法判断必需画幅。
@@ -445,6 +475,7 @@ function normalizeDeliveryQuality(value: unknown): DeliveryQualityData | undefin
 function buildDeliveryGroups(data: DeliveryData): DeliveryGroup[] {
   const episodesById = new Map(data.episodes.map((episode) => [episode.id, episode]));
   const candidatesById = new Map(data.candidates.map((candidate) => [candidate.id, candidate]));
+  const nativeAspect = normalizeAspect(data.projectAspectRatio ?? null);
   const tracksByEpisode = new Map<string, DeliveryTrack[]>();
   for (const track of data.tracks) {
     if (!track.scriptEpisodeId) continue;
@@ -459,27 +490,53 @@ function buildDeliveryGroups(data: DeliveryData): DeliveryGroup[] {
       const episode = episodesById.get(episodeId);
       if (!episode) return null;
       const brief = readClipBrief(episode);
-      const requiredAspects = readRequiredAspects(brief);
+      const requiredAspects = readRequiredAspects(brief, nativeAspect);
       const cells = Object.fromEntries(
         DELIVERY_ASPECTS.map((aspect) => {
           const aspectTracks = tracks
-            .filter((candidate) => normalizeAspect(candidate.aspectRatio) === aspect)
+            .filter(
+              (candidate) =>
+                (normalizeAspect(candidate.aspectRatio) ??
+                  (candidate.aspectRatio ? null : nativeAspect)) === aspect,
+            )
             .sort((left, right) => left.order - right.order);
           const track =
             aspectTracks.find((candidate) => candidate.selectedCandidateId) ??
             aspectTracks[0] ??
             null;
-          const candidate = track?.selectedCandidateId
+          const trackCandidates = track
+            ? data.candidates.filter((item) => item.trackId === track.id)
+            : [];
+          const explicit = track?.selectedCandidateId
             ? (candidatesById.get(track.selectedCandidateId) ?? null)
             : null;
+          // 没显式采用时与批量 ZIP 共用同一条取片规则：唯一成功候选即已交付，多个不猜
+          const implicitTake =
+            track && !track.selectedCandidateId
+              ? resolveTrackTake(
+                  {
+                    id: track.id,
+                    order: track.order,
+                    selectedCandidateId: null,
+                    state: track.state,
+                  },
+                  trackCandidates,
+                )
+              : null;
+          const candidate = explicit ?? implicitTake;
+          const succeededCount = trackCandidates.filter(
+            (item) => item.state === "succeeded" && !!item.filePath,
+          ).length;
           return [
             aspect,
             {
               aspect,
               track,
               candidate,
-              candidates: track ? data.candidates.filter((item) => item.trackId === track.id) : [],
-              missing: !track || !track.selectedCandidateId || !candidate,
+              candidates: trackCandidates,
+              missing: !track || !candidate,
+              implicit: !explicit && !!implicitTake,
+              needsAdoption: !!track && !track.selectedCandidateId && succeededCount > 1,
             } satisfies DeliveryCell,
           ];
         }),
@@ -734,7 +791,7 @@ function DeliveryCellView({
         cell.missing ? "border-dashed border-line" : "border-line"
       }`}
       data-testid={`delivery-cell-${cell.aspect}`}
-      data-delivery-cell-status={cell.missing ? "missing" : "selected"}
+      data-delivery-cell-status={cell.missing ? "missing" : cell.implicit ? "implicit" : "selected"}
     >
       <div className="flex items-center justify-between gap-2 p-3">
         <span className="text-14 font-medium text-fg">{aspectLabel(cell.aspect, t)}</span>
@@ -748,8 +805,10 @@ function DeliveryCellView({
               ? cell.aspect === "9:16"
                 ? t.deliveryMissingVertical
                 : t.deliveryMissingLandscape
-              : t.deliveryUnconfigured
-            : t.deliverySelected}
+              : t.deliveryAspectOptional
+            : cell.implicit
+              ? t.deliveryDeliveredSole
+              : t.deliverySelected}
         </span>
       </div>
       {cell.candidate?.filePath ? (
@@ -761,11 +820,21 @@ function DeliveryCellView({
           kind="video"
           ratio={cell.aspect}
           frame="stage"
-          authorizedSrc
         />
       ) : (
         <div className="flex aspect-video items-center justify-center bg-letterbox px-4 text-center text-14 text-fg-subtle">
-          {cell.candidate ? t.deliveryMediaPending : t.deliveryNoCandidate}
+          {cell.candidate ? (
+            t.deliveryMediaPending
+          ) : cell.needsAdoption ? (
+            <span className="space-y-2" data-testid="delivery-needs-adoption">
+              <span className="block">{t.deliveryAdoptInProduction}</span>
+              <a className="btn-ghost btn-xs" href={`/p/${projectId}/production`}>
+                {t.deliveryEmptyCta}
+              </a>
+            </span>
+          ) : (
+            t.deliveryNoCandidate
+          )}
         </div>
       )}
       {cell.candidates.length > 0 && cell.track && (
@@ -1047,9 +1116,17 @@ function DeliveryTimelinePanel({
   );
 }
 
-/** 质量门面板：逐条列出候选门禁结论、适用性说明、人工裁决与逐项检查。 */
+/**
+ * 质量门面板：默认只显示一行汇总，展开后才逐条列出适用性、人工裁决与逐项检查。
+ *
+ * 展开内容不在折叠时渲染（而不是 CSS 隐藏），内部 id（候选 / 门禁 / 审核人）从不进入界面：
+ * 理由码经 `diagnosticReasonText` 换成白话，没有词条的码也不会原样露出。
+ */
 function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const count = (predicate: (gate: DeliveryGateView) => boolean) => gates.filter(predicate).length;
+  const reasonText = (reason: string) => diagnosticReasonText(reason, t, { locale });
   return (
     <section className="panel space-y-3 p-4" aria-labelledby="delivery-gate-heading">
       <div>
@@ -1061,48 +1138,74 @@ function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
       {gates.length === 0 ? (
         <QualityEmpty label={t.deliveryGateEmpty} />
       ) : (
-        <div className="space-y-2" data-testid="delivery-gate-list">
-          {gates.map((gate) => (
-            <article
-              key={gate.id}
-              className="rounded-lg border border-line/70 p-3"
-              data-testid={`delivery-gate-${gate.id}`}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-12 text-fg-muted tabular-nums" data-testid="delivery-gate-summary">
+              {interpolateMessage(t.deliveryGateSummary, {
+                passed: count((gate) => gate.status === "pass"),
+                manual: count((gate) => gate.status === "manual"),
+                unchecked: count(
+                  (gate) => gate.status === "unchecked" || gate.status === "pending",
+                ),
+                issues: count((gate) => gate.status === "fail" || gate.status === "stale"),
+              })}
+            </p>
+            <button
+              type="button"
+              className="btn-ghost btn-xs"
+              aria-expanded={expanded}
+              aria-controls="delivery-gate-list"
+              onClick={() => setExpanded((value) => !value)}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="min-w-0 truncate text-12 text-fg-muted" title={gate.candidateId}>
-                  {gate.candidateId}
-                </p>
-                <QualityBadge status={gate.applicability === "stale" ? "stale" : gate.status} />
-              </div>
-              <p className="mt-1 text-12 text-fg-subtle">
-                {gate.applicability === "current"
-                  ? t.deliveryGateCurrent
-                  : gate.applicability === "stale"
-                    ? t.deliveryGateStale
-                    : gate.applicability === "legacy_unchecked"
-                      ? t.deliveryGateLegacyUnchecked
-                      : t.deliveryGateUnchecked}
-              </p>
-              {gate.manualDecision && (
-                <p className="mt-2 text-12 text-fg">
-                  {interpolateMessage(t.deliveryGateManualDecision, {
-                    reviewer: gate.manualDecision.reviewer || t.deliveryGateNoReviewer,
-                    reason: gate.manualDecision.reason || t.deliveryGateNoReason,
-                  })}
-                </p>
-              )}
-              {gate.checks && gate.checks.length > 0 && (
-                <ul className="mt-2 space-y-1 text-12 text-fg-subtle">
-                  {gate.checks.map((check) => (
-                    <li key={check.id}>
-                      {check.source}/{check.id}：{qualityStatusLabel(check.status, t)}
-                      {check.detail ? ` · ${check.detail}` : ""}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </article>
-          ))}
+              {expanded ? t.deliveryGateCollapse : t.deliveryGateExpand}
+            </button>
+          </div>
+          {expanded && (
+            <div className="space-y-2" id="delivery-gate-list" data-testid="delivery-gate-list">
+              {gates.map((gate, index) => (
+                <article
+                  key={gate.id}
+                  className="rounded-lg border border-line/70 p-3"
+                  data-testid={`delivery-gate-${index + 1}`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-12 text-fg-muted">
+                      {interpolateMessage(t.deliveryGateRowLabel, { n: index + 1 })}
+                    </p>
+                    <QualityBadge status={gate.applicability === "stale" ? "stale" : gate.status} />
+                  </div>
+                  <p className="mt-1 text-12 text-fg-subtle">
+                    {gate.applicability === "current"
+                      ? t.deliveryGateCurrent
+                      : gate.applicability === "stale"
+                        ? t.deliveryGateStale
+                        : gate.applicability === "legacy_unchecked"
+                          ? t.deliveryGateLegacyUnchecked
+                          : t.deliveryGateUnchecked}
+                  </p>
+                  {gate.manualDecision && (
+                    <p className="mt-2 text-12 text-fg">
+                      {interpolateMessage(t.deliveryGateManualDecisionPlain, {
+                        reason: gate.manualDecision.reason
+                          ? reasonText(gate.manualDecision.reason)
+                          : t.deliveryGateNoReason,
+                      })}
+                    </p>
+                  )}
+                  {gate.checks && gate.checks.length > 0 && (
+                    <ul className="mt-2 space-y-1 text-12 text-fg-subtle">
+                      {gate.checks.map((check) => (
+                        <li key={check.id}>
+                          {qualityStatusLabel(check.status, t)}
+                          {check.detail ? ` · ${reasonText(check.detail)}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </section>
@@ -1324,13 +1427,18 @@ function readClipBrief(episode: DeliveryEpisode): Record<string, unknown> {
  * 简介要求的交付画幅。
  *
  * 简介里写的画幅先过滤到交付支持的两档；过滤后为空（没写、写的是别的比例）时退回
- * `DELIVERY_ASPECTS`，即两种画幅都算必需——宁可多要求一格，也不要因为简介不规范而把缺片判成完成。
+ * `DELIVERY_ASPECTS`，即两种画幅都算必需——宁可多要求一格，也不要因为简介不规范而把缺片判成完成；
+ * 但项目原生画幅已知时只要求原生画幅（另一画幅由项目设置决定不会生成）。
  */
-function readRequiredAspects(brief: Record<string, unknown>): DeliveryAspect[] {
+function readRequiredAspects(
+  brief: Record<string, unknown>,
+  nativeAspect: DeliveryAspect | null,
+): DeliveryAspect[] {
   const aspects = readStrings(brief.aspects).filter((aspect): aspect is DeliveryAspect =>
     DELIVERY_ASPECTS.includes(aspect as DeliveryAspect),
   );
-  return aspects.length > 0 ? aspects : [...DELIVERY_ASPECTS];
+  if (aspects.length > 0) return aspects;
+  return nativeAspect ? [nativeAspect] : [...DELIVERY_ASPECTS];
 }
 
 /** 取字符串并 trim；非字符串一律当空串（用于可选的结构化字段）。 */

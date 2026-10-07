@@ -27,20 +27,26 @@ import type {
   VisualContinuityTargetKind,
 } from "@/lib/server/visualContinuityView";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   CARRIER_CHIP_CLASS,
   GATE_CHIP_CLASS,
   STALE_CHIP_CLASS,
   SUMMARY_CHIP_CLASS,
+  candidateModeText,
+  candidateStateText,
   carrierLabelName,
   codeText,
   gateStatusLabelName,
   humanCodeText,
+  materialRoleText,
+  regenerationReasonText,
   selectionLabelName,
   shortFingerprint,
   staleStatusLabelName,
+  subjectNameText,
   summarizeVisualContinuity,
+  targetKindText,
   visualContinuityText,
 } from "./visualContinuityPresentation";
 
@@ -70,9 +76,40 @@ export interface VisualContinuityActions {
 /** 动作会因「身份」分叉的两种目标；分镜与轨道只有重生成。 */
 const ASSET_KINDS: ReadonlySet<VisualContinuityTargetKind> = new Set(["asset", "derived_asset"]);
 
-/** 稳定 kind token 直接当卡片上的种类 chip：原文展示，不翻译。 */
-function kindToken(kind: VisualContinuityTargetKind): string {
-  return kind;
+/** 主体 id → 资产名的目录；制作页按已加载的资产清单传入。 */
+export type VisualContinuityAssetNames = ReadonlyMap<string, string>;
+
+/**
+ * 「复制 ID」小按钮：内部 id（材料、候选、重生成节点）不再作为可见文字，需要排障时一键复制。
+ *
+ * 剪贴板不可用（非安全上下文、权限被拒）时静默无事发生，不弹错：id 仍在 `data-copy-id` 上。
+ */
+function CopyIdButton({ id }: { id: string }) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(id);
+    } catch {
+      return;
+    }
+    setCopied(true);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <button
+      type="button"
+      className="btn-ghost btn-xs"
+      data-copy-id={id}
+      aria-label={t.visualContinuityCopyId}
+      title={t.visualContinuityCopyId}
+      onClick={() => void onCopy()}
+    >
+      {copied ? t.visualContinuityCopied : t.visualContinuityCopyId}
+    </button>
+  );
 }
 
 /**
@@ -81,7 +118,13 @@ function kindToken(kind: VisualContinuityTargetKind): string {
  * `sent` 为 null 时不渲染发送信息；`reduced` 且快照没记原因时退回稳定码
  * `reduction_reason_unrecorded`，不编文案。
  */
-function CarrierRow({ carrier }: { carrier: VisualContinuityCarrierView }) {
+function CarrierRow({
+  carrier,
+  assetNames,
+}: {
+  carrier: VisualContinuityCarrierView;
+  assetNames?: VisualContinuityAssetNames;
+}) {
   const { t } = useI18n();
   const sent = carrier.sent;
   return (
@@ -97,15 +140,17 @@ function CarrierRow({ carrier }: { carrier: VisualContinuityCarrierView }) {
       <span className="text-fg-subtle">
         {visualContinuityText(t, carrier.required ? "required" : "optional")}
       </span>
-      <span className="text-fg-subtle">{carrier.semanticRole}</span>
-      <code className="break-all">{carrier.materialId}</code>
+      <span className="text-fg-subtle">{materialRoleText(t, carrier.semanticRole)}</span>
+      <CopyIdButton id={carrier.materialId} />
       <span>
         {visualContinuityText(t, "subjects")}:{" "}
-        {carrier.subjectIds.length > 0 ? carrier.subjectIds.join(", ") : "—"}
+        {carrier.subjectIds.length > 0
+          ? carrier.subjectIds.map((id) => subjectNameText(t, id, assetNames)).join(", ")
+          : "—"}
       </span>
       {sent && (
-        <span className="text-fg-muted">
-          {visualContinuityText(t, "carrier")}: {sent.providerRole ?? sent.semanticRole}
+        <span className="text-fg-muted" data-provider-role={sent.providerRole ?? undefined}>
+          {visualContinuityText(t, "carrier")}: {materialRoleText(t, sent.semanticRole)}
           {" · "}
           <code>{shortFingerprint(sent.contentHash)}</code>
         </span>
@@ -127,11 +172,14 @@ function CarrierRow({ carrier }: { carrier: VisualContinuityCarrierView }) {
  */
 function CandidateRow({
   candidate,
+  index,
   disabled,
   pending,
   onSelect,
 }: {
   candidate: VisualContinuityCandidateView;
+  /** 候选在列表里的序号（从 1 起）：可见文字用序号，不露候选 id。 */
+  index: number;
   disabled: boolean;
   pending: boolean;
   onSelect: () => void;
@@ -148,12 +196,17 @@ function CandidateRow({
       <span className={`chip ${GATE_CHIP_CLASS[candidate.gateStatus]}`}>
         {visualContinuityText(t, gateStatusLabelName(candidate.gateStatus))}
       </span>
-      <code className="break-all">{candidate.candidateId}</code>
-      <span className="text-fg-subtle">{candidate.state}</span>
+      <span className="text-fg">
+        {t.visualContinuityCandidate} {index}
+      </span>
+      <CopyIdButton id={candidate.candidateId} />
+      <span className="text-fg-subtle">{candidateStateText(t, candidate.state)}</span>
       <span className="text-fg-subtle">
         {visualContinuityText(t, selectionLabelName(candidate.selection))}
       </span>
-      {candidate.mode && <span className="text-fg-subtle">{candidate.mode}</span>}
+      {candidate.mode && (
+        <span className="text-fg-subtle">{candidateModeText(t, candidate.mode)}</span>
+      )}
       {candidate.sentCarrierCount !== null && (
         <span className="text-fg-subtle">
           {visualContinuityText(t, "carrier")}: {candidate.sentCarrierCount}
@@ -177,7 +230,7 @@ function CandidateRow({
         type="button"
         className="btn-ghost btn-xs ml-auto"
         disabled={disabled || blocked || pending}
-        aria-label={`${visualContinuityText(t, "selectCandidate")} ${candidate.candidateId}`}
+        aria-label={`${visualContinuityText(t, "selectCandidate")} ${index}`}
         onClick={onSelect}
       >
         {visualContinuityText(t, "selectCandidate")}
@@ -198,9 +251,11 @@ function CandidateRow({
 export function VisualContinuityItemCard({
   item,
   actions,
+  assetNames,
 }: {
   item: VisualContinuityItemView;
   actions: VisualContinuityActions;
+  assetNames?: VisualContinuityAssetNames;
 }) {
   const { t } = useI18n();
   const { confirm, dialog } = useConfirm();
@@ -326,7 +381,7 @@ export function VisualContinuityItemCard({
         <summary className="cursor-pointer text-fg">{visualContinuityText(t, "advanced")}</summary>
         <div className="mt-2 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="chip bg-chip text-fg-muted">{kindToken(item.targetKind)}</span>
+            <span className="chip bg-chip text-fg-muted">{targetKindText(t, item.targetKind)}</span>
             <span
               className={`chip ${GATE_CHIP_CLASS[item.gateStatus]}`}
               data-gate-chip={item.gateStatus}
@@ -398,7 +453,7 @@ export function VisualContinuityItemCard({
             ) : (
               <ul className="space-y-1">
                 {item.carriers.map((carrier) => (
-                  <CarrierRow key={carrier.materialId} carrier={carrier} />
+                  <CarrierRow key={carrier.materialId} carrier={carrier} assetNames={assetNames} />
                 ))}
               </ul>
             )}
@@ -408,7 +463,9 @@ export function VisualContinuityItemCard({
           {item.uncheckedRequiredSubjectIds.length > 0 && (
             <p className="text-12 text-status-danger-fg" data-unchecked-subjects="true">
               {visualContinuityText(t, "uncheckedSubjects")}:{" "}
-              {item.uncheckedRequiredSubjectIds.join(", ")}
+              {item.uncheckedRequiredSubjectIds
+                .map((id) => subjectNameText(t, id, assetNames))
+                .join(", ")}
             </p>
           )}
 
@@ -424,8 +481,10 @@ export function VisualContinuityItemCard({
                     className="flex flex-wrap items-center gap-2 break-words text-12 text-status-warning-fg"
                     data-reduction-material-id={reduction.materialId}
                   >
-                    <code className="break-all">{reduction.materialId}</code>
-                    <span className="text-fg-subtle">{reduction.semanticRole}</span>
+                    <CopyIdButton id={reduction.materialId} />
+                    <span className="text-fg-subtle">
+                      {materialRoleText(t, reduction.semanticRole)}
+                    </span>
                     <code>{codeText(t, reduction.reason ?? "reduction_reason_unrecorded")}</code>
                   </li>
                 ))}
@@ -457,21 +516,40 @@ export function VisualContinuityItemCard({
                   </p>
                 )}
                 {item.stale.changedMaterialIds.length > 0 && (
-                  <p className="break-words" data-changed-materials="true">
+                  <p
+                    className="flex flex-wrap items-center gap-1 break-words"
+                    data-changed-materials="true"
+                    data-material-ids={item.stale.changedMaterialIds.join(",")}
+                  >
                     <span className="text-fg-subtle">
-                      {visualContinuityText(t, "changedMaterials")}:
-                    </span>{" "}
-                    <code className="break-all">{item.stale.changedMaterialIds.join(", ")}</code>
+                      {visualContinuityText(t, "changedMaterials")}:{" "}
+                      {item.stale.changedMaterialIds.length}
+                    </span>
+                    <CopyIdButton id={item.stale.changedMaterialIds.join(", ")} />
                   </p>
                 )}
                 {item.stale.addedMaterialIds.length > 0 && (
-                  <p className="break-words" data-added-materials="true">
-                    <code className="break-all">{item.stale.addedMaterialIds.join(", ")}</code>
+                  <p
+                    className="flex flex-wrap items-center gap-1 break-words"
+                    data-added-materials="true"
+                    data-material-ids={item.stale.addedMaterialIds.join(",")}
+                  >
+                    <span className="text-fg-subtle">
+                      {t.visualContinuityAddedMaterials}: {item.stale.addedMaterialIds.length}
+                    </span>
+                    <CopyIdButton id={item.stale.addedMaterialIds.join(", ")} />
                   </p>
                 )}
                 {item.stale.removedMaterialIds.length > 0 && (
-                  <p className="break-words" data-removed-materials="true">
-                    <code className="break-all">{item.stale.removedMaterialIds.join(", ")}</code>
+                  <p
+                    className="flex flex-wrap items-center gap-1 break-words"
+                    data-removed-materials="true"
+                    data-material-ids={item.stale.removedMaterialIds.join(",")}
+                  >
+                    <span className="text-fg-subtle">
+                      {t.visualContinuityRemovedMaterials}: {item.stale.removedMaterialIds.length}
+                    </span>
+                    <CopyIdButton id={item.stale.removedMaterialIds.join(", ")} />
                   </p>
                 )}
               </div>
@@ -488,16 +566,16 @@ export function VisualContinuityItemCard({
                   <li
                     key={`${node.kind}:${node.id}`}
                     className="flex flex-wrap items-center gap-2 break-words text-12 text-fg"
+                    data-regeneration-node={`${node.kind}:${node.id}`}
+                    data-material-ids={node.materialIds.join(",")}
                   >
-                    <code className="break-all">
-                      {node.kind}:{node.id}
-                    </code>
-                    <span className="text-fg-subtle">{node.reason}</span>
-                    {node.materialIds.map((materialId) => (
-                      <code key={materialId} className="break-all text-fg-muted">
-                        {materialId}
-                      </code>
-                    ))}
+                    <span>
+                      {targetKindText(t, node.kind)}
+                      {ASSET_KINDS.has(node.kind as VisualContinuityTargetKind) &&
+                        ` · ${subjectNameText(t, node.id, assetNames)}`}
+                    </span>
+                    <CopyIdButton id={node.id} />
+                    <span className="text-fg-subtle">{regenerationReasonText(t, node.reason)}</span>
                   </li>
                 ))}
               </ul>
@@ -512,10 +590,11 @@ export function VisualContinuityItemCard({
               <p className="mt-2 text-fg-subtle">{visualContinuityText(t, "noCandidates")}</p>
             ) : (
               <ul className="mt-1">
-                {item.candidates.map((candidate) => (
+                {item.candidates.map((candidate, index) => (
                   <CandidateRow
                     key={candidate.candidateId}
                     candidate={candidate}
+                    index={index + 1}
                     disabled={pending !== null}
                     pending={pending === "select"}
                     onSelect={() => onSelect(candidate)}
@@ -628,11 +707,14 @@ export function VisualContinuityPanel({
   projectId,
   kind,
   targetIds,
+  assetNames,
   className = "",
 }: {
   projectId: string;
   kind: VisualContinuityTargetKind;
   targetIds: readonly string[];
+  /** 资产 id → 名字；由制作页按已加载的资产清单传入，面板不自己取数。 */
+  assetNames?: VisualContinuityAssetNames;
   className?: string;
 }) {
   const { t } = useI18n();
@@ -753,6 +835,7 @@ export function VisualContinuityPanel({
             key={`${item.targetKind}:${item.targetId}`}
             item={item}
             actions={actionsFor(item)}
+            assetNames={assetNames}
           />
         ))}
       </div>

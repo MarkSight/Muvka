@@ -1201,6 +1201,8 @@ export class AgentSession {
                 timeout.kick();
                 if (active) this.emit({ type: "reasoning_delta", text });
               },
+              // 工具参数逐块生成期间没有文本增量，同样算活动；首个活动之前不起空闲计时（见 `kick`）。
+              onActivity: () => timeout.kick(),
             })
           : this.llm.call(input);
       // 谁先到用谁：provider 结果，或超时/取消拒绝的 promise。
@@ -1349,7 +1351,11 @@ export class AgentSession {
     // 界面上显示为「技能调用遇到临时预算限制」。
     const policy: LlmExecutionPolicy = {
       ...DEFAULT_LLM_POLICIES.isolated_skill,
-      maxCalls: Math.max(DEFAULT_LLM_POLICIES.isolated_skill.maxCalls, this.maxToolRounds + 2),
+      // 缺写入工具时 `runToolLoop` 会整体重跑一次，调用额度要容得下两遍。
+      maxCalls: Math.max(
+        DEFAULT_LLM_POLICIES.isolated_skill.maxCalls,
+        (this.maxToolRounds + 2) * 2,
+      ),
     };
     let result: { text: string; messages: AgentMessage[] };
     try {
@@ -1382,6 +1388,7 @@ export class AgentSession {
             ? this.llm.stream(callInput, {
                 onTextDelta: () => timeout.kick(),
                 onReasoningDelta: () => timeout.kick(),
+                onActivity: () => timeout.kick(),
               })
             : this.llm.call(callInput);
           const response = await Promise.race([providerCall, timeout.promise]);

@@ -3398,6 +3398,85 @@ describe("AgentSession", () => {
     }
   });
 
+  it("does not start the idle window before the first output (queued behind another request)", async () => {
+    vi.useFakeTimers();
+    try {
+      class QueuedLlm implements LlmClient {
+        async call(): Promise<LlmResponse> {
+          throw new Error("expected the session to stream, not call");
+        }
+        stream(
+          _input: LlmCallInput,
+          handlers: { onTextDelta?: (text: string) => void },
+        ): Promise<LlmResponse> {
+          return new Promise((resolve) => {
+            // 单卡排队：首字节前静默 100 秒（远超 30 秒空闲窗口），随后正常输出。
+            setTimeout(() => {
+              handlers.onTextDelta?.("late ");
+              resolve({ text: "late ", toolCalls: [], usage: noUsage });
+            }, 100_000);
+          });
+        }
+      }
+      const session = new AgentSession({
+        sessionId: "s1",
+        projectId: "p1",
+        prompt: makePrompt(),
+        llm: new QueuedLlm(),
+        tools: makeRegistry(),
+        skills: fakeSkills([]),
+        state: fakeState(),
+      });
+      const turn = session.send("hello");
+      await vi.advanceTimersByTimeAsync(101_000);
+      await expect(turn).resolves.toBe("late ");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("treats tool-call argument streaming as activity so a long tool call is not idle-aborted", async () => {
+    vi.useFakeTimers();
+    try {
+      class ToolArgStreamingLlm implements LlmClient {
+        async call(): Promise<LlmResponse> {
+          throw new Error("expected the session to stream, not call");
+        }
+        stream(
+          _input: LlmCallInput,
+          handlers: { onReasoningDelta?: (text: string) => void; onActivity?: () => void },
+        ): Promise<LlmResponse> {
+          return new Promise((resolve) => {
+            // 推理块先出一次，之后只有工具参数在流（没有文本 / 推理增量），共 90 秒，每 20 秒一次活动。
+            setTimeout(() => handlers.onReasoningDelta?.("think"), 1_000);
+            let tick = 0;
+            const next = () => {
+              tick += 1;
+              handlers.onActivity?.();
+              if (tick < 5) setTimeout(next, 20_000);
+              else resolve({ text: "wrote", toolCalls: [], usage: noUsage });
+            };
+            setTimeout(next, 20_000);
+          });
+        }
+      }
+      const session = new AgentSession({
+        sessionId: "s1",
+        projectId: "p1",
+        prompt: makePrompt(),
+        llm: new ToolArgStreamingLlm(),
+        tools: makeRegistry(),
+        skills: fakeSkills([]),
+        state: fakeState(),
+      });
+      const turn = session.send("hello");
+      await vi.advanceTimersByTimeAsync(110_000);
+      await expect(turn).resolves.toBe("wrote");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   /** 第 n 次流式调用先吐一个增量再永久静默（触发空闲中止），其余次数按脚本返回。 */
   function idleThenScripted(script: Array<LlmResponse | "stall">) {
     const state = { calls: 0 };

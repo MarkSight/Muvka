@@ -284,6 +284,62 @@ describe("asset extraction worker", () => {
     });
   });
 
+  it("records a code plus field paths, not a Zod JSON dump, when a visualSpec fails validation", async () => {
+    db.insert(scriptEpisodes)
+      .values({
+        id: "episode-1",
+        projectId: "project-1",
+        episode: 1,
+        name: "第一集",
+        content: "林砚走进旧站台。",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    const task = insertTask(db, "task-invalid-spec");
+    const llm: LlmClient = {
+      call: async (input) => {
+        const chunks = JSON.parse(String(input.messages[0]?.content)) as Array<{ chunkId: string }>;
+        return response(
+          JSON.stringify([
+            {
+              type: "character",
+              canonicalName: "林砚",
+              aliases: [],
+              description: "",
+              prompt: "",
+              episodes: [1],
+              sourceChunkIds: [chunks[0]!.chunkId],
+              visualSpec: { ...visualSpec("character", "林砚"), immutableTraits: [""] },
+            },
+          ]),
+        );
+      },
+    };
+
+    const error = await runAssetExtraction(db, null as never, task, undefined, {
+      llm,
+      enqueuePrompts: false,
+      streamRegistry: createGenerationStreamRegistry({ retainMs: 60_000 }),
+    }).then(
+      () => null,
+      (err: unknown) => err as Error,
+    );
+    expect(error?.message).toBe("asset_visual_spec_invalid:visualSpec.immutableTraits.0");
+    expect(error?.message).not.toContain("too_small");
+    const episode = db
+      .select()
+      .from(scriptEpisodes)
+      .where(eq(scriptEpisodes.id, "episode-1"))
+      .get();
+    expect(episode?.errorReason).toBe("asset_visual_spec_invalid:visualSpec.immutableTraits.0");
+    expect(db.select().from(tasks).where(eq(tasks.id, task.id)).get()?.payload).toMatchObject({
+      assetExtractionDiagnostics: {
+        validationIssues: [{ path: "visualSpec.immutableTraits.0", code: "too_small" }],
+      },
+    });
+  });
+
   it("drops an alias owned by another asset, still succeeds and reports the conflict", async () => {
     db.insert(scriptEpisodes)
       .values({

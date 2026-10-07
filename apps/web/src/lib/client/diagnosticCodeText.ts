@@ -17,12 +17,16 @@ export interface DiagnosticParams {
   max?: number;
   /** 当前界面语言；传了才会对「未登记码 + 与界面语种不符的原文」做通用文案兜底。 */
   locale?: string;
+  /** 失败原因全文；码的白话随细节分叉时（如容量不足）据此挑词条，不传则用通用句。 */
+  detail?: string;
 }
 
 /** 一个码对应的字典 key：`key` 为通用句，`countKey` 为带 `{count}` / `{max}` 的句子。 */
 interface DiagnosticEntry {
   key: string;
   countKey?: string;
+  /** 细节命中 `pattern` 时改用 `key` 的词条（服务端码不变，只靠细节区分成因）。 */
+  detailVariants?: ReadonlyArray<{ pattern: RegExp; key: string }>;
 }
 
 /** 已登记的诊断码；既复用连续性面板与提交失败已有的字典 key，也承载本节点新增的词条。 */
@@ -33,7 +37,16 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   model_not_configured: { key: "errModelNotConfigured" },
   reference_unavailable: { key: "visualContinuityCode_reference_unavailable" },
   ambiguous_identity: { key: "visualContinuityCode_ambiguous_identity" },
-  reference_capacity_insufficient: { key: "visualContinuityCode_reference_capacity_insufficient" },
+  // 成因有两种：缺已批准的关键帧载体，或引用数超出模型容量；服务端细节里含 carrier 说明才是前者。
+  reference_capacity_insufficient: {
+    key: "visualContinuityCode_reference_capacity_insufficient",
+    detailVariants: [
+      {
+        pattern: /no qualified keyframe carrier/i,
+        key: "diagnosticCode_reference_capacity_missing_keyframe",
+      },
+    ],
+  },
   continuity_state_conflict: { key: "visualContinuityCode_continuity_state_conflict" },
   visual_gate_confirmation_required: {
     key: "visualContinuityCode_visual_gate_confirmation_required",
@@ -59,6 +72,15 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   stalled: { key: "diagnosticCode_stalled" },
   timeout: { key: "diagnosticCode_timeout" },
   asset_extract_unknown_source_chunk: { key: "diagnosticCode_asset_extract_unknown_source_chunk" },
+  // 后缀是 Zod 字段路径（如 `:visualSpec.defaultTimeOfDay`），不进白话。
+  asset_visual_spec_invalid: { key: "diagnosticCode_asset_visual_spec_invalid" },
+  asset_row_invalid: { key: "diagnosticCode_asset_row_invalid" },
+  // 交付墙质量门证据里的理由码：复用连续性质量面板已有的白话词条。
+  vision_model_unavailable: { key: "continuityQualityReason_vision_model_unavailable" },
+  frame_extraction_unavailable: { key: "continuityQualityReason_frame_extraction_unavailable" },
+  candidate_strip_manual_keyframe_approval: {
+    key: "diagnosticCode_candidate_strip_manual_keyframe_approval",
+  },
 };
 
 /** 已登记的全部诊断码，测试据此逐个核对三语词条。 */
@@ -87,6 +109,11 @@ export function knownDiagnosticCodeText(
     if (template) {
       return interpolateMessage(template, { count: params.referenceCount, max: params.max });
     }
+  }
+  const detail = params?.detail ?? code;
+  for (const variant of entry.detailVariants ?? []) {
+    const text = variant.pattern.test(detail) ? dictText(t, variant.key) : null;
+    if (text) return text;
   }
   return dictText(t, entry.key);
 }
@@ -121,7 +148,7 @@ export function findDiagnosticCode(text: string): string | null {
  */
 export function diagnosticReasonText(reason: string, t: Dict, params?: DiagnosticParams): string {
   const code = findDiagnosticCode(reason);
-  const known = code ? knownDiagnosticCodeText(code, t, params) : null;
+  const known = code ? knownDiagnosticCodeText(code, t, { ...params, detail: reason }) : null;
   if (known) return known;
   if (isForeignScript(reason, params?.locale)) return genericDiagnosticText(t);
   return reason;

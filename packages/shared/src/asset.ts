@@ -84,6 +84,11 @@ function dedupeAssetVisualSourceRefs(
 
 // 文本上限限制单条规格字段的持久化体积。
 const visualText = z.string().trim().min(1).max(2_000);
+// 可选文本字段：模型常把「无」写成空串，去空白后为空按缺省处理；必填字段不放宽。
+const optionalVisualText = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  visualText.optional(),
+);
 const visualTextList = z.array(visualText).max(64).default([]);
 const assetVisualCommonShape = {
   version: z.literal(1),
@@ -104,9 +109,9 @@ export const CharacterVisualSpecSchema = z
     ...assetVisualCommonShape,
     kind: z.literal("character"),
     immutableTraits: visualTextList,
-    silhouette: visualText.optional(),
-    face: visualText.optional(),
-    bodyProportions: visualText.optional(),
+    silhouette: optionalVisualText,
+    face: optionalVisualText,
+    bodyProportions: optionalVisualText,
     defaultCostume: visualTextList,
     signatureMarks: visualTextList,
   })
@@ -117,13 +122,13 @@ export const SceneVisualSpecSchema = z
   .object({
     ...assetVisualCommonShape,
     kind: z.literal("scene"),
-    topology: visualText.optional(),
+    topology: optionalVisualText,
     anchors: visualTextList,
     zones: visualTextList,
     entrances: visualTextList,
     cameraAxes: visualTextList,
-    defaultTimeOfDay: visualText.optional(),
-    defaultWeather: visualText.optional(),
+    defaultTimeOfDay: optionalVisualText,
+    defaultWeather: optionalVisualText,
   })
   .strict();
 
@@ -132,10 +137,10 @@ export const PropVisualSpecSchema = z
   .object({
     ...assetVisualCommonShape,
     kind: z.literal("prop"),
-    geometry: visualText.optional(),
-    material: visualText.optional(),
+    geometry: optionalVisualText,
+    material: optionalVisualText,
     palette: visualTextList,
-    scale: visualText.optional(),
+    scale: optionalVisualText,
     ownerCharacterIds: z.array(z.string().trim().min(1).max(200)).max(64).default([]),
     interactionConstraints: visualTextList,
   })

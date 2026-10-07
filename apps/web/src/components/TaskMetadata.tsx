@@ -96,7 +96,8 @@ export function TaskFailureDetails({ reason }: { reason: string }) {
   return (
     <details className="mt-1 text-12">
       <summary className="cursor-pointer text-status-danger-fg">
-        {diagnosticReasonText(failureFirstSentence(reason), t, { locale }) || t.uiTaskFailure}
+        {diagnosticReasonText(failureFirstSentence(reason), t, { locale, detail: reason }) ||
+          t.uiTaskFailure}
       </summary>
       <p className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-all text-fg-muted">
         {body}
