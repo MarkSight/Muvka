@@ -381,15 +381,16 @@ export function ContinuityPanel({
                     <ul className="mt-2 max-h-48 space-y-2 overflow-y-auto break-words">
                       {items.map((finding, index) => (
                         <li key={`${finding.shotId ?? ""}:${finding.trackId ?? ""}:${index}`}>
-                          <span className="flex flex-wrap items-center gap-2">
-                            <span className="text-fg">
-                              {knownDiagnosticCodeText(finding.code, t) ??
-                                continuityFindingLabel(t, finding.code)}
-                            </span>
-                            {(finding.shotId ?? finding.trackId) ? (
+                          {/* 无主体 id 的单对象发现（天气 / 时间 / 服装 / 受伤）：第一行只会重复组标题，且没有可复制的 id，整行不渲染 */}
+                          {(finding.shotId ?? finding.trackId) ? (
+                            <span className="flex flex-wrap items-center gap-2">
+                              <span className="text-fg">
+                                {knownDiagnosticCodeText(finding.code, t) ??
+                                  continuityFindingLabel(t, finding.code)}
+                              </span>
                               <CopyIdButton id={(finding.shotId ?? finding.trackId) as string} />
-                            ) : null}
-                          </span>
+                            </span>
+                          ) : null}
                           <FindingOriginalText
                             reason={finding.reason}
                             remediation={finding.remediation}

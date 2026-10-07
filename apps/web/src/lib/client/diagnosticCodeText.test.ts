@@ -148,10 +148,14 @@ describe("diagnosticCodeText 统一诊断码白话", () => {
     expect(diagnosticReasonText(raw, DICTIONARIES.zh, { locale: "zh" })).toBe(raw);
     // 没传 locale 的旧调用保持原样返回
     expect(diagnosticReasonText(raw, DICTIONARIES.en)).toBe(raw);
-    // 英文原文不受影响
+    // F-140：方括号开头的英文原文同样不当文案展示（原文留在详情里），不再原样返回
     expect(
       diagnosticReasonText("[mystery_code] Something odd", DICTIONARIES.en, { locale: "en" }),
-    ).toBe("[mystery_code] Something odd");
+    ).toBe(DICTIONARIES.en.mediaGenerationFailed);
+    // 不带方括号的英文自由文本仍原样返回
+    expect(diagnosticReasonText("Something odd", DICTIONARIES.en, { locale: "en" })).toBe(
+      "Something odd",
+    );
   });
 });
 
@@ -300,5 +304,173 @@ describe("交付墙质量门理由码白话", () => {
       expect(text, code).not.toBe(code);
       expect(text, code).not.toContain("_");
     }
+  });
+});
+
+describe("F-140 任务页失败原因白话（真实失败原因原文）", () => {
+  // 原文取自证据库 tasks.failure_reason 的真实形态。
+  const REAL: Array<{ reason: string; code: string }> = [
+    { reason: "identity_conflict", code: "identity_conflict" },
+    {
+      reason: "minimax_h3_basic_wide_shot_requires_first_frame",
+      code: "minimax_h3_basic_wide_shot_requires_first_frame",
+    },
+    {
+      reason: "video_track_start_transition_failed:invalid_transition",
+      code: "video_track_start_transition_failed",
+    },
+    {
+      reason:
+        "[prompt_dialogue_leak] 分镜提示词包含对白或字幕正文。; will not retry (0/2); next action: 刷新对象及关联依赖后重试",
+      code: "prompt_dialogue_leak",
+    },
+    {
+      reason:
+        "[prompt_changed] 提示词已在其他位置更新，本次生成结果未覆盖。; will not retry (0/0); next action: 刷新对象及关联依赖后重试",
+      code: "prompt_changed",
+    },
+    {
+      reason:
+        "[provider_error] Failed after 3 attempts. Last error: AI_APICallError: Cannot connect to API: Connect Timeout Error (attempted address: 192.0.2.10:8400, timeout: 10000ms); will not retry (2/2); next action: retry_same_step",
+      code: "provider_error",
+    },
+  ];
+
+  it.each(LOCALES)("%s：每个真实原因都换成白话，不露原码、原始英文与方括号", (locale) => {
+    const t = DICTIONARIES[locale];
+    for (const { reason, code } of REAL) {
+      const text = diagnosticReasonText(reason, t, { locale });
+      expect(DIAGNOSTIC_CODES, code).toContain(code);
+      expect(text, reason).not.toBe(t.mediaGenerationFailed);
+      expect(text, reason).not.toContain(code);
+      expect(text, reason).not.toContain("[");
+      expect(text, reason).not.toContain("_");
+      expect(text, reason).not.toContain("will not retry");
+    }
+  });
+
+  it("[prompt_dialogue_leak] 在 en 与 zh 下白话一致映射（同一词条，语言各自）", () => {
+    const reason = REAL[3]?.reason ?? "";
+    const en = diagnosticReasonText(reason, DICTIONARIES.en, { locale: "en" });
+    const zh = diagnosticReasonText(reason, DICTIONARIES.zh, { locale: "zh" });
+    expect(en).toBe(diagnosticCodeText("prompt_dialogue_leak", DICTIONARIES.en));
+    expect(zh).toBe(diagnosticCodeText("prompt_dialogue_leak", DICTIONARIES.zh));
+    expect(CJK.test(en)).toBe(false);
+  });
+
+  it("provider_error 按细节分叉：上下文超长与连接失败各有白话", () => {
+    const t = DICTIONARIES.en;
+    const context = diagnosticReasonText(
+      "[provider_error] This model's maximum context length is 262144 tokens. However, you requested 262144 output tokens",
+      t,
+    );
+    const connect = diagnosticReasonText(
+      "[provider_error] Failed after 3 attempts. Last error: Cannot connect to API: Connect Timeout Error",
+      t,
+    );
+    const plain = diagnosticReasonText("[provider_error] Failed after 3 attempts.", t);
+    expect(new Set([context, connect, plain]).size).toBe(3);
+    expect(context.toLowerCase()).toContain("long");
+  });
+
+  it.each(LOCALES)("%s：无码自由文本原因有白话（流停滞 / 缺视频提示词 / 缺参考图）", (locale) => {
+    const t = DICTIONARIES[locale];
+    const idle = diagnosticReasonText("LLM stream idle for 120000ms with no output activity", t, {
+      locale,
+    });
+    const noPrompt = diagnosticReasonText(
+      "Track has no video prompt — generate the prompt first",
+      t,
+      { locale },
+    );
+    const refs = diagnosticReasonText(
+      "This workflow needs 2 reference images, but 1 was provided. Attach the missing reference images.",
+      t,
+      { locale },
+    );
+    const refsZero = diagnosticReasonText(
+      "This workflow needs 1 reference image, but 0 were provided. Attach the missing reference image.",
+      t,
+      { locale },
+    );
+    expect(new Set([idle, noPrompt, refs]).size).toBe(3);
+    expect(idle).not.toContain("120000");
+    expect(idle).not.toMatch(/LLM stream idle/);
+    expect(noPrompt).not.toContain("—");
+    expect(refs).toContain("2");
+    expect(refs).toContain("1");
+    expect(refsZero).toContain("0");
+    if (locale !== "en") expect(refs).not.toMatch(/This workflow needs/);
+  });
+
+  it("[timeout] 带流停滞原文走同一白话，不露方括号码", () => {
+    const text = diagnosticReasonText(
+      "[timeout] LLM stream idle for 120000ms with no output activity; will not retry (0/0); next action: retry_same_step",
+      DICTIONARIES.en,
+    );
+    expect(text).not.toContain("[");
+    expect(text).not.toContain("120000");
+  });
+
+  it.each(LOCALES)("%s：以 [ 开头且无词条的旧数据显示通用白话", (locale) => {
+    const t = DICTIONARIES[locale];
+    expect(diagnosticReasonText("[mystery_code] Something odd", t, { locale })).toBe(
+      t.mediaGenerationFailed,
+    );
+    expect(diagnosticReasonText("[", t, { locale })).toBe(t.mediaGenerationFailed);
+  });
+
+  it("Failed to parse JSON 旧数据映射为不可读格式的白话", () => {
+    const t = DICTIONARIES.en;
+    expect(
+      diagnosticReasonText(
+        "Failed to parse JSON: Unexpected non-whitespace character after JSON at position 2 (line 1 column 3)",
+        t,
+      ),
+    ).toBe(diagnosticCodeText("llm_output_json_invalid", t));
+  });
+
+  // 真实失败原文取自 .tmp/evidence-r4 的 tasks.failure_reason（F-140 / D-140 余项）。
+  const REAL_OUT_OF_RANGE = "out_of_range:target duration is outside the selected profile";
+  const REAL_NO_WORKFLOW =
+    "No ComfyUI image workflow registered. Add an API-format workflow in Settings → ComfyUI first.";
+  const REAL_NO_OUTLINE_JSON = "chapter outline response contained no JSON array";
+  // 服务端 comfyClient 写入的中文连接失败原文，含内网地址与 Tailscale 提示。
+  const REAL_CONNECT_ZH =
+    "无法连接到生成服务（ComfyUI http://192.0.2.10:8191）：请检查服务是否在线、网络/Tailscale 连接是否正常，然后重试。";
+
+  it.each(LOCALES)("%s：三条真实原文都映射为白话，不露原码与英文原文", (locale) => {
+    const t = DICTIONARIES[locale];
+    for (const raw of [REAL_OUT_OF_RANGE, REAL_NO_WORKFLOW, REAL_NO_OUTLINE_JSON]) {
+      const text = diagnosticReasonText(raw, t, { locale });
+      expect(text, raw).not.toBe(raw);
+      expect(text, raw).not.toBe(t.mediaGenerationFailed);
+      expect(text, raw).not.toContain("out_of_range");
+      expect(text, raw).not.toMatch(/No ComfyUI|no JSON array|target duration/);
+    }
+    expect(diagnosticReasonText(REAL_NO_OUTLINE_JSON, t, { locale })).toBe(
+      diagnosticCodeText("llm_output_json_invalid", t),
+    );
+    if (locale !== "en") {
+      expect(diagnosticReasonText(REAL_OUT_OF_RANGE, t, { locale })).not.toMatch(/[a-z]{4}/);
+    }
+  });
+
+  it.each(LOCALES)("%s：中文连接失败原文映射为同一条通用白话，可见文字不含地址", (locale) => {
+    const t = DICTIONARIES[locale];
+    const text = diagnosticReasonText(REAL_CONNECT_ZH, t, { locale });
+    expect(text).not.toMatch(/http:\/\/|Tailscale|\d+\.\d+\.\d+\.\d+/);
+    expect(text).not.toBe(REAL_CONNECT_ZH);
+    expect(text).not.toBe(t.mediaGenerationFailed);
+    expect(diagnosticReasonText(REAL_CONNECT_ZH, DICTIONARIES[locale], { locale })).toBe(
+      diagnosticReasonText(REAL_CONNECT_ZH, t),
+    );
+  });
+
+  it("三种语言的连接失败白话互不相同", () => {
+    const [en, zh, ja] = LOCALES.map((locale) =>
+      diagnosticReasonText(REAL_CONNECT_ZH, DICTIONARIES[locale], { locale }),
+    );
+    expect(new Set([en, zh, ja]).size).toBe(3);
   });
 });

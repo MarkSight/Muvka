@@ -620,6 +620,9 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     // 摘要里是人话；原始 code 与服务端 detail 在「高级」折叠区
     expect(alert.textContent).toContain(code("reference_capacity_insufficient"));
     const detail = document.querySelector("details[data-advanced='true'] [data-blocked-detail]");
+    // 服务端 detail 是自由文本，F-144 起收进「原文」折叠，点开才出现
+    expect(detail?.textContent).not.toContain("does not fit reference mode");
+    fireEvent.click(within(detail as HTMLElement).getByRole("button"));
     expect(detail?.textContent).toContain("does not fit reference mode");
   });
 
@@ -884,6 +887,9 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     // 候选 id 不再是可见文字，只在 data 属性里
     expect(advanced?.textContent).not.toContain("candidate-selected");
     expect(advanced?.querySelector("[data-candidate-id='candidate-selected']")).not.toBeNull();
+    fireEvent.click(
+      within(advanced?.querySelector("[data-blocked-detail]") as HTMLElement).getByRole("button"),
+    );
     expect(advanced?.textContent).toContain("does not fit");
     const badge = container.querySelector("[data-summary-badge]");
     expect(badge?.getAttribute("data-summary-badge")).toBe("blocked");
@@ -946,7 +952,9 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     ).not.toBe("blocked");
     expect(visibleTextOutsideDetails(container)).not.toContain("prompt_invalid_asset_aspect");
     const history = container.querySelector("details[data-advanced='true'] [data-history='true']");
-    expect(history?.textContent).toContain("prompt_invalid_asset_aspect");
+    // F-144：原码只留 data-code，可见的是白话。
+    expect(history?.querySelector("[data-code='prompt_invalid_asset_aspect']")).not.toBeNull();
+    expect(history?.textContent).not.toContain("prompt_invalid_asset_aspect");
     expect(history?.textContent).toContain(DICTIONARIES.en.visualContinuityHistory);
   });
 
@@ -1236,6 +1244,111 @@ describe("连续性面板标签与机器码三语守卫（T-E02-F10-001）", () 
         return value === token || value.includes("_");
       });
       expect(raw.map((entry) => entry.key)).toEqual([]);
+    });
+  }
+});
+
+describe("「高级」区真实形态：Sent as 指纹与 Blocked / History 白话（F-143 / F-144）", () => {
+  const FINGERPRINT = "de26add6985e";
+
+  function realView(): VisualContinuityItemView {
+    const base = view({});
+    return {
+      ...base,
+      blocked: { code: "reference_capacity_insufficient", detail: "Reference capacity exceeded" },
+      blockedHistory: {
+        code: "reference_capacity_insufficient",
+        detail: "Reference capacity exceeded",
+      },
+      carriers: [
+        {
+          materialId: "mat_first",
+          semanticRole: "first_frame",
+          modality: "image",
+          subjectIds: [],
+          required: true,
+          contentHash: `${FINGERPRINT}ffff`,
+          carrier: "reference",
+          sent: {
+            materialId: "mat_first",
+            semanticRole: "first_frame",
+            providerRole: "first_frame",
+            contentHash: FINGERPRINT,
+            order: 0,
+          },
+          reduced: false,
+          reductionReason: null,
+          addedSinceFreeze: false,
+        },
+      ] as unknown as VisualContinuityItemView["carriers"],
+    };
+  }
+
+  function advanced(locale: "en" | "zh" | "ja") {
+    harness.dictionary = DICTIONARIES[locale];
+    const { container } = render(
+      <VisualContinuityItemCard item={realView()} actions={actions()} />,
+    );
+    const node = container.querySelector("details[data-advanced='true']");
+    expect(node).not.toBeNull();
+    return node as HTMLElement;
+  }
+
+  it("Sent as 只显示载体名，十六进制指纹进 data-fingerprint", () => {
+    const node = advanced("en");
+    const text = node.textContent ?? "";
+    expect(text).toContain(DICTIONARIES.en.continuityMaterialRole_first_frame);
+    expect(text).not.toContain(FINGERPRINT);
+    expect(text).not.toMatch(/[0-9a-f]{12}/);
+    expect(node.querySelector(`[data-fingerprint='${FINGERPRINT}']`)).not.toBeNull();
+  });
+
+  for (const locale of ["en", "zh", "ja"] as const) {
+    it(`${locale}：候选行可见文字无 12 位十六进制，且含可读的参考图数量`, () => {
+      const hex = "cf306b6c89e2";
+      const base = realView();
+      const item = {
+        ...base,
+        candidates: [
+          {
+            ...base.candidates[0],
+            sentCarrierCount: 1,
+            expectedFingerprint: `${hex}0000aaaa`,
+          },
+        ],
+      } as VisualContinuityItemView;
+      harness.dictionary = DICTIONARIES[locale];
+      const { container } = render(<VisualContinuityItemCard item={item} actions={actions()} />);
+      const row = container.querySelector("li[data-candidate-id]") as HTMLElement;
+      expect(row).not.toBeNull();
+      const text = row.textContent ?? "";
+      expect(text).not.toMatch(/[0-9a-f]{12}/);
+      expect(text).toContain(
+        DICTIONARIES[locale].visualContinuityCandidateSentCount.replace("{count}", "1"),
+      );
+      expect(row.querySelector(`[data-fingerprint='${hex}']`)).not.toBeNull();
+    });
+  }
+
+  for (const locale of ["en", "zh", "ja"] as const) {
+    it(`${locale}：Blocked / History 显示白话，原码只留 data-code，英文细节收进原文折叠`, () => {
+      const node = advanced(locale);
+      const text = node.textContent ?? "";
+      expect(text).not.toContain("reference_capacity_insufficient");
+      expect(text).not.toContain("Reference capacity exceeded");
+      const blocked = node.querySelector("[data-blocked-detail='true']");
+      const history = node.querySelector("[data-history='true']");
+      for (const row of [blocked, history]) {
+        expect(row?.querySelector("[data-code='reference_capacity_insufficient']")).not.toBeNull();
+        expect(row?.textContent).toContain(
+          DICTIONARIES[locale].visualContinuityCode_reference_capacity_insufficient,
+        );
+      }
+      const toggle = within(blocked as HTMLElement).getByRole("button", {
+        name: DICTIONARIES[locale].deliveryGateOriginalText,
+      });
+      fireEvent.click(toggle);
+      expect(blocked?.textContent).toContain("Reference capacity exceeded");
     });
   }
 });

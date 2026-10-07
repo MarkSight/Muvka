@@ -51,6 +51,36 @@ import {
   visualContinuityText,
 } from "./visualContinuityPresentation";
 
+/**
+ * 阻断 / 历史原因的展示：码走三语白话（原码只留 `data-code`），没有词条时说「已记录原因」；
+ * detail 是服务端自由文本（语种不受界面控制），默认折叠在「原文」后面，点开才渲染。
+ */
+function ReasonText({ code, detail }: { code: string; detail?: string | null }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const original = detail?.trim();
+  return (
+    <>
+      <span className="break-all" data-code={code}>
+        {humanCodeText(t, code) ?? t.deliveryGateReasonRecorded}
+      </span>
+      {original && (
+        <span className="block">
+          <button
+            type="button"
+            className="btn-ghost btn-xs"
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+          >
+            {t.deliveryGateOriginalText}
+          </button>
+          {open && <span className="block break-words text-fg-muted">{original}</span>}
+        </span>
+      )}
+    </>
+  );
+}
+
 /** 一个写动作的结果；不抛异常，失败时带稳定码交给卡片展示。 */
 export interface VisualContinuityActionOutcome {
   ok: boolean;
@@ -119,8 +149,8 @@ function CarrierRow({
       {sent && (
         <span className="text-fg-muted" data-provider-role={sent.providerRole ?? undefined}>
           {visualContinuityText(t, "carrier")}: {materialRoleText(t, sent.semanticRole)}
-          {" · "}
-          <code>{shortFingerprint(sent.contentHash)}</code>
+          {/* 十六进制指纹不是用户语言，只留 data 属性供排障 */}
+          <span hidden data-fingerprint={shortFingerprint(sent.contentHash) ?? undefined} />
         </span>
       )}
       {carrier.reduced && (
@@ -177,14 +207,17 @@ function CandidateRow({
       )}
       {candidate.sentCarrierCount !== null && (
         <span className="text-fg-subtle">
-          {visualContinuityText(t, "carrier")}: {candidate.sentCarrierCount}
+          {t.visualContinuityCandidateSentCount.replace(
+            "{count}",
+            String(candidate.sentCarrierCount),
+          )}
         </span>
       )}
-      {shortFingerprint(candidate.expectedFingerprint) && (
-        <span className="text-fg-subtle">
-          <code>{shortFingerprint(candidate.expectedFingerprint)}</code>
-        </span>
-      )}
+      {/* 十六进制指纹不是用户语言，只留 data 属性供排障 */}
+      <span
+        hidden
+        data-fingerprint={shortFingerprint(candidate.expectedFingerprint) ?? undefined}
+      />
       {candidate.codes.length > 0 && (
         <span className="flex flex-wrap gap-1">
           {candidate.codes.map((code) => (
@@ -373,8 +406,7 @@ export function VisualContinuityItemCard({
           {item.blocked && (
             <p className="break-words text-status-danger-fg" data-blocked-detail="true">
               <span className="font-medium">{visualContinuityText(t, "blocked")}: </span>
-              <code className="break-all">{item.blocked.code}</code>
-              {item.blocked.detail && <span className="block">{item.blocked.detail}</span>}
+              <ReasonText code={item.blocked.code} detail={item.blocked.detail} />
             </p>
           )}
 
@@ -382,10 +414,7 @@ export function VisualContinuityItemCard({
           {item.blockedHistory && (
             <p className="break-words text-fg-subtle" data-history="true">
               <span className="font-medium">{visualContinuityText(t, "history")}: </span>
-              <code className="break-all">{item.blockedHistory.code}</code>
-              {item.blockedHistory.detail && (
-                <span className="block">{item.blockedHistory.detail}</span>
-              )}
+              <ReasonText code={item.blockedHistory.code} detail={item.blockedHistory.detail} />
             </p>
           )}
 

@@ -12,6 +12,7 @@ import {
   TaskFailureDetails,
   TaskMetadata,
   failureFirstSentence,
+  formatTaskModel,
   taskStepLabel,
 } from "./TaskMetadata";
 
@@ -117,6 +118,26 @@ describe("TaskFailureDetails", () => {
     expect(html).not.toContain("asset_visual_spec_invalid");
   });
 
+  it("F-140：真实失败原因 [prompt_dialogue_leak] 摘要是白话，原文不露方括号码", () => {
+    const html = renderToStaticMarkup(
+      <TaskFailureDetails reason="[prompt_dialogue_leak] 分镜提示词包含对白或字幕正文。; will not retry (0/2); next action: 刷新对象及关联依赖后重试" />,
+    );
+    const summary = html.match(/<summary[^>]*>([^<]*)<\/summary>/)?.[1] ?? "";
+    expect(summary).toBe(diagnosticCodeText("prompt_dialogue_leak", DICTIONARIES.en));
+    expect(summary).not.toBe(DICTIONARIES.en.mediaGenerationFailed);
+    expect(html).not.toContain("prompt_dialogue_leak");
+  });
+
+  it("F-140：无码自由文本在摘要里是白话，详情保留原文", () => {
+    const html = renderToStaticMarkup(
+      <TaskFailureDetails reason="Track has no video prompt — generate the prompt first" />,
+    );
+    const summary = html.match(/<summary[^>]*>([^<]*)<\/summary>/)?.[1] ?? "";
+    expect(summary).not.toBe("");
+    expect(summary).not.toContain("—");
+    expect(html).toContain("Track has no video prompt");
+  });
+
   it("falls back to the generic label only when the reason is blank", () => {
     const html = renderToStaticMarkup(<TaskFailureDetails reason="   " />);
     expect(html).toMatch(/<summary[^>]*>[^<]+<\/summary>/);
@@ -141,5 +162,33 @@ describe("taskStepLabel", () => {
     expect(
       taskStepLabel(en, { type: "creative_document_generation", payload: { target: "nope" } }),
     ).toBeNull();
+  });
+});
+
+describe("formatTaskModel", () => {
+  it("去掉 openai-compatible 前缀，空值显示破折号", () => {
+    expect(formatTaskModel("openai-compatible::gpt-5.5")).toBe("gpt-5.5");
+    expect(formatTaskModel(null)).toBe("—");
+  });
+
+  it("F-141：ComfyUI 模型引用不显示内部 cwf_ 工作流 id，改显示工作流名", () => {
+    for (const model of [
+      "comfyui::comfyui-studio-image-ref2:cwf_6c44ccc51663012c",
+      "comfyui::comfyui-minimax-h3-studio-t2v:cwf_e50510508dc7e55e",
+      "comfyui::comfyui-studio-image-t2i:cwf_f817693253ecf259",
+    ]) {
+      const text = formatTaskModel(model);
+      expect(text, model).not.toContain("cwf_");
+      expect(text, model).toContain("studio");
+    }
+  });
+
+  it("F-141：取不到工作流名时显示三语「ComfyUI 工作流」", () => {
+    const en = formatTaskModel("comfyui::cwf_6c44ccc51663012c", DICTIONARIES.en);
+    const zh = formatTaskModel("comfyui::cwf_6c44ccc51663012c", DICTIONARIES.zh);
+    const ja = formatTaskModel("comfyui::cwf_6c44ccc51663012c", DICTIONARIES.ja);
+    for (const text of [en, zh, ja]) expect(text).not.toContain("cwf_");
+    expect(new Set([en, zh, ja]).size).toBe(3);
+    expect(zh).toContain("ComfyUI");
   });
 });

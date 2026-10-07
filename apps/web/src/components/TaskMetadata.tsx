@@ -8,7 +8,7 @@ import { diagnosticReasonText, findDiagnosticCode } from "@/lib/client/diagnosti
  * 数据通道：props 传入，不取数、不缓存。
  * 响应式：`flex-wrap` 一行排不下就换行，无断点分支；无动画。
  */
-import type { Dict, Locale } from "@/lib/i18n/dictionaries";
+import { DICTIONARIES, type Dict, type Locale } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 
 /**
@@ -106,14 +106,22 @@ export function TaskFailureDetails({ reason }: { reason: string }) {
   );
 }
 
+/** ComfyUI 工作流引用末尾的内部注册 id（`:cwf_<hex>`），用户无需看到。 */
+const COMFY_WORKFLOW_ID_SUFFIX = /:?cwf_[0-9a-z]+$/i;
+
 /**
- * 列表里显示用的模型名：去掉解析层的 `openai-compatible::` 前缀，只留模型 id。
+ * 列表里显示用的模型名：去掉解析层的 `openai-compatible::` 前缀，只留模型 id；
+ * ComfyUI 引用（`comfyui::<工作流名>:cwf_<id>`）去掉内部 `cwf_` id，取不到工作流名时显示 `t` 里的
+ * 「ComfyUI 工作流」（调用方没传 `t` 时退回英文，字典只是常量，不依赖 React 上下文）。
  *
  * `null`/空串返回破折号占位（任务没有模型，或该类型任务不使用模型）。
  */
-export function formatTaskModel(model: string | null): string {
+export function formatTaskModel(model: string | null, t?: Dict): string {
   if (!model) return "—";
-  return model.replace(/^openai-compatible::/, "");
+  const stripped = model.replace(/^openai-compatible::/, "");
+  if (!COMFY_WORKFLOW_ID_SUFFIX.test(stripped)) return stripped;
+  const name = stripped.replace(COMFY_WORKFLOW_ID_SUFFIX, "").replace(/^comfyui:{1,2}/, "");
+  return name || (t ?? DICTIONARIES.en).taskModelComfyWorkflow;
 }
 
 /** 创作文档任务 `payload.target` 里认得的步骤；对应字典 `tasksStep_<target>`。 */

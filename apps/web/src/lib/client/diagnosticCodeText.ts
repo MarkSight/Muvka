@@ -87,7 +87,76 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   candidate_strip_manual_keyframe_approval: {
     key: "diagnosticCode_candidate_strip_manual_keyframe_approval",
   },
+  // 任务页失败原因（F-140）：服务端把这些码写进 `tasks.failure_reason`，有的带 `[码] 中文原文; will not retry…` 尾巴。
+  identity_conflict: { key: "diagnosticCode_identity_conflict" },
+  minimax_h3_basic_wide_shot_requires_first_frame: {
+    key: "diagnosticCode_minimax_h3_basic_wide_shot_requires_first_frame",
+  },
+  // 后缀是状态机原因（如 `:invalid_transition`），对创作者无意义，不进白话。
+  video_track_start_transition_failed: {
+    key: "diagnosticCode_video_track_start_transition_failed",
+  },
+  prompt_dialogue_leak: { key: "diagnosticCode_prompt_dialogue_leak" },
+  prompt_changed: { key: "diagnosticCode_prompt_changed" },
+  // 旧数据写成 `out_of_range:target duration is outside the selected profile`，后缀是英文说明，不进白话。
+  out_of_range: { key: "diagnosticCode_out_of_range" },
+  // 同一个码承载三种成因：上下文超长、连接不上、重试耗尽；靠细节文本区分，其余用通用句。
+  provider_error: {
+    key: "diagnosticCode_provider_error",
+    detailVariants: [
+      { pattern: /maximum context length/i, key: "diagnosticCode_provider_error_context" },
+      {
+        pattern: /Cannot connect|Connect Timeout|ECONNREFUSED|ENOTFOUND|fetch failed/i,
+        key: "diagnosticCode_provider_error_connect",
+      },
+    ],
+  },
 };
+
+/** 没有机器码、只有英文自由文本的服务端失败原因：按文本特征映射到词条。 */
+interface TextEntry {
+  pattern: RegExp;
+  key: string;
+  /** 从命中结果取出模板占位符的值。 */
+  params?: (match: RegExpExecArray) => Record<string, string>;
+}
+
+const TEXT_ENTRIES: readonly TextEntry[] = [
+  { pattern: /LLM stream idle for \d+\s*ms/i, key: "diagnosticCode_llm_stream_idle" },
+  { pattern: /Track has no video prompt/i, key: "diagnosticCode_track_has_no_video_prompt" },
+  {
+    pattern: /needs (\d+) reference images?, but (\d+)/i,
+    key: "diagnosticCode_workflow_missing_reference_image",
+    params: (match) => ({ needed: match[1] ?? "", provided: match[2] ?? "" }),
+  },
+  {
+    pattern: /No ComfyUI image workflow registered/i,
+    key: "diagnosticCode_comfy_image_workflow_missing",
+  },
+  // 章节大纲响应里没有 JSON 数组：与「模型返回格式不对」同一成因，复用其白话。
+  {
+    pattern: /chapter outline response contained no JSON array/i,
+    key: "diagnosticCode_llm_output_json_invalid",
+  },
+  // `comfyClient` 写进失败原因的中文连接失败原文（含内网地址与网络提示）：识别后与 en / ja 同用通用白话，
+  // 原文只留在调用方的「原文」折叠里。用转义写「无法连接到生成服务」，客户端模块不放中文字面量。
+  {
+    pattern: /无法连接到生成服务/,
+    key: "diagnosticCode_generation_service_unreachable",
+  },
+  // 旧数据：模型输出不是合法 JSON 时服务端直接抛了解析器原文。
+  { pattern: /Failed to parse JSON/i, key: "diagnosticCode_llm_output_json_invalid" },
+];
+
+function textEntryText(reason: string, t: Dict): string | null {
+  for (const entry of TEXT_ENTRIES) {
+    const match = entry.pattern.exec(reason);
+    if (!match) continue;
+    const template = dictText(t, entry.key);
+    if (template) return interpolateMessage(template, entry.params?.(match) ?? {});
+  }
+  return null;
+}
 
 /** 已登记的全部诊断码，测试据此逐个核对三语词条。 */
 export const DIAGNOSTIC_CODES: readonly string[] = Object.keys(DIAGNOSTIC_ENTRIES);
@@ -238,10 +307,20 @@ export function findDiagnosticCode(text: string): string | null {
  * 供失败原因本来就是自由文本的位置使用（任务摘要、行内失败提示、反馈提示），不替未知原因编造文案。
  */
 export function diagnosticReasonText(reason: string, t: Dict, params?: DiagnosticParams): string {
+  const fromText = textEntryText(reason, t);
+  if (fromText) return fromText;
   const code = findDiagnosticCode(reason);
-  const known = code ? knownDiagnosticCodeText(code, t, { ...params, detail: reason }) : null;
+  // 调用方可能只传了原因的首句；成因分叉要看全文，所以优先用调用方给的 detail。
+  const known = code
+    ? knownDiagnosticCodeText(code, t, { ...params, detail: params?.detail ?? reason })
+    : null;
   if (known) return known;
   if (isForeignScript(reason, params?.locale)) return genericDiagnosticText(t);
+  // `[码] …` 与 Zod 错误数组等旧数据：没有词条就不把方括号文本当文案，原文由调用方放进详情。
+  // 只对传了 locale 的调用生效（没传的旧调用保持原样）；zh 界面里本身可读的中文原文也保留。
+  if (params?.locale && reason.trimStart().startsWith("[") && !CJK_PATTERN.test(reason)) {
+    return genericDiagnosticText(t);
+  }
   return reason;
 }
 

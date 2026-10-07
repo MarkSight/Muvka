@@ -1006,7 +1006,7 @@ function ProjectsPage() {
           onCancel={(event) => {
             if (trashProject.isPending || purgeProject.isPending) event.preventDefault();
           }}
-          className="fixed inset-0 z-50 m-0 flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-[var(--mal-overlay-modal)] p-4 backdrop:bg-transparent"
+          className="fixed inset-0 z-50 !m-0 flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-[var(--mal-overlay-modal)] p-4 backdrop:bg-transparent"
         >
           <div className="w-full max-w-lg rounded-xl border border-line bg-panel p-4 shadow-modal">
             <div className="flex items-start justify-between gap-3">

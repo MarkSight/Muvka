@@ -445,6 +445,92 @@ describe("asset extraction worker", () => {
     });
   });
 
+  /** 一行资产，可指定任意 sourceChunkIds（含批次里不存在的 id）。 */
+  function rowWithSources(canonicalName: string, sourceChunkIds: string[]) {
+    return {
+      type: "character",
+      canonicalName,
+      aliases: [],
+      description: "",
+      prompt: "",
+      episodes: [1],
+      sourceChunkIds,
+      visualSpec: visualSpec("character", canonicalName),
+    };
+  }
+
+  function firstChunkId(input: LlmCallInput) {
+    const chunks = JSON.parse(String(input.messages[0]?.content)) as Array<{ chunkId: string }>;
+    return chunks[0]!.chunkId;
+  }
+
+  it("drops unknown source chunk ids but keeps a row that still has a valid source", async () => {
+    insertEpisode();
+    const call = vi.fn(async (input: LlmCallInput) =>
+      response(
+        JSON.stringify([rowWithSources("林砚", ["extract-ghost000000", firstChunkId(input)])]),
+      ),
+    );
+    const { error, task } = await runExtraction("task-unknown-partial", { call });
+    expect(error).toBeNull();
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(
+      db
+        .select()
+        .from(assets)
+        .all()
+        .map((row) => row.name),
+    ).toEqual(["林砚"]);
+    expect(task.payload).toMatchObject({
+      assetExtractionDiagnostics: {
+        droppedUnknownSourceChunks: [{ canonicalName: "林砚", chunkId: "extract-ghost000000" }],
+      },
+    });
+  });
+
+  it("reruns the batch once when a row has no valid source chunk, then succeeds", async () => {
+    insertEpisode();
+    const call = vi.fn(async (input: LlmCallInput) =>
+      call.mock.calls.length === 1
+        ? response(JSON.stringify([rowWithSources("林砚", ["extract-ghost000000"])]))
+        : response(rowText(input, {})),
+    );
+    const { error, task } = await runExtraction("task-unknown-rerun", { call });
+    expect(error).toBeNull();
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(task.payload).toMatchObject({ assetExtractionDiagnostics: { unknownChunkRetries: 1 } });
+    expect(
+      db
+        .select()
+        .from(assets)
+        .all()
+        .map((row) => row.name),
+    ).toEqual(["林砚"]);
+  });
+
+  it("fails with the original code when the rerun still has a row without valid source", async () => {
+    insertEpisode();
+    const call = vi.fn(async () =>
+      response(JSON.stringify([rowWithSources("林砚", ["extract-ghost000000"])])),
+    );
+    const { error, task } = await runExtraction("task-unknown-fail", { call });
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(error?.message).toBe("asset_extract_unknown_source_chunk:extract-ghost000000");
+    expect(task.payload).toMatchObject({ assetExtractionDiagnostics: { unknownChunkRetries: 1 } });
+  });
+
+  it("shares one rerun budget between JSON failure and unknown source chunks", async () => {
+    insertEpisode();
+    const call = vi.fn(async () =>
+      call.mock.calls.length === 1
+        ? response("抱歉，我无法按格式回答")
+        : response(JSON.stringify([rowWithSources("林砚", ["extract-ghost000000"])])),
+    );
+    const { error } = await runExtraction("task-shared-budget", { call });
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(error?.message).toBe("asset_extract_unknown_source_chunk:extract-ghost000000");
+  });
+
   it("drops an alias owned by another asset, still succeeds and reports the conflict", async () => {
     db.insert(scriptEpisodes)
       .values({

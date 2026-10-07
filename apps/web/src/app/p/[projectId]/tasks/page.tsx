@@ -422,7 +422,7 @@ export default function TasksPage() {
                     </td>
                     <td className="max-w-40 px-3 py-2 text-fg-muted">
                       <span className="block truncate" title={task.model ?? undefined}>
-                        {formatTaskModel(task.model)}
+                        {formatTaskModel(task.model, t)}
                       </span>
                     </td>
                     <td className="truncate whitespace-nowrap px-3 py-2">

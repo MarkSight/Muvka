@@ -16,11 +16,18 @@
  *   禁止 sky/emerald 原色类，并要求源码保留 `rounded-xl`、`border-accent`、`frame="card"`；
  *   后者只检查以 import 开头的行，这里不得引入 query 层（`@tanstack/react-query`、`@/lib/api`）。
  */
+import {
+  type PromptShotSection,
+  type PromptTopSection,
+  formatVisualPromptForDisplay,
+} from "@/app/p/[projectId]/production/candidateAdoption";
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { TrackAspectSource } from "@/lib/server/trackAspect";
+import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
+import { renderAssetMentionParts } from "@markartland/shared/assetMentions";
 import { Film, Image as ImageIcon, Link2, Loader2, RefreshCw, Trash2, Wand2 } from "lucide-react";
 import { type CanvasNodeKind, nodeKindColor } from "./canvasGraph";
 
@@ -220,7 +227,7 @@ export function CanvasCard({
           state={item.state}
           alt={item.title}
           frame="card"
-          className="w-full"
+          className={canvasMediaFrameClass(item.state)}
           onNaturalSize={onNaturalSize}
         />
         {/* 次要操作：只在 hover 或选中时出现，绝对定位盖在媒体区上，不改变媒体区高度 */}
@@ -303,4 +310,225 @@ export function CanvasCard({
       </div>
     </div>
   );
+}
+
+// ── 卡片标题的展示文本（F-139） ─────────────────────────────────────────────────
+// `storyboards.visual_prompt` 是送模型的原文，含 `@[asset:ast_…]` 标记与 `close_up` / `static` 等内部枚举；
+// 卡片标题直接截断显示会把它们露给用户。下面只产出展示用单行纯文本，存储、编辑器 prompt 与送模型内容不经过它。
+// 复用制作页的 `formatVisualPromptForDisplay`；目录里没有的资产显示「未命名资产」，不编名也不露 id。
+
+const SHOT_SIZE_KEYS: Record<string, keyof Dict> = {
+  extreme_wide: "shotSize_extreme_wide",
+  wide: "shotSize_wide",
+  full: "shotSize_full",
+  medium: "shotSize_medium",
+  medium_close: "shotSize_medium_close",
+  close_up: "shotSize_close_up",
+  extreme_close_up: "shotSize_extreme_close_up",
+};
+
+const CAMERA_MOVEMENT_KEYS: Record<string, keyof Dict> = {
+  static: "cameraMovement_static",
+  pan_left: "cameraMovement_pan_left",
+  pan_right: "cameraMovement_pan_right",
+  tilt_up: "cameraMovement_tilt_up",
+  tilt_down: "cameraMovement_tilt_down",
+  push_in: "cameraMovement_push_in",
+  pull_out: "cameraMovement_pull_out",
+  tracking: "cameraMovement_tracking",
+  handheld: "cameraMovement_handheld",
+  crane: "cameraMovement_crane",
+  orbit: "cameraMovement_orbit",
+  zoom_in: "cameraMovement_zoom_in",
+  zoom_out: "cameraMovement_zoom_out",
+};
+
+/** 景别 / 运镜枚举值的本地化；不认识的值原样返回。 */
+function enumLabel(value: string, t: Dict): string {
+  const key = SHOT_SIZE_KEYS[value] ?? CAMERA_MOVEMENT_KEYS[value];
+  return key ? t[key] : value;
+}
+
+/** 只认带下划线的多词枚举做全文替换：wide / full / medium / static 是普通英文词，只在整段恰好等于它时才替换（见前缀分段）。 */
+const UNDERSCORE_ENUM = new RegExp(
+  `\\b(${[...Object.keys(SHOT_SIZE_KEYS), ...Object.keys(CAMERA_MOVEMENT_KEYS)]
+    .filter((key) => key.includes("_"))
+    .join("|")})\\b`,
+  "g",
+);
+
+/** 由本集资产与变体拼提及目录；项目全量资产摘要补缺口时也走这里。 */
+export function buildCanvasMentionCatalog(
+  assets: readonly { id: string; type: string; name: string }[],
+  derived: readonly { id: string; kind: string; name: string }[],
+): AssetMentionCatalogItem[] {
+  return [
+    ...assets.map((a) => ({
+      assetId: a.id,
+      assetKind: "asset" as const,
+      name: a.name,
+      type: a.type,
+    })),
+    ...derived.map((d) => ({
+      assetId: d.id,
+      assetKind: "derived_asset" as const,
+      name: d.name,
+      type: d.kind,
+    })),
+  ];
+}
+
+/** 合并两份目录（前者优先），同一资产只留一项。 */
+export function mergeCanvasMentionCatalogs(
+  primary: readonly AssetMentionCatalogItem[],
+  extra: readonly AssetMentionCatalogItem[],
+): AssetMentionCatalogItem[] {
+  const seen = new Set<string>();
+  const merged: AssetMentionCatalogItem[] = [];
+  for (const item of [...primary, ...extra]) {
+    const key = `${item.assetKind}:${item.assetId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+  }
+  return merged;
+}
+
+/** 文本里出现、但目录里查不到名字的资产 id，排序后返回；用来决定要不要读项目全量资产。 */
+export function findUnresolvedMentionIds(
+  texts: readonly string[],
+  catalog: readonly AssetMentionCatalogItem[],
+): string[] {
+  const known = new Set(catalog.map((item) => item.assetId));
+  const missing = new Set<string>();
+  for (const text of texts) {
+    for (const match of text.matchAll(/@\[asset:([^\]]+)\]/g)) {
+      const id = (match[1] ?? "").trim();
+      if (id && !known.has(id)) missing.add(id);
+    }
+  }
+  return [...missing].sort();
+}
+
+/**
+ * 画布里媒体画框的 className：失败占位块不能叠在 `bg-letterbox`（不随主题的近黑底）上，
+ * 用 `!bg-panel` 覆盖成语义面板底，浅色 / 深色主题下都协调；其余状态保持 letterbox 画面底。
+ */
+export function canvasMediaFrameClass(state: string | undefined): string {
+  return state === "failed" ? "w-full !bg-panel" : "w-full";
+}
+
+/** 提示词展示用的格式化选项（标题本地化、枚举本地化）；卡片标题与检查器共用。 */
+function promptDisplayOptions(t: Dict) {
+  return {
+    headings: {
+      scene_and_framing: t.productionPromptSection_scene_and_framing,
+      subject_and_action: t.productionPromptSection_subject_and_action,
+      lighting: t.productionPromptSection_lighting,
+      style: t.productionPromptSection_style,
+    } satisfies Record<PromptShotSection, string>,
+    topHeadings: {
+      role: t.productionPromptSection_role,
+      character_reference: t.productionPromptSection_character_reference,
+      continuity_rules: t.productionPromptSection_continuity_rules,
+      negative: t.productionPromptSection_negative,
+    } satisfies Record<PromptTopSection, string>,
+    genericHeading: t.productionPromptSection_other,
+    shotSizeText: (value: string) => enumLabel(value, t),
+    enumText: (value: string) => enumLabel(value, t),
+  };
+}
+
+/** 格式化提示词并把资产标记换成资产名；换行保留，调用方按需折叠。 */
+function readablePrompt(raw: string, catalog: AssetMentionCatalogItem[], t: Dict): string {
+  const formatted = formatVisualPromptForDisplay(raw, promptDisplayOptions(t)).replace(
+    UNDERSCORE_ENUM,
+    (token) => enumLabel(token, t),
+  );
+  // 目录查不到的标记（跨集资产、已删资产）显示「未命名资产」，不露 id。
+  return formatted.replace(/@\[asset:([^\]]+)\]/g, (match) => {
+    const hit = renderAssetMentionParts(match, catalog).find((part) => part.type === "mention");
+    return `@${hit ? hit.text : t.visualContinuityUnnamedAsset}`;
+  });
+}
+
+/**
+ * 卡片标题 / 提示用的展示文本：提示词 JSON 块转可读行、枚举本地化、资产标记换成资产名，
+ * 最后折叠成单行（卡片标题是 truncate 单行）。
+ */
+export function canvasCardDisplayText(
+  raw: string,
+  catalog: AssetMentionCatalogItem[],
+  t: Dict,
+): string {
+  if (!raw) return raw;
+  return readablePrompt(raw, catalog, t).replace(/\s+/g, " ").trim();
+}
+
+/** 提示词里含可解析的 JSON 对象（结构化视觉提示词）时返回其本地化多行视图，否则 null。 */
+export function canvasStructuredPromptView(
+  raw: string,
+  catalog: AssetMentionCatalogItem[],
+  t: Dict,
+): string | null {
+  for (let index = raw.indexOf("{"); index !== -1; index = raw.indexOf("{", index + 1)) {
+    try {
+      const parsed: unknown = JSON.parse(raw.slice(index).trim());
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return readablePrompt(raw, catalog, t).trim();
+      }
+    } catch {
+      // 不是 JSON 起点，继续找下一个 `{`。
+    }
+  }
+  return null;
+}
+
+const ASSET_TOKEN_RE = /@\[asset:([^\]]+)\]/g;
+
+/** 目录里名字唯一且不含 `]` 的资产：id → 名字。重名或含 `]` 的不参与替换，否则换回时会认错。 */
+function uniqueNameById(catalog: readonly AssetMentionCatalogItem[]): Map<string, string> {
+  const counts = new Map<string, number>();
+  for (const item of catalog) counts.set(item.name, (counts.get(item.name) ?? 0) + 1);
+  const map = new Map<string, string>();
+  for (const item of catalog) {
+    if (counts.get(item.name) === 1 && !item.name.includes("]") && item.name.trim()) {
+      map.set(item.assetId, item.name);
+    }
+  }
+  return map;
+}
+
+/** 检查器提示词编辑框的显示文本：目录里查得到的 `@[asset:id]` 显示为 `@[asset:名字]`，存储原文不变。 */
+export function canvasPromptToEditorText(
+  raw: string,
+  catalog: readonly AssetMentionCatalogItem[],
+): string {
+  const names = uniqueNameById(catalog);
+  return raw.replace(ASSET_TOKEN_RE, (match, token: string) => {
+    const name = names.get(token.trim());
+    return name ? `@[asset:${name}]` : match;
+  });
+}
+
+/**
+ * 编辑框文本换回存储原文：只把「原文里本来就是 id」的资产名换回 id，用户新键入的名字标记保持原样。
+ */
+export function canvasEditorTextToPrompt(
+  edited: string,
+  raw: string,
+  catalog: readonly AssetMentionCatalogItem[],
+): string {
+  const names = uniqueNameById(catalog);
+  const idByName = new Map<string, string>();
+  for (const match of raw.matchAll(ASSET_TOKEN_RE)) {
+    const id = (match[1] ?? "").trim();
+    const name = names.get(id);
+    if (name) idByName.set(name, id);
+  }
+  if (idByName.size === 0) return edited;
+  return edited.replace(ASSET_TOKEN_RE, (match, token: string) => {
+    const id = idByName.get(token.trim());
+    return id ? `@[asset:${id}]` : match;
+  });
 }

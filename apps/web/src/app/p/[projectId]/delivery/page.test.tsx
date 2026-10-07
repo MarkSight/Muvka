@@ -914,3 +914,107 @@ describe("delivery page: F-129 部分交付的组头状态", () => {
     expect(html).not.toContain("Missing aspect</span>");
   });
 });
+
+describe("delivery page: F-132 / F-135 / F-136 / F-137 第 8 轮", () => {
+  afterEach(() => {
+    cleanup();
+    i18nState.locale = "en";
+  });
+  // 真实形态：轨道 aspectRatio 为 null、候选 filePath 是项目相对路径、集数据故意乱序
+  const track = (id: string, episodeId: string, order: number, selected: string | null = null) => ({
+    id,
+    scriptEpisodeId: episodeId,
+    order,
+    aspectRatio: null,
+    durationSec: 5,
+    state: "succeeded",
+    failureReason: null,
+    selectedCandidateId: selected,
+  });
+  const clip = (id: string, trackId: string, createdAt: number) => ({
+    id,
+    trackId,
+    filePath: `storage/videos/obj_${id}.mp4`,
+    state: "succeeded",
+    createdAt,
+  });
+  const episodeOf = (id: string, episode: number) => ({
+    id,
+    episode,
+    name: `EP${episode}`,
+    structured: {},
+  });
+  const disorderedData = (gates: unknown[] = []) => ({
+    projectAspectRatio: "9:16",
+    tracks: [
+      track("trk_e10", "sep_10", 0, "cnd_e10"),
+      track("trk_e2", "sep_2", 0, "cnd_e2"),
+      track("trk_e5a", "sep_5", 0, "cnd_e5a"),
+      track("trk_e5b", "sep_5", 1),
+      track("trk_e5c", "sep_5", 2),
+    ],
+    candidates: [
+      clip("cnd_e10", "trk_e10", 10),
+      clip("cnd_e2", "trk_e2", 10),
+      clip("cnd_e5a", "trk_e5a", 10),
+      clip("cnd_e5c_old", "trk_e5c", 100),
+      clip("cnd_e5c_new", "trk_e5c", 200),
+    ],
+    episodes: [episodeOf("sep_10", 10), episodeOf("sep_2", 2), episodeOf("sep_5", 5)],
+    deliveryQuality: { gates },
+  });
+
+  it("F-135: 集卡片按集号升序，即使数据乱序输入", () => {
+    const html = renderPage({ isLoading: false, data: disorderedData(), error: null });
+    const order = [...html.matchAll(/data-testid="delivery-episode-(sep_\d+)"/g)].map(
+      (match) => match[1],
+    );
+    expect(order).toEqual(["sep_2", "sep_5", "sep_10"]);
+  });
+
+  it("F-132: 长片时间线提示是白话，不含状态链箭头与英文 stale（三语）", () => {
+    for (const locale of ["en", "zh", "ja"] as const) {
+      i18nState.locale = locale;
+      const html = renderPage({ isLoading: false, data: disorderedData(), error: null });
+      const hint = html.match(
+        /id="delivery-timeline-heading"[^>]*>[^<]*<\/h3><p[^>]*>([^<]*)<\/p>/,
+      )?.[1];
+      expect(hint, locale).toBeTruthy();
+      expect(hint, locale).not.toContain("→");
+      expect(hint, locale).not.toMatch(/stale|queued|running/i);
+    }
+  });
+
+  it("F-136: 部分交付的集卡片标明展示的是第几条轨", () => {
+    const html = renderPage({ isLoading: false, data: disorderedData(), error: null });
+    const ep5 = html.slice(html.indexOf('data-testid="delivery-episode-sep_5"'));
+    const ep5Card = ep5.slice(0, ep5.indexOf('data-testid="delivery-episode-sep_10"'));
+    expect(ep5Card).toContain("Showing track 1 of 3");
+    expect(ep5Card).toContain('data-testid="delivery-cell-track"');
+  });
+
+  it("F-137: 门禁标题含集与轨，候选序号可得时附候选，找不到视频候选映射的是关键帧 / 图片检查", () => {
+    queryState.current = {
+      isLoading: false,
+      data: disorderedData([
+        { id: "dgr_1", candidateId: "cnd_e5c_new", status: "unchecked", applicability: "current" },
+        { id: "dgr_2", candidateId: "cnd_e2", status: "unchecked", applicability: "current" },
+        { id: "dgr_3", candidateId: "mcd_unknown", status: "unchecked", applicability: "current" },
+      ]),
+      error: null,
+    };
+    const { container } = render(React.createElement(DeliveryPage));
+    const button = [...container.querySelectorAll("button")].find(
+      (node) => node.textContent === "Show gate details",
+    );
+    fireEvent.click(button as HTMLElement);
+    const titles = [...container.querySelectorAll('article[data-testid^="delivery-gate-"]')].map(
+      (node) => node.querySelector("p")?.textContent,
+    );
+    expect(titles).toEqual([
+      "Episode 5 · Track 3 · Candidate 2",
+      "Episode 2 · Track 1 · Candidate 1",
+      "Keyframe / image check 3",
+    ]);
+  });
+});

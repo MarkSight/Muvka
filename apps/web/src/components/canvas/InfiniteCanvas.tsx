@@ -57,6 +57,7 @@ import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import type { TrackAspectSource } from "@/lib/server/trackAspect";
 import { useChat } from "@ai-sdk/react";
+import type { AssetMentionCatalogItem } from "@markartland/shared/assetMentions";
 import { isActiveGenerationState } from "@markartland/shared/enums";
 import { DEFAULT_VIDEO_RATIO, assetSheetAspectForType } from "@markartland/shared/projectOptions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -84,7 +85,17 @@ import {
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanvasAssetConnectionLabel } from "./CanvasAssetConnectionLabel";
 import { CanvasCandidateDetails } from "./CanvasCandidateDetails";
-import type { CanvasCardData } from "./CanvasCard";
+import {
+  type CanvasCardData,
+  buildCanvasMentionCatalog,
+  canvasCardDisplayText,
+  canvasEditorTextToPrompt,
+  canvasMediaFrameClass,
+  canvasPromptToEditorText,
+  canvasStructuredPromptView,
+  findUnresolvedMentionIds,
+  mergeCanvasMentionCatalogs,
+} from "./CanvasCard";
 import { CanvasConnectPicker } from "./CanvasConnectPicker";
 import { CanvasGenerationControls } from "./CanvasGenerationControls";
 import { CanvasInspectorPanel } from "./CanvasInspectorPanel";
@@ -619,6 +630,36 @@ export function InfiniteCanvas({
   });
   const taskRows = tasksQ.data?.tasks ?? [];
 
+  // 分镜可以挂接其他集的资产：本集清单之外的资产名取项目资产只读摘要（不带候选），只在确有缺口时才请求。
+  const episodeMentionCatalog = useMemo(
+    () => buildCanvasMentionCatalog(assetsQ.data?.assets ?? [], assetsQ.data?.derivedAssets ?? []),
+    [assetsQ.data],
+  );
+  const unresolvedMentionIds = findUnresolvedMentionIds(
+    (storyboards.data?.storyboards ?? []).map((s) => s.visualPrompt ?? ""),
+    episodeMentionCatalog,
+  );
+  const projectAssetsQ = useQuery({
+    queryKey: ["canvas-project-asset-names", projectId, unresolvedMentionIds.join(",")],
+    queryFn: () =>
+      api<{ assets: AssetRow[]; derivedAssets?: DerivedRow[] }>(
+        `/api/projects/${projectId}/assets?view=summary`,
+      ),
+    enabled: unresolvedMentionIds.length > 0,
+    staleTime: 0,
+  });
+  const mentionCatalog = useMemo(
+    () =>
+      mergeCanvasMentionCatalogs(
+        episodeMentionCatalog,
+        buildCanvasMentionCatalog(
+          projectAssetsQ.data?.assets ?? [],
+          projectAssetsQ.data?.derivedAssets ?? [],
+        ),
+      ),
+    [episodeMentionCatalog, projectAssetsQ.data],
+  );
+
   // 节点与边都是查询结果的投影：这里新增的字段只影响画布显示，不会写回服务端。
   const { nodes, edges } = useMemo(() => {
     const nodes: CanvasNode[] = [];
@@ -667,16 +708,24 @@ export function InfiniteCanvas({
     for (const s of storyboards.data?.storyboards ?? []) {
       const sbIndex = `${s.sceneNo}-${s.order + 1}`;
       const desc = s.visualPrompt?.trim() || s.subtitle?.trim();
+      // 展示文本只用于卡片标题与提示：资产标记换成名称、镜头枚举本地化；`prompt` 与存储保持原文（F-139）。
+      const displayDesc = desc ? canvasCardDisplayText(desc, mentionCatalog, t) : desc;
+      const displayPrompt = s.visualPrompt
+        ? canvasCardDisplayText(s.visualPrompt, mentionCatalog, t)
+        : s.visualPrompt;
       const sbName = desc
         ? interpolateMessage(t.canvasStoryboardNodeWithDesc, { index: sbIndex, desc })
         : interpolateMessage(t.canvasStoryboardNodeName, { index: sbIndex });
+      const sbTitle = displayDesc
+        ? interpolateMessage(t.canvasStoryboardNodeWithDesc, { index: sbIndex, desc: displayDesc })
+        : sbName;
       nodes.push({
         id: `sb:${s.id}`,
         kind: "storyboard",
         refId: s.id,
-        title: sbName,
+        title: sbTitle,
         index: sbIndex,
-        subtitle: s.visualPrompt,
+        subtitle: displayPrompt,
         prompt: s.visualPrompt,
         name: sbName,
         state: s.generationState,
@@ -768,7 +817,7 @@ export function InfiniteCanvas({
     }
 
     return { nodes, edges };
-  }, [assetsQ.data, storyboards.data, tracksQ.data, t]);
+  }, [assetsQ.data, storyboards.data, tracksQ.data, mentionCatalog, t]);
 
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("type");
   /** 自动布局算出的位置；用户拖过的节点由 `overrides` 覆盖，再存到服务端后由 `saved` 接管。 */
@@ -1796,7 +1845,7 @@ export function InfiniteCanvas({
         `selected: ${[...selected]
           .map((id) => {
             const n = nodeById.get(id);
-            return n ? `${n.kind} "${n.title}" (id ${n.refId})` : id;
+            return n ? `${n.kind} "${n.name}" (id ${n.refId})` : id;
           })
           .join("; ")}`,
       );
@@ -2807,7 +2856,7 @@ export function InfiniteCanvas({
                                 state={node.state}
                                 alt={node.title}
                                 frame="card"
-                                className="w-full"
+                                className={canvasMediaFrameClass(node.state)}
                               />
                             </div>
                             {isSel && selected.size === 1 && (
@@ -3146,6 +3195,7 @@ export function InfiniteCanvas({
                   selectMediaCandidate.mutate(candidateId);
                 }
               }}
+              mentionCatalog={mentionCatalog}
             />
           </CanvasInspectorPanel>
         )}
@@ -3288,6 +3338,7 @@ function Inspector({
   onGenerateAudio,
   onEdit,
   onSelectCandidate,
+  mentionCatalog,
 }: {
   draft?: { prompt: string; name: string };
   onDraft: (draft: { prompt: string; name: string }) => void;
@@ -3323,6 +3374,8 @@ function Inspector({
   onGenerateAudio: () => void;
   onEdit: (instruction: string) => void;
   onSelectCandidate: (candidateId: string) => void;
+  /** 本集 + 跨集补查的资产目录：编辑框把 id 标记显示成资产名（存储原文不变）。 */
+  mentionCatalog: AssetMentionCatalogItem[];
 }) {
   const { t } = useI18n();
   const [name, setNameState] = useState(draft?.name ?? node.name);
@@ -3357,6 +3410,11 @@ function Inspector({
     }
   };
   const [instruction, setInstruction] = useState("");
+  const editorCatalog = useMemo(
+    () => mentionCatalog.map((item) => ({ id: item.assetId, type: item.type, name: item.name })),
+    [mentionCatalog],
+  );
+  const structuredView = canvasStructuredPromptView(prompt, mentionCatalog, t);
   const editableName = node.kind === "asset" || node.kind === "derived";
   const dirty = prompt !== node.prompt || (editableName && name !== node.name);
   // 指令改图（图生图）只对已有图片产物的图片类节点开放。
@@ -3435,7 +3493,7 @@ function Inspector({
             ratio={ratio}
             state={node.state}
             frame="card"
-            className="w-full"
+            className={canvasMediaFrameClass(node.state)}
           />
         </div>
       )}
@@ -3485,15 +3543,26 @@ function Inspector({
           className={`input min-h-24 w-full resize-y font-mono ${
             node.kind === "asset" || node.kind === "derived" ? "text-10" : "text-11"
           }`}
-          value={prompt}
-          onChange={setPrompt}
+          value={canvasPromptToEditorText(prompt, mentionCatalog)}
+          onChange={(edited) => setPrompt(canvasEditorTextToPrompt(edited, prompt, mentionCatalog))}
+          catalog={editorCatalog}
         />
       </div>
       <details>
         <summary className="cursor-pointer text-12 text-fg-muted">
           {t.canvasStructuredPrompt}
         </summary>
-        <PromptSlotEditor text={prompt} onApply={setPrompt} />
+        {structuredView === null ? (
+          <PromptSlotEditor text={prompt} onApply={setPrompt} />
+        ) : (
+          // 结构化 JSON 提示词无法拆进六个槽位：只读展示本地化小节，编辑走上面的提示词框。
+          <pre
+            data-testid="canvas-structured-prompt"
+            className="max-h-48 overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-panel p-3 text-12 text-fg-muted"
+          >
+            {structuredView}
+          </pre>
+        )}
       </details>
       <div className="flex gap-2">
         <button

@@ -407,7 +407,11 @@ export default function DeliveryPage() {
         )}
       </section>
 
-      <DeliveryQualityWall quality={data.deliveryQuality} projectId={projectId} />
+      <DeliveryQualityWall
+        quality={data.deliveryQuality}
+        projectId={projectId}
+        gateOrigins={buildGateOrigins(data)}
+      />
     </div>
   );
 }
@@ -510,110 +514,156 @@ function buildDeliveryGroups(data: DeliveryData): DeliveryGroup[] {
     ]);
   }
 
-  return [...tracksByEpisode.entries()]
-    .map(([episodeId, tracks]) => {
-      const episode = episodesById.get(episodeId);
-      if (!episode) return null;
-      const brief = readClipBrief(episode);
-      const requiredAspects = readRequiredAspects(brief, nativeAspect);
-      // 进度统计原生画幅下的全部轨（原生画幅未知时退到必需画幅）；代表预览格只取其中一条，不能代表整集
-      const countedAspects: readonly DeliveryAspect[] = nativeAspect
-        ? [nativeAspect]
-        : requiredAspects;
-      const countedTracks = tracks
-        .filter((track) => {
-          const aspect =
-            normalizeAspect(track.aspectRatio) ?? (track.aspectRatio ? null : nativeAspect);
-          return aspect !== null && countedAspects.includes(aspect);
-        })
-        .sort((left, right) => left.order - right.order);
-      const pendingTracks = countedTracks.filter(
-        (track) =>
-          !resolveTrackTake(
-            {
-              id: track.id,
-              order: track.order,
-              selectedCandidateId: track.selectedCandidateId,
-              state: track.state,
-            },
-            data.candidates.filter((item) => item.trackId === track.id),
-          ),
-      );
-      const progress: DeliveryProgress = {
-        delivered: countedTracks.length - pendingTracks.length,
-        total: countedTracks.length,
-        pending: pendingTracks,
-      };
-      const cells = Object.fromEntries(
-        DELIVERY_ASPECTS.map((aspect) => {
-          const aspectTracks = tracks
-            .filter(
-              (candidate) =>
-                (normalizeAspect(candidate.aspectRatio) ??
-                  (candidate.aspectRatio ? null : nativeAspect)) === aspect,
-            )
-            .sort((left, right) => left.order - right.order);
-          const track =
-            aspectTracks.find((candidate) => candidate.selectedCandidateId) ??
-            aspectTracks[0] ??
-            null;
-          const trackCandidates = track
-            ? data.candidates.filter((item) => item.trackId === track.id)
-            : [];
-          const explicit = track?.selectedCandidateId
-            ? (candidatesById.get(track.selectedCandidateId) ?? null)
-            : null;
-          // 没显式采用时与批量 ZIP 共用同一条取片规则：唯一成功候选即已交付，多个不猜
-          const implicitTake =
-            track && !track.selectedCandidateId
-              ? resolveTrackTake(
-                  {
-                    id: track.id,
-                    order: track.order,
-                    selectedCandidateId: null,
-                    state: track.state,
-                  },
-                  trackCandidates,
-                )
+  return (
+    [...tracksByEpisode.entries()]
+      .map(([episodeId, tracks]) => {
+        const episode = episodesById.get(episodeId);
+        if (!episode) return null;
+        const brief = readClipBrief(episode);
+        const requiredAspects = readRequiredAspects(brief, nativeAspect);
+        // 进度统计原生画幅下的全部轨（原生画幅未知时退到必需画幅）；代表预览格只取其中一条，不能代表整集
+        const countedAspects: readonly DeliveryAspect[] = nativeAspect
+          ? [nativeAspect]
+          : requiredAspects;
+        const countedTracks = tracks
+          .filter((track) => {
+            const aspect =
+              normalizeAspect(track.aspectRatio) ?? (track.aspectRatio ? null : nativeAspect);
+            return aspect !== null && countedAspects.includes(aspect);
+          })
+          .sort((left, right) => left.order - right.order);
+        const pendingTracks = countedTracks.filter(
+          (track) =>
+            !resolveTrackTake(
+              {
+                id: track.id,
+                order: track.order,
+                selectedCandidateId: track.selectedCandidateId,
+                state: track.state,
+              },
+              data.candidates.filter((item) => item.trackId === track.id),
+            ),
+        );
+        const progress: DeliveryProgress = {
+          delivered: countedTracks.length - pendingTracks.length,
+          total: countedTracks.length,
+          pending: pendingTracks,
+        };
+        const cells = Object.fromEntries(
+          DELIVERY_ASPECTS.map((aspect) => {
+            const aspectTracks = tracks
+              .filter(
+                (candidate) =>
+                  (normalizeAspect(candidate.aspectRatio) ??
+                    (candidate.aspectRatio ? null : nativeAspect)) === aspect,
+              )
+              .sort((left, right) => left.order - right.order);
+            const track =
+              aspectTracks.find((candidate) => candidate.selectedCandidateId) ??
+              aspectTracks[0] ??
+              null;
+            const trackCandidates = track
+              ? data.candidates.filter((item) => item.trackId === track.id)
+              : [];
+            const explicit = track?.selectedCandidateId
+              ? (candidatesById.get(track.selectedCandidateId) ?? null)
               : null;
-          const candidate = explicit ?? implicitTake;
-          const succeededCount = trackCandidates.filter(
-            (item) => item.state === "succeeded" && !!item.filePath,
-          ).length;
-          return [
-            aspect,
-            {
+            // 没显式采用时与批量 ZIP 共用同一条取片规则：唯一成功候选即已交付，多个不猜
+            const implicitTake =
+              track && !track.selectedCandidateId
+                ? resolveTrackTake(
+                    {
+                      id: track.id,
+                      order: track.order,
+                      selectedCandidateId: null,
+                      state: track.state,
+                    },
+                    trackCandidates,
+                  )
+                : null;
+            const candidate = explicit ?? implicitTake;
+            const succeededCount = trackCandidates.filter(
+              (item) => item.state === "succeeded" && !!item.filePath,
+            ).length;
+            return [
               aspect,
-              track,
-              candidate,
-              candidates: trackCandidates,
-              missing: !track || !candidate,
-              implicit: !explicit && !!implicitTake,
-              needsAdoption: !!track && !track.selectedCandidateId && succeededCount > 1,
-            } satisfies DeliveryCell,
-          ];
-        }),
-      ) as Record<DeliveryAspect, DeliveryCell>;
+              {
+                aspect,
+                track,
+                candidate,
+                candidates: trackCandidates,
+                missing: !track || !candidate,
+                implicit: !explicit && !!implicitTake,
+                needsAdoption: !!track && !track.selectedCandidateId && succeededCount > 1,
+              } satisfies DeliveryCell,
+            ];
+          }),
+        ) as Record<DeliveryAspect, DeliveryCell>;
 
-      const cellStatus = deliveryGroupStatus(cells, requiredAspects);
-      return {
-        episode,
-        progress,
-        narrativeStyle: readString(brief.narrativeStyleId) || UNLABELED_SENTINEL,
-        stylePack:
-          readString(brief.stylePackId) ||
-          readString(brief.sceneStyleId) ||
-          readString(brief.sceneStyle) ||
-          UNLABELED_SENTINEL,
-        characters: readStrings(brief.castAssetIds ?? brief.characterIds),
-        duration: formatDuration(brief.durationTier ?? brief.durationSec ?? tracks[0]?.durationSec),
-        requiredAspects,
-        // 代表格都齐了也要全部轨交付才算 Complete；失败 / 处理中的优先级不变
-        status: cellStatus === "complete" && pendingTracks.length > 0 ? "missing" : cellStatus,
-        cells,
-      } satisfies DeliveryGroup;
-    })
-    .filter((group): group is DeliveryGroup => Boolean(group));
+        const cellStatus = deliveryGroupStatus(cells, requiredAspects);
+        return {
+          episode,
+          progress,
+          narrativeStyle: readString(brief.narrativeStyleId) || UNLABELED_SENTINEL,
+          stylePack:
+            readString(brief.stylePackId) ||
+            readString(brief.sceneStyleId) ||
+            readString(brief.sceneStyle) ||
+            UNLABELED_SENTINEL,
+          characters: readStrings(brief.castAssetIds ?? brief.characterIds),
+          duration: formatDuration(
+            brief.durationTier ?? brief.durationSec ?? tracks[0]?.durationSec,
+          ),
+          requiredAspects,
+          // 代表格都齐了也要全部轨交付才算 Complete；失败 / 处理中的优先级不变
+          status: cellStatus === "complete" && pendingTracks.length > 0 ? "missing" : cellStatus,
+          cells,
+        } satisfies DeliveryGroup;
+      })
+      .filter((group): group is DeliveryGroup => Boolean(group))
+      // 轨道响应的顺序是数据顺序（真实项目里集是乱序的），卡片一律按集号升序
+      .sort((left, right) => left.episode.episode - right.episode.episode)
+  );
+}
+
+/** 一条门禁在界面上的归属：第几集第几条轨（候选序号可得时附上）；映射不到时为 `null`。 */
+interface DeliveryGateOrigin {
+  episode: number;
+  track: number;
+  candidate: number | null;
+}
+
+/**
+ * 门禁 id → 归属：门禁只记候选 id，经「候选 → 轨 → 集」映射成「第 N 集 · 第 M 条轨」，
+ * 候选序号与候选标签同口径（同轨内按创建时间升序，同时间按 id）。
+ */
+function buildGateOrigins(data: DeliveryData): Map<string, DeliveryGateOrigin | null> {
+  const tracksById = new Map(data.tracks.map((track) => [track.id, track]));
+  const episodesById = new Map(data.episodes.map((episode) => [episode.id, episode]));
+  const candidatesById = new Map(data.candidates.map((candidate) => [candidate.id, candidate]));
+  const origins = new Map<string, DeliveryGateOrigin | null>();
+  for (const gate of data.deliveryQuality?.gates ?? []) {
+    const candidate = candidatesById.get(gate.candidateId);
+    const track = candidate ? tracksById.get(candidate.trackId) : undefined;
+    const episode = track?.scriptEpisodeId ? episodesById.get(track.scriptEpisodeId) : undefined;
+    if (!candidate || !track || !episode) {
+      origins.set(gate.id, null);
+      continue;
+    }
+    const siblings = data.candidates
+      .filter((item) => item.trackId === track.id)
+      .sort(
+        (left, right) =>
+          (left.createdAt ?? 0) - (right.createdAt ?? 0) || left.id.localeCompare(right.id),
+      );
+    origins.set(gate.id, {
+      episode: episode.episode,
+      track: track.order + 1,
+      candidate:
+        siblings.length > 0 ? siblings.findIndex((item) => item.id === candidate.id) + 1 : null,
+    });
+  }
+  return origins;
 }
 
 /**
@@ -848,6 +898,7 @@ function DeliveryEpisodeGroup({
             key={aspect}
             cell={group.cells[aspect]}
             required={group.requiredAspects.includes(aspect)}
+            trackTotal={group.progress.total}
             onSelectCandidate={onSelectCandidate}
             selectionPending={selectionPending}
           />
@@ -866,11 +917,14 @@ function DeliveryEpisodeGroup({
 function DeliveryCellView({
   cell,
   required,
+  trackTotal,
   onSelectCandidate,
   selectionPending,
 }: {
   cell: DeliveryCell;
   required: boolean;
+  /** 本集在原生画幅下的轨总数；多于一条时预览只代表其中一条，要标明是哪一条。 */
+  trackTotal: number;
   onSelectCandidate: (trackId: string, candidateId: string | null) => void;
   selectionPending: boolean;
 }) {
@@ -904,6 +958,14 @@ function DeliveryCellView({
               : t.deliverySelected}
         </span>
       </div>
+      {cell.track && trackTotal > 1 && (
+        <p className="px-3 pb-2 text-12 text-fg-subtle" data-testid="delivery-cell-track">
+          {interpolateMessage(t.deliveryCellTrackOf, {
+            n: cell.track.order + 1,
+            total: trackTotal,
+          })}
+        </p>
+      )}
       {cell.candidate?.filePath ? (
         /* §7.3 F3 舞台档：画面预览的唯一 owner 是 `MediaPreview`，所以这里不再自己套一层
            宽高比盒子（2026-09-22 契约：页面不得重复施加画幅比例）。 */
@@ -1058,9 +1120,11 @@ function DeliveryStatusBadge({
 function DeliveryQualityWall({
   quality,
   projectId,
+  gateOrigins,
 }: {
   quality: DeliveryQualityData | undefined;
   projectId: string;
+  gateOrigins: Map<string, DeliveryGateOrigin | null>;
 }) {
   const { t } = useI18n();
   const gates = quality?.gates ?? [];
@@ -1078,7 +1142,7 @@ function DeliveryQualityWall({
       </div>
       <DeliveryTimelinePanel timelines={timelines} projectId={projectId} />
       <div className="grid gap-4 xl:grid-cols-2">
-        <DeliveryGatePanel gates={gates} />
+        <DeliveryGatePanel gates={gates} origins={gateOrigins} />
         <DeliveryProfilePanel profiles={profiles} />
       </div>
       <DeliveryVariantPanel variants={variants} />
@@ -1159,7 +1223,7 @@ function DeliveryTimelinePanel({
           <h3 id="delivery-timeline-heading" className="text-14 font-medium text-fg">
             {t.deliveryTimelineTitle}
           </h3>
-          <p className="mt-1 text-12 text-fg-subtle">{t.deliveryTimelineHint}</p>
+          <p className="mt-1 text-12 text-fg-subtle">{t.deliveryTimelineHintPlain}</p>
         </div>
         <span className="text-12 text-fg-subtle tabular-nums">
           {interpolateMessage(t.deliveryTimelineCount, { count: timelines.length })}
@@ -1260,12 +1324,32 @@ function DeliveryTimelinePanel({
  * 展开内容不在折叠时渲染（而不是 CSS 隐藏），内部 id（候选 / 门禁 / 审核人）从不进入界面：
  * 理由码经 `diagnosticReasonText` 换成白话，没有词条的码也不会原样露出。
  */
-function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
+function DeliveryGatePanel({
+  gates,
+  origins,
+}: {
+  gates: DeliveryGateView[];
+  origins: Map<string, DeliveryGateOrigin | null>;
+}) {
   const { t, locale } = useI18n();
   const [expanded, setExpanded] = useState(false);
   // 展开后分页渲染：真实项目有数百条记录，一次渲染会把页面撑到十万字符
   const [visibleCount, setVisibleCount] = useState(GATE_PAGE_SIZE);
   const count = (predicate: (gate: DeliveryGateView) => boolean) => gates.filter(predicate).length;
+  const gateRowTitle = (origin: DeliveryGateOrigin | null, n: number) =>
+    !origin
+      ? // 门禁只记候选 id，而页面数据里只有视频候选；映射不到的是关键帧 / 图片类检查
+        interpolateMessage(t.deliveryGateRowImage, { n })
+      : origin.candidate
+        ? interpolateMessage(t.deliveryGateRowTitleCandidate, {
+            episode: origin.episode,
+            track: origin.track,
+            candidate: origin.candidate,
+          })
+        : interpolateMessage(t.deliveryGateRowTitle, {
+            episode: origin.episode,
+            track: origin.track,
+          });
   const reasonText = (reason: string) => (
     <GateReason reason={reason} text={diagnosticReasonText(reason, t, { locale })} />
   );
@@ -1312,7 +1396,7 @@ function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-12 text-fg-muted">
-                      {interpolateMessage(t.deliveryGateRowLabel, { n: index + 1 })}
+                      {gateRowTitle(origins.get(gate.id) ?? null, index + 1)}
                     </p>
                     <QualityBadge
                       status={gate.applicability === "stale" ? "stale" : gate.status}

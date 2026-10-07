@@ -2714,6 +2714,10 @@ interface AssetExtractionWorkerDiagnostics {
   jsonParseRetries?: number;
   /** 最近一次 JSON 解析失败的细节；只进诊断，不进 failure_reason。 */
   jsonParseDetail?: string;
+  /** 模型引用了批次里不存在的原文块 id 而被丢弃的条目；该行仍有有效来源时保留。 */
+  droppedUnknownSourceChunks?: Array<{ canonicalName: string; chunkId: string }>;
+  /** 有行完全没有有效来源而重跑批次的次数（与 JSON 重试共用同批最多 1 次的预算）。 */
+  unknownChunkRetries?: number;
 }
 
 const ASSET_VALIDATION_ISSUE_LIMIT = 8;
@@ -2988,9 +2992,12 @@ export async function runAssetExtraction(
     const llm = options.llm ?? buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
     const createdAssetIds: string[] = [];
     for (const batch of assembly.batches) {
-      // 模型输出不是合法 JSON 时同一批次最多重试一次（重新调用 LLM），第二次仍失败才让任务失败。
+      // 同一批次最多重跑一次（重新调用 LLM），预算由「输出不是合法 JSON」与「有行没有任何有效来源块」共用，
+      // 重跑后仍失败才让任务失败。
+      const chunkById = new Map(batch.chunks.map((chunk) => [chunk.chunkId, chunk]));
       let rawRows: Record<string, unknown>[] | undefined;
-      for (let attempt = 0; rawRows === undefined; attempt += 1) {
+      let rerun = false;
+      while (rawRows === undefined) {
         const response = await streamGeneration(
           llm,
           {
@@ -3008,16 +3015,33 @@ export async function runAssetExtraction(
             createJsonArrayStreamer(AssetStreamRowSchema),
           ),
         );
+        let parsed: Record<string, unknown>[];
         try {
-          rawRows = parseJsonArray(response.text);
+          parsed = parseJsonArray(response.text);
         } catch (err) {
           if (!(err instanceof LlmOutputJsonError)) throw err;
           diagnostics.jsonParseDetail = err.detail;
-          if (attempt >= 1) throw err;
+          if (rerun) throw err;
+          rerun = true;
           diagnostics.jsonParseRetries = (diagnostics.jsonParseRetries ?? 0) + 1;
+          continue;
         }
+        const filtered = filterUnknownSourceChunks(parsed, chunkById);
+        if (filtered.orphanChunkId !== null) {
+          if (rerun)
+            throw new Error(`asset_extract_unknown_source_chunk:${filtered.orphanChunkId}`);
+          rerun = true;
+          diagnostics.unknownChunkRetries = (diagnostics.unknownChunkRetries ?? 0) + 1;
+          continue;
+        }
+        if (filtered.dropped.length > 0) {
+          diagnostics.droppedUnknownSourceChunks = [
+            ...(diagnostics.droppedUnknownSourceChunks ?? []),
+            ...filtered.dropped,
+          ];
+        }
+        rawRows = filtered.rows;
       }
-      const chunkById = new Map(batch.chunks.map((chunk) => [chunk.chunkId, chunk]));
       const parsedRows = rawRows.map((raw) => {
         const canonicalName = typeof raw.canonicalName === "string" ? raw.canonicalName : "";
         for (const report of truncatedVisualListPaths(raw.visualSpec, "visualSpec.")) {
@@ -7159,6 +7183,38 @@ function resolveStoryboardVoice(
 // ── 共用解析与文本助手 ──────────────────────────────────────────────────────
 
 /** 模型输出不是可解析的 JSON：message 固定为稳定码，具体原因放 `detail` 进任务诊断。 */
+/**
+ * 丢弃行里批次不存在的原文块 id。仍有有效块的行保留；有未知 id 且一个有效块都不剩的行
+ * 无法回溯来源，返回其第一个未知 id 让调用方决定重跑或失败。非数组 / 非字符串的值交给行校验报错。
+ */
+function filterUnknownSourceChunks(
+  rows: Record<string, unknown>[],
+  chunkById: ReadonlyMap<string, unknown>,
+): {
+  rows: Record<string, unknown>[];
+  dropped: Array<{ canonicalName: string; chunkId: string }>;
+  orphanChunkId: string | null;
+} {
+  const dropped: Array<{ canonicalName: string; chunkId: string }> = [];
+  let orphanChunkId: string | null = null;
+  const next = rows.map((raw) => {
+    if (!Array.isArray(raw.sourceChunkIds)) return raw;
+    const ids = raw.sourceChunkIds as unknown[];
+    const unknown = ids.filter((id): id is string => typeof id === "string" && !chunkById.has(id));
+    const [firstUnknown] = unknown;
+    if (firstUnknown === undefined) return raw;
+    const valid = ids.filter((id) => typeof id !== "string" || chunkById.has(id));
+    if (valid.length === 0) {
+      orphanChunkId ??= firstUnknown;
+      return raw;
+    }
+    const canonicalName = typeof raw.canonicalName === "string" ? raw.canonicalName : "";
+    for (const chunkId of unknown) dropped.push({ canonicalName, chunkId });
+    return { ...raw, sourceChunkIds: valid };
+  });
+  return { rows: next, dropped, orphanChunkId };
+}
+
 class LlmOutputJsonError extends Error {
   constructor(readonly detail: string) {
     super("llm_output_json_invalid");

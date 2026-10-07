@@ -1095,7 +1095,7 @@ function AddConnectionDrawer({
       <dialog
         open
         aria-label={t.connectionsDrawerTitle}
-        className="panel relative z-10 m-0 flex max-h-[90vh] w-full max-w-md flex-col overflow-y-auto p-4 text-fg shadow-modal"
+        className="panel relative z-10 !m-0 flex max-h-[90vh] w-full max-w-md flex-col overflow-y-auto p-4 text-fg shadow-modal"
         onCancel={(event) => {
           event.preventDefault();
           void requestClose();

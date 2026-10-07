@@ -903,6 +903,11 @@ const en = {
     "This model supports first/last frames only; text will carry the motion plan.",
   backfillCandidate: "Adopt from another shot",
   backfillNoCompute: "Preview and adopting do not consume generation quota.",
+  backfillShotCandidate: "Shot {n} · Candidate {k}",
+  backfillUnknownShotCandidate: "Other shot · Candidate {k}",
+  backfillShotGroup: "Shot {n} · {count} candidates",
+  backfillUnknownShotGroup: "Other shots · {count} candidates",
+  backfillTotalCount: "{count} candidates available from other shots",
   aspectMismatch: "Aspect ratio differs; review before use.",
   lipsync: "Lip sync",
   lipsyncRequiresCharacter: "A character asset is required.",
@@ -1064,6 +1069,35 @@ const en = {
   diagnosticAssetField_prompt: "Prompt",
   diagnosticCode_llm_output_json_invalid:
     "The model returned an unreadable format. You can try again.",
+  diagnosticCode_identity_conflict:
+    "The references for this shot point to conflicting identities. Check the characters and assets in the prompt, then try again.",
+  diagnosticCode_minimax_h3_basic_wide_shot_requires_first_frame:
+    "This model needs a first frame for basic wide shots. Add or approve a first frame, or pick another model.",
+  diagnosticCode_video_track_start_transition_failed:
+    "This track can't start video generation from its current state. Refresh the page and try again.",
+  diagnosticCode_prompt_dialogue_leak:
+    "The storyboard prompt contains dialogue or subtitle text. Remove the spoken lines from the prompt and regenerate.",
+  diagnosticCode_prompt_changed:
+    "The prompt was updated elsewhere, so this result was not applied. Refresh and try again.",
+  diagnosticCode_provider_error:
+    "The model service returned an error and retrying did not help. Try again later or pick another model.",
+  diagnosticCode_provider_error_context:
+    "The request was too long for this model. Shorten the input or pick a model with a larger context window.",
+  diagnosticCode_provider_error_connect:
+    "Could not reach the model service. Check that it is online, then try again.",
+  diagnosticCode_out_of_range:
+    "The requested duration is outside what the selected profile supports. Pick a duration within its range.",
+  diagnosticCode_comfy_image_workflow_missing:
+    "No image workflow is available yet. Import one in Settings → ComfyUI.",
+  diagnosticCode_generation_service_unreachable:
+    "Could not reach the generation service. Check that it is online and the network is working, then try again.",
+  diagnosticCode_llm_stream_idle:
+    "The model stopped responding for a while, so the task was stopped. You can try again.",
+  diagnosticCode_track_has_no_video_prompt:
+    "This track has no video prompt yet. Generate the prompt first.",
+  diagnosticCode_workflow_missing_reference_image:
+    "This workflow needs {needed} reference image(s), but {provided} were provided. Attach the missing ones.",
+  taskModelComfyWorkflow: "ComfyUI workflow",
   diagnosticCode_page_visual_gate_confirmation:
     "You confirmed on the page to proceed despite the visual check.",
   diagnosticAssetFieldsSentence: "{base} Affected fields: {fields}.",
@@ -1195,6 +1229,7 @@ const en = {
   visualContinuityCopyId: "Copy ID",
   visualContinuityCopied: "Copied",
   visualContinuityCandidate: "Candidate",
+  visualContinuityCandidateSentCount: "Sent {count} reference image(s)",
   visualContinuityAddedMaterials: "Added items",
   visualContinuityRemovedMaterials: "Removed items",
   visualContinuityKind_asset: "Asset",
@@ -2050,6 +2085,12 @@ const en = {
   deliveryGateExpand: "Show gate details",
   deliveryGateCollapse: "Hide gate details",
   deliveryGateRowLabel: "Gate {n}",
+  deliveryGateRowTitle: "Episode {episode} · Track {track}",
+  deliveryGateRowImage: "Keyframe / image check {n}",
+  deliveryGateRowTitleCandidate: "Episode {episode} · Track {track} · Candidate {candidate}",
+  deliveryCellTrackOf: "Showing track {n} of {total}",
+  deliveryTimelineHintPlain:
+    "Frozen long-form cuts built from your delivered clips. Each one is rebuilt automatically when its clips change, and finished cuts can be exported as an editing project.",
   deliveryGateManualDecisionPlain: "Manual review: {reason}",
   deliveryGateManualDecisionLead: "Manual review:",
   diagnosticCode_candidate_strip_manual_keyframe_approval:
@@ -4160,6 +4201,11 @@ const zh: Dict = {
   modelDoesNotSupportKeyframes: "当前模型仅支持首尾帧，运镜计划会合并进提示词。",
   backfillCandidate: "从其他镜头采用",
   backfillNoCompute: "预览与采用不消耗生成配额。",
+  backfillShotCandidate: "第 {n} 镜 · 候选 {k}",
+  backfillUnknownShotCandidate: "其他镜头 · 候选 {k}",
+  backfillShotGroup: "第 {n} 镜 · {count} 个候选",
+  backfillUnknownShotGroup: "其他镜头 · {count} 个候选",
+  backfillTotalCount: "其他镜头共有 {count} 个可采用的候选",
   aspectMismatch: "画幅比例不同，请在使用前确认。",
   lipsync: "口型同步",
   lipsyncRequiresCharacter: "需要角色资产。",
@@ -4307,6 +4353,29 @@ const zh: Dict = {
   diagnosticAssetField_description: "描述",
   diagnosticAssetField_prompt: "提示词",
   diagnosticCode_llm_output_json_invalid: "模型返回的格式不对，可以重试。",
+  diagnosticCode_identity_conflict:
+    "这个镜头引用的角色或资产身份互相冲突，请检查提示词里的角色与资产后重试。",
+  diagnosticCode_minimax_h3_basic_wide_shot_requires_first_frame:
+    "该模型的基础远景镜头需要首帧，请补充或批准首帧，或换一个模型。",
+  diagnosticCode_video_track_start_transition_failed:
+    "这条轨道当前状态无法开始生成视频，请刷新页面后重试。",
+  diagnosticCode_prompt_dialogue_leak:
+    "分镜提示词里含有对白或字幕文字，请删掉提示词中的台词后重新生成。",
+  diagnosticCode_prompt_changed: "提示词已在其他位置更新，本次结果未被采用，请刷新后重试。",
+  diagnosticCode_provider_error: "模型服务返回了错误，重试后仍未恢复，请稍后再试或换一个模型。",
+  diagnosticCode_provider_error_context:
+    "请求内容超出了该模型的长度上限，请缩短输入或换用上下文更长的模型。",
+  diagnosticCode_provider_error_connect: "无法连接到模型服务，请确认服务在线后重试。",
+  diagnosticCode_out_of_range: "所选时长超出了当前配置支持的范围，请改为范围内的时长。",
+  diagnosticCode_comfy_image_workflow_missing:
+    "还没有可用的图像工作流，请到 设置 → ComfyUI 中导入。",
+  diagnosticCode_generation_service_unreachable:
+    "无法连接到生成服务，请确认服务在线、网络正常后重试。",
+  diagnosticCode_llm_stream_idle: "模型长时间没有输出，任务已被停止，可以重试。",
+  diagnosticCode_track_has_no_video_prompt: "这条轨道还没有视频提示词，请先生成提示词。",
+  diagnosticCode_workflow_missing_reference_image:
+    "该工作流需要 {needed} 张参考图，但只提供了 {provided} 张，请补齐参考图。",
+  taskModelComfyWorkflow: "ComfyUI 工作流",
   diagnosticCode_page_visual_gate_confirmation: "你在页面上确认后继续（视觉校验未通过）。",
   diagnosticAssetFieldsSentence: "{base}涉及字段：{fields}。",
   diagnosticAssetFieldItem: "{field}（{constraint}）",
@@ -4420,6 +4489,7 @@ const zh: Dict = {
   visualContinuityCopyId: "复制 ID",
   visualContinuityCopied: "已复制",
   visualContinuityCandidate: "候选",
+  visualContinuityCandidateSentCount: "发送了 {count} 张参考图",
   visualContinuityAddedMaterials: "新增项",
   visualContinuityRemovedMaterials: "移除项",
   visualContinuityKind_asset: "资产",
@@ -5236,6 +5306,12 @@ const zh: Dict = {
   deliveryGateExpand: "展开质量门详情",
   deliveryGateCollapse: "收起质量门详情",
   deliveryGateRowLabel: "质量门 {n}",
+  deliveryGateRowTitle: "第 {episode} 集 · 第 {track} 条轨",
+  deliveryGateRowImage: "关键帧 / 图片检查 {n}",
+  deliveryGateRowTitleCandidate: "第 {episode} 集 · 第 {track} 条轨 · 候选 {candidate}",
+  deliveryCellTrackOf: "当前展示第 {n} 条轨，共 {total} 条",
+  deliveryTimelineHintPlain:
+    "由已交付片段拼成的长片冻结版本；片段变化后会自动重新生成，生成完成的版本可导出为剪辑工程。",
   deliveryGateManualDecisionPlain: "人工审核：{reason}",
   deliveryGateManualDecisionLead: "人工审核：",
   diagnosticCode_candidate_strip_manual_keyframe_approval: "在候选条中被人工批准为关键帧。",
@@ -6973,6 +7049,11 @@ const ja: Dict = {
     "このモデルは先頭と末尾のフレームのみ対応し、動きはプロンプトに統合されます。",
   backfillCandidate: "別ショットから採用",
   backfillNoCompute: "プレビューと採用では生成クォータを消費しません。",
+  backfillShotCandidate: "ショット {n} · 候補 {k}",
+  backfillUnknownShotCandidate: "その他のショット · 候補 {k}",
+  backfillShotGroup: "ショット {n} · {count} 件の候補",
+  backfillUnknownShotGroup: "その他のショット · {count} 件の候補",
+  backfillTotalCount: "他のショットから採用できる候補は {count} 件",
   aspectMismatch: "アスペクト比が異なります。使用前に確認してください。",
   lipsync: "リップシンク",
   lipsyncRequiresCharacter: "キャラクター素材が必要です。",
@@ -7134,6 +7215,35 @@ const ja: Dict = {
   diagnosticAssetField_prompt: "プロンプト",
   diagnosticCode_llm_output_json_invalid:
     "モデルの返した形式が正しくありません。もう一度お試しください。",
+  diagnosticCode_identity_conflict:
+    "このショットの参照が互いに矛盾する人物・アセットを指しています。プロンプト内のキャラクターとアセットを確認してやり直してください。",
+  diagnosticCode_minimax_h3_basic_wide_shot_requires_first_frame:
+    "このモデルの基本ワイドショットには最初のフレームが必要です。最初のフレームを追加・承認するか、別のモデルを選んでください。",
+  diagnosticCode_video_track_start_transition_failed:
+    "このトラックは現在の状態では動画の生成を開始できません。ページを更新してやり直してください。",
+  diagnosticCode_prompt_dialogue_leak:
+    "絵コンテのプロンプトにセリフや字幕のテキストが含まれています。セリフを削除して再生成してください。",
+  diagnosticCode_prompt_changed:
+    "プロンプトが別の場所で更新されたため、今回の結果は反映されませんでした。更新してやり直してください。",
+  diagnosticCode_provider_error:
+    "モデルサービスがエラーを返し、再試行でも解消しませんでした。しばらくしてから再度お試しいただくか、別のモデルを選んでください。",
+  diagnosticCode_provider_error_context:
+    "リクエストがこのモデルの長さの上限を超えています。入力を短くするか、コンテキストの長いモデルを選んでください。",
+  diagnosticCode_provider_error_connect:
+    "モデルサービスに接続できません。サービスがオンラインか確認してからやり直してください。",
+  diagnosticCode_out_of_range:
+    "指定した長さが、選択中のプロファイルで対応できる範囲外です。範囲内の長さを選んでください。",
+  diagnosticCode_comfy_image_workflow_missing:
+    "利用できる画像ワークフローがまだありません。設定 → ComfyUI でインポートしてください。",
+  diagnosticCode_generation_service_unreachable:
+    "生成サービスに接続できません。サービスがオンラインでネットワークが正常か確認してから、やり直してください。",
+  diagnosticCode_llm_stream_idle:
+    "モデルがしばらく応答しなかったため、タスクを停止しました。もう一度お試しください。",
+  diagnosticCode_track_has_no_video_prompt:
+    "このトラックにはまだ動画プロンプトがありません。先にプロンプトを生成してください。",
+  diagnosticCode_workflow_missing_reference_image:
+    "このワークフローには参照画像が {needed} 枚必要ですが、{provided} 枚しか渡されていません。不足分を追加してください。",
+  taskModelComfyWorkflow: "ComfyUI ワークフロー",
   diagnosticCode_page_visual_gate_confirmation:
     "ページ上で確認して続行しました（外観チェックは未通過）。",
   diagnosticAssetFieldsSentence: "{base}該当する項目：{fields}。",
@@ -7259,6 +7369,7 @@ const ja: Dict = {
   visualContinuityCopyId: "IDをコピー",
   visualContinuityCopied: "コピーしました",
   visualContinuityCandidate: "候補",
+  visualContinuityCandidateSentCount: "参照画像を {count} 枚送信",
   visualContinuityAddedMaterials: "追加された項目",
   visualContinuityRemovedMaterials: "削除された項目",
   visualContinuityKind_asset: "アセット",
@@ -8110,6 +8221,12 @@ const ja: Dict = {
   deliveryGateExpand: "品質ゲートの詳細を表示",
   deliveryGateCollapse: "品質ゲートの詳細を隠す",
   deliveryGateRowLabel: "品質ゲート {n}",
+  deliveryGateRowTitle: "第 {episode} 話 · トラック {track}",
+  deliveryGateRowImage: "キーフレーム / 画像チェック {n}",
+  deliveryGateRowTitleCandidate: "第 {episode} 話 · トラック {track} · 候補 {candidate}",
+  deliveryCellTrackOf: "トラック {n} を表示中（全 {total} 本）",
+  deliveryTimelineHintPlain:
+    "納品済みクリップから作る長編の固定版です。クリップが変わると自動で作り直され、完成した版は編集プロジェクトとして書き出せます。",
   deliveryGateManualDecisionPlain: "手動レビュー：{reason}",
   deliveryGateManualDecisionLead: "手動レビュー：",
   diagnosticCode_candidate_strip_manual_keyframe_approval:
