@@ -22,7 +22,8 @@
  * 边界：动作可点与否由服务端给的 `actions` 与父级是否接线共同决定（F-017），
  * 本组件不自己判断模型能力；详情弹层里的删除二次确认是卡片自己的局部状态，卸载即丢。
  *
- * 响应式：宽度由 `creationHome.css` 的结果网格决定（1 列 mobile、≥1024 两列、≥1440 三列）。
+ * 响应式：网格轨道仍在 `creationHome.css`，但图片/视频画框钉在 232px 缩略图上
+ * （2026-10-06 反馈：单张结果不再撑满整行，对齐即梦的小图结果流）；音频播放器行保持整宽。
  * 动画：生成中的波动加载器在 CSS 里实现，`prefers-reduced-motion` 下退化为透明度变化。
  *
  * 历史：2026-09-22 起 ready 候选不再自建媒体元素，统一委托 `MediaPreview`（F-016/F-017 收口）；
@@ -291,6 +292,7 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
       <span
         className="creation-candidate-frame"
         data-candidate-frame="true"
+        data-candidate-kind={previewKind}
         data-candidate-has-media={hasMedia ? "true" : "false"}
         // 生成一开始就把占位帧钉到媒体将来占的同一个框（4:3/3:4，来自 `frameOrientationRatio`），
         // 这样波动加载器有真实画框可填，结果到达时卡片高度也不会跳。

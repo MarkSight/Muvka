@@ -92,7 +92,7 @@ export async function discoverProviderModels(
   let response: Response;
   try {
     response = await fetchFn(`${baseUrl}/models`, {
-      headers: authHeaders(def, config),
+      headers: providerAuthHeaders(def, config),
       signal: AbortSignal.timeout(15_000),
     });
   } catch (error) {
@@ -157,8 +157,11 @@ export async function discoverProviderModels(
 /**
  * 组装发现请求的鉴权头：没配 apiKey 就返回空对象；头名与前缀取 provider 声明，
  * 缺省 `Authorization` + `Bearer `。
+ *
+ * 导出供 `modelMetadata` 复用：元数据查询打的是同一个 `/models`，必须用同一套鉴权，
+ * 否则会出现「发现能用、拉元数据 401」这种自相矛盾的结果。
  */
-function authHeaders(
+export function providerAuthHeaders(
   def: ProviderDef,
   config: ProviderConfig | null | undefined,
 ): Record<string, string> {

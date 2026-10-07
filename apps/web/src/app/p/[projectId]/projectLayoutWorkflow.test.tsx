@@ -25,4 +25,11 @@ describe("project layout workflow mounting", () => {
     expect(source).toContain("setPaletteOpen(true)");
     expect(source).toContain("setTodoOpen((open) => !open)");
   });
+
+  it("filters admin-only stages out of the navigation by role", () => {
+    // 导航项按身份过滤：管理员专属阶段（「技能」）对普通用户不渲染。
+    expect(source).toContain("isStageVisibleTo");
+    expect(source).toContain("useCurrentUser");
+    expect(source).toContain('me.data?.user?.role === "admin"');
+  });
 });

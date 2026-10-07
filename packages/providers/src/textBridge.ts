@@ -187,10 +187,18 @@ export function resolveTextModel(
     }
     case "openai_compatible": {
       if (!baseUrl) throw new Error(`Provider ${def.id} requires a base URL`);
+      // 鉴权头由连接自己声明（设置页的「API 格式」写的就是这两个字段）：Ark/OpenAI 是
+      // `Authorization: Bearer <key>`，Anthropic 兼容的网关是 `x-api-key: <key>` 且没有前缀。
+      // SDK 只认 `apiKey` 并固定拼 `Authorization: Bearer`，所以声明成别的头时不能再把 apiKey
+      // 交给它——否则请求里会同时出现两个鉴权头，有些网关见到不认识的鉴权头会直接 401。
+      const authHeader = def.endpoints.authHeader || "Authorization";
+      const authPrefix = def.endpoints.authPrefix ?? "Bearer ";
       const provider = createOpenAICompatible({
         name: def.id,
-        apiKey,
+        ...(authHeader === "Authorization" ? { apiKey } : {}),
         baseURL: baseUrl,
+        // 显式声明的头排在 SDK 自己那个之后，所以声明的前缀（例如 `Token `）也真正生效。
+        ...(apiKey ? { headers: { [authHeader]: `${authPrefix}${apiKey}` } } : {}),
         fetch: createOpenAICompatibleFetch(fetchImpl ?? globalThis.fetch, materializeForProvider),
       });
       return provider(modelName);

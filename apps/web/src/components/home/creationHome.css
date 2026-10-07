@@ -1,7 +1,6 @@
 /*
- * 创作首页（`/` 与 `/p/[id]/create` 共用的 `CreationHomeShell`）的像素布局 owner：
- * 四档网格、左栏与检查器抽屉、中央工作区、生成 composer、会话栏、资产选择器、
- * 时间线与候选卡的几何都在这里定。
+ * 创作首页（`/`）的像素布局 owner：固定桌面画布、左栏与检查器抽屉、中央工作区、
+ * 生成 composer、会话栏、资产选择器、时间线与候选卡的几何都在这里定。
  *
  * token 来源分两级：Tier-1 语义槽位 `--mal-*` 只在 `apps/web/src/app/tokens.css`
  * 定义，主题块覆盖的就是这一层；Tier-2 兼容别名 `--color-*` 在 `globals.css` 声明
@@ -10,23 +9,16 @@
  * accent 家族重映射到登记的品牌三色（`--color-art-*`，定义在 `globals.css`），
  * 作用域不得泄漏到 shell 之外。
  *
- * 边界：本文件管布局与外观；随档位变的 DOM 决策（抽屉开关、aria、抽屉互斥）在
- * `viewportModel.ts`，其 `VIEWPORT_TIERS` 与本文件的断点必须逐字一致
- * （设计来源 `docs/designs/2026-09-11-首页会话式生成与项目选择.md` D-010/D-011）。
+ * 边界：本文件管固定画布的布局与外观；抽屉焦点管理与交互状态由 `CreationHomeShell.tsx` 管理。
  *
- * 断点（mobile-first）：
- *   <768          mobile：无常驻列，16px 内边距，56px 顶栏，左栏与检查器都是 fixed 抽屉
- *   >=768  <1024  tablet：常驻 232px 会话列表，中央列 fluid，检查器覆盖式滑出
- *   >=1024 <1440  laptop：常驻 232px 轨道，中央列 640px 下界，检查器覆盖式滑出
- *   >=1440        desktop：常驻 248px 轨道，中央内容 920px 上限
- * 左栏在 >=768 始终是完整会话列表（禁止 72px 图标栏）；检查器全档都是默认折叠的
- * 360px 覆盖式滑出；空态 opt-out 920px 上限，以承载全宽 Hero 与 1040px 玻璃生成卡。
+ * 布局固定为桌面画布：1440px 最小宽度、248px 常驻完整侧栏与宽版中央区；视口变窄时不触发
+ * 断点重排，画布超出浏览器窗口并由页面横向滚动查看。检查器为默认折叠的 360px 覆盖式滑出；
+ * 空态 opt-out 920px 上限，以承载全宽 Hero 与 1040px 玻璃生成卡。
  *
  * 不变量：`CreationHomeShell.test.tsx`、`CreationWorkspace.test.tsx`、
  * `CreationHome.a11y.test.tsx`、`homeParity.contract.test.tsx` 按源码文本扫描本文件
- * （断点字面量、`grid-template-columns` 取值、44px 触控目标计数、声明体无 hex）；
- * `homeParity.contract.test.tsx` 还从断点块读 rail 轨道、从
- * `.creation-workspace-empty-main` 读 1040px 上限与 16px 水平内边距，推出 D-001 golden。
+ * （固定画布几何、44px 触控目标计数、声明体无 hex）；`homeParity.contract.test.tsx` 还从
+ * 固定侧栏轨道与 `.creation-workspace-empty-main` 的 1040px 上限/16px 水平内边距推出 D-001 golden。
  * 断言按 `.sel\s*{` 形态匹配规则，因此注释写在选择器上一行，不得插进选择器与 `{`
  * 之间，也不要在注释里复述会被取值或点数的声明文本。
  *
@@ -46,7 +38,8 @@
   --color-accent-warm: var(--color-art-secondary);
   --color-accent-cool: var(--color-art-tertiary);
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  min-width: 1440px;
+  grid-template-columns: 248px minmax(1192px, 1fr);
   grid-template-rows: 56px minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
@@ -180,34 +173,26 @@
 }
 
 .creation-rail {
-  grid-row: 2;
-  grid-column: 1; /* <768 左栏是 fixed 抽屉，已脱离网格流，这里只给 >=768 占位 */
+  grid-row: 1 / -1;
+  grid-column: 1;
+  width: 100%;
+  height: 100%;
   min-height: 0;
   min-width: 0;
   /* 右边框与底色由 AppSidebar 的 Tailwind 类给，本文件不重复声明 */
 }
 
-/* >=768 的会话栏式外壳：共享侧栏独占整个左边缘，56px 上下文条只属于中央工作区。
- * 这不改中央列轨道，也不动冻结的 composer 坐标。 */
-@media (min-width: 768px) {
-  .creation-rail {
-    grid-row: 1 / -1;
-    width: 100%;
-    height: 100%;
-  }
+.creation-topbar {
+  grid-column: 2;
+}
 
-  .creation-topbar {
-    grid-column: 2;
-  }
-
-  .creation-topbar-title {
-    display: none;
-  }
+.creation-topbar-title {
+  display: none;
 }
 
 .creation-center {
   grid-row: 2;
-  grid-column: 1; /* mobile 单列；两列档位在各自断点里覆盖为第 2 列 */
+  grid-column: 2;
   min-width: 0;
   overflow-y: auto;
 }
@@ -242,7 +227,7 @@
   z-index: 30;
   display: flex;
   flex-direction: column;
-  width: min(360px, calc(100vw - 32px));
+  width: 360px;
   background: rgb(var(--mal-panel));
   transform: translateX(105%);
   transition: transform var(--motion-base) var(--motion-ease-move);
@@ -251,12 +236,6 @@
 .creation-shell[data-inspector-open="true"] .creation-inspector {
   transform: none;
   box-shadow: var(--mal-shadow-drawer);
-}
-
-@media (min-width: 768px) {
-  .creation-inspector {
-    width: 360px;
-  }
 }
 
 .creation-scrim {
@@ -1069,7 +1048,7 @@
   align-items: center;
   gap: 6px;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -1395,22 +1374,29 @@
   white-space: normal;
 }
 
-/* 参数工具栏：显示当前取值，可用空间不足时换行。 */
+/* 参数工具栏固定单行骨架；参数 chip 行空间不足时横向滚动，任何 chip 都不掉行。 */
 .generation-composer-spec {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
 .generation-composer-chips {
   display: flex;
   flex: 1 1 auto;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* 滚动兜底只服务极窄视口；滚动条藏掉，保持工具条的单行轮廓。 */
+.generation-composer-chips::-webkit-scrollbar {
+  display: none;
 }
 
 .generation-composer-chips > * {
@@ -1432,7 +1418,7 @@
   justify-content: space-between;
   gap: 7px;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -1463,12 +1449,12 @@
 }
 
 .generation-composer-chip-select select {
-  padding-right: 28px;
+  padding-right: 26px;
 }
 
 .generation-composer-chip-select svg {
   position: absolute;
-  right: 10px;
+  right: 8px;
   pointer-events: none;
   color: rgb(var(--mal-text-secondary));
 }
@@ -1477,7 +1463,7 @@
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: 8px;
   color: rgb(var(--mal-text-secondary));
   font-size: var(--text-13);
@@ -1499,7 +1485,7 @@
   align-items: center;
   gap: 6px;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -1590,22 +1576,18 @@
   font-size: var(--text-13);
 }
 
-/* 带文字的品牌色提交按钮：保留 44px 热区，不可用态走 aria-disabled，而不是 disabled
-   属性。 */
+/* 圆形图标提交按钮（20261007 反馈：去掉文字，只留向上箭头；提交中图标转 spinner）。
+   保留 44px 圆形热区，不可用态走 aria-disabled，而不是 disabled 属性。 */
 .generation-composer-submit {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 0 16px;
-  min-width: 44px;
+  width: 44px;
   min-height: 44px;
+  padding: 0;
   flex: 0 0 auto;
-  align-self: flex-end;
+  align-self: center;
   margin-left: auto;
-  font-size: var(--text-14);
-  font-weight: 600;
-  white-space: nowrap;
   border-radius: 999px;
   background: rgb(var(--color-accent));
   color: rgb(var(--color-accent-foreground));
@@ -1645,14 +1627,8 @@
 
 .creation-scope-cards {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-}
-
-@media (min-width: 768px) {
-  .creation-scope-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 .creation-scope-card {
@@ -2051,21 +2027,13 @@
 }
 
 .creation-timeline-candidates {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  align-items: start;
+  gap: 12px;
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-@media (min-width: 1024px) {
-  .creation-timeline-candidates {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    align-items: start;
-    gap: 12px;
-  }
 }
 
 /* 2026-10-03：卡面收敛为「提示词 + 媒体」——候选卡不再自带盒样式，
@@ -2105,6 +2073,15 @@
   border-radius: 8px;
   overflow: hidden;
 }
+
+/* 2026-10-06（对齐即梦结果流）：图片/视频缩略图钉在 232px 小卡上，不再随网格轨道拉伸——
+ * 单张结果也保持小图（生成中占位帧同框），多张在行内并排；网格轨道的余白留在行尾。
+ * 音频候选没有画面，播放器行保持整宽，不参与收窄。 */
+.creation-candidate-frame[data-candidate-kind="image"],
+.creation-candidate-frame[data-candidate-kind="video"] {
+  max-width: 232px;
+}
+
 .creation-candidate-frame[data-candidate-has-media="true"] {
   border: 1px solid rgb(var(--mal-border));
 }
@@ -2356,71 +2333,7 @@
   font-size: var(--text-12);
 }
 
-/* tablet 档：完整会话列表保持常驻（会话栏式外壳）。
- *
- * D-014：中央列必须落进 768px 视口。旧下界 `232px minmax(560px, 1fr)` 让网格宽
- * 232 + 560 = 792px > 768px，`.creation-shell` 溢出 24px 并裁掉生成卡右边框（迁移前的
- * 基线图也有同样裁切）。这里因此把中央列改成 fluid；laptop（>=1024）仍保留 640px 下界，
- * desktop 与 laptop 的 composer 几何逐像素不变。 */
-@media (min-width: 768px) and (max-width: 1023.98px) {
-  .creation-shell {
-    grid-template-columns: 232px minmax(0, 1fr);
-  }
-
-  .creation-center {
-    grid-column: 2;
-  }
-}
-
-/* laptop 档：常驻 232px 左栏；360px 检查器覆盖式滑出，不挤压中央列。 */
-@media (min-width: 1024px) and (max-width: 1439.98px) {
-  .creation-shell {
-    grid-template-columns: 232px minmax(640px, 1fr);
-  }
-
-  .creation-center {
-    grid-column: 2;
-  }
-}
-
-/* desktop 档：常驻 248px 左栏 + 有上限的中央内容；检查器同样覆盖式滑出。 */
-@media (min-width: 1440px) {
-  .creation-shell {
-    grid-template-columns: 248px minmax(640px, 1fr);
-  }
-
-  .creation-center {
-    grid-column: 2;
-  }
-}
-
-/* mobile 档：没有常驻列，16px 内边距；左栏与检查器都作为抽屉滑出。 */
-@media (max-width: 767.98px) {
-  .creation-workspace {
-    padding: 16px;
-  }
-
-  .creation-workspace[data-workspace-view="empty"] {
-    padding: 0;
-  }
-
-  .creation-rail {
-    position: fixed;
-    top: 56px;
-    bottom: 0;
-    left: 0;
-    z-index: 25;
-    width: min(280px, calc(100vw - 32px));
-    height: auto;
-    transform: translateX(-105%);
-    transition: transform var(--motion-base) ease;
-  }
-
-  .creation-shell[data-rail-drawer="true"] .creation-rail {
-    transform: none;
-    box-shadow: var(--mal-shadow-drawer);
-  }
-}
+/* 固定画布不按视口断点重排：窄视口通过页面自身的横向滚动访问画布右侧内容。 */
 
 /* 降低动效兜底：抽屉位移、提交按钮的位移与缩放、时间线呼吸点全部停掉；呼吸点保留
    静态圆点（不透明度复原），状态信息不依赖动画传达。 */
@@ -2435,6 +2348,10 @@
   .generation-composer-submit:active {
     transition: none;
     transform: none;
+  }
+
+  .generation-composer-submit .gc-spin {
+    animation: none;
   }
 
   .creation-timeline-request[data-request-state="accepted"] .creation-timeline-state::before,

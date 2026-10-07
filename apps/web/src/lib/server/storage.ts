@@ -146,6 +146,13 @@ function extFromUrl(url: string): string | undefined {
 }
 
 /**
+ * 生成物回传下载的超时预算。产物可能是一段几分钟的 H3 视频（几十 MB），而部署常经
+ * Tailscale 中继慢速链路取回；出站策略默认 30 秒会把「已生成成功、正在回传」的大文件
+ * 误判成失败。15 分钟与 ComfyUI 轮询预算（comfyClient.ts）对齐。
+ */
+const REMOTE_MEDIA_DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
+
+/**
  * 把远端 URL 或 `data:` URL 下载进本地存储，返回 data-root 相对 ref。
  *
  * 已经是本地 ref 或宿主路径时原样返回（先过 `normalizeStoredRef` 归一化），重复调用不会重复下载。
@@ -165,6 +172,7 @@ export async function storeRemoteAsset(
     purpose: "remote_media",
     signal,
     allowedPrivateOrigins,
+    timeoutMs: REMOTE_MEDIA_DOWNLOAD_TIMEOUT_MS,
   });
   if (!res.ok) throw new Error(`Could not download generated asset (${res.status})`);
   const contentType = res.headers.get("content-type")?.split(";")[0]?.trim() ?? "";

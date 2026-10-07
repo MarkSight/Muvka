@@ -4,9 +4,10 @@
  * 项目工作区的布局壳：侧栏导航、工作流待办入口、命令面板、Agent 侧面板挂载点，以及首屏预热。
  *
  * 数据通道：`project` 查询（项目 + 服务端解析好的场景）决定导航项；服务端没带场景时按
- * `projectType` 取内置组合，未知类型回落到 comic_drama。下游数据的实时性各有 owner：长文本流由
- * `GenerationStreamProvider` 开一条项目级 SSE，任务轮询归 `ConnectionStatusLight`，本文件只
- * 承接它们，不自己订阅任务或开流。
+ * `projectType` 取内置组合，未知类型回落到 comic_drama。导航项再按身份过一层：目录里标了
+ * `adminOnly` 的阶段（「技能」）只对系统管理员渲染，身份读共享的 `["me"]` owner。下游数据的实时性
+ * 各有 owner：长文本流由 `GenerationStreamProvider` 开一条项目级 SSE，任务轮询归
+ * `ConnectionStatusLight`，本文件只承接它们，不自己订阅任务或开流。
  * 状态集合：不渲染加载骨架与空态——页面内容由子段负责；`WorkspaceSupport` 带 `key={projectId}`，
  * 切项目时它的子树（含工作流待办面板）整体重建，不复用上一个项目的内部状态。
  * 响应式：桌面外壳固定 `h-screen`，主区留白 `p-3 pb-20 sm:p-6 sm:pb-20`（底部留白给反馈条让位）；
@@ -32,11 +33,13 @@ import { useIsDrawerViewport } from "@/components/shell/sidebarCollapse";
 import { CommandPalette } from "@/components/workflow/CommandPalette";
 import { WorkspaceSupport } from "@/components/workflow/WorkspaceSupport";
 import { api } from "@/lib/api";
+import { useCurrentUser } from "@/lib/client/currentUser";
 import { useDocumentBadge } from "@/lib/client/documentBadge";
 import { GenerationStreamProvider } from "@/lib/client/generationStream";
 import { projectStagePrimaryWarmupTarget, projectWarmupTargets } from "@/lib/client/projectWarmup";
 import { useTaskNotifications } from "@/lib/client/taskNotifications";
 import { useI18n } from "@/lib/i18n/provider";
+import { isStageVisibleTo } from "@/lib/scenarios/catalog";
 import { stageIcon } from "@/lib/scenarios/icons";
 import { type Scenario, getScenario } from "@/lib/scenarios/registry";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -62,6 +65,9 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
   // 窄屏侧栏收进抽屉；固定页头占 h-11，正文要让位
   const drawerMode = useIsDrawerViewport();
   const base = `/p/${params.projectId}`;
+  // 身份走共享 owner（`["me"]`，与账户区同一份缓存，不额外发请求）；导航据此过滤管理员专属阶段。
+  // 管理员的用户预览态下服务端已把 role 降级成 `user`，所以预览时导航与普通用户一致。
+  const me = useCurrentUser();
   useTaskNotifications(params.projectId);
   useDocumentBadge(params.projectId);
 
@@ -141,13 +147,17 @@ export default function ProjectLayout({ children }: { children: React.ReactNode 
     };
   }, [project.data, queryClient, router, warmupTargets]);
 
-  const nav = scenario.stages.map((stage) => ({
-    // 路由段就是 stage id；label 走字典，图标经 stageIcon 映射
-    id: stage.id,
-    href: `${base}/${stage.id}`,
-    label: t[stage.labelKey as keyof typeof t],
-    icon: stageIcon(stage.icon),
-  }));
+  const nav = scenario.stages
+    // 管理员专属阶段（如「技能」）不进普通用户的导航；标记定义在 `lib/scenarios/catalog.ts`，
+    // 这里只按身份过滤。加载中 role 还没到，按非管理员处理——宁可晚一步出现，也不让普通用户先看到再消失。
+    .filter((stage) => isStageVisibleTo(stage.id, me.data?.user?.role === "admin"))
+    .map((stage) => ({
+      // 路由段就是 stage id；label 走字典，图标经 stageIcon 映射
+      id: stage.id,
+      href: `${base}/${stage.id}`,
+      label: t[stage.labelKey as keyof typeof t],
+      icon: stageIcon(stage.icon),
+    }));
 
   return (
     <AgentSurfaceProvider projectId={params.projectId}>

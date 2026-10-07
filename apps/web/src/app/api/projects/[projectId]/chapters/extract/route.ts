@@ -14,6 +14,7 @@ import { serverContext } from "@/lib/server/context";
 import { updateChapter } from "@/lib/server/dataObjects/narrativeCommands";
 import { defaultModelRefForKind } from "@/lib/server/defaultModels";
 import { requireProject } from "@/lib/server/guard";
+import { textModelRefAvailable } from "@/lib/server/llm";
 import { selectChaptersForExtractionInStoryOrder } from "@/lib/server/novelOrdering";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
@@ -31,7 +32,8 @@ const Body = z.object({ chapterIds: z.array(z.string()).min(1) });
  * 鉴权：`requireProject`；筛选查询按 `projectId` 收窄，别的项目的章 id 不进 `eligible` 也不进
  * `skipped`，直接不出现在结果里。
  * 输入：`Body`。输出：`TaskSubmissionResponse` 加 `skipped`（请求了但没写完的章，含 `writeState`）。
- * 错误：404 `not_found`、400 `invalid_input`、409 `model_not_configured`（没有可用的文本模型）。
+ * 错误：404 `not_found`、400 `invalid_input`、409 `model_not_configured`（没有可用的文本模型）、
+ *   409 `model_connection_unavailable`（默认模型的连接已停用/删除，提交前预检）。
  * 副作用：每章一个任务（去重键：type + model + relatedObject + payload）；仅新建时把该章
  * `eventState` 置 `queued`，复用不重写状态。
  * 幂等：重复提交命中活动任务即复用，同一章不会有两个抽取任务在跑。
@@ -53,6 +55,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   const model = defaultModelRefForKind(db, projectId, "text");
   if (!model) {
     return NextResponse.json({ error: "model_not_configured", kind: "text" }, { status: 409 });
+  }
+  // 提交前预检（2026-10-07）：ref 解析得出但连接已停用/删除时，入队的每个任务都会以
+  // `connection_unavailable` 秒失败——与其让任务中心堆一排必死任务，不如就地 409 给出可行动
+  // 的错误。解析规则与 worker 执行时的 `resolveTextLlmForOwner` 同一链。
+  if (!textModelRefAvailable(db, projectId, model)) {
+    return NextResponse.json(
+      { error: "model_connection_unavailable", kind: "text" },
+      { status: 409 },
+    );
   }
   const { eligible, skipped } = selectChaptersForExtractionInStoryOrder(
     db,

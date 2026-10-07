@@ -411,13 +411,14 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "modelBindings",
     ],
     commandOwner:
-      "apps/web/src/lib/server/dataObjects/systemConfigCommands.ts; apps/web/src/lib/server/providerReferences.ts; apps/web/src/lib/server/defaultModels.ts; apps/web/src/lib/server/secrets.ts; apps/web/src/app/api/providers/[providerId]/test/route.ts; apps/web/src/app/api/me/providers/[providerId]/test/route.ts",
+      "apps/web/src/lib/server/dataObjects/systemConfigCommands.ts; apps/web/src/lib/server/providerReferences.ts; apps/web/src/lib/server/defaultModels.ts; apps/web/src/lib/server/projectModelOverride.ts; apps/web/src/lib/server/secrets.ts; apps/web/src/app/api/providers/[providerId]/test/route.ts; apps/web/src/app/api/me/providers/[providerId]/test/route.ts",
     queryOwner:
-      "apps/web/src/lib/server/connectionStatus.ts; apps/web/src/lib/server/providerConfigResolution.ts",
+      "apps/web/src/lib/server/connectionStatus.ts; apps/web/src/lib/server/providerConfigResolution.ts; apps/web/src/lib/server/projectModelOverride.ts",
     adapters: [
       "apps/web/src/app/api/providers",
       "apps/web/src/app/api/me/providers",
       "apps/web/src/app/api/settings/bindings/route.ts",
+      "apps/web/src/app/api/projects/[projectId]/model-override/route.ts",
     ],
     writePolicy: "owner_only",
     writeExceptions: [purgeException],

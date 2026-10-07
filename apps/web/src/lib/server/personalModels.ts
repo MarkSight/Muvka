@@ -12,6 +12,7 @@
 import { type MarkArtLandDb, settings } from "@markartland/db";
 import {
   type ModelKind,
+  type ProviderConfig,
   ProviderConfigSchema,
   type ProviderDef,
   isPersonalProviderId,
@@ -107,6 +108,29 @@ function declaredKindsFor(def: ProviderDef, modelName: string): Set<ModelKind> {
   );
 }
 
+/**
+ * 一个模型名在这条连接上是否可选：名字被定义声明过（按声明的 kind 归类），或名字未声明但来自
+ * openai 兼容端点的远端发现（定义服务该 kind 且逐模型白名单放行，空 = 全部启用）。
+ *
+ * 这是「模型选择合法性」的唯一判定处：显式默认（{@link setPersonalModelDefault}）与项目级
+ * 显式覆盖（`projectModelOverride.ts`）共用，两处口径不得漂移。
+ */
+export function modelSelectableOnConnection(
+  def: ProviderDef,
+  config: ProviderConfig,
+  kind: ModelKind,
+  modelName: string,
+): boolean {
+  const declaredKinds = declaredKindsFor(def, modelName);
+  return (
+    declaredKinds.has(kind) ||
+    (declaredKinds.size === 0 &&
+      def.transport === "openai_compatible" &&
+      def.models.some((model) => model.kind === kind) &&
+      (config.enabledModels.length === 0 || config.enabledModels.includes(modelName)))
+  );
+}
+
 /** 保存默认选择时的失败原因；`code` 稳定，调用方据此选 HTTP 状态与提示文案。 */
 export class OwnerModelSourceError extends Error {
   /** 不传 `message` 时用 code 当消息；code 稳定，调用方据此选错误响应。 */
@@ -161,16 +185,11 @@ export function setPersonalModelDefault(
   const config = ProviderConfigSchema.parse(row);
   // 名字被定义声明 → 按声明的 kind 归类（`enabledModels` 是没有 kind 列的裸名，不能靠它定归属）。
   // 名字未被声明 → 只可能来自 openai 兼容端点的远端发现（面板「拉取模型」列出的就是这些 remote
-  // 条目），沿用 registry 的 in-service 口径放行：定义服务该 kind，且逐模型白名单放行
-  // （空 = 全部启用）。其余 transport 的面板清单只含静态声明，未声明的名字一律拒绝。
-  const declaredKinds = declaredKindsFor(def, input.modelName);
-  const modelLegal =
-    declaredKinds.has(kind) ||
-    (declaredKinds.size === 0 &&
-      def.transport === "openai_compatible" &&
-      def.models.some((model) => model.kind === kind) &&
-      (config.enabledModels.length === 0 || config.enabledModels.includes(input.modelName)));
-  if (!modelLegal) throw new OwnerModelSourceError("model_not_available");
+  // 条目），沿用 registry 的 in-service 口径放行。判定实现在 modelSelectableOnConnection，
+  // 与项目级显式覆盖共用。
+  if (!modelSelectableOnConnection(def, config, kind, input.modelName)) {
+    throw new OwnerModelSourceError("model_not_available");
+  }
 
   const defaults = readDefaults(db, userId);
   defaults[kind] = PersonalModelDefault.parse({

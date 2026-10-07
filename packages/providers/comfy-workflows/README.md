@@ -45,3 +45,20 @@ Qwen-Image 工作流支持负向提示词；以上无负向提示词规则只适
 ## 旧工作流
 
 仓库仍保留 `h3-configA-*.json` 与 LTX 声明，供已保存的旧任务读取和重试。新项目使用上方 studio 模板。旧工作流里的端点或设备说明不代表 2026-10-05 的服务器当前布局。
+
+### 2026-10-06：Config A 全系退出新任务目录
+
+四张 `h3-configA-*.json`（文生图 + 文生/图生/多参考视频）的模型链都靠 `MiniMaxH3HybridLoader`
+把 UNET/CLIP/VAE 拼成一个混合加载器。2026-10-05 studio 布局后，该自定义节点已从 8191 网关的
+**所有**后端移除（image 后端换 Qwen-Image，video 后端换标准 `UNETLoader`/`CLIPLoader`/`VAELoader`
+链），网关 `/object_info` 里查不到 `MiniMaxH3HybridLoader`——同图里其它节点
+（`MiniMaxH3ImageToVideo`、`MiniMaxH3SigmaShift`、`ComfyMathExpression`、`LoraLoaderModelOnly`…）
+都还在。因此 Config A 的新提交一律 400 `missing_node_type`，四张图全部转入
+`COMFYUI_LEGACY_GENERATION_PROFILES`：目录与 composer 不再提供，只服务已冻结请求的 derive/重试解析。
+
+studio 图集没有多参考工作流，所以本地视频的 `reference` 路线暂缺——锁身份改走
+「Qwen-Image 单参考图 → studio i2v 首帧」（见上方「图片参考梯可以锁住人物身份」）。
+
+同族内多个 profile 支持同一模式时，目录顺序由注册表数组顺序决定（`sortCatalog` 稳定排序），
+所以视频族按 t2v → i2v → fl2v → lipsync 声明：fl2v 也声明了 `first`（只有首帧时退化成 i2v），
+排在 i2v 前会把「一张首帧图」的草稿钉到首尾帧工作流。

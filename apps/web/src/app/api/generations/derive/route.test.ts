@@ -52,9 +52,12 @@ const { completeGenerationOutput, ensureScopeMembership, materializeMediaVersion
   "@/lib/server/dataObjects/mediaVersionCommands"
 );
 const { runCreationGeneration } = await import("@/lib/server/workers");
-const { COMFYUI_LOCAL_GENERATION_PROFILES, COMFYUI_LOCAL_WORKFLOW_IDS } = await import(
-  "@markartland/providers"
+// 源请求夹具用完整注册表（与生产提交路由同一份）：configA 文生图已从新任务目录下线，
+// 但这里模拟的正是它退役前冻结的旧请求。
+const { CREATION_GENERATION_PROFILE_REGISTRY } = await import(
+  "@/lib/server/creationGenerationRegistry"
 );
+const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@markartland/providers");
 
 const COMFYUI_H3_CONFIG_A_I2V_MODEL_NAME = "comfyui-minimax-h3-configa-i2v:cwf_mty9pwrasxnp71d1";
 
@@ -242,7 +245,7 @@ function createReadyCandidate(recipe: { modality: "video" | "image" }, versionId
     // 时间戳 + 随机数只为让每个用例的源请求带上不同幂等键，断言不依赖这两个值。
     clientRequestId: `derive-src-${Date.now()}-${Math.random()}`,
     recipe,
-    capabilityProfiles: COMFYUI_LOCAL_GENERATION_PROFILES,
+    capabilityProfiles: CREATION_GENERATION_PROFILE_REGISTRY,
     availability: [{ providerId: "comfyui", state: "connected" }],
   });
   if (!outcome.ok) throw new Error(`source setup failed: ${JSON.stringify(outcome)}`);
@@ -270,7 +273,7 @@ function createPlaceholderCandidate(): string {
     threadId,
     clientRequestId: `derive-src-${Date.now()}-${Math.random()}`,
     recipe: imageRecipe(),
-    capabilityProfiles: COMFYUI_LOCAL_GENERATION_PROFILES,
+    capabilityProfiles: CREATION_GENERATION_PROFILE_REGISTRY,
     availability: [{ providerId: "comfyui", state: "connected" }],
   });
   if (!outcome.ok) throw new Error("source setup failed");

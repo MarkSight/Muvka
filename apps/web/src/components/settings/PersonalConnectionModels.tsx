@@ -16,23 +16,35 @@
  * 自带并发与限流池，池键是 `${providerId}::${configId}`，所以同一个 provider 的两条连接互不挤占。
  * 本组件只写连接自己的定义与 `enabledModels` 白名单，不碰凭证值。
  *
+ * 文本模型的长度（上下文 / 输出）：输入模型 id 后防抖查一次 `?metadata=`，把端点通报的值（或按模型名
+ * 推断的值）回填到两个输入框，用户可改。回填只写「用户没动过」的框：用户手改过一次就不再覆盖，
+ * 否则一边填一边被后台结果冲掉。来源（端点 / 推断）必须标出来——推断值来自一张会过期的家族表，
+ * 让用户以为它是端点给的事实会直接把错误的能力写进定义。
+ *
  * 边界：本组件不判断连接是否可用——那是外层卡片的「测试连接」；这里的链接测试只回答
- * 「端点自己的列表里有没有这个模型 id」。
+ * 「端点自己的列表里有没有这个模型 id」。长度查询也从不挡保存：查不到就留空，由定义默认值兜底。
  */
 
 import { api } from "@/lib/api";
 import { commerceText } from "@/lib/i18n/commerce";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
-import { type ConnectionKind, transportAllowsKind, transportsForKinds } from "@markartland/shared";
+import {
+  CONNECTION_MODEL_TOKEN_MAX,
+  type ConnectionKind,
+  transportAllowsKind,
+  transportsForKinds,
+} from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Pencil, PlugZap, Plus, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   type ConnectionCard,
   type DeclaredConnectionModel,
   isLastEnabledModel,
   isModelDeclared,
   isModelEnabled,
+  modelTokenSummary,
   nextEnabledModels,
   personalDefinitionUpdate,
   transportLabel,
@@ -73,6 +85,18 @@ interface Defaults {
 /** 一行链接测试的结果：进行中，或一个带文案的判定（`ok` 只反映这次探测）。 */
 type ModelTestState = { state: "running" } | { state: "verdict"; ok: boolean | null; text: string };
 
+/**
+ * `GET …/models?metadata=` 的返回：模型长度元数据。`null` 表示该维度没有可靠值（界面留空），
+ * `source` 决定界面怎么标来源。
+ */
+interface ModelMetadataResponse {
+  metadata: {
+    contextWindow: number | null;
+    maxOutputTokens: number | null;
+    source: "remote" | "catalog" | "unknown";
+  };
+}
+
 /** 编辑态的草稿；对应哪一行由 `editingId` 记着。 */
 interface ModelEditDraft {
   /** 发给端点的模型 id；改它等于换模型，重名要在本地先拦。 */
@@ -81,6 +105,155 @@ interface ModelEditDraft {
   name: string;
   /** 本行协议覆盖，仅当连接级协议不支持本类别时才随提交发出。 */
   transport: string;
+  /** 长度输入框的原文；空串表示未声明。 */
+  contextWindow: string;
+  maxOutputTokens: string;
+}
+
+/**
+ * 输入模型 id 之后等多久再查长度：太短会在用户还在敲字时发一串无用请求，太长会让回填看起来没反应。
+ * 400ms 大致等于一次连续输入的停顿。
+ */
+const METADATA_DEBOUNCE_MS = 400;
+
+/** 把长度输入框的文本转成正整数；空串或非法值返回 undefined，表示「未声明」并落回定义默认值。 */
+function parseTokenInput(value: string): number | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+/** 把数字回填进输入框；`null`（没拿到）回填空串，让用户自己填。 */
+function tokenInputValue(value: number | null | undefined): string {
+  return value === null || value === undefined ? "" : String(value);
+}
+
+/**
+ * 长度输入框是否填了一个超出值域的值。空串不算错——空串表示「未声明」，落回定义默认值。
+ *
+ * 单独判一次是为了给出可读的拒绝理由：`ManualConnectionModelSchema` 会拒掉超范围的值，但那时界面
+ * 只剩一句笼统的「添加失败」，用户看不出是哪个字段的问题。
+ */
+function tokenInputOutOfRange(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  const parsed = Number(trimmed);
+  return !Number.isInteger(parsed) || parsed < 1 || parsed > CONNECTION_MODEL_TOKEN_MAX;
+}
+
+/**
+ * 防抖查询一个模型 id 的长度元数据。
+ *
+ * 添加表单与编辑表单共用它，两处因此走同一条查询路径、同一份来源标注，不会各自演化出不同解释。
+ * `enabled` 由调用方决定：添加表单要排除已声明的 id，编辑表单只在 id 真的被改过时才查——没改就
+ * 以定义里已存的值和用户填的值之间没有第三方信息，重查只会用推断值覆盖用户确认过的数字。
+ */
+function useModelMetadata(
+  cardId: string,
+  kind: ConnectionKind,
+  modelName: string,
+  /** 这个模型会用的协议。多模态连接里文本模型靠模型级覆盖接出去，服务端需要它才知道去打哪个 `/models`。 */
+  transport: string,
+  enabled: boolean,
+): {
+  data: ModelMetadataResponse | undefined;
+  isFetching: boolean;
+  /** `data` 属于哪个模型 id（已防抖）。回填以它为准，而不是以数据对象的身份为准。 */
+  resolvedFor: string;
+} {
+  const [debounced, setDebounced] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(modelName.trim()), METADATA_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [modelName]);
+
+  const query = useQuery({
+    queryKey: ["connection-model-metadata", cardId, kind, transport, debounced],
+    queryFn: () =>
+      api<ModelMetadataResponse>(
+        `/api/me/providers/${cardId}/models?kind=${kind}&transport=${encodeURIComponent(
+          transport,
+        )}&metadata=${encodeURIComponent(debounced)}`,
+      ),
+    enabled: enabled && debounced.length > 0,
+    // 同一个模型 id 的长度在一次编辑里不会变；短缓存让反复开关表单不再打端点。
+    staleTime: 5 * 60 * 1000,
+    // 查不到不是错误（接口本身降级返回 unknown），重试只会拖慢回填。
+    retry: false,
+  });
+
+  return { data: query.data, isFetching: query.isFetching, resolvedFor: debounced };
+}
+
+/** 长度回填提示的语气 → 文字色。`ok` 是端点给的事实，`warn` 是会过期的推断，`muted` 是没拿到。 */
+const METADATA_TONE_CLASS = {
+  ok: "text-status-success-fg",
+  warn: "text-status-warning-fg",
+  muted: "text-fg-muted",
+} as const;
+
+/** 长度回填的提示：按来源给文案与语气。 */
+function metadataHint(
+  source: "remote" | "catalog" | "unknown",
+  t: ReturnType<typeof useI18n>["t"],
+): { tone: keyof typeof METADATA_TONE_CLASS; text: string } {
+  if (source === "remote") return { tone: "ok", text: t.connectionsMetadataFromEndpoint };
+  if (source === "catalog") return { tone: "warn", text: t.connectionsMetadataFromCatalog };
+  return { tone: "muted", text: t.connectionsMetadataUnavailable };
+}
+
+/**
+ * 文本模型的两个长度输入框。
+ *
+ * 抽成组件是因为添加表单和编辑表单都要它：各写一份，标签、单位语义和禁用条件就会漂移。
+ * 只有 `kind === "text"` 的调用方渲染它——图片/视频/TTS 模型没有这两个概念。
+ */
+function TokenLengthFields({
+  contextWindow,
+  maxOutputTokens,
+  onContextWindowChange,
+  onMaxOutputTokensChange,
+  disabled,
+  t,
+}: {
+  contextWindow: string;
+  maxOutputTokens: string;
+  onContextWindowChange: (value: string) => void;
+  onMaxOutputTokensChange: (value: string) => void;
+  disabled: boolean;
+  t: ReturnType<typeof useI18n>["t"];
+}) {
+  return (
+    <>
+      <label className="w-32 space-y-1">
+        <span className="text-12 text-fg-muted">{t.connectionsContextWindow}</span>
+        <input
+          className="input w-full"
+          type="number"
+          min={1}
+          step={1}
+          inputMode="numeric"
+          disabled={disabled}
+          value={contextWindow}
+          onChange={(event) => onContextWindowChange(event.target.value)}
+        />
+      </label>
+      <label className="w-32 space-y-1">
+        <span className="text-12 text-fg-muted">{t.connectionsMaxOutputTokens}</span>
+        <input
+          className="input w-full"
+          type="number"
+          min={1}
+          step={1}
+          inputMode="numeric"
+          disabled={disabled}
+          value={maxOutputTokens}
+          onChange={(event) => onMaxOutputTokensChange(event.target.value)}
+        />
+      </label>
+    </>
+  );
 }
 
 /**
@@ -108,6 +281,12 @@ export function PersonalConnectionModels({
   const [adding, setAdding] = useState(false);
   const [modelName, setModelName] = useState("");
   const [displayName, setDisplayName] = useState("");
+  // 添加表单的长度输入框；原文保留成字符串，空串表示「未声明」而不是 0。
+  const [contextWindow, setContextWindow] = useState("");
+  const [maxOutputTokens, setMaxOutputTokens] = useState("");
+  // 用户是否手改过长度：改过就不再被后台回填覆盖。换模型 id 时复位。
+  const [tokensEdited, setTokensEdited] = useState(false);
+  const [editTokensEdited, setEditTokensEdited] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<ModelEditDraft | null>(null);
   const [tests, setTests] = useState<Record<string, ModelTestState>>({});
@@ -121,6 +300,91 @@ export function PersonalConnectionModels({
 
   const models = card.declaredModels.filter((model) => model.kind === kind);
   const declaredNames = card.declaredModels.map((model) => model.modelName);
+
+  // 长度只对文本模型有意义：图片/视频/TTS 没有「上下文长度」这个概念，渲染这两个框只会让人以为要填。
+  const wantsTokens = kind === "text";
+  const editDraftId = editDraft?.modelName.trim() ?? "";
+
+  // 添加表单：新模型 id 才查（已声明的行走自己的编辑入口）。
+  const addMetadata = useModelMetadata(
+    card.id,
+    kind,
+    adding && wantsTokens ? modelName : "",
+    inherits ? card.transport : transport,
+    adding && wantsTokens && !isModelDeclared(card.declaredModels, kind, modelName.trim()),
+  );
+  // 编辑表单：只在 id 被改过时才查。没改时定义里已存的值就是权威，重查只会用推断值盖掉它。
+  const editMetadata = useModelMetadata(
+    card.id,
+    kind,
+    editingId && wantsTokens ? editDraftId : "",
+    inherits ? card.transport : (editDraft?.transport ?? transport),
+    editingId !== null &&
+      wantsTokens &&
+      editDraftId.length > 0 &&
+      editDraftId !== editingId &&
+      !isModelDeclared(card.declaredModels, kind, editDraftId),
+  );
+
+  // 回填只写用户没动过的框：一边填一边被后台结果冲掉是最难解释的一类界面行为。
+  // 依赖里带 `resolvedFor`：换了模型 id 就要重新回填，哪怕新数据恰好是同一个对象
+  // （缓存命中时就是这样）——只盯着数据身份会漏掉「用户换了 id」这件事本身。
+  useEffect(() => {
+    if (addMetadata.resolvedFor.length === 0) return;
+    const resolved = addMetadata.data?.metadata;
+    if (!resolved || tokensEdited) return;
+    setContextWindow(tokenInputValue(resolved.contextWindow));
+    setMaxOutputTokens(tokenInputValue(resolved.maxOutputTokens));
+  }, [addMetadata.data, addMetadata.resolvedFor, tokensEdited]);
+
+  useEffect(() => {
+    if (editMetadata.resolvedFor.length === 0) return;
+    const resolved = editMetadata.data?.metadata;
+    if (!resolved || editTokensEdited) return;
+    setEditDraft((draft) =>
+      draft === null
+        ? draft
+        : {
+            ...draft,
+            contextWindow: tokenInputValue(resolved.contextWindow),
+            maxOutputTokens: tokenInputValue(resolved.maxOutputTokens),
+          },
+    );
+  }, [editMetadata.data, editMetadata.resolvedFor, editTokensEdited]);
+
+  /** 添加表单的回填提示；没在查也没有结论时返回 null，不渲染空行。 */
+  const addMetadataNotice = (() => {
+    if (!adding || !wantsTokens) return null;
+    const target = modelName.trim();
+    if (target.length === 0) return null;
+    // 防抖还没落地、或请求在途：说「正在拉取」，绝不沿用上一个 id 的结论。
+    if (addMetadata.resolvedFor !== target || addMetadata.isFetching) {
+      return { tone: "muted" as const, text: t.connectionsMetadataFetching };
+    }
+    const resolved = addMetadata.data?.metadata;
+    return resolved ? metadataHint(resolved.source, t) : null;
+  })();
+  /** 编辑表单的回填提示；id 没改过就不查也不提示——那时定义里已存的值就是权威。 */
+  const editMetadataNotice = (() => {
+    if (!wantsTokens || editDraftId.length === 0 || editDraftId === editingId) return null;
+    if (editMetadata.resolvedFor !== editDraftId || editMetadata.isFetching) {
+      return { tone: "muted" as const, text: t.connectionsMetadataFetching };
+    }
+    const resolved = editMetadata.data?.metadata;
+    return resolved ? metadataHint(resolved.source, t) : null;
+  })();
+
+  // 两个长度框里有没有超出值域的值。有就拦下提交并说明原因，而不是发一个必然被服务端拒掉的定义。
+  const addTokensInvalid =
+    wantsTokens && (tokenInputOutOfRange(contextWindow) || tokenInputOutOfRange(maxOutputTokens));
+  const editTokensInvalid =
+    wantsTokens &&
+    editDraft !== null &&
+    (tokenInputOutOfRange(editDraft.contextWindow) ||
+      tokenInputOutOfRange(editDraft.maxOutputTokens));
+  const tokensRangeText = interpolateMessage(t.connectionsTokenRangeInvalid, {
+    max: CONNECTION_MODEL_TOKEN_MAX,
+  });
 
   const defaults = useQuery({
     queryKey: ["model-defaults"],
@@ -167,6 +431,10 @@ export function PersonalConnectionModels({
       setAdding(false);
       setModelName("");
       setDisplayName("");
+      setContextWindow("");
+      setMaxOutputTokens("");
+      setTokensEdited(false);
+      setEditTokensEdited(false);
       setEditingId(null);
       setEditDraft(null);
       setError(null);
@@ -269,6 +537,13 @@ export function PersonalConnectionModels({
         modelName: id,
         name: displayName,
         ...(inherits ? {} : { transport }),
+        // 非文本类别不带长度：schema 会忽略，但带上会让「未声明」和「声明为默认值」在往返里混淆。
+        ...(wantsTokens
+          ? {
+              contextWindow: parseTokenInput(contextWindow),
+              maxOutputTokens: parseTokenInput(maxOutputTokens),
+            }
+          : {}),
       }),
     });
   };
@@ -278,10 +553,13 @@ export function PersonalConnectionModels({
     setError(null);
     setAdding(false);
     setEditingId(model.modelName);
+    setEditTokensEdited(false);
     setEditDraft({
       modelName: model.modelName,
       name: model.name === model.modelName ? "" : model.name,
       transport: model.transport ?? protocols[0] ?? card.transport,
+      contextWindow: tokenInputValue(model.contextWindow),
+      maxOutputTokens: tokenInputValue(model.maxOutputTokens),
     });
   };
 
@@ -314,6 +592,8 @@ export function PersonalConnectionModels({
             modelName: id,
             name: editDraft.name.trim() || id,
             ...(inherits ? {} : { transport: editDraft.transport }),
+            contextWindow: parseTokenInput(editDraft.contextWindow),
+            maxOutputTokens: parseTokenInput(editDraft.maxOutputTokens),
           }
         : model,
     );
@@ -388,9 +668,11 @@ export function PersonalConnectionModels({
                         <input
                           className="input w-full font-mono text-12"
                           value={draft.modelName}
-                          onChange={(event) =>
-                            setEditDraft({ ...draft, modelName: event.target.value })
-                          }
+                          onChange={(event) => {
+                            // 换 id 等于换模型：已填的长度不再是这个模型的值，复位让查询重新回填。
+                            setEditTokensEdited(false);
+                            setEditDraft({ ...draft, modelName: event.target.value });
+                          }}
                         />
                       </label>
                       <label className="min-w-36 flex-1 space-y-1">
@@ -403,6 +685,22 @@ export function PersonalConnectionModels({
                           onChange={(event) => setEditDraft({ ...draft, name: event.target.value })}
                         />
                       </label>
+                      {wantsTokens && (
+                        <TokenLengthFields
+                          contextWindow={draft.contextWindow}
+                          maxOutputTokens={draft.maxOutputTokens}
+                          onContextWindowChange={(value) => {
+                            setEditTokensEdited(true);
+                            setEditDraft({ ...draft, contextWindow: value });
+                          }}
+                          onMaxOutputTokensChange={(value) => {
+                            setEditTokensEdited(true);
+                            setEditDraft({ ...draft, maxOutputTokens: value });
+                          }}
+                          disabled={save.isPending}
+                          t={t}
+                        />
+                      )}
                       {!inherits && (
                         <label className="space-y-1">
                           <span className="text-12 text-fg-muted">{t.connectionsProtocol}</span>
@@ -425,7 +723,9 @@ export function PersonalConnectionModels({
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm px-2.5"
-                          disabled={save.isPending || id.length === 0 || duplicate}
+                          disabled={
+                            save.isPending || id.length === 0 || duplicate || editTokensInvalid
+                          }
                           onClick={() => saveEdit(model)}
                         >
                           <Check size={12} aria-hidden="true" />
@@ -441,11 +741,19 @@ export function PersonalConnectionModels({
                         </button>
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 text-12">
+                    <div className="flex flex-wrap items-center gap-2 text-12">
+                      {editMetadataNotice && (
+                        <span className={METADATA_TONE_CLASS[editMetadataNotice.tone]}>
+                          {editMetadataNotice.text}
+                        </span>
+                      )}
                       {duplicate && (
                         <span className="text-status-danger-fg">
                           {t.connectionsModelAlreadyAdded}
                         </span>
+                      )}
+                      {editTokensInvalid && (
+                        <span className="text-status-danger-fg">{tokensRangeText}</span>
                       )}
                       {isDefault ? (
                         <span className="chip border border-accent bg-accent-soft text-accent-fg">
@@ -478,6 +786,11 @@ export function PersonalConnectionModels({
                 model.modelName,
               );
               const test = tests[model.modelName];
+              // 长度摘要：只有声明过长度的行才有内容，没声明的行不渲染这一段。
+              const tokenSummary = modelTokenSummary(model, {
+                context: t.connectionsTokenContextShort,
+                output: t.connectionsTokenOutputShort,
+              });
               return (
                 <li key={model.modelName} className="connection-personal-row bg-panel px-4 py-3">
                   <div className="flex min-w-0 flex-wrap items-center gap-3">
@@ -490,6 +803,10 @@ export function PersonalConnectionModels({
                         <ModelVisionBadge support={card.visionByModel[model.modelName]} />
                       )}
                     </span>
+                    {/* 长度摘要紧贴 id 之后、动作之前：它是这一行的属性，不是可点的动作。 */}
+                    {tokenSummary !== "" && (
+                      <span className="shrink-0 text-11 text-fg-muted">{tokenSummary}</span>
+                    )}
                     <span className="connection-model-tools flex shrink-0 items-center gap-1">
                       <button
                         type="button"
@@ -581,7 +898,7 @@ export function PersonalConnectionModels({
         )
       )}
 
-      {/* 新增表单由标题右侧的按钮展开：两个字段加动作排在一行，新增模型是一步完成的动作。 */}
+      {/* 新增表单由标题右侧的按钮展开：字段加动作排在一行，新增模型是一步完成的动作。 */}
       {adding && (
         <div className="rounded-xl border border-line bg-panel p-2.5">
           <div className="flex flex-wrap items-end gap-2">
@@ -590,7 +907,13 @@ export function PersonalConnectionModels({
               <input
                 className="input w-full font-mono text-12"
                 value={modelName}
-                onChange={(event) => setModelName(event.target.value)}
+                onChange={(event) => {
+                  // 换 id 等于换模型：旧的自动值不再是它的，清空并复位，等防抖查询回填。
+                  setModelName(event.target.value);
+                  setTokensEdited(false);
+                  setContextWindow("");
+                  setMaxOutputTokens("");
+                }}
               />
             </label>
             <label className="min-w-36 flex-1 space-y-1">
@@ -601,6 +924,22 @@ export function PersonalConnectionModels({
                 onChange={(event) => setDisplayName(event.target.value)}
               />
             </label>
+            {wantsTokens && (
+              <TokenLengthFields
+                contextWindow={contextWindow}
+                maxOutputTokens={maxOutputTokens}
+                onContextWindowChange={(value) => {
+                  setTokensEdited(true);
+                  setContextWindow(value);
+                }}
+                onMaxOutputTokensChange={(value) => {
+                  setTokensEdited(true);
+                  setMaxOutputTokens(value);
+                }}
+                disabled={save.isPending}
+                t={t}
+              />
+            )}
             {!inherits && (
               <label className="space-y-1">
                 <span className="text-12 text-fg-muted">{t.connectionsProtocol}</span>
@@ -620,7 +959,7 @@ export function PersonalConnectionModels({
             <button
               type="button"
               className="btn btn-secondary btn-sm shrink-0 px-2.5"
-              disabled={save.isPending || modelName.trim().length === 0}
+              disabled={save.isPending || modelName.trim().length === 0 || addTokensInvalid}
               onClick={addModel}
             >
               <Plus size={12} aria-hidden="true" />
@@ -633,6 +972,9 @@ export function PersonalConnectionModels({
                 setAdding(false);
                 setModelName("");
                 setDisplayName("");
+                setContextWindow("");
+                setMaxOutputTokens("");
+                setTokensEdited(false);
                 setError(null);
               }}
             >
@@ -640,6 +982,14 @@ export function PersonalConnectionModels({
             </button>
           </div>
           <p className="mt-2 text-12 text-fg-subtle">{t.connectionsAddModelHint}</p>
+          {addTokensInvalid && (
+            <p className="mt-1 text-12 text-status-danger-fg">{tokensRangeText}</p>
+          )}
+          {addMetadataNotice && (
+            <p className={`mt-1 text-12 ${METADATA_TONE_CLASS[addMetadataNotice.tone]}`}>
+              {addMetadataNotice.text}
+            </p>
+          )}
         </div>
       )}
 

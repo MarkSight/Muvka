@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildModelOptions,
+  catalogRowsToProviders,
   modelSelectionForProviderChange,
   pickerValueToStoredTextModel,
   resolveSelectedProviderId,
@@ -96,5 +97,41 @@ describe("ModelPicker state helpers", () => {
       providerId: "",
       modelName: "deepseek-v4-flash",
     });
+  });
+
+  it("groups catalog rows into level-1 providers keeping the catalog order", () => {
+    const providers = catalogRowsToProviders([
+      {
+        providerId: "qwen-studio",
+        providerName: "Config A · RTX 6000D Studio",
+        kind: "text",
+        name: "Qwen3.8-27B-FP8",
+        modelName: "Qwen3.8-27B-FP8",
+      },
+      {
+        providerId: "openrouter",
+        providerName: "OpenRouter",
+        kind: "text",
+        name: "openrouter/auto",
+        modelName: "openrouter/auto",
+      },
+      {
+        providerId: "openrouter",
+        providerName: "OpenRouter",
+        kind: "text",
+        name: "deepseek/deepseek-v4",
+        modelName: "deepseek/deepseek-v4",
+      },
+    ]);
+
+    expect(providers.map((provider) => provider.id)).toEqual(["qwen-studio", "openrouter"]);
+    expect(providers[1]?.models).toEqual([
+      { kind: "text", name: "openrouter/auto", modelName: "openrouter/auto" },
+      { kind: "text", name: "deepseek/deepseek-v4", modelName: "deepseek/deepseek-v4" },
+    ]);
+  });
+
+  it("returns an empty level-1 list for empty catalog rows", () => {
+    expect(catalogRowsToProviders([])).toEqual([]);
   });
 });

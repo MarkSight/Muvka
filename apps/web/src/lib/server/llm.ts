@@ -9,8 +9,9 @@
  *   `abortSignal` 由调用方给，策略超时与调用方取消都接到它上面，没给的调用只能等策略超时。
  * 计费：只有带项目时才走 `withCreditCharge` 预留；模型与凭证在调用开始时解析一次，预留、审计与
  *   结算共用同一份快照，异步改配置不会把费用记到另一个 provider 上。
- * 不变量：模型选择只有全局一层，不得再引入项目级或会话级隐藏层；
- *   见 `docs/fixlog/20260622-模型解析折叠为单一全局默认.md`。
+ * 不变量：禁止隐藏层——每一层默认都必须是用户可见、可主动改写、可清除的显式选择（项目覆盖在
+ *   智能体面板回显，个人默认在设置页回显）；覆盖行指向的连接失效时硬失败，不静默回退。
+ *   见 docs/fixlog/2026-10-07-项目级模型覆盖.md 与 docs/fixlog/20260622-模型解析折叠为单一全局默认.md。
  */
 import {
   type AgentProviderOptions,
@@ -45,6 +46,7 @@ import {
 } from "./modelRef";
 import { providerPolicyFetch } from "./outboundPolicy";
 import { ownerDefaultModelSource, ownerDefaultUnavailable } from "./personalModels";
+import { projectModelOverrideRef } from "./projectModelOverride";
 import {
   type ProviderConfigTier,
   enabledProviderConfigsForOwner,
@@ -249,17 +251,42 @@ export function resolveTextLlmForOwner(
 }
 
 /**
- * 首选文本模型：模型选择只有一个全局真源，顺序是全局默认绑定（设置 → 模型服务）→ 第一个已启用的
- * provider。
+ * 一个文本模型 ref 对项目 owner 当前是否可解析（连接已启用且能命中该 ref）。
  *
- * 原来的项目级 `projects.defaultTextModel` 层已删除：它会静默压过全局默认，导致换了全局文本模型
- * 不生效、对话还会中途换 provider。会话级的临时覆盖只存在于 agent 对话选择器里，作为逐轮的显式
- * 模型传入，从不持久化成项目默认。
+ * 入队路由的提交前预检用：解析不出的 ref 入队后只会以 `connection_unavailable` 秒失败，
+ * 与其让任务中心堆一排必死任务，不如在提交时就 409 给出可行动的错误。
+ * 只做静态解析（连接启用状态 + 定义/模型名能对上），不发探测请求；真正的请求期失败仍归 worker。
+ */
+export function textModelRefAvailable(
+  db: MarkArtLandDb,
+  projectId: string,
+  modelRef: string,
+): boolean {
+  const ownerId = resolveOwnerIdForProject(db, projectId);
+  const configs = enabledProviderConfigsForOwner(db, ownerId).map((entry) => ({
+    ...hydrateProviderConfig(entry.config),
+    lastTestAt: null,
+    lastTestOk: null,
+  }));
+  return (
+    resolveTextModelCandidate(configs, visibleProviderDefinitions(db, ownerId), modelRef) !== null
+  );
+}
+
+/**
+ * 首选文本模型：项目显式覆盖（智能体面板选择，`projectModelOverride`）→ 全局默认绑定
+ * （设置 → 模型服务）→ 第一个已启用的 provider。
  *
- * `projectId` 用来解析凭证层（个人连接 → 系统回退），模型选择本身仍是全局的、不归属任何用户，
- * 见 docs/designs/2026-08-20-用户绑定LLM连接隔离.md。
+ * 原来的项目级 `projects.defaultTextModel` 层已删除：它是设置页暗中遗留的隐藏层，会静默压过
+ * 全局默认，导致换了全局文本模型不生效、对话还会中途换 provider。现在的项目覆盖是显式的：
+ * 由用户在项目面板里主动选择、面板实时回显、可一键清除（2026-10-07 用户决策「任务跟随面板
+ * 选择」）。会话级的逐轮覆盖仍只存在于 agent 对话选择器里，从不持久化成项目默认。
+ *
+ * `projectId` 用于定位项目覆盖行与解析凭证层（个人连接 → 系统回退）。
  */
 export function defaultTextModelName(db: MarkArtLandDb, projectId: string): string | undefined {
+  const override = projectModelOverrideRef(db, projectId, "text");
+  if (override) return override;
   return defaultTextModelNameForOwner(db, resolveOwnerIdForProject(db, projectId));
 }
 
@@ -274,7 +301,8 @@ export function defaultTextModelNameForOwner(
   ownerId: string | null,
 ): string | undefined {
   // 用户显式默认优先，且原样返回：它的连接没了就必须以 connection_unavailable 失败，
-  // 而不是悄悄消耗付费的官方源（D-004）。
+  // 而不是悄悄消耗付费的官方源（D-004）。项目显式覆盖在 {@link defaultTextModelName} 里、
+  // 调到这里之前就已短路返回。
   const explicit = ownerDefaultModelSource(db, ownerId, "text");
   if (explicit) return explicit.ref;
   const configs = enabledProviderConfigsForOwner(db, ownerId).map((entry) => ({

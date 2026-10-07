@@ -2,9 +2,9 @@
  * 两级模型选择器（`ModelPicker`）的纯状态与编解码：已保存的模型引用怎么读进选择器、选择器怎么
  * 写回存储值、切 provider 时默认选哪个模型、第二级要列哪些候选。
  *
- * 数据通道：`/api/providers`、`/api/providers/:id/models`、`/api/comfy-files` → `ModelPicker`
- * 组件 → 这些函数 → 组件回传的 `{ providerId, modelName }` → 表单保存的引用字符串。
- * 边界：不请求、不缓存，也不决定服务端怎么解析一个引用；这里只算选择器自己的状态。
+ * 数据通道：`/api/providers`、`/api/providers/:id/models`、`/api/me/catalog`、`/api/comfy-files`
+ * → `ModelPicker` 组件 → 这些函数 → 组件回传的 `{ providerId, modelName }` → 表单保存的引用字符串。
+ * 边界：不发请求、不缓存，也不决定服务端怎么解析一个引用；这里只算选择器自己的状态。
  * 不变量：
  *   1. 存储形态是 `providerId::modelName`，分隔符与 `lib/server/modelRef.ts` 同一口径，改一处要
  *      同步另一处；只存模型名的遗留值读进来时 `providerId` 为空串，由服务端的解析链兜底；
@@ -66,6 +66,35 @@ export function storedTextModelToPickerValue(value: string | null | undefined): 
     providerId: value.slice(0, index),
     modelName: value.slice(index + MODEL_REF_SEPARATOR.length),
   };
+}
+
+/** `/api/me/catalog` 返回的一行模型（只挑选择器要用的字段）。 */
+export interface PickerCatalogRow {
+  providerId: string;
+  providerName: string;
+  kind: string;
+  name: string;
+  modelName: string;
+}
+
+/**
+ * 把 `/api/me/catalog` 的扁平模型行按 provider 分组成第一级列表。
+ *
+ * 目录本身就是「当前用户生效的启用连接 × 各自可选模型」（个人行压系统行，发现失败回退静态声明
+ * 都在服务端算好），所以分组结果可以直接当第一级用，不需要再看配置行的 enabled。分组保持目录
+ * 返回顺序（服务端按启用配置顺序产出），不在客户端重排。
+ */
+export function catalogRowsToProviders(rows: readonly PickerCatalogRow[]): PickerProvider[] {
+  const byProvider = new Map<string, PickerProvider>();
+  for (const row of rows) {
+    let provider = byProvider.get(row.providerId);
+    if (!provider) {
+      provider = { id: row.providerId, name: row.providerName, models: [] };
+      byProvider.set(row.providerId, provider);
+    }
+    provider.models.push({ kind: row.kind, name: row.name, modelName: row.modelName });
+  }
+  return [...byProvider.values()];
 }
 
 /**

@@ -822,13 +822,13 @@ describe("draftFamilyOptions / selectedDraftFamily (20260926 模型栏只显示�
   it("groups every profile of a family into ONE row, in catalog order", () => {
     const catalog = localCatalogFixture();
     const imageRows = draftFamilyOptions(IMAGE_RECIPE, catalog);
-    expect(imageRows.map((family) => family.id)).toEqual([
-      "comfyui-image-local",
-      "qwen-image-studio",
-    ]);
+    // 20261006: the Config A t2i profile is legacy (its H3 nodes left the
+    // gateway's image backend) — Qwen-Image studio is the only image family,
+    // bundling the t2i and ref1 workflows into one row.
+    expect(imageRows.map((family) => family.id)).toEqual(["qwen-image-studio"]);
     // Each family row reads as a name, never a raw profile id.
-    expect(imageRows[0]?.label).toBe("ComfyUI 图像");
-    expect(imageRows[1]?.label).toBe("Qwen-Image 2.1");
+    expect(imageRows[0]?.label).toBe("Qwen-Image 2.1");
+    expect(imageRows[0]?.options.length).toBeGreaterThan(1);
 
     const videoRows = draftFamilyOptions(makeVideoRecipe(), catalog);
     expect(videoRows.map((family) => family.id)).toEqual(["minimax-h3-local"]);
@@ -844,33 +844,41 @@ describe("draftFamilyOptions / selectedDraftFamily (20260926 模型栏只显示�
     expect(h3).toBeDefined();
     // The family row carries every profile, so the shell can re-pin the one
     // serving the draft's current mode.
-    expect(h3?.options.map((option) => option.modelName)).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("comfyui-minimax-h3-configa-t2v"),
-        expect.stringContaining("comfyui-minimax-h3-configa-i2v"),
-        expect.stringContaining("comfyui-minimax-h3-configa-ref2va"),
-      ]),
-    );
+    // 20261006: the three Config A video profiles are legacy (their H3 custom node
+    // left the gateway), so the row now carries the four studio workflows — in
+    // registry order, i.e. t2v → i2v → fl2v → lipsync.
+    expect(h3?.options.map((option) => option.modelName)).toEqual([
+      expect.stringContaining("comfyui-minimax-h3-studio-t2v"),
+      expect.stringContaining("comfyui-minimax-h3-studio-i2v"),
+      expect.stringContaining("comfyui-minimax-h3-studio-fl2v"),
+      expect.stringContaining("comfyui-minimax-h3-studio-lipsync"),
+    ]);
   });
 
   it("filters families by the draft's modality", () => {
     const catalog = localCatalogFixture();
     const imageIds = draftFamilyOptions(IMAGE_RECIPE, catalog).map((family) => family.id);
     const videoIds = draftFamilyOptions(makeVideoRecipe(), catalog).map((family) => family.id);
-    expect(imageIds).toEqual(["comfyui-image-local", "qwen-image-studio"]);
+    expect(imageIds).toEqual(["qwen-image-studio"]);
     expect(videoIds).toEqual(["minimax-h3-local"]);
   });
 
   it("resolves the trigger family from the pinned profile, else the mode, else the first", () => {
     const catalog = localCatalogFixture();
     const families = draftFamilyOptions(makeVideoRecipe(), catalog);
-    // Pinned profile wins.
+    // Pinned profile wins. Pin the fixture's real modelName (it carries the
+    // content-addressed workflow id), so this exercises the exact-match branch
+    // rather than the mode fallback. 20261006: the Config A video profiles left
+    // the catalog — studio i2v is the first-frame workflow now.
+    const i2v = localCatalogFixture().find((entry) =>
+      entry.capability.modelName.startsWith("comfyui-minimax-h3-studio-i2v"),
+    );
     const pinned = makeVideoRecipe((recipe) => ({
       ...recipe,
       selection: {
         policy: "pinned",
         providerId: "comfyui",
-        modelName: "comfyui-minimax-h3-configa-ref2va",
+        modelName: i2v!.capability.modelName,
       },
     }));
     expect(selectedDraftFamily(pinned, catalog, families)?.id).toBe("minimax-h3-local");

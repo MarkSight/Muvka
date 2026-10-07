@@ -21,9 +21,12 @@ const { createCreationThread, softDeleteCreationThread } = await import(
 const { createGenerationRequest } = await import(
   "@/lib/server/dataObjects/generationRequestCommands"
 );
-const { COMFYUI_LOCAL_GENERATION_PROFILES, COMFYUI_LOCAL_WORKFLOW_IDS } = await import(
-  "@markartland/providers"
+// 夹具用完整注册表（与生产提交路由同一份）：configA 文生图退役后，这里模拟的
+// 仍是它退役前冻结的旧请求。
+const { CREATION_GENERATION_PROFILE_REGISTRY } = await import(
+  "@/lib/server/creationGenerationRegistry"
 );
+const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@markartland/providers");
 const { eq } = await import("drizzle-orm");
 
 runMigrations(db);
@@ -68,7 +71,7 @@ function record(userId: string, threadId: string, prompt: string, state?: string
       selection: { policy: "auto" },
       output: { image: { count: 1, aspect: "9:16", resolution: "2K", format: "png" } },
     },
-    capabilityProfiles: COMFYUI_LOCAL_GENERATION_PROFILES,
+    capabilityProfiles: CREATION_GENERATION_PROFILE_REGISTRY,
     availability: [{ providerId: "comfyui", state: "connected" }],
   });
   if (!outcome.ok) throw new Error(`record setup failed: ${JSON.stringify(outcome)}`);

@@ -104,9 +104,9 @@ export function invalidateTaskSubmissionQueries(
 /**
  * 把提交错误的原始 message 映射成当前语言的提示。
  *
- * 先按稳定 code 匹配（连续性问题、模型未配置、输入非法，以及派生路由的 `source_not_found` /
- * `idempotency_conflict` / `capability_conflict` / `workflow_missing`、技能路由的
- * `skill_route_conflict` 等 owner 失败码），再认网络
+ * 先按稳定 code 匹配（连续性问题、模型未配置、模型连接不可用、输入非法，以及派生路由的
+ * `source_not_found` / `idempotency_conflict` / `capability_conflict` / `workflow_missing`、
+ * 技能路由的 `skill_route_conflict` 等 owner 失败码），再认网络
  * 类错误文案，都不中就把服务端原文显示出来；原文也为空时用 `operationFailed` 兜底。
  */
 export function taskSubmissionErrorMessage(error: unknown, t: Dict): string {
@@ -115,6 +115,7 @@ export function taskSubmissionErrorMessage(error: unknown, t: Dict): string {
   const diagnosticCode = findDiagnosticCode(message);
   const diagnostic = diagnosticCode ? knownDiagnosticCodeText(diagnosticCode, t) : null;
   if (diagnostic) return diagnostic;
+  if (message.includes("model_connection_unavailable")) return t.errModelConnectionUnavailable;
   if (message.includes("invalid_input")) return t.errInvalidInput;
   // 派生（variant/extend/regenerate）与模板派生路由的 owner 失败码；码表见对应 route 的错误注释。
   if (message.includes("source_not_found")) return t.errSourceNotFound;

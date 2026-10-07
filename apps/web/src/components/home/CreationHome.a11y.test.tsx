@@ -212,6 +212,15 @@ describe("CreationHome a11y: state and live regions (D-010)", () => {
 });
 
 describe("CreationHome a11y: creationHome.css contracts (D-010/D-011)", () => {
+  it("keeps the whole toolbar on one row: chips never wrap, overflow scrolls inside the chip strip", () => {
+    const toolbarRule = cssSource.match(/\.generation-composer-spec\s*{([^}]*)}/s)?.[1] ?? "";
+    const chipsRule = cssSource.match(/\.generation-composer-chips\s*{([^}]*)}/s)?.[1] ?? "";
+    expect(toolbarRule).toContain("flex-wrap: nowrap");
+    expect(chipsRule).toContain("flex-wrap: nowrap");
+    // 窄视口兜底：chip 行自身横向滚动，高级选项与提交按钮仍钉在行尾。
+    expect(chipsRule).toContain("overflow-x: auto");
+  });
+
   it("declares 44px touch targets for the new controls", () => {
     const count = (cssSource.match(/min-height: 44px/g) ?? []).length;
     expect(count).toBeGreaterThanOrEqual(12);
@@ -227,11 +236,12 @@ describe("CreationHome a11y: creationHome.css contracts (D-010/D-011)", () => {
     expect(cssSource).toContain("@media (prefers-reduced-motion: reduce)");
   });
 
-  it("contains the horizontal overflow without page-level sideways scrolling", () => {
-    // shell 裁掉溢出；选择器托盘在自己的网格里横向滚动。
+  it("keeps a fixed-width canvas with page-level horizontal scrolling", () => {
+    // 整页桌面画布窄于视口时允许文档横向滚动；内部组件仍由各自的滚动区管理溢出。
+    expect(cssSource).toMatch(/\.creation-shell\s*{[^}]*min-width: 1440px;/s);
     expect(cssSource).toMatch(/\.creation-shell\s*{[^}]*overflow: hidden;/s);
     expect(cssSource).toMatch(/\.asset-picker-grid\s*{[^}]*overflow-x: auto;/s);
-    expect(cssSource).toMatch(/min-width: 0/);
+    expect(cssSource).toMatch(/\.creation-center\s*{[^}]*min-width: 0;/s);
   });
 
   it("keeps the visible keyboard focus rule on the theme accent token", () => {

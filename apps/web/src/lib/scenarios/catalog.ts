@@ -31,6 +31,13 @@ export interface StageCapability {
   defaultPanel: boolean;
   /** 可选：用 `/overview` 的哪个计数判断这个阶段「已开始」。 */
   countKey?: OverviewCountKey;
+  /**
+   * 可选：管理员专属阶段。置真后导航只对系统管理员渲染，普通用户（含管理员的用户预览态）看不到入口。
+   *
+   * 只控制「可见性」，不是访问控制——页面本身仍可直达，读写权限由各自接口判定（如「技能」页的写操作
+   * 要求系统管理员，见 `app/p/[projectId]/skills/page.tsx` 的 D-024）。
+   */
+  adminOnly?: boolean;
 }
 
 /**
@@ -73,9 +80,26 @@ export const STAGE_CAPABILITIES: StageCapability[] = [
     countKey: "canvases",
   },
   { id: "tasks", labelKey: "tasks", icon: "list-checks", defaultPanel: false, countKey: "tasks" },
-  { id: "skills", labelKey: "skills", icon: "sparkles", defaultPanel: false },
+  // 技能是系统级能力目录的管理页（不按项目隔离），普通用户不该在导航里看到入口。
+  {
+    id: "skills",
+    labelKey: "skills",
+    icon: "sparkles",
+    defaultPanel: false,
+    adminOnly: true,
+  },
   { id: "assets", labelKey: "assets", icon: "boxes", defaultPanel: false, countKey: "assets" },
 ];
+
+/**
+ * 一个阶段对当前身份是否可见：目录里标了 `adminOnly` 的阶段只对系统管理员渲染。
+ *
+ * 未知 id（插件阶段没登记、场景配置引用了已下线的能力）按可见处理，避免因目录缺项把正常入口藏掉。
+ * 纯函数，不引场景与 React，导航与服务端都能用。
+ */
+export function isStageVisibleTo(stageId: string, isAdmin: boolean): boolean {
+  return isAdmin || !findStageCapability(stageId)?.adminOnly;
+}
 
 /** 查一个阶段 id 的能力定义；内置优先，找不到才看插件表，都没有返回 undefined。 */
 export function findStageCapability(id: string): StageCapability | undefined {

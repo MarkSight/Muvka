@@ -48,7 +48,8 @@ function fixture(providerId: "comfyui" | "hailuo-minimax", baseUrl: string, vide
   if (providerId === "comfyui") {
     db.insert(comfyApiFiles)
       .values({
-        id: COMFYUI_LOCAL_WORKFLOW_IDS.h3ConfigAT2v,
+        // 20261006：auto 视频配方解析到 studio t2v（configA 已转 legacy），夹具钉同一行。
+        id: COMFYUI_LOCAL_WORKFLOW_IDS.studioVideoT2v,
         name: "local-fixture",
         kind: "video",
         status: "ready",

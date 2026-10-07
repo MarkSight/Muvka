@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { ModelKind } from "../enums.js";
-import { ProviderDefSchema, TransportKind } from "../provider.js";
+import { ProviderDefSchema, TEXT_GENERATION_TOKEN_LIMIT, TransportKind } from "../provider.js";
 import {
   CONNECTION_KINDS,
   CONNECTION_MAX_MODELS,
+  CONNECTION_MODEL_TOKEN_MAX,
   CONNECTION_NAME_MAX_LENGTH,
   CONNECTION_TRANSPORTS_BY_KIND,
   CreatePersonalProviderBodySchema,
@@ -391,6 +392,73 @@ describe("buildPersonalProviderDefinition", () => {
       "personal_x",
     );
     expect(def.id.startsWith("personal_")).toBe(true);
+  });
+
+  /**
+   * 设置页输入模型名后会自动拉取上下文长度与输出长度，用户确认的值必须真的落到定义里：
+   * 漏掉透传就会静默落回 `TextModelDefSchema` 的 256k 默认值，用户填的数字白填。
+   */
+  it("carries the declared text limits into the definition", () => {
+    const input = PersonalProviderDefinitionInputSchema.parse({
+      name: "My text service",
+      capabilities: ["text"],
+      transport: "openai_compatible",
+      models: [
+        { kind: "text", modelName: "qwen3-27b", contextWindow: 262144, maxOutputTokens: 32768 },
+      ],
+    });
+    const def = buildPersonalProviderDefinition(input, "personal_limits");
+    expect(def.models[0]).toMatchObject({
+      kind: "text",
+      modelName: "qwen3-27b",
+      contextWindow: 262144,
+      maxOutputTokens: 32768,
+    });
+  });
+
+  it("falls back to the shared 256k default when no limits were declared", () => {
+    const def = buildPersonalProviderDefinition(
+      PersonalProviderDefinitionInputSchema.parse({
+        ...textOnly,
+        models: [{ kind: "text", modelName: "no-limits" }],
+      }),
+      "personal_default",
+    );
+    expect(def.models[0]).toMatchObject({
+      contextWindow: TEXT_GENERATION_TOKEN_LIMIT,
+      maxOutputTokens: TEXT_GENERATION_TOKEN_LIMIT,
+    });
+  });
+
+  it("rejects limits outside the accepted value range", () => {
+    const withLimit = (contextWindow: number) => ({
+      ...textOnly,
+      models: [{ kind: "text", modelName: "m", contextWindow }],
+    });
+    expect(PersonalProviderDefinitionInputSchema.safeParse(withLimit(0)).success).toBe(false);
+    expect(PersonalProviderDefinitionInputSchema.safeParse(withLimit(-1)).success).toBe(false);
+    expect(PersonalProviderDefinitionInputSchema.safeParse(withLimit(1.5)).success).toBe(false);
+    expect(
+      PersonalProviderDefinitionInputSchema.safeParse(withLimit(CONNECTION_MODEL_TOKEN_MAX + 1))
+        .success,
+    ).toBe(false);
+    expect(
+      PersonalProviderDefinitionInputSchema.safeParse(withLimit(CONNECTION_MODEL_TOKEN_MAX))
+        .success,
+    ).toBe(true);
+  });
+
+  it("drops limits submitted for non-text models instead of leaking them into the definition", () => {
+    const def = buildPersonalProviderDefinition(
+      PersonalProviderDefinitionInputSchema.parse({
+        name: "My image service",
+        capabilities: ["image"],
+        transport: "openai_image",
+        models: [{ kind: "image", modelName: "img", contextWindow: 4096 }],
+      }),
+      "personal_img",
+    );
+    expect(Object.keys(def.models[0]!)).not.toContain("contextWindow");
   });
 });
 

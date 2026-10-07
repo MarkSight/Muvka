@@ -32,6 +32,11 @@ const mocks = vi.hoisted(() => ({
   defaultsState: {
     data: undefined as unknown,
   },
+  // 模型长度元数据查询（["connection-model-metadata", …]）同样单独一份状态：它的返回是
+  // `{ metadata }`，与连接列表形状不同，混用会让回填断言看不出到底是哪条链路生效。
+  metadataState: {
+    data: undefined as unknown,
+  },
   mutationState: {
     isPending: false,
     isError: false,
@@ -52,6 +57,18 @@ vi.mock("@tanstack/react-query", () => ({
     if (options.queryKey?.[0] === "model-defaults") {
       return {
         data: mocks.defaultsState.data,
+        isLoading: false,
+        isError: false,
+        refetch: vi.fn(),
+      };
+    }
+    // 模型长度元数据查询：仍执行 queryFn（这样能观察到组件发出的那一次 `?metadata=` 请求），
+    // 但数据取独立状态，回填断言因此只可能来自这条链路。
+    if (options.queryKey?.[0] === "connection-model-metadata") {
+      void Promise.resolve(options.queryFn?.()).catch(() => undefined);
+      return {
+        data: mocks.metadataState.data,
+        isFetching: false,
         isLoading: false,
         isError: false,
         refetch: vi.fn(),
@@ -190,6 +207,7 @@ beforeEach(() => {
   mocks.queryState.isLoading = false;
   mocks.queryState.isError = false;
   mocks.defaultsState.data = undefined;
+  mocks.metadataState.data = undefined;
   mocks.mutationState.isPending = false;
   mocks.mutationState.isError = false;
   mocks.mutationState.data = undefined;
@@ -1868,6 +1886,189 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
         );
       });
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  /**
+   * 输入模型标识后自动拉取上下文长度与输出长度：这是「添加模型」表单的核心承诺，
+   * 所以在这里钉住整条链路——发请求、回填、标注来源、随保存写进定义。
+   */
+  describe("text model limits are pulled from the endpoint", () => {
+    /** 打开连接管理面板并展开添加表单。 */
+    const openAddForm = (fixture: ReturnType<typeof personalFixture>) => {
+      mocks.api.mockImplementation((path: string) =>
+        typeof path === "string" && path.includes("metadata=")
+          ? Promise.resolve({
+              metadata: { contextWindow: 262144, maxOutputTokens: 32768, source: "remote" },
+            })
+          : Promise.resolve(fixture),
+      );
+      mocks.queryState.data = fixture;
+      render(<ClassifiedConnections />);
+      fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+      fireEvent.click(screen.getByRole("button", { name: "t:connectionsAddModel" }));
+    };
+
+    it("asks the endpoint for the limits, fills them in, and saves what it pulled", async () => {
+      const fixture = personalFixture();
+      const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
+      mocks.metadataState.data = {
+        metadata: { contextWindow: 262144, maxOutputTokens: 32768, source: "remote" },
+      };
+      openAddForm(fixture);
+
+      fireEvent.change(screen.getByLabelText("t:connectionsManualModel"), {
+        target: { value: "qwen3-27b" },
+      });
+
+      // 防抖之后带着模型 id 与它要用的协议去问端点：多模态连接里文本模型靠模型级覆盖接出去，
+      // 服务端没有这个协议就不知道该去打哪个 `/models`。
+      await waitFor(() => {
+        expect(apiMock).toHaveBeenCalledWith(
+          "/api/me/providers/personal_a/models?kind=text&transport=openai_compatible&metadata=qwen3-27b",
+        );
+      });
+      // 拉到的值直接回填进两个输入框。
+      await waitFor(() => {
+        expect(
+          (screen.getByLabelText("t:connectionsContextWindow") as HTMLInputElement).value,
+        ).toBe("262144");
+      });
+      expect(
+        (screen.getByLabelText("t:connectionsMaxOutputTokens") as HTMLInputElement).value,
+      ).toBe("32768");
+      // 来源必须标出来，否则用户分不清这是端点给的事实还是推断。
+      expect(screen.getByText("t:connectionsMetadataFromEndpoint")).toBeVisible();
+
+      fireEvent.click(screen.getByRole("button", { name: "t:connectionsModelConfirmAdd" }));
+      await waitFor(() => {
+        expect(apiMock).toHaveBeenCalledWith(
+          "/api/me/providers/personal_a",
+          expect.objectContaining({ method: "PUT" }),
+        );
+      });
+      const putCall = apiMock.mock.calls.find(
+        ([path, init]) =>
+          path === "/api/me/providers/personal_a" &&
+          (init as { method?: string } | undefined)?.method === "PUT",
+      );
+      const body = (putCall?.[1] as { json: { definition: { models: unknown[] } } }).json;
+      // 回填的值随定义一起落库，而不是只停留在表单里。
+      expect(body.definition.models[1]).toEqual({
+        kind: "text",
+        modelName: "qwen3-27b",
+        name: "qwen3-27b",
+        contextWindow: 262144,
+        maxOutputTokens: 32768,
+      });
+    });
+
+    it("labels an inferred limit as a guess so the user knows to check it", async () => {
+      const fixture = personalFixture();
+      mocks.metadataState.data = {
+        metadata: { contextWindow: 65536, maxOutputTokens: 8192, source: "catalog" },
+      };
+      openAddForm(fixture);
+
+      fireEvent.change(screen.getByLabelText("t:connectionsManualModel"), {
+        target: { value: "deepseek-v4.1-flash" },
+      });
+
+      // 端点没通报时按模型名推断，值照样回填……
+      await waitFor(() => {
+        expect(
+          (screen.getByLabelText("t:connectionsContextWindow") as HTMLInputElement).value,
+        ).toBe("65536");
+      });
+      // ……但必须明确标成推断而不是事实，用户才知道要核对。
+      expect(screen.getByText("t:connectionsMetadataFromCatalog")).toBeVisible();
+    });
+
+    it("keeps a hand-edited limit instead of overwriting it with the pulled value", async () => {
+      const fixture = personalFixture();
+      mocks.metadataState.data = {
+        metadata: { contextWindow: 262144, maxOutputTokens: 32768, source: "remote" },
+      };
+      openAddForm(fixture);
+
+      fireEvent.change(screen.getByLabelText("t:connectionsManualModel"), {
+        target: { value: "qwen3-27b" },
+      });
+      await waitFor(() => {
+        expect(
+          (screen.getByLabelText("t:connectionsContextWindow") as HTMLInputElement).value,
+        ).toBe("262144");
+      });
+
+      // 用户改成自己的值之后，后台结果不得再把它冲掉。
+      fireEvent.change(screen.getByLabelText("t:connectionsContextWindow"), {
+        target: { value: "131072" },
+      });
+      // 再等一个完整的防抖周期，确认后台结果没有回头把它冲掉。
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect((screen.getByLabelText("t:connectionsContextWindow") as HTMLInputElement).value).toBe(
+        "131072",
+      );
+    });
+
+    it("refuses an out-of-range limit instead of sending a definition the server would reject", () => {
+      const fixture = personalFixture();
+      mocks.api.mockResolvedValue(fixture);
+      mocks.queryState.data = fixture;
+
+      render(<ClassifiedConnections />);
+      fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+      fireEvent.click(screen.getByRole("button", { name: "t:connectionsAddModel" }));
+      fireEvent.change(screen.getByLabelText("t:connectionsManualModel"), {
+        target: { value: "qwen3-27b" },
+      });
+      fireEvent.change(screen.getByLabelText("t:connectionsContextWindow"), {
+        target: { value: "200000000" },
+      });
+
+      // 超范围时拦下提交并说明原因，而不是发一个必然被服务端拒掉的定义——
+      // 那样界面只剩一句笼统的「添加失败」，用户看不出是哪个字段的问题。
+      expect(screen.getByRole("button", { name: "t:connectionsModelConfirmAdd" })).toBeDisabled();
+      expect(screen.getByText("t:connectionsTokenRangeInvalid")).toBeVisible();
+    });
+
+    it("hides the limit fields for non-text models, which have no context length", () => {
+      // 视频连接同样要有一条配置行，卡片才会展开出「添加模型」入口。
+      const fixture = response({
+        providers: [
+          {
+            id: "personal_video",
+            name: "我的视频服务",
+            description: "",
+            transport: "generic_async_job",
+            inputs: [],
+            endpoints: {},
+            models: [{ kind: "video", modelName: "v1", name: "V1" }],
+          },
+        ],
+        definitions: [VIDEO_DEF],
+        configs: [
+          {
+            providerId: "personal_video",
+            enabled: true,
+            setKeys: [],
+            inputValues: {},
+            lastTestOk: null,
+            enabledModels: [],
+          },
+        ],
+      });
+      mocks.api.mockResolvedValue(fixture);
+      mocks.queryState.data = fixture;
+
+      render(<ClassifiedConnections />);
+      // 切到视频分类：那里的连接没有「上下文长度」这个概念。
+      fireEvent.click(screen.getByRole("tab", { name: /t:connectionKind_video/ }));
+      fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+      fireEvent.click(screen.getByRole("button", { name: "t:connectionsAddModel" }));
+      expect(screen.getByLabelText("t:connectionsManualModel")).toBeVisible();
+      expect(screen.queryByLabelText("t:connectionsContextWindow")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("t:connectionsMaxOutputTokens")).not.toBeInTheDocument();
     });
   });
 });

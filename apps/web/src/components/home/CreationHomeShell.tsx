@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 创作首页（`/`）的外壳：四档响应式布局、两个互斥抽屉，以及会话列表与中央工作区的取数接线。
+ * 创作首页（`/`）的外壳：固定桌面画布、可横向滚动的窄视口呈现、两个互斥抽屉，以及会话列表与中央工作区的取数接线。
  *
  * UI owner：本文件是首页外壳的 owner，管布局骨架、抽屉互斥、react-query 数据与生成流订阅。
  * 中央工作区、左栏会话列表、右侧资产检查器分别归 `CreationWorkspace`、`CreationSessionRail`、
@@ -20,10 +20,9 @@
  * loading / empty / error 由各子组件显示；提交、上传、归档、流连接各有 pending 标记。没有单独的
  * 权限拒绝状态——项目权限由服务端按请求判定，无权项目在架子上显示为禁用卡片。
  *
- * 响应式：档位只有一个来源 `viewportModel`（desktop ≥1440 / laptop ≥1024 / tablet ≥768 /
- * mobile <768，断点值与 `creationHome.css` 的媒体查询逐字一致，别处不得再读 `window.innerWidth`）。
- * 左栏除 mobile 外常驻，mobile 变抽屉并在顶栏多出历史切换按钮；资产检查器各档都是覆盖式滑出。
- * 触控专有分支只有 mobile 那套抽屉 + 遮罩：打开时焦点移入面板、背景 inert、关闭后焦点回触发点。
+ * 布局：运行时恒用桌面档，视口缩窄只让 1440px 画布超出并由页面横向滚动，不重排侧栏或生成区。
+ * `initialTier` 只用于静态测试与 SSR 几何夹具；生产布局不根据 `window.innerWidth` 切档。
+ * 资产检查器仍为覆盖式滑出；测试夹具中的抽屉分支打开时，焦点移入面板、背景 inert、关闭后焦点回触发点。
  *
  * 动画：本文件不定义动画；常驻过渡与 `prefers-reduced-motion` 降级都在 `creationHome.css`。
  *
@@ -57,7 +56,7 @@ import {
 } from "@/components/generation/creationComposerModel";
 import { AccountDock } from "@/components/shell/AccountDock";
 import { AppSidebar } from "@/components/shell/AppSidebar";
-import { useSidebarCollapse, useSidebarSlot } from "@/components/shell/sidebarCollapse";
+import { useSidebarSlot } from "@/components/shell/sidebarCollapse";
 import { api } from "@/lib/api";
 import { type StreamState, getGenerationStreamClient } from "@/lib/client/creationGenerationStream";
 import {
@@ -176,7 +175,6 @@ import {
   hasRailToggle,
   resolveInspectorMode,
   resolveRailMode,
-  useViewportTier,
 } from "./viewportModel";
 
 /**
@@ -297,7 +295,7 @@ export function CreationHomeShell({
   children?: ReactNode;
   /** 右侧资产检查器插槽（`CreationAssetInspector` 的 owner，T-E06-F07-037）；缺省时下面按 D-012 组合默认检查器与资产选择器。 */
   inspector?: ReactNode;
-  /** 测量视口之前先渲染的档位（SSR / 静态测试用）；缺省 desktop。 */
+  /** 静态渲染测试用的档位夹具；真实首页始终使用固定桌面画布。 */
   initialTier?: ViewportTier;
   /**
    * 活动会话 id（SSR / 静态测试用）。与 `initialTier` 同一约定：给了就用它做内部状态的初值，
@@ -313,7 +311,7 @@ export function CreationHomeShell({
   const { t } = useI18n();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const tier = useViewportTier(initialTier);
+  const tier = initialTier ?? "desktop";
 
   const [searchQuery, setSearchQuery] = useState("");
   const [drawers, setDrawers] = useState<DrawerState>({ historyOpen: false, assetsOpen: false });
@@ -1665,14 +1663,11 @@ export function CreationHomeShell({
     />
   );
 
-  // 2026-09-12 修正：左栏保留 D-011 的常驻几何（<768 变抽屉）；资产检查器各档都是覆盖式滑出，
-  // 所以它的可见性只看抽屉状态。
+  // 固定桌面画布中左栏始终常驻并保持展开；检查器仍按抽屉状态覆盖滑出。
   const railMode = resolveRailMode(tier);
-  const railCollapse = useSidebarCollapse();
   const railVisible = railMode === "persistent" || drawers.historyOpen;
   const inspectorVisible = drawers.assetsOpen;
-  // 遮罩只在 tablet/mobile 出现：桌面上滑出的检查器不铺背景遮罩、不禁用主区域，可以边看边改；
-  // 窄档位必须挡住背景，否则抽屉会盖住操作目标。
+  // 生产档位恒为 desktop，不需要窄视口遮罩；仅 initialTier 测试夹具保留窄档抽屉行为。
   const scrimVisible =
     (tier === "tablet" || tier === "mobile") && (drawers.historyOpen || drawers.assetsOpen);
 
@@ -1732,7 +1727,7 @@ export function CreationHomeShell({
     <div
       className="creation-shell"
       data-tier={tier}
-      data-rail-collapsed={railMode === "persistent" && railCollapse.collapsed ? "true" : "false"}
+      data-rail-collapsed="false"
       data-rail-drawer={drawers.historyOpen ? "true" : "false"}
       data-inspector-open={drawers.assetsOpen ? "true" : "false"}
       onKeyDown={(event) => {
@@ -1800,7 +1795,7 @@ export function CreationHomeShell({
         ariaHidden={!railVisible}
         inert={!railVisible}
         panelRef={railDrawerRef}
-        collapsible={railMode === "persistent"}
+        collapsible={false}
         brand={<HomeRailBrand />}
         primaryAction={<HomeRailActions onNewThread={startNewDraft} />}
         search={<CreationSessionSearch query={searchQuery} onQueryChange={setSearchQuery} />}

@@ -11,8 +11,7 @@
  *   回归而不是「待实施」。历史遗留的 `[KNOWN-FAILURE]` / `will FAIL until D-003`
  *   标题与落地现状脱节，已按实测行为改写（F-020 收口，2026-09-22）。
  *
- * D-001：中央 composer 位置冻结（逐边偏差 desktop/laptop/tablet ≤ 2px、mobile ≤ 4px），
- *        golden 见下方 `COMPOSER_GOLDEN`（T022 实测）。
+ * D-001：中央 composer 在固定 1440px 桌面画布上的位置冻结（golden 见下方 `COMPOSER_GOLDEN`）。
  * D-002：Codex 式左栏：brand → new session → search → history → status → account。
  * D-003：桌面端右上角不放全局控件（设置/用户/状态）。
  * D-012：当前功能必须保持。
@@ -23,7 +22,7 @@
  * CSS 声明的 rail 轨道宽度、`.creation-workspace-empty-main` 的宽度上限和水平内边距
  * 对账；任一几何 owner 被改动都会在这里红，不需要浏览器。
  *
- * 四档 composer bbox fixture：desktop ≥1440 / laptop ≥1024 / tablet ≥768 / mobile <768。
+ * 各浏览器窗口宽度都使用同一个桌面画布 composer bbox；窄窗口只改变可见区域，不重排内容。
  */
 
 import { readFileSync } from "node:fs";
@@ -85,23 +84,12 @@ function topbarMarkup(html: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// D-001 golden bbox（F-013 收口，2026-09-22）
+// D-001 golden bbox：固定桌面画布的 composer 几何，真实浏览器数据见
+// `homeCreation.e2e.test.tsx` 的 `COMPOSER_GOLDEN`。
 //
-// 真值来源：T-E05-F02-022 的四档真实浏览器矩阵（`homeCreation.e2e.test.tsx`
-// 的 `COMPOSER_GOLDEN`）——对迁移前基线 PNG 逐像素扫描 + `getBoundingClientRect()`
-// 独立测量后一致，逐边偏差 ≤0.63px。laptop/tablet 的 y 带小数（基线 PNG 只能
-// 量到整数行，e2e 表里写作 316/299），容差 2px 覆盖该取整差。
-//
-// 本文件跑在 jsdom（`renderToStaticMarkup`，无 layout），所以这里锁的是
-// “四档视口 + `creationHome.css` 几何 owner → golden 外框”的推导契约：把 golden
-// 数值与 CSS 里实际声明的 rail 轨道宽度、`.creation-workspace-empty-main` 的
-// 1040px 上限与 16px 水平内边距对账。任一几何 owner 被改动（例如 tablet 断点
-// 回到 `minmax(560px, 1fr)`、rail 从 248 变 232）都会在这里红，无需浏览器。
-//
-// 20260925 修订：卡片上限 880→1040（desktop x 420→340、width 848→1008，由
-// `deriveComposerFrame` 同一公式重推）；高度是内容驱动——提示词输入框
-// 有效高度 80（rows=3 的 scrollHeight）→ 140（min-height 140，rows=5）后
-// 四档各 +60px（196→256、214→274），msedge 实测逐档吻合。
+// 本文件跑在 jsdom（`renderToStaticMarkup`，无 layout），锁的是
+// `creationHome.css` 固定画布、248px rail、`.creation-workspace-empty-main` 的
+// 1040px 上限与 16px 水平内边距之间的推导契约。
 // ---------------------------------------------------------------------------
 
 type ComposerBox = { x: number; y: number; width: number; height: number };
@@ -109,28 +97,25 @@ type ComposerBox = { x: number; y: number; width: number; height: number };
 /** D-001 golden：`.creation-empty-composer-card` 外框（px，视口左上角为原点）。 */
 const COMPOSER_GOLDEN: Record<Tier, ComposerBox> = {
   desktop: { x: 340, y: 320, width: 1008, height: 256 },
-  laptop: { x: 248, y: 315.5, width: 760, height: 256 },
-  tablet: { x: 248, y: 299.4, width: 504, height: 256 },
-  mobile: { x: 16, y: 271, width: 343, height: 274 },
+  laptop: { x: 340, y: 320, width: 1008, height: 256 },
+  tablet: { x: 340, y: 320, width: 1008, height: 256 },
+  mobile: { x: 340, y: 320, width: 1008, height: 256 },
 };
 
-/** D-001 容差（px）：桌面三档 2px、mobile 4px。 */
+/** D-001 容差（px）：任意视口都按桌面画布几何验收。 */
 const COMPOSER_TOLERANCE: Record<Tier, number> = {
   desktop: 2,
   laptop: 2,
   tablet: 2,
-  mobile: 4,
+  mobile: 2,
 };
 
-/**
- * 浏览器矩阵的四档视口与常驻 rail 宽度（镜像 e2e `TIERS`；<768 rail 是固定定位
- * 抽屉，不占网格轨道，故 mobile 为 0）。
- */
+/** 不同浏览器窗口宽度共享同一 1440px 桌面画布与 248px 常驻侧栏。 */
 const COMPOSER_VIEWPORT: Record<Tier, { width: number; rail: number }> = {
   desktop: { width: 1440, rail: 248 },
-  laptop: { width: 1024, rail: 232 },
-  tablet: { width: 768, rail: 232 },
-  mobile: { width: 375, rail: 0 },
+  laptop: { width: 1440, rail: 248 },
+  tablet: { width: 1440, rail: 248 },
+  mobile: { width: 1440, rail: 248 },
 };
 
 const cssSource = readFileSync(
@@ -138,43 +123,12 @@ const cssSource = readFileSync(
   "utf8",
 );
 
-/** 每档断点的 media query（与 `viewportModel.VIEWPORT_TIERS` 同源）。 */
-const TIER_MEDIA_QUERY: Record<Tier, string> = {
-  desktop: "@media (min-width: 1440px)",
-  laptop: "@media (min-width: 1024px) and (max-width: 1439.98px)",
-  tablet: "@media (min-width: 768px) and (max-width: 1023.98px)",
-  mobile: "@media (max-width: 767.98px)",
-};
-
-/** 取某条 media query 下包含 `needle` 的块（同一 query 可能在多个小节出现）。 */
-function mediaBlock(query: string, needle: string): string {
-  let from = 0;
-  for (;;) {
-    const start = cssSource.indexOf(query, from);
-    expect(start, `creationHome.css 缺少 ${query}`).toBeGreaterThanOrEqual(0);
-    const rest = cssSource.slice(start + query.length);
-    const next = rest.indexOf("@media");
-    const block = next < 0 ? rest : rest.slice(0, next);
-    if (block.includes(needle)) return block;
-    from = start + query.length;
-  }
-}
-
-/** 读 shell 布局断点里的 rail 轨道宽度（只有该断点写 `<rail>px minmax(...)`）。 */
-function cssShellRailTrack(query: string): number {
-  let from = 0;
-  for (;;) {
-    const start = cssSource.indexOf(query, from);
-    expect(start, `creationHome.css 缺少 ${query}`).toBeGreaterThanOrEqual(0);
-    const rest = cssSource.slice(start + query.length);
-    const next = rest.indexOf("@media");
-    const block = next < 0 ? rest : rest.slice(0, next);
-    const rail = block.match(
-      /\.creation-shell\s*\{[^}]*grid-template-columns:\s*(\d+(?:\.\d+)?)px minmax\(/s,
-    )?.[1];
-    if (rail) return Number(rail);
-    from = start + query.length;
-  }
+/** 读取固定桌面画布的左侧轨道宽度。 */
+function cssShellRailTrack(): number {
+  const block = cssSource.match(/\.creation-shell\s*\{([^}]*)\}/s)?.[1] ?? "";
+  const rail = block.match(/grid-template-columns:\s*(\d+(?:\.\d+)?)px minmax\(/)?.[1];
+  expect(rail, "creationHome.css 缺少固定桌面侧栏轨道").toBeDefined();
+  return Number(rail);
 }
 
 /** `.creation-workspace-empty-main` 的宽度上限与水平内边距（golden 的两个 CSS owner）。 */
@@ -217,24 +171,18 @@ describe("D-001 / D-012 — frozen central composer & current-function checklist
     expect(html).not.toContain("creation-composer-action");
   });
 
-  it("keeps the golden tolerance: 2px on desktop/laptop/tablet, 4px on mobile", () => {
-    expect(COMPOSER_TOLERANCE).toEqual({ desktop: 2, laptop: 2, tablet: 2, mobile: 4 });
+  it("keeps a 2px geometry tolerance at every viewport width", () => {
+    expect(COMPOSER_TOLERANCE).toEqual({ desktop: 2, laptop: 2, tablet: 2, mobile: 2 });
   });
 
   it("keeps the CSS rail tracks equal to the browser-matrix rail widths", () => {
     for (const tier of ["desktop", "laptop", "tablet"] as const) {
       expect
-        .soft(
-          cssShellRailTrack(TIER_MEDIA_QUERY[tier]),
-          `D-001 ${tier}: creationHome.css rail 轨道`,
-        )
+        .soft(cssShellRailTrack(), `D-001 ${tier}: creationHome.css rail 轨道`)
         .toBe(COMPOSER_VIEWPORT[tier].rail);
     }
-    // mobile（<768）：左栏是 `position: fixed` 抽屉，离开网格流，不占任何轨道。
-    expect(COMPOSER_VIEWPORT.mobile.rail).toBe(0);
-    expect(mediaBlock(TIER_MEDIA_QUERY.mobile, ".creation-rail")).toMatch(
-      /\.creation-rail\s*\{[^}]*position:\s*fixed;/s,
-    );
+    // 窄窗口同样保留 248px 左栏，不切换为抽屉。
+    expect(COMPOSER_VIEWPORT.mobile.rail).toBe(248);
   });
 
   it("derives the golden composer x/width from the CSS geometry owners", () => {
@@ -259,14 +207,10 @@ describe("D-001 / D-012 — frozen central composer & current-function checklist
     }
   });
 
-  it("keeps the card height content-driven: 256px on all persistent-rail tiers, taller on mobile", () => {
-    // T022 实测：D-014 的 tablet 修复只改宽度，高度在三档常驻 rail 下恒等；
-    // 375px 下 composer 折行才更高。20260925：输入框有效高度 80→140 后
-    // 内容高度 196→256（mobile 214→274，msedge 实测）。
-    expect(COMPOSER_GOLDEN.desktop.height).toBe(256);
-    expect(COMPOSER_GOLDEN.laptop.height).toBe(COMPOSER_GOLDEN.desktop.height);
-    expect(COMPOSER_GOLDEN.tablet.height).toBe(COMPOSER_GOLDEN.desktop.height);
-    expect(COMPOSER_GOLDEN.mobile.height).toBeGreaterThan(COMPOSER_GOLDEN.desktop.height);
+  it("keeps identical composer geometry at every viewport width", () => {
+    for (const tier of TIER_ORDER) {
+      expect(COMPOSER_GOLDEN[tier]).toEqual(COMPOSER_GOLDEN.desktop);
+    }
   });
 
   it("renders the hero title", () => {

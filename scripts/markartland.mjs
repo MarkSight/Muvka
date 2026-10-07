@@ -451,25 +451,51 @@ function hasWebSourceTree({ rootDir = ROOT_DIR } = {}) {
 }
 
 // 每次启动遍历所有构建输入很便宜（几千个文件、几十毫秒），也不需要维护文件清单——清单
-// 一旦漏掉新加的 workspace 包或配置文件就会静默失效。生成物、审计输出与运行时临时数据所在的
-// 目录被剪掉，写这些目录不会看起来像改了源码。
+// 一旦漏掉新加的 workspace 包或配置文件就会静默失效。下面三类目录刻意剪掉：
+//   1. 构建自己的输出——`.next`/`.next-dev`/`dist`/`build`/`.turbo`/`out`，写它们不等于改源码；
+//   3. 本地临时数据与工具目录——`.gitignore` 里标成「非产品一部分 / 本地数据」的那些。
+// 第 3 类里 `.tmp` 最要紧：`prepareWorkspaceDependencies` 会往里写 `dependency-fetch-*`，
+// 审计脚本也把日志落在那里；`.workbuddy-ai` 存的是助手的工作区记忆。
+//
+// 漏掉第 2、3 类的代价很具体：写一份复盘、写一条助手记忆、跑一次依赖修复，都会让下次双击
+// 在启动前整包重建（`next build` 在本仓库实测约 60 秒，加依赖链编译整段 1.5–2 分钟），
+// 而 Web 产物其实一点没变。判断依据可验证：这些路径没有源码 import，也不在 tsconfig/next
+// 配置的 include 里。取舍：这里按目录名（basename）匹配，会波及任意深度的同名子目录——
+// 已确认 `apps/**`、`packages/**` 下没有会被误伤的同名源码目录（`outputs` 只出现在 `.next` 内，
+// `apps/web/.tmp` 是本地抓包日志）。
 const BUILD_INPUT_IGNORED_DIRS = new Set([
   ".agents",
   ".cache",
+  ".claude",
+  ".codex",
   ".codex-bin",
+  ".codex-manual-cache",
   ".git",
+  ".markartland",
   ".markgate",
   ".next",
+  ".next-dev",
   ".pnpm-store",
+  ".pptx-workspace",
+  ".qoder",
+  ".tmp",
+  ".tmp-visual-check",
   ".turbo",
+  ".workbuddy",
+  ".workbuddy-ai",
+  ".worktrees",
   ".zcode",
   "audit",
   "build",
   "coverage",
   "dist",
+  "docs",
   "logs",
   "node_modules",
+  "out",
+  "outputs",
   "playwright-report",
+  "release",
   "temp",
   "test-results",
   "tmp",

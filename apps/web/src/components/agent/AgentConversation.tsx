@@ -44,9 +44,10 @@ import { useChat } from "@ai-sdk/react";
 import type { ProjectChange } from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DefaultChatTransport, type UIMessage } from "ai";
-import { AtSign, Loader2, Paperclip, Square, Wrench, X } from "lucide-react";
+import { AtSign, Loader2, Paperclip, RotateCcw, Square, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ModelPicker } from "../settings/ModelPicker";
+import { type PickerCatalogRow, catalogRowsToProviders } from "../settings/modelPickerState";
 import {
   pickerValueToStoredTextModel,
   storedTextModelToPickerValue,
@@ -404,15 +405,46 @@ function ChatSession({
   // E1：把「重连上一轮」与「刚提交」分开，状态行才能显示「正在恢复会话」而不是笼统的「思考中」。
   // 首个数据块到达后清掉。
   const [resuming, setResuming] = useState(false);
-  // 本项目内的文本模型覆盖，按项目持久化。空串＝用项目默认文本模型（服务端解析）；
-  // 会话中途改，只影响之后的轮次（已发出的请求体已冻结）。
+  // 本项目内的文本模型覆盖＝服务端的项目显式覆盖（`/api/projects/<id>/model-override`），
+  // localStorage 只做即时回显缓存。空串＝跟随全局默认链；选定后**本项目所有后台任务**（章节
+  // 事件提取、写作等）入队时都默认用它（2026-10-07「任务跟随面板选择」），不只是对话轮。
+  // 会话中途改，只影响之后的请求（已发出的请求体已冻结）。
   const modelStorageKey = `agentModel:${projectId}`;
   const [storedModel, setStoredModel] = useState("");
   useEffect(() => {
-    setStoredModel(localStorage.getItem(modelStorageKey) ?? "");
-  }, [modelStorageKey]);
-  // 本地没有选择时取「已配置的默认文本模型」：与设置页、模型选择器共用同两条既有查询（不新增服务端），
-  // 这样选择器显示的就是实际会用的模型，而不是一个看不出含义的空值。
+    let cancelled = false;
+    api<{ override: { providerId: string; modelName: string } | null }>(
+      `/api/projects/${projectId}/model-override`,
+    )
+      .then((data) => {
+        if (cancelled) return;
+        const ref = pickerValueToStoredTextModel(data.override);
+        if (ref) {
+          // 服务端有显式覆盖（任务侧正跟着它）：面板以它为准回显。
+          setStoredModel(ref);
+          localStorage.setItem(modelStorageKey, ref);
+          return;
+        }
+        // 服务端还没有覆盖：把旧会话留在本地的选择迁移上去（一次），任务侧从此跟上面板；
+        // 遗留的裸模型名（没有 providerId）服务端表示不了，保持只影响对话的旧行为。
+        const local = localStorage.getItem(modelStorageKey);
+        const parsed = storedTextModelToPickerValue(local);
+        if (local && parsed?.providerId) {
+          setStoredModel(local);
+          api(`/api/projects/${projectId}/model-override`, { method: "PUT", json: parsed }).catch(
+            () => {},
+          );
+        }
+      })
+      .catch(() => {
+        // 服务端读不到时退回本地值，面板照常用；任务侧仍按服务端解析链。
+        if (!cancelled) setStoredModel(localStorage.getItem(modelStorageKey) ?? "");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modelStorageKey, projectId]);
+  // 项目没有覆盖时按用户默认与生效目录回显；目录与个人模型选择器共用，包含系统兜底。
   const modelDefaults = useQuery({
     queryKey: ["model-defaults"],
     queryFn: () =>
@@ -422,18 +454,15 @@ function ChatSession({
     retry: false,
   });
   const providerCatalog = useQuery({
-    queryKey: ["providers"],
-    queryFn: () =>
-      api<{
-        providers: AgentProviderDef[];
-        configs: { providerId: string; enabled: boolean }[];
-      }>("/api/providers"),
+    queryKey: ["me-catalog", "text", 0],
+    queryFn: () => api<{ models: PickerCatalogRow[] }>("/api/me/catalog?kind=text"),
   });
+  const availableProviders = catalogRowsToProviders(providerCatalog.data?.models ?? []);
   const model = resolveAgentTextModel({
     stored: storedModel,
     explicitDefault: modelDefaults.data?.defaults.text ?? null,
-    providers: providerCatalog.data?.providers ?? [],
-    configs: providerCatalog.data?.configs ?? [],
+    providers: availableProviders,
+    configs: availableProviders.map((provider) => ({ providerId: provider.id, enabled: true })),
   });
   // 两条查询都落定（成功或失败）仍解析不出模型，才提示「请先选择模型」；加载中不闪提示。
   const modelMissing = !model && !providerCatalog.isPending && !modelDefaults.isPending;
@@ -444,8 +473,18 @@ function ChatSession({
       setStoredModel(next);
       if (next) localStorage.setItem(modelStorageKey, next);
       else localStorage.removeItem(modelStorageKey);
+      // 双写服务端的项目显式覆盖：写失败不拦 UI（面板仍是会话级覆盖），但任务侧会跟不上面板，
+      // 所以操作消息之外不额外静默——覆盖读回显以服务端为准，下次挂载会对齐。
+      const parsed = storedTextModelToPickerValue(next);
+      if (parsed?.providerId) {
+        api(`/api/projects/${projectId}/model-override`, { method: "PUT", json: parsed }).catch(
+          () => {},
+        );
+      } else {
+        api(`/api/projects/${projectId}/model-override`, { method: "DELETE" }).catch(() => {});
+      }
     },
-    [modelStorageKey],
+    [modelStorageKey, projectId],
   );
 
   // B3：本项目内的推理强度（effort）覆盖，按项目持久化。空串＝provider 默认值；
@@ -966,9 +1005,22 @@ function ChatSession({
             <ModelPicker
               compact
               kind="text"
+              scope="owner"
               value={storedTextModelToPickerValue(model)}
               onChange={(next) => changeModel(pickerValueToStoredTextModel(next) ?? "")}
             />
+            {/* 选了模型后出现：一键清除项目显式覆盖，本项目任务回到全局默认链。 */}
+            {storedModel && (
+              <button
+                type="button"
+                title={t.agentModelFollowDefault}
+                aria-label={t.agentModelFollowDefault}
+                className="btn-ghost p-1.5"
+                onClick={() => changeModel("")}
+              >
+                <RotateCcw size={12} />
+              </button>
+            )}
             <EffortPicker value={effort} onChange={changeEffort} />
           </>
         }

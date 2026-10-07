@@ -10,7 +10,8 @@
  *      并提示 Corepack 或 `MARKARTLAND_GH_PATH`；启动构建必须先编译 Web 的 workspace 依赖；
  *   3. 安装口径：`--frozen-lockfile --ignore-scripts --offline`，禁止 `--force` 与
  *      `--no-frozen-lockfile`；registry 只在网络类失败时切换，且不清空既有 node_modules；
- *   4. 生产构建复用：HEAD、工作区状态与构建标记三者一致才复用，便携无 Git 的场景按源码 mtime 判；
+ *   4. 生产构建复用：HEAD、工作区状态与构建标记三者一致才复用，便携无 Git 的场景按源码 mtime 判，
+ *      且 docs/release/.tmp/.workbuddy-ai 这类不参与构建的目录不计入构建输入；
  *   5. 运行实例：先确认构建，再申请实例；二次打开复用已运行服务，不重建不报错；
  *   6. 提交与合并：版本提升提交随 PR 走、可识别可回退，合并后清理远端分支。
  * 完整流程与命令列表见 docs/DEVELOPMENT.md（本文件不重复叙述）。
@@ -690,6 +691,39 @@ test("regression: 无 Git 的源码树按源码时间判定新鲜度（2026-09-2
   await touchAfter(sourceFile, builtAt, -60_000);
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), true);
 
+  await touchAfter(sourceFile, builtAt, 60_000);
+  assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
+});
+
+// 回归来源：2026-10-07「一键启动变慢」排查——写复盘、写助手记忆曾被算成源码变更，
+// 于是每次双击都在启动前跑一次 1.5–2 分钟的整包重建。
+test("regression: 不参与构建的仓库目录不计入构建输入（2026-10-07）", async () => {
+  const builtAt = new Date();
+  const { rootDir, sourceFile } = await sourceTreeFixture({
+    name: "markartland-runtime-build-unrelated-dirs-",
+    builtAt,
+  });
+  await touchAfter(sourceFile, builtAt, -60_000);
+  assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), true);
+
+  // docs/ 是纯 Markdown，release/ 是打包产物，.workbuddy-ai/ 是助手的工作区数据，
+  // .tmp/ 是依赖修复与审计脚本的暂存目录：都不参与 Web 构建，
+  // 比构建时间新也不能让这份构建被判成过期。
+  const unrelated = [
+    join(rootDir, "docs", "fixlog", "2026-10-07-probe.md"),
+    join(rootDir, "release", "MarkArtLand-Trial-Windows-x64", "manifest.json"),
+    join(rootDir, ".workbuddy-ai", "memory", "2026-10-07.md"),
+    join(rootDir, ".tmp", "2026-10-07-audit-gate.log"),
+    join(rootDir, ".tmp-visual-check", "markartland.sqlite-wal"),
+  ];
+  for (const file of unrelated) {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, "unrelated\n");
+    await touchAfter(file, builtAt, 60_000);
+  }
+  assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), true);
+
+  // 对照：真正的构建输入比构建时间新时，仍然必须重建。
   await touchAfter(sourceFile, builtAt, 60_000);
   assert.equal(hasCurrentRuntimeWebBuild({ rootDir }), false);
 });

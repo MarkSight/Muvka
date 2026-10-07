@@ -533,3 +533,120 @@ describe("D-007 stale-response and draft-safety behaviour at the boundary", () =
     expect(after?.lastTestAt).toBeNull();
   });
 });
+
+/**
+ * 模型长度元数据（`?metadata=`）：设置页输入模型名后回填上下文长度与输出长度。
+ *
+ * 这一支是唯一不要求模型已声明的查询入口——它服务于「添加模型」表单，那时模型还不存在。
+ * 因此这里覆盖的是三级来源的取舍与「查不到不是错误」这条降级规则。
+ * 出网仍由 `providerPolicyFetch` 打桩，所以只证明路由与降级链，不证明任何真实供应商会通报什么。
+ */
+describe("model metadata for the add-model form", () => {
+  /** 带协议参数查一个模型的长度元数据。 */
+  const askMetadata = (providerId: string, modelName: string, transport = "openai_compatible") =>
+    GET_MODELS(
+      new Request(
+        `http://localhost/api/me/providers/${providerId}/models?kind=text&transport=${transport}&metadata=${encodeURIComponent(
+          modelName,
+        )}`,
+      ),
+      params(providerId),
+    );
+
+  it("prefers what the endpoint reports and labels the source as remote", async () => {
+    const { providerId, status, detail } = await createStudio();
+    expect(status, detail).toBe(201);
+    // vLLM 网关实测返回的形状：max_model_len 是上下文，max_tokens 是单次输出上限。
+    state.fetchBody = { data: [{ id: "qwen3-27b", max_model_len: 262144, max_tokens: 32768 }] };
+
+    const response = await askMetadata(providerId, "qwen3-27b");
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      metadata: { contextWindow: 262144, maxOutputTokens: 32768, source: "remote" },
+    });
+    // 打的是这条连接自己的 baseUrl，带它自己的凭证。
+    expect(state.fetchCalls.at(-1)?.url).toBe("https://studio.example.test/v1/models");
+    expect(state.fetchCalls.at(-1)?.headers.Authorization).toBe("Bearer alice-secret-key");
+  });
+
+  it("falls back to the model-name catalog when the endpoint does not report limits", async () => {
+    const { providerId } = await createStudio();
+    state.fetchBody = {
+      data: [{ id: "deepseek-v4-flash", object: "model", status: "unreachable" }],
+    };
+
+    await expect((await askMetadata(providerId, "deepseek-v4-flash")).json()).resolves.toEqual({
+      metadata: { contextWindow: 65536, maxOutputTokens: 8192, source: "catalog" },
+    });
+  });
+
+  it("falls back to the catalog even when the endpoint is unreachable", async () => {
+    const { providerId } = await createStudio();
+    state.fetchStatus = 0;
+
+    await expect((await askMetadata(providerId, "claude-sonnet-4-6")).json()).resolves.toEqual({
+      metadata: { contextWindow: 200000, maxOutputTokens: 64000, source: "catalog" },
+    });
+  });
+
+  it("returns unknown with nulls instead of inventing a default", async () => {
+    const { providerId } = await createStudio();
+    state.fetchBody = { data: [] };
+
+    // 一个都拿不到时必须是 unknown + null：回填一个假数字会被当成模型真实能力存进定义。
+    await expect((await askMetadata(providerId, "inhouse-7b")).json()).resolves.toEqual({
+      metadata: { contextWindow: null, maxOutputTokens: null, source: "unknown" },
+    });
+  });
+
+  it("rejects a malformed model id and an unknown transport", async () => {
+    const { providerId } = await createStudio();
+    expect((await askMetadata(providerId, "   ")).status).toBe(400);
+    expect((await askMetadata(providerId, "qwen3", "not-a-transport")).status).toBe(400);
+  });
+
+  it("answers before any model is declared, which is what the add form needs", async () => {
+    // 一条声明了 text 却还没有任何 text 模型的草稿连接：`?metadata=` 必须照样能答，
+    // 而普通的发现分支在这种情况下会直接 400 `unsupported_kind`。
+    const { providerId, status } = await createStudio(REQUEST_ID, {
+      capabilities: ["text"],
+      transport: "openai_compatible",
+      models: [],
+    });
+    expect(status).toBe(201);
+    state.fetchBody = { data: [{ id: "qwen3-27b", max_model_len: 131072 }] };
+
+    const response = await askMetadata(providerId, "qwen3-27b");
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      metadata: { contextWindow: 131072, maxOutputTokens: null, source: "remote" },
+    });
+  });
+
+  it("stores the limits the form sends and serves them back on refresh", async () => {
+    const { providerId, status, detail } = await createStudio(REQUEST_ID, {
+      capabilities: ["text"],
+      transport: "openai_compatible",
+      models: [
+        { kind: "text", modelName: "qwen3-27b", contextWindow: 262144, maxOutputTokens: 32768 },
+      ],
+    });
+    expect(status, detail).toBe(201);
+
+    // 长度真的落进了定义，而不是被 schema 的默认值覆盖。
+    const def = findVisibleProviderDefinition(state.db, "userA", providerId);
+    expect(def?.models[0]).toMatchObject({
+      kind: "text",
+      modelName: "qwen3-27b",
+      contextWindow: 262144,
+      maxOutputTokens: 32768,
+    });
+
+    const refreshed = (await (await GET_ALL()).json()) as {
+      providers: { id: string; models?: { modelName: string; contextWindow?: number }[] }[];
+    };
+    expect(refreshed.providers.find((p) => p.id === providerId)?.models?.[0]?.contextWindow).toBe(
+      262144,
+    );
+  });
+});

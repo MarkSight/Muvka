@@ -84,8 +84,9 @@ describe("continuous output settings", () => {
   it("shows the submitting label and keeps duplicate submission blocked", () => {
     const props = composerProps({ submitPending: true });
     render(<GenerationComposer {...props} />);
+    // 20261007 提交按钮收成圆形箭头（无文字）：提交中图标转 spinner，可朗读名仍由 aria-label 提供。
     const submit = screen.getByRole("button", { name: "Generating…" });
-    expect(submit.textContent).toContain("Generating…");
+    expect(submit.querySelector(".gc-spin")).not.toBeNull();
     fireEvent.click(submit);
     expect(props.onSubmit).not.toHaveBeenCalled();
   });
@@ -731,8 +732,11 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     expect(html).toContain('data-generation-submit="true"');
     // 20260912：用 `aria-disabled`（可聚焦、可解释）而不是 `disabled`。
     expect(html).toContain('aria-disabled="true"');
-    expect(html).toContain("Generating…");
+    // 20261007：按钮是圆形箭头（无文字），提交中转 spinner；可朗读名由 aria-label 提供。
+    expect(html).toContain('aria-label="Generating…"');
+    expect(html).toContain("gc-spin");
     expect(html).not.toContain(">Generate</button>");
+    expect(html).not.toContain(">Generating…</span>");
   });
 
   it("keeps the round icon submit explainable on an invalid draft", () => {

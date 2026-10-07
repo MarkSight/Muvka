@@ -12,10 +12,12 @@ import {
   extraInputsOf,
   filterConnectionCards,
   findDuplicateModel,
+  formatTokenCount,
   isLastEnabledModel,
   isModelDeclared,
   isModelEnabled,
   missingRequiredInputKeys,
+  modelTokenSummary,
   nextEnabledModels,
   parseModelLines,
   personalDefinitionUpdate,
@@ -914,5 +916,134 @@ describe("per-model enable switch (config.enabledModels)", () => {
     expect(isLastEnabledModel(["m1"], ["m1", "m2"], "m1")).toBe(true);
     expect(isLastEnabledModel(["m1", "m2"], ["m1", "m2"], "m1")).toBe(false);
     expect(isLastEnabledModel(["m1"], ["m1", "m2"], "m2")).toBe(false);
+  });
+});
+
+describe("text model token limits round-trip (D-003)", () => {
+  /**
+   * 长度是用户确认过的模型能力，不是派生值：它必须能穿过「读定义 → 编辑 → 提交」整条往返。
+   * 中间任何一环漏掉，用户改一次显示名就会把长度静默重置回默认值。
+   */
+  const providerWithLimits: ConnectionsResponse["providers"][number] = {
+    id: "personal_limits",
+    name: "Limits",
+    description: "",
+    transport: "openai_compatible",
+    inputs: [
+      { key: "baseUrl", type: "url", label: "Base URL", required: true, placeholder: "" },
+      { key: "apiKey", type: "password", label: "API Key", required: false, placeholder: "" },
+    ],
+    endpoints: { submitPath: "", pollPath: "", authHeader: "Authorization", authPrefix: "Bearer " },
+    models: [
+      {
+        kind: "text",
+        modelName: "qwen3-27b",
+        name: "Qwen3 27B",
+        contextWindow: 262144,
+        maxOutputTokens: 32768,
+      },
+      { kind: "text", modelName: "plain", name: "Plain" },
+    ],
+  };
+
+  const limitsCard = buildConnectionCards(
+    response({
+      providers: [providerWithLimits],
+      definitions: [
+        definition({
+          id: "personal_limits",
+          name: "Limits",
+          transport: "openai_compatible",
+          modelsByKind: { text: ["qwen3-27b", "plain"] },
+        }),
+      ],
+    }),
+    "text",
+  )[0]!;
+
+  it("reads declared limits off the definition", () => {
+    expect(declaredModelsOf(providerWithLimits)[0]).toEqual({
+      kind: "text",
+      modelName: "qwen3-27b",
+      name: "Qwen3 27B",
+      contextWindow: 262144,
+      maxOutputTokens: 32768,
+    });
+    // 没声明长度的模型不会凭空多出字段。
+    expect(declaredModelsOf(providerWithLimits)[1]).toEqual({
+      kind: "text",
+      modelName: "plain",
+      name: "Plain",
+    });
+  });
+
+  it("adds a model with limits", () => {
+    const next = withModelAdded(limitsCard.declaredModels, {
+      kind: "text",
+      modelName: "new-model",
+      name: "",
+      contextWindow: 131072,
+      maxOutputTokens: 8192,
+    });
+    expect(next[2]).toMatchObject({
+      modelName: "new-model",
+      contextWindow: 131072,
+      maxOutputTokens: 8192,
+    });
+  });
+
+  it("omits limits entirely when the caller has none, so the definition default applies", () => {
+    const next = withModelAdded(limitsCard.declaredModels, {
+      kind: "text",
+      modelName: "no-limits",
+      name: "",
+    });
+    expect(Object.keys(next[2]!)).not.toContain("contextWindow");
+    expect(Object.keys(next[2]!)).not.toContain("maxOutputTokens");
+  });
+
+  it("keeps limits in the submitted definition when an unrelated field is edited", () => {
+    // 只改显示名，长度必须原样带回。
+    const renamed = limitsCard.declaredModels.map((model) =>
+      model.modelName === "qwen3-27b" ? { ...model, name: "Renamed" } : model,
+    );
+    const body = personalDefinitionUpdate(limitsCard, renamed);
+    expect(body?.definition.models[0]).toMatchObject({
+      modelName: "qwen3-27b",
+      name: "Renamed",
+      contextWindow: 262144,
+      maxOutputTokens: 32768,
+    });
+    // 没声明长度的模型在提交体里也不该出现这两个键。
+    expect(Object.keys(body!.definition.models[1]!)).not.toContain("contextWindow");
+  });
+});
+
+describe("token count formatting", () => {
+  it("uses binary steps when they divide evenly", () => {
+    expect(formatTokenCount(262144)).toBe("256K");
+    expect(formatTokenCount(1048576)).toBe("1M");
+    expect(formatTokenCount(65536)).toBe("64K");
+  });
+
+  it("falls back to decimal steps for the vendors that publish round thousands", () => {
+    expect(formatTokenCount(200000)).toBe("200K");
+    expect(formatTokenCount(1000000)).toBe("1M");
+  });
+
+  it("leaves values that divide evenly by neither step as-is", () => {
+    expect(formatTokenCount(12345)).toBe("12345");
+    expect(formatTokenCount(1)).toBe("1");
+  });
+
+  it("summarizes only the dimensions that were declared", () => {
+    const labels = { context: "ctx", output: "out" };
+    expect(modelTokenSummary({ contextWindow: 262144, maxOutputTokens: 32768 }, labels)).toBe(
+      "256K ctx · 32K out",
+    );
+    expect(modelTokenSummary({ contextWindow: 262144 }, labels)).toBe("256K ctx");
+    expect(modelTokenSummary({ maxOutputTokens: 8192 }, labels)).toBe("8K out");
+    // 两个都没有时是空串，调用方据此不渲染这一行。
+    expect(modelTokenSummary({}, labels)).toBe("");
   });
 });

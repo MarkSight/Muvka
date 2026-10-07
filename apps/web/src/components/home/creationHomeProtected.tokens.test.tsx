@@ -13,8 +13,7 @@ import { CreationScopeShelf } from "./CreationScopeShelf";
  *  ② 反向 —— §12 登记的品牌例外**仍在**（品牌三色重映射、Hero 径向渐变、
  *     玻璃卡 backdrop-filter/0 18px 48px 阴影/24px 圆角/1040 上限、提交按钮
  *     品牌色），防止迁移把品牌例外一起误删；
- *  ③ 几何 —— 232/248/360/1040/44 与 viewportModel 断点逐字未动
- *     （880 → 1040 是 20260925 反馈的登记加宽）。
+ *  ③ 几何 —— 固定桌面画布 1440px、248px 侧栏、360px 检查器、1040px 生成卡与 44px 触控目标。
  *
  * 规范数值以 apps/web/src/app/tokens.css 为真相（§3.2 / §5.1 / §6.2 / §11.5）。
  * 20260925 composer 重设计合并后，本面登记外观以重设计值为准（24px 模糊/
@@ -247,21 +246,17 @@ describe("§12 protected：登记的品牌例外未被迁移误删", () => {
 });
 
 // ---------------------------------------------------------------------------
-// ③ 几何与断点：232/248/360/880/44 与 reduced-motion 未被触碰
+// ③ 固定画布几何：1440/248/1192/360/1040/44 与 reduced-motion
 // ---------------------------------------------------------------------------
 
-describe("布局几何与断点未被迁移触碰（P5）", () => {
-  it("232/248/360/1040 与 viewportModel 断点逐字保留", () => {
-    expect(css).toContain("grid-template-columns: 232px minmax(0, 1fr)");
-    expect(css).toContain("grid-template-columns: 232px minmax(640px, 1fr)");
-    expect(css).toContain("grid-template-columns: 248px minmax(640px, 1fr)");
-    // 20260925 反馈：composer 玻璃卡上限由 880 加宽到 1040（by request）。
+describe("固定桌面画布几何（P5）", () => {
+  it("keeps the 1440px desktop canvas, expanded rail, 360px inspector, and 1040px composer", () => {
+    expect(css).toContain("min-width: 1440px");
+    expect(css).toContain("grid-template-columns: 248px minmax(1192px, 1fr)");
     expect(css).toContain("max-width: 1040px");
     expect(css).toContain("width: 360px");
-    expect(css).toContain("@media (min-width: 768px) and (max-width: 1023.98px)");
-    expect(css).toContain("@media (min-width: 1024px) and (max-width: 1439.98px)");
-    expect(css).toContain("@media (min-width: 1440px)");
-    expect(css).toContain("@media (max-width: 767.98px)");
+    expect(css).not.toContain("@media (max-width: 767.98px)");
+    expect(css).not.toContain("grid-template-columns: 232px minmax(0, 1fr)");
   });
 
   it("44px 触控热区数量未减少（§4.2 / D-018）", () => {

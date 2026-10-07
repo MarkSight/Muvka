@@ -166,31 +166,23 @@ describe("CreationHomeShell tier-driven aria (D-011 原四档 + overlay 检查�
   });
 });
 
-describe("creationHome.css breakpoint tripwire (D-011 layout table)", () => {
-  it("declares the four tier media queries and the persistent column widths", () => {
-    expect(cssSource).toContain("@media (min-width: 1440px)");
-    expect(cssSource).toContain("@media (min-width: 1024px) and (max-width: 1439.98px)");
-    expect(cssSource).toContain("@media (min-width: 768px) and (max-width: 1023.98px)");
-    expect(cssSource).toContain("@media (max-width: 767.98px)");
-    // desktop/laptop：常驻左栏 + 自适应中央列（没有第三列）。
-    expect(cssSource).toContain("grid-template-columns: 248px minmax(640px, 1fr)");
-    expect(cssSource).toContain("grid-template-columns: 232px minmax(640px, 1fr)");
-    // tablet: 完整 232px 会话列表常驻；中心列必须能落进 768px 视口。
-    // T-E05-F02-022 授权修 D-014 裁切：`232px minmax(560px, 1fr)` 会让网格
-    // 232+560=792 > 768，`.creation-shell` 溢出并裁掉生成卡右边框/圆角，
-    // 故中心列下界改为 0（fluid）。laptop(≥1024)/desktop(≥1440) 的 640px 下界
-    // 未变，桌面与 laptop 的 composer 几何逐像素不变。
-    expect(cssSource).toContain("grid-template-columns: 232px minmax(0, 1fr)");
-    expect(cssSource).not.toContain("grid-template-columns: 232px minmax(560px, 1fr)");
-    expect(cssSource).not.toContain("grid-template-columns: 72px minmax(560px, 1fr)");
-    // 检查器：所有档位都是 360px 覆盖式滑出
+describe("creationHome.css fixed desktop canvas contract", () => {
+  it("keeps a 1440px desktop canvas and the expanded rail at every viewport width", () => {
+    expect(cssSource).toContain("min-width: 1440px");
+    expect(cssSource).toContain("grid-template-columns: 248px minmax(1192px, 1fr)");
+    expect(cssSource).toMatch(/\.creation-rail\s*{[^}]*grid-row: 1 \/ -1;/s);
+    expect(cssSource).toMatch(/\.creation-topbar\s*{[^}]*grid-column: 2;/s);
+    expect(cssSource).toMatch(/\.creation-center\s*{[^}]*grid-column: 2;/s);
+    expect(cssSource).not.toContain("@media (max-width: 767.98px)");
+    expect(cssSource).not.toContain("grid-template-columns: 232px minmax(0, 1fr)");
+    // 检查器固定为 360px 覆盖式滑出
     expect(cssSource).toContain("width: 360px");
   });
 
-  it("keeps the 920px center cap, 56px top bar, 16px mobile gutters and a11y rules", () => {
+  it("keeps the 920px center cap, 56px top bar, fixed gutters and a11y rules", () => {
     expect(cssSource).toContain("max-width: 920px");
     expect(cssSource).toContain("grid-template-rows: 56px minmax(0, 1fr)");
-    expect(cssSource).toContain("padding: 16px");
+    expect(cssSource).not.toContain("padding: 16px");
     expect(cssSource).toContain("prefers-reduced-motion");
     // D-010：键盘焦点可见，描边取主题 accent token。
     expect(cssSource).toContain(":focus-visible");
@@ -222,21 +214,18 @@ describe("creationHome.css breakpoint tripwire (D-011 layout table)", () => {
     //（.generation-composer-trigger），弹层为浮动 popover，不再有可裁剪容器。
     expect(cssSource).toMatch(/\.generation-composer-trigger\s*{[^}]*white-space: nowrap;/s);
     expect(cssSource).not.toMatch(/\.gc-pill\s*{/);
-    // 提交按钮钉在行尾（带文字的品牌按钮，宽度随文案，§4.2 触控热区保持 44px）。
-    expect(cssSource).toMatch(/\.generation-composer-submit\s*{[^}]*margin-left: auto;/s);
-    expect(cssSource).toMatch(/\.generation-composer-submit\s*{[^}]*min-width: 44px;/s);
+    // 提交按钮钉在行尾（44px 圆形品牌按钮，§4.2 触控热区）。
+    expect(cssSource).toMatch(/\.generation-composer-submit\s*{[^}]*flex: 0 0 auto;/s);
     expect(cssSource).toMatch(/\.generation-composer-submit\s*{[^}]*min-height: 44px;/s);
   });
 
-  it("pins the rail to column 1 and moves the center to column 2 on two-column tiers", () => {
-    // 20260912 网格回归修复：显式放置，不依赖自动放置游标（mobile 仍把中央区放在
-    // 唯一那一列）。
+  it("pins the expanded rail to column 1 and the center to column 2", () => {
+    // 固定桌面画布下所有视口都使用同一双列网格，不依赖响应式断点。
     expect(cssSource).toMatch(/\.creation-rail\s*{[^}]*grid-column: 1;/s);
-    expect(cssSource).toMatch(/\.creation-center\s*{[^}]*grid-column: 1;/s);
-    const tierBlocks = cssSource.slice(
-      cssSource.indexOf("@media (min-width: 768px) and (max-width: 1023.98px)"),
+    expect(cssSource).toMatch(/\.creation-center\s*{[^}]*grid-column: 2;/s);
+    expect(cssSource).toMatch(
+      /\.creation-shell\s*{[^}]*grid-template-columns: 248px minmax\(1192px, 1fr\);/s,
     );
-    expect(tierBlocks).toMatch(/\.creation-center\s*{[^}]*grid-column: 2;/s);
   });
 });
 

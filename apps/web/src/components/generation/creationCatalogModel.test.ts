@@ -38,17 +38,25 @@ function legalOnPinned(recipe: GenerationRecipe): boolean {
 }
 
 describe("model families", () => {
-  it("groups the local H3 workflows (3 Config A + 4 studio) into ONE family", () => {
+  it("groups the 4 studio H3 video workflows into ONE family (20261006 Config A 视频档下线)", () => {
     const video = modelFamilies(catalog, "video");
     expect(video.map((family) => family.id)).toEqual(["minimax-h3-local"]);
-    expect(video[0]?.entries).toHaveLength(7);
-    expect(video[0]?.modes).toEqual(["text", "first", "first_last", "reference"]);
+    // 20261006: the three Config A video workflows need the `MiniMaxH3HybridLoader`
+    // custom node, which left every 8191 gateway backend — they are legacy now, so
+    // only the four studio workflows remain. The studio set has no multi-reference
+    // workflow, hence no `reference` mode (identity locking goes through a
+    // reference image used as the i2v first frame).
+    expect(video[0]?.entries).toHaveLength(4);
+    expect(video[0]?.modes).toEqual(["text", "first", "first_last"]);
   });
 
-  it("hides image routes the recipe schema can never satisfy (first/last frame on images)", () => {
+  it("hides frame routes on images and keeps the studio image family (20261006 legacy 图片档下线)", () => {
     const [family] = modelFamilies(catalog, "image");
-    expect(family?.id).toBe("comfyui-image-local");
-    expect(family?.modes).toEqual(["text"]);
+    // 20261006: the Config A t2i workflow's H3 nodes are gone from the gateway's
+    // image backend, so its profile left COMFYUI_LOCAL_GENERATION_PROFILES —
+    // Qwen-Image studio is the only local image family the composer offers.
+    expect(family?.id).toBe("qwen-image-studio");
+    expect(family?.modes).toEqual(["text", "reference"]);
   });
 
   it("shows no per-tier notes under the image family's K ladder (20261005 反馈)", () => {
@@ -139,10 +147,18 @@ describe("routes and references", () => {
   });
 
   it("picking a family re-pins and keeps the route when it can", () => {
-    const reference = applyMode(catalog, base, "reference");
-    const again = applyFamily(catalog, reference, "minimax-h3-local");
-    expect(again.mode).toBe("reference");
+    // 一张首帧图落在 first 路线；重选同一族后路线与钉住的 profile 都保持。
+    const first = applyMode(catalog, addReferences(catalog, base, [image("mv_a")]), "first");
+    const again = applyFamily(catalog, first, "minimax-h3-local");
+    expect(again.mode).toBe("first");
     expect(familyForRecipe(catalog, again)?.id).toBe("minimax-h3-local");
+    // 20261006: studio 视频族没有多参考工作流（Config A Ref2VA 依赖已从网关移除的
+    // `MiniMaxH3HybridLoader` 节点），reference 不再是这一族的能力——重选族时回落到
+    // 它支持的第一条路线（text），而不是留在一个族里没有 profile 服务的模式上。
+    const reference = applyMode(catalog, base, "reference");
+    const settled = applyFamily(catalog, reference, "minimax-h3-local");
+    expect(settled.mode).toBe("text");
+    expect(familyForRecipe(catalog, settled)?.id).toBe("minimax-h3-local");
   });
 
   it("plans named frame slots and a capped reference pool from the route capability", () => {
@@ -151,11 +167,13 @@ describe("routes and references", () => {
       frames: ["first_frame"],
       pool: { kinds: [], max: 0 },
     });
+    // 20261006: 本地视频族只剩 studio 图，没有多参考位——reference 路线的参考池为空
+    // （曾经的 `max: 9` 来自已下线的 Config A Ref2VA）。锁身份改走「Qwen-Image 参考图 →
+    // studio i2v 首帧」，见 packages/providers/comfy-workflows/README.md。
     const refCap = capabilityForRecipe(catalog, applyMode(catalog, base, "reference"));
-    // `max: 9` 来自本地 Ref2VA profile 的 `reference_image` 上限（`productionProfiles.ts`），改 profile 要同步。
     expect(referenceSlotPlan(refCap?.modes.find((m) => m.mode === "reference") ?? null)).toEqual({
       frames: [],
-      pool: { kinds: ["image"], max: 9 },
+      pool: { kinds: [], max: 0 },
     });
   });
 });

@@ -1,13 +1,15 @@
 /**
- * 每种模型只有一个权威默认值的解析入口：先看用户显式默认，再走全局默认绑定，最后回退第一个启用
- * 的 provider。
+ * 每种模型只有一个权威默认值的解析入口：先看项目显式覆盖（智能体面板选择，见 `projectModelOverride`），
+ * 再看用户显式默认，然后全局默认绑定，最后回退第一个启用的 provider。
  *
- * 数据通道：`model_bindings` 的全局默认行 + 用户的个人默认（`personalModels`）+ 按 owner 折叠层级
- * 的 provider 配置 → 本模块 → 生成路由 / worker / 状态灯等调用方。
- * 不变量：模型选择只有全局一层，不得再引入项目级、会话级或其他隐藏层——历史上多出的一层项目默认
- *   会静默压过全局绑定，导致「全局切了不生效」和对话中途换 provider。每次分层返工都在这里加回一层，
- *   所以 resolver 入口的注释是硬约束；见 docs/fixlog/20260622-模型解析折叠为单一全局默认.md。
- * 边界：`projectId` 只用于推导 owner，从而决定用个人连接还是系统连接；它不参与模型选择。
+ * 数据通道：`model_bindings` 的项目覆盖行与全局默认行 + 用户的个人默认（`personalModels`）+
+ * 按 owner 折叠层级的 provider 配置 → 本模块 → 生成路由 / worker / 状态灯等调用方。
+ * 不变量：禁止隐藏层——每一层都必须是用户可见、可主动改写、可清除的显式选择（项目覆盖在项目面板
+ *   回显，个人默认在设置页回显）。20260622 折叠掉的是设置页暗中遗留、静默压过全局绑定导致
+ *   「全局切了不生效、对话中途换 provider」的隐藏项目层；2026-10-07 起面板选择升级为显式项目
+ *   覆盖（用户决策：任务跟随面板选择），见 docs/fixlog/2026-10-07-项目级模型覆盖.md。
+ * 边界：`projectId` 参与两件事——项目覆盖行的定位与 owner 推导（决定用个人连接还是系统连接）；
+ *   没有项目的调用方（直呼 {@link defaultModelRefForOwner}）自然跳过项目层。
  */
 import { type DbTransaction, type MarkArtLandDb, modelBindings } from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
@@ -20,6 +22,7 @@ import {
 import { and, eq, isNull } from "drizzle-orm";
 import { defaultTextModelName, encodeModelRef } from "./llm";
 import { ownerDefaultModelSource } from "./personalModels";
+import { projectModelOverrideRef } from "./projectModelOverride";
 import {
   enabledProviderConfigsForOwner,
   resolveOwnerIdForProject,
@@ -43,12 +46,13 @@ interface ResolveDefaultModelRefInput {
  * 解析某一种模型的全局默认 ref：命中全局默认绑定就用它，否则取第一个启用了该 kind 的 provider。
  *
  * 返回 null 表示没有任何可用来源，调用方应报「未配置模型」而不是继续。
+ * 边界：这一层是「无项目覆盖时的全局链」，项目显式覆盖在 {@link defaultModelRefForKind} 里、
+ * 调到本函数之前就已短路返回。
  */
 export function resolveDefaultModelRef(input: ResolveDefaultModelRefInput): string | null {
-  // 唯一真源：该 kind 的全局默认绑定，回退第一个启用的 provider。这里刻意没有项目级模型层——
-  // 项目默认曾经静默压过全局绑定（改全局模型不生效，对话甚至会中途换 provider），已折叠掉；
-  // 不得再引入任何隐藏层。会话级覆盖只在 agent 对话选择器里、逐轮显式传入，不落在这一层。
-  // 见 docs/fixlog/20260622-模型解析折叠为单一全局默认.md
+  // 该 kind 的全局默认绑定，回退第一个启用的 provider。20260622 折叠掉的是隐藏项目层
+  // （设置页暗中遗留、静默压过全局绑定）；现在的项目覆盖是显式的（面板选择、可清除），
+  // 在 defaultModelRefForKind 里优先消费，不在这里。见 docs/fixlog/2026-10-07-项目级模型覆盖.md。
   const binding = input.bindings.find((row) => row.kind === input.kind);
   if (binding) return encodeModelRef(binding.providerId, binding.modelName);
 
@@ -125,16 +129,19 @@ export function repairInvalidDefaultModelBindings(db: MarkArtLandDb | DbTransact
 }
 
 /**
- * 项目上下文里某种模型的默认 ref。`projectId` 只用来推导 owner（决定用谁的 provider 配置层），
- * 模型绑定本身仍是全局的——没有项目层也没有用户层，见
- * docs/designs/2026-08-20-用户绑定LLM连接隔离.md 的「范围收缩」。
+ * 项目上下文里某种模型的默认 ref：项目显式覆盖（面板选择）最优先，之后才走 owner 的全局链
+ * （用户显式默认 → 全局绑定 → 首个启用 provider）。
+ *
+ * 覆盖行指向的连接失效时不在这里拦截——与显式默认同一口径，任务执行时以
+ * `connection_unavailable` 硬失败；入队路由（如章节事件提取）另有提交前预检。
  */
 export function defaultModelRefForKind(
   db: MarkArtLandDb,
-  // 模型绑定本身仍只有全局一层（没有项目/用户层），projectId 只用来推导下面用哪一层 provider 配置。
   projectId: string,
   kind: ModelKind,
 ): string | null {
+  const override = projectModelOverrideRef(db, projectId, kind);
+  if (override) return override;
   return defaultModelRefForOwner(db, resolveOwnerIdForProject(db, projectId), kind, projectId);
 }
 

@@ -3,8 +3,10 @@
  *
  * 数据通道：设置页模型选择器 → 本路由 → `upsertGlobalModelBinding` → `model_bindings` 的
  * `project_id IS NULL` 行；模型解析时由 `defaultModels` 消费。
- * 边界：只管全局默认，不做项目级绑定；解析顺序（全局默认 → 首个启用 provider）不在本文件，
- * 也不得再引入项目级层（见 `docs/fixlog/20260622-模型解析折叠为单一全局默认.md`）。
+ * 边界：本路由只管全局默认行（`projectId IS NULL`）。项目级显式覆盖（智能体面板选择）也是
+ * `model_bindings` 的行，但归 `/api/projects/[projectId]/model-override` 与 `projectModelOverride`
+ * 管，读写都固定带 projectId 条件，两条通道互不越界（2026-10-07「任务跟随面板选择」，
+ * 见 docs/fixlog/2026-10-07-项目级模型覆盖.md）。
  * 不变量：全局行以 `projectId = NULL` 区分，读取与写入都固定带这个条件，不会碰项目行。
  */
 

@@ -271,3 +271,57 @@ describe("official MiniMax text transport", () => {
     });
   });
 });
+
+/**
+ * 设置页的「API 格式」写的就是 `endpoints.authHeader` / `authPrefix`（见
+ * `apps/web/src/components/settings/apiFormat.ts`）。这里钉住它们真的会出现在请求上——
+ * 在此之前这两个字段对文本生成是死配置，用户改了没有任何效果。
+ */
+describe("openai-compatible declared auth header", () => {
+  function headerFetch(captured: { headers?: Headers }): typeof fetch {
+    return async (_url, init) => {
+      captured.headers = new Headers(init?.headers);
+      return new Response(response, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+  }
+
+  it("keeps Authorization: Bearer <key> for the default declaration", async () => {
+    const captured: { headers?: Headers } = {};
+    await generateText({
+      model: resolveTextModel(providerDef, providerConfig, "vision-test", headerFetch(captured)),
+      prompt: "hello",
+    });
+    expect(captured.headers?.get("authorization")).toBe("Bearer key");
+  });
+
+  it("sends the declared header instead of the SDK default when the connection asks for x-api-key", async () => {
+    const captured: { headers?: Headers } = {};
+    const declared: ProviderDef = {
+      ...providerDef,
+      endpoints: { ...providerDef.endpoints, authHeader: "x-api-key", authPrefix: "" },
+    };
+    await generateText({
+      model: resolveTextModel(declared, providerConfig, "vision-test", headerFetch(captured)),
+      prompt: "hello",
+    });
+    expect(captured.headers?.get("x-api-key")).toBe("key");
+    // SDK 自己拼的 Authorization 不能再出现：有些网关见到不认识的鉴权头会直接 401。
+    expect(captured.headers?.get("authorization")).toBeNull();
+  });
+
+  it("honors a non-Bearer prefix", async () => {
+    const captured: { headers?: Headers } = {};
+    const declared: ProviderDef = {
+      ...providerDef,
+      endpoints: { ...providerDef.endpoints, authPrefix: "Token " },
+    };
+    await generateText({
+      model: resolveTextModel(declared, providerConfig, "vision-test", headerFetch(captured)),
+      prompt: "hello",
+    });
+    expect(captured.headers?.get("authorization")).toBe("Token key");
+  });
+});

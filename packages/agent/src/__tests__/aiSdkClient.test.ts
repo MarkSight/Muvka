@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { NoSuchToolError } from "ai";
+import { APICallError, NoSuchToolError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 import {
   AiSdkClient,
+  affordableOutputTokensFromError,
   createInlineReasoningDeltaFilter,
   createLlmLifecycleEmitter,
   createTextProtocolDeltaFilter,
@@ -965,5 +966,131 @@ describe("DSML argument coercion", () => {
 
     const untouched = normalizeTextProtocolToolCalls(block(param("kind", "true", '"x"')), [], []);
     expect(untouched.toolCalls[0]?.arguments).toEqual({ kind: '"x"' });
+  });
+});
+
+describe("余额不足降档 max_tokens 重试", () => {
+  // OpenRouter 余额不足（402）的真实报错文案，可负担数量只出现在文本里。
+  const OPENROUTER_402_MESSAGE =
+    "This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, " +
+    "but can only afford 59636. To increase, visit https://openrouter.ai/settings/credits and add more credits";
+  type MockCallOptions = Parameters<InstanceType<typeof MockLanguageModelV4>["doGenerate"]>[0];
+  const affordError = () =>
+    new APICallError({
+      message: OPENROUTER_402_MESSAGE,
+      url: "https://openrouter.ai/api/v1/chat/completions",
+      requestBodyValues: {},
+      statusCode: 402,
+      isRetryable: false,
+    });
+  const generateResult = (text: string) => ({
+    content: [{ type: "text" as const, text }],
+    finishReason: { unified: "stop", raw: "stop" } as const,
+    usage: {
+      inputTokens: { total: 2, noCache: 2, cacheRead: 0, cacheWrite: 0 },
+      outputTokens: { total: 1, text: 1, reasoning: 0 },
+    },
+    warnings: [],
+  });
+
+  it("affordableOutputTokensFromError 解析「can only afford N」，其余文案返回 null", () => {
+    expect(affordableOutputTokensFromError(OPENROUTER_402_MESSAGE)).toBe(59636);
+    expect(affordableOutputTokensFromError("This request requires more credits.")).toBeNull();
+    expect(affordableOutputTokensFromError("can only afford 0 tokens")).toBeNull();
+    expect(affordableOutputTokensFromError("quota exceeded for model")).toBeNull();
+  });
+
+  it("call：请求的 max_tokens 超出余额时按可负担值降档重试一次", async () => {
+    const calls: MockCallOptions[] = [];
+    const model = new MockLanguageModelV4({
+      doGenerate: async (options) => {
+        calls.push(options);
+        if (calls.length === 1) throw affordError();
+        return generateResult("ok");
+      },
+    });
+    const client = new AiSdkClient(() => model);
+
+    await expect(
+      client.call(baseLifecycleInput({ maxOutputTokens: 65536 })),
+    ).resolves.toMatchObject({ text: "ok" });
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.maxOutputTokens).toBe(65536);
+    expect(calls[1]?.maxOutputTokens).toBe(59636);
+  });
+
+  it("call：请求上限已在可负担范围内时不重试", async () => {
+    let attempts = 0;
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        attempts += 1;
+        throw affordError();
+      },
+    });
+    const client = new AiSdkClient(() => model);
+
+    await expect(client.call(baseLifecycleInput({ maxOutputTokens: 59636 }))).rejects.toThrow(
+      APICallError,
+    );
+    expect(attempts).toBe(1);
+  });
+
+  it("call：与余额无关的 provider 错误不触发降档", async () => {
+    let attempts = 0;
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        attempts += 1;
+        throw new APICallError({
+          message: "insufficient quota for org",
+          url: "https://api.openai.com/v1/chat/completions",
+          requestBodyValues: {},
+          statusCode: 429,
+          isRetryable: false,
+        });
+      },
+    });
+    const client = new AiSdkClient(() => model);
+
+    await expect(client.call(baseLifecycleInput())).rejects.toThrow();
+    expect(attempts).toBe(1);
+  });
+
+  it("stream：首次请求被拒时按可负担值降档重试一次", async () => {
+    const calls: MockCallOptions[] = [];
+    const model = new MockLanguageModelV4({
+      doStream: async (options) => {
+        calls.push(options);
+        if (calls.length === 1) throw affordError();
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: "stream-start", warnings: [] });
+              controller.enqueue({ type: "text-start", id: "t1" });
+              controller.enqueue({ type: "text-delta", id: "t1", delta: "ok" });
+              controller.enqueue({ type: "text-end", id: "t1" });
+              controller.enqueue({
+                type: "finish",
+                finishReason: { unified: "stop", raw: "stop" },
+                usage: {
+                  inputTokens: { total: 2, noCache: 2, cacheRead: 0, cacheWrite: 0 },
+                  outputTokens: { total: 1, text: 1, reasoning: 0 },
+                },
+              });
+              controller.close();
+            },
+          }),
+        };
+      },
+    });
+    const client = new AiSdkClient(() => model);
+
+    await expect(
+      client.stream(baseLifecycleInput({ maxOutputTokens: 65536 }), {}),
+    ).resolves.toMatchObject({ text: "ok" });
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.maxOutputTokens).toBe(65536);
+    expect(calls[1]?.maxOutputTokens).toBe(59636);
   });
 });

@@ -114,6 +114,14 @@ export const CONNECTION_DESCRIPTION_MAX_LENGTH = 500;
 export const CONNECTION_MODEL_NAME_MAX_LENGTH = 200;
 /** 每个个人连接最多可声明的模型数量。 */
 export const CONNECTION_MAX_MODELS = 200;
+/**
+ * 单个模型可声明的上下文 / 输出 token 上限的宿主值域上界。
+ *
+ * 比 `TEXT_GENERATION_TOKEN_LIMIT` 宽得多：后者是宿主自身允许请求的上限，而模型真实能力可以更大
+ * （Gemini 一类的百万级上下文）。这里只挡明显离谱的输入，不把模型能力截断成宿主上限——
+ * 截断会让设置页显示一个假的「模型上限」。
+ */
+export const CONNECTION_MODEL_TOKEN_MAX = 10_000_000;
 /** 单个 definition id 或模型引用的最大长度，单位字符。 */
 export const CONNECTION_PROVIDER_ID_MAX_LENGTH = 128;
 
@@ -208,6 +216,13 @@ export const ManualConnectionModelSchema = z
      * 直接调用模型时由 `promptGeneration.resolveModel` 据此选择提示词结构。
      */
     promptFormat: VideoPromptFormat.optional(),
+    /**
+     * 仅文本模型使用：模型可接受的上下文 token 上限。省略表示「未声明」，由 `TextModelDefSchema`
+     * 的默认值兜底；设置页输入模型名后自动拉取并回填，用户可改。
+     */
+    contextWindow: z.number().int().positive().max(CONNECTION_MODEL_TOKEN_MAX).optional(),
+    /** 仅文本模型使用：单次响应允许生成的最大 token 数；省略语义同上。 */
+    maxOutputTokens: z.number().int().positive().max(CONNECTION_MODEL_TOKEN_MAX).optional(),
   })
   .strict();
 /** 通过手动模型 schema 校验后的定义。 */
@@ -493,7 +508,18 @@ export function buildPersonalProviderDefinition(
     // schema 会补齐能力默认字段，因此这里只构造可通过 ProviderDefSchema 的最小对象。
     switch (model.kind) {
       case "text":
-        return { kind: "text", name, modelName, ...transport };
+        // 长度是用户确认过（或从端点元数据回填）的真实能力值，必须显式透传：漏掉这两项就会
+        // 落回 TextModelDefSchema 的 256k 默认值，把用户填的数字静默丢掉。
+        return {
+          kind: "text",
+          name,
+          modelName,
+          ...transport,
+          ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
+          ...(model.maxOutputTokens === undefined
+            ? {}
+            : { maxOutputTokens: model.maxOutputTokens }),
+        };
       case "image":
         return { kind: "image", name, modelName, ...transport };
       case "video":

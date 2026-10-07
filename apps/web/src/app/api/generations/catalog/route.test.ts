@@ -24,7 +24,7 @@ const db = createDb(":memory:");
 vi.mock("@/lib/server/context", () => ({ serverContext: () => ({ db }) }));
 
 const { GET } = await import("./route");
-const { CREATION_GENERATION_PROFILE_REGISTRY } = await import(
+const { CREATION_NEW_TASK_PROFILE_REGISTRY } = await import(
   "@/lib/server/creationGenerationRegistry"
 );
 const { COMFYUI_LOCAL_WORKFLOW_IDS } = await import("@markartland/providers");
@@ -37,6 +37,7 @@ db.insert(users)
   ])
   .run();
 // 每条本地 profile 钉住的 workflow id 都有对应行（占位 JSON 即可，目录只查存在性）。
+// 20261006：legacy 的 configA 文生图不再进目录，但 studio 全系 + configA 视频都在。
 db.insert(comfyApiFiles)
   .values(
     (Object.entries(COMFYUI_LOCAL_WORKFLOW_IDS) as [string, string][])
@@ -88,12 +89,14 @@ describe("GET /api/generations/catalog", () => {
     expect((await catalogFor(null)).status).toBe(401);
   });
 
-  it("lists exactly the submit registry, grouped into local model families", async () => {
+  it("lists exactly the new-task registry, grouped into local model families", async () => {
     const { status, body } = await catalogFor("usr_1");
     expect(status).toBe(200);
     // 逐条比对 profileRef（`<providerId>:<modelName>:<profileVersion>`），目录多一条或少一条都算违约。
+    // 20261006：目录只列新任务候选——legacy（configA 文生图）不在其中，提交注册表仍含它供
+    // 冻结请求重试解析。
     expect(body.models.map((entry) => entry.capability.profileRef).sort()).toEqual(
-      CREATION_GENERATION_PROFILE_REGISTRY.map(
+      CREATION_NEW_TASK_PROFILE_REGISTRY.map(
         (profile) => `${profile.providerId}:${profile.modelName}:${profile.profileVersion}`,
       ).sort(),
     );
@@ -102,10 +105,11 @@ describe("GET /api/generations/catalog", () => {
     // bundled "Seedream 图像" row hid the five models the API actually offers).
     // 20261003 可灵接入: the four Kling wire ids are likewise one family each.
     // 20261003 海螺接入: the two MiniMax Hailuo cloud models are one family each.
+    // 20261006: the legacy configA t2i profile left the catalog — its
+    // "comfyui-image-local" row is gone, Qwen-Image studio is the local image family.
     expect(families).toEqual(
       new Set([
         "minimax-h3-local",
-        "comfyui-image-local",
         "qwen-image-studio",
         "doubao-seedream-5-0-pro",
         "doubao-seedream-5-0",
@@ -249,13 +253,21 @@ describe("GET /api/generations/catalog", () => {
   // 20261005 回归：提交在钉绑 workflow 行缺失时必被 `workflow_missing` 拒掉
   // （`freezeWorkflowBinding`，D-004），所以目录不能把这样的 profile 摆成 connected。
   // 复现的是真实故障链：库里没有 workflow 行、comfyui 连接仍启用 → composer 照常提供
-  // 「ComfyUI 图像」→ 提交失败只剩一句笼统的「提交失败」。
+  // 该模型 → 提交失败只剩一句笼统的「提交失败」。
   it("downgrades profiles whose pinned workflow row is gone to unavailable", async () => {
-    // 删掉图片 workflow 行：只有 comfyui-image-local 族受影响，其余本地族照旧 connected。
-    db.delete(comfyApiFiles).where(eq(comfyApiFiles.id, COMFYUI_LOCAL_WORKFLOW_IDS.image)).run();
+    // 删掉 studio 文生图 workflow 行：只有 qwen-image-studio 族受影响，其余本地族照旧 connected。
+    db.delete(comfyApiFiles)
+      .where(eq(comfyApiFiles.id, COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i))
+      .run();
 
     const { body } = await catalogFor("usr_1");
-    const image = body.models.filter((entry) => entry.familyId === "comfyui-image-local");
+    // 只删 t2i 的行：族里另一条 ref1 profile 的行还在，照旧 connected——降级按 profile 逐条判定。
+    const image = body.models.filter(
+      (entry) =>
+        entry.familyId === "qwen-image-studio" &&
+        entry.capability.modelName ===
+          `comfyui-studio-image-t2i:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i}`,
+    );
     expect(image.length).toBeGreaterThan(0);
     expect(image.every((entry) => entry.availability === "unavailable")).toBe(true);
     expect(
@@ -267,7 +279,7 @@ describe("GET /api/generations/catalog", () => {
     // 行恢复后目录立即回到 connected——目录是每次请求现算的，不需要重启或失效。
     db.insert(comfyApiFiles)
       .values({
-        id: COMFYUI_LOCAL_WORKFLOW_IDS.image,
+        id: COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i,
         name: "flow-image",
         kind: "image",
         json: JSON.stringify({ "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } } }),
@@ -278,7 +290,12 @@ describe("GET /api/generations/catalog", () => {
     const restored = await catalogFor("usr_1");
     expect(
       restored.body.models
-        .filter((entry) => entry.familyId === "comfyui-image-local")
+        .filter(
+          (entry) =>
+            entry.familyId === "qwen-image-studio" &&
+            entry.capability.modelName ===
+              `comfyui-studio-image-t2i:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i}`,
+        )
         .every((entry) => entry.availability === "connected"),
     ).toBe(true);
   });

@@ -56,7 +56,8 @@ interface CatalogModel {
  * 读当前用户的模型目录。
  *
  * 鉴权与隔离：当前用户；只列自己可见的启用连接（个人优先、系统兜底），不含他人的个人定义。
- * 输入：query `kind`（`text`/`image`/`video`/`tts` 之一；非法 400 `invalid_kind`；缺省四类全要）。
+ * 输入：query `kind`（`text`/`image`/`video`/`tts` 之一；非法 400 `invalid_kind`；缺省四类全要）；
+ * `refresh=1` 跳过发现缓存重新拉取（模型选择器的手动刷新）。
  * 输出：`{ models, providerErrors, contract }`；发现失败只按 provider 记进 `providerErrors`，
  * 不拖垮整份目录。
  * 副作用：只读；发现结果进 `cachedModelDiscovery` 的缓存，按定义修订号与凭证指纹失效（D-007）。
@@ -74,6 +75,9 @@ export async function GET(req: Request) {
   } else {
     kinds = ["text", "image", "video", "tts"];
   }
+  // `refresh=1` 跳过发现缓存但仍回写：模型选择器的手动刷新按钮用。与 per-provider 路由的
+  // 同名参数同口径，只影响缓存读取，不改变目录的组装规则。
+  const forceRefresh = new URL(req.url).searchParams.get("refresh") === "1";
 
   const { db } = serverContext();
   const commerce = commerceConfig(db);
@@ -110,6 +114,7 @@ export async function GET(req: Request) {
             providerDefinitionRevisionToken(db, config.providerId, config.userId ?? null),
           ),
           () => discoverProviderModels(def, hydrated, kind, providerPolicyFetch),
+          { forceRefresh },
         );
         // 与注册表口径一致：非空 `enabledModels` 白名单恰好是这条连接服务的模型集
         // （`ProviderRegistry.enabledModels` 在生成前用的同一条规则）——选择器不得提供一个

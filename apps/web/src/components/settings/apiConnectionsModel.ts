@@ -92,6 +92,10 @@ export interface ConnectionProviderDto {
     promptFormat?: string;
     /** 文本模型是否支持图像输入；未声明 = 无证据（界面标「未核实」）。 */
     supportsVision?: boolean;
+    /** 只有文本模型有：上下文 token 上限。 */
+    contextWindow?: number;
+    /** 只有文本模型有：单次输出 token 上限。 */
+    maxOutputTokens?: number;
   }[];
 }
 
@@ -105,6 +109,15 @@ export interface DeclaredConnectionModel {
   name: string;
   transport?: string;
   promptFormat?: string;
+  /**
+   * 只有文本模型有：上下文 token 上限与单次输出上限。设置页输入模型名时自动拉取并回填，用户可改。
+   * 省略表示「未声明」，落库后由 `TextModelDefSchema` 的默认值兜底。
+   *
+   * 编辑往返必须原样带回这两个值：`personalDefinitionUpdate` 发的是完整定义，漏掉它们等于把用户
+   * 确认过的长度在改一次显示名之后静默重置。
+   */
+  contextWindow?: number;
+  maxOutputTokens?: number;
 }
 
 /** 定义声明的端点覆盖；每次编辑都原样带回。 */
@@ -433,6 +446,22 @@ export function connectionCountsByKind(data: ConnectionsResponse): Record<Connec
 /* ── 单条定义声明的模型 ───────────────────────────────────────────────── */
 
 /**
+ * 模型长度字段的规范化：只带上真的声明过的项。
+ *
+ * 读定义、新增、编辑往返三处共用它，避免某一处漏一项——`personalDefinitionUpdate` 发的是完整定义，
+ * 任何一处漏掉长度都会在下次保存时把它重置回默认值。
+ */
+function modelTokenFields(model: {
+  contextWindow?: number;
+  maxOutputTokens?: number;
+}): { contextWindow?: number; maxOutputTokens?: number } {
+  return {
+    ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
+    ...(model.maxOutputTokens === undefined ? {} : { maxOutputTokens: model.maxOutputTokens }),
+  };
+}
+
+/**
  * 定义声明的模型，规格化成可以往返编辑的形态。类别不在 `CONNECTION_KINDS` 里的模型直接丢弃，
  * 非法类别不会进入编辑往返；`name` 缺省时用 `modelName`。
  */
@@ -446,6 +475,7 @@ export function declaredModelsOf(provider: ConnectionProviderDto): DeclaredConne
       name: model.name ?? model.modelName,
       ...(model.transport ? { transport: model.transport } : {}),
       ...(model.promptFormat ? { promptFormat: model.promptFormat } : {}),
+      ...modelTokenFields(model),
     });
   }
   return out;
@@ -511,7 +541,14 @@ export function isModelDeclared(
  */
 export function withModelAdded(
   models: readonly DeclaredConnectionModel[],
-  input: { kind: ConnectionKind; modelName: string; name: string; transport?: string },
+  input: {
+    kind: ConnectionKind;
+    modelName: string;
+    name: string;
+    transport?: string;
+    contextWindow?: number;
+    maxOutputTokens?: number;
+  },
 ): DeclaredConnectionModel[] {
   const modelName = input.modelName.trim();
   if (!modelName || isModelDeclared(models, input.kind, modelName)) return [...models];
@@ -522,6 +559,7 @@ export function withModelAdded(
       modelName,
       name: input.name.trim() || modelName,
       ...(input.transport ? { transport: input.transport } : {}),
+      ...modelTokenFields(input),
     },
   ];
 }
@@ -533,6 +571,47 @@ export function withModelRemoved(
   modelName: string,
 ): DeclaredConnectionModel[] {
   return models.filter((model) => !(model.kind === kind && model.modelName === modelName));
+}
+
+/* ── 模型长度展示 ─────────────────────────────────────────────────────── */
+
+/**
+ * 把 token 数缩成一眼能读的值：先试二进制进位（1024 的整数倍 → K/M），再试十进制进位
+ * （1000 的整数倍 → K/M），都不是就原样返回。
+ *
+ * 两种进位都要，因为厂商两种都用：256×1024 = 262144 要显示成 `256K`，而 200000 要显示成 `200K`。
+ * 不做四舍五入成近似值——设置页里的数字会被用户当成模型真实能力，「约 262K」这种写法只会让人
+ * 分不清是 262144 还是 262000。
+ */
+export function formatTokenCount(tokens: number): string {
+  for (const [base, suffix] of [
+    [1_048_576, "M"],
+    [1_000_000, "M"],
+    [1_024, "K"],
+    [1_000, "K"],
+  ] as const) {
+    if (tokens >= base && tokens % base === 0) return `${tokens / base}${suffix}`;
+  }
+  return String(tokens);
+}
+
+/**
+ * 模型行上的长度摘要，只拼真的声明过的维度；两个都没有时返回空串，调用方据此不渲染。
+ *
+ * 标签由调用方本地化后传进来：本模块不持有文案。
+ */
+export function modelTokenSummary(
+  model: Pick<DeclaredConnectionModel, "contextWindow" | "maxOutputTokens">,
+  labels: { context: string; output: string },
+): string {
+  const parts: string[] = [];
+  if (model.contextWindow !== undefined) {
+    parts.push(`${formatTokenCount(model.contextWindow)} ${labels.context}`);
+  }
+  if (model.maxOutputTokens !== undefined) {
+    parts.push(`${formatTokenCount(model.maxOutputTokens)} ${labels.output}`);
+  }
+  return parts.join(" · ");
 }
 
 /* ── 每模型启用开关（config.enabledModels） ───────────────────────────── */
@@ -603,6 +682,7 @@ export function personalDefinitionUpdate(
       name: model.name,
       ...(model.transport ? { transport: model.transport } : {}),
       ...(model.promptFormat ? { promptFormat: model.promptFormat } : {}),
+      ...modelTokenFields(model),
     })),
   });
   return parsed.success ? { expectedRevision: card.revision, definition: parsed.data } : null;

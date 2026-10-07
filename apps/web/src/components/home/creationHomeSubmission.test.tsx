@@ -1,7 +1,10 @@
 import { FeedbackProvider } from "@/components/feedback/FeedbackProvider";
 import { localCatalogFixture } from "@/lib/creationModelCatalog.fixture";
 import { I18nProvider } from "@/lib/i18n/provider";
-import { COMFYUI_IMAGE_GENERATION_PROFILE, resolveGenerationProfile } from "@markartland/providers";
+import {
+  COMFYUI_STUDIO_IMAGE_T2I_GENERATION_PROFILE,
+  resolveGenerationProfile,
+} from "@markartland/providers";
 import type { GenerationRecipe } from "@markartland/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -30,10 +33,12 @@ const recipe: GenerationRecipe = {
   inputs: [],
   output: { image: { count: 1, aspect: "16:9", resolution: "1.5K", format: "png" } },
   controls: { promptEnhancement: false },
+  // 20261006：钉 studio t2i——目录夹具已不含 legacy 的 configA 文生图，保存的旧 pin
+  // 会被 reconcileWithCatalog heal 成它，mock 的冲突组必须与 heal 后的钉选一致。
   selection: {
     policy: "pinned",
     providerId: "comfyui",
-    modelName: COMFYUI_IMAGE_GENERATION_PROFILE.modelName,
+    modelName: COMFYUI_STUDIO_IMAGE_T2I_GENERATION_PROFILE.modelName,
   },
 };
 
@@ -99,7 +104,7 @@ it.each(["field", "availability"] as const)(
         kind === "field"
           ? { ...recipe, output: { image: { ...recipe.output.image, resolution: "unsupported" } } }
           : recipe,
-      profiles: [COMFYUI_IMAGE_GENERATION_PROFILE],
+      profiles: [COMFYUI_STUDIO_IMAGE_T2I_GENERATION_PROFILE],
       availability: [],
     });
     const originalMock = requestJsonMock.getMockImplementation()!;

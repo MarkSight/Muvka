@@ -150,7 +150,9 @@ describe("§7.6 overlay density (D-015)", () => {
   });
 
   it("F1 (compact) shows only the top-right status and the bottom-left duration", () => {
-    const html = render({ frame: "compact", kind: "video", duration: 8 });
+    // F1 的时长胶囊画在「无控制条」的画面上（有点击放大的视频走这条路；无 onClick 的视频
+    // 由控制条接管下沿，见下面「control bar replaces」用例）。
+    const html = render({ frame: "compact", kind: "video", duration: 8, onClick: () => {} });
     const positions = [...html.matchAll(/data-overlay="([a-z-]+)"/g)].map((m) => m[1]);
     expect(positions.sort()).toEqual(["bottom-left", "top-right"]);
     // F1 去掉放大按钮与媒体类型角标（§7.6）。
@@ -162,6 +164,17 @@ describe("§7.6 overlay density (D-015)", () => {
 
   it("renders no duration pill when the media has no known duration", () => {
     expect(render({ frame: "card", kind: "image" })).not.toContain('data-overlay="bottom-left"');
+  });
+
+  it("the control bar replaces the bottom-left duration pill on every tier (no overlap)", () => {
+    // 2026-10-06：控制条贴下沿整条渲染，左下时长胶囊再画上去会正好压住播放/静音键——
+    // 有控制条时胶囊让位，时长并进控制条尾端（`当前时间/总时长`，§7.7），信息不丢。
+    for (const frame of ["compact", "card", "stage"] as const) {
+      const html = render({ frame, kind: "video", duration: 8 });
+      expect(html).toContain('data-control-bar="video"');
+      expect(html).not.toContain('data-overlay="bottom-left"');
+      expect(html).toContain("0:00 / 0:08");
+    }
   });
 
   it("F2/F3 add the top-left type pill and the bottom-right zoom button", () => {

@@ -300,6 +300,10 @@ export function MediaPreview({
   // §7.6 叠加密度：F0 不叠加；F1 只留状态与时长；F2/F3 全套。占位与失败不是「画面上的媒体」，也不叠加。
   const overlayTier: "none" | "compact" | "full" =
     frame === "micro" || !ok ? "none" : frame === "compact" ? "compact" : "full";
+  // 控制条贴下沿整条渲染，显示时左下时长胶囊必须让位，否则胶囊会正好压住播放/静音键（2026-10-06）。
+  // 不按 §7.6「仅 F2/F3」收窄档位：compact 候选卡的控制条播放键是唯一可访问播放入口
+  // （CreationTimeline 契约）；时长信息改为并进控制条尾端（§7.7 的 F3 模型推广到所有控制条档位）。
+  const controlBarVisible = kind === "video" && !onClick;
   return (
     <div
       className={`relative overflow-hidden border border-line bg-letterbox ${FRAME_RADIUS_CLASS[frame]} ${className}`}
@@ -316,6 +320,8 @@ export function MediaPreview({
             onNaturalSize={reportNaturalSize}
             onDuration={setMediaDuration}
             playbackGroup={playbackGroup}
+            showControlBar={controlBarVisible}
+            totalSeconds={durationSeconds}
           />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
@@ -403,7 +409,8 @@ export function MediaPreview({
           kind={kind}
           ratio={ratioLabel ?? ratio}
           tier={overlayTier}
-          durationLabel={durationLabel}
+          // 控制条渲染时占据画框下沿整条，左下时长胶囊让位；时长改由控制条尾端显示（§7.7）。
+          durationLabel={controlBarVisible ? null : durationLabel}
           selected={selected}
           stale={stale}
           onZoom={onClick}
@@ -431,6 +438,8 @@ function VideoPreview({
   onNaturalSize,
   onDuration,
   playbackGroup,
+  showControlBar,
+  totalSeconds,
 }: {
   src: string;
   fitClass: string;
@@ -441,12 +450,18 @@ function VideoPreview({
   /** 元素自身时长，回调给上层的 §7.6 左下时长胶囊。 */
   onDuration?: (seconds: number) => void;
   playbackGroup?: string;
+  /** §7.6：控制条只在无点击放大的视频上渲染（由父组件判定）。 */
+  showControlBar: boolean;
+  /** 已知总时长（秒，`duration` prop 或元素元数据）；控制条尾端的时间标签依赖它。 */
+  totalSeconds: number | null;
 }) {
   const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
   /** 播放进度百分比（0～100），只用于控制条。 */
   const [progress, setProgress] = useState(0);
+  /** 当前播放时间（秒），§7.7 F3 控制条的时间标签用。 */
+  const [currentSeconds, setCurrentSeconds] = useState(0);
   // 2026-09-25：静音是站点级开关（`useMediaSound`），不是每个播放器的局部状态——
   // 取消静音会让当前与之后的所有视频一起出声，而不是只放开这一个。
   const { muted, setMuted } = useMediaSound();
@@ -473,6 +488,7 @@ function VideoPreview({
       setProgress(0);
       return;
     }
+    setCurrentSeconds(video.currentTime);
     setProgress((video.currentTime / video.duration) * 100);
   };
 
@@ -539,7 +555,7 @@ function VideoPreview({
         }}
         onEnded={() => setPlaying(false)}
       />
-      {!onClick && (
+      {showControlBar && (
         /* §7.7 控制条：贴在画框下沿内侧，高 28，胶囊形，暗色底。
            §2.5 的媒体 token 里只有 `scrim`、`control-bg/fg` 已经是 Tailwind 颜色名，其余还没有
            对应类名（`tailwind.config.ts` 不在本任务文件范围内），因此以 CSS 变量写进 `style`——
@@ -565,8 +581,7 @@ function VideoPreview({
               <Play size={12} aria-hidden="true" />
             )}
           </button>
-          {/* 放在播放键右侧而不是行尾：画框自己的放大按钮（`CreationCandidateCard`）
-              压在右下角。 */}
+          {/* 静音紧跟播放键；行尾留给下面的 `当前时间/总时长` 标签。 */}
           <button
             type="button"
             className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full after:absolute after:-inset-3 after:content-['']"
@@ -608,6 +623,16 @@ function VideoPreview({
             onChange={(e) => seek(Number(e.currentTarget.value))}
             aria-label={t.videoProgress}
           />
+          {totalSeconds !== null && Number.isFinite(totalSeconds) && totalSeconds >= 0 && (
+            /* §7.7：控制条尾端的 `当前时间/总时长`（10/500，tabular-nums）。左下时长胶囊
+                在控制条渲染时让位，时长信息由这里承接，所有控制条档位一致。 */
+            <span
+              className="shrink-0 select-none pr-0.5 text-10 font-medium tabular-nums"
+              style={overlayFgStyle}
+            >
+              {formatDuration(currentSeconds)} / {formatDuration(totalSeconds)}
+            </span>
+          )}
         </div>
       )}
     </>

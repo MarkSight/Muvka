@@ -314,9 +314,16 @@ export function creationModelFamilyFor(
 
 /**
  * 目录的确定性排序：先按可用性（connected → degraded → unavailable），再按族 rank，
- * 最后按 `profileRef` 字典序。
+ * 同级（可用性与 rank 都相同）时保持入参顺序——入参来自注册表的声明顺序，所以**族内
+ * profile 的优先级由注册表数组顺序表达**。
  *
- * 入参不被修改；同一份目录在任何端排出的顺序都一样，composer 的默认选择依赖这一点。
+ * 这条「同级保序」是必需的，不能退回按 `profileRef` 字典序：族里多个 profile 可能都支持
+ * 同一个模式（studio 视频族的 fl2v 声明了 first + first_last，i2v 只声明 first），而
+ * `entryForMode` 取第一个命中的 profile。字典序会因 modelName 前缀把 fl2v 排在 i2v 前，
+ * 于是「一张首帧图」的草稿被钉到首尾帧工作流而不是推荐的 i2v；按声明顺序排则由注册表
+ * 数组（t2v → i2v → fl2v → lipsync）直接决定谁是该模式的主力。
+ *
+ * 入参不被修改；同一份注册表在任何端排出的顺序都一样，composer 的默认选择依赖这一点。
  */
 export function sortCatalog(entries: readonly CreationModelCatalogEntry[]) {
   const availabilityOrder: Record<CreationModelAvailability, number> = {
@@ -324,11 +331,11 @@ export function sortCatalog(entries: readonly CreationModelCatalogEntry[]) {
     degraded: 1,
     unavailable: 2,
   };
+  // 稳定排序（ES2019 起 Array#sort 保证稳定）：同级保序，即保留注册表声明顺序。
   return [...entries].sort(
     (left, right) =>
       availabilityOrder[left.availability] - availabilityOrder[right.availability] ||
-      left.rank - right.rank ||
-      left.capability.profileRef.localeCompare(right.capability.profileRef),
+      left.rank - right.rank,
   );
 }
 

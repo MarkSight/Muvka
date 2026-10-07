@@ -18,6 +18,7 @@ import { enabledProviderConfigsForOwner } from "@/lib/server/providerConfigResol
 import { findVisibleProviderDefinition } from "@/lib/server/providerDefinitions";
 import { type MarkArtLandDb, comfyApiFiles } from "@markartland/db";
 import {
+  COMFYUI_LEGACY_GENERATION_PROFILES,
   COMFYUI_LOCAL_GENERATION_PROFILES,
   DOUBAO_SEEDREAM_GENERATION_PROFILES,
   type GenerationProviderAvailabilityInput,
@@ -42,8 +43,11 @@ import { eq } from "drizzle-orm";
  * kling → kling_video）。
  * 启用一个云 provider 就是在下面展开它的 profile；可用性按用户解析，目录标签与默认值在
  * `creationModelCatalog.ts`，composer 不用改。
- * 2026-09-24：把本地 MiniMax H3 的 ComfyUI 部署（Config A 的 I2V 与 Ref2VA 工作流）和本地
- * ComfyUI 图片工作流接进注册表。
+ * 2026-09-24：把本地 MiniMax H3 的 ComfyUI 部署（Config A 的 I2V 与 Ref2VA 工作流）接进注册表。
+ * 2026-10-06：本地图片与视频档都只留 studio 工作流——Config A 全系（文生图 + 文生/图生/多参考
+ * 视频）的模型链依赖 `MiniMaxH3HybridLoader` 自定义节点，而该节点在 2026-10-05 studio 布局后
+ * 已从 8191 网关所有后端移除，新提交必然 400 `missing_node_type`，已全部移入
+ * {@link COMFYUI_LEGACY_GENERATION_PROFILES}（只服务冻结请求重试，见下）。
  */
 const CREATION_CLOUD_PROFILE_EXTENSIONS: readonly GenerationCapabilityProfile[] = [
   ...DOUBAO_SEEDREAM_GENERATION_PROFILES,
@@ -51,10 +55,28 @@ const CREATION_CLOUD_PROFILE_EXTENSIONS: readonly GenerationCapabilityProfile[] 
   ...KLING_GENERATION_PROFILES,
 ];
 
-/** 创作首页实际生效的能力清单：本地 profile 加上面登记的云端扩展。 */
-export const CREATION_GENERATION_PROFILE_REGISTRY: readonly GenerationCapabilityProfile[] = [
+/**
+ * 创作首页新任务的候选清单：composer 目录按它组装（`buildCreationModelCatalog`），
+ * 用户在界面上能钉住的 profile 都在这里。已下线的旧画像不在此列。
+ */
+export const CREATION_NEW_TASK_PROFILE_REGISTRY: readonly GenerationCapabilityProfile[] = [
   ...COMFYUI_LOCAL_GENERATION_PROFILES,
   ...CREATION_CLOUD_PROFILE_EXTENSIONS,
+];
+
+/**
+ * 创作首页实际生效的能力清单：新任务候选加上仅供冻结请求重试解析的旧画像。
+ *
+ * 2026-10-06：Config A 全系（文生图 + 文生/图生/多参考视频）工作流的 H3 自定义节点
+ * `MiniMaxH3HybridLoader` 已不在 8191 网关任何后端上，它们不再作为新任务候选
+ * （目录不提供、composer 钉不住），但已冻结的旧请求仍钉着
+ * `comfyui-image:<workflowId>` 或 `comfyui-minimax-h3-configa-*:<workflowId>`——
+ * derive/重试与历史一致性推导（`conformLegacyCreationOutput`）必须还能解析到原工作流，
+ * 所以保留在完整注册表里。
+ */
+export const CREATION_GENERATION_PROFILE_REGISTRY: readonly GenerationCapabilityProfile[] = [
+  ...CREATION_NEW_TASK_PROFILE_REGISTRY,
+  ...COMFYUI_LEGACY_GENERATION_PROFILES,
 ];
 
 /**
@@ -80,11 +102,14 @@ export function resolveCreationAvailability(
 }
 
 /**
- * composer 的模型目录：每个注册表 profile 的 UI 投影，加模型族、部署徽标、按用户的可用性与推荐默认值。
+ * composer 的模型目录：新任务候选的 UI 投影，加模型族、部署徽标、按用户的可用性与各族推荐默认值。
  * 只读，不探测 provider。
  *
  * 20261005：连接已启用但 profile 钉住的 ComfyUI workflow 行已被删除时降为 `unavailable`——
  * 提交会在冻结绑定时被 `workflow_missing` 拒掉，目录不再把提交不了的模型摆成可选。
+ * 20261006：只列新任务候选（`CREATION_NEW_TASK_PROFILE_REGISTRY`）——下线的旧画像
+ * （Config A 全系，H3 混合加载节点已从网关移除）不再出现在模型菜单里；它们的冻结
+ * 请求重试走完整注册表，与本目录无关。
  */
 export function buildCreationModelCatalog(
   db: MarkArtLandDb,
@@ -94,7 +119,7 @@ export function buildCreationModelCatalog(
     resolveCreationAvailability(db, userId).map((entry) => [entry.providerId, entry.state]),
   );
   return sortCatalog(
-    CREATION_GENERATION_PROFILE_REGISTRY.map((profile) => {
+    CREATION_NEW_TASK_PROFILE_REGISTRY.map((profile) => {
       const capability = projectGenerationCapabilityForUi(profile);
       // A provider the user registered themselves is "visible" to them only;
       // an unknown id falls back to the raw id, never to a foreign name.

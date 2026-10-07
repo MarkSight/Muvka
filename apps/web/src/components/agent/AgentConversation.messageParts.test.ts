@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
 import { describe, expect, it } from "vitest";
+import { catalogRowsToProviders } from "../settings/modelPickerState";
 import { recallNoticeFromData, resolveAgentTextModel, toUIMessages } from "./AgentConversation";
 
 describe("AgentConversation approval message parts", () => {
@@ -561,6 +562,35 @@ describe("AgentConversation default model, collapsed metrics and recall failure"
         configs: [{ providerId: "p1", enabled: false }],
       }),
     ).toBe("");
+  });
+
+  it("resolves a personal catalog model while retaining the explicit project override", () => {
+    const available = catalogRowsToProviders([
+      {
+        providerId: "personal_text",
+        providerName: "Personal connection",
+        kind: "text",
+        name: "Personal model",
+        modelName: "personal-model",
+      },
+    ]);
+    const enabled = available.map((provider) => ({ providerId: provider.id, enabled: true }));
+    expect(
+      resolveAgentTextModel({
+        stored: "",
+        explicitDefault: null,
+        providers: available,
+        configs: enabled,
+      }),
+    ).toBe("personal_text::personal-model");
+    expect(
+      resolveAgentTextModel({
+        stored: "project::override",
+        explicitDefault: null,
+        providers: available,
+        configs: enabled,
+      }),
+    ).toBe("project::override");
   });
 
   it("disables send and explains why when no model can be resolved", () => {

@@ -90,6 +90,7 @@ export function CanvasGenerationControls({
       <ModelPicker
         kind={nodeKind === "track" ? "video" : "image"}
         compact
+        scope="owner"
         value={parseCanvasModel(model)}
         onChange={(value) => onModel(canvasModelReference(value))}
       />
@@ -110,6 +111,7 @@ export function CanvasGenerationControls({
           <ModelPicker
             kind="text"
             compact
+            scope="owner"
             value={parseCanvasModel(authoringModel)}
             onChange={(value) => onAuthoringModel(canvasModelReference(value))}
           />

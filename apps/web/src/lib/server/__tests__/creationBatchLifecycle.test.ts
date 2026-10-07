@@ -28,13 +28,13 @@ import {
   runMigrations,
   users,
 } from "@markartland/db";
-import {
-  COMFYUI_LOCAL_GENERATION_PROFILES,
-  COMFYUI_LOCAL_WORKFLOW_IDS,
-} from "@markartland/providers";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
 import { TaskCenter } from "@markartland/tasks";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// 夹具用完整注册表（与生产提交路由同一份）：configA 文生图退役后，这里模拟的
+// 仍是它退役前冻结的旧请求。
+import { CREATION_GENERATION_PROFILE_REGISTRY } from "../creationGenerationRegistry";
 import { createCreationThread } from "../dataObjects/creationThreadCommands";
 import { createGenerationRequest } from "../dataObjects/generationRequestCommands";
 import {
@@ -95,7 +95,7 @@ function fixture(count: number, scopeKind: "private" | "project" = "private") {
       controls: { promptEnhancement: false },
       selection: { policy: "auto" },
     },
-    capabilityProfiles: COMFYUI_LOCAL_GENERATION_PROFILES,
+    capabilityProfiles: CREATION_GENERATION_PROFILE_REGISTRY,
     availability: [{ providerId: "comfyui", state: "connected" }],
   });
   if (!request.ok) throw new Error(JSON.stringify(request));
@@ -184,7 +184,9 @@ describe("regression: creation batch and cancellation lifecycle (2026-09-21)", (
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  it.each([1, 4])(
+  // 20261004 起新请求统一最多 4 个输出（超过即 capability_conflict），count=8 的夹具
+  // 不再可建；多槽物化的回归意图由 [1, 2, 4] 继续覆盖。
+  it.each([1, 2, 4])(
     "materializes every slot for count %i and does not redispatch terminal attempts",
     async (count) => {
       const f = fixture(count);

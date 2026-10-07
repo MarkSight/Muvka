@@ -1490,7 +1490,13 @@ function comfyuiImageMode(
 
 /**
  * 本地 ComfyUI 图片 profile——文生图，可选首/尾帧条件；音频恒无。
- * 契约证据：组合合法性由 `apps/web/src/components/generation/creationCatalogModel.test.ts`
+ * **2026-10-06 起只服务已冻结请求的 derive/重试解析，不再进入新任务目录**
+ * （`COMFYUI_LEGACY_GENERATION_PROFILES`）：它钉住的 Config A 文生图工作流依赖
+ * MiniMax H3 自定义节点，而 2026-10-05 起的 8191 网关把 image 类工作流路由到
+ * Qwen-Image 后端（未装 H3 节点），新提交一律 400 `missing_node_type`。新任务
+ * 图片档由 studio t2i 承担；本条目保留在提交/派生注册表里，旧冻结请求的重试
+ * 仍按钉住的 modelName 解析到原工作流。契约证据：组合合法性由
+ * `apps/web/src/components/generation/creationCatalogModel.test.ts`
  * 与 `apps/web/src/lib/server/creationGenerationRegistry.test.ts` 间接覆盖；本条目自身的
  * 画幅/分辨率矩阵没有专门契约测试，属未核实。
  */
@@ -1524,7 +1530,17 @@ const H3_CONFIG_A_RESOLUTION_DURATIONS = [
 // 见 apps/web/src/lib/server/comfyAdapt.ts 的 `isNativeAudioVideoOperation`。
 const H3_CONFIG_A_AUDIO_OUTPUT = "always" as const;
 
-/** MiniMax H3 Config A 文生视频（独立图，没有首帧输入）。 */
+/**
+ * MiniMax H3 Config A 文生视频（独立图，没有首帧输入）。
+ * **2026-10-06 起只服务已冻结请求的 derive/重试解析，不再进入新任务目录**
+ * （{@link COMFYUI_LEGACY_GENERATION_PROFILES}）：三张 Config A 视频图都靠
+ * `MiniMaxH3HybridLoader` 自定义节点把 UNET/CLIP/VAE 拼成模型链，而该节点在
+ * 2026-10-05 studio 布局后已从 8191 网关所有后端（含 H3 视频后端）移除——网关
+ * `/object_info` 里查不到它，新提交一律 400 `missing_node_type`。新任务视频档由
+ * studio 图承担（`studio_video_*_h3.json` 用标准 UNETLoader/CLIPLoader/VAELoader
+ * 取代混合加载器）。本条目保留在提交/派生注册表里，旧冻结请求的重试仍按钉住的
+ * modelName 解析到原工作流。
+ */
 export const COMFYUI_H3_CONFIG_A_T2V_GENERATION_PROFILE: GenerationCapabilityProfile =
   GenerationCapabilityProfileSchema.parse({
     providerId: COMFYUI_GENERATION_PROVIDER_ID,
@@ -1553,6 +1569,10 @@ export const COMFYUI_H3_CONFIG_A_T2V_GENERATION_PROFILE: GenerationCapabilityPro
  * 这张图的 LoadImage 必须有帧。
  * 三张 H3 图共用同一套时长/分辨率/音频声明；本条目自身的矩阵没有专门契约测试，
  * 属未核实（消费方测试见 `apps/web/src/components/generation/creationCatalogModel.test.ts`）。
+ *
+ * **2026-10-06 起只服务已冻结请求的 derive/重试解析，不再进入新任务目录**——与
+ * {@link COMFYUI_H3_CONFIG_A_T2V_GENERATION_PROFILE} 同因：依赖已从网关移除的
+ * `MiniMaxH3HybridLoader` 节点。新任务首帧图生视频由 studio i2v 图承担。
  */
 export const COMFYUI_H3_CONFIG_A_I2V_GENERATION_PROFILE: GenerationCapabilityProfile =
   GenerationCapabilityProfileSchema.parse({
@@ -1577,7 +1597,13 @@ export const COMFYUI_H3_CONFIG_A_I2V_GENERATION_PROFILE: GenerationCapabilityPro
     ],
   });
 
-/** MiniMax H3 Config A 多参考：最多 9 张身份/风格参考图。 */
+/**
+ * MiniMax H3 Config A 多参考：最多 9 张身份/风格参考图。
+ * **2026-10-06 起只服务已冻结请求的 derive/重试解析，不再进入新任务目录**——与
+ * {@link COMFYUI_H3_CONFIG_A_T2V_GENERATION_PROFILE} 同因（依赖已从网关移除的
+ * `MiniMaxH3HybridLoader`）。studio 图集没有多参考位，新任务视频暂不提供
+ * `reference` 模式；需要锁身份时先出参考图再用 studio i2v 走首帧。
+ */
 export const COMFYUI_H3_CONFIG_A_REF2VA_GENERATION_PROFILE: GenerationCapabilityProfile =
   GenerationCapabilityProfileSchema.parse({
     providerId: COMFYUI_GENERATION_PROVIDER_ID,
@@ -1827,15 +1853,19 @@ export const COMFYUI_STUDIO_VIDEO_LIPSYNC_GENERATION_PROFILE: GenerationCapabili
   });
 
 /**
- * 本地 ComfyUI 全部生成 profile，注册给创建页 resolver 使用。
+ * 本地 ComfyUI 新任务生成 profile，注册给创建页 resolver 使用——即 composer 目录会
+ * 提供的候选。已冻结请求仍要可重试的旧画像在 {@link COMFYUI_LEGACY_GENERATION_PROFILES}
+ * （二者拼成完整注册表，见 `apps/web/src/lib/server/creationGenerationRegistry.ts`）。
  * 契约证据：`apps/web/src/components/generation/creationCatalogModel.test.ts`（草稿合法性）、
  * `apps/web/src/lib/server/creationGenerationRegistry.test.ts`（工作流 id 与 profile 绑定）。
+ *
+ * **数组顺序有意义**：目录排序在同族同 rank 时保持声明顺序（`sortCatalog` 稳定排序），
+ * 而 composer 的 `entryForMode` 取族里第一个支持当前模式的 profile。所以视频族的顺序
+ * 必须让「该模式的主力图」排在前面——t2v 服务 text、i2v 服务 first、fl2v 服务 first_last；
+ * fl2v 也声明了 first（只有首帧时优雅退化成 i2v），若排在 i2v 前，一张首帧图就会被钉到
+ * 首尾帧工作流。新增 studio 图时按「越专用越靠前」插入。
  */
 export const COMFYUI_LOCAL_GENERATION_PROFILES: readonly GenerationCapabilityProfile[] = [
-  COMFYUI_IMAGE_GENERATION_PROFILE,
-  COMFYUI_H3_CONFIG_A_T2V_GENERATION_PROFILE,
-  COMFYUI_H3_CONFIG_A_I2V_GENERATION_PROFILE,
-  COMFYUI_H3_CONFIG_A_REF2VA_GENERATION_PROFILE,
   COMFYUI_STUDIO_IMAGE_T2I_GENERATION_PROFILE,
   COMFYUI_STUDIO_IMAGE_REF1_GENERATION_PROFILE,
   COMFYUI_STUDIO_IMAGE_REF2_GENERATION_PROFILE,
@@ -1843,4 +1873,23 @@ export const COMFYUI_LOCAL_GENERATION_PROFILES: readonly GenerationCapabilityPro
   COMFYUI_STUDIO_VIDEO_I2V_GENERATION_PROFILE,
   COMFYUI_STUDIO_VIDEO_FL2V_GENERATION_PROFILE,
   COMFYUI_STUDIO_VIDEO_LIPSYNC_GENERATION_PROFILE,
+];
+
+/**
+ * 已下线、但仍要能解析已冻结请求的旧画像——**不进入新任务目录**，只拼进提交/派生的
+ * 完整注册表（`CREATION_GENERATION_PROFILE_REGISTRY`），让旧冻结请求按钉住的
+ * modelName 重试到原工作流。
+ *
+ * 全部 Config A 图（文生图 + 文生/图生/多参考视频）都在这里：它们的模型链靠
+ * `MiniMaxH3HybridLoader` 自定义节点拼装，而该节点在 2026-10-05 studio 布局后已从
+ * 8191 网关的**所有**后端移除（网关 `/object_info` 里查不到；image 后端换 Qwen-Image、
+ * video 后端换标准 UNETLoader/CLIPLoader/VAELoader 链）。因此 Config A 的新提交一律
+ * 400 `missing_node_type`，新任务一律走 studio 图；旧冻结请求的重试仍按钉住的 modelName
+ * 解析到原工作流。退役依据见 packages/providers/comfy-workflows/README.md 的 studio 切换说明。
+ */
+export const COMFYUI_LEGACY_GENERATION_PROFILES: readonly GenerationCapabilityProfile[] = [
+  COMFYUI_IMAGE_GENERATION_PROFILE,
+  COMFYUI_H3_CONFIG_A_T2V_GENERATION_PROFILE,
+  COMFYUI_H3_CONFIG_A_I2V_GENERATION_PROFILE,
+  COMFYUI_H3_CONFIG_A_REF2VA_GENERATION_PROFILE,
 ];

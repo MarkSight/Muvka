@@ -36,12 +36,18 @@ describe("task submission owner", () => {
   it("maps common submission errors to visible messages", () => {
     const t = {
       errModelNotConfigured: "Model is not configured for this operation.",
+      errModelConnectionUnavailable:
+        "The connection for the selected model is disabled or deleted.",
       errInvalidInput: "The request is missing required input.",
       errNetwork: "Network error. Please retry.",
       operationFailed: "Operation failed.",
     } as never;
     expect(taskSubmissionErrorMessage(new Error("model_not_configured"), t)).toContain(
       "Model is not configured",
+    );
+    // 提交前预检的 409（chapters/extract）：连接停用给可行动文案，不落原文兜底。
+    expect(taskSubmissionErrorMessage(new Error("model_connection_unavailable"), t)).toContain(
+      "disabled or deleted",
     );
     expect(taskSubmissionErrorMessage(new Error("invalid_input"), t)).toContain(
       "missing required input",

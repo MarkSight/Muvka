@@ -27,19 +27,27 @@ import { hydrateProviderConfig } from "@/lib/server/secrets";
 import {
   discoverProviderModels,
   probeProviderModel,
+  resolveModelMetadata,
   specializeDefForModel,
 } from "@markartland/providers";
-import { ConnectionModelNameSchema, ModelKind, transportAllowsKind } from "@markartland/shared";
+import {
+  ConnectionModelNameSchema,
+  ModelKind,
+  TransportKind,
+  transportAllowsKind,
+} from "@markartland/shared";
 import { NextResponse } from "next/server";
 
 /**
  * 发现一条连接在某个分类下的可用模型。
  *
  * 鉴权与隔离：当前用户；不可见 404 `unknown_provider`。
- * 输入：query `kind`（`ModelKind`，缺省 `text`；非法 400 `invalid_kind`）、`refresh=1` 时跳过缓存。
+ * 输入：query `kind`（`ModelKind`，缺省 `text`；非法 400 `invalid_kind`）、`refresh=1` 时跳过缓存、
+ * `verify=<modelName>` 时只探该 id、`metadata=<modelName>` 时只查该 id 的长度元数据。
  * 成功返回 `{ models, offeredKinds, revision }`；连接没声明该分类时 400 `unsupported_kind`（带 `kind`），
  * 发现失败按 `discoveryFailureResponse` 的形状返回（含 `discovery_not_supported`）。
- * 副作用：只读；含 `remote` 来源的结果进 `cachedModelDiscovery` 的缓存。
+ * `metadata` 分支是唯一不要求模型已声明的入口——它服务于「添加模型」表单，此时模型还不存在。
+ * 副作用：只读；含 `remote` 来源的结果进 `cachedModelDiscovery` 的缓存（`metadata` 分支不写缓存）。
  */
 export async function GET(req: Request, ctx: { params: Promise<{ providerId: string }> }) {
   const userId = await currentUserId();
@@ -59,6 +67,31 @@ export async function GET(req: Request, ctx: { params: Promise<{ providerId: str
   const providerConfig = config
     ? { ...hydrateProviderConfig(config), lastTestAt: null, lastTestOk: null }
     : null;
+
+  // 模型长度元数据查询：设置页输入模型名后回填上下文长度与输出上限。它必须排在「该分类已声明模型」
+  // 检查之前——用户正是要在「还没有任何模型」的草稿连接上添加第一个模型。也不要求模型已被声明，
+  // 因为这一问发生在保存之前。查不到不是错误：返回 source `unknown` 与两个 null，界面留空让用户填。
+  if (url.searchParams.has("metadata")) {
+    const target = ConnectionModelNameSchema.safeParse(url.searchParams.get("metadata"));
+    if (!target.success) return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+    // 表单知道这个模型会用哪个协议（多模态连接里文本模型靠模型级覆盖接出去），所以由它显式传入；
+    // 缺省退回这条连接自身的协议。只认枚举内的值，不接受任意字符串。
+    const requestedTransport = url.searchParams.get("transport");
+    const transport = requestedTransport ? TransportKind.safeParse(requestedTransport) : null;
+    if (transport && !transport.success) {
+      return NextResponse.json({ error: "invalid_input" }, { status: 400 });
+    }
+    const effective = transport?.success
+      ? { ...def, transport: transport.data }
+      : specializeDefForModel(def, target.data.trim());
+    const metadata = await resolveModelMetadata(
+      effective,
+      providerConfig,
+      target.data.trim(),
+      providerPolicyFetch,
+    );
+    return NextResponse.json({ metadata });
+  }
 
   // 定义没声明的分类要显式报错，不回空列表：错误分类显示「没有模型」会被读成发现成功。
   if (!def.models.some((model) => model.kind === kind.data)) {

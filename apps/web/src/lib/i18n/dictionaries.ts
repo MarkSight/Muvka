@@ -779,6 +779,7 @@ const en = {
   performanceModel: "model",
   performanceTools: "tools",
   effortPickerTitle: "Reasoning effort",
+  agentModelFollowDefault: "Follow the global default model for tasks in this project",
   effortProviderDefault: "Auto",
   effortNone: "None",
   effortMinimal: "Minimal",
@@ -1175,6 +1176,8 @@ const en = {
   // 一个都匹配不上时直接把服务端原始 message 显示出来。
 
   errModelNotConfigured: "Model is not configured for this operation.",
+  errModelConnectionUnavailable:
+    "The connection for the selected model is disabled or deleted. Re-enable it in Settings → API Connections, or pick another model.",
   errInvalidInput: "The request is missing required input.",
   errContinuityBlocked: "Generation is blocked until continuity issues are resolved.",
   errContinuityRequiresConfirmation:
@@ -2835,7 +2838,7 @@ const en = {
   connectionsTestUnknown: "Reachable host — remote APIs are not probed",
   connectionsAdviceApply: "Use",
   connectionsAddModelHint:
-    "The models listed here are the ones this connection declares. Add each model id exactly as the endpoint expects it.",
+    "The models listed here are the ones this connection declares. Add each model id exactly as the endpoint expects it. For text models the two limits are filled in automatically once you type the id — you can override them.",
   connectionsModelsEmpty: "No models yet",
   connectionsModelRemove: "Remove model",
   connectionsModelsTitle: "Model list",
@@ -2849,6 +2852,15 @@ const en = {
   connectionsModelTestFailed: "Link test failed",
   connectionsModelTestUnknown:
     "This service has no free model listing. The model is saved; availability must be checked through generation.",
+  connectionsContextWindow: "Context length",
+  connectionsMaxOutputTokens: "Max output",
+  connectionsTokenContextShort: "ctx",
+  connectionsTokenOutputShort: "out",
+  connectionsMetadataFetching: "Reading model limits…",
+  connectionsMetadataFromEndpoint: "Limits read from the endpoint.",
+  connectionsMetadataFromCatalog: "Limits inferred from the model name — check them.",
+  connectionsMetadataUnavailable: "No limits reported — enter them manually.",
+  connectionsTokenRangeInvalid: "Limits must be whole numbers from 1 to {max}.",
   connectionsEndpointHint:
     "Base URL includes the API prefix (such as /v1 or /api/v3). Paths are appended to it. Keep the space after Bearer or Token.",
   connectionsAsyncHint:
@@ -2909,6 +2921,15 @@ const en = {
   connectionsTransport_dashscope_video: "DashScope Video",
   connectionsTransport_kling_video: "Kling",
   connectionsTransport_generic_tts: "Generic TTS",
+  // 文本连接的「API 格式」：key 后缀是格式取值，owner 是 `components/settings/apiFormat.ts` 的
+  // `API_FORMATS`；下拉标签带上该格式实际请求的端点，方便对着厂商文档核对。Responses 在仓库里
+  // 没有适配器，所以在标签里直接说明不可选，而不是让用户选中一个发不出去的格式。
+  connectionsApiFormat: "API format",
+  connectionsApiFormat_chat_completions: "Chat Completions (/chat/completions)",
+  connectionsApiFormat_responses: "Responses (/responses) — needs an adapter, not selectable yet",
+  connectionsApiFormat_anthropic_messages: "Anthropic Messages (/v1/messages)",
+  connectionsApiFormatHint:
+    "The format decides both the request path and the auth header: Chat Completions sends Authorization: Bearer, Anthropic Messages sends x-api-key with no prefix. Override by hand under Advanced when a service differs.",
   // ── 连续性错误码与补救动作 ──────────────────────────────────────────────────────────
 
   // 连续性错误码族：键名后缀是稳定错误码——`continuityError_<code>` 是给用户的说明，
@@ -3299,7 +3320,8 @@ const zh: Dict = {
   connectionsTestRunning: "测试中…",
   connectionsTestUnknown: "主机可达，远程接口不做主动探测",
   connectionsAdviceApply: "改用",
-  connectionsAddModelHint: "这里列出的就是该连接声明的模型。请按接口要求原样填写模型标识。",
+  connectionsAddModelHint:
+    "这里列出的就是该连接声明的模型。请按接口要求原样填写模型标识。文本模型在输入标识后会自动填入两个长度，可手动修改。",
   connectionsModelsEmpty: "还没有模型",
   connectionsModelRemove: "移除模型",
   connectionsModelsTitle: "模型列表",
@@ -3312,6 +3334,15 @@ const zh: Dict = {
   connectionsModelTestMissing: "接口未返回该模型。",
   connectionsModelTestFailed: "链接测试失败",
   connectionsModelTestUnknown: "此服务没有免费的模型列表。模型已保存，是否可用需通过实际生成确认。",
+  connectionsContextWindow: "上下文长度",
+  connectionsMaxOutputTokens: "输出长度",
+  connectionsTokenContextShort: "上下文",
+  connectionsTokenOutputShort: "输出",
+  connectionsMetadataFetching: "正在读取模型长度…",
+  connectionsMetadataFromEndpoint: "长度来自端点返回。",
+  connectionsMetadataFromCatalog: "长度按模型名推断，请核对。",
+  connectionsMetadataUnavailable: "未获取到长度，请手动填写。",
+  connectionsTokenRangeInvalid: "长度必须是 1 到 {max} 之间的整数。",
   connectionsEndpointHint:
     "Base URL 应包含 API 前缀（如 /v1 或 /api/v3），路径会追加在其后。Bearer 或 Token 末尾的空格请保留。",
   connectionsAsyncHint:
@@ -3369,6 +3400,12 @@ const zh: Dict = {
   connectionsTransport_dashscope_video: "通义万相视频",
   connectionsTransport_kling_video: "可灵视频",
   connectionsTransport_generic_tts: "通用语音合成",
+  connectionsApiFormat: "API 格式",
+  connectionsApiFormat_chat_completions: "Chat Completions（/chat/completions）",
+  connectionsApiFormat_responses: "Responses（/responses）— 需要适配器，暂不可选",
+  connectionsApiFormat_anthropic_messages: "Anthropic Messages（/v1/messages）",
+  connectionsApiFormatHint:
+    "格式同时决定请求路径与认证头：Chat Completions 发 Authorization: Bearer，Anthropic Messages 发 x-api-key 且没有前缀。服务商不同可在高级里手动覆盖。",
   // ── 任务描述模板（早期三条） ─────────────────────────────────────────────────────────
 
   taskDesc_asset_image: "生成资产图片：{name}",
@@ -4081,6 +4118,7 @@ const zh: Dict = {
   performanceModel: "模型",
   performanceTools: "工具",
   effortPickerTitle: "推理努力程度",
+  agentModelFollowDefault: "本项目任务跟随全局默认模型",
   effortProviderDefault: "自动",
   effortNone: "无",
   effortMinimal: "极低",
@@ -4443,6 +4481,8 @@ const zh: Dict = {
   operationFailed: "操作失败",
   versionConflict: "内容已在其他窗口更新，已载入最新版本，请确认后重试。",
   errModelNotConfigured: "该操作未配置模型。",
+  errModelConnectionUnavailable:
+    "所选模型的连接已停用或已删除——请在设置 → API 连接里重新启用，或换一个模型。",
   errInvalidInput: "请求缺少必要输入。",
   errContinuityBlocked: "请先修复连贯性问题，再生成。",
   errContinuityRequiresConfirmation: "请先检查并确认连贯性警告，再生成。",
@@ -6927,6 +6967,7 @@ const ja: Dict = {
   performanceTools: "ツール",
   effortPickerTitle: "推論の強度",
   effortProviderDefault: "自動",
+  agentModelFollowDefault: "このプロジェクトのタスクはグローバル既定モデルに従います",
   effortNone: "なし",
   effortMinimal: "最小",
   effortLow: "低",
@@ -7316,6 +7357,8 @@ const ja: Dict = {
   versionConflict:
     "内容が他のウィンドウで更新されました。最新版を読み込みました。確認してから再度保存してください。",
   errModelNotConfigured: "この操作にはモデルが設定されていません。",
+  errModelConnectionUnavailable:
+    "選択したモデルの接続が無効化または削除されています。設定 → API 接続で再度有効化するか、別のモデルを選択してください。",
   errInvalidInput: "リクエストに必要な入力がありません。",
   errContinuityBlocked: "連続性の問題を解決してから生成してください。",
   errContinuityRequiresConfirmation: "生成する前に連続性の警告を確認して承認してください。",
@@ -8965,7 +9008,7 @@ const ja: Dict = {
   connectionsTestUnknown: "ホストに到達可能。リモート API は検査しません",
   connectionsAdviceApply: "これを使う",
   connectionsAddModelHint:
-    "ここに表示されるのはこの接続が宣言したモデルです。エンドポイントが要求する通りにモデル ID を入力してください。",
+    "ここに表示されるのはこの接続が宣言したモデルです。エンドポイントが要求する通りにモデル ID を入力してください。テキストモデルは ID を入力すると 2 つの長さが自動入力されます（変更可）。",
   connectionsModelsEmpty: "モデルがありません",
   connectionsModelRemove: "モデルを削除",
   connectionsModelsTitle: "モデル一覧",
@@ -8979,6 +9022,15 @@ const ja: Dict = {
   connectionsModelTestFailed: "接続テストに失敗しました",
   connectionsModelTestUnknown:
     "このサービスには無料のモデル一覧がありません。モデルは保存済みです。利用可否は実際の生成で確認してください。",
+  connectionsContextWindow: "コンテキスト長",
+  connectionsMaxOutputTokens: "最大出力",
+  connectionsTokenContextShort: "コンテキスト",
+  connectionsTokenOutputShort: "出力",
+  connectionsMetadataFetching: "モデル長を取得中…",
+  connectionsMetadataFromEndpoint: "長さはエンドポイントの応答から取得しました。",
+  connectionsMetadataFromCatalog: "長さはモデル名から推定しました。確認してください。",
+  connectionsMetadataUnavailable: "長さを取得できませんでした。手動で入力してください。",
+  connectionsTokenRangeInvalid: "長さは 1〜{max} の整数で入力してください。",
   connectionsEndpointHint:
     "Base URL には /v1 や /api/v3 などの API プレフィックスを含めます。パスはその後に追加されます。Bearer や Token の末尾の空白を残してください。",
   connectionsAsyncHint:
@@ -9039,6 +9091,12 @@ const ja: Dict = {
   connectionsTransport_dashscope_video: "DashScope 動画",
   connectionsTransport_kling_video: "Kling 動画",
   connectionsTransport_generic_tts: "汎用音声合成",
+  connectionsApiFormat: "API フォーマット",
+  connectionsApiFormat_chat_completions: "Chat Completions（/chat/completions）",
+  connectionsApiFormat_responses: "Responses（/responses）— アダプター未実装のため選択不可",
+  connectionsApiFormat_anthropic_messages: "Anthropic Messages（/v1/messages）",
+  connectionsApiFormatHint:
+    "フォーマットはリクエスト先と認証ヘッダーを同時に決めます：Chat Completions は Authorization: Bearer、Anthropic Messages は x-api-key（プレフィックスなし）。サービス側が異なる場合は「詳細」で手動上書きできます。",
   // ── 连续性错误码与补救动作 ──────────────────────────────────────────────────────────
 
   continuityError_ambiguous_identity: "{name} は複数のアセットに一致するため、視覚参照が曖昧です。",

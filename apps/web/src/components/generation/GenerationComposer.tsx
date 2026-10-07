@@ -44,6 +44,7 @@ import {
   ChevronDown,
   Film,
   Image as ImageIcon,
+  Loader2,
   Music,
   Plus,
   SlidersHorizontal,
@@ -1524,7 +1525,8 @@ export function GenerationComposer(props: GenerationComposerProps) {
           </div>
         </details>
 
-        {/* D-010：不可用状态用 `aria-disabled` 表达，仍可聚焦、可解释。 */}
+        {/* D-010：不可用状态用 `aria-disabled` 表达，仍可聚焦、可解释。20261007 反馈：按钮收成
+            圆形箭头（无文字），提交中图标转 spinner；可朗读名仍由 aria-label 提供。 */}
         <button
           type="submit"
           className="generation-composer-submit"
@@ -1535,10 +1537,11 @@ export function GenerationComposer(props: GenerationComposerProps) {
             props.submitPending ? t.generationComposerSubmitting : t.generationComposerSubmit
           }
         >
-          <ArrowUp size={20} aria-hidden="true" />
-          <span>
-            {props.submitPending ? t.generationComposerSubmitting : t.generationComposerSubmit}
-          </span>
+          {props.submitPending ? (
+            <Loader2 size={20} className="gc-spin" aria-hidden="true" />
+          ) : (
+            <ArrowUp size={20} aria-hidden="true" />
+          )}
         </button>
       </div>
 

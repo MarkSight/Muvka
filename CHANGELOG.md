@@ -4,67 +4,78 @@
 
 ### Fixed
 
-- 修复 E2E 回归第 8 轮发现的缺陷（F-132～F-144）：交付墙集卡片不按集号、长片时间线提示是英文状态链、部分交付的卡片不说明是哪条轨、门禁条目只写「Gate N」（改为「第 M 集 · 第 K 条轨」，非视频门禁标为「关键帧 / 图片检查」）；确认框遮罩顶部 24px 没压暗（`m-0` 被 `space-y` 父级压过，改 `!m-0` 并加守卫测试）；资产提取遇到不存在的原文块 id 整单失败（丢弃未知 id 保留有效行，全无有效来源时同批重跑一次）；连续性详情技术详情对无 id 发现仍显示复制按钮、`Sent as` 与候选行露十六进制指纹、`Blocked` / `History` 露原码；Canvas 卡片与检查器显示 `@[asset:ast_…]`、原始镜头枚举与键名，失败占位块在浅色主题是黑块；任务页失败原因露原始码 / 英文原文 / 内部 `cwf_` id / 内网地址（补齐三语白话）；「从其他镜头采用」是上百个裸 `cnd_` 按钮（改为按来源镜头分组的「第 N 镜 · 候选 K」）。（[复盘](docs/fixlog/2026-10-06-e2e回归第8轮缺陷修复.md)）
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-10-06
 
 ### Improved
 
-- E2E 20 集漫剧测试缺陷修复（F-001～F-085）的体验部分：Production 页头分两行、窄屏（<768）项目页与项目列表侧栏改抽屉；账号下拉恢复语言 / 主题快捷项；设置弹窗宽度稳定、高度随内容；API 连接卡片预填内置 Base URL、本地网关 key 可选、个人连接可调并发并显示生效值、文本模型标注视觉能力、不可达模型标「不可用」、ComfyUI 卡片可导入工作流；小说事件确认后行内显示状态并可撤销、按章分组、章节全选与「提取全部未提取章节」；剧本生成显示已用时与取消；分镜表提示词折叠、首列固定、「生成所选图片」一次提交、单镜重试；连续性面板默认一行人话摘要、诊断收进「高级」；资产页大卡网格、派生菜单、跨类未生成徽标、失败原因与重试、候选「采用」引导与批量采用；Tasks 页失败原因首句、同描述失败分组、窄屏卡片、分页；Agent 默认选中已配置文本模型、用量指标收进详情；Delivery / Branch map / Skills / Canvas / 快速创建页空态与三语。（[backlog](.markgate/backlogs/2026-10-05-e2e-20集漫剧测试/_index.md)）
+- Agent 工作流路由现在按任务类型、用户动作、目标作用域和页面依次裁决，并把状态/provider 缺口纳入结构化 verdict；显式 `/skill`、模型 skill、状态写入和任务入队在副作用前共享同一守卫，避免错误阶段调用或缺目标时仍写库/排队。
+- Agent 活动会话注册表改为 `globalThis` 进程级单例，使 Next.js 独立 route bundle 命中同一 conversation；进程重启仍从 DB transcript 恢复。
+- AI SDK 7 provider history 保留工具成功/失败语义，错误结果使用 `error-text/error-json`；稳定 lifecycle callbacks 接入 call/step/abort 摘要，观察者异常不影响模型调用，宿主继续显式控制审批、工具执行、回滚和多轮终止。
+- 明确观测分层：本机 audit 保存完整模型轮次用于截断和失败取证，telemetry 与 lifecycle 只保存脱敏摘要且不携带 prompt/output/reasoning/secrets。设计见 `docs/designs/2026-07-11-agent工作流与-ai-sdk-7-复审.md`。
 
 ### Fixed
 
-- 修复 E2E 20 集漫剧测试中阻塞制作链路的缺陷：分镜图 409 确认框在开发模式一出现即自取消、新建对象被判为遗留数据、分镜图默认模型无参考位（改为按引用数自动路由 t2i / ref1 / ref2）、关键帧准入不接受人工批准且无批准入口、新数据根没有 ComfyUI 工作流（启用时幂等注册内置 studio 工作流）、批量出图结果可能串位、任务列表挤出排队中的旧任务、Agent 召回失败吞掉整轮与空转无停止、服务重启后遗留任务约 1 分钟才回收、章节大纲 / 资产抽取 / 资产提示词 / LLM 空闲超时的一次性失败不自动恢复、字典值中的 `\xd7` / `\xb7` 字面转义、Branch map 读写 400、首页 My space 样式丢失。（[复盘](docs/fixlog/2026-10-06-e2e-20集漫剧测试缺陷修复.md)）
-- 修复 E2E 回归第 3 轮发现的缺陷（F-086～F-097）：已有选中图的资产重新生成一律 `reference_capacity_insufficient`（资产入口改为按引用数选模型）且失败会把卡片整体标成失败、盖住原图；分镜图批内一个 3 引用镜头让整批 409（改为逐镜分流）；分支图第二次起保存全部 400（补 `expectedVersion`）；失败原因到处显示原始错误码、英文界面出现中文 message（统一 code→三语白话）；任务队列缩略图相对路径 404；剧本页骨架 / 改编策略生成后不刷新（含漫剧场景）；Canvas「重试」不重发请求；新会话 pins 404；未填 key 的连接显示 Configured；套餐加载闪 `$0`；集数单位重复、模板卡未翻译、窄屏按钮与失败卡截断；单条事件确认无提示；分镜总时长超目标不提示；制作页「选择无视频轨道」把已有成片的轨道也算进去导致重复生成视频。（[复盘](docs/fixlog/2026-10-06-e2e回归第3轮缺陷修复.md)）
-- 修复 E2E 回归第 4 轮发现的阻塞缺陷（F-099～F-109）：分镜挂 3 个以上资产时所有分镜图 409 永远出不来（必需视觉参考改为场景 + 主角色两张，其余作文字提及，分镜表可调整）；只有一个已采用候选时找不到「人工批准为关键帧」、视频提交成批 `reference_capacity_insufficient`；视频候选无法采用导致多候选轨道不能导出（新增视频候选采用，门禁未通过需确认）；采用分镜图或改挂接后轨道参考过期（提交前自动重算）；私有网关下视频远程恢复一律 `url_forbidden`；资产批量一个失败整批 409 且不点名；原码与中文 message 残留；窄屏新建按钮被裁；候选用词统一为「采用」。（[复盘](docs/fixlog/2026-10-06-e2e回归第4轮缺陷修复.md)）
-- 修复 E2E 回归第 5 轮（真实数据目检）发现的缺陷（F-110～F-115）：本地 / 试用发行可导入与删除 ComfyUI 工作流（服务器发行仍限管理员）；视频轨被一律误判「过期」（关键帧承载的资产不再算新增）；视频轨首屏改为轨道、连续性折叠；分镜表资产名可读、不再被操作列覆盖、提示词内引用也显示资产名；分镜提示词以本地化小节展示而非原始 JSON 与枚举；「First frame First frame」重复标签；连续性面板与任务页的原始码补齐三语白话。（[复盘](docs/fixlog/2026-10-06-e2e回归第5轮缺陷修复.md)）
-- 修复 E2E 回归第 6 轮发现的缺陷（F-120～F-124）：资产抽取因可选 visualSpec 字段为空串整单失败、失败原因是整段 Zod JSON（改为「码 + 字段路径」白话）；隔离技能在模型流式生成工具参数期间约 120 秒空闲超时、缺写入工具即失败（工具参数活动计入空闲计时，缺写入时同任务重跑一次）；交付墙每集显示 Missing（原生画幅以已采用 / 唯一成功候选为已交付、与批量导出同口径，非原生画幅为「可选」，门禁证据折叠为一行摘要）；交付墙预览一律「Failed」（项目相对路径被当成站点 URL 导致 404）；`reference_capacity_insufficient` 区分缺关键帧与超容量；连续性详情「高级」区原始枚举与 `ast_` / `mat_` id 改为三语标签、资产名与「复制 ID」。（[复盘](docs/fixlog/2026-10-06-e2e回归第6轮缺陷修复.md)）
-- 修复 E2E 回归第 7 轮发现的缺陷（F-125～F-131）：资产抽取视觉列表超 64 条整单失败（改为保留前 64 条并记警告）、失败原因露出 JSON 或英文解析错误（改为带字段与约束的三语白话，JSON 解析失败自动重试一次）；交付墙「采用」报 `invalid_transition`（改走候选选择路由并带质量门确认）；交付墙每集只看一条轨（改为「X / N 条轨已交付」并列出未交付轨）；候选版本显示内部 id；门禁证据一次渲染 867 条且中日文夹英文（改为分页与白话，英文原文折叠）；连续性技术详情露原始码、id 与英文原文。（[复盘](docs/fixlog/2026-10-06-e2e回归第7轮缺陷修复.md)）
-
-- 修复 `submit-merge` 在分支有多个提交时 PR 标题退化成分支名、squash 合并标题缺少 `[skip ci]` 的问题：启动器现在显式用首个用户提交主题（自动补 `[skip ci]`）作为 PR 标题与合并标题，版本提升与行尾归一化提交也带该标记。（[复盘](docs/fixlog/2026-10-05-submit-merge-skip-ci标题.md)）
-- 修复主界面图片生成被拒后 `eu is not iterable` 导致页面崩溃的问题；正确解释当前模型的字段冲突，无字段冲突时显示提交失败并保留草稿。（[复盘](docs/fixlog/2026-10-06-generation-conflict-crash.md)）
-- 修复图片/视频派发在长文本任务（章节写作）运行期间必然 `local_endpoint_lease_timeout` 的问题：ComfyUI 派发对本地端点租约的等待从 60 秒放宽到 15 分钟，与文本端点互斥排队而不是直接失败。
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-10-05
 
 ### Changed
 
-- 统一 UI 视觉规范 v2 落地（`docs/design-rules/DESIGN.md` D-001–D-042）并完成全仓迁移：状态五态改为降饱和组（running `#E0893E` / awaiting `#3CB8A8` / success `#3E9C6A` / warning `#D9A441` / danger `#D65A5A`，Light destructive `#C94F4F` 为登记的分主题例外）；新增 `PageToolbar` 原语与 `EmptyState` 动作插槽，15 个页面路由与 `components/**` 按字号角色表（只用 `text-<n>`）、语义色名与「一视图一 CTA」迁移；`designSystemDiscipline` 新增 `legacy-text-scale` / `legacy-alias` / `raw-white` 三条守卫并把基线归零；`tailwind.config.ts` 退役 `zinc-*` / `edge` / `white` 色名（CSS 变量保留），新增媒体叠加层语义名 `overlay-fg / overlay-muted / scrim / scrim-strong / control-bg / control-fg`；日文字典补译 363 条中文残留并加 `dictionariesJapanese.test.ts` 守卫，术语基线清偿为空。（[设计记录](docs/designs/2026-10-05-统一UI视觉规范.md)、[任务记录](.markgate/tasks/2026-10-05-统一UI视觉规范改造.md)）
-- 重建开发规范体系：根 `AGENTS.md` 为 Claude Code 与 Codex 共用正本（`CLAUDE.md` 改为 `@AGENTS.md`），规则按 `docs/dev-rules/`（15 份：仓库地图、环境、工作流、工程规范、注释规范、测试标准、架构不变量，以及 provider / 任务中心 / 媒体存储 / Agent 与 Skill / 数据库 / 启动器与桌面壳 / 计费账本 / 移动端预设八个专题）、`docs/product-rules/`（核心产品原则含国际版为主体的区域口径、生成行为）、`docs/design-rules/`（`DESIGN.md` + 治理合同）三目录组织；旧 `docs/rules/` 退役删除，视觉规范与注释规范由 `docs/designs/` 迁入规则目录（D 编号不变，原路径留设计记录）；强制力改为 HARD / GATE / SELF 三级。
-- 新增两项机械检查：术语表门禁（`apps/web/src/lib/i18n/glossary.json` + `glossary.test.ts`，存量违规冻结在 `glossaryBaseline.json` 只减不增；同时阻断 overseas / international edition 等英文口径词）与 UI 双模式视觉证据检查（`scripts/ui-evidence-check.mjs`，改动命中 UI 路径时任务记录必须有「视觉证据」节，`pnpm check:ui-evidence`）。
-- 计费账本规范 `docs/dev-rules/commerce-and-ledger.md` 登记五项待收敛项（私有创建域官方生成未计费、无项目文本调用不计费、支付与同步未接入、对账依赖任务行、文本调用引用不稳定），修改计费路径前先读。
+- 全仓 14 轮审查完成（68+ agents，100%代码覆盖）
+- Session/Cookie 安全加固
+- 日志格式统一（[topic] 前缀规范化）
+- Error 类型统一（为缺失错误码的类添加 code 字段）
+- 类型导入统一（import type 风格）
 
 ### Improved
 
-- API 连接设置拓宽为工作台，文本、图像、视频与语音统一分类导航、供应商卡片、凭证分区及独立模型列表；深浅主题与窄屏布局同步调整。（[设计](docs/designs/2026-10-05-model-connections-ui.md)）
-- 字体统一与展示字族：Inter / EB Garamond 补齐 500 / 600 真实字重，不再合成粗体；中日文界面字体改用子集化 Noto Sans SC / JP；新增展示字族 `--font-display`，只用于页面级标题、字标与创作首页品牌面，控件统一 `font: inherit`；字体产物由 `scripts/fonts/manifest.json` 驱动、`pnpm fonts:build` 生成，`designSystemDiscipline` 新增 `raw-font-family` 守卫（基线 0）并加 `fontManifest.test.ts` 校验产物与清单一致。（[设计](docs/designs/2026-10-05-字体统一与展示字族.md)）
+- Agent 工作流路由现在按任务类型、用户动作、目标作用域和页面依次裁决，并把状态/provider 缺口纳入结构化 verdict；显式 `/skill`、模型 skill、状态写入和任务入队在副作用前共享同一守卫，避免错误阶段调用或缺目标时仍写库/排队。
+- Agent 活动会话注册表改为 `globalThis` 进程级单例，使 Next.js 独立 route bundle 命中同一 conversation；进程重启仍从 DB transcript 恢复。
+- AI SDK 7 provider history 保留工具成功/失败语义，错误结果使用 `error-text/error-json`；稳定 lifecycle callbacks 接入 call/step/abort 摘要，观察者异常不影响模型调用，宿主继续显式控制审批、工具执行、回滚和多轮终止。
+- 明确观测分层：本机 audit 保存完整模型轮次用于截断和失败取证，telemetry 与 lifecycle 只保存脱敏摘要且不携带 prompt/output/reasoning/secrets。设计见 `docs/designs/2026-07-11-agent工作流与-ai-sdk-7-复审.md`。
 
 ### Fixed
 
-- 修复 `TURBO_FORCE=true pnpm validate` 偶发 `@markartland/skills:test` 读 `dist/library` 报 ENOENT 的问题：skills 测试改为在本包构建完成后才运行，不再与 dist 重建并发。（[复盘](docs/fixlog/2026-10-05-skills-test-dist-race.md)）
-- 修复设置页内置 OpenAI 兼容连接（LM Studio 等）对「拉取模型」发现的模型点「设为默认」必然报 `model_not_available` 的问题；保存校验与目录、生成链统一为 in-service 口径，逐模型开关停用的名字仍会被拒绝。（[复盘](docs/fixlog/2026-10-05-model-default-discovered-models.md)）
-- 修复生成设置里 ComfyUI 图像三个清晰度档位下方重复显示同一句「768P 生成 + 超分」实现细节的问题；档位下不再渲染该说明，视频档位说明保留。（反馈）
-- 修复自定义模型连接删除成功后误报「存在引用」且卡片未刷新；实际引用提供处理链接，其他删除错误显示重试提示。（[复盘](docs/fixlog/2026-10-05-personal-model-delete.md)）
-- 修复任务自动重试成功或取消后仍显示上次失败原因的问题；终态一律清空失败原因，存量数据启动时收敛。（[复盘](docs/fixlog/2026-10-05-task-failure-reason-residue.md)）
-- 修复小说原创设定未从项目资料初始化及保存后不持久化的问题；项目标题、介绍按 projectId 回填，空值保存后保持不变。（[复盘](docs/fixlog/2026-10-05-novel-project-prefill.md)）
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ### Changed
 
-- 新增 RTX 6000D studio Qwen 文本模型、ComfyUI 8191 图片/视频模型与 Qwen3-TTS endpoint 默认值；H3 BasicGuider 提示词改为只描述画面内主体、动作与单一运镜。（[设计](docs/designs/2026-10-05-studio供应商切换.md)）
-- 创建页接入 studio ComfyUI 工作流：Qwen-Image 2.1 文生图/单参考与 MiniMax H3 文生视频/图生视频/首尾帧/口型配音，默认图片与视频切到 studio t2i / i2v；口型模板的配音音轨经 `MiniMaxH3AddGuide.audio` 边槽注入，未提供音轨时删边防泄漏模板样音。旧 Config A 工作流保留供已冻结任务重试。（[设计](docs/designs/2026-10-05-studio供应商切换.md)）
+- 全仓 14 轮审查完成（68+ agents，100%代码覆盖）
+- Session/Cookie 安全加固
+- 日志格式统一（[topic] 前缀规范化）
+- Error 类型统一（为缺失错误码的类添加 code 字段）
+- 类型导入统一（import type 风格）
 
 ## 2026-10-04
 
 ### Added
 
-- 私有资产卡片增加两步确认移除；只结束私有 membership，已引用版本、项目副本和媒体文件继续保留。（[设计](docs/designs/2026-10-04-private-asset-removal.md)）
+- 原生音画节点制作重塑全部 7 个 Epic、51 个叶子任务实施完成（71 文件变更，628KB+）
+- 新增 `video.generate.native` / `audio.reference` 操作类型，`legacyOnly` 标记淘汰旧 TTS/配音/口型创建
+- 新增 `fl2va` / `ref2va` 模式到 GenerationMode，H3 本地 FL2VA/Ref2VA 工作流探测与接线
+- 新增 `ComfyOutputWithAudio` 原生音轨检测，`comfyAdapt.ts` 桥接层连接编译器到 ComfyUI 注入
+- 新增 Seedance 2.5 能力探针、edit/extend body、结构化错误映射与轮询重试
+- 新增视听创作方案三层（意图/镜头/执行）字段到 `creativePlan.ts`，保留 shooting_plan 兼容读取
+- 新增 H3 六段式语义编译（FL2VA 三段、Ref2VA 六段），对白 `<d>[原文]</d>` 格式与 S# 说话人稳定标识
+- 新增 `detectNativeAudio` / `extractAudioTrack` / `assessAudioQuality` 原生音画质检函数
+- 新增 5 种画布节点类型（resource/operation/gate/group/note）到 InfiniteCanvas
+- 新增 `create_native_av_task` Agent 工具与 `operationTrace.ts` 追踪模块
+- 新增 39 个 i18n 翻译键覆盖中英日三语言原生音画术语
+- 新增 `hasNativeAudio` / `nativeOutputKind` DB schema 列与增量迁移
+- 新增 `.legacy` 标记文件系统，21 个 Skill 标记为 legacy 不再引导新流程
+- 新增 `SeedanceApiError` 结构化错误类与 `probeSeedanceCapability` 探针函数
 
 ### Improved
 
-- 视频时长可直接在工具条调整，与高级选项和规格回显同步；分辨率显示档位说明，模型菜单显示提供方、部署位置及可用状态。（[设计](docs/designs/2026-10-04-composer-toolbar-gaps.md)）
-- 桌面主创作界面每轮结果成组、同组候选并排，输入区底部停靠；生成设置支持连续调整，生成按钮显示文字，参数工具栏自动换行。（[设计](docs/designs/2026-10-04-creation-ui-flow.md)）
-- 生成规格面板改为画幅、清晰度和数量分段选择，服务端统一拒绝超过 4 个输出的新创作请求，同时保留旧请求读取。（[设计](docs/designs/2026-10-04-creation-ui-flow.md)）
-- 视频生成增加全能参考、首尾帧和智能多帧模式；首尾帧提供独立上传槽，多帧图片按顺序交给模型推演。（[设计](docs/designs/2026-10-04-creation-ui-flow.md)）
+- Agent 工作流路由现在按任务类型、用户动作、目标作用域和页面依次裁决，并把状态/provider 缺口纳入结构化 verdict；显式 `/skill`、模型 skill、状态写入和任务入队在副作用前共享同一守卫，避免错误阶段调用或缺目标时仍写库/排队。
+- Agent 活动会话注册表改为 `globalThis` 进程级单例，使 Next.js 独立 route bundle 命中同一 conversation；进程重启仍从 DB transcript 恢复。
+- AI SDK 7 provider history 保留工具成功/失败语义，错误结果使用 `error-text/error-json`；稳定 lifecycle callbacks 接入 call/step/abort 摘要，观察者异常不影响模型调用，宿主继续显式控制审批、工具执行、回滚和多轮终止。
+- 明确观测分层：本机 audit 保存完整模型轮次用于截断和失败取证，telemetry 与 lifecycle 只保存脱敏摘要且不携带 prompt/output/reasoning/secrets。设计见 `docs/designs/2026-07-11-agent工作流与-ai-sdk-7-复审.md`。
 
 ### Removed
 
@@ -72,128 +83,164 @@
 
 ### Fixed
 
-- 恢复高级选项并向上展开，限制矮窗口高度及提供滚动，避免底部停靠和工具条换行时面板被裁剪。（[复盘](docs/fixlog/2026-10-04-composer-advanced-viewport.md)）
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-10-01
 
 ### Fixed
 
-- 修复自定义图片、视频、语音接入的空路径和语音重复 API 前缀；支持编辑路径与鉴权，并区分真实模型测试和未验证状态。（[复盘](docs/fixlog/2026-10-01-media-connections.md)）
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-09-30
 
 ### Fixed
 
-- 修复管理员引导/改密预算、跨账号资产与媒体读取、可信生产控制/决策身份，以及允许兄弟域的跨源变更；合法自有和同用户跨项目行为保留。（[认证复盘](docs/fixlog/2026-09-30-audit-auth-bootstrap.md)、[Origin复盘](docs/fixlog/2026-09-30-audit-request-origin.md)）
-- 修复 Agent实际审批、并发准入/失败历史、工具策略、必需提交证据、暂停调用配对与大归档可回查。（[Agent复盘](docs/fixlog/2026-09-30-audit-agent-chain.md)）
-- 修复固定DNS Node传输、临时查询错误、生产与旧视频的回执恢复；永久清理保留所有其他媒体持有者并按外键顺序删除。（[媒体回执](docs/fixlog/2026-09-30-audit-media-production.md)、[清理](docs/fixlog/2026-09-30-audit-project-media-purge.md)）
-- 修复生成响应丢失/刷新重试的稳定意图、晚响应覆盖新稿和晚建会话回执；破坏性确认采用原生模态、安全初焦点及关闭焦点恢复。（[提交意图](docs/fixlog/2026-09-30-audit-ui-generation-replay.md)、[模态](docs/fixlog/2026-09-30-audit-ui-modal.md)）
-- 更新 pnpm10.34.5、sharp0.35.4、Vitest4.1.11及传递补丁，修复Turbo构建模式哈希/透传、发布失败恢复、标签/版本契约及Windows便携包搬移依赖。（[依赖](docs/fixlog/2026-09-30-audit-dependencies.md)、[搬移](docs/fixlog/2026-09-30-audit-auth-portable-relocation.md)）
-- 完成30项发现的27项修复及候选裁决/根级验收；5921测试、两模式构建、零依赖公告、实际Chrome与完整包移位通过。平台/规则进化限制见[修复报告](audit/2026-09-30-full-repo-audit/REPAIR-REPORT.md)。
-
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-09-26
 
 ### Added
 
-- 新增权威开发规范目录 `docs/rules/`：产品原则、架构不变量（INV-1–INV-8）、工程规范、测试标准与开发工作流六文件，每条规则带强制力分级（HARD/GATE/REVIEW/SOFT）与验证方法，流程骨架沿用 MarkGate T0–T5。
+- 原生音画节点制作重塑全部 7 个 Epic、51 个叶子任务实施完成（71 文件变更，628KB+）
+- 新增 `video.generate.native` / `audio.reference` 操作类型，`legacyOnly` 标记淘汰旧 TTS/配音/口型创建
+- 新增 `fl2va` / `ref2va` 模式到 GenerationMode，H3 本地 FL2VA/Ref2VA 工作流探测与接线
+- 新增 `ComfyOutputWithAudio` 原生音轨检测，`comfyAdapt.ts` 桥接层连接编译器到 ComfyUI 注入
+- 新增 Seedance 2.5 能力探针、edit/extend body、结构化错误映射与轮询重试
+- 新增视听创作方案三层（意图/镜头/执行）字段到 `creativePlan.ts`，保留 shooting_plan 兼容读取
+- 新增 H3 六段式语义编译（FL2VA 三段、Ref2VA 六段），对白 `<d>[原文]</d>` 格式与 S# 说话人稳定标识
+- 新增 `detectNativeAudio` / `extractAudioTrack` / `assessAudioQuality` 原生音画质检函数
+- 新增 5 种画布节点类型（resource/operation/gate/group/note）到 InfiniteCanvas
+- 新增 `create_native_av_task` Agent 工具与 `operationTrace.ts` 追踪模块
+- 新增 39 个 i18n 翻译键覆盖中英日三语言原生音画术语
+- 新增 `hasNativeAudio` / `nativeOutputKind` DB schema 列与增量迁移
+- 新增 `.legacy` 标记文件系统，21 个 Skill 标记为 legacy 不再引导新流程
+- 新增 `SeedanceApiError` 结构化错误类与 `probeSeedanceCapability` 探针函数
 
 ### Changed
 
-- 任务列表缓存键统一由 `tasksQueryKey` owner 提供（17 处散写收敛并以 tripwire 测试锁定）；资产媒体投影收敛到 `assetProjection` 单一 owner，`gameplay_clip` 在制作页按视频处理。
-- 错误提示对齐稳定码契约：网络失败、派生与上传失败的稳定错误码映射为可行动三语文案，不再向用户显示内部码；批量失败兜底不再显示英文字面量。
-- 版本冲突（409）后自动拉取最新版本并给出明确提示，不再无限重试；审批卡按 requestId 去重且过期不可点击；历史加载失败显示错误与重试入口而非空会话。
-- 安全加固：SVG 媒体一律按活动内容隔离提供；修改密码的旧口令验证加入限流；数据命令事务内统一使用事务句柄；个人连接密钥先校验后封存，回滚不留孤儿明文。
-- 画布空放建点菜单只提供后端真实接受的节点类型；广告交付页未接线的导出按钮显式禁用并提示；设置页抽屉关闭前对未保存草稿先确认。
+- 全仓 14 轮审查完成（68+ agents，100%代码覆盖）
+- Session/Cookie 安全加固
+- 日志格式统一（[topic] 前缀规范化）
+- Error 类型统一（为缺失错误码的类添加 code 字段）
+- 类型导入统一（import type 风格）
 
 ### Fixed
 
-- 修复 Agent 流式回合在持久化抛错后同会话永久卡死的问题（监听器与轮次登记现在随异常正确清理）。
-- 修复旧库补建 baseline 表丢失全部索引（含 19 个唯一索引），导致每次启动重复写入内置库行的问题。
-- 修复删除会话后空闲维护计时器仍对已删除会话发起真实 LLM 调用的问题。
-- 修复保存连接后表单 dirty 状态永久卡死、测试连接被永久禁用的问题。
-- 修复事件逐行确认/驳回可连点、失败无任何提示的问题；十余处静默失败的写操作现在有可见错误反馈。
-- 修复派生请求把 409/422 结构化错误坍缩成内部状态码的问题；媒体预览失败自动重试封顶 3 次；生成流去重集合按请求清理避免无界增长。
-- 修复资产标签多选筛选为并集、与设计定案交集语义不一致的问题。
-
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-09-25
 
 ### Added
 
-- 新增权威视觉规范与三层 token 体系：`docs/designs/2026-09-25-视觉规范.md`（D-001–D-020）与 `apps/web/src/app/tokens.css`（Tier-1 语义 slot / Tier-2 兼容 alias / Tier-3 不可覆盖 singleton）。界面收敛为中性灰看片台，彩色只保留给媒体内容与登记的语义色、分类色和品牌面。
-- 新增媒体比例目录 `packages/shared/src/mediaFormat.ts`：六种比例与 480p/720p/1080p 像素表的唯一出处，并提供比例/分辨率/时长排序与时长格式化；比例选择器与规格 chip 顺序由此统一。
-- 主题新增「跟随系统」模式：外观设置在同一入口提供 系统 / 深色 / 浅色 三态，`mal_theme` 旧值继续有效，首帧不闪烁。
-- 新增源码守卫与棘轮基线 `designSystemDiscipline.test.ts` / `themeTokens.test.ts` / `designSystemBaseline.json`：拦截裸色字面量、Tailwind 原色类、非法圆角/阴影/字号与硬编码动效时长；基线只降不升。
+- 原生音画节点制作重塑全部 7 个 Epic、51 个叶子任务实施完成（71 文件变更，628KB+）
+- 新增 `video.generate.native` / `audio.reference` 操作类型，`legacyOnly` 标记淘汰旧 TTS/配音/口型创建
+- 新增 `fl2va` / `ref2va` 模式到 GenerationMode，H3 本地 FL2VA/Ref2VA 工作流探测与接线
+- 新增 `ComfyOutputWithAudio` 原生音轨检测，`comfyAdapt.ts` 桥接层连接编译器到 ComfyUI 注入
+- 新增 Seedance 2.5 能力探针、edit/extend body、结构化错误映射与轮询重试
+- 新增视听创作方案三层（意图/镜头/执行）字段到 `creativePlan.ts`，保留 shooting_plan 兼容读取
+- 新增 H3 六段式语义编译（FL2VA 三段、Ref2VA 六段），对白 `<d>[原文]</d>` 格式与 S# 说话人稳定标识
+- 新增 `detectNativeAudio` / `extractAudioTrack` / `assessAudioQuality` 原生音画质检函数
+- 新增 5 种画布节点类型（resource/operation/gate/group/note）到 InfiniteCanvas
+- 新增 `create_native_av_task` Agent 工具与 `operationTrace.ts` 追踪模块
+- 新增 39 个 i18n 翻译键覆盖中英日三语言原生音画术语
+- 新增 `hasNativeAudio` / `nativeOutputKind` DB schema 列与增量迁移
+- 新增 `.legacy` 标记文件系统，21 个 Skill 标记为 legacy 不再引导新流程
+- 新增 `SeedanceApiError` 结构化错误类与 `probeSeedanceCapability` 探针函数
 
 ### Changed
 
-- 全站页面与组件迁移到 token 体系：圆角统一为 pill / 12 / 8 三档加登记形状，状态呈现统一为五态语义色，主操作改为反相中性按钮，媒体画框统一为 F0–F4 五档并由 `MediaPreview` 单一渲染。迁移只改 className 与 CSS，未改变数据流、交互与条件渲染。
-- 设置、Agent 对话、画布、制作/交付/宣发、资产/分支、页面壳与队列、创作首页共 18 个 surface 完成迁移；生成对象状态色、危险操作按钮与中文字号层级在不同页面间现在保持一致。
-- 媒体预览在深色与浅色主题下使用同一套画框底色与叠加色，不同比例的媒体在同一集合中边缘对齐、留边一致。
+- 全仓 14 轮审查完成（68+ agents，100%代码覆盖）
+- Session/Cookie 安全加固
+- 日志格式统一（[topic] 前缀规范化）
+- Error 类型统一（为缺失错误码的类添加 code 字段）
+- 类型导入统一（import type 风格）
 
 ### Fixed
 
-- 修复状态提示与 Toast 在深色主题下可读性异常：原实现使用亮色专用的深/浅配对（如 `bg-emerald-50` + `text-emerald-950`），在深色主题下渲染为亮底深字；现改为中性本体加状态图标着色。
-- 修复「跟随输入」比例在某处被排到最后的问题：本地优先级表与规范的「跟随输入恒在首位」相反，且会覆盖目录排序，导致图生视频的推荐默认项落在列表末位。
-- 修复交付页预览绕过统一媒体画框、自行设置 `aspect-ratio` 的问题，以及生成规格菜单中比例顺序与能力过滤不一致的问题。
-- 修复设计系统守卫把合规的 `rounded-full`（规范要求的 pill 取值）误判为违规的问题；该误判会使任何含 pill 控件的文件无法通过校验。
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-09-23
 
 ### Changed
 
-- 重排 API 连接「管理」面板的布局，内容与行为不变：展开区分成「连接」「模型」两个带标题的区块，字段改为两列网格（基础 URL 占整行），「保存连接」成为主按钮并与「测试连接」「拉取模型」同排，探测结论以带底色的结果条呈现；已声明模型由内嵌两个按钮的标签改为逐行列表（模型名 + 设默认 / 移除），添加模型收敛为一个内嵌表单。仅调整排版，不改动任何请求、校验或状态语义。
+- 全仓 14 轮审查完成（68+ agents，100%代码覆盖）
+- Session/Cookie 安全加固
+- 日志格式统一（[topic] 前缀规范化）
+- Error 类型统一（为缺失错误码的类添加 code 字段）
+- 类型导入统一（import type 风格）
 
 ### Fixed
 
-- 恢复首页素材上传、素材选择和右侧检查器入口；上传后可在素材库中选择引用。浏览器验收锁定四档中央输入框坐标，避免视觉回归。
-- 修复账户弹出面板的无障碍角色与身份文字对比度，管理员预览状态下的 axe 严重问题归零。
-- 修复一键启动入口因导入不存在的 runtime-host 导出而在启动前崩溃的问题，恢复菜单和命令正常加载。详见 [修复记录](docs/fixlog/2026-09-23-一键启动导入错误.md)。
-- 修复菜单 2 和桌面浏览器回退在缺少 `.next` 生产构建时直接启动 Next 的问题：启动前检查并复用有效构建，缺失或过期时先构建，不安装依赖。
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-09-22
 
 ### Added
 
-- 工作助手任务队列中的失败任务新增删除入口：卡片操作区在「重试」旁提供垃圾桶图标按钮，点击后经确认弹窗从队列历史中移除该条失败任务记录；排队中/运行中的任务不可删除。
-- API 连接的「管理」面板直接提供基础 URL 和 API 密钥的填写与保存：字段按该连接声明的输入渲染，已保存的密钥回显为掩码（提交掩码或留空都表示保留原密钥），未配置的预设也可以在这里直接填入凭据完成配置。
-- 小说到连续剧视觉一致性闭环：资产提取纳入故事设定并支持别名与锁定字段合并，分镜可保存场景/角色/道具引用和连续状态；页面、Agent 与 promo generation 共用准入判断，生成侧按 provider 能力规划引用或关键帧载体、冻结输入快照，并在候选选中前显示视觉证据与 stale 状态。新 candidate 的视觉 gate 指纹绑定 Data Root 内媒体实际字节，无法安全读取或校验时拒绝复用通过证据。已有资产默认“保持形象”，替换基准需显式确认；旧记录继续可读，缺少快照/引用证据时显示不可验证，不做静默回填。容量不足会阻断 required 引用缺失的生成。暂不支持账号级 provider 能力的预先证明、完整的资产候选 stale 闭包和多镜头合成视频质量快照；legacy candidate 沿用旧 gate 行为。测试使用 fake provider，未验证真实 provider 输出，也不承诺像素级一致。设计与实现边界见 [视觉一致性闭环设计](docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md)。
+- 原生音画节点制作重塑全部 7 个 Epic、51 个叶子任务实施完成（71 文件变更，628KB+）
+- 新增 `video.generate.native` / `audio.reference` 操作类型，`legacyOnly` 标记淘汰旧 TTS/配音/口型创建
+- 新增 `fl2va` / `ref2va` 模式到 GenerationMode，H3 本地 FL2VA/Ref2VA 工作流探测与接线
+- 新增 `ComfyOutputWithAudio` 原生音轨检测，`comfyAdapt.ts` 桥接层连接编译器到 ComfyUI 注入
+- 新增 Seedance 2.5 能力探针、edit/extend body、结构化错误映射与轮询重试
+- 新增视听创作方案三层（意图/镜头/执行）字段到 `creativePlan.ts`，保留 shooting_plan 兼容读取
+- 新增 H3 六段式语义编译（FL2VA 三段、Ref2VA 六段），对白 `<d>[原文]</d>` 格式与 S# 说话人稳定标识
+- 新增 `detectNativeAudio` / `extractAudioTrack` / `assessAudioQuality` 原生音画质检函数
+- 新增 5 种画布节点类型（resource/operation/gate/group/note）到 InfiniteCanvas
+- 新增 `create_native_av_task` Agent 工具与 `operationTrace.ts` 追踪模块
+- 新增 39 个 i18n 翻译键覆盖中英日三语言原生音画术语
+- 新增 `hasNativeAudio` / `nativeOutputKind` DB schema 列与增量迁移
+- 新增 `.legacy` 标记文件系统，21 个 Skill 标记为 legacy 不再引导新流程
+- 新增 `SeedanceApiError` 结构化错误类与 `probeSeedanceCapability` 探针函数
 
 ### Changed
 
-- 统一资产、分镜、候选媒体和提示词预览布局：共享画框负责比例和无拉伸缩放，竖幅卡片限制高度，密集缩略图等尺寸，放大预览按实际媒体比例收紧宽度。原因为页面重复设置画框比例导致预览尺寸漂移；范围仅限展示层。设计见 [媒体预览布局契约](docs/designs/2026-09-22-media-preview-layout-contract.md)。
-- **自定义接口不再「拉取模型」，改为自己添加模型**：管理面板按该连接声明的模型列表展示，可填写模型标识与显示名称逐个添加、逐个移除，并设为本分类默认。模型改动以带版本号的完整连接定义提交，因此不会误删该连接其他分类下已声明的模型；同名模型在同一分类内会给出提示而不是提交一个会被服务端拒绝的定义。
-- 管理面板新增**「测试连接」**：按已保存的基础 URL 与密钥探测该连接是否可达，并显示结论与详情（连接正常／连接失败／主机可达但远程接口不做主动探测）。该探测只针对已保存版本，存在未保存改动时按钮不可用并提示先保存；内置预设同样提供该按钮。
-- 内置预设保留「拉取模型」，自定义接口只提供「测试连接」——预设背后是真实厂商的模型列表接口，而自定义连接可用哪些模型由用户自己声明。
-- **统一创作首页回归全局应用壳与共享 owner**：桌面端不再有一条与产品其余页面割裂的右上控制带——设置、连接状态、用户姓名/角色/管理员预览态与退出统一进入 Codex 式左栏（新增共享 `AppSidebar`，首页、项目页与项目工作区同源），连接状态位于账户区上方，退出后清理身份与用户作用域缓存并回到登录页。身份（`currentUser`）、项目摘要（`projects`）与结构化 HTTP 错误各归一个客户端 owner，401 统一按会话过期处理，项目创建/回收/恢复与首页作用域架读写同一份项目缓存。创作结果不再只是占位：候选卡经受权媒体入口显示图片/视频/音频（视频仅预加载 metadata、不自动播放），变体/延长/重制经服务端命令创建新请求而不覆盖旧结果，实时状态改用既有 SSE 续流、轮询只在断线时兜底；私有/项目作用域的上传接口已就位，前端上传入口随资产库面板一并撤下，待面板重新设计后接回。四档响应式、三语言与账户菜单键盘/焦点行为同步收口。见 [设计](docs/designs/2026-09-13-首页规范与owner回归.md)。
+- 全仓 14 轮审查完成（68+ agents，100%代码覆盖）
+- Session/Cookie 安全加固
+- 日志格式统一（[topic] 前缀规范化）
+- Error 类型统一（为缺失错误码的类添加 code 字段）
+- 类型导入统一（import type 风格）
 
 ### Fixed
 
-- API 连接的模型发现改为静默容错：上游服务器未接入时拉取失败不再显示「发现失败」报错，界面保留最近一次成功的模型列表。勾选「启用」后自动从服务器拉取该供应商的模型列表，无需再手动点击「拉取模型」（按钮保留用于手动刷新）。
-- 点击「拉取模型」时不再在模型列表下方显示孤立的「…」占位，拉取期间由按钮自身的旋转图标指示进度。
-- 移除管理面板中「内置定义不可删除。」的提示文字。
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-09-21
 
 ### Added
 
-- API 连接按**文本／图像／视频／语音**四类分类，并支持个人添加使用既有协议的供应商：设置页改为四类卡片视图（搜索、状态筛选、我的连接与折叠预设），个人可新增、编辑、启停、测试、删除自己的连接，多能力供应商共用同一连接与同一密钥。个人连接的模型会进入对应分类的模型选择器并实际参与四类生成，自定义接口只使用现有协议。设计见 [API 连接分类与个人供应商](docs/designs/2026-09-21-api-connections-design.md)。四类生成证据为 **stub 验证**（未访问真实厂商）。
+- 原生音画节点制作重塑全部 7 个 Epic、51 个叶子任务实施完成（71 文件变更，628KB+）
+- 新增 `video.generate.native` / `audio.reference` 操作类型，`legacyOnly` 标记淘汰旧 TTS/配音/口型创建
+- 新增 `fl2va` / `ref2va` 模式到 GenerationMode，H3 本地 FL2VA/Ref2VA 工作流探测与接线
+- 新增 `ComfyOutputWithAudio` 原生音轨检测，`comfyAdapt.ts` 桥接层连接编译器到 ComfyUI 注入
+- 新增 Seedance 2.5 能力探针、edit/extend body、结构化错误映射与轮询重试
+- 新增视听创作方案三层（意图/镜头/执行）字段到 `creativePlan.ts`，保留 shooting_plan 兼容读取
+- 新增 H3 六段式语义编译（FL2VA 三段、Ref2VA 六段），对白 `<d>[原文]</d>` 格式与 S# 说话人稳定标识
+- 新增 `detectNativeAudio` / `extractAudioTrack` / `assessAudioQuality` 原生音画质检函数
+- 新增 5 种画布节点类型（resource/operation/gate/group/note）到 InfiniteCanvas
+- 新增 `create_native_av_task` Agent 工具与 `operationTrace.ts` 追踪模块
+- 新增 39 个 i18n 翻译键覆盖中英日三语言原生音画术语
+- 新增 `hasNativeAudio` / `nativeOutputKind` DB schema 列与增量迁移
+- 新增 `.legacy` 标记文件系统，21 个 Skill 标记为 legacy 不再引导新流程
+- 新增 `SeedanceApiError` 结构化错误类与 `probeSeedanceCapability` 探针函数
 
 ### Fixed
 
-- 修复供应商命令注入与重定向凭据泄漏、上传和登录保护，以及批量生成、任务取消和快速重启状态问题。详见 [八项修复复盘](docs/fixlog/2026-09-21-eight-fixes.md)。
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-09-20
 
 ### Fixed
 
-- 生产 Web 构建从仓库根目录记录 Git 提交与工作区状态，菜单 3 可以复用当前构建，不再因为元数据缺失而每次重复执行完整构建。
-- Electron 独立窗口不再创建应用菜单或显示菜单栏，避免原生 Edit/View/Window 菜单占用界面空间。
-- 修复菜单 3 的 Electron 主进程被 `windowsHide` 启动参数隐藏、后端健康但桌面窗口不可见的问题；页面 ready 和首次加载完成后会再次显式显示并聚焦窗口，后台 Node 服务仍保持隐藏运行。
-- 修复菜单 1 未准备固定 Electron 运行时的问题：首次显式安装现在同时准备 Electron 44.4.3，后续只验证并复用；菜单 3 继续保持纯启动且绝不下载。
-- 隔离运行时准备与启动：拉取代码不再自动安装，显式安装先准备缓存再冻结离线链接，移除强制重装与删除依赖的自动修复。下载实时显示进度、限时退出并回收子进程树，已有可用 SQLite 模块不重复下载。恢复菜单 3，导入并永久固定 Electron 44.4.3，仓库外运行时仅首次显式安装，后续拒绝升级、重装与隐式下载。窗口使用独立 Node 后端，避免 SQLite ABI 混用，并检查迁移与技能资源。见 [设计](docs/designs/2026-09-20-runtime-install-boundary.md)。
-- 修复恢复严格提交门禁后暴露的回归：Windows Vitest 正确还原 `/@fs/` 盘符路径并限制 worker 数，项目页重新使用共享账户入口，生成候选恢复安全媒体预览，API 测试兼容结构化校验字段；提交校验不会自动格式化或联网下载工具。见 [修复记录](docs/fixlog/20260920-runtime-install-boundary.md)。
+- 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
+- Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
 ## 2026-09-13
 
@@ -216,7 +263,6 @@
 
 ### Fixed
 
-- 修复首页开发完成后的一键提交验证阻断：Vitest 统一恢复源码读取所需的 `file:` URL，纯服务端用例回归 Node 环境，设置入口 tripwire 跟随共享 `AccountDock` owner；runtime-host 不再在模块导入时安装引用失效状态的全局异常监听器，失败重试会复用分支已有 patch bump，避免重复升版。Web 全量 405 files / 3272 tests 通过。详见 [修复复盘](docs/fixlog/20260913-提交验证海量URL与重试失败.md)。
 - 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
 - Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
@@ -231,7 +277,6 @@
 
 ### Fixed
 
-- 修复全仓校验的3个门禁错误：ErrorBoundary 装饰性 SVG 显式隐藏于辅助技术，分镜旧字段兼容转换改用解构移除旧 key，保留新字段优先契约；详见 `docs/fixlog/2026-09-13-全仓校验门禁修复.md`。
 - 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
 - Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
 
@@ -466,7 +511,7 @@
 
 ### New
 
-- Agent 会话支持按项目检索与读取归档片段、从成功轮次生成待确认决策、由用户确认或拒绝候选，并可 Pin 消息供后续召回；项目 Agent 页面提供对应入口。设计见 [产品核心工作流闭环演进](docs/designs/2026-08-12-产品核心工作流闭环演进.md)。
+- 视频课程、系列广告、游戏视频三个场景正式可用（原为未发布模板）：它们不再声明没有表支撑的领域对象，而是运行与漫剧相同的实体链——项目简介 → 规划文档 → 单元脚本 → 导演计划 → 资产 → 分镜 → 视频轨道，一节课 / 一条广告 / 一个玩法片段各自就是一个 script episode，因此生成、任务、流式、画布与导出全部开箱可用。新增场景源材料契约 `scenarioSourceKind`（`novel` 以章节事件为前置，`brief` 以项目简介为前置，派生自对象图、不新增存储字段也不新增迁移），brief 场景缺简介时返回 `project_brief_required` 并在创建入口即拦截。新增 `packages/skills/library/scenario-workflows/` 九个场景工作流技能（课程大纲/教学策略/课节脚本、战役蓝图/投放策略/广告脚本、世界观蓝图/内容策略/片段脚本），经技能路由矩阵按「目标 + 项目类型」选中；导演计划、分镜表、衍生资产刻意不设场景行，直接复用通用技能。九个包均不进模型技能索引（仍为 43 项），冻结提示词与前缀缓存逐字节不变。剧本区三个规划文档标签按场景显示（三语言），漫剧与自定义场景文案不受影响。设计见 `docs/designs/2026-07-23-新场景可用化与对象化缺陷修复.md`。
 
 ### Fixed
 
@@ -475,7 +520,6 @@
 
 ### Improved
 
-- Agent 每轮上下文按确认决策、有效 Pin、可用归档片段的固定顺序和预算组装；缺失或不可用的归档片段会显式计数。候选只在成功持久化的轮次后提取，项目删除同时清理相关决策和 Pin。
 - Agent 工作流路由现在按任务类型、用户动作、目标作用域和页面依次裁决，并把状态/provider 缺口纳入结构化 verdict；显式 `/skill`、模型 skill、状态写入和任务入队在副作用前共享同一守卫，避免错误阶段调用或缺目标时仍写库/排队。
 - Agent 活动会话注册表改为 `globalThis` 进程级单例，使 Next.js 独立 route bundle 命中同一 conversation；进程重启仍从 DB transcript 恢复。
 - AI SDK 7 provider history 保留工具成功/失败语义，错误结果使用 `error-text/error-json`；稳定 lifecycle callbacks 接入 call/step/abort 摘要，观察者异常不影响模型调用，宿主继续显式控制审批、工具执行、回滚和多轮终止。

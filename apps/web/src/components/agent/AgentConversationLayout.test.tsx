@@ -54,4 +54,32 @@ describe("AgentConversation layout", () => {
       chatInput.indexOf("formRef.current?.requestSubmit()"),
     );
   });
+
+  it("wires the model picker to the server-side project override and a reset affordance", () => {
+    // 2026-10-07「任务跟随面板选择」：面板选定的模型要双写服务端的项目显式覆盖
+    // （后台任务的默认模型跟着走），并给一个一键回到全局链的清除按钮。
+    const source = readFileSync(
+      fileURLToPath(new URL("./AgentConversation.tsx", import.meta.url)),
+      "utf8",
+    );
+    const chatSession = source.slice(source.indexOf("function ChatSession"));
+
+    expect(chatSession).toContain("`/api/projects/${projectId}/model-override`");
+    expect(chatSession).toContain('method: "PUT"');
+    expect(chatSession).toContain('method: "DELETE"');
+    // 挂载回显以服务端为准：先读覆盖，读不到才退回 localStorage。
+    expect(chatSession.indexOf("`/api/projects/${projectId}/model-override`")).toBeGreaterThan(
+      chatSession.indexOf("useEffect"),
+    );
+    // 清除按钮夹在模型选择器与强度选择器之间，仅在有选择时出现。
+    const pickerBlock = chatSession.slice(
+      chatSession.indexOf("modelPicker={"),
+      chatSession.indexOf("<EffortPicker"),
+    );
+    expect(pickerBlock).toContain("<ModelPicker");
+    expect(pickerBlock).toContain("agentModelFollowDefault");
+    expect(pickerBlock.indexOf("agentModelFollowDefault")).toBeGreaterThan(
+      pickerBlock.indexOf("<ModelPicker"),
+    );
+  });
 });

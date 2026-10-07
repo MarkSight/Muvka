@@ -7,8 +7,9 @@
  * 支持 SDK 能接的任何 provider（OpenAI 兼容、Anthropic、DeepSeek、Kimi/Moonshot、OpenRouter…）。
  * 缓存标记映射成 Anthropic 的 `cacheControl` provider 选项；OpenAI 兼容的 provider 对稳定前缀
  * 自动缓存，标记在那里被忽略。
- * 边界：本模块不管超时、预算与重试（`input.abortSignal` 由调用方给，预算在 `session.ts` / `llm.ts`），
- * 也不决定用哪个模型（`resolveModel` 由宿主注入）。Qwen 兼容分支见下方 `qwenCompatibilityOptions`。
+ * 边界：本模块不管超时与预算（`input.abortSignal` 由调用方给，预算在 `session.ts` / `llm.ts`），
+ * 也不决定用哪个模型（`resolveModel` 由宿主注入）。Qwen 兼容分支见下方 `qwenCompatibilityOptions`；
+ * 唯一的两类请求级重试都是 provider 兼容兜底：DSML 文本协议回退与「余额不足降档 max_tokens」重试。
  * 处理顺序：消息映射（`toModelMessages`）→ 请求（`AiSdkClient.call` / `.stream`）→ 结果归一化
  * （工具入参、finishReason、用量、思考回放）→ 生命周期摘要（`createLlmLifecycleEmitter`）。
  */
@@ -68,15 +69,17 @@ export class AiSdkClient implements LlmClient {
    * （`clampOutputTokens`），这里直接传给 SDK；`input.abortSignal` 原样交给 SDK，取消即中断请求；
    * `stopWhen` 固定为 1 步，所以一次调用不会内部多轮。
    * 兼容分支：provider 报「不支持 `tool_choice` / 缺 `tool-call-parser`」这类错时，改用 DSML 文本协议
-   * 重试一次；其余错误直接抛（先发一条 `error` 生命周期摘要）。
+   * 重试一次；OpenRouter 报「余额只够 N 个 max_tokens」时按 N 降档重试一次（`creditAffordRetryTokens`）；
+   * 其余错误直接抛（先发一条 `error` 生命周期摘要）。
    * 失败语义：这里不做错误分类，调用方按 `errorCodeForFinishReason` 处理 `finishReason`。
    */
   async call(input: LlmCallInput): Promise<LlmResponse> {
     const lifecycle = createLlmLifecycleEmitter(input);
     const tools = this.buildTools(input);
     const requestOptions = qwenCompatibilityOptions(input);
-    const run = (textProtocolFallback = false) =>
-      generateText({
+    const run = (textProtocolFallback = false, maxOutputTokensOverride?: number) => {
+      const effectiveMaxOutputTokens = maxOutputTokensOverride ?? requestOptions.maxOutputTokens;
+      return generateText({
         model: this.resolveModel(input.model),
         instructions: textProtocolFallback
           ? withTextProtocolToolFallback(input.system, input.tools)
@@ -94,8 +97,8 @@ export class AiSdkClient implements LlmClient {
         ...(requestOptions.providerOptions
           ? { providerOptions: requestOptions.providerOptions }
           : {}),
-        ...(requestOptions.maxOutputTokens !== undefined
-          ? { maxOutputTokens: requestOptions.maxOutputTokens }
+        ...(effectiveMaxOutputTokens !== undefined
+          ? { maxOutputTokens: effectiveMaxOutputTokens }
           : {}),
         stopWhen: isStepCount(1),
         abortSignal: input.abortSignal,
@@ -114,13 +117,19 @@ export class AiSdkClient implements LlmClient {
             finishReason: normalizeFinishReason(finishReason),
           }),
       });
+    };
     try {
       let result: Awaited<ReturnType<typeof run>>;
       try {
         result = await run();
       } catch (error) {
-        if (!isMissingToolParserError(error) || input.tools.length === 0) throw error;
-        result = await run(true);
+        const affordRetry = creditAffordRetryTokens(error, requestOptions.maxOutputTokens);
+        if (affordRetry !== null) {
+          result = await run(false, affordRetry);
+        } else {
+          if (!isMissingToolParserError(error) || input.tools.length === 0) throw error;
+          result = await run(true);
+        }
       }
 
       const toolCalls: ToolCall[] = result.toolCalls.map((c) => ({
@@ -163,15 +172,16 @@ export class AiSdkClient implements LlmClient {
    *
    * 事件顺序：`call_start` → 每个增量一次 `onTextDelta` / `onReasoningDelta` → `call_end`；
    * 失败发 `error`，被取消时 `onAbort` 发 `error(cancelled)`。与 `call` 同一套请求参数与
-   * DSML 兼容重试。回调出去的是过滤后的文本：思考块与 DSML 工具协议在过滤器里就被拦下，
-   * 所以 UI 不会看到中间协议文本。
+   * DSML 兼容重试，同样支持余额不足时的降档 max_tokens 重试。回调出去的是过滤后的文本：
+   * 思考块与 DSML 工具协议在过滤器里就被拦下，所以 UI 不会看到中间协议文本。
    */
   async stream(input: LlmCallInput, handlers: LlmStreamHandlers): Promise<LlmResponse> {
     const lifecycle = createLlmLifecycleEmitter(input);
     const tools = this.buildTools(input);
     const requestOptions = qwenCompatibilityOptions(input);
-    const run = (textProtocolFallback = false) =>
-      streamText({
+    const run = (textProtocolFallback = false, maxOutputTokensOverride?: number) => {
+      const effectiveMaxOutputTokens = maxOutputTokensOverride ?? requestOptions.maxOutputTokens;
+      return streamText({
         model: this.resolveModel(input.model),
         instructions: textProtocolFallback
           ? withTextProtocolToolFallback(input.system, input.tools)
@@ -189,8 +199,8 @@ export class AiSdkClient implements LlmClient {
         ...(requestOptions.providerOptions
           ? { providerOptions: requestOptions.providerOptions }
           : {}),
-        ...(requestOptions.maxOutputTokens !== undefined
-          ? { maxOutputTokens: requestOptions.maxOutputTokens }
+        ...(effectiveMaxOutputTokens !== undefined
+          ? { maxOutputTokens: effectiveMaxOutputTokens }
           : {}),
         stopWhen: isStepCount(1),
         abortSignal: input.abortSignal,
@@ -216,6 +226,7 @@ export class AiSdkClient implements LlmClient {
             finishReason: "error",
           }),
       });
+    };
     const consume = async (result: ReturnType<typeof run>): Promise<LlmResponse> => {
       let streamedText = "";
       const toolCalls: ToolCall[] = [];
@@ -307,6 +318,8 @@ export class AiSdkClient implements LlmClient {
       try {
         return await consume(run());
       } catch (error) {
+        const affordRetry = creditAffordRetryTokens(error, requestOptions.maxOutputTokens);
+        if (affordRetry !== null) return await consume(run(false, affordRetry));
         if (!isMissingToolParserError(error) || input.tools.length === 0) throw error;
         return await consume(run(true));
       }
@@ -765,6 +778,38 @@ function isMissingToolParserError(error: unknown): boolean {
   return /tool_choice=.*requires (?:--enable-auto-tool-choice|--tool-call-parser)|--tool-call-parser/i.test(
     message,
   );
+}
+
+/**
+ * 从「余额不足以支付请求的 max_tokens」类报错里解析可负担的输出上限（token 数）。
+ *
+ * OpenRouter 余额不足时返回 402，message 形如 “This request requires more credits, or fewer
+ * max_tokens. You requested up to 65536 tokens, but can only afford 59636. …”。可负担数量
+ * 只出现在报错文本里，没有结构化字段，只能保守解析：命中返回正整数，其余 provider 或文案
+ * 漂移返回 null（调用方按普通失败处理）。这不是失败分类——分类仍按错误码（D-022）；这里只是
+ * 把 provider 主动给出的重试参数捞出来。
+ */
+export function affordableOutputTokensFromError(message: string): number | null {
+  const match = /can only afford (\d+)/i.exec(message);
+  if (!match) return null;
+  const tokens = Number(match[1]);
+  return Number.isSafeInteger(tokens) && tokens > 0 ? tokens : null;
+}
+
+/**
+ * 余额不足时的降档决策：报错给出了可负担上限、且本次请求的上限比它大时，返回降档后的
+ * `max_tokens`（原样用 provider 给的数量——它就是按这次请求的 prompt 算出来的）；否则返回
+ * null（不重试）。请求上限已经在可负担范围内时不重试：报错另有原因，原参重试只会重复失败。
+ */
+function creditAffordRetryTokens(
+  error: unknown,
+  currentMaxOutputTokens: number | undefined,
+): number | null {
+  const message = error instanceof Error ? error.message : String(error);
+  const affordable = affordableOutputTokensFromError(message);
+  if (affordable === null) return null;
+  if (currentMaxOutputTokens !== undefined && currentMaxOutputTokens <= affordable) return null;
+  return affordable;
 }
 
 /**

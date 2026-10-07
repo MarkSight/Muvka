@@ -181,9 +181,10 @@ describe("repairInvalidDefaultModelBindings", () => {
 });
 
 describe("defaultModelRefForKind — single global source of truth", () => {
-  it("resolves the text model from the global binding only, ignoring any project", () => {
-    // 回归：项目级模型曾悄悄盖住全局默认，导致切换模型服务不生效、会话中途换 provider。
-    // 项目层连同它的 schema 列（default_*_model）已整体删除。
+  it("resolves the text model from the global binding when there is no project override", () => {
+    // 回归：20260622 折叠掉的是隐藏项目层（设置页暗中遗留、静默压过全局绑定）。
+    // 现在的项目覆盖是显式的（智能体面板选择、可清除），只在覆盖行真的存在时生效——
+    // 没有覆盖行时必须回到全局链，见 docs/fixlog/2026-10-07-项目级模型覆盖.md。
     const db = makeDb();
     db.insert(users).values({ id: "usr_1", name: "t", passwordHash: "x", createdAt: 0 }).run();
     db.insert(projects)

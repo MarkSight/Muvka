@@ -394,9 +394,10 @@ describe("D-004 冻结工作流身份绑定", () => {
     let submissions = { count: 0 };
 
     function seedBindingRow() {
+      // 20261006：auto 图片配方解析到 studio t2i（configA 文生图已转 legacy），夹具钉同一行。
       db.insert(comfyApiFiles)
         .values({
-          id: COMFYUI_LOCAL_WORKFLOW_IDS.image,
+          id: COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i,
           name: "Image Flow",
           kind: "image",
           json: IMAGE_WORKFLOW_JSON,
@@ -514,13 +515,13 @@ describe("D-004 冻结工作流身份绑定", () => {
         .where(eq(generationAttempts.requestId, outcome.requestId))
         .get()!;
       const wire = attempt.wireSummary as Record<string, string>;
-      expect(wire.workflowId).toBe(COMFYUI_LOCAL_WORKFLOW_IDS.image);
+      expect(wire.workflowId).toBe(COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i);
       expect(wire.workflowHash).toBe(
         createHash("sha256").update(IMAGE_WORKFLOW_JSON).digest("hex"),
       );
 
       // 绑定行被删除后：新提交 typed workflow_missing（不静默选最新）。
-      deleteComfyWorkflowFile(db, COMFYUI_LOCAL_WORKFLOW_IDS.image);
+      deleteComfyWorkflowFile(db, COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i);
       const rejected = submit("usr_1", "d004-missing");
       expect(rejected).toMatchObject({ ok: false, kind: "workflow_missing" });
     });
@@ -543,7 +544,7 @@ describe("D-004 冻结工作流身份绑定", () => {
       // 重新注册同 id 不同内容（模拟换绑后的行内容变化）→ 恢复重派被拒。
       db.update(comfyApiFiles)
         .set({ json: `${IMAGE_WORKFLOW_JSON} ` })
-        .where(eq(comfyApiFiles.id, COMFYUI_LOCAL_WORKFLOW_IDS.image))
+        .where(eq(comfyApiFiles.id, COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i))
         .run();
       resetForRedispatch(outcome.requestId, attemptRow.id);
       await expect(runCreationGeneration(db, task)).rejects.toThrow(/workflow_binding_stale/);
@@ -578,7 +579,7 @@ describe("D-004 冻结工作流身份绑定", () => {
       expect(submissions.count).toBe(1);
 
       // 行消失：typed missing，绝不静默 fallback 到其他行。
-      deleteComfyWorkflowFile(db, COMFYUI_LOCAL_WORKFLOW_IDS.image);
+      deleteComfyWorkflowFile(db, COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i);
       db.insert(comfyApiFiles)
         .values({
           id: "cwf_other_video_flow",
