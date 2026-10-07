@@ -166,6 +166,35 @@ describe("production prompt compiler", () => {
     expect(first.value.snapshot.canonicalHash).toMatch(/^stable_/);
   });
 
+  it("referenceBindings=omit 不把 materialId 清单写进模型文本，素材仍随请求发出", () => {
+    const input = {
+      planSlice: slice,
+      manifest: manifest([image("lin-front", 2), image("rooftop", 1, { semanticRole: "scene" })]),
+      profile: profile(),
+      planRef: { planId: "plan-1", revision: 3 },
+      groupId: "group-1",
+      targetDurationMs: 8000,
+      resolution: "768P",
+      aspectRatio: "16:9",
+    };
+    const listed = compileGenerationRequest(input);
+    const omitted = compileGenerationRequest({ ...input, referenceBindings: "omit" });
+    expect(listed.ok && omitted.ok).toBe(true);
+    if (!listed.ok || !omitted.ok) return;
+    // 默认保持原行为：清单在，供需要它的云厂商 provider 使用。
+    expect(listed.value.prompt).toContain("Reference bindings:");
+    // ComfyUI 不认识 mat_ id，只会把它们念出来或画出来。
+    expect(omitted.value.prompt).not.toContain("Reference bindings");
+    expect(omitted.value.prompt).not.toContain("lin-front");
+    expect(omitted.value.prompt).toBe(`${slice.goal}
+
+Context: ${slice.contextNotes}`);
+    expect(omitted.value.references.map((reference) => reference.materialId)).toEqual([
+      "rooftop",
+      "lin-front",
+    ]);
+  });
+
   it("uses H3 rewrite sections only for a local h3_rewrite profile", () => {
     const result = compileGenerationRequest({
       planSlice: slice,

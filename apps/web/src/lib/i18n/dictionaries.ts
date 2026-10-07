@@ -478,6 +478,9 @@ const en = {
     "The agent uses the project's text model (or the global default). Change it in Project settings or Model Services.",
   subagentModel: "Subagent model",
   subagentModelHint: "Optional. Subagents fall back to the main text model when this is unset.",
+  videoNativeAudio: "Mute native audio in generated videos",
+  videoNativeAudioHint:
+    "Some video models (e.g. MiniMax H3) invent their own speech. When on, new videos are saved without an audio track and dialogue comes from TTS. Existing videos are not changed.",
   compressionThreshold: "Compression threshold (tokens)",
   keepRecent: "Keep recent messages",
   idleDelay: "Idle compression delay (ms)",
@@ -1078,6 +1081,10 @@ const en = {
     "This track can't start video generation from its current state. Refresh the page and try again.",
   diagnosticCode_prompt_dialogue_leak:
     "The storyboard prompt contains dialogue or subtitle text. Remove the spoken lines from the prompt and regenerate.",
+  diagnosticCode_video_prompt_needs_regeneration:
+    "This video track's prompt was written by an older version and would make the model read it aloud. Regenerate the prompt, then generate the video again.",
+  diagnosticCode_storyboard_ref_tier_not_allowed:
+    "Storyboard images can't use the reference-variant model because it only copies the reference image. Pick the composing model or keep the default model.",
   diagnosticCode_prompt_changed:
     "The prompt was updated elsewhere, so this result was not applied. Refresh and try again.",
   diagnosticCode_provider_error:
@@ -3828,6 +3835,9 @@ const zh: Dict = {
   agentModelHint: "智能体使用项目的文本模型（或全局默认）。请在「项目设置」或「模型服务」中修改。",
   subagentModel: "子智能体模型",
   subagentModelHint: "可选。留空时子智能体回退到主文本模型。",
+  videoNativeAudio: "生成视频静音",
+  videoNativeAudioHint:
+    "部分视频模型（如 MiniMax H3）会自己编造人声。开启后，新生成的视频入库时去掉音轨，台词由 TTS 负责；已有视频不受影响。",
   compressionThreshold: "压缩阈值（tokens）",
   keepRecent: "保留最近消息数",
   idleDelay: "空闲压缩延迟（毫秒）",
@@ -4399,6 +4409,10 @@ const zh: Dict = {
     "这条轨道当前状态无法开始生成视频，请刷新页面后重试。",
   diagnosticCode_prompt_dialogue_leak:
     "分镜提示词里含有对白或字幕文字，请删掉提示词中的台词后重新生成。",
+  diagnosticCode_video_prompt_needs_regeneration:
+    "这条视频轨道的提示词是旧版本生成的，模型会把它当台词念出来。请先重新生成提示词，再生成视频。",
+  diagnosticCode_storyboard_ref_tier_not_allowed:
+    "分镜图不能使用「参考变体」模型，它只会复制参考图。请改用合成模型，或保持默认模型。",
   diagnosticCode_prompt_changed: "提示词已在其他位置更新，本次结果未被采用，请刷新后重试。",
   diagnosticCode_provider_error: "模型服务返回了错误，重试后仍未恢复，请稍后再试或换一个模型。",
   diagnosticCode_provider_error_context:
@@ -6669,6 +6683,9 @@ const ja: Dict = {
   subagentModel: "サブエージェントモデル",
   subagentModelHint:
     "任意。未設定の場合、サブエージェントはメインのテキストモデルにフォールバックします。",
+  videoNativeAudio: "生成動画をミュートにする",
+  videoNativeAudioHint:
+    "一部の動画モデル（MiniMax H3 など）は独自の音声を生成します。オンにすると、新しい動画は音声トラックなしで保存され、セリフは TTS が担当します。既存の動画は変更されません。",
   compressionThreshold: "圧縮しきい値（トークン）",
   keepRecent: "保持する直近メッセージ数",
   idleDelay: "アイドル圧縮遅延（ミリ秒）",
@@ -7264,6 +7281,10 @@ const ja: Dict = {
     "このトラックは現在の状態では動画の生成を開始できません。ページを更新してやり直してください。",
   diagnosticCode_prompt_dialogue_leak:
     "絵コンテのプロンプトにセリフや字幕のテキストが含まれています。セリフを削除して再生成してください。",
+  diagnosticCode_video_prompt_needs_regeneration:
+    "この動画トラックのプロンプトは旧バージョンで作られており、モデルが読み上げてしまいます。先にプロンプトを再生成してから、動画を生成してください。",
+  diagnosticCode_storyboard_ref_tier_not_allowed:
+    "絵コンテの画像には「参照バリエーション」モデルを使えません（参照画像をそのままコピーするだけです）。合成モデルを選ぶか、既定のモデルのままにしてください。",
   diagnosticCode_prompt_changed:
     "プロンプトが別の場所で更新されたため、今回の結果は反映されませんでした。更新してやり直してください。",
   diagnosticCode_provider_error:

@@ -1,5 +1,9 @@
 import { readFileSync } from "node:fs";
-import { COMFYUI_LOCAL_WORKFLOW_FILES, COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+import {
+  COMFYUI_LOCAL_GENERATION_PROFILES,
+  COMFYUI_LOCAL_WORKFLOW_FILES,
+  COMFYUI_LOCAL_WORKFLOW_IDS,
+} from "@markartland/providers";
 import { describe, expect, it } from "vitest";
 import {
   CREATION_GENERATION_PROFILE_REGISTRY,
@@ -54,6 +58,24 @@ describe("canonical ComfyUI workflows", () => {
         COMFYUI_LOCAL_WORKFLOW_IDS[workflow.key],
       );
     }
+  });
+});
+
+describe("Qwen-Image 合成档位（D-201）", () => {
+  it("modelName 绑定钉住的工作流 id，且与 ref 档位分开登记", () => {
+    const byModel = new Map(
+      COMFYUI_LOCAL_GENERATION_PROFILES.map((profile) => [profile.modelName, profile]),
+    );
+    const compose1 = byModel.get(
+      `comfyui-studio-image-compose1:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageCompose1}`,
+    );
+    const compose2 = byModel.get(
+      `comfyui-studio-image-compose2:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageCompose2}`,
+    );
+    expect(compose1?.modes[0]?.inputs).toEqual([{ role: "reference_image", min: 1, max: 1 }]);
+    expect(compose2?.modes[0]?.inputs).toEqual([{ role: "reference_image", min: 1, max: 2 }]);
+    expect(compose1?.profileVersion).toBe("2026-10-comfyui-studio-image-compose1");
+    expect(compose2?.profileVersion).toBe("2026-10-comfyui-studio-image-compose2");
   });
 });
 

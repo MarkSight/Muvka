@@ -60,6 +60,11 @@ export interface CompositeSegment {
   kind: "cg" | "gameplay" | "card";
   /** 片段时长，单位秒；`match_cut`/`crossfade` 必须给，硬切不用。 */
   durationSec?: number;
+  /**
+   * 片段是否带音轨，默认 true。为 false（例如按「视频原生音频：静音」策略去过音轨的 H3 视频）时，
+   * 合成改用等长的静音源占位音轨，必须同时给 `durationSec`；否则音频图会引用不存在的 `[i:a:0]`。
+   */
+  hasAudio?: boolean;
 }
 
 /**
@@ -408,8 +413,25 @@ export function buildCompositeFfmpegArgs(input: {
   const videoGraph = buildCompositeVideoGraph({ segments: input.segments, transitionPreset });
   const transition =
     transitionPreset === "hard_cut" ? undefined : COMPOSITE_TRANSITION_FILTERS[transitionPreset];
+  // 无音轨的片段各配一路等长静音源，排在片段输入之后、叠层输入之前。
+  const silentInputs: string[][] = [];
+  const audioInputIndexes = input.segments.map((segment, index) => {
+    if (segment.hasAudio !== false) return index;
+    if (segment.durationSec === undefined || !(segment.durationSec > 0)) {
+      throw new Error("composite_silent_segment_duration_required");
+    }
+    silentInputs.push([
+      "-f",
+      "lavfi",
+      "-t",
+      segment.durationSec.toFixed(3),
+      "-i",
+      "anullsrc=r=48000:cl=stereo",
+    ]);
+    return input.segments.length + silentInputs.length - 1;
+  });
   const audioGraph = buildAudioGraph({
-    segments: input.segments.map((_, index) => ({ inputIndex: index })),
+    segments: audioInputIndexes.map((inputIndex) => ({ inputIndex })),
     ...(transition ? { crossfadeMs: Math.round(transition.durationSec * 1000) } : {}),
   });
   const overlayInputs = input.overlays ?? [];
@@ -418,7 +440,7 @@ export function buildCompositeFfmpegArgs(input: {
   for (const [index] of overlayInputs.entries()) {
     const nextOutput = `[voverlay${index}]`;
     overlayFilters.push(
-      `${videoOutput}[${input.segments.length + index}:v:0]overlay=x=0:y=0:shortest=0${nextOutput}`,
+      `${videoOutput}[${input.segments.length + silentInputs.length + index}:v:0]overlay=x=0:y=0:shortest=0${nextOutput}`,
     );
     videoOutput = nextOutput;
   }
@@ -431,6 +453,7 @@ export function buildCompositeFfmpegArgs(input: {
   return [
     "-y",
     ...input.segments.flatMap((segment) => ["-i", segment.path]),
+    ...silentInputs.flat(),
     ...overlayInputs.flatMap((overlay) => ["-loop", "1", "-i", overlay]),
     "-filter_complex",
     filter,

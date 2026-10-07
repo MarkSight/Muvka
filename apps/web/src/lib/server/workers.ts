@@ -81,6 +81,7 @@ import {
   AsyncJobGenerationFailedError,
   AsyncJobPendingError,
   BUILTIN_PROVIDERS,
+  COMFYUI_LOCAL_WORKFLOW_IDS,
   type CompiledRequest,
   LTX_ARTIFACT_NEGATIVE,
   MINIMAX_H3_MODEL,
@@ -159,6 +160,7 @@ import type { AssetGenerationPlan } from "./assetGenerationPolicy";
 import { compileAssetImagePrompt, isArtManualAssetType } from "./assetPrompt";
 import { auditOwner } from "./audit/auditOwner";
 import { runComfyJob } from "./comfyClient";
+import { ensureBuiltinStudioWorkflows } from "./comfyStudioWorkflowSeed";
 import { withCreditCharge } from "./commerce";
 import {
   type CompiledContinuityMaterials,
@@ -219,6 +221,7 @@ import { updateScriptEpisodeState } from "./dataObjects/scriptEpisodeCommands";
 import { replaceTrackReferences, updateTrack } from "./dataObjects/trackCommands";
 import { defaultModelRefForKind } from "./defaultModels";
 import { DeliveryGateAssertionError, assertProjectDeliveryGate } from "./deliveryGateAssertion";
+import { probeDeliveryMedia } from "./deliveryMediaProbe";
 import {
   cancelDeliveryTimeline,
   completeDeliveryTimeline,
@@ -228,6 +231,7 @@ import {
 } from "./deliveryTimeline";
 import { buildTextFallbackCard, getOrCreateFeatureCard, persistFeatureCard } from "./featureCards";
 import {
+  type CompositeSegment,
   type FfmpegCommandRunner,
   buildCompositeFfmpegArgs,
   buildPromoExportFileName,
@@ -315,11 +319,13 @@ import { shouldReleaseSchedulingSlotAfterProviderSubmission } from "./schedulerP
 import { hydrateProviderConfig } from "./secrets";
 import { skillSource } from "./skills";
 import { storageRoot, storeBytes, storeRemoteAsset } from "./storage";
+import { storyboardImagePromptDialect } from "./storyboardImageModelRouting";
 import { createJsonArrayStreamer } from "./streamingJsonArray";
 import { artManualForProject, artStyleVideoTags, directorStyleFragment } from "./styleManual";
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
 import { computeTrackReferences } from "./trackReferenceSync";
 import { recordUnitUsage } from "./usage";
+import { readVideoNativeAudioPolicy, stripVideoAudioInPlace } from "./videoAudioPolicy";
 import {
   completeVideoCandidate,
   createVideoGenerationCandidate,
@@ -333,6 +339,7 @@ import {
   recoverVideoCandidateForTask,
   videoTrackInputFingerprint,
 } from "./videoRemoteRecovery";
+import { composeShotEnglishDescription, h3PromptNeedsRegeneration } from "./videoShotEnglish";
 
 // ── 任务注册表 ──────────────────────────────────────────────────────────────
 
@@ -926,13 +933,25 @@ async function runDeliveryTimelineComposite(
       )
       .all();
     const candidatesById = new Map(candidates.map((candidate) => [candidate.id, candidate]));
-    const segments = workerRead.value.items.map((item) => {
+    const segments: CompositeSegment[] = [];
+    for (const item of workerRead.value.items) {
       const candidate = candidatesById.get(item.selectedCompositeId);
       if (!candidate?.filePath || candidate.state !== "succeeded") {
         throw new DeliveryTimelineWorkerError("timeline_segment_unavailable");
       }
-      return { path: candidate.filePath, kind: "cg" as const };
-    });
+      // 「静音」策略下的视频没有音轨：探测后用等长静音占位，避免音频图引用不存在的音轨。
+      const probe = await probeDeliveryMedia({ mediaPath: candidate.filePath, signal });
+      if (probe.status === "available" && !probe.facts.audio.present && probe.facts.durationSec) {
+        segments.push({
+          path: candidate.filePath,
+          kind: "cg",
+          hasAudio: false,
+          durationSec: probe.facts.durationSec,
+        });
+      } else {
+        segments.push({ path: candidate.filePath, kind: "cg" });
+      }
+    }
 
     for (const item of workerRead.value.items) {
       if (item.gateRunIds.length === 0) {
@@ -3579,6 +3598,16 @@ export function resolveComfyWorkflow(
       .where(eq(comfyApiFiles.id, fileId))
       .get();
     if (selected) return selected;
+    // 升级前就配好的连接没有新增的内置 studio 工作流行；钉住的内置 id 缺失时补注册再查一次。
+    if ((Object.values(COMFYUI_LOCAL_WORKFLOW_IDS) as string[]).includes(fileId)) {
+      ensureBuiltinStudioWorkflows(db);
+      const seeded = db
+        .select({ id: comfyApiFiles.id, json: comfyApiFiles.json })
+        .from(comfyApiFiles)
+        .where(eq(comfyApiFiles.id, fileId))
+        .get();
+      if (seeded) return seeded;
+    }
     throw new Error(
       `workflow_binding_missing: the selected workflow (${fileId}) no longer exists — re-register it or pick another workflow in Settings → ComfyUI`,
     );
@@ -4594,6 +4623,9 @@ export async function runImageGeneration(
         ? { generationPlan: task.payload.assetGenerationPlan as AssetGenerationPlan }
         : {}),
       strictContinuity: targetKind !== "image_flow",
+      ...(targetKind === "storyboard"
+        ? { imagePromptDialect: storyboardImagePromptDialect(resolved.modelName) }
+        : {}),
     });
     let intent = request.intent;
     if (request.continuity) {
@@ -4615,6 +4647,8 @@ export async function runImageGeneration(
           aspectRatio: intent.aspect,
           resolution: intent.resolution,
           negative: intent.content.negative,
+          // ComfyUI 不理解 materialId，写进提示词只会被画出来或读出来。
+          referenceBindings: resolved.def.transport === "comfyui" ? "omit" : "listed",
         },
       });
       if (!compiled.ok) throw new Error(compiled.code);
@@ -5068,6 +5102,16 @@ export async function runVideoGeneration(
   if (!selectedVideoModel) {
     throw new Error(`Video model ${resolved.modelName} not found on ${resolved.def.id}`);
   }
+  // 旧版本生成的 H3 基础档轨提示词带中文 / 衔接标记 / 内部 id：H3 会把它们念出来并画成字幕。
+  // 在任何候选、计费、远端提交之前拦下，让用户先重新生成提示词。
+  if (
+    selectedVideoModel.promptFormat === "minimax_h3_basic" &&
+    decodePerShotPromptDocument(track.prompt, track.durationSec).some((shot) =>
+      h3PromptNeedsRegeneration(shot.prompt),
+    )
+  ) {
+    throw new Error("video_prompt_needs_regeneration");
+  }
   const profile = videoCapabilityProfile(db, resolved);
   const continuity = compileContinuityMaterials(db, {
     projectId: task.projectId,
@@ -5146,6 +5190,8 @@ export async function runVideoGeneration(
         aspectRatio,
         generateAudio: selectedVideoModel.supportsAudio,
         ...(negative ? { negative } : {}),
+        // 同上：H3 把 `Reference bindings: mat_…` 当台词念（2026-10-07 实验）。
+        referenceBindings: resolved.def.transport === "comfyui" ? "omit" : "listed",
       },
     });
     if (!compiled.ok) throw new Error(`${compiled.code}:${compiled.message}`);
@@ -5287,6 +5333,10 @@ export async function runVideoGeneration(
             },
           ),
       );
+      // 「静音」策略：单镜头视频入库前去掉原生音轨，台词交给 TTS；多镜头在拼接后统一去（拼接需要音轨）。
+      if (shotPlan.length === 1 && readVideoNativeAudioPolicy(db) === "mute") {
+        await stripVideoAudioInPlace(materializeForProvider(resultUrl));
+      }
       completeVideoCandidate(db, currentCandidateId, { filePath: resultUrl, remoteSubmitted });
       generatedCandidate = {
         id: currentCandidateId,
@@ -5345,6 +5395,7 @@ export async function runVideoGeneration(
         }),
         {},
       );
+      if (readVideoNativeAudioPolicy(db) === "mute") await stripVideoAudioInPlace(outputPath);
       completeVideoCandidate(db, candidateId, {
         filePath: toDataRef(outputPath),
         remoteSubmitted: false,
@@ -6681,8 +6732,9 @@ type TrackShotFact = {
 };
 
 /** 哪些格式要消费 LLM 叙事层。所有格式默认开启；把格式列进来等于让它退出叙事合成（目前没有）。 */
-function formatRequiresNarrative(_format: VideoPromptFormat): boolean {
-  return true;
+function formatRequiresNarrative(format: VideoPromptFormat): boolean {
+  // H3 基础档的最终提示词只含英文可见内容，叙事层的产出对它没有任何影响（单镜头丢弃、多镜头不读）。
+  return format !== "minimax_h3_basic";
 }
 
 /** 一个镜头的紧凑、与故事相关的事实——只用结构化字段，绝不带原始台词
@@ -6701,6 +6753,42 @@ function shotFactLine(index: number, fact: TrackShotFact): string {
     d.soundEffects.length ? `sfx: ${d.soundEffects.join(", ")}` : "",
   ].filter(Boolean);
   return `Shot ${index + 1} (${fact.durationSec}s): ${parts.join("; ")}`;
+}
+
+/**
+ * H3 基础档：把一个分镜行改写成英文可见描述（校验失败返回 undefined，渲染器退回通用英文句）。
+ * 没有文本模型时直接返回 undefined——不阻塞纯视频项目，只是描述退回通用句。
+ */
+async function englishVisibleDescriptionForShot(
+  db: MarkArtLandDb,
+  projectId: string,
+  desc: ReturnType<typeof VideoDescSchema.parse>,
+  assetIds: string[],
+  catalog: ReturnType<typeof assetMentionCatalog>,
+): Promise<string | undefined> {
+  const model = defaultTextModelName(db, projectId);
+  if (!model) return undefined;
+  const subjects = assetIds.flatMap((id) => {
+    const item = catalog.find((entry) => entry.assetId === id);
+    if (!item) return [];
+    const description = db
+      .select({ description: assets.description })
+      .from(assets)
+      .where(and(eq(assets.projectId, projectId), eq(assets.id, id)))
+      .get()?.description;
+    return [{ name: item.name, type: item.type, ...(description ? { description } : {}) }];
+  });
+  const llm = buildRecordingLlmClient(db, projectId, "task:video_prompt:english_shot");
+  return composeShotEnglishDescription({ desc, subjects }, async ({ system, user }) => {
+    const response = await llm.call({
+      system,
+      messages: [{ role: "user", content: user }],
+      tools: [],
+      model,
+      purpose: "worker_text",
+    });
+    return response.text;
+  });
 }
 
 /**
@@ -6831,6 +6919,11 @@ async function buildTrackVideoPrompt(
       if (!referenceImagePaths.includes(ref.value)) referenceImagePaths.push(ref.value);
     }
     shotFacts.push({ desc, assetNames, durationSec: row.durationSec || durationSec });
+    // H3 基础档只发英文可见内容；其他格式保持原样。
+    const visibleDescription =
+      format === "minimax_h3_basic"
+        ? await englishVisibleDescriptionForShot(db, task.projectId, desc, assetIds, catalog)
+        : undefined;
     const built = buildVideoPrompt(format, {
       desc,
       assetNames,
@@ -6839,6 +6932,7 @@ async function buildTrackVideoPrompt(
       firstFramePath,
       lastFramePath,
       referenceImagePaths,
+      ...(visibleDescription ? { visibleDescription } : {}),
     });
     segments.push(built.prompt);
   }

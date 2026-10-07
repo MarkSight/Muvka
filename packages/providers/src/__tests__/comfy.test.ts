@@ -11,6 +11,7 @@
  * 公式手算，不是实测 golden；边界测试用固定步长遍历 200 个输入，无随机数与时钟依赖。
  * 来源：D-020、D-027；契约实现在 `packages/providers/src/comfy.ts`。
  */
+import { readFileSync } from "node:fs";
 import { type GenerationIntent, GenerationIntentSchema } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import {
@@ -1263,5 +1264,64 @@ describe("applyWorkflowInputs — per-submission output file names", () => {
     expect(
       applyWorkflowInputs(imageGraph, mapping, { outputSuffix: "" })["9"]?.inputs.filename_prefix,
     ).toBe("studio/image");
+  });
+});
+
+describe("Qwen-Image 2.1 合成工作流 TextEncodeQwenImage21（D-201）", () => {
+  // 读已入库的真实工作流文件：探测器与注入器必须对钉住的原文成立，而不是对手写近似物。
+  const load = (file: string): ComfyGraph =>
+    JSON.parse(
+      readFileSync(new URL(`../../comfy-workflows/${file}`, import.meta.url), "utf8"),
+    ) as ComfyGraph;
+
+  it("单参考：提示词 / 负向 / 参考图 / 尺寸 / 种子 / 输出节点都被探测到", () => {
+    const graph = load("studio_image_compose1_qwen21.json");
+    const probe = probeComfyWorkflow(graph);
+    expect(probe.errors).toEqual([]);
+    const m = probe.mapping;
+    expect(m.kind).toBe("image");
+    expect(m.supportedModes).toContain("reference");
+    expect(m.promptPath).toBe("30.inputs.prompt");
+    expect(m.negativePromptPath).toBe("30.inputs.negative_prompt");
+    expect(m.imagePaths).toEqual(["20.inputs.image"]);
+    expect(m.outputNodeId).toBe("10");
+    expect(m.dimensionPaths).toEqual([{ width: "6.inputs.width", height: "6.inputs.height" }]);
+    expect(m.seedPaths).toEqual(["8.inputs.seed"]);
+  });
+
+  it("双参考：两个 LoadImage 都是参考位", () => {
+    const graph = load("studio_image_compose2_qwen21.json");
+    const probe = probeComfyWorkflow(graph);
+    expect(probe.errors).toEqual([]);
+    const m = probe.mapping;
+    expect(m.kind).toBe("image");
+    expect(m.supportedModes).toContain("reference");
+    expect(m.promptPath).toBe("30.inputs.prompt");
+    expect(m.negativePromptPath).toBe("30.inputs.negative_prompt");
+    expect(m.imagePaths).toEqual(["20.inputs.image", "23.inputs.image"]);
+    expect(m.outputNodeId).toBe("10");
+    expect(m.dimensionPaths).toEqual([{ width: "6.inputs.width", height: "6.inputs.height" }]);
+    expect(m.seedPaths).toEqual(["8.inputs.seed"]);
+  });
+
+  it("applyWorkflowInputs 写入提示词、负向、参考图文件名、尺寸与种子，不残留 example.png", () => {
+    const graph = load("studio_image_compose2_qwen21.json");
+    const m = analyzeComfyWorkflow(graph);
+    const out = applyWorkflowInputs(graph, m, {
+      prompt: "Picture 1 is the hero. 出租车后座",
+      negativePrompt: "blurry",
+      imageNames: ["a.png", "b.png"],
+      width: 576,
+      height: 1024,
+      seed: 77,
+    });
+    expect(out["30"]?.inputs.prompt).toBe("Picture 1 is the hero. 出租车后座");
+    expect(out["30"]?.inputs.negative_prompt).toBe("blurry");
+    expect(out["20"]?.inputs.image).toBe("a.png");
+    expect(out["23"]?.inputs.image).toBe("b.png");
+    expect(out["6"]?.inputs.width).toBe(576);
+    expect(out["6"]?.inputs.height).toBe(1024);
+    expect(out["8"]?.inputs.seed).toBe(77);
+    expect(JSON.stringify(out)).not.toContain("example.png");
   });
 });

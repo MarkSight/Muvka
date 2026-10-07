@@ -24,7 +24,7 @@ describe("ensureBuiltinStudioWorkflows", () => {
     const adapt = noAdapt();
     const result = ensureBuiltinStudioWorkflows(db, { adapt });
 
-    expect(STUDIO_FILES).toHaveLength(7);
+    expect(STUDIO_FILES).toHaveLength(9);
     const expectedIds = STUDIO_FILES.map((entry) => COMFYUI_LOCAL_WORKFLOW_IDS[entry.key]).sort();
     expect(result.skipped).toEqual([]);
     expect([...result.created].sort()).toEqual(expectedIds);
@@ -36,7 +36,7 @@ describe("ensureBuiltinStudioWorkflows", () => {
       expect(row?.json.length).toBeGreaterThan(2);
     }
     // 新行各触发一次适配（与导入入口同一后台流程）。
-    expect(adapt).toHaveBeenCalledTimes(7);
+    expect(adapt).toHaveBeenCalledTimes(9);
   });
 
   it("二次调用不增行，也不把已适配的行重置回 adapting", () => {
@@ -55,7 +55,7 @@ describe("ensureBuiltinStudioWorkflows", () => {
     expect([...second.existing].sort()).toEqual(
       STUDIO_FILES.map((entry) => COMFYUI_LOCAL_WORKFLOW_IDS[entry.key]).sort(),
     );
-    expect(db.select().from(comfyApiFiles).all()).toHaveLength(7);
+    expect(db.select().from(comfyApiFiles).all()).toHaveLength(9);
     expect(db.select().from(comfyApiFiles).where(eq(comfyApiFiles.id, id)).get()?.status).toBe(
       "ready",
     );
@@ -92,7 +92,7 @@ describe("ensureBuiltinStudioWorkflows", () => {
       throw new Error("boom");
     });
     const result = ensureBuiltinStudioWorkflows(db, { adapt });
-    expect(result.created).toHaveLength(7);
+    expect(result.created).toHaveLength(9);
     await new Promise((resolve) => setTimeout(resolve, 20));
     const rows = db.select().from(comfyApiFiles).all();
     expect(rows.every((row) => row.status === "failed")).toBe(true);

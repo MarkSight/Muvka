@@ -198,6 +198,22 @@ describe("promo video provider declarations", () => {
       endpoints: { baseUrl: "http://192.0.2.10:8191" },
     });
     expect(models).toContainEqual({
+      kind: "image",
+      name: "ComfyUI Studio Qwen-Image (single reference compose, re-composes the scene from the prompt)",
+      modelName: "comfyui-studio-image-compose1",
+      modes: ["multi_reference"],
+      maxReferenceImages: 1,
+      endpoints: { baseUrl: "http://192.0.2.10:8191" },
+    });
+    expect(models).toContainEqual({
+      kind: "image",
+      name: "ComfyUI Studio Qwen-Image (dual reference compose, re-composes the scene from the prompt)",
+      modelName: "comfyui-studio-image-compose2",
+      modes: ["multi_reference"],
+      maxReferenceImages: 2,
+      endpoints: { baseUrl: "http://192.0.2.10:8191" },
+    });
+    expect(models).toContainEqual({
       kind: "video",
       name: "ComfyUI MiniMax H3 Studio (image-to-video)",
       modelName: "comfyui-minimax-h3-studio-i2v",

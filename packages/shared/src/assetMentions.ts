@@ -2,6 +2,12 @@
  * 在旧分镜字段和新资产标记之间解析、规范化资产引用。
  * 保留未解析项供调用方提示数据问题，并统一去重后的引用顺序。
  */
+import {
+  splitStoryboardPromptSections,
+  stripNegationClauses,
+  visibleFactClauses,
+} from "./promptHygiene.js";
+
 /** 资产引用支持的持久化类别。 */
 export type AssetKind = "asset" | "derived_asset";
 
@@ -164,6 +170,76 @@ export function compileStoryboardImagePrompt({
     prompt: labelPrefix ? `${labelPrefix}, ${body}` : body,
     labels,
   };
+}
+
+/**
+ * 整行只由交付标签组构成的行（`@图1 为林晚角色,`，或自损形态 `@图1 为@图1角色,` / `@[asset:…] 为@[asset:…]角色,`）
+ * 对合成档没有信息量，直接丢掉；正文里的普通行不动。
+ */
+const LABEL_ONLY_LINE_RE =
+  /^\s*(?:(?:@图\d+|@\[asset:[^\]]+\])\s*为[^\n]*?(?:角色|场景|道具|片段|音频)[ \t，,]*)+$/;
+
+function dropLabelOnlyLines(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => !LABEL_ONLY_LINE_RE.test(line))
+    .join("\n")
+    .trim();
+}
+
+/** 合成档提示词里每张参考图的一句英文角色说明；设定板只取外貌，不能照搬版式。 */
+function composePictureLine(index: number, name: string, type: string): string {
+  switch (type) {
+    case "character":
+    case "role":
+      return `Picture ${index} is a character reference sheet of ${name}; take only the face, hair and clothing from it and ignore the sheet layout.`;
+    case "scene":
+      return `Picture ${index} is a photograph of the location ${name}; keep this place recognizable.`;
+    case "prop":
+    case "tool":
+      return `Picture ${index} is a photograph of the object ${name}.`;
+    default:
+      return `Picture ${index} is a reference image of ${name}.`;
+  }
+}
+
+/**
+ * 为 Qwen-Image 2.1「合成」档（`TextEncodeQwenImage21`）编译分镜图提示词。
+ *
+ * 与 {@link compileStoryboardImagePrompt} 的区别：合成档的文本编码器能看见参考图，所以用英文
+ * `Picture N is …` 前言说明每张图的角色（设定板只取外貌、忽略版式），而不是中文 `@图N 为…` 标签；
+ * 正文取 LLM 写的【画面】【光影】【风格】段，丢掉存库头部的「参考图 / 画面事实」两行倾倒（原始枚举、音效、
+ * 动作链都在里面），正文缺失时才退回「画面事实」里可见的子句；资产 token 换成资产名；
+ * 「画面无字幕…」这类对文字产物的否定句剔除（cfg 1.0 下负向无效，提到字幕反而会被画出来）。
+ */
+export function composeStoryboardImagePrompt({
+  prompt,
+  refs,
+  catalog,
+}: {
+  prompt: string;
+  refs: StoryboardAssetRef[];
+  catalog: AssetMentionCatalogItem[];
+}): { prompt: string; labels: string[] } {
+  const ordered = [...refs].sort((a, b) => a.order - b.order);
+  const byId = new Map(catalog.map((item) => [item.assetId, item]));
+  const byName = new Map(catalog.map((item) => [item.name, item]));
+  const labels = ordered.map((ref) => byId.get(ref.assetId)?.name ?? ref.assetId);
+  const sections = splitStoryboardPromptSections(prompt.replace(LEADING_IMAGE_LABEL_RE, ""));
+  const source = sections.prose || visibleFactClauses(sections.facts).join("；");
+  const named = dropLabelOnlyLines(source).replace(ASSET_MENTION_RE, (_all, raw: string) => {
+    const token = String(raw ?? "").trim();
+    return (byId.get(token) ?? byName.get(token))?.name ?? "";
+  });
+  const prose = stripNegationClauses(named);
+  if (ordered.length === 0) return { prompt: prose, labels };
+  const pictureLines = ordered.map((ref, index) => {
+    const item = byId.get(ref.assetId);
+    return composePictureLine(index + 1, item?.name ?? ref.assetId, item?.type ?? "");
+  });
+  const instruction =
+    "Create ONE new live-action photograph that follows the description below; show exactly the people the description asks for, each person once.";
+  return { prompt: [...pictureLines, instruction, "", prose].join("\n"), labels };
 }
 
 /** 把文本中的资产 token 转成展示片段；未知 token 保留为普通文本。 */

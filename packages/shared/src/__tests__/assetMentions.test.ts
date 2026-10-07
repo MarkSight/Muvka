@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canonicalizeStoryboardReferences,
   compileStoryboardImagePrompt,
+  composeStoryboardImagePrompt,
   parseAssetMentions,
   renderAssetMentionParts,
   resolveAssetLabel,
@@ -131,5 +132,70 @@ describe("asset mention helpers", () => {
         { token: "@图1", assetId: "dst_bag", names: ["背包版"] },
       ]),
     ).toBe(text);
+  });
+});
+
+describe("composeStoryboardImagePrompt（Qwen-Image 2.1 合成档）", () => {
+  // 取自真实项目存库的分镜图提示词：头部 参考图 / 画面事实 两行倾倒，正文含风格段与「画面无字幕…」。
+  const stored = [
+    "参考图：@[asset:ast_role]",
+    "画面事实：镜头静定，@[asset:ast_role]低头凝视手机；出租车后座；close_up；static；(开篇)@[asset:ast_role]靠窗低头凝视手机→拇指悬在键盘上方不落下→眼神发空；失魂落魄；车厢低鸣；关联对象：@[asset:ast_role]",
+    "@[asset:ast_role] 为@[asset:ast_role]角色,",
+    "",
+    "【画面】特写构图，@[asset:ast_role] 坐于出租车后座，低头凝视手中手机，拇指悬停在键盘上方。",
+    "",
+    "【风格】真人实拍摄影，电影级摄影，电影级画面质感，画面无字幕、无水印、无标题叠字、无UI元素。",
+  ].join("\n");
+  const refs = [{ assetId: "ast_role", assetKind: "asset" as const, order: 0 }];
+
+  it("写 Picture N 角色前言，正文里的资产 token 换成资产名，剔除杂质", () => {
+    const { prompt, labels } = composeStoryboardImagePrompt({ prompt: stored, refs, catalog });
+    expect(labels).toEqual(["林晚"]);
+    expect(prompt).toContain("Picture 1 is a character reference sheet of 林晚");
+    expect(prompt).toContain("ignore the sheet layout");
+    expect(prompt).toContain("【画面】特写构图，林晚 坐于出租车后座");
+    for (const junk of [
+      "画面事实",
+      "关联对象",
+      "close_up",
+      "(开篇)",
+      "→",
+      "@[asset",
+      "ast_",
+      "字幕",
+      "水印",
+      "@图",
+    ]) {
+      expect(prompt).not.toContain(junk);
+    }
+  });
+
+  it("场景在前、角色在后时前言按顺序描述各自角色", () => {
+    const { prompt } = composeStoryboardImagePrompt({
+      prompt: stored,
+      refs: [
+        { assetId: "ast_room", assetKind: "asset", order: 0 },
+        { assetId: "ast_role", assetKind: "asset", order: 1 },
+      ],
+      catalog,
+    });
+    expect(prompt).toContain("Picture 1 is a photograph of the location 病房");
+    expect(prompt).toContain("Picture 2 is a character reference sheet of 林晚");
+  });
+
+  it("没有参考图时不写前言，只返回清洗后的正文", () => {
+    const { prompt } = composeStoryboardImagePrompt({ prompt: stored, refs: [], catalog });
+    expect(prompt.startsWith("【画面】")).toBe(true);
+    expect(prompt).not.toContain("Picture");
+  });
+
+  it("正文缺失时退回「画面事实」里可见的子句，不带枚举与动作链", () => {
+    const factsOnly =
+      "参考图：@[asset:ast_role]\n画面事实：镜头静定，@[asset:ast_role]低头凝视手机；出租车后座；close_up；static；(开篇)@[asset:ast_role]低头→发空；关联对象：@[asset:ast_role]";
+    const { prompt } = composeStoryboardImagePrompt({ prompt: factsOnly, refs, catalog });
+    expect(prompt).toContain("镜头静定，林晚低头凝视手机");
+    expect(prompt).toContain("出租车后座");
+    expect(prompt).not.toContain("close_up");
+    expect(prompt).not.toContain("→");
   });
 });

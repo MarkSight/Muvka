@@ -862,3 +862,34 @@ describe("video worker visual gate selection", () => {
     ).toMatchObject({ status: "fail" });
   });
 });
+
+describe("H3 基础档轨提示词的派发防线（2026-10-07）", () => {
+  const studioModel = () =>
+    encodeModelRef("comfyui", "comfyui-minimax-h3-studio-i2v:cwf_studio_i2v");
+
+  function seedStudio(prompt: string) {
+    const model = studioModel();
+    const db = makeDb("comfyui");
+    db.insert(comfyApiFiles)
+      .values({ id: "cwf_studio_i2v", name: "H3 i2v", kind: "video", json: "{}", createdAt: 1 })
+      .run();
+    addContinuityTrack(db, { model, prompt });
+    return { db, model };
+  }
+
+  it("轨提示词含中文、衔接标记或内部 id 时在任何副作用之前失败，要求重新生成提示词", async () => {
+    for (const prompt of [
+      "林晚 (承接上镜:低头持手机)手机急震→林晚抬眼 in 出租车后座. The camera holds a static shot with zero amplitude at zero speed.",
+      "The woman looks up. The camera holds a static shot.\n\nReference bindings:\nPicture 1: mat_53d2e24c6fa19d53974a579433f513fa5ebbf9ee (first_frame;image;first_frame)",
+    ]) {
+      const { db, model } = seedStudio(prompt);
+      await expect(runVideoGeneration(db, task(model))).rejects.toThrow(
+        "video_prompt_needs_regeneration",
+      );
+      // 没有提交远端、没有候选、轨状态没动。
+      expect(capture.comfy).toHaveLength(0);
+      expect(db.select().from(videoCandidates).all()).toHaveLength(0);
+      expect(db.select().from(videoTracks).get()?.state).not.toBe("failed");
+    }
+  });
+});

@@ -1399,6 +1399,18 @@ export const COMFYUI_LOCAL_WORKFLOW_FILES = [
     file: "studio_image_ref2_qwenimage21.json",
   },
   {
+    key: "studioImageCompose1",
+    kind: "image",
+    name: "Qwen-Image Studio · 单参考合成",
+    file: "studio_image_compose1_qwen21.json",
+  },
+  {
+    key: "studioImageCompose2",
+    kind: "image",
+    name: "Qwen-Image Studio · 双参考合成",
+    file: "studio_image_compose2_qwen21.json",
+  },
+  {
     key: "studioVideoT2v",
     kind: "video",
     name: "MiniMax H3 Studio · 文生视频",
@@ -1437,6 +1449,8 @@ export const COMFYUI_LOCAL_WORKFLOW_IDS = {
   studioImageT2i: "cwf_f817693253ecf259",
   studioImageRef1: "cwf_297fca0714da74cd",
   studioImageRef2: "cwf_6c44ccc51663012c",
+  studioImageCompose1: "cwf_50900a49414c98f5",
+  studioImageCompose2: "cwf_8cc44a891add198f",
   studioVideoT2v: "cwf_e50510508dc7e55e",
   studioVideoI2v: "cwf_1581cded21e80cd9",
   studioVideoFl2v: "cwf_9e5a1c497185d1bb",
@@ -1725,6 +1739,64 @@ export const COMFYUI_STUDIO_IMAGE_REF2_GENERATION_PROFILE: GenerationCapabilityP
   });
 
 /**
+ * Qwen-Image 2.1 studio 单参考合成：参考图经 `TextEncodeQwenImage21` 的视觉通道进入文本编码器，
+ * 按提示词重新构图并保持人物身份。区别于 ref 档位（ReferenceLatent + cfg 1.0，只会复制 / 粘贴
+ * 参考图，仅适合同一人物变体）。参考图必填（min 1）。
+ * 部署证据：2026-10-07 经 8191 网关实跑，单参考设定板得到出租车后座单人镜头。
+ */
+export const COMFYUI_STUDIO_IMAGE_COMPOSE1_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: COMFYUI_GENERATION_PROVIDER_ID,
+    modelName: `comfyui-studio-image-compose1:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageCompose1}`,
+    profileVersion: "2026-10-comfyui-studio-image-compose1",
+    modality: "image",
+    channel: COMFYUI_LOCAL_CHANNEL,
+    responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
+    modes: [
+      {
+        mode: "reference",
+        endpoint: COMFYUI_LOCAL_ENDPOINT,
+        inputs: [{ role: "reference_image", min: 1, max: 1 }],
+        maxMixedInputs: 1,
+        aspect: { kind: "adaptive_or_fixed", values: [...COMFYUI_IMAGE_ASPECT_RATIOS] },
+        resolutionDurations: COMFYUI_STUDIO_IMAGE_RESOLUTION_DURATIONS,
+        audioOutput: "none",
+        frameRatePolicies: ["provider_native"],
+        economyMode: false,
+      },
+    ],
+  });
+
+/**
+ * Qwen-Image 2.1 studio 双参考合成：同上，多接一张参考图（场景图 + 设定板，或两张设定板同框），
+ * 参考图必填（min 1）、至多 2 张。区别于 ref2 档位只做同一人物变体。
+ * 部署证据：2026-10-07 经 8191 网关实跑，场景图 + 设定板得到同一厂房空间里的人物镜头，
+ * 两张设定板得到双人同框。
+ */
+export const COMFYUI_STUDIO_IMAGE_COMPOSE2_GENERATION_PROFILE: GenerationCapabilityProfile =
+  GenerationCapabilityProfileSchema.parse({
+    providerId: COMFYUI_GENERATION_PROVIDER_ID,
+    modelName: `comfyui-studio-image-compose2:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageCompose2}`,
+    profileVersion: "2026-10-comfyui-studio-image-compose2",
+    modality: "image",
+    channel: COMFYUI_LOCAL_CHANNEL,
+    responseContract: COMFYUI_LOCAL_RESPONSE_CONTRACT,
+    modes: [
+      {
+        mode: "reference",
+        endpoint: COMFYUI_LOCAL_ENDPOINT,
+        inputs: [{ role: "reference_image", min: 1, max: 2 }],
+        maxMixedInputs: 2,
+        aspect: { kind: "adaptive_or_fixed", values: [...COMFYUI_IMAGE_ASPECT_RATIOS] },
+        resolutionDurations: COMFYUI_STUDIO_IMAGE_RESOLUTION_DURATIONS,
+        audioOutput: "none",
+        frameRatePolicies: ["provider_native"],
+        economyMode: false,
+      },
+    ],
+  });
+
+/**
  * studio H3 视频共用 Config A 的时长/分辨率/音频声明：同一个 24 fps 的 17k+5 帧网格
  * （124–362 帧），像素面积上限 768×1344，一次渲染同出画面与同期声。
  */
@@ -1869,6 +1941,8 @@ export const COMFYUI_LOCAL_GENERATION_PROFILES: readonly GenerationCapabilityPro
   COMFYUI_STUDIO_IMAGE_T2I_GENERATION_PROFILE,
   COMFYUI_STUDIO_IMAGE_REF1_GENERATION_PROFILE,
   COMFYUI_STUDIO_IMAGE_REF2_GENERATION_PROFILE,
+  COMFYUI_STUDIO_IMAGE_COMPOSE1_GENERATION_PROFILE,
+  COMFYUI_STUDIO_IMAGE_COMPOSE2_GENERATION_PROFILE,
   COMFYUI_STUDIO_VIDEO_T2V_GENERATION_PROFILE,
   COMFYUI_STUDIO_VIDEO_I2V_GENERATION_PROFILE,
   COMFYUI_STUDIO_VIDEO_FL2V_GENERATION_PROFILE,

@@ -435,6 +435,24 @@ export const BUILTIN_PROVIDERS = [
         endpoints: { baseUrl: "http://192.0.2.10:8191" },
       },
       {
+        kind: "image",
+        // 合成档位：参考图进文本编码器，按提示词重新构图并保持人物；部署证据 2026-10-07。
+        name: "ComfyUI Studio Qwen-Image (single reference compose, re-composes the scene from the prompt)",
+        modelName: "comfyui-studio-image-compose1",
+        modes: ["multi_reference"],
+        maxReferenceImages: 1,
+        endpoints: { baseUrl: "http://192.0.2.10:8191" },
+      },
+      {
+        kind: "image",
+        // 合成档位：参考图进文本编码器，按提示词重新构图并保持人物；部署证据 2026-10-07。
+        name: "ComfyUI Studio Qwen-Image (dual reference compose, re-composes the scene from the prompt)",
+        modelName: "comfyui-studio-image-compose2",
+        modes: ["multi_reference"],
+        maxReferenceImages: 2,
+        endpoints: { baseUrl: "http://192.0.2.10:8191" },
+      },
+      {
         kind: "video",
         name: "ComfyUI MiniMax H3 Studio (text-to-video)",
         modelName: "comfyui-minimax-h3-studio-t2v",

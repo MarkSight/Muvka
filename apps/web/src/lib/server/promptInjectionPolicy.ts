@@ -33,7 +33,9 @@ import {
   type StoryboardAssetRef,
   assetSheetAspectForType,
   compileStoryboardImagePrompt,
+  composeStoryboardImagePrompt,
   normalizeResolution,
+  stripNegationClauses,
 } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import {
@@ -247,6 +249,12 @@ export interface CompileImageGenerationInput {
   generationPlan?: AssetGenerationPlan;
   /** worker 在计费/提交前置为 true：连续性编译失败直接抛错，不再降级；旧 UI 调用方可以省略。 */
   strictContinuity?: boolean;
+  /**
+   * 分镜图提示词方言。`qwen_compose` 给 Qwen-Image 2.1 的 t2i / compose 档位：写 `Picture N is …` 前言、
+   * 丢掉「画面事实」倾倒行、剔除对字幕 / 水印的否定句（含风格锚点里的 `no subtitles…`）。
+   * 缺省 `legacy` 保持 `@图N 为…` 标签与原文，给其他 provider 用。
+   */
+  imagePromptDialect?: "legacy" | "qwen_compose";
 }
 
 /**
@@ -465,19 +473,27 @@ export function compileImageGenerationRequest(
       });
     }
   }
+  const composeDialect = input.imagePromptDialect === "qwen_compose";
   const target = imageIntentTarget(
     db,
     input.projectId,
     input.targetKind,
     input.targetId,
     continuity,
+    composeDialect,
   );
   const envelope = buildGenerationEnvelope(db, input.projectId, input.targetKind, {
     aspect: target.aspect,
     resolution: target.resolution,
   });
+  // 合成方言下风格锚点里的 `no subtitles, no captions…` 也要剔除：cfg 1.0 时负向不起作用，
+  // 正向文本里提到字幕反而会被画出来（2026-10-07）。
+  const positiveStyle =
+    composeDialect && input.targetKind === "storyboard" && envelope.positiveStyle
+      ? stripNegationClauses(envelope.positiveStyle)
+      : envelope.positiveStyle;
   const basePrompt = envelope.injectPositiveStyle
-    ? appendPhraseOnce(target.prompt, envelope.positiveStyle)
+    ? appendPhraseOnce(target.prompt, positiveStyle)
     : target.prompt;
   const instruction = input.instruction?.trim() ?? "";
   const text = instruction ? [basePrompt, instruction].filter(Boolean).join("\n\n") : basePrompt;
@@ -616,6 +632,7 @@ function imageIntentTarget(
   kind: GenerationTargetKind,
   id: string,
   continuity: CompiledContinuityMaterials | null,
+  composeDialect = false,
 ): {
   prompt: string;
   aspect: string | null;
@@ -683,7 +700,7 @@ function imageIntentTarget(
         ? storyboardPromptRefsFromManifest(db, continuity.manifest.materials)
         : [];
       return {
-        prompt: compileStoryboardImagePrompt({
+        prompt: (composeDialect ? composeStoryboardImagePrompt : compileStoryboardImagePrompt)({
           prompt: row.visualPrompt,
           refs,
           catalog: assetMentionCatalog(db, row.projectId),

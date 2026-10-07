@@ -97,6 +97,9 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
     key: "diagnosticCode_video_track_start_transition_failed",
   },
   prompt_dialogue_leak: { key: "diagnosticCode_prompt_dialogue_leak" },
+  // 2026-10-07 成片缺陷修复：旧版本轨提示词会被 H3 念出来 / 画成字幕；分镜图不能用只会复制参考图的 ref 档位。
+  video_prompt_needs_regeneration: { key: "diagnosticCode_video_prompt_needs_regeneration" },
+  storyboard_ref_tier_not_allowed: { key: "diagnosticCode_storyboard_ref_tier_not_allowed" },
   prompt_changed: { key: "diagnosticCode_prompt_changed" },
   // 旧数据写成 `out_of_range:target duration is outside the selected profile`，后缀是英文说明，不进白话。
   out_of_range: { key: "diagnosticCode_out_of_range" },

@@ -16,7 +16,7 @@
 
 模板源位于服务器 `/data/studio/workflows/`。按列出的文件名只读拉取到本目录，再由 Settings → ComfyUI 导入。JSON 保持服务器原文，MarkArtLand 通过节点图分析并注入提示词、尺寸、帧数、参考图、音频和种子。
 
-> **2026-10-05 provenance 说明**：本目录 7 份 studio JSON 是 `scp root@192.0.2.10:/data/studio/workflows/*.json`
+> **2026-10-05 provenance 说明**：本目录前 7 份 studio JSON 是 `scp root@192.0.2.10:/data/studio/workflows/*.json`
 > 只读取回的服务器原件（模板里的提示词、种子、图片名占位值原样保留，注入端在每次提交时覆盖执行期值）。
 > 早先从 8201 / 8211 `/history` 已执行图恢复的版本已被替换，工作流行 id 随之改变，钉住值见
 > `productionProfiles.ts` 的 `COMFYUI_LOCAL_WORKFLOW_IDS`，由 `creationGenerationRegistry.test.ts` 锁定。
@@ -26,12 +26,22 @@
 | `studio_image_t2i_qwenimage21.json` | image | Qwen-Image 2.1 文生图，竖屏 768×1344，CFG 4，负向提示词有效 |
 | `studio_image_ref1_qwenimage21.json` | image | 单参考图的同一人物变体 |
 | `studio_image_ref2_qwenimage21.json` | image | 两张参考图的同一人物变体 |
+| `studio_image_compose1_qwen21.json` | image | 单参考合成：按提示词重新构图并保持人物（`TextEncodeQwenImage21`，cfg 1.0） |
+| `studio_image_compose2_qwen21.json` | image | 双参考合成：场景图 + 设定板，或两张设定板同框 |
 | `studio_video_t2v_h3.json` | video | MiniMax H3 文生视频，原生同期声 |
 | `studio_video_i2v_h3.json` | video | H3 首帧图生视频，推荐主力 |
 | `studio_video_fl2v_h3.json` | video | H3 首帧 + 尾帧 |
 | `studio_video_lipsync_h3.json` | video | H3 首帧 + 配音音轨（`MiniMaxH3AddGuide.audio` 边槽），口型跟随音轨 |
 
 图片参考梯可以锁住人物身份，但不适合按文字要求换背景或动作。H3 视频落在 24 fps 的 `17k+5` 帧网格，124–362 帧（约 5–15 秒），像素面积上限为 768×1344。冷加载首个模型约需 5 分钟，冷加载后的生成耗时以本机运行记录为准。
+
+
+#### ref 档位与 compose 档位的区别
+
+- **ref1 / ref2**：`ReferenceLatent` + cfg 1.0，只会复制 / 粘贴参考图（2026-10-07 实验：参考图与画布画幅不一致时被贴进画布，画幅一致时被原样复现）。仅用于同一人物变体与资产衍生，不用于按提示词出分镜。
+- **compose1 / compose2**：`TextEncodeQwenImage21`，参考图经文本编码器的视觉通道进入，能按提示词重新构图并保持人物。部署证据（2026-10-07 经 8191 网关实跑）：单参考设定板 → 出租车后座单人镜头；场景图 + 设定板 → 同一厂房空间里的人物镜头；两张设定板 → 双人同框。
+- 探测器认 `TextEncodeQwenImage21` 的 `prompt` 为正向、`negative_prompt` 为负向；cfg 1.0 下负向不起作用，但仍会被注入。
+- 提示词建议：用 `Picture 1 is …` 英文前言说明每张参考图的角色（`Picture 2 is …` 同理），正文可以是中文。
 
 ### MiniMax H3 提示词
 

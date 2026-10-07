@@ -495,6 +495,122 @@ describe("prompt injection policy", () => {
     ]);
   });
 
+  describe("qwen_compose 方言（分镜图走 TextEncodeQwenImage21）", () => {
+    function composeFixture() {
+      const db = makeDb();
+      db.insert(assets)
+        .values([
+          {
+            id: "scene_1",
+            projectId: "prj_1",
+            type: "scene",
+            name: "Lobby",
+            generatedImagePath: "https://assets.test/lobby.png",
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          {
+            id: "char_1",
+            projectId: "prj_1",
+            type: "character",
+            name: "Lead",
+            generatedImagePath: "https://assets.test/lead.png",
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ])
+        .run();
+      db.insert(mediaAssetVersions)
+        .values(
+          [
+            ["scene", "https://assets.test/lobby.png"],
+            ["char", "https://assets.test/lead.png"],
+          ].map(([id, dataRef], index) => ({
+            id: `media_${id}`,
+            ownerUserId: "usr_1",
+            dataRef: dataRef!,
+            sha256: `sha256_${id}`,
+            byteLength: 100 + index,
+            mediaKind: "image",
+            mediaType: "image/png",
+            createdAt: 1,
+          })),
+        )
+        .run();
+      // 真实存库形态：参考图行 + 画面事实一行倾倒（枚举、衔接标记、动作链）+ LLM 正文（含「画面无字幕…」）。
+      db.insert(storyboards)
+        .values({
+          id: "sb_compose",
+          projectId: "prj_1",
+          episode: 1,
+          sceneNo: 1,
+          order: 0,
+          visualPrompt: `参考图：@[asset:scene_1]、@[asset:char_1]
+画面事实：Lead 走进大堂；close_up；static；(开篇)Lead 走进大堂→停步；车厢低鸣；关联对象：@[asset:scene_1]、@[asset:char_1]
+【画面】Wide lobby, @[asset:char_1] walks in from the left, @[asset:scene_1] glass doors behind.
+【风格】真人实拍摄影，电影级画面质感，画面无字幕、无水印、无标题叠字、无UI元素。`,
+          createdAt: 1,
+          updatedAt: 1,
+        })
+        .run();
+      db.insert(storyboardAssets)
+        .values(
+          ["scene_1", "char_1"].map((assetId, order) => ({
+            id: `join_${order}`,
+            projectId: "prj_1",
+            storyboardId: "sb_compose",
+            assetId,
+            assetKind: "asset",
+            order,
+          })),
+        )
+        .run();
+      return db;
+    }
+
+    it("写 Picture N 前言、去掉倾倒行与否定句，风格锚点不再带 no subtitles", () => {
+      const db = composeFixture();
+      const { intent } = compileImageGenerationRequest(db, {
+        projectId: "prj_1",
+        targetKind: "storyboard",
+        targetId: "sb_compose",
+        strictContinuity: true,
+        imagePromptDialect: "qwen_compose",
+      });
+      const text = intent.content.text;
+      expect(text).toContain("Picture 1 is a photograph of the location Lobby");
+      expect(text).toContain("Picture 2 is a character reference sheet of Lead");
+      expect(text).toContain("Wide lobby, Lead walks in from the left");
+      for (const junk of [
+        "画面事实",
+        "close_up",
+        "(开篇)",
+        "→",
+        "关联对象",
+        "字幕",
+        "@图",
+        "@[asset",
+        "no subtitles",
+        "no captions",
+        "no watermark",
+      ]) {
+        expect(text).not.toContain(junk);
+      }
+    });
+
+    it("默认方言保持旧行为：仍是 @图N 标签", () => {
+      const db = composeFixture();
+      const { intent } = compileImageGenerationRequest(db, {
+        projectId: "prj_1",
+        targetKind: "storyboard",
+        targetId: "sb_compose",
+        strictContinuity: true,
+      });
+      expect(intent.content.text).toContain("@图1 为Lobby场景");
+      expect(intent.content.text).not.toContain("Picture 1 is");
+    });
+  });
+
   it("preserves an existing base asset image through the canonical manifest", () => {
     const db = makeDb();
     db.insert(assets)

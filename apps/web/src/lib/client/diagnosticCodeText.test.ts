@@ -474,3 +474,25 @@ describe("F-140 任务页失败原因白话（真实失败原因原文）", () =
     expect(new Set([en, zh, ja]).size).toBe(3);
   });
 });
+
+describe("2026-10-07 成片缺陷修复新增错误码白话", () => {
+  it.each(LOCALES)(
+    "%s：video_prompt_needs_regeneration 与 storyboard_ref_tier_not_allowed 有白话",
+    (locale) => {
+      const t = DICTIONARIES[locale];
+      for (const code of ["video_prompt_needs_regeneration", "storyboard_ref_tier_not_allowed"]) {
+        expect(DIAGNOSTIC_CODES, code).toContain(code);
+        const text = diagnosticReasonText(code, t, { locale });
+        expect(text, code).not.toBe(code);
+        expect(text, code).not.toContain("_");
+      }
+    },
+  );
+
+  it("video_prompt_needs_regeneration 的白话指向「先重新生成提示词」", () => {
+    const text = diagnosticReasonText("video_prompt_needs_regeneration", DICTIONARIES.en, {
+      locale: "en",
+    });
+    expect(text.toLowerCase()).toContain("regenerate the prompt");
+  });
+});

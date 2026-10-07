@@ -16,7 +16,12 @@
  * 的全部取值，不允许静默兜底（契约测试逐个枚举断言）。
  */
 
-import type { VideoDesc, VideoPromptFormat } from "@markartland/shared";
+import {
+  type VideoDesc,
+  type VideoPromptFormat,
+  safeEnglishVisible,
+  visibleActionBeats,
+} from "@markartland/shared";
 
 /** 一次提示词构建的输入；某 format 需要哪些字段由调用方保证。 */
 export interface VideoPromptInput {
@@ -36,6 +41,11 @@ export interface VideoPromptInput {
   lastFramePath?: string | null;
   /** 身份参考图路径，按模型期望的顺序传；渲染器自行截断到模型上限。 */
   referenceImagePaths?: string[];
+  /**
+   * 调用方已经写好的英文「可见内容」描述（主体 + 一个可见动作 + 场景），只被 `minimax_h3_basic` 消费。
+   * 含中文、引号、括号、内部 id 或对白动词时整体作废，退回通用英文句（见 {@link h3SafeEnglish}）。
+   */
+  visibleDescription?: string;
 }
 
 /** 构建结果：正向提示词，加上要随请求一起发的图片与时长。 */
@@ -531,9 +541,19 @@ function studioH3CameraSentence(desc: VideoDesc, forceSlowPushIn: boolean): stri
   return `The camera ${verb} ${qualifier}.`;
 }
 
+/** H3 基础档只允许「英文可见内容」，规则见共享的 {@link safeEnglishVisible}。 */
+function h3SafeEnglish(value: string | undefined): string | undefined {
+  return safeEnglishVisible(value);
+}
+
 /**
- * MiniMax H3 studio BasicGuider 的简洁正向提示词：只读取可见主体、场景、一个动作和一个运镜，
+ * MiniMax H3 studio BasicGuider 的简洁正向提示词：只发英文可见内容——主体、一个可见动作、场景和一个运镜。
  * 不序列化台词/旁白、不附加风格或负向提示。空镜与大远景必须带首帧，并改为小幅慢速缓推。
+ *
+ * 文本来源：优先 `visibleDescription`（调用方已写好的英文）；否则用 `assetNames[0]` / `characterAction` /
+ * `scene` 逐项过 {@link h3SafeEnglish}，中文或含标记的字段退回通用英文，所以任何分镜行都不会把
+ * `(承接上镜:…)`、`→` 链、`名字: 台词` 送给模型。`images` 只含首帧——没有首帧时不再拿人物参考图顶替，
+ * 否则设定板会被当成首帧（问题 3 的一条潜在退路）。
  */
 export function renderMinimaxH3Basic(input: VideoPromptInput): VideoPromptRenderResult {
   const wideShot = input.desc.shotSize === "wide" || input.desc.shotSize === "extreme_wide";
@@ -541,14 +561,21 @@ export function renderMinimaxH3Basic(input: VideoPromptInput): VideoPromptRender
     throw new Error("minimax_h3_basic_wide_shot_requires_first_frame");
   }
 
-  const subject = h3Clause(input.assetNames[0] ?? input.desc.visual, "the visible subject");
-  const scene = h3Clause(input.desc.scene || input.desc.visual, "the scene");
-  const action = h3Clause(input.desc.characterAction, "holds a natural pose");
-  const prompt = `${subject} ${action} in ${scene}. ${studioH3CameraSentence(input.desc, wideShot)}`;
-  const images = input.firstFramePath
-    ? [input.firstFramePath]
-    : (input.referenceImagePaths ?? []).slice(0, 1);
-  return { prompt, images, durationSec: input.durationSec };
+  const camera = studioH3CameraSentence(input.desc, wideShot);
+  const given = h3SafeEnglish(input.visibleDescription);
+  let sentence: string;
+  if (given) {
+    sentence = /[.!?]$/.test(given) ? given : `${given}.`;
+  } else {
+    const subject =
+      h3SafeEnglish(input.assetNames[0] ?? input.desc.visual) ?? "the visible subject";
+    const scene = h3SafeEnglish(input.desc.scene || input.desc.visual) ?? "the scene";
+    const beats = visibleActionBeats(input.desc.characterAction, { maxBeats: 2 });
+    const action = h3SafeEnglish(beats.join(", then ")) ?? "holds a natural pose";
+    sentence = `${subject} ${action} in ${scene}.`;
+  }
+  const images = input.firstFramePath ? [input.firstFramePath] : [];
+  return { prompt: `${sentence} ${camera}`, images, durationSec: input.durationSec };
 }
 
 /**

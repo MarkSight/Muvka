@@ -127,6 +127,12 @@ export interface ComfyImageSlot {
   required: boolean;
 }
 
+/**
+ * Qwen-Image 2.1 的合成文本编码节点：`prompt` / `negative_prompt` 是字面量 widget，
+ * 参考图作为 `images.image_N` 边接入文本编码器。cfg 为 1 时负向不起作用，但仍要探测到供注入。
+ */
+const QWEN_IMAGE_TEXT_ENCODE = "TextEncodeQwenImage21";
+
 // ── MiniMax H3 条件节点 ───────────────────────────────────────────────────
 /**
  * H3 是 omni-modal 视频模型：它的 ComfyUI 节点把 IMAGE/AUDIO 输入当作图上的边（不是文件名 widget），
@@ -539,6 +545,8 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
   let outputNodeId: string | undefined;
   let outputRank = OUTPUT_PRIORITY.length;
   let sawVideoOutput = false;
+  let qwenPromptPath: string | undefined;
+  let qwenNegativePath: string | undefined;
 
   for (const id of ids) {
     const node = graph[id];
@@ -549,6 +557,12 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
     else if (/LoadAudio/i.test(cls)) audioPaths.push(`${id}.inputs.audio`);
     else if (cls === "CLIPTextEncode") {
       (NEGATIVE_RE.test(title(node)) ? clipNegative : clipPositive).push(`${id}.inputs.text`);
+    } else if (cls === QWEN_IMAGE_TEXT_ENCODE) {
+      // 单个节点同时带正负向文本，参考图经它的视觉通道进入，不走 CLIPTextEncode。
+      if (typeof node.inputs.prompt === "string") qwenPromptPath ??= `${id}.inputs.prompt`;
+      if (typeof node.inputs.negative_prompt === "string") {
+        qwenNegativePath ??= `${id}.inputs.negative_prompt`;
+      }
     } else if (cls === "INTConstant" || cls === "PrimitiveInt") {
       // 单独一个整数常量，喂秒数/帧数/fps 三者之一；按标题判断属于哪个。
       const t = title(node);
@@ -696,11 +710,11 @@ export function analyzeComfyWorkflow(graph: ComfyGraph): ComfyWorkflowMapping {
     imagePaths: genericImagePaths,
     ...(imageSlots ? { imageSlots } : {}),
     audioPaths: genericAudioPaths,
-    promptPath: h3?.promptPath ?? clipPositive[0],
+    promptPath: h3?.promptPath ?? clipPositive[0] ?? qwenPromptPath,
     promptStage: h3 ? "h3_rewrite" : "creative_instruction",
     supportedModes: supportedModes as GenerationMode[],
     // H3 是 CFG 蒸馏模型，没有可填的负向条件输入。
-    negativePromptPath: h3 ? undefined : clipNegative[0],
+    negativePromptPath: h3 ? undefined : (clipNegative[0] ?? qwenNegativePath),
     durationPath,
     frameLengthPath,
     ...(fps !== undefined ? { fps } : {}),

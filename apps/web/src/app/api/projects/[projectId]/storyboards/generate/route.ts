@@ -17,7 +17,7 @@ import { ensureProjectProductionMediaVersions } from "@/lib/server/projectMediaS
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
 import {
   countStoryboardImageReferences,
-  routeImageModelByReferenceCount,
+  routeStoryboardImageModel,
 } from "@/lib/server/storyboardImageModelRouting";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
@@ -132,7 +132,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     max?: number;
   }[] = [];
   for (const row of rows) {
-    const route = routeImageModelByReferenceCount({
+    const route = routeStoryboardImageModel({
       requestedModel: parsed.data.model,
       defaultModel,
       refCount: countStoryboardImageReferences(db, projectId, row.id),

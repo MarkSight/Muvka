@@ -225,6 +225,101 @@ describe("buildVideoPrompt", () => {
     expect(built.negativePrompt).toBeUndefined();
   });
 
+  describe("minimax_h3_basic 只发英文可见内容（2026-10-07：H3 会把中文朗读并画成字幕）", () => {
+    // 取自真实项目的分镜行：衔接标记、箭头动作链、说话人台词与场景名都是中文。
+    const realOpening: VideoDesc = {
+      ...desc,
+      visual: "镜头静定，林晚低头凝视手机",
+      scene: "出租车后座",
+      shotSize: "close_up",
+      cameraMovement: "static",
+      characterAction: "(开篇)林晚靠窗低头凝视手机→拇指悬在键盘上方不落下→眼神发空",
+      dialogue: [],
+    };
+    const realDialogue: VideoDesc = {
+      ...realOpening,
+      scene: "白屿二楼画室",
+      characterAction:
+        "(承接上镜:苏澄举手机)苏澄: 继续补充岚序内部有人开始慌;林晚: 追问程叙;苏澄: 答下午还有岚序的会",
+    };
+    const staticCamera = "The camera holds a static shot with zero amplitude at zero speed.";
+
+    it("中文分镜行：输出不含任何 CJK、内部 id 与台词，退回通用英文可见句", () => {
+      for (const row of [realOpening, realDialogue]) {
+        const built = buildVideoPrompt("minimax_h3_basic", {
+          ...base,
+          assetNames: ["白屿二楼画室", "林晚"],
+          desc: row,
+          firstFramePath: "/img/first.png",
+        });
+        expect(built.prompt).toBe(
+          `the visible subject holds a natural pose in the scene. ${staticCamera}`,
+        );
+        expect(built.images).toEqual(["/img/first.png"]);
+      }
+    });
+
+    it("调用方给出英文可见描述时直接使用，并拼镜头句", () => {
+      const built = buildVideoPrompt("minimax_h3_basic", {
+        ...base,
+        desc: realOpening,
+        visibleDescription:
+          "The woman in the back seat of the taxi feels her phone buzz, looks up, and leans slightly forward.",
+        firstFramePath: "/img/first.png",
+      });
+      expect(built.prompt).toBe(
+        `The woman in the back seat of the taxi feels her phone buzz, looks up, and leans slightly forward. ${staticCamera}`,
+      );
+    });
+
+    it("英文可见描述一旦含中文、引号、内部 id 或对白动词就整体作废并退回通用句", () => {
+      const unsafe = [
+        "林晚 looks up",
+        'The woman says "you came" and looks up',
+        "The woman looks up. Picture 1: mat_53d2e24c6fa19d53974a579433f513fa5ebbf9ee",
+        "The woman speaks to the driver",
+        "The woman looks up (承接上镜)",
+      ];
+      for (const visibleDescription of unsafe) {
+        const built = buildVideoPrompt("minimax_h3_basic", {
+          ...base,
+          assetNames: ["白屿二楼画室"],
+          desc: realOpening,
+          visibleDescription,
+          firstFramePath: "/img/first.png",
+        });
+        expect(built.prompt).toBe(
+          `the visible subject holds a natural pose in the scene. ${staticCamera}`,
+        );
+      }
+    });
+
+    it("没有首帧时不拿人物参考图顶替首帧", () => {
+      const built = buildVideoPrompt("minimax_h3_basic", {
+        ...base,
+        desc: { ...desc, shotSize: "medium" },
+        referenceImagePaths: ["/img/character-sheet.png"],
+      });
+      expect(built.images).toEqual([]);
+    });
+
+    it("英文动作链最多保留前两个拍点，用 then 连接", () => {
+      const built = buildVideoPrompt("minimax_h3_basic", {
+        ...base,
+        assetNames: ["The woman"],
+        desc: {
+          ...desc,
+          scene: "a taxi",
+          cameraMovement: "static",
+          characterAction: "looks at the phone -> looks up -> leans forward",
+        },
+      });
+      expect(built.prompt).toBe(
+        `The woman looks at the phone, then looks up in a taxi. ${staticCamera}`,
+      );
+    });
+  });
+
   it("minimax_h3_basic routes wide frames through a first-frame slow push-in", () => {
     const wide = {
       ...base,

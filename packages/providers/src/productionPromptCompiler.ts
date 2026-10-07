@@ -69,6 +69,12 @@ export interface ProductionPromptCompilerOptions {
   seed?: string | null;
   skillRef?: string;
   negative?: string;
+  /**
+   * `creative_instruction` 阶段是否把 `Reference bindings:`（materialId 清单）写进模型文本，默认 `listed`。
+   * ComfyUI 传输传 `omit`：它不理解这些内部 id，只会把它们当成要朗读或绘制的文字
+   * （2026-10-07：H3 在提示词末尾带这段清单时人物开口说话）。素材本身仍随请求发出，不受影响。
+   */
+  referenceBindings?: "listed" | "omit";
   manualPrompt?: ManualPromptLock;
   /**
    * 已由 `planContinuityCarriers` 决策好的 D-009 载体计划。传入后编译器绝不再按「manifest 里有没有媒体」
@@ -791,7 +797,11 @@ function h3ReferenceSections(planSlice: PlanSlice, selected: readonly MaterialRe
  * 编号按 `selected` 的完整顺序（含文字素材的 Text N），所以图片的 `Picture N` 与快照 `references`
  * 的次序不是一一对应：中间夹了文字素材时编号会跳。
  */
-function creativeInstruction(planSlice: PlanSlice, selected: readonly MaterialRef[]): string {
+function creativeInstruction(
+  planSlice: PlanSlice,
+  selected: readonly MaterialRef[],
+  referenceBindings: "listed" | "omit",
+): string {
   const bindings = selected.map((material, index) => {
     const subjects =
       material.subjectIds.length > 0 ? ` subjects=${material.subjectIds.join(",")}` : "";
@@ -808,7 +818,9 @@ function creativeInstruction(planSlice: PlanSlice, selected: readonly MaterialRe
   return [
     planSlice.goal,
     planSlice.contextNotes ? `Context: ${planSlice.contextNotes}` : "",
-    bindings.length ? `Reference bindings:\n${bindings.join("\n")}` : "",
+    bindings.length && referenceBindings === "listed"
+      ? `Reference bindings:\n${bindings.join("\n")}`
+      : "",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -1012,7 +1024,7 @@ function compileInput(input: ProductionPromptCompilerInput): ProductionResult<Co
       ? isReferenceMode
         ? h3ReferenceSections(planSlice, selected)
         : h3BaseSections(planSlice, selected)
-      : creativeInstruction(planSlice, selected);
+      : creativeInstruction(planSlice, selected, input.referenceBindings ?? "listed");
   if (input.manualPrompt?.locked && input.manualPrompt.text !== prompt) {
     return productionError(
       "invalid_input",

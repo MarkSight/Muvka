@@ -32,6 +32,7 @@ export * from "./scriptEpisodeInput.js";
 export * from "./storyboardInput.js";
 export * from "./storyboardRowInput.js";
 export * from "./assetMentions.js";
+export * from "./promptHygiene.js";
 export * from "./projectChanges.js";
 export * from "./promptAuthoring.js";
 export * from "./promptSlots.js";

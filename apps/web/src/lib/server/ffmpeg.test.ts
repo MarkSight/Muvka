@@ -270,6 +270,35 @@ describe("确定性 hook-swap 合成", () => {
   });
 });
 
+describe("无音轨片段的合成", () => {
+  it("无音轨片段改用等长静音源，音频图引用静音输入而不是 [i:a:0]；叠层输入下标顺延", () => {
+    const args = buildCompositeFfmpegArgs({
+      segments: [
+        { path: "a.mp4", kind: "cg" },
+        { path: "b.mp4", kind: "cg", hasAudio: false, durationSec: 5.17 },
+      ],
+      overlays: ["overlay.png"],
+      outputPath: "out.mp4",
+    });
+    const filter = getFilterComplex(args);
+    expect(args).toContain("anullsrc=r=48000:cl=stereo");
+    expect(args.join(" ")).toContain("-f lavfi -t 5.170 -i anullsrc=r=48000:cl=stereo");
+    expect(filter).toContain("[0:a:0]aresample=async=1,asetpts=PTS-STARTPTS[a0]");
+    expect(filter).toContain("[2:a:0]aresample=async=1,asetpts=PTS-STARTPTS[a1]");
+    expect(filter).not.toContain("[1:a:0]");
+    expect(filter).toContain("[3:v:0]overlay");
+  });
+
+  it("无音轨片段缺时长时拒绝", () => {
+    expect(() =>
+      buildCompositeFfmpegArgs({
+        segments: [{ path: "a.mp4", kind: "cg", hasAudio: false }],
+        outputPath: "out.mp4",
+      }),
+    ).toThrow("composite_silent_segment_duration_required");
+  });
+});
+
 describe("确定性视频转场预设", () => {
   const hardCutInput = {
     segments: [

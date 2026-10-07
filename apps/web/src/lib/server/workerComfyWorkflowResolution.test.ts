@@ -17,6 +17,7 @@ import {
   runMigrations,
   users,
 } from "@markartland/db";
+import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
 import { afterAll, describe, expect, it } from "vitest";
 import { recordMediaCandidate } from "./mediaCandidates";
 import { detectDuplicateImageOutput, resolveComfyWorkflow } from "./workers";
@@ -116,6 +117,19 @@ describe("resolveComfyWorkflow without an explicit id", () => {
     expect(() => resolveComfyWorkflow(db, "image", "wf_gone")).toThrow("workflow_binding_missing");
     expect(resolveComfyWorkflow(db, "image", "wf_only").id).toBe("wf_only");
     expect(() => resolveComfyWorkflow(db, "video")).toThrow("No ComfyUI video workflow");
+  });
+});
+
+describe("resolveComfyWorkflow with a pinned built-in id", () => {
+  it("registers a missing built-in studio workflow on demand and still rejects unknown ids", () => {
+    const db = makeDb();
+    const id = COMFYUI_LOCAL_WORKFLOW_IDS.studioImageCompose1;
+    const resolved = resolveComfyWorkflow(db, "image", id);
+    expect(resolved.id).toBe(id);
+    expect(resolved.json.length).toBeGreaterThan(10);
+    expect(() => resolveComfyWorkflow(db, "image", "cwf_unknown")).toThrow(
+      "workflow_binding_missing",
+    );
   });
 });
 
