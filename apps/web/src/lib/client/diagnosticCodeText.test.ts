@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   DIAGNOSTIC_CODES,
   diagnosticCodeText,
+  diagnosticGateStatusText,
   diagnosticReasonText,
   knownDiagnosticCodeText,
 } from "./diagnosticCodeText";
@@ -193,18 +194,96 @@ describe("容量不足两种原因分开文案", () => {
 });
 
 describe("asset_visual_spec_invalid / asset_row_invalid 白话", () => {
-  it.each(LOCALES)("%s 下带字段路径后缀的码显示白话且不露出路径", (locale) => {
+  it.each(LOCALES)("%s 下带字段路径后缀的码显示白话与本地化字段名，不露原码与路径", (locale) => {
     const t = DICTIONARIES[locale];
     for (const code of ["asset_visual_spec_invalid", "asset_row_invalid"]) {
       const plain = knownDiagnosticCodeText(code, t);
       expect(plain, code).not.toBeNull();
       const raw = `${code}:visualSpec.defaultTimeOfDay`;
-      expect(knownDiagnosticCodeText(raw, t)).toBe(plain);
       const shown = diagnosticReasonText(raw, t, { locale });
-      expect(shown).toBe(plain);
+      expect(shown).toContain(plain);
+      expect(shown).toContain(t.diagnosticAssetField_defaultTimeOfDay);
       expect(shown).not.toContain("defaultTimeOfDay");
+      expect(shown).not.toContain("visualSpec");
       expect(shown).not.toContain(code);
     }
+  });
+
+  it("en：max 约束写成最多 64 条、当前 80 条", () => {
+    const t = DICTIONARIES.en;
+    const shown = diagnosticReasonText(
+      "asset_visual_spec_invalid:visualSpec.immutableTraits(max 64, got 80)",
+      t,
+      { locale: "en" },
+    );
+    expect(shown).toContain(t.diagnosticAssetField_immutableTraits);
+    expect(shown).toContain("at most 64 items, currently 80");
+    expect(shown).not.toContain("max 64");
+  });
+
+  it("zh：约束本地化为最多 64 条，当前 80 条，且无英文枚举", () => {
+    const t = DICTIONARIES.zh;
+    const shown = diagnosticReasonText(
+      "asset_visual_spec_invalid:visualSpec.immutableTraits(max 64, got 80),visualSpec.defaultTimeOfDay",
+      t,
+      { locale: "zh" },
+    );
+    expect(shown).toContain("最多 64 条，当前 80 条");
+    expect(shown).toContain(t.diagnosticAssetField_defaultTimeOfDay);
+    expect(shown).not.toMatch(/[A-Za-z]{3,}/);
+  });
+
+  it("下标路径回到字段名，未知字段原样显示路径", () => {
+    const t = DICTIONARIES.en;
+    const indexed = diagnosticReasonText(
+      "asset_visual_spec_invalid:visualSpec.immutableTraits.0(min 1, got 0)",
+      t,
+      { locale: "en" },
+    );
+    expect(indexed).toContain(t.diagnosticAssetField_immutableTraits);
+    expect(indexed).not.toContain("immutableTraits");
+    const unknown = diagnosticReasonText("asset_row_invalid:weirdField.sub", t, { locale: "en" });
+    expect(unknown).toContain("weirdField.sub");
+  });
+});
+
+describe("llm_output_json_invalid 与 page_visual_gate_confirmation", () => {
+  it.each(LOCALES)("%s：两个新码登记且有白话", (locale) => {
+    const t = DICTIONARIES[locale];
+    for (const code of ["llm_output_json_invalid", "page_visual_gate_confirmation"]) {
+      expect(DIAGNOSTIC_CODES).toContain(code);
+      const text = diagnosticReasonText(code, t, { locale });
+      expect(text, code).not.toBe(code);
+      expect(text, code).not.toContain("_");
+    }
+  });
+
+  it("en 文案：模型返回的格式不对，可以重试", () => {
+    expect(diagnosticCodeText("llm_output_json_invalid", DICTIONARIES.en).toLowerCase()).toContain(
+      "try again",
+    );
+  });
+});
+
+describe("交付墙门禁状态词白话", () => {
+  it.each(LOCALES)(
+    "%s：current / stale / unchecked / manual / fail 都有白话且互不相同",
+    (locale) => {
+      const t = DICTIONARIES[locale];
+      const words = ["current", "stale", "unchecked", "manual", "fail"].map((status) =>
+        diagnosticGateStatusText(status, t),
+      );
+      for (const [index, word] of words.entries()) {
+        expect(word.trim()).not.toBe("");
+        expect(["current", "stale", "unchecked", "manual", "fail"]).not.toContain(word);
+        expect(words.indexOf(word), String(index)).toBe(index);
+      }
+      if (locale === "zh") for (const word of words) expect(word).not.toMatch(/[A-Za-z]/);
+    },
+  );
+
+  it("未知状态词原样返回", () => {
+    expect(diagnosticGateStatusText("weird", DICTIONARIES.en)).toBe("weird");
   });
 });
 

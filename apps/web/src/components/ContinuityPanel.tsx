@@ -8,6 +8,8 @@
  * 审计判定与 finding 文案全在服务端，本组件只负责分组展示，不自己推导结论。
  * 边界：绑定目标（资产/衍生资产）目前是手工输入 id，没有选择器；审计的判定规则归服务端 owner。
  * 默认折叠：标题行（整体状态 + 重新审计）之外的内容都在 `details` 里，原始诊断码不进默认视图。
+ * 技术详情里同样不露原始码与内部 id：码经 `knownDiagnosticCodeText` / `ui_<code>` 转三语白话，
+ * shot / track id 只收进「复制 ID」按钮（`data-copy-id`）；服务端 reason / remediation 收进每条默认折叠的「原文」。
  * 状态集合：任一查询 loading → 加载文案；任一查询 error → 不可用文案；两者都有数据后，按审计 status
  * 分「全部通过」与分组列表两种；绑定为空显示空态。
  * 响应式：策略两列、绑定三列从 `sm` 断点起生效，窄屏堆叠。动画：无。
@@ -17,7 +19,9 @@
  */
 
 import { useConfirm } from "@/components/ConfirmDialog";
+import { CopyIdButton } from "@/components/CopyIdButton";
 import { api } from "@/lib/api";
+import { knownDiagnosticCodeText } from "@/lib/client/diagnosticCodeText";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -76,6 +80,35 @@ const STATUS_LABEL: Record<AuditStatus, keyof Dict> = {
   blocked: "continuityStatusBlocked",
   unavailable: "continuityStatusUnavailable",
 };
+
+/**
+ * 一条发现的服务端自由文本（reason / remediation，语种不受界面语言控制）：默认折叠在「原文」后面，
+ * 点开才渲染，zh / ja 正文里就不会夹英文。没有按码登记的本地化修复词条，所以不单独显示修复行。
+ */
+function FindingOriginalText({ reason, remediation }: { reason: string; remediation: string }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-1">
+      <button
+        type="button"
+        className="btn-ghost btn-xs"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {t.deliveryGateOriginalText}
+      </button>
+      {open && (
+        <div className="break-words text-fg-muted">
+          <p>{reason}</p>
+          <p>
+            {t.continuityRemediationLabel}: {remediation}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /**
  * 剧集连续性面板本体，挂在制作页里。
@@ -348,11 +381,19 @@ export function ContinuityPanel({
                     <ul className="mt-2 max-h-48 space-y-2 overflow-y-auto break-words">
                       {items.map((finding, index) => (
                         <li key={`${finding.shotId ?? ""}:${finding.trackId ?? ""}:${index}`}>
-                          <code>{finding.code}</code> · {finding.shotId ?? finding.trackId ?? "—"}
-                          <p>{finding.reason}</p>
-                          <p>
-                            {t.continuityRemediationLabel}: {finding.remediation}
-                          </p>
+                          <span className="flex flex-wrap items-center gap-2">
+                            <span className="text-fg">
+                              {knownDiagnosticCodeText(finding.code, t) ??
+                                continuityFindingLabel(t, finding.code)}
+                            </span>
+                            {(finding.shotId ?? finding.trackId) ? (
+                              <CopyIdButton id={(finding.shotId ?? finding.trackId) as string} />
+                            ) : null}
+                          </span>
+                          <FindingOriginalText
+                            reason={finding.reason}
+                            remediation={finding.remediation}
+                          />
                         </li>
                       ))}
                     </ul>

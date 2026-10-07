@@ -6,7 +6,7 @@
  *
  * 数据通道：整个页面只有一个查询，queryFn 先拉 `tracks`，再按 `scriptEpisodeId` 去重后并发拉
  * 每个剧集的详情（剧集数越多请求越多）；质量数据搭同一次响应回来。写操作只有选中候选
- * （PATCH `tracks/<trackId>`），成功后整表重取；编辑项目导出直接 `fetch`（422 是正常结果，见
+ * （采用走 POST `tracks/<trackId>/candidates/<id>/select`，放弃走 PATCH `tracks/<trackId>` 置空），成功后整表重取；编辑项目导出直接 `fetch`（422 是正常结果，见
  * `DeliveryTimelinePanel`）。质量墙是只读适配层，时间线与变体的生命周期变更仍在各自的服务端
  * owner，不在客户端重建。
  * 状态集合：loading、permission_denied（401/403 走单独的文案，不给重试）、error（可重试）、
@@ -18,12 +18,13 @@
  * `src/lib/server/promoLiteralBoundaries.test.ts`（不得用中文字面量做相等比较）按源码文本扫描。
  */
 
+import { useConfirm } from "@/components/ConfirmDialog";
 import { MediaPreview } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { PageToolbar } from "@/components/shell/PageToolbar";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
-import { diagnosticReasonText } from "@/lib/client/diagnosticCodeText";
+import { diagnosticGateStatusText, diagnosticReasonText } from "@/lib/client/diagnosticCodeText";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
@@ -31,6 +32,7 @@ import { resolveTrackTake } from "@/lib/server/trackArchiveSelection";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
 import React, { type ReactNode, useMemo, useState } from "react";
+import { adoptTrackCandidateWithConfirm } from "../production/candidateAdoption";
 
 /** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，用负外边距抵掉。 */
 
@@ -74,6 +76,8 @@ interface DeliveryCandidate {
   state: string;
   /** 候选自己的失败原因，与 track 的 `failureReason` 分开判断。 */
   errorReason?: string | null;
+  /** 创建时间（毫秒时间戳）；候选标签的序号与时间都取自它，缺失时序号退回 id 顺序、不显示时间。 */
+  createdAt?: number;
 }
 
 interface DeliveryEpisode {
@@ -198,8 +202,16 @@ interface DeliveryCell {
   needsAdoption: boolean;
 }
 
+/** 一集在原生画幅下的逐轨交付进度；`pending` 是还没有成片的轨（按 order 升序）。 */
+interface DeliveryProgress {
+  delivered: number;
+  total: number;
+  pending: DeliveryTrack[];
+}
+
 interface DeliveryGroup {
   episode: DeliveryEpisode;
+  progress: DeliveryProgress;
   /** 叙事风格；没有标注时是 `UNLABELED_SENTINEL`。 */
   narrativeStyle: string;
   /** 风格包；没有标注时是 `UNLABELED_SENTINEL`。 */
@@ -247,13 +259,25 @@ export default function DeliveryPage() {
     duration: "",
     status: "all",
   });
+  const { confirm, dialog: confirmDialog } = useConfirm();
+  // 必须保持为本页第一个 useMutation（测试按调用顺序取它）。
   const candidateSelection = useMutation({
-    // 选中/放弃候选都走同一条 PATCH，成功后整表重取（矩阵依赖候选与轨迹的联合结果）
+    // 采用走专用选择路由：PATCH tracks 的守卫有意拒绝人工直接换选中候选（invalid_transition），
+    // 视觉门要求确认时弹确认框，确认后带 `confirmed` 重提（与制作页同一函数）。
+    // 放弃（置空）不受该守卫约束，仍走 PATCH。成功后整表重取（矩阵依赖候选与轨迹的联合结果）。
     mutationFn: ({ trackId, candidateId }: CandidateSelection) =>
-      api(`/api/projects/${projectId}/tracks/${trackId}`, {
-        method: "PATCH",
-        json: { selectedCandidateId: candidateId },
-      }),
+      candidateId
+        ? adoptTrackCandidateWithConfirm({
+            request: (path, init) => api(path, init),
+            projectId,
+            trackId,
+            candidateId,
+            confirm: () => confirm(t.trackVideoGateConfirmAdopt),
+          })
+        : api(`/api/projects/${projectId}/tracks/${trackId}`, {
+            method: "PATCH",
+            json: { selectedCandidateId: null },
+          }),
     onSuccess: () => {
       void tracks.refetch();
     },
@@ -338,6 +362,7 @@ export default function DeliveryPage() {
       <PageToolbar title={t.delivery} bleed />
       <p className="text-14 text-fg-subtle">{t.deliveryPageHint}</p>
 
+      {confirmDialog}
       {candidateSelection.error && (
         <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-14 text-status-danger-fg">
           {t.deliverySelectFailed}
@@ -491,6 +516,34 @@ function buildDeliveryGroups(data: DeliveryData): DeliveryGroup[] {
       if (!episode) return null;
       const brief = readClipBrief(episode);
       const requiredAspects = readRequiredAspects(brief, nativeAspect);
+      // 进度统计原生画幅下的全部轨（原生画幅未知时退到必需画幅）；代表预览格只取其中一条，不能代表整集
+      const countedAspects: readonly DeliveryAspect[] = nativeAspect
+        ? [nativeAspect]
+        : requiredAspects;
+      const countedTracks = tracks
+        .filter((track) => {
+          const aspect =
+            normalizeAspect(track.aspectRatio) ?? (track.aspectRatio ? null : nativeAspect);
+          return aspect !== null && countedAspects.includes(aspect);
+        })
+        .sort((left, right) => left.order - right.order);
+      const pendingTracks = countedTracks.filter(
+        (track) =>
+          !resolveTrackTake(
+            {
+              id: track.id,
+              order: track.order,
+              selectedCandidateId: track.selectedCandidateId,
+              state: track.state,
+            },
+            data.candidates.filter((item) => item.trackId === track.id),
+          ),
+      );
+      const progress: DeliveryProgress = {
+        delivered: countedTracks.length - pendingTracks.length,
+        total: countedTracks.length,
+        pending: pendingTracks,
+      };
       const cells = Object.fromEntries(
         DELIVERY_ASPECTS.map((aspect) => {
           const aspectTracks = tracks
@@ -542,8 +595,10 @@ function buildDeliveryGroups(data: DeliveryData): DeliveryGroup[] {
         }),
       ) as Record<DeliveryAspect, DeliveryCell>;
 
+      const cellStatus = deliveryGroupStatus(cells, requiredAspects);
       return {
         episode,
+        progress,
         narrativeStyle: readString(brief.narrativeStyleId) || UNLABELED_SENTINEL,
         stylePack:
           readString(brief.stylePackId) ||
@@ -553,7 +608,8 @@ function buildDeliveryGroups(data: DeliveryData): DeliveryGroup[] {
         characters: readStrings(brief.castAssetIds ?? brief.characterIds),
         duration: formatDuration(brief.durationTier ?? brief.durationSec ?? tracks[0]?.durationSec),
         requiredAspects,
-        status: deliveryGroupStatus(cells, requiredAspects),
+        // 代表格都齐了也要全部轨交付才算 Complete；失败 / 处理中的优先级不变
+        status: cellStatus === "complete" && pendingTracks.length > 0 ? "missing" : cellStatus,
         cells,
       } satisfies DeliveryGroup;
     })
@@ -728,6 +784,7 @@ function DeliveryEpisodeGroup({
   selectionPending: boolean;
 }) {
   const { t } = useI18n();
+  const { projectId } = useParams<{ projectId: string }>();
   const localizeOption = (value: string) =>
     value === UNLABELED_SENTINEL ? t.deliveryUnlabeled : value;
   return (
@@ -748,8 +805,43 @@ function DeliveryEpisodeGroup({
             {group.characters.length > 0 ? ` · ${group.characters.join("、")}` : ""}
           </p>
         </div>
-        <DeliveryStatusBadge status={group.status} />
+        <DeliveryStatusBadge
+          status={group.status}
+          partial={
+            group.status === "missing" &&
+            group.progress.delivered > 0 &&
+            group.progress.pending.length > 0
+          }
+        />
       </div>
+      {group.progress.total > 0 && (
+        <div className="space-y-1.5 text-12" data-testid="delivery-progress">
+          <p className="text-fg-muted tabular-nums">
+            {interpolateMessage(t.deliveryTracksDelivered, {
+              done: group.progress.delivered,
+              total: group.progress.total,
+            })}
+          </p>
+          {group.progress.pending.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5" data-testid="delivery-undelivered">
+              <span className="text-fg-subtle">{t.deliveryUndeliveredTracks}</span>
+              {group.progress.pending.map((track) => (
+                <a
+                  key={track.id}
+                  className="btn-ghost btn-xs"
+                  data-track-id={track.id}
+                  href={`/p/${projectId}/production?${new URLSearchParams({
+                    scriptEpisodeId: group.episode.id,
+                    focus: `videoTrack:${track.id}`,
+                  }).toString()}`}
+                >
+                  {interpolateMessage(t.deliveryTrackLabel, { n: track.order + 1 })}
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <div className="grid gap-3 md:grid-cols-2" data-testid="delivery-aspect-pair">
         {DELIVERY_ASPECTS.map((aspect) => (
           <DeliveryCellView
@@ -782,9 +874,10 @@ function DeliveryCellView({
   onSelectCandidate: (trackId: string, candidateId: string | null) => void;
   selectionPending: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   // 路由参数与页面其它地方读的是同一个；在这里再读一次而不是加 prop，改动只落在 className 上（P1）
   const { projectId } = useParams<{ projectId: string }>();
+  const candidateLabels = candidateVersionLabels(cell.candidates, t, locale);
   return (
     <div
       className={`overflow-hidden rounded-xl border bg-surface ${
@@ -850,9 +943,10 @@ function DeliveryCellView({
                 key={candidate.id}
                 className="flex items-center justify-between gap-2 rounded-lg border border-line/70 px-2 py-1.5"
                 data-testid={`delivery-candidate-${candidate.id}`}
+                data-candidate-id={candidate.id}
               >
-                <span className="min-w-0 truncate text-12 text-fg-muted" title={candidate.id}>
-                  {candidate.id}
+                <span className="min-w-0 truncate text-12 text-fg-muted">
+                  {candidateLabels.get(candidate.id)}
                 </span>
                 {selected ? (
                   <button
@@ -885,16 +979,60 @@ function DeliveryCellView({
 }
 
 /**
+ * 候选版本标签「候选 N · 时间 · 状态」：序号按创建时间升序（同时间按 id），与列表展示顺序无关，
+ * 所以采用 / 重新生成后同一候选的序号不变。内部 id 不进文案，只留在行的 `data-candidate-id`。
+ */
+function candidateVersionLabels(
+  candidates: readonly DeliveryCandidate[],
+  t: Dict,
+  locale: string | undefined,
+): Map<string, string> {
+  const ordered = [...candidates].sort(
+    (left, right) =>
+      (left.createdAt ?? 0) - (right.createdAt ?? 0) || left.id.localeCompare(right.id),
+  );
+  const states = t as unknown as Record<string, string | undefined>;
+  const labels = new Map<string, string>();
+  ordered.forEach((candidate, index) => {
+    const time =
+      typeof candidate.createdAt === "number" && Number.isFinite(candidate.createdAt)
+        ? new Date(candidate.createdAt).toLocaleString(locale, {
+            month: "short",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          })
+        : null;
+    // 未登记的状态不回退成原始码，直接省略状态段
+    const state = states[`state_${candidate.state}`] ?? null;
+    labels.set(
+      candidate.id,
+      [interpolateMessage(t.deliveryCandidateLabel, { n: index + 1 }), time, state]
+        .filter(Boolean)
+        .join(" · "),
+    );
+  });
+  return labels;
+}
+
+/**
  * 矩阵里的状态徽标：四态各用一套状态色。
  *
  * §2.4 / D-006 五态里，完成走成功色、生成中走进行色、失败走危险色；缺片是中性——它表示还没生成，
  * 不是出错，所以不给颜色。
  */
-function DeliveryStatusBadge({ status }: { status: DeliveryStatus }) {
+function DeliveryStatusBadge({
+  status,
+  partial = false,
+}: {
+  status: DeliveryStatus;
+  /** 缺口来自「部分轨已交付」而不是缺画幅：只换文案，状态值（筛选依据）仍是 `missing`。 */
+  partial?: boolean;
+}) {
   const { t } = useI18n();
   const labels: Record<DeliveryStatus, string> = {
     complete: t.deliveryStatus_complete,
-    missing: t.deliveryStatus_missing,
+    missing: partial ? t.deliveryStatus_partial : t.deliveryStatus_missing,
     processing: t.deliveryStatus_processing,
     blocked: t.deliveryStatus_blocked,
   };
@@ -1125,15 +1263,19 @@ function DeliveryTimelinePanel({
 function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
   const { t, locale } = useI18n();
   const [expanded, setExpanded] = useState(false);
+  // 展开后分页渲染：真实项目有数百条记录，一次渲染会把页面撑到十万字符
+  const [visibleCount, setVisibleCount] = useState(GATE_PAGE_SIZE);
   const count = (predicate: (gate: DeliveryGateView) => boolean) => gates.filter(predicate).length;
-  const reasonText = (reason: string) => diagnosticReasonText(reason, t, { locale });
+  const reasonText = (reason: string) => (
+    <GateReason reason={reason} text={diagnosticReasonText(reason, t, { locale })} />
+  );
   return (
     <section className="panel space-y-3 p-4" aria-labelledby="delivery-gate-heading">
       <div>
         <h3 id="delivery-gate-heading" className="text-14 font-medium text-fg">
           {t.deliveryGateTitle}
         </h3>
-        <p className="mt-1 text-12 text-fg-subtle">{t.deliveryGateHint}</p>
+        <p className="mt-1 text-12 text-fg-subtle">{t.deliveryGateHintPlain}</p>
       </div>
       {gates.length === 0 ? (
         <QualityEmpty label={t.deliveryGateEmpty} />
@@ -1162,7 +1304,7 @@ function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
           </div>
           {expanded && (
             <div className="space-y-2" id="delivery-gate-list" data-testid="delivery-gate-list">
-              {gates.map((gate, index) => (
+              {gates.slice(0, visibleCount).map((gate, index) => (
                 <article
                   key={gate.id}
                   className="rounded-lg border border-line/70 p-3"
@@ -1172,7 +1314,13 @@ function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
                     <p className="text-12 text-fg-muted">
                       {interpolateMessage(t.deliveryGateRowLabel, { n: index + 1 })}
                     </p>
-                    <QualityBadge status={gate.applicability === "stale" ? "stale" : gate.status} />
+                    <QualityBadge
+                      status={gate.applicability === "stale" ? "stale" : gate.status}
+                      label={diagnosticGateStatusText(
+                        gate.applicability === "stale" ? "stale" : gate.status,
+                        t,
+                      )}
+                    />
                   </div>
                   <p className="mt-1 text-12 text-fg-subtle">
                     {gate.applicability === "current"
@@ -1185,30 +1333,67 @@ function DeliveryGatePanel({ gates }: { gates: DeliveryGateView[] }) {
                   </p>
                   {gate.manualDecision && (
                     <p className="mt-2 text-12 text-fg">
-                      {interpolateMessage(t.deliveryGateManualDecisionPlain, {
-                        reason: gate.manualDecision.reason
-                          ? reasonText(gate.manualDecision.reason)
-                          : t.deliveryGateNoReason,
-                      })}
+                      {t.deliveryGateManualDecisionLead}{" "}
+                      {gate.manualDecision.reason
+                        ? reasonText(gate.manualDecision.reason)
+                        : t.deliveryGateNoReason}
                     </p>
                   )}
                   {gate.checks && gate.checks.length > 0 && (
                     <ul className="mt-2 space-y-1 text-12 text-fg-subtle">
                       {gate.checks.map((check) => (
                         <li key={check.id}>
-                          {qualityStatusLabel(check.status, t)}
-                          {check.detail ? ` · ${reasonText(check.detail)}` : ""}
+                          {diagnosticGateStatusText(check.status, t)}
+                          {check.detail ? <> · {reasonText(check.detail)}</> : null}
                         </li>
                       ))}
                     </ul>
                   )}
                 </article>
               ))}
+              {gates.length > visibleCount && (
+                <button
+                  type="button"
+                  className="btn-ghost btn-xs"
+                  onClick={() => setVisibleCount((count) => count + GATE_PAGE_SIZE)}
+                >
+                  {interpolateMessage(t.deliveryGateShowMore, {
+                    count: gates.length - visibleCount,
+                  })}
+                </button>
+              )}
             </div>
           )}
         </div>
       )}
     </section>
+  );
+}
+
+/** 门禁证据每页条数。 */
+const GATE_PAGE_SIZE = 20;
+
+/**
+ * 一条门禁理由：已登记的码显示白话；没有词条的（库里存的自由文本或未登记码）只显示通用说明，
+ * 原文收进默认折叠的「原文」，展开后才渲染，zh / ja 正文里就不会夹英文。
+ */
+function GateReason({ reason, text }: { reason: string; text: string }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  if (text !== reason) return <>{text}</>;
+  return (
+    <span className="inline-flex flex-wrap items-baseline gap-x-2">
+      <span>{t.deliveryGateReasonRecorded}</span>
+      <button
+        type="button"
+        className="btn-ghost btn-xs"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {t.deliveryGateOriginalText}
+      </button>
+      {open && <span className="break-words text-fg-muted">{reason}</span>}
+    </span>
   );
 }
 
@@ -1370,7 +1555,7 @@ function QualityEmpty({ label }: { label: string }) {
  * §2.4 / D-006：`succeeded`、`passed` 算成功，`running`、`pending` 算进行中，`failed`、`blocked` 算
  * 失败，`awaiting`、`stale` 是等待色；没登记的状态码回落到中性色。
  */
-function QualityBadge({ status }: { status: string }) {
+function QualityBadge({ status, label }: { status: string; label?: string }) {
   const { t } = useI18n();
   const tone: Record<string, string> = {
     succeeded: "border-status-success-border bg-status-success-soft text-status-success-fg",
@@ -1387,7 +1572,7 @@ function QualityBadge({ status }: { status: string }) {
       className={`chip border ${tone[status] ?? "border-line bg-chip text-fg-muted"}`}
       data-quality-status={status}
     >
-      {qualityStatusLabel(status, t)}
+      {label ?? qualityStatusLabel(status, t)}
     </span>
   );
 }

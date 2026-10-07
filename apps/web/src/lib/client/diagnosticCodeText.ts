@@ -27,6 +27,8 @@ interface DiagnosticEntry {
   countKey?: string;
   /** 细节命中 `pattern` 时改用 `key` 的词条（服务端码不变，只靠细节区分成因）。 */
   detailVariants?: ReadonlyArray<{ pattern: RegExp; key: string }>;
+  /** 码后缀是 `路径(约束),路径…` 时，在白话后追加本地化的字段与约束。 */
+  fieldDetail?: boolean;
 }
 
 /** 已登记的诊断码；既复用连续性面板与提交失败已有的字典 key，也承载本节点新增的词条。 */
@@ -72,9 +74,13 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   stalled: { key: "diagnosticCode_stalled" },
   timeout: { key: "diagnosticCode_timeout" },
   asset_extract_unknown_source_chunk: { key: "diagnosticCode_asset_extract_unknown_source_chunk" },
-  // 后缀是 Zod 字段路径（如 `:visualSpec.defaultTimeOfDay`），不进白话。
-  asset_visual_spec_invalid: { key: "diagnosticCode_asset_visual_spec_invalid" },
-  asset_row_invalid: { key: "diagnosticCode_asset_row_invalid" },
+  // 后缀是 `字段路径(约束)` 列表（如 `:visualSpec.immutableTraits(max 64, got 80)`），
+  // 由 `assetFieldDetailText` 翻成本地化字段名与约束；格式由服务端 `parseAssetRowOrThrowCoded` 产生。
+  asset_visual_spec_invalid: { key: "diagnosticCode_asset_visual_spec_invalid", fieldDetail: true },
+  asset_row_invalid: { key: "diagnosticCode_asset_row_invalid", fieldDetail: true },
+  llm_output_json_invalid: { key: "diagnosticCode_llm_output_json_invalid" },
+  // 连续性面板里用户在页面上确认放行时写进选中依据的理由码。
+  page_visual_gate_confirmation: { key: "diagnosticCode_page_visual_gate_confirmation" },
   // 交付墙质量门证据里的理由码：复用连续性质量面板已有的白话词条。
   vision_model_unavailable: { key: "continuityQualityReason_vision_model_unavailable" },
   frame_extraction_unavailable: { key: "continuityQualityReason_frame_extraction_unavailable" },
@@ -89,6 +95,86 @@ export const DIAGNOSTIC_CODES: readonly string[] = Object.keys(DIAGNOSTIC_ENTRIE
 function dictText(t: Dict, key: string): string | null {
   const value = (t as unknown as Record<string, unknown>)[key];
   return typeof value === "string" && value.trim() ? value : null;
+}
+
+// 约束按「条数」计量的字段；其余（含下标项）按字符计。
+const LIST_FIELDS = new Set([
+  "aliases",
+  "negativeTraits",
+  "immutableTraits",
+  "defaultCostume",
+  "signatureMarks",
+  "anchors",
+  "zones",
+  "entrances",
+  "cameraAxes",
+  "palette",
+  "interactionConstraints",
+  "lockedFields",
+  "sourceRefs",
+  "ownerCharacterIds",
+  "sourceChunkIds",
+  "episodes",
+]);
+
+// 一项 `路径(约束)`：路径只含字母数字与 . _ $ [ ] -，约束是括号里的短文本（可含逗号）。
+const FIELD_ITEM = /([\w.$[\]-]+)(?:\(([^)]*)\))?/;
+
+/** 从原因文本取出 `code:` 之后的 `路径(约束),路径…` 列表；没有后缀返回空数组。 */
+function readFieldSuffix(code: string, text: string): Array<{ path: string; constraint: string }> {
+  const match = new RegExp(`${code}:((?:${FIELD_ITEM.source},?)+)`).exec(text);
+  if (!match?.[1]) return [];
+  return [...match[1].matchAll(new RegExp(FIELD_ITEM.source, "g"))].map((part) => ({
+    path: part[1] ?? "",
+    constraint: part[2] ?? "",
+  }));
+}
+
+/** 单条约束的白话；认不出的约束（如 `expected string, got number`）返回 null，只显示字段名。 */
+function constraintText(t: Dict, path: string, constraint: string): string | null {
+  const match = /^(max|min) (\d+), got (\d+)$/.exec(constraint);
+  if (!match) return null;
+  const [, kind, limit, got] = match;
+  const segments = path.split(".");
+  const last = segments[segments.length - 1] ?? "";
+  const unit = LIST_FIELDS.has(last) ? "items" : "chars";
+  if (kind === "min" && unit === "chars" && Number(got) === 0) {
+    return dictText(t, "diagnosticAssetConstraint_empty");
+  }
+  const template = dictText(t, `diagnosticAssetConstraint_${kind}_${unit}`);
+  return template ? interpolateMessage(template, { limit: limit ?? "", got: got ?? "" }) : null;
+}
+
+/** 本地化字段名：去掉 `visualSpec.` 前缀与下标，最后一个字段有词条就用词条，否则原样显示路径。 */
+function fieldLabel(t: Dict, path: string): string {
+  const names = path.split(".").filter((segment) => !/^\d+$/.test(segment));
+  const last = names[names.length - 1] ?? path;
+  return dictText(t, `diagnosticAssetField_${last}`) ?? path;
+}
+
+/** 把字段路径与约束列表拼成「涉及字段：…」；无后缀时返回 null。 */
+function assetFieldDetailText(code: string, text: string, t: Dict, base: string): string | null {
+  const parts = readFieldSuffix(code, text);
+  if (parts.length === 0) return null;
+  const sentence = dictText(t, "diagnosticAssetFieldsSentence");
+  const itemTemplate = dictText(t, "diagnosticAssetFieldItem");
+  if (!sentence || !itemTemplate) return null;
+  const seen = new Set<string>();
+  const items: string[] = [];
+  for (const part of parts) {
+    const field = fieldLabel(t, part.path);
+    if (seen.has(field)) continue;
+    seen.add(field);
+    const constraint = constraintText(t, part.path, part.constraint);
+    items.push(constraint ? interpolateMessage(itemTemplate, { field, constraint }) : field);
+  }
+  const separator = dictText(t, "diagnosticAssetFieldSeparator") ?? ", ";
+  return interpolateMessage(sentence, { base, fields: items.join(separator) });
+}
+
+/** 门禁（质量门）状态词的白话，如 current / stale / unchecked / manual / fail；未登记的状态词原样返回。 */
+export function diagnosticGateStatusText(status: string, t: Dict): string {
+  return dictText(t, `diagnosticGateStatus_${status}`) ?? status;
 }
 
 /** 已知码的白话；码未登记或字典缺词条返回 null，调用方决定如何兜底。 */
@@ -115,7 +201,12 @@ export function knownDiagnosticCodeText(
     const text = variant.pattern.test(detail) ? dictText(t, variant.key) : null;
     if (text) return text;
   }
-  return dictText(t, entry.key);
+  const base = dictText(t, entry.key);
+  if (base && entry.fieldDetail) {
+    const baseCode = DIAGNOSTIC_ENTRIES[code] ? code : (code.split(":")[0] ?? code);
+    return assetFieldDetailText(baseCode, detail.includes(":") ? detail : code, t, base) ?? base;
+  }
+  return base;
 }
 
 /** 通用兜底：不显示原码，宁可说「生成失败」。 */

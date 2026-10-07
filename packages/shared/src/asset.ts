@@ -89,11 +89,32 @@ const optionalVisualText = z.preprocess(
   (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
   visualText.optional(),
 );
-const visualTextList = z.array(visualText).max(64).default([]);
+// 文本列表的条数上限；模型偶尔一次吐出 80 条特征，超出部分丢弃，不让整行（整单）失败。
+const VISUAL_LIST_LIMIT = 64;
+
+/**
+ * 超过上限时先剔除空白字符串再保留前 64 条；未超限的数组原样交给后面的校验，
+ * 所以 `[""]` 这类空串仍然报错，非字符串项也照常报错。
+ */
+function clampVisualList(value: unknown): unknown {
+  if (!Array.isArray(value) || value.length <= VISUAL_LIST_LIMIT) return value;
+  return value
+    .filter((item) => typeof item !== "string" || item.trim() !== "")
+    .slice(0, VISUAL_LIST_LIMIT);
+}
+
+const visualTextList = z.preprocess(
+  clampVisualList,
+  z.array(visualText).max(VISUAL_LIST_LIMIT).default([]),
+);
+const visualAliasList = z.preprocess(
+  clampVisualList,
+  z.array(z.string().trim().min(1).max(200)).max(VISUAL_LIST_LIMIT).default([]),
+);
 const assetVisualCommonShape = {
   version: z.literal(1),
   canonicalName: z.string().trim().min(1).max(200),
-  aliases: z.array(z.string().trim().min(1).max(200)).max(64).default([]),
+  aliases: visualAliasList,
   sourceRefs: z
     .array(AssetVisualSourceRefSchema)
     .max(256)
@@ -102,6 +123,48 @@ const assetVisualCommonShape = {
   lockedFields: z.array(z.string().trim().min(1).max(100)).max(64).default([]),
   negativeTraits: visualTextList,
 };
+
+// 会被截断到上限的字段名（含通用的 aliases），与 visualTextList / visualAliasList 的使用点一致。
+const clampedVisualListFields = [
+  "aliases",
+  "negativeTraits",
+  "immutableTraits",
+  "defaultCostume",
+  "signatureMarks",
+  "anchors",
+  "zones",
+  "entrances",
+  "cameraAxes",
+  "palette",
+  "interactionConstraints",
+] as const;
+
+/** 一次截断的报告：字段路径、模型给的原条数、保留条数。 */
+export interface TruncatedVisualList {
+  path: string;
+  originalCount: number;
+  keptCount: number;
+}
+
+/**
+ * 纯函数：报告原始（未校验）视觉规格里哪些文本列表会被截断，供调用方写诊断警告。
+ * 与解析用的 `clampVisualList` 同口径；非对象输入返回空数组。
+ */
+export function truncatedVisualListPaths(raw: unknown, prefix = ""): TruncatedVisualList[] {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
+  const record = raw as Record<string, unknown>;
+  const reports: TruncatedVisualList[] = [];
+  for (const field of clampedVisualListFields) {
+    const value = record[field];
+    if (!Array.isArray(value) || value.length <= VISUAL_LIST_LIMIT) continue;
+    reports.push({
+      path: `${prefix}${field}`,
+      originalCount: value.length,
+      keptCount: (clampVisualList(value) as unknown[]).length,
+    });
+  }
+  return reports;
+}
 
 /** 角色的身份特征、轮廓、服装与标志性细节。 */
 export const CharacterVisualSpecSchema = z

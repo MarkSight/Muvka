@@ -139,8 +139,10 @@ describe("Production 连贯性闭环集中验证", () => {
       );
       if (status === "pass") expect(html).toContain(DICTIONARIES.en.continuityAllChecksPassed);
       else {
-        expect(html).toContain("server reason");
-        expect(html).toContain(`${DICTIONARIES.en.continuityRemediationLabel}: server repair`);
+        // 服务端自由文本收进默认折叠的「原文」，点开前不渲染（F-131）。
+        expect(html).toContain(DICTIONARIES.en.deliveryGateOriginalText);
+        expect(html).not.toContain("server reason");
+        expect(html).not.toContain("server repair");
       }
     },
   );
@@ -155,10 +157,10 @@ describe("Production 连贯性闭环集中验证", () => {
     expect(html).toContain(DICTIONARIES[locale].continuityPolicyManual);
     expect(html).toContain(DICTIONARIES[locale].continuityEnforcementWarn);
     expect(html).toContain(DICTIONARIES[locale].continuityStatusBlocked);
-    expect(html).toContain(DICTIONARIES[locale].continuityRemediationLabel);
+    expect(html).toContain(DICTIONARIES[locale].deliveryGateOriginalText);
   });
 
-  it("默认折叠：状态摘要在外，策略 / 绑定 / 审计明细和原始码都收进 details", () => {
+  it("默认折叠：状态摘要在外，策略 / 绑定 / 审计明细都收进 details，原始码任何位置都不露", () => {
     harness.status = "blocked";
     const html = renderToStaticMarkup(
       <ContinuityPanel projectId="project-a" episodeId="episode-a" />,
@@ -171,8 +173,8 @@ describe("Production 连贯性闭环集中验证", () => {
     expect(outside).not.toContain("character-a");
     // 默认不展开
     expect(html.slice(detailsStart, html.indexOf(">", detailsStart))).not.toContain("open");
-    // 原始码仍在折叠区内可查
-    expect(html.slice(detailsStart)).toContain("continuity_blocked");
+    // 技术详情里也不露原始码（F-131）：白话在折叠区内，原始码只会以 id 形式留在复制按钮上
+    expect(html.slice(detailsStart)).not.toContain("continuity_blocked");
   });
 
   it("从稳定字典渲染加载与不可用分支", () => {

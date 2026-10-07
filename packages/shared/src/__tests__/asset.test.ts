@@ -3,6 +3,7 @@ import {
   AssetVisualSpecSchema,
   CharacterVisualSpecSchema,
   SceneVisualSpecSchema,
+  truncatedVisualListPaths,
 } from "../asset.js";
 
 const sourceRef = {
@@ -53,5 +54,45 @@ describe("visualSpec 可选文本空串", () => {
     expect(AssetVisualSpecSchema.safeParse({ ...character, immutableTraits: [""] }).success).toBe(
       false,
     );
+  });
+});
+
+describe("视觉文本列表超上限截取", () => {
+  const base = {
+    version: 1 as const,
+    kind: "character" as const,
+    canonicalName: "林砚",
+  };
+
+  it("keeps the first 64 of 80 immutableTraits instead of failing", () => {
+    const traits = Array.from({ length: 80 }, (_, index) => `特征${index}`);
+    const parsed = AssetVisualSpecSchema.parse({ ...base, immutableTraits: traits });
+    if (parsed.kind !== "character") throw new Error("kind");
+    expect(parsed.immutableTraits).toHaveLength(64);
+    expect(parsed.immutableTraits[0]).toBe("特征0");
+    expect(parsed.immutableTraits[63]).toBe("特征63");
+  });
+
+  it("drops blank entries before truncating and clamps aliases too", () => {
+    const traits = ["", ...Array.from({ length: 70 }, (_, index) => `t${index}`)];
+    const aliases = Array.from({ length: 65 }, (_, index) => `a${index}`);
+    const parsed = AssetVisualSpecSchema.parse({ ...base, immutableTraits: traits, aliases });
+    if (parsed.kind !== "character") throw new Error("kind");
+    expect(parsed.immutableTraits[0]).toBe("t0");
+    expect(parsed.aliases).toHaveLength(64);
+  });
+
+  it("reports truncated field paths with original counts", () => {
+    const raw = {
+      ...base,
+      immutableTraits: Array.from({ length: 80 }, (_, index) => `x${index}`),
+      aliases: ["a"],
+      palette: Array.from({ length: 65 }, (_, index) => `p${index}`),
+    };
+    expect(truncatedVisualListPaths(raw, "visualSpec.")).toEqual([
+      { path: "visualSpec.immutableTraits", originalCount: 80, keptCount: 64 },
+      { path: "visualSpec.palette", originalCount: 65, keptCount: 64 },
+    ]);
+    expect(truncatedVisualListPaths("nope")).toEqual([]);
   });
 });

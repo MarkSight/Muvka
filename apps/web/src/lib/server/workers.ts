@@ -146,6 +146,7 @@ import {
   readAssetVisualSpec,
   splitNegativeSegment,
   taskCapability,
+  truncatedVisualListPaths,
 } from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { and, asc, desc, eq, gte, inArray, isNull } from "drizzle-orm";
@@ -2702,14 +2703,49 @@ interface AssetExtractionWorkerDiagnostics {
   }>;
   /** 行校验失败时的 Zod 问题（路径 + 码 + 原文消息，截断）；任务失败原因只带码与路径。 */
   validationIssues?: Array<{ path: string; code: string; message: string }>;
+  /** 超过 64 条被截到前 64 条的视觉文本列表（警告，不影响成功）。 */
+  truncatedVisualLists?: Array<{
+    canonicalName: string;
+    path: string;
+    originalCount: number;
+    keptCount: number;
+  }>;
+  /** 模型输出不是合法 JSON 而在同一任务内重试的次数（最多 1）。 */
+  jsonParseRetries?: number;
+  /** 最近一次 JSON 解析失败的细节；只进诊断，不进 failure_reason。 */
+  jsonParseDetail?: string;
 }
 
 const ASSET_VALIDATION_ISSUE_LIMIT = 8;
 
+/** 按 Zod 问题路径取原始值，用来补出「当前几条 / 几个字符」。 */
+function readRawAtPath(raw: unknown, path: ReadonlyArray<string | number>): unknown {
+  let current = raw;
+  for (const key of path) {
+    if (typeof current !== "object" || current === null) return undefined;
+    current = (current as Record<string | number, unknown>)[key];
+  }
+  return current;
+}
+
+/** 单条 Zod 问题的短约束，如 `max 64, got 80`；没有可读约束的问题返回 null。 */
+function assetIssueConstraint(issue: z.ZodIssue, raw: unknown): string | null {
+  const value = readRawAtPath(raw, issue.path);
+  const size = Array.isArray(value) || typeof value === "string" ? value.length : null;
+  if (issue.code === "too_big")
+    return `max ${issue.maximum}${size === null ? "" : `, got ${size}`}`;
+  if (issue.code === "too_small")
+    return `min ${issue.minimum}${size === null ? "" : `, got ${size}`}`;
+  if (issue.code === "invalid_type") return `expected ${issue.expected}, got ${issue.received}`;
+  if (issue.code === "invalid_union_discriminator") return `expected ${issue.options.join("|")}`;
+  return null;
+}
+
 /**
- * 校验模型输出的资产行：失败时把问题记入诊断，并抛出「码 + 字段路径」的短错误，
+ * 校验模型输出的资产行：失败时把问题记入诊断，并抛出「码 + 字段路径(约束)」的短错误，
  * 避免整段 Zod 问题数组 JSON 成为任务失败原因。路径全在 `visualSpec` 下用 `asset_visual_spec_invalid`，
- * 否则用 `asset_row_invalid`。
+ * 否则用 `asset_row_invalid`。同一路径只取第一条问题的约束；
+ * 客户端 `diagnosticCodeText.ts` 按 `路径(约束)` 逗号分隔的格式解析，改格式要同步改它。
  */
 function parseAssetRowOrThrowCoded<T>(
   schema: z.ZodType<T, z.ZodTypeDef, unknown>,
@@ -2724,11 +2760,18 @@ function parseAssetRowOrThrowCoded<T>(
     message: truncate(issue.message, 200),
   }));
   diagnostics.validationIssues = issues;
-  const paths = [...new Set(issues.map((issue) => issue.path).filter(Boolean))];
+  const shown = result.error.issues.slice(0, ASSET_VALIDATION_ISSUE_LIMIT);
+  const described = new Map<string, string>();
+  for (const issue of shown) {
+    const path = issue.path.join(".");
+    if (!path || described.has(path)) continue;
+    const constraint = assetIssueConstraint(issue, raw);
+    described.set(path, constraint ? `${path}(${constraint})` : path);
+  }
   const code = issues.every((issue) => issue.path.startsWith("visualSpec"))
     ? "asset_visual_spec_invalid"
     : "asset_row_invalid";
-  throw new Error(paths.length > 0 ? `${code}:${paths.join(",")}` : code);
+  throw new Error(described.size > 0 ? `${code}:${[...described.values()].join(",")}` : code);
 }
 
 /**
@@ -2945,25 +2988,44 @@ export async function runAssetExtraction(
     const llm = options.llm ?? buildRecordingLlmClient(db, task.projectId, `task:${task.type}`);
     const createdAssetIds: string[] = [];
     for (const batch of assembly.batches) {
-      const response = await streamGeneration(
-        llm,
-        {
-          system: ASSET_EXTRACTION_SYSTEM,
-          messages: [{ role: "user", content: extractionPrompt(batch.chunks) }],
-          tools: [],
-          model: model ?? undefined,
-          purpose: "asset_extract",
-          abortSignal: signal,
-        },
-        generationHandlers(
-          streamRegistry,
-          task.projectId,
-          streamKey,
-          createJsonArrayStreamer(AssetStreamRowSchema),
-        ),
-      );
+      // 模型输出不是合法 JSON 时同一批次最多重试一次（重新调用 LLM），第二次仍失败才让任务失败。
+      let rawRows: Record<string, unknown>[] | undefined;
+      for (let attempt = 0; rawRows === undefined; attempt += 1) {
+        const response = await streamGeneration(
+          llm,
+          {
+            system: ASSET_EXTRACTION_SYSTEM,
+            messages: [{ role: "user", content: extractionPrompt(batch.chunks) }],
+            tools: [],
+            model: model ?? undefined,
+            purpose: "asset_extract",
+            abortSignal: signal,
+          },
+          generationHandlers(
+            streamRegistry,
+            task.projectId,
+            streamKey,
+            createJsonArrayStreamer(AssetStreamRowSchema),
+          ),
+        );
+        try {
+          rawRows = parseJsonArray(response.text);
+        } catch (err) {
+          if (!(err instanceof LlmOutputJsonError)) throw err;
+          diagnostics.jsonParseDetail = err.detail;
+          if (attempt >= 1) throw err;
+          diagnostics.jsonParseRetries = (diagnostics.jsonParseRetries ?? 0) + 1;
+        }
+      }
       const chunkById = new Map(batch.chunks.map((chunk) => [chunk.chunkId, chunk]));
-      const parsedRows = parseJsonArray(response.text).map((raw) => {
+      const parsedRows = rawRows.map((raw) => {
+        const canonicalName = typeof raw.canonicalName === "string" ? raw.canonicalName : "";
+        for (const report of truncatedVisualListPaths(raw.visualSpec, "visualSpec.")) {
+          diagnostics.truncatedVisualLists = [
+            ...(diagnostics.truncatedVisualLists ?? []),
+            { canonicalName, ...report },
+          ];
+        }
         const row = parseAssetRowOrThrowCoded(ExtractedAssetRowSchema, raw, diagnostics);
         const sourceChunks = row.sourceChunkIds.map((chunkId) => {
           const chunk = chunkById.get(chunkId);
@@ -7096,20 +7158,30 @@ function resolveStoryboardVoice(
 
 // ── 共用解析与文本助手 ──────────────────────────────────────────────────────
 
-/** 从模型文本里抠出 JSON 数组，容忍代码围栏与前后散文；解析不出、结果不是数组都抛错。
+/** 模型输出不是可解析的 JSON：message 固定为稳定码，具体原因放 `detail` 进任务诊断。 */
+class LlmOutputJsonError extends Error {
+  constructor(readonly detail: string) {
+    super("llm_output_json_invalid");
+    this.name = "LlmOutputJsonError";
+  }
+}
+
+/** 从模型文本里抠出 JSON 数组，容忍代码围栏与前后散文；解析不出抛 `llm_output_json_invalid`，结果不是数组也抛错。
  * 只保留对象元素，非对象项静默丢弃（数组里混进字符串/数字不影响其余行）。 */
 function parseJsonArray(text: string): Record<string, unknown>[] {
   const cleaned = text.replace(/```(?:json)?/g, "").trim();
   const start = cleaned.indexOf("[");
   const end = cleaned.lastIndexOf("]");
   if (start === -1 || end <= start) {
-    throw new Error(`Model response contained no JSON array: ${truncate(cleaned, 200)}`);
+    throw new LlmOutputJsonError(`no JSON array: ${truncate(cleaned, 200)}`);
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(cleaned.slice(start, end + 1));
   } catch (err) {
-    throw new Error(`Failed to parse JSON: ${err instanceof Error ? err.message : String(err)}`);
+    throw new LlmOutputJsonError(
+      `Failed to parse JSON: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
   if (!Array.isArray(parsed)) throw new Error("Result is not a JSON array");
   return parsed.filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null);
@@ -7121,13 +7193,15 @@ function parseJsonObject(text: string): Record<string, unknown> {
   const start = cleaned.indexOf("{");
   const end = cleaned.lastIndexOf("}");
   if (start === -1 || end <= start) {
-    throw new Error(`Model response contained no JSON object: ${truncate(cleaned, 200)}`);
+    throw new LlmOutputJsonError(`no JSON object: ${truncate(cleaned, 200)}`);
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(cleaned.slice(start, end + 1));
   } catch (err) {
-    throw new Error(`Failed to parse JSON: ${err instanceof Error ? err.message : String(err)}`);
+    throw new LlmOutputJsonError(
+      `Failed to parse JSON: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("Result is not a JSON object");

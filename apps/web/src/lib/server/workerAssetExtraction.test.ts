@@ -325,18 +325,123 @@ describe("asset extraction worker", () => {
       () => null,
       (err: unknown) => err as Error,
     );
-    expect(error?.message).toBe("asset_visual_spec_invalid:visualSpec.immutableTraits.0");
+    expect(error?.message).toBe(
+      "asset_visual_spec_invalid:visualSpec.immutableTraits.0(min 1, got 0)",
+    );
     expect(error?.message).not.toContain("too_small");
     const episode = db
       .select()
       .from(scriptEpisodes)
       .where(eq(scriptEpisodes.id, "episode-1"))
       .get();
-    expect(episode?.errorReason).toBe("asset_visual_spec_invalid:visualSpec.immutableTraits.0");
+    expect(episode?.errorReason).toBe(
+      "asset_visual_spec_invalid:visualSpec.immutableTraits.0(min 1, got 0)",
+    );
     expect(db.select().from(tasks).where(eq(tasks.id, task.id)).get()?.payload).toMatchObject({
       assetExtractionDiagnostics: {
         validationIssues: [{ path: "visualSpec.immutableTraits.0", code: "too_small" }],
       },
+    });
+  });
+
+  function insertEpisode() {
+    db.insert(scriptEpisodes)
+      .values({
+        id: "episode-1",
+        projectId: "project-1",
+        episode: 1,
+        name: "第一集",
+        content: "林砚走进旧站台。",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+  }
+
+  function rowText(input: LlmCallInput, spec: Record<string, unknown>) {
+    const chunks = JSON.parse(String(input.messages[0]?.content)) as Array<{ chunkId: string }>;
+    return JSON.stringify([
+      {
+        type: "character",
+        canonicalName: "林砚",
+        aliases: [],
+        description: "",
+        prompt: "",
+        episodes: [1],
+        sourceChunkIds: [chunks[0]!.chunkId],
+        visualSpec: { ...visualSpec("character", "林砚"), ...spec },
+      },
+    ]);
+  }
+
+  async function runExtraction(taskId: string, llm: LlmClient) {
+    const task = insertTask(db, taskId);
+    const error = await runAssetExtraction(db, null as never, task, undefined, {
+      llm,
+      enqueuePrompts: false,
+      streamRegistry: createGenerationStreamRegistry({ retainMs: 60_000 }),
+    }).then(
+      () => null,
+      (err: unknown) => err as Error,
+    );
+    return { error, task: db.select().from(tasks).where(eq(tasks.id, taskId)).get()! };
+  }
+
+  it("writes code + field path + constraint for a too_big list, with no JSON dump", async () => {
+    insertEpisode();
+    const lockedFields = Array.from({ length: 80 }, (_, index) => `f${index}`);
+    const { error } = await runExtraction("task-too-big", {
+      call: async (input) => response(rowText(input, { lockedFields })),
+    });
+    expect(error?.message).toBe(
+      "asset_visual_spec_invalid:visualSpec.lockedFields(max 64, got 80)",
+    );
+    expect(error?.message).not.toContain("[");
+    expect(error?.message).not.toContain("too_big");
+  });
+
+  it("truncates an 80-item immutableTraits list, succeeds and records a warning", async () => {
+    insertEpisode();
+    const immutableTraits = Array.from({ length: 80 }, (_, index) => `特征${index}`);
+    const { error, task } = await runExtraction("task-truncate", {
+      call: async (input) => response(rowText(input, { immutableTraits })),
+    });
+    expect(error).toBeNull();
+    expect(task.payload).toMatchObject({
+      assetExtractionDiagnostics: {
+        truncatedVisualLists: [
+          {
+            canonicalName: "林砚",
+            path: "visualSpec.immutableTraits",
+            originalCount: 80,
+            keptCount: 64,
+          },
+        ],
+      },
+    });
+  });
+
+  it("retries a batch once when the model output is not JSON, then succeeds", async () => {
+    insertEpisode();
+    const call = vi.fn(async (input: LlmCallInput) =>
+      call.mock.calls.length === 1
+        ? response("抱歉，我无法按格式回答")
+        : response(rowText(input, {})),
+    );
+    const { error, task } = await runExtraction("task-json-retry", { call });
+    expect(error).toBeNull();
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(task.payload).toMatchObject({ assetExtractionDiagnostics: { jsonParseRetries: 1 } });
+  });
+
+  it("fails with llm_output_json_invalid after two unparsable outputs", async () => {
+    insertEpisode();
+    const call = vi.fn(async () => response('[{"canonicalName": '));
+    const { error, task } = await runExtraction("task-json-fail", { call });
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(error?.message).toBe("llm_output_json_invalid");
+    expect(task.payload).toMatchObject({
+      assetExtractionDiagnostics: { jsonParseRetries: 1, jsonParseDetail: expect.any(String) },
     });
   });
 

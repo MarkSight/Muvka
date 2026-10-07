@@ -17,6 +17,7 @@
  */
 
 import { useConfirm } from "@/components/ConfirmDialog";
+import { CopyIdButton } from "@/components/CopyIdButton";
 import { api, requestJson } from "@/lib/api";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { useI18n } from "@/lib/i18n/provider";
@@ -27,7 +28,7 @@ import type {
   VisualContinuityTargetKind,
 } from "@/lib/server/visualContinuityView";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import {
   CARRIER_CHIP_CLASS,
   GATE_CHIP_CLASS,
@@ -78,39 +79,6 @@ const ASSET_KINDS: ReadonlySet<VisualContinuityTargetKind> = new Set(["asset", "
 
 /** 主体 id → 资产名的目录；制作页按已加载的资产清单传入。 */
 export type VisualContinuityAssetNames = ReadonlyMap<string, string>;
-
-/**
- * 「复制 ID」小按钮：内部 id（材料、候选、重生成节点）不再作为可见文字，需要排障时一键复制。
- *
- * 剪贴板不可用（非安全上下文、权限被拒）时静默无事发生，不弹错：id 仍在 `data-copy-id` 上。
- */
-function CopyIdButton({ id }: { id: string }) {
-  const { t } = useI18n();
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const onCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(id);
-    } catch {
-      return;
-    }
-    setCopied(true);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setCopied(false), 1500);
-  };
-  return (
-    <button
-      type="button"
-      className="btn-ghost btn-xs"
-      data-copy-id={id}
-      aria-label={t.visualContinuityCopyId}
-      title={t.visualContinuityCopyId}
-      onClick={() => void onCopy()}
-    >
-      {copied ? t.visualContinuityCopied : t.visualContinuityCopyId}
-    </button>
-  );
-}
 
 /**
  * 一条材料载体行：材料身份与角色、负责的主体、真正发出去的引用与降级原因。
