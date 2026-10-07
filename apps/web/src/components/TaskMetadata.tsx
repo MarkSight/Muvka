@@ -1,6 +1,6 @@
 "use client";
 
-import { diagnosticReasonText } from "@/lib/client/diagnosticCodeText";
+import { diagnosticReasonText, findDiagnosticCode } from "@/lib/client/diagnosticCodeText";
 /**
  * 任务与记录时间字段的展示件：时间格式化、任务的三段时间、失败详情、模型名脱敏。
  *
@@ -91,13 +91,15 @@ export function failureFirstSentence(reason: string): string {
  */
 export function TaskFailureDetails({ reason }: { reason: string }) {
   const { t, locale } = useI18n();
+  // 原因里含已登记的码时，详情也显示白话，不把机器码原样摆给用户；其余原因保持全文原样。
+  const body = findDiagnosticCode(reason) ? diagnosticReasonText(reason, t, { locale }) : reason;
   return (
     <details className="mt-1 text-12">
       <summary className="cursor-pointer text-status-danger-fg">
         {diagnosticReasonText(failureFirstSentence(reason), t, { locale }) || t.uiTaskFailure}
       </summary>
       <p className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-all text-fg-muted">
-        {reason}
+        {body}
       </p>
     </details>
   );

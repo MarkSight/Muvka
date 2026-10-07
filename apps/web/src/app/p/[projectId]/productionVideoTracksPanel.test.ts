@@ -90,4 +90,20 @@ describe("video tracks panel batch controls", () => {
     expect(panel).toContain("<TrackReferenceMentionChips");
     expect(panel).toContain("model={track.model}");
   });
+  it("regression: 视频轨首屏先渲染轨道，连续性折叠在轨道之后（2026-10-06）", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./production/page.tsx", import.meta.url)),
+      "utf8",
+    );
+    const panel = functionSlice(source, "function EpisodeTracksPanel");
+
+    const tracksAt = panel.indexOf("tracks.map((track) => {");
+    const collapsedAt = panel.indexOf(
+      "<CollapsibleDiagnostics label={t.productionContinuityDetails}>",
+    );
+    expect(tracksAt).toBeGreaterThan(-1);
+    expect(collapsedAt).toBeGreaterThan(tracksAt);
+    // 面板只允许出现在折叠区里：折叠区之前不得挂载。
+    expect(panel.indexOf("<VisualContinuityPanel")).toBeGreaterThan(collapsedAt);
+  });
 });

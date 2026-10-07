@@ -1077,6 +1077,24 @@ describe("ComfyUI 卡片的导入工作流入口（F-046）", () => {
     await screen.findByText("t:connectionsImportWorkflowFailed");
   });
 
+  it("本地发行不显示「仅管理员」限制：提示与失败文案用不含管理员的版本，服务器发行保持原文案", async () => {
+    vi.stubEnv("NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT", "local");
+    try {
+      openComfy();
+      expect(screen.getByText("t:connectionsImportWorkflowHintLocal")).toBeInTheDocument();
+      expect(screen.queryByText("t:connectionsImportWorkflowHint")).not.toBeInTheDocument();
+      mocks.api.mockImplementation(async (path: string) => {
+        if (path === "/api/comfy-files") throw new Error("bad json");
+        return comfyFixture();
+      });
+      const input = screen.getByLabelText("t:connectionsImportWorkflow") as HTMLInputElement;
+      fireEvent.change(input, { target: { files: [new File(["{}"], "a.json")] } });
+      await screen.findByText("t:connectionsImportWorkflowFailedLocal");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("非 ComfyUI 连接没有导入入口", () => {
     const fixture = comfyFixture();
     mocks.api.mockResolvedValue(fixture);

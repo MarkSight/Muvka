@@ -72,6 +72,8 @@ import {
 } from "@/components/production/visualContinuityPresentation";
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
 import {
+  VISUAL_CONTINUITY_DESIGN_CODES,
+  VISUAL_CONTINUITY_READ_CODES,
   type VisualContinuityCandidateFact,
   type VisualContinuityItemFacts,
   type VisualContinuityItemView,
@@ -1022,4 +1024,51 @@ describe("Production 视觉一致性闭环（引用覆盖/质量/stale）", () =
     expect(source).toContain("targetIds={rows.map((row) => row.id)}");
     expect(source).toContain("targetIds={tracks.map((track) => track.id)}");
   });
+});
+
+describe("连续性面板标签与机器码三语守卫（T-E02-F10-001）", () => {
+  /** 面板的码来自三处：设计码、读模型码、失效原因码；失效原因码只在类型字面量里，按源码文本截取。 */
+  function staleReasonCodes(): string[] {
+    const source = readFileSync(
+      fileURLToPath(new URL("../../../../lib/server/continuityStaleness.ts", import.meta.url)),
+      "utf8",
+    );
+    const body = /export type ContinuityStalenessReasonCode =([^;]+);/.exec(source)?.[1] ?? "";
+    return [...body.matchAll(/"([a-z_]+)"/g)].map((match) => match[1] as string);
+  }
+
+  const codeKeys = [
+    ...new Set([
+      ...VISUAL_CONTINUITY_DESIGN_CODES,
+      ...VISUAL_CONTINUITY_READ_CODES,
+      ...staleReasonCodes(),
+    ]),
+  ].map((code) => ({ key: `visualContinuityCode_${code}`, token: code }));
+
+  it("能枚举到失效原因码，避免守卫空转", () => {
+    expect(staleReasonCodes().length).toBeGreaterThanOrEqual(11);
+  });
+
+  for (const locale of ["en", "zh", "ja"] as const) {
+    it(`${locale}：每个标签 key 与机器码 key 都有白话值（非原始码、无下划线）`, () => {
+      const table = DICTIONARIES[locale] as unknown as Record<string, unknown>;
+      const entries = [
+        ...Object.values(VISUAL_CONTINUITY_LABELS).map((entry) => ({
+          key: entry.key,
+          token: entry.token,
+        })),
+        ...codeKeys,
+      ];
+      const missing = entries.filter(({ key }) => {
+        const value = table[key];
+        return typeof value !== "string" || !value.trim();
+      });
+      expect(missing.map((entry) => entry.key)).toEqual([]);
+      const raw = entries.filter(({ key, token }) => {
+        const value = table[key] as string;
+        return value === token || value.includes("_");
+      });
+      expect(raw.map((entry) => entry.key)).toEqual([]);
+    });
+  }
 });

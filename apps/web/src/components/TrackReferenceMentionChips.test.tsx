@@ -152,4 +152,30 @@ describe("TrackReferenceMentionChips", () => {
     expect(html).not.toContain('class="chip rounded-xl');
     expect(html).not.toContain("rounded-md");
   });
+  it("regression: first_frame 参考标签只出现一次，不显示「First frame First frame」（F-115，2026-10-06）", () => {
+    const html = renderToStaticMarkup(
+      <TrackReferenceMentionChips
+        refs={[
+          {
+            videoTrackId: "track-1",
+            sourceKind: "storyboard_image",
+            sourceId: "storyboard-1",
+            role: "first_frame",
+            order: 0,
+          },
+          {
+            videoTrackId: "track-1",
+            sourceKind: "storyboard_image",
+            sourceId: "storyboard-2",
+            role: "last_frame",
+            order: 1,
+          },
+        ]}
+        catalog={[]}
+        t={DICTIONARIES.en}
+      />,
+    );
+    expect(html.match(/First frame/g)).toHaveLength(1);
+    expect(html.match(/Last frame/g)).toHaveLength(1);
+  });
 });

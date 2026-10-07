@@ -188,6 +188,27 @@ export function promoteStoryboardAssetToImageReference<L extends StoryboardLink>
   return reordered.map((candidate) => candidate.assetId);
 }
 
+/**
+ * 资产列与提示词里还没有名字的资产 id（目录里查不到）：挂接行 + 提示词文本里裸写 / 规范 token 的 `ast_…`。
+ * 页面据此决定要不要读项目全量资产，并把它作为查询键的一部分——缺口变了就重新取，
+ * 不会被 5 分钟 staleTime 的旧缓存（取于这些资产创建之前）卡住（第 5 轮真实数据 F-102 复发）。
+ */
+export function findUnnamedAssetIds(
+  links: readonly StoryboardLink[],
+  texts: readonly string[],
+  catalog: readonly AssetMentionCatalogItem[],
+): string[] {
+  const known = new Set(catalog.map((item) => item.assetId));
+  const missing = new Set<string>();
+  for (const link of links) if (!known.has(link.assetId)) missing.add(link.assetId);
+  for (const text of texts) {
+    for (const match of text.matchAll(/ast_[A-Za-z0-9]+/g)) {
+      if (!known.has(match[0])) missing.add(match[0]);
+    }
+  }
+  return [...missing].sort();
+}
+
 /** 合并两份提及目录（前者优先），同一资产只保留一项。 */
 export function mergeAssetMentionCatalogs(
   primary: readonly AssetMentionCatalogItem[],
@@ -216,4 +237,137 @@ export function canonicalizeBareAssetIds(
   return text.replace(/(?<![\w:])@?(ast_[A-Za-z0-9_]+)/g, (match, id: string) =>
     known.has(id) ? `@[asset:${id}]` : match,
   );
+}
+
+/** 提示词 JSON 里 `shot` 下会展示的段落键，顺序即展示顺序。 */
+const PROMPT_SHOT_SECTIONS = [
+  "scene_and_framing",
+  "subject_and_action",
+  "lighting",
+  "style",
+] as const;
+
+export type PromptShotSection = (typeof PROMPT_SHOT_SECTIONS)[number];
+
+// 只认带下划线的枚举值：wide / full / medium 是普通英文词，替换会误伤正文；展示时换成本地化景别名。
+const SHOT_SIZE_TOKEN = /\b(extreme_wide|medium_close|close_up|extreme_close_up)\b/g;
+
+/** 提示词 JSON 顶层已知字段（`shot` 另行展开），顺序即展示顺序；`negative` 固定排在最后。 */
+const PROMPT_TOP_SECTIONS = ["role", "character_reference", "continuity_rules"] as const;
+
+export type PromptTopSection = (typeof PROMPT_TOP_SECTIONS)[number] | "negative";
+
+/** 把任意 JSON 值压成纯文本：只保留值，不输出括号、引号与键名（键名可能是内部字段，不能直接给用户看）。 */
+function promptValueText(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return value.map(promptValueText).filter(Boolean).join("; ");
+  if (value && typeof value === "object") {
+    return Object.values(value).map(promptValueText).filter(Boolean).join("; ");
+  }
+  return "";
+}
+
+/** 前缀文本里单独成段（以 `；` 分隔）时会被换成本地化文案的景别 / 运镜枚举值。 */
+const PROMPT_ENUM_TOKENS = new Set([
+  "extreme_wide",
+  "wide",
+  "full",
+  "medium",
+  "medium_close",
+  "close_up",
+  "extreme_close_up",
+  "static",
+  "pan_left",
+  "pan_right",
+  "tilt_up",
+  "tilt_down",
+  "push_in",
+  "pull_out",
+  "tracking",
+  "handheld",
+  "crane",
+  "orbit",
+  "zoom_in",
+  "zoom_out",
+]);
+
+type PromptDisplayOptions = {
+  headings: Record<PromptShotSection, string>;
+  topHeadings: Record<PromptTopSection, string>;
+  genericHeading: string;
+  shotSizeText: (value: string) => string;
+  /** 景别 / 运镜枚举值的本地化；缺省时前缀文本不做枚举替换。 */
+  enumText?: (value: string) => string;
+};
+
+/** 把解析后的提示词 JSON 对象转成「标题: 正文」行；没有任何非空内容时返回空数组。 */
+function formatPromptObject(top: Record<string, unknown>, options: PromptDisplayOptions): string[] {
+  const lines: string[] = [];
+  const push = (heading: string, value: unknown) => {
+    const body = promptValueText(value).replace(SHOT_SIZE_TOKEN, (token) =>
+      options.shotSizeText(token),
+    );
+    if (body) lines.push(`${heading}: ${body}`);
+  };
+  const known = new Set<string>([...PROMPT_TOP_SECTIONS, "shot", "negative"]);
+  push(options.topHeadings.role, top.role);
+  const shot = top.shot;
+  if (shot && typeof shot === "object" && !Array.isArray(shot)) {
+    const shotRecord = shot as Record<string, unknown>;
+    for (const key of PROMPT_SHOT_SECTIONS) push(options.headings[key], shotRecord[key]);
+    for (const [key, value] of Object.entries(shotRecord)) {
+      if (!(PROMPT_SHOT_SECTIONS as readonly string[]).includes(key)) {
+        push(options.genericHeading, value);
+      }
+    }
+  } else {
+    push(options.genericHeading, shot);
+  }
+  push(options.topHeadings.character_reference, top.character_reference);
+  push(options.topHeadings.continuity_rules, top.continuity_rules);
+  for (const [key, value] of Object.entries(top)) {
+    if (!known.has(key)) push(options.genericHeading, value);
+  }
+  push(options.topHeadings.negative, top.negative);
+  return lines;
+}
+
+/** 前缀文本按行、按 `；` 切段，只替换整段恰好是枚举值的部分，避免误伤正文里的普通英文词。 */
+function localizePromptPrefix(prefix: string, enumText?: (value: string) => string): string {
+  if (!enumText) return prefix;
+  return prefix
+    .split("\n")
+    .map((line) =>
+      line
+        .split("；")
+        .map((part) => (PROMPT_ENUM_TOKENS.has(part.trim()) ? enumText(part.trim()) : part))
+        .join("；"),
+    )
+    .join("\n");
+}
+
+/**
+ * 分镜提示词的展示文本：`storyboards.visual_prompt` 实际是「文字前缀 + 送模型的 JSON 块」的组合
+ * （也可能只有 JSON、只有文字）。JSON 含 `shot.scene_and_framing`、`character_reference`、
+ * `continuity_rules`、`negative` 等键，直接渲染会露出原始键名与 JSON 符号。
+ * 这里从左到右找第一个「一直延伸到文本末尾且能解析成对象」的 `{`：前缀原样保留（仅替换整段枚举值），
+ * JSON 部分转成「本地化标题: 正文」逐行文本，未知字段用通用标题只显示值，负向约束固定放最后。
+ * 找不到可解析的 JSON 对象时返回原文（前缀里的枚举值仍会本地化）。不改存储，也不改送模型的内容。
+ */
+export function formatVisualPromptForDisplay(raw: string, options: PromptDisplayOptions): string {
+  for (let index = raw.indexOf("{"); index !== -1; index = raw.indexOf("{", index + 1)) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw.slice(index).trim());
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    const lines = formatPromptObject(parsed as Record<string, unknown>, options);
+    if (lines.length === 0) continue;
+    const prefix = localizePromptPrefix(raw.slice(0, index), options.enumText).trimEnd();
+    return prefix ? `${prefix}\n${lines.join("\n")}` : lines.join("\n");
+  }
+  return localizePromptPrefix(raw, options.enumText);
 }

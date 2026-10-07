@@ -58,6 +58,7 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   chapter_events_required: { key: "diagnosticCode_chapter_events_required" },
   stalled: { key: "diagnosticCode_stalled" },
   timeout: { key: "diagnosticCode_timeout" },
+  asset_extract_unknown_source_chunk: { key: "diagnosticCode_asset_extract_unknown_source_chunk" },
 };
 
 /** 已登记的全部诊断码，测试据此逐个核对三语词条。 */
@@ -74,7 +75,8 @@ export function knownDiagnosticCodeText(
   t: Dict,
   params?: DiagnosticParams,
 ): string | null {
-  const entry = DIAGNOSTIC_ENTRIES[code];
+  // 服务端可能写成「码:对象 id」（如 `asset_extract_unknown_source_chunk:<chunkId>`），后缀不进白话。
+  const entry = DIAGNOSTIC_ENTRIES[code] ?? DIAGNOSTIC_ENTRIES[code.split(":")[0] ?? ""];
   if (!entry) return null;
   if (
     entry.countKey &&

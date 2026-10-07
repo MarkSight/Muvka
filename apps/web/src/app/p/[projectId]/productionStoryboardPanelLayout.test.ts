@@ -151,4 +151,20 @@ describe("merged storyboard table", () => {
     expect(table).toContain("mergeAssetMentionCatalogs(");
     expect(source).toContain("canonicalizeBareAssetIds(");
   });
+  it("regression: 分镜表资产名被截成「@…」、状态与操作列被裁（F-111 / F-112，2026-10-06 第 4 轮真实数据）", () => {
+    const source = productionSource();
+    const table = storyboardTableSource();
+    const assetRefs = source.slice(
+      source.indexOf("function AssetRefChips"),
+      source.indexOf("function ExtractAssetsButton"),
+    );
+    // 名称独占一行并允许两行换行，完整名称由 mark 的 title 兜底；徽标放在名称下方，不再与名称抢宽。
+    expect(assetRefs).toContain("line-clamp-2 break-words");
+    expect(assetRefs).not.toContain("min-w-0 truncate whitespace-nowrap");
+    expect(assetRefs).toContain("flex-col");
+    // 资产列宽度足以容纳两行名称（不再是 8.125rem）。
+    expect(table).not.toContain('<col className="w-[8.125rem]" />');
+    // 操作列不得吸右：吸右会压住资产列（第 5 轮 1440 宽真实截图，资产名只剩 1 个字），靠横向滚动到达。
+    expect(table).not.toContain("sticky right-0");
+  });
 });

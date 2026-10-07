@@ -84,6 +84,17 @@ describe("TaskFailureDetails", () => {
     expect(html).toContain("中文原因");
   });
 
+  it("码:chunkId 形式的失败原因在摘要和详情里都显示白话，不露出原码", () => {
+    const html = renderToStaticMarkup(
+      <TaskFailureDetails reason="asset_extract_unknown_source_chunk:chunk_42" />,
+    );
+    const expected = diagnosticCodeText("asset_extract_unknown_source_chunk", DICTIONARIES.en);
+    expect(expected).not.toBe(DICTIONARIES.en.mediaGenerationFailed);
+    expect(html).toContain(expected);
+    expect(html).not.toContain("asset_extract_unknown_source_chunk");
+    expect(html).not.toContain("chunk_42");
+  });
+
   it("falls back to the generic label only when the reason is blank", () => {
     const html = renderToStaticMarkup(<TaskFailureDetails reason="   " />);
     expect(html).toMatch(/<summary[^>]*>[^<]+<\/summary>/);

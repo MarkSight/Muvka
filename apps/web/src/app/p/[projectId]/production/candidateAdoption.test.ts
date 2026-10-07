@@ -9,6 +9,8 @@ import {
   canonicalizeBareAssetIds,
   classifyStoryboardAssetLinks,
   durationAdjustmentCount,
+  findUnnamedAssetIds,
+  formatVisualPromptForDisplay,
   isTrackVideoUngenerated,
   mergeAssetMentionCatalogs,
   promoteStoryboardAssetToImageReference,
@@ -332,5 +334,123 @@ describe("video track adoption wiring (source tripwire)", () => {
     expect(page).toContain("adoptTrackCandidateWithConfirm({");
     expect(page).toContain("t.trackVideoGateConfirmAdopt");
     expect(page).not.toContain("json: { selectedCandidateId: input.candidateId }");
+  });
+});
+
+describe("formatVisualPromptForDisplay", () => {
+  const headings = {
+    scene_and_framing: "Scene and framing",
+    subject_and_action: "Subject and action",
+    lighting: "Lighting",
+    style: "Style",
+  };
+  const topHeadings = {
+    role: "Role",
+    character_reference: "Character reference",
+    continuity_rules: "Continuity rules",
+    negative: "Negative constraints",
+  };
+  const genericHeading = "Other details";
+  const opts = { headings, topHeadings, genericHeading };
+  const shotSizeText = (v: string) => (v === "extreme_close_up" ? "Extreme close-up" : v);
+  const json = JSON.stringify({
+    role: "You are a cinematographer.",
+    shot: {
+      scene_and_framing: "Rain street, extreme_close_up on the hands",
+      subject_and_action: "@img1 lifts the cup",
+      lighting: "Cold side light",
+      style: "",
+    },
+    negative: "no subtitles",
+  });
+
+  it("把 shot 段落键换成本地化标题，不再露出原始键名", () => {
+    const out = formatVisualPromptForDisplay(json, { ...opts, shotSizeText });
+    expect(out).toContain("Scene and framing: Rain street, Extreme close-up on the hands");
+    expect(out).toContain("Subject and action: @img1 lifts the cup");
+    expect(out).toContain("Lighting: Cold side light");
+    expect(out).not.toMatch(/scene_and_framing|subject_and_action|extreme_close_up/);
+    expect(out).not.toContain("Style:");
+  });
+
+  it("不是该形态的 JSON 或普通文本原样返回", () => {
+    expect(formatVisualPromptForDisplay("a plain prompt", { ...opts, shotSizeText })).toBe(
+      "a plain prompt",
+    );
+    expect(formatVisualPromptForDisplay("[1]", { ...opts, shotSizeText })).toBe("[1]");
+    expect(formatVisualPromptForDisplay("{}", { ...opts, shotSizeText })).toBe("{}");
+    expect(formatVisualPromptForDisplay("{broken", { ...opts, shotSizeText })).toBe("{broken");
+  });
+
+  it("含 character_reference / continuity_rules / negative 与未知字段时不露键名与 JSON 符号", () => {
+    const full = JSON.stringify({
+      role: "You are a cinematographer.",
+      shot: { scene_and_framing: "Boardroom", extra_shot_key: "shallow focus" },
+      character_reference: { lin: "@img1 wears a grey suit", tags: ["calm", "tense"] },
+      continuity_rules: ["keep the cup on the left", "same suit"],
+      mystery_field: { inner_key: "hidden value" },
+      negative: "no subtitles, no watermark",
+    });
+    const out = formatVisualPromptForDisplay(full, { ...opts, shotSizeText });
+    expect(out).toContain("Character reference: @img1 wears a grey suit; calm; tense");
+    expect(out).toContain("Continuity rules: keep the cup on the left; same suit");
+    expect(out).toContain("Other details: shallow focus");
+    expect(out).toContain("Other details: hidden value");
+    expect(out.endsWith("Negative constraints: no subtitles, no watermark")).toBe(true);
+    expect(out).not.toMatch(
+      /character_reference|continuity_rules|negative"|mystery_field|inner_key|extra_shot_key|[{}[\]"]/,
+    );
+  });
+
+  it("只有未知字段的 JSON 也不回退成原始 JSON", () => {
+    const out = formatVisualPromptForDisplay('{"foo":1}', { ...opts, shotSizeText });
+    expect(out).toBe("Other details: 1");
+  });
+
+  describe("真实形态：文字前缀 + JSON 块", () => {
+    const enumText = (v: string) => ({ full: "Full shot", push_in: "Push in" })[v] ?? v;
+    const o = { ...opts, shotSizeText, enumText };
+    const prefix =
+      "参考图：@[asset:ast_62b7]、@[asset:ast_df0d]\n画面事实：两名保安上前→架住@[asset:ast_df0d]；full；push_in；(承接上镜:宣判后)";
+    const json = `{ "role": "R", "shot": {"lighting": "Cold"}, "character_reference": "ref", "continuity_rules": "same", "negative": "no UI text" }`;
+
+    it("前缀原样保留并本地化枚举段，JSON 部分按字段格式化", () => {
+      const out = formatVisualPromptForDisplay(`${prefix}\n${json}`, o);
+      expect(out).toContain("参考图：@[asset:ast_62b7]、@[asset:ast_df0d]");
+      expect(out).toContain("；Full shot；Push in；(承接上镜:宣判后)");
+      expect(out).toContain("Lighting: Cold");
+      expect(out.endsWith("Negative constraints: no UI text")).toBe(true);
+      expect(out).not.toMatch(/character_reference|continuity_rules|[{}"]/);
+    });
+
+    it("只有前缀（含以句号结尾的中文句）时不动正文，仅本地化枚举", () => {
+      const text = `${prefix}\n保持 @[asset:ast_62b7] 面部特征完全一致。`;
+      const out = formatVisualPromptForDisplay(text, o);
+      expect(out).toBe(text.replace("full；push_in", "Full shot；Push in"));
+    });
+
+    it("纯中文无 JSON 原样返回；正文里的普通英文词不被替换", () => {
+      expect(formatVisualPromptForDisplay("全景，大厅。", o)).toBe("全景，大厅。");
+      expect(formatVisualPromptForDisplay("a full room；wide", o)).toBe("a full room；wide");
+    });
+
+    it("花括号不构成可解析 JSON 时返回原文", () => {
+      expect(formatVisualPromptForDisplay("前缀 {不是json} 后缀", o)).toBe("前缀 {不是json} 后缀");
+    });
+  });
+});
+
+describe("findUnnamedAssetIds", () => {
+  const catalog = [
+    { assetId: "ast_a", assetKind: "asset" as const, name: "A", type: "prop" as const },
+  ];
+  it("挂接行与提示词里目录没有的 id 都算缺口，已命名的不算，结果去重排序", () => {
+    const links = [
+      { assetId: "ast_a", assetKind: "asset", order: 0 },
+      { assetId: "ast_z1", assetKind: "asset", order: 1 },
+    ];
+    const texts = ["参考图：@[asset:ast_b2]、ast_a、@ast_z1", "无引用"];
+    expect(findUnnamedAssetIds(links, texts, catalog)).toEqual(["ast_b2", "ast_z1"]);
+    expect(findUnnamedAssetIds([], ["纯中文"], catalog)).toEqual([]);
   });
 });

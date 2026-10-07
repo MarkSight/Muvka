@@ -124,6 +124,8 @@ import {
   canonicalizeBareAssetIds,
   classifyStoryboardAssetLinks,
   durationAdjustmentCount,
+  findUnnamedAssetIds,
+  formatVisualPromptForDisplay,
   isTrackVideoUngenerated,
   mergeAssetMentionCatalogs,
   promoteStoryboardAssetToImageReference,
@@ -1372,17 +1374,20 @@ function EpisodeStoryboardTable({
   );
   // 分镜可以挂接其他集的资产：本集清单之外的资产名取项目资产只读查询（`view=summary` 不带候选），
   // 否则资产列与提示词会把 `ast_…` 原样露给用户（F-102）。只在确有缺口时才发请求。
-  const catalogKeys = new Set(episodeCatalog.map((item) => `${item.assetKind}:${item.assetId}`));
-  const hasUnnamedLinks = (data.data?.storyboardAssets ?? []).some(
-    (link) => !catalogKeys.has(`${link.assetKind ?? "asset"}:${link.assetId}`),
+  // 缺口 id 进查询键并取 staleTime 0：旧缓存取于这些资产创建之前时，不会因 5 分钟 staleTime 一直缺名字。
+  const unnamedAssetIds = findUnnamedAssetIds(
+    data.data?.storyboardAssets ?? [],
+    rows.map((row) => row.visualPrompt ?? ""),
+    episodeCatalog,
   );
   const projectAssetsQ = useQuery({
-    queryKey: ["project-assets-summary", projectId],
+    queryKey: ["project-assets-names", projectId, unnamedAssetIds.join(",")],
     queryFn: () =>
       api<{ assets: Asset[]; derivedAssets?: DerivedAsset[] }>(
         `/api/projects/${projectId}/assets?view=summary`,
       ),
-    enabled: hasUnnamedLinks,
+    enabled: unnamedAssetIds.length > 0,
+    staleTime: 0,
   });
   const assetCatalog = mergeAssetMentionCatalogs(
     episodeCatalog,
@@ -1460,7 +1465,8 @@ function EpisodeStoryboardTable({
   };
 
   // 11 列：勾选、分镜图、场-镜、时长、景别、运镜、提示词、台词、资产、状态、操作。
-  // 提示词列是唯一的弹性列，其余固定宽度；表格 `min-w-[1380px]`，窄屏由外层容器横向滚动。
+  // 提示词列是唯一的弹性列，其余固定宽度；表格 `min-w-[1380px]`，窄屏由外层容器横向滚动，
+  // 操作列不吸右：吸右会在 1440 宽下压住资产列（第 5 轮真实截图），横向滚动即可到达（F-112）。
   const columnCount = 11;
   const columns = (
     <colgroup>
@@ -1472,7 +1478,7 @@ function EpisodeStoryboardTable({
       <col className="w-[5.25rem]" />
       <col />
       <col className="w-[11.875rem]" />
-      <col className="w-[8.125rem]" />
+      <col className="w-[10.5rem]" />
       <col className="w-24" />
       <col className="w-[17.875rem]" />
     </colgroup>
@@ -1690,7 +1696,32 @@ function EpisodeStoryboardTable({
                       </td>
                       <td className="px-2 py-2 leading-5">
                         <ClampedPrompt
-                          text={row.visualPrompt || row.videoDesc?.characterAction || t.empty}
+                          text={
+                            row.visualPrompt
+                              ? formatVisualPromptForDisplay(row.visualPrompt, {
+                                  headings: {
+                                    scene_and_framing: t.productionPromptSection_scene_and_framing,
+                                    subject_and_action:
+                                      t.productionPromptSection_subject_and_action,
+                                    lighting: t.productionPromptSection_lighting,
+                                    style: t.productionPromptSection_style,
+                                  },
+                                  topHeadings: {
+                                    role: t.productionPromptSection_role,
+                                    character_reference:
+                                      t.productionPromptSection_character_reference,
+                                    continuity_rules: t.productionPromptSection_continuity_rules,
+                                    negative: t.productionPromptSection_negative,
+                                  },
+                                  genericHeading: t.productionPromptSection_other,
+                                  shotSizeText: (value) => shotSizeLabel(value, t),
+                                  enumText: (value) => {
+                                    const size = shotSizeLabel(value, t);
+                                    return size === value ? cameraMovementLabel(value, t) : size;
+                                  },
+                                })
+                              : row.videoDesc?.characterAction || t.empty
+                          }
                           catalog={assetCatalog}
                           expandLabel={t.expandNode}
                           collapseLabel={t.collapseNode}
@@ -2329,12 +2360,6 @@ function EpisodeTracksPanel({
           {durationNotice}
         </div>
       )}
-      {/* 视觉一致性面板：逐轨给必需对象、实际载体（参考图或已校验关键帧）、降级与陈旧原因。 */}
-      <VisualContinuityPanel
-        projectId={projectId}
-        kind="video_track"
-        targetIds={tracks.map((track) => track.id)}
-      />
       {data.isLoading && <LoadingPanel label={t.loading} />}
       {!data.isLoading && tracks.length === 0 && (
         <p className="text-13 text-fg-subtle">{t.tracksAppearFromStoryboards}</p>
@@ -2638,6 +2663,14 @@ function EpisodeTracksPanel({
             </div>
           );
         })}
+      {/* 视觉一致性诊断：逐轨给必需对象、实际载体、降级与陈旧原因。首屏是轨道，诊断排在轨道后并默认折叠（F-113）。 */}
+      <CollapsibleDiagnostics label={t.productionContinuityDetails}>
+        <VisualContinuityPanel
+          projectId={projectId}
+          kind="video_track"
+          targetIds={tracks.map((track) => track.id)}
+        />
+      </CollapsibleDiagnostics>
       {preview && (
         <MediaLightbox
           projectId={projectId}
@@ -3143,36 +3176,37 @@ function AssetRefChips({
   }
   // 前 2 个是必需视觉参考（图参考），其余只以文字进入提示词（提及）；划分与服务端解析同一函数。
   return (
-    <div className="flex max-w-72 flex-col gap-1">
+    <div className="flex max-w-72 flex-col gap-2">
       {classifyStoryboardAssetLinks(links, catalog).map(({ link, role }) => (
         <div
           key={`${link.assetKind ?? "asset"}:${link.assetId}`}
-          className="flex min-w-0 items-center gap-1"
+          className="flex min-w-0 flex-col gap-1"
         >
-          <AssetMentionText
-            text={`@[asset:${link.assetId}]`}
-            catalog={catalog}
-            className="min-w-0 truncate whitespace-nowrap"
-          />
-          <span
-            className={`chip shrink-0 whitespace-nowrap ${
-              role === "image" ? "bg-accent-soft text-accent-fg" : "bg-chip text-fg-muted"
-            }`}
-          >
-            {role === "image" ? t.storyboardAssetImageRef : t.storyboardAssetMention}
-          </span>
-          {role === "mention" &&
-            onPromote &&
-            promoteStoryboardAssetToImageReference(links, link.assetId, catalog) && (
-              <button
-                type="button"
-                className="btn-ghost shrink-0 whitespace-nowrap px-1 py-0.5 text-11"
-                disabled={busy}
-                onClick={() => onPromote(link.assetId)}
-              >
-                {t.storyboardAssetSetImageRef}
-              </button>
-            )}
+          {/* 名称独占一行、最多两行，徽标放名称下方：窄列里并排会把名称挤成「@…」。 */}
+          <div className="min-w-0 line-clamp-2 break-words">
+            <AssetMentionText text={`@[asset:${link.assetId}]`} catalog={catalog} />
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            <span
+              className={`chip shrink-0 whitespace-nowrap ${
+                role === "image" ? "bg-accent-soft text-accent-fg" : "bg-chip text-fg-muted"
+              }`}
+            >
+              {role === "image" ? t.storyboardAssetImageRef : t.storyboardAssetMention}
+            </span>
+            {role === "mention" &&
+              onPromote &&
+              promoteStoryboardAssetToImageReference(links, link.assetId, catalog) && (
+                <button
+                  type="button"
+                  className="btn-ghost shrink-0 whitespace-nowrap px-1 py-0.5 text-11"
+                  disabled={busy}
+                  onClick={() => onPromote(link.assetId)}
+                >
+                  {t.storyboardAssetSetImageRef}
+                </button>
+              )}
+          </div>
         </div>
       ))}
     </div>

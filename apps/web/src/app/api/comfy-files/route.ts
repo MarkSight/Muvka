@@ -1,5 +1,5 @@
 /**
- * ComfyUI workflow 文件的列表与导入入口，只有系统管理员可用。
+ * ComfyUI workflow 文件的列表与导入入口，服务器发行仅系统管理员可用，本地 / 试用发行任意已登录用户可用。
  *
  * 数据通道：管理页 → 本模块（导入并校验 JSON）→ `systemConfigCommands` 落 `comfyApiFiles` 行 →
  * `comfyAdapt` 在后台适配并回写 `status`（`adapting` → `ready` | `failed`）→ 管理页轮询 GET。
@@ -7,7 +7,7 @@
  * 幂等：id 由「种类 + 名字 + JSON」内容寻址，重复导入同一 workflow 复用原行并重跑适配，不会另起 id
  * 把已冻结的请求指丢（D-004）。
  */
-import { requireSystemAdmin } from "@/lib/server/adminGuard";
+import { requireComfyWorkflowManager } from "@/lib/server/adminGuard";
 import { adaptComfyWorkflow } from "@/lib/server/comfyAdapt";
 import { serverContext } from "@/lib/server/context";
 import {
@@ -24,14 +24,14 @@ import { z } from "zod";
 /**
  * 列出全部 workflow 文件，新的在前。
  *
- * 鉴权：`requireSystemAdmin`，未登录 401 `unauthorized`，非管理员或预览态 403 `forbidden`。
+ * 鉴权：`requireComfyWorkflowManager`，未登录 401 `unauthorized`；服务器发行下非管理员或预览态 403 `forbidden`。
  * 输入：无。
  * 输出：`{ files }`，每行含 `id` / `name` / `kind` / `status` / `errorReason` / `createdAt`；
  * 刻意不带 `json` 与 `meta`（大字段只留给适配与执行侧读）。
  * 副作用：无。
  */
 export async function GET() {
-  const admin = await requireSystemAdmin();
+  const admin = await requireComfyWorkflowManager();
   if (!admin.ok) return admin.response;
   const { db } = serverContext();
   const files = db
@@ -60,7 +60,7 @@ const Body = z.object({
 /**
  * 导入一个（或多个）ComfyUI API 格式 workflow 文件。
  *
- * 鉴权：`requireSystemAdmin`（未登录 401，非管理员或预览态 403）。
+ * 鉴权：`requireComfyWorkflowManager`（未登录 401；服务器发行下非管理员或预览态 403）。
  * 输入：body 为 `Body`（本文件内定义，不导出）。`json` 只做一次 `JSON.parse` 形状检查，不做协议校验
  * ——合法性交给后台适配技能。
  * 输出：`{ file }`，新建或复用的行，且不带 `json`（避免把整份 workflow 回灌给浏览器）。
@@ -69,7 +69,7 @@ const Body = z.object({
  * 适配失败时把行置 `failed` 并写 `errorReason`，由界面轮询 GET 看结果。
  */
 export async function POST(req: Request) {
-  const admin = await requireSystemAdmin();
+  const admin = await requireComfyWorkflowManager();
   if (!admin.ok) return admin.response;
   const parsed = Body.safeParse(await readJsonBodyOrNull(req));
   if (!parsed.success)

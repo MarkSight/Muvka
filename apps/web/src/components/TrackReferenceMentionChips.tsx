@@ -107,7 +107,10 @@ export function TrackReferenceMentionChips({
         const display = trackReferenceDisplay(ref, catalog, t);
         if (!display) return null;
         const role = referenceRoleLabel(ref.role, t);
-        const title = display.kind === "mention" ? undefined : `${role} ${display.label}`;
+        // 首帧 / 尾帧引用的对象文案与角色文案同字，只显示一次，否则出现「First frame First frame」。
+        const redundant = display.kind === "plain" && display.label === role;
+        const title =
+          display.kind === "mention" || redundant ? undefined : `${role} ${display.label}`;
         const warning =
           ref.referenceWarning === "three_view_fallback" ? t.threeViewMentionWarning : null;
         return (
@@ -116,11 +119,16 @@ export function TrackReferenceMentionChips({
             className="chip rounded-keycap bg-chip text-fg-muted"
             title={title}
           >
-            {role}{" "}
-            {display.kind === "mention" ? (
-              <AssetMentionText text={display.text} catalog={catalog} />
-            ) : (
-              display.label
+            {role}
+            {redundant ? null : (
+              <>
+                {" "}
+                {display.kind === "mention" ? (
+                  <AssetMentionText text={display.text} catalog={catalog} />
+                ) : (
+                  display.label
+                )}
+              </>
             )}
             {warning && <span className="ml-1 text-status-warning-fg">{warning}</span>}
           </span>

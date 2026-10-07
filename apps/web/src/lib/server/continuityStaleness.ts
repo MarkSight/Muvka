@@ -199,6 +199,11 @@ export interface ContinuityCurrentMaterial {
   required: boolean;
   /** 持有该正文的图节点；无法归属为 null。 */
   source: ContinuityStalenessNode | null;
+  /**
+   * 该材料承载的主体 id；用来判断它是不是已由冻结快照里的关键帧承载（见 `isCarriedByKeyframe`）。
+   * 省略等同于空数组，此时只能按 material id 匹配。
+   */
+  subjectIds?: readonly string[];
 }
 
 /**
@@ -498,6 +503,35 @@ function identityReasonsFor(
 }
 
 /**
+ * 这条当前材料是否已由冻结快照里的关键帧承载。
+ *
+ * 带关键帧载体的视频请求只发首帧图，场景 / 角色图记在 `dischargedByKeyframe` 里不再另附；但当前闭包
+ * 仍把它们列为必填，若不豁免，每条这样的轨道都会被判成「新增必填材料」。判定两条，任一成立即可：
+ *   1. material id 在 `dischargedByKeyframe` 里；
+ *   2. 它的主体全部在 `coverage` 里以 `keyframe` 方式承载。资产的 revision（`updatedAt`）会随无关写入
+ *      变化而改 id，只按 id 会把「同一张图」误判成新材料；资产图真被换掉时，变化会先出现在分镜图
+ *      （首帧）上，由首帧的哈希比较报出，所以这里不会漏掉真实上游变化。
+ * 首尾帧本身绝不豁免：它们是载体，必须逐项比较。
+ */
+function isCarriedByKeyframe(
+  snapshot: GenerationSnapshot,
+  material: ContinuityCurrentMaterial,
+): boolean {
+  const continuity = snapshot.continuity;
+  if (!continuity?.keyframeCarrier) return false;
+  if (material.semanticRole === "first_frame" || material.semanticRole === "last_frame") {
+    return false;
+  }
+  if (continuity.dischargedByKeyframe.includes(material.materialId)) return true;
+  const subjects = material.subjectIds ?? [];
+  if (subjects.length === 0) return false;
+  const keyframeSubjects = new Set(
+    continuity.coverage.filter((item) => item.kind === "keyframe").map((item) => item.subjectId),
+  );
+  return subjects.every((subject) => keyframeSubjects.has(subject));
+}
+
+/**
  * 纯比较：冻结快照 vs 当前闭包 + 调用方给的请求身份。
  *
  * 配对分三步，顺序会改变结果，不要重排：
@@ -593,8 +627,14 @@ function computeComparison(input: CompareContinuitySnapshotInput): ContinuitySta
       required: true,
     });
   });
+  // 关键帧已承载的材料：冻结时没发它们是设计（`dischargedByKeyframe`），不是漏发，所以不算新增。
+  const carriedByKeyframe = new Set<number>();
   currentMaterials.forEach((material, index) => {
     if (currentUsed[index]) return;
+    if (isCarriedByKeyframe(snapshot, material)) {
+      carriedByKeyframe.add(index);
+      return;
+    }
     deltas.push({
       kind: "added",
       semanticRole: material.semanticRole,
@@ -631,7 +671,9 @@ function computeComparison(input: CompareContinuitySnapshotInput): ContinuitySta
   const addedMaterialIds = deltas.flatMap((delta) =>
     delta.kind === "added" && delta.currentMaterialId !== null ? [delta.currentMaterialId] : [],
   );
-  const unverifiableMaterialIds = currentMaterials
+  // 关键帧承载的材料没有进冻结请求，也不进当前侧的指纹与不可验证清单，两侧才可比。
+  const comparedCurrent = currentMaterials.filter((_, index) => !carriedByKeyframe.has(index));
+  const unverifiableMaterialIds = comparedCurrent
     .filter((material) => material.contentHash === null)
     .map((material) => material.materialId);
   // 判 stale 的四个条件：换了正文、少了材料、新增必填材料、请求身份变了。
@@ -643,7 +685,7 @@ function computeComparison(input: CompareContinuitySnapshotInput): ContinuitySta
     identityReasons.length > 0;
 
   const frozenHashes = orderedReferenceHashes(frozenSlots);
-  const currentHashes = orderedReferenceHashes(currentMaterials);
+  const currentHashes = orderedReferenceHashes(comparedCurrent);
   const identity = input.currentRequestIdentity;
   // 可选材料新增不出原因码（它不判 stale），其余差分、读不出哈希和身份变化都要报给用户。
   const reasons = [
@@ -717,6 +759,7 @@ function comparisonCacheKey(input: CompareContinuitySnapshotInput): string {
       material.order,
       material.required,
       material.source,
+      material.subjectIds ?? [],
     ]),
     target: input.target,
     identity: input.currentRequestIdentity ?? null,
@@ -1013,6 +1056,7 @@ function currentMaterialForFact(reference: ContinuityReferenceFact): ContinuityC
     order: reference.order,
     required: reference.required,
     source: sourceNodeForFact(reference),
+    subjectIds: reference.subjectIds,
   };
 }
 

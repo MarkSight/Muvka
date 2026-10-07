@@ -1,3 +1,4 @@
+import { visualContinuityText } from "@/components/production/visualContinuityPresentation";
 import { DICTIONARIES, type Locale } from "@/lib/i18n/dictionaries";
 import { describe, expect, it } from "vitest";
 import {
@@ -45,6 +46,16 @@ describe("diagnosticCodeText 统一诊断码白话", () => {
       expect(diagnosticCodeText(code, DICTIONARIES.zh), code).not.toBe(en);
       expect(diagnosticCodeText(code, DICTIONARIES.ja), code).not.toBe(en);
     }
+  });
+
+  it("码带 :后缀（如 :chunkId）时按码本身翻译，后缀不进文案", () => {
+    const t = DICTIONARIES.en;
+    const plain = knownDiagnosticCodeText("asset_extract_unknown_source_chunk", t);
+    expect(plain).not.toBeNull();
+    expect(knownDiagnosticCodeText("asset_extract_unknown_source_chunk:chunk_7", t)).toBe(plain);
+    expect(diagnosticReasonText("Error: asset_extract_unknown_source_chunk:chunk_7", t)).toBe(
+      plain,
+    );
   });
 
   it("未知码回退通用生成失败，不显示原码", () => {
@@ -140,5 +151,13 @@ describe("diagnosticCodeText 统一诊断码白话", () => {
     expect(
       diagnosticReasonText("[mystery_code] Something odd", DICTIONARIES.en, { locale: "en" }),
     ).toBe("[mystery_code] Something odd");
+  });
+});
+
+describe("连续性卡片的 regeneration_from 白话", () => {
+  it.each(LOCALES)("%s 下重新生成标签不是原始机器码", (locale) => {
+    const text = visualContinuityText(DICTIONARIES[locale], "regeneration");
+    expect(text).not.toBe("regeneration_from");
+    expect(text).not.toContain("_");
   });
 });

@@ -60,3 +60,26 @@ export async function requireSystemAdmin(): Promise<SystemAdminAuthorization> {
     (await cookies()).get(ADMIN_PREVIEW_COOKIE)?.value === "1",
   );
 }
+
+/**
+ * 判定 ComfyUI workflow 文件的管理权限（仅 `app/api/comfy-files/*` 使用）：服务器发行沿用
+ * `authorizeSystemAdmin`；本地 / 试用发行没有管理员概念，任意已登录用户都可管理。
+ *
+ * 这是用户裁决的窄放宽（D-110）：本地与服务器的 ComfyUI 能力重复，本地需要自行导入工作流。
+ * 不改 `authorizeSystemAdmin` 的语义，其它管理路由在本地发行依旧一律 403；预览 cookie 在本地发行无意义，忽略。
+ */
+export function authorizeComfyWorkflowManager(
+  user: typeof users.$inferSelect | null,
+  preview = false,
+): SystemAdminAuthorization {
+  if (isLocalEdition() && user) return { ok: true, user };
+  return authorizeSystemAdmin(user, preview);
+}
+
+/** 从当前会话取一次 workflow 文件管理授权；与 `requireSystemAdmin` 同样只能在请求上下文里调用。 */
+export async function requireComfyWorkflowManager(): Promise<SystemAdminAuthorization> {
+  return authorizeComfyWorkflowManager(
+    await currentUser(),
+    (await cookies()).get(ADMIN_PREVIEW_COOKIE)?.value === "1",
+  );
+}

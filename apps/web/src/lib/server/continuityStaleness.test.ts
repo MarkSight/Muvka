@@ -1026,4 +1026,154 @@ describe("continuity staleness read model", () => {
       currentContentHash: null,
     });
   });
+
+  describe("keyframe-discharged materials", () => {
+    /**
+     * 复现真实 EP2 视频轨：冻结时只发了分镜首帧，场景与角色图由关键帧承载（`dischargedByKeyframe`），
+     * 而当前闭包里仍按必填列着这两张资产图。角色资产的 `updatedAt` 在生成后动过（revision 变），所以
+     * 它的 material id 已经不等于当年登记的 id。
+     */
+    const FRAME_HASH = "frame-hash";
+    const SCENE_HASH = "scene-hash";
+    const CHAR_HASH = "char-hash";
+
+    function keyframeSnapshot(): GenerationSnapshot {
+      const snapshot: GenerationSnapshot = {
+        snapshotId: "snp_keyframe_track",
+        mode: "first",
+        planRef: { planId: "plan_keyframe", revision: 0 },
+        groupId: "trk_keyframe:shot:0",
+        profileRef: { profileId: "video:test:i2v", profileVersion: 1 },
+        adapter: "continuityStaleness.test@1",
+        workflowHash: "workflow:video:v1",
+        prompt: { stage: "creative_instruction", final: "旧提示词" },
+        parameters: {
+          targetDurationMs: 5000,
+          providerDurationSec: 5,
+          resolution: null,
+          aspectRatio: null,
+          seed: null,
+          generateAudio: false,
+          frameCount: null,
+        },
+        references: [
+          {
+            materialId: "mat_frame",
+            contentHash: FRAME_HASH,
+            semanticRole: "first_frame",
+            providerRole: "first_frame",
+            subjectIds: ["scene_a", "char_a"],
+            order: 2,
+          },
+        ],
+        continuity: {
+          source: "carrier_plan",
+          requiredSubjects: ["scene_a", "char_a"],
+          coverage: [
+            { subjectId: "scene_a", kind: "keyframe", keyframeId: "sb_1", materialId: "mat_frame" },
+            { subjectId: "char_a", kind: "keyframe", keyframeId: "sb_1", materialId: "mat_frame" },
+          ],
+          dischargedByKeyframe: ["mat_scene_old", "mat_char_old"],
+          keyframeCarrier: {
+            storyboardId: "sb_1",
+            role: "first_frame",
+            contentHash: FRAME_HASH,
+            subjectIds: ["scene_a", "char_a"],
+            materialId: "mat_frame",
+          },
+          optionalReductions: [],
+        },
+        canonicalHash: "",
+      };
+      snapshot.canonicalHash = computeSnapshotCanonicalHash(snapshot);
+      return snapshot;
+    }
+
+    function material(
+      overrides: Partial<ContinuityCurrentMaterial> & { subjectIds?: string[] },
+    ): ContinuityCurrentMaterial {
+      return {
+        materialId: "mat_x",
+        contentHash: "hash-x",
+        modality: "image",
+        semanticRole: "scene",
+        order: 0,
+        required: true,
+        source: null,
+        ...overrides,
+      } as ContinuityCurrentMaterial;
+    }
+
+    const closure = (frameHash = FRAME_HASH) => [
+      material({
+        materialId: "mat_scene_old",
+        contentHash: SCENE_HASH,
+        semanticRole: "scene",
+        subjectIds: ["scene_a"],
+        source: { kind: "asset", id: "scene_a" },
+      }),
+      // revision 变了：id 与冻结时登记的 `mat_char_old` 不同，正文哈希没变。
+      material({
+        materialId: "mat_char_new_revision",
+        contentHash: CHAR_HASH,
+        semanticRole: "identity",
+        order: 1,
+        subjectIds: ["char_a"],
+        source: { kind: "asset", id: "char_a" },
+      }),
+      material({
+        materialId: "mat_frame",
+        contentHash: frameHash,
+        semanticRole: "first_frame",
+        order: 2,
+        subjectIds: ["scene_a", "char_a"],
+        source: { kind: "storyboard", id: "sb_1" },
+      }),
+    ];
+
+    it("stays fresh when the closure only lists assets the keyframe already carried", () => {
+      const result = compareContinuitySnapshot({
+        snapshot: keyframeSnapshot(),
+        currentMaterials: closure(),
+        target: { kind: "video_track", id: "trk_keyframe" },
+      });
+
+      expect(result.status).toBe("fresh");
+      expect(result.reasons).toEqual([]);
+      expect(result.addedMaterialIds).toEqual([]);
+      expect(result.deltas).toEqual([]);
+    });
+
+    it("is stale when the carrying keyframe itself changed", () => {
+      const result = compareContinuitySnapshot({
+        snapshot: keyframeSnapshot(),
+        currentMaterials: closure("frame-hash-regenerated"),
+        target: { kind: "video_track", id: "trk_keyframe" },
+      });
+
+      expect(result.status).toBe("stale");
+      expect(result.reasons).toEqual(["material_changed"]);
+    });
+
+    it("is still stale when a required material for an uncarried subject appears", () => {
+      const result = compareContinuitySnapshot({
+        snapshot: keyframeSnapshot(),
+        currentMaterials: [
+          ...closure(),
+          material({
+            materialId: "mat_prop_new",
+            contentHash: "prop-hash",
+            semanticRole: "prop",
+            order: 3,
+            subjectIds: ["prop_a"],
+            source: { kind: "asset", id: "prop_a" },
+          }),
+        ],
+        target: { kind: "video_track", id: "trk_keyframe" },
+      });
+
+      expect(result.status).toBe("stale");
+      expect(result.reasons).toEqual(["material_added"]);
+    });
+  });
 });
