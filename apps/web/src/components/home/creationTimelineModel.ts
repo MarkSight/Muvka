@@ -230,6 +230,8 @@ export function timelineRequestView(
 ): TimelineRequestView {
   const seen = new Set<string>();
   const unique = outputs.filter((output) => {
+    // 删除墓碑保留在服务端供审计与 GC 使用，不是一个新的失败候选。
+    if (output.state === "deleted") return false;
     if (seen.has(output.id)) return false;
     seen.add(output.id);
     return true;

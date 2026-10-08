@@ -54,7 +54,7 @@
   align-items: center;
   gap: 4px;
   height: 56px;
-  padding: 0 8px;
+  padding: 0 24px;
   border-bottom: 1px solid rgb(var(--mal-border));
   background: rgb(var(--mal-panel));
 }
@@ -190,11 +190,101 @@
   display: none;
 }
 
+/* 首页的导航微调限定在 shell 内，避免改变项目工作台的共享侧栏。 */
+.creation-shell .rail-primary {
+  color: rgb(var(--mal-text-heading));
+  font-weight: 500;
+}
+
+.creation-shell .rail-search {
+  border-color: transparent;
+  border-radius: 9999px;
+  background: rgb(var(--mal-surface));
+  transition: border-color var(--motion-fast) ease;
+}
+
+.creation-shell .rail-search:focus-within {
+  border-color: rgb(var(--mal-accent));
+}
+
+.creation-shell .rail-session {
+  min-height: 36px;
+}
+
+.creation-shell .rail-session:hover,
+.creation-shell .rail-session:focus-within {
+  background: rgb(var(--mal-hover-on-panel));
+}
+
+.creation-shell .rail-session[data-active="true"] {
+  background: rgb(var(--mal-chip));
+}
+
+.creation-shell .rail-session[data-active="true"] .rail-session-title {
+  font-weight: 500;
+}
+
+.creation-shell .rail-secondary:hover,
+.creation-shell .rail-icon:hover {
+  background: rgb(var(--mal-hover-on-panel));
+}
+
+.creation-shell [data-testid="sidebar-brand"] {
+  padding: 20px 16px 16px;
+}
+
+.creation-shell [data-testid="sidebar-search"] {
+  padding-top: 8px;
+  padding-bottom: 12px;
+}
+
 .creation-center {
+  position: relative;
+  isolation: isolate;
   grid-row: 2;
   grid-column: 2;
   min-width: 0;
   overflow-y: auto;
+  background: rgb(var(--mal-surface));
+}
+
+/* 光层只属于创作舞台，媒体与状态条自身保持中性；固定在视口避免随历史滚动。 */
+.creation-center::before {
+  content: "";
+  position: fixed;
+  inset: 56px 0 0 248px;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(
+      ellipse at 0% 15%,
+      rgb(var(--color-art-primary) / 0.1),
+      transparent 48%
+    ), radial-gradient(ellipse at 100% 95%, rgb(var(--color-art-secondary) / 0.08), transparent 48%);
+  animation: creation-stage-light calc(var(--motion-breathe-cycle) * 6) ease-in-out infinite
+    alternate;
+}
+
+[data-theme="mal-light"] .creation-center {
+  background: rgb(var(--mal-panel));
+}
+
+[data-theme="mal-light"] .creation-center::before {
+  opacity: 0.5;
+}
+
+@keyframes creation-stage-light {
+  from {
+    transform: translateY(-2%);
+  }
+  to {
+    transform: translateY(2%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .creation-center::before {
+    animation: none;
+  }
 }
 
 .creation-center-inner {
@@ -325,6 +415,16 @@
   text-align: center;
 }
 
+.creation-hero-eyebrow {
+  align-self: center;
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-12);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  line-height: 2;
+  text-transform: uppercase;
+}
+
 .creation-space-title {
   font-family: var(--font-display); /* 空间页标题：D-043 展示字族，仅换字族 */
 }
@@ -348,10 +448,18 @@
   padding: 18px 20px 14px;
   border: 1px solid rgb(var(--mal-border));
   border-radius: 24px;
-  background: rgb(var(--mal-panel) / 0.6);
+  background: rgb(var(--mal-panel) / 0.94);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
-  box-shadow: 0 18px 48px rgb(0 0 0 / 0.32);
+  box-shadow: inset 0 1px 0 rgb(var(--mal-panel) / 0.8), 0 4px 12px rgb(0 0 0 / 0.04), 0 24px 64px
+    rgb(0 0 0 / 0.08);
+  transition: border-color var(--motion-fast) ease;
+}
+
+/* 输入和参数共用容器反馈；不改变卡框尺寸，附件和文本区的冻结槽位仍然有效。 */
+.creation-empty-composer-card:focus-within,
+.creation-composer-dock-card:focus-within {
+  border-color: rgb(var(--mal-border-strong));
 }
 
 .creation-workspace-timeline {
@@ -385,6 +493,10 @@
   gap: 8px;
   padding: 24px 0 4px;
   background: linear-gradient(to top, rgb(var(--mal-surface)) 62%, rgb(var(--mal-surface) / 0));
+}
+
+[data-theme="mal-light"] .creation-composer-dock {
+  background: linear-gradient(to top, rgb(var(--mal-panel)) 62%, rgb(var(--mal-panel) / 0));
 }
 
 /* --- 生成 composer（T-E06-F03-033；20260912 单行 chips） ------------------ */
@@ -1005,7 +1117,7 @@
   border: 0;
   border-radius: 12px;
   background: transparent;
-  color: rgb(var(--mal-text-heading));
+  color: rgb(var(--mal-text-primary));
   font-size: var(--text-16);
   line-height: 1.5;
   outline: none;
@@ -1018,7 +1130,7 @@
 }
 
 .generation-composer-prompt-input:focus {
-  background: rgb(var(--mal-chip) / 0.35);
+  background: transparent;
 }
 
 .creation-composer-frame {
@@ -1048,9 +1160,9 @@
   align-items: center;
   gap: 6px;
   min-height: 44px;
-  padding: 0 8px;
+  padding: 0 6px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 9999px;
   background: transparent;
   color: rgb(var(--mal-text-primary));
   font-size: var(--text-13);
@@ -1060,17 +1172,17 @@
 }
 
 .generation-composer-trigger:hover {
-  background: rgb(var(--mal-chip) / 0.55);
+  background: rgb(var(--mal-hover-on-panel));
   color: rgb(var(--mal-text-heading));
 }
 
 .generation-composer-trigger:focus-visible {
-  border-color: rgb(var(--color-accent));
-  outline: none;
+  outline: 2px solid var(--mal-focus-ring);
+  outline-offset: 2px;
 }
 
 .generation-composer-trigger[aria-expanded="true"] {
-  background: rgb(var(--mal-chip) / 0.7);
+  background: rgb(var(--mal-chip));
   color: rgb(var(--mal-text-heading));
 }
 
@@ -1381,6 +1493,9 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  border-top: 1px solid rgb(var(--mal-border));
+  border-radius: 12px;
+  background: rgb(var(--mal-surface) / 0.6);
 }
 
 .generation-composer-chips {
@@ -1388,8 +1503,11 @@
   flex: 1 1 auto;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
+  /* 滚动区保留外偏焦点环；负外边距抵消 gutter，不抬高固定工具条。 */
+  padding: 4px;
+  margin: -4px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -1418,9 +1536,9 @@
   justify-content: space-between;
   gap: 7px;
   min-height: 44px;
-  padding: 0 8px;
+  padding: 0 6px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 9999px;
   background: transparent;
   color: rgb(var(--mal-text-primary));
   font-size: var(--text-13);
@@ -1435,13 +1553,13 @@
 
 .generation-composer-chip select:hover,
 .generation-composer-chip input:hover {
-  background-color: rgb(var(--mal-chip) / 0.55);
+  background-color: rgb(var(--mal-hover-on-panel));
 }
 
 .generation-composer-chip select:focus-visible,
 .generation-composer-chip input:focus {
-  border-color: rgb(var(--color-accent));
-  outline: none;
+  outline: 2px solid var(--mal-focus-ring);
+  outline-offset: 2px;
 }
 
 .generation-composer-chip-select {
@@ -1485,9 +1603,9 @@
   align-items: center;
   gap: 6px;
   min-height: 44px;
-  padding: 0 8px;
+  padding: 0 6px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 9999px;
   background: transparent;
   color: rgb(var(--mal-text-secondary));
   font-size: var(--text-13);
@@ -1503,12 +1621,12 @@
 }
 
 .generation-composer-advanced summary.generation-composer-chip:hover {
-  background: rgb(var(--mal-chip) / 0.55);
+  background: rgb(var(--mal-hover-on-panel));
   color: rgb(var(--mal-text-heading));
 }
 
 .generation-composer-advanced[open] summary.generation-composer-chip {
-  background: rgb(var(--mal-chip) / 0.7);
+  background: rgb(var(--mal-chip));
   color: rgb(var(--mal-text-heading));
 }
 
@@ -1591,14 +1709,14 @@
   border-radius: 999px;
   background: rgb(var(--color-accent));
   color: rgb(var(--color-accent-foreground));
-  box-shadow: 0 8px 24px rgb(var(--color-accent) / 0.35);
+  box-shadow: 0 8px 24px rgb(var(--color-accent) / 0.18);
   transition: background-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease,
     transform var(--motion-instant) ease;
 }
 
 .generation-composer-submit:hover {
   background: rgb(var(--color-accent) / 0.88);
-  box-shadow: 0 10px 28px rgb(var(--color-accent) / 0.45);
+  box-shadow: 0 10px 28px rgb(var(--color-accent) / 0.24);
   transform: translateY(-1px);
 }
 
@@ -1939,18 +2057,18 @@
 .creation-timeline-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: 24px;
 }
 
 .creation-timeline-request {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
   min-width: 0;
-  padding: 12px;
-  border: 1px solid rgb(var(--mal-border));
+  padding: 16px 0;
+  border: 1px solid transparent;
   border-radius: 12px;
-  background: rgb(var(--mal-panel));
+  background: transparent;
 }
 
 .creation-timeline-request-head {
@@ -2006,6 +2124,9 @@
   margin: 0;
   color: rgb(var(--mal-text-primary));
   font-size: var(--text-14);
+  font-weight: 500;
+  max-width: 72ch;
+  line-height: 1.65;
 }
 
 .creation-timeline-lineage {
@@ -2027,8 +2148,8 @@
 }
 
 .creation-timeline-candidates {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   align-items: start;
   gap: 12px;
   margin: 0;
@@ -2041,8 +2162,154 @@
 .creation-candidate-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
+  width: 176px;
+}
+
+/* 终态没有可看的画面，用内容宽度的横向状态条，避免伪装成空缩略图。 */
+.creation-candidate-card[data-candidate-terminal] {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+  width: auto;
+  max-width: 560px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: rgb(var(--mal-hover-on-panel) / 0.5);
+}
+
+.creation-candidate-terminal {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.creation-candidate-status-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  background: var(--mal-status-danger-soft);
+  color: rgb(var(--mal-status-danger-fg));
+}
+
+[data-candidate-terminal="cancelled"] .creation-candidate-status-icon {
+  background: rgb(var(--mal-chip));
+  color: rgb(var(--mal-text-tertiary));
+}
+
+.creation-candidate-status-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.creation-candidate-error {
+  color: rgb(var(--mal-text-primary));
+  font-size: var(--text-13);
+  line-height: 1.5;
+}
+
+.creation-candidate-error-details {
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-11);
+  line-height: 1.5;
+}
+
+.creation-candidate-error-details summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.creation-candidate-error-details summary:hover {
+  color: rgb(var(--mal-text-primary));
+}
+
+.creation-candidate-error-details code {
+  display: block;
+  margin-top: 8px;
+  color: rgb(var(--mal-text-secondary));
+  font-size: var(--text-12);
+}
+
+/* 图标 28px，透明热区上下左右扩至 44px；不挤大缩略图或状态条。 */
+.creation-candidate-delete {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-end;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  color: rgb(var(--mal-text-tertiary));
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+
+.creation-candidate-delete::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+/* 媒体控制使用固定叠加色；8px 内缩让 44px 热区完整落在画框内，不占下一行。 */
+.creation-candidate-frame > .creation-candidate-delete {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  background: var(--mal-media-scrim);
+  color: rgb(var(--mal-media-overlay-fg));
+}
+
+.creation-candidate-frame > .creation-candidate-delete:hover:not(:disabled) {
+  background: var(--mal-media-scrim-strong);
+  color: rgb(var(--mal-media-overlay-fg));
+}
+
+.creation-candidate-audio .creation-candidate-delete {
+  align-self: center;
+}
+
+.creation-candidate-delete:hover:not(:disabled) {
+  color: rgb(var(--mal-status-danger-fg));
+  background: var(--mal-status-danger-soft);
+}
+
+.creation-candidate-delete:disabled {
+  opacity: 0.4;
+}
+
+.creation-candidate-delete[aria-busy="true"] {
+  opacity: 1;
+}
+
+.creation-candidate-delete-progress {
+  animation: generation-feedback-spin var(--motion-spinner-cycle) linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .creation-candidate-delete-progress {
+    animation: none;
+  }
+}
+
+[data-candidate-terminal] .creation-candidate-delete {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+/* 音频没有缩略画框，原生播放器和动作仍占整行；图片/视频只在行尾留白。 */
+.creation-candidate-card:has([data-candidate-kind="audio"]) {
+  width: 100%;
 }
 
 .creation-candidate-state {
@@ -2259,13 +2526,14 @@
   min-height: 44px;
   padding: 0 10px;
   border: 1px solid rgb(var(--mal-border));
-  border-radius: 8px;
-  color: rgb(var(--mal-text-primary));
+  border-radius: 9999px;
+  color: rgb(var(--mal-text-secondary));
   font-size: var(--text-12);
 }
 
 .creation-candidate-action:hover:not(:disabled) {
-  border-color: rgb(var(--color-accent));
+  border-color: rgb(var(--mal-border-strong));
+  background: rgb(var(--mal-hover-on-panel));
   color: rgb(var(--mal-text-heading));
 }
 

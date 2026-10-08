@@ -29,7 +29,7 @@ const SCREENSHOT_DIR = join(process.cwd(), "test-results/homeCreation/screenshot
 const AXE_SOURCE = readFileSync(join(process.cwd(), "node_modules/axe-core/axe.min.js"), "utf8");
 mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
-const ACCOUNT = { name: "Mark", password: "Mark123" } as const;
+const ACCOUNT = { name: "Mark", password: "HomeUiTest123" } as const;
 /** 第二个账号：长姓名 + 普通 user 角色（D-014 长文本 / D-002 身份分支）。 */
 const LONG_NAME = "亚历山大·冯·霍恩海姆与超长账号名-ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789";
 const LONG_NAME_PASSWORD = "LongName123";
@@ -254,7 +254,9 @@ async function assertFixedCanvasScrollable(page: Page, label: string): Promise<v
         shell: rect(".creation-shell"),
         rail: rect(".creation-rail"),
         center: rect(".creation-center"),
-        card: rect(".creation-empty-composer-card"),
+        card: rect(".creation-empty-composer-card, .creation-composer-dock-card"),
+        workspaceView:
+          document.querySelector<HTMLElement>(".creation-workspace")?.dataset.workspaceView,
       };
     }),
   );
@@ -265,8 +267,11 @@ async function assertFixedCanvasScrollable(page: Page, label: string): Promise<v
   expect(measured.shell?.width, `${label}: canvas width`).toBe(1440);
   expect(measured.rail?.width, `${label}: rail width`).toBe(248);
   expect(measured.center?.x, `${label}: center start`).toBe(248);
-  expect(measured.card?.x, `${label}: composer canvas x`).toBeCloseTo(340, 0);
-  expect(measured.card?.width, `${label}: composer width`).toBeCloseTo(1008, 0);
+  // 两种已有工作区模板分别受 1040/920px 上限和两侧 16px 内边距约束。
+  const expectedCard =
+    measured.workspaceView === "timeline" ? { x: 400, width: 888 } : { x: 340, width: 1008 };
+  expect(measured.card?.x, `${label}: composer canvas x`).toBeCloseTo(expectedCard.x, 0);
+  expect(measured.card?.width, `${label}: composer width`).toBeCloseTo(expectedCard.width, 0);
   expect(measured.documentScrollWidth, `${label}: document width`).toBeGreaterThanOrEqual(1440);
   if (measured.documentClientWidth < 1440) {
     expect(measured.documentScrollWidth, `${label}: horizontal scroll range`).toBeGreaterThan(
@@ -425,8 +430,7 @@ async function assertDesktopChrome(page: Page, tier: Tier): Promise<void> {
     .evaluate((el: HTMLElement) => el.innerText.trim());
   expect(statusText.length).toBeGreaterThan(0);
 
-  // D-003: 右上清空——顶栏只承载资产检查器开关（20260925 重设计后唯一保留的
-  // 顶栏动作，下方"素材入口"用例依赖它），设置/账户/状态按钮仍只在左栏。
+  // 顶栏承载工作区/空间两 tab 与资产检查器开关；设置/账户/状态入口仍只在左栏。
   const topbar = page.locator(".creation-topbar");
   await expect(
     topbar.getByRole("button", { name: /settings|account|设置|账户|設定|アカウント/i }),
@@ -435,10 +439,9 @@ async function assertDesktopChrome(page: Page, tier: Tier): Promise<void> {
     topbar.getByRole("button", { name: /open assets|打开资产|アセットを開く/i }),
   ).toHaveCount(1);
   await expect(topbar.getByRole("button")).toHaveCount(1);
-  const topbarText = await withHmrRetry(page, "topbar text", () =>
-    topbar.evaluate((el: HTMLElement) => el.innerText.trim()),
-  );
-  expect(topbarText).toBe("");
+  await expect(topbar.getByRole("tab")).toHaveCount(2);
+  await expect(topbar.getByRole("tab", { name: "Create", exact: true })).toBeVisible();
+  await expect(topbar.getByRole("tab", { name: "My space", exact: true })).toBeVisible();
 
   // 固定桌面画布在所有视口下都不显示历史抽屉开关。
   await expect(
@@ -487,7 +490,7 @@ async function screenshot(page: Page, file: string): Promise<void> {
  * 以 capability_conflict 拒绝，所以运行中的请求只能由 fixture 造出——直接向本次
  * 运行独占的 Data Root 写入一行 queued request，再由真实页面渲染 timeline。
  */
-function seedActiveGeneration(threadTitle: string, state: "queued" | "running"): void {
+function seedActiveGeneration(threadTitle: string, state: "queued" | "running"): string {
   const dataDir = process.env.MARKARTLAND_DATA_DIR;
   if (!dataDir) throw new Error("MARKARTLAND_DATA_DIR is not set for the test process");
   const db = new Database(join(dataDir, "markartland.sqlite"));
@@ -509,14 +512,20 @@ function seedActiveGeneration(threadTitle: string, state: "queued" | "running"):
       .get(threadTitle) as { id: string; scope_id: string } | undefined;
     if (!thread) throw new Error(`creation thread not found for fixture: ${threadTitle}`);
     const now = Date.now();
+    // 侧栏只列已提交会话；请求 fixture 必须同步补齐提交时间，才能经真实会话入口打开。
+    db.prepare("UPDATE creation_threads SET last_submitted_at = ? WHERE id = ?").run(
+      now,
+      thread.id,
+    );
     const suffix = `${now}_${Math.floor(Math.random() * 1_000_000)}`;
+    const requestId = `req_e2e_${suffix}`;
     db.prepare(
       `INSERT INTO generation_requests
          (id, scope_id, thread_id, client_request_id, modality, operation, state, prompt_text,
           recipe, recipe_hash, capability_snapshot, resolver_trace, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
-      `req_e2e_${suffix}`,
+      requestId,
       thread.scope_id,
       thread.id,
       `cli_e2e_${suffix}`,
@@ -531,6 +540,7 @@ function seedActiveGeneration(threadTitle: string, state: "queued" | "running"):
       now,
       now,
     );
+    return requestId;
   } finally {
     db.close();
   }
@@ -538,10 +548,297 @@ function seedActiveGeneration(threadTitle: string, state: "queued" | "running"):
 
 test.describe.configure({ mode: "default" });
 
+/** UI 改版验收复用真实壳层；媒体查询只在读取边界造样本，不调用模型或改用户数据。 */
+test("D-UI: 主界面双主题层次、键盘焦点与既有操作", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await login(page);
+  const threadTitle = "Visual workspace acceptance";
+  const created = await pageJson<{ thread: { id: string } }>(page, "/api/creation/threads", {
+    data: { scope: { kind: "private" }, title: threadTitle },
+  });
+  expect(created.status).toBe(200);
+  const threadId = created.body.thread.id;
+  seedActiveGeneration(threadTitle, "queued");
+  await page.route(`**/api/creation/threads/${threadId}?*`, async (route) => {
+    await route.fulfill({
+      json: {
+        thread: { id: threadId },
+        requests: {
+          nextCursor: null,
+          items: [
+            {
+              id: "visual-request",
+              state: "succeeded",
+              createdAt: 3,
+              modality: "image",
+              promptText: "A quiet mountain lake at dusk, soft light and cinematic framing.",
+              aspect: "16:9",
+              outputs: [0, 1].map((ordinal) => ({
+                id: `visual-output-${ordinal}`,
+                requestId: "visual-request",
+                ordinal,
+                state: "ready",
+                mediaVersionId: `visual-media-${ordinal}`,
+                mediaKind: "image",
+                width: 640,
+                height: 360,
+              })),
+            },
+            {
+              id: "visual-cancelled",
+              state: "cancelled",
+              createdAt: 2,
+              modality: "video",
+              promptText: "Slow camera movement across the lake.",
+              outputs: [
+                { id: "visual-failed", ordinal: 0, state: "failed", errorReason: "cancelled" },
+              ],
+            },
+            {
+              id: "visual-error",
+              state: "failed",
+              createdAt: 1,
+              modality: "video",
+              promptText: "A tracking shot with soft reflections on the water.",
+              outputs: [
+                {
+                  id: "visual-error-output",
+                  ordinal: 0,
+                  state: "failed",
+                  errorReason: "fetch failed",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+  });
+  await page.route("**/api/media-versions/visual-media-*", async (route) => {
+    await route.fulfill({ contentType: "image/png", body: solidPng(640, 360, [94, 130, 142]) });
+  });
+
+  for (const theme of THEME_ORDER) {
+    await setTheme(page, theme);
+    await page.reload();
+    await page.locator(`button[title="${threadTitle}"]`).click();
+    await expect(page.locator('.creation-workspace[data-workspace-view="timeline"]')).toBeVisible();
+    await page.getByRole("button", { name: /new session|新建会话/i }).click();
+    await expect(page.locator(".creation-empty-composer-card")).toBeVisible();
+    await screenshot(page, `ui-polish-${theme}-empty.png`);
+
+    const trigger = page.locator('.generation-composer-trigger[data-chip="modality"]');
+    await expect(trigger).toBeVisible();
+    const before = await trigger.boundingBox();
+    await page.keyboard.press("Tab");
+    await trigger.focus();
+    await expect.soft(trigger).toHaveCSS("outline-style", "solid");
+    await expect.soft(trigger).toHaveCSS("outline-width", "2px");
+    const focusBounds = await trigger.boundingBox();
+    const stripBounds = await page.locator(".generation-composer-chips").boundingBox();
+    expect(focusBounds).not.toBeNull();
+    expect(stripBounds).not.toBeNull();
+    expect(focusBounds!.y - stripBounds!.y).toBeGreaterThanOrEqual(4);
+    expect(
+      stripBounds!.y + stripBounds!.height - focusBounds!.y - focusBounds!.height,
+    ).toBeGreaterThanOrEqual(4);
+    await trigger.hover();
+    await expect(trigger).toHaveCSS(
+      "background-color",
+      theme === "dark" ? "rgb(42, 42, 42)" : "rgb(244, 244, 241)",
+    );
+    expect(await trigger.boundingBox()).toEqual(before);
+    await trigger.click();
+    await expect(page.locator('[data-composer-menu="modality"]')).toBeVisible();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+
+    await page.locator(`button[title="${threadTitle}"]`).click();
+    const requests = page.locator(".creation-timeline-request");
+    await expect(requests).toHaveCount(3);
+    await expect.soft(requests.first()).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect.soft(requests.first()).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+    await expect
+      .soft(page.locator(".generation-composer-spec"))
+      .toHaveCSS("border-top-width", "1px");
+    await expect
+      .soft(page.locator('.rail-session[data-active="true"]'))
+      .toHaveCSS("background-color", theme === "dark" ? "rgb(44, 44, 44)" : "rgb(229, 229, 229)");
+    for (const frame of await page.locator('[data-candidate-kind="image"]').all()) {
+      expect((await frame.boundingBox())?.width).toBeLessThanOrEqual(176);
+    }
+    const deleteButtons = page.locator('[data-candidate-delete="open"]');
+    await expect(deleteButtons).toHaveCount(4);
+    await expect(deleteButtons.first()).toHaveText("");
+    await expect(deleteButtons.first()).toHaveCSS("width", "28px");
+    await expect(deleteButtons.first()).toHaveCSS("height", "28px");
+    for (const card of await page
+      .locator('.creation-candidate-card[data-candidate-state="ready"]')
+      .all()) {
+      const frame = (await card.locator(".creation-candidate-frame").boundingBox())!;
+      const button = (await card.locator('[data-candidate-delete="open"]').boundingBox())!;
+      const cardBounds = (await card.boundingBox())!;
+      expect(button.x).toBeGreaterThanOrEqual(frame.x);
+      expect(button.y).toBeGreaterThanOrEqual(frame.y);
+      expect(button.x + button.width).toBeLessThanOrEqual(frame.x + frame.width);
+      expect(button.y + button.height).toBeLessThanOrEqual(frame.y + frame.height);
+      expect(cardBounds.height).toBe(frame.height);
+    }
+    const cancelled = page.locator('[data-candidate-terminal="cancelled"]');
+    await expect(cancelled.locator(".creation-candidate-frame")).toHaveCount(0);
+    expect((await cancelled.boundingBox())!.height).toBeLessThanOrEqual(80);
+    await expect(page.locator(".creation-center")).toHaveCSS(
+      "background-color",
+      theme === "light" ? "rgb(255, 255, 255)" : "rgb(20, 20, 20)",
+    );
+    await screenshot(page, `ui-polish-${theme}-timeline.png`);
+    await assertNoSeriousAxeViolations(page);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(
+      await page
+        .locator(".creation-center")
+        .evaluate((el) => getComputedStyle(el, "::before").animationName),
+    ).toBe("none");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+  }
+});
+
+// 事故：docs/fixlog/2026-10-08-删除候选残留.md。DELETE 与时间线读取都走真实接口。
+test("regression: 确认删除候选后仍残留，刷新又出现（2026-10-08）", async ({ page }) => {
+  await login(page);
+  const title = "Candidate deletion acceptance";
+  const created = await pageJson<{ thread: { id: string } }>(page, "/api/creation/threads", {
+    data: { scope: { kind: "private" }, title },
+  });
+  const threadId = created.body.thread.id;
+  const requestId = seedActiveGeneration(title, "queued");
+  const db = new Database(join(process.env.MARKARTLAND_DATA_DIR!, "markartland.sqlite"));
+  const versionId = `${requestId}-media`;
+  const readyId = `${requestId}-ready`;
+  const failedId = `${requestId}-failed`;
+  try {
+    const owner = db
+      .prepare(
+        "SELECT owner_user_id FROM creation_scopes WHERE id = (SELECT scope_id FROM creation_threads WHERE id = ?)",
+      )
+      .get(threadId) as { owner_user_id: string };
+    const now = Date.now();
+    db.prepare("UPDATE generation_requests SET state = 'partially_succeeded' WHERE id = ?").run(
+      requestId,
+    );
+    db.prepare(
+      "INSERT INTO generation_attempts (id, request_id, ordinal, state, provider_id, profile_id, profile_version, wire_summary, created_at, completed_at, updated_at) VALUES (?, ?, 0, 'succeeded', 'fixture', 'fixture', 1, '{}', ?, ?, ?)",
+    ).run(`${requestId}-attempt`, requestId, now, now, now);
+    db.prepare(
+      "INSERT INTO media_asset_versions (id, owner_user_id, data_ref, sha256, byte_length, media_kind, media_type, width, height, created_at) VALUES (?, ?, 'images/fixture.png', ?, 1, 'image', 'image/png', 640, 360, ?)",
+    ).run(versionId, owner.owner_user_id, versionId, now);
+    const insert = db.prepare(
+      "INSERT INTO generation_request_outputs (id, request_id, attempt_id, ordinal, state, media_version_id, media_kind, error_reason, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'image', ?, ?, ?)",
+    );
+    insert.run(readyId, requestId, `${requestId}-attempt`, 0, "ready", versionId, null, now, now);
+    insert.run(
+      failedId,
+      requestId,
+      `${requestId}-attempt`,
+      1,
+      "failed",
+      null,
+      "Generation cancelled",
+      now,
+      now,
+    );
+    insert.run(
+      `${requestId}-old-deleted`,
+      requestId,
+      `${requestId}-attempt`,
+      2,
+      "deleted",
+      null,
+      "Generation cancelled",
+      now,
+      now,
+    );
+  } finally {
+    db.close();
+  }
+  await page.route(`**/api/media-versions/${versionId}`, (route) =>
+    route.fulfill({
+      contentType: "image/png",
+      body: solidPng(640, 360, [94, 130, 142]),
+    }),
+  );
+  await page.reload();
+  await page.locator(`button[title="${title}"]`).click();
+  const ready = page.locator(`[data-candidate-id="${readyId}"]`);
+  const failed = page.locator(`[data-candidate-id="${failedId}"]`);
+  await expect(page.locator("[data-candidate-id]")).toHaveCount(2);
+  await ready.getByRole("button", { name: "Delete candidate" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Cancel", exact: true })
+    .last()
+    .click();
+  await expect(ready).toBeVisible();
+
+  await ready.getByRole("button", { name: "Delete candidate" }).click();
+  const response = page.waitForResponse(
+    (res) => res.url().endsWith(`/outputs/${readyId}`) && res.request().method() === "DELETE",
+  );
+  await page.getByRole("dialog").getByRole("button", { name: "Delete candidate" }).click();
+  expect((await response).status()).toBe(200);
+  await expect(ready).toHaveCount(0);
+  await expect(failed).toBeVisible();
+  await page.reload();
+  await expect(ready).toHaveCount(0);
+  await expect(failed).toBeVisible();
+
+  const rejectDelete = `**/api/generations/outputs/${failedId}`;
+  await page.route(rejectDelete, (route) =>
+    route.fulfill({ status: 409, json: { error: "not_deletable" } }),
+  );
+  await failed.getByRole("button", { name: "Delete candidate" }).click();
+  const rejected = page.waitForResponse(
+    (res) => res.url().endsWith(`/outputs/${failedId}`) && res.request().method() === "DELETE",
+  );
+  await page.getByRole("dialog").getByRole("button", { name: "Delete candidate" }).click();
+  expect((await rejected).status()).toBe(409);
+  await expect(failed).toBeVisible();
+  await page.unroute(rejectDelete);
+  await failed.getByRole("button", { name: "Delete candidate" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete candidate" }).click();
+  await expect(failed).toHaveCount(0);
+  await expect(page.locator(`[data-request-id="${requestId}"]`)).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator("[data-candidate-id]")).toHaveCount(0);
+  for (const theme of THEME_ORDER) {
+    await setTheme(page, theme);
+    await page.reload();
+    await expect(page.locator(".creation-composer-dock-card")).toBeVisible();
+    await expect(page.locator(`[data-request-id="${requestId}"]`)).toHaveCount(0);
+    await expect(page.locator("[data-timeline-empty]")).toHaveCount(0);
+    await page.getByRole("button", { name: /new session|新建会话/i }).click();
+    await page.locator(`button[title="${title}"]`).click();
+    await expect(page.locator(".creation-composer-dock-card")).toBeVisible();
+    await expect(page.locator(`[data-request-id="${requestId}"]`)).toHaveCount(0);
+    await screenshot(page, `ui-empty-result-${theme}.png`);
+  }
+  const stored = new Database(join(process.env.MARKARTLAND_DATA_DIR!, "markartland.sqlite"));
+  try {
+    expect(
+      stored
+        .prepare("SELECT state FROM generation_request_outputs WHERE request_id = ?")
+        .all(requestId),
+    ).toEqual([{ state: "deleted" }, { state: "deleted" }, { state: "deleted" }]);
+  } finally {
+    stored.close();
+  }
+});
+
 test.beforeAll(async ({ request }) => {
   // `next dev` 首次请求某个路由时才编译（实测 /api/auth/login 冷启动 22.1s）。
   // 先把本套用例会用到的路由各预热一次，后面每个用例的等待才是在量产品而不是量编译器。
-  // 这次登录 POST 同时会在本次全新的 Data Root 里建出 Mark 管理员账号。
+  // 配置在独占临时 Data Root 显式引导 Mark 管理员，这里预热登录接口。
   const warmRoutes = [
     "/login",
     "/",

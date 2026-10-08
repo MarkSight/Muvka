@@ -18,7 +18,11 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function setup(overrides: Partial<TimelineOutputRow> = {}, wired = true) {
+function setup(
+  overrides: Partial<TimelineOutputRow> = {},
+  wired = true,
+  deletingOutputId?: string,
+) {
   const request = timelineRequestView(
     {
       id: "req_surface",
@@ -47,6 +51,7 @@ function setup(overrides: Partial<TimelineOutputRow> = {}, wired = true) {
         request={request}
         output={output}
         onDelete={wired ? onDelete : undefined}
+        deletingOutputId={deletingOutputId}
       />
     </I18nProvider>,
   );
@@ -54,6 +59,56 @@ function setup(overrides: Partial<TimelineOutputRow> = {}, wired = true) {
 }
 
 describe("生成结果卡面删除入口", () => {
+  it.each(["image", "video"])("%s 删除入口属于媒体画框", (mediaKind) => {
+    setup({ mediaKind });
+    const button = screen.getByRole("button", { name: "Delete candidate" });
+    expect(button.closest(".creation-candidate-frame")).not.toBeNull();
+  });
+
+  it("音频删除属于播放器行，失败删除仍属于状态条", () => {
+    const { unmount } = setup({ mediaKind: "audio" });
+    expect(
+      screen.getByRole("button", { name: "Delete candidate" }).closest(".creation-candidate-audio"),
+    ).not.toBeNull();
+    unmount();
+    setup({ state: "failed", mediaVersionId: null, errorReason: "Generation cancelled" });
+    expect(
+      screen.getByRole("button", { name: "Delete candidate" }).closest("[data-candidate-terminal]"),
+    ).not.toBeNull();
+  });
+
+  it("删除等待时显示忙碌并阻止重复确认", () => {
+    const { onDelete } = setup({}, true, "out_surface");
+    const button = screen.getByRole("button", { name: "Delete candidate" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(button);
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
+  it("删除入口只显示图标，同时保留名称和 tooltip", () => {
+    setup();
+    const button = screen.getByRole("button", { name: "Delete candidate" });
+    expect(button.textContent).toBe("");
+    expect(button).toHaveAttribute("title", "Delete candidate");
+  });
+
+  it.each(["Generation cancelled", "CUDA out of memory"])(
+    "终态 %s 使用状态条且技术原因仍可展开",
+    (errorReason) => {
+      const { container } = setup({ state: "failed", mediaVersionId: null, errorReason });
+      const terminal = container.querySelector("[data-candidate-terminal]");
+      expect(terminal).not.toBeNull();
+      expect(terminal).toHaveAttribute(
+        "data-candidate-terminal",
+        errorReason.includes("cancelled") ? "cancelled" : "failed",
+      );
+      expect(container.querySelector(".creation-candidate-frame")).toBeNull();
+      expect(container.querySelector("details code")).toHaveTextContent(errorReason);
+      expect(screen.getByRole("button", { name: "Delete candidate" })).toBeEnabled();
+    },
+  );
+
   it.each(["image", "video", "audio"] as const)("%s 卡面直接确认删除目标候选", (mediaKind) => {
     const { onDelete, output, request } = setup({ mediaKind });
     fireEvent.click(screen.getByRole("button", { name: "Delete candidate" }));

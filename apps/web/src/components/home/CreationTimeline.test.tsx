@@ -38,6 +38,47 @@ function timelineProps(overrides: Partial<CreationTimelineProps> = {}): Creation
 }
 
 describe("CreationTimeline requests (D-006/D-025)", () => {
+  // 用户裁决与复盘：docs/fixlog/2026-10-08-删除候选残留.md。
+  it("regression: 删空候选后孤立提示词仍占结果区（2026-10-08）", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        requests={[request({ outputs: [output("removed", { state: "deleted" })] })]}
+      />,
+    );
+    expect(html).toBe("");
+  });
+
+  it("还剩一个候选时保留提示词与该候选", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline
+        requests={[
+          request({
+            outputs: [output("removed", { state: "deleted" }), output("kept", { ordinal: 1 })],
+          }),
+        ]}
+      />,
+    );
+    expect(html).toContain("a lighthouse in the storm");
+    expect(html).toContain('data-candidate-id="kept"');
+    expect(html).not.toContain('data-candidate-id="removed"');
+  });
+
+  it.each(["accepted", "queued", "running"])("%s 尚未收到候选时保留进行中的请求", (state) => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline requests={[request({ state, outputs: [] })]} />,
+    );
+    expect(html).toContain('data-request-id="req_1"');
+  });
+
+  it("本页删空但还有旧页时只保留加载入口", () => {
+    const html = renderToStaticMarkup(
+      <CreationTimeline requests={[request({ outputs: [] })]} hasMore />,
+    );
+    expect(html).not.toContain('data-request-id="req_1"');
+    expect(html).not.toContain('data-timeline-empty="true"');
+    expect(html).toContain("Load earlier requests");
+  });
+
   it("renders only the frozen prompt on the request card surface (2026-10-03)", () => {
     const html = renderToStaticMarkup(
       <CreationTimeline {...timelineProps({ requests: [request()] })} />,

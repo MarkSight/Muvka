@@ -182,7 +182,7 @@ describe("creationHome.css fixed desktop canvas contract", () => {
   it("keeps the 920px center cap, 56px top bar, fixed gutters and a11y rules", () => {
     expect(cssSource).toContain("max-width: 920px");
     expect(cssSource).toContain("grid-template-rows: 56px minmax(0, 1fr)");
-    expect(cssSource).not.toContain("padding: 16px");
+    expect(cssSource).toMatch(/\.creation-workspace\s*{[^}]*padding: 24px 16px;/s);
     expect(cssSource).toContain("prefers-reduced-motion");
     // D-010：键盘焦点可见，描边取主题 accent token。
     expect(cssSource).toContain(":focus-visible");
@@ -201,7 +201,9 @@ describe("creationHome.css fixed desktop canvas contract", () => {
     // Tier-1 slot `--mal-panel`，同值）。
     expect(cssSource).toMatch(/backdrop-filter: blur\(24px\)/);
     expect(cssSource).toContain("border-radius: 24px");
-    expect(cssSource).toContain("rgb(var(--mal-panel) / 0.6)");
+    expect(cssSource).toMatch(
+      /\.creation-composer-dock-card\s*{[^}]*background: rgb\(var\(--mal-panel\) \/ 0\.94\);/s,
+    );
     // 2026-09-24：首页 shell 下不留紫色，accent 家族已重映射。
     expect(cssSource).toMatch(
       /\.creation-shell\s*{[^}]*--color-accent: var\(--color-art-primary\);/s,

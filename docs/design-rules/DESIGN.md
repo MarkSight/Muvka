@@ -836,7 +836,7 @@ toolbar（顶部工具行）
 
 | 品牌面 | 文件 | 允许的例外 | 不允许 |
 | --- | --- | --- | --- |
-| 创作首页（`/` 与 `/p/[id]/create` 共用 shell） | `apps/web/src/components/home/creationHome.css`、`CreationWorkspace.tsx`、`GenerationComposer.tsx` | 品牌三色 `--color-art-primary/secondary/tertiary`（科技蓝炫彩，2026-09-24 用户决策）；Hero 径向渐变背景与网格纹理；Hero 标题渐变字与一次性光扫；composer 玻璃卡（backdrop-filter 28px、渐变 1px 描边、`0 24px 64px` 阴影）；分段控件渐变拇指；提交按钮品牌色 | 在 shell 外使用品牌三色；时间线/候选卡/资产检查器内使用渐变；改动时间线媒体画框的 §7 规则 |
+| 创作首页（`/` 与 `/p/[id]/create` 共用 shell） | `apps/web/src/components/home/creationHome.css`、`CreationWorkspace.tsx`、`GenerationComposer.tsx` | 品牌三色 `--color-art-primary/secondary/tertiary`（科技蓝炫彩，2026-09-24 用户决策）；Hero 径向渐变背景与网格纹理；创作舞台边缘低透明光层及 transform 缓慢漂移（2026-10-08 用户再次要求光影，Light 白底，reduced-motion 静止）；Hero 标题渐变字与一次性光扫；composer 玻璃卡（backdrop-filter 24px、24px 圆角、panel 0.94 底、1px 中性描边；内顶光 1px panel 80%、接触影 `0 4px 12px` 黑色 4%、环境影 `0 24px 64px` 黑色 8%，见 [2026-10-08 视觉优化](../designs/2026-10-08-主界面视觉优化.md)）；分段控件渐变拇指；提交按钮品牌色 | 在 shell 外使用品牌三色；时间线/候选卡/资产检查器本体内使用渐变；改动时间线媒体画框的 §7 规则 |
 | 登录页 | `apps/web/src/app/login/page.tsx` | 品牌 logo、品牌三色点缀 | 渐变背景之外的装饰插画 |
 | 侧栏品牌位 | `AppSidebar.tsx` `.rail-logo-mark` | logo 原色 | 用 logo 色做选中态 |
 | 创作首页会话栏（2026-09-24 视觉定稿） | `apps/web/src/app/globals.css` 的 `.rail-logo-mark`、`.rail-primary`、`.rail-monogram[data-draft]`、`.rail-session[data-active]` | 字母标 135° 品牌渐变底；「新建会话」1px 渐变描边（padding-box/border-box 双层背景）；草稿下划线与选中左侧 2px 指示条用 inset box-shadow 绘制（指示层，不是抬升阴影） | 把这些渐变/内阴影复制到会话栏之外；字重超过 600 |

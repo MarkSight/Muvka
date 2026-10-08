@@ -63,6 +63,11 @@ export default defineConfig({
       MARKARTLAND_DATA_DIR: dataDir,
       MARKARTLAND_PORT: String(port),
       NEXT_TELEMETRY_DISABLED: "1",
+      NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT: "server",
+      NEXT_PUBLIC_MARKARTLAND_EDITION: "global",
+      // 仅用于上方独占临时 Data Root；登录不再自动建号，显式引导验收管理员。
+      MARKARTLAND_BOOTSTRAP_ADMIN_NAME: "Mark",
+      MARKARTLAND_BOOTSTRAP_ADMIN_PASSWORD: "HomeUiTest123",
     },
   },
 });

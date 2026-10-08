@@ -629,14 +629,14 @@ export function CreationHomeShell({
     },
   });
 
-  /** 删候选：只去掉当前 membership，不删文件（D-015）；成功后失效该会话的时间线。 */
+  /** 删除候选后刷新时间线与空间记录，墓碑由视图 owner 过滤；文件仍由 GC 回收。 */
   const deleteOutput = useMutation({
     mutationFn: deleteGenerationOutput,
-    onSuccess: () => {
-      if (activeThreadId) {
-        void queryClient.invalidateQueries({ queryKey: ["creationTimeline", activeThreadId] });
-      }
-    },
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["creationTimeline"] }),
+        queryClient.invalidateQueries({ queryKey: ["creationRecords"] }),
+      ]),
     onError: (err) =>
       notifyHomeOperationError(taskSubmissionErrorMessage(err, t), "candidate-delete"),
   });
@@ -1636,6 +1636,7 @@ export function CreationHomeShell({
             onLoadMore={() => void timelineQuery.fetchNextPage().catch(() => {})}
             onDownload={handleDownload}
             onDelete={(output) => deleteOutput.mutate(output.id)}
+            deletingOutputId={deleteOutput.isPending ? deleteOutput.variables : undefined}
             onUseAsReference={handleUseOutputAsReference}
             onArchive={handleArchiveCandidate}
             onVariant={handleVariant}

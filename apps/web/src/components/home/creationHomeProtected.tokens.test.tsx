@@ -212,10 +212,12 @@ describe("§12 protected：登记的品牌例外未被迁移误删", () => {
     expect(css).not.toContain("creation-title-sweep");
   });
 
-  it("composer 玻璃卡三要素仍在：24px 模糊 / hairline 描边 / 0 18px 48px 阴影", () => {
+  it("composer 保留玻璃与几何，光影使用登记的顶光、接触影与环境影", () => {
     const card = ruleBody(".creation-empty-composer-card");
     expect(card).toContain("backdrop-filter: blur(24px)");
-    expect(card).toContain("0 18px 48px");
+    expect(card).toContain("inset 0 1px 0 rgb(var(--mal-panel) / 0.8)");
+    expect(card).toContain("0 4px 12px rgb(0 0 0 / 0.04)");
+    expect(card).toContain("0 24px 64px rgb(0 0 0 / 0.08)");
     expect(card).toContain("border-radius: 24px");
     expect(card).toContain("max-width: 1040px");
     expect(card).toContain("border: 1px solid rgb(var(--mal-border))");

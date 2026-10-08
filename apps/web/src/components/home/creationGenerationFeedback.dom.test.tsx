@@ -30,7 +30,8 @@ function candidate(state: string, requestState = "running", mediaKind = "image")
     },
     [output],
   );
-  return <CreationCandidateCard request={request} output={request.outputs[0]!} />;
+  const visibleOutput = request.outputs[0];
+  return visibleOutput ? <CreationCandidateCard request={request} output={visibleOutput} /> : null;
 }
 
 describe("regression: 生成白框缺少反馈（2026-10-07）", () => {
@@ -70,6 +71,7 @@ describe("regression: 生成白框缺少反馈（2026-10-07）", () => {
     expect(screen.queryByRole("status")).toBeNull();
     expect(container.querySelector("[data-generation-wave-loader]")).toBeNull();
     if (state === "ready") expect(screen.getByRole("img", { name: "cat" })).toBeVisible();
+    else if (state === "deleted") expect(container.querySelector("[data-candidate-id]")).toBeNull();
     else expect(screen.getByRole("alert")).toBeVisible();
   });
 

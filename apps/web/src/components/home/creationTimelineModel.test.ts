@@ -39,6 +39,21 @@ function output(
 }
 
 describe("creationTimelineModel.aggregateTimeline", () => {
+  // 事故与完整链路：docs/fixlog/2026-10-08-删除候选残留.md。
+  it("regression: 删除候选后仍显示失败卡，刷新后再次出现（2026-10-08）", () => {
+    const rows = [
+      output("removed", "r1", { state: "deleted", errorReason: "Generation cancelled" }),
+      output("kept", "r1", { ordinal: 1, state: "ready", mediaVersionId: "mv-kept" }),
+    ];
+    const views = aggregateTimeline([request("r1")], rows);
+    expect(views[0]?.outputs.map((entry) => entry.id)).toEqual(["kept"]);
+    expect(views[0]?.failed).toEqual([]);
+    expect(views[0]?.isPartial).toBe(false);
+    const empty = timelineRequestView(request("r1"), rows.slice(0, 1));
+    expect(empty.outputs).toEqual([]);
+    expect(empty.promptText).toBe("prompt r1");
+  });
+
   it("groups output rows under their request, sorted by ordinal", () => {
     const views = aggregateTimeline(
       [request("r1")],

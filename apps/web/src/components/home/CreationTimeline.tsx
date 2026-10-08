@@ -7,7 +7,8 @@
  * `CreationHomeShell`（D-012），本组件不取数。
  * 数据来源：`requests` 是父级装配好的「请求 + 其输出行」；组件内用
  * `timelineRequestViewModels` 再排一次序（D-011 倒序），不解析服务端响应。
- * 状态集合：空列表给 `creationTimelineEmpty`；`isPartial` 的请求把成功与失败两组并排渲染
+ * 状态集合：没有请求时给 `creationTimelineEmpty`；删空候选的终态请求不再显示结果区；
+ * 进行中的无候选请求继续保留。`isPartial` 的请求把成功与失败两组并排渲染
  * （D-006：局部失败保留成功候选）；有下一页时显示「加载更多」。没有 loading/error 态。
  * 桌面结果每轮一行、同轮候选横向并排，几何在 creationHome.css（D-011）；
  * 组件不判定档位。
@@ -25,6 +26,7 @@ import {
 import {
   type TimelineRequestView,
   type TimelineRequestWithOutputs,
+  hasActiveTimelineRequest,
   timelineRequestViewModels,
 } from "./creationTimelineModel";
 
@@ -118,6 +120,11 @@ function RequestCard({
 export function CreationTimeline(props: CreationTimelineProps) {
   const { t } = useI18n();
   const requests = timelineRequestViewModels(props.requests);
+  // 请求历史留在取数层；这里只收起删空的结果，不能因此停止进行中请求的订阅。
+  const visibleRequests = requests.filter(
+    (request) => request.outputs.length > 0 || hasActiveTimelineRequest([request]),
+  );
+  if (requests.length > 0 && visibleRequests.length === 0 && !props.hasMore) return null;
 
   return (
     <section
@@ -133,7 +140,7 @@ export function CreationTimeline(props: CreationTimelineProps) {
           </p>
         ) : (
           <div className="creation-timeline-grid" data-timeline-grid="true">
-            {requests.map((request) => (
+            {visibleRequests.map((request) => (
               <RequestCard key={request.id} request={request} actions={props} />
             ))}
           </div>

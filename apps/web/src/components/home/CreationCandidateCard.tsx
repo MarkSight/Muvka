@@ -3,7 +3,7 @@
 /**
  * 时间线里的单张候选卡（首页会话式生成与项目选择 D-006/D-025/D-013, T-E06-F07-037）：
  * 卡面只保留媒体帧本身（2026-10-03 反馈：卡面收干净，只显示提示词与图片），
- * 状态行、技术徽标与常规动作收进详情弹层；删除入口常显在媒体帧下方。
+ * 状态行、技术徽标与常规动作收进详情弹层；紧凑删除图标常显在媒体帧左上角。
  *
  * 数据通道：`CreationTimeline` 把父级聚合好的 `TimelineRequestView` / `TimelineOutputView` 与
  * 动作回调一起传进来；媒体统一走共享的 `MediaPreview` owner（授权入口
@@ -15,9 +15,9 @@
  * 请求状态、徽标与动作行。
  *
  * 状态集合：`ready`（有媒体版本就渲染媒体，没有则占位帧 + 待出图提示）、
- * `placeholder`/`materializing`（生成中，波动加载器）、`failed`/`quarantined`/`deleted`
- * （渲染归类后的失败说明，原始 reason 收在「技术细节」折叠里）。后三类没有媒体可看，
- * 不提供详情弹层——失败说明与告警就留在卡面上。
+ * `placeholder`/`materializing`（生成中，波动加载器）、`failed`/`quarantined`
+ * （紧凑状态条，原始 reason 收在「技术细节」折叠里）。删除墓碑由聚合 owner 过滤；
+ * 失败没有媒体可看，不提供详情弹层。
  *
  * 边界：动作可点与否由服务端给的 `actions` 与父级是否接线共同决定（F-017），
  * 本组件不自己判断模型能力；详情弹层里的删除二次确认是卡片自己的局部状态，卸载即丢。
@@ -40,7 +40,9 @@ import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import {
+  AlertCircle,
   Archive,
+  CircleSlash,
   Copy,
   Download,
   Film,
@@ -91,6 +93,7 @@ export function translateTimelineKey(t: Dict, key: string): string {
  * 没接线的动作仍然渲染成禁用并解释原因（F-017），不要在这里过滤掉。
  */
 export interface TimelineActionCallbacks {
+  deletingOutputId?: string;
   onDownload?: (output: TimelineOutputView, request: TimelineRequestView) => void;
   onUseAsReference?: (output: TimelineOutputView, request: TimelineRequestView) => void;
   onVariant?: (output: TimelineOutputView, request: TimelineRequestView) => void;
@@ -274,48 +277,128 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
       : mediaRatioForOutput(output, request.aspect);
 
   const failure = explainGenerationFailure(output.errorReason);
+  const cancelled = failure.category === "cancelled";
 
   const actionsByKind = useMemo(
     () => new Map(output.actions.map((a) => [a.kind, a])),
     [output.actions],
   );
   const deleteAction = actionsByKind.get("delete");
-  const canDelete = Boolean(props.onDelete) && deleteAction?.enabled === true;
+  const deleting = props.deletingOutputId === output.id;
+  const canDelete =
+    Boolean(props.onDelete) && deleteAction?.enabled === true && !props.deletingOutputId;
 
   /** 详情弹层的打开条件：有媒体可看（失败/占位候选没有可下钻的内容）。 */
   const detailAvailable = hasMedia && mediaUrl !== null;
+  const surfaceDeleteButton = deleteAction ? (
+    <button
+      type="button"
+      className="creation-candidate-delete"
+      data-candidate-delete="open"
+      disabled={!canDelete}
+      aria-busy={deleting || undefined}
+      aria-label={t.creationTimelineActionDelete}
+      title={
+        !props.onDelete
+          ? t.creationTimelineActionUnavailable
+          : deleteAction.disabledReasonKey
+            ? translateTimelineKey(t, deleteAction.disabledReasonKey)
+            : t.creationTimelineActionDelete
+      }
+      onClick={() => setSurfaceDeleteOpen(true)}
+    >
+      {deleting ? (
+        <LoaderCircle size={13} className="creation-candidate-delete-progress" aria-hidden="true" />
+      ) : (
+        <ActionIcon kind="delete" />
+      )}
+    </button>
+  ) : null;
 
   return (
     <li
       className="creation-candidate-card"
       data-candidate-state={output.state}
       data-candidate-id={output.id}
+      data-candidate-terminal={failed ? (cancelled ? "cancelled" : "failed") : undefined}
     >
-      {/* F-016：共享的 `MediaPreview` owner 负责所有类型的渲染——授权入口、
-          失败重试、先只取元数据且保持暂停的视频、以及每个时间线只播一个（`playbackGroup`）。
-          没有存下媒体版本的候选保留可解释的占位帧。 */}
-      <span
-        className="creation-candidate-frame"
-        data-candidate-frame="true"
-        data-candidate-kind={previewKind}
-        data-candidate-has-media={hasMedia ? "true" : "false"}
-        // 生成一开始就把占位帧钉到媒体将来占的同一个框（4:3/3:4，来自 `frameOrientationRatio`），
-        // 这样波动加载器有真实画框可填，结果到达时卡片高度也不会跳。
-        style={inProgress ? { aspectRatio: previewAspect(frameRatio) } : undefined}
-      >
-        {hasMedia && mediaUrl && previewKind === "audio" && (
-          // 音频没有画面：原生播放器就是卡面本体，详情角标排在播放器右侧。
-          <span className="creation-candidate-audio">
+      {failed ? (
+        <span className="creation-candidate-terminal">
+          <span className="creation-candidate-status-icon" aria-hidden="true">
+            {cancelled ? <CircleSlash size={16} /> : <AlertCircle size={16} />}
+          </span>
+          <span className="creation-candidate-status-copy">
+            <span
+              className="creation-candidate-error break-words"
+              data-candidate-error="true"
+              data-failure-category={failure.category}
+              role={cancelled ? "status" : "alert"}
+            >
+              {translateTimelineKey(t, failure.messageKey)}
+            </span>
+            {output.errorReason && (
+              <details className="creation-candidate-error-details">
+                <summary>{t.creationFailureDetails}</summary>
+                <code className="break-words">{output.errorReason}</code>
+              </details>
+            )}
+          </span>
+        </span>
+      ) : (
+        <span
+          className="creation-candidate-frame"
+          data-candidate-frame="true"
+          data-candidate-kind={previewKind}
+          data-candidate-has-media={hasMedia ? "true" : "false"}
+          // 生成一开始就把占位帧钉到媒体将来占的同一个框（4:3/3:4，来自 `frameOrientationRatio`），
+          // 这样波动加载器有真实画框可填，结果到达时卡片高度也不会跳。
+          style={inProgress ? { aspectRatio: previewAspect(frameRatio) } : undefined}
+        >
+          {hasMedia && mediaUrl && previewKind === "audio" && (
+            // 音频没有画面：原生播放器就是卡面本体，详情角标排在播放器右侧。
+            <span className="creation-candidate-audio">
+              <MediaPreview
+                authorizedSrc
+                className="creation-candidate-media min-w-0 flex-1"
+                playbackGroup={TIMELINE_PLAYBACK_GROUP}
+                src={mediaUrl}
+                kind="audio"
+                ratio={frameRatio}
+                state="succeeded"
+                alt={request.promptText || output.id}
+              />
+              <button
+                type="button"
+                className="creation-candidate-expand"
+                data-candidate-detail="open"
+                aria-label={t.creationTimelineCandidateDetail}
+                title={t.creationTimelineCandidateDetail}
+                onClick={() => setDetailOpen(true)}
+              >
+                <Maximize2 size={14} aria-hidden="true" />
+              </button>
+              {surfaceDeleteButton}
+            </span>
+          )}
+          {hasMedia && mediaUrl && previewKind !== "audio" && (
             <MediaPreview
               authorizedSrc
-              className="creation-candidate-media min-w-0 flex-1"
+              fit="cover"
+              frame="compact"
               playbackGroup={TIMELINE_PLAYBACK_GROUP}
               src={mediaUrl}
-              kind="audio"
+              kind={previewKind}
               ratio={frameRatio}
               state="succeeded"
               alt={request.promptText || output.id}
+              className="creation-candidate-media"
+              // 图片候选整幅可点，直接下钻详情；视频候选保持画面点击=播放/暂停，
+              // 详情入口让给右上角标。
+              onClick={previewKind === "image" ? () => setDetailOpen(true) : undefined}
+              onNaturalSize={(width, height) => setNaturalSize({ width, height })}
             />
+          )}
+          {hasMedia && mediaUrl && previewKind === "video" && (
             <button
               type="button"
               className="creation-candidate-expand"
@@ -326,101 +409,41 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
             >
               <Maximize2 size={14} aria-hidden="true" />
             </button>
-          </span>
-        )}
-        {hasMedia && mediaUrl && previewKind !== "audio" && (
-          <MediaPreview
-            authorizedSrc
-            fit="cover"
-            frame="compact"
-            playbackGroup={TIMELINE_PLAYBACK_GROUP}
-            src={mediaUrl}
-            kind={previewKind}
-            ratio={frameRatio}
-            state="succeeded"
-            alt={request.promptText || output.id}
-            className="creation-candidate-media"
-            // 图片候选整幅可点，直接下钻详情；视频候选保持画面点击=播放/暂停，
-            // 详情入口让给右上角标。
-            onClick={previewKind === "image" ? () => setDetailOpen(true) : undefined}
-            onNaturalSize={(width, height) => setNaturalSize({ width, height })}
-          />
-        )}
-        {hasMedia && mediaUrl && previewKind === "video" && (
-          <button
-            type="button"
-            className="creation-candidate-expand"
-            data-candidate-detail="open"
-            aria-label={t.creationTimelineCandidateDetail}
-            title={t.creationTimelineCandidateDetail}
-            onClick={() => setDetailOpen(true)}
-          >
-            <Maximize2 size={14} aria-hidden="true" />
-          </button>
-        )}
-        {!hasMedia && (
-          <>
-            {/* 2026-09-24：候选真的在处理中时显示流动的波形填充——静态图标只说明
+          )}
+          {!hasMedia && (
+            <>
+              {/* 2026-09-24：候选真的在处理中时显示流动的波形填充——静态图标只说明
                 「还没有媒体」，说明不了「现在正在做」。 */}
-            {inProgress ? (
-              <>
-                <GenerationWaveLoader />
-                <output className="creation-candidate-progress" data-progress-state={progressState}>
-                  <span className="creation-candidate-progress-icon" aria-hidden="true">
-                    <LoaderCircle size={16} />
-                  </span>
-                  {progressState === "running"
-                    ? t.creationTimelineStateRunning
-                    : t.creationTimelineStateQueued}
-                </output>
-              </>
-            ) : (
-              <KindIcon mediaKind={mediaKind} />
-            )}
-            {ready && (
-              <span className="creation-timeline-note break-words" data-media-pending-note="true">
-                {t.creationTimelineMediaPendingNote}
-              </span>
-            )}
-            {failed && (
-              <span
-                className="creation-candidate-error break-words"
-                data-candidate-error="true"
-                data-failure-category={failure.category}
-                role="alert"
-              >
-                {translateTimelineKey(t, failure.messageKey)}
-                {output.errorReason && (
-                  <details className="creation-candidate-error-details">
-                    <summary>{t.creationFailureDetails}</summary>
-                    <code className="break-words">{output.errorReason}</code>
-                  </details>
-                )}
-              </span>
-            )}
-          </>
-        )}
-      </span>
-
-      {deleteAction && (
-        <button
-          type="button"
-          className="creation-candidate-action self-start"
-          data-candidate-delete="open"
-          disabled={!canDelete}
-          title={
-            !props.onDelete
-              ? t.creationTimelineActionUnavailable
-              : deleteAction.disabledReasonKey
-                ? translateTimelineKey(t, deleteAction.disabledReasonKey)
-                : undefined
-          }
-          onClick={() => setSurfaceDeleteOpen(true)}
-        >
-          <ActionIcon kind="delete" />
-          {t.creationTimelineActionDelete}
-        </button>
+              {inProgress ? (
+                <>
+                  <GenerationWaveLoader />
+                  <output
+                    className="creation-candidate-progress"
+                    data-progress-state={progressState}
+                  >
+                    <span className="creation-candidate-progress-icon" aria-hidden="true">
+                      <LoaderCircle size={16} />
+                    </span>
+                    {progressState === "running"
+                      ? t.creationTimelineStateRunning
+                      : t.creationTimelineStateQueued}
+                  </output>
+                </>
+              ) : (
+                <KindIcon mediaKind={mediaKind} />
+              )}
+              {ready && (
+                <span className="creation-timeline-note break-words" data-media-pending-note="true">
+                  {t.creationTimelineMediaPendingNote}
+                </span>
+              )}
+            </>
+          )}
+          {(previewKind !== "audio" || !hasMedia) && surfaceDeleteButton}
+        </span>
       )}
+
+      {failed && surfaceDeleteButton}
       {surfaceDeleteOpen && (
         <ConfirmDialog
           title={t.creationTimelineActionDelete}
