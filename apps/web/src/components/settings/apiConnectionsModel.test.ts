@@ -142,7 +142,7 @@ describe("category classification (D-002)", () => {
 });
 
 describe("card state (D-001)", () => {
-  it("keeps configured / enabled / test result as three separate states", () => {
+  it("keeps configured and enabled as two separate states", () => {
     const data = response({
       providers: [
         { id: "personal_a", name: "A", description: "" },
@@ -165,7 +165,8 @@ describe("card state (D-001)", () => {
     });
     const [connected, unconfigured] = buildConnectionCards(data, "text");
     expect(connected).toMatchObject({ configured: true, enabled: true, testOk: true });
-    // 「已配置」和「已启用」与测试结论无关，各自独立。
+    // 「已配置」「已启用」「链接状态」三者各自独立：前两个是连接自身的属性，第三个是模型行整体
+    // 测试写进 `lastTestOk` 的结论；没有配置行时是 null（未测试）。
     expect(unconfigured).toMatchObject({ configured: false, enabled: false, testOk: null });
   });
 
@@ -279,6 +280,35 @@ describe("card state (D-001)", () => {
     expect(counts.text).toBe(1);
     expect(counts.image).toBe(1);
     expect(counts.video).toBe(0);
+  });
+});
+
+describe("row link state reads the stored test verdict (2026-10-07)", () => {
+  /** 同一份定义配一条 `lastTestOk` 给定的配置行，取回卡片。 */
+  const cardWith = (lastTestOk: boolean | null) =>
+    buildConnectionCards(
+      response({
+        providers: [{ id: "personal_a", name: "A", description: "" }],
+        definitions: [definition({ id: "personal_a", name: "A" })],
+        configs: [
+          {
+            providerId: "personal_a",
+            enabled: true,
+            setKeys: [],
+            inputValues: {},
+            lastTestOk,
+            enabledModels: [],
+          },
+        ],
+      }),
+      "text",
+    )[0]!;
+
+  it("passes the stored verdict through to the card", () => {
+    expect(cardWith(true).testOk).toBe(true);
+    expect(cardWith(false).testOk).toBe(false);
+    // 从未测过 → 未测试，不把「没跑过」当成「连不上」。
+    expect(cardWith(null).testOk).toBeNull();
   });
 });
 

@@ -6,8 +6,7 @@
  * 数据通道：`useTheme`（`lib/theme/provider`，写 `localStorage` 的 `mal_theme` 与
  * `documentElement` 的 data 属性）与 `useI18n`（`lib/i18n/provider`，写 `mal_locale` 与
  * `documentElement.lang`）——本组件只调用它们的 setter，不自己读写存储。
- * 边界：入口有两处——Settings → General（本组件）与账号下拉各一处（用户 2026-10-06 裁决）；
- *   两处都只调用同一对 setter，状态源头仍只有 `useTheme` / `useI18n`。
+ * 边界：外观与语言的调整入口统一在 Settings → General；状态源头仍只有 `useTheme` / `useI18n`。
  * 渲染状态：无加载/错误态，两个偏好都是本地同步值；主题与语言各自只有一个当前值，用选中样式与
  *   `aria-pressed` 表达，不用禁用态。
  * 响应式：单列两行，标签固定 `w-28`；<768 不折叠也不溢出。无动画，无触控专有分支。

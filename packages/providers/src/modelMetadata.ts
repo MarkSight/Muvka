@@ -61,29 +61,75 @@ const OUTPUT_KEYS = [
  * 厂商家族推断表。`pattern` 按数组顺序取第一个命中，所以更具体的型号必须排在它所属的家族前面
  * （`gpt-4.1` 在 `gpt-4` 之前）。
  *
- * 数值取自各厂商公开文档的默认档，是**快照不是契约**：厂商调整上限后这里会过期，而端点通报的
- * `remote` 值永远优先于本表。改动前先想清楚——这张表只在端点不通报元数据时生效（DeepSeek、Kimi
- * 一类官方端点就是这种情况）。
+ * 数值取自各厂商官方模型页与 API 文档，核对于 2026-10-07，是**快照不是契约**：厂商调整上限后这里
+ * 会过期，而端点通报的 `remote` 值永远优先于本表。改动前先想清楚——这张表只在端点不通报元数据时
+ * 生效（DeepSeek、Kimi 一类官方端点与只回 id 的聚合/中转站都是这种情况）。
+ *
+ * 三条维护规则，改动前先读：
+ *   1. **窗口不随代递增**。同一族的相邻代常常差好几倍（GLM 4.5 是 128K、4.6/4.7 是 200K、5.0/5.1
+ *      仍是 200K、5.2 起才到 1M；Claude 4.5 是 200K、4.6 起是 1M），所以一族一条兜底必然填错某一代。
+ *      一律按「具体代 → 代内家族 → 家族兜底」三级排，兜底留最小的那一档。
+ *   2. **两个维度的代价不对称**。`maxOutputTokens` 会作为请求的 `max_tokens` 发出去，取大了会被端点
+ *      拒绝（宿主有上下文拒绝恢复，但要白跑一轮）；`contextWindow` 目前只用于设置页显示。所以来源
+ *      冲突时**往小取**：宁可少报能力，也不报出一个模型没有的能力。
+ *   3. **只覆盖文本模型**。视觉型号（GLM-4.6V、Qwen-VL 一类）的窗口与输出各不同，而 `?metadata=`
+ *      分支由前端限定在 `kind === "text"` 时调用，不在本表的服务范围内。
  */
 export const MODEL_METADATA_CATALOG: readonly {
   pattern: RegExp;
   contextWindow: number;
   maxOutputTokens: number;
 }[] = [
+  // —— OpenAI ——：5.x 起旗舰的窗口是 400K，5.4 起扩到 1.05M，但同代的 mini/nano 仍停在 400K。
+  { pattern: /gpt-(5|6).*(mini|nano)/, contextWindow: 400_000, maxOutputTokens: 128_000 },
+  { pattern: /gpt-(5\.[4-9]|6)/, contextWindow: 1_050_000, maxOutputTokens: 128_000 },
+  { pattern: /gpt-5/, contextWindow: 400_000, maxOutputTokens: 128_000 },
   { pattern: /gpt-4\.1/, contextWindow: 1_047_576, maxOutputTokens: 32_768 },
   { pattern: /gpt-4o/, contextWindow: 128_000, maxOutputTokens: 16_384 },
-  { pattern: /gpt-5/, contextWindow: 400_000, maxOutputTokens: 128_000 },
   { pattern: /gpt-4/, contextWindow: 128_000, maxOutputTokens: 8_192 },
+  // —— Anthropic ——：4.6 起（含 5 系）是 1M / 128K，4.5 与 Haiku 仍是 200K / 64K。
+  {
+    pattern: /claude-(opus|sonnet)-4[.-][6-9]|claude-(opus|sonnet)-5|claude-(fable|mythos)/,
+    contextWindow: 1_000_000,
+    maxOutputTokens: 128_000,
+  },
   { pattern: /claude/, contextWindow: 200_000, maxOutputTokens: 64_000 },
+  // —— Google ——：Gemini 全系 1M / 64K；Gemma 4 的窗口是 25.6 万，Gemma 3 是 128K。
   { pattern: /gemini/, contextWindow: 1_048_576, maxOutputTokens: 65_536 },
-  { pattern: /deepseek/, contextWindow: 65_536, maxOutputTokens: 8_192 },
-  { pattern: /(kimi|moonshot)/, contextWindow: 262_144, maxOutputTokens: 32_768 },
-  { pattern: /qwen/, contextWindow: 262_144, maxOutputTokens: 32_768 },
-  { pattern: /glm/, contextWindow: 131_072, maxOutputTokens: 16_384 },
-  { pattern: /minimax/, contextWindow: 262_144, maxOutputTokens: 32_768 },
-  { pattern: /grok/, contextWindow: 131_072, maxOutputTokens: 16_384 },
+  { pattern: /gemma-4/, contextWindow: 262_144, maxOutputTokens: 32_768 },
   { pattern: /gemma/, contextWindow: 131_072, maxOutputTokens: 8_192 },
+  // —— DeepSeek ——：V4 起是 1M / 384K，V3 与 R1 是 128K。
+  { pattern: /deepseek-v4|deepseek-flash/, contextWindow: 1_000_000, maxOutputTokens: 384_000 },
+  { pattern: /deepseek/, contextWindow: 128_000, maxOutputTokens: 65_536 },
+  // —— Moonshot / Kimi ——：K3 是 1M，K2 系是 256K。
+  { pattern: /(kimi|moonshot).*k3/, contextWindow: 1_048_576, maxOutputTokens: 1_048_576 },
+  { pattern: /(kimi|moonshot)/, contextWindow: 262_144, maxOutputTokens: 262_144 },
+  // —— Alibaba / Qwen ——：3.5 起的 max/plus/flash 与 qwen-plus/qwen-flash 是 1M，其余多为 256K。
+  { pattern: /qwen3\.[5-9]|qwen-(plus|flash)/, contextWindow: 1_000_000, maxOutputTokens: 65_536 },
+  { pattern: /qwen/, contextWindow: 262_144, maxOutputTokens: 65_536 },
+  // —— Zhipu / GLM ——：见维护规则 1 的例子；GLM-4-Long 是 1M 窗口配 4K 输出。
+  { pattern: /glm-5\.[2-9]/, contextWindow: 1_000_000, maxOutputTokens: 128_000 },
+  { pattern: /glm-4-long/, contextWindow: 1_000_000, maxOutputTokens: 4_096 },
+  { pattern: /glm-(5|4\.7|4\.6)/, contextWindow: 200_000, maxOutputTokens: 128_000 },
+  { pattern: /glm-4\.5/, contextWindow: 128_000, maxOutputTokens: 96_000 },
+  { pattern: /glm/, contextWindow: 128_000, maxOutputTokens: 16_384 },
+  // —— MiniMax ——：M3 是 1M / 512K，M2 系是 200K / 128K。
+  { pattern: /minimax.*m3/, contextWindow: 1_000_000, maxOutputTokens: 512_000 },
+  { pattern: /minimax/, contextWindow: 204_800, maxOutputTokens: 131_072 },
+  // —— xAI ——：4.5 起是 500K，4.2/4.3 是 1M 窗口但只放 30K 输出。
+  { pattern: /grok-(4\.[5-9]|5)/, contextWindow: 500_000, maxOutputTokens: 500_000 },
+  { pattern: /grok-4\.(2|3)/, contextWindow: 1_000_000, maxOutputTokens: 30_000 },
+  { pattern: /grok/, contextWindow: 131_072, maxOutputTokens: 16_384 },
+  // —— Mistral ——：Large 4 是 512K，Large/Medium/Small/Devstral 一代是 256K。
+  { pattern: /mistral-large-4/, contextWindow: 524_288, maxOutputTokens: 262_144 },
+  {
+    pattern: /(mistral-large|magistral|mistral-medium|mistral-small|ministral|codestral|devstral)/,
+    contextWindow: 262_144,
+    maxOutputTokens: 262_144,
+  },
   { pattern: /(mixtral|mistral)/, contextWindow: 32_768, maxOutputTokens: 8_192 },
+  // —— Meta ——：Maverick 是 1M，Scout 的部署窗口各家不同（Azure 只给 128K），兜底取 128K。
+  { pattern: /llama-4-maverick/, contextWindow: 1_000_000, maxOutputTokens: 16_384 },
   { pattern: /llama/, contextWindow: 131_072, maxOutputTokens: 8_192 },
 ];
 

@@ -110,6 +110,144 @@ describe("lookupFamilyMetadata", () => {
     expect(lookupFamilyMetadata("gpt-4o-mini")?.maxOutputTokens).toBe(16_384);
   });
 
+  it("GLM 的窗口不随代递增，必须按代命中而不是整族一个值", () => {
+    // 用户报告：glm-5.3-flash 被填成 131072 / 16384——那是 GLM-4 轻量版的家族兜底值，真实是 1M / 128K。
+    expect(lookupFamilyMetadata("glm-5.3-flash")).toEqual({
+      contextWindow: 1_000_000,
+      maxOutputTokens: 128_000,
+    });
+    expect(lookupFamilyMetadata("glm-5.2")).toEqual({
+      contextWindow: 1_000_000,
+      maxOutputTokens: 128_000,
+    });
+    // 5.0 / 5.1 仍是 200K：不能被 5.2 起的 1M 吞掉。
+    expect(lookupFamilyMetadata("glm-5.1")).toEqual({
+      contextWindow: 200_000,
+      maxOutputTokens: 128_000,
+    });
+    expect(lookupFamilyMetadata("GLM-5-Turbo")).toEqual({
+      contextWindow: 200_000,
+      maxOutputTokens: 128_000,
+    });
+    expect(lookupFamilyMetadata("glm-4.7")).toEqual({
+      contextWindow: 200_000,
+      maxOutputTokens: 128_000,
+    });
+    expect(lookupFamilyMetadata("glm-4.6")).toEqual({
+      contextWindow: 200_000,
+      maxOutputTokens: 128_000,
+    });
+    // 4.5 与 4.6 差一档：96K 输出不能被 4.6/4.7 的 128K 吞掉。
+    expect(lookupFamilyMetadata("glm-4.5-air")).toEqual({
+      contextWindow: 128_000,
+      maxOutputTokens: 96_000,
+    });
+    // GLM-4-Long 是 1M 窗口但输出只有 4K：两个维度都不跟 4.x 的常规档走。
+    expect(lookupFamilyMetadata("glm-4-long")).toEqual({
+      contextWindow: 1_000_000,
+      maxOutputTokens: 4_096,
+    });
+    // 家族兜底只留给剩下的 GLM-4 轻量版。
+    expect(lookupFamilyMetadata("glm-4-flash-250414")).toEqual({
+      contextWindow: 128_000,
+      maxOutputTokens: 16_384,
+    });
+  });
+
+  it("各族按代命中：旗舰档与兜底档成对锁住，只改一边就会红", () => {
+    // 每一族取「当前代 + 相邻旧代」两行。这是这张表最容易坏的方式——兜底一条吃满全族，
+    // 或者把某代的档位往上抬时顺手把同族的旧代一起抬走。
+    expect(lookupFamilyMetadata("gpt-5.6")).toEqual({
+      contextWindow: 1_050_000,
+      maxOutputTokens: 128_000,
+    });
+    expect(lookupFamilyMetadata("gpt-5.4-mini")).toEqual({
+      contextWindow: 400_000,
+      maxOutputTokens: 128_000,
+    });
+    expect(lookupFamilyMetadata("gpt-5.1")).toEqual({
+      contextWindow: 400_000,
+      maxOutputTokens: 128_000,
+    });
+    expect(lookupFamilyMetadata("claude-opus-5-5")).toEqual({
+      contextWindow: 1_000_000,
+      maxOutputTokens: 128_000,
+    });
+    expect(lookupFamilyMetadata("claude-sonnet-4-6")).toEqual({
+      contextWindow: 1_000_000,
+      maxOutputTokens: 128_000,
+    });
+    expect(lookupFamilyMetadata("claude-opus-4-5")).toEqual({
+      contextWindow: 200_000,
+      maxOutputTokens: 64_000,
+    });
+    expect(lookupFamilyMetadata("deepseek-v4-pro")).toEqual({
+      contextWindow: 1_000_000,
+      maxOutputTokens: 384_000,
+    });
+    expect(lookupFamilyMetadata("deepseek-r1")).toEqual({
+      contextWindow: 128_000,
+      maxOutputTokens: 65_536,
+    });
+    expect(lookupFamilyMetadata("kimi-k3")).toEqual({
+      contextWindow: 1_048_576,
+      maxOutputTokens: 1_048_576,
+    });
+    expect(lookupFamilyMetadata("kimi-k2.7-code")).toEqual({
+      contextWindow: 262_144,
+      maxOutputTokens: 262_144,
+    });
+    expect(lookupFamilyMetadata("qwen3.8-max")).toEqual({
+      contextWindow: 1_000_000,
+      maxOutputTokens: 65_536,
+    });
+    expect(lookupFamilyMetadata("qwen3-32b")).toEqual({
+      contextWindow: 262_144,
+      maxOutputTokens: 65_536,
+    });
+    expect(lookupFamilyMetadata("MiniMax-M3")).toEqual({
+      contextWindow: 1_000_000,
+      maxOutputTokens: 512_000,
+    });
+    expect(lookupFamilyMetadata("MiniMax-M2.7")).toEqual({
+      contextWindow: 204_800,
+      maxOutputTokens: 131_072,
+    });
+    expect(lookupFamilyMetadata("grok-4.7")).toEqual({
+      contextWindow: 500_000,
+      maxOutputTokens: 500_000,
+    });
+    expect(lookupFamilyMetadata("grok-4.20-0309-reasoning")).toEqual({
+      contextWindow: 1_000_000,
+      maxOutputTokens: 30_000,
+    });
+    expect(lookupFamilyMetadata("gemma-4-31b-it")).toEqual({
+      contextWindow: 262_144,
+      maxOutputTokens: 32_768,
+    });
+    expect(lookupFamilyMetadata("mistral-large-4")).toEqual({
+      contextWindow: 524_288,
+      maxOutputTokens: 262_144,
+    });
+    expect(lookupFamilyMetadata("llama-4-maverick-17b-128e")).toEqual({
+      contextWindow: 1_000_000,
+      maxOutputTokens: 16_384,
+    });
+    // 本次没有改动的档位继续成立：改表时不许把它们顺手动到别处。
+    expect(lookupFamilyMetadata("gemini-3.6-flash")).toEqual({
+      contextWindow: 1_048_576,
+      maxOutputTokens: 65_536,
+    });
+    expect(lookupFamilyMetadata("gpt-4o-mini")).toEqual({
+      contextWindow: 128_000,
+      maxOutputTokens: 16_384,
+    });
+    expect(lookupFamilyMetadata("llama-3.3-70b")).toEqual({
+      contextWindow: 131_072,
+      maxOutputTokens: 8_192,
+    });
+  });
+
   it("大小写不敏感，且认得出带前缀的家族名", () => {
     expect(lookupFamilyMetadata("DeepSeek-V4-Flash")).not.toBeNull();
     expect(lookupFamilyMetadata("anthropic/claude-sonnet-4-6")).not.toBeNull();
@@ -155,7 +293,7 @@ describe("resolveModelMetadata", () => {
     const fetchFn = listingFetch({ data: [{ id: "something-else" }] });
     const resolved = await resolveModelMetadata(def, config, "deepseek-v4-flash", fetchFn);
     expect(resolved.source).toBe("catalog");
-    expect(resolved.contextWindow).toBe(65_536);
+    expect(resolved.contextWindow).toBe(1_000_000);
   });
 
   it("端点不可达时降级到家族推断，不抛错", async () => {
@@ -164,7 +302,7 @@ describe("resolveModelMetadata", () => {
     }) as unknown as typeof fetch;
     await expect(resolveModelMetadata(def, config, "kimi-k2", fetchFn)).resolves.toEqual({
       contextWindow: 262_144,
-      maxOutputTokens: 32_768,
+      maxOutputTokens: 262_144,
       source: "catalog",
     });
   });
@@ -181,8 +319,8 @@ describe("resolveModelMetadata", () => {
       data: [{ id: "deepseek-v4-flash", object: "model", status: "unreachable" }],
     });
     await expect(resolveModelMetadata(def, config, "deepseek-v4-flash", fetchFn)).resolves.toEqual({
-      contextWindow: 65_536,
-      maxOutputTokens: 8_192,
+      contextWindow: 1_000_000,
+      maxOutputTokens: 384_000,
       source: "catalog",
     });
   });
@@ -209,7 +347,7 @@ describe("resolveModelMetadata", () => {
     const asyncJobDef: ProviderDef = { ...def, transport: "generic_async_job" };
     await expect(
       resolveModelMetadata(asyncJobDef, config, "qwen3-max", fetchFn as unknown as typeof fetch),
-    ).resolves.toEqual({ contextWindow: 262_144, maxOutputTokens: 32_768, source: "catalog" });
+    ).resolves.toEqual({ contextWindow: 262_144, maxOutputTokens: 65_536, source: "catalog" });
     expect(fetchFn).not.toHaveBeenCalled();
   });
 

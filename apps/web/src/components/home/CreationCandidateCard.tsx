@@ -3,7 +3,7 @@
 /**
  * 时间线里的单张候选卡（首页会话式生成与项目选择 D-006/D-025/D-013, T-E06-F07-037）：
  * 卡面只保留媒体帧本身（2026-10-03 反馈：卡面收干净，只显示提示词与图片），
- * 状态行、技术徽标、动作与删除全部收进点击后的详情弹层。
+ * 状态行、技术徽标与常规动作收进详情弹层；删除入口常显在媒体帧下方。
  *
  * 数据通道：`CreationTimeline` 把父级聚合好的 `TimelineRequestView` / `TimelineOutputView` 与
  * 动作回调一起传进来；媒体统一走共享的 `MediaPreview` owner（授权入口
@@ -22,14 +22,15 @@
  * 边界：动作可点与否由服务端给的 `actions` 与父级是否接线共同决定（F-017），
  * 本组件不自己判断模型能力；详情弹层里的删除二次确认是卡片自己的局部状态，卸载即丢。
  *
- * 响应式：网格轨道仍在 `creationHome.css`，但图片/视频画框钉在 232px 缩略图上
- * （2026-10-06 反馈：单张结果不再撑满整行，对齐即梦的小图结果流）；音频播放器行保持整宽。
- * 动画：生成中的波动加载器在 CSS 里实现，`prefers-reduced-motion` 下退化为透明度变化。
+ * 响应式：网格轨道仍在 `creationHome.css`，图片/视频画框最大宽 176px
+ * （2026-10-07 用户要求进一步缩小结果）；音频播放器行保持整宽。
+ * 动画：生成中的波动加载器在 HTML 容器上位移，减少动效偏好下静止，状态文字保留。
  *
  * 历史：2026-09-22 起 ready 候选不再自建媒体元素，统一委托 `MediaPreview`（F-016/F-017 收口）；
  * 2026-10-03 起卡面收敛为「提示词 + 媒体」，原状态行/动作行移入详情弹层。
  */
 
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MediaLightbox } from "@/components/MediaLightbox";
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { GLOBAL_VIDEO_PLAYBACK_GROUP } from "@/components/mediaPlaybackGroup";
@@ -44,6 +45,7 @@ import {
   Download,
   Film,
   Image as ImageIcon,
+  LoaderCircle,
   Maximize2,
   Music,
   RefreshCw,
@@ -239,11 +241,14 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [deletePending, setDeletePending] = useState(false);
+  const [surfaceDeleteOpen, setSurfaceDeleteOpen] = useState(false);
   const ready = output.state === "ready";
   const failed =
     output.state === "failed" || output.state === "quarantined" || output.state === "deleted";
   // 当前正在被处理（区别于终态）——决定占位帧里是否显示波动加载器。
   const inProgress = output.state === "placeholder" || output.state === "materializing";
+  const progressState =
+    output.state === "materializing" || request.state === "running" ? "running" : "queued";
   const mediaKind = output.mediaKind ?? request.modality;
   // 未知或缺失的 kind 退化成图片帧而不是什么都不渲染——与 picker 推测角色时的兜底一致。
   const previewKind: MediaKind =
@@ -357,7 +362,21 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
           <>
             {/* 2026-09-24：候选真的在处理中时显示流动的波形填充——静态图标只说明
                 「还没有媒体」，说明不了「现在正在做」。 */}
-            {inProgress ? <GenerationWaveLoader /> : <KindIcon mediaKind={mediaKind} />}
+            {inProgress ? (
+              <>
+                <GenerationWaveLoader />
+                <output className="creation-candidate-progress" data-progress-state={progressState}>
+                  <span className="creation-candidate-progress-icon" aria-hidden="true">
+                    <LoaderCircle size={16} />
+                  </span>
+                  {progressState === "running"
+                    ? t.creationTimelineStateRunning
+                    : t.creationTimelineStateQueued}
+                </output>
+              </>
+            ) : (
+              <KindIcon mediaKind={mediaKind} />
+            )}
             {ready && (
               <span className="creation-timeline-note break-words" data-media-pending-note="true">
                 {t.creationTimelineMediaPendingNote}
@@ -382,6 +401,39 @@ export function CreationCandidateCard(props: CreationCandidateCardProps) {
           </>
         )}
       </span>
+
+      {deleteAction && (
+        <button
+          type="button"
+          className="creation-candidate-action self-start"
+          data-candidate-delete="open"
+          disabled={!canDelete}
+          title={
+            !props.onDelete
+              ? t.creationTimelineActionUnavailable
+              : deleteAction.disabledReasonKey
+                ? translateTimelineKey(t, deleteAction.disabledReasonKey)
+                : undefined
+          }
+          onClick={() => setSurfaceDeleteOpen(true)}
+        >
+          <ActionIcon kind="delete" />
+          {t.creationTimelineActionDelete}
+        </button>
+      )}
+      {surfaceDeleteOpen && (
+        <ConfirmDialog
+          title={t.creationTimelineActionDelete}
+          message={t.creationTimelineDeleteConfirm}
+          confirmLabel={t.creationTimelineActionDelete}
+          destructive
+          onCancel={() => setSurfaceDeleteOpen(false)}
+          onConfirm={() => {
+            setSurfaceDeleteOpen(false);
+            if (canDelete) props.onDelete?.(output, request);
+          }}
+        />
+      )}
 
       {detailAvailable && detailOpen && mediaUrl && (
         <MediaLightbox

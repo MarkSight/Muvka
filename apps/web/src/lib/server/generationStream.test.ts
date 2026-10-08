@@ -9,6 +9,36 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type GenerationStreamEvent, createGenerationStreamRegistry } from "./generationStream";
 
 describe("generation stream registry", () => {
+  it("预览与推理在提交前可见，快照可恢复；提交/失败不会把预览当作保存正文", () => {
+    const registry = createGenerationStreamRegistry();
+    registry.begin("p", "skeleton:p");
+    registry.appendText("p", "skeleton:p", "已保存");
+    registry.setLiveStage("p", "skeleton:p", {
+      kind: "source",
+      position: 2,
+      total: 5,
+      state: "thinking",
+    });
+    registry.appendReasoning("p", "skeleton:p", "核对因果");
+    registry.appendPreview("p", "skeleton:p", "逐字正文");
+    expect(registry.snapshot("p")[0]).toMatchObject({
+      text: "已保存",
+      live: { preview: "逐字正文", reasoning: "核对因果" },
+    });
+    registry.replaceText("p", "skeleton:p", "已保存\n\n逐字正文");
+    expect(registry.get("p", "skeleton:p")).toMatchObject({
+      text: "已保存\n\n逐字正文",
+      live: { preview: "" },
+    });
+    registry.appendPreview("p", "skeleton:p", "未保存草稿");
+    registry.fail("p", "skeleton:p", "timeout");
+    registry.appendReasoning("p", "skeleton:p", "晚到");
+    expect(registry.get("p", "skeleton:p")).toMatchObject({
+      text: "已保存\n\n逐字正文",
+      live: { preview: "", reasoning: "核对因果" },
+      status: "error",
+    });
+  });
   it("regression: 空正文生成开始必须通知已连接订阅者（2026-06-22）", () => {
     const registry = createGenerationStreamRegistry();
     const events: GenerationStreamEvent[] = [];

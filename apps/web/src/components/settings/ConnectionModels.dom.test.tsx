@@ -152,7 +152,15 @@ describe("文本模型视觉能力标注（F-071）", () => {
     const client = new QueryClient();
     render(
       <QueryClientProvider client={client}>
-        <PersonalConnectionModels card={card} kind="text" />
+        {/* 连接测试是卡片级的动作（进行态与拦截都由连接卡传入），
+            所以直接挂面板时要显式给一份静止、未拦截的状态与一个空的动作。 */}
+        <PersonalConnectionModels
+          card={card}
+          kind="text"
+          testing={false}
+          testBlocked={false}
+          onTest={() => {}}
+        />
       </QueryClientProvider>,
     );
     const vl = screen.getByText("vl-model").closest("li") as HTMLElement;

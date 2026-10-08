@@ -56,6 +56,95 @@ function makePrompt() {
   });
 }
 
+describe("regression: 骨架分段原文不能覆盖宿主已解析意图（2026-10-07）", () => {
+  it("隔离技能增量只给可选旁路，观察失败与结束后的晚到分片不改变会话", async () => {
+    const observed: string[] = [];
+    let late: import("../types.js").LlmStreamHandlers | undefined;
+    const events: SessionEvent[] = [];
+    const skill: Skill = {
+      name: "story-skeleton",
+      description: "skeleton",
+      execution: "subagent",
+      instructions: "Generate the stage",
+      enabled: true,
+      version: 1,
+    };
+    const llm: LlmClient = {
+      call: async () => {
+        throw new Error("stream required");
+      },
+      stream: async (input, handlers) => {
+        if (input.purpose === "isolated_skill") {
+          late = handlers;
+          handlers.onTextDelta?.("live document");
+          handlers.onReasoningDelta?.("model reasoning");
+          handlers.onToolInputStart?.({ id: "w", name: "write_project_state" });
+          handlers.onToolInputDelta?.({ id: "w", delta: "partial" });
+        }
+        return { text: "done", toolCalls: [], usage: noUsage };
+      },
+    };
+    const session = new AgentSession({
+      sessionId: "live",
+      projectId: "p",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([skill]),
+      state: fakeState(),
+      onEvent: (event) => events.push(event),
+      skillStreamHandlers: {
+        onTextDelta: (text) => {
+          observed.push(text);
+        },
+        onReasoningDelta: (text) => {
+          observed.push(text);
+        },
+        onToolInputStart: () => {
+          throw new Error("observer failed");
+        },
+        onToolInputDelta: (event) => {
+          observed.push(event.delta);
+        },
+      },
+    });
+    await expect(
+      session.send("/story-skeleton 生成故事骨架", { hostRoutedSkill: true }),
+    ).resolves.toBe("done");
+    expect(observed).toEqual(["live document", "model reasoning", "partial"]);
+    late?.onTextDelta?.("late document");
+    late?.onReasoningDelta?.("late reasoning");
+    late?.onToolInputDelta?.({ id: "w", delta: "late" });
+    expect(observed).toHaveLength(3);
+    expect(events.filter((event) => event.type === "reasoning_delta")).toHaveLength(0);
+  });
+  it.each([true, false])(
+    "hostRoutedSkill=%s: 只有宿主路由可提供独立意图文本",
+    async (hostRoutedSkill) => {
+      const events: SessionEvent[] = [];
+      const session = new AgentSession({
+        sessionId: "stage",
+        projectId: "p",
+        prompt: makePrompt(),
+        llm: new FakeLlm([{ text: "done", toolCalls: [], usage: noUsage }]),
+        tools: makeRegistry(),
+        skills: fakeSkills([]),
+        state: fakeState(),
+        onEvent: (event) => events.push(event),
+      });
+      await session.send("分析小说章节中的剧情。", {
+        hostRoutedSkill,
+        hostWorkflowText: "生成并保存故事骨架。",
+      });
+      const route = events.find((event) => event.type === "workflow_route");
+      expect(route).toMatchObject({
+        type: "workflow_route",
+        route: { stage: hostRoutedSkill ? "script" : "novel" },
+      });
+    },
+  );
+});
+
 /**
  * 脚本化 LLM：按顺序返回预设响应，并记录每次调用入参。
  * 脚本耗尽就抛错——用例借此模拟 provider 在中途失败。
@@ -3586,6 +3675,100 @@ describe("AgentSession", () => {
       vi.useRealTimers();
     }
   });
+
+  // 对应 docs/fixlog/2026-10-07-story-stream-idle.md；工具循环真实执行，只有模型传输与时钟替代。
+  it.each(["slow_tool", "queued_next_call"])(
+    "regression: 故事骨架跨轮等待 %s 被上一轮空闲计时中止（2026-10-07）",
+    async (branch) => {
+      vi.useFakeTimers();
+      try {
+        let calls = 0;
+        const writes: unknown[] = [];
+        const skill: Skill = {
+          name: "story-skeleton",
+          description: "Build skeleton",
+          execution: "subagent",
+          instructions: "Read then save skeleton",
+          enabled: true,
+          version: 1,
+          allowedTools: ["read_project_state", "write_project_state"],
+          requiredTools: ["write_project_state"],
+          completion: "tool_commit",
+        };
+        const llm: LlmClient = {
+          async call() {
+            throw new Error("expected stream");
+          },
+          async stream(_input, handlers) {
+            calls++;
+            if (calls === 1) {
+              handlers.onReasoningDelta?.("read first");
+              return {
+                text: "",
+                toolCalls: [
+                  { id: "r", name: "read_project_state", arguments: { kind: "chapter_events" } },
+                ],
+                usage: noUsage,
+              };
+            }
+            if (calls === 2) {
+              if (branch === "queued_next_call")
+                await new Promise((resolve) => setTimeout(resolve, 130_000));
+              handlers.onActivity?.();
+              return {
+                text: "",
+                toolCalls: [
+                  {
+                    id: "w",
+                    name: "write_project_state",
+                    arguments: {
+                      kind: "script_workspace",
+                      action: "upsert",
+                      data: { kind: "skeleton", content: "完整骨架" },
+                    },
+                  },
+                ],
+                usage: noUsage,
+              };
+            }
+            return { text: "已保存", toolCalls: [], usage: noUsage };
+          },
+        };
+        const session = new AgentSession({
+          sessionId: "s1",
+          projectId: "p1",
+          prompt: makePrompt(),
+          llm,
+          tools: makeRegistry(),
+          skills: fakeSkills([skill]),
+          llmIdleTimeoutMs: 120_000,
+          model: "lmstudio::Qwen3.8-27B-FP8",
+          state: {
+            ...fakeState(),
+            read: async () => {
+              if (branch === "slow_tool")
+                await new Promise((resolve) => setTimeout(resolve, 130_000));
+              return { events: [] };
+            },
+            write: async (_kind, data) => {
+              writes.push(data);
+              return { ok: true };
+            },
+          },
+        });
+        const turn = session.send("/story-skeleton 生成故事骨架");
+        const assertion = expect(turn).resolves.toBe("已保存");
+        void assertion.catch(() => {});
+        await vi.advanceTimersByTimeAsync(131_000);
+        await assertion;
+        expect(writes).toEqual([{ kind: "skeleton", content: "完整骨架" }]);
+        expect(calls).toBe(3);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("streams isolated-skill subagent calls so a slow-but-alive run isn't killed by idle timeout", async () => {
     vi.useFakeTimers();

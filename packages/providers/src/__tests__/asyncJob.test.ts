@@ -285,3 +285,45 @@ describe("runAsyncJobTransport", () => {
     expect(poll).not.toHaveBeenCalled();
   });
 });
+
+// 端点路径重复自愈（2026-10-08）：Base URL 粘成完整提交端点时，提交与轮询共用剥重后的
+// 干净 base——只修提交不修轮询会让查询打到 …/v1/generations/v1/tasks/…。
+describe("createAsyncJobTransport baseUrl self-heal", () => {
+  it("keeps submit and poll on the cleaned base when the saved baseUrl ends with the submit path", async () => {
+    const def = {
+      ...genericDef,
+      endpoints: {
+        ...genericDef.endpoints,
+        submitPath: "/v1/generations",
+        pollPath: "/v1/tasks/{id}",
+      },
+    };
+    const cfg: ProviderConfig = {
+      ...genericConfig,
+      inputValues: { baseUrl: "https://video.test/v1/generations", apiKey: "fixture-key" },
+    };
+    const calls: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      calls.push(`${init?.method ?? "GET"} ${input}`);
+      if (init?.method === "POST") return Response.json({ id: "receipt-1" });
+      return Response.json({ status: "succeeded", url: "https://cdn.test/result.mp4" });
+    };
+
+    const transport = createAsyncJobTransport(def, cfg, fetchImpl);
+    await expect(
+      runAsyncJobTransport(
+        transport,
+        {},
+        {
+          sleep: async () => {},
+          pollIntervalMs: 1,
+          pollTimeoutMs: 100,
+        },
+      ),
+    ).resolves.toBe("https://cdn.test/result.mp4");
+
+    expect(calls).toContain("POST https://video.test/v1/generations");
+    expect(calls).toContain("GET https://video.test/v1/tasks/receipt-1");
+    expect(calls.some((call) => call.includes("/v1/generations/v1/"))).toBe(false);
+  });
+});

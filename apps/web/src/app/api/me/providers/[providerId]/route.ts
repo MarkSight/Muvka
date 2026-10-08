@@ -23,6 +23,7 @@ import {
   updatePersonalProviderDefinition,
   upsertProviderConfig,
 } from "@/lib/server/dataObjects/systemConfigCommands";
+import { configRowForScope } from "@/lib/server/providerConfigResolution";
 import {
   findVisibleProviderDefinition,
   visibleProviderDefinitionEntries,
@@ -52,7 +53,8 @@ const PersonalPutBody = UpdatePersonalProviderBodySchema.extend({
 });
 
 /**
- * ComfyUI 连接被启用时登记内置 studio 工作流（幂等，F-046）。注册失败不能让启用失败，所以吞掉
+ * 按保存后的实际启用状态登记内置 studio 工作流（幂等，F-046），不要求请求重复携带 enabled。
+ * 注册失败不能让启用失败，所以吞掉
  * 异常；跳过的条目由 `ensureBuiltinStudioWorkflows` 的返回值记录，界面仍可手工导入。
  */
 function seedStudioWorkflowsOnEnable(
@@ -210,7 +212,11 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
       return { revision };
     });
 
-    seedStudioWorkflowsOnEnable(db, nextDefinition, parsed.data.enabled);
+    seedStudioWorkflowsOnEnable(
+      db,
+      nextDefinition,
+      configRowForScope(db, providerId, userId)?.enabled,
+    );
     const config = db
       .select()
       .from(providerConfigs)
@@ -292,7 +298,7 @@ async function putBuiltin(req: Request, providerId: string, userId: string): Pro
     }
     throw error;
   }
-  seedStudioWorkflowsOnEnable(db, provider, parsed.data.enabled);
+  seedStudioWorkflowsOnEnable(db, provider, configRowForScope(db, providerId, userId)?.enabled);
   // 与个人路径返回同一份掩码 config：设置页保存成功后靠它把表单里的明文重置成掩码，
   // 否则刚输入的值和刷新后的掩码恒不相等，凭证 dirty 永远卡 true，「测试连接」被
   // 一直禁用（2026-10-03 用户报告：内置连接保存后点测试无反应）。

@@ -158,3 +158,17 @@
     flex-wrap: wrap;
   }
 }
+
+/*
+ * 连接测试结果提示的淡出：与添加抽屉的校验提示同一节奏（--motion-toast-life 5000ms，
+ * 70% 处开始淡出）。`validation-toast-fade` 的 keyframes 定义在 globals.css，两处共用。
+ */
+.connection-test-toast {
+  animation: validation-toast-fade var(--motion-toast-life) var(--motion-ease-in) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .connection-test-toast {
+    animation: none;
+  }
+}

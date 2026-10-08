@@ -13,11 +13,15 @@
 
 import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
-import { CREATION_GENERATION_PROFILE_REGISTRY } from "@/lib/server/creationGenerationRegistry";
+import {
+  CREATION_GENERATION_PROFILE_REGISTRY,
+  deriveOpenAiImageCreationProfiles,
+} from "@/lib/server/creationGenerationRegistry";
 import { getCreationThreadForUser } from "@/lib/server/dataObjects/creationThreadCommands";
 import { comfyWorkflowRowExists } from "@/lib/server/dataObjects/generationRequestCommands";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
+import type { MarkArtLandDb } from "@markartland/db";
 import { resolveGenerationProfile } from "@markartland/providers";
 import {
   CreationScopeSelectionSchema,
@@ -30,10 +34,6 @@ import {
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-// 与提交、目录同一份注册表（lib/server/creationGenerationRegistry）。
-const GENERATION_PROFILE_REGISTRY: readonly GenerationCapabilityProfile[] =
-  CREATION_GENERATION_PROFILE_REGISTRY;
-
 const ValidateBodySchema = z
   .object({
     scope: CreationScopeSelectionSchema,
@@ -43,6 +43,21 @@ const ValidateBodySchema = z
     recipe: z.unknown(),
   })
   .strict();
+
+/**
+ * 与提交、目录同一份按用户的候选集（lib/server/creationGenerationRegistry）：静态注册表
+ * （含 legacy 冻结重试档）+ 按用户派生的 openai_image 图片档。预检必须与提交同一口径，
+ * 否则 composer 会按预检结果钉一个提交必拒的自定义模型。
+ */
+function generationProfileRegistryFor(
+  db: MarkArtLandDb,
+  userId: string,
+): readonly GenerationCapabilityProfile[] {
+  return [
+    ...CREATION_GENERATION_PROFILE_REGISTRY,
+    ...deriveOpenAiImageCreationProfiles(db, userId),
+  ];
+}
 
 /** 与 `projectGenerationCapabilityForUi().profileRef` 同一形状，供冲突按 profile 归组。 */
 function profileRef(profile: GenerationCapabilityProfile): string {
@@ -101,6 +116,7 @@ export async function POST(req: Request) {
     const thread = getCreationThreadForUser(db, userId, threadId);
     if (!thread.ok) return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
+  const GENERATION_PROFILE_REGISTRY = generationProfileRegistryFor(db, userId);
 
   const parsedRecipe = GenerationRecipeSchema.safeParse(parsedBody.data.recipe);
   if (!parsedRecipe.success) {

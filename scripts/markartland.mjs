@@ -582,13 +582,12 @@ function hasRuntimeWebDependency({ rootDir = ROOT_DIR } = {}) {
 }
 
 /**
- * 生产构建参数：`--filter @markartland/web... build`（`...` 带上 workspace 依赖）。
+ * Web 自身的生产构建参数；workspace 依赖由启动器先用 Turbo 准备。
  *
  * 必须连共享包一起编译，否则共享包改动后 Next 会复用到旧的 dist 声明，在类型检查阶段失败。
  */
 export function runtimeWebBuildArgs() {
-  // 带上 workspace 依赖，让 shared/db/agent 等包的改动先编译出来。
-  return ["--filter", "@markartland/web...", "build"];
+  return ["--filter", "@markartland/web", "build"];
 }
 
 /**
@@ -613,6 +612,16 @@ export function ensureRuntimeWebBuild({ rootDir = ROOT_DIR, runBuild = pnpm } = 
   } else {
     console.log("Production Web build is missing; building it once before startup.");
   }
+  // 只缓存传递依赖：Web 的新鲜度由上面的判断负责，不能恢复其他 HEAD 的 Web 元数据。
+  // Turbo 同时保持依赖拓扑顺序，shared/db 等改动仍会先构建出最新 dist。
+  runBuild([
+    "exec",
+    "turbo",
+    "run",
+    "build",
+    "--filter=@markartland/web...",
+    "--filter=!@markartland/web",
+  ]);
   runBuild(runtimeWebBuildArgs());
 }
 

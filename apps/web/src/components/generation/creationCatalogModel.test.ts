@@ -211,3 +211,39 @@ describe("enabled-only visibility (已停用的模型不再被 pin)", () => {
     expect(reconciled).toBe(stored);
   });
 });
+
+describe("cross-modality pin healing (regression: 跨模态切模态生成无响应，2026-10-07)", () => {
+  it("reconcile re-pins an image draft whose pin names a video profile onto the image family", () => {
+    // 存量脏草稿：视频会话钉视频档后切到图片（旧版 switchModality 保留 pin），
+    // fixlog docs/fixlog/2026-10-07-跨模态切模态生成无响应.md。目录对账必须把它 heal 回
+    // 图片族——模型触发器兜底显示的正是这个族，钉选不能与显示各说各话。
+    const stored: GenerationRecipe = {
+      modality: "image",
+      mode: "text",
+      prompt: { text: "一只黑色的猫咪" },
+      inputs: [],
+      controls: { promptEnhancement: false },
+      selection: {
+        policy: "pinned",
+        providerId: "comfyui",
+        modelName: "comfyui-minimax-h3-studio-t2v:cwf_e50510508dc7e55e",
+      },
+      output: { image: { count: 1, aspect: "1:1", resolution: "2K", format: "png" } },
+    };
+    const reconciled = reconcileWithCatalog(localCatalogFixture(), stored);
+    expect(reconciled.modality).toBe("image");
+    const { selection } = reconciled;
+    if (selection.policy !== "pinned") throw new Error("expected a pinned draft");
+    // 重钉到图片族服务 text 模式的档（studio t2i），不是视频档。
+    const imageEntries = COMFYUI_LOCAL_GENERATION_PROFILES.filter(
+      (profile) => profile.modality === "image",
+    );
+    expect(
+      imageEntries.some(
+        (profile) =>
+          profile.providerId === selection.providerId && profile.modelName === selection.modelName,
+      ),
+    ).toBe(true);
+    expect(reconciled.prompt.text).toBe("一只黑色的猫咪");
+  });
+});

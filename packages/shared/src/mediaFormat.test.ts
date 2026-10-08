@@ -120,11 +120,15 @@ describe("aspectPixels (B3)", () => {
 
 describe("RESOLUTION_ORDER / sortResolutions", () => {
   it("declares the spec order", () => {
-    expect(RESOLUTION_ORDER).toEqual(["480p", "720p", "1080p", "768P", "1.5K", "2K", "4K"]);
+    expect(RESOLUTION_ORDER).toEqual(["480p", "720p", "1080p", "768P", "1K", "1.5K", "2K", "4K"]);
   });
 
   it("orders known resolutions by spec order", () => {
     expect(sortResolutions(["480p", "1080p", "720p"])).toEqual(["480p", "720p", "1080p"]);
+  });
+
+  it("orders the image K ladder 1K → 1.5K → 2K → 4K instead of trailing 1K as unknown", () => {
+    expect(sortResolutions(["4K", "1K", "2K", "1.5K"])).toEqual(["1K", "1.5K", "2K", "4K"]);
   });
 
   it("matches known resolutions case-insensitively while preserving original casing in output", () => {

@@ -4,12 +4,13 @@
  * 个人连接的模型列表管理：读写连接定义里「声明」的模型，而不是端点的发现结果。
  *
  * 数据来源：`["model-defaults"]` 查询与 `PUT /api/me/providers/{id}`；任何写成功后同时失效
- * `["connections-classified", "user"]`、`["me-catalog"]`、`["connections"]`，让卡片列表与模型选择器一起刷新。
+ * `["connections-classified", "user"]`、`["me-catalog"]`、`["creationModelCatalog"]`、`["connections"]`，让卡片列表与模型选择器一起刷新。
  * 默认绑定悬空防护：改名/删除动到当前默认指向的那个模型名时，同一次保存流程里追加
  * `DELETE /api/me/model-defaults?kind=...` 清掉绑定（服务端不跟随改名）；若这一步失败，先失效
  * `["model-defaults"]` 与连接列表查询让界面反映已保存的定义，再显式报可重试的错误——
  * 定义已保存、只差清绑定这一步，不能按整体失败呈现。
- * 状态集合：空列表（未声明模型）、编辑态（每行原地切表单）、每行的链接测试（无 / 运行中 / 判定文案）。
+ * 状态集合：空列表（未声明模型）、编辑态（每行原地切表单）、每行的连接测试（无 / 运行中）；
+ * 测试结论不写在这里，由连接卡在右下角提示。
  * 响应式：表单用 `flex-wrap`，窄屏时字段与按钮换行；没有触控专有分支。
  *
  * 凭证分层与并发（D-020、D-024）：同一 provider 先取个人连接、没有再落到系统连接；每条连接（配置行）
@@ -21,8 +22,10 @@
  * 否则一边填一边被后台结果冲掉。来源（端点 / 推断）必须标出来——推断值来自一张会过期的家族表，
  * 让用户以为它是端点给的事实会直接把错误的能力写进定义。
  *
- * 边界：本组件不判断连接是否可用——那是外层卡片的「测试连接」；这里的链接测试只回答
- * 「端点自己的列表里有没有这个模型 id」。长度查询也从不挡保存：查不到就留空，由定义默认值兜底。
+ * 边界：模型行的测试按钮跑的是整条连接的连通性测试（`POST /api/me/providers/:id/test`），不承诺
+ * 单个模型可用；进行态与「表单有未保存改动」的拦截由外层卡片传入，结论也由卡片在右下角提示
+ * （见 docs/designs/2026-10-07-模型行整体连接测试.md）。长度查询也从不挡保存：查不到就留空，
+ * 由定义默认值兜底。
  */
 
 import { api } from "@/lib/api";
@@ -81,9 +84,6 @@ interface Defaults {
     Record<ConnectionKind, { providerId: string; modelName: string; scope: string }>
   >;
 }
-
-/** 一行链接测试的结果：进行中，或一个带文案的判定（`ok` 只反映这次探测）。 */
-type ModelTestState = { state: "running" } | { state: "verdict"; ok: boolean | null; text: string };
 
 /**
  * `GET …/models?metadata=` 的返回：模型长度元数据。`null` 表示该维度没有可靠值（界面留空），
@@ -262,18 +262,29 @@ function TokenLengthFields({
  * 自定义端点没有理由提供发现接口；即便它恰好会应答 `/models`（Volcengine Ark 就会），那个结果也不是契约——
  * 这条连接能生成什么，完全由它自己的定义声明。所以本面板直接读写声明，不依赖发现。
  *
- * 每行只显示模型 id，带四个纯图标动作：链接测试、编辑、移除与启停开关。开关写的是连接的
+ * 每行只显示模型 id，带四个纯图标动作：连接测试、编辑、移除与启停开关。开关写的是连接的
  * `enabledModels` 白名单（空 = 全部启用，与 `ProviderRegistry.enabledModels` 同语义）；每行的
- * 链接测试会强制重新拉一次端点自己的列表，报告这个 id 是否真的在里面。连接是否可用由外层卡片的
- * 「测试连接」判断，本面板从不声称连接是通的。
+ * 连接测试对着整条连接发一次探针，结论由连接卡在右下角提示，本面板不声称连接是通的。
+ *
+ * 进行态与「凭据表单有未保存改动」的拦截都由调用方（连接卡）传入：测试本身是卡片级的动作，
+ * 面板只负责把它挂到每一行的图标上。
  */
 export function PersonalConnectionModels({
   card,
   kind,
+  testing,
+  testBlocked,
+  onTest,
 }: {
   card: ConnectionCard;
   /** 卡片上方的类别页签：新模型加入的类别。 */
   kind: ConnectionKind;
+  /** 整条连接正在测试：每行的测试图标都转起来并禁用，避免重复发探针。 */
+  testing: boolean;
+  /** 凭据表单有未保存改动：测试只探存量凭证，此时按钮禁用并提示先保存。 */
+  testBlocked: boolean;
+  /** 发起整条连接的连通性测试；结论由连接卡在右下角提示。 */
+  onTest: () => void;
 }) {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
@@ -289,7 +300,6 @@ export function PersonalConnectionModels({
   const [editTokensEdited, setEditTokensEdited] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<ModelEditDraft | null>(null);
-  const [tests, setTests] = useState<Record<string, ModelTestState>>({});
   const [error, setError] = useState<string | null>(null);
 
   // 只有当连接级协议真的能服务这个类别时，模型才可以继承它。多模态连接靠逐模型协议覆盖把别的类别
@@ -395,6 +405,7 @@ export function PersonalConnectionModels({
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["connections-classified", "user"] });
     queryClient.invalidateQueries({ queryKey: ["me-catalog"] });
+    queryClient.invalidateQueries({ queryKey: ["creationModelCatalog"] });
     queryClient.invalidateQueries({ queryKey: ["connections"] });
   };
 
@@ -454,46 +465,6 @@ export function PersonalConnectionModels({
       invalidate();
     },
     onError: (mutationError) => setError(saveErrorText(mutationError)),
-  });
-
-  // 链接测试回答的是「端点列不列这个模型」——对保存版本发只读远端探针，只查这一个 id。
-  // 发现是辅助手段（失败从不挡生成），所以判定只说探测到了什么，不承诺更多。
-  const testModel = useMutation({
-    mutationFn: async (id: string) => {
-      setTests((current) => ({ ...current, [id]: { state: "running" } }));
-      try {
-        const result = await api<{
-          probe: { ok: boolean | null; code?: string | null; detail?: string };
-        }>(`/api/me/providers/${card.id}/models?kind=${kind}&verify=${encodeURIComponent(id)}`);
-        const found = result.probe.ok;
-        setTests((current) => ({
-          ...current,
-          [id]: {
-            state: "verdict",
-            ok: found,
-            text:
-              found === null
-                ? t.connectionsModelTestUnknown
-                : found
-                  ? t.connectionsModelTestOk
-                  : result.probe.code === "model_probe_not_found"
-                    ? t.connectionsModelTestMissing
-                    : `${t.connectionsModelTestFailed} · ${result.probe.detail ?? ""}`,
-          },
-        }));
-      } catch (mutationError) {
-        const message =
-          mutationError instanceof Error ? mutationError.message : String(mutationError);
-        setTests((current) => ({
-          ...current,
-          [id]: {
-            state: "verdict",
-            ok: false,
-            text: `${t.connectionsModelTestFailed} · ${message}`,
-          },
-        }));
-      }
-    },
   });
 
   const setDefault = useMutation({
@@ -615,11 +586,17 @@ export function PersonalConnectionModels({
   /**
    * 移除一行声明；删掉某类最后一个可达模型会被服务端定义校验拒掉（`unsupported_transport_kind`），这里不预判。
    * 被删的是当前默认指向的模型时，同一次保存流程里清掉随之悬空的默认绑定。
+   * 若当前连接配置了 enabledModels 白名单且包含被删模型，同一次 PUT 将其从白名单中移出，避免留下悬空条目。
    */
   const removeModel = (id: string) => {
     setError(null);
+    const enabledModels =
+      card.enabledModels.length > 0 && card.enabledModels.includes(id)
+        ? card.enabledModels.filter((name) => name !== id)
+        : undefined;
     save.mutate({
       models: withModelRemoved(card.declaredModels, kind, id),
+      enabledModels,
       clearStaleDefault: currentDefault?.providerId === card.id && currentDefault?.modelName === id,
     });
   };
@@ -785,7 +762,6 @@ export function PersonalConnectionModels({
                 declaredNames,
                 model.modelName,
               );
-              const test = tests[model.modelName];
               // 长度摘要：只有声明过长度的行才有内容，没声明的行不渲染这一段。
               const tokenSummary = modelTokenSummary(model, {
                 context: t.connectionsTokenContextShort,
@@ -811,15 +787,15 @@ export function PersonalConnectionModels({
                       <button
                         type="button"
                         className="btn-ghost h-7 w-7 p-0"
-                        title={t.connectionsModelLinkTest}
-                        aria-label={`${t.connectionsModelLinkTest} ${model.modelName}`}
-                        disabled={testModel.isPending}
-                        onClick={() => testModel.mutate(model.modelName)}
+                        title={testBlocked ? t.connectionsSaveFirst : t.connectionsTest}
+                        aria-label={`${t.connectionsTest} ${model.modelName}`}
+                        disabled={testing || testBlocked}
+                        onClick={onTest}
                       >
                         <PlugZap
                           size={13}
                           aria-hidden="true"
-                          className={test?.state === "running" ? "animate-pulse" : ""}
+                          className={testing ? "animate-pulse" : ""}
                         />
                       </button>
                       <button
@@ -835,6 +811,7 @@ export function PersonalConnectionModels({
                       <button
                         type="button"
                         className="btn-ghost btn-xs w-7 p-0 text-fg-subtle"
+                        title={t.connectionsModelRemove}
                         aria-label={`${t.connectionsModelRemove} ${model.modelName}`}
                         disabled={save.isPending}
                         onClick={() => removeModel(model.modelName)}
@@ -878,19 +855,6 @@ export function PersonalConnectionModels({
                       </button>
                     </span>
                   </div>
-                  {test?.state === "verdict" && (
-                    <p
-                      className={`mt-1 text-11 ${
-                        test.ok === null
-                          ? "text-fg-muted"
-                          : test.ok
-                            ? "text-status-success-fg"
-                            : "text-status-danger-fg"
-                      }`}
-                    >
-                      {test.text}
-                    </p>
-                  )}
                 </li>
               );
             })}

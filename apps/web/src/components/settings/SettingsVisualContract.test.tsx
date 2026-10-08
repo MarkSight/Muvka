@@ -8,8 +8,10 @@ import "@testing-library/jest-dom/vitest";
  * §2.4 / §2.7 / §5.6）。
  *
  * 只钉两条带具体数值的迁移规则，断言对象是真实渲染出的 DOM，不是源码快照：
- *   1. §2.4 / D-006：测试连接的结论段与行级状态 chip 用登记语义色（`status-success-*` /
- *      `status-danger-*`），不得出现 Tailwind 原色；探测进行中要有可辨认的进行中反馈。
+ *   1. §2.4 / D-006：连接测试的右下角结果提示与行头状态 chip 用登记语义色（`status-success-*` /
+ *      `status-danger-*`），不得出现 Tailwind 原色；测试进行中要有可辨认的进行中反馈。
+ *      测试入口只有模型行那一个图标，跑的是整条连接的连通性测试，见
+ *      `docs/designs/2026-10-07-模型行整体连接测试.md`。
  *   2. §5.6：设置工作台使用 1040px 宽度上限，为导航、凭证与模型列表保留空间。
  *
  * 这两条都是 className 契约，而 className 正是本次迁移允许改的部分（只改 className / CSS /
@@ -63,8 +65,7 @@ vi.mock("@tanstack/react-query", async () => {
     }) => {
       // 够真实的 mutator：`mutate()` 先跑 `mutationFn`，再派发组件自己的 `onSuccess`/`onError`，
       // 并把结果写进 React state，让返回的 `data` / `isPending` 真的触发重渲染。
-      // 没有这次重渲染，靠 `test.data` 渲染的「测试连接」结论段永远不会出现，断言就会打在一张
-      // 从未被真正测到的卡片上。
+      // 模型行链接测试的「进行中」反馈直接读 `isPending`，没有这次重渲染就永远看不到那个态。
       const [state, setState] = React.useState<{
         isPending: boolean;
         isError: boolean;
@@ -105,29 +106,13 @@ vi.mock("@/lib/i18n/provider", async () => {
     useI18n: () => ({
       locale: "zh",
       setLocale: vi.fn(),
-      // 组件文案取真正的 zh 字典（导航与标签断言的就是线上文案），只给本次迁移改名的几个串
-      // 补上合成 key。Proxy 让字典按 key 读取，缺条目时暴露为 `t:<key>` 而不是 `undefined`。
-      t: new Proxy(
-        {
-          ...DICTIONARIES.zh,
-          settings: "设置",
-          connectionsTest: "测试连接",
-          connectionsTestRunning: "正在测试…",
-          connectionsTestOk: "连接可用",
-          connectionsNotConnected: "未连接",
-          connectionsTestUnknown: "未知",
-          connectionsManage: "管理",
-          connectionsStatusConfigured: "已配置",
-          connectionsStatusNotConfigured: "未配置",
-          enabled: "已启用",
-          notEnabledLabel: "未启用",
-          connectionsUntested: "未测试",
-          connectionsSave: "保存连接",
-        } as Record<string, string>,
-        {
-          get: (target: Record<string, string>, key: string) => target[key] ?? `t:${key}`,
-        },
-      ),
+      // 组件文案取真正的 zh 字典（导航、标签与结论断言的就是线上文案）。Proxy 让字典按 key 读取，
+      // 缺条目时暴露为 `t:<key>` 而不是 `undefined`——漏掉一个 key 会立刻在断言里现形。
+      // 连接级测试的三个串已随路由下线，这里不再补合成 key（见
+      // docs/designs/2026-10-07-移除连接级测试连接.md）。
+      t: new Proxy(DICTIONARIES.zh as Record<string, string>, {
+        get: (target: Record<string, string>, key: string) => target[key] ?? `t:${key}`,
+      }),
     }),
   };
 });
@@ -161,16 +146,22 @@ function paletteHits(root: HTMLElement): string[] {
   return hits;
 }
 
+/**
+ * 分类视图的响应夹具。`lastTestOk` 就是行头第三个标签的数据源：夹具按用例传入三档取值。
+ */
 function response(lastTestOk: boolean | null, overrides: Record<string, unknown> = {}) {
   return {
-    // `inputs` 必须非空：「测试连接」按钮在凭据表单的 `trailing` 槽里，只有声明了凭据输入的
-    // 连接才渲染它（见 `ClassifiedConnections.tsx` 的 `ConnectionCredentialsForm`）。
+    // `inputs` 必须非空：凭据表单按声明的输入渲染字段，空数组等于一张没有内容可编辑的卡。
     providers: [
       {
         id: "personal_a",
         name: "我的文本服务",
         description: "",
+        transport: "openai_compatible",
         inputs: [{ key: "apiKey", type: "password", label: "API Key", required: true }],
+        // 声明模型（`provider.models`）才是模型行的来源；`definitions[].modelsByKind` 只用于
+        // 判定「这个类别是不是待添加」。少了这一段，展开面板里就没有任何模型行可测。
+        models: [{ kind: "text", modelName: "m1", name: "M1" }],
       },
     ],
     definitions: [
@@ -238,15 +229,17 @@ function openManagePanel(container: HTMLElement): HTMLElement {
   return container;
 }
 
-/**
- * 按文案找「测试连接」的结论段，而不是按 test id——本次迁移只允许改 className，
- * 不给源码加属性。
- */
-function verdictElement(container: HTMLElement, text: string): HTMLElement {
-  const el = Array.from(container.querySelectorAll("p")).find((p) =>
-    (p.textContent ?? "").startsWith(text),
+/** 按文案找行头状态 chip：同一行还有「已配置 / 已启用」两个 chip，只能靠文案区分。 */
+function chipByText(container: HTMLElement, text: string): HTMLElement | undefined {
+  return Array.from(container.querySelectorAll<HTMLElement>(".chip")).find(
+    (chip) => (chip.textContent ?? "").trim() === text,
   );
-  if (!el) throw new Error(`verdict paragraph starting with "${text}" not found`);
+}
+
+/** 找右下角的连接测试结果提示：它是卡片里唯一带这个类名的节点。 */
+function testToast(container: HTMLElement): HTMLElement {
+  const el = container.querySelector<HTMLElement>(".connection-test-toast");
+  if (!el) throw new Error("connection test toast not found");
   return el;
 }
 
@@ -261,35 +254,44 @@ describe("connection status uses registered status tokens (§2.4, D-006)", () =>
     expect(paletteHits(container)).toEqual([]);
   });
 
-  it("paints a passing 测试连接 verdict with the success token", async () => {
+  it("paints a passing connection test toast with the success token", async () => {
     mocks.queryState.data = response(true);
-    mocks.api.mockResolvedValue({
-      status: { state: "connected", detail: "" },
-    });
+    // 模型行的按钮跑整体连接测试：`POST …/test` 回一条连接状态。
+    mocks.api.mockResolvedValue({ status: { state: "connected", detail: "" } });
     const { container } = render(<ClassifiedConnections />);
     openManagePanel(container);
 
-    fireEvent.click(within(container).getByRole("button", { name: "测试连接" }));
-    const verdict = await waitFor(() => verdictElement(container, "连接可用"));
-    expect(verdict.className).toContain("text-status-success-fg");
-    expect(verdict.className).toContain("border-status-success-border");
-    expect(verdict.className).toContain("bg-status-success-soft");
+    fireEvent.click(within(container).getByRole("button", { name: "测试连接 m1" }));
+    const toast = await waitFor(() => testToast(container));
+    expect(toast.className).toContain("bg-status-success-soft");
+    expect(toast.className).toContain("text-status-success-fg");
+    // 行头第三个标签读落库的 `lastTestOk`，同样走登记语义色。
+    const chip = chipByText(container, "已连接");
+    expect(chip).not.toBeUndefined();
+    expect(chip?.className).toContain("bg-status-success-soft");
+    expect(chip?.className).toContain("text-status-success-fg");
     expect(paletteHits(container)).toEqual([]);
   });
 
-  it("paints a failing 测试连接 verdict with the danger token", async () => {
+  it("paints a failing connection test toast with the danger token", async () => {
+    // 落库结论为不通过：行头第三个标签走 danger 语义色。
     mocks.queryState.data = response(false);
     mocks.api.mockResolvedValue({
-      status: { state: "disconnected", detail: "" },
+      status: { state: "disconnected", detail: "401 Unauthorized" },
     });
     const { container } = render(<ClassifiedConnections />);
     openManagePanel(container);
 
-    fireEvent.click(within(container).getByRole("button", { name: "测试连接" }));
-    const verdict = await waitFor(() => verdictElement(container, "未连接"));
-    expect(verdict.className).toContain("text-status-danger-fg");
-    expect(verdict.className).toContain("border-status-danger-border");
-    expect(verdict.className).toContain("bg-status-danger-soft");
+    fireEvent.click(within(container).getByRole("button", { name: "测试连接 m1" }));
+    const toast = await waitFor(() => testToast(container));
+    expect(toast.className).toContain("bg-status-danger-soft");
+    expect(toast.className).toContain("text-status-danger-fg");
+    // 失败原因用服务端原文，不本地化成又一句套话。
+    expect(toast.textContent).toContain("401 Unauthorized");
+    const chip = chipByText(container, "未连接");
+    expect(chip).not.toBeUndefined();
+    expect(chip?.className).toContain("bg-status-danger-soft");
+    expect(chip?.className).toContain("text-status-danger-fg");
     expect(paletteHits(container)).toEqual([]);
   });
 
@@ -301,21 +303,24 @@ describe("connection status uses registered status tokens (§2.4, D-006)", () =>
     // 中性兜底是 Tier-2 表面别名，守卫也判它合法。
     const chips = container.querySelectorAll(".chip");
     expect(chips.length).toBeGreaterThan(0);
+    // 从未跑过整体测试时，行头第三个标签是「未测试」，不带语义色。
+    expect(chipByText(container, "未测试")?.className).toContain("bg-chip");
   });
 
-  it("shows a running affordance on the probe button while 测试连接 is in flight", async () => {
+  it("shows a running affordance on the model row while the connection test is in flight", async () => {
     mocks.queryState.data = response(true);
-    // 永不 resolve：整个用例期间探测都停在飞行中，正是要断言的那个状态。
+    // 永不 resolve：整个用例期间测试都停在飞行中，正是要断言的那个状态。
     mocks.api.mockReturnValue(new Promise(() => {}));
     const { container } = render(<ClassifiedConnections />);
     openManagePanel(container);
 
-    fireEvent.click(within(container).getByRole("button", { name: "测试连接" }));
-    // 进行中不能只靠颜色表达：图标在动，标签也切成「正在测试…」。
+    fireEvent.click(within(container).getByRole("button", { name: "测试连接 m1" }));
+    // 进行中不能只靠颜色表达：按钮禁用，且这一行的测试图标在动。
     await waitFor(() => {
-      expect(container.querySelector(".animate-pulse")).not.toBeNull();
+      const button = within(container).getByRole("button", { name: "测试连接 m1" });
+      expect(button).toBeDisabled();
+      expect(button.querySelector(".animate-pulse")).not.toBeNull();
     });
-    expect(within(container).getByRole("button", { name: "正在测试…" })).toBeTruthy();
     expect(paletteHits(container)).toEqual([]);
   });
 });

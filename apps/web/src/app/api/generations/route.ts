@@ -14,6 +14,7 @@ import { currentUserId } from "@/lib/server/auth";
 import { serverContext } from "@/lib/server/context";
 import {
   CREATION_GENERATION_PROFILE_REGISTRY,
+  deriveOpenAiImageCreationProfiles,
   resolveCreationAvailability,
 } from "@/lib/server/creationGenerationRegistry";
 import { scheduleThreadTitleGeneration } from "@/lib/server/creationThreadTitle";
@@ -99,7 +100,12 @@ export async function POST(req: Request) {
     threadId: parsed.data.threadId,
     clientRequestId: parsed.data.requestId,
     recipe: parsed.data.recipe,
-    capabilityProfiles: CREATION_GENERATION_PROFILE_REGISTRY,
+    // 20261007：静态注册表（含 legacy 冻结重试档）+ 按用户派生的 openai_image 图片档——
+    // 与目录、预检同一份候选集，composer 钉得住的自定义连接模型提交也必须被接受。
+    capabilityProfiles: [
+      ...CREATION_GENERATION_PROFILE_REGISTRY,
+      ...deriveOpenAiImageCreationProfiles(db, userId),
+    ],
     availability: resolveCreationAvailability(db, userId),
   });
   if (!outcome.ok) return failureResponse(outcome);

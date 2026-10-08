@@ -80,16 +80,49 @@ export function providerModelListingUrl(
     case "openai_compatible":
     case "openai_image":
     case "seedance_ark":
-      return `${baseUrl}/models`;
+      return joinProviderUrl(baseUrl, "/models");
     case "generic_tts": {
       const speechUrl = providerEndpointUrl(def, config, def.endpoints.submitPath);
       if (speechUrl.endsWith("/audio/speech"))
         return `${speechUrl.slice(0, -"/audio/speech".length)}/models`;
-      return `${baseUrl}/models`;
+      return joinProviderUrl(baseUrl, "/models");
     }
     default:
       return null;
   }
+}
+
+/**
+ * 剥掉 `baseUrl` 末尾与 `path` 重复的尾段（含连续多段与大小写变体），返回干净 base。
+ *
+ * 为什么存在：传输契约是「总是把 submitPath 追加到 base 之后」，用户把官网示例里的
+ * 完整端点（如 `…/api/v3/images/generations`）粘进 Base URL 时，请求会打到
+ * `…/images/generations/images/generations`——鉴权放行后网关对畸形路径回 500/404，
+ * 表象像 provider 故障，用户无从定位（2026-10-08 火山 agent plan 事故，
+ * docs/designs/2026-10-08-端点路径重复自愈.md）。base 以待追加路径结尾时不存在
+ * 「尾段出自本意」的可用解释，所以这里允许自动剥除；剩余部分不再形如带 scheme 的
+ * URL 时停止，防止把 `https://host` 剥成 `https:`。
+ * 大小写不敏感：粘贴来源常改写大小写；剥除用原串切片，追加仍用声明路径原文。
+ */
+export function withoutTrailingPath(baseUrl: string, path: string): string {
+  const trimmedPath = path.trim().replace(/\/+$/, "");
+  if (!trimmedPath || trimmedPath === "/") return baseUrl;
+  let base = baseUrl.trim().replace(/\/+$/, "");
+  const suffix = trimmedPath.toLowerCase();
+  while (base.toLowerCase().endsWith(suffix)) {
+    const candidate = base.slice(0, base.length - suffix.length).replace(/\/+$/, "");
+    if (!candidate.includes("://")) break;
+    base = candidate;
+  }
+  return base;
+}
+
+/**
+ * 组装「base + path」的请求 URL：先经 {@link withoutTrailingPath} 剥掉重复尾段再拼接。
+ * `path` 原样追加（厂商路径可能不带前导 `/`，由调用方保持既有拼接口径）。
+ */
+export function joinProviderUrl(baseUrl: string, path: string): string {
+  return `${withoutTrailingPath(baseUrl, path)}${path}`;
 }
 
 /** TTS 的历史定义可能自带 /v1；用户填写 API 前缀时只拼接一次版本路径。 */
@@ -103,5 +136,5 @@ export function providerEndpointUrl(
     def.transport === "generic_tts" && baseUrl.endsWith("/v1") && path.startsWith("/v1/")
       ? path.slice("/v1".length)
       : path;
-  return `${baseUrl}${effectivePath}`;
+  return joinProviderUrl(baseUrl, effectivePath);
 }

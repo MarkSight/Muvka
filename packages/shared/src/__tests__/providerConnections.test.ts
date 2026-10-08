@@ -627,6 +627,9 @@ describe("connection input advice", () => {
     ]);
     const base = advice.find((entry) => entry.reason === "base_url_repeats_submit_path");
     expect(base?.suggestion).toBe("https://ark.cn-beijing.volces.com/api/plan/v3");
+    // 自愈生效后（docs/designs/2026-10-08-端点路径重复自愈.md），文案必须如实说明
+    // 重复路径已被自动剥除，不再声称「会 404」。
+    expect(base?.message).toContain("trimmed automatically");
   });
 
   it("stays silent for a correctly filled connection", () => {

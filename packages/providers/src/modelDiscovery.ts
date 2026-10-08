@@ -11,7 +11,7 @@
  * 契约由 `__tests__/modelDiscovery.test.ts` 锁定。
  */
 import type { ModelKind, ProviderConfig, ProviderDef } from "@markartland/shared";
-import { providerBaseUrl } from "./baseUrl.js";
+import { joinProviderUrl, providerBaseUrl } from "./baseUrl.js";
 
 /**
  * 一条可用于界面选择的模型条目。
@@ -91,7 +91,7 @@ export async function discoverProviderModels(
 
   let response: Response;
   try {
-    response = await fetchFn(`${baseUrl}/models`, {
+    response = await fetchFn(joinProviderUrl(baseUrl, "/models"), {
       headers: providerAuthHeaders(def, config),
       signal: AbortSignal.timeout(15_000),
     });
@@ -122,9 +122,15 @@ export async function discoverProviderModels(
   }
 
   // provider 已声明为其它 kind 的跨模态模型不得漏进本次 kind 的清单
-  // （例如同一个模型的文本与视频声明都有，文本清单里不能出现视频 id）。
+  // （例如同一个模型只有视频声明而无文本声明，文本清单里不能出现视频 id）。
+  // 若模型在当前 kind 下也已声明，则属于多模态模型，保留在本次清单中。
+  const declaredThisKind = new Set(
+    def.models.filter((model) => model.kind === kind).map((model) => model.modelName),
+  );
   const crossModal = new Set(
-    def.models.filter((model) => model.kind !== kind).map((model) => model.modelName),
+    def.models
+      .filter((model) => model.kind !== kind && !declaredThisKind.has(model.modelName))
+      .map((model) => model.modelName),
   );
   const seen = new Set<string>();
   const remote: DiscoveredProviderModel[] = [];

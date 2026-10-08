@@ -8,7 +8,13 @@
  */
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
-import { providerBaseUrl } from "../baseUrl.js";
+import {
+  joinProviderUrl,
+  providerBaseUrl,
+  providerEndpointUrl,
+  providerModelListingUrl,
+  withoutTrailingPath,
+} from "../baseUrl.js";
 import { BUILTIN_PROVIDERS } from "../builtin.js";
 import { specializeDefForModel } from "../specialize.js";
 
@@ -77,5 +83,109 @@ describe("providerBaseUrl", () => {
       inputValues: { baseUrl: "https://proxy.example.test/v1" },
     });
     expect(providerBaseUrl(deepseekDef, cfg)).toBe("https://api.deepseek.com/v1");
+  });
+});
+
+// 端点路径重复自愈（2026-10-08）：用户把官网示例里的完整端点粘进 Base URL 时，
+// 传输层还要追加一次 submitPath，请求会打到 …/images/generations/images/generations。
+// 设计见 docs/designs/2026-10-08-端点路径重复自愈.md（D-1）。
+describe("withoutTrailingPath / joinProviderUrl", () => {
+  it("joins a normal base and path unchanged", () => {
+    expect(joinProviderUrl("https://ark.test/api/v3", "/images/generations")).toBe(
+      "https://ark.test/api/v3/images/generations",
+    );
+  });
+
+  it("self-heals a pasted full endpoint URL back to the single request path", () => {
+    expect(
+      joinProviderUrl(
+        "https://ark.cn-beijing.volces.com/api/plan/v3/images/generations",
+        "/images/generations",
+      ),
+    ).toBe("https://ark.cn-beijing.volces.com/api/plan/v3/images/generations");
+  });
+
+  it("strips repeated duplication from an already doubled value", () => {
+    expect(
+      withoutTrailingPath(
+        "https://ark.test/api/v3/images/generations/images/generations",
+        "/images/generations",
+      ),
+    ).toBe("https://ark.test/api/v3");
+    expect(
+      joinProviderUrl(
+        "https://ark.test/api/v3/images/generations/images/generations",
+        "/images/generations",
+      ),
+    ).toBe("https://ark.test/api/v3/images/generations");
+  });
+
+  it("strips case-insensitively but keeps the declared path's spelling", () => {
+    expect(
+      joinProviderUrl("https://ark.test/api/v3/Images/Generations", "/images/generations"),
+    ).toBe("https://ark.test/api/v3/images/generations");
+  });
+
+  it("does not strip when the base only shares a prefix with the path", () => {
+    expect(joinProviderUrl("https://ark.test/api/v3/images", "/images/generations")).toBe(
+      "https://ark.test/api/v3/images/images/generations",
+    );
+  });
+
+  it("never strips below the origin", () => {
+    expect(joinProviderUrl("https://host/images/generations", "/images/generations")).toBe(
+      "https://host/images/generations",
+    );
+  });
+
+  it("returns the base unchanged for an empty or root path", () => {
+    expect(joinProviderUrl("https://ark.test/api/v3", "")).toBe("https://ark.test/api/v3");
+    expect(withoutTrailingPath("https://ark.test/api/v3", "/")).toBe("https://ark.test/api/v3");
+  });
+});
+
+describe("providerEndpointUrl / providerModelListingUrl dedupe", () => {
+  const ttsDef = {
+    id: "tts-test",
+    version: "1.0",
+    name: "TTS test",
+    description: "",
+    transport: "generic_tts",
+    inputs: [{ key: "baseUrl", label: "Base URL", type: "url", required: true, placeholder: "" }],
+    endpoints: {
+      baseUrl: "",
+      submitPath: "/audio/speech",
+      pollPath: "",
+      authHeader: "Authorization",
+      authPrefix: "Bearer ",
+    },
+    models: [],
+    defaultConcurrency: 1,
+    defaultRateLimitPerMin: 0,
+  } as unknown as ProviderDef;
+
+  const imageDef = {
+    ...ttsDef,
+    id: "image-test",
+    transport: "openai_image",
+    endpoints: { ...ttsDef.endpoints, submitPath: "/images/generations" },
+  } as unknown as ProviderDef;
+
+  it("heals a TTS base that already ends with the submit path", () => {
+    const cfg = config({
+      providerId: "tts-test",
+      inputValues: { baseUrl: "https://tts.test/v1/audio/speech" },
+    });
+    expect(providerEndpointUrl(ttsDef, cfg, ttsDef.endpoints.submitPath)).toBe(
+      "https://tts.test/v1/audio/speech",
+    );
+  });
+
+  it("heals a /models listing URL whose base already ends with /models", () => {
+    const cfg = config({
+      providerId: "image-test",
+      inputValues: { baseUrl: "https://ark.test/api/v3/models" },
+    });
+    expect(providerModelListingUrl(imageDef, cfg)).toBe("https://ark.test/api/v3/models");
   });
 });

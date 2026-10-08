@@ -345,10 +345,11 @@ export function looksLikeUrl(value: string): boolean {
  * path. Transports append `endpoints.submitPath` to the base URL, so a user who
  * pastes the full generation endpoint
  * (`https://ark.cn-beijing.volces.com/api/v3/images/generations`) into a
- * `/images/generations` provider ends up requesting
- * `…/images/generations/images/generations` — a 404 that reads like a vendor
- * outage. The duplication is detected rather than silently normalized because
- * only the user knows whether the trailing segment was their intent.
+ * `/images/generations` provider ends up with a base whose tail is the request
+ * path itself. Since 2026-10-08 the transports trim that duplicated tail
+ * before each request (端点路径重复自愈), so the connection still works — this
+ * check remains to tell the user their saved value reads like a full endpoint
+ * URL and offer the cleaner base.
  */
 export function baseUrlAlreadyContainsPath(baseUrl: string, submitPath: string): boolean {
   const path = submitPath.trim();
@@ -676,10 +677,13 @@ export type ConnectionInputAdvice = {
 };
 
 /**
- * Catches the two input mistakes that produce a MISLEADING failure — a vendor
- * 401/404 that looks like the provider is down but is really a mis-filled
- * field. Returning advice (rather than rejecting outright) lets the settings
- * card explain the mistake and, where possible, offer the corrected value.
+ * Catches the two input mistakes that produce a MISLEADING connection state —
+ * a vendor 401/404 that looks like the provider being down but is really a
+ * mis-filled field. Returning advice (rather than rejecting outright) lets the
+ * settings card explain the mistake and, where possible, offer the corrected
+ * value. Since the 2026-10-08 transport self-heal, the duplicated-submit-path
+ * advice no longer describes an outage; it names a saved value that will be
+ * trimmed at request time and suggests the cleaner base.
  *
  * These are warnings, not hard errors: a legitimate opaque credential could in
  * principle start with `http`, and a vendor could in principle serve its
@@ -711,7 +715,9 @@ export function auditConnectionInputValues(
     advice.push({
       key: "baseUrl",
       reason: "base_url_repeats_submit_path",
-      message: `This already ends with the request path \`${submitPath}\`, which the connection appends again — requests would go to \`…${submitPath}${submitPath}\` and 404.`,
+      // 请求面已自动剥重（docs/designs/2026-10-08-端点路径重复自愈.md），文案如实说明
+      // 连接仍可用，只建议把保存值整理成不带请求路径的 Base URL。
+      message: `This Base URL already ends with the request path \`${submitPath}\`. The duplicated path is trimmed automatically before each request, so the connection works — but the saved value reads like a full endpoint URL. Suggested Base URL: \`${suggestion ?? baseUrl}\`.`,
       ...(suggestion ? { suggestion } : {}),
     });
   }

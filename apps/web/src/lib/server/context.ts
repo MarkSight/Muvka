@@ -14,6 +14,7 @@ import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import { projectChange } from "@markartland/shared";
 import { TaskCenter } from "@markartland/tasks";
 import { startBackgroundWarmup } from "./backgroundWarmup";
+import { restoreEnabledBuiltinStudioWorkflows } from "./comfyStudioWorkflowSeed";
 import { repairInvalidDefaultModelBindings } from "./defaultModels";
 import { purgeExpiredLoginAttempts } from "./loginRateLimit";
 import { measured } from "./perf";
@@ -61,6 +62,7 @@ export function serverContext(): ServerContext {
   }
   // 相互独立的启动修复，合成一个 measured 块以减少重复开销（都在同一个 SQLite 连接上同步执行）。
   measured("startup:repairs", () => {
+    restoreEnabledBuiltinStudioWorkflows(db);
     migrateProviderSecrets(db, BUILTIN_PROVIDERS);
     repairInvalidDefaultModelBindings(db);
     repairStaleTextGenerationStates(db);

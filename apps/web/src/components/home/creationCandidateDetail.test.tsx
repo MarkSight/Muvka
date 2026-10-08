@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { I18nProvider } from "@/lib/i18n/provider";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { CreationCandidateCard } from "./CreationCandidateCard";
@@ -147,7 +147,7 @@ describe("CreationCandidateCard detail dialog (2026-10-03 卡面收敛)", () => 
     );
 
     fireEvent.click(screen.getByLabelText("Preview: a lighthouse in the storm"));
-    fireEvent.click(screen.getByLabelText("Delete candidate"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByLabelText("Delete candidate"));
 
     // 两步确认：先出确认行，点确认才真正调用回调。
     expect(screen.getByText("Delete this candidate permanently?")).toBeInTheDocument();
@@ -169,7 +169,7 @@ describe("CreationCandidateCard detail dialog (2026-10-03 卡面收敛)", () => 
     );
 
     fireEvent.click(screen.getByLabelText("Preview: a lighthouse in the storm"));
-    fireEvent.click(screen.getByLabelText("Delete candidate"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByLabelText("Delete candidate"));
     expect(screen.getByText("Delete this candidate permanently?")).toBeInTheDocument();
 
     // 关闭弹层（点击关闭钮），再打开：确认行不应残留。

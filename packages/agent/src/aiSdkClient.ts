@@ -9,12 +9,13 @@
  * 自动缓存，标记在那里被忽略。
  * 边界：本模块不管超时与预算（`input.abortSignal` 由调用方给，预算在 `session.ts` / `llm.ts`），
  * 也不决定用哪个模型（`resolveModel` 由宿主注入）。Qwen 兼容分支见下方 `qwenCompatibilityOptions`；
- * 唯一的两类请求级重试都是 provider 兼容兜底：DSML 文本协议回退与「余额不足降档 max_tokens」重试。
+ * 请求级恢复只处理 provider 明确拒绝：DSML 回退、余额降档与上下文输出预算降档；已流出数据不重放。
  * 处理顺序：消息映射（`toModelMessages`）→ 请求（`AiSdkClient.call` / `.stream`）→ 结果归一化
  * （工具入参、finishReason、用量、思考回放）→ 生命周期摘要（`createLlmLifecycleEmitter`）。
  */
 
 import {
+  APICallError,
   type ImagePart,
   type LanguageModel,
   type ModelMessage,
@@ -26,6 +27,7 @@ import {
   streamText,
   tool,
 } from "ai";
+import { createDsmlPreviewStream } from "./dsmlPreviewStream.js";
 import { LlmExecutionError } from "./llmExecution.js";
 import { agentMessageText } from "./types.js";
 import type {
@@ -70,7 +72,7 @@ export class AiSdkClient implements LlmClient {
    * `stopWhen` 固定为 1 步，所以一次调用不会内部多轮。
    * 兼容分支：provider 报「不支持 `tool_choice` / 缺 `tool-call-parser`」这类错时，改用 DSML 文本协议
    * 重试一次；OpenRouter 报「余额只够 N 个 max_tokens」时按 N 降档重试一次（`creditAffordRetryTokens`）；
-   * 其余错误直接抛（先发一条 `error` 生命周期摘要）。
+   * 上下文窗口拒绝按 provider 报告的输入计数降低输出，最多三次；其他错误直接抛并发 error 摘要。
    * 失败语义：这里不做错误分类，调用方按 `errorCodeForFinishReason` 处理 `finishReason`。
    */
   async call(input: LlmCallInput): Promise<LlmResponse> {
@@ -119,18 +121,7 @@ export class AiSdkClient implements LlmClient {
       });
     };
     try {
-      let result: Awaited<ReturnType<typeof run>>;
-      try {
-        result = await run();
-      } catch (error) {
-        const affordRetry = creditAffordRetryTokens(error, requestOptions.maxOutputTokens);
-        if (affordRetry !== null) {
-          result = await run(false, affordRetry);
-        } else {
-          if (!isMissingToolParserError(error) || input.tools.length === 0) throw error;
-          result = await run(true);
-        }
-      }
+      const result = await runWithRequestRecovery(input, requestOptions.maxOutputTokens, run);
 
       const toolCalls: ToolCall[] = result.toolCalls.map((c) => ({
         id: c.toolCallId,
@@ -172,7 +163,7 @@ export class AiSdkClient implements LlmClient {
    *
    * 事件顺序：`call_start` → 每个增量一次 `onTextDelta` / `onReasoningDelta` → `call_end`；
    * 失败发 `error`，被取消时 `onAbort` 发 `error(cancelled)`。与 `call` 同一套请求参数与
-   * DSML 兼容重试，同样支持余额不足时的降档 max_tokens 重试。回调出去的是过滤后的文本：
+   * DSML、余额和上下文拒绝共用参数恢复；任何正文、推理或工具增量之后禁止重放。回调文本经过过滤：
    * 思考块与 DSML 工具协议在过滤器里就被拦下，所以 UI 不会看到中间协议文本。
    */
   async stream(input: LlmCallInput, handlers: LlmStreamHandlers): Promise<LlmResponse> {
@@ -227,9 +218,23 @@ export class AiSdkClient implements LlmClient {
           }),
       });
     };
+    let hasStreamOutput = false;
     const consume = async (result: ReturnType<typeof run>): Promise<LlmResponse> => {
       let streamedText = "";
       const toolCalls: ToolCall[] = [];
+      const previewNotify = (callback: () => void) => {
+        try {
+          callback();
+        } catch {
+          /* 预览观察者不能中止模型。 */
+        }
+      };
+      const protocolPreview = handlers.onToolInputDelta
+        ? createDsmlPreviewStream({
+            onToolInputStart: (event) => previewNotify(() => handlers.onToolInputStart?.(event)),
+            onToolInputDelta: (event) => previewNotify(() => handlers.onToolInputDelta?.(event)),
+          })
+        : null;
       const inlineReasoningFilter = createInlineReasoningDeltaFilter(
         (text) => {
           handlers.onTextDelta?.(text);
@@ -246,16 +251,27 @@ export class AiSdkClient implements LlmClient {
         inlineReasoningFilter.flush();
       };
       for await (const part of result.stream) {
-        // 工具参数逐块生成期间没有文本 / 推理增量，宿主靠这个信号判断请求仍然活着。
-        // 只认工具输入类分片：start 之类的生命周期分片可能在首字节前就到，不能提前起空闲计时。
-        if (part.type === "tool-input-start" || part.type === "tool-input-delta") {
+        if (
+          part.type === "text-delta" ||
+          part.type === "reasoning-delta" ||
+          part.type === "tool-call" ||
+          part.type === "tool-input-start" ||
+          part.type === "tool-input-delta"
+        ) {
+          hasStreamOutput = true;
+          // DSML 和内联推理会被正文过滤器暂存；在过滤前报告活动，长工具参数才不会被误判卡住。
           handlers.onActivity?.();
         }
         if (part.type === "text-delta") {
           streamedText += part.text;
+          protocolPreview?.feed(part.text);
           textDeltaFilter.push(part.text);
         } else if (part.type === "reasoning-delta") {
           handlers.onReasoningDelta?.(part.text);
+        } else if (part.type === "tool-input-start") {
+          previewNotify(() => handlers.onToolInputStart?.({ id: part.id, name: part.toolName }));
+        } else if (part.type === "tool-input-delta") {
+          previewNotify(() => handlers.onToolInputDelta?.({ id: part.id, delta: part.delta }));
         } else if (part.type === "tool-call") {
           const call = {
             id: part.toolCallId,
@@ -269,6 +285,7 @@ export class AiSdkClient implements LlmClient {
           // 工具层会给出可恢复的 `unknown_tool` 结果，模型下一轮自己改。
           const recoverableTool = recoverableToolNameFromError(part.error);
           if (recoverableTool) {
+            hasStreamOutput = true;
             const call = {
               id: `nosuchtool_${toolCalls.length}`,
               name: recoverableTool,
@@ -315,14 +332,13 @@ export class AiSdkClient implements LlmClient {
       return response;
     };
     try {
-      try {
-        return await consume(run());
-      } catch (error) {
-        const affordRetry = creditAffordRetryTokens(error, requestOptions.maxOutputTokens);
-        if (affordRetry !== null) return await consume(run(false, affordRetry));
-        if (!isMissingToolParserError(error) || input.tools.length === 0) throw error;
-        return await consume(run(true));
-      }
+      return await runWithRequestRecovery(
+        input,
+        requestOptions.maxOutputTokens,
+        (textProtocolFallback, maxOutputTokens) =>
+          consume(run(textProtocolFallback, maxOutputTokens)),
+        () => hasStreamOutput,
+      );
     } catch (error) {
       lifecycle.emitError(error);
       throw error;
@@ -810,6 +826,95 @@ function creditAffordRetryTokens(
   if (affordable === null) return null;
   if (currentMaxOutputTokens !== undefined && currentMaxOutputTokens <= affordable) return null;
   return affordable;
+}
+
+// provider 的下界计数可能每次只多算到阈值后的第一个 token，有限减半避免逐 token 重试。
+const MAX_CONTEXT_WINDOW_RECOVERIES = 3;
+// 为 provider 模板与边界计数留余量；精确剩余不足此值时仍允许至少一个输出 token。
+const CONTEXT_WINDOW_TOKEN_MARGIN = 1024;
+
+/**
+ * 从 HTTP 400 的上下文拒绝中恢复输出预算，不估算或裁剪用户输入。
+ * 输入计数只能在 provider 文案中取得；未知文案/非法数字不猜，沿用原始失败。
+ * 返回 null 表示不能降档；输入已占满窗口则抛稳定输入错误，指导调用方拆小输入。
+ */
+function contextWindowRetryTokens(
+  error: unknown,
+  currentMaxOutputTokens: number | undefined,
+): number | null {
+  if (!APICallError.isInstance(error) || error.statusCode !== 400) return null;
+  const windowMatch = /maximum context length is (\d+) tokens/i.exec(error.message);
+  const inputMatch =
+    /prompt contains (at least )?(\d+) input tokens/i.exec(error.message) ??
+    /(?:request has |\()(\d+) (?:input tokens|in (?:the )?messages)/i.exec(error.message);
+  if (!windowMatch || !inputMatch) return null;
+  const contextWindow = Number(windowMatch[1]);
+  const lowerBound = inputMatch.length === 3;
+  const inputTokens = Number(inputMatch[lowerBound ? 2 : 1]);
+  if (
+    !Number.isSafeInteger(contextWindow) ||
+    contextWindow <= 0 ||
+    !Number.isSafeInteger(inputTokens) ||
+    inputTokens < 0
+  )
+    return null;
+  const remaining = contextWindow - inputTokens;
+  if (remaining <= 0) {
+    const failure = new LlmExecutionError(
+      "deterministic_input_error",
+      "The model input fills its context window. Shorten the input or split the story into smaller sections before retrying.",
+      { retry: false, maxRetries: 0, nextAction: "split_input" },
+    );
+    failure.cause = error;
+    throw failure;
+  }
+  const reportedOutput = /requested (\d+) output tokens/i.exec(error.message);
+  const current =
+    currentMaxOutputTokens ?? (reportedOutput ? Number(reportedOutput[1]) : undefined);
+  if (typeof current !== "number" || !Number.isSafeInteger(current) || current <= 0) return null;
+  const available = Math.max(1, remaining - CONTEXT_WINDOW_TOKEN_MARGIN);
+  const next = Math.min(available, lowerBound && inputMatch[1] ? Math.floor(current / 2) : current);
+  return next > 0 && next < current ? next : null;
+}
+
+/**
+ * 三类明确拒绝共用一次调用的恢复状态，协议回退不能重置已经降过的输出预算。
+ * 上下文最多三次，余额和协议各一次；取消或任何流式产出之后原错终止，避免重复正文/工具。
+ */
+async function runWithRequestRecovery<T>(
+  input: LlmCallInput,
+  initialMaxOutputTokens: number | undefined,
+  run: (textProtocolFallback: boolean, maxOutputTokens: number | undefined) => Promise<T>,
+  hasOutput: () => boolean = () => false,
+): Promise<T> {
+  let maxOutputTokens = initialMaxOutputTokens;
+  let contextRecoveries = 0;
+  let creditRecovered = false;
+  let textProtocolFallback = false;
+  for (;;) {
+    try {
+      return await run(textProtocolFallback, maxOutputTokens);
+    } catch (error) {
+      if (input.abortSignal?.aborted || hasOutput()) throw error;
+      const contextRetry = contextWindowRetryTokens(error, maxOutputTokens);
+      if (contextRetry !== null && contextRecoveries < MAX_CONTEXT_WINDOW_RECOVERIES) {
+        maxOutputTokens = contextRetry;
+        contextRecoveries += 1;
+        continue;
+      }
+      const affordRetry = creditAffordRetryTokens(error, maxOutputTokens);
+      if (affordRetry !== null && !creditRecovered) {
+        maxOutputTokens = affordRetry;
+        creditRecovered = true;
+        continue;
+      }
+      if (!textProtocolFallback && input.tools.length > 0 && isMissingToolParserError(error)) {
+        textProtocolFallback = true;
+        continue;
+      }
+      throw error;
+    }
+  }
 }
 
 /**

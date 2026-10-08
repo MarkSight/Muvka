@@ -334,13 +334,14 @@ describe("CreationHomeShell operation feedback (F-019)", () => {
 });
 
 describe("filtered model explanation (F-033)", () => {
-  it("passes the unavailable family count to the composer without admitting them into the visible catalog", () => {
+  // F-033 曾要求把 unavailable 族数传给 composer 做空态解释；20261007 反馈裁决反转：
+  // 空态只显示「暂无模型」，解释链路（计数 memo 与 prop 传递）必须保持删除状态。
+  it("does not pass any unavailable-model explanation into the composer", () => {
     const shellSource = readFileSync(
       join(process.cwd(), "src/components/home/CreationHomeShell.tsx"),
       "utf8",
     );
-    expect(shellSource).toContain("unavailableModelCount={unavailableModelCount}");
-    expect(shellSource).toContain('entry.availability === "unavailable"');
+    expect(shellSource).not.toContain("unavailableModelCount");
     expect(shellSource).toContain("catalogFamilies={catalogModels ?? []}");
   });
 });

@@ -576,7 +576,7 @@ describe("model metadata for the add-model form", () => {
     };
 
     await expect((await askMetadata(providerId, "deepseek-v4-flash")).json()).resolves.toEqual({
-      metadata: { contextWindow: 65536, maxOutputTokens: 8192, source: "catalog" },
+      metadata: { contextWindow: 1000000, maxOutputTokens: 384000, source: "catalog" },
     });
   });
 
@@ -584,8 +584,10 @@ describe("model metadata for the add-model form", () => {
     const { providerId } = await createStudio();
     state.fetchStatus = 0;
 
+    // claude 一族跨代：4.6 起是 1M / 128K，4.5 仍是 200K / 64K。这里取新一代，确认路由读到的是
+    // 按代命中的那一档，而不是家族兜底。
     await expect((await askMetadata(providerId, "claude-sonnet-4-6")).json()).resolves.toEqual({
-      metadata: { contextWindow: 200000, maxOutputTokens: 64000, source: "catalog" },
+      metadata: { contextWindow: 1000000, maxOutputTokens: 128000, source: "catalog" },
     });
   });
 

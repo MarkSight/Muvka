@@ -15,15 +15,19 @@ import { WorkspaceTabs } from "./WorkspaceTabs";
 
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
 vi.mock("@/lib/client/generationStream", () => ({
-  isStreaming: () => false,
-  useGenerationStream: () => null,
+  isStreaming: (stream?: { status?: string } | null) => stream?.status === "generating",
+  useGenerationStream: vi.fn(() => null),
 }));
 vi.mock("@/components/CreativeDocumentGenerateButton", () => ({
-  CreativeDocumentGenerateButton: () => null,
+  CreativeDocumentGenerateButton: ({ label }: { label?: string }) => (
+    <button type="button">{label ?? "Generate"}</button>
+  ),
 }));
 
 import { api } from "@/lib/api";
+import { useGenerationStream } from "@/lib/client/generationStream";
 const apiMock = vi.mocked(api);
+const streamMock = vi.mocked(useGenerationStream);
 
 const TABS = [
   { kind: "skeleton", label: "Skeleton" },
@@ -54,12 +58,85 @@ async function enterEditAndType(text: string) {
 describe("WorkspaceTabs unsaved draft protection (D-008)", () => {
   beforeEach(() => {
     apiMock.mockReset();
+    streamMock.mockReturnValue(null);
     apiMock.mockResolvedValue({ workspace: null });
   });
 
   afterEach(() => {
     cleanup();
   });
+
+  it.each(["dark", "light"])(
+    "%s: first saved stage is not needed for realtime document and reasoning",
+    async (theme) => {
+      document.documentElement.dataset.theme = theme;
+      streamMock.mockReturnValue({
+        text: "已保存第一段",
+        items: [],
+        status: "generating",
+        live: {
+          preview: "第二段正在逐字出现",
+          reasoning: "模型已提供的推理片段",
+          stage: { kind: "episodes", episodes: [2, 3], position: 3, total: 5, state: "writing" },
+        },
+      });
+      renderTabs();
+      expect(await screen.findByText("第二段正在逐字出现")).toBeTruthy();
+      expect(screen.getAllByText("已保存第一段")).toHaveLength(1);
+      expect(screen.getByText("模型已提供的推理片段")).toBeTruthy();
+      expect(screen.getByText("Writing episodes 2–3")).toBeTruthy();
+      expect(screen.getByText("Reasoning")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+      delete document.documentElement.dataset.theme;
+    },
+  );
+
+  it.each(["dark", "light"])(
+    "%s: saved partial skeleton shows continue and durable progress",
+    async (theme) => {
+      document.documentElement.dataset.theme = theme;
+      apiMock.mockResolvedValue({
+        workspace: {
+          id: "s",
+          kind: "skeleton",
+          content: "Saved segment",
+          version: 2,
+          structured: {
+            skeletonGeneration: {
+              format: "skeleton-generation-v1",
+              completed: false,
+              steps: [{ key: "source:0" }],
+              total: 5,
+            },
+          },
+        },
+      });
+      renderTabs();
+      expect(await screen.findByRole("button", { name: "Continue generating" })).toBeTruthy();
+      expect(screen.getByText(/Saved 1\/5 stages/)).toBeTruthy();
+      cleanup();
+      apiMock.mockResolvedValue({
+        workspace: {
+          id: "s",
+          kind: "skeleton",
+          content: "Complete skeleton",
+          version: 3,
+          structured: {
+            skeletonGeneration: {
+              format: "skeleton-generation-v1",
+              completed: true,
+              steps: [],
+              total: 5,
+            },
+          },
+        },
+      });
+      renderTabs();
+      await screen.findByRole("button", { name: "Edit" });
+      expect(screen.queryByRole("button", { name: "Continue generating" })).toBeNull();
+      delete document.documentElement.dataset.theme;
+    },
+  );
 
   it("keeps an unsaved draft when switching tabs and back", async () => {
     renderTabs();

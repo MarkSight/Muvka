@@ -70,6 +70,28 @@ describe("runOpenAiImage", () => {
     expect(result.size).toBe("1152x864");
   });
 
+  // 端点路径重复自愈（2026-10-08）：Base URL 粘成完整端点时不得把 submitPath 拼两遍。
+  // 真实事故见 docs/fixlog/2026-10-08-端点路径重复自愈.md。
+  it("self-heals a saved baseUrl that already ends with the submit path", async () => {
+    const seen: { url: string }[] = [];
+    const fetchImpl = vi.fn(async (url: string) => {
+      seen.push({ url });
+      return jsonResponse({ data: [{ url: "https://example.test/a.png" }] });
+    }) as unknown as typeof fetch;
+
+    await runOpenAiImage(
+      DEF,
+      config({
+        apiKey: "ark-abc",
+        baseUrl: "https://ark.cn-beijing.volces.com/api/plan/v3/images/generations",
+      }),
+      { model: "doubao-seedream-4-0-250828", prompt: "p" },
+      { fetchImpl },
+    );
+
+    expect(seen[0]!.url).toBe("https://ark.cn-beijing.volces.com/api/plan/v3/images/generations");
+  });
+
   it("sends the definition's own auth header and prefix", async () => {
     const seen: RequestInit[] = [];
     const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {

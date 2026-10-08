@@ -15,13 +15,16 @@
  *      个人连接 → 系统连接；不得再引入隐藏层，见
  *      docs/fixlog/20260622-模型解析折叠为单一全局默认.md；
  *   3. 密钥只在编辑表单里以服务端掩码形态出现，本组件拿不到明文，也不缓存明文。
+ *   4. 行头的链接状态标签读 `provider_configs.lastTestOk`（`ConnectionCard.testOk`）；写它的是
+ *      模型行触发的整体连接测试。模型行按钮的结论本身只走右下角提示，见
+ *      docs/designs/2026-10-07-模型行整体连接测试.md。
  * 渲染状态：loading（骨架屏）、error（加载失败加重试）、empty（空类别与空搜索结果两种文案）、
  *   draft（声明了类别但还没有模型）都有；没有 permission_denied 态，范围本来就是本人。
  * 响应式：分类导航保持四列，卡片状态与操作在窄屏折行；connections.css 使用与 Tailwind md
  *   一致的断点。抽屉 `max-w-md` + `max-h-[90vh]` 内部滚动。
- * 动画：只有校验 toast 的 CSS 淡出；`prefers-reduced-motion` 下 globals.css 会关掉该动画，
- *   此时 toast 的移除完全靠这里的 5 秒定时器。`animate-pulse` / `animate-spin` 只用于加载指示，
- *   不在 globals.css 的减少动态块里（该块只覆盖侧栏过渡与 toast）。
+ * 动画：添加抽屉的校验 toast 与连接测试结果 toast 都走 CSS 淡出；`prefers-reduced-motion` 下
+ *   动画被关掉，两者的移除完全靠各自的 5 秒定时器。`animate-pulse` / `animate-spin` 只用于加载
+ *   指示，不在 globals.css 的减少动态块里（该块只覆盖侧栏过渡与 toast）。
  */
 
 import { useConfirm } from "@/components/ConfirmDialog";
@@ -48,7 +51,6 @@ import {
   ChevronDown,
   Film,
   Image,
-  PlugZap,
   Plus,
   RefreshCw,
   Search,
@@ -96,35 +98,6 @@ export function ClassifiedConnections() {
   const [status, setStatus] = useState<ConnectionStatusFilter>("all");
   const [editing, setEditing] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-
-  // 测试连接 的输入诊断（把 URL 粘进了密钥框之类）挂在视口右下的 toast 里，不占卡片面板——
-  // 面板里只留 未连接 这一句结论。toast 归本组件所有（同一时间只有一条，新的顶掉旧的），
-  // 因为全局反馈栈按设计位于 modal 层之下，而这张卡片活在原生 <dialog> 的 top layer 里，
-  // 全局 toast 会被压在弹窗下面看不见；这里的 z-[70] 与添加抽屉的校验 toast 同阶。
-  // `apply` 带回发起测试那张卡片的表单回填器，供 suggestion 的 改用 按钮调用。
-  const [adviceToast, setAdviceToast] = useState<{
-    key: number;
-    advice: ConnectionInputAdvice[];
-    apply: (advice: ConnectionInputAdvice) => void;
-  } | null>(null);
-  const adviceToastKey = useRef(0);
-  const adviceToastTimer = useRef<number | null>(null);
-  useEffect(
-    () => () => {
-      if (adviceToastTimer.current !== null) window.clearTimeout(adviceToastTimer.current);
-    },
-    [],
-  );
-  const showAdviceToast = (
-    advice: ConnectionInputAdvice[],
-    apply: (advice: ConnectionInputAdvice) => void,
-  ) => {
-    // 新诊断顶掉上一条：先清旧定时器，否则旧的到点会把新提示一起关掉。
-    if (adviceToastTimer.current !== null) window.clearTimeout(adviceToastTimer.current);
-    adviceToastKey.current += 1;
-    setAdviceToast({ key: adviceToastKey.current, advice, apply });
-    adviceToastTimer.current = window.setTimeout(() => setAdviceToast(null), VALIDATION_TOAST_MS);
-  };
 
   const query = useConnectionsQuery();
   const data = query.data;
@@ -269,7 +242,6 @@ export function ClassifiedConnections() {
               onToggle={() => setEditing(editing === card.id ? null : card.id)}
               onExpand={() => setEditing(card.id)}
               onDeleted={() => setEditing(null)}
-              onTestAdvice={showAdviceToast}
             />
           ))}
         </section>
@@ -286,7 +258,6 @@ export function ClassifiedConnections() {
               onToggle={() => setEditing(editing === card.id ? null : card.id)}
               onExpand={() => setEditing(card.id)}
               onDeleted={() => setEditing(null)}
-              onTestAdvice={showAdviceToast}
             />
           ))}
         </section>
@@ -298,40 +269,6 @@ export function ClassifiedConnections() {
           onClose={() => setAdding(false)}
           onSaved={() => setAdding(false)}
         />
-      )}
-
-      {/* 诊断 toast 钉在视口右下、设置弹窗内容之上；CSS 动画先保持约 3.5s 再淡出，5s 内消失。 */}
-      {adviceToast && (
-        <div className="pointer-events-none fixed right-4 bottom-4 z-[70]">
-          <div
-            key={adviceToast.key}
-            role="alert"
-            className="validation-toast pointer-events-auto max-w-sm space-y-1.5 rounded-xl border border-status-warning-border bg-status-warning-soft px-4 py-3 text-12 text-status-warning-fg shadow-menu"
-          >
-            {adviceToast.advice.map((advice) => (
-              <p key={`${advice.key}-${advice.reason}`}>
-                <span className="font-medium">{advice.key}</span>
-                {" · "}
-                {advice.message}
-                {advice.suggestion ? (
-                  <>
-                    {" "}
-                    <button
-                      type="button"
-                      className="underline underline-offset-2"
-                      onClick={() => {
-                        adviceToast.apply(advice);
-                        setAdviceToast(null);
-                      }}
-                    >
-                      {t.connectionsAdviceApply} {advice.suggestion}
-                    </button>
-                  </>
-                ) : null}
-              </p>
-            ))}
-          </div>
-        </div>
       )}
     </div>
   );
@@ -351,8 +288,25 @@ class DeleteBlockedError extends Error {
 }
 
 /**
- * 一行连接。已配置 / 已启用 / 测试结果在界面上是三件独立的展示（D-001），不用一个勾选框代替
+ * 连接测试结果提示的三种语气 → 底色 / 边框 / 文字。
+ *
+ * 用 `-soft` 底 + 1px `-border` + `-fg` 文字（DESIGN.md §2.4 给错误提示开的例外组合），
+ * 而不是 §5.8 的「本体中性、只有图标着色」：用户要求失败提示在右下角**高亮**，且这个组合
+ * 在 Dark / Light 两模式都有主题适配，不会渲染出浅底浅字。
+ */
+const TEST_TOAST_TONE_CLASS = {
+  success: "border-status-success-border bg-status-success-soft text-status-success-fg",
+  warning: "border-status-warning-border bg-status-warning-soft text-status-warning-fg",
+  danger: "border-status-danger-border bg-status-danger-soft text-status-danger-fg",
+} as const;
+
+/**
+ * 一行连接。已配置 / 已启用 / 链接状态在界面上是三件独立的展示（D-001），不用一个勾选框代替
  * 三者；状态也不只靠颜色传达，文字标签始终渲染，色块只是辅助。
+ *
+ * 链接状态（第三个标签）读落库的 `lastTestOk`（`card.testOk`），写它的是模型行触发的整体连接
+ * 测试，见 docs/designs/2026-10-07-模型行整体连接测试.md。内置连接没有模型行按钮能改它，因此
+ * 不渲染这个标签——留着就是一块永远灰着的死标签。
  */
 function ConnectionCardRow({
   card,
@@ -361,7 +315,6 @@ function ConnectionCardRow({
   onToggle,
   onExpand,
   onDeleted,
-  onTestAdvice,
 }: {
   card: ConnectionCard;
   kind: ConnectionKind;
@@ -370,14 +323,6 @@ function ConnectionCardRow({
   /** 只展开面板、不切换开关：被拦下的删除需要展开面板才能显示引用列表。 */
   onExpand: () => void;
   onDeleted: () => void;
-  /**
-   * 测试连接给出的输入诊断（advice）交给宿主组件的右下角 toast 呈现；`apply` 是本卡片
-   * 表单的回填器，供 suggestion 的 改用 按钮把建议值写进输入框。
-   */
-  onTestAdvice: (
-    advice: ConnectionInputAdvice[],
-    apply: (advice: ConnectionInputAdvice) => void,
-  ) => void;
 }) {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
@@ -388,6 +333,37 @@ function ConnectionCardRow({
   const [autoFetchKey, setAutoFetchKey] = useState(0);
   // 还有谁在指向这条连接，来自删除路由的 409 body。
   const [blockedBy, setBlockedBy] = useState<ConnectionReferenceDto[]>([]);
+  // 凭据表单有未保存改动时置真：整体测试只探存量凭证，拿没保存的值出结论等于给一条还不存在的
+  // 连接背书，所以模型行的测试按钮要带理由地拦住（见 ConnectionCredentialsForm 的 onDirtyChange）。
+  const [credentialsDirty, setCredentialsDirty] = useState(false);
+  // 整体测试的结论提示：成功 / 无法判定 / 失败三种语气，钉在右下角 5 秒淡出。
+  // 归卡片所有（同一时间一条，新的顶掉旧的）：设置页活在原生 <dialog> 的 top layer 里，
+  // 全局反馈栈位于 modal 层之下会被压住看不见。
+  const [testToast, setTestToast] = useState<{
+    key: number;
+    tone: "success" | "warning" | "danger";
+    message: string;
+    advice: ConnectionInputAdvice[];
+  } | null>(null);
+  const testToastKey = useRef(0);
+  const testToastTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (testToastTimer.current !== null) window.clearTimeout(testToastTimer.current);
+    },
+    [],
+  );
+  // 新提示顶掉上一条：先清旧定时器，否则旧的到点会把新提示一起关掉。
+  const showTestToast = (
+    tone: "success" | "warning" | "danger",
+    message: string,
+    advice: ConnectionInputAdvice[] = [],
+  ) => {
+    if (testToastTimer.current !== null) window.clearTimeout(testToastTimer.current);
+    testToastKey.current += 1;
+    setTestToast({ key: testToastKey.current, tone, message, advice });
+    testToastTimer.current = window.setTimeout(() => setTestToast(null), VALIDATION_TOAST_MS);
+  };
   // 按钮的进行态直接读模型列表查询的 fetching 状态（前缀匹配 key，该 provider 任意 kind
   // 或 nonce 都算）。
   const pullingModels = useIsFetching({ queryKey: ["connection-models", card.id] }) > 0;
@@ -397,6 +373,7 @@ function ConnectionCardRow({
     onSuccess: (_result, variables) => {
       queryClient.invalidateQueries({ queryKey: ["connections-classified", "user"] });
       queryClient.invalidateQueries({ queryKey: ["me-catalog"] });
+      queryClient.invalidateQueries({ queryKey: ["creationModelCatalog"] });
       queryClient.invalidateQueries({ queryKey: ["connections"] });
       if ((variables as { enabled?: boolean } | undefined)?.enabled) {
         setAutoFetchKey((key) => key + 1);
@@ -409,8 +386,9 @@ function ConnectionCardRow({
     },
   });
 
-  // 测试连接只探测已保存的版本（路由读的是存量凭证），所以 URL / 密钥表单有未保存改动时
-  // 按钮禁用——拿没保存的值出结论，等于验证了一条还不存在的连接。
+  // 模型行的整体连接测试：对着已保存的凭证真发一次探针，结论写库（`lastTestOk`），界面只提示
+  // 成功或失败。失败原因用服务端给的 `detail` 原文，外加字段填错的诊断（`inputAdvice`）——
+  // 它们是唯一能说清「为什么连不上」的东西，本地化会把它变成又一句套话。
   const test = useMutation({
     mutationFn: () =>
       api<{
@@ -420,15 +398,26 @@ function ConnectionCardRow({
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["connections-classified", "user"] });
       queryClient.invalidateQueries({ queryKey: ["connections"] });
-      // 诊断（为什么连不上：字段填错了什么）走右下角 toast；面板里只保留 未连接 的结论。
-      if (result.inputAdvice?.length) {
-        onTestAdvice(result.inputAdvice, (advice) => applyAdviceRef.current?.(advice));
+      const advice = result.inputAdvice ?? [];
+      if (result.status.state === "connected") {
+        showTestToast("success", t.connectionsTestOk);
+        return;
       }
+      if (result.status.state === "unknown") {
+        showTestToast("warning", t.connectionsTestUnknown, advice);
+        return;
+      }
+      showTestToast(
+        "danger",
+        `${t.connectionsNotConnected}${result.status.detail ? ` · ${result.status.detail}` : ""}`,
+        advice,
+      );
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      showTestToast("danger", `${t.connectionsTestFailed}${message ? ` · ${message}` : ""}`);
     },
   });
-  const [credentialsDirty, setCredentialsDirty] = useState(false);
-  /** Set by ConnectionCredentialsForm so a test advice can pre-fill the fix. */
-  const applyAdviceRef = useRef<((advice: ConnectionInputAdvice) => void) | null>(null);
 
   const remove = useMutation({
     mutationFn: async () => {
@@ -448,6 +437,7 @@ function ConnectionCardRow({
       onDeleted();
       queryClient.invalidateQueries({ queryKey: ["connections-classified", "user"] });
       queryClient.invalidateQueries({ queryKey: ["me-catalog"] });
+      queryClient.invalidateQueries({ queryKey: ["creationModelCatalog"] });
     },
     onError: (error) => {
       setBlockedBy(error instanceof DeleteBlockedError ? error.references : []);
@@ -516,7 +506,9 @@ function ConnectionCardRow({
           )}
 
           <div className="connection-statuses">
-            {/* 三个互相独立的状态标签，一律用文字。 */}
+            {/* 状态标签一律用文字。前两个是连接自身的属性；第三个是模型行整体测试的落库结论
+                （`lastTestOk`），只有个人连接有（内置连接没有模型行按钮能改它，见
+                ConnectionCardRow 注释）。 */}
             <span
               className={`chip shrink-0 ${
                 card.configured
@@ -535,24 +527,26 @@ function ConnectionCardRow({
             >
               {card.enabled ? t.enabled : t.notEnabledLabel}
             </span>
-            <span
-              className={`chip shrink-0 ${
-                card.testOk === null
-                  ? "bg-chip text-fg-muted"
+            {card.origin === "personal" && (
+              <span
+                className={`chip shrink-0 ${
+                  card.testOk === null
+                    ? "bg-chip text-fg-muted"
+                    : card.testOk
+                      ? "bg-status-success-soft text-status-success-fg"
+                      : "bg-status-danger-soft text-status-danger-fg"
+                }`}
+              >
+                {card.testOk === null
+                  ? t.connectionsUntested
                   : card.testOk
-                    ? "bg-status-success-soft text-status-success-fg"
-                    : "bg-status-danger-soft text-status-danger-fg"
-              }`}
-            >
-              {card.testOk === null
-                ? t.connectionsUntested
-                : card.testOk
-                  ? t.connectionsTestOk
-                  : t.connectionsNotConnected}
-            </span>
+                    ? t.connectionsTestOk
+                    : t.connectionsNotConnected}
+              </span>
+            )}
 
             {/* 原来这里放已声明模型数（「2 个文本模型」/「待添加模型」）。它和展开面板里的
-            真实模型列表重复，所以行尾现在只到三个状态标签为止。 */}
+            真实模型列表重复，所以行尾现在只到状态标签为止。 */}
           </div>
           <button
             type="button"
@@ -574,79 +568,28 @@ function ConnectionCardRow({
                 card={card}
                 kind={kind}
                 onDirtyChange={setCredentialsDirty}
-                applyRef={applyAdviceRef}
                 trailing={
                   // 模型发现只留给内置连接：预设带的是厂商真实端点，能列出模型；
                   // 个人连接的模型由 owner 手写声明，见 PersonalConnectionModels。
-                  <>
-                    {card.configured && (
-                      <button
-                        type="button"
-                        className="btn-ghost btn-sm px-2.5"
-                        disabled={test.isPending || credentialsDirty}
-                        title={credentialsDirty ? t.connectionsSaveFirst : undefined}
-                        onClick={() => test.mutate()}
-                      >
-                        <PlugZap
-                          size={12}
-                          aria-hidden="true"
-                          className={test.isPending ? "animate-pulse" : ""}
-                        />
-                        {test.isPending ? t.connectionsTestRunning : t.connectionsTest}
-                      </button>
-                    )}
-                    {card.configured && card.origin === "builtin" ? (
-                      <button
-                        type="button"
-                        className="btn-ghost btn-sm px-2.5"
-                        title={commerceText(locale, "discoverModels")}
-                        disabled={pullingModels || !card.capabilities.includes(kind)}
-                        onClick={() => setAutoFetchKey((key) => key + 1)}
-                      >
-                        <RefreshCw size={12} className={pullingModels ? "animate-spin" : ""} />
-                        {commerceText(locale, "discoverModels")}
-                      </button>
-                    ) : null}
-                  </>
+                  card.configured && card.origin === "builtin" ? (
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm px-2.5"
+                      title={commerceText(locale, "discoverModels")}
+                      disabled={pullingModels || !card.capabilities.includes(kind)}
+                      onClick={() => setAutoFetchKey((key) => key + 1)}
+                    >
+                      <RefreshCw size={12} className={pullingModels ? "animate-spin" : ""} />
+                      {commerceText(locale, "discoverModels")}
+                    </button>
+                  ) : null
                 }
               />
             )}
 
-            {/* 测试连接回答的是「这条连接能不能连上」，两种来源都适用——也只有它能把卡片
-                  从 未测试 挪走。它探测已保存的版本，所以未保存的改动会带理由地拦住它，
-                  而不是给出一个过期的结论。 */}
             {!card.configured && card.inputs.length === 0 && card.origin === "personal" && (
               <p className="rounded-lg border border-dashed border-line px-3 py-2 text-12 text-fg-subtle">
                 {t.connectionsStatusNotConfigured}
-              </p>
-            )}
-            {credentialsDirty && (
-              <p className="text-12 text-status-warning-fg">{t.connectionsSaveFirst}</p>
-            )}
-
-            {test.data && (
-              <p
-                className={`rounded-lg border px-2.5 py-1.5 text-12 ${
-                  test.data.status.state === "connected"
-                    ? "border-status-success-border bg-status-success-soft text-status-success-fg"
-                    : test.data.status.state === "disconnected"
-                      ? "border-status-danger-border bg-status-danger-soft text-status-danger-fg"
-                      : "border-line text-fg-subtle"
-                }`}
-              >
-                {test.data.status.state === "connected"
-                  ? t.connectionsTestOk
-                  : test.data.status.state === "disconnected"
-                    ? t.connectionsNotConnected
-                    : t.connectionsTestUnknown}
-              </p>
-            )}
-            {test.isError && (
-              <p className="rounded-lg border border-status-danger-border bg-status-danger-soft px-2.5 py-1.5 text-12 text-status-danger-fg">
-                {t.connectionsTestFailed}
-                {test.error instanceof Error && test.error.message
-                  ? ` · ${test.error.message}`
-                  : ""}
               </p>
             )}
 
@@ -666,7 +609,13 @@ function ConnectionCardRow({
                 {/* 个人连接的面板自带「模型列表」标题，添加动作在右侧；内置连接的发现列表
                     只用普通标题。 */}
                 {card.origin === "personal" ? (
-                  <PersonalConnectionModels card={card} kind={kind} />
+                  <PersonalConnectionModels
+                    card={card}
+                    kind={kind}
+                    testing={test.isPending}
+                    testBlocked={credentialsDirty}
+                    onTest={() => test.mutate()}
+                  />
                 ) : (
                   <>
                     <h4 className="text-14 font-medium text-fg">{t.connectionsStepModels}</h4>
@@ -724,6 +673,25 @@ function ConnectionCardRow({
       )}
       {/* 渲染在展开面板之外，这样从折叠行的垃圾桶发起删除时，确认对话框同样能弹出来。 */}
       {dialog}
+      {/* 连接测试的结果提示钉在视口右下、设置弹窗内容之上；CSS 动画先保持约 3.5s 再淡出，
+          5s 内消失。三种语气共用同一位置，用户视线只落在一个地方。 */}
+      {testToast && (
+        <div className="pointer-events-none fixed right-4 bottom-4 z-[70]">
+          <output
+            key={testToast.key}
+            className={`connection-test-toast block max-w-sm space-y-1.5 rounded-xl border px-4 py-3 text-12 shadow-menu ${TEST_TOAST_TONE_CLASS[testToast.tone]}`}
+          >
+            <span className="block font-medium">{testToast.message}</span>
+            {testToast.advice.map((advice) => (
+              <span key={`${advice.key}-${advice.reason}`} className="block text-11 opacity-90">
+                {advice.key}
+                {" · "}
+                {advice.message}
+              </span>
+            ))}
+          </output>
+        </div>
+      )}
     </div>
   );
 }
@@ -741,29 +709,26 @@ function parseConcurrency(text: string): number | null {
  * 本身取值。
  * 已保存的 API key 回显成服务端的掩码；提交掩码（或提交空值）在服务端表示保留原密钥，所以没动过的
  * key 不会被覆盖。明文只在用户新输入的那一刻存在于本组件的 state 里。
+ *
+ * 跟踪「有没有未保存改动」并上报：模型行的整体测试只探存量凭证，拿没保存的值出结论等于给一条
+ * 还不存在的连接背书，所以卡片要据此拦住那个按钮
+ * （docs/designs/2026-10-07-模型行整体连接测试.md）。
  */
 function ConnectionCredentialsForm({
   card,
   kind,
   trailing,
   onDirtyChange,
-  applyRef,
 }: {
   card: ConnectionCard;
   kind: ConnectionKind;
-  /** 渲染在 保存连接 之后——测试连接 / 拉取模型 两个次级动作。 */
+  /** 渲染在 保存连接 之后的次级动作；目前只有内置连接的「拉取模型」。 */
   trailing?: React.ReactNode;
   /**
-   * 报告表单里有没有服务端还没见过的改动，让卡片能带理由地拦住 测试连接（它探测已保存的
+   * 报告表单里有没有服务端还没见过的改动，让卡片能带理由地拦住模型行的整体测试（它探测已保存的
    * 版本），而不是给一条还不存在的连接出结论。
    */
   onDirtyChange?: (dirty: boolean) => void;
-  /**
-   * Lets a test-verdict advice (e.g. "your base URL already contains the
-   * submit path — use this") write the corrected value into the form, so the
-   * user can review and save it rather than retyping a URL by hand.
-   */
-  applyRef?: React.MutableRefObject<((advice: ConnectionInputAdvice) => void) | null>;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -794,22 +759,6 @@ function ConnectionCredentialsForm({
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
 
-  // Expose the advice applier to the card. Only fields this form actually
-  // renders are writable: a `fixed` input (a cloud vendor's official base URL)
-  // is definition-owned and has no field, so an advice about it is shown but
-  // never auto-applied.
-  useEffect(() => {
-    if (!applyRef) return;
-    applyRef.current = (advice) => {
-      const target = advice.suggestion ? advice.key : null;
-      if (!target || !editableInputs.some((input) => input.key === target)) return;
-      setValues((current) => ({ ...current, [target]: advice.suggestion as string }));
-    };
-    return () => {
-      applyRef.current = null;
-    };
-  }, [applyRef, editableInputs]);
-
   const save = useMutation({
     mutationFn: (variables: {
       inputValues: Record<string, string>;
@@ -829,9 +778,8 @@ function ConnectionCredentialsForm({
       });
     },
     onSuccess: (data, variables) => {
-      // 用服务端返回的新掩码重置本地表单：否则刚输入的明文与新掩码恒不相等，
-      // dirty 永远卡 true，把「测试连接」永久禁用（2026-09-26 全仓审查）；
-      // 明文也不应滞留在组件 state 里。
+      // 用服务端返回的新掩码重置本地表单：否则输入框会继续显示刚敲进去的明文，明文会滞留在
+      // 组件 state 里，且 dirty 会永远卡 true、把模型行的测试按钮永久禁用（2026-09-26 全仓审查）。
       const masked = (
         data as { config?: { inputValues?: Record<string, string> } | null } | undefined
       )?.config?.inputValues;
@@ -842,6 +790,7 @@ function ConnectionCredentialsForm({
       setSavedEndpoints(endpoints);
       queryClient.invalidateQueries({ queryKey: ["connections-classified", "user"] });
       queryClient.invalidateQueries({ queryKey: ["me-catalog"] });
+      queryClient.invalidateQueries({ queryKey: ["creationModelCatalog"] });
       queryClient.invalidateQueries({ queryKey: ["connections"] });
     },
   });
@@ -926,7 +875,7 @@ function ConnectionCredentialsForm({
         />
       )}
 
-      {/* 主动作行：保存连接 是主按钮，测试连接 / 拉取模型 作为次级动作并排，结论挂在右侧。 */}
+      {/* 主动作行：保存连接 是主按钮，拉取模型 作为次级动作并排，保存结论挂在右侧。 */}
       <div className="connection-form-actions flex flex-wrap items-center gap-2 pt-1">
         <button
           type="button"
@@ -959,7 +908,7 @@ function ConnectionCredentialsForm({
 }
 
 /**
- * 右下角 toast 从挂载到卸载的生存时长，单位 ms；添加抽屉的校验提示与测试连接的诊断提示共用。
+ * 右下角 toast 从挂载到卸载的生存时长，单位 ms；添加抽屉的校验提示用。
  * CSS 动画在 70% 处（约 3.5s）开始淡出，`app/tokens.css` 的 `--motion-toast-life` 也是 5000ms，
  * 两处必须一致；提前卸载会看到动画被切断。
  * 另外 `prefers-reduced-motion` 下动画被关掉、toast 停在首帧，移除就只靠这个定时器。
@@ -1024,6 +973,7 @@ function AddConnectionDrawer({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["connections-classified", "user"] });
       queryClient.invalidateQueries({ queryKey: ["me-catalog"] });
+      queryClient.invalidateQueries({ queryKey: ["creationModelCatalog"] });
       onSaved();
     },
     onError: (mutationError) => {

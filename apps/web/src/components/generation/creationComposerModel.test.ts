@@ -15,6 +15,8 @@ import type {
 } from "@markartland/shared";
 import { describe, expect, it } from "vitest";
 import {
+  FALLBACK_CREATION_IMAGE_RESOLUTION_OPTIONS,
+  FALLBACK_CREATION_RESOLUTION_OPTIONS,
   type UiCapabilityProjection,
   type UiModeCapability,
   VALIDATION_DEBOUNCE_MS,
@@ -42,12 +44,46 @@ import {
   ratioIconBoxSize,
   removeReferenceInputs,
   resolutionOptionsFor,
+  resolutionTierQuality,
   retargetRecipeModality,
   selectedDraftFamily,
   suggestedRecipeFix,
+  videoResolutionChoices,
+  videoResolutionLabel,
   visibleComposerConflicts,
   visibleDraftIssues,
 } from "./creationComposerModel";
+
+describe("VIDEO-RES-001", () => {
+  // 对应 docs/fixlog/2026-10-07-video-resolution-fixed.md；同档别名不能变成额外按钮。
+  it("regression: 标准视频档优先原生别名且不显示额外档（2026-10-07）", () => {
+    const mode: UiModeCapability = {
+      ...VIDEO_PROJECTION.modes[0]!,
+      resolutionDurations: ["2K", "768P", "1080p", "720p", "480P", "4K"].map((resolution) => ({
+        resolution,
+        durationsSec: [5],
+      })),
+    };
+    expect(videoResolutionChoices(mode)).toEqual([
+      { label: "480P", resolution: "480P" },
+      { label: "720P", resolution: "720p" },
+      { label: "1080P", resolution: "1080p" },
+    ]);
+    expect(["480P", "768P", "2k", "4K", "", "512P"].map(videoResolutionLabel)).toEqual([
+      "480P",
+      "720P",
+      "1080P",
+      null,
+      null,
+      null,
+    ]);
+    expect(
+      videoResolutionChoices({ ...mode, resolutionDurations: [] }).every(
+        (tier) => tier.resolution === null,
+      ),
+    ).toBe(true);
+  });
+});
 
 /* D-009/D-016/D-017：本地能力校验、结构问题、音频三态、引用排序/确认移除、防抖与摘要。 */
 
@@ -545,13 +581,14 @@ describe("select option helpers (invalid values stay visible)", () => {
     expect(aspectOptionsFor(mode)).toEqual([]);
   });
 
-  it("B2 resolution order is 480p → 720p → 1080p → 768P → 1.5K → 2K → 4K with vendor tiers verbatim", () => {
+  it("B2 resolution order is 480p → 720p → 1080p → 768P → 1K → 1.5K → 2K → 4K with vendor tiers verbatim", () => {
     const mode: UiModeCapability = {
       ...textMode,
       resolutionDurations: [
         { resolution: "4K", durationsSec: [4] },
         { resolution: "2K", durationsSec: [4] },
         { resolution: "480p", durationsSec: [4] },
+        { resolution: "1K", durationsSec: [4] },
         { resolution: "1.5K", durationsSec: [4] },
         { resolution: "768P", durationsSec: [4] },
         { resolution: "1080p", durationsSec: [4] },
@@ -563,10 +600,26 @@ describe("select option helpers (invalid values stay visible)", () => {
       "720p",
       "1080p",
       "768P",
+      "1K",
       "1.5K",
       "2K",
       "4K",
     ]);
+  });
+});
+
+/* 20261007 图片分辨率 K 档兜底（docs/designs/2026-10-07-图片分辨率K档兜底.md）：
+   图片与视频的无投影兜底梯拆分，图片侧与真实图片模型目录的 K 梯口径一致。 */
+describe("image K-ladder fallback (20261007 图片分辨率 1K/2K/4K)", () => {
+  it("image fallback ladder is 1K/2K/4K while video keeps 480p/720p/1080p", () => {
+    expect(FALLBACK_CREATION_IMAGE_RESOLUTION_OPTIONS).toEqual(["1K", "2K", "4K"]);
+    expect(FALLBACK_CREATION_RESOLUTION_OPTIONS).toEqual(["480p", "720p", "1080p"]);
+  });
+
+  it("labels 1K with the standard quality prefix", () => {
+    expect(resolutionTierQuality("1K")).toBe("standard");
+    expect(resolutionTierQuality("1.5K")).toBe("standard");
+    expect(resolutionTierQuality("768P")).toBeNull();
   });
 });
 
@@ -638,7 +691,8 @@ describe("initialGenerationRecipe / retargetRecipeModality", () => {
       inputs: [],
       controls: { promptEnhancement: false },
       selection: { policy: "auto" },
-      output: { image: { count: 1, aspect: "1:1", resolution: "720p", format: "png" } },
+      // 20261007：图片默认档与各族目录推荐档一致（2K），不再用视频口径的 720p。
+      output: { image: { count: 1, aspect: "1:1", resolution: "2K", format: "png" } },
     });
   });
 
@@ -945,12 +999,12 @@ describe("ratioIconBoxSize (画幅方框随比例变形)", () => {
 
 describe("video 生成数量 (20261004 即梦对齐)", () => {
   it("composerSpecTriggerLabel keeps video triggers free of ×1 noise but shows multi-count", () => {
-    expect(composerSpecTriggerLabel(makeVideoRecipe(), "智能")).toBe("16:9 · 768p · 6s");
+    expect(composerSpecTriggerLabel(makeVideoRecipe(), "智能")).toBe("16:9 · 720P · 6s");
     const multi = makeVideoRecipe((recipe) => ({
       ...recipe,
       output: { video: { ...recipe.output.video, count: 3 } },
     }));
-    expect(composerSpecTriggerLabel(multi, "智能")).toBe("16:9 · 768p · 6s · ×3");
+    expect(composerSpecTriggerLabel(multi, "智能")).toBe("16:9 · 720P · 6s · ×3");
   });
 
   it("buildGenerationSummary appends the count to the video spec only when it is above 1", () => {

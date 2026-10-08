@@ -559,4 +559,14 @@ describe("E2E 修复：事件确认反馈与按章分组（F-016 / F-017）", ()
     expect(screen.queryByText("事件乙")).toBeNull();
     expect(screen.getByText("事件丙")).toBeTruthy();
   });
+
+  it("事件确认状态徽标不随表格列宽换行（2026-10-07 事件状态徽章不换行）", async () => {
+    renderPage();
+    await openEvents();
+    await screen.findByText("事件甲");
+    const row = screen.getByText("事件甲").closest("tr") as HTMLElement;
+    // 状态列被挤压时「已确认/待确认」会折成两行；徽标必须单行呈现（whitespace-nowrap）。
+    const badge = within(row).getByText("Pending");
+    expect(badge.classList.contains("whitespace-nowrap")).toBe(true);
+  });
 });

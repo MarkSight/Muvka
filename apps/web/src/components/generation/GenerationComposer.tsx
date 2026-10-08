@@ -19,8 +19,9 @@
  *      面板都不再渲染——不可用角色的参考由各自缩略图上的 X 移除。
  * 状态集合：没有 loading 态，可用性全由投影决定。`capability` 为 null 时走通用首屏规格（模型触发器显示
  * `t.generationComposerModelEmpty`，profile 到达后按能力过滤）；`submitPending` 时提交按钮转 `aria-disabled`；
- * `submitError` 为 `failed` / `idempotency` / `workflow_missing` 时渲染 `role="alert"` 行内提示；草稿问题或冲突非空时提交
- * 不可用，但按钮仍可聚焦、可朗读（D-010）。
+ * 草稿问题或冲突非空时提交不可用，但按钮仍可聚焦、可朗读（D-010）。
+ * 提交结果不由本组件呈现：父级把 `failed` / `idempotency` / `workflow_missing` 三档失败发到共享反馈栈的
+ * 右下角 toast（`CreationHomeShell::reportSubmitError`），20261007 之前那三个行内 `role="alert"` 已下线。
  * 响应式：组件自身不带断点；`creationHome.css` 的 768/1024/1440 与 <768 断点只调整外层 shell（栏位、
  * 内边距、抽屉），输入卡结构一致，工具条在可用宽度不足时换行。
  * 动画：只用 CSS 的 `transform`/`opacity`（提交按钮的 hover/active），`prefers-reduced-motion: reduce`
@@ -65,6 +66,7 @@ import {
 import {
   type VideoComposerRoute,
   acceptForKinds,
+  switchModality as applyModalityWithCatalog,
   applyVideoComposerRoute,
   referenceSlotPlan,
   videoComposerRouteAvailable,
@@ -77,7 +79,7 @@ import {
   type ComposerModelOption,
   type ComposerReferenceOption,
   FALLBACK_CREATION_ASPECT_OPTIONS,
-  FALLBACK_CREATION_RESOLUTION_OPTIONS,
+  FALLBACK_CREATION_IMAGE_RESOLUTION_OPTIONS,
   type UiCapabilityProjection,
   type UiModeCapability,
   VALIDATION_DEBOUNCE_MS,
@@ -105,6 +107,8 @@ import {
   resolveMentionCaret,
   retargetRecipeModality,
   selectedDraftFamily,
+  videoResolutionChoices,
+  videoResolutionLabel,
   visibleComposerConflicts,
   visibleDraftIssues,
   withImageOutput,
@@ -126,11 +130,6 @@ export interface GenerationComposerProps {
   remoteConflicts?: GenerationCapabilityConflict[];
   /** 父级的提交进行中——提交按钮显示为不可用。 */
   submitPending?: boolean;
-  /**
-   * 父级的提交结果（除字段冲突外）：`failed` 通用失败、`idempotency` 幂等键冲突、
-   * `workflow_missing` 所选模型钉住的 ComfyUI workflow 已不存在。
-   */
-  submitError?: "failed" | "idempotency" | "workflow_missing" | null;
   /** 防抖后的远端校验请求；真正的 fetch 在父级。 */
   onValidateRequest?: (recipe: GenerationRecipe) => void;
   /** 父级执行提交；第二个参数是客户端请求 id（C-005 幂等键）。 */
@@ -157,10 +156,6 @@ export interface GenerationComposerProps {
    * 被禁用的模型既不会被提供也不会被钉住。
    */
   catalogFamilies?: readonly CreationModelCatalogEntry[];
-  /**
-   * 被可见性规则滤掉（unavailable）的模型族数；只用于空态说明原因，这些模型仍不可选、不会被标成可用。
-   */
-  unavailableModelCount?: number;
   /**
    * 选中一个模型族——由父级应用（`applyFamily`）：只有父级能重新钉住服务当前模式的 profile，
    * 并让输出规格随族收敛。
@@ -488,7 +483,7 @@ function ComposerMenuHint(props: { children: ReactNode; hint?: boolean }) {
  *
  * 父级需要知道的：`onValidateRequest` 由 300ms 防抖的 effect 调用（每次草稿变化重置计时）；
  * 提交时本组件生成 C-005 幂等键（`newGenerationRequestId()`），服务端对「同键不同内容」返回 409
- * `idempotency_conflict`，界面按 `submitError === "idempotency"` 显示对应提示。
+ * `idempotency_conflict`，由父级翻成右下角提示（本组件不渲染提交结果）。
  */
 export function GenerationComposer(props: GenerationComposerProps) {
   const { t } = useI18n();
@@ -589,17 +584,16 @@ export function GenerationComposer(props: GenerationComposerProps) {
     video !== null &&
     recipe.mode === "reference" &&
     recipe.controls.videoReferenceStrategy === "smart_multi_frame";
-  const unavailableModelCount = props.unavailableModelCount ?? 0;
-  const catalogRoutesKnown = (props.catalogFamilies?.length ?? 0) > 0;
   const currentLegacyRoute = ["first", "last", "edit", "extend"].includes(recipe.mode)
     ? ([recipe.mode] as VideoComposerRoute[])
     : [];
-  const videoRouteOptions = [...VIDEO_COMPOSER_ROUTES, ...currentLegacyRoute].filter(
-    (route) =>
-      route === videoRoute ||
-      !catalogRoutesKnown ||
-      videoComposerRouteAvailable(props.catalogFamilies ?? [], route),
-  );
+  // 模式是固定创作入口；目录收窄只能禁用，不能让参考入口随部署变化消失。
+  const videoRouteOptions = [...VIDEO_COMPOSER_ROUTES, ...currentLegacyRoute].map((route) => ({
+    route,
+    disabled:
+      props.catalogFamilies !== undefined &&
+      !videoComposerRouteAvailable(props.catalogFamilies, route),
+  }));
   const capabilityReferencePlan = referenceSlotPlan(modeCapability);
   const frameStagePlan = {
     frames: ["first_frame", "last_frame"] as GenerationInputRole[],
@@ -636,13 +630,18 @@ export function GenerationComposer(props: GenerationComposerProps) {
   }
 
   /**
-   * 切换图片/视频。同模态不做任何事；跨模态交给 `retargetRecipeModality` 重建输出块——参考不在这里删，
-   * 新模态不接受的角色随后由冲突暴露（D-009）。
+   * 切换图片/视频。同模态不做任何事；目录在手时走目录感知路径——重钉到新模态目录推荐的档并收敛
+   * 输出块。钉选若跨模态原样保留，提交会被服务端按 capability_conflict 拒掉，而界面只在模态 chip
+   * 上描边、模型触发器又兜底显示别的族，用户只会觉得「点击没反应」（20261007 修复）。
+   * 参考不在这里删，新模态不接受的角色随后由冲突暴露（D-009）；目录缺失时退回无目录重建。
    */
   function switchModality(modality: "image" | "video") {
-    if (modality !== recipe.modality) {
-      props.onRecipeChange(retargetRecipeModality(recipe, modality, capability));
+    if (modality === recipe.modality) return;
+    if (props.catalogFamilies && props.catalogFamilies.length > 0) {
+      props.onRecipeChange(applyModalityWithCatalog(props.catalogFamilies, recipe, modality));
+      return;
     }
+    props.onRecipeChange(retargetRecipeModality(recipe, modality, capability));
   }
 
   /**
@@ -693,8 +692,15 @@ export function GenerationComposer(props: GenerationComposerProps) {
     promptRef.current?.focus();
   }
 
-  /** 提及菜单的键盘导航：上下循环、Enter 选中、Escape 关闭；菜单没开时完全不拦截按键。 */
+  /** 快捷键提交与提及菜单的键盘导航：Ctrl/Cmd+Enter 提交；菜单展开时上下循环、Enter 选中、Escape 关闭。 */
   function handlePromptKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      if (!props.submitPending) {
+        props.onSubmit(recipe, newGenerationRequestId());
+      }
+      return;
+    }
     if (!mention) return;
     if (event.key === "Escape") {
       // 这次 Escape 归提及菜单所有，同一次按键不能再触发 shell 的抽屉关闭。
@@ -976,10 +982,12 @@ export function GenerationComposer(props: GenerationComposerProps) {
             >
               {(close) => (
                 <>
-                  {videoRouteOptions.map((route) => (
+                  {videoRouteOptions.map(({ route, disabled }) => (
                     <ComposerMenuOption
                       key={route}
                       selected={route === videoRoute}
+                      disabled={disabled}
+                      title={disabled ? t["generation.capability.mode_unsupported"] : undefined}
                       onSelect={() => {
                         close();
                         if (props.onSelectVideoRoute) {
@@ -1027,20 +1035,10 @@ export function GenerationComposer(props: GenerationComposerProps) {
           >
             {(close) => (
               <>
+                {/* 目录只放已可运行的模型；空态只留「暂无模型」，不解释原因（20261007 反馈：
+                    多余的去处指引是噪音，被过滤连接的状态由设置页承载）。 */}
                 {catalogFamilies.length === 0 && (
-                  <>
-                    <ComposerMenuHint hint>{t.generationComposerModelEmpty}</ComposerMenuHint>
-                    {/* 目录只放已可运行的模型；空时说明可能的原因，避免把「被过滤」读成「没配置」。 */}
-                    <ComposerMenuHint hint>{t.generationComposerModelEmptyReason}</ComposerMenuHint>
-                    {unavailableModelCount > 0 && (
-                      <ComposerMenuHint hint>
-                        {t.generationComposerModelUnavailableCount.replace(
-                          "{n}",
-                          String(unavailableModelCount),
-                        )}
-                      </ComposerMenuHint>
-                    )}
-                  </>
+                  <ComposerMenuHint hint>{t.generationComposerModelEmpty}</ComposerMenuHint>
                 )}
                 {catalogFamilies.map((family) => {
                   const entry = catalogEntryForFamily(family);
@@ -1119,12 +1117,18 @@ export function GenerationComposer(props: GenerationComposerProps) {
                   : FALLBACK_CREATION_ASPECT_OPTIONS,
                 currentAspect,
               );
-              const resolutionChoices = optionsWithCurrent(
-                modeCapability
-                  ? resolutionOptionsFor(modeCapability)
-                  : FALLBACK_CREATION_RESOLUTION_OPTIONS,
-                video ? video.resolution : (image?.resolution ?? ""),
-              );
+              const resolutionChoices = video
+                ? videoResolutionChoices(modeCapability)
+                : optionsWithCurrent(
+                    modeCapability
+                      ? resolutionOptionsFor(modeCapability)
+                      : // 图片的 K 档兜底独立于 VIDEO-RES-001 视频三档。
+                        FALLBACK_CREATION_IMAGE_RESOLUTION_OPTIONS,
+                    image?.resolution ?? "",
+                  ).map((resolution) => ({
+                    resolution,
+                    label: resolutionOptionLabel(resolution, t),
+                  }));
               return (
                 <>
                   <div className="generation-composer-spec-header">
@@ -1182,18 +1186,25 @@ export function GenerationComposer(props: GenerationComposerProps) {
                       {t.generationComposerResolutionSection}
                     </legend>
                     <div className="generation-composer-segment-row generation-composer-resolution-row">
-                      {resolutionChoices.map((resolution) => {
-                        const tierNote = activeCatalogFamily?.tierNotes[resolution];
+                      {resolutionChoices.map(({ resolution, label }) => {
+                        const tierNote =
+                          !video && resolution
+                            ? activeCatalogFamily?.tierNotes[resolution]
+                            : undefined;
                         return (
                           <button
-                            key={resolution}
+                            key={label}
                             type="button"
                             className="generation-composer-choice-option"
-                            data-spec-choice={resolution}
+                            data-spec-choice={resolution ?? label}
+                            disabled={resolution === null}
                             aria-pressed={
-                              resolution === (video ? video.resolution : image?.resolution)
+                              video
+                                ? label === videoResolutionLabel(video.resolution)
+                                : resolution === image?.resolution
                             }
                             onClick={() => {
+                              if (resolution === null) return;
                               if (video) {
                                 // 各分辨率允许的时长不同：新分辨率不接受当前时长时退到它的第一档，
                                 // 否则保留原时长，避免把用户选的时长悄悄换成非法值。
@@ -1218,7 +1229,7 @@ export function GenerationComposer(props: GenerationComposerProps) {
                           >
                             <span className="generation-composer-resolution-copy">
                               <span className="generation-composer-resolution-label">
-                                {resolutionOptionLabel(resolution, t)}
+                                {label}
                                 <Sparkles
                                   size={12}
                                   aria-hidden="true"
@@ -1544,35 +1555,6 @@ export function GenerationComposer(props: GenerationComposerProps) {
           )}
         </button>
       </div>
-
-      {/* D-009：提交前的预期结果摘要已下线（20260926 反馈），提交结果渲染成紧凑的行内提示。 */}
-      {props.submitError === "failed" && (
-        <p
-          className="generation-composer-submit-error field-error"
-          role="alert"
-          data-submit-error="failed"
-        >
-          {t.generationComposerSubmitFailed}
-        </p>
-      )}
-      {props.submitError === "workflow_missing" && (
-        <p
-          className="generation-composer-submit-error field-error"
-          role="alert"
-          data-submit-error="workflow_missing"
-        >
-          {t.generationComposerWorkflowMissing}
-        </p>
-      )}
-      {props.submitError === "idempotency" && (
-        <p
-          className="generation-composer-submit-error field-error"
-          role="alert"
-          data-submit-error="idempotency"
-        >
-          {t.generationComposerIdempotencyConflict}
-        </p>
-      )}
     </form>
   );
 }

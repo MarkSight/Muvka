@@ -14,6 +14,7 @@
  */
 
 import { requireSystemAdmin } from "@/lib/server/adminGuard";
+import { restoreEnabledBuiltinStudioWorkflows } from "@/lib/server/comfyStudioWorkflowSeed";
 import { serverContext } from "@/lib/server/context";
 import {
   MissingRequiredProviderInputs,
@@ -206,5 +207,6 @@ export async function PUT(
     throw error;
   }
 
+  if (provider.transport === "comfyui") restoreEnabledBuiltinStudioWorkflows(db);
   return NextResponse.json({ ok: true });
 }

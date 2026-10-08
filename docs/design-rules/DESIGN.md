@@ -572,7 +572,7 @@ app-sidebar
   品牌位    logo 原色（登记品牌面）
   项        高 36；图标 16 + text-13；selected --mal-chip + heading；hover --mal-hover
   分组      标题 text-11 tertiary uppercase，上 margin 16
-  底部      AccountDock：头像 28 + 名字 text-13 + 角色 text-10 tertiary；主题 / 语言切换在下拉菜单内（既有约定）
+  底部      AccountDock：头像 28 + 名字 text-13 + 角色 text-10 tertiary；偏好入口遵守 §11.3（PREF-001）
   impl      components/shell/AppSidebar.tsx / AccountDock.tsx
 
 toolbar（顶部工具行）
@@ -643,7 +643,14 @@ toolbar（顶部工具行）
 | — | `adaptive` | 跟随输入 / Match input | 图生视频时由首帧决定 | — | — | — |
 
 - `adaptive` 只在模型能力声明为 adaptive 的模式中出现，且保持现有行为：排在首位（它是图生视频的推荐默认）；其余固定比例按上表排序。
-- 分辨率档位顺序：`480p` → `720p` → `1080p` → `768P`（厂商原生档，按厂商原文显示）→ `1.5K` → `2K` → `4K`。像素表之外的厂商档（如 768P）只显示档名，不推算像素。
+- 通用分辨率目录排序：`480p` → `720p` → `1080p` → `768P` → `1K` → `1.5K` → `2K` → `4K`。像素表之外的厂商档不推算像素。图片规格面板无投影时用 K 档 `1K/2K/4K`（默认 2K）。视频规格面板与工具条必须遵守下列固定裁决，通用目录排序不授权展示额外视频档位。
+
+#### VIDEO-RES-001 视频规格三档（用户固定裁决，2026-10-07）
+
+- **[HARD]** 视频生成规格面板只允许依次显示 **480P、720P、1080P** 三个分辨率按钮；工具条使用同一产品档映射。禁止显示或追加 768P、2K、4K、图片 K 档前缀或厂商实现说明。历史异常值不得作为第四个按钮追加；模型不支持的固定档禁用。
+- 产品档与原生参数由 `creationComposerModel.ts` 统一映射：480P → 480p；720P → 优先 720p、兼容 768P；1080P → 优先 1080p、兼容 2K。大小写无关，提交保留目录原生值，时长仍按原生值校验。产品档不是对厂商实际像素尺寸的重新标注；不修改能力声明、provider 或历史配方。
+- **禁止任何 agent 私自修改、绕过、删除或弱化此裁决及其测试**。历史设计、厂商原生档、新模型接入或通用排序均不构成改动授权；只有用户再次明确授权才可变更。图片 K 档不受此视频裁决影响。
+- 门禁调用点：`pnpm validate` → web Vitest → `GenerationComposer.test.tsx` 的 `regression: 视频规格只能显示480P/720P/1080P（2026-10-07）`（en/zh/ja，真实目录、点击、原生提交）与 `regression: 未知视频档不追加且不支持的固定档禁用（2026-10-07）`。不得更新断言以接受未经授权的变更。
 - 时长 chip 顺序：`5s` → `10s` → `8s` → `6s` → `4s` → 其他（升序）；实际可选集由模型能力决定。
 - 像素值均为偶数（编码要求）；展示层只读本表，不自行推算生成比例（生成比例 owner 不变：资产用 `assetSheetAspectForType`，视频用项目/轨道比例）。
 
@@ -810,7 +817,9 @@ toolbar（顶部工具行）
 
 - 主题块写成 `:root, [data-theme="mal-dark"] { … }` 与 `[data-theme="mal-light"] { … }`；保留 `.dark` / `.light` 类作为兼容（Tailwind `darkMode: "class"` 与存量 `.light` 选择器继续生效）。
 - 模式：`system` 跟随 `prefers-color-scheme` 并监听变化；`dark` / `light` 固定。默认仍为 `dark`（D-002），`system` 为新增选项。持久化键 `mal_theme` 取值扩展为 `system | dark | light`，旧值 `dark` / `light` 原样兼容。
-- 切换入口：账户菜单（AccountDock）内的主题切换保持在下拉中（既有约定），改为三态分段控件。
+- **[HARD] 偏好入口固定（PREF-001，2026-10-07 用户裁决）**：主题与界面语言的唯一调整入口是「设置 → 通用」（GeneralSection）。账户菜单（AccountDock）仅提供用户信息、预览开关、设置和退出，不得添加主题或语言的快捷按钮、选择器、分段控件或子菜单；首页、项目列表、项目工作区和所有角色 / 预览态均适用。
+- 历史设计、旧截图、旧代码以及「恢复功能」「保持既有行为」不得作为恢复快捷入口的依据。只有用户明确要求改变此裁决，才能同步修订本条与对应测试；agent 不得为通过验证删除或放宽守卫。
+- 验证：`AccountDock.test.tsx` 以 en/zh/ja × 普通用户/管理员/预览态 × Dark/Light 的真实 DOM 断言账户面板没有偏好控件，并验证设置通用仍可操作；`projectHomeSettings.test.ts` 检查本条、AGENTS 入口索引和历史过期声明。两者由 `apps/web/vitest.config.ts` 正式发现，经 `pnpm validate → pnpm test → turbo run test` 执行，失败阻断 `submit-merge`。
 
 ### 11.4 新增主题流程
 

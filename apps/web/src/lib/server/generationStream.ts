@@ -12,6 +12,12 @@
  */
 
 /** 流状态；`generating` 是唯一可继续写入的状态，`done`/`error` 都是终态且会被定时清掉。 */
+import type {
+  GenerationLive,
+  GenerationLiveEvent,
+  GenerationLiveStage,
+} from "@/lib/generationStreamLive";
+
 export type GenerationStreamStatus = "generating" | "done" | "error";
 
 /** 快照：供 SSE 重连或初次订阅时补齐已生成内容。 */
@@ -24,10 +30,12 @@ export interface GenerationStreamSnapshot {
   error?: string;
   /** 流开始时间，epoch 毫秒。 */
   startedAt: number;
+  live?: GenerationLive;
 }
 
 /** 流事件；顺序约定为 `started → delta/item… → done | error`。 */
 export type GenerationStreamEvent =
+  | GenerationLiveEvent
   | { type: "started"; key: string }
   | { type: "delta"; key: string; delta: string }
   | { type: "item"; key: string; item: unknown }
@@ -39,6 +47,7 @@ type Listener = (event: GenerationStreamEvent) => void;
 
 /** 流的内存形态。 */
 interface Stream {
+  live?: GenerationLive;
   text: string;
   items: unknown[];
   status: GenerationStreamStatus;
@@ -108,6 +117,52 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
   }
 
   return {
+    /** 开始新阶段清空未提交预览与该阶段推理，保存正文保持。 */
+    setLiveStage(projectId: string, key: string, stage: GenerationLiveStage): void {
+      const ch = channel(projectId);
+      const stream = ch.streams.get(key);
+      if (!stream || stream.status !== "generating") return;
+      stream.live = { stage, preview: "", reasoning: "" };
+      emit(ch, { type: "live_stage", key, stage });
+    },
+    setLiveState(projectId: string, key: string, state: GenerationLiveStage["state"]): void {
+      const ch = channel(projectId);
+      const stream = ch.streams.get(key);
+      if (!stream?.live || stream.status !== "generating" || stream.live.stage.state === state)
+        return;
+      stream.live.stage = { ...stream.live.stage, state };
+      emit(ch, { type: "live_state", key, state });
+    },
+    appendPreview(projectId: string, key: string, delta: string): void {
+      const ch = channel(projectId);
+      const stream = ch.streams.get(key);
+      if (!delta || !stream?.live || stream.status !== "generating") return;
+      stream.live.preview += delta;
+      emit(ch, { type: "preview_delta", key, delta });
+    },
+    replacePreview(projectId: string, key: string, text: string): void {
+      const ch = channel(projectId);
+      const stream = ch.streams.get(key);
+      if (!stream?.live || stream.status !== "generating") return;
+      stream.live.preview = text;
+      emit(ch, { type: "preview_replace", key, text });
+    },
+    appendReasoning(projectId: string, key: string, delta: string): void {
+      const ch = channel(projectId);
+      const stream = ch.streams.get(key);
+      if (!delta || !stream?.live || stream.status !== "generating") return;
+      stream.live.reasoning += delta;
+      emit(ch, { type: "reasoning_delta", key, delta });
+    },
+    /** 一次替换保存正文并清预览，避免提交瞬间把相同段落显示两份。 */
+    replaceText(projectId: string, key: string, text: string): void {
+      const ch = channel(projectId);
+      const stream = ch.streams.get(key);
+      if (!stream || stream.status !== "generating") return;
+      stream.text = text;
+      if (stream.live) stream.live.preview = "";
+      emit(ch, { type: "text_replace", key, text });
+    },
     /** 开始（或重开）一条流，丢弃旧缓冲；随即发出 `started`，不等首 token。 */
     begin(projectId: string, key: string): void {
       const ch = channel(projectId);
@@ -152,6 +207,7 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
       const stream = ch.streams.get(key);
       if (!stream || stream.status !== "generating") return;
       stream.status = "error";
+      if (stream.live) stream.live.preview = "";
       stream.error = reason;
       emit(ch, { type: "error", key, error: reason });
       scheduleEvict(projectId, key);
@@ -168,6 +224,7 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
         status: s.status,
         ...(s.error ? { error: s.error } : {}),
         startedAt: s.startedAt,
+        ...(s.live ? { live: { ...s.live, stage: { ...s.live.stage } } } : {}),
       }));
     },
 
@@ -182,6 +239,7 @@ export function createGenerationStreamRegistry(options: GenerationStreamRegistry
         status: stream.status,
         ...(stream.error ? { error: stream.error } : {}),
         startedAt: stream.startedAt,
+        ...(stream.live ? { live: { ...stream.live, stage: { ...stream.live.stage } } } : {}),
       };
     },
 

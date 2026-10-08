@@ -1,5 +1,5 @@
 import { DICTIONARIES, type Locale } from "@/lib/i18n/dictionaries";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
@@ -274,22 +274,23 @@ describe("category tabs render and switch (D-001/D-002)", () => {
   });
 });
 
-describe("card state is rendered as three separate textual labels (D-001)", () => {
-  it("renders configured / enabled / test-result independently, never colour-only", () => {
+describe("card state is rendered as separate textual labels (D-001)", () => {
+  it("renders configured / enabled / link state independently, never colour-only", () => {
     render(<ClassifiedConnections />);
 
-    // 已配置且已启用的连接，三种状态文字都要出现。
+    // 已配置且已启用的连接，前两个状态文字都要出现。
     expect(screen.getAllByText("t:connectionsStatusConfigured").length).toBeGreaterThan(0);
     expect(screen.getAllByText("t:enabled").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("t:connectionsTestOk").length).toBeGreaterThan(0);
-    // 未配置的连接显示未配置标签和未测试状态。
-    expect(screen.getAllByText("t:connectionsStatusNotConfigured").length).toBeGreaterThan(0);
+    // 第三个标签由本会话的模型行链接测试推导：fixture 里一条都没测过，所以是未测试。
+    // 它只渲染在个人连接上（内置连接没有模型行链接测试）。
     expect(screen.getAllByText("t:connectionsUntested").length).toBeGreaterThan(0);
+    // 未配置的连接显示未配置标签。
+    expect(screen.getAllByText("t:connectionsStatusNotConfigured").length).toBeGreaterThan(0);
   });
 
   it("renders neither the host nor the key on the row", () => {
     render(<ClassifiedConnections />);
-    // 行内也不再显示不含凭证的 host 标签：现在一行只有名称加三个状态标签。
+    // 行内也不再显示不含凭证的 host 标签：现在一行只有名称加状态标签。
     expect(screen.queryByText("a.example.test")).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain("alice-secret-key");
   });
@@ -297,7 +298,7 @@ describe("card state is rendered as three separate textual labels (D-001)", () =
   it("no longer renders a declared-model count or draft badge on the row", () => {
     render(<ClassifiedConnections />);
     // 行内的模型计数与「待添加模型」徽标都已去掉：展开面板本来就列出已声明的模型，
-    // 一行到三个状态标签为止。
+    // 一行到状态标签为止。
     expect(screen.queryByText("t:connectionsDraftBadge")).not.toBeInTheDocument();
     expect(screen.queryByText(/个t:connectionKind_text模型/)).not.toBeInTheDocument();
   });
@@ -381,6 +382,10 @@ describe("expand, edit and delete (D-003/D-006)", () => {
           queryKey: ["connections-classified", "user"],
         });
         expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["me-catalog"] });
+        // 回归来源：docs/fixlog/2026-10-07-home-connected-models.md。
+        expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+          queryKey: ["creationModelCatalog"],
+        });
       });
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/me/providers/personal_a",
@@ -485,7 +490,9 @@ describe("expand, edit and delete (D-003/D-006)", () => {
         json: { enabled: false },
       });
     });
-    await waitFor(() => expect(mocks.invalidateQueries).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(mocks.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["creationModelCatalog"] }),
+    );
   });
 });
 
@@ -1210,8 +1217,9 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
       ],
     });
 
-  // 回归来源：docs/fixlog/2026-10-01-media-connections.md。
-  it("媒体模型没有列表时显示未验证，不假报成功或不存在", async () => {
+  // 回归来源：docs/fixlog/2026-10-01-media-connections.md。不提供模型列表的网关照样能跑整体
+  // 连接测试；结论「主机可达，远程接口不做主动探测」按 unknown 提示，不假报成功或失败。
+  it("无法判定的整体测试给出 unknown 提示，不假报成功或失败", async () => {
     const fixture = response({
       providers: [
         {
@@ -1251,24 +1259,23 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     mocks.queryState.data = fixture;
     mocks.api.mockImplementation((path: string) =>
       Promise.resolve(
-        path.includes("verify=")
-          ? { probe: { ok: null, code: "model_probe_unsupported" } }
-          : fixture,
+        path.endsWith("/test") ? { status: { state: "unknown", detail: "" } } : fixture,
       ),
     );
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getByRole("tab", { name: /t:connectionKind_video/ }));
     fireEvent.click(screen.getByRole("button", { name: "t:connectionsManage" }));
-    fireEvent.click(screen.getByRole("button", { name: "t:connectionsModelLinkTest v/1" }));
-    await waitFor(() => expect(screen.getByText("t:connectionsModelTestUnknown")).toBeVisible());
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsTest v/1" }));
+    await waitFor(() => expect(screen.getByText("t:connectionsTestUnknown")).toBeVisible());
     expect(mocks.api).toHaveBeenCalledWith(
-      "/api/me/providers/personal_media/models?kind=video&verify=v%2F1",
+      "/api/me/providers/personal_media/test",
+      expect.objectContaining({ method: "POST" }),
     );
-    expect(screen.queryByText("t:connectionsModelTestOk")).toBeNull();
-    expect(screen.queryByText("t:connectionsModelTestMissing")).toBeNull();
+    expect(screen.queryByText("t:connectionsTestOk")).toBeNull();
+    expect(screen.queryByText("t:connectionsNotConnected")).toBeNull();
   });
 
-  it("管理页端点修改与凭证同次保存，携带revision并拦未保存测试", async () => {
+  it("管理页端点修改与凭证同次保存，携带revision", async () => {
     const fixture = personalFixture();
     mocks.queryState.data = fixture;
     mocks.api.mockImplementation((path: string, init?: { method?: string }) =>
@@ -1280,10 +1287,11 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     );
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+    // 凭据表单里不再有连接级「测试连接」：测试入口只在模型行（见 D-1）。
+    expect(screen.queryByRole("button", { name: "t:connectionsTest" })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("t:connectionsAuthPrefix"), {
       target: { value: "Custom " },
     });
-    expect(screen.getByRole("button", { name: "t:connectionsTest" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "t:connectionsSave" }));
     await waitFor(() =>
       expect(mocks.api).toHaveBeenCalledWith(
@@ -1302,27 +1310,14 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
         }),
       ),
     );
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "t:connectionsTest" })).toBeEnabled(),
-    );
   });
 
-  it("内置连接保存后用响应里的掩码重置表单，测试连接恢复可用", async () => {
+  it("内置连接保存后用响应里的掩码重置表单", async () => {
     // 回归来源：docs/fixlog/2026-10-03-builtin-save-test-disabled.md。内置 PUT 曾只回
-    // { ok: true }，表单里的明文没被重置成掩码，凭证 dirty 永远卡 true，保存成功后
-    // 测试连接仍然被禁、点击无反应。
+    // { ok: true }，表单里的明文没被重置成掩码，输入框会一直显示刚敲进去的明文。
     const fixture = builtinFixture();
     // 首次保存密钥的场景：重取前卡片里还没有 apiKey。
     mocks.queryState.data = fixture;
-    const savedFixture = {
-      ...fixture,
-      configs: [
-        {
-          ...fixture.configs[0]!,
-          inputValues: { baseUrl: "https://api.deepseek.test/v1", apiKey: "•••" },
-        },
-      ],
-    };
     mocks.api.mockImplementation((_path: string, init?: { method?: string }) =>
       init?.method === "PUT"
         ? // 修复后的服务端契约：与个人路径同一份掩码 config。
@@ -1332,13 +1327,12 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
           })
         : Promise.resolve(mocks.queryState.data),
     );
-    const view = render(<ClassifiedConnections />);
+    render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
     fireEvent.change(screen.getByLabelText("t:connectionsApiKey"), {
       target: { value: "sk-brand-new" },
     });
-    expect(screen.getByRole("button", { name: "t:connectionsTest" })).toBeDisabled();
-    expect(screen.getByText("t:connectionsSaveFirst")).toBeVisible();
+    expect(screen.getByLabelText("t:connectionsApiKey")).toHaveValue("sk-brand-new");
 
     fireEvent.click(screen.getByRole("button", { name: "t:connectionsSave" }));
     await waitFor(() =>
@@ -1347,22 +1341,11 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
         expect.objectContaining({ method: "PUT" }),
       ),
     );
-    // onSuccess 用响应里的掩码重置了表单明文。
+    // onSuccess 用响应里的掩码重置了表单明文——明文不再滞留在输入框里。
     await waitFor(() => expect(screen.getByLabelText("t:connectionsApiKey")).toHaveValue("•••"));
-
-    // 模拟 invalidateQueries 后的重取：卡片带来掩码形态的新数据并触发重渲染
-    // （真实 react-query 会做这一步；mock 里 invalidate 是 no-op，需要显式驱动）。
-    act(() => {
-      mocks.queryState.data = savedFixture;
-    });
-    view.rerender(<ClassifiedConnections />);
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "t:connectionsTest" })).toBeEnabled(),
-    );
-    expect(screen.queryByText("t:connectionsSaveFirst")).not.toBeInTheDocument();
   });
 
-  it("offers 测试连接 and a manual model form, and never 拉取模型", () => {
+  it("offers a manual model form, and never 拉取模型", () => {
     const fixture = personalFixture();
     mocks.api.mockResolvedValue(fixture);
     mocks.queryState.data = fixture;
@@ -1370,7 +1353,6 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
 
-    expect(screen.getByRole("button", { name: "t:connectionsTest" })).toBeVisible();
     expect(screen.getByRole("button", { name: "t:connectionsAddModel" })).toBeVisible();
     // 声明的模型来自定义、不是来自拉取；行里显示模型 id，
     // 也就是端点期望的那个字符串。
@@ -1394,74 +1376,63 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     expect(screen.getAllByRole("button", { name: "t:connectionsDelete" })).toHaveLength(1);
   });
 
-  it("probes the SAVED connection through the test route and renders the verdict", async () => {
+  // 回归来源：docs/fixlog/2026-10-07-移除连接级测试连接.md 与
+  // docs/designs/2026-10-07-模型行整体连接测试.md。连接级「测试连接」按钮与面板内结论条都已下线，
+  // 模型行那个图标是唯一入口，它跑的是整条连接的连通性测试。
+  it("regression: 连接卡上没有连接级测试按钮，测试入口只在模型行（2026-10-07）", () => {
     const fixture = personalFixture();
     mocks.api.mockResolvedValue(fixture);
     mocks.queryState.data = fixture;
-    // POST …/test 返回判定结果；替身把它作为 mutation 的 `data` 暴露出来，
-    // 和 react-query 请求结束后的行为一致。
-    mocks.mutationState.data = { status: { state: "connected", detail: "200" } };
 
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
-    fireEvent.click(screen.getByRole("button", { name: "t:connectionsTest" }));
 
-    await waitFor(() => {
-      expect(mocks.api).toHaveBeenCalledWith("/api/me/providers/personal_a/test", {
-        method: "POST",
-      });
-    });
-    // The verdict renders as the bare state word — the probe's raw detail
-    // ("200", "credentials rejected (HTTP 401)") stays in the API payload and
-    // is deliberately NOT appended to the panel message.
-    expect(screen.getByText("t:connectionsTestOk")).toBeVisible();
+    // 凭据表单旁边只有「保存连接」，没有第二个连接级测试按钮。
+    expect(screen.queryByRole("button", { name: "t:connectionsTest" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "t:connectionsTest doubao-seed-1-6" })).toBeVisible();
   });
 
-  it("reports test-route input advice as a bottom-right toast, not an inline panel box", async () => {
+  it("regression: 行头链接状态读落库的整体测试结论（2026-10-07）", () => {
+    // 三档取值各验一次：没跑过 → 未测试，跑过 → 按结论取值。
+    for (const [lastTestOk, label] of [
+      [null, "t:connectionsUntested"],
+      [true, "t:connectionsTestOk"],
+      [false, "t:connectionsNotConnected"],
+    ] as const) {
+      const fixture = personalFixture();
+      const config: { lastTestOk: boolean | null } = fixture.configs[0]!;
+      config.lastTestOk = lastTestOk;
+      mocks.api.mockResolvedValue(fixture);
+      mocks.queryState.data = fixture;
+
+      const view = render(<ClassifiedConnections />);
+      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+      view.unmount();
+    }
+  });
+
+  it("regression: 整体测试成功在右下角提示已连接（2026-10-07）", async () => {
     const fixture = personalFixture();
-    const message = "This looks like a URL, not an API key.";
-    mocks.api.mockImplementation((path: string, init?: { method?: string }) =>
+    mocks.api.mockImplementation((path: string) =>
       Promise.resolve(
-        init?.method === "POST"
-          ? {
-              status: { state: "disconnected", detail: "credentials rejected (HTTP 401)" },
-              inputAdvice: [{ key: "apiKey", reason: "api_key_is_url", message }],
-            }
-          : fixture,
+        path.endsWith("/test") ? { status: { state: "connected", detail: "" } } : fixture,
       ),
     );
     mocks.queryState.data = fixture;
-    // 判定横幅读的是替身的静态 data（与上一条用例同机制）。
-    mocks.mutationState.data = { status: { state: "disconnected", detail: "HTTP 401" } };
 
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
-    fireEvent.click(screen.getByRole("button", { name: "t:connectionsTest" }));
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsTest doubao-seed-1-6" }));
 
-    // 诊断挪出面板：右下角 toast（role=alert）承载解释，面板里只留 未连接 的结论。
-    await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
-    expect(screen.getByRole("alert").textContent).toContain(message);
-    expect(screen.getByText("t:connectionsNotConnected")).toBeVisible();
-    // 全文档里这段诊断只出现一次——面板里没有再渲染一份内嵌警告框。
-    expect((document.body.textContent ?? "").split(message).length - 1).toBe(1);
+    await waitFor(() => expect(screen.getByText("t:connectionsTestOk")).toBeVisible());
   });
 
-  it("applies a toast suggestion back into the form and retires the toast", async () => {
+  it("regression: 整体测试失败在右下角高亮给出原因（2026-10-07）", async () => {
     const fixture = personalFixture();
-    mocks.api.mockImplementation((path: string, init?: { method?: string }) =>
+    mocks.api.mockImplementation((path: string) =>
       Promise.resolve(
-        init?.method === "POST"
-          ? {
-              status: { state: "disconnected", detail: "HTTP 404" },
-              inputAdvice: [
-                {
-                  key: "baseUrl",
-                  reason: "base_url_repeats_submit_path",
-                  message: "This already ends with the request path.",
-                  suggestion: "https://a.example.test",
-                },
-              ],
-            }
+        path.endsWith("/test")
+          ? { status: { state: "disconnected", detail: "401 Unauthorized" } }
           : fixture,
       ),
     );
@@ -1469,31 +1440,31 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
 
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
-    fireEvent.click(screen.getByRole("button", { name: "t:connectionsTest" }));
-    await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsTest doubao-seed-1-6" }));
 
-    // toast 里的 改用 按钮把建议值写回表单（走原来内嵌框的同一回填通道），然后收掉 toast。
-    fireEvent.click(screen.getByRole("button", { name: /t:connectionsAdviceApply/ }));
-    expect(screen.getByLabelText("t:connectionsBaseUrl")).toHaveValue("https://a.example.test");
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // 失败原因用服务端原文，拼在结论后面。
+    await waitFor(() =>
+      expect(screen.getByText("t:connectionsNotConnected · 401 Unauthorized")).toBeVisible(),
+    );
   });
 
-  it("blocks the probe while the URL form holds unsaved edits", () => {
+  it("regression: 凭据表单有未保存改动时模型行测试按钮禁用（2026-10-07）", () => {
     const fixture = personalFixture();
     mocks.api.mockResolvedValue(fixture);
     mocks.queryState.data = fixture;
 
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
-    expect(screen.getByRole("button", { name: "t:connectionsTest" })).not.toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText("t:connectionsBaseUrl"), {
-      target: { value: "https://changed.example.test/v1" },
+    const button = () => screen.getByRole("button", { name: "t:connectionsTest doubao-seed-1-6" });
+    expect(button()).toBeEnabled();
+
+    // 改了字段但没保存：测试只探存量凭证，此时按钮带理由地拦住。
+    fireEvent.change(screen.getByLabelText("t:connectionsApiKey"), {
+      target: { value: "sk-brand-new" },
     });
-
-    // 测未保存的值等于校验一个还不存在的连接，所以按钮被禁用，并且给出原因。
-    expect(screen.getByRole("button", { name: "t:connectionsTest" })).toBeDisabled();
-    expect(screen.getByText("t:connectionsSaveFirst")).toBeVisible();
+    expect(button()).toBeDisabled();
+    expect(button()).toHaveAttribute("title", "t:connectionsSaveFirst");
   });
 
   it("adds a model by hand through a full-definition PUT", async () => {
@@ -1599,6 +1570,43 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     expect(
       (putCall?.[1] as { json: { definition: { models: unknown[] } } }).json.definition.models,
     ).toEqual([]);
+  });
+
+  it("removes a declared model, syncs enabledModels whitelist, and invalidates creationModelCatalog", async () => {
+    const fixture = personalFixture();
+    (fixture.configs[0] as { enabledModels?: string[] }).enabledModels = [
+      "doubao-seed-1-6",
+      "other-model",
+    ];
+    const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
+    apiMock.mockResolvedValue(fixture);
+    mocks.queryState.data = fixture;
+
+    render(<ClassifiedConnections />);
+    fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
+    const removeBtn = screen.getByRole("button", {
+      name: "t:connectionsModelRemove doubao-seed-1-6",
+    });
+    expect(removeBtn).toHaveAttribute("title", "t:connectionsModelRemove");
+    fireEvent.click(removeBtn);
+
+    await waitFor(() => {
+      expect(apiMock).toHaveBeenCalledWith(
+        "/api/me/providers/personal_a",
+        expect.objectContaining({ method: "PUT" }),
+      );
+    });
+    const putCall = apiMock.mock.calls.find(
+      ([path, init]) =>
+        path === "/api/me/providers/personal_a" &&
+        (init as { method?: string } | undefined)?.method === "PUT",
+    );
+    expect((putCall?.[1] as { json: { enabledModels?: string[] } }).json.enabledModels).toEqual([
+      "other-model",
+    ]);
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["creationModelCatalog"],
+    });
   });
 
   it("blocks the switch of a connection's only enabled model", () => {
@@ -1734,29 +1742,28 @@ describe("custom connections: add models by hand, then test the link (D-003)", (
     ]);
   });
 
-  it("runs a per-model link test and renders the verdict on the row", async () => {
+  it("runs the connection test from a model row and reports it in the corner", async () => {
     const fixture = personalFixture();
     const apiMock = mocks.api as unknown as ReturnType<typeof vi.fn>;
     apiMock.mockImplementation((path: string) =>
-      typeof path === "string" && path.includes("/models?")
-        ? Promise.resolve({ probe: { ok: true, code: null } })
+      typeof path === "string" && path.endsWith("/test")
+        ? Promise.resolve({ status: { state: "connected", detail: "" } })
         : Promise.resolve(fixture),
     );
     mocks.queryState.data = fixture;
 
     render(<ClassifiedConnections />);
     fireEvent.click(screen.getAllByRole("button", { name: "t:connectionsManage" })[0]!);
-    fireEvent.click(
-      screen.getByRole("button", { name: "t:connectionsModelLinkTest doubao-seed-1-6" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "t:connectionsTest doubao-seed-1-6" }));
 
     await waitFor(() => {
       expect(apiMock).toHaveBeenCalledWith(
-        "/api/me/providers/personal_a/models?kind=text&verify=doubao-seed-1-6",
+        "/api/me/providers/personal_a/test",
+        expect.objectContaining({ method: "POST" }),
       );
     });
     await waitFor(() => {
-      expect(screen.getByText("t:connectionsModelTestOk")).toBeVisible();
+      expect(screen.getByText("t:connectionsTestOk")).toBeVisible();
     });
   });
 

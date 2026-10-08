@@ -62,6 +62,7 @@ import type {
   LlmClient,
   LlmPurpose,
   LlmResponse,
+  LlmStreamHandlers,
   LlmUsage,
   ProjectStateAccess,
   SkillActivationOptions,
@@ -111,6 +112,8 @@ export interface SessionOptions {
   /** 可配置的预发送守卫，能改写或阻断路由不合规的调用。 */
   flowGuard?: FlowGuardHook;
   onEvent?: (event: SessionEvent) => void;
+  /** 隔离技能的可选实时旁路；不回流主聊天转录，不改变工具完成条件。 */
+  skillStreamHandlers?: LlmStreamHandlers;
   approval?: ToolContext["approval"];
   /**
    * 场景工作流模型，用于按场景路由（Phase 1.5）。传入后 Agent 用场景的 `stageGraph` 与
@@ -292,6 +295,7 @@ export class AgentSession {
    */
   onEvent?: (event: SessionEvent) => void;
   private readonly eventSubscribers = new Set<(event: SessionEvent) => void>();
+  private readonly skillStreamHandlers?: LlmStreamHandlers;
 
   /** 会话的完整历史；第一个元素恒为 system 提示词，其余只在尾部增长。 */
   private messages: AgentMessage[] = [];
@@ -367,6 +371,7 @@ export class AgentSession {
     this.flowGuard = opts.flowGuard;
     this.scenarioModel = opts.scenarioModel;
     this.onEvent = opts.onEvent;
+    this.skillStreamHandlers = opts.skillStreamHandlers;
     this.approval = opts.approval;
 
     // 只有存在技能时才注册技能相关工具；`register` 对重名会抛错，所以先查一遍。
@@ -525,6 +530,8 @@ export class AgentSession {
       resumeAfterApproval?: boolean;
       /** 允许宿主任务运行器激活宿主路由的技能。 */
       hostRoutedSkill?: boolean;
+      /** 宿主已解析的任务意图，避免把附带的原文当成路由指令；仅 hostRoutedSkill 生效。 */
+      hostWorkflowText?: string;
     } = {},
   ): Promise<string> {
     if (this.operationActive) throw new Error("agent_turn_busy");
@@ -559,7 +566,10 @@ export class AgentSession {
         : opts.scriptEpisodeId?.trim() || null;
       this.turnWorkflowRoute = resumeAfterApproval
         ? (pendingApproval?.workflowRoute ?? null)
-        : this.resolveTurnWorkflowRoute(userText, opts);
+        : this.resolveTurnWorkflowRoute(
+            opts.hostRoutedSkill ? (opts.hostWorkflowText ?? userText) : userText,
+            opts,
+          );
       this.turnSignal = opts.signal;
       this.turnAuthenticatedActorId =
         opts.authenticatedActorId ?? pendingApproval?.authenticatedActorId;
@@ -1376,6 +1386,15 @@ export class AgentSession {
         scope: "isolated-skill",
         call: async (input) => {
           assertBudget(policy, budget);
+          let active = true;
+          const observe = (callback: (handlers: LlmStreamHandlers) => void) => {
+            if (!active || timeout.signal.aborted || !this.skillStreamHandlers) return;
+            try {
+              callback(this.skillStreamHandlers);
+            } catch {
+              /* 展示旁路异常不影响生成。 */
+            }
+          };
           const callInput = {
             ...input,
             activeSkill,
@@ -1384,23 +1403,41 @@ export class AgentSession {
           };
           // 隔离子会话不把增量显示到可见对话里，但仍然走流式：有增量才能证明请求还活着，
           // 否则一次慢而正常的生成只能等硬上限兜底。
-          const providerCall = this.llm.stream
-            ? this.llm.stream(callInput, {
-                onTextDelta: () => timeout.kick(),
-                onReasoningDelta: () => timeout.kick(),
-                onActivity: () => timeout.kick(),
-              })
-            : this.llm.call(callInput);
-          const response = await Promise.race([providerCall, timeout.promise]);
-          budget.calls += 1;
-          budget.outputTokens += response.usage.completionTokens;
-          if (budget.outputTokens > policy.maxTotalOutputTokens) {
-            throw new LlmExecutionError(
-              "budget_exhausted",
-              `Isolated skill output budget exceeded: ${budget.outputTokens}/${policy.maxTotalOutputTokens} tokens.`,
-            );
+          try {
+            const providerCall = this.llm.stream
+              ? this.llm.stream(callInput, {
+                  onTextDelta: (delta) => {
+                    if (active) timeout.kick();
+                    observe((handlers) => handlers.onTextDelta?.(delta));
+                  },
+                  onReasoningDelta: (delta) => {
+                    if (active) timeout.kick();
+                    observe((handlers) => handlers.onReasoningDelta?.(delta));
+                  },
+                  onToolInputStart: (event) =>
+                    observe((handlers) => handlers.onToolInputStart?.(event)),
+                  onToolInputDelta: (event) =>
+                    observe((handlers) => handlers.onToolInputDelta?.(event)),
+                  onActivity: () => {
+                    if (active) timeout.kick();
+                  },
+                })
+              : this.llm.call(callInput);
+            const response = await Promise.race([providerCall, timeout.promise]);
+            budget.calls += 1;
+            budget.outputTokens += response.usage.completionTokens;
+            if (budget.outputTokens > policy.maxTotalOutputTokens) {
+              throw new LlmExecutionError(
+                "budget_exhausted",
+                `Isolated skill output budget exceeded: ${budget.outputTokens}/${policy.maxTotalOutputTokens} tokens.`,
+              );
+            }
+            return response;
+          } finally {
+            active = false;
+            // 空闲窗口只属于当前模型流；工具执行与下一请求的首产出等待不能继承上一轮窗口。
+            timeout.stopIdle();
           }
-          return response;
         },
       });
     } finally {
@@ -1989,6 +2026,10 @@ function createTurnTimeout(
           ),
         );
       }, idleTimeoutMs);
+    },
+    stopIdle() {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = null;
     },
     dispose() {
       if (hardTimer) clearTimeout(hardTimer);

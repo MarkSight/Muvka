@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { LlmExecutionError } from "@markartland/agent";
+import { AgentSession, FrozenPrompt, LlmExecutionError, ToolRegistry } from "@markartland/agent";
 import type { LlmCallInput, LlmClient, LlmResponse, LlmStreamHandlers } from "@markartland/agent";
 import {
   createDb,
@@ -9,7 +9,7 @@ import {
   settings,
   users,
 } from "@markartland/db";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_COMMERCE_CONFIG, adjustAccount, balance } from "./commerce";
 import { buildRecordingLlmClient } from "./llm";
 
@@ -121,6 +121,103 @@ const CALL_INPUT: LlmCallInput = {
 };
 
 describe("official text credit wiring (D-007/D-008)", () => {
+  it("实时工具输入与推理穿过记录/计费宿主且只结算一次", async () => {
+    const db = makeDb();
+    try {
+      seedBalance(db, 5_000_000);
+      const start = vi.fn();
+      const delta = vi.fn();
+      const reasoning = vi.fn();
+      const client = buildRecordingLlmClient(db, "prj_1", "test", {
+        call: async () => {
+          throw new Error("stream required");
+        },
+        stream: async (_input, handlers) => {
+          handlers.onToolInputStart?.({ id: "w", name: "write_project_state" });
+          handlers.onToolInputDelta?.({ id: "w", delta: '{"data":{"content":"逐字正文' });
+          handlers.onReasoningDelta?.("实际推理");
+          return {
+            text: "done",
+            toolCalls: [],
+            usage: { promptTokens: 1, completionTokens: 1 },
+            finishReason: "stop",
+          };
+        },
+      });
+      await client.stream?.(CALL_INPUT, {
+        onToolInputStart: start,
+        onToolInputDelta: delta,
+        onReasoningDelta: reasoning,
+      });
+      expect(start).toHaveBeenCalledWith({ id: "w", name: "write_project_state" });
+      expect(delta).toHaveBeenCalledWith({ id: "w", delta: '{"data":{"content":"逐字正文' });
+      expect(reasoning).toHaveBeenCalledWith("实际推理");
+      expect(ledgerKinds(db).filter((row) => row.kind === "settle")).toHaveLength(1);
+    } finally {
+      db.$client.close();
+    }
+  });
+  // 对应 docs/fixlog/2026-10-07-story-stream-idle.md；session 与计费宿主实际执行，provider 流为 fake。
+  it("regression: 故事骨架工具参数活动经过宿主后仍保持流存活（2026-10-07）", async () => {
+    vi.useFakeTimers();
+    const db = makeDb();
+    try {
+      seedBalance(db, 5_000_000);
+      const inner: LlmClient = {
+        async call() {
+          throw new Error("expected stream");
+        },
+        async stream(_input, handlers) {
+          handlers.onReasoningDelta?.("begin");
+          for (let i = 0; i < 4; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 60_000));
+            handlers.onActivity?.();
+          }
+          return {
+            text: "骨架完成",
+            toolCalls: [],
+            usage: { promptTokens: 10, completionTokens: 5 },
+            finishReason: "stop",
+          };
+        },
+      };
+      const client = buildRecordingLlmClient(db, "prj_1", "test", inner);
+      const session = new AgentSession({
+        sessionId: "s1",
+        projectId: "prj_1",
+        model: CALL_INPUT.model,
+        llm: client,
+        llmIdleTimeoutMs: 120_000,
+        prompt: new FrozenPrompt({ rolePrompt: "creative", basePrompt: "save", skillsIndex: [] }),
+        tools: new ToolRegistry(),
+        skills: { find: () => undefined, index: () => [], all: () => [] },
+        state: {
+          read: async () => ({}),
+          write: async () => ({ ok: true }),
+          searchMemory: async () => [],
+          createTask: async () => ({ taskId: "tsk_1" }),
+          cancelTask: async () => ({ cancelled: true }),
+          cancelAllTasks: async () => ({ cancelled: 0 }),
+        },
+      });
+      const turn = session.send("生成故事骨架");
+      const assertion = expect(turn).resolves.toBe("骨架完成");
+      void assertion.catch(() => {});
+      await vi.advanceTimersByTimeAsync(241_000);
+      await assertion;
+      expect(balance(db, "usr_a")).toBe(5_000_000 - 15);
+      expect(ledgerKinds(db).map((row) => row.kind)).toEqual([
+        "admin_adjustment",
+        "reserve",
+        "settle",
+      ]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      db.$client.close();
+      vi.useRealTimers();
+    }
+  });
+
   it("reserves before the call and settles from returned usage on the official source", async () => {
     const db = makeDb();
     seedBalance(db, 5_000_000);

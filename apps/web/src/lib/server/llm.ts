@@ -606,6 +606,14 @@ export function buildRecordingLlmClient(
       // 包一层回调：累计已产出的文本供超时诊断使用，并把首个增量时刻记进计时器
       // （`timeToFirstOutputMs` 只用第一次）。
       const observedHandlers: LlmStreamHandlers = {
+        onToolInputStart(event) {
+          timing.markFirstOutput();
+          handlers.onToolInputStart?.(event);
+        },
+        onToolInputDelta(event) {
+          timing.markFirstOutput();
+          handlers.onToolInputDelta?.(event);
+        },
         onTextDelta(delta) {
           partialText += delta;
           timing.markFirstOutput();
@@ -614,6 +622,10 @@ export function buildRecordingLlmClient(
         onReasoningDelta(delta) {
           timing.markFirstOutput();
           handlers.onReasoningDelta?.(delta);
+        },
+        onActivity() {
+          timing.markFirstOutput();
+          handlers.onActivity?.();
         },
       };
       const response = await runWithLocalEndpointLease(resolved.providerId, () =>

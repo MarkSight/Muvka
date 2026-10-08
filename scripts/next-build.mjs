@@ -2,18 +2,20 @@
  * Web 生产构建的入口包装：先记下 Git 状态，再跑 `next build`，成功后写构建元数据。
  *
  * 进程角色：构建辅助。调用方是 `apps/web` 的 `build` 脚本
- * （`node ../../scripts/rimraf.mjs .next && node ../../scripts/next-build.mjs`），
+ * （`node ../../scripts/next-build.mjs`），
  * 由 `pnpm build` / `turbo run build` 触发。
  * 数据流：本脚本 → `.next/markartland-build.json`（标记版本、构建时间、Git HEAD、工作区状态）
  * → 启动器判断这份构建能否复用（`scripts/markartland.mjs` 的 `hasCurrentRuntimeWebBuild`）。
  * 边界：只在构建成功且 `.next/BUILD_ID` 出现后写元数据；任何一步失败都以非零退出码结束，
- * 让上层与 CI 看到失败。
- * 平台差异：Windows 上 `next` 是 `.cmd` 包装，spawn 需要 shell；其他平台直接执行。
+ * 让上层看到失败。旧成功标记先失效，编译缓存由 Next 复用；旧输出由 Next 自带清理处理。
+ * 平台差异：已分别考虑 Windows / macOS，均用当前 Node 直接执行 Next CLI，不经过 shell。
  * 不变量：Git 状态必须在 Next 启动前采集——Windows 上 shell 构建返回后再起 Git 子进程曾不可靠，
  * 结果写成没有 HEAD 的构建元数据（见 docs/fixlog/2026-09-13-后台构建产物陈旧导致provider不可见.md）。
+ * 被 `runtime-dependency-policy.test.mjs` 按源码文本扫描，检查 Git 采集早于 Next 子进程。
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,11 +26,22 @@ const BUILD_ID_TIMEOUT_MS = 120_000;
 /** 构建元数据的文件名（写在 `.next/` 下）；`version: 1` 是它的格式版本。 */
 const BUILD_METADATA_FILENAME = "markartland-build.json";
 const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const BUILD_DIRECTORY = resolve(
+  process.cwd(),
+  process.env.MARKARTLAND_NEXT_DIST_DIR?.trim() || ".next",
+);
+const requireFromWeb = createRequire(join(process.cwd(), "package.json"));
+const nextCli = requireFromWeb.resolve("next/dist/bin/next");
+// 不清 cache：Next 默认会清旧输出并保留编译缓存。提前废弃成功标记，防止配置阶段失败后
+// 仍把上次产物判为可启动。
+for (const marker of ["BUILD_ID", BUILD_METADATA_FILENAME]) {
+  rmSync(join(BUILD_DIRECTORY, marker), { force: true, maxRetries: 10, retryDelay: 200 });
+}
 // 在 Next 之前采集：Windows 上 shell 构建返回后再起第二个 Git 子进程曾出现失败，
 // 结果是悄悄产出没有 Git 身份的构建元数据。
 const BUILD_GIT_STATE = captureRepositoryBuildState({ repositoryRoot: REPOSITORY_ROOT });
 
-const result = spawnSync("next", ["build"], {
+const result = spawnSync(process.execPath, [nextCli, "build"], {
   env: {
     ...process.env,
     // 构建期指向临时 data root，避免构建过程碰真实用户数据（data root 的判定仍在
@@ -36,8 +49,6 @@ const result = spawnSync("next", ["build"], {
     MARKARTLAND_DATA_DIR:
       process.env.MARKARTLAND_DATA_DIR || join(tmpdir(), "markartland-next-build-data"),
   },
-  // Windows 上 next 是 .cmd 包装，必须经 shell；这里已分别考虑两个平台。
-  shell: process.platform === "win32",
   stdio: "inherit",
 });
 
@@ -60,7 +71,7 @@ if (result.error || result.status !== 0) {
  * 超时返回 `false`，调用方据此把这次构建判为失败。
  */
 function waitForBuildId() {
-  const buildId = join(process.cwd(), ".next", "BUILD_ID");
+  const buildId = join(BUILD_DIRECTORY, "BUILD_ID");
   const deadline = Date.now() + BUILD_ID_TIMEOUT_MS;
   while (!existsSync(buildId) && Date.now() < deadline) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
@@ -69,21 +80,20 @@ function waitForBuildId() {
 }
 
 /**
- * 把构建元数据写进 `<cwd>/.next/markartland-build.json`。
+ * 把构建元数据写进本次输出目录的 `markartland-build.json`。
  *
  * 内容：格式版本 `1`（读取方只认 1）、ISO 格式的 `builtAt`，以及采集到的 Git 状态；
  * Git 不可用时省略 `gitHead` / `workingTree`，读取方会改按源码时间判断新鲜度。
  * 不含密钥或业务数据；重复构建覆盖写，是幂等的派生状态更新。
  */
 function writeBuildMetadata() {
-  const rootDir = process.cwd();
   const metadata = {
     version: 1,
     builtAt: new Date().toISOString(),
     ...(BUILD_GIT_STATE ?? {}),
   };
   writeFileSync(
-    join(rootDir, ".next", BUILD_METADATA_FILENAME),
+    join(BUILD_DIRECTORY, BUILD_METADATA_FILENAME),
     `${JSON.stringify(metadata)}\n`,
     "utf8",
   );

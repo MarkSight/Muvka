@@ -7,6 +7,7 @@
       "dist",
       ".next",
       ".next-dev",
+      ".next-verify",
       "packages/providers/comfy-workflows",
       ".turbo",
       "out",

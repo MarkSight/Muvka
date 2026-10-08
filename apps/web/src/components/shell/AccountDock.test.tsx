@@ -1,12 +1,14 @@
+import { GeneralSection } from "@/components/settings/GeneralSection";
 /**
  * AccountDock 的行为契约：加载、未登录、已登录三种状态；菜单的展开/收起与 Escape、
  * 点击外部关闭；退出登录要清当前用户缓存与 query cache 并跳转 `/login`；设置入口打开
- * `SettingsModal`；账号下拉里的语言与主题快捷项调用共享 setter。
+ * `SettingsModal`；语言与主题仅在设置通用内调用共享 setter。
  *
  * 两点 fixture 说明：界面文案来自 `locale: "en"` 的 `t` mock，所以断言里出现的是那批英文值；
  * `mockUseCurrentUserReturn` 补齐 react-query 结果对象的全部字段，避免只 mock 用到的属性时
  * 组件读到 undefined。
  */
+import { DICTIONARIES, type Locale } from "@/lib/i18n/dictionaries";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +27,7 @@ const mockUseQueryClient = vi.hoisted(() =>
 );
 const mockFetch = vi.hoisted(() => vi.fn());
 const mockSetMode = vi.hoisted(() => vi.fn());
+const mockPreferences = vi.hoisted(() => ({ locale: "en" as Locale }));
 
 // ── 模块 mock ────────────────────────────────────────────────────────────────
 
@@ -43,23 +46,8 @@ vi.mock("@tanstack/react-query", () => ({
 
 vi.mock("@/lib/i18n/provider", () => ({
   useI18n: () => ({
-    locale: "en",
-    t: {
-      settings: "Settings",
-      logout: "Log out",
-      notSignedIn: "Not signed in",
-      account: "Account",
-      accountMenu: "Account menu",
-      accountLoading: "Loading account",
-      admin: "Admin",
-      member: "Member",
-      previewMode: "preview",
-      theme: "Theme",
-      themeSystem: "System",
-      themeDark: "Dark",
-      themeLight: "Light",
-      language: "Language",
-    },
+    locale: mockPreferences.locale,
+    t: DICTIONARIES[mockPreferences.locale],
     setLocale: mockSetLocale,
   }),
 }));
@@ -74,7 +62,11 @@ vi.mock("@/components/AdminPreview", () => ({
 
 vi.mock("@/components/settings/SettingsModal", () => ({
   SettingsModal: ({ open }: { open: boolean }) =>
-    open ? <div data-testid="settings-modal" /> : null,
+    open ? (
+      <div data-testid="settings-modal">
+        <GeneralSection />
+      </div>
+    ) : null,
 }));
 
 // ── 测试 helper ──────────────────────────────────────────────────────────────
@@ -135,9 +127,15 @@ function mockUseCurrentUserReturn(
 
 // ── 用例 ─────────────────────────────────────────────────────────────────────
 
+afterEach(() => {
+  document.documentElement.className = "";
+  cleanup();
+});
+
 describe("AccountDock", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockPreferences.locale = "en";
     cleanup();
   });
 
@@ -219,7 +217,7 @@ describe("AccountDock", () => {
       render(<AccountDock />);
 
       // 预览徽标应显示在触发按钮上
-      expect(screen.getByText("preview")).toBeInTheDocument();
+      expect(screen.getByText(DICTIONARIES.en.previewMode)).toBeInTheDocument();
       // AdminPreview 组件渲染在菜单里；菜单默认收起，所以先展开再断言
       fireEvent.click(screen.getByRole("button", { name: /account/i }));
       expect(screen.getByTestId("admin-preview")).toBeInTheDocument();
@@ -239,31 +237,69 @@ describe("AccountDock", () => {
       expect(screen.getByText("Settings")).toBeInTheDocument();
     });
 
-    // 2026-10-06 用户裁决：账号下拉恢复语言与主题快捷项（Settings → 通用保留副本，
-    // 两处共用同一个 setLocale / setMode，不新增状态源）。
-    it("offers language and theme quick toggles that call the shared setters", () => {
+    it.each(
+      (["en", "zh", "ja"] as const).flatMap((locale) =>
+        (["user", "admin", "preview"] as const).flatMap((identity) =>
+          (["dark", "light"] as const).map((theme) => ({ locale, identity, theme })),
+        ),
+      ),
+    )(
+      "PREF-001：$locale/$identity/$theme 账户面板不再显示语言与主题快捷控件",
+      ({ locale, identity, theme }) => {
+        mockPreferences.locale = locale;
+        const t = DICTIONARIES[locale];
+        document.documentElement.className = theme;
+        mockUseCurrentUser.mockReturnValue(
+          mockUseCurrentUserReturn({
+            data: {
+              user: mockUser({
+                role: identity === "admin" ? "admin" : "user",
+                canPreview: identity !== "user",
+                preview: identity === "preview",
+              }),
+            },
+          }),
+        );
+        render(<AccountDock />);
+        fireEvent.click(screen.getByRole("button", { name: t.account }));
+
+        expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+        expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+        expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+        expect(screen.queryByLabelText(t.theme)).not.toBeInTheDocument();
+        expect(screen.queryByLabelText(t.language)).not.toBeInTheDocument();
+        expect(screen.getAllByRole("menuitem")).toHaveLength(2);
+        expect(screen.getByRole("menuitem", { name: t.settings })).toBeInTheDocument();
+        expect(screen.getByRole("menuitem", { name: t.logout })).toBeInTheDocument();
+      },
+    );
+
+    it.each(["en", "zh", "ja"] as const)("%s：设置通用仍可切换语言和三种主题", (locale) => {
+      mockPreferences.locale = locale;
+      const t = DICTIONARIES[locale];
       mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
       render(<AccountDock />);
+      fireEvent.click(screen.getByRole("button", { name: t.account }));
+      fireEvent.click(screen.getByRole("menuitem", { name: t.settings }));
 
-      fireEvent.click(screen.getByRole("button", { name: /account/i }));
+      expect(screen.queryByTestId("account-popover")).not.toBeInTheDocument();
+      expect(screen.getByText(t.generalSection)).toBeInTheDocument();
+      const language = screen.getByRole("combobox", { name: t.language });
+      expect(language).toHaveValue(locale);
+      expect(screen.getAllByRole("option")).toHaveLength(3);
+      const nextLocale = locale === "zh" ? "ja" : "zh";
+      fireEvent.change(language, { target: { value: nextLocale } });
+      expect(mockSetLocale).toHaveBeenCalledWith(nextLocale);
 
-      const language = screen.getByRole("combobox", { name: /language/i });
-      fireEvent.change(language, { target: { value: "zh" } });
-      expect(mockSetLocale).toHaveBeenCalledWith("zh");
-
-      const theme = screen.getByRole("radiogroup", { name: /theme/i });
-      expect(theme).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
-      expect(mockSetMode).toHaveBeenCalledWith("dark");
-    });
-
-    it("keeps role=menu limited to menu items (toggles live outside it)", () => {
-      mockUseCurrentUser.mockReturnValue(mockUseCurrentUserReturn());
-      render(<AccountDock />);
-
-      fireEvent.click(screen.getByRole("button", { name: /account/i }));
-      const menu = screen.getByRole("menu", { name: "Account menu" });
-      expect(menu).not.toContainElement(screen.getByRole("combobox", { name: /language/i }));
+      expect(screen.getByRole("radiogroup", { name: t.theme })).toBeInTheDocument();
+      for (const [mode, label] of [
+        ["system", t.themeSystem],
+        ["dark", t.themeDark],
+        ["light", t.themeLight],
+      ]) {
+        fireEvent.click(screen.getByRole("radio", { name: label }));
+        expect(mockSetMode).toHaveBeenCalledWith(mode);
+      }
     });
 
     it("closes menu on second trigger click", () => {
@@ -332,7 +368,7 @@ describe("AccountDock", () => {
       fireEvent.click(screen.getByRole("button", { name: /account/i }));
 
       // 点退出登录
-      const logoutButton = screen.getByRole("menuitem", { name: /log out/i });
+      const logoutButton = screen.getByRole("menuitem", { name: DICTIONARIES.en.logout });
       fireEvent.click(logoutButton);
 
       // 等异步退出流程走完

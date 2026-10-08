@@ -24,6 +24,8 @@
  * 构成约束：注释里不得出现调用形态的表写入或退役的 task 类型名。
  */
 import { resolveProjectScenario } from "@/lib/server/scenarios";
+import { skeletonProgress } from "@/lib/skeletonProgress";
+import type { LlmStreamHandlers } from "@markartland/agent";
 import {
   AgentSession,
   DEFAULT_BASE_PROMPT,
@@ -776,7 +778,7 @@ export function stateAccess(projectId: string): ProjectStateAccess {
           // 这里显式兜一下，模型就不会在骨架已存在时报告「改编策略缺失」。
           if (!row && k === "strategy") {
             const skeleton = db
-              .select({ id: scriptWorkspaces.id })
+              .select({ id: scriptWorkspaces.id, structured: scriptWorkspaces.structured })
               .from(scriptWorkspaces)
               .where(
                 and(
@@ -785,7 +787,9 @@ export function stateAccess(projectId: string): ProjectStateAccess {
                 ),
               )
               .get();
-            const fallback = strategyFallback(!!skeleton);
+            const fallback = strategyFallback(
+              !!skeleton && skeletonProgress(skeleton.structured)?.completed !== false,
+            );
             if (fallback) return fallback;
           }
           return row;
@@ -3265,6 +3269,8 @@ function createProjectAgentSession(
   persisted?: AgentSessionRow,
   writeGuard?: (kind: string, data: Record<string, unknown>, action?: string) => string | null,
   maxToolRoundsFloor?: number,
+  stateOverride?: Pick<ProjectStateAccess, "read" | "write">,
+  skillStreamHandlers?: LlmStreamHandlers,
 ): { session: AgentSession; idle: IdleManager } {
   // 全局编排设置在这里读一次；模型按项目所有者解析凭证层级，选择本身是全局的。
   // 提示词刻意不含这些值，前缀缓存才能稳定命中。
@@ -3296,7 +3302,7 @@ function createProjectAgentSession(
     basePrompt: DEFAULT_BASE_PROMPT,
     skillsIndex: skills.index(),
   });
-  const baseState = auditedStateAccess(auditOwner, stateAccess(projectId));
+  const baseState = auditedStateAccess(auditOwner, { ...stateAccess(projectId), ...stateOverride });
   const guardedState: ProjectStateAccess = writeGuard
     ? {
         ...baseState,
@@ -3319,6 +3325,7 @@ function createProjectAgentSession(
     // 走审计：Agent 每次系统状态读写都落在当前回合的 trace 上（由 ambient 的
     // AsyncLocalStorage trace 归因）。
     state: guardedState,
+    skillStreamHandlers,
     model,
     resolveModel: () => defaultTextModelName(serverContext().db, projectId),
     // 子 Agent 可以单独指定模型；压缩阈值与压缩后保留的条数都来自全局设置，直接透传。
@@ -3449,20 +3456,28 @@ export async function runBackgroundAgentSkill(input: {
   episodeId?: string;
   workflowTarget?: { kind: string; id?: string };
   writeGuard: (kind: string, data: Record<string, unknown>, action?: string) => string | null;
+  stateOverride?: Pick<ProjectStateAccess, "read" | "write">;
+  generationStage?: { key: string };
+  skillStreamHandlers?: LlmStreamHandlers;
 }): Promise<string> {
   const { db } = serverContext();
   const maxToolRoundsFloor =
     input.skill === "promo-clip-plan" ? BACKGROUND_PROMO_CLIP_MAX_TOOL_ROUNDS : undefined;
   const { session } = createProjectAgentSession(
     input.projectId,
-    `background-${input.taskId}`,
+    `background-${input.taskId}${input.generationStage ? `-${input.generationStage.key}` : ""}`,
     undefined,
     input.writeGuard,
     maxToolRoundsFloor,
+    input.stateOverride,
+    input.skillStreamHandlers,
   );
   return session.send(`/${input.skill} ${input.task}`, {
     signal: input.signal,
     hostRoutedSkill: true,
+    ...(input.generationStage
+      ? { hostWorkflowText: "生成并保存故事骨架。", surface: "script" as const }
+      : {}),
     context: buildProjectAgentTurnContext(db, input.projectId, {
       stage: input.episodeId ? "production" : "script",
       activeTab: input.skill,

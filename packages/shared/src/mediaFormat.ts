@@ -169,9 +169,19 @@ export function aspectPixels(
 
 /**
  * §7.1：分辨率档位的展示顺序——480p → 720p → 1080p → 768P（厂商原生档，按厂商原文显示）
- * → 1.5K → 2K → 4K。
+ * → 1K → 1.5K → 2K → 4K。图片模型的 K 梯从 1K 起步（如 Seedream 全系声明 1K/2K/4K），
+ * 1K 短边 1024 < 1.5K 短边 1080（`resolutionShortEdge`）。
  */
-export const RESOLUTION_ORDER = ["480p", "720p", "1080p", "768P", "1.5K", "2K", "4K"] as const;
+export const RESOLUTION_ORDER = [
+  "480p",
+  "720p",
+  "1080p",
+  "768P",
+  "1K",
+  "1.5K",
+  "2K",
+  "4K",
+] as const;
 
 const RESOLUTION_ORDER_BY_LOWER: ReadonlyMap<string, number> = new Map(
   RESOLUTION_ORDER.map((value, index) => [value.toLowerCase(), index]),

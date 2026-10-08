@@ -1,10 +1,10 @@
 {
   "name": "@markartland/web",
-  "version": "0.2.86",
+  "version": "0.2.87",
   "private": true,
   "scripts": {
     "dev": "node ../../scripts/next-serve.mjs dev",
-    "build": "node ../../scripts/rimraf.mjs .next && node ../../scripts/next-build.mjs",
+    "build": "node ../../scripts/next-build.mjs",
     "start": "node ../../scripts/next-serve.mjs start",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests",

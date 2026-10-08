@@ -2160,7 +2160,7 @@ function EventsSheet({
                           <td className="px-3 py-2">{event.adaptationValue}</td>
                           <td className="px-3 py-2">
                             <span
-                              className={`inline-flex rounded-full px-2 py-0.5 text-12 ${EVENT_STATE_CLASSES[event.confirmState]}`}
+                              className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-12 ${EVENT_STATE_CLASSES[event.confirmState]}`}
                             >
                               {t[stateKey]}
                             </span>

@@ -130,5 +130,7 @@ test("production build metadata reads Git state from the repository root", () =>
     /const REPOSITORY_ROOT = resolve\(dirname\(fileURLToPath\(import\.meta\.url\)\), "\.\."\)/,
   );
   assert.match(build, /captureRepositoryBuildState\(\{ repositoryRoot: REPOSITORY_ROOT \}\)/);
-  assert.ok(build.indexOf("captureRepositoryBuildState") < build.indexOf('spawnSync("next"'));
+  const captureIndex = build.indexOf("const BUILD_GIT_STATE = captureRepositoryBuildState");
+  const spawnIndex = build.indexOf("const result = spawnSync(process.execPath");
+  assert.ok(captureIndex >= 0 && spawnIndex >= 0 && captureIndex < spawnIndex);
 });

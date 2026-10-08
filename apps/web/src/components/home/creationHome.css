@@ -2074,12 +2074,12 @@
   overflow: hidden;
 }
 
-/* 2026-10-06（对齐即梦结果流）：图片/视频缩略图钉在 232px 小卡上，不再随网格轨道拉伸——
+/* 2026-10-07 用户反馈：图片/视频缩略图缩到 176px，不随网格轨道拉伸——
  * 单张结果也保持小图（生成中占位帧同框），多张在行内并排；网格轨道的余白留在行尾。
  * 音频候选没有画面，播放器行保持整宽，不参与收窄。 */
 .creation-candidate-frame[data-candidate-kind="image"],
 .creation-candidate-frame[data-candidate-kind="video"] {
-  max-width: 232px;
+  max-width: 176px;
 }
 
 .creation-candidate-frame[data-candidate-has-media="true"] {
@@ -2093,22 +2093,100 @@
   color: rgb(var(--mal-text-secondary));
 }
 
-/* 候选卡画框里的媒体元素（视频与图片同样限高 320px）。 */
+/* 波形负责等待反馈而非进度估算；动画只挂 HTML 容器，SVG 保持静止。 */
+.generation-wave-loader {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: rgb(var(--mal-hover-on-panel));
+  color: rgb(var(--mal-border-strong));
+}
+
+.generation-wave-drift {
+  display: block;
+  width: 200%;
+  height: 100%;
+  animation: generation-wave-drift calc(var(--motion-breathe-cycle) * 2) linear infinite;
+}
+
+.generation-wave-loader-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.generation-wave-band {
+  opacity: 0.2;
+}
+
+.generation-wave-body {
+  fill: currentColor;
+}
+
+.generation-wave-crest {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.5;
+}
+
+.creation-candidate-progress {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: rgb(var(--mal-text-primary));
+  font-size: var(--text-12);
+}
+
+.creation-candidate-progress-icon {
+  display: inline-flex;
+  color: rgb(var(--mal-text-tertiary));
+  animation: generation-feedback-spin var(--motion-spinner-cycle) linear infinite;
+}
+
+.creation-candidate-progress[data-progress-state="running"] .creation-candidate-progress-icon {
+  color: rgb(var(--mal-status-running));
+}
+
+@keyframes generation-wave-drift {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes generation-feedback-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 减少动效时保留静态波形和文字，仍能识别等待状态。 */
+@media (prefers-reduced-motion: reduce) {
+  .generation-wave-drift,
+  .creation-candidate-progress-icon {
+    animation: none;
+  }
+}
+
+/* 176px 的竖框高约 235px，媒体限高 240px；详情画框不受影响。 */
 .creation-candidate-media {
   display: block;
   width: 100%;
-  max-height: 320px;
+  max-height: 240px;
   object-fit: contain;
 }
 .creation-candidate-media video {
   display: block;
   width: 100%;
-  max-height: 320px;
+  max-height: 240px;
 }
 .creation-candidate-media img {
   display: block;
   width: 100%;
-  max-height: 320px;
+  max-height: 240px;
 }
 .creation-candidate-media audio {
   display: block;

@@ -123,6 +123,227 @@ describe("checkConnection", () => {
     expect(disconnected.state).toBe("disconnected");
   });
 
+  // regression: 火山 agent plan 网关不提供 /models，带有效密钥的列表探测 404 被判成
+  // 未连接（docs/fixlog/2026-10-07-连接测试对无模型列表端点的判定.md）。网关不暴露
+  // 列表不是断开证据：凭证被拒（401/403）与传输错误才是。
+  it("regression: openai_compatible stays honest when the gateway serves no model listing (2026-10-07)", async () => {
+    const openaiDef: ProviderDef = {
+      id: "test-openai",
+      version: "1.0",
+      name: "Test",
+      description: "",
+      transport: "openai_compatible",
+      defaultConcurrency: 1,
+      defaultRateLimitPerMin: 0,
+      inputs: [],
+      endpoints: { baseUrl: "", submitPath: "", pollPath: "", authHeader: "", authPrefix: "" },
+      models: [],
+    };
+
+    // 现场形态：凭证有效、网关不提供列表 → 404。必须是「无法判定」，不能是红色未连接。
+    const noListing = await checkConnection(
+      openaiDef,
+      config({ inputValues: { baseUrl: "https://ark.example.test/api/plan/v3" } }),
+      fakeFetch(404),
+    );
+    expect(noListing.state).toBe("unknown");
+    expect(noListing.detail).toBe("model listing unavailable (HTTP 404)");
+
+    const methodNotAllowed = await checkConnection(
+      openaiDef,
+      config({ inputValues: { baseUrl: "https://ark.example.test/api/plan/v3" } }),
+      fakeFetch(405),
+    );
+    expect(methodNotAllowed.state).toBe("unknown");
+
+    // 凭证被拒仍然是明确的断开，不能被列表缺失掩盖。
+    const rejected = await checkConnection(
+      openaiDef,
+      config({ inputValues: { baseUrl: "https://ark.example.test/api/plan/v3" } }),
+      fakeFetch(401),
+    );
+    expect(rejected.state).toBe("disconnected");
+    expect(rejected.detail).toBe("credentials rejected (HTTP 401)");
+  });
+
+  // regression: 差分探测——「先鉴权后路由」的网关（火山 agent plan，现场取证 2026-10-07：
+  // 无密钥与坏密钥均 401、有效密钥 404）上，带密钥 404 与无密钥 401 的差异证明凭证被接受，
+  // 必须给 connected；停在「无法判定」会把一条可用连接留在灰色区，用户仍读成故障。
+  it("regression: keyed 404 upgrades to connected when the anonymous differential hits the auth wall (2026-10-07)", async () => {
+    const openaiDef: ProviderDef = {
+      id: "test-openai",
+      version: "1.0",
+      name: "Test",
+      description: "",
+      transport: "openai_compatible",
+      defaultConcurrency: 1,
+      defaultRateLimitPerMin: 0,
+      inputs: [],
+      endpoints: {
+        baseUrl: "",
+        submitPath: "",
+        pollPath: "",
+        authHeader: "Authorization",
+        authPrefix: "Bearer ",
+      },
+      models: [],
+    };
+    const calls: (Record<string, string> | undefined)[] = [];
+    const planGateway = (async (_url: string, init?: { headers?: Record<string, string> }) => {
+      calls.push(init?.headers);
+      return { ok: false, status: init?.headers ? 404 : 401 } as Response;
+    }) as typeof fetch;
+
+    const status = await checkConnection(
+      openaiDef,
+      config({
+        inputValues: { baseUrl: "https://ark.example.test/api/plan/v3", apiKey: "sk-live" },
+      }),
+      planGateway,
+    );
+    expect(calls).toEqual([{ Authorization: "Bearer sk-live" }, undefined]);
+    expect(status.state).toBe("connected");
+    expect(status.detail).toBe("credential accepted; model listing unavailable (HTTP 404)");
+  });
+
+  // 差分拿不到证据时维持 keyed 的「无法判定」：无密钥同样 404（路由先于鉴权，404 与凭证无关）、
+  // 差分请求自身失败、没配密钥（无从差分，也不得多发第二次请求）。
+  it("regression: keyed 404 stays unknown when the anonymous differential proves nothing (2026-10-07)", async () => {
+    const openaiDef: ProviderDef = {
+      id: "test-openai",
+      version: "1.0",
+      name: "Test",
+      description: "",
+      transport: "openai_compatible",
+      defaultConcurrency: 1,
+      defaultRateLimitPerMin: 0,
+      inputs: [],
+      endpoints: {
+        baseUrl: "",
+        submitPath: "",
+        pollPath: "",
+        authHeader: "Authorization",
+        authPrefix: "Bearer ",
+      },
+      models: [],
+    };
+    const withKey = config({
+      inputValues: { baseUrl: "https://ark.example.test/api/plan/v3", apiKey: "sk-live" },
+    });
+
+    // 无密钥也 404：路由先于鉴权，404 与凭证无关，无从证明密钥被接受。
+    const both404 = await checkConnection(openaiDef, withKey, fakeFetch(404));
+    expect(both404.state).toBe("unknown");
+    expect(both404.detail).toBe("model listing unavailable (HTTP 404)");
+
+    // 差分请求自身失败（网络错误等）：拿不到差分证据，维持第一次的结论。
+    const anonFails = (async (_url: string, init?: { headers?: Record<string, string> }) => {
+      if (init?.headers) return { ok: false, status: 404 } as Response;
+      throw new Error("network down");
+    }) as typeof fetch;
+    const differentialFailed = await checkConnection(openaiDef, withKey, anonFails);
+    expect(differentialFailed.state).toBe("unknown");
+    expect(differentialFailed.detail).toBe("model listing unavailable (HTTP 404)");
+
+    // 没配密钥：无从差分，且只发一次请求。
+    let calls = 0;
+    const counting = (async () => {
+      calls += 1;
+      return { ok: false, status: 404 } as Response;
+    }) as typeof fetch;
+    const noKey = await checkConnection(
+      openaiDef,
+      config({ inputValues: { baseUrl: "https://ark.example.test/api/plan/v3" } }),
+      counting,
+    );
+    expect(calls).toBe(1);
+    expect(noKey.state).toBe("unknown");
+  });
+
+  // regression: 图像个人连接与文本同族——「先鉴权后路由」的网关上（现场：豆包图像连接，
+  // 2026-10-07 用户回访截图），带密钥 404 与无密钥 401 的差分同样证明凭证被接受，必须给
+  // connected；停在「无法判定」会把可用图像连接留在灰色区。与 openai_compatible 同一契约，
+  // 见 docs/designs/2026-10-07-连接测试对无模型列表端点的判定.md D-4。
+  it("regression: openai_image upgrades a keyed listing 404 via the anonymous differential (2026-10-07)", async () => {
+    const imageDef: ProviderDef = {
+      id: "test-openai-image",
+      version: "1.0",
+      name: "Test",
+      description: "",
+      transport: "openai_image",
+      defaultConcurrency: 1,
+      defaultRateLimitPerMin: 0,
+      inputs: [],
+      endpoints: {
+        baseUrl: "",
+        submitPath: "/images/generations",
+        pollPath: "",
+        authHeader: "Authorization",
+        authPrefix: "Bearer ",
+      },
+      models: [],
+    };
+    const calls: (Record<string, string> | undefined)[] = [];
+    const authFirstGateway = (async (_url: string, init?: { headers?: Record<string, string> }) => {
+      calls.push(init?.headers);
+      return { ok: false, status: init?.headers ? 404 : 401 } as Response;
+    }) as typeof fetch;
+
+    const status = await checkConnection(
+      imageDef,
+      config({
+        inputValues: { baseUrl: "https://ark.example.test/api/v3", apiKey: "sk-live" },
+      }),
+      authFirstGateway,
+    );
+    expect(calls).toEqual([{ Authorization: "Bearer sk-live" }, undefined]);
+    expect(status.state).toBe("connected");
+    expect(status.detail).toBe("credential accepted; model listing unavailable (HTTP 404)");
+  });
+
+  it("regression: openai_image stays unknown when the anonymous differential proves nothing (2026-10-07)", async () => {
+    const imageDef: ProviderDef = {
+      id: "test-openai-image",
+      version: "1.0",
+      name: "Test",
+      description: "",
+      transport: "openai_image",
+      defaultConcurrency: 1,
+      defaultRateLimitPerMin: 0,
+      inputs: [],
+      endpoints: {
+        baseUrl: "",
+        submitPath: "/images/generations",
+        pollPath: "",
+        authHeader: "Authorization",
+        authPrefix: "Bearer ",
+      },
+      models: [],
+    };
+    const withKey = config({
+      inputValues: { baseUrl: "https://ark.example.test/api/v3", apiKey: "sk-live" },
+    });
+
+    // 无密钥也 404：路由先于鉴权，404 与凭证无关，无从证明密钥被接受，维持 keyed 结论。
+    const both404 = await checkConnection(imageDef, withKey, fakeFetch(404));
+    expect(both404.state).toBe("unknown");
+    expect(both404.detail).toBe("model listing unavailable (HTTP 404)");
+
+    // 没配密钥：无从差分，且只发一次请求。
+    let calls = 0;
+    const counting = (async () => {
+      calls += 1;
+      return { ok: false, status: 404 } as Response;
+    }) as typeof fetch;
+    const noKey = await checkConnection(
+      imageDef,
+      config({ inputValues: { baseUrl: "https://ark.example.test/api/v3" } }),
+      counting,
+    );
+    expect(calls).toBe(1);
+    expect(noKey.state).toBe("unknown");
+  });
+
   // The whole point of the extended coverage: a real probe must produce a
   // verdict, because "unknown" persists as null and leaves the card stuck on
   // 未测试 no matter how many times the user clicks 测试连接.
@@ -429,6 +650,97 @@ describe("probeProviderModel", () => {
       ),
     ).toMatchObject({ ok: null, code: "model_probe_unsupported" });
   });
+
+  // regression: 无模型列表网关上的行级差分升级——用户裁决（2026-10-07）：URL + 密钥 + 官网模型
+  // 即「能过」。「先鉴权后路由」网关（现场：火山 plan /api/plan/v3，无密钥 401、有效密钥 404）
+  // 上，带密钥列表 404 与无密钥 401 的差异证明凭证被接受，链接测试据此给 ok；模型 id 在无列表
+  // 网关上无从核对，以实际生成为准（docs/designs/2026-10-07-连接测试对无模型列表端点的判定.md D-6）。
+  it("regression: a listing-404 probe upgrades to ok when the anonymous differential hits the auth wall (2026-10-07)", async () => {
+    const imageDef: ProviderDef = {
+      ...openaiDef,
+      transport: "openai_image",
+      endpoints: {
+        baseUrl: "",
+        submitPath: "/images/generations",
+        pollPath: "",
+        authHeader: "Authorization",
+        authPrefix: "Bearer ",
+      },
+    };
+    const calls: (Record<string, string> | undefined)[] = [];
+    const planGateway = (async (_url: string, init?: { headers?: Record<string, string> }) => {
+      calls.push(init?.headers);
+      return { ok: false, status: init?.headers ? 404 : 401 } as Response;
+    }) as typeof fetch;
+
+    const result = await probeProviderModel(
+      imageDef,
+      config({
+        inputValues: { baseUrl: "https://ark.example.test/api/plan/v3", apiKey: "sk-live" },
+      }),
+      "doubao-seedream-5.0-pro",
+      planGateway,
+    );
+    expect(calls).toEqual([{ Authorization: "Bearer sk-live" }, undefined]);
+    expect(result).toEqual({
+      ok: true,
+      code: null,
+      httpStatus: 404,
+      detail: "credential accepted; model listing unavailable (HTTP 404)",
+      credentialAccepted: true,
+    });
+  });
+
+  it("keeps the listing-404 probe inconclusive when the differential proves nothing", async () => {
+    const imageDef: ProviderDef = {
+      ...openaiDef,
+      transport: "openai_image",
+      endpoints: {
+        baseUrl: "",
+        submitPath: "/images/generations",
+        pollPath: "",
+        authHeader: "Authorization",
+        authPrefix: "Bearer ",
+      },
+    };
+    const withKey = config({
+      inputValues: { baseUrl: "https://ark.example.test/api/plan/v3", apiKey: "sk-live" },
+    });
+
+    // 无密钥也 404：路由先于鉴权，404 与凭证无关，维持无法判定。
+    const both404 = await probeProviderModel(imageDef, withKey, "m", fakeFetch(404));
+    expect(both404).toMatchObject({ ok: null, code: "model_probe_unsupported" });
+    expect(both404.credentialAccepted).toBeUndefined();
+
+    // 没配密钥：无从差分，且只发一次请求。
+    let calls = 0;
+    const counting = (async () => {
+      calls += 1;
+      return { ok: false, status: 404 } as Response;
+    }) as typeof fetch;
+    const noKey = await probeProviderModel(
+      imageDef,
+      config({ inputValues: { baseUrl: "https://ark.example.test/api/plan/v3" } }),
+      "m",
+      counting,
+    );
+    expect(calls).toBe(1);
+    expect(noKey.ok).toBeNull();
+
+    // 列表真实存在但缺这个模型：not_found 是明确失败，不发差分。
+    let listCalls = 0;
+    const listing = (async () => {
+      listCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ data: [{ id: "other-model" }] }),
+      } as unknown as Response;
+    }) as typeof fetch;
+    const missing = await probeProviderModel(imageDef, withKey, "m", listing);
+    expect(listCalls).toBe(1);
+    expect(missing).toMatchObject({ ok: false, code: "model_probe_not_found" });
+  });
   it("语音 API 前缀用于请求和探测，不重复 v1，根主机也可接入", async () => {
     const def: ProviderDef = {
       ...openaiDef,
@@ -459,5 +771,47 @@ describe("probeProviderModel", () => {
     const cfg = config({ inputValues: { baseUrl: "https://example.test/v1" } });
     expect((await checkConnection(def, cfg, fakeFetch(404))).state).toBe("unknown");
     expect((await checkConnection(def, cfg, fakeFetch(401))).state).toBe("disconnected");
+  });
+});
+
+// 端点路径重复自愈（2026-10-08）：探针与真实请求同址，Base URL 以 /models 结尾时不得拼成 /models/models。
+describe("checkConnection probe self-heal", () => {
+  const imageDef = {
+    id: "image-test",
+    version: "1.0",
+    name: "Image test",
+    description: "",
+    transport: "openai_image",
+    inputs: [{ key: "baseUrl", label: "Base URL", type: "url", required: true, placeholder: "" }],
+    endpoints: {
+      baseUrl: "",
+      submitPath: "/images/generations",
+      pollPath: "",
+      authHeader: "Authorization",
+      authPrefix: "Bearer ",
+    },
+    models: [],
+    defaultConcurrency: 1,
+    defaultRateLimitPerMin: 0,
+  } as unknown as ProviderDef;
+
+  it("pings /models once when the saved baseUrl already ends with /models", async () => {
+    let requestedUrl = "";
+    const fetchImpl = (async (url: string) => {
+      requestedUrl = url;
+      return { ok: true, status: 200 } as Response;
+    }) as typeof fetch;
+
+    const status = await checkConnection(
+      imageDef,
+      config({
+        providerId: "image-test",
+        inputValues: { baseUrl: "https://ark.test/api/v3/models" },
+      }),
+      fetchImpl,
+    );
+
+    expect(requestedUrl).toBe("https://ark.test/api/v3/models");
+    expect(status.state).toBe("connected");
   });
 });

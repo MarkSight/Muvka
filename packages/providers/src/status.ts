@@ -9,7 +9,7 @@
  */
 
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
-import { providerBaseUrl, providerModelListingUrl } from "./baseUrl.js";
+import { joinProviderUrl, providerBaseUrl, providerModelListingUrl } from "./baseUrl.js";
 
 /**
  * 探测得到的三态。`unknown` 与 `disconnected` 不是一回事：配置齐全但故意不探测的远端
@@ -129,35 +129,74 @@ export async function checkConnection(
     }
   }
 
+  /**
+   * OpenAI 家族（`openai_compatible` / `openai_image`）共用的「模型列表 + 差分」探测。
+   *
+   * 两个 transport 的生成端点与列表端点都挂在同一 base 上，语义必须一致，改一处两处同步。
+   * 模型列表是可选端点：火山 agent plan 一类网关不暴露 /models，带有效密钥也 404，列表缺失
+   * 只能判「无法判定」，不能以 404 判生成接口不可用（404/405 → `unknown`）。差分升级——
+   * 「先鉴权后路由」的网关把无密钥/坏密钥拦在 401/403 鉴权墙，有效密钥才被放行到路由层拿到
+   * 404，带密钥与无密钥两次结果的差异就是凭证被接受的证据，据此给 `connected`（现场取证
+   * 2026-10-07：plan 网关无密钥与坏密钥均 401、有效密钥 404）。无密钥同样 404/405（路由先于
+   * 鉴权）、差分请求自身失败、没配密钥：都拿不到证据，维持 keyed 结论，不多发第二次请求。
+   */
+  async function pingModelListingWithDifferential(): Promise<ConnectionStatus> {
+    const keyedHeaders = authHeaders();
+    const keyed = await ping(joinProviderUrl(baseUrl, "/models"), keyedHeaders, {
+      optionalListing: true,
+    });
+    if (
+      keyed.state === "unknown" &&
+      keyed.detail.startsWith("model listing unavailable") &&
+      keyedHeaders
+    ) {
+      const anonymous = await ping(joinProviderUrl(baseUrl, "/models"), undefined);
+      if (
+        anonymous.state === "disconnected" &&
+        anonymous.detail.startsWith("credentials rejected")
+      ) {
+        return { ...keyed, state: "connected", detail: `credential accepted; ${keyed.detail}` };
+      }
+    }
+    return keyed;
+  }
+
   switch (def.transport) {
-    case "openai_compatible": {
+    // OpenAI 家族共用一套列表探测语义（pingModelListingWithDifferential）。对 Ark 这类
+    // POST-only、未鉴权一律统一 401 的生成端点（/images/generations、/chat/completions），
+    // 列表是唯一能区分「坏密钥」与「主机可达」的只读探针；结论仍被侧栏状态灯与系统级测试
+    // 路由消费，设置页连接卡已改为模型行链接测试。
+    case "openai_compatible":
+    case "openai_image": {
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
-      return ping(`${baseUrl}/models`, authHeaders());
+      return pingModelListingWithDifferential();
     }
     case "comfyui": {
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
-      return ping(`${baseUrl}/system_stats`);
+      return ping(joinProviderUrl(baseUrl, "/system_stats"));
     }
     case "generic_tts": {
       // 兼容根主机 + /v1/audio/speech 和 API Base URL + /audio/speech 两种声明。
       // 没有模型列表的语音服务只能标为未验证，不能以404判生成接口不可用。
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
       const listingUrl = providerModelListingUrl(def, config);
-      return ping(listingUrl ?? `${baseUrl}/models`, authHeaders(), { optionalListing: true });
+      return ping(listingUrl ?? joinProviderUrl(baseUrl, "/models"), authHeaders(), {
+        optionalListing: true,
+      });
     }
     case "seedance_ark": {
       // Volcengine Ark serves an OpenAI-compatible /models listing on the
       // very same /api/v3 base the generation path uses. Verified live: 401
       // unauthenticated, never 404 — so 200 proves the key is accepted.
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
-      return ping(`${baseUrl}/models`, authHeaders());
+      return ping(joinProviderUrl(baseUrl, "/models"), authHeaders());
     }
     case "dashscope_video": {
       // The declared baseUrl is already `…/api/v1` (the generation surface),
       // and DashScope answers 401 InvalidApiKey there unauthenticated —
       // verified live. No /compatible-mode hop is needed.
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
-      return ping(`${baseUrl}/models`, authHeaders());
+      return ping(joinProviderUrl(baseUrl, "/models"), authHeaders());
     }
     case "vidu_video": {
       // Vidu's read path is `GET {baseUrl}/tasks/{id}/creations` and its id is
@@ -167,11 +206,15 @@ export async function checkConnection(
       // key answers 400 too, so only 401/403 (rejected credential) counts as
       // a failure and any other answer proves host + credential.
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
-      return ping(`${baseUrl}/tasks/${PROBE_SENTINEL_TASK_ID}/creations`, authHeaders(), {
-        // Vidu's 400 for "no such task" is a SUCCESS for reachability, not a
-        // failure; only an auth rejection should read as disconnected.
-        treatAsReachable: true,
-      });
+      return ping(
+        joinProviderUrl(baseUrl, `/tasks/${PROBE_SENTINEL_TASK_ID}/creations`),
+        authHeaders(),
+        {
+          // Vidu's 400 for "no such task" is a SUCCESS for reachability, not a
+          // failure; only an auth rejection should read as disconnected.
+          treatAsReachable: true,
+        },
+      );
     }
     case "minimax_video": {
       // MiniMax's video query endpoint answers HTTP **200 with a
@@ -179,7 +222,7 @@ export async function checkConnection(
       // verified live. HTTP status alone would report a bad key as connected,
       // so probe `/v1/models` instead, which returns a real 401.
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
-      return ping(`${baseUrl}/v1/models`, authHeaders());
+      return ping(joinProviderUrl(baseUrl, "/v1/models"), authHeaders());
     }
     case "kling_video": {
       // Kling's unified read path is `GET {baseUrl}/tasks?task_ids={id}` and
@@ -188,19 +231,9 @@ export async function checkConnection(
       // rejected credential) counts as disconnected; anything else proves the
       // host + key reached the API. Sentinel value not verified live (canary).
       if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
-      return ping(`${baseUrl}/tasks?task_ids=0`, authHeaders(), {
+      return ping(joinProviderUrl(baseUrl, "/tasks?task_ids=0"), authHeaders(), {
         treatAsReachable: true,
       });
-    }
-    case "openai_image": {
-      // OpenAI-style image hosts (OpenAI Images, Volcengine Ark Seedream)
-      // serve a model listing on the SAME base as the generation path, so this
-      // is a real credential probe rather than a "configured" guess. This
-      // matters for Ark especially: `/images/generations` is POST-only and
-      // answers every unauthenticated request with a uniform 401, so only the
-      // listing distinguishes "bad key" from "host reachable".
-      if (!baseUrl) return { ...base, state: "disconnected", detail: "no base URL" };
-      return ping(`${baseUrl}/models`, authHeaders(), { optionalListing: true });
     }
     case "generic_async_job": {
       // User-declared async endpoints advertise no listing and no read path
@@ -251,6 +284,11 @@ export interface ModelProbeResult {
   detail: string;
   /** 端点返回模型清单时列出它实际提供的模型名。 */
   listedModelNames?: string[];
+  /**
+   * true 表示 ok 来自差分证据（凭证被端点接受）而不是模型确实出现在列表里；只在 ok 为 true 时出现。
+   * 设置页据此区分「接口已返回该模型」与「凭证被接受但端点不提供列表」两种通过原因。
+   */
+  credentialAccepted?: boolean;
 }
 
 /**
@@ -321,6 +359,27 @@ export async function probeProviderModel(
     };
   }
   if (response.status === 404 || response.status === 405) {
+    // 差分升级（与 checkConnection 的 OpenAI 家族同一取证逻辑，设计 D-6）：「先鉴权后路由」的
+    // 网关把无密钥请求拦在 401/403 鉴权墙、有效密钥才放行到路由层拿到 404，同路径无密钥 GET 的
+    // 结果差异就是凭证被接受的证据，据此判 ok。用户裁决（2026-10-07）：URL + 密钥 + 官网模型即
+    // 「能过」——无列表网关本就无从核对模型 id，以实际生成为准。无密钥同样 404/405、差分请求
+    // 自身失败、没配密钥：拿不到证据，维持无法判定。
+    if (apiKey) {
+      try {
+        const anonymous = await fetchImpl(listingUrl, { signal: AbortSignal.timeout(timeoutMs) });
+        if (anonymous.status === 401 || anonymous.status === 403) {
+          return {
+            ok: true,
+            code: null,
+            httpStatus: response.status,
+            detail: `credential accepted; model listing unavailable (HTTP ${response.status})`,
+            credentialAccepted: true,
+          };
+        }
+      } catch {
+        // 差分请求失败只影响证据获取，不改第一次探测的结论：落到下面的无法判定。
+      }
+    }
     return {
       ok: null,
       code: "model_probe_unsupported",

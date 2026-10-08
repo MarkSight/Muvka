@@ -1,5 +1,5 @@
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
-import { providerBaseUrl } from "./baseUrl.js";
+import { joinProviderUrl, providerBaseUrl } from "./baseUrl.js";
 
 /**
  * `openai_image` transport: the SYNCHRONOUS image-generation surface shared by
@@ -123,7 +123,8 @@ export async function runOpenAiImage(
 ): Promise<OpenAiImageResult> {
   const r = resolve(def, config, deps.fetchImpl ?? fetch, deps.signal);
   const path = def.endpoints.submitPath || "/images/generations";
-  const res = await r.fetchImpl(r.baseUrl + path, {
+  // 剥重拼接：Base URL 被粘成完整端点时不再重复 submitPath（2026-10-08 事故）。
+  const res = await r.fetchImpl(joinProviderUrl(r.baseUrl, path), {
     method: "POST",
     headers: r.headers,
     body: JSON.stringify(request),

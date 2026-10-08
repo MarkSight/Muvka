@@ -460,6 +460,38 @@ export function resolutionOptionsFor(modeCapability: UiModeCapability): string[]
   return sortResolutions(modeCapability.resolutionDurations.map((entry) => entry.resolution));
 }
 
+/** VIDEO-RES-001：用户固定裁决的产品档位；原生别名只参与参数映射，不进入控件标签。 */
+const VIDEO_RESOLUTION_TIERS = [
+  { label: "480P", aliases: ["480p"] },
+  { label: "720P", aliases: ["720p", "768p"] },
+  { label: "1080P", aliases: ["1080p", "2k"] },
+] as const;
+
+export function videoResolutionLabel(resolution: string): string | null {
+  return (
+    VIDEO_RESOLUTION_TIERS.find((tier) =>
+      tier.aliases.some((alias) => alias === resolution.trim().toLowerCase()),
+    )?.label ?? null
+  );
+}
+
+/** 固定三档；标准值优先于原生别名，null 表示不支持。保留目录原文供时长校验与提交。 */
+export function videoResolutionChoices(mode: UiModeCapability | null) {
+  return VIDEO_RESOLUTION_TIERS.map((tier) => ({
+    label: tier.label,
+    resolution: mode
+      ? (tier.aliases
+          .map(
+            (alias) =>
+              mode.resolutionDurations.find(
+                (entry) => entry.resolution.trim().toLowerCase() === alias,
+              )?.resolution,
+          )
+          .find((value) => value !== undefined) ?? null)
+      : tier.aliases[0],
+  }));
+}
+
 /**
  * 某个分辨率允许的时长，按 §7.1 排序（`sortDurations`）；该分辨率没有条目时退回投影里
  * 第一条分辨率，避免返回空集。
@@ -521,7 +553,9 @@ export function newGenerationRequestId(random: () => string = () => crypto.rando
  * 这里的取值不构成能力断言。
  */
 const FALLBACK_IMAGE_ASPECT = "1:1";
-const FALLBACK_IMAGE_RESOLUTION = "720p";
+// 20261007 图片分辨率 K 档兜底：图片默认档与各族模型目录的推荐档一致（都是 2K），
+// 且 2K 在 Seedream（1K/2K/4K）与 ComfyUI 本地（1.5K/2K/4K）两条梯上都合法。
+const FALLBACK_IMAGE_RESOLUTION = "2K";
 const FALLBACK_VIDEO_ASPECT = "16:9";
 const FALLBACK_VIDEO_RESOLUTION = "720p";
 const FALLBACK_VIDEO_DURATION_SEC = 5;
@@ -530,7 +564,13 @@ const FALLBACK_VIDEO_DURATION_SEC = 5;
 export const FALLBACK_CREATION_ASPECT_OPTIONS = MEDIA_ASPECT_CATALOG.slice(0, 6).map(
   ({ value }) => value,
 );
+/** 视频侧的分辨率兜底梯（§7.1 前三档）。 */
 export const FALLBACK_CREATION_RESOLUTION_OPTIONS = RESOLUTION_ORDER.slice(0, 3);
+/**
+ * 图片侧的分辨率兜底梯：图片生成的 K 档口径（1K/2K/4K），与真实图片模型声明
+ * （Seedream 1K/2K/4K、目录推荐 2K）一致，不复用视频的 480p/720p/1080p。
+ */
+export const FALLBACK_CREATION_IMAGE_RESOLUTION_OPTIONS = ["1K", "2K", "4K"] as const;
 
 /** 投影的 modality 与目标不一致时按无投影处理，避免拿图片能力去建视频草稿。 */
 function projectionForModality(
@@ -997,7 +1037,7 @@ export function selectedDraftFamily(
   return families.find((family) => modesOf(family).includes(recipe.mode)) ?? families[0] ?? null;
 }
 
-/** 工具条规格触发器的文案：图片是 `16:9 · 1024x1024 · ×2`，视频是 `16:9 · 768P · 6s`。
+/** 工具条规格触发器的文案：图片是 `16:9 · 1024x1024 · ×2`，视频使用 VIDEO-RES-001 产品档。
  * 视频选了多条（`count > 1`）时追加 `· ×N`；单条不带，避免常驻噪音。`adaptive` 画幅换成调用方给
  * 的本地化文案（`t.generationComposerAspectAdaptive`）。
  */
@@ -1010,7 +1050,8 @@ export function composerSpecTriggerLabel(recipe: GenerationRecipe, adaptiveLabel
   const video = recipe.output.video;
   const aspect = video.aspect === "adaptive" ? adaptiveLabel : video.aspect;
   const countSuffix = (video.count ?? 1) > 1 ? ` · ×${video.count}` : "";
-  return `${aspect} · ${video.resolution} · ${video.durationSec}s${countSuffix}`;
+  const resolution = videoResolutionLabel(video.resolution);
+  return `${aspect}${resolution ? ` · ${resolution}` : ""} · ${video.durationSec}s${countSuffix}`;
 }
 
 /** 创作输出数量按钮：1–4 四档；当前值超出范围时也列出来（D-009：非法值保持可见）。 */
@@ -1024,13 +1065,15 @@ export function countChoicesFor(current: number): number[] {
 
 /**
  * 20260926 图片规格对齐即梦: quality prefix of the K ladder tiers —
- * `标清 1.5K` / `高清 2K` / `超清 4K` in the reference panel. Tiers outside
+ * `标清 1K` / `标清 1.5K` / `高清 2K` / `超清 4K` in the reference panel.
+ * 1K 与 1.5K 不会在同一家模型上同时声明，共用标清前缀。Tiers outside
  * the ladder (768P, 1080p, 1024x1024, …) render verbatim with no prefix.
  */
 export type ResolutionTierQuality = "standard" | "hd" | "uhd";
 
 export function resolutionTierQuality(resolution: string): ResolutionTierQuality | null {
   switch (resolution.trim().toLowerCase()) {
+    case "1k":
     case "1.5k":
       return "standard";
     case "2k":

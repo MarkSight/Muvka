@@ -87,6 +87,8 @@ import { projectSummariesQueryOptions, projectTypeDisplayName } from "@/lib/clie
 import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
 import { visibleCreationCatalog } from "@/lib/creationModelCatalog";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
+import { useStatusAnnouncerStore } from "@/lib/feedback/statusAnnouncerStore";
+import type { FeedbackHandle } from "@/lib/feedback/types";
 import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
@@ -204,8 +206,9 @@ const THREADS_QUERY_KEY = "creationThreads";
 
 /**
  * F-019/D-009：跨区操作错误发到共享的 Feedback owner（项目页用的是同一个 store），不用页面局部
- * 横幅。`mergeKey` 让同一种操作的重复失败合成一条提示，而不是叠一摞；字段级能力冲突留在 composer
- * 里显示，不走这里。消息为空时退回 `mergeKey`，维持 store 对「消息非空」的要求。
+ * 横幅。`mergeKey` 让同一种操作的重复失败合成一条提示，而不是叠一摞；字段级能力冲突
+ * （`submitConflicts`）仍留在 composer 里显示，不走这里。消息为空时退回 `mergeKey`，维持 store
+ * 对「消息非空」的要求。
  */
 export function notifyHomeOperationError(message: string, mergeKey: string): void {
   useFeedbackStore.getState().notify({
@@ -214,6 +217,19 @@ export function notifyHomeOperationError(message: string, mergeKey: string): voi
     mergeKey,
   });
 }
+
+/** 提交失败的三档，与 `generationComposer*` 三条文案一一对应。 */
+export type SubmitErrorKind = "failed" | "idempotency" | "workflow_missing";
+
+/**
+ * 档位 → 文案。放在模块级而不是组件里，是因为提交回调与草稿载入都要用同一份映射，
+ * 且三档必须一起改，散在两处迟早漂移。
+ */
+const SUBMIT_ERROR_TEXT: Record<SubmitErrorKind, (t: Dict) => string> = {
+  failed: (t) => t.generationComposerSubmitFailed,
+  idempotency: (t) => t.generationComposerIdempotencyConflict,
+  workflow_missing: (t) => t.generationComposerWorkflowMissing,
+};
 
 /**
  * 上传单文件拒绝码的本地化名目；码表见上传路由的 `UploadResultError`。
@@ -344,12 +360,39 @@ export function CreationHomeShell({
     };
   }, []);
   /**
-   * 提交失败分类；null = 没有失败，`idempotency` 表示这次提交被判为重复，
-   * `workflow_missing` 表示所选模型钉住的 ComfyUI workflow 已不存在（要重登记或重选模型）。
+   * 当前那条提交失败提示的句柄。`error` 档在 `feedbackStore` 里 `dismissAt === null`（不自动消失，
+   * 要用户自己关），所以必须自己收尾：下一次提交开始、或切会话载入草稿时关掉上一条。否则失败一次
+   * 之后再提交成功，那条红提示会一直挂在右下角，读起来像这次也失败了。
    */
-  const [submitError, setSubmitError] = useState<
-    "failed" | "idempotency" | "workflow_missing" | null
-  >(null);
+  const submitErrorRef = useRef<FeedbackHandle | null>(null);
+  /** 关掉当前的提交失败提示（没有就 no-op）。 */
+  const clearSubmitError = useCallback(() => {
+    submitErrorRef.current?.dismiss();
+    submitErrorRef.current = null;
+  }, []);
+  /**
+   * 把一次提交失败发到共享反馈栈的右下角，并同步播报一次。
+   *
+   * 提示原本是 composer 里的行内 `<p role="alert">`，`role="alert"` 隐含 assertive 播报；换成 toast
+   * 后 toast 本体不在 live region 里，所以这里显式补一次断言式播报，不把原有的朗读能力丢掉
+   * （设计 D-008/D-009：屏幕阅读器经播报区感知状态，不依赖看到反馈条本身）。
+   *
+   * 刻意不给 `mergeKey`：每次提交开始都会 `clearSubmitError()` 关掉上一条（等价于原来的
+   * `setSubmitError(null)`），所以不存在「同一种失败叠成两条」的情形，给键反而是一份永远不会生效的
+   * 配置——而 `feedbackStore` 合并同键条目时只累加 `count`、**不更新 `message`**，一旦哪天有人去掉
+   * 那句清理，共用键就会把「工作流丢失」合进上一条「提交失败」里，留下一条文案对不上这次失败的提示。
+   */
+  const reportSubmitError = useCallback(
+    (kind: SubmitErrorKind) => {
+      const message = SUBMIT_ERROR_TEXT[kind](t);
+      submitErrorRef.current = useFeedbackStore.getState().notify({
+        tone: "error",
+        message,
+      });
+      useStatusAnnouncerStore.getState().announce(message, "assertive");
+    },
+    [t],
+  );
 
   // ── 资产选择器 / 检查器状态（T-E06-F06-036 / T-E06-F08-038）─────────────────
   /** 选择器当前标签；项目标签要等目标项目选定后才开始取数（见 `canFetchAssets`）。 */
@@ -697,18 +740,6 @@ export function CreationHomeShell({
     () => (catalogQuery.data ? visibleCreationCatalog(catalogQuery.data) : undefined),
     [catalogQuery.data],
   );
-  // 被滤掉的 unavailable 模型族数（按族去重）：只传给 composer 说明原因，不进入可选目录。
-  const unavailableModelCount = useMemo(
-    () =>
-      catalogQuery.data
-        ? new Set(
-            catalogQuery.data
-              .filter((entry) => entry.availability === "unavailable")
-              .map((entry) => entry.familyId),
-          ).size
-        : 0,
-    [catalogQuery.data],
-  );
   const freshDraft = useCallback(
     (modality: GenerationRecipe["modality"] = "video", base?: GenerationRecipe) =>
       catalogModels && catalogModels.length > 0
@@ -768,9 +799,9 @@ export function CreationHomeShell({
       }
       setValidateResult(null);
       setSubmitConflicts([]);
-      setSubmitError(null);
+      clearSubmitError();
     },
-    [meUserId, draftStorage, catalogModels, freshDraft],
+    [meUserId, draftStorage, catalogModels, freshDraft, clearSubmitError],
   );
   /** 让 effect 里的恢复逻辑总能调到最新的 `loadDraft`，不必把它的依赖全塞进 effect。 */
   const loadDraftRef = useRef(loadDraft);
@@ -1022,7 +1053,7 @@ export function CreationHomeShell({
       // 不依赖自动保存的延迟：刷新后同一配方才能与未确认的意图重新配对。
       saveDraft(draftStorage, meUserId, activeThreadId, recipe, draftScope);
       setSubmitPending(true);
-      setSubmitError(null);
+      clearSubmitError();
       setSubmitConflicts([]);
       try {
         if (!intent.threadId) {
@@ -1043,11 +1074,11 @@ export function CreationHomeShell({
           if (outcome.failure.kind === "capability_conflict") {
             setSubmitConflicts(outcome.failure.conflicts);
           } else if (outcome.failure.kind === "idempotency_conflict") {
-            setSubmitError("idempotency");
+            reportSubmitError("idempotency");
           } else if (outcome.failure.kind === "workflow_missing") {
-            setSubmitError("workflow_missing");
+            reportSubmitError("workflow_missing");
           } else {
-            setSubmitError("failed");
+            reportSubmitError("failed");
           }
           return;
         }
@@ -1079,7 +1110,7 @@ export function CreationHomeShell({
         // 模型、与路由无关的规格和负向提示继续沿用（同一场景的多个镜头共用它们）；
         // prompt、引用与 seed 重置。
       } catch {
-        if (stillInContext()) setSubmitError("failed");
+        if (stillInContext()) reportSubmitError("failed");
       } finally {
         submitInFlightRef.current = false;
         setSubmitPending(false);
@@ -1094,6 +1125,8 @@ export function CreationHomeShell({
       nextTurnDraft,
       openThread,
       queryClient,
+      clearSubmitError,
+      reportSubmitError,
     ],
   );
 
@@ -1569,13 +1602,11 @@ export function CreationHomeShell({
             capability={composerCapability}
             remoteConflicts={[...validateConflicts, ...submitConflicts]}
             submitPending={submitPending}
-            submitError={submitError}
             onValidateRequest={handleValidateRequest}
             onSubmit={submitDraft}
             onUpload={handleUploadFiles}
             uploadPending={uploadPending}
             catalogFamilies={catalogModels ?? []}
-            unavailableModelCount={unavailableModelCount}
             onSelectModelFamily={handleModelFamilySelect}
             onSelectVideoRoute={handleVideoComposerRouteSelect}
             referenceOptions={referenceOptions}

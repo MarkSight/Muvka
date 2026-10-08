@@ -327,9 +327,10 @@ describe("creative document task contract", () => {
 
   it("后台 Skill 只允许写入目标空 owner，成功后必须验证真实内容", async () => {
     const db = makeDb();
-    insertWorkspace(db, "skeleton", "");
+    insertWorkspace(db, "skeleton", "complete skeleton");
+    insertWorkspace(db, "strategy", "");
     const result = enqueueCreativeDocumentGeneration(db, new TaskCenter(db), "prj_1", {
-      target: "skeleton",
+      target: "strategy",
     });
 
     await runCreativeDocumentGeneration(
@@ -337,18 +338,21 @@ describe("creative document task contract", () => {
       result.task,
       new AbortController().signal,
       async ({ writeGuard }) => {
-        expect(writeGuard("script_workspace", { kind: "strategy" })).toBe(
+        expect(writeGuard("script_workspace", { kind: "skeleton" })).toBe(
           "background_generation_write_out_of_scope",
         );
-        expect(writeGuard("script_workspace", { kind: "skeleton" })).toBeNull();
+        expect(writeGuard("script_workspace", { kind: "strategy" })).toBeNull();
         db.update(scriptWorkspaces)
-          .set({ content: "generated skeleton" })
-          .where(eq(scriptWorkspaces.id, "sws_skeleton"))
+          .set({ content: "generated strategy" })
+          .where(eq(scriptWorkspaces.id, "sws_strategy"))
           .run();
       },
     );
 
-    expect(db.select().from(scriptWorkspaces).get()?.content).toBe("generated skeleton");
+    expect(
+      db.select().from(scriptWorkspaces).where(eq(scriptWorkspaces.kind, "strategy")).get()
+        ?.content,
+    ).toBe("generated strategy");
   });
 
   it("分镜表只有结构化行而没有人读工作区时不得声称完成", async () => {

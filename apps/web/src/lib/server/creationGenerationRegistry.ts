@@ -16,6 +16,7 @@ import {
 import { comfyWorkflowRowExists } from "@/lib/server/dataObjects/generationRequestCommands";
 import { enabledProviderConfigsForOwner } from "@/lib/server/providerConfigResolution";
 import { findVisibleProviderDefinition } from "@/lib/server/providerDefinitions";
+import { visibleProviderDefinitionEntries } from "@/lib/server/providerDefinitions";
 import { type MarkArtLandDb, comfyApiFiles } from "@markartland/db";
 import {
   COMFYUI_LEGACY_GENERATION_PROFILES,
@@ -27,6 +28,7 @@ import {
 } from "@markartland/providers";
 import {
   type GenerationCapabilityProfile,
+  GenerationCapabilityProfileSchema,
   GenerationRecipeSchema,
   projectGenerationCapabilityForUi,
   resolutionShortEdge,
@@ -64,6 +66,133 @@ export const CREATION_NEW_TASK_PROFILE_REGISTRY: readonly GenerationCapabilityPr
   ...CREATION_CLOUD_PROFILE_EXTENSIONS,
 ];
 
+/*
+ * 20261007 已连接自定义模型进入创作目录（docs/designs/2026-10-07-已连接自定义模型进入创作目录.md）：
+ * 用户自建的 `openai_image` 连接（如「火山agent」）在设置里已启用并测试通过，但静态注册表
+ * 没有它们的 profile——目录看不见、提交也被拒。派发链路本身是通的
+ * （`resolveJobProviderForOwner` 按可见定义解析 + `runOpenAiImageJob` 按模型声明发请求），
+ * 这里按定义声明派生能力 profile，让目录 / 预检 / 提交共用同一份按用户的注册表。
+ */
+
+/** 派生 profile 的固定元数据：与 Seedream 内置档同一条同步 openai-images 形状的线上契约。 */
+const DERIVED_OPENAI_IMAGE_PROFILE_VERSION = "2026-10-openai-image-derived-v1";
+const DERIVED_OPENAI_IMAGE_CHANNEL = "openai_image";
+const DERIVED_OPENAI_IMAGE_RESPONSE_CONTRACT = "openai_image_sync";
+// endpoint 是能力元数据（UI 投影与冻结快照都剔除它），不落用户 baseUrl，用中性占位。
+const DERIVED_OPENAI_IMAGE_ENDPOINT = "openai_image://submit";
+// K 档梯只声明 1K/2K：固定画幅 + K 档由 workers 的 `imageSizeForAspect` 换算成显式像素对
+// 发送（IMAGE_TIER_MAX_EDGE 契约）；4K 对任意 openai_image 兼容端点未核实，不声明（D-020）。
+const DERIVED_OPENAI_IMAGE_TIERS = [
+  { resolution: "1K", durationsSec: [1] },
+  { resolution: "2K", durationsSec: [1] },
+];
+// multi_reference 的参考上限沿用该传输的既证契约（Ark /images/generations 对 Seedream 4.0+ 为 10）；
+// 只有定义显式声明 multi_reference 模式才会走到这个上限。
+const DERIVED_OPENAI_IMAGE_MAX_REFERENCES = 10;
+// def.aspectRatios 里画幅形状的识别：K 档 token（"2K"）与像素对（"1024x1024"）不是画幅。
+const ASPECT_RATIO_SHAPE_RE = /^\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?$/;
+
+/** 图片定义的模式 → 配方模式的映射；新增 ImageModelDef 模式时这里必须同步，漏掉会编译失败。 */
+const IMAGE_DEF_MODE_TO_RECIPE_MODE: Record<
+  "text" | "single_image" | "multi_reference",
+  "text" | "first" | "reference"
+> = {
+  text: "text",
+  single_image: "first",
+  multi_reference: "reference",
+};
+
+/** 派生档的单个模式能力：fixed 画幅 + K 档梯，音频 / 帧率 / 经济模式按图片通性给死值。 */
+function derivedOpenAiImageMode(
+  mode: "text" | "first" | "reference",
+  aspectValues: readonly string[],
+): GenerationCapabilityProfile["modes"][number] {
+  const inputs =
+    mode === "text"
+      ? []
+      : mode === "first"
+        ? [{ role: "first_frame" as const, min: 0, max: 1 }]
+        : [
+            {
+              role: "reference_image" as const,
+              min: 1,
+              max: DERIVED_OPENAI_IMAGE_MAX_REFERENCES,
+            },
+          ];
+  return {
+    mode,
+    endpoint: DERIVED_OPENAI_IMAGE_ENDPOINT,
+    inputs,
+    maxMixedInputs: mode === "reference" ? DERIVED_OPENAI_IMAGE_MAX_REFERENCES : 1,
+    aspect: { kind: "fixed", values: [...aspectValues] },
+    resolutionDurations: DERIVED_OPENAI_IMAGE_TIERS.map((tier) => ({ ...tier })),
+    audioOutput: "none",
+    frameRatePolicies: ["provider_native"],
+    economyMode: false,
+  };
+}
+
+/**
+ * 从当前用户可见且已启用的 provider 定义派生 `openai_image` 图片 profile（个人连接与内置定义
+ * 同等对待）。口径：
+ *   - **连接必须启用**（`enabledProviderConfigsForOwner` 命中）——派生即 connected；
+ *   - **逐模型白名单**：`config.enabledModels` 非空时只派生白名单内的模型，与生成路径
+ *     （`ProviderRegistry.enabledModels`）和 `/api/me/catalog` 的过滤同一口径；
+ *   - **静态优先去重**：`(providerId, modelName)` 已在静态注册表的不重复派生，内置档核实过
+ *     的梯子不被通用档遮蔽；
+ *   - **能力按定义声明**：模式映射 def `modes`（个人定义默认只声明 `text`——设置表单不暴露
+ *     图片能力字段，不把未核实的参考图能力标成已支持），画幅取 def `aspectRatios` 里画幅形状
+ *     的值（无则回退 schema 默认三档），`fixed` 种类——adaptive 下派发会发裸 K token，对未核实
+ *     端点不承诺。
+ * 视频与 TTS 模型不派生：创作 worker 的厂商视频派发按 providerId 白名单路由，个人视频连接
+ * 需另行设计（设计文档 §4 债务）。
+ */
+export function deriveOpenAiImageCreationProfiles(
+  db: MarkArtLandDb,
+  userId: string,
+): GenerationCapabilityProfile[] {
+  const enabledByProvider = new Map(
+    enabledProviderConfigsForOwner(db, userId).map((entry) => [
+      entry.config.providerId,
+      entry.config,
+    ]),
+  );
+  const covered = new Set(
+    CREATION_NEW_TASK_PROFILE_REGISTRY.map(
+      (profile) => `${profile.providerId}/${profile.modelName}`,
+    ),
+  );
+  const out: GenerationCapabilityProfile[] = [];
+  for (const { def } of visibleProviderDefinitionEntries(db, userId)) {
+    const config = enabledByProvider.get(def.id);
+    if (!config) continue;
+    const whitelist = config.enabledModels.length > 0 ? new Set(config.enabledModels) : null;
+    for (const model of def.models) {
+      if (model.kind !== "image") continue;
+      if (whitelist && !whitelist.has(model.modelName)) continue;
+      if ((model.transport ?? def.transport) !== "openai_image") continue;
+      if (covered.has(`${def.id}/${model.modelName}`)) continue;
+      const declaredAspects = model.aspectRatios
+        .map((value) => value.trim())
+        .filter((value) => ASPECT_RATIO_SHAPE_RE.test(value));
+      const aspectValues = declaredAspects.length > 0 ? declaredAspects : ["1:1", "9:16", "16:9"];
+      const modes = model.modes.map((declared) => IMAGE_DEF_MODE_TO_RECIPE_MODE[declared]);
+      out.push(
+        GenerationCapabilityProfileSchema.parse({
+          providerId: def.id,
+          modelName: model.modelName,
+          profileVersion: DERIVED_OPENAI_IMAGE_PROFILE_VERSION,
+          modality: "image",
+          channel: DERIVED_OPENAI_IMAGE_CHANNEL,
+          responseContract: DERIVED_OPENAI_IMAGE_RESPONSE_CONTRACT,
+          modes: modes.map((mode) => derivedOpenAiImageMode(mode, aspectValues)),
+        }),
+      );
+    }
+  }
+  return out;
+}
+
 /**
  * 创作首页实际生效的能力清单：新任务候选加上仅供冻结请求重试解析的旧画像。
  *
@@ -84,7 +213,8 @@ export const CREATION_GENERATION_PROFILE_REGISTRY: readonly GenerationCapability
  * 见 `docs/designs/2026-08-20-用户绑定LLM连接隔离.md`）。
  *
  * 注册表里的 provider 只有在本人确实有启用的 `provider_configs` 行时才算 connected，其余是
- * unavailable；不探测远端、不猜。
+ * unavailable；不探测远端、不猜。20261007 起候选集合并入派生 profile 的 provider——派生条件
+ * 即已启用连接，这里统一走 `enabled.has` 判定，派生 provider 自然落成 connected。
  */
 export function resolveCreationAvailability(
   db: MarkArtLandDb,
@@ -94,7 +224,10 @@ export function resolveCreationAvailability(
     enabledProviderConfigsForOwner(db, userId).map((entry) => entry.config.providerId),
   );
   return [
-    ...new Set(CREATION_GENERATION_PROFILE_REGISTRY.map((profile) => profile.providerId)),
+    ...new Set([
+      ...CREATION_GENERATION_PROFILE_REGISTRY.map((profile) => profile.providerId),
+      ...deriveOpenAiImageCreationProfiles(db, userId).map((profile) => profile.providerId),
+    ]),
   ].map((providerId) => ({
     providerId,
     state: enabled.has(providerId) ? ("connected" as const) : ("unavailable" as const),
@@ -110,6 +243,9 @@ export function resolveCreationAvailability(
  * 20261006：只列新任务候选（`CREATION_NEW_TASK_PROFILE_REGISTRY`）——下线的旧画像
  * （Config A 全系，H3 混合加载节点已从网关移除）不再出现在模型菜单里；它们的冻结
  * 请求重试走完整注册表，与本目录无关。
+ * 20261007：目录对象扩为「静态候选 + 按用户派生的 `openai_image` 图片 profile」，让已连接的
+ * 自定义连接（如「火山agent」）与内置连接一样进入模型下拉；族归属走 `creationModelFamilyFor`
+ * 的自成一族分支（`提供方名 · 模型名`，rank 99，云端徽标）。
  */
 export function buildCreationModelCatalog(
   db: MarkArtLandDb,
@@ -119,29 +255,31 @@ export function buildCreationModelCatalog(
     resolveCreationAvailability(db, userId).map((entry) => [entry.providerId, entry.state]),
   );
   return sortCatalog(
-    CREATION_NEW_TASK_PROFILE_REGISTRY.map((profile) => {
-      const capability = projectGenerationCapabilityForUi(profile);
-      // A provider the user registered themselves is "visible" to them only;
-      // an unknown id falls back to the raw id, never to a foreign name.
-      const providerName =
-        findVisibleProviderDefinition(db, userId, profile.providerId)?.name ?? profile.providerId;
-      const family = creationModelFamilyFor(capability, providerName);
-      const connected = availability.get(profile.providerId) ?? "unavailable";
-      return {
-        capability,
-        familyId: family.id,
-        familyLabel: family.label,
-        familyProviderName: providerName,
-        deployment: family.deployment,
-        availability:
-          connected === "connected" && !comfyWorkflowRowExists(db, profile.modelName)
-            ? "unavailable"
-            : connected,
-        rank: family.rank,
-        recommended: family.recommended,
-        tierNotes: family.tierNotes,
-      };
-    }),
+    [...CREATION_NEW_TASK_PROFILE_REGISTRY, ...deriveOpenAiImageCreationProfiles(db, userId)].map(
+      (profile) => {
+        const capability = projectGenerationCapabilityForUi(profile);
+        // A provider the user registered themselves is "visible" to them only;
+        // an unknown id falls back to the raw id, never to a foreign name.
+        const providerName =
+          findVisibleProviderDefinition(db, userId, profile.providerId)?.name ?? profile.providerId;
+        const family = creationModelFamilyFor(capability, providerName);
+        const connected = availability.get(profile.providerId) ?? "unavailable";
+        return {
+          capability,
+          familyId: family.id,
+          familyLabel: family.label,
+          familyProviderName: providerName,
+          deployment: family.deployment,
+          availability:
+            connected === "connected" && !comfyWorkflowRowExists(db, profile.modelName)
+              ? "unavailable"
+              : connected,
+          rank: family.rank,
+          recommended: family.recommended,
+          tierNotes: family.tierNotes,
+        };
+      },
+    ),
   );
 }
 

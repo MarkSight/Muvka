@@ -75,11 +75,23 @@ const MEDIA_SERIAL_KIND: Record<string, "image" | "video" | "audio" | undefined>
 /** 本地端点种类；两种服务都跑在本机，共用同一把租约。 */
 export type LocalEndpointKind = "lmstudio" | "comfyui";
 
+/**
+ * 等待本地端点租约的缺省总超时：15 分钟。
+ *
+ * 文本端点（lmstudio）与 ComfyUI 共用同一把租约，两类真实负载都会整程持锁远超 60 秒：
+ * 章节写作一类的长文本调用实测 45–300 秒且背靠背连发；ComfyUI 视频/图像作业常跑数分钟，
+ * H3 首次冷加载还要约 5 分钟；换端点种类另有 60 秒冷却。旧的 60 秒缺省等待必然
+ * `local_endpoint_lease_timeout`。设计文档的排队基线是 15 分钟以上
+ * （docs/designs/2026-10-05-studio供应商切换.md 的失败与恢复节），缺省宁可排队也不失败；
+ * 单个调用方要更短预算时仍可显式传 `timeoutMs` 覆盖。
+ */
+export const DEFAULT_LOCAL_ENDPOINT_LEASE_TIMEOUT_MS = 15 * 60_000;
+
 /** 本地端点租约选项；两个字段单位都是毫秒。 */
 export type LocalEndpointLeaseOptions = {
   /** 从一种本地端点切到另一种前等待的冷却时间，缺省 60_000 ms。 */
   switchWaitMs?: number;
-  /** 等待租约的总超时，缺省 60_000 ms；超时抛 `local_endpoint_lease_timeout`。 */
+  /** 等待租约的总超时，缺省 {@link DEFAULT_LOCAL_ENDPOINT_LEASE_TIMEOUT_MS}；超时抛 `local_endpoint_lease_timeout`。 */
   timeoutMs?: number;
 };
 
@@ -138,7 +150,7 @@ class LocalEndpointLease {
     options: LocalEndpointLeaseOptions = {},
   ): Promise<() => void> {
     const switchWaitMs = Math.max(0, options.switchWaitMs ?? 60_000);
-    const timeoutMs = Math.max(0, options.timeoutMs ?? 60_000);
+    const timeoutMs = Math.max(0, options.timeoutMs ?? DEFAULT_LOCAL_ENDPOINT_LEASE_TIMEOUT_MS);
     const deadline = Date.now() + timeoutMs;
     while (!this.canAcquire(kind, Date.now())) {
       const remaining = deadline - Date.now();

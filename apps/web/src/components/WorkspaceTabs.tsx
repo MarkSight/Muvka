@@ -16,12 +16,14 @@
  */
 import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
+import { SkeletonGenerationActivity } from "@/components/SkeletonGenerationActivity";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { useWorkspaceTaskRefresh } from "@/lib/client/workspaceTaskRefresh";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { useI18n } from "@/lib/i18n/provider";
+import { skeletonProgress } from "@/lib/skeletonProgress";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useRef, useState } from "react";
 
@@ -35,6 +37,7 @@ interface Workspace {
   kind: string;
   /** markdown 正文；`""` 表示还没保存过任何内容，不是读取失败。 */
   content: string;
+  structured?: Record<string, unknown>;
   /** 乐观锁版本号，每次覆盖保存递增；保存时回传读到的值，冲突由服务端返回 409。 */
   version: number;
   /** 库列 `updated_at` 的原始整数，本组件不读，仅随接口形状保留。 */
@@ -107,7 +110,14 @@ export function WorkspaceTabs({
     isWorkspaceTab && STREAMED_WORKSPACE_KINDS.has(active) ? `${active}:${projectId}` : null,
   );
   const content = workspace.data?.workspace?.content ?? "";
+  const progress =
+    active === "skeleton" ? skeletonProgress(workspace.data?.workspace?.structured) : null;
   const cached = draftsRef.current.get(draftKey);
+  const live = active === "skeleton" ? stream?.live : undefined;
+  const streamText =
+    live?.preview && isStreaming(stream)
+      ? [stream?.text, live.preview].filter(Boolean).join("\n\n")
+      : (stream?.text ?? "");
 
   return (
     <div className="space-y-3">
@@ -144,52 +154,61 @@ export function WorkspaceTabs({
         ) : workspace.isLoading ? (
           <LoadingPanel label={t.loading} className="min-h-[60vh]" />
         ) : (
-          <MarkdownEditor
-            // 换文档就重挂载：标题输入、改写档位等组件内状态不跨档位保留（正文草稿由 draftState 承接）。
-            key={`${projectId}-${active}`}
-            content={content}
-            heading={activeTab?.label}
-            saving={save.isPending}
-            onSave={({ content }) => save.mutateAsync(content)}
-            heightClass="min-h-[60vh]"
-            draftState={{
-              value: cached?.draft ?? "",
-              editing: cached?.editing ?? false,
-              onChange: (value) => {
-                draftsRef.current.set(draftKey, { draft: value, editing: true });
-                touchDrafts();
-              },
-              // 进入编辑态时先落一条草稿（哪怕内容还没变），退出编辑态即丢弃该档草稿。
-              onEditingChange: (editing) => {
-                if (editing) {
-                  draftsRef.current.set(draftKey, {
-                    draft: cached?.draft ?? "",
-                    editing: true,
-                  });
-                } else {
-                  draftsRef.current.delete(draftKey);
-                }
-                touchDrafts();
-              },
-            }}
-            streaming={stream ? { text: stream.text, active: isStreaming(stream) } : undefined}
-            // 只有空文档且没有流在跑时才提供生成入口：已有内容时生成会整篇覆盖。
-            viewToolbar={
-              !content.trim() &&
-              !isStreaming(stream) && (
-                <CreativeDocumentGenerateButton
-                  projectId={projectId}
-                  target={active as "skeleton" | "strategy"}
-                />
-              )
-            }
-            toolbar={
-              // 展示乐观锁版本号，让用户看到保存是否推进了版本。
-              <span className="text-12 text-fg-subtle">
-                v{workspace.data?.workspace?.version ?? 0}
-              </span>
-            }
-          />
+          <>
+            {live && (isStreaming(stream) || live.reasoning) && (
+              <SkeletonGenerationActivity live={live} active={isStreaming(stream)} />
+            )}
+            <MarkdownEditor
+              // 换文档就重挂载：标题输入、改写档位等组件内状态不跨档位保留（正文草稿由 draftState 承接）。
+              key={`${projectId}-${active}`}
+              content={content}
+              heading={activeTab?.label}
+              saving={save.isPending}
+              onSave={({ content }) => save.mutateAsync(content)}
+              heightClass="min-h-[60vh]"
+              draftState={{
+                value: cached?.draft ?? "",
+                editing: cached?.editing ?? false,
+                onChange: (value) => {
+                  draftsRef.current.set(draftKey, { draft: value, editing: true });
+                  touchDrafts();
+                },
+                // 进入编辑态时先落一条草稿（哪怕内容还没变），退出编辑态即丢弃该档草稿。
+                onEditingChange: (editing) => {
+                  if (editing) {
+                    draftsRef.current.set(draftKey, {
+                      draft: cached?.draft ?? "",
+                      editing: true,
+                    });
+                  } else {
+                    draftsRef.current.delete(draftKey);
+                  }
+                  touchDrafts();
+                },
+              }}
+              streaming={stream ? { text: streamText, active: isStreaming(stream) } : undefined}
+              // 分段草稿保留已保存正文，续生成交给宿主检查点；完整文档仍不提供覆盖生成。
+              viewToolbar={
+                (!content.trim() || progress?.completed === false) &&
+                !isStreaming(stream) && (
+                  <CreativeDocumentGenerateButton
+                    projectId={projectId}
+                    target={active as "skeleton" | "strategy"}
+                    label={progress?.completed === false ? t.continueSkeletonGeneration : undefined}
+                  />
+                )
+              }
+              toolbar={
+                // 展示乐观锁版本号，让用户看到保存是否推进了版本。
+                <span className="text-12 text-fg-subtle">
+                  v{workspace.data?.workspace?.version ?? 0}
+                  {progress &&
+                    !progress.completed &&
+                    ` · ${t.skeletonGenerationProgress.replace("{saved}", String(progress.saved)).replace("{total}", String(progress.total))}`}
+                </span>
+              }
+            />
+          </>
         ))}
     </div>
   );

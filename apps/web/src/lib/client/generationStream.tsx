@@ -1,5 +1,6 @@
 "use client";
 
+import type { GenerationLive, GenerationLiveEvent } from "@/lib/generationStreamLive";
 /**
  * 长文本统一流层的客户端一半：一个项目一条 EventSource，喂给一个外部 store，界面按 key 订阅自己要的那条。
  *
@@ -28,6 +29,7 @@ export type GenerationStreamStatus = "generating" | "done" | "error";
 
 /** 一条流对外可见的内容。 */
 export interface GenerationStreamSlice {
+  live?: GenerationLive;
   /** 累积的文本增量。 */
   text: string;
   /** 已校验的结构化条目，按 `item` 事件追加。 */
@@ -39,6 +41,7 @@ export interface GenerationStreamSlice {
 
 /** 服务端 `snapshot` 里的一条流；比 slice 多一个归属 key。 */
 type ServerSnapshot = {
+  live?: GenerationLive;
   key: string;
   text: string;
   items: unknown[];
@@ -48,6 +51,7 @@ type ServerSnapshot = {
 
 /** 服务端 `generation` 事件的形状；顺序约定见文件头。 */
 export type ServerEvent =
+  | GenerationLiveEvent
   /** 生成开始；收到即建一条空正文的 `generating` 流。 */
   | { type: "started"; key: string }
   /** 文本增量，追加到 `text`。 */
@@ -148,6 +152,7 @@ export class GenerationStreamStore {
         items: [...s.items],
         status: s.status,
         ...(s.error ? { error: s.error } : {}),
+        ...(s.live ? { live: { ...s.live, stage: { ...s.live.stage } } } : {}),
       });
       this.emit(s.key);
     }
@@ -162,6 +167,44 @@ export class GenerationStreamStore {
   applyEvent(event: ServerEvent): void {
     const prev = this.slices.get(event.key) ?? { text: "", items: [], status: "generating" };
     switch (event.type) {
+      case "live_stage":
+        this.slices.set(event.key, {
+          ...prev,
+          live: { stage: event.stage, preview: "", reasoning: "" },
+        });
+        break;
+      case "live_state":
+        if (prev.live)
+          this.slices.set(event.key, {
+            ...prev,
+            live: { ...prev.live, stage: { ...prev.live.stage, state: event.state } },
+          });
+        break;
+      case "preview_delta":
+        if (prev.live)
+          this.slices.set(event.key, {
+            ...prev,
+            live: { ...prev.live, preview: prev.live.preview + event.delta },
+          });
+        break;
+      case "preview_replace":
+        if (prev.live)
+          this.slices.set(event.key, { ...prev, live: { ...prev.live, preview: event.text } });
+        break;
+      case "reasoning_delta":
+        if (prev.live)
+          this.slices.set(event.key, {
+            ...prev,
+            live: { ...prev.live, reasoning: prev.live.reasoning + event.delta },
+          });
+        break;
+      case "text_replace":
+        this.slices.set(event.key, {
+          ...prev,
+          text: event.text,
+          ...(prev.live ? { live: { ...prev.live, preview: "" } } : {}),
+        });
+        break;
       case "started":
         this.slices.set(event.key, { text: "", items: [], status: "generating" });
         break;
@@ -184,7 +227,12 @@ export class GenerationStreamStore {
         this.slices.set(event.key, { ...prev, status: "done" });
         break;
       case "error":
-        this.slices.set(event.key, { ...prev, status: "error", error: event.error });
+        this.slices.set(event.key, {
+          ...prev,
+          status: "error",
+          error: event.error,
+          ...(prev.live ? { live: { ...prev.live, preview: "" } } : {}),
+        });
         break;
     }
     this.emit(event.key);

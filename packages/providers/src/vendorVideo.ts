@@ -18,7 +18,7 @@ import type {
   ProviderDef,
   SnapshotReference,
 } from "@markartland/shared";
-import { providerBaseUrl } from "./baseUrl.js";
+import { joinProviderUrl, providerBaseUrl } from "./baseUrl.js";
 import type { CompiledRequest } from "./productionPromptCompiler.js";
 
 /** 五家第一方视频 transport 的标识，取值即 `RUNNERS`/`POLLERS` 的键。 */
@@ -260,7 +260,9 @@ async function postJson(
   body: unknown,
   headers: Record<string, string>,
 ): Promise<Record<string, unknown>> {
-  const res = await r.fetchImpl(r.baseUrl + path, {
+  // 剥重拼接：Base URL 被粘成完整端点时不再重复路径（2026-10-08）；路径由各厂商传输
+  // 内部构造，剥重只在 base 恰好以待追加路径结尾时生效。
+  const res = await r.fetchImpl(joinProviderUrl(r.baseUrl, path), {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
@@ -279,7 +281,7 @@ async function getJson(
   path: string,
   headers: Record<string, string>,
 ): Promise<Record<string, unknown>> {
-  const res = await r.fetchImpl(r.baseUrl + path, {
+  const res = await r.fetchImpl(joinProviderUrl(r.baseUrl, path), {
     headers,
     ...(r.signal ? { signal: r.signal } : {}),
   });

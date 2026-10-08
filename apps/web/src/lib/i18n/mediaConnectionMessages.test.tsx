@@ -36,16 +36,12 @@ describe("regression: 媒体接入三语配置提示（2026-10-01）", () => {
     expect(screen.getByText(t.connectionsEndpointHint)).toBeVisible();
     expect(screen.getByText(t.connectionsAsyncHint)).toBeVisible();
     expect(screen.getByRole("alert")).toHaveTextContent(t.connectionsCodingPlanMedia);
-    expect(t.connectionsModelTestUnknown.length).toBeGreaterThan(0);
-    if (locale !== "en")
-      expect(t.connectionsModelTestUnknown).not.toBe(DICTIONARIES.en.connectionsModelTestUnknown);
   });
   it("新文案在所有语言拥有相同键", () => {
     for (const key of [
       "connectionsEndpointHint",
       "connectionsAsyncHint",
       "connectionsCodingPlanMedia",
-      "connectionsModelTestUnknown",
     ] as const) {
       for (const locale of ["zh", "en", "ja"] as const)
         expect(DICTIONARIES[locale][key].length).toBeGreaterThan(0);

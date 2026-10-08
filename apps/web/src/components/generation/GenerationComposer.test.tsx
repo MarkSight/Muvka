@@ -2,6 +2,10 @@ import type { CreationModelCatalogEntry } from "@/lib/creationModelCatalog";
 import { localCatalogFixture } from "@/lib/creationModelCatalog.fixture";
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
 import { I18nProvider } from "@/lib/i18n/provider";
+import {
+  COMFYUI_STUDIO_IMAGE_T2I_GENERATION_PROFILE,
+  COMFYUI_STUDIO_VIDEO_T2V_GENERATION_PROFILE,
+} from "@markartland/providers";
 import type {
   GenerationCapabilityConflict,
   GenerationInputRole,
@@ -26,6 +30,78 @@ import type {
 afterEach(() => cleanup());
 
 describe("continuous output settings", () => {
+  it.each(["en", "zh", "ja"] as const)(
+    "regression: 视频规格只能显示480P/720P/1080P（2026-10-07） %s",
+    (locale) => {
+      // 对应 docs/fixlog/2026-10-07-video-resolution-fixed.md；真实目录复现用户截图的原生三档。
+      localStorage.setItem("mal_locale", locale);
+      const catalog = localCatalogFixture();
+      const entry = catalog.find((item) => item.capability.modality === "video")!;
+      const mode = entry.capability.modes[0]!;
+      const onSubmit = vi.fn();
+      function Controlled() {
+        const [recipe, setRecipe] = useState<GenerationRecipe>(
+          makeVideoRecipe((base) => ({
+            ...base,
+            mode: mode.mode,
+            selection: {
+              policy: "pinned",
+              providerId: entry.capability.providerId,
+              modelName: entry.capability.modelName,
+            },
+            output: {
+              video: {
+                ...base.output.video,
+                aspect: entry.recommended.aspect,
+                resolution: entry.recommended.resolution,
+                durationSec: entry.recommended.durationSec!,
+              },
+            },
+          })),
+        );
+        return (
+          <GenerationComposer
+            {...composerProps({
+              recipe,
+              onRecipeChange: setRecipe,
+              capability: entry.capability,
+              catalogFamilies: catalog,
+              onSubmit,
+            })}
+          />
+        );
+      }
+      try {
+        const { container } = render(
+          <I18nProvider>
+            <Controlled />
+          </I18nProvider>,
+        );
+        const trigger = container.querySelector('[data-composer-trigger="spec"]')!;
+        expect(trigger.textContent).toContain("720P");
+        fireEvent.click(trigger);
+        const buttons = Array.from(
+          document.querySelectorAll<HTMLButtonElement>(
+            ".generation-composer-resolution-row button",
+          ),
+        );
+        expect(buttons.map((button) => button.textContent)).toEqual(["480P", "720P", "1080P"]);
+        expect(buttons[1]?.getAttribute("aria-pressed")).toBe("true");
+        fireEvent.click(buttons[2]!);
+        expect(container.querySelector('[data-composer-trigger="spec"]')?.textContent).toContain(
+          "1080P",
+        );
+        fireEvent.click(screen.getByRole("button", { name: DICTIONARIES[locale].close }));
+        fireEvent.click(
+          screen.getByRole("button", { name: DICTIONARIES[locale].generationComposerSubmit }),
+        );
+        expect(onSubmit.mock.calls[0]?.[0].output.video.resolution).toBe("2K");
+      } finally {
+        localStorage.removeItem("mal_locale");
+      }
+    },
+  );
+
   it("keeps successive edits in the draft and closes explicitly with focus restored", () => {
     const onSubmit = vi.fn();
     function ControlledComposer() {
@@ -55,6 +131,71 @@ describe("continuous output settings", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("falls back to the 1K/2K/4K image ladder without a capability projection", () => {
+    // 20261007 图片分辨率 K 档兜底：无投影（模型菜单为空 / 首轮 validate 未回）时图片面板不再复用视频梯。
+    const { container } = render(
+      <GenerationComposer
+        {...composerProps({
+          capability: null,
+          recipe: makeImageRecipe((recipe) => ({
+            ...recipe,
+            output: { image: { ...recipe.output.image, resolution: "2K" } },
+          })),
+        })}
+      />,
+    );
+    fireEvent.click(container.querySelector('[data-composer-trigger="spec"]')!);
+    expect(document.querySelector('[data-spec-choice="1K"]')).toBeTruthy();
+    expect(document.querySelector('[data-spec-choice="4K"]')).toBeTruthy();
+    expect(document.querySelector('[data-spec-choice="2K"]')?.getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(document.querySelector('[data-spec-choice="480p"]')).toBeNull();
+  });
+
+  it("regression: 未知视频档不追加且不支持的固定档禁用（2026-10-07）", () => {
+    const onRecipeChange = vi.fn();
+    const capability = {
+      ...VIDEO_PROJECTION,
+      modes: [
+        {
+          ...VIDEO_PROJECTION.modes[0]!,
+          resolutionDurations: [{ resolution: "4K", durationsSec: [6] }],
+        },
+      ],
+    };
+    const { container, rerender } = render(
+      <GenerationComposer
+        {...composerProps({
+          capability,
+          onRecipeChange,
+          recipe: makeVideoRecipe((recipe) => ({
+            ...recipe,
+            output: { video: { ...recipe.output.video, resolution: "4K" } },
+          })),
+        })}
+      />,
+    );
+    fireEvent.click(container.querySelector('[data-composer-trigger="spec"]')!);
+    const buttons = () =>
+      Array.from(
+        document.querySelectorAll<HTMLButtonElement>(".generation-composer-resolution-row button"),
+      );
+    expect(buttons().map((button) => button.textContent)).toEqual(["480P", "720P", "1080P"]);
+    expect(buttons().every((button) => button.disabled)).toBe(true);
+    fireEvent.click(buttons()[1]!);
+    expect(onRecipeChange).not.toHaveBeenCalled();
+    rerender(
+      <GenerationComposer
+        {...composerProps({ capability: null, onRecipeChange, recipe: makeVideoRecipe() })}
+      />,
+    );
+    expect(buttons().map((button) => button.textContent)).toEqual(["480P", "720P", "1080P"]);
+    expect(buttons().every((button) => !button.disabled)).toBe(true);
+    fireEvent.click(buttons()[1]!);
+    expect(onRecipeChange.mock.calls[0]?.[0].output.video.resolution).toBe("720p");
   });
 
   it("keeps count selected while duration stays at the recipe default", () => {
@@ -196,7 +337,6 @@ function composerProps(overrides: Partial<GenerationComposerProps> = {}): Genera
     capability: IMAGE_PROJECTION,
     remoteConflicts: [],
     submitPending: false,
-    submitError: null,
     onValidateRequest: vi.fn(),
     onSubmit: vi.fn(),
     ...overrides,
@@ -611,33 +751,12 @@ describe("GenerationComposer 工具条参数与目录说明（20261004）", () =
   });
 
   it.each([
-    [
-      "en",
-      ["Fast preview", "Native quality", "High definition", "HD · rendered at 768P, then upscaled"],
-      "Cloud",
-      "Local",
-      "Available",
-      "Degraded",
-    ],
-    [
-      "zh",
-      ["快速预览", "原生画质", "高清", "高清 · 768P 生成 + 超分"],
-      "云端",
-      "本地",
-      "可用",
-      "降级",
-    ],
-    [
-      "ja",
-      ["高速プレビュー", "ネイティブ画質", "高精細", "高精細 · 768P 生成＋アップスケール"],
-      "クラウド",
-      "ローカル",
-      "利用可能",
-      "機能制限あり",
-    ],
+    ["en", "Cloud", "Local", "Available", "Degraded"],
+    ["zh", "云端", "本地", "可用", "降级"],
+    ["ja", "クラウド", "ローカル", "利用可能", "機能制限あり"],
   ] as const)(
-    "%s 的四种档位与模型部署、状态说明实际可见",
-    (locale, notes, cloud, local, available, degraded) => {
+    "%s 的视频固定三档与模型部署、状态说明实际可见",
+    (locale, cloud, local, available, degraded) => {
       localStorage.setItem("mal_locale", locale);
       const capability: UiCapabilityProjection = {
         ...VIDEO_PROJECTION,
@@ -673,13 +792,17 @@ describe("GenerationComposer 工具条参数与目录说明（20261004）", () =
       );
       fireEvent.click(container.querySelector('[data-composer-trigger="spec"]')!);
       expect(
-        ["480p", "768p", "1080p", "2K"].map(
-          (resolution) =>
-            document.querySelector(
-              `[data-spec-choice="${resolution}"] .generation-composer-tier-note`,
-            )?.textContent,
+        Array.from(
+          document.querySelectorAll(".generation-composer-resolution-row button"),
+          (button) => button.textContent,
         ),
-      ).toEqual(notes);
+      ).toEqual(["480P", "720P", "1080P"]);
+      expect(document.querySelector('[data-spec-choice="2K"]')).toBeNull();
+      expect(
+        document.querySelector(
+          ".generation-composer-resolution-row .generation-composer-tier-note",
+        ),
+      ).toBeNull();
       fireEvent.keyDown(document, { key: "Escape" });
       fireEvent.click(container.querySelector('[data-composer-trigger="model"]')!);
       const meta = Array.from(
@@ -754,29 +877,15 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     expect(html).not.toContain('disabled=""');
   });
 
-  it("renders parent-owned submit errors as alerts", () => {
-    const failed = renderToStaticMarkup(
-      <GenerationComposer {...composerProps({ submitError: "failed" })} />,
-    );
-    expect(failed).toContain('data-submit-error="failed"');
-    expect(failed).toContain("Submission failed");
-
-    const idempotent = renderToStaticMarkup(
-      <GenerationComposer {...composerProps({ submitError: "idempotency" })} />,
-    );
-    expect(idempotent).toContain('data-submit-error="idempotency"');
-    expect(idempotent).toContain("already submitted");
-  });
-
-  // 20261005 回归：workflow 绑定丢失要有专属提示，而不是笼统的「提交失败，草稿已保留」。
-  it("renders a dedicated alert when the pinned comfy workflow is gone", () => {
-    const html = renderToStaticMarkup(
-      <GenerationComposer {...composerProps({ submitError: "workflow_missing" })} />,
-    );
-    expect(html).toContain('data-submit-error="workflow_missing"');
-    expect(html).toContain("The workflow behind this model is gone");
-    // 通用失败文案不得再出现，避免两句提示打架。
-    expect(html).not.toContain('data-submit-error="failed"');
+  // 20261007 用户裁决：提交结果不再由 composer 行内呈现（原来是三个 `role="alert"` 的
+  // `data-submit-error` 段落），改由父级发到共享反馈栈的右下角 toast。这里锁住 composer 侧
+  // 一点提交结果都不渲染——旧的节点与三条文案都不能复活，否则会出现行内与 toast 两处同时报错。
+  it("renders no submit result of its own (2026-10-07: moved to the feedback stack)", () => {
+    const html = renderToStaticMarkup(<GenerationComposer {...composerProps()} />);
+    expect(html).not.toContain("data-submit-error");
+    expect(html).not.toContain("Submission failed");
+    expect(html).not.toContain("already submitted");
+    expect(html).not.toContain("The workflow behind this model is gone");
   });
 
   it("keeps an unsupported current route from gating the submit away (20260926 mode chip removed)", () => {
@@ -809,30 +918,15 @@ describe("GenerationComposer submit flow (request_id / 防双击 / 错误)", () 
     expect(html).not.toContain('data-composer-option="true"');
   });
 
-  // F-033：已启用的连接会因工作流行缺失 / 能力未核实被首页目录过滤，菜单里只剩「暂无模型」会让用户
-  // 误以为连接没配好；空态必须带上原因与去处。
-  it("explains why the model menu is empty instead of only saying no models", () => {
+  // F-033 曾要求空态解释原因与被过滤数量；20261007 反馈裁决反转：空态只显示「暂无模型」，
+  // 不加任何解释——被过滤连接的状态由设置页承载，菜单不重复出现额外文案。
+  it("shows only 暂无模型 in the empty model menu without any explanation", () => {
     const { container } = render(
       <GenerationComposer {...composerProps({ capability: null, catalogFamilies: [] })} />,
     );
     fireEvent.click(container.querySelector<HTMLButtonElement>('[data-composer-trigger="model"]')!);
     const menu = document.querySelector('[data-composer-menu="model"]');
-    expect(menu?.textContent).toContain(DICTIONARIES.en.generationComposerModelEmptyReason);
-    cleanup();
-  });
-
-  // F-033 第 2 轮：全部模型被过滤时，空态要说出被过滤的数量与原因，且不把它们标成可用。
-  it("shows how many models were filtered and why when none are available", () => {
-    const { container } = render(
-      <GenerationComposer
-        {...composerProps({ capability: null, catalogFamilies: [], unavailableModelCount: 3 })}
-      />,
-    );
-    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-composer-trigger="model"]')!);
-    const menu = document.querySelector('[data-composer-menu="model"]');
-    expect(menu?.textContent).toContain(
-      DICTIONARIES.en.generationComposerModelUnavailableCount.replace("{n}", "3"),
-    );
+    expect(menu?.textContent).toBe(DICTIONARIES.en.generationComposerModelEmpty);
     expect(document.querySelectorAll('[data-composer-option="true"]').length).toBe(0);
     cleanup();
   });
@@ -992,6 +1086,48 @@ describe("GenerationComposer toolbar dropdowns (20260925 工具栏重设计)", (
     expect(onRecipeChange).toHaveBeenCalledTimes(1);
     const updated = onRecipeChange.mock.calls[0]?.[0] as GenerationRecipe;
     expect(updated.modality).toBe("video");
+    cleanup();
+  });
+
+  it("re-pins the model selection to the new modality's catalog profile when switching with a catalog（regression: 跨模态切模态生成无响应，2026-10-07，fixlog docs/fixlog/2026-10-07-跨模态切模态生成无响应.md）", () => {
+    const onRecipeChange = vi.fn();
+    const recipe = makeVideoRecipe((base) => ({
+      ...base,
+      selection: {
+        policy: "pinned" as const,
+        providerId: COMFYUI_STUDIO_VIDEO_T2V_GENERATION_PROFILE.providerId,
+        modelName: COMFYUI_STUDIO_VIDEO_T2V_GENERATION_PROFILE.modelName,
+      },
+    }));
+    const { container } = render(
+      <GenerationComposer
+        {...composerProps({
+          recipe,
+          capability: VIDEO_PROJECTION,
+          catalogFamilies: localCatalogFixture(),
+          onRecipeChange,
+        })}
+      />,
+    );
+    fireEvent.click(
+      container.querySelector<HTMLButtonElement>('[data-composer-trigger="modality"]')!,
+    );
+    const options = document.querySelectorAll<HTMLButtonElement>(
+      '[data-composer-menu="modality"] [data-composer-option="true"]',
+    );
+    // 菜单行序固定 [image, video]；当前 video 行带勾，点第一行切到图片。
+    expect(options[0]?.getAttribute("aria-selected")).toBe("false");
+    fireEvent.click(options[0]!);
+    expect(onRecipeChange).toHaveBeenCalledTimes(1);
+    const updated = onRecipeChange.mock.calls[0]?.[0] as GenerationRecipe;
+    expect(updated.modality).toBe("image");
+    // 钉选必须跟着模态走：图片配方带着视频档的 pin 提交会被服务端按 capability_conflict
+    // 拒掉，而界面只在模态 chip 上描边、模型触发器又兜底显示别的族——用户感知「点击没反应」。
+    expect(updated.selection).toEqual({
+      policy: "pinned",
+      providerId: COMFYUI_STUDIO_IMAGE_T2I_GENERATION_PROFILE.providerId,
+      modelName: COMFYUI_STUDIO_IMAGE_T2I_GENERATION_PROFILE.modelName,
+    });
     cleanup();
   });
 
@@ -1307,5 +1443,33 @@ describe("GenerationComposer video spec panel (20261004 生成数量 / 方框变
     expect(tall?.style.height).toBe("14px");
     expect(square?.style.width).toBe("14px");
     expect(square?.style.height).toBe("14px");
+  });
+});
+
+describe("GenerationComposer Ctrl+Enter / Cmd+Enter 快捷提交", () => {
+  it("submits the form on Ctrl+Enter from prompt textarea", () => {
+    const onSubmit = vi.fn();
+    const { container } = render(<GenerationComposer {...composerProps({ onSubmit })} />);
+    const textarea = container.querySelector("textarea")!;
+    fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("submits the form on Cmd+Enter (metaKey) from prompt textarea", () => {
+    const onSubmit = vi.fn();
+    const { container } = render(<GenerationComposer {...composerProps({ onSubmit })} />);
+    const textarea = container.querySelector("textarea")!;
+    fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not submit on Ctrl+Enter if submitPending is true", () => {
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <GenerationComposer {...composerProps({ onSubmit, submitPending: true })} />,
+    );
+    const textarea = container.querySelector("textarea")!;
+    fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

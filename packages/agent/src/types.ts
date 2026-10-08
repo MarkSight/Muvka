@@ -509,10 +509,13 @@ export interface LlmLifecycleEvent {
 
 /** 流式增量回调。只用于把增量转发给界面，最终文本仍以返回值为准。 */
 export interface LlmStreamHandlers {
+  /** 工具参数仅供宿主实时预览，完整 ToolCall 仍在响应结束后校验并执行。 */
+  onToolInputStart?: (event: { id: string; name: string }) => void;
+  onToolInputDelta?: (event: { id: string; delta: string }) => void;
   onTextDelta?: (delta: string) => void;
   onReasoningDelta?: (delta: string) => void;
   /**
-   * 流上出现任何不属于文本 / 推理增量的活动（典型是工具调用参数在逐块生成）。
+   * 流上出现产出活动（包括过滤前的文本 / 推理与逐块生成的工具参数）。
    * 只用于刷新宿主的空闲计时，不携带内容。
    */
   onActivity?: () => void;

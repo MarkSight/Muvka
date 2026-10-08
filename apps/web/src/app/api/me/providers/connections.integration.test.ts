@@ -21,7 +21,7 @@ import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * 个人 provider 的增删改查与连接诊断（任务 T-E01-F01-004，设计来源 D-003/D-006/D-008/D-010）。
+ * 个人 provider 的增删改查、连接测试与模型发现（任务 T-E01-F01-004，设计来源 D-003/D-006/D-008/D-010）。
  *
  * 每个用例都是需求点过名的行为：未登录 401、跨用户 404、被引用时 409、同 requestId 重复 POST 幂等、
  * 密钥不出服务端、保存失败不留半截数据。路由直接跑在真实迁移过的 SQLite 上。
@@ -650,7 +650,31 @@ describe("ComfyUI 连接首次启用时注册内置 studio 工作流（F-046）"
       .map(([, id]) => id)
       .sort();
 
-  it("启用 comfyui 后空库注册 7 个 studio 工作流；重复启用不增行", async () => {
+  // 回归来源：docs/fixlog/2026-10-07-home-connected-models.md。
+  it("regression: 已启用连接只保存地址也补齐当前图片视频工作流（2026-10-07）", async () => {
+    state.db
+      .insert(providerConfigs)
+      .values({
+        id: "pcf_old_comfy",
+        providerId: "comfyui",
+        userId: state.userId,
+        enabled: true,
+        inputValues: { baseUrl: "http://127.0.0.1:8188" },
+      })
+      .run();
+    const response = await enable("comfyui", { inputValues: { baseUrl: "http://127.0.0.1:8188" } });
+    expect(response.status).toBe(200);
+    expect(
+      state.db
+        .select()
+        .from(comfyApiFiles)
+        .all()
+        .map((row) => row.id)
+        .sort(),
+    ).toEqual(studioIds());
+  });
+
+  it("启用 comfyui 后空库注册 9 个 studio 工作流；重复启用不增行", async () => {
     expect(state.db.select().from(comfyApiFiles).all()).toHaveLength(0);
     const first = await enable("comfyui", { enabled: true });
     expect(first.status).toBe(200);
@@ -665,7 +689,15 @@ describe("ComfyUI 连接首次启用时注册内置 studio 工作流（F-046）"
 
     await enable("comfyui", { enabled: false });
     await enable("comfyui", { enabled: true });
-    expect(state.db.select().from(comfyApiFiles).all()).toHaveLength(7);
+    expect(state.db.select().from(comfyApiFiles).all()).toHaveLength(9);
+    expect(
+      state.db
+        .select()
+        .from(comfyApiFiles)
+        .all()
+        .map((row) => row.id)
+        .sort(),
+    ).toEqual(studioIds());
   });
 
   it("只在启用时注册：保存地址或停用不触发；非 ComfyUI 连接不触发", async () => {
@@ -885,7 +917,9 @@ describe("DELETE /api/me/providers/[providerId]", () => {
   });
 });
 
-describe("connection diagnostics", () => {
+describe("connection test", () => {
+  // 模型行的测试按钮跑的就是这条路由：对着已保存的凭证真发一次探针，结论写回连接行
+  // （docs/designs/2026-10-07-模型行整体连接测试.md）。
   it("tests the saved version and records the verdict", async () => {
     const created = await createProvider();
     const providerId = (created.body.provider as { id: string }).id;
@@ -915,7 +949,9 @@ describe("connection diagnostics", () => {
     expect(builtin.status).toBe(400);
     expect(((await builtin.json()) as { error: string }).error).toBe("not_configured");
   });
+});
 
+describe("model discovery", () => {
   it("400s a category the definition does not declare instead of returning an empty list", async () => {
     const created = await createProvider();
     const providerId = (created.body.provider as { id: string }).id;

@@ -14,6 +14,7 @@
  *   3. 轮询超时只表示本进程不再等，不代表远端任务失败。
  */
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
+import { withoutTrailingPath } from "./baseUrl.js";
 
 /** 一次轮询的结果；`running` 时 `resultUrl` 与 `error` 都不该被读取。 */
 export interface AsyncJobResult {
@@ -321,7 +322,12 @@ export function createAsyncJobTransport(
   config: ProviderConfig,
   fetchImpl: typeof fetch = fetch,
 ): AsyncJobTransport {
-  const baseUrl = (config.inputValues.baseUrl || def.endpoints.baseUrl).replace(/\/$/, "");
+  // base 先剥掉与 submitPath 重复的尾段（Base URL 被粘成完整端点的自愈，2026-10-08），
+  // 提交与轮询共用这份干净 base——只修提交会让轮询打到 …/submitPath/pollPath。
+  const baseUrl = withoutTrailingPath(
+    (config.inputValues.baseUrl || def.endpoints.baseUrl).replace(/\/$/, ""),
+    def.endpoints.submitPath,
+  );
   if (!baseUrl) throw new Error(`Provider ${def.id} requires a base URL`);
   const headers = {
     "Content-Type": "application/json",

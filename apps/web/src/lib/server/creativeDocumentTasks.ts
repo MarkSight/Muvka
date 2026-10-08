@@ -9,7 +9,7 @@
  * 不变量：
  *   1. 每次新建任务前先过 `assertTaskEntrypoint`，判重交给 `createOrReuseActive`（键 = type + model
  *      + relatedObject + payload 的稳定序列化，只在同项目 pending/running 里找）；
- *   2. 所有目标都是首次生成语义——目标已有内容时入队 409 `content_exists`，写入被写守卫拒绝；
+ *   2. 完整文档拒绝覆盖生成；骨架分段草稿可从检查点继续，其余目标只允许首次生成；
  *   3. 写守卫只放行属于该目标的（`kind` + `data.kind` + `scriptEpisodeId`）写入，其余一律
  *      `background_generation_write_out_of_scope`。
  * 被 `apps/web/src/lib/server/promoLiteralBoundaries.test.ts` 按源码文本扫描：不得出现
@@ -60,6 +60,11 @@ import { saveCreativePlan } from "./dataObjects/creativePlanCommands";
 import { defaultModelRefForKind } from "./defaultModels";
 import { appendClipPlanRows, parseClipPlanRows } from "./promoClipPlan";
 import { resolveProjectScenario } from "./scenarios";
+import {
+  type BackgroundDocumentSkillInput,
+  isSkeletonComplete,
+  runSkeletonGeneration,
+} from "./skeletonGeneration";
 import { SkillRouteError, resolveSkillRoute } from "./skillRouting";
 import { skillSource } from "./skills";
 import { assertTaskEntrypoint, resolveProjectTaskBinding } from "./taskCreationPolicy";
@@ -555,7 +560,7 @@ export function enqueueClipPlanGeneration(
   ) {
     throw new CreativeDocumentTaskError("invalid_input", 400);
   }
-  if (!workspaceContent(db, projectId, "skeleton")) {
+  if (!isSkeletonComplete(db, projectId)) {
     throw new CreativeDocumentTaskError("world_bible_required", 409);
   }
 
@@ -627,16 +632,7 @@ export async function runCreativeDocumentGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
   signal: AbortSignal,
-  runSkill: (input: {
-    projectId: string;
-    taskId: string;
-    skill: string;
-    task: string;
-    signal: AbortSignal;
-    episodeId?: string;
-    workflowTarget?: { kind: string; id?: string };
-    writeGuard: (kind: string, data: Record<string, unknown>, action?: string) => string | null;
-  }) => Promise<unknown>,
+  runSkill: (input: BackgroundDocumentSkillInput) => Promise<unknown>,
 ): Promise<void> {
   const resolved = resolvedTargetFromTask(task);
   assertCreativeDocumentPrerequisites(db, task.projectId, resolved);
@@ -665,6 +661,19 @@ export async function runCreativeDocumentGeneration(
     return;
   }
   if (!isCreativeDocumentEmpty(db, task.projectId, resolved)) return;
+  const projectType = db
+    .select({ projectType: projects.projectType })
+    .from(projects)
+    .where(eq(projects.id, task.projectId))
+    .get()?.projectType;
+  if (
+    resolved.target === "skeleton" &&
+    resolved.skill === "story-skeleton" &&
+    scenarioSourceKind(resolveProjectScenario(db, projectType)) === "novel"
+  ) {
+    await runSkeletonGeneration(db, task, signal, resolved.skill, runSkill);
+    return;
+  }
 
   const skillOutcome = await runSkill({
     projectId: task.projectId,
@@ -1039,20 +1048,20 @@ function assertCreativeDocumentPrerequisites(
     return;
   }
   if (target.target === "strategy") {
-    if (!workspaceContent(db, projectId, "skeleton")) {
+    if (!isSkeletonComplete(db, projectId)) {
       throw new CreativeDocumentTaskError("story_skeleton_required", 409);
     }
     assertSourceMaterial(db, projectId);
     return;
   }
   if (target.target === "clip_plan") {
-    if (!workspaceContent(db, projectId, "skeleton")) {
+    if (!isSkeletonComplete(db, projectId)) {
       throw new CreativeDocumentTaskError("world_bible_required", 409);
     }
     return;
   }
   if (target.target === "episode_script") {
-    if (!workspaceContent(db, projectId, "skeleton")) {
+    if (!isSkeletonComplete(db, projectId)) {
       throw new CreativeDocumentTaskError("story_skeleton_required", 409);
     }
     if (!workspaceContent(db, projectId, "strategy")) {
@@ -1131,6 +1140,7 @@ function isCreativeDocumentEmpty(
 ): boolean {
   switch (target.target) {
     case "skeleton":
+      return !isSkeletonComplete(db, projectId);
     case "strategy":
       return !workspaceContent(db, projectId, target.target);
     case "clip_plan":

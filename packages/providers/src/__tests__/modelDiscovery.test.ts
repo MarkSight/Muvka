@@ -291,6 +291,47 @@ describe("discoverProviderModels", () => {
     expect(models.map((model) => model.modelName)).toEqual(["text-model"]);
   });
 
+  it("retains multi-modal models that are declared in the queried kind as well as others", async () => {
+    const def: ProviderDef = {
+      ...openaiCompatibleDef,
+      models: [
+        ...openaiCompatibleDef.models,
+        {
+          kind: "text",
+          name: "Omni text",
+          modelName: "omni-model",
+          modes: ["chat"],
+          contextWindow: 128000,
+          maxOutputTokens: 4096,
+          supportsVision: true,
+          supportsAudioInput: false,
+          supportsTools: true,
+          supportsThinking: false,
+          supportsStreaming: true,
+          supportsSystemPrompt: true,
+          pricing: { promptTokens: 0, completionTokens: 0 },
+        },
+        {
+          kind: "image",
+          name: "Omni image",
+          modelName: "omni-model",
+          modes: ["text"],
+          aspectRatios: ["1:1"],
+          supportsNegativePrompt: false,
+          promptLanguage: "auto",
+          referenceStrengthSupported: false,
+        },
+      ],
+    };
+    const fetchFn: typeof fetch = async () =>
+      new Response(JSON.stringify({ data: [{ id: "omni-model" }, { id: "text-model" }] }), {
+        status: 200,
+      });
+
+    const models = await discoverProviderModels(def, config, "text", fetchFn);
+    expect(models.map((model) => model.modelName)).toEqual(["omni-model", "text-model"]);
+  });
+
   it("normalizes local OpenAI-compatible roots to the versioned API path", async () => {
     const calls: string[] = [];
     const fetchFn: typeof fetch = async (url) => {
@@ -314,5 +355,29 @@ describe("discoverProviderModels", () => {
     );
 
     expect(calls).toEqual(["http://127.0.0.1:1234/v1/models"]);
+  });
+});
+
+// 端点路径重复自愈（2026-10-08）：Base URL 粘成 /models 结尾时列表请求不得拼成 /models/models。
+describe("discoverProviderModels baseUrl self-heal", () => {
+  it("requests /models once when the saved baseUrl already ends with /models", async () => {
+    const seen: string[] = [];
+    const fetchFn = (async (url: string | URL | Request) => {
+      seen.push(String(url));
+      return Response.json({ data: [{ id: "deepseek-v4-flash" }] });
+    }) as typeof fetch;
+
+    const models = await discoverProviderModels(
+      openaiCompatibleDef,
+      {
+        ...config,
+        inputValues: { apiKey: "secret", baseUrl: "https://api.deepseek.com/v1/models" },
+      },
+      "text",
+      fetchFn,
+    );
+
+    expect(seen).toEqual(["https://api.deepseek.com/v1/models"]);
+    expect(models.map((model) => model.modelName)).toContain("deepseek-v4-flash");
   });
 });

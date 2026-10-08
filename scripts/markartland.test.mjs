@@ -295,8 +295,40 @@ test("regression: Corepack pnpm 保留启动构建参数（2026-09-12）", () =>
 });
 
 // 回归来源：docs/fixlog/2026-09-12-启动失败修复.md
-test("regression: 启动构建先编译 Web 的 workspace 依赖（2026-09-12）", () => {
-  assert.deepEqual(runtimeWebBuildArgs(), ["--filter", "@markartland/web...", "build"]);
+test("regression: 启动器准备依赖后 Web 构建参数只覆盖 Web（2026-09-12）", () => {
+  assert.deepEqual(runtimeWebBuildArgs(), ["--filter", "@markartland/web", "build"]);
+});
+
+// 回归来源：docs/fixlog/2026-10-07-web-startup-build-cache.md。
+test("regression: 启动重建先缓存 workspace 依赖再独立构建 Web（2026-10-07）", async (t) => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-cached-startup-"));
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }));
+  const calls = [];
+  ensureRuntimeWebBuild({ rootDir, runBuild: (args) => calls.push(args) });
+  assert.deepEqual(calls, [
+    ["exec", "turbo", "run", "build", "--filter=@markartland/web...", "--filter=!@markartland/web"],
+    ["--filter", "@markartland/web", "build"],
+  ]);
+});
+
+test("启动依赖构建失败时不继续构建 Web", async (t) => {
+  const rootDir = await mkdtemp(join(tmpdir(), "markartland-failed-startup-build-"));
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }));
+  const calls = [];
+  assert.throws(
+    () =>
+      ensureRuntimeWebBuild({
+        rootDir,
+        runBuild: (args) => {
+          calls.push(args);
+          throw new Error("dependency build failed");
+        },
+      }),
+    /dependency build failed/,
+  );
+  assert.deepEqual(calls, [
+    ["exec", "turbo", "run", "build", "--filter=@markartland/web...", "--filter=!@markartland/web"],
+  ]);
 });
 
 // 回归来源：docs/fixlog/2026-09-12-启动失败修复.md
@@ -582,6 +614,18 @@ test("regression: 浏览器壳缺少生产构建时先构建再申请运行实�
       ensureRuntimeWebBuild({
         rootDir,
         runBuild: (args) => {
+          if (args[0] === "exec") {
+            assert.deepEqual(args, [
+              "exec",
+              "turbo",
+              "run",
+              "build",
+              "--filter=@markartland/web...",
+              "--filter=!@markartland/web",
+            ]);
+            calls.push("dependencies");
+            return;
+          }
           assert.deepEqual(args, runtimeWebBuildArgs());
           calls.push("build");
         },
@@ -605,7 +649,7 @@ test("regression: 浏览器壳缺少生产构建时先构建再申请运行实�
     log: () => {},
   });
   assert.equal(runtime.origin, "http://localhost:4520");
-  assert.deepEqual(calls, ["layout", "probe", "build", "acquire", "start"]);
+  assert.deepEqual(calls, ["layout", "probe", "dependencies", "build", "acquire", "start"]);
 
   await assert.rejects(
     launchRuntime({

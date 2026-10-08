@@ -1,5 +1,5 @@
 /**
- * 内置 studio ComfyUI 工作流的幂等注册：ComfyUI 连接首次启用时，把随仓库提交的 studio 工作流
+ * 内置 studio ComfyUI 工作流的幂等注册：启动或保存已启用连接时，把随仓库提交的 studio 工作流
  * JSON 登记进 `comfy_api_files`，让创作页的本地派发不必先手工导入。
  *
  * 数据通道：`packages/providers/comfy-workflows/*.json`（外部不可变契约，只读）→ 本模块 →
@@ -7,13 +7,13 @@
  * `/api/comfy-files` 相同的后台适配（`adaptComfyWorkflow`，失败只把该行标 failed）。
  * 不变量：行 id 必须等于 `COMFYUI_LOCAL_WORKFLOW_IDS` 钉住的值（`creationGenerationRegistry.test.ts`
  * 锁定 id = 文件哈希）；文件缺失或哈希对不上时跳过并记录原因，绝不写出一个对不上的 id。
- * 边界：只登记 studio 系列；不写 `model_bindings` 默认绑定，不改 workflow JSON 内容，不抛错——启用
- * ComfyUI 连接的主流程不能因为注册失败而失败。
+ * 边界：只登记 studio 系列；不写 `model_bindings` 默认绑定，不改 workflow JSON 内容。
+ * 启动及保存入口隔离登记异常，ComfyUI 连接的主流程不能因为注册失败而失败。
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { MarkArtLandDb } from "@markartland/db";
+import { type MarkArtLandDb, and, eq, providerConfigs } from "@markartland/db";
 import { COMFYUI_LOCAL_WORKFLOW_FILES, COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
 import { adaptComfyWorkflow } from "./comfyAdapt";
 import {
@@ -33,6 +33,25 @@ export interface BuiltinStudioWorkflowResult {
 }
 
 const WORKFLOW_DIR_SEGMENTS = ["packages", "providers", "comfy-workflows"] as const;
+
+/**
+ * 启动时补齐已启用连接需要的当前工作流；升级后的旧连接不必重新拨启用开关。
+ * 工作流为进程共享资源，只判断是否存在已启用的内置 ComfyUI，不读取任何凭证。
+ * 登记失败只留下固定分类日志，目录仍按实际存在性判定，不阻断宿主或连接保存。
+ */
+export function restoreEnabledBuiltinStudioWorkflows(db: MarkArtLandDb): void {
+  const enabled = db
+    .select({ id: providerConfigs.id })
+    .from(providerConfigs)
+    .where(and(eq(providerConfigs.providerId, "comfyui"), eq(providerConfigs.enabled, true)))
+    .get();
+  if (!enabled) return;
+  try {
+    ensureBuiltinStudioWorkflows(db);
+  } catch {
+    console.error("[comfy-studio-workflows] registration_failed");
+  }
+}
 
 /**
  * 工作流目录的候选位置：优先按进程工作目录向上找 monorepo 根（next dev / start 与打包启动器都从

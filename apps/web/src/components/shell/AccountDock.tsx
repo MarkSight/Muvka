@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 账户入口：侧栏底部那个下拉里的全部内容——用户信息、预览模式、语言、主题快捷项、设置与登出——
+ * 账户入口：侧栏底部那个下拉里的全部内容——用户信息、预览模式、设置与登出——
  * 以及全局唯一持有 `SettingsModal` 的地方。
  *
  * 数据来源：共享身份查询 `useCurrentUser()`；登出后由 `clearCurrentUserCache` 与 `queryClient.clear()`
@@ -10,39 +10,23 @@
  * 导航归属：项目列表页与项目工作区都不自己渲染设置弹窗，只挂 `<AccountDock />`，设置入口因此只有
  * 这一个；被 `apps/web/src/app/projectHomeSettings.test.ts` 按源码文本扫描，必须保留那条
  * `SettingsModal` 的 import、`setSettingsOpen(true)` 与 `<SettingsModal` 的字面写法。
- * 菜单行为：Esc 关闭并把焦点还给触发器，点击面板外关闭；`role="menu"` 只包设置与登出两项，语言与主题快捷项
- * （2026-10-06 用户裁决恢复，与 Settings → 通用共用同一 setter）在菜单之外、面板之内。窄侧栏下名称有最小宽度。
+ * 菜单行为：Esc 关闭并把焦点还给触发器，点击面板外关闭；`role="menu"` 只包设置与登出两项。
+ * 语言与主题统一在设置通用中调整，账户面板不重复提供控件。窄侧栏下名称有最小宽度。
  */
 
 import { AdminPreview } from "@/components/AdminPreview";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { clearCurrentUserCache, useCurrentUser } from "@/lib/client/currentUser";
-import { LOCALES } from "@/lib/i18n/dictionaries";
-import type { Locale } from "@/lib/i18n/dictionaries";
 import { useI18n } from "@/lib/i18n/provider";
-import { useTheme } from "@/lib/theme/provider";
-import type { ThemeMode } from "@/lib/theme/themes";
 import { useQueryClient } from "@tanstack/react-query";
-import { LogOut, Monitor, Moon, Settings, Sun } from "lucide-react";
+import { LogOut, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-
-/** 下拉里的主题快捷项：与设置页 `GeneralSection` 同一组取值，写入走同一个 `useTheme().setMode`。 */
-const THEME_QUICK_OPTIONS: {
-  mode: ThemeMode;
-  icon: typeof Sun;
-  labelKey: "themeSystem" | "themeDark" | "themeLight";
-}[] = [
-  { mode: "system", icon: Monitor, labelKey: "themeSystem" },
-  { mode: "dark", icon: Moon, labelKey: "themeDark" },
-  { mode: "light", icon: Sun, labelKey: "themeLight" },
-];
 
 export function AccountDock({ projectId }: { projectId?: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { t, locale, setLocale } = useI18n();
-  const { mode, setMode } = useTheme();
+  const { t } = useI18n();
   const { data: userData, isLoading, isError } = useCurrentUser();
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -165,49 +149,6 @@ export function AccountDock({ projectId }: { projectId?: string }) {
             </div>
 
             <AdminPreview />
-
-            {/* 2026-10-06 用户裁决：语言与主题快捷项回到账号下拉（此前 2026-09-26 曾决定只放 Settings）。
-                Settings → 通用保留同一组控件，两处共用 `setLocale` / `setMode`，不新增状态源。
-                放在 `role="menu"` 之外：menu 只能拥有 menuitem 子节点。 */}
-            <div className="space-y-2 border-b border-line px-3 py-2">
-              <div
-                role="radiogroup"
-                aria-label={t.theme}
-                className="flex items-center gap-0.5 rounded-full bg-chip p-0.5"
-              >
-                {THEME_QUICK_OPTIONS.map(({ mode: optionMode, icon: Icon, labelKey }) => (
-                  <button
-                    key={optionMode}
-                    type="button"
-                    // biome-ignore lint/a11y/useSemanticElements: icon pills in an ARIA radiogroup; native radio inputs cannot render this way.
-                    role="radio"
-                    aria-checked={mode === optionMode}
-                    aria-label={t[labelKey]}
-                    title={t[labelKey]}
-                    className={`flex flex-1 items-center justify-center rounded-full px-2 py-1 ${
-                      mode === optionMode
-                        ? "bg-raised text-fg-heading"
-                        : "text-fg-muted hover:text-fg"
-                    }`}
-                    onClick={() => setMode(optionMode)}
-                  >
-                    <Icon size={14} aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
-              <select
-                className="input w-full py-1 text-12"
-                value={locale}
-                onChange={(e) => setLocale(e.target.value as Locale)}
-                aria-label={t.language}
-              >
-                {LOCALES.map((l) => (
-                  <option key={l.value} value={l.value}>
-                    {l.label}
-                  </option>
-                ))}
-              </select>
-            </div>
 
             <div role="menu" aria-label={t.accountMenu}>
               <button

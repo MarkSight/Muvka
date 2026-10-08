@@ -15,6 +15,7 @@ import { serverContext } from "@/lib/server/context";
 import {
   CREATION_GENERATION_PROFILE_REGISTRY,
   conformLegacyCreationOutput,
+  deriveOpenAiImageCreationProfiles,
   resolveCreationAvailability,
 } from "@/lib/server/creationGenerationRegistry";
 import { scheduleThreadTitleGeneration } from "@/lib/server/creationThreadTitle";
@@ -211,7 +212,11 @@ export async function POST(req: Request) {
     clientRequestId: clientRequestId ?? `derive:${source.outputId}:${operation}:${Date.now()}`,
     // profile 修正之前冻结的历史配方仍要可派生。
     recipe: conformLegacyCreationOutput(derivedRecipe),
-    capabilityProfiles: CREATION_GENERATION_PROFILE_REGISTRY,
+    // 与提交路由同一份候选集：静态注册表 + 按用户派生的 openai_image 图片档。
+    capabilityProfiles: [
+      ...CREATION_GENERATION_PROFILE_REGISTRY,
+      ...deriveOpenAiImageCreationProfiles(db, userId),
+    ],
     availability: resolveCreationAvailability(db, userId),
     lineage: {
       parentRequestId: source.requestId,
