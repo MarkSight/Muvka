@@ -753,12 +753,15 @@ test("regression: 不参与构建的仓库目录不计入构建输入（2026-10-
   // docs/ 是纯 Markdown，release/ 是打包产物，.workbuddy-ai/ 是助手的工作区数据，
   // .tmp/ 是依赖修复与审计脚本的暂存目录：都不参与 Web 构建，
   // 比构建时间新也不能让这份构建被判成过期。
+  // .next-verify 是运行实例存活时的隔离构建产物（docs/designs/2026-10-09-build-avoid-serving-instance.md），
+  // 它的 mtime 比构建新是常态，同样不算源码变化。
   const unrelated = [
     join(rootDir, "docs", "fixlog", "2026-10-07-probe.md"),
     join(rootDir, "release", "MarkArtLand-Trial-Windows-x64", "manifest.json"),
     join(rootDir, ".workbuddy-ai", "memory", "2026-10-07.md"),
     join(rootDir, ".tmp", "2026-10-07-audit-gate.log"),
     join(rootDir, ".tmp-visual-check", "markartland.sqlite-wal"),
+    join(rootDir, "apps", "web", ".next-verify", "static", "chunks", "latest.js"),
   ];
   for (const file of unrelated) {
     await mkdir(dirname(file), { recursive: true });

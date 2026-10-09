@@ -233,6 +233,20 @@ export async function findReusableRuntime(
   }
 }
 
+/**
+ * 只读的「有实例正在服务吗」判定，给构建路径做避让用；见
+ * docs/designs/2026-10-09-build-avoid-serving-instance.md。
+ *
+ * 比 {@link findReusableRuntime} 宽松：不探健康接口、不校验 token、死锁不清理、身份不明不抛错。
+ * 构建避让宁可错判（多写一个隔离目录，无副作用）不可漏判（覆盖服务中的 `.next`）。
+ * 返回锁对象；无锁、锁损坏或锁内 pid 已死返回 `null`。
+ */
+export function findServingRuntimeLock(layout) {
+  const locked = readLock(layout);
+  if (!locked) return null;
+  return processExists(locked.pid) ? locked : null;
+}
+
 /** 试占一下端口就能判断是否空闲：绑定成功立即关闭，不碰别人的监听。 */
 async function isPortAvailable(port) {
   return new Promise((resolveAvailable) => {

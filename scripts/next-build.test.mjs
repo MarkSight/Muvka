@@ -18,10 +18,29 @@ const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const buildCommand = JSON.parse(readFileSync(join(repositoryRoot, "apps/web/package.json"), "utf8"))
   .scripts.build;
 
-function buildFixture(t, { warm = false, fail = false, distDir = ".next" } = {}) {
+function buildFixture(
+  t,
+  { warm = false, fail = false, distDir = ".next", serving = false, servingElsewhere = false } = {},
+) {
   const webRoot = mkdtempSync(join(tmpdir(), "markartland-next-cache-"));
   t.after(() => rmSync(webRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  // 数据根也隔离：否则开发机真有运行实例时，避让判定会让默认用例意外改道，用例结果随环境波动。
+  const dataRoot = mkdtempSync(join(tmpdir(), "markartland-next-data-"));
+  t.after(() =>
+    rmSync(dataRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }),
+  );
   const buildDir = join(webRoot, distDir);
+  const verifyDir = join(webRoot, ".next-verify");
+  // servingElsewhere：锁存活，但它服务的 web 目录不是本次构建的目录——不得改道。
+  if (serving || servingElsewhere) {
+    writeFileSync(
+      join(dataRoot, "runtime-host.json"),
+      JSON.stringify({ product: "markartland", pid: process.pid, port: 4520, token: "t" }),
+    );
+  }
+  const runtimeWebDir = servingElsewhere
+    ? join(mkdtempSync(join(tmpdir(), "markartland-next-elsewhere-")), "web")
+    : webRoot;
   const nextDir = join(webRoot, "node_modules", "next");
   const binDir = join(webRoot, "node_modules", ".bin");
   mkdirSync(join(nextDir, "dist", "bin"), { recursive: true });
@@ -63,6 +82,8 @@ function buildFixture(t, { warm = false, fail = false, distDir = ".next" } = {})
   if (process.platform !== "win32") chmodSync(shim, 0o755);
   return {
     buildDir,
+    verifyDir,
+    webRoot,
     run() {
       let result;
       for (const part of buildCommand.split(" && ")) {
@@ -79,6 +100,8 @@ function buildFixture(t, { warm = false, fail = false, distDir = ".next" } = {})
               ...process.env,
               PATH: `${binDir}${process.platform === "win32" ? ";" : ":"}${process.env.PATH}`,
               MARKARTLAND_NEXT_DIST_DIR: distDir,
+              MARKARTLAND_DATA_DIR: dataRoot,
+              MARKARTLAND_RUNTIME_WEB_DIR: runtimeWebDir,
             },
           },
         );
@@ -139,4 +162,26 @@ test("隔离输出目录的缓存与元数据均归该目录", (t) => {
     JSON.parse(readFileSync(join(fixture.buildDir, "markartland-build.json"), "utf8")).version,
     1,
   );
+});
+
+// 复盘：docs/fixlog/2026-10-09-build-overwrites-serving-next.md——锁内存活的服务实例正把
+// `.next` 当工作目录，包装器必须把本次构建改道 `.next-verify`，且不碰 `.next` 的任何文件。
+test("regression: 运行实例存活时构建改道 .next-verify 不覆盖服务的 .next（2026-10-09）", (t) => {
+  const fixture = buildFixture(t, { serving: true });
+  const result = fixture.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(fixture.verifyDir, "BUILD_ID"), "utf8"), "new-build");
+  assert.equal(
+    JSON.parse(readFileSync(join(fixture.verifyDir, "markartland-build.json"), "utf8")).version,
+    1,
+  );
+  assert.equal(existsSync(join(fixture.webRoot, ".next")), false);
+});
+
+test("运行实例的锁属于别的 web 目录时不改道", (t) => {
+  const fixture = buildFixture(t, { servingElsewhere: true });
+  const result = fixture.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(fixture.buildDir, "BUILD_ID"), "utf8"), "new-build");
+  assert.equal(existsSync(join(fixture.verifyDir)), false);
 });

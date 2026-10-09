@@ -23,6 +23,7 @@ import {
   buildObfuscatedBoot,
   publishStage,
   requiredPortablePaths,
+  resolvePortableWebDistDir,
 } from "./package-portable.mjs";
 import { resolveRuntimeLayout } from "./runtime-host.mjs";
 
@@ -403,4 +404,24 @@ test("portable boot carries compressed code without readable policy source", () 
   const boot = buildObfuscatedBoot("export const secretName = 'TRIAL_EXPIRED';");
   assert.match(boot, /gunzipSync/);
   assert.doesNotMatch(boot, /TRIAL_EXPIRED|secretName|2026-09-30/);
+});
+
+// 复盘：docs/fixlog/2026-10-09-build-overwrites-serving-next.md——打包也是会写 apps/web/.next
+// 的路径，必须与 next-build 用同一个「运行实例存活则改道 .next-verify」的决策。
+test("portable web dist dir redirects to .next-verify only while a serving lock is alive", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "mal-portable-dist-"));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10 }));
+  const emptyDataRoot = join(root, "data-empty");
+  mkdirSync(emptyDataRoot, { recursive: true });
+  assert.equal(resolvePortableWebDistDir({ MARKARTLAND_DATA_DIR: emptyDataRoot }).distDir, ".next");
+
+  const servingDataRoot = join(root, "data-serving");
+  mkdirSync(servingDataRoot, { recursive: true });
+  writeFileSync(
+    join(servingDataRoot, "runtime-host.json"),
+    JSON.stringify({ product: "markartland", pid: process.pid, port: 4520, token: "t" }),
+  );
+  const resolved = resolvePortableWebDistDir({ MARKARTLAND_DATA_DIR: servingDataRoot });
+  assert.equal(resolved.distDir, ".next-verify");
+  assert.equal(resolved.servingLock.pid, process.pid);
 });

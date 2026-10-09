@@ -21,6 +21,7 @@ import {
   acquireRuntimeInstance,
   decideNavigation,
   findReusableRuntime,
+  findServingRuntimeLock,
   releaseRuntimeReservation,
   resolveRuntimeLayout,
   startRuntime,
@@ -253,6 +254,38 @@ test("spawn ENOENT is reported and releases the reserved runtime lock", async ()
     /ENOENT/,
   );
   assert.equal(existsSync(layout.lockPath), false);
+});
+
+// 回归来源：docs/fixlog/2026-10-09-build-overwrites-serving-next.md——构建路径需要只读的
+// 「有实例在服务吗」判定；比 findReusableRuntime 宽松：不探身份、不清理死锁、不抛错。
+test("serving lock check returns the lock only while its pid is alive", () => {
+  const root = mkdtempSync(join(tmpdir(), "runtime-serving-"));
+  const dataRoot = join(root, "data");
+  mkdirSync(dataRoot);
+  const layout = resolveRuntimeLayout({ root, env: { MARKARTLAND_DATA_DIR: dataRoot } });
+  assert.equal(findServingRuntimeLock(layout), null);
+  writeFileSync(
+    layout.lockPath,
+    JSON.stringify({ product: "markartland", pid: process.pid, port: 4520, token: "trusted" }),
+  );
+  assert.deepEqual(findServingRuntimeLock(layout), {
+    product: "markartland",
+    pid: process.pid,
+    port: 4520,
+    token: "trusted",
+  });
+  writeFileSync(
+    layout.lockPath,
+    JSON.stringify({ product: "markartland", pid: 3999999, port: 4520, token: "trusted" }),
+  );
+  assert.equal(findServingRuntimeLock(layout), null);
+  writeFileSync(
+    layout.lockPath,
+    JSON.stringify({ product: "other", pid: process.pid, port: 4520, token: "trusted" }),
+  );
+  assert.equal(findServingRuntimeLock(layout), null);
+  writeFileSync(layout.lockPath, "corrupted");
+  assert.equal(findServingRuntimeLock(layout), null);
 });
 
 // 2026-09-24：二次打开是幂等的，以下用例共用这套布局。

@@ -8,6 +8,9 @@
  * → 启动器判断这份构建能否复用（`scripts/markartland.mjs` 的 `hasCurrentRuntimeWebBuild`）。
  * 边界：只在构建成功且 `.next/BUILD_ID` 出现后写元数据；任何一步失败都以非零退出码结束，
  * 让上层看到失败。旧成功标记先失效，编译缓存由 Next 复用；旧输出由 Next 自带清理处理。
+ * 避让：运行实例锁存活时本目录的 `.next` 正被 `next start` 服务，输出改道 `.next-verify`
+ * 且不碰 `.next` 内任何文件（含旧标记），判定与提示见 `web-dist-dir.mjs`
+ * （docs/designs/2026-10-09-build-avoid-serving-instance.md）。
  * 平台差异：已分别考虑 Windows / macOS，均用当前 Node 直接执行 Next CLI，不经过 shell。
  * 不变量：Git 状态必须在 Next 启动前采集——Windows 上 shell 构建返回后再起 Git 子进程曾不可靠，
  * 结果写成没有 HEAD 的构建元数据（见 docs/fixlog/2026-09-13-后台构建产物陈旧导致provider不可见.md）。
@@ -20,16 +23,23 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { captureRepositoryBuildState } from "./build-metadata.mjs";
+import { SERVING_INSTANCE_DIST_DIR, resolveWebBuildDistDir } from "./web-dist-dir.mjs";
 
 /** 等 `.next/BUILD_ID` 落盘的上限，单位 ms。 */
 const BUILD_ID_TIMEOUT_MS = 120_000;
 /** 构建元数据的文件名（写在 `.next/` 下）；`version: 1` 是它的格式版本。 */
 const BUILD_METADATA_FILENAME = "markartland-build.json";
 const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const BUILD_DIRECTORY = resolve(
-  process.cwd(),
-  process.env.MARKARTLAND_NEXT_DIST_DIR?.trim() || ".next",
-);
+const { distDir: resolvedDistDir, servingLock } = resolveWebBuildDistDir({
+  cwd: process.cwd(),
+});
+if (servingLock) {
+  console.warn(
+    `A MarkArtLand runtime instance (pid ${servingLock.pid}) is serving this web build; ` +
+      `output redirected to ${SERVING_INSTANCE_DIST_DIR} to keep the running instance intact.`,
+  );
+}
+const BUILD_DIRECTORY = resolve(process.cwd(), resolvedDistDir);
 const requireFromWeb = createRequire(join(process.cwd(), "package.json"));
 const nextCli = requireFromWeb.resolve("next/dist/bin/next");
 // 不清 cache：Next 默认会清旧输出并保留编译缓存。提前废弃成功标记，防止配置阶段失败后
@@ -44,6 +54,8 @@ const BUILD_GIT_STATE = captureRepositoryBuildState({ repositoryRoot: REPOSITORY
 const result = spawnSync(process.execPath, [nextCli, "build"], {
   env: {
     ...process.env,
+    // dist 目录以避让判定为准显式下传，保证 next.config.ts 的 distDir 与标记写入目录一致。
+    MARKARTLAND_NEXT_DIST_DIR: resolvedDistDir,
     // 构建期指向临时 data root，避免构建过程碰真实用户数据（data root 的判定仍在
     // packages/db/src/dataRoot.ts）。
     MARKARTLAND_DATA_DIR:

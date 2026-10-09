@@ -40,6 +40,7 @@ import {
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import { resolveWebBuildDistDir } from "./web-dist-dir.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** 发布目录名，同时就是压缩包解压后的文件夹名。 */
@@ -50,6 +51,16 @@ const FINAL_DIR = join(RELEASE_ROOT, RELEASE_NAME);
 const WORKSPACE_PACKAGES = ["shared", "db", "agent", "skills", "providers", "tasks"];
 /** 编译期注入的版本标记，决定 `shouldEnforceTrial` 是否启用试用限制。 */
 const TRIAL_BUILD_ENV = "trial";
+
+/**
+ * 打包构建的 Web 输出目录决策；与 `next-build.mjs` 共用同一个避让判定。
+ *
+ * 运行实例存活时打包改用 `.next-verify`，仓库 `.next`（正被服务）构建、拷贝、清理全程不碰；
+ * 无实例时返回 `.next`，行为与没有避让机制时完全一致。`env` 供测试注入。
+ */
+export function resolvePortableWebDistDir(env = process.env) {
+  return resolveWebBuildDistDir({ cwd: join(ROOT, "apps", "web"), env });
+}
 
 /**
  * 同步跑一条命令，stdio 直通；非 0 退出即抛错。
@@ -603,8 +614,9 @@ export function publishStage(
  *      换成最小的 `next.config.mjs`（部署树的配置必须自带，不能再 import 仓库脚本）；
  *   3. 替换 workspace 包、装 SQLite 原生模块、精简依赖树、清 `.next/cache` 与 sourcemap；
  *   4. 写运行时文件、启动器、说明，整体校验后写 manifest，最后改名发布。
- * 结束后删掉仓库 `apps/web/.next`（这次构建只为打包，留着会与后续开发构建互相污染）；
- * 失败时清理 staging 与 `.next` 后原样抛出。只允许 Windows x64，其他平台直接拒绝。
+ * 结束后删掉本次构建用的仓库输出目录（这次构建只为打包，留着会与后续开发构建互相污染；
+ * 运行实例存活时本次构建在 `.next-verify`，服务的 `.next` 不动）；失败时清理 staging 与
+ * 同一输出目录后原样抛出。只允许 Windows x64，其他平台直接拒绝。
  */
 export function packagePortable() {
   if (process.platform !== "win32" || process.arch !== "x64") {
@@ -616,13 +628,18 @@ export function packagePortable() {
   removeTree(RELEASE_ROOT, stageRoot);
   mkdirSync(join(stageRoot, "app", "apps"), { recursive: true });
   const webRoot = join(stageRoot, "app", "apps", "web");
+  // 运行实例存活时构建改道 .next-verify，仓库 .next（正被服务）构建、拷贝、清理全程不碰；
+  // 决策在 try 外取，失败清理路径也要用同一个目录。
+  const { distDir: webDistDir } = resolvePortableWebDistDir();
   try {
     // 只有 web 构建注入 trial 标记；包不在时试用限制就不生效（shouldEnforceTrial）。
     const buildEnv = { ...process.env, NEXT_PUBLIC_MARKARTLAND_EDITION: TRIAL_BUILD_ENV };
     pnpm(["--filter", "./packages/*", "build"]);
-    pnpm(["--filter", "@markartland/web", "build"], { env: buildEnv });
+    pnpm(["--filter", "@markartland/web", "build"], {
+      env: { ...buildEnv, MARKARTLAND_NEXT_DIST_DIR: webDistDir },
+    });
     withPreservedInstallMetadata(() => deployPortableDependencies(webRoot));
-    copyDirectory(join(ROOT, "apps", "web", ".next"), join(webRoot, ".next"));
+    copyDirectory(join(ROOT, "apps", "web", webDistDir), join(webRoot, ".next"));
     copyDirectory(join(ROOT, "apps", "web", "public"), join(webRoot, "public"));
     removeTree(webRoot, join(webRoot, "src"));
     // 开发配置文件一律不进包；next 只留下面这个手写的最小配置。
@@ -654,11 +671,11 @@ export function packagePortable() {
     verifyPortableTree(stageRoot);
     writeManifest(stageRoot);
     publishStage(stageRoot);
-    // 打包用完就清仓库里的 .next，避免它与开发构建共用目录后互相覆盖清单。
-    removeTree(ROOT, join(ROOT, "apps", "web", ".next"));
+    // 打包用完就清掉本次构建用的目录，避免它（无实例时是 .next）与后续开发构建互相覆盖清单。
+    removeTree(ROOT, join(ROOT, "apps", "web", webDistDir));
   } catch (error) {
     removeTree(RELEASE_ROOT, stageRoot);
-    removeTree(ROOT, join(ROOT, "apps", "web", ".next"));
+    removeTree(ROOT, join(ROOT, "apps", "web", webDistDir));
     throw error;
   }
   const manifest = JSON.parse(readFileSync(join(FINAL_DIR, "manifest.json"), "utf8"));

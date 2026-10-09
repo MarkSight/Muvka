@@ -475,6 +475,9 @@ const BUILD_INPUT_IGNORED_DIRS = new Set([
   ".markgate",
   ".next",
   ".next-dev",
+  // 运行实例存活时 validate/打包的构建会改道写这里（docs/designs/2026-10-09-build-avoid-serving-instance.md），
+  // 它的 mtime 比构建标记新是常态，不算源码变化。
+  ".next-verify",
   ".pnpm-store",
   ".pptx-workspace",
   ".qoder",

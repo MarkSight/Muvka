@@ -11,7 +11,13 @@
         "NEXT_PUBLIC_MARKARTLAND_*"
       ],
       "passThroughEnv": ["MARKARTLAND_DATA_DIR"],
-      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
+      "outputs": [
+        "dist/**",
+        ".next/**",
+        ".next-verify/**",
+        "!.next/cache/**",
+        "!.next-verify/cache/**"
+      ]
     },
     "typecheck": {
       "dependsOn": ["^build"]
