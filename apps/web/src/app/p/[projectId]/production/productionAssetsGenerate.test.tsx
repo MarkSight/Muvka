@@ -145,7 +145,8 @@ describe("production asset panel image generation", () => {
           {
             code: "continuity_confirmation_required",
             targetId: "a1",
-            details: { episodeId: "e1" },
+            // 基础资产是项目级的，准入结果里 `episodeId` 为 null：没有分集记忆可写，但确认框与重提照旧。
+            details: { episodeId: null },
           },
         ],
       },
@@ -160,8 +161,8 @@ describe("production asset panel image generation", () => {
     await waitFor(() => expect(generatePosts()).toHaveLength(2));
     expect(generatePosts()[0]?.json.confirmed).toBe(false);
     expect(generatePosts()[1]?.json.confirmed).toBe(true);
-    // 确认记忆按失败项里的分集落一次，下次同批 finding 不再弹框。
-    expect(harness.posts.some((p) => p.path.endsWith("/episodes/e1/continuity/ack"))).toBe(true);
+    // 没有分集 id 就不写确认记忆（ack 端点按集，资产生成拿不到分集）。
+    expect(harness.posts.some((p) => p.path.endsWith("/continuity/ack"))).toBe(false);
   });
 
   it("keeps the warning and sends no second request when the confirmation is cancelled", async () => {
@@ -172,7 +173,7 @@ describe("production asset panel image generation", () => {
           {
             code: "continuity_confirmation_required",
             targetId: "a1",
-            details: { episodeId: "e1" },
+            details: { episodeId: null },
           },
         ],
       },

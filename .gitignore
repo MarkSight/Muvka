@@ -5,6 +5,7 @@ dist/
 .next/
 .next-dev/
 .next-verify/
+.next-preview/
 .turbo/
 out/
 coverage/

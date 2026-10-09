@@ -8,7 +8,8 @@
  * （`continuityAdmission` / `continuityAudit`），本模块只做客户端编排。
  * 不变量：
  *   1. 只在失败项里确实有 `continuity_confirmation_required` 且用户点了确认时才重提，且只重提一次。
- *   2. 分集 id 只取自失败项 `details.episodeId`，不从当前页面或项目猜。
+ *   2. 分集 id 只取自失败项 `details.episodeId`，不从当前页面或项目猜；资产生成是项目级的，
+ *      `details.episodeId` 为 null 时不写确认记忆，但确认框与重提照旧。
  * 同构：与 `app/p/[projectId]/production/continuityPanelActions.ts` 的
  * `retryContinuityConfirmationFailures` 同一口径（那是视频轨的旧版，按 `trackId` 重提）；
  * 两者都在改时同步。
@@ -69,8 +70,11 @@ export function continuityConfirmationEpisodeIds(
  * 本函数不读网络也不解析 HTTP。没有需要确认的失败项时原样返回首次结果；用户取消时不重提，
  * 调用方照常展示首次的失败文案。
  *
- * 确认动作先按分集落确认记忆（服务端实时重算指纹）再重提。写记忆失败只影响「下次是否重复弹窗」，
- * 不该挡住用户已经在进行的重提，所以由注入的 `acknowledge` 自己吞异常。
+ * 弹框的判定是「有没有 `continuity_confirmation_required` 失败项」，不是「有没有分集可写记忆」：
+ * 资产生成是项目级的，准入结果里 `details.episodeId` 为 null，这类确认没有分集记忆可写，但确认框与
+ * `confirmed: true` 重提照旧要走，否则生成会被一句错误文案卡死。确认记忆只对带 `episodeId` 的失败项
+ * 写（服务端实时重算指纹）。写记忆失败只影响「下次是否重复弹窗」，不该挡住用户已经在进行的重提，
+ * 所以由注入的 `acknowledge` 自己吞异常。
  *
  * 返回 `retried` 供调用方决定用哪一次的结果覆盖展示。
  */
@@ -81,9 +85,11 @@ export async function submitWithContinuityConfirmation(
   acknowledge: (episodeId: string) => void,
 ): Promise<{ failures: TaskSubmissionFailure[]; retried: boolean }> {
   const first = await submit(false);
-  const episodeIds = continuityConfirmationEpisodeIds(first);
-  if (episodeIds.length === 0) return { failures: first, retried: false };
+  const needsConfirmation = first.some(
+    (failure) => failure.code === "continuity_confirmation_required",
+  );
+  if (!needsConfirmation) return { failures: first, retried: false };
   if (!(await confirm(text))) return { failures: first, retried: false };
-  for (const episodeId of episodeIds) acknowledge(episodeId);
+  for (const episodeId of continuityConfirmationEpisodeIds(first)) acknowledge(episodeId);
   return { failures: await submit(true), retried: true };
 }

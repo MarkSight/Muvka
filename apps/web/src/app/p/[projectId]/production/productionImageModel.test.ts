@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   PRODUCTION_IMAGE_MODEL_STORAGE_PREFIX,
+  PRODUCTION_VIDEO_MODEL_STORAGE_PREFIX,
   readProductionImageModel,
+  readProductionVideoModel,
   saveProductionImageModel,
+  saveProductionVideoModel,
 } from "./productionImageModel";
 
 /** 行为等价 localStorage 的内存替身；`failing` 模拟配额满 / 隐私模式的写入抛错。 */
@@ -71,5 +74,37 @@ describe("资产清单图像模型选择存储", () => {
     const { storage } = fakeStorage({ failing: true });
 
     expect(() => saveProductionImageModel(storage, "project-1", "a::model-a")).not.toThrow();
+  });
+});
+
+describe("制作页视频模型选择存储", () => {
+  it("保存后再读得到同一个视频模型 ref，键带项目 id", () => {
+    const { storage, map } = fakeStorage();
+    saveProductionVideoModel(storage, "project-1", "provider::video-model");
+
+    expect(map.get(`${PRODUCTION_VIDEO_MODEL_STORAGE_PREFIX}project-1`)).toBe(
+      "provider::video-model",
+    );
+    expect(readProductionVideoModel(storage, "project-1")).toBe("provider::video-model");
+  });
+
+  it("图像与视频模型键互相隔离，不覆盖彼此", () => {
+    const { storage } = fakeStorage();
+    saveProductionImageModel(storage, "project-1", "provider::image-model");
+    saveProductionVideoModel(storage, "project-1", "provider::video-model");
+
+    expect(readProductionImageModel(storage, "project-1")).toBe("provider::image-model");
+    expect(readProductionVideoModel(storage, "project-1")).toBe("provider::video-model");
+  });
+
+  it("null、坏数据与 SSR 都按未选择处理，不抛错", () => {
+    const { storage, map } = fakeStorage();
+    saveProductionVideoModel(storage, "project-1", "provider::video-model");
+    saveProductionVideoModel(storage, "project-1", null);
+    map.set(`${PRODUCTION_VIDEO_MODEL_STORAGE_PREFIX}project-1`, "   ");
+
+    expect(map.has(`${PRODUCTION_VIDEO_MODEL_STORAGE_PREFIX}project-1`)).toBe(true);
+    expect(readProductionVideoModel(storage, "project-1")).toBeNull();
+    expect(readProductionVideoModel(undefined, "project-1")).toBeNull();
   });
 });

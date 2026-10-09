@@ -50,6 +50,21 @@ describe("video tracks panel batch controls", () => {
     expect(panel).toContain("onGenerateVideos={() => runVideos(selectedVideoIds)}");
   });
 
+  it("uses the page-level video model for every video generation request", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL("./production/page.tsx", import.meta.url)),
+      "utf8",
+    );
+    const panel = functionSlice(source, "function EpisodeTracksPanel");
+
+    expect(panel).toContain("videoModel: string | null;");
+    expect(panel).toContain("model: videoModel");
+    expect(panel).toContain("videoModel ?? track.model ??");
+    expect(source).toContain('data-testid="production-model-selector"');
+    expect(source).toContain('kind="video"');
+    expect(source).toContain("videoModel={videoModel}");
+  });
+
   it("surfaces track prompt batch failures and invalidates tasks", () => {
     const source = readFileSync(
       fileURLToPath(new URL("./production/page.tsx", import.meta.url)),

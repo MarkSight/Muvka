@@ -87,21 +87,26 @@ describe("episode assets panel operations", () => {
     expect(panel).toContain("invalidateTaskSubmissionQueries(queryClient, projectId");
   });
 
-  it("routes every image generation through the toolbar image model picker（2026-10-09 资产清单图片模型选择）", () => {
+  it("routes every image generation through the page-level model picker（2026-10-09 制作页跨页签模型选择）", () => {
     const panel = assetsPanelSource();
-    // 工具条选择器接线：复用 ModelPicker（owner 口径），选择经 productionImageModel 存取。
-    expect(panel).toContain("<ModelPicker");
-    expect(panel).toContain('kind="image"');
-    expect(panel).toContain('scope="owner"');
-    // 族折叠（2026-10-09 族选档 D-004）：工具条按「模型族」选择，族 ref 由服务端按参考数落档。
-    expect(panel).toContain("comfyImageFamily");
-    expect(panel).toContain("storedTextModelToPickerValue(imageModel)");
-    expect(panel).toContain("pickerValueToStoredTextModel(next)");
-    expect(panel).toContain("changeImageModel(null)");
+    // 选择器已上移到页面级；资产面板只消费 imageModel，不再自己持有选择器或恢复默认按钮。
+    expect(panel).not.toContain("<ModelPicker");
+    expect(panel).not.toContain("t.slot_image");
+    expect(panel).not.toContain("genBarRestoreDefault");
+    expect(panel).toContain("imageModel: string | null;");
     // 批量生成与单卡处理条都消费同一个显式 ref；没有选择时保持服务端默认（model: null）。
     expect(panel).toContain("model: imageModel");
     expect(panel).toContain("model={imageModel}");
     expect(source).toContain('from "./productionImageModel"');
+    // 页面级选择器复用 owner 口径的 ModelPicker，并对资产页启用 ComfyUI 图像模型族折叠。
+    expect(source).toContain('data-testid="production-model-selector"');
+    expect(source).toContain("<ModelPicker");
+    expect(source).toContain('kind="image"');
+    expect(source).toContain('scope="owner"');
+    expect(source).toContain("comfyImageFamily");
+    expect(source).toContain("storedTextModelToPickerValue(imageModel)");
+    expect(source).toContain("pickerValueToStoredTextModel(next)");
+    expect(source).toContain("imageModel={imageModel}");
   });
 
   it("renders the extract button inside the tab, disabled once assets exist", () => {
@@ -178,6 +183,20 @@ describe("episode assets panel operations", () => {
       'runPrompt("derived_asset", derived.id, Boolean(derived.prompt.trim()))',
     );
     expect(panel).not.toContain("(derivedByBase.get(asset.id) ?? []).map((derived)");
+  });
+
+  it("regression: derived rows keep an image generation entry, not just a prompt button（2026-10-09）", () => {
+    const panel = assetsPanelSource();
+    // 2026-10-09：衍生行原先只有「重新生成提示词」，由「分析衍生资产」创建的衍生资产因此永远停在
+    // 待处理 / 尚未生成，资产清单里无法继续。出图入口与它的活跃态、覆盖确认、分流口径一并钉住。
+    expect(panel).toContain("isDerivedAssetImageTaskActive(taskRows, derived.id)");
+    expect(panel).toContain("runGenerateDerivedImage(derived)");
+    expect(panel).toContain("derived.generatedImagePath ? t.regenerate : t.generateImage");
+    expect(panel).toContain("derivedAssetIds: [derived.id]");
+    expect(panel).toContain(
+      'promptMode: hasImage || !derived.prompt.trim() ? "regenerate" : "reuse"',
+    );
+    expect(panel).toContain("confirmRegenerate(hasImage");
   });
 
   it("regression: production asset lightbox crops full images in a ratio frame（2026-06-21）", () => {

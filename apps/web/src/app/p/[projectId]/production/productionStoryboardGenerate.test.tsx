@@ -114,12 +114,28 @@ const generatePosts = () => harness.posts.filter((p) => p.path.endsWith("/storyb
 
 describe("storyboard table image generation", () => {
   beforeEach(() => {
+    window.localStorage.clear();
     harness.posts = [];
     harness.generateResponses = [];
     harness.storyboards = Array.from({ length: 9 }, (_, i) => row(i));
     harness.tasks = [];
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    window.localStorage.clear();
+  });
+
+  it("submits the page-level image model with storyboard generation", async () => {
+    window.localStorage.setItem(
+      "mal.production.imageModel.v1:p1",
+      "provider::storyboard-image-model",
+    );
+    renderPage();
+    const buttons = await screen.findAllByRole("button", { name: "Generate image" });
+    fireEvent.click(buttons[0] as HTMLElement);
+    await waitFor(() => expect(generatePosts()).toHaveLength(1));
+    expect(generatePosts()[0]?.json.model).toBe("provider::storyboard-image-model");
+  });
 
   it("asks for confirmation after a 409 and resubmits with confirmed:true", async () => {
     harness.generateResponses = [{ error: "continuity_confirmation_required" }];

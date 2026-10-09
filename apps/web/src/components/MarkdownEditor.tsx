@@ -12,6 +12,8 @@
  * 响应式：单列容器，宽度与最小高度由调用方（`heightClass`）决定，无断点分支；无自有动画。
  * 不变量：被 `apps/web/src/app/resultVisualSystem.test.ts` 按源码文本扫描——必须保留
  * `className={`panel result-surface p-4` 这一串类名。
+ * 面板用 `shrink-0`：在 `h-full` 的纵向 flex 页容器里（如制作页），文档面板会因默认
+ * flex-shrink 被压缩到视口高、正文（含表格）从卡片底边框溢出；禁止收缩让卡片随内容长高。
  */
 import { GhostTextOverlay } from "@/components/GhostTextOverlay";
 import { InlineDiffSpan } from "@/components/InlineDiffSpan";
@@ -228,7 +230,7 @@ export function MarkdownEditor({
   // 生成中且不在编辑态时整块只读：显示实时流（还没出字就先显示保存内容），不给编辑入口。
   if (streaming?.active && !editing) {
     return (
-      <div className={`panel result-surface p-4 ${heightClass}`}>
+      <div className={`panel result-surface p-4 shrink-0 ${heightClass}`}>
         {headingText && (
           <div className="mb-3 border-b border-line pb-2">
             <h2 className="min-w-0 flex-1 truncate text-16 font-medium text-fg-heading">
@@ -246,7 +248,7 @@ export function MarkdownEditor({
     const displayContent = withoutDuplicateLeadingTitle(content, title);
 
     return (
-      <div className={`panel result-surface p-4 ${heightClass}`}>
+      <div className={`panel result-surface p-4 shrink-0 ${heightClass}`}>
         <div className="mb-3 flex items-center gap-3 border-b border-line pb-2">
           {headingText && (
             <h2 className="min-w-0 flex-1 truncate text-16 font-medium text-fg-heading">

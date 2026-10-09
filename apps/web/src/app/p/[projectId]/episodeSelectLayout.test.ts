@@ -57,6 +57,9 @@ describe("episode selectors", () => {
     const row = source.indexOf('data-testid="production-episode-row"');
     expect(row).toBeGreaterThan(toolbarEnd);
     expect(source.indexOf("<EpisodeSelect", row)).toBeGreaterThan(row);
-    expect(source.indexOf("<TrackModeSelector", row)).toBeGreaterThan(row);
+    const trackMode = source.indexOf("<TrackModeSelector", row);
+    const modelSelector = source.indexOf('data-testid="production-model-selector"', row);
+    expect(trackMode).toBeGreaterThan(row);
+    expect(modelSelector).toBeGreaterThan(trackMode);
   });
 });

@@ -33,7 +33,11 @@ import { AdaptiveMediaRail } from "@/components/AdaptiveMediaRail";
 import { MediaLightbox as SharedMediaLightbox } from "@/components/MediaLightbox";
 
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
-import { AssetDerivedRows, type DerivedAssetPreviewItem } from "@/components/AssetDerivedRows";
+import {
+  AssetDerivedRows,
+  type DerivedAssetPreviewItem,
+  type DerivedAssetRow,
+} from "@/components/AssetDerivedRows";
 import { AssetMentionText } from "@/components/AssetMentionText";
 import { BlockingEditor } from "@/components/BlockingEditor";
 import { type CameraPreset, CameraPresetControl } from "@/components/CameraPresetControl";
@@ -148,7 +152,13 @@ import {
   invalidateEpisodeTrackGeneration,
   retryContinuityConfirmationFailures,
 } from "./continuityPanelActions";
-import { readProductionImageModel, saveProductionImageModel } from "./productionImageModel";
+import {
+  readProductionImageModel,
+  readProductionVideoModel,
+  saveProductionImageModel,
+  saveProductionVideoModel,
+} from "./productionImageModel";
+import { productionModelKindForTab } from "./productionModelSelection";
 
 /** 提交失败是否是「连贯性准入要求确认」（`api()` 把响应体的 `error` code 原样抛成 message）。 */
 function isContinuityConfirmationRequired(error: unknown): boolean {
@@ -231,6 +241,14 @@ function isAssetImageTaskActive(tasks: TaskLike[], assetId: string): boolean {
   });
 }
 
+/** 该衍生资产是否有正在跑的图片生成任务（衍生资产与基础资产的图片任务是两个类型）。 */
+function isDerivedAssetImageTaskActive(tasks: TaskLike[], derivedAssetId: string): boolean {
+  return isEquivalentTaskActive(tasks, {
+    type: "derived_asset_generation",
+    relatedObject: { kind: "derived_asset", id: derivedAssetId },
+  });
+}
+
 /**
  * 制作阶段路由的入口：`useSearchParams` 需要 Suspense 边界，所以真正的页面体在 {@link ProductionPageBody}。
  *
@@ -256,6 +274,8 @@ function ProductionPageBody() {
   const searchParams = useSearchParams();
   const [episodeId, setEpisodeId] = useState<string | null>(null);
   const [active, setActive] = useState(searchParams?.get("tab") ?? "asset_list");
+  const [imageModel, setImageModel] = useState<string | null>(null);
+  const [videoModel, setVideoModel] = useState<string | null>(null);
 
   // 页签写回 URL：刷新和分享能回到同一个页签；用 replaceState 是为了不往历史里塞页签切换记录。
   useEffect(() => {
@@ -266,6 +286,21 @@ function ProductionPageBody() {
       window.history.replaceState(null, "", `?${params.toString()}`);
     }
   }, [active, searchParams]);
+
+  // 页头模型选择是 viewer 便利：挂载后按项目恢复 image / video 选择，写入失败只影响持久化。
+  useEffect(() => {
+    setImageModel(readProductionImageModel(window.localStorage, projectId));
+    setVideoModel(readProductionVideoModel(window.localStorage, projectId));
+  }, [projectId]);
+  const changeImageModel = (next: string | null) => {
+    setImageModel(next);
+    saveProductionImageModel(window.localStorage, projectId, next);
+  };
+  const changeVideoModel = (next: string | null) => {
+    setVideoModel(next);
+    saveProductionVideoModel(window.localStorage, projectId, next);
+  };
+
   const { confirm, dialog: revisionConfirmDialog } = useConfirm();
   const workflowAnchor = useWorkflowAnchor(projectId);
   // 告诉 Agent 面板当前在哪个阶段/页签/集，它据此决定可用的工具与上下文。
@@ -362,6 +397,7 @@ function ProductionPageBody() {
   }, [focusTarget]);
 
   const selected = rows.find((ep) => ep.id === episodeId);
+  const modelKind = productionModelKindForTab(active);
   const pendingStoryboardTodo = workflowTodo.data?.kinds.find(
     (item) => item.kind === "script_episode_storyboards_missing",
   );
@@ -480,12 +516,39 @@ function ProductionPageBody() {
             />
           )}
           {selected && (
-            <TrackModeSelector
-              projectId={projectId}
-              episodeId={selected.id}
-              hasPendingStoryboardTodo={(pendingStoryboardTodo?.count ?? 0) > 0}
-              pendingCount={pendingStoryboardTodo?.count ?? 0}
-            />
+            <>
+              <TrackModeSelector
+                projectId={projectId}
+                episodeId={selected.id}
+                hasPendingStoryboardTodo={(pendingStoryboardTodo?.count ?? 0) > 0}
+                pendingCount={pendingStoryboardTodo?.count ?? 0}
+              />
+              {modelKind && (
+                <div
+                  className="ml-auto w-full max-w-[28rem] sm:w-96"
+                  data-testid="production-model-selector"
+                >
+                  {modelKind === "video" ? (
+                    <ModelPicker
+                      kind="video"
+                      scope="owner"
+                      ariaLabel={t.slot_video}
+                      value={storedTextModelToPickerValue(videoModel)}
+                      onChange={(next) => changeVideoModel(pickerValueToStoredTextModel(next))}
+                    />
+                  ) : (
+                    <ModelPicker
+                      kind="image"
+                      scope="owner"
+                      comfyImageFamily
+                      ariaLabel={t.slot_image}
+                      value={storedTextModelToPickerValue(imageModel)}
+                      onChange={(next) => changeImageModel(pickerValueToStoredTextModel(next))}
+                    />
+                  )}
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
@@ -549,6 +612,7 @@ function ProductionPageBody() {
               projectId={projectId}
               episodeId={episodeId}
               episodeNumber={selected?.episode}
+              imageModel={imageModel}
               onFocusStoryboard={(storyboardId) =>
                 workflowAnchor.setAnchor({
                   stageId: "production",
@@ -561,12 +625,18 @@ function ProductionPageBody() {
             />
           )}
           {active === "asset_list" && (
-            <EpisodeAssetsPanel projectId={projectId} episodeId={episodeId} episode={selected} />
+            <EpisodeAssetsPanel
+              projectId={projectId}
+              episodeId={episodeId}
+              episode={selected}
+              imageModel={imageModel}
+            />
           )}
           {active === "video_tracks" && (
             <EpisodeTracksPanel
               projectId={projectId}
               episodeId={episodeId}
+              videoModel={videoModel}
               onGoToStoryboardTable={() => setActive("storyboard_table")}
             />
           )}
@@ -722,10 +792,13 @@ function EpisodeAssetsPanel({
   projectId,
   episodeId,
   episode,
+  imageModel,
 }: {
   projectId: string;
   episodeId: string;
   episode?: EpisodeSummary;
+  /** 页头选中的图像模型 ref；null = 服务端默认解析链。 */
+  imageModel: string | null;
 }) {
   const { t } = useI18n();
   // 带当前语言的包装：批量失败走统一诊断码映射；`.map(failureMessage)` 的下标参数不能当字典传。
@@ -739,17 +812,6 @@ function EpisodeAssetsPanel({
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirm();
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
-  // 面板级图像模型选择（D-001/D-002，docs/designs/2026-10-09-资产清单图片模型选择.md）：
-  // 初始 null 与 SSR 一致，挂载后从 localStorage 恢复；显式 ref 按请求传给 /assets/generate，
-  // 服务端解析链不变。变更即时落盘，切页签 / 刷新后保留。
-  const [imageModel, setImageModel] = useState<string | null>(null);
-  useEffect(() => {
-    setImageModel(readProductionImageModel(window.localStorage, projectId));
-  }, [projectId]);
-  const changeImageModel = (next: string | null) => {
-    setImageModel(next);
-    saveProductionImageModel(window.localStorage, projectId, next);
-  };
   const data = useQuery({
     queryKey: ["episode-assets", projectId, episodeId],
     queryFn: () =>
@@ -806,12 +868,14 @@ function EpisodeAssetsPanel({
     // 别让 api() 把它压成一个不点名的 code（与资产页同法）。
     mutationFn: async ({
       assetIds = [],
+      derivedAssetIds = [],
       promptMode,
       confirmed,
     }: {
       assetIds?: string[];
-      /** 基础资产批量一律 `regenerate`（覆盖式重生成）。 */
-      promptMode: "regenerate";
+      derivedAssetIds?: string[];
+      /** 基础资产批量一律 `regenerate`；衍生行按「无图复用现有提示词 / 已有图重写」分流。 */
+      promptMode: "reuse" | "regenerate";
       confirmed: boolean;
     }): Promise<TaskSubmissionResponse> => {
       const result = await requestJson<
@@ -821,10 +885,11 @@ function EpisodeAssetsPanel({
         method: "POST",
         // `promptMode` 的归属见 `docs/designs/2026-09-05-提示词生成与媒体生成原子化.md`（D-005、4.3 调用方表）：
         // 批量按钮不区分首次与覆盖，统一按 `regenerate` 走「授权提示词 → 派任务」的原子流程；
+        // 衍生行的分流口径见 `docs/designs/2026-10-09-衍生资产图片生成入口.md`（D-002）。
         // `model` 是工具条选中的显式图像模型 ref（null = 服务端默认解析链），见
         // `docs/designs/2026-10-09-资产清单图片模型选择.md`（D-003）。
         // `confirmed` 由连贯性确认弹框确认后置真，服务端据此补确认人与理由放行准入。
-        json: { assetIds, promptMode, model: imageModel, confirmed },
+        json: { assetIds, derivedAssetIds, promptMode, model: imageModel, confirmed },
       });
       if (result.ok) return result.data;
       const { failure } = result;
@@ -931,6 +996,46 @@ function EpisodeAssetsPanel({
     );
   };
 
+  /**
+   * 衍生资产行的出图入口：已有图时先确认覆盖，再走连贯性确认-重提编排。
+   *
+   * `promptMode` 沿用画布节点的分流口径（`InfiniteCanvas.tsx::generateOne`）：行里已有生成图 →
+   * `regenerate`（语义上就是「重新生成」，含重写提示词）；没有图 → `reuse`，直接用手上这份提示词出图，
+   * 不顺手改写用户看得见的内容（改写提示词另有行内的「重新生成提示词」按钮）。提示词为空时回退
+   * `regenerate`，让服务端先授权一条再派发，而不是派一个注定失败的空提示词任务。
+   */
+  const runGenerateDerivedImage = async (derived: DerivedAssetRow) => {
+    const hasImage = Boolean(derived.generatedImagePath);
+    if (
+      !(await confirmRegenerate(hasImage, () =>
+        confirm({ message: t.regenerateConfirm, confirmLabel: t.regenerate }),
+      ))
+    ) {
+      return;
+    }
+    await submitWithContinuityConfirmation(
+      async (confirmed) => {
+        try {
+          const response = await generate.mutateAsync({
+            derivedAssetIds: [derived.id],
+            promptMode: hasImage || !derived.prompt.trim() ? "regenerate" : "reuse",
+            confirmed,
+          });
+          return summarizeTaskSubmission(response).failures;
+        } catch {
+          // 非准入类失败（网络、未配模型）已由 mutation 的 onError 写进提示条，没有可确认的失败项。
+          return [];
+        }
+      },
+      confirm,
+      {
+        message: t.continuityConfirmBody,
+        confirmLabel: t.continuityConfirmGenerate,
+      },
+      (confirmedEpisodeId) => void acknowledgeEpisodeContinuity(projectId, confirmedEpisodeId),
+    );
+  };
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -991,28 +1096,6 @@ function EpisodeAssetsPanel({
             </button>
           </>
         )}
-        {/* 图像模型选择（D-001）：固定占工具条行末，批量与单卡生成（D-003）都按它传显式 ref。 */}
-        <div className="ml-auto flex max-w-full items-center gap-2">
-          <span className="shrink-0 text-12 text-fg-muted">{t.slot_image}</span>
-          <div className="w-96 max-w-full">
-            <ModelPicker
-              kind="image"
-              scope="owner"
-              comfyImageFamily
-              value={storedTextModelToPickerValue(imageModel)}
-              onChange={(next) => changeImageModel(pickerValueToStoredTextModel(next))}
-            />
-          </div>
-          <button
-            type="button"
-            className="btn-ghost shrink-0 text-12"
-            disabled={!imageModel}
-            title={t.genBarRestoreDefault}
-            onClick={() => changeImageModel(null)}
-          >
-            {t.genBarRestoreDefault}
-          </button>
-        </div>
       </div>
 
       {operationMessage && (
@@ -1152,38 +1235,54 @@ function EpisodeAssetsPanel({
                     ratio={assetRatio}
                     onSelectCandidate={(candidateId) => selectCandidate.mutate(candidateId)}
                     onOpenPreview={(item) => setPreview(fromDerivedPreviewItem(item))}
-                    renderActions={(derived) => (
-                      <>
-                        <button
-                          type="button"
-                          className="btn-ghost w-full justify-center bg-surface px-2 py-1 text-12"
-                          disabled={
-                            isObjectPromptTaskActive(taskRows, "derived_asset", derived.id) ||
-                            generatePrompt.isPending
-                          }
-                          onClick={() =>
-                            runPrompt("derived_asset", derived.id, Boolean(derived.prompt.trim()))
-                          }
-                        >
-                          {isObjectPromptTaskActive(taskRows, "derived_asset", derived.id) ||
-                          generatePrompt.isPending ? (
-                            <Loader2 size={12} className="animate-spin" />
-                          ) : null}
-                          {promptButtonLabel(t, Boolean(derived.prompt.trim()))}
-                        </button>
-                        {latestObjectPromptFailure(taskRows, {
-                          kind: "derived_asset",
-                          id: derived.id,
-                        }) && (
-                          <span className="block text-12 text-status-danger-fg">
-                            {latestObjectPromptFailure(taskRows, {
-                              kind: "derived_asset",
-                              id: derived.id,
-                            })}
-                          </span>
-                        )}
-                      </>
-                    )}
+                    renderActions={(derived) => {
+                      // 同一行的两个按钮各管一件事：出图（本行图片任务在跑时禁用）与改写提示词。
+                      const imageActive = isDerivedAssetImageTaskActive(taskRows, derived.id);
+                      const promptActive = isObjectPromptTaskActive(
+                        taskRows,
+                        "derived_asset",
+                        derived.id,
+                      );
+                      return (
+                        <div className="space-y-1">
+                          <button
+                            type="button"
+                            className="btn-ghost w-full justify-center bg-surface px-2 py-1 text-12"
+                            disabled={imageActive || generate.isPending}
+                            onClick={() => void runGenerateDerivedImage(derived)}
+                          >
+                            {imageActive || generate.isPending ? (
+                              <Loader2 size={12} className="animate-spin" />
+                            ) : null}
+                            {derived.generatedImagePath ? t.regenerate : t.generateImage}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost w-full justify-center bg-surface px-2 py-1 text-12"
+                            disabled={promptActive || generatePrompt.isPending}
+                            onClick={() =>
+                              runPrompt("derived_asset", derived.id, Boolean(derived.prompt.trim()))
+                            }
+                          >
+                            {promptActive || generatePrompt.isPending ? (
+                              <Loader2 size={12} className="animate-spin" />
+                            ) : null}
+                            {promptButtonLabel(t, Boolean(derived.prompt.trim()))}
+                          </button>
+                          {latestObjectPromptFailure(taskRows, {
+                            kind: "derived_asset",
+                            id: derived.id,
+                          }) && (
+                            <span className="block text-12 text-status-danger-fg">
+                              {latestObjectPromptFailure(taskRows, {
+                                kind: "derived_asset",
+                                id: derived.id,
+                              })}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    }}
                   />
                 </div>
               </div>
@@ -1278,12 +1377,15 @@ function EpisodeStoryboardTable({
   projectId,
   episodeId,
   episodeNumber,
+  imageModel,
   onFocusStoryboard,
 }: {
   projectId: string;
   episodeId: string;
   /** 人读的集号，用于 `storyboard:ep#N` 这个流 key 的兜底订阅。 */
   episodeNumber?: number;
+  /** 页头选中的图像模型 ref；null = 服务端默认解析链。 */
+  imageModel: string | null;
   onFocusStoryboard?: (storyboardId: string) => void;
 }) {
   const { t, locale } = useI18n();
@@ -1342,7 +1444,7 @@ function EpisodeStoryboardTable({
         method: "POST",
         // 与资产面板同一口径，见 `docs/designs/2026-09-05-提示词生成与媒体生成原子化.md`（D-005）：
         // 派发前先重写提示词，不区分首次与覆盖。
-        json: { storyboardIds, promptMode: "regenerate", confirmed },
+        json: { storyboardIds, promptMode: "regenerate", model: imageModel, confirmed },
       }),
     onSuccess: (response) => {
       const summary = summarizeTaskSubmission(response);
@@ -2086,10 +2188,13 @@ interface TrackReference {
 function EpisodeTracksPanel({
   projectId,
   episodeId,
+  videoModel,
   onGoToStoryboardTable,
 }: {
   projectId: string;
   episodeId: string;
+  /** 页头选中的视频模型 ref；null = 轨自己的 model / 服务端默认解析链。 */
+  videoModel: string | null;
   /** 缺已批准关键帧提示上的跳转：切到分镜表页签（采用 / 批准分镜图的地方）。 */
   onGoToStoryboardTable?: () => void;
 }) {
@@ -2133,13 +2238,17 @@ function EpisodeTracksPanel({
   // 声明式能力（负向提示、翻译、参考强度）与可用视频模型，供增强生成条使用。
   // `id` 只用于路由侧的 kind 校验，传一个稳定占位值即可。
   const capabilitiesQ = useQuery({
-    queryKey: ["generation-capabilities", projectId, "video_track"],
+    queryKey: ["generation-capabilities", projectId, "video_track", videoModel ?? "default"],
     queryFn: () =>
       api<
         GenerationCapabilities & {
           videoModels: GenerationBarModelOption[];
         }
-      >(`/api/projects/${projectId}/generation-capabilities?kind=video_track&id=episode`),
+      >(
+        `/api/projects/${projectId}/generation-capabilities?kind=video_track&id=episode${
+          videoModel ? `&modelRef=${encodeURIComponent(videoModel)}` : ""
+        }`,
+      ),
     staleTime: 60_000,
   });
   const [enhancedTrackId, setEnhancedTrackId] = useState<string | null>(null);
@@ -2183,7 +2292,7 @@ function EpisodeTracksPanel({
     mutationFn: ({ trackIds, confirmed }: { trackIds: string[]; confirmed: boolean }) =>
       api<TaskSubmissionResponse>(`/api/projects/${projectId}/tracks/generate`, {
         method: "POST",
-        json: { trackIds, confirmed },
+        json: { trackIds, model: videoModel, confirmed },
       }),
     onSuccess: async (response, request) => {
       const summary = summarizeTaskSubmission(response);
@@ -2628,7 +2737,9 @@ function EpisodeTracksPanel({
                     target={{ kind: "video_track", id: track.id }}
                     value={track.prompt}
                     models={capabilitiesQ.data?.videoModels ?? []}
-                    defaultModelRef={track.model ?? capabilitiesQ.data?.videoModels?.[0]?.ref ?? ""}
+                    defaultModelRef={
+                      videoModel ?? track.model ?? capabilitiesQ.data?.videoModels?.[0]?.ref ?? ""
+                    }
                     capabilities={capabilitiesQ.data ?? null}
                     commitPrompt={async (text) => {
                       await commitPrompt.mutateAsync({ trackId: track.id, text });

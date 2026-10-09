@@ -117,6 +117,7 @@ export function ModelPicker({
   compact = false,
   scope = "system",
   comfyImageFamily = false,
+  ariaLabel,
 }: {
   kind: ModelPickerKind;
   value: { providerId: string; modelName: string } | null;
@@ -129,6 +130,11 @@ export function ModelPicker({
    * 族 ref 消费链的入口（资产清单工具条）传入；画布 / 设置页保持逐工作流列表。
    */
   comfyImageFamily?: boolean;
+  /**
+   * 无可见标签的紧凑入口（制作页页头）使用；原生 select 仍需要稳定的可访问名称。
+   * 有可见标签的设置页 / 工具条可以不传。
+   */
+  ariaLabel?: string;
 }) {
   const { t } = useI18n();
   const [draftProviderId, setDraftProviderId] = useState<string | null>(null);
@@ -358,6 +364,7 @@ export function ModelPicker({
     <div className={compact ? "flex min-w-0 items-center gap-1" : "flex w-full gap-2"}>
       <select
         className={providerClassName}
+        aria-label={ariaLabel}
         value={selectedProviderId}
         onChange={(e) => {
           const providerId = e.target.value;
@@ -385,6 +392,7 @@ export function ModelPicker({
       </select>
       <select
         className={modelClassName}
+        aria-label={ariaLabel}
         value={selectedModelValue}
         onChange={(e) =>
           selectedProvider &&

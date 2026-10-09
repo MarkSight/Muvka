@@ -4,7 +4,8 @@
  * 为什么用纯函数 + 桩：编排本身不读网络、不碰 React，四个分支（无需确认 / 确认后重提 / 取消 /
  * 重提仍失败）用桩比挂载页面更直接，也才能把「只重提一次」「按分集写确认记忆」这两条不变量钉住。
  * 守护的契约：分集 id 只取自失败项 `details.episodeId`；只在确有 `continuity_confirmation_required`
- * 且用户确认时才重提，且只重提一次。
+ * 且用户确认时才重提，且只重提一次；失败项没有 `episodeId`（项目级资产生成的常态）也照常弹框重提，
+ * 只是不写确认记忆。
  * 回归来源：docs/fixlog/2026-10-09-资产生成入口连贯性确认接线.md（资产生成入口原先没有确认流程，
  * 只会把 409 的码显示成一句错误文案，生成永远发不出去）。
  */
@@ -83,6 +84,26 @@ describe("submitWithContinuityConfirmation", () => {
     expect(submit).toHaveBeenNthCalledWith(2, true);
     expect(submit).toHaveBeenCalledTimes(2);
     expect(acknowledge.mock.calls).toEqual([["episode-a"], ["episode-b"]]);
+  });
+
+  it("失败项没有 episodeId（项目级资产生成）也弹框并重提，但不写确认记忆", async () => {
+    const submit = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { code: "continuity_confirmation_required", details: { episodeId: null } },
+      ])
+      .mockResolvedValueOnce([]);
+    const confirm = vi.fn(async () => true);
+    const acknowledge = vi.fn();
+
+    await expect(
+      submitWithContinuityConfirmation(submit, confirm, TEXT, acknowledge),
+    ).resolves.toEqual({ failures: [], retried: true });
+    expect(confirm).toHaveBeenCalledWith(TEXT);
+    expect(submit).toHaveBeenNthCalledWith(1, false);
+    expect(submit).toHaveBeenNthCalledWith(2, true);
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(acknowledge).not.toHaveBeenCalled();
   });
 
   it("用户取消时不重提，保留首次失败", async () => {
