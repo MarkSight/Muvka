@@ -21,6 +21,7 @@
  * 索引注释写该索引服务的查询路径；JSON 列以 text + drizzle json 模式存储。
  */
 import type {
+  ContinuityAck,
   ContinuityEnforcement,
   ContinuityPolicy,
   CreativeObjectCapability,
@@ -877,6 +878,8 @@ export const scriptEpisodes = sqliteTable(
       .notNull()
       .$type<ContinuityEnforcement>()
       .default("off"),
+    /** warn 级警告的确认记忆（2026-10-09 连贯性确认记忆设计 D-01）；null = 从未确认。 */
+    continuityAck: text("continuity_ack", { mode: "json" }).$type<ContinuityAck>(),
     /** 内容版本号，每次保存 +1。 */
     version: integer("version").notNull().default(0),
     createdAt: integer("created_at").notNull(),

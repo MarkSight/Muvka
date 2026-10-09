@@ -27,7 +27,39 @@ const harness = vi.hoisted(() => ({
   apiCalls: [] as Array<[string, unknown]>,
   /** 三个 mutation 共用的失败态：null = 全部成功；用于驱动错误分支的渲染与回调。 */
   mutationError: null as Error | null,
+  /** 自动修复计划/执行夹具：api mock 按路径与方法返回。 */
+  repairPlan: null as Record<string, any> | null,
+  repairExecution: null as Record<string, any> | null,
+  /** api mock 对自动修复 POST 抛错时置 true，驱动修复失败分支。 */
+  repairExecuteFails: false,
+  /** continuity 查询是否带 ack（驱动「已确认」徽标渲染）。 */
+  hasAck: false,
 }));
+
+const repairPlanFixture = {
+  fingerprint: "fp_plan",
+  auditStatus: "blocked",
+  freeActions: [
+    {
+      kind: "delete_binding",
+      characterAssetId: "hero",
+      sourceCode: "continuity_dangling_reference",
+    },
+  ],
+  generationActions: [
+    { kind: "asset", id: "asset-a", sourceCode: "continuity_missing_image" },
+    { kind: "storyboard", id: "shot-1", sourceCode: "continuity_missing_image" },
+    { kind: "video_track", id: "track-1", sourceCode: "continuity_stale" },
+  ],
+  manualItems: [{ code: "continuity_conflicting_binding", status: "blocked" }],
+};
+
+const repairExecutionFixture = {
+  plan: repairPlanFixture,
+  freeActionResults: [{ kind: "delete_binding", characterAssetId: "hero", reused: false }],
+  failures: [],
+  ack: { fingerprint: "fp_after", enforcement: "warn", confirmedAt: 1 },
+};
 
 vi.mock("@/lib/i18n/provider", () => ({
   useI18n: () => ({ locale: "en", t: harness.dictionary, setLocale: vi.fn() }),
@@ -38,8 +70,15 @@ vi.mock("@/components/ConfirmDialog", () => ({
 }));
 
 vi.mock("@/lib/api", () => ({
-  api: vi.fn(async (path: string, options?: unknown) => {
+  api: vi.fn(async (path: string, options?: { method?: string; json?: unknown }) => {
     harness.apiCalls.push([path, options]);
+    if (path.endsWith("/continuity/auto-repair")) {
+      if (options?.method === "POST") {
+        if (harness.repairExecuteFails) throw new Error("request_failed_500");
+        return { execution: harness.repairExecution ?? repairExecutionFixture };
+      }
+      return { plan: harness.repairPlan ?? repairPlanFixture };
+    }
     return {};
   }),
 }));
@@ -62,6 +101,9 @@ vi.mock("@tanstack/react-query", () => ({
                   policy: "manual",
                   enforcement: "warn",
                   version: 3,
+                  ack: harness.hasAck
+                    ? { fingerprint: "fp", enforcement: "warn", confirmedAt: 1 }
+                    : null,
                   bindings: [
                     {
                       characterAssetId: "character-a",
@@ -107,9 +149,13 @@ vi.mock("@tanstack/react-query", () => ({
 
 import { ContinuityPanel } from "@/components/ContinuityPanel";
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import {
+  buildContinuityRepairReport,
+  dispatchContinuityRepairGenerations,
   invalidateEpisodeTrackGeneration,
   retryContinuityConfirmationFailures,
+  splitGenerationActions,
 } from "./continuityPanelActions";
 
 describe("Production 连贯性闭环集中验证", () => {
@@ -122,6 +168,10 @@ describe("Production 连贯性闭环集中验证", () => {
     harness.invalidations.length = 0;
     harness.apiCalls.length = 0;
     harness.mutationError = null;
+    harness.repairPlan = null;
+    harness.repairExecution = null;
+    harness.repairExecuteFails = false;
+    harness.hasAck = false;
   });
 
   it.each(["pass", "warning", "unverifiable", "blocked", "unavailable"] as const)(
@@ -195,7 +245,7 @@ describe("Production 连贯性闭环集中验证", () => {
     expect(html).toContain("Manual");
     expect(html).toContain("Warn and require confirmation");
     expect(html).toContain("character-a → asset:asset-a");
-    expect(harness.mutations).toHaveLength(3);
+    expect(harness.mutations).toHaveLength(4);
 
     await harness.mutations[0]?.mutationFn();
     harness.mutations[0]?.onSuccess();
@@ -275,5 +325,176 @@ describe("Production 连贯性闭环集中验证", () => {
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: ["continuity-audit", "project-a", "episode-a"],
     });
+  });
+
+  it("运行时确认后写一次确认记忆（acknowledge 只在确认分支触发）", async () => {
+    const confirm = vi.fn(async () => true);
+    const retry = vi.fn();
+    const acknowledge = vi.fn();
+    await retryContinuityConfirmationFailures(
+      {
+        taskIds: [],
+        failures: [{ code: "continuity_confirmation_required", trackId: "track-confirm" } as any],
+      },
+      { trackIds: ["track-confirm"], confirmed: false },
+      confirm,
+      "confirm continuity",
+      retry,
+      acknowledge,
+    );
+    expect(acknowledge).toHaveBeenCalledOnce();
+    expect(retry).toHaveBeenCalledWith({ trackIds: ["track-confirm"], confirmed: true });
+  });
+
+  it("splitGenerationActions 按派发路由分桶", () => {
+    expect(
+      splitGenerationActions([
+        { kind: "asset", id: "a1" },
+        { kind: "derived_asset", id: "d1" },
+        { kind: "storyboard", id: "s1" },
+        { kind: "video_track", id: "t1" },
+      ]),
+    ).toEqual({
+      assetIds: ["a1"],
+      derivedAssetIds: ["d1"],
+      storyboardIds: ["s1"],
+      trackIds: ["t1"],
+    });
+  });
+
+  it("分桶派发复用既有生成路由并带 confirmed:true；单桶失败不阻断其余桶", async () => {
+    const calls: Array<[string, Record<string, any>]> = [];
+    const invoke = vi.fn(async (path: string, init: Record<string, any>) => {
+      calls.push([path, init]);
+      if (path.endsWith("/assets/generate")) throw new Error("model_not_configured");
+      return {};
+    });
+    const result = await dispatchContinuityRepairGenerations(
+      "project-a",
+      { assetIds: ["a1"], derivedAssetIds: [], storyboardIds: ["s1"], trackIds: ["t1"] },
+      invoke,
+    );
+    expect(result).toEqual({ dispatchedCount: 2, failedBuckets: 1 });
+    expect(calls.map(([path]) => path)).toEqual([
+      "/api/projects/project-a/assets/generate",
+      "/api/projects/project-a/storyboards/generate",
+      "/api/projects/project-a/tracks/generate",
+    ]);
+    expect(calls[1]?.[1]).toMatchObject({ json: { storyboardIds: ["s1"], confirmed: true } });
+    expect(calls[2]?.[1]).toMatchObject({ json: { trackIds: ["t1"], confirmed: true } });
+  });
+
+  it("自动修复：确认后执行免费项并分桶派发生成，成功后失效查询并展示报告", async () => {
+    harness.status = "blocked";
+    const html0 = renderToStaticMarkup(
+      <ContinuityPanel projectId="project-a" episodeId="episode-a" />,
+    );
+    expect(html0).toContain(DICTIONARIES.en.continuityAutoRepair);
+
+    await harness.mutations[3]?.mutationFn();
+    harness.mutations[3]?.onSuccess();
+    const paths = harness.apiCalls.map(([path, options]) => [
+      path,
+      (options as any)?.method ?? "GET",
+    ]);
+    expect(paths).toEqual([
+      ["/api/projects/project-a/episodes/episode-a/continuity/auto-repair", "GET"],
+      ["/api/projects/project-a/episodes/episode-a/continuity/auto-repair", "POST"],
+      ["/api/projects/project-a/assets/generate", "POST"],
+      ["/api/projects/project-a/storyboards/generate", "POST"],
+      ["/api/projects/project-a/tracks/generate", "POST"],
+    ]);
+    expect(harness.apiCalls[1]?.[1]).toMatchObject({ json: { confirmed: true } });
+    expect(harness.apiCalls[2]?.[1]).toMatchObject({
+      json: {
+        assetIds: ["asset-a"],
+        derivedAssetIds: [],
+        confirmed: true,
+        promptMode: "regenerate",
+      },
+    });
+    expect(harness.invalidations).toEqual([
+      ["continuity", "project-a", "episode-a"],
+      ["continuity-audit", "project-a", "episode-a"],
+    ]);
+  });
+
+  it("buildContinuityRepairReport 折算成功/失败计数成报告文案", () => {
+    const text = {
+      continuityAutoRepairReportOk: DICTIONARIES.en.continuityAutoRepairReportOk,
+      continuityAutoRepairReportFailures: DICTIONARIES.en.continuityAutoRepairReportFailures,
+    };
+    expect(
+      buildContinuityRepairReport(
+        {
+          freeActionResults: [{ kind: "delete_binding", characterAssetId: "hero", reused: false }],
+          failures: [],
+          plan: { manualItems: [1, 2, 3] },
+        },
+        { dispatchedCount: 3, failedBuckets: 0 },
+        text,
+      ),
+    ).toBe(
+      interpolateMessage(DICTIONARIES.en.continuityAutoRepairReportOk, {
+        freeCount: 1,
+        generationCount: 3,
+        manualCount: 3,
+      }),
+    );
+    expect(
+      buildContinuityRepairReport(
+        {
+          freeActionResults: [],
+          failures: [{ characterAssetId: "x", code: "version_conflict", message: "m" }],
+          plan: { manualItems: [] },
+        },
+        { dispatchedCount: 0, failedBuckets: 2 },
+        text,
+      ),
+    ).toBe(
+      [
+        interpolateMessage(DICTIONARIES.en.continuityAutoRepairReportOk, {
+          freeCount: 0,
+          generationCount: 0,
+          manualCount: 0,
+        }),
+        interpolateMessage(DICTIONARIES.en.continuityAutoRepairReportFailures, { count: 1 }),
+        interpolateMessage(DICTIONARIES.en.continuityAutoRepairReportFailures, { count: 2 }),
+      ].join(" "),
+    );
+  });
+
+  it("自动修复空计划：只拉计划不执行，报告置为无可修复文案", async () => {
+    // 先渲染一次让组件的 mutation hooks 注册（mutations 数组由 useQuery mock 收集）。
+    renderToStaticMarkup(<ContinuityPanel projectId="project-a" episodeId="episode-a" />);
+    harness.repairPlan = {
+      fingerprint: "fp",
+      auditStatus: "warning",
+      freeActions: [],
+      generationActions: [],
+      manualItems: [],
+    };
+    await harness.mutations[3]?.mutationFn();
+    // 只发生一次 GET 计划，没有 POST 执行、没有生成派发。
+    expect(harness.apiCalls).toHaveLength(1);
+    expect(harness.apiCalls[0]?.[0]).toContain("/continuity/auto-repair");
+  });
+
+  it("自动修复失败：mutationFn 拒绝，onError 走专用文案分支", async () => {
+    renderToStaticMarkup(<ContinuityPanel projectId="project-a" episodeId="episode-a" />);
+    harness.repairExecuteFails = true;
+    await expect(harness.mutations[3]?.mutationFn()).rejects.toThrow();
+    // onError 只置报告状态，不做查询失效（audit 数据没变）。
+    harness.invalidations.length = 0;
+    harness.mutations[3]?.onError(new Error("request_failed_500"));
+    expect(harness.invalidations).toEqual([]);
+  });
+
+  it("确认记忆存在时渲染「已确认」徽标", () => {
+    harness.hasAck = true;
+    const html = renderToStaticMarkup(
+      <ContinuityPanel projectId="project-a" episodeId="episode-a" />,
+    );
+    expect(html).toContain(DICTIONARIES.en.continuityAckConfirmed);
   });
 });

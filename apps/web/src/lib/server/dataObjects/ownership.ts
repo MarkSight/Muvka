@@ -185,6 +185,8 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     queryOwner: "apps/web/src/lib/server/dataObjects/continuityCommands.ts",
     adapters: [
       "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/continuity",
+      "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/continuity/ack",
+      "apps/web/src/app/api/projects/[projectId]/episodes/[episodeId]/continuity/auto-repair",
       "apps/web/src/lib/server/agent.ts",
       "apps/web/src/lib/server/workers.ts",
     ],

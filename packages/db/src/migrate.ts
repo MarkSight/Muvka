@@ -1058,6 +1058,50 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
         .run(displayNameHash, displayNameEntry.when);
     }
   }
+
+  // 2026-10-09（连贯性确认记忆与自动修复）：idx 13 给 `script_episodes` 加可空的
+  // `continuity_ack` 列。库形状已在（baseline 建齐或本钩子先补）而迁移记录缺失的旧库上，
+  // 不登记就会让 drizzle 重放这条 ALTER 并撞「duplicate column」。步骤同 idx 12：
+  // 确认 idx 12 已应用 → 事务内逐条重放 idx 13 SQL（列已在的 ADD 语句跳过）→ 按 SQL 文本
+  // 的 sha256 幂等登记。失败语义同 idx 12：读不到 SQL 直接抛，不让库停在中间形状。
+  const continuityAckEntry = journal.entries.find((entry) => entry.idx === 13);
+  const continuityAckPredecessor = journal.entries
+    .filter((entry) => entry.idx < 13)
+    .sort((left, right) => right.idx - left.idx)[0];
+  const continuityAckPredecessorApplied = continuityAckPredecessor
+    ? Boolean(
+        client
+          .prepare("SELECT 1 FROM __drizzle_migrations WHERE created_at >= ? LIMIT 1")
+          .get(continuityAckPredecessor.when),
+      )
+    : true;
+  const continuityAckColumnStarted =
+    tableExists(db, "script_episodes") && columnExists(db, "script_episodes", "continuity_ack");
+  if (continuityAckEntry && continuityAckPredecessorApplied && continuityAckColumnStarted) {
+    const continuityAckSqlPath = join(folder, `${continuityAckEntry.tag}.sql`);
+    const continuityAckSql = readFileSync(continuityAckSqlPath, "utf8");
+    db.$client.transaction(() => {
+      for (const statement of continuityAckSql.split(/--> statement-breakpoint/)) {
+        const sql = statement.trim();
+        if (!sql) continue;
+        const column = sql.match(
+          /^ALTER TABLE [`"]?script_episodes[`"]? ADD [`"]?(continuity_ack)[`"]?\s/i,
+        )?.[1];
+        // 只跳过「ADD COLUMN 且列已在」的语句；其余原样重放，保持与迁移 SQL 一致。
+        if (column && columnExists(db, "script_episodes", column)) continue;
+        client.exec(sql);
+      }
+    })();
+    const continuityAckHash = createHash("sha256").update(continuityAckSql).digest("hex");
+    const continuityAckAlreadyApplied = client
+      .prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?")
+      .get(continuityAckHash) as { hash: string } | undefined;
+    if (!continuityAckAlreadyApplied) {
+      client
+        .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+        .run(continuityAckHash, continuityAckEntry.when);
+    }
+  }
 }
 
 /**

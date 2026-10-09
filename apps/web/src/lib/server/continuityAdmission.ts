@@ -14,6 +14,8 @@
  */
 import { type MarkArtLandDb, scriptEpisodes } from "@markartland/db";
 import {
+  type ContinuityAck,
+  ContinuityAckSchema,
   type ContinuityAdmissionResult,
   ContinuityAdmissionResultSchema,
   type ContinuityAuditResult,
@@ -21,7 +23,7 @@ import {
 } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { auditEpisodeContinuity } from "./continuityAudit";
+import { auditEpisodeContinuity, fingerprintContinuityAudit } from "./continuityAudit";
 import { type DomainResult, domainFailure, domainSuccess } from "./dataObjects/contracts";
 
 /** 准入输入：分集定位 + 用户是否已确认；`confirmed` 缺省为 false，只接受真布尔值（不接受字符串）。 */
@@ -73,10 +75,14 @@ export function admitEpisodeContinuity(
   }
 
   let enforcement: z.infer<typeof ContinuityEnforcement>;
+  let ack: ContinuityAck | null;
   try {
     // 强制等级按项目 + 分集定位，杜绝跨项目读到别人的设置；行不存在或不合法都走 operation_failed。
     const episode = db
-      .select({ enforcement: scriptEpisodes.continuityEnforcement })
+      .select({
+        enforcement: scriptEpisodes.continuityEnforcement,
+        ack: scriptEpisodes.continuityAck,
+      })
       .from(scriptEpisodes)
       .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, episodeId)))
       .get();
@@ -85,6 +91,9 @@ export function admitEpisodeContinuity(
       return domainFailure("operation_failed", "Episode continuity enforcement is invalid");
     }
     enforcement = parsedEnforcement.data;
+    // 确认记忆随行读出；存量坏值按「未确认」处理，不影响准入放行语义。
+    const parsedAck = ContinuityAckSchema.safeParse(episode?.ack ?? null);
+    ack = parsedAck.success ? parsedAck.data : null;
   } catch {
     // 读库失败与审计不可用同义：按不可用返回，并补一条合成审计项让界面有可展示的原因。
     return admissionResult({
@@ -116,8 +125,14 @@ export function admitEpisodeContinuity(
     });
   }
 
-  // 走到这里只剩「警告或不可验证项」：用户确认即放行，未确认则要求确认。
-  if (confirmed) {
+  // 确认记忆命中与显式 `confirmed: true` 同义：用户确认时的指纹与档位都和当前一致。
+  // 指纹覆盖 finding 的增减与指向变化（见 `fingerprintContinuityAudit`），所以「出现新问题
+  // 必须重新确认」仍然成立；`blocked` 分支在上面已经返回，确认记忆绕不过硬阻断。
+  const ackMatches =
+    ack !== null &&
+    ack.enforcement === enforcement &&
+    ack.fingerprint === fingerprintContinuityAudit(audit);
+  if (confirmed || ackMatches) {
     return admissionResult({
       decision: "ready",
       requiresConfirmation: false,

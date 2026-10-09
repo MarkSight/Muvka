@@ -1,0 +1,1 @@
+ALTER TABLE `script_episodes` ADD `continuity_ack` text;

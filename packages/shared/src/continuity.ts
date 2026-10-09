@@ -159,3 +159,16 @@ export const ContinuityAdmissionResultSchema = z.discriminatedUnion("decision", 
 ]);
 /** 各决策对应固定的确认标记与错误码组合；调用方可按 decision 安全分支。 */
 export type ContinuityAdmissionResult = z.infer<typeof ContinuityAdmissionResultSchema>;
+
+/**
+ * 分集连贯性确认记忆：用户确认一次 warn 级警告后按分集落库。
+ * `fingerprint` 是确认时审计 finding 的稳定哈希；finding 没变就不重复弹确认，
+ * 出现新 finding 或 `enforcement` 变更后自然失效。硬阻断与读模型不可用不走此通道。
+ */
+export const ContinuityAckSchema = z.object({
+  fingerprint: z.string().min(1),
+  enforcement: ContinuityEnforcement,
+  confirmedAt: z.number().int().positive(),
+});
+/** {@link ContinuityAckSchema} 的推断类型；存储在 `script_episodes.continuity_ack`。 */
+export type ContinuityAck = z.infer<typeof ContinuityAckSchema>;

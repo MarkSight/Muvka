@@ -25,6 +25,8 @@ import {
   storyboards,
 } from "@markartland/db";
 import {
+  type ContinuityAck,
+  ContinuityAckSchema,
   ContinuityEnforcement,
   ContinuityPolicy,
   newId,
@@ -153,13 +155,15 @@ function bindingFailure(
   };
 }
 
-/** 剧集连续性视图：策略、执行档位、行版本与该剧集的全部绑定行。 */
+/** 剧集连续性视图：策略、执行档位、行版本、确认记忆与该剧集的全部绑定行。 */
 type EpisodeContinuityView = {
   scriptEpisodeId: string;
   policy: z.infer<typeof ContinuityPolicy>;
   enforcement: z.infer<typeof ContinuityEnforcement>;
   /** `scriptEpisodes.version`，乐观并发用。 */
   version: number;
+  /** warn 级警告的确认记忆；null = 从未确认，或存量值过不了 shared 契约（按未确认处理）。 */
+  ack: ContinuityAck | null;
   bindings: (typeof episodeCharacterBindings.$inferSelect)[];
 };
 
@@ -294,11 +298,13 @@ export function getEpisodeContinuity(
       ),
     )
     .all();
+  const ack = ContinuityAckSchema.safeParse(episode.continuityAck);
   return domainSuccess({
     scriptEpisodeId: episode.id,
     policy: policy.data,
     enforcement: enforcement.data,
     version: episode.version,
+    ack: ack.success ? ack.data : null,
     bindings,
   });
 }
@@ -711,6 +717,58 @@ export function bootstrapEpisodeCharacterBinding(
     characterAssetId,
   });
   return resolved.ok ? { ...resolved, reused: existing !== undefined } : resolved;
+}
+
+/** {@link writeEpisodeContinuityAck} 的入参；指纹由调用方按实时审计算好，分集 id 由路由路径提供。 */
+export const WriteEpisodeContinuityAckInputSchema = z
+  .object({
+    scriptEpisodeId: IdSchema,
+    fingerprint: IdSchema,
+  })
+  .strict();
+
+/**
+ * 记录一次「用户看过并接受当前连贯性 finding」的确认记忆（2026-10-09 确认记忆设计 D-01/D-02）。
+ *
+ * 刻意是纯写命令：`fingerprint` 由调用方（ack 路由 / 自动修复执行）用实时审计算好传入，
+ * 本模块不 import `continuityAudit`——审计 → 绑定解析 → 本模块已是依赖链，再反向引用审计
+ * 会成环（命令会绑到环上的另一份模块实例，见 continuityAudit 文件头的环规避说明）。
+ * 同指纹重复写入返回 `reused: true` 不再落库；刻意不 bump `version`——ack 不是内容变更，
+ * 涨版本会制造面板保存的假版本冲突。失效是隐式的：finding 变化改指纹、改档位使
+ * `ack.enforcement` 失配，准入侧据此放行或要求重新确认。
+ */
+export function writeEpisodeContinuityAck(
+  db: MarkArtLandDb,
+  context: OperationContext,
+  input: z.input<typeof WriteEpisodeContinuityAckInputSchema>,
+): DomainResult<ContinuityAck> {
+  const projectId = projectIdFrom(context);
+  if (typeof projectId !== "string") return projectId;
+  const parsed = WriteEpisodeContinuityAckInputSchema.safeParse(input);
+  if (!parsed.success) return invalidInput(parsed.error);
+  const episode = findEpisode(db, projectId, parsed.data.scriptEpisodeId);
+  if (!episode) return domainFailure("not_found", "Script episode not found");
+  const enforcement = ContinuityEnforcement.safeParse(episode.continuityEnforcement);
+  if (!enforcement.success) {
+    return domainFailure("operation_failed", "Episode continuity enforcement is invalid");
+  }
+
+  const value: ContinuityAck = {
+    fingerprint: parsed.data.fingerprint,
+    enforcement: enforcement.data,
+    confirmedAt: now(),
+  };
+  const existingAck = ContinuityAckSchema.safeParse(episode.continuityAck);
+  if (existingAck.success && existingAck.data.fingerprint === value.fingerprint) {
+    return domainSuccess(value, [], { reused: true });
+  }
+  db.update(scriptEpisodes)
+    .set({ continuityAck: value, updatedAt: now() })
+    .where(and(eq(scriptEpisodes.projectId, projectId), eq(scriptEpisodes.id, episode.id)))
+    .run();
+  return domainSuccess(value, [
+    projectChange("script_episodes", { projectId, objectId: episode.id }),
+  ]);
 }
 
 /**

@@ -5,6 +5,9 @@
  *
  * 数据通道：两个查询键（`continuity` 与 `continuity-audit`，都按 projectId + episodeId 作用域）；
  * 写操作走同一路由的 PATCH（策略）/ POST（新增绑定）/ DELETE（删除绑定），成功后失效这两个键。
+ * 自动修复走 `continuity/auto-repair`（GET 计划 → 确认 → POST 执行免费项），生成类修复按计划清单
+ * 复用既有生成路由派发（2026-10-09 连贯性确认记忆与自动修复设计 D-04/D-06），分桶派发逻辑
+ * 收在 `continuityPanelActions` 里供测试直接调用。
  * 审计判定与 finding 文案全在服务端，本组件只负责分组展示，不自己推导结论。
  * 边界：绑定目标（资产/衍生资产）目前是手工输入 id，没有选择器；审计的判定规则归服务端 owner。
  * 默认折叠：标题行（整体状态 + 重新审计）之外的内容都在 `details` 里，原始诊断码不进默认视图。
@@ -18,11 +21,17 @@
  * 409 死循环），界面显示版本冲突专用三语文案；本地草稿（策略/档位选择）不自动覆盖，由用户核对后重存。
  */
 
+import {
+  buildContinuityRepairReport,
+  dispatchContinuityRepairGenerations,
+  splitGenerationActions,
+} from "@/app/p/[projectId]/production/continuityPanelActions";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { CopyIdButton } from "@/components/CopyIdButton";
 import { api } from "@/lib/api";
 import { knownDiagnosticCodeText } from "@/lib/client/diagnosticCodeText";
 import type { Dict } from "@/lib/i18n/dictionaries";
+import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -47,6 +56,8 @@ type Continuity = {
   policy: Policy;
   enforcement: Enforcement;
   version: number;
+  /** warn 级警告的确认记忆；null = 从未确认。 */
+  ack: { fingerprint: string; enforcement: Enforcement; confirmedAt: number } | null;
   bindings: Binding[];
 };
 
@@ -62,6 +73,23 @@ type AuditItem = {
 
 /** 一次审计的整体结果与明细。 */
 type Audit = { status: AuditStatus; items: AuditItem[] };
+
+/** 自动修复计划（服务端 dry-run 产出，形状见 `continuityAutoRepair.ts`）。 */
+type RepairPlan = {
+  fingerprint: string;
+  auditStatus: AuditStatus;
+  freeActions: { kind: "delete_binding"; characterAssetId: string; sourceCode: string }[];
+  generationActions: { kind: string; id: string; sourceCode: string }[];
+  manualItems: { code: string; status: string }[];
+};
+
+/** 自动修复执行结果：免费动作逐条结果、失败清单与修复后的确认记忆。 */
+type RepairExecution = {
+  plan: RepairPlan;
+  freeActionResults: { kind: string; characterAssetId: string; reused: boolean }[];
+  failures: { characterAssetId: string; code: string; message: string }[];
+  ack: { fingerprint: string; enforcement: string; confirmedAt: number } | null;
+};
 
 /** 状态到配色的映射；key 必须覆盖 `AuditStatus`，新增状态两处都要补。 */
 const STATUS_CLASS: Record<AuditStatus, string> = {
@@ -132,6 +160,7 @@ export function ContinuityPanel({
   const [characterAssetId, setCharacterAssetId] = useState("");
   const [boundAssetId, setBoundAssetId] = useState("");
   const [boundAssetKind, setBoundAssetKind] = useState<Binding["boundAssetKind"]>("asset");
+  const [repairReport, setRepairReport] = useState<string | null>(null);
 
   const continuity = useQuery({
     queryKey: key,
@@ -199,6 +228,42 @@ export function ContinuityPanel({
       }),
     onSuccess: refresh,
   });
+  // 自动修复编排（设计 D-06）：GET 计划 → 确认框（免费修复 N 项 / 派发生成 M 项 / 需人工 K 项）
+  // → POST 执行免费项 → 按 plan.generationActions 复用既有生成路由派发生成 → 失效查询并展示报告。
+  // 生成派发失败只计数不中断：一类模型没配不该挡住其余修复结果展示。
+  const executeRepair = useMutation({
+    mutationFn: async () => {
+      const path = `/api/projects/${projectId}/episodes/${episodeId}/continuity/auto-repair`;
+      const { plan } = await api<{ plan: RepairPlan }>(path);
+      if (plan.freeActions.length === 0 && plan.generationActions.length === 0) {
+        setRepairReport(t.continuityAutoRepairNothingToFix);
+        return;
+      }
+      const approved = await confirm({
+        title: t.continuityAutoRepairPlanTitle,
+        message: interpolateMessage(t.continuityAutoRepairPlanBody, {
+          freeCount: plan.freeActions.length,
+          generationCount: plan.generationActions.length,
+          manualCount: plan.manualItems.length,
+        }),
+        confirmLabel: t.continuityAutoRepairConfirmAction,
+        destructive: plan.freeActions.length > 0,
+      });
+      if (!approved) return;
+      const { execution } = await api<{ execution: RepairExecution }>(path, {
+        method: "POST",
+        json: { confirmed: true },
+      });
+      const dispatchResult = await dispatchContinuityRepairGenerations(
+        projectId,
+        splitGenerationActions(execution.plan.generationActions),
+        api,
+      );
+      setRepairReport(buildContinuityRepairReport(execution, dispatchResult, t));
+    },
+    onSuccess: refresh,
+    onError: () => setRepairReport(t.continuityAutoRepairFailed),
+  });
 
   // 先判 loading 再判 error：两个查询都就绪前不渲染半个面板。
   if (continuity.isLoading || audit.isLoading)
@@ -223,6 +288,11 @@ export function ContinuityPanel({
         <span className={`chip ${STATUS_CLASS[result.status]}`}>
           {t[STATUS_LABEL[result.status]]}
         </span>
+        {data.ack && (
+          <span className="chip bg-status-success-soft text-status-success-fg">
+            {t.continuityAckConfirmed}
+          </span>
+        )}
         <button
           type="button"
           className="btn-ghost"
@@ -238,6 +308,22 @@ export function ContinuityPanel({
           {t.visualContinuityAdvanced}
         </summary>
         <div className="mt-3 space-y-4">
+          <div className="space-y-2 border-t border-line pt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="btn-outline btn-sm"
+                disabled={executeRepair.isPending}
+                onClick={() => executeRepair.mutate()}
+              >
+                {t.continuityAutoRepair}
+              </button>
+              {executeRepair.isPending && (
+                <span className="text-12 text-fg-muted">{t.continuityAutoRepairRunning}</span>
+              )}
+            </div>
+            {repairReport && <output className="text-12 text-fg-muted">{repairReport}</output>}
+          </div>
           {(saveSettings.isError || createBinding.isError || deleteBinding.isError) && (
             <p role="alert" className="text-13 text-status-danger-fg">
               {saveVersionConflict ? t.versionConflict : t.operationFailed}

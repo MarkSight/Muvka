@@ -1367,6 +1367,18 @@ const en = {
   continuityStatusUnverifiable: "Unverifiable",
   continuityStatusBlocked: "Blocked",
   continuityStatusUnavailable: "Unavailable",
+  continuityAutoRepair: "Auto-repair",
+  continuityAutoRepairPlanTitle: "Review auto-repair plan",
+  continuityAutoRepairPlanBody:
+    "{freeCount} structural issue(s) will be fixed now, {generationCount} generation task(s) will be dispatched, and {manualCount} item(s) need manual handling.",
+  continuityAutoRepairConfirmAction: "Apply fixes and dispatch generation",
+  continuityAutoRepairRunning: "Applying auto-repair…",
+  continuityAutoRepairNothingToFix: "Nothing to auto-repair.",
+  continuityAutoRepairReportOk:
+    "Auto-repair finished: {freeCount} fixed, {generationCount} generation dispatched, {manualCount} need manual handling.",
+  continuityAutoRepairReportFailures: "{count} structural fix(es) failed.",
+  continuityAutoRepairFailed: "Auto-repair is unavailable. Retry when the audit is available.",
+  continuityAckConfirmed: "Continuity warnings acknowledged for this episode.",
   // ── 网络错误与删除确认 ────────────────────────────────────────────────────────────
 
   errNetwork: "Network error. Please retry.",
@@ -4653,6 +4665,18 @@ const zh: Dict = {
   continuityStatusUnverifiable: "无法验证",
   continuityStatusBlocked: "已阻止",
   continuityStatusUnavailable: "不可用",
+  continuityAutoRepair: "自动修复",
+  continuityAutoRepairPlanTitle: "确认自动修复计划",
+  continuityAutoRepairPlanBody:
+    "将立即修复 {freeCount} 项结构问题、派发 {generationCount} 个生成任务，另有 {manualCount} 项需要人工处理。",
+  continuityAutoRepairConfirmAction: "执行修复并派发生成",
+  continuityAutoRepairRunning: "正在自动修复…",
+  continuityAutoRepairNothingToFix: "没有可自动修复的问题。",
+  continuityAutoRepairReportOk:
+    "自动修复完成：已修复 {freeCount} 项、派发生成 {generationCount} 项、需人工处理 {manualCount} 项。",
+  continuityAutoRepairReportFailures: "{count} 项结构修复失败。",
+  continuityAutoRepairFailed: "自动修复暂不可用，审计恢复后再试。",
+  continuityAckConfirmed: "已记住本分集的连贯性确认。",
   // ── 网络错误与删除确认 ────────────────────────────────────────────────────────────
 
   errNetwork: "网络错误，请重试。",
@@ -7553,6 +7577,19 @@ const ja: Dict = {
   continuityStatusUnverifiable: "検証不可",
   continuityStatusBlocked: "ブロック済み",
   continuityStatusUnavailable: "利用不可",
+  continuityAutoRepair: "自動修復",
+  continuityAutoRepairPlanTitle: "自動修復プランの確認",
+  continuityAutoRepairPlanBody:
+    "構造的な問題 {freeCount} 件を今すぐ修復し、生成タスク {generationCount} 件を投入します。手動対応が必要な項目は {manualCount} 件です。",
+  continuityAutoRepairConfirmAction: "修復を実行して生成を投入",
+  continuityAutoRepairRunning: "自動修復を実行中…",
+  continuityAutoRepairNothingToFix: "自動修復できる項目はありません。",
+  continuityAutoRepairReportOk:
+    "自動修復が完了しました：修復 {freeCount} 件、生成投入 {generationCount} 件、手動対応 {manualCount} 件。",
+  continuityAutoRepairReportFailures: "{count} 件の構造修復に失敗しました。",
+  continuityAutoRepairFailed:
+    "自動修復は現在利用できません。監査の復帰後にもう一度お試しください。",
+  continuityAckConfirmed: "このエピソードの連続性確認を記憶しました。",
   // ── 网络错误与删除确认 ────────────────────────────────────────────────────────────
 
   errNetwork: "ネットワークエラー。再試行してください。",

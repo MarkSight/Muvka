@@ -17,6 +17,7 @@
  *
  * @see docs/designs/2026-09-21-小说到连续剧视觉一致性闭环.md（D-005、D-007、D-009、D-014～D-016）
  */
+import { createHash } from "node:crypto";
 import {
   type MarkArtLandDb,
   assets,
@@ -1066,6 +1067,29 @@ function aggregateStatus(items: ContinuityAuditItem[]): ContinuityAuditResult["s
   if (items.some((item) => item.status === "unverifiable")) return "unverifiable";
   if (items.some((item) => item.status === "warning")) return "warning";
   return "pass";
+}
+
+/**
+ * 审计结果的稳定指纹：确认记忆（`script_episodes.continuity_ack`）用它判断「用户看过的
+ * finding 是否就是现在这批」。只取定位与判定字段，刻意排除 reason/remediation/details——
+ * 文案或证据细节的措辞变化不应作废用户已做的确认；finding 增减或指向变化必改指纹。
+ * 排序后哈希保证 items 顺序不影响结果；字段与 {@link aggregateStatus} 消费的同源，
+ * 不含 `episodeId`，跨入口可复现。
+ */
+export function fingerprintContinuityAudit(result: ContinuityAuditResult): string {
+  const lines = result.items.map((item) =>
+    [
+      item.code,
+      item.status,
+      item.determinism ?? "",
+      item.shotId ?? "",
+      item.trackId ?? "",
+      item.object?.kind ?? "",
+      item.object?.id ?? "",
+    ].join("|"),
+  );
+  lines.sort();
+  return createHash("sha256").update(lines.join("\n")).digest("hex");
 }
 
 /**

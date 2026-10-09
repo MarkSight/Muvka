@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 制作阶段的 owner 页面：用资产、分镜、视频轨、拍摄计划四个页签推进单个剧本集（script episode）的成片素材，
+ * 制作阶段的 owner 页面：用分镜表、拍摄计划、资产清单、视频轨四个页签推进单个剧本集（script episode）的成片素材，
  * 广告项目另加渠道变体与交付两个页签。
  *
  * 数据通道：每个子面板各自持有查询 key（`project` / `episodes` / `workflowTodo` / `episode-assets` /
@@ -140,6 +140,7 @@ import {
   storyboardReferencedExtraAssets,
 } from "./candidateAdoption";
 import {
+  acknowledgeEpisodeContinuity,
   invalidateEpisodeTrackGeneration,
   retryContinuityConfirmationFailures,
 } from "./continuityPanelActions";
@@ -361,13 +362,13 @@ function ProductionPageBody() {
     (item) => item.kind === "script_episode_storyboards_missing",
   );
 
-  // 按生产链路排序：资产 → 分镜图 → 视频轨；拍摄计划是自由笔记，放末尾。
-  // 广告项目额外加两个页签；页签顺序被 `productionAssetsPanel.test.ts` 按下标顺序断言锁过。
+  // 页签顺序为用户固定裁决（2026-10-09）：分镜表 → 拍摄计划 → 资产清单 → 视频轨；
+  // 页签顺序被 `productionAssetsPanel.test.ts` 按下标顺序断言锁过。
   const tabs = [
-    { kind: "asset_list", label: t.assetList },
     { kind: "storyboard_table", label: t.storyboardTable },
-    { kind: "video_tracks", label: t.videoTracks },
     { kind: "shooting_plan", label: t.shootingPlan },
+    { kind: "asset_list", label: t.assetList },
+    { kind: "video_tracks", label: t.videoTracks },
     ...(isAdSeries
       ? [
           { kind: "channel_variants", label: t.adChannelVariants },
@@ -1339,6 +1340,8 @@ function EpisodeStoryboardTable({
         setOperationMessage(taskSubmissionErrorMessage(error, t));
         return;
       }
+      // 确认即落一次确认记忆：同批 finding 下次不再弹窗（设计 D-02）；失败不影响重提。
+      void acknowledgeEpisodeContinuity(projectId, episodeId);
       setOperationMessage(null);
       try {
         await generateImages.mutateAsync({ storyboardIds, confirmed: true });
@@ -2168,6 +2171,7 @@ function EpisodeTracksPanel({
         confirm,
         t.errContinuityRequiresConfirmation,
         (retryRequest) => generate.mutate(retryRequest),
+        () => void acknowledgeEpisodeContinuity(projectId, episodeId),
       );
     },
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),

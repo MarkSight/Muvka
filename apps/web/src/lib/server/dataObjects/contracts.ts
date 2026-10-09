@@ -42,6 +42,7 @@ export type DomainErrorCode =
   | "invalid_transition"
   | "already_exists"
   | "candidate_not_backfillable"
+  | "continuity_unavailable"
   | "operation_failed";
 
 /** 成功结果；`version` 与 `reused` 只在调用方显式给出时存在。 */

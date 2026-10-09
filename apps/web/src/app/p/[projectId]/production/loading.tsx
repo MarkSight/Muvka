@@ -17,7 +17,7 @@ export default function ProductionLoading() {
         className="opacity-60"
         tabs={
           <div className="flex items-center gap-1">
-            {["asset_list", "storyboard_table", "video_tracks", "shooting_plan"].map(
+            {["storyboard_table", "shooting_plan", "asset_list", "video_tracks"].map(
               (tabKind, index) => (
                 <span key={tabKind} className={`tab ${index === 0 ? "tab-active" : ""}`}>
                   <span className="inline-block h-4 w-20 animate-pulse rounded-lg bg-chip" />
