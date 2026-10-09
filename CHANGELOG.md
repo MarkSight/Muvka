@@ -12,11 +12,13 @@
 - Agent 活动会话注册表改为 `globalThis` 进程级单例，使 Next.js 独立 route bundle 命中同一 conversation；进程重启仍从 DB transcript 恢复。
 - AI SDK 7 provider history 保留工具成功/失败语义，错误结果使用 `error-text/error-json`；稳定 lifecycle callbacks 接入 call/step/abort 摘要，观察者异常不影响模型调用，宿主继续显式控制审批、工具执行、回滚和多轮终止。
 - 明确观测分层：本机 audit 保存完整模型轮次用于截断和失败取证，telemetry 与 lifecycle 只保存脱敏摘要且不携带 prompt/output/reasoning/secrets。设计见 `docs/designs/2026-07-11-agent工作流与-ai-sdk-7-复审.md`。
+- 制作页资产清单的卡片网格在宽视口由三列收敛为每排两个内容（`xl:grid-cols-2` 封顶，去掉 `2xl:grid-cols-3`），加载骨架用同一网格同步收敛；卡片变宽后描述与提示词区域更易读。
 
 ### Fixed
 
 - 无效素材引用的整集分镜刷新不再清空已有分镜、视频轨或候选媒体；系统会保留旧结果并返回可修正的引用错误。详见 [修复复盘](docs/fixlog/20260716-分镜整集刷新无效引用保留旧数据.md)。
 - Improved 数据对象操作入口与 owner 治理：文档、小说、资产、分镜、轨道、项目、系统配置和 Agent 会话写入已收敛到命名 command owner；API/Agent parity 与 ownership policy 锁定等价结果、未登记 writer=0、临时 writer=0。修复远端视频在轮询期间取消后仍可能自动选中旧结果的竞争，晚到结果现在只保留为未选候选；资产/分镜 GET 不再触发维护写，旧数据修复统一在启动 warmup 执行。设计见 `docs/designs/2026-07-10-数据对象操作入口与owner治理设计.md`。
+- 资产类生成入口现在会弹出连贯性确认框：制作页资产区、资产页、资产卡、画布、资产引用面板与视觉连贯性面板原先只把 409 `continuity_confirmation_required` 显示成一句错误文案，用户无处确认，`warn` 档分集里这些按钮的生成永远发不出去；现在确认后带 `confirmed: true` 重提一次并按分集落确认记忆，下次同批 finding 不再弹框。确认框主按钮按设计规范带上宾语，分镜图与视频轨两处旧弹窗一并补齐。详见 [修复复盘](docs/fixlog/2026-10-09-资产生成入口连贯性确认接线.md)。
 
 ## 2026-10-08
 

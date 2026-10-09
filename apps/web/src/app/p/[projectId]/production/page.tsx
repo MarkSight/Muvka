@@ -33,7 +33,11 @@ import { AdaptiveMediaRail } from "@/components/AdaptiveMediaRail";
 import { MediaLightbox as SharedMediaLightbox } from "@/components/MediaLightbox";
 
 import { AssetCardProcessing } from "@/components/AssetCardProcessing";
-import { AssetDerivedRows, type DerivedAssetPreviewItem } from "@/components/AssetDerivedRows";
+import {
+  AssetDerivedRows,
+  type DerivedAssetPreviewItem,
+  type DerivedAssetRow,
+} from "@/components/AssetDerivedRows";
 import { AssetMentionText } from "@/components/AssetMentionText";
 import { BlockingEditor } from "@/components/BlockingEditor";
 import { type CameraPreset, CameraPresetControl } from "@/components/CameraPresetControl";
@@ -83,6 +87,10 @@ import { useBatchedExpand } from "@/components/workflow/useBatchedExpand";
 import { useWorkflowAnchor } from "@/components/workflow/useWorkflowAnchor";
 import { api, requestJson } from "@/lib/api";
 import { assetMedia, assetPreviewRatio, groupMediaCandidates } from "@/lib/client/assetProjection";
+import {
+  acknowledgeEpisodeContinuity,
+  submitWithContinuityConfirmation,
+} from "@/lib/client/continuityConfirm";
 import { diagnosticReasonText } from "@/lib/client/diagnosticCodeText";
 import {
   isStreaming,
@@ -141,7 +149,6 @@ import {
   storyboardReferencedExtraAssets,
 } from "./candidateAdoption";
 import {
-  acknowledgeEpisodeContinuity,
   invalidateEpisodeTrackGeneration,
   retryContinuityConfirmationFailures,
 } from "./continuityPanelActions";
@@ -225,6 +232,14 @@ function isAssetImageTaskActive(tasks: TaskLike[], assetId: string): boolean {
   return isEquivalentTaskActive(tasks, {
     type: "asset_image_generation",
     relatedObject: { kind: "asset", id: assetId },
+  });
+}
+
+/** 该衍生资产是否有正在跑的图片生成任务（衍生资产与基础资产的图片任务是两个类型）。 */
+function isDerivedAssetImageTaskActive(tasks: TaskLike[], derivedAssetId: string): boolean {
+  return isEquivalentTaskActive(tasks, {
+    type: "derived_asset_generation",
+    relatedObject: { kind: "derived_asset", id: derivedAssetId },
   });
 }
 
@@ -801,17 +816,30 @@ function EpisodeAssetsPanel({
   const generate = useMutation({
     // 全部资产不可生成时服务端回 409 且体里带 `failures`，用 requestJson 读体才能点名失败资产，
     // 别让 api() 把它压成一个不点名的 code（与资产页同法）。
-    mutationFn: async (assetIds: string[]): Promise<TaskSubmissionResponse> => {
+    mutationFn: async ({
+      assetIds = [],
+      derivedAssetIds = [],
+      promptMode,
+      confirmed,
+    }: {
+      assetIds?: string[];
+      derivedAssetIds?: string[];
+      /** 基础资产批量一律 `regenerate`；衍生行按「无图复用现有提示词 / 已有图重写」分流。 */
+      promptMode: "reuse" | "regenerate";
+      confirmed: boolean;
+    }): Promise<TaskSubmissionResponse> => {
       const result = await requestJson<
         TaskSubmissionResponse,
         { error?: string; failures?: TaskSubmissionFailure[] }
       >(`/api/projects/${projectId}/assets/generate`, {
         method: "POST",
-        // 一律先重写提示词再派发，见 `docs/designs/2026-09-05-提示词生成与媒体生成原子化.md`（D-005、4.3 调用方表）：
-        // 这个按钮不区分首次与覆盖，两条路径统一按 `regenerate` 走「授权提示词 → 派任务」的原子流程。
+        // `promptMode` 的归属见 `docs/designs/2026-09-05-提示词生成与媒体生成原子化.md`（D-005、4.3 调用方表）：
+        // 批量按钮不区分首次与覆盖，统一按 `regenerate` 走「授权提示词 → 派任务」的原子流程；
+        // 衍生行的分流口径见 `docs/designs/2026-10-09-衍生资产图片生成入口.md`（D-002）。
         // `model` 是工具条选中的显式图像模型 ref（null = 服务端默认解析链），见
         // `docs/designs/2026-10-09-资产清单图片模型选择.md`（D-003）。
-        json: { assetIds, promptMode: "regenerate", model: imageModel },
+        // `confirmed` 由连贯性确认弹框确认后置真，服务端据此补确认人与理由放行准入。
+        json: { assetIds, derivedAssetIds, promptMode, model: imageModel, confirmed },
       });
       if (result.ok) return result.data;
       const { failure } = result;
@@ -890,10 +918,72 @@ function EpisodeAssetsPanel({
   const selectedReady = selectableAssets.filter((a) => selectedIds.includes(a.id));
 
   // 首次生成直接过；只要选中项里有一个已有结果（覆盖）就先弹确认。
+  // 准入要求连贯性确认时（warn 档非 pass）再弹一次确认框，确认后带 `confirmed: true` 重提一次，
+  // 并落一次确认记忆——资产是项目级的，要写的分集取自失败项 `details.episodeId`。
   const runGenerate = async (ids: string[], overwrites: boolean) => {
     if (ids.length === 0) return;
     if (overwrites && !(await confirm(t.regenerateConfirm))) return;
-    generate.mutate(ids);
+    await submitWithContinuityConfirmation(
+      async (confirmed) => {
+        try {
+          const response = await generate.mutateAsync({
+            assetIds: ids,
+            promptMode: "regenerate",
+            confirmed,
+          });
+          return summarizeTaskSubmission(response).failures;
+        } catch {
+          // 非准入类失败（网络、未配模型）已由 mutation 的 onError 写进提示条，没有可确认的失败项。
+          return [];
+        }
+      },
+      confirm,
+      {
+        message: t.errContinuityRequiresConfirmation,
+        confirmLabel: t.continuityConfirmGenerate,
+      },
+      (confirmedEpisodeId) => void acknowledgeEpisodeContinuity(projectId, confirmedEpisodeId),
+    );
+  };
+
+  /**
+   * 衍生资产行的出图入口：已有图时先确认覆盖，再走连贯性确认-重提编排。
+   *
+   * `promptMode` 沿用画布节点的分流口径（`InfiniteCanvas.tsx::generateOne`）：行里已有生成图 →
+   * `regenerate`（语义上就是「重新生成」，含重写提示词）；没有图 → `reuse`，直接用手上这份提示词出图，
+   * 不顺手改写用户看得见的内容（改写提示词另有行内的「重新生成提示词」按钮）。提示词为空时回退
+   * `regenerate`，让服务端先授权一条再派发，而不是派一个注定失败的空提示词任务。
+   */
+  const runGenerateDerivedImage = async (derived: DerivedAssetRow) => {
+    const hasImage = Boolean(derived.generatedImagePath);
+    if (
+      !(await confirmRegenerate(hasImage, () =>
+        confirm({ message: t.regenerateConfirm, confirmLabel: t.regenerate }),
+      ))
+    ) {
+      return;
+    }
+    await submitWithContinuityConfirmation(
+      async (confirmed) => {
+        try {
+          const response = await generate.mutateAsync({
+            derivedAssetIds: [derived.id],
+            promptMode: hasImage || !derived.prompt.trim() ? "regenerate" : "reuse",
+            confirmed,
+          });
+          return summarizeTaskSubmission(response).failures;
+        } catch {
+          // 非准入类失败（网络、未配模型）已由 mutation 的 onError 写进提示条，没有可确认的失败项。
+          return [];
+        }
+      },
+      confirm,
+      {
+        message: t.errContinuityRequiresConfirmation,
+        confirmLabel: t.continuityConfirmGenerate,
+      },
+      (confirmedEpisodeId) => void acknowledgeEpisodeContinuity(projectId, confirmedEpisodeId),
+    );
   };
 
   return (
@@ -1007,10 +1097,7 @@ function EpisodeAssetsPanel({
 
       {data.isLoading ? (
         // 首次加载：用与资产卡同网格的骨架占位，而不是空文案或纯黑画框（F-075）。
-        <div
-          className="grid grid-cols-1 gap-3 xl:grid-cols-2 2xl:grid-cols-3"
-          data-testid="assets-skeleton"
-        >
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2" data-testid="assets-skeleton">
           {[0, 1, 2].map((index) => (
             <div key={index} className="skeleton-block h-40" />
           ))}
@@ -1018,7 +1105,7 @@ function EpisodeAssetsPanel({
       ) : assets.length === 0 && !isStreaming(extractStream) ? (
         <p className="text-13 text-fg-subtle">{t.empty}</p>
       ) : (
-        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2 2xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           {assets.map((asset) => {
             const media = assetMedia(asset);
             // 失败但已有采纳结果时按成功呈现，chip 与遮罩不标失败；失败详情只在任务中心呈现。
@@ -1338,7 +1425,12 @@ function EpisodeStoryboardTable({
       await generateImages.mutateAsync({ storyboardIds, confirmed: false });
     } catch (error) {
       if (!isContinuityConfirmationRequired(error)) return;
-      if (!(await confirm(t.errContinuityRequiresConfirmation))) {
+      if (
+        !(await confirm({
+          message: t.errContinuityRequiresConfirmation,
+          confirmLabel: t.continuityConfirmGenerate,
+        }))
+      ) {
         setOperationMessage(taskSubmissionErrorMessage(error, t));
         return;
       }
@@ -2171,7 +2263,10 @@ function EpisodeTracksPanel({
         response,
         request,
         confirm,
-        t.errContinuityRequiresConfirmation,
+        {
+          message: t.errContinuityRequiresConfirmation,
+          confirmLabel: t.continuityConfirmGenerate,
+        },
         (retryRequest) => generate.mutate(retryRequest),
         () => void acknowledgeEpisodeContinuity(projectId, episodeId),
       );

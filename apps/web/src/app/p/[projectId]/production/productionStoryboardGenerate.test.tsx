@@ -128,7 +128,7 @@ describe("storyboard table image generation", () => {
     fireEvent.click(buttons[0] as HTMLElement);
     const dialog = await screen.findByRole("dialog", {}, { timeout: 3000 });
     expect(dialog).toHaveTextContent("confirm the continuity warnings");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm and generate" }));
     await waitFor(() => expect(generatePosts()).toHaveLength(2));
     expect(generatePosts()[0]?.json.confirmed).toBe(false);
     expect(generatePosts()[1]?.json.confirmed).toBe(true);

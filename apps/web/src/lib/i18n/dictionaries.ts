@@ -1200,6 +1200,8 @@ const en = {
     "Review and confirm the continuity warnings before generation.",
   errContinuityUnavailable:
     "Continuity information is unavailable. Retry when the episode is available.",
+  // 连贯性确认弹框的主按钮：正文用上面的错误 key，按钮按 DESIGN.md 带宾语。
+  continuityConfirmGenerate: "Confirm and generate",
   // 派生（variant/extend/regenerate）与模板派生路由的 owner 失败码；映射在 `taskSubmissionErrorMessage`。
   errSourceNotFound: "The source result no longer exists. Refresh and try again.",
   errInvalidRelation:
@@ -4513,6 +4515,8 @@ const zh: Dict = {
   errContinuityBlocked: "请先修复连贯性问题，再生成。",
   errContinuityRequiresConfirmation: "请先检查并确认连贯性警告，再生成。",
   errContinuityUnavailable: "连贯性信息暂不可用，请在剧集可用后重试。",
+  // 连贯性确认弹框的主按钮：正文用上面的错误 key，按钮按 DESIGN.md 带宾语。
+  continuityConfirmGenerate: "确认并生成",
   // 派生（variant/extend/regenerate）与模板派生路由的 owner 失败码；映射在 `taskSubmissionErrorMessage`。
   errSourceNotFound: "源结果不存在或已被删除，请刷新后重试。",
   errInvalidRelation: "所选对象在该项目中不存在或已被移除，请刷新后重试。",
@@ -7414,6 +7418,8 @@ const ja: Dict = {
   errContinuityRequiresConfirmation: "生成する前に連続性の警告を確認して承認してください。",
   errContinuityUnavailable:
     "連続性情報を利用できません。エピソードが利用可能になってから再試行してください。",
+  // 连贯性确认弹框的主按钮：正文用上面的错误 key，按钮按 DESIGN.md 带宾语。
+  continuityConfirmGenerate: "確認して生成",
   // 派生（variant/extend/regenerate）与模板派生路由的 owner 失败码；映射在 `taskSubmissionErrorMessage`。
   errSourceNotFound: "元の結果は存在しないか、削除されました。更新してから再試行してください。",
   errInvalidRelation:

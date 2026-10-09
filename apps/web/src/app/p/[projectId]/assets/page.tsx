@@ -26,6 +26,7 @@ import {
   type DerivedAssetPreviewItem,
   type DerivedTemplateKind,
 } from "@/components/AssetDerivedRows";
+import { useConfirm } from "@/components/ConfirmDialog";
 import type { EpisodeSummary } from "@/components/EpisodeScriptsPanel";
 import { type MediaCandidate, MediaCandidateStrip } from "@/components/MediaCandidateStrip";
 import {
@@ -49,6 +50,10 @@ import { PageToolbar } from "@/components/shell/PageToolbar";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api, requestJson } from "@/lib/api";
 import { assetMedia, assetPreviewRatio, groupMediaCandidates } from "@/lib/client/assetProjection";
+import {
+  acknowledgeEpisodeContinuity,
+  submitWithContinuityConfirmation,
+} from "@/lib/client/continuityConfirm";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { projectSummariesQueryOptions } from "@/lib/client/projects";
 import {
@@ -244,6 +249,7 @@ export default function AssetsPage() {
   const [showImport, setShowImport] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
+  const { confirm, dialog } = useConfirm();
   const project = useQuery({
     queryKey: ["project", projectId],
     queryFn: () => api<{ project: { projectType: string } }>(`/api/projects/${projectId}`),
@@ -292,13 +298,20 @@ export default function AssetsPage() {
   const generate = useMutation({
     // 服务端按 assetIds 逐资产分流建任务；全部不可生成时 409 体也带 `failures`，
     // 所以用 requestJson 读体，别让 api() 把它压成一个不点名的 code。
-    mutationFn: async (assetIds: string[]): Promise<TaskSubmissionResponse> => {
+    mutationFn: async ({
+      assetIds,
+      confirmed,
+    }: {
+      assetIds: string[];
+      confirmed: boolean;
+    }): Promise<TaskSubmissionResponse> => {
       const result = await requestJson<
         TaskSubmissionResponse,
         { error?: string; failures?: TaskSubmissionFailure[] }
       >(`/api/projects/${projectId}/assets/generate`, {
         method: "POST",
-        json: { assetIds },
+        // `confirmed` 由连贯性确认弹框确认后置真，服务端据此补确认人与理由放行准入。
+        json: { assetIds, confirmed },
       });
       if (result.ok) return result.data;
       const { failure } = result;
@@ -511,8 +524,10 @@ export default function AssetsPage() {
     );
   }
   /** 提交批量生成；`readyIds` 再过一遍活动任务，全部被剔掉时直接返回，不发空请求。提交后清空勾选。
-   *  勾选可能跨标签页，所以按全部类别的筛选结果算，而不是只看当前标签页。 */
-  function generateSelected() {
+   *  勾选可能跨标签页，所以按全部类别的筛选结果算，而不是只看当前标签页。
+   *  准入要求连贯性确认时弹一次确认框，确认后带 `confirmed: true` 重提并落确认记忆；用户取消则
+   *  保留勾选，方便改选后再提交。 */
+  async function generateSelected() {
     const ids = readyIds(
       filteredAllTypes,
       selected,
@@ -520,7 +535,23 @@ export default function AssetsPage() {
       (asset) => !isAssetImageTaskActive(tasks.data?.tasks ?? [], asset.id),
     );
     if (ids.length === 0) return;
-    generate.mutate(ids);
+    await submitWithContinuityConfirmation(
+      async (confirmed) => {
+        try {
+          const response = await generate.mutateAsync({ assetIds: ids, confirmed });
+          return summarizeTaskSubmission(response).failures;
+        } catch {
+          // 非准入类失败（网络、未配模型）已由 mutation 的 onError 写进提示条，没有可确认的失败项。
+          return [];
+        }
+      },
+      confirm,
+      {
+        message: t.errContinuityRequiresConfirmation,
+        confirmLabel: t.continuityConfirmGenerate,
+      },
+      (episodeId) => void acknowledgeEpisodeContinuity(projectId, episodeId),
+    );
     setSelected(clearSelection());
   }
   const taskRows = tasks.data?.tasks ?? [];
@@ -669,7 +700,7 @@ export default function AssetsPage() {
             type="button"
             className="btn btn-secondary btn-sm"
             disabled={batchState.disabled}
-            onClick={generateSelected}
+            onClick={() => void generateSelected()}
           >
             {batchState.busy && <Loader2 size={12} className="animate-spin" />}
             {batchState.label}
@@ -699,6 +730,9 @@ export default function AssetsPage() {
           {operationMessage}
         </div>
       )}
+
+      {/* 连贯性确认弹框：`useConfirm` 的 dialog 必须在组件树里渲染一次才会出现。 */}
+      {dialog}
 
       {data.isLoading ? (
         <LoadingPanel label={t.loading} />

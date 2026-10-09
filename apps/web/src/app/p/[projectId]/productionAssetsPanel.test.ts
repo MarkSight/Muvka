@@ -138,7 +138,9 @@ describe("episode assets panel operations", () => {
 
     expect(panel).toContain("<AssetCardProcessing");
     expect(panel).not.toContain('runPrompt("asset"');
-    expect(processingSource).toContain("runAssetCardProcessing(api, projectId, asset.id");
+    expect(processingSource).toContain(
+      "runAssetCardProcessing(requestAssetGenerate, projectId, asset.id",
+    );
     expect(processingSource).toContain("t.editPrompt");
     expect(processingSource).toContain("t.regenerate");
     expect(processingSource).toContain("t.generateImage");
@@ -209,6 +211,13 @@ describe("episode assets panel readability (F-041 / F-075 / F-076)", () => {
     expect(panel).toContain("skeleton-block");
     expect(panel).toContain("ratioLabel={");
     expect(panel).toContain("t.assetSheetBadge");
+  });
+
+  it("caps the production asset grid at two cards per row（2026-10-09 用户裁定）", () => {
+    const panel = assetsPanelSource();
+    // 2026-10-09 用户裁定：资产清单每排两个内容，不再在 2xl 视口铺三列。
+    expect(panel).toContain("grid grid-cols-1 gap-3 xl:grid-cols-2");
+    expect(panel).not.toContain("2xl:grid-cols-3");
   });
 });
 

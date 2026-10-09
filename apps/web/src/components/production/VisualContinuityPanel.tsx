@@ -19,7 +19,12 @@
 import { useConfirm } from "@/components/ConfirmDialog";
 import { CopyIdButton } from "@/components/CopyIdButton";
 import { api, requestJson } from "@/lib/api";
+import {
+  acknowledgeEpisodeContinuity,
+  submitWithContinuityConfirmation,
+} from "@/lib/client/continuityConfirm";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
+import type { TaskSubmissionFailure } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import type {
   VisualContinuityCandidateView,
@@ -87,6 +92,8 @@ export interface VisualContinuityActionOutcome {
   /** 失败时的稳定服务端码（409 的响应体会带）；成功时没有。 */
   code?: string;
   message?: string;
+  /** 逐条失败项（准入类 409 会带）；连贯性确认要靠里面的 `details.episodeId` 定位分集。 */
+  failures?: TaskSubmissionFailure[];
 }
 
 /** 卡片能发的四个写动作；具体打到哪个 owner 路由由 `actionsFor` 决定。 */
@@ -682,7 +689,7 @@ async function submit(
 ): Promise<VisualContinuityActionOutcome> {
   const result = await requestJson<
     Record<string, unknown>,
-    { code?: string; error?: string; message?: string }
+    { code?: string; error?: string; message?: string; failures?: TaskSubmissionFailure[] }
   >(path, { method, json: body });
   if (result.ok) return { ok: true };
   const failure = result.failure.body;
@@ -690,6 +697,7 @@ async function submit(
     ok: false,
     code: failure?.code ?? failure?.error ?? `request_failed_${result.failure.status}`,
     ...(failure?.message ? { message: failure.message } : {}),
+    ...(failure?.failures?.length ? { failures: failure.failures } : {}),
   };
 }
 
@@ -716,6 +724,8 @@ export function VisualContinuityPanel({
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
+  // 面板自己的确认框实例：卡片里的那个只服务 gate 与换身份，资产类动作的连贯性确认走这里。
+  const { confirm, dialog: assetConfirmDialog } = useConfirm();
   const idsKey = [...targetIds].join(",");
   // 行投影进 query key：内容或顺序变了就重新取，面板不会显示上一次的行
   const query = useQuery({
@@ -738,6 +748,31 @@ export function VisualContinuityPanel({
     invalidateTasksQuery(queryClient, projectId);
   };
 
+  /**
+   * 资产类动作的确认-重提：准入要求连贯性确认时弹框，确认后带 `confirmed: true` 重提一次并落确认记忆。
+   *
+   * 返回最后一次动作结果：没有需要确认的失败项、或用户取消时就是首次结果，卡片按既有方式显示错误码。
+   * `replaceIdentity` 不带这层包装——它自己的 `confirmed: true` 是身份替换的确认，与准入无关。
+   */
+  const runAssetAction = async (
+    run: (confirmed: boolean) => Promise<VisualContinuityActionOutcome>,
+  ): Promise<VisualContinuityActionOutcome> => {
+    let last: VisualContinuityActionOutcome = { ok: true };
+    await submitWithContinuityConfirmation(
+      async (confirmed) => {
+        last = await run(confirmed);
+        return last.ok ? [] : (last.failures ?? []);
+      },
+      confirm,
+      {
+        message: t.errContinuityRequiresConfirmation,
+        confirmLabel: t.continuityConfirmGenerate,
+      },
+      (episodeId) => void acknowledgeEpisodeContinuity(projectId, episodeId),
+    );
+    return last;
+  };
+
   const actionsFor = (item: VisualContinuityItemView): VisualContinuityActions => {
     // 资产 / 派生资产走 assets/generate；分镜与轨道各自有生成路由
     const assetIds = item.targetKind === "asset" ? { assetIds: [item.targetId] } : {};
@@ -746,11 +781,14 @@ export function VisualContinuityPanel({
     const batch = { ...assetIds, ...derivedAssetIds };
     return {
       preserveIdentity: async () => {
-        const outcome = await submit(`/api/projects/${projectId}/assets/generate`, {
-          ...batch,
-          promptMode: "reuse",
-          generationMode: "preserve_identity",
-        });
+        const outcome = await runAssetAction((confirmed) =>
+          submit(`/api/projects/${projectId}/assets/generate`, {
+            ...batch,
+            promptMode: "reuse",
+            generationMode: "preserve_identity",
+            ...(confirmed ? { confirmed: true } : {}),
+          }),
+        );
         if (outcome.ok) invalidate();
         return outcome;
       },
@@ -776,10 +814,13 @@ export function VisualContinuityPanel({
               ? await submit(`/api/projects/${projectId}/tracks/generate`, {
                   trackIds: [item.targetId],
                 })
-              : await submit(`/api/projects/${projectId}/assets/generate`, {
-                  ...batch,
-                  promptMode: "reuse",
-                });
+              : await runAssetAction((confirmed) =>
+                  submit(`/api/projects/${projectId}/assets/generate`, {
+                    ...batch,
+                    promptMode: "reuse",
+                    ...(confirmed ? { confirmed: true } : {}),
+                  }),
+                );
         if (outcome.ok) invalidate();
         return outcome;
       },
@@ -836,6 +877,8 @@ export function VisualContinuityPanel({
           />
         ))}
       </div>
+      {/* 资产类动作的连贯性确认框：`useConfirm` 的 dialog 必须在组件树里渲染一次才会出现。 */}
+      {assetConfirmDialog}
     </section>
   );
 }

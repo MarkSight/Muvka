@@ -36,7 +36,11 @@ import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { MentionTextarea } from "@/components/MentionTextarea";
 import { PromptSlotEditor } from "@/components/PromptSlotEditor";
 import { useAgentConversations } from "@/components/agent/useAgentConversations";
-import { api } from "@/lib/api";
+import { api, requestJson } from "@/lib/api";
+import {
+  acknowledgeEpisodeContinuity,
+  submitWithContinuityConfirmation,
+} from "@/lib/client/continuityConfirm";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { confirmRegenerate, promptGenerationMode } from "@/lib/client/promptGeneration";
 import {
@@ -48,6 +52,8 @@ import {
 } from "@/lib/client/taskButtons";
 import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import {
+  type TaskSubmissionFailure,
+  type TaskSubmissionResponse,
   invalidateTaskSubmissionQueries,
   taskSubmissionErrorMessage,
 } from "@/lib/client/taskSubmission";
@@ -1612,6 +1618,38 @@ export function InfiniteCanvas({
     onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
   });
 
+  /**
+   * 资产 / 派生资产节点的生成提交，返回准入失败项（无失败返回空数组）。
+   *
+   * 用 `requestJson` 读 409 体，而不是让 `api()` 把它压成一个不点名的 code——连贯性确认要靠失败项里的
+   * `details.episodeId` 定位要写确认记忆的分集。其余失败照旧抛出，交给画布左上角的错误条。
+   */
+  const submitAssetGenerate = useCallback(
+    async (node: CanvasNode, confirmed: boolean): Promise<TaskSubmissionFailure[]> => {
+      const result = await requestJson<
+        TaskSubmissionResponse,
+        { error?: string; failures?: TaskSubmissionFailure[] }
+      >(`/api/projects/${projectId}/assets/generate`, {
+        method: "POST",
+        json:
+          node.kind === "derived"
+            ? {
+                assetIds: [],
+                derivedAssetIds: [node.refId],
+                model: nodeModels[node.id] ?? null,
+                confirmed,
+              }
+            : { assetIds: [node.refId], model: nodeModels[node.id] ?? null, confirmed },
+      });
+      if (result.ok) return [];
+      const { failure } = result;
+      if (failure.status === 0) throw new Error("network_unreachable");
+      if (failure.status === 409 && failure.body?.failures?.length) return failure.body.failures;
+      throw new Error(failure.body?.error ?? `request_failed_${failure.status}`);
+    },
+    [projectId, nodeModels],
+  );
+
   /** 提交单个节点的生成：先把检查器草稿落盘（保证生成用的是最新提示词），再按类型走对应 route。 */
   const generateOne = useCallback(
     async (node: CanvasNode) => {
@@ -1662,15 +1700,21 @@ export function InfiniteCanvas({
           method: "POST",
           json: { gateId: node.refId },
         });
-      return api(`/api/projects/${projectId}/assets/generate`, {
-        method: "POST",
-        json:
-          node.kind === "derived"
-            ? { assetIds: [], derivedAssetIds: [node.refId], model: nodeModels[node.id] ?? null }
-            : { assetIds: [node.refId], model: nodeModels[node.id] ?? null },
-      });
+      // 资产 / 派生资产要过连续性准入：准入可能要求用户确认，所以先提交一次，需要确认时弹框，
+      // 确认后带 `confirmed: true` 重提一次并落确认记忆；取消或仍被拦就把失败抛给错误条。
+      const { failures } = await submitWithContinuityConfirmation(
+        (confirmed) => submitAssetGenerate(node, confirmed),
+        confirm,
+        {
+          message: t.errContinuityRequiresConfirmation,
+          confirmLabel: t.continuityConfirmGenerate,
+        },
+        (episodeId) => void acknowledgeEpisodeContinuity(projectId, episodeId),
+      );
+      const unresolved = failures[0];
+      if (unresolved) throw new Error(unresolved.code ?? "continuity_unavailable");
     },
-    [projectId, nodeModels, savePrompt.mutateAsync],
+    [projectId, nodeModels, savePrompt.mutateAsync, confirm, t, submitAssetGenerate],
   );
 
   /** 单节点生成；`onSuccess` 失效查询，失败把服务端 code 翻成文案。 */

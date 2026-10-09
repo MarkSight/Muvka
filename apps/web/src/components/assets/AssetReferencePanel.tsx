@@ -12,8 +12,18 @@
  */
 "use client";
 
+import { useConfirm } from "@/components/ConfirmDialog";
 import { useModalDialog } from "@/components/useModalDialog";
-import { api } from "@/lib/api";
+import { api, requestJson } from "@/lib/api";
+import {
+  acknowledgeEpisodeContinuity,
+  submitWithContinuityConfirmation,
+} from "@/lib/client/continuityConfirm";
+import {
+  type TaskSubmissionFailure,
+  type TaskSubmissionResponse,
+  failureMessage as failureMessageForLocale,
+} from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, Loader2, RefreshCw, X } from "lucide-react";
@@ -117,18 +127,64 @@ export function AssetReferencePanel({
   // 关闭事件（Esc / 点遮罩）桥回 `onClose`。
   const dialogRef = useModalDialog(true, onClose);
   const query = useAssetReferenceResult(projectId, assetId, assetKind);
+  const { confirm, dialog: confirmDialog } = useConfirm();
+  /** 准入拒绝的文案；准入没过就没有任务，任务中心里查不到，只能在本面板说明。 */
+  const [failureText, setFailureText] = React.useState<string | null>(null);
   const regenerate = useMutation({
-    mutationFn: () =>
-      api<{ taskSubmission: unknown }>(`/api/projects/${projectId}/assets/generate`, {
+    // 用 `requestJson` 读 409 体，而不是让 `api()` 把它压成一个不点名的 code——连贯性确认要靠失败项里的
+    // `details.episodeId` 定位要写确认记忆的分集。返回准入失败项，其余状态码抛出交给 `isError`。
+    mutationFn: async (confirmed: boolean): Promise<TaskSubmissionFailure[]> => {
+      const result = await requestJson<
+        TaskSubmissionResponse,
+        { error?: string; failures?: TaskSubmissionFailure[] }
+      >(`/api/projects/${projectId}/assets/generate`, {
         method: "POST",
         // 「救援」是重生成/修复动作：派任务前一律重新出一份提示词，不复用旧提示词
         // （docs/designs/2026-09-05-提示词生成与媒体生成原子化.md）。
-        json:
-          assetKind === "derived_asset"
-            ? { derivedAssetIds: [assetId], promptMode: "regenerate" }
-            : { assetIds: [assetId], promptMode: "regenerate" },
-      }),
+        json: {
+          ...(assetKind === "derived_asset"
+            ? { derivedAssetIds: [assetId] }
+            : { assetIds: [assetId] }),
+          promptMode: "regenerate",
+          confirmed,
+        },
+      });
+      if (result.ok) return [];
+      const { failure } = result;
+      if (failure.status === 0) throw new Error("network_unreachable");
+      if (failure.status === 409 && failure.body?.failures?.length) return failure.body.failures;
+      throw new Error(failure.body?.error ?? `request_failed_${failure.status}`);
+    },
   });
+
+  /**
+   * 重生成入口：准入要求确认时弹框，确认后带 `confirmed: true` 重提一次并落确认记忆。
+   *
+   * 非准入类失败没有可确认的失败项，由 `regenerate.isError` 呈现，所以这里吞掉异常只处理准入结果。
+   */
+  const runRegenerate = async () => {
+    setFailureText(null);
+    const { failures } = await submitWithContinuityConfirmation(
+      async (confirmed) => {
+        try {
+          return await regenerate.mutateAsync(confirmed);
+        } catch {
+          return [];
+        }
+      },
+      confirm,
+      {
+        message: t.errContinuityRequiresConfirmation,
+        confirmLabel: t.continuityConfirmGenerate,
+      },
+      (episodeId) => void acknowledgeEpisodeContinuity(projectId, episodeId),
+    );
+    setFailureText(
+      failures.length === 0
+        ? null
+        : failures.map((failure) => failureMessageForLocale(failure, t)).join("\n"),
+    );
+  };
 
   /**
    * 跳到生产页定位到这条引用：把来源类型折成 focus 参数，再挑出对应的目标 id。
@@ -220,7 +276,7 @@ export function AssetReferencePanel({
             type="button"
             className="btn w-full"
             disabled={regenerate.isPending}
-            onClick={() => regenerate.mutate()}
+            onClick={() => void runRegenerate()}
           >
             {regenerate.isPending ? (
               <Loader2 size={12} className="animate-spin" />
@@ -231,6 +287,11 @@ export function AssetReferencePanel({
           </button>
           {regenerate.isError && (
             <p className="text-12 text-status-danger-fg">{t.assetRefFailed}</p>
+          )}
+          {failureText && (
+            <p role="alert" className="whitespace-pre-wrap text-12 text-status-danger-fg">
+              {failureText}
+            </p>
           )}
           {[t.rescueInpaint, t.rescueFaceSwap, t.rescueUpscale].map((label) => (
             <div
@@ -243,6 +304,10 @@ export function AssetReferencePanel({
           ))}
         </div>
       </div>
+
+      {/* 连贯性确认弹框：`useConfirm` 的 dialog 必须在组件树里渲染一次才会出现。
+          两个 dialog 都走 `showModal`，后开的确认框落在 top layer 上层，不会被本面板挡住。 */}
+      {confirmDialog}
     </dialog>
   );
 }

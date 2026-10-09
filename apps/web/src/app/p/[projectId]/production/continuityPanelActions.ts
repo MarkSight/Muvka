@@ -1,13 +1,15 @@
 /**
- * production 页连贯性动作的页面级编排：提交生成后失效相关查询、只重试「需要确认」的失败轨、
- * 确认后落确认记忆，以及把自动修复计划里的生成动作分桶派发到既有生成路由。
+ * production 页连贯性动作的页面级编排：提交生成后失效相关查询、只重试「需要确认」的失败轨，
+ * 以及把自动修复计划里的生成动作分桶派发到既有生成路由。
  *
  * 只做 UI 侧的失效、重试与派发串接，不写库；写库与任务创建由 `tracks/generate` 等路由和
  * 任务 worker 负责（2026-10-09 连贯性确认记忆与自动修复设计 D-02/D-04）。与 `page.tsx`
  * 同属一层，放在单独文件是为了让 tripwire 测试能直接调用这些函数。
+ * 资产类入口的确认-重提编排与写确认记忆的调用在 `lib/client/continuityConfirm`（跨页共用，
+ * 不能放在本页目录里被别的页面反向 import）。
  */
 
-import { api } from "@/lib/api";
+import type { ContinuityConfirmText } from "@/lib/client/continuityConfirm";
 import type { TaskSubmissionResponse } from "@/lib/client/taskSubmission";
 import {
   invalidateTaskSubmissionQueries,
@@ -38,14 +40,14 @@ export function invalidateEpisodeTrackGeneration(
  * 只重试这些轨。
  *
  * 已经确认过（`request.confirmed` 为 true）就直接返回，否则确认弹窗会在重试失败后再弹一次。
- * 其他失败 code（如 `continuity_blocked`）不在此重试，保留页面上的失败提示；确认文案由调用方传入，
+ * 其他失败 code（如 `continuity_blocked`）不在此重试，保留页面上的失败提示；文案由调用方传入，
  * 本模块不持有 i18n key。回调 `retry` 返回 void，重试结果由调用方的 mutation 自己处理。
  */
 export async function retryContinuityConfirmationFailures(
   response: TaskSubmissionResponse,
   request: { trackIds: string[]; confirmed: boolean },
-  confirm: (message: string) => Promise<boolean>,
-  confirmationMessage: string,
+  confirm: (text: ContinuityConfirmText) => Promise<boolean>,
+  text: ContinuityConfirmText,
   retry: (request: { trackIds: string[]; confirmed: boolean }) => void,
   acknowledge?: () => void,
 ) {
@@ -55,30 +57,11 @@ export async function retryContinuityConfirmationFailures(
     const trackId = (failure as typeof failure & { trackId?: string }).trackId;
     return failure.code === "continuity_confirmation_required" && trackId ? [trackId] : [];
   });
-  if (confirmationTrackIds.length > 0 && (await confirm(confirmationMessage))) {
+  if (confirmationTrackIds.length > 0 && (await confirm(text))) {
     // 确认动作本身落一次确认记忆（服务端实时重算指纹），下次同批 finding 不再弹窗；
     // ack 失败不影响本次重提，最多下次再确认一遍。
     acknowledge?.();
     retry({ trackIds: confirmationTrackIds, confirmed: true });
-  }
-}
-
-/**
- * 409 确认框确认之后落一次确认记忆（设计 D-02）。
- *
- * 服务端实时重算审计指纹并连同当前档位落库，请求体刻意为空。失败被刻意吞掉：
- * ack 只影响「下次是否重复弹窗」，不该打断用户已经在进行的生成重提。
- */
-export async function acknowledgeEpisodeContinuity(
-  projectId: string,
-  episodeId: string,
-): Promise<void> {
-  try {
-    await api(`/api/projects/${projectId}/episodes/${episodeId}/continuity/ack`, {
-      method: "POST",
-    });
-  } catch {
-    // 刻意忽略：见上。
   }
 }
 

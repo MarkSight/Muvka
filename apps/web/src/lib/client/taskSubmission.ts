@@ -45,6 +45,12 @@ export interface TaskSubmissionFailure {
   /** 路由分流类失败随码返回的数值参数（引用数 / 档位容量），用于组句，不是展示文案。 */
   referenceCount?: number;
   max?: number;
+  /**
+   * 准入类失败随码返回的判定事实（分集 id、审计状态、主导审计项等）。连续性准入的
+   * `continuity_confirmation_required` 靠里面的 `episodeId` 定位要写确认记忆的分集——
+   * 资产生成是项目级的，入口自己不知道目标属于哪一集。
+   */
+  details?: Record<string, unknown>;
 }
 
 /** 折算后的提交摘要，供提示条与计数展示。 */
