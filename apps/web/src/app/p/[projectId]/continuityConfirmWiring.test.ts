@@ -5,9 +5,12 @@
  * SSE；这里要守的是「每个入口都调了同一个编排、都渲染了自己的确认框」这类结构事实，源码断言更直接。
  * 守护的契约：任何走 `assets/generate` 的入口都必须把提交交给 `submitWithContinuityConfirmation`，
  * 并渲染 `useConfirm` 的 `dialog`——漏掉任意一处，用户就会在 `warn` 档分集里看到那句错误文案却无处确认，
- * 生成永远发不出去。行为细节由 `lib/client/continuityConfirm.test.ts` 与
+ * 生成永远发不出去。确认框正文走专用 key（`t.continuityConfirmBody`），不借用错误条文案
+ * `errContinuityRequiresConfirmation`——后者同时是失败陈述，用作弹框提问读起来不像在问用户。
+ * 行为细节由 `lib/client/continuityConfirm.test.ts` 与
  * `production/productionAssetsGenerate.test.tsx` 覆盖。
- * 回归来源：docs/fixlog/2026-10-09-资产生成入口连贯性确认接线.md。
+ * 回归来源：docs/fixlog/2026-10-09-资产生成入口连贯性确认接线.md；
+ * 正文分离：docs/fixlog/2026-10-09-连贯性确认框正文与错误条文案分离.md。
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -34,6 +37,8 @@ describe("asset generation entries wire the continuity confirmation flow", () =>
     expect(source).toContain("submitWithContinuityConfirmation(");
     expect(source).toContain("acknowledgeEpisodeContinuity(");
     expect(source).toContain("t.continuityConfirmGenerate");
+    // 弹框正文走专用 key，不借用错误条文案；退回 `errContinuityRequiresConfirmation` 即为回归。
+    expect(source).toContain("t.continuityConfirmBody");
     // 确认框不渲染就永远不会出现（`useConfirm` 的 dialog 必须在组件树里）。
     expect(source).toMatch(/\{dialog\}|\{confirmDialog\}|\{assetConfirmDialog\}/);
   });
@@ -53,5 +58,14 @@ describe("asset generation entries wire the continuity confirmation flow", () =>
     ];
     for (const label of labels) expect(label.trim().length).toBeGreaterThan(0);
     expect(new Set(labels).size).toBe(3);
+  });
+
+  it("regression: 确认框正文与错误条文案分离且三语齐备（2026-10-09）", () => {
+    for (const locale of ["en", "zh", "ja"] as const) {
+      const { continuityConfirmBody, errContinuityRequiresConfirmation } = DICTIONARIES[locale];
+      expect(continuityConfirmBody.trim().length).toBeGreaterThan(0);
+      // 正文是给弹框的请求；错误条版是失败陈述。两者退回共用一句即为回归。
+      expect(continuityConfirmBody).not.toBe(errContinuityRequiresConfirmation);
+    }
   });
 });

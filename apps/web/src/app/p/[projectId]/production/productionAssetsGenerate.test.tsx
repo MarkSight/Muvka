@@ -154,7 +154,7 @@ describe("production asset panel image generation", () => {
     await submitBatchGeneration();
 
     const dialog = await screen.findByRole("dialog", {}, { timeout: 3000 });
-    expect(dialog).toHaveTextContent("confirm the continuity warnings");
+    expect(dialog).toHaveTextContent("Generate anyway?");
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm and generate" }));
 
     await waitFor(() => expect(generatePosts()).toHaveLength(2));

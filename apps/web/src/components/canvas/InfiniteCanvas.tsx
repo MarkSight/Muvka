@@ -1706,7 +1706,7 @@ export function InfiniteCanvas({
         (confirmed) => submitAssetGenerate(node, confirmed),
         confirm,
         {
-          message: t.errContinuityRequiresConfirmation,
+          message: t.continuityConfirmBody,
           confirmLabel: t.continuityConfirmGenerate,
         },
         (episodeId) => void acknowledgeEpisodeContinuity(projectId, episodeId),

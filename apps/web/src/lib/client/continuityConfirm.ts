@@ -18,7 +18,7 @@
 import { api } from "@/lib/api";
 import type { TaskSubmissionFailure } from "./taskSubmission";
 
-/** 确认弹框的两段文案：正文沿用既有错误 key，主按钮按设计规范带宾语。 */
+/** 确认弹框的两段文案：正文用 `t.continuityConfirmBody`，主按钮按设计规范带宾语。 */
 export type ContinuityConfirmText = {
   message: string;
   confirmLabel: string;

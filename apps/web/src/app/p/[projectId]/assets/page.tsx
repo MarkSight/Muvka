@@ -547,7 +547,7 @@ export default function AssetsPage() {
       },
       confirm,
       {
-        message: t.errContinuityRequiresConfirmation,
+        message: t.continuityConfirmBody,
         confirmLabel: t.continuityConfirmGenerate,
       },
       (episodeId) => void acknowledgeEpisodeContinuity(projectId, episodeId),

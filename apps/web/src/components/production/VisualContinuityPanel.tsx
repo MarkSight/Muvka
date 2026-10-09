@@ -765,7 +765,7 @@ export function VisualContinuityPanel({
       },
       confirm,
       {
-        message: t.errContinuityRequiresConfirmation,
+        message: t.continuityConfirmBody,
         confirmLabel: t.continuityConfirmGenerate,
       },
       (episodeId) => void acknowledgeEpisodeContinuity(projectId, episodeId),
