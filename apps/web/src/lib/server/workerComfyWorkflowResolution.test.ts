@@ -133,6 +133,95 @@ describe("resolveComfyWorkflow with a pinned built-in id", () => {
   });
 });
 
+describe("resolveComfyWorkflow 按可提供的参考图数选档（2026-10-09）", () => {
+  // fixlog：docs/fixlog/2026-10-09-批量生成提示词模型回落与工作流选档.md
+  /** 一份可探测的最小文生图工作流；`referenceCount` 个 LoadImage 位即它需要的参考图数。 */
+  function composeGraph(referenceCount: number): string {
+    const graph: Record<string, { class_type: string; inputs: Record<string, unknown> }> = {
+      "1": {
+        class_type: "UNETLoader",
+        inputs: { unet_name: "qwen_image.safetensors", weight_dtype: "default" },
+      },
+      "2": {
+        class_type: "CLIPLoader",
+        inputs: { clip_name: "qwen_vl.safetensors", type: "qwen_image" },
+      },
+      "3": { class_type: "CLIPTextEncode", inputs: { text: "the prompt", clip: ["2", 0] } },
+      "4": {
+        class_type: "KSampler",
+        inputs: { model: ["1", 0], positive: ["3", 0], latent_image: ["1", 0], seed: 1 },
+      },
+      "5": { class_type: "VAEDecode", inputs: { samples: ["4", 0] } },
+      "6": { class_type: "SaveImage", inputs: { images: ["5", 0] } },
+    };
+    for (let index = 0; index < referenceCount; index += 1) {
+      graph[String(10 + index)] = {
+        class_type: "LoadImage",
+        inputs: { image: `ref_${index}.png` },
+      };
+    }
+    return JSON.stringify(graph);
+  }
+
+  function addGraphWorkflow(db: Db, id: string, referenceCount: number, createdAt: number) {
+    db.insert(comfyApiFiles)
+      .values({
+        id,
+        name: id,
+        kind: "image",
+        json: composeGraph(referenceCount),
+        status: "ready",
+        createdAt,
+      })
+      .run();
+  }
+
+  it("0 参考的意图选中文生图档，而不是最新的双参考工作流", () => {
+    const db = makeDb();
+    addGraphWorkflow(db, "wf_t2i", 0, 100);
+    addGraphWorkflow(db, "wf_ref1", 1, 200);
+    addGraphWorkflow(db, "wf_ref2", 2, 300);
+
+    expect(resolveComfyWorkflow(db, "image", undefined, 0).id).toBe("wf_t2i");
+    expect(resolveComfyWorkflow(db, "image", undefined, 1).id).toBe("wf_ref1");
+    expect(resolveComfyWorkflow(db, "image", undefined, 2).id).toBe("wf_ref2");
+  });
+
+  it("没有容量恰好的档位时选可行档里容量最大的，与注册先后无关", () => {
+    const db = makeDb();
+    addGraphWorkflow(db, "wf_t2i", 0, 100);
+    addGraphWorkflow(db, "wf_ref2", 2, 200);
+    addGraphWorkflow(db, "wf_ref1", 1, 300);
+
+    // 3 张参考：没有恰好的 3 参考档，容量最大的可行档是 2 参考工作流，即使它更旧。
+    expect(resolveComfyWorkflow(db, "image", undefined, 3).id).toBe("wf_ref2");
+  });
+
+  it("一个可行档都没有时维持既有最新优先，让投影门给出可行动错误", () => {
+    const db = makeDb();
+    addGraphWorkflow(db, "wf_ref1", 1, 100);
+    addGraphWorkflow(db, "wf_ref2", 2, 300);
+
+    expect(resolveComfyWorkflow(db, "image", undefined, 0).id).toBe("wf_ref2");
+  });
+
+  it("pin 了工作流 id 时忽略容量约束，仍然按 pin 选择", () => {
+    const db = makeDb();
+    addGraphWorkflow(db, "wf_t2i", 0, 100);
+    addGraphWorkflow(db, "wf_ref2", 2, 300);
+
+    expect(resolveComfyWorkflow(db, "image", "wf_ref2", 0).id).toBe("wf_ref2");
+  });
+
+  it("不传约束时行为与旧版一致（最新 ready 优先）", () => {
+    const db = makeDb();
+    addGraphWorkflow(db, "wf_t2i", 0, 100);
+    addGraphWorkflow(db, "wf_ref2", 2, 300);
+
+    expect(resolveComfyWorkflow(db, "image").id).toBe("wf_ref2");
+  });
+});
+
 describe("detectDuplicateImageOutput", () => {
   function candidate(db: Db, targetId: string, name: string, bytes: string, createdAt: number) {
     const filePath = `storage/images/${name}.png`;

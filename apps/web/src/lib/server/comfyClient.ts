@@ -20,6 +20,7 @@ import { materializeForProvider } from "@markartland/db";
 import {
   type ComfyGraph,
   type ComfyOutputRef,
+  type ComfyWorkflowMapping,
   type H3WeightDType,
   applyWorkflowInputs,
   comfyViewUrl,
@@ -392,6 +393,28 @@ export async function runComfyJob(
 }
 
 /**
+ * 一份 ComfyUI 工作流需要几张参考图：LoadImage 位数量加必填的具名链槽。与投影门
+ * （{@link runComfyJobInternal} 的可行性判定）同一口径，供无 pin 时的选档共用，防止两处公式漂移。
+ */
+export function comfyRequiredReferenceImages(mapping: ComfyWorkflowMapping): number {
+  return (
+    mapping.imagePaths.length + (mapping.linkSlots ?? []).filter((slot) => slot.required).length
+  );
+}
+
+/**
+ * 一次生成能提供几张可填进图片位的参考图：身份参考加首尾帧。无具名帧槽的工作流会把首尾帧
+ * 折叠成身份参考，数量不变；有具名帧槽时不折叠，这几个角色都是可填位的素材。供选档在派发前
+ * 比较容量，避免把 0 参考的意图派给 N 参考工作流后撞上确定性的投影失败。
+ */
+export function comfyProvidedReferenceImages(intent: GenerationIntent): number {
+  return intent.material.filter(
+    (item) =>
+      item.role === "identity_ref" || item.role === "first_frame" || item.role === "last_frame",
+  ).length;
+}
+
+/**
  * {@link runComfyJob} 的实际执行体，调用前提是已持有端点租约。
  *
  * 不可行的投影会带缺口信息抛错：缺 `identity_ref` 时给「还差几张参考图」的可操作提示，其余缺口列出名字。
@@ -438,8 +461,7 @@ async function runComfyJobInternal(
       };
   const projection = project(projectedIntent, inputContractFromComfy(mapping));
   if (!projection.feasible) {
-    const needed =
-      mapping.imagePaths.length + (mapping.linkSlots ?? []).filter((slot) => slot.required).length;
+    const needed = comfyRequiredReferenceImages(mapping);
     const provided = intent.material.filter((m) => m.role === "identity_ref").length;
     if (needed > 0 && projection.gaps.includes("identity_ref")) {
       const plural = needed === 1 ? "" : "s";

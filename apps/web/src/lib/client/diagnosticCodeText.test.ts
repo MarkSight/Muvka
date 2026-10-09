@@ -334,6 +334,12 @@ describe("F-140 任务页失败原因白话（真实失败原因原文）", () =
         "[provider_error] Failed after 3 attempts. Last error: AI_APICallError: Cannot connect to API: Connect Timeout Error (attempted address: 192.0.2.10:8400, timeout: 10000ms); will not retry (2/2); next action: retry_same_step",
       code: "provider_error",
     },
+    {
+      // 2026-10-09 真实事故：LM Studio 占位模型名不在服务上，批量生成 9 任务全灭。
+      reason:
+        "[provider_error] unknown model 'local-model'; available: ['deepseek-v4-flash', 'Qwen3.8-27B-FP8']; will not retry (2/2); next action: retry_same_step",
+      code: "provider_error",
+    },
   ];
 
   it.each(LOCALES)("%s：每个真实原因都换成白话，不露原码、原始英文与方括号", (locale) => {
@@ -371,6 +377,21 @@ describe("F-140 任务页失败原因白话（真实失败原因原文）", () =
     const plain = diagnosticReasonText("[provider_error] Failed after 3 attempts.", t);
     expect(new Set([context, connect, plain]).size).toBe(3);
     expect(context.toLowerCase()).toContain("long");
+  });
+
+  it("provider_error 细分：模型名不在连接上时给可行动白话，而不是「稍后再试」（2026-10-09）", () => {
+    // fixlog：docs/fixlog/2026-10-09-批量生成提示词模型回落与工作流选档.md
+    const reason = REAL[6]?.reason ?? "";
+    expect(reason).toContain("unknown model");
+    for (const locale of LOCALES) {
+      const t = DICTIONARIES[locale];
+      const text = diagnosticReasonText(reason, t, { locale });
+      // 与通用句区分开：这句的成因是「模型名不存在」，重试和换时间都没用，必须改选模型。
+      expect(text, locale).not.toBe(t.diagnosticCode_provider_error);
+      expect(text, locale).toBe(diagnosticCodeText("provider_error", t, { detail: reason }));
+      expect(text, locale).not.toContain("local-model");
+      expect(text, locale).not.toContain("will not retry");
+    }
   });
 
   it.each(LOCALES)("%s：无码自由文本原因有白话（流停滞 / 缺视频提示词 / 缺参考图）", (locale) => {

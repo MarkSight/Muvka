@@ -97,6 +97,7 @@ import {
   matchVoice,
   planContinuityCarriers,
   pollVendorVideoJob,
+  probeComfyWorkflow,
   project,
   providerBaseUrl,
   resolveCapabilityProfile,
@@ -159,7 +160,11 @@ import {
 import type { AssetGenerationPlan } from "./assetGenerationPolicy";
 import { compileAssetImagePrompt, isArtManualAssetType } from "./assetPrompt";
 import { auditOwner } from "./audit/auditOwner";
-import { runComfyJob } from "./comfyClient";
+import {
+  comfyProvidedReferenceImages,
+  comfyRequiredReferenceImages,
+  runComfyJob,
+} from "./comfyClient";
 import { ensureBuiltinStudioWorkflows } from "./comfyStudioWorkflowSeed";
 import { withCreditCharge } from "./commerce";
 import {
@@ -3579,10 +3584,12 @@ function buildJobPayload(
 }
 
 /**
- * 解析要跑的 ComfyUI 工作流：给了 `fileId` 且存在就用它；没给时在该 kind 的候选里按确定规则选一份：
- * 已适配完成（`ready`）优先，其次注册时间新者优先，最后按 id 升序打破同时间戳——
- * 同一批注册的多份工作流不能因 SQLite 行顺序而时而选这份时而选那份。没有任何 `ready` 时才退回
- * 其他状态的工作流（保持旧行为）。有多个候选时把选中的工作流 id 记进审计轨迹，便于事后对账。
+ * 解析要跑的 ComfyUI 工作流：给了 `fileId` 且存在就用它（pin 是硬选择，容量不符交给投影门报错）；
+ * 没给时在该 kind 的候选里按确定规则选一份：已适配完成（`ready`）优先，其次注册时间新者优先，最后按
+ * id 升序打破同时间戳——同一批注册的多份工作流不能因 SQLite 行顺序而时而选这份时而选那份。
+ * `providedReferenceImages` 是这次生成能提供的参考图数（只由 image 派发传入）：给了它就在 ready 档里
+ * 按容量选可行的（见 {@link pickComfyWorkflowFile}），避免 0 参考的意图撞上 N 参考工作流的确定性失败。
+ * 没有任何 `ready` 时才退回其他状态的工作流（保持旧行为）。有多个候选时把选中的工作流 id 记进审计轨迹。
  * D-004：指定的 id 解析不到是类型化失败——冻结引用已死，必须由调用方重新选择；静默换成最新工作流
  * 会执行请求从未选过的东西。
  */
@@ -3590,6 +3597,7 @@ export function resolveComfyWorkflow(
   db: MarkArtLandDb,
   kind: "image" | "video",
   fileId?: string,
+  providedReferenceImages?: number,
 ): { id: string; json: string } {
   if (fileId) {
     const selected = db
@@ -3628,7 +3636,7 @@ export function resolveComfyWorkflow(
       right.createdAt - left.createdAt ||
       (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
   );
-  const file = ordered[0];
+  const file = pickComfyWorkflowFile(ordered, providedReferenceImages);
   if (!file) {
     throw new Error(
       `No ComfyUI ${kind} workflow registered. Add an API-format workflow in Settings → ComfyUI first.`,
@@ -3644,6 +3652,41 @@ export function resolveComfyWorkflow(
     });
   }
   return { id: file.id, json: file.json };
+}
+
+/**
+ * 无 pin 时的选档：给了这次能提供的参考图数，就先按容量过滤——工作流需要的参考图数
+ * （{@link comfyRequiredReferenceImages} 探测 LoadImage 位与必填链槽）不得超过能提供的数量，
+ * 容量恰好相等的优先，其次可行档里容量最大的（尽量用上参考）。一个可行档都没有时维持既有
+ * 顺序（最新 ready），让投影门给出「还差几张参考图」的可行动错误，而不是在这里猜一份。
+ * 探测失败的 JSON 视为无容量信息，只留在兜底档。没给约束时行为与旧版完全一致。
+ */
+function pickComfyWorkflowFile(
+  ordered: Array<{ id: string; json: string }>,
+  providedReferenceImages?: number,
+): { id: string; json: string } | undefined {
+  const first = ordered[0];
+  if (typeof providedReferenceImages !== "number" || !first) return first;
+  const capacity = new Map<string, number | null>();
+  for (const file of ordered) {
+    try {
+      capacity.set(
+        file.id,
+        comfyRequiredReferenceImages(probeComfyWorkflow(JSON.parse(file.json)).mapping),
+      );
+    } catch {
+      capacity.set(file.id, null);
+    }
+  }
+  const feasible = ordered.filter((file) => {
+    const required = capacity.get(file.id);
+    return typeof required === "number" && required <= providedReferenceImages;
+  });
+  const exact = feasible.filter((file) => capacity.get(file.id) === providedReferenceImages);
+  const byCapacityDesc = [...feasible].sort(
+    (left, right) => (capacity.get(right.id) ?? 0) - (capacity.get(left.id) ?? 0),
+  );
+  return exact[0] ?? byCapacityDesc[0] ?? first;
 }
 
 /** 判重时「同批」的时间窗：同一项目在这段时间内出的图互相比较字节。 */
@@ -3974,7 +4017,14 @@ export async function dispatchJob(
   }
   let remoteUrl: string;
   if (resolved.def.transport === "comfyui") {
-    const workflow = resolveComfyWorkflow(db, kind, resolved.workflowFileId);
+    // 无 pin 的 image 派发按这次能提供的参考图数选档：0 参考的意图不能落到 N 参考工作流上
+    // （投影门会确定性失败）。video 不传约束：H3 容量走可选链槽，语义不同。
+    const workflow = resolveComfyWorkflow(
+      db,
+      kind,
+      resolved.workflowFileId,
+      kind === "image" ? comfyProvidedReferenceImages(providerIntent) : undefined,
+    );
     compiledVideo?.onSubmitting?.();
     remoteUrl = await runComfyJob(
       providerBaseUrl(resolved.def, resolved.config, resolvedModel(resolved)),

@@ -103,7 +103,7 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   prompt_changed: { key: "diagnosticCode_prompt_changed" },
   // 旧数据写成 `out_of_range:target duration is outside the selected profile`，后缀是英文说明，不进白话。
   out_of_range: { key: "diagnosticCode_out_of_range" },
-  // 同一个码承载三种成因：上下文超长、连接不上、重试耗尽；靠细节文本区分，其余用通用句。
+  // 同一个码承载四种成因：上下文超长、连接不上、模型名不在连接上、重试耗尽；靠细节文本区分，其余用通用句。
   provider_error: {
     key: "diagnosticCode_provider_error",
     detailVariants: [
@@ -112,6 +112,8 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
         pattern: /Cannot connect|Connect Timeout|ECONNREFUSED|ENOTFOUND|fetch failed/i,
         key: "diagnosticCode_provider_error_connect",
       },
+      // 模型名不在连接上（如本地占位名没对上服务实际加载的模型）：重试与等待都无用，必须改选。
+      { pattern: /unknown model/i, key: "diagnosticCode_provider_error_unknown_model" },
     ],
   },
 };

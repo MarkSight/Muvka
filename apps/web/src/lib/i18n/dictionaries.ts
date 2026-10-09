@@ -1099,6 +1099,8 @@ const en = {
     "The request was too long for this model. Shorten the input or pick a model with a larger context window.",
   diagnosticCode_provider_error_connect:
     "Could not reach the model service. Check that it is online, then try again.",
+  diagnosticCode_provider_error_unknown_model:
+    "The connection does not serve this model (unknown model). Pick a model the connection actually offers.",
   diagnosticCode_out_of_range:
     "The requested duration is outside what the selected profile supports. Pick a duration within its range.",
   diagnosticCode_comfy_image_workflow_missing:
@@ -4413,6 +4415,7 @@ const zh: Dict = {
   diagnosticCode_provider_error_context:
     "请求内容超出了该模型的长度上限，请缩短输入或换用上下文更长的模型。",
   diagnosticCode_provider_error_connect: "无法连接到模型服务，请确认服务在线后重试。",
+  diagnosticCode_provider_error_unknown_model: "连接上没有这个模型，请改选该连接实际提供的模型。",
   diagnosticCode_out_of_range: "所选时长超出了当前配置支持的范围，请改为范围内的时长。",
   diagnosticCode_comfy_image_workflow_missing:
     "还没有可用的图像工作流，请到 设置 → ComfyUI 中导入。",
@@ -7290,6 +7293,8 @@ const ja: Dict = {
     "リクエストがこのモデルの長さの上限を超えています。入力を短くするか、コンテキストの長いモデルを選んでください。",
   diagnosticCode_provider_error_connect:
     "モデルサービスに接続できません。サービスがオンラインか確認してからやり直してください。",
+  diagnosticCode_provider_error_unknown_model:
+    "接続先にこのモデルがありません。実際に提供されているモデルを選び直してください。",
   diagnosticCode_out_of_range:
     "指定した長さが、選択中のプロファイルで対応できる範囲外です。範囲内の長さを選んでください。",
   diagnosticCode_comfy_image_workflow_missing:

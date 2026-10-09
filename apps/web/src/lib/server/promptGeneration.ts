@@ -823,8 +823,11 @@ export async function runObjectPromptGeneration(
  *
  * LLM 契约（两个调用点相同）：
  *   - purpose：`asset_prompt`；
- *   - 模型与凭证：模型引用由调用方传入（任务上的 `model` 或入参 `authoringModel`，为空时由
- *     `resolveTextLlm` 解析成项目默认文本模型；凭证按个人连接 → 系统连接分层）；
+ *   - 模型与凭证：模型引用由调用方传入（任务上的 `model` 或入参 `authoringModel`），为空时按
+ *     `defaultModelRefForKind` 解析成项目默认文本模型后再调模型——不能把空 ref 直接交给
+ *     `llm.call`，它对空 ref 的回落是「第一个已启用 provider 的首个文本模型」，与
+ *     `resolveObjectPrompt` 的项目默认口径不同（2026-10-09 修复，见
+ *     docs/fixlog/2026-10-09-批量生成提示词模型回落与工作流选档.md）；
  *   - response schema：无工具、无结构化 schema，只要一段正文；结构契约由
  *     `compilePromptOutput`（编译）与 `validatePromptOutput`（校验）强制；
  *   - 单次输出上限：不显式传 `maxOutputTokens`，取策略 `asset_prompt` 的天花板
@@ -843,11 +846,14 @@ async function authorPromptOutput(
   traceOperationId: string,
 ): Promise<string> {
   const llm = buildRecordingLlmClient(db, projectId, `task:prompt_generation:${target.kind}`);
+  // 空 ref 时显式补项目默认文本模型：video_track 到不了这里（它的模型是轨道自己的，
+  // `runObjectPromptGeneration` 在进本函数前已按轨道分支返回）。
+  const effectiveModel = model ?? defaultModelRefForKind(db, projectId, "text");
   const response = await llm.call({
     system: before.system,
     messages: [{ role: "user", content: before.source }],
     tools: [],
-    model: model ?? undefined,
+    model: effectiveModel ?? undefined,
     purpose: "asset_prompt",
   });
   const rawOutput = response.text;
@@ -871,7 +877,7 @@ async function authorPromptOutput(
         { role: "user", content: repairInstruction(before, error) },
       ],
       tools: [],
-      model: model ?? undefined,
+      model: effectiveModel ?? undefined,
       purpose: "asset_prompt",
     });
     output = normalizeAssetAspect(

@@ -792,6 +792,77 @@ describe("regression: 提示词生成与媒体生成原子化 authorObjectPrompt
   });
 });
 
+describe("regression: 批量生成撰写调用回落到第一个启用 provider 的占位模型（2026-10-09）", () => {
+  // fixlog：docs/fixlog/2026-10-09-批量生成提示词模型回落与工作流选档.md
+  beforeEach(() => {
+    llmCall.mockReset();
+  });
+
+  function insertCharacter(db: MarkArtLandDb) {
+    db.insert(assets)
+      .values({
+        id: "ast_1",
+        projectId: "prj_1",
+        type: "character",
+        name: "墨镜男",
+        description: "戴墨镜的男性角色，黑色皮夹克",
+        prompt: "",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+  }
+
+  it("authorObjectPrompt 不带 authoringModel 时，llm.call 用项目默认文本模型而不是空 ref", async () => {
+    const db = makeDb();
+    insertCharacter(db);
+    llmCall.mockResolvedValue({
+      text: "character design sheet, front view, side view, back view, 16:9 canvas, no text",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+
+    await authorObjectPrompt(
+      db,
+      "prj_1",
+      { kind: "asset", id: "ast_1" },
+      { traceOperationId: "op_1" },
+    );
+
+    expect(llmCall).toHaveBeenCalled();
+    // 夹具里唯一启用的文本 provider 是 openai-compatible（模型 custom）；
+    // 空 ref 交给 llm.call 会回落「第一个启用 provider」，与 resolveObjectPrompt 的项目默认口径分叉。
+    const models = llmCall.mock.calls.map(
+      (call) => (call[0] as { model?: string } | undefined)?.model,
+    );
+    expect(models).toEqual(["openai-compatible::custom"]);
+  });
+
+  it("显式传 authoringModel 时 llm.call 原样使用它，不被默认链改写", async () => {
+    const db = makeDb();
+    insertCharacter(db);
+    llmCall.mockResolvedValue({
+      text: "character design sheet, front view, side view, back view, 16:9 canvas, no text",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+
+    await authorObjectPrompt(
+      db,
+      "prj_1",
+      { kind: "asset", id: "ast_1" },
+      // 裸模型名（不带 provider 前缀）可解析到夹具里启用的连接，且与默认 ref 字面不同，
+      // 能证明透传没有被默认链改写。
+      { authoringModel: "custom", traceOperationId: "op_1" },
+    );
+
+    const models = llmCall.mock.calls.map(
+      (call) => (call[0] as { model?: string } | undefined)?.model,
+    );
+    expect(models).toEqual(["custom"]);
+  });
+});
+
 describe("game_promo 双画幅提示词重新构图（D-054）", () => {
   it("同一分镜的横竖画幅提示词约束不同，且既有场景不注入新约束", () => {
     const wide = buildPromoAspectReframeInstruction("game_promo", "16:9", {
