@@ -69,6 +69,11 @@ function buildFixture(
     if (${fail}) process.exit(7);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "BUILD_ID"), "new-build");
+    // 真实 Next 每次构建都会按实际 distDir 重写 next-env.d.ts 的 routes 引用；替身复现这一行为。
+    fs.writeFileSync(
+      "next-env.d.ts",
+      '/// <reference path="./' + path.basename(dir) + '/types/routes.d.ts" />\\n',
+    );
   `,
   );
   const shim = join(binDir, process.platform === "win32" ? "next.cmd" : "next");
@@ -184,4 +189,27 @@ test("运行实例的锁属于别的 web 目录时不改道", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(join(fixture.buildDir, "BUILD_ID"), "utf8"), "new-build");
   assert.equal(existsSync(join(fixture.verifyDir)), false);
+});
+
+const NEXT_ENV_DOT_NEXT = '/// <reference path="./.next/types/routes.d.ts" />\n';
+
+// 复盘：docs/fixlog/2026-10-09-build-overwrites-serving-next.md——改道构建会让 Next 把跟踪文件
+// next-env.d.ts 的 routes 引用写成隔离目录；悬空引用让别的 checkout 的 typecheck 报 TS6053
+//（2026-10-09 主仓实测）。改道构建后必须恢复原文件，普通构建维持 Next 的正常刷新。
+test("regression: 改道构建后 next-env.d.ts 的 routes 引用保持指向 .next（2026-10-09）", (t) => {
+  const fixture = buildFixture(t, { serving: true });
+  writeFileSync(join(fixture.webRoot, "next-env.d.ts"), NEXT_ENV_DOT_NEXT, "utf8");
+  const result = fixture.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(fixture.webRoot, "next-env.d.ts"), "utf8"), NEXT_ENV_DOT_NEXT);
+});
+
+test("普通构建保留 Next 对 next-env.d.ts 的刷新", (t) => {
+  const fixture = buildFixture(t);
+  const result = fixture.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(
+    readFileSync(join(fixture.webRoot, "next-env.d.ts"), "utf8"),
+    /\.next\/types\/routes\.d\.ts/,
+  );
 });

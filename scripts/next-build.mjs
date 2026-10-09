@@ -17,7 +17,7 @@
  * 被 `runtime-dependency-policy.test.mjs` 按源码文本扫描，检查 Git 采集早于 Next 子进程。
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -42,6 +42,10 @@ if (servingLock) {
 const BUILD_DIRECTORY = resolve(process.cwd(), resolvedDistDir);
 const requireFromWeb = createRequire(join(process.cwd(), "package.json"));
 const nextCli = requireFromWeb.resolve("next/dist/bin/next");
+// 改道构建会让 Next 把跟踪文件 next-env.d.ts 的 routes 引用写成隔离目录；悬空引用让别的
+// checkout 的 typecheck 报 TS6053（2026-10-09 主仓实测）。构建后恢复快照，普通构建不干预。
+const NEXT_ENV_FILE = join(process.cwd(), "next-env.d.ts");
+const nextEnvSnapshot = existsSync(NEXT_ENV_FILE) ? readFileSync(NEXT_ENV_FILE, "utf8") : null;
 // 不清 cache：Next 默认会清旧输出并保留编译缓存。提前废弃成功标记，防止配置阶段失败后
 // 仍把上次产物判为可启动。
 for (const marker of ["BUILD_ID", BUILD_METADATA_FILENAME]) {
@@ -74,6 +78,15 @@ if (result.error || result.status !== 0) {
   process.exitCode = 1;
 } else {
   writeBuildMetadata();
+}
+
+if (
+  servingLock &&
+  nextEnvSnapshot !== null &&
+  existsSync(NEXT_ENV_FILE) &&
+  readFileSync(NEXT_ENV_FILE, "utf8") !== nextEnvSnapshot
+) {
+  writeFileSync(NEXT_ENV_FILE, nextEnvSnapshot, "utf8");
 }
 
 /**
