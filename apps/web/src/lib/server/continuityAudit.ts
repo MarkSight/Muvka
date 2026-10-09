@@ -1070,24 +1070,48 @@ function aggregateStatus(items: ContinuityAuditItem[]): ContinuityAuditResult["s
 }
 
 /**
+ * 生成进度类 finding：它们随正常生成流程出现又消失（缺图被补、前驱有了产物、缺媒体被重绘、
+ * 质检门被补跑），不代表新的风险属性。确认记忆刻意不把它们算进指纹——否则确认时与生成后的
+ * 审计必然不同（缺图消失、门证据出现），每轮生成后都要重新确认一次，确认记忆形同虚设。
+ * 这些 finding 仍然进审计结果与面板展示；`block_deterministic` 档下其中确定性项照常硬阻断，
+ * 与指纹无关。唯一例外是门证据的 warn：评估器真的查出了问题，属于真信号，留在指纹里。
+ */
+const PROGRESS_FINDING_CODES: ReadonlySet<ContinuityAuditCode> = new Set([
+  "continuity_missing_image",
+  "continuity_derived_asset_state_conflict",
+  "continuity_predecessor_output_missing",
+  "reference_unavailable",
+]);
+
+/**
  * 审计结果的稳定指纹：确认记忆（`script_episodes.continuity_ack`）用它判断「用户看过的
  * finding 是否就是现在这批」。只取定位与判定字段，刻意排除 reason/remediation/details——
- * 文案或证据细节的措辞变化不应作废用户已做的确认；finding 增减或指向变化必改指纹。
- * 排序后哈希保证 items 顺序不影响结果；字段与 {@link aggregateStatus} 消费的同源，
- * 不含 `episodeId`，跨入口可复现。
+ * 文案或证据细节的措辞变化不应作废用户已做的确认；风险属性增减或指向变化必改指纹。
+ * 排序后哈希保证 items 顺序不影响结果；不含 `episodeId`，跨入口可复现。
+ * 生成进度类 finding（见 {@link PROGRESS_FINDING_CODES}）与「门证据还没跑过」的不可验证项
+ * 不参与指纹：确认记忆衡量的是风险属性，不是生成进度。
  */
 export function fingerprintContinuityAudit(result: ContinuityAuditResult): string {
-  const lines = result.items.map((item) =>
-    [
-      item.code,
-      item.status,
-      item.determinism ?? "",
-      item.shotId ?? "",
-      item.trackId ?? "",
-      item.object?.kind ?? "",
-      item.object?.id ?? "",
-    ].join("|"),
-  );
+  const lines = result.items
+    .filter((item) => {
+      if (PROGRESS_FINDING_CODES.has(item.code)) return false;
+      // 门证据「未跑过/读不到」（unverifiable）是生成进度的一部分；评估器给出 warn 才算真信号。
+      if (item.code === "visual_gate_confirmation_required" && item.status === "unverifiable") {
+        return false;
+      }
+      return true;
+    })
+    .map((item) =>
+      [
+        item.code,
+        item.status,
+        item.determinism ?? "",
+        item.shotId ?? "",
+        item.trackId ?? "",
+        item.object?.kind ?? "",
+        item.object?.id ?? "",
+      ].join("|"),
+    );
   lines.sort();
   return createHash("sha256").update(lines.join("\n")).digest("hex");
 }

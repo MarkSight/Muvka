@@ -134,6 +134,54 @@ describe("连贯性确认记忆闭环", () => {
       auditItem({ code: "ambiguous_identity", status: "blocked" }),
     ]);
     expect(fingerprintContinuityAudit(base)).not.toBe(fingerprintContinuityAudit(grown));
+    // 生成进度类 finding（缺图被补、门证据还没跑）不参与指纹：确认记忆衡量风险属性，不是生成进度。
+    const progressGone = audit(
+      base.items.filter((item) => item.code !== "continuity_missing_image"),
+    );
+    expect(fingerprintContinuityAudit(base)).toBe(fingerprintContinuityAudit(progressGone));
+  });
+
+  it("生成进度翻转不触发重新确认；门证据 warn 才是真信号", () => {
+    writeEpisodeContinuityAck(db, context(), {
+      scriptEpisodeId: "episode",
+      fingerprint: fingerprintContinuityAudit(fixture.audit!),
+    });
+    // 生成完成后的典型审计：缺图消失、新候选出现「门证据还没跑」的不可验证项——都是进度翻转。
+    fixture.audit = audit([
+      auditItem({
+        code: "visual_gate_confirmation_required",
+        status: "unverifiable",
+        determinism: "unverifiable",
+        shotId: "s1",
+        object: { kind: "storyboard", id: "s1" },
+      }),
+      auditItem({
+        code: "continuity_weather_unverifiable",
+        status: "unverifiable",
+        determinism: "unverifiable",
+      }),
+    ]);
+    expect(
+      admitEpisodeContinuity(db, { projectId: "project", episodeId: "episode" }),
+    ).toMatchObject({ ok: true, value: { decision: "ready" } });
+    // 评估器真的查出了问题（warn）才是新风险属性：重新要求确认。
+    fixture.audit = audit([
+      auditItem({
+        code: "visual_gate_confirmation_required",
+        status: "warning",
+        determinism: "unverifiable",
+        shotId: "s1",
+        object: { kind: "storyboard", id: "s1" },
+      }),
+      auditItem({
+        code: "continuity_weather_unverifiable",
+        status: "unverifiable",
+        determinism: "unverifiable",
+      }),
+    ]);
+    expect(
+      admitEpisodeContinuity(db, { projectId: "project", episodeId: "episode" }),
+    ).toMatchObject({ ok: true, value: { decision: "requires_confirmation" } });
   });
 
   it("warn 档未确认时 requires_confirmation；确认记忆命中后同指纹免弹窗", () => {

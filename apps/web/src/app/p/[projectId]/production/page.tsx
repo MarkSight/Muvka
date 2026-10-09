@@ -362,12 +362,12 @@ function ProductionPageBody() {
     (item) => item.kind === "script_episode_storyboards_missing",
   );
 
-  // 页签顺序为用户固定裁决（2026-10-09）：分镜表 → 拍摄计划 → 资产清单 → 视频轨；
-  // 页签顺序被 `productionAssetsPanel.test.ts` 按下标顺序断言锁过。
+  // 页签顺序为用户固定裁决（2026-10-09 二次裁定，取代同日早前的「分镜表在前」）：资产清单 →
+  // 拍摄计划 → 分镜表 → 视频轨；页签顺序被 `productionAssetsPanel.test.ts` 按下标顺序断言锁过。
   const tabs = [
-    { kind: "storyboard_table", label: t.storyboardTable },
-    { kind: "shooting_plan", label: t.shootingPlan },
     { kind: "asset_list", label: t.assetList },
+    { kind: "shooting_plan", label: t.shootingPlan },
+    { kind: "storyboard_table", label: t.storyboardTable },
     { kind: "video_tracks", label: t.videoTracks },
     ...(isAdSeries
       ? [

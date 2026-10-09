@@ -215,3 +215,69 @@ describe("storyboardImagePromptDialect", () => {
     expect(storyboardImagePromptDialect(null)).toBe("legacy");
   });
 });
+
+// 2026-10-09 族选档（docs/designs/2026-10-09-资产清单图片模型选择.md D-005）：资产清单工具条
+// 选「模型族」时产出裸族 ref，服务端按用途档位梯落具体档后再冻结任务。
+const FAMILY = "comfyui::comfyui-studio-image";
+
+describe("routeImageModelByReferenceCount 显式族 ref", () => {
+  it("资产用途：0 → t2i，1 → ref1，2 → ref2", () => {
+    expect(
+      routeImageModelByReferenceCount({ requestedModel: FAMILY, defaultModel: null, refCount: 0 }),
+    ).toEqual({ ok: true, model: T2I });
+    expect(
+      routeImageModelByReferenceCount({ requestedModel: FAMILY, defaultModel: null, refCount: 1 }),
+    ).toEqual({ ok: true, model: REF1 });
+    expect(
+      routeImageModelByReferenceCount({ requestedModel: FAMILY, defaultModel: null, refCount: 2 }),
+    ).toEqual({ ok: true, model: REF2 });
+  });
+  it("分镜用途：0 → t2i，1 → compose1，2 → compose2", () => {
+    expect(
+      routeStoryboardImageModel({ requestedModel: FAMILY, defaultModel: null, refCount: 0 }),
+    ).toEqual({ ok: true, model: T2I });
+    expect(
+      routeStoryboardImageModel({ requestedModel: FAMILY, defaultModel: null, refCount: 1 }),
+    ).toEqual({ ok: true, model: COMPOSE1 });
+    expect(
+      routeStoryboardImageModel({ requestedModel: FAMILY, defaultModel: null, refCount: 2 }),
+    ).toEqual({ ok: true, model: COMPOSE2 });
+  });
+  it("3 个引用拒绝并给出可读错误", () => {
+    expect(
+      routeImageModelByReferenceCount({ requestedModel: FAMILY, defaultModel: null, refCount: 3 }),
+    ).toMatchObject({ ok: false, code: "too_many_references", referenceCount: 3 });
+  });
+  it("默认模型为族 ref 时同样按用途落档", () => {
+    expect(
+      routeImageModelByReferenceCount({ requestedModel: null, defaultModel: FAMILY, refCount: 1 }),
+    ).toEqual({ ok: true, model: REF1 });
+    expect(
+      routeStoryboardImageModel({ requestedModel: null, defaultModel: FAMILY, refCount: 1 }),
+    ).toEqual({ ok: true, model: COMPOSE1 });
+  });
+  it("裸名不带 provider 前缀也算族 ref", () => {
+    expect(
+      routeImageModelByReferenceCount({
+        requestedModel: "comfyui-studio-image",
+        defaultModel: null,
+        refCount: 1,
+      }),
+    ).toEqual({ ok: true, model: REF1 });
+  });
+  it("族 ref 落档结果一定是具体档位，不会被当未知模型放行", () => {
+    const route = routeImageModelByReferenceCount({
+      requestedModel: FAMILY,
+      defaultModel: null,
+      refCount: 1,
+    });
+    expect(route.ok && route.model.startsWith("comfyui::comfyui-studio-image-")).toBe(true);
+  });
+});
+
+describe("storyboardImagePromptDialect 族 ref", () => {
+  it("族 ref 用合成方言（族只会落 t2i / compose 档）", () => {
+    expect(storyboardImagePromptDialect(FAMILY)).toBe("qwen_compose");
+    expect(storyboardImagePromptDialect("comfyui-studio-image")).toBe("qwen_compose");
+  });
+});

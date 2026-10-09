@@ -5,8 +5,9 @@
  * 这里断言的是「页面里调了谁、没写什么」这类结构事实，源码文本断言更直接、定位更快。
  * 切片只认代码边界（`function EpisodeAssetsPanel` 起到下一个顶层函数前），不认注释文本：
  * 早前拿分节线当锚点，分节线译成中文后 `indexOf` 返回 -1，切片退化成扫到文件尾。
- * 守护的契约：tab 顺序按用户固定裁决排（storyboard_table → shooting_plan → asset_list →
- * video_tracks，2026-10-09），抽取按钮只在资产 tab 内；批处理带覆盖确认；资产卡片处理、派生行、
+ * 守护的契约：tab 顺序按用户固定裁决排（asset_list → shooting_plan → storyboard_table →
+ * video_tracks，2026-10-09 二次裁定，取代同日早前的「分镜表在前」），抽取按钮只在资产 tab 内；
+ * 批处理带覆盖确认；资产卡片处理、派生行、
  * 预览画幅一律走共享模块。带日期的回归条目对应
  * docs/fixlog/20260621-资产清单展示对齐资产页.md 与
  * docs/fixlog/20260623-制作页资产卡片处理入口不一致.md。
@@ -56,10 +57,10 @@ describe("production tab order", () => {
     const storyboardIdx = source.indexOf('{ kind: "storyboard_table"');
     const tracksIdx = source.indexOf('{ kind: "video_tracks"');
     const shootingIdx = source.indexOf('{ kind: "shooting_plan"');
-    expect(storyboardIdx).toBeGreaterThan(0);
-    expect(storyboardIdx).toBeLessThan(shootingIdx);
-    expect(shootingIdx).toBeLessThan(assetIdx);
-    expect(assetIdx).toBeLessThan(tracksIdx);
+    expect(assetIdx).toBeGreaterThan(0);
+    expect(assetIdx).toBeLessThan(shootingIdx);
+    expect(shootingIdx).toBeLessThan(storyboardIdx);
+    expect(storyboardIdx).toBeLessThan(tracksIdx);
   });
 
   it("does not render the extract button in the page header", () => {
