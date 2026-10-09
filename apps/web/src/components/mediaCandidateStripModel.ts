@@ -1,10 +1,12 @@
 /**
- * 候选条的分区与显隐判据：哪些候选给缩略图、失败几件、要不要显示整条。
+ * 候选条的分区与显隐判据：哪些候选给缩略图、要不要显示整条。
  *
  * 分区、显隐与采用 / 门禁判据都是纯函数（无 React、无查询）；末尾两个传输函数
  * （`adoptCandidatesSequentially`、`approveCandidateGate`）只拼接口调用，请求函数由调用方注入，
- * 缓存失效与错误展示归组件。分支表见 `docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md`
- * 的第 6～8 行，采用 / 人工批准见 `docs/designs/2026-10-05-e2e-20集漫剧测试` 的 D-063、D-066；用例见
+ * 缓存失效与错误展示归组件。失败候选一律不进 `visible`，但失败详情（条数、原因）不再由候选条
+ * 呈现——失败原因只在任务中心显示（docs/designs/2026-10-09-生成失败详情收敛到任务中心.md，
+ * 修订 docs/designs/2026-08-31-制作批量下载与失败媒体隐藏.md 分支表 6～8 行）；采用 / 人工批准见
+ * `docs/designs/2026-10-05-e2e-20集漫剧测试` 的 D-063、D-066；用例见
  * `mediaCandidateStripModel.test.ts`（该测试另按源码文本扫描 `MediaCandidateStrip.tsx`）。
  */
 
@@ -12,8 +14,6 @@
 export interface CandidatePartitionInput {
   id: string;
   state: string;
-  /** 失败原因，可能为空串或缺省；只用于给摘要行取一句提示。 */
-  errorReason?: string | null;
   /** 创建时间，epoch 毫秒；缺省按 0 参与排序，不报错。 */
   createdAt?: number;
 }
@@ -33,41 +33,35 @@ export interface CandidateAdoptionInput extends CandidatePartitionInput {
   gateStatus?: string;
 }
 
-/** 分区结果。`visible` 是唯一会拿到缩略图的一组。 */
+/** 分区结果。`visible` 是唯一会拿到缩略图的一组；失败候选被剔除且不另行汇总。 */
 export interface CandidatePartition<T extends CandidatePartitionInput> {
   /** 最新的在前，已剔除失败项——只有这些会渲染成格子。 */
   visible: T[];
-  failedCount: number;
-  /** 失败项里第一条非空原因，用作摘要行的 tooltip；没有就是 null。 */
-  failureReason: string | null;
 }
 
 /**
- * 把候选分成「可展示」与「失败」两组，并取一条失败原因。
+ * 把候选分成「可展示」与「失败」两组。
  *
- * 失败的候选不占缩略图位：一条轨烧掉十二次尝试原来会渲染十二个空的比例框，现在折成一行
- * 「N 个候选失败」。`failureReason` 按 `createdAt` 从新到旧找第一条非空原因。
+ * 失败的候选不占缩略图位：一条轨烧掉十二次尝试也不渲染空框；失败原因不在条上汇总，
+ * 由任务中心按任务呈现（2026-10-09 生成失败详情收敛到任务中心 D-002）。
  */
 export function partitionCandidates<T extends CandidatePartitionInput>(
   candidates: T[],
 ): CandidatePartition<T> {
   const sorted = [...candidates].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
   const visible = sorted.filter((candidate) => candidate.state !== "failed");
-  const failed = sorted.filter((candidate) => candidate.state === "failed");
-  const failureReason =
-    failed.map((candidate) => candidate.errorReason?.trim()).find((reason) => !!reason) ?? null;
-  return { visible, failedCount: failed.length, failureReason };
+  return { visible };
 }
 
 /**
  * 判断候选条要不要渲染。
  *
  * 判据建立在「可见」候选上：宿主的主预览已经显示了唯一一张成片，所以单张成片不再单独开一条；
- * 音频相反，一条就值得显示（音频没有主预览画面）。失败摘要行与回填入口任何时候都值得占一行。
+ * 音频相反，一条就值得显示（音频没有主预览画面）。回填入口任何时候都值得占一行。
+ * 失败候选不参与判据：它们没有格子也没有摘要行，失败集合不撑开空条。
  */
 export function shouldRenderCandidateStrip(input: {
   visibleCount: number;
-  failedCount: number;
   isAudio: boolean;
   hasBackfillEntry: boolean;
   /** 有可采用的候选但还没采用：宿主主预览只显示已采用的那张，所以单张也要开条给出采用入口。 */
@@ -78,8 +72,7 @@ export function shouldRenderCandidateStrip(input: {
    */
   hasApprovable?: boolean;
 }): boolean {
-  if (input.hasBackfillEntry || input.failedCount > 0 || input.hasUnadopted || input.hasApprovable)
-    return true;
+  if (input.hasBackfillEntry || input.hasUnadopted || input.hasApprovable) return true;
   return input.isAudio ? input.visibleCount > 0 : input.visibleCount > 1;
 }
 

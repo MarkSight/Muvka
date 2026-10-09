@@ -8,9 +8,10 @@
  * 可选 `model` prop 由调用方面板（制作页资产清单）传入显式图像模型 ref，与批量生成同源。
  * 成功后失效 `assets`、`episode-assets`、`tasks` 三个查询键——这三个键的 owner 是资产页与生产页，
  * 本组件只按约定触发失效，不改它们的取数方式。
- * 边界：卡片外壳与画框归资产页（`AdaptiveMediaRail`），任务进度与失败原因由页面轮询后经 props 传入。
- * 状态集合：查看态 / 编辑态（`editing`）、mutation 提交中（按钮转圈并禁用）、失败态显示失败块
- * （原因取 `asset.errorReason` 经 `failureMessage` 映射，并带「重试」）；没有自有 loading 骨架与空态。
+ * 边界：卡片外壳与画框归资产页（`AdaptiveMediaRail`），任务进度由页面轮询后经 props 传入。
+ * 生成失败的详情不在卡上呈现：失败态只剩状态 chip 与媒体失败遮罩，原因与重试在任务中心，
+ * 卡头「重新生成」按钮就是重试入口（2026-10-09 生成失败详情收敛到任务中心 D-001）。
+ * 状态集合：查看态 / 编辑态（`editing`）、mutation 提交中（按钮转圈并禁用）；没有自有 loading 骨架与空态。
  * 响应式：头部动作条 `flex-wrap`，窄屏换行不裁切。动画：仅按钮内的旋转图标（HTML 元素的
  * `animate-spin`）。
  */
@@ -18,16 +19,14 @@
 import { MentionTextarea } from "@/components/MentionTextarea";
 import {
   type AssetProcessingInput,
-  assetFailureView,
   runAssetCardProcessing,
 } from "@/components/assetCardProcessingAction";
 import { api } from "@/lib/api";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
 import { taskButtonState } from "@/lib/client/taskButtons";
-import { failureMessage } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, Loader2, Pencil, RefreshCw, X } from "lucide-react";
+import { Check, Loader2, Pencil, RefreshCw, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 
@@ -35,13 +34,6 @@ interface ProcessableAsset {
   id: string;
   prompt: string;
   description?: string;
-  /** 生成状态名；`failed` 时显示失败块（原因 + 重试），见 `assetFailureView`。 */
-  generationState?: string;
-  /** `null` 或缺失表示这张资产没失败过；非空时作为失败块里的原因，经 `failureMessage` 映射。 */
-  errorReason?: string | null;
-  /** 已采纳的生成图 / 结果媒体路径；非空时失败只作附加提示，见 `assetFailureView`。 */
-  generatedImagePath?: string | null;
-  filePath?: string | null;
 }
 
 /**
@@ -95,20 +87,18 @@ export function AssetCardProcessing({
     onSuccess: invalidate,
   });
 
-  const taskActive = active;
-  const failure = assetFailureView(asset, taskActive);
   const regenerateState = taskButtonState({
     label: t.regenerate,
     activeLabel: t.generating,
     submittingLabel: t.generating,
-    active: taskActive,
+    active,
     submitting: process.isPending,
   });
   const generateState = taskButtonState({
     label: t.generateImage,
     activeLabel: t.generating,
     submittingLabel: t.generating,
-    active: taskActive,
+    active,
     submitting: process.isPending,
   });
 
@@ -214,41 +204,6 @@ export function AssetCardProcessing({
             </p>
           </details>
         )
-      )}
-
-      {failure && (
-        // 失败块：内联错误样式（§2.4 -soft 底 + -border + -fg 文字）；重试沿用「重新生成」口径，
-        // 让提示词重写一次，因为失败多半来自提示词校验（如画幅词）而不是网络。
-        // 已有采纳结果时降为警告档的附加提示（前缀「重新生成失败：」），不按整体失败呈现。
-        <div
-          role={failure.hasAdoptedResult ? "status" : "alert"}
-          data-testid="asset-failure-block"
-          data-additive={failure.hasAdoptedResult ? "true" : undefined}
-          className={
-            failure.hasAdoptedResult
-              ? "flex flex-wrap items-center gap-2 rounded-lg border border-status-warning-border bg-status-warning-soft px-2 py-1 text-12 text-status-warning-fg"
-              : "flex flex-wrap items-center gap-2 rounded-lg border border-status-danger-border bg-status-danger-soft px-2 py-1 text-12 text-status-danger-fg"
-          }
-        >
-          <AlertTriangle size={12} aria-hidden="true" className="shrink-0" />
-          <span className="min-w-0 flex-1 break-words">
-            {failure.hasAdoptedResult ? t.assetRegenerationFailedPrefix : ""}
-            {failure.reason ? failureMessage({ message: failure.reason }, t) : t.operationFailed}
-          </span>
-          <button
-            type="button"
-            className="btn-ghost shrink-0 px-2 py-0.5 text-12"
-            disabled={regenerateState.disabled}
-            onClick={() => process.mutate({ promptMode: "regenerate" })}
-          >
-            {regenerateState.busy ? (
-              <Loader2 size={12} className="animate-spin" />
-            ) : (
-              <RefreshCw size={12} />
-            )}
-            {t.assetsRetryGeneration}
-          </button>
-        </div>
       )}
     </>
   );

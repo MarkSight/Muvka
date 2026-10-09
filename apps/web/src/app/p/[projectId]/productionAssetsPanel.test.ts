@@ -238,7 +238,7 @@ describe("candidate adoption, cross-storyboard selection and duration notice (T-
 describe("asset card state with an adopted result (T-E01-F10-001)", () => {
   it("shows the adopted-result aware state on the chip and the media rail", () => {
     const panel = assetsPanelSource();
-    expect(panel).toContain("assetFailureView(asset, false)?.hasAdoptedResult");
+    expect(panel).toContain("assetFailureSuppressedByAdoptedResult(asset)");
     expect(panel).toContain("<StateChip state={displayState} />");
     expect(panel).not.toContain("<StateChip state={asset.generationState} />");
   });

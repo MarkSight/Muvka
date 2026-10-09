@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { assetFailureView, runAssetCardProcessing } from "./assetCardProcessingAction";
+import {
+  assetFailureSuppressedByAdoptedResult,
+  runAssetCardProcessing,
+} from "./assetCardProcessingAction";
 
 describe("资产卡片统一处理入口", () => {
   it("手动编辑保存：PATCH 用户原文，dispatch 不重新授权（promptMode: reuse）", async () => {
@@ -80,44 +83,32 @@ describe("资产卡片统一处理入口", () => {
   });
 });
 
-describe("资产卡失败块（D-045）", () => {
-  it("失败且没有任务在跑时给出原因与重试入口", () => {
+describe("失败但有采纳结果时的卡片展示裁决（2026-10-09 生成失败详情收敛到任务中心 D-003）", () => {
+  it("failed 且已有采纳结果：卡片按成功呈现，失败详情只在任务中心", () => {
     expect(
-      assetFailureView(
-        { generationState: "failed", errorReason: "prompt_invalid_asset_aspect" },
-        false,
-      ),
-    ).toEqual({ reason: "prompt_invalid_asset_aspect", hasAdoptedResult: false });
+      assetFailureSuppressedByAdoptedResult({
+        generationState: "failed",
+        generatedImagePath: "images/a.png",
+      }),
+    ).toBe(true);
+    expect(
+      assetFailureSuppressedByAdoptedResult({
+        generationState: "failed",
+        filePath: "videos/a.mp4",
+      }),
+    ).toBe(true);
   });
 
-  it("失败但原因为空时仍给重试入口，原因为 null", () => {
-    expect(assetFailureView({ generationState: "failed", errorReason: "  " }, false)).toEqual({
-      reason: null,
-      hasAdoptedResult: false,
-    });
+  it("failed 但没有任何采纳结果：不折叠，卡片照常标失败", () => {
+    expect(assetFailureSuppressedByAdoptedResult({ generationState: "failed" })).toBe(false);
   });
 
-  it("已有采纳结果时最新失败只是附加提示：标记 hasAdoptedResult，原图不被遮住", () => {
+  it("非 failed 状态即使有采纳结果也不折叠（正常成功呈现不受影响）", () => {
     expect(
-      assetFailureView(
-        {
-          generationState: "failed",
-          errorReason: "reference_capacity_insufficient",
-          generatedImagePath: "images/a.png",
-        },
-        false,
-      ),
-    ).toEqual({ reason: "reference_capacity_insufficient", hasAdoptedResult: true });
-    expect(
-      assetFailureView(
-        { generationState: "failed", errorReason: "x", filePath: "videos/a.mp4" },
-        false,
-      ),
-    ).toMatchObject({ hasAdoptedResult: true });
-  });
-
-  it("任务在跑或没有失败时不显示失败块", () => {
-    expect(assetFailureView({ generationState: "failed", errorReason: "x" }, true)).toBeNull();
-    expect(assetFailureView({ generationState: "succeeded", errorReason: null }, false)).toBeNull();
+      assetFailureSuppressedByAdoptedResult({
+        generationState: "succeeded",
+        generatedImagePath: "images/a.png",
+      }),
+    ).toBe(false);
   });
 });

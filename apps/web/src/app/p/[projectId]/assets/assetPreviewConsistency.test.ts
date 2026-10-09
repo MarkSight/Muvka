@@ -197,7 +197,7 @@ describe("assets media preview consistency", () => {
 
   it("G-1-1: card chip and media rail use the adopted-result aware display state", () => {
     const card = functionSlice(source, "function AssetCard");
-    expect(card).toContain("assetFailureView(asset, false)?.hasAdoptedResult");
+    expect(card).toContain("assetFailureSuppressedByAdoptedResult(asset)");
     expect(card).toContain("<StateChip state={displayState} />");
     expect(card).not.toContain("<StateChip state={asset.generationState} />");
   });
@@ -217,9 +217,11 @@ describe("assets media preview consistency", () => {
     expect(source).toContain("t.assetsSelectAllUngeneratedBusy");
   });
 
-  it("D-045: the processing owner renders a failure block with a retry button", () => {
-    expect(processingSource).toContain("assetFailureView(");
-    expect(processingSource).toContain("failureMessage(");
-    expect(processingSource).toContain("t.assetsRetryGeneration");
+  it("2026-10-09 生成失败详情收敛到任务中心 D-001：处理条不再渲染失败详情", () => {
+    expect(processingSource).not.toContain("asset-failure-block");
+    expect(processingSource).not.toContain("assetFailureView(");
+    expect(processingSource).not.toContain("failureMessage(");
+    expect(processingSource).not.toContain("t.assetsRetryGeneration");
+    expect(processingSource).not.toContain("t.assetRegenerationFailedPrefix");
   });
 });

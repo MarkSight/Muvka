@@ -147,7 +147,6 @@ describe("candidate list gateStatus reaches the card strip", () => {
     expect(
       shouldRenderCandidateStrip({
         visibleCount: list.length,
-        failedCount: 0,
         isAudio: false,
         hasBackfillEntry: false,
         hasUnadopted: needsAdoption(list),

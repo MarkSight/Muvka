@@ -63,7 +63,7 @@ import { TrackReferenceMentionChips } from "@/components/TrackReferenceMentionCh
 import { ChannelVariantMatrix } from "@/components/ad/ChannelVariantMatrix";
 import { DeliveryChecklist } from "@/components/ad/DeliveryChecklist";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
-import { assetFailureView } from "@/components/assetCardProcessingAction";
+import { assetFailureSuppressedByAdoptedResult } from "@/components/assetCardProcessingAction";
 import { splitMissingKeyframeFailures } from "@/components/mediaCandidateStripModel";
 import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionHistory";
 import { ProductionRunWorkspace } from "@/components/production/ProductionRunWorkspace";
@@ -1018,8 +1018,8 @@ function EpisodeAssetsPanel({
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2 2xl:grid-cols-3">
           {assets.map((asset) => {
             const media = assetMedia(asset);
-            // 有采纳结果时最新失败只作附加提示，chip 与遮罩不标失败。
-            const displayState = assetFailureView(asset, false)?.hasAdoptedResult
+            // 失败但已有采纳结果时按成功呈现，chip 与遮罩不标失败；失败详情只在任务中心呈现。
+            const displayState = assetFailureSuppressedByAdoptedResult(asset)
               ? "succeeded"
               : asset.generationState;
             const active =

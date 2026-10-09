@@ -50,26 +50,15 @@ export async function runAssetCardProcessing(
 }
 
 /**
- * 资产卡失败块的取值：失败态且没有任务在跑才显示；原因去掉首尾空白，空串当作没有原因。
- *
- * 失败态以 `generationState === "failed"` 为准；`errorReason` 可能在状态回到别的值后残留，
- * 此时不显示（避免旧失败压住新一轮生成）。返回 null 表示不显示失败块。
- * `hasAdoptedResult`：行上已有采纳结果（生成图或结果媒体路径非空）时，最新一次重生成失败只是附加提示，
- * 不得把卡片当作整体失败遮住原图；没有任何成功结果时才是完整失败块。
+ * 「失败但有采纳结果 → 卡片按成功呈现」的展示裁决：`generationState === "failed"` 且行上已有
+ * 采纳的生成图 / 结果媒体路径时返回 true，调用方把 `displayState` 折叠为 `succeeded`，
+ * 失败 chip 与媒体失败遮罩都不出现；最新一次失败的详情只在任务中心呈现
+ * （2026-10-09 生成失败详情收敛到任务中心 D-003）。非 failed 状态恒为 false，正常成功呈现不受影响。
  */
-export function assetFailureView(
-  asset: {
-    generationState?: string;
-    errorReason?: string | null;
-    generatedImagePath?: string | null;
-    filePath?: string | null;
-  },
-  active: boolean,
-): { reason: string | null; hasAdoptedResult: boolean } | null {
-  if (active || asset.generationState !== "failed") return null;
-  const reason = asset.errorReason?.trim();
-  return {
-    reason: reason ? reason : null,
-    hasAdoptedResult: Boolean(asset.generatedImagePath || asset.filePath),
-  };
+export function assetFailureSuppressedByAdoptedResult(asset: {
+  generationState?: string;
+  generatedImagePath?: string | null;
+  filePath?: string | null;
+}): boolean {
+  return asset.generationState === "failed" && Boolean(asset.generatedImagePath || asset.filePath);
 }

@@ -36,7 +36,7 @@ import {
 } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
-import { assetFailureView } from "@/components/assetCardProcessingAction";
+import { assetFailureSuppressedByAdoptedResult } from "@/components/assetCardProcessingAction";
 import {
   AssetReferencePanel,
   useAssetReferenceResult,
@@ -1067,8 +1067,8 @@ function AssetCard({
 }) {
   const { t } = useI18n();
   const media = assetMedia(asset);
-  // 有采纳结果时最新失败只作附加提示，chip 与遮罩不标失败。
-  const displayState = assetFailureView(asset, false)?.hasAdoptedResult
+  // 失败但已有采纳结果时按成功呈现，chip 与遮罩不标失败；失败详情只在任务中心呈现。
+  const displayState = assetFailureSuppressedByAdoptedResult(asset)
     ? "succeeded"
     : asset.generationState;
   // base 资产与它的派生资产共用资产本体的画幅（派生行不另算比例）

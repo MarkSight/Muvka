@@ -855,7 +855,6 @@ const en = {
     "Production is organized per episode. Select an episode script to see its shooting plan, assets, storyboards, and video tracks.",
   updated: "Updated",
   candidates: "Candidates",
-  candidatesFailed: "candidates failed to generate",
   mediaGenerationFailed: "Generation failed",
   downloadVideos: "Download",
   downloadVideosSelected: "Download the finished videos of the selected tracks as one archive",
@@ -1015,8 +1014,6 @@ const en = {
   assetsSelectAllUngeneratedBusy: "Images for the remaining assets are already being generated.",
   assetsUngeneratedAria: "ungenerated",
   assetsDeriveMenu: "Derive",
-  assetsRetryGeneration: "Retry",
-  assetRegenerationFailedPrefix: "Regeneration failed: ",
   diagnosticCode_too_many_references:
     "Too many references for the current model. Remove some and try again.",
   diagnosticCodeCount_too_many_references:
@@ -4190,7 +4187,6 @@ const zh: Dict = {
     "制作以单集为单位。请先选择分集剧本，再查看该集的拍摄计划、资产、分镜与视频轨道。",
   updated: "更新时间",
   candidates: "候选版本",
-  candidatesFailed: "个候选生成失败",
   mediaGenerationFailed: "生成失败",
   downloadVideos: "批量下载",
   downloadVideosSelected: "把已勾选轨道的成片打包下载",
@@ -4348,8 +4344,6 @@ const zh: Dict = {
   assetsSelectAllUngeneratedBusy: "其余资产的图片正在生成中。",
   assetsUngeneratedAria: "个未生成",
   assetsDeriveMenu: "衍生",
-  assetsRetryGeneration: "重试",
-  assetRegenerationFailedPrefix: "重新生成失败：",
   diagnosticCode_too_many_references: "当前模型的参考图放不下这么多引用，请精简后重试。",
   diagnosticCodeCount_too_many_references:
     "该项有 {count} 个引用，当前模型最多接受 {max} 个，请精简后重试。",
@@ -7052,7 +7046,6 @@ const ja: Dict = {
     "制作はエピソード単位です。脚本を選択すると、その話の撮影プラン・アセット・絵コンテ・動画トラックが表示されます。",
   updated: "更新日時",
   candidates: "候補",
-  candidatesFailed: "件の候補が生成に失敗",
   mediaGenerationFailed: "生成に失敗",
   downloadVideos: "一括ダウンロード",
   downloadVideosSelected: "選択したトラックの完成動画をまとめてダウンロード",
@@ -7212,8 +7205,6 @@ const ja: Dict = {
   assetsSelectAllUngeneratedBusy: "残りのアセットの画像は生成中です。",
   assetsUngeneratedAria: "件が未生成",
   assetsDeriveMenu: "派生",
-  assetsRetryGeneration: "再試行",
-  assetRegenerationFailedPrefix: "再生成に失敗しました：",
   diagnosticCode_too_many_references:
     "現在のモデルでは参照が多すぎます。減らしてからやり直してください。",
   diagnosticCodeCount_too_many_references:

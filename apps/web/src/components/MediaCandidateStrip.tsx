@@ -3,26 +3,28 @@
 /**
  * 生成候选条：横向排开的候选缩略图，或音频档的纵向播放器列表。
  *
- * UI owner：候选的排列、选中环与失败摘要行；单张的画面呈现归 `MediaPreview`，分区与显隐判据归
+ * UI owner：候选的排列、选中环；单张的画面呈现归 `MediaPreview`，分区与显隐判据归
  * `mediaCandidateStripModel.ts`（本组件只调 `partitionCandidates`/`shouldRenderCandidateStrip`）。
  * 数据通道：`candidates` 由调用方从候选查询或流式接口拿到，不缓存；单张「采用」交给 `onSelect`，
  * 只有两个动作由本组件自己发请求——「全部采用最新候选」（逐个 POST `select`，带 confirmed）与
  * 「人工批准为关键帧」（POST `gate-decision`），成功后失效带本项目 id 的查询让宿主重取。
- * 渲染状态：整条可能不渲染（单个成片已采用且门禁已有证据、无失败、无回填入口时；已采用但门禁未检查的分镜图仍开条，给出人工批准入口）；失败候选不占格子，折成一行摘要
- * （条数 + 原因，宿主给了 `onRetryFailed` 时带「重试」）；有可采用候选但都未采用时顶部显示「选择一张采用」引导；
+ * 渲染状态：整条可能不渲染（单个成片已采用且门禁已有证据、无回填入口时；已采用但门禁未检查的分镜图仍开条，给出人工批准入口）；
+ * 失败候选不占格子，失败详情（条数、原因）不在条上呈现，由任务中心按任务显示
+ * （2026-10-09 生成失败详情收敛到任务中心 D-002）；有可采用候选但都未采用时顶部显示「选择一张采用」引导；
  * 候选带 `gateStatus` 时每张下方显示门禁状态（通过 / 人工批准 / 未检查）。
  * 响应式：缩略图固定宽度（`SIZES`）并横向滚动，不随宿主变宽；音频档改成整宽纵向列表。无动画。
  * 不变量：被 `mediaCandidateStripModel.test.ts` 与 `MediaCandidateStripPreview.test.ts` 按源码文本扫描——
- * 必须保留 `partitionCandidates`/`shouldRenderCandidateStrip` 的导入、失败摘要的 `data-testid`、
+ * 必须保留 `partitionCandidates`/`shouldRenderCandidateStrip` 的导入、失败摘要行与失败重试入口不得回来
+ * （2026-10-09 设计 D-002 禁止其 testid / prop 名 / 原因映射调用在源码出现）、
  * `onPreview` 的判空调用与 i18n 文案引用（`t.candidateAdopt`、`t.backfillCandidate`、`t.selected`）；
  * `visible` 的两处映射各有且只有一次。
  */
 import { type MediaKind, MediaPreview } from "@/components/MediaPreview";
 import { api } from "@/lib/api";
-import { failureMessage, taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
+import { taskSubmissionErrorMessage } from "@/lib/client/taskSubmission";
 import { useI18n } from "@/lib/i18n/provider";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check } from "lucide-react";
+import { Check } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   adoptCandidatesSequentially,
@@ -54,7 +56,6 @@ export interface MediaCandidate {
   /** 媒体文件路径；null 表示还没有可播放的产物（未完成或失败）。 */
   filePath: string | null;
   state: string;
-  errorReason?: string | null;
   selected?: boolean;
   /** 视觉门禁状态，由宿主随候选提供；缺省则条上不显示状态、也不给人工批准入口。 */
   gateStatus?: string;
@@ -70,7 +71,7 @@ const SIZES: Record<"sm" | "md", number> = { sm: 72, md: 104 };
  *
  * 缩略图固定尺寸（不会在宽面板里被撑大），选中态画在缩略图自己身上（环 + 勾选角标）。
  * 音频没有有意义的缩略图，改成整宽的播放器列表。
- * 失败候选不给格子：一次烧掉十几次尝试原来会渲染十几个空框，现在折成一行。
+ * 失败候选不给格子也不给摘要行：一次烧掉十几次尝试不渲染空框，失败原因去任务中心看。
  * `kind === "audio"` 时单选也会显示整条（音频没有宿主主预览），图像/视频则要两张以上才值得开条。
  */
 export function MediaCandidateStrip({
@@ -83,7 +84,6 @@ export function MediaCandidateStrip({
   className = "",
   size = "md",
   onBackfillEntry,
-  onRetryFailed,
 }: {
   projectId: string;
   candidates: MediaCandidate[];
@@ -96,8 +96,6 @@ export function MediaCandidateStrip({
   size?: "sm" | "md";
   /** 回填入口；传入时即使没有可展示候选也会开条（回填本身值得占一行）。 */
   onBackfillEntry?: () => void;
-  /** 失败摘要行上的「重试」；不传则只显示条数与原因。 */
-  onRetryFailed?: () => void;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -125,11 +123,8 @@ export function MediaCandidateStrip({
     },
     onError: (error) => setMessage(taskSubmissionErrorMessage(error, t)),
   });
-  // 分区只在候选变化时重算；失败数、失败原因与可见列表是同一次遍历的结果。
-  const { visible, failedCount, failureReason } = useMemo(
-    () => partitionCandidates(candidates),
-    [candidates],
-  );
+  // 分区只在候选变化时重算；失败候选在这里被剔除，不进格子也不参与显隐判据。
+  const { visible } = useMemo(() => partitionCandidates(candidates), [candidates]);
   const unadopted = needsAdoption(visible);
   // 一个目标一张「最新可采用」；只有两个以上目标都待采用时才值得给批量入口。
   const batchIds = useMemo(() => latestUnadoptedPerTarget(candidates), [candidates]);
@@ -138,7 +133,6 @@ export function MediaCandidateStrip({
   if (
     !shouldRenderCandidateStrip({
       visibleCount: visible.length,
-      failedCount,
       isAudio: kind === "audio",
       hasBackfillEntry: !!onBackfillEntry,
       hasUnadopted: unadopted,
@@ -146,29 +140,6 @@ export function MediaCandidateStrip({
     })
   )
     return null;
-  const failureNotice = failedCount > 0 && (
-    // 失败摘要行：条数 + 原因 tooltip；只汇总不展开，失败的候选不进上面的格子。
-    <div
-      data-testid="candidate-failure-summary"
-      className="flex items-center gap-1.5 rounded-lg border border-status-danger-border bg-status-danger-soft px-2 py-1 text-11 text-status-danger-fg"
-      title={failureReason ?? undefined}
-    >
-      <AlertTriangle size={12} aria-hidden="true" className="shrink-0" />
-      <span className="min-w-0 flex-1 break-words">
-        {`${failedCount} ${t.candidatesFailed}`}
-        {failureReason ? `：${failureMessage({ message: failureReason }, t)}` : ""}
-      </span>
-      {onRetryFailed && (
-        <button
-          type="button"
-          className="btn-ghost shrink-0 px-1.5 py-0.5 text-11"
-          onClick={onRetryFailed}
-        >
-          {t.retry}
-        </button>
-      )}
-    </div>
-  );
   const adoptGuide = unadopted && (
     // 引导：新候选不会自动成为当前版本，用人话说明采用意味着什么（D-063）。
     <div
@@ -230,7 +201,6 @@ export function MediaCandidateStrip({
         )}
       </div>
       {adoptGuide}
-      {failureNotice}
       {message && (
         <p role="alert" className="text-11 text-status-danger-fg">
           {message}
