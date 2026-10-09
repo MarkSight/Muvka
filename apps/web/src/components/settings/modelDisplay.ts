@@ -36,6 +36,8 @@ const MODEL_NAME_KEYS: Record<string, keyof Dict> = {
   "local-model": "modelLabel_local",
   "comfyui-image": "modelLabel_comfy_image",
   "comfyui-video": "modelLabel_comfy_video",
+  // ComfyUI 图片「模型族」选项的裸族名（族选档 D-004）；不是 provider 定义里的模型 id。
+  "comfyui-studio-image": "modelLabel_comfy_studio_image",
   default: "modelLabel_default_image",
   "first-frame-default": "modelLabel_first_frame_video",
   "seedance-2-0": "modelLabel_seedance_compatible",

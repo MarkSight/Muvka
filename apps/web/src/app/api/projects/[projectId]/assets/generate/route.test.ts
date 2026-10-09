@@ -329,4 +329,25 @@ describe("asset generation continuity admission route", () => {
     expect(missing.status).toBe(404);
     expect(state.created).toHaveLength(0);
   });
+
+  // 2026-10-09 族选档（docs/designs/2026-10-09-资产清单图片模型选择.md D-005）：工具条传族 ref，
+  // 路由按各资产参考数落具体档后再冻结任务，worker 不见裸族名。
+  it("显式族 ref 按资产参考数落具体档：1 参考资产 → ref1，无图资产 → t2i", async () => {
+    const response = await POST(
+      request({
+        assetIds: ["canonical", "initial"],
+        confirmed: true,
+        model: "comfyui::comfyui-studio-image",
+      }),
+      context,
+    );
+    expect(response.status).toBe(200);
+    const modelByAsset = Object.fromEntries(
+      state.created.map((task) => [
+        (task.relatedObject as { id: string }).id,
+        task.model as string,
+      ]),
+    );
+    expect(modelByAsset).toEqual({ canonical: STUDIO_REF1, initial: STUDIO_T2I });
+  });
 });

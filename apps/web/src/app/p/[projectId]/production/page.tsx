@@ -9,8 +9,9 @@
  * 项目 layout 打开的 SSE 通道，按 `storyboard:` / `shooting_plan:` 前缀找出还没挂到已知集上的流来兜底展示。
  * 流是实时反馈，数据库仍是事实来源。
  * 边界：提示词模板归 `prompt_generation` 任务，这里只用 `promptGenerationMode` 选模式并发起；本文件不写库，
- * 也不做模型与凭证解析。资产清单工具条的图像模型选择（`settings/ModelPicker`，D-001～D-003 见
- * `docs/designs/2026-10-09-资产清单图片模型选择.md`）只产出显式模型 ref，经 localStorage
+ * 也不做模型与凭证解析。资产清单工具条的图像模型选择（`settings/ModelPicker`，D-001～D-006 见
+ * `docs/designs/2026-10-09-资产清单图片模型选择.md`；`comfyImageFamily` 开族折叠，选中产出族
+ * ref，服务端按参考数落档）只产出显式模型 ref，经 localStorage
  * （`./productionImageModel`）记住并按请求传给 `/assets/generate` 与单卡处理条；解析仍在服务端。
  * 批量下载、连贯性审计、成片对比各由专门组件负责。
  * 状态：episodes 首次加载给 LoadingPanel；没有任何集且没有 incoming 流时给「先建集」空态；选中集为空则什么都不渲染，
@@ -962,6 +963,7 @@ function EpisodeAssetsPanel({
             <ModelPicker
               kind="image"
               scope="owner"
+              comfyImageFamily
               value={storedTextModelToPickerValue(imageModel)}
               onChange={(next) => changeImageModel(pickerValueToStoredTextModel(next))}
             />

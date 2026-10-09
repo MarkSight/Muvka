@@ -45,6 +45,46 @@ function tierModelRef(tier: (typeof STUDIO_TIERS)[number]): string {
   return `comfyui::${STUDIO_IMAGE_PREFIX}${tier.key}:${tier.workflowId}`;
 }
 
+/**
+ * 工具条「模型族」选项产出的裸族 ref（不带档位与工作流 id）。族不是具体档：路由按用途档位梯
+ * 落到具体档后才冻结任务（2026-10-09 族选档，docs/designs/2026-10-09-资产清单图片模型选择.md D-005）。
+ */
+const STUDIO_IMAGE_FAMILY_MODEL = "comfyui-studio-image";
+
+/** 从模型引用里认出裸族 ref；可带 `comfyui::` provider 前缀。 */
+function studioFamilyRefOf(modelRef: string | null): boolean {
+  if (!modelRef) return false;
+  const sep = modelRef.indexOf("::");
+  const name = sep === -1 ? modelRef : modelRef.slice(sep + 2);
+  return name === STUDIO_IMAGE_FAMILY_MODEL;
+}
+
+/** 族 ref 按用途档位梯落具体档；落档失败只可能是参考数超上限（可行动错误，不静默放行裸族名）。 */
+function routeStudioFamilyTier(
+  purpose: ImageRoutingPurpose,
+  refCount: number,
+): StoryboardImageRoute {
+  if (refCount > MAX_STORYBOARD_IMAGE_REFERENCES) {
+    return {
+      ok: false,
+      code: "too_many_references",
+      message: `引用过多（${refCount} 个），请精简到 ${MAX_STORYBOARD_IMAGE_REFERENCES} 个以内`,
+      referenceCount: refCount,
+      max: MAX_STORYBOARD_IMAGE_REFERENCES,
+    };
+  }
+  const allowed = TIER_KEYS_BY_PURPOSE[purpose];
+  const tier = STUDIO_TIERS.find(
+    (candidate) =>
+      allowed.includes(candidate.key) && refCount >= candidate.min && refCount <= candidate.max,
+  );
+  // refCount ≤ MAX 时档位梯必命中（t2i 覆盖 0，ref1/ref2、compose1/compose2 覆盖 1–2）；
+  // 兜底返回族 ref 自身与默认链的兜底同形，不会发生在当前档位表下。
+  return tier
+    ? { ok: true, model: tierModelRef(tier) }
+    : { ok: true, model: `comfyui::${STUDIO_IMAGE_FAMILY_MODEL}` };
+}
+
 /** 从模型引用里认出 studio 档位；pin 不带工作流 id 的裸名也算同一档。 */
 function studioTierOf(modelRef: string | null) {
   if (!modelRef) return null;
@@ -73,10 +113,12 @@ export type StoryboardImageRoute =
 /**
  * 为一个生成目标决定图片模型。
  *
- * `requestedModel` 为空时：默认模型属于 studio 家族才按 `refCount` 自动选档（资产：0 → t2i，1 → ref1，
- * 2 → ref2；分镜图：0 → t2i，1 → compose1，2 → compose2；更多拒绝）；默认是其他 provider 的模型则原样沿用，
- * 不替用户换厂商。显式模型属于 studio 家族时校验 `refCount` 落在该档容量内；分镜图显式选 ref 档位直接拒绝，
- * 因为 ref 档位只会把设定板复制 / 粘贴进画面，不会按提示词构图。
+ * 显式族 ref（`comfyui::comfyui-studio-image`，工具条「模型族」选项）按 `purpose` 档位梯自动落档，
+ * 任务冻结落档后的具体档位 ref。`requestedModel` 为空时：默认模型属于 studio 家族才按 `refCount`
+ * 自动选档（资产：0 → t2i，1 → ref1，2 → ref2；分镜图：0 → t2i，1 → compose1，2 → compose2；更多
+ * 拒绝）；默认是其他 provider 的模型则原样沿用，不替用户换厂商。显式模型是具体 studio 档位时校验
+ * `refCount` 落在该档容量内；分镜图显式选 ref 档位直接拒绝，因为 ref 档位只会把设定板复制 / 粘贴
+ * 进画面，不会按提示词构图。
  */
 export function routeImageModelByReferenceCount(input: {
   requestedModel: string | null;
@@ -88,6 +130,7 @@ export function routeImageModelByReferenceCount(input: {
   const { requestedModel, defaultModel, refCount } = input;
   const purpose = input.purpose ?? "asset";
   if (requestedModel) {
+    if (studioFamilyRefOf(requestedModel)) return routeStudioFamilyTier(purpose, refCount);
     const tier = studioTierOf(requestedModel);
     if (purpose === "storyboard" && tier && (tier.key === "ref1" || tier.key === "ref2")) {
       return {
@@ -111,6 +154,7 @@ export function routeImageModelByReferenceCount(input: {
   if (!defaultModel) {
     return { ok: false, code: "model_not_configured", message: "未配置图片模型" };
   }
+  if (studioFamilyRefOf(defaultModel)) return routeStudioFamilyTier(purpose, refCount);
   if (!studioTierOf(defaultModel)) return { ok: true, model: defaultModel };
   if (refCount > MAX_STORYBOARD_IMAGE_REFERENCES) {
     return {
@@ -136,6 +180,7 @@ export function routeImageModelByReferenceCount(input: {
 export function storyboardImagePromptDialect(
   modelRef: string | null | undefined,
 ): "legacy" | "qwen_compose" {
+  if (studioFamilyRefOf(modelRef ?? null)) return "qwen_compose";
   const tier = studioTierOf(modelRef ?? null);
   return tier && (tier.key === "t2i" || tier.key === "compose1" || tier.key === "compose2")
     ? "qwen_compose"

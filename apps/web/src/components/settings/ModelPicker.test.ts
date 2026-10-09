@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildModelOptions,
   catalogRowsToProviders,
+  comfyFamilyPickerValue,
   modelSelectionForProviderChange,
   pickerValueToStoredTextModel,
   resolveSelectedProviderId,
@@ -133,5 +134,98 @@ describe("ModelPicker state helpers", () => {
 
   it("returns an empty level-1 list for empty catalog rows", () => {
     expect(catalogRowsToProviders([])).toEqual([]);
+  });
+});
+
+// 2026-10-09 族选档（docs/designs/2026-10-09-资产清单图片模型选择.md D-004/D-006）：
+// comfyui 图片工作流按「模型族」折叠，已退役族隐藏；旧的具体档位 ref 归一到族选中态。
+const STUDIO_FILE_IDS = ["cwf_t2i", "cwf_ref1", "cwf_ref2", "cwf_compose1", "cwf_compose2"];
+const familyComfyFiles = [
+  ...STUDIO_FILE_IDS.map((id) => ({
+    id,
+    name: `Qwen-Image Studio workflow ${id}`,
+    kind: "image",
+    generationFamily: "qwen-image-studio",
+  })),
+  {
+    id: "cwf_configa",
+    name: "MiniMax H3 Config A · 文生图",
+    kind: "image",
+    generationFamily: "legacy-configa-image",
+  },
+  { id: "cwf_custom", name: "自定义工作流", kind: "image" },
+];
+const comfyProvider = { id: "comfyui", name: "ComfyUI", models: [] };
+
+describe("buildModelOptions comfyImageFamily", () => {
+  it("studio 族工作流折叠为一个族选项，退役族隐藏，未标注族的个人工作流照列", () => {
+    const options = buildModelOptions({
+      kind: "image",
+      selectedProvider: comfyProvider,
+      remoteModels: undefined,
+      comfyFiles: familyComfyFiles,
+      value: null,
+      comfyImageFamily: true,
+    });
+    expect(options).toEqual([
+      { label: "comfyui-studio-image", value: "comfyui-studio-image" },
+      { label: "自定义工作流", value: "comfyui-image:cwf_custom" },
+    ]);
+  });
+
+  it("关闭 prop 时保持逐工作流列表（画布 / 设置页现状）", () => {
+    const options = buildModelOptions({
+      kind: "image",
+      selectedProvider: comfyProvider,
+      remoteModels: undefined,
+      comfyFiles: familyComfyFiles,
+      value: null,
+    });
+    expect(options).toHaveLength(familyComfyFiles.length);
+  });
+
+  it("没有 ready 的 studio 行时不虚设族选项", () => {
+    const options = buildModelOptions({
+      kind: "image",
+      selectedProvider: comfyProvider,
+      remoteModels: undefined,
+      comfyFiles: [familyComfyFiles[5]!, familyComfyFiles[6]!],
+      value: null,
+      comfyImageFamily: true,
+    });
+    expect(options).toEqual([{ label: "自定义工作流", value: "comfyui-image:cwf_custom" }]);
+  });
+});
+
+describe("comfyFamilyPickerValue", () => {
+  it("旧工具条的具体工作流 ref 按族标注归一为族 ref", () => {
+    expect(
+      comfyFamilyPickerValue(
+        { providerId: "comfyui", modelName: "comfyui-image:cwf_ref1" },
+        familyComfyFiles,
+      ),
+    ).toEqual({ providerId: "comfyui", modelName: "comfyui-studio-image" });
+  });
+
+  it("注册表钉住形态的 studio 档位 ref 同样归一", () => {
+    expect(
+      comfyFamilyPickerValue(
+        { providerId: "comfyui", modelName: "comfyui-studio-image-compose2:cwf_compose2" },
+        familyComfyFiles,
+      ),
+    ).toEqual({ providerId: "comfyui", modelName: "comfyui-studio-image" });
+  });
+
+  it("已退役 Config A 的旧 ref 不映射（stale 值诚实可见）", () => {
+    const value = { providerId: "comfyui", modelName: "comfyui-image:cwf_configa" };
+    expect(comfyFamilyPickerValue(value, familyComfyFiles)).toEqual(value);
+  });
+
+  it("其他 provider 的值与族 ref 本身原样返回", () => {
+    const cloud = { providerId: "doubao-seedream", modelName: "doubao-seedream-5-0" };
+    expect(comfyFamilyPickerValue(cloud, familyComfyFiles)).toEqual(cloud);
+    const family = { providerId: "comfyui", modelName: "comfyui-studio-image" };
+    expect(comfyFamilyPickerValue(family, familyComfyFiles)).toEqual(family);
+    expect(comfyFamilyPickerValue(null, familyComfyFiles)).toBeNull();
   });
 });

@@ -9,6 +9,7 @@
  */
 import { requireComfyWorkflowManager } from "@/lib/server/adminGuard";
 import { adaptComfyWorkflow } from "@/lib/server/comfyAdapt";
+import { comfyWorkflowGenerationFamily } from "@/lib/server/comfyWorkflowFamilies";
 import { serverContext } from "@/lib/server/context";
 import {
   createComfyWorkflowFile,
@@ -26,7 +27,9 @@ import { z } from "zod";
  *
  * 鉴权：`requireComfyWorkflowManager`，未登录 401 `unauthorized`；服务器发行下非管理员或预览态 403 `forbidden`。
  * 输入：无。
- * 输出：`{ files }`，每行含 `id` / `name` / `kind` / `status` / `errorReason` / `createdAt`；
+ * 输出：`{ files }`，每行含 `id` / `name` / `kind` / `status` / `errorReason` / `createdAt` /
+ * `generationFamily`（生成模型族标注，null = 未登记族的个人工作流，判定 owner 见
+ * `lib/server/comfyWorkflowFamilies.ts`；资产清单工具条的族折叠与已退役工作流隐藏按它消费）；
  * 刻意不带 `json` 与 `meta`（大字段只留给适配与执行侧读）。
  * 副作用：无。
  */
@@ -46,7 +49,12 @@ export async function GET() {
     .from(comfyApiFiles)
     .orderBy(desc(comfyApiFiles.createdAt))
     .all();
-  return NextResponse.json({ files });
+  return NextResponse.json({
+    files: files.map((file) => ({
+      ...file,
+      generationFamily: comfyWorkflowGenerationFamily(file.id),
+    })),
+  });
 }
 
 const Body = z.object({

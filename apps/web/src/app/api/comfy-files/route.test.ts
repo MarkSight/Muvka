@@ -77,8 +77,12 @@ describe("local and trial editions", () => {
     const { file } = (await created.json()) as { file: { id: string } };
     const listed = await GET();
     expect(listed.status).toBe(200);
-    const { files } = (await listed.json()) as { files: { id: string }[] };
+    const { files } = (await listed.json()) as {
+      files: { id: string; generationFamily: string | null }[];
+    };
     expect(files.some((row) => row.id === file.id)).toBe(true);
+    // 族标注随行返回（2026-10-09 族选档 D-006）；未登记族的个人工作流为 null。
+    expect(files.find((row) => row.id === file.id)?.generationFamily).toBeNull();
   });
 
   it("anonymous still gets 401", async () => {

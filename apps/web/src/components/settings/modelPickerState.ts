@@ -33,7 +33,23 @@ export interface PickerComfyFile {
   id: string;
   name: string;
   kind: string;
+  /**
+   * 生成模型族标注（`/api/comfy-files` 行级字段；服务端 owner：`lib/server/comfyWorkflowFamilies.ts`，
+   * 协议字符串两侧同名）。studio 图片五档归 `qwen-image-studio`，已退役 Config A 文生图归
+   * `legacy-configa-image`，个人自定义工作流为 null / 缺省。
+   */
+  generationFamily?: string | null;
 }
+
+/**
+ * ComfyUI 图片工作流的「模型族」折叠常量（2026-10-09 族选档，与
+ * docs/designs/2026-10-09-资产清单图片模型选择.md D-004 同源）。族标注字符串与
+ * `lib/server/comfyWorkflowFamilies.ts` 同口径，族 ref 裸名与 `storyboardImageModelRouting.ts`
+ * 的 `STUDIO_IMAGE_FAMILY_MODEL` 同口径——跨 API 边界的协议值，两侧各自声明、测试对账。
+ */
+export const COMFY_IMAGE_FAMILY_STUDIO = "qwen-image-studio";
+export const COMFY_IMAGE_FAMILY_LEGACY_CONFIG_A = "legacy-configa-image";
+export const COMFY_STUDIO_IMAGE_FAMILY_MODEL = "comfyui-studio-image";
 
 /** 选择器的值；`providerId` 为空串表示只有模型名可用（遗留值或未指定来源）。 */
 export interface PickerValue {
@@ -130,6 +146,11 @@ export function resolveSelectedProviderId({
  * 第二级的候选项。ComfyUI 用已注册的工作流文件（value 编成 `comfyui-<kind>:<fileId>`），其他
  * provider 优先用远端拉到的模型列表，没有才退回定义里声明的模型。
  *
+ * `comfyImageFamily` 为 true 时（资产清单工具条，2026-10-09 族选档）：image 类别下 studio 图片
+ * 工作流折叠为一个「模型族」选项（value = 裸族名，label 先占位裸名，由 `modelDisplayName` 按
+ * 字典翻成展示名），已退役族的工作流不进候选；未标注族的个人工作流仍逐个列出。该形态只在
+ * 显式传入时启用——族 ref 的服务端消费路径尚未在画布 / 设置页审计，不全局放开。
+ *
  * 当前值属于这个 provider、却不在候选里时，把它插到最前面：用户看到的选择不能被一次拉取失败
  * 悄悄抹掉。`selectedProvider` 为 null 时返回空数组。
  */
@@ -139,20 +160,24 @@ export function buildModelOptions({
   remoteModels,
   comfyFiles,
   value,
+  comfyImageFamily = false,
 }: {
   kind: string;
   selectedProvider: PickerProvider | null;
   remoteModels: PickerModel[] | undefined;
   comfyFiles: PickerComfyFile[];
   value: PickerValue | null;
+  comfyImageFamily?: boolean;
 }): { label: string; value: string }[] {
   if (!selectedProvider) return [];
 
   const options =
     selectedProvider.id === "comfyui"
-      ? comfyFiles
-          .filter((file) => file.kind === kind)
-          .map((file) => ({ label: file.name, value: `comfyui-${kind}:${file.id}` }))
+      ? comfyImageFamily && kind === "image"
+        ? comfyImageFamilyOptions(comfyFiles.filter((file) => file.kind === kind))
+        : comfyFiles
+            .filter((file) => file.kind === kind)
+            .map((file) => ({ label: file.name, value: `comfyui-${kind}:${file.id}` }))
       : (remoteModels ?? selectedProvider.models)
           .filter((model) => model.kind === kind)
           .map((model) => ({ label: model.name, value: model.modelName }));
@@ -166,6 +191,47 @@ export function buildModelOptions({
   }
 
   return options;
+}
+
+/**
+ * 族折叠的候选列表：已注册且标注 studio 族的图片工作流归为一个族选项，已退役族隐藏，
+ * 其余照旧。族文件存在才给族选项——没有任何 ready 的 studio 行时族 ref 落不了档，不虚设入口。
+ */
+function comfyImageFamilyOptions(files: PickerComfyFile[]): { label: string; value: string }[] {
+  const hasStudioFamily = files.some((file) => file.generationFamily === COMFY_IMAGE_FAMILY_STUDIO);
+  const options: { label: string; value: string }[] = [];
+  if (hasStudioFamily) {
+    options.push({
+      label: COMFY_STUDIO_IMAGE_FAMILY_MODEL,
+      value: COMFY_STUDIO_IMAGE_FAMILY_MODEL,
+    });
+  }
+  for (const file of files) {
+    if (file.generationFamily === COMFY_IMAGE_FAMILY_STUDIO) continue;
+    if (file.generationFamily === COMFY_IMAGE_FAMILY_LEGACY_CONFIG_A) continue;
+    options.push({ label: file.name, value: `comfyui-image:${file.id}` });
+  }
+  return options;
+}
+
+/**
+ * 族折叠开启时把已存的具体档位 ref 归一到族选中态：指向 studio 族工作流的旧 ref
+ * （`comfyui-image:<fileId>` 旧工具条形态，或 `comfyui-studio-image-<tier>:<fileId>` 注册表钉住
+ * 形态）映射为族 ref；指向已退役族或其他工作流的 ref 原样返回，作为 stale 值诚实可见。
+ * 族标注来自 `/api/comfy-files` 行（清单未就绪时不映射，保持原值）。
+ */
+export function comfyFamilyPickerValue(
+  value: PickerValue | null,
+  comfyFiles: PickerComfyFile[],
+): PickerValue | null {
+  if (!value || value.providerId !== "comfyui") return value;
+  if (value.modelName === COMFY_STUDIO_IMAGE_FAMILY_MODEL) return value;
+  const match = /^comfyui-(?:image|studio-image-[a-z0-9-]+):(.+)$/.exec(value.modelName);
+  if (!match) return value;
+  const file = comfyFiles.find((candidate) => candidate.id === match[1]);
+  return file?.generationFamily === COMFY_IMAGE_FAMILY_STUDIO
+    ? { providerId: value.providerId, modelName: COMFY_STUDIO_IMAGE_FAMILY_MODEL }
+    : value;
 }
 
 /**

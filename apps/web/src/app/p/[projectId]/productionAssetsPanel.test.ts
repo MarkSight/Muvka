@@ -93,6 +93,8 @@ describe("episode assets panel operations", () => {
     expect(panel).toContain("<ModelPicker");
     expect(panel).toContain('kind="image"');
     expect(panel).toContain('scope="owner"');
+    // 族折叠（2026-10-09 族选档 D-004）：工具条按「模型族」选择，族 ref 由服务端按参考数落档。
+    expect(panel).toContain("comfyImageFamily");
     expect(panel).toContain("storedTextModelToPickerValue(imageModel)");
     expect(panel).toContain("pickerValueToStoredTextModel(next)");
     expect(panel).toContain("changeImageModel(null)");

@@ -34,6 +34,7 @@ import {
   type PickerCatalogRow,
   buildModelOptions,
   catalogRowsToProviders,
+  comfyFamilyPickerValue,
   modelSelectionForProviderChange,
   resolveSelectedProviderId,
 } from "./modelPickerState";
@@ -66,6 +67,8 @@ interface ComfyFile {
   kind: string;
   /** 适配状态；只有 `ready`（或缺省）的工作流能作为选择项。 */
   status?: string;
+  /** 生成模型族标注（`/api/comfy-files` 行级字段，见 `comfyWorkflowFamilies.ts`）。 */
+  generationFamily?: string | null;
 }
 
 /** H3 的两个模式选项；两个都标了原生音视频输出（`hasNativeAudio`）。 */
@@ -113,12 +116,19 @@ export function ModelPicker({
   onChange,
   compact = false,
   scope = "system",
+  comfyImageFamily = false,
 }: {
   kind: ModelPickerKind;
   value: { providerId: string; modelName: string } | null;
   onChange: (next: { providerId: string; modelName: string }) => void;
   compact?: boolean;
   scope?: ModelPickerScope;
+  /**
+   * comfyui 图片工作流按「模型族」折叠（2026-10-09 族选档，D-004）：studio 五档归为一个选项
+   * （族 ref `comfyui::comfyui-studio-image`，服务端按参考数落档），已退役族隐藏。只在已审计
+   * 族 ref 消费链的入口（资产清单工具条）传入；画布 / 设置页保持逐工作流列表。
+   */
+  comfyImageFamily?: boolean;
 }) {
   const { t } = useI18n();
   const [draftProviderId, setDraftProviderId] = useState<string | null>(null);
@@ -189,16 +199,22 @@ export function ModelPicker({
   // owner 层的第一级就是目录分组：目录本身就是「生效启用的连接 × 可选模型」，不需要再看配置行。
   const level1 =
     scope === "owner" ? catalogRowsToProviders(ownerCatalog.data?.models ?? []) : systemLevel1;
+  // 族折叠开启时把已存的具体档位 ref 归一到族选中态（依赖工作流清单的族标注，未就绪时保持原值）；
+  // 后续所有取值都用归一后的值，存储值本身不经此改写。
+  const effectiveValue = comfyImageFamily
+    ? comfyFamilyPickerValue(value, comfy.data?.files ?? [])
+    : value;
   // 值指向的 provider 现在不在第一级里（被停用、或已不声明该类别）：单独列出来，界面上不至于
   // 静默切到别的 provider。它不参与远端清单请求。
   const staleProvider =
-    value?.providerId && !level1.some((provider) => provider.id === value.providerId)
+    effectiveValue?.providerId &&
+    !level1.some((provider) => provider.id === effectiveValue.providerId)
       ? ((scope === "owner"
           ? (ownerDefs.data?.providers ?? [])
           : (providers.data?.providers ?? [])
-        ).find((provider) => provider.id === value.providerId) ?? null)
+        ).find((provider) => provider.id === effectiveValue.providerId) ?? null)
       : null;
-  const pickerIdentity = `${kind}:${value?.providerId ?? ""}:${value?.modelName ?? ""}`;
+  const pickerIdentity = `${kind}:${effectiveValue?.providerId ?? ""}:${effectiveValue?.modelName ?? ""}`;
 
   // 外部值真的变了（换类别、换 provider、换模型）才丢掉草稿选择，否则用户刚点的 provider
   // 会被一次无关的重渲染顶掉。
@@ -209,13 +225,13 @@ export function ModelPicker({
   const selectedProviderId = resolveSelectedProviderId({
     providers: level1,
     kind,
-    value,
+    value: effectiveValue,
     draftProviderId,
   });
   const selectedProvider = level1.find((p) => p.id === selectedProviderId) ?? staleProvider;
   const selectedModelKey =
-    value?.providerId === selectedProviderId && value.modelName
-      ? `${selectedProviderId}:${kind}:${value.modelName}`
+    effectiveValue?.providerId === selectedProviderId && effectiveValue.modelName
+      ? `${selectedProviderId}:${kind}:${effectiveValue.modelName}`
       : "";
   const manualRefreshApplies =
     manualRefresh?.providerId === selectedProviderId && manualRefresh.kind === kind;
@@ -262,18 +278,18 @@ export function ModelPicker({
             modelName: model.modelName,
           }));
     if (!list) return;
-    const hasSelectedModel = list.some((model) => model.modelName === value?.modelName);
+    const hasSelectedModel = list.some((model) => model.modelName === effectiveValue?.modelName);
     if (!hasSelectedModel && mismatchRefreshKey !== selectedModelKey) {
       setMismatchRefreshKey(selectedModelKey);
       if (scope === "owner") setCatalogForcedNonce((current) => current + 1);
     }
   }, [
+    effectiveValue?.modelName,
     mismatchRefreshKey,
     remoteModels.data?.models,
     selectedModelKey,
     selectedProvider,
     scope,
-    value?.modelName,
   ]);
 
   const level2: { label: string; value: string; hasNativeAudio?: boolean }[] = useMemo(() => {
@@ -303,16 +319,26 @@ export function ModelPicker({
       remoteModels: scope === "owner" ? undefined : remoteModels.data?.models,
       // 只有适配完成的工作流能作为选择项；`status` 缺省视为可用。
       comfyFiles: (comfy.data?.files ?? []).filter((f) => !f.status || f.status === "ready"),
-      value,
+      value: effectiveValue,
+      comfyImageFamily,
     }).map((option) => ({ ...option, label: modelDisplayName(option.value, option.label, t) }));
-  }, [comfy.data?.files, kind, remoteModels.data?.models, scope, selectedProvider, t, value]);
+  }, [
+    comfy.data?.files,
+    comfyImageFamily,
+    effectiveValue,
+    kind,
+    remoteModels.data?.models,
+    scope,
+    selectedProvider,
+    t,
+  ]);
   // 值不属于当前 provider、或已不在候选里时退回候选项第一项；第一项也没有就空字符串，
   // 由上面的占位 option 兜住。
   const selectedModelValue =
-    value?.providerId === selectedProviderId &&
-    value?.modelName &&
-    level2.some((m) => m.value === value.modelName)
-      ? value.modelName
+    effectiveValue?.providerId === selectedProviderId &&
+    effectiveValue?.modelName &&
+    level2.some((m) => m.value === effectiveValue.modelName)
+      ? effectiveValue.modelName
       : (level2[0]?.value ?? "");
 
   const providerClassName = compact
