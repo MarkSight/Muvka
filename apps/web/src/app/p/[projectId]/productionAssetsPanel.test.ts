@@ -86,6 +86,21 @@ describe("episode assets panel operations", () => {
     expect(panel).toContain("invalidateTaskSubmissionQueries(queryClient, projectId");
   });
 
+  it("routes every image generation through the toolbar image model picker（2026-10-09 资产清单图片模型选择）", () => {
+    const panel = assetsPanelSource();
+    // 工具条选择器接线：复用 ModelPicker（owner 口径），选择经 productionImageModel 存取。
+    expect(panel).toContain("<ModelPicker");
+    expect(panel).toContain('kind="image"');
+    expect(panel).toContain('scope="owner"');
+    expect(panel).toContain("storedTextModelToPickerValue(imageModel)");
+    expect(panel).toContain("pickerValueToStoredTextModel(next)");
+    expect(panel).toContain("changeImageModel(null)");
+    // 批量生成与单卡处理条都消费同一个显式 ref；没有选择时保持服务端默认（model: null）。
+    expect(panel).toContain("model: imageModel");
+    expect(panel).toContain("model={imageModel}");
+    expect(source).toContain('from "./productionImageModel"');
+  });
+
   it("renders the extract button inside the tab, disabled once assets exist", () => {
     const panel = assetsPanelSource();
     expect(panel).toContain("<ExtractAssetsButton");

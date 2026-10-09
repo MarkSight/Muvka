@@ -5,6 +5,7 @@
  *
  * 数据通道：PATCH `/api/projects/{projectId}/assets/{assetId}` 保存手改提示词、POST
  * `/api/projects/{projectId}/assets/generate` 派发任务（都在 `assetCardProcessingAction` 里）；
+ * 可选 `model` prop 由调用方面板（制作页资产清单）传入显式图像模型 ref，与批量生成同源。
  * 成功后失效 `assets`、`episode-assets`、`tasks` 三个查询键——这三个键的 owner 是资产页与生产页，
  * 本组件只按约定触发失效，不改它们的取数方式。
  * 边界：卡片外壳与画框归资产页（`AdaptiveMediaRail`），任务进度与失败原因由页面轮询后经 props 传入。
@@ -59,12 +60,15 @@ export function AssetCardProcessing({
   projectId,
   asset,
   active,
+  model,
   headerLeading,
   headerMeta,
 }: {
   projectId: string;
   asset: ProcessableAsset;
   active: boolean;
+  /** 面板选中的显式图像模型 ref；缺省 / null 派发时不带 `model` 字段（服务端默认解析链）。 */
+  model?: string | null;
   headerLeading: ReactNode;
   headerMeta: ReactNode;
 }) {
@@ -87,7 +91,7 @@ export function AssetCardProcessing({
 
   const process = useMutation({
     mutationFn: (input: AssetProcessingInput) =>
-      runAssetCardProcessing(api, projectId, asset.id, input),
+      runAssetCardProcessing(api, projectId, asset.id, input, model),
     onSuccess: invalidate,
   });
 

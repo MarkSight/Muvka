@@ -24,6 +24,9 @@ export type AssetProcessingInput =
 /**
  * 处理一张资产卡：有手改提示词就先 PATCH 保存，然后 POST 派发生成任务。
  *
+ * `model` 是调用方面板选中的显式图像模型 ref（`providerId::modelName` 或 comfyui 工作流引用）；
+ * 传入时写进 POST body，缺省 / null 不带该字段，服务端按默认解析链选模型
+ * （docs/designs/2026-10-09-资产清单图片模型选择.md D-003）。
  * 顺序固定且不合并：PATCH 失败即抛出，不再派发（避免用旧提示词生成出用户不想要的结果）。
  * 没有幂等键——重复调用会产生新的生成请求，去重由按钮禁用与服务端任务归口负责。
  */
@@ -32,6 +35,7 @@ export async function runAssetCardProcessing(
   projectId: string,
   assetId: string,
   input: AssetProcessingInput = { promptMode: "reuse" },
+  model?: string | null,
 ) {
   if (input.prompt !== undefined) {
     await request(`/api/projects/${projectId}/assets/${assetId}`, {
@@ -41,7 +45,7 @@ export async function runAssetCardProcessing(
   }
   await request(`/api/projects/${projectId}/assets/generate`, {
     method: "POST",
-    json: { assetIds: [assetId], promptMode: input.promptMode },
+    json: { assetIds: [assetId], promptMode: input.promptMode, ...(model ? { model } : {}) },
   });
 }
 

@@ -44,6 +44,29 @@ describe("资产卡片统一处理入口", () => {
     });
   });
 
+  it("面板选中图像模型时，派发 body 带显式 model ref（2026-10-09 资产清单图片模型选择 D-003）", async () => {
+    const request = vi.fn().mockResolvedValue({});
+
+    await runAssetCardProcessing(request, "project-1", "asset-1", { promptMode: "reuse" }, "a::m1");
+
+    expect(request).toHaveBeenCalledWith("/api/projects/project-1/assets/generate", {
+      method: "POST",
+      json: { assetIds: ["asset-1"], promptMode: "reuse", model: "a::m1" },
+    });
+  });
+
+  it("model 为 null / 缺省时派发 body 不带 model 字段，老调用方请求形态不变", async () => {
+    const request = vi.fn().mockResolvedValue({});
+
+    // 深比较是精确匹配：实际 body 多一个 model 键就会让上面的断言失败。
+    await runAssetCardProcessing(request, "project-1", "asset-1", { promptMode: "reuse" }, null);
+
+    expect(request).toHaveBeenCalledWith("/api/projects/project-1/assets/generate", {
+      method: "POST",
+      json: { assetIds: ["asset-1"], promptMode: "reuse" },
+    });
+  });
+
   it("提示词保存失败时不提交图片任务", async () => {
     const request = vi.fn().mockRejectedValueOnce(new Error("save failed"));
 

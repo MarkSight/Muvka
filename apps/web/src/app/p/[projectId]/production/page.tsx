@@ -9,7 +9,10 @@
  * 项目 layout 打开的 SSE 通道，按 `storyboard:` / `shooting_plan:` 前缀找出还没挂到已知集上的流来兜底展示。
  * 流是实时反馈，数据库仍是事实来源。
  * 边界：提示词模板归 `prompt_generation` 任务，这里只用 `promptGenerationMode` 选模式并发起；本文件不写库，
- * 也不做模型与凭证解析。批量下载、连贯性审计、成片对比各由专门组件负责。
+ * 也不做模型与凭证解析。资产清单工具条的图像模型选择（`settings/ModelPicker`，D-001～D-003 见
+ * `docs/designs/2026-10-09-资产清单图片模型选择.md`）只产出显式模型 ref，经 localStorage
+ * （`./productionImageModel`）记住并按请求传给 `/assets/generate` 与单卡处理条；解析仍在服务端。
+ * 批量下载、连贯性审计、成片对比各由专门组件负责。
  * 状态：episodes 首次加载给 LoadingPanel；没有任何集且没有 incoming 流时给「先建集」空态；选中集为空则什么都不渲染，
  * 各面板自己处理 loading / 空态 / 错误横幅；任务进行中按钮转圈并禁用。
  * 响应式：资产卡片 1 / 2 / 3 列（`xl`、`2xl`）；分镜表 `min-w-[1380px]` 交给外层容器横向滚动；
@@ -66,6 +69,11 @@ import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionH
 import { ProductionRunWorkspace } from "@/components/production/ProductionRunWorkspace";
 import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
 import { VisualContinuityPanel } from "@/components/production/VisualContinuityPanel";
+import { ModelPicker } from "@/components/settings/ModelPicker";
+import {
+  pickerValueToStoredTextModel,
+  storedTextModelToPickerValue,
+} from "@/components/settings/modelPickerState";
 import { PageToolbar } from "@/components/shell/PageToolbar";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { TrackModeSelector } from "@/components/workflow/TrackModeSelector";
@@ -135,6 +143,7 @@ import {
   invalidateEpisodeTrackGeneration,
   retryContinuityConfirmationFailures,
 } from "./continuityPanelActions";
+import { readProductionImageModel, saveProductionImageModel } from "./productionImageModel";
 
 /** 提交失败是否是「连贯性准入要求确认」（`api()` 把响应体的 `error` code 原样抛成 message）。 */
 function isContinuityConfirmationRequired(error: unknown): boolean {
@@ -725,6 +734,17 @@ function EpisodeAssetsPanel({
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirm();
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
+  // 面板级图像模型选择（D-001/D-002，docs/designs/2026-10-09-资产清单图片模型选择.md）：
+  // 初始 null 与 SSR 一致，挂载后从 localStorage 恢复；显式 ref 按请求传给 /assets/generate，
+  // 服务端解析链不变。变更即时落盘，切页签 / 刷新后保留。
+  const [imageModel, setImageModel] = useState<string | null>(null);
+  useEffect(() => {
+    setImageModel(readProductionImageModel(window.localStorage, projectId));
+  }, [projectId]);
+  const changeImageModel = (next: string | null) => {
+    setImageModel(next);
+    saveProductionImageModel(window.localStorage, projectId, next);
+  };
   const data = useQuery({
     queryKey: ["episode-assets", projectId, episodeId],
     queryFn: () =>
@@ -787,7 +807,9 @@ function EpisodeAssetsPanel({
         method: "POST",
         // 一律先重写提示词再派发，见 `docs/designs/2026-09-05-提示词生成与媒体生成原子化.md`（D-005、4.3 调用方表）：
         // 这个按钮不区分首次与覆盖，两条路径统一按 `regenerate` 走「授权提示词 → 派任务」的原子流程。
-        json: { assetIds, promptMode: "regenerate" },
+        // `model` 是工具条选中的显式图像模型 ref（null = 服务端默认解析链），见
+        // `docs/designs/2026-10-09-资产清单图片模型选择.md`（D-003）。
+        json: { assetIds, promptMode: "regenerate", model: imageModel },
       });
       if (result.ok) return result.data;
       const { failure } = result;
@@ -932,6 +954,27 @@ function EpisodeAssetsPanel({
             </button>
           </>
         )}
+        {/* 图像模型选择（D-001）：固定占工具条行末，批量与单卡生成（D-003）都按它传显式 ref。 */}
+        <div className="ml-auto flex max-w-full items-center gap-2">
+          <span className="shrink-0 text-12 text-fg-muted">{t.slot_image}</span>
+          <div className="w-96 max-w-full">
+            <ModelPicker
+              kind="image"
+              scope="owner"
+              value={storedTextModelToPickerValue(imageModel)}
+              onChange={(next) => changeImageModel(pickerValueToStoredTextModel(next))}
+            />
+          </div>
+          <button
+            type="button"
+            className="btn-ghost shrink-0 text-12"
+            disabled={!imageModel}
+            title={t.genBarRestoreDefault}
+            onClick={() => changeImageModel(null)}
+          >
+            {t.genBarRestoreDefault}
+          </button>
+        </div>
       </div>
 
       {operationMessage && (
@@ -1017,6 +1060,8 @@ function EpisodeAssetsPanel({
                     projectId={projectId}
                     asset={asset}
                     active={active}
+                    // 单卡生成 / 重试与批量同用工具条选中的图像模型（D-003）；不选时保持服务端默认。
+                    model={imageModel}
                     headerLeading={
                       <div className="flex min-w-0 items-center gap-2">
                         <input
