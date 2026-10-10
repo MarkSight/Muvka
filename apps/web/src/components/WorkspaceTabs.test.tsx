@@ -1,3 +1,4 @@
+import { I18nProvider } from "@/lib/i18n/provider";
 // @vitest-environment jsdom
 /**
  * 工作区未保存草稿的回归守卫：切页签后草稿还在，保存成功才清，保存失败留在编辑态，草稿不跨项目。
@@ -53,6 +54,30 @@ async function enterEditAndType(text: string) {
   const textarea = (await screen.findByRole("textbox")) as HTMLTextAreaElement;
   fireEvent.change(textarea, { target: { value: text } });
   expect(textarea.value).toBe(text);
+}
+
+/**
+ * 来源锁提示的三语逐语言断言（2026-10-10 用户裁决）：锁只挡来源修改，不锁页面查看。
+ * en 用例在上面的 hint 用例覆盖（默认 locale = en）；这里补 zh / ja 的可见文本断言。
+ */
+function renderTabsWithLocale(locale: "zh" | "ja", tasks: unknown) {
+  window.localStorage.setItem("mal_locale", locale);
+  apiMock.mockImplementation((input: string) => {
+    if (typeof input === "string" && input.endsWith("/tasks")) {
+      return Promise.resolve({ tasks });
+    }
+    return Promise.resolve({
+      workspace: { id: "s", kind: "skeleton", content: "Saved", version: 1 },
+    });
+  });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <I18nProvider>
+        <WorkspaceTabs projectId="prj_1" tabs={TABS} />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
 }
 
 describe("WorkspaceTabs unsaved draft protection (D-008)", () => {
@@ -341,7 +366,10 @@ describe("WorkspaceTabs skeleton source lock hint (2026-10-10-生成任务不停
       });
     });
     renderTabs();
-    expect(await screen.findByTestId("skeleton-source-lock-hint")).toBeTruthy();
+    const hint = await screen.findByTestId("skeleton-source-lock-hint");
+    // 语义回归（用户裁决）：锁只挡来源修改，不锁页面——提示必须写明仍可查看。
+    expect(hint.textContent).toMatch(/can't be modified/i);
+    expect(hint.textContent).toMatch(/still view/i);
   });
 
   it("hides the lock hint once the skeleton task is finished", async () => {
@@ -365,5 +393,28 @@ describe("WorkspaceTabs skeleton source lock hint (2026-10-10-生成任务不停
     renderTabs();
     await screen.findByRole("button", { name: "Edit" });
     expect(screen.queryByTestId("skeleton-source-lock-hint")).toBeNull();
+  });
+
+  it("lock hint states viewing stays available in zh and ja", async () => {
+    const activeTask = [
+      {
+        id: "t1",
+        type: "creative_document_generation",
+        state: "running",
+        payload: { target: "skeleton" },
+      },
+    ];
+    const zh = renderTabsWithLocale("zh", activeTask);
+    const zhHint = await screen.findByTestId("skeleton-source-lock-hint");
+    await waitFor(() => expect(zhHint.textContent).toContain("仍可查看"));
+    zh.unmount();
+    cleanup();
+
+    const ja = renderTabsWithLocale("ja", activeTask);
+    const jaHint = await screen.findByTestId("skeleton-source-lock-hint");
+    await waitFor(() => expect(jaHint.textContent).toContain("閲覧"));
+    ja.unmount();
+    cleanup();
+    window.localStorage.removeItem("mal_locale");
   });
 });
