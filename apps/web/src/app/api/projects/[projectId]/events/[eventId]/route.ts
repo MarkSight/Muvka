@@ -17,6 +17,7 @@ import {
 } from "@/lib/server/dataObjects/narrativeCommands";
 import { requireProject } from "@/lib/server/guard";
 import { readJsonBodyOrNull } from "@/lib/server/requestSecurity";
+import { skeletonSourceLockError } from "@/lib/server/skeletonSourceLock";
 import { NextResponse } from "next/server";
 import { PatchBody } from "./contract";
 
@@ -61,6 +62,9 @@ export async function PATCH(req: Request, ctx: Params) {
   }
 
   const { db } = serverContext();
+  // 骨架生成期间事件属于被锁来源（D-004）；先拒绝再进命令层，避免误报 404。
+  const skeletonLock = skeletonSourceLockError(db, projectId);
+  if (skeletonLock) return NextResponse.json({ error: "skeleton_source_locked" }, { status: 409 });
   const event = patchChapterEvent(
     db,
     projectId,

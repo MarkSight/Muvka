@@ -24,6 +24,7 @@ import {
 } from "@markartland/db";
 import { newId, now, projectChange } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
+import { skeletonSourceLockError } from "../skeletonSourceLock";
 import {
   type DomainFailure,
   type DomainResult,
@@ -126,6 +127,16 @@ export function saveScriptWorkspace(
   if (typeof projectId !== "string") return projectId;
   if (!input.kind.trim()) return domainFailure("invalid_input", "workspace kind is required");
   if (!projectExists(db, projectId)) return domainFailure("not_found", "Project not found");
+  // 骨架工作区内容是生成中任务的 contentHash 检查点；生成期间只允许 worker（骨架任务本身）写。
+  if (
+    input.kind === "skeleton" &&
+    (context.actor === "user" || context.actor === "agent") &&
+    skeletonSourceLockError(db, projectId)
+  )
+    return domainFailure(
+      "skeleton_source_locked",
+      "Skeleton generation is running; workspace is locked",
+    );
   const current = db
     .select()
     .from(scriptWorkspaces)

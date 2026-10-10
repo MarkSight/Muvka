@@ -46,6 +46,7 @@ vi.mock("@/lib/i18n/provider", () => ({
       pasteNovel: "Paste novel text",
       novelSetupSaveFailed: "Could not save novel setup",
       retry: "Retry",
+      skeletonSourceLockedHint: "Source locked while generating",
       selectAllRows: "Select all rows",
       extractEvents: "Extract events",
       novelChaptersExtractAll: "Extract all unextracted",
@@ -630,5 +631,36 @@ describe("E2E 修复：事件确认反馈与按章分组（F-016 / F-017）", ()
     // 状态列被挤压时「已确认/待确认」会折成两行；徽标必须单行呈现（whitespace-nowrap）。
     const badge = within(row).getByText("Pending");
     expect(badge.classList.contains("whitespace-nowrap")).toBe(true);
+  });
+});
+
+describe("骨架生成期间的来源锁横幅（2026-10-10-生成任务不停止与来源锁定 D-004）", () => {
+  it("shows the lock hint while a skeleton task is running", async () => {
+    browser.novels.prj_a = authoredNovel;
+    browser.tasks = [
+      {
+        id: "tsk_skel",
+        type: "creative_document_generation",
+        state: "running",
+        payload: { target: "skeleton" },
+      },
+    ];
+    renderPage();
+    expect(await screen.findByTestId("skeleton-source-lock-hint")).toBeTruthy();
+  });
+
+  it("hides the lock hint when the skeleton task has finished", async () => {
+    browser.novels.prj_a = authoredNovel;
+    browser.tasks = [
+      {
+        id: "tsk_skel",
+        type: "creative_document_generation",
+        state: "succeeded",
+        payload: { target: "skeleton" },
+      },
+    ];
+    renderPage();
+    await screen.findByRole("button", { name: "Chapters" });
+    expect(screen.queryByTestId("skeleton-source-lock-hint")).toBeNull();
   });
 });

@@ -62,6 +62,7 @@ import { appendClipPlanRows, parseClipPlanRows } from "./promoClipPlan";
 import { resolveProjectScenario } from "./scenarios";
 import {
   type BackgroundDocumentSkillInput,
+  type SkeletonStageRetryOptions,
   isSkeletonComplete,
   runSkeletonGeneration,
 } from "./skeletonGeneration";
@@ -633,6 +634,7 @@ export async function runCreativeDocumentGeneration(
   task: TaskRow,
   signal: AbortSignal,
   runSkill: (input: BackgroundDocumentSkillInput) => Promise<unknown>,
+  options?: SkeletonStageRetryOptions,
 ): Promise<void> {
   const resolved = resolvedTargetFromTask(task);
   assertCreativeDocumentPrerequisites(db, task.projectId, resolved);
@@ -671,7 +673,7 @@ export async function runCreativeDocumentGeneration(
     resolved.skill === "story-skeleton" &&
     scenarioSourceKind(resolveProjectScenario(db, projectType)) === "novel"
   ) {
-    await runSkeletonGeneration(db, task, signal, resolved.skill, runSkill);
+    await runSkeletonGeneration(db, task, signal, resolved.skill, runSkill, options);
     return;
   }
 

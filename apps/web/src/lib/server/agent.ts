@@ -200,6 +200,7 @@ import {
 import { appendClipPlanRows, parseClipPlanRows } from "./promoClipPlan";
 import { autoEnqueueObjectPrompt, enqueueObjectPromptGeneration } from "./promptGeneration";
 import { buildProjectAgentTurnContext } from "./promptInjectionPolicy";
+import { skeletonSourceLockError } from "./skeletonSourceLock";
 import { scopedSkillSource, skillSource } from "./skills";
 import {
   assetMentionCatalog,
@@ -1028,6 +1029,11 @@ export function stateAccess(projectId: string): ProjectStateAccess {
       }
       const timestamp = now();
       const op = stateAction(action);
+      // 骨架生成期间锁死来源（D-004）：novels/chapters/chapter_events 是骨架输入 hash 的一部分。
+      if (kind === "novels" || kind === "chapters" || kind === "chapter_events") {
+        const skeletonLock = skeletonSourceLockError(db, projectId);
+        if (skeletonLock) return { error: skeletonLock };
+      }
       switch (kind) {
         case "novels": {
           if (op === "delete") {
@@ -3258,7 +3264,7 @@ export function registerProductionAgentTools(
  * 捕获路径。`maxToolRoundsFloor` 抬高轮数下限，生效值为 `max(全局设置, 下限)`。
  *
  * 回合护栏都在会话内部：连续两轮的（工具名、参数、结果）指纹完全相同算打转——硬性完成契约
- * 没满足就抛 `stalled` 回滚整轮，否则跳出循环补一次无工具收尾；轮数或调用次数到顶时同理，
+ * 没满足就注入催促并暂停原轮重试（2026-10-10 用户裁决，不再抛 `stalled`），否则跳出循环补一次无工具收尾；轮数或调用次数到顶时同理，
  * 有未完成的必写工具才硬失败。调用次数预算不会低于 `maxToolRounds + 2`（给收尾留余量），
  * 而输出 token 预算与墙钟超时仍是固定的真实成本上限，不随轮数放大；
  * 见 docs/fixlog/20260622-agent空转死循环与预算硬失败.md。

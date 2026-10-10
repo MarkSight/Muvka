@@ -20,6 +20,8 @@ import { SkeletonGenerationActivity } from "@/components/SkeletonGenerationActiv
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
+import type { TaskLike } from "@/lib/client/taskButtons";
+import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import { useWorkspaceTaskRefresh } from "@/lib/client/workspaceTaskRefresh";
 import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { useI18n } from "@/lib/i18n/provider";
@@ -100,7 +102,12 @@ export function WorkspaceTabs({
       queryClient.invalidateQueries({ queryKey: ["workspace", projectId, active] });
     },
     onError: (error) => {
-      const message = error instanceof Error ? error.message : t.failedToSaveWorkspace;
+      const raw = error instanceof Error ? error.message : null;
+      // 来源锁拒绝（409 skeleton_source_locked）翻成可读提示，其余保持既有语义。
+      const message =
+        raw === "skeleton_source_locked"
+          ? t.skeletonSourceLockedHint
+          : (raw ?? t.failedToSaveWorkspace);
       useFeedbackStore.getState().notify({ tone: "error", message, mergeKey: "workspace-save" });
     },
   });
@@ -108,6 +115,23 @@ export function WorkspaceTabs({
   // 流键与写入方（生成任务）约定为 `${kind}:${projectId}`；非流式档位传 null 不订阅。
   const stream = useGenerationStream(
     isWorkspaceTab && STREAMED_WORKSPACE_KINDS.has(active) ? `${active}:${projectId}` : null,
+  );
+  // 骨架生成期间来源被锁（D-004）：横幅提示 + 保存失败映射；硬保证在服务端写入命令里。
+  const tasks = useQuery({
+    queryKey: tasksQueryKey(projectId),
+    queryFn: () => api<{ tasks: TaskLike[] }>(`/api/projects/${projectId}/tasks`),
+    refetchInterval: (query) =>
+      (query.state.data?.tasks ?? []).some(
+        (task) => task.state === "pending" || task.state === "running",
+      )
+        ? 1500
+        : false,
+  });
+  const skeletonGenerating = (tasks.data?.tasks ?? []).some(
+    (task) =>
+      (task.state === "pending" || task.state === "running") &&
+      task.type === "creative_document_generation" &&
+      task.payload?.target === "skeleton",
   );
   const content = workspace.data?.workspace?.content ?? "";
   const progress =
@@ -157,6 +181,11 @@ export function WorkspaceTabs({
           <>
             {live && (isStreaming(stream) || live.reasoning) && (
               <SkeletonGenerationActivity live={live} active={isStreaming(stream)} />
+            )}
+            {active === "skeleton" && skeletonGenerating && (
+              <p className="text-12 text-status-warning-fg" data-testid="skeleton-source-lock-hint">
+                {t.skeletonSourceLockedHint}
+              </p>
             )}
             <MarkdownEditor
               // 换文档就重挂载：标题输入、改写档位等组件内状态不跨档位保留（正文草稿由 draftState 承接）。

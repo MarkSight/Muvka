@@ -42,6 +42,7 @@ import {
   replaceProjectChapterEvents,
   upsertChapterEventsInStoryOrder,
 } from "../novelOrdering";
+import { skeletonSourceLockError } from "../skeletonSourceLock";
 import {
   type DomainResult,
   type OperationContext,
@@ -131,6 +132,8 @@ export function reorderNovelChapters(
   projectId: string,
   orderedChapterIds: string[],
 ): string[] {
+  // 骨架生成期间章节顺序属于被锁来源；与路由的 throw 约定一致，直接抛错误码。
+  if (skeletonSourceLockError(db, projectId)) throw new Error("skeleton_source_locked");
   return db.transaction((tx) => {
     const projectChapters = tx
       .select({ id: chapters.id, novelId: chapters.novelId })
@@ -200,6 +203,9 @@ export function createNovel(
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const skeletonLock = skeletonSourceLockError(db, projectId);
+  if (skeletonLock)
+    return domainFailure(skeletonLock, "Skeleton generation is running; source is locked");
   const row = {
     id: input.id ?? newId("nov"),
     projectId,
@@ -235,6 +241,9 @@ export function updateNovel(
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const skeletonLock = skeletonSourceLockError(db, projectId);
+  if (skeletonLock)
+    return domainFailure(skeletonLock, "Skeleton generation is running; source is locked");
   const current = ownedNovel(db, projectId, novelId);
   if (!current) return domainFailure("not_found", "Novel not found");
   const values = {
@@ -271,6 +280,9 @@ export function saveAuthoredNovelSetup(
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const skeletonLock = skeletonSourceLockError(db, projectId);
+  if (skeletonLock)
+    return domainFailure(skeletonLock, "Skeleton generation is running; source is locked");
 
   return db.transaction((tx) => {
     const current = tx.select().from(novels).where(eq(novels.projectId, projectId)).get();
@@ -311,6 +323,9 @@ export function saveAuthoredNovelSetup(
 export function deleteNovels(db: MarkArtLandDb, context: OperationContext, ids: string[]) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const skeletonLock = skeletonSourceLockError(db, projectId);
+  if (skeletonLock)
+    return domainFailure(skeletonLock, "Skeleton generation is running; source is locked");
   const owned = db
     .select({ id: novels.id })
     .from(novels)
@@ -363,6 +378,9 @@ export function replaceChapters(
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const skeletonLock = skeletonSourceLockError(db, projectId);
+  if (skeletonLock)
+    return domainFailure(skeletonLock, "Skeleton generation is running; source is locked");
   if (!ownedNovel(db, projectId, novelId))
     return domainFailure("invalid_relation", "Novel does not belong to project");
   const values = inputs.map((input) => ({
@@ -410,6 +428,9 @@ export function appendChapters(
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const skeletonLock = skeletonSourceLockError(db, projectId);
+  if (skeletonLock)
+    return domainFailure(skeletonLock, "Skeleton generation is running; source is locked");
   if (!ownedNovel(db, projectId, novelId))
     return domainFailure("invalid_relation", "Novel does not belong to project");
   const rows = inputs.map((input) => ({
@@ -443,6 +464,9 @@ export function deleteReplaceableChapters(
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const skeletonLock = skeletonSourceLockError(db, projectId);
+  if (skeletonLock)
+    return domainFailure(skeletonLock, "Skeleton generation is running; source is locked");
   if (!ownedNovel(db, projectId, novelId))
     return domainFailure("invalid_relation", "Novel does not belong to project");
   const ids = db
@@ -480,6 +504,9 @@ export function updateChapter(
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const skeletonLock = skeletonSourceLockError(db, projectId);
+  if (skeletonLock)
+    return domainFailure(skeletonLock, "Skeleton generation is running; source is locked");
   const current = db
     .select()
     .from(chapters)
@@ -506,6 +533,9 @@ export function updateChapter(
 export function deleteChapters(db: MarkArtLandDb, context: OperationContext, ids: string[]) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const skeletonLock = skeletonSourceLockError(db, projectId);
+  if (skeletonLock)
+    return domainFailure(skeletonLock, "Skeleton generation is running; source is locked");
   const owned = db
     .select({ id: chapters.id })
     .from(chapters)
@@ -555,6 +585,9 @@ export function replaceChapterEvents(
 ): DomainResult<string[]> {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const skeletonLock = skeletonSourceLockError(db, projectId);
+  if (skeletonLock)
+    return domainFailure(skeletonLock, "Skeleton generation is running; source is locked");
   try {
     const ids = scope.chapterId
       ? replaceChapterEventsForChapter(db, projectId, scope.chapterId, events)
@@ -580,6 +613,9 @@ export function upsertChapterEvents(
 ): DomainResult<string[]> {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const skeletonLock = skeletonSourceLockError(db, projectId);
+  if (skeletonLock)
+    return domainFailure(skeletonLock, "Skeleton generation is running; source is locked");
   try {
     return domainSuccess(upsertChapterEventsInStoryOrder(db, projectId, events), [
       projectChange("chapter_events", { projectId }),
@@ -602,6 +638,9 @@ export function deleteChapterEvents(
 ) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const skeletonLock = skeletonSourceLockError(db, projectId);
+  if (skeletonLock)
+    return domainFailure(skeletonLock, "Skeleton generation is running; source is locked");
   return domainSuccess({ count: deleteChapterEventsAndResequence(db, projectId, target) }, [
     projectChange("chapter_events", { projectId }),
   ]);

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { LlmExecutionError } from "@markartland/agent";
 import {
   chapterEvents,
   chapters,
@@ -72,7 +73,8 @@ function scripted(calls: string[], failAt?: string) {
     expect(input.generationStage).toBeDefined();
     const stage = input.generationStage;
     calls.push(stage.key);
-    if (stage.key === failAt) throw new Error("model timeout");
+    // 2026-10-10 起普通失败在段级自动重试；测试用预算耗尽表达「本次运行终止」。
+    if (stage.key === failAt) throw new LlmExecutionError("budget_exhausted", "model timeout");
     const data: Record<string, unknown> = {
       kind: "skeleton",
       content: `详细生成段落:${stage.key}`,
@@ -186,7 +188,8 @@ describe("regression: 骨架一口气生成超时后无法续接（2026-10-07）
     await expect(
       runCreativeDocumentGeneration(db, task, new AbortController().signal, async (base) => {
         const input = base as StageInput;
-        if (input.generationStage.kind !== "source") throw new Error("sources saved");
+        if (input.generationStage.kind !== "source")
+          throw new LlmExecutionError("budget_exhausted", "sources saved");
         const source = input.generationStage.source ?? "";
         expect(Array.from(source).length).toBeLessThanOrEqual(16000);
         sources.push(source);
@@ -218,24 +221,34 @@ describe("regression: 骨架一口气生成超时后无法续接（2026-10-07）
 
   it("缺集或引用不存在的章节不能保存规划检查点", async () => {
     const { db, task } = fixture();
+    let planAttempts = 0;
     const run = scripted([]);
     await expect(
-      runCreativeDocumentGeneration(db, task, new AbortController().signal, async (base) => {
-        const input = base as StageInput;
-        if (input.generationStage.kind !== "plan") return run(base);
-        expect(
-          await input.stateOverride.write(
-            "script_workspace",
-            {
-              kind: "skeleton",
-              content: "invalid plan",
-              structured: { episodeSources: [{ episode: 1, chapterIds: ["foreign"] }] },
-            },
-            "upsert",
-          ),
-        ).toMatchObject({ error: "skeleton_episode_sources_invalid" });
-      }),
-    ).rejects.toThrow("generated_content_missing");
+      runCreativeDocumentGeneration(
+        db,
+        task,
+        new AbortController().signal,
+        async (base) => {
+          const input = base as StageInput;
+          if (input.generationStage.kind !== "plan") return run(base);
+          expect(
+            await input.stateOverride.write(
+              "script_workspace",
+              {
+                kind: "skeleton",
+                content: "invalid plan",
+                structured: { episodeSources: [{ episode: 1, chapterIds: ["foreign"] }] },
+              },
+              "upsert",
+            ),
+          ).toMatchObject({ error: "skeleton_episode_sources_invalid" });
+          // 段级会自动重试：第二次尝试用预算耗尽终止本次运行。
+          if (planAttempts++ > 0)
+            throw new LlmExecutionError("budget_exhausted", "plan kept failing");
+        },
+        { pause: async () => {} },
+      ),
+    ).rejects.toThrow("plan kept failing");
     expect(db.select().from(scriptWorkspaces).get()?.structured.skeletonGeneration).toMatchObject({
       completed: false,
       steps: [{ key: "source:0" }, { key: "source:1" }],
@@ -264,6 +277,59 @@ describe("regression: 骨架一口气生成超时后无法续接（2026-10-07）
       await late?.("script_workspace", { kind: "skeleton", content: "late output" }, "upsert"),
     ).toMatchObject({ error: "skeleton_stage_already_closed" });
     expect(db.select().from(scriptWorkspaces).all()).toHaveLength(0);
+    db.$client.close();
+  });
+});
+
+describe("regression: 单段失败自动重试直到成功（2026-10-10-生成任务不停止与来源锁定）", () => {
+  it("非停止错误按指数退避重跑同一段，成功后继续后续段", async () => {
+    const { db, task } = fixture();
+    const delays: number[] = [];
+    const calls: string[] = [];
+    let source1Attempts = 0;
+    const run = scripted(calls);
+    await runCreativeDocumentGeneration(
+      db,
+      task,
+      new AbortController().signal,
+      async (base) => {
+        const input = base as StageInput;
+        // 用户裁决：除取消/预算/来源变更外，单段失败重跑同一段直到成功。
+        if (input.generationStage.key === "source:1") {
+          source1Attempts += 1;
+          if (source1Attempts <= 2) throw new LlmExecutionError("stalled", "fixture stall");
+        }
+        await run(base);
+      },
+      {
+        pause: async (ms) => {
+          delays.push(ms);
+        },
+      },
+    );
+    expect(source1Attempts).toBe(3);
+    expect(delays).toEqual([5_000, 10_000]);
+    const workspace = db.select().from(scriptWorkspaces).get();
+    expect(workspace?.structured.skeletonGeneration).toMatchObject({ completed: true });
+    db.$client.close();
+  });
+
+  it("预算耗尽不重试，本次运行按用户裁决允许停止", async () => {
+    const { db, task } = fixture();
+    const calls: string[] = [];
+    await expect(
+      runCreativeDocumentGeneration(
+        db,
+        task,
+        new AbortController().signal,
+        async (base) => {
+          calls.push((base as StageInput).generationStage.key);
+          throw new LlmExecutionError("budget_exhausted", "fixture budget");
+        },
+        { pause: async () => {} },
+      ),
+    ).rejects.toThrow("fixture budget");
+    expect(calls).toEqual(["source:0"]);
     db.$client.close();
   });
 });

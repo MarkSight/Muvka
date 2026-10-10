@@ -9,16 +9,16 @@
  * 退出路径：
  *   1. 模型不再调工具：返回它的文本；缺必需工具时有界提醒，耗尽仍未提交则 incomplete。
  *   2. `completion === "tool_commit"` 且必需工具全部成功：直接返回固定完成语，不再问模型。
- *   3. 本轮工具调用与上一轮「名字 + 参数 + 结果」完全一致：还缺必需工具则抛 `stalled`；
- *      否则跳出循环，走第 4 条收尾。
+ *   3. 本轮工具调用与上一轮「名字 + 参数 + 结果」完全一致：还缺必需工具则注入催促、
+ *      暂停后继续（停滞轮不消耗轮次上限，2026-10-10 用户裁决）；否则跳出循环，走第 4 条收尾。
  *   4. 轮次用尽：缺必需工具抛 `incomplete`；否则去掉工具再问一次，逼模型用已有信息收尾。
  *
  * 整体重跑：第 1、4 条的 `incomplete` 出口若发生在「本遍没有任何必需工具成功写入」时，
  * 清空本遍对话从初始消息重跑一次（每次调用最多一次）；仍失败则抛第二遍的错误。
- * 已有写入时不重跑，否则会重复写库。`stalled` 不重跑。
+ * 已有写入时不重跑，否则会重复写库。`stalled` 已不再由本循环抛出。
  */
 import { stableStringify } from "@markartland/shared";
-import { REQUIRED_TOOL_NUDGE } from "./continuation.js";
+import { REQUIRED_TOOL_NUDGE, STALL_NUDGE } from "./continuation.js";
 import { LlmExecutionError } from "./llmExecution.js";
 import type { ToolRegistry } from "./toolRegistry.js";
 import { isToolResultError } from "./toolResult.js";
@@ -37,6 +37,23 @@ import type {
  * 提醒用满后仍缺提交则失败，避免无限续轮，也不能把未保存结果报为成功。
  */
 const MAX_REQUIRED_TOOL_NUDGES = 2;
+
+/** 停滞催促后的默认暂停时长：给弱模型/远端模型一个换思路的呼吸窗口。 */
+const DEFAULT_STALL_PAUSE_MS = 5_000;
+
+/** 可中断的暂停；停滞重试期间用户取消要能及时退出。 */
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(finish, ms);
+    function finish() {
+      signal?.removeEventListener("abort", finish);
+      clearTimeout(timer);
+      resolve();
+    }
+    signal?.addEventListener("abort", finish);
+  });
+}
 
 /** `runToolLoop` 的输入。除轮次上限外，LLM 调用的预算与超时都由 `call` 的提供方负责。 */
 export interface ToolLoopOptions {
@@ -60,6 +77,10 @@ export interface ToolLoopOptions {
   maxRounds: number;
   /** 错误信息里的定位串，例如 `isolated-skill`。 */
   scope: string;
+  /** 停滞催促后的暂停时长（ms）；测试传 0 跳过等待，未传用默认 5s。 */
+  stallPauseMs?: number;
+  /** 停滞重试期间响应取消的信号；来自宿主的任务 AbortSignal。 */
+  signal?: AbortSignal;
   /** 发起一次 LLM 调用：提供方负责 purpose、超时、预算检查与 `AbortSignal`。 */
   call: (input: LlmCallInput) => Promise<LlmResponse>;
 }
@@ -71,9 +92,9 @@ export interface ToolLoopOptions {
  * 最后返回它（调用方据此落库/统计）。`purpose` 由调用方在 `call` 里设成 `isolated_skill`，
  * 每次调用的输出上限、超时与总预算也由调用方的执行策略决定，本模块不设这些值。
  *
- * 失败语义：`stalled`（重复同样的工具调用且毫无进展，且仍缺必需工具）和
- * `incomplete`（轮次用尽仍缺必需工具）都以抛错结束，不返回半成品；
- * 轮次用尽但必需工具齐全时会额外做一次无工具调用，取出最终文本。
+ * 失败语义：`incomplete`（轮次用尽仍缺必需工具）以抛错结束，不返回半成品；
+ * 轮次用尽但必需工具齐全时会额外做一次无工具调用，取出最终文本。停滞（重复同样调用）
+ * 不再是失败出口：催促、暂停后继续，直到提交成功或预算/取消终止。
  */
 export async function runToolLoop(
   options: ToolLoopOptions,
@@ -124,6 +145,7 @@ async function runToolLoopPass(
   const requiredTools = [...new Set(options.requiredTools ?? [])];
   let lastToolRoundFingerprint = "";
   let requiredToolNudgeCount = 0;
+  const stallPauseMs = options.stallPauseMs ?? DEFAULT_STALL_PAUSE_MS;
 
   for (let round = 0; round < options.maxRounds; round++) {
     const offeredTools = options.registry.serialize(options.policy);
@@ -195,17 +217,20 @@ async function runToolLoopPass(
       })),
     );
     // 停滞检测：比对「工具名 + 参数 + 结果」的稳定序列化。指纹相同说明这一轮什么也没推进
-    // （模型在原地重试同样的调用），此时缺必需工具宁可报 stalled，也不要让它继续空转烧预算。
-    // 注意这段判断排在下面的 tool_commit 捷径之前：重复轮次不会走 tool_commit 返回，而是直接收尾。
+    // （模型在原地重试同样的调用）；缺必需工具时催促后原轮重试，不再报 stalled。
+    // 注意这段判断排在下面的 tool_commit 捷径之前：重复轮次不会走 tool_commit 返回。
     if (toolRoundFingerprint === lastToolRoundFingerprint) {
       const missingRequiredTools = requiredTools.filter(
         (toolName) => !successfulTools.has(toolName),
       );
       if (missingRequiredTools.length > 0) {
-        throw new LlmExecutionError(
-          "stalled",
-          `Isolated skill repeated the same tool calls with unchanged results and made no progress: ${options.scope}.`,
-        );
+        // 停滞不再终止子循环（2026-10-10 用户裁决）：注入催促、暂停后原轮重试。
+        // continue 会执行 round++，先回退让停滞轮不消耗轮次上限；真正的停止护栏
+        // 是调用/输出预算（budget_exhausted，允许停止）与 AbortSignal（取消）。
+        messages.push({ role: "user", content: STALL_NUDGE, systemInjected: true });
+        await delay(stallPauseMs, options.signal);
+        round--;
+        continue;
       }
       break;
     }

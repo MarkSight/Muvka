@@ -13,7 +13,7 @@ describe("统一 LLM 执行契约", () => {
   it("同时受请求值和 provider 能力上限约束", () => {
     expect(clampOutputTokens(20_000, TEXT_GENERATION_TOKEN_LIMIT, "asset_prompt")).toBe(20_000);
     expect(clampOutputTokens(2_048, TEXT_GENERATION_TOKEN_LIMIT, "asset_prompt")).toBe(2_048);
-    expect(clampOutputTokens(undefined, 128, "asset_extract")).toBe(128);
+    expect(clampOutputTokens(undefined, 128, "asset_prompt")).toBe(128);
   });
 
   it("regression: 所有生成用途统一允许 256k 输出（20260622-生成对象32k异常截断.md）", () => {
@@ -26,12 +26,33 @@ describe("统一 LLM 执行契约", () => {
     );
   });
 
-  it("输出长度结束被分类为不可原样重试", () => {
+  it("regression: 除取消/预算/确定性输入错误外都可重试（2026-10-10-生成任务不停止与来源锁定.md）", () => {
+    // 用户裁决：生成任务只有取消（暂停/掉线）与预算耗尽允许停止。
+    for (const code of [
+      "timeout",
+      "provider_error",
+      "invalid_output",
+      "tool_contract_error",
+      "output_limit",
+      "incomplete",
+      "stalled",
+    ] as const) {
+      expect(retryDecision(code), code).toMatchObject({ retry: true });
+    }
+    expect(retryDecision("cancelled")).toMatchObject({ retry: false, nextAction: "stop" });
+    expect(retryDecision("budget_exhausted")).toMatchObject({ retry: false, nextAction: "stop" });
+    expect(retryDecision("deterministic_input_error")).toMatchObject({
+      retry: false,
+      nextAction: "stop",
+    });
+  });
+
+  it("输出超长按原步骤重试，不再判死", () => {
     expect(errorCodeForFinishReason("length")).toBe("output_limit");
     expect(retryDecision("output_limit")).toEqual({
-      retry: false,
-      maxRetries: 0,
-      nextAction: "split_input",
+      retry: true,
+      maxRetries: 1,
+      nextAction: "retry_same_step",
     });
   });
 

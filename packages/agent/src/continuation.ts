@@ -31,6 +31,21 @@ export const REQUIRED_TOOL_NUDGE =
   "[SYSTEM] The active skill requires a structured write tool before completion. " +
   "Do not claim completion in text; call the missing write tool now, or ask via request_user_feedback if blocked.";
 
+/**
+ * 连续两轮「工具名 + 参数 + 结果」完全一致且必需工具未提交时注入。
+ *
+ * 2026-10-10 用户裁决（docs/designs/2026-10-10-生成任务不停止与来源锁定.md）：停滞不再终止
+ * 回合，改为催促模型立即提交必需工具或换方式推进，暂停后继续；真正的停止护栏回到
+ * 调用/输出预算（budget_exhausted，允许停止）与 AbortSignal（用户暂停/掉线）。
+ */
+export const STALL_NUDGE =
+  "[SYSTEM] 你连续两轮提交了完全相同的工具调用且结果没有任何变化，这是原地打转。" +
+  "不要原样重试：如果待写入的内容已经就绪，请立即用结构化写入工具提交完整内容；" +
+  "否则换一种方式推进（读取缺失的信息、修改参数，或直接说明阻塞原因）。\n" +
+  "[SYSTEM] You repeated the exact same tool call with unchanged results and made no progress. " +
+  "Do not repeat it: if the content to write is ready, call the structured write tool now with the full payload; " +
+  "otherwise change your approach (read what is missing, vary the arguments, or state the blocker).";
+
 /** 以问号收尾属于把决定权交回用户，是合法结束。 */
 const ENDS_WITH_QUESTION = /[?？]\s*$/;
 /** 悬空冒号（「现在写入EP1剧本：」）是最典型的「宣告完就停」。 */

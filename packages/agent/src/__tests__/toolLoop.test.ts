@@ -141,3 +141,40 @@ describe("runToolLoop required-tool rerun", () => {
     expect(result.text).toBe("已完成并保存。");
   });
 });
+
+describe("runToolLoop stall resilience（2026-10-10-生成任务不停止与来源锁定）", () => {
+  function stallRun(script: LlmResponse[], executed: string[], maxRounds = 3) {
+    const llm = scripted(script);
+    const promise = runToolLoop({
+      system: "S",
+      messages: initial,
+      registry: makeRegistry(executed),
+      context,
+      maxRounds,
+      scope: "isolated-skill",
+      requiredTools: ["write_a"],
+      completion: "tool_commit",
+      stallPauseMs: 0,
+      call: llm.call,
+    });
+    return { promise, llm };
+  }
+
+  it("重复同样调用时催促并继续，不抛 stalled，也不消耗轮次上限", async () => {
+    const executed: string[] = [];
+    // 第 2 轮与第 1 轮的（工具名、参数、结果）完全相同：旧实现直接抛 stalled；
+    // 新实现注入催促后继续，且停滞轮不消耗 maxRounds（此处 3 轮上限内完成）。
+    const { promise, llm } = stallRun(
+      [
+        callTool("b0", "write_b", { n: 1 }),
+        callTool("b1", "write_b", { n: 1 }),
+        callTool("c1", "write_a"),
+      ],
+      executed,
+    );
+    const result = await promise;
+    expect(result.text).toBe("已完成并保存。");
+    expect(executed).toEqual(["write_b", "write_b", "write_a"]);
+    expect(llm.calls()).toBe(3);
+  });
+});

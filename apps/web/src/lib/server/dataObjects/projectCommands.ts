@@ -21,6 +21,7 @@ import {
   restoreProject,
 } from "../projectDeletion";
 import { resolveCreatableScenario } from "../scenarios";
+import { skeletonSourceLockError } from "../skeletonSourceLock";
 import { type OperationContext, domainFailure, domainSuccess } from "./contracts";
 
 /** 建项目时预建的工作区种类；`clip_plan` 不在其中，首次保存时才生成。 */
@@ -110,6 +111,10 @@ export function updateProject(
     .where(and(eq(projects.id, id), eq(projects.userId, userId), eq(projects.deletedAt, 0)))
     .get();
   if (!current) return domainFailure("not_found", "Project not found");
+  // 项目行整体进入骨架来源 hash（见 skeletonGeneration.sourceIdentity），生成期间锁改名/简介。
+  const skeletonLock = skeletonSourceLockError(db, id);
+  if (skeletonLock)
+    return domainFailure(skeletonLock, "Skeleton generation is running; project is locked");
   const values = pickEditableProjectPatch(patch);
   if (
     Object.entries(values).every(([key, value]) => current[key as keyof typeof current] === value)

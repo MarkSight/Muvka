@@ -316,3 +316,54 @@ describe("WorkspaceTabs skeleton task refresh", () => {
     await waitFor(() => expect(workspaceFetches).toBe(2));
   });
 });
+
+describe("WorkspaceTabs skeleton source lock hint (2026-10-10-生成任务不停止与来源锁定 D-004)", () => {
+  beforeEach(() => {
+    cleanup();
+  });
+
+  it("shows the lock hint while a skeleton task is active", async () => {
+    apiMock.mockImplementation((input: string) => {
+      if (typeof input === "string" && input.endsWith("/tasks")) {
+        return Promise.resolve({
+          tasks: [
+            {
+              id: "t1",
+              type: "creative_document_generation",
+              state: "running",
+              payload: { target: "skeleton" },
+            },
+          ],
+        });
+      }
+      return Promise.resolve({
+        workspace: { id: "s", kind: "skeleton", content: "Saved", version: 1 },
+      });
+    });
+    renderTabs();
+    expect(await screen.findByTestId("skeleton-source-lock-hint")).toBeTruthy();
+  });
+
+  it("hides the lock hint once the skeleton task is finished", async () => {
+    apiMock.mockImplementation((input: string) => {
+      if (typeof input === "string" && input.endsWith("/tasks")) {
+        return Promise.resolve({
+          tasks: [
+            {
+              id: "t1",
+              type: "creative_document_generation",
+              state: "succeeded",
+              payload: { target: "skeleton" },
+            },
+          ],
+        });
+      }
+      return Promise.resolve({
+        workspace: { id: "s", kind: "skeleton", content: "Saved", version: 1 },
+      });
+    });
+    renderTabs();
+    await screen.findByRole("button", { name: "Edit" });
+    expect(screen.queryByTestId("skeleton-source-lock-hint")).toBeNull();
+  });
+});

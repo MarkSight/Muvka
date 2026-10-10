@@ -362,6 +362,14 @@ export default function NovelPage() {
   const canWrite = novel?.mode === "authored" || hasBible;
   const taskRows = tasks.data?.tasks ?? [];
 
+  // 骨架生成期间来源被锁（D-004）：横幅提示用户暂不能改稿；硬保证在服务端写入命令里。
+  const skeletonLocked = taskRows.some(
+    (task) =>
+      (task.state === "pending" || task.state === "running") &&
+      task.type === "creative_document_generation" &&
+      task.payload?.target === "skeleton",
+  );
+
   // 章节查询只在列表里已有活动行时才轮询；大纲任务本身生成的是新章节，列表为空时不会触发轮询。
   // 所以用任务查询兜底：上一轮还活动的大纲任务这一轮不再活动（成功、失败或消失）时失效章节查询。
   const activeOutlineTaskIds = useRef<Set<string>>(new Set());
@@ -412,6 +420,12 @@ export default function NovelPage() {
           </div>
         }
       />
+
+      {skeletonLocked && (
+        <p className="text-12 text-status-warning-fg" data-testid="skeleton-source-lock-hint">
+          {t.skeletonSourceLockedHint}
+        </p>
+      )}
 
       {tab === "setup" &&
         (!project.data || !novels.data ? (

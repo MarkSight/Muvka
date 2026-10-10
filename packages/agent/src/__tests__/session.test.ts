@@ -4532,3 +4532,73 @@ describe("regression: 技能注入生命周期不稳定（20260701-提示词与�
     expect(lastAssistant?.content).toBe("next turn answer");
   });
 });
+
+describe("regression: 停滞催促后继续，不抛 stalled（2026-10-10-生成任务不停止与来源锁定）", () => {
+  const writeSkill: Skill = {
+    name: "story-skeleton",
+    description: "Build story skeleton",
+    execution: "inject",
+    instructions: "SKELETON INSTRUCTIONS",
+    allowedTools: ["read_project_state", "write_project_state"],
+    requiredTools: ["write_project_state"],
+    completion: "tool_commit",
+    enabled: true,
+    version: 1,
+  };
+
+  it("必需工具未满足时重复同样调用改为催促并继续，直到成功写入", async () => {
+    const repeatRead = {
+      text: "",
+      toolCalls: [{ id: "r1", name: "read_project_state", arguments: { kind: "assets" } }],
+      usage: noUsage,
+    };
+    const llm = new FakeLlm([
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "invoke_skill",
+            arguments: { skill_name: "story-skeleton", task: "build it" },
+          },
+        ],
+        usage: noUsage,
+      },
+      repeatRead,
+      { ...repeatRead, toolCalls: [{ ...repeatRead.toolCalls[0]!, id: "r2" }] },
+      { ...repeatRead, toolCalls: [{ ...repeatRead.toolCalls[0]!, id: "r3" }] },
+      {
+        text: "",
+        toolCalls: [
+          {
+            id: "w1",
+            name: "write_project_state",
+            arguments: { kind: "script_workspace", data: { kind: "skeleton", content: "骨架" } },
+          },
+        ],
+        usage: noUsage,
+      },
+    ]);
+    const session = new AgentSession({
+      sessionId: "s1",
+      projectId: "p1",
+      prompt: makePrompt(),
+      llm,
+      tools: makeRegistry(),
+      skills: fakeSkills([writeSkill]),
+      state: fakeState(),
+      maxToolRounds: 4,
+      stallPauseMs: 0,
+    });
+
+    // 旧实现在第 3 轮指纹重复且缺必需工具时抛 stalled；新实现催促后继续，
+    // 且停滞轮不消耗轮次（maxToolRounds=3 内完成写入）。
+    await expect(session.send("make a skeleton")).resolves.toBe("已完成并保存。");
+    const stallNudges = session.history.filter(
+      (m) =>
+        m.systemInjected &&
+        agentMessageText(m.content).includes("repeated the exact same tool call"),
+    );
+    expect(stallNudges.length).toBeGreaterThanOrEqual(1);
+  });
+});

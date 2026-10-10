@@ -30,7 +30,12 @@ import {
   rebuildWithCompression,
   recentTail,
 } from "./compressor.js";
-import { CONTINUATION_NUDGE, REQUIRED_TOOL_NUDGE, isStalledAnnouncement } from "./continuation.js";
+import {
+  CONTINUATION_NUDGE,
+  REQUIRED_TOOL_NUDGE,
+  STALL_NUDGE,
+  isStalledAnnouncement,
+} from "./continuation.js";
 import { FlowGuardError } from "./flowGuard.js";
 import {
   DEFAULT_LLM_POLICIES,
@@ -100,6 +105,11 @@ export interface SessionOptions {
   /** 归档一个压缩分块并返回其路径；不传则不归档，分块回查能力不可用。 */
   archiveChunk?: (markdown: string) => Promise<string>;
   maxToolRounds?: number;
+  /**
+   * 停滞催促后的暂停时长（ms）；测试传 0 跳过等待，未传用默认 5s。
+   * 停滞不再终止回合（2026-10-10 用户裁决），真正的停止护栏是预算与取消信号。
+   */
+  stallPauseMs?: number;
   /** 单次 provider 请求的硬上限，单位 ms；防止卡住的本地模型永久占住会话。 */
   llmTimeoutMs?: number;
   /** 流式请求多久没有新输出就算卡住，单位 ms。 */
@@ -280,6 +290,7 @@ export class AgentSession {
   private readonly keepRecent: number;
   private readonly archiveChunk?: (markdown: string) => Promise<string>;
   private readonly maxToolRounds: number;
+  private readonly stallPauseMs: number;
   private readonly llmTimeoutMs: number;
   private readonly llmIdleTimeoutMs: number;
   private readonly maxTotalTokens: number;
@@ -360,6 +371,7 @@ export class AgentSession {
     this.keepRecent = opts.keepRecent ?? 8;
     this.archiveChunk = opts.archiveChunk;
     this.maxToolRounds = opts.maxToolRounds ?? 24;
+    this.stallPauseMs = opts.stallPauseMs ?? DEFAULT_STALL_PAUSE_MS;
     // 这是硬上限，不是主要防线——正常慢 provider 情况下真正触发的是 createTurnTimeout 的
     // 空闲窗口。上限留得宽，只为兜住病态调用（例如一条流永远在吐增量）。
     this.llmTimeoutMs = opts.llmTimeoutMs ?? 1_800_000;
@@ -500,7 +512,7 @@ export class AgentSession {
    * 回合是事务性的：任何一轮失败或被中止，历史回滚到回合前的快照。否则被打断的工具轮会留下
    * 「assistant(toolCalls) 没有对应结果」的历史——provider 会拒绝后续每次调用，整个会话就废了。
    *
-   * @throws `FlowGuardError`（守卫阻断）、`LlmExecutionError`（预算、停滞、输出截断等）、
+   * @throws `FlowGuardError`（守卫阻断）、`LlmExecutionError`（预算、输出截断等；停滞已改为催促后重试）、
    *         宿主信号触发的 `AbortError`
    */
   async send(
@@ -849,10 +861,14 @@ export class AgentSession {
               (toolName) => !successfulToolsThisTurn.has(toolName),
             );
             if (stalledMissingRequired.length > 0) {
-              throw new LlmExecutionError(
-                "stalled",
-                "Agent repeated the same tool calls with unchanged results and made no progress.",
-              );
+              // 停滞不再终止回合（2026-10-10 用户裁决）：催促后暂停原轮重试。
+              // continue 会执行 round++，先回退让停滞轮不消耗轮次上限；真正的停止
+              // 护栏是调用/输出预算（budget_exhausted，允许停止）与取消信号。
+              this.messages.push({ role: "user", content: STALL_NUDGE, systemInjected: true });
+              lastValidLength = this.messages.length;
+              await delay(this.stallPauseMs, opts.signal);
+              round--;
+              continue;
             }
             break;
           }
@@ -873,7 +889,14 @@ export class AgentSession {
             );
             const reason = `Agent made no progress for ${noProgressRounds} consecutive tool rounds (no successful write and no new text).`;
             if (stalledMissingRequired.length > 0) {
-              throw new LlmExecutionError("stalled", reason);
+              // 无进展也不再终止回合（2026-10-10 用户裁决）：催促后暂停原轮重试，
+              // 计数清零；护栏与停滞分支相同（预算与取消）。
+              this.messages.push({ role: "user", content: STALL_NUDGE, systemInjected: true });
+              lastValidLength = this.messages.length;
+              await delay(this.stallPauseMs, opts.signal);
+              noProgressRounds = 0;
+              round--;
+              continue;
             }
             // 与重复调用停滞同一处理：不回滚已做出的东西，注入原因后跳出去走无工具收尾。
             this.messages.push({
@@ -1384,6 +1407,9 @@ export class AgentSession {
         completion: options?.completion,
         maxRounds: this.maxToolRounds,
         scope: "isolated-skill",
+        // 停滞催促重试期间要能被任务取消信号打断；暂停时长跟随会话配置（worker 传 0 便于测试）。
+        stallPauseMs: this.stallPauseMs,
+        signal: timeout.signal,
         call: async (input) => {
           assertBudget(policy, budget);
           let active = true;
@@ -1943,6 +1969,23 @@ function throwIfAborted(signal?: AbortSignal): void {
 
 /** 连续多少个无产出的工具轮后停止。 */
 const MAX_NO_PROGRESS_ROUNDS = 3;
+
+/** 停滞催促后的默认暂停时长（ms）：给弱模型/远端模型一个换思路的呼吸窗口。 */
+const DEFAULT_STALL_PAUSE_MS = 5_000;
+
+/** 可中断的暂停；停滞重试期间用户取消要能及时退出。 */
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(finish, ms);
+    function finish() {
+      signal?.removeEventListener("abort", finish);
+      clearTimeout(timer);
+      resolve();
+    }
+    signal?.addEventListener("abort", finish);
+  });
+}
 
 /** 只读取、不产生产出的核心工具；其成功调用不算「进展」。 */
 const READ_ONLY_TOOLS = new Set([

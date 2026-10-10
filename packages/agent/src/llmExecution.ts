@@ -141,8 +141,10 @@ export function errorCodeForFinishReason(
 /**
  * 按错误码给出重试建议。
  *
- * 瞬时故障（超时、provider 报错）只允许原步骤重试一次；结构不对（非法输出、工具契约错误）
- * 允许一次修复调用；输出超长不重试，改为拆小输入；取消、预算耗尽、停滞、输入本身错误一律停止。
+ * 用户裁决（2026-10-10，docs/designs/2026-10-10-生成任务不停止与来源锁定.md）：生成任务只有
+ * 取消（用户暂停/掉线）与预算耗尽允许停止；超时、provider 报错按原步骤重试一次，结构不对
+ * （非法输出、工具契约错误）允许一次修复调用，输出超长、必需工具未提交（incomplete）与
+ * 停滞（stalled）也按原步骤重试。deterministic_input_error 由骨架来源锁预防，不靠重试。
  * 这里只给建议，真正重试与否由调用方决定。
  */
 export function retryDecision(code: LlmExecutionErrorCode): LlmRetryDecision {
@@ -154,11 +156,11 @@ export function retryDecision(code: LlmExecutionErrorCode): LlmRetryDecision {
     case "tool_contract_error":
       return { retry: true, maxRetries: 1, nextAction: "repair_once" };
     case "output_limit":
-      return { retry: false, maxRetries: 0, nextAction: "split_input" };
+    case "incomplete":
+    case "stalled":
+      return { retry: true, maxRetries: 1, nextAction: "retry_same_step" };
     case "cancelled":
     case "budget_exhausted":
-    case "stalled":
-    case "incomplete":
     case "deterministic_input_error":
       return { retry: false, maxRetries: 0, nextAction: "stop" };
   }

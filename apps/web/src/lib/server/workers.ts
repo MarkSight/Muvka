@@ -322,6 +322,7 @@ import {
 import { findVisibleProviderDefinition, visibleProviderDefinitions } from "./providerDefinitions";
 import { shouldReleaseSchedulingSlotAfterProviderSubmission } from "./schedulerPolicy";
 import { hydrateProviderConfig } from "./secrets";
+import { assertSkeletonSourceUnlocked } from "./skeletonSourceLock";
 import { skillSource } from "./skills";
 import { storageRoot, storeBytes, storeRemoteAsset } from "./storage";
 import { storyboardImagePromptDialect } from "./storyboardImageModelRouting";
@@ -1429,6 +1430,8 @@ async function runChapterEventExtraction(
   task: TaskRow,
   signal?: AbortSignal,
 ): Promise<void> {
+  // 骨架生成期间来源被锁（D-004）：拦住生成开始前已入队的抽取任务，任务以可读原因失败。
+  assertSkeletonSourceUnlocked(db, task.projectId);
   const chapterId = task.relatedObject?.id;
   if (!chapterId) throw new Error("Task has no related chapter");
   const chapter = db
@@ -1963,6 +1966,8 @@ async function runChapterWriting(
   task: TaskRow,
   signal?: AbortSignal,
 ): Promise<void> {
+  // 骨架生成期间来源被锁（D-004）：拦住生成开始前已入队的写作任务，任务以可读原因失败。
+  assertSkeletonSourceUnlocked(db, task.projectId);
   const chapterId = task.relatedObject?.id;
   if (!chapterId) throw new Error("Task has no related chapter");
   const chapter = db

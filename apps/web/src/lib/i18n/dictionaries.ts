@@ -1041,6 +1041,8 @@ const en = {
   diagnosticCode_chapter_events_required:
     "Extract the chapter events first, then generate this step.",
   diagnosticCode_stalled: "The model stopped responding. Try again.",
+  skeletonSourceLockedHint:
+    "Skeleton generation is running — the source is locked until it finishes.",
   diagnosticCode_timeout: "The model took too long to respond. Try again.",
   diagnosticCode_asset_extract_unknown_source_chunk:
     "Asset extraction referenced a source passage that no longer exists. Re-run the extraction.",
@@ -4382,6 +4384,7 @@ const zh: Dict = {
   diagnosticCode_incomplete: "模型在完成回答前就停止了，请重试。",
   diagnosticCode_chapter_events_required: "请先抽取章节事件，再生成这一步。",
   diagnosticCode_stalled: "模型停止了响应，请重试。",
+  skeletonSourceLockedHint: "骨架生成中，来源已锁定，生成结束后才能修改。",
   diagnosticCode_timeout: "模型响应超时，请重试。",
   diagnosticCode_asset_extract_unknown_source_chunk:
     "资产提取引用了已不存在的原文片段，请重新提取。",
@@ -7272,6 +7275,8 @@ const ja: Dict = {
   diagnosticCode_chapter_events_required:
     "先に章のイベントを抽出してから、この工程を生成してください。",
   diagnosticCode_stalled: "モデルの応答が止まりました。もう一度お試しください。",
+  skeletonSourceLockedHint:
+    "骨子生成中のためソースはロックされています。生成が終わると編集できます。",
   diagnosticCode_timeout: "モデルの応答がタイムアウトしました。もう一度お試しください。",
   diagnosticCode_asset_extract_unknown_source_chunk:
     "アセット抽出が存在しない原文の断片を参照しました。もう一度抽出してください。",

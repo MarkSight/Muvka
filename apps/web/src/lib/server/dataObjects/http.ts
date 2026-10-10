@@ -26,6 +26,7 @@ export function domainErrorStatus(code: DomainErrorCode): number {
     case "invalid_transition":
     case "already_exists":
     case "continuity_unavailable":
+    case "skeleton_source_locked":
       return 409;
     case "operation_failed":
       return 500;

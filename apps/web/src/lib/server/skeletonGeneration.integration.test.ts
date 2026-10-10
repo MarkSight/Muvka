@@ -1,3 +1,4 @@
+import { LlmExecutionError } from "@markartland/agent";
 import type { LlmCallInput, LlmResponse, LlmStreamHandlers } from "@markartland/agent";
 import {
   chapterEvents,
@@ -72,7 +73,9 @@ vi.mock("./llm", async (importOriginal) => {
         const key = text.match(/阶段 (source:\d+|plan|episodes:\d+|overview)/)?.[1];
         if (!key) throw new Error("stage instructions missing from real session");
         script.calls.push(key);
-        if (key === script.failAt) throw new Error("fixture_model_timeout");
+        // 2026-10-10 起普通失败在段级自动重试；用预算耗尽表达「本次运行终止」。
+        if (key === script.failAt)
+          throw new LlmExecutionError("budget_exhausted", "fixture_model_timeout");
         const data: Record<string, unknown> = { kind: "skeleton", content: `完整成果 ${key}` };
         if (key === "plan")
           data.structured = {

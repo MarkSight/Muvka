@@ -43,7 +43,9 @@ export type DomainErrorCode =
   | "already_exists"
   | "candidate_not_backfillable"
   | "continuity_unavailable"
-  | "operation_failed";
+  | "operation_failed"
+  /** 骨架生成进行中，来源（项目行/章节/事件/骨架工作区）被锁，写入被拒（D-004）。 */
+  | "skeleton_source_locked";
 
 /** 成功结果；`version` 与 `reused` 只在调用方显式给出时存在。 */
 export interface DomainSuccess<T> {
