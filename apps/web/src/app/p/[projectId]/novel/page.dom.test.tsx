@@ -52,6 +52,10 @@ vi.mock("@/lib/i18n/provider", () => ({
       generateOutline: "Generate outline",
       empty: "Nothing here yet",
       noOutlineYet: "No outline yet",
+      writeChapter: "Write",
+      writeAllChapters: "Write all remaining",
+      chapterWritingChainStarted: "Writing started; remaining chapters will queue automatically.",
+      chapterChainQueued: "{count} chapters queued",
       generating: "Generating",
       characters: "Characters",
       eventCore: "Core event",
@@ -454,6 +458,64 @@ describe("E2E 修复：章节列表任务后刷新与全选提取（F-014 / F-01
   });
 });
 
+describe("E2E 修复：章节一键顺写排队反馈（2026-10-10）", () => {
+  it("全部顺写按钮显示可写数量并提交 all=true", async () => {
+    browser.novels.prj_a = authoredNovel;
+    browser.chapters = [
+      chapterRow("c1", 0),
+      chapterRow("c2", 1, { writeState: "idle" }),
+      chapterRow("c3", 2, { writeState: "idle" }),
+      chapterRow("c4", 3, { writeState: "failed" }),
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Chapters" }));
+    const writeAll = await screen.findByRole("button", { name: /Write all remaining \(3\)/ });
+    expect((writeAll as HTMLButtonElement).disabled).toBe(false);
+
+    apiMock.mockImplementationOnce(async (input, init) => {
+      browser.calls.push({
+        path: String(input),
+        method: ((init as { method?: string } | undefined)?.method ?? "GET") as string,
+        body: (init as { json?: Record<string, unknown> } | undefined)?.json,
+      });
+      return {
+        taskIds: ["task_w"],
+        createdTaskIds: ["task_w"],
+        reusedTaskIds: [],
+        deduped: false,
+      } as never;
+    });
+    fireEvent.click(writeAll);
+    await waitFor(() =>
+      expect(browser.calls.some((c) => c.path.endsWith("/chapters/write"))).toBe(true),
+    );
+    const call = browser.calls.find((c) => c.path.endsWith("/chapters/write"));
+    expect(call?.body).toEqual({ all: true });
+    await screen.findByText("Writing started; remaining chapters will queue automatically.");
+  });
+
+  it("链式任务活动时显示未入队章节的排队投影", async () => {
+    browser.novels.prj_a = authoredNovel;
+    browser.chapters = [
+      chapterRow("c1", 0, { writeState: "queued" }),
+      chapterRow("c2", 1, { writeState: "idle" }),
+      chapterRow("c3", 2, { writeState: "idle" }),
+      chapterRow("c4", 3, { writeState: "failed" }),
+    ];
+    browser.tasks = [
+      {
+        id: "task_chain",
+        type: "chapter_writing",
+        state: "running",
+        relatedObject: { kind: "chapter", id: "c1" },
+        payload: { chain: true },
+      },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Chapters" }));
+    expect(await screen.findByText("2 chapters queued")).toBeTruthy();
+  });
+});
 function eventRow(id: string, chapterId: string, chapterIndex: number, core: string) {
   return {
     id,

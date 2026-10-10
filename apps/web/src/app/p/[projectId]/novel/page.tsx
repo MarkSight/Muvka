@@ -832,6 +832,8 @@ function BibleSheet({
   const { confirm, dialog } = useConfirm();
   const [draft, setDraft] = useState<Record<string, unknown>>({});
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
+  // 成功类提交提示单独走中性面板；operationMessage 保留给错误横幅。
+  const [operationNotice, setOperationNotice] = useState<string | null>(null);
   const bibleStream = useGenerationStream(novelId ? `bible:${novelId}` : null);
 
   // 每次 bible 数据对象变化都重置草稿（生成期间 2s 轮询也会触发）；
@@ -1003,6 +1005,8 @@ function BibleSheet({
         </button>
       </div>
 
+      {operationNotice && <div className="panel p-3 text-13 text-fg-muted">{operationNotice}</div>}
+
       {operationMessage && (
         <div className="panel border-status-danger-border bg-status-danger-soft p-3 text-13 text-status-danger-fg">
           {operationMessage}
@@ -1165,6 +1169,8 @@ function ChaptersSheet({
   /** 续写章节数，对应 `POST /novel/outline` 的 `count`，最小 1。 */
   const [extendN, setExtendN] = useState(6);
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
+  // 成功类提交提示单独走中性面板；operationMessage 保留给错误横幅。
+  const [operationNotice, setOperationNotice] = useState<string | null>(null);
   const outlineStream = useGenerationStream(novelId ? `outline:${novelId}` : null);
   // 正在「换路重写」的章节 id 与它的可填写作要求。
   const [reworkId, setReworkId] = useState<string | null>(null);
@@ -1180,18 +1186,28 @@ function ChaptersSheet({
       all?: boolean;
       next?: boolean;
       instruction?: string;
-    }) => api(`/api/projects/${projectId}/novel/chapters/write`, { method: "POST", json: body }),
-    onSuccess: () => {
+    }) =>
+      api<{ taskIds: string[] }>(`/api/projects/${projectId}/novel/chapters/write`, {
+        method: "POST",
+        json: body,
+      }),
+    onSuccess: (response, variables) => {
       setReworkId(null);
       setReworkText("");
       setOperationMessage(null);
+      setOperationNotice(
+        variables?.all && response.taskIds.length > 0 ? t.chapterWritingChainStarted : null,
+      );
       invalidateTaskSubmissionQueries(queryClient, projectId, [
         ["chapters", projectId],
         ["chapter", projectId],
       ]);
       onChanged();
     },
-    onError: (error) => setOperationMessage(taskSubmissionErrorMessage(error, t)),
+    onError: (error) => {
+      setOperationNotice(null);
+      setOperationMessage(taskSubmissionErrorMessage(error, t));
+    },
   });
   const extend = useMutation({
     mutationFn: () =>
@@ -1242,9 +1258,10 @@ function ChaptersSheet({
       ),
   });
   // 「写下一章」和行内单章写作都只认这一章：第一个 idle 或 failed 的章节。
-  const nextWritableId =
-    chapters.find((chapter) => chapter.writeState === "idle" || chapter.writeState === "failed")
-      ?.id ?? null;
+  const writableChapters = chapters.filter(
+    (chapter) => chapter.writeState === "idle" || chapter.writeState === "failed",
+  );
+  const nextWritableId = writableChapters[0]?.id ?? null;
   const writingActive =
     isAnyChapterWritingTaskActive(tasks) ||
     chapters.some((chapter) => isActiveGenerationState(chapter.writeState));
@@ -1334,8 +1351,18 @@ function ChaptersSheet({
     submitting: write.isPending,
     disabled: !nextWritableId,
   });
+  // 全部顺写不预建后续任务；活动链任务存在时，把尚未入队的 idle 章节作为排队投影展示。
+  const chapterChainActive = tasks.some(
+    (task) => isActiveTask(task) && task.type === "chapter_writing" && task.payload?.chain === true,
+  );
+  const chainedQueuedCount = chapterChainActive
+    ? chapters.filter((chapter) => chapter.writeState === "idle").length
+    : 0;
   const writeAllState = taskButtonState({
-    label: t.writeAllChapters,
+    label:
+      writableChapters.length > 0
+        ? `${t.writeAllChapters} (${writableChapters.length})`
+        : t.writeAllChapters,
     activeLabel: t.generating,
     active: writingActive,
     submitting: write.isPending,
@@ -1382,6 +1409,11 @@ function ChaptersSheet({
             {writeAllState.label}
           </button>
         )}
+        {chapterChainActive && chainedQueuedCount > 0 && (
+          <span className="text-12 text-fg-muted">
+            {t.chapterChainQueued.replace("{count}", String(chainedQueuedCount))}
+          </span>
+        )}
         {canWrite && (
           <div className="flex items-center gap-1.5 text-12 text-fg-muted">
             <span>{t.uiExtendChaptersCount}</span>
@@ -1423,6 +1455,8 @@ function ChaptersSheet({
           {unextractedReadyIds.length > 0 && ` (${unextractedReadyIds.length})`}
         </button>
       </div>
+
+      {operationNotice && <div className="panel p-3 text-13 text-fg-muted">{operationNotice}</div>}
 
       {operationMessage && (
         <div className="panel border-status-danger-border bg-status-danger-soft p-3 text-13 text-status-danger-fg">

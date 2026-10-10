@@ -1,6 +1,6 @@
 {
   "name": "@markartland/web",
-  "version": "0.2.100",
+  "version": "0.2.101",
   "private": true,
   "scripts": {
     "dev": "node ../../scripts/next-serve.mjs dev",
