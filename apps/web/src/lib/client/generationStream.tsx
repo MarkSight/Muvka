@@ -1,3 +1,7 @@
+/**
+ * 长文本生成的客户端流层：项目级 SSE、外部快照 store 与按 key 的界面订阅。
+ * 高频模型增量在此合并渲染通知，避免长文档逐 token 重绘。
+ */
 "use client";
 
 import type { GenerationLive, GenerationLiveEvent } from "@/lib/generationStreamLive";
@@ -71,6 +75,9 @@ export interface KeyedGenerationStreamSlice extends GenerationStreamSlice {
 /** 前缀无命中时返回的共享空数组；引用恒定，`useSyncExternalStore` 不会因为它反复重渲染。 */
 const EMPTY_MATCHES: KeyedGenerationStreamSlice[] = [];
 
+/** 高频模型增量合并到约 10fps；数据仍逐条保存，避免长骨架逐 token 重渲染卡死页面。 */
+const GENERATION_STREAM_NOTIFY_INTERVAL_MS = 100;
+
 /**
  * 进程内的流快照表：key → 内容，外加按 key 与按前缀两种订阅方式。
  *
@@ -86,6 +93,8 @@ export class GenerationStreamStore {
   /** 每次变更自增，用于前缀查询的记忆化失效。 */
   private version = 0;
   private prefixCache = new Map<string, { version: number; value: KeyedGenerationStreamSlice[] }>();
+  private pendingNotifies = new Set<string>();
+  private notifyTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** 取某条流的当前内容；没有这条流就返回 null（不是「空流」）。 */
   get(key: string): GenerationStreamSlice | null {
@@ -143,7 +152,7 @@ export class GenerationStreamStore {
     for (const key of this.slices.keys()) {
       if (!incoming.has(key)) {
         this.slices.delete(key);
-        this.emit(key);
+        this.scheduleNotify(key);
       }
     }
     for (const s of streams) {
@@ -154,7 +163,7 @@ export class GenerationStreamStore {
         ...(s.error ? { error: s.error } : {}),
         ...(s.live ? { live: { ...s.live, stage: { ...s.live.stage } } } : {}),
       });
-      this.emit(s.key);
+      this.scheduleNotify(s.key);
     }
   }
 
@@ -235,7 +244,28 @@ export class GenerationStreamStore {
         });
         break;
     }
-    this.emit(event.key);
+    this.scheduleNotify(event.key);
+  }
+
+  /** 合并窗口到期后一次性通知；测试与卸载前可显式冲刷。 */
+  flushNotifications(): void {
+    if (this.notifyTimer) {
+      clearTimeout(this.notifyTimer);
+      this.notifyTimer = null;
+    }
+    const keys = [...this.pendingNotifies];
+    this.pendingNotifies.clear();
+    for (const key of keys) this.emit(key);
+  }
+
+  /** 登记待通知 key；已有合并窗口时不重建定时器。 */
+  private scheduleNotify(key: string): void {
+    this.pendingNotifies.add(key);
+    if (this.notifyTimer) return;
+    this.notifyTimer = setTimeout(
+      () => this.flushNotifications(),
+      GENERATION_STREAM_NOTIFY_INTERVAL_MS,
+    );
   }
 }
 

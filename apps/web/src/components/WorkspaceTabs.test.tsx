@@ -106,8 +106,8 @@ describe("WorkspaceTabs unsaved draft protection (D-008)", () => {
         },
       });
       renderTabs();
-      expect(await screen.findByText("第二段正在逐字出现")).toBeTruthy();
-      expect(screen.getAllByText("已保存第一段")).toHaveLength(1);
+      expect(await screen.findByText(/第二段正在逐字出现/)).toBeTruthy();
+      expect(screen.getAllByText(/已保存第一段/)).toHaveLength(1);
       expect(screen.getByText("模型已提供的推理片段")).toBeTruthy();
       expect(screen.getByText("Writing episodes 2–3")).toBeTruthy();
       expect(screen.getByText("Reasoning")).toBeTruthy();

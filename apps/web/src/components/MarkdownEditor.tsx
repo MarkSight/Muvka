@@ -238,7 +238,7 @@ export function MarkdownEditor({
             </h2>
           </div>
         )}
-        <StreamingTextView text={streamedContent} />
+        <StreamingTextView text={streamedContent} plain />
       </div>
     );
   }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { GenerationStreamStore, isStreaming } from "./generationStream";
 
 describe("客户端生成流开始状态", () => {
@@ -37,5 +37,40 @@ describe("客户端生成流开始状态", () => {
       status: "generating",
     });
     expect(isStreaming(store.get("skeleton:p1"))).toBe(true);
+  });
+});
+
+describe("客户端生成流高频更新节流", () => {
+  it("regression: 连续推理与预览 delta 只触发一次渲染通知（2026-10-10）", async () => {
+    vi.useFakeTimers();
+    try {
+      const store = new GenerationStreamStore();
+      let notifications = 0;
+      store.subscribe("skeleton:prj_1", () => {
+        notifications += 1;
+      });
+      store.applyEvent({ type: "started", key: "skeleton:prj_1" });
+      store.applyEvent({
+        type: "live_stage",
+        key: "skeleton:prj_1",
+        stage: { kind: "source", position: 1, total: 3, state: "thinking" },
+      });
+      for (let index = 0; index < 200; index += 1) {
+        store.applyEvent({ type: "reasoning_delta", key: "skeleton:prj_1", delta: "a" });
+        store.applyEvent({ type: "preview_delta", key: "skeleton:prj_1", delta: "b" });
+      }
+      expect(store.get("skeleton:prj_1")).toMatchObject({
+        live: { reasoning: "a".repeat(200), preview: "b".repeat(200) },
+      });
+      expect(notifications).toBe(0);
+      vi.advanceTimersByTime(100);
+      expect(notifications).toBe(1);
+      store.applyEvent({ type: "reasoning_delta", key: "skeleton:prj_1", delta: "c" });
+      expect(notifications).toBe(1);
+      store.flushNotifications();
+      expect(notifications).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
