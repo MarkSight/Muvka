@@ -24,12 +24,52 @@ import { saveScriptWorkspace } from "./dataObjects/documentCommands";
 import { createDocumentPreviewDecoder } from "./documentPreview";
 import { generationStream } from "./generationStream";
 
-export interface SkeletonGenerationStage {
-  key: string;
-  kind: "source" | "plan" | "episodes" | "overview";
-  source?: string;
-  episodes?: number[];
-}
+import {
+  EPISODES_PER_STAGE,
+  PLANNING_OUTPUT_CHARACTERS,
+  SKELETON_READ_CHARACTERS,
+  type SkeletonGenerationStage,
+  planningStages,
+  splitStage,
+} from "./skeletonPlanning";
+export type { SkeletonGenerationStage } from "./skeletonPlanning";
+
+const stageKind = z.enum([
+  "source",
+  "plan",
+  "episodes",
+  "overview",
+  "plan_notes",
+  "plan_merge",
+  "plan_structure",
+  "plan_assignment",
+  "overview_notes",
+  "overview_merge",
+]);
+const stageSchema = z.object({
+  key: z.string().min(1),
+  kind: stageKind,
+  sourceRange: z
+    .object({
+      index: z.number().int().nonnegative(),
+      offset: z.number().int().nonnegative(),
+      limit: z.number().int().positive(),
+    })
+    .optional(),
+  episodes: z.array(z.number().int().positive()).optional(),
+  refs: z
+    .array(
+      z.object({
+        key: z.string(),
+        offset: z.number().int().nonnegative(),
+        limit: z.number().int().positive(),
+      }),
+    )
+    .optional(),
+  children: z.array(z.string()).optional(),
+  pageSize: z.number().int().positive().optional(),
+  auxiliary: z.boolean().optional(),
+});
 
 export interface BackgroundDocumentSkillInput {
   projectId: string;
@@ -55,7 +95,8 @@ const episodeOutput = z.object({
 });
 const stepSchema = z.object({
   key: z.string(),
-  kind: z.enum(["source", "plan", "episodes", "overview"]),
+  kind: stageKind,
+  auxiliary: z.boolean().optional(),
   content: z.string(),
   episodeSources: z.array(episodeSource).optional(),
   episodes: z.array(episodeOutput).optional(),
@@ -67,12 +108,21 @@ const progressSchema = z.object({
   completed: z.boolean(),
   total: z.number().int().positive(),
   steps: z.array(stepSchema),
+  stages: z.array(stageSchema).optional(),
+  attempts: z
+    .record(
+      z.string(),
+      z.object({
+        count: z.number().int().nonnegative(),
+        reason: z.enum(["context_limit", "model_unavailable", "generation_failed"]).optional(),
+      }),
+    )
+    .optional(),
 });
 type Step = z.infer<typeof stepSchema>;
 type Progress = z.infer<typeof progressSchema>;
 
 const SOURCE_SEGMENT_CHARACTERS = 16000;
-const EPISODES_PER_STAGE = 5;
 
 function hash(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -114,7 +164,8 @@ function sourceMaterial(db: MarkArtLandDb, projectId: string) {
   };
 }
 
-function render(steps: Step[], completed: boolean): string {
+function render(allSteps: Step[], completed: boolean): string {
+  const steps = allSteps.filter((step) => !step.auxiliary);
   const episodes = steps
     .flatMap((step) => step.episodes ?? [])
     .sort((a, b) => a.episode - b.episode);
@@ -217,22 +268,12 @@ export async function runSkeletonGeneration(
       sources.push(characters.slice(start, start + SOURCE_SEGMENT_CHARACTERS).join(""));
   }
   const episodeCount = material.project.episodeCount;
-  const stages: SkeletonGenerationStage[] = sources.map((source, index) => ({
+  const sourceStages: SkeletonGenerationStage[] = sources.map((source, index) => ({
     key: `source:${index}`,
     kind: "source",
     source,
+    sourceRange: { index, offset: 0, limit: Array.from(source).length },
   }));
-  stages.push({ key: "plan", kind: "plan" });
-  for (let first = 1; first <= episodeCount; first += EPISODES_PER_STAGE)
-    stages.push({
-      key: `episodes:${first}`,
-      kind: "episodes",
-      episodes: Array.from(
-        { length: Math.min(EPISODES_PER_STAGE, episodeCount - first + 1) },
-        (_, index) => first + index,
-      ),
-    });
-  stages.push({ key: "overview", kind: "overview" });
   let row = workspace(db, task.projectId);
   let progress: Progress = row?.structured.skeletonGeneration
     ? progressSchema.parse(row.structured.skeletonGeneration)
@@ -241,9 +282,133 @@ export async function runSkeletonGeneration(
         inputHash,
         contentHash: hash(row?.content ?? ""),
         completed: false,
-        total: stages.length,
+        total: sources.length + Math.ceil(episodeCount / EPISODES_PER_STAGE) + 2,
         steps: [],
       };
+  const stages: SkeletonGenerationStage[] = (progress.stages ?? sourceStages).map((stage) => ({
+    ...stage,
+    source:
+      stage.sourceRange && !stage.children
+        ? Array.from(sources[stage.sourceRange.index] ?? "")
+            .slice(stage.sourceRange.offset, stage.sourceRange.offset + stage.sourceRange.limit)
+            .join("")
+        : undefined,
+  }));
+  const done = (key: string) => progress.steps.find((step) => step.key === key);
+  function requiredStep(key: string): Step {
+    const step = done(key);
+    if (!step) throw new Error("skeleton_stage_dependency_missing");
+    return step;
+  }
+  const ref = (key: string) => ({ key, offset: 0, limit: PLANNING_OUTPUT_CHARACTERS });
+  const batches = (kind: "episodes" | "plan_assignment", prefix: string) => {
+    const result: SkeletonGenerationStage[] = [];
+    for (let first = 1; first <= episodeCount; first += EPISODES_PER_STAGE)
+      result.push({
+        key: `${prefix}:${first}`,
+        kind,
+        episodes: Array.from(
+          { length: Math.min(EPISODES_PER_STAGE, episodeCount - first + 1) },
+          (_, i) => first + i,
+        ),
+        refs: [ref(done("plan") ? "plan" : "plan:structure")],
+      });
+    return result;
+  };
+  function extendStages() {
+    if (
+      sourceStages.every((stage) => done(stage.key)) &&
+      !stages.some((stage) => stage.key === "plan")
+    ) {
+      const planning = planningStages(
+        "plan",
+        done("plan")
+          ? [requiredStep("plan")]
+          : sourceStages.map((stage) => requiredStep(stage.key)),
+      );
+      const next: SkeletonGenerationStage[] = [...planning.stages];
+      if (!done("plan"))
+        next.push(
+          { key: "plan:structure", kind: "plan_structure", refs: [ref(planning.root)] },
+          ...batches("plan_assignment", "plan:assign"),
+        );
+      next.push({
+        key: "plan",
+        kind: "plan",
+        children: done("plan")
+          ? []
+          : [
+              "plan:structure",
+              ...batches("plan_assignment", "plan:assign").map((stage) => stage.key),
+            ],
+      });
+      const episodes = batches("episodes", "episodes").map((stage) => ({
+        ...stage,
+        refs: [ref(done("plan") ? planning.root : "plan:structure")],
+      }));
+      stages.push(...next, ...episodes);
+    }
+    const episodeStages = stages.filter((stage) => stage.kind === "episodes" && !stage.auxiliary);
+    if (
+      episodeStages.length &&
+      episodeStages.every((stage) => done(stage.key)) &&
+      !stages.some((stage) => stage.key === "overview")
+    ) {
+      const planning = planningStages(
+        "overview",
+        episodeStages.map((stage) => ({ key: stage.key, content: referenceText(stage.key) })),
+      );
+      stages.push(...planning.stages, {
+        key: "overview",
+        kind: "overview",
+        refs: [ref(planning.root), ref(done("plan:structure") ? "plan:structure" : "plan")],
+      });
+    }
+    progress.stages = stages;
+    progress.total = stages.length + (stages.some((stage) => stage.key === "overview") ? 0 : 1);
+  }
+  function referenceText(key: string) {
+    const step = done(key);
+    return step?.episodes
+      ? step.episodes.map((episode) => episode.content).join("\n\n")
+      : (step?.content ?? "");
+  }
+  function referenceContent(stage: SkeletonGenerationStage) {
+    return (stage.refs ?? []).map((reference) => ({
+      key: reference.key,
+      offset: reference.offset,
+      content: Array.from(referenceText(reference.key))
+        .slice(reference.offset, reference.offset + reference.limit)
+        .join(""),
+    }));
+  }
+  function saveProgress(nextSteps: Step[], operation: string, completed = false) {
+    assertCurrent();
+    const content = render(nextSteps, completed);
+    const next = {
+      ...progress,
+      stages: stages.map(({ source: _source, ...stage }) => stage),
+      steps: nextSteps,
+      completed,
+      contentHash: hash(content),
+    };
+    const result = saveScriptWorkspace(
+      db,
+      {
+        projectId: task.projectId,
+        actor: "worker",
+        source: "task",
+        operationId: `${task.id}:${operation}`,
+        expectedVersion: row?.version,
+      },
+      { kind: "skeleton", content, structured: { ...row?.structured, skeletonGeneration: next } },
+    );
+    if (!result.ok) throw new Error(result.code);
+    row = result.value;
+    progress = next;
+    generationStream.replaceText(task.projectId, key, content);
+    return result;
+  }
   function assertCurrent() {
     signal.throwIfAborted();
     if (sourceIdentity() !== inputHash || progress.inputHash !== inputHash)
@@ -258,18 +423,56 @@ export async function runSkeletonGeneration(
   generationStream.begin(task.projectId, key);
   generationStream.appendText(task.projectId, key, row?.content ?? "");
   try {
-    for (const stage of stages) {
+    for (let index = 0; index < stages.length; index++) {
+      extendStages();
+      const stage = stages[index];
+      if (!stage) throw new Error("skeleton_stage_dependency_missing");
       assertCurrent();
       if (progress.steps.some((step) => step.key === stage.key)) continue;
+      if (stage.children) {
+        const children = stage.children.map((child) => requiredStep(child));
+        const step: Step = {
+          key: stage.key,
+          kind: stage.kind,
+          auxiliary: stage.auxiliary,
+          content: children.map((child) => child.content).join("\n\n"),
+        };
+        if (stage.kind === "plan" || stage.kind === "plan_assignment") {
+          step.episodeSources = children.flatMap((child) => child.episodeSources ?? []);
+          if (
+            stage.kind === "plan" &&
+            material.chapters.some(
+              (chapter) =>
+                !step.episodeSources?.some((source) => source.chapterIds.includes(chapter.id)),
+            )
+          )
+            throw new Error("skeleton_episode_sources_invalid");
+        }
+        if (stage.kind === "episodes")
+          step.episodes = children.flatMap((child) => child.episodes ?? []);
+        saveProgress([...progress.steps, step], `${stage.key}:assemble`);
+        extendStages();
+        continue;
+      }
       let committed = false;
       // 段级弹性重试（D-003）：除取消/预算/来源变更外，单段失败按指数退避重跑同一段，
       // 不限次数；段级状态（active、预览解码器）每次尝试重置，已保存段落不受影响。
       for (let attempt = 0; ; attempt++) {
         let active = true;
+        const record = progress.attempts?.[stage.key];
+        const attemptCount = (record?.count ?? 0) + 1;
+        progress.attempts = {
+          ...progress.attempts,
+          [stage.key]: { count: attemptCount, reason: record?.reason },
+        };
         generationStream.setLiveStage(task.projectId, key, {
           kind: stage.kind,
           position: progress.steps.length + 1,
-          total: stages.length,
+          total: progress.total,
+          taskId: task.id,
+          saved: progress.steps.length,
+          attempt: attemptCount,
+          retryReason: record?.reason,
           episodes: stage.episodes,
           state: "thinking",
         });
@@ -290,18 +493,26 @@ export async function runSkeletonGeneration(
             : [];
         const instruction =
           stage.kind === "source"
-            ? "分析本段全部原文与事件，逐项保留因果、人物关系、伏笔、引用和改编依据，输出本段详细分析与局部骨架。不要生成整部剧或压缩来源。source 是完整序列的一片，跨片内容留待下一片衔接。"
-            : stage.kind === "plan"
-              ? `根据已经保存的全部 source 分析安排 ${episodeCount} 集。写 content 为故事核、人物弧、三幕与分集决策的完整规划；structured.episodeSources=[{episode,chapterIds}] 必须覆盖每集和所有真实章节。只写规划，不生成全篇逐集正文。`
+            ? "分析本段全部原文与事件，逐项保留因果、人物关系、伏笔、引用和改编依据，输出本段详细分析与局部骨架。不要生成整部剧或压缩来源。"
+            : stage.kind === "plan_assignment"
+              ? `只分配本批 ${stage.episodes?.join("、")} 集。structured.episodeSources=[{episode,chapterIds}]必须逐集有真实章引用，最后一批必须补齐所有尚未覆盖的章。按需分页读取全部章节目录和已保存分配。`
               : stage.kind === "episodes"
-                ? `只展开本批 ${stage.episodes?.join("、")} 集，依据原文及已保存分析保留剧情细节、人物弧、反转、来源与集末钩子。structured.episodes=[{episode,content}]，每集 content 必须含规范要求的逐集内容；content 可作本批标题。不要重写其他集。`
-                : "只生成全局故事核、隐线、三幕、全局删减决策和付费卡点，依据已保存规划及全部分集成果核对一致性。只写 content，不重复生成分集正文；宿主会无损拼接已保存各集。";
+                ? `只展开本批 ${stage.episodes?.join("、")} 集，保留剧情细节、人物弧、反转、来源与集末钩子。structured.episodes=[{episode,content}]。通过分页读取相关章节原文与详细分析，不重写其他集。`
+                : stage.kind === "overview"
+                  ? "只生成全局故事核、隐线、三幕、删减决策与付费卡点，按需核对分集，不重复分集正文；宿主无损拼接。"
+                  : stage.kind === "plan_structure"
+                    ? `根据规划材料安排 ${episodeCount} 集的故事核、人物弧、三幕与全局结构，分集分配在后续步骤保存。content不得超过 ${Math.min(PLANNING_OUTPUT_CHARACTERS, stage.pageSize ?? PLANNING_OUTPUT_CHARACTERS)} 个Unicode码点。`
+                    : `对当前材料生成规划索引或合并索引，保留因果、人物弧、伏笔及原段key引用。这里只写规划材料，完整详细分析独立保留。content不得超过 ${Math.min(PLANNING_OUTPUT_CHARACTERS, stage.pageSize ?? PLANNING_OUTPUT_CHARACTERS)} 个Unicode码点。`;
         const prior =
           stage.kind === "source"
-            ? progress.steps.slice(-1)
-            : stage.kind === "episodes"
-              ? [plan, ...progress.steps.filter((step) => step.kind === "episodes").slice(-1)]
-              : progress.steps;
+            ? progress.steps
+                .filter((step) => step.kind === "source")
+                .slice(-1)
+                .map((step) => ({
+                  key: step.key,
+                  content: Array.from(step.content).slice(-SKELETON_READ_CHARACTERS).join(""),
+                }))
+            : referenceContent(stage);
         const writeGuard: BackgroundDocumentSkillInput["writeGuard"] = (kind, data, action) =>
           kind === "script_workspace" &&
           data.kind === "skeleton" &&
@@ -341,13 +552,16 @@ export async function runSkeletonGeneration(
               onToolInputDelta: (event) => live(() => decoders.get(event.id)?.feed(event.delta)),
             },
             task: [
-              `【骨架分段协议】阶段 ${stage.key}，已保存 ${progress.steps.length}/${stages.length}。本次只提交这一段，不能按一般流程生成整份骨架。`,
+              `【骨架分段协议】阶段 ${stage.key}，已保存 ${progress.steps.length}/${progress.total}。本次只提交这一段，不能按一般流程生成整份骨架。`,
               instruction,
+              `按需读取每页最多 ${stage.pageSize ?? SKELETON_READ_CHARACTERS} 码点，使用nextOffset连续读取；source分析及原文完整保留。`,
               `项目配置：${JSON.stringify(material.project)}`,
-              `章节目录：${JSON.stringify(material.chapters.map(({ id, index, title }) => ({ id, index, title })))}`,
-              `已保存的衔接内容（完整段落）：${JSON.stringify(prior)}`,
+              `章节目录（分页读取 chapters）：${JSON.stringify(material.chapters.slice(0, 20).map(({ id, index, title }) => ({ id, index, title: Array.from(title).slice(0, 100).join("") })))}`,
+              `本步规划材料（完整详细分析用script_workspace的stepKey/offset/limit读取）：${JSON.stringify(prior)}`,
               stage.source ? `本段完整来源：${stage.source}` : "",
-              stageChapters.length ? `本批完整来源：${JSON.stringify(stageChapters)}` : "",
+              stage.episodes
+                ? `本批章引用：${JSON.stringify(plan?.episodeSources?.filter((source) => stage.episodes?.includes(source.episode)))}`
+                : "",
               "调用一次 write_project_state({kind:'script_workspace',action:'upsert',data:{kind:'skeleton',content,structured?}})。工具成功即停止。本次 data 仅含当前段，宿主负责拼接和检查点保存。",
             ]
               .filter(Boolean)
@@ -355,25 +569,71 @@ export async function runSkeletonGeneration(
             writeGuard,
             stateOverride: {
               read: async (kind, query = {}) => {
-                if (kind === "script_workspace")
+                const offset = query.offset ?? 0;
+                const limit = query.limit ?? stage.pageSize ?? SKELETON_READ_CHARACTERS;
+                if (
+                  !Number.isSafeInteger(offset) ||
+                  Number(offset) < 0 ||
+                  !Number.isSafeInteger(limit) ||
+                  Number(limit) <= 0 ||
+                  Number(limit) > (stage.pageSize ?? SKELETON_READ_CHARACTERS)
+                )
+                  return { error: "skeleton_read_range_invalid" };
+                const page = (value: string) => {
+                  const chars = Array.from(value);
+                  const end = Math.min(chars.length, Number(offset) + Number(limit));
+                  return {
+                    content: chars.slice(Number(offset), end).join(""),
+                    total: chars.length,
+                    nextOffset: end < chars.length ? end : null,
+                  };
+                };
+                if (kind === "script_workspace") {
+                  if (
+                    query.stepKey !== undefined &&
+                    (typeof query.stepKey !== "string" || !done(query.stepKey))
+                  )
+                    return { error: "skeleton_read_range_invalid" };
+                  const step = typeof query.stepKey === "string" ? done(query.stepKey) : undefined;
+                  const content = page(
+                    step
+                      ? referenceText(step.key)
+                      : JSON.stringify(
+                          progress.steps.map(({ key, kind, episodeSources }) => ({
+                            key,
+                            kind,
+                            episodeSources,
+                          })),
+                        ),
+                  );
                   return {
                     kind: "skeleton",
                     generationStage: stage,
                     saved: progress.steps.length,
-                    total: stages.length,
-                    content: row?.content
-                      ? "已保存内容见本次任务中的衔接段落；可用 query.stepKey 读取指定完整段。"
-                      : "",
-                    steps: query.stepKey
-                      ? progress.steps.filter((step) => step.key === query.stepKey)
+                    ...content,
+                    steps: step
+                      ? [{ key: step.key, kind: step.kind, content: content.content }]
                       : [],
                   };
+                }
                 if (kind === "chapters")
-                  return material.chapters.map(
-                    ({ events: _events, content: _content, ...chapter }) => chapter,
+                  return page(
+                    JSON.stringify(
+                      material.chapters.map(({ id, index, title }) => ({ id, index, title })),
+                    ),
                   );
-                if (kind === "chapter_events")
-                  return stage.source ? { source: stage.source } : { chapters: stageChapters };
+                if (kind === "chapter_events") {
+                  const chapter = material.chapters.find(
+                    (chapter) => chapter.id === query.chapterId,
+                  );
+                  if (query.chapterId !== undefined && !chapter)
+                    return { error: "skeleton_read_range_invalid" };
+                  return page(
+                    chapter
+                      ? JSON.stringify(chapter)
+                      : (stage.source ?? JSON.stringify(stageChapters.map(({ id }) => ({ id })))),
+                  );
+                }
                 return { error: "skeleton_stage_read_out_of_scope" };
               },
               write: async (kind, data, action) => {
@@ -383,25 +643,52 @@ export async function runSkeletonGeneration(
                 assertCurrent();
                 if (typeof data.content !== "string" || !data.content.trim())
                   return { error: "generated_content_missing" };
-                const step: Step = { key: stage.key, kind: stage.kind, content: data.content };
+                const step: Step = {
+                  key: stage.key,
+                  kind: stage.kind,
+                  content: data.content,
+                  auxiliary: stage.auxiliary,
+                };
+                if (
+                  (stage.kind.endsWith("_notes") ||
+                    stage.kind.endsWith("_merge") ||
+                    stage.kind === "plan_structure") &&
+                  Array.from(step.content).length >
+                    Math.min(
+                      PLANNING_OUTPUT_CHARACTERS,
+                      stage.pageSize ?? PLANNING_OUTPUT_CHARACTERS,
+                    )
+                )
+                  return { error: "skeleton_planning_output_too_large" };
                 const structured = data.structured as Record<string, unknown> | undefined;
-                if (stage.kind === "plan") {
+                if (stage.kind === "plan_assignment") {
                   const parsed = z.array(episodeSource).safeParse(structured?.episodeSources);
                   const ids = new Set(material.chapters.map((chapter) => chapter.id));
                   if (
                     !parsed.success ||
-                    parsed.data.length !== episodeCount ||
+                    parsed.data.length !== stage.episodes?.length ||
                     parsed.data.some(
                       (source, index) =>
-                        source.episode !== index + 1 ||
+                        source.episode !== stage.episodes?.[index] ||
                         source.chapterIds.some((id) => !ids.has(id)),
-                    ) ||
-                    material.chapters.some(
-                      (chapter) =>
-                        !parsed.data.some((source) => source.chapterIds.includes(chapter.id)),
                     )
                   )
                     return { error: "skeleton_episode_sources_invalid" };
+                  if (stage.episodes?.at(-1) === episodeCount) {
+                    const assigned = [
+                      ...progress.steps
+                        .filter((step) => step.kind === "plan_assignment")
+                        .flatMap((step) => step.episodeSources ?? []),
+                      ...parsed.data,
+                    ];
+                    if (
+                      material.chapters.some(
+                        (chapter) =>
+                          !assigned.some((source) => source.chapterIds.includes(chapter.id)),
+                      )
+                    )
+                      return { error: "skeleton_episode_sources_invalid" };
+                  }
                   step.episodeSources = parsed.data;
                 }
                 if (stage.kind === "episodes") {
@@ -417,41 +704,21 @@ export async function runSkeletonGeneration(
                   step.episodes = parsed.data;
                 }
                 const nextSteps = [...progress.steps, step];
-                const completed = stage.kind === "overview" && nextSteps.length === stages.length;
-                const content = render(nextSteps, completed);
-                const next = {
-                  ...progress,
-                  steps: nextSteps,
-                  completed,
-                  contentHash: hash(content),
-                };
+                const completed = stage.kind === "overview";
                 generationStream.setLiveState(task.projectId, key, "saving");
-                const result = saveScriptWorkspace(
-                  db,
-                  {
-                    projectId: task.projectId,
-                    actor: "worker",
-                    source: "task",
-                    operationId: `${task.id}:${stage.key}`,
-                    expectedVersion: row?.version,
-                  },
-                  {
-                    kind: "skeleton",
-                    content,
-                    structured: { ...row?.structured, skeletonGeneration: next },
-                  },
+                const result = saveProgress(
+                  nextSteps,
+                  `${stage.key}:attempt:${attemptCount}`,
+                  completed,
                 );
-                if (!result.ok) return { error: result.code };
-                row = result.value;
-                progress = next;
                 committed = true;
-                generationStream.replaceText(task.projectId, key, content);
+                extendStages();
                 return projectChangeResult(result.changes, {
                   ok: true,
                   version: result.version,
                   completed,
                   saved: nextSteps.length,
-                  total: stages.length,
+                  total: progress.total,
                 });
               },
             },
@@ -460,7 +727,76 @@ export async function runSkeletonGeneration(
           if (!committed) throw new Error("generated_content_missing");
           break;
         } catch (error) {
-          if (signal.aborted || isSkeletonStopError(error)) throw error;
+          active = false;
+          if (committed) break;
+          if (signal.aborted) throw error;
+          const split =
+            error instanceof LlmExecutionError &&
+            error.code === "deterministic_input_error" &&
+            error.retry.nextAction === "split_input";
+          const reason = split
+            ? "context_limit"
+            : error instanceof LlmExecutionError
+              ? "model_unavailable"
+              : "generation_failed";
+          progress.attempts = {
+            ...progress.attempts,
+            [stage.key]: { count: attemptCount, reason },
+          };
+          generationStream.setLiveStage(task.projectId, key, {
+            kind: stage.kind,
+            taskId: task.id,
+            position: progress.steps.length + 1,
+            saved: progress.steps.length,
+            total: progress.total,
+            episodes: stage.episodes,
+            state: split ? "splitting" : "retrying",
+            attempt: attemptCount,
+            retryReason: reason,
+          });
+          if (split) {
+            if ((stage.pageSize ?? SKELETON_READ_CHARACTERS) < 64) throw error;
+            const children = splitStage(stage);
+            if (children) {
+              const parent: SkeletonGenerationStage = {
+                ...stage,
+                source: undefined,
+                refs: undefined,
+                children: children.map((child) => child.key),
+                pageSize: Math.floor((stage.pageSize ?? SKELETON_READ_CHARACTERS) / 2),
+              };
+              if (
+                stage.kind !== "source" &&
+                stage.kind !== "episodes" &&
+                stage.kind !== "plan_assignment"
+              ) {
+                parent.children = undefined;
+                parent.refs = children.map((child) => ({
+                  ...ref(child.key),
+                  limit: parent.pageSize ?? SKELETON_READ_CHARACTERS,
+                }));
+              }
+              for (const child of children) child.pageSize = parent.pageSize;
+              stages.splice(index, 1, ...children, parent);
+              progress.total =
+                stages.length + (stages.some((stage) => stage.key === "overview") ? 0 : 1);
+              saveProgress(progress.steps, `${stage.key}:split:${attemptCount}`);
+              index--;
+              break;
+            }
+            if (stage.source) throw error;
+            const pageSize = Math.floor((stage.pageSize ?? SKELETON_READ_CHARACTERS) / 2);
+            if (pageSize < 64) throw error;
+            stage.pageSize = pageSize;
+            stage.refs = stage.refs?.map((reference) => ({
+              ...reference,
+              limit: Math.max(1, Math.floor(reference.limit / 2)),
+            }));
+            saveProgress(progress.steps, `${stage.key}:shrink:${attemptCount}`);
+            continue;
+          }
+          if (isSkeletonStopError(error)) throw error;
+          saveProgress(progress.steps, `${stage.key}:retry:${attemptCount}`);
           await pause(
             Math.min(STAGE_RETRY_BASE_DELAY_MS * 2 ** attempt, STAGE_RETRY_MAX_DELAY_MS),
             signal,

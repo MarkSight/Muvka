@@ -70,14 +70,14 @@ vi.mock("./llm", async (importOriginal) => {
           };
         }
         const text = JSON.stringify(input.messages);
-        const key = text.match(/阶段 (source:\d+|plan|episodes:\d+|overview)/)?.[1];
+        const key = text.match(/阶段 ([a-z_]+(?::[a-z0-9]+)*)/)?.[1];
         if (!key) throw new Error("stage instructions missing from real session");
         script.calls.push(key);
         // 2026-10-10 起普通失败在段级自动重试；用预算耗尽表达「本次运行终止」。
         if (key === script.failAt)
           throw new LlmExecutionError("budget_exhausted", "fixture_model_timeout");
         const data: Record<string, unknown> = { kind: "skeleton", content: `完整成果 ${key}` };
-        if (key === "plan")
+        if (key.startsWith("plan:assign:"))
           data.structured = {
             episodeSources: [
               { episode: 1, chapterIds: ["c0"] },
@@ -199,7 +199,17 @@ describe("regression: 骨架分段恢复的后台 Skill 全链路（2026-10-07�
     expect({ state: final.state, reason: final.failureReason }).toMatchObject({
       state: "succeeded",
     });
-    expect(script.calls.slice(start)).toEqual(["source:1", "plan", "episodes:1", "overview"]);
+    expect(script.calls.slice(start)).toEqual([
+      "source:1",
+      "plan:notes:0",
+      "plan:notes:1",
+      "plan:merge:0:0",
+      "plan:structure",
+      "plan:assign:1",
+      "episodes:1",
+      "overview:notes:0",
+      "overview",
+    ]);
     const complete = db
       .select()
       .from(scriptWorkspaces)

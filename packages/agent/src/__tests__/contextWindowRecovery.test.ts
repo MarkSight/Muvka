@@ -78,6 +78,39 @@ function fixture(mode: Mode, fail: (options: Options, attempt: number) => void) 
 // 对应 docs/fixlog/2026-10-07-story-context-budget.md；provider 为 SDK 边界 mock，输入与结果转换实际执行。
 describe("regression: 故事骨架输入与输出相加超出上下文（2026-10-07）", () => {
   it.each<Mode>(["call", "stream"])(
+    "%s：明确容量拒绝但已无可降输出预算仍要求拆输入",
+    async (mode) => {
+      const error = rejection(
+        "This model's maximum context length is 262144 tokens and your request has 200000 input tokens.",
+      );
+      const test = fixture(mode, () => {
+        throw error;
+      });
+      await expect(test.invoke(input({ maxOutputTokens: 61120 }))).rejects.toMatchObject({
+        code: "deterministic_input_error",
+        cause: error,
+        retry: { nextAction: "split_input" },
+      });
+      expect(test.calls).toHaveLength(1);
+    },
+  );
+  // 对应 docs/fixlog/2026-10-11-skeleton-planning-context.md；拒绝必须通知骨架拆输入，不能被普通重试吞掉。
+  it.each<Mode>(["call", "stream"])(
+    "%s：多次容量拒绝后返回稳定拆分信号并保留原始cause",
+    async (mode) => {
+      const error = rejection();
+      const test = fixture(mode, () => {
+        throw error;
+      });
+      await expect(test.invoke()).rejects.toMatchObject({
+        code: "deterministic_input_error",
+        retry: { nextAction: "split_input" },
+        cause: error,
+      });
+      expect(test.calls).toHaveLength(4);
+    },
+  );
+  it.each<Mode>(["call", "stream"])(
     "%s：输入下界超出 1 token 时降低预算并保持完整请求",
     async (mode) => {
       const test = fixture(mode, (_, attempt) => {
@@ -114,14 +147,21 @@ describe("regression: 故事骨架输入与输出相加超出上下文（2026-10
     expect(test.calls.map((c) => c.maxOutputTokens)).toEqual([131072, 65536, 32768]);
   });
 
-  it.each<Mode>(["call", "stream"])("%s：上下文恢复最多三次并保留最后原错误", async (mode) => {
-    const error = rejection();
-    const test = fixture(mode, () => {
-      throw error;
-    });
-    await expect(test.invoke()).rejects.toBe(error);
-    expect(test.calls.map((c) => c.maxOutputTokens)).toEqual([131072, 65536, 32768, 16384]);
-  });
+  it.each<Mode>(["call", "stream"])(
+    "%s：上下文恢复最多三次后要求拆分并保留原错误",
+    async (mode) => {
+      const error = rejection();
+      const test = fixture(mode, () => {
+        throw error;
+      });
+      await expect(test.invoke()).rejects.toMatchObject({
+        code: "deterministic_input_error",
+        cause: error,
+        retry: { nextAction: "split_input" },
+      });
+      expect(test.calls.map((c) => c.maxOutputTokens)).toEqual([131072, 65536, 32768, 16384]);
+    },
+  );
 
   it.each<Mode>(["call", "stream"])("%s：输入本身占满窗口时明确要求拆小输入", async (mode) => {
     const test = fixture(mode, () => {

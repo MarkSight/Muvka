@@ -1,9 +1,11 @@
 "use client";
 
+import { SkeletonGenerationActivity } from "../SkeletonGenerationActivity";
+
 /**
  * 队列里的一张任务卡：图标或缩略图、类型与状态 chip、描述、失败原因、实时流尾部、元数据与行级动作。
  *
- * 数据通道：任务行由 `useTaskQueue` 的调用方传入；实时流经 `useGenerationStream(taskStreamKey(task))`
+ * 数据通道：任务行由 `useTaskQueue` 的调用方传入；实时流经 `useGenerationStream(task.state === "running" ? taskStreamKey(task) : null)`
  * 订阅——流只是实时反馈，任务行与数据库才是事实来源。
  * 状态：`pending` / `running` 给取消，`failed` 给重试与删除，有可跳转路径才给「查看」；所有按钮在
  * `pendingAction` 非空时禁用。
@@ -127,7 +129,7 @@ export function QueueTaskCard({
   const { t } = useI18n();
   const [now, setNow] = useState(() => Date.now());
   const [failedThumbnailPath, setFailedThumbnailPath] = useState<string | null>(null);
-  const stream = useGenerationStream(taskStreamKey(task));
+  const stream = useGenerationStream(task.state === "running" ? taskStreamKey(task) : null);
 
   useEffect(() => {
     // 只有「已开始且未结束」的任务需要每秒刷新时长；其他情况不挂定时器
@@ -184,9 +186,17 @@ export function QueueTaskCard({
             <TaskFailureDetails reason={task.failureReason} />
           </div>
         )}
-        {stream && isStreaming(stream) && stream.text.length > 0 && (
-          <StreamingTail text={stream.text} />
-        )}
+        {task.state === "running" &&
+          stream &&
+          isStreaming(stream) &&
+          (taskStreamKey(task)?.startsWith("skeleton:")
+            ? stream.live?.stage.taskId === task.id && (
+                <>
+                  <SkeletonGenerationActivity live={stream.live} active compact />
+                  {stream.live.preview && <StreamingTail text={stream.live.preview} />}
+                </>
+              )
+            : stream.text.length > 0 && <StreamingTail text={stream.text} />)}
         <TaskMetadata task={task} />
       </div>
 

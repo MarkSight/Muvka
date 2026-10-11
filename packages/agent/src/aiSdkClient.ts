@@ -833,10 +833,20 @@ const MAX_CONTEXT_WINDOW_RECOVERIES = 3;
 // 为 provider 模板与边界计数留余量；精确剩余不足此值时仍允许至少一个输出 token。
 const CONTEXT_WINDOW_TOKEN_MARGIN = 1024;
 
+function contextWindowFailure(error: unknown): never {
+  const failure = new LlmExecutionError(
+    "deterministic_input_error",
+    "The model context cannot be recovered by reducing output. Split the input before retrying.",
+    { retry: false, maxRetries: 0, nextAction: "split_input" },
+  );
+  failure.cause = error;
+  throw failure;
+}
+
 /**
  * 从 HTTP 400 的上下文拒绝中恢复输出预算，不估算或裁剪用户输入。
  * 输入计数只能在 provider 文案中取得；未知文案/非法数字不猜，沿用原始失败。
- * 返回 null 表示不能降档；输入已占满窗口则抛稳定输入错误，指导调用方拆小输入。
+ * 返回 null 表示不能识别或没有有效预算；明确拒绝且不能降档时要求调用方拆小输入。
  */
 function contextWindowRetryTokens(
   error: unknown,
@@ -859,22 +869,15 @@ function contextWindowRetryTokens(
   )
     return null;
   const remaining = contextWindow - inputTokens;
-  if (remaining <= 0) {
-    const failure = new LlmExecutionError(
-      "deterministic_input_error",
-      "The model input fills its context window. Shorten the input or split the story into smaller sections before retrying.",
-      { retry: false, maxRetries: 0, nextAction: "split_input" },
-    );
-    failure.cause = error;
-    throw failure;
-  }
+  if (remaining <= 0) contextWindowFailure(error);
   const reportedOutput = /requested (\d+) output tokens/i.exec(error.message);
   const current =
     currentMaxOutputTokens ?? (reportedOutput ? Number(reportedOutput[1]) : undefined);
   if (typeof current !== "number" || !Number.isSafeInteger(current) || current <= 0) return null;
   const available = Math.max(1, remaining - CONTEXT_WINDOW_TOKEN_MARGIN);
   const next = Math.min(available, lowerBound && inputMatch[1] ? Math.floor(current / 2) : current);
-  return next > 0 && next < current ? next : null;
+  if (next > 0 && next < current) return next;
+  return contextWindowFailure(error);
 }
 
 /**
@@ -902,6 +905,7 @@ async function runWithRequestRecovery<T>(
         contextRecoveries += 1;
         continue;
       }
+      if (contextRetry !== null) contextWindowFailure(error);
       const affordRetry = creditAffordRetryTokens(error, maxOutputTokens);
       if (affordRetry !== null && !creditRecovered) {
         maxOutputTokens = affordRetry;

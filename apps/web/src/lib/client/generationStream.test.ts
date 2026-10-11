@@ -8,13 +8,32 @@ describe("客户端生成流开始状态", () => {
     store.applyEvent({
       type: "live_stage",
       key: "skeleton:p",
-      stage: { kind: "source", position: 1, total: 3, state: "thinking" },
+      stage: {
+        kind: "plan_assignment",
+        taskId: "current",
+        saved: 20,
+        attempt: 4,
+        retryReason: "context_limit",
+        position: 21,
+        total: 26,
+        state: "splitting",
+      },
     });
     store.applyEvent({ type: "reasoning_delta", key: "skeleton:p", delta: "真实推理" });
     store.applyEvent({ type: "preview_delta", key: "skeleton:p", delta: "实时正文" });
     expect(store.get("skeleton:p")).toMatchObject({
       text: "",
-      live: { preview: "实时正文", reasoning: "真实推理" },
+      live: {
+        preview: "实时正文",
+        reasoning: "真实推理",
+        stage: {
+          taskId: "current",
+          saved: 20,
+          attempt: 4,
+          retryReason: "context_limit",
+          state: "splitting",
+        },
+      },
     });
     const snapshot = store.get("skeleton:p");
     const reconnected = new GenerationStreamStore();
