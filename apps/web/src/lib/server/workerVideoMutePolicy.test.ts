@@ -275,8 +275,10 @@ describe("video worker native-audio policy", () => {
 
     const candidate = db.select().from(videoCandidates).get()!;
     expect(candidate.state).not.toBe("succeeded");
-    // 远端任务已被受理，失败的是本地后处理：候选进入待恢复而不是 failed，恢复时可重新取回结果。
-    expect(candidate.state).toBe("remote_pending");
+    // D-215：失败的是本地后处理，不是远端阶段，候选落 failed 而不是 remote_pending，
+    // 否则恢复路径会再入库一条未静音的视频。原因带码，且不被包成 AsyncJobPendingError。
+    expect(candidate.state).toBe("failed");
+    expect(candidate.errorReason).toContain("video_audio_strip_failed");
     expect(db.select().from(videoTracks).where(eq(videoTracks.id, "track_1")).get()?.state).toBe(
       "failed",
     );
@@ -285,5 +287,17 @@ describe("video worker native-audio policy", () => {
     const original = stripArgs[stripArgs.indexOf("-i") + 1] ?? "";
     expect(readFileSync(original, "utf8")).toBe("synthetic video bytes");
     expect(existsSync(original.replace(/\.mp4$/, ".mute.mp4"))).toBe(false);
+  });
+
+  it("mute 多镜头拼接后去音轨失败：拼接候选 failed 且带码，各镜头候选保持 succeeded", async () => {
+    const db = makeDb(MULTI_PROMPT);
+    writeVideoNativeAudioPolicy(db, "mute");
+    ffmpegState.failOn = isStrip;
+
+    await expect(runVideoGeneration(db, task())).rejects.toThrow("ffmpeg_strip_failed");
+
+    const rows = db.select().from(videoCandidates).all();
+    expect(rows.map((row) => row.state)).toEqual(["succeeded", "succeeded", "failed"]);
+    expect(rows[2]?.errorReason).toContain("video_audio_strip_failed");
   });
 });

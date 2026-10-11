@@ -331,7 +331,7 @@ import { artManualForProject, artStyleVideoTags, directorStyleFragment } from ".
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
 import { computeTrackReferences } from "./trackReferenceSync";
 import { recordUnitUsage } from "./usage";
-import { readVideoNativeAudioPolicy, stripVideoAudioInPlace } from "./videoAudioPolicy";
+import { finalizeVideoForIngest } from "./videoAudioPolicy";
 import {
   completeVideoCandidate,
   createVideoGenerationCandidate,
@@ -5286,6 +5286,8 @@ export async function runVideoGeneration(
   if (!start.ok) throw new Error(`video_track_start_transition_failed:${start.code}`);
 
   let candidateId: string | null = null;
+  /** 当前镜头的远端结果已拿到本地文件：此后的失败属于本地阶段，不得落 remote_pending。 */
+  let resultIngested = false;
   let generatedCandidate: {
     id: string;
     filePath: string;
@@ -5334,6 +5336,7 @@ export async function runVideoGeneration(
         }),
       });
       let remoteSubmitted = false;
+      resultIngested = false;
       const durationSec = effectiveVideoDurationSec(resolved, intent);
       const resultUrl = await billedMediaDispatch(
         db,
@@ -5388,10 +5391,13 @@ export async function runVideoGeneration(
             },
           ),
       );
-      // 「静音」策略：单镜头视频入库前去掉原生音轨，台词交给 TTS；多镜头在拼接后统一去（拼接需要音轨）。
-      if (shotPlan.length === 1 && readVideoNativeAudioPolicy(db) === "mute") {
-        await stripVideoAudioInPlace(materializeForProvider(resultUrl));
-      }
+      // 远端阶段到此结束：之后的失败都是本地阶段，catch 不得再把候选落成 remote_pending（D-215）。
+      resultIngested = true;
+      // 入库后处理唯一入口：单镜头即整轨；多镜头每镜头要保留音轨给拼接，静音在拼接产物上做。
+      await finalizeVideoForIngest(db, {
+        localPath: materializeForProvider(resultUrl),
+        wholeTrack: shotPlan.length === 1,
+      });
       completeVideoCandidate(db, currentCandidateId, { filePath: resultUrl, remoteSubmitted });
       generatedCandidate = {
         id: currentCandidateId,
@@ -5450,7 +5456,7 @@ export async function runVideoGeneration(
         }),
         {},
       );
-      if (readVideoNativeAudioPolicy(db) === "mute") await stripVideoAudioInPlace(outputPath);
+      await finalizeVideoForIngest(db, { localPath: outputPath, wholeTrack: true });
       completeVideoCandidate(db, candidateId, {
         filePath: toDataRef(outputPath),
         remoteSubmitted: false,
@@ -5549,8 +5555,11 @@ export async function runVideoGeneration(
       throw err;
     }
     const reason = err instanceof Error ? err.message : String(err);
+    // 远端已受理但结果已在本地之后才失败（去音轨等入库后处理）：交恢复循环只会再入库一份未处理的视频，
+    // 所以只有远端阶段的失败才算「受理待恢复」。
     const acceptedPending =
       candidateId &&
+      !resultIngested &&
       currentCandidate?.remoteJobId &&
       !(err instanceof AsyncJobGenerationFailedError);
     const submissionUnknown =

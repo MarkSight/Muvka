@@ -19,7 +19,10 @@
 import {
   type VideoDesc,
   type VideoPromptFormat,
+  containsCjk,
   safeEnglishVisible,
+  stripReferenceBindings,
+  stripScreenplayMarkers,
   visibleActionBeats,
 } from "@markartland/shared";
 
@@ -119,6 +122,31 @@ const CAMERA_TEXT: Record<string, string> = {
 const NO_ONSCREEN_TEXT = "no subtitles, no captions, no watermark, no title overlay, no UI text";
 
 /**
+ * 下游清洗（D-218，Q4a / Q4b）：分镜表内部的制作元数据不得进入任何格式的模型文本。
+ * - `(开篇)` / `(承接上镜:…)` 衔接标记只留在分镜表内部，这里一律剥掉（visual / scene / 动作都可能带）；
+ * - `characterAction` 经 {@link visibleActionBeats} 去掉说话人台词与「开口」类拍点，`→` 链改写成
+ *   「, then」（含中文时用「，然后」），中文格式里的先后顺序信息因此不丢；
+ * - 末尾的 `Reference bindings:` 块剥掉。
+ * 对白不在此处理：台词走 `desc.dialogue` 通道，各格式按自己的有意行为渲染（LTX 引号台词、H3 `<d>` 语法）。
+ * 无标记的纯英文动作原样通过，保证既有 baseline 不变。
+ */
+function cleanInput(input: VideoPromptInput): VideoPromptInput {
+  const scrub = (value: string): string => stripScreenplayMarkers(stripReferenceBindings(value));
+  const beats = visibleActionBeats(scrub(input.desc.characterAction));
+  const joiner = containsCjk(beats.join("")) ? "，然后" : ", then ";
+  return {
+    ...input,
+    styleFragment: input.styleFragment ? scrub(input.styleFragment) : input.styleFragment,
+    desc: {
+      ...input.desc,
+      visual: scrub(input.desc.visual),
+      scene: scrub(input.desc.scene),
+      characterAction: beats.join(joiner),
+    },
+  };
+}
+
+/**
  * 把台词折成动作描述，只写「谁在说话」，不写台词原文（`videoPrompt.test.ts` 断言这些格式的
  * 输出不含台词文本）。有名字就点名，没名字用泛称；去重后返回，可能为空数组。
  */
@@ -171,7 +199,8 @@ function corePromptParts(input: VideoPromptInput, includeAppearance: boolean): s
  * 多参考图格式：参考图承载身份，提示词给每张图点明它是谁（`[Image N] is <资产名>.`），
  * 后面接完整分段提示词。图片原样按传入顺序发出，不截断。
  */
-function renderMultiReference(input: VideoPromptInput): VideoPromptRenderResult {
+function renderMultiReference(raw: VideoPromptInput): VideoPromptRenderResult {
+  const input = cleanInput(raw);
   const refs = input.referenceImagePaths ?? [];
   const roleLines = input.assetNames.map((name, i) => `[Image ${i + 1}] is ${name}.`);
   const prompt = [...roleLines, ...corePromptParts(input, true)].join(" ");
@@ -184,7 +213,8 @@ function renderMultiReference(input: VideoPromptInput): VideoPromptRenderResult 
  * History: 2026-07-02 视频轨道提示词入队缺少首帧预检 → 18 条批量任务到 worker 里才失败；
  * 见 `docs/fixlog/20260702-视频轨道提示词入队预检缺失.md`。
  */
-function renderFirstFrame(input: VideoPromptInput): VideoPromptRenderResult {
+function renderFirstFrame(raw: VideoPromptInput): VideoPromptRenderResult {
+  const input = cleanInput(raw);
   if (!input.firstFramePath) throw new Error("first_frame format requires a first frame image");
   const prompt = corePromptParts(input, false).join(" ");
   return { prompt, images: [input.firstFramePath], durationSec: input.durationSec };
@@ -194,7 +224,8 @@ function renderFirstFrame(input: VideoPromptInput): VideoPromptRenderResult {
  * 首尾帧格式：图片按 [首帧, 尾帧] 顺序发出，提示词显式声明「从首帧过渡到尾帧」
  * 并禁止中途出现新元素。缺任一关键帧抛错，预检同 {@link renderFirstFrame}。
  */
-function renderFirstLastFrame(input: VideoPromptInput): VideoPromptRenderResult {
+function renderFirstLastFrame(raw: VideoPromptInput): VideoPromptRenderResult {
+  const input = cleanInput(raw);
   if (!input.firstFramePath || !input.lastFramePath) {
     throw new Error("first_last_frame format requires both keyframes");
   }
@@ -215,7 +246,8 @@ function renderFirstLastFrame(input: VideoPromptInput): VideoPromptRenderResult 
  * 画面 → 景别 → 运镜 → 动作 → 情绪 → 灯光 → 对白动作 → 音效 → 无屏上文字」排列。
  * 中文风格锚点由调用方在 `styleFragment` 里给（见 `workers.ts` 的 `artStyleVideoTags`）。
  */
-function renderSeedance2(input: VideoPromptInput): VideoPromptRenderResult {
+function renderSeedance2(raw: VideoPromptInput): VideoPromptRenderResult {
+  const input = cleanInput(raw);
   const refs = input.referenceImagePaths ?? [];
   const segments = [
     input.assetNames.length > 0 ? `subjects: ${input.assetNames.join(", ")}` : "",
@@ -243,7 +275,8 @@ function renderSeedance2(input: VideoPromptInput): VideoPromptRenderResult {
  * 「运镜, 动作, 情绪 mood, 对白动作, 无屏上文字」，不带场景与灯光描述。
  * 缺首帧抛错，预检同 {@link renderFirstFrame}。
  */
-function renderWanSingleImage(input: VideoPromptInput): VideoPromptRenderResult {
+function renderWanSingleImage(raw: VideoPromptInput): VideoPromptRenderResult {
+  const input = cleanInput(raw);
   if (!input.firstFramePath) throw new Error("wan_2_6_single_image requires a first frame image");
   const motion = [
     CAMERA_TEXT[input.desc.cameraMovement] ?? "static camera",
@@ -410,7 +443,8 @@ function ltxAudioCue(input: VideoPromptInput): string {
  * 与其它格式不同，音频线索会把台词原文写进提示词（这条格式下音频是一起生成的），
  * 同时仍靠 `NO_ONSCREEN_TEXT` 压住屏上字幕。
  */
-export function renderLtxParagraph(input: VideoPromptInput): VideoPromptRenderResult {
+export function renderLtxParagraph(raw: VideoPromptInput): VideoPromptRenderResult {
+  const input = cleanInput(raw);
   const subject = ltxClause(input.assetNames[0] || input.desc.visual || "the subject", 10);
   const identityLock = input.styleFragment
     ? ltxClause(input.styleFragment, LTX_PROMPT_CONFIG.identityLockMaxWords)
@@ -651,7 +685,8 @@ function h3SectionsText(sections: Array<{ key: string; body: string }>): string 
  * 重新生成各节；绝不删整节、也不编造 H3 不支持的负向段。返回的 `images` 与保留下来的
  * 参考图数量一致，因此模型收到的图与提示词里声明的 `<Subject N>` 对得上。
  */
-export function renderMinimaxH3(input: VideoPromptInput): VideoPromptRenderResult {
+export function renderMinimaxH3(raw: VideoPromptInput): VideoPromptRenderResult {
+  const input = cleanInput(raw);
   const { desc, assetNames } = input;
   const referencePaths = (input.referenceImagePaths ?? []).slice(0, 9);
 

@@ -58,6 +58,7 @@ import {
 import { findVisibleProviderDefinition } from "./providerDefinitions";
 import { hydrateProviderConfig } from "./secrets";
 import { storeRemoteAsset } from "./storage";
+import { VideoIngestPostprocessError, finalizeVideoForIngest } from "./videoAudioPolicy";
 
 type Candidate = typeof videoCandidates.$inferSelect;
 type Track = typeof videoTracks.$inferSelect;
@@ -810,8 +811,28 @@ async function recoverOneVideoCandidate(
     frozen.status === "verified" &&
     (!candidate.inputFingerprint || candidate.inputFingerprint !== frozen.inputFingerprint);
 
+  // 入库后处理与首次入库共用同一个 owner（D-215）。失败时候选保持可恢复态并退避，
+  // 绝不以未处理的文件写 succeeded；下一轮会重新下载并重试。
+  const ingestScope = resolveIngestWholeTrack(db, currentCandidate);
+  let postprocess: Awaited<ReturnType<typeof finalizeVideoForIngest>>;
+  try {
+    postprocess = await finalizeVideoForIngest(db, {
+      localPath: materializeForProvider(filePath),
+      wholeTrack: ingestScope.wholeTrack,
+    });
+  } catch (error) {
+    if (!(error instanceof VideoIngestPostprocessError)) throw error;
+    blockCandidate(db, candidate.projectId, candidate.id, error.message, timestamp);
+    return "blocked";
+  }
+
   // 把核不上的事实记进候选的 errorReason；这一列同时承担「成功但有备注」的说明。
   const recoveryNotes: string[] = [];
+  if (postprocess.audioStripped && ingestScope.assumed) {
+    recoveryNotes.push(
+      "audio_policy_assumed_whole_track: shot layout unknown, treated as whole track.",
+    );
+  }
   if (frozen.status === "legacy_unverifiable") {
     recoveryNotes.push("legacy_unverifiable: recovered without a frozen generation snapshot.");
   } else if (frozen.status === "snapshot_unverifiable") {
@@ -871,6 +892,36 @@ async function recoverOneVideoCandidate(
     );
   }
   return "recovered";
+}
+
+/**
+ * 判断恢复出来的文件是不是整条轨的成片（静音策略只作用于整轨）。
+ *
+ * 依据是候选的 `billingReference`（`video:<taskId>:shot:<i>`）：同任务同轨的镜头候选多于一个说明是
+ * 多镜头片段。引用缺失或格式不认识时判不出，按整轨处理（`assumed`），宁可静音也不漏。
+ * 局限：多镜头任务中途失败、只创建过第一个镜头候选时，第一个镜头会被当成整轨。
+ */
+function resolveIngestWholeTrack(
+  db: MarkArtLandDb,
+  candidate: Candidate,
+): { wholeTrack: boolean; assumed: boolean } {
+  const reference = candidate.billingReference;
+  if (!candidate.taskId || !reference || !reference.startsWith(`video:${candidate.taskId}:shot:`)) {
+    return { wholeTrack: true, assumed: true };
+  }
+  const shotCandidates = db
+    .select({ id: videoCandidates.id })
+    .from(videoCandidates)
+    .where(
+      and(
+        eq(videoCandidates.projectId, candidate.projectId),
+        eq(videoCandidates.trackId, candidate.trackId),
+        eq(videoCandidates.taskId, candidate.taskId),
+        sql`${videoCandidates.billingReference} like ${`video:${candidate.taskId}:shot:%`}`,
+      ),
+    )
+    .all();
+  return { wholeTrack: shotCandidates.length <= 1, assumed: false };
 }
 
 /** 旧 worker 重跑只查询自己持久化的候选，不扫描其他任务，也不创建新的远端作业。 */

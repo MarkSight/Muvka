@@ -560,6 +560,87 @@ describe("buildVideoPrompt", () => {
   });
 });
 
+// D-218（Q4a / Q4b）：分镜内部的衔接标记、`→` 链与说话人台词行不得进入任何格式的模型提示词；
+// 期望值来自设计稿（D-204 / D-205 / §7A），不是实现输出。对白走 `desc.dialogue` 通道，保持原行为。
+describe("D-218 下游清洗推广：所有视频格式", () => {
+  const dirtyAction =
+    "(承接上镜:苏澄举手机)turns toward the door→raises the phone→苏澄: 继续补充岚序内部有人开始慌";
+  const dirty: VideoDesc = {
+    ...desc,
+    visual: "(开篇)Lin Yan stands at the rooftop edge under rain",
+    characterAction: dirtyAction,
+  };
+  const dirtyBase = {
+    ...base,
+    desc: dirty,
+    firstFramePath: "/img/kf1.png",
+    lastFramePath: "/img/kf2.png",
+    referenceImagePaths: ["/img/linyan.png", "/img/rooftop.png"],
+    supportsAudio: true,
+  };
+  const forbidden = /开篇|承接|→|苏澄|继续补充|Reference bindings/;
+
+  for (const format of VideoPromptFormat.options.filter((f) => f !== "minimax_h3_basic")) {
+    it(`B-218-render-all-formats: ${format} 不含衔接标记、箭头与说话人台词行`, () => {
+      const built = buildVideoPrompt(format, dirtyBase);
+      expect(built.prompt).not.toMatch(forbidden);
+    });
+  }
+
+  it("B-218-render-all-formats: minimax_h3_basic 同样不含标记（既有行为保持）", () => {
+    const built = buildVideoPrompt("minimax_h3_basic", { ...dirtyBase, assetNames: ["Lin Yan"] });
+    expect(built.prompt).not.toMatch(forbidden);
+  });
+
+  it("B-218-arrow-en: 英文 → 链在 first_frame / multi_reference / seedance_2 / wan / ltx 里读作 then 链", () => {
+    const expected = "turns toward the door, then raises the phone";
+    expect(buildVideoPrompt("multi_reference", dirtyBase).prompt).toContain(`Action: ${expected}`);
+    expect(buildVideoPrompt("first_frame", dirtyBase).prompt).toContain(`Action: ${expected}`);
+    expect(buildVideoPrompt("seedance_2", dirtyBase).prompt).toContain(`action: ${expected}`);
+    expect(buildVideoPrompt("wan_2_6_single_image", dirtyBase).prompt).toContain(expected);
+    expect(buildVideoPrompt("minimax_h3_reference", dirtyBase).prompt).toContain(
+      `${expected}, conveying`,
+    );
+    expect(buildVideoPrompt("ltx_paragraph", dirtyBase).prompt).toContain(
+      "immediately turns toward the door, then raises",
+    );
+  });
+
+  it("B-218-arrow-cn: 中文动作链的 → 保留为「，然后」（Q4a），Seedance 不丢信息", () => {
+    const built = buildVideoPrompt("seedance_2", {
+      ...dirtyBase,
+      desc: { ...dirty, characterAction: "(开篇)林晚低头凝视手机→拇指悬在键盘上方" },
+    });
+    expect(built.prompt).toContain("action: 林晚低头凝视手机，然后拇指悬在键盘上方");
+    expect(built.prompt).not.toMatch(/开篇|→/);
+  });
+
+  it("B-218-dialogue-kept: 有意的对白通道不被清洗破坏（LTX 引号台词、H3 <d> 语法）", () => {
+    expect(buildVideoPrompt("ltx_paragraph", dirtyBase).prompt).toContain('"You came."');
+    expect(buildVideoPrompt("minimax_h3_reference", dirtyBase).prompt).toContain(
+      "Lin Yan (S1) says, <d>[English] You came.</d>",
+    );
+    expect(buildVideoPrompt("multi_reference", dirtyBase).prompt).toContain(
+      "Dialogue action: Lin Yan speaks",
+    );
+  });
+
+  it("B-218-plain-action: 无标记的纯动作输出不变（与 baseline 一致）", () => {
+    const built = buildVideoPrompt("first_frame", { ...base, firstFramePath: "/img/kf1.png" });
+    expect(built.prompt).toContain("Action: turns slowly toward the door Emotion");
+  });
+
+  it("B-218-action-all-stripped: 动作整句都是标记 / 台词时不留空的 Action 标签", () => {
+    const built = buildVideoPrompt("first_frame", {
+      ...base,
+      firstFramePath: "/img/kf1.png",
+      desc: { ...desc, characterAction: "(开篇)苏澄: 你好" },
+    });
+    expect(built.prompt).not.toContain("Action:");
+    expect(built.prompt).not.toMatch(/开篇|苏澄/);
+  });
+});
+
 describe("matchVoice", () => {
   const voices = [
     {
