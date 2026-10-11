@@ -72,3 +72,12 @@ studio 图集没有多参考工作流，所以本地视频的 `reference` 路线
 同族内多个 profile 支持同一模式时，目录顺序由注册表数组顺序决定（`sortCatalog` 稳定排序），
 所以视频族按 t2v → i2v → fl2v → lipsync 声明：fl2v 也声明了 `first`（只有首帧时退化成 i2v），
 排在 i2v 前会把「一张首帧图」的草稿钉到首尾帧工作流。
+
+## 网关 `/queue` 与 `/history` 的反查证据（2026-10-11 实测）
+
+提交一次 512×512、steps=4 的 `studio_image_t2i_qwenimage21.json`（`client_id` 为自定义值），每 300ms 轮询 `/queue` 与 `/history/{prompt_id}`，共 79 个采样点，无请求错误。
+
+- `/queue` 的 `queue_running[0]` 是 5 元组：`[0]` 序号、`[1]` prompt_id、`[2]` 工作流图、`[3]` extra_data（含 `client_id` 与毫秒级 `create_time`）、`[4]` 输出节点数组；提交返回后 387ms 即可见，运行期间 8 个采样点都能用 `[3].client_id` 反查。`queue_pending` 项的结构**未实测**（本次无排队）。
+- `/history/{prompt_id}` 在 3900ms 首次非空；`prompt[3]` 只有 `client_id` 与 `create_time`（无其他自定义键）；`/history?max_items=20` 能仅凭 `client_id` 唯一命中一项。不存在的 id 返回 200 与 `{}`，判定看 body 不看状态码。
+- 79 个采样点里没有一次「既不在 queue 也不在 history」；采样间隔约 360ms，短于此的空窗无法排除，所以对账的 absent 判定仍要求连续两次且间隔一个恢复周期。
+- 局限：只有 1 个任务、无并发、有缓存命中，没触发错误路径。`comfyClient.ts` 的 `findClientInQueue`（读 `item[3].client_id`）与 `findClientInHistory`（读 `prompt[3].client_id`）与实测位置一致。

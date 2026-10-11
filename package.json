@@ -1,6 +1,6 @@
 {
   "name": "markartland",
-  "version": "0.2.110",
+  "version": "0.2.111",
   "private": true,
   "description": "MarkArtLand — local, cache-first AI comic-drama creation agent workspace",
   "packageManager": "pnpm@10.34.5",
