@@ -108,3 +108,75 @@ describe("composeShotEnglishDescription", () => {
     await expect(composeShotEnglishDescription(fact, llm)).resolves.toBeUndefined();
   });
 });
+
+describe("名册接地（D-216 / D-217）", () => {
+  const twoWomen = {
+    ...fact,
+    cast: [{ gender: "female" as const }, { gender: "female" as const }],
+  };
+  const grounded = "The first woman and the second woman hold a natural pose in the scene.";
+
+  it("B-216-no-characters：用户消息带人数约束行，0 人写 No people in frame.", () => {
+    expect(buildShotEnglishUserMessage(twoWomen)).toContain(
+      "exactly 2 (the first woman, the second woman)",
+    );
+    expect(buildShotEnglishUserMessage({ ...fact, cast: [] })).toContain("No people in frame.");
+    expect(buildShotEnglishUserMessage(fact)).not.toContain("People in frame");
+  });
+
+  it("B-217-extra-man：名册 2 女、模型写 a man，带原因重试", async () => {
+    const llm = vi
+      .fn()
+      .mockResolvedValueOnce("The woman hands a phone to a man in the taxi.")
+      .mockResolvedValueOnce("The first woman hands a phone to the second woman in the taxi.");
+    await expect(composeShotEnglishDescription(twoWomen, llm)).resolves.toBe(
+      "The first woman hands a phone to the second woman in the taxi.",
+    );
+    expect(llm).toHaveBeenCalledTimes(2);
+    expect(llm.mock.calls[1]?.[0].user).toMatch(/rejected.*too many men/);
+  });
+
+  it("重试仍多出人物：退回接地句子，无中文、无多余人物", async () => {
+    const llm = vi.fn().mockResolvedValue("A woman and a man sit in the taxi.");
+    const out = await composeShotEnglishDescription(twoWomen, llm);
+    expect(out).toBe(grounded);
+    expect(out).not.toMatch(/[一-鿿]/);
+    expect(llm).toHaveBeenCalledTimes(2);
+  });
+
+  it("模型调用抛错或返回空时也退回接地句子", async () => {
+    await expect(
+      composeShotEnglishDescription(twoWomen, vi.fn().mockRejectedValue(new Error("x"))),
+    ).resolves.toBe(grounded);
+    await expect(
+      composeShotEnglishDescription(twoWomen, vi.fn().mockResolvedValue("")),
+    ).resolves.toBe(grounded);
+  });
+
+  it("名册 0 人：写了人物被拒，最终 The scene holds still.", async () => {
+    const llm = vi.fn().mockResolvedValue("A man walks through the rain.");
+    await expect(composeShotEnglishDescription({ ...fact, cast: [] }, llm)).resolves.toBe(
+      "The scene holds still.",
+    );
+  });
+
+  it("性别 unknown 只约束人数：1 个 unknown 可以写 a man，不能写两个人", async () => {
+    const one = { ...fact, cast: [{ gender: "unknown" as const }] };
+    const ok = vi.fn().mockResolvedValue("A man looks out of the taxi window.");
+    await expect(composeShotEnglishDescription(one, ok)).resolves.toBe(
+      "A man looks out of the taxi window.",
+    );
+    const two = vi.fn().mockResolvedValue("A man and a woman look out of the window.");
+    await expect(composeShotEnglishDescription(one, two)).resolves.toBe(
+      "The person holds a natural pose in the scene.",
+    );
+  });
+
+  it("合格输出一次通过", async () => {
+    const llm = vi.fn().mockResolvedValue("The first woman and the second woman sit quietly.");
+    await expect(composeShotEnglishDescription(twoWomen, llm)).resolves.toBe(
+      "The first woman and the second woman sit quietly.",
+    );
+    expect(llm).toHaveBeenCalledTimes(1);
+  });
+});

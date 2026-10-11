@@ -127,6 +127,9 @@ vi.mock("./storage", async () => {
 });
 
 // 故意写在 mock 声明之后：worker 依赖上面替换掉的出站、provider 与存储入口。
+import { AsyncJobPendingError } from "@markartland/providers";
+import { runComfyJob } from "./comfyClient";
+import { ComfySubmissionError } from "./comfySubmissionError";
 import { runVideoGeneration } from "./workers";
 
 // 用仓库自己的 drizzle 迁移目录建内存库，保证测试读的是真实表结构。
@@ -891,5 +894,106 @@ describe("H3 基础档轨提示词的派发防线（2026-10-07）", () => {
       expect(db.select().from(videoCandidates).all()).toHaveLength(0);
       expect(db.select().from(videoTracks).get()?.state).not.toBe("failed");
     }
+  });
+});
+
+describe("ComfyUI 提交失败分类落库（D-210 / D-211）", () => {
+  const comfyModel = encodeModelRef("comfyui", "comfyui-minimax-h3-configa-ref2va:wf_1");
+
+  function seedComfy() {
+    const db = makeDb("comfyui");
+    db.insert(comfyApiFiles)
+      .values({ id: "wf_1", name: "H3", kind: "video", json: "{}", createdAt: 1 })
+      .run();
+    addContinuityTrack(db, { model: comfyModel });
+    return db;
+  }
+
+  /** 让 mock 的 runComfyJob 先走完上传阶段（调用 onBeforeQueue 模拟 `/prompt` 即将发出）再抛错。 */
+  function failAfterQueueing(error: Error, options: { reachQueue: boolean }) {
+    vi.mocked(runComfyJob).mockImplementationOnce(async (...args: unknown[]) => {
+      const comfyOptions = args[5] as { clientId?: string; onBeforeQueue?: () => void } | undefined;
+      capture.comfy.push({ clientId: comfyOptions?.clientId });
+      if (options.reachQueue) comfyOptions?.onBeforeQueue?.();
+      throw error;
+    });
+  }
+
+  it("client_id 就是候选 id，且检查点由 onBeforeQueue 才写入", async () => {
+    const db = seedComfy();
+    let stateAtQueue: string | undefined;
+    vi.mocked(runComfyJob).mockImplementationOnce(async (...args: unknown[]) => {
+      const comfyOptions = args[5] as { clientId?: string; onBeforeQueue?: () => void };
+      // 进入传输层、尚未到 /prompt：候选还不是「提交结果未知」。
+      stateAtQueue = db.select().from(videoCandidates).get()?.state;
+      expect(comfyOptions.clientId).toBe(db.select().from(videoCandidates).get()?.id);
+      comfyOptions.onBeforeQueue?.();
+      expect(db.select().from(videoCandidates).get()?.state).toBe("submission_unknown");
+      (args[4] as (id: string) => void)("comfy-job-1");
+      return "https://result.test/comfy.mp4";
+    });
+    await runVideoGeneration(db, task(comfyModel));
+    expect(stateAtQueue).toBe("generating");
+    expect(db.select().from(videoCandidates).get()?.state).toBe("succeeded");
+  });
+
+  it("not_accepted（上传阶段失败，检查点未写）→ 候选 failed，错误带诊断码，不进受理未知", async () => {
+    const db = seedComfy();
+    failAfterQueueing(
+      new ComfySubmissionError(
+        "not_accepted",
+        "upload",
+        new Error("ComfyUI image upload failed (500)"),
+      ),
+      { reachQueue: false },
+    );
+    const error = await runVideoGeneration(db, task(comfyModel)).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ComfySubmissionError);
+    expect((error as Error).message).toMatch(/^\[comfy_submission_not_delivered\]/);
+    const candidate = db.select().from(videoCandidates).get()!;
+    expect(candidate).toMatchObject({ state: "failed", remoteState: "failed" });
+    expect(candidate.errorReason).toContain("[comfy_submission_not_delivered]");
+    expect(db.select().from(videoTracks).get()?.state).toBe("failed");
+  });
+
+  it("not_accepted 在检查点之后（/prompt 连接未建立）也直接 failed，不 blocked", async () => {
+    const db = seedComfy();
+    failAfterQueueing(
+      new ComfySubmissionError("not_accepted", "connect", new Error("connection refused")),
+      { reachQueue: true },
+    );
+    await expect(runVideoGeneration(db, task(comfyModel))).rejects.toBeInstanceOf(
+      ComfySubmissionError,
+    );
+    expect(db.select().from(videoCandidates).get()).toMatchObject({ state: "failed" });
+  });
+
+  it("rejected（网关明确拒绝）→ failed，不进受理未知", async () => {
+    const db = seedComfy();
+    failAfterQueueing(
+      new ComfySubmissionError("rejected", "prompt_sent", new Error("ComfyUI rejected (400)")),
+      { reachQueue: true },
+    );
+    await expect(runVideoGeneration(db, task(comfyModel))).rejects.toBeInstanceOf(
+      ComfySubmissionError,
+    );
+    expect(db.select().from(videoCandidates).get()).toMatchObject({ state: "failed" });
+  });
+
+  it("maybe_accepted → 候选保持 submission_unknown 等对账，错误带诊断码并交给任务中心等待", async () => {
+    const db = seedComfy();
+    failAfterQueueing(
+      new ComfySubmissionError("maybe_accepted", "prompt_sent", new Error("socket hang up")),
+      { reachQueue: true },
+    );
+    const error = await runVideoGeneration(db, task(comfyModel)).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AsyncJobPendingError);
+    const candidate = db.select().from(videoCandidates).get()!;
+    expect(candidate).toMatchObject({
+      state: "submission_unknown",
+      remoteState: "unknown",
+      remoteJobId: null,
+    });
+    expect(candidate.errorReason).toContain("[comfy_submission_unconfirmed]");
   });
 });

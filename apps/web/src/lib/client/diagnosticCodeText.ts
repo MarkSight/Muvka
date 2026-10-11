@@ -103,6 +103,13 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   prompt_changed: { key: "diagnosticCode_prompt_changed" },
   // 旧数据写成 `out_of_range:target duration is outside the selected profile`，后缀是英文说明，不进白话。
   out_of_range: { key: "diagnosticCode_out_of_range" },
+  // ComfyUI 提交失败（D-210/D-211）：服务端消息以 `[码] 原文` 开头，原文含的「无法连接到生成服务」
+  // 不得抢走这些码的白话（见 `diagnosticReasonText` 的优先级）。
+  comfy_submission_not_delivered: { key: "diagnosticCode_comfy_submission_not_delivered" },
+  comfy_submission_reconciling: { key: "diagnosticCode_comfy_submission_reconciling" },
+  comfy_submission_unconfirmed: { key: "diagnosticCode_comfy_submission_unconfirmed" },
+  // 入库前去除原声失败（D-215）：服务端写 `video_audio_strip_failed: 细节`，细节不进白话。
+  video_audio_strip_failed: { key: "diagnosticCode_video_audio_strip_failed" },
   // 同一个码承载四种成因：上下文超长、连接不上、模型名不在连接上、重试耗尽；靠细节文本区分，其余用通用句。
   provider_error: {
     key: "diagnosticCode_provider_error",
@@ -312,9 +319,10 @@ export function findDiagnosticCode(text: string): string | null {
  * 供失败原因本来就是自由文本的位置使用（任务摘要、行内失败提示、反馈提示），不替未知原因编造文案。
  */
 export function diagnosticReasonText(reason: string, t: Dict, params?: DiagnosticParams): string {
-  const fromText = textEntryText(reason, t);
-  if (fromText) return fromText;
   const code = findDiagnosticCode(reason);
+  // 带 comfy_submission_* 码的消息原文里可能还含旧文本规则能匹配的句子；码更精确，先按码翻译。
+  const fromText = code?.startsWith("comfy_submission_") ? null : textEntryText(reason, t);
+  if (fromText) return fromText;
   // 调用方可能只传了原因的首句；成因分叉要看全文，所以优先用调用方给的 detail。
   const known = code
     ? knownDiagnosticCodeText(code, t, { ...params, detail: params?.detail ?? reason })

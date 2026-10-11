@@ -31,6 +31,7 @@ import {
 } from "@markartland/providers";
 import { type GenerationIntent, calculateVideoDimensions } from "@markartland/shared";
 import { MAX_REFERENCE_MEDIA_BYTES } from "@markartland/shared";
+import { ComfySubmissionError } from "./comfySubmissionError";
 import { resolveTrustedLocalFile } from "./localRefPolicy";
 import { fetchWithOutboundPolicy } from "./outboundPolicy";
 import { readResponseBytes } from "./resourceBudget";
@@ -93,11 +94,43 @@ function throwIfAborted(signal?: AbortSignal): void {
 }
 
 /**
+ * 连接「尚未建立」的底层错误码：请求体一个字节都没发出去，网关不可能收到任务。
+ * `ECONNRESET`、`socket hang up`、`other side closed`、自家超时 `AbortError` 与 5xx 都不在其中——
+ * 它们发生时请求可能已经送达，不能当作「未受理」。
+ */
+const CONNECT_NOT_ESTABLISHED_CODES: ReadonlySet<string> = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+/** 底层错误是否证明连接根本没建立；只认错误码，不认错误文案。 */
+function isConnectNotEstablished(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const direct = (err as { code?: unknown }).code;
+  if (typeof direct === "string" && CONNECT_NOT_ESTABLISHED_CODES.has(direct)) return true;
+  const cause = (err as { cause?: { code?: unknown; errors?: unknown } }).cause;
+  if (typeof cause?.code === "string" && CONNECT_NOT_ESTABLISHED_CODES.has(cause.code)) return true;
+  // 双栈地址族竞速时 undici 会给出 AggregateError：全部子错误都是连接未建立才算。
+  if (Array.isArray(cause?.errors) && cause.errors.length > 0) {
+    return cause.errors.every((inner) => {
+      const code = (inner as { code?: unknown } | null)?.code;
+      return typeof code === "string" && CONNECT_NOT_ESTABLISHED_CODES.has(code);
+    });
+  }
+  return false;
+}
+
+/**
  * 连不上 ComfyUI 时的连接级错误。自带一句可操作的中文说明，直接作为任务失败原因展示
  * ——不会把 undici 那句难懂的 "fetch failed" 抛给用户。`cause` 留着原始错误供日志排查。
  */
 export class ComfyConnectionError extends Error {
   readonly code = "comfy_connection_error";
+  /** 底层错误码证明连接未建立（请求没发出去）；其余连接级失败都是「送达未确认」。 */
+  readonly connectNotEstablished: boolean;
 
   /** 固定中文文案里带上 baseUrl，方便用户判断是哪个 ComfyUI；`cause` 保留原始错误。 */
   constructor(baseUrl: string, cause: unknown) {
@@ -106,7 +139,20 @@ export class ComfyConnectionError extends Error {
     );
     this.name = "ComfyConnectionError";
     (this as { cause?: unknown }).cause = cause;
+    this.connectNotEstablished = isConnectNotEstablished(cause);
   }
+}
+
+export {
+  ComfySubmissionError,
+  comfySubmissionClass,
+  type ComfySubmissionClass,
+  type ComfySubmissionStage,
+} from "./comfySubmissionError";
+
+/** 协作取消不是失败，绝不打分类标记。 */
+function isCancellation(err: unknown): boolean {
+  return err instanceof Error && err.message === "cancelled";
 }
 
 /** undici 把连接级失败统一报成 TypeError("fetch failed")，真正的原因在 `.cause.code`。
@@ -137,6 +183,7 @@ async function comfyFetch(
   url: string,
   init: RequestInit,
   signal?: AbortSignal,
+  retryScope: "any_transient" | "connect_only" = "any_transient",
 ): Promise<Response> {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= MAX_CONNECT_RETRIES; attempt++) {
@@ -158,8 +205,12 @@ async function comfyFetch(
       lastErr = err;
       // 自家超时触发（AbortError 但任务 signal 未中止）或瞬时 socket 错误——小退避后重试，
       // 否则抛出可读错误。
+      // `connect_only`（`/prompt` 提交）：只有「连接没建立」才重试。其余失败可能已把任务送到
+      // 网关，再发一次会在 ComfyUI 里悄悄排两份重复任务。
       const retryable =
-        isTransientConnectionError(err) || (err instanceof Error && err.name === "AbortError");
+        retryScope === "connect_only"
+          ? isConnectNotEstablished(err)
+          : isTransientConnectionError(err) || (err instanceof Error && err.name === "AbortError");
       if (retryable && attempt < MAX_CONNECT_RETRIES) {
         await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
         continue;
@@ -247,24 +298,33 @@ async function uploadImage(
   const form = new FormData();
   form.append("image", new Blob([bytes]), name);
   form.append("overwrite", "true");
-  // 任务的取消 signal 刻意不接到 multipart 上传上（中途 abort 会把请求体弄坏——回归 1c1ec45
-  // 记录过）；任务取消由上下两处 throwIfAborted 检查点负责。这里只通过 comfyFetch 传
-  // 纯超时信号，保证上传卡死也不会把 worker 堵在 `/prompt` 之前。
-  const res = await comfyFetch(
-    baseUrl,
-    `${trimBase(baseUrl)}/upload/image`,
-    { method: "POST", body: form },
-    undefined,
-  );
-  throwIfAborted(signal);
-  if (!res.ok) throw new Error(`ComfyUI image upload failed (${res.status})`);
-  const data = (await res.json()) as { name?: string; subfolder?: string };
-  throwIfAborted(signal);
-  if (!data.name) throw new Error("ComfyUI upload returned no name");
-  return data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
+  // 上传阶段 `/prompt` 还没发出：ComfyUI 侧的任何失败都打 `not_accepted` 标记（取消除外）。
+  try {
+    // 任务的取消 signal 刻意不接到 multipart 上传上（中途 abort 会把请求体弄坏——回归 1c1ec45
+    // 记录过）；任务取消由上下两处 throwIfAborted 检查点负责。这里只通过 comfyFetch 传
+    // 纯超时信号，保证上传卡死也不会把 worker 堵在 `/prompt` 之前。
+    const res = await comfyFetch(
+      baseUrl,
+      `${trimBase(baseUrl)}/upload/image`,
+      { method: "POST", body: form },
+      undefined,
+    );
+    throwIfAborted(signal);
+    if (!res.ok) throw new Error(`ComfyUI image upload failed (${res.status})`);
+    const data = (await res.json()) as { name?: string; subfolder?: string };
+    throwIfAborted(signal);
+    if (!data.name) throw new Error("ComfyUI upload returned no name");
+    return data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
+  } catch (err) {
+    if (isCancellation(err) || !(err instanceof Error)) throw err;
+    throw new ComfySubmissionError("not_accepted", "upload", err);
+  }
 }
 
-/** 把一份 workflow 图提交到 `/prompt`，返回 `prompt_id`；节点报错和缺 id 都按失败抛出。 */
+/**
+ * 把一份 workflow 图提交到 `/prompt`，返回 `prompt_id`；失败一律抛 {@link ComfySubmissionError}
+ * 并带分类（取消除外）。不做「送达未确认」类重试：只有连接没建立时才由 `comfyFetch` 重试。
+ */
 async function queuePrompt(
   baseUrl: string,
   graph: ComfyGraph,
@@ -272,25 +332,60 @@ async function queuePrompt(
   signal?: AbortSignal,
 ): Promise<string> {
   throwIfAborted(signal);
-  const res = await comfyFetch(
-    baseUrl,
-    `${trimBase(baseUrl)}/prompt`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: graph, client_id: clientId }),
-    },
-    signal,
-  );
-  if (!res.ok)
-    throw new Error(`ComfyUI rejected the workflow (${res.status}): ${await res.text()}`);
-  const data = (await res.json()) as { prompt_id?: string; node_errors?: Record<string, unknown> };
-  if (data.node_errors && Object.keys(data.node_errors).length > 0) {
-    throw new Error(
-      `ComfyUI reported node errors: ${JSON.stringify(data.node_errors).slice(0, 300)}`,
+  let res: Response;
+  try {
+    res = await comfyFetch(
+      baseUrl,
+      `${trimBase(baseUrl)}/prompt`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: graph, client_id: clientId }),
+      },
+      signal,
+      "connect_only",
+    );
+  } catch (err) {
+    if (!(err instanceof ComfyConnectionError)) throw err;
+    throw err.connectNotEstablished
+      ? new ComfySubmissionError("not_accepted", "connect", err)
+      : new ComfySubmissionError("maybe_accepted", "prompt_sent", err);
+  }
+  if (!res.ok) {
+    const rejection = new Error(
+      `ComfyUI rejected the workflow (${res.status}): ${await res.text().catch(() => "")}`,
+    );
+    // 5xx 不证明网关没排上队；4xx 是网关明确拒绝。
+    throw new ComfySubmissionError(
+      res.status >= 500 ? "maybe_accepted" : "rejected",
+      "prompt_sent",
+      rejection,
     );
   }
-  if (!data.prompt_id) throw new Error("ComfyUI did not return a prompt id");
+  let data: { prompt_id?: string; node_errors?: Record<string, unknown> };
+  try {
+    data = (await res.json()) as typeof data;
+  } catch (err) {
+    throw new ComfySubmissionError(
+      "maybe_accepted",
+      "prompt_sent",
+      new Error("ComfyUI returned an unreadable response to the submission", { cause: err }),
+    );
+  }
+  if (data.node_errors && Object.keys(data.node_errors).length > 0) {
+    throw new ComfySubmissionError(
+      "rejected",
+      "prompt_sent",
+      new Error(`ComfyUI reported node errors: ${JSON.stringify(data.node_errors).slice(0, 300)}`),
+    );
+  }
+  if (!data.prompt_id) {
+    throw new ComfySubmissionError(
+      "maybe_accepted",
+      "prompt_sent",
+      new Error("ComfyUI did not return a prompt id"),
+    );
+  }
   return data.prompt_id;
 }
 
@@ -386,10 +481,25 @@ export async function runComfyJob(
   intent: GenerationIntent,
   signal?: AbortSignal,
   onSubmitted?: (promptId: string) => void,
+  options?: ComfyJobOptions,
 ): Promise<string> {
   return runWithLocalEndpointLease("comfyui", () =>
-    runComfyJobInternal(baseUrl, workflowJson, intent, signal, onSubmitted),
+    runComfyJobInternal(baseUrl, workflowJson, intent, signal, onSubmitted, options),
   );
+}
+
+/** {@link runComfyJob} 的可选项。 */
+export interface ComfyJobOptions {
+  /**
+   * 提交身份（D-211）：写进 `/prompt` 的 `client_id`，之后可凭它向网关对账。视频派发传候选 id；
+   * 不传则每次随机生成（图片等无需对账的调用）。
+   */
+  clientId?: string;
+  /**
+   * 全部参考图上传完成、`/prompt` 发出前一刻回调（D-210）。调用方在这里才把候选标成
+   * 「提交结果未知」：此前的失败都是 `not_accepted`。回调抛错会中止提交。
+   */
+  onBeforeQueue?: () => void;
 }
 
 /**
@@ -426,6 +536,7 @@ async function runComfyJobInternal(
   intent: GenerationIntent,
   signal?: AbortSignal,
   onSubmitted?: (promptId: string) => void,
+  options: ComfyJobOptions = {},
 ): Promise<string> {
   if (!baseUrl) throw new Error("ComfyUI base URL is not configured");
   let graph: ComfyGraph;
@@ -566,7 +677,9 @@ async function runComfyJobInternal(
     frameRatePolicy: intent.frameRatePolicy ?? undefined,
   });
 
-  const clientId = crypto.randomUUID();
+  const clientId = options.clientId ?? crypto.randomUUID();
+  throwIfAborted(signal);
+  options.onBeforeQueue?.();
   const promptId = await queuePrompt(baseUrl, submitGraph, clientId, signal);
   onSubmitted?.(promptId);
   try {
@@ -633,4 +746,154 @@ async function pollComfyJobResultInternal(
   const ref = extractComfyOutput(history, promptId, mapping.outputNodeId);
   if (!ref) return { state: "running" };
   return { state: "succeeded", resultUrl: comfyViewUrl(baseUrl, ref) };
+}
+
+/** 对账结论（D-211）：`found` 带网关里的 prompt_id；`absent` 两端都可达且都没有；其余一律 `unknown`。 */
+export type ComfyReconcileResult =
+  | { state: "found"; promptId: string }
+  | { state: "absent" }
+  | { state: "unknown"; reason: string };
+
+/** {@link reconcileComfySubmission} 的可注入依赖；测试用来替换 fetch 与历史窗口大小。 */
+export interface ComfyReconcileDeps {
+  fetchImpl?: typeof fetch;
+  /** `GET /history?max_items=…` 的窗口大小，缺省 100。 */
+  historyMaxItems?: number;
+  /** 提交时刻（epoch ms）。历史窗口已满时靠它判断窗口是否覆盖了提交之后的全部记录。 */
+  sinceMs?: number;
+  signal?: AbortSignal;
+}
+
+const RECONCILE_HISTORY_MAX_ITEMS = 100;
+
+type ReconcileSide =
+  | { kind: "hit"; promptId: string }
+  | { kind: "clear" }
+  | { kind: "unknown"; reason: string };
+
+/** 取 `[number, prompt_id, prompt, extra_data, outputs]` 形态里的 extra_data；形状不对返回 null。 */
+function extraDataOf(tuple: unknown, index: number): Record<string, unknown> | null {
+  if (!Array.isArray(tuple) || tuple.length <= index) return null;
+  const extra = tuple[index];
+  return extra && typeof extra === "object" && !Array.isArray(extra)
+    ? (extra as Record<string, unknown>)
+    : null;
+}
+
+/** 在 `/queue` 响应里按 client_id 找；形状不认识（含项里缺 client_id）一律 unknown。 */
+function scanQueue(body: unknown, clientId: string): ReconcileSide {
+  const record = body && typeof body === "object" ? (body as Record<string, unknown>) : null;
+  const running = record?.queue_running;
+  const pending = record?.queue_pending;
+  if (!Array.isArray(running) || !Array.isArray(pending)) {
+    return { kind: "unknown", reason: "queue_shape_unrecognized" };
+  }
+  let unrecognized = false;
+  for (const item of [...running, ...pending]) {
+    const extra = extraDataOf(item, 3);
+    const itemClientId = extra?.client_id;
+    if (typeof itemClientId !== "string") {
+      // 本客户端提交时一定带 client_id；缺了说明网关没把它透传到队列项，此时无法排除「它就在队列里」。
+      unrecognized = true;
+      continue;
+    }
+    const promptId = (item as unknown[])[1];
+    if (itemClientId === clientId && typeof promptId === "string") {
+      return { kind: "hit", promptId };
+    }
+  }
+  return unrecognized ? { kind: "unknown", reason: "queue_item_unrecognized" } : { kind: "clear" };
+}
+
+/** 在 `/history?max_items=…` 响应里按 `prompt[3].client_id` 找；窗口满且覆盖不到提交时刻按 unknown。 */
+function scanHistory(
+  body: unknown,
+  clientId: string,
+  maxItems: number,
+  sinceMs: number | undefined,
+): ReconcileSide {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { kind: "unknown", reason: "history_shape_unrecognized" };
+  }
+  const entries = Object.entries(body as Record<string, unknown>);
+  let unrecognized = false;
+  let oldestCreate: number | undefined;
+  for (const [promptId, entry] of entries) {
+    const prompt =
+      entry && typeof entry === "object" ? (entry as { prompt?: unknown }).prompt : null;
+    const extra = extraDataOf(prompt, 3);
+    if (!extra || typeof extra.client_id !== "string") {
+      unrecognized = true;
+      continue;
+    }
+    if (extra.client_id === clientId) return { kind: "hit", promptId };
+    if (typeof extra.create_time === "number") {
+      oldestCreate =
+        oldestCreate === undefined ? extra.create_time : Math.min(oldestCreate, extra.create_time);
+    }
+  }
+  if (unrecognized) return { kind: "unknown", reason: "history_entry_unrecognized" };
+  if (entries.length >= maxItems) {
+    // 历史是有界窗口：窗口已满时，目标可能已被更新的记录挤出。只有最旧条目早于提交时刻，
+    // 才说明窗口覆盖了提交之后的全部记录。create_time 的单位（毫秒）未核实。
+    const covered = sinceMs !== undefined && oldestCreate !== undefined && oldestCreate <= sinceMs;
+    if (!covered) return { kind: "unknown", reason: "history_window_full" };
+  }
+  return { kind: "clear" };
+}
+
+/** 一次只读 GET：非 2xx、网络错误、非 JSON 都返回 unknown 原因，不抛错。 */
+async function reconcileGet(
+  url: string,
+  deps: ComfyReconcileDeps,
+): Promise<{ ok: true; body: unknown } | { ok: false; reason: string }> {
+  try {
+    const res = await fetchWithOutboundPolicy(url, {
+      purpose: "provider",
+      signal: deps.signal,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      fetchImpl: deps.fetchImpl,
+    });
+    if (!res.ok) return { ok: false, reason: `http_${res.status}` };
+    return { ok: true, body: await res.json() };
+  } catch {
+    return { ok: false, reason: "unreachable_or_unreadable" };
+  }
+}
+
+/**
+ * 向网关核对一次提交是否被收下（D-211）：查 `GET /queue` 与 `GET /history?max_items=…`，按
+ * `client_id`（视频派发传候选 id）匹配。只发 GET，不提交任何生成。
+ *
+ * 返回 `found`（任一端命中）/ `absent`（两端都可达、响应形状都认识、且都没有）/ `unknown`
+ * （任一端不可达或形状不认识）。`/history/{id}` 对不存在的 id 返回 200 与 `{}`，所以这里按 body 判定，
+ * 不看状态码。非空 `/queue` 的真实形状与网关是否透传 client_id 未在目标网关上实测，
+ * 形状不认识就是 unknown，绝不假装能对账。
+ */
+export async function reconcileComfySubmission(
+  baseUrl: string,
+  clientId: string,
+  deps: ComfyReconcileDeps = {},
+): Promise<ComfyReconcileResult> {
+  const base = trimBase(baseUrl);
+  const maxItems = deps.historyMaxItems ?? RECONCILE_HISTORY_MAX_ITEMS;
+  const [queue, history] = await Promise.all([
+    reconcileGet(`${base}/queue`, deps),
+    reconcileGet(`${base}/history?max_items=${maxItems}`, deps),
+  ]);
+  const queueSide: ReconcileSide = queue.ok
+    ? scanQueue(queue.body, clientId)
+    : { kind: "unknown", reason: `queue_${queue.reason}` };
+  const historySide: ReconcileSide = history.ok
+    ? scanHistory(history.body, clientId, maxItems, deps.sinceMs)
+    : { kind: "unknown", reason: `history_${history.reason}` };
+  // 命中优先：一端不可达不影响另一端已经看到它。
+  for (const side of [queueSide, historySide]) {
+    if (side.kind === "hit") return { state: "found", promptId: side.promptId };
+  }
+  if (queueSide.kind === "clear" && historySide.kind === "clear") return { state: "absent" };
+  const reason = [queueSide, historySide]
+    .flatMap((side) => (side.kind === "unknown" ? [side.reason] : []))
+    .join(",");
+  return { state: "unknown", reason };
 }

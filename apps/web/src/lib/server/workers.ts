@@ -166,6 +166,7 @@ import {
   runComfyJob,
 } from "./comfyClient";
 import { ensureBuiltinStudioWorkflows } from "./comfyStudioWorkflowSeed";
+import { comfySubmissionClass } from "./comfySubmissionError";
 import { withCreditCharge } from "./commerce";
 import {
   type CompiledContinuityMaterials,
@@ -322,6 +323,7 @@ import {
 import { findVisibleProviderDefinition, visibleProviderDefinitions } from "./providerDefinitions";
 import { shouldReleaseSchedulingSlotAfterProviderSubmission } from "./schedulerPolicy";
 import { hydrateProviderConfig } from "./secrets";
+import { buildShotCast } from "./shotRoster";
 import { assertSkeletonSourceUnlocked } from "./skeletonSourceLock";
 import { skillSource } from "./skills";
 import { storageRoot, storeBytes, storeRemoteAsset } from "./storage";
@@ -339,6 +341,7 @@ import {
   failVideoCandidate,
   markVideoRemoteAwaitingRecovery,
   markVideoRemoteSubmissionStarted,
+  markVideoRemoteSubmissionUnconfirmed,
   markVideoRemoteSubmitted,
   markVideoRemoteUnknownReceipt,
   recordVideoLipsyncCandidate,
@@ -3932,8 +3935,14 @@ interface CompiledVideoDispatch {
   compiled: CompiledRequest;
   profile: CapabilityProfile;
   materialLocations: Readonly<Record<string, string>>;
-  /** 仅旧视频检查点使用：完成载荷准备后、非幂等提交前持久化未知受理状态。 */
+  /**
+   * 仅旧视频检查点使用：完成载荷准备后、非幂等提交前持久化未知受理状态。
+   * ComfyUI 路径改由传输层在参考图上传完成、`/prompt` 发出前一刻调用（D-210），
+   * 此前的失败仍是 `generating`，按「未送达」处理。
+   */
   onSubmitting?: () => void;
+  /** ComfyUI 的提交身份（D-211）：视频派发传候选 id，恢复循环凭它向网关对账。 */
+  clientId?: string;
 }
 
 /** 把首帧/尾帧/参考图统一换成内联 data URL；没有这些素材的作业原样返回。 */
@@ -4030,13 +4039,16 @@ export async function dispatchJob(
       resolved.workflowFileId,
       kind === "image" ? comfyProvidedReferenceImages(providerIntent) : undefined,
     );
-    compiledVideo?.onSubmitting?.();
+    // 未知受理检查点推迟到 `/prompt` 发出前一刻（D-210）；client_id 用候选 id，供对账（D-211）。
     remoteUrl = await runComfyJob(
       providerBaseUrl(resolved.def, resolved.config, resolvedModel(resolved)),
       workflow.json,
       providerIntent,
       signal,
       onProviderSubmitted,
+      compiledVideo
+        ? { clientId: compiledVideo.clientId, onBeforeQueue: compiledVideo.onSubmitting }
+        : undefined,
     );
   } else if (resolved.def.transport === "openai_image") {
     remoteUrl = await runOpenAiImageJob(
@@ -5382,6 +5394,7 @@ export async function runVideoGeneration(
               compiled,
               profile,
               materialLocations: continuity.value.locations,
+              clientId: currentCandidateId,
               onSubmitting: () =>
                 markVideoRemoteSubmissionStarted(db, {
                   candidateId: currentCandidateId,
@@ -5562,9 +5575,14 @@ export async function runVideoGeneration(
       !resultIngested &&
       currentCandidate?.remoteJobId &&
       !(err instanceof AsyncJobGenerationFailedError);
+    // ComfyUI 提交分类（D-210）：`/prompt` 尚未发出（not_accepted）或网关明确拒绝（rejected）
+    // 都不是「受理未知」，即使检查点已写，也直接落失败；只有 maybe_accepted 才留给对账。
+    const comfyClass = comfySubmissionClass(err);
     const submissionUnknown =
       candidateId &&
       currentCandidate?.remoteState === "unknown" &&
+      comfyClass !== "not_accepted" &&
+      comfyClass !== "rejected" &&
       !isAsyncJobSubmissionRejected(err);
     if (candidateId && acceptedPending) {
       markVideoRemoteAwaitingRecovery(db, {
@@ -5572,6 +5590,9 @@ export async function runVideoGeneration(
         state: "remote_pending",
         reason,
       });
+    } else if (candidateId && submissionUnknown && comfyClass === "maybe_accepted") {
+      // 保持 submission_unknown，由恢复循环按候选 id 向网关对账（D-211）。
+      markVideoRemoteSubmissionUnconfirmed(db, { candidateId, reason });
     } else if (candidateId && submissionUnknown) {
       markVideoRemoteUnknownReceipt(db, { candidateId, reason });
     } else if (candidateId) {
@@ -6843,7 +6864,9 @@ async function englishVisibleDescriptionForShot(
     return [{ name: item.name, type: item.type, ...(description ? { description } : {}) }];
   });
   const llm = buildRecordingLlmClient(db, projectId, "task:video_prompt:english_shot");
-  return composeShotEnglishDescription({ desc, subjects }, async ({ system, user }) => {
+  // 名册进入改写约束（D-216）：输出多出人物时退回接地句子，而不是放行 `a man`。
+  const cast = buildShotCast(db, projectId, subjects);
+  return composeShotEnglishDescription({ desc, subjects, cast }, async ({ system, user }) => {
     const response = await llm.call({
       system,
       messages: [{ role: "user", content: user }],

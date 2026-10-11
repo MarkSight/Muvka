@@ -19,11 +19,22 @@ import {
   safeEnglishVisible,
   visibleActionBeats,
 } from "@markartland/shared";
+import {
+  type RosterMember,
+  groundedRosterSentence,
+  rosterConstraintLine,
+  rosterViolation,
+} from "./shotRoster";
 
 /** 改写时需要的事实：分镜 `videoDesc` + 本镜出现的资产（名字用于让模型认出谁是谁，但输出里不许出现名字）。 */
 export interface ShotEnglishFact {
   desc: VideoDesc;
   subjects: { name: string; type: string; description?: string }[];
+  /**
+   * 本镜角色名册（人数与性别，D-216）。给出时输出按人物名词计数校验、不合格退回接地句子；
+   * 省略表示调用方不做接地（旧行为）。
+   */
+  cast?: RosterMember[];
 }
 
 /** 注入的 LLM 调用：只收 system 与 user 两段文本，返回模型原文。 */
@@ -37,6 +48,7 @@ export const SHOT_ENGLISH_SYSTEM = [
   "- Refer to people with generic nouns plus visible traits (the woman, the young man, the older man in a grey suit). Never write character names or place names; turn place names into plain descriptions.",
   "- No dialogue, no quotation marks, no speaking or sound words, no on-screen text, no subtitles, no music.",
   "- No camera movement or shot size words; the camera is added separately.",
+  "- When a 'People in frame' line is given, mention only those people, using exactly those phrases; never add anyone else.",
   "- No parentheses, no lists, no metadata. Present tense. One or two sentences, at most 45 words. English only.",
   "Output only the sentence or sentences, nothing else.",
 ].join("\n");
@@ -58,6 +70,7 @@ export function buildShotEnglishUserMessage(fact: ShotEnglishFact): string {
     return `- ${subject.type}: ${subject.name}${detail ? ` (${detail})` : ""}`;
   });
   return [
+    fact.cast ? rosterConstraintLine(fact.cast) : "",
     subjects.length ? `Subjects:\n${subjects.join("\n")}` : "",
     desc.scene ? `Setting: ${desc.scene}` : "",
     desc.visual ? `Visible description: ${desc.visual}` : "",
@@ -79,15 +92,17 @@ function firstParagraph(text: string): string {
 }
 
 /** 回答不合格的原因，用于重试时告诉模型。 */
-function rejectionReason(answer: string): string {
+function rejectionReason(answer: string, rosterReason?: string): string {
   if (!answer) return "the answer was empty";
+  if (rosterReason) return rosterReason;
   return "it contained non-English characters, quotation marks, brackets, names, speaking verbs or was too long";
 }
 
 /**
  * 让模型把一个分镜行改写成英文可见描述，并校验：英文、无引号 / 括号 / id / 对白动词、不超过 400 字符、
- * 至少 3 个词。第一次不合格带着原因重试一次；仍不合格、模型返回空或调用抛错都返回 `undefined`，
- * 由调用方（渲染器）退回通用英文句。
+ * 至少 3 个词；带名册时还要人物名词计数不超出名册（D-217）。第一次不合格带着原因重试一次。
+ * 无名册：仍不合格、模型返回空或调用抛错都返回 `undefined`，由调用方（渲染器）退回通用英文句。
+ * 有名册：改走按名册拼的固定句子（不含中文、不多出人物），不再回到不知人数的通用句。
  */
 export async function composeShotEnglishDescription(
   fact: ShotEnglishFact,
@@ -95,6 +110,7 @@ export async function composeShotEnglishDescription(
 ): Promise<string | undefined> {
   const user = buildShotEnglishUserMessage(fact);
   let rejection = "";
+  const fallback = fact.cast ? groundedRosterSentence(fact.cast) : undefined;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let raw: string;
     try {
@@ -106,16 +122,19 @@ export async function composeShotEnglishDescription(
             : `${user}\n\nYour previous answer was rejected: ${rejection}. Answer again in plain English only: no names, no quotation marks, no brackets, no speaking verbs.`,
       });
     } catch {
-      return undefined;
+      return fallback;
     }
     const answer = firstParagraph(raw);
     const safe = safeEnglishVisible(answer);
-    if (safe && safe.length <= MAX_ANSWER_CHARS && safe.split(" ").length >= MIN_ANSWER_WORDS) {
-      return safe;
-    }
-    rejection = rejectionReason(answer);
+    const shapeOk =
+      safe !== undefined &&
+      safe.length <= MAX_ANSWER_CHARS &&
+      safe.split(" ").length >= MIN_ANSWER_WORDS;
+    const rosterReason = shapeOk && fact.cast ? rosterViolation(safe, fact.cast) : undefined;
+    if (shapeOk && !rosterReason) return safe;
+    rejection = rejectionReason(answer, rosterReason);
   }
-  return undefined;
+  return fallback;
 }
 
 /**

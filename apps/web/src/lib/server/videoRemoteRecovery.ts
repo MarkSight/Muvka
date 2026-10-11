@@ -47,7 +47,11 @@ import {
   now,
 } from "@markartland/shared";
 import { desc, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
-import { pollComfyJobResult } from "./comfyClient";
+import {
+  type ComfyReconcileResult,
+  pollComfyJobResult,
+  reconcileComfySubmission,
+} from "./comfyClient";
 import { settleRecoveredRequest } from "./commerce";
 import { transitionTrackGeneration } from "./dataObjects/generationStateTransitions";
 import { providerPolicyFetch } from "./outboundPolicy";
@@ -87,6 +91,16 @@ const NATIVE_AUDIO_VIDEO_PROVIDERS = new Set(["minimax", "h3", "seedance", "byte
  * `remoteJobId`），就不再等，转入 blocked 交人工处理。
  */
 const SUBMISSION_UNKNOWN_TIMEOUT_MS = 300_000; // 5 分钟
+/**
+ * 无作业号的 ComfyUI `submission_unknown` 候选开始对账前的最短等待，单位 ms（2 分钟）：
+ * 一次 `/prompt` 在途最多要 3 次 30 s 超时加退避，早于它对账可能撞上还没返回的提交，
+ * 把「在途」误判成 absent。
+ */
+const SUBMISSION_RECONCILE_MIN_AGE_MS = 120_000;
+/** 对账判定的记账标记；errorReason 里的 `absent=N` 是「连续 N 次确认网关里没有」。 */
+const RECONCILING_MARKER = "[comfy_submission_reconciling]";
+/** 连续确认几次 absent 才判「未受理」。 */
+const ABSENT_CONFIRMATIONS = 2;
 
 /**
  * 新建一条 `generating` 候选，作为一次远端生成的可追踪记录。
@@ -377,6 +391,26 @@ export function markVideoRemoteSubmissionStarted(
   });
 }
 
+/**
+ * `/prompt` 已发出但没拿到回执（送达未确认）：候选保持 `submission_unknown`，只记下原因。
+ * 与 {@link markVideoRemoteUnknownReceipt} 的区别是不转 `blocked`——恢复循环会按候选 id
+ * 向网关对账，对账不出结论、超过 `SUBMISSION_UNKNOWN_TIMEOUT_MS` 才转人工。
+ */
+export function markVideoRemoteSubmissionUnconfirmed(
+  db: MarkArtLandDb,
+  input: { candidateId: string; reason: string },
+): void {
+  db.update(videoCandidates)
+    .set({ errorReason: input.reason })
+    .where(
+      and(
+        eq(videoCandidates.id, input.candidateId),
+        eq(videoCandidates.state, "submission_unknown"),
+      ),
+    )
+    .run();
+}
+
 /** 将提交前的未知检查点推进到已受理；迟到回执保留其他终态，不复活取消的候选。 */
 export function markVideoRemoteSubmitted(
   db: MarkArtLandDb,
@@ -507,9 +541,18 @@ export async function recoverVideoRemoteResults(
     limit?: number;
     /** 候选状态变化回调；调用方用它发项目变更事件。 */
     onCandidateChange?: (event: { projectId: string; trackId: string }) => void;
+    /** 向网关对账的实现；测试注入替身，缺省走真实的只读查询。 */
+    reconcile?: typeof reconcileComfySubmission;
   } = {},
 ): Promise<VideoRemoteRecoveryResult> {
   const timestamp = options.nowMs ?? now();
+  // 先处理没有作业号的候选：对账命中的会在同一轮转成 remote_pending，随后被下面的常规扫描接手。
+  const unknownResult = await processSubmissionUnknownRows(db, {
+    timestamp,
+    limit: options.limit ?? 10,
+    reconcile: options.reconcile ?? reconcileComfySubmission,
+    onCandidateChange: options.onCandidateChange,
+  });
 
   // 扫描范围包含可恢复状态，以及超过等待上限的 submission_unknown；后者当前没有生产写入方，
   // 是给「provider 收了但没回执」预留的兜底分支。
@@ -535,45 +578,16 @@ export async function recoverVideoRemoteResults(
       return row.recoverAfter == null || row.recoverAfter <= timestamp;
     })
     .slice(0, options.limit ?? 25);
-
-  // 没有 remoteJobId 的 submission_unknown 单独捞出：它们查不了 provider，只能转人工。
-  const unknownRows = db
-    .select()
-    .from(videoCandidates)
-    .where(
-      and(isNull(videoCandidates.remoteJobId), eq(videoCandidates.state, "submission_unknown")),
-    )
-    .all()
-    .filter((row) => {
-      // 同样从上次轮询起算等待上限。
-      return (
-        row.lastPolledAt != null && row.lastPolledAt + SUBMISSION_UNKNOWN_TIMEOUT_MS <= timestamp
-      );
-    })
-    .slice(0, options.limit ?? 10);
+  // rows 在对账之后才查（见函数开头），所以同一轮转成 remote_pending 的候选也在其中。
 
   const result: VideoRemoteRecoveryResult = {
-    checked: rows.length + unknownRows.length,
+    checked: rows.length + unknownResult.checked,
     recovered: 0,
-    pending: 0,
-    failed: 0,
-    blocked: 0,
+    pending: unknownResult.pending,
+    failed: unknownResult.failed,
+    blocked: unknownResult.blocked,
     ignored: 0,
   };
-
-  // 没有 job id 的候选无法查询 provider，等够时间就直接 block 交人工。
-  for (const row of unknownRows) {
-    // 这些候选是 provider 收了提交但没回 job id 的，自动恢复不了。
-    markVideoRemoteUnknownReceipt(db, {
-      candidateId: row.id,
-      reason:
-        "Submission accepted but no remote job ID returned after timeout. " +
-        "Manual inspection required.",
-      timestamp,
-    });
-    result.blocked += 1;
-    options.onCandidateChange?.({ projectId: row.projectId, trackId: row.trackId });
-  }
 
   for (const row of rows) {
     const outcome = await recoverOneVideoCandidate(db, row, timestamp);
@@ -584,6 +598,160 @@ export async function recoverVideoRemoteResults(
     }
   }
   return result;
+}
+
+/** 取 ComfyUI 候选的网关地址；候选不属于 ComfyUI（或解析不到）返回 null。口径同 `pollRemoteCandidate`。 */
+function resolveComfyBaseUrlForCandidate(db: MarkArtLandDb, candidate: Candidate): string | null {
+  const providerId = candidate.remoteProviderId;
+  if (!providerId) return null;
+  const ownerId = resolveOwnerIdForProject(db, candidate.projectId);
+  const def = findVisibleProviderDefinition(db, ownerId, providerId);
+  const resolved = resolveProviderConfigForOwner(db, providerId, ownerId);
+  if (!def || !resolved || def.transport !== "comfyui") return null;
+  const config = hydrateProviderConfig(resolved.config);
+  return config.inputValues.baseUrl || def.endpoints.baseUrl || null;
+}
+
+/** errorReason 里已记的「连续 absent 次数」；没有对账记账返回 0。 */
+function recordedAbsentCount(reason: string | null): number {
+  if (!reason?.startsWith(RECONCILING_MARKER)) return 0;
+  return Number(/absent=(\d+)/.exec(reason)?.[1] ?? 0);
+}
+
+/**
+ * 处理没有 `remoteJobId` 的 `submission_unknown` 候选（D-211）。
+ *
+ * ComfyUI 候选：提交满 `SUBMISSION_RECONCILE_MIN_AGE_MS` 后向网关按候选 id 对账——found 写回
+ * promptId 转 `remote_pending`；absent 连续 `ABSENT_CONFIRMATIONS` 次（每次间隔一个恢复周期）
+ * 才标「未受理」（`failed` + `remoteState = not_accepted`，供后续自动重提；本函数不重提、不动计费）；
+ * unknown 或对账抛错：清零计数、退避重查，满 `SUBMISSION_UNKNOWN_TIMEOUT_MS` 仍 unknown 才转 blocked。
+ * 其他 provider 没有对账能力，保持旧规则：从最近轮询起满上限直接转 blocked 交人工。
+ */
+async function processSubmissionUnknownRows(
+  db: MarkArtLandDb,
+  input: {
+    timestamp: number;
+    limit: number;
+    reconcile: typeof reconcileComfySubmission;
+    onCandidateChange?: (event: { projectId: string; trackId: string }) => void;
+  },
+): Promise<{ checked: number; pending: number; failed: number; blocked: number }> {
+  const { timestamp } = input;
+  const out = { checked: 0, pending: 0, failed: 0, blocked: 0 };
+  const rows = db
+    .select()
+    .from(videoCandidates)
+    .where(
+      and(isNull(videoCandidates.remoteJobId), eq(videoCandidates.state, "submission_unknown")),
+    )
+    .all();
+  for (const row of rows) {
+    if (out.checked >= input.limit) break;
+    if (row.lastPolledAt == null) continue;
+    const changed = () =>
+      input.onCandidateChange?.({ projectId: row.projectId, trackId: row.trackId });
+    const baseUrl = resolveComfyBaseUrlForCandidate(db, row);
+
+    if (!baseUrl) {
+      // 无对账能力：没有 job id 就查不了 provider，等够时间转人工。
+      if (row.lastPolledAt + SUBMISSION_UNKNOWN_TIMEOUT_MS > timestamp) continue;
+      out.checked += 1;
+      markVideoRemoteUnknownReceipt(db, {
+        candidateId: row.id,
+        reason:
+          "Submission accepted but no remote job ID returned after timeout. " +
+          "Manual inspection required.",
+        timestamp,
+      });
+      out.blocked += 1;
+      changed();
+      continue;
+    }
+
+    const submittedAt = row.remoteSubmittedAt ?? row.lastPolledAt;
+    if (timestamp - submittedAt < SUBMISSION_RECONCILE_MIN_AGE_MS) continue;
+    if (row.recoverAfter != null && row.recoverAfter > timestamp) continue;
+    out.checked += 1;
+
+    let verdict: ComfyReconcileResult;
+    try {
+      // client_id 就是候选 id（见 workers 的视频派发）；sinceMs 让对账能判断历史窗口是否覆盖提交时刻。
+      verdict = await input.reconcile(baseUrl, row.id, { sinceMs: submittedAt });
+    } catch {
+      verdict = { state: "unknown", reason: "reconcile_threw" };
+    }
+
+    if (verdict.state === "found") {
+      db.update(videoCandidates)
+        .set({
+          state: "remote_pending",
+          remoteJobId: verdict.promptId,
+          remoteState: "running",
+          recoveryState: "pending",
+          recoverAfter: null,
+          errorReason: null,
+          lastPolledAt: timestamp,
+        })
+        .where(eq(videoCandidates.id, row.id))
+        .run();
+      // 不在这里计数：它会被紧随其后的常规扫描当作 remote_pending 候选处理并计数。
+      out.checked -= 1;
+      changed();
+      continue;
+    }
+
+    if (verdict.state === "absent") {
+      const absent = recordedAbsentCount(row.errorReason) + 1;
+      if (absent >= ABSENT_CONFIRMATIONS) {
+        db.update(videoCandidates)
+          .set({
+            state: "failed",
+            remoteState: "not_accepted",
+            recoveryState: "none",
+            recoverAfter: null,
+            lastPolledAt: timestamp,
+            errorReason: `[comfy_submission_not_delivered] The generation service has no submission with this id after ${absent} consecutive checks; it was not accepted.`,
+          })
+          .where(eq(videoCandidates.id, row.id))
+          .run();
+        out.failed += 1;
+        changed();
+        continue;
+      }
+      db.update(videoCandidates)
+        .set({
+          recoverAfter: timestamp + RECOVERY_INTERVAL_MS,
+          lastPolledAt: timestamp,
+          errorReason: `${RECONCILING_MARKER} absent=${absent}`,
+        })
+        .where(eq(videoCandidates.id, row.id))
+        .run();
+      out.pending += 1;
+      continue;
+    }
+
+    // unknown：满上限才转人工，否则清零连续计数、退避重查。
+    if (timestamp - submittedAt >= SUBMISSION_UNKNOWN_TIMEOUT_MS) {
+      markVideoRemoteUnknownReceipt(db, {
+        candidateId: row.id,
+        reason: `Could not confirm whether the generation service received this submission (${verdict.reason}). Manual inspection required.`,
+        timestamp,
+      });
+      out.blocked += 1;
+      changed();
+      continue;
+    }
+    db.update(videoCandidates)
+      .set({
+        recoverAfter: timestamp + RECOVERY_INTERVAL_MS,
+        lastPolledAt: timestamp,
+        errorReason: `${RECONCILING_MARKER} absent=0 (${verdict.reason})`,
+      })
+      .where(eq(videoCandidates.id, row.id))
+      .run();
+    out.pending += 1;
+  }
+  return out;
 }
 
 /**

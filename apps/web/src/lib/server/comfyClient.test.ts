@@ -14,7 +14,15 @@ import { join } from "node:path";
 import type { ComfyGraph } from "@markartland/providers";
 import { GenerationIntentSchema } from "@markartland/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { comfyExecutionFailure, h3PixelCeiling, h3WeightDType, runComfyJob } from "./comfyClient";
+import {
+  ComfySubmissionError,
+  comfyExecutionFailure,
+  comfySubmissionClass,
+  h3PixelCeiling,
+  h3WeightDType,
+  reconcileComfySubmission,
+  runComfyJob,
+} from "./comfyClient";
 
 /** 基础文生视频工作流：`LoadImage` + `CLIPTextEncode` + `SaveVideo`，节点 id 用于断言提交内容。 */
 const videoGraph: ComfyGraph = {
@@ -441,7 +449,7 @@ describe("runComfyJob", () => {
 
   // ── 稳健性：网络抖动不能把健康的 ComfyUI 判成离线；真连不上要快速失败并给清楚信息 ────────────────
   // 回归来源：图片视频生成「转半天发不出去/发送失败」（2026-06-23）。
-  it("retries a transient 'fetch failed' on submit and still sends the job", async () => {
+  it("does not silently re-send /prompt after an unconfirmed 'fetch failed' (D-210)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
     const imagePath = join(dir, "ref.png");
     writeFileSync(imagePath, Buffer.from("png-bytes"));
@@ -454,19 +462,8 @@ describe("runComfyJob", () => {
         if (url.endsWith("/upload/image")) return Response.json({ name: "ref.png" });
         if (url.endsWith("/prompt")) {
           promptAttempts += 1;
-          // 第一次：undici 风格的瞬时连接失败。
-          if (promptAttempts === 1) throw new TypeError("fetch failed");
-          return Response.json({ prompt_id: "prompt-1" });
-        }
-        if (url.endsWith("/history/prompt-1")) {
-          return Response.json({
-            "prompt-1": {
-              status: { status_str: "success" },
-              outputs: {
-                "110": { videos: [{ filename: "out.mp4", subfolder: "", type: "output" }] },
-              },
-            },
-          });
+          // 无错误码的 undici 连接失败：请求可能已送达，重发会让 ComfyUI 排两份任务。
+          throw new TypeError("fetch failed");
         }
         throw new Error(`unexpected fetch: ${url}`);
       }),
@@ -483,12 +480,11 @@ describe("runComfyJob", () => {
             material: [{ role: "identity_ref", value: imagePath }],
           }),
         ),
-      ).resolves.toContain("out.mp4");
+      ).rejects.toMatchObject({ classification: "maybe_accepted" });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-    // 它在一次抖动后重试了提交，而不是把整个任务判失败。
-    expect(promptAttempts).toBe(2);
+    expect(promptAttempts).toBe(1);
   });
 
   it("fails fast with a clear error when a reference image can't be fetched, instead of hanging before /prompt", async () => {
@@ -554,6 +550,448 @@ describe("runComfyJob", () => {
       ).rejects.toThrow(/无法连接到生成服务/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+/** 带 undici 风格 `cause.code` 的连接失败，复现真实的 fetch 报错形状。 */
+function fetchFailed(code?: string): TypeError {
+  const error = new TypeError("fetch failed");
+  if (code) (error as { cause?: unknown }).cause = Object.assign(new Error(code), { code });
+  return error;
+}
+
+describe("D-210 提交阶段分类", () => {
+  const originalDataDir = process.env.MARKARTLAND_DATA_DIR;
+  let dir: string;
+  let imagePath: string;
+
+  beforeEach(() => {
+    process.env.MARKARTLAND_DATA_DIR = tmpdir();
+    dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    imagePath = join(dir, "ref.png");
+    writeFileSync(imagePath, Buffer.from("png-bytes"));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    rmSync(dir, { recursive: true, force: true });
+    if (originalDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
+    else process.env.MARKARTLAND_DATA_DIR = originalDataDir;
+  });
+
+  const intent = () =>
+    GenerationIntentSchema.parse({
+      modality: "video",
+      content: { text: "move" },
+      material: [{ role: "identity_ref", value: imagePath }],
+    });
+
+  /** 跑一次提交并返回抛出的错误；`handlers` 按 URL 后缀决定每个端点的行为。 */
+  async function failureOf(
+    handlers: Record<string, () => Response | Promise<Response>>,
+    calls: string[] = [],
+  ): Promise<unknown> {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input).replace("http://workflow.test", "");
+        calls.push(url);
+        const handler = handlers[url];
+        if (!handler) throw new Error(`unexpected fetch: ${url}`);
+        return handler();
+      }),
+    );
+    return runComfyJob("http://workflow.test", JSON.stringify(videoGraph), intent()).then(
+      () => {
+        throw new Error("expected the submission to fail");
+      },
+      (error: unknown) => error,
+    );
+  }
+
+  const uploadOk = () => Response.json({ name: "ref.png" });
+
+  it("参考图上传阶段连接失败 → not_accepted，且 /prompt 从未发出", async () => {
+    const calls: string[] = [];
+    const error = await failureOf(
+      {
+        "/upload/image": () => {
+          throw fetchFailed("ECONNRESET");
+        },
+      },
+      calls,
+    );
+    expect(error).toBeInstanceOf(ComfySubmissionError);
+    expect(error).toMatchObject({ classification: "not_accepted", stage: "upload" });
+    expect(comfySubmissionClass(error)).toBe("not_accepted");
+    expect(calls).not.toContain("/prompt");
+  });
+
+  it("参考图上传被网关拒绝（HTTP 500）同样是 not_accepted", async () => {
+    const error = await failureOf({
+      "/upload/image": () => new Response("boom", { status: 500 }),
+    });
+    expect(error).toMatchObject({ classification: "not_accepted", stage: "upload" });
+  });
+
+  it.each(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"])(
+    "/prompt 连接未建立（%s）→ not_accepted，消息带诊断码",
+    async (code) => {
+      const calls: string[] = [];
+      const error = await failureOf(
+        {
+          "/upload/image": uploadOk,
+          "/prompt": () => {
+            throw fetchFailed(code);
+          },
+        },
+        calls,
+      );
+      expect(error).toMatchObject({ classification: "not_accepted", stage: "connect" });
+      expect((error as Error).message).toMatch(/^\[comfy_submission_not_delivered\] /);
+      // 连接没建立时重试是安全的：请求体没发出去。
+      expect(calls.filter((url) => url === "/prompt").length).toBeGreaterThan(1);
+    },
+  );
+
+  it.each([
+    ["ECONNRESET", fetchFailed("ECONNRESET")],
+    ["socket hang up（无错误码）", fetchFailed()],
+    ["other side closed", Object.assign(fetchFailed(), { message: "other side closed" })],
+  ])(
+    "/prompt 已发出后连接异常（%s）→ maybe_accepted，不得分类为 not_accepted，且只发一次",
+    async (_label, failure) => {
+      const calls: string[] = [];
+      const error = await failureOf(
+        {
+          "/upload/image": uploadOk,
+          "/prompt": () => {
+            throw failure;
+          },
+        },
+        calls,
+      );
+      expect(error).toMatchObject({ classification: "maybe_accepted", stage: "prompt_sent" });
+      expect((error as Error).message).toMatch(/^\[comfy_submission_unconfirmed\] /);
+      // 不再有悄悄重复排队的内部重试。
+      expect(calls.filter((url) => url === "/prompt")).toHaveLength(1);
+    },
+  );
+
+  it("/prompt 返回 5xx → maybe_accepted（网关可能已排上队）", async () => {
+    const calls: string[] = [];
+    const error = await failureOf(
+      { "/upload/image": uploadOk, "/prompt": () => new Response("bad gateway", { status: 502 }) },
+      calls,
+    );
+    expect(error).toMatchObject({ classification: "maybe_accepted" });
+    expect(calls.filter((url) => url === "/prompt")).toHaveLength(1);
+  });
+
+  it("/prompt 返回 200 但没有 prompt_id → maybe_accepted", async () => {
+    const error = await failureOf({
+      "/upload/image": uploadOk,
+      "/prompt": () => Response.json({}),
+    });
+    expect(error).toMatchObject({ classification: "maybe_accepted", stage: "prompt_sent" });
+  });
+
+  it("/prompt 返回 200 但响应体不是 JSON → maybe_accepted", async () => {
+    const error = await failureOf({
+      "/upload/image": uploadOk,
+      "/prompt": () => new Response("<html>", { status: 200 }),
+    });
+    expect(error).toMatchObject({ classification: "maybe_accepted" });
+  });
+
+  it("/prompt 返回 400 → rejected，保留网关原文且不带诊断码", async () => {
+    const error = await failureOf({
+      "/upload/image": uploadOk,
+      "/prompt": () => new Response("invalid prompt", { status: 400 }),
+    });
+    expect(error).toMatchObject({ classification: "rejected", stage: "prompt_sent" });
+    expect((error as Error).message).toBe("ComfyUI rejected the workflow (400): invalid prompt");
+  });
+
+  it("/prompt 返回 node_errors → rejected", async () => {
+    const error = await failureOf({
+      "/upload/image": uploadOk,
+      "/prompt": () => Response.json({ prompt_id: "p", node_errors: { "14": { errors: [] } } }),
+    });
+    expect(error).toMatchObject({ classification: "rejected" });
+  });
+
+  it("取消不被分类，保持原样的 cancelled", async () => {
+    const controller = new AbortController();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        if (String(input).endsWith("/upload/image")) {
+          controller.abort();
+          return uploadOk();
+        }
+        throw new Error("unexpected");
+      }),
+    );
+    const error = await runComfyJob(
+      "http://workflow.test",
+      JSON.stringify(videoGraph),
+      intent(),
+      controller.signal,
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(ComfySubmissionError);
+    expect((error as Error).message).toBe("cancelled");
+  });
+});
+
+describe("D-211 client_id 与 onBeforeQueue", () => {
+  const originalDataDir = process.env.MARKARTLAND_DATA_DIR;
+  let refDir: string;
+  beforeEach(() => {
+    process.env.MARKARTLAND_DATA_DIR = tmpdir();
+    refDir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    writeFileSync(join(refDir, "ref.png"), Buffer.from("png-bytes"));
+  });
+  afterEach(() => {
+    rmSync(refDir, { recursive: true, force: true });
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    if (originalDataDir === undefined) delete process.env.MARKARTLAND_DATA_DIR;
+    else process.env.MARKARTLAND_DATA_DIR = originalDataDir;
+  });
+
+  function stubSuccessfulGateway(order: string[], bodies: unknown[]) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        order.push(url.replace("http://workflow.test", ""));
+        if (url.endsWith("/upload/image")) return Response.json({ name: "ref.png" });
+        if (url.endsWith("/prompt")) {
+          bodies.push(JSON.parse(String(init?.body)));
+          return Response.json({ prompt_id: "prompt-1" });
+        }
+        return Response.json({
+          "prompt-1": {
+            status: { status_str: "success" },
+            outputs: {
+              "110": { videos: [{ filename: "out.mp4", subfolder: "", type: "output" }] },
+            },
+          },
+        });
+      }),
+    );
+  }
+
+  const textIntent = () =>
+    GenerationIntentSchema.parse({
+      modality: "video",
+      content: { text: "move" },
+      material: [{ role: "identity_ref", value: join(refDir, "ref.png") }],
+    });
+
+  it("调用方传入的 clientId 原样写进 /prompt 请求体", async () => {
+    const bodies: Array<{ client_id?: string }> = [];
+    stubSuccessfulGateway([], bodies);
+    await runComfyJob(
+      "http://workflow.test",
+      JSON.stringify(videoGraph),
+      textIntent(),
+      undefined,
+      undefined,
+      { clientId: "cnd_abc123" },
+    );
+    expect(bodies[0]?.client_id).toBe("cnd_abc123");
+  });
+
+  it("不传 clientId 时仍随机生成（图片等无需对账的调用）", async () => {
+    const bodies: Array<{ client_id?: string }> = [];
+    stubSuccessfulGateway([], bodies);
+    await runComfyJob("http://workflow.test", JSON.stringify(videoGraph), textIntent());
+    expect(bodies[0]?.client_id).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("onBeforeQueue 在 /prompt 之前调用一次", async () => {
+    const order: string[] = [];
+    stubSuccessfulGateway(order, []);
+    await runComfyJob(
+      "http://workflow.test",
+      JSON.stringify(videoGraph),
+      textIntent(),
+      undefined,
+      undefined,
+      { onBeforeQueue: () => order.push("before-queue") },
+    );
+    expect(order.indexOf("before-queue")).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf("before-queue")).toBeLessThan(order.indexOf("/prompt"));
+    expect(order.filter((entry) => entry === "before-queue")).toHaveLength(1);
+  });
+
+  it("上传阶段失败时 onBeforeQueue 从未调用", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "markartland-workflow-"));
+    const imagePath = join(dir, "ref.png");
+    writeFileSync(imagePath, Buffer.from("png-bytes"));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw fetchFailed("ECONNREFUSED");
+      }),
+    );
+    const onBeforeQueue = vi.fn();
+    try {
+      await expect(
+        runComfyJob(
+          "http://workflow.test",
+          JSON.stringify(videoGraph),
+          GenerationIntentSchema.parse({
+            modality: "video",
+            content: { text: "move" },
+            material: [{ role: "identity_ref", value: imagePath }],
+          }),
+          undefined,
+          undefined,
+          { onBeforeQueue },
+        ),
+      ).rejects.toBeInstanceOf(ComfySubmissionError);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    expect(onBeforeQueue).not.toHaveBeenCalled();
+  });
+});
+
+describe("D-211 reconcileComfySubmission", () => {
+  const gateway = (routes: Record<string, () => Response | Promise<Response>>) =>
+    vi.fn(async (input: string | URL | Request) => {
+      const url = String(input).replace("http://gw.test", "");
+      const route = routes[url];
+      if (!route) throw new Error(`unexpected fetch: ${url}`);
+      return route();
+    });
+  const historyEntry = (clientId: string, createTime = 1_000) => ({
+    prompt: [1, "x", {}, { client_id: clientId, create_time: createTime }, ["9"]],
+    outputs: {},
+    status: { status_str: "success" },
+  });
+  const emptyQueue = () => Response.json({ queue_running: [], queue_pending: [] });
+  const HISTORY = "/history?max_items=50";
+
+  it("队列里按 client_id 找到 → found(promptId)", async () => {
+    const result = await reconcileComfySubmission("http://gw.test", "cnd_1", {
+      fetchImpl: gateway({
+        "/queue": () =>
+          Response.json({
+            queue_running: [[0, "pid-run", {}, { client_id: "cnd_1" }, ["9"]]],
+            queue_pending: [],
+          }),
+        [HISTORY]: () => Response.json({}),
+      }) as unknown as typeof fetch,
+      historyMaxItems: 50,
+    });
+    expect(result).toEqual({ state: "found", promptId: "pid-run" });
+  });
+
+  it("历史里按 prompt[3].client_id 找到 → found，promptId 取条目键", async () => {
+    const result = await reconcileComfySubmission("http://gw.test", "cnd_1", {
+      fetchImpl: gateway({
+        "/queue": emptyQueue,
+        [HISTORY]: () =>
+          Response.json({ "pid-done": historyEntry("cnd_1"), other: historyEntry("z") }),
+      }) as unknown as typeof fetch,
+      historyMaxItems: 50,
+    });
+    expect(result).toEqual({ state: "found", promptId: "pid-done" });
+  });
+
+  it("两端都可达且都没有 → absent（含 /history 返回 200 与 {}）", async () => {
+    const result = await reconcileComfySubmission("http://gw.test", "cnd_1", {
+      fetchImpl: gateway({
+        "/queue": emptyQueue,
+        [HISTORY]: () => Response.json({ other: historyEntry("someone-else") }),
+      }) as unknown as typeof fetch,
+      historyMaxItems: 50,
+    });
+    expect(result).toEqual({ state: "absent" });
+    const empty = await reconcileComfySubmission("http://gw.test", "cnd_1", {
+      fetchImpl: gateway({
+        "/queue": emptyQueue,
+        [HISTORY]: () => Response.json({}),
+      }) as unknown as typeof fetch,
+      historyMaxItems: 50,
+    });
+    expect(empty).toEqual({ state: "absent" });
+  });
+
+  const unknownCases: Array<[string, Record<string, () => Response>]> = [
+    [
+      "队列接口不可达",
+      {
+        "/queue": () => {
+          throw fetchFailed("ECONNREFUSED");
+        },
+      },
+    ],
+    ["队列返回 404", { "/queue": () => new Response("nope", { status: 404 }) }],
+    ["队列顶层结构不认识", { "/queue": () => Response.json({ jobs: [] }) }],
+    [
+      "队列非空项形状不认识（不是元组）",
+      { "/queue": () => Response.json({ queue_running: [{ id: 1 }], queue_pending: [] }) },
+    ],
+    [
+      "队列项 extra_data 里没有 client_id（网关是否透传未核实）",
+      {
+        "/queue": () =>
+          Response.json({ queue_running: [[0, "p", {}, {}, ["9"]]], queue_pending: [] }),
+      },
+    ],
+    ["历史返回非 JSON", { [HISTORY]: () => new Response("<html>") }],
+    ["历史返回 500", { [HISTORY]: () => new Response("boom", { status: 500 }) }],
+    ["历史条目形状不认识", { [HISTORY]: () => Response.json({ a: { status: {} } }) }],
+  ];
+  it.each(unknownCases)("%s → unknown（绝不假装能对账）", async (_label, override) => {
+    const result = await reconcileComfySubmission("http://gw.test", "cnd_1", {
+      fetchImpl: gateway({
+        "/queue": emptyQueue,
+        [HISTORY]: () => Response.json({}),
+        ...override,
+      }) as unknown as typeof fetch,
+      historyMaxItems: 50,
+    });
+    expect(result.state).toBe("unknown");
+  });
+
+  it("历史窗口已满且最旧条目比提交时刻新 → unknown（窗口可能已把它挤出）", async () => {
+    const entries = Object.fromEntries(
+      Array.from({ length: 3 }, (_, i) => [`h${i}`, historyEntry("other", 5_000 + i)]),
+    );
+    const deps = (sinceMs: number) => ({
+      fetchImpl: gateway({
+        "/queue": emptyQueue,
+        "/history?max_items=3": () => Response.json(entries),
+      }) as unknown as typeof fetch,
+      historyMaxItems: 3,
+      sinceMs,
+    });
+    expect((await reconcileComfySubmission("http://gw.test", "cnd_1", deps(4_000))).state).toBe(
+      "unknown",
+    );
+    // 窗口最旧条目早于提交时刻：窗口覆盖了提交之后的全部历史，可以断定 absent。
+    expect((await reconcileComfySubmission("http://gw.test", "cnd_1", deps(6_000))).state).toBe(
+      "absent",
+    );
+  });
+
+  it("只发 GET，不向网关 POST", async () => {
+    const fetchImpl = gateway({ "/queue": emptyQueue, [HISTORY]: () => Response.json({}) });
+    await reconcileComfySubmission("http://gw.test", "cnd_1", {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      historyMaxItems: 50,
+    });
+    for (const call of fetchImpl.mock.calls) {
+      expect((call as unknown as [unknown, RequestInit?])[1]?.method ?? "GET").toBe("GET");
     }
   });
 });

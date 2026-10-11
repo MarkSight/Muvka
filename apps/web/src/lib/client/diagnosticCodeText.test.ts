@@ -517,3 +517,52 @@ describe("2026-10-07 成片缺陷修复新增错误码白话", () => {
     expect(text.toLowerCase()).toContain("regenerate the prompt");
   });
 });
+
+describe("D-213 ComfyUI 提交失败码白话", () => {
+  const CODES = [
+    "comfy_submission_not_delivered",
+    "comfy_submission_reconciling",
+    "comfy_submission_unconfirmed",
+    "video_audio_strip_failed",
+  ] as const;
+
+  it("四个新码已登记", () => {
+    for (const code of CODES) expect(DIAGNOSTIC_CODES).toContain(code);
+  });
+
+  it.each(LOCALES)("%s 下四个码各有互不相同的白话，且不露原码", (locale) => {
+    const t = DICTIONARIES[locale];
+    const texts = CODES.map((code) => diagnosticCodeText(code, t));
+    for (const [index, text] of texts.entries()) {
+      expect(text, CODES[index]).not.toBe(t.mediaGenerationFailed);
+      expect(text, CODES[index]).not.toContain("_");
+    }
+    expect(new Set(texts).size).toBe(CODES.length);
+  });
+
+  it("带码的失败原因按码翻译：不被「无法连接到生成服务」的旧文本规则抢先", () => {
+    const original =
+      "[comfy_submission_not_delivered] 无法连接到生成服务（ComfyUI http://gw）：请检查";
+    for (const locale of LOCALES) {
+      const t = DICTIONARIES[locale];
+      const text = diagnosticReasonText(original, t, { locale });
+      expect(text).toBe(diagnosticCodeText("comfy_submission_not_delivered", t));
+      expect(text).not.toBe(diagnosticCodeText("some_unknown_code", t));
+    }
+    // 旧数据（没有码）仍走旧规则。
+    const legacy = "无法连接到生成服务（ComfyUI http://gw）";
+    expect(diagnosticReasonText(legacy, DICTIONARIES.en, { locale: "en" })).toBe(
+      DICTIONARIES.en.diagnosticCode_generation_service_unreachable,
+    );
+  });
+
+  it("未送达说明会自动重试；未确认说明可能重复且建议先核对队列（各语种）", () => {
+    expect(diagnosticCodeText("comfy_submission_not_delivered", DICTIONARIES.en)).toMatch(/retry/i);
+    expect(diagnosticCodeText("comfy_submission_unconfirmed", DICTIONARIES.en)).toMatch(
+      /twice|duplicate/i,
+    );
+    expect(diagnosticCodeText("comfy_submission_reconciling", DICTIONARIES.en)).toMatch(
+      /resubmit|duplicate/i,
+    );
+  });
+});

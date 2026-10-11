@@ -1121,6 +1121,14 @@ const en = {
     "No image workflow is available yet. Import one in Settings → ComfyUI.",
   diagnosticCode_generation_service_unreachable:
     "Could not reach the generation service. Check that it is online and the network is working, then try again.",
+  diagnosticCode_comfy_submission_not_delivered:
+    "The generation service could not be reached, so the task was not sent. It will retry automatically.",
+  diagnosticCode_comfy_submission_reconciling:
+    "The connection dropped, so the task may already have been sent. Checking with the generation service now; nothing is resubmitted until that check finishes.",
+  diagnosticCode_comfy_submission_unconfirmed:
+    "Could not confirm whether the generation service received this task. Retrying right away could generate the same shot twice. Check the service's queue first, or retry and accept a possible duplicate.",
+  diagnosticCode_video_audio_strip_failed:
+    "The video was generated, but removing its audio failed, so it was not saved.",
   diagnosticCode_llm_stream_idle:
     "The model stopped responding for a while, so the task was stopped. You can try again.",
   diagnosticCode_track_has_no_video_prompt:
@@ -4464,6 +4472,13 @@ const zh: Dict = {
     "还没有可用的图像工作流，请到 设置 → ComfyUI 中导入。",
   diagnosticCode_generation_service_unreachable:
     "无法连接到生成服务，请确认服务在线、网络正常后重试。",
+  diagnosticCode_comfy_submission_not_delivered:
+    "生成服务暂时连不上，任务还没发出去，系统会自动重试。",
+  diagnosticCode_comfy_submission_reconciling:
+    "网络中断时任务可能已经发出，正在向生成服务核对，核对完成前不会重复提交。",
+  diagnosticCode_comfy_submission_unconfirmed:
+    "无法确认生成服务是否收到了这个任务。直接重试可能让同一个镜头被生成两次；请先在生成服务的队列里确认，或点重试并接受可能重复。",
+  diagnosticCode_video_audio_strip_failed: "视频已生成，但去除原声失败，视频没有入库。",
   diagnosticCode_llm_stream_idle: "模型长时间没有输出，任务已被停止，可以重试。",
   diagnosticCode_track_has_no_video_prompt: "这条轨道还没有视频提示词，请先生成提示词。",
   diagnosticCode_workflow_missing_reference_image:
@@ -7373,6 +7388,14 @@ const ja: Dict = {
     "利用できる画像ワークフローがまだありません。設定 → ComfyUI でインポートしてください。",
   diagnosticCode_generation_service_unreachable:
     "生成サービスに接続できません。サービスがオンラインでネットワークが正常か確認してから、やり直してください。",
+  diagnosticCode_comfy_submission_not_delivered:
+    "生成サービスに一時的につながらず、タスクはまだ送信されていません。自動的に再試行します。",
+  diagnosticCode_comfy_submission_reconciling:
+    "接続が途切れた時点でタスクが送信済みの可能性があります。生成サービスに照会しています。照会が終わるまで再送信はしません。",
+  diagnosticCode_comfy_submission_unconfirmed:
+    "生成サービスがこのタスクを受け取ったか確認できません。すぐに再試行すると、同じショットが2回生成される可能性があります。先に生成サービスのキューを確認するか、重複を承知のうえで再試行してください。",
+  diagnosticCode_video_audio_strip_failed:
+    "動画は生成されましたが、元の音声の除去に失敗したため、動画は保存されていません。",
   diagnosticCode_llm_stream_idle:
     "モデルがしばらく応答しなかったため、タスクを停止しました。もう一度お試しください。",
   diagnosticCode_track_has_no_video_prompt:
