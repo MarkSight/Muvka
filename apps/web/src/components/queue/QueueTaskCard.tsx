@@ -1,6 +1,7 @@
 "use client";
 
 import { SkeletonGenerationActivity } from "../SkeletonGenerationActivity";
+import { useRetryGuard } from "./useRetryGuard";
 
 /**
  * 队列里的一张任务卡：图标或缩略图、类型与状态 chip、描述、失败原因、实时流尾部、元数据与行级动作。
@@ -19,6 +20,7 @@ import { resolveMediaSrc } from "@/components/MediaPreview";
 import { StateChip } from "@/components/StateChip";
 import { TaskFailureDetails, TaskMetadata } from "@/components/TaskMetadata";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
+import { retryActionLabel, retryKindOf } from "@/lib/client/retryPolicy";
 import { taskDescription } from "@/lib/client/taskDescription";
 import { taskNavigationPath } from "@/lib/client/taskNavigation";
 import type { TaskRow } from "@/lib/client/taskQueueStore";
@@ -142,6 +144,8 @@ export function QueueTaskCard({
   const navigationPath = getTaskNavigationPath(task);
   const Icon = getTaskIcon(task);
   const isUnfinished = task.state === "pending" || task.state === "running";
+  const retryKind = retryKindOf(task.failureReason);
+  const retryGuard = useRetryGuard();
   const imageFailed = task.thumbnailPath !== null && task.thumbnailPath === failedThumbnailPath;
   // 缩略图失败就退回图标，不再重试（记录失败的那一条路径，换路径可以重试）
   const showThumbnail = Boolean(task.thumbnailPath) && !imageFailed;
@@ -218,10 +222,15 @@ export function QueueTaskCard({
             type="button"
             className="btn-ghost btn-xs inline-flex items-center gap-1"
             disabled={pendingAction !== null}
-            onClick={() => onRetry(task)}
+            onClick={() => {
+              // 有重复风险的重试要先确认，确认前不回调；其余类别立即放行
+              void retryGuard.guard(retryKind).then((ok) => {
+                if (ok) onRetry(task);
+              });
+            }}
           >
             {pendingAction === "retry" ? <Loader2 size={12} className="animate-spin" /> : null}
-            {t.queueRetry}
+            {retryActionLabel(retryKind, t)}
           </button>
         )}
         {task.state === "failed" && onDelete && (
@@ -251,6 +260,7 @@ export function QueueTaskCard({
           </button>
         )}
       </div>
+      {retryGuard.dialog}
     </article>
   );
 }

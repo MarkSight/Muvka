@@ -109,6 +109,10 @@ export function serverContext(): ServerContext {
   if (!process.env.VITEST) {
     measured("startup:video-remote-recovery", () =>
       startVideoRemoteRecoveryLoop(db, {
+        // 对账判「未受理」后把已失败的视频任务重新入队一次（预算沿用 HOST_RECOVERY_MAX_ATTEMPTS）。
+        requeueTask: (taskId) => {
+          taskCenter.requeueAfterReconciledAbsent(taskId);
+        },
         onCandidateChange: (event) =>
           publishProjectChanges({
             projectId: event.projectId,

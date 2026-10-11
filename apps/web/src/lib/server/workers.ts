@@ -146,6 +146,7 @@ import {
   newId,
   now,
   readAssetVisualSpec,
+  readHostRecoveryMarker,
   splitNegativeSegment,
   taskCapability,
   truncatedVisualListPaths,
@@ -163,6 +164,7 @@ import { auditOwner } from "./audit/auditOwner";
 import {
   comfyProvidedReferenceImages,
   comfyRequiredReferenceImages,
+  type reconcileComfySubmission,
   runComfyJob,
 } from "./comfyClient";
 import { waitForComfyReachable } from "./comfyReachability";
@@ -349,6 +351,7 @@ import {
   markVideoRemoteSubmissionUnconfirmed,
   markVideoRemoteSubmitted,
   markVideoRemoteUnknownReceipt,
+  reconcileUnconfirmedSubmissionForResume,
   recordVideoLipsyncCandidate,
   recoverVideoCandidateForTask,
   videoTrackInputFingerprint,
@@ -5116,8 +5119,11 @@ export async function runVideoGeneration(
   signal?: AbortSignal,
   onProviderSubmitted?: (remoteJobId: string) => void,
   continuityWiring?: ContinuityQualityWiring,
-  /** 测试注入点：重提前的可达性预检；缺省走真实探测。 */
-  options: { waitForReachable?: typeof waitForComfyReachable } = {},
+  /** 测试注入点：重提前的可达性预检、回收续跑时向网关对账；缺省走真实实现。 */
+  options: {
+    waitForReachable?: typeof waitForComfyReachable;
+    reconcile?: typeof reconcileComfySubmission;
+  } = {},
 ): Promise<void> {
   const trackId = task.relatedObject?.id;
   if (!trackId) throw new Error("Task has no related video track");
@@ -5139,6 +5145,10 @@ export async function runVideoGeneration(
       ),
     )
     .all();
+  // D-214：任务中心把失主 / 对账判未受理的任务退回 pending 时写了回收标记。续跑不等于重新提交：
+  // 无作业号的「送达未确认」候选必须先向网关对账——found 接管轮询，连续两次 absent 才算未受理、
+  // 允许重提，其余（待确认、unknown、对账不可用）都不重提，转恢复循环或人工。
+  const hostRecovery = readHostRecoveryMarker(task.payload);
   for (const checkpoint of checkpoints) {
     if (
       checkpoint.state === "succeeded" ||
@@ -5147,6 +5157,22 @@ export async function runVideoGeneration(
       continue;
     if (signal?.aborted)
       throw new AsyncJobPendingError(checkpoint.remoteJobId ?? checkpoint.id, "cancelled");
+    if (hostRecovery && !checkpoint.remoteJobId && checkpoint.state === "submission_unknown") {
+      const verdict = await reconcileUnconfirmedSubmissionForResume(db, checkpoint.id, {
+        reconcile: options.reconcile,
+      });
+      if (signal?.aborted) throw new AsyncJobPendingError(checkpoint.id, "cancelled");
+      // 已确认网关从未收到：候选已标未受理，本次续跑可以按新候选重提（同镜头同 billingReference，
+      // 远端侧没有第二个作业）。
+      if (verdict === "not_accepted") continue;
+      if (verdict !== "found")
+        throw new AsyncJobPendingError(
+          checkpoint.id,
+          verdict === "pending"
+            ? "[comfy_submission_reconciling] Waiting for the generation service check to finish before resuming; the shot was not resubmitted."
+            : "[comfy_submission_unconfirmed] Could not confirm whether the generation service received this shot; it was not resubmitted.",
+        );
+    }
     const recovered = await recoverVideoCandidateForTask(db, {
       candidateId: checkpoint.id,
       projectId: task.projectId,
@@ -5632,6 +5658,12 @@ export async function runVideoGeneration(
     );
     if (candidateId && (acceptedPending || submissionUnknown))
       throw new AsyncJobPendingError(currentCandidate?.remoteJobId ?? candidateId, reason, err);
+    // 回收续跑 / 对账重入队后同一笔预占仍未结算（上次是 uncertain）：账本只认 `:retry` 链上的
+    // 失败结算，这里既不新开预占也不释放，停下等人工对账；再重试只会重复撞同一错误。
+    if (hostRecovery && err instanceof Error && err.message === "billing_request_pending") {
+      Object.assign(err, { retry: { retry: false, nextAction: "reconcile_billing" } });
+      throw err;
+    }
     // D-212：只有明确未送达的提交失败才交任务中心自动重提；rejected 等其余分类显式禁止重试。
     throw markVideoSubmissionRetryPolicy(err);
   }

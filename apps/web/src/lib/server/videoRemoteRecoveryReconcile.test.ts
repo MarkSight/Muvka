@@ -187,6 +187,60 @@ describe("无作业号 submission_unknown 对账", () => {
     db.$client.close();
   });
 
+  it("判未受理时通知任务中心重新入队一次（reconciled_absent）；第一次 absent、found、blocked 都不通知", async () => {
+    const db = makeDb();
+    seed(db, "comfyui");
+    const requeueTask = vi.fn();
+    const reconcile = reconcileReturning({ state: "absent" }, { state: "absent" });
+    await recoverVideoRemoteResults(db, { nowMs: T_AGE_3MIN, reconcile, requeueTask });
+    expect(requeueTask).not.toHaveBeenCalled();
+    await recoverVideoRemoteResults(db, {
+      nowMs: T_AGE_3MIN + RECOVERY_INTERVAL,
+      reconcile,
+      requeueTask,
+    });
+    expect(requeueTask).toHaveBeenCalledTimes(1);
+    expect(requeueTask).toHaveBeenCalledWith("tsk_1");
+    // 候选已 failed，再扫描不会重复通知。
+    await recoverVideoRemoteResults(db, {
+      nowMs: T_AGE_3MIN + 2 * RECOVERY_INTERVAL,
+      reconcile,
+      requeueTask,
+    });
+    expect(requeueTask).toHaveBeenCalledTimes(1);
+    db.$client.close();
+
+    const other = makeDb();
+    seed(other, "comfyui");
+    const quiet = vi.fn();
+    await recoverVideoRemoteResults(other, {
+      nowMs: SUBMITTED_AT + 300_000,
+      reconcile: reconcileReturning({ state: "unknown", reason: "x" }),
+      requeueTask: quiet,
+    });
+    expect(candidateRow(other).state).toBe("blocked");
+    expect(quiet).not.toHaveBeenCalled();
+    other.$client.close();
+  });
+
+  it("requeueTask 抛错不影响候选的未受理标记与整轮扫描", async () => {
+    const db = makeDb();
+    seed(db, "comfyui");
+    const reconcile = reconcileReturning({ state: "absent" }, { state: "absent" });
+    const requeueTask = vi.fn(() => {
+      throw new Error("center down");
+    });
+    await recoverVideoRemoteResults(db, { nowMs: T_AGE_3MIN, reconcile, requeueTask });
+    const second = await recoverVideoRemoteResults(db, {
+      nowMs: T_AGE_3MIN + RECOVERY_INTERVAL,
+      reconcile,
+      requeueTask,
+    });
+    expect(second.failed).toBe(1);
+    expect(candidateRow(db)).toMatchObject({ state: "failed", remoteState: "not_accepted" });
+    db.$client.close();
+  });
+
   it("两次 absent 之间夹一次 unknown 会清零连续计数", async () => {
     const db = makeDb();
     seed(db, "comfyui");

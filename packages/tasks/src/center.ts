@@ -20,6 +20,9 @@
  * 保留 `retryCount`、payload、关联对象，不发 cancelled；其余类型落 `cancelled`。同一任务最多
  * 退回 `HOST_RECOVERY_MAX_ATTEMPTS` 次，超限落 cancelled，避免反复崩溃的任务无限重投。
  * 退回不是重新提交：worker 读到标记后必须先对账远端状态，再决定接管、重提或转人工。
+ * 对账判「未受理」后的重新入队（`requeueAfterReconciledAbsent`）复用同一机制与预算：任务已因
+ * 「待确认」结束为 failed，恢复循环确认网关从未收到提交后，把它退回 pending 并写
+ * `reason: "reconciled_absent"` 标记；预算耗尽则维持 failed 与原失败原因。
  *
  * 重试：错误对象带 `retry: { retry: false }` 时不重试，最多重试 `maxRetries` 次；不带
  * `retry` 字段的普通异常一律按可重试处理，所以鉴权、预算、非法输入这类不该重试的错误必须由
@@ -376,6 +379,46 @@ export class TaskCenter {
       .run();
     const updated = this.get(id);
     if (updated) this.notifyTaskChange("updated", updated);
+    this.requestTick();
+    return updated;
+  }
+
+  /**
+   * 对账确认「远端从未收到该提交」后，把已 failed 的可续跑任务重新入队一次（D-211/D-214）。
+   *
+   * 只处理 `HOST_RESUMABLE_TASK_TYPES` 且当前为 failed 的行，其余原样返回。与启动 / 租约回收共用
+   * `HOST_RECOVERY_MAX_ATTEMPTS` 的累计计数：耗尽则保持 failed 与原失败原因。`retryCount`、payload
+   * 其余字段与关联对象不变，不发 cancelled；条件更新保证并发调用只入队一次。
+   * 只改任务状态：预占与候选不在这里处理，worker 续跑时按标记先对账再决定提交。
+   */
+  requeueAfterReconciledAbsent(id: string): TaskRow | undefined {
+    const task = this.get(id);
+    if (!task || task.state !== "failed" || !isHostResumableTaskType(task.type)) return task;
+    const previousCount = readHostRecoveryMarker(task.payload)?.count ?? 0;
+    if (previousCount >= HOST_RECOVERY_MAX_ATTEMPTS) return task;
+    const updated = this.db
+      .update(tasks)
+      .set({
+        state: "pending",
+        startTime: null,
+        endTime: null,
+        failureReason: null,
+        workerOwner: null,
+        workerHeartbeatAt: null,
+        payload: {
+          ...task.payload,
+          [HOST_RECOVERY_PAYLOAD_KEY]: {
+            count: previousCount + 1,
+            reason: "reconciled_absent",
+            at: Date.now(),
+          } satisfies HostRecoveryMarker,
+        },
+      })
+      .where(and(eq(tasks.id, id), eq(tasks.state, "failed")))
+      .returning()
+      .get();
+    if (!updated) return this.get(id);
+    this.notifyTaskChange("updated", updated);
     this.requestTick();
     return updated;
   }

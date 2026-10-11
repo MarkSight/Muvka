@@ -26,6 +26,7 @@
 
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { StateChip } from "@/components/StateChip";
+import { TaskRetryButton } from "@/components/queue/TaskRetryButton";
 import { PageToolbar } from "@/components/shell/PageToolbar";
 import { api } from "@/lib/api";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
@@ -1324,19 +1325,14 @@ function PromoBatchMatrix({
                             <span className="max-w-32 text-11 text-status-danger-fg">{reason}</span>
                           )}
                           {retryable && cell.taskId && (
-                            <button
-                              type="button"
+                            <TaskRetryButton
+                              failureReason={cell.failureReason}
                               className="btn-ghost btn-xs inline-flex items-center gap-1"
+                              busy={retry.isPending && retry.variables === cell.taskId}
+                              idleIcon={<RotateCcw size={11} />}
                               disabled={retry.isPending}
-                              onClick={() => retry.mutate(cell.taskId as string)}
-                            >
-                              {retry.isPending && retry.variables === cell.taskId ? (
-                                <Loader2 size={11} className="animate-spin" />
-                              ) : (
-                                <RotateCcw size={11} />
-                              )}
-                              {t.retry}
-                            </button>
+                              onRetry={() => retry.mutate(cell.taskId as string)}
+                            />
                           )}
                         </div>
                       </td>
@@ -1460,19 +1456,14 @@ function PromoProjectTasks({
                       </button>
                     )}
                     {task.state === "failed" && (
-                      <button
-                        type="button"
+                      <TaskRetryButton
+                        failureReason={task.failureReason}
                         className="btn-ghost ml-1 inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5"
+                        busy={retry.isPending && retry.variables === task.id}
+                        idleIcon={<RotateCcw size={11} />}
                         disabled={retry.isPending}
-                        onClick={() => retry.mutate(task.id)}
-                      >
-                        {retry.isPending && retry.variables === task.id ? (
-                          <Loader2 size={11} className="animate-spin" />
-                        ) : (
-                          <RotateCcw size={11} />
-                        )}
-                        {t.retry}
-                      </button>
+                        onRetry={() => retry.mutate(task.id)}
+                      />
                     )}
                   </td>
                 </tr>

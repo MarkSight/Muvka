@@ -39,11 +39,13 @@ import {
 } from "@/components/TaskMetadata";
 import { useBatchActionSummary } from "@/components/queue/BatchActionSummary";
 import { QueueTaskCard, getTaskNavigationPath } from "@/components/queue/QueueTaskCard";
+import { TaskRetryButton } from "@/components/queue/TaskRetryButton";
 import { PageToolbar } from "@/components/shell/PageToolbar";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
+import { batchRetryMessage } from "@/lib/client/retryPolicy";
 import { useSelection } from "@/lib/client/selection";
 import { taskDescription } from "@/lib/client/taskDescription";
 import { type TaskRow, tasksQueryKey } from "@/lib/client/taskQueueStore";
@@ -451,17 +453,12 @@ export default function TasksPage() {
                         </button>
                       )}
                       {task.state === "failed" && (
-                        <button
-                          type="button"
-                          className="btn-ghost btn-xs inline-flex items-center gap-1 whitespace-nowrap"
+                        <TaskRetryButton
+                          failureReason={task.failureReason}
+                          busy={retry.isPending && retry.variables === task.id}
                           disabled={retry.isPending}
-                          onClick={() => retry.mutate(task.id)}
-                        >
-                          {retry.isPending && retry.variables === task.id && (
-                            <Loader2 size={11} className="animate-spin" />
-                          )}
-                          {t.retry}
-                        </button>
+                          onRetry={() => retry.mutate(task.id)}
+                        />
                       )}
                       {task.state === "failed" && (
                         <button
@@ -612,7 +609,11 @@ function FailedBatchActions({
     if (selectedIds.length === 0) return;
     const approved = await confirm({
       title: t.queueRetrySelected,
-      message: summary.message,
+      message: batchRetryMessage(
+        summary.message,
+        selectedTasks.map((task) => task.failureReason),
+        t,
+      ),
       confirmLabel: t.queueRetrySelected,
     });
     if (!approved) return;

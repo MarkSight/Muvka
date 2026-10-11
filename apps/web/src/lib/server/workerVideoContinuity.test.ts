@@ -128,8 +128,13 @@ vi.mock("./storage", async () => {
 
 // 故意写在 mock 声明之后：worker 依赖上面替换掉的出站、provider 与存储入口。
 import { AsyncJobPendingError } from "@markartland/providers";
-import { runComfyJob } from "./comfyClient";
+import { pollComfyJobResult, runComfyJob } from "./comfyClient";
 import { ComfySubmissionError } from "./comfySubmissionError";
+import { DEFAULT_COMMERCE_CONFIG, adjustAccount, balance, saveCommerceConfig } from "./commerce";
+import {
+  createVideoGenerationCandidate,
+  markVideoRemoteSubmissionStarted,
+} from "./videoRemoteRecovery";
 import { runVideoGeneration } from "./workers";
 
 // 用仓库自己的 drizzle 迁移目录建内存库，保证测试读的是真实表结构。
@@ -1115,5 +1120,318 @@ describe("ComfyUI 未受理的自动重提：重试标注与重提前预检（D-
     expect((error as Error).message).toBe("cancelled");
     expect(db.select().from(videoCandidates).all()).toEqual([]);
     expect(db.select().from(videoTracks).get()?.state).not.toBe("failed");
+  });
+});
+
+describe("回收续跑：先对账再决定接管 / 重提 / 转人工（D-211 / D-214）", () => {
+  const comfyModel = encodeModelRef("comfyui", "comfyui-minimax-h3-configa-ref2va:wf_1");
+  const BILLING_REF = "video:task_video:shot:0";
+  const resumed = (reason: "restart" | "lease_expired" | "reconciled_absent" = "restart") =>
+    ({
+      ...task(comfyModel),
+      payload: { hostRecovery: { count: 1, reason, at: 1 } },
+    }) as TaskRow;
+
+  function seedComfy() {
+    const db = makeDb("comfyui");
+    db.insert(comfyApiFiles)
+      .values({ id: "wf_1", name: "H3", kind: "video", json: "{}", createdAt: 1 })
+      .run();
+    addContinuityTrack(db, { model: comfyModel });
+    return db;
+  }
+
+  /** 官方计费连接：配置无 userId、成员账户有 100 积分、视频 1 积分 / 秒（6 秒轨预占 6）。 */
+  function makeBilled(db: ReturnType<typeof makeDb>) {
+    vi.stubEnv("NEXT_PUBLIC_MARKARTLAND_DEPLOYMENT", "official");
+    db.update(providerConfigs).set({ userId: null }).run();
+    db.insert(users)
+      .values({
+        id: "adm_1",
+        name: "Admin",
+        passwordHash: "h",
+        role: "admin",
+        locale: "en",
+        createdAt: 1,
+      })
+      .run();
+    adjustAccount(db, "adm_1", {
+      userId: "usr_1",
+      tier: "plus",
+      targetBalance: 100,
+      expiresAt: null,
+      requestId: "grant-fixture",
+      reason: "fixture",
+    });
+    saveCommerceConfig(db, {
+      ...DEFAULT_COMMERCE_CONFIG,
+      version: 2,
+      tariffs: [
+        {
+          providerId: "comfyui",
+          model: "comfyui-minimax-h3-configa-ref2va",
+          kind: "video",
+          unit: "second",
+          creditsPerUnit: 1,
+        },
+      ],
+    });
+  }
+
+  const ledger = (db: ReturnType<typeof makeDb>) =>
+    (
+      db.$client
+        .prepare(
+          "SELECT kind, reference FROM credit_ledger WHERE reference LIKE 'video:%' ORDER BY rowid",
+        )
+        .all() as Array<{ kind: string; reference: string }>
+    ).map((row) => `${row.kind}:${row.reference}`);
+
+  /** 上一个进程留下的候选：已写检查点（submission_unknown）、无作业号、提交于很久以前。 */
+  function previousUnknown(db: ReturnType<typeof makeDb>, errorReason?: string) {
+    createVideoGenerationCandidate(db, {
+      id: "cnd_prev",
+      trackId: "track_1",
+      projectId: "prj_1",
+      taskId: "task_video",
+      durationSec: 6,
+      billingReference: BILLING_REF,
+      generationSnapshotRef: "{}",
+      inputFingerprint: "fp",
+    });
+    markVideoRemoteSubmissionStarted(db, {
+      candidateId: "cnd_prev",
+      providerId: "comfyui",
+      model: "comfyui-minimax-h3-configa-ref2va:wf_1",
+    });
+    db.update(videoCandidates)
+      .set({ remoteSubmittedAt: 1, lastPolledAt: 1, ...(errorReason ? { errorReason } : {}) })
+      .where(eq(videoCandidates.id, "cnd_prev"))
+      .run();
+  }
+
+  const prev = (db: ReturnType<typeof makeDb>) =>
+    db.select().from(videoCandidates).where(eq(videoCandidates.id, "cnd_prev")).get()!;
+  const submitted = () => vi.mocked(runComfyJob).mock.calls.length;
+
+  it("有作业号：接管轮询并按原预占结算，不重新提交、不第二次预占（账本只有一组 reserve + settle）", async () => {
+    const db = seedComfy();
+    makeBilled(db);
+    // 上一个进程已预占 6 积分并拿到作业号，随后进程死亡。
+    const { reserveCredits } = await import("./commerce");
+    reserveCredits(db, {
+      projectId: "prj_1",
+      providerId: "comfyui",
+      model: "comfyui-minimax-h3-configa-ref2va",
+      kind: "video",
+      personal: false,
+      requestId: BILLING_REF,
+      maxUnits: 6,
+      taskId: "task_video",
+      configFingerprint: "pcf_comfyui",
+    });
+    previousUnknown(db);
+    db.update(videoCandidates)
+      .set({ state: "remote_pending", remoteJobId: "job-prev", remoteState: "running" })
+      .where(eq(videoCandidates.id, "cnd_prev"))
+      .run();
+    vi.mocked(pollComfyJobResult).mockResolvedValueOnce({
+      state: "succeeded",
+      resultUrl: "https://result.test/comfy.mp4",
+    });
+    const before = submitted();
+    await runVideoGeneration(db, resumed());
+    expect(submitted()).toBe(before);
+    expect(vi.mocked(pollComfyJobResult).mock.calls.at(-1)?.[2]).toBe("job-prev");
+    expect(prev(db).state).toBe("succeeded");
+    expect(db.select().from(videoCandidates).all()).toHaveLength(1);
+    expect(ledger(db)).toEqual([`reserve:${BILLING_REF}:reserve`, `settle:${BILLING_REF}:settle`]);
+    expect(balance(db, "usr_1")).toBe(94);
+    vi.unstubAllEnvs();
+  });
+
+  it("有作业号但远端仍在跑：继续等待（pending 错误），不提交、不建新候选", async () => {
+    const db = seedComfy();
+    previousUnknown(db);
+    db.update(videoCandidates)
+      .set({ state: "remote_pending", remoteJobId: "job-prev", remoteState: "running" })
+      .where(eq(videoCandidates.id, "cnd_prev"))
+      .run();
+    vi.mocked(pollComfyJobResult).mockResolvedValueOnce({ state: "running" });
+    const before = submitted();
+    await expect(runVideoGeneration(db, resumed())).rejects.toBeInstanceOf(AsyncJobPendingError);
+    expect(submitted()).toBe(before);
+    expect(db.select().from(videoCandidates).all()).toHaveLength(1);
+  });
+
+  it("无作业号 + 候选已判未受理（not_accepted）：允许重提，且只多一个新候选、旧候选保持 failed", async () => {
+    const db = seedComfy();
+    previousUnknown(db);
+    db.update(videoCandidates)
+      .set({
+        state: "failed",
+        remoteState: "not_accepted",
+        errorReason: "[comfy_submission_not_delivered] x",
+      })
+      .where(eq(videoCandidates.id, "cnd_prev"))
+      .run();
+    const reconcile = vi.fn();
+    const before = submitted();
+    await runVideoGeneration(db, resumed("reconciled_absent"), undefined, undefined, undefined, {
+      reconcile,
+    });
+    expect(submitted()).toBe(before + 1);
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(prev(db)).toMatchObject({ state: "failed", remoteState: "not_accepted" });
+    expect(db.select().from(videoCandidates).all()).toHaveLength(2);
+  });
+
+  it("无作业号 + 候选已判未受理，且预占已因明确未送达释放：重提走 :retry 重新预占，整条链只扣一次", async () => {
+    const db = seedComfy();
+    makeBilled(db);
+    // 第一次执行：上传阶段被拒 → 预占全额释放。
+    vi.mocked(runComfyJob).mockImplementationOnce(async () => {
+      throw new ComfySubmissionError("not_accepted", "upload", new Error("refused"));
+    });
+    await expect(runVideoGeneration(db, task(comfyModel))).rejects.toBeInstanceOf(
+      ComfySubmissionError,
+    );
+    expect(balance(db, "usr_1")).toBe(100);
+    // 续跑重提成功。
+    await runVideoGeneration(db, resumed("restart"));
+    expect(ledger(db)).toEqual([
+      `reserve:${BILLING_REF}:reserve`,
+      `release:${BILLING_REF}:settle`,
+      `reserve:${BILLING_REF}:retry:reserve`,
+      `settle:${BILLING_REF}:retry:settle`,
+    ]);
+    expect(balance(db, "usr_1")).toBe(94);
+    vi.unstubAllEnvs();
+  });
+
+  it("无作业号可能已送达 + 对账 found：写回作业号后接管轮询，绝不重提", async () => {
+    const db = seedComfy();
+    previousUnknown(db);
+    vi.mocked(pollComfyJobResult).mockResolvedValueOnce({ state: "running" });
+    const reconcile = vi.fn(async () => ({ state: "found" as const, promptId: "pid-found" }));
+    const before = submitted();
+    await expect(
+      runVideoGeneration(db, resumed(), undefined, undefined, undefined, { reconcile }),
+    ).rejects.toBeInstanceOf(AsyncJobPendingError);
+    expect(reconcile).toHaveBeenCalledWith(expect.any(String), "cnd_prev", { sinceMs: 1 });
+    expect(prev(db)).toMatchObject({ state: "remote_pending", remoteJobId: "pid-found" });
+    expect(vi.mocked(pollComfyJobResult).mock.calls.at(-1)?.[2]).toBe("pid-found");
+    expect(submitted()).toBe(before);
+    expect(db.select().from(videoCandidates).all()).toHaveLength(1);
+  });
+
+  it("无作业号可能已送达 + 对账 absent 第一次：保持待确认交恢复循环，不重提", async () => {
+    const db = seedComfy();
+    previousUnknown(db);
+    const reconcile = vi.fn(async () => ({ state: "absent" as const }));
+    const before = submitted();
+    await expect(
+      runVideoGeneration(db, resumed(), undefined, undefined, undefined, { reconcile }),
+    ).rejects.toBeInstanceOf(AsyncJobPendingError);
+    expect(prev(db)).toMatchObject({ state: "submission_unknown", remoteJobId: null });
+    expect(prev(db).errorReason).toContain("absent=1");
+    expect(submitted()).toBe(before);
+    expect(db.select().from(videoCandidates).all()).toHaveLength(1);
+  });
+
+  it("无作业号可能已送达 + 对账连续第二次 absent：判未受理，同一次续跑直接重提（无预占时）", async () => {
+    const db = seedComfy();
+    previousUnknown(db, "[comfy_submission_reconciling] absent=1");
+    const reconcile = vi.fn(async () => ({ state: "absent" as const }));
+    const before = submitted();
+    await runVideoGeneration(db, resumed(), undefined, undefined, undefined, { reconcile });
+    expect(prev(db)).toMatchObject({ state: "failed", remoteState: "not_accepted" });
+    expect(submitted()).toBe(before + 1);
+    expect(db.select().from(videoCandidates).all()).toHaveLength(2);
+  });
+
+  it("预占不双扣：对账判未受理但预占仍是 uncertain（可能已送达）时，续跑不新开预占、不提交，以 billing_request_pending 停止且不再重试", async () => {
+    const db = seedComfy();
+    makeBilled(db);
+    // 第一次执行：/prompt 已发出后连接被重置 → 预占保留并记 uncertain。
+    vi.mocked(runComfyJob).mockImplementationOnce(async (...args: unknown[]) => {
+      (args[5] as { onBeforeQueue?: () => void }).onBeforeQueue?.();
+      throw new ComfySubmissionError("maybe_accepted", "prompt_sent", new Error("hang up"));
+    });
+    await expect(runVideoGeneration(db, task(comfyModel))).rejects.toBeInstanceOf(
+      AsyncJobPendingError,
+    );
+    db.update(videoCandidates)
+      .set({
+        remoteSubmittedAt: 1,
+        lastPolledAt: 1,
+        errorReason: "[comfy_submission_reconciling] absent=1",
+      })
+      .run();
+    const candidateId = db.select().from(videoCandidates).get()!.id;
+    const ledgerBefore = ledger(db);
+    expect(ledgerBefore).toEqual([
+      `reserve:${BILLING_REF}:reserve`,
+      `uncertain:${BILLING_REF}:uncertain`,
+    ]);
+    const reconcile = vi.fn(async () => ({ state: "absent" as const }));
+    const before = submitted();
+    const error = (await runVideoGeneration(
+      db,
+      resumed("reconciled_absent"),
+      undefined,
+      undefined,
+      undefined,
+      { reconcile },
+    ).catch((e: unknown) => e)) as Error & { retry?: { retry?: boolean } };
+    expect(error.message).toBe("billing_request_pending");
+    expect(error.retry?.retry).toBe(false);
+    expect(submitted()).toBe(before);
+    expect(ledger(db)).toEqual(ledgerBefore);
+    expect(balance(db, "usr_1")).toBe(94);
+    expect(
+      db.select().from(videoCandidates).where(eq(videoCandidates.id, candidateId)).get(),
+    ).toMatchObject({ remoteState: "not_accepted" });
+    vi.unstubAllEnvs();
+  });
+
+  it("无作业号可能已送达 + 对账 unknown：标记 blocked 转人工，绝不重提", async () => {
+    const db = seedComfy();
+    previousUnknown(db);
+    const reconcile = vi.fn(async () => ({ state: "unknown" as const, reason: "queue_http_500" }));
+    const before = submitted();
+    await expect(
+      runVideoGeneration(db, resumed(), undefined, undefined, undefined, { reconcile }),
+    ).rejects.toBeInstanceOf(AsyncJobPendingError);
+    expect(prev(db)).toMatchObject({ state: "blocked", remoteJobId: null });
+    expect(submitted()).toBe(before);
+    expect(db.select().from(videoCandidates).all()).toHaveLength(1);
+  });
+
+  it("对账不可用（抛错）同样转 blocked，不重提", async () => {
+    const db = seedComfy();
+    previousUnknown(db);
+    const reconcile = vi.fn(async () => {
+      throw new Error("gateway down");
+    });
+    const before = submitted();
+    await expect(
+      runVideoGeneration(db, resumed("lease_expired"), undefined, undefined, undefined, {
+        reconcile,
+      }),
+    ).rejects.toBeInstanceOf(AsyncJobPendingError);
+    expect(prev(db).state).toBe("blocked");
+    expect(submitted()).toBe(before);
+  });
+
+  it("没有回收标记的普通重试不触发对账：仍按旧规则停在待确认", async () => {
+    const db = seedComfy();
+    previousUnknown(db);
+    const reconcile = vi.fn();
+    await expect(
+      runVideoGeneration(db, task(comfyModel), undefined, undefined, undefined, { reconcile }),
+    ).rejects.toBeInstanceOf(AsyncJobPendingError);
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(prev(db).state).toBe("submission_unknown");
   });
 });

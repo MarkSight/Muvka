@@ -475,8 +475,18 @@ export const HOST_RECOVERY_MAX_ATTEMPTS = 3;
 /** 回收标记写在任务 `payload` 里的键。 */
 export const HOST_RECOVERY_PAYLOAD_KEY = "hostRecovery";
 
-/** 回收来源：启动时回收他 owner 的行，或运行期心跳超时回收。 */
-export type HostRecoveryReason = "restart" | "lease_expired";
+/**
+ * 回收来源：启动时回收他 owner 的行（restart）、运行期心跳超时回收（lease_expired），
+ * 或恢复循环对账确认「网关从未收到该提交」后把已失败的任务重新入队（reconciled_absent）。
+ */
+export type HostRecoveryReason = "restart" | "lease_expired" | "reconciled_absent";
+
+/** 合法的回收来源；读标记时据此校验，新增来源只改这里与类型。 */
+const HOST_RECOVERY_REASONS: readonly HostRecoveryReason[] = [
+  "restart",
+  "lease_expired",
+  "reconciled_absent",
+];
 
 /** 任务被回收续跑的标记；`count` 是累计退回次数。 */
 export interface HostRecoveryMarker {
@@ -502,8 +512,8 @@ export function readHostRecoveryMarker(
   if (!raw || typeof raw !== "object") return null;
   const { count, reason, at } = raw as Record<string, unknown>;
   if (typeof count !== "number" || !Number.isInteger(count) || count < 1) return null;
-  if (reason !== "restart" && reason !== "lease_expired") return null;
-  return { count, reason, at: typeof at === "number" ? at : 0 };
+  if (!(HOST_RECOVERY_REASONS as readonly unknown[]).includes(reason)) return null;
+  return { count, reason: reason as HostRecoveryReason, at: typeof at === "number" ? at : 0 };
 }
 
 /** 按类型取能力声明；`type` 已是 `TaskType`，这里直接查表，不做运行时校验。 */

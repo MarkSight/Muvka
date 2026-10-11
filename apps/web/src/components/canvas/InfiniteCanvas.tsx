@@ -43,6 +43,7 @@ import {
 } from "@/lib/client/continuityConfirm";
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { confirmRegenerate, promptGenerationMode } from "@/lib/client/promptGeneration";
+import { regenerateCreditsConfirm } from "@/lib/client/retryPolicy";
 import {
   type TaskLike,
   isEquivalentTaskActive,
@@ -1743,6 +1744,11 @@ export function InfiniteCanvas({
     node.kind === "track" ? node.media.kind === "video" && !!node.media.src : !!node.media.src;
   // 覆盖已有产物前先确认，和删除守卫同一口径；首次生成直接提交。
   const regenerateFlow = resolveRegenerateFlow(undefined);
+  /** 覆盖确认：含视频轨时按产品语义写明会再次消耗积分（`retryPolicy`），其余沿用通用覆盖提示。 */
+  const overwriteConfirm = (nodes: CanvasNode[]) =>
+    nodes.some((node) => node.kind === "track")
+      ? regenerateCreditsConfirm(t)
+      : { message: t.regenerateConfirm };
   /** 单节点生成的统一入口：不可生成、已有活动任务或正在提交时直接忽略。 */
   const runGenerate = async (node: CanvasNode) => {
     if (
@@ -1754,15 +1760,15 @@ export function InfiniteCanvas({
     if (
       regenerateFlow === "legacy-confirm" &&
       nodeHasResult(node) &&
-      !(await confirm(t.regenerateConfirm))
+      !(await confirm(overwriteConfirm([node])))
     )
       return;
     generate.mutate(node);
   };
   /** 批量生成入口：只要有一张会被覆盖就先确认一次。 */
   const runGenerateSelected = async () => {
-    const overwrites = selectedGeneratableNodes.some(nodeHasResult);
-    if (overwrites && !(await confirm(t.regenerateConfirm))) return;
+    const overwrites = selectedGeneratableNodes.filter(nodeHasResult);
+    if (overwrites.length > 0 && !(await confirm(overwriteConfirm(overwrites)))) return;
     generateSelected.mutate();
   };
 

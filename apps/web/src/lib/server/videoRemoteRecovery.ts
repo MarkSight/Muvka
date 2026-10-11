@@ -543,6 +543,11 @@ export async function recoverVideoRemoteResults(
     onCandidateChange?: (event: { projectId: string; trackId: string }) => void;
     /** 向网关对账的实现；测试注入替身，缺省走真实的只读查询。 */
     reconcile?: typeof reconcileComfySubmission;
+    /**
+     * 对账判「未受理」后的重新入队回调（D-211/D-214）：参数是候选所属任务 id。
+     * 由宿主接到任务中心的 `requeueAfterReconciledAbsent`；缺省不通知（任务保持失败，等用户重试）。
+     */
+    requeueTask?: (taskId: string) => void;
   } = {},
 ): Promise<VideoRemoteRecoveryResult> {
   const timestamp = options.nowMs ?? now();
@@ -552,6 +557,7 @@ export async function recoverVideoRemoteResults(
     limit: options.limit ?? 10,
     reconcile: options.reconcile ?? reconcileComfySubmission,
     onCandidateChange: options.onCandidateChange,
+    requeueTask: options.requeueTask,
   });
 
   // 扫描范围包含可恢复状态，以及超过等待上限的 submission_unknown；后者当前没有生产写入方，
@@ -618,6 +624,137 @@ function recordedAbsentCount(reason: string | null): number {
   return Number(/absent=(\d+)/.exec(reason)?.[1] ?? 0);
 }
 
+/** 对账命中：写回作业号，候选转 `remote_pending` 交常规恢复轮询。 */
+function markSubmissionFound(
+  db: MarkArtLandDb,
+  candidateId: string,
+  promptId: string,
+  timestamp: number,
+): void {
+  db.update(videoCandidates)
+    .set({
+      state: "remote_pending",
+      remoteJobId: promptId,
+      remoteState: "running",
+      recoveryState: "pending",
+      recoverAfter: null,
+      errorReason: null,
+      lastPolledAt: timestamp,
+    })
+    .where(eq(videoCandidates.id, candidateId))
+    .run();
+}
+
+/** 连续确认网关里没有该提交：候选标「未受理」（failed + `remoteState = not_accepted`）。 */
+function markSubmissionNotAccepted(
+  db: MarkArtLandDb,
+  candidateId: string,
+  absent: number,
+  timestamp: number,
+): void {
+  db.update(videoCandidates)
+    .set({
+      state: "failed",
+      remoteState: "not_accepted",
+      recoveryState: "none",
+      recoverAfter: null,
+      lastPolledAt: timestamp,
+      errorReason: `[comfy_submission_not_delivered] The generation service has no submission with this id after ${absent} consecutive checks; it was not accepted.`,
+    })
+    .where(eq(videoCandidates.id, candidateId))
+    .run();
+}
+
+/** 记一次 absent 并退避一个恢复周期（连续计数写在 errorReason 的对账标记里）。 */
+function recordSubmissionAbsent(
+  db: MarkArtLandDb,
+  candidateId: string,
+  absent: number,
+  timestamp: number,
+): void {
+  db.update(videoCandidates)
+    .set({
+      recoverAfter: timestamp + RECOVERY_INTERVAL_MS,
+      lastPolledAt: timestamp,
+      errorReason: `${RECONCILING_MARKER} absent=${absent}`,
+    })
+    .where(eq(videoCandidates.id, candidateId))
+    .run();
+}
+
+/** 回收续跑时对一条「无作业号、送达未确认」候选的对账结论。 */
+export type ResumeReconcileVerdict =
+  /** 网关里有：已写回作业号，调用方走常规恢复轮询，绝不重提。 */
+  | "found"
+  /** 连续两次确认没有：候选已标「未受理」，允许重提。 */
+  | "not_accepted"
+  /** 还没凑够两次 absent（或提交太新）：保持待确认，交恢复循环继续，不重提。 */
+  | "pending"
+  /** 对账不可用或不确定：候选已转 blocked 交人工，不重提。 */
+  | "blocked";
+
+/**
+ * 回收续跑（D-214）时对无作业号的 `submission_unknown` 候选先对账再决定动作。
+ *
+ * 与恢复循环共用同一套记账：absent 要连续 {@link ABSENT_CONFIRMATIONS} 次（续跑这一次算一次，
+ * 下一次由循环在一个恢复周期后补）；提交不满 {@link SUBMISSION_RECONCILE_MIN_AGE_MS} 不对账，
+ * 避免把在途请求误判为 absent。与循环的差别：续跑要的是立刻的结论，所以 unknown、网关地址解析不到
+ * （非 ComfyUI 或配置缺失）、对账抛错一律转 blocked 交人工——不退避等待，更不重提。
+ * 候选不是「无作业号的 submission_unknown」时不写任何东西：已有作业号返回 found，其余返回 blocked。
+ */
+export async function reconcileUnconfirmedSubmissionForResume(
+  db: MarkArtLandDb,
+  candidateId: string,
+  options: { nowMs?: number; reconcile?: typeof reconcileComfySubmission } = {},
+): Promise<ResumeReconcileVerdict> {
+  const timestamp = options.nowMs ?? now();
+  const row = db.select().from(videoCandidates).where(eq(videoCandidates.id, candidateId)).get();
+  if (!row) return "blocked";
+  if (row.remoteJobId) return "found";
+  if (row.state !== "submission_unknown") return "blocked";
+
+  const baseUrl = resolveComfyBaseUrlForCandidate(db, row);
+  if (!baseUrl) {
+    markVideoRemoteUnknownReceipt(db, {
+      candidateId,
+      reason:
+        "Cannot reconcile this submission with the generation service after the restart. Manual inspection required.",
+      timestamp,
+    });
+    return "blocked";
+  }
+  const submittedAt = row.remoteSubmittedAt ?? row.lastPolledAt ?? timestamp;
+  if (timestamp - submittedAt < SUBMISSION_RECONCILE_MIN_AGE_MS) return "pending";
+
+  let verdict: ComfyReconcileResult;
+  try {
+    verdict = await (options.reconcile ?? reconcileComfySubmission)(baseUrl, row.id, {
+      sinceMs: submittedAt,
+    });
+  } catch {
+    verdict = { state: "unknown", reason: "reconcile_threw" };
+  }
+  if (verdict.state === "found") {
+    markSubmissionFound(db, row.id, verdict.promptId, timestamp);
+    return "found";
+  }
+  if (verdict.state === "absent") {
+    const absent = recordedAbsentCount(row.errorReason) + 1;
+    if (absent >= ABSENT_CONFIRMATIONS) {
+      markSubmissionNotAccepted(db, row.id, absent, timestamp);
+      return "not_accepted";
+    }
+    recordSubmissionAbsent(db, row.id, absent, timestamp);
+    return "pending";
+  }
+  markVideoRemoteUnknownReceipt(db, {
+    candidateId,
+    reason: `Could not confirm whether the generation service received this submission (${verdict.reason}). Manual inspection required.`,
+    timestamp,
+  });
+  return "blocked";
+}
+
 /**
  * 处理没有 `remoteJobId` 的 `submission_unknown` 候选（D-211）。
  *
@@ -634,6 +771,7 @@ async function processSubmissionUnknownRows(
     limit: number;
     reconcile: typeof reconcileComfySubmission;
     onCandidateChange?: (event: { projectId: string; trackId: string }) => void;
+    requeueTask?: (taskId: string) => void;
   },
 ): Promise<{ checked: number; pending: number; failed: number; blocked: number }> {
   const { timestamp } = input;
@@ -682,18 +820,7 @@ async function processSubmissionUnknownRows(
     }
 
     if (verdict.state === "found") {
-      db.update(videoCandidates)
-        .set({
-          state: "remote_pending",
-          remoteJobId: verdict.promptId,
-          remoteState: "running",
-          recoveryState: "pending",
-          recoverAfter: null,
-          errorReason: null,
-          lastPolledAt: timestamp,
-        })
-        .where(eq(videoCandidates.id, row.id))
-        .run();
+      markSubmissionFound(db, row.id, verdict.promptId, timestamp);
       // 不在这里计数：它会被紧随其后的常规扫描当作 remote_pending 候选处理并计数。
       out.checked -= 1;
       changed();
@@ -703,29 +830,21 @@ async function processSubmissionUnknownRows(
     if (verdict.state === "absent") {
       const absent = recordedAbsentCount(row.errorReason) + 1;
       if (absent >= ABSENT_CONFIRMATIONS) {
-        db.update(videoCandidates)
-          .set({
-            state: "failed",
-            remoteState: "not_accepted",
-            recoveryState: "none",
-            recoverAfter: null,
-            lastPolledAt: timestamp,
-            errorReason: `[comfy_submission_not_delivered] The generation service has no submission with this id after ${absent} consecutive checks; it was not accepted.`,
-          })
-          .where(eq(videoCandidates.id, row.id))
-          .run();
+        markSubmissionNotAccepted(db, row.id, absent, timestamp);
         out.failed += 1;
         changed();
+        // 任务此前已因「待确认」结束为 failed：通知宿主把它重新入队一次（预算由任务中心管）。
+        // 回调故障不得回滚候选标记，也不得让整轮扫描中断。
+        if (row.taskId && input.requeueTask) {
+          try {
+            input.requeueTask(row.taskId);
+          } catch (error) {
+            console.warn("[video-remote-recovery] requeue after reconcile failed", error);
+          }
+        }
         continue;
       }
-      db.update(videoCandidates)
-        .set({
-          recoverAfter: timestamp + RECOVERY_INTERVAL_MS,
-          lastPolledAt: timestamp,
-          errorReason: `${RECONCILING_MARKER} absent=${absent}`,
-        })
-        .where(eq(videoCandidates.id, row.id))
-        .run();
+      recordSubmissionAbsent(db, row.id, absent, timestamp);
       out.pending += 1;
       continue;
     }
@@ -767,6 +886,8 @@ export function startVideoRemoteRecoveryLoop(
     /** tick 间隔，单位 ms；缺省 `RECOVERY_INTERVAL_MS`。 */
     intervalMs?: number;
     onCandidateChange?: (event: { projectId: string; trackId: string }) => void;
+    /** 对账判「未受理」后的重新入队回调，见 {@link recoverVideoRemoteResults}。 */
+    requeueTask?: (taskId: string) => void;
   } = {},
 ): () => void {
   const intervalMs = options.intervalMs ?? RECOVERY_INTERVAL_MS;
@@ -776,7 +897,10 @@ export function startVideoRemoteRecoveryLoop(
     if (stopped || running) return;
     running = true;
     try {
-      await recoverVideoRemoteResults(db, { onCandidateChange: options.onCandidateChange });
+      await recoverVideoRemoteResults(db, {
+        onCandidateChange: options.onCandidateChange,
+        requeueTask: options.requeueTask,
+      });
     } catch (error) {
       console.warn("[video-remote-recovery] recovery tick failed", error);
     } finally {

@@ -374,6 +374,15 @@ const en = {
   queueEmptyFailed: "No failed tasks to retry.",
   queueCancel: "Cancel",
   queueRetry: "Retry",
+  retryFree: "Retry (no charge)",
+  retryDuplicateTitle: "This may duplicate the shot",
+  retryDuplicateConfirm:
+    "The generation service may already have received this shot and we cannot confirm it. Retrying may generate the same shot twice and use credits twice. Retry anyway?",
+  retryDuplicateConfirmLabel: "Retry anyway",
+  retryDuplicateBatchNote:
+    "Some selected tasks may already have been received by the generation service. Retrying them may generate those shots twice and use credits twice.",
+  regenerateCreditsConfirm:
+    "Regenerating will use credits again and overwrites the existing result. Continue?",
   queueDelete: "Delete",
   queueDeleteConfirm: "Delete this failed task from the queue? This cannot be undone.",
   queueDeleteSelected: "Delete selected",
@@ -3769,6 +3778,14 @@ const zh: Dict = {
   queueEmptyFailed: "没有可重试的失败任务。",
   queueCancel: "取消",
   queueRetry: "重试",
+  retryFree: "重试（不扣费）",
+  retryDuplicateTitle: "可能重复生成",
+  retryDuplicateConfirm:
+    "生成服务可能已经收到这个镜头，但目前无法确认。重试可能重复生成同一镜头，并再次消耗积分。仍要重试吗？",
+  retryDuplicateConfirmLabel: "仍要重试",
+  retryDuplicateBatchNote:
+    "所选任务中有些可能已被生成服务收到。重试它们可能重复生成同一镜头，并再次消耗积分。",
+  regenerateCreditsConfirm: "重新生成将再次消耗积分，并覆盖已有结果。确定继续吗？",
   queueDelete: "删除",
   queueDeleteConfirm: "确定从任务队列中删除这条失败任务吗？删除后不可恢复。",
   queueDeleteSelected: "删除所选",
@@ -6653,6 +6670,15 @@ const ja: Dict = {
   queueEmptyFailed: "再試行できる失敗タスクはありません。",
   queueCancel: "キャンセル",
   queueRetry: "再試行",
+  retryFree: "再試行（課金なし）",
+  retryDuplicateTitle: "重複生成の可能性があります",
+  retryDuplicateConfirm:
+    "生成サービスがこのショットをすでに受け取っている可能性がありますが、確認できません。再試行すると同じショットが重複して生成され、クレジットが再度消費される可能性があります。それでも再試行しますか？",
+  retryDuplicateConfirmLabel: "それでも再試行",
+  retryDuplicateBatchNote:
+    "選択したタスクの一部は、生成サービスがすでに受け取っている可能性があります。再試行すると同じショットが重複して生成され、クレジットが再度消費される可能性があります。",
+  regenerateCreditsConfirm:
+    "再生成するとクレジットが再度消費され、既存の結果が上書きされます。続行しますか？",
   queueDelete: "削除",
   queueDeleteConfirm: "この失敗タスクをキューから削除しますか？元に戻せません。",
   queueDeleteSelected: "選択した項目を削除",

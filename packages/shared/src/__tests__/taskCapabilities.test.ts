@@ -17,6 +17,7 @@ import {
   allTaskCapabilities,
   assertTaskCreatable,
   modelKindForTask,
+  readHostRecoveryMarker,
   taskAvailability,
   taskCapability,
 } from "../taskCapabilities.js";
@@ -174,5 +175,29 @@ describe("task capabilities", () => {
         error: { code: "disabled_task_type" },
       });
     }
+  });
+});
+
+describe("host recovery marker", () => {
+  it.each(["restart", "lease_expired", "reconciled_absent"] as const)(
+    "reads reason %s",
+    (reason) => {
+      expect(readHostRecoveryMarker({ hostRecovery: { count: 2, reason, at: 5 } })).toEqual({
+        count: 2,
+        reason,
+        at: 5,
+      });
+    },
+  );
+
+  it("rejects unknown reasons, bad counts and missing markers", () => {
+    expect(
+      readHostRecoveryMarker({ hostRecovery: { count: 1, reason: "other", at: 1 } }),
+    ).toBeNull();
+    expect(
+      readHostRecoveryMarker({ hostRecovery: { count: 0, reason: "restart", at: 1 } }),
+    ).toBeNull();
+    expect(readHostRecoveryMarker({})).toBeNull();
+    expect(readHostRecoveryMarker(null)).toBeNull();
   });
 });

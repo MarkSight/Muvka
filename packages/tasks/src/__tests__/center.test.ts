@@ -798,6 +798,111 @@ describe("TaskCenter", () => {
       expect(again.task.id).toBe(task.id);
     });
   });
+
+  describe("D-214 对账判未受理后的重新入队（reconciled_absent）", () => {
+    /** 造一行已 failed 的任务，模拟 worker 以 AsyncJobPendingError(retry:false) 结束后的状态。 */
+    function failedRow(
+      center: TaskCenter,
+      db: ReturnType<typeof makeDb>,
+      type: TaskType,
+      extra: Partial<typeof tasks.$inferInsert> = {},
+    ) {
+      const task = center.create({
+        projectId: "p1",
+        type,
+        relatedObject: { kind: "video_track", id: "trk-1" },
+        model: "m1",
+        payload: { shot: 3 },
+      });
+      db.update(tasks)
+        .set({
+          state: "failed",
+          startTime: now(),
+          endTime: now(),
+          failureReason: "remote_receipt_exists: recover the original shot before retrying",
+          retryCount: 1,
+          ...extra,
+        })
+        .where(eq(tasks.id, task.id))
+        .run();
+      return task;
+    }
+
+    it("failed 的 video_generation 退回 pending 并写 reconciled_absent 标记，retryCount 与 payload 保留，不发 cancelled", () => {
+      const db = makeDb();
+      const events: TaskRow[] = [];
+      const center = new TaskCenter(db, { onTaskChange: ({ task }) => events.push(task) });
+      const task = failedRow(center, db, "video_generation");
+      events.length = 0;
+
+      const row = center.requeueAfterReconciledAbsent(task.id);
+
+      expect(row).toMatchObject({
+        state: "pending",
+        retryCount: 1,
+        failureReason: null,
+        endTime: null,
+        workerOwner: null,
+        relatedObject: { kind: "video_track", id: "trk-1" },
+      });
+      expect(row?.payload).toMatchObject({ shot: 3 });
+      expect(readHostRecoveryMarker(row?.payload)).toMatchObject({
+        count: 1,
+        reason: "reconciled_absent",
+      });
+      expect(events.map((event) => event.state)).toEqual(["pending"]);
+    });
+
+    it("只重新入队一次：第二次调用时任务已是 pending，不再累计", () => {
+      const db = makeDb();
+      const center = new TaskCenter(db);
+      const task = failedRow(center, db, "video_generation");
+      center.requeueAfterReconciledAbsent(task.id);
+      center.requeueAfterReconciledAbsent(task.id);
+      expect(readHostRecoveryMarker(center.get(task.id)?.payload)?.count).toBe(1);
+    });
+
+    it("预算沿用 HOST_RECOVERY_MAX_ATTEMPTS：与重启回收共用计数，耗尽后维持 failed 并保留原因", () => {
+      const db = makeDb();
+      const center = new TaskCenter(db);
+      const task = failedRow(center, db, "video_generation", {
+        payload: {
+          shot: 3,
+          hostRecovery: { count: HOST_RECOVERY_MAX_ATTEMPTS, reason: "restart", at: 1 },
+        },
+      });
+      const row = center.requeueAfterReconciledAbsent(task.id);
+      expect(row?.state).toBe("failed");
+      expect(row?.failureReason).toContain("remote_receipt_exists");
+      expect(readHostRecoveryMarker(row?.payload)?.count).toBe(HOST_RECOVERY_MAX_ATTEMPTS);
+    });
+
+    it("非 failed 的任务不动（running / cancelled / succeeded）", () => {
+      const db = makeDb();
+      const center = new TaskCenter(db);
+      for (const state of ["running", "cancelled", "succeeded"] as const) {
+        const task = failedRow(center, db, "video_generation", { state });
+        expect(center.requeueAfterReconciledAbsent(task.id)?.state).toBe(state);
+        expect(readHostRecoveryMarker(center.get(task.id)?.payload)).toBeNull();
+      }
+    });
+
+    it.each(TaskType.options.filter((type) => type !== "video_generation"))(
+      "其它任务类型 %s 不受影响：仍是 failed，不写标记",
+      (type) => {
+        const db = makeDb();
+        const center = new TaskCenter(db);
+        const task = failedRow(center, db, type);
+        expect(center.requeueAfterReconciledAbsent(task.id)?.state).toBe("failed");
+        expect(readHostRecoveryMarker(center.get(task.id)?.payload)).toBeNull();
+      },
+    );
+
+    it("不存在的任务返回 undefined", () => {
+      const center = new TaskCenter(makeDb());
+      expect(center.requeueAfterReconciledAbsent("nope")).toBeUndefined();
+    });
+  });
 });
 
 /** 池策略由测试完全掌控的中心：全局上限放宽，避免它干扰池级断言。 */

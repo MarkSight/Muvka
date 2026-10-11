@@ -100,6 +100,14 @@ import {
 import { activeOnlyQueryRefetchInterval } from "@/lib/client/polling";
 import { confirmRegenerate, promptGenerationMode } from "@/lib/client/promptGeneration";
 import { invalidateQuery } from "@/lib/client/queryInvalidation";
+import {
+  type RetryKind,
+  latestVideoFailureReason,
+  regenerateCreditsConfirm,
+  retryActionLabel,
+  retryConfirm,
+  retryKindOf,
+} from "@/lib/client/retryPolicy";
 import { readyIds, useSelection } from "@/lib/client/selection";
 import { formatStoryboardStreamItem } from "@/lib/client/storyboardStreamPreview";
 import {
@@ -2521,10 +2529,17 @@ function EpisodeTracksPanel({
   };
 
   // 首次生成视频直接过；已经选过成片（覆盖）就先确认。
-  const runVideos = async (ids: string[]) => {
+  // 重试与重新生成的语义见 `retryPolicy`：失败后的重试按失败码分流（不扣费直接提；可能重复先确认），
+  // 其余覆盖已有成片的重新生成确认「将再次消耗积分」。批量入口一律按 plain 走覆盖确认。
+  const runVideos = async (ids: string[], retryKind: RetryKind = "plain") => {
     if (ids.length === 0) return;
     const overwrites = ids.some((id) => trackById.get(id)?.selectedCandidateId);
-    if (overwrites && !(await confirm(t.regenerateConfirm))) return;
+    const retryConfirmOptions = retryConfirm(retryKind, t);
+    if (retryConfirmOptions) {
+      if (!(await confirm(retryConfirmOptions))) return;
+    } else if (retryKind === "plain" && overwrites) {
+      if (!(await confirm(regenerateCreditsConfirm(t)))) return;
+    }
     // `confirmed: false`：未过连贯性门时服务端会回确认类失败，由 onSuccess 里的重试逻辑接手。
     generate.mutate({ trackIds: ids, confirmed: false });
   };
@@ -2616,8 +2631,15 @@ function EpisodeTracksPanel({
             active: promptActive,
             submitting: generatePrompt.isPending,
           });
+          // 最新一次成片任务失败时按失败码决定按钮语义；没有失败（或后来成功）就走生成 / 重新生成。
+          const videoRetryKind = retryKindOf(latestVideoFailureReason(taskRows, track.id));
           const videoState = taskButtonState({
-            label: track.selectedCandidateId ? t.regenerate : t.generateVideo,
+            label:
+              videoRetryKind !== "plain"
+                ? retryActionLabel(videoRetryKind, t)
+                : track.selectedCandidateId
+                  ? t.regenerate
+                  : t.generateVideo,
             activeLabel: t.generating,
             submittingLabel: t.generating,
             disabled: !track.prompt,
@@ -2716,7 +2738,7 @@ function EpisodeTracksPanel({
                     type="button"
                     className="btn btn-secondary"
                     disabled={videoState.disabled}
-                    onClick={() => runVideos([track.id])}
+                    onClick={() => runVideos([track.id], videoRetryKind)}
                   >
                     {videoState.busy && <Loader2 size={12} className="animate-spin" />}
                     {videoState.label}

@@ -21,6 +21,7 @@ import {
 } from "@/components/queue/QueueTaskCard";
 import { api } from "@/lib/api";
 import { invalidateTasksQuery } from "@/lib/client/queryInvalidation";
+import { batchRetryMessage } from "@/lib/client/retryPolicy";
 import { useSelection } from "@/lib/client/selection";
 import { taskDescription } from "@/lib/client/taskDescription";
 import { type TaskQueueFilter, useTaskQueue } from "@/lib/client/taskQueueStore";
@@ -293,7 +294,8 @@ export function GlobalQueueWidget({ projectId, embedded = false }: GlobalQueueWi
                         count={selectedTasks.length}
                         disabled={retryBatch.isPending || deleteBatch.isPending}
                         onConfirm={async (message) => {
-                          if (!(await confirm(message))) return;
+                          const reasons = selectedTasks.map((task) => task.failureReason);
+                          if (!(await confirm(batchRetryMessage(message, reasons, t)))) return;
                           retryBatch.mutate(selectedTasks.map((task) => task.id));
                         }}
                       />
