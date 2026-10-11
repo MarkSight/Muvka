@@ -27,6 +27,11 @@ interface DiagnosticEntry {
   countKey?: string;
   /** 细节命中 `pattern` 时改用 `key` 的词条（服务端码不变，只靠细节区分成因）。 */
   detailVariants?: ReadonlyArray<{ pattern: RegExp; key: string }>;
+  /**
+   * 任务中心在失败原因里写的重试计数（`will retry (N/M)` / `will not retry (N/M)`）：
+   * 命中时改用带次数的词条，占位符 `{attempt}`（第几次自动重提）与 `{max}`（预算上限）。
+   */
+  retryKeys?: { retrying: string; exhausted: string };
   /** 码后缀是 `路径(约束),路径…` 时，在白话后追加本地化的字段与约束。 */
   fieldDetail?: boolean;
 }
@@ -105,7 +110,13 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   out_of_range: { key: "diagnosticCode_out_of_range" },
   // ComfyUI 提交失败（D-210/D-211）：服务端消息以 `[码] 原文` 开头，原文含的「无法连接到生成服务」
   // 不得抢走这些码的白话（见 `diagnosticReasonText` 的优先级）。
-  comfy_submission_not_delivered: { key: "diagnosticCode_comfy_submission_not_delivered" },
+  comfy_submission_not_delivered: {
+    key: "diagnosticCode_comfy_submission_not_delivered",
+    retryKeys: {
+      retrying: "diagnosticCode_comfy_submission_retrying",
+      exhausted: "diagnosticCode_comfy_submission_exhausted",
+    },
+  },
   comfy_submission_reconciling: { key: "diagnosticCode_comfy_submission_reconciling" },
   comfy_submission_unconfirmed: { key: "diagnosticCode_comfy_submission_unconfirmed" },
   // 入库前去除原声失败（D-215）：服务端写 `video_audio_strip_failed: 细节`，细节不进白话。
@@ -281,6 +292,18 @@ export function knownDiagnosticCodeText(
   for (const variant of entry.detailVariants ?? []) {
     const text = variant.pattern.test(detail) ? dictText(t, variant.key) : null;
     if (text) return text;
+  }
+  if (entry.retryKeys) {
+    const retry = /will (not )?retry \((\d+)\/(\d+)\)/.exec(detail);
+    if (retry) {
+      const [, notRetry, count, max] = retry;
+      // 「第 N 次」是即将发起的这一次；用尽时 count 已等于 max。max 为 0 说明没有自动重提预算，用通用句。
+      const template =
+        Number(max) > 0
+          ? dictText(t, notRetry ? entry.retryKeys.exhausted : entry.retryKeys.retrying)
+          : null;
+      if (template) return interpolateMessage(template, { attempt: count ?? "", max: max ?? "" });
+    }
   }
   const base = dictText(t, entry.key);
   if (base && entry.fieldDetail) {

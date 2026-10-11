@@ -15,6 +15,11 @@
  * 30 秒没续上的 running 行才会被判为孤儿并取消。启动时例外：启动器的 Data Root 锁保证同一
  * 数据根只有一个进程，所以 `start()` 立即回收 `workerOwner` 不是本实例的 running 行（心跳新鲜
  * 也回收）。重启时 pending 任务保留（可继续跑），只有遗留的 running 行被回收。
+ * 回收的去向取决于类型（D-214）：声明为「可续跑」的类型（`HOST_RESUMABLE_TASK_TYPES`，目前只有
+ * `video_generation`）退回 `pending` 并在 payload 写 `hostRecovery` 标记（累计次数、来源），
+ * 保留 `retryCount`、payload、关联对象，不发 cancelled；其余类型落 `cancelled`。同一任务最多
+ * 退回 `HOST_RECOVERY_MAX_ATTEMPTS` 次，超限落 cancelled，避免反复崩溃的任务无限重投。
+ * 退回不是重新提交：worker 读到标记后必须先对账远端状态，再决定接管、重提或转人工。
  *
  * 重试：错误对象带 `retry: { retry: false }` 时不重试，最多重试 `maxRetries` 次；不带
  * `retry` 字段的普通异常一律按可重试处理，所以鉴权、预算、非法输入这类不该重试的错误必须由
@@ -23,11 +28,16 @@
 
 import { type MarkArtLandDb, and, eq, inArray, isNull, tasks } from "@markartland/db";
 import {
+  HOST_RECOVERY_MAX_ATTEMPTS,
+  HOST_RECOVERY_PAYLOAD_KEY,
+  type HostRecoveryMarker,
   type TaskState,
   type TaskType,
   TaskType as TaskTypeSchema,
+  isHostResumableTaskType,
   newId,
   now,
+  readHostRecoveryMarker,
 } from "@markartland/shared";
 
 /** `tasks` 表的一行（drizzle 推导），调用方拿到的任务对象就是它。 */
@@ -451,7 +461,8 @@ export class TaskCenter {
   }
 
   /**
-   * 回收失主的租约：把本进程没有在跑、且心跳缺失或超时的 running 行改成 cancelled；
+   * 回收失主的租约：把本进程没有在跑、且心跳缺失或超时的 running 行改成 cancelled
+   * （可续跑类型退回 pending，见类注释的 D-214）；
    * `reclaimForeignOwners`（仅 `start` 传入）时，`workerOwner` 不等于本实例的 running 行不看心跳一律回收。
    * 排队中的任务不动——它是持久工作，重启后可以继续跑；只有 running 行代表一次可能
    * 已经丢失 owner 的执行（远端 provider 任务也许还在进行）。
@@ -467,6 +478,8 @@ export class TaskCenter {
         id: tasks.id,
         workerOwner: tasks.workerOwner,
         workerHeartbeatAt: tasks.workerHeartbeatAt,
+        type: tasks.type,
+        payload: tasks.payload,
       })
       .from(tasks)
       // 排队中的任务是持久的，进程重启后可以安全继续。
@@ -481,16 +494,42 @@ export class TaskCenter {
             !t.workerHeartbeatAt ||
             t.workerHeartbeatAt < staleBefore),
       );
+    const reason: HostRecoveryMarker["reason"] = options.reclaimForeignOwners
+      ? "restart"
+      : "lease_expired";
     for (const task of stale) {
+      const previousCount = readHostRecoveryMarker(task.payload)?.count ?? 0;
+      const resume =
+        isHostResumableTaskType(task.type) && previousCount < HOST_RECOVERY_MAX_ATTEMPTS;
       const updated = this.db
         .update(tasks)
-        .set({
-          state: "cancelled",
-          endTime: now(),
-          failureReason: null,
-          workerOwner: null,
-          workerHeartbeatAt: null,
-        })
+        .set(
+          resume
+            ? {
+                // 退回续跑：这一次尝试的起止时间随租约清掉，retryCount 不变（回收不是失败重试）。
+                state: "pending",
+                startTime: null,
+                endTime: null,
+                failureReason: null,
+                workerOwner: null,
+                workerHeartbeatAt: null,
+                payload: {
+                  ...task.payload,
+                  [HOST_RECOVERY_PAYLOAD_KEY]: {
+                    count: previousCount + 1,
+                    reason,
+                    at: timestamp,
+                  } satisfies HostRecoveryMarker,
+                },
+              }
+            : {
+                state: "cancelled",
+                endTime: now(),
+                failureReason: null,
+                workerOwner: null,
+                workerHeartbeatAt: null,
+              },
+        )
         // 读完之后可能有别的 worker 续租或抢占这一行，
         // 因此只回收与刚才观察到的一模一样的租约。
         .where(
@@ -968,8 +1007,15 @@ function equivalentTask(task: TaskRow, input: CreateTaskInput): boolean {
     task.type === input.type &&
     (task.model ?? null) === (input.model ?? null) &&
     relatedObjectKey(task.relatedObject) === relatedObjectKey(input.relatedObject ?? null) &&
-    stableJson(task.payload ?? {}) === stableJson(input.payload ?? {})
+    stableJson(withoutRecoveryMarker(task.payload)) === stableJson(input.payload ?? {})
   );
+}
+
+/** 去掉任务中心自己写的回收标记，让被回收续跑的任务仍与新请求判为同一件事。 */
+function withoutRecoveryMarker(payload: Record<string, unknown> | null): Record<string, unknown> {
+  if (!payload || !(HOST_RECOVERY_PAYLOAD_KEY in payload)) return payload ?? {};
+  const { [HOST_RECOVERY_PAYLOAD_KEY]: _marker, ...rest } = payload;
+  return rest;
 }
 
 /** 关联对象规范化成 `kind:id`；null 与 undefined 都归一成空串。 */

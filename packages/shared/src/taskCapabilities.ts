@@ -461,6 +461,51 @@ export const SCENARIO_TASK_TYPES_WITHOUT_WORKER = allTaskCapabilities()
   .filter((capability) => capability.availability === "disabled" && capability.noWorker === true)
   .map((capability) => capability.type);
 
+/**
+ * 「重启 / 租约过期可续跑」的任务类型（D-214）。任务中心回收失主的 running 行时，这些类型退回
+ * `pending` 并写 {@link HOST_RECOVERY_PAYLOAD_KEY} 标记，而不是落 `cancelled`；其余类型仍取消。
+ * 只有执行已按「同任务同工作单元」checkpoint 幂等、且续跑前能先对账的类型才可加入：
+ * 目前仅 `video_generation`（回执 checkpoint、`billingReference` 去重、远端作业对账）。
+ */
+export const HOST_RESUMABLE_TASK_TYPES: readonly TaskType[] = ["video_generation"];
+
+/** 同一任务最多被退回续跑的次数（自评：覆盖开发服务器 HMR 连续几次回收，又不会无限投递）。 */
+export const HOST_RECOVERY_MAX_ATTEMPTS = 3;
+
+/** 回收标记写在任务 `payload` 里的键。 */
+export const HOST_RECOVERY_PAYLOAD_KEY = "hostRecovery";
+
+/** 回收来源：启动时回收他 owner 的行，或运行期心跳超时回收。 */
+export type HostRecoveryReason = "restart" | "lease_expired";
+
+/** 任务被回收续跑的标记；`count` 是累计退回次数。 */
+export interface HostRecoveryMarker {
+  count: number;
+  reason: HostRecoveryReason;
+  /** 最近一次回收的时间（epoch ms）。 */
+  at: number;
+}
+
+/** 该类型是否声明为重启可续跑。 */
+export function isHostResumableTaskType(type: string): boolean {
+  return (HOST_RESUMABLE_TASK_TYPES as readonly string[]).includes(type);
+}
+
+/**
+ * 读任务 payload 里的回收标记；没有或形状不对返回 null。
+ * worker 据此判断「这是回收续跑」，必须先对账再决定提交，不得当作首次提交。
+ */
+export function readHostRecoveryMarker(
+  payload: Record<string, unknown> | null | undefined,
+): HostRecoveryMarker | null {
+  const raw = payload?.[HOST_RECOVERY_PAYLOAD_KEY];
+  if (!raw || typeof raw !== "object") return null;
+  const { count, reason, at } = raw as Record<string, unknown>;
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 1) return null;
+  if (reason !== "restart" && reason !== "lease_expired") return null;
+  return { count, reason, at: typeof at === "number" ? at : 0 };
+}
+
 /** 按类型取能力声明；`type` 已是 `TaskType`，这里直接查表，不做运行时校验。 */
 export function taskCapability(type: TaskType): TaskCapability {
   return TASK_CAPABILITIES[type];

@@ -13,7 +13,12 @@
  */
 import { join } from "node:path";
 import { createDb, eq, runMigrations, tasks } from "@markartland/db";
-import { now } from "@markartland/shared";
+import {
+  HOST_RECOVERY_MAX_ATTEMPTS,
+  TaskType,
+  now,
+  readHostRecoveryMarker,
+} from "@markartland/shared";
 import { describe, expect, it, vi } from "vitest";
 import { type PoolPolicy, TaskCenter, type TaskRow } from "../center.js";
 
@@ -607,6 +612,191 @@ describe("TaskCenter", () => {
       ).toHaveLength(1);
     }
     expect(center.get(queued.id)?.state).toBe("pending");
+  });
+
+  describe("D-214 重启 / 租约回收的续跑", () => {
+    /** 造一行已 running 的任务，模拟上一个进程（或 HMR 前的实例）留下的执行。 */
+    function runningRow(
+      center: TaskCenter,
+      db: ReturnType<typeof makeDb>,
+      type: TaskType,
+      lease: { owner: string | null; heartbeatAt: number | null },
+    ) {
+      const task = center.create({
+        projectId: "p1",
+        type,
+        relatedObject: { kind: "video_track", id: "trk-1" },
+        model: "m1",
+        payload: { shot: 3, billingReference: "bill-1" },
+      });
+      db.update(tasks)
+        .set({
+          state: "running",
+          startTime: now(),
+          workerOwner: lease.owner,
+          workerHeartbeatAt: lease.heartbeatAt,
+        })
+        .where(eq(tasks.id, task.id))
+        .run();
+      return task;
+    }
+
+    it("start() 把他 owner 的 running video_generation 退回 pending 并保留全部信息，不发 cancelled", () => {
+      const db = makeDb();
+      const events: TaskRow[] = [];
+      const center = new TaskCenter(db, { onTaskChange: ({ task }) => events.push(task) });
+      const task = runningRow(center, db, "video_generation", {
+        owner: "worker-prev",
+        heartbeatAt: now(),
+      });
+      db.update(tasks).set({ retryCount: 1 }).where(eq(tasks.id, task.id)).run();
+      events.length = 0;
+
+      center.start();
+      center.stop();
+
+      const row = center.get(task.id);
+      expect(row).toMatchObject({
+        state: "pending",
+        retryCount: 1,
+        workerOwner: null,
+        workerHeartbeatAt: null,
+        endTime: null,
+        relatedObject: { kind: "video_track", id: "trk-1" },
+        model: "m1",
+      });
+      expect(row?.payload).toMatchObject({ shot: 3, billingReference: "bill-1" });
+      expect(readHostRecoveryMarker(row?.payload)).toMatchObject({ count: 1, reason: "restart" });
+      expect(events.some((event) => event.id === task.id && event.state === "cancelled")).toBe(
+        false,
+      );
+      expect(
+        events.filter((event) => event.id === task.id && event.state === "pending"),
+      ).toHaveLength(1);
+    });
+
+    it.each(TaskType.options.filter((type) => type !== "video_generation"))(
+      "start() 对 %s 行为不变：仍取消，不写回收标记",
+      (type) => {
+        const db = makeDb();
+        const center = new TaskCenter(db);
+        const task = runningRow(center, db, type, { owner: "worker-prev", heartbeatAt: now() });
+        center.start();
+        center.stop();
+        const row = center.get(task.id);
+        expect(row?.state).toBe("cancelled");
+        expect(readHostRecoveryMarker(row?.payload)).toBeNull();
+      },
+    );
+
+    it("运行期心跳超时的 video_generation 同样退回 pending（lease_expired），新鲜租约不动", async () => {
+      vi.useFakeTimers();
+      const db = makeDb();
+      const center = new TaskCenter(db);
+      center.start();
+      const stale = runningRow(center, db, "video_generation", {
+        owner: "hmr-dead",
+        heartbeatAt: now(),
+      });
+      const live = runningRow(center, db, "video_generation", {
+        owner: "hmr-live",
+        heartbeatAt: now(),
+      });
+      const heartbeat = setInterval(() => {
+        db.update(tasks).set({ workerHeartbeatAt: now() }).where(eq(tasks.id, live.id)).run();
+      }, 5_000);
+      try {
+        await vi.advanceTimersByTimeAsync(41_000);
+        expect(center.get(stale.id)?.state).toBe("pending");
+        expect(readHostRecoveryMarker(center.get(stale.id)?.payload)).toMatchObject({
+          count: 1,
+          reason: "lease_expired",
+        });
+        expect(center.get(live.id)?.state).toBe("running");
+      } finally {
+        center.stop();
+        clearInterval(heartbeat);
+        db.$client.close();
+        vi.useRealTimers();
+      }
+    });
+
+    it("续跑被派发时 worker 能读到回收标记；再次被回收累加计数，到上限后改为取消", async () => {
+      const db = makeDb();
+      const center = new TaskCenter(db);
+      const seen: Array<number | null> = [];
+      let release = () => {};
+      center.registerWorker("video_generation", async (task) => {
+        seen.push(readHostRecoveryMarker(task.payload)?.count ?? null);
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      });
+      const task = runningRow(center, db, "video_generation", {
+        owner: "worker-prev",
+        heartbeatAt: now(),
+      });
+      try {
+        for (let round = 1; round <= HOST_RECOVERY_MAX_ATTEMPTS; round += 1) {
+          // 每一轮都是「上一个进程」留下的 running：先让本实例回收，再被派发。
+          center.start();
+          center.stop();
+          expect(center.get(task.id)?.state).toBe("pending");
+          expect(readHostRecoveryMarker(center.get(task.id)?.payload)?.count).toBe(round);
+          const ticking = center.tick();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          expect(seen.at(-1)).toBe(round);
+          release();
+          await ticking;
+          db.update(tasks)
+            .set({ state: "running", workerOwner: "worker-prev", workerHeartbeatAt: now() })
+            .where(eq(tasks.id, task.id))
+            .run();
+        }
+        center.start();
+        center.stop();
+        expect(center.get(task.id)?.state).toBe("cancelled");
+      } finally {
+        release();
+        db.$client.close();
+      }
+    });
+
+    it("重复 start 对已退回 pending 的行幂等：不重复计数", () => {
+      const db = makeDb();
+      const center = new TaskCenter(db);
+      const task = runningRow(center, db, "video_generation", {
+        owner: "worker-prev",
+        heartbeatAt: now(),
+      });
+      center.start();
+      center.stop();
+      center.start();
+      center.stop();
+      expect(readHostRecoveryMarker(center.get(task.id)?.payload)?.count).toBe(1);
+      expect(center.get(task.id)?.state).toBe("pending");
+    });
+
+    it("已回收的任务仍算活动任务：同一件事的 createOrReuseActive 复用它而不是新建重复行", () => {
+      const db = makeDb();
+      const center = new TaskCenter(db);
+      const input = {
+        projectId: "p1",
+        type: "video_generation",
+        relatedObject: { kind: "video_track", id: "trk-1" },
+        model: "m1",
+        payload: { shot: 3, billingReference: "bill-1" },
+      } as const;
+      const task = runningRow(center, db, "video_generation", {
+        owner: "worker-prev",
+        heartbeatAt: now(),
+      });
+      center.start();
+      center.stop();
+      const again = center.createOrReuseActive(input);
+      expect(again.reused).toBe(true);
+      expect(again.task.id).toBe(task.id);
+    });
   });
 });
 

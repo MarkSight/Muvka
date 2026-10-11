@@ -111,4 +111,27 @@ describe("task terminal effects owner", () => {
     expect(asset?.generationState).toBe("failed");
     expect(asset?.errorReason).toBe("provider rejected the request");
   });
+
+  it("D-214: 退回 pending 续跑的 video_generation 不触发任何终态副作用（轨道、候选、预占原样保留）", () => {
+    // 数据库一碰就抛：pending 行必须在读库之前就返回。
+    const untouchable = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error("terminal effects must not touch the database for a resumed task");
+        },
+      },
+    ) as unknown as Parameters<typeof applyTaskTerminalEffects>[0];
+    expect(() =>
+      applyTaskTerminalEffects(
+        untouchable,
+        task({
+          type: "video_generation",
+          state: "pending",
+          relatedObject: { kind: "video_track", id: "trk_1" },
+          payload: { hostRecovery: { count: 1, reason: "restart", at: 1 } },
+        }),
+      ),
+    ).not.toThrow();
+  });
 });

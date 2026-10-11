@@ -165,8 +165,13 @@ import {
   comfyRequiredReferenceImages,
   runComfyJob,
 } from "./comfyClient";
+import { waitForComfyReachable } from "./comfyReachability";
 import { ensureBuiltinStudioWorkflows } from "./comfyStudioWorkflowSeed";
-import { comfySubmissionClass } from "./comfySubmissionError";
+import {
+  ComfySubmissionError,
+  comfySubmissionClass,
+  markVideoSubmissionRetryPolicy,
+} from "./comfySubmissionError";
 import { withCreditCharge } from "./commerce";
 import {
   type CompiledContinuityMaterials,
@@ -5111,6 +5116,8 @@ export async function runVideoGeneration(
   signal?: AbortSignal,
   onProviderSubmitted?: (remoteJobId: string) => void,
   continuityWiring?: ContinuityQualityWiring,
+  /** 测试注入点：重提前的可达性预检；缺省走真实探测。 */
+  options: { waitForReachable?: typeof waitForComfyReachable } = {},
 ): Promise<void> {
   const trackId = task.relatedObject?.id;
   if (!trackId) throw new Error("Task has no related video track");
@@ -5313,6 +5320,24 @@ export async function runVideoGeneration(
       const { shot, compiled, snapshotRef, inputFingerprint, intent } = prepared;
       candidateId = newId("cnd");
       const currentCandidateId = candidateId;
+      // D-212：任务中心把上次的「未送达」失败退回 pending 后，下一个 tick 就会再派发。重提前先确认
+      // 生成服务回来了（退避等待不持有 comfyui 租约、不持有预占，也不建候选）；仍不可达则本次
+      // 算一次未送达失败，消耗一次重提预算。取消由 signal 终止预检并抛 cancelled。
+      if (task.retryCount > 0 && resolved.def.transport === "comfyui") {
+        const reachability = await (options.waitForReachable ?? waitForComfyReachable)(
+          providerBaseUrl(resolved.def, resolved.config, resolvedModel(resolved)),
+          { signal },
+        );
+        if (!reachability.reachable) {
+          throw new ComfySubmissionError(
+            "not_accepted",
+            "connect",
+            new Error(
+              "The generation service is still unreachable after waiting; the task was not sent.",
+            ),
+          );
+        }
+      }
       const billingRef = `video:${task.id}:shot:${shot.index}`;
       createVideoGenerationCandidate(db, {
         id: currentCandidateId,
@@ -5607,7 +5632,8 @@ export async function runVideoGeneration(
     );
     if (candidateId && (acceptedPending || submissionUnknown))
       throw new AsyncJobPendingError(currentCandidate?.remoteJobId ?? candidateId, reason, err);
-    throw err;
+    // D-212：只有明确未送达的提交失败才交任务中心自动重提；rejected 等其余分类显式禁止重试。
+    throw markVideoSubmissionRetryPolicy(err);
   }
 }
 

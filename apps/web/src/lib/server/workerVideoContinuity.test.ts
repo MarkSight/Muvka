@@ -997,3 +997,123 @@ describe("ComfyUI 提交失败分类落库（D-210 / D-211）", () => {
     expect(candidate.errorReason).toContain("[comfy_submission_unconfirmed]");
   });
 });
+
+describe("ComfyUI 未受理的自动重提：重试标注与重提前预检（D-212）", () => {
+  const comfyModel = encodeModelRef("comfyui", "comfyui-minimax-h3-configa-ref2va:wf_1");
+
+  function seedComfy() {
+    const db = makeDb("comfyui");
+    db.insert(comfyApiFiles)
+      .values({ id: "wf_1", name: "H3", kind: "video", json: "{}", createdAt: 1 })
+      .run();
+    addContinuityTrack(db, { model: comfyModel });
+    return db;
+  }
+
+  function failWith(error: Error) {
+    vi.mocked(runComfyJob).mockImplementationOnce(async (...args: unknown[]) => {
+      (args[5] as { onBeforeQueue?: () => void } | undefined)?.onBeforeQueue?.();
+      throw error;
+    });
+  }
+
+  it.each([
+    ["not_accepted", "connect", true],
+    ["not_accepted", "upload", true],
+    ["rejected", "prompt_sent", false],
+  ] as const)("%s（%s）交给任务中心的 retry 标注为 %s", async (classification, stage, retry) => {
+    const db = seedComfy();
+    failWith(new ComfySubmissionError(classification, stage, new Error("x")));
+    const error = (await runVideoGeneration(db, task(comfyModel)).catch((e: unknown) => e)) as {
+      retry?: { retry?: boolean };
+    };
+    expect(error).toBeInstanceOf(ComfySubmissionError);
+    expect(error.retry?.retry).toBe(retry);
+  });
+
+  it("maybe_accepted 绝不自动重提：交出的错误 retry:false", async () => {
+    const db = seedComfy();
+    failWith(new ComfySubmissionError("maybe_accepted", "prompt_sent", new Error("hang up")));
+    const error = (await runVideoGeneration(db, task(comfyModel)).catch(
+      (e: unknown) => e,
+    )) as AsyncJobPendingError;
+    expect(error).toBeInstanceOf(AsyncJobPendingError);
+    expect(error.retry.retry).toBe(false);
+  });
+
+  it("首次执行（retryCount=0）不做预检", async () => {
+    const db = seedComfy();
+    const probe = vi.fn(async () => ({ reachable: true, attempts: 1, waitedMs: 0 }));
+    await runVideoGeneration(db, task(comfyModel), undefined, undefined, undefined, {
+      waitForReachable: probe,
+    });
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it("重试执行（retryCount>0）先预检，可达后才提交；预检用网关地址且早于 runComfyJob", async () => {
+    const db = seedComfy();
+    const order: string[] = [];
+    const probe = vi.fn(async (baseUrl: string) => {
+      order.push(`probe:${baseUrl}`);
+      return { reachable: true, attempts: 3, waitedMs: 45_000 };
+    });
+    vi.mocked(runComfyJob).mockImplementationOnce(async (...args: unknown[]) => {
+      order.push(`submit:${String(args[0])}`);
+      (args[4] as (id: string) => void)("comfy-job-1");
+      return "https://result.test/comfy.mp4";
+    });
+    await runVideoGeneration(
+      db,
+      { ...task(comfyModel), retryCount: 1 } as TaskRow,
+      undefined,
+      undefined,
+      undefined,
+      { waitForReachable: probe },
+    );
+    // 预检与真实提交用同一个网关地址，且预检在前。
+    expect(order).toHaveLength(2);
+    expect(order[0]?.replace("probe:", "")).toBe(order[1]?.replace("submit:", ""));
+    expect(order[0]).toMatch(/^probe:/);
+  });
+
+  it("预检用尽仍不可达：不提交、不建候选，本次算一次未受理失败（retry:true 消耗预算）", async () => {
+    const db = seedComfy();
+    const calls = vi.mocked(runComfyJob).mock.calls.length;
+    const error = (await runVideoGeneration(
+      db,
+      { ...task(comfyModel), retryCount: 1 } as TaskRow,
+      undefined,
+      undefined,
+      undefined,
+      { waitForReachable: async () => ({ reachable: false, attempts: 4, waitedMs: 105_000 }) },
+    ).catch((e: unknown) => e)) as ComfySubmissionError & { retry?: { retry?: boolean } };
+    expect(error).toBeInstanceOf(ComfySubmissionError);
+    expect(error.classification).toBe("not_accepted");
+    expect(error.retry?.retry).toBe(true);
+    expect(error.message).toMatch(/^\[comfy_submission_not_delivered\]/);
+    expect(vi.mocked(runComfyJob).mock.calls.length).toBe(calls);
+    expect(db.select().from(videoCandidates).all()).toEqual([]);
+    expect(db.select().from(videoTracks).get()?.state).toBe("failed");
+  });
+
+  it("预检期间取消：抛 cancelled，不留候选，轨道取消", async () => {
+    const db = seedComfy();
+    const controller = new AbortController();
+    const error = await runVideoGeneration(
+      db,
+      { ...task(comfyModel), retryCount: 1 } as TaskRow,
+      controller.signal,
+      undefined,
+      undefined,
+      {
+        waitForReachable: async () => {
+          controller.abort();
+          throw new Error("cancelled");
+        },
+      },
+    ).catch((e: unknown) => e);
+    expect((error as Error).message).toBe("cancelled");
+    expect(db.select().from(videoCandidates).all()).toEqual([]);
+    expect(db.select().from(videoTracks).get()?.state).not.toBe("failed");
+  });
+});

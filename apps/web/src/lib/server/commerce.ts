@@ -16,6 +16,7 @@
 import { type MarkArtLandDb, eq, projects, settings, users } from "@markartland/db";
 import { newId, now } from "@markartland/shared";
 import { z } from "zod";
+import { ComfySubmissionError, submissionFailureReleasesReservation } from "./comfySubmissionError";
 import { isLocalEdition } from "./deployment";
 
 /** 订阅等级；与安全角色 `users.role`（admin/user）是两套概念。 */
@@ -417,13 +418,17 @@ export function settleCredits(
  *
  * 沿 `cause` 链查（带去重，防成环）：`AsyncJobRejectedError` 是明确拒绝；状态码 4xx（408 超时除外）
  * 的 `AI_APICallError` 也算。`AsyncJobSubmissionUnknownError` 与超时、网络错误一律不算——结果不明，
- * 预占要留着等对账，不能当成没花钱。
+ * 预占要留着等对账，不能当成没花钱。ComfyUI 提交失败只有「`/prompt` 尚未发出」（not_accepted，
+ * 阶段为连接 / 上传）算明确未受理；maybe_accepted 与 rejected 都保持不释放。
  */
 function confirmedRejection(error: unknown): boolean {
   const seen = new Set<unknown>();
   let current = error;
   while (current && typeof current === "object" && !seen.has(current)) {
     seen.add(current);
+    // ComfyUI 提交失败只认阶段标记（`/prompt` 尚未发出才释放），外层分类即结论，不再沿 cause 往下找。
+    if (current instanceof ComfySubmissionError)
+      return submissionFailureReleasesReservation(current);
     const value = current as { name?: string; statusCode?: number; cause?: unknown };
     if (value.name === "AsyncJobSubmissionUnknownError") return false;
     if (value.name === "AsyncJobRejectedError") return true;

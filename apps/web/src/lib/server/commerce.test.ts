@@ -1,6 +1,7 @@
 import { createDb, projects, runMigrations, users } from "@markartland/db";
-import { AsyncJobRejectedError } from "@markartland/providers";
+import { AsyncJobPendingError, AsyncJobRejectedError } from "@markartland/providers";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ComfySubmissionError } from "./comfySubmissionError";
 import {
   DEFAULT_COMMERCE_CONFIG,
   accountCommerce,
@@ -203,5 +204,136 @@ describe("commercial credit ledger", () => {
         ],
       }),
     ).toThrow();
+  });
+});
+
+/** 视频镜头的计费输入：2 积分 / 秒，5 秒预占 10 积分，夹具初始余额 100。 */
+const videoInput = {
+  ...input,
+  kind: "video" as const,
+  requestId: "video:task:shot:0",
+  maxUnits: 5,
+};
+const ledgerKinds = (db: ReturnType<typeof createDb>) =>
+  (
+    db.$client
+      .prepare(
+        "SELECT kind, reference FROM credit_ledger WHERE reference LIKE 'video:%' ORDER BY rowid",
+      )
+      .all() as Array<{ kind: string; reference: string }>
+  ).map((row) => `${row.kind}:${row.reference}`);
+
+describe("ComfyUI 提交阶段决定预占是否释放（D-210 / Q1 窄范围）", () => {
+  it.each(["connect", "upload"] as const)(
+    "not_accepted（%s 阶段，/prompt 尚未发出）全额释放，同一 requestId 重入走 :retry 不叠加扣分",
+    async (stage) => {
+      const db = fixture();
+      await expect(
+        withCreditCharge(db, videoInput, async () => {
+          throw new ComfySubmissionError("not_accepted", stage, new Error("connection refused"));
+        }),
+      ).rejects.toBeInstanceOf(ComfySubmissionError);
+      expect(balance(db, "u")).toBe(100);
+      expect(pendingReservations(db)).toEqual([]);
+      expect(ledgerKinds(db)).toEqual([
+        "reserve:video:task:shot:0:reserve",
+        "release:video:task:shot:0:settle",
+      ]);
+      // 重提：不抛 billing_request_pending，新预占挂在 :retry 链上，成功后只扣一次。
+      await withCreditCharge(db, videoInput, async () => "/video.mp4");
+      expect(balance(db, "u")).toBe(90);
+      expect(ledgerKinds(db)).toEqual([
+        "reserve:video:task:shot:0:reserve",
+        "release:video:task:shot:0:settle",
+        "reserve:video:task:shot:0:retry:reserve",
+        "settle:video:task:shot:0:retry:settle",
+      ]);
+    },
+  );
+
+  // 每个 maybe_accepted 出口（comfyClient.queuePrompt 的全部路径）：预占必须保留并记 uncertain。
+  const maybeAccepted = [
+    "socket hang up",
+    "other side closed",
+    "ECONNRESET",
+    "ComfyUI rejected the workflow (502): bad gateway",
+    "ComfyUI returned an unreadable response to the submission",
+    "ComfyUI did not return a prompt id",
+    "This operation was aborted (30s timeout)",
+  ];
+  it.each(maybeAccepted)(
+    "maybe_accepted（%s）绝不释放：保留预占并记 uncertain",
+    async (message) => {
+      const db = fixture();
+      await expect(
+        withCreditCharge(db, videoInput, async () => {
+          throw new ComfySubmissionError("maybe_accepted", "prompt_sent", new Error(message));
+        }),
+      ).rejects.toBeInstanceOf(ComfySubmissionError);
+      expect(balance(db, "u")).toBe(90);
+      expect(ledgerKinds(db)).toEqual([
+        "reserve:video:task:shot:0:reserve",
+        "uncertain:video:task:shot:0:uncertain",
+      ]);
+      await expect(withCreditCharge(db, videoInput, async () => "dup")).rejects.toThrow(
+        "billing_request_pending",
+      );
+    },
+  );
+
+  it("maybe_accepted 被 AsyncJobPendingError 包一层（worker 的实际抛法）同样不释放", async () => {
+    const db = fixture();
+    const inner = new ComfySubmissionError("maybe_accepted", "prompt_sent", new Error("hang up"));
+    await expect(
+      withCreditCharge(db, videoInput, async () => {
+        throw new AsyncJobPendingError("cnd_1", "pending", inner);
+      }),
+    ).rejects.toThrow();
+    expect(balance(db, "u")).toBe(90);
+    expect(ledgerKinds(db)).toContain("uncertain:video:task:shot:0:uncertain");
+  });
+
+  it("rejected（网关 4xx）不在窄范围内：保持原行为，不释放", async () => {
+    const db = fixture();
+    await expect(
+      withCreditCharge(db, videoInput, async () => {
+        throw new ComfySubmissionError("rejected", "prompt_sent", new Error("rejected (400)"));
+      }),
+    ).rejects.toThrow();
+    expect(balance(db, "u")).toBe(90);
+    expect(ledgerKinds(db)).not.toContain("release:video:task:shot:0:settle");
+  });
+
+  it("阶段标记是第二道闸：分类写成 not_accepted 但阶段是 prompt_sent 也不释放", async () => {
+    const db = fixture();
+    await expect(
+      withCreditCharge(db, videoInput, async () => {
+        throw new ComfySubmissionError("not_accepted", "prompt_sent", new Error("contradiction"));
+      }),
+    ).rejects.toThrow();
+    expect(balance(db, "u")).toBe(90);
+    expect(ledgerKinds(db)).toContain("uncertain:video:task:shot:0:uncertain");
+  });
+
+  it("not_accepted 嵌在 maybe_accepted 之下（cause 链）不能反向触发释放", async () => {
+    const db = fixture();
+    const deep = new ComfySubmissionError("not_accepted", "connect", new Error("refused"));
+    const outer = new ComfySubmissionError("maybe_accepted", "prompt_sent", deep);
+    await expect(
+      withCreditCharge(db, videoInput, async () => {
+        throw outer;
+      }),
+    ).rejects.toThrow();
+    expect(balance(db, "u")).toBe(90);
+  });
+
+  it("只看阶段标记不看文案：带 not_accepted 字样的普通 Error 不释放", async () => {
+    const db = fixture();
+    await expect(
+      withCreditCharge(db, videoInput, async () => {
+        throw new Error("[comfy_submission_not_delivered] fake");
+      }),
+    ).rejects.toThrow();
+    expect(balance(db, "u")).toBe(90);
   });
 });

@@ -45,3 +45,39 @@ export class ComfySubmissionError extends Error {
 export function comfySubmissionClass(err: unknown): ComfySubmissionClass | null {
   return err instanceof ComfySubmissionError ? err.classification : null;
 }
+
+/**
+ * 这次提交是否「明确未送达」：分类 `not_accepted` 且阶段标记是连接 / 上传，即 `/prompt` 一定还没发出。
+ * 分类与阶段互相印证，任何一个被改坏都不会误判。只读阶段标记，不解析文案，也不沿 `cause` 链往下找
+ * （外层的分类就是最终结论）。计费释放与自动重提共用这一个判定，避免两处口径漂移。
+ */
+export function isUndeliveredSubmission(err: unknown): boolean {
+  if (!(err instanceof ComfySubmissionError)) return false;
+  return (
+    err.classification === "not_accepted" && (err.stage === "connect" || err.stage === "upload")
+  );
+}
+
+/**
+ * 这次提交失败能否让计费释放预占（Q1 窄范围）：只有明确未送达（{@link isUndeliveredSubmission}）。
+ * `maybe_accepted`、`rejected`、阶段为 `prompt_sent` 的一律否——请求可能已送达，预占要留给对账。
+ */
+export function submissionFailureReleasesReservation(err: unknown): boolean {
+  return isUndeliveredSubmission(err);
+}
+
+/**
+ * 视频镜头的自动重提标注（D-212）：写成任务中心认识的 `retry` 字段。
+ * 只有明确未送达才允许自动重提（次数预算由任务中心的 `retryCount / maxRetries` 管）；
+ * 其余一律 `retry: false`——maybe_accepted 重提可能重复出片，rejected 重提只会再被拒。
+ * 就地标注并返回同一个错误对象，保持 `instanceof ComfySubmissionError`。
+ */
+export function markVideoSubmissionRetryPolicy<T>(err: T): T {
+  if (!(err instanceof ComfySubmissionError)) return err;
+  Object.assign(err, {
+    retry: isUndeliveredSubmission(err)
+      ? { retry: true, nextAction: "retry_automatically" }
+      : { retry: false, nextAction: "inspect_failure" },
+  });
+  return err;
+}

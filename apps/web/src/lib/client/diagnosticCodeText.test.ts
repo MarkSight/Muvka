@@ -565,4 +565,47 @@ describe("D-213 ComfyUI 提交失败码白话", () => {
       /resubmit|duplicate/i,
     );
   });
+
+  describe("未送达的自动重提白话（D-212）", () => {
+    const retrying =
+      "[comfy_submission_error] [comfy_submission_not_delivered] The generation service is still unreachable; will retry (1/2)";
+    const exhausted =
+      "[comfy_submission_error] [comfy_submission_not_delivered] The generation service is still unreachable; will not retry (2/2)";
+
+    it.each(LOCALES)("%s：显示第 N 次自动重提与预占已释放，不露原码与 will retry", (locale) => {
+      const t = DICTIONARIES[locale];
+      const text = diagnosticReasonText(retrying, t, { locale });
+      expect(text).not.toBe(diagnosticCodeText("comfy_submission_not_delivered", t));
+      expect(text).toContain("1");
+      expect(text).toContain("2");
+      expect(text).not.toContain("will retry");
+      expect(text).not.toContain("_");
+      expect(text).not.toContain("[");
+    });
+
+    it.each(LOCALES)("%s：预算用尽给出手动重试指引，且与重试中文案不同", (locale) => {
+      const t = DICTIONARIES[locale];
+      const text = diagnosticReasonText(exhausted, t, { locale });
+      expect(text).not.toBe(diagnosticReasonText(retrying, t, { locale }));
+      expect(text).not.toContain("will not retry");
+      expect(text).toContain("2");
+    });
+
+    it("三语文案分别用各自语言，zh 积分 / ja クレジット（术语表 credits）", () => {
+      const en = diagnosticReasonText(retrying, DICTIONARIES.en, { locale: "en" });
+      const zh = diagnosticReasonText(retrying, DICTIONARIES.zh, { locale: "zh" });
+      const ja = diagnosticReasonText(retrying, DICTIONARIES.ja, { locale: "ja" });
+      expect(CJK.test(en)).toBe(false);
+      expect(zh).toContain("积分");
+      expect(ja).toContain("クレジット");
+      expect(en.toLowerCase()).toContain("credits");
+    });
+
+    it("没有重试计数的旧原因仍用通用的未送达白话", () => {
+      const t = DICTIONARIES.en;
+      expect(diagnosticReasonText("[comfy_submission_not_delivered] refused", t)).toBe(
+        diagnosticCodeText("comfy_submission_not_delivered", t),
+      );
+    });
+  });
 });

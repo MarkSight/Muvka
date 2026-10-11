@@ -1123,6 +1123,10 @@ const en = {
     "Could not reach the generation service. Check that it is online and the network is working, then try again.",
   diagnosticCode_comfy_submission_not_delivered:
     "The generation service could not be reached, so the task was not sent. It will retry automatically.",
+  diagnosticCode_comfy_submission_retrying:
+    "The generation service could not be reached, so the task was not sent. Automatic resubmission {attempt} of {max} is under way. Any credits held for this attempt were released.",
+  diagnosticCode_comfy_submission_exhausted:
+    "The generation service stayed unreachable, so the task was never sent, even after {max} automatic resubmissions. Any credits held for this attempt were released. Check the network, then retry.",
   diagnosticCode_comfy_submission_reconciling:
     "The connection dropped, so the task may already have been sent. Checking with the generation service now; nothing is resubmitted until that check finishes.",
   diagnosticCode_comfy_submission_unconfirmed:
@@ -4474,6 +4478,10 @@ const zh: Dict = {
     "无法连接到生成服务，请确认服务在线、网络正常后重试。",
   diagnosticCode_comfy_submission_not_delivered:
     "生成服务暂时连不上，任务还没发出去，系统会自动重试。",
+  diagnosticCode_comfy_submission_retrying:
+    "生成服务暂时连不上，任务还没发出去。正在第 {attempt} 次自动重提（最多 {max} 次），本次已预留的积分已释放。",
+  diagnosticCode_comfy_submission_exhausted:
+    "生成服务一直连不上，已自动重提 {max} 次，任务仍没有发出去。本次已预留的积分已释放，请检查网络后手动重试。",
   diagnosticCode_comfy_submission_reconciling:
     "网络中断时任务可能已经发出，正在向生成服务核对，核对完成前不会重复提交。",
   diagnosticCode_comfy_submission_unconfirmed:
@@ -7390,6 +7398,10 @@ const ja: Dict = {
     "生成サービスに接続できません。サービスがオンラインでネットワークが正常か確認してから、やり直してください。",
   diagnosticCode_comfy_submission_not_delivered:
     "生成サービスに一時的につながらず、タスクはまだ送信されていません。自動的に再試行します。",
+  diagnosticCode_comfy_submission_retrying:
+    "生成サービスに一時的につながらず、タスクはまだ送信されていません。{attempt} 回目の自動再送信中です（最大 {max} 回）。この試行で確保したクレジットは解放されました。",
+  diagnosticCode_comfy_submission_exhausted:
+    "生成サービスにつながらず、{max} 回自動再送信してもタスクは送信されませんでした。この試行で確保したクレジットは解放されました。ネットワークを確認してから再試行してください。",
   diagnosticCode_comfy_submission_reconciling:
     "接続が途切れた時点でタスクが送信済みの可能性があります。生成サービスに照会しています。照会が終わるまで再送信はしません。",
   diagnosticCode_comfy_submission_unconfirmed:
