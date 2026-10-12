@@ -189,6 +189,34 @@ export function assertBudget(
   }
 }
 
+/**
+ * 从 provider 抛出的错误里读 HTTP 状态码；SDK 的 `APICallError` 与测试 fake 都带 `statusCode`。
+ * 读不到（网络中断、socket 关闭、非 HTTP 错误）返回 undefined，由调用方按瞬时故障处理。
+ */
+export function providerErrorStatus(error: unknown): number | undefined {
+  const status = (error as { statusCode?: unknown } | null | undefined)?.statusCode;
+  return typeof status === "number" && Number.isFinite(status) ? status : undefined;
+}
+
+/**
+ * provider 明确拒绝时还值不值得重试。
+ *
+ * 4xx（除了 408 请求超时、409 冲突、425 过早重试、429 限流）是「这次请求本身不会被接受」：
+ * 401 密钥失效、403 无权限、404 模型不存在、400 请求格式不对，重试只会把任务无限挂在队列里
+ * （2026-10-11：key 失效的任务会一直退避重试，直到用户手动删掉）。其余（无状态码的网络中断、
+ * 5xx、429）按瞬时故障继续重试。
+ */
+export function providerErrorAllowsRetry(error: unknown): boolean {
+  const status = providerErrorStatus(error);
+  if (status === undefined) return true;
+  // 4xx 之外（3xx/5xx、以及非 HTTP 数字）按瞬时故障处理。
+  if (status < 400 || status > 499) return true;
+  return PROVIDER_RETRYABLE_4XX.has(status);
+}
+
+/** 4xx 里仍值得重试的例外：请求超时、并发冲突、过早重试、限流。 */
+const PROVIDER_RETRYABLE_4XX = new Set([408, 409, 425, 429]);
+
 /** 执行错误：`code` 供审计与重试分类；不显式传 `retry` 时按 `retryDecision(code)` 取默认建议。 */
 export class LlmExecutionError extends Error {
   /**

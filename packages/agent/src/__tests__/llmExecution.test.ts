@@ -6,6 +6,7 @@ import {
   assertBudget,
   clampOutputTokens,
   errorCodeForFinishReason,
+  providerErrorAllowsRetry,
   retryDecision,
 } from "../llmExecution.js";
 
@@ -81,5 +82,34 @@ describe("统一 LLM 执行契约", () => {
         1,
       ),
     ).toThrow(/budget exhausted/i);
+  });
+});
+
+// 对应 docs/fixlog/2026-10-11-model-input-capacity-guard.md：4xx 是 provider 明确拒绝，
+// key 失效 / 模型名不存在这类原因重试多少次都不会好；只有瞬时故障值得继续重试。
+describe("provider 拒绝的重试分类", () => {
+  const withStatus = (statusCode: number) =>
+    Object.assign(new Error(`provider rejected with ${statusCode}`), {
+      name: "AI_APICallError",
+      statusCode,
+    });
+
+  it.each([401, 403, 404, 400, 422])("%d：配置与鉴权类明确拒绝不再重试", (statusCode) => {
+    expect(providerErrorAllowsRetry(withStatus(statusCode))).toBe(false);
+  });
+
+  it.each([408, 409, 425, 429, 500, 502, 503, 504])("%d：瞬时故障继续重试", (statusCode) => {
+    expect(providerErrorAllowsRetry(withStatus(statusCode))).toBe(true);
+  });
+
+  it("没有状态码的错误按瞬时故障处理（网络中断、socket 中断）", () => {
+    expect(providerErrorAllowsRetry(new Error("fetch failed"))).toBe(true);
+    expect(providerErrorAllowsRetry({})).toBe(true);
+    expect(providerErrorAllowsRetry("plain string failure")).toBe(true);
+  });
+
+  it("非有限状态码不参与判定", () => {
+    expect(providerErrorAllowsRetry(withStatus(Number.NaN))).toBe(true);
+    expect(providerErrorAllowsRetry(withStatus(999))).toBe(true);
   });
 });

@@ -15,13 +15,19 @@ import { interpolateMessage } from "@/lib/i18n/interpolate";
 export interface DiagnosticParams {
   referenceCount?: number;
   max?: number;
+  /** 模型一次能容纳的窗口（token）；容量拒绝的白话据此说明「放不进多少」。 */
+  window?: string;
+  /** provider 报告的输入量（token）；与窗口一起写进容量拒绝的白话。 */
+  input?: string;
   /** 当前界面语言；传了才会对「未登记码 + 与界面语种不符的原文」做通用文案兜底。 */
   locale?: string;
   /** 失败原因全文；码的白话随细节分叉时（如容量不足）据此挑词条，不传则用通用句。 */
   detail?: string;
 }
 
-/** 一个码对应的字典 key：`key` 为通用句，`countKey` 为带 `{count}` / `{max}` 的句子。 */
+/**
+ * 一个码对应的字典 key：`key` 为通用句，`countKey` 为带 `{count}` / `{max}` 的句子。
+ */
 interface DiagnosticEntry {
   key: string;
   countKey?: string;
@@ -34,6 +40,18 @@ interface DiagnosticEntry {
   retryKeys?: { retrying: string; exhausted: string };
   /** 码后缀是 `路径(约束),路径…` 时，在白话后追加本地化的字段与约束。 */
   fieldDetail?: boolean;
+  /**
+   * 词条模板需要的数值改成取自 reason 文本时用的抽取器；返回的占位符与 `DiagnosticParams` 同名键合并
+   * （显式传入的 params 优先，测试与旧调用因此不受影响）。
+   */
+  numberParams?: (reason: string) => Record<string, string>;
+}
+
+/** 从 provider/任务中心原文里抽出 `{ window, input }`：容量的两个数字只存在于原文中。 */
+function capacityNumbers(reason: string): Record<string, string> {
+  const match = /(\d+)-token context window[\s\S]*?at least (\d+) input tokens/.exec(reason);
+  if (!match?.[1] || !match[2]) return {};
+  return { window: match[1], input: match[2] };
 }
 
 /** 已登记的诊断码；既复用连续性面板与提交失败已有的字典 key，也承载本节点新增的词条。 */
@@ -132,8 +150,25 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
       },
       // 模型名不在连接上（如本地占位名没对上服务实际加载的模型）：重试与等待都无用，必须改选。
       { pattern: /unknown model/i, key: "diagnosticCode_provider_error_unknown_model" },
+      // 4xx 明确拒绝（密钥失效、无权限）：重试不会变好，必须去改连接配置（2026-10-11）。
+      {
+        pattern: /\b(401|403)\b|unauthorized|invalid api key|forbidden|permission denied/i,
+        key: "diagnosticCode_provider_error_auth",
+      },
     ],
   },
+  // 输入本身放不进模型（2026-10-11）：窗口与报告输入都在原文里，两种成因分开说。
+  deterministic_input_error: {
+    key: "diagnosticCode_deterministic_input_error",
+    numberParams: capacityNumbers,
+    detailVariants: [
+      {
+        pattern: /needs the whole \d+-token context window for its input/i,
+        key: "diagnosticCode_deterministic_input_error_window_full",
+      },
+    ],
+  },
+  budget_exhausted: { key: "diagnosticCode_budget_exhausted" },
 };
 
 /** 没有机器码、只有英文自由文本的服务端失败原因：按文本特征映射到词条。 */
@@ -183,6 +218,19 @@ function textEntryText(reason: string, t: Dict): string | null {
 
 /** 已登记的全部诊断码，测试据此逐个核对三语词条。 */
 export const DIAGNOSTIC_CODES: readonly string[] = Object.keys(DIAGNOSTIC_ENTRIES);
+
+/** 词条模板的数值：显式传入的 params 优先，其余由码自己的 `numberParams` 从原文里抽。 */
+function numbersFor(
+  entry: DiagnosticEntry,
+  detail: string,
+  params?: DiagnosticParams,
+): Record<string, string> {
+  const extracted = entry.numberParams?.(detail) ?? {};
+  const explicit: Record<string, string> = {};
+  if (params?.window !== undefined) explicit.window = params.window;
+  if (params?.input !== undefined) explicit.input = params.input;
+  return { ...extracted, ...explicit };
+}
 
 function dictText(t: Dict, key: string): string | null {
   const value = (t as unknown as Record<string, unknown>)[key];
@@ -291,7 +339,7 @@ export function knownDiagnosticCodeText(
   const detail = params?.detail ?? code;
   for (const variant of entry.detailVariants ?? []) {
     const text = variant.pattern.test(detail) ? dictText(t, variant.key) : null;
-    if (text) return text;
+    if (text) return interpolateMessage(text, numbersFor(entry, detail, params));
   }
   if (entry.retryKeys) {
     const retry = /will (not )?retry \((\d+)\/(\d+)\)/.exec(detail);
@@ -306,6 +354,9 @@ export function knownDiagnosticCodeText(
     }
   }
   const base = dictText(t, entry.key);
+  if (base && entry.numberParams) {
+    return interpolateMessage(base, numbersFor(entry, detail, params));
+  }
   if (base && entry.fieldDetail) {
     const baseCode = DIAGNOSTIC_ENTRIES[code] ? code : (code.split(":")[0] ?? code);
     return assetFieldDetailText(baseCode, detail.includes(":") ? detail : code, t, base) ?? base;

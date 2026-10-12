@@ -96,6 +96,23 @@ describe("TaskFailureDetails", () => {
     expect(html).not.toContain("chunk_42");
   });
 
+  // 对应 docs/fixlog/2026-10-11-model-input-capacity-guard.md：容量拒绝的白话带窗口与报告输入两个数字，
+  // 它们只出现在原因全文里；摘要只看首句会留下 {window}/{input} 占位符。
+  it("容量拒绝的摘要与详情都不留未替换的占位符，并保留窗口数字", () => {
+    const reason =
+      "[deterministic_input_error] The model rejected this request because the 262144-token context " +
+      "window cannot hold it: the provider reports at least 196609 input tokens, and the requested " +
+      "output budget fills the rest. Reducing the output budget cannot fix this; will not retry (1/3)";
+    const html = renderToStaticMarkup(<TaskFailureDetails reason={reason} />);
+    const summary = html.match(/<summary[^>]*>([^<]*)<\/summary>/)?.[1] ?? "";
+    expect(summary).not.toContain("{");
+    expect(summary).not.toContain("_");
+    expect(html).not.toContain("{window}");
+    expect(html).not.toContain("{input}");
+    expect(html).toContain("262144");
+    expect(html).toContain("196609");
+  });
+
   it("容量不足缺关键帧时摘要与详情显示缺关键帧文案，其余显示超容量文案", () => {
     const missing = renderToStaticMarkup(
       <TaskFailureDetails reason="reference_capacity_insufficient:the required reference closure cannot be carried by this profile and no qualified keyframe carrier exists" />,

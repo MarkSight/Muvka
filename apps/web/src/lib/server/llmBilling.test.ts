@@ -324,4 +324,45 @@ describe("official text credit wiring (D-007/D-008)", () => {
     expect(rows.map((row) => row.kind)).toEqual(["admin_adjustment", "reserve", "release"]);
     expect(balance(db, "usr_a")).toBe(5_000_000);
   });
+
+  // 对应 docs/fixlog/2026-10-11-model-input-capacity-guard.md：401 这类明确拒绝一直重试不会变好，
+  // 会把任务无限挂在队列里；判定写进错误的 `retry` 元信息，任务中心据此落失败。
+  it("明确拒绝（401）在错误上标成不可重试，瞬时故障保持可重试", async () => {
+    const db = makeDb();
+    seedBalance(db, 5_000_000);
+    const rejection = new Error("401 invalid api key") as Error & {
+      name: string;
+      statusCode: number;
+    };
+    rejection.name = "AI_APICallError";
+    rejection.statusCode = 401;
+
+    const refused = buildRecordingLlmClient(
+      db,
+      "prj_1",
+      "test",
+      fakeClient({ fail: rejection }).client,
+    );
+    await expect(refused.call(CALL_INPUT)).rejects.toMatchObject({
+      code: "provider_error",
+      retry: { retry: false, maxRetries: 0 },
+    });
+
+    const transient = new Error("503 upstream unavailable") as Error & {
+      name: string;
+      statusCode: number;
+    };
+    transient.name = "AI_APICallError";
+    transient.statusCode = 503;
+    const retrying = buildRecordingLlmClient(
+      db,
+      "prj_1",
+      "test",
+      fakeClient({ fail: transient }).client,
+    );
+    await expect(retrying.call(CALL_INPUT)).rejects.toMatchObject({
+      code: "provider_error",
+      retry: { retry: true },
+    });
+  });
 });

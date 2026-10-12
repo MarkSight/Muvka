@@ -88,22 +88,32 @@ export function failureFirstSentence(reason: string): string {
 /**
  * 失败原因默认折叠：摘要显示原因首句（通用文案只在原因为空白时兜底），展开后是全文，
  * 限高滚动且 `break-all` 防止长 token 撑破行宽。
+ *
+ * 摘要的白话也传全文当 `detail`：词条里的数字（如容量拒绝的窗口与报告输入）只在全文里，
+ * 只看首句会留下没替换掉的占位符；替换后再按摘要长度截断。
  */
 export function TaskFailureDetails({ reason }: { reason: string }) {
   const { t, locale } = useI18n();
   // 原因里含已登记的码时，详情也显示白话，不把机器码原样摆给用户；其余原因保持全文原样。
   const body = findDiagnosticCode(reason) ? diagnosticReasonText(reason, t, { locale }) : reason;
+  const summary = diagnosticReasonText(failureFirstSentence(reason), t, { locale, detail: reason });
   return (
     <details className="mt-1 text-12">
       <summary className="cursor-pointer text-status-danger-fg">
-        {diagnosticReasonText(failureFirstSentence(reason), t, { locale, detail: reason }) ||
-          t.uiTaskFailure}
+        {clampFailureSummary(summary) || t.uiTaskFailure}
       </summary>
       <p className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-all text-fg-muted">
         {body}
       </p>
     </details>
   );
+}
+
+/** 摘要行的长度上限：换过白话的句子同样要截断，否则长词条会把摘要撑成一段正文。 */
+function clampFailureSummary(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= FAILURE_SUMMARY_MAX) return trimmed;
+  return `${trimmed.slice(0, FAILURE_SUMMARY_MAX)}…`;
 }
 
 /** ComfyUI 工作流引用末尾的内部注册 id（`:cwf_<hex>`），用户无需看到。 */

@@ -518,6 +518,83 @@ describe("2026-10-07 成片缺陷修复新增错误码白话", () => {
   });
 });
 
+// 对应 docs/fixlog/2026-10-11-model-input-capacity-guard.md：LLM 执行层的失败原因落到任务行后，
+// 之前是英文技术长句（截图里那条「The model context cannot be recovered…」），这里钉住它的三语白话。
+describe("LLM 执行失败码白话（2026-10-11）", () => {
+  const CAPACITY =
+    "[deterministic_input_error] The model rejected this request because the 262144-token context window cannot hold it: the provider reports at least 196609 input tokens, and the requested output budget fills the rest. Reducing the output budget cannot fix this, so it was not retried again (1/3 recoveries used) and nothing was saved. Set a smaller per-call output limit for this model in Settings → Model Connections, or shorten the source before generating again.";
+  const WINDOW_FULL =
+    "[deterministic_input_error] The request needs the whole 262144-token context window for its input: the provider reports at least 262144 input tokens, leaving no room for output. Reducing the output budget cannot fix this, so it was not retried again (0/3 recoveries used) and nothing was saved. Set a smaller per-call output limit for this model in Settings → Model Connections, or shorten the source before generating again.";
+  const BUDGET =
+    "[budget_exhausted] Isolated skill output budget exceeded: 300000/262144 tokens.; will not retry (0/0); next action: stop";
+  const AUTH = "[provider_error] 401 invalid api key; will not retry (0/0); next action: stop";
+  const MODEL_MISSING = "[provider_error] unknown model: local-model; will not retry (0/0)";
+
+  it("两个新码已登记", () => {
+    for (const code of ["deterministic_input_error", "budget_exhausted"]) {
+      expect(DIAGNOSTIC_CODES, code).toContain(code);
+    }
+  });
+
+  it.each(LOCALES)("%s：容量拒绝给「这一份放不进模型」的白话，不露英文原文与码", (locale) => {
+    const t = DICTIONARIES[locale];
+    for (const reason of [CAPACITY, WINDOW_FULL]) {
+      const text = diagnosticReasonText(reason, t, { locale });
+      expect(text, locale).not.toBe(t.mediaGenerationFailed);
+      expect(text, locale).not.toContain("_");
+      expect(text, locale).not.toContain("deterministic_input_error");
+      expect(text, locale).not.toMatch(/context window cannot hold it/);
+      expect(text, locale).not.toMatch(/recoveries used/);
+      // 数字留在白话里：用户要知道窗口多大、报告输入多少。
+      expect(text, locale).toContain("262144");
+    }
+    expect(diagnosticReasonText(CAPACITY, t, { locale })).toContain("196609");
+    // 成因分叉：窗口被输入占满与输出预算占满不是同一句话。
+    expect(diagnosticReasonText(CAPACITY, t, { locale })).not.toBe(
+      diagnosticReasonText(WINDOW_FULL, t, { locale }),
+    );
+  });
+
+  it.each(LOCALES)("%s：预算耗尽给「这次生成用完了额度」的白话", (locale) => {
+    const t = DICTIONARIES[locale];
+    const text = diagnosticReasonText(BUDGET, t, { locale });
+    expect(text, locale).not.toBe(t.mediaGenerationFailed);
+    expect(text, locale).not.toContain("budget_exhausted");
+    expect(text, locale).not.toMatch(/output budget exceeded/);
+    expect(text, locale).not.toContain("will not retry");
+  });
+
+  it("容量拒绝的白话指路「模型设置里的单次输出上限」", () => {
+    const text = diagnosticReasonText(CAPACITY, DICTIONARIES.en, { locale: "en" });
+    expect(text.toLowerCase()).toMatch(/output limit|shorter/);
+    const zh = diagnosticReasonText(CAPACITY, DICTIONARIES.zh, { locale: "zh" });
+    expect(zh).toMatch(/输出|精简|缩短/);
+  });
+
+  it.each(LOCALES)("%s：401 与模型名不存在各走一条可行动白话，不再说「稍后再试」", (locale) => {
+    const t = DICTIONARIES[locale];
+    const auth = diagnosticReasonText(AUTH, t, { locale });
+    const missing = diagnosticReasonText(MODEL_MISSING, t, { locale });
+    const generic = diagnosticCodeText("provider_error", t);
+    expect(auth, locale).not.toBe(generic);
+    expect(missing, locale).not.toBe(generic);
+    expect(auth, locale).not.toBe(missing);
+    expect(auth, locale).not.toContain("invalid api key");
+    expect(missing, locale).not.toContain("local-model");
+    expect(missing, locale).not.toContain("will not retry");
+    expect(auth, locale).not.toContain("will not retry");
+  });
+
+  it("401 的白话指向密钥或权限，模型名不存在的白话指向改选模型", () => {
+    const auth = diagnosticReasonText(AUTH, DICTIONARIES.en, { locale: "en" }).toLowerCase();
+    expect(auth).toMatch(/key|permission|credential|access/);
+    const missing = diagnosticReasonText(MODEL_MISSING, DICTIONARIES.en, {
+      locale: "en",
+    }).toLowerCase();
+    expect(missing).toMatch(/model/);
+  });
+});
+
 describe("D-213 ComfyUI 提交失败码白话", () => {
   const CODES = [
     "comfy_submission_not_delivered",

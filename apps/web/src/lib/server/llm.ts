@@ -26,6 +26,8 @@ import {
   type LlmStreamHandlers,
   clampOutputTokens,
   errorCodeForFinishReason,
+  providerErrorAllowsRetry,
+  retryDecision,
 } from "@markartland/agent";
 import { type MarkArtLandDb, materializeForProvider, modelBindings } from "@markartland/db";
 import { resolveTextModel } from "@markartland/providers";
@@ -1005,6 +1007,10 @@ async function executeTextCall(
     const executionError = new LlmExecutionError(
       "provider_error",
       error instanceof Error ? error.message : String(error),
+      // 4xx 明确拒绝（除超时/冲突/限流）标成不可重试：任务中心据此落失败，而不是无限退避重挂。
+      providerErrorAllowsRetry(error)
+        ? retryDecision("provider_error")
+        : { retry: false, maxRetries: 0, nextAction: "stop" },
     );
     // 保留底层 SDK 错误，让计费能识别「provider 明确拒绝」（HTTP 4xx）并释放预留。
     executionError.cause = error;
