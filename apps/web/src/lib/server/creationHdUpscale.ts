@@ -13,7 +13,7 @@
 import { basename, dirname, extname, join } from "node:path";
 import { materializeForProvider, toDataRef } from "@markartland/db";
 import { resolutionShortEdge } from "@markartland/shared";
-import { runFfmpeg } from "./ffmpeg";
+import { buildShortEdgeUpscaleFilter, runFfmpeg } from "./ffmpeg";
 
 /**
  * Local 2K "高清" delivery (首页生成卡 2026-09-24).
@@ -40,20 +40,17 @@ export const LOCAL_UPSCALED_IMAGE_TIERS = new Set(["1.5K", "2K", "4K"]);
 /**
  * 放大用的 ffmpeg 参数。
  *
- * 缩放表达式把短边提到 `shortEdge`、长边按源画幅跟随（`-2` 保证偶数，h264 要求）；`unsharp`
- * 用来补 lanczos 放大的软度，取值 0.45 是轻量档；`crf 17` + `preset medium` 是高质量档，
+ * 缩放与锐化滤镜串来自 `ffmpeg.ts:buildShortEdgeUpscaleFilter`（与成片装配的轨成片共用）；`crf 17` + `preset medium` 是高质量档，
  * 超分本来就是为了画质，不再省这点时间；音频直接 `copy` 不重编码，避免二次损失；
  * `-movflags +faststart` 让成片能边下边播。
  */
 export function upscaleArgs(sourcePath: string, outputPath: string, shortEdge: number): string[] {
-  // 短边拉到目标值，长边跟着源画幅走（`-2` 保持偶数）。
-  const scale = `scale='if(gt(iw,ih),-2,${shortEdge})':'if(gt(iw,ih),${shortEdge},-2)':flags=lanczos`;
   return [
     "-y",
     "-i",
     sourcePath,
     "-vf",
-    `${scale},unsharp=5:5:0.45:5:5:0`,
+    buildShortEdgeUpscaleFilter(shortEdge),
     "-c:v",
     "libx264",
     "-preset",
@@ -76,7 +73,6 @@ export function upscaleImageArgs(
   outputPath: string,
   shortEdge: number,
 ): string[] {
-  const scale = `scale='if(gt(iw,ih),-2,${shortEdge})':'if(gt(iw,ih),${shortEdge},-2)':flags=lanczos`;
   return [
     "-y",
     "-i",
@@ -84,7 +80,7 @@ export function upscaleImageArgs(
     "-frames:v",
     "1",
     "-vf",
-    `${scale},unsharp=5:5:0.45:5:5:0`,
+    buildShortEdgeUpscaleFilter(shortEdge),
     outputPath,
   ];
 }

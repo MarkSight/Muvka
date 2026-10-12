@@ -43,7 +43,9 @@ describe("promotion delivery workers", () => {
     expect(args).toContain("game-name.png");
     expect(args.join(" ")).toContain("concat=n=3:v=1:a=0");
     expect(args.join(" ")).toContain("acrossfade=d=0.120:c1=tri:c2=tri");
-    expect(args.join(" ")).toContain("loudnorm=I=-14:TP=-1.5:LRA=11[aout]");
+    expect(args.join(" ")).toContain(
+      "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,alimiter=limit=0.668:level=disabled:attack=5:release=50[aout]",
+    );
     expect(args).toEqual(
       expect.arrayContaining(["-map", "[voverlay0]", "-map", "[aout]", "-c:a", "aac"]),
     );

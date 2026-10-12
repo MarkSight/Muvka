@@ -2,8 +2,7 @@
  * 角色音色自动匹配：给一个人物画像，从当前 TTS 模型的音色列表里挑最合适的一个。
  *
  * 数据通道：`characterBios` 的人物画像 + TTS 模型定义里的 `voices` 列表 → 本模块 →
- * voice-binding 侧的任务 worker。只在角色没有显式绑定 `voiceId` 时兜底（worker 会先取
- * `assets.voiceId`）。
+ * voice-binding 侧的任务 worker。只在角色没有显式绑定音色（`assets.voiceProfileId`）时兜底。
  *
  * 判据按「性别 → 年龄 → 风格关键词」三级打分，纯函数、无随机性；返回 `null` 表示没有可用音色
  * （音色列表为空，或全部被性别硬排除），不是出错。
@@ -78,4 +77,79 @@ export function matchVoice(profile: VoiceMatchProfile, voices: Voice[]): Voice |
     if (!best || score > best.score) best = { voice, score };
   }
   return best?.voice ?? null;
+}
+
+/** {@link matchUniqueVoice} 的结果：明确区分「匹配到」与两类不能自动绑定的原因。 */
+export type UniqueVoiceMatch =
+  | { kind: "matched"; voice: Voice }
+  /** 与角色性别相容的音色都已被本项目其他角色占用；调用方必须提示人工处理或引入新音色，不得复用。 */
+  | { kind: "no_unique_voice" }
+  /** 画像性别为空，不自动绑定（D-303：性别推断不出要求人工选）。 */
+  | { kind: "gender_unknown" };
+
+/**
+ * 项目内音色唯一的匹配（D-303）：把 `occupiedVoiceIds` 从候选里移除后再走 {@link matchVoice} 的打分。
+ * 与 `matchVoice` 的区别：性别为空不再兜底给第一个音色，而是返回 `gender_unknown`；
+ * 候选耗尽返回 `no_unique_voice`，永远不静默复用已占用的音色。
+ */
+export function matchUniqueVoice(
+  profile: VoiceMatchProfile,
+  voices: Voice[],
+  occupiedVoiceIds: Iterable<string>,
+): UniqueVoiceMatch {
+  if (!profile.gender.trim()) return { kind: "gender_unknown" };
+  const occupied = new Set(occupiedVoiceIds);
+  const voice = matchVoice(
+    profile,
+    voices.filter((candidate) => !occupied.has(candidate.voiceId)),
+  );
+  return voice ? { kind: "matched", voice } : { kind: "no_unique_voice" };
+}
+
+/** {@link assignProjectVoices} 的输入：`lockedVoiceId` 是用户在角色资产上确认过的音色（人工锁定）。 */
+export interface ProjectVoiceRequest {
+  key: string;
+  profile: VoiceMatchProfile;
+  lockedVoiceId?: string | null;
+}
+
+export type ProjectVoiceAssignment =
+  | { kind: "matched"; voiceId: string }
+  | { kind: "locked"; voiceId: string }
+  /** 同一音色被多个角色锁定：先出现者保留，后者报冲突，由用户改选。 */
+  | { kind: "locked_conflict"; voiceId: string }
+  | { kind: "no_unique_voice" }
+  | { kind: "gender_unknown" };
+
+/**
+ * 给整个项目的说话角色一次性分配音色（D-303）：先让所有人工锁定占位（锁定永远优先于自动匹配），
+ * 再按输入顺序为其余角色匹配，已占用的音色不会再次分配。结果按 `key` 索引；
+ * 同分结果与输入顺序、音色列表顺序绑定，可复现。
+ */
+export function assignProjectVoices(
+  requests: ProjectVoiceRequest[],
+  voices: Voice[],
+): Record<string, ProjectVoiceAssignment> {
+  const result: Record<string, ProjectVoiceAssignment> = {};
+  const occupied = new Set<string>();
+  for (const request of requests) {
+    if (!request.lockedVoiceId) continue;
+    if (occupied.has(request.lockedVoiceId)) {
+      result[request.key] = { kind: "locked_conflict", voiceId: request.lockedVoiceId };
+      continue;
+    }
+    occupied.add(request.lockedVoiceId);
+    result[request.key] = { kind: "locked", voiceId: request.lockedVoiceId };
+  }
+  for (const request of requests) {
+    if (request.lockedVoiceId) continue;
+    const match = matchUniqueVoice(request.profile, voices, occupied);
+    if (match.kind === "matched") {
+      occupied.add(match.voice.voiceId);
+      result[request.key] = { kind: "matched", voiceId: match.voice.voiceId };
+    } else {
+      result[request.key] = match;
+    }
+  }
+  return result;
 }

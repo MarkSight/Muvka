@@ -81,3 +81,20 @@ studio 图集没有多参考工作流，所以本地视频的 `reference` 路线
 - `/history/{prompt_id}` 在 3900ms 首次非空；`prompt[3]` 只有 `client_id` 与 `create_time`（无其他自定义键）；`/history?max_items=20` 能仅凭 `client_id` 唯一命中一项。不存在的 id 返回 200 与 `{}`，判定看 body 不看状态码。
 - 79 个采样点里没有一次「既不在 queue 也不在 history」；采样间隔约 360ms，短于此的空窗无法排除，所以对账的 absent 判定仍要求连续两次且间隔一个恢复周期。
 - 局限：只有 1 个任务、无并发、有缓存命中，没触发错误路径。`comfyClient.ts` 的 `findClientInQueue`（读 `item[3].client_id`）与 `findClientInHistory`（读 `prompt[3].client_id`）与实测位置一致。
+
+## 部署证据：H3 音频驱动口型实验（2026-10-12，D-304）
+
+用 `studio_video_lipsync_h3.json` 经真实注入函数（`analyzeComfyWorkflow` + `applyWorkflowInputs`）生成提交图，经 8191 网关实跑，首帧取样片 n=107 的新分镜首帧，音频由已配置的本地 TTS（`qwen3-tts-customvoice-local`）合成并转 48 kHz 单声道 wav。注入位置：`first_frame` → `5.inputs.first_frame`，`audio_guide_0`（`audio_follow`）→ LoadAudio → `23.inputs.audio`（`MiniMaxH3AddGuide.audio`）。6 次提交预算内的结果如下，原始记录与抽帧在 `.tmp/exp-d304/`（不入库，报告 `report.md`）。
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| 单人单句（音频 3.2 s，镜头 5.17 s / 124 帧，480x864）能否跑通 | 已验证（1 次） | 42.9 s 出片；输出 h264 24 fps 124 帧 |
+| 口型是否跟随中文 TTS | 部分验证 | 仅 1 条样本，人工评分 2/3（自评，标准：0 对不上 / 1 偶尔对上 / 2 大体跟随 / 3 自然）：发声起止与强弱能跟随，停顿处嘴不闭合，口形不区分音节 |
+| 音频短于镜头 | 已验证 | 不裁视频、不静音、不循环：模型在音频结束后续写同响度乱语（ASR 为乱码） |
+| 输出音轨是否为输入原样 | 已验证：否 | 输出是 AAC 32 kHz 立体声（输入 48 kHz 单声道）；输入覆盖段与输入波形相关 0.949、响度约 1.88 倍，说明经 audio VAE 重建。成片必须去掉模型音轨，用 TTS stem 叠加 |
+| 画面运动 | 已观察 | 提示词写 static，镜头仍明显推近、人物转向，右侧人物出画 |
+| 音频长于镜头的裁剪 | 未验证 | 3 次以上 OOM，仅有 `/object_info` tooltip（cropped to the video's remaining duration） |
+| 双人交替（单混轨）口型是否落到正确的人 | 未验证 | 同上；H3 没有说话人 mask 输入 |
+| 连续提交稳定性 | 失败 | e1 成功后，后续 5 次提交全部在 `MiniMaxH3ImageToVideo` 约 5.5 s 内 `torch.OutOfMemoryError`（Currently allocated 44.66 GiB，Free 32 MiB，Device limit 83.05 GiB）；其间 `POST /free` 返回 200、等待 4 分钟以上、`/queue` 为空，视频后端 8211 `vram_used_gb` 恒为 72.9。根因（同卡共驻图像后端 / 常驻显存未释放 / `/free` 经网关未生效）未核实 |
+
+结论：D-305 不应以此证据启用 H3 lipsync 作为对白镜头默认路径；能力标注只能写「部分验证」。补做长音频与双人实验前，需先查明连续提交 OOM。

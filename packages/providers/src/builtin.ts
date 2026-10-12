@@ -56,6 +56,23 @@ const officialBaseUrlInput = (baseUrl: string) => ({
   fixed: true,
 });
 
+/**
+ * Qwen3-TTS 官方公布的 10 个语种（README 佐证）。vLLM-Omni 实际接受的 `language` 取值写法
+ * 本机部署未核实，沿用英文语种名；取值不被服务端接受时由连接测试 / E-401 暴露。
+ */
+const QWEN3_TTS_LANGUAGES = [
+  "Chinese",
+  "English",
+  "Japanese",
+  "Korean",
+  "German",
+  "French",
+  "Russian",
+  "Portuguese",
+  "Spanish",
+  "Italian",
+];
+
 /** 内置 provider 定义列表，全部是声明式数据。 */
 export const BUILTIN_PROVIDERS = [
   {
@@ -596,6 +613,8 @@ export const BUILTIN_PROVIDERS = [
         kind: "tts",
         name: "Default TTS",
         modelName: "default-tts",
+        voiceModes: ["preset"],
+        speechDialect: "openai",
         voices: [
           {
             title: "Warm female",
@@ -631,9 +650,8 @@ export const BUILTIN_PROVIDERS = [
   },
   {
     // 自建 Qwen3-TTS-12Hz-1.7B-CustomVoice，由 vLLM-Omni 的 OpenAI 兼容
-    // /v1/audio/speech 提供（走 generic_tts 传输）。它只认固定的预设 `voice` id，与既有的
-    // {voice} 契约直接吻合，不用改传输层；-Base 变体靠 ref_audio/ref_text 克隆音色，
-    // TtsModelDefSchema 表达不了，故未登记。本地服务无鉴权，不需要 API key。
+    // /v1/audio/speech 提供（走 generic_tts 传输）。它只认固定的预设 `voice` id。
+    // 本地服务无鉴权，不需要 API key。
     // 单进程自建（与 `comfyui` 同理），不是可横向扩展的云 API：这个 id 只对应这一处本地部署，
     // 所以并发取 1，而不是 generic-tts 模板的 3。
     id: "qwen3-tts-customvoice-local",
@@ -657,6 +675,11 @@ export const BUILTIN_PROVIDERS = [
         kind: "tts",
         name: "Qwen3-TTS CustomVoice 1.7B",
         modelName: "Qwen3-TTS-12Hz-1.7B-CustomVoice",
+        voiceModes: ["preset"],
+        speechDialect: "vllm_omni_qwen3",
+        // 官方 README 佐证 1.7B 支持 instruct；部署侧从未发送过，未核实。
+        supportsInstructions: true,
+        languages: QWEN3_TTS_LANGUAGES,
         // 这个 checkpoint 公布的 9 个 premium 预设音色。括号里是 Qwen 模型卡给的母语提示：
         // 每个音色都能说所有支持的语言，用母语只是质量最好。
         voices: [
@@ -724,6 +747,73 @@ export const BUILTIN_PROVIDERS = [
             styleHint: "warm, emotive (Korean)",
           },
         ],
+      },
+    ],
+  },
+  {
+    // Qwen3-TTS VoiceDesign：文字描述 → 音色（设计阶段产出锚点用）。官方文档佐证；本机部署未核实
+    // （设计 D-401 / E-401）。端点由用户服务器侧部署决定，不写死地址，必须在连接里填 Base URL。
+    // vLLM-Omni 一个进程服务一个 checkpoint，并发取 1；与 ComfyUI 争显存，容量未核实。
+    id: "qwen3-tts-voicedesign-local",
+    version: "1.0",
+    defaultConcurrency: 1,
+    defaultRateLimitPerMin: 0,
+    name: "Qwen3-TTS VoiceDesign (self-hosted)",
+    description:
+      "Local Qwen3-TTS-12Hz-1.7B-VoiceDesign via vLLM-Omni — design a voice from a text description; deployment not verified",
+    transport: "generic_tts",
+    inputs: [{ ...baseUrlInput("http://your-gpu-server:PORT"), required: true }],
+    endpoints: {
+      baseUrl: "",
+      submitPath: "/v1/audio/speech",
+      pollPath: "",
+      authHeader: "Authorization",
+      authPrefix: "Bearer ",
+    },
+    models: [
+      {
+        kind: "tts",
+        name: "Qwen3-TTS VoiceDesign 1.7B",
+        modelName: "Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+        voices: [],
+        voiceModes: ["design"],
+        speechDialect: "vllm_omni_qwen3",
+        // 官方文档：VoiceDesign 以 instructions 描述音色（必填）。
+        supportsInstructions: true,
+        languages: QWEN3_TTS_LANGUAGES,
+      },
+    ],
+  },
+  {
+    // Qwen3-TTS Base：锚点参考音频 + 逐字转写克隆音色（所有台词的统一合成模型，U-V2）。
+    // 官方文档佐证；本机部署未核实。Base 是否接受 instructions 未核实（E-404），故不声明。
+    // vLLM 版本是否支持 Base 在线克隆未核实（设计 §3）。端点同样不写死。
+    id: "qwen3-tts-base-local",
+    version: "1.0",
+    defaultConcurrency: 1,
+    defaultRateLimitPerMin: 0,
+    name: "Qwen3-TTS Base (self-hosted)",
+    description:
+      "Local Qwen3-TTS-12Hz-1.7B-Base via vLLM-Omni — clone a voice from an anchor clip and its transcript; deployment not verified",
+    transport: "generic_tts",
+    inputs: [{ ...baseUrlInput("http://your-gpu-server:PORT"), required: true }],
+    endpoints: {
+      baseUrl: "",
+      submitPath: "/v1/audio/speech",
+      pollPath: "",
+      authHeader: "Authorization",
+      authPrefix: "Bearer ",
+    },
+    models: [
+      {
+        kind: "tts",
+        name: "Qwen3-TTS Base 1.7B",
+        modelName: "Qwen3-TTS-12Hz-1.7B-Base",
+        voices: [],
+        voiceModes: ["reference_clone"],
+        speechDialect: "vllm_omni_qwen3",
+        supportsInstructions: false,
+        languages: QWEN3_TTS_LANGUAGES,
       },
     ],
   },

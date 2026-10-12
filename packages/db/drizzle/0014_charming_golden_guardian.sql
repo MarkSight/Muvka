@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `narration_voice_id` text;

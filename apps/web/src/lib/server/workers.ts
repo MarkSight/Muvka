@@ -35,14 +35,14 @@
  *   注册抛错 worker；见 docs/fixlog/20260806-全系统流程与逻辑缺陷清查修复.md。
  */
 import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { readFile, rename } from "node:fs/promises";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { copyFile, readFile, rename, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LlmCallInput, LlmClient, LlmResponse, LlmStreamHandlers } from "@markartland/agent";
 import {
   type MarkArtLandDb,
   assets,
-  audioBindings,
   chapters,
   characterBios,
   comfyApiFiles,
@@ -75,6 +75,7 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
+  type voiceProfiles,
   worldbuilding,
 } from "@markartland/db";
 import {
@@ -86,6 +87,8 @@ import {
   LTX_ARTIFACT_NEGATIVE,
   MINIMAX_H3_MODEL,
   type ProductionServiceFamily,
+  type TtsSynthesizeInput,
+  assignProjectVoices,
   buildVideoPrompt,
   compileProductionRequest,
   createAsyncJobTransport,
@@ -94,7 +97,6 @@ import {
   isAsyncJobSubmissionRejected,
   isVendorVideoTransport,
   mapCompiledVideoRequestToParams,
-  matchVoice,
   planContinuityCarriers,
   pollVendorVideoJob,
   probeComfyWorkflow,
@@ -143,6 +145,7 @@ import {
   type StoryboardAssetRef,
   VideoDescSchema,
   type VideoPromptFormat,
+  type VoiceProfileQa,
   newId,
   now,
   readAssetVisualSpec,
@@ -195,7 +198,6 @@ import {
 import { runCreativeDocumentGeneration } from "./creativeDocumentTasks";
 import {
   createAsset,
-  createAudioBinding,
   enrichAssetVisualSpec,
   linkEpisodeAsset,
   updateAsset,
@@ -232,7 +234,18 @@ import {
 } from "./dataObjects/productionRunCommands";
 import { updateScriptEpisodeState } from "./dataObjects/scriptEpisodeCommands";
 import { replaceTrackReferences, updateTrack } from "./dataObjects/trackCommands";
+import {
+  createVoiceProfile,
+  getVoiceProfile,
+  listVoiceProfiles,
+} from "./dataObjects/voiceProfileCommands";
 import { defaultModelRefForKind } from "./defaultModels";
+import { runDeliveryAssembly } from "./deliveryAssembly";
+import {
+  ExportTargetError,
+  type ResolvedExportTarget,
+  resolveExportTarget,
+} from "./deliveryExportTarget";
 import { DeliveryGateAssertionError, assertProjectDeliveryGate } from "./deliveryGateAssertion";
 import { probeDeliveryMedia } from "./deliveryMediaProbe";
 import {
@@ -242,6 +255,7 @@ import {
   markDeliveryTimelineRunning,
   readDeliveryTimelineForWorker,
 } from "./deliveryTimeline";
+import { planDialogueVideoRoute } from "./dialogueVideoRoute";
 import { buildTextFallbackCard, getOrCreateFeatureCard, persistFeatureCard } from "./featureCards";
 import {
   type CompositeSegment,
@@ -312,9 +326,11 @@ import {
 import {
   authorObjectPrompt,
   autoEnqueueObjectPrompt,
+  buildVoiceDescriptionPrompt,
   markPromptAuthoringFailed,
   recordPromptGenerationFailure,
   runObjectPromptGeneration,
+  validateVoiceDescription,
 } from "./promptGeneration";
 import {
   type GenerationTargetKind,
@@ -330,17 +346,34 @@ import {
 import { findVisibleProviderDefinition, visibleProviderDefinitions } from "./providerDefinitions";
 import { shouldReleaseSchedulingSlotAfterProviderSubmission } from "./schedulerPolicy";
 import { hydrateProviderConfig } from "./secrets";
+import type { ShotAudioLine } from "./shotAudioPlan";
+import { withContinuityOutfits } from "./shotCastContinuity";
+import { buildDialoguePremixFfmpegArgs, layoutDialogueLines } from "./shotDialoguePremix";
+import { encodeTtsLineFingerprint } from "./shotDialogueTimeline";
 import { buildShotCast } from "./shotRoster";
+import { resolveRosterGender } from "./shotRoster";
 import { assertSkeletonSourceUnlocked } from "./skeletonSourceLock";
 import { skillSource } from "./skills";
+import { type RecipeInstallerDeps, installBuiltinRecipes } from "./soundLibrary/recipeInstaller";
 import { storageRoot, storeBytes, storeRemoteAsset } from "./storage";
 import { storyboardImagePromptDialect } from "./storyboardImageModelRouting";
 import { createJsonArrayStreamer } from "./streamingJsonArray";
 import { artManualForProject, artStyleVideoTags, directorStyleFragment } from "./styleManual";
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
+import {
+  candidateStripsModelAudio,
+  loadStoryboardAudioPlan,
+  trackStripsModelAudio,
+} from "./trackAudioPlan";
+import {
+  type DecodeGrayImage,
+  KeyframeConfirmationRequiredError,
+  assessKeyframe,
+} from "./trackKeyframeGate";
 import { computeTrackReferences } from "./trackReferenceSync";
 import { recordUnitUsage } from "./usage";
 import { finalizeVideoForIngest } from "./videoAudioPolicy";
+import { defaultVideoResolution } from "./videoDefaultResolution";
 import {
   completeVideoCandidate,
   createVideoGenerationCandidate,
@@ -356,7 +389,20 @@ import {
   recoverVideoCandidateForTask,
   videoTrackInputFingerprint,
 } from "./videoRemoteRecovery";
-import { composeShotEnglishDescription, h3PromptNeedsRegeneration } from "./videoShotEnglish";
+import {
+  composeShotEnglishDescription,
+  h3PromptNeedsRegeneration,
+  inspectShotActionChain,
+} from "./videoShotEnglish";
+import {
+  ANCHOR_MAX_MS,
+  ANCHOR_MIN_MS,
+  VOICE_AUDITION_SCRIPT,
+  anchorQaViolation,
+  confirmVoiceProfileAnchor,
+  measureAnchorQa,
+  recordAnchorCandidate,
+} from "./voiceProfileRuntime";
 
 // ── 任务注册表 ──────────────────────────────────────────────────────────────
 
@@ -503,8 +549,20 @@ export function registerWorkers(db: MarkArtLandDb, taskCenter: TaskCenter): void
     await runVideoPromptGeneration(db, task);
   });
   registerAuditedWorker(taskCenter, "voice_binding", (task) => runVoiceBinding(db, task));
+  registerAuditedWorker(taskCenter, "voice_design", (task, signal) =>
+    runVoiceDesign(db, task, signal),
+  );
+  registerAuditedWorker(taskCenter, "voice_clone_prepare", (task, signal) =>
+    runVoiceClonePrepare(db, task, signal),
+  );
+  registerAuditedWorker(taskCenter, "sound_recipe_render", (task, signal) =>
+    runSoundRecipeRender(db, task, signal),
+  );
   registerAuditedWorker(taskCenter, "tts_generation", (task, signal) =>
     runTtsGeneration(db, task, signal),
+  );
+  registerAuditedWorker(taskCenter, "delivery_assembly", (task, signal) =>
+    runDeliveryAssembly(db, task, signal),
   );
   registerAuditedWorker(taskCenter, "export", (task, signal) => runExport(db, task, signal));
   // 尚未实现的场景阶段：能力表把它们标成 `disabled`，正常入口创建不出来。但没有注册 worker 的类型
@@ -845,228 +903,8 @@ const CompositeTaskPayloadSchema = z.object({
   candidateId: z.string().min(1).optional(),
 });
 
-/** 交付时间线合成任务的 payload：只给时间线 id 与输出路径，片段由时间线表反查。 */
-const DeliveryTimelineCompositeTaskPayloadSchema = z.object({
-  timelineId: z.string().trim().min(1),
-  outputPath: z.string().trim().min(1),
-});
-
 /**
- * 交付时间线 worker 的类型化失败：`retry` 固定为 false——每次重试都会重新跑一遍 ffmpeg 与
- * 门禁断言，且时间线自身的状态转换已经落库，重试没有可重放的幂等步骤。
- */
-class DeliveryTimelineWorkerError extends Error {
-  readonly retry = { retry: false as const };
-
-  constructor(readonly code: string) {
-    super(code);
-    this.name = "DeliveryTimelineWorkerError";
-  }
-}
-
-/** 写操作上下文：任务即操作 id，actor/source 固定为 worker/task，保证审计可归因。 */
-function operationContextForTask(task: TaskRow) {
-  return {
-    projectId: task.projectId,
-    actor: "worker" as const,
-    source: "task" as const,
-    operationId: task.id,
-  };
-}
-
-/** 失败原因写库用：优先用 worker 自己的 code，其次原始异常消息，最后兜底常量。 */
-function deliveryTimelineFailureCode(error: unknown): string {
-  if (error instanceof DeliveryTimelineWorkerError) return error.code;
-  if (error instanceof Error && error.message.trim()) return error.message.trim();
-  return "timeline_compose_failed";
-}
-
-/** 门禁拒绝时的失败码：`timeline_gate_` 前缀 + 原因串接，便于前端分辨是哪条断言拦下的。 */
-function deliveryTimelineGateFailureCode(reasons: readonly string[]): string {
-  return `timeline_gate_${reasons.join("_") || "rejected"}`;
-}
-
-/**
- * 合成一条交付时间线：先确认可运行并置 running，再校验每个片段的所选合成结果与门禁证据，
- * 之后才跑 ffmpeg，最后在一个事务里写入合成 candidate 并把时间线推到 completed。
- *
- * 幂等：如果已经存在 succeeded 的 `video_composite` candidate，直接用它的文件完成时间线，
- * 不重复拼片。取消或失败都会把时间线推到对应终态再抛出原始错误，因此任务行与时间线的
- * 状态不会分叉。
- */
-async function runDeliveryTimelineComposite(
-  db: MarkArtLandDb,
-  task: TaskRow,
-  signal: AbortSignal,
-  payload: z.infer<typeof DeliveryTimelineCompositeTaskPayloadSchema>,
-): Promise<void> {
-  const context = operationContextForTask(task);
-  const workerRead = readDeliveryTimelineForWorker(db, task.projectId, payload.timelineId, task.id);
-  if (!workerRead.ok) throw new DeliveryTimelineWorkerError("timeline_not_runnable");
-
-  const running = markDeliveryTimelineRunning(db, context, payload.timelineId, task.id);
-  if (!running.ok) throw new DeliveryTimelineWorkerError("timeline_not_runnable");
-
-  try {
-    if (signal.aborted) throw new DeliveryTimelineWorkerError("timeline_cancelled");
-
-    const completed = db
-      .select()
-      .from(mediaCandidates)
-      .where(
-        and(
-          eq(mediaCandidates.projectId, task.projectId),
-          eq(mediaCandidates.targetKind, "delivery_timeline"),
-          eq(mediaCandidates.targetId, payload.timelineId),
-          eq(mediaCandidates.mediaKind, "video_composite"),
-          eq(mediaCandidates.state, "succeeded"),
-        ),
-      )
-      .orderBy(desc(mediaCandidates.createdAt), desc(mediaCandidates.id))
-      .get();
-    if (completed?.filePath) {
-      const result = completeDeliveryTimeline(
-        db,
-        context,
-        payload.timelineId,
-        task.id,
-        completed.id,
-      );
-      if (!result.ok) throw new DeliveryTimelineWorkerError("timeline_complete_failed");
-      return;
-    }
-
-    const candidates = db
-      .select()
-      .from(mediaCandidates)
-      .where(
-        and(
-          eq(mediaCandidates.projectId, task.projectId),
-          inArray(
-            mediaCandidates.id,
-            workerRead.value.items.map((item) => item.selectedCompositeId),
-          ),
-        ),
-      )
-      .all();
-    const candidatesById = new Map(candidates.map((candidate) => [candidate.id, candidate]));
-    const segments: CompositeSegment[] = [];
-    for (const item of workerRead.value.items) {
-      const candidate = candidatesById.get(item.selectedCompositeId);
-      if (!candidate?.filePath || candidate.state !== "succeeded") {
-        throw new DeliveryTimelineWorkerError("timeline_segment_unavailable");
-      }
-      // 「静音」策略下的视频没有音轨：探测后用等长静音占位，避免音频图引用不存在的音轨。
-      const probe = await probeDeliveryMedia({ mediaPath: candidate.filePath, signal });
-      if (probe.status === "available" && !probe.facts.audio.present && probe.facts.durationSec) {
-        segments.push({
-          path: candidate.filePath,
-          kind: "cg",
-          hasAudio: false,
-          durationSec: probe.facts.durationSec,
-        });
-      } else {
-        segments.push({ path: candidate.filePath, kind: "cg" });
-      }
-    }
-
-    for (const item of workerRead.value.items) {
-      if (item.gateRunIds.length === 0) {
-        throw new DeliveryTimelineWorkerError("timeline_gate_evidence_missing");
-      }
-      const gates = db
-        .select()
-        .from(deliveryGateRuns)
-        .where(
-          and(
-            eq(deliveryGateRuns.projectId, task.projectId),
-            inArray(deliveryGateRuns.id, item.gateRunIds),
-          ),
-        )
-        .all();
-      if (gates.length !== item.gateRunIds.length) {
-        throw new DeliveryTimelineWorkerError("timeline_gate_evidence_missing");
-      }
-      for (const gate of gates) {
-        try {
-          const assertion = assertProjectDeliveryGate(db, context, {
-            target: "delivery_asset",
-            candidateKind: gate.candidateKind,
-            candidateId: gate.candidateId,
-            policyVersion: gate.policyVersion,
-            sourceFingerprint: gate.sourceFingerprint,
-            workflowTargetObjectIds: [item.videoTrackId],
-          });
-          if (!assertion.allowed) {
-            throw new DeliveryTimelineWorkerError(
-              deliveryTimelineGateFailureCode(assertion.reasons),
-            );
-          }
-        } catch (error) {
-          if (error instanceof DeliveryGateAssertionError) {
-            throw new DeliveryTimelineWorkerError(
-              deliveryTimelineGateFailureCode(error.evaluation.reasons),
-            );
-          }
-          throw error;
-        }
-      }
-    }
-
-    // 先写临时文件再 rename：ffmpeg 中途失败时目标路径不会留下半个文件。
-    const temporaryOutputPath = `${payload.outputPath}.${task.id}.tmp`;
-    await runFfmpeg(buildCompositeFfmpegArgs({ segments, outputPath: temporaryOutputPath }), {});
-    if (signal.aborted) throw new DeliveryTimelineWorkerError("timeline_cancelled");
-    await rename(temporaryOutputPath, payload.outputPath);
-    if (signal.aborted) throw new DeliveryTimelineWorkerError("timeline_cancelled");
-
-    const candidate = {
-      id: newId("dtc"),
-      projectId: task.projectId,
-      targetKind: "delivery_timeline",
-      targetId: payload.timelineId,
-      mediaKind: "video_composite",
-      filePath: payload.outputPath,
-      state: "succeeded",
-      errorReason: null,
-      prompt: null,
-      model: null,
-      selected: false,
-      selectedAt: null,
-      createdAt: now(),
-    };
-    // 产物与时间线完成写在同一事务里，避免留下「有产物、时间线未完成」的行。
-    db.transaction((tx) => {
-      tx.insert(mediaCandidates).values(candidate).run();
-      const result = completeDeliveryTimeline(
-        tx,
-        context,
-        payload.timelineId,
-        task.id,
-        candidate.id,
-      );
-      if (!result.ok) throw new DeliveryTimelineWorkerError("timeline_complete_failed");
-    });
-  } catch (error) {
-    if (signal.aborted || deliveryTimelineFailureCode(error) === "timeline_cancelled") {
-      const cancelled = cancelDeliveryTimeline(db, context, payload.timelineId);
-      if (!cancelled.ok) throw new DeliveryTimelineWorkerError("timeline_cancel_failed");
-      throw new DeliveryTimelineWorkerError("timeline_cancelled");
-    }
-    const failed = failDeliveryTimeline(
-      db,
-      context,
-      payload.timelineId,
-      task.id,
-      deliveryTimelineFailureCode(error),
-    );
-    if (!failed.ok) throw new DeliveryTimelineWorkerError("timeline_fail_transition_failed");
-    throw error;
-  }
-}
-
-/**
- * 合成任务的分发：payload 符合交付时间线形状时走时间线合成，否则按通用片段列表拼片。
+ * 通用合成任务（宣发流水线）：按 payload 的片段列表拼片。交付时间线合成已迁到 `delivery_assembly`（`deliveryAssembly.ts`）。
  *
  * 通用路径跑完 ffmpeg 后：带 `candidateId` 就把该 candidate 置为成功并指向输出文件；
  * 否则在任务关联对象是视频轨时新建一条合成 candidate。两条路都不改视频轨状态。
@@ -1077,10 +915,6 @@ async function runVideoComposite(
   signal: AbortSignal,
 ): Promise<void> {
   if (signal.aborted) throw new Error("composite_cancelled");
-  const timelinePayload = DeliveryTimelineCompositeTaskPayloadSchema.safeParse(task.payload);
-  if (timelinePayload.success) {
-    return runDeliveryTimelineComposite(db, task, signal, timelinePayload.data);
-  }
   const payload = CompositeTaskPayloadSchema.parse(task.payload);
   await runFfmpeg(
     buildCompositeFfmpegArgs({
@@ -1182,19 +1016,17 @@ const ExportAiDisclosureSchema = z.object({
   humanIntervention: z.array(z.string().trim().min(1)).min(1),
 });
 
-/** 导出任务的 payload：选中的合成 candidate 与文件命名参数。 */
+/**
+ * 导出任务的 payload：要导出的装配产物候选与用户目录。序号 / 风格 / 时长 / 画幅都由装配产物本身推出
+ *（集成片取集号与时间线时长，合集取序号 0），不再由调用方声明。
+ */
 const ExportTaskPayloadSchema = z.object({
   candidateId: z.string().trim().min(1),
   /** 宿主文件系统路径；导出文件写在这里，不落在 Data Root 内。 */
   outputDirectory: z.string().trim().min(1),
   filenameTemplate: z.string().trim().min(1).max(200).optional(),
-  /** 批次内序号，文件名里补零到 3 位。 */
-  sequence: z.number().int().nonnegative(),
-  narrativeStyle: z.string().trim().min(1),
-  /** 参考时长，单位秒；取整后只进文件名，不裁剪媒体。 */
-  durationSec: z.number().finite().positive(),
-  aspect: z.enum(["16:9", "9:16"]),
-  locale: z.enum(["zh", "en"]),
+  /** 缺省取装配产物的语言（`zh*` → zh，其余 en）。 */
+  locale: z.enum(["zh", "en"]).optional(),
   aiDisclosure: ExportAiDisclosureSchema.optional(),
 });
 
@@ -1211,20 +1043,21 @@ class ExportWorkerError extends Error {
   }
 }
 
-/** `errorReason` 里存的是门禁结论 JSON；只有 `gate === "pass"` 才算已过门禁。 */
-function deliveryGatePassed(errorReason: string | null): boolean {
-  if (!errorReason) return false;
-  try {
-    const parsed: unknown = JSON.parse(errorReason);
-    return (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "gate" in parsed &&
-      (parsed as { gate?: unknown }).gate === "pass"
-    );
-  } catch {
-    return false;
-  }
+/** 去掉最后一个扩展名（只看文件名部分）。 */
+function stripFileExtension(path: string): string {
+  const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  const dot = path.lastIndexOf(".");
+  return dot > slash ? path.slice(0, dot) : path;
+}
+
+/** 导出的只读判定要一个操作上下文：任务即操作 id。 */
+function operationContextForExport(task: TaskRow) {
+  return {
+    projectId: task.projectId,
+    actor: "worker" as const,
+    source: "task" as const,
+    operationId: task.id,
+  };
 }
 
 /** 导出 worker 的测试接缝：替换 ffmpeg 命令执行器。 */
@@ -1232,18 +1065,29 @@ export interface ExportWorkerOptions {
   runCommand?: FfmpegCommandRunner;
 }
 
+/** 在目录里找一个成片与外挂文件都不存在的文件名；原名可用就原样返回。 */
+function uniqueExportFileName(directory: string, fileName: string): string {
+  const extension = fileName.includes(".") ? fileName.slice(fileName.lastIndexOf(".")) : "";
+  const base = extension ? fileName.slice(0, -extension.length) : fileName;
+  const taken = (name: string) => {
+    const stem = stripFileExtension(join(directory, name));
+    return [".mp4", ".srt", ".sound-credits.txt"].some((suffix) => existsSync(`${stem}${suffix}`));
+  };
+  let candidate = fileName;
+  for (let index = 2; taken(candidate); index += 1) candidate = `${base}_${index}${extension}`;
+  return candidate;
+}
+
 /**
- * 导出一个已选中、已合成、已过门禁的 candidate，仍走任务 worker 路径。可选的命令 runner 是测试用的
- * 确定性接缝；生产注册用系统 ffmpeg/ffprobe。
+ * 导出一个装配产物（集成片或全片合集），仍走任务 worker 路径。可选的命令 runner 是测试用的确定性接缝；
+ * 生产注册用系统 ffmpeg / ffprobe。
  *
- * 现状：`taskCapabilities` 把 `export` 标为 `disabled` 且没有创建入口，仓库里也没有生产者，
- * 所以这个 worker 目前对任何新任务都不可达，只在有待排空的历史行时才被调用。
- * 前置条件：candidate 属于本项目且是视频轨的 `video_composite`、状态 succeeded 且被选中，
- * `errorReason` 里的门禁结论为 pass；非 ua_creative 用途必须带 AI 披露，否则
- * `export_ai_disclosure_required`。失败抛 `ExportWorkerError`（取消、payload 非法、项目/candidate
- * 不存在、未过门禁、缺披露）；ffmpeg 自身的错误保持原样。
- * 副作用：`-c copy` 复制到 `outputDirectory` 下的新文件（不重编码），并把 `exportResult` 追加回
- * 任务 payload 供 UI 展示。
+ * 前置条件（D-513，细节见 {@link resolveExportTarget}）：候选是 `delivery_timeline` / `delivery_compilation` 的
+ * `video_composite`、非草稿、未过期、出厂门禁当前 `pass`；非 ua_creative 用途必须带 AI 披露，否则
+ * `export_ai_disclosure_required`。失败抛 `ExportWorkerError`（取消、payload 非法、项目 / 候选不存在、目标不可导出 /
+ * 草稿 / 过期、未过门禁、缺披露）；ffmpeg 自身的错误保持原样。
+ * 副作用：`-c copy` 复制到 `outputDirectory` 下的新文件（不重编码），同名外挂 srt 与署名清单一并复制，
+ * 并把 `exportResult` 追加回任务 payload 供 UI 展示。
  */
 export async function runExport(
   db: MarkArtLandDb,
@@ -1282,20 +1126,12 @@ export async function runExport(
     )
     .get();
   if (!candidate) throw new ExportWorkerError("export_candidate_not_found");
-  if (candidate.targetKind !== "video_track" || candidate.mediaKind !== "video_composite") {
-    throw new ExportWorkerError("export_candidate_not_selected");
-  }
-  if (!deliveryGatePassed(candidate.errorReason)) {
-    throw new ExportWorkerError("export_delivery_gate_failed");
-  }
-  const selectedTrack = db
-    .select({ selectedCandidateId: videoTracks.selectedCandidateId })
-    .from(videoTracks)
-    .where(and(eq(videoTracks.id, candidate.targetId), eq(videoTracks.projectId, task.projectId)))
-    .get();
-  const isSelected = candidate.selected || Boolean(selectedTrack?.selectedCandidateId);
-  if (!isSelected || candidate.state !== "succeeded" || !candidate.filePath) {
-    throw new ExportWorkerError("export_candidate_not_selected");
+  let target: ResolvedExportTarget;
+  try {
+    target = resolveExportTarget(db, operationContextForExport(task), candidate);
+  } catch (error) {
+    if (error instanceof ExportTargetError) throw new ExportWorkerError(error.code);
+    throw error;
   }
 
   const aiDisclosure = payload.aiDisclosure
@@ -1305,15 +1141,24 @@ export async function runExport(
     throw new ExportWorkerError("export_ai_disclosure_required");
   }
   const disclosure = aiDisclosure?.success ? aiDisclosure.data : undefined;
-  const fileName = buildPromoExportFileName({
+  const templatedName = buildPromoExportFileName({
     gameName: projectRow.name,
-    sequence: payload.sequence,
-    narrativeStyle: payload.narrativeStyle,
-    durationSec: payload.durationSec,
-    aspect: payload.aspect,
-    locale: payload.locale,
+    sequence: target.sequence,
+    narrativeStyle: target.narrativeStyle,
+    durationSec: target.durationSec,
+    aspect: target.aspect,
+    locale: payload.locale ?? target.locale,
     template: payload.filenameTemplate,
   });
+  // 同模板文件名（含整数秒时长）可能撞名：已存在的成片或外挂文件一律不覆盖，顺延 `_2`、`_3`。
+  // 同一任务重放沿用上次的文件名（覆盖自己的产物，结果幂等）；不同任务才顺延避让。
+  const previousResult = (
+    task.payload as { exportResult?: { candidateId?: string; fileName?: string } }
+  ).exportResult;
+  const fileName =
+    previousResult?.candidateId === candidate.id && typeof previousResult.fileName === "string"
+      ? previousResult.fileName
+      : uniqueExportFileName(payload.outputDirectory, templatedName);
   const outputPath = join(payload.outputDirectory, fileName);
   const mediaMetadata = {
     aiGenerated: promoPurpose.data !== "ua_creative" || disclosure !== undefined,
@@ -1322,7 +1167,7 @@ export async function runExport(
   const ffmpegArgs = [
     "-y",
     "-i",
-    candidate.filePath,
+    materializeForProvider(target.filePath),
     // `-map_metadata -1` 先清空源文件元数据，再逐条写入本仓库的导出标记，避免上游元数据混进成品。
     "-map_metadata",
     "-1",
@@ -1349,12 +1194,22 @@ export async function runExport(
   if (signal.aborted) throw new ExportWorkerError("export_cancelled");
   await runFfmpeg(ffmpegArgs, { runCommand: options.runCommand });
   if (signal.aborted) throw new ExportWorkerError("export_cancelled");
+  // 外挂 srt 与署名清单随成片同名并列复制；成片旁没有就不带（没有台词 / 没有 cc_by 素材）。
+  const sourceBase = stripFileExtension(materializeForProvider(target.filePath));
+  const outputBase = stripFileExtension(outputPath);
+  const sidecars: string[] = [];
+  for (const suffix of [".srt", ".sound-credits.txt"]) {
+    if (!existsSync(`${sourceBase}${suffix}`)) continue;
+    await copyFile(`${sourceBase}${suffix}`, `${outputBase}${suffix}`);
+    sidecars.push(`${outputBase}${suffix}`);
+  }
 
   // 导出结果追加回任务 payload：任务中心的完成行是 UI 读取导出路径的唯一来源。
   const exportResult = {
     candidateId: candidate.id,
     fileName,
     outputPath,
+    sidecars,
     mediaMetadata,
     ...(disclosure ? { aiDisclosure: disclosure } : {}),
   };
@@ -4322,17 +4177,30 @@ function selectedVideoIntent(
   });
 }
 
+/** D-305：口型图路线把本镜台词预混作为 `audio_follow` 素材送入意图；没有路线时原样返回。 */
+function withDialogueAudio(
+  intent: GenerationIntent,
+  route: { audioRef: string } | null,
+): GenerationIntent {
+  if (!route) return intent;
+  return {
+    ...intent,
+    material: [...intent.material, { role: "audio_follow", value: route.audioRef }],
+  };
+}
+
 /**
  * 找出该视频轨可以当首帧用的关键帧，供载体规划选用。四个条件缺一不可：连续性素材里存在
  * 带内容 hash 的 `first_frame`；轨引用的分镜图 candidate 已成功且被选中；该 candidate 的门证据合格
  *（自动 `pass`，或未过期的人工批准 `manual`；驳回不算）；素材有本地位置。任何一条不满足都返回 `undefined`，
  * 由 `planContinuityCarriers` 退回到没有关键帧的规划。
  */
-function qualifiedTrackKeyframe(
+async function qualifiedTrackKeyframe(
   db: MarkArtLandDb,
   projectId: string,
   trackId: string,
   continuity: CompiledContinuityMaterials,
+  decodeKeyframe?: DecodeGrayImage,
 ) {
   const frame = continuity.manifest.materials.find(
     (material) => material.semanticRole === "first_frame",
@@ -4381,6 +4249,23 @@ function qualifiedTrackKeyframe(
     legacyErrorReason: candidate.errorReason,
   });
   if (gate.stale || (gate.status !== "pass" && gate.status !== "manual")) return undefined;
+  // D-314：版式 / 复制存疑的首帧必须有人工批准才能派发（自动 `pass` 不够）。命中率约 9% 且需人工判，
+  // 所以是「需确认」不是硬拒绝；评估不了（解码失败）不拦。
+  if (candidate.filePath && gate.status !== "manual") {
+    const evidence = await assessKeyframe({
+      framePath: materializeForProvider(candidate.filePath),
+      referencePaths: continuity.manifest.materials
+        .filter((material) => material.semanticRole === "identity")
+        .flatMap((material) => {
+          const referenceLocation = continuity.locations[material.materialId];
+          return referenceLocation ? [materializeForProvider(referenceLocation)] : [];
+        }),
+      decode: decodeKeyframe,
+    });
+    if (evidence && evidence.suspicions.length > 0) {
+      throw new KeyframeConfirmationRequiredError(trackRef.storyboardId, evidence);
+    }
+  }
   return {
     storyboardId: trackRef.storyboardId,
     contentHash: frame.contentHash,
@@ -5123,6 +5008,8 @@ export async function runVideoGeneration(
   options: {
     waitForReachable?: typeof waitForComfyReachable;
     reconcile?: typeof reconcileComfySubmission;
+    /** 首帧版式评估的灰度解码替身（D-314）；缺省走 ffmpeg。 */
+    decodeKeyframe?: DecodeGrayImage;
   } = {},
 ): Promise<void> {
   const trackId = task.relatedObject?.id;
@@ -5177,6 +5064,7 @@ export async function runVideoGeneration(
       candidateId: checkpoint.id,
       projectId: task.projectId,
       taskId: task.id,
+      shouldStripAudio: candidateStripsModelAudio(db),
     });
     if (signal?.aborted)
       throw new AsyncJobPendingError(checkpoint.remoteJobId ?? checkpoint.id, "cancelled");
@@ -5193,8 +5081,28 @@ export async function runVideoGeneration(
   }
   if (!track.prompt.trim())
     throw new Error("Track has no video prompt — generate the prompt first");
-  const resolved = resolveJobProvider(db, task.projectId, "video", task.model ?? track.model);
-  const modelRef = task.model ?? track.model ?? resolved.modelName;
+  const requestedResolved = resolveJobProvider(
+    db,
+    task.projectId,
+    "video",
+    task.model ?? track.model,
+  );
+  // D-305：H3 对白镜头改走口型图并按台词时长对齐；其余镜头保持原模型。
+  const shotPlan = decodePerShotPromptDocument(track.prompt, track.durationSec);
+  const dialogueRoute =
+    shotPlan.length === 1
+      ? planDialogueVideoRoute(db, {
+          projectId: task.projectId,
+          trackId,
+          modelName: requestedResolved.modelName,
+        })
+      : null;
+  const resolved = dialogueRoute
+    ? resolveJobProvider(db, task.projectId, "video", dialogueRoute.modelRef)
+    : requestedResolved;
+  const modelRef = dialogueRoute
+    ? dialogueRoute.modelRef
+    : (task.model ?? track.model ?? resolved.modelName);
   const selectedVideoModel = resolved.def.models.find(
     (model): model is Extract<ModelDef, { kind: "video" }> =>
       model.kind === "video" && model.modelName === resolved.modelName,
@@ -5221,11 +5129,16 @@ export async function runVideoGeneration(
   const carrierPlan = planContinuityCarriers({
     manifest: continuity.value.manifest,
     profile,
-    keyframe: qualifiedTrackKeyframe(db, task.projectId, trackId, continuity.value),
+    keyframe: await qualifiedTrackKeyframe(
+      db,
+      task.projectId,
+      trackId,
+      continuity.value,
+      options.decodeKeyframe,
+    ),
   });
   if (!carrierPlan.ok) throw new Error(`${carrierPlan.code}:${carrierPlan.message}`);
 
-  const shotPlan = decodePerShotPromptDocument(track.prompt, track.durationSec);
   const succeededCandidates = db
     .select({
       id: videoCandidates.id,
@@ -5245,12 +5158,14 @@ export async function runVideoGeneration(
   const pendingShots = pendingPromoShots(
     shotPlan,
     succeededCandidates.filter((candidate) => !candidate.billingReference).length,
-  ).filter(
-    (shot) =>
-      !succeededCandidates.some(
-        (candidate) => candidate.billingReference === `video:${task.id}:shot:${shot.index}`,
-      ),
-  );
+  )
+    .filter(
+      (shot) =>
+        !succeededCandidates.some(
+          (candidate) => candidate.billingReference === `video:${task.id}:shot:${shot.index}`,
+        ),
+    )
+    .map((shot) => (dialogueRoute ? { ...shot, durationSec: dialogueRoute.durationSec } : shot));
   if (shotPlan.length === 1 && pendingShots.length === 0) {
     if (track.state !== "succeeded")
       transitionTrackGeneration(
@@ -5261,9 +5176,20 @@ export async function runVideoGeneration(
       );
     return;
   }
+  // D-307：模型音轨的去留由成员分镜的镜头音轨计划决定，首次入库与恢复入库同源。
+  const stripModelAudio = trackStripsModelAudio(db, task.projectId, trackId);
   const envelope = buildGenerationEnvelope(db, task.projectId, "video");
   const activeStyleFragment = directorStyleFragment(db, task.projectId);
-  const resolution = track.resolution ?? profile.constraints.resolutions[0] ?? DEFAULT_RESOLUTION;
+  // D-317：轨未显式选档时按项目画质映射到 profile 档位，不再取列表首项（本地 H3 的首档是 480P 预览档）。
+  const projectQuality = db
+    .select({ imageQuality: projects.imageQuality })
+    .from(projects)
+    .where(eq(projects.id, task.projectId))
+    .get()?.imageQuality;
+  const resolution =
+    track.resolution ??
+    defaultVideoResolution(projectQuality, profile.constraints.resolutions) ??
+    DEFAULT_RESOLUTION;
   const aspectRatio =
     track.aspectRatio ??
     (profile.constraints.aspectRatios.includes(envelope.aspect ?? DEFAULT_VIDEO_RATIO)
@@ -5300,7 +5226,10 @@ export async function runVideoGeneration(
       prompt: compiled.value.prompt,
       durationSec: shot.durationSec,
       model: modelRef,
-      referenceHashes: compiled.value.references.map((reference) => reference.contentHash),
+      referenceHashes: [
+        ...compiled.value.references.map((reference) => reference.contentHash),
+        ...(dialogueRoute ? [dialogueRoute.audioHash] : []),
+      ],
       generateAudio: compiled.value.snapshot.parameters.generateAudio,
       mode: compiled.value.mode,
       profileId: profile.profileId,
@@ -5312,7 +5241,10 @@ export async function runVideoGeneration(
       compiled: compiled.value,
       snapshotRef,
       inputFingerprint,
-      intent: selectedVideoIntent(compiled.value, continuity.value.locations),
+      intent: withDialogueAudio(
+        selectedVideoIntent(compiled.value, continuity.value.locations),
+        dialogueRoute,
+      ),
     };
   });
 
@@ -5458,9 +5390,10 @@ export async function runVideoGeneration(
       // 远端阶段到此结束：之后的失败都是本地阶段，catch 不得再把候选落成 remote_pending（D-215）。
       resultIngested = true;
       // 入库后处理唯一入口：单镜头即整轨；多镜头每镜头要保留音轨给拼接，静音在拼接产物上做。
-      await finalizeVideoForIngest(db, {
+      await finalizeVideoForIngest({
         localPath: materializeForProvider(resultUrl),
         wholeTrack: shotPlan.length === 1,
+        stripAudio: stripModelAudio,
       });
       completeVideoCandidate(db, currentCandidateId, { filePath: resultUrl, remoteSubmitted });
       generatedCandidate = {
@@ -5520,7 +5453,11 @@ export async function runVideoGeneration(
         }),
         {},
       );
-      await finalizeVideoForIngest(db, { localPath: outputPath, wholeTrack: true });
+      await finalizeVideoForIngest({
+        localPath: outputPath,
+        wholeTrack: true,
+        stripAudio: stripModelAudio,
+      });
       completeVideoCandidate(db, candidateId, {
         filePath: toDataRef(outputPath),
         remoteSubmitted: false,
@@ -6893,7 +6830,7 @@ function shotFactLine(index: number, fact: TrackShotFact): string {
     d.characterAction ? `action: ${d.characterAction}` : "",
     d.emotion ? `emotion: ${d.emotion}` : "",
     d.lighting ? `lighting: ${d.lighting}` : "",
-    d.soundEffects.length ? `sfx: ${d.soundEffects.join(", ")}` : "",
+    d.soundEffects.length ? `sfx: ${d.soundEffects.map((effect) => effect.text).join(", ")}` : "",
   ].filter(Boolean);
   return `Shot ${index + 1} (${fact.durationSec}s): ${parts.join("; ")}`;
 }
@@ -6911,7 +6848,7 @@ async function englishVisibleDescriptionForShot(
 ): Promise<string | undefined> {
   const model = defaultTextModelName(db, projectId);
   if (!model) return undefined;
-  const subjects = assetIds.flatMap((id) => {
+  const subjectEntries = assetIds.flatMap((id) => {
     const item = catalog.find((entry) => entry.assetId === id);
     if (!item) return [];
     const description = db
@@ -6919,11 +6856,32 @@ async function englishVisibleDescriptionForShot(
       .from(assets)
       .where(and(eq(assets.projectId, projectId), eq(assets.id, id)))
       .get()?.description;
-    return [{ name: item.name, type: item.type, ...(description ? { description } : {}) }];
+    return [
+      { assetId: id, name: item.name, type: item.type, ...(description ? { description } : {}) },
+    ];
   });
+  const subjects = subjectEntries.map(({ assetId: _assetId, ...subject }) => subject);
   const llm = buildRecordingLlmClient(db, projectId, "task:video_prompt:english_shot");
   // 名册进入改写约束（D-216）：输出多出人物时退回接地句子，而不是放行 `a man`。
-  const cast = buildShotCast(db, projectId, subjects);
+  // 本镜连续性里的当前服装优先于设定板默认服装（D-312）。
+  const cast = withContinuityOutfits(
+    buildShotCast(db, projectId, subjects),
+    subjectEntries.filter((entry) => entry.type === "character").map((entry) => entry.assetId),
+    desc,
+  );
+  // D-316：动作链超过 2 段时改写只取前 2 段；被截断的镜头进审计流，供 QA 报告标「动作被截断」。
+  const actionChain = inspectShotActionChain(desc);
+  if (actionChain.truncated) {
+    auditOwner.event(
+      "provider_reference",
+      {
+        shotActionChainTruncated: true,
+        keptBeats: actionChain.beats.length,
+        droppedBeats: actionChain.dropped,
+      },
+      { phase: "video_prompt_action_chain" },
+    );
+  }
   return composeShotEnglishDescription({ desc, subjects, cast }, async ({ system, user }) => {
     const response = await llm.call({
       system,
@@ -7131,20 +7089,102 @@ async function buildTrackVideoPrompt(
   if (!replaced.ok) throw new Error(replaced.code);
 }
 
-// ── 音色绑定（确定性匹配，无 LLM） ──────────────────────────────────────────
+// ── 音色库：绑定、设计、上传克隆（D-403～D-409） ─────────────────────────────
+
+/** 音色任务的可替换依赖；生产路径全部用默认值，测试注入替身（不碰真实 ffmpeg / ffprobe / 文本模型）。 */
+export interface VoiceWorkerDeps {
+  /** 量一段本地音频的时长（毫秒）；默认用 ffprobe。 */
+  probeDurationMs?: (absolutePath: string) => Promise<number>;
+  /** 锚点质检；默认用 ffmpeg 实测（{@link measureAnchorQa}）。 */
+  measureQa?: (absolutePath: string) => Promise<VoiceProfileQa>;
+  /** 预混 / 样本预处理用的 ffmpeg 执行器；默认 {@link runFfmpeg}。 */
+  runFfmpeg?: typeof runFfmpeg;
+  /** 生成音色描述的文本模型调用；默认用项目文本模型。 */
+  describeVoice?: (prompt: { system: string; user: string }) => Promise<string>;
+}
+
+/** 音色绑定失败的带码错误：`code` 是诊断码，`message` 以码开头，任务诊断据此映射白话文案。 */
+class VoiceBindingError extends Error {
+  constructor(
+    readonly code: "voice_no_unique_voice" | "voice_gender_unknown",
+    detail: string,
+  ) {
+    super(`${code}: ${detail}`);
+    this.name = "VoiceBindingError";
+  }
+}
+
+type TtsModelDef = Extract<ModelDef, { kind: "tts" }>;
+
+/** 取已解析 provider 上的 TTS 模型定义；找不到抛错（任务指向了不存在的模型）。 */
+function resolvedTtsModel(resolved: ResolvedJobProvider): TtsModelDef {
+  const model = resolved.def.models.find(
+    (candidate): candidate is TtsModelDef =>
+      candidate.kind === "tts" && candidate.modelName === resolved.modelName,
+  );
+  if (!model) throw new Error(`TTS model ${resolved.modelName} not found on ${resolved.def.id}`);
+  return model;
+}
+
+function voiceTransport(resolved: ResolvedJobProvider) {
+  if (resolved.def.transport !== "generic_tts") {
+    throw new Error(
+      `Provider ${resolved.def.id} cannot synthesize speech — enable a Generic TTS provider.`,
+    );
+  }
+  return createTtsTransport(
+    resolved.def,
+    { ...resolved.config, lastTestAt: null, lastTestOk: null },
+    providerPolicyFetch,
+  );
+}
 
 /**
- * 为角色资产匹配一个 TTS 音色。`relatedObject` 指资产行。
- *
- * 匹配依据：角色设定里的姓名/性别/年龄/性格/身份 + 资产描述，交给 `matchVoice` 在已启用 TTS 模型
- * 声明的音色里挑；找不到合适音色就失败。
- * 副作用：成功写资产的 `voiceId` 与 `voiceBindState: succeeded`，并新建一条 audio binding
- *（记下 ttsModel 与匹配依据）；失败把 `voiceBindState` 置 failed 后抛出。
- * 幂等：不幂等——`createAudioBinding` 不去重，重跑会在资产上再追加一条绑定行；
- * 资产上的 `voiceId` / `voiceBindState` 是覆盖写。
- * 重试：任务行没标不可重试的错误由任务中心按 `maxRetries` 决定；匹配本身是纯函数，结果稳定。
+ * 一次计费的合成并把音频字节落盘：返回存储里的 data ref。请求引用按逻辑请求稳定（任务 + 目标 + 序号），
+ * 本地写入在计费边界内——写文件失败会让预留保持 pending，而不是为丢失的音频扣分。
  */
-async function runVoiceBinding(db: MarkArtLandDb, task: TaskRow): Promise<void> {
+async function synthesizeToStorage(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  resolved: ResolvedJobProvider,
+  transport: ReturnType<typeof createTtsTransport>,
+  input: { requestRef: string; request: TtsSynthesizeInput; signal?: AbortSignal },
+): Promise<string> {
+  const units = input.request.text.length;
+  const { bytes, contentType } = await billedMediaDispatch(
+    db,
+    task,
+    resolved,
+    "tts",
+    { requestRef: input.requestRef, maxUnits: units, actualUnits: () => units },
+    async () => {
+      const result = await transport.synthesize(input.request);
+      if (input.signal?.aborted) throw new Error("cancelled");
+      return result;
+    },
+  );
+  const filePath = storeBytes(db, bytes, "audio", contentType);
+  recordUnitUsage(db, {
+    projectId: task.projectId,
+    source: `task:${task.type}`,
+    serviceKind: "tts",
+    providerId: resolved.def.id,
+    model: resolved.modelName,
+    units,
+  });
+  return filePath;
+}
+
+function voiceContext(task: TaskRow) {
+  return {
+    projectId: task.projectId,
+    actor: "worker" as const,
+    source: "task" as const,
+    operationId: newId("op"),
+  };
+}
+
+function characterAssetOrThrow(db: MarkArtLandDb, task: TaskRow) {
   const assetId = task.relatedObject?.id;
   if (!assetId) throw new Error("Task has no related character asset");
   const asset = db
@@ -7153,79 +7193,643 @@ async function runVoiceBinding(db: MarkArtLandDb, task: TaskRow): Promise<void> 
     .where(and(eq(assets.projectId, task.projectId), eq(assets.id, assetId)))
     .get();
   if (!asset) throw new Error(`Asset not found: ${assetId}`);
+  return asset;
+}
 
-  updateAsset(
-    db,
-    { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-    assetId,
-    { voiceBindState: "generating" },
-  );
+/** 角色设定里的性别 / 年龄等事实；性别先取 `character_bios.gender`，为空再从资产描述推断。 */
+function characterVoiceFacts(
+  db: MarkArtLandDb,
+  projectId: string,
+  asset: typeof assets.$inferSelect,
+) {
+  const bio = db
+    .select()
+    .from(characterBios)
+    .where(and(eq(characterBios.projectId, projectId), eq(characterBios.name, asset.name)))
+    .get();
+  const gender = resolveRosterGender(bio?.gender, asset.description);
+  return { bio, gender: gender === "unknown" ? "" : gender };
+}
+
+function setVoiceBindState(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  assetId: string,
+  state: "generating" | "idle" | "succeeded" | "failed",
+  extra: Partial<typeof assets.$inferInsert> = {},
+) {
+  updateAsset(db, voiceContext(task), assetId, { voiceBindState: state, ...extra });
+}
+
+/** profile 在匹配里的投影：`voiceId` 放 profile id，性别 / 年龄 / 风格提示取自 profile。 */
+function profileAsMatchVoice(profile: typeof voiceProfiles.$inferSelect) {
+  return {
+    title: profile.name,
+    voiceId: profile.id,
+    gender: profile.gender || "neutral",
+    ageHint: profile.ageHint,
+    styleHint: profile.styleHint,
+  };
+}
+
+const ANCHOR_LANGUAGE = "Chinese";
+
+/**
+ * 为角色资产绑定一个音色 profile，项目内音色唯一（D-405 / D-406）。`relatedObject` 指资产行。
+ *
+ * 流程：已锁定的角色直接跳过；按任务模型的预设把缺的 `preset` profile 补进音色库（只建行，幂等）；
+ * 从未被其他角色 / 旁白占用的 profile 里用 `assignProjectVoices` 挑一个（性别硬筛，其余打分）；
+ * 选中的预设 profile 还没有锚点时，用 CustomVoice 预设模式合成试听脚本定锚点；最后写资产的 `voiceProfileId`。
+ * 失败把 `voiceBindState` 置 failed 后抛带码错误：`voice_gender_unknown`（需用户手选）/
+ * `voice_no_unique_voice`（候选耗尽，UI 引导设计新音色或上传样本，不静默复用）。
+ * 幂等：重跑覆盖写资产的绑定；预设 profile 与已定锚点的 profile 复用，不重复合成。
+ * 计费：只有预设锚点合成产生费用（`voice_binding:<taskId>:anchor`）。
+ */
+export async function runVoiceBinding(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  deps: VoiceWorkerDeps = {},
+): Promise<void> {
+  const asset = characterAssetOrThrow(db, task);
+  if (asset.voiceLockedAt) return;
+
+  setVoiceBindState(db, task, asset.id, "generating");
   try {
     const resolved = resolveJobProvider(db, task.projectId, "tts", task.model);
-    const ttsModel = resolved.def.models.find(
-      (m) => m.kind === "tts" && m.modelName === resolved.modelName,
-    );
-    const voices = ttsModel && "voices" in ttsModel ? ttsModel.voices : [];
+    const ttsModel = resolvedTtsModel(resolved);
+    const context = voiceContext(task);
 
-    const bio = db
-      .select()
-      .from(characterBios)
-      .where(and(eq(characterBios.projectId, task.projectId), eq(characterBios.name, asset.name)))
-      .get();
-    const voice = matchVoice(
-      {
-        name: asset.name,
-        gender: bio?.gender ?? "",
-        age: bio?.age ?? "",
-        personality: bio?.personality ?? "",
-        identity: bio?.identity ?? "",
-        description: asset.description,
-      },
-      voices,
-    );
-    if (!voice) throw new Error("No suitable voice found in the enabled TTS provider");
+    if (ttsModel.voiceModes.includes("preset")) {
+      for (const voice of ttsModel.voices) {
+        createVoiceProfile(db, context, {
+          name: voice.title,
+          sourceKind: "preset",
+          sourceVoiceId: voice.voiceId,
+          sourceTtsModel: resolved.modelName,
+          language: ANCHOR_LANGUAGE,
+          gender: voice.gender,
+          ageHint: voice.ageHint,
+          styleHint: voice.styleHint,
+        });
+      }
+    }
 
-    updateAsset(
-      db,
-      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-      assetId,
-      { voiceId: voice.voiceId, voiceBindState: "succeeded" },
-    );
-    createAudioBinding(
-      db,
-      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-      {
-        characterAssetId: assetId,
-        ttsModel: resolved.modelName,
-        voiceId: voice.voiceId,
-        matchedOn: { gender: bio?.gender ?? "", age: bio?.age ?? "" },
-        state: "succeeded",
-      },
-    );
+    const { bio, gender } = characterVoiceFacts(db, task.projectId, asset);
+    const narratorProfileId = db
+      .select({ id: projects.narratorVoiceProfileId })
+      .from(projects)
+      .where(eq(projects.id, task.projectId))
+      .get()?.id;
+    const occupiedByOthers = db
+      .select({ id: assets.id, voiceProfileId: assets.voiceProfileId })
+      .from(assets)
+      .where(and(eq(assets.projectId, task.projectId), eq(assets.type, "character")))
+      .all()
+      .filter((other) => other.id !== asset.id && other.voiceProfileId);
+    // 已就绪的排在前面：同分时优先复用现成锚点，不为一个同样合适的预设再合成一次。
+    const candidates = listVoiceProfiles(db, context)
+      .filter(
+        (profile) =>
+          profile.state === "ready" ||
+          (profile.state === "draft" && profile.sourceKind === "preset"),
+      )
+      .sort((left, right) => Number(right.state === "ready") - Number(left.state === "ready"));
+    const assignment = assignProjectVoices(
+      [
+        ...occupiedByOthers.map((other) => ({
+          key: other.id,
+          profile: {
+            name: "",
+            gender: "",
+            age: "",
+            personality: "",
+            identity: "",
+            description: "",
+          },
+          lockedVoiceId: other.voiceProfileId,
+        })),
+        ...(narratorProfileId
+          ? [
+              {
+                key: "narrator",
+                profile: {
+                  name: "",
+                  gender: "",
+                  age: "",
+                  personality: "",
+                  identity: "",
+                  description: "",
+                },
+                lockedVoiceId: narratorProfileId,
+              },
+            ]
+          : []),
+        {
+          key: asset.id,
+          profile: {
+            name: asset.name,
+            gender,
+            age: bio?.age ?? "",
+            personality: bio?.personality ?? "",
+            identity: bio?.identity ?? "",
+            description: asset.description,
+          },
+        },
+      ],
+      candidates.map(profileAsMatchVoice),
+    )[asset.id];
+    if (assignment?.kind === "gender_unknown") {
+      throw new VoiceBindingError(
+        "voice_gender_unknown",
+        `Cannot tell the gender of ${asset.name}; pick a voice manually.`,
+      );
+    }
+    if (assignment?.kind !== "matched") {
+      throw new VoiceBindingError(
+        "voice_no_unique_voice",
+        `No unused voice is left for ${asset.name}; design a new voice or upload a sample.`,
+      );
+    }
+    const chosen = candidates.find((profile) => profile.id === assignment.voiceId);
+    if (!chosen) throw new Error("voice_profile_unavailable: matched voice profile disappeared");
+
+    // 预设 profile 还没有锚点：用预设模式合成试听脚本，定锚点后它和其他 profile 一样走克隆合成。
+    if (chosen.state === "draft") {
+      await anchorPresetProfile(db, task, resolved, ttsModel, chosen, deps);
+    }
+    setVoiceBindState(db, task, asset.id, "succeeded", { voiceProfileId: chosen.id });
   } catch (err) {
-    updateAsset(
-      db,
-      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-      assetId,
-      { voiceBindState: "failed" },
-    );
+    setVoiceBindState(db, task, asset.id, "failed");
     throw err;
   }
 }
 
-// ── 对白 TTS（同步语音 provider） ───────────────────────────────────────────
+/** 预设 profile 的锚点：CustomVoice 预设合成试听脚本 → 质检 → 待选锚点 → 确认就绪。 */
+async function anchorPresetProfile(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  resolved: ResolvedJobProvider,
+  ttsModel: TtsModelDef,
+  profile: typeof voiceProfiles.$inferSelect,
+  deps: VoiceWorkerDeps,
+): Promise<void> {
+  if (!profile.sourceVoiceId) throw new Error("voice_profile_unavailable: preset voice id missing");
+  const filePath = await synthesizeToStorage(db, task, resolved, voiceTransport(resolved), {
+    requestRef: `voice_binding:${task.id}:anchor:${profile.id}`,
+    request: {
+      mode: "preset",
+      text: VOICE_AUDITION_SCRIPT,
+      model: resolved.modelName,
+      voiceId: profile.sourceVoiceId,
+      language: ANCHOR_LANGUAGE,
+      format: "wav",
+    },
+  });
+  const qa = await (deps.measureQa ?? measureAnchorQa)(materializeForProvider(filePath));
+  const violation = anchorQaViolation(qa);
+  if (violation) throw new Error(`${violation}: the preset anchor failed its checks`);
+  recordAnchorCandidate(db, {
+    projectId: task.projectId,
+    profileId: profile.id,
+    filePath,
+    transcript: VOICE_AUDITION_SCRIPT,
+    language: ANCHOR_LANGUAGE,
+    qa,
+    model: ttsModel.modelName,
+  });
+  const confirmed = confirmVoiceProfileAnchor(db, voiceContext(task), profile.id);
+  if (!confirmed.ok) throw new Error(confirmed.message);
+}
+
+/** 试听文本：固定试听脚本加本角色台词里最长的一句（有的话）；整段同时是锚点转写。 */
+function auditionTranscript(db: MarkArtLandDb, projectId: string, assetId: string): string {
+  let longest = "";
+  const rows = db
+    .select({ videoDesc: storyboards.videoDesc })
+    .from(storyboards)
+    .where(eq(storyboards.projectId, projectId))
+    .all();
+  for (const row of rows) {
+    const dialogue = (row.videoDesc as { dialogue?: unknown } | null)?.dialogue;
+    if (!Array.isArray(dialogue)) continue;
+    for (const entry of dialogue) {
+      const item = entry as { characterAssetId?: unknown; line?: unknown };
+      if (item.characterAssetId === assetId && typeof item.line === "string") {
+        if (item.line.length > longest.length) longest = item.line;
+      }
+    }
+  }
+  return longest ? `${VOICE_AUDITION_SCRIPT}${longest}` : VOICE_AUDITION_SCRIPT;
+}
+
+const DEFAULT_DESIGN_CANDIDATES = 3;
+const MAX_DESIGN_CANDIDATES = 4;
+
+async function defaultDescribeVoice(
+  db: MarkArtLandDb,
+  projectId: string,
+  prompt: { system: string; user: string },
+): Promise<string> {
+  const model = defaultTextModelName(db, projectId);
+  if (!model) throw new Error("voice_description_model_missing: no text model is configured");
+  const llm = buildRecordingLlmClient(db, projectId, "task:voice_design:description");
+  const response = await llm.call({
+    system: prompt.system,
+    messages: [{ role: "user", content: prompt.user }],
+    tools: [],
+    model,
+    purpose: "worker_text",
+  });
+  return response.text;
+}
 
 /**
- * 把分镜的 `subtitle` 台词合成一段对白音频。`relatedObject` 指分镜行。
+ * 音色设计（D-404）：音色描述 → 若干试听候选。`relatedObject` 指角色资产；`payload` 可带
+ * `instructions`（用户确认 / 改写后的中文描述）与 `candidateCount`（1～4，缺省 3）。
  *
- * 音色优先级：分镜关联角色资产的已绑定音色 → 角色设定的确定性匹配 → provider 的第一个音色。
- * 前置条件：分镜有非空台词；provider transport 是 `generic_tts`，否则报「不能合成语音」。
- * 计费：按实际合成文本的字符数计（`tts:${taskId}:${storyboardId}`），本地写入在计费边界内——
+ * 前置条件：任务模型支持 `design` 模式（否则请求前 `tts_mode_unsupported`）；没给描述时用
+ * `buildVoiceDescriptionPrompt` 让文本模型写，不合格重试一次，仍不合格 `voice_description_invalid`。
+ * 产出：每个候选一条草稿设计音色 + 一条待选锚点候选（质检不达标记失败候选，不允许选定）；
+ * 资产回到 `idle`，由用户选定后走 {@link confirmVoiceProfileAnchor}。失败置 `failed` 后抛出。
+ * 计费：每个候选一次合成（`voice_design:<taskId>:<序号>`）；serial key 同资产的音频任务互斥。
+ * 取消：合成间隙检查 signal，抛 `cancelled`，已落的候选保留。
+ */
+export async function runVoiceDesign(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal?: AbortSignal,
+  deps: VoiceWorkerDeps = {},
+): Promise<void> {
+  const asset = characterAssetOrThrow(db, task);
+  setVoiceBindState(db, task, asset.id, "generating");
+  try {
+    const resolved = resolveJobProvider(db, task.projectId, "tts", task.model);
+    const ttsModel = resolvedTtsModel(resolved);
+    if (!ttsModel.voiceModes.includes("design")) {
+      throw new Error(`tts_mode_unsupported: ${resolved.modelName} cannot design voices`);
+    }
+    const { bio, gender } = characterVoiceFacts(db, task.projectId, asset);
+
+    let instructions =
+      typeof task.payload.instructions === "string" ? task.payload.instructions.trim() : "";
+    if (!instructions) {
+      const prompt = buildVoiceDescriptionPrompt({
+        name: asset.name,
+        gender: bio?.gender ?? "",
+        age: bio?.age ?? "",
+        identity: bio?.identity ?? "",
+        personality: bio?.personality ?? "",
+        speechStyle: bio?.speechStyle ?? "",
+        description: asset.description,
+      });
+      const describe =
+        deps.describeVoice ?? ((p: typeof prompt) => defaultDescribeVoice(db, task.projectId, p));
+      let rejection = "";
+      for (let attempt = 0; attempt < 2 && !instructions; attempt += 1) {
+        const verdict = validateVoiceDescription(
+          await describe(
+            attempt === 0
+              ? prompt
+              : {
+                  ...prompt,
+                  user: `${prompt.user}\n\n上一次的描述被拒绝（${rejection}），请重写，只描述音色本身。`,
+                },
+          ),
+        );
+        if (verdict.ok) instructions = verdict.text;
+        else rejection = verdict.reason;
+      }
+      if (!instructions) throw new Error(`voice_description_invalid: ${rejection}`);
+    }
+
+    const requested = Number(task.payload.candidateCount ?? DEFAULT_DESIGN_CANDIDATES);
+    const count = Math.min(
+      MAX_DESIGN_CANDIDATES,
+      Math.max(1, Number.isFinite(requested) ? Math.floor(requested) : DEFAULT_DESIGN_CANDIDATES),
+    );
+    const transcript = auditionTranscript(db, task.projectId, asset.id);
+    const transport = voiceTransport(resolved);
+    const measure = deps.measureQa ?? measureAnchorQa;
+    for (let index = 0; index < count; index += 1) {
+      if (signal?.aborted) throw new Error("cancelled");
+      const created = createVoiceProfile(db, voiceContext(task), {
+        name: `${asset.name} · 设计 ${index + 1}`,
+        sourceKind: "designed",
+        designInstructions: instructions,
+        sourceTtsModel: resolved.modelName,
+        language: ANCHOR_LANGUAGE,
+        gender,
+        ageHint: bio?.age ?? "",
+      });
+      if (!created.ok) throw new Error(created.message);
+      const filePath = await synthesizeToStorage(db, task, resolved, transport, {
+        requestRef: `voice_design:${task.id}:${index}`,
+        request: {
+          mode: "design",
+          text: transcript,
+          model: resolved.modelName,
+          instructions,
+          language: ANCHOR_LANGUAGE,
+          format: "wav",
+        },
+        signal,
+      });
+      const qa = await measure(materializeForProvider(filePath));
+      const violation = anchorQaViolation(qa);
+      recordAnchorCandidate(db, {
+        projectId: task.projectId,
+        profileId: created.value.id,
+        filePath,
+        transcript,
+        language: ANCHOR_LANGUAGE,
+        qa,
+        model: resolved.modelName,
+        ...(violation ? { errorReason: `${violation}: the candidate failed its checks` } : {}),
+      });
+    }
+    setVoiceBindState(db, task, asset.id, "idle");
+  } catch (err) {
+    setVoiceBindState(db, task, asset.id, signal?.aborted ? "idle" : "failed");
+    throw err;
+  }
+}
+
+const VoiceClonePayload = z.object({
+  /** 上传样本在 Data Root 里的 data ref（路由已核验类型与大小）。 */
+  sampleDataRef: z.string().min(1),
+  transcript: z.string().default(""),
+  consent: z.object({
+    kind: z.string(),
+    speakerName: z.string().optional(),
+    note: z.string().optional(),
+  }),
+  declaredByUserId: z.string().default(""),
+  name: z.string().optional(),
+  language: z.string().optional(),
+});
+
+/** 样本预处理：单声道 48 kHz、首尾去静音、响度归一到 −20 LUFS（自评）。 */
+function buildVoiceSamplePreprocessArgs(input: string, output: string): string[] {
+  const trim = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.1";
+  return [
+    "-y",
+    "-i",
+    input,
+    "-ac",
+    "1",
+    "-ar",
+    "48000",
+    "-af",
+    `${trim},areverse,${trim},areverse,loudnorm=I=-20:TP=-2:LRA=11`,
+    "-c:a",
+    "pcm_s16le",
+    output,
+  ];
+}
+
+/**
+ * 上传克隆样本的校验与预处理（D-409）。`relatedObject` 指角色资产；`payload` 带样本 data ref、逐字转写、
+ * 授权声明（本人声音 / 已获授权的说话人）与声明人。路由负责接收文件并核验类型；这里不信任路由已查过授权。
+ *
+ * 校验顺序（任一失败带码、什么都不落）：授权声明与声明人 `voice_consent_required`、转写
+ * `voice_transcript_required`、样本时长 `voice_sample_too_short` / `voice_sample_too_long`（不自动截断，会破坏转写对齐）。
+ * 通过后预处理 → 质检 → 建 `uploaded` 草稿 profile（带授权声明）→ 登记待选锚点 → 用 Base 克隆合成试听脚本作为试听候选。
+ * 用户确认后走 {@link confirmVoiceProfileAnchor}。计费：只有试听合成（`voice_clone_prepare:<taskId>:audition`）。
+ */
+export async function runVoiceClonePrepare(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal?: AbortSignal,
+  deps: VoiceWorkerDeps = {},
+): Promise<void> {
+  const asset = characterAssetOrThrow(db, task);
+  setVoiceBindState(db, task, asset.id, "generating");
+  try {
+    const payload = VoiceClonePayload.parse(task.payload);
+    if (
+      !["own_voice", "authorized_speaker"].includes(payload.consent.kind) ||
+      !payload.declaredByUserId.trim()
+    ) {
+      throw new Error("voice_consent_required: confirm you have the right to use this voice");
+    }
+    const transcript = payload.transcript.trim();
+    if (!transcript)
+      throw new Error("voice_transcript_required: the verbatim transcript is required");
+
+    const resolved = resolveJobProvider(db, task.projectId, "tts", task.model);
+    const ttsModel = resolvedTtsModel(resolved);
+    if (!ttsModel.voiceModes.includes("reference_clone")) {
+      throw new Error(`tts_mode_unsupported: ${resolved.modelName} cannot clone voices`);
+    }
+    const measure = deps.measureQa ?? measureAnchorQa;
+    const samplePath = materializeForProvider(payload.sampleDataRef);
+    const raw = await measure(samplePath);
+    if (raw.durationMs < ANCHOR_MIN_MS)
+      throw new Error("voice_sample_too_short: the sample is shorter than 5 seconds");
+    if (raw.durationMs > ANCHOR_MAX_MS)
+      throw new Error("voice_sample_too_long: the sample is longer than 30 seconds");
+
+    const directory = join(storageRoot(db), "audio");
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const processedPath = join(directory, `${newId("obj")}.wav`);
+    await (deps.runFfmpeg ?? runFfmpeg)(
+      buildVoiceSamplePreprocessArgs(samplePath, processedPath),
+      {},
+    );
+    const qa = await measure(processedPath);
+    const violation = anchorQaViolation(qa);
+    if (violation) throw new Error(`${violation}: the processed sample failed its checks`);
+
+    const { bio, gender } = characterVoiceFacts(db, task.projectId, asset);
+    const language = payload.language?.trim() || ANCHOR_LANGUAGE;
+    const created = createVoiceProfile(db, voiceContext(task), {
+      name: payload.name?.trim() || `${asset.name} · 上传`,
+      sourceKind: "uploaded",
+      sourceTtsModel: resolved.modelName,
+      language,
+      gender,
+      ageHint: bio?.age ?? "",
+      consent: {
+        kind: payload.consent.kind as "own_voice" | "authorized_speaker",
+        declaredByUserId: payload.declaredByUserId,
+        declaredAt: now(),
+        ...(payload.consent.speakerName ? { speakerName: payload.consent.speakerName } : {}),
+        ...(payload.consent.note ? { note: payload.consent.note } : {}),
+      },
+    });
+    if (!created.ok) throw new Error(created.message);
+    const anchorRef = toDataRef(processedPath);
+    recordAnchorCandidate(db, {
+      projectId: task.projectId,
+      profileId: created.value.id,
+      filePath: anchorRef,
+      transcript,
+      language,
+      qa,
+      model: resolved.modelName,
+    });
+
+    // 试听：以样本为参考合成试听脚本，让用户在确认前听到克隆效果。
+    if (signal?.aborted) throw new Error("cancelled");
+    const auditionRef = await synthesizeToStorage(db, task, resolved, voiceTransport(resolved), {
+      requestRef: `voice_clone_prepare:${task.id}:audition`,
+      request: {
+        mode: "reference_clone",
+        text: VOICE_AUDITION_SCRIPT,
+        model: resolved.modelName,
+        reference: {
+          audioDataUri: `data:audio/wav;base64,${readFileSync(processedPath).toString("base64")}`,
+          transcript,
+        },
+        language,
+        format: "wav",
+      },
+      signal,
+    });
+    recordAnchorCandidate(db, {
+      projectId: task.projectId,
+      profileId: created.value.id,
+      filePath: auditionRef,
+      transcript: VOICE_AUDITION_SCRIPT,
+      language,
+      qa: null,
+      model: resolved.modelName,
+      kind: "audition",
+    });
+    setVoiceBindState(db, task, asset.id, "idle");
+  } catch (err) {
+    setVoiceBindState(db, task, asset.id, signal?.aborted ? "idle" : "failed");
+    throw err;
+  }
+}
+
+/**
+ * 内置音效配方渲染入库（D-412）。`relatedObject` 指本项目的素材库；`payload.recipeIds` 为空 = 全部内置配方。
+ *
+ * 纯本地 ffmpeg 渲染，不调用 provider、不计费；渲染 → 规范化 → 判定 → 登记的细节在 `recipeInstaller`。
+ * 幂等：已安装的配方（含判定失败的条目）按 `(配方, 版本)` 跳过，重试只补没装的。
+ * serial key：`media:audio:<projectId>:sound_library:<projectId>`，同一项目的渲染互斥。
+ * 取消：配方之间检查 signal，抛 `cancelled`；已登记的条目保留。判定失败的配方不让任务失败（它们作为 failed
+ * 条目留在素材库里等人工处理），ffmpeg 不可用则任务失败。
+ */
+export async function runSoundRecipeRender(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  signal?: AbortSignal,
+  deps: RecipeInstallerDeps = {},
+): Promise<void> {
+  const ownerUserId = resolveOwnerIdForProject(db, task.projectId);
+  if (!ownerUserId) throw new Error(`Project owner not found: ${task.projectId}`);
+  const recipeIds = z.array(z.string()).default([]).parse(task.payload.recipeIds);
+  await installBuiltinRecipes(
+    db,
+    voiceContext(task),
+    { ...(recipeIds.length > 0 ? { recipeIds } : {}), ownerUserId, signal },
+    deps,
+  );
+}
+
+// ── 对白 TTS（按句克隆合成） ────────────────────────────────────────────────
+
+async function probeAudioDurationMs(absolutePath: string): Promise<number> {
+  const probe = await probeDeliveryMedia({ mediaPath: absolutePath });
+  const seconds = probe.status === "available" ? probe.facts.durationSec : null;
+  if (!seconds || seconds <= 0) throw new Error("tts_line_duration_unreadable");
+  return Math.round(seconds * 1000);
+}
+
+/** 一句台词合成要用的锚点：data URI、哈希（进指纹）与转写。 */
+interface LineAnchor {
+  profileId: string;
+  language: string;
+  audioDataUri: string;
+  sha256: string;
+  transcript: string;
+}
+
+/**
+ * 按台词逐句解出锚点（与 `lines` 一一对应）：角色台词取资产绑定的 profile，旁白与无法归属的台词取项目旁白音色。
+ * 解不出就抛带码错误——`voice_not_bound`（角色没绑）/ `narrator_voice_missing`（旁白没设，不回退到任意音色）/
+ * `voice_profile_not_ready`（profile 不是就绪态），调用方据此不合成任何一句。
+ */
+function resolveDialogueAnchors(
+  db: MarkArtLandDb,
+  projectId: string,
+  lines: readonly ShotAudioLine[],
+): LineAnchor[] {
+  const boundProfiles = new Map(
+    db
+      .select({ id: assets.id, voiceProfileId: assets.voiceProfileId })
+      .from(assets)
+      .where(and(eq(assets.projectId, projectId), eq(assets.type, "character")))
+      .all()
+      .map((asset) => [asset.id, asset.voiceProfileId] as const),
+  );
+  const narratorProfileId = db
+    .select({ id: projects.narratorVoiceProfileId })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get()?.id;
+  const cache = new Map<string, LineAnchor>();
+  const context = {
+    projectId,
+    actor: "worker" as const,
+    source: "task" as const,
+    operationId: "tts",
+  };
+  return lines.map((line) => {
+    const profileId = line.narrator
+      ? narratorProfileId
+      : line.speakerAssetId
+        ? boundProfiles.get(line.speakerAssetId)
+        : null;
+    if (!profileId) {
+      throw new Error(
+        line.narrator
+          ? "narrator_voice_missing: set a narrator voice for this project first"
+          : `voice_not_bound: ${line.speaker} has no bound voice — bind a voice first`,
+      );
+    }
+    const cached = cache.get(profileId);
+    if (cached) return cached;
+    const profile = getVoiceProfile(db, context, profileId);
+    const anchorId = profile.ok ? profile.value.anchorMediaVersionId : null;
+    const version = anchorId
+      ? db.select().from(mediaAssetVersions).where(eq(mediaAssetVersions.id, anchorId)).get()
+      : null;
+    if (!profile.ok || profile.value.state !== "ready" || !version) {
+      throw new Error(
+        `voice_profile_not_ready: the voice for ${line.speaker || "narration"} is not ready`,
+      );
+    }
+    const bytes = readFileSync(materializeForProvider(version.dataRef));
+    const anchor: LineAnchor = {
+      profileId,
+      language: profile.value.language,
+      audioDataUri: `data:${version.mediaType};base64,${bytes.toString("base64")}`,
+      sha256: version.sha256,
+      transcript: profile.value.anchorTranscript,
+    };
+    cache.set(profileId, anchor);
+    return anchor;
+  });
+}
+
+/**
+ * 把分镜的台词按句合成音频，并预混成一条镜头对白。`relatedObject` 指分镜行。
+ *
+ * 台词来源是分镜 `video_desc.dialogue[]`（D-301）：每句一段音频，说话人按 `ShotAudioPlan` 解析（D-302）。
+ * 合成统一用 `reference_clone`（D-408）：以说话人 profile 的锚点音频与转写为参考，同一角色同一锚点；
+ * 语气提示只在模型声明 `supportsInstructions` 时作为 `instructions` 发送，否则丢弃并进审计流（`tts_tone_hint_dropped`）。
+ * 前置条件：分镜有台词（否则 `storyboard_no_dialogue`）；任务模型支持克隆（否则 `tts_reference_clone_unsupported`，
+ * 不静默改用别的模型）；每句的锚点都解得出（见 {@link resolveDialogueAnchors}）。
+ * 产出：每句一条未选中的音频候选，指纹带 profile、锚点哈希、转写、模型与起止时刻（`loadShotDialogueLines` 读回）；
+ * 预混（`shotDialoguePremix`，句间留白，不做响度处理）作为被选中的分镜音频写进 `audioPath`。
+ * serial key：沿用 `media:audio:<projectId>:storyboard:<id>`，同一分镜不会并发合成。
+ * 计费：每句按实际合成文本的字符数单独计（`tts:${taskId}:${storyboardId}:${lineId}`），本地写入在计费边界内——
  * 写文件失败会让预留保持 pending，而不是为丢失的音频扣分。
- * 幂等：一次任务产出一条 audio candidate 与一份本地文件；重试会再产一条，但只有最后调用
- * `transitionStoryboardAudio("succeed")` 的那次写进 `audioPath`。
- * 取消：把分镜音频状态推到 cancel 后抛出；失败推到 failed 并写 `audioError`，
- * 同时记一条失败 candidate。
+ * 幂等：重试会重新合成并再产一批逐句候选，只有最后一次成功的预混写进 `audioPath`；已付费的前几句不退。
+ * 取消：把分镜音频状态推到 cancel 后抛出；失败推到 failed 并写 `audioError`，同时记一条失败 candidate。
  * 终态副作用：`taskTerminalEffects` 对 `tts_generation` 是 `audio_fail` / `audio_cancel`，兜底
  * worker 在动手前失败的情况。
  */
@@ -7233,117 +7837,128 @@ export async function runTtsGeneration(
   db: MarkArtLandDb,
   task: TaskRow,
   signal?: AbortSignal,
+  deps: VoiceWorkerDeps = {},
 ): Promise<void> {
   const storyboardId = task.relatedObject?.id;
   if (!storyboardId) throw new Error("Task has no related storyboard");
-  const board = db
-    .select()
-    .from(storyboards)
-    .where(and(eq(storyboards.projectId, task.projectId), eq(storyboards.id, storyboardId)))
-    .get();
-  if (!board) throw new Error(`Storyboard not found: ${storyboardId}`);
-  const text = board.subtitle.trim();
-  if (!text) throw new Error("Storyboard has no subtitle line to voice");
+  const plan = loadStoryboardAudioPlan(db, task.projectId, storyboardId);
+  if (plan.lines.length === 0) {
+    throw new Error("storyboard_no_dialogue: Storyboard has no dialogue line to voice");
+  }
+  const promptText = plan.lines.map((line) => line.text).join("\n");
 
-  transitionStoryboardAudio(
-    db,
-    { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-    storyboardId,
-    "start",
-  );
+  transitionStoryboardAudio(db, voiceContext(task), storyboardId, "start");
 
   try {
     if (signal?.aborted) throw new Error("cancelled");
     const resolved = resolveJobProvider(db, task.projectId, "tts", task.model);
-    if (resolved.def.transport !== "generic_tts") {
+    const ttsModel = resolvedTtsModel(resolved);
+    if (!ttsModel.voiceModes.includes("reference_clone")) {
       throw new Error(
-        `Provider ${resolved.def.id} cannot synthesize speech — enable a Generic TTS provider.`,
+        `tts_reference_clone_unsupported: ${resolved.modelName} cannot clone voices — choose a voice-clone model in Settings`,
       );
     }
-    const ttsModel = resolved.def.models.find(
-      (m) => m.kind === "tts" && m.modelName === resolved.modelName,
-    );
-    const voices = ttsModel && "voices" in ttsModel ? ttsModel.voices : [];
-    const voiceId = resolveStoryboardVoice(db, task.projectId, storyboardId, voices);
-    if (!voiceId) throw new Error("No voice available — bind a voice or enable a TTS provider");
-
-    const transport = createTtsTransport(
-      resolved.def,
-      {
-        ...resolved.config,
-        lastTestAt: null,
-        lastTestOk: null,
-      },
-      providerPolicyFetch,
-    );
-    // 按实际合成文本的字符计费；本地写入留在计费边界内，写文件失败会让预留保持 pending，
-    // 而不是替丢失的音频扣分。
-    const { bytes, contentType } = await billedMediaDispatch(
-      db,
-      task,
-      resolved,
-      "tts",
-      {
-        requestRef: `tts:${task.id}:${storyboardId}`,
-        maxUnits: text.length,
-        actualUnits: () => text.length,
-      },
-      async () => {
-        const synthesized = await transport.synthesize({
-          text,
-          voiceId,
+    // 合成之前先把每一句的锚点都解出来：缺音色时一句都不合成、不扣费。
+    const anchors = resolveDialogueAnchors(db, task.projectId, plan.lines);
+    const transport = voiceTransport(resolved);
+    const probeDurationMs = deps.probeDurationMs ?? probeAudioDurationMs;
+    const synthesized: {
+      line: ShotAudioLine;
+      anchor: LineAnchor;
+      filePath: string;
+      ms: number;
+    }[] = [];
+    for (const [index, line] of plan.lines.entries()) {
+      const anchor = anchors[index] as LineAnchor;
+      if (signal?.aborted) throw new Error("cancelled");
+      const sendTone = Boolean(line.toneHint) && ttsModel.supportsInstructions;
+      if (line.toneHint && !sendTone) {
+        auditOwner.event(
+          "provider_reference",
+          { toneHintDropped: true, lineId: line.lineId },
+          { phase: "tts_tone_hint_dropped" },
+        );
+      }
+      const filePath = await synthesizeToStorage(db, task, resolved, transport, {
+        requestRef: `tts:${task.id}:${storyboardId}:${line.lineId}`,
+        request: {
+          mode: "reference_clone",
+          text: line.text,
           model: resolved.modelName,
-        });
-        if (signal?.aborted) throw new Error("cancelled");
-        return synthesized;
-      },
-    );
-    const filePath = storeBytes(db, bytes, "audio", contentType);
+          reference: { audioDataUri: anchor.audioDataUri, transcript: anchor.transcript },
+          ...(anchor.language ? { language: anchor.language } : {}),
+          ...(sendTone && line.toneHint ? { instructions: line.toneHint } : {}),
+          format: "wav",
+        },
+        signal,
+      });
+      const ms = await probeDurationMs(materializeForProvider(filePath));
+      synthesized.push({ line, anchor, filePath, ms });
+    }
 
-    transitionStoryboardAudio(
-      db,
-      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-      storyboardId,
-      "succeed",
-      { audioPath: filePath },
+    const placed = layoutDialogueLines(
+      synthesized.map((item) => ({ ms: item.ms, speaker: item.line.speakerAssetId ?? "narrator" })),
     );
+    const premixDirectory = join(storageRoot(db), "audio");
+    mkdirSync(premixDirectory, { recursive: true, mode: 0o700 });
+    const premixPath = join(premixDirectory, `${newId("obj")}.wav`);
+    await (deps.runFfmpeg ?? runFfmpeg)(
+      buildDialoguePremixFfmpegArgs({
+        lines: synthesized.map((item, index) => ({
+          path: materializeForProvider(item.filePath),
+          startMs: placed[index]?.startMs ?? 0,
+        })),
+        outputPath: premixPath,
+      }),
+      {},
+    );
+    const premixRef = toDataRef(premixPath);
+
+    for (const [index, item] of synthesized.entries()) {
+      recordMediaCandidate(db, {
+        projectId: task.projectId,
+        targetKind: "storyboard",
+        targetId: storyboardId,
+        mediaKind: "audio",
+        filePath: item.filePath,
+        state: "succeeded",
+        prompt: item.line.text,
+        model: resolved.modelName,
+        inputFingerprint: encodeTtsLineFingerprint({
+          taskId: task.id,
+          lineId: item.line.lineId,
+          speaker: item.line.speaker,
+          text: item.line.text,
+          voiceProfileId: item.anchor.profileId,
+          anchorSha256: item.anchor.sha256,
+          anchorTranscript: item.anchor.transcript,
+          model: resolved.modelName,
+          startMs: placed[index]?.startMs ?? 0,
+          endMs: placed[index]?.endMs ?? 0,
+        }),
+      });
+    }
+    transitionStoryboardAudio(db, voiceContext(task), storyboardId, "succeed", {
+      audioPath: premixRef,
+    });
     recordMediaCandidate(db, {
       projectId: task.projectId,
       targetKind: "storyboard",
       targetId: storyboardId,
       mediaKind: "audio",
-      filePath,
+      filePath: premixRef,
       state: "succeeded",
-      prompt: text,
+      prompt: promptText,
       model: resolved.modelName,
       select: true,
     });
-    recordUnitUsage(db, {
-      projectId: task.projectId,
-      source: `task:${task.type}`,
-      serviceKind: "tts",
-      providerId: resolved.def.id,
-      model: resolved.modelName,
-      units: text.length,
-    });
   } catch (err) {
     if (signal?.aborted) {
-      transitionStoryboardAudio(
-        db,
-        { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-        storyboardId,
-        "cancel",
-      );
+      transitionStoryboardAudio(db, voiceContext(task), storyboardId, "cancel");
       throw err;
     }
     const reason = err instanceof Error ? err.message : String(err);
-    transitionStoryboardAudio(
-      db,
-      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-      storyboardId,
-      "fail",
-      { audioError: reason },
-    );
+    transitionStoryboardAudio(db, voiceContext(task), storyboardId, "fail", { audioError: reason });
     recordMediaCandidate(db, {
       projectId: task.projectId,
       targetKind: "storyboard",
@@ -7352,71 +7967,11 @@ export async function runTtsGeneration(
       filePath: null,
       state: "failed",
       errorReason: reason,
-      prompt: text,
+      prompt: promptText,
       model: task.model ?? null,
     });
     throw err;
   }
-}
-
-/**
- * 挑一句分镜台词该用的音色 id：第一个已绑定音色的关联角色资产生效，其次按角色设定确定性匹配，
- * 最后用 provider 的第一个音色。`voices` 为空时返回 undefined，由调用方转成失败。
- */
-function resolveStoryboardVoice(
-  db: MarkArtLandDb,
-  projectId: string,
-  storyboardId: string,
-  voices: Parameters<typeof matchVoice>[1],
-): string | undefined {
-  const linkedAssetIds = db
-    .select({ assetId: storyboardAssets.assetId })
-    .from(storyboardAssets)
-    .where(
-      and(
-        eq(storyboardAssets.projectId, projectId),
-        eq(storyboardAssets.storyboardId, storyboardId),
-        eq(storyboardAssets.assetKind, "asset"),
-      ),
-    )
-    .orderBy(asc(storyboardAssets.order))
-    .all()
-    .map((l) => l.assetId);
-  const characters = linkedAssetIds
-    .map((id) =>
-      db
-        .select()
-        .from(assets)
-        .where(and(eq(assets.projectId, projectId), eq(assets.id, id)))
-        .get(),
-    )
-    .filter((a): a is NonNullable<typeof a> => !!a && a.type === "character");
-
-  for (const c of characters) {
-    if (c.voiceId) return c.voiceId;
-  }
-  if (voices.length === 0) return undefined;
-  const first = characters[0];
-  if (first) {
-    const bio = db
-      .select()
-      .from(characterBios)
-      .where(and(eq(characterBios.projectId, projectId), eq(characterBios.name, first.name)))
-      .get();
-    const matched = matchVoice(
-      {
-        name: first.name,
-        gender: bio?.gender ?? "",
-        age: bio?.age ?? "",
-        personality: bio?.personality ?? "",
-        identity: bio?.identity ?? "",
-        description: first.description,
-      },
-      voices,
-    );
-    if (matched) return matched.voiceId;
-  }
-  return voices[0]?.voiceId;
 }
 
 // ── 共用解析与文本助手 ──────────────────────────────────────────────────────

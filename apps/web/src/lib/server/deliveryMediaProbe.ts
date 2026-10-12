@@ -13,12 +13,17 @@ import { execFile as execFileCallback } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import type { FfmpegCommandResult, FfmpegCommandRunner } from "./ffmpeg";
+import { parseEbur128Summary } from "./soundLibrary/soundMeasure";
 
 const execFile = promisify(execFileCallback);
 /** 单次 ffprobe 的默认超时，单位 ms。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
 /** execFile stdout 上限；探测输出是元数据，4 MiB 已足够，超了按探测失败处理。 */
 const MAX_BUFFER_BYTES = 4 * 1024 * 1024;
+/** 实测响度（整段解码）的默认超时，单位 ms；自评：20 分钟成片本机解码约数秒到十几秒。 */
+const DEFAULT_LOUDNESS_TIMEOUT_MS = 120_000;
+/** ffmpeg 响度日志上限；ebur128 默认每 100 ms 一行，20 分钟约 1.5 MiB，留足余量。 */
+const LOUDNESS_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 /** 进程内探测缓存条数上限。 */
 const MAX_CACHE_ENTRIES = 128;
 
@@ -103,8 +108,9 @@ export interface DeliveryMediaFacts {
     sampleRateHz: number | null;
     bitrateBps: number | null;
     /**
-     * 响度事实，取自 ffprobe 的 tags（lavfi.r128 系列），单位 LUFS；没有测量标签时为 null。
-     * 不在这里算响度，只读已有标签。
+     * 响度事实：默认只读 ffprobe tags（lavfi.r128 系列）里已有的值，没有就是 null；
+     * 调用方传 `measureLoudness` 时改由 ffmpeg `ebur128=peak=true` 实测覆盖。积分响度单位 LUFS，
+     * 真峰值单位 dBTP；测量失败（解析不了、ffmpeg 缺失）保持 null，由规格校验记 `unchecked`。
      */
     loudness: {
       integratedLufs: number | null;
@@ -133,6 +139,10 @@ export interface ProbeDeliveryMediaInput {
   runCommand?: FfmpegCommandRunner;
   /** 已经算好的源指纹；注入 runner 或调用方持有指纹时用它，省掉 stat 与重复探测。 */
   sourceFingerprint?: string;
+  /** 为真且有音频流时，另跑一遍 ffmpeg 实测集成响度与真峰值；结果与未测量的探测分开缓存。 */
+  measureLoudness?: boolean;
+  /** 实测响度的超时，单位 ms；缺省 120 s（自评）。 */
+  loudnessTimeoutMs?: number;
 }
 
 /** ffprobe 输出的原始形状，只声明用到的键；值类型未知，逐字段归一化时才判断。 */
@@ -456,6 +466,7 @@ async function cacheKey(input: ProbeDeliveryMediaInput): Promise<string> {
  */
 async function runInjectedCommand(
   runner: FfmpegCommandRunner,
+  command: "ffprobe" | "ffmpeg",
   args: string[],
   timeoutMs: number,
   signal?: AbortSignal,
@@ -471,7 +482,7 @@ async function runInjectedCommand(
     }
   });
   try {
-    return await Promise.race([runner("ffprobe", args), boundary]);
+    return await Promise.race([runner(command, args), boundary]);
   } finally {
     if (timer) clearTimeout(timer);
     if (signal && abortListener) signal.removeEventListener("abort", abortListener);
@@ -483,18 +494,20 @@ async function runInjectedCommand(
  * 但 catch 里仍按「调用方取消优先于超时」重新归类，避免两者同时触发时把取消报成超时。
  */
 async function runDefaultCommand(
+  command: "ffprobe" | "ffmpeg",
   args: string[],
   timeoutMs: number,
+  maxBuffer: number,
   signal?: AbortSignal,
 ): Promise<FfmpegCommandResult | unknown> {
   if (signal?.aborted) throw new ProbeExecutionError("probe_cancelled");
   const timeout = AbortSignal.timeout(timeoutMs);
   const combinedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
-    return await execFile("ffprobe", args, {
+    return await execFile(command, args, {
       windowsHide: true,
       signal: combinedSignal,
-      maxBuffer: MAX_BUFFER_BYTES,
+      maxBuffer,
     });
   } catch (error) {
     if (signal?.aborted) throw new ProbeExecutionError("probe_cancelled");
@@ -522,9 +535,51 @@ async function readFacts(
     input.mediaPath,
   ];
   const result = input.runCommand
-    ? await runInjectedCommand(input.runCommand, args, timeoutMs, input.signal)
-    : await runDefaultCommand(args, timeoutMs, input.signal);
+    ? await runInjectedCommand(input.runCommand, "ffprobe", args, timeoutMs, input.signal)
+    : await runDefaultCommand("ffprobe", args, timeoutMs, MAX_BUFFER_BYTES, input.signal);
   return parseProbeOutput(commandStdout(result));
+}
+
+/**
+ * 用 ffmpeg `ebur128=peak=true` 解码整段音频实测响度；日志在 stderr，由 `parseEbur128Summary` 解析。
+ * 调用方取消抛 `probe_cancelled`；其余失败（ffmpeg 缺失、超时、解析不了）一律返回 null，
+ * 让规格校验记 `unchecked`，不能当通过。
+ */
+async function measureLoudnessFacts(
+  input: ProbeDeliveryMediaInput,
+): Promise<DeliveryMediaFacts["audio"]["loudness"]> {
+  const unmeasured = { integratedLufs: null, truePeak: null };
+  const timeoutMs = input.loudnessTimeoutMs ?? DEFAULT_LOUDNESS_TIMEOUT_MS;
+  const args = [
+    "-hide_banner",
+    "-nostats",
+    "-i",
+    input.mediaPath,
+    "-vn",
+    "-af",
+    "ebur128=peak=true",
+    "-f",
+    "null",
+    "-",
+  ];
+  try {
+    const result = input.runCommand
+      ? await runInjectedCommand(input.runCommand, "ffmpeg", args, timeoutMs, input.signal)
+      : await runDefaultCommand("ffmpeg", args, timeoutMs, LOUDNESS_MAX_BUFFER_BYTES, input.signal);
+    const log =
+      result && typeof result === "object"
+        ? `${String((result as FfmpegCommandResult).stdout ?? "")}\n${String((result as FfmpegCommandResult).stderr ?? "")}`
+        : "";
+    const summary = parseEbur128Summary(log);
+    return {
+      integratedLufs: summary.integratedLufs,
+      truePeak: Number.isFinite(summary.truePeakDb) ? summary.truePeakDb : null,
+    };
+  } catch (error) {
+    if (input.signal?.aborted) throw new ProbeExecutionError("probe_cancelled");
+    if (error instanceof ProbeExecutionError && error.code === "probe_cancelled") throw error;
+    return unmeasured;
+  }
 }
 
 /**
@@ -548,6 +603,8 @@ export async function probeDeliveryMedia(
     return resultForError(errorCode(error, input.signal));
   }
   if (input.signal?.aborted) return resultForError("probe_cancelled");
+  // 带实测响度的结果与只读 ffprobe 的结果内容不同，必须分开缓存，否则先未测量会让后面的测量永远命中旧值。
+  if (input.measureLoudness) key = `${key}\0loudness`;
 
   const cached = cachedFacts(key);
   if (cached) {
@@ -555,7 +612,14 @@ export async function probeDeliveryMedia(
   }
 
   try {
-    const facts = await readFacts(input, timeoutMs);
+    const probed = await readFacts(input, timeoutMs);
+    const facts =
+      input.measureLoudness && probed.audio.present
+        ? {
+            ...probed,
+            audio: { ...probed.audio, loudness: await measureLoudnessFacts(input) },
+          }
+        : probed;
     rememberFacts(key, facts);
     return { status: "available", facts, cached: false };
   } catch (error) {

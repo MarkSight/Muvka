@@ -3,6 +3,8 @@ import {
   AssetVisualSpecSchema,
   CharacterVisualSpecSchema,
   SceneVisualSpecSchema,
+  characterSheetLocation,
+  isCharacterSheetUnconfirmed,
   truncatedVisualListPaths,
 } from "../asset.js";
 
@@ -94,5 +96,39 @@ describe("视觉文本列表超上限截取", () => {
       { path: "visualSpec.palette", originalCount: 65, keptCount: 64 },
     ]);
     expect(truncatedVisualListPaths("nope")).toEqual([]);
+  });
+});
+
+describe("character sheet confirmation", () => {
+  const sheet = { generatedImagePath: "a.png", referenceImagePath: null };
+  it("only characters are gated, and only until the current image is confirmed", () => {
+    expect(
+      isCharacterSheetUnconfirmed({ ...sheet, type: "scene", sheetConfirmedImagePath: null }),
+    ).toBe(false);
+    expect(
+      isCharacterSheetUnconfirmed({ ...sheet, type: "character", sheetConfirmedImagePath: null }),
+    ).toBe(true);
+    expect(
+      isCharacterSheetUnconfirmed({
+        ...sheet,
+        type: "character",
+        sheetConfirmedImagePath: "a.png",
+      }),
+    ).toBe(false);
+  });
+  it("regenerating the sheet invalidates the confirmation", () => {
+    expect(
+      isCharacterSheetUnconfirmed({
+        type: "character",
+        generatedImagePath: "b.png",
+        referenceImagePath: null,
+        sheetConfirmedImagePath: "a.png",
+      }),
+    ).toBe(true);
+  });
+  it("falls back to the reference image when nothing was generated", () => {
+    expect(characterSheetLocation({ generatedImagePath: null, referenceImagePath: "r.png" })).toBe(
+      "r.png",
+    );
   });
 });

@@ -33,6 +33,7 @@ import {
   type MarkArtLandDb,
   and,
   assets,
+  characterBios,
   derivedAssets,
   episodeProductionWorkspaces,
   eq,
@@ -74,7 +75,12 @@ import {
 } from "@markartland/shared";
 import type { TaskCenter, TaskRow } from "@markartland/tasks";
 import { asc } from "drizzle-orm";
-import { compileAssetImagePrompt, promptLooksPolished } from "./assetPrompt";
+import {
+  characterSheetAnchors,
+  characterSheetStandard,
+  compileAssetImagePrompt,
+  promptLooksPolished,
+} from "./assetPrompt";
 import { updateAsset, updateDerivedAsset } from "./dataObjects/assetCommands";
 import { defaultModelRefForKind } from "./defaultModels";
 import { buildTextFallbackCard } from "./featureCards";
@@ -1181,7 +1187,35 @@ export function resolveObjectPrompt(
       // 16:9 是资产管理口径的固定画布；4:1/3:1/16:4/1:1 都曾被模型顺手写进正文，
       // `normalizeAssetAspect` 会剥掉这些画幅片段，整段都是画幅指令时 `validatePromptOutput` 才判为 `prompt_invalid_asset_aspect`。
       system = promptSystem(section, profile);
-      source = `为以下可复用${row.type}资产生成图片提示词。不得加入任何剧集剧情、使用场景或衍生变化。图片画布必须是 16:9；不得要求 4:1、3:1、16:4 或 1:1 画幅。\n${stableJson(pickAsset(row))}`;
+      // 角色：把族裔 / 年龄 / 发型 / 服装锚点与设定板标准写进 user 消息（D-311）；锚点同时进依赖清单，
+      // 角色档案或 visualSpec 改了，已生成的提示词就判为过期。
+      const characterAnchors =
+        row.type === "character"
+          ? characterSheetAnchors({
+              structured: row.structured,
+              bio: db
+                .select({ age: characterBios.age, gender: characterBios.gender })
+                .from(characterBios)
+                .where(
+                  and(eq(characterBios.projectId, projectId), eq(characterBios.name, row.name)),
+                )
+                .get(),
+              ...(project.artStyle === "realpeople_modern_city"
+                ? { defaultEthnicity: "中国人（东亚面孔）" }
+                : {}),
+            })
+          : null;
+      if (characterAnchors) {
+        add(
+          "character_anchors",
+          "assets.structured",
+          "required",
+          characterAnchors,
+          ["constrain"],
+          "角色外观锚点",
+        );
+      }
+      source = `为以下可复用${row.type}资产生成图片提示词。不得加入任何剧集剧情、使用场景或衍生变化。图片画布必须是 16:9；不得要求 4:1、3:1、16:4 或 1:1 画幅。\n${stableJson(pickAsset(row))}${characterAnchors ? `\n${characterSheetStandard(characterAnchors)}` : ""}`;
     } else if (row.type === "clip") {
       // clip = 单分镜级视频片段资产；落点 assets.prompt。没有专属 pack 小节，
       // 用每个 pack 必有的视频风格标签作风格约束，走 LLM 生成镜头级视频提示词。
@@ -1197,16 +1231,16 @@ export function resolveObjectPrompt(
       source = `为以下可复用视频片段(clip)生成镜头级视频提示词。基于片段事实并遵循项目视频风格；不得输出对白正文、字幕、水印或解释。\n${stableJson(pickAsset(row))}`;
     } else if (row.type === "audio") {
       // audio = 语音/音效资产；落点 assets.prompt。没有视觉风格小节，由全局
-      // style_skill 节点承载项目身份；voiceId 只作绑定审计，不写入正文。
+      // style_skill 节点承载项目身份；voiceProfileId 只作绑定审计，不写入正文。
       const profile = audioPromptProfile();
       add("target", "assets", "required", pickAsset(row), ["emit", "validate"], "音频事实");
       add("target_profile", "model:audio", "required", profile, ["format"], "音频提示词格式");
-      if (row.voiceId)
+      if (row.voiceProfileId)
         add(
           "voice_binding",
-          "assets.voiceId",
+          "assets.voiceProfileId",
           "optional",
-          row.voiceId,
+          row.voiceProfileId,
           ["bind", "audit"],
           "已绑定音色",
         );
@@ -1216,7 +1250,7 @@ export function resolveObjectPrompt(
         "为语音/音效合成生成描述：刻画音色、情绪、语气、节奏或音效特征。",
         profile,
       );
-      // 绑定的 voiceId 仅作审计（voice_binding 节点），不进入 LLM 生成正文。
+      // 绑定的 voiceProfileId 仅作审计（voice_binding 节点），不进入 LLM 生成正文。
       source = `为以下音频资产生成语音/音效提示词。描述音色、情绪、语气或音效特征；不得输出台词正文、字幕或解释。\n${stableJson(pickAsset(row))}`;
     } else {
       throw new PromptGenerationError("prompt_target_unsupported", "该资产类型不支持生成提示词。");
@@ -1331,7 +1365,7 @@ export function resolveObjectPrompt(
       desc.characterAction,
       desc.emotion,
       desc.lighting,
-      ...desc.soundEffects,
+      ...desc.soundEffects.map((effect) => effect.text),
       ...motionFacts,
     ].filter((value) => value.trim().length > 0);
     // 关系表有行就以它为准；老数据没有关系行，退回 relatedAssetIds 与 videoDesc.assetIds 的并集
@@ -2672,4 +2706,68 @@ function promoAspectNotesFromContent(content: string | null | undefined): PromoA
     if (wide && vertical) return { "16:9": wide, "9:16": vertical };
   }
   return null;
+}
+
+// ── 角色音色描述（D-404）：喂给 VoiceDesign 模型的中文音色描述 ─────────────────────
+
+/** 音色描述模板的输入：只含角色设定里的事实，不带项目标题、风格或当前任务。 */
+export interface VoiceDescriptionFacts {
+  name: string;
+  gender: string;
+  age: string;
+  identity: string;
+  personality: string;
+  speechStyle: string;
+  /** 角色资产描述。 */
+  description: string;
+}
+
+/**
+ * 生成「角色音色描述」的提示词：要求一段中文、描述音色本身（性别、年龄段、音高、质感、语速、情绪底色、口音），
+ * 禁止真人姓名与「像某某」类表述。无状态纯函数，不调用模型。
+ */
+export function buildVoiceDescriptionPrompt(facts: VoiceDescriptionFacts): {
+  system: string;
+  user: string;
+} {
+  const system = [
+    "你为声音设计模型撰写角色的音色描述。",
+    "输出一段中文，40～150 字，只描述音色本身：性别、年龄段、音高、音色质感、语速、情绪底色、口音。",
+    "不得出现任何真人姓名，不得写「模仿」「像某位歌手 / 演员 / 明星」「声线如」这类指向真人的表述；比喻只能指向物体或质感（如丝绸、砂纸）。",
+    "不得复述剧情或台词；只输出描述正文，不要标题、引号或解释。",
+  ].join("\n");
+  const rows = (
+    [
+      ["角色名", facts.name],
+      ["性别", facts.gender],
+      ["年龄", facts.age],
+      ["身份", facts.identity],
+      ["性格", facts.personality],
+      ["说话风格", facts.speechStyle],
+      ["外形描述", facts.description],
+    ] as [string, string][]
+  )
+    .filter(([, value]) => value.trim())
+    .map(([label, value]) => `${label}：${value}`);
+  return { system, user: rows.join("\n") };
+}
+
+const VOICE_DESCRIPTION_MIN_CHARS = 12;
+const VOICE_DESCRIPTION_MAX_CHARS = 300;
+/** 指向真人的表述：直接模仿，或「像 / 声线如」后面跟着真人身份词。比喻（像丝绸）不命中。自评启发式，没有人名识别。 */
+const VOICE_IMITATION_PATTERN =
+  /模仿|仿照|声线如|声音如[^，。；]{0,4}(?:明星|歌手|演员)|像[^，。；]{0,8}(?:明星|歌手|演员|主持人|配音(?:演员|员)|某某)/u;
+
+/** 校验模型写出的音色描述；不合格返回稳定原因（调用方重试或失败）。 */
+export function validateVoiceDescription(
+  raw: string,
+):
+  | { ok: true; text: string }
+  | { ok: false; reason: "empty" | "too_short" | "too_long" | "imitation" } {
+  const text = raw.trim();
+  if (!text) return { ok: false, reason: "empty" };
+  if (text.length < VOICE_DESCRIPTION_MIN_CHARS) return { ok: false, reason: "too_short" };
+  if (text.length > VOICE_DESCRIPTION_MAX_CHARS) return { ok: false, reason: "too_long" };
+  if (VOICE_IMITATION_PATTERN.test(text)) return { ok: false, reason: "imitation" };
+  return { ok: true, text };
 }

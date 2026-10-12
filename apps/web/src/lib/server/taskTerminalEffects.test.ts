@@ -1,5 +1,14 @@
 import { join } from "node:path";
-import { assets, createDb, eq, projects, runMigrations, users } from "@markartland/db";
+import {
+  assets,
+  createDb,
+  deliveryCompilations,
+  deliveryTimelines,
+  eq,
+  projects,
+  runMigrations,
+  users,
+} from "@markartland/db";
 import { TaskType, now } from "@markartland/shared";
 import type { TaskRow } from "@markartland/tasks";
 import { describe, expect, it } from "vitest";
@@ -56,6 +65,12 @@ describe("task terminal effects owner", () => {
       video_generation: { failed: "track_fail", cancelled: "video_cancel" },
       creation_generation: { failed: "none", cancelled: "creation_cancel" },
       voice_binding: { failed: "voice_fail", cancelled: "voice_cancel" },
+      voice_design: { failed: "voice_fail", cancelled: "voice_cancel" },
+      voice_clone_prepare: { failed: "voice_fail", cancelled: "voice_cancel" },
+      delivery_assembly: {
+        failed: "delivery_assembly_fail",
+        cancelled: "delivery_assembly_cancel",
+      },
       tts_generation: { failed: "audio_fail", cancelled: "audio_cancel" },
       chapter_writing: { failed: "none", cancelled: "chapter_write_cancel" },
       chapter_event_extraction: { failed: "none", cancelled: "chapter_event_cancel" },
@@ -133,5 +148,109 @@ describe("task terminal effects owner", () => {
         }),
       ),
     ).not.toThrow();
+  });
+});
+
+describe("delivery_assembly 终态副作用（D-505 / D-508）", () => {
+  function seed() {
+    const db = makeDb();
+    const timestamp = now();
+    db.insert(users)
+      .values({ id: "usr_1", name: "U", passwordHash: "h", locale: "en", createdAt: timestamp })
+      .run();
+    db.insert(projects)
+      .values({ id: "p1", userId: "usr_1", name: "P", createdAt: timestamp, updatedAt: timestamp })
+      .run();
+    const timeline = (id: string, status: string, taskId: string | null) =>
+      db
+        .insert(deliveryTimelines)
+        .values({
+          id,
+          projectId: "p1",
+          timelineKey: `k_${id}`,
+          sourceFingerprint: "fp",
+          aspectRatio: "9:16",
+          locale: "zh",
+          status,
+          taskId,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        })
+        .run();
+    const compilation = (id: string, status: string, taskId: string | null) =>
+      db
+        .insert(deliveryCompilations)
+        .values({
+          id,
+          projectId: "p1",
+          compilationKey: `k_${id}`,
+          sourceFingerprint: "fp",
+          aspectRatio: "9:16",
+          locale: "zh",
+          status,
+          taskId,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        })
+        .run();
+    return { db, timeline, compilation };
+  }
+  const assemblyTask = (overrides: Partial<TaskRow>) =>
+    task({
+      id: "tsk_asm",
+      type: "delivery_assembly",
+      relatedObject: { kind: "script_episode", id: "ep_1" },
+      ...overrides,
+    });
+  const statusOf = (db: ReturnType<typeof makeDb>, id: string) =>
+    db.select().from(deliveryTimelines).where(eq(deliveryTimelines.id, id)).get();
+
+  it("B-505-cancel-pending：任务取消时它持有的 queued 时间线落 cancelled，不会永久卡住", () => {
+    const { db, timeline } = seed();
+    timeline("dtl_queued", "queued", "tsk_asm");
+    timeline("dtl_other_task", "queued", "tsk_other");
+    timeline("dtl_done", "succeeded", "tsk_asm");
+
+    applyTaskTerminalEffects(db, assemblyTask({ state: "cancelled" }));
+
+    expect(statusOf(db, "dtl_queued")?.status).toBe("cancelled");
+    expect(statusOf(db, "dtl_other_task")?.status).toBe("queued");
+    expect(statusOf(db, "dtl_done")?.status).toBe("succeeded");
+  });
+
+  it("任务失败时 running 的时间线落 failed 并带错误码；重复触发安全", () => {
+    const { db, timeline } = seed();
+    timeline("dtl_running", "running", "tsk_asm");
+
+    applyTaskTerminalEffects(db, assemblyTask({ state: "failed" }));
+    applyTaskTerminalEffects(db, assemblyTask({ state: "failed" }));
+
+    // 夹具时间线没有条目，命令口先按「源已变」落 stale；真实时间线走 failed。两者都不再是活动态，不会卡住。
+    const settled = statusOf(db, "dtl_running");
+    expect(["failed", "stale"]).toContain(settled?.status);
+    expect(settled?.errorCode).toMatch(/^(assembly_task_failed|timeline_stale)$/);
+  });
+
+  it("series 变体：任务持有的合集 queued / running 同样收口，别的合集不动", () => {
+    const { db, compilation } = seed();
+    compilation("dcl_queued", "queued", "tsk_asm");
+    compilation("dcl_running", "running", "tsk_run");
+
+    applyTaskTerminalEffects(
+      db,
+      assemblyTask({ state: "cancelled", relatedObject: { kind: "project", id: "p1" } }),
+    );
+    applyTaskTerminalEffects(
+      db,
+      assemblyTask({
+        id: "tsk_run",
+        state: "failed",
+        relatedObject: { kind: "project", id: "p1" },
+      }),
+    );
+
+    const rows = db.select().from(deliveryCompilations).all();
+    expect(rows.find((r) => r.id === "dcl_queued")?.status).toBe("cancelled");
+    expect(["failed", "stale"]).toContain(rows.find((r) => r.id === "dcl_running")?.status);
   });
 });

@@ -43,10 +43,12 @@ import {
   useAssetReferenceResult,
 } from "@/components/assets/AssetReferencePanel";
 import { AssetTagPanel } from "@/components/assets/AssetTagPanel";
+import { CharacterSheetConfirmation } from "@/components/assets/CharacterSheetConfirmation";
 import { CreateAssetDialog } from "@/components/assets/CreateAssetDialog";
 import { useViewportTier } from "@/components/home/viewportModel";
 import { mediaGridMinColumn, previewAspect } from "@/components/mediaPreviewLayout";
 import { PageToolbar } from "@/components/shell/PageToolbar";
+import { CharacterVoiceCard } from "@/components/voice/CharacterVoiceCard";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api, requestJson } from "@/lib/api";
 import { assetMedia, assetPreviewRatio, groupMediaCandidates } from "@/lib/client/assetProjection";
@@ -106,6 +108,8 @@ interface Asset {
   generatedImagePath: string | null;
   /** 参考图路径，`null` = 这张资产没用参考图。 */
   referenceImagePath: string | null;
+  /** 用户确认过的角色设定板图；与当前设定图一致才算已确认（`isCharacterSheetUnconfirmed`）。 */
+  sheetConfirmedImagePath: string | null;
   /** 结果媒体（视频/音频）路径，图片资产为 `null`。 */
   filePath: string | null;
   /** 设定图种类；不是套图时为 `null`。 */
@@ -1175,6 +1179,9 @@ function AssetCard({
           onAdd={(tag) => onUpdateTags([...(asset.tags ?? []), tag])}
           onRemove={(tag) => onUpdateTags((asset.tags ?? []).filter((x) => x !== tag))}
         />
+        {asset.type === "character" && (
+          <CharacterSheetConfirmation projectId={projectId} asset={asset} />
+        )}
         {media.kind === "image" && assetCandidates.length > 0 && (
           <MediaCandidateStrip
             projectId={projectId}
@@ -1198,6 +1205,7 @@ function AssetCard({
             state={asset.generationState}
           />
         )}
+        {asset.type === "character" && <CharacterVoiceCard projectId={projectId} asset={asset} />}
         <AssetDerivedRows
           projectId={projectId}
           derived={derived}

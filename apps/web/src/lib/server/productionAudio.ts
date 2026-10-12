@@ -9,7 +9,8 @@
  * 不变量：
  *   1. 字幕按 `AudioPlan.lines` 的顺序串行排布，时长是估出来的，不读视频里的真实语音时间轴；
  *      每条字幕是半开区间 `[startMs, endMs)`。
- *   2. 新流程不得创建 `tts_generation` 或 `voice_binding` 节点；TTS 只服务旧项目。
+ *   2. 不得在生产节点图里创建 `tts_generation` 或 `voice_binding` 节点（入口保持 `legacyOnly`）。
+ *      对白镜头的 TTS 先行（U1，2026-10-12）只在视频轨主路径内调用，不经过本文件，也不恢复节点图入口。
  * `generated_with_audio` 终态保证媒体含原生音轨，判定依据见 `packages/shared/src/productionMedia.ts`
  * 的 `GenerationOutcomeSchema`。
  * 遗留：本文件目前只有 `productionAudio.test.ts` 引用，E-06 的 `production_operation` 链路

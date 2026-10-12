@@ -18,9 +18,10 @@
  * `src/lib/server/promoLiteralBoundaries.test.ts`（不得用中文字面量做相等比较）按源码文本扫描。
  */
 
-import { useConfirm } from "@/components/ConfirmDialog";
-import { MediaPreview } from "@/components/MediaPreview";
 import { LoadingPanel } from "@/components/StageLoadingShell";
+import { AssembleAllBar } from "@/components/delivery/AssembleAllBar";
+import { AssemblyCell } from "@/components/delivery/AssemblyCell";
+import { SeriesCompilationPanel } from "@/components/delivery/SeriesCompilationPanel";
 import { PageToolbar } from "@/components/shell/PageToolbar";
 import { EmptyState } from "@/components/workflow/EmptyState";
 import { api } from "@/lib/api";
@@ -32,7 +33,6 @@ import { resolveTrackTake } from "@/lib/server/trackArchiveSelection";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
 import React, { type ReactNode, useMemo, useState } from "react";
-import { adoptTrackCandidateWithConfirm } from "../production/candidateAdoption";
 
 /** 项目布局主区自带 `p-3 sm:p-6` 内边距；工具行要通栏，用负外边距抵掉。 */
 
@@ -40,9 +40,7 @@ import { adoptTrackCandidateWithConfirm } from "../production/candidateAdoption"
 const DELIVERY_ASPECTS = ["16:9", "9:16"] as const;
 type DeliveryAspect = (typeof DELIVERY_ASPECTS)[number];
 /** 筛选维度：叙事风格、风格包、角色、时长、状态。 */
-type DeliveryFilterKey = "narrativeStyle" | "stylePack" | "character" | "duration" | "status";
-/** 剧集在矩阵里的四态；判定优先级见 `deliveryGroupStatus`。 */
-type DeliveryStatus = "complete" | "missing" | "processing" | "blocked";
+type DeliveryFilterKey = "narrativeStyle" | "stylePack" | "character" | "duration";
 
 /**
  * 没有标注叙事风格 / 风格包时的数据层占位值。
@@ -182,26 +180,6 @@ interface DeliveryQualityData {
   variants?: DeliveryVariantGroupView[];
 }
 
-/** 矩阵里的一格：一个剧集的一种交付画幅。 */
-interface DeliveryCell {
-  aspect: DeliveryAspect;
-  /** 该画幅选中的轨（优先带选中候选的，否则取 order 最小的一条）；没有就是 `null`。 */
-  track: DeliveryTrack | null;
-  /** 选中候选的行；未选中或候选行缺失时为 `null`。 */
-  candidate: DeliveryCandidate | null;
-  /** 该轨的全部候选，用于「候选版本」列表。 */
-  candidates: DeliveryCandidate[];
-  /**
-   * 缺片判定：没有轨、候选行已不在响应里，或既没显式采用也没有唯一成功候选，三者任一成立。
-   * 判定口径与批量 ZIP 一致（`resolveTrackTake`）：显式采用优先，没采用时唯一的成功候选即交付。
-   */
-  missing: boolean;
-  /** 候选是按「唯一成功候选」回退得到的，而不是用户显式采用的。 */
-  implicit: boolean;
-  /** 没有显式采用且成功候选不止一个：不猜，提示去制作页采用。 */
-  needsAdoption: boolean;
-}
-
 /** 一集在原生画幅下的逐轨交付进度；`pending` 是还没有成片的轨（按 order 升序）。 */
 interface DeliveryProgress {
   delivered: number;
@@ -220,10 +198,6 @@ interface DeliveryGroup {
   characters: string[];
   /** 时长文案，带 `s` 后缀；缺数据时为空串。 */
   duration: string;
-  /** 片段简介要求的画幅；缺省时两种画幅都算必需。 */
-  requiredAspects: DeliveryAspect[];
-  status: DeliveryStatus;
-  cells: Record<DeliveryAspect, DeliveryCell>;
 }
 
 interface DeliveryFilters {
@@ -231,14 +205,7 @@ interface DeliveryFilters {
   stylePack: string;
   character: string;
   duration: string;
-  status: "all" | DeliveryStatus;
 }
-
-/** 一次候选选中操作；`candidateId` 为 `null` 表示放弃当前选择。 */
-type CandidateSelection = {
-  trackId: string;
-  candidateId: string | null;
-};
 
 /**
  * 交付页：一个查询驱动矩阵与质量墙，筛选与候选选择是本地状态。
@@ -246,7 +213,7 @@ type CandidateSelection = {
  * 矩阵的完整性判定只看两个必需画幅是否都有选中候选；没有任何已落盘候选视频时整页只剩空态，质量墙随之收起。
  */
 export default function DeliveryPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const tracks = useQuery({
     queryKey: ["delivery-tracks", projectId],
@@ -257,31 +224,9 @@ export default function DeliveryPage() {
     stylePack: "",
     character: "",
     duration: "",
-    status: "all",
   });
-  const { confirm, dialog: confirmDialog } = useConfirm();
-  // 必须保持为本页第一个 useMutation（测试按调用顺序取它）。
-  const candidateSelection = useMutation({
-    // 采用走专用选择路由：PATCH tracks 的守卫有意拒绝人工直接换选中候选（invalid_transition），
-    // 视觉门要求确认时弹确认框，确认后带 `confirmed` 重提（与制作页同一函数）。
-    // 放弃（置空）不受该守卫约束，仍走 PATCH。成功后整表重取（矩阵依赖候选与轨迹的联合结果）。
-    mutationFn: ({ trackId, candidateId }: CandidateSelection) =>
-      candidateId
-        ? adoptTrackCandidateWithConfirm({
-            request: (path, init) => api(path, init),
-            projectId,
-            trackId,
-            candidateId,
-            confirm: () => confirm(t.trackVideoGateConfirmAdopt),
-          })
-        : api(`/api/projects/${projectId}/tracks/${trackId}`, {
-            method: "PATCH",
-            json: { selectedCandidateId: null },
-          }),
-    onSuccess: () => {
-      void tracks.refetch();
-    },
-  });
+  // 草稿装配开关是页面级状态：影响全部格子的预检与装配请求，草稿成片永不进合集与导出。
+  const [draft, setDraft] = useState(false);
 
   if (tracks.isLoading) {
     return (
@@ -362,12 +307,22 @@ export default function DeliveryPage() {
       <PageToolbar title={t.delivery} bleed />
       <p className="text-14 text-fg-subtle">{t.deliveryPageHint}</p>
 
-      {confirmDialog}
-      {candidateSelection.error && (
-        <div className="panel border border-status-danger-border bg-status-danger-soft p-3 text-14 text-status-danger-fg">
-          {t.deliverySelectFailed}
-        </div>
-      )}
+      <AssembleAllBar
+        projectId={projectId}
+        locale={locale}
+        draft={draft}
+        onDraftChange={setDraft}
+      />
+
+      <SeriesCompilationPanel
+        projectId={projectId}
+        locale={locale}
+        episodes={groups.map((group) => ({
+          id: group.episode.id,
+          name: group.episode.name,
+          episode: group.episode.episode,
+        }))}
+      />
 
       <DeliveryFilters
         filters={filters}
@@ -397,10 +352,9 @@ export default function DeliveryPage() {
               <DeliveryEpisodeGroup
                 key={group.episode.id}
                 group={group}
-                onSelectCandidate={(trackId, candidateId) =>
-                  candidateSelection.mutate({ trackId, candidateId })
-                }
-                selectionPending={candidateSelection.isPending}
+                draft={draft}
+                locale={locale}
+                gates={data.deliveryQuality?.gates ?? []}
               />
             ))}
           </div>
@@ -492,18 +446,15 @@ function normalizeDeliveryQuality(value: unknown): DeliveryQualityData | undefin
 }
 
 /**
- * 按剧集聚合出矩阵分组，一条 track 一个画幅格。
+ * 按剧集聚合出矩阵分组（组头信息 + 逐轨采用进度）；每个画幅格的装配状态不在这里算，由 `AssemblyCell` 读预检。
  *
- * 四条规则：
- * 0. 项目原生画幅已知时，`aspectRatio` 为空的轨沿用原生画幅；简介没写画幅要求时只要求原生画幅，
- *    另一画幅是「可选」而不是「缺失」；
+ * 规则：
+ * 0. 项目原生画幅已知时，`aspectRatio` 为空的轨沿用原生画幅，进度只统计原生画幅下的轨；
  * 1. 没有 `scriptEpisodeId` 的 track 直接跳过（不属于任何剧集，矩阵没有它的位置）；
- * 2. 同一剧集同一画幅有多条 track 时，优先选已经有选中候选的那条，否则取 `order` 最小的；
- * 3. 找不到剧集详情（被删或列表接口没返回）的整组丢弃——没有片段简介就无法判断必需画幅。
+ * 2. 找不到剧集详情（被删或列表接口没返回）的整组丢弃——没有片段简介就无法给组头标注。
  */
 function buildDeliveryGroups(data: DeliveryData): DeliveryGroup[] {
   const episodesById = new Map(data.episodes.map((episode) => [episode.id, episode]));
-  const candidatesById = new Map(data.candidates.map((candidate) => [candidate.id, candidate]));
   const nativeAspect = normalizeAspect(data.projectAspectRatio ?? null);
   const tracksByEpisode = new Map<string, DeliveryTrack[]>();
   for (const track of data.tracks) {
@@ -521,7 +472,7 @@ function buildDeliveryGroups(data: DeliveryData): DeliveryGroup[] {
         if (!episode) return null;
         const brief = readClipBrief(episode);
         const requiredAspects = readRequiredAspects(brief, nativeAspect);
-        // 进度统计原生画幅下的全部轨（原生画幅未知时退到必需画幅）；代表预览格只取其中一条，不能代表整集
+        // 进度统计原生画幅下的全部轨（原生画幅未知时退到必需画幅）
         const countedAspects: readonly DeliveryAspect[] = nativeAspect
           ? [nativeAspect]
           : requiredAspects;
@@ -549,58 +500,6 @@ function buildDeliveryGroups(data: DeliveryData): DeliveryGroup[] {
           total: countedTracks.length,
           pending: pendingTracks,
         };
-        const cells = Object.fromEntries(
-          DELIVERY_ASPECTS.map((aspect) => {
-            const aspectTracks = tracks
-              .filter(
-                (candidate) =>
-                  (normalizeAspect(candidate.aspectRatio) ??
-                    (candidate.aspectRatio ? null : nativeAspect)) === aspect,
-              )
-              .sort((left, right) => left.order - right.order);
-            const track =
-              aspectTracks.find((candidate) => candidate.selectedCandidateId) ??
-              aspectTracks[0] ??
-              null;
-            const trackCandidates = track
-              ? data.candidates.filter((item) => item.trackId === track.id)
-              : [];
-            const explicit = track?.selectedCandidateId
-              ? (candidatesById.get(track.selectedCandidateId) ?? null)
-              : null;
-            // 没显式采用时与批量 ZIP 共用同一条取片规则：唯一成功候选即已交付，多个不猜
-            const implicitTake =
-              track && !track.selectedCandidateId
-                ? resolveTrackTake(
-                    {
-                      id: track.id,
-                      order: track.order,
-                      selectedCandidateId: null,
-                      state: track.state,
-                    },
-                    trackCandidates,
-                  )
-                : null;
-            const candidate = explicit ?? implicitTake;
-            const succeededCount = trackCandidates.filter(
-              (item) => item.state === "succeeded" && !!item.filePath,
-            ).length;
-            return [
-              aspect,
-              {
-                aspect,
-                track,
-                candidate,
-                candidates: trackCandidates,
-                missing: !track || !candidate,
-                implicit: !explicit && !!implicitTake,
-                needsAdoption: !!track && !track.selectedCandidateId && succeededCount > 1,
-              } satisfies DeliveryCell,
-            ];
-          }),
-        ) as Record<DeliveryAspect, DeliveryCell>;
-
-        const cellStatus = deliveryGroupStatus(cells, requiredAspects);
         return {
           episode,
           progress,
@@ -614,10 +513,6 @@ function buildDeliveryGroups(data: DeliveryData): DeliveryGroup[] {
           duration: formatDuration(
             brief.durationTier ?? brief.durationSec ?? tracks[0]?.durationSec,
           ),
-          requiredAspects,
-          // 代表格都齐了也要全部轨交付才算 Complete；失败 / 处理中的优先级不变
-          status: cellStatus === "complete" && pendingTracks.length > 0 ? "missing" : cellStatus,
-          cells,
         } satisfies DeliveryGroup;
       })
       .filter((group): group is DeliveryGroup => Boolean(group))
@@ -666,48 +561,13 @@ function buildGateOrigins(data: DeliveryData): Map<string, DeliveryGateOrigin | 
   return origins;
 }
 
-/**
- * 分组状态，按优先级判定：任一格失败/过期 → `blocked`；任一格在生成中 → `processing`；
- * 所有必需画幅都不缺 → `complete`；否则 `missing`。
- *
- * 失败压过进行中，避免还有别的画幅在生成时把已经失败的那格掩成「处理中」。
- */
-function deliveryGroupStatus(
-  cells: Record<DeliveryAspect, DeliveryCell>,
-  requiredAspects: readonly DeliveryAspect[],
-): DeliveryStatus {
-  const allCells = Object.values(cells);
-  if (
-    allCells.some(
-      ({ track, candidate }) =>
-        track?.failureReason ||
-        candidate?.errorReason ||
-        isBlockedState(track?.state) ||
-        isBlockedState(candidate?.state),
-    )
-  ) {
-    return "blocked";
-  }
-  if (
-    allCells.some(
-      ({ track, candidate }) =>
-        isProcessingState(track?.state) || isProcessingState(candidate?.state),
-    )
-  ) {
-    return "processing";
-  }
-  if (requiredAspects.every((aspect) => !cells[aspect]?.missing)) return "complete";
-  return "missing";
-}
-
-/** 五个筛选维度都是「空值 = 不过滤」，AND 关系；角色用包含判断，因为一个剧集可以有多个角色。 */
+/** 四个筛选维度都是「空值 = 不过滤」，AND 关系；角色用包含判断，因为一个剧集可以有多个角色。 */
 function matchesDeliveryFilters(group: DeliveryGroup, filters: DeliveryFilters): boolean {
   return (
     (!filters.narrativeStyle || group.narrativeStyle === filters.narrativeStyle) &&
     (!filters.stylePack || group.stylePack === filters.stylePack) &&
     (!filters.character || group.characters.includes(filters.character)) &&
-    (!filters.duration || group.duration === filters.duration) &&
-    (filters.status === "all" || group.status === filters.status)
+    (!filters.duration || group.duration === filters.duration)
   );
 }
 
@@ -722,7 +582,7 @@ function deliveryFilterOptions(groups: readonly DeliveryGroup[]) {
 }
 
 /**
- * 筛选栏：五个维度各一个下拉，状态维度用固定的四态 + 全部。
+ * 筛选栏：四个维度各一个下拉（叙事风格、风格包、角色、时长）。
  *
  * 选项里的占位值要经过 `localizeOption` 换成文案，不能把 `UNLABELED_SENTINEL` 直接展示。
  */
@@ -740,7 +600,7 @@ function DeliveryFilters({
     value === UNLABELED_SENTINEL ? t.deliveryUnlabeled : value;
   return (
     <section
-      className="panel grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-5"
+      className="panel grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4"
       aria-label={t.deliveryFilterAria}
     >
       <FilterSelect
@@ -766,18 +626,6 @@ function DeliveryFilters({
         value={filters.duration}
         options={options.durations}
         onChange={(value) => onChange("duration", value)}
-      />
-      <FilterSelect
-        label={t.deliveryFilterStatus}
-        value={filters.status}
-        options={[
-          ["all", t.deliveryFilterAll],
-          ["complete", t.deliveryStatus_complete],
-          ["missing", t.deliveryStatus_missing],
-          ["processing", t.deliveryStatus_processing],
-          ["blocked", t.deliveryStatus_blocked],
-        ]}
-        onChange={(value) => onChange("status", value)}
       />
     </section>
   );
@@ -826,23 +674,23 @@ function FilterSelect({
 /** 一个剧集的分组卡：标题行（名称、风格包、时长、角色、状态徽标）+ 两画幅并排的格子。 */
 function DeliveryEpisodeGroup({
   group,
-  onSelectCandidate,
-  selectionPending,
+  draft,
+  locale,
+  gates,
 }: {
   group: DeliveryGroup;
-  onSelectCandidate: (trackId: string, candidateId: string | null) => void;
-  selectionPending: boolean;
+  /** 页面级草稿装配开关。 */
+  draft: boolean;
+  /** 装配的内容语言（取界面语言）。 */
+  locale: string;
+  gates: readonly DeliveryGateView[];
 }) {
   const { t } = useI18n();
   const { projectId } = useParams<{ projectId: string }>();
   const localizeOption = (value: string) =>
     value === UNLABELED_SENTINEL ? t.deliveryUnlabeled : value;
   return (
-    <article
-      className="panel space-y-3 p-4"
-      data-testid={`delivery-episode-${group.episode.id}`}
-      data-delivery-status={group.status}
-    >
+    <article className="panel space-y-3 p-4" data-testid={`delivery-episode-${group.episode.id}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-14 font-medium text-fg">
@@ -855,14 +703,6 @@ function DeliveryEpisodeGroup({
             {group.characters.length > 0 ? ` · ${group.characters.join("、")}` : ""}
           </p>
         </div>
-        <DeliveryStatusBadge
-          status={group.status}
-          partial={
-            group.status === "missing" &&
-            group.progress.delivered > 0 &&
-            group.progress.pending.length > 0
-          }
-        />
       </div>
       {group.progress.total > 0 && (
         <div className="space-y-1.5 text-12" data-testid="delivery-progress">
@@ -894,220 +734,18 @@ function DeliveryEpisodeGroup({
       )}
       <div className="grid gap-3 md:grid-cols-2" data-testid="delivery-aspect-pair">
         {DELIVERY_ASPECTS.map((aspect) => (
-          <DeliveryCellView
+          <AssemblyCell
             key={aspect}
-            cell={group.cells[aspect]}
-            required={group.requiredAspects.includes(aspect)}
-            trackTotal={group.progress.total}
-            onSelectCandidate={onSelectCandidate}
-            selectionPending={selectionPending}
+            projectId={projectId}
+            episodeId={group.episode.id}
+            aspect={aspect}
+            locale={locale}
+            draft={draft}
+            gates={gates}
           />
         ))}
       </div>
     </article>
-  );
-}
-
-/**
- * 一格交付画面：状态行 + 视频预览 + 候选版本列表。
- *
- * 状态文案区分几种情况：缺片时按画幅是否必需给不同提示，有选中候选但还没落盘时是「媒体待
- * 生成」。候选只有 `succeeded` 且有产物才能采用；已选中的那条显示「放弃」。
- */
-function DeliveryCellView({
-  cell,
-  required,
-  trackTotal,
-  onSelectCandidate,
-  selectionPending,
-}: {
-  cell: DeliveryCell;
-  required: boolean;
-  /** 本集在原生画幅下的轨总数；多于一条时预览只代表其中一条，要标明是哪一条。 */
-  trackTotal: number;
-  onSelectCandidate: (trackId: string, candidateId: string | null) => void;
-  selectionPending: boolean;
-}) {
-  const { t, locale } = useI18n();
-  // 路由参数与页面其它地方读的是同一个；在这里再读一次而不是加 prop，改动只落在 className 上（P1）
-  const { projectId } = useParams<{ projectId: string }>();
-  const candidateLabels = candidateVersionLabels(cell.candidates, t, locale);
-  return (
-    <div
-      className={`overflow-hidden rounded-xl border bg-surface ${
-        cell.missing ? "border-dashed border-line" : "border-line"
-      }`}
-      data-testid={`delivery-cell-${cell.aspect}`}
-      data-delivery-cell-status={cell.missing ? "missing" : cell.implicit ? "implicit" : "selected"}
-    >
-      <div className="flex items-center justify-between gap-2 p-3">
-        <span className="text-14 font-medium text-fg">{aspectLabel(cell.aspect, t)}</span>
-        <span
-          className={`text-12 ${
-            cell.missing ? "text-status-warning-fg" : "text-status-success-fg"
-          }`}
-        >
-          {cell.missing
-            ? required
-              ? cell.aspect === "9:16"
-                ? t.deliveryMissingVertical
-                : t.deliveryMissingLandscape
-              : t.deliveryAspectOptional
-            : cell.implicit
-              ? t.deliveryDeliveredSole
-              : t.deliverySelected}
-        </span>
-      </div>
-      {cell.track && trackTotal > 1 && (
-        <p className="px-3 pb-2 text-12 text-fg-subtle" data-testid="delivery-cell-track">
-          {interpolateMessage(t.deliveryCellTrackOf, {
-            n: cell.track.order + 1,
-            total: trackTotal,
-          })}
-        </p>
-      )}
-      {cell.candidate?.filePath ? (
-        /* §7.3 F3 舞台档：画面预览的唯一 owner 是 `MediaPreview`，所以这里不再自己套一层
-           宽高比盒子（2026-09-22 契约：页面不得重复施加画幅比例）。 */
-        <MediaPreview
-          projectId={projectId}
-          src={cell.candidate.filePath}
-          kind="video"
-          ratio={cell.aspect}
-          frame="stage"
-        />
-      ) : (
-        <div className="flex aspect-video items-center justify-center bg-letterbox px-4 text-center text-14 text-fg-subtle">
-          {cell.candidate ? (
-            t.deliveryMediaPending
-          ) : cell.needsAdoption ? (
-            <span className="space-y-2" data-testid="delivery-needs-adoption">
-              <span className="block">{t.deliveryAdoptInProduction}</span>
-              <a className="btn-ghost btn-xs" href={`/p/${projectId}/production`}>
-                {t.deliveryEmptyCta}
-              </a>
-            </span>
-          ) : (
-            t.deliveryNoCandidate
-          )}
-        </div>
-      )}
-      {cell.candidates.length > 0 && cell.track && (
-        <div className="space-y-2 border-t border-line p-3" data-testid="delivery-candidates">
-          <p className="text-12 uppercase tracking-wide text-fg-subtle">
-            {t.deliveryCandidateVersions}
-          </p>
-          {cell.candidates.map((candidate) => {
-            const selected = candidate.id === cell.track?.selectedCandidateId;
-            const selectable = candidate.state === "succeeded" && Boolean(candidate.filePath);
-            return (
-              <div
-                key={candidate.id}
-                className="flex items-center justify-between gap-2 rounded-lg border border-line/70 px-2 py-1.5"
-                data-testid={`delivery-candidate-${candidate.id}`}
-                data-candidate-id={candidate.id}
-              >
-                <span className="min-w-0 truncate text-12 text-fg-muted">
-                  {candidateLabels.get(candidate.id)}
-                </span>
-                {selected ? (
-                  <button
-                    type="button"
-                    className="btn-ghost btn-xs shrink-0"
-                    disabled={selectionPending}
-                    onClick={() => onSelectCandidate(cell.track?.id ?? "", null)}
-                  >
-                    {t.deliveryDiscard}
-                  </button>
-                ) : (
-                  selectable && (
-                    <button
-                      type="button"
-                      className="btn-ghost btn-xs shrink-0"
-                      disabled={selectionPending}
-                      onClick={() => onSelectCandidate(cell.track?.id ?? "", candidate.id)}
-                    >
-                      {t.deliveryAdopt}
-                    </button>
-                  )
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/**
- * 候选版本标签「候选 N · 时间 · 状态」：序号按创建时间升序（同时间按 id），与列表展示顺序无关，
- * 所以采用 / 重新生成后同一候选的序号不变。内部 id 不进文案，只留在行的 `data-candidate-id`。
- */
-function candidateVersionLabels(
-  candidates: readonly DeliveryCandidate[],
-  t: Dict,
-  locale: string | undefined,
-): Map<string, string> {
-  const ordered = [...candidates].sort(
-    (left, right) =>
-      (left.createdAt ?? 0) - (right.createdAt ?? 0) || left.id.localeCompare(right.id),
-  );
-  const states = t as unknown as Record<string, string | undefined>;
-  const labels = new Map<string, string>();
-  ordered.forEach((candidate, index) => {
-    const time =
-      typeof candidate.createdAt === "number" && Number.isFinite(candidate.createdAt)
-        ? new Date(candidate.createdAt).toLocaleString(locale, {
-            month: "short",
-            day: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-          })
-        : null;
-    // 未登记的状态不回退成原始码，直接省略状态段
-    const state = states[`state_${candidate.state}`] ?? null;
-    labels.set(
-      candidate.id,
-      [interpolateMessage(t.deliveryCandidateLabel, { n: index + 1 }), time, state]
-        .filter(Boolean)
-        .join(" · "),
-    );
-  });
-  return labels;
-}
-
-/**
- * 矩阵里的状态徽标：四态各用一套状态色。
- *
- * §2.4 / D-006 五态里，完成走成功色、生成中走进行色、失败走危险色；缺片是中性——它表示还没生成，
- * 不是出错，所以不给颜色。
- */
-function DeliveryStatusBadge({
-  status,
-  partial = false,
-}: {
-  status: DeliveryStatus;
-  /** 缺口来自「部分轨已交付」而不是缺画幅：只换文案，状态值（筛选依据）仍是 `missing`。 */
-  partial?: boolean;
-}) {
-  const { t } = useI18n();
-  const labels: Record<DeliveryStatus, string> = {
-    complete: t.deliveryStatus_complete,
-    missing: partial ? t.deliveryStatus_partial : t.deliveryStatus_missing,
-    processing: t.deliveryStatus_processing,
-    blocked: t.deliveryStatus_blocked,
-  };
-  const tone: Record<DeliveryStatus, string> = {
-    complete: "border-status-success-border bg-status-success-soft text-status-success-fg",
-    processing: "border-status-running-border bg-status-running-soft text-status-running-fg",
-    blocked: "border-status-danger-border bg-status-danger-soft text-status-danger-fg",
-    missing: "border-line bg-chip text-fg-muted",
-  };
-  return (
-    <span className={`chip border ${tone[status]}`} data-testid="delivery-status">
-      {labels[status]}
-    </span>
   );
 }
 
@@ -1739,21 +1377,6 @@ function normalizeAspect(value: string | null): DeliveryAspect | null {
 /** 去重并丢掉空串，保持首次出现的顺序（筛选下拉的选项顺序因此稳定）。 */
 function unique(values: readonly string[]): string[] {
   return [...new Set(values.filter(Boolean))];
-}
-
-/** 「进行中」的状态名集合；与 `activeOnlyQueryRefetchInterval` 的活动态口径一致（本页不做轮询）。 */
-function isProcessingState(value: string | null | undefined): boolean {
-  return value === "pending" || value === "queued" || value === "running" || value === "generating";
-}
-
-/** 「失败/失效」的状态名集合；`expired` 也算失败，过期产物不该当成可用成片。 */
-function isBlockedState(value: string | null | undefined): boolean {
-  return value === "failed" || value === "blocked" || value === "expired";
-}
-
-/** 画幅的展示文案：16:9 是横版，另一档（9:16）是竖版。 */
-function aspectLabel(aspect: DeliveryAspect, t: Dict): string {
-  return aspect === "16:9" ? t.deliveryAspectLandscape : t.deliveryAspectPortrait;
 }
 
 /**

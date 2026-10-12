@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_PROMO_PURPOSE,
   ProjectCreateSchema,
+  ProjectSchema,
   PromoPurposeSchema,
   getPromoPurposePolicy,
   resolvePromoPurpose,
@@ -89,5 +90,17 @@ describe("promo purpose policy", () => {
       validatePromoPurposeContent("official_trailer", { syntheticFootageAsGameplay: true }),
     ).toEqual(["synthetic_footage_as_gameplay"]);
     expect(PromoPurposeSchema.safeParse("unknown").success).toBe(false);
+  });
+});
+
+describe("ProjectSchema narratorVoiceProfileId", () => {
+  const base = { id: "p", userId: "u", name: "n", createdAt: 1, updatedAt: 1 };
+  it("defaults to null when the stored row has no narrator voice", () => {
+    expect(ProjectSchema.parse(base).narratorVoiceProfileId).toBeNull();
+  });
+  it("keeps a bound narrator voice id", () => {
+    expect(
+      ProjectSchema.parse({ ...base, narratorVoiceProfileId: "vivian" }).narratorVoiceProfileId,
+    ).toBe("vivian");
   });
 });

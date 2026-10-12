@@ -57,7 +57,8 @@ describe("full-semantic continuity resolver", () => {
         role: "scene",
         sourceId: "scene_station_day",
         subjectIds: ["scene_station_day"],
-        required: true,
+        // D-313：同框两个角色时必需参考是两张角色板，场景只以文字提及。
+        required: false,
         order: 0,
       },
       {
@@ -71,7 +72,7 @@ describe("full-semantic continuity resolver", () => {
         role: "identity",
         sourceId: "char_qiao",
         subjectIds: ["char_qiao"],
-        required: false,
+        required: true,
         order: 2,
       },
       {
@@ -155,7 +156,10 @@ describe("full-semantic continuity resolver", () => {
     const db = createVisualContinuityNovelFixture();
     registerFixtureMedia(db);
     db.update(assets)
-      .set({ generatedImagePath: VISUAL_CONTINUITY_FIXTURE.images.linRaincoat })
+      .set({
+        generatedImagePath: VISUAL_CONTINUITY_FIXTURE.images.linRaincoat,
+        sheetConfirmedImagePath: VISUAL_CONTINUITY_FIXTURE.images.linRaincoat,
+      })
       .where(eq(assets.id, "char_qiao"))
       .run();
     // 场景挪到队尾，前 2 位必需参考就是两个角色（无场景时取前两个角色）。
@@ -251,16 +255,13 @@ describe("storyboard required visual references are capped at two", () => {
       .run();
   }
 
-  it("keeps only scene plus first character required and the rest as text mentions", () => {
+  it("D-313: two characters in frame take both character boards as required, scene and props are text mentions", () => {
     const db = createVisualContinuityNovelFixture();
     registerFixtureMedia(db);
     attachFive(db);
     const result = resolve(db, "shot_ep1_01");
     const required = result.references.filter((reference) => reference.required);
-    expect(required.map((reference) => reference.subjectIds[0])).toEqual([
-      "scene_station_day",
-      "char_lin",
-    ]);
+    expect(required.map((reference) => reference.subjectIds[0])).toEqual(["char_lin", "char_qiao"]);
     const mentions = result.references.filter((reference) => !reference.required);
     expect(mentions).toHaveLength(3);
     expect(mentions.every((reference) => reference.modality === "text")).toBe(true);
@@ -274,12 +275,12 @@ describe("storyboard required visual references are capped at two", () => {
     attachFive(db);
     db.update(assets)
       .set({ generatedImagePath: null, referenceImagePath: null, filePath: null })
-      .where(eq(assets.id, "scene_station_day"))
+      .where(eq(assets.id, "char_qiao"))
       .run();
     const result = resolve(db, "shot_ep1_01");
     expect(result.status).toBe("unavailable");
     expect(result.diagnostics).toContainEqual(
-      expect.objectContaining({ code: "reference_unavailable", sourceId: "scene_station_day" }),
+      expect.objectContaining({ code: "reference_unavailable", sourceId: "char_qiao" }),
     );
   });
 
@@ -292,5 +293,42 @@ describe("storyboard required visual references are capped at two", () => {
       .where(eq(assets.id, "prop_red_lantern"))
       .run();
     expect(resolve(db, "shot_ep1_01").status).toBe("ready");
+  });
+
+  it("角色设定板未确认时引用被当作缺失并给出 character_sheet_unconfirmed", () => {
+    const db = createVisualContinuityNovelFixture();
+    registerFixtureMedia(db);
+    db.update(assets).set({ sheetConfirmedImagePath: null }).where(eq(assets.id, "char_lin")).run();
+    const result = resolveStoryboardContinuityReferences(db, {
+      projectId: VISUAL_CONTINUITY_FIXTURE.projectId,
+      storyboardId: "shot_ep1_01",
+    });
+    expect(result.status).toBe("unavailable");
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "character_sheet_unconfirmed",
+        sourceId: "drv_lin_raincoat",
+      }),
+    );
+    expect(result.diagnostics.map((entry) => entry.code)).not.toContain("reference_unavailable");
+    const identity = result.references.find(
+      (reference) => reference.sourceId === "drv_lin_raincoat",
+    );
+    expect(identity).toMatchObject({ location: null, verification: "missing" });
+  });
+
+  it("设定板确认后又被重新生成，视频轨引用同样被拦下", () => {
+    const db = createVisualContinuityNovelFixture();
+    registerFixtureMedia(db);
+    db.update(assets)
+      .set({ generatedImagePath: VISUAL_CONTINUITY_FIXTURE.images.qiao })
+      .where(eq(assets.id, "char_lin"))
+      .run();
+    const result = resolveVideoTrackContinuityReferences(db, {
+      projectId: VISUAL_CONTINUITY_FIXTURE.projectId,
+      videoTrackId: VISUAL_CONTINUITY_FIXTURE.trackId,
+    });
+    expect(result.status).toBe("unavailable");
+    expect(result.diagnostics.map((entry) => entry.code)).toContain("character_sheet_unconfirmed");
   });
 });

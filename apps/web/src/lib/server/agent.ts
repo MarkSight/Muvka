@@ -1633,6 +1633,8 @@ export function stateAccess(projectId: string): ProjectStateAccess {
               ok: true,
               scriptEpisodeId: result.scriptEpisodeId,
               storyboardIds: result.storyboardIds,
+              // D-319：规划警示（台词放不下、说话人缺参考、运镜重复…）供 Agent 读取并修分镜。
+              planFindings: result.planFindings,
             },
           );
         }

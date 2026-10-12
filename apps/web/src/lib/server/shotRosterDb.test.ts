@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { characterBios, createDb, runMigrations } from "@markartland/db";
+import { assets, characterBios, createDb, runMigrations } from "@markartland/db";
 import { describe, expect, it } from "vitest";
 import { buildShotCast } from "./shotRoster";
 
@@ -48,5 +48,48 @@ describe("buildShotCast（D-216 名册装配）", () => {
       { name: "苏澄", type: "character" },
     ]);
     expect(cast).toEqual([{ gender: "male" }, { gender: "unknown" }, { gender: "unknown" }]);
+  });
+
+  it("D-312：服装与发型锚点取自资产 structured.visualSpec，缺失时不带键", () => {
+    db.insert(assets)
+      .values([
+        {
+          id: "ast_cx",
+          projectId: "prj_1",
+          type: "character",
+          name: "程叙",
+          description: "34岁男性",
+          prompt: "",
+          structured: {
+            visualSpec: {
+              immutableTraits: ["东亚男性", "背头短发", "擅长谈判"],
+              defaultCostume: ["深灰色西装", "深灰色西装", "丝绸领带", "皮鞋", "手表"],
+            },
+          },
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: "ast_plain",
+          projectId: "prj_1",
+          type: "character",
+          name: "路人",
+          description: "男",
+          prompt: "",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ])
+      .run();
+    const cast = buildShotCast(db, "prj_1", [
+      { name: "程叙", type: "character", description: "34岁男性" },
+      { name: "路人", type: "character", description: "男" },
+    ]);
+    expect(cast[0]).toEqual({
+      gender: "male",
+      hair: "背头短发",
+      outfit: "深灰色西装、丝绸领带、皮鞋",
+    });
+    expect(cast[1]).toEqual({ gender: "male" });
   });
 });

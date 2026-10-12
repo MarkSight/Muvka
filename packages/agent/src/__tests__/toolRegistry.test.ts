@@ -402,8 +402,9 @@ describe("ToolRegistry catalog", () => {
         ctx,
       ),
     ).resolves.toMatchObject({
+      // `export` 已改为公开的页面入口任务（成片装配入口 D-513）：Agent 工具不可创建，按入口不符拒绝。
       error: {
-        code: "disabled_task_type",
+        code: "wrong_entrypoint",
         type: "export",
       },
     });

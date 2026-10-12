@@ -18,7 +18,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 /**
- * 读当前 Data Root 与五个分类目录的占用。
+ * 读当前 Data Root 与各分类目录的占用。
  *
  * 鉴权与隔离：只允许系统管理员（`requireSystemAdmin`）。
  * 成功返回 `{ root, categories, default }`：`root` 是当前生效的 Data Root，`categories` 每项是

@@ -75,6 +75,8 @@ export interface DeliverySpecProfile {
   };
   audio?: {
     required?: boolean;
+    /** true 表示音轨必须不存在（轨成片的声音只来自后期三层 stem）；生成 `audio.absent` 检查。 */
+    forbidden?: true;
     codecs?: readonly string[];
     channels?: DeliverySpecRange;
     sampleRateHz?: DeliverySpecRange;
@@ -325,7 +327,7 @@ function evaluateVideo(
 }
 
 /**
- * 评估音频规格：存在性、编码，以及声道数、采样率、码率、集成响度、真峰值五个数值项。
+ * 评估音频规格：存在性、必须不存在（forbidden）、编码，以及声道数、采样率、码率、集成响度、真峰值五个数值项。
  * 后五项按 `scalarRules` 表统一处理，未配置的规则跳过。
  */
 function evaluateAudio(
@@ -342,6 +344,17 @@ function evaluateAudio(
     rule.required,
     facts.audio.present,
   );
+  if (rule.forbidden) {
+    checks.push(
+      check(
+        "audio.absent",
+        facts.audio.present ? "fail" : "pass",
+        "profile.audio.forbidden",
+        { absent: true },
+        { present: facts.audio.present },
+      ),
+    );
+  }
   const scalarRules: Array<[string, string, number | null, NumericRule | undefined]> = [
     ["audio.channels", "profile.audio.channels", facts.audio.channels, rule.channels],
     [

@@ -7,6 +7,7 @@ import {
   creationScopes,
   mediaAssetMemberships,
   mediaAssetVersions,
+  mediaCandidates,
   projects,
   runMigrations,
   users,
@@ -179,6 +180,37 @@ describe("旧媒体入口的真实授权", () => {
       304,
     );
     expect(await (await read("projects/prj_a/uploads/input.png")).text()).toBe("upload-byte");
+  });
+
+  it("交付成片旁的外挂字幕与署名可读，别的同目录文件与别项目的不可读", async () => {
+    const files: Array<[string, string]> = [
+      ["storage/final/ep.mp4", "video"],
+      ["storage/final/ep.srt", "srt"],
+      ["storage/final/ep.sound-credits.txt", "credits"],
+      ["storage/final/ep.exe", "bin"],
+      ["storage/final/other.srt", "other"],
+    ];
+    for (const [ref, contents] of files) {
+      mkdirSync(dirname(join(scratch, ref)), { recursive: true });
+      writeFileSync(join(scratch, ref), contents);
+    }
+    db.insert(mediaCandidates)
+      .values({
+        id: "out_a",
+        projectId: "prj_a",
+        targetKind: "delivery_timeline",
+        targetId: "tl",
+        mediaKind: "video_composite",
+        filePath: "storage/final/ep.mp4",
+        state: "succeeded",
+        createdAt: 1,
+      })
+      .run();
+    expect(await (await read("storage/final/ep.mp4")).text()).toBe("video");
+    expect(await (await read("storage/final/ep.srt")).text()).toBe("srt");
+    expect(await (await read("storage/final/ep.sound-credits.txt")).text()).toBe("credits");
+    expect((await read("storage/final/ep.exe")).status).toBe(403);
+    expect((await read("storage/final/other.srt")).status).toBe(403);
   });
 
   it("regression: 老绝对版本路径也阻止外部账号读取（2026-09-30）", async () => {

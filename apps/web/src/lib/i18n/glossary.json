@@ -149,6 +149,52 @@
       "note": "只标注中国大陆版，国际版不加标签。"
     },
     {
+      "id": "voice",
+      "status": "decided",
+      "en": "Voice",
+      "whenEn": "\bvoice",
+      "translations": { "zh": "音色", "ja": "ボイス" },
+      "forbidden": { "zh": ["语音绑定"], "ja": ["音声バインディング"] },
+      "note": "角色的声音实体（设计 / 预设 / 上传的参考声音）译「音色 / ボイス」；2026-10-12 用户裁决 U-V5。任务类型 voice_binding 是「音色绑定」。语音转文字、TTS 模型类别等泛指语音的场合不在此限。"
+    },
+    {
+      "id": "sound-library",
+      "status": "decided",
+      "en": "Sound library",
+      "whenEn": "sound library",
+      "translations": { "zh": "音效库", "ja": "サウンドライブラリ" },
+      "forbidden": { "zh": ["素材库"] },
+      "note": "项目内的环境声 / 音效 / 配乐库译「音效库」，避免与「资产」混淆；2026-10-12 用户裁决 U-V5。"
+    },
+    {
+      "id": "final-cut",
+      "status": "proposed",
+      "en": "Final cut",
+      "translations": { "zh": "成片", "ja": "完成動画" },
+      "note": "交付页里由各轨视频装配出的一集完整成片（设计稿 成片装配入口）。"
+    },
+    {
+      "id": "compilation",
+      "status": "proposed",
+      "en": "Compilation",
+      "translations": { "zh": "合集", "ja": "総集編" },
+      "note": "把各集成片按顺序拼成的全片；成员是已出厂的集，不是镜头。"
+    },
+    {
+      "id": "assemble",
+      "status": "proposed",
+      "en": "Assemble",
+      "translations": { "zh": "装配", "ja": "組み立て" },
+      "note": "由轨成片 + 三层混音 + 字幕合成一集成片的动作。"
+    },
+    {
+      "id": "release-check",
+      "status": "proposed",
+      "en": "Release check",
+      "translations": { "zh": "出厂检查", "ja": "出荷チェック" },
+      "note": "成片落盘后的规格 / 响度 / 字幕门禁；未通过的成片不进合集与导出。"
+    },
+    {
       "id": "script",
       "status": "proposed",
       "en": "Script",

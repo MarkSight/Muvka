@@ -75,6 +75,25 @@ export type DeliveryVisualEvidence =
       reason?: string;
     };
 
+/**
+ * 视觉证据的来源策略（D-502 / D-512）：
+ * - `required`（缺省）：视觉判断由本次评估自己的六个具名结果提供，没有就记 `unchecked`；
+ * - `inherited_from_source`：产物是源字节的确定性几何 / 编码变换，视觉判断继承自源候选，
+ *   不再写六个视觉占位项，改由调用方给出 `source.selection` 检查。
+ * 两种策略互斥：继承模式不接受 `visualEvidence`，`required` 不接受 `sourceSelection`，
+ * 防止用源证据冒充视觉证据。
+ */
+export type DeliveryVisualPolicy = "required" | "inherited_from_source";
+
+/** 源候选门证据的映射结果；`manual` 批准由调用方映射成 `pass` 并把审核人与理由写进 `actual`。 */
+export interface DeliverySourceSelectionCheck {
+  status: "pass" | "fail" | "unchecked";
+  ruleSource: string;
+  expected?: unknown;
+  actual?: unknown;
+  detail?: string;
+}
+
 /** 调用方要求人工评审的检查项；`checkId` 在单次评估内必须唯一。 */
 export interface DeliveryManualRequirement {
   checkId: string;
@@ -94,14 +113,23 @@ export interface EvaluateAndRecordDeliveryGateInput {
   profile: DeliverySpecProfile;
   /** 字幕 cue 由字幕 owner 提供，不从 ffprobe 推断；缺省表示没有可校验的 cue。 */
   subtitleCues?: readonly DeliverySubtitleCue[] | null;
-  /** 缺省按「未完成」处理，六个视觉项全部记 `unchecked`。 */
+  /** 缺省 `required`；见 {@link DeliveryVisualPolicy}。 */
+  visualPolicy?: DeliveryVisualPolicy;
+  /** 仅 `visualPolicy = "inherited_from_source"` 时必填，落库为 `quality_evidence / source.selection`。 */
+  sourceSelection?: DeliverySourceSelectionCheck;
+  /** 缺省按「未完成」处理，六个视觉项全部记 `unchecked`；继承模式下不得提供。 */
   visualEvidence?: DeliveryVisualEvidence;
   manualRequirements?: readonly DeliveryManualRequirement[];
-  /** 探测超时与命令注入，测试用；不传则用 `deliveryMediaProbe` 的默认实现。 */
+  /**
+   * 探测超时与命令注入，测试用；不传则用 `deliveryMediaProbe` 的默认实现。
+   * `measureLoudness` 缺省随规格走：规格里有集成响度或真峰值规则就实测，否则不测。
+   */
   probe?: {
     timeoutMs?: number;
     signal?: AbortSignal;
     runCommand?: FfmpegCommandRunner;
+    measureLoudness?: boolean;
+    loudnessTimeoutMs?: number;
   };
 }
 
@@ -190,6 +218,19 @@ function specChecks(evaluation: DeliverySpecEvaluation): PlannedCheck[] {
     actual: candidate.actual,
     detail: candidate.detail,
   }));
+}
+
+/** 源候选门证据（继承模式）转成待落库检查。 */
+function sourceSelectionCheck(selection: DeliverySourceSelectionCheck): PlannedCheck {
+  return {
+    checkSource: "quality_evidence",
+    checkId: "source.selection",
+    status: selection.status,
+    ruleSource: selection.ruleSource,
+    expected: selection.expected,
+    actual: selection.actual,
+    detail: selection.detail,
+  };
 }
 
 /** 视觉证据不可用时的占位检查：记 `unchecked`，`reason` 作为 detail 保留给评审人。 */
@@ -355,7 +396,7 @@ function reusedResult(
 /**
  * 评估并落库一次交付门禁。
  *
- * 适配范围仅限确定性证据：本适配器不调用视觉模型，只消费既有的六个具名视觉结果，
+ * 适配范围仅限确定性证据：本适配器不调用视觉模型，只消费既有的六个具名视觉结果（或继承模式下调用方给出的源候选门证据），
  * 所有检查都经 `deliveryGateCommands` 落库。已有当前结果（或 stale 但策略版本与源指纹
  * 都一致）时直接复用，返回 `reused: true`。写入在一个事务内完成，中途失败不留下半套结果。
  */
@@ -370,6 +411,25 @@ export async function evaluateAndRecordDeliveryGate(
   if (!policyVersion.ok) return policyVersion;
   const normalizedManual = validateManualRequirements(input.manualRequirements ?? []);
   if (!normalizedManual.ok) return normalizedManual;
+  const inherited = (input.visualPolicy ?? "required") === "inherited_from_source";
+  if (inherited && !input.sourceSelection) {
+    return domainFailure(
+      "invalid_input",
+      "sourceSelection is required when visual evidence is inherited",
+    );
+  }
+  if (inherited && input.visualEvidence) {
+    return domainFailure(
+      "invalid_input",
+      "visualEvidence cannot be combined with inherited_from_source",
+    );
+  }
+  if (!inherited && input.sourceSelection) {
+    return domainFailure(
+      "invalid_input",
+      "sourceSelection requires visualPolicy inherited_from_source",
+    );
+  }
 
   const applicability = {
     candidateKind: input.candidateKind,
@@ -394,9 +454,11 @@ export async function evaluateAndRecordDeliveryGate(
 
   const created = createOrReuseDeliveryGateRun(db, context, applicability);
   if (!created.ok) return created;
+  const audioRule = input.profile.audio;
   const probe = await probeDeliveryMedia({
     mediaPath: input.mediaPath,
     sourceFingerprint: input.sourceFingerprint,
+    measureLoudness: Boolean(audioRule?.integratedLufs || audioRule?.truePeak),
     ...input.probe,
   });
   const spec = evaluateDeliverySpec({
@@ -404,7 +466,10 @@ export async function evaluateAndRecordDeliveryGate(
     probe,
     subtitleCues: input.subtitleCues,
   });
-  const visual = adaptExistingDeliveryVisualChecks(input.visualEvidence);
+  const visual =
+    inherited && input.sourceSelection
+      ? { checks: [sourceSelectionCheck(input.sourceSelection)], manualReason: null }
+      : adaptExistingDeliveryVisualChecks(input.visualEvidence);
   const planned = [
     probeCompletenessCheck(probe),
     ...specChecks(spec),

@@ -1046,7 +1046,17 @@ describe("AgentSession", () => {
             name: "write_storyboard_rows",
             arguments: {
               scriptEpisodeId: "sep_2",
-              rows: [{ sceneNo: 1, order: 0, videoDescription: "人物推门进入" }],
+              rows: [
+                {
+                  sceneNo: 1,
+                  order: 0,
+                  videoDescription: "人物推门进入",
+                  shotSize: "medium",
+                  cameraMovement: "static",
+                  lighting: "室内白天，窗侧自然光",
+                  cameraPosition: "与角色同高，门口正前方",
+                },
+              ],
             },
           },
         ],

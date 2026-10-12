@@ -191,6 +191,7 @@ export function createVisualContinuityNovelFixture(
         name: "林砚",
         description: "右眼下有泪痣的青年",
         generatedImagePath: VISUAL_CONTINUITY_FIXTURE.images.lin,
+        sheetConfirmedImagePath: VISUAL_CONTINUITY_FIXTURE.images.lin,
         structured: { visualSpec: visualSpec.character },
         createdAt: 1,
         updatedAt: 1,
@@ -202,6 +203,7 @@ export function createVisualContinuityNovelFixture(
         name: "乔",
         description: "短发少女",
         generatedImagePath: VISUAL_CONTINUITY_FIXTURE.images.qiao,
+        sheetConfirmedImagePath: VISUAL_CONTINUITY_FIXTURE.images.qiao,
         structured: {
           visualSpec: {
             version: 1,

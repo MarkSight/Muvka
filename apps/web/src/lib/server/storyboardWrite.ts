@@ -24,6 +24,7 @@ import {
   type CameraMovement,
   type MotionRegion,
   type ShotSize,
+  type SoundEffect,
   type StoryboardBlocking,
   StoryboardBlockingSchema,
   type VideoDesc,
@@ -445,7 +446,7 @@ export interface StoryboardEditPatch {
   scene?: string;
   characterAction?: string;
   emotion?: string;
-  soundEffects?: string[];
+  soundEffects?: SoundEffect[];
   dialogue?: VideoDesc["dialogue"];
   /** 给了就整体重写该行的有序资产链接为这些 id。 */
   associatedAssetsIds?: string[];

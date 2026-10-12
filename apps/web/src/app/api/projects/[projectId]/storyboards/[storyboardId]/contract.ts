@@ -5,7 +5,7 @@
  * `videoDescription` 与视频描述类子字段合并进既有的 `videoDesc` JSON，不碰兄弟键，也不清空未提到的键。
  * 兼容：`associateAssetsIds` 是旧拼写，路由层把它规范化成 `associatedAssetsIds` 后再交给写入 owner。
  */
-import { CameraMovement, ShotSize } from "@markartland/shared";
+import { CameraMovement, ShotSize, SoundEffectSchema } from "@markartland/shared";
 import { z } from "zod";
 
 /**
@@ -53,7 +53,7 @@ export const PatchBody = z.object({
   /** 情绪描述，落进 `videoDesc.emotion`。 */
   emotion: z.string().optional(),
   /** 音效列表，整体替换 `videoDesc.soundEffects`。 */
-  soundEffects: z.array(z.string()).optional(),
+  soundEffects: z.array(SoundEffectSchema).optional(),
   /** 对白行，整体替换 `videoDesc.dialogue`。 */
   dialogue: z
     .array(

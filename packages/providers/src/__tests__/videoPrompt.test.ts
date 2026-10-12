@@ -34,7 +34,10 @@ const desc: VideoDesc = {
   dialogue: [
     { characterAssetId: "ast_linyan", speaker: "Lin Yan", line: "You came.", kind: "dialogue" },
   ],
-  soundEffects: ["rain", "distant thunder"],
+  soundEffects: [
+    { text: "rain", category: "amb.rain_thunder" },
+    { text: "distant thunder", category: "amb.rain_thunder" },
+  ],
 };
 
 const base = {
@@ -405,7 +408,10 @@ describe("buildVideoPrompt", () => {
       referenceImagePaths: Array.from({ length: 9 }, (_, index) => `/img/ref-${index}.png`),
       desc: {
         ...desc,
-        soundEffects: Array.from({ length: 80 }, () => "very loud environmental sound detail"),
+        soundEffects: Array.from({ length: 80 }, () => ({
+          text: "very loud environmental sound detail",
+          category: "other" as const,
+        })),
       },
     });
 

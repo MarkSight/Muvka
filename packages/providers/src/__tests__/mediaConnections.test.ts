@@ -41,9 +41,11 @@ describe("regression: 文字以外的自定义模型接入失败（2026-10-01）
       return new Response(new Uint8Array([1]), { headers: { "content-type": "audio/mpeg" } });
     };
     await createTtsTransport(def, config, fetchImpl).synthesize({
+      mode: "preset",
       model: "s",
       text: "你好",
       voiceId: "v",
+      format: "mp3",
     });
     expect(calls).toEqual(["https://official.test/v1/audio/speech"]);
     calls.length = 0;
@@ -51,7 +53,7 @@ describe("regression: 文字以外的自定义模型接入失败（2026-10-01）
       { ...def, endpoints: { ...def.endpoints, baseUrl: "https://official.test" } },
       config,
       fetchImpl,
-    ).synthesize({ model: "s", text: "你好", voiceId: "v" });
+    ).synthesize({ mode: "preset", model: "s", text: "你好", voiceId: "v", format: "mp3" });
     expect(calls).toEqual(["https://official.test/v1/audio/speech"]);
   });
   it("图片、视频、语音默认接入都请求各自端点并得到结果", async () => {
@@ -124,9 +126,11 @@ describe("regression: 文字以外的自定义模型接入失败（2026-10-01）
       expect(
         (
           await createTtsTransport(tts, config(tts.id)).synthesize({
+            mode: "preset",
             text: "你好",
             voiceId: "alloy",
             model: "speech-1",
+            format: "mp3",
           })
         ).bytes,
       ).toEqual(new Uint8Array([1, 2, 3]));

@@ -10,6 +10,8 @@ import { describe, expect, it } from "vitest";
 import {
   THREE_VIEW_POSE_NAMES,
   buildThreeViewPosePrompt,
+  characterSheetAnchors,
+  characterSheetStandard,
   compileAssetImagePrompt,
   isArtManualAssetType,
   promptLooksPolished,
@@ -75,5 +77,59 @@ describe("asset prompt deterministic helpers", () => {
     expect(isArtManualAssetType("prop")).toBe(true);
     expect(isArtManualAssetType("clip")).toBe(false);
     expect(isArtManualAssetType("audio")).toBe(false);
+  });
+});
+
+// 取自真实项目的程叙：描述与 bio 都没写族裔，只有 visualSpec 里有「东亚男性」；旧提示词丢了它，
+// 生成出白人面孔（样片 n=163）。
+const chengXu = {
+  visualSpec: {
+    immutableTraits: ["擅长谈判", "东亚男性", "34岁男性", "背头短发", "40岁左右"],
+    defaultCostume: ["深灰色西装", "深灰色西装", "丝绸领带", "皮鞋", "手表"],
+  },
+};
+
+describe("角色设定板标准（D-311）", () => {
+  it("B-311-ethnicity：锚点取自 visualSpec，不再丢族裔 / 年龄 / 性别 / 发型 / 服装", () => {
+    expect(characterSheetAnchors({ structured: chengXu })).toEqual({
+      ethnicity: "东亚男性",
+      age: "34岁",
+      gender: "男",
+      hair: "背头短发",
+      outfit: "深灰色西装、丝绸领带、皮鞋",
+    });
+  });
+
+  it("bio 的年龄与性别优先于 visualSpec；没有族裔时用调用方给的默认族裔", () => {
+    const anchors = characterSheetAnchors({
+      structured: { visualSpec: { immutableTraits: [], defaultCostume: [] } },
+      bio: { age: "29", gender: "女" },
+      defaultEthnicity: "中国人（东亚面孔）",
+    });
+    expect(anchors).toEqual({ ethnicity: "中国人（东亚面孔）", age: "29岁", gender: "女" });
+  });
+
+  it("没有 structured 也不抛错", () => {
+    expect(characterSheetAnchors({ structured: null })).toEqual({});
+  });
+
+  it("标准文本：单人、白底、面部特写 + 三视图、锚点原样带入，缺的锚点写明不得自编", () => {
+    const text = characterSheetStandard(characterSheetAnchors({ structured: chengXu }));
+    expect(text).toContain("东亚男性");
+    expect(text).toContain("34岁");
+    expect(text).toContain("深灰色西装");
+    expect(text).toMatch(/单人/);
+    expect(text).toMatch(/纯白底/);
+    expect(text).toMatch(/面部特写/);
+    expect(text).toMatch(/正面.*侧面.*背面/);
+    expect(characterSheetStandard({})).toMatch(/族裔.*未给出/);
+  });
+
+  it("兜底骨架同样是单人白底，且保留面部特写 + 三视图版式", () => {
+    const sheet = compileAssetImagePrompt("character", "34-year-old man");
+    expect(sheet).toContain("plain solid white background");
+    expect(sheet).toContain("single character only");
+    expect(sheet).toContain("portrait close-up + front view + side view + back view");
+    expect(sheet).not.toContain("neutral clean background");
   });
 });

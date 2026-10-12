@@ -19,10 +19,20 @@ import {
   storyboardRowInputToWriteRow,
 } from "../storyboardRowInput.js";
 
+/** 每行必填的镜头语言字段；各用例展开它，只在被测字段上偏离。 */
+const SHOT_BASICS = {
+  shotSize: "medium",
+  cameraMovement: "static",
+  lighting: "室内日光，窗侧柔和自然光",
+  cameraPosition: "与角色同高，位于桌子正前方偏左",
+  axisNote: "",
+} as const;
+
 describe("StoryboardRowInputSchema", () => {
   it("rejects a row with no shot content", () => {
     const result = StoryboardRowInputSchema.safeParse({
       sceneNo: 1,
+      ...SHOT_BASICS,
       order: 0,
     });
     expect(result.success).toBe(false);
@@ -34,6 +44,7 @@ describe("StoryboardRowInputSchema", () => {
   it("parses a full structured row and applies defaults", () => {
     const row = StoryboardRowInputSchema.parse({
       sceneNo: 1,
+      ...SHOT_BASICS,
       order: 0,
       visualPrompt: "苏晚卿冷笑",
       shotSize: "medium_close",
@@ -46,9 +57,93 @@ describe("StoryboardRowInputSchema", () => {
     expect(row.associatedAssetsIds).toEqual([]);
   });
 
+  it("requires shotSize, cameraMovement, lighting and cameraPosition on every row", () => {
+    const complete = { ...SHOT_BASICS, sceneNo: 1, order: 0, visualPrompt: "x" };
+    expect(StoryboardRowInputSchema.safeParse(complete).success).toBe(true);
+    for (const key of ["shotSize", "cameraMovement", "lighting", "cameraPosition"] as const) {
+      const { [key]: _omitted, ...rest } = complete;
+      const result = StoryboardRowInputSchema.safeParse(rest);
+      expect(result.success, `${key} must be required`).toBe(false);
+    }
+    // 空白字符串等同缺失，不能用来绕过必填。
+    expect(StoryboardRowInputSchema.safeParse({ ...complete, lighting: "  " }).success).toBe(false);
+  });
+
+  it("requires axisNote once two or more characters share the frame", () => {
+    const twoShot = {
+      ...SHOT_BASICS,
+      axisNote: "",
+      sceneNo: 1,
+      order: 0,
+      visualPrompt: "x",
+      characterBindings: [
+        { characterAssetId: "a", effectiveAssetKind: "asset" },
+        { characterAssetId: "b", effectiveAssetKind: "asset" },
+      ],
+    };
+    const result = StoryboardRowInputSchema.safeParse(twoShot);
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error.message).toContain("axisNote");
+    expect(
+      StoryboardRowInputSchema.safeParse({ ...twoShot, axisNote: "A 画左朝右，B 画右朝左" })
+        .success,
+    ).toBe(true);
+  });
+
+  it("forwards lighting, cameraPosition and axisNote into videoDesc", () => {
+    const writeRow = storyboardRowInputToWriteRow(
+      StoryboardRowInputSchema.parse({
+        ...SHOT_BASICS,
+        axisNote: "A 画左朝右",
+        sceneNo: 1,
+        order: 0,
+        visualPrompt: "x",
+      }),
+    );
+    expect(writeRow.videoDesc).toMatchObject({
+      lighting: SHOT_BASICS.lighting,
+      cameraPosition: SHOT_BASICS.cameraPosition,
+      axisNote: "A 画左朝右",
+    });
+  });
+
+  it("accepts structured soundEffects and rejects the retired free-text shape", () => {
+    const base = { ...SHOT_BASICS, sceneNo: 1, order: 0, visualPrompt: "x" };
+    const row = StoryboardRowInputSchema.parse({
+      ...base,
+      soundEffects: [
+        { text: "手机震动一次", category: "sfx.phone_ui", atSec: 1.5 },
+        { text: "远处打桩闷响", category: "amb.construction_piling" },
+      ],
+    });
+    expect(row.soundEffects[0]).toEqual({
+      text: "手机震动一次",
+      category: "sfx.phone_ui",
+      atSec: 1.5,
+    });
+    expect(row.soundEffects[1]?.atSec).toBeUndefined();
+    // 旧自由文本数组不再兼容。
+    expect(StoryboardRowInputSchema.safeParse({ ...base, soundEffects: ["雨声"] }).success).toBe(
+      false,
+    );
+    expect(
+      StoryboardRowInputSchema.safeParse({
+        ...base,
+        soundEffects: [{ text: "x", category: "not_a_category" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      StoryboardRowInputSchema.safeParse({
+        ...base,
+        soundEffects: [{ text: "x", category: "sfx.door", atSec: -1 }],
+      }).success,
+    ).toBe(false);
+  });
+
   it("rejects a non-enum shotSize so the model gets a recoverable error", () => {
     const result = StoryboardRowInputSchema.safeParse({
       sceneNo: 1,
+      ...SHOT_BASICS,
       order: 0,
       visualPrompt: "x",
       shotSize: "近景",
@@ -59,6 +154,7 @@ describe("StoryboardRowInputSchema", () => {
   it("allows an empty visualPrompt (text-only mode) alongside a videoDescription", () => {
     const row = StoryboardRowInputSchema.parse({
       sceneNo: 2,
+      ...SHOT_BASICS,
       order: 1,
       visualPrompt: "",
       videoDescription: "镜头缓推，人物前倾",
@@ -72,6 +168,7 @@ describe("StoryboardRowInputSchema backward compat", () => {
   it("accepts the deprecated associateAssetsIds field name and normalises to associatedAssetsIds", () => {
     const row = StoryboardRowInputSchema.parse({
       sceneNo: 1,
+      ...SHOT_BASICS,
       order: 0,
       visualPrompt: "test",
       associateAssetsIds: ["old_a1", "old_a2"],
@@ -83,6 +180,7 @@ describe("StoryboardRowInputSchema backward compat", () => {
   it("prefers associatedAssetsIds when both old and new field names are present", () => {
     const row = StoryboardRowInputSchema.parse({
       sceneNo: 1,
+      ...SHOT_BASICS,
       order: 0,
       visualPrompt: "test",
       associateAssetsIds: ["old"],
@@ -96,6 +194,7 @@ describe("storyboardRowInputToWriteRow", () => {
   it("routes enum fields through videoDesc so normalize keeps them lossless", () => {
     const input = StoryboardRowInputSchema.parse({
       sceneNo: 1,
+      ...SHOT_BASICS,
       order: 0,
       durationSec: 4,
       visualPrompt: "图像提示词",
@@ -104,7 +203,7 @@ describe("storyboardRowInputToWriteRow", () => {
       cameraMovement: "static",
       scene: "大殿",
       characterAction: "嘴角上扬",
-      soundEffects: ["空旷回声"],
+      soundEffects: [{ text: "空旷回声", category: "amb.room_tone" }],
       emotion: "冷傲",
       associatedAssetsIds: ["a1", "a2"],
     });
@@ -126,6 +225,7 @@ describe("storyboardRowInputToWriteRow", () => {
     const withDialogue = storyboardRowInputToWriteRow(
       StoryboardRowInputSchema.parse({
         sceneNo: 1,
+        ...SHOT_BASICS,
         order: 0,
         visualPrompt: "x",
         subtitle: "苏晚卿：还有你当宝贝的青云令",
@@ -139,6 +239,7 @@ describe("storyboardRowInputToWriteRow", () => {
     const noDialogue = storyboardRowInputToWriteRow(
       StoryboardRowInputSchema.parse({
         sceneNo: 1,
+        ...SHOT_BASICS,
         order: 0,
         visualPrompt: "x",
         subtitle: "苏晚卿：你来了",
@@ -187,6 +288,8 @@ const continuityState = {
 /** 一条完整的结构化行：场景 + 派生角色绑定 + 道具 + 连续性状态。 */
 const structuredRow = {
   sceneNo: 1,
+  ...SHOT_BASICS,
+  axisNote: "林砚画左朝右，乔画右朝左",
   order: 0,
   durationSec: 4,
   visualPrompt: "旧站台上寻找钥匙",
@@ -206,7 +309,13 @@ const structuredRow = {
   continuityState,
 };
 
-const baseRow = { sceneNo: 1, order: 0, visualPrompt: "test" };
+const baseRow = {
+  ...SHOT_BASICS,
+  axisNote: "林砚画左朝右，乔画右朝左",
+  sceneNo: 1,
+  order: 0,
+  visualPrompt: "test",
+};
 
 describe("StoryboardRowInputSchema structured asset references", () => {
   it("projects associatedAssetsIds in scene → characters → props order", () => {

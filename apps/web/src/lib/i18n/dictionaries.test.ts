@@ -762,10 +762,6 @@ describe("i18n dictionaries", () => {
       "visualContinuityNextAdopt",
       "visualContinuityNextAwaitingGate",
       "visualContinuityAdopt",
-      "deliverySelected",
-      "deliveryMediaPending",
-      "deliverySelectFailed",
-      "deliveryNoCandidate",
     ] as const;
     for (const key of adoptionKeys) {
       expect(DICTIONARIES.zh[key], `zh ${key}`).not.toContain("选用");

@@ -118,6 +118,8 @@ export const ProjectSchema = z.object({
   /** null 表示项目未指定导演风格，使用流程默认配置。 */
   directorStyleId: z.string().nullable().default(null),
   genre: z.string().default(""),
+  /** 项目旁白音色，指向本项目 `voice_profiles.id`；null 表示未指定。 */
+  narratorVoiceProfileId: z.string().nullable().default(null),
   /** 预计剧集数量，必须为正整数。 */
   episodeCount: z.number().int().positive().default(60),
   /** 单集目标时长，单位秒；该值是项目规划口径，不是生成任务超时。 */

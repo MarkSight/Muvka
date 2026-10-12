@@ -30,7 +30,11 @@ import type {
   ScenarioParameter,
   ScenarioReviewGate,
   ScenarioStageGraph,
+  SoundLicense,
+  SoundModelInfo,
   StoryboardBlocking,
+  VoiceProfileConsent,
+  VoiceProfileQa,
 } from "@markartland/shared";
 import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
 import { sql } from "drizzle-orm";
@@ -122,6 +126,8 @@ export const projects = sqliteTable(
     /** 导演风格行 id；null = 没选，提示词不加风格片段。 */
     directorStyleId: text("director_style_id"),
     genre: text("genre").notNull().default(""),
+    /** 项目旁白音色，指向本项目 `voice_profiles.id`；null = 未指定（旁白句合成失败，不回退到任意音色）。 */
+    narratorVoiceProfileId: text("narrator_voice_profile_id"),
     /** 计划分集数；只是默认值，实际剧集数看 `script_episodes`。 */
     episodeCount: integer("episode_count").notNull().default(60),
     /** 单集目标时长，单位秒。 */
@@ -1081,8 +1087,10 @@ export const assets = sqliteTable(
       .notNull()
       .$type<string[]>()
       .default([]),
-    /** 绑定音色 id；null = 未绑定。 */
-    voiceId: text("voice_id"),
+    /** 绑定的音色 profile（`voice_profiles.id`）；null = 未绑定。同一项目内一个音色只能属于一个角色。 */
+    voiceProfileId: text("voice_profile_id").references((): AnySQLiteColumn => voiceProfiles.id),
+    /** 音色锁定时刻，epoch ms；非空 = 锁定，自动匹配跳过该角色。 */
+    voiceLockedAt: integer("voice_locked_at"),
     /** 音色绑定任务状态机。 */
     voiceBindState: text("voice_bind_state").notNull().default("idle"),
     /** 角色音色/音频资产的媒体文件（data ref）；null = 尚未产出。 */
@@ -1094,6 +1102,11 @@ export const assets = sqliteTable(
       .default({}),
     /** 三视图时保留源设定图；null = 普通单体资产。 */
     sheetKind: text("sheet_kind"),
+    /**
+     * 用户确认过的角色设定板图（data ref）；与当前设定图（生成图，缺省为参考图）一致才算已确认，
+     * 重新生成使当前图变化后确认自动失效。只对角色类生效，其余类型恒为 null。
+     */
+    sheetConfirmedImagePath: text("sheet_confirmed_image_path"),
     /** 跨资产类型的标签数组（additive，默认空）。 */
     tags: text("tags", { mode: "json" }).notNull().$type<string[]>().default([]),
     /** true 时该资产出现在每集的「项目资产库」分组里，除非被显式关联
@@ -1105,7 +1118,14 @@ export const assets = sqliteTable(
     updatedAt: integer("updated_at").notNull(),
   },
   // 查询路径：按项目列资产；按类型过滤。
-  (t) => [index("assets_project_idx").on(t.projectId), index("assets_type_idx").on(t.type)],
+  (t) => [
+    index("assets_project_idx").on(t.projectId),
+    index("assets_type_idx").on(t.type),
+    // 库层兜底：一个音色在项目内只能绑给一个角色。
+    uniqueIndex("assets_voice_profile_unique")
+      .on(t.projectId, t.voiceProfileId)
+      .where(sql`${t.voiceProfileId} IS NOT NULL`),
+  ],
 );
 
 /** 基础资产的派生资产（三视图、表情网格、服装道具表等），永远挂在一个基础资产下。 */
@@ -1203,33 +1223,6 @@ export const imageFlows = sqliteTable(
   },
   // 查询路径：按项目列出图流。
   (t) => [index("flows_project_idx").on(t.projectId)],
-);
-
-/** 角色与音色/音频资产的绑定行；`matchedOn` 记录当时匹配到的角色特征，便于解释与重算。 */
-export const audioBindings = sqliteTable(
-  "audio_bindings",
-  {
-    id: text("id").primaryKey(),
-    projectId: text("project_id").notNull(),
-    /** 被配音的角色资产；无外键（角色删除后绑定行由清理流程处理）。 */
-    characterAssetId: text("character_asset_id").notNull(),
-    /** 绑定的音频资产 id；null = 还没产出音频。 */
-    audioAssetId: text("audio_asset_id"),
-    /** 使用的 TTS 模型；null = 未指定（跟随默认模型解析）。 */
-    ttsModel: text("tts_model"),
-    /** 音色 id；null = 未选定。 */
-    voiceId: text("voice_id"),
-    /** 匹配依据：角色特征键值对（如 gender/age），用于解释绑定来源。 */
-    matchedOn: text("matched_on", { mode: "json" })
-      .notNull()
-      .$type<Record<string, string>>()
-      .default({}),
-    /** 绑定流程状态机。 */
-    state: text("state").notNull().default("idle"),
-    createdAt: integer("created_at").notNull(),
-  },
-  // 查询路径：按项目列出角色配音绑定。
-  (t) => [index("audio_bind_project_idx").on(t.projectId)],
 );
 
 // ── 分镜、视频轨与候选 ──────────────────────────────────────────────────────────────
@@ -1530,7 +1523,7 @@ export const mediaCandidates = sqliteTable(
      * `scopeId`；可空纯文本（无外键），投影一致性由 scope 审计修，不用级联（否则会挡住项目清理）。
      */
     scopeId: text("scope_id"),
-    /** 目标类别：asset | derived_asset | storyboard | image_flow（多态，与 targetId 配对）。 */
+    /** 目标类别：asset | derived_asset | storyboard | image_flow | voice_profile | delivery_timeline | delivery_compilation（多态，与 targetId 配对）。 */
     targetKind: text("target_kind").notNull(),
     /** 目标行 id（多态，无外键）。 */
     targetId: text("target_id").notNull(),
@@ -1752,6 +1745,93 @@ export const deliveryTimelineItems = sqliteTable(
     uniqueIndex("delivery_timeline_items_track_unique").on(t.timelineId, t.videoTrackId),
     index("delivery_timeline_items_project_idx").on(t.projectId, t.timelineId),
     index("delivery_timeline_items_episode_idx").on(t.timelineId, t.episodeOrder, t.clipOrder),
+  ],
+);
+
+/** 全片合集：把各集已出厂的成片按集序拼成一部，成员是各集成片而不是镜头。 */
+export const deliveryCompilations = sqliteTable(
+  "delivery_compilations",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** 业务键（项目内唯一），用于幂等建合集。 */
+    compilationKey: text("compilation_key").notNull(),
+    /** 成员（时间线 id + 时间线源指纹 + 输出候选 id + 出厂门禁运行 id）有序列表的指纹；不一致时转 stale。 */
+    sourceFingerprint: text("source_fingerprint").notNull(),
+    /** 输出画幅，如 9:16。 */
+    aspectRatio: text("aspect_ratio").notNull(),
+    /** 交付语言。 */
+    locale: text("locale").notNull(),
+    /** 状态：preview | queued | running | succeeded | failed | cancelled | stale（同交付时间线）。 */
+    status: text("status").notNull().default("preview"),
+    /** 执行合集装配的任务行；null = 还没排。 */
+    taskId: text("task_id"),
+    /** 合集产出的候选 id（`targetKind = delivery_compilation`）；null = 未产出。 */
+    outputCandidateId: text("output_candidate_id"),
+    /** 失败错误码；null = 无错。 */
+    errorCode: text("error_code"),
+    /** 集间过渡参数（淡出 / 黑场 / 淡入，单位 ms）；空对象 = 硬切。 */
+    transition: text("transition", { mode: "json" })
+      .notNull()
+      .$type<Record<string, unknown>>()
+      .default({}),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    /** 开始装配时刻，epoch ms；null = 未开始。 */
+    startedAt: integer("started_at"),
+    /** 装配结束时刻，epoch ms；null = 未结束。 */
+    completedAt: integer("completed_at"),
+  },
+  // 查询路径：项目内按 key 幂等取合集；列表按状态。
+  (t) => [
+    uniqueIndex("delivery_compilations_key_unique").on(t.projectId, t.compilationKey),
+    index("delivery_compilations_project_status_idx").on(t.projectId, t.status, t.updatedAt),
+    check(
+      "delivery_compilations_status_check",
+      sql`${t.status} IN ('preview','queued','running','succeeded','failed','cancelled','stale')`,
+    ),
+  ],
+);
+
+/** 合集的有序成员：每集一条，冻结所用的时间线、输出候选与出厂门禁运行。 */
+export const deliveryCompilationMembers = sqliteTable(
+  "delivery_compilation_members",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    compilationId: text("compilation_id")
+      .notNull()
+      .references(() => deliveryCompilations.id, { onDelete: "cascade" }),
+    /** 合集内顺序，从 0 开始，按剧集序号升序。 */
+    ord: integer("ord").notNull(),
+    scriptEpisodeId: text("script_episode_id")
+      .notNull()
+      .references(() => scriptEpisodes.id, { onDelete: "restrict" }),
+    timelineId: text("timeline_id")
+      .notNull()
+      .references(() => deliveryTimelines.id, { onDelete: "restrict" }),
+    /** 该集成片的输出候选。 */
+    outputCandidateId: text("output_candidate_id")
+      .notNull()
+      .references(() => mediaCandidates.id, { onDelete: "restrict" }),
+    /** 该集出厂门禁的 pass 运行。 */
+    outputGateRunId: text("output_gate_run_id")
+      .notNull()
+      .references(() => deliveryGateRuns.id, { onDelete: "restrict" }),
+    createdAt: integer("created_at").notNull(),
+  },
+  // 查询路径：按合集取有序成员；同一集在合集内只出现一次。
+  (t) => [
+    uniqueIndex("delivery_compilation_members_order_unique").on(t.compilationId, t.ord),
+    uniqueIndex("delivery_compilation_members_episode_unique").on(
+      t.compilationId,
+      t.scriptEpisodeId,
+    ),
+    index("delivery_compilation_members_project_idx").on(t.projectId, t.compilationId),
   ],
 );
 
@@ -2896,4 +2976,190 @@ export const operationCommandReceipts = sqliteTable(
   },
   // 查询路径：项目内按 requestId 查已执行命令（幂等重放）。
   (t) => [uniqueIndex("operation_command_receipts_request_unique").on(t.projectId, t.requestId)],
+);
+
+// ── 音色库与音效素材库 ───────────────────────────────────────────────────────────────
+
+/**
+ * 项目音色库：一条 profile 是项目内可复用的一个音色（预设 / 文本设计 / 上传样本）。
+ *
+ * `ready` 由锚点音频（媒体版本）加逐字转写决定；声音字节只经媒体版本持有，这里不存路径。
+ * 授权声明与来源类型联动，规则同 shared `voiceProfileRuleViolation`。
+ */
+export const voiceProfiles = sqliteTable(
+  "voice_profiles",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    name: text("name").notNull(),
+    /** preset | designed | uploaded。 */
+    sourceKind: text("source_kind").notNull(),
+    /** draft（试听中）| ready（锚点已定）| retired（停用，保留供交付审计）。 */
+    state: text("state").notNull().default("draft"),
+    /** 锚点音频的媒体版本；`ready` 必须非空。 */
+    anchorMediaVersionId: text("anchor_media_version_id").references(() => mediaAssetVersions.id, {
+      onDelete: "restrict",
+    }),
+    /** 锚点逐字转写（克隆合成的 ref_text）。 */
+    anchorTranscript: text("anchor_transcript").notNull().default(""),
+    language: text("language").notNull().default(""),
+    gender: text("gender").notNull().default(""),
+    ageHint: text("age_hint").notNull().default(""),
+    styleHint: text("style_hint").notNull().default(""),
+    /** `designed` 才有：生成锚点用的音色描述文本。 */
+    designInstructions: text("design_instructions"),
+    /** 产出锚点的 TTS 模型。 */
+    sourceTtsModel: text("source_tts_model"),
+    /** `preset` 时为预设音色 id（如 vivian）。 */
+    sourceVoiceId: text("source_voice_id"),
+    /** 授权声明：合成为 synthetic，上传样本为 own_voice / authorized_speaker。 */
+    consent: text("consent", { mode: "json" }).notNull().$type<VoiceProfileConsent>(),
+    /** 锚点校验结果（时长 ms、响度 LUFS、真峰值 dBTP、首部静音 ms、采样率 Hz）。 */
+    qa: text("qa", { mode: "json" }).$type<VoiceProfileQa>(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    // 查询路径：项目内按状态列音色。
+    index("voice_profiles_project_state_idx").on(t.projectId, t.state),
+    // 同一项目里每个预设音色只建一条，「准备角色音色」可安全重放。
+    uniqueIndex("voice_profiles_project_preset_unique")
+      .on(t.projectId, t.sourceVoiceId)
+      .where(sql`${t.sourceKind} = 'preset'`),
+    check(
+      "voice_profiles_source_kind_check",
+      sql`${t.sourceKind} IN ('preset','designed','uploaded')`,
+    ),
+    check("voice_profiles_state_check", sql`${t.state} IN ('draft','ready','retired')`),
+    check(
+      "voice_profiles_ready_anchor_check",
+      sql`${t.state} <> 'ready' OR ${t.anchorMediaVersionId} IS NOT NULL`,
+    ),
+    check(
+      "voice_profiles_consent_check",
+      sql`(${t.sourceKind} = 'uploaded' AND json_extract(${t.consent}, '$.kind') IN ('own_voice','authorized_speaker')) OR (${t.sourceKind} <> 'uploaded' AND json_extract(${t.consent}, '$.kind') = 'synthetic')`,
+    ),
+    check(
+      "voice_profiles_designed_check",
+      sql`${t.sourceKind} <> 'designed' OR coalesce(${t.designInstructions}, '') <> ''`,
+    ),
+    check(
+      "voice_profiles_preset_check",
+      sql`${t.sourceKind} <> 'preset' OR coalesce(${t.sourceVoiceId}, '') <> ''`,
+    ),
+  ],
+);
+
+/**
+ * 项目音效素材库条目（环境床 / 单次音效 / 配乐）。按项目独立，不跨项目共享。
+ *
+ * 字节经 `media_version_id` 指向 audio 媒体版本；授权只收 own / cc0 / cc_by / commercial_license，
+ * `cc_by` 必须有署名。程序合成条目以 (项目, 配方, 配方版本) 幂等，配方升级是新条目。
+ */
+export const soundLibraryEntries = sqliteTable(
+  "sound_library_entries",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    mediaVersionId: text("media_version_id")
+      .notNull()
+      .references(() => mediaAssetVersions.id, { onDelete: "restrict" }),
+    /** ambient | sfx | music。 */
+    layer: text("layer").notNull(),
+    /** 分类 id，如 amb.room_tone。 */
+    category: text("category").notNull(),
+    tags: text("tags", { mode: "json" }).notNull().$type<string[]>().default([]),
+    /** 用户上传时的显示名；内置条目用 `titleKey`。 */
+    title: text("title").notNull().default(""),
+    titleKey: text("title_key"),
+    /** 时长，单位 ms。 */
+    durationMs: integer("duration_ms"),
+    loopable: integer("loopable", { mode: "boolean" }).notNull().default(false),
+    /** 循环区间 `[start, end)`，单位 ms。 */
+    loopStartMs: integer("loop_start_ms"),
+    loopEndMs: integer("loop_end_ms"),
+    /** 综合响度，单位 LUFS。 */
+    integratedLufs: real("integrated_lufs"),
+    /** 真峰值，单位 dBTP。 */
+    truePeakDb: real("true_peak_db"),
+    /** 采样率，单位 Hz。 */
+    sampleRateHz: integer("sample_rate_hz"),
+    channels: integer("channels"),
+    /** procedural | user_recorded | licensed_upload | local_model。 */
+    source: text("source").notNull(),
+    recipeId: text("recipe_id"),
+    recipeVersion: integer("recipe_version"),
+    /** `local_model` 才有：provider、模型文件、seed、prompt。 */
+    modelInfo: text("model_info", { mode: "json" }).$type<SoundModelInfo>(),
+    license: text("license", { mode: "json" }).notNull().$type<SoundLicense>(),
+    /** 入库技术校验：passed | failed。 */
+    qaState: text("qa_state").notNull().default("passed"),
+    qaReport: text("qa_report", { mode: "json" }).$type<Record<string, unknown>>(),
+    /** 人工听审：unreviewed | approved | rejected。 */
+    listeningReview: text("listening_review").notNull().default("unreviewed"),
+    /** active | retired；停用后不能被新混音选中。 */
+    state: text("state").notNull().default("active"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    // 查询路径：项目内按层与类别挑选可用素材。
+    index("sound_library_entries_pick_idx").on(t.projectId, t.layer, t.category, t.state),
+    // 同一配方同一版本在项目内只登记一条（内置素材安装幂等）。
+    uniqueIndex("sound_library_entries_recipe_unique")
+      .on(t.projectId, t.recipeId, t.recipeVersion)
+      .where(sql`${t.recipeId} IS NOT NULL`),
+    check("sound_library_entries_layer_check", sql`${t.layer} IN ('ambient','sfx','music')`),
+    check(
+      "sound_library_entries_source_check",
+      sql`${t.source} IN ('procedural','user_recorded','licensed_upload','local_model')`,
+    ),
+    check("sound_library_entries_qa_check", sql`${t.qaState} IN ('passed','failed')`),
+    check(
+      "sound_library_entries_review_check",
+      sql`${t.listeningReview} IN ('unreviewed','approved','rejected')`,
+    ),
+    check("sound_library_entries_state_check", sql`${t.state} IN ('active','retired')`),
+    check(
+      "sound_library_entries_license_check",
+      sql`json_extract(${t.license}, '$.kind') IN ('own','cc0','cc_by','commercial_license') AND (json_extract(${t.license}, '$.kind') <> 'cc_by' OR coalesce(json_extract(${t.license}, '$.attribution'), '') <> '')`,
+    ),
+  ],
+);
+
+/**
+ * 项目级素材选择：场景「换一张床」、单集「换一首 / 不要配乐」。
+ *
+ * 一个目标（种类 + 键 + 类别）一行；`entry_id` 与 `disabled` 互斥：选条目或显式关闭。
+ */
+export const projectSoundChoices = sqliteTable(
+  "project_sound_choices",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    /** scene_bed（键为场景键）| episode_music（键为剧集 id）。 */
+    targetKind: text("target_kind").notNull(),
+    targetKey: text("target_key").notNull(),
+    /** 场景床的素材类别；配乐为空串。 */
+    category: text("category").notNull().default(""),
+    entryId: text("entry_id").references(() => soundLibraryEntries.id, { onDelete: "restrict" }),
+    disabled: integer("disabled", { mode: "boolean" }).notNull().default(false),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    // 查询路径：项目内按目标取选择；同一目标只有一行。
+    uniqueIndex("project_sound_choices_target_unique").on(
+      t.projectId,
+      t.targetKind,
+      t.targetKey,
+      t.category,
+    ),
+    check(
+      "project_sound_choices_kind_check",
+      sql`${t.targetKind} IN ('scene_bed','episode_music')`,
+    ),
+    check(
+      "project_sound_choices_choice_check",
+      sql`(${t.entryId} IS NULL AND ${t.disabled} = 1) OR (${t.entryId} IS NOT NULL AND ${t.disabled} = 0)`,
+    ),
+  ],
 );

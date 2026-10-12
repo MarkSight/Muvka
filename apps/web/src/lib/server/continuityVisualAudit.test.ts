@@ -132,6 +132,7 @@ function seedAsset(
       type: input.type,
       name: input.name,
       generatedImagePath: input.imagePath,
+      sheetConfirmedImagePath: input.imagePath,
       createdAt: 1,
       updatedAt: 1,
     })

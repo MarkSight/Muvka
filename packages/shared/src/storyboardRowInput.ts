@@ -7,7 +7,11 @@
  */
 import { z } from "zod";
 import { CameraMovement, ShotSize } from "./enums.js";
-import { ShotContinuityStateSchema, StoryboardBlockingSchema } from "./storyboard.js";
+import {
+  ShotContinuityStateSchema,
+  SoundEffectSchema,
+  StoryboardBlockingSchema,
+} from "./storyboard.js";
 
 /** 资产 ID 必须去空白且长度受限；是否存在由数据库写入路径校验。 */
 const StoryboardRowAssetIdSchema = z.string().trim().min(1).max(200);
@@ -89,14 +93,26 @@ const StoryboardRowInputSchemaBase = z
     videoDescription: z.string().default(""),
     /** 镜头上的对白或字幕；空字符串表示没有文案。 */
     subtitle: z.string().default(""),
-    shotSize: ShotSize.optional(),
-    cameraMovement: CameraMovement.optional(),
+    /** 景别；必填，缺失会让下游回落默认 medium，抹掉导演规划的镜头意图。 */
+    shotSize: ShotSize,
+    /** 运镜；必填，原因同 `shotSize`。 */
+    cameraMovement: CameraMovement,
+    /**
+     * 本镜头光照事实（时段、光源方向、室内外），依据所引场景资产与 `continuityState.timeOfDay / weather`。
+     * 必填：此前该字段不在入口 schema 内，被 zod 静默丢弃，成片 183 镜全部没有光照信息。
+     * 其它文本列仍禁止光影词，光照只写在这里。
+     */
+    lighting: z.string().trim().min(1),
+    /** 机位：摄影机相对主体的位置与高度（如「与角色同高，桌子正前方偏左」）；必填。 */
+    cameraPosition: z.string().trim().min(1),
+    /** 轴线 / 视线方向说明（180 度线哪一侧、各角色画面朝向）；两个及以上角色同框时必填。 */
+    axisNote: z.string().trim().default(""),
     /** 场景或地点名称。 */
     scene: z.string().default(""),
     /** 镜头中连续发生的可见角色动作。 */
     characterAction: z.string().default(""),
     /** 环境与动作产生的画内音效，不包含配乐。 */
-    soundEffects: z.array(z.string()).default([]),
+    soundEffects: z.array(SoundEffectSchema).default([]),
     emotion: z.string().default(""),
     /** 可选的结构化台词；省略时由 `subtitle` 推导，提供后可绑定说话人与角色资产。 */
     dialogue: z
@@ -189,6 +205,15 @@ const StoryboardRowInputSchemaBase = z
       seenProps.add(propAssetId);
     });
 
+    if (row.characterBindings.length >= 2 && row.axisNote.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["axisNote"],
+        message:
+          "axisNote is required when two or more characterBindings share the shot: state which side of the 180-degree line each character is on and where they face",
+      });
+    }
+
     const projectedIds = projectStoryboardRowAssociatedAssetIds(row);
     if (
       row.associatedAssetsIds !== undefined &&
@@ -248,8 +273,11 @@ export function storyboardRowInputToWriteRow(row: StoryboardRowInput): Record<st
     ...(row.blocking !== undefined ? { blocking: row.blocking } : {}),
     videoDesc: {
       ...(row.videoDescription ? { visual: row.videoDescription } : {}),
-      ...(row.shotSize ? { shotSize: row.shotSize } : {}),
-      ...(row.cameraMovement ? { cameraMovement: row.cameraMovement } : {}),
+      shotSize: row.shotSize,
+      cameraMovement: row.cameraMovement,
+      lighting: row.lighting,
+      cameraPosition: row.cameraPosition,
+      ...(row.axisNote ? { axisNote: row.axisNote } : {}),
       ...(row.dialogue && row.dialogue.length > 0 ? { dialogue: row.dialogue } : {}),
       ...(row.continuityState !== undefined ? { continuityState: row.continuityState } : {}),
       soundEffects: row.soundEffects,

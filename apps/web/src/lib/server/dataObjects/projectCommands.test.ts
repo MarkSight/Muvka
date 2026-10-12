@@ -90,6 +90,16 @@ describe("project commands", () => {
     expect(updateProject(db, context, "u2", "p1", { name: "Stolen" }).ok).toBe(false);
   });
 
+  it("旁白音色只能经专用命令设定，通用项目补丁里的该字段被忽略", () => {
+    const db = makeDb();
+    createProject(db, context, { id: "p1", userId: "u1", name: "P", projectType: "comic_drama" });
+    const read = () => db.select().from(projects).where(eq(projects.id, "p1")).get()!;
+    expect(read().narratorVoiceProfileId).toBeNull();
+    updateProject(db, context, "u1", "p1", { narratorVoiceProfileId: "vp_x", name: "Renamed" });
+    expect(read().narratorVoiceProfileId).toBeNull();
+    expect(read().name).toBe("Renamed");
+  });
+
   it("delegates trash, restore and purge while preserving ownership", () => {
     const db = makeDb();
     const center = new TaskCenter(db, { pollMs: 100000 });

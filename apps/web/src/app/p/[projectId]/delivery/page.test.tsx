@@ -16,8 +16,7 @@ const queryState = vi.hoisted(() => ({
 
 const apiMock = vi.hoisted(() => vi.fn());
 const mutationState = vi.hoisted(() => ({
-  // 本页每个组件各调一次 useMutation；渲染顺序是确定的（父组件 hook 先于子组件），
-  // 所以索引 0 永远是 DeliveryPage 自己的 candidateSelection 变更。
+  // 本页只有时间线面板的「编辑工程导出」一个 useMutation（候选采用已迁到制作页）。
   calls: [] as { mutationFn: (input: unknown) => Promise<unknown> }[],
   get options() {
     return this.calls[0] ?? null;
@@ -25,11 +24,6 @@ const mutationState = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/api", () => ({ api: apiMock }));
-
-const confirmMock = vi.hoisted(() => vi.fn());
-vi.mock("@/components/ConfirmDialog", () => ({
-  useConfirm: () => ({ confirm: confirmMock, dialog: null }),
-}));
 
 vi.mock("@/components/StageLoadingShell", () => ({
   LoadingPanel: ({ label }: { label: string }) =>
@@ -44,10 +38,14 @@ vi.mock("@/lib/i18n/provider", async () => {
 });
 
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: (options: { queryFn: () => Promise<unknown> }) => {
+  // 只有页面自己的整页查询读 `queryState`；装配格 / 合集面板的查询在本文件里保持加载态
+  // （它们的行为由 `components/delivery/Assembly.dom.test.tsx` 覆盖）。
+  useQuery: (options: { queryKey: readonly unknown[]; queryFn: () => Promise<unknown> }) => {
+    if (options.queryKey[0] !== "delivery-tracks") return { isLoading: true, data: undefined };
     queryState.queryFn = options.queryFn;
     return queryState.current;
   },
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
   useMutation: (options: { mutationFn: (input: unknown) => Promise<unknown> }) => {
     mutationState.calls.push(options);
     return { isPending: false, mutate: vi.fn(), variables: undefined };
@@ -223,61 +221,6 @@ describe("delivery page", () => {
     ).toContain("Cannot access the delivery wall");
   });
 
-  it("groups selected candidates by episode and places wide and vertical cells side by side", () => {
-    const html = renderPage({ isLoading: false, data: deliveryData, error: null });
-
-    expect(html).toContain('data-testid="delivery-grid"');
-    expect(html).toContain('data-testid="delivery-episode-episode-1"');
-    expect(html).toContain("Landscape 16:9");
-    expect(html).toContain("Portrait 9:16");
-    expect(html).toContain("media?path=%2Fclips%2Fone-wide.mp4");
-    expect(html).toContain("media?path=%2Fclips%2Fone-vertical.mp4");
-    expect(html).toContain("Complete");
-    expect(html).toContain("Missing portrait");
-    expect(html).toContain("Blocked");
-  });
-
-  it("F-122: 9:16 项目轨道已采用时竖屏为已交付、横屏为可选", () => {
-    // 真实形态：轨道 aspectRatio 为 null（沿用项目画幅），简介没写 aspects
-    const nativeData = {
-      projectAspectRatio: "9:16",
-      tracks: [
-        {
-          id: "track-native-1",
-          scriptEpisodeId: "episode-n",
-          order: 0,
-          aspectRatio: null,
-          durationSec: 5,
-          state: "succeeded",
-          failureReason: null,
-          selectedCandidateId: "candidate-native-1",
-        },
-      ],
-      candidates: [
-        {
-          id: "candidate-native-1",
-          trackId: "track-native-1",
-          filePath: "/clips/native.mp4",
-          state: "succeeded",
-        },
-      ],
-      episodes: [{ id: "episode-n", episode: 1, name: "EPN", structured: {} }],
-    };
-    const html = renderPage({ isLoading: false, data: nativeData, error: null });
-
-    expect(html).toContain('data-delivery-status="complete"');
-    expect(html).toContain("media?path=%2Fclips%2Fnative.mp4");
-    expect(html).not.toContain("Missing portrait");
-    expect(html).not.toContain("Missing landscape");
-    expect(html).toMatch(
-      /data-testid="delivery-cell-9:16"[^>]*data-delivery-cell-status="selected"/,
-    );
-    expect(html).toMatch(
-      /data-testid="delivery-cell-16:9"[^>]*data-delivery-cell-status="missing"/,
-    );
-    expect(html).toContain("Optional");
-  });
-
   it("F-122: 加载交付数据时读取项目画幅，读取失败时按未知处理", async () => {
     apiMock.mockImplementation((path: string) => {
       if (path === "/api/projects/project-1") {
@@ -300,20 +243,6 @@ describe("delivery page", () => {
     });
     const failed = (await queryState.queryFn?.()) as { projectAspectRatio?: string | null };
     expect(failed.projectAspectRatio ?? null).toBeNull();
-  });
-
-  it("renders the five required filters and exposes the delivery status choices", () => {
-    const html = renderPage({ isLoading: false, data: deliveryData, error: null });
-
-    expect(html).toContain('aria-label="Narrative style"');
-    expect(html).toContain('aria-label="Style pack"');
-    expect(html).toContain('aria-label="Characters"');
-    expect(html).toContain('aria-label="Duration tier"');
-    expect(html).toContain('aria-label="Completion status"');
-    expect(html).toContain("hero-reveal");
-    expect(html).toContain("neon-city");
-    expect(html).toContain("15s");
-    expect(html).toContain("blocked");
   });
 
   it("loads full track data and episode metadata through existing read APIs", async () => {
@@ -341,102 +270,39 @@ describe("delivery page", () => {
     expect(apiMock).toHaveBeenCalledWith("/api/projects/project-1/episodes/episode-3");
   });
 
-  it("offers adoption and abandonment through the existing selected-candidate relation", async () => {
-    apiMock.mockClear();
-    apiMock.mockResolvedValue({ track: deliveryData.tracks[0] });
-    const html = renderPage({
-      isLoading: false,
-      data: {
-        ...deliveryData,
-        tracks: [
-          ...deliveryData.tracks,
-          {
-            id: "track-vertical-2",
-            scriptEpisodeId: "episode-2",
-            order: 1,
-            aspectRatio: "9:16",
-            durationSec: 30,
-            state: "succeeded",
-            failureReason: null,
-            selectedCandidateId: null,
-          },
-        ],
-        candidates: [
-          ...deliveryData.candidates,
-          {
-            id: "candidate-vertical-2",
-            trackId: "track-vertical-2",
-            filePath: "/clips/two-vertical.mp4",
-            state: "succeeded",
-          },
-        ],
-      },
-      error: null,
-    });
+  it("交付页：每集卡片按画幅并排放装配格，格子由装配预检驱动（本文件内保持加载态）", () => {
+    const html = renderPage({ isLoading: false, data: deliveryData, error: null });
 
-    expect(html).toContain('data-testid="delivery-candidate-candidate-wide-1-alt"');
-    expect(html).toContain('data-testid="delivery-candidate-candidate-vertical-2"');
-    expect(html).toContain("Adopt");
-    expect(html).toContain("Discard");
-    expect(mutationState.options).not.toBeNull();
-
-    // 采用走候选选择路由；PATCH tracks 对人工换选中候选会回 400 invalid_transition（F-127）
-    await mutationState.options?.mutationFn({
-      trackId: "track-wide-1",
-      candidateId: "candidate-wide-1-alt",
-    });
-    expect(apiMock).toHaveBeenCalledWith(
-      "/api/projects/project-1/tracks/track-wide-1/candidates/candidate-wide-1-alt/select",
-      expect.objectContaining({ method: "POST", json: {} }),
-    );
-    expect(apiMock).not.toHaveBeenCalledWith(
-      "/api/projects/project-1/tracks/track-wide-1",
-      expect.objectContaining({ json: { selectedCandidateId: "candidate-wide-1-alt" } }),
-    );
-
-    await mutationState.options?.mutationFn({ trackId: "track-wide-1", candidateId: null });
-    expect(apiMock).toHaveBeenCalledWith(
-      "/api/projects/project-1/tracks/track-wide-1",
-      expect.objectContaining({
-        method: "PATCH",
-        json: { selectedCandidateId: null },
-      }),
-    );
+    expect(html).toContain('data-testid="delivery-grid"');
+    expect(html).toContain('data-testid="delivery-episode-episode-1"');
+    expect(html).toContain('data-testid="delivery-aspect-pair"');
+    expect(html).toContain("Landscape 16:9");
+    expect(html).toContain("Portrait 9:16");
+    // 顶部条与合集面板常驻
+    expect(html).toContain("Assemble all");
+    expect(html).toContain("Draft assembly");
+    expect(html).toContain("Full compilation");
+    // 旧的按轨采用 / 候选版本 / 四态徽标 / 状态筛选已退役
+    expect(html).not.toContain("Candidate versions");
+    expect(html).not.toContain('data-testid="delivery-status"');
+    expect(html).not.toContain("Completion status");
   });
 
-  it("F-127: 采用遇到视觉门 409 时先确认，确认后带 confirmed 重提；取消则不再请求", async () => {
-    const path = "/api/projects/project-1/tracks/track-wide-1/candidates/cand-x/select";
-    renderPage({ isLoading: false, data: deliveryData, error: null });
-    const mutate = mutationState.options?.mutationFn;
+  it("筛选栏只剩四个维度，选项来自当前全部分组", () => {
+    const html = renderPage({ isLoading: false, data: deliveryData, error: null });
 
-    apiMock.mockReset();
-    apiMock.mockRejectedValueOnce(new Error("visual_gate_confirmation_required"));
-    apiMock.mockResolvedValueOnce({});
-    confirmMock.mockResolvedValueOnce(true);
-    await mutate?.({ trackId: "track-wide-1", candidateId: "cand-x" });
-    expect(confirmMock).toHaveBeenCalledTimes(1);
-    expect(apiMock).toHaveBeenCalledTimes(2);
-    expect(apiMock).toHaveBeenLastCalledWith(
-      path,
-      expect.objectContaining({
-        method: "POST",
-        json: expect.objectContaining({ confirmed: true }),
-      }),
-    );
-
-    apiMock.mockReset();
-    confirmMock.mockClear();
-    apiMock.mockRejectedValueOnce(new Error("visual_gate_confirmation_required"));
-    confirmMock.mockResolvedValueOnce(false);
-    await mutate?.({ trackId: "track-wide-1", candidateId: "cand-x" });
-    expect(apiMock).toHaveBeenCalledTimes(1);
+    expect(html).toContain('aria-label="Narrative style"');
+    expect(html).toContain('aria-label="Style pack"');
+    expect(html).toContain('aria-label="Characters"');
+    expect(html).toContain('aria-label="Duration tier"');
+    expect(html).toContain("hero-reveal");
+    expect(html).toContain("neon-city");
+    expect(html).toContain("15s");
   });
 
-  it("D-017: existing adoption/abandonment mutation (index 0) is untouched by adding the export mutation (B1)", () => {
+  it("编辑工程导出是本页唯一的 useMutation（候选采用已迁到制作页）", () => {
     renderPage({ isLoading: false, data: deliveryDataWithSucceededTimeline, error: null });
-    // candidateSelection 必须仍是本页第一个 useMutation 调用。
-    expect(mutationState.calls).toHaveLength(2);
-    expect(mutationState.options).toBe(mutationState.calls[0]);
+    expect(mutationState.calls).toHaveLength(1);
   });
 
   it("D-017: offers an export action only on a succeeded timeline, not on a running one", () => {
@@ -459,7 +325,7 @@ describe("delivery page", () => {
 
   it("导出成功/失败: the export mutationFn distinguishes a normal export from a missing-media rejection", async () => {
     renderPage({ isLoading: false, data: deliveryDataWithSucceededTimeline, error: null });
-    const exportMutationFn = mutationState.calls[1]?.mutationFn as (
+    const exportMutationFn = mutationState.calls[0]?.mutationFn as (
       timelineId: string,
     ) => Promise<{ timelineId: string; ok: boolean; body: Record<string, unknown> }>;
     expect(exportMutationFn).toBeTruthy();
@@ -573,89 +439,6 @@ describe("delivery page: R6 选片口径与证据折叠", () => {
     state,
   });
 
-  it("单个成功候选未采用时按批量 ZIP 口径视为已交付", () => {
-    const html = renderPage({
-      isLoading: false,
-      data: {
-        projectAspectRatio: "9:16",
-        tracks: [trackOf(null)],
-        candidates: [candidate("only-one"), candidate("broken", "failed")],
-        episodes: baseEpisode,
-      },
-      error: null,
-    });
-
-    expect(html).toContain('data-delivery-status="complete"');
-    expect(html).toContain("media?path=%2Fclips%2Fonly-one.mp4");
-    expect(html).toContain("Delivered · only successful candidate");
-    expect(html).not.toContain("Missing portrait");
-    expect(html).not.toContain('data-testid="delivery-needs-adoption"');
-  });
-
-  it("预览走项目媒体路由：真实形态的项目相对路径不能原样当作站点 URL", () => {
-    const html = renderPage({
-      isLoading: false,
-      data: {
-        projectAspectRatio: "9:16",
-        tracks: [trackOf(null)],
-        candidates: [{ ...candidate("real"), filePath: "storage/videos/obj_real.mp4" }],
-        episodes: baseEpisode,
-      },
-      error: null,
-    });
-
-    expect(html).toContain("/api/projects/project-1/media?path=storage%2Fvideos%2Fobj_real.mp4");
-    expect(html).not.toContain('src="storage/videos/obj_real.mp4"');
-  });
-
-  it("多个成功候选都未采用时不猜，提示去制作页采用", () => {
-    const html = renderPage({
-      isLoading: false,
-      data: {
-        projectAspectRatio: "9:16",
-        tracks: [trackOf(null)],
-        candidates: [candidate("one"), candidate("two")],
-        episodes: baseEpisode,
-      },
-      error: null,
-    });
-
-    expect(html).toContain('data-delivery-status="missing"');
-    expect(html).toContain('data-testid="delivery-needs-adoption"');
-    expect(html).toContain("Adopt one in Production");
-    expect(html).toContain("/p/project-1/production");
-    expect(html).not.toContain("/clips/one.mp4");
-  });
-
-  it("F-128: 候选标签是「候选 N · 时间 · 状态」，id 只进 data-*，序号按创建时间", () => {
-    const html = renderPage({
-      isLoading: false,
-      data: {
-        projectAspectRatio: "9:16",
-        tracks: [trackOf("cnd_late")],
-        candidates: [
-          { ...candidate("cnd_late"), createdAt: 1_700_000_200_000 },
-          { ...candidate("cnd_early"), createdAt: 1_700_000_100_000 },
-          { ...candidate("cnd_bad", "failed"), createdAt: 1_700_000_300_000 },
-        ],
-        episodes: baseEpisode,
-      },
-      error: null,
-    });
-
-    const row = (id: string) =>
-      html.match(new RegExp(`data-testid="delivery-candidate-${id}"[^>]*>(.*?)</div>`))?.[1] ?? "";
-    expect(row("cnd_early")).toContain("Candidate 1");
-    expect(row("cnd_late")).toContain("Candidate 2");
-    expect(row("cnd_bad")).toContain("Candidate 3");
-    expect(row("cnd_bad")).toContain("Failed");
-    expect(row("cnd_early")).toContain("Succeeded");
-    // 文本节点与 title 里都不得出现内部 id
-    expect(html).not.toMatch(/>[^<]*cnd_/);
-    expect(html).not.toContain('title="cnd_');
-    expect(html).toContain('data-candidate-id="cnd_early"');
-  });
-
   describe("F-129: 每集按轨汇总交付进度", () => {
     const multiTrack = (index: number, selectedCandidateId: string | null = null) => ({
       id: `track-m${index}`,
@@ -675,7 +458,7 @@ describe("delivery page: R6 选片口径与证据折叠", () => {
       ...extra,
     });
 
-    it("3 轨 2 已交付显示 2 / 3 且非 Complete，列出缺失轨并链接制作页", () => {
+    it("3 轨 2 已交付显示 2 / 3，列出缺失轨并链接制作页", () => {
       const html = renderPage({
         isLoading: false,
         data: {
@@ -689,8 +472,6 @@ describe("delivery page: R6 选片口径与证据折叠", () => {
       });
 
       expect(html).toContain("2 / 3 tracks delivered");
-      expect(html).toContain('data-delivery-status="missing"');
-      expect(html).not.toContain('data-delivery-status="complete"');
       expect(html).toContain('data-testid="delivery-undelivered"');
       expect(html).toContain("Track 2");
       expect(html).not.toMatch(/>Track [13]</);
@@ -699,7 +480,7 @@ describe("delivery page: R6 选片口径与证据折叠", () => {
       );
     });
 
-    it("全部轨已交付才 Complete，且不列未交付", () => {
+    it("全部轨已交付时不列未交付", () => {
       const html = renderPage({
         isLoading: false,
         data: {
@@ -712,7 +493,6 @@ describe("delivery page: R6 选片口径与证据折叠", () => {
       });
 
       expect(html).toContain("2 / 2 tracks delivered");
-      expect(html).toContain('data-delivery-status="complete"');
       expect(html).not.toContain('data-testid="delivery-undelivered"');
     });
   });
@@ -881,40 +661,6 @@ describe("delivery page: F-130 门禁证据分页与白话", () => {
   });
 });
 
-describe("delivery page: F-129 部分交付的组头状态", () => {
-  it("部分交付显示「Partially delivered」而不是「Missing aspect」，筛选值仍是 missing", () => {
-    const html = renderPage({
-      isLoading: false,
-      data: {
-        projectAspectRatio: "9:16",
-        tracks: [0, 1].map((order) => ({
-          id: `track-p${order}`,
-          scriptEpisodeId: "episode-p",
-          order,
-          aspectRatio: null,
-          durationSec: 5,
-          state: "succeeded",
-          failureReason: null,
-          selectedCandidateId: order === 0 ? "cand-p0" : null,
-        })),
-        candidates: [
-          {
-            id: "cand-p0",
-            trackId: "track-p0",
-            filePath: "storage/videos/obj_p0.mp4",
-            state: "succeeded",
-          },
-        ],
-        episodes: [{ id: "episode-p", episode: 1, name: "EPP", structured: {} }],
-      },
-      error: null,
-    });
-    expect(html).toContain('data-delivery-status="missing"');
-    expect(html).toMatch(/data-testid="delivery-status"[^>]*>Partially delivered</);
-    expect(html).not.toContain("Missing aspect</span>");
-  });
-});
-
 describe("delivery page: F-132 / F-135 / F-136 / F-137 第 8 轮", () => {
   afterEach(() => {
     cleanup();
@@ -983,14 +729,6 @@ describe("delivery page: F-132 / F-135 / F-136 / F-137 第 8 轮", () => {
       expect(hint, locale).not.toContain("→");
       expect(hint, locale).not.toMatch(/stale|queued|running/i);
     }
-  });
-
-  it("F-136: 部分交付的集卡片标明展示的是第几条轨", () => {
-    const html = renderPage({ isLoading: false, data: disorderedData(), error: null });
-    const ep5 = html.slice(html.indexOf('data-testid="delivery-episode-sep_5"'));
-    const ep5Card = ep5.slice(0, ep5.indexOf('data-testid="delivery-episode-sep_10"'));
-    expect(ep5Card).toContain("Showing track 1 of 3");
-    expect(ep5Card).toContain('data-testid="delivery-cell-track"');
   });
 
   it("F-137: 门禁标题含集与轨，候选序号可得时附候选，找不到视频候选映射的是关键帧 / 图片检查", () => {

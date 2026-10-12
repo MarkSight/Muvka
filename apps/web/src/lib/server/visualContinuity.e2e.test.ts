@@ -81,6 +81,25 @@ const fakeProvider = {
   },
 };
 
+/**
+ * 入库时按镜头音轨策略去模型音轨（D-307）会调 ffmpeg；这里的视频字节是假的，所以只替身「去音轨」这一种调用
+ *（把输入原样复制成输出），其余 ffmpeg 调用仍走真实实现。
+ */
+vi.mock("./ffmpeg", async () => {
+  const actual = await vi.importActual<typeof import("./ffmpeg")>("./ffmpeg");
+  const { copyFileSync } = await import("node:fs");
+  return {
+    ...actual,
+    runFfmpeg: vi.fn(async (args: string[], options: Parameters<typeof actual.runFfmpeg>[1]) => {
+      if (args.includes("-an")) {
+        copyFileSync(args[args.indexOf("-i") + 1] as string, args[args.length - 1] as string);
+        return undefined;
+      }
+      return actual.runFfmpeg(args, options);
+    }),
+  };
+});
+
 vi.mock("./outboundPolicy", () => ({
   providerPolicyFetch: (url: string, init?: RequestInit) => fakeProvider.fetch(String(url), init),
   fetchWithOutboundPolicy: (url: string, init?: RequestInit) =>
@@ -968,16 +987,16 @@ describe("D-018 两集小说一致性闭环：上游事实链", () => {
         "identity",
         "prop",
       ]);
-      // 前 2 位（场景 + 主角色）是必需图参考；其余挂接只作文字提及，不带哈希。
+      // D-313：两个同框角色是必需图参考；场景与道具只作文字提及，不带哈希。
       expect(
         resolution.value.manifest.materials.map((material) => [
           material.required,
           typeof material.contentHash === "string",
         ]),
       ).toEqual([
-        [true, true],
-        [true, true],
         [false, false],
+        [true, true],
+        [true, true],
         [false, false],
       ]);
     }
@@ -1097,10 +1116,10 @@ describe("D-018 两集小说一致性闭环：三种 provider 画像的实发载
     expect(params.mode).toBe("reference");
     expect(params.firstFrame).toBeUndefined();
     expect(params.lastFrame).toBeUndefined();
-    // 分镜必需视觉参考限 2 个：场景 + 主角色发图，其余挂接只作文字提及。
+    // 分镜必需视觉参考限 2 个；D-313：同框两个角色发两张角色板，场景与道具只作文字提及。
     expect(bodySlots(params)).toEqual([
-      { url: VISUAL_CONTINUITY_FIXTURE.images.stationDay, role: "scene" },
       { url: VISUAL_CONTINUITY_FIXTURE.images.linRaincoat, role: "identity" },
+      { url: VISUAL_CONTINUITY_FIXTURE.images.qiao, role: "identity" },
     ]);
 
     const continuity = trackMaterials(db, REFERENCE_TRACK_ID);
@@ -1118,7 +1137,7 @@ describe("D-018 两集小说一致性闭环：三种 provider 画像的实发载
         reference.providerRole,
       ]),
     ).toEqual([
-      ["scene", "reference_image"],
+      ["identity", "reference_image"],
       ["identity", "reference_image"],
     ]);
     expect(
@@ -1312,9 +1331,10 @@ describe("D-018 两集小说一致性闭环：生成后视觉证据", () => {
     );
 
     expect(state.imageBodies).toHaveLength(1);
+    // D-313：同框两个角色，参考图是两张角色板；场景改由文字描述。
     expect(state.imageBodies[0]?.images).toEqual([
-      VISUAL_CONTINUITY_FIXTURE.images.stationDay,
       VISUAL_CONTINUITY_FIXTURE.images.linRaincoat,
+      VISUAL_CONTINUITY_FIXTURE.images.qiao,
     ]);
     const candidate = db.select().from(mediaCandidates).all().at(-1)!;
     expect(candidate).toMatchObject({ selected: true, targetId: "shot_ep1_02" });
@@ -1469,18 +1489,18 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
     expect(settled.generationSnapshotRef).toBe(frozenBefore);
     expect(settled.inputFingerprint).toBe(first.inputFingerprint);
 
-    // 上游的场景素材变了。
-    const changedScene = "https://assets.test/station-day-v2.png";
+    // 上游的第二个角色素材变了（D-313：场景是文字提及，不再是图参考）；用户重新确认了新设定板。
+    const changedScene = "https://assets.test/qiao-v2.png";
     db.update(assets)
-      .set({ generatedImagePath: changedScene })
-      .where(and(eq(assets.projectId, PROJECT_ID), eq(assets.id, "scene_station_day")))
+      .set({ generatedImagePath: changedScene, sheetConfirmedImagePath: changedScene })
+      .where(and(eq(assets.projectId, PROJECT_ID), eq(assets.id, "char_qiao")))
       .run();
     db.insert(mediaAssetVersions)
       .values({
-        id: "mav_station_day_v2",
+        id: "mav_qiao_v2",
         ownerUserId: "usr_visual",
         dataRef: changedScene,
-        sha256: "sha256-station-v2",
+        sha256: "sha256-qiao-v2",
         byteLength: 128,
         mediaKind: "image",
         mediaType: "image/png",
@@ -1515,7 +1535,7 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
       references: Array<{ contentHash: string }>;
     };
     expect(secondSnapshot.references.map((reference) => reference.contentHash)).toContain(
-      "sha256-station-v2",
+      "sha256-qiao-v2",
     );
     // 恢复回来的 attempt 不会被更新的那次改写。
     expect(
@@ -1576,17 +1596,18 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
     });
     expect(storyboardBefore.status).toBe("fresh");
 
-    const changedScene = "https://assets.test/station-day-swapped.png";
+    // D-313：同框两个角色，第二个角色板是图参考；场景换图只改文字提及，不让快照过期。
+    const changedScene = "https://assets.test/qiao-swapped.png";
     db.update(assets)
-      .set({ generatedImagePath: changedScene })
-      .where(and(eq(assets.projectId, PROJECT_ID), eq(assets.id, "scene_station_day")))
+      .set({ generatedImagePath: changedScene, sheetConfirmedImagePath: changedScene })
+      .where(and(eq(assets.projectId, PROJECT_ID), eq(assets.id, "char_qiao")))
       .run();
     db.insert(mediaAssetVersions)
       .values({
-        id: "mav_station_day_swapped",
+        id: "mav_qiao_swapped",
         ownerUserId: "usr_visual",
         dataRef: changedScene,
-        sha256: "sha256-station-swapped",
+        sha256: "sha256-qiao-swapped",
         byteLength: 128,
         mediaKind: "image",
         mediaType: "image/png",
@@ -1612,17 +1633,17 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
     });
     const frozenSceneMaterialId = continuityMaterialId({
       sourceKind: "asset",
-      sourceId: "scene_station_day",
+      sourceId: "char_qiao",
       revision: 1,
-      contentHash: "sha256-3",
-      semanticRole: "scene",
+      contentHash: "sha256-2",
+      semanticRole: "identity",
     });
     const currentSceneMaterialId = continuityMaterialId({
       sourceKind: "asset",
-      sourceId: "scene_station_day",
+      sourceId: "char_qiao",
       revision: 1,
-      contentHash: "sha256-station-swapped",
-      semanticRole: "scene",
+      contentHash: "sha256-qiao-swapped",
+      semanticRole: "identity",
     });
     for (const comparison of [storyboardAfter, trackAfter]) {
       expect(comparison.status).toBe("stale");
@@ -1633,7 +1654,7 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
       expect(comparison.regenerationFrontier).toEqual([
         {
           kind: "asset",
-          id: "scene_station_day",
+          id: "char_qiao",
           reason: "material_source",
           materialIds: [currentSceneMaterialId],
           reasons: ["material_changed"],
@@ -1642,12 +1663,12 @@ describe("D-018 两集小说一致性闭环：快照、恢复、失效与 legacy
       expect(comparison.deltas).toEqual([
         {
           kind: "changed",
-          semanticRole: "scene",
+          semanticRole: "identity",
           snapshotMaterialId: frozenSceneMaterialId,
           currentMaterialId: currentSceneMaterialId,
-          snapshotContentHash: "sha256-3",
-          currentContentHash: "sha256-station-swapped",
-          source: { kind: "asset", id: "scene_station_day" },
+          snapshotContentHash: "sha256-2",
+          currentContentHash: "sha256-qiao-swapped",
+          source: { kind: "asset", id: "char_qiao" },
           required: true,
         },
       ]);

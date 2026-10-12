@@ -37,6 +37,9 @@ const TYPE_KIND: Record<string, "image" | "video" | "tts" | "text" | null> = {
   video_generation: "video",
   voice_binding: "tts",
   tts_generation: "tts",
+  voice_design: "tts",
+  voice_clone_prepare: "tts",
+  sound_recipe_render: null,
   export: null,
 };
 
@@ -52,6 +55,9 @@ const TYPE_PRIORITY: Record<string, number> = {
   video_prompt_generation: 0,
   voice_binding: 1,
   tts_generation: 1,
+  voice_design: 1,
+  voice_clone_prepare: 1,
+  sound_recipe_render: 1,
   asset_image_generation: 2,
   derived_asset_generation: 2,
   storyboard_image_generation: 2,
@@ -68,8 +74,12 @@ const MEDIA_SERIAL_KIND: Record<string, "image" | "video" | "audio" | undefined>
   image_flow_generation: "image",
   video_prompt_generation: "video",
   video_generation: "video",
+  delivery_assembly: "video",
   voice_binding: "audio",
   tts_generation: "audio",
+  voice_design: "audio",
+  voice_clone_prepare: "audio",
+  sound_recipe_render: "audio",
 };
 
 /** 本地端点种类；两种服务都跑在本机，共用同一把租约。 */

@@ -37,6 +37,92 @@ export function buildThreeViewPosePrompt(source: string, pose: ThreeViewPoseName
     .join(" ");
 }
 
+/** 角色外观锚点：来自 `structured.visualSpec` 与 `character_bios`，设定板提示词与视频英文改写共用。 */
+export interface CharacterAnchors {
+  /** 族裔 / 国籍面孔特征（原文）。 */
+  ethnicity?: string;
+  /** 如「34岁」。 */
+  age?: string;
+  /** 「男」/「女」。 */
+  gender?: string;
+  hair?: string;
+  /** 顿号分隔的主服装词。 */
+  outfit?: string;
+}
+
+const ETHNICITY_TRAIT_RE = /东亚|中国|亚洲|华裔|汉族|east asian|chinese|asian/i;
+
+function textList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean)
+    : [];
+}
+
+/**
+ * 提取角色外观锚点（D-311 / D-312）。`structured` 是历史 JSON，形状不可信，缺哪项就不带哪个键。
+ * 年龄 / 性别 bio 优先于 visualSpec 特征词；族裔只认 visualSpec 里明确写了的，其余用 `defaultEthnicity`
+ * （项目画风按剧本设定给的默认，如写实现代都市剧 = 中国人）。服装取 `defaultCostume` 去重后的前 3 条。
+ * 程叙的族裔只在 `immutableTraits` 里（「东亚男性」），资产描述与旧提示词都没有，才会生成出白人面孔。
+ */
+export function characterSheetAnchors(input: {
+  structured: unknown;
+  bio?: { age?: string | null; gender?: string | null };
+  defaultEthnicity?: string;
+}): CharacterAnchors {
+  const root = input.structured;
+  const spec =
+    typeof root === "object" && root !== null
+      ? (root as { visualSpec?: unknown }).visualSpec
+      : undefined;
+  const record = (typeof spec === "object" && spec !== null ? spec : {}) as {
+    immutableTraits?: unknown;
+    defaultCostume?: unknown;
+  };
+  const traits = textList(record.immutableTraits);
+  const ethnicity = traits.find((item) => ETHNICITY_TRAIT_RE.test(item)) ?? input.defaultEthnicity;
+  const bioAge = input.bio?.age?.trim();
+  const age = bioAge
+    ? /^\d+$/.test(bioAge)
+      ? `${bioAge}岁`
+      : bioAge
+    : traits.map((item) => /(\d{1,3})岁/.exec(item)?.[0]).find(Boolean);
+  const bioGender = input.bio?.gender?.trim();
+  const traitGender = traits.map((item) => /(男|女)性/.exec(item)?.[1]).find(Boolean);
+  const gender = bioGender || traitGender;
+  const hair = traits.find((item) => /发|hair/i.test(item));
+  const outfit = [...new Set(textList(record.defaultCostume))].slice(0, 3).join("、");
+  return {
+    ...(ethnicity ? { ethnicity } : {}),
+    ...(age ? { age } : {}),
+    ...(gender ? { gender } : {}),
+    ...(hair ? { hair } : {}),
+    ...(outfit ? { outfit } : {}),
+  };
+}
+
+/**
+ * 角色设定板标准（D-311），拼进角色资产提示词生成的 user 消息：单人、纯白底、面部特写 + 正 / 侧 / 背三视图，
+ * 锚点原样带入；缺失的锚点明确写「未给出」，禁止模型用职业形容词自编外貌（程叙的 corporate executive）。
+ * 设定板确认（U2）靠人工看图，本函数只负责把标准写进提示词。
+ */
+export function characterSheetStandard(anchors: CharacterAnchors): string {
+  const line = (label: string, value: string | undefined, missing: string) =>
+    `- ${label}：${value ?? missing}`;
+  return [
+    "角色设定板标准：",
+    "- 版式：同一角色的单人设定板，纯白底，不得出现第二个人、背景场景或版式说明文字；含面部特写一格，外加正面、侧面、背面三视图的全身像。",
+    line("族裔 / 面孔", anchors.ethnicity, "未给出，必须按剧本设定写明，不得省略"),
+    line("年龄", anchors.age, "未给出，按资产描述写明"),
+    line("性别", anchors.gender, "未给出，按资产描述写明"),
+    line("发型", anchors.hair, "未给出，按资产描述写一种固定发型"),
+    line("主服装", anchors.outfit, "未给出，按资产描述写一套固定服装"),
+    "- 族裔、年龄、性别、发型与主服装必须原样写进提示词，不得只用职业形容词（如 corporate executive）代替外貌。",
+  ].join("\n");
+}
+
 /** 能套用美术设定图的资产类型收窄；`clip`、`audio` 等返回 false（走各自的提示词分支）。 */
 export function isArtManualAssetType(type: string): type is ArtManualAssetType {
   return type === "character" || type === "scene" || type === "prop";
@@ -114,9 +200,10 @@ export function compileAssetImagePrompt(
       "character design sheet, character turnaround",
       cleaned,
       "16:9 canvas",
+      "single character only, no other people",
       "portrait close-up + front view + side view + back view in one image",
       "full body head to toe, complete head and feet, consistent face, hair, outfit and proportions",
-      "neutral clean background, soft cinematic lighting",
+      "plain solid white background, soft even lighting",
       "no text, no labels, no subtitles, no watermark, no UI",
       "图中不要有任何文字",
     ]

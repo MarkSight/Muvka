@@ -17,11 +17,13 @@
 import {
   type MarkArtLandDb,
   assets,
-  audioBindings,
   derivedAssets,
+  projects,
   scriptEpisodeAssets,
   scriptEpisodes,
+  voiceProfiles,
 } from "@markartland/db";
+import { assignProjectVoices } from "@markartland/providers";
 import {
   type AssetVisualSourceRef,
   AssetVisualSourceRefSchema,
@@ -29,6 +31,8 @@ import {
   AssetVisualSpecSchema,
   type ProjectChange,
   canonicalJsonStringify,
+  characterSheetLocation,
+  isCharacterSheetUnconfirmed,
   mergeAssetVisualSourceRefs,
   newId,
   now,
@@ -153,10 +157,12 @@ export function createAsset(db: MarkArtLandDb, context: OperationContext, input:
     errorReason: input.errorReason ?? null,
     relatedScriptIds: input.relatedScriptIds ?? [],
     relatedStoryboardIds: input.relatedStoryboardIds ?? [],
-    voiceId: input.voiceId ?? null,
+    voiceProfileId: input.voiceProfileId ?? null,
+    voiceLockedAt: input.voiceLockedAt ?? null,
     voiceBindState: input.voiceBindState ?? "idle",
     filePath: input.filePath ?? null,
     sheetKind: input.sheetKind ?? null,
+    sheetConfirmedImagePath: input.sheetConfirmedImagePath ?? null,
     tags: cleanTags(input.tags),
     projectDefaultVisible: input.projectDefaultVisible ?? true,
     structured: withAssetProvenance(
@@ -213,6 +219,93 @@ export function updateAsset(
     .get();
   if (!value) return domainFailure("operation_failed", "Asset disappeared after update");
   return domainSuccess(value, [projectChange("assets", { projectId, objectId: id })]);
+}
+
+/** 角色设定板确认状态：`confirmed` 只在确认记录等于当前设定板图时为真。 */
+export type CharacterSheetStatus = { confirmed: boolean; imagePath: string | null };
+
+function sheetStatus(row: typeof assets.$inferSelect): CharacterSheetStatus {
+  return {
+    confirmed: !isCharacterSheetUnconfirmed(row),
+    imagePath: characterSheetLocation(row),
+  };
+}
+
+function characterInProject(db: MarkArtLandDb, projectId: string, id: string) {
+  return db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), eq(assets.id, id)))
+    .get();
+}
+
+/**
+ * 读取角色设定板的确认状态。
+ *
+ * 资产不属于当前项目 → `not_found`；非角色资产 → `invalid_input`。只读。
+ */
+export function readCharacterSheetStatus(db: MarkArtLandDb, context: OperationContext, id: string) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const row = characterInProject(db, projectId, id);
+  if (!row) return domainFailure("not_found", "Asset not found");
+  if (row.type !== "character")
+    return domainFailure("invalid_input", "Only character assets have a sheet confirmation");
+  return domainSuccess(sheetStatus(row), []);
+}
+
+/**
+ * 人工确认角色设定板：把当前设定板图记为已确认，之后分镜才能引用这个角色。
+ *
+ * 当前没有设定图（生成图与参考图都为空）→ `invalid_input`；已是确认状态时 `reused: true` 不写库。
+ * 重新生成设定板会改变当前图，确认随之自动失效，用户需重新确认。
+ */
+export function confirmCharacterSheet(db: MarkArtLandDb, context: OperationContext, id: string) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const row = characterInProject(db, projectId, id);
+  if (!row) return domainFailure("not_found", "Asset not found");
+  if (row.type !== "character")
+    return domainFailure("invalid_input", "Only character assets have a sheet confirmation");
+  const location = characterSheetLocation(row);
+  if (location === null)
+    return domainFailure("invalid_input", "Character sheet has no image to confirm");
+  if (row.sheetConfirmedImagePath === location)
+    return domainSuccess(sheetStatus(row), [], { reused: true });
+  db.update(assets)
+    .set({ sheetConfirmedImagePath: location, updatedAt: now() })
+    .where(and(eq(assets.projectId, projectId), eq(assets.id, id)))
+    .run();
+  return domainSuccess({ confirmed: true, imagePath: location }, [
+    projectChange("assets", { projectId, objectId: id }),
+  ]);
+}
+
+/**
+ * 撤销角色设定板确认：清空确认记录，该角色重新变回不可被分镜引用。
+ *
+ * 本来就未记录确认时 `reused: true` 不写库。
+ */
+export function resetCharacterSheetConfirmation(
+  db: MarkArtLandDb,
+  context: OperationContext,
+  id: string,
+) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const row = characterInProject(db, projectId, id);
+  if (!row) return domainFailure("not_found", "Asset not found");
+  if (row.type !== "character")
+    return domainFailure("invalid_input", "Only character assets have a sheet confirmation");
+  if (row.sheetConfirmedImagePath === null)
+    return domainSuccess(sheetStatus(row), [], { reused: true });
+  db.update(assets)
+    .set({ sheetConfirmedImagePath: null, updatedAt: now() })
+    .where(and(eq(assets.projectId, projectId), eq(assets.id, id)))
+    .run();
+  return domainSuccess({ confirmed: false, imagePath: characterSheetLocation(row) }, [
+    projectChange("assets", { projectId, objectId: id }),
+  ]);
 }
 
 /**
@@ -776,46 +869,6 @@ export function deleteDerivedAssets(
   return domainSuccess({ count }, [projectChange("derived_assets", { projectId })]);
 }
 
-/**
- * 建立角色与音频资产的配音绑定。
- *
- * 两个资产都要在当前项目下：角色行必须存在，音频行还要求 `type === "audio"`，
- * 否则 `invalid_relation`。不做去重（绑定表没有业务唯一键），每次调用新增一行。
- */
-export function createAudioBinding(
-  db: MarkArtLandDb,
-  context: OperationContext,
-  input: Omit<typeof audioBindings.$inferInsert, "id" | "projectId" | "createdAt">,
-) {
-  const projectId = projectIdFrom(context);
-  if (!projectId) return domainFailure("invalid_input", "projectId is required");
-  const character = db
-    .select({ id: assets.id })
-    .from(assets)
-    .where(and(eq(assets.projectId, projectId), eq(assets.id, input.characterAssetId)))
-    .get();
-  if (!character)
-    return domainFailure("invalid_relation", "Character asset does not belong to project");
-  if (!input.audioAssetId) return domainFailure("invalid_relation", "Audio asset is required");
-  const audio = db
-    .select({ id: assets.id })
-    .from(assets)
-    .where(
-      and(
-        eq(assets.projectId, projectId),
-        eq(assets.id, input.audioAssetId),
-        eq(assets.type, "audio"),
-      ),
-    )
-    .get();
-  if (!audio) return domainFailure("invalid_relation", "Audio asset does not belong to project");
-  const row = { id: newId("abd"), projectId, ...input, createdAt: now() };
-  db.insert(audioBindings).values(row).run();
-  return domainSuccess(row, [
-    projectChange("assets", { projectId, objectId: input.characterAssetId }),
-  ]);
-}
-
 // ── 锁感知的视觉信息富化 ─────────────────────────────────────────────────────────────
 
 /**
@@ -1318,4 +1371,128 @@ export function enrichAssetVisualSpec(
     if (error instanceof EnrichmentSignal) return error.failure;
     throw error;
   }
+}
+
+// ── 角色音色绑定（D-406）──────────────────────────────────────────────────────
+
+/** 唯一性判定只看「谁占了哪个音色」，不需要角色画像，所以用空画像。 */
+const NO_VOICE_PROFILE = {
+  name: "",
+  gender: "",
+  age: "",
+  personality: "",
+  identity: "",
+  description: "",
+};
+
+function characterForVoice(db: AssetWriteDb, projectId: string, id: string) {
+  const row = db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), eq(assets.id, id)))
+    .get();
+  if (!row) return domainFailure("not_found", "Asset not found");
+  if (row.type !== "character")
+    return domainFailure("invalid_input", "Only a character asset can carry a voice");
+  return domainSuccess(row, []);
+}
+
+const VOICE_LOCKED = "voice_locked: unlock the voice before changing it";
+
+/**
+ * 把一个就绪的音色 profile 绑给角色（人工选定，覆盖自动匹配的结果）。
+ *
+ * 失败码在 message 开头：角色已锁定 `voice_locked`；profile 不是 `ready` `voice_profile_not_ready`；
+ * 音色已被别的角色或旁白占用 `voice_profile_in_use`（占用判定复用 `assignProjectVoices` 的锁定规则：
+ * 先占者保留，后到者冲突）。profile 不属于本项目按 `not_found` 处理。
+ */
+export function bindAssetVoiceProfile(
+  db: MarkArtLandDb,
+  context: OperationContext,
+  assetId: string,
+  profileId: string,
+) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const character = characterForVoice(db, projectId, assetId);
+  if (!character.ok) return character;
+  if (character.value.voiceLockedAt !== null)
+    return domainFailure("invalid_transition", VOICE_LOCKED);
+  const profile = db
+    .select({ state: voiceProfiles.state })
+    .from(voiceProfiles)
+    .where(and(eq(voiceProfiles.projectId, projectId), eq(voiceProfiles.id, profileId)))
+    .get();
+  if (!profile) return domainFailure("not_found", "Voice profile not found");
+  if (profile.state !== "ready")
+    return domainFailure(
+      "invalid_transition",
+      "voice_profile_not_ready: only a ready voice can be bound",
+    );
+  const occupants = db
+    .select({ id: assets.id, voiceProfileId: assets.voiceProfileId })
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), eq(assets.type, "character")))
+    .all()
+    .filter((other) => other.id !== assetId && other.voiceProfileId);
+  const narratorProfileId = db
+    .select({ id: projects.narratorVoiceProfileId })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get()?.id;
+  const assignment = assignProjectVoices(
+    [
+      ...occupants.map((other) => ({
+        key: other.id,
+        profile: NO_VOICE_PROFILE,
+        lockedVoiceId: other.voiceProfileId,
+      })),
+      ...(narratorProfileId
+        ? [{ key: "narrator", profile: NO_VOICE_PROFILE, lockedVoiceId: narratorProfileId }]
+        : []),
+      { key: assetId, profile: NO_VOICE_PROFILE, lockedVoiceId: profileId },
+    ],
+    [],
+  )[assetId];
+  if (assignment?.kind !== "locked")
+    return domainFailure(
+      "already_exists",
+      "voice_profile_in_use: this voice already belongs to another character or the narrator",
+    );
+  return updateAsset(db, context, assetId, {
+    voiceProfileId: profileId,
+    voiceBindState: "succeeded",
+  });
+}
+
+/** 解绑角色音色；已锁定 `voice_locked`。本来就没绑时 `reused: true`。 */
+export function unbindAssetVoice(db: MarkArtLandDb, context: OperationContext, assetId: string) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const character = characterForVoice(db, projectId, assetId);
+  if (!character.ok) return character;
+  if (character.value.voiceLockedAt !== null)
+    return domainFailure("invalid_transition", VOICE_LOCKED);
+  return updateAsset(db, context, assetId, { voiceProfileId: null, voiceBindState: "idle" });
+}
+
+/**
+ * 锁定 / 解锁角色音色。锁定要求已绑定（否则 `voice_not_bound`）；锁定后自动匹配跳过该角色，
+ * 换绑与解绑都先要解锁。已处于目标状态时 `reused: true`。
+ */
+export function setAssetVoiceLock(
+  db: MarkArtLandDb,
+  context: OperationContext,
+  assetId: string,
+  locked: boolean,
+) {
+  const projectId = projectIdFrom(context);
+  if (!projectId) return domainFailure("invalid_input", "projectId is required");
+  const character = characterForVoice(db, projectId, assetId);
+  if (!character.ok) return character;
+  if (locked && !character.value.voiceProfileId)
+    return domainFailure("invalid_transition", "voice_not_bound: bind a voice before locking it");
+  if (locked && character.value.voiceLockedAt !== null)
+    return domainSuccess(character.value, [], { reused: true });
+  return updateAsset(db, context, assetId, { voiceLockedAt: locked ? now() : null });
 }

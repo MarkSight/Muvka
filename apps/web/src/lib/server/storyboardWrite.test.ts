@@ -181,7 +181,7 @@ describe("applyStoryboardEdit (single in-place edit)", () => {
       visualPrompt: "new prompt",
       videoDescription: "motion text",
       shotSize: "close_up",
-      soundEffects: ["雨声"],
+      soundEffects: [{ text: "雨声", category: "amb.rain_thunder" as const }],
     });
     expect("error" in result).toBe(false);
     const row = db.select().from(storyboards).where(eq(storyboards.id, target.id)).get();
@@ -189,7 +189,7 @@ describe("applyStoryboardEdit (single in-place edit)", () => {
     const vd = row?.videoDesc as Record<string, unknown>;
     expect(vd.visual).toBe("motion text");
     expect(vd.shotSize).toBe("close_up"); // overridden
-    expect(vd.soundEffects).toEqual(["雨声"]);
+    expect(vd.soundEffects).toEqual([{ text: "雨声", category: "amb.rain_thunder" }]);
     // 相邻行不受影响
     expect(episodeRowCount(db)).toBe(2);
   });

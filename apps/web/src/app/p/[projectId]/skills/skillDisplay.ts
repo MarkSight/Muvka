@@ -74,7 +74,7 @@ const ZH_DESCRIPTIONS: Record<string, string> = {
   "style-realpeople-urban-modern":
     "真人都市写实导演美术包：美学、角色/场景/道具/分镜提示词模板和导演规则。",
   "video-prompt": "根据结构化视频描述生成模型专用视频提示词，并按轨道排队生成视频。",
-  "voice-binding": "依据姓名、性别、年龄、性格、身份和描述，将角色资产匹配到 TTS 音色。",
+  "voice-binding": "依据姓名、性别、年龄、性格、身份和描述，将角色资产匹配到音色库里的音色。",
 };
 
 const JA_DESCRIPTIONS: Record<string, string> = {
@@ -159,7 +159,7 @@ const JA_DESCRIPTIONS: Record<string, string> = {
   "video-prompt":
     "構造化動画説明からモデル別動画プロンプトを生成し、トラック単位で動画生成をキュー投入します。",
   "voice-binding":
-    "名前、性別、年齢、性格、身份、説明に基づき、キャラクターアセットを TTS 音声へ対応付けます。",
+    "名前、性別、年齢、性格、身份、説明に基づき、キャラクターアセットをボイスライブラリのボイスへ対応付けます。",
 };
 
 /**
@@ -379,7 +379,7 @@ const SKILL_TITLES: Record<string, Record<Locale, string>> = {
     ja: "スタイル：実写アーバン",
   },
   "video-prompt": { en: "Video Prompt", zh: "视频提示词", ja: "動画プロンプト" },
-  "voice-binding": { en: "Voice Binding", zh: "配音绑定", ja: "音声バインド" },
+  "voice-binding": { en: "Voice Binding", zh: "音色绑定", ja: "ボイスバインド" },
 };
 
 /** 技能名 → 展示标题；自定义技能不在表里，回退成技能名本身。 */

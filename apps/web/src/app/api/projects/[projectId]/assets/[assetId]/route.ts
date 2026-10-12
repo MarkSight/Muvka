@@ -26,7 +26,6 @@ const PatchBody = z.object({
   description: z.string().optional(),
   prompt: z.string().optional(),
   referenceImagePath: z.string().nullable().optional(),
-  voiceId: z.string().nullable().optional(),
   tags: z.array(z.string()).optional(),
 });
 

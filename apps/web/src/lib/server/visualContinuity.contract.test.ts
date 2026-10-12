@@ -402,14 +402,13 @@ describe("小说到连续剧视觉一致性红合同", () => {
       projectionDiagnostics,
     );
 
-    // 必需视觉参考限 2 个（场景 + 主角色）；其余挂接只作文字提及。
+    // 必需视觉参考限 2 个；D-313：同框两个角色取两张角色板，场景与道具只作文字提及。
     expect(material.map((item) => item.value)).toEqual([
-      VISUAL_CONTINUITY_FIXTURE.images.stationDay,
       VISUAL_CONTINUITY_FIXTURE.images.linRaincoat,
+      VISUAL_CONTINUITY_FIXTURE.images.qiao,
     ]);
-    expect(projectionDiagnostics).toEqual([
-      expect.objectContaining({ code: "semantic_role_projected", semanticRole: "scene" }),
-    ]);
+    // 场景不再是图片参考，没有 scene 被映射成 identity_ref 的投影诊断。
+    expect(projectionDiagnostics).toEqual([]);
 
     const intent = compileImageGenerationIntent(db, {
       projectId: VISUAL_CONTINUITY_FIXTURE.projectId,
@@ -431,16 +430,16 @@ describe("小说到连续剧视觉一致性红合同", () => {
       "identity",
       "prop",
     ]);
-    // 前 2 位是带 hash 的必需图参考；其余是不带 hash 的文字提及。
+    // D-313：两个角色是带 hash 的必需图参考；场景与道具是不带 hash 的文字提及。
     expect(
       request.continuity?.manifest.materials.map((item) => [
         item.required,
         typeof item.contentHash === "string",
       ]),
     ).toEqual([
-      [true, true],
-      [true, true],
       [false, false],
+      [true, true],
+      [true, true],
       [false, false],
     ]);
   });
@@ -474,8 +473,8 @@ describe("小说到连续剧视觉一致性红合同", () => {
     expect(request.plan.keyframeCarrierUsed).toBe(false);
 
     const expectedReferences = [
-      { url: VISUAL_CONTINUITY_FIXTURE.images.stationDay, role: "scene" },
       { url: VISUAL_CONTINUITY_FIXTURE.images.linRaincoat, role: "identity" },
+      { url: VISUAL_CONTINUITY_FIXTURE.images.qiao, role: "identity" },
     ];
     const requiredLocations = request.manifest.materials.flatMap((material) => {
       if (!material.required || material.modality !== "image") return [];

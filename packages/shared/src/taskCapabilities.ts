@@ -294,6 +294,15 @@ const TASK_CAPABILITIES = {
     agentCreatable: false,
     legacyDrain: false,
   },
+  delivery_assembly: {
+    type: "delivery_assembly",
+    modelKind: null,
+    stage: "delivery",
+    availability: "public",
+    creatableEntrypoints: ["page_route"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
   voice_binding: {
     type: "voice_binding",
     modelKind: "tts",
@@ -312,16 +321,43 @@ const TASK_CAPABILITIES = {
     agentCreatable: true,
     legacyDrain: false,
   },
+  // 试听选择必须是人，所以 Agent 不能直接创建；入口是资产页的音色对话框路由。
+  voice_design: {
+    type: "voice_design",
+    modelKind: "tts",
+    stage: "audio",
+    availability: "public",
+    creatableEntrypoints: ["page_route"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
+  voice_clone_prepare: {
+    type: "voice_clone_prepare",
+    modelKind: "tts",
+    stage: "audio",
+    availability: "public",
+    creatableEntrypoints: ["page_route"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
+  // 纯本地 ffmpeg 渲染，不消耗任何 provider；入口是素材库页的「安装内置音效」路由。
+  sound_recipe_render: {
+    type: "sound_recipe_render",
+    modelKind: null,
+    stage: "audio",
+    availability: "public",
+    creatableEntrypoints: ["page_route"],
+    agentCreatable: false,
+    legacyDrain: false,
+  },
   export: {
     type: "export",
     modelKind: null,
     stage: "delivery",
-    availability: "disabled",
-    creatableEntrypoints: [],
+    availability: "public",
+    creatableEntrypoints: ["page_route"],
     agentCreatable: false,
     legacyDrain: false,
-    disabledReason:
-      "Export is not available in this build yet; use the video tracks workspace until delivery export is wired.",
   },
   // ── 场景专用任务类型 ────────────────────────────────────────────────────────
   //

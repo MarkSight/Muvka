@@ -81,5 +81,6 @@ describe("project production options", () => {
       name: "Renamed",
       intro: "Updated intro",
     });
+    expect(pickEditableProjectPatch({ narratorVoiceProfileId: "vp_x" })).toEqual({});
   });
 });

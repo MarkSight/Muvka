@@ -351,9 +351,13 @@ export const AssetSchema = z.object({
   errorReason: z.string().nullable().default(null),
   relatedScriptIds: z.array(z.string()).default([]),
   relatedStoryboardIds: z.array(z.string()).default([]),
-  /** 音频资产绑定的 TTS provider voice id。 */
-  voiceId: z.string().nullable().default(null),
+  /** 绑定的音色 profile（`voice_profiles.id`）；同一项目内一个音色只属于一个角色。 */
+  voiceProfileId: z.string().nullable().default(null),
+  /** 音色锁定时刻，epoch ms；非空 = 锁定，自动匹配跳过该角色。 */
+  voiceLockedAt: z.number().nullable().default(null),
   voiceBindState: GenerationState.default("idle"),
+  /** 用户确认过的角色设定板图；与当前设定图一致才算已确认，见 `isCharacterSheetUnconfirmed`。 */
+  sheetConfirmedImagePath: z.string().nullable().default(null),
   filePath: z.string().nullable().default(null),
   structured: AssetStructuredSchema.transform((value) => withAssetProvenance(value, "imported")),
   createdAt: z.number(),
@@ -361,6 +365,31 @@ export const AssetSchema = z.object({
 });
 /** 以 projectId 归属的资产记录，包含关联脚本、分镜及生成状态。 */
 export type Asset = z.infer<typeof AssetSchema>;
+
+/** 角色设定板确认判定的最小输入，数据库行与共享 schema 都满足。 */
+export type CharacterSheetState = {
+  type: string;
+  generatedImagePath: string | null;
+  referenceImagePath: string | null;
+  sheetConfirmedImagePath: string | null;
+};
+
+/** 当前设定板图：生成图优先，没有生成过时用用户上传的参考图；都没有返回 null。 */
+export function characterSheetLocation(
+  asset: Pick<CharacterSheetState, "generatedImagePath" | "referenceImagePath">,
+): string | null {
+  return asset.generatedImagePath ?? asset.referenceImagePath;
+}
+
+/**
+ * 角色设定板是否仍待人工确认：只有角色类受门控，且确认记录必须等于当前设定板图。
+ * 重新生成会改变当前图，所以旧确认自动失效，不需要额外的重置写入。
+ */
+export function isCharacterSheetUnconfirmed(asset: CharacterSheetState): boolean {
+  if (asset.type !== "character") return false;
+  const location = characterSheetLocation(asset);
+  return location === null || asset.sheetConfirmedImagePath !== location;
+}
 
 /**
  * > ⚠️ 非持久化契约：与 packages/db/src/schema.ts 对应表已漂移且当前无生产消费方；禁止用于解析数据库行。删除或收口见 2026-09-26 全仓审查台账。
@@ -409,31 +438,3 @@ export const ImageFlowSchema = z.object({
 });
 /** 图片生成配置与可空结果路径；尚未生成时 resultImagePath 为 null。 */
 export type ImageFlow = z.infer<typeof ImageFlowSchema>;
-
-/**
- * > ⚠️ 非持久化契约：与 packages/db/src/schema.ts 对应表已漂移且当前无生产消费方；禁止用于解析数据库行。删除或收口见 2026-09-26 全仓审查台账。
- * 角色资产与音频资产之间的 TTS 声音绑定。
- */
-export const AudioBindingSchema = z.object({
-  id: z.string(),
-  projectId: z.string(),
-  characterAssetId: z.string(),
-  audioAssetId: z.string().nullable().default(null),
-  ttsModel: z.string().nullable().default(null),
-  voiceId: z.string().nullable().default(null),
-  /** 自动匹配声音时使用的角色特征快照。 */
-  matchedOn: z
-    .object({
-      name: z.string().default(""),
-      gender: z.string().default(""),
-      age: z.string().default(""),
-      personality: z.string().default(""),
-      identity: z.string().default(""),
-      description: z.string().default(""),
-    })
-    .default({}),
-  state: GenerationState.default("idle"),
-  createdAt: z.number(),
-});
-/** 将角色资产与可选音频资产及 TTS 声音配置关联起来的记录。 */
-export type AudioBinding = z.infer<typeof AudioBindingSchema>;

@@ -145,6 +145,7 @@ describe("prompt injection policy", () => {
         description: "Female lead, concise design notes",
         prompt: "character design sheet, aspect ratio 4:1, front side back views",
         generatedImagePath: "storage/images/lead-main.png",
+        sheetConfirmedImagePath: "storage/images/lead-main.png",
         createdAt: 1,
         updatedAt: 1,
       })
@@ -194,6 +195,7 @@ describe("prompt injection policy", () => {
         description: "Female lead",
         prompt: "character design sheet",
         generatedImagePath: "storage/images/lead-main.png",
+        sheetConfirmedImagePath: "storage/images/lead-main.png",
         createdAt: 1,
         updatedAt: 1,
       })
@@ -244,6 +246,7 @@ describe("prompt injection policy", () => {
         description: "Female lead",
         prompt: "character design sheet",
         generatedImagePath: "storage/images/lead-main.png",
+        sheetConfirmedImagePath: "storage/images/lead-main.png",
         createdAt: 1,
         updatedAt: 1,
       })
@@ -406,6 +409,7 @@ describe("prompt injection policy", () => {
           type: "scene",
           name: "Lobby",
           generatedImagePath: "https://assets.test/lobby.png",
+          sheetConfirmedImagePath: "https://assets.test/lobby.png",
           createdAt: 1,
           updatedAt: 1,
         },
@@ -415,6 +419,7 @@ describe("prompt injection policy", () => {
           type: "character",
           name: "Lead",
           generatedImagePath: "https://assets.test/lead.png",
+          sheetConfirmedImagePath: "https://assets.test/lead.png",
           createdAt: 1,
           updatedAt: 1,
         },
@@ -424,6 +429,7 @@ describe("prompt injection policy", () => {
           type: "prop",
           name: "Briefcase",
           generatedImagePath: "https://assets.test/briefcase.png",
+          sheetConfirmedImagePath: "https://assets.test/briefcase.png",
           createdAt: 1,
           updatedAt: 1,
         },
@@ -506,6 +512,7 @@ describe("prompt injection policy", () => {
             type: "scene",
             name: "Lobby",
             generatedImagePath: "https://assets.test/lobby.png",
+            sheetConfirmedImagePath: "https://assets.test/lobby.png",
             createdAt: 1,
             updatedAt: 1,
           },
@@ -515,6 +522,7 @@ describe("prompt injection policy", () => {
             type: "character",
             name: "Lead",
             generatedImagePath: "https://assets.test/lead.png",
+            sheetConfirmedImagePath: "https://assets.test/lead.png",
             createdAt: 1,
             updatedAt: 1,
           },
@@ -621,6 +629,7 @@ describe("prompt injection policy", () => {
         name: "Lead",
         prompt: "character turnaround",
         generatedImagePath: "https://assets.test/lead-current.png",
+        sheetConfirmedImagePath: "https://assets.test/lead-current.png",
         structured: {
           visualSpec: {
             version: 1,

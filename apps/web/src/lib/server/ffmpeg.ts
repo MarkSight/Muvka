@@ -61,10 +61,27 @@ export interface CompositeSegment {
   /** 片段时长，单位秒；`match_cut`/`crossfade` 必须给，硬切不用。 */
   durationSec?: number;
   /**
-   * 片段是否带音轨，默认 true。为 false（例如按「视频原生音频：静音」策略去过音轨的 H3 视频）时，
+   * 片段是否带音轨，默认 true。为 false（例如入库时按镜头音轨策略去过音轨的 H3 视频）时，
    * 合成改用等长的静音源占位音轨，必须同时给 `durationSec`；否则音频图会引用不存在的 `[i:a:0]`。
    */
   hasAudio?: boolean;
+  /**
+   * 裁剪入点 / 出点，单位 ms，区间 `[trimInMs, trimOutMs)`（D-508）。两者要么都给要么都不给；
+   * 视频走 `trim`、音频走 `atrim`，随后时间戳归零。给了裁剪后，`durationSec`（静音占位、转场偏移）
+   * 一律以裁后时长为准，调用方不必再换算。
+   */
+  trimInMs?: number;
+  trimOutMs?: number;
+}
+
+/** 成片合成的三层混音 stem 文件路径与电平覆盖，字段含义见 {@link AudioMixLayers}。 */
+export interface CompositeAudioStems {
+  dialogue?: string;
+  ambient?: string;
+  music?: string;
+  dialogueLufs?: number;
+  ambientGainDb?: number;
+  musicGainDb?: number;
 }
 
 /**
@@ -279,22 +296,122 @@ export async function sampleFrames(input: {
 /** 音频链的一段输入，只需要它在 ffmpeg 输入数组里的序号。 */
 export interface AudioGraphSegment {
   inputIndex: number;
+  /** 音频裁剪区间，秒；用于带音轨的片段随视频一起裁。 */
+  trim?: { start: number; end: number };
+}
+
+/** 混音分层里的一条 stem（整集一条的预混音频），只需要它的输入序号。 */
+export interface AudioMixStem {
+  inputIndex: number;
 }
 
 /**
- * 拼宣传片音频链：每段先取自带同步音轨，相邻段之间可选交叉淡化，
- * 最后统一做 -14 LUFS 的确定性归一化。这份契约里刻意没有配乐输入。
+ * 三层混音（D-309）：人声 TTS / 环境与音效 / 配乐，每层是一条已按时间轴预混好的 stem。
+ * 片段自带音轨仍作为底层参与（被去音轨的片段是静音占位）。三层都可省；全省等同无分层。
+ */
+export interface AudioMixLayers {
+  dialogue?: AudioMixStem;
+  ambient?: AudioMixStem;
+  music?: AudioMixStem;
+  /** 人声 stem 的响度目标，默认 -16 LUFS（总线 -14 LUFS，人声略低于总线以给配乐与环境留空间）。 */
+  dialogueLufs?: number;
+  /** 环境 / 音效相对增益，默认 -18 dB。 */
+  ambientGainDb?: number;
+  /** 配乐相对增益，默认 -10 dB（有人声时还会被侧链压低）。 */
+  musicGainDb?: number;
+}
+
+/** 真峰值上限 -1.5 dBTP 再留 2 dB 余量给 AAC 编码的过冲：10^(-3.5/20)。 */
+const TRUE_PEAK_LIMIT_LINEAR = "0.668";
+
+/** 每条 stem 统一 48 kHz 立体声，避免 amix / 侧链在单声道与立体声之间隐式协商。 */
+const STEM_FORMAT = "aresample=48000,aformat=channel_layouts=stereo";
+
+function assertInputIndex(index: number): void {
+  if (!Number.isInteger(index) || index < 0) throw new Error("audio_input_index_invalid");
+}
+
+/**
+ * 分层滤镜：返回追加在 `current` 之后的滤镜与混合后的输出 pad。
+ *
+ * - 人声：`loudnorm` 到 `dialogueLufs`；有配乐时 `asplit` 出一路给侧链，另一路进混音；
+ * - 环境：只做增益；
+ * - 配乐：增益后被人声侧链压低（`sidechaincompress` 阈值 0.03、比 8:1、起音 20 ms、释放 400 ms，
+ *   对话期间让位、停顿时回升）；没有人声层则不压；
+ * - `amix=normalize=0:duration=first`：各路按自身电平相加不再自动除以路数，长度以片段底层为准
+ *   （比画面长的 stem 被截断，短的补静音）。
+ */
+function buildMixLayerFilters(
+  current: string,
+  layers: AudioMixLayers,
+): { filters: string[]; output: string } {
+  const dialogueLufs = layers.dialogueLufs ?? -16;
+  const ambientGainDb = layers.ambientGainDb ?? -18;
+  const musicGainDb = layers.musicGainDb ?? -10;
+  if (!Number.isFinite(dialogueLufs) || dialogueLufs > 0 || dialogueLufs < -100) {
+    throw new Error("audio_target_lufs_invalid");
+  }
+  if (!Number.isFinite(ambientGainDb) || !Number.isFinite(musicGainDb)) {
+    throw new Error("audio_gain_db_invalid");
+  }
+  const filters: string[] = [];
+  const mixInputs = [current];
+
+  const { dialogue, ambient, music } = layers;
+  if (dialogue) {
+    assertInputIndex(dialogue.inputIndex);
+    const normalized = `[${dialogue.inputIndex}:a:0]${STEM_FORMAT},loudnorm=I=${dialogueLufs}:TP=-1.5:LRA=11,aresample=48000`;
+    filters.push(
+      music ? `${normalized},asplit=2[a_dialogue][a_dialogue_sc]` : `${normalized}[a_dialogue]`,
+    );
+    mixInputs.push("[a_dialogue]");
+  }
+  if (ambient) {
+    assertInputIndex(ambient.inputIndex);
+    filters.push(`[${ambient.inputIndex}:a:0]${STEM_FORMAT},volume=${ambientGainDb}dB[a_ambient]`);
+    mixInputs.push("[a_ambient]");
+  }
+  if (music) {
+    assertInputIndex(music.inputIndex);
+    if (dialogue) {
+      filters.push(
+        `[${music.inputIndex}:a:0]${STEM_FORMAT},volume=${musicGainDb}dB[a_bed]`,
+        "[a_bed][a_dialogue_sc]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[a_score]",
+      );
+    } else {
+      filters.push(`[${music.inputIndex}:a:0]${STEM_FORMAT},volume=${musicGainDb}dB[a_score]`);
+    }
+    mixInputs.push("[a_score]");
+  }
+  if (mixInputs.length === 1) return { filters, output: current };
+  filters.push(
+    `${mixInputs.join("")}amix=inputs=${mixInputs.length}:normalize=0:duration=first[a_mix]`,
+  );
+  return { filters, output: "[a_mix]" };
+}
+
+/**
+ * 拼宣传片 / 成片音频链：每段先取自带同步音轨，相邻段之间可选交叉淡化，可选叠加三层混音
+ * （见 {@link AudioMixLayers}），最后统一做 -14 LUFS 的确定性归一化并限幅。
  *
  * 每段滤镜 `aresample=async=1,asetpts=PTS-STARTPTS`：重采样补齐时基，并把时间戳归零，
  * 否则跨段拼接会因各自起点不同而错位。`acrossfade` 用三角曲线（`c1=tri:c2=tri`），
  * 淡化时长单位 ms，默认 120。收尾 `loudnorm=I=<targetLufs>:TP=-1.5:LRA=11`：
  * 目标响度默认 -14 LUFS（`targetLufs` 可覆盖），真峰值上限 -1.5 dBTP，响度范围 11。
+ * loudnorm 单遍内部按 192 kHz 工作，故随后 `aresample=48000` 回到交付采样率，再接 `alimiter`
+ * 作为真峰值的最后一道保险（`attack=5:release=50` 毫秒级，`level=disabled` 不自动抬增益）。
  * 输出 pad 固定 `[aout]`。
  */
 export function buildAudioGraph(input: {
   segments: AudioGraphSegment[];
   crossfadeMs?: number;
   targetLufs?: number;
+  layers?: AudioMixLayers;
+  /**
+   * 是否做 `loudnorm` 归一；默认 true。整条音轨已知是数字静音（所有片段都是静音占位且没有任何 stem）时传 false：
+   * `loudnorm` 对近静音输入会按目标响度大幅增益，把静音放成噪声；这时只保留限幅，电平原样。
+   */
+  normalize?: boolean;
 }): string[] {
   if (input.segments.length === 0) throw new Error("audio_segments_required");
   const crossfadeMs = input.crossfadeMs ?? 120;
@@ -307,10 +424,11 @@ export function buildAudioGraph(input: {
   }
 
   const filters = input.segments.map((segment, index) => {
-    if (!Number.isInteger(segment.inputIndex) || segment.inputIndex < 0) {
-      throw new Error("audio_input_index_invalid");
-    }
-    return `[${segment.inputIndex}:a:0]aresample=async=1,asetpts=PTS-STARTPTS[a${index}]`;
+    assertInputIndex(segment.inputIndex);
+    const trim = segment.trim
+      ? `atrim=start=${segment.trim.start.toFixed(3)}:end=${segment.trim.end.toFixed(3)},`
+      : "";
+    return `[${segment.inputIndex}:a:0]${trim}aresample=async=1,asetpts=PTS-STARTPTS[a${index}]`;
   });
 
   let current = "[a0]";
@@ -322,8 +440,45 @@ export function buildAudioGraph(input: {
       current = next;
     }
   }
-  filters.push(`${current}loudnorm=I=${targetLufs}:TP=-1.5:LRA=11[aout]`);
+  if (input.layers) {
+    const mixed = buildMixLayerFilters(current, input.layers);
+    filters.push(...mixed.filters);
+    current = mixed.output;
+  }
+  const normalizer = input.normalize === false ? "" : `loudnorm=I=${targetLufs}:TP=-1.5:LRA=11,`;
+  filters.push(
+    `${current}${normalizer}aresample=48000,alimiter=limit=${TRUE_PEAK_LIMIT_LINEAR}:level=disabled:attack=5:release=50[aout]`,
+  );
   return filters;
+}
+
+/** 片段裁剪区间（秒）；两端都没给返回 null，只给一端或区间非法抛 `composite_trim_invalid`。 */
+function segmentTrimSec(segment: CompositeSegment): { start: number; end: number } | null {
+  const { trimInMs, trimOutMs } = segment;
+  if (trimInMs === undefined && trimOutMs === undefined) return null;
+  if (
+    trimInMs === undefined ||
+    trimOutMs === undefined ||
+    !Number.isFinite(trimInMs) ||
+    !Number.isFinite(trimOutMs) ||
+    trimInMs < 0 ||
+    trimOutMs <= trimInMs
+  ) {
+    throw new Error("composite_trim_invalid");
+  }
+  return { start: trimInMs / 1000, end: trimOutMs / 1000 };
+}
+
+/** 片段在合成里的有效时长：有裁剪取裁后长度，否则取调用方给的 `durationSec`。 */
+function effectiveSegmentDurationSec(segment: CompositeSegment): number | undefined {
+  const trim = segmentTrimSec(segment);
+  return trim ? trim.end - trim.start : segment.durationSec;
+}
+
+/** 视频裁剪滤镜前缀（含结尾逗号）；无裁剪为空串。 */
+function videoTrimPrefix(segment: CompositeSegment): string {
+  const trim = segmentTrimSec(segment);
+  return trim ? `trim=start=${trim.start.toFixed(3)}:end=${trim.end.toFixed(3)},` : "";
 }
 
 /**
@@ -343,7 +498,8 @@ function buildCompositeVideoGraph(input: {
     const concatInputs = input.segments.map((_, index) => `[v${index}]`).join("");
     return {
       inputFilters: input.segments.map(
-        (_, index) => `[${index}:v:0]setpts=PTS-STARTPTS[v${index}]`,
+        (segment, index) =>
+          `[${index}:v:0]${videoTrimPrefix(segment)}setpts=PTS-STARTPTS[v${index}]`,
       ),
       transitionFilters: [`${concatInputs}concat=n=${input.segments.length}:v=1:a=0[vout]`],
     };
@@ -352,23 +508,25 @@ function buildCompositeVideoGraph(input: {
   const transition = COMPOSITE_TRANSITION_FILTERS[input.transitionPreset];
   if (!transition) throw new Error("composite_transition_preset_invalid");
   const inputFilters = input.segments.map(
-    (_, index) => `[${index}:v:0]settb=AVTB,setpts=PTS-STARTPTS[v${index}]`,
+    (segment, index) =>
+      `[${index}:v:0]${videoTrimPrefix(segment)}settb=AVTB,setpts=PTS-STARTPTS[v${index}]`,
   );
   if (input.segments.length === 1) {
     return { inputFilters, transitionFilters: ["[v0]null[vout]"] };
   }
 
   const durations = input.segments.map((segment) => {
-    if (segment.durationSec === undefined) {
+    const durationSec = effectiveSegmentDurationSec(segment);
+    if (durationSec === undefined) {
       throw new Error("composite_segment_duration_required_for_transition");
     }
-    if (!Number.isFinite(segment.durationSec) || segment.durationSec <= 0) {
+    if (!Number.isFinite(durationSec) || durationSec <= 0) {
       throw new Error("composite_segment_duration_invalid");
     }
-    if (segment.durationSec <= transition.durationSec) {
+    if (durationSec <= transition.durationSec) {
       throw new Error("composite_segment_duration_too_short_for_transition");
     }
-    return segment.durationSec;
+    return durationSec;
   });
 
   // xfade 会吃掉一段重叠区，所以偏移要减去转场时长：offset = 已累计时长 - 转场时长，
@@ -407,6 +565,13 @@ export function buildCompositeFfmpegArgs(input: {
   overlays?: string[];
   outputPath: string;
   transitionPreset?: CompositeTransitionPreset;
+  /** 三层混音的预混 stem 文件（D-309）；排在静音源之后、叠层之前作为额外输入。 */
+  stems?: CompositeAudioStems;
+  /**
+   * 软字幕内封（U-3）：把外挂 `.srt` 以 `mov_text` 流封进 mp4，不烧录；不传则没有字幕流。
+   * `language` 为 ISO 639-2 三字母码（如 `zho`、`eng`、`jpn`）。
+   */
+  subtitle?: { path: string; language?: string };
 }): string[] {
   if (input.segments.length === 0) throw new Error("composite_segments_required");
   const transitionPreset = input.transitionPreset ?? "hard_cut";
@@ -417,22 +582,46 @@ export function buildCompositeFfmpegArgs(input: {
   const silentInputs: string[][] = [];
   const audioInputIndexes = input.segments.map((segment, index) => {
     if (segment.hasAudio !== false) return index;
-    if (segment.durationSec === undefined || !(segment.durationSec > 0)) {
+    const silentSec = effectiveSegmentDurationSec(segment);
+    if (silentSec === undefined || !(silentSec > 0)) {
       throw new Error("composite_silent_segment_duration_required");
     }
     silentInputs.push([
       "-f",
       "lavfi",
       "-t",
-      segment.durationSec.toFixed(3),
+      silentSec.toFixed(3),
       "-i",
       "anullsrc=r=48000:cl=stereo",
     ]);
     return input.segments.length + silentInputs.length - 1;
   });
+  // 分层 stem 依次排在静音源之后；序号按实际存在的层顺延。
+  const stemInputs: string[] = [];
+  const layers: AudioMixLayers = {};
+  const stems = input.stems;
+  for (const name of ["dialogue", "ambient", "music"] as const) {
+    const path = stems?.[name];
+    if (!path) continue;
+    layers[name] = { inputIndex: input.segments.length + silentInputs.length + stemInputs.length };
+    stemInputs.push(path);
+  }
+  if (stems?.dialogueLufs !== undefined) layers.dialogueLufs = stems.dialogueLufs;
+  if (stems?.ambientGainDb !== undefined) layers.ambientGainDb = stems.ambientGainDb;
+  if (stems?.musicGainDb !== undefined) layers.musicGainDb = stems.musicGainDb;
   const audioGraph = buildAudioGraph({
-    segments: audioInputIndexes.map((inputIndex) => ({ inputIndex })),
+    segments: audioInputIndexes.map((inputIndex, index) => {
+      const segment = input.segments[index];
+      // 带音轨的片段随视频裁剪；静音占位源已按裁后时长生成，不再裁。
+      const trim = segment && segment.hasAudio !== false ? segmentTrimSec(segment) : null;
+      return { inputIndex, ...(trim ? { trim } : {}) };
+    }),
     ...(transition ? { crossfadeMs: Math.round(transition.durationSec * 1000) } : {}),
+    ...(stemInputs.length > 0 ? { layers } : {}),
+    // 全部片段静音占位且没有 stem：整条音轨是数字静音，不归一（见 buildAudioGraph.normalize）。
+    ...(stemInputs.length === 0 && input.segments.every((segment) => segment.hasAudio === false)
+      ? { normalize: false }
+      : {}),
   });
   const overlayInputs = input.overlays ?? [];
   const overlayFilters: string[] = [];
@@ -440,7 +629,7 @@ export function buildCompositeFfmpegArgs(input: {
   for (const [index] of overlayInputs.entries()) {
     const nextOutput = `[voverlay${index}]`;
     overlayFilters.push(
-      `${videoOutput}[${input.segments.length + silentInputs.length + index}:v:0]overlay=x=0:y=0:shortest=0${nextOutput}`,
+      `${videoOutput}[${input.segments.length + silentInputs.length + stemInputs.length + index}:v:0]overlay=x=0:y=0:shortest=0${nextOutput}`,
     );
     videoOutput = nextOutput;
   }
@@ -450,17 +639,32 @@ export function buildCompositeFfmpegArgs(input: {
     ...audioGraph,
     ...overlayFilters,
   ].join(";");
+  const subtitle = input.subtitle;
+  const subtitleInputIndex =
+    input.segments.length + silentInputs.length + stemInputs.length + overlayInputs.length;
   return [
     "-y",
     ...input.segments.flatMap((segment) => ["-i", segment.path]),
     ...silentInputs.flat(),
+    ...stemInputs.flatMap((path) => ["-i", path]),
     ...overlayInputs.flatMap((overlay) => ["-loop", "1", "-i", overlay]),
+    ...(subtitle ? ["-i", subtitle.path] : []),
     "-filter_complex",
     filter,
     "-map",
     videoOutput,
     "-map",
     "[aout]",
+    // 字幕输入排在最后，序号 = 之前所有输入之和；mov_text 是 mp4 唯一通用的文本字幕流
+    ...(subtitle
+      ? [
+          "-map",
+          `${subtitleInputIndex}:s`,
+          "-c:s",
+          "mov_text",
+          ...(subtitle.language ? ["-metadata:s:s:0", `language=${subtitle.language}`] : []),
+        ]
+      : []),
     "-c:v",
     "libx264",
     "-c:a",
@@ -561,13 +765,40 @@ export async function requireFfmpeg(
   return status;
 }
 
-/** 先做可用性检查再执行 ffmpeg；参数数组原样传递，返回子进程结果不做解析。 */
+/** ffmpeg 被调用方取消（`AbortSignal`）；`code` 稳定，调用方据此清理中间文件并按取消处理，不当失败重试。 */
+export class FfmpegAbortedError extends Error {
+  readonly code = "ffmpeg_aborted";
+
+  constructor(options?: { cause?: unknown }) {
+    super("ffmpeg_aborted", options);
+    this.name = "FfmpegAbortedError";
+  }
+}
+
+/**
+ * 先做可用性检查再执行 ffmpeg；参数数组原样传递，返回子进程结果不做解析。
+ * `signal` / `timeoutMs` 透传给 runner（D-508：长合片中途可停）：已取消则不启动子进程；
+ * 运行中被取消（runner 抛 AbortError 或信号已置位）统一抛 {@link FfmpegAbortedError}。
+ */
 export async function runFfmpeg(
   args: string[],
-  options: { runCommand?: FfmpegCommandRunner } = {},
+  options: { runCommand?: FfmpegCommandRunner; signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<FfmpegCommandResult | unknown> {
-  await requireFfmpeg(options);
-  return (options.runCommand ?? defaultRunCommand)("ffmpeg", [...args]);
+  if (options.signal?.aborted) throw new FfmpegAbortedError();
+  await requireFfmpeg(options.runCommand ? { runCommand: options.runCommand } : {});
+  if (options.signal?.aborted) throw new FfmpegAbortedError();
+  const commandOptions: FfmpegCommandOptions = {
+    ...(options.signal ? { signal: options.signal } : {}),
+    ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+  };
+  try {
+    return await (options.runCommand ?? defaultRunCommand)("ffmpeg", [...args], commandOptions);
+  } catch (error) {
+    const aborted =
+      options.signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
+    if (aborted) throw new FfmpegAbortedError({ cause: error });
+    throw error;
+  }
 }
 
 /** 末帧抽取的失败分类；前缀统一 `ffmpeg_last_frame_`，调用方按 code 分支。 */
@@ -912,3 +1143,356 @@ export async function extractLastFrame(input: ExtractLastFrameInput): Promise<La
 
 /** 明确别名：参数是产物路径，语义上等价于按操作命名的 `extractLastFrame`。 */
 export const extractLastFrameArtifact = extractLastFrame;
+
+/**
+ * stem 预混里的一条素材（D-416 环境床 / 音效、D-419 配乐共用）。
+ * 时间轴单位 ms；`startMs` 是它在成片时间线上的起点，`durationMs` 是它在时间线上占的长度。
+ */
+export interface StemItem {
+  path: string;
+  /** 素材文件时长，ms；循环时用来算 `aloop` 的缓存采样数与读取偏移取模。 */
+  fileDurationMs: number;
+  startMs: number;
+  durationMs: number;
+  /** 是否循环铺满 `durationMs`（床、配乐为真；一次性音效为假）。 */
+  loop?: boolean;
+  /** 从素材内部哪个位置开始读，ms；床按时间线累计时间连续读取，跨镜头不重启。 */
+  readOffsetMs?: number;
+  gainDb?: number;
+  fadeInMs?: number;
+  fadeOutMs?: number;
+}
+
+const STEM_SAMPLE_RATE = 48000;
+
+/**
+ * 场景切换处的床交叉淡化（D-416）：除最后一条外，每条向后延长 `overlapMs` 并在末尾淡出，
+ * 下一条在起点淡入同样时长，使切换处两张床重叠而不是静音缺口。输入需按 `startMs` 升序。
+ */
+export function withSceneCrossfade(items: StemItem[], overlapMs: number): StemItem[] {
+  return items.map((item, index) => {
+    const hasNext = index < items.length - 1;
+    const hasPrevious = index > 0;
+    return {
+      ...item,
+      durationMs: item.durationMs + (hasNext ? overlapMs : 0),
+      ...(hasNext ? { fadeOutMs: overlapMs } : {}),
+      ...(hasPrevious ? { fadeInMs: overlapMs } : {}),
+    };
+  });
+}
+
+const seconds = (ms: number): string => (ms / 1000).toFixed(3);
+
+/**
+ * 把一组素材预混成一条等长 stem 的 ffmpeg 参数（D-416 / D-417 / D-419）：
+ * 每条素材 = 统一 48 kHz 立体声 →（循环则 `aloop` 缓存整段素材后无限重复）→ `atrim` 取
+ * `[readOffset, readOffset+duration)` → 增益 → 可选淡入淡出（等功率 `qsin`）→ `adelay` 摆到时间线起点；
+ * 全部 `amix normalize=0` 求和（各路按自身电平相加，不被路数稀释），`apad`+`atrim` 把整条补齐 / 截到 `totalMs`
+ * （D-417：stem 时长必须等于时间线总长，零点与视频一致）。无素材输出等长静音（`anullsrc`）。
+ */
+export function buildStemMixFfmpegArgs(input: {
+  totalMs: number;
+  items: StemItem[];
+  outputPath: string;
+}): string[] {
+  if (!Number.isFinite(input.totalMs) || input.totalMs <= 0)
+    throw new Error("stem_total_ms_invalid");
+  const output = [
+    "-map",
+    "[out]",
+    "-c:a",
+    "pcm_s16le",
+    "-ar",
+    String(STEM_SAMPLE_RATE),
+    "-ac",
+    "2",
+  ];
+  if (input.items.length === 0) {
+    return [
+      "-y",
+      "-filter_complex",
+      `anullsrc=r=${STEM_SAMPLE_RATE}:cl=stereo,atrim=duration=${seconds(input.totalMs)}[out]`,
+      ...output,
+      input.outputPath,
+    ];
+  }
+  const chains = input.items.map((item, index) => {
+    if (
+      !item.path ||
+      !(item.durationMs > 0) ||
+      !(item.fileDurationMs > 0) ||
+      !Number.isFinite(item.startMs) ||
+      item.startMs < 0
+    ) {
+      throw new Error("stem_item_invalid");
+    }
+    const offsetMs = item.loop
+      ? (item.readOffsetMs ?? 0) % item.fileDurationMs
+      : (item.readOffsetMs ?? 0);
+    const steps = [`[${index}:a:0]aresample=${STEM_SAMPLE_RATE}`, "aformat=channel_layouts=stereo"];
+    if (item.loop) {
+      // size 是要缓存循环的采样数 = 整段素材；loop=-1 无限重复，长度由随后的 atrim 截定。
+      steps.push(
+        `aloop=loop=-1:size=${Math.round((item.fileDurationMs * STEM_SAMPLE_RATE) / 1000)}`,
+      );
+    }
+    steps.push(
+      `atrim=start=${seconds(offsetMs)}:duration=${seconds(item.durationMs)}`,
+      "asetpts=PTS-STARTPTS",
+      `volume=${(item.gainDb ?? 0).toFixed(2)}dB`,
+    );
+    if (item.fadeInMs) {
+      steps.push(`afade=t=in:st=0:d=${seconds(item.fadeInMs)}:curve=qsin`);
+    }
+    if (item.fadeOutMs) {
+      steps.push(
+        `afade=t=out:st=${seconds(Math.max(0, item.durationMs - item.fadeOutMs))}:d=${seconds(item.fadeOutMs)}:curve=qsin`,
+      );
+    }
+    const delay = Math.round(item.startMs);
+    steps.push(`adelay=${delay}|${delay}`);
+    return `${steps.join(",")}[s${index}]`;
+  });
+  const labels = input.items.map((_, index) => `[s${index}]`).join("");
+  const total = seconds(input.totalMs);
+  const mix =
+    input.items.length === 1
+      ? `${labels}apad=whole_dur=${total},atrim=duration=${total}[out]`
+      : `${labels}amix=inputs=${input.items.length}:normalize=0:duration=longest,apad=whole_dur=${total},atrim=duration=${total}[out]`;
+  return [
+    "-y",
+    ...input.items.flatMap((item) => ["-i", item.path]),
+    "-filter_complex",
+    [...chains, mix].join(";"),
+    ...output,
+    input.outputPath,
+  ];
+}
+
+// ── 成片装配：共享放大滤镜、轨成片、全片合集（成片装配入口 D-501 / D-504 / D-511）──────────
+
+/**
+ * 放大后的轻锐化：lanczos 放大会变软，`unsharp=5:5:0.45:5:5:0` 用 5×5 核、亮度锐化量 0.45（轻量档）、
+ * 色度不锐化补回。`creationHdUpscale`（首页 2K 档）与轨成片共用这一串，不各写一份。
+ */
+export const UPSCALE_SHARPEN_FILTER = "unsharp=5:5:0.45:5:5:0";
+
+/**
+ * 「短边拉到目标、长边跟随源画幅」的放大滤镜串（含锐化）：`-2` 让另一边按源比例取偶数（h264 要求）。
+ * 输出画幅由源决定，用于首页档位放大；要落到固定画框走 {@link buildTrackMasterFfmpegArgs}。
+ */
+export function buildShortEdgeUpscaleFilter(shortEdge: number): string {
+  return `scale='if(gt(iw,ih),-2,${shortEdge})':'if(gt(iw,ih),${shortEdge},-2)':flags=lanczos,${UPSCALE_SHARPEN_FILTER}`;
+}
+
+/** 轨成片统一帧率（H3 原生 24 fps，D-309 / D-504）。 */
+export const TRACK_MASTER_FPS = 24;
+
+/**
+ * 源显示比与交付画框允许的相对偏差（吸收 H3 档位的取整差）。设计稿 D-504 写 1%，但 H3 本地 768P 竖屏实际是
+ * 768×1344（比例 0.5714，距 9:16 偏 1.56%），1% 会把所有真实 H3 出片挡掉，所以取 2%（中心裁切损失 ≤ 2% 边缘）。
+ */
+export const TRACK_MASTER_ASPECT_TOLERANCE = 0.02;
+
+/**
+ * 轨成片（D-501）：把轨的已选视频确定性变换成交付画框的中间产物。
+ *
+ * 逐项意图：
+ * - `scale=…:force_original_aspect_ratio=increase:flags=lanczos` + `crop`：等比缩放到「刚好盖住画框」再中心裁切，
+ *   不加黑边、不拉伸；源显示比与画框偏差超过 1% 抛 `aspect_mismatch`（该走 reframe，不做隐式裁切）；
+ * - 源短边小于画框短边才追加 {@link UPSCALE_SHARPEN_FILTER}（放大补不出细节，只补 lanczos 的软度）；
+ * - `fps=24` 统一帧率（非 24 的源重采样），`setsar=1` 方形像素，`format=yuv420p` 通用播放；
+ * - `-an`：去掉模型音轨（D-307 总原则），人声 / 音效 / 配乐在合成阶段加；
+ * - `libx264 -preset medium -crf 17`：画质优先的中间产物，后续合片还会再编码一次；
+ * - `-movflags +faststart`：moov 前置。
+ */
+export function buildTrackMasterFfmpegArgs(input: {
+  sourcePath: string;
+  outputPath: string;
+  frame: { width: number; height: number };
+  /** 源视频的实际像素（ffprobe 所得），用于判断是否放大与画幅是否对得上。 */
+  source: { width: number; height: number };
+  fps?: number;
+}): string[] {
+  const { width, height } = input.frame;
+  const fps = input.fps ?? TRACK_MASTER_FPS;
+  if (
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    width <= 0 ||
+    height <= 0 ||
+    !(fps > 0)
+  ) {
+    throw new Error("track_master_frame_invalid");
+  }
+  const { width: sourceWidth, height: sourceHeight } = input.source;
+  if (!(sourceWidth > 0) || !(sourceHeight > 0)) throw new Error("track_master_source_invalid");
+  const targetRatio = width / height;
+  if (
+    Math.abs(sourceWidth / sourceHeight - targetRatio) / targetRatio >
+    TRACK_MASTER_ASPECT_TOLERANCE
+  ) {
+    throw new Error("aspect_mismatch");
+  }
+  const upscale = Math.min(sourceWidth, sourceHeight) < Math.min(width, height);
+  const filters = [
+    `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos`,
+    `crop=${width}:${height}`,
+    ...(upscale ? [UPSCALE_SHARPEN_FILTER] : []),
+    `fps=${fps}`,
+    "setsar=1",
+    "format=yuv420p",
+  ];
+  return [
+    "-y",
+    "-i",
+    input.sourcePath,
+    "-vf",
+    filters.join(","),
+    "-an",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "medium",
+    "-crf",
+    "17",
+    "-movflags",
+    "+faststart",
+    input.outputPath,
+  ];
+}
+
+/** 集间过渡（U-4 取 b，自评初值）：上一集尾淡出、黑场静音、下一集首淡入，单位秒。 */
+export const SERIES_FADE_OUT_SEC = 0.3;
+export const SERIES_GAP_SEC = 0.5;
+export const SERIES_FADE_IN_SEC = 0.3;
+
+/** 合集目标响度与静态增益触发容差（D-511）：偏离超过 1 LU 才补一次增益。 */
+export const SERIES_TARGET_LUFS = -14;
+export const SERIES_GAIN_TOLERANCE_LU = 1;
+
+const fixed3 = (value: number): string => value.toFixed(3);
+
+/**
+ * 全片合集（D-510 / D-511）：把各集成片接成一条，集间 0.3 s 淡出 + 0.5 s 黑场静音 + 0.3 s 淡入。
+ *
+ * - 一次 `concat`（视频与音频同在一个滤镜里，保证两者逐段对齐）整体重编码，因为淡入淡出必须重编码；
+ * - 首集只淡出、末集只淡入，单集不加过渡；
+ * - 黑场 / 静音用滤镜内的 `color` / `anullsrc` 生成，不增加输入；
+ * - **不做第二次 `loudnorm`**：集内已归一到 -14 LUFS，动态归一会让集与集之间出现压缩差异；
+ *   需要时只由调用方按实测给一个静态 `gainDb`（单一线性系数，{@link computeSeriesGainDb}）；
+ * - `-c:a aac -ar 48000`：交付音频规格；视频 `crf 18` 比轨成片略宽，成片已是二次编码。
+ * 各集必须同分辨率、24 fps（轨成片保证），否则 concat 会因参数不一致失败。
+ */
+export function buildSeriesCompilationFfmpegArgs(input: {
+  episodes: Array<{ path: string; durationSec: number }>;
+  frame: { width: number; height: number };
+  outputPath: string;
+  /** 合集总线的静态增益 dB；缺省不加。 */
+  gainDb?: number;
+  /** 软字幕内封，同合片。 */
+  subtitle?: { path: string; language?: string };
+}): string[] {
+  const count = input.episodes.length;
+  if (count === 0) throw new Error("series_episodes_required");
+  const minimum = SERIES_FADE_IN_SEC + SERIES_FADE_OUT_SEC;
+  for (const episode of input.episodes) {
+    if (!Number.isFinite(episode.durationSec) || episode.durationSec <= minimum) {
+      throw new Error("series_episode_duration_invalid");
+    }
+  }
+  const { width, height } = input.frame;
+  const chains: string[] = [];
+  const order: string[] = [];
+  input.episodes.forEach((episode, index) => {
+    const fadeIn = index > 0 ? `,fade=t=in:st=0:d=${fixed3(SERIES_FADE_IN_SEC)}` : "";
+    const fadeOutStart = fixed3(episode.durationSec - SERIES_FADE_OUT_SEC);
+    const fadeOut =
+      index < count - 1 ? `,fade=t=out:st=${fadeOutStart}:d=${fixed3(SERIES_FADE_OUT_SEC)}` : "";
+    chains.push(`[${index}:v:0]setpts=PTS-STARTPTS${fadeIn}${fadeOut}[v${index}]`);
+    const audioIn = index > 0 ? `,afade=t=in:st=0:d=${fixed3(SERIES_FADE_IN_SEC)}` : "";
+    const audioOut =
+      index < count - 1 ? `,afade=t=out:st=${fadeOutStart}:d=${fixed3(SERIES_FADE_OUT_SEC)}` : "";
+    chains.push(
+      `[${index}:a:0]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS${audioIn}${audioOut}[a${index}]`,
+    );
+    if (index > 0) {
+      chains.push(
+        `color=c=black:s=${width}x${height}:r=${TRACK_MASTER_FPS}:d=${fixed3(SERIES_GAP_SEC)},format=yuv420p,setsar=1[gv${index}]`,
+        `anullsrc=r=48000:cl=stereo,atrim=duration=${fixed3(SERIES_GAP_SEC)}[ga${index}]`,
+      );
+      order.push(`[gv${index}][ga${index}]`);
+    }
+    order.push(`[v${index}][a${index}]`);
+  });
+  const hasGain = input.gainDb !== undefined && input.gainDb !== 0;
+  const audioPad = hasGain ? "[acat]" : "[aout]";
+  chains.push(`${order.join("")}concat=n=${count * 2 - 1}:v=1:a=1[vout]${audioPad}`);
+  if (hasGain) chains.push(`[acat]volume=${fixed3(input.gainDb ?? 0)}dB[aout]`);
+  const subtitle = input.subtitle;
+  return [
+    "-y",
+    ...input.episodes.flatMap((episode) => ["-i", episode.path]),
+    ...(subtitle ? ["-i", subtitle.path] : []),
+    "-filter_complex",
+    chains.join(";"),
+    "-map",
+    "[vout]",
+    "-map",
+    "[aout]",
+    ...(subtitle
+      ? [
+          "-map",
+          `${count}:s`,
+          "-c:s",
+          "mov_text",
+          ...(subtitle.language ? ["-metadata:s:s:0", `language=${subtitle.language}`] : []),
+        ]
+      : []),
+    "-c:v",
+    "libx264",
+    "-preset",
+    "medium",
+    "-crf",
+    "18",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-ar",
+    "48000",
+    "-movflags",
+    "+faststart",
+    input.outputPath,
+  ];
+}
+
+/** 各集在合集时间线上的起点（ms）：前面各集时长之和 + 每个集间黑场；用于平移各集字幕 cue（D-510）。 */
+export function seriesEpisodeOffsetsMs(
+  durationsMs: number[],
+  gapMs: number = SERIES_GAP_SEC * 1000,
+): number[] {
+  let cursor = 0;
+  return durationsMs.map((duration) => {
+    const start = cursor;
+    cursor += duration + gapMs;
+    return start;
+  });
+}
+
+/**
+ * 合集静态增益（D-511）：实测整体响度偏离目标不超过容差返回 0（不动）；否则返回补足所需的单一增益 dB。
+ * 未测到响度抛 `series_loudness_unmeasured`（静音或解析失败不能当通过）。
+ */
+export function computeSeriesGainDb(
+  measuredLufs: number | null,
+  target: number = SERIES_TARGET_LUFS,
+  toleranceLu: number = SERIES_GAIN_TOLERANCE_LU,
+): number {
+  if (measuredLufs === null || !Number.isFinite(measuredLufs)) {
+    throw new Error("series_loudness_unmeasured");
+  }
+  const delta = target - measuredLufs;
+  return Math.abs(delta) <= toleranceLu ? 0 : delta;
+}

@@ -1102,6 +1102,152 @@ function reconcileLegacyMigrations(db: MarkArtLandDb, folder: string) {
         .run(continuityAckHash, continuityAckEntry.when);
     }
   }
+
+  // 2026-10-12（成片质量审计与配音架构调整 U4）：idx 14 给 `projects` 加可空的
+  // `narration_voice_id` 列。列已在而迁移记录缺失的库（baseline 调和后重放当前形状）不登记
+  // 会让 drizzle 重放这条 ALTER 并撞「duplicate column」。语义同 idx 12 / 13。
+  // 列已改名为 `narrator_voice_profile_id`（idx 17）的库同样算已具备 idx 14 的形状：只登记、不重放。
+  replayRegisteredMigration(
+    db,
+    folder,
+    journal,
+    14,
+    () =>
+      tableExists(db, "projects") &&
+      (columnExists(db, "projects", "narration_voice_id") ||
+        columnExists(db, "projects", "narrator_voice_profile_id")),
+    () => null,
+  );
+
+  // 2026-10-12（角色设定板人工确认门 U2）：idx 15 给 `assets` 加 `sheet_confirmed_image_path` 并把
+  // 存量角色的当前图一次性标为已确认。重放时回填只补仍为 NULL 的行，不覆盖用户之后的重置。
+  replayRegisteredAddColumnMigration(
+    db,
+    folder,
+    journal,
+    15,
+    "assets",
+    "sheet_confirmed_image_path",
+  );
+
+  // 2026-10-12（音色库与音效素材库）：idx 16 新建 voice_profiles / sound_library_entries /
+  // project_sound_choices。表已在而迁移记录缺失的库按 IF NOT EXISTS 重放并登记，免得 drizzle
+  // 重放 CREATE 撞「table already exists」。
+  replayRegisteredCreateTablesMigration(db, folder, journal, 16, [
+    "voice_profiles",
+    "sound_library_entries",
+    "project_sound_choices",
+  ]);
+
+  // 2026-10-12（音色绑定旧结构退役）：idx 17 改名 `projects.narration_voice_id`、删除
+  // `audio_bindings` 与 `assets.voice_id`，并把既有音色转成预设 profile。结构已是终态（新列都在）而
+  // 迁移记录缺失的库只登记、不重放：重放会重复改名 / 重复删列。
+  replayRegisteredMigration(
+    db,
+    folder,
+    journal,
+    17,
+    () =>
+      columnExists(db, "projects", "narrator_voice_profile_id") &&
+      columnExists(db, "assets", "voice_profile_id"),
+    () => null,
+  );
+
+  // 2026-10-12（成片装配入口）：idx 18 新建 delivery_compilations / delivery_compilation_members。
+  // 表已在而迁移记录缺失的库按 IF NOT EXISTS 重放并登记。
+  replayRegisteredCreateTablesMigration(db, folder, journal, 18, [
+    "delivery_compilations",
+    "delivery_compilation_members",
+  ]);
+}
+
+/**
+ * 对「迁移记录缺失但结构已在」的库幂等重放某条迁移并登记 `__drizzle_migrations`。
+ *
+ * 仅当前一条迁移已应用、且 `started()` 为真（结构已部分或全部存在）时才动作；结构还没有的库
+ * 交给 drizzle 正常执行。`rewrite` 把每条语句改写成幂等形式，返回 null 表示跳过该语句。
+ * 读不到 SQL 文件直接抛，不让库停在中间形状。
+ */
+function replayRegisteredMigration(
+  db: MarkArtLandDb,
+  folder: string,
+  journal: DrizzleJournal,
+  idx: number,
+  started: () => boolean,
+  rewrite: (sql: string) => string | null,
+): void {
+  const client = db.$client;
+  const entry = journal.entries.find((candidate) => candidate.idx === idx);
+  const predecessor = journal.entries
+    .filter((candidate) => candidate.idx < idx)
+    .sort((left, right) => right.idx - left.idx)[0];
+  const predecessorApplied = predecessor
+    ? Boolean(
+        client
+          .prepare("SELECT 1 FROM __drizzle_migrations WHERE created_at >= ? LIMIT 1")
+          .get(predecessor.when),
+      )
+    : true;
+  if (!entry || !predecessorApplied || !started()) return;
+  const sqlText = readFileSync(join(folder, `${entry.tag}.sql`), "utf8");
+  client.transaction(() => {
+    for (const statement of sqlText.split(/--> statement-breakpoint/)) {
+      const sql = statement.trim();
+      if (!sql) continue;
+      const rewritten = rewrite(sql);
+      if (rewritten !== null) client.exec(rewritten);
+    }
+  })();
+  const hash = createHash("sha256").update(sqlText).digest("hex");
+  if (!client.prepare("SELECT hash FROM __drizzle_migrations WHERE hash = ?").get(hash)) {
+    client
+      .prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)")
+      .run(hash, entry.when);
+  }
+}
+
+/** 「只含 ADD COLUMN 的迁移」：目标列已在时跳过该 ADD，其余语句原样重放。 */
+function replayRegisteredAddColumnMigration(
+  db: MarkArtLandDb,
+  folder: string,
+  journal: DrizzleJournal,
+  idx: number,
+  table: string,
+  column: string,
+): void {
+  const addColumn = new RegExp(
+    `^ALTER TABLE [\`"]?${table}[\`"]? ADD [\`"]?(${column})[\`"]?\\s`,
+    "i",
+  );
+  replayRegisteredMigration(
+    db,
+    folder,
+    journal,
+    idx,
+    () => tableExists(db, table) && columnExists(db, table, column),
+    (sql) => (addColumn.test(sql) && columnExists(db, table, column) ? null : sql),
+  );
+}
+
+/** 「只含新建表与索引的迁移」：任一目标表已在就改写成 IF NOT EXISTS 重放。 */
+function replayRegisteredCreateTablesMigration(
+  db: MarkArtLandDb,
+  folder: string,
+  journal: DrizzleJournal,
+  idx: number,
+  tables: readonly string[],
+): void {
+  replayRegisteredMigration(
+    db,
+    folder,
+    journal,
+    idx,
+    () => tables.some((table) => tableExists(db, table)),
+    (sql) =>
+      sql
+        .replace(/^CREATE TABLE /i, "CREATE TABLE IF NOT EXISTS ")
+        .replace(/^CREATE (UNIQUE )?INDEX /i, "CREATE $1INDEX IF NOT EXISTS "),
+  );
 }
 
 /**
@@ -1128,8 +1274,11 @@ function ensureLegacyBaselineTables(db: MarkArtLandDb, folder: string): void {
     .entries?.[0] as JournalEntry | undefined;
   if (!baselineEntry) return;
   const baselineSql = readFileSync(join(folder, `${baselineEntry.tag}.sql`), "utf8");
+  // 已被后续迁移退役的表不能被 baseline 缺表修复建回来，否则每次启动都会复活它。
+  const retiredBaselineTable = /`audio_bindings`|audio_bind_project_idx/;
   const statements = baselineSql
     .split(/--> statement-breakpoint/)
+    .filter((statement) => !retiredBaselineTable.test(statement))
     .map((statement) => ({
       sql: statement
         .replace(/CREATE TABLE(?! IF NOT EXISTS)/g, "CREATE TABLE IF NOT EXISTS")

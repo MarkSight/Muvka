@@ -120,6 +120,49 @@ export function readShotContinuityState(value: unknown): ShotContinuityStateRead
 }
 
 /**
+ * 镜头音效类别词表（设计稿 2026-10-12-音色设计与本地音效素材库 D-411）。
+ * `amb.*` 是持续的环境床，`sfx.*` 是离散的一次性音效，`other` 表示词表未覆盖，由下游报 `sfx_unmapped`。
+ */
+export const SOUND_EFFECT_CATEGORIES = [
+  "amb.room_tone",
+  "amb.construction_piling",
+  "amb.fan_hum",
+  "amb.hvac_aircon",
+  "amb.fluorescent_hum",
+  "amb.city_traffic",
+  "amb.rain_thunder",
+  "amb.wind",
+  "amb.elevator",
+  "amb.car_interior",
+  "amb.crowd_press",
+  "sfx.phone_ui",
+  "sfx.keyboard_mouse",
+  "sfx.footsteps",
+  "sfx.paper",
+  "sfx.door",
+  "sfx.chair_furniture",
+  "sfx.pen_marker",
+  "sfx.cup_bottle",
+  "sfx.cloth_zip",
+  "sfx.body_breath",
+  "other",
+] as const;
+/** 镜头音效类别。 */
+export const SoundEffectCategorySchema = z.enum(SOUND_EFFECT_CATEGORIES);
+export type SoundEffectCategory = z.infer<typeof SoundEffectCategorySchema>;
+
+/** 单条画内音效：描述文本、素材类别与可选的镜内触发秒数。 */
+export const SoundEffectSchema = z
+  .object({
+    text: z.string().trim().min(1).max(200),
+    category: SoundEffectCategorySchema,
+    /** 镜内触发时刻（秒，相对镜头起点）；省略表示不限定，由混音规划均匀排布或铺满整镜。 */
+    atSec: z.number().nonnegative().optional(),
+  })
+  .strict();
+export type SoundEffect = z.infer<typeof SoundEffectSchema>;
+
+/**
  * 单个分镜镜头的结构化视频描述，是模型专用提示词的唯一事实来源。
  * 构建器只能重排表达，不能补造资产、台词、镜头或情节。
  */
@@ -138,6 +181,10 @@ export const VideoDescSchema = z.object({
   characterAction: z.string().default(""),
   emotion: z.string().default(""),
   lighting: z.string().default(""),
+  /** 机位说明（如过肩、正反打的一方）；未规划时为空串。 */
+  cameraPosition: z.string().default(""),
+  /** 轴线与视线方向说明，供对话镜头保持 180 度轴线；未规划时为空串。 */
+  axisNote: z.string().default(""),
   dialogue: z
     .array(
       z.object({
@@ -151,17 +198,19 @@ export const VideoDescSchema = z.object({
     )
     .default([]),
   /** 画内音效描述列表；不含配乐。 */
-  soundEffects: z.array(z.string()).default([]),
+  soundEffects: z.array(SoundEffectSchema).default([]),
   /** 与具体 provider 无关、可持久保存的镜头连续性事实。 */
   continuityState: ShotContinuityStateSchema.optional(),
 });
-/** 视频描述的应用类型；旧调用方可暂不提供镜头强度与运动区域。 */
+/** 视频描述的应用类型；调用方可暂不提供镜头强度、运动区域、机位与轴线说明（解析时由 schema 补默认值）。 */
 export type VideoDesc = Omit<
   z.infer<typeof VideoDescSchema>,
-  "cameraIntensity" | "motionRegions"
+  "cameraIntensity" | "motionRegions" | "cameraPosition" | "axisNote"
 > & {
   cameraIntensity?: "low" | "medium" | "high";
   motionRegions?: MotionRegion[];
+  cameraPosition?: string;
+  axisNote?: string;
 };
 
 /** 一次重试的时间戳与原因记录。 */

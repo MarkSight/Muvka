@@ -1,5 +1,5 @@
 /**
- * 分镜台词配音入口：给一批分镜排队 TTS 任务。
+ * 分镜台词配音入口：给一批分镜排队逐句 TTS 任务。
  *
  * 数据通道：分镜表/生成表单 → 本路由 → `TaskCenter.createOrReuseActive` → `tts_generation` worker；
  * 音频资产与轨道音频引用都由 worker 产出，本层不写行。
@@ -34,8 +34,8 @@ const Body = z.object({
  * 输出：标准任务提交结构（`taskIds` / `createdTaskIds` / `reusedTaskIds` / `deduped`）。
  * 错误：404 `not_found`；400 `invalid_input`；409 `model_not_configured`（带 `kind: "tts"`）。
  * 副作用：逐行建任务，并在新建时把该行音频状态置 `queue`；复用时不改状态。任务只带分镜 id，
- * 读哪段文本与音色解析都在 worker 里（取该行的 `subtitle`）；本层不查 `subtitle`，所以空台词的行走完
- * 入队后在 worker 里失败。
+ * 读哪些台词与音色解析都在 worker 里（按句取该行 `video_desc.dialogue[]`）；本层不查台词，所以没有台词的行
+ * 走完入队后在 worker 里失败（`storyboard_no_dialogue`）。
  * 幂等：去重由 `createOrReuseActive` 按 type、model、关联分镜与 payload 判定，同一行不会重复下单。
  */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {

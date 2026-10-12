@@ -132,6 +132,17 @@ export const TtsModelDefSchema = z.object({
       }),
     )
     .default([]),
+  /**
+   * 模型支持的音色获取方式：`preset` 用声明的预设 voiceId，`design` 由文字描述生成音色，
+   * `reference_clone` 用「参考音频 + 逐字转写」克隆。未声明按只支持 preset。
+   */
+  voiceModes: z.array(z.enum(["preset", "design", "reference_clone"])).default(["preset"]),
+  /** 请求体方言：`openai` 为 OpenAI 兼容语音请求，`vllm_omni_qwen3` 额外携带 task_type / ref_audio / ref_text / language。 */
+  speechDialect: z.enum(["openai", "vllm_omni_qwen3"]).default("openai"),
+  /** 是否接受语气指令 `instructions`；只有有官方文档或部署证据时才声明 true，未核实一律 false。 */
+  supportsInstructions: z.boolean().default(false),
+  /** 可传给 `language` 的取值；空数组表示不发送 `language`。 */
+  languages: z.array(z.string()).default([]),
   ...perModelTransport,
 });
 

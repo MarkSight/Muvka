@@ -17,11 +17,12 @@ import {
   agentDecisionCandidates,
   agentSessions,
   assets,
-  audioBindings,
   chapterEvents,
   chapters,
   characterBios,
   creativeMemory,
+  deliveryCompilationMembers,
+  deliveryCompilations,
   deliveryTimelineItems,
   deliveryTimelines,
   derivedAssets,
@@ -38,6 +39,7 @@ import {
   novelMemory,
   novels,
   productionWorkspaces,
+  projectSoundChoices,
   projects,
   promoBatchRuns,
   reviewAnnotations,
@@ -45,6 +47,7 @@ import {
   scriptEpisodes,
   scriptWorkspaces,
   settings,
+  soundLibraryEntries,
   storyBible,
   storyboardAssets,
   storyboards,
@@ -55,6 +58,7 @@ import {
   videoTrackReferences,
   videoTrackStoryboards,
   videoTracks,
+  voiceProfiles,
   worldbuilding,
 } from "@markartland/db";
 import { now } from "@markartland/shared";
@@ -290,6 +294,14 @@ function collectProjectAuxiliaryFileRefs(db: MarkArtLandDb, projectId: string): 
  * 反过来会留下悬挂引用。`settings` 里只删该项目的活动会话键，不动全局配置。
  */
 function deleteProjectRows(db: ProjectDeletionDb, projectId: string): void {
+  // 合集成员以 restrict 外键引用时间线、输出候选、门禁运行与剧集，必须先于它们；成员先于合集。
+  db.delete(deliveryCompilationMembers)
+    .where(eq(deliveryCompilationMembers.projectId, projectId))
+    .run();
+  db.delete(deliveryCompilations).where(eq(deliveryCompilations.projectId, projectId)).run();
+  // 声音选择先于素材条目、条目先于媒体版本：它们按 restrict 外键引用下游行。
+  db.delete(projectSoundChoices).where(eq(projectSoundChoices.projectId, projectId)).run();
+  db.delete(soundLibraryEntries).where(eq(soundLibraryEntries.projectId, projectId)).run();
   db.delete(deliveryTimelineItems).where(eq(deliveryTimelineItems.projectId, projectId)).run();
   db.delete(deliveryTimelines).where(eq(deliveryTimelines.projectId, projectId)).run();
   db.delete(episodeCharacterBindings)
@@ -305,8 +317,9 @@ function deleteProjectRows(db: ProjectDeletionDb, projectId: string): void {
   db.delete(storyboards).where(eq(storyboards.projectId, projectId)).run();
   db.delete(derivedAssets).where(eq(derivedAssets.projectId, projectId)).run();
   db.delete(assets).where(eq(assets.projectId, projectId)).run();
+  // assets.voice_profile_id 引用音色库，必须等角色资产删完再删 profile。
+  db.delete(voiceProfiles).where(eq(voiceProfiles.projectId, projectId)).run();
   db.delete(imageFlows).where(eq(imageFlows.projectId, projectId)).run();
-  db.delete(audioBindings).where(eq(audioBindings.projectId, projectId)).run();
   db.delete(episodeProductionWorkspaces)
     .where(eq(episodeProductionWorkspaces.projectId, projectId))
     .run();

@@ -35,6 +35,41 @@ export function isProjectMediaRef(dataRef: string, projectId: string): boolean {
   return dataRef.startsWith("storage/") || dataRef.startsWith(`projects/${projectId}/uploads/`);
 }
 
+/**
+ * 交付成片旁的外挂文件引用：同名 `.srt`（字幕）与 `.sound-credits.txt`（素材署名），由装配 worker 与成片并列写出。
+ * 授权（`canReadProjectMediaRef`）与交付页展示（`deliveryArtifactPaths`）共用这一个命名规则。
+ */
+export function deliverySidecarRefs(outputRef: string): { srt: string; credits: string } {
+  const base = outputRef.replace(/\.[^./]+$/, "");
+  return { srt: `${base}.srt`, credits: `${base}.sound-credits.txt` };
+}
+
+/** 本项目交付成片（时间线 / 合集产物）的外挂文件：只有与某个成片同名的 srt / 署名文件才算。 */
+function isDeliverySidecar(db: MarkArtLandDb, projectId: string, dataRef: string): boolean {
+  return db
+    .select({ file: mediaCandidates.filePath })
+    .from(mediaCandidates)
+    .where(
+      and(
+        eq(mediaCandidates.projectId, projectId),
+        inArray(mediaCandidates.targetKind, ["delivery_timeline", "delivery_compilation"]),
+        eq(mediaCandidates.mediaKind, "video_composite"),
+      ),
+    )
+    .all()
+    .some((row) => {
+      if (!row.file) return false;
+      try {
+        const output = normalizeStoredRef(row.file);
+        if (!output) return false;
+        const sidecars = deliverySidecarRefs(output);
+        return dataRef === sidecars.srt || dataRef === sidecars.credits;
+      } catch {
+        return false;
+      }
+    });
+}
+
 /** 已解析 realpath 的规范 data ref；用户身份必须来自 requireProject 等可信服务端上下文。 */
 export function canReadProjectMediaRef(
   db: MarkArtLandDb,
@@ -108,7 +143,8 @@ export function canReadProjectMediaRef(
   // 旧上传路径仍只允许当前项目目录，旧 storage 必须实际出现在本项目媒体字段。
   return (
     isProjectMediaRef(dataRef, projectId) &&
-    legacyProjectRefs(db, projectId).some((ref) => sameRef(ref, dataRef))
+    (legacyProjectRefs(db, projectId).some((ref) => sameRef(ref, dataRef)) ||
+      isDeliverySidecar(db, projectId, dataRef))
   );
 }
 

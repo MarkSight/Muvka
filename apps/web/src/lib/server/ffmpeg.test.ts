@@ -323,7 +323,7 @@ describe("确定性视频转场预设", () => {
         "[0:a:0]aresample=async=1,asetpts=PTS-STARTPTS[a0];" +
         "[1:a:0]aresample=async=1,asetpts=PTS-STARTPTS[a1];" +
         "[a0][a1]acrossfade=d=0.120:c1=tri:c2=tri[a_crossfade_1];" +
-        "[a_crossfade_1]loudnorm=I=-14:TP=-1.5:LRA=11[aout]",
+        "[a_crossfade_1]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,alimiter=limit=0.668:level=disabled:attack=5:release=50[aout]",
     );
   });
 
@@ -420,7 +420,9 @@ describe("LTX 原生音频合成图", () => {
     const filter = graph.join(";");
 
     expect(filter).toContain("[0:a:0]");
-    expect(filter).toContain("loudnorm=I=-14:TP=-1.5:LRA=11[aout]");
+    expect(filter).toContain(
+      "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,alimiter=limit=0.668:level=disabled:attack=5:release=50[aout]",
+    );
     expect(filter).not.toContain("acrossfade");
     expect(filter).not.toContain("music");
   });
@@ -433,7 +435,86 @@ describe("LTX 原生音频合成图", () => {
 
     expect(filter.match(/acrossfade/g)).toHaveLength(2);
     expect(filter).toContain("acrossfade=d=0.120:c1=tri:c2=tri");
-    expect(filter).toContain("loudnorm=I=-14:TP=-1.5:LRA=11[aout]");
+    expect(filter).toContain(
+      "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,alimiter=limit=0.668:level=disabled:attack=5:release=50[aout]",
+    );
+  });
+});
+
+describe("三层混音与真峰值上限（D-309）", () => {
+  const limiter = "alimiter=limit=0.668:level=disabled:attack=5:release=50";
+
+  it("无分层时总线末端 loudnorm 之后接真峰值限幅，输出仍是 [aout]", () => {
+    const filter = buildAudioGraph({ segments: [{ inputIndex: 0 }] }).join(";");
+    expect(filter).toContain(`loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,${limiter}[aout]`);
+    expect(filter).not.toContain("amix");
+  });
+
+  it("人声 / 环境 / 配乐三层：人声 -16 LUFS、环境 -18 dB、配乐 -10 dB 并被人声侧链压低，再 amix", () => {
+    const filter = buildAudioGraph({
+      segments: [{ inputIndex: 0 }],
+      layers: { dialogue: { inputIndex: 1 }, ambient: { inputIndex: 2 }, music: { inputIndex: 3 } },
+    }).join(";");
+    expect(filter).toContain(
+      "[1:a:0]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,asplit=2[a_dialogue][a_dialogue_sc]",
+    );
+    expect(filter).toContain(
+      "[2:a:0]aresample=48000,aformat=channel_layouts=stereo,volume=-18dB[a_ambient]",
+    );
+    expect(filter).toContain(
+      "[3:a:0]aresample=48000,aformat=channel_layouts=stereo,volume=-10dB[a_bed]",
+    );
+    expect(filter).toContain(
+      "[a_bed][a_dialogue_sc]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[a_score]",
+    );
+    expect(filter).toContain(
+      "[a0][a_dialogue][a_ambient][a_score]amix=inputs=4:normalize=0:duration=first[a_mix]",
+    );
+    expect(filter).toContain(
+      `[a_mix]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,${limiter}[aout]`,
+    );
+  });
+
+  it("只有人声层：不产生侧链，人声不 asplit", () => {
+    const filter = buildAudioGraph({
+      segments: [{ inputIndex: 0 }],
+      layers: { dialogue: { inputIndex: 1 } },
+    }).join(";");
+    expect(filter).not.toContain("sidechaincompress");
+    expect(filter).not.toContain("asplit");
+    expect(filter).toContain("[a0][a_dialogue]amix=inputs=2:normalize=0:duration=first[a_mix]");
+  });
+
+  it("层输入序号非法抛错", () => {
+    expect(() =>
+      buildAudioGraph({ segments: [{ inputIndex: 0 }], layers: { music: { inputIndex: -1 } } }),
+    ).toThrow("audio_input_index_invalid");
+  });
+
+  it("合成参数：分层 stem 排在静音源之后、叠层之前，序号随之后移", () => {
+    const args = buildCompositeFfmpegArgs({
+      segments: [
+        { path: "a.mp4", kind: "cg", hasAudio: false, durationSec: 4 },
+        { path: "b.mp4", kind: "cg" },
+      ],
+      stems: { dialogue: "dlg.wav", music: "bgm.wav" },
+      overlays: ["ov.png"],
+      outputPath: "out.mp4",
+    });
+    // 输入顺序：a、b、静音源(2)、dlg(3)、bgm(4)、叠层(5)
+    const inputs = args.flatMap((arg, i) => (args[i - 1] === "-i" ? [arg] : []));
+    expect(inputs).toEqual([
+      "a.mp4",
+      "b.mp4",
+      "anullsrc=r=48000:cl=stereo",
+      "dlg.wav",
+      "bgm.wav",
+      "ov.png",
+    ]);
+    const filter = getFilterComplex(args);
+    expect(filter).toContain("[3:a:0]aresample=48000");
+    expect(filter).toContain("[4:a:0]aresample=48000");
+    expect(filter).toContain("[5:v:0]overlay=x=0:y=0");
   });
 });
 

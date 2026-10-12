@@ -77,6 +77,25 @@ async function fakeFetch(url: string, init?: RequestInit): Promise<Response> {
 }
 
 /** 出站策略整体替换成假响应，避免测试真的发网络请求。 */
+/**
+ * 入库时按镜头音轨策略去模型音轨（D-307）会调 ffmpeg；这里的视频字节是假的，所以只替身「去音轨」这一种调用
+ *（把输入原样复制成输出），其余 ffmpeg 调用仍走真实实现，让拼接失败等既有断言保持原样。
+ */
+vi.mock("./ffmpeg", async () => {
+  const actual = await vi.importActual<typeof import("./ffmpeg")>("./ffmpeg");
+  const { copyFileSync } = await import("node:fs");
+  return {
+    ...actual,
+    runFfmpeg: vi.fn(async (args: string[], options: Parameters<typeof actual.runFfmpeg>[1]) => {
+      if (args.includes("-an")) {
+        copyFileSync(args[args.indexOf("-i") + 1] as string, args[args.length - 1] as string);
+        return undefined;
+      }
+      return actual.runFfmpeg(args, options);
+    }),
+  };
+});
+
 vi.mock("./outboundPolicy", () => ({
   providerPolicyFetch: (url: string, init?: RequestInit) => fakeFetch(String(url), init),
   fetchWithOutboundPolicy: (url: string, init?: RequestInit & { purpose?: string }) =>
@@ -234,6 +253,7 @@ function addContinuityTrack(
           type,
           name: id,
           generatedImagePath: `https://assets.test/${id}.png`,
+          sheetConfirmedImagePath: `https://assets.test/${id}.png`,
           createdAt: 1,
           updatedAt: 1,
         })),
@@ -658,6 +678,72 @@ describe("video worker carrier admission", () => {
     expect(frozenSnapshot(db).mode).toBe("first");
   });
 
+  describe("首帧版式 / 复制证据（D-314）", () => {
+    /** 上下两块亮度差很大的分屏图：版式检查必然命中。 */
+    const splitScreen = async () => ({
+      width: 128,
+      height: 128,
+      data: Uint8Array.from({ length: 128 * 128 }, (_v, i) => (i < 128 * 64 ? 20 : 230)),
+    });
+    /** 缓慢渐变的单画面：版式与复制检查都不命中。 */
+    const cleanFrame = async () => ({
+      width: 128,
+      height: 128,
+      data: Uint8Array.from({ length: 128 * 128 }, (_v, i) => 100 + ((i % 128) >> 3)),
+    });
+
+    it("自动通过但版式存疑的首帧需要人工确认：派发前以 keyframe_confirmation_required 拦下，带证据", async () => {
+      const model = encodeModelRef("hailuo-minimax", "MiniMax-H3");
+      const db = makeDb("hailuo-minimax");
+      addContinuityTrack(db, { model });
+      addQualifiedFrame(db, { storyboardId: "shot_1", role: "first_frame", order: 0 });
+
+      await expect(
+        runVideoGeneration(db, task(model), undefined, undefined, undefined, {
+          decodeKeyframe: splitScreen,
+        }),
+      ).rejects.toThrow(/keyframe_confirmation_required.*layout_suspected/);
+
+      expect(capture.vendor).toHaveLength(0);
+      expect(db.select().from(videoCandidates).all()).toHaveLength(0);
+      expect(db.select().from(videoTracks).get()?.state).not.toBe("failed");
+    });
+
+    it("人工批准过的存疑首帧可以派发", async () => {
+      const model = encodeModelRef("hailuo-minimax", "MiniMax-H3");
+      const db = makeDb("hailuo-minimax");
+      addContinuityTrack(db, { model });
+      addQualifiedFrame(db, {
+        storyboardId: "shot_1",
+        role: "first_frame",
+        order: 0,
+        gate: "manual_approve",
+      });
+
+      await runVideoGeneration(db, task(model), undefined, undefined, undefined, {
+        decodeKeyframe: splitScreen,
+      });
+
+      expect(capture.vendor).toHaveLength(1);
+    });
+
+    it("版式正常的首帧不受影响；解码不了（返回 null）时不拦截", async () => {
+      const model = encodeModelRef("hailuo-minimax", "MiniMax-H3");
+      for (const decodeKeyframe of [cleanFrame, async () => null]) {
+        capture.vendor = [];
+        const db = makeDb("hailuo-minimax");
+        addContinuityTrack(db, { model });
+        addQualifiedFrame(db, { storyboardId: "shot_1", role: "first_frame", order: 0 });
+
+        await runVideoGeneration(db, task(model), undefined, undefined, undefined, {
+          decodeKeyframe,
+        });
+
+        expect(capture.vendor).toHaveLength(1);
+      }
+    });
+  });
+
   it("does not qualify a manually rejected keyframe", async () => {
     const model = encodeModelRef("hailuo-minimax", "MiniMax-H3");
     const db = makeDb("hailuo-minimax");
@@ -734,6 +820,7 @@ function addGatedTrack(db: ReturnType<typeof makeDb>, model: string) {
       type: "character",
       name: "hero",
       generatedImagePath: "https://assets.test/hero.png",
+      sheetConfirmedImagePath: "https://assets.test/hero.png",
       structured: { visualSpec: CHARACTER_VISUAL_SPEC },
       createdAt: 1,
       updatedAt: 1,

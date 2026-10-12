@@ -71,6 +71,11 @@ function replaceAssetImage(
 ): void {
   if (target.kind === "asset") {
     db.update(assets).set({ generatedImagePath: dataRef }).where(eq(assets.id, target.id)).run();
+    // 角色换图后用户重新确认设定板（U2）：确认绑定的是图片路径，不同步的话新图按未确认处理。
+    db.update(assets)
+      .set({ sheetConfirmedImagePath: dataRef })
+      .where(and(eq(assets.id, target.id), eq(assets.type, "character")))
+      .run();
   } else {
     db.update(derivedAssets)
       .set({ generatedImagePath: dataRef })
@@ -383,7 +388,7 @@ describe("continuity staleness read model", () => {
     expect(result.regenerationFrontier.map((node) => node.id)).toEqual(["char_lin"]);
   });
 
-  it("marks the storyboard stale when a scene body changes", () => {
+  it("stays fresh when only the scene body changes: with two characters in frame the scene is a text mention (D-313)", () => {
     const { db } = setup();
     replaceAssetImage(
       db,
@@ -392,20 +397,45 @@ describe("continuity staleness read model", () => {
       "sha256-station-day-v2",
     );
 
+    expect(storyboardResult(db).status).toBe("fresh");
+  });
+
+  it("a replaced character image that was not re-confirmed is unavailable, not silently fresh (U2)", () => {
+    const { db } = setup();
+    db.update(assets)
+      .set({ generatedImagePath: "https://assets.test/qiao-unconfirmed.png" })
+      .where(eq(assets.id, "char_qiao"))
+      .run();
+
+    const result = storyboardResult(db);
+
+    expect(result.status).toBe("stale");
+    expect(result.reasons).toContain("current_hash_unavailable");
+  });
+
+  it("marks the storyboard stale when the second character body changes", () => {
+    const { db } = setup();
+    replaceAssetImage(
+      db,
+      { kind: "asset", id: "char_qiao" },
+      "https://assets.test/qiao-v2.png",
+      "sha256-qiao-v2",
+    );
+
     const result = storyboardResult(db);
 
     expect(result.status).toBe("stale");
     expect(result.deltas).toEqual([
       expect.objectContaining({
         kind: "changed",
-        semanticRole: "scene",
-        source: { kind: "asset", id: "scene_station_day" },
+        semanticRole: "identity",
+        source: { kind: "asset", id: "char_qiao" },
       }),
     ]);
     expect(result.reasons).toEqual(["material_changed"]);
     expect(result.regenerationFrontier[0]).toMatchObject({
       kind: "asset",
-      id: "scene_station_day",
+      id: "char_qiao",
       reason: "material_source",
     });
   });
@@ -849,9 +879,9 @@ describe("continuity staleness read model", () => {
     const { db } = setup();
     replaceAssetImage(
       db,
-      { kind: "asset", id: "scene_station_day" },
-      "https://assets.test/station-day-v2.png",
-      "sha256-station-day-v2",
+      { kind: "asset", id: "char_qiao" },
+      "https://assets.test/qiao-v2.png",
+      "sha256-qiao-v2",
     );
     const candidatesBefore = db.select().from(mediaCandidates).all();
     const assetsBefore = db.select().from(assets).all();
@@ -930,15 +960,19 @@ describe("continuity staleness read model", () => {
         .filter((material) => material.modality !== "text")
         .map((material) => material.materialId),
     ).toEqual(snapshot.references.map((reference) => reference.materialId));
+    // 第二个角色是必需图参考（场景在 D-313 后是文字提及），它的 id 必须能由五个字段复现。
+    const qiao = compiled.value.manifest.materials.find(
+      (item) => item.modality !== "text" && item.subjectIds[0] === "char_qiao",
+    )!;
     expect(
       continuityMaterialId({
         sourceKind: "asset",
-        sourceId: "scene_station_day",
-        revision: 1,
-        contentHash: "sha256-3",
-        semanticRole: "scene",
+        sourceId: "char_qiao",
+        revision: qiao.revision ?? 0,
+        contentHash: qiao.contentHash ?? null,
+        semanticRole: "identity",
       }),
-    ).toBe(compiled.value.manifest.materials[0]!.materialId);
+    ).toBe(qiao.materialId);
   });
 
   it("reports a stored snapshot whose hash does not survive its own JSON body as unverifiable", () => {
@@ -1006,7 +1040,7 @@ describe("continuity staleness read model", () => {
     const { db, snapshot } = setup({ candidateId: null });
     const closure = compilerClosure(db, SHOT_ID);
     const stripped = closure.map((material) =>
-      material.semanticRole === "scene"
+      material.source?.id === "char_qiao"
         ? { ...material, contentHash: null, materialId: "mat_unhashable_scene" }
         : material,
     );
@@ -1022,7 +1056,7 @@ describe("continuity staleness read model", () => {
     expect(result.unverifiableMaterialIds).toEqual(["mat_unhashable_scene"]);
     expect(result.deltas[0]).toMatchObject({
       kind: "changed",
-      semanticRole: "scene",
+      semanticRole: "identity",
       currentContentHash: null,
     });
   });

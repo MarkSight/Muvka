@@ -8,7 +8,6 @@ import {
   providerConfigs,
   runMigrations,
   settings,
-  storyboards,
   users,
   videoTracks,
 } from "@markartland/db";
@@ -17,7 +16,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { DEFAULT_COMMERCE_CONFIG, adjustAccount, balance, reserveCredits } from "./commerce";
 import { encodeModelRef } from "./llm";
 import { recoverVideoRemoteResults } from "./videoRemoteRecovery";
-import { runImageGeneration, runTtsGeneration, runVideoGeneration } from "./workers";
+import { runImageGeneration, runVideoGeneration } from "./workers";
 
 const migrationsDirectory = join(
   __dirname,
@@ -60,12 +59,6 @@ async function routeToFakeProvider(url: string, init?: RequestInit): Promise<Res
     if (fakeProvider.pollResult === null) return Response.json({ status: "running" });
     return Response.json(fakeProvider.pollResult);
   }
-  if (method === "POST" && url.endsWith("/v1/audio/speech")) {
-    return new Response(new Uint8Array([1, 2, 3, 4]), {
-      status: fakeProvider.submitStatus,
-      headers: { "content-type": "audio/mpeg" },
-    });
-  }
   if (url.startsWith("http://fake.provider.test/files/")) {
     return new Response(new Uint8Array([9, 9, 9]), {
       headers: { "content-type": "application/octet-stream" },
@@ -104,7 +97,7 @@ function makeDb() {
     .run();
   db.insert(providerConfigs)
     .values(
-      (["generic-image", "generic-video", "generic-tts"] as const).map((providerId) => ({
+      (["generic-image", "generic-video"] as const).map((providerId) => ({
         id: `pcf_${providerId}`,
         providerId,
         userId: null,
@@ -132,13 +125,6 @@ function makeDb() {
             model: "first-frame-default",
             kind: "video",
             unit: "second",
-            creditsPerUnit: 1,
-          },
-          {
-            providerId: "generic-tts",
-            model: "default-tts",
-            kind: "tts",
-            unit: "character",
             creditsPerUnit: 1,
           },
         ],
@@ -332,37 +318,5 @@ describe("media credit wiring over real workers and a fake provider (D-007/D-008
     // 再跑一次恢复不得重复扣费。
     await recoverVideoRemoteResults(db);
     expect(ledger(db).filter((r) => r.kind === "reserve")).toHaveLength(1);
-  });
-
-  it("bills TTS per character through runTtsGeneration", async () => {
-    const db = makeDb();
-    seedBalance(db, 1000);
-    db.insert(storyboards)
-      .values({
-        id: "sb_1",
-        projectId: "prj_1",
-        order: 0,
-        subtitle: "你好世界",
-        createdAt: 1,
-        updatedAt: 1,
-      })
-      .run();
-    const task = fakeTask({
-      id: "task_tts",
-      type: "storyboard_tts",
-      relatedObject: { kind: "storyboard", id: "sb_1" },
-      model: encodeModelRef("generic-tts", "default-tts"),
-    });
-
-    await runTtsGeneration(db, task);
-
-    const board = db.select().from(storyboards).get()! as typeof storyboards.$inferSelect;
-    expect(board.audioState).toBe("succeeded");
-    expect(fakeProvider.requests.some((r) => r.url.endsWith("/v1/audio/speech"))).toBe(true);
-    // 四个字，按 1 积分/字。
-    expect(1000 - balance(db, "usr_a")).toBe(4);
-    const rows = ledger(db);
-    expect(rows.map((r) => r.kind)).toEqual(["admin_adjustment", "reserve", "settle"]);
-    expect(rows[1]!.reference).toBe("tts:task_tts:sb_1:reserve");
   });
 });

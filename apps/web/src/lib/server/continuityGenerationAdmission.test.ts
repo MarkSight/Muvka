@@ -195,6 +195,7 @@ function seedAsset(
       type: input.type,
       name: input.name,
       generatedImagePath: imagePath,
+      sheetConfirmedImagePath: imagePath,
       structured: input.visualSpec ? { visualSpec: input.visualSpec } : {},
       createdAt: 1,
       updatedAt: 1,

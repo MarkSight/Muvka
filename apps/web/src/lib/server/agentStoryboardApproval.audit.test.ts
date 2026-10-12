@@ -27,7 +27,16 @@ import { auditedStateAccess } from "./audit/auditTurn";
 import { writeEpisodeStoryboardRows } from "./storyboardWrite";
 
 const secret = "audit-storyboard-secret";
-const row = { sceneNo: 1, order: 0, visualPrompt: "新镜头", videoDesc: {} };
+const row = {
+  sceneNo: 1,
+  order: 0,
+  visualPrompt: "新镜头",
+  shotSize: "medium",
+  cameraMovement: "static",
+  lighting: "室内白天，窗侧自然光",
+  cameraPosition: "与角色同高，正前方",
+  videoDesc: {},
+};
 let db: MarkArtLandDb;
 let storyboardId: string;
 let requested: Parameters<NonNullable<ToolApprovalContext["request"]>>[0] | undefined;

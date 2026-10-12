@@ -4,6 +4,7 @@ import {
   SHOT_ENGLISH_SYSTEM,
   buildShotEnglishUserMessage,
   composeShotEnglishDescription,
+  inspectShotActionChain,
 } from "./videoShotEnglish";
 
 // 取自真实项目的分镜行：衔接标记、箭头动作链、说话人台词都是中文。
@@ -17,7 +18,10 @@ const desc: VideoDesc = {
   emotion: "失魂落魄",
   lighting: "清晨阴天漫射光",
   dialogue: [{ characterAssetId: "ast_lin", speaker: "林晚", line: "你来了", kind: "dialogue" }],
-  soundEffects: ["车厢低鸣", "窗外城市车流声"],
+  soundEffects: [
+    { text: "车厢低鸣", category: "amb.car_interior" },
+    { text: "窗外城市车流声", category: "amb.city_traffic" },
+  ],
 };
 const fact = {
   desc,
@@ -38,7 +42,6 @@ describe("buildShotEnglishUserMessage", () => {
     expect(message).toContain("出租车后座");
     expect(message).toContain("手机急震");
     expect(message).toContain("林晚抬眼");
-    expect(message).toContain("身体前倾");
     expect(message).toContain("失魂落魄");
     expect(message).toContain("close_up");
   });
@@ -178,5 +181,70 @@ describe("名册接地（D-216 / D-217）", () => {
       "The first woman and the second woman sit quietly.",
     );
     expect(llm).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("一镜一动作（D-316）", () => {
+  // 可见拍点三段：手机急震 → 林晚抬眼 → 身体前倾（「开口」类被清洗掉）。
+  it("B-316-truncate：拍点超过 2 段只带前 2 段，并标记被截断与丢弃数", () => {
+    const message = buildShotEnglishUserMessage(fact);
+    expect(message).toContain("手机急震; 林晚抬眼");
+    expect(message).not.toContain("身体前倾");
+    expect(inspectShotActionChain(desc)).toEqual({
+      beats: ["手机急震", "林晚抬眼"],
+      truncated: true,
+      dropped: 1,
+    });
+  });
+
+  it("不超过 2 段不标记", () => {
+    const short = { ...desc, characterAction: "手机急震→林晚抬眼" };
+    expect(inspectShotActionChain(short)).toEqual({
+      beats: ["手机急震", "林晚抬眼"],
+      truncated: false,
+      dropped: 0,
+    });
+  });
+});
+
+describe("服装锚点与无人镜头（D-312）", () => {
+  const plain = { ...fact, cast: [{ gender: "female" as const }] };
+
+  it("B-312-invented-suit：模型自编 suit 时带原因重试，重试合格才放行", async () => {
+    const llm = vi
+      .fn()
+      .mockResolvedValueOnce("The woman in a grey suit looks up from her phone.")
+      .mockResolvedValueOnce("The woman looks up from her phone.");
+    await expect(composeShotEnglishDescription(plain, llm)).resolves.toBe(
+      "The woman looks up from her phone.",
+    );
+    expect(llm.mock.calls[1]?.[0].user).toMatch(/rejected.*clothing.*suit/);
+  });
+
+  it("名册服装锚点进入用户消息；系统指令不再用 suit 当示例", () => {
+    const message = buildShotEnglishUserMessage({
+      ...fact,
+      cast: [{ gender: "female", outfit: "职场便装", hair: "低马尾" }],
+    });
+    expect(message).toContain("职场便装");
+    expect(message).toContain("低马尾");
+    expect(SHOT_ENGLISH_SYSTEM).not.toMatch(/suit/i);
+    expect(SHOT_ENGLISH_SYSTEM).toMatch(/never invent or change clothing/i);
+  });
+
+  it("B-312-empty-shot：无人镜头不带人物动作与表情，只留环境事实", () => {
+    const message = buildShotEnglishUserMessage({ ...fact, cast: [] });
+    expect(message).toContain("No people in frame.");
+    expect(message).not.toContain("手机急震");
+    expect(message).not.toContain("失魂落魄");
+    expect(message).toContain("出租车后座");
+  });
+
+  it("B-312-empty-shot：无人镜头模型补出人或手，重试仍不合格退回静止场景句", async () => {
+    const llm = vi.fn().mockResolvedValue("A hand slowly turns the doorknob of the empty room.");
+    await expect(composeShotEnglishDescription({ ...fact, cast: [] }, llm)).resolves.toBe(
+      "The scene holds still.",
+    );
+    expect(llm).toHaveBeenCalledTimes(2);
   });
 });

@@ -127,6 +127,11 @@ describe("storyboard relation commands", () => {
       order: 0,
       durationSec: 3,
       trackId: null,
+      shotSize: "medium",
+      cameraMovement: "push_in",
+      lighting: "Night exterior, rain, station lamps",
+      cameraPosition: "Eye level, facing the entrance",
+      axisNote: "",
       visualPrompt: "Hero enters the station",
       videoDescription: "slow push",
       subtitle: "",
@@ -205,6 +210,30 @@ describe("storyboard relation commands", () => {
       ok: true,
     });
     expect(db.select().from(storyboardAssets).all()).toHaveLength(3);
+  });
+
+  it("写库成功后随结果带出规划警示（D-319，只读）：台词放不下 3 秒的镜头", () => {
+    const db = fixture();
+    const lines = Array.from({ length: 4 }, () => ({
+      characterAssetId: "ast_1",
+      speaker: "Hero",
+      line: "这是一句相当长的台词用来占满镜头时间",
+      kind: "dialogue",
+    }));
+
+    const written = writeStoryboards(
+      db,
+      context,
+      { id: "ep_1", episode: 1 },
+      [structuredRow({ dialogue: lines })],
+      true,
+    );
+
+    expect(written.ok).toBe(true);
+    if (!written.ok) return;
+    expect(written.value.planFindings.map((finding) => finding.code)).toContain(
+      "dialogue_overflow",
+    );
   });
 
   it.each([

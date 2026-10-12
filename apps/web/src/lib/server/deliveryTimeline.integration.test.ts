@@ -1,3 +1,5 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type MarkArtLandDb,
@@ -8,10 +10,11 @@ import {
   runMigrations,
   scriptEpisodes,
   storyboards,
+  toDataRef,
   users,
   videoTracks,
 } from "@markartland/db";
-import { TaskCenter } from "@markartland/tasks";
+import type { TaskRow } from "@markartland/tasks";
 import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -19,6 +22,7 @@ import {
   recordDeliveryGateResult,
   setDeliveryGateRunStatus,
 } from "./dataObjects/deliveryGateCommands";
+import { composeDeliveryTimeline } from "./deliveryAssembly";
 import {
   cancelDeliveryTimeline,
   completeDeliveryTimeline,
@@ -62,7 +66,20 @@ vi.mock("@/lib/server/context", () => ({
 }));
 
 import { GET as getTracks } from "../../app/api/projects/[projectId]/tracks/route";
-import { registerWorkers } from "./workers";
+
+const dataRoot = mkdtempSync(join(tmpdir(), "delivery-timeline-integration-"));
+process.env.MARKARTLAND_DATA_DIR = dataRoot;
+
+/** 探测替身：每个片段 1 s，对应条目 `[0, 1000)`；没有真实文件。 */
+const fakeProbe = (async () => ({
+  status: "available",
+  cached: false,
+  facts: { durationSec: 1, audio: { present: false } },
+})) as unknown as typeof import("./deliveryMediaProbe").probeDeliveryMedia;
+
+function fakeTask(id: string) {
+  return { id, projectId: "p", type: "delivery_assembly", payload: {} } as unknown as TaskRow;
+}
 
 const migrationFolder = join(__dirname, "..", "..", "..", "..", "..", "packages", "db", "drizzle");
 const context = {
@@ -149,7 +166,7 @@ function fixture(): Seed {
         targetKind: "video_track",
         targetId: trackId,
         mediaKind: "video_composite",
-        filePath: `/virtual/${source.suffix}.mp4`,
+        filePath: `storage/final/${source.suffix}.mp4`,
         state: "succeeded",
         selected: true,
         selectedAt: 1,
@@ -210,7 +227,7 @@ function outputCandidate(db: MarkArtLandDb, timelineId: string, id: string) {
       targetKind: "delivery_timeline",
       targetId: timelineId,
       mediaKind: "video_composite",
-      filePath: `/virtual/${id}.mp4`,
+      filePath: `storage/final/${id}.mp4`,
       state: "succeeded",
       selected: false,
       createdAt: 2,
@@ -296,46 +313,44 @@ describe("交付 timeline 集成：D-088、D-089、D-090、D-091、D-098", () =>
     });
   });
 
-  it("worker 仅接受当前 pass；空 gate 或 source drift 均在合成前 fail closed，完成输出复用且新输出先写临时路径再原子替换", async () => {
+  it("合成 worker 仅接受当前 pass；空 gate 或 source drift 均在合成前 fail closed，完成输出复用且新输出先写临时路径再原子替换、库里存 data ref", async () => {
     const seed = fixture();
     media.ffmpegArgs.length = 0;
     media.renames.length = 0;
-    const center = new TaskCenter(seed.db);
-    registerWorkers(seed.db, center);
+    const compose = (id: string, timelineId: string, outputName: string) =>
+      composeDeliveryTimeline(
+        seed.db,
+        fakeTask(id),
+        new AbortController().signal,
+        { timelineId, outputPath: join(dataRoot, outputName), locale: "zh-CN" },
+        { probe: fakeProbe },
+      );
 
     const generatedTimeline = requireTimeline(preview(seed, "worker-generated"));
-    const generatedTask = center.create({
-      projectId: "p",
-      type: "video_composite",
-      payload: { timelineId: generatedTimeline.id, outputPath: "/virtual/final.mp4" },
-      maxRetries: 0,
-    });
-    expect(startDeliveryTimeline(seed.db, context, generatedTimeline.id, generatedTask.id).ok).toBe(
-      true,
-    );
-    await center.tick();
-    expect(center.get(generatedTask.id)?.state).toBe("succeeded");
+    expect(startDeliveryTimeline(seed.db, context, generatedTimeline.id, "task-gen").ok).toBe(true);
+    const generated = await compose("task-gen", generatedTimeline.id, "final.mp4");
     expect(media.ffmpegArgs).toHaveLength(1);
-    expect(media.ffmpegArgs[0]).toContain(`/virtual/final.mp4.${generatedTask.id}.tmp`);
+    expect(media.ffmpegArgs[0]).toContain(join(dataRoot, "final.task-gen.tmp.mp4"));
     expect(media.renames).toEqual([
-      [`/virtual/final.mp4.${generatedTask.id}.tmp`, "/virtual/final.mp4"],
+      [join(dataRoot, "final.task-gen.tmp.mp4"), join(dataRoot, "final.mp4")],
     ]);
-    const generated = getDeliveryTimeline(seed.db, context, generatedTimeline.id);
-    expect(generated.ok && generated.value.timeline.outputCandidateId).toBeTruthy();
+    const done = getDeliveryTimeline(seed.db, context, generatedTimeline.id);
+    expect(done.ok && done.value.timeline.outputCandidateId).toBe(generated.outputCandidateId);
+    const output = seed.db
+      .select()
+      .from(mediaCandidates)
+      .where(eq(mediaCandidates.id, generated.outputCandidateId))
+      .get();
+    // B-508-dataref：库里存相对的 data ref，不是宿主绝对路径，且能还原回输出文件。
+    expect(output?.filePath).toBe(toDataRef(join(dataRoot, "final.mp4")));
+    expect(output?.filePath?.startsWith("/") || output?.filePath?.includes(":")).toBe(false);
 
     const reusedTimeline = requireTimeline(preview(seed, "worker-reused"));
     outputCandidate(seed.db, reusedTimeline.id, "existing-output");
-    const reusedTask = center.create({
-      projectId: "p",
-      type: "video_composite",
-      payload: { timelineId: reusedTimeline.id, outputPath: "/virtual/unused.mp4" },
-      maxRetries: 0,
-    });
-    startDeliveryTimeline(seed.db, context, reusedTimeline.id, reusedTask.id);
-    await center.tick();
-    expect(center.get(reusedTask.id)?.state).toBe("succeeded");
+    startDeliveryTimeline(seed.db, context, reusedTimeline.id, "task-reuse");
+    const reused = await compose("task-reuse", reusedTimeline.id, "unused.mp4");
+    expect(reused.outputCandidateId).toBe("existing-output");
     expect(media.ffmpegArgs).toHaveLength(1);
-    expect(getDeliveryTimeline(seed.db, context, reusedTimeline.id).ok).toBe(true);
 
     const emptyTimeline = requireTimeline(preview(seed, "worker-empty-gate"));
     seed.db
@@ -343,15 +358,10 @@ describe("交付 timeline 集成：D-088、D-089、D-090、D-091、D-098", () =>
       .set({ gateRunIds: [] })
       .where(eq(deliveryTimelineItems.timelineId, emptyTimeline.id))
       .run();
-    const emptyTask = center.create({
-      projectId: "p",
-      type: "video_composite",
-      payload: { timelineId: emptyTimeline.id, outputPath: "/virtual/empty.mp4" },
-      maxRetries: 0,
-    });
-    startDeliveryTimeline(seed.db, context, emptyTimeline.id, emptyTask.id);
-    await center.tick();
-    expect(center.get(emptyTask.id)?.failureReason).toContain("timeline_not_runnable");
+    startDeliveryTimeline(seed.db, context, emptyTimeline.id, "task-empty");
+    await expect(compose("task-empty", emptyTimeline.id, "empty.mp4")).rejects.toThrow(
+      "timeline_not_runnable",
+    );
     expect(media.ffmpegArgs).toHaveLength(1);
 
     const driftTimeline = requireTimeline(preview(seed, "worker-source-drift"));
@@ -362,15 +372,10 @@ describe("交付 timeline 集成：D-088、D-089、D-090、D-091、D-098", () =>
       .run();
     const drift = getDeliveryTimeline(seed.db, context, driftTimeline.id);
     expect(drift.ok && drift.value).toMatchObject({ effectiveStatus: "stale", stale: true });
-    const driftTask = center.create({
-      projectId: "p",
-      type: "video_composite",
-      payload: { timelineId: driftTimeline.id, outputPath: "/virtual/drift.mp4" },
-      maxRetries: 0,
-    });
-    startDeliveryTimeline(seed.db, context, driftTimeline.id, driftTask.id);
-    await center.tick();
-    expect(center.get(driftTask.id)?.failureReason).toContain("timeline_not_runnable");
+    startDeliveryTimeline(seed.db, context, driftTimeline.id, "task-drift");
+    await expect(compose("task-drift", driftTimeline.id, "drift.mp4")).rejects.toThrow(
+      "timeline_not_runnable",
+    );
     expect(media.ffmpegArgs).toHaveLength(1);
   });
 

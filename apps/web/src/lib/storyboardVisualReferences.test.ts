@@ -13,7 +13,17 @@ describe("selectRequiredVisualReferences", () => {
     expect(MAX_STORYBOARD_VISUAL_REFERENCES).toBe(MAX_STORYBOARD_IMAGE_REFERENCES);
   });
 
-  it("picks scene and first character even when old data lists the character first", () => {
+  it("picks scene and the only character even when old data lists the character first", () => {
+    const result = selectRequiredVisualReferences([
+      item("c1", "character", 0),
+      item("s1", "scene", 2),
+      item("p1", "prop", 3),
+    ]);
+    expect(result.required.map((x) => x.assetId)).toEqual(["s1", "c1"]);
+    expect(result.mentions.map((x) => x.assetId)).toEqual(["p1"]);
+  });
+
+  it("D-313: two or more characters use the first two character boards and the scene becomes text", () => {
     const result = selectRequiredVisualReferences([
       item("c1", "character", 0),
       item("c2", "character", 1),
@@ -21,8 +31,8 @@ describe("selectRequiredVisualReferences", () => {
       item("p1", "prop", 3),
       item("c3", "character", 4),
     ]);
-    expect(result.required.map((x) => x.assetId)).toEqual(["s1", "c1"]);
-    expect(result.mentions.map((x) => x.assetId)).toEqual(["c2", "p1", "c3"]);
+    expect(result.required.map((x) => x.assetId)).toEqual(["c1", "c2"]);
+    expect(result.mentions.map((x) => x.assetId)).toEqual(["s1", "p1", "c3"]);
   });
 
   it("uses two characters without a scene and fills with props without characters", () => {

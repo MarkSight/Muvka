@@ -3,10 +3,10 @@
  *
  * 为何单独成文件：这里要 mock `./ffmpeg`，而 `videoRemoteRecovery.test.ts` 的用例不应受影响。
  * 命名分支：
- *   B-215-recover-keep        keep 策略不去音轨
- *   B-215-recover-mute        mute + 单镜头任务：去一次音轨后才写 succeeded
- *   B-215-recover-segment     mute + 同任务多镜头候选：不去音轨（拼接需要）
- *   B-215-recover-assumed     mute + 判不出镜头归属：按整轨处理并备注 audio_policy_assumed_whole_track
+ *   B-215-recover-keep        调用方不要求去音轨（缺省）
+ *   B-215-recover-mute        去音轨 + 单镜头任务：去一次音轨后才写 succeeded
+ *   B-215-recover-segment     去音轨 + 同任务多镜头候选：不去音轨（拼接需要）
+ *   B-215-recover-assumed     去音轨 + 判不出镜头归属：按整轨处理并备注 audio_policy_assumed_whole_track
  *   B-215-recover-strip-fail  去音轨失败：候选保持可恢复态（blocked 退避），带码，绝不以未处理文件写 succeeded
  * fixture：generic-video 假远端，结果字节为 `mp4`；Data Root 为临时目录。
  */
@@ -25,7 +25,6 @@ import {
 } from "@markartland/db";
 import { now } from "@markartland/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { writeVideoNativeAudioPolicy } from "./videoAudioPolicy";
 
 const ffmpegState = vi.hoisted(() => ({
   calls: [] as string[][],
@@ -159,7 +158,7 @@ describe("恢复入库路径的原生音频策略（D-215）", () => {
   const row = (db: ReturnType<typeof makeDb>, id: string) =>
     db.select().from(videoCandidates).where(eq(videoCandidates.id, id)).get()!;
 
-  it("B-215-recover-keep：keep 策略恢复入库不去音轨", async () => {
+  it("B-215-recover-keep：调用方不要求去音轨时恢复入库不去音轨", async () => {
     const db = makeDb();
     seedCandidate(db, "c1");
     stubRemote();
@@ -171,13 +170,15 @@ describe("恢复入库路径的原生音频策略（D-215）", () => {
     expect(row(db, "c1").state).toBe("succeeded");
   });
 
-  it("B-215-recover-mute：mute + 单镜头任务去一次音轨，且发生在写 succeeded 之前", async () => {
+  it("B-215-recover-mute：去音轨 + 单镜头任务去一次音轨，且发生在写 succeeded 之前", async () => {
     const db = makeDb();
-    writeVideoNativeAudioPolicy(db, "mute");
     seedCandidate(db, "c1");
     stubRemote();
 
-    const result = await recoverVideoRemoteResults(db, { nowMs: now() });
+    const result = await recoverVideoRemoteResults(db, {
+      nowMs: now(),
+      shouldStripAudio: () => true,
+    });
 
     expect(result.recovered).toBe(1);
     const strips = ffmpegState.calls
@@ -190,9 +191,8 @@ describe("恢复入库路径的原生音频策略（D-215）", () => {
     expect(candidate.errorReason ?? "").not.toContain("audio_policy_assumed");
   });
 
-  it("B-215-recover-segment：mute + 同任务多镜头候选不去音轨", async () => {
+  it("B-215-recover-segment：去音轨 + 同任务多镜头候选不去音轨", async () => {
     const db = makeDb();
-    writeVideoNativeAudioPolicy(db, "mute");
     seedCandidate(db, "c1");
     seedCandidate(db, "c2", {
       billingReference: "video:task_1:shot:1",
@@ -202,20 +202,25 @@ describe("恢复入库路径的原生音频策略（D-215）", () => {
     });
     stubRemote();
 
-    const result = await recoverVideoRemoteResults(db, { nowMs: now() });
+    const result = await recoverVideoRemoteResults(db, {
+      nowMs: now(),
+      shouldStripAudio: () => true,
+    });
 
     expect(result.recovered).toBe(1);
     expect(ffmpegState.calls.filter(isStrip)).toHaveLength(0);
     expect(row(db, "c1").errorReason ?? "").not.toContain("audio_policy_assumed");
   });
 
-  it("B-215-recover-assumed：mute + 判不出镜头归属按整轨处理并备注", async () => {
+  it("B-215-recover-assumed：去音轨 + 判不出镜头归属按整轨处理并备注", async () => {
     const db = makeDb();
-    writeVideoNativeAudioPolicy(db, "mute");
     seedCandidate(db, "c1", { taskId: null, billingReference: null });
     stubRemote();
 
-    const result = await recoverVideoRemoteResults(db, { nowMs: now() });
+    const result = await recoverVideoRemoteResults(db, {
+      nowMs: now(),
+      shouldStripAudio: () => true,
+    });
 
     expect(result.recovered).toBe(1);
     expect(ffmpegState.calls.filter(isStrip)).toHaveLength(1);
@@ -226,13 +231,15 @@ describe("恢复入库路径的原生音频策略（D-215）", () => {
 
   it("B-215-recover-strip-fail：去音轨失败候选保持可恢复态并带码，不写 succeeded", async () => {
     const db = makeDb();
-    writeVideoNativeAudioPolicy(db, "mute");
     seedCandidate(db, "c1");
     ffmpegState.fail = true;
     stubRemote();
     const timestamp = now();
 
-    const result = await recoverVideoRemoteResults(db, { nowMs: timestamp });
+    const result = await recoverVideoRemoteResults(db, {
+      nowMs: timestamp,
+      shouldStripAudio: () => true,
+    });
 
     expect(result).toMatchObject({ recovered: 0, blocked: 1 });
     const candidate = row(db, "c1");

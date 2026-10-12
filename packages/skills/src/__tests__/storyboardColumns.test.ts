@@ -171,6 +171,43 @@ describe("storyboard-table skill structured-output obligations", () => {
     expect(source).toMatch(/不生成、不补建更不要求生成任何资产/);
   });
 
+  it("resolves the dialogue-duration vs total-duration rule conflict with an explicit priority", () => {
+    const source = skillSource();
+    // 总时长上限不得再无条件压过台词时长：必须声明优先级与超限时的处置。
+    expect(source).toMatch(/台词时长优先于总时长目标/);
+    expect(source).toMatch(/duration_over_target/);
+    expect(source).not.toMatch(/不得为凑齐剧情而突破目标时长/);
+    // 超限处置是合并 / 删减无台词镜头，不是压缩台词镜头。
+    expect(source).toMatch(/先合并[^\n]{0,30}无台词/);
+  });
+
+  it("keeps informational text out of the video model and routes it to post overlays", () => {
+    const source = skillSource();
+    expect(source).toMatch(/信息性文字不交给视频模型生成/);
+    expect(source).toMatch(/后期叠层/);
+    expect(source).toMatch(/屏幕[^\n]{0,40}倒计时[^\n]{0,40}文件内容/);
+  });
+
+  it("makes lighting, shotSize, cameraMovement, cameraPosition and axisNote mandatory per row", () => {
+    const source = skillSource();
+    for (const field of ["lighting", "shotSize", "cameraMovement", "cameraPosition", "axisNote"]) {
+      const line = source.split("\n").find((l) => l.includes(`\`${field}\``) && l.includes("必填"));
+      expect(line, `skill must mark \`${field}\` as required`).toBeDefined();
+    }
+    // 其它文本列仍禁光影词；lighting 只允许写在专用字段里。
+    expect(source).toMatch(/其它所有列[^\n]{0,20}严禁[^\n]{0,20}光影/);
+  });
+
+  it("documents the structured soundEffects shape, category vocabulary and atSec rule", () => {
+    const source = skillSource();
+    expect(source).toMatch(/soundEffects[^\n]{0,60}\{ text, category, atSec\? \}/);
+    for (const category of ["amb.room_tone", "sfx.phone_ui", "sfx.door", "other"]) {
+      expect(source, `vocabulary must list ${category}`).toContain(category);
+    }
+    expect(source).toMatch(/atSec[^\n]{0,80}镜内/);
+    expect(source).toMatch(/环境底噪[^\n]{0,80}镜头音效/);
+  });
+
   it("ships a minimal JSON row example the shared row schema accepts", () => {
     const block = jsonBlocks(skillSource()).find((candidate) => candidate.includes("sceneAssetId"));
     expect(block, "skill must ship a JSON row example").toBeDefined();
@@ -201,6 +238,14 @@ describe("storyboard-table skill structured-output obligations", () => {
 
     const row = StoryboardRowInputSchema.parse(rows[0]);
     expect(row.sceneAssetId).toBeTruthy();
+    // 镜头语言字段示例必须齐全，缺任一项 schema 会拒收。
+    expect(row.shotSize).toBeTruthy();
+    expect(row.cameraMovement).toBeTruthy();
+    expect(row.lighting.length).toBeGreaterThan(0);
+    expect(row.soundEffects.length).toBeGreaterThan(0);
+    expect(row.soundEffects.every((e) => e.text && e.category)).toBe(true);
+    expect(row.cameraPosition.length).toBeGreaterThan(0);
+    expect(row.axisNote.length).toBeGreaterThan(0);
     expect(row.propAssetIds.length).toBeGreaterThan(0);
     expect(row.blocking).toBeDefined();
     expect(row.continuityState).toBeDefined();

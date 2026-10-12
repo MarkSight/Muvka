@@ -162,11 +162,19 @@ describe("migration integrity", () => {
     // 重放并登记，见 migrate.ts 的 idx 12 块。
     // 20261009: idx 13 为 script_episodes 增加 nullable continuity_ack（连贯性
     // 确认记忆，docs/designs/2026-10-09-连贯性确认记忆与自动修复.md D-01）。
+    // 20261012: idx 14 为 projects 增加 nullable narration_voice_id（项目级旁白音色，
+    // docs/designs/2026-10-12-成片质量审计与配音架构调整.md D-303/U4）。
     // 文件名由 drizzle-kit 随机生成，断言只锁数字前缀，不锁具体名字。
-    expect(sqlFiles).toHaveLength(14);
-    expect(journal.entries).toHaveLength(14);
+    // 20261012: idx 15 为 assets 增加 nullable sheet_confirmed_image_path（角色设定板人工确认门，
+    // U2），并把存量角色资产的当前图一次性标为已确认。
+    // 20261012: idx 16 新增 voice_profiles / sound_library_entries / project_sound_choices。
+    // 20261012: idx 17 把 projects.narration_voice_id 改名为 narrator_voice_profile_id，删除
+    // audio_bindings 与 assets.voice_id，assets 增 voice_profile_id / voice_locked_at。
+    // 20261012: idx 18 新建 delivery_compilations / delivery_compilation_members（全片合集）。
+    expect(sqlFiles).toHaveLength(19);
+    expect(journal.entries).toHaveLength(19);
     expect(journal.entries.map((entry) => entry.idx)).toEqual([
-      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
     ]);
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       "0000_baseline",
@@ -183,6 +191,11 @@ describe("migration integrity", () => {
       journal.entries[11]!.tag,
       journal.entries[12]!.tag,
       journal.entries[13]!.tag,
+      journal.entries[14]!.tag,
+      journal.entries[15]!.tag,
+      journal.entries[16]!.tag,
+      journal.entries[17]!.tag,
+      journal.entries[18]!.tag,
     ]);
     expect(journal.entries[2]?.tag).toMatch(/^0002_/);
     expect(journal.entries[3]?.tag).toMatch(/^0003_/);
@@ -194,6 +207,11 @@ describe("migration integrity", () => {
     expect(journal.entries[11]?.tag).toMatch(/^0011_/);
     expect(journal.entries[12]?.tag).toMatch(/^0012_/);
     expect(journal.entries[13]?.tag).toMatch(/^0013_/);
+    expect(journal.entries[14]?.tag).toMatch(/^0014_/);
+    expect(journal.entries[15]?.tag).toMatch(/^0015_/);
+    expect(journal.entries[16]?.tag).toMatch(/^0016_/);
+    expect(journal.entries[17]?.tag).toMatch(/^0017_/);
+    expect(journal.entries[18]?.tag).toMatch(/^0018_/);
   });
 
   it("adds nullable image candidate snapshot fields without rewriting legacy rows", () => {
@@ -511,7 +529,6 @@ describe("migration integrity", () => {
       "approval_events",
       "auth_sessions",
       "assets",
-      "audio_bindings",
       "chapter_events",
       "chapters",
       "character_bios",

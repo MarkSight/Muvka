@@ -70,7 +70,9 @@ import { DeliveryChecklist } from "@/components/ad/DeliveryChecklist";
 import { useAgentSurfaceOverrides } from "@/components/agent/AgentSurfaceContext";
 import { assetFailureSuppressedByAdoptedResult } from "@/components/assetCardProcessingAction";
 import { splitMissingKeyframeFailures } from "@/components/mediaCandidateStripModel";
+import { AudioStagePanel } from "@/components/production/AudioStagePanel";
 import { EpisodeRevisionHistory } from "@/components/production/EpisodeRevisionHistory";
+import { PlanFindingsList } from "@/components/production/PlanFindingsList";
 import { ProductionRunWorkspace } from "@/components/production/ProductionRunWorkspace";
 import { ReviewAnnotations } from "@/components/production/ReviewAnnotations";
 import { VisualContinuityPanel } from "@/components/production/VisualContinuityPanel";
@@ -132,6 +134,7 @@ import type { Dict } from "@/lib/i18n/dictionaries";
 import { interpolateMessage } from "@/lib/i18n/interpolate";
 import { useI18n } from "@/lib/i18n/provider";
 import { mergeCameraDirectives } from "@/lib/server/promptBlockingProjection";
+import type { StoryboardPlanFinding } from "@/lib/server/storyboardPlanValidator";
 import { downloadableTrackIds } from "@/lib/server/trackArchiveSelection";
 import type { PromptDependencyManifest } from "@markartland/shared";
 import {
@@ -417,6 +420,7 @@ function ProductionPageBody() {
     { kind: "shooting_plan", label: t.shootingPlan },
     { kind: "storyboard_table", label: t.storyboardTable },
     { kind: "video_tracks", label: t.videoTracks },
+    { kind: "audio", label: t.audio },
     ...(isAdSeries
       ? [
           { kind: "channel_variants", label: t.adChannelVariants },
@@ -648,6 +652,7 @@ function ProductionPageBody() {
               onGoToStoryboardTable={() => setActive("storyboard_table")}
             />
           )}
+          {active === "audio" && <AudioStagePanel projectId={projectId} episodeId={episodeId} />}
           {active === "channel_variants" && <ChannelVariantMatrix projectId={projectId} />}
           {active === "delivery" && <DeliveryChecklist projectId={projectId} />}
           <WorkspaceAuxiliary panel="context">
@@ -1408,6 +1413,8 @@ function EpisodeStoryboardTable({
         storyboards: StoryboardRow[];
         storyboardAssets: StoryboardAssetLink[];
         mediaCandidates: MediaCandidate[];
+        /** 分镜规划警示（D-319）：服务端现算、只提醒不阻断；响应不带该字段时不显示警示条。 */
+        planFindings?: StoryboardPlanFinding[];
       }>(`/api/projects/${projectId}/storyboards?scriptEpisodeId=${episodeId}`),
     refetchInterval: activeOnlyQueryRefetchInterval(5000),
   });
@@ -1790,6 +1797,13 @@ function EpisodeStoryboardTable({
         onClear={clear}
         onGenerateImages={() => runImages(selectedImageIds)}
         onGenerateAudio={(batchSize) => runAudio(selectedAudioIds.slice(0, batchSize))}
+      />
+      <PlanFindingsList
+        findings={data.data?.planFindings ?? []}
+        shotLabelOf={(storyboardId) => {
+          const row = rows.find((candidate) => candidate.id === storyboardId);
+          return row ? `${row.sceneNo}-${row.order + 1}` : null;
+        }}
       />
       <div className="min-h-0 flex-1 overflow-hidden border border-line bg-panel">
         <div className="h-full overflow-auto">

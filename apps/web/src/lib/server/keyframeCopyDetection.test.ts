@@ -3,7 +3,11 @@ import {
   DEFAULT_KEYFRAME_COPY_THRESHOLDS,
   type GrayImage,
   detectKeyframeCopy,
+  detectKeyframeLayout,
+  evaluateKeyframeGate,
   measureLayout,
+  measureSplitPanels,
+  measureTextBand,
   splitPanels,
 } from "./keyframeCopyDetection";
 
@@ -178,6 +182,131 @@ describe("measureLayout", () => {
 describe("splitPanels", () => {
   it("按静区把设定板切成三块面板", () => {
     expect(splitPanels(board)).toHaveLength(3);
+  });
+});
+
+/** 上下两半内容统计完全不同的分屏图（n=141 形态）：上半亮纹理，下半暗纹理。 */
+function makeSplitScreen(boundaryY = 64): GrayImage {
+  return makeImage(72, 128, (x, y) =>
+    y < boundaryY ? 175 + texture(1, x, y) * 0.5 : 60 + texture(2, x, y) * 0.5,
+  );
+}
+
+/** 文字带：平滑背景上若干行细笔画（2px 深色笔画、3px 间隔），模拟说明栏 / 乱码表格。 */
+function makeTextBand(amplitude: number, from = 150, to = 230): GrayImage {
+  return makeImage(144, 256, (x, y) => {
+    const base = 190 + y * 0.05;
+    if (y < from || y >= to) return base;
+    const phase = (x + Math.floor(y / 3) * 3) % 5;
+    return phase < 2 ? base - amplitude : base;
+  });
+}
+
+describe("measureSplitPanels（D-314 split_panels）", () => {
+  it("上下内容统计显著不同的分屏命中，不要求与任何参考板相似", () => {
+    const metric = measureSplitPanels(makeSplitScreen());
+    expect(metric.hit).toBe(true);
+    expect(metric.boundaries).toHaveLength(1);
+    expect(metric.boundaries[0]).toBeCloseTo(0.5, 1);
+    expect(metric.regionDistance).toBeGreaterThan(0.35);
+  });
+
+  it("正常单人场景不命中", () => {
+    const metric = measureSplitPanels(makeNormalScene());
+    expect(metric.hit).toBe(false);
+    expect(metric.boundaries).toEqual([]);
+  });
+
+  it("边界贴近画面边缘（区域不足 20%）时不算分屏", () => {
+    expect(measureSplitPanels(makeSplitScreen(12)).hit).toBe(false);
+  });
+
+  it("区域差异门槛可注入：抬到不可达后同一张分屏不再命中", () => {
+    const metric = measureSplitPanels(makeSplitScreen(), { splitRegionDistanceMin: 2 });
+    expect(metric.boundaries).toHaveLength(1);
+    expect(metric.hit).toBe(false);
+  });
+
+  it("三带版式（上下带 + 中间贴板）同样命中", () => {
+    const image = makeImage(72, 128, (x, y) => {
+      if (y < 30) return 70 + (((x * 7 + y * 13) % 11) - 5) * 2;
+      if (y >= 100) return 200 + (((x * 5 + y * 3) % 9) - 4) * 2;
+      return 130 + texture(3, x, y) * 0.3;
+    });
+    expect(measureSplitPanels(image).hit).toBe(true);
+  });
+});
+
+describe("measureTextBand（D-314 text_band）", () => {
+  it("大面积高对比细笔画区域命中，并给出占比与带高", () => {
+    const metric = measureTextBand(makeTextBand(150));
+    expect(metric.hit).toBe(true);
+    expect(metric.textBlockRatio).toBeGreaterThan(0.2);
+    expect(metric.bandHeightFraction).toBeGreaterThan(0.25);
+  });
+
+  it("低对比笔画（振幅 20）不命中", () => {
+    expect(measureTextBand(makeTextBand(20)).hit).toBe(false);
+  });
+
+  it("正常单人场景不命中", () => {
+    expect(measureTextBand(makeNormalScene()).hit).toBe(false);
+  });
+
+  it("文字带只占一小条（4 行）时低于面积门槛，不命中；门槛可注入", () => {
+    const thin = makeTextBand(150, 150, 158);
+    expect(measureTextBand(thin).hit).toBe(false);
+    expect(measureTextBand(thin, { textBandAreaMin: 0.01 }).hit).toBe(true);
+  });
+});
+
+describe("detectKeyframeLayout / evaluateKeyframeGate（D-314 门证据）", () => {
+  it("分屏图单项命中即 layout_suspected", () => {
+    const result = detectKeyframeLayout(makeSplitScreen());
+    expect(result.verdict).toBe("layout_suspected");
+    expect(result.metrics?.splitPanels.hit).toBe(true);
+    expect(result.metrics?.textBand.hit).toBe(false);
+  });
+
+  it("只有文字带命中也是 layout_suspected", () => {
+    const result = detectKeyframeLayout(makeTextBand(150));
+    expect(result.verdict).toBe("layout_suspected");
+    expect(result.metrics?.textBand.hit).toBe(true);
+  });
+
+  it("正常图 clear；不合法输入 inconclusive 且不抛错", () => {
+    expect(detectKeyframeLayout(makeNormalScene()).verdict).toBe("clear");
+    const broken = { width: 10, height: 10, data: new Uint8Array(5) };
+    const result = detectKeyframeLayout(broken);
+    expect(result.verdict).toBe("inconclusive");
+    expect(result.reasons).toContain("invalid_candidate");
+  });
+
+  it("门证据把复制检测与版式检查并在同一结构里，suspicions 列出全部命中", () => {
+    const pasted = makePastedCandidate(coverCrop(board, 72, 76));
+    const gate = evaluateKeyframeGate(pasted, references);
+    expect(gate.copy.verdict).toBe("copy_suspected");
+    expect(gate.layout.verdict).toBe("layout_suspected");
+    expect(gate.suspicions).toEqual(["layout_suspected", "copy_suspected"]);
+    expect(gate.verdict).toBe("layout_suspected");
+  });
+
+  it("只有复制命中时 verdict 为 copy_suspected", () => {
+    const pasted = makePastedCandidate(coverCrop(board, 72, 76));
+    const gate = evaluateKeyframeGate(pasted, references, {
+      layout: { splitRegionDistanceMin: 2, textBandAreaMin: 2 },
+    });
+    expect(gate.suspicions).toEqual(["copy_suspected"]);
+    expect(gate.verdict).toBe("copy_suspected");
+  });
+
+  it("正常图 clear；没有参考板时仍能做版式检查", () => {
+    const gate = evaluateKeyframeGate(makeNormalScene(), references);
+    expect(gate.verdict).toBe("clear");
+    expect(gate.suspicions).toEqual([]);
+    const noRefs = evaluateKeyframeGate(makeSplitScreen(), []);
+    expect(noRefs.copy.verdict).toBe("inconclusive");
+    expect(noRefs.verdict).toBe("layout_suspected");
   });
 });
 

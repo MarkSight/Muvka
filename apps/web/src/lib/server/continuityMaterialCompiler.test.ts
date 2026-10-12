@@ -155,12 +155,12 @@ describe("continuity material compiler", () => {
       "prop",
     ]);
     expect(first.value.slice.shotIds).toEqual(["shot_ep1_01"]);
-    // 只有前 2 位必需视觉参考带位置；后两个挂接是文字提及。
+    // D-313：同框两个角色，必需视觉参考是两张角色板；场景与道具是文字提及。
     expect(Object.keys(first.value.locations)).toHaveLength(2);
     expect(first.value.manifest.materials.map((item) => [item.required, item.modality])).toEqual([
-      [true, "image"],
-      [true, "image"],
       [false, "text"],
+      [true, "image"],
+      [true, "image"],
       [false, "text"],
     ]);
     expect(JSON.stringify(first.value.manifest)).not.toContain("https://");
@@ -194,11 +194,12 @@ describe("continuity material compiler", () => {
   it("rejects a hashed local reference outside Data Root", () => {
     const db = createVisualContinuityNovelFixture();
     const outside = mkdtempSync(join(tmpdir(), "continuity-outside-"));
-    const outsideFile = join(outside, "scene.png");
-    writeFileSync(outsideFile, "scene");
+    const outsideFile = join(outside, "qiao.png");
+    writeFileSync(outsideFile, "qiao");
+    // 场景已是文字提及不读图；必需参考是两个角色，改用第二个角色验证 Data Root 边界。
     db.update(assets)
       .set({ generatedImagePath: outsideFile })
-      .where(eq(assets.id, "scene_station_day"))
+      .where(eq(assets.id, "char_qiao"))
       .run();
     db.insert(mediaAssetVersions)
       .values({

@@ -52,11 +52,15 @@ describe("task capabilities", () => {
       video_lipsync: "video",
       video_composite: null,
       delivery_gate_check: null,
+      delivery_assembly: null,
       voice_binding: "tts",
+      voice_clone_prepare: "tts",
+      voice_design: "tts",
       tts_generation: "tts",
       export: null,
       lesson_plan_generation: null,
       slide_generation: null,
+      sound_recipe_render: null,
       avatar_generation: null,
       concept_generation: null,
       variant_generation: null,
@@ -150,17 +154,19 @@ describe("task capabilities", () => {
         replacement: "generate_object_prompt",
       },
     });
+  });
 
-    expect(taskAvailability("export")).toBe("disabled");
-    expect(assertTaskCreatable({ type: "export", entrypoint: "agent_tool" })).toEqual({
-      ok: false,
-      error: {
-        code: "disabled_task_type",
-        type: "export",
-        reason:
-          "Export is not available in this build yet; use the video tracks workspace until delivery export is wired.",
-      },
-    });
+  it("opens delivery_assembly and export to page routes only, never to agents (D-505, D-513, U-6)", () => {
+    for (const type of ["delivery_assembly", "export"] as const) {
+      const capability = taskCapability(type);
+      expect(capability.availability).toBe("public");
+      expect(capability.creatableEntrypoints).toEqual(["page_route"]);
+      expect(capability.agentCreatable).toBe(false);
+      expect(capability.modelKind).toBeNull();
+      expect(capability.stage).toBe("delivery");
+      expect(assertTaskCreatable({ type, entrypoint: "page_route" }).ok).toBe(true);
+      expect(assertTaskCreatable({ type, entrypoint: "agent_tool" }).ok).toBe(false);
+    }
   });
 
   it("keeps native_av_generation closed until the graph scheduler wiring lands (E04)", () => {

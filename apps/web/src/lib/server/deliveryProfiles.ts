@@ -44,7 +44,7 @@ export interface DeliverySafeArea {
 export interface DeliveryProfile {
   id: DeliveryProfileId;
   /** 规格版本；参与门禁复用键，规格一改必须升版本。 */
-  version: "1";
+  version: "2";
   aspectRatio: DeliveryAspectRatio;
   resolution: DeliveryFrameSize;
   safeArea: DeliverySafeArea;
@@ -77,25 +77,33 @@ export interface ResolvedDeliveryProfile {
 
 /** 视频必填：`h264`/`hevc`，两种都能过门禁。 */
 const REQUIRED_VIDEO = { required: true, codecs: ["h264", "hevc"] } as const;
-/** 音频必填：`aac`，且只接受双声道，单声道交付不算通过。 */
+/**
+ * 音频必填：`aac`，且只接受双声道，单声道交付不算通过。
+ * v2 起加响度与真峰值（自评：−14 LUFS ± 1，沿用总线 −14 LUFS / −1.5 dBTP 的验收口径 D-326）。
+ */
 const REQUIRED_AUDIO = {
   required: true,
   codecs: ["aac"],
   channels: { min: 2, max: 2 },
+  integratedLufs: { min: -15, max: -13 },
+  truePeak: { max: -1 },
 } as const;
+/** 交付帧率：24 fps（H3 原生帧率，轨成片统一重采样到它）。 */
+const DELIVERY_FPS = { value: 24, tolerance: 0.01 } as const;
 /** 字幕必填，并要求校验 cue 时序（非重叠、不超出时长）。 */
 const REQUIRED_SUBTITLES = { required: true, validateCues: true } as const;
 
 /** 横屏规格：分辨率 min 与 max 都是 1920×1080，即精确匹配、不接受缩放过的产物。 */
 const LANDSCAPE_SPEC: DeliverySpecProfile = {
   id: "delivery-landscape-hd",
-  version: "1",
+  version: "2",
   container: ["mp4", "mov"],
   video: {
     ...REQUIRED_VIDEO,
     resolution: { width: { min: 1920, max: 1920 }, height: { min: 1080, max: 1080 } },
     displayAspectRatio: { value: 16 / 9, tolerance: 0.001 },
     sampleAspectRatio: { value: 1, tolerance: 0.001 },
+    framesPerSecond: DELIVERY_FPS,
   },
   audio: REQUIRED_AUDIO,
   subtitles: REQUIRED_SUBTITLES,
@@ -104,13 +112,14 @@ const LANDSCAPE_SPEC: DeliverySpecProfile = {
 /** 竖屏规格：与横屏同口径，只是宽高互换；`displayAspectRatio` 容差 0.001 吸收编码取整误差。 */
 const PORTRAIT_SPEC: DeliverySpecProfile = {
   id: "delivery-portrait-hd",
-  version: "1",
+  version: "2",
   container: ["mp4", "mov"],
   video: {
     ...REQUIRED_VIDEO,
     resolution: { width: { min: 1080, max: 1080 }, height: { min: 1920, max: 1920 } },
     displayAspectRatio: { value: 9 / 16, tolerance: 0.001 },
     sampleAspectRatio: { value: 1, tolerance: 0.001 },
+    framesPerSecond: DELIVERY_FPS,
   },
   audio: REQUIRED_AUDIO,
   subtitles: REQUIRED_SUBTITLES,
@@ -123,7 +132,7 @@ const PORTRAIT_SPEC: DeliverySpecProfile = {
 export const DELIVERY_PROFILES: Readonly<Record<DeliveryProfileId, DeliveryProfile>> = {
   "delivery-landscape-hd": {
     id: "delivery-landscape-hd",
-    version: "1",
+    version: "2",
     aspectRatio: "16:9",
     resolution: { width: 1920, height: 1080 },
     safeArea: { left: 0.08, right: 0.08, top: 0.08, bottom: 0.08 },
@@ -131,13 +140,47 @@ export const DELIVERY_PROFILES: Readonly<Record<DeliveryProfileId, DeliveryProfi
   },
   "delivery-portrait-hd": {
     id: "delivery-portrait-hd",
-    version: "1",
+    version: "2",
     aspectRatio: "9:16",
     resolution: { width: 1080, height: 1920 },
     safeArea: { left: 0.08, right: 0.08, top: 0.1, bottom: 0.1 },
     spec: PORTRAIT_SPEC,
   },
 };
+
+/** 轨成片门禁的策略版本（D-502）；规格一改必须升版本，旧运行自然过期。 */
+export const TRACK_MASTER_POLICY_VERSION = "track-master-v1";
+
+/**
+ * 轨成片规格（D-502）：交付画框精确、h264 / yuv420p、24 fps、SAR 1、且**不得有音轨**。
+ * 轨成片是装配的中间件，声音只来自后期三层 stem，所以不设音频、字幕与响度规则。
+ */
+function trackMasterSpec(id: string, width: number, height: number): DeliverySpecProfile {
+  return {
+    id,
+    version: TRACK_MASTER_POLICY_VERSION,
+    container: ["mp4", "mov"],
+    video: {
+      required: true,
+      codecs: ["h264"],
+      pixelFormats: ["yuv420p"],
+      resolution: { width: { min: width, max: width }, height: { min: height, max: height } },
+      framesPerSecond: DELIVERY_FPS,
+      sampleAspectRatio: { value: 1, tolerance: 0.001 },
+    },
+    audio: { forbidden: true },
+  };
+}
+
+const TRACK_MASTER_SPECS: Readonly<Record<DeliveryAspectRatio, DeliverySpecProfile>> = {
+  "9:16": trackMasterSpec("track-master-portrait", 1080, 1920),
+  "16:9": trackMasterSpec("track-master-landscape", 1920, 1080),
+};
+
+/** 按交付画幅取轨成片规格；画幅取值域与交付档位同源，不存在「未知画幅」。 */
+export function trackMasterSpecForAspect(aspect: DeliveryAspectRatio): DeliverySpecProfile {
+  return TRACK_MASTER_SPECS[aspect];
+}
 
 function isDeliveryMode(value: string): value is DeliveryMode {
   return (DELIVERY_MODES as readonly string[]).includes(value);

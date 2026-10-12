@@ -176,6 +176,7 @@ describe("image worker continuity manifest", () => {
           type,
           name: id,
           generatedImagePath,
+          sheetConfirmedImagePath: generatedImagePath,
           createdAt: 1,
           updatedAt: 1,
         })),
@@ -248,6 +249,7 @@ describe("image worker continuity manifest", () => {
         prompt: "character turnaround",
         structured,
         generatedImagePath: current,
+        sheetConfirmedImagePath: current,
         createdAt: 1,
         updatedAt: 1,
       })
@@ -280,6 +282,7 @@ describe("image worker continuity manifest", () => {
         type: "character",
         name: "Hero",
         generatedImagePath: "https://assets.test/unhashed.png",
+        sheetConfirmedImagePath: "https://assets.test/unhashed.png",
         createdAt: 1,
         updatedAt: 1,
       })
@@ -364,6 +367,7 @@ function seedGatedStoryboard(db: ReturnType<typeof makeDb>, previousImagePath: s
       type: "character",
       name: "Hero",
       generatedImagePath: "https://assets.test/hero.png",
+      sheetConfirmedImagePath: "https://assets.test/hero.png",
       structured: { visualSpec: CHARACTER_VISUAL_SPEC },
       createdAt: 1,
       updatedAt: 1,

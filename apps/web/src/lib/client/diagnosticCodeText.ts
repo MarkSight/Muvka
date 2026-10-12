@@ -169,6 +169,91 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
     ],
   },
   budget_exhausted: { key: "diagnosticCode_budget_exhausted" },
+  // 音色库 / 音效库 / 成片质量警示（D-410、D-422、D-322）：路由返回的稳定码、worker 写进任务失败原因的码、
+  // 入库校验与分镜规划警示码都在这里翻成白话；`sound_qa_failed` 的子码由 `soundQaCodeText` 逐条翻译。
+  voice_no_unique_voice: { key: "diagnosticCode_voice_no_unique_voice" },
+  voice_gender_unknown: { key: "diagnosticCode_voice_gender_unknown" },
+  voice_not_bound: { key: "diagnosticCode_voice_not_bound" },
+  voice_profile_not_ready: { key: "diagnosticCode_voice_profile_not_ready" },
+  voice_profile_unavailable: { key: "diagnosticCode_voice_profile_unavailable" },
+  voice_profile_in_use: { key: "diagnosticCode_voice_profile_in_use" },
+  voice_locked: { key: "diagnosticCode_voice_locked" },
+  narrator_voice_missing: { key: "diagnosticCode_narrator_voice_missing" },
+  tts_reference_clone_unsupported: { key: "diagnosticCode_tts_reference_clone_unsupported" },
+  tts_mode_unsupported: { key: "diagnosticCode_tts_mode_unsupported" },
+  tts_instructions_unsupported: { key: "diagnosticCode_tts_instructions_unsupported" },
+  tts_reference_transcript_required: { key: "diagnosticCode_tts_reference_transcript_required" },
+  voice_description_invalid: { key: "diagnosticCode_voice_description_invalid" },
+  voice_consent_required: { key: "diagnosticCode_voice_consent_required" },
+  voice_transcript_required: { key: "diagnosticCode_voice_transcript_required" },
+  voice_sample_too_short: { key: "diagnosticCode_voice_sample_too_short" },
+  voice_sample_too_long: { key: "diagnosticCode_voice_sample_too_long" },
+  voice_anchor_clipped: { key: "diagnosticCode_voice_anchor_clipped" },
+  voice_anchor_leading_silence: { key: "diagnosticCode_voice_anchor_leading_silence" },
+  voice_anchor_missing: { key: "diagnosticCode_voice_anchor_missing" },
+  voice_anchor_unmeasurable: { key: "diagnosticCode_voice_anchor_unmeasurable" },
+  storyboard_no_dialogue: { key: "diagnosticCode_storyboard_no_dialogue" },
+  dialogue_overflow: { key: "diagnosticCode_dialogue_overflow" },
+  character_sheet_unconfirmed: { key: "diagnosticCode_character_sheet_unconfirmed" },
+  sound_declaration_required: { key: "diagnosticCode_sound_declaration_required" },
+  sound_license_invalid: { key: "diagnosticCode_sound_license_invalid" },
+  sound_attribution_required: { key: "diagnosticCode_sound_attribution_required" },
+  sound_qa_failed: { key: "diagnosticCode_sound_qa_failed" },
+  sound_qa_unavailable: { key: "diagnosticCode_sound_qa_unavailable" },
+  invalid_category: { key: "diagnosticCode_invalid_category" },
+  scene_bed_cannot_be_disabled: { key: "diagnosticCode_scene_bed_cannot_be_disabled" },
+  file_required: { key: "diagnosticCode_file_required" },
+  invalid_media_type: { key: "diagnosticCode_invalid_media_type" },
+  payload_too_large: { key: "diagnosticCode_payload_too_large" },
+  invalid_relation: { key: "diagnosticCode_invalid_relation" },
+  sfx_unmapped: { key: "diagnosticCode_sfx_unmapped" },
+  sfx_missing: { key: "diagnosticCode_sfx_missing" },
+  // 成片装配 / 全片合集（D-513）：装配入口与合集路由的错误码、装配失败码，以及预检的逐轨阻断原因。
+  assembly_blocked: { key: "diagnosticCode_assembly_blocked" },
+  stale_selection: { key: "diagnosticCode_stale_selection" },
+  series_blocked: { key: "diagnosticCode_series_blocked" },
+  compilation_stale: { key: "diagnosticCode_compilation_stale" },
+  invalid_transition: { key: "diagnosticCode_invalid_transition" },
+  already_exists: { key: "diagnosticCode_already_exists" },
+  assembly_source_changed: { key: "diagnosticCode_assembly_source_changed" },
+  track_master_failed: { key: "diagnosticCode_track_master_failed" },
+  track_master_gate_failed: { key: "diagnosticCode_track_master_gate_failed" },
+  timeline_stale: { key: "diagnosticCode_timeline_stale" },
+  timeline_trim_out_of_range: { key: "diagnosticCode_timeline_trim_out_of_range" },
+  series_true_peak_exceeded: { key: "diagnosticCode_series_true_peak_exceeded" },
+  no_tracks: { key: "diagnosticCode_no_tracks" },
+  no_selected_video: { key: "diagnosticCode_no_selected_video" },
+  track_without_shots: { key: "diagnosticCode_track_without_shots" },
+  source_stale: { key: "diagnosticCode_source_stale" },
+  source_unverifiable: { key: "diagnosticCode_source_unverifiable" },
+  source_gate_failed: { key: "diagnosticCode_source_gate_failed" },
+  source_gate_unchecked: { key: "diagnosticCode_source_gate_unchecked" },
+  aspect_mixed: { key: "diagnosticCode_aspect_mixed" },
+  aspect_not_deliverable: { key: "diagnosticCode_aspect_not_deliverable" },
+  aspect_mismatch: { key: "diagnosticCode_aspect_mismatch" },
+  dialogue_audio_missing: { key: "diagnosticCode_dialogue_audio_missing" },
+  dialogue_exceeds_clip: { key: "diagnosticCode_dialogue_exceeds_clip" },
+  source_below_720p: { key: "diagnosticCode_source_below_720p" },
+  // 首帧版式 / 复制存疑（D-314）：服务端写 `keyframe_confirmation_required: 存疑项 {证据 JSON}`，
+  // 存疑项紧跟冒号，证据 JSON 里也有 verdict 字样，所以只锚定冒号后的存疑项判断成因。
+  keyframe_confirmation_required: {
+    key: "diagnosticCode_keyframe_confirmation_required",
+    detailVariants: [
+      {
+        pattern:
+          /keyframe_confirmation_required:\s*(?:layout_suspected\+copy_suspected|copy_suspected\+layout_suspected)/,
+        key: "diagnosticCode_keyframe_confirmation_both",
+      },
+      {
+        pattern: /keyframe_confirmation_required:\s*layout_suspected(?!\+)/,
+        key: "diagnosticCode_keyframe_confirmation_layout",
+      },
+      {
+        pattern: /keyframe_confirmation_required:\s*copy_suspected(?!\+)/,
+        key: "diagnosticCode_keyframe_confirmation_copy",
+      },
+    ],
+  },
 };
 
 /** 没有机器码、只有英文自由文本的服务端失败原因：按文本特征映射到词条。 */
@@ -214,6 +299,11 @@ function textEntryText(reason: string, t: Dict): string | null {
     if (template) return interpolateMessage(template, entry.params?.(match) ?? {});
   }
   return null;
+}
+
+/** 入库校验（`soundAssetQa`）的判定码：`sound_qa_failed` 的 `codes` 逐条翻成白话；未知码回退通用文案。 */
+export function soundQaCodeText(code: string, t: Dict): string {
+  return dictText(t, `soundQaCode_${code}`) ?? genericDiagnosticText(t);
 }
 
 /** 已登记的全部诊断码，测试据此逐个核对三语词条。 */

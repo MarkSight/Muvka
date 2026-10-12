@@ -2,7 +2,8 @@
  * 分镜「必需视觉参考」的选择规则（纯函数，服务端解析与客户端分镜表共用）。
  *
  * 为什么存在：图片档位最多只接 2 张参考图，分镜挂接的资产常多于 2 个。用户裁决：必需视觉参考限 2 个
- * （场景 + 本镜主角色），其余挂接资产为「提及」，只以文字进入提示词。库里旧数据的 `ord` 不保证场景在前，
+ * （场景 + 本镜主角色），其余挂接资产为「提及」，只以文字进入提示词。D-313：同框 ≥2 个角色时参考改为
+ * 两张角色板、场景改由文字描述，否则第二个角色没有参考，模型会串脸或克隆第一个角色。库里旧数据的 `ord` 不保证场景在前，
  * 所以读取时按类型优先级选，而不是直接取 ord 前 2 位。
  */
 
@@ -19,7 +20,7 @@ export interface StoryboardVisualReferenceCandidate {
 /**
  * 选出必需视觉参考与提及。
  *
- * 规则：按 ord 排序后，先取第一个场景、再取第一个角色；不足 2 个时依次补其余角色、道具、其余场景。
+ * 规则：按 ord 排序后，≥2 个角色取前两个角色；否则先取第一个场景、再取第一个角色，不足 2 个时依次补道具、其余场景。
  * 任一挂接类型无法确定（`type === null`）时无法按类型裁决，退回 ord 前 2 位。
  * `required` 按「场景、角色、…」的选取顺序返回，`mentions` 保持 ord 原序。
  */
@@ -35,13 +36,13 @@ export function selectRequiredVisualReferences<T extends StoryboardVisualReferen
     const scenes = ofType("scene");
     const characters = ofType("character");
     const props = ofType("prop");
-    required = [
-      ...scenes.slice(0, 1),
-      ...characters.slice(0, 1),
-      ...characters.slice(1),
-      ...props,
-      ...scenes.slice(1),
-    ].slice(0, MAX_STORYBOARD_VISUAL_REFERENCES);
+    required =
+      characters.length >= 2
+        ? characters.slice(0, MAX_STORYBOARD_VISUAL_REFERENCES)
+        : [...scenes.slice(0, 1), ...characters, ...props, ...scenes.slice(1)].slice(
+            0,
+            MAX_STORYBOARD_VISUAL_REFERENCES,
+          );
   }
   const picked = new Set(required);
   return { required, mentions: sorted.filter((item) => !picked.has(item)) };

@@ -9,6 +9,7 @@
  */
 
 import { currentUserId } from "@/lib/server/auth";
+import { ttsVoiceModesFor } from "@/lib/server/catalogVoiceModes";
 import { SERVICE_UNITS, commerceConfig, publicCommerceContract } from "@/lib/server/commerce";
 import { serverContext } from "@/lib/server/context";
 import { cachedModelDiscovery, modelDiscoveryCacheKey } from "@/lib/server/modelDiscoveryCache";
@@ -50,6 +51,8 @@ interface CatalogModel {
   unit: string | null;
   /** 用户手工登记的模型：端点没有发现 API 时的补录。 */
   manual?: boolean;
+  /** TTS 模型支持的音色获取方式（preset / design / reference_clone）；非 TTS 不带。 */
+  voiceModes?: string[];
 }
 
 /**
@@ -195,6 +198,7 @@ function manualCatalogModels(
       creditsPerUnit: null,
       unit: null,
       manual: true,
+      ...voiceModesField(def, kind, modelName),
     });
   }
   return out;
@@ -226,5 +230,11 @@ function catalogModel(
     tier,
     creditsPerUnit: tariff ? tariff.creditsPerUnit : null,
     unit: tariff ? SERVICE_UNITS[model.kind] : null,
+    ...voiceModesField(def, model.kind, model.modelName),
   };
+}
+
+function voiceModesField(def: ProviderDef, kind: ModelKind, modelName: string) {
+  const voiceModes = ttsVoiceModesFor(def, kind, modelName);
+  return voiceModes ? { voiceModes } : {};
 }

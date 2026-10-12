@@ -39,6 +39,7 @@ import {
 import type { TaskCenter } from "@markartland/tasks";
 import { and, eq, inArray } from "drizzle-orm";
 import { deleteStoryboardRows } from "../mediaMutations";
+import { collectStoryboardPlanFindings } from "../storyboardPlanFindings";
 import {
   type StoryboardEditPatch,
   applyStoryboardEdit,
@@ -505,6 +506,7 @@ export function unlinkStoryboardAsset(
  *
  * 校验与写入委托给 `writeEpisodeStoryboardRows`，并且把结构化引用校验按事务句柄传进去；
  * 校验失败返回 `invalid_relation` 并附上第一条原因。`replace` 决定是整集替换还是追加。
+ * 成功结果带 `planFindings`：写库后对本集现算的规划警示（`storyboardPlanFindings`，只读，不阻断写入）。
  */
 export function writeStoryboards(
   db: MarkArtLandDb,
@@ -529,9 +531,11 @@ export function writeStoryboards(
     taskCenter,
   );
   if ("error" in result) return domainFailure("invalid_relation", result.error);
-  return domainSuccess(result, [
-    projectChange("storyboards", { projectId, scriptEpisodeId: episode.id }),
-  ]);
+  // D-319：写库后现算本集的规划警示随结果带出（只读、不落库、不阻断写入）。
+  return domainSuccess(
+    { ...result, planFindings: collectStoryboardPlanFindings(db, projectId, episode.id) },
+    [projectChange("storyboards", { projectId, scriptEpisodeId: episode.id })],
+  );
 }
 
 /** 编辑一个故事板的显式字段（提示词、台词、时长等）；故事板不在本项目时返回 `not_found`。 */

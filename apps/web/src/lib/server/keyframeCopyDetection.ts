@@ -9,6 +9,11 @@
  *
  * 所有阈值是保守初值，属于自评：必须用 `scripts/calibrate-keyframe-copy.mjs` 在人工标注样本上
  * 校准后再接入门禁（D-220），不要凭感觉改默认值。
+ *
+ * D-314 在同一模块追加两项与参考板无关的版式检查，并把两类证据并入 `evaluateKeyframeGate`：
+ * - `split_panels`：横贯整幅的强水平边界把画面分成统计显著不同的区域（上下分屏、模型自绘的版式图）。
+ * - `text_band`：大面积高对比细笔画区域（说明栏、乱码表格）。
+ * 这类图没有合法用途，所以任一项命中即 `layout_suspected`；复制检测仍要求两项同时命中。
  */
 
 /** 8 位灰度图；`data` 长度必须等于 `width * height`。 */
@@ -610,4 +615,249 @@ export function detectKeyframeCopy(
       metrics: empty,
     };
   }
+}
+
+export interface KeyframeLayoutThresholds {
+  /** 版式检查前把图缩到的最长边（像素），分屏用。 */
+  workSize: number;
+  /** 文字带检查的最长边；笔画太细，缩得过小会糊成灰块，所以比 `workSize` 大。 */
+  textWorkSize: number;
+  /** 分屏边界：行两侧亮度差下限（灰度级）。 */
+  splitEdgeStrength: number;
+  /** 分屏边界必须横贯的画宽比例。 */
+  splitCrossFraction: number;
+  /** 上下各忽略的画高比例；左右各忽略的画宽比例也用它。 */
+  edgeMargin: number;
+  /** 每条边界上下各取这么高（占画高比例）的窗口比较；离上下边缘不足一个窗口的边界不参与。 */
+  splitMinRegionFraction: number;
+  /** 相邻区域亮度直方图的全变差距离（0..1）下限，越大越要求两块内容不同。 */
+  splitRegionDistanceMin: number;
+  /** 文字带：分块边长（像素，作用在 `textWorkSize` 图上）。 */
+  blockSize: number;
+  /** 文字带：相邻像素亮度差达到该值才算一次强边缘。 */
+  strokeEdgeStrength: number;
+  /** 文字带：一条笔画的两个反向强边缘最多相距的像素数。 */
+  strokeMaxWidth: number;
+  /** 文字带：一个块内至少有多少条笔画才算文字块。 */
+  strokesPerBlockMin: number;
+  /** 文字带：某一块行里文字块占比达到该值，才计入「带高」。 */
+  textRowCoverageMin: number;
+  /** 文字带：文字块占全图块数的比例下限（命中面积门槛）。 */
+  textBandAreaMin: number;
+}
+
+export const DEFAULT_KEYFRAME_LAYOUT_THRESHOLDS: KeyframeLayoutThresholds = {
+  workSize: 128,
+  textWorkSize: 256,
+  splitEdgeStrength: 6,
+  splitCrossFraction: 0.97,
+  edgeMargin: 0.03,
+  splitMinRegionFraction: 0.2,
+  splitRegionDistanceMin: 0.35,
+  blockSize: 8,
+  strokeEdgeStrength: 60,
+  strokeMaxWidth: 4,
+  strokesPerBlockMin: 6,
+  textRowCoverageMin: 0.3,
+  textBandAreaMin: 0.12,
+};
+
+export interface SplitPanelsMetric {
+  /** 贯穿边界的行位置，占画高比例。 */
+  boundaries: number[];
+  /** 相邻合格区域之间亮度直方图距离的最大值；没有合格的相邻区域时为 null。 */
+  regionDistance: number | null;
+  hit: boolean;
+}
+
+export interface TextBandMetric {
+  /** 文字块占全图块数的比例。 */
+  textBlockRatio: number;
+  /** 连续文字块行的最大高度占画高的比例。 */
+  bandHeightFraction: number;
+  hit: boolean;
+}
+
+const HIST_BINS = 16;
+
+function luminanceHistogram(
+  image: GrayImage,
+  yStart: number,
+  yEnd: number,
+  x0: number,
+  x1: number,
+): Float32Array {
+  const hist = new Float32Array(HIST_BINS);
+  let n = 0;
+  for (let y = yStart; y < yEnd; y++) {
+    for (let x = x0; x < x1; x++) {
+      const gray = at(image.data, y * image.width + x);
+      const bin = Math.min(HIST_BINS - 1, Math.floor((gray / 256) * HIST_BINS));
+      hist[bin] = at(hist, bin) + 1;
+      n++;
+    }
+  }
+  if (n > 0) for (let i = 0; i < HIST_BINS; i++) hist[i] = at(hist, i) / n;
+  return hist;
+}
+
+function totalVariation(a: Float32Array, b: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += Math.abs(at(a, i) - at(b, i));
+  return sum / 2;
+}
+
+/** D-314 `split_panels`：强水平边界把画面切成亮度统计显著不同的区域。输入须是合法图。 */
+export function measureSplitPanels(
+  imageInput: GrayImage,
+  options: Partial<KeyframeLayoutThresholds> = {},
+): SplitPanelsMetric {
+  const t = { ...DEFAULT_KEYFRAME_LAYOUT_THRESHOLDS, ...options };
+  const image = normalizeSize(imageInput, t.workSize);
+  const layout = measureLayout(image, null, {
+    ...DEFAULT_KEYFRAME_COPY_THRESHOLDS,
+    layoutEdgeStrength: t.splitEdgeStrength,
+    layoutCrossFraction: t.splitCrossFraction,
+    edgeMargin: t.edgeMargin,
+    layoutAspectTolerance: null,
+  });
+  const h = image.height;
+  const x0 = Math.floor(image.width * t.edgeMargin);
+  const x1 = image.width - x0;
+  // 每条边界各自与上下相邻的 `splitMinRegionFraction` 画高窗口比较，互不干扰：
+  // 版式图的说明栏或窗框常在别处产生多余边界，若按「相邻边界之间」切区域会把真正的缝切碎。
+  const span = Math.ceil(t.splitMinRegionFraction * h);
+  let regionDistance: number | null = null;
+  for (const boundary of layout.boundaries) {
+    const b = Math.round(boundary * h);
+    if (b < span || b + span > h) continue;
+    const distance = totalVariation(
+      luminanceHistogram(image, b - span, b, x0, x1),
+      luminanceHistogram(image, b, b + span, x0, x1),
+    );
+    regionDistance = Math.max(regionDistance ?? 0, distance);
+  }
+  return {
+    boundaries: layout.boundaries,
+    regionDistance,
+    hit: regionDistance !== null && regionDistance >= t.splitRegionDistanceMin,
+  };
+}
+
+/** 统计一行里「强边缘 + 反向强边缘（间隔不超过 maxWidth）」构成的笔画数。 */
+function countStrokes(
+  image: GrayImage,
+  y: number,
+  xStart: number,
+  xEnd: number,
+  t: KeyframeLayoutThresholds,
+): number {
+  let strokes = 0;
+  let pendingSign = 0;
+  let pendingAt = 0;
+  for (let x = xStart; x + 1 < xEnd; x++) {
+    const d = at(image.data, y * image.width + x + 1) - at(image.data, y * image.width + x);
+    if (Math.abs(d) < t.strokeEdgeStrength) continue;
+    const sign = d > 0 ? 1 : -1;
+    if (pendingSign !== 0 && sign !== pendingSign && x - pendingAt <= t.strokeMaxWidth) {
+      strokes++;
+      pendingSign = 0;
+    } else {
+      pendingSign = sign;
+      pendingAt = x;
+    }
+  }
+  return strokes;
+}
+
+/** D-314 `text_band`：高对比细笔画密集的文字块占画面的面积与连续带高。输入须是合法图。 */
+export function measureTextBand(
+  imageInput: GrayImage,
+  options: Partial<KeyframeLayoutThresholds> = {},
+): TextBandMetric {
+  const t = { ...DEFAULT_KEYFRAME_LAYOUT_THRESHOLDS, ...options };
+  const image = normalizeSize(imageInput, t.textWorkSize);
+  const cols = Math.floor(image.width / t.blockSize);
+  const rows = Math.floor(image.height / t.blockSize);
+  if (cols === 0 || rows === 0) return { textBlockRatio: 0, bandHeightFraction: 0, hit: false };
+  let textBlocks = 0;
+  let bestRun = 0;
+  let run = 0;
+  for (let by = 0; by < rows; by++) {
+    let rowHits = 0;
+    for (let bx = 0; bx < cols; bx++) {
+      let strokes = 0;
+      for (let y = by * t.blockSize; y < (by + 1) * t.blockSize; y++) {
+        strokes += countStrokes(image, y, bx * t.blockSize, (bx + 1) * t.blockSize, t);
+      }
+      if (strokes >= t.strokesPerBlockMin) rowHits++;
+    }
+    textBlocks += rowHits;
+    run = rowHits / cols >= t.textRowCoverageMin ? run + 1 : 0;
+    bestRun = Math.max(bestRun, run);
+  }
+  const textBlockRatio = textBlocks / (cols * rows);
+  return {
+    textBlockRatio,
+    bandHeightFraction: (bestRun * t.blockSize) / image.height,
+    hit: textBlockRatio >= t.textBandAreaMin,
+  };
+}
+
+export type KeyframeLayoutVerdict = "layout_suspected" | "clear" | "inconclusive";
+
+export interface KeyframeLayoutResult {
+  verdict: KeyframeLayoutVerdict;
+  reasons: Array<"invalid_candidate">;
+  metrics: { splitPanels: SplitPanelsMetric; textBand: TextBandMetric } | null;
+}
+
+/** 版式检查：任一项命中即 `layout_suspected`。永不抛错，输入不合法时返回 `inconclusive`。 */
+export function detectKeyframeLayout(
+  candidate: GrayImage,
+  options: Partial<KeyframeLayoutThresholds> = {},
+): KeyframeLayoutResult {
+  try {
+    if (!isValidImage(candidate)) {
+      return { verdict: "inconclusive", reasons: ["invalid_candidate"], metrics: null };
+    }
+    const splitPanels = measureSplitPanels(candidate, options);
+    const textBand = measureTextBand(candidate, options);
+    return {
+      verdict: splitPanels.hit || textBand.hit ? "layout_suspected" : "clear",
+      reasons: [],
+      metrics: { splitPanels, textBand },
+    };
+  } catch {
+    return { verdict: "inconclusive", reasons: ["invalid_candidate"], metrics: null };
+  }
+}
+
+export type KeyframeGateVerdict = "layout_suspected" | "copy_suspected" | "clear" | "inconclusive";
+
+/** 首帧门证据：复制检测与版式检查放在一起，调用方只需持久化这一份。 */
+export interface KeyframeGateEvidence {
+  verdict: KeyframeGateVerdict;
+  /** 全部命中的怀疑项，版式在前；`verdict` 取其第一项。 */
+  suspicions: Array<"layout_suspected" | "copy_suspected">;
+  copy: KeyframeCopyResult;
+  layout: KeyframeLayoutResult;
+}
+
+export function evaluateKeyframeGate(
+  candidate: GrayImage,
+  references: KeyframeCopyReference[],
+  options: {
+    copy?: Partial<KeyframeCopyThresholds>;
+    layout?: Partial<KeyframeLayoutThresholds>;
+  } = {},
+): KeyframeGateEvidence {
+  const copy = detectKeyframeCopy(candidate, references, options.copy);
+  const layout = detectKeyframeLayout(candidate, options.layout);
+  const suspicions: KeyframeGateEvidence["suspicions"] = [];
+  if (layout.verdict === "layout_suspected") suspicions.push("layout_suspected");
+  if (copy.verdict === "copy_suspected") suspicions.push("copy_suspected");
+  // 没有怀疑项时沿用复制检测的结论：参考缺失或低纹理的 inconclusive 不能被版式的 clear 盖掉。
+  const verdict: KeyframeGateVerdict = suspicions[0] ?? copy.verdict;
+  return { verdict, suspicions, copy, layout };
 }

@@ -52,8 +52,15 @@ export const TaskType = z.enum([
   "video_lipsync",
   "video_composite",
   "delivery_gate_check",
+  // 成片装配：一集（或全片合集）从轨成片到可交付成片，页面路由入口，Agent 不可直接创建。
+  "delivery_assembly",
   "voice_binding",
   "tts_generation",
+  // 音色设计（描述 → 试听候选）与上传克隆样本校验：产出待选锚点，由用户选定。
+  "voice_design",
+  "voice_clone_prepare",
+  // 内置音效配方渲染入库：ffmpeg 程序化合成，不调用任何 provider。
+  "sound_recipe_render",
   "export",
   // 各场景专用的任务类型。
   // video_course 场景。

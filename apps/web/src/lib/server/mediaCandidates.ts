@@ -49,7 +49,7 @@ import { projectScopeIdForProject } from "./dataObjects/mediaVersionCommands.js"
 type MediaCandidatesDb = Pick<MarkArtLandDb, "select" | "insert" | "update">;
 
 /** 候选挂靠的目标对象类别（与 `targetId` 配对，多态无外键）。 */
-export type TargetKind = "asset" | "derived_asset" | "storyboard" | "image_flow";
+export type TargetKind = "asset" | "derived_asset" | "storyboard" | "image_flow" | "voice_profile";
 
 /** 候选的媒体类别；同一目标可以同时有图片与音频候选。 */
 export type MediaKind = "image" | "audio" | "video";

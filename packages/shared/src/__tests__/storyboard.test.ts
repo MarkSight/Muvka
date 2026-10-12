@@ -26,6 +26,22 @@ describe("camera control contract", () => {
   });
 });
 
+describe("VideoDesc 机位与轴线字段", () => {
+  it("旧行缺字段时解析出空串默认值", () => {
+    const parsed = VideoDescSchema.parse({ visual: "旧行" });
+    expect(parsed.cameraPosition).toBe("");
+    expect(parsed.axisNote).toBe("");
+  });
+  it("保留写入的机位与轴线说明", () => {
+    const parsed = VideoDescSchema.parse({
+      cameraPosition: "过肩，机位在林晚右后方",
+      axisNote: "林晚看向画右，周岚看向画左",
+    });
+    expect(parsed.cameraPosition).toBe("过肩，机位在林晚右后方");
+    expect(parsed.axisNote).toBe("林晚看向画右，周岚看向画左");
+  });
+});
+
 describe("StoryboardBlockingSchema (A-1)", () => {
   const camera = {
     x: 0,

@@ -16,6 +16,7 @@ import { join } from "node:path";
 import {
   type MarkArtLandDb,
   assets,
+  characterBios,
   createDb,
   derivedAssets,
   episodeProductionWorkspaces,
@@ -1996,5 +1997,86 @@ describe("C-05 生产编译路径 (compileProductionPrompt)", () => {
     expect(snapshot).toBeDefined();
     expect(snapshot.canonicalHash).toBeTruthy();
     expect(snapshot.prompt.final).toContain("战斗场景");
+  });
+});
+
+describe("D-311 角色资产提示词带锚点与设定板标准", () => {
+  beforeEach(() => {
+    llmCall.mockReset();
+  });
+
+  it("B-311-ethnicity：user 消息带 visualSpec 族裔 / 服装锚点与 bio 年龄，并写明设定板标准", async () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "ast_cx",
+        projectId: "prj_1",
+        type: "character",
+        name: "程叙",
+        description: "擅长资本运作与谈判的投资总监",
+        prompt: "",
+        structured: {
+          visualSpec: {
+            immutableTraits: ["东亚男性", "背头短发"],
+            defaultCostume: ["深灰色西装", "丝绸领带"],
+          },
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.insert(characterBios)
+      .values({ id: "bio_cx", projectId: "prj_1", name: "程叙", gender: "男", age: "34" })
+      .run();
+    llmCall.mockResolvedValue({
+      text: "character design sheet, front view, side view, back view, 16:9 canvas, no text",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+
+    await authorObjectPrompt(
+      db,
+      "prj_1",
+      { kind: "asset", id: "ast_cx" },
+      { traceOperationId: "op_cx" },
+    );
+
+    const input = llmCall.mock.calls[0]?.[0] as { messages: Array<{ content: string }> };
+    const user = input.messages[0]?.content ?? "";
+    expect(user).toContain("东亚男性");
+    expect(user).toContain("34岁");
+    expect(user).toContain("深灰色西装");
+    expect(user).toContain("背头短发");
+    expect(user).toMatch(/单人/);
+    expect(user).toMatch(/面部特写/);
+  });
+
+  it("场景资产不带角色设定板标准", async () => {
+    const db = makeDb();
+    db.insert(assets)
+      .values({
+        id: "ast_sc",
+        projectId: "prj_1",
+        type: "scene",
+        name: "大厅",
+        description: "空旷的大厅",
+        prompt: "",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    llmCall.mockResolvedValue({
+      text: "scene concept, hero shot, no characters, 16:9 canvas",
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1 },
+    });
+    await authorObjectPrompt(
+      db,
+      "prj_1",
+      { kind: "asset", id: "ast_sc" },
+      { traceOperationId: "op_sc" },
+    );
+    const input = llmCall.mock.calls[0]?.[0] as { messages: Array<{ content: string }> };
+    expect(input.messages[0]?.content ?? "").not.toMatch(/面部特写/);
   });
 });

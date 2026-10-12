@@ -65,6 +65,9 @@ import { storeRemoteAsset } from "./storage";
 import { VideoIngestPostprocessError, finalizeVideoForIngest } from "./videoAudioPolicy";
 
 type Candidate = typeof videoCandidates.$inferSelect;
+
+/** 恢复入库前由宿主按镜头音轨策略（D-307）决定是否去掉模型音轨。 */
+export type ShouldStripAudio = (candidate: Candidate) => boolean;
 type Track = typeof videoTracks.$inferSelect;
 
 /**
@@ -548,6 +551,8 @@ export async function recoverVideoRemoteResults(
      * 由宿主接到任务中心的 `requeueAfterReconciledAbsent`；缺省不通知（任务保持失败，等用户重试）。
      */
     requeueTask?: (taskId: string) => void;
+    /** 恢复入库前是否去掉模型音轨（D-307 按镜头音轨策略）；缺省不去。 */
+    shouldStripAudio?: ShouldStripAudio;
   } = {},
 ): Promise<VideoRemoteRecoveryResult> {
   const timestamp = options.nowMs ?? now();
@@ -596,7 +601,13 @@ export async function recoverVideoRemoteResults(
   };
 
   for (const row of rows) {
-    const outcome = await recoverOneVideoCandidate(db, row, timestamp);
+    const outcome = await recoverOneVideoCandidate(
+      db,
+      row,
+      timestamp,
+      true,
+      options.shouldStripAudio,
+    );
     result[outcome] += 1;
     // pending 不算真正的状态变化，不推变更事件。
     if (outcome !== "pending") {
@@ -888,6 +899,8 @@ export function startVideoRemoteRecoveryLoop(
     onCandidateChange?: (event: { projectId: string; trackId: string }) => void;
     /** 对账判「未受理」后的重新入队回调，见 {@link recoverVideoRemoteResults}。 */
     requeueTask?: (taskId: string) => void;
+    /** 见 {@link recoverVideoRemoteResults}。 */
+    shouldStripAudio?: ShouldStripAudio;
   } = {},
 ): () => void {
   const intervalMs = options.intervalMs ?? RECOVERY_INTERVAL_MS;
@@ -900,6 +913,7 @@ export function startVideoRemoteRecoveryLoop(
       await recoverVideoRemoteResults(db, {
         onCandidateChange: options.onCandidateChange,
         requeueTask: options.requeueTask,
+        shouldStripAudio: options.shouldStripAudio,
       });
     } catch (error) {
       console.warn("[video-remote-recovery] recovery tick failed", error);
@@ -929,6 +943,7 @@ async function recoverOneVideoCandidate(
   candidate: Candidate,
   timestamp: number,
   updateTrackLifecycle = true,
+  shouldStripAudio?: ShouldStripAudio,
 ): Promise<"recovered" | "pending" | "failed" | "blocked" | "ignored"> {
   const track = db
     .select()
@@ -1108,9 +1123,10 @@ async function recoverOneVideoCandidate(
   const ingestScope = resolveIngestWholeTrack(db, currentCandidate);
   let postprocess: Awaited<ReturnType<typeof finalizeVideoForIngest>>;
   try {
-    postprocess = await finalizeVideoForIngest(db, {
+    postprocess = await finalizeVideoForIngest({
       localPath: materializeForProvider(filePath),
       wholeTrack: ingestScope.wholeTrack,
+      stripAudio: shouldStripAudio?.(currentCandidate) ?? false,
     });
   } catch (error) {
     if (!(error instanceof VideoIngestPostprocessError)) throw error;
@@ -1187,7 +1203,7 @@ async function recoverOneVideoCandidate(
 }
 
 /**
- * 判断恢复出来的文件是不是整条轨的成片（静音策略只作用于整轨）。
+ * 判断恢复出来的文件是不是整条轨的成片（去音轨只作用于整轨）。
  *
  * 依据是候选的 `billingReference`（`video:<taskId>:shot:<i>`）：同任务同轨的镜头候选多于一个说明是
  * 多镜头片段。引用缺失或格式不认识时判不出，按整轨处理（`assumed`），宁可静音也不漏。
@@ -1219,7 +1235,13 @@ function resolveIngestWholeTrack(
 /** 旧 worker 重跑只查询自己持久化的候选，不扫描其他任务，也不创建新的远端作业。 */
 export async function recoverVideoCandidateForTask(
   db: MarkArtLandDb,
-  input: { candidateId: string; projectId: string; taskId: string },
+  input: {
+    candidateId: string;
+    projectId: string;
+    taskId: string;
+    /** 见 {@link recoverVideoRemoteResults}。 */
+    shouldStripAudio?: ShouldStripAudio;
+  },
 ): Promise<"recovered" | "pending" | "failed" | "blocked" | "ignored"> {
   const candidate = db
     .select()
@@ -1237,7 +1259,7 @@ export async function recoverVideoCandidateForTask(
   if (["failed", "expired"].includes(candidate.state)) return "failed";
   if (candidate.state === "ignored") return "ignored";
   if (!candidate.remoteJobId) return "blocked";
-  return recoverOneVideoCandidate(db, candidate, now(), false);
+  return recoverOneVideoCandidate(db, candidate, now(), false, input.shouldStripAudio);
 }
 
 /**

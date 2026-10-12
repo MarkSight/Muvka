@@ -23,7 +23,7 @@
 | `app/` | Next.js App Router：页面（`page.tsx`、`p/[projectId]/<stage>/`、`login/`、`projects/`）、`api/**/route.ts`、`layout.tsx`、`globals.css`、`tokens.css`（主题 token 数值真相）、视觉守卫与安全头测试 |
 | `app/api/` | 全部 HTTP 接口；route 只做鉴权（`requireProject`）、Zod 校验与协议映射，不写库（写库走 `lib/server/dataObjects`） |
 | `components/` | React 组件：`home/`（创作首页，`protected` 品牌面）、`generation/`（composer）、`canvas/`（无限画布）、`production/`、`settings/`、`shell/`、`queue/`、`feedback/`、`media/`、`agent/` 等 |
-| `lib/server/` | 服务端业务：`dataObjects/`（命令 owner 与 `ownership.ts` 登记）、`workers.ts`（任务 worker 注册表）、`llm.ts`（文本模型解析与执行）、`commerce.ts`（账本）、`promptGeneration.ts`、`agent*.ts`、`continuity*.ts`、`delivery*.ts`、`outboundPolicy.ts`、`secrets.ts`、`guard.ts`、`audit/`、`telemetry/`、`scenarios/` |
+| `lib/server/` | 服务端业务：`dataObjects/`（命令 owner 与 `ownership.ts` 登记；含音色库 `voiceProfileCommands.ts`、音效素材库 `soundLibraryCommands.ts`、素材选择 `projectSoundChoiceCommands.ts`）、`soundLibrary/`（素材分类解析、环境床 / 配乐规划、入库质检与内置配方）、`voiceProfileRuntime.ts`（音色 profile 运行期解析）、`workers.ts`（任务 worker 注册表）、`llm.ts`（文本模型解析与执行）、`commerce.ts`（账本）、`promptGeneration.ts`、`agent*.ts`、`continuity*.ts`、`delivery*.ts`、`outboundPolicy.ts`、`secrets.ts`、`guard.ts`、`audit/`、`telemetry/`、`scenarios/` |
 | `lib/client/` | 浏览器侧 helper：query key、任务描述模板、资产投影等 |
 | `lib/i18n/` | `dictionaries.ts`（主字典 en / zh / ja）、`commerce.ts`（设置与计费字典）、`glossary.json`（术语表）、parity 与术语守卫测试、`provider.tsx` |
 | `lib/scenarios/` | 场景目录与内置场景组合（`catalog.ts`、`registry.ts`、`documentLabels.ts`） |

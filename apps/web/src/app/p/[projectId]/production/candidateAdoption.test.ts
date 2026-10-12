@@ -200,12 +200,12 @@ describe("storyboard asset roles (F-099 / F-102)", () => {
     link("ast_hat", 4),
   ];
 
-  it("marks only the first two (scene + lead character) as image references, the rest as mentions", () => {
+  it("with two characters, marks both character boards as image references and the scene as a mention (D-313)", () => {
     const roles = classifyStoryboardAssetLinks(links, catalog);
     expect(roles.map((entry) => [entry.link.assetId, entry.role])).toEqual([
-      ["ast_room", "image"],
+      ["ast_room", "mention"],
       ["ast_hero", "image"],
-      ["ast_side", "mention"],
+      ["ast_side", "image"],
       ["ast_cup", "mention"],
       ["ast_hat", "mention"],
     ]);
@@ -216,15 +216,29 @@ describe("storyboard asset roles (F-099 / F-102)", () => {
     expect(roles.every((entry) => entry.role === "image")).toBe(true);
   });
 
-  it("promoting a mention writes the new order back with that asset first among its type", () => {
-    const ids = promoteStoryboardAssetToImageReference(links, "ast_side", catalog);
-    // 同类型被替换：场景保持，被点的角色排到角色首位。
-    expect(ids).toEqual(["ast_room", "ast_side", "ast_hero", "ast_cup", "ast_hat"]);
+  it("with one character, marks scene and character as image references", () => {
+    const roles = classifyStoryboardAssetLinks(
+      [link("ast_room", 0), link("ast_hero", 1), link("ast_cup", 2)],
+      catalog,
+    );
+    expect(roles.map((entry) => entry.role)).toEqual(["image", "image", "mention"]);
+  });
+
+  it("promoting a third character writes the new order back with that character first among characters", () => {
+    const withThird = [...links, link("ast_extra", 5)];
+    const ids = promoteStoryboardAssetToImageReference(withThird, "ast_extra", [
+      ...catalog,
+      { assetId: "ast_extra", assetKind: "asset" as const, name: "Extra", type: "character" },
+    ]);
+    // 被点的角色排到角色首位并顶掉第二个角色板；场景排在最前仍是文字提及。
+    expect(ids).toEqual(["ast_room", "ast_extra", "ast_hero", "ast_side", "ast_cup", "ast_hat"]);
   });
 
   it("returns null when promoting would not change the image references", () => {
     expect(promoteStoryboardAssetToImageReference(links, "ast_cup", catalog)).toBeNull();
+    expect(promoteStoryboardAssetToImageReference(links, "ast_room", catalog)).toBeNull();
     expect(promoteStoryboardAssetToImageReference(links, "ast_hero", catalog)).toBeNull();
+    expect(promoteStoryboardAssetToImageReference(links, "ast_side", catalog)).toBeNull();
   });
 });
 

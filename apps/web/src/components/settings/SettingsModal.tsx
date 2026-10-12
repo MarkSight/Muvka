@@ -436,22 +436,6 @@ function ServicesSection() {
     queryFn: () =>
       api<{ available: boolean; version?: string; code?: string }>("/api/settings/ffmpeg"),
   });
-  const videoAudio = useQuery({
-    queryKey: ["video-audio-policy"],
-    queryFn: () => api<{ policy: "keep" | "mute" }>("/api/settings/video-audio"),
-  });
-  const saveVideoAudio = useMutation({
-    mutationFn: (policy: "keep" | "mute") =>
-      api("/api/settings/video-audio", { method: "PUT", json: { policy } }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["video-audio-policy"] }),
-    onError: (error) => {
-      useFeedbackStore.getState().notify({
-        tone: "error",
-        message: error instanceof Error ? error.message : t.failedToSaveBinding,
-        mergeKey: "settings-video-audio-save",
-      });
-    },
-  });
   const bindings = useQuery({
     queryKey: ["bindings"],
     queryFn: () => api<{ bindings: Binding[] }>("/api/settings/bindings"),
@@ -537,19 +521,6 @@ function ServicesSection() {
         </div>
       </div>
       <p className="text-12 text-fg-subtle">{t.subagentModelHint}</p>
-      <label className="flex items-start gap-3 text-12">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={videoAudio.data?.policy === "mute"}
-          disabled={videoAudio.isLoading || saveVideoAudio.isPending}
-          onChange={(event) => saveVideoAudio.mutate(event.target.checked ? "mute" : "keep")}
-        />
-        <span>
-          <span className="text-fg-muted">{t.videoNativeAudio}</span>
-          <span className="mt-0.5 block text-fg-subtle">{t.videoNativeAudioHint}</span>
-        </span>
-      </label>
       <div className="rounded-xl border border-line bg-surface/40 p-3 text-12">
         <div className="flex items-center justify-between gap-3">
           <span className="text-fg-muted">{t.compositorStatus}</span>

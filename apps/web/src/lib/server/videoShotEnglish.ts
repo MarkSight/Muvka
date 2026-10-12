@@ -45,9 +45,11 @@ export const SHOT_ENGLISH_SYSTEM = [
   "You write one short English prompt for an image-to-video model.",
   "Describe only what a camera can see in this shot: who is in frame, the single main visible action (at most two beats, in order), and the setting.",
   "Rules:",
-  "- Refer to people with generic nouns plus visible traits (the woman, the young man, the older man in a grey suit). Never write character names or place names; turn place names into plain descriptions.",
+  "- Refer to people with generic nouns plus visible traits (the woman, the young man, the older man). Never write character names or place names; turn place names into plain descriptions.",
   "- No dialogue, no quotation marks, no speaking or sound words, no on-screen text, no subtitles, no music.",
   "- No camera movement or shot size words; the camera is added separately.",
+  "- Never invent or change clothing or hair: use only the outfit and hair anchors given in the 'People in frame' line; with no anchor, do not mention clothing at all.",
+  "- When the line says 'No people in frame', describe only the empty environment: no person, hand, face, silhouette or person-shaped dark shape.",
   "- When a 'People in frame' line is given, mention only those people, using exactly those phrases; never add anyone else.",
   "- No parentheses, no lists, no metadata. Present tense. One or two sentences, at most 45 words. English only.",
   "Output only the sentence or sentences, nothing else.",
@@ -58,13 +60,36 @@ const MAX_ANSWER_CHARS = 400;
 /** 少于这个词数的回答没有信息量，视为不合格。 */
 const MIN_ANSWER_WORDS = 3;
 
+/** 一镜一动作（D-316）：改写最多带的可见动作拍点数。 */
+const MAX_ACTION_BEATS = 2;
+
+/** 动作链检查结果：`truncated` 供 QA 报告标「动作被截断」。 */
+export interface ShotActionChain {
+  beats: string[];
+  truncated: boolean;
+  /** 被丢掉的拍点数。 */
+  dropped: number;
+}
+
+/** 清洗后的可见动作链超过 2 段时只取前 2 段（D-316）；根治靠分镜校验拆镜。 */
+export function inspectShotActionChain(desc: VideoDesc): ShotActionChain {
+  const all = visibleActionBeats(desc.characterAction);
+  return {
+    beats: all.slice(0, MAX_ACTION_BEATS),
+    truncated: all.length > MAX_ACTION_BEATS,
+    dropped: Math.max(0, all.length - MAX_ACTION_BEATS),
+  };
+}
+
 /**
  * 组装给 LLM 的用户消息：只带可见事实。动作先经 {@link visibleActionBeats} 去衔接标记、去 `→`、
  * 丢掉台词与「开口 / 追问」类拍点；台词、音效、灯光、运镜一律不带。
  */
 export function buildShotEnglishUserMessage(fact: ShotEnglishFact): string {
   const { desc } = fact;
-  const beats = visibleActionBeats(desc.characterAction, { maxBeats: 3 });
+  // 无人镜头（名册 0 人）不带人物动作与表情：它们只会把模型引向补出人物（D-312）。
+  const empty = fact.cast?.length === 0;
+  const beats = empty ? [] : inspectShotActionChain(desc).beats;
   const subjects = fact.subjects.map((subject) => {
     const detail = subject.description?.trim().slice(0, 120);
     return `- ${subject.type}: ${subject.name}${detail ? ` (${detail})` : ""}`;
@@ -75,7 +100,9 @@ export function buildShotEnglishUserMessage(fact: ShotEnglishFact): string {
     desc.scene ? `Setting: ${desc.scene}` : "",
     desc.visual ? `Visible description: ${desc.visual}` : "",
     beats.length ? `Visible actions in order: ${beats.join("; ")}` : "",
-    desc.emotion ? `Emotion (show it through facial expression only): ${desc.emotion}` : "",
+    desc.emotion && !empty
+      ? `Emotion (show it through facial expression only): ${desc.emotion}`
+      : "",
     desc.shotSize ? `Shot size: ${desc.shotSize}` : "",
   ]
     .filter(Boolean)

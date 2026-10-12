@@ -21,7 +21,6 @@ import {
   evaluateAndRecordDeliveryGate,
 } from "./deliveryGateEvaluator";
 import { clearDeliveryMediaProbeCache, probeDeliveryMedia } from "./deliveryMediaProbe";
-import { clipDeliveryStatus } from "./trackAspect";
 import type { DeliveryGateCheck } from "./workers";
 
 const context = {
@@ -261,35 +260,5 @@ describe("delivery gate integration: D-080 through D-085", () => {
     expect(
       db.select().from(deliveryGateRuns).where(eq(deliveryGateRuns.candidateId, "cmp")).all(),
     ).toHaveLength(1);
-    db.insert(videoTracks)
-      .values({
-        id: "t",
-        projectId: "p",
-        scriptEpisodeId: "e",
-        order: 0,
-        selectedCandidateId: "legacy",
-        aspectRatio: "16:9",
-        createdAt: 1,
-        updatedAt: 1,
-      })
-      .run();
-    expect(
-      clipDeliveryStatus(db, { projectId: "p", scriptEpisodeId: "e", aspects: ["16:9"] }),
-    ).toMatchObject({ complete: false, blockers: { "16:9": "missing_composite" } });
-    db.insert(mediaCandidates)
-      .values({
-        id: "cmp",
-        projectId: "p",
-        targetKind: "video_track",
-        targetId: "t",
-        mediaKind: "video_composite",
-        selected: true,
-        createdAt: 1,
-        selectedAt: 1,
-      })
-      .run();
-    expect(
-      clipDeliveryStatus(db, { projectId: "p", scriptEpisodeId: "e", aspects: ["16:9"] }),
-    ).toEqual({ complete: true, missingAspects: [], blockers: {} });
   });
 });

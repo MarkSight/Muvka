@@ -27,6 +27,8 @@ const read = (relative: string) =>
 
 const PRODUCTION_PAGE = read("../../app/p/[projectId]/production/page.tsx");
 const DELIVERY_PAGE = read("../../app/p/[projectId]/delivery/page.tsx");
+const ASSEMBLY_CELL = read("../delivery/AssemblyCell.tsx");
+const SERIES_PANEL = read("../delivery/SeriesCompilationPanel.tsx");
 const PROMO_BATCH_PAGE = read("../../app/p/[projectId]/promo_batch/page.tsx");
 const PRESENTATION = read("./visualContinuityPresentation.ts");
 const PANEL = read("./VisualContinuityPanel.tsx");
@@ -69,9 +71,12 @@ describe("制作 / 交付 / 宣发 surface 的视觉契约（T-E04-F04-013）", 
       // 2026-09-22 契约：页面不得在外层再套 aspect-ratio，也不自己挂媒体元素。
       expect(DELIVERY_PAGE).not.toMatch(/<video\b/);
       expect(DELIVERY_PAGE).not.toContain("aspect-video w-full");
-      // 交付预览是 F3 舞台档。
-      expect(DELIVERY_PAGE).toContain('frame="stage"');
-      expect(DELIVERY_PAGE).toContain("<MediaPreview");
+      // 交付预览是 F3 舞台档；预览在装配格与合集面板里（页面本身不再渲染预览）。
+      for (const source of [ASSEMBLY_CELL, SERIES_PANEL]) {
+        expect(source).not.toMatch(/<video\b/);
+        expect(source).toContain('frame="stage"');
+        expect(source).toContain("<MediaPreview");
+      }
     });
   });
 

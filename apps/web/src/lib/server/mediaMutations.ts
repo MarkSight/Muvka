@@ -20,7 +20,6 @@ import {
   type DbTransaction,
   type MarkArtLandDb,
   assets,
-  audioBindings,
   derivedAssets,
   mediaCandidates,
   scriptEpisodeAssets,
@@ -224,7 +223,7 @@ function deleteDerivedAssetRowsInTransaction(
 /**
  * 删除本项目内的资产，返回删除的资产行数；以 `baseAssetId` 引用它们的衍生资产一并删除。
  *
- * 单个事务内先走衍生资产的级联，再删资产本体的 join 行、`audioBindings`（两个方向：
+ * 单个事务内先走衍生资产的级联，再删资产本体的 join 行（
  * 角色资产与音频资产都可能指向被删行）、候选行，最后删资产行；事务外先取消涉及的任务。
  * 传入 id 中不属于本项目的会被忽略。
  */
@@ -295,17 +294,6 @@ export function deleteAssetRows(
         and(
           eq(videoTrackReferences.projectId, projectId),
           inArray(videoTrackReferences.sourceId, existing),
-        ),
-      )
-      .run();
-    tx.delete(audioBindings)
-      .where(
-        and(
-          eq(audioBindings.projectId, projectId),
-          or(
-            inArray(audioBindings.characterAssetId, existing),
-            inArray(audioBindings.audioAssetId, existing),
-          ),
         ),
       )
       .run();
@@ -500,9 +488,7 @@ export function hasPatchChanges(
 /**
  * 删除原生音画（H3、Seedance 音视频合一）的视频候选，返回删除的行数。
  *
- * 这类候选只有一条输出，音频内嵌在视频流里，没有独立的音频候选行；需要清理的是把它们当音频源
- * 引用的 `audioBindings`（代码按候选 id 匹配 `audioAssetId`），以及候选行本身。
- * 两个删除在同一个事务里，失败的候选清不掉时不会留下悬空绑定。
+ * 这类候选只有一条输出，音频内嵌在视频流里，没有独立的音频候选行；只需删候选行本身。
  */
 export function deleteNativeAVCandidateRows(
   db: MarkArtLandDb,
@@ -521,20 +507,6 @@ export function deleteNativeAVCandidateRows(
   if (existing.length === 0) return 0;
 
   db.transaction((tx) => {
-    // 音频绑定会把候选 id 记在 `audioAssetId`，先解绑定再删候选，避免留下悬空行。
-    tx.delete(audioBindings)
-      .where(
-        and(
-          eq(audioBindings.projectId, projectId),
-          inArray(
-            audioBindings.audioAssetId,
-            existing.map((c) => c.id),
-          ),
-        ),
-      )
-      .run();
-
-    // 解完绑定才删候选。
     tx.delete(videoCandidates)
       .where(
         and(

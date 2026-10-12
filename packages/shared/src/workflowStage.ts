@@ -121,8 +121,14 @@ export const WORKFLOW_STAGES = [
   {
     id: "audio",
     roles: ["planner", "executor"],
-    requiredState: ["audio_bindings", "storyboards"],
-    allowedTaskTypes: ["voice_binding", "tts_generation"],
+    requiredState: ["voice_profiles", "storyboards"],
+    allowedTaskTypes: [
+      "voice_binding",
+      "voice_design",
+      "voice_clone_prepare",
+      "tts_generation",
+      "sound_recipe_render",
+    ],
   },
   {
     id: "review",

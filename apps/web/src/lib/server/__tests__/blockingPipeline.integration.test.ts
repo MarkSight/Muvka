@@ -145,7 +145,7 @@ describe("blocking pipeline integration (E03-F01-001, no mocked boundary between
       preBlockingFeatureSource({
         refsText: "无",
         storyboardFactsJson:
-          '{"durationSec":3,"id":"sb_1","order":0,"sceneNo":1,"videoDesc":{"assetIds":[],"cameraIntensity":"medium","cameraMovement":"static","characterAction":"","emotion":"","lighting":"","motionRegions":[],"scene":"","shotSize":"medium","soundEffects":[],"visual":"空镜头"}}',
+          '{"durationSec":3,"id":"sb_1","order":0,"sceneNo":1,"videoDesc":{"assetIds":[],"axisNote":"","cameraIntensity":"medium","cameraMovement":"static","cameraPosition":"","characterAction":"","emotion":"","lighting":"","motionRegions":[],"scene":"","shotSize":"medium","soundEffects":[],"visual":"空镜头"}}',
         siblingsJson: "[]",
         episodeJson: '{"content":"主角进入车站并发现目标。","structured":{}}',
       }),

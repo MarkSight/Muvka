@@ -31,6 +31,7 @@ import { applyTaskCancellationEffects } from "./taskCancellationEffects";
 import { applyTaskFailureEffects } from "./taskFailureEffects";
 import { taskProjectChanges } from "./taskProjectChanges";
 import { repairStaleTextGenerationStates } from "./textGenerationStateRecovery";
+import { candidateStripsModelAudio } from "./trackAudioPlan";
 import { startVideoRemoteRecoveryLoop } from "./videoRemoteRecovery";
 import { registerWorkers } from "./workers";
 
@@ -109,6 +110,8 @@ export function serverContext(): ServerContext {
   if (!process.env.VITEST) {
     measured("startup:video-remote-recovery", () =>
       startVideoRemoteRecoveryLoop(db, {
+        // D-307：恢复入库与首次入库按同一份镜头音轨计划决定是否去模型音轨。
+        shouldStripAudio: candidateStripsModelAudio(db),
         // 对账判「未受理」后把已失败的视频任务重新入队一次（预算沿用 HOST_RECOVERY_MAX_ATTEMPTS）。
         requeueTask: (taskId) => {
           taskCenter.requeueAfterReconciledAbsent(taskId);

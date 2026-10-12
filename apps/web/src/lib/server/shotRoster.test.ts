@@ -39,7 +39,7 @@ describe("rosterLabels / rosterConstraintLine", () => {
   });
   it("人数行与 0 人行", () => {
     expect(rosterConstraintLine([f, m])).toContain("exactly 2 (the woman, the man)");
-    expect(rosterConstraintLine([])).toBe("No people in frame.");
+    expect(rosterConstraintLine([])).toMatch(/^No people in frame./);
   });
 });
 
@@ -118,5 +118,61 @@ describe("groundedRosterSentence", () => {
   });
   it("名册为 0 时静止场景", () => {
     expect(groundedRosterSentence([])).toBe("The scene holds still.");
+  });
+});
+
+describe("服装 / 发型锚点（D-312）", () => {
+  const suited = { gender: "male", outfit: "深灰色西装、商务皮鞋", hair: "短发" } as const;
+
+  it("人数行带上发型与服装锚点，并要求只用锚点里的服装", () => {
+    const line = rosterConstraintLine([suited]);
+    expect(line).toContain("深灰色西装");
+    expect(line).toContain("短发");
+    expect(line).toMatch(/clothing/i);
+  });
+
+  it("名册没有服装锚点：约束行要求不写任何服装", () => {
+    expect(rosterConstraintLine([m])).toMatch(/do not mention any clothing/i);
+  });
+
+  it("B-312-invented-suit：名册无服装锚点时输出 suit 不合格并写出原因", () => {
+    expect(rosterViolation("The older man in a grey suit looks up.", [m])).toMatch(
+      /clothing.*suit/,
+    );
+  });
+
+  it("西装锚点放行 suit / blazer，但不放行锚点外的 tie 与 uniform", () => {
+    expect(rosterViolation("The man in a dark suit looks up.", [suited])).toBeUndefined();
+    expect(rosterViolation("The man in a blazer looks up.", [suited])).toBeUndefined();
+    expect(rosterViolation("The man wears a tie and looks up.", [suited])).toMatch(/tie/);
+    expect(rosterViolation("The man in a uniform looks up.", [suited])).toMatch(/uniform/);
+  });
+
+  it("英文锚点同样放行；未写服装词的输出不受影响", () => {
+    expect(
+      rosterViolation("The woman in a red dress looks up.", [
+        { gender: "female", outfit: "red dress" },
+      ]),
+    ).toBeUndefined();
+    expect(rosterViolation("The woman looks up from the phone.", [f])).toBeUndefined();
+  });
+
+  it("dressed 之类动词形态不算服装词", () => {
+    expect(rosterViolation("The woman, dressed plainly, looks up.", [f])).toBeUndefined();
+  });
+});
+
+describe("无人镜头硬约束（D-312）", () => {
+  it("B-312-empty-shot：约束行写明只描述环境，不得有人、身体部位或影子", () => {
+    const line = rosterConstraintLine([]);
+    expect(line).toContain("No people in frame.");
+    expect(line).toMatch(/empty/i);
+    expect(line).toMatch(/hand|silhouette/i);
+  });
+
+  it("名册 0 人时手、剪影、面孔等身体部位同样不合格", () => {
+    expect(rosterViolation("A hand reaches for the door handle.", [])).toMatch(/person|body/);
+    expect(rosterViolation("A silhouette crosses the hallway.", [])).toBeDefined();
+    expect(rosterViolation("Rain runs down the empty corridor window.", [])).toBeUndefined();
   });
 });

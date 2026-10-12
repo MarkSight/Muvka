@@ -13,6 +13,7 @@ import { AssetVisualSpecSchema, readAssetVisualSpec } from "@markartland/shared"
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
+  confirmCharacterSheet,
   createAsset,
   deleteAssets,
   deriveAsset,
@@ -21,6 +22,8 @@ import {
   linkEpisodeAsset,
   mergeAssetVisualSpec,
   promoteDerivedAsset,
+  readCharacterSheetStatus,
+  resetCharacterSheetConfirmation,
   updateAsset,
 } from "./assetCommands";
 
@@ -821,5 +824,74 @@ describe("asset visual enrichment", () => {
     ]);
     expect(merged.appliedSourceHashes).toEqual([HASH_A, HASH_C]);
     expect(merged.spec.sourceRefs.map((ref) => ref.contentHash)).toEqual([HASH_A, HASH_C]);
+  });
+
+  describe("character sheet confirmation gate", () => {
+    function seed(db: ReturnType<typeof makeDb>, generated: string | null = "sheet.png") {
+      createAsset(db, context(), {
+        id: "ast_c",
+        type: "character",
+        name: "Hero",
+        generatedImagePath: generated,
+      });
+    }
+    const status = (db: ReturnType<typeof makeDb>, projectId = "prj_1") =>
+      readCharacterSheetStatus(db, context(projectId), "ast_c");
+
+    it("新建角色默认未确认；确认后记录当前图，重复确认复用", () => {
+      const db = makeDb();
+      seed(db);
+      expect(status(db)).toMatchObject({
+        ok: true,
+        value: { confirmed: false, imagePath: "sheet.png" },
+      });
+      expect(confirmCharacterSheet(db, context(), "ast_c")).toMatchObject({ ok: true });
+      expect(status(db)).toMatchObject({ ok: true, value: { confirmed: true } });
+      expect(db.select().from(assets).get()?.sheetConfirmedImagePath).toBe("sheet.png");
+      expect(confirmCharacterSheet(db, context(), "ast_c")).toMatchObject({
+        ok: true,
+        reused: true,
+      });
+    });
+
+    it("重新生成设定板（当前图变化）后确认自动失效，无需额外写入", () => {
+      const db = makeDb();
+      seed(db);
+      confirmCharacterSheet(db, context(), "ast_c");
+      updateAsset(db, context(), "ast_c", { generatedImagePath: "sheet2.png" });
+      expect(status(db)).toMatchObject({
+        ok: true,
+        value: { confirmed: false, imagePath: "sheet2.png" },
+      });
+    });
+
+    it("重置清空确认；没有图时不能确认；非角色与跨项目拒绝", () => {
+      const db = makeDb();
+      seed(db);
+      confirmCharacterSheet(db, context(), "ast_c");
+      expect(resetCharacterSheetConfirmation(db, context(), "ast_c")).toMatchObject({ ok: true });
+      expect(status(db)).toMatchObject({ ok: true, value: { confirmed: false } });
+
+      createAsset(db, context(), { id: "ast_empty", type: "character", name: "Empty" });
+      expect(confirmCharacterSheet(db, context(), "ast_empty")).toMatchObject({
+        ok: false,
+        code: "invalid_input",
+      });
+      createAsset(db, context(), {
+        id: "ast_scene",
+        type: "scene",
+        name: "Room",
+        generatedImagePath: "r.png",
+      });
+      expect(confirmCharacterSheet(db, context(), "ast_scene")).toMatchObject({
+        ok: false,
+        code: "invalid_input",
+      });
+      expect(status(db, "prj_2")).toMatchObject({ ok: false, code: "not_found" });
+      expect(confirmCharacterSheet(db, context("prj_2"), "ast_c")).toMatchObject({
+        ok: false,
+        code: "not_found",
+      });
+    });
   });
 });

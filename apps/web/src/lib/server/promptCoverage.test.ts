@@ -10,6 +10,7 @@ import {
   runMigrations,
   tasks,
   users,
+  voiceProfiles,
 } from "@markartland/db";
 import { DEFAULT_RESOLUTION, DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
 import { TaskCenter } from "@markartland/tasks";
@@ -74,6 +75,19 @@ function makeDb(): MarkArtLandDb {
 }
 
 function insertAsset(db: MarkArtLandDb, id: string, type: string) {
+  if (type === "audio")
+    db.insert(voiceProfiles)
+      .values({
+        id: "voice_1",
+        projectId: "prj_1",
+        name: "preset",
+        sourceKind: "preset",
+        sourceVoiceId: "vivian",
+        consent: { kind: "synthetic" },
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
   db.insert(assets)
     .values({
       id,
@@ -81,7 +95,7 @@ function insertAsset(db: MarkArtLandDb, id: string, type: string) {
       type,
       name: `${type} 资产`,
       description: `${type} 描述`,
-      voiceId: type === "audio" ? "voice_1" : null,
+      voiceProfileId: type === "audio" ? "voice_1" : null,
       createdAt: 1,
       updatedAt: 1,
     })
@@ -100,7 +114,7 @@ describe("提示词覆盖：clip / audio / image_flow 全部进入标准服务",
     expect(resolved.system.length).toBeGreaterThan(0);
   });
 
-  it("audio 资产解析音频闭包，voiceId 作绑定审计且不入正文", () => {
+  it("audio 资产解析音频闭包，voiceProfileId 作绑定审计且不入正文", () => {
     const db = makeDb();
     insertAsset(db, "ast_audio", "audio");
     const resolved = resolveObjectPrompt(db, "prj_1", { kind: "asset", id: "ast_audio" });

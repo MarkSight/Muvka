@@ -190,7 +190,8 @@ function corePromptParts(input: VideoPromptInput, includeAppearance: boolean): s
   if (includeAppearance && desc.lighting) parts.push(`Lighting: ${desc.lighting}`);
   const lines = dialogueActionLines(desc);
   if (lines.length > 0) parts.push(`Dialogue action: ${lines.join(", ")}`);
-  if (desc.soundEffects.length > 0) parts.push(`SFX: ${desc.soundEffects.join(", ")}`);
+  if (desc.soundEffects.length > 0)
+    parts.push(`SFX: ${desc.soundEffects.map((effect) => effect.text).join(", ")}`);
   parts.push(NO_ONSCREEN_TEXT);
   return parts;
 }
@@ -259,7 +260,9 @@ function renderSeedance2(raw: VideoPromptInput): VideoPromptRenderResult {
     input.desc.emotion ? `mood: ${input.desc.emotion}` : "",
     input.desc.lighting ? `lighting: ${input.desc.lighting}` : "",
     ...dialogueActionLines(input.desc).map((line) => `dialogue action: ${line}`),
-    input.desc.soundEffects.length > 0 ? `sfx: ${input.desc.soundEffects.join(", ")}` : "",
+    input.desc.soundEffects.length > 0
+      ? `sfx: ${input.desc.soundEffects.map((effect) => effect.text).join(", ")}`
+      : "",
     NO_ONSCREEN_TEXT,
   ].filter((s) => s.length > 0);
   const style = input.styleFragment ? `${input.styleFragment} -- ` : "";
@@ -420,7 +423,9 @@ function ltxAudioCue(input: VideoPromptInput): string {
       const line = ltxClause(item.line.replace(/"/g, ""), 14);
       return `${speaker} says: "${line}"`;
     });
-  const ambient = input.desc.soundEffects.map((effect) => ltxClause(effect, 8)).filter(Boolean);
+  const ambient = input.desc.soundEffects
+    .map((effect) => ltxClause(effect.text, 8))
+    .filter(Boolean);
   const cues = [
     ...dialogue,
     ambient.length > 0 ? `ambient sound of ${ambient.join(" and ")}` : "",
@@ -741,7 +746,7 @@ export function renderMinimaxH3(raw: VideoPromptInput): VideoPromptRenderResult 
       " ",
     );
 
-    const effects = desc.soundEffects.map((effect) => h3Clause(effect, "")).filter(Boolean);
+    const effects = desc.soundEffects.map((effect) => h3Clause(effect.text, "")).filter(Boolean);
     const soundscapeBody =
       effects.length > 0 ? `${effects.join(", ")} continue throughout the shot.` : "N/A";
     // VideoDesc 里没有音乐轨；H3 要求显式写 N/A，而不是靠省略来暗示没有 BGM。

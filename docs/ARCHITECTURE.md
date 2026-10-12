@@ -112,7 +112,7 @@ Agent、subagent 和所有文本 worker 必须共享统一执行层。每次调�
 
 `packages/agent/src/workflowPolicy.ts` 是 agent runtime 的工作流路由 owner。每个 live `AgentSession` turn 会结合用户文本、页面 surface、目标对象和显式 task type 解析 `WorkflowRoute`，并注入一条用户不可见的 route 指令。缺少分集、资产、轨道等前置目标时，路由必须返回可恢复缺口，不得猜测最近对象。
 
-路由按“显式 task type → 动作意图 → 目标作用域 → 页面 surface → project fallback”产生带 `evidence` 的确定性结论；`script_episode` 只是 production/storyboard/video/audio 共用作用域，不再把所有动作强制归到 production。host 可附带已存在状态与本轮 provider/task capability，缺口进入同一 verdict。用户 `/skill`、模型 `invoke_skill`、`write_project_state`/`write_storyboard_rows` 与 `create_generation_task` 在副作用前消费该 verdict；工具参数已经显式携带 `scriptEpisodeId`、video track 或 audio binding 时，可满足对应缺口，但不得猜测目标。
+路由按“显式 task type → 动作意图 → 目标作用域 → 页面 surface → project fallback”产生带 `evidence` 的确定性结论；`script_episode` 只是 production/storyboard/video/audio 共用作用域，不再把所有动作强制归到 production。host 可附带已存在状态与本轮 provider/task capability，缺口进入同一 verdict。用户 `/skill`、模型 `invoke_skill`、`write_project_state`/`write_storyboard_rows` 与 `create_generation_task` 在副作用前消费该 verdict；工具参数已经显式携带 `scriptEpisodeId`、video track 或 voice profile 时，可满足对应缺口，但不得猜测目标。
 
 Skill catalog 按 route 收窄。`visibleSkillsForRoute` 只把当前阶段、角色和完成契约兼容的 skill 暴露给模型；`invoke_skill` 在执行前调用 `assertSkillInvocable`，对声明了显式 `markartland` 或 `metadata.markartland` 的 skill 做错误阶段、错误角色、完成契约不兼容和 disabled/overview 拦截。未迁移的 legacy skill 只参与可见性推断，不作为硬拦截依据，以保留迁移窗口。
 
@@ -151,7 +151,8 @@ provider-facing messages 与用户可见 transcript 是两个持久化域。模�
 - `assets`、`derivedAssets`、`scriptEpisodeAssets`
 - `storyboards`、`storyboardAssets`
 - `videoTracks`、`videoTrackStoryboards`、`videoTrackReferences`、`videoCandidates`
-- `imageFlows`、`audioBindings`
+- `imageFlows`
+- `voiceProfiles`（项目音色库）、`soundLibraryEntries`（项目音效素材库）、`projectSoundChoices`（项目级素材选择）；`audioBindings` 已在迁移 0017 退役
 - `tasks`、`providerConfigs`、`modelBindings`
 - `directorStyles`、`genreStrategies`、`creativeMemory`、`versionSnapshots`
 - `agentSessions`、`usageRecords`

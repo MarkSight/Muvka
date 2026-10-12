@@ -28,7 +28,12 @@ import {
   videoTrackStoryboards,
   videoTracks,
 } from "@markartland/db";
-import type { IntentMaterial, MaterialModality, MaterialSemanticRole } from "@markartland/shared";
+import {
+  type IntentMaterial,
+  type MaterialModality,
+  type MaterialSemanticRole,
+  isCharacterSheetUnconfirmed,
+} from "@markartland/shared";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { selectRequiredVisualReferences } from "../storyboardVisualReferences";
 import { resolveEffectiveCharacterBinding } from "./dataObjects/continuityCommands";
@@ -72,6 +77,7 @@ export type ContinuityResolutionDiagnosticCode =
   | "legacy_storyboard_assets"
   | "legacy_track_references"
   | "reference_unavailable"
+  | "character_sheet_unconfirmed"
   | "ambiguous_binding"
   | "unsupported_reference";
 
@@ -107,6 +113,8 @@ type AssetRecord = {
   location: string | null;
   /** 修订标识，单位 epoch ms；来源行的时间戳列。 */
   revision: number;
+  /** 角色设定板尚未人工确认（衍生资产随基础资产）；为真时事实按缺失处理。 */
+  sheetUnconfirmed: boolean;
 };
 
 /** 解析分镜引用时需要的列；`videoDesc.visual` 与 `relatedAssetIds` 都是 legacy 回落来源。 */
@@ -152,7 +160,12 @@ function resolutionStatus(
         reference.required && (reference.location === null || reference.contentHash === null),
     ) ||
     diagnostics.some((diagnostic) =>
-      ["reference_unavailable", "ambiguous_binding", "not_found"].includes(diagnostic.code),
+      [
+        "reference_unavailable",
+        "character_sheet_unconfirmed",
+        "ambiguous_binding",
+        "not_found",
+      ].includes(diagnostic.code),
     )
   ) {
     return "unavailable";
@@ -220,6 +233,7 @@ function assetCatalog(db: MarkArtLandDb, projectId: string): Map<string, AssetRe
       type: row.type,
       location: row.generatedImagePath ?? row.referenceImagePath ?? row.filePath,
       revision: row.updatedAt,
+      sheetUnconfirmed: isCharacterSheetUnconfirmed(row),
     });
   }
   for (const row of db
@@ -236,6 +250,7 @@ function assetCatalog(db: MarkArtLandDb, projectId: string): Map<string, AssetRe
       type: baseRow?.type ?? "",
       location: row.generatedImagePath ?? row.referenceImagePath,
       revision: row.createdAt,
+      sheetUnconfirmed: baseRow ? isCharacterSheetUnconfirmed(baseRow) : false,
     });
   }
   return catalog;
@@ -261,7 +276,10 @@ function assetFact(
   order: number,
   verification: ContinuityReferenceFact["verification"] = "verified",
 ): ContinuityReferenceFact {
-  const contentHash = contentHashForLocation(db, record.location);
+  // 未确认设定板的角色不能被引用：位置与 hash 都置空，让 required 事实按缺失处理，
+  // 诊断码由 `addRequiredDiagnostics` 给出 `character_sheet_unconfirmed`。
+  const location = record.sheetUnconfirmed ? null : record.location;
+  const contentHash = contentHashForLocation(db, location);
   return {
     sourceKind: record.assetKind,
     sourceId: record.id,
@@ -273,10 +291,10 @@ function assetFact(
     subjectIds: [record.baseAssetId],
     required: true,
     order,
-    location: record.location,
+    location,
     contentHash,
     verification:
-      record.location === null
+      location === null
         ? "missing"
         : contentHash === null
           ? verification === "legacy_unverifiable"
@@ -510,7 +528,7 @@ function resolveStoryboardRows(
       );
     }
   }
-  addRequiredDiagnostics(references, diagnostics, "continuity image");
+  addRequiredDiagnostics(references, diagnostics, "continuity image", catalog);
   return finish(references, diagnostics);
 }
 
@@ -519,9 +537,16 @@ function addRequiredDiagnostics(
   references: readonly ContinuityReferenceFact[],
   diagnostics: ContinuityResolutionDiagnostic[],
   label: string,
+  catalog: ReadonlyMap<string, AssetRecord>,
 ): void {
   for (const reference of references) {
-    if (reference.required && reference.location === null) {
+    if (reference.required && catalog.get(reference.sourceId)?.sheetUnconfirmed) {
+      diagnostics.push({
+        code: "character_sheet_unconfirmed",
+        sourceId: reference.sourceId,
+        message: `character sheet is not confirmed; confirm it before it can be used as a ${label}`,
+      });
+    } else if (reference.required && reference.location === null) {
       diagnostics.push(missingDiagnostic(reference.sourceId, `required ${label} is missing`));
     } else if (reference.required && reference.contentHash === null) {
       diagnostics.push(
@@ -747,7 +772,7 @@ export function resolveVideoTrackContinuityReferences(
       });
     }
   }
-  addRequiredDiagnostics(references, diagnostics, "track reference");
+  addRequiredDiagnostics(references, diagnostics, "track reference", catalog);
   return finish(references, diagnostics);
 }
 

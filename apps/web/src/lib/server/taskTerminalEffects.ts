@@ -15,6 +15,8 @@ import {
   type MarkArtLandDb,
   and,
   assets,
+  deliveryCompilations,
+  deliveryTimelines,
   eq,
   generationAttempts,
   inArray,
@@ -33,6 +35,8 @@ import {
 } from "./dataObjects/generationStateTransitions";
 import { transitionGenerationAttempt } from "./dataObjects/mediaVersionCommands";
 import { updateChapter } from "./dataObjects/narrativeCommands";
+import { cancelDeliveryCompilation, failDeliveryCompilation } from "./deliveryCompilation";
+import { cancelDeliveryTimeline, failDeliveryTimeline } from "./deliveryTimeline";
 import { discardVideoCandidate, markVideoRemoteAwaitingRecovery } from "./videoRemoteRecovery";
 
 /**
@@ -56,6 +60,8 @@ export type TaskTerminalEffect =
   | "audio_cancel"
   | "voice_fail"
   | "voice_cancel"
+  | "delivery_assembly_fail"
+  | "delivery_assembly_cancel"
   | "chapter_write_cancel"
   | "chapter_event_cancel"
   | "creation_cancel";
@@ -99,6 +105,12 @@ export const TASK_TERMINAL_EFFECT_POLICIES = {
   delivery_gate_check: NO_TERMINAL_EFFECTS,
   voice_binding: { failed: "voice_fail", cancelled: "voice_cancel" },
   tts_generation: { failed: "audio_fail", cancelled: "audio_cancel" },
+  // 产出的是资产上的待选音色：失败 / 取消回到资产的音色绑定状态，不碰分镜音频。
+  voice_design: { failed: "voice_fail", cancelled: "voice_cancel" },
+  voice_clone_prepare: { failed: "voice_fail", cancelled: "voice_cancel" },
+  // 装配任务持有的时间线 / 合集可能停在 queued（任务 pending 时被取消或回收），不收口就永久卡死（D-508）。
+  delivery_assembly: { failed: "delivery_assembly_fail", cancelled: "delivery_assembly_cancel" },
+  sound_recipe_render: NO_TERMINAL_EFFECTS,
   export: NO_TERMINAL_EFFECTS,
   lesson_plan_generation: NO_TERMINAL_EFFECTS,
   slide_generation: NO_TERMINAL_EFFECTS,
@@ -204,6 +216,12 @@ export function applyTaskTerminalEffects(db: MarkArtLandDb, task: TaskRow): void
     case "voice_cancel":
       updateActiveVoiceBinding(db, task.projectId, id, context, "idle");
       return;
+    case "delivery_assembly_fail":
+      settleDeliveryAssembly(db, task, context, "fail");
+      return;
+    case "delivery_assembly_cancel":
+      settleDeliveryAssembly(db, task, context, "cancel");
+      return;
     case "chapter_write_cancel":
       updateChapter(db, context, id, {
         writeState: "failed",
@@ -220,6 +238,50 @@ export function applyTaskTerminalEffects(db: MarkArtLandDb, task: TaskRow): void
       assertNever(effect);
   }
 }
+
+/**
+ * 把装配任务持有、仍在 `queued` / `running` 的交付时间线与合集收口：失败置 `failed`（码 `assembly_task_failed`），
+ * 取消置 `cancelled`。worker 正常失败路径已经自己落了精确错误码，这里只兜住 worker 没机会运行的情形
+ *（pending 时被取消、重启回收）。已是终态或不属于本任务的行不动；命令口对重复调用幂等。
+ */
+function settleDeliveryAssembly(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  context: Parameters<typeof updateAsset>[1],
+  outcome: "fail" | "cancel",
+): void {
+  const active = ["queued", "running"];
+  for (const timeline of db
+    .select({ id: deliveryTimelines.id })
+    .from(deliveryTimelines)
+    .where(
+      and(
+        eq(deliveryTimelines.projectId, task.projectId),
+        eq(deliveryTimelines.taskId, task.id),
+        inArray(deliveryTimelines.status, active),
+      ),
+    )
+    .all()) {
+    if (outcome === "cancel") cancelDeliveryTimeline(db, context, timeline.id);
+    else failDeliveryTimeline(db, context, timeline.id, task.id, ASSEMBLY_TASK_FAILED);
+  }
+  for (const compilation of db
+    .select({ id: deliveryCompilations.id })
+    .from(deliveryCompilations)
+    .where(
+      and(
+        eq(deliveryCompilations.projectId, task.projectId),
+        eq(deliveryCompilations.taskId, task.id),
+        inArray(deliveryCompilations.status, active),
+      ),
+    )
+    .all()) {
+    if (outcome === "cancel") cancelDeliveryCompilation(db, context, compilation.id);
+    else failDeliveryCompilation(db, context, compilation.id, task.id, ASSEMBLY_TASK_FAILED);
+  }
+}
+
+const ASSEMBLY_TASK_FAILED = "assembly_task_failed";
 
 /**
  * 清理该轨上仍在 `generating` 的候选：已经提交到远端的标成 `abandoned_pending`，

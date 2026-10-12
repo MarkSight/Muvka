@@ -370,6 +370,12 @@ describe("buildPoolPolicy", () => {
     expect(policy.serialKey?.(mediaTask("video_generation", "video_track", "trk_1"))).toBe(
       "media:video:prj_1:video_track:trk_1",
     );
+    expect(policy.serialKey?.(mediaTask("delivery_assembly", "script_episode", "sep_1"))).toBe(
+      "media:video:prj_1:script_episode:sep_1",
+    );
+    expect(policy.serialKey?.(mediaTask("delivery_assembly", "project", "prj_1"))).toBe(
+      "media:video:prj_1:project:prj_1",
+    );
   });
 });
 

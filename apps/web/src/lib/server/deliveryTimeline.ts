@@ -39,6 +39,9 @@ import {
   domainFailure,
   domainSuccess,
 } from "./dataObjects/contracts";
+import { planDeliveryAudio } from "./deliveryAudioPlan";
+import type { StemItem } from "./ffmpeg";
+import { loadShotDialogueLines } from "./shotDialogueTimeline";
 
 /** 时间线状态取值；`stale` 既会由 `markStale` 落库，也会在读快照时按指纹比对算出来。 */
 export const DELIVERY_TIMELINE_STATUSES = [
@@ -109,6 +112,14 @@ type TimelineDb = Pick<MarkArtLandDb, "select" | "insert" | "update">;
 type TransactionalTimelineDb = TimelineDb & {
   transaction<T>(callback: (tx: TimelineDb) => T): T;
 };
+
+/** 参与源指纹的分镜事实；`dialogue` 是对白身份（D-507）。 */
+export interface TimelineShotFact {
+  id: string;
+  order: number;
+  relationOrder: number;
+  dialogue: { audioPath: string | null; ttsTaskId: string | null };
+}
 
 /** 解析后的条目：保留原始输入，外加排序键与参与指纹的源快照。 */
 interface ResolvedItem {
@@ -224,13 +235,13 @@ function timelineItems(db: TimelineDb, projectId: string, timelineId: string) {
  * 同一轨内镜头不得重复；最终顺序按「分镜 order → 挂接 order → id」三级排序，
  * 保证解析结果与库里的顺序无关。
  */
-function resolveShotFacts(
+export function resolveShotFacts(
   db: TimelineDb,
   projectId: string,
   episodeId: string,
   trackId: string,
   legacyStoryboardId: string | null,
-): DomainResult<Array<{ id: string; order: number; relationOrder: number }>> {
+): DomainResult<TimelineShotFact[]> {
   const relations = db
     .select({
       storyboardId: videoTrackStoryboards.storyboardId,
@@ -284,6 +295,7 @@ function resolveShotFacts(
       projectId: storyboards.projectId,
       episodeId: storyboards.scriptEpisodeId,
       order: storyboards.order,
+      audioPath: storyboards.audioPath,
     })
     .from(storyboards)
     .where(inArray(storyboards.id, ids))
@@ -305,6 +317,11 @@ function resolveShotFacts(
         id,
         order: byId.get(id)?.order ?? 0,
         relationOrder: relationOrder.get(id) ?? index,
+        // 对白身份（D-507）：预混文件与最近一批逐句 TTS 的任务 id；重做 TTS 或换配音文件都会改变它，让成片读时过期。
+        dialogue: {
+          audioPath: byId.get(id)?.audioPath ?? null,
+          ttsTaskId: loadShotDialogueLines(db, projectId, id)[0]?.taskId ?? null,
+        },
       }))
       .sort(
         (left, right) =>
@@ -599,6 +616,107 @@ function readSnapshot(
 }
 
 /**
+ * 给没带 `audio` 的条目冻结分层音频（D-418）：按成片顺序（剧集 → 轨）累加起点，交给 `planDeliveryAudio`
+ * 规划环境床 / 音效 / 配乐，结果连同警告写进条目的 `audio`，从而参与源指纹——素材库之后增删条目不改已冻结的时间线。
+ *
+ * 调用方显式给了非空 `audio` 的条目原样保留；素材库为空、或条目查不到（交给 `resolveSnapshot` 报错）时不改动。
+ * 顺序以 `resolveSnapshot` 的主排序键为准（剧集序号、轨序号）。
+ */
+function withPlannedAudio(
+  db: TimelineDb,
+  context: OperationContext,
+  projectId: string,
+  timelineKey: string,
+  inputs: DeliveryTimelineItemInput[],
+): DeliveryTimelineItemInput[] {
+  const needsPlan = (input: DeliveryTimelineItemInput) =>
+    !input.audio || Object.keys(input.audio).length === 0;
+  if (!inputs.some(needsPlan)) return inputs;
+  // 同 key 的快照已存在：沿用它冻结的音频，不按「现在的」素材库重新规划——素材库之后增删条目、
+  // 条目 id 的挑选哈希都会让重新规划得到另一份结果，同 key 同输入就复用不了了。
+  const existing = db
+    .select({ id: deliveryTimelines.id })
+    .from(deliveryTimelines)
+    .where(
+      and(
+        eq(deliveryTimelines.projectId, projectId),
+        eq(deliveryTimelines.timelineKey, timelineKey),
+      ),
+    )
+    .get();
+  if (existing) {
+    const frozen = new Map(
+      db
+        .select({
+          videoTrackId: deliveryTimelineItems.videoTrackId,
+          audio: deliveryTimelineItems.audio,
+        })
+        .from(deliveryTimelineItems)
+        .where(eq(deliveryTimelineItems.timelineId, existing.id))
+        .all()
+        .map((row) => [row.videoTrackId, row.audio] as const),
+    );
+    return inputs.map((input) => {
+      const audio = frozen.get(input.videoTrackId.trim());
+      return needsPlan(input) && audio ? { ...input, audio } : input;
+    });
+  }
+  const keyed = inputs.map((input, index) => {
+    const episode = db
+      .select({ order: scriptEpisodes.episode })
+      .from(scriptEpisodes)
+      .where(
+        and(
+          eq(scriptEpisodes.projectId, projectId),
+          eq(scriptEpisodes.id, input.scriptEpisodeId.trim()),
+        ),
+      )
+      .get();
+    const track = db
+      .select({ order: videoTracks.order })
+      .from(videoTracks)
+      .where(
+        and(eq(videoTracks.projectId, projectId), eq(videoTracks.id, input.videoTrackId.trim())),
+      )
+      .get();
+    return { input, index, episode: episode?.order, clip: track?.order };
+  });
+  if (keyed.some((entry) => entry.episode === undefined || entry.clip === undefined)) return inputs;
+  keyed.sort(
+    (a, b) =>
+      (a.episode ?? 0) - (b.episode ?? 0) || (a.clip ?? 0) - (b.clip ?? 0) || a.index - b.index,
+  );
+  let cursor = 0;
+  const placed = keyed.map((entry) => {
+    const durationMs = entry.input.outMs - entry.input.inMs;
+    const item = {
+      scriptEpisodeId: entry.input.scriptEpisodeId.trim(),
+      videoTrackId: entry.input.videoTrackId.trim(),
+      startMs: cursor,
+      durationMs,
+    };
+    cursor += durationMs;
+    return item;
+  });
+  if (!placed.every((item) => item.durationMs > 0)) return inputs;
+  const plan = planDeliveryAudio(db as unknown as MarkArtLandDb, context, placed);
+  const audioByIndex = new Map<number, Record<string, unknown>>();
+  keyed.forEach((entry, position) => {
+    const freeze = plan.freezes[position];
+    const warnings = plan.warnings[position] ?? [];
+    if (!freeze && warnings.length === 0) return;
+    audioByIndex.set(entry.index, {
+      ...(freeze ? buildTimelineAudioJson(freeze) : {}),
+      ...(warnings.length > 0 ? { qa: { warnings } } : {}),
+    });
+  });
+  return inputs.map((input, index) => {
+    const audio = audioByIndex.get(index);
+    return audio && needsPlan(input) ? { ...input, audio } : input;
+  });
+}
+
+/**
  * 创建不可变、按规范顺序排列的预览。
  *
  * 同一 `timelineKey` 且源指纹一致时复用已有行（返回 `reused: true`）；
@@ -623,7 +741,8 @@ export function previewDeliveryTimeline(
   }
 
   return withTransaction(db, (tx) => {
-    const snapshot = resolveSnapshot(tx, projectId, aspectRatio, locale, input.items);
+    const items = withPlannedAudio(tx, context, projectId, timelineKey, input.items);
+    const snapshot = resolveSnapshot(tx, projectId, aspectRatio, locale, items);
     if (isFailure(snapshot)) return snapshot;
     const timestamp = now();
     const id = newId("dtl");
@@ -1082,4 +1201,349 @@ export function retryDeliveryTimeline(
     traceWrite(context, "retry", current.id, "queued");
     return readSnapshot(tx, projectId, current.id);
   });
+}
+
+/** 一条字幕：区间 `[startMs, endMs)`，单位 ms，时间轴为成片时间线（含镜头偏移）。 */
+export interface SubtitleCue {
+  startMs: number;
+  endMs: number;
+  text: string;
+}
+
+/** 毫秒 → SRT 时间戳 `HH:MM:SS,mmm`。 */
+export function formatSrtTimestamp(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) throw new Error("srt_timestamp_invalid");
+  const total = Math.round(ms);
+  const pad = (value: number, width: number) => String(value).padStart(width, "0");
+  const hours = Math.floor(total / 3_600_000);
+  const minutes = Math.floor((total % 3_600_000) / 60_000);
+  const seconds = Math.floor((total % 60_000) / 1000);
+  return `${pad(hours, 2)}:${pad(minutes, 2)}:${pad(seconds, 2)},${pad(total % 1000, 3)}`;
+}
+
+/**
+ * 构造外挂 `.srt` 文本（D-309：不烧录，作为交付附件）。调用方按 UTF-8 写文件，不加 BOM。
+ * cue 按开始时间排序后编号；文本内的空行折叠成换行（空行在 SRT 里表示 cue 结束）；
+ * 去空白后为空的 cue 丢弃；区间非法（非有限、起点为负、终点不大于起点）抛 `srt_cue_invalid`。
+ * 没有可输出的 cue 返回空串。
+ */
+export function buildSrt(cues: SubtitleCue[]): string {
+  const blocks = cues
+    .map((cue) => {
+      if (
+        !Number.isFinite(cue.startMs) ||
+        !Number.isFinite(cue.endMs) ||
+        cue.startMs < 0 ||
+        cue.endMs <= cue.startMs
+      ) {
+        throw new Error("srt_cue_invalid");
+      }
+      const text = cue.text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .join("\n");
+      return { ...cue, text };
+    })
+    .filter((cue) => cue.text.length > 0)
+    .sort((a, b) => a.startMs - b.startMs)
+    .map(
+      (cue, index) =>
+        `${index + 1}\n${formatSrtTimestamp(cue.startMs)} --> ${formatSrtTimestamp(cue.endMs)}\n${cue.text}`,
+    );
+  return blocks.length === 0 ? "" : `${blocks.join("\n\n")}\n`;
+}
+
+/** 台词时间轴间隔，数值是设计稿 D-309 的自评初值，样片校准后在此统一改。 */
+const DIALOGUE_LEAD_MS = 300;
+const DIALOGUE_GAP_MS = 250;
+const DIALOGUE_SPEAKER_SWITCH_GAP_MS = 400;
+
+/**
+ * 台词按 TTS 实测时长排进镜头时间轴，产出对应的字幕 cue（与对白预混 stem 同一套间隔，保证口型 / 字幕 / 声音对齐）：
+ * 第一句在镜头起点 + lead 开始，之后每句接在上一句结束 + gap 之后，说话人切换时 gap 加长；各句不重叠。
+ * `startMs` 是镜头在成片时间线上的起点；`durationMs` 必须是 ffprobe 实测值，非正抛 `srt_cue_invalid`。
+ */
+export function layoutDialogueCues(input: {
+  startMs: number;
+  lines: Array<{ speaker: string; text: string; durationMs: number }>;
+}): SubtitleCue[] {
+  const cues: SubtitleCue[] = [];
+  let cursor = input.startMs + DIALOGUE_LEAD_MS;
+  let previousSpeaker: string | null = null;
+  for (const line of input.lines) {
+    if (!Number.isFinite(line.durationMs) || line.durationMs <= 0) {
+      throw new Error("srt_cue_invalid");
+    }
+    if (previousSpeaker !== null) {
+      cursor += line.speaker === previousSpeaker ? DIALOGUE_GAP_MS : DIALOGUE_SPEAKER_SWITCH_GAP_MS;
+    }
+    cues.push({ startMs: cursor, endMs: cursor + line.durationMs, text: line.text });
+    cursor += line.durationMs;
+    previousSpeaker = line.speaker;
+  }
+  return cues;
+}
+
+// ── 分层音频冻结与 stem 规划（D-417 / D-418）──────────────────────────────────────
+
+/** 时间线条目 `audio` JSON 里冻结的分层音频；只存素材条目 / 媒体版本 id 与摆放，不存字节。 */
+export interface TimelineAudioFreeze {
+  /** 场景环境床；`offsetMs` 是床内读取偏移（按时间线累计时间连续读取）。 */
+  ambient?: { entryId: string; mediaVersionId: string; offsetMs: number; gainDb: number };
+  /** 一次性音效；`atMs` 相对条目起点。 */
+  sfx: Array<{ entryId: string; mediaVersionId: string; atMs: number; gainDb: number }>;
+  music?: {
+    entryId: string;
+    mediaVersionId: string;
+    offsetMs: number;
+    gainDb: number;
+    fadeInMs: number;
+    fadeOutMs: number;
+  };
+}
+
+function requireText(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0) throw new Error("timeline_audio_invalid");
+  return value;
+}
+
+function requireNumber(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error("timeline_audio_invalid");
+  }
+  return value;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("timeline_audio_invalid");
+  }
+  return value as Record<string, unknown>;
+}
+
+/**
+ * 校验并规整冻结结构：sfx 按 `atMs`、`entryId` 排序，使同一规划恒得同一 JSON（进指纹的输入必须确定）。
+ * 非法（缺字段、非有限数）抛 `timeline_audio_invalid`。
+ */
+export function normalizeTimelineAudioFreeze(freeze: TimelineAudioFreeze): TimelineAudioFreeze {
+  const result: TimelineAudioFreeze = {
+    sfx: freeze.sfx
+      .map((item) => ({
+        entryId: requireText(item.entryId),
+        mediaVersionId: requireText(item.mediaVersionId),
+        atMs: requireNumber(item.atMs),
+        gainDb: requireNumber(item.gainDb),
+      }))
+      .sort((a, b) => a.atMs - b.atMs || a.entryId.localeCompare(b.entryId)),
+  };
+  if (freeze.ambient) {
+    result.ambient = {
+      entryId: requireText(freeze.ambient.entryId),
+      mediaVersionId: requireText(freeze.ambient.mediaVersionId),
+      offsetMs: requireNumber(freeze.ambient.offsetMs),
+      gainDb: requireNumber(freeze.ambient.gainDb),
+    };
+  }
+  if (freeze.music) {
+    result.music = {
+      entryId: requireText(freeze.music.entryId),
+      mediaVersionId: requireText(freeze.music.mediaVersionId),
+      offsetMs: requireNumber(freeze.music.offsetMs),
+      gainDb: requireNumber(freeze.music.gainDb),
+      fadeInMs: requireNumber(freeze.music.fadeInMs),
+      fadeOutMs: requireNumber(freeze.music.fadeOutMs),
+    };
+  }
+  return result;
+}
+
+/** 生成写入 `DeliveryTimelineItemInput.audio` 的 JSON；`audio` 本就参与源指纹，素材版本变化即指纹变化。 */
+export function buildTimelineAudioJson(freeze: TimelineAudioFreeze): Record<string, unknown> {
+  return normalizeTimelineAudioFreeze(freeze) as unknown as Record<string, unknown>;
+}
+
+/** 读回冻结的分层音频；没有 ambient / sfx / music 任何一项（空对象）返回 `null`。 */
+export function parseTimelineAudioFreeze(
+  audio: Record<string, unknown>,
+): TimelineAudioFreeze | null {
+  const hasSfx = Array.isArray(audio.sfx) && audio.sfx.length > 0;
+  if (!audio.ambient && !audio.music && !hasSfx) return null;
+  const parsed: TimelineAudioFreeze = {
+    sfx: (Array.isArray(audio.sfx) ? audio.sfx : []).map((item) => {
+      const record = asRecord(item);
+      return {
+        entryId: requireText(record.entryId),
+        mediaVersionId: requireText(record.mediaVersionId),
+        atMs: requireNumber(record.atMs),
+        gainDb: requireNumber(record.gainDb),
+      };
+    }),
+  };
+  if (audio.ambient) {
+    const record = asRecord(audio.ambient);
+    parsed.ambient = {
+      entryId: requireText(record.entryId),
+      mediaVersionId: requireText(record.mediaVersionId),
+      offsetMs: requireNumber(record.offsetMs),
+      gainDb: requireNumber(record.gainDb),
+    };
+  }
+  if (audio.music) {
+    const record = asRecord(audio.music);
+    parsed.music = {
+      entryId: requireText(record.entryId),
+      mediaVersionId: requireText(record.mediaVersionId),
+      offsetMs: requireNumber(record.offsetMs),
+      gainDb: requireNumber(record.gainDb),
+      fadeInMs: requireNumber(record.fadeInMs),
+      fadeOutMs: requireNumber(record.fadeOutMs),
+    };
+  }
+  return normalizeTimelineAudioFreeze(parsed);
+}
+
+/** 一个时间线条目参与 stem 规划所需的最小信息：在成片时间线上的起点 / 长度与冻结的 `audio` JSON。 */
+export interface TimelineStemItemInput {
+  startMs: number;
+  durationMs: number;
+  audio: Record<string, unknown>;
+}
+
+/** 素材库媒体版本解析出的本地文件；解析不到返回 `null`。 */
+export type ResolveSoundFile = (
+  mediaVersionId: string,
+) => { path: string; durationMs: number } | null;
+
+/** 床 / 配乐在时间线上衔接的容差，ms（读取偏移取整误差）。 */
+const STEM_CONTIGUITY_TOLERANCE_MS = 1;
+
+interface LoopTail {
+  item: StemItem;
+  versionId: string;
+}
+
+/**
+ * 把冻结的 `audio` 展开成两条 stem 的素材清单（D-416 / D-417 / D-419）：
+ * `ambient` 含环境床与一次性音效（同一条 ambient stem），`music` 是配乐。
+ * 床 / 配乐：相邻条目引用同一媒体版本且读取偏移正好衔接（`prev.offset + prev.duration ≡ next.offset`，
+ * 按素材时长取模）时合并成一段，剪切点不重启、不做多余淡化；配乐合并后取首段淡入、末段淡出。
+ * 场景切换处的床交叉淡化由调用方对 `ambient` 里的床再套 `withSceneCrossfade`（本函数不做，
+ * 因为 sfx 与床混在一起，淡化只该作用于床）。素材文件解析不到的媒体版本 id 记入 `missing`，该素材不进清单。
+ */
+export function planTimelineStems(
+  items: TimelineStemItemInput[],
+  resolveFile: ResolveSoundFile,
+): { ambient: StemItem[]; music: StemItem[]; missing: string[] } {
+  const ambient: StemItem[] = [];
+  const music: StemItem[] = [];
+  const missing = new Set<string>();
+  const lookup = (mediaVersionId: string) => {
+    const file = resolveFile(mediaVersionId);
+    if (!file) missing.add(mediaVersionId);
+    return file;
+  };
+  let lastBed: LoopTail | null = null;
+  let lastMusic: LoopTail | null = null;
+
+  /** 与上一段衔接则并入上一段，返回新的「上一段」。 */
+  const appendLoop = (
+    target: StemItem[],
+    previous: LoopTail | null,
+    versionId: string,
+    next: StemItem,
+  ): LoopTail => {
+    if (previous && previous.versionId === versionId) {
+      const expected =
+        ((previous.item.readOffsetMs ?? 0) + previous.item.durationMs) % next.fileDurationMs;
+      const wanted = (next.readOffsetMs ?? 0) % next.fileDurationMs;
+      const contiguous =
+        previous.item.startMs + previous.item.durationMs === next.startMs &&
+        Math.abs(expected - wanted) <= STEM_CONTIGUITY_TOLERANCE_MS;
+      if (contiguous) {
+        previous.item.durationMs += next.durationMs;
+        previous.item.fadeOutMs = next.fadeOutMs;
+        return previous;
+      }
+    }
+    target.push(next);
+    return { item: next, versionId };
+  };
+
+  for (const item of [...items].sort((a, b) => a.startMs - b.startMs)) {
+    const freeze = parseTimelineAudioFreeze(item.audio);
+    if (!freeze) {
+      lastBed = null;
+      lastMusic = null;
+      continue;
+    }
+    const bedFile = freeze.ambient ? lookup(freeze.ambient.mediaVersionId) : null;
+    if (freeze.ambient && bedFile) {
+      lastBed = appendLoop(ambient, lastBed, freeze.ambient.mediaVersionId, {
+        path: bedFile.path,
+        fileDurationMs: bedFile.durationMs,
+        startMs: item.startMs,
+        durationMs: item.durationMs,
+        loop: true,
+        readOffsetMs: freeze.ambient.offsetMs,
+        gainDb: freeze.ambient.gainDb,
+      });
+    } else {
+      lastBed = null;
+    }
+    for (const shot of freeze.sfx) {
+      const file = lookup(shot.mediaVersionId);
+      if (!file) continue;
+      ambient.push({
+        path: file.path,
+        fileDurationMs: file.durationMs,
+        startMs: item.startMs + shot.atMs,
+        durationMs: file.durationMs,
+        gainDb: shot.gainDb,
+      });
+    }
+    const musicFile = freeze.music ? lookup(freeze.music.mediaVersionId) : null;
+    if (freeze.music && musicFile) {
+      lastMusic = appendLoop(music, lastMusic, freeze.music.mediaVersionId, {
+        path: musicFile.path,
+        fileDurationMs: musicFile.durationMs,
+        startMs: item.startMs,
+        durationMs: item.durationMs,
+        loop: true,
+        readOffsetMs: freeze.music.offsetMs,
+        gainDb: freeze.music.gainDb,
+        fadeInMs: freeze.music.fadeInMs || undefined,
+        fadeOutMs: freeze.music.fadeOutMs || undefined,
+      });
+    } else {
+      lastMusic = null;
+    }
+  }
+  return { ambient, music, missing: [...missing] };
+}
+
+/** 署名清单的一个条目；只有 `license.kind === "cc_by"` 的会被收录。 */
+export interface SoundAttributionSource {
+  entryId: string;
+  title: string;
+  license: { kind: string; attribution?: string };
+}
+
+/**
+ * 汇总本次交付用到的 `cc_by` 素材署名（D-418），生成随成片交付的文本附件内容（UTF-8，调用方写文件）。
+ * 按 `entryId` 去重、按标题排序；没有 `cc_by` 条目返回空串；`cc_by` 缺署名抛 `sound_attribution_missing`
+ * （授权枚举要求 `cc_by` 必填署名，漏了说明库数据有问题，不能静默交付）。
+ */
+export function buildSoundAttributionText(entries: SoundAttributionSource[]): string {
+  const unique = new Map<string, SoundAttributionSource>();
+  for (const entry of entries) {
+    if (entry.license.kind !== "cc_by") continue;
+    if (!entry.license.attribution) throw new Error("sound_attribution_missing");
+    unique.set(entry.entryId, entry);
+  }
+  if (unique.size === 0) return "";
+  const lines = [...unique.values()]
+    .sort((a, b) => a.title.localeCompare(b.title))
+    .map((entry) => `- ${entry.title}: ${entry.license.attribution}`);
+  return `Sound credits\n\n${lines.join("\n")}\n`;
 }

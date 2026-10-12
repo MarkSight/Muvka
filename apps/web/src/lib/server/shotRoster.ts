@@ -8,13 +8,18 @@
  * 纯函数、不碰数据库；名册的数据来源（资产 + `character_bios.gender`）由 `workers.ts` 装配。
  */
 
-import { type MarkArtLandDb, characterBios } from "@markartland/db";
+import { type MarkArtLandDb, assets, characterBios } from "@markartland/db";
 import { and, eq } from "drizzle-orm";
+import { characterSheetAnchors } from "./assetPrompt";
 
 export type RosterGender = "female" | "male" | "unknown";
 
 export interface RosterMember {
   gender: RosterGender;
+  /** 发型锚点（D-312）；缺省表示没有可靠来源，改写不得自编。 */
+  hair?: string;
+  /** 服装锚点（D-312，顿号分隔的原文词）；缺省时输出不得出现任何正装类服装词。 */
+  outfit?: string;
 }
 
 const FEMALE_RE = /(?:^|[^a-z])(?:female|woman|women|girl|lady)(?:$|[^a-z])|女/i;
@@ -62,11 +67,31 @@ export function rosterLabels(cast: readonly RosterMember[]): string[] {
   });
 }
 
-/** 给 LLM 的人数约束行（D-216）。 */
+/**
+ * 给 LLM 的人数与外观约束行（D-216 / D-312）。
+ * 0 人是「无人镜头」硬约束：只许写环境、物件与光线，人物、身体部位、剪影、倒影一律不得出现（样片 n=80 / 152 被补出人物）。
+ */
 export function rosterConstraintLine(cast: readonly RosterMember[]): string {
-  if (cast.length === 0) return "No people in frame.";
-  const labels = rosterLabels(cast).join(", ");
-  return `People in frame: exactly ${cast.length} (${labels}). Refer to them only with these exact phrases and add nobody else.`;
+  if (cast.length === 0) {
+    return "No people in frame. This is an empty-scene shot: describe only the environment, objects and light; never add a person, hand, face, body part, silhouette, person-shaped dark shape, reflection of a person or crowd.";
+  }
+  const labels = rosterLabels(cast);
+  const anchors = cast.flatMap((member, index) => {
+    const parts = [
+      member.hair ? `hair: ${member.hair}` : "",
+      member.outfit ? `outfit: ${member.outfit}` : "",
+    ].filter(Boolean);
+    return parts.length ? [`${labels[index]} (${parts.join("; ")})`] : [];
+  });
+  const count = `People in frame: exactly ${cast.length} (${labels.join(", ")}). Refer to them only with these exact phrases and add nobody else.`;
+  const clothing = cast.some((member) => member.outfit)
+    ? "Clothing and hair come only from the anchors below; never invent or change clothing between shots."
+    : "No clothing anchor is given: do not mention any clothing, uniform, suit or accessories.";
+  return [
+    count,
+    clothing,
+    ...(anchors.length ? [`Appearance anchors: ${anchors.join("; ")}.`] : []),
+  ].join(" ");
 }
 
 /** 一段文本里的人物提及统计。 */
@@ -177,6 +202,37 @@ export function countPeopleMentions(text: string): PeopleMentions {
   return { ...best, collective };
 }
 
+/** 无人镜头里不该出现的身体部位 / 人影词；有人镜头不查（手部动作是合法画面）。 */
+const BODY_PART_RE =
+  /\b(?:hands?|fingers?|faces?|eyes?|arms?|legs?|feet|silhouettes?|shadows? of (?:a |the )?(?:person|figure|man|woman))\b/i;
+
+/**
+ * 正装类服装词与其锚点词（D-312）。输出里出现某类服装词，名册的服装锚点必须授权同一类；
+ * 西装授权 suit / blazer / tuxedo，领带、制服、裙装各自独立。只管这几类，是因为样片自编的就是它们（n=17、157 自编 suit）。
+ */
+const GARMENT_CLASSES: readonly { key: string; output: RegExp; anchor: RegExp }[] = [
+  {
+    key: "suit",
+    output: /\b(?:suits?|tuxedos?|blazers?)\b/i,
+    anchor: /西装|西服|套装|正装|礼服|suit|tuxedo|blazer|formal|business attire/i,
+  },
+  { key: "tie", output: /\b(?:ties?|neckties?)\b/i, anchor: /领带|领结|\bties?\b|necktie/i },
+  { key: "uniform", output: /\buniforms?\b/i, anchor: /制服|校服|警服|工装|uniform/i },
+  { key: "dress", output: /\b(?:dress|gown)\b/i, anchor: /连衣裙|长裙|礼服|裙|dress|gown/i },
+];
+
+/** 输出里的服装词超出名册服装锚点时返回原因；名册没有服装锚点则任何正装类词都超出。 */
+function outfitViolation(text: string, cast: readonly RosterMember[]): string | undefined {
+  const anchors = cast.map((member) => member.outfit ?? "").join("、");
+  for (const garment of GARMENT_CLASSES) {
+    const hit = garment.output.exec(text)?.[0];
+    if (hit && !garment.anchor.test(anchors)) {
+      return `the roster gives no clothing anchor for "${hit}"; you invented clothing (${garment.key}). Mention only clothing from the anchors, or none`;
+    }
+  }
+  return undefined;
+}
+
 /**
  * 输出是否超出名册。通过返回 `undefined`，否则返回给模型看的具体原因（「名册是 2 women，你写了 a man」）。
  * 规则：每性别提及数 ≤ 名册该性别数 + unknown 数；总数 ≤ 名册人数；名册 0 人时不得有任何人物；
@@ -193,14 +249,17 @@ export function rosterViolation(text: string, cast: readonly RosterMember[]): st
   if (cast.length === 0) {
     if (mentions.female || mentions.male || mentions.neutral || mentions.collective)
       return `${prefix}; you wrote a person or people`;
-    return undefined;
+    const body = BODY_PART_RE.exec(text)?.[0];
+    if (body)
+      return `${prefix}; you wrote a body part or silhouette ("${body}") in an empty-scene shot`;
+    return outfitViolation(text, cast);
   }
   if (mentions.collective && cast.length < 2) return `${prefix}; you wrote a group or crowd`;
   if (mentions.female > females + unknowns) return `${prefix}; you wrote too many women or girls`;
   if (mentions.male > males + unknowns) return `${prefix}; you wrote too many men or boys`;
   if (mentions.female + mentions.male + mentions.neutral > cast.length)
     return `${prefix}; you wrote more people than that`;
-  return undefined;
+  return outfitViolation(text, cast);
 }
 
 /**
@@ -221,7 +280,8 @@ export function groundedRosterSentence(cast: readonly RosterMember[]): string {
 
 /**
  * 由本镜挂接的资产装配名册：只取 `type === "character"`，性别按资产名精确匹配 `character_bios.name`，
- * 其 `gender` 为空才从资产描述推断（Q3 决议，不改 schema）。对白说话人不在挂接资产里时自然不计入。
+ * 其 `gender` 为空才从资产描述推断（Q3 决议，不改 schema）；发型 / 服装锚点取自同名角色资产的 `structured`。
+ * 对白说话人不在挂接资产里时自然不计入。
  */
 export function buildShotCast(
   db: MarkArtLandDb,
@@ -236,6 +296,22 @@ export function buildShotCast(
         .from(characterBios)
         .where(and(eq(characterBios.projectId, projectId), eq(characterBios.name, subject.name)))
         .get();
-      return { gender: resolveRosterGender(bio?.gender, subject.description) };
+      const asset = db
+        .select({ structured: assets.structured })
+        .from(assets)
+        .where(
+          and(
+            eq(assets.projectId, projectId),
+            eq(assets.type, "character"),
+            eq(assets.name, subject.name),
+          ),
+        )
+        .get();
+      const { hair, outfit } = characterSheetAnchors({ structured: asset?.structured });
+      return {
+        gender: resolveRosterGender(bio?.gender, subject.description),
+        ...(hair ? { hair } : {}),
+        ...(outfit ? { outfit } : {}),
+      };
     });
 }

@@ -2,8 +2,8 @@
  * 生成媒体的本地对象存储：provider 产出的图片、视频、音频都落到这里，运行时不再依赖远端还在线。
  *
  * 布局：根目录 = `dataRoot()` 下的 `storage`（Data Root 的取值只由 `packages/db/src/dataRoot.ts` 决定，
- * 本模块不复述默认路径），下面按用途分五个分类目录——`images` 生成图、`videos` 生成片段、
- * `audio` 生成或绑定的音频、`intermediate` 保留的中间产物、`final` 剪辑与导出结果。
+ * 本模块不复述默认路径），下面按用途分六个分类目录——`images` 生成图、`videos` 生成片段、
+ * `audio` 生成或绑定的音频、`intermediate` 保留的中间产物、`final` 剪辑与导出结果、`library` 音效素材库。
  * 库里的引用一律是 data-root 相对 ref（如 `storage/images/obj_xxx.png`），不是宿主绝对路径；
  * ref 与宿主路径的换算统一走 `toDataRef` / `materializeForProvider`。
  * 原子性：下载先写 `<最终名>.<临时 id>`，成功后 `rename` 成最终名，读者不会看到半个文件；
@@ -35,10 +35,18 @@ import { fetchWithOutboundPolicy } from "./outboundPolicy";
 import { ResourceBudgetError, writeResponseToFile } from "./resourceBudget";
 
 /**
- * 五个存储分类目录名，同时是 `/api/settings/storage` 展示与清理的分类口径。
- * `intermediate`/`final` 与生成产物的 `images`/`videos`/`audio` 分开，便于按阶段清理而不误删成片。
+ * 六个存储分类目录名，同时是 `/api/settings/storage` 展示与清理的分类口径。
+ * `intermediate`/`final` 与生成产物的 `images`/`videos`/`audio` 分开，便于按阶段清理而不误删成片；
+ * `library` 放用户上传与程序合成的音效素材，单列是为了清理 `audio` 时不误删素材库（D-413）。
  */
-export const STORAGE_CATEGORIES = ["images", "videos", "audio", "intermediate", "final"] as const;
+export const STORAGE_CATEGORIES = [
+  "images",
+  "videos",
+  "audio",
+  "intermediate",
+  "final",
+  "library",
+] as const;
 
 /** 存储分类名，取值只能是 {@link STORAGE_CATEGORIES} 里的一个。 */
 export type StorageCategory = (typeof STORAGE_CATEGORIES)[number];

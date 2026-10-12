@@ -10,7 +10,13 @@
  * 本文件是 `projects` 的 command owner 之一（另一个是 `projectDeletion.ts`），注释里不得出现
  * 调用形态的表写入。
  */
-import { type MarkArtLandDb, projects, scriptWorkspaces } from "@markartland/db";
+import {
+  type MarkArtLandDb,
+  assets,
+  projects,
+  scriptWorkspaces,
+  voiceProfiles,
+} from "@markartland/db";
 import { newId, now, pickEditableProjectPatch } from "@markartland/shared";
 import type { TaskCenter } from "@markartland/tasks";
 import { and, eq } from "drizzle-orm";
@@ -71,6 +77,7 @@ export function createProject(db: MarkArtLandDb, context: OperationContext, inpu
     promoPurpose: input.promoPurpose ?? "ua_creative",
     artStyle: input.artStyle ?? "",
     directorStyleId: input.directorStyleId ?? null,
+    narratorVoiceProfileId: input.narratorVoiceProfileId ?? null,
     genre: input.genre ?? "",
     episodeCount: input.episodeCount ?? 1,
     episodeDurationSec: input.episodeDurationSec ?? 60,
@@ -128,6 +135,60 @@ export function updateProject(
   return value
     ? domainSuccess(value, [])
     : domainFailure("operation_failed", "Project disappeared after update");
+}
+
+/**
+ * 设置 / 清空项目旁白音色（D-407）。`voiceProfileId` 为 null 表示清空。
+ *
+ * 只能改自己的、未在回收站的项目；骨架生成期间同 {@link updateProject} 一样被锁。指向的 profile 必须属于本项目
+ * （否则 `not_found`）、已 `ready`（否则 `voice_profile_not_ready`），且不能同时绑给任何角色
+ * （`voice_profile_in_use`，跨表约束只能在命令层校验）。与现值相同时 `reused: true` 不写库。
+ */
+export function setProjectNarratorVoice(
+  db: MarkArtLandDb,
+  userId: string,
+  id: string,
+  voiceProfileId: string | null,
+) {
+  const current = db
+    .select()
+    .from(projects)
+    .where(and(eq(projects.id, id), eq(projects.userId, userId), eq(projects.deletedAt, 0)))
+    .get();
+  if (!current) return domainFailure("not_found", "Project not found");
+  const skeletonLock = skeletonSourceLockError(db, id);
+  if (skeletonLock)
+    return domainFailure(skeletonLock, "Skeleton generation is running; project is locked");
+  if (voiceProfileId !== null) {
+    const profile = db
+      .select({ state: voiceProfiles.state })
+      .from(voiceProfiles)
+      .where(and(eq(voiceProfiles.projectId, id), eq(voiceProfiles.id, voiceProfileId)))
+      .get();
+    if (!profile) return domainFailure("not_found", "Voice profile not found");
+    if (profile.state !== "ready")
+      return domainFailure(
+        "invalid_transition",
+        "voice_profile_not_ready: only a ready voice can narrate",
+      );
+    const holder = db
+      .select({ id: assets.id })
+      .from(assets)
+      .where(and(eq(assets.projectId, id), eq(assets.voiceProfileId, voiceProfileId)))
+      .get();
+    if (holder)
+      return domainFailure(
+        "already_exists",
+        "voice_profile_in_use: this voice already belongs to a character",
+      );
+  }
+  if (current.narratorVoiceProfileId === voiceProfileId)
+    return domainSuccess(current, [], { reused: true });
+  db.update(projects)
+    .set({ narratorVoiceProfileId: voiceProfileId, updatedAt: now() })
+    .where(eq(projects.id, id))
+    .run();
+  return domainSuccess({ ...current, narratorVoiceProfileId: voiceProfileId }, []);
 }
 
 /**
