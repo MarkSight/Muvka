@@ -35,6 +35,115 @@ const TABS = [
   { kind: "strategy", label: "Strategy" },
 ];
 
+describe("WorkspaceTabs segment reading (2026-10-11 D-003/D-005)", () => {
+  beforeEach(() => {
+    apiMock.mockReset();
+    streamMock.mockReturnValue(null);
+    apiMock.mockImplementation((input: string) =>
+      Promise.resolve(
+        input.endsWith("/tasks")
+          ? { tasks: [] }
+          : {
+              workspace: {
+                id: "s",
+                kind: "skeleton",
+                version: 4,
+                content: "## First analysis\n\nFIRST_BODY\n\n## Second analysis\n\nSECOND_BODY",
+              },
+            },
+      ),
+    );
+  });
+  afterEach(cleanup);
+
+  it("opens one saved segment and preserves full-document editing", async () => {
+    renderTabs();
+    fireEvent.click(await screen.findByRole("button", { name: /Second analysis/ }));
+    expect(screen.getByText("SECOND_BODY")).toBeTruthy();
+    expect(screen.queryByText("FIRST_BODY")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const editor = await screen.findByRole("textbox");
+    expect((editor as HTMLTextAreaElement).value).toContain("FIRST_BODY");
+    expect((editor as HTMLTextAreaElement).value).toContain("SECOND_BODY");
+  });
+
+  it("keeps a full-document draft across tab switches when saving a segmented document fails", async () => {
+    const reads = apiMock.getMockImplementation();
+    apiMock.mockImplementation((input: string, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? Promise.reject(new Error("version_conflict"))
+        : (reads?.(input) ?? Promise.resolve({ workspace: null })),
+    );
+    renderTabs();
+    await enterEditAndType("## Changed section\n\nUNSAVED_BODY");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(apiMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Strategy" }));
+    fireEvent.click(screen.getByRole("button", { name: "Skeleton" }));
+    expect(((await screen.findByRole("textbox")) as HTMLTextAreaElement).value).toContain(
+      "UNSAVED_BODY",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("button", { name: /First analysis/ })).toBeTruthy();
+    expect(screen.queryByText("UNSAVED_BODY")).toBeNull();
+  });
+
+  it("lets readers select a saved segment while the next segment streams", async () => {
+    streamMock.mockReturnValue({
+      text: "## First analysis\n\nFIRST_BODY\n\n## Second analysis\n\nSECOND_BODY",
+      items: [],
+      status: "generating",
+      live: {
+        preview: "THIRD_LIVE_BODY",
+        reasoning: "Actual reasoning",
+        stage: { kind: "source", position: 3, total: 84, saved: 2, state: "writing" },
+      },
+    });
+    renderTabs();
+    fireEvent.click(await screen.findByRole("button", { name: /Second analysis/ }));
+    expect(screen.getByText("SECOND_BODY")).toBeTruthy();
+    expect(screen.queryByText("THIRD_LIVE_BODY")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Current stage/ }));
+    expect(screen.getByText("THIRD_LIVE_BODY")).toBeTruthy();
+    expect(screen.queryByText("SECOND_BODY")).toBeNull();
+  });
+
+  it("refreshes saved entries during an active task without waiting for completion", async () => {
+    let reads = 0;
+    apiMock.mockImplementation((input: string) => {
+      if (input.endsWith("/tasks"))
+        return Promise.resolve({
+          tasks: [
+            {
+              id: "task",
+              type: "creative_document_generation",
+              state: "running",
+              payload: { target: "skeleton" },
+            },
+          ],
+        });
+      reads += 1;
+      return Promise.resolve({
+        workspace: {
+          id: "s",
+          kind: "skeleton",
+          version: reads,
+          content:
+            reads === 1 ? "## One\n\nFIRST_BODY" : "## One\n\nFIRST_BODY\n\n## Two\n\nSECOND_BODY",
+        },
+      });
+    });
+    renderTabs();
+    await screen.findByRole("button", { name: "1 One" });
+    expect(await screen.findByRole("button", { name: "2 Two" }, { timeout: 3000 })).toBeTruthy();
+    expect(screen.getByText("FIRST_BODY")).toBeTruthy();
+    expect(screen.queryByText("SECOND_BODY")).toBeNull();
+  });
+});
+
 function renderTabs(projectId = "prj_1") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(

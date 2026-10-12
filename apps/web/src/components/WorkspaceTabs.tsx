@@ -17,6 +17,7 @@
 import { CreativeDocumentGenerateButton } from "@/components/CreativeDocumentGenerateButton";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { SkeletonGenerationActivity } from "@/components/SkeletonGenerationActivity";
+import { SkeletonSegmentReader } from "@/components/SkeletonSegmentReader";
 import { LoadingPanel } from "@/components/StageLoadingShell";
 import { api } from "@/lib/api";
 import { isStreaming, useGenerationStream } from "@/lib/client/generationStream";
@@ -27,7 +28,7 @@ import { useFeedbackStore } from "@/lib/feedback/feedbackStore";
 import { useI18n } from "@/lib/i18n/provider";
 import { skeletonProgress } from "@/lib/skeletonProgress";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 /** 有实时生成流的工作区档位，键为 `${kind}:${projectId}`；其余档位只有手动保存。 */
 const STREAMED_WORKSPACE_KINDS = new Set(["skeleton", "strategy"]);
@@ -88,6 +89,17 @@ export function WorkspaceTabs({
     queryFn: () =>
       api<{ workspace: Workspace | null }>(`/api/projects/${projectId}/workspaces/${active}`),
     enabled: isWorkspaceTab,
+    // 生成流是预览，目录只认已保存检查点；刷新间隔与任务列表一致。
+    refetchInterval: () =>
+      active === "skeleton" &&
+      (queryClient.getQueryData<{ tasks: TaskLike[] }>(tasksQueryKey(projectId))?.tasks ?? []).some(
+        (task) =>
+          (task.state === "pending" || task.state === "running") &&
+          task.type === "creative_document_generation" &&
+          task.payload?.target === "skeleton",
+      )
+        ? 1500
+        : false,
   });
 
   const save = useMutation({
@@ -142,6 +154,28 @@ export function WorkspaceTabs({
     live?.preview && isStreaming(stream)
       ? [stream?.text, live.preview].filter(Boolean).join("\n\n")
       : (stream?.text ?? "");
+  const savedStages = live?.stage.saved;
+  useEffect(() => {
+    if (active === "skeleton" && savedStages !== undefined && savedStages !== progress?.saved) {
+      void queryClient.invalidateQueries({ queryKey: ["workspace", projectId, active] });
+    }
+  }, [active, projectId, queryClient, savedStages, progress?.saved]);
+  const generating = isStreaming(stream) || (active === "skeleton" && skeletonGenerating);
+  const viewToolbar = (!content.trim() || progress?.completed === false) && !generating && (
+    <CreativeDocumentGenerateButton
+      projectId={projectId}
+      target={active as "skeleton" | "strategy"}
+      label={progress?.completed === false ? t.continueSkeletonGeneration : undefined}
+    />
+  );
+  const toolbar = (
+    <span className="text-12 text-fg-subtle">
+      v{workspace.data?.workspace?.version ?? 0}
+      {progress &&
+        !progress.completed &&
+        ` · ${t.skeletonGenerationProgress.replace("{saved}", String(progress.saved)).replace("{total}", String(progress.total))}`}
+    </span>
+  );
 
   return (
     <div className="space-y-3">
@@ -187,56 +221,59 @@ export function WorkspaceTabs({
                 {t.skeletonSourceLockedHint}
               </p>
             )}
-            <MarkdownEditor
-              // 换文档就重挂载：标题输入、改写档位等组件内状态不跨档位保留（正文草稿由 draftState 承接）。
-              key={`${projectId}-${active}`}
-              content={content}
-              heading={activeTab?.label}
-              saving={save.isPending}
-              onSave={({ content }) => save.mutateAsync(content)}
-              heightClass="min-h-[60vh]"
-              draftState={{
-                value: cached?.draft ?? "",
-                editing: cached?.editing ?? false,
-                onChange: (value) => {
-                  draftsRef.current.set(draftKey, { draft: value, editing: true });
+            {active === "skeleton" &&
+            !cached?.editing &&
+            (content.trim() || (live && generating)) ? (
+              <SkeletonSegmentReader
+                key={`${projectId}-${active}`}
+                content={content}
+                structured={workspace.data?.workspace?.structured}
+                heading={activeTab?.label}
+                generating={generating}
+                live={live}
+                preview={content.trim() ? (live?.preview ?? "") : streamText}
+                toolbar={toolbar}
+                viewToolbar={viewToolbar}
+                onEdit={() => {
+                  draftsRef.current.set(draftKey, { draft: content, editing: true });
                   touchDrafts();
-                },
-                // 进入编辑态时先落一条草稿（哪怕内容还没变），退出编辑态即丢弃该档草稿。
-                onEditingChange: (editing) => {
-                  if (editing) {
-                    draftsRef.current.set(draftKey, {
-                      draft: cached?.draft ?? "",
-                      editing: true,
-                    });
-                  } else {
-                    draftsRef.current.delete(draftKey);
-                  }
-                  touchDrafts();
-                },
-              }}
-              streaming={stream ? { text: streamText, active: isStreaming(stream) } : undefined}
-              // 分段草稿保留已保存正文，续生成交给宿主检查点；完整文档仍不提供覆盖生成。
-              viewToolbar={
-                (!content.trim() || progress?.completed === false) &&
-                !isStreaming(stream) && (
-                  <CreativeDocumentGenerateButton
-                    projectId={projectId}
-                    target={active as "skeleton" | "strategy"}
-                    label={progress?.completed === false ? t.continueSkeletonGeneration : undefined}
-                  />
-                )
-              }
-              toolbar={
-                // 展示乐观锁版本号，让用户看到保存是否推进了版本。
-                <span className="text-12 text-fg-subtle">
-                  v{workspace.data?.workspace?.version ?? 0}
-                  {progress &&
-                    !progress.completed &&
-                    ` · ${t.skeletonGenerationProgress.replace("{saved}", String(progress.saved)).replace("{total}", String(progress.total))}`}
-                </span>
-              }
-            />
+                }}
+              />
+            ) : (
+              <MarkdownEditor
+                // 换文档就重挂载：标题输入、改写档位等组件内状态不跨档位保留（正文草稿由 draftState 承接）。
+                key={`${projectId}-${active}`}
+                content={content}
+                heading={activeTab?.label}
+                saving={save.isPending}
+                onSave={({ content }) => save.mutateAsync(content)}
+                heightClass="min-h-[60vh]"
+                draftState={{
+                  value: cached?.draft ?? "",
+                  editing: cached?.editing ?? false,
+                  onChange: (value) => {
+                    draftsRef.current.set(draftKey, { draft: value, editing: true });
+                    touchDrafts();
+                  },
+                  // 进入编辑态时先落一条草稿（哪怕内容还没变），退出编辑态即丢弃该档草稿。
+                  onEditingChange: (editing) => {
+                    if (editing) {
+                      draftsRef.current.set(draftKey, {
+                        draft: cached?.draft ?? "",
+                        editing: true,
+                      });
+                    } else {
+                      draftsRef.current.delete(draftKey);
+                    }
+                    touchDrafts();
+                  },
+                }}
+                streaming={stream ? { text: streamText, active: isStreaming(stream) } : undefined}
+                // 分段草稿保留已保存正文，续生成交给宿主检查点；完整文档仍不提供覆盖生成。
+                viewToolbar={viewToolbar}
+                toolbar={toolbar}
+              />
+            )}
           </>
         ))}
     </div>
