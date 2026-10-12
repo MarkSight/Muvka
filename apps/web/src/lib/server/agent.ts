@@ -183,10 +183,11 @@ import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import { deleteAssetRows, deleteDerivedAssetRows, deleteStoryboardRows } from "./mediaMutations";
 import {
   assertChapterWritingAllowed,
+  countProjectChapterEvents,
   deleteChapterEventsAndResequence,
   replaceChapterEventsForChapter,
   replaceProjectChapterEvents,
-  selectChapterEventsInStoryOrder,
+  selectChapterEventsForAgent,
   selectProjectChaptersInStoryOrder,
   upsertChapterEventsInStoryOrder,
 } from "./novelOrdering";
@@ -194,6 +195,9 @@ import { enqueueChapterWritingResult } from "./novelTasks";
 import { requestProductionDecision, resolveProductionDecision } from "./productionDecisions";
 import {
   capTaskRowsForAgentContext,
+  listPageView,
+  offsetPageView,
+  parseListPageRequest,
   strategyFallback,
   summarizeEpisodeRows,
 } from "./projectStateContract";
@@ -892,9 +896,18 @@ export function stateAccess(projectId: string): ProjectStateAccess {
             .all();
         }
         case "chapters":
-          return selectProjectChaptersInStoryOrder(db, projectId);
-        case "chapter_events":
-          return selectChapterEventsInStoryOrder(db, projectId);
+          return listPageView(
+            selectProjectChaptersInStoryOrder(db, projectId),
+            parseListPageRequest(query),
+          );
+        case "chapter_events": {
+          // 事件表随写作无界增长，且整章正文会按事件重复：只回窄投影的一页，正文按 `chapters` 分页取。
+          const page = parseListPageRequest(query);
+          return offsetPageView(
+            selectChapterEventsForAgent(db, projectId, { limit: page.limit, offset: page.offset }),
+            { ...page, total: countProjectChapterEvents(db, projectId) },
+          );
+        }
         case "character_bios":
           return db
             .select()

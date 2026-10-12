@@ -14,6 +14,7 @@ import {
   deleteChapterEventsAndResequence,
   replaceChapterEventsForChapter,
   replaceProjectChapterEvents,
+  selectChapterEventsForAgent,
   selectChapterEventsInStoryOrder,
   selectChaptersForExtractionInStoryOrder,
   selectProjectChaptersInStoryOrder,
@@ -269,6 +270,51 @@ describe("novel ordering helpers", () => {
 
     expect(selectChapterEventsInStoryOrder(db, "prj_1").map((row) => row.coreEvent)).toEqual([
       "existing",
+    ]);
+  });
+
+  // 对应 docs/fixlog/2026-10-11-model-input-capacity-guard.md：Agent 读事件表时整章正文会按事件
+  // 重复重复一遍（169 条事件的项目里 chapterContent 占了结果体积的绝大部分），这里按行取、按页给。
+  it("agent 事件读不带整章正文且按页返回", () => {
+    const db = makeDb();
+    seedChapter(db, "chp_1", 0, "succeeded");
+    seedChapter(db, "chp_2", 1, "succeeded");
+    for (let order = 0; order < 3; order += 1) {
+      db.insert(chapterEvents)
+        .values({
+          id: `evt_1_${order}`,
+          projectId: "prj_1",
+          chapterId: "chp_1",
+          order,
+          chapterTitle: "Chapter 1",
+          characters: ["A"],
+          coreEvent: `event ${order}`,
+          sourceQuote: `quote ${order}`,
+        })
+        .run();
+    }
+    db.insert(chapterEvents)
+      .values({
+        id: "evt_2_0",
+        projectId: "prj_1",
+        chapterId: "chp_2",
+        order: 0,
+        chapterTitle: "Chapter 2",
+        characters: [],
+        coreEvent: "event 2",
+      })
+      .run();
+
+    const first = selectChapterEventsForAgent(db, "prj_1", { limit: 2 });
+    expect(first.map((row) => row.id)).toEqual(["evt_1_0", "evt_1_1"]);
+    expect(first[0]).toMatchObject({ chapterIndex: 0, eventIndex: 0, coreEvent: "event 0" });
+    expect(first[0]).not.toHaveProperty("chapterContent");
+    expect(first[0]).not.toHaveProperty("projectId");
+
+    const second = selectChapterEventsForAgent(db, "prj_1", { offset: 2, limit: 2 });
+    expect(second.map((row) => [row.chapterIndex, row.eventIndex])).toEqual([
+      [0, 2],
+      [1, 0],
     ]);
   });
 });

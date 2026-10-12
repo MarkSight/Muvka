@@ -97,3 +97,112 @@ export function capTaskRowsForAgentContext<T extends TaskRowForContextCap>(rows:
     .slice(0, TASK_CONTEXT_RECENT_TERMINAL_CAP);
   return [...active, ...recentTerminal].sort((a, b) => a.createdAt - b.createdAt);
 }
+
+// ── 可增长列表的有界读取 ─────────────────────────────────────────────
+
+/**
+ * 一次未显式分页的列表读默认返回多少行。
+ *
+ * 没有外部契约规定这个数字，它压的是「一次工具结果占多少上下文」：章与事件在长篇小说里会随写作
+ * 无界增长（2026-10-11 容量事故里 `chapter_events` 单次读把整章正文按事件重复了一遍），
+ * 一次几百行的表格读已经远超模型当轮决策所需。超过这个行数就截断并给出 `nextOffset`。
+ */
+export const DEFAULT_STATE_PAGE_ITEMS = 200;
+
+/** 显式分页允许的最大页长：再大就等于没有分页，模型只能靠自动截断。 */
+export const MAX_STATE_PAGE_ITEMS = 1000;
+
+/** 自动截断时附在结果里的说明：告诉模型这是被截断的一页，以及怎么继续读。 */
+export const STATE_PAGE_TRUNCATED_WARNING =
+  "Result truncated to one page. Read the next page with query { offset: nextOffset }.";
+
+/** 分页信封：列表读的统一形状，`total` 是未经截断的真实行数。 */
+export interface PagedList<T> {
+  items: T[];
+  total: number;
+  /** 行内字段顺序（第一行的键）；只在有行时出现。 */
+  keys?: string[];
+  /** 下一页的 offset；末页或空页为 `undefined`。 */
+  nextOffset?: number;
+  /** 被截断时的说明；整页读完时为 `undefined`。 */
+  warning?: string;
+}
+
+/** 解析后的一次分页请求；`explicit` 表示调用方自己传了 `offset` 或 `limit`。 */
+export interface ListPageRequest {
+  offset: number;
+  limit: number;
+  explicit: boolean;
+}
+
+/**
+ * 解析 `query.offset` / `query.limit`：非法值收敛到安全值而不是报错。
+ *
+ * 这两个字段由模型填，报错只会让它再猜一次；负数按 0、非法 limit 按默认页长处理，
+ * 超出上限夹到 {@link MAX_STATE_PAGE_ITEMS}，任何输入都能读出一个有界的页。
+ */
+export function parseListPageRequest(query: Record<string, unknown> | undefined): ListPageRequest {
+  const rawOffset = query?.offset;
+  const rawLimit = query?.limit;
+  const explicit = rawOffset !== undefined || rawLimit !== undefined;
+  const offset =
+    typeof rawOffset === "number" && Number.isSafeInteger(rawOffset) && rawOffset > 0
+      ? rawOffset
+      : 0;
+  const limit =
+    typeof rawLimit === "number" && Number.isSafeInteger(rawLimit) && rawLimit > 0
+      ? Math.min(rawLimit, MAX_STATE_PAGE_ITEMS)
+      : DEFAULT_STATE_PAGE_ITEMS;
+  return { offset, limit, explicit };
+}
+
+/**
+ * 把整表读出的行切成一页；`total` 是真实行数，便于模型判断还有多少没读。
+ *
+ * 自动截断（调用方没传分页参数）与显式分页都会被截断，区别只在模型是否已经知道要分页；
+ * 两种情况下都给出 `nextOffset`，模型据此决定读完还是就此停手。
+ * 已经由 SQL 分页的读路径用 {@link offsetPageView}，不能把 `offset` 再切一次。
+ */
+export function listPageView<T>(rows: T[], request: ListPageRequest): PagedList<T> {
+  return buildPage(
+    rows.slice(request.offset, request.offset + request.limit),
+    request,
+    rows.length,
+  );
+}
+
+/**
+ * 组装一页；`page` 是已经切好的行，`offset` 是它在整表里的起点。
+ *
+ * SQL 分页的读路径只取了一页，拿不到整表行数，所以 `total` 由调用方单独数（见
+ * `countProjectChapterEvents`）；`nextOffset` 与是否还有下一页都由 `total` 决定。
+ */
+export function offsetPageView<T>(
+  page: T[],
+  details: { offset: number; limit: number; total: number },
+): PagedList<T> {
+  return buildPage(page, details, details.total);
+}
+
+/** `listPageView` 与 `offsetPageView` 共用的信封组装：只决定 keys 与是否给出下一页。 */
+function buildPage<T>(
+  items: T[],
+  details: { offset: number; limit: number },
+  total: number,
+): PagedList<T> {
+  const hasMore = details.offset + items.length < total;
+  const keys =
+    items.length > 0 && isPlainObject(items[0]) ? Object.keys(items[0] as object) : undefined;
+  return {
+    items,
+    total,
+    ...(keys ? { keys } : {}),
+    ...(hasMore ? { nextOffset: details.offset + items.length } : {}),
+    ...(hasMore ? { warning: STATE_PAGE_TRUNCATED_WARNING } : {}),
+  };
+}
+
+/** 只在对象（非数组、非 null）上取键；用于 `listPageView` 的 `keys`。 */
+function isPlainObject(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

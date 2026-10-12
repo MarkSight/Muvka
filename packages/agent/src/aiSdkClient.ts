@@ -833,10 +833,39 @@ const MAX_CONTEXT_WINDOW_RECOVERIES = 3;
 // 为 provider 模板与边界计数留余量；精确剩余不足此值时仍允许至少一个输出 token。
 const CONTEXT_WINDOW_TOKEN_MARGIN = 1024;
 
-function contextWindowFailure(error: unknown): never {
+/**
+ * 一次容量拒绝的判定结果：能降档重试（`retry`），或必须换输入的稳定失败（`exhausted`）。
+ * `null` 表示不是可识别的容量拒绝，调用方按原错误处理。`requestedOutput` 是这次实际发出去的输出预算，
+ * 只用于窗口公式判据（报告输入 + 报告输出 = 窗口 + 1）。
+ */
+type ContextWindowDecision =
+  | {
+      kind: "retry";
+      window: number;
+      reportedInput: number;
+      requestedOutput: number;
+      maxOutputTokens: number;
+    }
+  | { kind: "exhausted"; window: number; reportedInput: number };
+
+/**
+ * 容量失败的稳定原因：带可核实数字与可执行动作，替代「去把输入拆小」这类调用方无法执行的说法。
+ *
+ * `recoveries` 是已经花掉的重试次数，写进文案让它与任务中心的 `will not retry (n/m)` 对得上；
+ * 窗口与报告输入都来自 provider 原文，不改写成估算值。`windowFull` 说明这次请求连一个输出 token
+ * 都没有空间，成因是输入本身。
+ */
+function contextWindowFailure(
+  error: unknown,
+  details: { window: number; reportedInput: number; recoveries: number; windowFull: boolean },
+): never {
+  const { window, reportedInput, recoveries, windowFull } = details;
+  const cause = windowFull
+    ? `The request needs the whole ${window}-token context window for its input: the provider reports at least ${reportedInput} input tokens, leaving no room for output.`
+    : `The model rejected this request because the ${window}-token context window cannot hold it: the provider reports at least ${reportedInput} input tokens, and the requested output budget fills the rest.`;
   const failure = new LlmExecutionError(
     "deterministic_input_error",
-    "The model context cannot be recovered by reducing output. Split the input before retrying.",
+    `${cause} Reducing the output budget cannot fix this, so it was not retried again (${recoveries}/${MAX_CONTEXT_WINDOW_RECOVERIES} recoveries used) and nothing was saved. Set a smaller per-call output limit for this model in Settings → Model Connections, or shorten the source before generating again.`,
     { retry: false, maxRetries: 0, nextAction: "split_input" },
   );
   failure.cause = error;
@@ -845,13 +874,16 @@ function contextWindowFailure(error: unknown): never {
 
 /**
  * 从 HTTP 400 的上下文拒绝中恢复输出预算，不估算或裁剪用户输入。
+ *
  * 输入计数只能在 provider 文案中取得；未知文案/非法数字不猜，沿用原始失败。
- * 返回 null 表示不能识别或没有有效预算；明确拒绝且不能降档时要求调用方拆小输入。
+ * 报告输入小于窗口且还有可降的输出预算时返回 `retry`；报告输入已占满窗口、或没有可降预算时返回
+ * `exhausted`（换输入是唯一出路）；`null` 表示不是能识别的容量拒绝。
+ * 报告计数是否由窗口派生，另由 {@link windowDerivedInputReport} 判定。
  */
 function contextWindowRetryTokens(
   error: unknown,
   currentMaxOutputTokens: number | undefined,
-): number | null {
+): ContextWindowDecision | null {
   if (!APICallError.isInstance(error) || error.statusCode !== 400) return null;
   const windowMatch = /maximum context length is (\d+) tokens/i.exec(error.message);
   const inputMatch =
@@ -868,16 +900,47 @@ function contextWindowRetryTokens(
     inputTokens < 0
   )
     return null;
-  const remaining = contextWindow - inputTokens;
-  if (remaining <= 0) contextWindowFailure(error);
   const reportedOutput = /requested (\d+) output tokens/i.exec(error.message);
-  const current =
-    currentMaxOutputTokens ?? (reportedOutput ? Number(reportedOutput[1]) : undefined);
-  if (typeof current !== "number" || !Number.isSafeInteger(current) || current <= 0) return null;
+  const parsedOutput = reportedOutput ? Number(reportedOutput[1]) : undefined;
+  // 报告输入已经占满窗口：连一个输出 token 都放不下，换输入是唯一出路。
+  if (inputTokens >= contextWindow) {
+    return { kind: "exhausted", window: contextWindow, reportedInput: inputTokens };
+  }
+  const reportedLowerBound =
+    parsedOutput !== undefined && Number.isSafeInteger(parsedOutput) && parsedOutput > 0
+      ? parsedOutput
+      : undefined;
+  const current = currentMaxOutputTokens ?? reportedLowerBound;
+  // 没有有效输出预算可降，说明输入本身已经占满窗口：换输入是唯一出路。
+  if (current === undefined) {
+    return { kind: "exhausted", window: contextWindow, reportedInput: inputTokens };
+  }
+  const remaining = contextWindow - inputTokens;
   const available = Math.max(1, remaining - CONTEXT_WINDOW_TOKEN_MARGIN);
-  const next = Math.min(available, lowerBound && inputMatch[1] ? Math.floor(current / 2) : current);
-  if (next > 0 && next < current) return next;
-  return contextWindowFailure(error);
+  // 报告计数是下界时额外最多取当前输出的一半，避免逐 token 逼近；精确计数直接用窗口剩余。
+  const next = Math.min(available, lowerBound ? Math.floor(current / 2) : current);
+  if (next > 0 && next < current) {
+    return {
+      kind: "retry",
+      window: contextWindow,
+      reportedInput: inputTokens,
+      requestedOutput: current,
+      maxOutputTokens: next,
+    };
+  }
+  return { kind: "exhausted", window: contextWindow, reportedInput: inputTokens };
+}
+
+/**
+ * 这次拒绝的「报告输入 + 报告输出」是否正好等于窗口加一。
+ *
+ * 相等说明这个输入计数是 provider 用窗口算出来塞进文案的，不是真实计量；真实输入恰好差 1 token
+ * 时也会命中一次，所以判据要求同一次调用里**连续两次**命中——被拒绝后输入没有变化，公式值只随
+ * 降档上升，两次都精确落在窗口上只可能是报告值由窗口派生，降档不可能改变结果。
+ */
+function windowDerivedInputReport(decision: ContextWindowDecision): boolean {
+  if (decision.kind !== "retry") return false;
+  return decision.reportedInput + decision.requestedOutput === decision.window + 1;
 }
 
 /**
@@ -894,18 +957,50 @@ async function runWithRequestRecovery<T>(
   let contextRecoveries = 0;
   let creditRecovered = false;
   let textProtocolFallback = false;
+  // 上一次容量拒绝是否命中窗口公式：真实计数不会连续两次精确落在窗口边界上。
+  let lastReportWasDerived = false;
   for (;;) {
     try {
       return await run(textProtocolFallback, maxOutputTokens);
     } catch (error) {
       if (input.abortSignal?.aborted || hasOutput()) throw error;
-      const contextRetry = contextWindowRetryTokens(error, maxOutputTokens);
-      if (contextRetry !== null && contextRecoveries < MAX_CONTEXT_WINDOW_RECOVERIES) {
-        maxOutputTokens = contextRetry;
+      const contextDecision = contextWindowRetryTokens(error, maxOutputTokens);
+      if (contextDecision?.kind === "exhausted") {
+        // 报告输入已占满窗口，或没有可降的输出预算：降档不改变输入，重放只会重复被拒。
+        contextWindowFailure(error, {
+          window: contextDecision.window,
+          reportedInput: contextDecision.reportedInput,
+          recoveries: contextRecoveries,
+          windowFull: contextDecision.window - contextDecision.reportedInput <= 0,
+        });
+      }
+      if (contextDecision !== null) {
+        const reportWasDerived = windowDerivedInputReport(contextDecision);
+        // 连续两次都等于「窗口 + 1」：这个数字由窗口算出，降档不改变输入，只会重复被拒。
+        if (lastReportWasDerived && reportWasDerived) {
+          contextWindowFailure(error, {
+            window: contextDecision.window,
+            reportedInput: contextDecision.reportedInput,
+            recoveries: contextRecoveries,
+            windowFull: false,
+          });
+        }
+        lastReportWasDerived = reportWasDerived;
+      }
+      if (contextDecision !== null && contextRecoveries < MAX_CONTEXT_WINDOW_RECOVERIES) {
+        maxOutputTokens = contextDecision.maxOutputTokens;
         contextRecoveries += 1;
         continue;
       }
-      if (contextRetry !== null) contextWindowFailure(error);
+      if (contextDecision !== null) {
+        // 恢复次数已用完：报告计数是唯一证据，带数字交给调用方决定是否换输入。
+        contextWindowFailure(error, {
+          window: contextDecision.window,
+          reportedInput: contextDecision.reportedInput,
+          recoveries: contextRecoveries,
+          windowFull: contextDecision.window - contextDecision.reportedInput <= 0,
+        });
+      }
       const affordRetry = creditAffordRetryTokens(error, maxOutputTokens);
       if (affordRetry !== null && !creditRecovered) {
         maxOutputTokens = affordRetry;

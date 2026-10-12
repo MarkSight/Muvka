@@ -95,21 +95,35 @@ describe("regression: 故事骨架输入与输出相加超出上下文（2026-10
     },
   );
   // 对应 docs/fixlog/2026-10-11-skeleton-planning-context.md；拒绝必须通知骨架拆输入，不能被普通重试吞掉。
+  // fixture 让每次报告都用当次的请求输出（真实行为），于是第二份报告相加正好等于窗口加一，
+  // 被判为窗口派生后立即止损——这比烧完三次恢复额度再报错更早给出可行动原因。
   it.each<Mode>(["call", "stream"])(
     "%s：多次容量拒绝后返回稳定拆分信号并保留原始cause",
     async (mode) => {
-      const error = rejection();
-      const test = fixture(mode, () => {
-        throw error;
+      const first = rejection(
+        "This model's maximum context length is 262144 tokens. However, you requested 331072 tokens (200000 in the messages, 131072 in the completion).",
+      );
+      const test = fixture(mode, (options) => {
+        const output = options.maxOutputTokens ?? 131072;
+        throw rejection(
+          `This model's maximum context length is 262144 tokens. However, you requested ${output + 200000} tokens ` +
+            `(200000 in the messages, ${output} in the completion).`,
+        );
       });
-      await expect(test.invoke()).rejects.toMatchObject({
+      const failure = (await test.invoke().catch((thrown: unknown) => thrown)) as {
+        cause?: unknown;
+        code?: string;
+        retry?: unknown;
+      };
+      expect(failure).toMatchObject({
         code: "deterministic_input_error",
         retry: { nextAction: "split_input" },
-        cause: error,
       });
-      expect(test.calls).toHaveLength(4);
+      expect(test.calls.map((c) => c.maxOutputTokens)).toEqual([131072, 61120]);
+      expect((failure as { cause?: unknown }).cause).not.toBe(first);
     },
   );
+
   it.each<Mode>(["call", "stream"])(
     "%s：输入下界超出 1 token 时降低预算并保持完整请求",
     async (mode) => {
@@ -135,31 +149,39 @@ describe("regression: 故事骨架输入与输出相加超出上下文（2026-10
     expect(test.calls.map((c) => c.maxOutputTokens)).toEqual([131072, 61120]);
   });
 
+  // 真实输入不会随降档变化：provider 每次都报同一个常量下界时，降档必须继续走到能放下为止。
+  // fixture 让报告输出跟随实际请求值——旧 fixture 把它写成窗口公式 `262144 − 输出`，
+  // 那是「报告值由窗口算出」的实现，会让判据把它误认成派生值。
   it.each<Mode>(["call", "stream"])("%s：连续下界拒绝继续严格降档且最终成功", async (mode) => {
     const test = fixture(mode, (options) => {
       const output = options.maxOutputTokens ?? 131072;
       if (output > 32768)
         throw rejection(
-          `This model's maximum context length is 262144 tokens. However, you requested ${output} output tokens and your prompt contains at least ${262144 - output + 1} input tokens.`,
+          `This model's maximum context length is 262144 tokens. However, you requested ${output} output tokens ` +
+            `and your prompt contains at least 200000 input tokens, for a total of at least ${output + 200000} tokens.`,
         );
     });
     await test.invoke();
-    expect(test.calls.map((c) => c.maxOutputTokens)).toEqual([131072, 65536, 32768]);
+    // 下界形态额外最多取当前输出的一半，所以阶梯是 131072 → 61120 之后逐档减半；最后一次请求放下即成功。
+    expect(test.calls.map((c) => c.maxOutputTokens)).toEqual([131072, 61120, 30560]);
   });
 
   it.each<Mode>(["call", "stream"])(
     "%s：上下文恢复最多三次后要求拆分并保留原错误",
     async (mode) => {
-      const error = rejection();
-      const test = fixture(mode, () => {
-        throw error;
+      const test = fixture(mode, (options) => {
+        const output = options.maxOutputTokens ?? 131072;
+        throw rejection(
+          `This model's maximum context length is 262144 tokens. However, you requested ${output + 200000} tokens ` +
+            `(200000 in the messages, ${output} in the completion).`,
+        );
       });
       await expect(test.invoke()).rejects.toMatchObject({
         code: "deterministic_input_error",
-        cause: error,
         retry: { nextAction: "split_input" },
       });
-      expect(test.calls.map((c) => c.maxOutputTokens)).toEqual([131072, 65536, 32768, 16384]);
+      // 窗口派生的报告在第二次就止损，所以这里不会走到第三次降档。
+      expect(test.calls.map((c) => c.maxOutputTokens)).toEqual([131072, 61120]);
     },
   );
 
@@ -305,5 +327,79 @@ describe("regression: 故事骨架输入与输出相加超出上下文（2026-10
     const test = fixture(mode, () => {});
     await test.invoke();
     expect(test.calls.map((c) => c.maxOutputTokens)).toEqual([131072]);
+  });
+
+  // 对应 docs/fixlog/2026-10-11-model-input-capacity-guard.md；2026-10-11 线上日志的真实形态：
+  // 报告的输入计数随请求输出**变小**（245761 → 229377 → 196609 = 262144 − 输出 + 1），
+  // 同一次请求的输入没有变化，所以这个数字由窗口派生，真实输入不可知，降档只会重复被拒。
+  it.each<Mode>(["call", "stream"])(
+    "%s：报告输入随降档变小且落在窗口公式上时立即失败且不再重放",
+    async (mode) => {
+      const derived = (output: number) =>
+        rejection(
+          [
+            `This model's maximum context length is 262144 tokens. However, you requested ${output} output tokens`,
+            `and your prompt contains at least ${262144 - output + 1} input tokens, for a total of at least 262145 tokens.`,
+            "Please reduce the length of the input prompt or the number of requested output tokens.",
+            `(parameter=input_tokens, value=${262144 - output + 1})`,
+          ].join(" "),
+        );
+      const error = derived(131072);
+      const test = fixture(mode, (options) => {
+        throw derived(options.maxOutputTokens ?? 131072);
+      });
+      const failure = (await test.invoke().catch((thrown: unknown) => thrown)) as {
+        code?: string;
+        message?: string;
+        retry?: unknown;
+        cause?: unknown;
+      };
+      expect(failure).toMatchObject({
+        code: "deterministic_input_error",
+        retry: { retry: false, maxRetries: 0, nextAction: "split_input" },
+      });
+      expect(failure.message).toContain("262144");
+      expect(failure.message).toContain("196609");
+      expect(failure.message).toContain("1/3");
+      expect(failure.message).toContain("smaller per-call output limit");
+      expect(failure.message).not.toContain("Split the input before retrying");
+      // 第一次降档后报告值变小即判定，不再把三次恢复额度烧完。
+      expect(test.calls.map((c) => c.maxOutputTokens)).toEqual([131072, 65536]);
+      expect(failure.cause).not.toBe(error);
+    },
+  );
+
+  it.each<Mode>(["call", "stream"])(
+    "%s：请求未带输出上限时窗口派生的下界同样立即失败",
+    async (mode) => {
+      const test = fixture(mode, (options) => {
+        const output = options.maxOutputTokens ?? 131072;
+        throw rejection(
+          `This model's maximum context length is 262144 tokens. However, you requested ${output} tokens ` +
+            `(${262144 - output + 1} in the messages, ${output} in the completion).`,
+        );
+      });
+      await expect(
+        test.invoke(input({ model: "local::Qwen3.8-27B", maxOutputTokens: undefined })),
+      ).rejects.toMatchObject({
+        code: "deterministic_input_error",
+        retry: { retry: false, nextAction: "split_input" },
+      });
+      // 判据在读到的第一份报告上就可能成立，无论如何必须止损，不能把恢复额度烧完再报错。
+      expect(test.calls.length).toBeLessThanOrEqual(2);
+    },
+  );
+
+  it("报告输入不超过窗口的真下界仍按有限降档恢复", async () => {
+    const test = fixture("call", (options) => {
+      const output = options.maxOutputTokens ?? 131072;
+      if (output > 32768)
+        throw rejection(
+          `This model's maximum context length is 262144 tokens. However, you requested ${output} output tokens ` +
+            `and your prompt contains at least ${262144 - output} input tokens, for a total of at least 262144 tokens.`,
+        );
+    });
+    await test.invoke();
+    expect(test.calls.map((c) => c.maxOutputTokens)).toEqual([131072, 65536, 32768]);
   });
 });

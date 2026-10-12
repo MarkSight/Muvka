@@ -14,7 +14,7 @@
  */
 import { type MarkArtLandDb, chapterEvents, chapters } from "@markartland/db";
 import { newId } from "@markartland/shared";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 
 /** 事务对象类型，从 `MarkArtLandDb.transaction` 的回调参数反推。 */
 type DbTransaction = Parameters<Parameters<MarkArtLandDb["transaction"]>[0]>[0];
@@ -73,8 +73,92 @@ export function selectChapterEventsInStoryOrder(
 }
 
 /**
- * 整章替换：删掉该章现有事件，再按入参下标重写 `order`（0 起连续）。
+ * Agent 读事件表用的窄投影：只取当轮决策需要的字段，顺序与
+ * {@link selectChapterEventsInStoryOrder} 一致（章序号 → 章内 order → 事件 id）。
  *
+ * 刻意不返回 `chapters.content`：事件行的读写路径都不需要整章原文，而按事件重复整章正文会让
+ * 单次工具结果随长篇写作无界增长（见 docs/fixlog/2026-10-11-model-input-capacity-guard.md）。
+ * 需要原文的调用方按 `chapters` 分页取正文。
+ * 分页在 SQL 里完成（`limit`/`offset`）：整表读出来再切会先把大结果物化进内存。
+ */
+export interface AgentChapterEvent {
+  id: string;
+  chapterId: string;
+  chapterIndex: number;
+  /** 章内序号，从 0 起。 */
+  eventIndex: number;
+  chapterTitle: string;
+  characters: string[];
+  coreEvent: string;
+  mainPlotRelevance: number;
+  informationDensity: number;
+  estimatedDurationSec: number;
+  emotionalIntensity: number;
+  adaptationValue: number;
+  notes: string;
+  sourceStart: number | null;
+  sourceEnd: number | null;
+  sourceQuote: string;
+  confirmState: string;
+}
+
+/**
+ * 项目事件表的窄投影分页读；`limit`/`offset` 缺省时读全表，由调用方决定页边界。
+ *
+ * 排序与 {@link selectChapterEventsInStoryOrder} 同一口径，第三个键（事件 id）保证并列 `order`
+ * 每次读出顺序一致——分页必须建立在稳定顺序上，否则 `nextOffset` 会漏行或重复行。
+ */
+export function selectChapterEventsForAgent(
+  db: MarkArtLandDb,
+  projectId: string,
+  page: { limit?: number; offset?: number } = {},
+): AgentChapterEvent[] {
+  const query = db
+    .select({
+      id: chapterEvents.id,
+      chapterId: chapterEvents.chapterId,
+      chapterIndex: chapters.index,
+      eventIndex: chapterEvents.order,
+      chapterTitle: chapterEvents.chapterTitle,
+      characters: chapterEvents.characters,
+      coreEvent: chapterEvents.coreEvent,
+      mainPlotRelevance: chapterEvents.mainPlotRelevance,
+      informationDensity: chapterEvents.informationDensity,
+      estimatedDurationSec: chapterEvents.estimatedDurationSec,
+      emotionalIntensity: chapterEvents.emotionalIntensity,
+      adaptationValue: chapterEvents.adaptationValue,
+      notes: chapterEvents.notes,
+      sourceStart: chapterEvents.sourceStart,
+      sourceEnd: chapterEvents.sourceEnd,
+      sourceQuote: chapterEvents.sourceQuote,
+      confirmState: chapterEvents.confirmState,
+    })
+    .from(chapterEvents)
+    .innerJoin(chapters, eq(chapters.id, chapterEvents.chapterId))
+    .where(eq(chapterEvents.projectId, projectId))
+    .orderBy(asc(chapters.index), asc(chapterEvents.order), asc(chapterEvents.id));
+  const limited = page.limit === undefined ? query : query.limit(page.limit);
+  return (page.offset === undefined ? limited : limited.offset(page.offset)).all();
+}
+
+/**
+ * 项目事件总数：分页读要给出未截断的真实行数，而 SQL 侧的 `limit` 拿不到这个数。
+ *
+ * 与 {@link selectChapterEventsForAgent} 同一过滤口径（只按 `projectId`），否则 `total` 与页内容
+ * 会互相矛盾。
+ */
+export function countProjectChapterEvents(db: MarkArtLandDb, projectId: string): number {
+  return (
+    db
+      .select({ count: sql<number>`count(*)` })
+      .from(chapterEvents)
+      .where(eq(chapterEvents.projectId, projectId))
+      .get()?.count ?? 0
+  );
+}
+
+/**
+ * 整章替换：删掉该章现有事件，再按入参下标重写 `order`（0 起连续）。
  * 一个事务内完成，并校验 (projectId, chapterId) 归属；章不属于项目时抛 `chapter_not_found`
  * 且不删任何行。返回新事件 id，顺序与入参一致。
  */
