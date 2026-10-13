@@ -19,6 +19,7 @@ describe("diagnosticCodeText 统一诊断码白话", () => {
   it("覆盖约定的诊断码", () => {
     for (const code of [
       "reference_capacity_insufficient",
+      "reference_mode_not_declared",
       "too_many_references",
       "reference_count_mismatch",
       "visual_spec_unavailable",
@@ -102,6 +103,10 @@ describe("diagnosticCodeText 统一诊断码白话", () => {
     expect(taskSubmissionErrorMessage(new Error("reference_count_mismatch"), t)).toBe(
       diagnosticCodeText("reference_count_mismatch", t),
     );
+    // 路由 409 失败体（图片参考容量准入 D-002/D-006）：按码给出「换模型」的可行动白话。
+    expect(
+      failureMessage({ code: "reference_mode_not_declared", referenceCount: 1, max: 0 }, t),
+    ).toBe(diagnosticCodeText("reference_mode_not_declared", t));
   });
 
   it("en 下不出现中文 message，也不露出原码", () => {
@@ -194,6 +199,28 @@ describe("容量不足两种原因分开文案", () => {
     expect(
       diagnosticReasonText("reference_capacity_insufficient:too many refs for profile", t),
     ).toBe(diagnosticCodeText("reference_capacity_insufficient", t));
+  });
+
+  // 2026-10-12 图片参考容量准入（docs/designs/2026-10-12-图片参考容量准入.md D-005 / D-006）：
+  // 图片 worker 的载体规划失败原因现在带 `[referenceRejection=… frameRejection=…]`。
+  // 同一个码的第三种成因（模型没有参考位）必须说成「换模型」，不能被「缺关键帧」那句吃掉。
+  const NO_REFERENCE_MODE =
+    "reference_capacity_insufficient:the required reference closure cannot be carried by this profile and no qualified keyframe carrier exists [referenceRejection=reference_mode_not_declared frameRejection=no_gate_passed_keyframe]";
+
+  it.each(LOCALES)("%s 下模型没有参考位映射到独立的换模型文案", (locale) => {
+    const t = DICTIONARIES[locale];
+    const shown = diagnosticReasonText(NO_REFERENCE_MODE, t, { locale });
+    expect(shown).toBe(diagnosticCodeText("reference_mode_not_declared", t));
+    expect(shown).not.toBe(diagnosticReasonText(MISSING, t, { locale }));
+    expect(shown).not.toContain("reference_mode_not_declared");
+  });
+
+  it("拒绝原因缺失时仍是原样的缺关键帧文案（老数据不回退）", () => {
+    const t = DICTIONARIES.en;
+    expect(diagnosticReasonText(MISSING, t)).toBe(
+      diagnosticReasonText(MISSING, t, { locale: "en" }),
+    );
+    expect(diagnosticReasonText(MISSING, t).toLowerCase()).toContain("keyframe");
   });
 });
 

@@ -21,6 +21,7 @@ import {
 } from "@/lib/server/storyboardImageModelRouting";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
+import { imageModelReferenceLimit } from "@/lib/server/workers";
 import { storyboards } from "@markartland/db";
 import { newId } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
@@ -51,7 +52,9 @@ const Body = z.object({
  * 输出：标准任务提交结构（`taskIds` / `createdTaskIds` / `reusedTaskIds` / `deduped`）。
  * 错误：404 `not_found`；400 `invalid_input`；409 `model_not_configured`（带 `kind: "image"`）、
  * `too_many_references`（studio 家族引用数超过 2）、`reference_count_mismatch`（显式 studio 模型的
- * 参考位容量与镜头引用数不符）按镜头分流：可生成的镜头照常建任务，不可生成的进响应的 `failures`
+ * 参考位容量与镜头引用数不符）、`reference_mode_not_declared`（目标模型定义里没有参考位——个人连接
+ * 的图片模型恒为文生图——而该镜头必需参考图；带 `referenceCount`、`max: 0`）按镜头分流：可生成的
+ * 镜头照常建任务，不可生成的进响应的 `failures`
  * （`code` + `referenceCount` / `max`，不带中文文案），所有镜头都不可生成时才整批 409；另有
  * 连续性准入的错误码（`continuity_confirmation_required` / `continuity_blocked` /
  * `continuity_unavailable`），准入失败体里 `failures` 逐行给出原因与待补确认。
@@ -136,6 +139,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
       requestedModel: parsed.data.model,
       defaultModel,
       refCount: countStoryboardImageReferences(db, projectId, row.id),
+      declaredReferences: (modelRef) => imageModelReferenceLimit(db, projectId, modelRef),
     });
     if (route.ok) routed.set(row.id, route.model);
     else {

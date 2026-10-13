@@ -61,6 +61,14 @@ describe("promo video provider declarations", () => {
     expect(provider("hailuo-minimax").transport).toBe("minimax_video");
   });
 
+  it("names the two MiniMax connections by modality so the text and video ones never read alike", () => {
+    // 2026-10-12 用户反馈：两条连接的显示名都带 MiniMax，扫一眼分不清哪条连文本、
+    // 哪条连视频（点「拉取模型」只出 M3 的那个是文本连接）。命名成对区分后，
+    // 任何一条退回只写品牌名即红。
+    expect(provider("minimax").name).toBe("MiniMax Text");
+    expect(provider("hailuo-minimax").name).toBe("MiniMax Video");
+  });
+
   it("keeps the two legacy v1 Hailuo declarations byte-identical", () => {
     const models = provider("hailuo-minimax").models;
     expect(JSON.stringify(models.slice(0, 2))).toBe(

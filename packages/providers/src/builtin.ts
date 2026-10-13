@@ -179,7 +179,9 @@ export const BUILTIN_PROVIDERS = [
     version: "1.0",
     defaultConcurrency: 4,
     defaultRateLimitPerMin: 0,
-    name: "MiniMax",
+    // 显示名带模态（2026-10-12 用户裁决）：下面的 Hailuo 视频适配器也叫 MiniMax，
+    // 两条连接在主标题上必须一眼分得清谁连文本、谁连视频。id 仍是 `minimax`。
+    name: "MiniMax Text",
     description: "MiniMax M-series language models through the official API",
     transport: "minimax",
     inputs: [apiKeyInput, officialBaseUrlInput("https://api.minimax.io/anthropic/v1")],
@@ -948,11 +950,13 @@ export const BUILTIN_PROVIDERS = [
   },
   {
     // Hailuo（MiniMax）——Bearer 鉴权；提交 → 查询 → files/retrieve 取结果 URL。
+    // 显示名带模态（2026-10-12 用户裁决）：与上面的官方文本连接 `MiniMax Text` 成对，
+    // 这条只承载视频模型（H3 / Hailuo）。id 仍是 `hailuo-minimax`。
     id: "hailuo-minimax",
     version: "1.0",
     defaultConcurrency: 2,
     defaultRateLimitPerMin: 0,
-    name: "Hailuo (MiniMax)",
+    name: "MiniMax Video",
     description: "MiniMax Hailuo video generation (text/image-to-video, first-last frame).",
     transport: "minimax_video",
     inputs: [apiKeyInput, officialBaseUrlInput("https://api.minimaxi.com")],

@@ -62,16 +62,25 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   model_not_configured: { key: "errModelNotConfigured" },
   reference_unavailable: { key: "visualContinuityCode_reference_unavailable" },
   ambiguous_identity: { key: "visualContinuityCode_ambiguous_identity" },
-  // 成因有两种：缺已批准的关键帧载体，或引用数超出模型容量；服务端细节里含 carrier 说明才是前者。
+  // 成因有三种：缺已批准的关键帧载体、引用数超出模型容量、模型定义里根本没有参考位。
+  // 服务端细节里带载体判定详情（`[referenceRejection=… frameRejection=…]`）时先认最具体的那条，
+  // 否则「模型没有参考位」会被「缺关键帧」那句正则吃掉（2026-10-12 图片参考容量准入 D-005）。
   reference_capacity_insufficient: {
     key: "visualContinuityCode_reference_capacity_insufficient",
     detailVariants: [
+      {
+        pattern: /referenceRejection=reference_mode_not_declared/,
+        key: "diagnosticCode_reference_mode_not_declared",
+      },
       {
         pattern: /no qualified keyframe carrier/i,
         key: "diagnosticCode_reference_capacity_missing_keyframe",
       },
     ],
   },
+  // 入口在建任务前就拒绝的同一件事（`assets/generate` / `storyboards/generate` 的 409 失败体）：
+  // 模型只声明文生图、没有任何参考位，出路是换模型而不是精简引用。
+  reference_mode_not_declared: { key: "diagnosticCode_reference_mode_not_declared" },
   continuity_state_conflict: { key: "visualContinuityCode_continuity_state_conflict" },
   visual_gate_confirmation_required: {
     key: "visualContinuityCode_visual_gate_confirmation_required",

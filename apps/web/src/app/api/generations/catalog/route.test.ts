@@ -64,9 +64,10 @@ db.insert(providerConfigs)
       enabled: true,
       inputValues: { baseUrl: "http://127.0.0.1:8188" },
     },
-    // 20261003 反馈: the reporter's exact setup — an enabled Hailuo (MiniMax)
+    // 20261003 反馈: the reporter's exact setup — an enabled MiniMax Video
     // connection must light up its two cloud families instead of an empty
-    // video dropdown.
+    // video dropdown. (2026-10-12: the provider is displayed as `MiniMax Video`
+    // so it no longer reads alike the text connection `MiniMax Text`.)
     {
       id: "pcf_personal_hailuo",
       providerId: "hailuo-minimax",
@@ -167,7 +168,7 @@ describe("GET /api/generations/catalog", () => {
           (entry) =>
             entry.familyId === "minimax-h3-cloud" || entry.familyId === "minimax-h3-max-cloud",
         )
-        .every((entry) => entry.familyProviderName === "Hailuo (MiniMax)"),
+        .every((entry) => entry.familyProviderName === "MiniMax Video"),
     ).toBe(true);
     // The two Hailuo cloud families ride the pre-declared catalog labels; the
     // local ComfyUI MiniMax H3 family keeps its own row.

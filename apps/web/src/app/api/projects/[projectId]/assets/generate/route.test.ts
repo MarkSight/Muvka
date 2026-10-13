@@ -4,15 +4,24 @@ import {
   createDb,
   mediaAssetVersions,
   mediaCandidates,
+  personalProviderDefinitions,
   projects,
+  providerConfigs,
   runMigrations,
   users,
 } from "@markartland/db";
 import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
+import {
+  type PersonalProviderDefinitionInput,
+  PersonalProviderDefinitionInputSchema,
+  buildPersonalProviderDefinition,
+} from "@markartland/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const STUDIO_T2I = `comfyui::comfyui-studio-image-t2i:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageT2i}`;
 const STUDIO_REF1 = `comfyui::comfyui-studio-image-ref1:${COMFYUI_LOCAL_WORKFLOW_IDS.studioImageRef1}`;
+// 个人连接的图片模型：设置表单不暴露参考能力字段，schema 因此只声明 `text`（真实失败现场同形）。
+const TEXT_ONLY_MODEL = "personal_fire::doubao-seedream-5.0-pro";
 
 const state = vi.hoisted(() => ({
   db: null as unknown,
@@ -160,6 +169,41 @@ function request(body: unknown) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+}
+
+/** 造一个已启用的个人图像连接：图片模型只声明 `text`，没有参考位。 */
+function connectTextOnlyImageModel(db: ReturnType<typeof setupDb>) {
+  const input: PersonalProviderDefinitionInput = PersonalProviderDefinitionInputSchema.parse({
+    name: "火山agent",
+    capabilities: ["image"],
+    transport: "openai_image",
+    models: [{ kind: "image", modelName: "doubao-seedream-5.0-pro" }],
+  });
+  db.insert(personalProviderDefinitions)
+    .values({
+      id: "personal_fire",
+      userId: "user",
+      definition: buildPersonalProviderDefinition(input, "personal_fire") as unknown as Record<
+        string,
+        unknown
+      >,
+      capabilities: input.capabilities,
+      revision: 1,
+      requestId: "req-personal-fire",
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+  db.insert(providerConfigs)
+    .values({
+      id: "pcf_personal_fire",
+      providerId: "personal_fire",
+      userId: "user",
+      enabled: true,
+      inputValues: { apiKey: "k", baseUrl: "https://ark.example.test/api/v3" },
+      enabledModels: [],
+    })
+    .run();
 }
 
 const context = { params: Promise.resolve({ projectId: "project" }) };
@@ -327,6 +371,52 @@ describe("asset generation continuity admission route", () => {
     state.authorized = true;
     const missing = await POST(request({ assetIds: ["initial", "foreign-id"] }), context);
     expect(missing.status).toBe(404);
+    expect(state.created).toHaveLength(0);
+  });
+
+  // 2026-10-12 图片参考容量准入（docs/designs/2026-10-12-图片参考容量准入.md D-002 / D-004）：
+  // 模型声明没有参考位而目标有参考需求时，必须在建任务前拒绝——真实现场是个人连接
+  // 「火山agent」的文字模型配已有选中图的资产，任务建了才失败，重试无用。
+  it("默认模型没有参考位时在建任务前拒绝，不留下注定失败的任务", async () => {
+    connectTextOnlyImageModel(state.db as ReturnType<typeof setupDb>);
+    state.defaultModel = TEXT_ONLY_MODEL;
+
+    const response = await POST(request({ assetIds: ["canonical"], confirmed: true }), context);
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      error: "reference_mode_not_declared",
+      code: "reference_mode_not_declared",
+      targetId: "canonical",
+      referenceCount: 1,
+      max: 0,
+    });
+    expect(state.created).toHaveLength(0);
+    expect(state.transitions).toHaveLength(0);
+  });
+
+  it("同一模型对没有选中图的资产照常出图（无参考需求）", async () => {
+    connectTextOnlyImageModel(state.db as ReturnType<typeof setupDb>);
+    state.defaultModel = TEXT_ONLY_MODEL;
+
+    const response = await POST(request({ assetIds: ["initial"] }), context);
+    expect(response.status).toBe(200);
+    expect(state.created).toHaveLength(1);
+    expect(state.created[0]).toMatchObject({
+      model: TEXT_ONLY_MODEL,
+      payload: { assetGenerationPlan: { mode: "initial" } },
+    });
+  });
+
+  it("显式选中没有参考位的模型时同样在建任务前拒绝", async () => {
+    connectTextOnlyImageModel(state.db as ReturnType<typeof setupDb>);
+    state.defaultModel = STUDIO_T2I;
+
+    const response = await POST(
+      request({ assetIds: ["canonical"], confirmed: true, model: TEXT_ONLY_MODEL }),
+      context,
+    );
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({ code: "reference_mode_not_declared" });
     expect(state.created).toHaveLength(0);
   });
 

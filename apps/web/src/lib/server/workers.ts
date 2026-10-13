@@ -111,6 +111,7 @@ import {
 } from "@markartland/providers";
 import type {
   CompiledVideoJobInput,
+  ContinuityCarrierPlanFailure,
   VendorPollResult,
   VendorVideoTransport,
   VideoJobParams,
@@ -3271,6 +3272,46 @@ export function resolveJobProviderForOwner(
 }
 
 /**
+ * 图片模型定义声明的参考位上限：唯一派生点是 `inputContractFromModel` 的 `identity_ref` 槽位
+ * （D-017）——`multi_reference` 8 张、`single_image` 1 张，只声明 `text` 的模型没有该槽位（0 张）。
+ *
+ * 入口路由（`storyboardImageModelRouting.ts` 的声明容量判据）与 worker 的能力画像共用它，
+ * 避免「入口按一套数判、派发按另一套发」。
+ */
+export function declaredImageReferenceLimit(model: ModelDef): number {
+  const slot = inputContractFromModel(model).slots.find((entry) => entry.role === "identity_ref");
+  return slot?.max ?? 0;
+}
+
+/**
+ * 某个图像模型 ref 在本次派发里会落到哪个模型定义，以及它声明的参考位上限（未核实返回 null）。
+ *
+ * 走的是派发同一条解析链（`resolveJobProvider`：owner 显式默认、连接启用、`providerId::` 前缀与
+ * ComfyUI 工作流后缀都在内），但只读不写、不发请求。返回 null 的三种情况都表示「入口不在这里判」：
+ *   - ref 解析不出同名模型（连接未启用 / 已删除、stale pin 落到别的模型）——这些是连接 / 配置类
+ *     失败面的事，另有诊断码，入口不改判、也不替用户换模型；
+ *   - 解析到的模型定义里找不到该模型；
+ *   - 契约派生抛错（非法组合；派发时会在同一处契约校验失败）。
+ */
+export function imageModelReferenceLimit(
+  db: MarkArtLandDb,
+  projectId: string,
+  modelRef: string,
+): number | null {
+  const selected = parseModelSelection(modelRef);
+  if (!selected.modelName) return null;
+  try {
+    const resolved = resolveJobProvider(db, projectId, "image", modelRef);
+    if (resolved.modelName !== selected.modelName) return null;
+    const model = resolvedModel(resolved);
+    if (!model || model.kind !== "image") return null;
+    return declaredImageReferenceLimit(model);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * 提交一次异步作业并轮询到结束，返回远端结果 URL。只支持 `generic_async_job` transport；
  * ComfyUI 在这里是显式失败（走 `dispatchJob` 里的 `runComfyJob` 分支），
  * 其他 transport 报「不能跑生成作业」。
@@ -3961,9 +4002,11 @@ function materializeIntentForProvider(intent: GenerationIntent): GenerationInten
 type ImageTargetKind = GenerationTargetKind;
 
 /**
- * 为一次图片 dispatch 拼能力画像：引用上限按模型模式推导（`multi_reference` 8 张、
- * `single_image` 1 张、纯文本 0 张），时长上下限都写 1 ms（图片没有时长概念），
+ * 为一次图片 dispatch 拼能力画像：引用上限取 {@link declaredImageReferenceLimit}（`multi_reference`
+ * 8 张、`single_image` 1 张、纯文本 0 张），时长上下限都写 1 ms（图片没有时长概念），
  * 分辨率与画幅优先用请求值，否则取模型默认。仅用于本次编译，不落库。
+ *
+ * 与入口路由共用同一份声明容量：入口在建任务前按它拒绝放不下的目标，这里按它决定发不发参考图。
  */
 function imageCapabilityProfile(
   resolved: ResolvedJobProvider,
@@ -3975,11 +4018,7 @@ function imageCapabilityProfile(
       candidate.kind === "image" && candidate.modelName === resolved.modelName,
   );
   if (!model) throw new Error(`Image model ${resolved.modelName} not found on ${resolved.def.id}`);
-  const maxImages = model.modes.includes("multi_reference")
-    ? 8
-    : model.modes.includes("single_image")
-      ? 1
-      : 0;
+  const maxImages = declaredImageReferenceLimit(model);
   return {
     profileId: `image:${resolved.def.id}:${resolved.modelName}`,
     profileVersion: 1,
@@ -4514,6 +4553,26 @@ function recordContinuitySelectionAudit(input: {
 }
 
 /**
+ * 图片载体规划失败写进任务 `failure_reason` 的文本：`码:英文说明`，再附上判定详情里可机读的拒绝原因
+ * （`[referenceRejection=… frameRejection=…]`）。
+ *
+ * 为什么要带详情：`reference_capacity_insufficient` 有三个成因——模型没有参考位、参考图超容量、
+ * 缺已批准的关键帧；客户端 `diagnosticCodeText` 的 `detailVariants` 就靠这段文字分叉。只抛码会让
+ * 三者退化成同一句「所选模型放不下这么多参考图。」，把「换模型」说成「精简参考图」
+ * （2026-10-12 图片参考容量准入 D-005）。形状与视频路径的 `码:说明` 一致；判定详情由 planner 给，
+ * 这里只做确定性拼装，不改 planner 的返回值。
+ */
+function carrierPlanFailureReason(failure: ContinuityCarrierPlanFailure): string {
+  const reasons: string[] = [];
+  for (const key of ["referenceRejection", "frameRejection"] as const) {
+    const value = failure.details[key];
+    if (typeof value === "string" && value) reasons.push(`${key}=${value}`);
+  }
+  const detail = reasons.length > 0 ? ` [${reasons.join(" ")}]` : "";
+  return `${failure.code}:${failure.message}${detail}`;
+}
+
+/**
  * 一个 worker 驱动四类图片目标——作业相同，只是状态行不同。
  *
  * 输入：`relatedObject` 指目标对象；payload 的 `instruction` 把这次生成变成图生图改写，
@@ -4594,7 +4653,7 @@ export async function runImageGeneration(
         manifest: request.continuity.manifest,
         profile,
       });
-      if (!carrier.ok) throw new Error(carrier.code);
+      if (!carrier.ok) throw new Error(carrierPlanFailureReason(carrier));
       const compiled = compileProductionRequest({
         planRef: { planId: request.continuity.manifest.manifestId, revision: 0 },
         groupId: request.continuity.slice.groupIds[0] ?? `image:${targetKind}:${id}`,

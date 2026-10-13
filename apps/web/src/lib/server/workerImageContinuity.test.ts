@@ -125,7 +125,11 @@ function makeDb() {
   return db;
 }
 
-function task(targetId: string, payload: Record<string, unknown> = {}): TaskRow {
+function task(
+  targetId: string,
+  payload: Record<string, unknown> = {},
+  model = encodeModelRef("generic-image", "default"),
+): TaskRow {
   return {
     id: `task_${targetId}`,
     projectId: "prj_1",
@@ -133,7 +137,7 @@ function task(targetId: string, payload: Record<string, unknown> = {}): TaskRow 
     state: "running",
     payload,
     relatedObject: { kind: "storyboard", id: targetId },
-    model: encodeModelRef("generic-image", "default"),
+    model,
     description: "image",
     createdAt: 1,
   } as unknown as TaskRow;
@@ -271,6 +275,67 @@ describe("image worker continuity manifest", () => {
     expect(candidates).toHaveLength(1);
     expect(candidates[0]).toMatchObject({ selected: false, inputFingerprint: expect.any(String) });
     expect(submitBody()?.images).toEqual([current]);
+  });
+
+  // 2026-10-12 图片参考容量准入（docs/designs/2026-10-12-图片参考容量准入.md D-005）：
+  // 载体规划失败只抛码时，界面分不清「模型没有参考位」和「参考图超容量」。失败原因必须带
+  // 英文说明与判定详情里可机读的拒绝原因，诊断码才能分叉到「换模型」那条白话。
+  it("fails with the carrier rejection reasons when the model declares no reference mode", async () => {
+    const db = makeDb();
+    db.insert(providerConfigs)
+      .values({
+        id: "pcf_comfy",
+        providerId: "comfyui",
+        userId: "usr_1",
+        enabled: true,
+        inputValues: { baseUrl: "http://comfy.test" },
+        enabledModels: [],
+      })
+      .run();
+    const current = "https://assets.test/current.png";
+    const structured = {
+      visualSpec: {
+        version: 1,
+        kind: "character",
+        canonicalName: "Hero",
+        aliases: [],
+        sourceRefs: [],
+        face: "oval face",
+        immutableTraits: ["silver ear cuff"],
+      },
+    };
+    db.insert(assets)
+      .values({
+        id: "hero",
+        projectId: "prj_1",
+        type: "character",
+        name: "Hero",
+        prompt: "character turnaround",
+        structured,
+        generatedImagePath: current,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    addMedia(db, "hero", current);
+    const plan = planAssetGeneration({
+      asset: { id: "hero", type: "character", structured },
+      canonicalImage: { candidateId: null, contentHash: "sha256_hero" },
+    });
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+
+    // studio 文生图档位只声明 `text`：和真实失败现场（个人连接只声明 text）同一条失败路径。
+    await expect(
+      runImageGeneration(
+        db,
+        task("hero", { assetGenerationPlan: plan.value }, "comfyui::comfyui-studio-image-t2i"),
+        "asset",
+      ),
+    ).rejects.toThrow(
+      /reference_capacity_insufficient:.*\[referenceRejection=reference_mode_not_declared frameRejection=no_gate_passed_keyframe\]/,
+    );
+    expect(submitBody()).toBeUndefined();
   });
 
   it("fails required missing hash before provider submission", async () => {

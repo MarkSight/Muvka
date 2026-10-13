@@ -304,6 +304,65 @@ describe("card state is rendered as separate textual labels (D-001)", () => {
   });
 });
 
+/**
+ * 2026-10-12 反馈：MiniMax 的两条连接（文本 / 视频）在主标题上分不清。
+ * 行头的类别徽标是「这条连接服务哪个模态」的显式标记。
+ */
+describe("connection kind badge on the row header (2026-10-12)", () => {
+  it("marks a single-kind connection with its own category name", () => {
+    render(<ClassifiedConnections />);
+    const textCard = screen.getByText("我的文本服务").closest(".connection-card");
+    if (!textCard) throw new Error("text_card_missing");
+    expect(within(textCard as HTMLElement).getByText("t:connectionKind_text")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("tab", { name: /t:connectionKind_video/ }));
+    const videoCard = screen.getByText("我的视频服务").closest(".connection-card");
+    if (!videoCard) throw new Error("video_card_missing");
+    expect(within(videoCard as HTMLElement).getByText("t:connectionKind_video")).toBeVisible();
+    // 视频页签里只有视频连接，所以徽标只出现一次（页签同名不算，只数连接卡片内的）；
+    // 文本徽标不得漏进来。
+    const badges = (label: string) =>
+      screen.getAllByText(label).filter((node) => node.closest(".connection-card"));
+    expect(badges("t:connectionKind_video")).toHaveLength(1);
+    expect(badges("t:connectionKind_text")).toHaveLength(0);
+  });
+
+  it("never guesses a single label for a connection that serves several kinds", () => {
+    const multi = definition({
+      id: "personal_multi",
+      name: "多模态连接",
+      capabilities: ["text", "video"],
+      offeredKindList: ["text", "video"],
+      modelsByKind: { text: ["m1"], video: ["v1"] },
+      requestId: "req-m",
+    });
+    const data = response({
+      providers: [
+        { id: "personal_multi", name: "多模态连接", description: "" },
+        { id: "personal_a", name: "我的文本服务", description: "" },
+      ],
+      definitions: [multi, TEXT_DEF],
+      configs: [],
+    });
+    mocks.api.mockResolvedValue(data);
+    mocks.queryState.data = data;
+    render(<ClassifiedConnections />);
+    const card = screen.getByText("多模态连接").closest(".connection-card");
+    if (!card) throw new Error("multi_card_missing");
+    // 一个词表达不了它服务什么，硬挑一个等于说谎：两种徽标都不出现。
+    expect(
+      within(card as HTMLElement).queryByText("t:connectionKind_text"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(card as HTMLElement).queryByText("t:connectionKind_video"),
+    ).not.toBeInTheDocument();
+    // 正对照：同一次渲染里单类别连接照样有徽标，所以上面两条不是因为徽标根本没渲染而空转通过。
+    const singleCard = screen.getByText("我的文本服务").closest(".connection-card");
+    if (!singleCard) throw new Error("text_card_missing");
+    expect(within(singleCard as HTMLElement).getByText("t:connectionKind_text")).toBeVisible();
+  });
+});
+
 describe("search and status filter (D-001/D-009)", () => {
   it("filters by search term and restores the category when cleared", () => {
     render(<ClassifiedConnections />);

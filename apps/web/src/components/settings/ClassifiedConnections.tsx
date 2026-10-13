@@ -18,6 +18,9 @@
  *   4. 行头的链接状态标签读 `provider_configs.lastTestOk`（`ConnectionCard.testOk`）；写它的是
  *      模型行触发的整体连接测试。模型行按钮的结论本身只走右下角提示，见
  *      docs/designs/2026-10-07-模型行整体连接测试.md。
+ *   5. 行头的类别徽标只在连接恰好声明一个类别时渲染（2026-10-12 用户裁决）：多类别连接没有
+ *      单一标签可写，宁可不出徽标，见 docs/designs/2026-10-12-minimax文本与视频连接区分.md
+ *      （D-2）。
  * 渲染状态：loading（骨架屏）、error（加载失败加重试）、empty（空类别与空搜索结果两种文案）、
  *   draft（声明了类别但还没有模型）都有；没有 permission_denied 态，范围本来就是本人。
  * 响应式：分类导航保持四列，卡片状态与操作在窄屏折行；connections.css 使用与 Tailwind md
@@ -506,6 +509,14 @@ function ConnectionCardRow({
           )}
 
           <div className="connection-statuses">
+            {/* 类别徽标（2026-10-12）：这条连接服务哪个模态。只在恰好声明一个类别时渲染——
+                多类别连接用一个词表达不了它服务什么，硬挑一个等于说谎。类别不是状态，所以取
+                与「未配置」同一组中性色（DESIGN.md §2.4 只登记五态语义色）。 */}
+            {card.capabilities.length === 1 && (
+              <span className="chip shrink-0 bg-chip text-fg-muted">
+                {t[`connectionKind_${card.capabilities[0]}` as keyof typeof t]}
+              </span>
+            )}
             {/* 状态标签一律用文字。前两个是连接自身的属性；第三个是模型行整体测试的落库结论
                 （`lastTestOk`），只有个人连接有（内置连接没有模型行按钮能改它，见
                 ConnectionCardRow 注释）。 */}

@@ -196,6 +196,111 @@ describe("资产入口仍按参考数走 ref 档位（同一人物变体）", ()
   });
 });
 
+// 2026-10-12 图片参考容量准入（docs/designs/2026-10-12-图片参考容量准入.md D-001～D-003）：
+// studio 档位之外（个人连接、内置云模型）的模型也要按定义声明的参考位判一次，容量不足就在建任务前
+// 拒绝，而不是建出注定失败的 worker 任务。
+const TEXT_ONLY_CLOUD = "personal_fire::doubao-seedream-5.0-pro";
+const SINGLE_REF_CLOUD = "openai::gpt-image-1";
+const declaredLimits: Record<string, number> = {
+  [TEXT_ONLY_CLOUD]: 0,
+  [SINGLE_REF_CLOUD]: 1,
+};
+const declaredReferences = (modelRef: string) => declaredLimits[modelRef] ?? null;
+
+describe("routeImageModelByReferenceCount 声明容量（非 studio 模型）", () => {
+  it("模型没有参考位时拒绝，码指明是模型不支持参考图而不是引用过多", () => {
+    expect(
+      routeImageModelByReferenceCount({
+        requestedModel: null,
+        defaultModel: TEXT_ONLY_CLOUD,
+        refCount: 1,
+        declaredReferences,
+      }),
+    ).toMatchObject({
+      ok: false,
+      code: "reference_mode_not_declared",
+      referenceCount: 1,
+      max: 0,
+    });
+  });
+
+  it("没有参考需求的目标照常放行", () => {
+    expect(
+      routeImageModelByReferenceCount({
+        requestedModel: null,
+        defaultModel: TEXT_ONLY_CLOUD,
+        refCount: 0,
+        declaredReferences,
+      }),
+    ).toEqual({ ok: true, model: TEXT_ONLY_CLOUD });
+  });
+
+  it("显式选中的非 studio 模型同样按声明容量判", () => {
+    expect(
+      routeImageModelByReferenceCount({
+        requestedModel: TEXT_ONLY_CLOUD,
+        defaultModel: T2I,
+        refCount: 2,
+        declaredReferences,
+      }),
+    ).toMatchObject({
+      ok: false,
+      code: "reference_mode_not_declared",
+      referenceCount: 2,
+      max: 0,
+    });
+  });
+
+  it("有参考位但不够时报引用数不匹配", () => {
+    expect(
+      routeImageModelByReferenceCount({
+        requestedModel: null,
+        defaultModel: SINGLE_REF_CLOUD,
+        refCount: 2,
+        declaredReferences,
+      }),
+    ).toMatchObject({
+      ok: false,
+      code: "reference_count_mismatch",
+      referenceCount: 2,
+      max: 1,
+    });
+  });
+
+  it("声明查不到（未核实）时原样放行，不替用户换模型", () => {
+    expect(
+      routeImageModelByReferenceCount({
+        requestedModel: null,
+        defaultModel: "unknown::model",
+        refCount: 2,
+        declaredReferences,
+      }),
+    ).toEqual({ ok: true, model: "unknown::model" });
+  });
+
+  it("studio 档位分支先判：同族换档仍是既有码，不被声明容量改写", () => {
+    expect(
+      routeImageModelByReferenceCount({
+        requestedModel: T2I,
+        defaultModel: null,
+        refCount: 1,
+        declaredReferences: () => 0,
+      }),
+    ).toMatchObject({ ok: false, code: "reference_count_mismatch" });
+  });
+
+  it("分镜入口也按同一份声明容量判", () => {
+    expect(
+      routeStoryboardImageModel({
+        requestedModel: null,
+        defaultModel: TEXT_ONLY_CLOUD,
+        refCount: 1,
+        declaredReferences,
+      }),
+    ).toMatchObject({ ok: false, code: "reference_mode_not_declared" });
+  });
+});
+
 describe("storyboardImagePromptDialect", () => {
   it("t2i 与 compose 档位（含带工作流 id 的引用与裸名）用合成方言", () => {
     expect(storyboardImagePromptDialect(T2I)).toBe("qwen_compose");

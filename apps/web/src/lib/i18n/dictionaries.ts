@@ -974,7 +974,8 @@ const en = {
   inputSetSuffix: " (set)",
   providerDesc_openai_compatible: "Any OpenAI-compatible endpoint with your own key and base URL.",
   providerDesc_anthropic: "Anthropic Claude models with prompt caching.",
-  providerDesc_minimax: "MiniMax M-series language models through the official API.",
+  providerDesc_minimax:
+    "MiniMax text models (M-series) through the official API. Video models live on the separate MiniMax Video connection.",
   providerDesc_deepseek: "DeepSeek chat and reasoning models.",
   providerDesc_kimi: "Moonshot Kimi models.",
   providerDesc_openrouter: "Aggregated routing across many models.",
@@ -984,7 +985,8 @@ const en = {
   providerDesc_generic_video: "Async video generation endpoint with submit and polling APIs.",
   providerDesc_generic_tts: "Text-to-speech endpoint with a declared voice list.",
   providerDesc_seedance_volcengine: "ByteDance Seedance video generation through Volcengine Ark.",
-  providerDesc_hailuo_minimax: "MiniMax Hailuo video generation.",
+  providerDesc_hailuo_minimax:
+    "MiniMax video models (H3 and Hailuo) through the official API. Text models live on the separate MiniMax Text connection.",
   providerDesc_vidu: "Vidu video generation with text/image-to-video and audio support.",
   providerDesc_kling:
     "Kling AI video generation via the unified API (text/image-to-video, first-last frame, audio).",
@@ -1044,6 +1046,8 @@ const en = {
     "The selected model takes a different number of reference images than this item has.",
   diagnosticCodeCount_reference_count_mismatch:
     "The selected model takes {max} reference image(s), but this item has {count}.",
+  diagnosticCode_reference_mode_not_declared:
+    "The selected model does not support generation with reference images. Choose a model that accepts references.",
   diagnosticCode_visual_spec_unavailable:
     "This asset has no usable visual spec yet. Fill it in or regenerate it first.",
   diagnosticCode_prompt_concurrent_change:
@@ -4737,7 +4741,8 @@ const zh: Dict = {
   inputSetSuffix: "（已设置）",
   providerDesc_openai_compatible: "可连接任意兼容 OpenAI 的接口，使用你自己的密钥和基础 URL。",
   providerDesc_anthropic: "Anthropic Claude 模型，支持提示词缓存。",
-  providerDesc_minimax: "通过官方 API 使用 MiniMax M 系列语言模型。",
+  providerDesc_minimax:
+    "通过官方 API 使用 MiniMax 文本模型（M 系列）。视频模型在另一条「MiniMax 视频」连接上。",
   providerDesc_deepseek: "DeepSeek 聊天与推理模型。",
   providerDesc_kimi: "Moonshot Kimi 模型。",
   providerDesc_openrouter: "聚合路由到多家模型服务。",
@@ -4747,7 +4752,8 @@ const zh: Dict = {
   providerDesc_generic_video: "异步视频生成接口，支持提交与轮询。",
   providerDesc_generic_tts: "文本转语音接口，使用已声明的音色列表。",
   providerDesc_seedance_volcengine: "通过火山引擎 Ark 调用字节 Seedance 视频生成。",
-  providerDesc_hailuo_minimax: "MiniMax 海螺视频生成。",
+  providerDesc_hailuo_minimax:
+    "通过官方 API 使用 MiniMax 视频模型（H3 与 Hailuo）。文本模型在另一条「MiniMax 文本」连接上。",
   providerDesc_vidu: "Vidu 视频生成，支持文生/图生视频与音频。",
   providerDesc_kling: "可灵 AI 视频生成，统一 API 接入，支持文生/图生视频、首尾帧与音频。",
   providerDesc_wan_dashscope: "通过 DashScope 调用阿里 Wan 视频生成。",
@@ -4803,6 +4809,8 @@ const zh: Dict = {
     "该项有 {count} 个引用，当前模型最多接受 {max} 个，请精简后重试。",
   diagnosticCode_reference_count_mismatch: "所选模型接受的参考图数量与该项的引用数不一致。",
   diagnosticCodeCount_reference_count_mismatch: "所选模型需要 {max} 张参考图，该项有 {count} 张。",
+  diagnosticCode_reference_mode_not_declared:
+    "所选模型不支持带参考图的生成，请改用支持参考图的模型。",
   diagnosticCode_visual_spec_unavailable: "该资产还没有可用的视觉规范，请先补全或重新生成。",
   diagnosticCode_prompt_concurrent_change: "生成提示词期间内容被改动，请重试。",
   diagnosticCode_unverifiable_attributes: "部分属性无法自动核验，请在生成前人工检查。",
@@ -7979,7 +7987,8 @@ const ja: Dict = {
   inputSetSuffix: "（設定済み）",
   providerDesc_openai_compatible: "任意の OpenAI 互換エンドポイントに接続します。",
   providerDesc_anthropic: "プロンプトキャッシュ対応の Anthropic Claude モデル。",
-  providerDesc_minimax: "公式 API 経由の MiniMax M シリーズ言語モデル。",
+  providerDesc_minimax:
+    "公式 API 経由の MiniMax テキストモデル（M シリーズ）。動画モデルは別の「MiniMax 動画」接続にあります。",
   providerDesc_deepseek: "DeepSeek のチャット・推論モデル。",
   providerDesc_kimi: "Moonshot Kimi モデル。",
   providerDesc_openrouter: "多数のモデルへ集約ルーティングします。",
@@ -7989,7 +7998,8 @@ const ja: Dict = {
   providerDesc_generic_video: "送信とポーリングに対応した非同期動画生成エンドポイント。",
   providerDesc_generic_tts: "宣言済み音声リストを使うテキスト読み上げエンドポイント。",
   providerDesc_seedance_volcengine: "Volcengine Ark 経由の ByteDance Seedance 動画生成。",
-  providerDesc_hailuo_minimax: "MiniMax 海螺（Hailuo）による動画生成。",
+  providerDesc_hailuo_minimax:
+    "公式 API 経由の MiniMax 動画モデル（H3 と Hailuo）。テキストモデルは別の「MiniMax テキスト」接続にあります。",
   providerDesc_vidu: "テキスト/画像から動画と音声に対応した Vidu 動画生成。",
   providerDesc_kling:
     "統一 API で接続する Kling AI 動画生成。テキスト/画像から動画、最初と最後のフレーム、音声に対応。",
@@ -8049,6 +8059,8 @@ const ja: Dict = {
     "選択したモデルが受け付ける参照画像の数が、この項目の参照数と一致しません。",
   diagnosticCodeCount_reference_count_mismatch:
     "選択したモデルは参照画像 {max} 枚が必要ですが、この項目は {count} 枚です。",
+  diagnosticCode_reference_mode_not_declared:
+    "選択したモデルは参照画像つきの生成に対応していません。参照画像に対応したモデルを選んでください。",
   diagnosticCode_visual_spec_unavailable:
     "このアセットには使える視覚仕様がまだありません。先に補うか再生成してください。",
   diagnosticCode_prompt_concurrent_change:

@@ -26,6 +26,7 @@ import {
 } from "@/lib/server/storyboardImageModelRouting";
 import { assertTaskEntrypoint } from "@/lib/server/taskCreationPolicy";
 import { addTaskSubmission, emptyTaskSubmission } from "@/lib/server/taskSubmission";
+import { imageModelReferenceLimit } from "@/lib/server/workers";
 import { assets, derivedAssets } from "@markartland/db";
 import { newId } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
@@ -96,7 +97,9 @@ function admissionResponse(code: string, message: string, targetId?: string) {
  * 出图 400 `invalid_asset_type`；连续性准入逐目标分流，全部未通过才 409，code 取
  * `identityPolicyFailure` / `errorCode` / `continuity_unavailable`；没有启用的图像模型 409
  * `model_not_configured`；studio 家族下引用数放不进任何档位 / 显式模型容量不符 409
- * `too_many_references` / `reference_count_mismatch`（带 `referenceCount`、`max`，无中文文案）。
+ * `too_many_references` / `reference_count_mismatch`（带 `referenceCount`、`max`，无中文文案）；
+ * 目标模型定义里没有参考位（个人连接的图片模型恒为文生图）而该目标必需参考图 409
+ * `reference_mode_not_declared`（带 `referenceCount`、`max: 0`，同样由客户端组句）。
  * 副作用与幂等：每个目标写一行任务；去重键是「项目 + type + model + 关联对象 + payload 排序 JSON」
  * 全等的活动任务，命中复用时不改生成状态，重复提交不会重复出图。
  */
@@ -256,12 +259,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
   }
   // 与分镜入口同一套引用数路由：带身份参考的重生成不能落到 0 参考的文生图档。
   // 资产入口保持整批准入语义：任一目标放不下就整批 409，不留下半批在跑。
+  // studio 之外的模型（个人连接、内置云模型）按定义声明的参考位再判一次：声明 0 个参考位的模型
+  // 无法承载身份参考，必须在这里拒绝，而不是建出必然失败的 worker 任务（2026-10-12 图片参考容量准入）。
   const modelByTarget = new Map<string, string>();
   for (const target of admitted) {
     const route = routeImageModelByReferenceCount({
       requestedModel: parsed.data.model,
       defaultModel,
       refCount: countAssetImageReferences(target.plan),
+      declaredReferences: (modelRef) => imageModelReferenceLimit(db, projectId, modelRef),
     });
     if (!route.ok) {
       return NextResponse.json(

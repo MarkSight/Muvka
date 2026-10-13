@@ -1,12 +1,15 @@
 /**
  * 图片模型路由：按每个生成目标（分镜镜头、资产、衍生资产）的参考图数量选 studio 图片档位，
- * 并校验显式模型的参考位容量。
+ * 并校验显式模型与定义声明的参考位容量。
  *
  * 数据通道：`storyboards/generate` 与 `assets/generate` 路由 → 本模块（纯决策）→ 任务 `model` 字段。
- * 边界：只在 studio 图片家族（`comfyui-studio-image-*`）内路由与校验，它们的参考位容量有
- * `productionProfiles.ts` 的 profile 佐证；其他 provider 的容量未核实，原样放行。
+ * 边界：studio 档位（`comfyui-studio-image-*`）在家族内路由与校验，它们的参考位容量有
+ * `productionProfiles.ts` 的 profile 佐证；其他 provider 的容量由调用方经 `declaredReferences`
+ * 注入模型定义声明的参考位（`inputContractFromModel` 派生，见 `workers.ts` 的
+ * `declaredImageReferenceLimit`）——本模块不读库，查不到声明（`null`）就原样放行。
  * 为什么存在：studio 三档各自只接固定数量的参考图，0 引用提交到参考档会静默复用模板烤图，
- * 引用数超过容量会被适配层丢图——必须在入队前按镜头选档或明确拒绝。
+ * 引用数超过容量会被适配层丢图——必须在入队前按镜头选档或明确拒绝；studio 之外的模型同样可能在
+ * 定义里一个参考位都没有（个人连接的图片模型恒为文生图），不判就会建出注定失败的任务。
  */
 import type { MarkArtLandDb } from "@markartland/db";
 import { COMFYUI_LOCAL_WORKFLOW_IDS } from "@markartland/providers";
@@ -103,12 +106,56 @@ export type StoryboardImageRoute =
         | "model_not_configured"
         | "too_many_references"
         | "reference_count_mismatch"
+        | "reference_mode_not_declared"
         | "storyboard_ref_tier_not_allowed";
       message: string;
       /** 供客户端按语言组句的数值参数；`model_not_configured` 不带。 */
       referenceCount?: number;
       max?: number;
     };
+
+/**
+ * 查一个模型 ref 定义声明的参考位上限；`null` 表示查不到（未核实），调用方须原样放行。
+ * 由路由注入（`workers.ts` 的 `imageModelReferenceLimit`），本模块因此保持无 IO。
+ */
+export type DeclaredReferenceLimitLookup = (modelRef: string) => number | null;
+
+/**
+ * 声明容量判据：模型定义的参考位是参考图能不能发出去的硬前提，不足就在建任务前拒绝。
+ *
+ * - 声明 0 个参考位（只声明 `text` 的模型）而要发参考图 → `reference_mode_not_declared`：
+ *   出路是换模型，不是精简引用，码必须与「张数不匹配」分开（2026-10-12 图片参考容量准入 D-002）。
+ * - 有参考位但不够 → `reference_count_mismatch`（带 referenceCount / max），与显式 studio 档位的
+ *   既有语义一致。
+ * - `null`（未核实）与 `refCount === 0` 都原样放行。
+ */
+function checkDeclaredReferences(input: {
+  model: string;
+  refCount: number;
+  declaredReferenceLimit: number | null | undefined;
+}): StoryboardImageRoute {
+  const { model, refCount, declaredReferenceLimit } = input;
+  if (declaredReferenceLimit === null || declaredReferenceLimit === undefined) {
+    return { ok: true, model };
+  }
+  if (refCount <= declaredReferenceLimit) return { ok: true, model };
+  if (declaredReferenceLimit === 0) {
+    return {
+      ok: false,
+      code: "reference_mode_not_declared",
+      message: `模型 ${model} 没有声明参考图能力，无法带参考图生成`,
+      referenceCount: refCount,
+      max: 0,
+    };
+  }
+  return {
+    ok: false,
+    code: "reference_count_mismatch",
+    message: `模型 ${model} 最多接受 ${declaredReferenceLimit} 张参考图，该目标有 ${refCount} 张`,
+    referenceCount: refCount,
+    max: declaredReferenceLimit,
+  };
+}
 
 /**
  * 为一个生成目标决定图片模型。
@@ -119,6 +166,9 @@ export type StoryboardImageRoute =
  * 拒绝）；默认是其他 provider 的模型则原样沿用，不替用户换厂商。显式模型是具体 studio 档位时校验
  * `refCount` 落在该档容量内；分镜图显式选 ref 档位直接拒绝，因为 ref 档位只会把设定板复制 / 粘贴
  * 进画面，不会按提示词构图。
+ *
+ * studio 档位之外的模型（个人连接、内置云模型）按调用方注入的 `declaredReferences` 再判一次声明
+ * 容量：studio 分支先判完再落到这里，所以同族换档的既有码与文案一字不变。
  */
 export function routeImageModelByReferenceCount(input: {
   requestedModel: string | null;
@@ -126,8 +176,10 @@ export function routeImageModelByReferenceCount(input: {
   refCount: number;
   /** 默认 `asset`；分镜入口走 {@link routeStoryboardImageModel}，它固定传 `storyboard`。 */
   purpose?: ImageRoutingPurpose;
+  /** 模型定义声明的参考位上限来源；缺省或返回 `null` 视为未核实，原样放行。 */
+  declaredReferences?: DeclaredReferenceLimitLookup;
 }): StoryboardImageRoute {
-  const { requestedModel, defaultModel, refCount } = input;
+  const { requestedModel, defaultModel, refCount, declaredReferences } = input;
   const purpose = input.purpose ?? "asset";
   if (requestedModel) {
     if (studioFamilyRefOf(requestedModel)) return routeStudioFamilyTier(purpose, refCount);
@@ -149,13 +201,23 @@ export function routeImageModelByReferenceCount(input: {
         max: tier.max,
       };
     }
-    return { ok: true, model: requestedModel };
+    return checkDeclaredReferences({
+      model: requestedModel,
+      refCount,
+      declaredReferenceLimit: declaredReferences?.(requestedModel),
+    });
   }
   if (!defaultModel) {
     return { ok: false, code: "model_not_configured", message: "未配置图片模型" };
   }
   if (studioFamilyRefOf(defaultModel)) return routeStudioFamilyTier(purpose, refCount);
-  if (!studioTierOf(defaultModel)) return { ok: true, model: defaultModel };
+  if (!studioTierOf(defaultModel)) {
+    return checkDeclaredReferences({
+      model: defaultModel,
+      refCount,
+      declaredReferenceLimit: declaredReferences?.(defaultModel),
+    });
+  }
   if (refCount > MAX_STORYBOARD_IMAGE_REFERENCES) {
     return {
       ok: false,
@@ -192,6 +254,7 @@ export function routeStoryboardImageModel(input: {
   requestedModel: string | null;
   defaultModel: string | null;
   refCount: number;
+  declaredReferences?: DeclaredReferenceLimitLookup;
 }): StoryboardImageRoute {
   return routeImageModelByReferenceCount({ ...input, purpose: "storyboard" });
 }
