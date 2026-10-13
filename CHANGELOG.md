@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-10-13
+
+### Fixed
+
+- 仓库根下的 `artifacts/`（冒烟测试请求 / 回执 / 渲染产物）纳入忽略：`.gitignore` 挡住误提交，`biome.json` 的 `files.ignore` 同时把它排除出 `biome check .`。此前本机一旦留下该目录，下一次 `pnpm validate` 的 lint 步骤会因与本人改动无关的文件变红。
+
 ## 2026-10-12
 
 ### New

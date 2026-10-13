@@ -22,7 +22,8 @@
       ".markgate/backlogs/**/_*.md",
       ".markgate/backlogs/**/_*.tsv",
       ".tmp-*",
-      "**/test-results"
+      "**/test-results",
+      "artifacts"
     ]
   },
   "formatter": {
