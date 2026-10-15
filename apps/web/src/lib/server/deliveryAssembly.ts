@@ -488,13 +488,7 @@ export async function composeDeliveryTimeline(
     // 产物与时间线完成写在同一事务里，避免留下「有产物、时间线未完成」的行。
     db.transaction((tx) => {
       tx.insert(mediaCandidates).values(candidate).run();
-      const result = completeDeliveryTimeline(
-        tx as unknown as MarkArtLandDb,
-        context,
-        input.timelineId,
-        task.id,
-        candidate.id,
-      );
+      const result = completeDeliveryTimeline(tx, context, input.timelineId, task.id, candidate.id);
       if (!result.ok) throw new DeliveryAssemblyError("timeline_complete_failed");
     });
     return { outputCandidateId: candidate.id, cues: mix.cues };

@@ -15,6 +15,7 @@
  */
 
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   assets,
   derivedAssets,
@@ -108,7 +109,11 @@ function cleanTags(input: unknown): string[] {
  * `structured` 由 {@link withAssetProvenance} 补记来源：有生成图记 `synthesized`，否则
  * `imported`。副作用：写一行 `assets`。
  */
-export function createAsset(db: MarkArtLandDb, context: OperationContext, input: AssetInput) {
+export function createAsset(
+  db: MarkArtLandDb | DbTransaction,
+  context: OperationContext,
+  input: AssetInput,
+) {
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const parsedVisualSpec = input.visualSpec
@@ -184,7 +189,7 @@ export function createAsset(db: MarkArtLandDb, context: OperationContext, input:
  * （并发删除），而不是返回过期快照。
  */
 export function updateAsset(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   id: string,
   patch: Partial<typeof assets.$inferInsert>,
@@ -614,7 +619,7 @@ export function deriveCostumePropSheet(
  * `updatedAt`，因为这张表没有该列。
  */
 export function updateDerivedAsset(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   id: string,
   patch: Partial<typeof derivedAssets.$inferInsert>,
@@ -695,7 +700,7 @@ export function promoteDerivedAsset(
  * 幂等键 `剧集 + 资产 + 种类`：已存在直接复用。副作用：写一行 `scriptEpisodeAssets`。
  */
 export function linkEpisodeAsset(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   input: { scriptEpisodeId: string; assetId: string; assetKind: "asset" | "derived_asset" },
 ) {
@@ -1286,7 +1291,7 @@ export function enrichAssetVisualSpec(
 
   try {
     return db.transaction((tx) => {
-      const writeDb = tx as unknown as MarkArtLandDb;
+      const writeDb = tx;
       const located = locateEnrichmentTarget(writeDb, projectId, input.assetId, incomingSpec);
       const read = readAssetVisualSpec(located.create ? undefined : located.row.structured);
       // 已有规格存在但读不出来（版本不符、结构损坏）时直接失败：此时合并会以空规格为底，

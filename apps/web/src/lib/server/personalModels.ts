@@ -9,7 +9,7 @@
  *   不得静默回退到付费的官方源。`unavailable` 为 true 的条目调用方必须失败。
  * 边界：只存选择，不存凭证；凭证在 provider 配置行里，由 `providerConfigResolution` 分层。
  */
-import { type MarkArtLandDb, settings } from "@markartland/db";
+import { type DbTransaction, type MarkArtLandDb, settings } from "@markartland/db";
 import {
   type ModelKind,
   type ProviderConfig,
@@ -63,7 +63,7 @@ function settingsKey(userId: string): string {
  * 处理并走全局链——调用方不要把它当成「用户清空过」。
  */
 function readDefaults(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   userId: string,
 ): Partial<Record<ModelKind, PersonalModelDefault>> {
   const row = db
@@ -226,7 +226,7 @@ export interface OwnerModelSource {
  * `unavailable` 只表示连接当前不可用，不代表这条默认被清除。
  */
 export function ownerDefaultModelSource(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   ownerId: string | null,
   kind: ModelKind,
 ): OwnerModelSource | null {
@@ -251,7 +251,7 @@ export function ownerDefaultModelSource(
  * 所以换一个同 provider 的模型仍按显式默认处理。
  */
 export function ownerDefaultUnavailable(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   ownerId: string | null,
   kind: ModelKind,
   modelRef: string | null | undefined,

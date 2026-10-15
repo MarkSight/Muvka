@@ -206,6 +206,23 @@ function isTtsTaskActive(tasks: TaskLike[], storyboardId: string): boolean {
 }
 
 /**
+ * 收集某一类分镜任务（图片 / TTS）正在跑的 storyboard id 集合，判定口径与
+ * {@link isStoryboardImageTaskActive} / {@link isTtsTaskActive} 一致。
+ *
+ * 调用方用它对任务行做一次 O(tasks) 预索引，行级判定退化为 O(1) 查表，
+ * 避免每次渲染都逐行 `.some()` 扫全任务列表。
+ */
+function activeStoryboardTaskIds(tasks: TaskLike[], type: string): Set<string> {
+  const ids = new Set<string>();
+  for (const task of tasks) {
+    if (!isActiveTask(task) || task.type !== type) continue;
+    const target = task.relatedObject;
+    if (target?.kind === "storyboard") ids.add(target.id);
+  }
+  return ids;
+}
+
+/**
  * 该视频轨是否有正在跑的提示词任务，兼容新旧两种 task 类型。
  *
  * `video_prompt_generation` 是已退役的旁路类型，这里仍需要认出来，否则旧任务在跑时按钮会重复提交
@@ -1642,19 +1659,41 @@ function EpisodeStoryboardTable({
   const byId = new Map(rows.map((r) => [r.id, r]));
   // 图片和配音是两个独立任务，各自维护「未生成」集合：图片看有没有画面，
   // 配音则要求有台词且还没有音频文件。在跑的行排除掉，快捷键不会重复排队。
-  const imageUngenerated = rows
-    .filter((r) => !r.imagePath && !isStoryboardImageTaskActive(taskRows, r.id))
-    .map((r) => r.id);
-  const audioUngenerated = rows
-    .filter((r) => r.subtitle?.trim() && !r.audioPath && !isTtsTaskActive(taskRows, r.id))
-    .map((r) => r.id);
-  const selectedRows = rows.filter((r) => selected.has(r.id));
-  const selectedImageIds = selectedRows
-    .filter((r) => !isStoryboardImageTaskActive(taskRows, r.id))
-    .map((r) => r.id);
-  const selectedAudioIds = selectedRows
-    .filter((r) => r.subtitle?.trim() && !isTtsTaskActive(taskRows, r.id))
-    .map((r) => r.id);
+  // 活动任务按类型一次性预索引；任务查询持续轮询且行数可达数百，
+  // 逐行 `.some()` 扫全任务列表会让每次渲染都变成 O(rows×tasks)。
+  const activeImageTaskIds = useMemo(
+    () => activeStoryboardTaskIds(taskRows, "storyboard_image_generation"),
+    [taskRows],
+  );
+  const activeTtsTaskIds = useMemo(
+    () => activeStoryboardTaskIds(taskRows, "tts_generation"),
+    [taskRows],
+  );
+  // 图片和配音是两个独立任务，各自维护「未生成」集合：图片看有没有画面，
+  // 配音则要求有台词且还没有音频文件。在跑的行排除掉，快捷键不会重复排队。
+  const imageUngenerated = useMemo(
+    () => rows.filter((r) => !r.imagePath && !activeImageTaskIds.has(r.id)).map((r) => r.id),
+    [rows, activeImageTaskIds],
+  );
+  const audioUngenerated = useMemo(
+    () =>
+      rows
+        .filter((r) => r.subtitle?.trim() && !r.audioPath && !activeTtsTaskIds.has(r.id))
+        .map((r) => r.id),
+    [rows, activeTtsTaskIds],
+  );
+  const selectedRows = useMemo(() => rows.filter((r) => selected.has(r.id)), [rows, selected]);
+  const selectedImageIds = useMemo(
+    () => selectedRows.filter((r) => !activeImageTaskIds.has(r.id)).map((r) => r.id),
+    [selectedRows, activeImageTaskIds],
+  );
+  const selectedAudioIds = useMemo(
+    () =>
+      selectedRows
+        .filter((r) => r.subtitle?.trim() && !activeTtsTaskIds.has(r.id))
+        .map((r) => r.id),
+    [selectedRows, activeTtsTaskIds],
+  );
   const allSelected = rows.length > 0 && selected.size === rows.length;
 
   // 首次生成直接过；选中的行里只要有一行已有对应媒体（覆盖）就先弹确认。
@@ -1677,6 +1716,7 @@ function EpisodeStoryboardTable({
   // 11 列：勾选、分镜图、场-镜、时长、景别、运镜、提示词、台词、资产、状态、操作。
   // 提示词列是唯一的弹性列，其余固定宽度；表格 `min-w-[1380px]`，窄屏由外层容器横向滚动，
   // 操作列不吸右：吸右会在 1440 宽下压住资产列（第 5 轮真实截图），横向滚动即可到达（F-112）。
+  // 状态列要放下「重试此镜」，操作列要放下四个按钮（放不下时在列内折行），都不能再窄。
   const columnCount = 11;
   const columns = (
     <colgroup>
@@ -1689,8 +1729,8 @@ function EpisodeStoryboardTable({
       <col />
       <col className="w-[11.875rem]" />
       <col className="w-[10.5rem]" />
-      <col className="w-24" />
-      <col className="w-[17.875rem]" />
+      <col className="w-32" />
+      <col className="w-[22rem]" />
     </colgroup>
   );
   const header = (
@@ -1971,7 +2011,7 @@ function EpisodeStoryboardTable({
                             </p>
                             <button
                               type="button"
-                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-12"
+                              className="btn-ghost max-w-full truncate bg-surface px-2 py-1 text-12"
                               disabled={promptState.disabled}
                               onClick={() => generatePrompt.mutate(row)}
                             >
@@ -1982,10 +2022,10 @@ function EpisodeStoryboardTable({
                       </td>
                       <td className="px-2 py-2">
                         <div className="space-y-2">
-                          <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
-                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-12"
+                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-12"
                               disabled={promptState.disabled}
                               onClick={() => runPrompt(row)}
                             >
@@ -1994,7 +2034,7 @@ function EpisodeStoryboardTable({
                             </button>
                             <button
                               type="button"
-                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-12"
+                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-12"
                               onClick={() =>
                                 setPreviewStoryboardId(
                                   previewStoryboardId === row.id ? null : row.id,
@@ -2005,7 +2045,7 @@ function EpisodeStoryboardTable({
                             </button>
                             <button
                               type="button"
-                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-12"
+                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-12"
                               disabled={imageState.disabled}
                               onClick={() => runImages([row.id])}
                             >
@@ -2014,7 +2054,7 @@ function EpisodeStoryboardTable({
                             </button>
                             <button
                               type="button"
-                              className="btn-ghost shrink-0 whitespace-nowrap bg-surface px-2 py-1 text-12"
+                              className="btn-ghost whitespace-nowrap bg-surface px-2 py-1 text-12"
                               disabled={audioState.disabled}
                               title={
                                 audioState.disabled

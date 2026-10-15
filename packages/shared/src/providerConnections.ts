@@ -502,7 +502,9 @@ export function buildPersonalProviderDefinition(
   input: PersonalProviderDefinitionInput,
   id: string,
 ): ProviderDef {
-  const models = input.models.map((model) => {
+  // 显式标注为 schema 的输入侧模型数组：否则 map 回调里的 `kind` 等字面量会被放宽成 string，
+  // 与 ProviderDefSchema 的判别联合不匹配。
+  const models: z.input<typeof ProviderDefSchema>["models"] = input.models.map((model) => {
     const transport = model.transport ? { transport: model.transport } : {};
     const name = model.name.trim() || model.modelName.trim();
     const modelName = model.modelName.trim();
@@ -536,29 +538,30 @@ export function buildPersonalProviderDefinition(
     }
   });
   const defaults = personalProviderEndpointDefaults(input.transport, input.capabilities[0]);
+  const definition: z.input<typeof ProviderDefSchema> = {
+    id,
+    version: "1.0",
+    name: input.name.trim(),
+    description: input.description.trim(),
+    transport: input.transport,
+    inputs: personalProviderInputs(input),
+    endpoints: {
+      baseUrl: "",
+      submitPath: input.endpoints.submitPath,
+      pollPath: input.endpoints.pollPath,
+      authHeader: input.endpoints.authHeader ?? defaults.authHeader,
+      authPrefix: input.endpoints.authPrefix ?? defaults.authPrefix,
+    },
+    models,
+    ...(input.defaultConcurrency === undefined
+      ? {}
+      : { defaultConcurrency: input.defaultConcurrency }),
+    ...(input.defaultRateLimitPerMin === undefined
+      ? {}
+      : { defaultRateLimitPerMin: input.defaultRateLimitPerMin }),
+  };
   return withPersonalProviderEndpointDefaults(
-    ProviderDefSchema.parse({
-      id,
-      version: "1.0",
-      name: input.name.trim(),
-      description: input.description.trim(),
-      transport: input.transport,
-      inputs: personalProviderInputs(input),
-      endpoints: {
-        baseUrl: "",
-        submitPath: input.endpoints.submitPath,
-        pollPath: input.endpoints.pollPath,
-        authHeader: input.endpoints.authHeader ?? defaults.authHeader,
-        authPrefix: input.endpoints.authPrefix ?? defaults.authPrefix,
-      },
-      models,
-      ...(input.defaultConcurrency === undefined
-        ? {}
-        : { defaultConcurrency: input.defaultConcurrency }),
-      ...(input.defaultRateLimitPerMin === undefined
-        ? {}
-        : { defaultRateLimitPerMin: input.defaultRateLimitPerMin }),
-    } as unknown as ProviderDef),
+    ProviderDefSchema.parse(definition),
     input.capabilities[0],
   );
 }

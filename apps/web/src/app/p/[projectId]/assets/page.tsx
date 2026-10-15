@@ -64,12 +64,7 @@ import {
   readyIds,
   toggleSelection,
 } from "@/lib/client/selection";
-import {
-  type TaskLike,
-  isActiveTask,
-  isEquivalentTaskActive,
-  taskButtonState,
-} from "@/lib/client/taskButtons";
+import { type TaskLike, isActiveTask, taskButtonState } from "@/lib/client/taskButtons";
 import { tasksQueryKey } from "@/lib/client/taskQueueStore";
 import {
   type TaskSubmissionFailure,
@@ -180,21 +175,6 @@ function fromDerivedPreviewItem(item: DerivedAssetPreviewItem): AssetPreviewItem
     media: { kind: item.kind, src: item.src },
     ratio: item.ratio,
   };
-}
-
-/**
- * 该资产是否已有一个等效的资产图生成任务在跑。
- *
- * 判重只看任务类型与 `relatedObject`（`asset_image_generation` + 资产 id），比的是活动态
- * （pending/running）；不做 model 与 payload 的比较（客户端拿到的任务列表字段有限）。
- * 服务端的 `createOrReuseActive` 是最后一道闸门，这里提前剔除是为了让按钮计数、全选与卡片状态
- * 一致，不做服务端判重的替代。
- */
-function isAssetImageTaskActive(tasks: TaskLike[], assetId: string): boolean {
-  return isEquivalentTaskActive(tasks, {
-    type: "asset_image_generation",
-    relatedObject: { kind: "asset", id: assetId },
-  });
 }
 
 /** 卡片网格的最小列宽（px）：§7.4 的比例表对竖幅最低只有 168，读不了卡片里的名称与简介，页面再抬一档。 */
@@ -484,6 +464,19 @@ export default function AssetsPage() {
     () => groupMediaCandidates(data.data?.mediaCandidates ?? []),
     [data.data?.mediaCandidates],
   );
+  // 活动中的资产图生成任务 id 集合：按任务列表一次 O(tasks) 预计算，逐资产判忙从
+  // O(assets×tasks) 的重复扫描降为 O(1) 查表——任务轮询后每次渲染都要给徽标、全选与卡片
+  // active 各判一遍忙，不预计算就反复全量扫任务列表。口径与 isEquivalentTaskActive 一致：
+  // 活动态（pending/running）+ asset_image_generation + relatedObject 为 asset。
+  const activeAssetImageTaskIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const task of tasks.data?.tasks ?? []) {
+      if (!isActiveTask(task) || task.type !== "asset_image_generation") continue;
+      const related = task.relatedObject;
+      if (related?.kind === "asset") ids.add(related.id);
+    }
+    return ids;
+  }, [tasks.data?.tasks]);
 
   /** 按剧集看图：把项目库的并集拆成「本集已用」（显式挂载）与「项目资源库」（默认可见）两段。
    *  没选剧集时只有一段不分区。空段不渲染标题，两段都空时交给下面的 EmptyState。 */
@@ -521,7 +514,7 @@ export default function AssetsPage() {
         prev,
         selectableUngeneratedIds(
           filteredAllTypes,
-          (id) => isAssetImageTaskActive(tasks.data?.tasks ?? [], id),
+          (id) => activeAssetImageTaskIds.has(id),
           visibleTypes,
         ),
       ),
@@ -536,7 +529,7 @@ export default function AssetsPage() {
       filteredAllTypes,
       selected,
       (asset) => asset.id,
-      (asset) => !isAssetImageTaskActive(tasks.data?.tasks ?? [], asset.id),
+      (asset) => !activeAssetImageTaskIds.has(asset.id),
     );
     if (ids.length === 0) return;
     await submitWithContinuityConfirmation(
@@ -558,8 +551,7 @@ export default function AssetsPage() {
     );
     setSelected(clearSelection());
   }
-  const taskRows = tasks.data?.tasks ?? [];
-  const isBusyAsset = (assetId: string) => isAssetImageTaskActive(taskRows, assetId);
+  const isBusyAsset = (assetId: string) => activeAssetImageTaskIds.has(assetId);
   const selectableUngeneratedCount = selectableUngeneratedIds(
     filteredAllTypes,
     isBusyAsset,
@@ -577,9 +569,7 @@ export default function AssetsPage() {
       : selectAllDisabledReason === "none_ungenerated"
         ? t.assetsSelectAllUngeneratedNone
         : null;
-  const selectedReadyCount = [...selected].filter(
-    (id) => !isAssetImageTaskActive(taskRows, id),
-  ).length;
+  const selectedReadyCount = [...selected].filter((id) => !activeAssetImageTaskIds.has(id)).length;
   const batchState = taskButtonState({
     label: `${t.generateSelected}${selected.size > 0 ? ` (${selected.size})` : ""}`,
     activeLabel: t.generating,
@@ -777,7 +767,7 @@ export default function AssetsPage() {
                       selectCandidate.isPending && selectCandidate.variables?.assetId === asset.id
                     }
                     onOpenPreview={(item) => setPreview(item ?? assetLightboxPreview(asset, ratio))}
-                    active={isAssetImageTaskActive(taskRows, asset.id)}
+                    active={activeAssetImageTaskIds.has(asset.id)}
                     onDeriveTemplate={(kind) => deriveTemplate.mutate({ assetId: asset.id, kind })}
                     derivePendingKind={
                       deriveTemplate.isPending && deriveTemplate.variables?.assetId === asset.id
@@ -1124,7 +1114,9 @@ function AssetCard({
     <div
       id={`asset-${asset.id}`}
       // 窄网格列里左右并排会把简介挤成每行几个字：媒体在上、文字在下，横幅画框占满卡宽（D-043）。
-      className="panel result-surface result-structured flex min-w-0 flex-col items-stretch gap-3 overflow-hidden rounded-xl p-4"
+      // 卡片末尾的派生菜单向下弹出会越过卡片底边，这里不能加 overflow-hidden（圆角由内部
+      // 画框自带的 overflow-hidden 与 rounded-xl 自行裁剪）。
+      className="panel result-surface result-structured flex min-w-0 flex-col items-stretch gap-3 rounded-xl p-4"
     >
       {media.kind !== "audio" && (
         <div className={previewAspect(ratio) >= 1 ? "[&>.asset-preview-rail]:!w-full" : ""}>

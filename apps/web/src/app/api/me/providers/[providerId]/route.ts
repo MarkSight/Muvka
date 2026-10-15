@@ -174,7 +174,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
       let revision = visibleRevision;
       if (parsed.data.definition) {
         // 先写定义：版本过期时什么都不写，被拒的编辑不会留下改了一半的凭证行。
-        const updated = updatePersonalProviderDefinition(tx as never, {
+        const updated = updatePersonalProviderDefinition(tx, {
           userId,
           providerId,
           expectedRevision: parsed.data.expectedRevision as number,
@@ -191,7 +191,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ providerId: str
         parsed.data.concurrency !== undefined;
       if (writesConfig) {
         upsertProviderConfig(
-          tx as never,
+          tx,
           nextDefinition,
           {
             ...(parsed.data.enabled !== undefined ? { enabled: parsed.data.enabled } : {}),

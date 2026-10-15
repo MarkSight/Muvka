@@ -935,8 +935,8 @@ export function startVideoRemoteRecoveryLoop(
  * 顺序：确认轨道还在（不在就 ignored，不复活已删对象）→ 缺 provider/jobId 就 block → 按候选所属项目
  * 反查 owner 与凭证轮询 → running 只更新退避时刻 → 失败/过期落终态 → 成功但没有可用 URL 就 block
  * 等下一轮 → 校验 URL 必须是 http(s) 且不带用户名密码 → 下载落盘（原生音画 provider 顺带查音轨）→
- * 重读轨道与候选（下载期间可能被取消或删除）→ 写成功态并附上核查备注 → 按原预留结算 →
- * 只有轨道还没有选中候选、也没有成功过时才 transition recover。
+ * 重读轨道与候选（下载期间可能被取消或删除）→ 成功态（附核查备注）与轨道 transition recover 同事务
+ * 落库（轨道还没有选中候选、也没有成功过时才推 recover）→ 事务外按原预留结算。
  */
 async function recoverOneVideoCandidate(
   db: MarkArtLandDb,
@@ -1157,47 +1157,54 @@ async function recoverOneVideoCandidate(
   }
 
   // 结果落成成功候选；`errorReason` 只放备注（核不上的快照、缺音轨），不是失败。
-  db.update(videoCandidates)
-    .set({
-      state: "succeeded",
-      filePath,
-      remoteState: "succeeded",
-      recoveryState: "recovered",
-      errorReason: recoveryNotes.length > 0 ? recoveryNotes.join(" ") : null,
-      lastPolledAt: timestamp,
-    })
-    .where(
-      and(eq(videoCandidates.projectId, candidate.projectId), eq(videoCandidates.id, candidate.id)),
-    )
-    .run();
+  // 候选成功与轨道 recover 必须同事务提交：候选一旦置 succeeded 就永久离开 RECOVERABLE_STATES，
+  // 中间崩溃不能让轨道还卡在 generating/blocked 而失去恢复入口。
+  const shouldTransitionTrack =
+    updateTrackLifecycle &&
+    !taskWasCancelled &&
+    !currentTrack.selectedCandidateId &&
+    currentTrack.state !== "succeeded";
+  db.transaction((tx) => {
+    tx.update(videoCandidates)
+      .set({
+        state: "succeeded",
+        filePath,
+        remoteState: "succeeded",
+        recoveryState: "recovered",
+        errorReason: recoveryNotes.length > 0 ? recoveryNotes.join(" ") : null,
+        lastPolledAt: timestamp,
+      })
+      .where(
+        and(
+          eq(videoCandidates.projectId, candidate.projectId),
+          eq(videoCandidates.id, candidate.id),
+        ),
+      )
+      .run();
+    // 恢复出来的结果仍是未评估的候选：选哪个由候选选择流程按连续性质量证据决定，恢复只负责把轨道生命
+    // 周期推到 recover，且不覆盖已有的人工/质量选择；用户取消过的轨道也不在这里被自动选中。
+    if (shouldTransitionTrack) {
+      transitionTrackGeneration(
+        tx,
+        {
+          projectId: candidate.projectId,
+          actor: "system",
+          source: "recovery",
+          operationId: newId("op"),
+        },
+        track.id,
+        "recover",
+      );
+    }
+  });
   // 结算用原预留和原价，绝不按当前价重新报价（D-008）。账本写失败也不回滚媒体：候选保持已恢复，
-  // 预留留在待人工对账。
+  // 预留留在待人工对账。结算自身是「不回滚」语义，保持事务外。
   if (candidate.taskId && candidate.billingReference && candidate.durationSec > 0) {
     try {
       settleRecoveredRequest(db, candidate.billingReference, filePath, candidate.durationSec);
     } catch (error) {
       console.warn("[video-remote-recovery] billing settle failed", error);
     }
-  }
-  // 恢复出来的结果仍是未评估的候选：选哪个由候选选择流程按连续性质量证据决定，恢复只负责把轨道生命
-  // 周期推到 recover，且不覆盖已有的人工/质量选择；用户取消过的轨道也不在这里被自动选中。
-  if (
-    updateTrackLifecycle &&
-    !taskWasCancelled &&
-    !currentTrack.selectedCandidateId &&
-    currentTrack.state !== "succeeded"
-  ) {
-    transitionTrackGeneration(
-      db,
-      {
-        projectId: candidate.projectId,
-        actor: "system",
-        source: "recovery",
-        operationId: newId("op"),
-      },
-      track.id,
-      "recover",
-    );
   }
   return "recovered";
 }

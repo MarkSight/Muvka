@@ -15,6 +15,7 @@
  * 由 `resolveTrackAspect` 事后按「轨 → 项目 → 默认」回退。
  */
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   projects,
   scriptEpisodes,
@@ -32,7 +33,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
  * 这次没有需要新建的轨（分集没有分镜，或全部分镜都已挂接）。
  */
 export function buildEpisodeTracks(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   scriptEpisodeId: string,
 ): string[] {

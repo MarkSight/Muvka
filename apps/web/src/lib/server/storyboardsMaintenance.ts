@@ -17,6 +17,7 @@
  * 本文件是分镜聚合的 maintenance 例外，注释里不得出现调用形态的表写入。
  */
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   mediaCandidates,
   storyboardAssets,
@@ -75,7 +76,7 @@ export interface StoryboardSlotInput {
  * 不自己开事务，调用方负责事务边界（`storyboardWrite.ts` 在自己的事务里调用）。
  */
 export function upsertStoryboardRowBySlot(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   input: StoryboardSlotInput,
 ): { id: string; created: boolean } {
   const explicit = input.id

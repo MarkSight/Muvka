@@ -117,7 +117,8 @@ function interpolate(template: string, values: Record<string, number>): string {
  * 任务队列页面：持有 `["tasks", projectId]` 查询与四个写操作（单条重试、单条停止、全部停止、单条删除），
  * 过滤档位记在本地 state。
  *
- * 写操作成功后只失效任务缓存，失败打一条控制台日志；都不改本地行。过滤档位是纯展示过滤，不触发新请求。
+ * 写操作成功后只失效任务缓存，失败由全局默认 `onError` 统一提示（页面内另有 `t.operationFailed`
+ * 提示条随 `isError` 点亮）；都不改本地行。过滤档位是纯展示过滤，不触发新请求。
  */
 export default function TasksPage() {
   const { t } = useI18n();
@@ -146,22 +147,17 @@ export default function TasksPage() {
     await invalidateTasksQuery(queryClient, projectId);
   }, [queryClient, projectId]);
 
+  // 失败提示交给 AppProviders 的全局 mutation `onError`（notify toast），这里不再各自覆盖。
   const retry = useMutation({
     mutationFn: (taskId: string) =>
       api(`/api/projects/${projectId}/tasks/${taskId}/retry`, { method: "POST" }),
     onSuccess: refreshAfterWrite,
-    onError: (err) => {
-      console.error("Failed to retry task:", err);
-    },
   });
 
   const cancelTask = useMutation({
     mutationFn: (taskId: string) =>
       api(`/api/projects/${projectId}/tasks/${taskId}/cancel`, { method: "POST" }),
     onSuccess: refreshAfterWrite,
-    onError: (err) => {
-      console.error("Failed to cancel task:", err);
-    },
   });
 
   const cancelAll = useMutation({
@@ -171,18 +167,12 @@ export default function TasksPage() {
         json: { action: "cancel_unfinished" },
       }),
     onSuccess: refreshAfterWrite,
-    onError: (err) => {
-      console.error("Failed to cancel all tasks:", err);
-    },
   });
 
   const deleteTask = useMutation({
     mutationFn: (taskId: string) =>
       api(`/api/projects/${projectId}/tasks/${taskId}/delete`, { method: "POST" }),
     onSuccess: refreshAfterWrite,
-    onError: (err) => {
-      console.error("Failed to delete task:", err);
-    },
   });
 
   const confirmDelete = (task: TaskRow) =>

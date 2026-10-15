@@ -17,7 +17,7 @@
  *   写入口校验三件事：定义对该项目 owner 可见、连接在该 owner 生效层已启用、模型在连接上合法
  *   （与 {@link setPersonalModelDefault} 同一判定，`modelSelectableOnConnection` 共用）。
  */
-import { type MarkArtLandDb, modelBindings } from "@markartland/db";
+import { type DbTransaction, type MarkArtLandDb, modelBindings } from "@markartland/db";
 import { type ModelKind, newId } from "@markartland/shared";
 import { and, eq } from "drizzle-orm";
 import { encodeModelRef } from "./modelRef";
@@ -49,7 +49,7 @@ export class ProjectModelOverrideError extends Error {
 
 /** 读项目某类模型的显式覆盖；没有行返回 null（调用方继续走全局链）。 */
 export function projectModelOverride(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   kind: ModelKind,
 ): ProjectModelOverride | null {
@@ -70,7 +70,7 @@ export function projectModelOverride(
 
 /** 项目覆盖的 ref（`providerId::modelName`）形态；没有覆盖返回 null。 */
 export function projectModelOverrideRef(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   kind: ModelKind,
 ): string | null {

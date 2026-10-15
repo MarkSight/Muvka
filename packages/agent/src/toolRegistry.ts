@@ -422,6 +422,11 @@ function minimizeToolContext(
   if (!shape) return { ctx: result.data as ToolContext };
   const minimized: Record<string, unknown> = {};
   const source = ctx as unknown as Record<string, unknown>;
+  // projectId/sessionId 是 ToolContext 的必填隔离键：即使 schema 未声明也必须保留，
+  // 否则裁剪结果真的缺这两个键，下面的断言会把缺键风险掩盖掉。
+  for (const key of ["projectId", "sessionId"] as const) {
+    minimized[key] = source[key];
+  }
   for (const key of Object.keys(shape)) {
     if (key in source) minimized[key] = source[key];
   }

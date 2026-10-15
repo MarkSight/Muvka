@@ -68,8 +68,10 @@ describe("merged storyboard table", () => {
     const table = storyboardTableSource();
     // 批量工具栏带两套互不相干的「选中未生成」集合：图片与音频。
     expect(table).toContain("<StoryboardBatchToolbar");
-    expect(table).toContain("const imageUngenerated = rows");
-    expect(table).toContain("const audioUngenerated = rows");
+    // 2026-10-14 起两套集合经任务预索引 + useMemo 派生（O(tasks) 预索引替代逐行 some 扫描）。
+    expect(table).toContain("const imageUngenerated = useMemo(");
+    expect(table).toContain("const audioUngenerated = useMemo(");
+    expect(table).toContain("activeStoryboardTaskIds(");
     expect(table).toContain('type="checkbox"');
     expect(table).toContain("aria-label={t.selectAllRows}");
     expect(table).not.toContain("aria-label={t.selectAllUngenerated}");
@@ -110,8 +112,10 @@ describe("merged storyboard table", () => {
     expect(table).toContain("min-h-0 flex-1 overflow-hidden");
     expect(table).toContain('className="h-full overflow-auto"');
     expect(table).not.toContain("max-h-[calc(100vh-260px)]");
-    expect(table).toContain("flex flex-nowrap items-center gap-1.5 whitespace-nowrap");
-    expect(table).toContain("btn-ghost shrink-0 whitespace-nowrap");
+    // 2026-10-14 起操作行改 flex-wrap（固定列宽下按钮放不下时在列内折行，
+    // 不再 nowrap 硬挤到相邻状态列）。
+    expect(table).toContain("flex flex-wrap items-center gap-1.5");
+    expect(table).toContain("btn-ghost whitespace-nowrap");
   });
 
   it("regression: 分镜资产未复用蓝色引用高亮（20260622-分镜表布局与资产高亮.md）", () => {

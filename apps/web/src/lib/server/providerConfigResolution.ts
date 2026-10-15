@@ -31,7 +31,10 @@ export interface TieredProviderConfig {
  * 项目异步工作的归属用户。项目行已删除或 id 非法时返回 null——调用方按「只看系统层」解析，
  * 这比在一个被许多调用方期望「查不到就返回 null」的共享解析器里深处抛错更安全。
  */
-export function resolveOwnerIdForProject(db: MarkArtLandDb, projectId: string): string | null {
+export function resolveOwnerIdForProject(
+  db: MarkArtLandDb | DbTransaction,
+  projectId: string,
+): string | null {
   const row = db
     .select({ userId: projects.userId })
     .from(projects)
@@ -94,7 +97,7 @@ export function resolveProviderConfigForOwner(
  * `scope` 为 null 表示系统层。
  */
 export function configRowForScope(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   providerId: string,
   scope: string | null,
 ): typeof providerConfigs.$inferSelect | undefined {

@@ -18,7 +18,7 @@ interface DirectWriter {
 }
 
 const repoRoot = resolve(process.cwd(), "../..");
-const sourceRoots = ["apps/web/src/app/api", "apps/web/src/lib/server", "packages"];
+const sourceRoots = ["apps/web/src/app/api", "apps/web/src/lib/server", "packages", "scripts"];
 const sourceExtensions = new Set([".ts", ".tsx", ".mts", ".mjs"]);
 
 function sourceFiles(path: string): string[] {

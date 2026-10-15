@@ -347,9 +347,6 @@ export function writeEpisodeStoryboardRows(
   }
 
   return db.transaction((tx) => {
-    // drizzle 在事务上暴露同一套查询接口，但事务类型刻意不带根连接的 `$client` 字段。
-    // 下面的命令 owner 只用这套公共查询接口。
-    const transactionalDb = tx as unknown as MarkArtLandDb;
     const rowValidationError = opts.validateRows?.(
       tx,
       preparedRows.map((prepared) => prepared.row),
@@ -393,12 +390,12 @@ export function writeEpisodeStoryboardRows(
         )
         .all()
         .map((row) => row.id);
-      deleteStoryboardRows(transactionalDb, projectId, existing, taskCenter);
+      deleteStoryboardRows(tx, projectId, existing, taskCenter);
     }
 
     const storyboardIds: string[] = [];
     for (const { row, normalized, shouldReplaceRefs, refs, blocking } of preparedRows) {
-      const { id } = upsertStoryboardRowBySlot(transactionalDb, {
+      const { id } = upsertStoryboardRowBySlot(tx, {
         id: typeof row.id === "string" ? row.id : undefined,
         projectId,
         scriptEpisodeId: episode.id,
@@ -420,7 +417,7 @@ export function writeEpisodeStoryboardRows(
     }
     // 分镜是视频轨的事实来源（一镜一轨）。这里主动投影，镜头一落地轨道就就绪，
     // 不需要人工点「建轨道」。幂等：整集替换时旧轨已在上面的删除里清掉，重跑只补新增镜头。
-    buildEpisodeTracks(transactionalDb, projectId, episode.id);
+    buildEpisodeTracks(tx, projectId, episode.id);
     return { ok: true, scriptEpisodeId: episode.id, storyboardIds };
   });
 }
@@ -517,6 +514,7 @@ export function applyStoryboardEdit(
 
   let relatedAssetIds = current.relatedAssetIds;
   // 给了关联 id 就整体重写链接表，并同步行上的 relatedAssetIds 冗余列。
+  let replacementRefs: AssetRef[] | undefined;
   if (patch.associatedAssetsIds !== undefined) {
     const catalog = assetMentionCatalog(db, projectId);
     const resolved = resolveStoryboardAssetRefs(
@@ -531,30 +529,35 @@ export function applyStoryboardEdit(
     if (invalid.length > 0) {
       return { error: `Invalid storyboard asset reference(s): ${invalid.join(", ")}` };
     }
-    replaceStoryboardAssets(db, projectId, storyboardId, refs);
+    replacementRefs = refs;
     relatedAssetIds = refs.map((r) => r.assetId);
   }
 
-  db.update(storyboards)
-    .set({
-      // 这是手动/agent 编辑路径，不是标准创作服务（后者经 promptGeneration 的写提示词入口），
-      // 所以只要文本变了就把 promptStatus 重置为未创作，避免陈旧的「已创作」标记存活在
-      // 非流水线写入的结果上。
-      ...(patch.visualPrompt !== undefined
-        ? { visualPrompt: patch.visualPrompt, promptStatus: "unauthored" }
-        : {}),
-      ...(patch.durationSec !== undefined ? { durationSec: patch.durationSec } : {}),
-      ...(patch.sceneNo !== undefined ? { sceneNo: patch.sceneNo } : {}),
-      ...(patch.order !== undefined ? { order: patch.order } : {}),
-      ...(patch.subtitle !== undefined ? { subtitle: patch.subtitle } : {}),
-      ...(patch.trackId !== undefined ? { trackId: patch.trackId } : {}),
-      ...(blockingUpdate ?? {}),
-      videoDesc,
-      relatedAssetIds,
-      updatedAt: now(),
-    })
-    .where(and(eq(storyboards.id, storyboardId), eq(storyboards.projectId, projectId)))
-    .run();
+  // 链接 join 行与行上的反范式投影必须同事务写入：join 行是真相、删完必须重建投影，
+  // 中途崩溃不能留下 join 行与 relatedAssetIds/videoDesc 各说各话的半态。
+  db.transaction((tx) => {
+    if (replacementRefs) replaceStoryboardAssets(tx, projectId, storyboardId, replacementRefs);
+    tx.update(storyboards)
+      .set({
+        // 这是手动/agent 编辑路径，不是标准创作服务（后者经 promptGeneration 的写提示词入口），
+        // 所以只要文本变了就把 promptStatus 重置为未创作，避免陈旧的「已创作」标记存活在
+        // 非流水线写入的结果上。
+        ...(patch.visualPrompt !== undefined
+          ? { visualPrompt: patch.visualPrompt, promptStatus: "unauthored" }
+          : {}),
+        ...(patch.durationSec !== undefined ? { durationSec: patch.durationSec } : {}),
+        ...(patch.sceneNo !== undefined ? { sceneNo: patch.sceneNo } : {}),
+        ...(patch.order !== undefined ? { order: patch.order } : {}),
+        ...(patch.subtitle !== undefined ? { subtitle: patch.subtitle } : {}),
+        ...(patch.trackId !== undefined ? { trackId: patch.trackId } : {}),
+        ...(blockingUpdate ?? {}),
+        videoDesc,
+        relatedAssetIds,
+        updatedAt: now(),
+      })
+      .where(and(eq(storyboards.id, storyboardId), eq(storyboards.projectId, projectId)))
+      .run();
+  });
 
   const updated = db
     .select()

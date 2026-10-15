@@ -10,7 +10,11 @@
  * `ownerId` 必须是内部可信身份（已鉴权用户，或任务所属项目的 owner），绝不能取自请求体。
  * ownerId 为 null 时只返回内置定义，等同于系统层的视角。
  */
-import { type MarkArtLandDb, personalProviderDefinitions } from "@markartland/db";
+import {
+  type DbTransaction,
+  type MarkArtLandDb,
+  personalProviderDefinitions,
+} from "@markartland/db";
 import { BUILTIN_PROVIDERS } from "@markartland/providers";
 import {
   CONNECTION_KINDS,
@@ -71,7 +75,7 @@ function parsePersonalRow(row: PersonalRow, ownerId: string): ProviderDef | null
  * 只包含能通过 schema 校验、且行 id 与定义内 id 一致的行。
  */
 export function personalProviderDefinitionRows(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   ownerId: string,
 ): VisibleProviderDefinition[] {
   const rows = db
@@ -106,7 +110,7 @@ export function personalProviderDefinitionRows(
  * 同一个 id 也不会出现两次。
  */
 export function visibleProviderDefinitions(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   ownerId: string | null,
 ): ProviderDef[] {
   return visibleProviderDefinitionEntries(db, ownerId).map((entry) => entry.def);
@@ -117,7 +121,7 @@ export function visibleProviderDefinitions(
  * （origin / revision / requestId）。
  */
 export function visibleProviderDefinitionEntries(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   ownerId: string | null,
 ): VisibleProviderDefinition[] {
   const entries: VisibleProviderDefinition[] = BUILTIN_PROVIDERS.map((def) => ({

@@ -98,8 +98,7 @@ export function saveEpisodeRevision(
   const invalidNote = validNote(input.note);
   if (invalidNote) return invalidNote;
   return db.transaction((tx) => {
-    const transactionalDb = tx as unknown as MarkArtLandDb;
-    return snapshotEpisodeBeforeMutation(transactionalDb, projectId, episodeId, {
+    return snapshotEpisodeBeforeMutation(tx, projectId, episodeId, {
       reason: input.reason,
       expectedVersion: context.expectedVersion,
       note: input.note,
@@ -274,8 +273,7 @@ export function restoreEpisodeRevision(
     return domainFailure("invalid_input", "Revision snapshot contains invalid aggregate rows");
   try {
     return db.transaction((tx) => {
-      const transactionalDb = tx as unknown as MarkArtLandDb;
-      const preRestore = snapshotEpisodeBeforeMutation(transactionalDb, projectId, episodeId, {
+      const preRestore = snapshotEpisodeBeforeMutation(tx, projectId, episodeId, {
         reason: "restore",
         expectedVersion: context.expectedVersion,
         note: input.note,
@@ -321,10 +319,10 @@ export function restoreEpisodeRevision(
       }
 
       // 先清空本集视频轨（连同候选与 join 行）再重建：顺序不能反，重建后的轨道状态一律回到未生成。
-      const clearTracks = clearEpisodeTracksForRestore(transactionalDb, context, episodeId);
+      const clearTracks = clearEpisodeTracksForRestore(tx, context, episodeId);
       if (!clearTracks.ok) throw new RevisionAbort(clearTracks);
       const restoreBoards = restoreEpisodeStoryboards(
-        transactionalDb,
+        tx,
         context,
         episodeId,
         restoreCollections.boards,
@@ -332,7 +330,7 @@ export function restoreEpisodeRevision(
       );
       if (!restoreBoards.ok) throw new RevisionAbort(restoreBoards);
       const restoreTracks = restoreEpisodeTracks(
-        transactionalDb,
+        tx,
         context,
         episodeId,
         restoreCollections.tracks,

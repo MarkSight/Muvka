@@ -800,7 +800,9 @@ export function stateAccess(projectId: string): ProjectStateAccess {
           return row;
         }
         case "script_episodes": {
-          const ids = Array.isArray(query?.ids) ? (query?.ids as string[]) : null;
+          const ids = Array.isArray(query?.ids)
+            ? (query?.ids as unknown[]).filter((v): v is string => typeof v === "string")
+            : null;
           if (ids && ids.length > 0) {
             return db
               .select()
@@ -2965,7 +2967,8 @@ export function stateAccess(projectId: string): ProjectStateAccess {
           continuityPayload = { assetGenerationPlan: admission.value.identityPlan };
         }
       }
-      const explicitModel = (input.model as string | null) ?? null;
+      const explicitModel =
+        typeof input.model === "string" && input.model.trim() ? input.model : null;
       const workflowBinding = resolveProjectTaskBinding(db, projectId, {
         type,
         relatedObjectKind: relatedObject?.kind,

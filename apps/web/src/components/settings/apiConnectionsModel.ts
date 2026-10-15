@@ -20,6 +20,7 @@
  */
 
 import { api } from "@/lib/api";
+import { dictLookup } from "@/lib/i18n/lookup";
 import { useI18n } from "@/lib/i18n/provider";
 import {
   CONNECTION_KINDS,
@@ -27,6 +28,7 @@ import {
   type ConnectionKind,
   CreatePersonalProviderBodySchema,
   type PersonalProviderDefinitionInput,
+  TransportKind,
   transportAllowsKind,
 } from "@markartland/shared";
 import { resolveEffectiveConcurrency } from "@markartland/shared";
@@ -712,9 +714,18 @@ export interface ConnectionDraft {
   requestId: string;
 }
 
+/**
+ * 协议字符串先过 `TransportKind` schema 再查矩阵：transport 常来自用户输入（草稿、定义 DTO），
+ * 垃圾值在这里返回 false，而不是靠 as never 绕过类型检查静默通过。
+ */
+export function transportStringAllowsKind(transport: string, kind: ConnectionKind): boolean {
+  const parsed = TransportKind.safeParse(transport);
+  return parsed.success && transportAllowsKind(parsed.data, kind);
+}
+
 /** 某个协议可以服务的类别——抽屉的协议下拉只给这些。 */
 export function selectableCapabilities(transport: string): ConnectionKind[] {
-  return CONNECTION_KINDS.filter((kind) => transportAllowsKind(transport as never, kind));
+  return CONNECTION_KINDS.filter((kind) => transportStringAllowsKind(transport, kind));
 }
 
 /**
@@ -744,7 +755,7 @@ export function draftBlockReason(draft: ConnectionDraft): string | null {
   if (draft.baseUrl.trim().length === 0) return "base_url_required";
   // 类别与协议矛盾：所选协议服务不了某个已勾选类别。
   const contradictory = draft.capabilities.filter(
-    (kind) => !transportAllowsKind(draft.transport as never, kind),
+    (kind) => !transportStringAllowsKind(draft.transport, kind),
   );
   if (contradictory.length > 0) return "transport_kind_mismatch";
   return null;
@@ -838,5 +849,5 @@ export function transportLabel(transport: string, t: (key: string) => string): s
 /** 把词条表包成「给类别取标签」的函数，缺失的 key 原样返回，便于发现漏翻。 */
 export function useConnectionKindLabels() {
   const { t } = useI18n();
-  return (kind: ConnectionKind) => connectionKindLabel(kind, (key) => (t as never)[key] ?? key);
+  return (kind: ConnectionKind) => connectionKindLabel(kind, (key) => dictLookup(t, key) ?? key);
 }

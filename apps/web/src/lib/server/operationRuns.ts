@@ -27,7 +27,7 @@
 
 import { createHash } from "node:crypto";
 
-import type { MarkArtLandDb } from "@markartland/db";
+import type { DbTransaction, MarkArtLandDb } from "@markartland/db";
 import {
   operationNodeRevisions,
   productionEvents,
@@ -158,7 +158,7 @@ function separateNoteNodes(
  * 占位行的 `attempt` 为 0，因此不会被当成真实尝试去推进。
  */
 function registerNoteNodePlaceholders(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   runId: string,
   noteNodeIds: string[],
@@ -577,7 +577,7 @@ function outcomeToOperationState(
  * 图在启动时冻结进事件，之后不再变动，所以这里可以直接当事实来源用。
  */
 function readGraphSnapshot(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   runId: string,
 ): { nodeIds: string[]; edges: OperationEdge[] } | null {
   const event = db
@@ -599,7 +599,7 @@ function readGraphSnapshot(
  * `inputHash` 直接用操作键填充（同一运行同一节点同一尝试只会有一行），初始状态 `registered`。
  */
 function registerWorkflowNodeOperation(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   runId: string,
   nodeId: string,
@@ -631,7 +631,7 @@ function registerWorkflowNodeOperation(
  * 同一个节点有多行时取 `attempt` 最大的一行；没有记录的节点值为 `null`。
  */
 function loadNodeOperationStates(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   runId: string,
   nodeIds: string[],
 ): Map<string, { state: string; attempt: number } | null> {
@@ -713,7 +713,7 @@ function buildRunState(
  * 隔离：`context.projectId` 与命令里的 `projectId` 不一致时报 `invalid_input`。
  */
 function startWorkflowRunInTransaction(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   input: unknown,
 ): DomainResult<WorkflowRunState> {
@@ -901,7 +901,7 @@ function startWorkflowRunInTransaction(
  * `not_found` 处理，不泄露存在性。
  */
 function advanceNodeRunInTransaction(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   input: unknown,
 ): DomainResult<AdvanceNodeRunResult> {
@@ -1222,7 +1222,7 @@ export function startWorkflowRun(
   let failure: DomainResult<WorkflowRunState> | undefined;
   try {
     return db.transaction((tx) => {
-      const result = startWorkflowRunInTransaction(tx as unknown as MarkArtLandDb, context, input);
+      const result = startWorkflowRunInTransaction(tx, context, input);
       if (!result.ok) {
         failure = result;
         throw aborted;
@@ -1249,7 +1249,7 @@ export function advanceNodeRun(
   let failure: DomainResult<AdvanceNodeRunResult> | undefined;
   try {
     return db.transaction((tx) => {
-      const result = advanceNodeRunInTransaction(tx as unknown as MarkArtLandDb, context, input);
+      const result = advanceNodeRunInTransaction(tx, context, input);
       if (!result.ok) {
         failure = result;
         throw aborted;

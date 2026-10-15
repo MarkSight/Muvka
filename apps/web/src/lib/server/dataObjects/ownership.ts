@@ -406,6 +406,11 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
         reason:
           "Explicit scope-projection repair (首页会话式生成与项目选择 D-022) re-derives tasks.scope_id from the owning creation scope; the read path never calls it.",
       },
+      {
+        kind: "maintenance",
+        path: "scripts/oneoff-recover-hailuo-20261004.mjs",
+        reason: "One-off recovery seeds pending task rows to retry lost Hailuo generations.",
+      },
     ],
     temporaryDirectWriters: [],
   },
@@ -463,7 +468,15 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
       "apps/web/src/app/api/projects/[projectId]/model-override/route.ts",
     ],
     writePolicy: "owner_only",
-    writeExceptions: [purgeException],
+    writeExceptions: [
+      purgeException,
+      {
+        kind: "maintenance",
+        path: "scripts/oneoff-import-studio-workflows-20261005.mjs",
+        reason:
+          "One-off studio workflow import rebinds default model slots while seeding the workflows.",
+      },
+    ],
     temporaryDirectWriters: [],
   },
   {
@@ -631,7 +644,14 @@ export const DATA_OBJECT_OWNERSHIP: readonly DataObjectOwnership[] = [
     queryOwner: "apps/web/src/lib/server/comfyAdapt.ts",
     adapters: ["apps/web/src/app/api/comfy-files"],
     writePolicy: "owner_only",
-    writeExceptions: [],
+    writeExceptions: [
+      {
+        kind: "maintenance",
+        path: "scripts/oneoff-import-studio-workflows-20261005.mjs",
+        reason:
+          "One-off studio workflow import seeds content-addressed comfyApiFiles rows idempotently.",
+      },
+    ],
     temporaryDirectWriters: [],
   },
   {

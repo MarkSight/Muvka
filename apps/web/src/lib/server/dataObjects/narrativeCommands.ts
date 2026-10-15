@@ -35,6 +35,7 @@ import {
   projectChange,
 } from "@markartland/shared";
 import { and, eq, inArray } from "drizzle-orm";
+import type { SQLiteColumn, SQLiteTableWithColumns } from "drizzle-orm/sqlite-core";
 import {
   type ChapterEventWriteInput,
   deleteChapterEventsAndResequence,
@@ -794,6 +795,17 @@ export function deleteEpisodeOutlines(db: MarkArtLandDb, context: OperationConte
 }
 
 /**
+ * 集合类表（角色/世界观/分集大纲/创作记忆）的公共形状：只约束共有列 `id` 与 `projectId`。
+ * 用 drizzle 的表类型而不是裸 `any`，让这些列名与值进入编译期检查；列值保持 any 语义以免泛型列收窄误报。
+ */
+type CollectionTable = SQLiteTableWithColumns<{
+  name: string;
+  schema: string | undefined;
+  columns: { id: SQLiteColumn<any>; projectId: SQLiteColumn<any> };
+  dialect: "sqlite";
+}>;
+
+/**
  * 集合类表的通用 upsert：行必须带本项目 `projectId`，否则 `invalid_relation`。
  *
  * id 已被别的项目占用时按 `not_found` 拒绝（不是覆盖）——避免用 id 探测或改写他人数据。
@@ -802,7 +814,7 @@ export function deleteEpisodeOutlines(db: MarkArtLandDb, context: OperationConte
 function upsertCollectionRow<T extends { id: string; projectId: string }>(
   db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
-  table: any,
+  table: CollectionTable,
   row: T,
   domain: Parameters<typeof projectChange>[0],
 ) {
@@ -826,7 +838,7 @@ function upsertCollectionRow<T extends { id: string; projectId: string }>(
 function deleteCollectionRows(
   db: MarkArtLandDb,
   context: OperationContext,
-  table: any,
+  table: CollectionTable,
   ids: string[],
   domain: Parameters<typeof projectChange>[0],
 ) {
@@ -842,10 +854,10 @@ function deleteCollectionRows(
 }
 
 /** 集合类表的整体替换：在事务里清空本项目行再写入；任一行 `projectId` 不符返回 `invalid_relation`。 */
-function replaceCollection<T extends { projectId: string }>(
+function replaceCollection<T extends { id: string; projectId: string }>(
   db: MarkArtLandDb,
   context: OperationContext,
-  table: any,
+  table: CollectionTable,
   rows: T[],
   domain: Parameters<typeof projectChange>[0],
 ) {
@@ -866,7 +878,7 @@ function replaceCollection<T extends { projectId: string }>(
  * `id`、项目、创建/更新时间由这里生成，调用方只提供内容字段；写入后发 `creative_memory` 变更。
  */
 export function createCreativeMemory(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   input: Omit<typeof creativeMemory.$inferInsert, "id" | "projectId" | "createdAt" | "updatedAt">,
 ) {

@@ -35,7 +35,6 @@ import { useI18n } from "@/lib/i18n/provider";
 import {
   CONNECTION_MODEL_TOKEN_MAX,
   type ConnectionKind,
-  transportAllowsKind,
   transportsForKinds,
 } from "@markartland/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -51,6 +50,7 @@ import {
   nextEnabledModels,
   personalDefinitionUpdate,
   transportLabel,
+  transportStringAllowsKind,
   withModelAdded,
   withModelRemoved,
 } from "./apiConnectionsModel";
@@ -304,7 +304,7 @@ export function PersonalConnectionModels({
 
   // 只有当连接级协议真的能服务这个类别时，模型才可以继承它。多模态连接靠逐模型协议覆盖把别的类别
   // 接出去，所以表单必须给出这个覆盖项——否则纯文本协议会把其它页签全变成死路。
-  const inherits = transportAllowsKind(card.transport as never, kind);
+  const inherits = transportStringAllowsKind(card.transport, kind);
   const protocols = transportsForKinds([kind]);
   const [transport, setTransport] = useState(() => protocols[0] ?? "");
 

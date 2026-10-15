@@ -526,7 +526,7 @@ export interface RegisterOperationInput {
  * `operation_registered` 事件；复用时不写库。
  */
 export function registerOperation(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   run: RunRow,
   input: RegisterOperationInput,
 ): DomainResult<{ record: typeof productionOperations.$inferSelect; reused?: boolean }> {
@@ -631,7 +631,7 @@ export function registerOperation(
  * `exhausted` 不发事件）；事件 payload 带 outputRefs 与可选 outputs。
  */
 export function transitionOperation(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   runId: string,
   projectId: string,
   operationKey: string,

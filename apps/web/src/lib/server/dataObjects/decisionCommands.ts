@@ -122,7 +122,7 @@ function requireHuman(context: OperationContext, actorId: string): DomainResult<
 
 /** 按项目 + id 读候选；查不到返回 `undefined`，调用方据此回 `not_found`（不区分不存在与不属于本项目）。 */
 function ownedCandidate(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   candidateId: string,
 ): DecisionCandidate | undefined {
@@ -140,7 +140,7 @@ function ownedCandidate(
 
 /** 按项目 + id 读已确认决策；只认 `kind = "decision"` 的记忆行。 */
 function ownedDecision(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   decisionId: string,
 ): ConfirmedDecision | undefined {
@@ -159,7 +159,7 @@ function ownedDecision(
 
 /** 列出项目内同 `decisionKey` 的已确认决策，新的在前，用于冲突判定与展示。 */
 function decisionConflicts(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   decisionKey: string,
 ): ConfirmedDecision[] {
@@ -540,7 +540,7 @@ export function confirmDecisionCandidate(
   let result: DomainResult<ConfirmDecisionResult>;
   try {
     result = db.transaction((tx) => {
-      const transactionalDb = tx as unknown as MarkArtLandDb;
+      const transactionalDb = tx;
       const current = ownedCandidate(transactionalDb, projectId, candidateId);
       if (!current) return domainFailure("not_found", "Decision candidate not found");
       if (current.status !== "provisional") {

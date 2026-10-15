@@ -13,7 +13,7 @@
  * 出图背景不干净、视图数量漂移 → 已删除那五个章节；
  * 见 docs/fixlog/20260905-角色三视图与风格锚定丢失.md。
  */
-import { type MarkArtLandDb, directorStyles, projects } from "@markartland/db";
+import { type DbTransaction, type MarkArtLandDb, directorStyles, projects } from "@markartland/db";
 import { DEFAULT_VIDEO_RATIO } from "@markartland/shared/projectOptions";
 import { eq } from "drizzle-orm";
 import { skillSource } from "./skills";
@@ -236,7 +236,10 @@ export function extractNamedStyleSection(pack: string, names: string[]): string 
  * 匹配靠 `normalize` 忽略分隔符差异（`artStyle` 与技能名去掉 `style-` 前缀后比较）；
  * 项目没有 artStyle 或没有包匹配时返回 `null`，调用方退回未经打磨的提示词。
  */
-export function styleManualForProject(db: MarkArtLandDb, projectId: string): string | null {
+export function styleManualForProject(
+  db: MarkArtLandDb | DbTransaction,
+  projectId: string,
+): string | null {
   const project = db
     .select({ artStyle: projects.artStyle })
     .from(projects)
@@ -274,7 +277,7 @@ export function artManualForProject(
  *
  * 空白值回退到产品默认 `DEFAULT_VIDEO_RATIO`，不让空串悄悄变成 provider 的 16:9 默认。
  */
-export function projectVideoRatio(db: MarkArtLandDb, projectId: string): string {
+export function projectVideoRatio(db: MarkArtLandDb | DbTransaction, projectId: string): string {
   const project = db
     .select({ videoRatio: projects.videoRatio })
     .from(projects)
@@ -293,7 +296,7 @@ export function projectVideoRatio(db: MarkArtLandDb, projectId: string): string 
  * 包或小节缺失时返回 `null`；artStyle 为空时 `styleManualForProject` 已经回退到默认包。
  */
 export function artStyleVideoTags(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
 ): { english: string | null; seedanceCn: string | null } {
   const pack = styleManualForProject(db, projectId);
@@ -360,7 +363,7 @@ export function parseArtStyleVideoTags(pack: string | null): {
  * 解析；包或对应小节缺失时返回 `null`。
  */
 export function artStyleAnchors(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
 ): { positive: string | null; negative: string | null } {
   const pack = styleManualForProject(db, projectId);
@@ -433,7 +436,10 @@ function modeBDefaultPositive(lines: string[]): string | null {
  * 项目绑定的导演风格的简短视觉片段，拼在视频提示词前面（`buildVideoPrompt` 的 `styleFragment` 槽），
  * 在不动各模型提示词格式的前提下把风格接回视频生成；没有绑定导演风格时返回 `null`。
  */
-export function directorStyleFragment(db: MarkArtLandDb, projectId: string): string | null {
+export function directorStyleFragment(
+  db: MarkArtLandDb | DbTransaction,
+  projectId: string,
+): string | null {
   const project = db
     .select({ directorStyleId: projects.directorStyleId })
     .from(projects)

@@ -30,6 +30,7 @@
  */
 import { createHash } from "node:crypto";
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   and,
   assets,
@@ -391,7 +392,7 @@ export function buildGamePromoPromptAssembly(input: GamePromoPromptAssemblyInput
 }
 
 /** 按项目与 kind 读一行 `scriptWorkspaces`；promo 的骨架与策略工作区都存在这里。 */
-function promoWorkspaceRow(db: MarkArtLandDb, projectId: string, kind: string) {
+function promoWorkspaceRow(db: MarkArtLandDb | DbTransaction, projectId: string, kind: string) {
   return db
     .select()
     .from(scriptWorkspaces)
@@ -415,7 +416,7 @@ function promoWorkspaceCandidates(
  * 都没有时用项目简介拼一句，简介也为空才给降级标记——降级标记会进提示词正文，能被事后审计看到。
  */
 function readPromoWorldVisualAnchors(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   projectIntro: string,
 ): string[] {
@@ -447,7 +448,7 @@ function readPromoClipBrief(structured: unknown): Record<string, unknown> {
  * 去重后以「；」连接。全空返回「叙事风格包缺失」占位（同样会进正文，便于审计发现降级）。
  */
 function readPromoNarrativeStylePack(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   clipBrief: Record<string, unknown>,
 ): string {
@@ -480,7 +481,7 @@ function readPromoNarrativeStylePack(
  * 特征卡缺失是降级场景，由 `promoFeatureCardMarker` 在正文里标出来。
  */
 function promoFeatureCardInput(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   assetId: string,
 ): PromoFeatureCardInput & { assetType: string | null } {
@@ -529,7 +530,7 @@ function promoFeatureCardInput(
  * 返回时把第一个角色当主角（`leadCharacters`），其余算配角——提示词里主角锁写得更靠前。
  */
 function readPromoFeatureCardInputs(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   memberRows: readonly (typeof storyboards.$inferSelect)[],
   clipBrief: Record<string, unknown>,
@@ -794,8 +795,7 @@ export async function runObjectPromptGeneration(
   }
 
   db.transaction((tx) => {
-    const transactionDb = tx as unknown as MarkArtLandDb;
-    const latest = resolveObjectPrompt(transactionDb, task.projectId, target, task.model);
+    const latest = resolveObjectPrompt(tx, task.projectId, target, task.model);
     // 只防「半读」：本对象自己的提示词在生成期间被撰写，或它的依赖在生成期间漂移
     // （跟生成起点 before 比，不跟更早的入队快照比）。生成开始前的漂移无所谓——
     // output 本来就是按当时的 before 依赖算出来的。
@@ -808,7 +808,7 @@ export async function runObjectPromptGeneration(
         "提示词或关联依赖在生成期间发生变化，本次生成结果未覆盖。",
       );
     }
-    writePrompt(transactionDb, task.projectId, target, output, "authored");
+    writePrompt(tx, task.projectId, target, output, "authored");
   });
   promptTrace({
     operationId: task.id,
@@ -953,8 +953,7 @@ export async function authorObjectPrompt(
     options.traceOperationId,
   );
   db.transaction((tx) => {
-    const transactionDb = tx as unknown as MarkArtLandDb;
-    const latest = resolveObjectPrompt(transactionDb, projectId, target, options.authoringModel);
+    const latest = resolveObjectPrompt(tx, projectId, target, options.authoringModel);
     if (
       promptFingerprint(latest.currentPrompt) !== promptFingerprint(before.currentPrompt) ||
       latest.manifest.fingerprint !== before.manifest.fingerprint
@@ -964,7 +963,7 @@ export async function authorObjectPrompt(
         "提示词或关联依赖在生成期间发生变化，本次生成结果未覆盖。",
       );
     }
-    writePrompt(transactionDb, projectId, target, output, "authored");
+    writePrompt(tx, projectId, target, output, "authored");
   });
   promptTrace({
     operationId: options.traceOperationId,
@@ -1056,7 +1055,7 @@ export function recordPromptGenerationFailure(task: TaskRow, error: unknown): vo
  * 调用点：入队、worker 启动（生成基线）、保存事务内（比对基准）、只读预览。
  */
 export function resolveObjectPrompt(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   target: Target,
   authoringModel?: string | null,
@@ -1942,7 +1941,12 @@ export function previewObjectPromptBasis(
  * 错误码语义保持不变：未命中/技能失效 → prompt_style_skill_missing，
  * 配置歧义 → prompt_style_skill_ambiguous（fail-closed，不回退整包）。
  */
-function resolveStyle(db: MarkArtLandDb, projectId: string, artStyle: string, targetKind?: string) {
+function resolveStyle(
+  db: MarkArtLandDb | DbTransaction,
+  projectId: string,
+  artStyle: string,
+  targetKind?: string,
+) {
   const pack = styleManualForProject(db, projectId);
   if (!pack) {
     throw new PromptGenerationError("prompt_style_skill_missing", "项目风格没有对应的有效 Skill。");
@@ -1983,7 +1987,7 @@ function resolveStyle(db: MarkArtLandDb, projectId: string, artStyle: string, ta
 }
 
 /** 项目的图片模型提示词画像；取默认图片模型，缺模型或没声明能力时抛 `prompt_target_profile_missing`。 */
-function imagePromptProfile(db: MarkArtLandDb, projectId: string) {
+function imagePromptProfile(db: MarkArtLandDb | DbTransaction, projectId: string) {
   const modelRef = defaultModelRefForKind(db, projectId, "image");
   const resolved = resolveImageModel(db, projectId, modelRef);
   return {
@@ -1998,7 +2002,11 @@ function imagePromptProfile(db: MarkArtLandDb, projectId: string) {
  * 指定视频模型的提示词画像。`promptFormat` 决定正文格式与关键帧契约（见 `resolveModel` 的说明），
  * `maxReferenceImages`/`supportsAudio` 决定正文里能写多少张参考图、能不能描述声音。
  */
-function videoPromptProfile(db: MarkArtLandDb, projectId: string, modelRef: string | null) {
+function videoPromptProfile(
+  db: MarkArtLandDb | DbTransaction,
+  projectId: string,
+  modelRef: string | null,
+) {
   const resolved = resolveVideoModel(db, projectId, modelRef);
   return {
     providerId: resolved.providerId,
@@ -2010,12 +2018,20 @@ function videoPromptProfile(db: MarkArtLandDb, projectId: string, modelRef: stri
 }
 
 /** 图片模型解析：只是一个按 `image` 种类绑定的窄入口，供 `imagePromptProfile` 用。 */
-function resolveImageModel(db: MarkArtLandDb, projectId: string, ref: string | null) {
+function resolveImageModel(
+  db: MarkArtLandDb | DbTransaction,
+  projectId: string,
+  ref: string | null,
+) {
   return resolveModel(db, projectId, "image", ref);
 }
 
 /** 视频模型解析：按 `video` 种类绑定的窄入口。 */
-function resolveVideoModel(db: MarkArtLandDb, projectId: string, ref: string | null) {
+function resolveVideoModel(
+  db: MarkArtLandDb | DbTransaction,
+  projectId: string,
+  ref: string | null,
+) {
   return resolveModel(db, projectId, "video", ref);
 }
 
@@ -2027,7 +2043,7 @@ function resolveVideoModel(db: MarkArtLandDb, projectId: string, ref: string | n
  * `prompt_target_profile_missing`——下游要按模型的声明选引擎方言、关键帧契约与参考图能力，拿不到就宁可不生成。
  */
 function resolveModel<K extends "image" | "video">(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   kind: K,
   ref: string | null,
@@ -2296,7 +2312,7 @@ function streamPromptCandidate(task: TaskRow, target: Target, text: string): voi
  * （手动编辑等其它写入者走自己的状态复位规则）。
  */
 function writePrompt(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   target: Target,
   prompt: string,
@@ -2344,7 +2360,7 @@ function parseTaskTarget(task: TaskRow): Target {
  * `prompt_reference_missing`/`prompt_base_asset_missing`，不静默跳过引用。
  */
 function resolveAssetDependency(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   id: string,
   hintedKind: string,
@@ -2389,7 +2405,7 @@ function resolveAssetDependency(
  * 返回 undefined 表示资产与衍生资产里都查不到。
  */
 function resolveBlockingActorLabel(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   assetId: string,
 ): string | undefined {
@@ -2427,7 +2443,7 @@ export type VideoTrackReferenceClosureItem = {
  * 创建时间与名称，保证结果稳定可复现）。其余引用原样透传。
  */
 export function resolveVideoTrackReferenceClosure(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   refs: readonly VideoTrackReferenceClosureItem[],
 ): VideoTrackReferenceClosureItem[] {
@@ -2510,7 +2526,7 @@ function pickImageFlow(row: typeof imageFlows.$inferSelect) {
 
 /** clip 的静态提示词画像：消费模型的语义还没定稿，只带项目交付画幅，
  * 让依赖闭包能闭合，又不依赖脆弱的外部模型查询。 */
-function clipPromptProfile(db: MarkArtLandDb, projectId: string) {
+function clipPromptProfile(db: MarkArtLandDb | DbTransaction, projectId: string) {
   return { kind: "clip" as const, aspect: projectVideoRatio(db, projectId) };
 }
 

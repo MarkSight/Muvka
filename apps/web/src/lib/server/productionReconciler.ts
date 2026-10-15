@@ -20,6 +20,7 @@
  * 表写入的调用形态。
  */
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   productionEvents,
   productionOperations,
@@ -380,7 +381,7 @@ export function reconcileRun(
   const commit = db.transaction((tx) => {
     // 所有 operation/outbox 写入都必须走事务句柄。曾经误用外层连接，让本该一个事务的两次写入
     // 变成两次独立提交，中间崩溃就留下不一致。
-    const txDb = tx as unknown as MarkArtLandDb;
+    const txDb = tx;
     for (const pending of outcome.enqueued) {
       const spec = expected.find(
         (candidate) => operationKeyString(candidate.key) === pending.operationKey,

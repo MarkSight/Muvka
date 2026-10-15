@@ -504,7 +504,7 @@ export function createPersonalProviderDefinition(
  * 只改定义自己的行，凭证行保持原 id：改模型不会让用户已保存的 API key 失效。
  */
 export function updatePersonalProviderDefinition(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   input: {
     userId: string;
     providerId: string;

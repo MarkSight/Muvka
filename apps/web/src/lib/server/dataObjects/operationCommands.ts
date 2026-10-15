@@ -24,6 +24,7 @@
 import { createHash } from "node:crypto";
 import { operationCommandReceipts } from "@markartland/db";
 import {
+  type DbTransaction,
   type MarkArtLandDb,
   operationEdges,
   operationNodeRevisions,
@@ -406,7 +407,7 @@ function missing() {
  * 副作用：追加一行工作流定义，`revision: 0`、`state: "draft"`。
  */
 function createWorkflowCommand(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   input: CreateWorkflowInput,
 ): ProductionResult<{ workflow: WorkflowDefinitionRevision; reused: boolean }> {
   const parsed = CreateWorkflowInputSchema.safeParse(input);
@@ -475,7 +476,7 @@ function createWorkflowCommand(
  * 不同、或已归档 → `stale_revision`；同 id 同内容返回已有节点（`reused: true`），不写库。
  */
 function addOperationCommand(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   input: AddOperationInput,
 ): ProductionResult<{ operation: OperationNode; revision: number; reused: boolean }> {
   const parsed = AddOperationInputSchema.safeParse(input);
@@ -554,7 +555,7 @@ function addOperationCommand(
  * 端口或图校验不过 → `invalid_input`；工作流或节点找不到 → `reference_unavailable`。
  */
 function updateOperationCommand(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   input: UpdateOperationInput,
 ): ProductionResult<{ operation: OperationNode; revision: number }> {
   const parsed = UpdateOperationInputSchema.safeParse(input);
@@ -615,7 +616,7 @@ function updateOperationCommand(
  * 已存在的同内容边原样返回，不重复写。边的 `revision` 取工作流推进后的修订号。
  */
 function linkOperationsCommand(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   input: LinkOperationsInput,
 ): ProductionResult<{ edge: OperationEdge }> {
   const parsed = LinkOperationsInputSchema.safeParse(input);
@@ -678,7 +679,7 @@ function linkOperationsCommand(
  * 仍被边引用的节点拒绝归档（`invalid_input`），先删边再归档。
  */
 function deleteOperationCommand(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   input: DeleteOperationInput,
 ): ProductionResult<{ operationId: string; revision: number }> {
   const parsed = DeleteOperationInputSchema.safeParse(input);
@@ -725,10 +726,10 @@ function deleteOperationCommand(
  * 查回执、执行命令、写回执都在同一个事务里。
  */
 function withReceipt<T>(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   command: string,
   input: { projectId: string; requestId: string },
-  execute: (db: MarkArtLandDb) => ProductionResult<T>,
+  execute: (db: MarkArtLandDb | DbTransaction) => ProductionResult<T>,
 ): ProductionResult<T> {
   /** 递归按键名排序，让同一份入参的不同键序得到同一个哈希。 */
   const stable = (value: unknown): unknown =>
@@ -764,7 +765,7 @@ function withReceipt<T>(
       // 重放：直接回放首次结果，不再执行命令，也不校验当前库状态。
       return receipt.result as ProductionResult<T>;
     }
-    const result = execute(tx as unknown as MarkArtLandDb);
+    const result = execute(tx);
     // 只给成功结果留回执：失败多为暂时性问题（或调用方参数错误），应允许同 requestId 重试。
     if (result.ok)
       tx.insert(operationCommandReceipts)

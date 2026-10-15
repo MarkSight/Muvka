@@ -323,7 +323,7 @@ export function deleteAssetRows(
  * 分镜里顺序最靠前的那条；一条都不剩时同时清掉 `storyboardImagePath`，避免轨仍指向已删图片。
  */
 export function deleteStoryboardRows(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   ids: string[],
   taskCenter?: TaskCenter,

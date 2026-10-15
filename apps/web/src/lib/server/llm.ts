@@ -29,7 +29,12 @@ import {
   providerErrorAllowsRetry,
   retryDecision,
 } from "@markartland/agent";
-import { type MarkArtLandDb, materializeForProvider, modelBindings } from "@markartland/db";
+import {
+  type DbTransaction,
+  type MarkArtLandDb,
+  materializeForProvider,
+  modelBindings,
+} from "@markartland/db";
 import { resolveTextModel } from "@markartland/providers";
 import {
   type ProviderConfig,
@@ -190,7 +195,7 @@ export function resolveTextModelCandidate(
  * 否则抛「没有可用文本模型」的中文提示（文案直接给用户看）。
  */
 export function resolveTextLlm(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   modelName?: string | null,
 ): ResolvedText {
@@ -203,7 +208,7 @@ export function resolveTextLlm(
  * `ownerId` 可以是 null（归属未知），此时可见性等同于项目不存在，只看系统层。
  */
 export function resolveTextLlmForOwner(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   ownerId: string | null,
   modelName?: string | null,
 ): ResolvedText {
@@ -286,7 +291,10 @@ export function textModelRefAvailable(
  *
  * `projectId` 用于定位项目覆盖行与解析凭证层（个人连接 → 系统回退）。
  */
-export function defaultTextModelName(db: MarkArtLandDb, projectId: string): string | undefined {
+export function defaultTextModelName(
+  db: MarkArtLandDb | DbTransaction,
+  projectId: string,
+): string | undefined {
   const override = projectModelOverrideRef(db, projectId, "text");
   if (override) return override;
   return defaultTextModelNameForOwner(db, resolveOwnerIdForProject(db, projectId));
@@ -299,7 +307,7 @@ export function defaultTextModelName(db: MarkArtLandDb, projectId: string): stri
  * 不传 ref 会静默丢掉全局默认绑定（D-004）。
  */
 export function defaultTextModelNameForOwner(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   ownerId: string | null,
 ): string | undefined {
   // 用户显式默认优先，且原样返回：它的连接没了就必须以 connection_unavailable 失败，

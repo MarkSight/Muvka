@@ -136,7 +136,7 @@ export function repairInvalidDefaultModelBindings(db: MarkArtLandDb | DbTransact
  * `connection_unavailable` 硬失败；入队路由（如章节事件提取）另有提交前预检。
  */
 export function defaultModelRefForKind(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   projectId: string,
   kind: ModelKind,
 ): string | null {
@@ -151,7 +151,7 @@ export function defaultModelRefForKind(
  * 只有 provider 配置层需要 owner 才能决定。
  */
 export function defaultModelRefForOwner(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   ownerId: string | null,
   kind: ModelKind,
   // 只透传给 `defaultTextModelName` 的项目级补充回退（审计/skill 接线用）；没有项目的调用方不传。
