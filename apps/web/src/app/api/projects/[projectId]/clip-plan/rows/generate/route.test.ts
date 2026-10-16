@@ -62,14 +62,14 @@ describe("clip plan generation route", () => {
     );
   });
 
-  it("maps a missing world bible to the explicit 409 prerequisite", async () => {
+  it("maps a missing complete skeleton to the explicit 409 prerequisite", async () => {
     mocks.enqueueClipPlanGeneration.mockImplementationOnce(() => {
-      throw new mocks.CreativeDocumentTaskError("world_bible_required", 409);
+      throw new mocks.CreativeDocumentTaskError("clip_plan_skeleton_required", 409);
     });
     const response = await POST(request({ count: 1 }), {
       params: Promise.resolve({ projectId: "p" }),
     });
     expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({ error: "world_bible_required" });
+    expect(await response.json()).toEqual({ error: "clip_plan_skeleton_required" });
   });
 });

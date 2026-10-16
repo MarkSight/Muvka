@@ -16,7 +16,7 @@
  *   6. 每句按自己的字符数单独计费，请求引用带句序号。
  * fixture：内存库；林晚、周岚（女）、陈屿（男）；Qwen3 CustomVoice（预设）与 Base（克隆）两条连接。
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -24,6 +24,7 @@ import {
   characterBios,
   mediaCandidates,
   projects,
+  providerConfigs,
   storyboards,
   voiceProfiles,
 } from "@markartland/db";
@@ -41,12 +42,15 @@ import { loadShotDialogueLines } from "./shotDialogueTimeline";
 
 const fakeProvider = vi.hoisted(() => ({
   speech: [] as Record<string, unknown>[],
+  failInput: null as string | null,
 }));
 
 vi.mock("./outboundPolicy", () => {
   const fake = async (url: string, init?: RequestInit): Promise<Response> => {
     if ((init?.method ?? "GET") === "POST" && String(url).endsWith("/v1/audio/speech")) {
-      fakeProvider.speech.push(JSON.parse(String(init?.body)));
+      const body = JSON.parse(String(init?.body));
+      fakeProvider.speech.push(body);
+      if (body.input === fakeProvider.failInput) return new Response("failed", { status: 503 });
       return new Response(new Uint8Array([1, 2, 3, 4]), {
         headers: { "content-type": "audio/wav" },
       });
@@ -72,14 +76,19 @@ const CLONE_MODEL = encodeModelRef("qwen3-tts-base-local", "Qwen3-TTS-12Hz-1.7B-
 
 beforeAll(() => {
   process.env.MARKARTLAND_DATA_DIR = dataRoot;
+  vi.stubGlobal("fetch", () => {
+    throw new Error("unexpected_global_network");
+  });
 });
 afterAll(() => {
+  vi.unstubAllGlobals();
   if (previousDataRoot === undefined) delete process.env.MARKARTLAND_DATA_DIR;
   else process.env.MARKARTLAND_DATA_DIR = previousDataRoot;
   rmSync(dataRoot, { recursive: true, force: true });
 });
 beforeEach(() => {
   fakeProvider.speech = [];
+  fakeProvider.failInput = null;
 });
 
 const makeDb = () =>
@@ -425,8 +434,240 @@ describe("runTtsGeneration（按句克隆合成）", () => {
       .prepare("SELECT reference FROM credit_ledger WHERE kind = 'reserve' ORDER BY rowid")
       .all() as { reference: string }[];
     expect(references.map((r) => r.reference)).toEqual([
-      "tts:task_tts:sb_1:l1:reserve",
-      "tts:task_tts:sb_1:l2:reserve",
+      expect.stringMatching(/^tts:task_tts:sb_1:l1:[a-f0-9]{64}:reserve$/),
+      expect.stringMatching(/^tts:task_tts:sb_1:l2:[a-f0-9]{64}:reserve$/),
     ]);
+  });
+
+  // 回归记录：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
+  it("regression: 官方配音落盘失败不结算成功（2026-10-16）", async () => {
+    const isolatedRoot = mkdtempSync(join(tmpdir(), "tts-write-failure-"));
+    process.env.MARKARTLAND_DATA_DIR = isolatedRoot;
+    try {
+      const db = makeDb();
+      seedReadyProfile(db, isolatedRoot, {
+        name: "林晚音色",
+        gender: "female",
+        assetId: "ast_lin",
+      });
+      seedShot(db, [line("ast_lin", "林晚", "你来了")]);
+      mkdirSync(join(isolatedRoot, "storage"), { recursive: true });
+      writeFileSync(join(isolatedRoot, "storage", "audio"), "blocked directory");
+
+      await expect(runTtsGeneration(db, ttsTask(), undefined, fakeDeps())).rejects.toThrow();
+
+      const receipts = db.$client
+        .prepare("SELECT kind FROM credit_ledger WHERE reference LIKE 'tts:%'")
+        .all();
+      expect(receipts).toEqual(
+        expect.arrayContaining([{ kind: "reserve" }, { kind: "uncertain" }]),
+      );
+      expect(receipts).not.toContainEqual({ kind: "settle" });
+      expect(
+        db
+          .select()
+          .from(mediaCandidates)
+          .all()
+          .filter((row) => row.state === "succeeded"),
+      ).toHaveLength(0);
+    } finally {
+      process.env.MARKARTLAND_DATA_DIR = dataRoot;
+      rmSync(isolatedRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("regression: 官方配音已结算重放复用文件且不再次合成（2026-10-16）", async () => {
+    const db = makeDb();
+    seedReadyProfile(db, dataRoot, { name: "林晚音色", gender: "female", assetId: "ast_lin" });
+    seedShot(db, [line("ast_lin", "林晚", "你来了")]);
+    await runTtsGeneration(db, ttsTask(), undefined, fakeDeps());
+
+    await runTtsGeneration(db, ttsTask(), undefined, fakeDeps());
+
+    expect(fakeProvider.speech).toHaveLength(1);
+    expect(100000 - balance(db, "usr_1")).toBe(3);
+    expect(db.select().from(storyboards).get()?.audioState).toBe("succeeded");
+    expect(loadShotDialogueLines(db, "prj_1", "sb_1")).toHaveLength(1);
+  });
+
+  it("regression: 个人配音连接重放不写扣费凭证也不重复合成（2026-10-16）", async () => {
+    const db = makeDb();
+    db.update(providerConfigs).set({ userId: "usr_1" }).run();
+    seedReadyProfile(db, dataRoot, { name: "林晚音色", gender: "female", assetId: "ast_lin" });
+    seedShot(db, [line("ast_lin", "林晚", "你来了")]);
+    await runTtsGeneration(db, ttsTask(), undefined, fakeDeps());
+    await runTtsGeneration(db, ttsTask(), undefined, fakeDeps());
+
+    expect(fakeProvider.speech).toHaveLength(1);
+    expect(balance(db, "usr_1")).toBe(100000);
+    expect(
+      db.$client.prepare("SELECT kind FROM credit_ledger WHERE reference LIKE 'tts:%'").all(),
+    ).toEqual([]);
+  });
+
+  it("regression: 后句失败保留前句检查点重试仅合成缺句（2026-10-16）", async () => {
+    const db = makeDb();
+    db.update(providerConfigs).set({ userId: "usr_1" }).run();
+    seedReadyProfile(db, dataRoot, { name: "林晚音色", gender: "female", assetId: "ast_lin" });
+    seedShot(db, [line("ast_lin", "林晚", "第一句"), line("ast_lin", "林晚", "第二句")]);
+    fakeProvider.failInput = "第二句";
+
+    await expect(runTtsGeneration(db, ttsTask(), undefined, fakeDeps())).rejects.toThrow();
+
+    expect(
+      loadShotDialogueLines(db, "prj_1", "sb_1", "task_tts").map((entry) => entry.text),
+    ).toEqual(["第一句"]);
+    fakeProvider.failInput = null;
+    await runTtsGeneration(db, ttsTask(), undefined, fakeDeps());
+    expect(fakeProvider.speech.map((body) => body.input)).toEqual(["第一句", "第二句", "第二句"]);
+    expect(loadShotDialogueLines(db, "prj_1", "sb_1").map((entry) => entry.text)).toEqual([
+      "第一句",
+      "第二句",
+    ]);
+  });
+
+  it("regression: 预混取消保留旧选中配音和完成句检查点（2026-10-16）", async () => {
+    const db = makeDb();
+    seedReadyProfile(db, dataRoot, { name: "林晚音色", gender: "female", assetId: "ast_lin" });
+    seedShot(db, [line("ast_lin", "林晚", "你来了")]);
+    db.update(storyboards).set({ audioPath: "storage/audio/previous.wav" }).run();
+    db.insert(mediaCandidates)
+      .values({
+        id: "old_audio",
+        projectId: "prj_1",
+        targetKind: "storyboard",
+        targetId: "sb_1",
+        mediaKind: "audio",
+        state: "succeeded",
+        filePath: "storage/audio/previous.wav",
+        selected: true,
+        createdAt: 1,
+      })
+      .run();
+    const controller = new AbortController();
+    let forwardedSignal: AbortSignal | undefined;
+    const deps = fakeDeps();
+    deps.runFfmpeg = async (args: string[], options?: { signal?: AbortSignal }) => {
+      forwardedSignal = options?.signal;
+      writeFileSync(args.at(-1) as string, "premix");
+      controller.abort();
+    };
+
+    await expect(runTtsGeneration(db, ttsTask(), controller.signal, deps)).rejects.toThrow();
+
+    expect(forwardedSignal).toBe(controller.signal);
+    expect(db.select().from(storyboards).get()?.audioPath).toBe("storage/audio/previous.wav");
+    expect(
+      db
+        .select()
+        .from(mediaCandidates)
+        .all()
+        .filter((row) => row.selected)
+        .map((row) => row.id),
+    ).toEqual(["old_audio"]);
+    expect(loadShotDialogueLines(db, "prj_1", "sb_1", "task_tts")).toHaveLength(1);
+    expect(loadShotDialogueLines(db, "prj_1", "sb_1")).toEqual([]);
+  });
+
+  it("regression: 官方已结算文件在候选登记缺失时仍可重放恢复（2026-10-16）", async () => {
+    const db = makeDb();
+    seedReadyProfile(db, dataRoot, { name: "林晚音色", gender: "female", assetId: "ast_lin" });
+    seedShot(db, [line("ast_lin", "林晚", "你来了")]);
+    await runTtsGeneration(db, ttsTask(), undefined, fakeDeps());
+    db.delete(mediaCandidates).run();
+
+    await runTtsGeneration(db, ttsTask(), undefined, fakeDeps());
+
+    expect(fakeProvider.speech).toHaveLength(1);
+    expect(loadShotDialogueLines(db, "prj_1", "sb_1")).toHaveLength(1);
+    expect(100000 - balance(db, "usr_1")).toBe(3);
+  });
+
+  it("regression: 预混失败后重试复用全部完成句（2026-10-16）", async () => {
+    const db = makeDb();
+    db.update(providerConfigs).set({ userId: "usr_1" }).run();
+    seedReadyProfile(db, dataRoot, { name: "林晚音色", gender: "female", assetId: "ast_lin" });
+    seedShot(db, [line("ast_lin", "林晚", "第一句"), line("ast_lin", "林晚", "第二句")]);
+    const deps = fakeDeps();
+    deps.runFfmpeg = async () => {
+      throw new Error("premix_failed");
+    };
+    await expect(runTtsGeneration(db, ttsTask(), undefined, deps)).rejects.toThrow("premix_failed");
+    expect(loadShotDialogueLines(db, "prj_1", "sb_1")).toEqual([]);
+    expect(loadShotDialogueLines(db, "prj_1", "sb_1", "task_tts")).toHaveLength(2);
+
+    await runTtsGeneration(db, ttsTask(), undefined, fakeDeps());
+
+    expect(fakeProvider.speech).toHaveLength(2);
+    expect(loadShotDialogueLines(db, "prj_1", "sb_1")).toHaveLength(2);
+  });
+
+  it.each(["台词", "锚点转写", "连接"] as const)(
+    "regression: %s变化后同任务不误用旧句（2026-10-16）",
+    async (changed) => {
+      const db = makeDb();
+      db.update(providerConfigs).set({ userId: "usr_1" }).run();
+      const profile = seedReadyProfile(db, dataRoot, {
+        name: "林晚音色",
+        gender: "female",
+        assetId: "ast_lin",
+      });
+      seedShot(db, [line("ast_lin", "林晚", "第一句"), line("ast_lin", "林晚", "第二句")]);
+      fakeProvider.failInput = "第二句";
+      await expect(runTtsGeneration(db, ttsTask(), undefined, fakeDeps())).rejects.toThrow();
+      if (changed === "台词") {
+        db.update(storyboards)
+          .set({
+            videoDesc: {
+              dialogue: [line("ast_lin", "林晚", "已修改"), line("ast_lin", "林晚", "第二句")],
+            },
+          })
+          .run();
+      } else if (changed === "锚点转写") {
+        db.update(voiceProfiles)
+          .set({ anchorTranscript: "已修改锚点" })
+          .where(eq(voiceProfiles.id, profile.id))
+          .run();
+      } else {
+        db.update(providerConfigs)
+          .set({ id: "replacement_connection" })
+          .where(eq(providerConfigs.id, "pcf_qwen3-tts-base-local"))
+          .run();
+      }
+      fakeProvider.failInput = null;
+
+      await runTtsGeneration(db, ttsTask(), undefined, fakeDeps());
+
+      expect(fakeProvider.speech).toHaveLength(4);
+      expect(loadShotDialogueLines(db, "prj_1", "sb_1")).toHaveLength(2);
+    },
+  );
+
+  it("regression: 新任务半批失败不污染旧选中配音的时间轴（2026-10-16）", async () => {
+    const db = makeDb();
+    db.update(providerConfigs).set({ userId: "usr_1" }).run();
+    seedReadyProfile(db, dataRoot, { name: "林晚音色", gender: "female", assetId: "ast_lin" });
+    seedShot(db, [line("ast_lin", "林晚", "旧台词")]);
+    await runTtsGeneration(db, ttsTask(), undefined, fakeDeps());
+    const oldPath = db.select().from(storyboards).get()?.audioPath;
+    db.update(storyboards)
+      .set({
+        videoDesc: {
+          dialogue: [line("ast_lin", "林晚", "新第一句"), line("ast_lin", "林晚", "新第二句")],
+        },
+      })
+      .run();
+    fakeProvider.failInput = "新第二句";
+    const nextTask = { ...ttsTask(), id: "task_next" };
+
+    await expect(runTtsGeneration(db, nextTask, undefined, fakeDeps())).rejects.toThrow();
+
+    expect(db.select().from(storyboards).get()?.audioPath).toBe(oldPath);
+    expect(loadShotDialogueLines(db, "prj_1", "sb_1").map((entry) => entry.text)).toEqual([
+      "旧台词",
+    ]);
+    expect(
+      loadShotDialogueLines(db, "prj_1", "sb_1", "task_next").map((entry) => entry.text),
+    ).toEqual(["新第一句"]);
   });
 });

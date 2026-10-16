@@ -1,4 +1,6 @@
+import { DICTIONARIES } from "@/lib/i18n/dictionaries";
 import { describe, expect, it, vi } from "vitest";
+import { diagnosticCodeText, diagnosticReasonText } from "./diagnosticCodeText";
 import {
   failureMessage,
   invalidateTaskSubmissionQueries,
@@ -107,5 +109,105 @@ describe("task submission owner", () => {
     expect(failureMessage({}, t)).toBe("Operation failed.");
     // 省略 t 的旧形状仅供既有兼容测试，仍回落原文链。
     expect(failureMessage({})).toBe("Failed");
+  });
+});
+
+describe("产品级失败码端到端白话（2026-10-12）", () => {
+  // 形态与生产一致：`api()` 把服务端响应体的 `error` 字段原样抛成 message；
+  // 任务行的失败原因是 `[code] 原文` 或裸码（见 packages/tasks/src/center.ts 的 taskFailureReason）。
+  const SUBMISSION_CODES = [
+    "content_exists",
+    "clip_plan_skeleton_required",
+    // 旧名保留为别名：历史任务行里存的是它，不能因为改名就退化成通用文案。
+    "world_bible_required",
+    "story_skeleton_required",
+    "adaptation_strategy_required",
+    "episode_script_required",
+    "shooting_plan_required",
+    "episode_assets_required",
+    "episode_not_found",
+    "project_brief_required",
+    "invalid_creative_document_task",
+    "invalid_input",
+    "not_found",
+    "skill_route_miss",
+    "skill_route_ambiguous",
+    "skill_route_skill_unknown",
+    "skill_route_skill_disabled",
+  ] as const;
+  const TASK_REASON_CODES = [
+    "generated_content_missing",
+    "story_source_required",
+    "skeleton_stage_dependency_missing",
+    "skeleton_source_changed",
+    "skeleton_content_changed",
+    "skeleton_episode_sources_invalid",
+  ] as const;
+  const LOCALES = ["en", "zh", "ja"] as const;
+
+  it.each(LOCALES)("%s：入队前 409 / 404 的提交失败出白话，不是通用「生成失败」", (locale) => {
+    const t = DICTIONARIES[locale];
+    for (const code of SUBMISSION_CODES) {
+      const text = taskSubmissionErrorMessage(new Error(code), t);
+      expect(text, code).toBe(diagnosticCodeText(code, t));
+      expect(text, code).not.toBe(t.mediaGenerationFailed);
+      expect(text, code).not.toContain(code);
+    }
+  });
+
+  it.each(LOCALES)("%s：任务行的失败原因出白话，方括号与原文不进文案", (locale) => {
+    const t = DICTIONARIES[locale];
+    for (const code of TASK_REASON_CODES) {
+      const text = diagnosticReasonText(`[${code}] internal detail`, t, { locale });
+      expect(text, code).toBe(diagnosticCodeText(code, t));
+      expect(text, code).not.toContain(code);
+      expect(text, code).not.toContain("[");
+    }
+  });
+
+  it("同一个码只有一条文案：批失败与抛错两条通道同源", () => {
+    const t = DICTIONARIES.zh;
+    for (const code of [...SUBMISSION_CODES, ...TASK_REASON_CODES]) {
+      expect(taskSubmissionErrorMessage(new Error(code), t), code).toBe(
+        failureMessage({ code, message: code }, t),
+      );
+    }
+  });
+
+  it("invalid_input 收敛到注册表后不抢更长的码：invalid_input_version_missing 仍走旧分支", () => {
+    // 注册表按词边界命中；`invalid_input` 后面跟 `_` 不算命中，所以更长的码继续落回 include 分支。
+    for (const locale of LOCALES) {
+      const t = DICTIONARIES[locale];
+      expect(taskSubmissionErrorMessage(new Error("invalid_input"), t), locale).toBe(
+        t.errInvalidInput,
+      );
+      expect(
+        taskSubmissionErrorMessage(new Error("invalid_input_version_missing"), t),
+        locale,
+      ).toBe(t.errInputVersionUnavailable);
+    }
+  });
+
+  it("旧行为不变：未登记码与机器码仍回退通用文案，不露原码", () => {
+    for (const locale of LOCALES) {
+      const t = DICTIONARIES[locale];
+      expect(taskSubmissionErrorMessage(new Error("mystery_code"), t), locale).toBe(
+        t.mediaGenerationFailed,
+      );
+      expect(taskSubmissionErrorMessage(new Error("some_unknown_thing"), t), locale).not.toContain(
+        "some_unknown_thing",
+      );
+      // 省略 t 的旧形状仍回落原文链，不被本批改动影响。
+      expect(failureMessage({ code: "mystery_code" })).toBe("mystery_code");
+    }
+  });
+
+  it("内容已存在 / 项目简介缺失 / 请求非法三个码复用既有词条，不出现第二份文案", () => {
+    const t = DICTIONARIES.zh;
+    expect(taskSubmissionErrorMessage(new Error("content_exists"), t)).toBe(t.contentAlreadyExists);
+    expect(taskSubmissionErrorMessage(new Error("project_brief_required"), t)).toBe(
+      t.projectBriefRequired,
+    );
+    expect(taskSubmissionErrorMessage(new Error("invalid_input"), t)).toBe(t.errInvalidInput);
   });
 });

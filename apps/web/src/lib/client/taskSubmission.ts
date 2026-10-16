@@ -110,10 +110,11 @@ export function invalidateTaskSubmissionQueries(
 /**
  * 把提交错误的原始 message 映射成当前语言的提示。
  *
- * 先按稳定 code 匹配（连续性问题、模型未配置、模型连接不可用、输入非法，以及派生路由的
+ * 先走统一诊断码注册表（`diagnosticCodeText`，含连续性、模型未配置、创作文档准入、技能路由四类、
+ * 骨架硬失败等已登记的码），再认注册表之外的旧文本分支（模型连接不可用、派生路由的
  * `source_not_found` / `idempotency_conflict` / `capability_conflict` / `workflow_missing`、
- * 技能路由的 `skill_route_conflict` 等 owner 失败码），再认网络
- * 类错误文案，都不中就把服务端原文显示出来；原文也为空时用 `operationFailed` 兜底。
+ * 技能路由设置的 `skill_route_conflict` 等 owner 码），都不中就把服务端原文显示出来；
+ * 原文也为空时用 `operationFailed` 兜底。
  */
 export function taskSubmissionErrorMessage(error: unknown, t: Dict): string {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
@@ -121,8 +122,10 @@ export function taskSubmissionErrorMessage(error: unknown, t: Dict): string {
   const diagnosticCode = findDiagnosticCode(message);
   const diagnostic = diagnosticCode ? knownDiagnosticCodeText(diagnosticCode, t) : null;
   if (diagnostic) return diagnostic;
+  // 注册表之前的旧通道，只留给「形态上不是码」或尚未登记的 owner 码：它们靠子串认出被包装过的错误
+  // （`api()` 把响应体的 `error` 字段原样抛成 message）。已登记进 `DIAGNOSTIC_ENTRIES` 的码必须从这里
+  // 删掉——同一个码留两套真相，改一处忘一处就再也说不清哪条生效。加分支前先问：这个码能登记吗？
   if (message.includes("model_connection_unavailable")) return t.errModelConnectionUnavailable;
-  if (message.includes("invalid_input")) return t.errInvalidInput;
   // 派生（variant/extend/regenerate）与模板派生路由的 owner 失败码；码表见对应 route 的错误注释。
   if (message.includes("source_not_found")) return t.errSourceNotFound;
   if (message.includes("invalid_relation")) return t.errInvalidRelation;

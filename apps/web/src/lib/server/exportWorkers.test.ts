@@ -10,7 +10,15 @@
  *   5. 同一任务重放得到同一结果。
  * fixture：内存库 + 临时 Data Root（成片、srt、署名都是占位文件）；ffmpeg 经 `runCommand` 注入。
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -464,5 +472,52 @@ describe("export worker（装配产物）", () => {
     const second = db.select().from(tasks).where(eq(tasks.id, task.id)).get()?.payload.exportResult;
 
     expect(second).toEqual(first);
+  });
+
+  // 回归记录：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
+  it("regression: 导出取消传递信号并清理本次未交付文件（2026-10-16）", async () => {
+    const { db } = seed();
+    const task = createExportTask(db, basePayload);
+    const controller = new AbortController();
+    let forwardedSignal: AbortSignal | undefined;
+    const runCommand = async (
+      _command: string,
+      args: string[],
+      options?: { signal?: AbortSignal },
+    ) => {
+      if (args.includes("-version")) return { stdout: "ffmpeg version 7.0" };
+      forwardedSignal = options?.signal;
+      writeFileSync(args.at(-1) as string, "partial video");
+      controller.abort();
+      throw new DOMException("cancelled", "AbortError");
+    };
+
+    await expect(runExport(db, task, controller.signal, { runCommand })).rejects.toThrow();
+    expect(forwardedSignal).toBe(controller.signal);
+    expect(readdirSync(outputDirectory)).toEqual([]);
+    expect(
+      db.select().from(tasks).where(eq(tasks.id, task.id)).get()?.payload.exportResult,
+    ).toBeUndefined();
+  });
+
+  it("regression: 导出编码失败清理半成品并保留既有用户文件（2026-10-16）", async () => {
+    const { db } = seed();
+    const existingPath = join(outputDirectory, "Crystal_Quest_007_episode_15s_9x16.mp4");
+    writeFileSync(existingPath, "user original");
+    const task = createExportTask(db, basePayload);
+    const runCommand = async (_command: string, args: string[]) => {
+      if (args.includes("-version")) return { stdout: "ffmpeg version 7.0" };
+      writeFileSync(args.at(-1) as string, "partial video");
+      throw new Error("encoder_failed");
+    };
+
+    await expect(runExport(db, task, new AbortController().signal, { runCommand })).rejects.toThrow(
+      "encoder_failed",
+    );
+    expect(readdirSync(outputDirectory)).toEqual(["Crystal_Quest_007_episode_15s_9x16.mp4"]);
+    expect(readFileSync(existingPath, "utf8")).toBe("user original");
+    expect(
+      db.select().from(tasks).where(eq(tasks.id, task.id)).get()?.payload.exportResult,
+    ).toBeUndefined();
   });
 });

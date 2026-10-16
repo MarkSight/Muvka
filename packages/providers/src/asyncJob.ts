@@ -139,7 +139,7 @@ export function isAsyncJobSubmissionRejected(error: unknown): boolean {
             /^Submit failed \((\d+)\)/i,
           )?.[1],
         );
-  return status !== undefined && status >= 400 && status < 500;
+  return status !== undefined && status >= 400 && status < 500 && status !== 408;
 }
 
 /** `submitAsyncJobTransport` 的可选项。 */

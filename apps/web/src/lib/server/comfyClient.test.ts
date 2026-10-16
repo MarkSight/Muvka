@@ -995,3 +995,74 @@ describe("D-211 reconcileComfySubmission", () => {
     }
   });
 });
+
+describe("regression: ComfyUI轮询结果保留远端终态分类（2026-10-16）", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  // 回归记录：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
+  it.each(["failed", "pending"] as const)("%s 保留原作业号且不重提", async (state) => {
+    vi.useFakeTimers();
+    let submissions = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith("/prompt")) {
+          submissions++;
+          return Response.json({ prompt_id: "prompt-1" });
+        }
+        if (url.endsWith("/history/prompt-1")) {
+          if (state === "pending") {
+            vi.setSystemTime(Date.now() + 21 * 60_000);
+            return Response.json({});
+          }
+          return Response.json({
+            "prompt-1": {
+              status: {
+                status_str: "error",
+                messages: [
+                  [
+                    "execution_error",
+                    {
+                      node_id: "131",
+                      node_type: "MiniMaxH3ImageToVideo",
+                      exception_message: "out of memory",
+                    },
+                  ],
+                ],
+              },
+            },
+          });
+        }
+        if (url.endsWith("/free")) return Response.json({});
+        throw new Error("unexpected_mock_request");
+      }),
+    );
+    const outcome = runComfyJob(
+      "http://workflow.test",
+      JSON.stringify(h3VideoGraph),
+      GenerationIntentSchema.parse({
+        modality: "video",
+        content: { text: "move" },
+        durationSec: 5,
+      }),
+    ).catch((error: unknown) => error);
+
+    await vi.advanceTimersByTimeAsync(1501);
+    const error = await outcome;
+
+    expect(error).toMatchObject({
+      jobId: "prompt-1",
+      code: state === "failed" ? "remote_generation_failed" : "remote_result_pending",
+      retry: {
+        retry: false,
+        nextAction: state === "failed" ? "inspect_failure" : "recover_remote",
+      },
+    });
+    if (state === "failed") expect((error as Error).message).toContain("out of memory");
+    expect(submissions).toBe(1);
+  });
+});

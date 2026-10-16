@@ -6,6 +6,7 @@ import {
   diagnosticCodeText,
   diagnosticGateStatusText,
   diagnosticReasonText,
+  findDiagnosticCode,
   knownDiagnosticCodeText,
 } from "./diagnosticCodeText";
 import { failureMessage, taskSubmissionErrorMessage } from "./taskSubmission";
@@ -14,6 +15,68 @@ const LOCALES: Locale[] = ["en", "zh", "ja"];
 // 中日文字符范围；用转义写，避免客户端模块出现中文字面量。
 const CJK = /[぀-ヿ㐀-鿿]/;
 const HAN_ONLY = /[㐀-鿿]/;
+
+// 回归：docs/fixlog/2026-10-16-漫剧全流程故障修复.md（F11）。
+const WORKFLOW_FAILURE_CODES = [
+  "output_limit",
+  "invalid_output",
+  "tool_contract_error",
+  "billing_request_completed",
+  "billing_request_pending",
+  "export_candidate_stale",
+  "export_candidate_draft",
+  "export_delivery_gate_failed",
+  "remote_generation_failed",
+  "provider_rejected",
+  "submission_unknown",
+  "skeleton_source_locked",
+  "tts_line_duration_unreadable",
+  "image_inline_invalid",
+  "image_result_pending",
+];
+
+describe("regression: 全流程错误在提交和任务原因中均有可行动解释（2026-10-16）", () => {
+  it.each(LOCALES)("%s 下已受理外层码优先于内层未送达码及旧文本规则", (locale) => {
+    const t = DICTIONARIES[locale];
+    for (const prefix of [
+      "image_result_pending:",
+      "[image_result_pending]",
+      "Error: image_result_pending:",
+    ]) {
+      const reason = `${prefix} [comfy_submission_not_delivered] Cannot connect to generation service; remote job job_42; local result storage/images/one.png`;
+      expect(findDiagnosticCode(reason)).toBe("image_result_pending");
+      const expected = diagnosticCodeText("image_result_pending", t);
+      expect(diagnosticReasonText(reason, t, { locale })).toBe(expected);
+      expect(taskSubmissionErrorMessage(new Error(reason), t)).toBe(expected);
+    }
+  });
+
+  it.each(LOCALES)("%s 下两条通道展示同一解释，覆盖真实失败与修复新增码", (locale) => {
+    const t = DICTIONARIES[locale];
+    for (const code of WORKFLOW_FAILURE_CODES) {
+      const submitted = taskSubmissionErrorMessage(new Error(code), t);
+      const reason = diagnosticReasonText(code, t, { locale });
+      expect(submitted, code).not.toBe(t.mediaGenerationFailed);
+      expect(reason, code).toBe(submitted);
+      expect(reason, code).not.toContain(code);
+    }
+  });
+
+  it.each(LOCALES)("%s 下未知机器码使用通用解释，自由原文仍保持可读", (locale) => {
+    const t = DICTIONARIES[locale];
+    for (const reason of [
+      "future_workflow_failure",
+      "future_workflow_failure:object_42",
+      "Error: future_workflow_failure",
+      "[future_workflow_failure] details",
+    ]) {
+      expect(diagnosticReasonText(reason, t, { locale })).toBe(t.mediaGenerationFailed);
+    }
+    expect(diagnosticReasonText("Provider rejected the request. Retry later.", t, { locale })).toBe(
+      "Provider rejected the request. Retry later.",
+    );
+  });
+});
 
 describe("diagnosticCodeText 统一诊断码白话", () => {
   it("覆盖约定的诊断码", () => {
@@ -144,15 +207,16 @@ describe("diagnosticCodeText 统一诊断码白话", () => {
     }
   });
 
-  it("F-102：未登记码 + 中文原文在 en / ja 下只显示通用文案，zh 下保留原文", () => {
+  it("F-102：未知方括号码摘要在三语下均回退通用说明，自由原文不受影响", () => {
     const raw = "[mystery_code] 某个中文原因";
     for (const locale of ["en", "ja"] as const) {
       const t = DICTIONARIES[locale];
       expect(diagnosticReasonText(raw, t, { locale })).toBe(t.mediaGenerationFailed);
     }
-    expect(diagnosticReasonText(raw, DICTIONARIES.zh, { locale: "zh" })).toBe(raw);
-    // 没传 locale 的旧调用保持原样返回
-    expect(diagnosticReasonText(raw, DICTIONARIES.en)).toBe(raw);
+    expect(diagnosticReasonText(raw, DICTIONARIES.zh, { locale: "zh" })).toBe(
+      DICTIONARIES.zh.mediaGenerationFailed,
+    );
+    expect(diagnosticReasonText(raw, DICTIONARIES.en)).toBe(DICTIONARIES.en.mediaGenerationFailed);
     // F-140：方括号开头的英文原文同样不当文案展示（原文留在详情里），不再原样返回
     expect(
       diagnosticReasonText("[mystery_code] Something odd", DICTIONARIES.en, { locale: "en" }),
@@ -711,5 +775,138 @@ describe("D-213 ComfyUI 提交失败码白话", () => {
         diagnosticCodeText("comfy_submission_not_delivered", t),
       );
     });
+  });
+});
+
+describe("产品级诊断码白话（2026-10-12 补全：入队前拒绝、落库完成、技能路由、骨架硬失败）", () => {
+  // 本批新登记的码；`chapter_events_required` 之前就有词条，不重复列。
+  const NEWLY_REGISTERED = [
+    "content_exists",
+    "clip_plan_skeleton_required",
+    "world_bible_required",
+    "story_skeleton_required",
+    "adaptation_strategy_required",
+    "episode_script_required",
+    "shooting_plan_required",
+    "episode_assets_required",
+    "episode_not_found",
+    "project_brief_required",
+    "generated_content_missing",
+    "invalid_creative_document_task",
+    "invalid_input",
+    "not_found",
+    "skill_route_miss",
+    "skill_route_ambiguous",
+    "skill_route_skill_unknown",
+    "skill_route_skill_disabled",
+    "story_source_required",
+    "skeleton_stage_dependency_missing",
+    "skeleton_source_changed",
+    "skeleton_content_changed",
+    "skeleton_episode_sources_invalid",
+  ] as const;
+  // 日文界面文案必含假名；纯汉字只可能是从 zh 抄过来的。
+  const KANA = /[぀-ヿ]/;
+
+  it("每个新码都真的登记在册", () => {
+    for (const code of NEWLY_REGISTERED) expect(DIAGNOSTIC_CODES).toContain(code);
+  });
+
+  it.each(LOCALES)("%s 下每个新码都有白话，且不露原码与下划线", (locale) => {
+    const t = DICTIONARIES[locale];
+    for (const code of NEWLY_REGISTERED) {
+      const text = diagnosticCodeText(code, t);
+      expect(text, code).not.toBe(t.mediaGenerationFailed);
+      expect(text, code).not.toContain(code);
+      expect(text, code).not.toContain("_");
+      expect(text.trim(), code).not.toBe("");
+    }
+  });
+
+  it("三语文案互不相同，且各自用本语言书写", () => {
+    for (const code of NEWLY_REGISTERED) {
+      const en = diagnosticCodeText(code, DICTIONARIES.en);
+      const zh = diagnosticCodeText(code, DICTIONARIES.zh);
+      const ja = diagnosticCodeText(code, DICTIONARIES.ja);
+      expect(zh, code).not.toBe(en);
+      expect(ja, code).not.toBe(en);
+      expect(ja, code).not.toBe(zh);
+      expect(CJK.test(en), `${code} 的英文文案混入了中日文字符`).toBe(false);
+      expect(KANA.test(ja), `${code} 的日文文案没有假名`).toBe(true);
+      // 中文文案不搬英文枚举词（设置路径用中文，不写 Skill routing / Settings）。
+      expect(/\b(Settings|routing|episode|skeleton|plan)\b/i.test(zh), code).toBe(false);
+      expect(HAN_ONLY.test(zh), code).toBe(true);
+    }
+  });
+
+  it("generated_content_missing 必须说清「什么都没有保存」，不许被读成成功", () => {
+    const zh = diagnosticCodeText("generated_content_missing", DICTIONARIES.zh);
+    expect(zh).toMatch(/没有|未|什么都没/);
+    expect(zh).toMatch(/重试|再生成/);
+    expect(zh).not.toMatch(/已完成|已生成|已保存/);
+    const en = diagnosticCodeText("generated_content_missing", DICTIONARIES.en);
+    expect(en).toMatch(/nothing|not saved/i);
+    expect(en).toMatch(/try again|retry/i);
+    expect(en).not.toMatch(/completed|saved successfully/i);
+    const ja = diagnosticCodeText("generated_content_missing", DICTIONARIES.ja);
+    expect(ja).toMatch(/何も保存|保存していません|保存でき/);
+    expect(ja).toMatch(/再試行|やり直/);
+    expect(ja).not.toMatch(/完了しました|保存しました/);
+  });
+
+  it("clip_plan_skeleton_required 按真实判据说故事骨架，码名与白话都不再提世界观", () => {
+    for (const locale of LOCALES) {
+      const text = diagnosticCodeText("clip_plan_skeleton_required", DICTIONARIES[locale]);
+      expect(text, locale).not.toContain("world bible");
+      expect(text, locale).not.toContain("世界观");
+      // 码名本身也不许出现在白话里（含旧名，它只作别名）。
+      expect(text, locale).not.toContain("world_bible_required");
+      expect(text, locale).not.toContain("clip_plan_skeleton_required");
+    }
+    expect(
+      diagnosticCodeText("clip_plan_skeleton_required", DICTIONARIES.en).toLowerCase(),
+    ).toContain("skeleton");
+    expect(diagnosticCodeText("clip_plan_skeleton_required", DICTIONARIES.zh)).toContain(
+      "故事骨架",
+    );
+  });
+
+  it("旧码 world_bible_required 是别名：历史失败行仍出同一句白话，不退化", () => {
+    for (const locale of LOCALES) {
+      expect(diagnosticCodeText("world_bible_required", DICTIONARIES[locale]), locale).toBe(
+        diagnosticCodeText("clip_plan_skeleton_required", DICTIONARIES[locale]),
+      );
+    }
+    // 历史行的真实形态：`[旧码] 中文原文; will not retry (N/M)`。
+    const historical = "[world_bible_required] 片段计划需要故事骨架。; will not retry (0/2)";
+    for (const locale of LOCALES) {
+      expect(diagnosticReasonText(historical, DICTIONARIES[locale], { locale }), locale).toBe(
+        diagnosticCodeText("clip_plan_skeleton_required", DICTIONARIES[locale]),
+      );
+    }
+  });
+
+  it("复用既有词条的三个码不复制文案（同一件事只有一处文案）", () => {
+    const t = DICTIONARIES.zh;
+    expect(diagnosticCodeText("content_exists", t)).toBe(t.contentAlreadyExists);
+    expect(diagnosticCodeText("project_brief_required", t)).toBe(t.projectBriefRequired);
+    expect(diagnosticCodeText("invalid_input", t)).toBe(t.errInvalidInput);
+  });
+
+  it("入队前拒绝的原因原文（真实形态）在三种语言下都出白话", () => {
+    // 形态与 `api()` 抛出的一致：`[code] 服务端原文`。
+    for (const code of [
+      "story_skeleton_required",
+      "generated_content_missing",
+      "not_found",
+    ] as const) {
+      for (const locale of LOCALES) {
+        const text = diagnosticReasonText(`[${code}] internal detail`, DICTIONARIES[locale], {
+          locale,
+        });
+        expect(text, `${code}/${locale}`).toBe(diagnosticCodeText(code, DICTIONARIES[locale]));
+        expect(text, `${code}/${locale}`).not.toBe(DICTIONARIES[locale].mediaGenerationFailed);
+      }
+    }
   });
 });

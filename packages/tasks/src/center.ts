@@ -238,7 +238,7 @@ export class TaskCenter {
   /**
    * 建任务，除非同一件事已经有 pending/running 的行。所有界面入口共用的重复提交闸门。
    *
-   * 「同一件事」= type、model、关联对象、payload 排序 JSON 全等（见 {@link equivalentTask}）。
+   * 「同一件事」= type、model、关联对象、业务 payload 排序 JSON 全等（见 {@link equivalentTask}）。
    * 已终止的任务不算，会新建一行；命中时原样返回既有行，`reused` 为 true。
    */
   createOrReuseActive(input: CreateTaskInput): CreateTaskResult {
@@ -1014,8 +1014,8 @@ function lessThan(a: readonly number[], b: readonly number[]): boolean {
 
 /**
  * 把一条输出诊断并入任务行的 `payload.outputDiagnostics[key]`（保留既有诊断与其它 payload 字段）。
- * `tasks` 表只有任务中心一个写者，worker 侧要留诊断只能经这里；不改状态列，也不参与去重判定
- * （去重只看创建时的 payload，已入队的任务不会再被匹配）。
+ * `tasks` 表只有任务中心一个写者，worker 侧经这里保留运行事实；事务内现读并合并，
+ * 避免旧任务快照覆盖已经保存的回执。不改状态列；目标不存在或项目不匹配时不写入。
  */
 export function recordTaskOutputDiagnostic(
   db: MarkArtLandDb,
@@ -1023,16 +1023,23 @@ export function recordTaskOutputDiagnostic(
   key: string,
   value: unknown,
 ): void {
-  const previous =
-    task.payload?.outputDiagnostics && typeof task.payload.outputDiagnostics === "object"
-      ? (task.payload.outputDiagnostics as Record<string, unknown>)
-      : {};
-  db.update(tasks)
-    .set({
-      payload: { ...task.payload, outputDiagnostics: { ...previous, [key]: value } },
-    })
-    .where(and(eq(tasks.id, task.id), eq(tasks.projectId, task.projectId)))
-    .run();
+  db.transaction((tx) => {
+    const current = tx
+      .select({ payload: tasks.payload })
+      .from(tasks)
+      .where(and(eq(tasks.id, task.id), eq(tasks.projectId, task.projectId)))
+      .get();
+    if (!current) return;
+    const payload = current.payload ?? {};
+    const previous =
+      payload.outputDiagnostics && typeof payload.outputDiagnostics === "object"
+        ? (payload.outputDiagnostics as Record<string, unknown>)
+        : {};
+    tx.update(tasks)
+      .set({ payload: { ...payload, outputDiagnostics: { ...previous, [key]: value } } })
+      .where(and(eq(tasks.id, task.id), eq(tasks.projectId, task.projectId)))
+      .run();
+  });
 }
 
 /** 取某个（池，项目）当前的活动数并加一，用于本轮已挑中任务的预估值。 */
@@ -1041,7 +1048,8 @@ function fairnessNext(map: Map<string, number>, pool: string, project: string): 
 }
 
 /**
- * 去重判定：type、model、关联对象与 payload 排序 JSON 全等才算「同一件事」。
+ * 去重判定：type、model、关联对象与业务 payload 排序 JSON 全等才算「同一件事」。
+ * `hostRecovery` / `outputDiagnostics` 是运行事实，双方比较前剔除。
  * `projectId`/`scopeId` 不参与——调用方查询时已按 projectId 限定范围。
  * 只比这四个字段，所以给同类型任务加新字段不会意外改变去重结果。
  */
@@ -1050,14 +1058,18 @@ function equivalentTask(task: TaskRow, input: CreateTaskInput): boolean {
     task.type === input.type &&
     (task.model ?? null) === (input.model ?? null) &&
     relatedObjectKey(task.relatedObject) === relatedObjectKey(input.relatedObject ?? null) &&
-    stableJson(withoutRecoveryMarker(task.payload)) === stableJson(input.payload ?? {})
+    stableJson(withoutRuntimeMarkers(task.payload)) ===
+      stableJson(withoutRuntimeMarkers(input.payload ?? {}))
   );
 }
 
-/** 去掉任务中心自己写的回收标记，让被回收续跑的任务仍与新请求判为同一件事。 */
-function withoutRecoveryMarker(payload: Record<string, unknown> | null): Record<string, unknown> {
-  if (!payload || !(HOST_RECOVERY_PAYLOAD_KEY in payload)) return payload ?? {};
-  const { [HOST_RECOVERY_PAYLOAD_KEY]: _marker, ...rest } = payload;
+/** 回收标记与输出事实属于运行状态，不改变创建请求是否为同一件事。 */
+function withoutRuntimeMarkers(payload: Record<string, unknown> | null): Record<string, unknown> {
+  const {
+    [HOST_RECOVERY_PAYLOAD_KEY]: _recovery,
+    outputDiagnostics: _diagnostics,
+    ...rest
+  } = payload ?? {};
   return rest;
 }
 

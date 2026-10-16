@@ -23,7 +23,7 @@ import {
   storyboards,
   users,
 } from "@markartland/db";
-import type { TaskRow } from "@markartland/tasks";
+import { TaskCenter, type TaskRow } from "@markartland/tasks";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { planAssetGeneration } from "./assetGenerationPolicy";
@@ -48,6 +48,7 @@ const migrationsDirectory = join(
 );
 
 const fakeProvider = {
+  failDownload: false,
   requests: [] as Array<{ url: string; method: string; body: Record<string, unknown> | null }>,
 };
 
@@ -65,6 +66,7 @@ async function fakeFetch(url: string, init?: RequestInit): Promise<Response> {
     });
   }
   if (url.endsWith("/files/result.png")) {
+    if (fakeProvider.failDownload) return new Response("download unavailable", { status: 503 });
     return new Response(new Uint8Array([1, 2, 3]), {
       headers: { "content-type": "image/png" },
     });
@@ -93,6 +95,7 @@ afterAll(() => {
 
 beforeEach(() => {
   fakeProvider.requests = [];
+  fakeProvider.failDownload = false;
 });
 
 function makeDb() {
@@ -577,3 +580,125 @@ describe("image worker visual gate selection", () => {
     ).toBe(true);
   });
 });
+
+/** 原始重复受理失败见 docs/fixlog/2026-10-16-漫剧全流程故障修复.md。 */
+describe("regression: 图片已受理后不能整任务重提（2026-10-16）", () => {
+  function seedSimpleShot(db: ReturnType<typeof makeDb>) {
+    db.insert(storyboards)
+      .values({
+        id: "recover_shot",
+        projectId: "prj_1",
+        order: 0,
+        visualPrompt: "a simple landscape",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+  }
+  it("regression: 下载失败通过真实任务中心一次失败，不重复提交，人工重试同任务也被拦住（2026-10-16）", async () => {
+    const db = makeDb();
+    seedSimpleShot(db);
+    fakeProvider.failDownload = true;
+    const center = new TaskCenter(db, { pollMs: 10 });
+    center.registerWorker("storyboard_image_generation", (row, signal) =>
+      runImageGeneration(db, row, "storyboard", signal),
+    );
+    const row = center.create({
+      projectId: "prj_1",
+      type: "storyboard_image_generation",
+      model: encodeModelRef("generic-image", "default"),
+      relatedObject: { kind: "storyboard", id: "recover_shot" },
+    });
+    center.start();
+    try {
+      await vi.waitFor(() => expect(center.get(row.id)?.state).toBe("failed"), { timeout: 20000 });
+      expect(center.get(row.id)?.retryCount).toBe(0);
+      expect(center.get(row.id)?.failureReason).toContain("image_result_pending");
+      expect(fakeProvider.requests.filter((r) => r.method === "POST")).toHaveLength(1);
+      center.retry(row.id);
+      await vi.waitFor(() => expect(center.get(row.id)?.state).toBe("failed"), { timeout: 20000 });
+      expect(fakeProvider.requests.filter((r) => r.method === "POST")).toHaveLength(1);
+    } finally {
+      center.stop();
+      db.$client.close();
+    }
+  });
+  it("regression: 已保存候选后的质检异常不重提，成功媒体候选保留（2026-10-16）", async () => {
+    const db = makeDb();
+    seedGatedStoryboard(db, PREVIOUS_IMAGE);
+    previousSelectedCandidate(db);
+    const row = task("shot_gate");
+    const wiring = {
+      analyzeFrame: async () => {
+        throw new Error("qa_unavailable");
+      },
+      visionModelId: "fixture-vision",
+    };
+    // 视觉服务异常在现有质量 owner 内可降级；只有向外抛出的后处理错误才需要阻止重提。
+    await runImageGeneration(db, row, "storyboard", undefined, undefined, wiring);
+    expect(fakeProvider.requests.filter((r) => r.method === "POST")).toHaveLength(1);
+    expect(
+      db
+        .select()
+        .from(mediaCandidates)
+        .all()
+        .some((candidate) => candidate.state === "succeeded"),
+    ).toBe(true);
+    db.$client.close();
+  });
+});
+
+/** 图片候选存储不可用时，任务诊断仍必须挡住重复收费提交。 */
+it.each(["media_candidates", "usage_records"])(
+  "regression: %s 后处理写入失败仍保留受理事实且同任务只提交一次（2026-10-16）",
+  async (table) => {
+    const db = makeDb();
+    db.insert(storyboards)
+      .values({
+        id: "persist_failure",
+        projectId: "prj_1",
+        order: 0,
+        visualPrompt: "a landscape",
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run();
+    db.$client.exec(
+      `CREATE TEMP TRIGGER reject_output BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'output_store_unavailable'); END`,
+    );
+    const center = new TaskCenter(db, { pollMs: 10 });
+    center.registerWorker("storyboard_image_generation", (row, signal) =>
+      runImageGeneration(db, row, "storyboard", signal),
+    );
+    const row = center.create({
+      projectId: "prj_1",
+      type: "storyboard_image_generation",
+      model: encodeModelRef("generic-image", "default"),
+      relatedObject: { kind: "storyboard", id: "persist_failure" },
+    });
+    center.start();
+    try {
+      await vi.waitFor(() => expect(center.get(row.id)?.state).toBe("failed"), { timeout: 20000 });
+      expect(center.get(row.id)?.retryCount).toBe(0);
+      expect(center.get(row.id)?.failureReason).toContain("image_result_pending");
+      const diagnostics = center.get(row.id)?.payload.outputDiagnostics as {
+        imageDispatch?: { phase: string };
+      };
+      expect(diagnostics.imageDispatch?.phase).toBe("produced");
+      center.retry(row.id);
+      await vi.waitFor(() => expect(center.get(row.id)?.state).toBe("failed"), { timeout: 20000 });
+      expect(fakeProvider.requests.filter((r) => r.method === "POST")).toHaveLength(1);
+      if (table === "usage_records")
+        expect(
+          db
+            .select()
+            .from(mediaCandidates)
+            .all()
+            .some((r) => r.state === "succeeded"),
+        ).toBe(true);
+    } finally {
+      center.stop();
+      db.$client.close();
+    }
+  },
+);

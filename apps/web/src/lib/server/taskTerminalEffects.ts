@@ -15,15 +15,17 @@ import {
   type MarkArtLandDb,
   and,
   assets,
+  chapters,
   deliveryCompilations,
   deliveryTimelines,
   eq,
   generationAttempts,
   inArray,
+  tasks,
   videoCandidates,
 } from "@markartland/db";
 import { type TaskType, TaskType as TaskTypeSchema, newId, now } from "@markartland/shared";
-import { ACTIVE_GENERATION_STATES } from "@markartland/shared/enums";
+import { ACTIVE_GENERATION_STATES, isActiveGenerationState } from "@markartland/shared/enums";
 import type { TaskRow } from "@markartland/tasks";
 import { updateAsset } from "./dataObjects/assetCommands";
 import {
@@ -62,6 +64,8 @@ export type TaskTerminalEffect =
   | "voice_cancel"
   | "delivery_assembly_fail"
   | "delivery_assembly_cancel"
+  | "chapter_write_fail"
+  | "chapter_event_fail"
   | "chapter_write_cancel"
   | "chapter_event_cancel"
   | "creation_cancel";
@@ -84,8 +88,8 @@ export const TASK_TERMINAL_EFFECT_POLICIES = {
   creative_document_generation: NO_TERMINAL_EFFECTS,
   story_bible_generation: NO_TERMINAL_EFFECTS,
   chapter_outline_generation: NO_TERMINAL_EFFECTS,
-  chapter_writing: { failed: "none", cancelled: "chapter_write_cancel" },
-  chapter_event_extraction: { failed: "none", cancelled: "chapter_event_cancel" },
+  chapter_writing: { failed: "chapter_write_fail", cancelled: "chapter_write_cancel" },
+  chapter_event_extraction: { failed: "chapter_event_fail", cancelled: "chapter_event_cancel" },
   asset_extraction: NO_TERMINAL_EFFECTS,
   asset_feature_extraction: NO_TERMINAL_EFFECTS,
   prompt_generation: { failed: "prompt_target_fail", cancelled: "none" },
@@ -222,21 +226,70 @@ export function applyTaskTerminalEffects(db: MarkArtLandDb, task: TaskRow): void
     case "delivery_assembly_cancel":
       settleDeliveryAssembly(db, task, context, "cancel");
       return;
+    case "chapter_write_fail":
+    case "chapter_event_fail":
     case "chapter_write_cancel":
-      updateChapter(db, context, id, {
-        writeState: "failed",
-        writeError: "Chapter writing was cancelled before completion.",
-      });
-      return;
     case "chapter_event_cancel":
-      updateChapter(db, context, id, {
-        eventState: "failed",
-        eventError: "Chapter event extraction was cancelled before completion.",
-      });
+      settleChapterTask(db, task, context, failureReason);
       return;
     default:
       assertNever(effect);
   }
+}
+
+/** 同一章节已有另一活动任务时，旧任务的终态与流错误不得覆盖它。 */
+export function hasOtherActiveChapterTask(db: MarkArtLandDb, task: TaskRow): boolean {
+  const id = task.relatedObject?.id;
+  if (!id || task.relatedObject?.kind !== "chapter") return false;
+  return db
+    .select()
+    .from(tasks)
+    .where(
+      and(
+        eq(tasks.projectId, task.projectId),
+        eq(tasks.type, task.type),
+        inArray(tasks.state, ["pending", "running"]),
+      ),
+    )
+    .all()
+    .some(
+      (row) =>
+        row.id !== task.id && row.relatedObject?.kind === "chapter" && row.relatedObject.id === id,
+    );
+}
+
+/** 只收口仍活动且未被另一任务接管的章节；迟到失败不能覆盖已保存的成功。 */
+function settleChapterTask(
+  db: MarkArtLandDb,
+  task: TaskRow,
+  context: Parameters<typeof updateChapter>[1],
+  failureReason: string,
+): void {
+  const id = task.relatedObject?.id;
+  if (!id || task.relatedObject?.kind !== "chapter") return;
+  const write = task.type === "chapter_writing";
+  const current = db
+    .select()
+    .from(chapters)
+    .where(and(eq(chapters.id, id), eq(chapters.projectId, task.projectId)))
+    .get();
+  if (!current || !isActiveGenerationState(write ? current.writeState : current.eventState)) return;
+  if (hasOtherActiveChapterTask(db, task)) return;
+  const reason =
+    task.state === "cancelled"
+      ? write
+        ? "Chapter writing was cancelled before completion."
+        : "Chapter event extraction was cancelled before completion."
+      : failureReason;
+  const result = updateChapter(
+    db,
+    context,
+    id,
+    write
+      ? { writeState: "failed", writeError: reason }
+      : { eventState: "failed", eventError: reason },
+  );
+  if (!result.ok) throw new Error(result.code);
 }
 
 /**

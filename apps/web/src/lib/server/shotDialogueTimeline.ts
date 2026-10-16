@@ -6,7 +6,7 @@
  * 边界：只读写 `media_candidates` 的音频候选行（`targetKind = storyboard`），不碰分镜本体。
  */
 import { type MarkArtLandDb, mediaCandidates } from "@markartland/db";
-import { and, asc, desc, eq, like } from "drizzle-orm";
+import { and, desc, eq, like, sql } from "drizzle-orm";
 
 /** 指纹前缀；同一分镜的整镜预混候选没有这个前缀，靠它与逐句候选区分。 */
 export const TTS_LINE_FINGERPRINT_PREFIX = "tts-line:";
@@ -22,6 +22,8 @@ export interface ShotDialogueLineFact {
   anchorSha256: string;
   anchorTranscript: string;
   model: string;
+  /** 实际合成请求与连接的摘要；重试只复用完全相同的请求。 */
+  requestFingerprint?: string;
   /** 在镜头内的起止时刻，毫秒。 */
   startMs: number;
   endMs: number;
@@ -38,6 +40,7 @@ export function encodeTtsLineFingerprint(fact: ShotDialogueLineFact): string {
     anchorSha256: fact.anchorSha256,
     anchorTranscript: fact.anchorTranscript,
     model: fact.model,
+    requestFingerprint: fact.requestFingerprint,
     startMs: fact.startMs,
     endMs: fact.endMs,
   })}`;
@@ -71,14 +74,36 @@ function decodeTtsLineFingerprint(fingerprint: string): ShotDialogueLineFact | n
 }
 
 /**
- * 读回一个分镜最近一次 TTS 的逐句时间轴（按起点排序）。
- * 只取最近一次任务的各句；指纹不合格的行忽略。没有逐句候选返回空数组。
+ * 按当前选中预混读取逐句时间轴；恢复调用显式给 taskId，读取该任务的部分检查点。
+ * 没有可核实的预混关联就返回空数组，不用最近生成的半批推测旧音频内容。
  */
 export function loadShotDialogueLines(
   db: Pick<MarkArtLandDb, "select">,
   projectId: string,
   storyboardId: string,
+  taskId?: string,
 ): ShotDialogueLineFact[] {
+  let selectedTaskId = taskId;
+  if (!selectedTaskId) {
+    const selected = db
+      .select({ fingerprint: mediaCandidates.inputFingerprint })
+      .from(mediaCandidates)
+      .where(
+        and(
+          eq(mediaCandidates.projectId, projectId),
+          eq(mediaCandidates.targetKind, "storyboard"),
+          eq(mediaCandidates.targetId, storyboardId),
+          eq(mediaCandidates.mediaKind, "audio"),
+          eq(mediaCandidates.state, "succeeded"),
+          eq(mediaCandidates.selected, true),
+        ),
+      )
+      .get();
+    const prefix = "tts-premix:";
+    if (!selected?.fingerprint?.startsWith(prefix)) return [];
+    selectedTaskId = selected.fingerprint.slice(prefix.length);
+    if (!selectedTaskId) return [];
+  }
   const rows = db
     .select({ fingerprint: mediaCandidates.inputFingerprint })
     .from(mediaCandidates)
@@ -92,11 +117,15 @@ export function loadShotDialogueLines(
         like(mediaCandidates.inputFingerprint, `${TTS_LINE_FINGERPRINT_PREFIX}%`),
       ),
     )
-    .orderBy(desc(mediaCandidates.createdAt), asc(mediaCandidates.id))
+    .orderBy(desc(mediaCandidates.createdAt), desc(sql`rowid`))
     .all();
   const facts = rows
     .map((row) => decodeTtsLineFingerprint(row.fingerprint ?? ""))
     .filter((fact): fact is ShotDialogueLineFact => fact !== null);
-  const latestTaskId = facts[0]?.taskId;
-  return facts.filter((fact) => fact.taskId === latestTaskId).sort((a, b) => a.startMs - b.startMs);
+  const latestByLine = new Map<string, ShotDialogueLineFact>();
+  for (const fact of facts) {
+    if (fact.taskId === selectedTaskId && !latestByLine.has(fact.lineId))
+      latestByLine.set(fact.lineId, fact);
+  }
+  return [...latestByLine.values()].sort((a, b) => a.startMs - b.startMs);
 }

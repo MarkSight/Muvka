@@ -1,5 +1,12 @@
 import { createDb, projects, runMigrations, users } from "@markartland/db";
-import { AsyncJobPendingError, AsyncJobRejectedError } from "@markartland/providers";
+import {
+  AsyncJobPendingError,
+  AsyncJobRejectedError,
+  AsyncJobSubmissionUnknownError,
+  OpenAiImageRejectedError,
+  runOpenAiImage,
+} from "@markartland/providers";
+import { ProviderConfigSchema, ProviderDefSchema } from "@markartland/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComfySubmissionError } from "./comfySubmissionError";
 import {
@@ -335,5 +342,156 @@ describe("ComfyUI 提交阶段决定预占是否释放（D-210 / Q1 窄范围）
       }),
     ).rejects.toThrow();
     expect(balance(db, "u")).toBe(90);
+  });
+});
+
+// 回归说明：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
+describe("regression: 同步图片明确拒绝释放预占且限流可安全重试（2026-10-16-漫剧全流程故障修复）", () => {
+  const imageProvider = ProviderDefSchema.parse({
+    id: "api",
+    name: "Fixture image provider",
+    transport: "openai_image",
+    endpoints: { baseUrl: "https://images.example.test/v1", submitPath: "/images/generations" },
+    models: [{ kind: "image", name: "Fixture image model", modelName: "m" }],
+  });
+  const imageConfig = ProviderConfigSchema.parse({
+    id: "fixture-config",
+    providerId: "api",
+    enabled: true,
+    inputValues: { apiKey: "fixture-key" },
+  });
+
+  function imageOperation(fetchImpl: typeof fetch) {
+    return async () => {
+      await runOpenAiImage(
+        imageProvider,
+        imageConfig,
+        { model: "m", prompt: "a cube" },
+        { fetchImpl },
+      );
+      return "storage/images/result.png";
+    };
+  }
+
+  function imageLedger(db: ReturnType<typeof createDb>) {
+    return db.$client
+      .prepare(
+        "SELECT kind, reference, delta FROM credit_ledger WHERE reference LIKE ? ORDER BY rowid",
+      )
+      .all(`${input.requestId}:%`);
+  }
+
+  it.each([400, 401, 403, 429])(
+    "图片 HTTP %i 明确拒绝后全额释放预占并保留既有账本凭证",
+    async (status) => {
+      const db = fixture();
+      const earlierRows = db.$client.prepare("SELECT * FROM credit_ledger ORDER BY rowid").all();
+      const fetchImpl = vi.fn(
+        async () =>
+          new Response(JSON.stringify({ error: { message: "Rejected input" } }), { status }),
+      );
+
+      await expect(
+        withCreditCharge(db, input, imageOperation(fetchImpl), () => 1),
+      ).rejects.toBeInstanceOf(OpenAiImageRejectedError);
+
+      expect(balance(db, "u")).toBe(100);
+      expect(imageLedger(db)).toEqual([
+        { kind: "reserve", reference: "job1:reserve", delta: -20 },
+        { kind: "release", reference: "job1:settle", delta: 20 },
+      ]);
+      expect(pendingReservations(db)).toEqual([]);
+      expect(
+        db.$client
+          .prepare("SELECT * FROM credit_ledger ORDER BY rowid")
+          .all()
+          .slice(0, earlierRows.length),
+      ).toEqual(earlierRows);
+      expect(
+        db.$client
+          .prepare("SELECT SUM(delta) AS total FROM credit_ledger WHERE user_id = ?")
+          .get("u"),
+      ).toEqual({ total: balance(db, "u") });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("429 后同一 requestId 可再次请求并只结算一次后续成功结果", async () => {
+    const db = fixture();
+    let calls = 0;
+    const fetchImpl = vi.fn(async () => {
+      calls++;
+      return calls === 1
+        ? new Response(JSON.stringify({ error: { message: "Rate limited" } }), { status: 429 })
+        : new Response(
+            JSON.stringify({ data: [{ url: "https://images.example.test/output.png" }] }),
+            { status: 200 },
+          );
+    });
+    const operation = vi.fn(imageOperation(fetchImpl));
+    await expect(withCreditCharge(db, input, operation, () => 1)).rejects.toMatchObject({
+      httpStatus: 429,
+      retry: { retry: true },
+    });
+
+    await expect(withCreditCharge(db, input, operation, () => 1)).resolves.toBe(
+      "storage/images/result.png",
+    );
+    const settledRows = imageLedger(db);
+    expect(settledRows).toEqual([
+      { kind: "reserve", reference: "job1:reserve", delta: -20 },
+      { kind: "release", reference: "job1:settle", delta: 20 },
+      { kind: "reserve", reference: "job1:retry:reserve", delta: -20 },
+      { kind: "settle", reference: "job1:retry:settle", delta: 10 },
+    ]);
+    expect(balance(db, "u")).toBe(90);
+    await expect(withCreditCharge(db, input, operation, () => 1)).resolves.toBe(
+      "storage/images/result.png",
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(operation).toHaveBeenCalledTimes(2);
+    expect(imageLedger(db)).toEqual(settledRows);
+    expect(pendingReservations(db)).toEqual([]);
+  });
+
+  it.each([408, 500, 503])("图片 HTTP %i 结果不明时保留预占并阻止再次请求", async (status) => {
+    const db = fixture();
+    const fetchImpl = vi.fn(async () => new Response("Upstream result unavailable", { status }));
+    const operation = vi.fn(imageOperation(fetchImpl));
+
+    await expect(withCreditCharge(db, input, operation, () => 1)).rejects.toBeInstanceOf(
+      AsyncJobSubmissionUnknownError,
+    );
+    expect(balance(db, "u")).toBe(80);
+    expect(imageLedger(db)).toEqual([
+      { kind: "reserve", reference: "job1:reserve", delta: -20 },
+      { kind: "uncertain", reference: "job1:uncertain", delta: 0 },
+    ]);
+    await expect(withCreditCharge(db, input, operation, () => 1)).rejects.toThrow(
+      "billing_request_pending",
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(operation).toHaveBeenCalledTimes(1);
+  });
+
+  it("外层结果不明时不因 cause 内含明确拒绝而释放预占", async () => {
+    const db = fixture();
+    const failure = new AsyncJobSubmissionUnknownError(
+      1,
+      undefined,
+      new OpenAiImageRejectedError("nested rejection", 401),
+    );
+
+    await expect(
+      withCreditCharge(db, input, async () => {
+        throw failure;
+      }),
+    ).rejects.toBe(failure);
+
+    expect(balance(db, "u")).toBe(80);
+    expect(imageLedger(db)).toEqual([
+      { kind: "reserve", reference: "job1:reserve", delta: -20 },
+      { kind: "uncertain", reference: "job1:uncertain", delta: 0 },
+    ]);
   });
 });

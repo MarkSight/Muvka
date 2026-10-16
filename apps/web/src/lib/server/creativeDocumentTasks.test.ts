@@ -227,6 +227,29 @@ describe("creative document task contract", () => {
     expect(result.task.payload).toMatchObject({ target: "clip_plan", skill: "promo-clip-plan" });
   });
 
+  // 码字面量是三重契约：API 响应体的 `error`、客户端白话表的键、守卫的扫描结果。钉住它，
+  // 改名时才不会出现「服务端换了名字、客户端还在认旧码」这种两边都绿、线上却显示通用文案的漂移。
+  it("片段计划缺完整骨架时两条入队入口抛同一个码 clip_plan_skeleton_required", () => {
+    const db = makeDb();
+    const center = new TaskCenter(db);
+
+    try {
+      enqueueClipPlanGeneration(db, center, "prj_1", { count: 1 });
+      throw new Error("expected clip_plan_skeleton_required");
+    } catch (error) {
+      expect(error).toBeInstanceOf(CreativeDocumentTaskError);
+      expect(error).toMatchObject({ code: "clip_plan_skeleton_required", status: 409 });
+    }
+
+    try {
+      enqueueCreativeDocumentGeneration(db, center, "prj_1", { target: "clip_plan" });
+      throw new Error("expected clip_plan_skeleton_required");
+    } catch (error) {
+      expect(error).toBeInstanceOf(CreativeDocumentTaskError);
+      expect(error).toMatchObject({ code: "clip_plan_skeleton_required", status: 409 });
+    }
+  });
+
   it("regression: 空故事骨架一键生成进入任务中心且重复点击复用活动任务（20260623-空缺创作文档一键生成.md）", () => {
     const db = makeDb();
     insertWorkspace(db, "skeleton", "");

@@ -117,6 +117,16 @@ function fixture() {
       }),
     });
   }
+  recordMediaCandidate(db, {
+    projectId: "prj_1",
+    targetKind: "storyboard",
+    targetId: "sb_1",
+    mediaKind: "audio",
+    filePath: toDataRef(join(dataRoot, "premix_1.wav")),
+    state: "succeeded",
+    inputFingerprint: "tts-premix:t",
+    select: true,
+  });
   return db;
 }
 

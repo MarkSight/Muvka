@@ -204,6 +204,17 @@ function seed(options: SeedOptions = {}) {
       cursor += ms + 250;
     }
   }
+  if (audioPath)
+    recordMediaCandidate(db, {
+      projectId: "prj_1",
+      targetKind: "storyboard",
+      targetId: "shot_1",
+      mediaKind: "audio",
+      filePath: audioPath,
+      state: "succeeded",
+      inputFingerprint: "tts-premix:task_tts",
+      select: true,
+    });
   db.insert(videoTracks)
     .values({
       id: "track_1",

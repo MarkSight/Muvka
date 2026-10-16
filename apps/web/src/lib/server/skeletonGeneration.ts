@@ -2,6 +2,10 @@
  * 小说骨架分段编排：完整章节/事件 → 隔离 Skill → 文档 owner 原子保存正文与检查点。
  * 持久化只经 documentCommands；generationStream 是可重建展示，数据库进度是续接依据。
  * 人工编辑或来源变化即停止，后台任务失败不回滚已成功保存的段。
+ *
+ * 被 `lib/server/diagnosticCodeRegistry.test.ts` 按源码文本扫描：`throw new Error("…")` 的码位是
+ * 用户可见的失败原因（必须登记三语白话），`stateOverride.read` 的 `{ error: … }` 是工具返回值（可豁免）。
+ * 改这两处字面量前先看那个测试的红名单。
  */
 import { createHash } from "node:crypto";
 import { SKELETON_PROGRESS_FORMAT, skeletonProgress } from "@/lib/skeletonProgress";

@@ -14,6 +14,7 @@
  */
 
 import { type MarkArtLandDb, eq, projects, settings, users } from "@markartland/db";
+import { OpenAiImageRejectedError } from "@markartland/providers";
 import { newId, now } from "@markartland/shared";
 import { z } from "zod";
 import { ComfySubmissionError, submissionFailureReleasesReservation } from "./comfySubmissionError";
@@ -416,7 +417,8 @@ export function settleCredits(
 /**
  * 判断错误是不是「远端明确拒绝」——只有这种情况才允许把预占全额释放。
  *
- * 沿 `cause` 链查（带去重，防成环）：`AsyncJobRejectedError` 是明确拒绝；状态码 4xx（408 超时除外）
+ * 沿 `cause` 链查（带去重，防成环）：同步图片错误只在明确 4xx（408 除外）时释放，
+ * `AsyncJobRejectedError` 沿用明确拒绝语义；状态码 4xx（408 超时除外）
  * 的 `AI_APICallError` 也算。`AsyncJobSubmissionUnknownError` 与超时、网络错误一律不算——结果不明，
  * 预占要留着等对账，不能当成没花钱。ComfyUI 提交失败只有「`/prompt` 尚未发出」（not_accepted，
  * 阶段为连接 / 上传）算明确未受理；maybe_accepted 与 rejected 都保持不释放。
@@ -431,6 +433,10 @@ function confirmedRejection(error: unknown): boolean {
       return submissionFailureReleasesReservation(current);
     const value = current as { name?: string; statusCode?: number; cause?: unknown };
     if (value.name === "AsyncJobSubmissionUnknownError") return false;
+    if (current instanceof OpenAiImageRejectedError) {
+      const status = current.httpStatus;
+      return status !== undefined && status >= 400 && status < 500 && status !== 408;
+    }
     if (value.name === "AsyncJobRejectedError") return true;
     if (
       value.name === "AI_APICallError" &&

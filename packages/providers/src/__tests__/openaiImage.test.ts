@@ -1,5 +1,6 @@
 import type { ProviderConfig, ProviderDef } from "@markartland/shared";
 import { describe, expect, it, vi } from "vitest";
+import { AsyncJobSubmissionUnknownError } from "../asyncJob.js";
 import { OpenAiImageRejectedError, runOpenAiImage } from "../openaiImage.js";
 
 const DEF: ProviderDef = {
@@ -211,5 +212,203 @@ describe("runOpenAiImage", () => {
       { fetchImpl },
     );
     expect(seen[0]).toBe("https://my-proxy.test/api/v3/images/generations");
+  });
+});
+
+// 回归说明：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
+describe("regression: 同步图片区分明确拒绝与受理不明并禁止重复提交（2026-10-16-漫剧全流程故障修复）", () => {
+  it.each([400, 401, 403, 404, 422])("HTTP %i 明确拒绝时禁止重试", async (status) => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ error: { message: "Rejected input" } }, status),
+    );
+    const error = await runOpenAiImage(
+      DEF,
+      config({ apiKey: "test-key" }),
+      { model: "m", prompt: "p" },
+      { fetchImpl },
+    ).catch((error: unknown) => error);
+
+    expect(error).toBeInstanceOf(OpenAiImageRejectedError);
+    expect(error).toMatchObject({
+      code: "provider_rejected",
+      httpStatus: status,
+      retry: { retry: false },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("HTTP 429 明确拒绝时允许沿用任务重试策略", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ error: { message: "Rate limited" } }, 429));
+    const error = await runOpenAiImage(
+      DEF,
+      config({ apiKey: "test-key" }),
+      { model: "m", prompt: "p" },
+      { fetchImpl },
+    ).catch((error: unknown) => error);
+
+    expect(error).toBeInstanceOf(OpenAiImageRejectedError);
+    expect(error).toMatchObject({
+      code: "provider_rejected",
+      httpStatus: 429,
+      retry: { retry: true },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([408, 500, 502, 503, 504])("HTTP %i 按可能已受理处理并禁止重复提交", async (status) => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ error: { message: "Upstream failure" } }, status),
+    );
+    const startedAt = Date.now();
+    const error = await runOpenAiImage(
+      DEF,
+      config({ apiKey: "test-key" }),
+      { model: "m", prompt: "p" },
+      { fetchImpl },
+    ).catch((error: unknown) => error);
+
+    expect(error).toBeInstanceOf(AsyncJobSubmissionUnknownError);
+    expect(error).not.toBeInstanceOf(OpenAiImageRejectedError);
+    expect(error).toMatchObject({
+      code: "submission_unknown",
+      retry: { retry: false, nextAction: "recover_remote" },
+    });
+    expect((error as AsyncJobSubmissionUnknownError).submittedAtMs).toBeGreaterThanOrEqual(
+      startedAt,
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("网络失败保留远端结果不明分类并禁止重试", async () => {
+    const cause = new TypeError("Connection reset after sending the image request");
+    const fetchImpl = vi.fn(async () => {
+      throw cause;
+    });
+    const error = await runOpenAiImage(
+      DEF,
+      config({ apiKey: "test-key" }),
+      { model: "m", prompt: "p" },
+      { fetchImpl },
+    ).catch((error: unknown) => error);
+
+    expect(error).toBeInstanceOf(AsyncJobSubmissionUnknownError);
+    expect(error).toMatchObject({ code: "submission_unknown", retry: { retry: false } });
+    expect((error as Error).cause).toMatchObject({ message: cause.message });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("成功响应读取正文中断后禁止再次提交", async () => {
+    const cause = new Error("Response stream disconnected");
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(cause);
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+    const error = await runOpenAiImage(
+      DEF,
+      config({ apiKey: "test-key" }),
+      { model: "m", prompt: "p" },
+      { fetchImpl },
+    ).catch((error: unknown) => error);
+
+    expect(error).toBeInstanceOf(AsyncJobSubmissionUnknownError);
+    expect(error).toMatchObject({ code: "submission_unknown", retry: { retry: false } });
+    expect((error as Error).cause).toMatchObject({ message: cause.message });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["not-json", "null", "[]", "42", "{}", '{"data":[]}', '{"data":[{"url":42}]}'])(
+    "已受理但响应不可用时禁止重试：%s",
+    async (body) => {
+      const fetchImpl = vi.fn(async () => new Response(body, { status: 200 }));
+      const error = await runOpenAiImage(
+        DEF,
+        config({ apiKey: "test-key" }),
+        { model: "m", prompt: "p" },
+        { fetchImpl },
+      ).catch((error: unknown) => error);
+
+      expect(error).toBeInstanceOf(AsyncJobSubmissionUnknownError);
+      expect(error).not.toBeInstanceOf(OpenAiImageRejectedError);
+      expect(error).toMatchObject({ code: "submission_unknown", retry: { retry: false } });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([400, 500])("远端错误消息类型无效时仍保留 HTTP %i 分类", async (status) => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ error: { message: 42 } }, status));
+    const error = await runOpenAiImage(
+      DEF,
+      config({ apiKey: "test-key" }),
+      { model: "m", prompt: "p" },
+      { fetchImpl },
+    ).catch((error: unknown) => error);
+
+    expect(error).toBeInstanceOf(
+      status === 400 ? OpenAiImageRejectedError : AsyncJobSubmissionUnknownError,
+    );
+    expect(error).toMatchObject({ retry: { retry: false } });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{ data: [{ url: "  " }] }, { data: [{ b64_json: " \n " }] }])(
+    "图片字段只有空白时不视为生成完成：%j",
+    async (body) => {
+      const fetchImpl = vi.fn(async () => jsonResponse(body));
+      const error = await runOpenAiImage(
+        DEF,
+        config({ apiKey: "test-key" }),
+        { model: "m", prompt: "p" },
+        { fetchImpl },
+      ).catch((error: unknown) => error);
+
+      expect(error).toBeInstanceOf(AsyncJobSubmissionUnknownError);
+      expect(error).toMatchObject({ retry: { retry: false } });
+    },
+  );
+  it.each([400, 500])("HTTP %i 失败诊断移除凭证", async (status) => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ error: { message: "Rejected Bearer test-secret-token" } }, status),
+    );
+    const error = await runOpenAiImage(
+      DEF,
+      config({ apiKey: "Bearer test-secret-token" }),
+      { model: "m", prompt: "p" },
+      { fetchImpl },
+    ).catch((error: unknown) => error);
+
+    expect((error as Error).message).not.toContain("test-secret-token");
+    if (status === 500) {
+      expect(error).toBeInstanceOf(AsyncJobSubmissionUnknownError);
+      expect((error as Error).cause).toMatchObject({
+        message: expect.stringContaining("[redacted]"),
+      });
+      expect(String((error as Error).cause)).not.toContain("test-secret-token");
+    } else {
+      expect((error as Error).message).toContain("[redacted]");
+    }
+  });
+  it("派发前 signal 已取消时不提交请求", async () => {
+    const controller = new AbortController();
+    controller.abort(new Error("Cancelled before image dispatch"));
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ data: [{ url: "https://example.test/image.png" }] }),
+    );
+
+    await expect(
+      runOpenAiImage(
+        DEF,
+        config({ apiKey: "test-key" }),
+        { model: "m", prompt: "p" },
+        { fetchImpl, signal: controller.signal },
+      ),
+    ).rejects.toBe(controller.signal.reason);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

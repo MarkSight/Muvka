@@ -8,6 +8,8 @@
  */
 import { splitChapters } from "@/lib/server/chapterSplit";
 import { serverContext } from "@/lib/server/context";
+import type { DomainErrorCode } from "@/lib/server/dataObjects/contracts";
+import { domainErrorStatus } from "@/lib/server/dataObjects/http";
 import {
   createNovel,
   replaceChapters,
@@ -33,7 +35,7 @@ const Body = z.discriminatedUnion("mode", [
     mode: z.literal("import"),
     title: z.string().min(1),
     author: z.string().default(""),
-    text: z.string().min(1),
+    text: z.string().refine((text) => text.trim().length > 0),
   }),
   z.object({
     mode: z.literal("authored"),
@@ -43,6 +45,13 @@ const Body = z.discriminatedUnion("mode", [
     setup: NovelSetupSchema,
   }),
 ]);
+/** 领域拒绝须抛出事务才能回滚已建小说；路由只将此异常翻回稳定错误码。 */
+class NovelImportAbort extends Error {
+  constructor(readonly code: DomainErrorCode) {
+    super(code);
+    this.name = "NovelImportAbort";
+  }
+}
 
 /**
  * 按 `mode` 新建小说。
@@ -51,9 +60,9 @@ const Body = z.discriminatedUnion("mode", [
  * 输入：body 为上方 `Body`（`packages/shared` 的 `NovelSetupSchema` 是 `authored` 模式的设定结构）。
  * 输出：导入模式 `{novel, chapterCount}`；原创模式 `{novel, ...任务提交结构, taskId}`，`taskId` 是
  * 故事圣经生成任务。
- * 错误：404 `not_found`；400 `invalid_input`（body 不合法）或 `createNovel` 的领域错误（id 撞车时
- * `already_exists`，正常路径不会出现）。
- * 副作用：插入小说行；导入模式还在一个事务里整体替换该小说的章节行，原创模式另建一条
+ * 错误：404 `not_found`；400 `invalid_input`（含空白正文）；导入领域错误按 `domainErrorStatus` 映射，
+ * 失败会回滚小说和章节，未知持久化异常继续抛出。
+ * 副作用：导入模式在同一事务创建小说与章节；原创模式插入小说行并另建一条
  * `story_bible_generation` 任务（判重交 `TaskCenter.createOrReuseActive`）。
  */
 export async function POST(req: Request, ctx: { params: Promise<{ projectId: string }> }) {
@@ -97,35 +106,46 @@ export async function POST(req: Request, ctx: { params: Promise<{ projectId: str
     return NextResponse.json({ novel, ...submission, taskId: result.task.id });
   }
 
-  const created = createNovel(
-    db,
-    { projectId, actor: "user", source: "api", operationId: newId("op") },
-    {
-      id: newId("nvl"),
-      title: parsed.data.title,
-      author: parsed.data.author,
-      sourcePath: null,
-      mode: "import",
-    },
-  );
-  if (!created.ok) return NextResponse.json({ error: created.code }, { status: 400 });
-  const novel = created.value;
-
-  const split = splitChapters(parsed.data.text);
-  replaceChapters(
-    db,
-    { projectId, actor: "user", source: "api", operationId: newId("op") },
-    novel.id,
-    split.map((chapter, index) => ({
-      id: newId("chp"),
-      novelId: novel.id,
-      index,
-      title: chapter.title,
-      content: chapter.content,
-      wordCount: chapter.content.length,
-    })),
-  );
-  return NextResponse.json({ novel, chapterCount: split.length });
+  const input = parsed.data;
+  const split = splitChapters(input.text);
+  try {
+    const novel = db.transaction((tx) => {
+      const created = createNovel(
+        tx,
+        { projectId, actor: "user", source: "api", operationId: newId("op") },
+        {
+          id: newId("nvl"),
+          title: input.title,
+          author: input.author,
+          sourcePath: null,
+          mode: "import",
+        },
+      );
+      if (!created.ok) throw new NovelImportAbort(created.code);
+      const novel = created.value;
+      const replaced = replaceChapters(
+        tx,
+        { projectId, actor: "user", source: "api", operationId: newId("op") },
+        novel.id,
+        split.map((chapter, index) => ({
+          id: newId("chp"),
+          novelId: novel.id,
+          index,
+          title: chapter.title,
+          content: chapter.content,
+          wordCount: chapter.content.length,
+        })),
+      );
+      if (!replaced.ok) throw new NovelImportAbort(replaced.code);
+      return novel;
+    });
+    return NextResponse.json({ novel, chapterCount: split.length });
+  } catch (error) {
+    if (error instanceof NovelImportAbort) {
+      return NextResponse.json({ error: error.code }, { status: domainErrorStatus(error.code) });
+    }
+    throw error;
+  }
 }
 
 /** 保存原创小说设定；只写入项目数据，不创建故事圣经生成任务。 */

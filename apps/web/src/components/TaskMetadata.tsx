@@ -1,6 +1,6 @@
 "use client";
 
-import { diagnosticReasonText, findDiagnosticCode } from "@/lib/client/diagnosticCodeText";
+import { diagnosticReasonDetailsText, diagnosticReasonText } from "@/lib/client/diagnosticCodeText";
 /**
  * 任务与记录时间字段的展示件：时间格式化、任务的三段时间、失败详情、模型名脱敏。
  *
@@ -86,7 +86,7 @@ export function failureFirstSentence(reason: string): string {
 }
 
 /**
- * 失败原因默认折叠：摘要显示原因首句（通用文案只在原因为空白时兜底），展开后是全文，
+ * 失败原因默认折叠：摘要显示白话，未知机器码或空白原因兜底；展开后保留具体补充信息，
  * 限高滚动且 `break-all` 防止长 token 撑破行宽。
  *
  * 摘要的白话也传全文当 `detail`：词条里的数字（如容量拒绝的窗口与报告输入）只在全文里，
@@ -94,8 +94,7 @@ export function failureFirstSentence(reason: string): string {
  */
 export function TaskFailureDetails({ reason }: { reason: string }) {
   const { t, locale } = useI18n();
-  // 原因里含已登记的码时，详情也显示白话，不把机器码原样摆给用户；其余原因保持全文原样。
-  const body = findDiagnosticCode(reason) ? diagnosticReasonText(reason, t, { locale }) : reason;
+  const body = diagnosticReasonDetailsText(reason, t, { locale });
   const summary = diagnosticReasonText(failureFirstSentence(reason), t, { locale, detail: reason });
   return (
     <details className="mt-1 text-12">

@@ -392,7 +392,7 @@ describe("AssembleAllBar", () => {
     expect(onDraftChange).toHaveBeenCalledWith(true);
   });
 
-  it("服务端错误以白话展示", async () => {
+  it("服务端错误以白话展示：invalid_input 已登记，出专文而不是通用兜底（2026-10-12 登记）", async () => {
     stubFetch([
       {
         method: "POST",
@@ -404,7 +404,7 @@ describe("AssembleAllBar", () => {
       <AssembleAllBar projectId="prj_1" locale="en" draft={false} onDraftChange={() => {}} />,
     );
     fireEvent.click(screen.getByRole("button", { name: t.assemblyAllAction }));
-    expect((await screen.findByRole("alert")).textContent).toBe(t.operationFailed);
+    expect((await screen.findByRole("alert")).textContent).toBe(t.errInvalidInput);
   });
 });
 

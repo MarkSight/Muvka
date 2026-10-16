@@ -1,10 +1,16 @@
 /**
  * TaskMetadata 描述列表结构契约（T-E02-F05-013）：`<dd>` 必须与 `<dt>` 同级成对出现，
  * 不能嵌在 `<dt>` 里（HTML 描述列表的内容模型不允许）。用 `renderToStaticMarkup` 解析输出再检查层级。
+ *
+ * 另含「按登记码渲染」的全量 DOM 证据：把 `DIAGNOSTIC_CODES` 逐个当成失败原因渲染，钉住
+ * 「组件用共享映射取白话、摘要是白话、不露原码」这条链路（纯函数层的三语断言在
+ * `lib/client/diagnosticCodeText.test.ts`，两边分工不重复）。
  */
 
-import { diagnosticCodeText } from "@/lib/client/diagnosticCodeText";
+import { DIAGNOSTIC_CODES, diagnosticCodeText } from "@/lib/client/diagnosticCodeText";
 import { DICTIONARIES } from "@/lib/i18n/dictionaries";
+import { I18nProvider } from "@/lib/i18n/provider";
+import { render } from "@testing-library/react";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -155,9 +161,142 @@ describe("TaskFailureDetails", () => {
     expect(html).toContain("Track has no video prompt");
   });
 
-  it("falls back to the generic label only when the reason is blank", () => {
+  it("uses the generic label when the reason is blank", () => {
     const html = renderToStaticMarkup(<TaskFailureDetails reason="   " />);
     expect(html).toMatch(/<summary[^>]*>[^<]+<\/summary>/);
+  });
+});
+
+/**
+ * 全量登记码的 DOM 层证据：把码本身当失败原因渲染一次，断言摘要是白话（不是通用句）、详情等于
+ * `diagnosticCodeText` 的取值、整段标记里不出现原码。
+ *
+ * 输入是合成的「裸码」：真实失败原因还带 `{window}` / `{input}` 这类数字，组件拿全文当 `detail` 替换，
+ * 裸码没有数字可替换，所以这里**不断言**占位符已被替换——那条由上面的
+ * `deterministic_input_error` 用例覆盖。语言固定 en：三语完整性由 `diagnosticCodeText.test.ts` 覆盖。
+ * 用 DOMParser 取解码后的文本，避免 React 把 `'` 转成 `&#x27;` 让字符串比较假红。
+ */
+describe("TaskFailureDetails 按登记码渲染（全量 DOM 层证据）", () => {
+  it.each([...DIAGNOSTIC_CODES])("已登记码 %s 在摘要与详情里都是白话，且不露原码", (code) => {
+    const html = renderToStaticMarkup(<TaskFailureDetails reason={code} />);
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const summary = doc.querySelector("summary")?.textContent ?? "";
+    const body = doc.querySelector("details p")?.textContent ?? "";
+    const expected = diagnosticCodeText(code, DICTIONARIES.en);
+
+    // 摘要上限 160 字会加省略号（clampFailureSummary），所以比前缀而不是全等。
+    const summaryText = summary.endsWith("…") ? summary.slice(0, -1) : summary;
+    expect(expected.startsWith(summaryText)).toBe(true);
+    expect(summary).not.toBe(DICTIONARIES.en.mediaGenerationFailed);
+    expect(body).toBe(expected);
+    expect(html).not.toContain(code);
+  });
+});
+
+// 回归：docs/fixlog/2026-10-16-漫剧全流程故障修复.md（F11）。
+describe("regression: 三语任务失败摘要解释全流程错误并保留自由详情（2026-10-16）", () => {
+  it.each(["en", "zh", "ja"] as const)("%s 的嵌套错误保留外层受理结论与取回线索", (locale) => {
+    window.localStorage.setItem("mal_locale", locale);
+    const detail =
+      "[comfy_submission_not_delivered] Cannot connect to generation service; remote job job_42; local result storage/images/one.png";
+    const view = render(
+      <I18nProvider>
+        <TaskFailureDetails reason={`image_result_pending: ${detail}`} />
+      </I18nProvider>,
+    );
+    try {
+      const expected = diagnosticCodeText("image_result_pending", DICTIONARIES[locale]);
+      expect(view.container.querySelector("summary")?.textContent).toBe(expected);
+      const body = view.container.querySelector("p")?.textContent ?? "";
+      expect(body.startsWith(expected)).toBe(true);
+      expect(body).toContain(detail);
+      expect(body).not.toContain("image_result_pending");
+    } finally {
+      view.unmount();
+      window.localStorage.removeItem("mal_locale");
+    }
+  });
+
+  it.each(["en", "zh", "ja"] as const)(
+    "%s 的展开详情保留原任务和文件线索，摘要仍是白话",
+    (locale) => {
+      window.localStorage.setItem("mal_locale", locale);
+      const detail =
+        "remoteJobId=job_42; filePath=data://images/result.png; inspect the original task";
+      const view = render(
+        <I18nProvider>
+          <TaskFailureDetails reason={`[image_result_pending] ${detail}`} />
+          <TaskFailureDetails reason={`[invalid_output] ${detail}`} />
+        </I18nProvider>,
+      );
+      try {
+        for (const [index, code] of ["image_result_pending", "invalid_output"].entries()) {
+          const node = view.container.querySelectorAll("details")[index];
+          expect(node?.querySelector("summary")?.textContent).toBe(
+            diagnosticCodeText(code, DICTIONARIES[locale]),
+          );
+          expect(node?.querySelector("p")?.textContent).toContain(detail);
+          expect(node?.querySelector("p")?.textContent).not.toContain(`[${code}]`);
+        }
+      } finally {
+        view.unmount();
+        window.localStorage.removeItem("mal_locale");
+      }
+    },
+  );
+
+  it.each(["en", "zh", "ja"] as const)("%s 的真实组件不暴露机器码摘要", (locale) => {
+    window.localStorage.setItem("mal_locale", locale);
+    const codes = [
+      "output_limit",
+      "invalid_output",
+      "tool_contract_error",
+      "billing_request_completed",
+      "billing_request_pending",
+      "export_candidate_stale",
+      "export_candidate_draft",
+      "export_delivery_gate_failed",
+      "remote_generation_failed",
+      "provider_rejected",
+      "submission_unknown",
+      "skeleton_source_locked",
+      "tts_line_duration_unreadable",
+      "image_inline_invalid",
+      "image_result_pending",
+    ];
+    const reasons = [
+      ...codes,
+      "future_workflow_failure:object_42",
+      "Provider stopped. Retry later.",
+    ];
+    const view = render(
+      <I18nProvider>
+        {reasons.map((reason) => (
+          <TaskFailureDetails key={reason} reason={reason} />
+        ))}
+      </I18nProvider>,
+    );
+    try {
+      const details = view.container.querySelectorAll("details");
+      for (let index = 0; index < codes.length; index++) {
+        const code = codes[index] as string;
+        const summary = details[index]?.querySelector("summary")?.textContent ?? "";
+        const expected = diagnosticCodeText(code, DICTIONARIES[locale]);
+        expect(summary, code).toBe(expected);
+        expect(summary, code).not.toBe(DICTIONARIES[locale].mediaGenerationFailed);
+        expect(summary, code).not.toContain(code);
+      }
+      expect(details[codes.length]?.querySelector("summary")?.textContent).toBe(
+        DICTIONARIES[locale].mediaGenerationFailed,
+      );
+      expect(details[codes.length]?.querySelector("p")?.textContent).toBe(reasons[codes.length]);
+      expect(details[codes.length + 1]?.querySelector("p")?.textContent).toBe(
+        "Provider stopped. Retry later.",
+      );
+    } finally {
+      view.unmount();
+      window.localStorage.removeItem("mal_locale");
+    }
   });
 });
 

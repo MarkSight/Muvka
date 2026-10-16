@@ -18,6 +18,8 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { materializeForProvider } from "@markartland/db";
 import {
+  AsyncJobGenerationFailedError,
+  AsyncJobPendingError,
   type ComfyGraph,
   type ComfyOutputRef,
   type ComfyWorkflowMapping,
@@ -458,12 +460,14 @@ async function pollHistory(
     const history = (await res.json()) as Record<string, unknown>;
     const entry = history[promptId] as ComfyHistoryEntry | undefined;
     if (!entry) continue;
-    if (entry.status?.status_str === "error") throw new Error(comfyExecutionFailure(entry));
+    if (entry.status?.status_str === "error")
+      throw new AsyncJobGenerationFailedError(promptId, comfyExecutionFailure(entry));
     const ref = extractComfyOutput(history, promptId, outputNodeId);
     if (ref) return ref;
   }
-  throw new Error(
-    "ComfyUI 生成超时：长时间未返回结果，已释放生成槽位，请重试或检查 ComfyUI 任务队列。",
+  throw new AsyncJobPendingError(
+    promptId,
+    "ComfyUI 生成超时：远端任务可能仍在运行，请先检查原作业结果。",
   );
 }
 

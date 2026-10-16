@@ -1063,6 +1063,43 @@ const en = {
   diagnosticCode_incomplete: "The model stopped before finishing its answer. Try again.",
   diagnosticCode_chapter_events_required:
     "Extract the chapter events first, then generate this step.",
+  diagnosticCode_clip_plan_skeleton_required:
+    "Generate the story skeleton first, then come back to the clip plan.",
+  diagnosticCode_story_skeleton_required:
+    "Generate the story skeleton first, then continue with this step.",
+  diagnosticCode_adaptation_strategy_required:
+    "Generate the adaptation strategy first, then write the episode script.",
+  diagnosticCode_episode_script_required:
+    "This episode has no script text yet. Generate the script first, then continue.",
+  diagnosticCode_shooting_plan_required:
+    "Generate this episode's director plan first (the audio-visual plan also works), then continue.",
+  diagnosticCode_episode_assets_required: "Create this episode's base assets first, then continue.",
+  diagnosticCode_episode_not_found:
+    "This episode could not be found; it may have been deleted. Refresh and pick it again.",
+  diagnosticCode_generated_content_missing:
+    "This run produced nothing that could be saved, so nothing was kept. You can try again; if it keeps happening, check the selected model and the skill setup.",
+  diagnosticCode_skill_route_miss:
+    "No skill routing entry matches this target. Add one in Settings → Skill routing, or ask an administrator.",
+  diagnosticCode_skill_route_ambiguous:
+    "Several skill routing entries match this target at the same priority, so none was used. Keep only one in Settings → Skill routing.",
+  diagnosticCode_skill_route_skill_unknown:
+    "The matched skill routing entry points to a skill that no longer exists. Point it at an installed skill in Settings → Skill routing.",
+  diagnosticCode_skill_route_skill_disabled:
+    "The matched skill routing entry points to a disabled skill. Enable it, or point the entry at another skill, in Settings → Skill routing.",
+  diagnosticCode_invalid_creative_document_task:
+    "This task record is incomplete, so it cannot continue. Start the generation again.",
+  diagnosticCode_not_found:
+    "This project could not be found, or your account does not have access to it.",
+  diagnosticCode_story_source_required:
+    "There is no usable chapter text yet. Import or complete the chapters first, then generate the skeleton.",
+  diagnosticCode_skeleton_stage_dependency_missing:
+    "The saved stage checkpoints are incomplete, so generation cannot resume where it stopped. Generate the skeleton again from the start.",
+  diagnosticCode_skeleton_source_changed:
+    "The source changed while the skeleton was being generated, so this result was discarded. Generate the skeleton again.",
+  diagnosticCode_skeleton_content_changed:
+    "The skeleton text changed while it was being generated, so this result was discarded. Generate it again.",
+  diagnosticCode_skeleton_episode_sources_invalid:
+    "The chapter references for these episodes are incomplete or inconsistent. Re-extract the chapter events, then generate the skeleton again.",
   diagnosticCode_stalled: "The model stopped responding. Try again.",
   skeletonSourceLockedHint:
     "Skeleton generation is running — the source can't be modified right now, but you can still view it.",
@@ -1135,6 +1172,45 @@ const en = {
     "The source itself is larger than what the model can read in one request ({window}). Split the source or shorten it before generating.",
   diagnosticCode_budget_exhausted:
     "This generation used up its allowance before finishing. Try again later, or shorten the document and generate it in smaller pieces.",
+  diagnosticCode_output_limit:
+    "The model stopped before finishing. Shorten the source or generate smaller sections, then try again.",
+  diagnosticCode_invalid_output:
+    "The model returned an unusable result. Try again, or choose another model.",
+  diagnosticCode_tool_contract_error:
+    "The model could not save its result in the required format. Try again, or choose another model.",
+  diagnosticCode_billing_request_completed:
+    "This generation was already charged, but its result cannot be restored. Check the existing results and billing record before generating again.",
+  diagnosticCode_billing_request_pending:
+    "This generation may still be running or awaiting billing confirmation. Check the service and billing record before starting another generation.",
+  diagnosticCode_export_candidate_stale:
+    "The selected export result is outdated. Refresh the delivery page and select a current result.",
+  diagnosticCode_export_candidate_draft:
+    "The selected result is still a draft. Complete the delivery checks before exporting.",
+  diagnosticCode_export_delivery_gate_failed:
+    "The result did not pass the delivery checks. Resolve the issues shown on the delivery page, then export again.",
+  diagnosticCode_remote_generation_failed:
+    "The generation service reported a failed result. Check the service details before generating again.",
+  diagnosticCode_provider_rejected:
+    "The generation service rejected this attempt. Check the connection, permissions and generation settings before trying again.",
+  diagnosticCode_submission_unknown:
+    "The service may have accepted this generation. Check its task history before retrying to avoid generating it twice.",
+  diagnosticCode_skeleton_source_locked:
+    "The story skeleton is using this source. Wait for it to finish or cancel that task before editing the source.",
+  diagnosticCode_tts_line_duration_unreadable:
+    "The generated speech duration could not be read. Check that the audio file is playable and the local media tools are available, then retry.",
+  diagnosticCode_cancelled: "This generation was stopped. Start it again when you are ready.",
+  diagnosticCode_image_inline_invalid:
+    "The service returned invalid image data. Check the image model settings, then try again.",
+  diagnosticCode_image_result_pending:
+    "The image may already be generated. Check the original service task and retrieve its result before deciding whether to generate again.",
+  diagnosticCode_provider_poll_unavailable:
+    "The service status cannot be checked right now. Check the existing task before starting another generation.",
+  diagnosticCode_remote_result_pending:
+    "The service accepted this generation, but its result is not available yet. Recover the existing task before generating again.",
+  diagnosticCode_export_candidate_not_exportable:
+    "The selected result is not ready for export. Select a completed delivery result and try again.",
+  diagnosticCode_billing_request_active:
+    "This generation is still active. Wait for it to finish or cancel it before checking its billing record.",
   diagnosticCode_provider_error_auth:
     "The model service refused this request (key or permission). Check the API key and access rights in Settings → Model Connections, then try again.",
   diagnosticCode_out_of_range:
@@ -4819,6 +4895,36 @@ const zh: Dict = {
   diagnosticCode_required_tools_incomplete: "智能体没有完成必需的步骤，请重试。",
   diagnosticCode_incomplete: "模型在完成回答前就停止了，请重试。",
   diagnosticCode_chapter_events_required: "请先抽取章节事件，再生成这一步。",
+  diagnosticCode_clip_plan_skeleton_required: "先生成故事骨架，再来生成片段计划。",
+  diagnosticCode_story_skeleton_required: "先生成故事骨架，再做这一步。",
+  diagnosticCode_adaptation_strategy_required: "先生成改编策略，再来写分集剧本。",
+  diagnosticCode_episode_script_required: "这一集还没有剧本正文，先生成剧本再做这一步。",
+  diagnosticCode_shooting_plan_required: "先生成这一集的导演计划（视听方案也可以），再做这一步。",
+  diagnosticCode_episode_assets_required: "先给这一集建立基础资产，再做这一步。",
+  diagnosticCode_episode_not_found: "找不到这一集，它可能已被删除。请刷新页面后重新选择。",
+  diagnosticCode_generated_content_missing:
+    "这次生成没有产生可保存的内容，什么都没有保存。可以重试；反复出现就检查所选模型与技能配置。",
+  diagnosticCode_skill_route_miss:
+    "这个目标没有可用的技能路由。请到 设置 → 技能路由 补一行，或联系管理员。",
+  diagnosticCode_skill_route_ambiguous:
+    "这个目标在同一优先级上命中了多条技能路由，无法确定用哪一条。请到 设置 → 技能路由 只保留一条。",
+  diagnosticCode_skill_route_skill_unknown:
+    "命中的技能路由指向的技能不存在，可能已被删除。请到 设置 → 技能路由 改指到已安装的技能。",
+  diagnosticCode_skill_route_skill_disabled:
+    "命中的技能路由指向的技能已被停用。请到 设置 → 技能路由 启用它，或改指其他技能。",
+  diagnosticCode_invalid_creative_document_task:
+    "这条任务记录不完整，无法继续。请重新发起这次生成。",
+  diagnosticCode_not_found: "找不到这个项目，或当前账户没有访问权限。",
+  diagnosticCode_story_source_required:
+    "这部作品还没有可用的章节正文。请先导入或补全章节，再生成故事骨架。",
+  diagnosticCode_skeleton_stage_dependency_missing:
+    "已保存的分段检查点不完整，续生成无法接着跑。请从头重新生成故事骨架。",
+  diagnosticCode_skeleton_source_changed:
+    "生成过程中来源被改动了，这次结果已作废。请重新生成故事骨架。",
+  diagnosticCode_skeleton_content_changed:
+    "生成过程中骨架正文被改动了，这次结果已作废。请重新生成。",
+  diagnosticCode_skeleton_episode_sources_invalid:
+    "这一批的章引用不完整或不一致。请重新抽取章节事件后，再生成故事骨架。",
   diagnosticCode_stalled: "模型停止了响应，请重试。",
   skeletonSourceLockedHint: "骨架生成中，来源内容暂时不可修改，但仍可查看。",
   diagnosticCode_timeout: "模型响应超时，请重试。",
@@ -4883,6 +4989,35 @@ const zh: Dict = {
     "原文本身就超过模型一次能读入的容量（{window}），请拆分或精简原文后再生成。",
   diagnosticCode_budget_exhausted:
     "这次生成在完成前用完了额度。请稍后重试，或把文档拆小、分次生成。",
+  diagnosticCode_output_limit: "模型尚未完成就达到输出上限，请精简来源或分段生成后重试",
+  diagnosticCode_invalid_output: "模型返回的内容无法使用，请重试或换一个模型",
+  diagnosticCode_tool_contract_error: "模型没有按要求的格式保存结果，请重试或换一个模型",
+  diagnosticCode_billing_request_completed:
+    "这次生成已结算，但无法恢复结果，请先核对已有结果与账单，再决定是否重新生成",
+  diagnosticCode_billing_request_pending:
+    "这次生成可能仍在运行或等待账单核对，请先检查生成服务与账单，再决定是否重新生成",
+  diagnosticCode_export_candidate_stale: "所选导出结果已过期，请刷新交付页面并选择当前结果",
+  diagnosticCode_export_candidate_draft: "所选结果仍为草稿，请完成交付检查后再导出",
+  diagnosticCode_export_delivery_gate_failed:
+    "结果未通过交付检查，请处理交付页面列出的问题后再导出",
+  diagnosticCode_remote_generation_failed: "生成服务确认生成失败，请查看服务详情后再重新生成",
+  diagnosticCode_provider_rejected: "生成服务拒绝了本次生成，请检查连接、权限与生成设置后重试",
+  diagnosticCode_submission_unknown:
+    "无法确认服务是否已受理这次生成，请先核对服务任务记录，避免重复生成",
+  diagnosticCode_skeleton_source_locked:
+    "故事骨架正在使用这份来源，请等待生成完成或取消该任务后再修改来源",
+  diagnosticCode_tts_line_duration_unreadable:
+    "无法读取已生成配音的时长，请检查音频是否可播放、本地媒体工具是否可用后重试",
+  diagnosticCode_cancelled: "这次生成已取消，准备好后可重新开始",
+  diagnosticCode_image_inline_invalid: "服务返回的图片数据无效，请检查图片模型设置后重试",
+  diagnosticCode_image_result_pending:
+    "图片可能已生成，但结果尚未完成保存，请先检查原服务任务并取回结果，再决定是否重新生成",
+  diagnosticCode_provider_poll_unavailable:
+    "暂时无法查询生成进度，请先核对服务中的原任务，再决定是否重新生成",
+  diagnosticCode_remote_result_pending:
+    "服务已受理生成，但结果尚未取回，请先恢复原任务，避免重复生成",
+  diagnosticCode_export_candidate_not_exportable: "所选结果无法导出，请选择已完成的交付结果后重试",
+  diagnosticCode_billing_request_active: "这次生成仍在进行，请等待完成或取消任务后再核对账单",
   diagnosticCode_provider_error_auth:
     "模型服务拒绝了这次请求（密钥或权限问题）。请到 设置 → 模型连接 检查 API Key 与访问权限后重试。",
   diagnosticCode_out_of_range: "所选时长超出了当前配置支持的范围，请改为范围内的时长。",
@@ -8076,6 +8211,43 @@ const ja: Dict = {
   diagnosticCode_incomplete: "モデルが回答を完了する前に停止しました。もう一度お試しください。",
   diagnosticCode_chapter_events_required:
     "先に章のイベントを抽出してから、この工程を生成してください。",
+  diagnosticCode_clip_plan_skeleton_required:
+    "先にストーリー骨格を生成してから、クリップ計画を生成してください。",
+  diagnosticCode_story_skeleton_required:
+    "先にストーリー骨格を生成してから、この工程に進んでください。",
+  diagnosticCode_adaptation_strategy_required:
+    "先に脚色方針を生成してから、各話の脚本を書いてください。",
+  diagnosticCode_episode_script_required:
+    "この話にはまだ脚本本文がありません。先に脚本を生成してください。",
+  diagnosticCode_shooting_plan_required:
+    "先にこの話の演出プラン（音画設計でも可）を生成してください。",
+  diagnosticCode_episode_assets_required: "先にこの話の基本アセットを作成してください。",
+  diagnosticCode_episode_not_found:
+    "この話が見つかりません。削除された可能性があります。再読み込みして選び直してください。",
+  diagnosticCode_generated_content_missing:
+    "今回の生成では保存できる内容が作られず、何も保存していません。再試行できます。繰り返す場合は、選択中のモデルとスキル設定を確認してください。",
+  diagnosticCode_skill_route_miss:
+    "この対象に一致するスキルルーティングがありません。設定 → スキルルーティング で追加するか、管理者に相談してください。",
+  diagnosticCode_skill_route_ambiguous:
+    "同じ優先度で複数のスキルルーティングが一致し、どれを使うか決められません。設定 → スキルルーティング で 1 件だけ残してください。",
+  diagnosticCode_skill_route_skill_unknown:
+    "一致したスキルルーティングが指すスキルが存在しません。設定 → スキルルーティング でインストール済みのスキルに変更してください。",
+  diagnosticCode_skill_route_skill_disabled:
+    "一致したスキルルーティングが指すスキルは無効です。設定 → スキルルーティング で有効にするか、別のスキルに変更してください。",
+  diagnosticCode_invalid_creative_document_task:
+    "このタスク記録が不完全なため続行できません。もう一度生成を開始してください。",
+  diagnosticCode_not_found:
+    "このプロジェクトが見つからないか、このアカウントにアクセス権がありません。",
+  diagnosticCode_story_source_required:
+    "利用できる章本文がまだありません。先に章を取り込むか整えてから、ストーリー骨格を生成してください。",
+  diagnosticCode_skeleton_stage_dependency_missing:
+    "保存済みの段階チェックポイントが不完全なため、続きから再開できません。ストーリー骨格を最初から生成し直してください。",
+  diagnosticCode_skeleton_source_changed:
+    "生成中に元データが変更されたため、今回の結果は破棄されました。もう一度ストーリー骨格を生成してください。",
+  diagnosticCode_skeleton_content_changed:
+    "生成中に骨格の本文が変更されたため、今回の結果は破棄されました。もう一度生成してください。",
+  diagnosticCode_skeleton_episode_sources_invalid:
+    "このバッチの章参照が不完全か不整合です。章のイベントを抽出し直してから、ストーリー骨格を生成してください。",
   diagnosticCode_stalled: "モデルの応答が止まりました。もう一度お試しください。",
   skeletonSourceLockedHint:
     "骨子生成中のため、ソースは現在編集できませんが、閲覧は引き続き可能です。",
@@ -8148,6 +8320,45 @@ const ja: Dict = {
     "原文そのものが、モデルが 1 回で読み込める量（{window}）を超えています。原文を分割するか短くしてから生成してください。",
   diagnosticCode_budget_exhausted:
     "この生成は完了前に上限を使い切りました。しばらくしてから再試行するか、ドキュメントを小さく分けて生成してください。",
+  diagnosticCode_output_limit:
+    "モデルが完成前に出力上限に達しました。原文を短くするか、分割して再生成してください。",
+  diagnosticCode_invalid_output:
+    "モデルの出力を使用できません。再試行するか、別のモデルを選んでください。",
+  diagnosticCode_tool_contract_error:
+    "モデルが必要な形式で結果を保存できませんでした。再試行するか、別のモデルを選んでください。",
+  diagnosticCode_billing_request_completed:
+    "この生成は精算済みですが、結果を復元できません。既存の結果と請求記録を確認してから再生成してください。",
+  diagnosticCode_billing_request_pending:
+    "この生成は実行中、または請求の確認待ちです。生成サービスと請求記録を確認してから、次の生成を始めてください。",
+  diagnosticCode_export_candidate_stale:
+    "選択した書き出し結果が古くなっています。納品ページを更新し、現在の結果を選び直してください。",
+  diagnosticCode_export_candidate_draft:
+    "選択した結果はまだ下書きです。納品チェックを完了してから書き出してください。",
+  diagnosticCode_export_delivery_gate_failed:
+    "結果が納品チェックに合格していません。納品ページの問題を解消してから書き出してください。",
+  diagnosticCode_remote_generation_failed:
+    "生成サービスが失敗を報告しました。サービスの詳細を確認してから再生成してください。",
+  diagnosticCode_provider_rejected:
+    "生成サービスが今回の生成を拒否しました。接続、権限、生成設定を確認してから再試行してください。",
+  diagnosticCode_submission_unknown:
+    "サービスが生成を受け付けたか確認できません。重複生成を避けるため、再試行前にサービスの履歴を確認してください。",
+  diagnosticCode_skeleton_source_locked:
+    "ストーリー骨格がこの原文を使用中です。生成完了を待つか、タスクをキャンセルしてから原文を編集してください。",
+  diagnosticCode_tts_line_duration_unreadable:
+    "生成した音声の長さを読み取れません。音声を再生できるか、ローカルのメディアツールが使えるか確認してから再試行してください。",
+  diagnosticCode_cancelled: "この生成はキャンセルされました。準備ができたら再開してください。",
+  diagnosticCode_image_inline_invalid:
+    "サービスから無効な画像データが返されました。画像モデルの設定を確認してから再試行してください。",
+  diagnosticCode_image_result_pending:
+    "画像は生成済みの可能性があります。元のサービスのタスクを確認して結果を取得し、再生成するか判断してください。",
+  diagnosticCode_provider_poll_unavailable:
+    "現在、生成状況を確認できません。次の生成を始める前に、サービス上の既存タスクを確認してください。",
+  diagnosticCode_remote_result_pending:
+    "生成は受け付け済みですが、結果をまだ取得できません。再生成する前に既存タスクを復元してください。",
+  diagnosticCode_export_candidate_not_exportable:
+    "選択した結果は書き出せません。完成済みの納品結果を選んでから再試行してください。",
+  diagnosticCode_billing_request_active:
+    "この生成はまだ実行中です。完了を待つかタスクをキャンセルしてから、請求記録を確認してください。",
   diagnosticCode_provider_error_auth:
     "モデルサービスがこのリクエストを拒否しました（キーまたは権限の問題）。設定 → モデル接続 で API キーとアクセス権を確認してから再試行してください。",
   diagnosticCode_out_of_range:

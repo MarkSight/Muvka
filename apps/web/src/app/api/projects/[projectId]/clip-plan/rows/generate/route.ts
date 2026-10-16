@@ -6,6 +6,8 @@
  * 边界：只入队，不生成、也不校验配方内容；已有配方不会被覆盖。
  * 不变量：`count` 必须落在共享常量 `PROMO_CLIP_PLAN_MIN_COUNT`~`PROMO_CLIP_PLAN_MAX_COUNT` 之间，
  *   路由与命令层各校验一次，越界都返回 400。
+ * 被 `diagnosticCodeRegistry.test.ts` 按源码文本扫描：这里 `{ error: "…" }` 的静态码会进界面，
+ * 必须登记三语白话。
  */
 import { serverContext } from "@/lib/server/context";
 import {
@@ -34,7 +36,7 @@ const GenerateBody = z.object({
  * 输入：`GenerateBody`。
  * 输出：202 + `{ taskId }`（生成是后台任务，不在这里等结果）。
  * 错误：404 `not_found`；400 `invalid_input`（schema 不过或命令层复核失败）；409
- * `world_bible_required`（还没有骨架工作区，先跑前面的创作文档）。
+ * `clip_plan_skeleton_required`（还没有完整骨架工作区，先跑前面的创作文档）。
  * 副作用：建一个 `creative_document_generation` 任务（`maxRetries: 0`，失败不自动重跑）；
  * 任务 payload 带上入队时的已有配方 id 与条数，命令层据此判重。
  * 幂等：同一批配方集合重复提交会命中活动任务复用；已有集合变化后会新建任务，属于刻意行为。

@@ -31,6 +31,7 @@ import {
   previewDeliveryTimeline,
   startDeliveryTimeline,
 } from "../deliveryTimeline";
+import { recordMediaCandidate } from "../mediaCandidates";
 import { encodeTtsLineFingerprint } from "../shotDialogueTimeline";
 
 const migrationFolder = join(
@@ -177,6 +178,33 @@ export function addTtsLines(
         createdAt,
       })
       .run();
+  });
+}
+
+/** 显式采用某任务的完整预混；逐句检查点本身不会改变当前采用结果。 */
+export function selectTtsPremix(
+  db: MarkArtLandDb,
+  storyboardId: string,
+  taskId: string,
+  audioPath?: string,
+) {
+  const selectedPath =
+    audioPath ??
+    db
+      .select({ audioPath: storyboards.audioPath })
+      .from(storyboards)
+      .where(eq(storyboards.id, storyboardId))
+      .get()?.audioPath ??
+    `storage/audio/${taskId}_mix.wav`;
+  return recordMediaCandidate(db, {
+    projectId: KIT_PROJECT_ID,
+    targetKind: "storyboard",
+    targetId: storyboardId,
+    mediaKind: "audio",
+    filePath: selectedPath,
+    state: "succeeded",
+    inputFingerprint: `tts-premix:${taskId}`,
+    select: true,
   });
 }
 

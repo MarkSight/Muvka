@@ -372,7 +372,7 @@ export function deleteNovels(db: MarkArtLandDb, context: OperationContext, ids: 
  * 返回值是写入的行（不是重读的库行）。
  */
 export function replaceChapters(
-  db: MarkArtLandDb,
+  db: MarkArtLandDb | DbTransaction,
   context: OperationContext,
   novelId: string,
   inputs: ChapterInput[],
@@ -506,7 +506,14 @@ export function updateChapter(
   const projectId = projectIdFrom(context);
   if (!projectId) return domainFailure("invalid_input", "projectId is required");
   const skeletonLock = skeletonSourceLockError(db, projectId);
-  if (skeletonLock)
+  // 来源锁保护正文和顺序；任务的状态/错误收口不改变骨架输入，必须仍能完成。
+  const taskStatusOnly =
+    context.source === "task" &&
+    (context.actor === "worker" || context.actor === "system") &&
+    Object.keys(patch).every((key) =>
+      ["writeState", "writeError", "eventState", "eventError"].includes(key),
+    );
+  if (skeletonLock && !taskStatusOnly)
     return domainFailure(skeletonLock, "Skeleton generation is running; source is locked");
   const current = db
     .select()

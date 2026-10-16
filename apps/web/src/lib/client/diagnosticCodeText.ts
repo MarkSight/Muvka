@@ -6,6 +6,9 @@
  * 边界：只翻译，不判定也不改写服务端码；服务端不再把中文 message 当展示文案，所以本模块也不信任
  * 含 CJK 字符的 message——它们在 en 界面里不可读，宁可回退到通用「生成失败」。
  * 不变量：无词条的码永远不原样展示（回退 `mediaGenerationFailed`，字典缺它时再退 `operationFailed`）。
+ * 登记义务：新抛的诊断码必须同时登记本表与三语字典；用户可见的码不许留在未登记状态，只有「只作工具
+ * 返回值、不进界面」的码才允许带理由与证据豁免。裁决由 `lib/server/diagnosticCodeRegistry.test.ts`
+ * 按声明的码位扫描执行——它是这条义务的机械门，不是文档约定。
  */
 
 import type { Dict } from "@/lib/i18n/dictionaries";
@@ -103,6 +106,38 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
   required_tools_incomplete: { key: "diagnosticCode_required_tools_incomplete" },
   incomplete: { key: "diagnosticCode_incomplete" },
   chapter_events_required: { key: "diagnosticCode_chapter_events_required" },
+  // 创作文档的准入与落库完成码：入队前 409 / 404 拒绝，或技能跑完却没通过落库校验。
+  // 三个码复用既有词条（同一件事不写第二遍文案）：内容已存在、项目简介缺失、请求体非法。
+  content_exists: { key: "contentAlreadyExists" },
+  project_brief_required: { key: "projectBriefRequired" },
+  invalid_input: { key: "errInvalidInput" },
+  // 片段计划的 409 判据是骨架未完成（`isSkeletonComplete`），与「世界观」无关：服务端旧名
+  // `world_bible_required` 是误导性的，已改为 `clip_plan_skeleton_required`。旧名保留为别名——
+  // 历史 `tasks.failure_reason` 行里存的是旧字符串，别名没了它们会退化成通用「生成失败」。
+  clip_plan_skeleton_required: { key: "diagnosticCode_clip_plan_skeleton_required" },
+  world_bible_required: { key: "diagnosticCode_clip_plan_skeleton_required" },
+  story_skeleton_required: { key: "diagnosticCode_story_skeleton_required" },
+  adaptation_strategy_required: { key: "diagnosticCode_adaptation_strategy_required" },
+  episode_script_required: { key: "diagnosticCode_episode_script_required" },
+  shooting_plan_required: { key: "diagnosticCode_shooting_plan_required" },
+  episode_assets_required: { key: "diagnosticCode_episode_assets_required" },
+  episode_not_found: { key: "diagnosticCode_episode_not_found" },
+  // 模型跑完但产出没通过落库校验：文案必须说清「没有保存任何内容」，否则会被读成成功。
+  generated_content_missing: { key: "diagnosticCode_generated_content_missing" },
+  invalid_creative_document_task: { key: "diagnosticCode_invalid_creative_document_task" },
+  // 技能路由 fail-closed 的四类失败；`skill_route_miss` 之外的三个由 `error.code` 透传成 409。
+  skill_route_miss: { key: "diagnosticCode_skill_route_miss" },
+  skill_route_ambiguous: { key: "diagnosticCode_skill_route_ambiguous" },
+  skill_route_skill_unknown: { key: "diagnosticCode_skill_route_skill_unknown" },
+  skill_route_skill_disabled: { key: "diagnosticCode_skill_route_skill_disabled" },
+  // 路由级 404：项目不可见（不是「集不存在」，那是 `episode_not_found`）。
+  not_found: { key: "diagnosticCode_not_found" },
+  // 骨架分段的硬失败：会原样落进 `tasks.failure_reason`，所以必须可读。
+  story_source_required: { key: "diagnosticCode_story_source_required" },
+  skeleton_stage_dependency_missing: { key: "diagnosticCode_skeleton_stage_dependency_missing" },
+  skeleton_source_changed: { key: "diagnosticCode_skeleton_source_changed" },
+  skeleton_content_changed: { key: "diagnosticCode_skeleton_content_changed" },
+  skeleton_episode_sources_invalid: { key: "diagnosticCode_skeleton_episode_sources_invalid" },
   stalled: { key: "diagnosticCode_stalled" },
   timeout: { key: "diagnosticCode_timeout" },
   asset_extract_unknown_source_chunk: { key: "diagnosticCode_asset_extract_unknown_source_chunk" },
@@ -178,6 +213,26 @@ const DIAGNOSTIC_ENTRIES: Record<string, DiagnosticEntry> = {
     ],
   },
   budget_exhausted: { key: "diagnosticCode_budget_exhausted" },
+  output_limit: { key: "diagnosticCode_output_limit" },
+  invalid_output: { key: "diagnosticCode_invalid_output" },
+  tool_contract_error: { key: "diagnosticCode_tool_contract_error" },
+  billing_request_completed: { key: "diagnosticCode_billing_request_completed" },
+  billing_request_pending: { key: "diagnosticCode_billing_request_pending" },
+  export_candidate_stale: { key: "diagnosticCode_export_candidate_stale" },
+  export_candidate_draft: { key: "diagnosticCode_export_candidate_draft" },
+  export_delivery_gate_failed: { key: "diagnosticCode_export_delivery_gate_failed" },
+  remote_generation_failed: { key: "diagnosticCode_remote_generation_failed" },
+  provider_rejected: { key: "diagnosticCode_provider_rejected" },
+  submission_unknown: { key: "diagnosticCode_submission_unknown" },
+  skeleton_source_locked: { key: "diagnosticCode_skeleton_source_locked" },
+  tts_line_duration_unreadable: { key: "diagnosticCode_tts_line_duration_unreadable" },
+  image_inline_invalid: { key: "diagnosticCode_image_inline_invalid" },
+  image_result_pending: { key: "diagnosticCode_image_result_pending" },
+  cancelled: { key: "diagnosticCode_cancelled" },
+  provider_poll_unavailable: { key: "diagnosticCode_provider_poll_unavailable" },
+  remote_result_pending: { key: "diagnosticCode_remote_result_pending" },
+  export_candidate_not_exportable: { key: "diagnosticCode_export_candidate_not_exportable" },
+  billing_request_active: { key: "diagnosticCode_billing_request_active" },
   // 音色库 / 音效库 / 成片质量警示（D-410、D-422、D-322）：路由返回的稳定码、worker 写进任务失败原因的码、
   // 入库校验与分镜规划警示码都在这里翻成白话；`sound_qa_failed` 的子码由 `soundQaCodeText` 逐条翻译。
   voice_no_unique_voice: { key: "diagnosticCode_voice_no_unique_voice" },
@@ -473,8 +528,19 @@ export function diagnosticCodeText(code: string, t: Dict, params?: DiagnosticPar
   return knownDiagnosticCodeText(code, t, params) ?? genericDiagnosticText(t);
 }
 
-/** 在一段文本里找第一个已登记的码（按词边界，`foo_reference_unavailable_bar` 不算命中）。 */
+/** 原因开头的结构码是外层结论，优先于原始服务诊断里嵌套的码。 */
+function leadingDiagnosticCode(text: string): string | null {
+  const match = /^\s*(?:Error:\s*)?(?:\[([a-z][a-z0-9_]*)\]|([a-z][a-z0-9_]*)(?=\s*:|\s*$))/i.exec(
+    text,
+  );
+  const code = match?.[1] ?? match?.[2];
+  return code && DIAGNOSTIC_ENTRIES[code] ? code : null;
+}
+
+/** 优先取外层结构码，再按词边界查内嵌的已登记码，避免把后缀标识误当码。 */
 export function findDiagnosticCode(text: string): string | null {
+  const leading = leadingDiagnosticCode(text);
+  if (leading) return leading;
   for (const code of DIAGNOSTIC_CODES) {
     const at = text.indexOf(code);
     if (at === -1) continue;
@@ -486,28 +552,57 @@ export function findDiagnosticCode(text: string): string | null {
 }
 
 /**
- * 失败原因文本的展示形态：原因里含已登记的码就换成白话；没有词条时原样返回，
- * 唯一例外是调用方传了 `params.locale` 且原文含中日文字符而界面不是 zh——服务端历史上的中文原文
- * 在 en / ja 界面里不可读，此时只显示通用文案（原文由调用方放在详情里）。
+ * 失败原因文本的展示形态：原因里含已登记的码就换成白话；未知机器码回退通用说明。
+ * 其余自由文本保持原样；传了 `params.locale` 且原文语种与界面不符时，也显示通用文案。
+ * 原始详情由调用方独立保留，不把排查文本当作摘要。
  * 供失败原因本来就是自由文本的位置使用（任务摘要、行内失败提示、反馈提示），不替未知原因编造文案。
  */
 export function diagnosticReasonText(reason: string, t: Dict, params?: DiagnosticParams): string {
   const code = findDiagnosticCode(reason);
-  // 带 comfy_submission_* 码的消息原文里可能还含旧文本规则能匹配的句子；码更精确，先按码翻译。
-  const fromText = code?.startsWith("comfy_submission_") ? null : textEntryText(reason, t);
+  // 外层结论及 ComfyUI 提交分类优先，旧原文规则不能把已受理误译成「未送达」。
+  const fromText =
+    leadingDiagnosticCode(reason) || code?.startsWith("comfy_submission_")
+      ? null
+      : textEntryText(reason, t);
   if (fromText) return fromText;
   // 调用方可能只传了原因的首句；成因分叉要看全文，所以优先用调用方给的 detail。
   const known = code
     ? knownDiagnosticCodeText(code, t, { ...params, detail: params?.detail ?? reason })
     : null;
   if (known) return known;
+  // 摘要不能暴露未登记的机器码；TaskFailureDetails 独立保留无码自由详情，便于排查。
+  const trimmed = reason.trim();
+  if (
+    MACHINE_CODE_PATTERN.test(trimmed) ||
+    /^(?:Error:\s*)?[a-z][a-z0-9]*_[a-z0-9_]*(?=[:\s]|$)/i.test(trimmed) ||
+    /^\[[a-z][a-z0-9_]*\]/i.test(trimmed)
+  ) {
+    return genericDiagnosticText(t);
+  }
   if (isForeignScript(reason, params?.locale)) return genericDiagnosticText(t);
-  // `[码] …` 与 Zod 错误数组等旧数据：没有词条就不把方括号文本当文案，原文由调用方放进详情。
-  // 只对传了 locale 的调用生效（没传的旧调用保持原样）；zh 界面里本身可读的中文原文也保留。
+  // Zod 等结构化错误数组不作摘要；原始数组由调用方放进详情。
   if (params?.locale && reason.trimStart().startsWith("[") && !CJK_PATTERN.test(reason)) {
     return genericDiagnosticText(t);
   }
   return reason;
+}
+
+/** 展开详情保留可用于取回结果的原任务、文件与服务说明；裸码及单个内部标识不重复展示。 */
+export function diagnosticReasonDetailsText(
+  reason: string,
+  t: Dict,
+  params?: DiagnosticParams,
+): string {
+  const code = findDiagnosticCode(reason);
+  if (!code) return reason;
+  const explanation = diagnosticReasonText(reason, t, params);
+  const detail = reason
+    .replace(code, "")
+    .replace(/^\s*Error:\s*/i, "")
+    .replace(/^\s*\[\]\s*/, "")
+    .replace(/^\s*:\s*/, "")
+    .trim();
+  return !detail || MACHINE_CODE_PATTERN.test(detail) ? explanation : `${explanation}\n\n${detail}`;
 }
 
 // 假名：日文界面文案必含假名，纯汉字原文才视为服务端遗留的中文。

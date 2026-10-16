@@ -27,7 +27,7 @@
  *      重跑只恢复轮询，不重复提交付费作业；
  *   4. 被 `workerCoverage.test.ts`、`scenarios/registry.test.ts`、`taskCreationPolicy.test.ts`、
  *      `promptEntryPolicy.test.ts`、`mediaMutationArchitecture.test.ts`、
- *      `agentHistoryPersistence.test.ts` 按源码文本扫描：注册调用、`autoEnqueueObjectPrompt`、
+ *      `agentHistoryPersistence.test.ts`、`diagnosticCodeRegistry.test.ts` 按源码文本扫描：注册调用、`autoEnqueueObjectPrompt`、
  *      取消守卫的写法是这些测试的输入，改注释时不要动这些语句的形态。
  * 性能/时序：异步云端 provider 在提交成功后立即释放 provider 槽位
  *   （`shouldReleaseSchedulingSlotAfterProviderSubmission`）；本地 ComfyUI 占 GPU，作业结束才释放。
@@ -35,8 +35,16 @@
  *   注册抛错 worker；见 docs/fixlog/20260806-全系统流程与逻辑缺陷清查修复.md。
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
-import { copyFile, readFile, rename, writeFile } from "node:fs/promises";
+import {
+  constants,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+} from "node:fs";
+import { copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LlmCallInput, LlmClient, LlmResponse, LlmStreamHandlers } from "@markartland/agent";
@@ -135,6 +143,7 @@ import {
   type GenerationMode,
   type GenerationRecipe,
   GenerationRecipeSchema,
+  MAX_GENERATED_MEDIA_BYTES,
   type MaterialManifest,
   type ModelDef,
   type OperationRecord,
@@ -155,7 +164,7 @@ import {
   taskCapability,
   truncatedVisualListPaths,
 } from "@markartland/shared";
-import type { TaskCenter, TaskRow } from "@markartland/tasks";
+import { type TaskCenter, type TaskRow, recordTaskOutputDiagnostic } from "@markartland/tasks";
 import { and, asc, desc, eq, gte, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -203,6 +212,7 @@ import {
   linkEpisodeAsset,
   updateAsset,
 } from "./dataObjects/assetCommands";
+import type { DomainResult } from "./dataObjects/contracts";
 import { appendGenerationEvent } from "./dataObjects/generationRequestCommands";
 import {
   transitionAssetGeneration,
@@ -270,6 +280,11 @@ import {
   generationStream,
   generationStreamKey,
 } from "./generationStream";
+import {
+  imageTaskFailure,
+  imageTaskRetryBlock,
+  recordImageTaskProgress,
+} from "./imageTaskRecovery";
 import { buildRecordingLlmClient, defaultTextModelName } from "./llm";
 import {
   type MediaCandidateGateEvidence,
@@ -279,6 +294,7 @@ import {
   resolveMediaCandidateGateEvidence,
   selectMediaCandidate,
 } from "./mediaCandidates";
+import { matchesDeclaredMediaType } from "./mediaSignature";
 import {
   buildChapterLengthInstruction,
   buildChapterRewriteInstruction,
@@ -345,12 +361,13 @@ import {
   resolveProviderConfigForOwner,
 } from "./providerConfigResolution";
 import { findVisibleProviderDefinition, visibleProviderDefinitions } from "./providerDefinitions";
+import { ResourceBudgetError } from "./resourceBudget";
 import { shouldReleaseSchedulingSlotAfterProviderSubmission } from "./schedulerPolicy";
 import { hydrateProviderConfig } from "./secrets";
 import type { ShotAudioLine } from "./shotAudioPlan";
 import { withContinuityOutfits } from "./shotCastContinuity";
 import { buildDialoguePremixFfmpegArgs, layoutDialogueLines } from "./shotDialoguePremix";
-import { encodeTtsLineFingerprint } from "./shotDialogueTimeline";
+import { encodeTtsLineFingerprint, loadShotDialogueLines } from "./shotDialogueTimeline";
 import { buildShotCast } from "./shotRoster";
 import { resolveRosterGender } from "./shotRoster";
 import { assertSkeletonSourceUnlocked } from "./skeletonSourceLock";
@@ -361,6 +378,7 @@ import { storyboardImagePromptDialect } from "./storyboardImageModelRouting";
 import { createJsonArrayStreamer } from "./streamingJsonArray";
 import { artManualForProject, artStyleVideoTags, directorStyleFragment } from "./styleManual";
 import { assertTaskEntrypoint } from "./taskCreationPolicy";
+import { applyTaskTerminalEffects, hasOtherActiveChapterTask } from "./taskTerminalEffects";
 import {
   candidateStripsModelAudio,
   loadStoryboardAudioPlan,
@@ -1152,15 +1170,29 @@ export async function runExport(
     template: payload.filenameTemplate,
   });
   // 同模板文件名（含整数秒时长）可能撞名：已存在的成片或外挂文件一律不覆盖，顺延 `_2`、`_3`。
-  // 同一任务重放沿用上次的文件名（覆盖自己的产物，结果幂等）；不同任务才顺延避让。
+  // 同一任务重放已有完成产物时直接复用；新导出以独占文件预留避免并发写者撞名。
   const previousResult = (
     task.payload as { exportResult?: { candidateId?: string; fileName?: string } }
   ).exportResult;
-  const fileName =
-    previousResult?.candidateId === candidate.id && typeof previousResult.fileName === "string"
-      ? previousResult.fileName
-      : uniqueExportFileName(payload.outputDirectory, templatedName);
-  const outputPath = join(payload.outputDirectory, fileName);
+  if (
+    previousResult?.candidateId === candidate.id &&
+    typeof previousResult.fileName === "string" &&
+    existsSync(join(payload.outputDirectory, previousResult.fileName))
+  )
+    return;
+  let fileName: string;
+  let outputPath: string;
+  // 独占预留本次路径；并发导出或用户文件先落地时重新选名，不覆盖其他写者。
+  for (;;) {
+    fileName = uniqueExportFileName(payload.outputDirectory, templatedName);
+    outputPath = join(payload.outputDirectory, fileName);
+    try {
+      closeSync(openSync(outputPath, "wx", 0o600));
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
   const mediaMetadata = {
     aiGenerated: promoPurpose.data !== "ua_creative" || disclosure !== undefined,
     promoPurpose: promoPurpose.data,
@@ -1192,32 +1224,41 @@ export async function runExport(
     outputPath,
   ];
 
-  if (signal.aborted) throw new ExportWorkerError("export_cancelled");
-  await runFfmpeg(ffmpegArgs, { runCommand: options.runCommand });
-  if (signal.aborted) throw new ExportWorkerError("export_cancelled");
-  // 外挂 srt 与署名清单随成片同名并列复制；成片旁没有就不带（没有台词 / 没有 cc_by 素材）。
-  const sourceBase = stripFileExtension(materializeForProvider(target.filePath));
-  const outputBase = stripFileExtension(outputPath);
-  const sidecars: string[] = [];
-  for (const suffix of [".srt", ".sound-credits.txt"]) {
-    if (!existsSync(`${sourceBase}${suffix}`)) continue;
-    await copyFile(`${sourceBase}${suffix}`, `${outputBase}${suffix}`);
-    sidecars.push(`${outputBase}${suffix}`);
-  }
+  const ownedPaths = [outputPath];
+  try {
+    if (signal.aborted) throw new ExportWorkerError("export_cancelled");
+    await runFfmpeg(ffmpegArgs, { runCommand: options.runCommand, signal });
+    if (signal.aborted) throw new ExportWorkerError("export_cancelled");
+    // 外挂 srt 与署名清单随成片同名并列复制；成片旁没有就不带（没有台词 / 没有 cc_by 素材）。
+    const sourceBase = stripFileExtension(materializeForProvider(target.filePath));
+    const outputBase = stripFileExtension(outputPath);
+    const sidecars: string[] = [];
+    for (const suffix of [".srt", ".sound-credits.txt"]) {
+      if (!existsSync(`${sourceBase}${suffix}`)) continue;
+      if (signal.aborted) throw new ExportWorkerError("export_cancelled");
+      await copyFile(`${sourceBase}${suffix}`, `${outputBase}${suffix}`, constants.COPYFILE_EXCL);
+      ownedPaths.push(`${outputBase}${suffix}`);
+      sidecars.push(`${outputBase}${suffix}`);
+    }
 
-  // 导出结果追加回任务 payload：任务中心的完成行是 UI 读取导出路径的唯一来源。
-  const exportResult = {
-    candidateId: candidate.id,
-    fileName,
-    outputPath,
-    sidecars,
-    mediaMetadata,
-    ...(disclosure ? { aiDisclosure: disclosure } : {}),
-  };
-  db.update(tasks)
-    .set({ payload: { ...task.payload, exportResult } })
-    .where(and(eq(tasks.id, task.id), eq(tasks.projectId, task.projectId)))
-    .run();
+    // 导出结果追加回任务 payload：任务中心的完成行是 UI 读取导出路径的唯一来源。
+    if (signal.aborted) throw new ExportWorkerError("export_cancelled");
+    const exportResult = {
+      candidateId: candidate.id,
+      fileName,
+      outputPath,
+      sidecars,
+      mediaMetadata,
+      ...(disclosure ? { aiDisclosure: disclosure } : {}),
+    };
+    db.update(tasks)
+      .set({ payload: { ...task.payload, exportResult } })
+      .where(and(eq(tasks.id, task.id), eq(tasks.projectId, task.projectId)))
+      .run();
+  } catch (error) {
+    for (const path of ownedPaths) await rm(path, { force: true });
+    throw error;
+  }
 }
 
 // ── 长文本生成的实时流 ──────────────────────────────────────────────────────
@@ -1279,6 +1320,15 @@ Rules:
   "adaptationValue": number,       // 0-10, keep/merge/drop signal
   "notes": string                  // adaptation hints, may be empty
 }`;
+
+/** worker 只在领域命令确认写入后继续；拒绝保存不能变成任务成功。 */
+function requireNarrativeWrite<T>(result: DomainResult<T>): T {
+  if (result.ok) return result.value;
+  throw Object.assign(new Error(result.code), {
+    code: result.code,
+    retry: { retry: result.retryable },
+  });
+}
 
 /**
  * 从一章正文里提取叙事事件。任务由章节提取入口创建，`relatedObject` 指章节；同一章节的重复提交
@@ -1378,40 +1428,45 @@ async function runChapterEventExtraction(
     }
     if (events.length === 0) throw new Error("Model returned no extractable events");
 
+    signal?.throwIfAborted();
     // 整章替换写入，不追加——重试与手工重跑都不能产生重复事件。
-    replaceChapterEvents(
-      db,
-      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-      { chapterId },
-      events.map((event) => ({
-        characters: toStringArray(event.characters),
-        coreEvent: String(event.coreEvent ?? ""),
-        mainPlotRelevance: clampScore(event.mainPlotRelevance),
-        informationDensity: clampScore(event.informationDensity),
-        estimatedDurationSec: Math.max(0, Math.round(Number(event.estimatedDurationSec) || 0)),
-        emotionalIntensity: clampScore(event.emotionalIntensity),
-        adaptationValue: clampScore(event.adaptationValue),
-        notes: String(event.notes ?? ""),
-        ...sourceAnchorForEvent(chapter.content, event),
-      })),
+    requireNarrativeWrite(
+      replaceChapterEvents(
+        db,
+        { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+        { chapterId },
+        events.map((event) => ({
+          characters: toStringArray(event.characters),
+          coreEvent: String(event.coreEvent ?? ""),
+          mainPlotRelevance: clampScore(event.mainPlotRelevance),
+          informationDensity: clampScore(event.informationDensity),
+          estimatedDurationSec: Math.max(0, Math.round(Number(event.estimatedDurationSec) || 0)),
+          emotionalIntensity: clampScore(event.emotionalIntensity),
+          adaptationValue: clampScore(event.adaptationValue),
+          notes: String(event.notes ?? ""),
+          ...sourceAnchorForEvent(chapter.content, event),
+        })),
+      ),
     );
 
-    updateChapter(
-      db,
-      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-      chapterId,
-      { eventState: "succeeded", eventError: null },
+    requireNarrativeWrite(
+      updateChapter(
+        db,
+        { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+        chapterId,
+        { eventState: "succeeded", eventError: null },
+      ),
     );
     generationStream.finish(task.projectId, streamKey);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    updateChapter(
-      db,
-      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-      chapterId,
-      { eventState: "failed", eventError: reason },
-    );
-    generationStream.fail(task.projectId, streamKey, reason);
+    applyTaskTerminalEffects(db, {
+      ...task,
+      state: signal?.aborted ? "cancelled" : "failed",
+      failureReason: reason,
+    });
+    if (!hasOtherActiveChapterTask(db, task))
+      generationStream.fail(task.projectId, streamKey, reason);
     throw err; // 重试与 failed 记账由任务中心负责
   }
 }
@@ -1952,6 +2007,7 @@ async function runChapterWriting(
     if (!content) throw new Error("Model returned empty chapter content");
     // 结构化的记忆增量——只对向前推进的新章节执行。
     let summary = chapter.summary;
+    let nextMemory: NovelMemoryState | undefined;
     if (isForward) {
       const memoryMaxOutputTokens = memoryDeltaOutputTokenBudget();
       const deltaResp = await llm.call({
@@ -1986,39 +2042,48 @@ async function runChapterWriting(
           rollingSynopsis: await compressSynopsis(llm, model, next.rollingSynopsis, signal),
         };
       }
-      saveMemory(db, task.projectId, chapter.novelId, next);
+      nextMemory = next;
     }
 
-    updateChapter(
-      db,
-      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-      chapterId,
-      {
-        content,
-        wordCount: content.length,
-        summary,
-        writeState: "succeeded",
-        writeError: null,
-      },
-    );
-
-    // 所有章节都写完就把小说标记为完成，否则是写作中。
-    const remaining = db
-      .select({ id: chapters.id })
-      .from(chapters)
-      .where(
-        and(
-          eq(chapters.novelId, chapter.novelId),
-          inArray(chapters.writeState, ["idle", "failed", "generating"]),
+    signal?.throwIfAborted();
+    // 所有命令使用同一同步 SQLite 连接；异常回滚正文、记忆及小说状态，事务中不等待模型。
+    db.transaction(() => {
+      requireNarrativeWrite(
+        updateChapter(
+          db,
+          { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+          chapterId,
+          {
+            content,
+            wordCount: content.length,
+            summary,
+            writeState: "succeeded",
+            writeError: null,
+          },
         ),
-      )
-      .all();
-    updateNovel(
-      db,
-      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-      chapter.novelId,
-      { status: remaining.length === 0 ? "done" : "writing" },
-    );
+      );
+      if (nextMemory) saveMemory(db, task.projectId, chapter.novelId, nextMemory);
+
+      // 所有章节都写完就把小说标记为完成，否则是写作中。
+      const remaining = db
+        .select({ id: chapters.id })
+        .from(chapters)
+        .where(
+          and(
+            eq(chapters.novelId, chapter.novelId),
+            inArray(chapters.writeState, ["idle", "failed", "generating"]),
+          ),
+        )
+        .all();
+      requireNarrativeWrite(
+        updateNovel(
+          db,
+          { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
+          chapter.novelId,
+          { status: remaining.length === 0 ? "done" : "writing" },
+        ),
+      );
+    });
 
     // 等正文与派生记忆都落库之后再收流：这样之后的持久化失败仍会表现为流错误。
     generationStream.finish(task.projectId, streamKey);
@@ -2052,13 +2117,13 @@ async function runChapterWriting(
     }
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    updateChapter(
-      db,
-      { projectId: task.projectId, actor: "worker", source: "task", operationId: newId("op") },
-      chapterId,
-      { writeState: "failed", writeError: reason },
-    );
-    generationStream.fail(task.projectId, generationStreamKey.chapter(chapterId), reason);
+    applyTaskTerminalEffects(db, {
+      ...task,
+      state: signal?.aborted ? "cancelled" : "failed",
+      failureReason: reason,
+    });
+    if (!hasOtherActiveChapterTask(db, task))
+      generationStream.fail(task.projectId, generationStreamKey.chapter(chapterId), reason);
     throw err;
   }
 }
@@ -3344,15 +3409,11 @@ async function submitAndPoll(
 }
 
 /**
- * Run one SYNCHRONOUS image generation (OpenAI Images / Ark Seedream) and
- * return the vendor's own image URL for the caller to mirror into local
- * storage. There is no poll loop and no remote job id: these hosts answer the
- * POST with the finished image, so the `onProviderSubmitted` observer is
- * invoked with the returned URL to keep the caller's existing bookkeeping
- * shape (it records "we handed this off to the provider") without pretending a
- * resumable remote job exists.
+ * 同步图片生成：URL 交统一下载，base64 先检查预算与容器签名再落盘；只返回可信的结果引用。
+ * 提交观察者拿到 URL 或固定的内联标记，用于区分已收到结果与尚未提交，不伪造可恢复作业号。
  */
 async function runOpenAiImageJob(
+  db: MarkArtLandDb,
   resolved: ResolvedJobProvider,
   kind: "image" | "video",
   intent: GenerationIntent,
@@ -3404,19 +3465,31 @@ async function runOpenAiImageJob(
         ? { negative_prompt: intent.content.negative }
         : {}),
     },
-    { signal },
+    { signal, fetchImpl: providerPolicyFetch },
   );
 
   const url = result.urls[0];
-  if (!url) {
-    // b64-only responses cannot be handed to `storeRemoteAsset`, which mirrors
-    // a URL. Fail loudly instead of writing a broken asset row.
-    throw new Error(
-      `Provider ${resolved.def.id} returned an inline base64 image, which this path cannot store yet`,
-    );
+  if (url) {
+    onProviderSubmitted?.(url);
+    return url;
   }
-  onProviderSubmitted?.(url);
-  return url;
+  onProviderSubmitted?.("inline_image");
+  const encoded = result.b64[0] ?? "";
+  if (encoded.length > Math.ceil(MAX_GENERATED_MEDIA_BYTES / 3) * 4) {
+    throw new ResourceBudgetError("generated_media", MAX_GENERATED_MEDIA_BYTES);
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) || encoded.length % 4 === 1) {
+    throw new Error("image_inline_invalid");
+  }
+  const bytes = Buffer.from(encoded, "base64");
+  if (bytes.toString("base64").replace(/=+$/, "") !== encoded.replace(/=+$/, "")) {
+    throw new Error("image_inline_invalid");
+  }
+  const mime = ["image/png", "image/jpeg", "image/webp", "image/gif"].find((candidate) =>
+    matchesDeclaredMediaType(bytes, candidate),
+  );
+  if (!mime) throw new Error("image_inline_invalid");
+  return storeBytes(db, bytes, "images", mime);
 }
 
 /**
@@ -3678,15 +3751,7 @@ function recordDuplicateImageOutput(db: MarkArtLandDb, task: TaskRow, candidateI
       sha256: duplicate.sha256,
       duplicateCount: duplicate.duplicates.length,
     });
-    db.update(tasks)
-      .set({
-        payload: {
-          ...task.payload,
-          outputDiagnostics: { duplicateOutput: { candidateId, ...duplicate } },
-        },
-      })
-      .where(and(eq(tasks.id, task.id), eq(tasks.projectId, task.projectId)))
-      .run();
+    recordTaskOutputDiagnostic(db, task, "duplicateOutput", { candidateId, ...duplicate });
   } catch {
     // 告警是附加信息，不能让已经成功的生成失败。
   }
@@ -3956,6 +4021,7 @@ export async function dispatchJob(
     );
   } else if (resolved.def.transport === "openai_image") {
     remoteUrl = await runOpenAiImageJob(
+      db,
       resolved,
       kind,
       providerIntent,
@@ -4594,7 +4660,16 @@ export async function runImageGeneration(
   const id = task.relatedObject?.id;
   if (!id) throw new Error("Task has no related object");
 
+  const blocked = imageTaskRetryBlock(db, {
+    projectId: task.projectId,
+    taskId: task.id,
+    targetKind,
+    targetId: id,
+  });
+  if (blocked) throw blocked;
   const target = imageTarget(db, task.projectId, targetKind, id);
+  let submittedJobId: string | undefined;
+  let generatedRef: string | undefined;
 
   // 合并「重生成再 dispatch」（docs/designs/2026-09-05-提示词生成与媒体生成原子化.md）：
   // 调用方要求重生成时，先经标准服务写好提示词再去读它 dispatch——消除标准服务那边异步、
@@ -4695,11 +4770,14 @@ export async function runImageGeneration(
     if (!prompt.trim()) throw new Error("Target has no image prompt yet");
 
     target.setState("generating");
-    const releaseSchedulingSlot = shouldReleaseSchedulingSlotAfterProviderSubmission(
-      resolved.def.id,
-    )
-      ? onProviderSubmitted
-      : undefined;
+    // 受理事实必须始终采集；本地 ComfyUI 是否释放 GPU 槽位是另一个决定。
+    const onAccepted = (remoteJobId: string) => {
+      submittedJobId = remoteJobId;
+      recordImageTaskProgress(db, task, "accepted", { remoteJobId });
+      if (shouldReleaseSchedulingSlotAfterProviderSubmission(resolved.def.id))
+        onProviderSubmitted?.(remoteJobId);
+    };
+    recordImageTaskProgress(db, task, "dispatching");
     // 一次 dispatch 一张图——实际张数决定账单（D-007）。
     const resultUrl = await billedMediaDispatch(
       db,
@@ -4707,8 +4785,14 @@ export async function runImageGeneration(
       resolved,
       "image",
       { requestRef: `image:${task.id}`, maxUnits: 1, actualUnits: () => 1 },
-      () => dispatchJob(db, resolved, "image", intent, signal, releaseSchedulingSlot),
+      () => dispatchJob(db, resolved, "image", intent, signal, onAccepted),
     );
+    generatedRef = resultUrl;
+    recordImageTaskProgress(db, task, "produced", {
+      remoteJobId: submittedJobId,
+      resultRef: generatedRef,
+    });
+    signal?.throwIfAborted();
     const select = target.currentImage === null;
     // D-011/D-014：生成成功不等于选中。带冻结快照的候选先记为未验证，连续性证据交由交付门禁
     // 评估并持久化，只有门禁判定可以提升它。首张图没有既有基准，等门禁确认期间对象仍可用；
@@ -4789,24 +4873,36 @@ export async function runImageGeneration(
       }
     }
     recordDuplicateImageOutput(db, task, candidate.id);
-  } catch (err) {
-    if (signal?.aborted) {
-      target.setState("idle");
-      throw err;
-    }
-    const reason = err instanceof Error ? err.message : String(err);
-    target.setState("failed", reason);
-    recordMediaCandidate(db, {
-      projectId: task.projectId,
-      targetKind,
-      targetId: id,
-      mediaKind: "image",
-      filePath: null,
-      state: "failed",
-      errorReason: reason,
-      prompt,
-      model: task.model ?? null,
+    recordImageTaskProgress(db, task, "completed", {
+      remoteJobId: submittedJobId,
+      resultRef: generatedRef,
     });
+  } catch (original) {
+    const err = imageTaskFailure(original, {
+      taskId: task.id,
+      remoteJobId: submittedJobId,
+      resultRef: generatedRef,
+    });
+    const reason = err.message;
+    try {
+      // 只有确认未受理的分支清掉派发标记；其余留下先前已持久化的事实供同任务重试检查。
+      if (!("imageTaskId" in err)) recordImageTaskProgress(db, task, "not_accepted");
+      target.setState(signal?.aborted ? "idle" : "failed", signal?.aborted ? undefined : reason);
+      recordMediaCandidate(db, {
+        projectId: task.projectId,
+        targetKind,
+        targetId: id,
+        mediaKind: "image",
+        filePath: null,
+        state: "failed",
+        errorReason: reason,
+        prompt,
+        model: task.model ?? null,
+      });
+    } catch {
+      // 收口写入失败不能把原来的不可重试分类换成普通 SQLite 异常；任务诊断已在派发前保存。
+      auditOwner.event("task_state", { taskId: task.id, phase: "image_failure_cleanup_failed" });
+    }
     throw err;
   }
 }
@@ -5501,26 +5597,32 @@ export async function runVideoGeneration(
         taskId: `${task.id}:composite`,
         durationSec: shotPlan.reduce((sum, shot) => sum + shot.durationSec, 0),
       });
-      await runFfmpeg(
-        buildCompositeFfmpegArgs({
-          segments: shotCandidates.map((row) => ({
-            path: materializeForProvider(row.filePath ?? ""),
-            kind: "cg" as const,
-          })),
-          outputPath,
-          transitionPreset: "hard_cut",
-        }),
-        {},
-      );
-      await finalizeVideoForIngest({
-        localPath: outputPath,
-        wholeTrack: true,
-        stripAudio: stripModelAudio,
-      });
-      completeVideoCandidate(db, candidateId, {
-        filePath: toDataRef(outputPath),
-        remoteSubmitted: false,
-      });
+      try {
+        await runFfmpeg(
+          buildCompositeFfmpegArgs({
+            segments: shotCandidates.map((row) => ({
+              path: materializeForProvider(row.filePath ?? ""),
+              kind: "cg" as const,
+            })),
+            outputPath,
+            transitionPreset: "hard_cut",
+          }),
+          { signal },
+        );
+        await finalizeVideoForIngest({
+          localPath: outputPath,
+          wholeTrack: true,
+          stripAudio: stripModelAudio,
+        });
+        if (signal?.aborted) throw new Error("cancelled");
+        completeVideoCandidate(db, candidateId, {
+          filePath: toDataRef(outputPath),
+          remoteSubmitted: false,
+        });
+      } catch (error) {
+        await rm(outputPath, { force: true });
+        throw error;
+      }
     }
     transitionTrackGeneration(
       db,
@@ -7210,27 +7312,27 @@ async function synthesizeToStorage(
   input: { requestRef: string; request: TtsSynthesizeInput; signal?: AbortSignal },
 ): Promise<string> {
   const units = input.request.text.length;
-  const { bytes, contentType } = await billedMediaDispatch(
+  const filePath = await billedMediaDispatch(
     db,
     task,
     resolved,
     "tts",
     { requestRef: input.requestRef, maxUnits: units, actualUnits: () => units },
     async () => {
-      const result = await transport.synthesize(input.request);
+      const { bytes, contentType } = await transport.synthesize(input.request);
       if (input.signal?.aborted) throw new Error("cancelled");
-      return result;
+      const stored = storeBytes(db, bytes, "audio", contentType);
+      recordUnitUsage(db, {
+        projectId: task.projectId,
+        source: `task:${task.type}`,
+        serviceKind: "tts",
+        providerId: resolved.def.id,
+        model: resolved.modelName,
+        units,
+      });
+      return stored;
     },
   );
-  const filePath = storeBytes(db, bytes, "audio", contentType);
-  recordUnitUsage(db, {
-    projectId: task.projectId,
-    source: `task:${task.type}`,
-    serviceKind: "tts",
-    providerId: resolved.def.id,
-    model: resolved.modelName,
-    units,
-  });
   return filePath;
 }
 
@@ -7883,11 +7985,11 @@ function resolveDialogueAnchors(
  * 前置条件：分镜有台词（否则 `storyboard_no_dialogue`）；任务模型支持克隆（否则 `tts_reference_clone_unsupported`，
  * 不静默改用别的模型）；每句的锚点都解得出（见 {@link resolveDialogueAnchors}）。
  * 产出：每句一条未选中的音频候选，指纹带 profile、锚点哈希、转写、模型与起止时刻（`loadShotDialogueLines` 读回）；
- * 预混（`shotDialoguePremix`，句间留白，不做响度处理）作为被选中的分镜音频写进 `audioPath`。
+ * 预混（`shotDialoguePremix`，句间留白，不做响度处理）选中后用任务标记关联逐句时间轴。
  * serial key：沿用 `media:audio:<projectId>:storyboard:<id>`，同一分镜不会并发合成。
  * 计费：每句按实际合成文本的字符数单独计（`tts:${taskId}:${storyboardId}:${lineId}`），本地写入在计费边界内——
  * 写文件失败会让预留保持 pending，而不是为丢失的音频扣分。
- * 幂等：重试会重新合成并再产一批逐句候选，只有最后一次成功的预混写进 `audioPath`；已付费的前几句不退。
+ * 幂等：每句按实际请求与连接摘要保存检查点；重试只补缺句，同任务变更输入不会重用旧音频。
  * 取消：把分镜音频状态推到 cancel 后抛出；失败推到 failed 并写 `audioError`，同时记一条失败 candidate。
  * 终态副作用：`taskTerminalEffects` 对 `tts_generation` 是 `audio_fail` / `audio_cancel`，兜底
  * worker 在动手前失败的情况。
@@ -7908,6 +8010,7 @@ export async function runTtsGeneration(
 
   transitionStoryboardAudio(db, voiceContext(task), storyboardId, "start");
 
+  let premixPath: string | null = null;
   try {
     if (signal?.aborted) throw new Error("cancelled");
     const resolved = resolveJobProvider(db, task.projectId, "tts", task.model);
@@ -7921,6 +8024,7 @@ export async function runTtsGeneration(
     const anchors = resolveDialogueAnchors(db, task.projectId, plan.lines);
     const transport = voiceTransport(resolved);
     const probeDurationMs = deps.probeDurationMs ?? probeAudioDurationMs;
+    const previousLines = loadShotDialogueLines(db, task.projectId, storyboardId, task.id);
     const synthesized: {
       line: ShotAudioLine;
       anchor: LineAnchor;
@@ -7938,21 +8042,92 @@ export async function runTtsGeneration(
           { phase: "tts_tone_hint_dropped" },
         );
       }
-      const filePath = await synthesizeToStorage(db, task, resolved, transport, {
-        requestRef: `tts:${task.id}:${storyboardId}:${line.lineId}`,
-        request: {
-          mode: "reference_clone",
-          text: line.text,
-          model: resolved.modelName,
-          reference: { audioDataUri: anchor.audioDataUri, transcript: anchor.transcript },
-          ...(anchor.language ? { language: anchor.language } : {}),
-          ...(sendTone && line.toneHint ? { instructions: line.toneHint } : {}),
-          format: "wav",
-        },
-        signal,
-      });
+      const request: TtsSynthesizeInput = {
+        mode: "reference_clone",
+        text: line.text,
+        model: resolved.modelName,
+        reference: { audioDataUri: anchor.audioDataUri, transcript: anchor.transcript },
+        ...(anchor.language ? { language: anchor.language } : {}),
+        ...(sendTone && line.toneHint ? { instructions: line.toneHint } : {}),
+        format: "wav",
+      };
+      const requestFingerprint = createHash("sha256")
+        .update(
+          JSON.stringify({
+            providerId: resolved.def.id,
+            configId: resolved.config.id,
+            voiceProfileId: anchor.profileId,
+            anchorSha256: anchor.sha256,
+            request,
+          }),
+        )
+        .digest("hex");
+      const previous = previousLines.find(
+        (fact) =>
+          fact.taskId === task.id &&
+          fact.lineId === line.lineId &&
+          fact.requestFingerprint === requestFingerprint,
+      );
+      const previousCandidate = previous
+        ? db
+            .select()
+            .from(mediaCandidates)
+            .where(
+              and(
+                eq(mediaCandidates.projectId, task.projectId),
+                eq(mediaCandidates.targetId, storyboardId),
+                eq(mediaCandidates.inputFingerprint, encodeTtsLineFingerprint(previous)),
+                eq(mediaCandidates.state, "succeeded"),
+              ),
+            )
+            .get()
+        : undefined;
+      const reusablePath = previousCandidate?.filePath;
+      const filePath =
+        reusablePath && existsSync(materializeForProvider(reusablePath))
+          ? reusablePath
+          : await synthesizeToStorage(db, task, resolved, transport, {
+              requestRef: `tts:${task.id}:${storyboardId}:${line.lineId}:${requestFingerprint}`,
+              request,
+              signal,
+            });
       const ms = await probeDurationMs(materializeForProvider(filePath));
       synthesized.push({ line, anchor, filePath, ms });
+      const position = layoutDialogueLines(
+        synthesized.map((item) => ({
+          ms: item.ms,
+          speaker: item.line.speakerAssetId ?? "narrator",
+        })),
+      )[index];
+      const inputFingerprint = encodeTtsLineFingerprint({
+        taskId: task.id,
+        lineId: line.lineId,
+        speaker: line.speaker,
+        text: line.text,
+        voiceProfileId: anchor.profileId,
+        anchorSha256: anchor.sha256,
+        anchorTranscript: anchor.transcript,
+        model: resolved.modelName,
+        requestFingerprint,
+        startMs: position?.startMs ?? 0,
+        endMs: position?.endMs ?? 0,
+      });
+      if (
+        previousCandidate?.inputFingerprint !== inputFingerprint ||
+        previousCandidate.filePath !== filePath
+      ) {
+        recordMediaCandidate(db, {
+          projectId: task.projectId,
+          targetKind: "storyboard",
+          targetId: storyboardId,
+          mediaKind: "audio",
+          filePath,
+          state: "succeeded",
+          prompt: line.text,
+          model: resolved.modelName,
+          inputFingerprint,
+        });
+      }
     }
 
     const placed = layoutDialogueLines(
@@ -7960,7 +8135,7 @@ export async function runTtsGeneration(
     );
     const premixDirectory = join(storageRoot(db), "audio");
     mkdirSync(premixDirectory, { recursive: true, mode: 0o700 });
-    const premixPath = join(premixDirectory, `${newId("obj")}.wav`);
+    premixPath = join(premixDirectory, `${newId("obj")}.wav`);
     await (deps.runFfmpeg ?? runFfmpeg)(
       buildDialoguePremixFfmpegArgs({
         lines: synthesized.map((item, index) => ({
@@ -7969,49 +8144,30 @@ export async function runTtsGeneration(
         })),
         outputPath: premixPath,
       }),
-      {},
+      { signal },
     );
+    if (signal?.aborted) throw new Error("cancelled");
     const premixRef = toDataRef(premixPath);
 
-    for (const [index, item] of synthesized.entries()) {
+    db.transaction(() => {
+      transitionStoryboardAudio(db, voiceContext(task), storyboardId, "succeed", {
+        audioPath: premixRef,
+      });
       recordMediaCandidate(db, {
         projectId: task.projectId,
         targetKind: "storyboard",
         targetId: storyboardId,
         mediaKind: "audio",
-        filePath: item.filePath,
+        filePath: premixRef,
         state: "succeeded",
-        prompt: item.line.text,
+        prompt: promptText,
         model: resolved.modelName,
-        inputFingerprint: encodeTtsLineFingerprint({
-          taskId: task.id,
-          lineId: item.line.lineId,
-          speaker: item.line.speaker,
-          text: item.line.text,
-          voiceProfileId: item.anchor.profileId,
-          anchorSha256: item.anchor.sha256,
-          anchorTranscript: item.anchor.transcript,
-          model: resolved.modelName,
-          startMs: placed[index]?.startMs ?? 0,
-          endMs: placed[index]?.endMs ?? 0,
-        }),
+        inputFingerprint: `tts-premix:${task.id}`,
+        select: true,
       });
-    }
-    transitionStoryboardAudio(db, voiceContext(task), storyboardId, "succeed", {
-      audioPath: premixRef,
-    });
-    recordMediaCandidate(db, {
-      projectId: task.projectId,
-      targetKind: "storyboard",
-      targetId: storyboardId,
-      mediaKind: "audio",
-      filePath: premixRef,
-      state: "succeeded",
-      prompt: promptText,
-      model: resolved.modelName,
-      select: true,
     });
   } catch (err) {
+    if (premixPath) await rm(premixPath, { force: true });
     if (signal?.aborted) {
       transitionStoryboardAudio(db, voiceContext(task), storyboardId, "cancel");
       throw err;

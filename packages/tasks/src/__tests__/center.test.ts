@@ -20,7 +20,12 @@ import {
   readHostRecoveryMarker,
 } from "@markartland/shared";
 import { describe, expect, it, vi } from "vitest";
-import { type PoolPolicy, TaskCenter, type TaskRow } from "../center.js";
+import {
+  type PoolPolicy,
+  TaskCenter,
+  type TaskRow,
+  recordTaskOutputDiagnostic,
+} from "../center.js";
 
 /** 建内存库并跑真实 migration；每个用例一份，互不干扰。 */
 function makeDb() {
@@ -1259,5 +1264,164 @@ describe("TaskCenter — provider-pool scheduler", () => {
     expect(center.get("tsk_orphan_running")?.state).toBe("cancelled");
     expect(center.get("tsk_orphan_pending")?.state).toBe("succeeded");
     expect(dispatched).toBe(true);
+  });
+});
+
+// 回归说明：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
+describe("regression: 图片派发事实不被旧任务快照覆盖且不破坏活动去重（2026-10-16-漫剧全流程故障修复）", () => {
+  it("同一旧任务快照先后写入两个诊断键时均保留", () => {
+    const db = makeDb();
+    const center = new TaskCenter(db);
+    const task = center.create({
+      projectId: "p1",
+      type: "asset_image_generation",
+      payload: { instruction: "original" },
+    });
+
+    recordTaskOutputDiagnostic(db, task, "imageDispatch", {
+      state: "accepted",
+      remoteJobId: "remote-1",
+    });
+    recordTaskOutputDiagnostic(db, task, "imageQuality", { status: "unavailable" });
+
+    expect(center.get(task.id)?.payload).toEqual({
+      instruction: "original",
+      outputDiagnostics: {
+        imageDispatch: { state: "accepted", remoteJobId: "remote-1" },
+        imageQuality: { status: "unavailable" },
+      },
+    });
+    expect(center.get(task.id)?.state).toBe("pending");
+  });
+
+  it("诊断合并到当前 payload 并保留最新业务字段", () => {
+    const db = makeDb();
+    const center = new TaskCenter(db);
+    const task = center.create({
+      projectId: "p1",
+      type: "asset_image_generation",
+      payload: { instruction: "old" },
+    });
+    db.update(tasks)
+      .set({
+        payload: {
+          instruction: "current",
+          hostRecovery: { count: 1, reason: "restart", at: 1 },
+          outputDiagnostics: {
+            imageDispatch: { state: "produced", resultRef: "images/result.png" },
+          },
+        },
+      })
+      .where(eq(tasks.id, task.id))
+      .run();
+
+    recordTaskOutputDiagnostic(db, task, "imageQuality", { status: "unavailable" });
+
+    expect(center.get(task.id)?.payload).toEqual({
+      instruction: "current",
+      hostRecovery: { count: 1, reason: "restart", at: 1 },
+      outputDiagnostics: {
+        imageDispatch: { state: "produced", resultRef: "images/result.png" },
+        imageQuality: { status: "unavailable" },
+      },
+    });
+  });
+
+  it("输出诊断持久化后仍复用等价活动任务", () => {
+    const db = makeDb();
+    const center = new TaskCenter(db);
+    const input = {
+      projectId: "p1",
+      type: "asset_image_generation" as const,
+      model: "image-model",
+      relatedObject: { kind: "asset", id: "asset-1" },
+      payload: { instruction: "original" },
+    };
+    const first = center.createOrReuseActive(input);
+    recordTaskOutputDiagnostic(db, first.task, "imageDispatch", { state: "started" });
+
+    const second = center.createOrReuseActive(input);
+
+    expect(second.reused).toBe(true);
+    expect(second.task.id).toBe(first.task.id);
+    expect(center.list("p1")).toHaveLength(1);
+    expect(second.task.payload?.outputDiagnostics).toEqual({ imageDispatch: { state: "started" } });
+  });
+
+  it("任务等价比较仅忽略两端运行字段", () => {
+    const center = new TaskCenter(makeDb());
+    const first = center.createOrReuseActive({
+      projectId: "p1",
+      type: "asset_image_generation",
+      payload: { instruction: "original" },
+    });
+    const second = center.createOrReuseActive({
+      projectId: "p1",
+      type: "asset_image_generation",
+      payload: {
+        instruction: "original",
+        hostRecovery: { count: 1, reason: "restart", at: 1 },
+        outputDiagnostics: { imageDispatch: { state: "accepted", remoteJobId: "remote-1" } },
+      },
+    });
+
+    expect(second.reused).toBe(true);
+    expect(second.task.id).toBe(first.task.id);
+  });
+
+  it("业务 payload 字段变化时仍创建新任务", () => {
+    const db = makeDb();
+    const center = new TaskCenter(db);
+    const first = center.createOrReuseActive({
+      projectId: "p1",
+      type: "asset_image_generation",
+      payload: { instruction: "original" },
+    });
+    recordTaskOutputDiagnostic(db, first.task, "imageDispatch", { state: "started" });
+
+    const second = center.createOrReuseActive({
+      projectId: "p1",
+      type: "asset_image_generation",
+      payload: { instruction: "changed" },
+    });
+
+    expect(second.reused).toBe(false);
+    expect(second.task.id).not.toBe(first.task.id);
+    expect(center.list("p1")).toHaveLength(2);
+  });
+
+  it("跨项目任务不得写入诊断", () => {
+    const db = makeDb();
+    const center = new TaskCenter(db);
+    const task = center.create({
+      projectId: "p1",
+      type: "asset_image_generation",
+      payload: { instruction: "original" },
+    });
+    recordTaskOutputDiagnostic(db, task, "imageDispatch", {
+      state: "accepted",
+      remoteJobId: "remote-1",
+    });
+    const before = center.get(task.id);
+
+    recordTaskOutputDiagnostic(db, { ...task, projectId: "p2" }, "imageDispatch", {
+      state: "not_accepted",
+    });
+
+    expect(center.get(task.id)).toEqual(before);
+    expect(center.list("p2")).toEqual([]);
+  });
+
+  it("诊断目标已删除时不创建或修改任务行", () => {
+    const db = makeDb();
+    const center = new TaskCenter(db);
+    const task = center.create({ projectId: "p1", type: "asset_image_generation" });
+    const before = center.list("p1");
+
+    recordTaskOutputDiagnostic(db, { ...task, id: "missing-task" }, "imageDispatch", {
+      state: "started",
+    });
+
+    expect(center.list("p1")).toEqual(before);
   });
 });

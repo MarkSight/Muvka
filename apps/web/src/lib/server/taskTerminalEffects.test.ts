@@ -72,8 +72,8 @@ describe("task terminal effects owner", () => {
         cancelled: "delivery_assembly_cancel",
       },
       tts_generation: { failed: "audio_fail", cancelled: "audio_cancel" },
-      chapter_writing: { failed: "none", cancelled: "chapter_write_cancel" },
-      chapter_event_extraction: { failed: "none", cancelled: "chapter_event_cancel" },
+      chapter_writing: { failed: "chapter_write_fail", cancelled: "chapter_write_cancel" },
+      chapter_event_extraction: { failed: "chapter_event_fail", cancelled: "chapter_event_cancel" },
     });
   });
 

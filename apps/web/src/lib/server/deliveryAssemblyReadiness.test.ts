@@ -7,6 +7,7 @@ import {
   addTrack,
   addTtsLines,
   makeAssemblyDb,
+  selectTtsPremix,
 } from "./__fixtures__/deliveryAssemblyKit";
 import { setProjectSoundChoice } from "./dataObjects/projectSoundChoiceCommands";
 import { type AssemblyReadinessDeps, deliveryAssemblyReadiness } from "./deliveryAssemblyReadiness";
@@ -174,11 +175,13 @@ describe("deliveryAssemblyReadiness（D-506、D-504）", () => {
       .where(eq(storyboards.id, storyboardId))
       .run();
     addTtsLines(db, storyboardId, "task_a", [1000, 2500]);
+    selectTtsPremix(db, storyboardId, "task_a");
     const fits = await deliveryAssemblyReadiness(db, input(), deps());
     expect(fits.tracks[0]).toMatchObject({ dialogue: "present", draftOnly: [] });
     expect(fits.ready).toBe(true);
 
     addTtsLines(db, storyboardId, "task_b", [1000, 3600], 20);
+    selectTtsPremix(db, storyboardId, "task_b");
     const over = await deliveryAssemblyReadiness(db, input(), deps());
     expect(over.tracks[0]?.draftOnly).toEqual(["dialogue_exceeds_clip"]);
   });
@@ -196,6 +199,7 @@ describe("assemblySourceHash（D-507）", () => {
     const db = makeAssemblyDb();
     const { storyboardId, trackId } = addTrack(db, 1, { dialogueLines: 1, audioPath: "a.wav" });
     addTtsLines(db, storyboardId, "task_a", [1000]);
+    selectTtsPremix(db, storyboardId, "task_a");
     const base = await hash(db);
     expect(await hash(db)).toBe(base);
     expect(base).toMatch(/^[0-9a-f]{64}$/);
@@ -205,6 +209,7 @@ describe("assemblySourceHash（D-507）", () => {
     expect(await hash(db, { aspect: "16:9" })).not.toBe(base);
 
     addTtsLines(db, storyboardId, "task_b", [1000], 20);
+    selectTtsPremix(db, storyboardId, "task_b");
     const afterTts = await hash(db);
     expect(afterTts).not.toBe(base);
 
@@ -247,5 +252,21 @@ describe("assemblySourceHash（D-507）", () => {
     const after = await deliveryAssemblyReadiness(db, input(), deps());
     expect(after.sourceHash).not.toBe(before.sourceHash);
     expect(after.tracks[0]?.sourceCandidateId).toBe(before.tracks[0]?.sourceCandidateId);
+  });
+
+  // 回归记录：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
+  it("regression: 新配音半批未采用不改变旧装配哈希或对白时长判定（2026-10-16）", async () => {
+    const db = makeAssemblyDb();
+    const { storyboardId } = addTrack(db, 1, { dialogueLines: 1, audioPath: "old_mix.wav" });
+    addTtsLines(db, storyboardId, "task_old", [1000]);
+    selectTtsPremix(db, storyboardId, "task_old");
+    const before = await deliveryAssemblyReadiness(db, input(), deps());
+
+    addTtsLines(db, storyboardId, "task_partial", [9000], 30);
+    const after = await deliveryAssemblyReadiness(db, input(), deps());
+
+    expect(after.sourceHash).toBe(before.sourceHash);
+    expect(after.tracks[0]).toMatchObject({ dialogue: "present", draftOnly: [] });
+    expect(after.ready).toBe(true);
   });
 });

@@ -16,6 +16,8 @@
  * 「引号包中文 + 等号比较」的形态；被 `taskCreationPolicy.test.ts` 扫描：必须保留
  * `createOrReuseActive`、`assertTaskEntrypoint`、`resolveProjectTaskBinding`、`workflowBinding`。
  * 提交边界：编排技能只产出候选 JSON，持久化一律经本文的提交函数；校验失败不得留下半份计划。
+ * 被 `diagnosticCodeRegistry.test.ts` 按源码文本扫描：`CreativeDocumentTaskError("…")` 的字面量
+ * 会随 409 / 404 响应进界面，必须登记三语白话；新增码前先看那个测试的红名单。
  */
 import {
   type MarkArtLandDb,
@@ -543,7 +545,7 @@ export function enqueueCreativeDocumentGeneration(
  * 追加片段配方行；不覆盖已有配方。
  *
  * 输入校验：`count` 必须是 `[PROMO_CLIP_PLAN_MIN_COUNT, PROMO_CLIP_PLAN_MAX_COUNT]` 内的整数，
- * 否则 400；没有骨架工作区抛 409 `world_bible_required`。
+ * 否则 400；没有完整骨架工作区抛 409 `clip_plan_skeleton_required`。
  * 幂等性：先按 payload `target === "clip_plan"` 找活动任务直接复用；新建时的判重键把已有行
  * id 与条数也写进 payload，所以配方集合变了以后再次点击会新建任务而不是误复用。
  * `maxRetries: 0`：追加语义不允许自动重跑，避免重复追加。
@@ -562,7 +564,7 @@ export function enqueueClipPlanGeneration(
     throw new CreativeDocumentTaskError("invalid_input", 400);
   }
   if (!isSkeletonComplete(db, projectId)) {
-    throw new CreativeDocumentTaskError("world_bible_required", 409);
+    throw new CreativeDocumentTaskError("clip_plan_skeleton_required", 409);
   }
 
   const workspace = db
@@ -1058,7 +1060,7 @@ function assertCreativeDocumentPrerequisites(
   }
   if (target.target === "clip_plan") {
     if (!isSkeletonComplete(db, projectId)) {
-      throw new CreativeDocumentTaskError("world_bible_required", 409);
+      throw new CreativeDocumentTaskError("clip_plan_skeleton_required", 409);
     }
     return;
   }

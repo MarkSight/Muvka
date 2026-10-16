@@ -36,13 +36,14 @@ const ffmpegState = vi.hoisted(() => ({
   /** 每次调用时读当前库里候选状态，证明去音轨发生在标记成功之前。 */
   snapshot: (): string[] => [],
   snapshots: [] as string[][],
+  onRun: (_args: string[], _options?: { signal?: AbortSignal }): void => {},
 }));
 
 vi.mock("./ffmpeg", async () => {
   const actual = await vi.importActual<typeof import("./ffmpeg")>("./ffmpeg");
   return {
     ...actual,
-    runFfmpeg: vi.fn(async (args: string[]) => {
+    runFfmpeg: vi.fn(async (args: string[], options?: { signal?: AbortSignal }) => {
       ffmpegState.calls.push(args);
       ffmpegState.snapshots.push(ffmpegState.snapshot());
       if (ffmpegState.failOn(args)) throw new Error("ffmpeg_strip_failed");
@@ -50,6 +51,7 @@ vi.mock("./ffmpeg", async () => {
       if (output.endsWith(".mp4") || output.endsWith(".mute")) {
         writeFileSync(output, "ffmpeg output bytes");
       }
+      ffmpegState.onRun(args, options);
     }),
   };
 });
@@ -114,6 +116,7 @@ beforeEach(() => {
   ffmpegState.snapshots = [];
   ffmpegState.failOn = () => false;
   ffmpegState.snapshot = () => [];
+  ffmpegState.onRun = () => {};
 });
 
 const MODEL = encodeModelRef("generic-video", "seedance-2-0");
@@ -302,6 +305,36 @@ describe("video worker per-shot audio strip", () => {
     const rows = db.select().from(videoCandidates).all();
     expect(rows.map((row) => row.state)).toEqual(["succeeded", "succeeded", "failed"]);
     expect(rows[2]?.errorReason).toContain("video_audio_strip_failed");
+  });
+});
+
+describe("video worker composite cancellation", () => {
+  // 回归记录：docs/fixlog/2026-10-16-漫剧全流程故障修复.md。
+  it("regression: 多镜头合成取消传递信号清理半成品且保留成功镜头（2026-10-16）", async () => {
+    const db = makeDb(MULTI_PROMPT);
+    const controller = new AbortController();
+    let compositePath = "";
+    let forwardedSignal: AbortSignal | undefined;
+    ffmpegState.onRun = (args, options) => {
+      if (isStrip(args)) return;
+      compositePath = args.at(-1) as string;
+      forwardedSignal = options?.signal;
+      controller.abort();
+      throw new Error("cancelled");
+    };
+
+    await expect(runVideoGeneration(db, task(), controller.signal)).rejects.toThrow("cancelled");
+
+    expect(forwardedSignal).toBe(controller.signal);
+    expect(compositePath).not.toBe("");
+    expect(existsSync(compositePath)).toBe(false);
+    expect(
+      db
+        .select()
+        .from(videoCandidates)
+        .all()
+        .filter((row) => row.state === "succeeded"),
+    ).toHaveLength(2);
   });
 });
 

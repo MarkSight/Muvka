@@ -327,3 +327,19 @@ describe("createAsyncJobTransport baseUrl self-heal", () => {
     expect(calls.some((call) => call.includes("/v1/generations/v1/"))).toBe(false);
   });
 });
+
+// docs/fixlog/2026-10-16-漫剧全流程故障修复.md
+it("regression: HTTP 408 不能断言未受理，run与submit都保留未知（2026-10-16）", async () => {
+  const calls: string[] = [];
+  const transport = createAsyncJobTransport(genericDef, genericConfig, async (_input, init) => {
+    calls.push(init?.method ?? "GET");
+    return new Response("request timeout", { status: 408 });
+  });
+  await expect(runAsyncJobTransport(transport, {})).rejects.toBeInstanceOf(
+    AsyncJobSubmissionUnknownError,
+  );
+  await expect(submitAsyncJobTransport(transport, {})).resolves.toMatchObject({
+    state: "submission_unknown",
+  });
+  expect(calls).toEqual(["POST", "POST"]);
+});

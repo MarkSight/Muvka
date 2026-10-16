@@ -193,6 +193,16 @@ function seedTimeline(options: { library: boolean; premix: boolean }) {
     });
   }
   if (options.premix) {
+    recordMediaCandidate(db, {
+      projectId: "prj_1",
+      targetKind: "storyboard",
+      targetId: "sb_1",
+      mediaKind: "audio",
+      filePath: toDataRef(join(dataRoot, "premix_1.wav")),
+      state: "succeeded",
+      inputFingerprint: "tts-premix:t",
+      select: true,
+    });
     for (const line of [{ lineId: "l1", text: "你来了", startMs: 300, endMs: 1300 }]) {
       recordMediaCandidate(db, {
         projectId: "prj_1",

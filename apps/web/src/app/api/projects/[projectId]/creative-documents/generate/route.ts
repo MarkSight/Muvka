@@ -5,6 +5,8 @@
  * `creative_document_generation` 任务 → 对应技能写工作区。
  * 边界：只入队；前置材料、目标是否已有内容、技能路由都在命令层判定。
  * 不变量：目标已有内容时不允许从这里重跑（返回 409），首批生成与重跑走不同入口。
+ * 被 `diagnosticCodeRegistry.test.ts` 按源码文本扫描：这里 `{ error: "…" }` 的静态码会进界面，
+ * 必须登记三语白话。
  */
 import { serverContext } from "@/lib/server/context";
 import {
